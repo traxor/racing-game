@@ -94,6 +94,13 @@ export const TUNING = {
     limiterGain: 1.1, // 1/s, how hard the speed limiter pulls back towards the limit
     overspeedDrag: 0.7, // 1/s, extra decay of speed above the limit (after a boost)
     steerCurve: 0.8, // exponent on speed ratio for steering reduction
+    // off the asphalt (wheel ray hit the terrain instead of the road): Car.offRoad = 2+ wheels
+    offRoad: {
+      gripFactor: 0.7, // x lateral grip/mu per off-road wheel
+      maxSpeedKmh: 110, // [spec] top speed with all wheels off-road
+      rollingDrag: 0.9, // 1/s extra speed decay per off-road wheel fraction above the off-road limit
+      wobble: 0.04, // rad of steering noise from the rough ground (deterministic, from position)
+    },
     // looks only (see src/vehicle/CarModel.ts)
     visual: {
       paintMetallic: 0.35, // metallic-flake paint; high values blow out under the low sun + bloom
@@ -200,10 +207,65 @@ export const TUNING = {
     boostBloomAdd: 0.25, // extra bloom weight at full boost
   },
 
+  // Tyre skid marks (effects/SkidMarks.ts, visual only).
+  skidMarks: {
+    lateralSpeed: 2.5, // m/s sideways speed that counts as a slide without the drift button
+    frontLateralSpeed: 5, // m/s: front wheels only mark on stronger slides (or a drift above this slip)
+    fullSlipSpeed: 9, // m/s lateral speed at which the mark reaches full opacity
+    keep: 0.6, // an open strip continues down to this fraction of the start thresholds (no dashes)
+    airGrace: 0.15, // s a wheel may leave the ground (bumps) without breaking its strip
+    minAlpha: 0.6, // opacity factor at the slide threshold
+    width: 0.26, // m, tyre width
+    lift: 0.06, // m along the ground normal (paved pads are drawn 0.03 above their collider)
+    maxSegments: 3000, // ring buffer size (quads, all cars)
+    minSegmentLength: 0.4, // m the wheel moves before a new quad is added
+    breakDistance: 3, // m jump in one update that breaks the strip (teleport / respawn)
+    lifeSeconds: 8, // fully visible
+    fadeSeconds: 4, // then fades to 0
+    maxAlpha: 0.8,
+    color: [0.18, 0.18, 0.18], // rubber: multiplies the asphalt (marks are multiply-blended)
+    depthBias: -2, // material zOffset
+    // Off the asphalt (grass, dirt): churned-up soil instead of rubber. Soft ground: all four wheels dig in
+    // from the slide threshold on, and the ruts are wider.
+    textureLength: 6, // the mark texture repeats every this x the mark width along the strip
+    offRoad: {
+      frontLateralSpeed: 2.5,
+      widthScale: 1.4,
+      minAlpha: 0.8, // soft ground churns up even on a mild slide
+      maxAlpha: 0.95,
+      // Tint that multiplies the ground per map terrain surface (MapDefinition.terrain.surface); the texture
+      // darkens the churned trough a bit more. Less green/blue than red pulls grass towards brown earth.
+      color: {
+        forest: [0.85, 0.6, 0.38], // grass -> brown forest earth
+        grassland: [0.85, 0.62, 0.4],
+        canyon: [0.72, 0.56, 0.48], // red dirt -> darker, deeper red-brown
+      },
+    },
+  },
+
   hud: {
     speedBarMaxKmh: 260,
     lapToastSeconds: 2.5, // lap split toast after each completed lap
     minimapSizePx: 280, // 1080p units, bottom-left
+  },
+
+  // Car health / damage (src/vehicle/Damage.ts). Sim time, deterministic.
+  damage: {
+    maxHealth: 100, // [spec]
+    // Impacts: the chassis velocity change in one tick beyond what driving can do (braking is ~0.3 m/s per
+    // tick) is a crash. damage = (dv - impactThreshold) * impactScale.
+    impactThreshold: 5, // [spec] m/s per tick
+    impactScale: 4, // [spec] HP per m/s above the threshold
+    missileDamage: 35, // [spec] per direct hit / blast
+    wreckSeconds: 2.5, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot)
+    lowHealthSmoke: 0.35, // engine smoke below this fraction of max health
+    // Water (maps with terrain.waterLevel; no wall at the shore any more)
+    water: {
+      dragStart: 0.25, // m of water under the car before the drag starts (shallows are just splashy)
+      drag: 1.6, // 1/s speed decay per metre of depth (capped at 1 m), engine power fades the same way
+      damageDepth: 0.6, // [spec] m: deeper than this the engine floods
+      damagePerSecond: 80, // [spec] HP/s while deeper than damageDepth
+    },
   },
 
   // Race flow (src/race/RaceClock.ts). All sim time.
@@ -212,6 +274,19 @@ export const TUNING = {
     goBannerSeconds: 0.8, // "GO!" stays up this long after the start
     finishDelaySeconds: 4, // player finished -> onFinished (scoreboard) after this
     coolDownSpeedFactor: 0.6, // cool-down autopilot speed after the finish, x autopilot target speed
+    // Checkpoint gates (src/race/Checkpoints.ts)
+    checkpoints: {
+      // A handful of gates per lap besides the start/finish line: round(length / metresPerGate), clamped to
+      // [minGates, maxGates]. Evenly spread, each snapped to the sharpest corner nearby (corner cuts).
+      metresPerGate: 700,
+      minGates: 3,
+      maxGates: 5,
+      apexSnap: 0.3, // a gate may move up to this fraction of the even spacing toward a corner apex
+      apexCurvature: 1 / 90, // 1/m, only corners tighter than this attract a gate
+      margin: 8, // m beyond the road edge on each side
+      heightWindow: 4, // m above/below the road height (separates the decks of a crossover)
+      wrongWaySeconds: 1.5,
+    },
   },
 
   input: {

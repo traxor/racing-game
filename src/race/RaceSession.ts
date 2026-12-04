@@ -15,6 +15,7 @@ import { initPhysics, stepPhysics } from "../core/Physics";
 import { createEnvironment } from "../effects/Environment";
 import type { Environment } from "../effects/Environment";
 import { Particles } from "../effects/Particles";
+import { SkidMarks } from "../effects/SkidMarks";
 import { PostProcessing } from "../effects/PostProcessing";
 import { applyRenderScale } from "../effects/RenderScale";
 import { Input } from "../input/Input";
@@ -22,6 +23,7 @@ import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
 import { useHeldItem } from "../pickups/ItemTypes";
 import { PickupBox } from "../pickups/PickupBox";
+import type { Scenery } from "../scenery/Scenery";
 import { Track } from "../track/Track";
 import { NEUTRAL_INPUT } from "../types";
 import type { DebugApi, GameContext, InputState, ResetOptions, Spot } from "../types";
@@ -29,7 +31,9 @@ import { Hud } from "../ui/hud/Hud";
 import type { HudOptions } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
 import { CarCamera } from "../vehicle/CarCamera";
+import type { CarEnvironment } from "../vehicle/Damage";
 import type { Weapon } from "../weapons/Weapon";
+import { CheckpointGates } from "./CheckpointGates";
 import { autopilotInput } from "./Autopilot";
 import { createDebugApi } from "./DebugApi";
 import type { DebugHost } from "./DebugApi";
@@ -52,6 +56,9 @@ export interface RaceSessionOptions {
   /** Browser: shared asset cache across races (created per session when absent). */
   assets?: AssetLibrary;
 }
+
+/** The HUD edge glow starts this far from the boundary, metres. */
+const BOUNDARY_GLOW_M = 5;
 
 // Paint albedo is linear: these are deep, saturated colours (the HDR reflection and the sun lift them a lot).
 const PLAYER_COLOR = new Color3(0.012, 0.08, 0.55);
@@ -87,6 +94,7 @@ export class RaceSession implements GameContext {
   cars: Car[] = [];
   player!: Car;
   particles: Particles | null = null;
+  skidMarks: SkidMarks | null = null;
   time = 0;
 
   private readonly engine: AbstractEngine;
@@ -119,12 +127,14 @@ export class RaceSession implements GameContext {
   private env: Environment | null = null;
   private chase: CarCamera | null = null;
   private hud: Hud | null = null;
+  private gates: CheckpointGates | null = null;
   private post: PostProcessing | null = null;
-  private scenery: { dispose(): void } | null = null;
+  private scenery: Scenery | null = null;
   private trackDressing: { dispose(): void } | null = null;
   private ownedAssets: AssetLibrary | null = null;
   private readonly assetsOpt: AssetLibrary | undefined;
   private boostSmooth = 0;
+  private readonly fadeFocus = new Vector3();
 
   private constructor(opts: RaceSessionOptions) {
     this.engine = opts.engine;
@@ -153,16 +163,22 @@ export class RaceSession implements GameContext {
 
     // Headless skips render-only track meshes; the physics (colliders) is identical.
     this.track = new Track(scene, this.map, { lite: this.headless });
+    const track = this.track;
+    const env: CarEnvironment = {
+      waterLevel: this.map.terrain.waterLevel,
+      groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
+    };
     this.player = new Car(scene, {
       name: "player",
       spot: this.track.spawn,
       color: PLAYER_COLOR,
       isPlayer: true,
+      env,
     });
     this.cars.push(this.player);
     this.track.dummySpots.forEach((spot, i) => {
       this.cars.push(
-        new Car(scene, { name: `dummy${i + 1}`, spot, color: DUMMY_COLORS[i % DUMMY_COLORS.length]!, isPlayer: false }),
+        new Car(scene, { name: `dummy${i + 1}`, spot, color: DUMMY_COLORS[i % DUMMY_COLORS.length]!, isPlayer: false, env }),
       );
     });
     for (const c of this.cars) this.bodyToCar.set(c.body, c);
@@ -179,12 +195,14 @@ export class RaceSession implements GameContext {
       this.chase = new CarCamera(scene, this.player);
       scene.activeCamera = this.chase.camera;
       for (const c of this.cars) this.particles!.attachCar(c);
+      if (g.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
       const casters = [...this.track.shadowCasters];
       for (const c of this.cars) casters.push(...c.meshes);
       this.env!.addShadowCasters(casters);
       await this.buildScenery(scene, g);
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g);
       this.hud = new Hud(scene, this.hudOptions());
+      this.gates = new CheckpointGates(scene, this.track);
     }
   }
 
@@ -253,8 +271,8 @@ export class RaceSession implements GameContext {
     // 2. rising edges (ignored in the countdown and after the finish, but still tracked, so a button
     // held through GO does not fire on GO)
     if (phase === "racing") {
-      if (raw.useItem && !this.prevUse) useHeldItem(this, this.player);
-      if (raw.reset && !this.prevReset) this.resetPlayerToTrack();
+      if (raw.useItem && !this.prevUse && !this.player.wrecked) useHeldItem(this, this.player);
+      if (raw.reset && !this.prevReset && !this.player.wrecked) this.resetPlayerToTrack();
     }
     this.prevUse = raw.useItem;
     this.prevReset = raw.reset;
@@ -279,7 +297,8 @@ export class RaceSession implements GameContext {
     stepPhysics(this.scene, dt);
 
     // 6. post
-    for (const car of this.cars) car.postPhysics();
+    for (const car of this.cars) car.postPhysics(dt);
+    for (const car of this.cars) if (car.wreckOver(dt)) this.respawnWrecked(car);
     this.clock.advance(dt);
     if (phase !== "countdown") this.raceManager.update(dt);
     this.time += dt;
@@ -352,6 +371,8 @@ export class RaceSession implements GameContext {
       bridges: this.map.bridges ?? [],
       waypointStep: this.track.length / this.track.waypoints.length,
       roadHalfWidth: this.track.halfWidth,
+      boundary: this.track.boundary,
+      checkpoints: this.track.checkpoints,
       boostPads: this.track.boostPadSpots,
       pickups: this.pickups,
       cars: this.cars.map((car, i) => ({
@@ -382,6 +403,11 @@ export class RaceSession implements GameContext {
     }
     return {
       speedKmh: this.player.speedKmh,
+      health: this.player.health,
+      maxHealth: TUNING.damage.maxHealth,
+      wrecked: this.player.wrecked,
+      wreckRespawnIn: this.player.wrecked ? this.player.hp.wreckLeft : 0,
+      waterDepth: this.player.waterDepth,
       item: this.player.heldItem,
       boosting: this.player.boosting,
       lap: rm.lap(this.player),
@@ -396,13 +422,36 @@ export class RaceSession implements GameContext {
       bestLap: laps.length ? Math.min(...laps) : null,
       lastLap,
       finishTime,
+      nextCheckpoint: rm.nextCheckpoint(this.player),
+      missedCheckpoint: rm.missed(this.player),
+      wrongWay: rm.wrongWay(this.player),
+      checkpoint: rm.lastGateEvent(this.player),
+      boundaryGlow: this.boundaryGlow(),
     };
   }
 
+  /** 0..1 within BOUNDARY_GLOW_M of the invisible boundary (distance from the road edge = boundary.distance). */
+  private boundaryGlow(): number {
+    const p = this.player.position;
+    const left = this.map.boundary.distance - this.track.distanceToRoad(p.x, p.z);
+    return Math.min(Math.max(1 - left / BOUNDARY_GLOW_M, 0), 1);
+  }
+
+  /** A wreck is over: back on the road with full health (player: last passed checkpoint, dummies: their spot). */
+  private respawnWrecked(car: Car): void {
+    if (car === this.player) this.resetPlayerToTrack();
+    else car.teleport(car.spot, 0);
+    car.restore();
+  }
+
   private resetPlayerToTrack(): void {
-    const n = this.track.nearest(this.player.position);
-    const p = this.track.waypoints[n.index]!;
-    this.player.teleport({ position: new Vector3(p.x, p.y, p.z), heading: n.heading }, 0);
+    // back onto the road at the last gate passed in order (the start grid before the first gate)
+    const gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(this.player)];
+    const spot: Spot = gate
+      ? { position: new Vector3(gate.x, gate.y, gate.z), heading: gate.heading }
+      : this.track.spawn;
+    this.player.teleport(spot, 0);
+    this.raceManager.respawned(this.player);
     this.chase?.snap();
   }
 
@@ -422,9 +471,18 @@ export class RaceSession implements GameContext {
       this.chase?.snap();
     }
     this.chase?.update(dt);
+    // trees/rocks between the chase camera and the car fade out (camera only: colliders and shadows stay)
+    if (this.chase) {
+      const p = this.player.position;
+      this.fadeFocus.set(p.x, p.y + 0.8, p.z);
+      this.scenery?.setCameraFade(this.fadeFocus, this.chase.camera.position);
+    }
     this.particles?.update(dt);
+    this.skidMarks?.update(this.time);
     this.boostSmooth += ((this.player.boosting ? 1 : 0) - this.boostSmooth) * Math.min(1, dt * 6);
     this.post?.setBoost(this.boostSmooth);
+    this.gates?.setNext(this.raceManager.nextCheckpoint(this.player), this.raceManager.missed(this.player));
+    this.gates?.update(this.time);
     this.hud?.update(this.hudState());
     this.scene.render();
   }
@@ -447,8 +505,10 @@ export class RaceSession implements GameContext {
     this.weapons = [];
     this.input?.dispose();
     this.hud?.dispose();
+    this.gates?.dispose();
     this.post?.dispose();
     this.particles?.dispose();
+    this.skidMarks?.dispose();
     this.scenery?.dispose();
     this.trackDressing?.dispose();
     this.ownedAssets?.dispose();
@@ -467,9 +527,11 @@ export class RaceSession implements GameContext {
     for (const c of this.cars) {
       c.heldItem = null;
       c.hitCount = 0;
+      c.restore();
     }
     for (const p of this.pickups) p.reset();
     for (const b of this.boostPads) b.reset();
+    this.skidMarks?.clear();
     this.time = 0;
     this.tickCount = 0;
     this.rngFn = mulberry32(TUNING.sim.rngSeed);
@@ -513,7 +575,12 @@ export class RaceSession implements GameContext {
       tickCount: () => s.tickCount,
       weaponCount: () => s.weapons.length,
       playerLap: () => s.raceManager.lap(s.player),
+      nextCheckpoint: () => s.raceManager.nextCheckpoint(s.player),
+      checkpointCount: () => s.raceManager.checkpointCount,
+      missedCheckpoint: () => s.raceManager.missed(s.player),
+      wrongWay: () => s.raceManager.wrongWay(s.player),
       step: () => s.tick(),
+      setHealth: (hp) => s.player.setHealth(hp),
       setInputOverride: (input) => {
         s.inputOverride = input;
       },
@@ -524,8 +591,9 @@ export class RaceSession implements GameContext {
       setRealtime: (on) => {
         s.sim.realtime = on;
       },
-      teleportPlayer: (spot: Spot, speedMs) => {
+      teleportPlayer: (spot: Spot, speedMs, keepRaceState) => {
         s.player.teleport(spot, speedMs);
+        s.raceManager.resync(s.player, keepRaceState);
         s.chase?.snap();
       },
       phase: () => s.clock.phase,

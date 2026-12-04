@@ -22,12 +22,17 @@ export interface DebugHost {
   tickCount(): number;
   weaponCount(): number;
   playerLap(): number;
+  nextCheckpoint(): number;
+  checkpointCount(): number;
+  missedCheckpoint(): boolean;
+  wrongWay(): boolean;
   /** One fixed sim step. */
   step(): void;
+  setHealth(hp: number): void;
   setInputOverride(input: Partial<InputState> | null): void;
   setAutopilot(on: boolean, targetSpeedKmh: number): void;
   setRealtime(on: boolean): void;
-  teleportPlayer(spot: Spot, speedMs: number): void;
+  teleportPlayer(spot: Spot, speedMs: number, keepRaceState: boolean): void;
   reset(opts?: ResetOptions): void;
   phase(): RacePhase;
   countdown(): number;
@@ -46,10 +51,15 @@ function carSnapshot(c: Car): CarSnapshot {
     heading: c.heading,
     upY: c.up.y,
     wheelsGrounded: c.wheelsGrounded,
+    wheelsOffRoad: c.wheelsOffRoad,
+    offRoad: c.offRoad,
     boosting: c.boosting,
     drifting: c.drifting,
     heldItem: c.heldItem,
     hitCount: c.hitCount,
+    health: c.health,
+    wrecked: c.wrecked,
+    waterDepth: c.waterDepth,
   };
 }
 
@@ -76,6 +86,10 @@ export function createDebugApi(host: DebugHost): DebugApi {
       countdown: host.countdown(),
       raceTime: host.raceTime(),
       totalLaps: host.totalLaps(),
+      nextCheckpoint: host.nextCheckpoint(),
+      checkpointCount: host.checkpointCount(),
+      missedCheckpoint: host.missedCheckpoint(),
+      wrongWay: host.wrongWay(),
     };
   };
 
@@ -88,9 +102,11 @@ export function createDebugApi(host: DebugHost): DebugApi {
     },
     setInput: (input) => host.setInputOverride(input),
     setAutopilot: (on, targetSpeedKmh) => host.setAutopilot(on, targetSpeedKmh ?? TUNING.autopilot.targetSpeedKmh),
-    teleport: (x, z, heading, speedMs = 0) => {
-      host.teleportPlayer({ position: new Vector3(x, host.track.heightAt(x, z), z), heading }, speedMs);
+    teleport: (x, z, heading, speedMs = 0, keepRaceState = false) => {
+      host.teleportPlayer({ position: new Vector3(x, host.track.heightAt(x, z), z), heading }, speedMs, keepRaceState);
     },
+    track: () => host.track,
+    setHealth: (hp) => host.setHealth(hp),
     giveItem: (item: ItemId | null) => {
       host.player.heldItem = item;
     },

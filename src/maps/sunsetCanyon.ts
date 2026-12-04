@@ -100,6 +100,9 @@ export const SUNSET_CANYON: MapDefinition = {
   dummies: [lapOf(onSegment(0, 0.5, 4.5)), lapOf(onSegment(10, 0.25, 4)), lapOf(onSegment(10, 0.75, -4))],
   pickups: [lapOf(onSegment(0, 0.6, 0)), lapOf(onSegment(10, 0.5, 2)), lapOf(onSegment(20, 0.5, -2))],
   boostPads: [lapOf(onSegment(0, 0.8)), lapOf(onSegment(10, 0.12))],
+  barriers: false,
+  // narrow: the canyon walls rise from 14 m off the road; you can run up their foot but not climb out
+  boundary: { distance: 22 },
   theme: {
     sunDirection: [0.7791, -0.1972, -0.5949], // sun at the HDR's own elevation (11.4 deg), azimuth -52.6 deg
     sunColor: [1.0, 0.52, 0.28],

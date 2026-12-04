@@ -2,6 +2,7 @@
 // Implemented by the generic spline Track (src/track/Track.ts). Everything here is deterministic
 // and DOM-free (used by the headless sim).
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { SceneryKind } from "../maps/types";
 import type { Spot } from "../types";
 
 export interface NearestResult {
@@ -19,6 +20,40 @@ export interface NearestResult {
   height: number;
 }
 
+/** A checkpoint gate: a segment across the road at arc distance `distance`, perpendicular to the
+ *  driving direction. A car passes it by crossing the segment forward (in the driving direction)
+ *  within `halfSpan` of the centre and within TUNING.race.checkpoints.heightWindow of `y`.
+ *  Gate 0 is the start/finish line (distance 0). */
+export interface Checkpoint {
+  index: number;
+  distance: number;
+  x: number;
+  y: number;
+  z: number;
+  /** Driving heading at the gate. */
+  heading: number;
+  /** Half the gate length, metres (road half-width + TUNING.race.checkpoints.margin). */
+  halfSpan: number;
+}
+
+/** A solid scenery object the cars collide with (tree trunk, rock, fallen log). Gameplay data:
+ *  identical headless and in the browser at every graphics setting. */
+export interface SolidObstacle {
+  kind: SceneryKind;
+  x: number;
+  /** Ground height at the base. */
+  y: number;
+  z: number;
+  /** Collider radius, metres (trunk or rock). */
+  radius: number;
+  height: number;
+  /** Fallen logs only: length along `heading` (capsule). */
+  length?: number;
+  heading?: number;
+  /** Rocks only: collider half-extent along `heading` (a box `radius` across x `halfAlong` along). */
+  halfAlong?: number;
+}
+
 export interface TrackLayout {
   readonly mapId: string;
   /** Evenly spaced centreline points (about every 5 m), y = road height. waypoints[0] = start line. */
@@ -31,6 +66,13 @@ export interface TrackLayout {
   readonly dummySpots: readonly Spot[];
   readonly pickupSpots: readonly Vector3[];
   readonly boostPadSpots: readonly Spot[];
+  /** Checkpoint gates in driving order; [0] is the start/finish line. */
+  readonly checkpoints: readonly Checkpoint[];
+  /** Closed boundary contours (x, z), as built into the invisible wall: the outer loop and any
+   *  inner islands (infields, lakes). */
+  readonly boundary: readonly (readonly { x: number; z: number }[])[];
+  /** Solid trees/rocks inside the boundary (they have colliders). */
+  readonly obstacles: readonly SolidObstacle[];
 
   /** Nearest centreline point. Uses 3D distance, so where the road crosses itself (bridge) the
    *  deck the car is actually on wins. `hint` = last known waypoint index, for speed/continuity. */

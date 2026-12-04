@@ -12,6 +12,7 @@ import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { Scene } from "@babylonjs/core/scene";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { TUNING } from "../config/tuning";
+import { isRoadHit } from "../track/RoadSurface";
 import { CollisionGroup } from "../types";
 import type { InputState } from "../types";
 
@@ -22,6 +23,8 @@ interface RaycastEngine {
 
 export interface WheelState {
   grounded: boolean;
+  /** The wheel ray hit the terrain instead of the road (only meaningful while grounded). */
+  offRoad: boolean;
   /** 0 (fully extended) .. 1 (fully compressed over the travel range). */
   compression: number;
   steerAngle: number;
@@ -39,6 +42,8 @@ export class RaycastVehicle {
   readonly wheels: WheelState[] = [];
   boostTimeLeft = 0;
   wheelsGrounded = 0;
+  /** Grounded wheels on the terrain (not the road). */
+  wheelsOffRoad = 0;
   drifting = false;
   /** Seconds spent on the side / roof and nearly still (Car flips the car back when this is long enough). */
   flippedTime = 0;
@@ -85,6 +90,7 @@ export class RaycastVehicle {
       const z = FRONT[i] ? c.wheelBaseHalf : -c.wheelBaseHalf;
       this.wheels.push({
         grounded: false,
+        offRoad: false,
         compression: 0,
         steerAngle: 0,
         spin: 0,
@@ -95,6 +101,16 @@ export class RaycastVehicle {
 
   get boosting(): boolean {
     return this.boostTimeLeft > 0;
+  }
+
+  /** World-space ground contact point of wheel i (valid while `wheels[i].grounded`; read-only, do not mutate). */
+  contactPoint(i: number): Vector3 {
+    return this.contact[i]!;
+  }
+
+  /** World-space ground normal at wheel i's contact (valid while `wheels[i].grounded`; read-only). */
+  groundNormal(i: number): Vector3 {
+    return this.normals[i]!;
   }
 
   /** Full droop length from the anchor to the wheel centre. */
@@ -109,9 +125,11 @@ export class RaycastVehicle {
     this.driftBlend = 0;
     this.drifting = false;
     this.wheelsGrounded = 0;
+    this.wheelsOffRoad = 0;
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
       w.grounded = false;
+      w.offRoad = false;
       w.steerAngle = 0;
       w.compression = 0;
       this.prevLen[i] = 0;
@@ -148,6 +166,7 @@ export class RaycastVehicle {
     const rayLen = L0 + c.wheelRadius;
     const ray = this.ray;
     let grounded = 0;
+    let offRoadWheels = 0;
     let totalLoad = 0;
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
@@ -158,6 +177,7 @@ export class RaycastVehicle {
       this.physics.raycastToRef(this.from, this.to, ray, { collideWith: CollisionGroup.GROUND });
       if (!ray.hasHit) {
         w.grounded = false;
+        w.offRoad = false;
         w.compression = 0;
         this.loads[i] = 0;
         this.prevLen[i] = L0;
@@ -171,6 +191,8 @@ export class RaycastVehicle {
       let load = c.springStiffness * x + c.springDamping * rate;
       if (load < 0) load = 0;
       w.grounded = true;
+      w.offRoad = !isRoadHit(ray.body, ray.hitPointWorld.x, ray.hitPointWorld.z);
+      if (w.offRoad) offRoadWheels++;
       w.compression = clamp(x / (2 * c.suspensionTravel), 0, 1);
       this.normals[i].copyFrom(ray.hitNormalWorld);
       this.contact[i].copyFrom(ray.hitPointWorld);
@@ -182,6 +204,7 @@ export class RaycastVehicle {
       body.applyImpulse(this.force, this.contact[i]);
     }
     this.wheelsGrounded = grounded;
+    this.wheelsOffRoad = offRoadWheels;
     if (this.up.y < 0.35 && speed < 4) this.flippedTime += dt;
     else this.flippedTime = 0;
 
@@ -226,7 +249,12 @@ export class RaycastVehicle {
     const brake = clamp(input.brake, 0, 1);
     const dragN = c.airDrag * speed * speed;
     const rollN = c.rollingResistance * totalLoad;
-    const limit = boosting ? boostMax : maxSpeed;
+    // off the asphalt: the speed limit blends towards the off-road limit by the fraction of grounded wheels off-road
+    const off = c.offRoad;
+    const offFrac = grounded > 0 ? offRoadWheels / grounded : 0;
+    const offLimit = (off.maxSpeedKmh / 3.6) * (boosting ? boostMax / maxSpeed : 1);
+    const baseLimit = boosting ? boostMax : maxSpeed;
+    const limit = baseLimit + (Math.min(baseLimit, offLimit) - baseLimit) * offFrac;
     // thrust available to hold the speed limit (compensates drag so top speed converges to the limit)
     const fLimitFwd = Math.max(0, dragN + rollN + c.mass * c.limiterGain * (limit - fwdSpeed));
     const reverseMax = c.reverseMaxSpeedKmh / 3.6;
@@ -256,11 +284,16 @@ export class RaycastVehicle {
       drive += c.boostForce * fade * room;
     }
     if (fwdSpeed > limit) {
-      // above the limit (boost ended): bleed the excess off
-      drive -= c.mass * c.overspeedDrag * (fwdSpeed - limit);
+      // above the limit (boost ended, or running onto the grass): bleed the excess off
+      drive -= c.mass * (c.overspeedDrag + off.rollingDrag * offFrac) * (fwdSpeed - limit);
       if (drive < -c.mass * 40) drive = -c.mass * 40;
     }
 
+    // rough ground: a small steering noise on the front wheels, a pure function of position (deterministic)
+    const wobble =
+      offFrac > 0
+        ? off.wobble * offFrac * clamp(speed / 15, 0, 1) * (0.6 * Math.sin(pos.x * 0.37 + pos.z * 0.53) + 0.4 * Math.sin(pos.x * 1.3 - pos.z * 0.9))
+        : 0;
     const groundedShare = grounded / 4;
     const driveTotal = drive * groundedShare;
     const driftYaw = this.driftBlend;
@@ -272,7 +305,7 @@ export class RaycastVehicle {
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
       const front = FRONT[i];
-      w.steerAngle = front ? this.steer : 0;
+      w.steerAngle = front ? this.steer + wobble : 0;
       if (!w.grounded) continue;
       const N = this.loads[i];
       const n = this.normals[i];
@@ -302,6 +335,10 @@ export class RaycastVehicle {
       if (!front) {
         grip = gripBase + (c.driftRearGrip - gripBase) * this.driftBlend;
         mu = muBase + (c.driftRearMu - muBase) * this.driftBlend;
+      }
+      if (w.offRoad) {
+        grip *= off.gripFactor;
+        mu *= off.gripFactor;
       }
       let fLat = -vLat * grip * wheelMass;
       const maxLat = mu * N;

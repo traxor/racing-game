@@ -16,11 +16,21 @@ import { TUNING } from "../../config/tuning";
 import { formatTime } from "../menu/menuLogic";
 import { Minimap } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { Checkpoint } from "../../track/TrackLayout";
 import type { ItemId, RacePhase, Spot } from "../../types";
 import type { Car } from "../../vehicle/Car";
 
 export interface HudState {
   speedKmh: number;
+  /** Player hit points and the maximum (health bar). */
+  health: number;
+  maxHealth: number;
+  /** Health reached 0: "WRECKED" banner. */
+  wrecked: boolean;
+  /** Seconds until the wreck respawns (sim time). */
+  wreckRespawnIn: number;
+  /** Water depth at the car, metres: past TUNING.damage.water.damageDepth the engine floods ("WATER" warning). */
+  waterDepth: number;
   item: ItemId | null;
   boosting: boolean;
   /** completed laps */
@@ -43,6 +53,17 @@ export interface HudState {
   lastLap: { index: number; time: number; completedAt: number; deltaToBest: number | null } | null;
   /** Player's finish time once phase is "finished", else null. */
   finishTime: number | null;
+  /** Gate the player must cross next (minimap marker). */
+  nextCheckpoint: number;
+  /** A later gate was crossed while `nextCheckpoint` is still missing: "MISSED CHECKPOINT". */
+  missedCheckpoint: boolean;
+  /** Driving against the track direction for a while: "WRONG WAY". */
+  wrongWay: boolean;
+  /** Last in-order gate pass (flash "CHECKPOINT +split" while raceTime - time < ~2 s), or null. `delta`
+   *  = lap time at the gate minus the same gate on the best lap (null: no best lap yet). */
+  checkpoint: { serial: number; index: number; time: number; delta: number | null } | null;
+  /** 0..1: how close the player is to the invisible boundary (0 = more than 5 m away). Edge glow. */
+  boundaryGlow: number;
 }
 
 /** Static data for the minimap, given once at construction. Markers are read live every update. */
@@ -54,6 +75,10 @@ export interface HudOptions {
   /** Spacing of `waypoints` along the arc, metres (track.length / waypoints.length). */
   waypointStep: number;
   roadHalfWidth: number;
+  /** Closed boundary contours (x, z): drawn as a thin outline on the minimap. */
+  boundary: readonly (readonly { x: number; z: number }[])[];
+  /** Gates; the next one is marked on the minimap (pulsing ring, red when missed). */
+  checkpoints: readonly Checkpoint[];
   boostPads: readonly Spot[];
   /** Live pickups: hidden on the map while inactive. */
   pickups: readonly { readonly position: Vector3; readonly active: boolean }[];
@@ -66,6 +91,9 @@ const WHITE = "#f4f7fb";
 const DIM = "#8fa0b8";
 const ACCENT = "#ff9a1f"; // boost / highlights
 const PANEL_BG = "rgba(8, 12, 20, 0.55)";
+
+/** The "CHECKPOINT +split" flash stays up this long (sim seconds). */
+const CP_FLASH_SECONDS = 2;
 
 const ITEM_NAMES: Record<ItemId, string> = { missile: "MISSILE" };
 
@@ -119,6 +147,31 @@ export class Hud {
   private lastSubTimer = "";
   private lastToastKey = "";
   private lastFinishKey = "";
+
+  // checkpoints / warnings
+  private readonly glowOuter: Rectangle;
+  private readonly glowInner: Rectangle;
+  private readonly missedBox: Rectangle;
+  private readonly wrongBox: Rectangle;
+  private readonly cpBox: Rectangle;
+  private readonly cpText: TextBlock;
+  private readonly cpDelta: TextBlock;
+  private lastGlow = -1;
+  private lastCpSerial = -1;
+  private lastWrongTop = "";
+
+  // health / wreck / water
+  private readonly healthFill: Rectangle;
+  private readonly healthText: TextBlock;
+  private readonly hitFlash: Rectangle;
+  private readonly wreckBox: Rectangle;
+  private readonly wreckSub: TextBlock;
+  private readonly waterBox: Rectangle;
+  private readonly waterGlow: Rectangle;
+  private lastHealth = -1;
+  private lastHealthPct = -1;
+  private lastWreckSub = "";
+  private flashUntil = 0;
 
   // change-detection caches: controls are only touched when the displayed value changes
   private lastSpeed = -1;
@@ -221,6 +274,25 @@ export class Hud {
     this.speedBarFill.horizontalAlignment = L;
     this.speedBarFill.cornerRadius = 5;
     barTrack.addControl(this.speedBarFill);
+
+    // ---------------- health (bottom-right, under the speed bar) ----------------
+    const healthTrack = box(340, 16, "rgba(255,255,255,0.18)");
+    healthTrack.horizontalAlignment = R;
+    healthTrack.verticalAlignment = BOT;
+    healthTrack.left = "-44px";
+    healthTrack.top = "-22px";
+    healthTrack.cornerRadius = 8;
+    adt.addControl(healthTrack);
+    this.healthFill = box(0, 16, "#4ade80");
+    this.healthFill.width = "100%";
+    this.healthFill.horizontalAlignment = L;
+    this.healthFill.cornerRadius = 8;
+    healthTrack.addControl(this.healthFill);
+    this.healthText = text("HP 100", 24, { h: R, v: BOT, color: DIM, italic: true, width: "70px", height: "30px", weight: "700" });
+    this.healthText.left = "-394px";
+    this.healthText.top = "-18px";
+    this.healthText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    adt.addControl(this.healthText);
 
     // ---------------- item slot (top-left) ----------------
     const slot = new Rectangle();
@@ -381,6 +453,97 @@ export class Hud {
     this.finishSub = text("", 76, { h: C, top: 220, italic: true, color: ACCENT, width: "900px", height: "96px" });
     this.finishBox.addControl(this.finishSub);
 
+    // ---------------- checkpoint flash / warnings ----------------
+    this.cpBox = box(560, 56);
+    this.cpBox.horizontalAlignment = C;
+    this.cpBox.verticalAlignment = TOP;
+    this.cpBox.top = "232px";
+    this.cpBox.isVisible = false;
+    adt.addControl(this.cpBox);
+    this.cpText = text("", 34, { h: C, top: 6, italic: true, color: "#bfe3ff", width: "400px", height: "44px" });
+    this.cpText.left = "-80px";
+    this.cpText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    this.cpBox.addControl(this.cpText);
+    this.cpDelta = text("", 34, { h: C, top: 6, italic: true, width: "160px", height: "44px" });
+    this.cpDelta.left = "210px";
+    this.cpDelta.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    this.cpBox.addControl(this.cpDelta);
+
+    this.missedBox = box(1000, 130);
+    this.missedBox.horizontalAlignment = C;
+    this.missedBox.verticalAlignment = TOP;
+    this.missedBox.top = "300px";
+    this.missedBox.isVisible = false;
+    adt.addControl(this.missedBox);
+    this.missedBox.addControl(text("MISSED CHECKPOINT", 72, { h: C, top: 0, italic: true, weight: "800", color: "#ff5a4d", width: "1000px", height: "86px" }));
+    this.missedBox.addControl(text("Go back through the gate  -  R resets to the last checkpoint", 30, { h: C, top: 90, italic: true, color: WHITE, width: "1000px", height: "38px", weight: "600" }));
+
+    this.wrongBox = box(800, 100);
+    this.wrongBox.horizontalAlignment = C;
+    this.wrongBox.verticalAlignment = TOP;
+    this.wrongBox.top = "300px";
+    this.wrongBox.isVisible = false;
+    adt.addControl(this.wrongBox);
+    this.wrongBox.addControl(text("WRONG WAY", 84, { h: C, top: 0, italic: true, weight: "800", color: ACCENT, width: "800px", height: "100px" }));
+
+    // boundary proximity: red edge glow (two nested borders)
+    const glow = (thickness: number): Rectangle => {
+      const r = new Rectangle();
+      r.width = "100%";
+      r.height = "100%";
+      r.thickness = thickness;
+      r.color = "#ff4a2a";
+      r.background = "transparent";
+      r.alpha = 0;
+      r.isVisible = false;
+      r.isHitTestVisible = false;
+      adt.addControl(r);
+      return r;
+    };
+    this.glowOuter = glow(34);
+    this.glowInner = glow(12);
+
+    // damage taken: short red edge flash
+    this.hitFlash = new Rectangle();
+    this.hitFlash.width = "100%";
+    this.hitFlash.height = "100%";
+    this.hitFlash.thickness = 28;
+    this.hitFlash.color = "#ff1f1f";
+    this.hitFlash.background = "transparent";
+    this.hitFlash.alpha = 0;
+    this.hitFlash.isVisible = false;
+    this.hitFlash.isHitTestVisible = false;
+    adt.addControl(this.hitFlash);
+
+    // water: blue edge tint + warning (engine flooding)
+    this.waterGlow = new Rectangle();
+    this.waterGlow.width = "100%";
+    this.waterGlow.height = "100%";
+    this.waterGlow.thickness = 40;
+    this.waterGlow.color = "#2aa8ff";
+    this.waterGlow.background = "transparent";
+    this.waterGlow.alpha = 0;
+    this.waterGlow.isVisible = false;
+    this.waterGlow.isHitTestVisible = false;
+    adt.addControl(this.waterGlow);
+    this.waterBox = box(900, 100);
+    this.waterBox.horizontalAlignment = C;
+    this.waterBox.verticalAlignment = MID;
+    this.waterBox.top = "-190px";
+    this.waterBox.isVisible = false;
+    adt.addControl(this.waterBox);
+    this.waterBox.addControl(text("WATER  -  ENGINE FLOODING", 56, { h: C, top: 0, italic: true, weight: "800", color: "#6cc8ff", width: "900px", height: "70px" }));
+
+    // wrecked banner (centre)
+    this.wreckBox = box(1000, 260);
+    this.wreckBox.verticalAlignment = MID;
+    this.wreckBox.top = "-60px";
+    this.wreckBox.isVisible = false;
+    adt.addControl(this.wreckBox);
+    this.wreckBox.addControl(text("WRECKED", 170, { h: C, top: 0, italic: true, weight: "800", color: "#ff4a3a", width: "1000px", height: "200px" }));
+    this.wreckSub = text("", 64, { h: C, top: 190, italic: true, color: WHITE, width: "1000px", height: "76px" });
+    this.wreckBox.addControl(this.wreckSub);
+
     // ---------------- fps (top-left, under the slot) ----------------
     this.fpsText = text("", 20, { h: L, top: 214, left: 44, color: DIM, width: "160px", height: "26px", weight: "600" });
     adt.addControl(this.fpsText);
@@ -452,13 +615,109 @@ export class Hud {
       this.posOf.text = `/ ${s.totalCars}`;
     }
 
+    this.updateHealth(s);
     this.updateRaceFlow(s);
-    this.minimap.update();
+    this.updateWarnings(s);
+    this.minimap.update(s.nextCheckpoint, s.missedCheckpoint);
 
     const fps = Math.round(s.fps);
     if (fps !== this.lastFps) {
       this.lastFps = fps;
       this.fpsText.text = `${fps} FPS`;
+    }
+  }
+
+  private updateHealth(s: HudState): void {
+    const now = performance.now();
+    const frac = Math.min(Math.max(s.health / s.maxHealth, 0), 1);
+    const pct = Math.round(frac * 200) / 2;
+    if (this.lastHealth >= 0 && s.health < this.lastHealth - 0.5) this.flashUntil = now + 450;
+    if (s.health > this.lastHealth + 0.5 || this.lastHealth < 0) this.flashUntil = Math.min(this.flashUntil, now);
+    this.lastHealth = s.health;
+    const hpLabel = `HP ${s.wrecked ? 0 : Math.ceil(s.health)}`;
+    if (hpLabel !== this.healthText.text) this.healthText.text = hpLabel;
+    if (pct !== this.lastHealthPct) {
+      this.lastHealthPct = pct;
+      this.healthFill.width = `${pct}%`;
+      this.healthFill.background = frac > 0.5 ? "#4ade80" : frac > 0.25 ? "#ffb02e" : "#ff4a3a";
+    }
+    const left = this.flashUntil - now;
+    const flashing = left > 0;
+    if (flashing !== this.hitFlash.isVisible) this.hitFlash.isVisible = flashing;
+    if (flashing) this.hitFlash.alpha = 0.45 * Math.min(1, left / 450);
+    this.healthText.color = flashing ? "#ff8a7a" : DIM;
+
+    // wrecked banner + respawn countdown
+    if (s.wrecked !== this.wreckBox.isVisible) this.wreckBox.isVisible = s.wrecked;
+    if (s.wrecked) {
+      const sub = `Respawning in ${Math.max(1, Math.ceil(s.wreckRespawnIn))}...`;
+      if (sub !== this.lastWreckSub) {
+        this.lastWreckSub = sub;
+        this.wreckSub.text = sub;
+      }
+    }
+
+    // water warning
+    const flooding = !s.wrecked && s.waterDepth > TUNING.damage.water.damageDepth;
+    if (flooding !== this.waterBox.isVisible) {
+      this.waterBox.isVisible = flooding;
+      this.waterGlow.isVisible = flooding;
+    }
+    if (flooding) {
+      const blink = 0.7 + 0.3 * Math.sin(now / 150);
+      this.waterBox.alpha = blink;
+      this.waterGlow.alpha = 0.16 * blink;
+    }
+  }
+
+  private updateWarnings(s: HudState): void {
+    const racing = s.phase === "racing";
+
+    // boundary glow
+    const g = racing ? Math.round(Math.min(Math.max(s.boundaryGlow, 0), 1) * 20) / 20 : 0;
+    if (g !== this.lastGlow) {
+      this.lastGlow = g;
+      this.glowOuter.isVisible = g > 0;
+      this.glowInner.isVisible = g > 0;
+      this.glowOuter.alpha = g * 0.22;
+      this.glowInner.alpha = g * 0.5;
+    }
+
+    // checkpoint flash
+    const ev = s.checkpoint;
+    const age = ev ? s.raceTime - ev.time : Infinity;
+    if (racing && ev && ev.index !== 0 && age >= 0 && age < CP_FLASH_SECONDS) {
+      if (ev.serial !== this.lastCpSerial) {
+        this.lastCpSerial = ev.serial;
+        this.cpText.text = `CHECKPOINT  ${formatTime(ev.time)}`;
+        const d = ev.delta;
+        if (d === null) {
+          this.cpDelta.text = "";
+        } else {
+          this.cpDelta.text = `${d < 0 ? "-" : "+"}${Math.abs(d).toFixed(3)}`;
+          this.cpDelta.color = d < 0 ? "#4ade80" : "#ff5a4d";
+        }
+      }
+      this.cpBox.isVisible = true;
+      this.cpBox.alpha = Math.min(1, (CP_FLASH_SECONDS - age) / 0.4);
+    } else if (this.cpBox.isVisible) {
+      this.cpBox.isVisible = false;
+    }
+
+    // missed checkpoint / wrong way (blinking)
+    const blink = 0.65 + 0.35 * Math.sin(performance.now() / 120);
+    const missed = racing && s.missedCheckpoint;
+    if (missed !== this.missedBox.isVisible) this.missedBox.isVisible = missed;
+    if (missed) this.missedBox.alpha = blink;
+    const wrong = racing && s.wrongWay;
+    if (wrong !== this.wrongBox.isVisible) this.wrongBox.isVisible = wrong;
+    if (wrong) {
+      this.wrongBox.alpha = blink;
+      const top = missed ? "450px" : "300px";
+      if (top !== this.lastWrongTop) {
+        this.lastWrongTop = top;
+        this.wrongBox.top = top;
+      }
     }
   }
 

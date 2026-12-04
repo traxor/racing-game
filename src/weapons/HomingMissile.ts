@@ -207,6 +207,7 @@ export class HomingMissile implements Weapon {
           if (d < T.explosionRadius) {
             const f = (1 - d / T.explosionRadius) * T.splashFactor;
             car.body.applyImpulse(dirI.scale(T.explosionImpulse * f), car.position);
+            car.ignoreImpact(2); // the shove is not a crash
           }
         }
       }

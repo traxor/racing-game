@@ -20,6 +20,8 @@ export interface GraphicsConfig {
   grass: boolean;
   /** Hardware scaling: 1 = native, 0.5 = half resolution. */
   renderScale: number;
+  /** Tyre skid marks on the road. */
+  skidMarks: boolean;
   /** Post-processing pipeline at all (debug ?off=post). */
   post: boolean;
 }
@@ -27,19 +29,19 @@ export interface GraphicsConfig {
 export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
   low: {
     preset: "low", shadows: "low", ssao: false, bloom: false, motionBlur: false, antiAliasing: "fxaa",
-    gpuParticles: false, sceneryDensity: 0.4, grass: false, renderScale: 0.75, post: true,
+    gpuParticles: false, sceneryDensity: 0.4, grass: false, renderScale: 0.75, skidMarks: false, post: true,
   },
   medium: {
     preset: "medium", shadows: "medium", ssao: false, bloom: true, motionBlur: false, antiAliasing: "fxaa",
-    gpuParticles: true, sceneryDensity: 0.7, grass: true, renderScale: 1, post: true,
+    gpuParticles: true, sceneryDensity: 0.7, grass: true, renderScale: 1, skidMarks: true, post: true,
   },
   high: {
     preset: "high", shadows: "high", ssao: true, bloom: true, motionBlur: true, antiAliasing: "msaa",
-    gpuParticles: true, sceneryDensity: 1, grass: true, renderScale: 1, post: true,
+    gpuParticles: true, sceneryDensity: 1, grass: true, renderScale: 1, skidMarks: true, post: true,
   },
   ultra: {
     preset: "ultra", shadows: "high", ssao: true, bloom: true, motionBlur: true, antiAliasing: "msaa",
-    gpuParticles: true, sceneryDensity: 1.5, grass: true, renderScale: 1, post: true,
+    gpuParticles: true, sceneryDensity: 1.5, grass: true, renderScale: 1, skidMarks: true, post: true,
   },
 };
 

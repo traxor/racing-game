@@ -7,8 +7,12 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 **Status:** vertical slice done, plus v2:
 - **Menu (HTML overlay):** single player with map selection, a multiplayer placeholder, graphics/audio/controls settings, pause and results.
 - **Three maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls).
-- **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs.
+- **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs; fading skid marks when sliding: rubber on asphalt, soil ruts on grass/dirt (`effects/SkidMarks.ts`, `?off=skidMarks`).
 - **Gameplay:** one procedural coupe, a homing missile and three parked dummy cars. No AI opponents yet.
+- **Open run-off:** no track walls; grass is drivable but slower, trees/rocks are solid, an invisible boundary wall
+  surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
+- **Damage:** cars have health; crashes and missiles cost HP, deep water floods the engine, and a wrecked car
+  respawns at the last checkpoint after 2.5 s.
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/PLAN-v2.md` (app, maps, track, settings).

@@ -3,7 +3,7 @@
 // then filtered by road distance, slope, water and terrain bounds.
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { MapDefinition, SceneryKind, SceneryRule } from "../maps/types";
-import type { TrackLayout } from "../track/TrackLayout";
+import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
 import { makeRng } from "./MeshData";
 
 export interface SceneryInstance {
@@ -23,6 +23,9 @@ export interface SceneryInstance {
   /** Geometry variant seed. */
   variant: number;
 }
+
+/** What placement needs from a track (Track provides it before it is a complete TrackLayout). */
+export type PlacementTrack = Pick<TrackLayout, "waypoints" | "halfWidth" | "distanceToRoad" | "heightAt">;
 
 export type PlacementResult = Map<SceneryKind, SceneryInstance[]>;
 
@@ -65,8 +68,198 @@ function tintFor(kind: SceneryKind, surface: MapDefinition["terrain"]["surface"]
   }
 }
 
+/** Kinds with colliders (inside the boundary). Rocks only above SOLID_ROCK_MIN_SCALE. */
+export const SOLID_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["conifer", "broadleaf", "deadTree", "rock"]);
+export const SOLID_ROCK_MIN_SCALE = 0.7;
+/** Distance kept between a solid object's collider and the road edge, metres. */
+const SOLID_ROAD_GAP = 1.2;
+/** No solid trees/rocks within this distance of the water: the lake can be driven into (and a trunk
+ *  must not sit on every approach), so its shore is an open beach. */
+const SHORE_CLEAR = 40;
+
+/** Water (ground below `level`) within SHORE_CLEAR of (x, z): probes 8 directions every 10 m. */
+function nearWater(ground: (x: number, z: number) => number, level: number, x: number, z: number): boolean {
+  for (let a = 0; a < 8; a++) {
+    const dx = Math.cos((a * Math.PI) / 4);
+    const dz = Math.sin((a * Math.PI) / 4);
+    for (let d = 10; d <= SHORE_CLEAR; d += 10) if (ground(x + dx * d, z + dz * d) < level) return true;
+  }
+  return false;
+}
+
+/** Collider sizes per kind at instance scale 1 (headless has no model bounds; these match the rendered
+ *  trunk / rock_09 / dead_tree models, see Scenery.ts BASE_HEIGHT / BASE_LENGTH). */
+const SOLID_SIZE = {
+  conifer: { radius: 0.34, height: 6 },
+  broadleaf: { radius: 0.32, height: 5 },
+  // rock_09 normalised to 1.6 m high is about 3.6 x 7.1 m (long axis = model z); collider ~0.85 of that
+  rock: { across: 1.55, along: 3.0, height: 1.6 },
+  // dead_tree.glb normalised to 5 m long (model x), about 0.5 m thick
+  deadTree: { length: 5, radius: 0.3, height: 0.6 },
+};
+
+function solidObstacle(kind: SceneryKind, inst: SceneryInstance): SolidObstacle {
+  const s = inst.scale;
+  switch (kind) {
+    case "rock": {
+      const z = SOLID_SIZE.rock;
+      return { kind, x: inst.x, y: inst.y, z: inst.z, radius: z.across * s, halfAlong: z.along * s, height: z.height * s, heading: inst.yaw };
+    }
+    case "deadTree": {
+      const z = SOLID_SIZE.deadTree;
+      // model x axis after RotationY(yaw) is (cos yaw, -sin yaw): heading = yaw + PI / 2
+      return { kind, x: inst.x, y: inst.y, z: inst.z, radius: z.radius * s, height: z.height * s, length: z.length * s, heading: inst.yaw + Math.PI / 2 };
+    }
+    default: {
+      const z = SOLID_SIZE[kind as "conifer" | "broadleaf"];
+      return { kind, x: inst.x, y: inst.y, z: inst.z, radius: z.radius * s, height: z.height * s };
+    }
+  }
+}
+
+/** Farthest reach of a collider from its centre, metres. */
+function solidExtent(o: SolidObstacle): number {
+  if (o.length !== undefined) return o.length / 2 + o.radius;
+  if (o.halfAlong !== undefined) return Math.hypot(o.radius, o.halfAlong);
+  return o.radius;
+}
+
+function isSolid(kind: SceneryKind, scale: number): boolean {
+  return SOLID_KINDS.has(kind) && (kind !== "rock" || scale >= SOLID_ROCK_MIN_SCALE);
+}
+
+/**
+ * Seeded scatter of one rule on a jittered grid near the track. `accept` sees each candidate that passed
+ * the road/slope/water/terrain filters (with its distance to the road) and decides whether it is kept.
+ */
+function scatter(
+  track: PlacementTrack,
+  map: MapDefinition,
+  rule: SceneryRule,
+  ruleIdx: number,
+  density: number,
+  maxRoadDistance: number,
+  ground: (x: number, z: number) => number,
+  accept: (inst: SceneryInstance, roadDistance: number) => boolean,
+): SceneryInstance[] {
+  const list: SceneryInstance[] = [];
+  const half = map.terrain.size / 2 - 4;
+  const water = map.terrain.waterLevel;
+  const rnd = makeRng(hashString(map.id) ^ Math.imul(ruleIdx + 1, 0x9e3779b1));
+  const maxSlope = rule.maxSlope ?? Math.PI / 5;
+  const reach = track.halfWidth + maxRoadDistance + CELL;
+  const cells = new Set<number>();
+  const key = (cx: number, cz: number): number => (cx + 4096) * 8192 + (cz + 4096);
+  for (const w of track.waypoints) {
+    const x0 = Math.floor((w.x - reach) / CELL);
+    const x1 = Math.floor((w.x + reach) / CELL);
+    const z0 = Math.floor((w.z - reach) / CELL);
+    const z1 = Math.floor((w.z + reach) / CELL);
+    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) cells.add(key(cx, cz));
+  }
+  const sorted = [...cells].sort((a, b) => a - b);
+  const perCell = (rule.density * density * CELL * CELL) / 10000;
+  const variants = VARIANTS[rule.kind];
+  for (const k of sorted) {
+    const cx = Math.floor(k / 8192) - 4096;
+    const cz = (k % 8192) - 4096;
+    let n = Math.floor(perCell);
+    if (rnd() < perCell - n) n++;
+    for (let i = 0; i < n; i++) {
+      const x = (cx + rnd()) * CELL;
+      const z = (cz + rnd()) * CELL;
+      // consume the random numbers unconditionally so rejections don't shift later placements
+      const rYaw = rnd();
+      const rScale = rnd();
+      const rTilt1 = rnd();
+      const rTilt2 = rnd();
+      const rVar = rnd();
+      const [tr, tg, tb] = tintFor(rule.kind, map.terrain.surface, rnd);
+      if (Math.abs(x) > half || Math.abs(z) > half) continue;
+      const d = track.distanceToRoad(x, z);
+      if (d < Math.max(rule.minRoadDistance, 0.2) || d > maxRoadDistance) continue;
+      const y = ground(x, z);
+      if (water !== undefined && y < water + 0.4) continue;
+      const sx = (ground(x + SLOPE_STEP, z) - ground(x - SLOPE_STEP, z)) / (2 * SLOPE_STEP);
+      const sz = (ground(x, z + SLOPE_STEP) - ground(x, z - SLOPE_STEP)) / (2 * SLOPE_STEP);
+      if (Math.atan(Math.hypot(sx, sz)) > maxSlope) continue;
+      const tiltAmp = rule.kind === "rock" ? 0.25 : rule.kind === "deadTree" ? 0.12 : rule.kind === "grass" ? 0.1 : 0.03;
+      const inst: SceneryInstance = {
+        x,
+        y,
+        z,
+        yaw: rYaw * Math.PI * 2,
+        scale: rule.scale[0] + (rule.scale[1] - rule.scale[0]) * rScale,
+        tiltX: (rTilt1 - 0.5) * 2 * tiltAmp,
+        tiltZ: (rTilt2 - 0.5) * 2 * tiltAmp,
+        r: tr,
+        g: tg,
+        b: tb,
+        variant: Math.min(variants - 1, Math.floor(rVar * variants)),
+      };
+      if (!accept(inst, d)) continue;
+      list.push(inst);
+      if (list.length >= MAX_PER_RULE) break;
+    }
+  }
+  return list;
+}
+
+/** Gameplay placement: the solid trees and rocks inside the boundary. `obstacles[i]` is the collider of
+ *  `instances[i]` (the renderer draws exactly these instances). */
+export interface SolidPlacement {
+  obstacles: SolidObstacle[];
+  instances: SceneryInstance[];
+  kinds: SceneryKind[];
+}
+
+const solidCache = new WeakMap<object, SolidPlacement>();
+/** Memo across Track instances of the same map (the placement is a pure function of the map). */
+const solidByMap = new Map<string, SolidPlacement>();
+
+/**
+ * Solid scenery for a map: kinds in SOLID_KINDS (rocks above SOLID_ROCK_MIN_SCALE) within
+ * map.boundary.distance of the road, at density 1 regardless of graphics. Pure and deterministic (no
+ * Babylon scene), so the headless sim builds the same colliders as the browser. Memoised per track.
+ */
+export function solidPlacement(track: PlacementTrack, map: MapDefinition, terrainHeight?: (x: number, z: number) => number): SolidPlacement {
+  const cached = solidCache.get(track);
+  if (cached) return cached;
+  const byMap = solidByMap.get(map.id);
+  if (byMap) {
+    solidCache.set(track, byMap);
+    return byMap;
+  }
+  const ground = terrainHeight ?? ((x: number, z: number) => track.heightAt(x, z));
+  const out: SolidPlacement = { obstacles: [], instances: [], kinds: [] };
+  const D = map.boundary.distance;
+  map.scenery.forEach((rule, ruleIdx) => {
+    if (!SOLID_KINDS.has(rule.kind)) return;
+    const water = map.terrain.waterLevel;
+    const list = scatter(track, map, rule, ruleIdx, 1, Math.min(rule.maxRoadDistance, D), ground, (inst, dr) => {
+      if (!isSolid(rule.kind, inst.scale)) return false;
+      if (water !== undefined && nearWater(ground, water, inst.x, inst.z)) return false;
+      return dr >= SOLID_ROAD_GAP + solidExtent(solidObstacle(rule.kind, inst));
+    });
+    for (const inst of list) {
+      out.instances.push(inst);
+      out.obstacles.push(solidObstacle(rule.kind, inst));
+      out.kinds.push(rule.kind);
+    }
+  });
+  solidCache.set(track, out);
+  solidByMap.set(map.id, out);
+  return out;
+}
+
+/**
+ * Decoration placement for the renderer, scaled by graphics.sceneryDensity: everything that is not a
+ * collider (bushes, grass, small rocks, and the solid kinds outside the boundary), plus the solid
+ * instances themselves (from solidPlacement, always at full density, so low graphics keeps every tree
+ * you can hit). sceneryDensity 0 = no scenery at all.
+ */
 export function placeScenery(
-  track: TrackLayout,
+  track: PlacementTrack,
   map: MapDefinition,
   graphics: GraphicsConfig,
   terrainHeight?: (x: number, z: number) => number,
@@ -75,69 +268,20 @@ export function placeScenery(
   const density = graphics.sceneryDensity;
   if (density <= 0) return out;
   const ground = terrainHeight ?? ((x: number, z: number) => track.heightAt(x, z));
-  const half = map.terrain.size / 2 - 4;
-  const water = map.terrain.waterLevel;
-  const seedBase = hashString(map.id);
-
-  map.scenery.forEach((rule: SceneryRule, ruleIdx) => {
+  const D = map.boundary.distance;
+  map.scenery.forEach((rule, ruleIdx) => {
     if (rule.kind === "grass" && !graphics.grass) return;
-    const rnd = makeRng(seedBase ^ Math.imul(ruleIdx + 1, 0x9e3779b1));
-    const maxSlope = rule.maxSlope ?? Math.PI / 5;
-    const reach = track.halfWidth + rule.maxRoadDistance + CELL;
-    const cells = new Set<number>();
-    const key = (cx: number, cz: number): number => (cx + 4096) * 8192 + (cz + 4096);
-    for (const w of track.waypoints) {
-      const x0 = Math.floor((w.x - reach) / CELL);
-      const x1 = Math.floor((w.x + reach) / CELL);
-      const z0 = Math.floor((w.z - reach) / CELL);
-      const z1 = Math.floor((w.z + reach) / CELL);
-      for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) cells.add(key(cx, cz));
-    }
-    const sorted = [...cells].sort((a, b) => a - b);
-    const perCell = (rule.density * density * CELL * CELL) / 10000;
-    const list = out.get(rule.kind) ?? [];
-    const variants = VARIANTS[rule.kind];
-    for (const k of sorted) {
-      const cx = Math.floor(k / 8192) - 4096;
-      const cz = (k % 8192) - 4096;
-      let n = Math.floor(perCell);
-      if (rnd() < perCell - n) n++;
-      for (let i = 0; i < n; i++) {
-        const x = (cx + rnd()) * CELL;
-        const z = (cz + rnd()) * CELL;
-        // consume the random numbers unconditionally so rejections don't shift later placements
-        const rYaw = rnd();
-        const rScale = rnd();
-        const rTilt1 = rnd();
-        const rTilt2 = rnd();
-        const rVar = rnd();
-        const [tr, tg, tb] = tintFor(rule.kind, map.terrain.surface, rnd);
-        if (Math.abs(x) > half || Math.abs(z) > half) continue;
-        const d = track.distanceToRoad(x, z);
-        if (d < Math.max(rule.minRoadDistance, 0.2) || d > rule.maxRoadDistance) continue;
-        const y = ground(x, z);
-        if (water !== undefined && y < water + 0.4) continue;
-        const sx = (ground(x + SLOPE_STEP, z) - ground(x - SLOPE_STEP, z)) / (2 * SLOPE_STEP);
-        const sz = (ground(x, z + SLOPE_STEP) - ground(x, z - SLOPE_STEP)) / (2 * SLOPE_STEP);
-        if (Math.atan(Math.hypot(sx, sz)) > maxSlope) continue;
-        const tiltAmp = rule.kind === "rock" ? 0.25 : rule.kind === "deadTree" ? 0.12 : rule.kind === "grass" ? 0.1 : 0.03;
-        list.push({
-          x,
-          y,
-          z,
-          yaw: rYaw * Math.PI * 2,
-          scale: rule.scale[0] + (rule.scale[1] - rule.scale[0]) * rScale,
-          tiltX: (rTilt1 - 0.5) * 2 * tiltAmp,
-          tiltZ: (rTilt2 - 0.5) * 2 * tiltAmp,
-          r: tr,
-          g: tg,
-          b: tb,
-          variant: Math.min(variants - 1, Math.floor(rVar * variants)),
-        });
-        if (list.length >= MAX_PER_RULE) break;
-      }
-    }
+    const list = scatter(track, map, rule, ruleIdx, density, rule.maxRoadDistance, ground, (inst, dr) =>
+      !SOLID_KINDS.has(rule.kind) ? true : dr > D || !isSolid(rule.kind, inst.scale),
+    );
     out.set(rule.kind, list);
+  });
+  const solid = solidPlacement(track, map, terrainHeight);
+  solid.instances.forEach((inst, i) => {
+    const kind = solid.kinds[i]!;
+    const list = out.get(kind) ?? [];
+    list.push(inst);
+    out.set(kind, list);
   });
   return out;
 }

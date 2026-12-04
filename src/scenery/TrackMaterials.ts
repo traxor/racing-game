@@ -25,6 +25,7 @@ export interface TrackVisuals {
   kerbs?: MeshOrMeshes;
   barriers?: MeshOrMeshes;
   bridges?: MeshOrMeshes;
+  pads?: MeshOrMeshes;
   terrain?: MeshOrMeshes;
   water?: MeshOrMeshes;
 }
@@ -125,7 +126,7 @@ export async function dressTrack(
   };
 
   // ---------------------------------------------------------------- road
-  if (list(visuals.road).length) {
+  if (list(visuals.road).length || list(visuals.pads).length) {
     const m = pbr("roadMat", [1, 1, 1], 0.9);
     const d = tex(set("asphalt_02").d);
     const n = tex(set("asphalt_02").n);
@@ -141,6 +142,7 @@ export async function dressTrack(
     }
     m.environmentIntensity = 0.8;
     apply(visuals.road, m, true);
+    apply(visuals.pads, m, true);
   }
 
   if (list(visuals.lines).length) {

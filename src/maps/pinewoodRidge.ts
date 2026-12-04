@@ -93,6 +93,8 @@ export const PINEWOOD_RIDGE: MapDefinition = {
   pickups: [at(1690, -2), at(690, 0), at(2230, 2)],
   boostPads: [at(2120), at(330)],
   bridges: [{ from: DECK - 90, to: DECK + 90 }],
+  barriers: false,
+  boundary: { distance: 45 },
   theme: {
     sunDirection: [-0.5837, -0.7466, 0.3191], // sun at the HDR's own elevation (48.3 deg), azimuth 118.7 deg
     sunColor: [1.0, 0.88, 0.72],

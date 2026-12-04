@@ -24,6 +24,11 @@ export class Minimap extends Rectangle {
   private readonly size: number;
   private readonly opts: HudOptions;
   private readonly road: Path2D;
+  private readonly boundaryPath = new Path2D();
+  private readonly gatePx: Pt[];
+  private nextGate = 0;
+  private gateMissed = false;
+  private pulseStep = 0;
   private readonly bridgePaths: Path2D[] = [];
   private readonly roadOuter: number;
   private readonly roadInner: number;
@@ -102,6 +107,16 @@ export class Minimap extends Rectangle {
       this.bridgePaths.push(closed(i0, i1));
     }
 
+    for (const loop of opts.boundary) {
+      loop.forEach((q, i) => {
+        const m = this.toMap(q.x, q.z);
+        if (i === 0) this.boundaryPath.moveTo(m.x, m.y);
+        else this.boundaryPath.lineTo(m.x, m.y);
+      });
+      if (loop.length > 0) this.boundaryPath.closePath();
+    }
+    this.gatePx = opts.checkpoints.map((g) => this.toMap(g.x, g.z));
+
     const mapWidth = opts.roadHalfWidth * 2 * this.k;
     this.roadInner = Math.min(Math.max(mapWidth, 5), 9);
     this.roadOuter = this.roadInner + 4;
@@ -132,8 +147,19 @@ export class Minimap extends Rectangle {
   }
 
   /** Re-read live markers; marks the control dirty only when something visibly changed. */
-  update(): void {
+  update(nextCheckpoint = 0, missed = false): void {
     let dirty = false;
+    if (nextCheckpoint !== this.nextGate || missed !== this.gateMissed) {
+      this.nextGate = nextCheckpoint;
+      this.gateMissed = missed;
+      dirty = true;
+    }
+    // the pulsing ring of the next gate redraws about 12 times a second
+    const step = Math.floor(performance.now() / 85);
+    if (step !== this.pulseStep && this.gatePx.length > 0) {
+      this.pulseStep = step;
+      dirty = true;
+    }
     const { pickups, cars } = this.opts;
     for (let i = 0; i < pickups.length; i++) {
       const a = pickups[i]!.active;
@@ -172,6 +198,11 @@ export class Minimap extends Rectangle {
     context.lineJoin = "round";
     setCap(context, "round");
 
+    // boundary: thin outline of the invisible wall
+    context.strokeStyle = "rgba(255,110,80,0.45)";
+    context.lineWidth = 1.25;
+    context.stroke(this.boundaryPath);
+
     // road: dark outline, then lighter inner stroke
     context.strokeStyle = "rgba(10,14,22,0.95)";
     context.lineWidth = this.roadOuter;
@@ -204,6 +235,22 @@ export class Minimap extends Rectangle {
     context.stroke();
     context.setLineDash([]);
     setCap(context, "round");
+
+    // next gate: pulsing ring (red when missed)
+    const gp = this.gatePx[this.nextGate];
+    if (gp) {
+      const ph = (this.pulseStep % 12) / 12;
+      const red = this.gateMissed;
+      context.beginPath();
+      context.arc(gp.x, gp.y, 4 + ph * 6, 0, Math.PI * 2);
+      context.strokeStyle = red ? `rgba(255,70,60,${1 - ph * 0.6})` : `rgba(127,212,255,${1 - ph * 0.7})`;
+      context.lineWidth = 2;
+      context.stroke();
+      context.beginPath();
+      context.arc(gp.x, gp.y, 3, 0, Math.PI * 2);
+      context.fillStyle = red ? "#ff463c" : "#bfe8ff";
+      context.fill();
+    }
 
     // boost pads: orange chevrons along the heading (0 = up, clockwise positive)
     context.strokeStyle = ACCENT;

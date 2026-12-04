@@ -5,6 +5,7 @@
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { PhysicsAggregate } from "@babylonjs/core/Physics/v2/physicsAggregate";
 import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { PhysicsMotionType, PhysicsShapeType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
@@ -16,6 +17,8 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
+import type { BoundaryContour } from "./Boundary";
+import { markRoadBody } from "./RoadSurface";
 import type { Terrain } from "./Terrain";
 import { newHit } from "./TrackSpline";
 import type { TrackSpline } from "./TrackSpline";
@@ -28,6 +31,8 @@ export interface TrackVisuals {
   kerbs: Mesh[];
   barriers: Mesh[];
   bridges: Mesh[];
+  /** Paved terrain areas (TerrainSpec.paved), drawn with the road material. */
+  pads: Mesh[];
   terrain: Mesh | null;
   water: Mesh | null;
 }
@@ -37,7 +42,15 @@ export interface BuilderOptions {
   lite?: boolean;
   /** false: build no Havok bodies (menu backdrop: visuals only, the scene has no physics). Default true. */
   colliders?: boolean;
+  /** Invisible boundary wall: contours (src/track/Boundary.ts) become tall thin WALL boxes. */
+  boundary?: { contours: readonly BoundaryContour[]; height: number };
 }
+
+/** Boundary wall boxes: piece length, thickness (thick enough that a fast car cannot tunnel) and how far
+ *  they reach below the lowest terrain under the piece. */
+const WALL_PIECE = 8;
+const WALL_THICKNESS = 1.6;
+const WALL_SKIRT = 3;
 
 const ASPHALT_V_METRES = 8;
 
@@ -150,14 +163,17 @@ export class TrackBuilder {
       kerbs: [],
       barriers: [],
       bridges: [],
+      pads: [],
       terrain: terrain.mesh,
       water: terrain.water,
     };
-    if (barriers) this.buildBarriers();
+    this.buildBarriers(barriers);
     this.buildBridgeDecks();
+    if (opts.boundary) this.buildBoundaryWall(opts.boundary.contours, opts.boundary.height);
     if (!opts.lite) {
       this.buildLines();
       this.buildKerbs();
+      this.buildPads(terrain);
     }
     this.finishWalls();
   }
@@ -171,6 +187,17 @@ export class TrackBuilder {
     if (emissive) m.emissiveColor = emissive;
     this.materials.push(m);
     return m;
+  }
+
+  /** Flat asphalt quads over the paved areas, just under the road ribbon (flat terrain only: the test oval). */
+  private buildPads(terrain: Terrain): void {
+    for (const [i, r] of (terrain.spec.paved ?? []).entries()) {
+      const cx = (r.minX + r.maxX) / 2;
+      const cz = (r.minZ + r.maxZ) / 2;
+      const pad = MeshBuilder.CreateGround(`pad${i}`, { width: r.maxX - r.minX, height: r.maxZ - r.minZ }, this.scene);
+      pad.position.set(cx, terrain.terrainHeight(cx, cz) + 0.03, cz);
+      this.visuals.pads.push(this.track(pad));
+    }
   }
 
   private track(mesh: Mesh, receive = true): Mesh {
@@ -226,6 +253,7 @@ export class TrackBuilder {
     );
     agg.shape.filterMembershipMask = CollisionGroup.GROUND;
     agg.shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE;
+    markRoadBody(agg.body);
     this.aggregates.push(agg);
     return road;
   }
@@ -334,7 +362,8 @@ export class TrackBuilder {
 
   // ------------------------------------------------------------------ barriers
 
-  private buildBarriers(): void {
+  /** `all`: barriers along the whole road. Otherwise only the bridge parapets. */
+  private buildBarriers(all: boolean): void {
     const sp = this.sp;
     const K = this.K;
     const wallH = TUNING.track.wallHeight;
@@ -351,6 +380,10 @@ export class TrackBuilder {
           let b = a;
           while (b < K && this.isBridge[b + 1] === kind) b++;
           b = Math.min(K, b + 1);
+          if (!all && !kind) {
+            a = b;
+            continue;
+          }
           const h = kind ? wallH + 0.15 : wallH;
           const inner = (k: number): number => side * sp.hw[k]!;
           const outer = (k: number): number => side * (sp.hw[k]! + t);
@@ -382,6 +415,7 @@ export class TrackBuilder {
     for (const side of [-1, 1]) {
       for (let i = 0; i < K; i += step) {
         const i2 = i + step;
+        if (!all && !this.isBridge[i] && !this.isBridge[Math.min(K, i2)]) continue;
         const k0 = sp.wrap(i);
         const k1 = sp.wrap(i2);
         const lat0 = side * (sp.hw[k0]! + t / 2);
@@ -406,6 +440,45 @@ export class TrackBuilder {
           wallH + 0.4,
           len * 1.25 + 0.2,
         );
+      }
+    }
+  }
+
+  /** The invisible boundary: thin boxes along every contour (terrain height + `height`), in the wall compound. */
+  private buildBoundaryWall(contours: readonly BoundaryContour[], height: number): void {
+    if (this.opts.colliders === false) return;
+    const ground = (x: number, z: number): number => this.terrain.terrainHeight(x, z);
+    for (const c of contours) {
+      for (let i = 0; i < c.length; i++) {
+        const a = c[i]!;
+        const b = c[(i + 1) % c.length]!;
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        if (len < 1e-3) continue;
+        const pieces = Math.max(1, Math.ceil(len / WALL_PIECE));
+        const dx = (b.x - a.x) / len;
+        const dz = (b.z - a.z) / len;
+        for (let k = 0; k < pieces; k++) {
+          const t0 = (k / pieces) * len;
+          const t1 = ((k + 1) / pieces) * len;
+          let lo = Infinity;
+          let hi = -Infinity;
+          for (const t of [t0, (t0 + t1) / 2, t1]) {
+            const y = ground(a.x + dx * t, a.z + dz * t);
+            lo = Math.min(lo, y);
+            hi = Math.max(hi, y);
+          }
+          const bottom = lo - WALL_SKIRT;
+          const top = hi + height;
+          const tm = (t0 + t1) / 2;
+          this.addWallBox(
+            [a.x + dx * tm, (bottom + top) / 2, a.z + dz * tm],
+            [dx, 0, dz],
+            [0, 1, 0],
+            WALL_THICKNESS,
+            top - bottom,
+            t1 - t0 + 0.4,
+          );
+        }
       }
     }
   }

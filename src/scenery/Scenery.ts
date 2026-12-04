@@ -8,6 +8,7 @@
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { OccluderFadePlugin, OccluderFadeState } from "./OccluderFadePlugin";
 import type { Material } from "@babylonjs/core/Materials/material";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import type { Scene } from "@babylonjs/core/scene";
@@ -17,7 +18,7 @@ import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, SceneryKind } from "../maps/types";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { MeshData } from "./MeshData";
-import { placeScenery, VARIANTS } from "./Placement";
+import { placeScenery, solidPlacement, VARIANTS } from "./Placement";
 import type { SceneryInstance } from "./Placement";
 import { createSceneryMaterials } from "./SceneryMaterials";
 import type { SceneryMaterials } from "./SceneryMaterials";
@@ -78,6 +79,9 @@ export interface Scenery {
   readonly casters: readonly AbstractMesh[];
   /** Registers/unregisters nearby chunks as casters on this generator as the camera moves. */
   setShadowGenerator(sg: ShadowGenerator | null): void;
+  /** Camera-only fade of trees/rocks between `camera` and the car (`focus`, a point on the car); call every
+   *  frame before rendering. null turns it off (menu backdrop). See OccluderFadePlugin. */
+  setCameraFade(focus: { x: number; y: number; z: number } | null, camera?: { x: number; y: number; z: number }): void;
   stats(): SceneryStats;
   dispose(): void;
 }
@@ -118,6 +122,8 @@ export async function buildScenery(
   terrainHeight?: (x: number, z: number) => number,
 ): Promise<Scenery> {
   const placed = placeScenery(track, map, graphics, terrainHeight);
+  // solid instances (they have colliders): exactly as placed, never culled by the road-overlap check below
+  const solidSet = new Set<SceneryInstance>(placed.size > 0 ? solidPlacement(track, map, terrainHeight).instances : []);
   const owned: Mesh[] = [];
   const casters: Mesh[] = [];
   const chunks: Chunk[] = [];
@@ -129,6 +135,7 @@ export async function buildScenery(
   const empty: Scenery = {
     casters,
     setShadowGenerator: () => undefined,
+    setCameraFade: () => undefined,
     stats: () => stat,
     dispose: () => undefined,
   };
@@ -213,6 +220,16 @@ export async function buildScenery(
   sceneryMats.forEach((m) => {
     if ("forceIrradianceInFragment" in m) (m as { forceIrradianceInFragment: boolean }).forceIrradianceInFragment = true;
   });
+  // Camera-only fade of everything tall enough to block the view (not grass tufts).
+  const fade = new OccluderFadeState();
+  const fadeMats = new Set<Material>();
+  for (const [kind, list] of [...templates.entries(), ...far.entries()]) {
+    if (kind === "grass") continue;
+    for (const t of [list].flat()) for (const m of t.meshes) if (m.material) fadeMats.add(m.material);
+  }
+  fadeMats.forEach((m) => {
+    if (!m.pluginManager?.getPlugin("OccluderFade")) new OccluderFadePlugin(m, fade);
+  });
   const triOf = (m: Mesh): number => m.getTotalIndices() / 3;
 
   // ---------------------------------------------------------------- bucket instances into chunks
@@ -248,7 +265,7 @@ export async function buildScenery(
     const tp = templates.get(kind)![0]!;
     const kept: SceneryInstance[] = [];
     for (const inst of list) {
-      if (BULKY.has(kind) && track.distanceToRoad(inst.x, inst.z) < Math.max(tp.ex, tp.ez) * inst.scale * 0.7) continue; // would overlap the road
+      if (BULKY.has(kind) && !solidSet.has(inst) && track.distanceToRoad(inst.x, inst.z) < Math.max(tp.ex, tp.ez) * inst.scale * 0.7) continue; // would overlap the road
       settle(inst, kind, templates.get(kind)![Math.min(inst.variant, nVar - 1)]!);
       kept.push(inst);
     }
@@ -406,6 +423,19 @@ export async function buildScenery(
       if (shadowGen) for (const c of chunks) for (const g of c.groups) setCaster(g, false);
       shadowGen = sg;
       update();
+    },
+    setCameraFade(focus, camera): void {
+      if (!focus || !camera) {
+        fade.b[3] = 0;
+        return;
+      }
+      fade.a[0] = focus.x;
+      fade.a[1] = focus.y;
+      fade.a[2] = focus.z;
+      fade.b[0] = camera.x;
+      fade.b[1] = camera.y;
+      fade.b[2] = camera.z;
+      fade.b[3] = 1;
     },
     stats: () => stat,
     dispose(): void {

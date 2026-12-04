@@ -1,24 +1,65 @@
-// RaceManager: lap counting, lap times, finish detection and race positions from track progress.
-import type { TrackLayout } from "../track/TrackLayout";
+// RaceManager: checkpoint-gated lap counting, lap times, finish detection and race positions.
+//
+// Rules (see src/track/Checkpoints.ts for the gates):
+//  - Gates must be crossed forward in order; crossing gate `next` advances it. Crossing gate 0 when next
+//    is 0 completes a lap (only if the last gate was passed since the previous lap: `armed`).
+//  - Crossing a gate further ahead forward marks the car as `missed`; nothing advances until `next` is
+//    crossed. Re-crossing a gate already passed this lap (respawned on it, spun round) does nothing.
+//  - Backward crossings do nothing. A teleport never counts as a crossing (resync).
+//  - Progress = laps + the gate interval the car is in + its position inside that interval, clamped:
+//    monotonic for a forward-driving car and immune to nearest() jumps when cutting or off-road.
+import { TUNING } from "../config/tuning";
+import { gateCrossing } from "../track/Checkpoints";
+import type { Checkpoint, TrackLayout } from "../track/TrackLayout";
 import type { Car } from "../vehicle/Car";
 
-/** A per-tick progress jump larger than this (fraction of a lap) is a teleport: resync only. */
-const TELEPORT_JUMP = 0.1;
+/** Below this speed (m/s) the wrong-way timer holds. */
+const WRONG_WAY_MIN_SPEED = 3;
+/** Dot of the velocity direction with the track direction below which the car is driving the wrong way. */
+const WRONG_WAY_DOT = -0.3;
+/** Gates farther than this (beyond their half span) from the car are skipped without the segment test. */
+const NEAR_MARGIN = 12;
+
+/** Last gate the car passed in order (HUD "CHECKPOINT +split" flash). `serial` increases per event. */
+export interface GateEvent {
+  serial: number;
+  index: number;
+  /** Race time at the gate, seconds. */
+  time: number;
+  /** Time into the lap at the gate. */
+  lapTime: number;
+  /** lapTime minus the same gate's lap time on the best lap so far, or null (no best lap yet). */
+  delta: number | null;
+}
 
 interface CarState {
-  last: number; // last progress 0..1
+  next: number;
+  /** The last gate of the lap was passed (so crossing gate 0 completes a lap). */
+  armed: boolean;
+  missed: boolean;
   lap: number;
-  /** Set by a forward crossing of the half-way point, cleared by a backward crossing/teleport. */
-  farSeen: boolean;
+  /** Cached progress in laps (see progress()). */
   p: number;
   lapTimes: number[];
   lapStart: number;
   finishTime: number | null;
   finishPosition: number;
+  wrongTimer: number;
+  wrongWay: boolean;
+  px: number;
+  py: number;
+  pz: number;
+  /** Lap time at each gate on the current lap (index = gate). */
+  splits: number[];
+  bestSplits: number[] | null;
+  bestLapTime: number;
+  event: GateEvent | null;
+  serial: number;
 }
 
 export class RaceManager {
   private readonly states = new Map<Car, CarState>();
+  private readonly gates: readonly Checkpoint[];
   private elapsed = 0;
 
   /** `totalLaps`: laps to complete to finish (default: never finishes). */
@@ -27,6 +68,7 @@ export class RaceManager {
     private readonly cars: readonly Car[],
     private totalLaps = Infinity,
   ) {
+    this.gates = track.checkpoints;
     this.reset();
   }
 
@@ -35,59 +77,98 @@ export class RaceManager {
     this.totalLaps = laps;
   }
 
+  get checkpointCount(): number {
+    return this.gates.length;
+  }
+
   reset(): void {
     this.states.clear();
     this.elapsed = 0;
     for (const car of this.cars) {
-      const p = this.track.nearest(car.position).progress;
-      this.states.set(car, {
-        last: p,
+      const s: CarState = {
+        next: 0,
+        armed: false,
+        missed: false,
         lap: 0,
-        farSeen: false,
-        p,
+        p: 0,
         lapTimes: [],
         lapStart: 0,
         finishTime: null,
         finishPosition: 0,
-      });
+        wrongTimer: 0,
+        wrongWay: false,
+        px: car.position.x,
+        py: car.position.y,
+        pz: car.position.z,
+        splits: [],
+        bestSplits: null,
+        bestLapTime: Infinity,
+        event: null,
+        serial: 0,
+      };
+      this.states.set(car, s);
+      this.syncNext(car, s, false);
     }
+  }
+
+  /** After a teleport/reset: next gate = first one ahead of the car, no missed flag, no crossing counted.
+   *  With keepRaceState only the previous position is updated. */
+  resync(car: Car, keepRaceState = false): void {
+    const s = this.states.get(car);
+    if (!s) return;
+    s.px = car.position.x;
+    s.py = car.position.y;
+    s.pz = car.position.z;
+    if (keepRaceState) return;
+    s.missed = false;
+    s.wrongTimer = 0;
+    s.wrongWay = false;
+    this.syncNext(car, s, true);
+  }
+
+  /** After putting the car back on the road at its last passed gate: new previous position (no crossing),
+   *  the missed flag and the wrong-way timer are cleared, the next gate stays. */
+  respawned(car: Car): void {
+    this.resync(car, true);
+    const s = this.states.get(car);
+    if (!s) return;
+    s.missed = false;
+    s.wrongTimer = 0;
+    s.wrongWay = false;
+  }
+
+  private syncNext(car: Car, s: CarState, armWrap: boolean): void {
+    const L = this.track.length;
+    const arc = this.track.nearest(car.position).progress * L;
+    let next = 0;
+    for (let i = 0; i < this.gates.length; i++) {
+      if (this.gates[i]!.distance > arc + 1e-6) {
+        next = i;
+        break;
+      }
+    }
+    s.next = next;
+    s.armed = next === 0 && armWrap;
+    s.p = this.computeProgress(s, arc);
   }
 
   update(dt: number): void {
     this.elapsed += dt;
     const justFinished: CarState[] = [];
+    const L = this.track.length;
     for (const car of this.cars) {
       const s = this.states.get(car)!;
       const lapBefore = s.lap;
-      const p = this.track.nearest(car.position).progress;
-      let d = p - s.last;
-      if (d > 0.5) d -= 1;
-      else if (d < -0.5) d += 1;
-      if (Math.abs(d) > TELEPORT_JUMP) {
-        s.farSeen = false; // teleport: resync, count nothing
-      } else {
-        const wrappedForward = p - s.last < -0.5;
-        const wrappedBack = p - s.last > 0.5;
-        if (wrappedForward) {
-          if (s.farSeen) s.lap++;
-          s.farSeen = false;
-        } else if (wrappedBack) {
-          s.farSeen = false;
-        } else if (s.last < 0.5 && p >= 0.5) {
-          s.farSeen = true;
-        } else if (s.last >= 0.5 && p < 0.5) {
-          s.farSeen = false;
-        }
-      }
-      s.last = p;
-      s.p = p;
-      if (s.lap > lapBefore) {
-        s.lapTimes.push(this.elapsed - s.lapStart);
-        s.lapStart = this.elapsed;
-        if (s.lap >= this.totalLaps && s.finishTime === null) {
-          s.finishTime = this.elapsed;
-          justFinished.push(s);
-        }
+      const n = this.track.nearest(car.position);
+      this.crossGates(car, s);
+      s.px = car.position.x;
+      s.py = car.position.y;
+      s.pz = car.position.z;
+      this.updateWrongWay(car, s, n.heading, dt);
+      s.p = this.computeProgress(s, n.progress * L);
+      if (s.lap > lapBefore && s.finishTime === null && s.lap >= this.totalLaps) {
+        s.finishTime = this.elapsed;
+        justFinished.push(s);
       }
     }
     // Positions are taken once every car's progress is up to date for this tick.
@@ -95,6 +176,104 @@ export class RaceManager {
       const s = this.states.get(car)!;
       if (justFinished.includes(s)) s.finishPosition = this.position(car);
     }
+  }
+
+  private crossGates(car: Car, s: CarState): void {
+    const gates = this.gates;
+    const N = gates.length;
+    if (N === 0) return;
+    const prev = { x: s.px, y: s.py, z: s.pz };
+    const cur = car.position;
+    const win = TUNING.race.checkpoints.heightWindow;
+    // gates in order starting at `next`, so a tick that crosses several resolves them in sequence
+    const start = s.next;
+    for (let j = 0; j < N; j++) {
+      const idx = (start + j) % N;
+      const g = gates[idx]!;
+      const near = g.halfSpan + NEAR_MARGIN;
+      const dx = cur.x - g.x;
+      const dz = cur.z - g.z;
+      if (dx * dx + dz * dz > near * near) continue;
+      if (gateCrossing(prev, cur, g, win) !== 1) continue;
+      if (idx === s.next) this.passGate(s, idx);
+      else if (this.isAhead(s, idx)) s.missed = true;
+      // else: a gate already passed this lap (respawned on it, spun round next to it): ignored
+    }
+  }
+
+  /** A gate the car has not reached yet this lap, i.e. one that skipping `next` would get it to. */
+  private isAhead(s: CarState, idx: number): boolean {
+    if (s.next === 0) return !s.armed && idx > 0; // all gates passed (armed) / not started yet
+    if (idx === 0) return s.next > 1; // the line, with gates of this lap still missing (just passed it: next 1)
+    return idx > s.next;
+  }
+
+  private passGate(s: CarState, idx: number): void {
+    const N = this.gates.length;
+    const lapTime = this.elapsed - s.lapStart;
+    s.missed = false;
+    if (idx === 0) {
+      const delta = s.bestLapTime < Infinity && s.armed ? lapTime - s.bestLapTime : null;
+      if (s.armed) {
+        s.lap++;
+        s.lapTimes.push(lapTime);
+        if (lapTime < s.bestLapTime) {
+          s.bestLapTime = lapTime;
+          s.bestSplits = s.splits.slice();
+        }
+        s.lapStart = this.elapsed;
+        s.splits = [];
+        s.armed = false;
+        s.event = { serial: ++s.serial, index: 0, time: this.elapsed, lapTime, delta };
+      } else {
+        s.event = { serial: ++s.serial, index: 0, time: this.elapsed, lapTime: 0, delta: null };
+      }
+    } else {
+      s.splits[idx] = lapTime;
+      const best = s.bestSplits?.[idx];
+      s.event = {
+        serial: ++s.serial,
+        index: idx,
+        time: this.elapsed,
+        lapTime,
+        delta: best === undefined ? null : lapTime - best,
+      };
+    }
+    s.next = (idx + 1) % N;
+    if (s.next === 0) s.armed = true;
+  }
+
+  private updateWrongWay(car: Car, s: CarState, trackHeading: number, dt: number): void {
+    const vx = car.velocity.x;
+    const vz = car.velocity.z;
+    const speed = Math.hypot(vx, vz);
+    if (speed > WRONG_WAY_MIN_SPEED) {
+      const dot = (vx * Math.sin(trackHeading) + vz * Math.cos(trackHeading)) / speed;
+      if (dot < WRONG_WAY_DOT) {
+        s.wrongTimer += dt;
+      } else {
+        s.wrongTimer = 0;
+      }
+    }
+    s.wrongWay = s.wrongTimer >= TUNING.race.checkpoints.wrongWaySeconds;
+  }
+
+  /** Progress in laps for the car's arc position `arc` (m), clamped into the interval between the last
+   *  passed gate and `next`. */
+  private computeProgress(s: CarState, arc: number): number {
+    const L = this.track.length;
+    const N = this.gates.length;
+    if (N === 0) return s.lap + arc / L;
+    const last = (s.next - 1 + N) % N;
+    const a0 = this.gates[last]!.distance;
+    const a1 = s.next === 0 ? L : this.gates[s.next]!.distance;
+    // the lap seam: pick the representation of arc closest to the interval
+    const mid = (a0 + a1) / 2;
+    let a = arc;
+    if (a - mid > L / 2) a -= L;
+    else if (mid - a > L / 2) a += L;
+    a = Math.min(Math.max(a, a0), a1);
+    return s.lap + a / L - (s.next === 0 && !s.armed ? 1 : 0);
   }
 
   /** Lap times (seconds, sim time) of the laps this car has completed so far. */
@@ -125,11 +304,36 @@ export class RaceManager {
     return this.states.get(car)?.lap ?? 0;
   }
 
+  /** Index of the gate the car must cross next. */
+  nextCheckpoint(car: Car): number {
+    return this.states.get(car)?.next ?? 0;
+  }
+
+  /** The car crossed a later gate while `nextCheckpoint` is still missing. */
+  missed(car: Car): boolean {
+    return this.states.get(car)?.missed ?? false;
+  }
+
+  wrongWay(car: Car): boolean {
+    return this.states.get(car)?.wrongWay ?? false;
+  }
+
+  /** Index of the last gate passed in order, or -1 while the car has not passed one yet (still on the start grid). */
+  lastPassedCheckpoint(car: Car): number {
+    const s = this.states.get(car);
+    if (!s || this.gates.length === 0) return -1;
+    if (s.next === 0 && !s.armed) return -1;
+    return (s.next - 1 + this.gates.length) % this.gates.length;
+  }
+
+  /** The most recent in-order gate pass (or null), for the HUD flash. */
+  lastGateEvent(car: Car): GateEvent | null {
+    return this.states.get(car)?.event ?? null;
+  }
+
   /** Race progress in laps (completed laps + fraction). Slightly negative just behind the start line. */
   progress(car: Car): number {
-    const s = this.states.get(car);
-    if (!s) return 0;
-    return s.lap + s.p - (s.p > 0.5 && !s.farSeen ? 1 : 0);
+    return this.states.get(car)?.p ?? 0;
   }
 
   /** 1-based; ties keep the order of the cars array. */

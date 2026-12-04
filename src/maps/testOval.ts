@@ -60,6 +60,8 @@ export const TEST_OVAL: MapDefinition = {
   ],
   pickups: [{ distance: rightStraight(TUNING.layout.pickupZ), lateral: 0 }],
   boostPads: [{ distance: backStraight(TUNING.layout.boostPadZ), lateral: 0 }],
+  barriers: false,
+  boundary: { distance: 60 },
   theme: {
     sunDirection: [-0.55, -0.4, -0.73],
     sunColor: [1.0, 0.8, 0.58],
@@ -79,6 +81,8 @@ export const TEST_OVAL: MapDefinition = {
     flatMargin: 0,
     blendWidth: 1,
     baseHeight: -0.06, // flat ground just below the road surface
+    // asphalt skid pad over the infield (the handling scenarios run there); the outside stays grass
+    paved: [{ minX: -52, maxX: 52, minZ: -210, maxZ: 100 }],
     surface: "grassland",
   },
   scenery: [],

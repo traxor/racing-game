@@ -75,8 +75,19 @@ export interface TerrainSpec {
   baseHeight?: number;
   /** Water plane height, or undefined for no water. */
   waterLevel?: number;
+  /** Axis-aligned paved areas (x/z rectangles): the terrain there is asphalt — drawn as asphalt and
+   *  counted as road by the wheels (no off-road penalty). The test oval's infield skid pad. */
+  paved?: { minX: number; maxX: number; minZ: number; maxZ: number }[];
   /** Palette: grass / dirt / rock surface hint for the terrain material. */
   surface: "forest" | "canyon" | "grassland";
+}
+
+export interface BoundarySpec {
+  /** The drivable area ends this far from the nearest road edge, metres. Water (terrain below
+   *  waterLevel) is always outside it. */
+  distance: number;
+  /** Collider height, metres. Default 8. */
+  height?: number;
 }
 
 export interface MapDefinition {
@@ -97,8 +108,13 @@ export interface MapDefinition {
   dummies: TrackPlacement[];
   pickups: TrackPlacement[];
   boostPads: TrackPlacement[];
-  /** Barriers on both road edges. Default true. */
+  /** Concrete barriers on both road edges (bridge parapets are always built). Default true. */
   barriers?: boolean;
+  /** Invisible wall around the drivable area (src/track/Boundary.ts). */
+  boundary: BoundarySpec;
+  /** Checkpoint gates as arc distances (metres from the start line, ascending, excluding 0, which is
+   *  always the start/finish gate). Default: generated (src/race/Checkpoints.ts). */
+  checkpoints?: number[];
   /** Ranges of arc length (metres) that are bridges: terrain is cut away beneath, the deck gets a
    *  visible structure. Used for the crossover. */
   bridges?: { from: number; to: number }[];

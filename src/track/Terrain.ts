@@ -18,6 +18,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { Scene } from "@babylonjs/core/scene";
+import { markPavedAreas } from "./RoadSurface";
 import { TUNING } from "../config/tuning";
 import type { TerrainSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
@@ -142,7 +143,10 @@ export class Terrain {
     const hb = h[iz * N + ix + 1]!;
     const hc = h[(iz + 1) * N + ix]!;
     const hd = h[(iz + 1) * N + ix + 1]!;
-    return fx >= fz ? ha + (hb - ha) * fx + (hd - hb) * fz : ha + (hd - hc) * fx + (hc - ha) * fz;
+    // triangles (a, b, c) and (b, d, c): the b-c diagonal, matching the Havok heightfield and the mesh
+    return fx + fz <= 1
+      ? ha + (hb - ha) * fx + (hc - ha) * fz
+      : hd + (hc - hd) * (1 - fx) + (hb - hd) * (1 - fz);
   }
 
   // ------------------------------------------------------------------ generation
@@ -344,12 +348,14 @@ export class Terrain {
         const b = a + 1;
         const c = a + N;
         const d = c + 1;
-        indices[k++] = a;
-        indices[k++] = d;
-        indices[k++] = c;
+        // split along the b-c diagonal, like the Havok heightfield (and terrainHeight): otherwise the visible
+        // ground and the collider differ by up to ~15 cm on uneven cells (wheels sink / float, skid marks buried)
         indices[k++] = a;
         indices[k++] = b;
+        indices[k++] = c;
+        indices[k++] = b;
         indices[k++] = d;
+        indices[k++] = c;
       }
     }
     const mesh = new Mesh("terrain", this.scene);
@@ -409,6 +415,7 @@ export class Terrain {
     shape.filterMembershipMask = CollisionGroup.GROUND;
     shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE;
     body.shape = shape;
+    if (this.spec.paved) markPavedAreas(body, this.spec.paved);
     this.node = node;
     this.body = body;
     this.shape = shape;

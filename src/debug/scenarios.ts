@@ -309,6 +309,9 @@ const scenarios: Record<string, Scenario> = {
     r.range("dummy max height m (no moon launch)", maxY, 0, 5);
     r.equal("other dummies untouched", end.dummies[1].hitCount + end.dummies[2].hitCount, 0);
     r.equal("player not hit", end.player.hitCount, 0);
+    // the blast costs missileDamage; landing after being thrown may add a little impact damage
+    r.range("dummy health after the hit", end.dummies[0].health, T.damage.maxHealth - T.damage.missileDamage - 25, T.damage.maxHealth - T.damage.missileDamage + 1e-6);
+    r.equal("player health untouched", end.player.health, T.damage.maxHealth);
     r.equal("never more than one missile", maxWeapons, 1);
     r.equal("weapons cleaned up", end.weapons, 0);
     const settled = run(d, 6);
@@ -336,23 +339,190 @@ const scenarios: Record<string, Scenario> = {
     r.equal("no hits", end.dummies.reduce((n, x) => n + x.hitCount, 0) + end.player.hitCount, 0);
   },
 
-  // Hitting the barrier at an angle keeps the car on the track, upright and on the ground.
-  wall(d, r) {
+  // No track walls: driving straight off the road into the grass ends at the invisible boundary.
+  boundary(d, r) {
+    const D = getMap(DEFAULT_SCENARIO_MAP)!.boundary.distance;
     d.reset();
-    d.teleport(R, -80, 0.5, 28);
+    d.teleport(R, -80, Math.PI / 2, 25); // facing +X: the outside of the right straight
     d.setInput({ throttle: 1 });
-    let maxOff = 0;
-    let minUp = 1;
+    let maxOut = 0;
     let maxY = 0;
-    const s = run(d, 3, (x) => {
-      maxOff = Math.max(maxOff, x.offCentre);
-      minUp = Math.min(minUp, x.player.upY);
+    const s = run(d, 8, (x) => {
+      maxOut = Math.max(maxOut, x.offCentre - T.track.halfWidth);
       maxY = Math.max(maxY, x.player.pos[1]);
     });
-    r.range("max distance from centreline m", maxOff, T.track.halfWidth - 2.5, T.track.halfWidth + 0.3);
-    r.range("min upY", minUp, 0.75, 1);
-    r.range("max y m", maxY, 0, 1.8);
-    r.range("made progress along the track (z, from -80)", s.player.pos[2], -65, 120);
+    r.range("furthest distance from the road edge m (reaches the wall, never past it)", maxOut, D - 5, D + 3);
+    r.range("max y m (does not climb the wall)", maxY, 0, 2.5);
+    r.range("final upY", s.player.upY, 0.85, 1);
+    r.equal("on the grass: offRoad", s.player.offRoad, true);
+    const contours = d.track().boundary;
+    r.range("boundary contours", contours.length, 1, 4);
+    let worst = 0;
+    for (const c of contours) for (const p of c) worst = Math.max(worst, Math.abs(d.track().distanceToRoad(p.x, p.z) - D));
+    r.range("boundary points lie at the boundary distance (max error m)", worst, 0, 3);
+    r.equal("no obstacles on the oval", d.track().obstacles.length, 0);
+  },
+
+  // Crashing into the invisible wall at speed costs health; a hard enough crash does not need to wreck.
+  crashDamage(d, r) {
+    d.reset();
+    r.equal("full health after reset", d.snapshot().player.health, T.damage.maxHealth);
+    d.teleport(R, -80, Math.PI / 2, 25);
+    d.setInput({ throttle: 1 });
+    let minHealth = T.damage.maxHealth;
+    const s = run(d, 6, (x) => (minHealth = Math.min(minHealth, x.player.health)), DT);
+    r.range("health after hitting the wall at ~100 km/h", minHealth, 5, 60);
+    r.equal("survived (not wrecked)", s.player.wrecked, false);
+    d.reset();
+    d.setInput({ throttle: 1, steer: 0.3 });
+    let lowest = T.damage.maxHealth;
+    run(d, 4, (x) => (lowest = Math.min(lowest, x.player.health)), DT);
+    r.range("normal hard driving costs nothing (health)", lowest, T.damage.maxHealth, T.damage.maxHealth);
+  },
+
+  // Health 0: wrecked (no control) for wreckSeconds, then back at the last passed checkpoint, full health.
+  wreckRespawn(d, r) {
+    d.reset({ laps: 3 });
+    d.setAutopilot(true);
+    let s = d.snapshot();
+    for (let t = 0; t < 30 && s.nextCheckpoint < 2; t += DT) s = d.advance(DT);
+    r.equal("passed checkpoint 1", s.nextCheckpoint, 2);
+    const gate = d.track().checkpoints[1]!;
+    d.advance(1);
+    d.setHealth(0);
+    s = d.advance(2 * DT);
+    r.equal("wrecked", s.player.wrecked, true);
+    s = d.advance(T.damage.wreckSeconds - 0.3);
+    r.equal("still wrecked just before the respawn", s.player.wrecked, true);
+    s = d.advance(0.5);
+    r.equal("respawned", s.player.wrecked, false);
+    r.range("full health", s.player.health, T.damage.maxHealth, T.damage.maxHealth);
+    r.range("at the last passed checkpoint (m)", Math.hypot(s.player.pos[0] - gate.x, s.player.pos[2] - gate.z), 0, 8);
+    r.equal("lap state kept: next checkpoint", s.nextCheckpoint, 2);
+    d.reset();
+    s = d.snapshot();
+    r.equal("reset: not wrecked", s.player.wrecked, false);
+  },
+
+  // Respawning on the last passed gate (R, wreck) or re-crossing it never flags a missed checkpoint.
+  passedGateNoMiss(d, r) {
+    const toGate2 = (): void => {
+      d.reset({ laps: 3 });
+      d.setAutopilot(true);
+      for (let t = 0; t < 30 && d.snapshot().nextCheckpoint < 2; t += DT) d.advance(DT);
+      d.advance(0.5);
+      d.setAutopilot(false);
+    };
+    const missedWithin = (secs: number): boolean => {
+      let m = false;
+      for (let t = 0; t < secs; t += DT) if (d.advance(DT).missedCheckpoint) m = true;
+      return m;
+    };
+    toGate2();
+    d.setInput({ reset: true });
+    d.advance(DT);
+    d.setInput({ throttle: 1 });
+    r.equal("R respawn, drive on: missed", missedWithin(3), false);
+    toGate2();
+    d.setHealth(0);
+    d.setInput({ throttle: 1 });
+    r.equal("wreck respawn, drive on: missed", missedWithin(6), false);
+    toGate2();
+    const g = d.track().checkpoints[1]!;
+    d.teleport(g.x + Math.sin(g.heading) * 3, g.z + Math.cos(g.heading) * 3, g.heading, 0, true);
+    d.setInput({ brake: 1 });
+    d.advance(2.5);
+    d.setInput({ throttle: 1 });
+    r.equal("reverse back over the passed gate, forward again: missed", missedWithin(3), false);
+    r.equal("next checkpoint unchanged", d.snapshot().nextCheckpoint, 2);
+    d.setInput(null);
+  },
+
+  // Off-road: lower top speed, still drivable and stable.
+  offRoad(d, r) {
+    d.reset();
+    d.teleport(R + T.track.halfWidth + 14, -120, 0, 0);
+    d.setInput({ throttle: 1 });
+    let maxKmh = 0;
+    let offTicks = 0;
+    let n = 0;
+    let minUp = 1;
+    const s = run(d, 12, (x) => {
+      maxKmh = Math.max(maxKmh, x.player.speedKmh);
+      minUp = Math.min(minUp, x.player.upY);
+      n++;
+      if (x.player.offRoad) offTicks++;
+    });
+    r.range("off-road top speed km/h", maxKmh, 70, T.car.offRoad.maxSpeedKmh + 8);
+    r.range("fraction of samples off-road", offTicks / n, 0.95, 1);
+    r.range("wheels off-road at the end", s.player.wheelsOffRoad, 4, 4);
+    r.range("min upY", minUp, 0.9, 1);
+  },
+
+  // Reversing over the start line counts nothing and shows WRONG WAY; driving forward clears it.
+  wrongWay(d, r) {
+    d.reset();
+    d.teleport(R, -120, Math.PI, 12); // 15 m past the start line, facing backwards
+    const next0 = d.snapshot().nextCheckpoint;
+    d.setInput({ throttle: 0.7 });
+    const s = run(d, 4);
+    r.range("drove back over the start line (z)", s.player.pos[2], -400, -140);
+    r.equal("wrongWay", s.wrongWay, true);
+    r.equal("lap", s.lap, 0);
+    r.equal("next checkpoint unchanged", s.nextCheckpoint, next0);
+    d.setInput(null);
+    d.teleport(R, -160, 0, 20);
+    d.setAutopilot(true);
+    const s2 = run(d, 3);
+    r.equal("wrongWay cleared driving forward", s2.wrongWay, false);
+  },
+
+  // Cutting across the infield skips gates: MISSED CHECKPOINT, no lap at the line; reset (R) goes back
+  // to the last passed gate, and from there a clean lap counts.
+  shortcut(d, r) {
+    d.reset({ laps: 3 });
+    d.setAutopilot(true);
+    let s = d.snapshot();
+    for (let t = 0; t < 30 && s.player.pos[2] < 120; t += DT) s = d.advance(DT);
+    r.range("reached the top of the right straight (z)", s.player.pos[2], 120, 160);
+    d.setAutopilot(false);
+    d.teleport(s.player.pos[0], s.player.pos[2], -Math.PI / 2, 22, true); // turn into the infield, same spot
+    d.setInput({ throttle: 0.8 });
+    let minX = Infinity;
+    for (let t = 0; t < 7 && minX > -50; t += DT) {
+      s = d.advance(DT);
+      minX = Math.min(minX, s.player.pos[0]);
+    }
+    r.range("crossed the infield (min x)", minX, -80, -45);
+    d.setInput(null);
+    d.setAutopilot(true);
+    let sawMissed = false;
+    let maxLap = 0;
+    s = run(d, 25, (x) => {
+      sawMissed ||= x.missedCheckpoint;
+      maxLap = Math.max(maxLap, x.lap);
+    });
+    r.equal("missed checkpoint flagged", sawMissed, true);
+    r.equal("no lap counted after the cut", maxLap, 0);
+    r.range("drove past the start line (x)", s.player.pos[0], 40, 80);
+    r.range("drove past the start line (z)", s.player.pos[2], -130, 100);
+    // reset key -> last passed gate
+    const gates = d.track().checkpoints;
+    const last = gates[(s.nextCheckpoint - 1 + gates.length) % gates.length]!;
+    d.setAutopilot(false);
+    d.setInput({ reset: true });
+    s = d.advance(2 * DT);
+    d.setInput(null);
+    r.range(
+      "reset puts the car at the last passed gate (m)",
+      Math.hypot(s.player.pos[0] - last.x, s.player.pos[2] - last.z),
+      0,
+      8,
+    );
+    d.setAutopilot(true);
+    for (let t = 0; t < 90 && s.lap < 1; t += 0.1) s = d.advance(0.1);
+    r.equal("clean lap after going back counts", s.lap, 1);
+    r.equal("missed flag cleared", s.missedCheckpoint, false);
   },
 
   // Autopilot completes a clean lap: validates track geometry, waypoints, walls, lap counting.
@@ -380,6 +550,7 @@ const scenarios: Record<string, Scenario> = {
     const s = d.snapshot();
     r.equal("laps", s.lap, 1);
     r.range("progress just after the line", s.progress, 0, 0.1);
+    r.range("no damage on a clean lap (health)", s.player.health, T.damage.maxHealth, T.damage.maxHealth);
   },
 
   // reset() really restores the initial state, and the sim is deterministic.
@@ -482,6 +653,7 @@ function autopilotLap(mapId: string, minTime: number, maxTime: number): Scenario
     r.range("worst backwards progress step (fraction of a lap)", backwards, -0.0005, 0);
     r.range("cumulative progress over the lap (laps)", cum, 0.9, 1.1);
     r.equal("laps", d.snapshot().lap, 1);
+    r.range("no damage on a clean lap (health)", d.snapshot().player.health, T.damage.maxHealth - 1, T.damage.maxHealth);
   };
 }
 
@@ -521,11 +693,185 @@ function driveThrough(d: DebugApi, mapId: string, at: number, before: number, sp
 const PINE = "pinewood-ridge";
 const CANYON = "sunset-canyon";
 
+/** Drive straight off the road (both sides, a few places): never further than boundary + 3 m from the road. */
+function boundaryHill(mapId: string): ScenarioFn {
+  return (d, r) => {
+    const sp = splineOf(mapId);
+    const m = getMap(mapId)!;
+    const D = m.boundary.distance;
+    let worst = 0;
+    let minFinalUp = 1;
+    for (const frac of [0.2, 0.45, 0.7, 0.9]) {
+      for (const side of [-1, 1]) {
+        const f = sp.frame(frac * sp.length);
+        d.reset();
+        d.teleport(f.x, f.z, f.heading + (side * Math.PI) / 2, 18);
+        d.setInput({ throttle: 1 });
+        const s = run(d, 7, (x) => {
+          worst = Math.max(worst, d.track().distanceToRoad(x.player.pos[0], x.player.pos[2]));
+        });
+        minFinalUp = Math.min(minFinalUp, s.player.upY);
+      }
+    }
+    r.range("furthest distance from the road edge m", worst, 0, D + 3);
+    r.range("min final upY (flip recovery may run)", minFinalUp, -1, 1); // informational
+    const t = d.track();
+    r.range("gates besides the start line (a handful)", t.checkpoints.length - 1, T.race.checkpoints.minGates, T.race.checkpoints.maxGates);
+    r.equal("gate 0 at the start line", t.checkpoints[0]?.distance, 0);
+    let gap = 0;
+    for (let i = 0; i < t.checkpoints.length; i++) {
+      const a = t.checkpoints[i]!.distance;
+      const b = i + 1 < t.checkpoints.length ? t.checkpoints[i + 1]!.distance : t.length;
+      gap = Math.max(gap, b - a);
+    }
+    r.range("max gap between gates (fraction of the lap)", gap / t.length, 0.05, 0.4);
+    r.range("solid obstacles", t.obstacles.length, 20, 5000);
+    let minRoad = Infinity;
+    let maxRoad = 0;
+    for (const o of t.obstacles) {
+      const dr = t.distanceToRoad(o.x, o.z);
+      minRoad = Math.min(minRoad, dr - o.radius);
+      maxRoad = Math.max(maxRoad, dr);
+    }
+    r.range("obstacles clear of the road (min gap m)", minRoad, 1, 1e9);
+    r.range("obstacles inside the boundary (max m)", maxRoad, 0, D + 2);
+  };
+}
+
+/** Drive at a trunk/rock from the road side: the car never passes through it. */
+function solidTree(_mapId: string): ScenarioFn {
+  return (d, r) => {
+    d.reset();
+    const t = d.track();
+    const cands = t.obstacles
+      .filter((o) => o.length === undefined && o.radius >= 0.25)
+      .map((o) => ({ o, dr: t.distanceToRoad(o.x, o.z) }))
+      .filter((c) => c.dr > 5 && c.dr < 20)
+      .sort((a, b) => a.dr - b.dr);
+    let picked: { o: (typeof cands)[number]["o"]; sx: number; sz: number; vx: number; vz: number } | null = null;
+    for (const { o } of cands) {
+      // nearest centreline point (2D) -> approach from there
+      let best = Infinity;
+      let cx = 0;
+      let cz = 0;
+      for (const w of t.waypoints) {
+        const dd = (w.x - o.x) ** 2 + (w.z - o.z) ** 2;
+        if (dd < best) {
+          best = dd;
+          cx = w.x;
+          cz = w.z;
+        }
+      }
+      const len = Math.sqrt(best);
+      const vx = (o.x - cx) / len;
+      const vz = (o.z - cz) / len;
+      const run0 = Math.min(len, 22);
+      const sx = o.x - vx * run0;
+      const sz = o.z - vz * run0;
+      // nothing else in the way
+      const blocked = t.obstacles.some((q) => {
+        if (q === o) return false;
+        const ax = q.x - sx;
+        const az = q.z - sz;
+        const along = ax * vx + az * vz;
+        const lat = Math.abs(ax * vz - az * vx);
+        return along > -2 && along < run0 + 4 && lat < q.radius + 2.5;
+      });
+      if (!blocked) {
+        picked = { o, sx, sz, vx, vz };
+        break;
+      }
+    }
+    r.equal("found a free-standing obstacle near the road", picked !== null, true);
+    if (!picked) return;
+    const { o, sx, sz, vx, vz } = picked;
+    d.teleport(sx, sz, Math.atan2(vx, vz), 12);
+    d.setInput({ throttle: 0.6 });
+    let minDist = Infinity;
+    let through = false;
+    run(
+      d,
+      4,
+      (x) => {
+        const ax = x.player.pos[0] - o.x;
+        const az = x.player.pos[2] - o.z;
+        minDist = Math.min(minDist, Math.hypot(ax, az));
+        if (ax * vx + az * vz > 0 && Math.abs(ax * vz - az * vx) < o.radius * 0.6) through = true;
+      },
+      DT,
+    );
+    r.equal(`did not pass through the ${o.kind}`, through, false);
+    r.range("closest approach of the car centre to the obstacle centre m", minDist, o.radius + 0.7, 1e9);
+    const s = d.snapshot();
+    r.range("hitting it costs health (12 m/s impact)", s.player.health, 1, T.damage.maxHealth - 5);
+    r.equal("not wrecked by a slow hit", s.player.wrecked, false);
+  };
+}
+
+/** No wall at the shore: driving into the lake floods the car (wrecked), then it respawns on the road at
+ *  the last passed checkpoint (or the start) with full health. */
+function lakeWreck(mapId: string): ScenarioFn {
+  return (d, r) => {
+    const m = getMap(mapId)!;
+    const level = m.terrain.waterLevel!;
+    d.reset();
+    const t = d.track();
+    let best = { dr: Infinity, x: 0, z: 0 };
+    const half = m.terrain.size / 2 - 20;
+    for (let x = -half; x <= half; x += 8) {
+      for (let z = -half; z <= half; z += 8) {
+        if (t.heightAt(x, z) >= level - 1.5) continue; // properly deep water
+        const dr = t.distanceToRoad(x, z);
+        if (dr < best.dr) best = { dr, x, z };
+      }
+    }
+    r.range("deep water found, distance from the road m", best.dr, 0, 400);
+    let bi = 0;
+    let bd = Infinity;
+    t.waypoints.forEach((w, i) => {
+      const dd = (w.x - best.x) ** 2 + (w.z - best.z) ** 2;
+      if (dd < bd) {
+        bd = dd;
+        bi = i;
+      }
+    });
+    const w = t.waypoints[bi]!;
+    d.teleport(w.x, w.z, Math.atan2(best.x - w.x, best.z - w.z), 15);
+    d.setInput({ throttle: 1 });
+    let maxDepth = 0;
+    let wreckedAt = -1;
+    let respawnedAt = -1;
+    let minHealth = T.damage.maxHealth;
+    let s = d.snapshot();
+    for (let time = 0; time < 40 && respawnedAt < 0; time += DT) {
+      s = d.advance(DT);
+      maxDepth = Math.max(maxDepth, s.player.waterDepth);
+      minHealth = Math.min(minHealth, s.player.health);
+      if (wreckedAt < 0 && s.player.wrecked) wreckedAt = time;
+      if (wreckedAt >= 0 && !s.player.wrecked) respawnedAt = time;
+    }
+    d.setInput(null);
+    r.range("drove into the water (max depth m)", maxDepth, T.damage.water.damageDepth, 50);
+    r.range("health ran out", minHealth, 0, 0);
+    r.range("wreck -> respawn delay s", respawnedAt - wreckedAt, T.damage.wreckSeconds - 2 * DT, T.damage.wreckSeconds + 2 * DT);
+    r.range("full health after respawn", s.player.health, T.damage.maxHealth, T.damage.maxHealth);
+    r.range("respawned on dry land (depth m)", s.player.waterDepth, 0, 0);
+    const spots = [...t.checkpoints.map((g) => [g.x, g.z] as const), [t.spawn.position.x, t.spawn.position.z] as const];
+    const near = Math.min(...spots.map(([x, z]) => Math.hypot(s.player.pos[0] - x, s.player.pos[2] - z)));
+    r.range("respawned at a checkpoint / the start (m)", near, 0, 8);
+  };
+}
+
 Object.assign(scenarios, {
   pinewoodSpawn: { map: PINE, run: spawnGrounded(PINE) },
   pinewoodLap: { map: PINE, run: autopilotLap(PINE, 90, 260) },
   canyonSpawn: { map: CANYON, run: spawnGrounded(CANYON) },
   canyonLap: { map: CANYON, run: autopilotLap(CANYON, 70, 220) },
+  pinewoodBoundary: { map: PINE, run: boundaryHill(PINE) },
+  canyonBoundary: { map: CANYON, run: boundaryHill(CANYON) },
+  pinewoodSolidTree: { map: PINE, run: solidTree(PINE) },
+  canyonSolidRock: { map: CANYON, run: solidTree(CANYON) },
+  pinewoodWater: { map: PINE, run: lakeWreck(PINE) },
 
   // Driving over the bridge deck: the car stays on the deck (well above the road below).
   pinewoodBridgeDeck: {

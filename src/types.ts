@@ -98,6 +98,16 @@ export interface CarSnapshot {
   drifting: boolean;
   heldItem: ItemId | null;
   hitCount: number;
+  /** Wheels whose ray hit the terrain (grass/dirt) instead of the road. */
+  wheelsOffRoad: number;
+  /** 2+ wheels off the road: off-road grip/drag apply. */
+  offRoad: boolean;
+  /** Hit points, 0..TUNING.damage.maxHealth. */
+  health: number;
+  /** Health reached 0: no control, smoking; respawns after TUNING.damage.wreckSeconds. */
+  wrecked: boolean;
+  /** Water depth at the car (water level - ground height under the car), metres; 0 on dry land. */
+  waterDepth: number;
 }
 
 export interface DebugSnapshot {
@@ -127,6 +137,14 @@ export interface DebugSnapshot {
   raceTime: number;
   /** Laps the race is run over (the session's laps, or reset({ laps })). */
   totalLaps: number;
+  /** Player checkpoints (src/race/Checkpoints.ts): index of the gate the player must pass next
+   *  (0 = the start/finish line, i.e. all gates of this lap passed). */
+  nextCheckpoint: number;
+  checkpointCount: number;
+  /** The player crossed a later gate while `nextCheckpoint` is still missing; cleared once it is passed. */
+  missedCheckpoint: boolean;
+  /** Driving against the track direction for longer than TUNING.race.checkpoints.wrongWaySeconds. */
+  wrongWay: boolean;
 }
 
 /**
@@ -153,14 +171,22 @@ export interface DebugApi {
   setInput(input: Partial<InputState> | null): void;
   /** Simple waypoint-following driver for the player. Overrides setInput and the keyboard. */
   setAutopilot(on: boolean, targetSpeedKmh?: number): void;
-  /** Puts the player on the ground at (x, z), upright, facing heading, moving forward at speedMs. */
-  teleport(x: number, z: number, heading: number, speedMs?: number): void;
+  /** Puts the player on the ground at (x, z), upright, facing heading, moving forward at speedMs.
+   *  A teleport never counts as crossing a gate. By default the checkpoint state is resynced to the
+   *  new position (next gate = the first gate ahead of it, missed flag cleared); keepRaceState = true
+   *  keeps it (used to test shortcuts). */
+  teleport(x: number, z: number, heading: number, speedMs?: number, keepRaceState?: boolean): void;
+  /** The session's track (read-only queries: checkpoints, boundary, obstacles, heights). */
+  track(): TrackLayout;
+  /** Sets the player's health (0 wrecks the car on the next tick). */
+  setHealth(hp: number): void;
   giveItem(item: ItemId | null): void;
   /** false: the render loop stops ticking the sim; only advance() moves time. Default true. */
   setRealtime(on: boolean): void;
   /** Restores the initial state: cars at their spots and at rest, items/hit counts/laps cleared,
    *  pickups active, weapons removed, time/tick 0, rng reseeded, input override and autopilot off.
-   *  Race flow: phase "racing" with raceTime 0 unless opts.countdown; result cleared. */
+   *  Race flow: phase "racing" with raceTime 0 unless opts.countdown; result cleared. Every car at full
+   *  health, not wrecked. */
   reset(opts?: ResetOptions): void;
   /** The result RaceSession.onFinished delivered for the current race (since the last reset), or null. */
   raceResult(): RaceResult | null;

@@ -15,8 +15,11 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
+import { NEUTRAL_INPUT } from "../types";
 import type { InputState, ItemId, Spot } from "../types";
 import { RaycastVehicle } from "./RaycastVehicle";
+import { CarHealth, impactDv, waterBog } from "./Damage";
+import type { CarEnvironment } from "./Damage";
 import { buildCarModel } from "./CarModel";
 import type { CarModel, WheelParts } from "./CarModel";
 
@@ -25,6 +28,8 @@ export interface CarOptions {
   spot: Spot;
   color: Color3;
   isPlayer: boolean;
+  /** Water level + ground height query (health: water damage). Absent: a dry world. */
+  env?: CarEnvironment;
 }
 
 type WheelVisual = WheelParts;
@@ -50,10 +55,20 @@ export class Car {
   readonly up = new Vector3(0, 1, 0);
   readonly velocity = new Vector3();
   speedKmh = 0;
+  /** Water depth under the car centre (water level - ground height), 0 on dry land. */
+  waterDepth = 0;
   forwardSpeed = 0;
   lateralSpeed = 0;
   heading = 0;
 
+  /** Health state (src/vehicle/Damage.ts). */
+  readonly hp = new CarHealth();
+  /** Where this car respawns by default (dummies; the player respawns at a checkpoint). */
+  readonly spot: Spot;
+  private readonly env: CarEnvironment | null;
+  private readonly prevVel = new Vector3();
+  private readonly tmpV = new Vector3();
+  private readonly dvTmp = new Vector3();
   private readonly scene: Scene;
   private readonly wheelVisuals: WheelVisual[] = [];
   private model!: CarModel;
@@ -64,6 +79,8 @@ export class Car {
     this.scene = scene;
     this.name = opts.name;
     this.isPlayer = opts.isPlayer;
+    this.spot = opts.spot;
+    this.env = opts.env ?? null;
     const c = TUNING.car;
 
     this.root = new TransformNode(`${opts.name}_root`, scene);
@@ -118,8 +135,21 @@ export class Car {
     return -anchorY + len + c.wheelRadius;
   }
 
+  /** Height of the root above the ground at rest (emitters and attachments hang this far below the root). */
+  get rideHeight(): number {
+    return this.restHeight();
+  }
+
   get wheelsGrounded(): number {
     return this.vehicle.wheelsGrounded;
+  }
+  /** Grounded wheels that are on the terrain rather than the road. */
+  get wheelsOffRoad(): number {
+    return this.vehicle.wheelsOffRoad;
+  }
+  /** Two or more wheels off the asphalt. */
+  get offRoad(): boolean {
+    return this.vehicle.wheelsOffRoad >= 2;
   }
   get boosting(): boolean {
     return this.vehicle.boostTimeLeft > 0;
@@ -127,8 +157,69 @@ export class Car {
   get drifting(): boolean {
     return this.vehicle.drifting;
   }
+  /** Per-wheel state (index 0,1 = front, 2,3 = rear; even = left). */
+  get wheelStates(): readonly { grounded: boolean; offRoad: boolean }[] {
+    return this.vehicle.wheels;
+  }
+  /** World ground contact point of wheel i (read-only; valid while that wheel is grounded). */
+  wheelContact(i: number): Vector3 {
+    return this.vehicle.contactPoint(i);
+  }
+  /** World ground normal under wheel i (read-only; valid while that wheel is grounded). */
+  wheelNormal(i: number): Vector3 {
+    return this.vehicle.groundNormal(i);
+  }
+
+  /** Water surface height of the map (undefined without water). */
+  get waterLevel(): number | undefined {
+    return this.env?.waterLevel;
+  }
+
+  get health(): number {
+    return this.hp.health;
+  }
+  /** Out of health: no control, smoking, respawn pending (RaceSession respawns when `wreckOver`). */
+  get wrecked(): boolean {
+    return this.hp.wrecked;
+  }
+
+  /** Sets the health (0 wrecks the car on the next tick). */
+  setHealth(hp: number): void {
+    this.hp.health = Math.max(0, Math.min(TUNING.damage.maxHealth, hp));
+  }
+
+  /** Full health, not wrecked (respawn, reset). The next impact check is skipped. */
+  restore(): void {
+    this.hp.reset();
+    this.hp.skipImpact = 2;
+    this.cache();
+    this.prevVel.copyFrom(this.velocity);
+  }
+
+  /** Counts the wreck down; true on the tick the car is due to respawn. Call once per tick. */
+  wreckOver(dt: number): boolean {
+    return this.hp.tickWreck(dt);
+  }
+
+  /** Skip the crash check for `ticks` ticks after an impulse that applies its own damage (missile). */
+  ignoreImpact(ticks = 2): void {
+    this.hp.skipImpact = Math.max(this.hp.skipImpact, ticks);
+  }
 
   update(dt: number, input: InputState): void {
+    if (this.hp.wrecked) input = NEUTRAL_INPUT;
+    else if (this.waterDepth > 0) {
+      // bogged down: the engine fades out with depth, and the water drags the car to a halt
+      const bog = waterBog(this.waterDepth);
+      if (bog > 0) {
+        input = { ...input, throttle: input.throttle * (1 - bog) };
+        const k = Math.max(0, 1 - TUNING.damage.water.drag * bog * dt);
+        this.body.getLinearVelocityToRef(this.velocity);
+        this.body.setLinearVelocity(this.tmpV.set(this.velocity.x * k, this.velocity.y, this.velocity.z * k));
+        this.prevVel.x *= k;
+        this.prevVel.z *= k;
+      }
+    }
     this.vehicle.update(dt, input);
     this.braking = input.brake > 0.05;
     if (this.vehicle.flippedTime > TUNING.car.flipRecoverTime) this.recoverUpright();
@@ -188,8 +279,13 @@ export class Car {
     return { position: centre, rotation: Quaternion.RotationQuaternionFromAxis(r, normal, f), forward: f };
   }
 
-  postPhysics(): void {
+  postPhysics(dt: number): void {
     this.cache();
+    const hp = this.hp;
+    hp.impact(impactDv(this.prevVel, this.velocity, this.dvTmp));
+    hp.water(this.waterDepth, dt);
+    this.prevVel.copyFrom(this.velocity);
+    hp.checkWreck();
   }
 
   private cache(): void {
@@ -203,6 +299,11 @@ export class Car {
     this.forwardSpeed = Vector3.Dot(this.velocity, this.forward);
     this.lateralSpeed = Vector3.Dot(this.velocity, this.right);
     this.heading = Math.atan2(this.forward.x, this.forward.z);
+    const env = this.env;
+    this.waterDepth =
+      env && env.waterLevel !== undefined
+        ? Math.max(0, env.waterLevel - env.groundHeight(this.position.x, this.position.z, this.position.y))
+        : 0;
   }
 
   applyBoost(duration: number): void {
@@ -211,6 +312,8 @@ export class Car {
 
   onHit(impulse: Vector3, point: Vector3): void {
     this.hitCount++;
+    this.hp.damage(TUNING.damage.missileDamage);
+    this.ignoreImpact(2);
     this.body.applyImpulse(impulse, point);
   }
 
@@ -227,6 +330,8 @@ export class Car {
     this.body.setAngularVelocity(Vector3.Zero());
     this.vehicle.resetState();
     this.cache();
+    this.prevVel.copyFrom(this.velocity);
+    this.hp.skipImpact = 2; // a teleport is not a crash
   }
 
   updateVisuals(dt: number): void {

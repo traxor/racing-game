@@ -143,6 +143,28 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   (bottom-left, static north-up: +X right, +Z up; a custom GUI control drawing cached `Path2D`s; only the player
   arrow rotates).
 
+### Open run-off, boundary, solid scenery, checkpoints
+- No edge barriers on any map (`barriers: false`); bridge parapets and pillars stay. Terrain is drivable; wheels on
+  anything but the road body (`src/track/RoadSurface.ts`, plus `TerrainSpec.paved` areas such as the oval's infield
+  skid pad) are off-road: `TUNING.car.offRoad` grip and ~110 km/h top speed, dust particles.
+- Invisible wall: `src/track/Boundary.ts` contours of `distanceToRoad = map.boundary.distance` (water is inside:
+  the lake is drivable and deadly), built as a WALL compound by `TrackBuilder`; the HUD glows red within 5 m of it.
+- Health / damage (`src/vehicle/Damage.ts`, `TUNING.damage`): every car has 100 HP. Impacts: per-tick
+  `impactDv = hypot(|v|-|vPrev|, perpendicular change)` (a rebound counts as the stop it is) above 5 m/s costs
+  `(dv-5)*4`; teleports, respawns and missile impulses are exempt (`ignoreImpact`). Missile hit -35. Water deeper than
+  0.25 m bogs the car down; deeper than 0.6 m floods the engine at 80 HP/s (a bridge deck is not water). At 0 HP the car is
+  wrecked (neutral input) and respawns after 2.5 s: the player at the last passed gate with lap state kept, dummies at
+  their spot. Solid scenery keeps 40 m clear of water (`Placement` `SHORE_CLEAR`).
+- Solid scenery: `solidPlacement` (src/scenery/Placement.ts) places trees and big rocks inside the boundary at
+  density 1, headless too; `src/track/Obstacles.ts` gives them colliders and `Scenery` draws exactly those.
+- Camera occlusion: `src/scenery/OccluderFadePlugin.ts` dithers away tree/rock fragments inside a capsule from the
+  car to the chase camera (main view only; colliders and shadows stay). Uniforms only, no extra varyings;
+  `RaceSession.frame` feeds `Scenery.setCameraFade` every frame.
+- Checkpoints: `src/track/Checkpoints.ts` gates (3-5 per lap by length, spread evenly and snapped to a nearby
+  corner apex; gate 0 = start line) crossed forward in order; `RaceManager` counts laps and positions from them, flags missed
+  gates and wrong way. R resets to the last passed gate. Debug `teleport` resyncs the gate state unless
+  `keepRaceState`.
+
 ### Proposals for the contract files (not applied)
 - `EnvironmentTheme.envIntensity?: number` and `paintEnv?: number`: the per-HDR look table now lives in
   `Environment.ts` (`HDR_LOOKS`, keyed by file name); moving it into the theme would let each map own it.

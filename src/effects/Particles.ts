@@ -89,8 +89,19 @@ interface CarFx {
   exhaust: Tracked;
   flames: Tracked[];
   drift: Tracked[];
+  /** Dust from the rear wheels while off the asphalt (tan, softer than tyre smoke). */
+  dust: Tracked[];
+  /** Engine smoke from the hood: grey when damaged, black and thick when wrecked. */
+  hoodSmoke: Tracked;
+  /** Small fire on a wrecked car. */
+  fire: Tracked[];
+  /** White steam from the flooded engine (deep water). */
+  steam: Tracked;
   boostOn: boolean;
   driftOn: boolean;
+  wasInWater: boolean;
+  /** this.time of the last wake-spray burst. */
+  sprayAt: number;
 }
 
 interface Trail {
@@ -165,6 +176,7 @@ export class Particles {
       ...this.explosionSpecs().map(([sp]) => sp),
       this.pickupSpec(),
       this.sparkSpec(TMP_UP),
+      this.splashSpec(1),
     ];
     const away = new Vector3(0, -500, 0);
     for (const spec of specs) {
@@ -182,7 +194,7 @@ export class Particles {
     // at ride height above the ground, so the root-local y is 0.33 - root.y (cars are built at rest).
     const rearZ = -c.length / 2 - 0.02;
     const pipeX = 0.4 * (c.width / 1.9);
-    const pipeY = 0.33 - car.root.position.y;
+    const pipeY = 0.33 - car.rideHeight;
     const mk = (name: string, x: number, y: number, z: number): Mesh => {
       const m = new Mesh(`${car.name}_${name}`, this.scene);
       m.parent = car.root;
@@ -287,7 +299,7 @@ export class Particles {
     const drift: Tracked[] = [];
     for (const sx of [-c.trackHalf, c.trackHalf]) {
       // contact patch: 0.1 m above the ground (root hangs at ride height, see pipeY)
-      const m = mk("tyre", sx, 0.1 - car.root.position.y, -c.wheelBaseHalf);
+      const m = mk("tyre", sx, 0.1 - car.rideHeight, -c.wheelBaseHalf);
       const ps = this.build(
         {
           name: `${car.name}_tyreSmoke`,
@@ -320,13 +332,152 @@ export class Particles {
       drift.push({ ps, emitterMesh: m, rate: 38 });
     }
 
+    const dust: Tracked[] = [];
+    for (const sx of [-c.trackHalf, c.trackHalf]) {
+      const m = mk("dust", sx, 0.1 - car.rideHeight, -c.wheelBaseHalf);
+      const ps = this.build(
+        {
+          name: `${car.name}_dust`,
+          texture: this.smoke,
+          capacity: 160,
+          emitRate: 60,
+          life: [0.9, 1.6],
+          size: [0.5, 0.8],
+          power: [0.4, 1.4],
+          additive: false,
+          gravity: new Vector3(0, 0.1, 0),
+          dir1: new Vector3(sx < 0 ? -0.8 : 0.1, 0.05, -0.5),
+          dir2: new Vector3(sx < 0 ? -0.1 : 0.8, 0.3, 0.1),
+          box: [new Vector3(-0.1, 0, -0.2), new Vector3(0.1, 0.05, 0.2)],
+          colors: [
+            [0, [0.62, 0.5, 0.36, 0]],
+            [0.12, [0.62, 0.5, 0.36, 0.2]],
+            [1, [0.55, 0.45, 0.33, 0]],
+          ],
+          sizeGradient: [
+            [0, 1],
+            [1, 5],
+          ],
+          angularSpeed: [-1, 1],
+          initialRotation: [0, 6.28],
+        },
+        m,
+      );
+      dust.push({ ps, emitterMesh: m, rate: 60 });
+    }
+
+    // Damage: smoke from the hood (engine at the front), fire when wrecked, steam when the engine floods
+    const hoodMesh = mk("hood", 0, 0.45 - car.rideHeight, c.length * 0.28);
+    const hoodSmoke = this.build(
+      {
+        name: `${car.name}_hoodSmoke`,
+        texture: this.smoke,
+        capacity: 200,
+        emitRate: 0,
+        life: [1.0, 1.9],
+        size: [0.3, 0.5],
+        power: [0.8, 1.8],
+        additive: false,
+        gravity: new Vector3(0, 1.1, 0),
+        dir1: new Vector3(-0.2, 0.9, -0.3),
+        dir2: new Vector3(0.2, 1.4, 0.1),
+        box: [new Vector3(-0.3, 0, -0.2), new Vector3(0.3, 0.05, 0.2)],
+        colors: [
+          [0, [0.08, 0.08, 0.08, 0]],
+          [0.12, [0.1, 0.1, 0.1, 0.5]],
+          [1, [0.22, 0.22, 0.23, 0]],
+        ],
+        sizeGradient: [
+          [0, 0.6],
+          [1, 4.2],
+        ],
+        angularSpeed: [-0.8, 0.8],
+        initialRotation: [0, 6.28],
+      },
+      hoodMesh,
+    );
+    const steam = this.build(
+      {
+        name: `${car.name}_steam`,
+        texture: this.smoke,
+        capacity: 160,
+        emitRate: 0,
+        life: [0.6, 1.0],
+        size: [0.2, 0.35],
+        power: [1.0, 2.0],
+        additive: false,
+        gravity: new Vector3(0, 0.9, 0),
+        dir1: new Vector3(-0.3, 0.9, -0.3),
+        dir2: new Vector3(0.3, 1.4, 0.2),
+        box: [new Vector3(-0.4, 0, -0.3), new Vector3(0.4, 0.05, 0.3)],
+        colors: [
+          [0, [0.9, 0.95, 1, 0]],
+          [0.15, [0.9, 0.95, 1, 0.18]],
+          [1, [0.85, 0.9, 0.95, 0]],
+        ],
+        sizeGradient: [
+          [0, 0.7],
+          [1, 2.2],
+        ],
+        angularSpeed: [-1, 1],
+        initialRotation: [0, 6.28],
+      },
+      hoodMesh,
+    );
+    const fire: Tracked[] = [];
+    for (const sx of [-0.35, 0.35]) {
+      const m = mk("fire", sx, 0.5 - car.rideHeight, c.length * 0.3);
+      const ps = this.build(
+        {
+          name: `${car.name}_fire`,
+          texture: this.spark,
+          capacity: 80,
+          emitRate: 0,
+          life: [0.25, 0.5],
+          size: [0.25, 0.45],
+          power: [0.6, 1.4],
+          additive: true,
+          gravity: new Vector3(0, 2.2, 0),
+          dir1: new Vector3(-0.12, 1, -0.12),
+          dir2: new Vector3(0.12, 1.6, 0.12),
+          box: [new Vector3(-0.12, 0, -0.12), new Vector3(0.12, 0.02, 0.12)],
+          colors: [
+            [0, [1, 0.85, 0.4, 0.5]],
+            [0.4, [1, 0.45, 0.08, 0.38]],
+            [1, [0.5, 0.08, 0.02, 0]],
+          ],
+          sizeGradient: [
+            [0, 1],
+            [1, 0.3],
+          ],
+        },
+        m,
+      );
+      fire.push({ ps, emitterMesh: m, rate: 45 });
+    }
+
     // Start everything now (emitting nothing until triggered) so the shaders are compiled in advance.
-    for (const t of [...flames, ...drift]) {
+    for (const t of [...flames, ...drift, ...dust, ...fire]) {
       t.ps.emitRate = 0;
       t.ps.start();
     }
 
-    this.cars.push({ car, exhaust: { ps: exhaust, emitterMesh: exhaustMesh, rate: 0 }, flames, drift, boostOn: false, driftOn: false });
+    hoodSmoke.start();
+    steam.start();
+    this.cars.push({
+      car,
+      exhaust: { ps: exhaust, emitterMesh: exhaustMesh, rate: 0 },
+      flames,
+      drift,
+      dust,
+      hoodSmoke: { ps: hoodSmoke, emitterMesh: hoodMesh, rate: 0 },
+      fire,
+      steam: { ps: steam, emitterMesh: hoodMesh, rate: 0 },
+      boostOn: false,
+      driftOn: false,
+      wasInWater: false,
+      sprayAt: -1,
+    });
   }
 
   /** Call once per render frame. */
@@ -343,15 +494,50 @@ export class Particles {
         fx.boostOn = car.boosting;
         for (const f of fx.flames) f.ps.emitRate = fx.boostOn ? f.rate : 0;
       }
-      if (fx.driftOn) {
+      // off the asphalt the rear wheels throw dust (sliding or fast) instead of tyre smoke
+      const offRoad = car.offRoad;
+      const dustK = offRoad ? Math.min(Math.max(Math.abs(car.lateralSpeed) / 4, speed / 90), 1) : 0;
+      const dustRate = speed > 20 || Math.abs(car.lateralSpeed) > 2 ? dustK : 0;
+      for (const d of fx.dust) d.ps.emitRate = d.rate * dustRate;
+      const smoking = car.drifting && !offRoad;
+      if (smoking) {
         // denser smoke with more slip
         const k = Math.min(Math.max(Math.abs(car.lateralSpeed) / 5, 0.35), 1);
         for (const d of fx.drift) d.ps.emitRate = d.rate * k;
       }
-      if (car.drifting !== fx.driftOn) {
-        fx.driftOn = car.drifting;
+      if (smoking !== fx.driftOn) {
+        fx.driftOn = smoking;
         for (const d of fx.drift) d.ps.emitRate = fx.driftOn ? d.rate : 0;
       }
+    }
+
+    // damage + water
+    const D = TUNING.damage;
+    for (const fx of this.cars) {
+      const car = fx.car;
+      const frac = car.health / D.maxHealth;
+      // smoke from the hood below lowHealthSmoke, thicker as health drops; a wreck smokes black and burns
+      let smoke = 0;
+      if (car.wrecked) smoke = 70;
+      else if (frac < D.lowHealthSmoke) smoke = 8 + (1 - frac / D.lowHealthSmoke) * 42;
+      fx.hoodSmoke.ps.emitRate = smoke;
+      for (const f of fx.fire) f.ps.emitRate = car.wrecked ? f.rate : 0;
+
+      // water: spray when entering at speed and while ploughing through, steam once the engine floods
+      const level = car.waterLevel;
+      const inWater = car.waterDepth > D.water.dragStart;
+      if (level !== undefined) {
+        const ms = car.speedKmh / 3.6;
+        if (inWater && !fx.wasInWater && ms > 6) {
+          this.splash(new Vector3(car.position.x, level, car.position.z), Math.min(ms / 25, 1.4), 40);
+          fx.sprayAt = this.time;
+        } else if (inWater && ms > 5 && this.time - fx.sprayAt > 0.12) {
+          this.splash(new Vector3(car.position.x, level, car.position.z), Math.min(ms / 40, 1), 8);
+          fx.sprayAt = this.time;
+        }
+      }
+      fx.wasInWater = inWater;
+      fx.steam.ps.emitRate = !car.wrecked && car.waterDepth > D.water.damageDepth ? 18 : 0;
     }
 
     // pooled explosion light
@@ -608,6 +794,37 @@ export class Particles {
       };
   }
 
+  /** Water spray at the surface point `position` (`power` ~ 1 for a car at 90 km/h). */
+  splash(position: Vector3, power: number, count: number): void {
+    this.burst(this.splashSpec(power), position.clone(), count);
+  }
+
+  private splashSpec(power: number): Spec {
+    return {
+      name: "waterSplash",
+      texture: this.blob,
+      capacity: 60,
+      emitRate: 0,
+      life: [0.6, 1.1],
+      size: [0.25, 0.5],
+      power: [2 + 3 * power, 4 + 6 * power],
+      additive: false,
+      gravity: new Vector3(0, -9, 0),
+      dir1: new Vector3(-0.7, 1, -0.7),
+      dir2: new Vector3(0.7, 1.8, 0.7),
+      box: [new Vector3(-0.8, 0, -1.2), new Vector3(0.8, 0.1, 1.2)],
+      colors: [
+        [0, [0.85, 0.93, 1, 0.75]],
+        [0.6, [0.75, 0.88, 0.98, 0.45]],
+        [1, [0.7, 0.85, 0.95, 0]],
+      ],
+      sizeGradient: [
+        [0, 0.8],
+        [1, 2.2],
+      ],
+    };
+  }
+
   sparks(position: Vector3, normal: Vector3): void {
     this.burst(this.sparkSpec(normal), position.clone(), 28);
   }
@@ -640,7 +857,7 @@ export class Particles {
     for (const fx of this.cars) {
       fx.exhaust.ps.dispose(false);
       fx.exhaust.emitterMesh.dispose();
-      for (const t of [...fx.flames, ...fx.drift]) {
+      for (const t of [...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam]) {
         t.ps.dispose(false);
         t.emitterMesh.dispose();
       }

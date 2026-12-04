@@ -9,11 +9,16 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { MapDefinition, TrackPlacement } from "../maps/types";
+import { solidPlacement } from "../scenery/Placement";
 import type { Spot } from "../types";
+import { computeBoundary } from "./Boundary";
+import type { BoundaryContour, BoundarySource } from "./Boundary";
+import { generateCheckpoints } from "./Checkpoints";
+import { ObstacleColliders } from "./Obstacles";
 import { hashString, Terrain } from "./Terrain";
 import { TrackBuilder } from "./TrackBuilder";
 import type { TrackVisuals } from "./TrackBuilder";
-import type { NearestResult, TrackLayout } from "./TrackLayout";
+import type { Checkpoint, NearestResult, SolidObstacle, TrackLayout } from "./TrackLayout";
 import { newHit, roadSurfaceHeight, TrackSpline, WAYPOINT_STEP } from "./TrackSpline";
 import type { RoadHit } from "./TrackSpline";
 
@@ -22,6 +27,17 @@ export interface TrackOptions {
   lite?: boolean;
   /** false: visuals only, no Havok bodies (the scene needs no physics). Default true. */
   colliders?: boolean;
+}
+
+/** Contours are a pure function of the map: computed once per map id and shared by every Track of it. */
+const boundaryByMap = new Map<string, BoundaryContour[]>();
+function cachedBoundary(mapId: string, src: BoundarySource, distance: number): BoundaryContour[] {
+  let c = boundaryByMap.get(mapId);
+  if (!c) {
+    c = computeBoundary(src, distance);
+    boundaryByMap.set(mapId, c);
+  }
+  return c;
 }
 
 export class Track implements TrackLayout {
@@ -37,8 +53,12 @@ export class Track implements TrackLayout {
   readonly visuals: TrackVisuals;
   readonly spline: TrackSpline;
   readonly terrain: Terrain;
+  readonly checkpoints: Checkpoint[];
+  readonly boundary: BoundaryContour[];
+  readonly obstacles: SolidObstacle[];
 
   private readonly builder: TrackBuilder;
+  private obstacleColliders: ObstacleColliders | null = null;
   private readonly hit = newHit();
   private readonly hits: RoadHit[] = [];
 
@@ -53,7 +73,20 @@ export class Track implements TrackLayout {
     }
     const bridges = map.bridges ?? [];
     this.terrain = new Terrain(scene, map.terrain, sp, bridges, hashString(map.id), { lite: opts.lite, colliders: opts.colliders });
-    this.builder = new TrackBuilder(scene, sp, bridges, map.barriers !== false, this.terrain, { lite: opts.lite, colliders: opts.colliders });
+    // the boundary needs distanceToRoad (spline + terrain only), so it is ready before the builder
+    this.boundary = cachedBoundary(
+      map.id,
+      {
+        size: map.terrain.size,
+        distanceToRoad: (x, z) => this.distanceToRoad(x, z),
+      },
+      map.boundary.distance,
+    );
+    this.builder = new TrackBuilder(scene, sp, bridges, map.barriers !== false, this.terrain, {
+      lite: opts.lite,
+      colliders: opts.colliders,
+      boundary: { contours: this.boundary, height: map.boundary.height ?? 8 },
+    });
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);
 
@@ -61,6 +94,10 @@ export class Track implements TrackLayout {
     for (const d of map.dummies) this.dummySpots.push(this.placement(d));
     for (const p of map.pickups) this.pickupSpots.push(this.placement(p).position);
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));
+    this.checkpoints = generateCheckpoints(sp, map);
+    // solid trees and rocks: pure placement (identical headless and in the browser), one static compound
+    this.obstacles = solidPlacement(this, map, (x, z) => this.terrain.terrainHeight(x, z)).obstacles;
+    if (opts.colliders !== false) this.obstacleColliders = new ObstacleColliders(scene, this.obstacles);
   }
 
   private placement(p: TrackPlacement): Spot {
@@ -131,6 +168,8 @@ export class Track implements TrackLayout {
   }
 
   dispose(): void {
+    this.obstacleColliders?.dispose();
+    this.obstacleColliders = null;
     this.builder.dispose();
     this.terrain.dispose();
   }
