@@ -4,6 +4,7 @@ import { HavokPlugin } from "@babylonjs/core/Physics/v2/Plugins/havokPlugin";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
+import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
 import { PhysicsPrestepType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { PhysicsShapeBox } from "@babylonjs/core/Physics/v2/physicsShape";
 import { Quaternion } from "@babylonjs/core/Maths/math.vector";
@@ -27,6 +28,11 @@ export interface CarOptions {
 }
 
 type WheelVisual = WheelParts;
+
+/** The V2 engine's raycast entry point (the barrel's IPhysicsEngine type does not list it). */
+interface GroundProbe {
+  raycastToRef(from: Vector3, to: Vector3, result: PhysicsRaycastResult, query?: { collideWith?: number }): void;
+}
 
 export class Car {
   readonly name: string;
@@ -61,9 +67,9 @@ export class Car {
     const c = TUNING.car;
 
     this.root = new TransformNode(`${opts.name}_root`, scene);
-    this.root.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), opts.spot.heading);
-    this.root.position.copyFrom(opts.spot.position);
-    this.root.position.y = this.restHeight();
+    const pose = this.surfacePose(opts.spot);
+    this.root.rotationQuaternion = pose.rotation;
+    this.root.position.copyFrom(pose.position);
 
     // physics body: one box, low friction so wall scrapes do not spin the car
     this.body = new PhysicsBody(this.root, PhysicsMotionType.DYNAMIC, false, scene);
@@ -76,7 +82,11 @@ export class Car {
     shape.material = { friction: c.chassisFriction, restitution: c.chassisRestitution };
     shape.filterMembershipMask = CollisionGroup.CAR;
     shape.filterCollideMask =
-      CollisionGroup.GROUND | CollisionGroup.WALL | CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.TRIGGER;
+      CollisionGroup.GROUND |
+      CollisionGroup.WALL |
+      CollisionGroup.CAR |
+      CollisionGroup.PROJECTILE |
+      CollisionGroup.TRIGGER;
     this.body.shape = shape;
     const m = c.mass;
     // NB: Havok multiplies the inertia given here by the mass, so pass inertia per unit mass.
@@ -128,7 +138,54 @@ export class Car {
   private recoverUpright(): void {
     const heading = Math.atan2(this.forward.x, this.forward.z);
     const p = this.root.position;
-    this.teleport({ position: new Vector3(p.x, 0, p.z), heading }, 0);
+    // p.y is only a hint of which surface we are on (e.g. under or on a bridge); the pose is
+    // found by ray casts from just above it
+    this.teleport({ position: new Vector3(p.x, p.y - this.restHeight(), p.z), heading }, 0);
+  }
+
+  /**
+   * Root position and rotation that rest the car on the ground below `spot` (spot.position.y is the
+   * surface height there). The surface is probed with one ray per wheel against the GROUND group, so
+   * the car is aligned to slopes and banking; without hits (or no physics yet) it stands level at the
+   * spot's height.
+   */
+  private surfacePose(spot: Spot): { position: Vector3; rotation: Quaternion; forward: Vector3 } {
+    const c = TUNING.car;
+    const h = spot.heading;
+    const fwd = new Vector3(Math.sin(h), 0, Math.cos(h));
+    const right = new Vector3(Math.cos(h), 0, -Math.sin(h));
+    const level = {
+      position: new Vector3(spot.position.x, spot.position.y + this.restHeight(), spot.position.z),
+      rotation: Quaternion.RotationAxis(Vector3.Up(), h),
+      forward: fwd,
+    };
+    const engine = this.scene.getPhysicsEngine() as unknown as GroundProbe | null;
+    if (!engine || typeof engine.raycastToRef !== "function") return level;
+    const pts: Vector3[] = [];
+    const ray = new PhysicsRaycastResult();
+    for (const [sx, sz] of [
+      [-1, 1],
+      [1, 1],
+      [-1, -1],
+      [1, -1],
+    ] as const) {
+      const x = spot.position.x + right.x * sx * c.trackHalf + fwd.x * sz * c.wheelBaseHalf;
+      const z = spot.position.z + right.z * sx * c.trackHalf + fwd.z * sz * c.wheelBaseHalf;
+      const from = new Vector3(x, spot.position.y + 2.5, z);
+      const to = new Vector3(x, spot.position.y - 4, z);
+      ray.reset(from, to);
+      engine.raycastToRef(from, to, ray, { collideWith: CollisionGroup.GROUND });
+      if (!ray.hasHit) return level;
+      pts.push(ray.hitPointWorld.clone());
+    }
+    const [fl, fr, bl, br] = pts as [Vector3, Vector3, Vector3, Vector3];
+    const normal = Vector3.Cross(fl.subtract(br), fr.subtract(bl)).normalize();
+    if (normal.y < 0) normal.scaleInPlace(-1);
+    if (normal.y < 0.5) return level; // not a drivable surface
+    const f = fwd.subtract(normal.scale(Vector3.Dot(fwd, normal))).normalize();
+    const r = Vector3.Cross(normal, f).normalize();
+    const centre = fl.add(fr).add(bl).add(br).scale(0.25).add(normal.scale(this.restHeight()));
+    return { position: centre, rotation: Quaternion.RotationQuaternionFromAxis(r, normal, f), forward: f };
   }
 
   postPhysics(): void {
@@ -158,16 +215,15 @@ export class Car {
   }
 
   teleport(spot: Spot, speedMs = 0): void {
-    const q = Quaternion.RotationAxis(Vector3.Up(), spot.heading);
-    this.root.rotationQuaternion = q;
-    this.root.position.set(spot.position.x, spot.position.y + this.restHeight(), spot.position.z);
+    const pose = this.surfacePose(spot);
+    this.root.rotationQuaternion = pose.rotation;
+    this.root.position.copyFrom(pose.position);
     this.root.computeWorldMatrix(true);
     const plugin = this.scene.getPhysicsEngine()!.getPhysicsPlugin() as HavokPlugin;
     this.body.setPrestepType(PhysicsPrestepType.TELEPORT);
     plugin.setPhysicsBodyTransformation(this.body, this.root);
     this.body.setPrestepType(PhysicsPrestepType.DISABLED);
-    const fwd = new Vector3(Math.sin(spot.heading), 0, Math.cos(spot.heading));
-    this.body.setLinearVelocity(fwd.scale(speedMs));
+    this.body.setLinearVelocity(pose.forward.scale(speedMs));
     this.body.setAngularVelocity(Vector3.Zero());
     this.vehicle.resetState();
     this.cache();
@@ -196,6 +252,11 @@ export class Car {
   }
 
   // ------------------------------------------------------------------ visuals (see CarModel.ts)
+  /** Per-map paint look: scales the HDR reflection on the body paint. */
+  setPaintEnvScale(scale: number): void {
+    this.model.setPaintEnvScale(scale);
+  }
+
   private buildVisuals(color: Color3): void {
     const anchors = [0, 1, 2, 3].map((i) => this.wheelAnchor(i));
     this.model = buildCarModel(this.scene, this.root, this.name, color, -this.restHeight(), anchors);
@@ -207,6 +268,10 @@ export class Car {
   private wheelAnchor(i: number): Vector3 {
     const c = TUNING.car;
     const anchorY = c.anchorY;
-    return new Vector3(i % 2 === 0 ? -c.trackHalf : c.trackHalf, anchorY - RaycastVehicle.fullLength(), i < 2 ? c.wheelBaseHalf : -c.wheelBaseHalf);
+    return new Vector3(
+      i % 2 === 0 ? -c.trackHalf : c.trackHalf,
+      anchorY - RaycastVehicle.fullLength(),
+      i < 2 ? c.wheelBaseHalf : -c.wheelBaseHalf,
+    );
   }
 }

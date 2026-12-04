@@ -1,12 +1,14 @@
-// Entry point: create the Babylon engine on #renderCanvas, init Havok, start the Game.
+// Entry point: create the Babylon engine on #renderCanvas and start the App (which owns the
+// render loop, the app state machine, settings and the window.__game debug wiring).
 import "./babylonSideEffects";
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { App } from "./app/App";
+import { loadSettings, resolveGraphics } from "./app/Settings";
+import { Backdrop3D } from "./ui/menu/Backdrop3D";
+import { MenuUi } from "./ui/menu/MenuUi";
 import { TUNING } from "./config/tuning";
-import { Game } from "./core/Game";
-import { formatResults, runScenarios } from "./debug/scenarios";
-import type { DebugApi } from "./types";
 
 function showError(e: unknown): void {
   const msg = e instanceof Error ? `${e.message}\n\n${e.stack ?? ""}` : String(e);
@@ -18,8 +20,7 @@ function showError(e: unknown): void {
   document.body.appendChild(div);
 }
 
-async function createEngine(canvas: HTMLCanvasElement): Promise<AbstractEngine> {
-  const forceWebGL = new URLSearchParams(location.search).get("engine") === "webgl";
+async function createEngine(canvas: HTMLCanvasElement, forceWebGL: boolean): Promise<AbstractEngine> {
   if (TUNING.graphics.preferWebGPU && !forceWebGL && "gpu" in navigator) {
     try {
       if (await WebGPUEngine.IsSupportedAsync) {
@@ -36,22 +37,27 @@ async function createEngine(canvas: HTMLCanvasElement): Promise<AbstractEngine> 
 
 async function main(): Promise<void> {
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
+  const params = new URLSearchParams(location.search);
+  const settings = loadSettings();
   // Debug: ?off=ssao,motionBlur,bloom,shadows,post switches graphics features off (bisecting).
-  const off = (new URLSearchParams(location.search).get("off") ?? "").split(",").filter(Boolean);
-  const flags = TUNING.graphics as unknown as Record<string, unknown>;
-  for (const key of off) flags[key] = false;
-  const engine = await createEngine(canvas);
+  const offFlags = (params.get("off") ?? "").split(",").filter(Boolean);
+  const forceWebGL = params.get("engine") === "webgl" || settings.renderer === "webgl";
+  const engine = await createEngine(canvas, forceWebGL);
   window.addEventListener("resize", () => engine.resize());
-  const game = await Game.create({ engine });
-  game.start();
-  const api = Object.assign(game.debug, {
-    runScenarios: (filter?: string) => runScenarios(game.debug, filter),
-    formatResults,
-    scene: game.scene,
-    /** Runs one render frame now (the pane may be hidden and requestAnimationFrame throttled). */
-    renderNow: () => game.renderNow(),
+  // ?race and/or ?map=<id> skip the menu and boot straight into a race (verification, sim tooling).
+  const skipMenu = params.has("race") || params.has("map");
+  const app = await App.create({
+    engine,
+    canvas,
+    offFlags,
+    settings,
+    initialMapId: params.get("map") ?? undefined,
+    skipMenu,
   });
-  (window as unknown as { __game: DebugApi & typeof api }).__game = api;
+  const backdrop = new Backdrop3D(engine, () => app.getAssets(), () => resolveGraphics(app.settings, offFlags));
+  app.onSettingsChange(() => backdrop.settingsChanged());
+  app.setMenuBackdrop(backdrop);
+  new MenuUi(app, document.body);
 }
 
 main().catch(showError);

@@ -2,6 +2,8 @@
 // browser (await __game.runScenarios()). Owned by the lead: implementers must NOT edit this file
 // to make a scenario pass. If a check looks wrong, report it instead.
 import { TUNING } from "../config/tuning";
+import { getMap } from "../maps";
+import { TrackSpline } from "../track/TrackSpline";
 import type { DebugApi, DebugSnapshot } from "../types";
 
 export interface Check {
@@ -32,7 +34,13 @@ class Recorder {
   }
 }
 
-type Scenario = (d: DebugApi, r: Recorder) => void;
+type ScenarioFn = (d: DebugApi, r: Recorder) => void;
+/** A bare function runs on the default map; the object form picks a map (`map?: string`). */
+type Scenario = ScenarioFn | { map?: string; run: ScenarioFn };
+
+export const DEFAULT_SCENARIO_MAP = "test-oval";
+const mapOf = (s: Scenario): string => (typeof s === "function" ? undefined : s.map) ?? DEFAULT_SCENARIO_MAP;
+const fnOf = (s: Scenario): ScenarioFn => (typeof s === "function" ? s : s.run);
 
 const T = TUNING;
 const R = T.track.turnRadius;
@@ -399,13 +407,181 @@ const scenarios: Record<string, Scenario> = {
   },
 };
 
+// ---------------------------------------------------------------------------------------------
+// Hill maps (pinewood-ridge, sunset-canyon): grounded spawn, full autopilot lap, and on pinewood-ridge
+// the bridge crossover. They compare the car with the map's own centreline (TrackSpline over the map's
+// control points: pure maths, the same frames the Track is built from).
+const splines = new Map<string, TrackSpline>();
+function splineOf(mapId: string): TrackSpline {
+  let sp = splines.get(mapId);
+  if (!sp) {
+    const m = getMap(mapId)!;
+    sp = new TrackSpline(m.controlPoints, m.halfWidth);
+    splines.set(mapId, sp);
+  }
+  return sp;
+}
+
+/** Centreline height at the player's current progress. */
+function roadY(mapId: string, s: DebugSnapshot): number {
+  const sp = splineOf(mapId);
+  return sp.frame(s.progress * sp.length).y;
+}
+
+function spawnGrounded(mapId: string): ScenarioFn {
+  return (d, r) => {
+    const hw = getMap(mapId)!.halfWidth;
+    d.reset();
+    const s = d.advance(3);
+    r.equal("map", s.mapId, mapId);
+    r.equal("player wheels grounded", s.player.wheelsGrounded, 4);
+    r.range("player upY", s.player.upY, 0.97, 1);
+    r.range("player speed km/h", s.player.speedKmh, 0, 1);
+    r.range("player on the road: offCentre m", s.offCentre, 0, hw);
+    r.range("player height above the road surface m", s.player.pos[1] - roadY(mapId, s), 0.3, 1.1);
+    r.equal("dummy count", s.dummies.length, 3);
+    for (const dm of s.dummies) {
+      r.equal(`${dm.name} wheels grounded`, dm.wheelsGrounded, 4);
+      r.range(`${dm.name} upY`, dm.upY, 0.95, 1);
+      r.range(`${dm.name} speed km/h`, dm.speedKmh, 0, 2);
+    }
+  };
+}
+
+/** Autopilot drives one full lap: no flips, stays on the road, progress never goes backwards. */
+function autopilotLap(mapId: string, minTime: number, maxTime: number): ScenarioFn {
+  return (d, r) => {
+    const hw = getMap(mapId)!.halfWidth;
+    d.reset();
+    d.setAutopilot(true);
+    let maxOff = 0;
+    let minUp = 1;
+    let backwards = 0; // worst backwards step of nearest().progress, in lap fractions
+    let last = d.snapshot().progress;
+    let cum = 0; // cumulative forward progress, laps
+    let lapTime = -1;
+    let t = 0;
+    while (t < maxTime + 20 && lapTime < 0) {
+      const s = d.advance(0.1);
+      t += 0.1;
+      maxOff = Math.max(maxOff, s.offCentre);
+      minUp = Math.min(minUp, s.player.upY);
+      let dp = s.progress - last;
+      if (dp < -0.5) dp += 1;
+      else if (dp > 0.5) dp -= 1;
+      backwards = Math.min(backwards, dp);
+      cum += dp;
+      last = s.progress;
+      if (s.lap >= 1) lapTime = t;
+    }
+    r.range("lap time s", lapTime, minTime, maxTime);
+    r.range("max distance from centreline m (<= halfWidth + 1)", maxOff, 0, hw + 1);
+    r.range("min upY (never flips)", minUp, 0.5, 1);
+    r.range("worst backwards progress step (fraction of a lap)", backwards, -0.0005, 0);
+    r.range("cumulative progress over the lap (laps)", cum, 0.9, 1.1);
+    r.equal("laps", d.snapshot().lap, 1);
+  };
+}
+
+/** Lap distance (arc length from the start line) of the two decks of the crossover. */
+function crossover(mapId: string): { upper: number; lower: number } {
+  const sp = splineOf(mapId);
+  let best = { d: Infinity, a: 0, b: 0 };
+  for (let i = 0; i < sp.count; i += 2) {
+    for (let j = i + 100; j < sp.count; j += 2) {
+      const d = Math.hypot(sp.px[i]! - sp.px[j]!, sp.pz[i]! - sp.pz[j]!);
+      if (d < best.d && Math.abs(sp.py[i]! - sp.py[j]!) > 3) best = { d, a: i, b: j };
+    }
+  }
+  const [hi, lo] = sp.py[best.a]! > sp.py[best.b]! ? [best.a, best.b] : [best.b, best.a];
+  return { upper: hi * sp.ds, lower: lo * sp.ds };
+}
+
+/** Teleports onto the road `before` metres ahead of lap distance `at` and autopilots `span` metres. */
+function driveThrough(d: DebugApi, mapId: string, at: number, before: number, span: number, kmh: number) {
+  const sp = splineOf(mapId);
+  const f = sp.frame(at - before);
+  d.reset();
+  d.teleport(f.x, f.z, f.heading, kmh / 3.6);
+  d.setAutopilot(true, kmh);
+  const samples: { y: number; roadY: number; off: number; upY: number }[] = [];
+  let travelled = 0;
+  let prev = d.snapshot();
+  for (let t = 0; t < 40 && travelled < span; t += 0.1) {
+    const s = d.advance(0.1);
+    travelled += Math.hypot(s.player.pos[0] - prev.player.pos[0], s.player.pos[2] - prev.player.pos[2]);
+    prev = s;
+    samples.push({ y: s.player.pos[1], roadY: roadY(mapId, s), off: s.offCentre, upY: s.player.upY });
+  }
+  return { samples, travelled };
+}
+
+const PINE = "pinewood-ridge";
+const CANYON = "sunset-canyon";
+
+Object.assign(scenarios, {
+  pinewoodSpawn: { map: PINE, run: spawnGrounded(PINE) },
+  pinewoodLap: { map: PINE, run: autopilotLap(PINE, 90, 260) },
+  canyonSpawn: { map: CANYON, run: spawnGrounded(CANYON) },
+  canyonLap: { map: CANYON, run: autopilotLap(CANYON, 70, 220) },
+
+  // Driving over the bridge deck: the car stays on the deck (well above the road below).
+  pinewoodBridgeDeck: {
+    map: PINE,
+    run(d: DebugApi, r: Recorder) {
+      const x = crossover(PINE);
+      const { samples, travelled } = driveThrough(d, PINE, x.upper, 90, 180, 70);
+      r.range("distance driven m", travelled, 150, 400);
+      const worst = Math.max(...samples.map((s) => Math.abs(s.y - s.roadY - 0.7)));
+      r.range("max |y - deck surface - ride height| m", worst, 0, 1.2);
+      r.range("min upY", Math.min(...samples.map((s) => s.upY)), 0.9, 1);
+      r.range("max offCentre m", Math.max(...samples.map((s) => s.off)), 0, getMap(PINE)!.halfWidth);
+      const sp = splineOf(PINE);
+      const lowerY = sp.frame(x.lower).y;
+      const deckY = sp.frame(x.upper).y;
+      r.range("deck is well above the lower road m", deckY - lowerY, 6, 20);
+      r.range("lowest car y stays well above the lower road m", Math.min(...samples.map((s) => s.y)) - lowerY, 4, 40);
+    },
+  },
+
+  // Driving along the lower road under the deck: the car stays at the lower height.
+  pinewoodUnderBridge: {
+    map: PINE,
+    run(d: DebugApi, r: Recorder) {
+      const x = crossover(PINE);
+      const sp = splineOf(PINE);
+      const lowerY = sp.frame(x.lower).y;
+      const deckY = sp.frame(x.upper).y;
+      const { samples, travelled } = driveThrough(d, PINE, x.lower, 90, 180, 70);
+      r.range("distance driven m", travelled, 150, 400);
+      const worst = Math.max(...samples.map((s) => Math.abs(s.y - s.roadY - 0.7)));
+      r.range("max |y - road surface - ride height| m", worst, 0, 1.2);
+      r.range("highest car y stays well under the deck m", deckY - Math.max(...samples.map((s) => s.y)), 4, 40);
+      r.range("min upY", Math.min(...samples.map((s) => s.upY)), 0.9, 1);
+      r.range("lower road is below the deck m", deckY - lowerY, 6, 20);
+    },
+  },
+});
+
 export const SCENARIO_NAMES = Object.keys(scenarios);
 
 /** Runs all scenarios (or those whose name contains `filter`). Leaves the game reset. */
-export function runScenarios(d: DebugApi, filter?: string): ScenarioResult[] {
+const matches = (name: string, filter?: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
+
+/** Distinct map ids of the scenarios matching `filter` (the headless runner makes one session per map). */
+export function scenarioMapIds(filter?: string): string[] {
+  const ids = new Set<string>();
+  for (const [name, sc] of Object.entries(scenarios)) if (matches(name, filter)) ids.add(mapOf(sc));
+  return [...ids];
+}
+
+/** Runs the scenarios for one map (default: the map of the session behind `d`). */
+export function runScenarios(d: DebugApi, filter?: string, mapId?: string): ScenarioResult[] {
   const results: ScenarioResult[] = [];
-  for (const [name, fn] of Object.entries(scenarios)) {
-    if (filter && !name.toLowerCase().includes(filter.toLowerCase())) continue;
+  const map = mapId ?? d.snapshot().mapId;
+  for (const [name, sc] of Object.entries(scenarios)) {
+    if (!matches(name, filter) || mapOf(sc) !== map) continue;
+    const fn = fnOf(sc);
     const rec = new Recorder();
     let error: string | undefined;
     try {

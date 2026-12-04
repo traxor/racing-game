@@ -4,10 +4,13 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** first milestone (vertical slice) implemented with procedural geometry: drivable
-car (procedural coupe) on a flat oval, chase camera, one boost pad, one item box, homing missile vs three parked
-dummy cars, HUD, procedural sky, post-processing, particles. See `docs/PLAN.md` for the module
-contracts.
+**Status:** vertical slice done, plus v2:
+- **Menu (HTML overlay):** single player with map selection, a multiplayer placeholder, graphics/audio/controls settings, pause and results.
+- **Three maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls).
+- **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs.
+- **Gameplay:** one procedural coupe, a homing missile and three parked dummy cars. No AI opponents yet.
+
+Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/PLAN-v2.md` (app, maps, track, settings).
 
 ## Stack
 - **Babylon.js 9** (`@babylonjs/core`, `gui`, `loaders`), ES module imports
@@ -19,29 +22,38 @@ contracts.
 - `npm run dev` — dev server
 - `npm run typecheck` — type check only
 - `npm run build` — type check + production build
-- `npm run sim` — headless acceptance scenarios (Node, NullEngine + Havok); `-- <name>` filters, `-- -v` verbose
+- `npm run sim` — headless acceptance scenarios for every map plus a leak/lifecycle check (Node, NullEngine + Havok); `-- <name>` filters, `-- -v` verbose
+- `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier
+- `node scripts/fetch-assets.mjs` — re-download the CC0 assets (sources listed there; HDRs get peak-clamped)
+- `node scripts/simplify-models.mjs` — rebuild the game-ready GLBs from `public/assets/models/src/`
 
 ## Layout
 ```
 src/
-  main.ts                 entry: engine on #renderCanvas, init Havok, start Game
-  core/Game.ts            engine, scene, render loop, wires systems
-  core/Physics.ts         load Havok WASM, enable physics on scene
-  core/RaceManager.ts     countdown, laps, checkpoints, positions, finish
-  vehicle/Car.ts          car entity: mesh + body + controller
-  vehicle/RaycastVehicle.ts  raycast suspension, grip, steer, drift, boost
-  vehicle/CarCamera.ts    chase camera (speed FOV, hit shake)
-  track/Track.ts          track mesh, colliders, checkpoints, spawns, pickup spots
-  pickups/PickupBox.ts    item box trigger, random item, respawn
-  pickups/BoostPad.ts     fixed boost strips
-  pickups/ItemTypes.ts    item roster + weighted roll by race position
-  weapons/Weapon.ts       base interface: use / update / dispose
-  weapons/HomingMissile.ts  first weapon
-  effects/PostProcessing.ts  DefaultRenderingPipeline (bloom, tonemap, blur, DoF, SSAO)
-  effects/Particles.ts    GPU particle presets (exhaust, boost, sparks, smoke, explosions)
-  ui/Hud.ts               speed, lap, position, item slot, countdown
+  main.ts                 entry: engine, settings, App, menu
+  babylonSideEffects.ts   Babylon side-effect imports (we never import the barrel)
+  types.ts                shared gameplay contracts (InputState, GameContext, DebugApi, ...)
+  app/                    App (render loop + state machine), appStateMachine (pure reducer),
+                          AppState/GraphicsConfig (contracts), Settings (localStorage, presets)
+  race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish),
+                          Autopilot, DebugApi
+  core/Physics.ts         Havok WASM (cached), physics stepping
+  maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
+                          testOval, pinewoodRidge, sunsetCanyon, index (registry)
+  track/                  TrackLayout (query contract), Track (spline track), TrackSpline,
+                          TrackBuilder (road, kerbs, barriers, bridges, colliders), Terrain (heightfield)
+  scenery/                Scenery (seeded thin-instance placement in chunks), card trees,
+                          TrackMaterials + TrackShadingPlugin (road/terrain/water PBR)
+  assets/AssetLibrary.ts  GLB/texture loading + cache shared across scenes
+  vehicle/                Car, RaycastVehicle, CarCamera, CarModel (procedural coupe)
+  pickups/, weapons/      item boxes, boost pads, item roll, homing missile
+  effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles
+  ui/hud/Hud.ts           in-race HUD (Babylon GUI)
+  ui/menu/                DOM menu screens, settings view, Backdrop3D (menu flyover scene)
   input/Input.ts          keyboard + gamepad mapping
-  config/tuning.ts        all tunable numbers in one place
+  config/tuning.ts        handling/gameplay numbers (map layouts live in maps/)
+  debug/                  scenarios, headless runner, lifecycle (leak) checks
+public/assets/            CC0 textures, HDRs, models (from Poly Haven), simplified GLBs
 ```
 
 ## Design decisions
@@ -68,9 +80,17 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 ## Working rules
 - Gameplay changes must keep `npm run sim` green (`src/debug/scenarios.ts`); add a scenario for
   new mechanics. The sim runs in fixed ticks and must stay deterministic and DOM-free.
-- In the browser, `window.__game` is the debug API (`src/types.ts` `DebugApi`) plus
-  `runScenarios()`, `renderNow()`, `scene`. URL flags: `?engine=webgl`, `?off=ssao,bloom,...`
-  (sets `TUNING.graphics.<key> = false`).
+- Gameplay code is DOM-free; the menu is a view over `App`. Graphics flags are a `GraphicsConfig`
+  passed into each scene (preset + user overrides + URL flags), never a global.
+- In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`) plus
+  `runScenarios()` (scenarios of the current map), `renderNow()`, `scene` and `app`.
+  URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu), `?engine=webgl`,
+  `?off=ssao,bloom,motionBlur,shadows,scenery,...`.
+- WebGPU allows only 16 inter-stage varyings (incl. front_facing). PBR + CSM + the SSAO prepass sit
+  near the limit; one material over it invalidates the pipeline and blacks out the whole frame. Test
+  every material change on WebGPU and read the first validation warnings of a fresh load.
+- HDR skies must be peak-clamped (`scripts/clamp-hdr.mjs`): the raw sun disc overflows half-float
+  cubemaps and turns the IBL into NaN on WebGPU.
 - Babylon is imported per module (`@babylonjs/core/Maths/math.vector`, never the barrel, which
   pulls in all of Babylon). Scene components and engine extensions the barrel used to register
   live in `src/babylonSideEffects.ts`; a "not a function" / silently missing feature usually means
@@ -80,11 +100,12 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
   gaps (e.g. 16 ms) between `renderNow()` calls so pipelines can compile.
 - Motion blur is screen-based (`isObjectBased = false`): object-based blur exceeds WebGPU's 16
   fragment-input limit together with PBR + CSM + SSAO.
-- Environment: IBL comes from the procedural sky (probe, then prefiltered with HDRFiltering).
-  If `public/assets/env/environment.env` exists it is used instead. `bakeEnvironment()` in
-  `effects/Environment.ts` can bake the sky to .env, but a baked file showed a small black patch
-  near the sun in its sharpest mip (unresolved), so none is checked in.
+- Environment: each map's theme names an HDR sky (`public/assets/env/*.hdr`) used as skybox and
+  IBL, with the sun light aligned to the sun in the image (`scripts/hdr-sun.mjs` measures it).
+  The procedural sky is the fallback when no HDR is set.
 - The car is procedural (`vehicle/CarModel.ts`) until a GLB is added.
+- Lint runs typescript-eslint against a TypeScript 5 copy (`typescript5` + `eslint.shim.js`, plus
+  `.npmrc` legacy-peer-deps) because typescript-eslint doesn't support TS 7 yet; remove both then.
 - Verify changes in the browser (run the dev server, screenshot, check console errors),
   not just with the type checker.
 - Placeholder geometry (boxes/cylinders) is fine until real GLB assets are added.

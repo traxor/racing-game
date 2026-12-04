@@ -21,6 +21,15 @@ export const TUNING = {
     wallThickness: 0.6,
     groundSize: 700, // flat drivable ground everywhere (infield and beyond), [spec] infield is empty
     spawnZ: -140, // [spec] player spawn: (turnRadius, spawnZ), heading 0
+    // Generic spline tracks (src/track/*): construction numbers, not handling.
+    build: {
+      trendStrength: 0.85, // how much the far-field hills follow the large-scale road elevation
+      trendSigma: 150, // m, smoothing radius of that trend
+      bridgeRamp: 25, // m, terrain meets the deck at a bridge end and drops away over this distance
+      bridgeClearance: 7, // m, terrain is at least this far below a bridge deck (mid-bridge)
+      kerbRadius: 120, // m, corners tighter than this get kerbs on the inside
+      barrierStep: 4, // frames (~m) per barrier collider box
+    },
   },
 
   car: {
@@ -89,7 +98,8 @@ export const TUNING = {
     visual: {
       paintMetallic: 0.35, // metallic-flake paint; high values blow out under the low sun + bloom
       paintRoughness: 0.34,
-      clearCoatIntensity: 0.55,
+      clearCoatIntensity: 0.4, // lower keeps the sky/sun reflection from washing the colour out
+      paintEnvIntensity: 0.55, // x scene.environmentIntensity: strength of the HDR reflection on the paint
       clearCoatRoughness: 0.1, // low = small sharp glint instead of a broad hot spot
       tailIdle: 0.6, // tail light emissive strength
       tailBrake: 2.4, // ... while braking (>1 so bloom picks it up)
@@ -157,30 +167,29 @@ export const TUNING = {
   autopilot: {
     lookAhead: 14,
     targetSpeedKmh: 120,
-    cornerSpeedKmh: 85,
     steerGain: 2.2, // steer per radian of heading error
-    curveLookAheadMul: 3, // second look-ahead (x lookAhead) used to detect curves
-    curveThreshold: 0.15, // rad of heading change ahead that counts as a curve
+    // Corner speed profile: per waypoint, v = sqrt(lateralAccel * radius), then a backward pass so the
+    // car brakes in time for slower corners ahead (brakeDecel). 9.3 m/s^2 gives 85 km/h on the oval's
+    // 60 m turns and ~57 km/h in a 27 m hairpin.
+    lateralAccel: 9.3,
+    brakeDecel: 9,
+    curvatureSpan: 3, // waypoints either side used to measure the local radius
     throttleRampKmh: 10, // throttle = deficit / ramp + base
     throttleBase: 0.2,
     brakeMarginKmh: 8, // overspeed tolerated before braking
     brakeRampKmh: 30,
   },
 
+  // Look constants. The feature toggles (shadows, ssao, bloom, motionBlur, AA, gpuParticles) live in
+  // app/GraphicsConfig.ts presets.
   graphics: {
     preferWebGPU: true,
-    bloom: true,
     bloomThreshold: 1.0,
     bloomWeight: 0.3,
-    ssao: true,
     depthOfField: false,
-    motionBlur: true,
-    shadows: true,
-    shadowMapSize: 2048,
     exposure: 1.0,
     contrast: 1.15,
     bloomKernel: 48,
-    msaaSamples: 4, // 0/1 = off (FXAA only)
     vignetteWeight: 1.6,
     sharpen: 0.15,
     ssaoStrength: 1.0,
@@ -189,11 +198,9 @@ export const TUNING = {
     motionBlurBoostAdd: 0.45,
     boostChromatic: 22, // chromatic aberration amount at full boost
     boostBloomAdd: 0.25, // extra bloom weight at full boost
-    gpuParticles: true, // verified on WebGPU + WebGL2 (see header of effects/Particles.ts); false = CPU ParticleSystem
   },
 
   hud: {
-    totalLaps: 3,
     speedBarMaxKmh: 260,
   },
 

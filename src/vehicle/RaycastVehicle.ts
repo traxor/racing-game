@@ -308,7 +308,7 @@ export class RaycastVehicle {
       fLat = clamp(fLat, -maxLat, maxLat);
 
       // longitudinal
-      let fLong = 0;
+      let fLong: number;
       const share = sumLoad > 0 ? N / sumLoad : 0.25;
       if (neutral) {
         // engine braking, fading into a parking brake at very low speed

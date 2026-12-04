@@ -2,7 +2,8 @@ import { NullEngine, Scene, Vector3 } from "@babylonjs/core";
 import type { PhysicsEngine } from "@babylonjs/core";
 import { initPhysics, stepPhysics } from "../../src/core/Physics";
 import { Track } from "../../src/track/Track";
-import { RaceManager } from "../../src/core/RaceManager";
+import { TEST_OVAL } from "../../src/maps/testOval";
+import { RaceManager } from "../../src/race/RaceManager";
 import { Input } from "../../src/input/Input";
 import { CollisionGroup } from "../../src/types";
 import { TUNING } from "../../src/config/tuning";
@@ -19,7 +20,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
   const scene = new Scene(new NullEngine());
   await initPhysics(scene, wasmBinary);
   check("scene.physicsEnabled false", scene.physicsEnabled === false);
-  const track = new Track(scene);
+  const track = new Track(scene, TEST_OVAL);
   stepPhysics(scene, TUNING.sim.fixedDt);
   const pe = scene.getPhysicsEngine() as PhysicsEngine;
   const wp = track.waypoints;

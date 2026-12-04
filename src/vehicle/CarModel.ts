@@ -25,6 +25,8 @@ export interface CarModel {
   wheels: WheelParts[];
   materials: (PBRMaterial | StandardMaterial)[];
   setBraking(on: boolean): void;
+  /** Multiplies the paint's HDR reflection strength (per-map look, see Environment.paintEnvScale). */
+  setPaintEnvScale(scale: number): void;
 }
 
 // nominal dimensions the tables below were drawn for
@@ -229,6 +231,7 @@ export function buildCarModel(scene: Scene, parent: TransformNode, name: string,
   paint.albedoColor = color;
   paint.metallic = v.paintMetallic;
   paint.roughness = v.paintRoughness;
+  paint.environmentIntensity = v.paintEnvIntensity;
   paint.clearCoat.isEnabled = true;
   paint.clearCoat.intensity = v.clearCoatIntensity;
   paint.clearCoat.roughness = v.clearCoatRoughness;
@@ -344,5 +347,9 @@ export function buildCarModel(scene: Scene, parent: TransformNode, name: string,
     nodes.push(pivot, spin);
     wheels.push({ pivot, spin });
   }
-  return { meshes, nodes, wheels, materials, setBraking };
+  const setPaintEnvScale = (scale: number): void => {
+    paint.environmentIntensity = v.paintEnvIntensity * scale;
+    paint.clearCoat.intensity = v.clearCoatIntensity * scale;
+  };
+  return { meshes, nodes, wheels, materials, setBraking, setPaintEnvScale };
 }

@@ -8,7 +8,7 @@ dummy cars, minimal HUD. Read CLAUDE.md first.
 
 1. **`npm run typecheck`** — strict TypeScript.
 2. **`npm run sim`** — headless acceptance run in Node (NullEngine + real Havok WASM, no DOM).
-   Runs `src/debug/scenarios.ts` against the real `Game` through `game.debug` (`DebugApi` in
+   Runs `src/debug/scenarios.ts` against a real `RaceSession` through `game.debug` (`DebugApi` in
    `src/types.ts`): rest, accelerate, topSpeed, brakeAndReverse, steer, highSpeedTurn, drift,
    boostPad, boostPadMiss, itemBox, missileHit, missileNoTarget, wall, lap, determinism.
    `npm run sim -- steer` runs scenarios whose name contains "steer"; `-- -v` prints every check.
@@ -16,7 +16,7 @@ dummy cars, minimal HUD. Read CLAUDE.md first.
 3. **Browser** (lead only): same scenarios via `await __game.runScenarios()`, console errors,
    screenshots, FPS, keyboard driving.
 
-Module probes: before `Game` exists, test your own module headless with
+Module probes: before `RaceSession` exists, test your own module headless with
 `node scripts/run-ts.mjs scripts/probes/<yours>.ts` (see the header of `scripts/run-ts.mjs`).
 Put probes in `scripts/probes/`. Verified working pattern:
 
@@ -53,7 +53,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
 - Babylon is v9.38, TypeScript 7 strict with `noUnusedLocals`/`noUnusedParameters`. When unsure
   of an API, read the `.d.ts` in `node_modules/@babylonjs/core` instead of guessing.
 - **Headless safety**: anything in the sim path (Track, Car, RaycastVehicle, pickups, weapons,
-  RaceManager, Physics, Game in headless mode) must work under NullEngine in Node: no `window`,
+  RaceManager, Physics, RaceSession in headless mode) must work under NullEngine in Node: no `window`,
   `document`, canvas, `DynamicTexture`, GUI, particles, post-processing or `performance.now()`
   there. Plain meshes and PBR/Standard materials are fine.
 - No randomness or wall-clock time in the sim: `ctx.rng()`, `ctx.time`, and the `dt` you are given.
@@ -66,7 +66,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
 
 ## Sim architecture (fixed timestep)
 
-`scene.physicsEnabled = false`; `Game.tick()` advances one fixed step of `TUNING.sim.fixedDt`:
+`scene.physicsEnabled = false`; `RaceSession.tick()` advances one fixed step of `TUNING.sim.fixedDt`:
 
 1. resolve player input (autopilot > debug override > `Input.poll()`; neutral in headless)
 2. rising edges: `useItem` -> `useHeldItem(ctx, player)`; `reset` -> put the player back on
@@ -93,7 +93,7 @@ centred at (0, +150) and (0, -150); so the lap turns left. Ground is flat at y =
 ## Package A — world & core plumbing
 
 Owns: `src/core/Physics.ts`, `src/track/Track.ts`, `src/input/Input.ts`,
-`src/core/RaceManager.ts`. Tuning sections: `sim`, `track`, `layout`, `dummies`.
+`src/race/RaceManager.ts` (moved from core/ in v2). Tuning sections: `sim`, `track`, `layout`, `dummies`.
 
 ```ts
 // core/Physics.ts
@@ -148,7 +148,7 @@ export class Track {
 ## Package B — vehicle
 
 Owns: `src/vehicle/RaycastVehicle.ts`, `src/vehicle/Car.ts`, `src/vehicle/CarCamera.ts`.
-Tuning sections: `car`, `camera`, `autopilot` (values only; Game implements the autopilot).
+Tuning sections: `car`, `camera`, `autopilot` (values only; race/Autopilot.ts implements it).
 
 ```ts
 // vehicle/Car.ts
@@ -229,7 +229,7 @@ export class CarCamera {
 - **Your acceptance target** (the lead's scenarios, read them in `src/debug/scenarios.ts`):
   rest, accelerate, topSpeed, brakeAndReverse, steer, highSpeedTurn, drift, wall, determinism.
   Write `scripts/probes/vehicle.ts` reproducing those checks on a flat GROUND box (and one WALL
-  box for the wall case) without Game/Track, and tune until they pass with margin. This is the
+  box for the wall case) without RaceSession/Track, and tune until they pass with margin. This is the
   most important and hardest package: iterate on the probe; report the final numbers.
 
 ## Package C — gameplay: pickups, boost pad, weapons
@@ -312,7 +312,7 @@ export class HomingMissile implements Weapon {
 ## Package D — presentation
 
 Owns: `src/effects/PostProcessing.ts`, `src/effects/Particles.ts`, `src/effects/Environment.ts`
-(new), `src/ui/Hud.ts`. Tuning: `graphics`, `hud`. Browser-only code (never constructed headless),
+(new), `src/ui/hud/Hud.ts` (was `src/ui/Hud.ts`). Tuning: `graphics`, `hud`. Browser-only code (never constructed headless),
 but must type-check. You cannot run it; be conservative, read the `.d.ts` for every API you use,
 guard optional features with try/catch + console.warn so one unsupported effect never blanks the game.
 The engine may be **WebGPU or WebGL2**: only use features that work on both.
@@ -339,7 +339,7 @@ export class Particles {
   sparks(position: Vector3, normal: Vector3): void;
   dispose(): void;
 }
-// ui/Hud.ts
+// ui/hud/Hud.ts
 export interface HudState { speedKmh: number; item: ItemId | null; boosting: boolean;
   lap: number /* completed */; totalLaps: number; position: number; totalCars: number; fps: number }
 export class Hud { constructor(scene: Scene); update(state: HudState): void; dispose(): void }
@@ -373,17 +373,17 @@ export class Hud { constructor(scene: Scene); update(state: HudState): void; dis
 
 ## Package E — integration (after A–D)
 
-Owns: `src/core/Game.ts`, `src/main.ts`, may fix integration bugs in any `src/` file except the
+Owns: `src/race/RaceSession.ts` (was `src/core/Game.ts`, split in v2 into RaceSession + SimLoop +
+Autopilot + DebugApi, see `docs/PLAN-v2.md`), `src/app/App.ts` + `src/main.ts`, may fix integration bugs in any `src/` file except the
 lead-owned ones (keep the contracts).
 
 ```ts
-// core/Game.ts
-export interface GameOptions { engine: AbstractEngine; headless?: boolean; wasmBinary?: ArrayBuffer }
-export class Game {
-  static create(opts: GameOptions): Promise<Game>;
+// race/RaceSession.ts (the v1 `Game`; the API is in docs/PLAN-v2.md "RaceSession API")
+export class RaceSession {
+  static create(opts: RaceSessionOptions): Promise<RaceSession>;
   readonly scene: Scene;
   readonly debug: DebugApi;        // src/types.ts — semantics in the doc comments there
-  start(): void;                   // browser: begin the render loop
+  frame(dt: number): void;         // browser: App's render loop calls this (sim ticks + visuals + render)
   dispose(): void;
 }
 ```
@@ -394,8 +394,8 @@ export class Game {
 - Headless: no camera, input, particles, HUD, post-processing, environment. Browser: all of them.
 - `main.ts`: try `WebGPUEngine` (when `navigator.gpu`, `TUNING.graphics.preferWebGPU`, and URL has
   no `?engine=webgl`), `await initAsync()`, fall back to WebGL2 `Engine` on any failure; resize
-  handling; `Game.create`, `game.start()`; expose `window.__game = Object.assign(game.debug,
-  { runScenarios: (filter?) => results, formatResults })` using `src/debug/scenarios.ts`; show a
+  handling; `App.create` (owns the render loop); `App` exposes `window.__game = Object.assign(session.debug,
+  { runScenarios: (filter?) => results, formatResults, ... })` using `src/debug/scenarios.ts`; show a
   readable error overlay if startup throws.
 - `snapshot().engine` is `"webgpu"`, `"webgl2"` or `"null"`.
 - Done when `npm run typecheck`, `npm run build` and `npm run sim` all pass.

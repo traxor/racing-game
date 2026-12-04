@@ -12,8 +12,8 @@ import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
-import { TUNING } from "../config/tuning";
-import type { ItemId } from "../types";
+import { TUNING } from "../../config/tuning";
+import type { ItemId } from "../../types";
 
 export interface HudState {
   speedKmh: number;

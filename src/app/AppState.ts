@@ -1,0 +1,50 @@
+// App-level contracts: the state machine states, race setup and user settings. Pure data/logic;
+// the DOM menu (src/ui/menu) is a view that renders these and calls App methods.
+import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
+
+export interface RaceSetup {
+  mapId: string;
+  laps: number;
+  mode: "singlePlayer"; // multiplayer later
+}
+
+export type AppState =
+  | { kind: "boot" }
+  | { kind: "menu"; screen: MenuScreen }
+  | { kind: "loading"; setup: RaceSetup }
+  | { kind: "race"; setup: RaceSetup }
+  | { kind: "paused"; setup: RaceSetup; screen: "pause" | "settings" }
+  | { kind: "results"; setup: RaceSetup; result: RaceResult };
+
+export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings";
+
+export interface RaceResult {
+  /** Total race time, seconds (sim time). */
+  totalTime: number;
+  lapTimes: number[];
+  /** Finishing position, 1-based. */
+  position: number;
+}
+
+export interface UserSettings {
+  /** Bump when the shape changes; older stored settings are discarded/migrated. */
+  version: 1;
+  graphicsPreset: GraphicsPreset;
+  /** Per-key overrides on top of the preset (only keys the user changed). */
+  graphicsOverrides: Partial<Omit<GraphicsConfig, "preset" | "post">>;
+  /** Applied on next page load. */
+  renderer: "auto" | "webgpu" | "webgl";
+  audio: { master: number; music: number; effects: number }; // placeholders, 0..1
+  lastMapId: string;
+  lastLaps: number;
+}
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  version: 1,
+  graphicsPreset: "high",
+  graphicsOverrides: {},
+  renderer: "auto",
+  audio: { master: 0.8, music: 0.6, effects: 0.8 },
+  lastMapId: "pinewood-ridge",
+  lastLaps: 3,
+};

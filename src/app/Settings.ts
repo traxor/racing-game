@@ -1,0 +1,98 @@
+// Settings: load/save UserSettings (localStorage, versioned) and resolve them, plus the debug
+// URL flags, into the GraphicsConfig for a race.
+import { DEFAULT_SETTINGS } from "./AppState";
+import type { UserSettings } from "./AppState";
+import { GRAPHICS_PRESETS, applyOffFlags } from "./GraphicsConfig";
+import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
+
+export const SETTINGS_STORAGE_KEY = "racing-game.settings";
+
+function defaults(): UserSettings {
+  return structuredClone(DEFAULT_SETTINGS);
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isUnit = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+
+/** Types of the overridable GraphicsConfig keys (everything but preset/post), from the presets. */
+const OVERRIDE_KEYS = Object.keys(GRAPHICS_PRESETS.high).filter((k) => k !== "preset" && k !== "post");
+
+const ENUMS: Record<string, readonly string[]> = {
+  shadows: ["off", "low", "medium", "high"],
+  antiAliasing: ["off", "fxaa", "msaa"],
+};
+
+function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | null {
+  if (!isObject(raw)) return null;
+  const out: Record<string, unknown> = {};
+  const sample = GRAPHICS_PRESETS.high as unknown as Record<string, unknown>;
+  for (const key of OVERRIDE_KEYS) {
+    if (!(key in raw)) continue;
+    const v = raw[key];
+    const expected = sample[key];
+    if (typeof expected === "boolean" && typeof v === "boolean") out[key] = v;
+    else if (typeof expected === "number" && typeof v === "number" && Number.isFinite(v)) out[key] = v;
+    else if (key in ENUMS && typeof v === "string" && ENUMS[key]!.includes(v)) out[key] = v;
+    // anything else (wrong type, unknown value) is dropped
+  }
+  return out as UserSettings["graphicsOverrides"];
+}
+
+/** Parses stored settings; anything invalid (bad JSON, other version, wrong shape) gives the defaults. */
+export function parseSettings(raw: string | null): UserSettings {
+  if (!raw) return defaults();
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return defaults();
+  }
+  if (!isObject(data) || data.version !== DEFAULT_SETTINGS.version) return defaults();
+  const { graphicsPreset, renderer, audio, lastMapId, lastLaps } = data;
+  const overrides = sanitizeOverrides(data.graphicsOverrides);
+  if (typeof graphicsPreset !== "string" || !(graphicsPreset in GRAPHICS_PRESETS)) return defaults();
+  if (renderer !== "auto" && renderer !== "webgpu" && renderer !== "webgl") return defaults();
+  if (!isObject(audio) || !isUnit(audio.master) || !isUnit(audio.music) || !isUnit(audio.effects)) return defaults();
+  if (typeof lastMapId !== "string" || lastMapId === "") return defaults();
+  if (typeof lastLaps !== "number" || !Number.isInteger(lastLaps) || lastLaps < 1 || lastLaps > 99) return defaults();
+  if (!overrides) return defaults();
+  return {
+    version: DEFAULT_SETTINGS.version,
+    graphicsPreset: graphicsPreset as GraphicsPreset,
+    graphicsOverrides: overrides,
+    renderer,
+    audio: { master: audio.master, music: audio.music, effects: audio.effects },
+    lastMapId,
+    lastLaps,
+  };
+}
+
+function storage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null; // access can throw (privacy modes)
+  }
+}
+
+export function loadSettings(): UserSettings {
+  try {
+    return parseSettings(storage()?.getItem(SETTINGS_STORAGE_KEY) ?? null);
+  } catch {
+    return defaults();
+  }
+}
+
+export function saveSettings(settings: UserSettings): void {
+  try {
+    storage()?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch (e) {
+    console.warn("[Settings] could not save", e);
+  }
+}
+
+/** preset, then the user's per-key overrides, then the debug ?off= flags. */
+export function resolveGraphics(settings: UserSettings, offFlags: readonly string[] = []): GraphicsConfig {
+  const preset = GRAPHICS_PRESETS[settings.graphicsPreset] ?? GRAPHICS_PRESETS.high;
+  return applyOffFlags({ ...preset, ...settings.graphicsOverrides }, offFlags);
+}

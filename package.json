@@ -8,7 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "sim": "node scripts/sim.mjs"
+    "sim": "node scripts/sim.mjs",
+    "lint": "eslint .",
+    "format": "prettier --write src scripts/*.mjs eslint.config.js"
   },
   "dependencies": {
     "@babylonjs/core": "^9.38.1",
@@ -17,7 +19,15 @@
     "@babylonjs/loaders": "^9.38.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@gltf-transform/cli": "^4.5.1",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
     "typescript": "^7.0.2",
+    "typescript-eslint": "^8.74.0",
+    "typescript5": "npm:typescript@~5.9.3",
     "vite": "^8.4.1"
   }
 }

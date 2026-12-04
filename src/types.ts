@@ -12,7 +12,7 @@ import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Particles } from "./effects/Particles";
-import type { Track } from "./track/Track";
+import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
 import type { Weapon } from "./weapons/Weapon";
 
@@ -25,9 +25,9 @@ export interface InputState {
   steer: number;
   /** Held: drift / handbrake. */
   drift: boolean;
-  /** Held state of the use-item button. Items fire on the rising edge (handled in Game). */
+  /** Held state of the use-item button. Items fire on the rising edge (handled in RaceSession). */
   useItem: boolean;
-  /** Held state of the reset-car button (rising edge handled in Game). */
+  /** Held state of the reset-car button (rising edge handled in RaceSession). */
   reset: boolean;
 }
 
@@ -57,10 +57,10 @@ export interface Spot {
 
 export type ItemId = "missile";
 
-/** Passed to gameplay objects so they can reach the rest of the game without importing Game. */
+/** Passed to gameplay objects so they can reach the rest of the game without importing RaceSession. */
 export interface GameContext {
   readonly scene: Scene;
-  readonly track: Track;
+  readonly track: TrackLayout;
   /** All cars: player first, then dummies. */
   readonly cars: readonly Car[];
   readonly player: Car;
@@ -71,7 +71,7 @@ export interface GameContext {
   /** Deterministic RNG, 0..1. */
   rng(): number;
   carFromBody(body: PhysicsBody): Car | undefined;
-  /** Registers a weapon; Game calls update(dt) each tick and dispose() once done. */
+  /** Registers a weapon; RaceSession calls update(dt) each tick and dispose() once done. */
   spawnWeapon(weapon: Weapon): void;
   /** Camera hit shake, 0..1. No-op in headless mode. */
   shakeCamera(amount: number): void;
@@ -100,6 +100,8 @@ export interface CarSnapshot {
 }
 
 export interface DebugSnapshot {
+  /** Id of the map this session is running. */
+  mapId: string;
   time: number;
   tick: number;
   player: CarSnapshot;

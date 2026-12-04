@@ -8,6 +8,7 @@ import { Constants } from "@babylonjs/core/Engines/constants";
 import { CubeTexture } from "@babylonjs/core/Materials/Textures/cubeTexture";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { EnvironmentTextureTools } from "@babylonjs/core/Misc/environmentTextureTools";
+import { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture";
 import { HDRFiltering } from "@babylonjs/core/Materials/Textures/Filtering/hdrFiltering";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
@@ -17,15 +18,21 @@ import { ReflectionProbe } from "@babylonjs/core/Probes/reflectionProbe";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 import { Scene } from "@babylonjs/core/scene";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
-import { TUNING } from "../config/tuning";
+import { SHADOW_SETTINGS } from "../app/GraphicsConfig";
+import type { GraphicsConfig } from "../app/GraphicsConfig";
+import type { EnvironmentTheme } from "../maps/types";
 
 export interface Environment {
   sun: DirectionalLight;
   shadows: ShadowGenerator | null;
   addShadowCasters(meshes: AbstractMesh[]): void;
+  /** Multiplier for the car paint's HDR reflection + clear coat (per-map look, 1 = TUNING.car.visual as is). */
+  paintEnvScale: number;
   /** Resolves once the image-based lighting is final (prefiltered probe or .env file). */
   ready: Promise<void>;
   /** Which source ended up as scene.environmentTexture ("none" until `ready`, and in headless). */
@@ -39,14 +46,40 @@ export interface Environment {
   dispose(): void;
 }
 
-// ---- look constants (authored as sRGB-ish display colours, converted to linear for the sky) ----
-/** Direction the sunlight travels (sun sits at the opposite side, low over the horizon). */
-const SUN_DIRECTION = new Vector3(-0.55, -0.4, -0.73).normalize();
+// ---- look: comes from the map's EnvironmentTheme (colours are sRGB-ish display values) ----
+/** Original late-afternoon look; used when no theme is passed (and by the test oval). */
+export const DEFAULT_THEME: EnvironmentTheme = {
+  sunDirection: [-0.55, -0.4, -0.73],
+  sunColor: [1.0, 0.8, 0.58],
+  sunIntensity: 2.0,
+  skyZenith: [0.38, 0.56, 0.82],
+  skyHorizon: [0.66, 0.78, 0.92],
+  haze: [0.93, 0.8, 0.68],
+  fogDensity: 0.0013,
+  fillIntensity: 0.55,
+};
 const SKY_RADIUS = 900; // must stay below camera.maxZ and above the ground half-size
-const HAZE: [number, number, number] = [0.93, 0.8, 0.68]; // horizon colour, also the fog colour
-const MID: [number, number, number] = [0.66, 0.78, 0.92];
-const ZENITH: [number, number, number] = [0.38, 0.56, 0.82];
-const SUN_COLOR: [number, number, number] = [1.0, 0.8, 0.55];
+
+/**
+ * Per shipped HDR: where its sun is, as (lon, lat) in degrees of the equirectangular image (lon from
+ * the image centre, + to the right, lat = elevation), measured by `node scripts/hdr-sun.mjs <file>`
+ * (centroid of the pixels within 3% of the peak), plus its look:
+ *  - envIntensity: scene.environmentIntensity (IBL strength on every PBR material);
+ *  - paintEnv: extra scale on the car paint's reflection + clear coat. A bright sky reflected in the
+ *    clear coat washes the blue paint out to near white on the dusk HDR, so it gets less.
+ * Alignment (calibrated by rendering the sky, see docs/PLAN-v2.md): with rotationY = 0 the sun at image
+ * longitude L shows up at world azimuth L (azimuth = atan2(x, z), clockwise from +Z). HDRCubeTexture
+ * rotates the other way round, so rotationY = hdrAzimuth - themeAzimuth. The sun's elevation can not
+ * be rotated: map themes set sunDirection to the HDR's elevation (pinewood 48.3, canyon 11.4 degrees).
+ */
+const HDR_LOOKS: Record<string, { lon: number; lat: number; envIntensity: number; paintEnv: number }> = {
+  "kloofendal_48d_partly_cloudy_puresky_2k.hdr": { lon: 33.79, lat: 48.29, envIntensity: 0.6, paintEnv: 1 },
+  "qwantani_dusk_2_puresky_2k.hdr": { lon: 36.03, lat: 11.37, envIntensity: 0.6, paintEnv: 0.45 },
+};
+const DEFAULT_HDR_LOOK = { envIntensity: 0.6, paintEnv: 0.7 };
+
+const hdrLook = (envFile: string | undefined): { envIntensity: number; paintEnv: number } =>
+  (envFile && HDR_LOOKS[envFile.split("/").pop() ?? ""]) || DEFAULT_HDR_LOOK;
 
 // IBL source. If /assets/env/environment.env exists (a prefiltered Babylon .env, see
 // Environment.bakeEnvironment) it is loaded with CubeTexture.CreateFromPrefilteredData; otherwise
@@ -65,7 +98,11 @@ const smooth = (t: number): number => {
   return x * x * (3 - 2 * x);
 };
 
-function createSky(scene: Scene, sunToward: Vector3): Mesh {
+function createSky(scene: Scene, sunToward: Vector3, theme: EnvironmentTheme): Mesh {
+  const HAZE = theme.haze;
+  const MID = theme.skyHorizon;
+  const ZENITH = theme.skyZenith;
+  const SUN_COLOR = theme.sunColor;
   const sky = MeshBuilder.CreateSphere(
     "sky",
     { diameter: SKY_RADIUS * 2, segments: 48, sideOrientation: Mesh.BACKSIDE, updatable: true },
@@ -135,6 +172,18 @@ async function fetchEnvFile(url: string): Promise<ArrayBuffer | null> {
     return null;
   }
 }
+
+async function fetchOk(url: string): Promise<boolean> {
+  if (typeof fetch !== "function") return false;
+  try {
+    const head = await fetch(url, { method: "HEAD" });
+    return head.ok && !(head.headers.get("content-type") ?? "").includes("text/html");
+  } catch {
+    return false;
+  }
+}
+
+const HDR_SIZE = 512;
 
 const nextRender = (scene: Scene): Promise<void> =>
   new Promise((resolve) => {
@@ -210,42 +259,46 @@ async function bakeEnvFile(cube: BaseTexture): Promise<ArrayBuffer> {
   return await EnvironmentTextureTools.CreateEnvTextureAsync(flipped);
 }
 
-export function createEnvironment(scene: Scene): Environment {
+export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme: EnvironmentTheme = DEFAULT_THEME): Environment {
+  const SUN_DIRECTION = new Vector3(...theme.sunDirection).normalize();
+  const HAZE = theme.haze;
   const sunToward = SUN_DIRECTION.scale(-1);
   const hazeLinear = new Color3(toLinear(HAZE[0]), toLinear(HAZE[1]), toLinear(HAZE[2]));
 
   scene.clearColor = new Color4(hazeLinear.r, hazeLinear.g, hazeLinear.b, 1);
 
   // --- sky ---
-  const sky = createSky(scene, sunToward);
+  const sky = createSky(scene, sunToward, theme);
 
   // --- fog toward the horizon colour ---
   scene.fogMode = Scene.FOGMODE_EXP2;
   scene.fogColor = hazeLinear.clone();
-  scene.fogDensity = 0.0013;
+  scene.fogDensity = theme.fogDensity;
 
   // --- lights ---
   const sun = new DirectionalLight("sun", SUN_DIRECTION.clone(), scene);
-  sun.diffuse = new Color3(1.0, 0.8, 0.58);
-  sun.specular = new Color3(0.22, 0.18, 0.14);
-  sun.intensity = 2.0;
+  sun.diffuse = new Color3(...theme.sunColor);
+  sun.specular = new Color3(theme.sunColor[0] * 0.22, theme.sunColor[1] * 0.22, theme.sunColor[2] * 0.22);
+  sun.intensity = theme.sunIntensity;
   sun.position = sunToward.scale(300);
 
   const fill = new HemisphericLight("fill", new Vector3(0, 1, 0), scene);
-  fill.diffuse = new Color3(0.55, 0.7, 1.0);
-  fill.groundColor = new Color3(0.42, 0.34, 0.26);
+  const zMax = Math.max(...theme.skyZenith, 0.01);
+  fill.diffuse = new Color3(...theme.skyZenith.map((c) => (c / zMax) * 0.85 + 0.15) as [number, number, number]);
+  fill.groundColor = new Color3(HAZE[0] * 0.45, HAZE[1] * 0.45, HAZE[2] * 0.45);
   fill.specular = Color3.Black();
-  fill.intensity = 0.55;
+  fill.intensity = theme.fillIntensity;
 
   // --- shadows ---
   let shadows: ShadowGenerator | null = null;
-  if (TUNING.graphics.shadows) {
+  if (graphics.shadows !== "off") {
+    const quality = SHADOW_SETTINGS[graphics.shadows];
     try {
-      const csm = new CascadedShadowGenerator(TUNING.graphics.shadowMapSize, sun);
-      csm.numCascades = 4;
+      const csm = new CascadedShadowGenerator(quality.mapSize, sun);
+      csm.numCascades = quality.cascades;
       csm.lambda = 0.85;
       csm.stabilizeCascades = true;
-      csm.shadowMaxZ = 260;
+      csm.shadowMaxZ = 150; // scenery casts only within Scenery.SHADOW_RANGE of the camera; tighter cascades = sharper shadows near the car
       csm.cascadeBlendPercentage = 0.1;
       csm.depthClamp = true;
       csm.bias = 0.0015;
@@ -257,7 +310,7 @@ export function createEnvironment(scene: Scene): Environment {
     } catch (e) {
       console.warn("[Environment] CascadedShadowGenerator unavailable, using ShadowGenerator", e);
       try {
-        const sg = new ShadowGenerator(TUNING.graphics.shadowMapSize, sun);
+        const sg = new ShadowGenerator(quality.mapSize, sun);
         sg.usePercentageCloserFiltering = true;
         sg.bias = 0.002;
         sg.normalBias = 0.02;
@@ -278,6 +331,9 @@ export function createEnvironment(scene: Scene): Environment {
   let envTexture: BaseTexture | null = null;
   let source: "none" | "file" | "procedural" = "none";
   let fileUrl: string | null = null;
+  let hdr: HDRCubeTexture | null = null;
+  let skybox: Mesh | null = null;
+  let skyboxMat: PBRMaterial | null = null;
 
   const useEnv = (tex: BaseTexture, src: "file" | "procedural"): void => {
     envTexture = tex;
@@ -287,9 +343,59 @@ export function createEnvironment(scene: Scene): Environment {
     scene.markAllMaterialsAsDirty(Constants.MATERIAL_TextureDirtyFlag); // spherical harmonics / lod info changed
   };
 
+  /** Loads theme.envFile (an equirectangular .hdr) as prefiltered IBL + visible sky. Returns false on failure. */
+  const loadHdr = async (url: string): Promise<boolean> => {
+    if (!(await fetchOk(url))) {
+      console.warn(`[Environment] ${url} not found; using the procedural sky`);
+      return false;
+    }
+    const tex = new HDRCubeTexture(url, scene, HDR_SIZE, false, true, false, true);
+    const loaded = await new Promise<boolean>((resolve) => {
+      tex.onLoadObservable.addOnce(() => resolve(true));
+      // HDRCubeTexture reports failures through its onError callback only; poll for a stuck load
+      setTimeout(() => resolve(false), 20000);
+    });
+    if (disposed || !loaded) {
+      tex.dispose();
+      if (!disposed) console.warn(`[Environment] failed to load ${url}; using the procedural sky`);
+      return false;
+    }
+    const known = HDR_LOOKS[url.split("/").pop() ?? ""];
+    if (known) {
+      // Rotate the HDR so its sun sits at the theme's sun azimuth (rotationY turns it the opposite way).
+      const hdrAz = (known.lon * Math.PI) / 180;
+      const themeAz = Math.atan2(sunToward.x, sunToward.z);
+      tex.rotationY = hdrAz - themeAz;
+    }
+    hdr = tex;
+    sky.setEnabled(false);
+    skybox = MeshBuilder.CreateBox("hdrSkybox", { size: SKY_RADIUS * 2 }, scene);
+    const m = new PBRMaterial("hdrSkyMat", scene);
+    m.backFaceCulling = false;
+    m.reflectionTexture = tex;
+    m.reflectionTexture.coordinatesMode = Texture.SKYBOX_MODE;
+    m.microSurface = 1;
+    m.disableLighting = true;
+    m.fogEnabled = false;
+    m.disableDepthWrite = true;
+    skyboxMat = m;
+    skybox.material = m;
+    skybox.infiniteDistance = true;
+    skybox.applyFog = false;
+    skybox.isPickable = false;
+    skybox.alwaysSelectAsActiveMesh = true;
+    skybox.receiveShadows = false;
+    skybox.renderingGroupId = 0;
+    useEnv(tex, "file");
+    scene.environmentIntensity = hdrLook(theme.envFile).envIntensity;
+    return true;
+  };
+
   const setup = async (): Promise<void> => {
     if (headless) return;
     try {
+      if (theme.envFile && (await loadHdr(theme.envFile))) return;
+      if (disposed) return;
       const file = await fetchEnvFile(ENV_FILE_URL);
       if (disposed) return;
       if (file) {
@@ -322,6 +428,7 @@ export function createEnvironment(scene: Scene): Environment {
   return {
     sun,
     shadows,
+    paintEnvScale: hdrLook(theme.envFile).paintEnv,
     ready,
     envSource: () => source,
     async bakeEnvironment(): Promise<ArrayBuffer | null> {
@@ -339,6 +446,13 @@ export function createEnvironment(scene: Scene): Environment {
       disposed = true;
       shadows?.dispose();
       if (envTexture && scene.environmentTexture === envTexture) scene.environmentTexture = null;
+      skybox?.dispose();
+      skyboxMat?.dispose(false, false);
+      if (hdr) {
+        if (scene.environmentTexture === hdr) scene.environmentTexture = null;
+        hdr.dispose();
+        envTexture = null;
+      }
       probe?.dispose(); // also disposes the cube when it is the active environment
       if (envTexture && envTexture !== probe?.cubeTexture) envTexture.dispose();
       if (fileUrl) URL.revokeObjectURL(fileUrl);

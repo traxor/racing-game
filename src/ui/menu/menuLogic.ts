@@ -1,0 +1,233 @@
+// Pure (DOM-free) menu helpers: time/length formatting, track preview sampling, graphics override
+// bookkeeping, spatial focus navigation and gamepad edge/repeat detection. Probed headless by
+// scripts/probes/menu-logic.ts.
+import { GRAPHICS_PRESETS } from "../../app/GraphicsConfig";
+import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
+import type { UserSettings } from "../../app/AppState";
+import type { ControlPoint } from "../../maps/types";
+
+// ---------------------------------------------------------------- formatting
+
+/** Seconds -> m:ss.mmm (e.g. 83.4567 -> "1:23.457"). Invalid/negative -> "-:--.---". */
+export function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "-:--.---";
+  const totalMs = Math.round(seconds * 1000);
+  const m = Math.floor(totalMs / 60000);
+  const s = Math.floor((totalMs % 60000) / 1000);
+  const ms = totalMs % 1000;
+  return `${m}:${String(s).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+}
+
+export function ordinal(n: number): string {
+  const v = n % 100;
+  if (v >= 11 && v <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1: return `${n}st`;
+    case 2: return `${n}nd`;
+    case 3: return `${n}rd`;
+    default: return `${n}th`;
+  }
+}
+
+/** Index of the fastest lap (first on ties), or -1 when there are none. */
+export function bestLapIndex(lapTimes: readonly number[]): number {
+  let best = -1;
+  lapTimes.forEach((t, i) => {
+    if (best < 0 || t < lapTimes[best]!) best = i;
+  });
+  return best;
+}
+
+export function formatLength(metres: number): string {
+  return metres >= 1000 ? `${(metres / 1000).toFixed(1)} km` : `${Math.round(metres / 10) * 10} m`;
+}
+
+export const percent = (v: number): string => `${Math.round(v * 100)}%`;
+
+// ---------------------------------------------------------------- track sampling
+
+/** Closed centripetal-ish (uniform) Catmull-Rom through the control points, `per` samples per span. */
+export function sampleLoop(points: readonly ControlPoint[], per = 8): { x: number; y: number; z: number }[] {
+  const n = points.length;
+  const out: { x: number; y: number; z: number }[] = [];
+  if (n < 3) return points.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+  const cr = (a: number, b: number, c: number, d: number, t: number): number =>
+    0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t);
+  for (let i = 0; i < n; i++) {
+    const p0 = points[(i - 1 + n) % n]!, p1 = points[i]!, p2 = points[(i + 1) % n]!, p3 = points[(i + 2) % n]!;
+    for (let k = 0; k < per; k++) {
+      const t = k / per;
+      out.push({ x: cr(p0.x, p1.x, p2.x, p3.x, t), y: cr(p0.y, p1.y, p2.y, p3.y, t), z: cr(p0.z, p1.z, p2.z, p3.z, t) });
+    }
+  }
+  return out;
+}
+
+/** Approximate lap length in metres from the control polyline (smoothed, 3D). */
+export function trackLength(points: readonly ControlPoint[]): number {
+  const s = sampleLoop(points, 8);
+  let len = 0;
+  for (let i = 0; i < s.length; i++) {
+    const a = s[i]!, b = s[(i + 1) % s.length]!;
+    len += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+  }
+  return len;
+}
+
+/** Elevation range of the control points. */
+export function elevationRange(points: readonly ControlPoint[]): { min: number; max: number } {
+  let min = Infinity, max = -Infinity;
+  for (const p of points) {
+    min = Math.min(min, p.y);
+    max = Math.max(max, p.y);
+  }
+  return { min, max };
+}
+
+/** Elevation 0..1 -> colour (low = teal/blue, high = amber/red). */
+export function elevationColor(t: number): string {
+  const c = Math.max(0, Math.min(1, t));
+  return `hsl(${Math.round(200 - c * 175)} 85% ${Math.round(52 + c * 6)}%)`;
+}
+
+// ---------------------------------------------------------------- graphics overrides
+
+type OverrideKey = keyof UserSettings["graphicsOverrides"];
+
+/** Sets one override; a value equal to the preset's is dropped (not an override). Returns a new object. */
+export function withOverride<K extends OverrideKey>(
+  preset: GraphicsPreset,
+  overrides: UserSettings["graphicsOverrides"],
+  key: K,
+  value: GraphicsConfig[K],
+): UserSettings["graphicsOverrides"] {
+  const next = { ...overrides } as Record<string, unknown>;
+  const same = isSame(GRAPHICS_PRESETS[preset][key], value);
+  if (same) delete next[key];
+  else next[key] = value;
+  return next as UserSettings["graphicsOverrides"];
+}
+
+function isSame(a: unknown, b: unknown): boolean {
+  return typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 1e-6 : a === b;
+}
+
+/** True when any stored override actually differs from the preset. */
+export function isCustom(settings: Pick<UserSettings, "graphicsPreset" | "graphicsOverrides">): boolean {
+  const base = GRAPHICS_PRESETS[settings.graphicsPreset] as unknown as Record<string, unknown>;
+  return Object.entries(settings.graphicsOverrides).some(([k, v]) => !isSame(base[k], v));
+}
+
+/** Preset merged with overrides (what the controls display). */
+export function effectiveGraphics(settings: Pick<UserSettings, "graphicsPreset" | "graphicsOverrides">): GraphicsConfig {
+  return { ...GRAPHICS_PRESETS[settings.graphicsPreset], ...settings.graphicsOverrides };
+}
+
+// ---------------------------------------------------------------- spatial focus navigation
+
+export type Dir = "up" | "down" | "left" | "right";
+export interface Box { left: number; top: number; width: number; height: number }
+
+/**
+ * Index of the best focus target from `current` in direction `dir`, or -1 when nothing lies that
+ * way. Candidates must be mostly in the direction (centre beyond the current's centre); the score
+ * is distance along the axis plus twice the cross-axis offset, so aligned neighbours win.
+ * With `current < 0` returns the top-left-most item.
+ */
+export function moveFocus(boxes: readonly Box[], current: number, dir: Dir): number {
+  if (boxes.length === 0) return -1;
+  const cx = (b: Box): number => b.left + b.width / 2;
+  const cy = (b: Box): number => b.top + b.height / 2;
+  if (current < 0 || current >= boxes.length) {
+    let best = 0;
+    boxes.forEach((b, i) => {
+      const o = boxes[best]!;
+      if (b.top < o.top - 1 || (Math.abs(b.top - o.top) <= 1 && b.left < o.left)) best = i;
+    });
+    return best;
+  }
+  const from = boxes[current]!;
+  let best = -1;
+  let bestScore = Infinity;
+  boxes.forEach((b, i) => {
+    if (i === current) return;
+    const dx = cx(b) - cx(from);
+    const dy = cy(b) - cy(from);
+    const along = dir === "right" ? dx : dir === "left" ? -dx : dir === "down" ? dy : -dy;
+    const across = dir === "left" || dir === "right" ? Math.abs(dy) : Math.abs(dx);
+    if (along <= 1) return;
+    // reject things that are more sideways than forward
+    if (across > along * 2 + Math.max(from.width, from.height)) return;
+    const score = along + across * 2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  });
+  return best;
+}
+
+// ---------------------------------------------------------------- gamepad -> menu actions
+
+export type PadAction = Dir | "confirm" | "back";
+export interface PadSnapshot {
+  /** Pressed state per standard-mapping button index. */
+  buttons: readonly boolean[];
+  axes: readonly number[];
+}
+
+const PAD = { A: 0, B: 1, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 } as const;
+
+/** Edge/auto-repeat detector turning gamepad snapshots into menu actions. Stateful, DOM-free. */
+export class PadNav {
+  private held = new Map<string, number>(); // action -> time of next repeat
+  private blocked = false;
+  constructor(
+    private readonly initialDelayMs = 380,
+    private readonly repeatMs = 120,
+    private readonly stick = 0.55,
+  ) {}
+
+  reset(): void {
+    this.held.clear();
+  }
+
+  /** Ignore everything until all inputs have been released once (e.g. a menu just opened under a held button). */
+  blockUntilRelease(): void {
+    this.blocked = true;
+    this.held.clear();
+  }
+
+  update(pad: PadSnapshot | null, nowMs: number): PadAction[] {
+    const active = new Set<PadAction>();
+    if (pad) {
+      const b = pad.buttons;
+      const ax = pad.axes[0] ?? 0;
+      const ay = pad.axes[1] ?? 0;
+      if (b[PAD.UP] || ay < -this.stick) active.add("up");
+      if (b[PAD.DOWN] || ay > this.stick) active.add("down");
+      if (b[PAD.LEFT] || ax < -this.stick) active.add("left");
+      if (b[PAD.RIGHT] || ax > this.stick) active.add("right");
+      if (b[PAD.A]) active.add("confirm");
+      if (b[PAD.B]) active.add("back");
+    }
+    if (this.blocked) {
+      if (active.size === 0) this.blocked = false;
+      return [];
+    }
+    const out: PadAction[] = [];
+    for (const a of active) {
+      const next = this.held.get(a);
+      if (next === undefined) {
+        out.push(a);
+        // confirm/back never auto-repeat
+        this.held.set(a, a === "confirm" || a === "back" ? Infinity : nowMs + this.initialDelayMs);
+      } else if (nowMs >= next) {
+        out.push(a);
+        this.held.set(a, nowMs + this.repeatMs);
+      }
+    }
+    for (const k of [...this.held.keys()]) if (!active.has(k as PadAction)) this.held.delete(k);
+    return out;
+  }
+}

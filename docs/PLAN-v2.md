@@ -1,0 +1,144 @@
+# Plan v2: structure, menu, maps, scenery
+
+Builds on `docs/PLAN.md` (the vertical slice: tick order, conventions, debug API, scenario
+rules all still apply). This file is the contract for the v2 work packages.
+
+## Contracts (lead-owned, do not change without asking)
+- `src/maps/types.ts`: `MapDefinition` and friends (pure data).
+- `src/track/TrackLayout.ts`: read-only track queries (`nearest`, `heightAt`, `distanceToRoad`, `spotAt`, ...).
+- `src/app/GraphicsConfig.ts`: resolved graphics flags + presets + `applyOffFlags`.
+- `src/app/AppState.ts`: app states, `RaceSetup`, `RaceResult`, `UserSettings`.
+- `src/types.ts`: `GameContext.track` becomes `TrackLayout`; `DebugSnapshot` gains `mapId: string`.
+  `DebugApi.teleport(x, z, heading, speed)` puts the car on `track.heightAt(x, z)`.
+
+## Target layout
+```
+src/main.ts                 creates the engine and App only
+src/app/App.ts              engine owner, render loop, state machine (see AppState), settings
+src/app/Settings.ts         load/save UserSettings (localStorage, versioned), resolveGraphics(settings, offFlags)
+src/race/RaceSession.ts     one race = one Scene (replaces core/Game.ts)
+src/race/SimLoop.ts         fixed-step accumulator; tick order exactly as docs/PLAN.md
+src/race/Autopilot.ts       autopilot driver (pure function of car + TrackLayout + TUNING.autopilot)
+src/race/RaceManager.ts     moved from core/ (laps, positions); gains lap times + finish detection
+src/race/DebugApi.ts        builds DebugApi for a session
+src/core/Physics.ts         unchanged
+src/track/Track.ts          generic spline track implementing TrackLayout (replaces the oval code)
+src/track/TrackSpline.ts    closed centripetal Catmull-Rom, arc-length sampling, frames with bank
+src/track/TrackBuilder.ts   road/kerb/barrier/bridge meshes + colliders
+src/track/Terrain.ts        heightmap terrain mesh + collider; exposes terrainHeight(x, z)
+src/maps/{testOval,pinewoodRidge,sunsetCanyon,index}.ts
+src/scenery/Scenery.ts      placement + thin instances; src/assets/AssetLibrary.ts loading/caching
+src/effects/*               take (scene, theme, graphics) instead of reading globals
+src/ui/hud/Hud.ts           moved from src/ui/Hud.ts
+src/ui/menu/                DOM menu: MenuUi.ts (+ one file per screen) and menu.css
+```
+
+## RaceSession API (browser + headless)
+```ts
+interface RaceSessionOptions {
+  engine: AbstractEngine;
+  map: MapDefinition;
+  graphics: GraphicsConfig;      // HEADLESS_GRAPHICS in the sim
+  laps?: number;                 // default map.defaultLaps
+  headless?: boolean;
+  wasmBinary?: ArrayBuffer;
+  assets?: AssetLibrary;         // browser: shared cache across races
+}
+class RaceSession implements GameContext {
+  static create(opts): Promise<RaceSession>;
+  readonly scene: Scene;
+  readonly debug: DebugApi;
+  readonly onFinished: Observable<RaceResult>;
+  frame(dt: number): void;        // called by App's render loop (sim ticks + visuals + render)
+  renderNow(dt?: number): void;   // debug
+  setPaused(paused: boolean): void; // paused: no sim ticks, still renders
+  dispose(): void;                // frees everything: scene, physics, observers, DOM listeners
+}
+```
+Physics (Havok) is initialised per scene; the WASM module is loaded once and reused.
+
+## App API
+```ts
+class App {
+  static create(opts: { engine: AbstractEngine; canvas: HTMLCanvasElement }): Promise<App>;
+  readonly state: AppState;
+  readonly settings: UserSettings;
+  onStateChange(cb: (s: AppState) => void): () => void;
+  showMenu(screen?: MenuScreen): void;
+  startRace(setup: RaceSetup): Promise<void>;
+  pause(): void; resume(): void; restart(): Promise<void>; quitToMenu(): void;
+  updateSettings(patch: Partial<UserSettings>): void; // persists; graphics apply to the next scene
+  readonly session: RaceSession | null; // debug
+}
+```
+`window.__game` = current session's DebugApi + `runScenarios`, `formatResults`, `scene`,
+`renderNow`, and `app`. URL flags: `?engine=webgl`, `?off=...`, `?map=<id>` + `?race` skip the
+menu straight into a race (used for verification).
+
+## Scenarios
+`Scenario` gains `map?: string` (default `"test-oval"`). The headless runner groups scenarios by
+map and creates one session per map. In the browser `runScenarios()` runs the scenarios for the
+current session's map. The 15 existing scenarios stay on the test oval and must keep passing
+unchanged.
+
+## Determinism
+Track, terrain and scenery placement are seeded and deterministic. Scenery is presentation only:
+it has no colliders and is skipped headless (graphics.sceneryDensity 0).
+
+## Integration notes (after packages A, B, C landed)
+
+### Menu backdrop (`src/ui/menu/Backdrop3D.ts`)
+`Backdrop3D implements MenuBackdrop` (interface in `src/app/App.ts`: `show(mapId)`, `hide()`, optional
+`frame(dt): boolean`). `main.ts` creates it and installs it with `app.setMenuBackdrop` before the MenuUi.
+- One physics-free `Scene` per map: `Track(scene, map, { colliders: false })` (new option, also on
+  `Terrain` / `TrackBuilder`: no Havok bodies), `createEnvironment` with the map theme, `dressTrack`,
+  `buildScenery`, `PostProcessing` (graphics from `backdropGraphics()`: no SSAO / motion blur / particles,
+  shadows capped at `low`, MSAA -> FXAA). A flyover camera follows the lap (`track.spotAt`), 11 m/s.
+- Map change: the new scene is built in the background while the old one keeps rendering, then swapped
+  and the old one disposed. `hide()` disposes the current *and* any in-flight build synchronously, so the
+  race `RaceSession` and a backdrop are never alive together (App calls it on the dispatch that leaves
+  `menu`, before `RaceSession.create`).
+- Settings changes rebuild the backdrop (debounced 450 ms) when the backdrop-relevant graphics differ.
+- `App.frame` renders the session, else the backdrop while in the menu. When nothing was drawn the canvas
+  gets `visibility: hidden`, so a stale frame of a previous scene is never visible (`renderNow()` re-shows it).
+- `App.getAssets()` is the shared `AssetLibrary` (lazy dynamic import) used by sessions and the backdrop.
+  `App.menuBackdrop` is a debug getter; `Backdrop3D.sceneCount` says how many backdrop scenes exist.
+
+### Other changes
+- Scenery seating (`src/scenery/Scenery.ts`): instances are seated on the lowest terrain sample under their
+  footprint (12-point ellipse from the model bounds) and sunk a little (`SINK`), instead of resting on the
+  height under their centre (that left big boulders hovering on steep canyon walls). Rocks/logs closer to the
+  road than ~0.7 x their half-length are dropped. Dead trees are sized by their longest side (`BASE_LENGTH`):
+  the model is a fallen trunk, it used to be scaled to 7 m *tall* (a 70+ m log).
+- Shadows: `SHADOW_RANGE` 110 m (0.65 x that on the Low shadow quality), CSM `shadowMaxZ` 150.
+- Camera: `RaceSession.frame` snaps the chase camera on the session's first frame.
+- Sun alignment: `HDR_LOOKS` in `src/effects/Environment.ts` holds each HDR's sun (lon, lat) from
+  `node scripts/hdr-sun.mjs <file>`, its IBL intensity and `paintEnv` (car paint reflection scale, exposed as
+  `Environment.paintEnvScale`, applied through `Car.setPaintEnvScale`). `HDRCubeTexture.rotationY` turns the
+  opposite way to the azimuth: `rotationY = hdrAzimuth - themeAzimuth` (it was the other way round). Elevation
+  can not be rotated, so the map themes use the HDR's own sun elevation (pinewood 48.3, canyon 11.4 degrees).
+- Car paint: player/dummy albedo are deep saturated linear colours (`PLAYER_COLOR`...), clear coat 0.4 and
+  `paintEnvIntensity` 0.55 in `TUNING.car.visual`, scaled per HDR by `paintEnv` (canyon 0.45).
+- Water (`TrackMaterials.ts`): 18-wave ripple normal map with 1/f amplitudes, one 14 m tile (was a regular
+  4 m grid of 9 equal sines), bump level 0.3, darker albedo.
+- Settings: the "Custom (based on X)" badge only exists while overrides differ from the preset.
+- Lifecycle: `src/debug/lifecycle.ts` (Track create/dispose/create per map, RaceSession create/dispose x2
+  per map: engine scene count, Havok bodies, observers) runs at the end of `npm run sim` (skipped when a
+  scenario filter is given) and fails the run on leaks. `scripts/probes/track-lifecycle.ts` is the older
+  stand-alone version. `scripts/probes/world.ts` builds `new Track(scene, TEST_OVAL)` now, but its
+  oval-geometry assertions are obsolete (9 fail; the scenarios cover that ground).
+- Assets: `scripts/fetch-assets.mjs` runs `clampHdrFile` (`scripts/clamp-hdr.mjs`, now importable) on every
+  freshly downloaded HDR; `scripts/hdr-sun.mjs` is new.
+
+### Proposals for the contract files (not applied)
+- `EnvironmentTheme.envIntensity?: number` and `paintEnv?: number`: the per-HDR look table now lives in
+  `Environment.ts` (`HDR_LOOKS`, keyed by file name); moving it into the theme would let each map own it.
+- `GraphicsConfig.shadowRange?: number` (scenery shadow distance) instead of deriving it from `shadows`.
+
+### Measurements (pinewood-ridge at the start line, per frame, WebGL and WebGPU identical)
+| | draw calls total | shadow + prepass (RTT) | main | scenery instances | active triangles (main) |
+|---|---|---|---|---|---|
+| High before (range 170, maxZ 260) | 653 | 508 | 145 | 3392 | 1.35 M |
+| High now | 565 | 420 | 145 | 3392 | 1.17 M |
+| Low now | 284 | 168 | 116 | 982 (no grass) | 0.50 M |
+Object counts after N menu -> race -> quit cycles are constant (see the report of this work package).

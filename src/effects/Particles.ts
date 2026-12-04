@@ -1,6 +1,6 @@
 // Particles: presets for exhaust, boost flames, drift smoke, missile trails, explosions, sparks
 // and pickup bursts. One factory builds either a GPUParticleSystem (when supported and enabled in
-// TUNING.graphics.gpuParticles) or a CPU ParticleSystem, so every preset works with both.
+// GraphicsConfig.gpuParticles) or a CPU ParticleSystem, so every preset works with both.
 // Textures are generated in code (DynamicTexture), no asset files.
 //
 // GPU particles (verified on WebGL2 and WebGPU, every preset):
@@ -31,6 +31,7 @@ import { PointLight } from "@babylonjs/core/Lights/pointLight";
 import { Scene } from "@babylonjs/core/scene";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import type { Car } from "../vehicle/Car";
 
@@ -124,9 +125,9 @@ export class Particles {
   private static readonly LIGHT_LIFE = 0.7;
   private static readonly LIGHT_PEAK = 9;
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, graphics: GraphicsConfig) {
     this.scene = scene;
-    this.useGpu = TUNING.graphics.gpuParticles && GPUParticleSystem.IsSupported;
+    this.useGpu = graphics.gpuParticles && GPUParticleSystem.IsSupported;
     if (this.useGpu && scene.getEngine().isWebGPU) this.guardMultiRender();
     this.blob = this.makeBlobTexture("pBlob", false);
     this.smoke = this.makeBlobTexture("pSmoke", true);
