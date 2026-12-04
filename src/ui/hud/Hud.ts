@@ -13,7 +13,11 @@ import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
-import type { ItemId } from "../../types";
+import { formatTime } from "../menu/menuLogic";
+import { Minimap } from "./Minimap";
+import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { ItemId, RacePhase, Spot } from "../../types";
+import type { Car } from "../../vehicle/Car";
 
 export interface HudState {
   speedKmh: number;
@@ -25,6 +29,36 @@ export interface HudState {
   position: number;
   totalCars: number;
   fps: number;
+  /** Race flow (see RacePhase in src/types.ts). */
+  phase: RacePhase;
+  /** Seconds left in the countdown, sim time (3 -> 0). Drives "3", "2", "1". */
+  countdown: number;
+  /** Seconds since GO (sim time); shows "GO!" while < TUNING.race.goBannerSeconds and phase is racing. */
+  raceTime: number;
+  /** Time on the lap being driven, seconds. */
+  lapTime: number;
+  /** Fastest completed lap this race, or null. */
+  bestLap: number | null;
+  /** The most recently completed lap, for the split toast (show while raceTime - completedAt < TUNING.hud.lapToastSeconds). */
+  lastLap: { index: number; time: number; completedAt: number; deltaToBest: number | null } | null;
+  /** Player's finish time once phase is "finished", else null. */
+  finishTime: number | null;
+}
+
+/** Static data for the minimap, given once at construction. Markers are read live every update. */
+export interface HudOptions {
+  /** Centreline, x/z used (world +X right, +Z up on the map; north-up, never rotates). */
+  waypoints: readonly Vector3[];
+  /** Arc-length ranges of bridge decks (map.bridges), in metres from the start line. */
+  bridges: readonly { from: number; to: number }[];
+  /** Spacing of `waypoints` along the arc, metres (track.length / waypoints.length). */
+  waypointStep: number;
+  roadHalfWidth: number;
+  boostPads: readonly Spot[];
+  /** Live pickups: hidden on the map while inactive. */
+  pickups: readonly { readonly position: Vector3; readonly active: boolean }[];
+  /** Live cars; the player is drawn as a heading arrow, the rest as dots in `color` (CSS colour). */
+  cars: readonly { readonly car: Car; readonly color: string; readonly isPlayer: boolean }[];
 }
 
 const FONT = '"Rajdhani", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
@@ -65,6 +99,26 @@ export class Hud {
   private readonly slotLabel: TextBlock;
   private readonly slotEmpty: TextBlock;
   private readonly missileIcon: Rectangle;
+  private readonly minimap: Minimap;
+
+  // countdown / banners
+  private readonly lamps: Ellipse[] = [];
+  private readonly lampRow: Rectangle;
+  private readonly countText: TextBlock;
+  private readonly goText: TextBlock;
+  private readonly timerText: TextBlock;
+  private readonly subTimerText: TextBlock;
+  private readonly toast: Rectangle;
+  private readonly toastText: TextBlock;
+  private readonly toastDelta: TextBlock;
+  private readonly finishBox: Rectangle;
+  private readonly finishSub: TextBlock;
+  private lastCountN = -1;
+  private lastLamps = "";
+  private lastTimer = "";
+  private lastSubTimer = "";
+  private lastToastKey = "";
+  private lastFinishKey = "";
 
   // change-detection caches: controls are only touched when the displayed value changes
   private lastSpeed = -1;
@@ -78,7 +132,7 @@ export class Hud {
   private popUntil = 0;
   private popping = false;
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, opts: HudOptions) {
     const adt = AdvancedDynamicTexture.CreateFullscreenUI("hud", true, scene);
     this.adt = adt;
     adt.idealHeight = 1080; // everything below is authored in 1080p pixels and scales with the canvas
@@ -258,6 +312,75 @@ export class Hud {
     this.posOf = text("/ 4", 36, { h: R, top: 118, color: DIM, italic: true, width: "110px", height: "46px" });
     topRight.addControl(this.posOf);
 
+    // ---------------- minimap (bottom-left) ----------------
+    this.minimap = new Minimap(TUNING.hud.minimapSizePx, opts);
+    this.minimap.horizontalAlignment = L;
+    this.minimap.verticalAlignment = BOT;
+    this.minimap.left = "40px";
+    this.minimap.top = "-40px";
+    adt.addControl(this.minimap);
+
+    // ---------------- timer (top centre) ----------------
+    const C = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    const MID = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.timerText = text("0:00.000", 72, { h: C, top: 28, italic: true, weight: "800", width: "520px", height: "86px" });
+    adt.addControl(this.timerText);
+    this.subTimerText = text("LAP 0:00.000   BEST -:--.---", 32, { h: C, top: 110, color: DIM, italic: true, width: "640px", height: "40px" });
+    adt.addControl(this.subTimerText);
+
+    // lap split toast
+    this.toast = box(520, 64);
+    this.toast.horizontalAlignment = C;
+    this.toast.verticalAlignment = TOP;
+    this.toast.top = "158px";
+    this.toast.isVisible = false;
+    adt.addControl(this.toast);
+    this.toastText = text("", 40, { h: C, top: 8, italic: true, width: "520px", height: "50px" });
+    this.toastText.left = "-70px";
+    this.toastText.width = "380px";
+    this.toastText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    this.toast.addControl(this.toastText);
+    this.toastDelta = text("", 40, { h: C, top: 8, italic: true, width: "180px", height: "50px" });
+    this.toastDelta.left = "230px";
+    this.toastDelta.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    this.toast.addControl(this.toastDelta);
+
+    // ---------------- countdown (centre) ----------------
+    this.lampRow = box(260, 60);
+    this.lampRow.verticalAlignment = MID;
+    this.lampRow.top = "-250px";
+    this.lampRow.isVisible = false;
+    adt.addControl(this.lampRow);
+    for (let i = 0; i < 3; i++) {
+      const lamp = new Ellipse();
+      lamp.width = "56px";
+      lamp.height = "56px";
+      lamp.thickness = 4;
+      lamp.color = "rgba(0,0,0,0.6)";
+      lamp.background = "rgba(255,255,255,0.15)";
+      lamp.left = `${(i - 1) * 88}px`;
+      lamp.isHitTestVisible = false;
+      this.lampRow.addControl(lamp);
+      this.lamps.push(lamp);
+    }
+    this.countText = text("3", 260, { h: C, v: MID, italic: true, weight: "800", width: "400px", height: "300px", top: -50 });
+    this.countText.isVisible = false;
+    adt.addControl(this.countText);
+    this.goText = text("GO!", 260, { h: C, v: MID, italic: true, weight: "800", color: ACCENT, width: "700px", height: "300px", top: -50 });
+    this.goText.isVisible = false;
+    adt.addControl(this.goText);
+
+    // ---------------- finish banner (centre) ----------------
+    this.finishBox = box(900, 330);
+    this.finishBox.verticalAlignment = MID;
+    this.finishBox.top = "-60px";
+    this.finishBox.isVisible = false;
+    adt.addControl(this.finishBox);
+    const finishTitle = text("FINISH", 190, { h: C, top: 0, italic: true, weight: "800", width: "900px", height: "230px" });
+    this.finishBox.addControl(finishTitle);
+    this.finishSub = text("", 76, { h: C, top: 220, italic: true, color: ACCENT, width: "900px", height: "96px" });
+    this.finishBox.addControl(this.finishSub);
+
     // ---------------- fps (top-left, under the slot) ----------------
     this.fpsText = text("", 20, { h: L, top: 214, left: 44, color: DIM, width: "160px", height: "26px", weight: "600" });
     adt.addControl(this.fpsText);
@@ -329,10 +452,109 @@ export class Hud {
       this.posOf.text = `/ ${s.totalCars}`;
     }
 
+    this.updateRaceFlow(s);
+    this.minimap.update();
+
     const fps = Math.round(s.fps);
     if (fps !== this.lastFps) {
       this.lastFps = fps;
       this.fpsText.text = `${fps} FPS`;
+    }
+  }
+
+  private updateRaceFlow(s: HudState): void {
+    const countdown = s.phase === "countdown";
+    const go = s.phase === "racing" && s.raceTime < TUNING.race.goBannerSeconds;
+
+    // countdown number + lamps
+    const n = countdown ? Math.max(1, Math.ceil(s.countdown)) : 0;
+    if (countdown) {
+      if (n !== this.lastCountN) {
+        this.lastCountN = n;
+        this.countText.text = String(n);
+        this.countText.isVisible = true;
+      }
+      const f = Math.min(Math.max(n - s.countdown, 0), 1); // progress through this second
+      const sc = 1.4 - 0.4 * f;
+      this.countText.scaleX = sc;
+      this.countText.scaleY = sc;
+      this.countText.alpha = 1 - f * f;
+    } else if (this.lastCountN !== 0) {
+      this.lastCountN = 0;
+      this.countText.isVisible = false;
+    }
+    const lampKey = countdown ? `r${4 - n}` : go ? "g" : "";
+    if (lampKey !== this.lastLamps) {
+      this.lastLamps = lampKey;
+      this.lampRow.isVisible = lampKey !== "";
+      for (let i = 0; i < 3; i++) {
+        const lamp = this.lamps[i]!;
+        if (lampKey === "g") lamp.background = "#4ade80";
+        else lamp.background = i < 4 - n ? "#ff3b30" : "rgba(255,255,255,0.15)";
+      }
+    }
+    if (go) {
+      const f = s.raceTime / TUNING.race.goBannerSeconds;
+      this.goText.isVisible = true;
+      this.goText.alpha = Math.min(1, (1 - f) * 3);
+      const sc = 1 + 0.25 * f;
+      this.goText.scaleX = sc;
+      this.goText.scaleY = sc;
+      this.lampRow.alpha = this.goText.alpha;
+    } else if (this.goText.isVisible) {
+      this.goText.isVisible = false;
+      this.lampRow.alpha = 1;
+    }
+
+    // timers
+    const total = s.phase === "finished" && s.finishTime !== null ? s.finishTime : countdown ? 0 : s.raceTime;
+    const timer = formatTime(total);
+    if (timer !== this.lastTimer) {
+      this.lastTimer = timer;
+      this.timerText.text = timer;
+    }
+    const lapT = countdown ? 0 : s.lapTime;
+    const sub = `LAP ${formatTime(lapT)}   BEST ${s.bestLap === null ? "-:--.---" : formatTime(s.bestLap)}`;
+    if (sub !== this.lastSubTimer) {
+      this.lastSubTimer = sub;
+      this.subTimerText.text = sub;
+    }
+
+    // lap split toast
+    const ll = s.lastLap;
+    const age = ll ? s.raceTime - ll.completedAt : Infinity;
+    const showToast =
+      ll !== null && s.phase !== "finished" && age >= 0 && age < TUNING.hud.lapToastSeconds && s.lap < s.totalLaps;
+    if (showToast && ll) {
+      const key = `${ll.index}|${ll.time}|${ll.deltaToBest}`;
+      if (key !== this.lastToastKey) {
+        this.lastToastKey = key;
+        this.toastText.text = `LAP ${ll.index}  ${formatTime(ll.time)}`;
+        const d = ll.deltaToBest;
+        if (d === null) {
+          this.toastDelta.text = "";
+        } else {
+          this.toastDelta.text = `${d < 0 ? "-" : "+"}${Math.abs(d).toFixed(3)}`;
+          this.toastDelta.color = d < 0 ? "#4ade80" : "#ff5a4d";
+        }
+      }
+      this.toast.isVisible = true;
+      this.toast.alpha = Math.min(1, (TUNING.hud.lapToastSeconds - age) / 0.4);
+    } else if (this.toast.isVisible) {
+      this.toast.isVisible = false;
+    }
+
+    // finish banner
+    if (s.phase === "finished") {
+      const key = `${s.position}|${s.finishTime}`;
+      if (key !== this.lastFinishKey) {
+        this.lastFinishKey = key;
+        this.finishSub.text = `${s.position}${ordinal(s.position)}   ${s.finishTime === null ? "" : formatTime(s.finishTime)}`;
+      }
+      this.finishBox.isVisible = true;
+    } else if (this.finishBox.isVisible) {
+      this.finishBox.isVisible = false;
+      this.lastFinishKey = "";
     }
   }
 

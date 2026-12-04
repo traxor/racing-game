@@ -9,7 +9,7 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
-import type { RaceResult } from "../app/AppState";
+import type { RaceResult, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { initPhysics, stepPhysics } from "../core/Physics";
 import { createEnvironment } from "../effects/Environment";
@@ -24,14 +24,17 @@ import { useHeldItem } from "../pickups/ItemTypes";
 import { PickupBox } from "../pickups/PickupBox";
 import { Track } from "../track/Track";
 import { NEUTRAL_INPUT } from "../types";
-import type { DebugApi, GameContext, InputState, Spot } from "../types";
+import type { DebugApi, GameContext, InputState, ResetOptions, Spot } from "../types";
 import { Hud } from "../ui/hud/Hud";
+import type { HudOptions } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
 import { CarCamera } from "../vehicle/CarCamera";
 import type { Weapon } from "../weapons/Weapon";
 import { autopilotInput } from "./Autopilot";
 import { createDebugApi } from "./DebugApi";
 import type { DebugHost } from "./DebugApi";
+import { PLAYER_NAME, driverName } from "./drivers";
+import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
 
@@ -97,7 +100,9 @@ export class RaceSession implements GameContext {
   private boostPads: BoostPad[] = [];
   private raceManager!: RaceManager;
   private bodyToCar = new Map<PhysicsBody, Car>();
-  private finishReported = false;
+  private readonly clock = new RaceClock();
+  private result: RaceResult | null = null;
+  private totalLaps: number;
 
   // input state
   private inputOverride: Partial<InputState> | null = null;
@@ -128,6 +133,7 @@ export class RaceSession implements GameContext {
     this.map = opts.map;
     this.assetsOpt = opts.assets;
     this.laps = opts.laps ?? opts.map.defaultLaps;
+    this.totalLaps = this.laps;
     this.scene = new Scene(opts.engine);
     this.sim = new SimLoop(() => this.tick());
     this.debug = createDebugApi(this.makeDebugHost());
@@ -165,6 +171,8 @@ export class RaceSession implements GameContext {
     for (const p of this.track.pickupSpots) this.pickups.push(new PickupBox(this, p));
     for (const s of this.track.boostPadSpots) this.boostPads.push(new BoostPad(this, s));
     this.raceManager = new RaceManager(this.track, this.cars, this.laps);
+    // same state as reset({ countdown: !headless })
+    this.clock.reset(this.headless ? 0 : TUNING.race.countdownSeconds);
 
     if (!this.headless) {
       this.input = new Input();
@@ -176,7 +184,7 @@ export class RaceSession implements GameContext {
       this.env!.addShadowCasters(casters);
       await this.buildScenery(scene, g);
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g);
-      this.hud = new Hud(scene);
+      this.hud = new Hud(scene, this.hudOptions());
     }
   }
 
@@ -230,17 +238,26 @@ export class RaceSession implements GameContext {
     const dt = TUNING.sim.fixedDt;
 
     // 1. input
+    const phase = this.clock.phase;
     let input: InputState;
     if (this.autopilot) input = autopilotInput(this.player, this.track, this.autopilotSpeedKmh);
     else if (this.inputOverride) input = { ...NEUTRAL_INPUT, ...this.inputOverride };
+    else if (phase === "finished")
+      input = autopilotInput(this.player, this.track, TUNING.autopilot.targetSpeedKmh * TUNING.race.coolDownSpeedFactor);
     else if (this.input) input = this.input.poll();
     else input = { ...NEUTRAL_INPUT };
+    const raw = input;
+    // Both pedals = the vehicle's "hold" state; brake alone would reverse once the car is at rest.
+    if (phase === "countdown") input = { ...NEUTRAL_INPUT, throttle: 1, brake: 1 };
 
-    // 2. rising edges
-    if (input.useItem && !this.prevUse) useHeldItem(this, this.player);
-    if (input.reset && !this.prevReset) this.resetPlayerToTrack();
-    this.prevUse = input.useItem;
-    this.prevReset = input.reset;
+    // 2. rising edges (ignored in the countdown and after the finish, but still tracked, so a button
+    // held through GO does not fire on GO)
+    if (phase === "racing") {
+      if (raw.useItem && !this.prevUse) useHeldItem(this, this.player);
+      if (raw.reset && !this.prevReset) this.resetPlayerToTrack();
+    }
+    this.prevUse = raw.useItem;
+    this.prevReset = raw.reset;
 
     // 3. cars
     for (const car of this.cars) car.update(dt, car === this.player ? input : NEUTRAL_INPUT);
@@ -263,20 +280,123 @@ export class RaceSession implements GameContext {
 
     // 6. post
     for (const car of this.cars) car.postPhysics();
-    this.raceManager.update(dt);
+    this.clock.advance(dt);
+    if (phase !== "countdown") this.raceManager.update(dt);
     this.time += dt;
     this.tickCount++;
     this.checkFinish();
   }
 
   private checkFinish(): void {
-    if (this.finishReported || !this.raceManager.finished(this.player)) return;
-    this.finishReported = true;
-    this.onFinished.notifyObservers({
-      totalTime: this.raceManager.finishTime(this.player) ?? this.time,
-      lapTimes: [...this.raceManager.lapTimes(this.player)],
-      position: this.raceManager.finishPosition(this.player),
+    const clock = this.clock;
+    if (clock.phase === "racing") {
+      const t = this.raceManager.finishTime(this.player);
+      if (t !== null) clock.finish(t);
+    }
+    if (clock.phase !== "finished" || this.result || !clock.finishDelayElapsed(TUNING.race.finishDelaySeconds)) return;
+    this.result = this.buildResult();
+    this.onFinished.notifyObservers(this.result);
+  }
+
+  private buildResult(): RaceResult {
+    const rm = this.raceManager;
+    const entries = this.cars.map((car, i) => {
+      const laps = rm.lapTimes(car);
+      return {
+        car,
+        name: car === this.player ? PLAYER_NAME : driverName(i - 1),
+        finishTime: rm.finishTime(car),
+        progress: rm.progress(car),
+        bestLap: laps.length ? Math.min(...laps) : null,
+        index: i,
+      };
     });
+    entries.sort((a, b) => {
+      if (a.finishTime !== null && b.finishTime !== null) return a.finishTime - b.finishTime || a.index - b.index;
+      if (a.finishTime !== null) return -1;
+      if (b.finishTime !== null) return 1;
+      return b.progress - a.progress || a.index - b.index;
+    });
+    const winnerTime = entries[0]?.finishTime ?? null;
+    const standings: Standing[] = entries.map((e, i) => {
+      const finished = e.finishTime !== null;
+      let gap = "DNF";
+      if (finished) gap = i === 0 || winnerTime === null ? "" : `+${(e.finishTime! - winnerTime).toFixed(3)}`;
+      return {
+        name: e.name,
+        isPlayer: e.car === this.player,
+        position: i + 1,
+        finished,
+        totalTime: e.finishTime,
+        bestLap: e.bestLap,
+        lapsCompleted: rm.lap(e.car),
+        gap,
+      };
+    });
+    const lapTimes = [...rm.lapTimes(this.player)];
+    return {
+      mapId: this.map.id,
+      laps: this.totalLaps,
+      totalTime: rm.finishTime(this.player) ?? this.clock.raceTime,
+      lapTimes,
+      bestLap: lapTimes.length ? Math.min(...lapTimes) : this.clock.raceTime,
+      position: standings.find((x) => x.isPlayer)?.position ?? 1,
+      standings,
+    };
+  }
+
+  private hudOptions(): HudOptions {
+    const css = (c: Color3): string => c.toGammaSpace().toHexString();
+    return {
+      waypoints: this.track.waypoints,
+      bridges: this.map.bridges ?? [],
+      waypointStep: this.track.length / this.track.waypoints.length,
+      roadHalfWidth: this.track.halfWidth,
+      boostPads: this.track.boostPadSpots,
+      pickups: this.pickups,
+      cars: this.cars.map((car, i) => ({
+        car,
+        isPlayer: car === this.player,
+        color: css(car === this.player ? PLAYER_COLOR : DUMMY_COLORS[(i - 1) % DUMMY_COLORS.length]!),
+      })),
+    };
+  }
+
+  private hudState(): Parameters<Hud["update"]>[0] {
+    const rm = this.raceManager;
+    const clock = this.clock;
+    const laps = rm.lapTimes(this.player);
+    const finishTime = clock.phase === "finished" ? rm.finishTime(this.player) : null;
+    let lapTime = 0;
+    if (clock.phase === "racing") lapTime = clock.raceTime - rm.lapStart(this.player);
+    else if (clock.phase === "finished") lapTime = laps[laps.length - 1] ?? 0;
+    let lastLap = null;
+    if (laps.length > 0) {
+      const prev = laps.slice(0, -1);
+      lastLap = {
+        index: laps.length,
+        time: laps[laps.length - 1]!,
+        completedAt: rm.lapStart(this.player),
+        deltaToBest: prev.length ? laps[laps.length - 1]! - Math.min(...prev) : null,
+      };
+    }
+    return {
+      speedKmh: this.player.speedKmh,
+      item: this.player.heldItem,
+      boosting: this.player.boosting,
+      lap: rm.lap(this.player),
+      totalLaps: this.totalLaps,
+      position: rm.position(this.player),
+      totalCars: this.cars.length,
+      fps: this.engine.getFps(),
+      phase: clock.phase,
+      countdown: clock.countdownLeft,
+      raceTime: clock.raceTime,
+      lapTime,
+      bestLap: laps.length ? Math.min(...laps) : null,
+      lastLap,
+      finishTime,
+    };
   }
 
   private resetPlayerToTrack(): void {
@@ -305,16 +425,7 @@ export class RaceSession implements GameContext {
     this.particles?.update(dt);
     this.boostSmooth += ((this.player.boosting ? 1 : 0) - this.boostSmooth) * Math.min(1, dt * 6);
     this.post?.setBoost(this.boostSmooth);
-    this.hud?.update({
-      speedKmh: this.player.speedKmh,
-      item: this.player.heldItem,
-      boosting: this.player.boosting,
-      lap: this.raceManager.lap(this.player),
-      totalLaps: this.laps,
-      position: this.raceManager.position(this.player),
-      totalCars: this.cars.length,
-      fps: this.engine.getFps(),
-    });
+    this.hud?.update(this.hudState());
     this.scene.render();
   }
 
@@ -348,7 +459,7 @@ export class RaceSession implements GameContext {
 
   // ------------------------------------------------------------------ debug host
 
-  private resetAll(): void {
+  private resetAll(opts: ResetOptions = {}): void {
     for (const w of this.weapons) w.dispose();
     this.weapons = [];
     this.track.dummySpots.forEach((spot, i) => this.cars[i + 1]!.teleport(spot, 0));
@@ -368,8 +479,11 @@ export class RaceSession implements GameContext {
     this.prevUse = false;
     this.prevReset = false;
     this.sim.reset();
+    this.totalLaps = opts.laps ?? this.laps;
+    this.raceManager.setTotalLaps(this.totalLaps);
     this.raceManager.reset();
-    this.finishReported = false;
+    this.clock.reset(opts.countdown ? TUNING.race.countdownSeconds : 0);
+    this.result = null;
     this.chase?.snap();
   }
 
@@ -414,7 +528,12 @@ export class RaceSession implements GameContext {
         s.player.teleport(spot, speedMs);
         s.chase?.snap();
       },
-      reset: () => s.resetAll(),
+      phase: () => s.clock.phase,
+      countdown: () => s.clock.countdownLeft,
+      raceTime: () => s.clock.raceTime,
+      totalLaps: () => s.totalLaps,
+      result: () => s.result,
+      reset: (opts) => s.resetAll(opts),
     };
   }
 }

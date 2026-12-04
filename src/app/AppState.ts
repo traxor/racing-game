@@ -18,12 +18,47 @@ export type AppState =
 
 export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings";
 
+/** One row of the finish scoreboard. */
+export interface Standing {
+  /** Display name (src/race/drivers.ts); the player is "You". */
+  name: string;
+  isPlayer: boolean;
+  /** 1-based. Finished cars by finish time, then the rest by race progress. */
+  position: number;
+  finished: boolean;
+  /** Race time at the finish line, seconds; null while not finished. */
+  totalTime: number | null;
+  /** Fastest completed lap, seconds; null without a completed lap. */
+  bestLap: number | null;
+  lapsCompleted: number;
+  /** "" for the winner, "+3.214" (seconds behind the winner), "+1 lap", or "DNF". */
+  gap: string;
+}
+
+/** Personal best for a map + lap count (src/app/Records.ts), filled in by App, not the session. */
+export interface RecordInfo {
+  /** Stored best total time before this race, or null if there was none. */
+  previousBest: number | null;
+  /** Stored best single lap before this race, or null. */
+  previousBestLap: number | null;
+  isNewRecord: boolean;
+  isNewBestLap: boolean;
+}
+
 export interface RaceResult {
-  /** Total race time, seconds (sim time). */
+  mapId: string;
+  laps: number;
+  /** Total race time, seconds (sim time since GO). */
   totalTime: number;
   lapTimes: number[];
+  /** Fastest lap of the player, seconds. */
+  bestLap: number;
   /** Finishing position, 1-based. */
   position: number;
+  /** All cars, ordered by position. */
+  standings: Standing[];
+  /** Set by App after comparing with the stored records; absent in the headless sim. */
+  record?: RecordInfo;
 }
 
 export interface UserSettings {

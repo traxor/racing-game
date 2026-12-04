@@ -25,9 +25,14 @@ export class RaceManager {
   constructor(
     private readonly track: TrackLayout,
     private readonly cars: readonly Car[],
-    private readonly totalLaps = Infinity,
+    private totalLaps = Infinity,
   ) {
     this.reset();
+  }
+
+  /** Changes the lap count of the race; call reset() afterwards. */
+  setTotalLaps(laps: number): void {
+    this.totalLaps = laps;
   }
 
   reset(): void {
@@ -95,6 +100,11 @@ export class RaceManager {
   /** Lap times (seconds, sim time) of the laps this car has completed so far. */
   lapTimes(car: Car): readonly number[] {
     return this.states.get(car)?.lapTimes ?? [];
+  }
+
+  /** Race time at which the car started its current lap (the last lap completion, or 0). */
+  lapStart(car: Car): number {
+    return this.states.get(car)?.lapStart ?? 0;
   }
 
   finished(car: Car): boolean {

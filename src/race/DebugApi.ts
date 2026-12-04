@@ -5,7 +5,8 @@ import { TUNING } from "../config/tuning";
 import type { BoostPad } from "../pickups/BoostPad";
 import type { PickupBox } from "../pickups/PickupBox";
 import type { TrackLayout } from "../track/TrackLayout";
-import type { CarSnapshot, DebugApi, DebugSnapshot, InputState, ItemId, Spot } from "../types";
+import type { RaceResult } from "../app/AppState";
+import type { CarSnapshot, DebugApi, DebugSnapshot, InputState, ItemId, RacePhase, ResetOptions, Spot } from "../types";
 import type { Car } from "../vehicle/Car";
 
 export interface DebugHost {
@@ -27,7 +28,12 @@ export interface DebugHost {
   setAutopilot(on: boolean, targetSpeedKmh: number): void;
   setRealtime(on: boolean): void;
   teleportPlayer(spot: Spot, speedMs: number): void;
-  reset(): void;
+  reset(opts?: ResetOptions): void;
+  phase(): RacePhase;
+  countdown(): number;
+  raceTime(): number;
+  totalLaps(): number;
+  result(): RaceResult | null;
 }
 
 function carSnapshot(c: Car): CarSnapshot {
@@ -66,6 +72,10 @@ export function createDebugApi(host: DebugHost): DebugApi {
       offCentre: n.distance,
       engine: host.engineName,
       headless: host.headless,
+      phase: host.phase(),
+      countdown: host.countdown(),
+      raceTime: host.raceTime(),
+      totalLaps: host.totalLaps(),
     };
   };
 
@@ -85,6 +95,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       host.player.heldItem = item;
     },
     setRealtime: (on) => host.setRealtime(on),
-    reset: () => host.reset(),
+    reset: (opts) => host.reset(opts),
+    raceResult: () => host.result(),
   };
 }

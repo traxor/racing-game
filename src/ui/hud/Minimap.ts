@@ -1,0 +1,274 @@
+// Minimap: a static, north-up track map drawn by a custom GUI control (world +X right, +Z up).
+// The panel is a Rectangle (background / rounded border come from Rectangle._localDraw); on top of
+// that we draw the cached road Path2D, start line, bridges, boost pads, pickups and car markers in
+// "panel units" (1080p px), scaled by the control's measured size so it follows the HUD scale.
+import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
+import type { ICanvasRenderingContext } from "@babylonjs/core/Engines/ICanvas";
+import type { HudOptions } from "./Hud";
+
+const PAD = 14;
+const ACCENT = "#ff9a1f";
+const PICKUP = "#7fd4ff";
+const MOVE_EPS = 0.5;
+
+interface Pt {
+  x: number;
+  y: number;
+}
+
+function setCap(context: ICanvasRenderingContext, cap: "round" | "butt"): void {
+  (context as unknown as CanvasRenderingContext2D).lineCap = cap;
+}
+
+export class Minimap extends Rectangle {
+  private readonly size: number;
+  private readonly opts: HudOptions;
+  private readonly road: Path2D;
+  private readonly bridgePaths: Path2D[] = [];
+  private readonly roadOuter: number;
+  private readonly roadInner: number;
+  private readonly startA: Pt;
+  private readonly startB: Pt;
+  private readonly padPts: { x: number; y: number; heading: number }[] = [];
+  private readonly pickupPx: Pt[];
+  private readonly pickupActive: boolean[];
+  private readonly carPx: Pt[];
+  private readonly carHeading: number[];
+
+  private k = 1;
+  private minX = 0;
+  private maxZ = 0;
+  private ox = 0;
+  private oy = 0;
+
+  constructor(size: number, opts: HudOptions) {
+    super("minimap");
+    this.size = size;
+    this.opts = opts;
+    this.width = `${size}px`;
+    this.height = `${size}px`;
+    this.cornerRadius = 20;
+    this.thickness = 3;
+    this.color = "rgba(255,255,255,0.75)";
+    this.background = "rgba(8, 12, 20, 0.55)";
+    this.isHitTestVisible = false;
+
+    // fit the waypoint bounding box (x, z) into the panel
+    const wp = opts.waypoints;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const p of wp) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.z);
+      maxZ = Math.max(maxZ, p.z);
+    }
+    if (!Number.isFinite(minX)) {
+      minX = maxX = minZ = maxZ = 0;
+    }
+    const inner = size - PAD * 2;
+    const spanX = Math.max(maxX - minX, 1);
+    const spanZ = Math.max(maxZ - minZ, 1);
+    this.k = Math.min(inner / spanX, inner / spanZ);
+    this.minX = minX;
+    this.maxZ = maxZ;
+    this.ox = PAD + (inner - spanX * this.k) / 2;
+    this.oy = PAD + (inner - spanZ * this.k) / 2;
+
+    const n = wp.length;
+    const pts: Pt[] = wp.map((p) => this.toMap(p.x, p.z));
+
+    const closed = (from: number, to: number): Path2D => {
+      const path = new Path2D();
+      for (let i = from; i <= to; i++) {
+        const q = pts[((i % n) + n) % n]!;
+        if (i === from) path.moveTo(q.x, q.y);
+        else path.lineTo(q.x, q.y);
+      }
+      return path;
+    };
+    this.road = new Path2D();
+    if (n > 0) {
+      this.road = closed(0, n);
+      this.road.closePath();
+    }
+    const step = Math.max(opts.waypointStep, 1e-3);
+    for (const b of opts.bridges) {
+      if (n === 0) break;
+      const i0 = Math.floor(b.from / step) - 1;
+      const i1 = Math.ceil(b.to / step) + 1;
+      this.bridgePaths.push(closed(i0, i1));
+    }
+
+    const mapWidth = opts.roadHalfWidth * 2 * this.k;
+    this.roadInner = Math.min(Math.max(mapWidth, 5), 9);
+    this.roadOuter = this.roadInner + 4;
+
+    const p0 = pts[0] ?? { x: 0, y: 0 };
+    const p1 = pts[1] ?? { x: p0.x + 1, y: p0.y };
+    let dx = p1.x - p0.x;
+    let dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len;
+    dy /= len;
+    const half = this.roadOuter / 2 + 1;
+    this.startA = { x: p0.x - dy * half, y: p0.y + dx * half };
+    this.startB = { x: p0.x + dy * half, y: p0.y - dx * half };
+
+    for (const s of opts.boostPads) {
+      const q = this.toMap(s.position.x, s.position.z);
+      this.padPts.push({ x: q.x, y: q.y, heading: s.heading });
+    }
+    this.pickupPx = opts.pickups.map((p) => this.toMap(p.position.x, p.position.z));
+    this.pickupActive = opts.pickups.map((p) => p.active);
+    this.carPx = opts.cars.map((c) => this.toMap(c.car.position.x, c.car.position.z));
+    this.carHeading = opts.cars.map((c) => c.car.heading);
+  }
+
+  private toMap(x: number, z: number): Pt {
+    return { x: this.ox + (x - this.minX) * this.k, y: this.oy + (this.maxZ - z) * this.k };
+  }
+
+  /** Re-read live markers; marks the control dirty only when something visibly changed. */
+  update(): void {
+    let dirty = false;
+    const { pickups, cars } = this.opts;
+    for (let i = 0; i < pickups.length; i++) {
+      const a = pickups[i]!.active;
+      if (a !== this.pickupActive[i]) {
+        this.pickupActive[i] = a;
+        dirty = true;
+      }
+    }
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i]!.car;
+      const q = this.toMap(car.position.x, car.position.z);
+      const prev = this.carPx[i]!;
+      const moved = Math.hypot(q.x - prev.x, q.y - prev.y) >= MOVE_EPS;
+      // the player arrow also redraws when it turns by about half a pixel at arrow radius
+      const turned = cars[i]!.isPlayer && Math.abs(car.heading - this.carHeading[i]!) >= 0.04;
+      if (moved) {
+        prev.x = q.x;
+        prev.y = q.y;
+        dirty = true;
+      }
+      if (turned) {
+        this.carHeading[i] = car.heading;
+        dirty = true;
+      }
+    }
+    if (dirty) this.markAsDirty();
+  }
+
+  protected override _localDraw(context: ICanvasRenderingContext): void {
+    super._localDraw(context); // panel background + border
+    const m = this._currentMeasure;
+    const scale = m.width / this.size;
+    context.save();
+    context.translate(m.left, m.top);
+    context.scale(scale, scale);
+    context.lineJoin = "round";
+    setCap(context, "round");
+
+    // road: dark outline, then lighter inner stroke
+    context.strokeStyle = "rgba(10,14,22,0.95)";
+    context.lineWidth = this.roadOuter;
+    context.stroke(this.road);
+    context.strokeStyle = "#b9c3d1";
+    context.lineWidth = this.roadInner;
+    context.stroke(this.road);
+
+    // bridges: redrawn last with an extra dark outline so the crossing reads as over/under
+    for (const b of this.bridgePaths) {
+      context.strokeStyle = "rgba(10,14,22,1)";
+      context.lineWidth = this.roadOuter + 3;
+      context.stroke(b);
+      context.strokeStyle = "#e4eaf2";
+      context.lineWidth = this.roadInner;
+      context.stroke(b);
+    }
+
+    // start/finish line: white tick with dashed dark overlay = chequered
+    setCap(context, "butt");
+    context.beginPath();
+    context.moveTo(this.startA.x, this.startA.y);
+    context.lineTo(this.startB.x, this.startB.y);
+    context.strokeStyle = "#ffffff";
+    context.lineWidth = 4;
+    context.stroke();
+    context.setLineDash([2, 2]);
+    context.strokeStyle = "#10141c";
+    context.lineWidth = 2;
+    context.stroke();
+    context.setLineDash([]);
+    setCap(context, "round");
+
+    // boost pads: orange chevrons along the heading (0 = up, clockwise positive)
+    context.strokeStyle = ACCENT;
+    context.lineWidth = 2.5;
+    for (const p of this.padPts) {
+      context.save();
+      context.translate(p.x, p.y);
+      context.rotate(p.heading);
+      context.beginPath();
+      context.moveTo(-4, 3);
+      context.lineTo(0, -2);
+      context.lineTo(4, 3);
+      context.stroke();
+      context.restore();
+    }
+
+    // pickups
+    context.fillStyle = PICKUP;
+    context.strokeStyle = "rgba(10,14,22,0.9)";
+    context.lineWidth = 1.5;
+    for (let i = 0; i < this.pickupPx.length; i++) {
+      if (!this.pickupActive[i]) continue;
+      const q = this.pickupPx[i]!;
+      context.beginPath();
+      context.arc(q.x, q.y, 3.5, 0, Math.PI * 2);
+      context.fill();
+      context.stroke();
+    }
+
+    // cars: others as dots, player last as an arrow
+    const cars = this.opts.cars;
+    let player = -1;
+    for (let i = 0; i < cars.length; i++) {
+      if (cars[i]!.isPlayer) {
+        player = i;
+        continue;
+      }
+      const q = this.carPx[i]!;
+      context.beginPath();
+      context.arc(q.x, q.y, 3.5, 0, Math.PI * 2);
+      context.fillStyle = cars[i]!.color;
+      context.fill();
+      context.strokeStyle = "rgba(10,14,22,0.95)";
+      context.lineWidth = 1.5;
+      context.stroke();
+    }
+    if (player >= 0) {
+      const q = this.carPx[player]!;
+      context.save();
+      context.translate(q.x, q.y);
+      context.rotate(this.carHeading[player]!);
+      context.beginPath();
+      context.moveTo(0, -9);
+      context.lineTo(6.5, 7);
+      context.lineTo(0, 3.5);
+      context.lineTo(-6.5, 7);
+      context.closePath();
+      context.fillStyle = cars[player]!.color;
+      context.fill();
+      context.strokeStyle = "#ffffff";
+      context.lineWidth = 2;
+      context.stroke();
+      context.restore();
+    }
+
+    context.restore();
+  }
+}

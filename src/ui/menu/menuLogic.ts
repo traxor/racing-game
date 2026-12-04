@@ -18,6 +18,13 @@ export function formatTime(seconds: number): string {
   return `${m}:${String(s).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
+/** Signed time difference with millisecond precision: 0.42 -> "+0.420", -1.5 -> "-1.500". */
+export function formatDelta(seconds: number): string {
+  if (!Number.isFinite(seconds)) return "";
+  const ms = Math.round(seconds * 1000);
+  return `${ms < 0 ? "-" : "+"}${(Math.abs(ms) / 1000).toFixed(3)}`;
+}
+
 export function ordinal(n: number): string {
   const v = n % 100;
   if (v >= 11 && v <= 13) return `${n}th`;

@@ -11,6 +11,8 @@ import type { AppState, MenuScreen, RaceSetup, UserSettings } from "./AppState";
 import { transition } from "./appStateMachine";
 import type { AppEvent } from "./appStateMachine";
 import { loadSettings, resolveGraphics, saveSettings } from "./Settings";
+import { memoryStore, submitResult } from "./Records";
+import type { KeyValueStore } from "./Records";
 
 export interface AppOptions {
   engine: AbstractEngine;
@@ -48,6 +50,18 @@ export type GameWindowApi = Partial<DebugApi> & {
   formatResults?: typeof formatResults;
   renderNow?: () => void;
 };
+
+const fallbackStore = memoryStore();
+
+/** localStorage for personal records; an in-memory store when it is unavailable (privacy modes). */
+function recordStore(): KeyValueStore {
+  try {
+    if (typeof localStorage !== "undefined") return localStorage;
+  } catch {
+    /* access can throw */
+  }
+  return fallbackStore;
+}
 
 export class App {
   static async create(opts: AppOptions): Promise<App> {
@@ -235,7 +249,10 @@ export class App {
       return;
     }
     this._session = session;
-    session.onFinished.add((result) => this.dispatch({ type: "finish", result }));
+    session.onFinished.add((result) => {
+      result.record = submitResult(recordStore(), result);
+      this.dispatch({ type: "finish", result });
+    });
     this.wireWindow();
     this.dispatch({ type: "raceReady" });
   }

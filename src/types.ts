@@ -11,6 +11,7 @@
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { RaceResult } from "./app/AppState";
 import type { Particles } from "./effects/Particles";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
@@ -118,6 +119,29 @@ export interface DebugSnapshot {
   offCentre: number;
   engine: string;
   headless: boolean;
+  /** Race flow (src/race/RaceClock.ts). */
+  phase: RacePhase;
+  /** Seconds left in the countdown (0 once racing). */
+  countdown: number;
+  /** Race time since GO, seconds; frozen at the player's finish time once finished. */
+  raceTime: number;
+  /** Laps the race is run over (the session's laps, or reset({ laps })). */
+  totalLaps: number;
+}
+
+/**
+ * countdown: cars held (player input forced to brake), no laps/time counted.
+ * racing: from GO until the player completes the last lap.
+ * finished: the player crossed the line; a cool-down autopilot drives on and RaceSession.onFinished
+ * fires TUNING.race.finishDelaySeconds (sim time) later.
+ */
+export type RacePhase = "countdown" | "racing" | "finished";
+
+export interface ResetOptions {
+  /** Start with the 3-2-1 countdown (the browser race start). Default false: straight to racing. */
+  countdown?: boolean;
+  /** Override the lap count of the race (e.g. 1 for a finish scenario). Default: the session's laps. */
+  laps?: number;
 }
 
 /** Exposed as game.debug, and as window.__game in the browser. */
@@ -135,6 +159,9 @@ export interface DebugApi {
   /** false: the render loop stops ticking the sim; only advance() moves time. Default true. */
   setRealtime(on: boolean): void;
   /** Restores the initial state: cars at their spots and at rest, items/hit counts/laps cleared,
-   *  pickups active, weapons removed, time/tick 0, rng reseeded, input override and autopilot off. */
-  reset(): void;
+   *  pickups active, weapons removed, time/tick 0, rng reseeded, input override and autopilot off.
+   *  Race flow: phase "racing" with raceTime 0 unless opts.countdown; result cleared. */
+  reset(opts?: ResetOptions): void;
+  /** The result RaceSession.onFinished delivered for the current race (since the last reset), or null. */
+  raceResult(): RaceResult | null;
 }

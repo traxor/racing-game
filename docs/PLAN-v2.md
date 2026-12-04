@@ -130,6 +130,19 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
 - Assets: `scripts/fetch-assets.mjs` runs `clampHdrFile` (`scripts/clamp-hdr.mjs`, now importable) on every
   freshly downloaded HDR; `scripts/hdr-sun.mjs` is new.
 
+### Race flow (countdown, timer, scoreboard, minimap)
+- `src/race/RaceClock.ts`: phase `countdown` -> `racing` -> `finished` on sim time (`TUNING.race`). In the countdown the
+  player input is forced to throttle + brake (the vehicle's hold state; brake alone reverses at rest), items/reset are
+  ignored and `RaceManager` does not run. `raceTime` counts from GO and freezes at the player's finish; a cool-down
+  autopilot then drives on and `onFinished` fires `finishDelaySeconds` later with standings (`Standing[]`, unfinished = DNF).
+- Browser sessions start in the countdown; `DebugApi.reset()` goes straight to racing, `reset({ countdown, laps })` for
+  the race-flow scenarios; `DebugApi.raceResult()` returns the delivered result.
+- `src/app/Records.ts`: personal bests per `mapId:laps` (localStorage `racing-game.records`); App sets `result.record`
+  before the results state. The results screen is the scoreboard (standings, laps, record badges).
+- HUD: countdown lamps + numbers, race timer (top centre), lap split toast, FINISH banner, and `src/ui/hud/Minimap.ts`
+  (bottom-left, static north-up: +X right, +Z up; a custom GUI control drawing cached `Path2D`s; only the player
+  arrow rotates).
+
 ### Proposals for the contract files (not applied)
 - `EnvironmentTheme.envIntensity?: number` and `paintEnv?: number`: the per-HDR look table now lives in
   `Environment.ts` (`HDR_LOOKS`, keyed by file name); moving it into the theme would let each map own it.

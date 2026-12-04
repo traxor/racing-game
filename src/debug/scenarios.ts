@@ -1,6 +1,8 @@
 // Acceptance scenarios for the vertical slice. Runs identically headless (npm run sim) and in the
 // browser (await __game.runScenarios()). Owned by the lead: implementers must NOT edit this file
 // to make a scenario pass. If a check looks wrong, report it instead.
+import type { RaceResult } from "../app/AppState";
+import { RECORDS_STORAGE_KEY, getRecord, memoryStore, submitResult } from "../app/Records";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { TrackSpline } from "../track/TrackSpline";
@@ -560,6 +562,135 @@ Object.assign(scenarios, {
       r.range("min upY", Math.min(...samples.map((s) => s.upY)), 0.9, 1);
       r.range("lower road is below the deck m", deckY - lowerY, 6, 20);
     },
+  },
+});
+
+// ---------------------------------------------------------------------------------------------
+// Race flow: countdown, race timer, finish + scoreboard result, personal records (test oval).
+
+/** reset({ countdown, laps: 1 }), autopilot a lap until the result arrives. Returns the timings. */
+function finishRace(d: DebugApi, countdown: boolean) {
+  d.reset({ countdown, laps: 1 });
+  d.setAutopilot(true);
+  let finishedAt = -1;
+  let raceTimeAtFinish = -1;
+  let resultAt = -1;
+  let t = 0;
+  let s = d.snapshot();
+  while (t < 120 && resultAt < 0) {
+    s = d.advance(DT);
+    t += DT;
+    if (finishedAt < 0 && s.phase === "finished") {
+      finishedAt = t;
+      raceTimeAtFinish = s.raceTime;
+      d.setAutopilot(false); // the cool-down autopilot must take over by itself
+    }
+    if (d.raceResult()) resultAt = t;
+  }
+  return { finishedAt, raceTimeAtFinish, resultAt, last: s, result: d.raceResult() };
+}
+
+Object.assign(scenarios, {
+  // The race starts with a 3 s countdown that holds the car, then GO.
+  raceCountdown(d: DebugApi, r: Recorder) {
+    d.reset();
+    r.equal("plain reset(): phase", d.snapshot().phase, "racing");
+    d.reset({ countdown: true });
+    let s = d.snapshot();
+    r.equal("countdown reset: phase", s.phase, "countdown");
+    r.range("countdown reset: countdown s", s.countdown, T.race.countdownSeconds - DT, T.race.countdownSeconds);
+    d.giveItem("missile");
+    d.setInput({ throttle: 1, useItem: true });
+    let maxSpeed = 0;
+    s = run(d, T.race.countdownSeconds - 0.1, (x) => (maxSpeed = Math.max(maxSpeed, x.player.speedKmh)), 0.1);
+    r.range("max speed during countdown km/h", maxSpeed, 0, 1);
+    r.equal("phase just before GO", s.phase, "countdown");
+    r.range("countdown left just before GO s", s.countdown, 0.05, 0.15);
+    r.range("raceTime during countdown", s.raceTime, 0, 0);
+    r.equal("no missile fired during countdown", s.weapons, 0);
+    r.equal("item kept during countdown", s.player.heldItem, "missile");
+    s = d.advance(0.1 + DT);
+    r.equal("phase after GO", s.phase, "racing");
+    r.range("countdown after GO", s.countdown, 0, 0);
+    s = run(d, 2);
+    r.range("speed 2 s after GO km/h", s.player.speedKmh, 30, 400);
+  },
+
+  // raceTime counts sim time since GO only.
+  raceTimer(d: DebugApi, r: Recorder) {
+    d.reset({ countdown: true });
+    let s = d.advance(1);
+    r.range("raceTime 1 s into the countdown", s.raceTime, 0, 0);
+    s = d.advance(T.race.countdownSeconds);
+    r.range("raceTime 1 s after GO", s.raceTime, 1 - 2 * DT, 1 + 2 * DT);
+    r.range("sim time = countdown + raceTime", s.time - s.raceTime, T.race.countdownSeconds - 2 * DT, T.race.countdownSeconds + 2 * DT);
+    r.equal("no lap counted", s.lap, 0);
+    r.equal("totalLaps = session laps", s.totalLaps, getMap(DEFAULT_SCENARIO_MAP)!.defaultLaps);
+  },
+
+  // One-lap race: finish, cool-down, result after the delay, scoreboard standings, determinism.
+  raceFinish(d: DebugApi, r: Recorder) {
+    const a = finishRace(d, true);
+    r.range("player finished within s", a.finishedAt, T.race.countdownSeconds + 15, T.race.countdownSeconds + 70);
+    r.range(
+      "result delay after the finish s",
+      a.resultAt - a.finishedAt,
+      T.race.finishDelaySeconds - 2 * DT,
+      T.race.finishDelaySeconds + 2 * DT,
+    );
+    r.range("raceTime frozen after the finish (delta s)", Math.abs(a.last.raceTime - a.raceTimeAtFinish), 0, 1e-9);
+    r.range("cool-down keeps driving: speed km/h", a.last.player.speedKmh, 25, 300);
+    r.range("cool-down stays on the road: offCentre m", a.last.offCentre, 0, getMap(DEFAULT_SCENARIO_MAP)!.halfWidth);
+    const res = a.result;
+    r.equal("result delivered", res !== null, true);
+    if (!res) return;
+    r.equal("result map", res.mapId, DEFAULT_SCENARIO_MAP);
+    r.equal("result laps", res.laps, 1);
+    r.equal("lap times count", res.lapTimes.length, 1);
+    r.range("lap times sum - total s", Math.abs(res.lapTimes.reduce((x, y) => x + y, 0) - res.totalTime), 0, 1e-6);
+    r.range("total time = raceTime at finish (delta s)", Math.abs(res.totalTime - a.raceTimeAtFinish), 0, DT + 1e-9);
+    r.range("bestLap = min lap", Math.abs(res.bestLap - Math.min(...res.lapTimes)), 0, 1e-9);
+    r.equal("position", res.position, 1);
+    r.equal("standings count", res.standings.length, 4);
+    r.equal("standings[0] is the player", res.standings[0]?.isPlayer, true);
+    r.equal("player standing finished", res.standings[0]?.finished, true);
+    r.equal("player gap", res.standings[0]?.gap, "");
+    r.equal("player name", res.standings[0]?.name, "You");
+    r.equal("positions 1..n in order", res.standings.map((x) => x.position).join(","), "1,2,3,4");
+    r.equal("dummies DNF", res.standings.slice(1).every((x) => !x.finished && x.gap === "DNF" && x.totalTime === null), true);
+    r.equal("dummy names unique and not 'You'", new Set(res.standings.map((x) => x.name)).size, 4);
+    const b = finishRace(d, true);
+    r.range("deterministic total time (delta s)", Math.abs((b.result?.totalTime ?? -1) - res.totalTime), 0, 1e-9);
+    d.reset();
+    r.equal("reset clears the result", d.raceResult(), null);
+  },
+
+  // Personal records (pure: in-memory store).
+  raceRecords(_d: DebugApi, r: Recorder) {
+    const store = memoryStore();
+    const res = (totalTime: number, bestLap: number): RaceResult => ({
+      mapId: "m",
+      laps: 3,
+      totalTime,
+      bestLap,
+      lapTimes: [bestLap, bestLap, totalTime - 2 * bestLap],
+      position: 1,
+      standings: [],
+    });
+    const first = submitResult(store, res(100, 30));
+    r.equal("first: new record", first.isNewRecord, true);
+    r.equal("first: previous best", first.previousBest, null);
+    const worse = submitResult(store, res(110, 29));
+    r.equal("worse total: not a record", worse.isNewRecord, false);
+    r.equal("worse total, better lap: new best lap", worse.isNewBestLap, true);
+    r.equal("worse: previous best", worse.previousBest, 100);
+    const better = submitResult(store, res(95, 31));
+    r.equal("better: new record", better.isNewRecord, true);
+    r.equal("better: previous best lap", better.previousBestLap, 29);
+    r.equal("stored", JSON.stringify(getRecord(store, "m", 3)), JSON.stringify({ bestTotal: 95, bestLap: 29 }));
+    r.equal("other lap count separate", getRecord(store, "m", 1), null);
+    store.setItem(RECORDS_STORAGE_KEY, "{not json");
+    r.equal("corrupt storage -> no record", getRecord(store, "m", 3), null);
   },
 });
 

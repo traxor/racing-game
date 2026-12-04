@@ -202,6 +202,16 @@ export const TUNING = {
 
   hud: {
     speedBarMaxKmh: 260,
+    lapToastSeconds: 2.5, // lap split toast after each completed lap
+    minimapSizePx: 280, // 1080p units, bottom-left
+  },
+
+  // Race flow (src/race/RaceClock.ts). All sim time.
+  race: {
+    countdownSeconds: 3, // 3-2-1, then GO
+    goBannerSeconds: 0.8, // "GO!" stays up this long after the start
+    finishDelaySeconds: 4, // player finished -> onFinished (scoreboard) after this
+    coolDownSpeedFactor: 0.6, // cool-down autopilot speed after the finish, x autopilot target speed
   },
 
   input: {

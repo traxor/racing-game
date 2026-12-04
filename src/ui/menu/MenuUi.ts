@@ -6,7 +6,7 @@ import { MAPS, getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
 import { buildSettings } from "./settingsView";
 import { h } from "./dom";
-import { PadNav, bestLapIndex, formatLength, formatTime, moveFocus, ordinal, trackLength } from "./menuLogic";
+import { PadNav, bestLapIndex, formatDelta, formatLength, formatTime, moveFocus, ordinal, trackLength } from "./menuLogic";
 import type { Dir, PadAction } from "./menuLogic";
 import { drawTrackPreview } from "./preview";
 import { segmented } from "./widgets";
@@ -298,7 +298,8 @@ export class MenuUi {
 
   private resultsScreen(result: RaceResult): HTMLElement {
     const best = bestLapIndex(result.lapTimes);
-    const rows = result.lapTimes.map((t, i) =>
+    const rec = result.record;
+    const lapRows = result.lapTimes.map((t, i) =>
       h(
         "tr",
         { class: i === best ? "lap-best" : "" },
@@ -307,6 +308,23 @@ export class MenuUi {
         h("td", { class: "tag" }, i === best ? h("span", { class: "badge badge--best" }, "Best lap") : ""),
       ),
     );
+    const standRows = result.standings.map((s) =>
+      h(
+        "tr",
+        { class: [s.isPlayer ? "stand-you" : "", s.finished ? "" : "stand-dnf"].join(" ").trim() },
+        h("td", { class: "num" }, String(s.position)),
+        h("td", {}, s.name),
+        h("td", { class: "num" }, s.totalTime === null ? "-" : formatTime(s.totalTime)),
+        h("td", { class: "num" }, s.bestLap === null ? "-" : formatTime(s.bestLap)),
+        h("td", { class: "num" }, s.gap),
+      ),
+    );
+    const badges: (HTMLElement | string)[] = [];
+    if (rec?.isNewRecord) badges.push(h("span", { class: "badge badge--record" }, "New record"));
+    else if (rec && rec.previousBest !== null)
+      badges.push(h("span", { class: "result-delta" }, `${formatDelta(result.totalTime - rec.previousBest)} vs best`));
+    if (rec?.isNewBestLap) badges.push(h("span", { class: "badge badge--record" }, "Best lap record"));
+    const map = getMap(result.mapId);
     return h(
       "main",
       { class: "screen screen--center" },
@@ -318,9 +336,23 @@ export class MenuUi {
           "div",
           { class: "result-hero" },
           h("div", { class: "result-pos" }, ordinal(result.position)),
-          h("div", { class: "result-time" }, h("span", { class: "result-time-label" }, "Total time"), h("span", { class: "result-time-value" }, formatTime(result.totalTime))),
+          h(
+            "div",
+            { class: "result-time" },
+            h("span", { class: "result-time-label" }, "Total time"),
+            h("span", { class: "result-time-value" }, formatTime(result.totalTime)),
+            h("span", { class: "result-meta" }, `${map?.name ?? result.mapId} · ${result.laps} ${result.laps === 1 ? "lap" : "laps"}`),
+          ),
+          badges.length ? h("div", { class: "result-badges" }, ...badges) : "",
         ),
-        h("table", { class: "laps" }, h("tbody", {}, ...rows)),
+        h(
+          "table",
+          { class: "standings" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Pos"), h("th", {}, "Driver"), h("th", {}, "Time"), h("th", {}, "Best lap"), h("th", {}, "Gap"))),
+          h("tbody", {}, ...standRows),
+        ),
+        h("div", { class: "section-label" }, "Your laps"),
+        h("table", { class: "laps" }, h("tbody", {}, ...lapRows)),
         h(
           "div",
           { class: "row-actions" },
