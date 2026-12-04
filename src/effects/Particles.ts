@@ -1,0 +1,795 @@
+// Particles: presets for exhaust, boost flames, drift smoke, missile trails, explosions, sparks
+// and pickup bursts. One factory builds either a GPUParticleSystem (when supported and enabled in
+// TUNING.graphics.gpuParticles) or a CPU ParticleSystem, so every preset works with both.
+// Textures are generated in code (DynamicTexture), no asset files.
+//
+// GPU particles (verified on WebGL2 and WebGPU, every preset):
+//  * WebGPU records compute dispatches in the frame's command buffer but writes their uniform
+//    buffers immediately, so two scene.render() calls inside one engine frame make every dispatch
+//    see the LAST render's uniforms (no emission / no aging: "draws nothing"). A normal
+//    requestAnimationFrame loop renders once per frame and is fine; tight debug loops (renderNow x N
+//    in one JS task) are not. guardMultiRender() flushes the pending commands before a second render
+//    of the same engine frame starts, which makes both cases work.
+//  * A GPU system only compiles its shaders once it renders, i.e. once it is started. Systems that
+//    start late (boost flames, drift smoke) therefore appeared a noticeable moment after the trigger
+//    (longer on WebGPU, where pipelines are created asynchronously). Car systems are now started once
+//    at attach and gated with emitRate 0 / rate, so they are compiled and ready before first use.
+//
+// Units: we set updateSpeed = 1 / 60 so that lifetimes are in seconds, velocities in m/s and
+// gravity in m/s^2 (Babylon's default 0.01 makes everything ~0.6x slower and "per frame").
+import { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { Color4 } from "@babylonjs/core/Maths/math.color";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { GPUParticleSystem } from "@babylonjs/core/Particles/gpuParticleSystem";
+import type { IParticleSystem } from "@babylonjs/core/Particles/IParticleSystem";
+import { Light } from "@babylonjs/core/Lights/light";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { Observer } from "@babylonjs/core/Misc/observable";
+import { ParticleSystem } from "@babylonjs/core/Particles/particleSystem";
+import { PointLight } from "@babylonjs/core/Lights/pointLight";
+import { Scene } from "@babylonjs/core/scene";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { TUNING } from "../config/tuning";
+import type { Car } from "../vehicle/Car";
+
+type GradientStop = [t: number, color: [number, number, number, number]];
+
+interface Spec {
+  name: string;
+  texture: Texture;
+  capacity: number;
+  emitRate: number;
+  life: [number, number];
+  size: [number, number];
+  power: [number, number];
+  additive: boolean;
+  gravity?: Vector3;
+  dir1: Vector3;
+  dir2: Vector3;
+  /** Box emitter extents (default: a point). */
+  box?: [Vector3, Vector3];
+  /** If set, a sphere emitter (radius, radiusRange) is used instead of the box emitter. */
+  sphere?: [number, number];
+  colors: GradientStop[];
+  sizeGradient?: [number, number][];
+  velocityGradient?: [number, number][];
+  angularSpeed?: [number, number];
+  initialRotation?: [number, number];
+  /** Simulate in emitter-local space: particles move with the emitter (used for exhaust flames). */
+  local?: boolean;
+}
+
+interface OneShot {
+  systems: IParticleSystem[];
+  /** Seconds to keep emitting once ready. */
+  emitFor: number;
+  /** Seconds the last particle lives after emission stops. */
+  life: number;
+  born: number;
+  /** -1 until every system's effect has compiled (first use compiles shaders asynchronously). */
+  stopAt: number;
+  disposeAt: number;
+  stopped: boolean;
+  /** Prewarm systems emit nothing; they only exist to compile shaders. */
+  prewarm?: boolean;
+}
+
+interface Tracked {
+  ps: IParticleSystem;
+  emitterMesh: Mesh;
+  /** Emit rate while active (the system itself stays started, see header comment). */
+  rate: number;
+}
+
+interface CarFx {
+  car: Car;
+  exhaust: Tracked;
+  flames: Tracked[];
+  drift: Tracked[];
+  boostOn: boolean;
+  driftOn: boolean;
+}
+
+interface Trail {
+  systems: IParticleSystem[];
+  emitter: AbstractMesh;
+  /** Our own emitter that follows `emitter`. Babylon disposes (WITH textures) every particle
+   *  system whose emitter mesh is disposed, which would destroy our shared textures. */
+  proxy: Mesh;
+  stopped: boolean;
+  disposeAt: number;
+}
+
+const TMP_UP = new Vector3(0, 1, 0);
+
+export class Particles {
+  private readonly scene: Scene;
+  private readonly useGpu: boolean;
+  private time = 0;
+
+  private readonly blob: Texture;
+  private readonly smoke: Texture;
+  private readonly spark: Texture;
+
+  private readonly cars: CarFx[] = [];
+  private readonly oneShots: OneShot[] = [];
+  private readonly trails: Trail[] = [];
+
+  private multiRenderObserver: Observer<Scene> | null = null;
+
+  private readonly light: PointLight;
+  private lightAge = 99;
+  private static readonly LIGHT_LIFE = 0.7;
+  private static readonly LIGHT_PEAK = 9;
+
+  constructor(scene: Scene) {
+    this.scene = scene;
+    this.useGpu = TUNING.graphics.gpuParticles && GPUParticleSystem.IsSupported;
+    if (this.useGpu && scene.getEngine().isWebGPU) this.guardMultiRender();
+    this.blob = this.makeBlobTexture("pBlob", false);
+    this.smoke = this.makeBlobTexture("pSmoke", true);
+    this.spark = this.makeSparkTexture();
+
+    // One pooled light, created up-front at intensity 0: adding/removing lights at runtime
+    // would recompile every material's shader (a visible hitch).
+    this.light = new PointLight("explosionLight", new Vector3(0, -100, 0), scene);
+    this.light.diffuse = new Color3(1, 0.62, 0.25);
+    this.light.specular = new Color3(1, 0.7, 0.4);
+    this.light.falloffType = Light.FALLOFF_STANDARD;
+    this.light.range = 42;
+    this.light.intensity = 0;
+
+    this.prewarm();
+  }
+
+  /** See the header comment: flush WebGPU commands when a second scene render starts in one engine frame. */
+  private guardMultiRender(): void {
+    const engine = this.scene.getEngine();
+    let lastFrame = -1;
+    this.multiRenderObserver = this.scene.onBeforeRenderObservable.add(() => {
+      if (engine.frameId === lastFrame) engine.flushFramebuffer();
+      lastFrame = engine.frameId;
+    });
+  }
+
+  /**
+   * Shader effects compile on first use, which takes several frames (longer on WebGPU), so the
+   * first explosion / flame would otherwise appear late or not at all. Build every one-shot preset
+   * once, far below the world, and let it compile; it disposes itself shortly after.
+   */
+  private prewarm(): void {
+    const specs: Spec[] = [
+      ...this.explosionSpecs().map(([sp]) => sp),
+      this.pickupSpec(),
+      this.sparkSpec(TMP_UP),
+    ];
+    const away = new Vector3(0, -500, 0);
+    for (const spec of specs) {
+      const ps = this.build({ ...spec, emitRate: 0 }, away.clone());
+      ps.start();
+      this.oneShots.push({ systems: [ps], emitFor: 0.1, life: 0, born: this.time, stopAt: -1, disposeAt: 0, stopped: false, prewarm: true });
+    }
+  }
+
+  // ------------------------------------------------------------------ public API
+
+  attachCar(car: Car): void {
+    const c = TUNING.car;
+    // Tail pipes of CarModel: x = +-0.4, 0.33 m above the ground, at the rear face. The car root hangs
+    // at ride height above the ground, so the root-local y is 0.33 - root.y (cars are built at rest).
+    const rearZ = -c.length / 2 - 0.02;
+    const pipeX = 0.4 * (c.width / 1.9);
+    const pipeY = 0.33 - car.root.position.y;
+    const mk = (name: string, x: number, y: number, z: number): Mesh => {
+      const m = new Mesh(`${car.name}_${name}`, this.scene);
+      m.parent = car.root;
+      m.position.set(x, y, z);
+      m.isPickable = false;
+      return m;
+    };
+
+    const exhaustMesh = mk("exhaust", pipeX, pipeY, rearZ);
+    const exhaust = this.build(
+      {
+        name: `${car.name}_exhaust`,
+        texture: this.smoke,
+        capacity: 120,
+        emitRate: 0,
+        life: [0.5, 1.0],
+        size: [0.18, 0.3],
+        power: [0.6, 1.4],
+        additive: false,
+        gravity: new Vector3(0, 0.6, 0),
+        dir1: new Vector3(-0.15, 0.25, -1),
+        dir2: new Vector3(0.15, 0.5, -1),
+        colors: [
+          [0, [0.5, 0.5, 0.52, 0]],
+          [0.15, [0.5, 0.5, 0.52, 0.28]],
+          [1, [0.45, 0.45, 0.47, 0]],
+        ],
+        sizeGradient: [
+          [0, 0.5],
+          [1, 2.4],
+        ],
+        angularSpeed: [-1, 1],
+        initialRotation: [0, 6.28],
+      },
+      exhaustMesh,
+    );
+    exhaust.start();
+
+    // Boost flames: tight, short exhaust flames. Simulated in car-local space (isLocal) so they stay
+    // glued to the exhaust at any speed instead of being left behind as a long world-space streak.
+    // Two systems per exhaust: a narrow outer tongue (blue-white at the nozzle, orange at the tip)
+    // and a very small hot core. Per-particle alpha is low because ~10 particles overlap at any
+    // point; the sum stays near the bloom threshold instead of blowing out.
+    const flames: Tracked[] = [];
+    for (const sx of [-pipeX, pipeX]) {
+      const m = mk("flame", sx, pipeY, rearZ - 0.04);
+      const tongue = this.build(
+        {
+          name: `${car.name}_flame`,
+          texture: this.spark,
+          capacity: 120,
+          emitRate: 150,
+          life: [0.06, 0.13],
+          size: [0.2, 0.34],
+          power: [9, 14],
+          additive: true,
+          local: true,
+          dir1: new Vector3(-0.035, -0.02, -1),
+          dir2: new Vector3(0.035, 0.03, -1),
+          box: [new Vector3(-0.02, -0.02, 0), new Vector3(0.02, 0.02, 0)],
+          colors: [
+            [0, [0.4, 0.6, 1, 0.34]],
+            [0.2, [0.85, 0.9, 1, 0.3]],
+            [0.5, [1, 0.5, 0.1, 0.24]],
+            [1, [0.85, 0.2, 0.02, 0]],
+          ],
+          sizeGradient: [
+            [0, 1],
+            [1, 0.35],
+          ],
+        },
+        m,
+      );
+      const core = this.build(
+        {
+          name: `${car.name}_flameCore`,
+          texture: this.spark,
+          capacity: 80,
+          emitRate: 100,
+          life: [0.035, 0.07],
+          size: [0.09, 0.15],
+          power: [5, 8],
+          additive: true,
+          local: true,
+          dir1: new Vector3(-0.02, -0.01, -1),
+          dir2: new Vector3(0.02, 0.02, -1),
+          colors: [
+            [0, [0.9, 0.95, 1, 0.45]],
+            [0.6, [0.6, 0.78, 1, 0.28]],
+            [1, [0.35, 0.5, 1, 0]],
+          ],
+          sizeGradient: [
+            [0, 1],
+            [1, 0.5],
+          ],
+        },
+        m,
+      );
+      flames.push({ ps: tongue, emitterMesh: m, rate: 150 }, { ps: core, emitterMesh: m, rate: 100 });
+    }
+
+    const drift: Tracked[] = [];
+    for (const sx of [-c.trackHalf, c.trackHalf]) {
+      // contact patch: 0.1 m above the ground (root hangs at ride height, see pipeY)
+      const m = mk("tyre", sx, 0.1 - car.root.position.y, -c.wheelBaseHalf);
+      const ps = this.build(
+        {
+          name: `${car.name}_tyreSmoke`,
+          texture: this.smoke,
+          capacity: 120,
+          emitRate: 38,
+          life: [0.8, 1.3],
+          size: [0.4, 0.6],
+          power: [0.3, 1.2],
+          additive: false,
+          gravity: new Vector3(0, 0.15, 0),
+          // low, mostly sideways (outward) and slightly back; world space so puffs stay behind
+          dir1: new Vector3(sx < 0 ? -0.9 : 0.1, 0.02, -0.4),
+          dir2: new Vector3(sx < 0 ? -0.1 : 0.9, 0.2, 0.2),
+          box: [new Vector3(-0.08, 0, -0.15), new Vector3(0.08, 0.03, 0.15)],
+          colors: [
+            [0, [0.85, 0.85, 0.88, 0]],
+            [0.1, [0.85, 0.85, 0.88, 0.22]],
+            [1, [0.78, 0.78, 0.82, 0]],
+          ],
+          sizeGradient: [
+            [0, 1],
+            [1, 4.5],
+          ],
+          angularSpeed: [-1.2, 1.2],
+          initialRotation: [0, 6.28],
+        },
+        m,
+      );
+      drift.push({ ps, emitterMesh: m, rate: 38 });
+    }
+
+    // Start everything now (emitting nothing until triggered) so the shaders are compiled in advance.
+    for (const t of [...flames, ...drift]) {
+      t.ps.emitRate = 0;
+      t.ps.start();
+    }
+
+    this.cars.push({ car, exhaust: { ps: exhaust, emitterMesh: exhaustMesh, rate: 0 }, flames, drift, boostOn: false, driftOn: false });
+  }
+
+  /** Call once per render frame. */
+  update(dt: number): void {
+    this.time += dt;
+
+    for (const fx of this.cars) {
+      const car = fx.car;
+      // exhaust: only while moving, denser with speed
+      const speed = car.speedKmh;
+      fx.exhaust.ps.emitRate = speed < 4 ? 0 : 6 + Math.min(speed / 190, 1) * 26;
+
+      if (car.boosting !== fx.boostOn) {
+        fx.boostOn = car.boosting;
+        for (const f of fx.flames) f.ps.emitRate = fx.boostOn ? f.rate : 0;
+      }
+      if (fx.driftOn) {
+        // denser smoke with more slip
+        const k = Math.min(Math.max(Math.abs(car.lateralSpeed) / 5, 0.35), 1);
+        for (const d of fx.drift) d.ps.emitRate = d.rate * k;
+      }
+      if (car.drifting !== fx.driftOn) {
+        fx.driftOn = car.drifting;
+        for (const d of fx.drift) d.ps.emitRate = fx.driftOn ? d.rate : 0;
+      }
+    }
+
+    // pooled explosion light
+    if (this.lightAge < Particles.LIGHT_LIFE) {
+      this.lightAge += dt;
+      const k = Math.max(1 - this.lightAge / Particles.LIGHT_LIFE, 0);
+      this.light.intensity = Particles.LIGHT_PEAK * k * k;
+      if (this.lightAge >= Particles.LIGHT_LIFE) this.light.intensity = 0;
+    }
+
+    // one-shot cleanup
+    for (let i = this.oneShots.length - 1; i >= 0; i--) {
+      const o = this.oneShots[i];
+      // Do not start the emission clock until the effect has compiled: a stopped CPU system never
+      // flushes manualEmitCount, and a GPU one would burn its emit window invisibly.
+      if (o.stopAt < 0) {
+        if (o.systems.every((x) => x.isReady())) {
+          o.stopAt = this.time + o.emitFor;
+          o.disposeAt = o.stopAt + o.life + 0.5;
+        } else if (this.time - o.born > 8) {
+          o.stopAt = o.disposeAt = this.time; // never became ready: give up
+        } else continue;
+      }
+      if (!o.stopped && this.time >= o.stopAt) {
+        for (const s of o.systems) s.stop();
+        o.stopped = true;
+      }
+      if (this.time >= o.disposeAt) {
+        for (const s of o.systems) s.dispose(false);
+        this.oneShots.splice(i, 1);
+      }
+    }
+
+    // missile trails: stop if the emitter mesh is gone, dispose a bit after stopping
+    for (let i = this.trails.length - 1; i >= 0; i--) {
+      const t = this.trails[i];
+      if (!t.stopped) {
+        if (t.emitter.isDisposed()) this.stopTrail(t);
+        else {
+          t.proxy.position.copyFrom(t.emitter.getAbsolutePosition());
+          t.proxy.computeWorldMatrix(true);
+        }
+      }
+      if (t.stopped && this.time >= t.disposeAt) {
+        for (const s of t.systems) s.dispose(false);
+        t.proxy.dispose();
+        this.trails.splice(i, 1);
+      }
+    }
+  }
+
+  explosion(position: Vector3): void {
+    const p = position.clone();
+    p.y += 0.4;
+
+    this.lightAge = 0;
+    this.light.position.copyFrom(p);
+    this.light.position.y += 1.5;
+    this.light.intensity = Particles.LIGHT_PEAK;
+
+    for (const [spec, count] of this.explosionSpecs()) this.burst(spec, p, count);
+  }
+
+  private explosionSpecs(): [Spec, number][] {
+    return [
+      [{
+          name: "boomFlash",
+          texture: this.blob,
+          capacity: 12,
+          emitRate: 0,
+          life: [0.1, 0.2],
+          size: [5, 8],
+          power: [0, 0.1],
+          additive: true,
+          dir1: Vector3.Zero(),
+          dir2: Vector3.Zero(),
+          colors: [
+            [0, [1, 0.95, 0.75, 1]],
+            [1, [1, 0.5, 0.1, 0]],
+          ],
+        }, 6],
+      [{
+          name: "boomFire",
+          texture: this.blob,
+          capacity: 160,
+          emitRate: 0,
+          life: [0.45, 0.95],
+          size: [2.6, 5],
+          power: [4, 11],
+          additive: true,
+          gravity: new Vector3(0, 3, 0),
+          dir1: new Vector3(-1, -0.2, -1),
+          dir2: new Vector3(1, 1, 1),
+          sphere: [0.7, 1],
+          colors: [
+            [0, [1, 0.95, 0.7, 1]],
+            [0.2, [1, 0.55, 0.12, 0.95]],
+            [0.55, [0.55, 0.12, 0.03, 0.6]],
+            [1, [0.12, 0.05, 0.03, 0]],
+          ],
+          sizeGradient: [
+            [0, 0.5],
+            [0.3, 1],
+            [1, 0.6],
+          ],
+          velocityGradient: [
+            [0, 1],
+            [1, 0.08],
+          ],
+          angularSpeed: [-2, 2],
+          initialRotation: [0, 6.28],
+        }, 90],
+      [{
+          name: "boomSmoke",
+          texture: this.smoke,
+          capacity: 120,
+          emitRate: 0,
+          life: [1.6, 3],
+          size: [3, 6],
+          power: [1.5, 5],
+          additive: false,
+          gravity: new Vector3(0, 1.4, 0),
+          dir1: new Vector3(-1, 0.1, -1),
+          dir2: new Vector3(1, 1, 1),
+          sphere: [0.9, 1],
+          colors: [
+            [0, [0.3, 0.26, 0.22, 0]],
+            [0.1, [0.22, 0.2, 0.19, 0.55]],
+            [1, [0.1, 0.1, 0.1, 0]],
+          ],
+          sizeGradient: [
+            [0, 0.4],
+            [1, 1.8],
+          ],
+          velocityGradient: [
+            [0, 1],
+            [1, 0.1],
+          ],
+          angularSpeed: [-0.8, 0.8],
+          initialRotation: [0, 6.28],
+        }, 60],
+      [{
+          name: "boomSparks",
+          texture: this.spark,
+          capacity: 160,
+          emitRate: 0,
+          life: [0.5, 1.1],
+          size: [0.1, 0.22],
+          power: [12, 30],
+          additive: true,
+          gravity: new Vector3(0, -14, 0),
+          dir1: new Vector3(-1, 0.1, -1),
+          dir2: new Vector3(1, 1.2, 1),
+          sphere: [0.4, 1],
+          colors: [
+            [0, [1, 0.95, 0.7, 1]],
+            [0.5, [1, 0.5, 0.1, 1]],
+            [1, [0.6, 0.1, 0.02, 0]],
+          ],
+        }, 80],
+    ];
+  }
+
+  missileTrail(emitter: AbstractMesh): { stop(): void } {
+    const proxy = new Mesh("missileTrailEmitter", this.scene);
+    proxy.isPickable = false;
+    proxy.position.copyFrom(emitter.getAbsolutePosition());
+    proxy.computeWorldMatrix(true);
+    const flame = this.build(
+      {
+        name: "missileFlame",
+        texture: this.blob,
+        capacity: 120,
+        emitRate: 220,
+        life: [0.08, 0.16],
+        size: [0.5, 0.75],
+        power: [0.2, 1],
+        additive: true,
+        dir1: new Vector3(-0.1, -0.1, -0.1),
+        dir2: new Vector3(0.1, 0.1, 0.1),
+        colors: [
+          [0, [1, 0.95, 0.75, 1]],
+          [0.5, [1, 0.5, 0.12, 0.8]],
+          [1, [0.6, 0.1, 0.02, 0]],
+        ],
+        sizeGradient: [
+          [0, 1],
+          [1, 0.2],
+        ],
+      },
+      proxy,
+    );
+    const smoke = this.build(
+      {
+        name: "missileSmoke",
+        texture: this.smoke,
+        capacity: 280,
+        emitRate: 160,
+        life: [0.7, 1.2],
+        size: [0.35, 0.55],
+        power: [0.2, 0.9],
+        additive: false,
+        gravity: new Vector3(0, 0.5, 0),
+        dir1: new Vector3(-0.3, -0.1, -0.3),
+        dir2: new Vector3(0.3, 0.4, 0.3),
+        colors: [
+          [0, [0.85, 0.85, 0.85, 0.0]],
+          [0.1, [0.8, 0.8, 0.8, 0.4]],
+          [1, [0.6, 0.6, 0.62, 0]],
+        ],
+        sizeGradient: [
+          [0, 0.7],
+          [1, 3],
+        ],
+        angularSpeed: [-1, 1],
+        initialRotation: [0, 6.28],
+      },
+      proxy,
+    );
+    flame.start();
+    smoke.start();
+    const trail: Trail = { systems: [flame, smoke], emitter, proxy, stopped: false, disposeAt: 0 };
+    this.trails.push(trail);
+    return { stop: () => this.stopTrail(trail) };
+  }
+
+  pickupBurst(position: Vector3): void {
+    this.burst(this.pickupSpec(), position.clone(), 45);
+  }
+
+  private pickupSpec(): Spec {
+    return {
+        name: "pickupBurst",
+        texture: this.spark,
+        capacity: 80,
+        emitRate: 0,
+        life: [0.45, 0.9],
+        size: [0.18, 0.4],
+        power: [3, 8],
+        additive: true,
+        gravity: new Vector3(0, -3, 0),
+        dir1: new Vector3(-1, -0.2, -1),
+        dir2: new Vector3(1, 1.2, 1),
+        sphere: [0.4, 1],
+        colors: [
+          [0, [0.8, 1, 1, 1]],
+          [0.5, [0.3, 0.8, 1, 0.9]],
+          [1, [0.1, 0.3, 1, 0]],
+        ],
+        velocityGradient: [
+          [0, 1],
+          [1, 0.2],
+        ],
+      };
+  }
+
+  sparks(position: Vector3, normal: Vector3): void {
+    this.burst(this.sparkSpec(normal), position.clone(), 28);
+  }
+
+  private sparkSpec(normal: Vector3): Spec {
+    const n = normal.lengthSquared() > 1e-6 ? normal.normalizeToNew() : TMP_UP;
+    return {
+        name: "impactSparks",
+        texture: this.spark,
+        capacity: 60,
+        emitRate: 0,
+        life: [0.25, 0.55],
+        size: [0.07, 0.14],
+        power: [6, 15],
+        additive: true,
+        gravity: new Vector3(0, -14, 0),
+        dir1: new Vector3(n.x - 0.5, n.y - 0.2, n.z - 0.5),
+        dir2: new Vector3(n.x + 0.5, n.y + 0.7, n.z + 0.5),
+        colors: [
+          [0, [1, 0.95, 0.7, 1]],
+          [0.5, [1, 0.6, 0.15, 1]],
+          [1, [0.7, 0.2, 0.05, 0]],
+        ],
+      };
+  }
+
+  dispose(): void {
+    this.scene.onBeforeRenderObservable.remove(this.multiRenderObserver);
+    this.multiRenderObserver = null;
+    for (const fx of this.cars) {
+      fx.exhaust.ps.dispose(false);
+      fx.exhaust.emitterMesh.dispose();
+      for (const t of [...fx.flames, ...fx.drift]) {
+        t.ps.dispose(false);
+        t.emitterMesh.dispose();
+      }
+    }
+    this.cars.length = 0;
+    for (const o of this.oneShots) for (const s of o.systems) s.dispose(false);
+    this.oneShots.length = 0;
+    for (const t of this.trails) {
+      for (const s of t.systems) s.dispose(false);
+      t.proxy.dispose();
+    }
+    this.trails.length = 0;
+    this.light.dispose();
+    this.blob.dispose();
+    this.smoke.dispose();
+    this.spark.dispose();
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  private stopTrail(t: Trail): void {
+    if (t.stopped) return;
+    t.stopped = true;
+    for (const s of t.systems) s.stop();
+    t.disposeAt = this.time + 3.5; // longest particle life is ~1.2 s; generous margin
+  }
+
+  /** One-shot: emits `count` particles at `position`, then stops and disposes itself. */
+  private burst(spec: Spec, position: Vector3, count: number): void {
+    const ps = this.build(spec, position);
+    const isCpu = !this.useGpu || ps instanceof ParticleSystem;
+    let emitFor: number;
+    if (isCpu && ps instanceof ParticleSystem) {
+      ps.manualEmitCount = count; // all at once
+      emitFor = 0.05;
+    } else {
+      emitFor = 0.08; // GPU: emit at count / emitFor per second for a short window
+      ps.emitRate = count / emitFor;
+    }
+    ps.start();
+    this.oneShots.push({
+      systems: [ps],
+      emitFor,
+      life: spec.life[1],
+      born: this.time,
+      stopAt: -1,
+      disposeAt: 0,
+      stopped: false,
+    });
+  }
+
+  /** Builds a system (GPU if enabled/supported, else CPU) from a spec. Not started. */
+  private build(spec: Spec, emitter: AbstractMesh | Vector3): IParticleSystem {
+    let ps: IParticleSystem;
+    if (this.useGpu) {
+      try {
+        ps = new GPUParticleSystem(spec.name, { capacity: spec.capacity, emitRateControl: true }, this.scene);
+      } catch (e) {
+        console.warn("[Particles] GPU particle system failed, using CPU", e);
+        ps = new ParticleSystem(spec.name, spec.capacity, this.scene);
+      }
+    } else {
+      ps = new ParticleSystem(spec.name, spec.capacity, this.scene);
+    }
+
+    ps.isLocal = !!spec.local; // before first use: it changes the GPU shader defines
+    ps.particleTexture = spec.texture;
+    ps.emitter = emitter;
+    ps.updateSpeed = 1 / 60;
+    ps.blendMode = spec.additive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
+    ps.emitRate = spec.emitRate;
+    ps.minLifeTime = spec.life[0];
+    ps.maxLifeTime = spec.life[1];
+    ps.minSize = spec.size[0];
+    ps.maxSize = spec.size[1];
+    ps.minEmitPower = spec.power[0];
+    ps.maxEmitPower = spec.power[1];
+    ps.gravity = spec.gravity ?? Vector3.Zero();
+    if (spec.angularSpeed) {
+      ps.minAngularSpeed = spec.angularSpeed[0];
+      ps.maxAngularSpeed = spec.angularSpeed[1];
+    }
+    if (spec.initialRotation) {
+      ps.minInitialRotation = spec.initialRotation[0];
+      ps.maxInitialRotation = spec.initialRotation[1];
+    }
+
+    if (spec.sphere) {
+      const e = ps.createSphereEmitter(spec.sphere[0], spec.sphere[1]);
+      e.directionRandomizer = 0.3;
+    } else {
+      const [minBox, maxBox] = spec.box ?? [Vector3.Zero(), Vector3.Zero()];
+      ps.createBoxEmitter(spec.dir1, spec.dir2, minBox, maxBox);
+    }
+
+    for (const [t, c] of spec.colors) ps.addColorGradient(t, new Color4(c[0], c[1], c[2], c[3]));
+    if (spec.sizeGradient) for (const [t, f] of spec.sizeGradient) ps.addSizeGradient(t, f);
+    if (spec.velocityGradient) for (const [t, f] of spec.velocityGradient) ps.addVelocityGradient(t, f);
+
+    ps.disposeOnStop = false;
+    return ps;
+  }
+
+  private makeBlobTexture(name: string, lumpy: boolean): Texture {
+    const s = 128;
+    const tex = new DynamicTexture(name, { width: s, height: s }, this.scene, false);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, s, s);
+    const blob = (cx: number, cy: number, r: number, a: number): void => {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(0.35, `rgba(255,255,255,${a * 0.55})`);
+      g.addColorStop(0.7, `rgba(255,255,255,${a * 0.14})`);
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+    };
+    if (lumpy) {
+      blob(s / 2, s / 2, s * 0.42, 0.55);
+      for (let i = 0; i < 7; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const d = s * (0.1 + Math.random() * 0.18);
+        blob(s / 2 + Math.cos(ang) * d, s / 2 + Math.sin(ang) * d, s * (0.18 + Math.random() * 0.12), 0.45);
+      }
+    } else {
+      blob(s / 2, s / 2, s / 2, 1);
+    }
+    tex.update();
+    tex.hasAlpha = true;
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    return tex;
+  }
+
+  private makeSparkTexture(): Texture {
+    const s = 64;
+    const tex = new DynamicTexture("pSpark", { width: s, height: s }, this.scene, false);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, s, s);
+    const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.18, "rgba(255,255,255,1)");
+    g.addColorStop(0.45, "rgba(255,255,255,0.28)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+    tex.update();
+    tex.hasAlpha = true;
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    return tex;
+  }
+}
