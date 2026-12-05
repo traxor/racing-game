@@ -6,8 +6,9 @@ import type { RaceResult } from "../app/AppState";
 import type { RaceCarState } from "../race/RaceManager";
 import type { DebugCommand, ScenarioProbe } from "../sandbox/scenario";
 import type { InputState, ItemId, RacePhase } from "../types";
+import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -45,7 +46,11 @@ export interface NetInput {
 // ------------------------------------------------------------------ client -> server
 
 export type ClientMessage =
-  | { type: "hello"; version: number; name: string }
+  /** carClass/color optional (test bots, older clients): the server then uses the default class and colour. */
+  | { type: "hello"; version: number; name: string; carClass?: CarClassId; color?: [number, number, number] }
+  /** Lobby phase only (during a race: error raceRunning): change this player's car. Colour: linear albedo, the
+   *  server clamps each channel to [0.02, 0.9]. */
+  | { type: "car"; carClass: CarClassId; color: [number, number, number] }
   /** Host only, in the lobby. */
   | { type: "lobby"; mapId: string; laps: number }
   /** Host only, in the lobby. */
@@ -70,6 +75,9 @@ export interface LobbyPlayer {
   name: string;
   /** Racing in the current race (false: joined during a race, waits for the next one). */
   inRace: boolean;
+  carClass: CarClassId;
+  /** Linear paint albedo (validated/clamped by the server). */
+  color: [number, number, number];
 }
 
 export interface LobbyInfo {
@@ -88,6 +96,8 @@ export interface NetRacer {
   name: string;
   /** Linear paint albedo. */
   color: [number, number, number];
+  /** Fixed for the whole race (NetCar snapshots do not repeat it). */
+  carClass: CarClassId;
 }
 
 /** Car state for rendering (positions rounded to mm, rotations/velocities to 1e-3/1e-4). */

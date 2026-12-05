@@ -1,5 +1,7 @@
 // Records: personal bests per map + lap count (localStorage, versioned). DOM-free: the storage is
 // passed in (browser: localStorage, sim: an in-memory map), like Settings.
+import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
 import type { RaceResult, RecordInfo } from "./AppState";
 
 export const RECORDS_STORAGE_KEY = "racing-game.records";
@@ -13,6 +15,8 @@ export interface KeyValueStore {
 export interface MapRecord {
   bestTotal: number;
   bestLap: number;
+  /** Class that set `bestTotal` (absent in records stored before classes existed). */
+  bestClass?: CarClassId;
 }
 
 interface RecordsFile {
@@ -40,7 +44,12 @@ function read(store: KeyValueStore): RecordsFile {
   const records: Record<string, MapRecord> = {};
   for (const [k, v] of Object.entries(d.records as Record<string, unknown>)) {
     const r = v as Partial<MapRecord> | null;
-    if (r && isTime(r.bestTotal) && isTime(r.bestLap)) records[k] = { bestTotal: r.bestTotal, bestLap: r.bestLap };
+    if (r && isTime(r.bestTotal) && isTime(r.bestLap))
+      records[k] = {
+        bestTotal: r.bestTotal,
+        bestLap: r.bestLap,
+        ...(isCarClassId(r.bestClass) ? { bestClass: r.bestClass } : {}),
+      };
   }
   return { version: VERSION, records };
 }
@@ -60,6 +69,11 @@ export function submitResult(store: KeyValueStore, result: RaceResult): RecordIn
     file.records[key] = {
       bestTotal: isNewRecord ? result.totalTime : prev!.bestTotal,
       bestLap: isNewBestLap ? result.bestLap : prev!.bestLap,
+      ...(isNewRecord
+        ? { bestClass: result.carClass ?? DEFAULT_CAR_CLASS }
+        : prev?.bestClass
+          ? { bestClass: prev.bestClass }
+          : {}),
     };
     try {
       store.setItem(RECORDS_STORAGE_KEY, JSON.stringify(file));
@@ -70,6 +84,7 @@ export function submitResult(store: KeyValueStore, result: RaceResult): RecordIn
   return {
     previousBest: prev?.bestTotal ?? null,
     previousBestLap: prev?.bestLap ?? null,
+    previousBestClass: prev?.bestClass ?? null,
     isNewRecord,
     isNewBestLap,
   };

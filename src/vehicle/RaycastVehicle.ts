@@ -4,7 +4,7 @@
 // wheel gets a spring/damper force along the ground normal, a lateral grip force (cancels sideways
 // velocity at the contact, capped by mu * load so it can slide) and its share of the drive / brake
 // force. Everything is applied as impulses (force * dt) at world points; Havok integrates them in the
-// next physics step. All numbers come from TUNING.car.
+// next physics step. All numbers come from the car's CarSpec (this.spec resolved per class).
 import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
 import { Quaternion } from "@babylonjs/core/Maths/math.vector";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -12,6 +12,8 @@ import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { Scene } from "@babylonjs/core/scene";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { TUNING } from "../config/tuning";
+import { suspensionFullLength } from "./CarClass";
+import type { CarSpec } from "./CarClass";
 import { isRoadHit } from "../track/RoadSurface";
 import { CollisionGroup } from "../types";
 import type { InputState } from "../types";
@@ -80,13 +82,16 @@ export class RaycastVehicle {
   private readonly contact: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly normals: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly loads = [0, 0, 0, 0];
-  private readonly comLocal = new Vector3(0, TUNING.car.centerOfMassY, 0);
+  private readonly comLocal: Vector3;
+  private readonly spec: CarSpec;
 
-  constructor(scene: Scene, body: PhysicsBody, chassis: TransformNode) {
+  constructor(scene: Scene, body: PhysicsBody, chassis: TransformNode, spec: CarSpec) {
+    this.spec = spec;
+    this.comLocal = new Vector3(0, spec.centerOfMassY, 0);
     this.physics = scene.getPhysicsEngine() as unknown as RaycastEngine;
     this.body = body;
     this.chassis = chassis;
-    const c = TUNING.car;
+    const c = this.spec;
     const anchorY = c.anchorY;
     for (let i = 0; i < 4; i++) {
       const x = i % 2 === 0 ? -c.trackHalf : c.trackHalf;
@@ -117,8 +122,8 @@ export class RaycastVehicle {
   }
 
   /** Full droop length from the anchor to the wheel centre. */
-  static fullLength(): number {
-    return TUNING.car.suspensionRest + TUNING.car.suspensionTravel;
+  get fullLength(): number {
+    return suspensionFullLength(this.spec);
   }
 
   resetState(): void {
@@ -166,11 +171,11 @@ export class RaycastVehicle {
    * touching the simulation state (suspension damper memory, drift, boost). `steer` = the car's smoothed steer angle.
    */
   probe(steer: number): void {
-    const c = TUNING.car;
+    const c = this.spec;
     const q = this.chassis.rotationQuaternion as Quaternion;
     const pos = this.chassis.position;
     Vector3.Up().rotateByQuaternionToRef(q, this.up);
-    const L0 = RaycastVehicle.fullLength();
+    const L0 = this.fullLength;
     const rayLen = L0 + c.wheelRadius;
     const ray = this.ray;
     let grounded = 0;
@@ -204,7 +209,7 @@ export class RaycastVehicle {
 
   /** One tick of forces. `mods` = handling multipliers from part damage (Damage.ts handlingMods). */
   update(dt: number, input: InputState, mods: Readonly<DamageMods> = NEUTRAL_MODS): void {
-    const c = TUNING.car;
+    const c = this.spec;
     const q = this.chassis.rotationQuaternion as Quaternion;
     const pos = this.chassis.position;
     const body = this.body;
@@ -233,7 +238,7 @@ export class RaycastVehicle {
     this.steer += (targetSteer - this.steer) * (1 - Math.exp(-c.steerSpeed * mods.steerSpeed * dt));
 
     // ------------------------------------------------ suspension rays
-    const L0 = RaycastVehicle.fullLength();
+    const L0 = this.fullLength;
     const rayLen = L0 + c.wheelRadius;
     const ray = this.ray;
     let grounded = 0;

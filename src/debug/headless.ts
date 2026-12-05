@@ -5,6 +5,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
+import { runCarScenarios } from "./carScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
 import type { ScenarioResult } from "./scenarios";
@@ -17,6 +18,7 @@ import {
   turnSmoothnessScenario,
 } from "./smoothness";
 import { scenarioLibrary } from "../sandbox/library";
+import { runUnitSuites } from "./unitChecks";
 
 export async function runHeadless(opts: {
   wasmBinary: ArrayBuffer;
@@ -26,6 +28,8 @@ export async function runHeadless(opts: {
   const engine = new NullEngine();
   const started = Date.now();
   const results: ScenarioResult[] = [];
+  // Pure-logic unit suites ("unit: ..."): app/settings/menu logic, server validation, scenario format, net maths, placement hashes.
+  results.push(...(await runUnitSuites({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // One session per map + racers group the matching scenarios run on.
   for (const group of scenarioGroups(opts.filter)) {
     const map = getMap(group.mapId);
@@ -41,6 +45,8 @@ export async function runHeadless(opts: {
     results.push(...runScenarios(session.debug, opts.filter, group));
     session.dispose();
   }
+  // Car classes: per-class measurements and role checks ("cars:") and the class x map lap matrix ("balance:").
+  results.push(...(await runCarScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Render-side smoothness (FrameClock + render interpolation + chase camera) on the test oval.
   if (!opts.filter || "smoothness".includes(opts.filter.toLowerCase())) {
     results.push(frameClockScenario(), motionBlurPatchScenario());
@@ -69,7 +75,9 @@ export async function runHeadless(opts: {
   console.log(formatResults(results, opts.verbose));
   // Leak checks run after every session has been disposed (skipped when a scenario filter is given).
   let lifecycleOk = true;
-  if (!opts.filter) {
+  if (opts.filter) {
+    console.log(`(filter "${opts.filter}" given: lifecycle checks skipped)`);
+  } else {
     const life = await checkLifecycle(engine, opts.wasmBinary);
     lifecycleOk = life.ok;
     const shown = opts.verbose ? life.lines : life.lines.filter((l) => l.startsWith("FAIL"));

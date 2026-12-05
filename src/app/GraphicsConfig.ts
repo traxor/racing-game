@@ -15,7 +15,7 @@ export const CAR_PROBE_SETTINGS: Record<Exclude<ReflectionQuality, "low">, { siz
   medium: { size: 128, every: 2 },
   high: { size: 256, every: 1 },
 };
-/** low: IBL + depth tint; high: planar mirror reflection (resolution from the preset, see WATER_SETTINGS). */
+/** low: IBL + depth tint; high: planar mirror reflection (resolution ratio: WATER_REFLECTION_RATIO). */
 export type WaterQuality = "low" | "high";
 export type TextureQuality = "low" | "high";
 

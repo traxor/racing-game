@@ -11,7 +11,8 @@ import { EnvironmentTextureTools } from "@babylonjs/core/Misc/environmentTexture
 import { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture";
 import { HDRFiltering } from "@babylonjs/core/Materials/Textures/Filtering/hdrFiltering";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
-import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
+import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
+import type { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { ReflectionProbe } from "@babylonjs/core/Probes/reflectionProbe";
@@ -44,12 +45,56 @@ export interface Environment {
   /** Which source ended up as scene.environmentTexture ("none" until `ready`, and in headless). */
   envSource(): "none" | "file" | "procedural";
   /**
+   * The environment as a reflection map for a material's own `reflectionTexture` (looked up by the reflected view
+   * direction), or null until `ready`. An HDR sky is also the skybox texture, in SKYBOX_MODE: a material that
+   * falls back to scene.environmentTexture then samples it by its local vertex position, so the reflection is
+   * glued to the mesh and turns with it. This is a CUBIC_MODE view sharing the same GPU texture and rotation.
+   */
+  reflectionEnv(): BaseTexture | null;
+  /**
    * Dev tool: bakes the prefiltered procedural sky to .env bytes (RGBD PNG mips + spherical
    * harmonics). Save the result as public/assets/env/environment.env and it is used from then on.
    * Returns null when the procedural probe is not the active source (headless, or a file is in use).
    */
   bakeEnvironment(): Promise<ArrayBuffer | null>;
   dispose(): void;
+}
+
+/**
+ * A second texture object over another cube's GPU texture (no copy, no reload) with its own coordinates mode; its
+ * rotation follows the source's (HDRCubeTexture.rotationY). It is shared by every car, and a car disposes its
+ * materials with their textures (`root.dispose(false, true)`), so dispose() only acts for the owner (`destroy()`) or
+ * when the whole scene is torn down; otherwise one disposed car would blank the reflections of every other car.
+ */
+class CubeView extends BaseTexture {
+  private owned = false;
+  constructor(
+    private readonly source: BaseTexture,
+    scene: Scene,
+    mode: number,
+  ) {
+    const internal = source.getInternalTexture();
+    internal?.incrementReferences(); // released again by dispose()
+    super(scene, internal);
+    this.name = `${source.name}_view`;
+    this.isCube = true;
+    this.gammaSpace = source.gammaSpace;
+    this.invertZ = source.invertZ;
+    this.coordinatesMode = mode;
+  }
+  override getReflectionTextureMatrix(): Matrix {
+    return this.source.getReflectionTextureMatrix();
+  }
+  /** Disposes the view (Environment.dispose). */
+  destroy(): void {
+    this.owned = true;
+    this.dispose();
+  }
+  override dispose(): void {
+    const sceneGoing = (this.getScene() as { _isDisposing?: boolean } | null)?._isDisposing === true;
+    if (!this.owned && !sceneGoing) return; // a material dispose with forceDisposeTextures: not its texture to free
+    super.dispose();
+  }
 }
 
 // ---- look: comes from the map's EnvironmentTheme (colours are sRGB-ish display values) ----
@@ -354,6 +399,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   let hdr: HDRCubeTexture | null = null;
   let skybox: Mesh | null = null;
   let skyboxMat: PBRMaterial | null = null;
+  let hdrView: CubeView | null = null;
 
   const useEnv = (tex: BaseTexture, src: "file" | "procedural"): void => {
     envTexture = tex;
@@ -452,6 +498,12 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
     paintEnvScale: hdrLook(theme.envFile).paintEnv,
     ready,
     envSource: () => source,
+    reflectionEnv(): BaseTexture | null {
+      if (disposed || !envTexture) return null;
+      if (envTexture !== hdr) return envTexture; // .env file / procedural probe: already a cube lookup
+      hdrView ??= new CubeView(hdr, scene, Texture.CUBIC_MODE);
+      return hdrView;
+    },
     async bakeEnvironment(): Promise<ArrayBuffer | null> {
       if (source !== "procedural" || !envTexture) return null;
       return await bakeEnvFile(envTexture);
@@ -481,6 +533,8 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       if (envTexture && scene.environmentTexture === envTexture) scene.environmentTexture = null;
       skybox?.dispose();
       skyboxMat?.dispose(false, false);
+      hdrView?.destroy();
+      hdrView = null;
       if (hdr) {
         if (scene.environmentTexture === hdr) scene.environmentTexture = null;
         hdr.dispose();

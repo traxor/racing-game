@@ -12,7 +12,10 @@ import {
   TICK_RATE,
   encode,
 } from "../net/protocol";
-import type { ErrorCode, LobbyInfo, PlayerId, ServerMessage } from "../net/protocol";
+import type { ClientMessage, ErrorCode, LobbyInfo, PlayerId, ServerMessage } from "../net/protocol";
+import { DEFAULT_CAR_COLOR, PAINT_SWATCHES } from "../vehicle/paintSwatches";
+import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
 import { BotClient } from "../net/testing/BotClient";
 import { linkOptsFrom } from "../net/testing/LatentSocket";
 import type { DebugCommand, NetProbe, ScenarioProbe, ServerProbe } from "../sandbox/scenario";
@@ -20,6 +23,9 @@ import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
 import type { ServerRacePlayer } from "./ServerRace";
 import { parseClientMessage } from "./validate";
 import type { WsConnection } from "./wsServer";
+
+/** Car changes accepted per second and player (spam guard: each one is broadcast to the whole room). */
+const MAX_CAR_CHANGES_PER_SECOND = 5;
 
 /** A connection that never says hello is dropped after this long. */
 const HELLO_TIMEOUT_MS = 10_000;
@@ -29,6 +35,10 @@ interface Client {
   /** Set by hello. */
   id: PlayerId | null;
   name: string;
+  carClass: CarClassId;
+  color: [number, number, number];
+  /** performance.now() of recent accepted car changes (spam guard). */
+  carChangeTimes: number[];
   violations: number;
   /** Racing in the current race. */
   inRace: boolean;
@@ -112,6 +122,9 @@ export class GameServer {
       conn,
       id: null,
       name: "",
+      carClass: DEFAULT_CAR_CLASS,
+      color: [...DEFAULT_CAR_COLOR],
+      carChangeTimes: [],
       violations: 0,
       inRace: false,
       closed: false,
@@ -206,7 +219,7 @@ export class GameServer {
     if (!msg) return this.violation(c, "invalid message");
     if (c.id === null) {
       if (msg.type !== "hello") return this.violation(c, `"${msg.type}" before hello`);
-      return this.onHello(c, msg.version, msg.name);
+      return this.onHello(c, msg);
     }
     switch (msg.type) {
       case "hello":
@@ -226,6 +239,8 @@ export class GameServer {
       }
       case "debug":
         return this.onDebug(c, msg.id, msg.cmd, msg.at);
+      case "car":
+        return this.onCar(c, msg.carClass, msg.color);
       case "lobby":
       case "start":
         if (c.id !== this.hostId) {
@@ -242,7 +257,21 @@ export class GameServer {
     }
   }
 
-  private onHello(c: Client, version: number, name: string): void {
+  /** A player's car choice: lobby only; broadcast only when something changed and rate-limited per player. */
+  private onCar(c: Client, carClass: CarClassId, color: [number, number, number]): void {
+    if (this.phase === "race") return this.error(c, "raceRunning", "the car cannot be changed during a race");
+    if (carClass === c.carClass && color.every((x, i) => x === c.color[i])) return;
+    const now = performance.now();
+    c.carChangeTimes = c.carChangeTimes.filter((t) => now - t < 1000);
+    if (c.carChangeTimes.length >= MAX_CAR_CHANGES_PER_SECOND) return this.violation(c, "car change rate limit");
+    c.carChangeTimes.push(now);
+    c.carClass = carClass;
+    c.color = color;
+    this.broadcastLobby();
+  }
+
+  private onHello(c: Client, hello: Extract<ClientMessage, { type: "hello" }>): void {
+    const { version, name } = hello;
     if (version !== PROTOCOL_VERSION) {
       this.error(c, "version", `protocol version ${PROTOCOL_VERSION} required`);
       return this.drop(c, 1002);
@@ -254,6 +283,9 @@ export class GameServer {
     if (c.helloTimer) clearTimeout(c.helloTimer);
     c.id = this.nextPlayerId++;
     c.name = name;
+    c.carClass = hello.carClass ?? DEFAULT_CAR_CLASS;
+    // no colour sent (bots, tools): a swatch by player id, so a field of bots is not all one colour
+    c.color = hello.color ? [...hello.color] : [...PAINT_SWATCHES[(c.id - 1) % PAINT_SWATCHES.length]!.color];
     c.isBot = this.pendingBots.delete(name);
     c.inRace = this.phase === "lobby";
     if (this.hostId === 0 && !c.isBot) this.hostId = c.id;
@@ -369,7 +401,12 @@ export class GameServer {
     this.pendingBots.add(cmd.name);
     let bot: BotClient;
     try {
-      bot = await BotClient.connect(url, cmd.name, linkOptsFrom(cmd.link));
+      bot = await BotClient.connect(
+        url,
+        cmd.name,
+        linkOptsFrom(cmd.link),
+        cmd.carClass ? { carClass: cmd.carClass } : {},
+      );
     } catch (e) {
       this.pendingBots.delete(cmd.name);
       return fail(e instanceof Error ? e.message : String(e));
@@ -428,7 +465,9 @@ export class GameServer {
 
   private lobbyInfo(): LobbyInfo {
     return {
-      players: this.clients.filter((x) => x.id !== null).map((x) => ({ id: x.id!, name: x.name, inRace: x.inRace })),
+      players: this.clients
+        .filter((x) => x.id !== null)
+        .map((x) => ({ id: x.id!, name: x.name, inRace: x.inRace, carClass: x.carClass, color: x.color })),
       hostId: this.hostId,
       mapId: this.mapId,
       laps: this.laps,
@@ -449,6 +488,8 @@ export class GameServer {
     const players: ServerRacePlayer[] = members.map((c) => ({
       id: c.id!,
       name: c.name,
+      carClass: c.carClass,
+      color: c.color,
       send: (m) => this.send(c, m),
     }));
     this.log(`race starting: ${this.mapId}, ${this.laps} laps, ${players.length} players`);

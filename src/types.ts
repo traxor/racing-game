@@ -15,6 +15,7 @@ import type { RaceResult } from "./app/AppState";
 import type { Particles } from "./effects/Particles";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
+import type { CarClassId } from "./vehicle/CarClass";
 import type { CarState } from "./vehicle/CarState";
 import type { DamagePart } from "./vehicle/Damage";
 import type { Weapon } from "./weapons/Weapon";
@@ -99,6 +100,10 @@ export interface RacerSpec {
   color?: [number, number, number];
   /** autopilot only: target speed. Default TUNING.autopilot.targetSpeedKmh. */
   autopilotSpeedKmh?: number;
+  /** autopilot only: cornering limit (m/s^2) of its speed profile. Default TUNING.autopilot.lateralAccel. */
+  autopilotLateralAccel?: number;
+  /** Car class (vehicle/CarClass.ts). Default striker. */
+  carClass?: CarClassId;
 }
 
 /** Default when RaceSessionOptions.racers is omitted: today's single player. */
@@ -126,7 +131,7 @@ export interface CarSnapshot {
   wheelsOffRoad: number;
   /** 2+ wheels off the road: off-road grip/drag apply. */
   offRoad: boolean;
-  /** Hit points, 0..TUNING.damage.maxHealth. */
+  /** Hit points, 0..the car's maxHealth (CarSpec.damage). */
   health: number;
   /** Health reached 0 (or the engine is destroyed): no control, smoking; respawns after TUNING.damage.wreckSeconds. */
   wrecked: boolean;
@@ -136,6 +141,12 @@ export interface CarSnapshot {
   topSpeedKmh: number;
   /** Water depth at the car (water level - ground height under the car), metres; 0 on dry land. */
   waterDepth: number;
+  /** The car's class. */
+  carClass: CarClassId;
+  /** Hit point pool of the class. */
+  maxHealth: number;
+  /** maxHealth / armor, rounded to 0.1: how much damage the car takes to wreck, in Striker HP. */
+  effectiveHp: number;
 }
 
 export interface RacerSnapshot extends CarSnapshot {
@@ -233,6 +244,10 @@ export interface DebugApi {
   /** Holds `input` (fields merged over the racer's driver input, any control) from the next tick until cleared with
    *  null (sandbox "input" step). Reset by reset(). */
   setRacerInput(racer: number, input: Partial<InputState> | null): void;
+  /** A direct homing-missile hit on `car` without flying one: Car.onHit with the same impulse HomingMissile applies
+   *  (explosionImpulse, upFraction up, the rest horizontal away from the burst), the burst `hitRadius` from the car
+   *  centre on the side `fromAngleDeg` in the car frame (0 front, 90 right, 180 rear = default, a chasing missile). */
+  missileHit(car: number, fromAngleDeg?: number): void;
   /** Presses use-item once for `racer`: the next tick on which the button was up fires the held item (rising edge). */
   pressUseItem(racer: number): void;
   /** Autopilot override for one racer (any control); off returns it to its own control. */

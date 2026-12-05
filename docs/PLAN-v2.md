@@ -1,7 +1,9 @@
 # Plan v2: structure, menu, maps, scenery
 
 Builds on `docs/PLAN.md` (the vertical slice: tick order, conventions, debug API, scenario
-rules all still apply). This file is the contract for the v2 work packages.
+rules all still apply; note that PLAN.md's per-package rules and oval layout are historical). This file is the
+contract for the v2 work packages, plus the integration notes of what was built on top. The "Target layout" below
+is the original plan; `CLAUDE.md` has the current file layout.
 
 ## Contracts (lead-owned, do not change without asking)
 - `src/maps/types.ts`: `MapDefinition` and friends (pure data).
@@ -67,19 +69,23 @@ class App {
   showMenu(screen?: MenuScreen): void;
   startRace(setup: RaceSetup): Promise<void>;
   pause(): void; resume(): void; restart(): Promise<void>; quitToMenu(): void;
-  updateSettings(patch: Partial<UserSettings>): void; // persists; graphics apply to the next scene
+  updateSettings(patch: Partial<UserSettings>): void; // persists; graphics apply live to the running session (debounced), see Graphics
   readonly session: RaceSession | null; // debug
 }
 ```
-`window.__game` = current session's DebugApi + `runScenarios`, `formatResults`, `scene`,
-`renderNow`, and `app`. URL flags: `?engine=webgl`, `?off=...`, `?map=<id>` + `?race` skip the
-menu straight into a race (used for verification).
+`window.__game` = current session's DebugApi + `runScenarios(filter?)`, `benchmark(seconds?)`, `formatResults`,
+`scene`, `renderNow`, `app` (and `net` online). URL flags (`src/main.ts`): `?engine=webgl`, `?off=...`
+(`applyOffFlags`), `?map=<id>` + `?race` skip the menu straight into a race (used for verification), `?racers=N`,
+`?sandbox[=name]`, and the online flags below.
 
 ## Scenarios
 `Scenario` gains `map?: string` (default `"test-oval"`). The headless runner groups scenarios by
 map and creates one session per map. In the browser `runScenarios()` runs the scenarios for the
 current session's map. The 15 existing scenarios stay on the test oval and must keep passing
-unchanged.
+unchanged. `npm run sim` also runs the `unit:` suites (`src/debug/unitChecks.ts`, `unitChecksProtocol.ts`: app state
+machine, presets/settings, menu logic, server validation, scenario format, Interpolator, RttFilter/InterpDelay and
+per-map placement hashes `EXPECTED_PLACEMENT`), the `smoothness:` checks (`src/debug/smoothness.ts`, see Camera smoothness),
+the `scenarios/offline/*.json` files and the lifecycle check.
 
 ## Determinism
 Track, terrain and scenery placement are seeded and deterministic. Scenery is presentation only:
@@ -110,17 +116,24 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   height under their centre (that left big boulders hovering on steep canyon walls). Rocks/logs closer to the
   road than ~0.7 x their half-length are dropped. Dead trees are sized by their longest side (`BASE_LENGTH`):
   the model is a fallen trunk, it used to be scaled to 7 m *tall* (a 70+ m log).
-- Shadows: `SHADOW_RANGE` 110 m (0.65 x that on the Low shadow quality), CSM `shadowMaxZ` 150.
+- Shadows: see Graphics (`SHADOW_SETTINGS` per quality).
 - Camera: `RaceSession.frame` snaps the chase camera on the session's first frame.
 - Sun alignment: `HDR_LOOKS` in `src/effects/Environment.ts` holds each HDR's sun (lon, lat) from
   `node scripts/hdr-sun.mjs <file>`, its IBL intensity and `paintEnv` (car paint reflection scale, exposed as
   `Environment.paintEnvScale`, applied through `Car.setPaintEnvScale`). `HDRCubeTexture.rotationY` turns the
   opposite way to the azimuth: `rotationY = hdrAzimuth - themeAzimuth` (it was the other way round). Elevation
   can not be rotated, so the map themes use the HDR's own sun elevation (pinewood 48.3, canyon 11.4 degrees).
-- Car paint: player/dummy albedo are deep saturated linear colours (`PLAYER_COLOR`...), clear coat 0.4 and
-  `paintEnvIntensity` 0.55 in `TUNING.car.visual`, scaled per HDR by `paintEnv` (canyon 0.45).
-- Water (`TrackMaterials.ts`): 18-wave ripple normal map with 1/f amplitudes, one 14 m tile (was a regular
-  4 m grid of 9 equal sines), bump level 0.3, darker albedo.
+- Car paint: deep saturated linear albedo, metallic 0.4, clear coat 0.4, `paintEnvIntensity` 0.55 in
+  `TUNING.car.visual`, scaled per HDR by `paintEnv` (canyon 0.45). `src/vehicle/CarPaintPlugin.ts` is a PBR plugin
+  (GLSL + WGSL) that adds metallic flakes: 3D hash-grid cells in the car mesh's object space jitter the base-layer
+  normal and brightness while the clear coat keeps the smooth geometric normal; the flakes fade out with the pixel
+  footprint so distant paint does not shimmer. With the reflection probe on, `probe*` multipliers in
+  `TUNING.car.visual` apply (the probe sees darker surroundings than the sky patch the base values were tuned for).
+- Water (`src/scenery/Water.ts`, a PBR plugin on the render-only water mesh that `Terrain` builds): a few cm of
+  vertex waves (the sim water level and splash are unchanged); fragment shader with the same waves' normal plus two
+  scrolling ripple layers (a generated 18-wave, 1/f-amplitude normal map, sampled by world xz), depth-based colour and
+  alpha from the shared scene `DepthRenderer` (clear shallows, dark and opaque when deep), animated shoreline foam,
+  fresnel, and with `waterQuality: "high"` a planar `MirrorTexture` reflection. No new varyings.
 - Settings: the "Custom (based on X)" badge only exists while overrides differ from the preset.
 - Lifecycle: `src/debug/lifecycle.ts` (Track create/dispose/create per map, RaceSession create/dispose x2
   per map: engine scene count, Havok bodies, observers) runs at the end of `npm run sim` (skipped when a
@@ -129,6 +142,53 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   oval-geometry assertions are obsolete (9 fail; the scenarios cover that ground).
 - Assets: `scripts/fetch-assets.mjs` runs `clampHdrFile` (`scripts/clamp-hdr.mjs`, now importable) on every
   freshly downloaded HDR; `scripts/hdr-sun.mjs` is new.
+
+### Camera smoothness (browser render side; the sim is unchanged)
+- `src/app/FrameClock.ts`: `engine.getDeltaTime()` jitters by ms around the real refresh period, which shook the sim
+  accumulator and the camera. `FrameClock.next(rawDt)` estimates the display period (median of the low cluster of
+  recent frame times, low-passed) and snaps each frame time to a whole number of periods; the rounding error is kept
+  as debt and repaid slowly (2% per frame), so the long-run sum matches real time. A real hitch passes through
+  unchanged. `App` owns one and resets it when the session goes away.
+- Render interpolation: `SimLoop.alpha` (accumulator fraction of a tick) -> `Car.applyRenderPose(alpha)` and
+  `Weapon.applyRenderPose(alpha)` place cars and missiles between the last two ticks. Render only: the physics pose is
+  restored every frame (`resetRenderHistory` after teleports/respawns).
+- Chase camera (`src/vehicle/CarCamera.ts`): critically damped springs per axis (`TUNING.camera.positionOmega` 7,
+  `lookOmega` 11 rad/s), exact and frame-rate independent, with the car's displayed velocity as feed-forward (so the
+  camera does not reproduce twitches of the ideal pose, and a frozen sim does not carry it away). Chase distance grows
+  with speed and a smoothed acceleration (`accelPull`), yaw follows the heading damped and leans into the slip angle
+  (`velocityLean`); a jump over 8 m is a cut (snap, `cuts` makes post-processing drop its history).
+- `src/effects/CarMotionMask.ts`: motion blur is screen-based and assumes a static world, so the car (still relative to
+  the chase camera) would get the full streak. A low-res mask of the car meshes (+ contact shadow, + the car's flattened
+  shadow when real shadows are on) zeroes the blur on car pixels and keeps car samples out of the background taps.
+  Done by patching Babylon's motion blur shader (`RegisterShaderCodeProcessing`, one extra sampler, no new varyings;
+  left alone with a one-time warning if the expected shader text is missing).
+- Checks: `src/debug/smoothness.ts` (in `npm run sim`, `smoothness:` scenarios) drives FrameClock -> SimLoop alpha ->
+  `applyRenderPose` -> `CarCamera` headless under emulated refresh rates with timestamp noise and measures camera
+  acceleration and the car's depth jitter in front of the camera; it also checks that the motion blur shader patch
+  applies and that a paused sim leaves the camera still.
+
+### Graphics (presets, live apply, effects)
+- `GraphicsConfig` (`src/app/GraphicsConfig.ts`): presets `low`, `medium`, `high`, `ultra` (default `high`) over keys
+  `shadows` (off..ultra), `antiAliasing` (off, fxaa, msaa, taa), `ssao`, `reflections` (low, medium, high),
+  `waterQuality` (low, high), `bloom`, `motionBlur`, `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`,
+  `foliageDensity` (0..1.5), `grassDensity` (0..1.5), `drawDistance` (0.5..1.5), `renderScale` (0.5..1, FSR1 below 1),
+  `textureQuality` (low, high), and `post` (debug only). `GRAPHICS_ENUMS` / `GRAPHICS_RANGES` drive settings
+  sanitising and the menu.
+- Settings (`UserSettings`, `version: 2` in `src/app/AppState.ts`): `graphicsPreset`, `graphicsOverrides` (only the
+  keys the user changed), `renderer` (auto, webgpu, webgl; applied on next page load), `audio` {master, music,
+  effects} (placeholders), `lastMapId`, `lastLaps`. Stored settings of another version are discarded.
+- Live apply: `App.updateSettings` persists and notifies, and for preset/override changes debounces
+  (250 ms) a call to `RaceSession.applyGraphics(resolveGraphics(...))`, which serialises
+  overlapping applies. Works in a race, paused or in the sandbox; the menu backdrop rebuilds separately.
+- Shadows (`SHADOW_SETTINGS`: map size, cascades, filtering, CSM `maxZ`, scenery `casterRange`): low 1024/2/PCF 0/90 m/70 m,
+  medium 2048/3/1/130/100, high 2048/4/1/150/110, ultra 4096/4/2/220/170.
+- Reflection probe (`CAR_PROBE_SETTINGS`, `src/effects/CarReflectionProbe.ts`, one shared probe): `low` none (IBL
+  only), `medium` 128 px every 2nd frame, `high` 256 px every frame plus screen-space reflections. Medium and high show
+  the road, trees and other cars in the paint.
+- Water: planar reflection size is a fraction of the screen by preset (`WATER_REFLECTION_RATIO` 0.25 / 0.35 / 0.5 / 1).
+  Atmosphere (`src/effects/Atmosphere.ts`): depth-based aerial perspective, height fog and sun in-scattering as a
+  post-process before the tonemapper. Foliage (`FoliageWindPlugin`): wind sway, distance dither fade, per-tree
+  brightness/hue jitter, all from existing varyings.
 
 ### Race flow (countdown, timer, scoreboard, minimap)
 - `src/race/RaceClock.ts`: phase `countdown` -> `racing` -> `finished` on sim time (`TUNING.race`). In the countdown the
@@ -154,7 +214,20 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   `(dv-5)*4`; teleports, respawns and missile impulses are exempt (`ignoreImpact`). Missile hit -35. Water deeper than
   0.25 m bogs the car down; deeper than 0.6 m floods the engine at 80 HP/s (a bridge deck is not water). At 0 HP the car is
   wrecked (neutral input) and respawns after 2.5 s: the player at the last passed gate with lap state kept, dummies at
-  their spot. Solid scenery keeps 40 m clear of water (`Placement` `SHORE_CLEAR`).
+  their spot. `Car.restore()` (respawn, reset) gives full HP and repairs every part. Solid scenery keeps 40 m clear of
+  water (`Placement` `SHORE_CLEAR`).
+- Per-part damage (same file, `TUNING.damage.parts`): seven parts, `DAMAGE_PARTS` = fl, fr, rl, rr, front, rear,
+  engine, each 0..100. A hit still costs the HP pool; the same HP is spread over the parts it struck:
+  `part += hp * weight * gain`. Weights come from `hitTable`, rows per 45 degrees of the contact direction in the car
+  frame (front 0, right 90, ...), blended linearly; a contact from below (normal more vertical than `belowNormalY`
+  0.7) hits the four wheels. Gains: crashes `hitGain` 1.6, direct missile hits `missileGain` 1.4; deep water adds
+  `waterEnginePerSecond` 70 to the engine. Engine at 100 wrecks the car like 0 HP. `handlingMods(parts)` turns the
+  damage into multipliers, linear in damage, so the tuning values are the caps at 100: wheel (grip -25%, extra drag,
+  front wheels pull and wobble the steering), engine (force -35%, top speed 190 -> 148 km/h, boost force -30%, boost top
+  speed 250 -> 220 km/h), front (steer speed -35%, max angle -8%), rear (rear grip -20%, peak grip -9%, traction -10%).
+  Looks: hood smoke from engine damage 35, wheel camber and wobble. `src/ui/hud/DamageDiagram.ts` is a top-down car
+  in the HUD: neutral -> yellow -> orange (50) -> red (100), a destroyed part blinks at 2 Hz, a freshly hit part
+  pulses, a wreck turns it red. Part damage is in `CarState` (`parts`) and in the snapshot (`dm`, integers).
 - Solid scenery: `solidPlacement` (src/scenery/Placement.ts) places trees and big rocks inside the boundary at
   density 1, headless too; `src/track/Obstacles.ts` gives them colliders and `Scenery` draws exactly those.
 - Camera occlusion: `src/scenery/OccluderFadePlugin.ts` dithers away tree/rock fragments inside a capsule from the
@@ -179,7 +252,8 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
 - Browser: `?racers=N` adds N-1 autopilot bots.
 
 ### Online multiplayer (step 2: authoritative server, no prediction yet)
-- Protocol: `src/net/protocol.ts` (JSON over WebSocket, `PROTOCOL_VERSION`). Clients send only `hello`, host-only
+- Protocol: `src/net/protocol.ts` (JSON over WebSocket, `PROTOCOL_VERSION` 3: car snapshots carry per-part damage `dm`; `hello` and the lobby `car`
+  message carry the player's car class and colour). Clients send only `hello`, host-only
   `lobby`/`start`, `ready`, `input` (the last 4 per-tick inputs, tagged with the server tick they are for), `ping`,
   `leave`. The server validates everything (`src/server/validate.ts`: clamped values, tick window, rate limit,
   violations -> kick); nothing but inputs can move a car.
@@ -193,24 +267,52 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   only when slow samples are spread over time (`src/net/RttFilter.ts`: a stall's burst of delayed pongs is ignored).
   `RaceSession` with `replica` runs no sim: cars are kinematic proxies placed from snapshots interpolated behind the
   estimated server tick by an adaptive delay (`src/net/InterpDelay.ts`: 95th percentile of snapshot lateness over 3 s
-  + 3 ticks, 6..30 ticks, rises ≤ 24 ticks/s so it never rewinds, falls 4 ticks/s) (`src/net/Interpolator.ts`),
+  + 3 ticks, 6..30 ticks; rises 9 ticks/s, or 24 ticks/s when more than 6 ticks short, so it never rewinds; falls 4 ticks/s) (`src/net/Interpolator.ts`),
   `RaycastVehicle.probe()` casts the wheel rays without forces so skid marks/particles work for every car, missiles
   are `MissileVisual`s, explosions/pickups/race state/clock come from the snapshots, the HUD is unchanged.
 - App: Multiplayer -> Online (connect form, lobby; host picks map/laps), `AppState` `lobby`, results -> Back to lobby.
   Pause online only opens the overlay. URL flags: `?server=ws://host:8787&name=X`, `?autodrive`, `?autostart`,
   `?lag=&jitter=&loss=`, `?netstats`.
 - Checks: `npm run netsim` (in-process server + protocol bots over real sockets: bit-exact replay of the server race,
-  150 ms RTT link with stalls, cheat attempts, disconnect, lobby flow); `node scripts/replica-probe.mjs` (replica vs
-  authoritative session).
+  150 ms RTT link with stalls, cheat attempts, disconnect, lobby flow, plus `scenarios/online/*.json`);
+  `npm run netbot [-- <url> [name] [speedKmh] [class]]` (an autopilot bot joins a running server's lobby and drives every
+  race the host starts, for trying online play alone); `node scripts/replica-probe.mjs` (replica vs authoritative
+  session).
 - Next (step 3): predict the own car on the client (replay inputs from the last acked snapshot with
   `Car.getState/setState`) so input latency is not RTT + 100 ms.
 
+### Car classes (`src/vehicle/CarClass.ts`)
+- `CAR_CLASSES` striker | bulwark | wasp | lance; `resolveCarSpec(id)` = `TUNING.car` deep-merged with
+  `TUNING.carClasses[id]` plus `damage {maxHealth, armor, partResist}`, cached and frozen. Striker's override is
+  empty, so it is exactly the pre-class car. A unit check (`overrideProblems`) rejects misspelt override keys.
+- Plumbing: `RacerSpec.carClass` -> `Car.spec`; `RaycastVehicle`, `CarHealth`, `CarModel`, camera, contact shadow,
+  particles and HUD read the car's spec. Class is identity, not state: `CarState` does not carry it. Dummies are Striker.
+- Damage: armor multiplies HP loss, partResist part-damage gains. After a missile hit, crash damage is × 0.1 until
+  the car has settled (`TUNING.damage.knock`), so a missile tumble cannot wreck a car on its own.
+- Balance (`src/debug/carScenarios.ts`, `balanceMath.ts`): `cars:` scenarios pin each class's role (0-100, top speed,
+  skidpad, braking, off-road, wall hit, missile, ram); `balance:` drives one lap per class and map with the limit
+  autopilot (`speedProfile(track, lateralAccel)` from the class's measured skidpad grip) and asserts: clean-lap
+  spread ≤ 5% per map, an expected-cost "under fire" time (clean + hits × HP per hit / health × wreck cost) spread
+  ≤ 6%, and no class Pareto-dominating another. Bulwark is exempt from the "fastest or second somewhere" rule.
+  The final table is in the `carClasses` comment in `tuning.ts`.
+- Looks: `src/vehicle/carBody/` profiles per class (sections, wheels, aero kit, accents); `buildShowroomCar` builds a
+  physics-free preview car for the garage turntable (`Backdrop3D.showCar`).
+- Menu: Single player -> map -> garage (`ui/menu/garageView.ts`: class list, stat bars from `carStats(spec)` in
+  `menuLogic.ts`, paint swatches). `UserSettings` keeps class and paint; `RaceSetup.carClass/color`; records store
+  the class that set them. `?car=<class>` with `?map=`/`?race`.
+- Online: the lobby has a compact garage; `hello`/`car` carry class and colour, the server validates both
+  (`validate.ts`: unknown class is a violation, colour channels clamped to [0.01, 0.9], ≤ 5 changes/s, lobby only).
+  `LobbyPlayer` and `NetRacer` carry them; replicas are built from the same spec. A bot without a colour gets a
+  swatch by player id.
+
 ### Debug sandbox and scenario files
 - Format: `src/sandbox/scenario.ts` (contract). A scenario is JSON in `scenarios/offline/` or `scenarios/online/`:
-  map, laps, racers (driver `viewer` | `autopilot` | `idle` | `script`, online also a per-client `link`), timed
+  map, laps, racers (driver `viewer` | `autopilot` | `idle` | `script`, optional `carClass` (default striker; online
+  the bots' hello / the viewer's `car` message), online also a per-client `link`), timed
   `steps` (teleport to a point or checkpoint, health/wreck, item, useItem, held input, autopilot; online also link,
   silence, stall, disconnect) and `checks` (a dot path into `ScenarioProbe` = `DebugSnapshot` + per-client `net` +
-  `server` stats, an op and a value, at a time, at `end` or `always`). `validateScenario` checks a file;
+  `server` stats, an op and a value, at a time, at `end` or `always`; each car reports `carClass`, `maxHealth` and
+  `effectiveHp` = maxHealth / armor). `validateScenario` checks a file;
   `src/sandbox/library.ts` bundles them all (import.meta.glob).
 - Runner: `ScenarioRunner` is passive (owner advances time, then `update()`), against a `ScenarioTarget`:
   `OfflineTarget` (a local session's DebugApi), `OnlineTarget` (headless: in-process `--debug` server + protocol bots
@@ -232,10 +334,10 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   `Environment.ts` (`HDR_LOOKS`, keyed by file name); moving it into the theme would let each map own it.
 - `GraphicsConfig.shadowRange?: number` (scenery shadow distance) instead of deriving it from `shadows`.
 
-### Measurements (pinewood-ridge at the start line, per frame, WebGL and WebGPU identical)
+### Measurements (pre-overhaul: taken before the graphics presets, probe, atmosphere and foliage work; not current)
 | | draw calls total | shadow + prepass (RTT) | main | scenery instances | active triangles (main) |
 |---|---|---|---|---|---|
-| High before (range 170, maxZ 260) | 653 | 508 | 145 | 3392 | 1.35 M |
-| High now | 565 | 420 | 145 | 3392 | 1.17 M |
-| Low now | 284 | 168 | 116 | 982 (no grass) | 0.50 M |
+| High before (shadow range 170, maxZ 260) | 653 | 508 | 145 | 3392 | 1.35 M |
+| High (shadow range 110, maxZ 150) | 565 | 420 | 145 | 3392 | 1.17 M |
+| Low | 284 | 168 | 116 | 982 (no grass) | 0.50 M |
 Object counts after N menu -> race -> quit cycles are constant (see the report of this work package).

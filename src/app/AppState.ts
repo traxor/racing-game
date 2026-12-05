@@ -3,6 +3,9 @@
 import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
+import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
+import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
 
 /** A debug sandbox race (src/app/SandboxController.ts): the scenario being built/played and, online, the server. */
 export interface SandboxSetup {
@@ -17,6 +20,9 @@ export interface RaceSetup {
   /** "sandbox": debug sandbox (never shows the results screen; `sandbox` is set). */
   mode: "singlePlayer" | "multiplayer" | "sandbox";
   sandbox?: SandboxSetup;
+  /** Single player: the player's car class and linear paint colour (default striker / the default swatch). */
+  carClass?: CarClassId;
+  color?: [number, number, number];
 }
 
 export type AppState =
@@ -30,7 +36,7 @@ export type AppState =
   | { kind: "paused"; setup: RaceSetup; screen: "pause" | "settings" }
   | { kind: "results"; setup: RaceSetup; result: RaceResult };
 
-export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox";
+export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox" | "garage";
 
 /** One row of the finish scoreboard. */
 export interface Standing {
@@ -55,6 +61,8 @@ export interface RecordInfo {
   previousBest: number | null;
   /** Stored best single lap before this race, or null. */
   previousBestLap: number | null;
+  /** Class that set the stored best total time (null: none stored or unknown). */
+  previousBestClass: CarClassId | null;
   isNewRecord: boolean;
   isNewBestLap: boolean;
 }
@@ -71,6 +79,8 @@ export interface RaceResult {
   position: number;
   /** All cars, ordered by position. */
   standings: Standing[];
+  /** The player's car class. Absent in old data and in the headless sim (striker). */
+  carClass?: CarClassId;
   /** Set by App after comparing with the stored records; absent in the headless sim. */
   record?: RecordInfo;
 }
@@ -86,6 +96,10 @@ export interface UserSettings {
   audio: { master: number; music: number; effects: number }; // placeholders, 0..1
   lastMapId: string;
   lastLaps: number;
+  /** Single player car (garage screen). Missing / invalid stored values fall back individually (no version bump). */
+  carClass: CarClassId;
+  /** Linear paint albedo of the player's car. */
+  carColor: [number, number, number];
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -96,4 +110,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   audio: { master: 0.8, music: 0.6, effects: 0.8 },
   lastMapId: "pinewood-ridge",
   lastLaps: 3,
+  carClass: DEFAULT_CAR_CLASS,
+  carColor: [...DEFAULT_CAR_COLOR],
 };

@@ -9,6 +9,8 @@
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { Scene } from "@babylonjs/core/scene";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { GraphicsConfig } from "../../app/GraphicsConfig";
 import type { MenuBackdrop } from "../../app/App";
@@ -21,6 +23,9 @@ import { getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
 import { Track } from "../../track/Track";
 import { cameraFar } from "../../vehicle/CarCamera";
+import type { CarClassId } from "../../vehicle/CarClass";
+import { buildShowroomCar } from "../../vehicle/Showroom";
+import type { ShowroomCar } from "../../vehicle/Showroom";
 
 /** Flyover speed along the lap, m/s. */
 const FLY_SPEED = 11;
@@ -44,6 +49,18 @@ export function backdropGraphics(base: GraphicsConfig): GraphicsConfig {
   };
 }
 
+/** Garage turntable: car spin (rad/s), camera distance ahead of / beside the car and its height (m), blend speed (1/s). */
+const TURNTABLE_SPIN = 0.4;
+const CAR_CAM = {
+  ahead: 6.2,
+  side: 2.6,
+  height: 1.7,
+  lookHeight: 0.7,
+  blendSpeed: 1.4,
+  refAspect: 16 / 9,
+  maxPullBack: 1.9,
+} as const;
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** One map's backdrop scene. dispose() is safe at any point, also while create() is still awaiting. */
@@ -58,6 +75,13 @@ class BackdropScene {
   private post: PostProcessing | null = null;
   private t = 0;
   private s: number;
+  /** Garage car: shown while `carWanted`; the camera blends flyover <-> car with `carMix` (0..1). */
+  private car: ShowroomCar | null = null;
+  private carWanted = false;
+  private carMix = 0;
+  private spin = 0;
+  private readonly carPos = new Vector3();
+  private readonly carLook = new Vector3();
   private readonly pos = new Vector3();
   private readonly look = new Vector3();
 
@@ -87,7 +111,10 @@ class BackdropScene {
     try {
       const assets = await getAssets();
       if (this.disposed) return false;
-      const [{ dressTrack }, { buildScenery }] = await Promise.all([import("../../scenery/TrackMaterials"), import("../../scenery/Scenery")]);
+      const [{ dressTrack }, { buildScenery }] = await Promise.all([
+        import("../../scenery/TrackMaterials"),
+        import("../../scenery/Scenery"),
+      ]);
       if (this.disposed) return false;
       const dressing = await dressTrack(scene, this.track.visuals, map, g, assets);
       if (this.disposed) {
@@ -110,9 +137,48 @@ class BackdropScene {
     // A procedural sky needs this scene to render before its IBL exists, which only happens once it is
     // the visible one; only HDR maps (loaded without rendering) are worth waiting for.
     if (map.theme.envFile) await Promise.race([this.env.ready, sleep(READY_TIMEOUT_MS)]);
+    void this.env.ready.then(() => this.applyCarReflections());
     const t0 = performance.now();
     while (!this.disposed && !this.scene.isReady() && performance.now() - t0 < READY_TIMEOUT_MS) await sleep(60);
     return !this.disposed;
+  }
+
+  /** Shows (or repaints) the turntable car at the start line; a class change rebuilds it. */
+  setCar(classId: CarClassId, color: readonly [number, number, number]): void {
+    if (this.disposed) return;
+    const c = new Color3(color[0], color[1], color[2]);
+    this.carWanted = true;
+    if (this.car && this.car.spec.classId === classId) {
+      (this.car.model.materials[0] as PBRMaterial).albedoColor = c; // materials[0] is the paint (CarModel)
+      return;
+    }
+    this.car?.dispose();
+    this.car = buildShowroomCar(this.scene, classId, c);
+    // casts into the map's shadow cascades like a raced car (disposing the meshes takes them off the caster list)
+    const sg = this.env?.shadows;
+    for (const m of this.car.model.meshes) {
+      sg?.addShadowCaster(m, false);
+      m.receiveShadows = true;
+    }
+    if (this.env) this.car.model.setPaintEnvScale(this.env.paintEnvScale);
+    this.applyCarReflections();
+  }
+
+  /**
+   * No probe behind the menu, so the car reflects the sky through Environment.reflectionEnv(): a lookup by the
+   * reflected view direction that stays put while the car turns. The scene environment fallback would glue the
+   * reflections to the car (see reflectionEnv). Before the environment is ready this keeps the scene fallback.
+   */
+  private applyCarReflections(): void {
+    const car = this.car;
+    const tex = this.env?.reflectionEnv() ?? null;
+    if (!car || this.disposed) return;
+    car.model.setEnvironmentTexture(tex);
+  }
+
+  /** Back to the flyover (the car is removed once the camera has left it). */
+  clearCar(): void {
+    this.carWanted = false;
   }
 
   /** Moves the camera along the lap and renders one frame. */
@@ -133,13 +199,52 @@ class BackdropScene {
     const ground = track.heightAt(side.x, side.z, side.y);
     this.pos.set(side.x, Math.max(side.y + 8 + 2 * Math.sin(this.t * 0.1), ground + 3), side.z);
     this.look.set(ahead.x, ahead.y + 1.2, ahead.z);
+    if (this.car || this.carMix > 0) this.blendCar(dt);
     this.camera.position.copyFrom(this.pos);
     this.camera.setTarget(this.look);
+  }
+
+  /** Turns the car, then eases the flyover pose (this.pos / this.look) toward the car shot and back. */
+  private blendCar(dt: number): void {
+    const track = this.track;
+    const car = this.car;
+    if (!track || !car) return;
+    this.carMix = Math.min(1, Math.max(0, this.carMix + (this.carWanted ? 1 : -1) * CAR_CAM.blendSpeed * dt));
+    if (!this.carWanted && this.carMix === 0) {
+      car.dispose();
+      this.car = null;
+      return;
+    }
+    const spot = track.spawn;
+    const h = spot.heading;
+    const fx = Math.sin(h);
+    const fz = Math.cos(h);
+    this.spin += TURNTABLE_SPIN * dt;
+    car.root.position.copyFrom(spot.position);
+    car.root.rotation.y = h + this.spin;
+    car.update();
+    // Framed for 16:9 with the menu panels at the sides; narrower windows back the camera off so the car stays clear
+    // of the panels (the vertical fov is fixed, so the visible width shrinks with the aspect ratio).
+    const aspect = this.scene.getEngine().getAspectRatio(this.camera);
+    const k = Math.min(CAR_CAM.maxPullBack, Math.max(1, CAR_CAM.refAspect / Math.max(0.5, aspect)));
+    const px = spot.position.x + (fx * CAR_CAM.ahead + fz * CAR_CAM.side) * k;
+    const pz = spot.position.z + (fz * CAR_CAM.ahead - fx * CAR_CAM.side) * k;
+    const py = Math.max(
+      spot.position.y + CAR_CAM.height * (0.5 + 0.5 * k),
+      track.heightAt(px, pz, spot.position.y) + 1,
+    );
+    this.carPos.set(px, py, pz);
+    this.carLook.set(spot.position.x, spot.position.y + CAR_CAM.lookHeight, spot.position.z);
+    const m = this.carMix * this.carMix * (3 - 2 * this.carMix);
+    Vector3.LerpToRef(this.pos, this.carPos, m, this.pos);
+    Vector3.LerpToRef(this.look, this.carLook, m, this.look);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.car?.dispose();
+    this.car = null;
     this.post?.dispose();
     this.scenery?.dispose();
     this.dressing?.dispose();
@@ -159,6 +264,7 @@ export class Backdrop3D implements MenuBackdrop {
   private pending: BackdropScene | null = null;
   private active = false;
   private mapId = "";
+  private carReq: { classId: CarClassId; color: readonly [number, number, number] } | null = null;
   private token = 0;
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -181,8 +287,19 @@ export class Backdrop3D implements MenuBackdrop {
     this.start(mapId);
   }
 
+  showCar(classId: CarClassId, color: readonly [number, number, number]): void {
+    this.carReq = { classId, color };
+    this.current?.setCar(classId, color);
+  }
+
+  hideCar(): void {
+    this.carReq = null;
+    this.current?.clearCar();
+  }
+
   hide(): void {
     this.active = false;
+    this.carReq = null;
     this.token++;
     this.clearTimer();
     this.pending?.dispose();
@@ -236,6 +353,7 @@ export class Backdrop3D implements MenuBackdrop {
         }
         const old = this.current;
         this.current = next;
+        if (this.carReq) next.setCar(this.carReq.classId, this.carReq.color);
         old?.dispose();
       })
       .catch((e: unknown) => {

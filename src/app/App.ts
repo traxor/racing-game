@@ -14,6 +14,9 @@ import { LagTransport, WebSocketTransport } from "../net/Transport";
 import type { BrowserOnlineTarget } from "../sandbox/BrowserOnlineTarget";
 import type { LagOptions, Transport } from "../net/Transport";
 import type { DebugApi, InputState, RacerSpec } from "../types";
+import { DEFAULT_RACERS } from "../types";
+import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_SETTINGS } from "./AppState";
 import type { AppState, MenuScreen, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
 import { isOnlineSetup, transition } from "./appStateMachine";
@@ -31,6 +34,8 @@ export interface AppOptions {
   offFlags?: readonly string[];
   /** Race this map straight away (?map=<id>); default: settings.lastMapId, else the test oval. */
   initialMapId?: string;
+  /** Car class of the boot race (?car=<class>); unknown ids are ignored. Not stored in the settings. */
+  initialCarClass?: string;
   /** Boot straight into a race instead of the menu (?race / ?map=<id>). Default false. */
   skipMenu?: boolean;
   /** Debug (?racers=N): the racers of every race (default: one local racer). */
@@ -68,6 +73,10 @@ export interface MenuBackdrop {
   show(mapId: string): void;
   /** Must free everything synchronously (the race scene is created right after). */
   hide(): void;
+  /** Garage preview: a turntable car on the map's start (class change rebuilds it, colour change repaints it). Idempotent. */
+  showCar?(classId: CarClassId, color: readonly [number, number, number]): void;
+  /** Back to the flyover. */
+  hideCar?(): void;
   /** Called by the render loop while in the menu; returns true when it drew a frame. */
   frame?(dt: number): boolean;
 }
@@ -244,7 +253,16 @@ export class App {
       const wanted = opts.initialMapId ?? this._settings.lastMapId;
       const map = getMap(wanted) ?? getMap(DEFAULT_MAP_ID)!;
       if (map.id !== wanted) console.warn(`[App] unknown map "${wanted}", using "${map.id}"`);
-      await this.startRace({ mapId: map.id, laps: this._settings.lastLaps, mode: "singlePlayer" });
+      const carClass = isCarClassId(opts.initialCarClass) ? opts.initialCarClass : this._settings.carClass;
+      if (opts.initialCarClass && !isCarClassId(opts.initialCarClass))
+        console.warn(`[App] unknown car "${opts.initialCarClass}", ignored`);
+      await this.startRace({
+        mapId: map.id,
+        laps: this._settings.lastLaps,
+        mode: "singlePlayer",
+        carClass,
+        color: [...this._settings.carColor],
+      });
     } else {
       this.showMenu();
     }
@@ -354,7 +372,7 @@ export class App {
         map,
         graphics: resolveGraphics(this._settings, this.offFlags),
         laps: sandboxOpts?.laps ?? setup.laps,
-        racers: sandboxOpts?.racers ?? this.racersOpt,
+        racers: sandboxOpts?.racers ?? this.racersFor(setup),
         dummies: sandboxOpts?.dummies,
         assets: await this.getAssets(),
       });
@@ -369,7 +387,10 @@ export class App {
     this._session = session;
     this.frameClock.reset();
     session.onFinished.add((result) => {
-      if (!sandbox) result.record = submitResult(recordStore(), result);
+      if (!sandbox) {
+        result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
+        result.record = submitResult(recordStore(), result);
+      }
       this.dispatch({ type: "finish", result });
     });
     if (sandbox && offlineMod) {
@@ -384,6 +405,16 @@ export class App {
     }
     this.wireWindow();
     this.dispatch({ type: "raceReady" });
+  }
+
+  /** The racers of an offline race: `?racers=N` bots (or just the player), the player's car from the setup. */
+  private racersFor(setup: RaceSetup): readonly RacerSpec[] | undefined {
+    if (setup.mode !== "singlePlayer" || (!setup.carClass && !setup.color)) return this.racersOpt;
+    return (this.racersOpt ?? DEFAULT_RACERS).map((r, i) =>
+      i === 0 && r.control === "local"
+        ? { ...r, carClass: setup.carClass ?? r.carClass, color: setup.color ?? r.color }
+        : r,
+    );
   }
 
   pause(): void {
@@ -474,7 +505,7 @@ export class App {
     ];
     this.wireWindow();
     try {
-      await net.connect(url, name);
+      await net.connect(url, name, { carClass: this._settings.carClass, color: this._settings.carColor });
     } catch (e) {
       if (this._net === net) this.dropNet();
       throw e instanceof Error ? e : new Error(String(e));
@@ -484,6 +515,12 @@ export class App {
   /** Host: change the lobby's map / lap count (the server's lobby update confirms it). */
   setOnlineLobby(mapId: string, laps: number): void {
     this._net?.setLobby(mapId, laps);
+  }
+
+  /** Online lobby: picks this player's car (stored like the single player choice, sent to the server). */
+  setOnlineCar(carClass: CarClassId, color: [number, number, number]): void {
+    this.updateSettings({ carClass, carColor: color });
+    this._net?.setCar(carClass, color);
   }
 
   /** Host: start the race. */

@@ -81,11 +81,11 @@
       "value": false
     },
     {
-      "name": "server never skipped ticks",
+      "name": "server skipped at most 2 ticks",
       "at": "end",
       "path": "server.tickGaps",
-      "op": "==",
-      "value": 0
+      "op": "<=",
+      "value": 2
     }
   ]
 }

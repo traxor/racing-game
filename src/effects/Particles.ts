@@ -33,6 +33,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
+import { exhaustAnchor } from "../vehicle/carBody/profiles";
 import { PART_ENGINE } from "../vehicle/Damage";
 import type { Car } from "../vehicle/Car";
 
@@ -246,12 +247,13 @@ export class Particles {
   }
 
   attachCar(car: Car): void {
-    const c = TUNING.car;
-    // Tail pipes of CarModel: x = +-0.4, 0.33 m above the ground, at the rear face. The car root hangs
-    // at ride height above the ground, so the root-local y is 0.33 - root.y (cars are built at rest).
-    const rearZ = -c.length / 2 - 0.02;
-    const pipeX = 0.4 * (c.width / 1.9);
-    const pipeY = 0.33 - car.rideHeight;
+    const c = car.spec;
+    // Tail pipes of CarModel (carBody profile): x = +-pipe.x at the rear face. The car root hangs at ride height above
+    // the ground, so the root-local y is pipe.y - root.y (cars are built at rest).
+    const pipe = exhaustAnchor(c);
+    const rearZ = pipe.z;
+    const pipeX = pipe.x;
+    const pipeY = pipe.y - car.rideHeight;
     const mk = (name: string, x: number, y: number, z: number): Mesh => {
       const m = new Mesh(`${car.name}_${name}`, this.scene);
       m.parent = car.root;

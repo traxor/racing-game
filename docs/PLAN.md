@@ -1,5 +1,10 @@
 # Vertical slice plan (first milestone)
 
+> This is the vertical-slice contract and it is partly historical: the 15-scenario list, the oval world
+> layout and the work-package "owned by the lead" rules describe the slice as built. For the current state see
+> `docs/PLAN-v2.md` (app, maps, race flow, damage, camera, online, sandbox) and `CLAUDE.md` (stack, layout,
+> working rules). Tick order, conventions and the debug API below still apply.
+
 Goal: CLAUDE.md "First milestone" — lit scene with post-processing, one drivable car on a flat
 oval with a chase camera, one boost pad, one item box, a homing missile against three parked
 dummy cars, minimal HUD. Read CLAUDE.md first.
@@ -21,7 +26,10 @@ Module probes: before `RaceSession` exists, test your own module headless with
 Put probes in `scripts/probes/`. Verified working pattern:
 
 ```ts
-import { NullEngine, Scene, Vector3, HavokPlugin } from "@babylonjs/core";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Scene } from "@babylonjs/core/scene";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { HavokPlugin } from "@babylonjs/core/Physics/v2/Plugins/havokPlugin";
 import HavokPhysics from "@babylonjs/havok";
 export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
   const hk = await HavokPhysics({ wasmBinary });
@@ -47,8 +55,10 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
 - Follow the signatures below exactly (names, parameter order, types). You may add private
   members and extra public members, not change or remove the listed ones.
 - Conventions (units, axes, heading, steer sign, determinism) are at the top of `src/types.ts`.
-- Import Babylon from the barrel: `import { Vector3, ... } from "@babylonjs/core"` (avoids
-  missing side-effect imports). Use `import type` for type-only imports between our modules
+- Import Babylon per module: `import { Vector3 } from "@babylonjs/core/Maths/math.vector"`, never the
+  barrel `@babylonjs/core` (it pulls in all of Babylon). Scene components and engine extensions the barrel
+  used to register live in `src/babylonSideEffects.ts` (a "not a function" error usually means a missing
+  import there). Use `import type` for type-only imports between our modules
   (there are intentional circular type references).
 - Babylon is v9.38, TypeScript 7 strict with `noUnusedLocals`/`noUnusedParameters`. When unsure
   of an API, read the `.d.ts` in `node_modules/@babylonjs/core` instead of guessing.
@@ -76,8 +86,10 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
 5. physics step: `(scene.getPhysicsEngine() as any)._step(dt)` (Havok syncs bodies to nodes)
 6. `car.postPhysics()` for every car, `raceManager.update(dt)`, `time += dt`, `tick++`
 
-The browser render loop accumulates real time and runs 0..4 ticks per frame (when
-`realtime` is on), then updates camera, particles, HUD and renders. `debug.advance()` runs
+The browser render loop gets a vsync-aligned frame time from `FrameClock` (`src/app/FrameClock.ts`),
+accumulates it in `SimLoop` and runs 0..4 ticks per frame (when `realtime` is on). Then it places each
+car and weapon at its render pose between the last two ticks (`SimLoop.alpha`, `Car.applyRenderPose`,
+`Weapon.applyRenderPose`), updates camera, particles, HUD and renders. `debug.advance()` runs
 ticks only. Presentation (camera, particles, HUD, post-processing, wheel visuals interpolation)
 is never needed for the sim to be correct.
 

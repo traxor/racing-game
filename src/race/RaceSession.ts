@@ -217,7 +217,7 @@ export class RaceSession implements GameContext {
     if (opts.replica) {
       this.specs = [...opts.replica.racers]
         .sort((a, b) => a.index - b.index)
-        .map((r) => ({ name: r.name, control: "external" as const, color: r.color }));
+        .map((r) => ({ name: r.name, control: "external" as const, color: r.color, carClass: r.carClass }));
     } else {
       this.specs = opts.racers && opts.racers.length > 0 ? opts.racers : DEFAULT_RACERS;
     }
@@ -265,7 +265,14 @@ export class RaceSession implements GameContext {
         : i === 0
           ? PLAYER_COLOR
           : RACER_COLORS[(i - 1) % RACER_COLORS.length]!;
-      const car = new Car(scene, { name: spec.name, spot: track.gridSpot(i), color: c, role: "racer", env });
+      const car = new Car(scene, {
+        name: spec.name,
+        spot: track.gridSpot(i),
+        color: c,
+        role: "racer",
+        env,
+        carClass: spec.carClass,
+      });
       this.racers.push(car);
       this.cars.push(car);
       this.carColors.push(c);
@@ -294,6 +301,14 @@ export class RaceSession implements GameContext {
       }
     }
     if (this.env) for (const c of this.cars) c.setPaintEnvScale(this.env.paintEnvScale);
+    // the sky as a real reflection map once it is loaded (cars without the probe, and every non-probe material)
+    const skyEnv = this.env;
+    if (skyEnv && !this.headless)
+      void skyEnv.ready.then(() => {
+        if (this.disposed) return;
+        const tex = skyEnv.reflectionEnv();
+        for (const c of this.cars) c.setEnvironmentTexture(tex);
+      });
 
     for (const p of this.track.pickupSpots) this.pickups.push(new PickupBox(this, p));
     for (const s of this.track.boostPadSpots) this.boostPads.push(new BoostPad(this, s));
@@ -600,7 +615,12 @@ export class RaceSession implements GameContext {
       case "local":
         return this.input ? this.input.poll() : { ...NEUTRAL_INPUT };
       case "autopilot":
-        return autopilotInput(car, this.track, ctl.spec.autopilotSpeedKmh ?? TUNING.autopilot.targetSpeedKmh);
+        return autopilotInput(
+          car,
+          this.track,
+          ctl.spec.autopilotSpeedKmh ?? TUNING.autopilot.targetSpeedKmh,
+          ctl.spec.autopilotLateralAccel,
+        );
       case "external":
         return queued;
     }
@@ -717,7 +737,7 @@ export class RaceSession implements GameContext {
       speedKmh: view.speedKmh,
       health: view.health,
       damage: view.damage,
-      maxHealth: TUNING.damage.maxHealth,
+      maxHealth: view.spec.damage.maxHealth,
       wrecked: view.wrecked,
       wreckRespawnIn: view.wrecked ? view.hp.wreckLeft : 0,
       waterDepth: view.waterDepth,

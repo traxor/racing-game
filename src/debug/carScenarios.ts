@@ -1,0 +1,890 @@
+// Car class scenarios ("cars: ..." per-class measurements and role checks, "balance: ..." lap matrix). Headless only
+// (npm run sim, filter "cars" / "balance"): one RaceSession per class on the test oval for the measurements, one per
+// class and map for the laps. Deterministic: fixed ticks, fixed seeds, no wall clock in any number.
+import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { TUNING } from "../config/tuning";
+import { getMap } from "../maps";
+import { RaceSession } from "../race/RaceSession";
+import type { DebugApi, DebugSnapshot, RacerSpec } from "../types";
+import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
+import { dominatedPairs, expectedUnderFire, rankLowToHigh, relativeSpread } from "./balanceMath";
+import type { BalanceMetric } from "./balanceMath";
+import type { Check, ScenarioResult } from "./scenarios";
+
+const T = TUNING;
+const DT = T.sim.fixedDt;
+const G = Math.abs(T.sim.gravity);
+const R = T.track.turnRadius;
+
+class Rec {
+  readonly checks: Check[] = [];
+  range(name: string, value: number, min: number, max: number): void {
+    this.checks.push({
+      name,
+      ok: Number.isFinite(value) && value >= min && value <= max,
+      value: value.toFixed(3),
+      expect: `${min} .. ${max}`,
+    });
+  }
+  ok(name: string, cond: boolean, value = String(cond), expect = "true"): void {
+    this.checks.push({ name, ok: cond, value, expect });
+  }
+}
+
+// ------------------------------------------------------------------ intended class numbers (role checks)
+// Each class: [min, max] of the measured value. A tuning edit that breaks a class role leaves its range.
+interface Expect {
+  accel0100: [number, number]; // s
+  skidpad: [number, number]; // steady-state lateral acceleration, m/s^2
+  braking: [number, number]; // m, 100 -> 0 km/h
+  boosted: [number, number]; // km/h peak over a boost pad run
+  offRoad: [number, number]; // km/h top speed with all wheels off the road
+  wall80: [number, number]; // HP lost hitting the boundary wall at 80 km/h
+  knockUp: [number, number]; // m peak height gain after a direct missile hit (stationary car)
+  topSpeed: [number, number]; // km/h, flat top speed (also within +-2 of maxSpeedKmh)
+}
+const EXPECT: Record<CarClassId, Expect> = {
+  striker: {
+    accel0100: [2.45, 2.8],
+    skidpad: [20.5, 22.5],
+    braking: [18.5, 20.7],
+    boosted: [243, 255],
+    offRoad: [105, 115],
+    wall80: [34, 47],
+    knockUp: [1.1, 1.8],
+    topSpeed: [188, 192],
+  },
+  bulwark: {
+    accel0100: [3.0, 3.35],
+    skidpad: [19.8, 21.1],
+    braking: [18, 20.4],
+    boosted: [229, 241],
+    offRoad: [110, 120],
+    wall80: [48, 66],
+    knockUp: [0.8, 1.4],
+    topSpeed: [178, 182],
+  },
+  wasp: {
+    accel0100: [2.15, 2.4],
+    skidpad: [21.5, 22.6],
+    braking: [17.3, 19.5],
+    boosted: [231, 243],
+    offRoad: [120, 130],
+    wall80: [49, 66],
+    knockUp: [1.7, 2.6],
+    topSpeed: [176, 180],
+  },
+  lance: {
+    accel0100: [2.65, 2.95],
+    skidpad: [17.5, 19.5],
+    braking: [17.7, 19.9],
+    boosted: [259, 272],
+    offRoad: [90, 100],
+    wall80: [65, 75.5],
+    knockUp: [1.2, 2.0],
+    topSpeed: [204, 208],
+  },
+};
+
+// ------------------------------------------------------------------ session + driving helpers
+
+interface Ctx {
+  engine: NullEngine;
+  wasmBinary: ArrayBuffer;
+}
+
+async function makeSession(ctx: Ctx, mapId: string, racers: RacerSpec[]): Promise<RaceSession> {
+  return RaceSession.create({
+    engine: ctx.engine,
+    map: getMap(mapId)!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers,
+  });
+}
+
+/** Per-tick stepping with a callback; returns the last snapshot. Stops early when `each` returns true. */
+function ticks(d: DebugApi, seconds: number, each?: (s: DebugSnapshot, t: number) => boolean | void): DebugSnapshot {
+  let s = d.snapshot();
+  const n = Math.round(seconds / DT);
+  for (let i = 1; i <= n; i++) {
+    s = d.advance(DT);
+    if (each?.(s, i * DT)) break;
+  }
+  return s;
+}
+
+const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
+
+/** Speed hold: throttle / brake towards `kmh`. */
+function holdSpeed(speedKmh: number, kmh: number): { throttle: number; brake: number } {
+  const err = kmh - speedKmh;
+  return err >= 0
+    ? { throttle: clamp(err / 8 + 0.15, 0, 1), brake: 0 }
+    : { throttle: 0, brake: clamp(-err / 20, 0, 1) };
+}
+
+const wrapAngle = (a: number): number => {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+};
+
+// ------------------------------------------------------------------ per-class measurements
+
+export interface ClassStats {
+  cls: CarClassId;
+  restY: number;
+  restBounce: number; // m, y range over the last second of the rest settle
+  restUpY: number;
+  restGrounded: number;
+  accel0100: number; // s
+  topSpeed: number; // km/h, mean over the last second of a flat run
+  skidpad: number; // m/s^2, best steady-state lateral acceleration over a speed sweep
+  skidpadKmh: number; // speed at which the best was reached
+  braking: number; // m
+  boosted: number; // km/h
+  offRoad: number; // km/h
+  missile: { hpLoss: number; knockUp: number; dv: number; rearPart: number };
+  wall80: { hpLoss: number; parts: number; speedKmh: number };
+}
+
+const OPEN_Z = -200; // open infield, driving +Z
+
+function rest(d: DebugApi): Pick<ClassStats, "restY" | "restBounce" | "restUpY" | "restGrounded"> {
+  d.reset();
+  d.setInput(null);
+  d.advance(2);
+  let lo = Infinity;
+  let hi = -Infinity;
+  const s = ticks(d, 1, (x) => {
+    lo = Math.min(lo, x.player.pos[1]);
+    hi = Math.max(hi, x.player.pos[1]);
+  });
+  return { restY: s.player.pos[1], restBounce: hi - lo, restUpY: s.player.upY, restGrounded: s.player.wheelsGrounded };
+}
+
+function accel0100(d: DebugApi): number {
+  d.reset();
+  d.teleport(0, OPEN_Z, 0, 0);
+  d.advance(0.5); // settle
+  d.setInput({ throttle: 1 });
+  let t100 = -1;
+  let prev = d.snapshot().player.speedKmh;
+  ticks(d, 8, (s, t) => {
+    const v = s.player.speedKmh;
+    if (v >= 100) {
+      t100 = t - DT + (DT * (100 - prev)) / (v - prev);
+      return true;
+    }
+    prev = v;
+    return false;
+  });
+  d.setInput(null);
+  return t100;
+}
+
+function topSpeed(d: DebugApi, maxKmh: number): number {
+  d.reset();
+  d.teleport(0, OPEN_Z, 0, (maxKmh * 0.97) / 3.6);
+  d.setInput({ throttle: 1 });
+  let sum = 0;
+  let n = 0;
+  ticks(d, 4, (s, t) => {
+    if (t > 3) {
+      sum += s.player.speedKmh;
+      n++;
+    }
+  });
+  d.setInput(null);
+  return sum / n;
+}
+
+function skidpad(d: DebugApi): { accel: number; kmh: number } {
+  let best = { accel: 0, kmh: 0 };
+  for (const kmh of [40, 55, 70, 85, 100]) {
+    d.reset();
+    d.teleport(-30, -20, 0, kmh / 3.6);
+    let prevHeading = 0;
+    let sumV = 0;
+    let turned = 0;
+    let n = 0;
+    ticks(d, 4.5, (s, t) => {
+      const hold = holdSpeed(s.player.speedKmh, kmh);
+      d.setInput({ ...hold, steer: 1 });
+      if (t > 3) {
+        sumV += s.player.speedKmh / 3.6;
+        turned += wrapAngle(s.player.heading - prevHeading);
+        n++;
+      }
+      prevHeading = s.player.heading;
+    });
+    d.setInput(null);
+    const accel = Math.abs((sumV / n) * (turned / (n * DT)));
+    if (accel > best.accel) best = { accel, kmh };
+  }
+  return best;
+}
+
+function braking(d: DebugApi): number {
+  d.reset();
+  d.teleport(0, OPEN_Z, 0, 100 / 3.6);
+  d.advance(0.2);
+  const start = d.snapshot().player.pos;
+  d.setInput({ brake: 1 });
+  let stopped = d.snapshot();
+  ticks(d, 8, (s) => {
+    stopped = s;
+    return s.player.speedKmh < 1;
+  });
+  d.setInput(null);
+  return Math.hypot(stopped.player.pos[0] - start[0], stopped.player.pos[2] - start[2]);
+}
+
+function boosted(d: DebugApi, maxKmh: number): number {
+  d.reset();
+  const pad = d.snapshot().boostPads[0]!;
+  const fx = Math.sin(pad.heading);
+  const fz = Math.cos(pad.heading);
+  d.teleport(pad.pos[0] - fx * 60, pad.pos[2] - fz * 60, pad.heading, (maxKmh * 0.95) / 3.6);
+  d.setInput({ throttle: 1 });
+  let peak = 0;
+  ticks(d, 4, (s) => {
+    peak = Math.max(peak, s.player.speedKmh);
+  });
+  d.setInput(null);
+  return peak;
+}
+
+function offRoad(d: DebugApi): number {
+  d.reset();
+  d.teleport(R + T.track.halfWidth + 14, -140, 0, 0);
+  d.setInput({ throttle: 1 });
+  let peak = 0;
+  ticks(d, 11, (s) => {
+    peak = Math.max(peak, s.player.speedKmh);
+  });
+  d.setInput(null);
+  return peak;
+}
+
+function missileHit(d: DebugApi): ClassStats["missile"] {
+  d.reset();
+  d.advance(2);
+  const y0 = d.snapshot().player.pos[1];
+  const h0 = d.snapshot().player.health;
+  d.missileHit(0, 180);
+  let peakY = y0;
+  let peakV = 0;
+  ticks(d, 2.5, (s) => {
+    peakY = Math.max(peakY, s.player.pos[1]);
+    peakV = Math.max(peakV, s.player.speedKmh / 3.6);
+  });
+  const s = d.snapshot();
+  return { hpLoss: h0 - s.player.health, knockUp: peakY - y0, dv: peakV, rearPart: s.player.damage.rear ?? 0 };
+}
+
+function wallHit(d: DebugApi, kmh: number): ClassStats["wall80"] {
+  const D = getMap("test-oval")!.boundary.distance;
+  const wallX = R + T.track.halfWidth + D;
+  d.reset();
+  d.teleport(wallX - 45, -80, Math.PI / 2, kmh / 3.6);
+  let minHp = d.snapshot().player.health;
+  let atImpact = kmh;
+  let prevV = kmh;
+  const hp0 = minHp;
+  ticks(d, 5, (s) => {
+    d.setInput({ ...holdSpeed(s.player.speedKmh, kmh), steer: 0 });
+    if (s.player.health < minHp) {
+      if (minHp === hp0) atImpact = prevV;
+      minHp = s.player.health;
+    }
+    prevV = s.player.speedKmh;
+  });
+  const s = d.snapshot();
+  d.setInput(null);
+  const parts = Object.values(s.player.damage).reduce((a, b) => a + b, 0);
+  return { hpLoss: hp0 - minHp, parts, speedKmh: atImpact };
+}
+
+async function measureClass(ctx: Ctx, cls: CarClassId): Promise<ClassStats> {
+  const session = await makeSession(ctx, "test-oval", [{ name: "P", control: "local", carClass: cls }]);
+  try {
+    const d = session.debug;
+    const spec = resolveCarSpec(cls);
+    const sk = skidpad(d);
+    const stats: ClassStats = {
+      cls,
+      ...rest(d),
+      accel0100: accel0100(d),
+      topSpeed: topSpeed(d, spec.maxSpeedKmh),
+      skidpad: sk.accel,
+      skidpadKmh: sk.kmh,
+      braking: braking(d),
+      boosted: boosted(d, spec.maxSpeedKmh),
+      offRoad: offRoad(d),
+      missile: missileHit(d),
+      wall80: wallHit(d, 80),
+    };
+    d.reset();
+    return stats;
+  } finally {
+    session.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ T-bone: bulwark into wasp
+
+export interface TBone {
+  bulwarkLoss: number;
+  waspLoss: number;
+  bulwarkParts: number;
+  waspParts: number;
+}
+
+async function tbone(ctx: Ctx): Promise<TBone> {
+  const session = await makeSession(ctx, "test-oval", [
+    { name: "B", control: "external", carClass: "bulwark" },
+    { name: "W", control: "external", carClass: "wasp" },
+  ]);
+  try {
+    const d = session.debug;
+    d.reset();
+    // wasp parked across the open infield, bulwark arriving from its left side at 100 km/h
+    d.teleportCar(1, 0, -150, 0, 0);
+    d.teleportCar(0, -35, -150, Math.PI / 2, 100 / 3.6);
+    d.setRacerInput(0, { throttle: 0, brake: 0, steer: 0 });
+    d.setRacerInput(1, { throttle: 0, brake: 0, steer: 0 });
+    d.advance(3);
+    const s = d.snapshot();
+    const [b, w] = [s.racers[0]!, s.racers[1]!];
+    const sum = (x: Record<string, number>): number => Object.values(x).reduce((a, c) => a + c, 0);
+    return {
+      bulwarkLoss: resolveCarSpec("bulwark").damage.maxHealth - b.health,
+      waspLoss: resolveCarSpec("wasp").damage.maxHealth - w.health,
+      bulwarkParts: sum(b.damage),
+      waspParts: sum(w.damage),
+    };
+  } finally {
+    session.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ balance laps
+
+export const BALANCE_MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon"] as const;
+type BalanceMap = (typeof BALANCE_MAPS)[number];
+/** Typical clean lap (s) of the limit autopilot per map (all four classes land within ~1 s of these): the under-fire
+ *  hit times are fractions of it, the same race times for every class. */
+const REFERENCE_LAP: Record<BalanceMap, number> = { "test-oval": 28, "pinewood-ridge": 71, "sunset-canyon": 72 };
+/** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference
+ *  lap, so the same race times for every class; a wreck and its respawn count in the lap time. */
+export const FIRE_AT = [0.25, 0.5, 0.75];
+/** A balance lap is abandoned (time -1) after this multiple of the map's reference lap. */
+const LAP_CAP_FACTOR = 4;
+/** The limit autopilot's cornering limit is this share of the class's measured skidpad lateral acceleration ... */
+export const LIMIT_FACTOR = 0.92;
+/** ... but the autopilot follows the line cleanly only up to about this (m/s^2): above ~15 the heavy class leaves the
+ *  road and hits things on the hill maps. So one common factor, min(LIMIT_FACTOR, LIMIT_CAP / best skidpad of any class),
+ *  scales every class's measured value: the ordering and ratios between classes stay as measured. */
+export const LIMIT_CAP = 13.5;
+/** The measured wrecks happen at these fractions of the reference lap (one lap each, the cost is the mean). */
+const WRECK_AT = [0.2, 0.4, 0.6, 0.8];
+/** Hits per lap in the expected-cost model (the same for every class). */
+export const MODEL_HITS = 3;
+const LAP_STEP = 3 * DT;
+
+interface LapRun {
+  time: number; // s, -1 = not finished
+  wrecks: number;
+  hits: number;
+  minUp: number;
+}
+
+function lapRun(d: DebugApi, mapId: BalanceMap, mode: "clean" | "fire" | "wreck", wreckFraction = 0.5): LapRun {
+  const fire = mode === "fire";
+  let wreckPending = mode === "wreck";
+  const hitTimes = fire ? FIRE_AT.map((f) => f * REFERENCE_LAP[mapId]) : [];
+  const cap = REFERENCE_LAP[mapId] * LAP_CAP_FACTOR;
+  d.reset({ laps: 1 });
+  let next = 0;
+  let wrecks = 0;
+  let wasWrecked = false;
+  let minUp = 1;
+  let time = -1;
+  let s = d.snapshot();
+  // The lap time is when the cumulative forward progress along the track (wrap-safe, backwards counts negative, a
+  // wreck's respawn at the last gate counts as the distance lost) reaches one lap. Not the lap counter: a hit that
+  // spins a car off the road can miss a gate, and an invalid lap would then cost a whole second lap.
+  let last = s.progress;
+  let cum = 0;
+  while (s.raceTime < cap) {
+    if (wreckPending && s.raceTime >= wreckFraction * REFERENCE_LAP[mapId]) {
+      d.setHealth(0); // a deterministic wreck at a fixed race time
+      wreckPending = false;
+    }
+    if (next < hitTimes.length && s.raceTime >= hitTimes[next]!) {
+      d.missileHit(0, 180);
+      next++;
+    }
+    s = d.advance(LAP_STEP);
+    if (s.player.wrecked && !wasWrecked) wrecks++;
+    wasWrecked = s.player.wrecked;
+    minUp = Math.min(minUp, s.player.upY);
+    let dp = s.progress - last;
+    if (dp < -0.5) dp += 1;
+    else if (dp > 0.5) dp -= 1;
+    cum += dp;
+    last = s.progress;
+    if (cum >= 1) {
+      time = s.raceTime;
+      break;
+    }
+  }
+  return { time, wrecks, hits: next, minUp };
+}
+
+export interface ClassLaps {
+  clean: Record<BalanceMap, LapRun>;
+  /** Informational: simulated 3-hit laps (chaotic, no assertions). */
+  fire: Record<BalanceMap, LapRun>;
+  /** Clean lap with one deterministic wreck: the extra seconds are this class's wreck cost on that map. */
+  wreck: Record<BalanceMap, LapRun[]>;
+}
+
+async function balanceClass(ctx: Ctx, cls: CarClassId, lateralAccel: number): Promise<ClassLaps> {
+  const spec = resolveCarSpec(cls);
+  const out = { clean: {}, fire: {}, wreck: {} } as ClassLaps;
+  for (const mapId of BALANCE_MAPS) {
+    const session = await makeSession(ctx, mapId, [
+      {
+        name: cls,
+        control: "autopilot",
+        carClass: cls,
+        autopilotSpeedKmh: spec.maxSpeedKmh,
+        autopilotLateralAccel: lateralAccel,
+      },
+    ]);
+    try {
+      out.clean[mapId] = lapRun(session.debug, mapId, "clean");
+      out.fire[mapId] = lapRun(session.debug, mapId, "fire");
+      out.wreck[mapId] = WRECK_AT.map((fr) => lapRun(session.debug, mapId, "wreck", fr));
+    } finally {
+      session.dispose();
+    }
+  }
+  return out;
+}
+
+export const BALANCE_METRICS: readonly BalanceMetric[] = [
+  ...BALANCE_MAPS.map((m) => ({ key: `clean ${m}`, lowerIsBetter: true })),
+  ...BALANCE_MAPS.map((m) => ({ key: `under fire ${m}`, lowerIsBetter: true })),
+  { key: "effective HP", lowerIsBetter: false },
+  { key: "off-road top speed", lowerIsBetter: false },
+  { key: "0-100", lowerIsBetter: true },
+];
+
+// ------------------------------------------------------------------ the scenario set
+
+const f = (x: number, n = 2): string => x.toFixed(n);
+
+interface UnderFireModel {
+  meanHit: number;
+  maxHit: number;
+  wreckCost: Record<BalanceMap, number>;
+  expected: Record<BalanceMap, number>;
+}
+
+function formatTable(
+  stats: Record<CarClassId, ClassStats>,
+  laps: Record<CarClassId, ClassLaps> | null,
+  model?: Record<CarClassId, UnderFireModel>,
+): string[] {
+  const lines: string[] = [];
+  const cols = [...CAR_CLASSES];
+  const row = (label: string, cell: (c: CarClassId) => string): void => {
+    lines.push(`    ${label.padEnd(30)}${cols.map((c) => cell(c).padStart(11)).join("")}`);
+  };
+  lines.push(`    ${"".padEnd(30)}${cols.map((c) => c.padStart(11)).join("")}`);
+  row("0-100 km/h (s)", (c) => f(stats[c].accel0100));
+  row("flat top speed (km/h)", (c) => f(stats[c].topSpeed, 1));
+  row("skidpad lateral (m/s^2)", (c) => f(stats[c].skidpad));
+  row("skidpad lateral (g @ 14)", (c) => f(stats[c].skidpad / G));
+  row("skidpad best speed (km/h)", (c) => String(stats[c].skidpadKmh));
+  row("100-0 braking (m)", (c) => f(stats[c].braking, 1));
+  row("boosted peak (km/h)", (c) => f(stats[c].boosted, 1));
+  row("off-road top speed (km/h)", (c) => f(stats[c].offRoad, 1));
+  row("missile HP loss", (c) => f(stats[c].missile.hpLoss));
+  row("missile knock-up (m)", (c) => f(stats[c].missile.knockUp));
+  row("missile peak speed (m/s)", (c) => f(stats[c].missile.dv));
+  row("wall 80 km/h HP loss", (c) => f(stats[c].wall80.hpLoss));
+  row("wall 80 km/h parts sum", (c) => f(stats[c].wall80.parts, 1));
+  row("effective HP", (c) => f(effectiveHp(c), 1));
+  row("missiles to wreck", (c) => String(missilesToWreck(c)));
+  if (laps) {
+    for (const m of BALANCE_MAPS) row(`clean lap ${m}`, (c) => f(laps[c].clean[m].time));
+    if (model) {
+      row("HP lost per hit, mean (80-160 km/h)", (c) => f(model[c].meanHit));
+      row("HP lost per hit, max", (c) => f(model[c].maxHit));
+      row(`expected wrecks, ${MODEL_HITS} hits per lap`, (c) =>
+        f((MODEL_HITS * model[c].meanHit) / resolveCarSpec(c).damage.maxHealth),
+      );
+      for (const m of BALANCE_MAPS) row(`wreck cost ${m} (s)`, (c) => f(model[c].wreckCost[m]));
+      for (const m of BALANCE_MAPS) row(`under fire (model) ${m}`, (c) => f(model[c].expected[m]));
+    }
+    for (const m of BALANCE_MAPS)
+      row(`simulated 3 hits ${m} (info)`, (c) => `${f(laps[c].fire[m].time)}${laps[c].fire[m].wrecks ? "*" : ""}`);
+    lines.push("    (simulated laps are informational and chaotic: * = wrecked at least once; no assertions)");
+  }
+  return lines;
+}
+
+const effectiveHp = (c: CarClassId): number => {
+  const d = resolveCarSpec(c).damage;
+  return d.maxHealth / d.armor;
+};
+const missilesToWreck = (c: CarClassId): number => {
+  const d = resolveCarSpec(c).damage;
+  return Math.ceil(d.maxHealth / (T.damage.missileDamage * d.armor) - 1e-9);
+};
+
+// ------------------------------------------------------------------ one hit survives (tumble damage cap)
+
+/** HP lost by one direct missile hit on a full-health car driving straight at `kmh` (hit from `angleDeg`), and whether it wrecked. */
+async function hitSurvival(ctx: Ctx, cls: CarClassId): Promise<{ label: string; loss: number; wrecked: boolean }[]> {
+  const session = await makeSession(ctx, "test-oval", [{ name: "P", control: "local", carClass: cls }]);
+  const out: { label: string; loss: number; wrecked: boolean }[] = [];
+  try {
+    const d = session.debug;
+    for (const kmh of [80, 120, 160]) {
+      for (const angle of [180, 135, 225, 90, 270]) {
+        d.reset();
+        d.teleport(0, -265, 0, kmh / 3.6);
+        d.advance(0.3);
+        const hp0 = d.snapshot().player.health;
+        d.missileHit(0, angle);
+        let wrecked = false;
+        let minHp = hp0;
+        ticks(d, 6, (s) => {
+          d.setInput({ ...holdSpeed(s.player.speedKmh, kmh), steer: 0 });
+          wrecked ||= s.player.wrecked;
+          minHp = Math.min(minHp, s.player.health);
+        });
+        d.setInput(null);
+        out.push({ label: `${kmh} km/h from ${angle} deg`, loss: hp0 - minHp, wrecked });
+      }
+    }
+    d.reset();
+  } finally {
+    session.dispose();
+  }
+  return out;
+}
+
+export const CAR_SCENARIO_NAMES = [
+  "cars: one missile hit never wrecks",
+  ...CAR_CLASSES.map((c) => `cars: ${c} stats`),
+  "cars: missile hit across classes",
+  "cars: bulwark T-bone wasp",
+  "cars: class roles",
+  "balance: clean laps",
+  "balance: under fire (expected cost)",
+  "balance: no dominance",
+];
+
+/** Runs the cars:/balance: scenarios whose names match `filter` (nothing when none match). */
+export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false): Promise<ScenarioResult[]> {
+  const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
+  const wanted = CAR_SCENARIO_NAMES.filter(want);
+  if (wanted.length === 0) return [];
+  const needBalance = wanted.some((n) => n.startsWith("balance:"));
+  const results: ScenarioResult[] = [];
+  const emit = (name: string, rec: Rec, error?: string): void => {
+    if (want(name)) results.push({ name, ok: !error && rec.checks.every((c) => c.ok), checks: rec.checks, error });
+  };
+  const guard = async (name: string, fn: (rec: Rec) => void | Promise<void>): Promise<void> => {
+    const rec = new Rec();
+    let error: string | undefined;
+    try {
+      await fn(rec);
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    }
+    emit(name, rec, error);
+  };
+
+  const stats = {} as Record<CarClassId, ClassStats>;
+  for (const c of CAR_CLASSES) stats[c] = await measureClass(ctx, c);
+  const tb = await tbone(ctx);
+  const survival = {} as Record<CarClassId, Awaited<ReturnType<typeof hitSurvival>>>;
+  for (const c of CAR_CLASSES) survival[c] = await hitSurvival(ctx, c);
+
+  for (const c of CAR_CLASSES) {
+    await guard(`cars: ${c} stats`, (r) => {
+      const s = stats[c];
+      const spec = resolveCarSpec(c);
+      const e = EXPECT[c];
+      r.range("rest: ride height y (m)", s.restY, 0.25, 1.2);
+      r.range("rest: y range over 1 s (no bouncing, m)", s.restBounce, 0, 0.004);
+      r.range("rest: upY", s.restUpY, 0.995, 1);
+      r.range("rest: wheels grounded", s.restGrounded, 4, 4);
+      r.range("0-100 km/h (s)", s.accel0100, ...e.accel0100);
+      r.range("flat top speed vs maxSpeedKmh (km/h)", s.topSpeed - spec.maxSpeedKmh, -2, 2);
+      r.range("flat top speed role range (km/h)", s.topSpeed, ...e.topSpeed);
+      r.range("skidpad lateral acceleration (m/s^2)", s.skidpad, ...e.skidpad);
+      r.range("100-0 km/h braking distance (m)", s.braking, ...e.braking);
+      r.range("boosted peak (km/h)", s.boosted, ...e.boosted);
+      r.range("boosted peak above flat top speed (km/h)", s.boosted - spec.maxSpeedKmh, 12, 90);
+      r.range("off-road top speed (km/h)", s.offRoad, ...e.offRoad);
+      r.range(
+        "missile HP loss = missileDamage x armor",
+        s.missile.hpLoss - T.damage.missileDamage * spec.damage.armor,
+        -0.01,
+        0.01,
+      );
+      r.range("missile knock-up height (m)", s.missile.knockUp, ...e.knockUp);
+      r.range("wall hit: speed at impact (km/h)", s.wall80.speedKmh, 70, 90);
+      r.range("wall hit 80 km/h: HP lost (hit + parts reach the pool)", s.wall80.hpLoss, ...e.wall80);
+      r.range("wall hit 80 km/h: some part damage", s.wall80.parts, 1, 600);
+    });
+  }
+
+  await guard("cars: one missile hit never wrecks", (r) => {
+    for (const c of CAR_CLASSES) {
+      const armor = resolveCarSpec(c).damage.armor;
+      for (const h of survival[c]) {
+        r.ok(`${c} ${h.label}: not wrecked`, !h.wrecked, String(h.wrecked), "false");
+        // striker: ~35-45 HP; the others the same x their armor, with a little more room for the heavier tumbles
+        r.range(
+          `${c} ${h.label}: HP lost`,
+          h.loss,
+          (T.damage.missileDamage - 0.01) * armor,
+          (c === "striker" ? 45 : 56) * armor,
+        );
+      }
+    }
+  });
+
+  await guard("cars: missile hit across classes", (r) => {
+    const m = (c: CarClassId): ClassStats["missile"] => stats[c].missile;
+    r.range("lighter flies further: wasp >= striker (m)", m("wasp").knockUp - m("striker").knockUp, 0.01, 99);
+    r.range("lighter flies further: striker >= bulwark (m)", m("striker").knockUp - m("bulwark").knockUp, 0.01, 99);
+    r.range("heavy flies least: lance >= bulwark (m)", m("lance").knockUp - m("bulwark").knockUp, 0.01, 99);
+    r.range("wasp launch speed > bulwark's (m/s)", m("wasp").dv - m("bulwark").dv, 0.3, 99);
+    r.range("wasp armor: HP loss below striker's", m("striker").hpLoss - m("wasp").hpLoss, 3, 99);
+    r.range("lance takes more than striker", m("lance").hpLoss - m("striker").hpLoss, 1, 99);
+    r.range("missiles to wreck: bulwark >= 4", missilesToWreck("bulwark"), 4, 99);
+    r.range("missiles to wreck: lance no more than striker", missilesToWreck("lance"), 1, missilesToWreck("striker"));
+  });
+
+  await guard("cars: bulwark T-bone wasp", (r) => {
+    r.range("bulwark takes some damage (HP)", tb.bulwarkLoss, 0.5, 99);
+    r.range("wasp HP loss <= 2.5 x bulwark's", tb.waspLoss / Math.max(tb.bulwarkLoss, 1e-9), 0, 2.5);
+    r.range("wasp takes a real hit (HP)", tb.waspLoss, 3, 85);
+    r.range("bulwark part damage", tb.bulwarkParts, 0.1, 999);
+    r.range("wasp part damage", tb.waspParts, 0.1, 999);
+  });
+
+  await guard("cars: class roles", (r) => {
+    const by = (k: (s: ClassStats) => number): Record<string, number> =>
+      Object.fromEntries(CAR_CLASSES.map((c) => [c, k(stats[c])]));
+    const top = by((s) => s.topSpeed);
+    const grip = by((s) => s.skidpad);
+    const acc = by((s) => s.accel0100);
+    const off = by((s) => s.offRoad);
+    const boost = by((s) => s.boosted);
+    const first = (v: Record<string, number>, hi: boolean): string =>
+      rankLowToHigh(v)[hi ? CAR_CLASSES.length - 1 : 0]!;
+    r.ok("lance: highest flat top speed", first(top, true) === "lance", first(top, true), "lance");
+    r.ok("lance: highest boosted speed", first(boost, true) === "lance", first(boost, true), "lance");
+    r.ok("wasp: best skidpad grip", first(grip, true) === "wasp", first(grip, true), "wasp");
+    r.ok("wasp: best 0-100", first(acc, false) === "wasp", first(acc, false), "wasp");
+    r.ok("wasp: best off-road top speed", first(off, true) === "wasp", first(off, true), "wasp");
+    const wall = by((s) => s.wall80.hpLoss);
+    r.ok(
+      "bulwark: least HP lost in the wall hit among the new classes",
+      wall.bulwark! < wall.wasp! && wall.bulwark! < wall.lance!,
+      String(wall.bulwark),
+      "below wasp and lance",
+    );
+    r.ok(
+      "bulwark: skidpad at least 3% below striker's",
+      grip.bulwark! <= grip.striker! * 0.97,
+      `${grip.bulwark} vs ${grip.striker}`,
+      "<= 0.97 x striker",
+    );
+    r.ok(
+      "bulwark: most effective HP",
+      CAR_CLASSES.every((c) => effectiveHp("bulwark") >= effectiveHp(c)),
+      "",
+      "bulwark max",
+    );
+    r.ok("lance: least off-road speed", first(off, false) === "lance", first(off, false), "lance");
+    r.ok(
+      "lance and wasp: the two lowest effective HP",
+      effectiveHp("lance") < effectiveHp("striker") &&
+        effectiveHp("wasp") < effectiveHp("striker") &&
+        effectiveHp("lance") < effectiveHp("bulwark") &&
+        effectiveHp("wasp") < effectiveHp("bulwark"),
+      `${effectiveHp("lance").toFixed(1)} / ${effectiveHp("wasp").toFixed(1)}`,
+      "below striker and bulwark",
+    );
+  });
+
+  if (!needBalance) {
+    if (verbose) for (const l of formatTable(stats, null)) console.log(l);
+    return results;
+  }
+
+  // The limit autopilot: top speed = the class's maxSpeedKmh, cornering limit = LIMIT_FACTOR x its measured skidpad
+  // lateral acceleration (skidpad() above, on the open infield), so a class corners as fast as it can grip.
+  const laps = {} as Record<CarClassId, ClassLaps>;
+  const factor = Math.min(LIMIT_FACTOR, LIMIT_CAP / Math.max(...CAR_CLASSES.map((c) => stats[c].skidpad)));
+  for (const c of CAR_CLASSES) laps[c] = await balanceClass(ctx, c, stats[c].skidpad * factor);
+
+  const cleanOf = (m: BalanceMap): Record<string, number> =>
+    Object.fromEntries(CAR_CLASSES.map((c) => [c, laps[c].clean[m].time]));
+  // Wreck cost per map: the mean extra lap time of a wreck over all classes and wreck times. It is a property of the
+  // map (gate spacing, how fast the respawn point can be left again): per class it is dominated by how far the car
+  // happened to be from its last gate, which would be noise, not class balance.
+  const meanWreckCost = {} as Record<BalanceMap, number>;
+  for (const m of BALANCE_MAPS) {
+    let sum = 0;
+    for (const c of CAR_CLASSES) {
+      for (const w of laps[c].wreck[m]) sum += w.time - laps[c].clean[m].time;
+    }
+    meanWreckCost[m] = sum / (CAR_CLASSES.length * WRECK_AT.length);
+  }
+  const model = {} as Record<CarClassId, UnderFireModel>;
+  for (const c of CAR_CLASSES) {
+    const losses = survival[c].map((h) => h.loss);
+    const meanHit = losses.reduce((a, b) => a + b, 0) / losses.length;
+    const wreckCost = {} as Record<BalanceMap, number>;
+    const expected = {} as Record<BalanceMap, number>;
+    for (const m of BALANCE_MAPS) {
+      wreckCost[m] = meanWreckCost[m];
+      expected[m] = expectedUnderFire(
+        laps[c].clean[m].time,
+        MODEL_HITS,
+        meanHit,
+        resolveCarSpec(c).damage.maxHealth,
+        wreckCost[m],
+      );
+    }
+    model[c] = { meanHit, maxHit: Math.max(...losses), wreckCost, expected };
+  }
+  const fireOf = (m: BalanceMap): Record<string, number> =>
+    Object.fromEntries(CAR_CLASSES.map((c) => [c, model[c].expected[m]]));
+  /** Mean over the maps of lap / fastest lap of that map: one number per class. */
+  const meanRelative = (of: (m: BalanceMap) => Record<string, number>): Record<string, number> => {
+    const out: Record<string, number> = Object.fromEntries(CAR_CLASSES.map((c) => [c, 0]));
+    for (const m of BALANCE_MAPS) {
+      const t = of(m);
+      const best = Math.min(...Object.values(t));
+      for (const c of CAR_CLASSES) out[c]! += t[c]! / best / BALANCE_MAPS.length;
+    }
+    return out;
+  };
+  const cleanOrder = rankLowToHigh(meanRelative(cleanOf));
+  const fireOrder = rankLowToHigh(meanRelative(fireOf));
+
+  await guard("balance: clean laps", (r) => {
+    const ranks: Record<string, number[]> = Object.fromEntries(CAR_CLASSES.map((c) => [c, []]));
+    for (const c of CAR_CLASSES) {
+      for (const m of BALANCE_MAPS) {
+        const L = laps[c].clean[m];
+        r.range(`${c} ${m}: lap finished, never flipped (min upY)`, L.time > 0 ? L.minUp : -1, 0.5, 1);
+        r.range(`${c} ${m}: no wreck on a clean lap`, L.wrecks, 0, 0);
+      }
+    }
+    for (const m of BALANCE_MAPS) {
+      const clean = cleanOf(m);
+      r.range(`clean-lap spread on ${m} (fraction, <= 5%)`, relativeSpread(Object.values(clean)), 0, 0.05);
+      rankLowToHigh(clean).forEach((c, i) => ranks[c]!.push(i));
+    }
+    for (const c of CAR_CLASSES) {
+      const shown = ranks[c]!.map((i) => i + 1).join(",");
+      // Bulwark is exempt from the "fastest or second somewhere" rule: Striker beats it on 0-100, top speed and grip, so
+      // it cannot be better than third on a limit-autopilot lap. It must still stay inside the spread and not be last
+      // everywhere.
+      if (c !== "bulwark")
+        r.ok(
+          `${c}: fastest or second on at least one map`,
+          ranks[c]!.some((i) => i <= 1),
+          shown,
+          "a 1 or 2",
+        );
+      r.ok(
+        `${c}: not last on all three maps`,
+        !ranks[c]!.every((i) => i === CAR_CLASSES.length - 1),
+        shown,
+        "not 4,4,4",
+      );
+    }
+    r.ok(
+      "bulwark: slowest clean on average (mean relative lap)",
+      cleanOrder[cleanOrder.length - 1] === "bulwark",
+      cleanOrder.join(" < "),
+      "bulwark last",
+    );
+    if (verbose) {
+      console.log("  class stats and balance table:");
+      for (const l of formatTable(stats, laps, model)) console.log(l);
+      console.log(`  clean order (mean relative lap): ${cleanOrder.join(" < ")}`);
+      console.log(`  under-fire order (model, mean relative time): ${fireOrder.join(" < ")}`);
+      console.log(
+        `  limit autopilot: target = maxSpeedKmh, lateralAccel = ${f(factor, 3)} x skidpad (min(${LIMIT_FACTOR}, ${LIMIT_CAP} / best skidpad)): ` +
+          CAR_CLASSES.map((c) => `${c} ${f(stats[c].skidpad * factor)}`).join(", ") +
+          ` m/s^2 (default ${T.autopilot.lateralAccel})`,
+      );
+    }
+  });
+
+  // Under fire is an expected-cost model (expectedUnderFire in balanceMath.ts), not a simulated lap: the hit matrix
+  // gives HP lost per hit (mean of 80/120/160 km/h x 5 angles), effective HP gives the wrecks expected from
+  // MODEL_HITS hits per lap, and each wreck costs what a deterministic wreck costs that class on that map.
+  await guard("balance: under fire (expected cost)", (r) => {
+    for (const c of CAR_CLASSES) {
+      for (const m of BALANCE_MAPS) {
+        r.range(`${c} ${m}: wreck costs a measurable time (s)`, model[c].wreckCost[m], T.damage.wreckSeconds * 0.9, 60);
+      }
+    }
+    for (const m of BALANCE_MAPS)
+      r.range(`under-fire spread on ${m} (model, fraction, <= 6%)`, relativeSpread(Object.values(fireOf(m))), 0, 0.06);
+    r.ok(
+      "bulwark in the top two (model, mean relative time)",
+      fireOrder.indexOf("bulwark") <= 1,
+      fireOrder.join(" < "),
+      "bulwark first or second",
+    );
+    r.ok("lance in the bottom two", fireOrder.indexOf("lance") >= 2, fireOrder.join(" < "), "lance third or fourth");
+  });
+
+  await guard("balance: no dominance", (r) => {
+    const vec: Record<string, Record<string, number>> = {};
+    for (const c of CAR_CLASSES) {
+      const v: Record<string, number> = {
+        "effective HP": effectiveHp(c),
+        "off-road top speed": stats[c].offRoad,
+        "0-100": stats[c].accel0100,
+      };
+      for (const m of BALANCE_MAPS) {
+        v[`clean ${m}`] = laps[c].clean[m].time;
+        v[`under fire ${m}`] = model[c].expected[m];
+      }
+      vec[c] = v;
+    }
+    const pairs = dominatedPairs(vec, BALANCE_METRICS);
+    r.ok(
+      "no class is at least as good as another on every metric",
+      pairs.length === 0,
+      pairs.join("; ") || "none",
+      "none",
+    );
+  });
+
+  return results;
+}

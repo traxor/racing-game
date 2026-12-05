@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "name": "class-roster",
+  "description": "One autopilot racer per car class on the test oval: the snapshot reports each class with its HP pool and effective HP (hp / armor), and all four make progress.",
+  "mode": "offline",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [
+    { "name": "Striker", "driver": "autopilot", "speedKmh": 120 },
+    { "name": "Bulwark", "driver": "autopilot", "speedKmh": 120, "carClass": "bulwark" },
+    { "name": "Wasp", "driver": "autopilot", "speedKmh": 120, "carClass": "wasp" },
+    { "name": "Lance", "driver": "autopilot", "speedKmh": 120, "carClass": "lance" }
+  ],
+  "duration": 8,
+  "steps": [],
+  "checks": [
+    { "name": "racer 0 is a striker (default)", "at": 0.1, "path": "racers.0.carClass", "op": "==", "value": "striker" },
+    { "name": "racer 1 is a bulwark", "at": 0.1, "path": "racers.1.carClass", "op": "==", "value": "bulwark" },
+    { "name": "racer 2 is a wasp", "at": 0.1, "path": "racers.2.carClass", "op": "==", "value": "wasp" },
+    { "name": "racer 3 is a lance", "at": 0.1, "path": "racers.3.carClass", "op": "==", "value": "lance" },
+    { "name": "striker max HP", "at": 0.1, "path": "racers.0.maxHealth", "op": "==", "value": 100 },
+    { "name": "bulwark max HP", "at": 0.1, "path": "racers.1.maxHealth", "op": "==", "value": 120 },
+    { "name": "wasp max HP", "at": 0.1, "path": "racers.2.maxHealth", "op": "==", "value": 76 },
+    { "name": "lance max HP", "at": 0.1, "path": "racers.3.maxHealth", "op": "==", "value": 97 },
+    { "name": "striker effective HP", "at": 0.1, "path": "racers.0.effectiveHp", "op": "==", "value": 100 },
+    { "name": "bulwark effective HP", "at": 0.1, "path": "racers.1.effectiveHp", "op": "between", "value": [133, 133.5] },
+    { "name": "wasp effective HP", "at": 0.1, "path": "racers.2.effectiveHp", "op": "between", "value": [86, 86.5] },
+    { "name": "lance effective HP", "at": 0.1, "path": "racers.3.effectiveHp", "op": "between", "value": [92, 92.5] },
+    { "name": "striker moving", "at": "end", "path": "racers.0.speedKmh", "op": ">", "value": 60 },
+    { "name": "bulwark moving", "at": "end", "path": "racers.1.speedKmh", "op": ">", "value": 60 },
+    { "name": "wasp moving", "at": "end", "path": "racers.2.speedKmh", "op": ">", "value": 60 },
+    { "name": "lance moving", "at": "end", "path": "racers.3.speedKmh", "op": ">", "value": 60 },
+    { "name": "striker made progress", "at": "end", "path": "racers.0.nextCheckpoint", "op": ">=", "value": 1 },
+    { "name": "bulwark made progress", "at": "end", "path": "racers.1.nextCheckpoint", "op": ">=", "value": 1 },
+    { "name": "wasp made progress", "at": "end", "path": "racers.2.nextCheckpoint", "op": ">=", "value": 1 },
+    { "name": "lance made progress", "at": "end", "path": "racers.3.nextCheckpoint", "op": ">=", "value": 1 }
+  ]
+}

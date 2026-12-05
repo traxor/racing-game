@@ -243,7 +243,15 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .players { list-style: none; margin: 0 0 1.4em; padding: 0; display: flex; flex-direction: column; gap: 0.3em; }
 .player { display: flex; align-items: center; gap: 0.7em; padding: 0.55em 1em; background: rgba(8, 13, 22, 0.55); border: 1px solid var(--line); border-radius: 0.4em; }
 .player--you { border-color: rgba(255, 90, 43, 0.6); background: rgba(255, 90, 43, 0.1); }
-.player-name { font-weight: 700; margin-right: auto; }
+.player-name { font-weight: 700; }
+.player-dot { width: 0.9em; height: 0.9em; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.5); flex: none; }
+.player-car { margin-right: auto; color: var(--ink-dim); font-size: 0.85em; letter-spacing: 0.08em; text-transform: uppercase; }
+.lobby-garage { margin-bottom: 1.2em; }
+.garage--compact { display: block; }
+.garage--compact .garage-side { padding: 0.8em 1em; }
+.garage--compact .garage-cars { flex-direction: row; flex-wrap: wrap; }
+.garage--compact .garage-car { flex: 1 1 9em; }
+.garage--compact .garage-paint-label { margin-top: 0.8em; }
 .player .badge { margin: 0; }
 .badge--host { color: var(--accent2); }
 .badge--you { color: var(--cyan); }
@@ -261,3 +269,40 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .sb-meta--err { color: #ff8da0; }
 .sb-desc { flex-basis: 100%; color: var(--ink-dim); font-size: 0.85em; order: 5; }
 .player { flex-wrap: wrap; }
+
+/* garage (car select): class list + paint left, stat panel right, the 3D turntable shows in the middle */
+.menu-root--backdrop.menu-root--garage { background: linear-gradient(90deg, rgba(7, 11, 18, 0.5), rgba(7, 11, 18, 0) 30%, rgba(7, 11, 18, 0) 68%, rgba(7, 11, 18, 0.5)); }
+.screen--garage { padding: 2.2em 2.5em 1.6em; }
+.garage { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(14em, 19em) 1fr minmax(18em, 24em); gap: 1.5em; align-items: start; }
+.garage-side { max-height: 100%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
+.garage-stage { min-height: 1px; }
+.garage-cars { display: flex; flex-direction: column; gap: 0.6em; }
+.garage-car {
+  appearance: none; display: flex; flex-direction: column; gap: 0.15em; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  padding: 0.7em 1em; background: rgba(8, 13, 22, 0.7); border: 2px solid var(--line); border-radius: 0.5em; transition: border-color 0.12s;
+}
+.garage-car:hover { border-color: rgba(255, 255, 255, 0.35); }
+.garage-car--on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0.5em 2em rgba(255, 90, 43, 0.2); }
+.garage-car-name { font-weight: 800; font-size: 1.1em; letter-spacing: 0.03em; }
+.garage-car-role { color: var(--ink-dim); font-size: 0.85em; }
+.garage-paint-label { margin-top: 1.4em; }
+.garage-swatches { display: flex; flex-wrap: wrap; gap: 0.6em; }
+.garage-swatch { appearance: none; width: 2.2em; height: 2.2em; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); cursor: pointer; padding: 0; }
+.garage-swatch:hover { border-color: rgba(255, 255, 255, 0.7); }
+.garage-swatch--on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.garage-title { font-size: 1.6em; font-weight: 900; font-style: italic; letter-spacing: 0.06em; text-transform: uppercase; }
+.garage-role { color: var(--cyan); font-size: 0.8em; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 1em; }
+.garage-stats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.9em; }
+.garage-stat { display: grid; grid-template-columns: 1fr; gap: 0.25em; }
+.garage-stat-label { font-size: 0.75em; letter-spacing: 0.15em; text-transform: uppercase; color: var(--ink-dim); font-weight: 700; }
+.garage-bar { display: block; height: 0.6em; border-radius: 99em; background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); overflow: hidden; }
+.garage-bar-fill { display: block; height: 100%; border-radius: 99em; background: linear-gradient(95deg, var(--accent), var(--accent2)); transition: width 0.2s; }
+.garage-stat-raw { font-size: 0.8em; color: var(--ink); font-variant-numeric: tabular-nums; opacity: 0.85; }
+@media (max-width: 900px), (max-height: 640px) {
+  .screen--garage { padding: 1.2em 1em 1em; }
+  .garage { grid-template-columns: minmax(12em, 16em) 1fr minmax(15em, 20em); gap: 0.8em; }
+}
+@media (max-width: 700px) {
+  .garage { grid-template-columns: 1fr 1fr; }
+  .garage-stage { display: none; }
+}

@@ -105,7 +105,7 @@ export class CarCamera {
     const p = t.renderPosition;
     const dist =
       c.distance +
-      (c.distanceAtTopSpeed - c.distance) * clamp(t.renderSpeedKmh / TUNING.car.maxSpeedKmh, 0, 1.3) +
+      (c.distanceAtTopSpeed - c.distance) * clamp(t.renderSpeedKmh / this.target.spec.maxSpeedKmh, 0, 1.3) +
       clamp(c.accelPull * this.accelSmooth, -0.5, 1.2);
     const sy = Math.sin(this.yaw);
     const cy = Math.cos(this.yaw);
@@ -189,7 +189,7 @@ export class CarCamera {
     this.look.set(this.sl[0]!.x, this.sl[1]!.x, this.sl[2]!.x);
 
     // FOV widens with speed and more while boosting
-    const maxSpeed = TUNING.car.maxSpeedKmh;
+    const maxSpeed = this.target.spec.maxSpeedKmh;
     const speedRatio = clamp(t.renderSpeedKmh / maxSpeed, 0, 1.4);
     this.boostBlend += ((t.boosting ? 1 : 0) - this.boostBlend) * (1 - Math.exp(-6 * dt));
     const targetFov = c.baseFov + c.maxFovAdd * speedRatio * speedRatio + c.boostFovAdd * this.boostBlend;

@@ -40,7 +40,10 @@ export class OnlineTarget implements ScenarioTarget {
     const bots: BotClient[] = [];
     try {
       const url = `ws://127.0.0.1:${server.port}`;
-      for (const r of def.racers) bots.push(await BotClient.connect(url, r.name, linkOptsFrom(r.link)));
+      for (const r of def.racers)
+        bots.push(
+          await BotClient.connect(url, r.name, linkOptsFrom(r.link), r.carClass ? { carClass: r.carClass } : {}),
+        );
       const host = bots[0]!;
       host.send({ type: "lobby", mapId: def.map, laps: def.laps ?? 1 });
       await until(

@@ -1,0 +1,849 @@
+// Pure-logic unit suites, part of `npm run sim` (names start with "unit: ", so `npm run sim -- unit` runs only these).
+// DOM-free, deterministic and fast; replaces the old scripts/probes/{app,menu-logic,solid-hash}.ts probes.
+// Protocol validation, scenario format and interpolation suites live in unitChecksProtocol.ts.
+import { Scene } from "@babylonjs/core/scene";
+import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { DEFAULT_SETTINGS } from "../app/AppState";
+import type { AppState, RaceResult, RaceSetup, UserSettings } from "../app/AppState";
+import { isOnlineSetup, setupOf, transition } from "../app/appStateMachine";
+import type { AppEvent } from "../app/appStateMachine";
+import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "../app/GraphicsConfig";
+import type { GraphicsConfig, GraphicsPreset } from "../app/GraphicsConfig";
+import { getRecord, memoryStore, submitResult } from "../app/Records";
+import { parseSettings, resolveGraphics } from "../app/Settings";
+import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
+import { initPhysics } from "../core/Physics";
+import { MAPS, getMap } from "../maps";
+import { InterpDelay } from "../net/InterpDelay";
+import { RttFilter } from "../net/RttFilter";
+import type { LobbyInfo } from "../net/protocol";
+import { solidPlacement } from "../scenery/Placement";
+import { Track } from "../track/Track";
+import {
+  PadNav,
+  bestLapIndex,
+  effectiveGraphics,
+  formatLength,
+  formatTime,
+  isCustom,
+  moveFocus,
+  ordinal,
+  trackLength,
+  carStats,
+  carClassStats,
+  STAT_KEYS,
+  withOverride,
+} from "../ui/menu/menuLogic";
+import type { Box } from "../ui/menu/menuLogic";
+import type { ScenarioDef } from "../sandbox/scenario";
+import type { ScenarioResult } from "./scenarios";
+import { carClassSuite } from "./unitChecksCars";
+import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
+import { UnitRecorder } from "./unitRecorder";
+
+export interface UnitContext {
+  engine: NullEngine;
+  wasmBinary: ArrayBuffer;
+}
+export interface UnitSuite {
+  name: string;
+  run: (r: UnitRecorder, ctx: UnitContext) => void | Promise<void>;
+}
+
+// ------------------------------------------------------------------ app state machine
+
+function appStateMachine(r: UnitRecorder): void {
+  const setup: RaceSetup = { mapId: "test-oval", laps: 3, mode: "singlePlayer" };
+  const online: RaceSetup = { mapId: "test-oval", laps: 3, mode: "multiplayer" };
+  const sbDef = (mode: "offline" | "online"): ScenarioDef => ({
+    name: "x",
+    mode,
+    map: "test-oval",
+    racers: [],
+    duration: 1,
+    steps: [],
+    checks: [],
+  });
+  const sbOffline: RaceSetup = {
+    mapId: "test-oval",
+    laps: 1,
+    mode: "sandbox",
+    sandbox: { def: sbDef("offline"), serverUrl: "" },
+  };
+  const sbOnline: RaceSetup = {
+    mapId: "test-oval",
+    laps: 1,
+    mode: "sandbox",
+    sandbox: { def: sbDef("online"), serverUrl: "ws://x" },
+  };
+  const result = { totalTime: 1, lapTimes: [1], position: 1 } as unknown as RaceResult;
+  const lobby = (phase: "lobby" | "race"): LobbyInfo => ({
+    players: [],
+    hostId: 1,
+    mapId: "test-oval",
+    laps: 3,
+    phase,
+  });
+  const fin: AppEvent = { type: "finish", result };
+  const run = (s: AppState, ...ev: AppEvent[]): AppState => ev.reduce((st, e) => transition(st, e), s);
+  const boot: AppState = { kind: "boot" };
+  const menu: AppState = { kind: "menu", screen: "main" };
+  const race = (s: RaceSetup): AppState => ({ kind: "race", setup: s });
+  const paused = (s: RaceSetup): AppState => ({ kind: "paused", setup: s, screen: "pause" });
+  const results = (s: RaceSetup): AppState => ({ kind: "results", setup: s, result });
+  const lobbyState: AppState = { kind: "lobby", lobby: lobby("lobby"), playerId: 1 };
+  const kind = (s: AppState): string => s.kind;
+
+  let s = transition(boot, { type: "startRace", setup });
+  r.eq("boot -> loading", kind(s), "loading");
+  s = transition(s, { type: "raceReady" });
+  r.eq("loading -> race", kind(s), "race");
+  s = transition(s, { type: "pause" });
+  r.eq("race -> paused", kind(s), "paused");
+  r.same("pause while paused is a no-op (same object)", transition(s, { type: "pause" }), s);
+  s = transition(s, { type: "resume" });
+  r.eq("paused -> race", kind(s), "race");
+  s = transition(s, fin);
+  r.eq("race -> results", kind(s), "results");
+  s = transition(s, { type: "restart" });
+  r.ok("results -> loading (restart keeps the setup)", s.kind === "loading" && s.setup === setup);
+  s = transition(s, { type: "loadFailed" });
+  r.eq("loadFailed -> menu", kind(s), "menu");
+  r.same("quit from menu is a no-op", transition(s, { type: "quit" }), s);
+
+  r.eq("showMenu defaults to main", transition(boot, { type: "showMenu" }), { kind: "menu", screen: "main" });
+  r.eq("showMenu sandbox screen", transition(menu, { type: "showMenu", screen: "sandbox" }), {
+    kind: "menu",
+    screen: "sandbox",
+  });
+  r.same("raceReady only from loading", transition(menu, { type: "raceReady" }), menu);
+  const rc = race(setup);
+  r.same("loadFailed only from loading", transition(rc, { type: "loadFailed" }), rc);
+  r.same("pause only from race", transition(menu, { type: "pause" }), menu);
+  r.same("resume only from paused", transition(menu, { type: "resume" }), menu);
+  const p = paused(setup);
+  const ps = transition(p, { type: "openPauseSettings" });
+  r.ok("pause -> pause settings", ps.kind === "paused" && ps.screen === "settings");
+  r.same("openPauseSettings twice is a no-op", transition(ps, { type: "openPauseSettings" }), ps);
+  const pb = transition(ps, { type: "closePauseSettings" });
+  r.ok("pause settings -> pause", pb.kind === "paused" && pb.screen === "pause");
+  r.same("closePauseSettings outside settings is a no-op", transition(p, { type: "closePauseSettings" }), p);
+  r.same("openPauseSettings outside pause is a no-op", transition(menu, { type: "openPauseSettings" }), menu);
+
+  r.same("finish while paused (single player) is ignored", transition(p, fin), p);
+  r.eq("finish while paused (multiplayer) -> results", kind(transition(paused(online), fin)), "results");
+  r.same("finish from the menu is ignored", transition(menu, fin), menu);
+  const sbRace = race(sbOffline);
+  r.same("finish in a sandbox race keeps the state (no results screen)", transition(sbRace, fin), sbRace);
+  const sbOnRace = race(sbOnline);
+  r.same("finish in an online sandbox race keeps the state", transition(sbOnRace, fin), sbOnRace);
+
+  r.ok(
+    "restart from race/paused/results keeps the setup",
+    [race(setup), p, results(setup)].every((st) => {
+      const n = transition(st, { type: "restart" });
+      return n.kind === "loading" && n.setup === setup;
+    }),
+  );
+  r.same("restart without a race is a no-op", transition(menu, { type: "restart" }), menu);
+  r.eq(
+    "quit from race/paused/results/lobby -> main menu",
+    [race(setup), p, results(setup), lobbyState].map((st) => transition(st, { type: "quit" })),
+    Array(4).fill({ kind: "menu", screen: "main" }),
+  );
+  r.same("quit from boot is a no-op", transition(boot, { type: "quit" }), boot);
+
+  // setup classification and helpers
+  r.eq(
+    "isOnlineSetup: single / multi / sandbox offline / sandbox online",
+    [setup, online, sbOffline, sbOnline].map(isOnlineSetup),
+    [false, true, false, true],
+  );
+  r.eq("setupOf menu is null, race is its setup", [setupOf(menu), setupOf(race(setup))], [null, setup]);
+
+  // online lobby flow
+  const lu = (st: AppState, phase: "lobby" | "race" = "lobby"): AppState =>
+    transition(st, { type: "lobbyUpdate", lobby: lobby(phase), playerId: 7 });
+  r.ok(
+    "lobbyUpdate from menu enters the lobby",
+    lu(menu).kind === "lobby" && (lu(menu) as { playerId: number }).playerId === 7,
+  );
+  r.eq(
+    "lobbyUpdate in the lobby replaces lobby state (error cleared)",
+    kind(lu({ ...lobbyState, error: "boom" } as AppState)),
+    "lobby",
+  );
+  r.ok(
+    "lobbyUpdate in the lobby clears the old error",
+    !("error" in lu({ kind: "lobby", lobby: lobby("lobby"), playerId: 1, error: "boom" })),
+  );
+  r.same("lobbyUpdate from boot is ignored", lu(boot), boot);
+  r.eq(
+    "lobbyUpdate (phase lobby) pulls an aborted online race back to the lobby",
+    [race(online), paused(online), { kind: "loading", setup: online } as AppState].map((st) => lu(st).kind),
+    ["lobby", "lobby", "lobby"],
+  );
+  const orc = race(online);
+  r.same("lobbyUpdate (phase race) leaves an online race alone", lu(orc, "race"), orc);
+  const ores = results(online);
+  r.same("lobbyUpdate never replaces the online results screen", lu(ores), ores);
+  const spRace = race(setup);
+  r.same("lobbyUpdate does not touch a single player race", lu(spRace), spRace);
+  r.eq("lobbyUpdate follows an online sandbox race back to the lobby", lu(race(sbOnline)).kind, "lobby");
+  r.eq("lobbyUpdate ignores an offline sandbox race", lu(race(sbOffline)).kind, "race");
+
+  const btl = (st: AppState): AppState => transition(st, { type: "backToLobby", lobby: lobby("lobby"), playerId: 2 });
+  r.eq("backToLobby: online results -> lobby", btl(ores).kind, "lobby");
+  const spRes = results(setup);
+  r.same("backToLobby: single player results stay", btl(spRes), spRes);
+  r.eq("backToLobby outside results is a no-op (race)", btl(race(online)).kind, "race");
+
+  const le = transition(lobbyState, { type: "lobbyError", message: "not host" });
+  r.ok("lobbyError sets the error on the lobby", le.kind === "lobby" && le.error === "not host");
+  r.same("lobbyError outside the lobby is ignored", transition(menu, { type: "lobbyError", message: "x" }), menu);
+
+  r.same(
+    "disconnected before boot finished is ignored",
+    transition(boot, { type: "disconnected", message: "x" }),
+    boot,
+  );
+  r.eq(
+    "disconnected mid-race -> main menu with a notice",
+    transition(race(online), { type: "disconnected", message: "server went away" }),
+    { kind: "menu", screen: "main", notice: "server went away" },
+  );
+  r.eq(
+    "disconnected in lobby -> main menu with a notice",
+    transition(lobbyState, { type: "disconnected", message: "bye" }),
+    { kind: "menu", screen: "main", notice: "bye" },
+  );
+
+  const lo = (st: AppState): AppState => transition(st, { type: "leaveOnline" });
+  r.eq(
+    "leaveOnline from lobby/online race/results/sandbox -> multiplayer menu",
+    [lobbyState, race(online), ores, race(sbOnline)].map(lo),
+    Array(4).fill({ kind: "menu", screen: "multiplayer" }),
+  );
+  r.same("leaveOnline in a single player race is a no-op", lo(spRace), spRace);
+  r.same("leaveOnline from the menu is a no-op", lo(menu), menu);
+
+  // purity: inputs are never mutated
+  const frozen = Object.freeze({ kind: "race", setup: Object.freeze({ ...setup }) }) as AppState;
+  r.ok(
+    "reducer does not mutate frozen input",
+    (() => {
+      try {
+        transition(frozen, { type: "pause" });
+        transition(frozen, fin);
+        transition(frozen, { type: "restart" });
+        return true;
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  r.eq(
+    "run helper sanity: boot -> start -> ready -> pause -> resume",
+    run(boot, { type: "startRace", setup }, { type: "raceReady" }, { type: "pause" }, { type: "resume" }).kind,
+    "race",
+  );
+}
+
+// ------------------------------------------------------------------ graphics presets + settings
+
+const PRESET_IDS = ["low", "medium", "high", "ultra"] as const;
+
+function graphicsPresets(r: UnitRecorder): void {
+  const keys = Object.keys(GRAPHICS_PRESETS.high).sort();
+  r.eq("preset ids", Object.keys(GRAPHICS_PRESETS), [...PRESET_IDS]);
+  const enums = GRAPHICS_ENUMS as Record<string, readonly string[]>;
+  const ranges = GRAPHICS_RANGES as Record<string, readonly [number, number]>;
+  for (const id of PRESET_IDS) {
+    const cfg = GRAPHICS_PRESETS[id] as unknown as Record<string, unknown>;
+    r.eq(`${id}: same key set as high`, Object.keys(cfg).sort(), keys);
+    r.eq(`${id}: preset field names itself`, cfg.preset, id);
+    const bad: string[] = [];
+    for (const k of keys) {
+      const v = cfg[k];
+      if (v === undefined || v === null) bad.push(`${k} undefined`);
+      else if (k in enums) {
+        if (!enums[k]!.includes(v as string)) bad.push(`${k}=${JSON.stringify(v)} not in enum`);
+      } else if (k in ranges) {
+        const [lo, hi] = ranges[k]!;
+        if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi)
+          bad.push(`${k}=${JSON.stringify(v)} outside ${lo}..${hi}`);
+      } else if (k !== "preset" && typeof v !== "boolean") bad.push(`${k}=${JSON.stringify(v)} is not boolean`);
+    }
+    r.eq(`${id}: every key defined and in range`, bad, []);
+    const resolved = resolveGraphics({ ...DEFAULT_SETTINGS, graphicsPreset: id });
+    r.eq(`${id}: resolves untouched`, resolved, GRAPHICS_PRESETS[id]);
+    r.eq(`${id}: resolved config is complete`, Object.keys(resolved).sort(), keys);
+    r.ok(`${id}: resolved config is a copy, not the preset`, resolved !== GRAPHICS_PRESETS[id]);
+  }
+  r.ok(
+    "every enum/range key exists in the preset",
+    [...Object.keys(enums), ...Object.keys(ranges)].every((k) => keys.includes(k)),
+  );
+  r.ok(
+    "every enum list contains the values used by presets",
+    PRESET_IDS.every((id) =>
+      Object.entries(enums).every(([k, list]) =>
+        list.includes((GRAPHICS_PRESETS[id] as unknown as Record<string, string>)[k]!),
+      ),
+    ),
+  );
+  r.ok(
+    "presets scale: low <= medium <= high <= ultra in foliage and draw distance",
+    (["foliageDensity", "drawDistance"] as const).every((k) =>
+      PRESET_IDS.every((id, i) => i === 0 || GRAPHICS_PRESETS[PRESET_IDS[i - 1]!][k] <= GRAPHICS_PRESETS[id][k]),
+    ),
+  );
+  // unknown preset id falls back to high
+  const weird = { ...DEFAULT_SETTINGS, graphicsPreset: "nope" as unknown as GraphicsPreset };
+  r.eq("resolveGraphics: unknown preset -> high", resolveGraphics(weird), GRAPHICS_PRESETS.high);
+  // off flags
+  const hi = DEFAULT_SETTINGS;
+  const off = (...f: string[]): GraphicsConfig => resolveGraphics(hi, f);
+  r.eq(
+    "off flags apply last: shadows + ssao",
+    [off("ssao", "shadows").shadows, off("ssao", "shadows").ssao],
+    ["off", false],
+  );
+  r.ok(
+    "off: overrides do not beat off flags",
+    !resolveGraphics({ ...hi, graphicsOverrides: { bloom: true } }, ["bloom"]).bloom,
+  );
+  r.eq("off: aa/antiAliasing", [off("aa").antiAliasing, off("antiAliasing").antiAliasing], ["off", "off"]);
+  r.eq(
+    "off: taa downgrades only a taa config",
+    [off("taa").antiAliasing, resolveGraphics({ ...hi, graphicsPreset: "low" }, ["taa"]).antiAliasing],
+    ["fxaa", "fxaa"],
+  );
+  r.eq("off: msaa leaves taa alone", off("msaa").antiAliasing, "taa");
+  r.eq(
+    "off: ssr only downgrades high reflections",
+    [resolveGraphics({ ...hi, graphicsPreset: "ultra" }, ["ssr"]).reflections, off("ssr").reflections],
+    ["medium", "medium"],
+  );
+  r.eq("off: reflections/probe -> low", [off("reflections").reflections, off("probe").reflections], ["low", "low"]);
+  r.eq("off: water -> low", off("water").waterQuality, "low");
+  r.eq(
+    "off: scenery zeroes foliage and grass, foliage only foliage",
+    [
+      off("scenery").foliageDensity,
+      off("scenery").grassDensity,
+      off("foliage").foliageDensity,
+      off("foliage").grassDensity,
+    ],
+    [0, 0, 0, 1],
+  );
+  r.eq("off: grass", off("grass").grassDensity, 0);
+  r.eq(
+    "off: textures -> low, fsr -> scale 1",
+    [off("textures").textureQuality, resolveGraphics({ ...hi, graphicsPreset: "low" }, ["fsr"]).renderScale],
+    ["low", 1],
+  );
+  r.eq(
+    "off: generic boolean keys",
+    [
+      off("post").post,
+      off("skidMarks").skidMarks,
+      off("motionBlur").motionBlur,
+      off("lightShafts").lightShafts,
+      off("atmosphere").atmosphere,
+    ],
+    [false, false, false, false, false],
+  );
+  r.eq(
+    "off: unknown flags and non-boolean keys are ignored",
+    [off("bogus", "preset", "drawDistance")],
+    [GRAPHICS_PRESETS.high],
+  );
+  const base = { ...GRAPHICS_PRESETS.high };
+  applyOffFlags(base, ["ssao", "shadows"]);
+  r.eq("applyOffFlags does not mutate its input", base, GRAPHICS_PRESETS.high);
+}
+
+function settingsSuite(r: UnitRecorder): void {
+  const D = DEFAULT_SETTINGS;
+  const json = (o: unknown): string => JSON.stringify(o);
+  const parse = (o: Record<string, unknown>): UserSettings => parseSettings(json({ ...D, ...o }));
+  const isDefault = (s: UserSettings): boolean => JSON.stringify(s) === JSON.stringify(D);
+  r.ok("null storage -> defaults", isDefault(parseSettings(null)));
+  r.ok("empty string -> defaults", isDefault(parseSettings("")));
+  r.ok("bad json -> defaults", isDefault(parseSettings("{nope")));
+  r.ok(
+    "json null / number / array / string -> defaults",
+    ["null", "42", "[]", '"x"'].every((t) => isDefault(parseSettings(t))),
+  );
+  r.ok("round-trip of the defaults", isDefault(parseSettings(json(D))));
+  // versions: only the current version is read; anything else is discarded wholesale (no migration exists)
+  r.ok(
+    "version 1 -> defaults (its overrides are not kept)",
+    isDefault(parseSettings(json({ ...D, version: 1, graphicsPreset: "low", graphicsOverrides: { ssao: false } }))),
+  );
+  r.ok("version 3 (future) -> defaults", isDefault(parseSettings(json({ ...D, version: 3, graphicsPreset: "low" }))));
+  r.ok(
+    "missing / string / null version -> defaults",
+    [undefined, "2", null].every((v) => isDefault(parseSettings(json({ ...D, version: v, graphicsPreset: "low" })))),
+  );
+  r.eq(
+    "valid non-default settings are kept",
+    parse({
+      graphicsPreset: "low",
+      renderer: "webgl",
+      lastMapId: "sunset-canyon",
+      lastLaps: 5,
+      audio: { master: 0, music: 1, effects: 0.5 },
+    }).graphicsPreset,
+    "low",
+  );
+  const kept = parse({
+    renderer: "webgpu",
+    lastMapId: "sunset-canyon",
+    lastLaps: 5,
+    audio: { master: 0, music: 1, effects: 0.5 },
+  });
+  r.eq(
+    "valid fields round-trip",
+    [kept.renderer, kept.lastMapId, kept.lastLaps, kept.audio],
+    ["webgpu", "sunset-canyon", 5, { master: 0, music: 1, effects: 0.5 }],
+  );
+  r.ok("extra top-level keys are dropped", !("junk" in parse({ junk: 1 })));
+  // invalid top-level fields fall back to defaults (all or nothing)
+  r.ok(
+    "invalid preset -> defaults",
+    ["x", 3, null, "__proto__", "toString"].every((p) => isDefault(parse({ graphicsPreset: p }))),
+  );
+  r.ok(
+    "invalid renderer -> defaults",
+    ["gl", 1, null].every((v) => isDefault(parse({ renderer: v }))),
+  );
+  r.ok(
+    "audio: missing / non-object / out of range / wrong type -> defaults",
+    [
+      undefined,
+      null,
+      5,
+      [],
+      { master: 2, music: 0, effects: 0 },
+      { master: -0.1, music: 0, effects: 0 },
+      { master: "1", music: 0, effects: 0 },
+      { master: 1, music: 0 },
+    ].every((a) => isDefault(parse({ audio: a, graphicsPreset: "low" }))),
+  );
+  r.ok(
+    "lastMapId: empty / non-string -> defaults",
+    ["", 5, null].every((v) => isDefault(parse({ lastMapId: v, graphicsPreset: "low" }))),
+  );
+  r.ok(
+    "lastLaps: 0 / 100 / 1.5 / string / negative -> defaults",
+    [0, 100, 1.5, "3", -1, null].every((v) => isDefault(parse({ lastLaps: v, graphicsPreset: "low" }))),
+  );
+  r.eq(
+    "lastLaps bounds 1 and 99 are accepted",
+    [parse({ lastLaps: 1 }).lastLaps, parse({ lastLaps: 99 }).lastLaps],
+    [1, 99],
+  );
+  // JSON cannot carry NaN/Infinity; 1e999 parses to Infinity
+  r.ok(
+    "audio Infinity (1e999) -> defaults",
+    isDefault(parseSettings(json(D).replace('"master":0.8', '"master":1e999'))),
+  );
+  // overrides
+  const ov = (o: unknown): UserSettings => parse({ graphicsPreset: "low", graphicsOverrides: o });
+  r.eq("overrides: valid keys kept", ov({ ssao: true, shadows: "ultra", foliageDensity: 1.2 }).graphicsOverrides, {
+    shadows: "ultra",
+    ssao: true,
+    foliageDensity: 1.2,
+  });
+  r.eq("overrides: unknown keys dropped", ov({ ssao: true, bogus: 1 }).graphicsOverrides, { ssao: true });
+  r.eq("overrides: preset/post keys are not overridable", ov({ preset: "ultra", post: false }).graphicsOverrides, {});
+  r.eq(
+    "overrides: wrong types dropped",
+    ov({ ssao: "yes", bloom: 1, foliageDensity: "1", shadows: 3 }).graphicsOverrides,
+    {},
+  );
+  r.eq("overrides: unknown enum value dropped", ov({ shadows: "mega", antiAliasing: "dlss" }).graphicsOverrides, {});
+  r.eq(
+    "overrides: numbers clamp into their range",
+    ov({ renderScale: 5, drawDistance: 0, foliageDensity: -3, grassDensity: 99 }).graphicsOverrides,
+    { foliageDensity: 0, grassDensity: 1.5, drawDistance: 0.5, renderScale: 1 },
+  );
+  r.eq(
+    "overrides: non-finite numbers dropped (null from NaN, 1e999 clamps/drops)",
+    ov({ renderScale: null }).graphicsOverrides,
+    {},
+  );
+  const inf = parseSettings(
+    json({ ...D, graphicsPreset: "low", graphicsOverrides: { renderScale: 0 } }).replace(
+      '"renderScale":0',
+      '"renderScale":1e999',
+    ),
+  );
+  r.eq("overrides: Infinity is dropped, not clamped", inf.graphicsOverrides, {});
+  r.ok(
+    "overrides: array / null / string -> defaults",
+    [[], null, "x", 5].every((o) => isDefault(parse({ graphicsPreset: "low", graphicsOverrides: o }))),
+  );
+  r.ok(
+    "overrides: missing key -> defaults (the shape is required)",
+    (() => {
+      const src: Record<string, unknown> = { ...D, graphicsPreset: "low" };
+      delete src.graphicsOverrides;
+      return isDefault(parseSettings(json(src)));
+    })(),
+  );
+  r.ok(
+    "prototype pollution via __proto__ override key is inert",
+    (() => {
+      const s = parseSettings(
+        '{"version":2,"graphicsPreset":"low","graphicsOverrides":{"__proto__":{"ssao":true}},"renderer":"auto","audio":{"master":1,"music":1,"effects":1},"lastMapId":"a","lastLaps":3}',
+      );
+      return Object.keys(s.graphicsOverrides).length === 0 && !({} as Record<string, unknown>).ssao;
+    })(),
+  );
+  // defaults() is a deep copy
+  const a = parseSettings(null);
+  a.audio.master = 0;
+  a.graphicsOverrides.ssao = false;
+  r.ok(
+    "defaults are a deep copy (mutating a result never touches DEFAULT_SETTINGS)",
+    D.audio.master === 0.8 && !("ssao" in D.graphicsOverrides),
+  );
+  // resolveGraphics
+  r.eq(
+    "overrides apply on top of the preset",
+    resolveGraphics({ ...D, graphicsPreset: "low", graphicsOverrides: { ssao: true, shadows: "high" } }).shadows,
+    "high",
+  );
+  r.eq(
+    "parsed overrides always resolve to a complete, in-range config",
+    resolveGraphics(ov({ renderScale: 9, ssao: true })).renderScale,
+    1,
+  );
+}
+
+// ------------------------------------------------------------------ menu logic
+
+function menuLogic(r: UnitRecorder): void {
+  r.eq("formatTime 83.4567", formatTime(83.4567), "1:23.457");
+  r.eq("formatTime 0", formatTime(0), "0:00.000");
+  r.eq("formatTime 59.9996 rolls over", formatTime(59.9996), "1:00.000");
+  r.eq("formatTime 600.5", formatTime(600.5), "10:00.500");
+  r.eq(
+    "formatTime invalid",
+    [formatTime(NaN), formatTime(-1), formatTime(Infinity)],
+    ["-:--.---", "-:--.---", "-:--.---"],
+  );
+  r.eq("ordinals", [1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal).join(), "1st,2nd,3rd,4th,11th,12th,13th,21st,22nd");
+  r.eq("bestLapIndex", [bestLapIndex([30, 28.5, 29, 28.5]), bestLapIndex([])], [1, -1]);
+  r.eq("formatLength", [formatLength(2437), formatLength(640)], ["2.4 km", "640 m"]);
+  for (const m of MAPS) {
+    const len = trackLength(m.controlPoints);
+    r.range(`track length of ${m.id} is plausible`, len, 300, 20000);
+  }
+  const square = [0, 1, 2, 3].map((i) => ({ x: [0, 100, 100, 0][i]!, y: 0, z: [0, 0, 100, 100][i]! }));
+  r.range("square 100m loop smoothed is between 300 and 450 m", trackLength(square), 300, 450);
+
+  const hp = GRAPHICS_PRESETS.high;
+  r.eq(
+    "overrides equal to preset are dropped",
+    Object.keys(withOverride("high", { ssao: false }, "ssao", hp.ssao)).length,
+    0,
+  );
+  const o = withOverride("high", {}, "bloom", false);
+  r.ok("override set", o.bloom === false && isCustom({ graphicsPreset: "high", graphicsOverrides: o }));
+  r.ok(
+    "stale override equal to preset is not custom",
+    !isCustom({ graphicsPreset: "high", graphicsOverrides: { bloom: true } }),
+  );
+  r.ok("effectiveGraphics merges", !effectiveGraphics({ graphicsPreset: "high", graphicsOverrides: o }).bloom);
+
+  const boxes: Box[] = [
+    { left: 0, top: 0, width: 100, height: 40 },
+    { left: 0, top: 60, width: 100, height: 40 },
+    { left: 120, top: 0, width: 100, height: 40 },
+    { left: 120, top: 60, width: 100, height: 40 },
+  ];
+  r.eq("focus down", moveFocus(boxes, 0, "down"), 1);
+  r.eq("focus right", moveFocus(boxes, 1, "right"), 3);
+  r.eq("focus up from top is none", moveFocus(boxes, 0, "up"), -1);
+  r.eq("focus left", moveFocus(boxes, 3, "left"), 1);
+  r.eq("no current -> top-left", moveFocus(boxes, -1, "down"), 0);
+  r.eq("empty list", moveFocus([], 0, "down"), -1);
+
+  const nav = new PadNav(400, 100);
+  const idle = { buttons: [] as boolean[], axes: [0, 0] };
+  const dpadDown = { buttons: Object.assign([] as boolean[], { 13: true }), axes: [0, 0] };
+  r.ok("pad: edge fires once", nav.update(dpadDown, 0).join() === "down" && nav.update(dpadDown, 100).length === 0);
+  r.ok(
+    "pad: repeats after delay",
+    nav.update(dpadDown, 400).join() === "down" &&
+      nav.update(dpadDown, 450).length === 0 &&
+      nav.update(dpadDown, 500).join() === "down",
+  );
+  nav.update(idle, 600);
+  r.eq("pad: stick right", nav.update({ buttons: [], axes: [0.9, 0] }, 700).join(), "right");
+  const a = { buttons: Object.assign([] as boolean[], { 0: true }), axes: [0, 0] };
+  nav.update(idle, 800);
+  r.ok(
+    "pad: A confirms once, never repeats",
+    nav.update(a, 900).join() === "confirm" && nav.update(a, 5000).length === 0,
+  );
+  nav.update(idle, 5100);
+  nav.blockUntilRelease();
+  r.ok(
+    "pad: blocked while held, free after release",
+    nav.update(a, 5200).length === 0 && nav.update(idle, 5300).length === 0 && nav.update(a, 5400).join() === "confirm",
+  );
+}
+
+// ------------------------------------------------------------------ RttFilter + InterpDelay (moved from netsim)
+
+function rttFilter(r: UnitRecorder): void {
+  const f = new RttFilter();
+  let t = 0;
+  const feed = (rtt: number): number => f.add(rtt, (t += 500));
+  for (let i = 0; i < 6; i++) feed(5);
+  r.eq("steady link: estimate is the sample", f.value(), 5);
+  // a 3 s stall releases its pongs in one burst (same receipt time), RTTs 3000..500
+  let peak = 0;
+  t += 3000;
+  for (const x of [3000, 2500, 2000, 1500, 1000, 700, 500, 300]) peak = Math.max(peak, f.add(x, t));
+  r.ok("stall burst of delayed pongs barely moves the estimate", peak < 30, `peak ${peak} ms`, "< 30");
+  feed(5);
+  r.ok("recovered at the next normal pong", f.value() < 10, `${f.value()} ms`, "< 10");
+  // sustained step to 200 ms: adopted within ~2 s
+  let at = -1;
+  const t0 = t;
+  for (let i = 1; i <= 8 && at < 0; i++) if (feed(200) > 150) at = t - t0;
+  r.ok("sustained step to 200 ms adopted within 2 s", at > 0 && at <= 2000, `after ${at} ms`, "0 .. 2000 ms");
+  feed(5);
+  r.eq("drop back to 5 ms is immediate", f.value(), 5);
+  let maxSpike = 0;
+  for (let i = 0; i < 20; i++) maxSpike = Math.max(maxSpike, feed(i % 4 === 3 ? 400 : 8));
+  r.ok("isolated spikes ignored", maxSpike <= 8, `max ${maxSpike} ms`, "<= 8");
+  const fresh = new RttFilter();
+  r.ok("before the first sample: fallback, not ready", fresh.value(77) === 77 && !fresh.ready);
+
+  // interpolation delay
+  const d = new InterpDelay();
+  let now = 0;
+  const frame = (): number => d.current((now += 16));
+  for (let i = 0; i < 300; i++) {
+    if (i % 2 === 0) d.onSnapshot(i * 2, i * 2 + 1.5, now);
+    frame();
+  }
+  r.eq("clean link: delay stays at the base", d.current(now), 6);
+  let prev = d.current(now);
+  let maxRise = 0;
+  for (let i = 0; i < 120; i++) {
+    if (i % 2 === 0) d.onSnapshot(1000 + i * 2, 1000 + i * 2 + 20, now);
+    const v = frame();
+    maxRise = Math.max(maxRise, v - prev);
+    prev = v;
+  }
+  r.ok(
+    "late snapshots raise the delay to cover them",
+    prev >= 22 && prev <= 24.01,
+    `${prev.toFixed(1)} ticks`,
+    "22 .. 24",
+  );
+  r.ok(
+    "the delay rises slower than the clock (render tick never rewinds)",
+    maxRise < 1,
+    `${maxRise.toFixed(2)} ticks/frame`,
+    "< 1",
+  );
+  let maxDrop = 0;
+  let last = d.current(now);
+  for (let i = 0; i < 400; i++) {
+    if (i % 2 === 0) d.onSnapshot(5000 + i * 2, 5000 + i * 2 + 1, now);
+    frame();
+    const v = d.current(now);
+    maxDrop = Math.max(maxDrop, last - v);
+    last = v;
+  }
+  const after = d.current(now);
+  r.ok(
+    "after recovery the delay falls gradually",
+    maxDrop <= 0.1,
+    `${maxDrop.toFixed(3)} ticks/frame at most`,
+    "<= 0.1",
+  );
+  r.ok(
+    "after recovery the delay is back near the base",
+    after >= 6 && after <= 12,
+    `${after.toFixed(1)} ticks after ~6.7 s`,
+    "6 .. 12",
+  );
+}
+
+// ------------------------------------------------------------------ obstacle / foliage placement hashes
+
+/**
+ * Expected hashes of the solid scenery placement per map (obstacles = colliders, instances = their render transforms,
+ * trackObstacles = Track.obstacles, from a lite Track). Computed from known-good code with the same hash as the old
+ * scripts/probes/solid-hash.ts. test-oval has no scenery (811c9dc5 is the hash of the empty string).
+ */
+const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instances: string; trackObstacles: string }> =
+  {
+    "test-oval": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
+    "pinewood-ridge": { n: 563, obstacles: "cfade356", instances: "f99a3a81", trackObstacles: "e5182be6" },
+    "sunset-canyon": { n: 71, obstacles: "790e5c47", instances: "55e87726", trackObstacles: "4c11c701" },
+  };
+
+function fnv(s: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(16);
+}
+
+async function placementHashes(r: UnitRecorder, ctx: UnitContext): Promise<void> {
+  const hint = "if the scenery placement changed on purpose, update EXPECTED_PLACEMENT in src/debug/unitChecks.ts";
+  r.eq(
+    "every registered map has expected hashes",
+    MAPS.map((m) => m.id).filter((id) => !(id in EXPECTED_PLACEMENT)),
+    [],
+  );
+  const f = (n: number): string => n.toFixed(4);
+  for (const [id, want] of Object.entries(EXPECTED_PLACEMENT)) {
+    const map = getMap(id)!;
+    const scene = new Scene(ctx.engine);
+    try {
+      await initPhysics(scene, ctx.wasmBinary);
+      const track = new Track(scene, map, { lite: true });
+      const sp = solidPlacement(track, map, (x, z) => track.terrain.terrainHeight(x, z));
+      const obs = sp.obstacles
+        .map(
+          (o) =>
+            `${o.kind},${f(o.x)},${f(o.y)},${f(o.z)},${f(o.radius)},${f(o.height)},${o.halfAlong ?? ""},${o.length ?? ""},${o.heading ?? ""}`,
+        )
+        .join("|");
+      const inst = sp.instances.map((i) => `${f(i.x)},${f(i.y)},${f(i.z)},${f(i.yaw)},${f(i.scale)}`).join("|");
+      const trk = track.obstacles.map((o) => `${o.kind},${f(o.x)},${f(o.z)},${f(o.radius)}`).join("|");
+      const got = { n: sp.obstacles.length, obstacles: fnv(obs), instances: fnv(inst), trackObstacles: fnv(trk) };
+      for (const k of ["n", "obstacles", "instances", "trackObstacles"] as const) {
+        r.ok(`${id}: ${k} unchanged (${hint})`, got[k] === want[k], String(got[k]), String(want[k]));
+      }
+    } finally {
+      scene.dispose();
+    }
+  }
+}
+
+// ------------------------------------------------------------------ garage
+
+function garageSuite(r: UnitRecorder): void {
+  const st = Object.fromEntries(CAR_CLASSES.map((id) => [id, carClassStats(id)])) as Record<
+    CarClassId,
+    ReturnType<typeof carClassStats>
+  >;
+  const best = (k: (typeof STAT_KEYS)[number]): CarClassId =>
+    CAR_CLASSES.reduce((a, b) => (st[b].rating[k] > st[a].rating[k] ? b : a));
+  r.eq("lance has the top speed", best("topSpeed"), "lance");
+  r.eq("wasp accelerates best", best("acceleration"), "wasp");
+  r.eq("wasp is best off-road", best("offRoad"), "wasp");
+  r.eq("bulwark is the most durable", best("durability"), "bulwark");
+  r.ok(
+    "ratings are within 0..1 and the best class of each stat is 1",
+    CAR_CLASSES.every((id) => STAT_KEYS.every((k) => st[id].rating[k] >= 0 && st[id].rating[k] <= 1)) &&
+      STAT_KEYS.every((k) => st[best(k)].rating[k] === 1),
+  );
+  r.eq(
+    "missiles to wreck",
+    CAR_CLASSES.map((id) => st[id].raw.missilesToWreck),
+    [3, 4, 3, 3],
+  );
+  r.eq("striker 0-100 is about 2.6 s", Math.round(st.striker.raw.zeroTo100 * 10) / 10, 2.6);
+  r.eq("carStats of a spec equals carClassStats", carStats(resolveCarSpec("wasp")), st.wasp);
+  // settings: car fields fall back one by one
+  const D = DEFAULT_SETTINGS;
+  const p = (o: Record<string, unknown>): UserSettings => parseSettings(JSON.stringify({ ...D, ...o }));
+  r.eq("default car is striker", [D.carClass, parseSettings(null).carClass], ["striker", "striker"]);
+  const good = p({ carClass: "lance", carColor: [0.5, 0.1, 0.2], lastLaps: 5 });
+  r.eq("valid car settings are kept", [good.carClass, good.carColor, good.lastLaps], ["lance", [0.5, 0.1, 0.2], 5]);
+  const odd = p({ carClass: "tank", carColor: [2, 0, 0], lastLaps: 5 });
+  r.eq(
+    "unknown class and bad colour fall back, other fields stay",
+    [odd.carClass, odd.carColor, odd.lastLaps],
+    [D.carClass, D.carColor, 5],
+  );
+  r.eq(
+    "colour with NaN / wrong length / strings falls back",
+    [[0, 0], ["a", 0, 0], [0, 0, null], "red"].map((c) => p({ carColor: c }).carColor),
+    Array(4).fill(D.carColor),
+  );
+  const { carClass: _c, carColor: _k, ...old } = D;
+  r.eq(
+    "settings stored before the car fields keep their values",
+    parseSettings(JSON.stringify({ ...old, lastLaps: 4 })).lastLaps,
+    4,
+  );
+  r.eq("... and get the default car", parseSettings(JSON.stringify(old)).carClass, "striker");
+  // records remember the class of the best time
+  const store = memoryStore();
+  const res = (t: number, c?: CarClassId): RaceResult => ({
+    mapId: "m",
+    laps: 1,
+    totalTime: t,
+    lapTimes: [t],
+    bestLap: t,
+    position: 1,
+    standings: [],
+    carClass: c,
+  });
+  r.eq("first record has no previous class", submitResult(store, res(60, "wasp")).previousBestClass, null);
+  r.eq(
+    "a slower race keeps the record's class",
+    [submitResult(store, res(70, "lance")).previousBestClass, getRecord(store, "m", 1)?.bestClass],
+    ["wasp", "wasp"],
+  );
+  r.eq(
+    "a faster race replaces the class",
+    [submitResult(store, res(55, "bulwark")).previousBestClass, getRecord(store, "m", 1)?.bestClass],
+    ["wasp", "bulwark"],
+  );
+}
+
+// ------------------------------------------------------------------ registry
+
+export function unitSuites(): UnitSuite[] {
+  return [
+    { name: "unit: app state machine", run: appStateMachine },
+    { name: "unit: graphics presets and off flags", run: graphicsPresets },
+    { name: "unit: settings parsing", run: settingsSuite },
+    { name: "unit: menu logic", run: menuLogic },
+    { name: "unit: garage stats and car settings", run: garageSuite },
+    ...validateSuites(),
+    { name: "unit: scenario format", run: scenarioFormatSuite },
+    { name: "unit: rtt filter and interp delay", run: rttFilter },
+    { name: "unit: snapshot interpolator", run: interpolatorSuite },
+    { name: "unit: scenery placement hashes", run: placementHashes },
+    carClassSuite(),
+  ];
+}
+
+/** Runs the unit suites whose name contains `filter` (all without one). A throwing suite fails with its error. */
+export async function runUnitSuites(ctx: UnitContext, filter?: string): Promise<ScenarioResult[]> {
+  const out: ScenarioResult[] = [];
+  for (const suite of unitSuites()) {
+    if (filter && !suite.name.toLowerCase().includes(filter.toLowerCase())) continue;
+    const r = new UnitRecorder();
+    let error: string | undefined;
+    try {
+      await suite.run(r, ctx);
+    } catch (e) {
+      error = e instanceof Error ? (e.stack ?? e.message) : String(e);
+    }
+    out.push({
+      name: suite.name,
+      ok: !error && r.checks.length > 0 && r.checks.every((c) => c.ok),
+      checks: r.checks,
+      ...(error ? { error } : {}),
+    });
+  }
+  return out;
+}

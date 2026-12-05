@@ -18,6 +18,7 @@ import type { RaceCarState } from "../race/RaceManager";
 import { applyCarCommand } from "../sandbox/carCommands";
 import type { TargetCommand } from "../sandbox/scenario";
 import { RaceSession } from "../race/RaceSession";
+import type { CarClassId } from "../vehicle/CarClass";
 import type { InputState, RacerSpec } from "../types";
 import type { CarState } from "../vehicle/CarState";
 
@@ -37,20 +38,12 @@ const TICK_GAP_MS = 4 * TICK_MS;
 export const MAX_BUFFERED_BYTES = 1 << 20;
 
 /** Linear paint albedo by grid slot (deep, saturated, like the sim's racer colours). */
-const PLAYER_COLORS: [number, number, number][] = [
-  [0.012, 0.08, 0.55],
-  [0.6, 0.04, 0.03],
-  [0.75, 0.75, 0.72],
-  [0.8, 0.6, 0.02],
-  [0.02, 0.35, 0.38],
-  [0.35, 0.04, 0.45],
-  [0.05, 0.4, 0.12],
-  [0.5, 0.12, 0.02],
-];
-
 export interface ServerRacePlayer {
   id: PlayerId;
   name: string;
+  /** Validated lobby choice (GameServer). */
+  carClass: CarClassId;
+  color: [number, number, number];
   /** Delivers a server message to this player (GameServer encodes it). */
   send(msg: ServerMessage): void;
 }
@@ -106,10 +99,11 @@ export class ServerRace {
   static async create(opts: ServerRaceOptions): Promise<ServerRace> {
     const map = getMap(opts.mapId);
     if (!map) throw new Error(`unknown map "${opts.mapId}"`);
-    const racers: RacerSpec[] = opts.players.map((p, i) => ({
+    const racers: RacerSpec[] = opts.players.map((p) => ({
       name: p.name,
       control: "external",
-      color: PLAYER_COLORS[i % PLAYER_COLORS.length]!,
+      color: p.color,
+      carClass: p.carClass,
     }));
     const session = await RaceSession.create({
       engine: opts.engine,
@@ -174,6 +168,7 @@ export class ServerRace {
       playerId: p.id,
       name: p.name,
       color: specs[i]!.color!,
+      carClass: specs[i]!.carClass!,
     }));
     this.slots = opts.players.map((player, index) => ({
       player,

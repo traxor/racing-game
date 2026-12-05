@@ -21,12 +21,15 @@ import type { InputState, ItemId, Spot } from "../types";
 import { CAR_FLAG_BOOSTING, CAR_FLAG_BRAKING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED } from "../net/protocol";
 import type { NetCar } from "../net/protocol";
 import { RaycastVehicle } from "./RaycastVehicle";
+import { resolveCarSpec, suspensionFullLength } from "./CarClass";
+import type { CarClassId, CarSpec } from "./CarClass";
 import type { CarState } from "./CarState";
 import { CarHealth, PART_COUNT, PART_MAX, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import { buildCarModel } from "./CarModel";
+import { restHeightOf, wheelAnchorOf } from "./restPose";
 import type { CarModel, WheelParts } from "./CarModel";
 import { ContactShadow } from "./ContactShadow";
 import { hermite3 } from "../net/Interpolator";
@@ -39,6 +42,8 @@ export interface CarOptions {
   role: "racer" | "dummy";
   /** Water level + ground height query (health: water damage). Absent: a dry world. */
   env?: CarEnvironment;
+  /** Car class (default striker): selects the resolved CarSpec. */
+  carClass?: CarClassId;
 }
 
 type WheelVisual = WheelParts;
@@ -70,8 +75,10 @@ export class Car {
   lateralSpeed = 0;
   heading = 0;
 
+  /** Resolved class spec: every per-car number (handling, size, damage) comes from here. */
+  readonly spec: CarSpec;
   /** Health state (src/vehicle/Damage.ts). */
-  readonly hp = new CarHealth();
+  readonly hp: CarHealth;
   /** Where this car respawns by default (dummies; the player respawns at a checkpoint). */
   readonly spot: Spot;
   private readonly env: CarEnvironment | null;
@@ -122,7 +129,9 @@ export class Car {
     this.role = opts.role;
     this.spot = opts.spot;
     this.env = opts.env ?? null;
-    const c = TUNING.car;
+    this.spec = resolveCarSpec(opts.carClass);
+    this.hp = new CarHealth(this.spec.damage);
+    const c = this.spec;
 
     this.root = new TransformNode(`${opts.name}_root`, scene);
     const pose = this.surfacePose(opts.spot);
@@ -163,7 +172,7 @@ export class Car {
     this.body.disablePreStep = true; // physics drives the node; teleport() toggles this briefly
 
     this.buildVisuals(opts.color);
-    this.vehicle = new RaycastVehicle(scene, this.body, this.root);
+    this.vehicle = new RaycastVehicle(scene, this.body, this.root, this.spec);
     // chassis contacts: where a crash struck (point + normal of the strongest contact per tick)
     this.body.setCollisionCallbackEnabled(true);
     this.collisionObserver = this.body.getCollisionObservable().add((e) => this.onContact(e));
@@ -173,11 +182,7 @@ export class Car {
 
   /** Root height at which the suspension is at its static compression on flat ground. */
   private restHeight(): number {
-    const c = TUNING.car;
-    const anchorY = c.anchorY;
-    const staticCompression = (c.mass * Math.abs(TUNING.sim.gravity)) / 4 / c.springStiffness;
-    const len = RaycastVehicle.fullLength() - staticCompression;
-    return -anchorY + len + c.wheelRadius;
+    return restHeightOf(this.spec);
   }
 
   /** Height of the root above the ground at rest (emitters and attachments hang this far below the root). */
@@ -239,7 +244,7 @@ export class Car {
 
   /** Current top speed without boost after engine damage, km/h. */
   get topSpeedKmh(): number {
-    return TUNING.car.maxSpeedKmh * this.mods.topSpeed;
+    return this.spec.maxSpeedKmh * this.mods.topSpeed;
   }
 
   /** Sets one part's damage (index in DAMAGE_PARTS, or -1 for every part); engine 100 wrecks on the next tick. */
@@ -273,7 +278,7 @@ export class Car {
 
   /** Where this tick's crash came from: the strongest contact, else the opposite of the velocity change. */
   private hitFrom(): { angle: number; below: boolean } {
-    const c = TUNING.car;
+    const c = this.spec;
     const P = TUNING.damage.parts;
     if (this.contactImpulse > 0) {
       return {
@@ -294,7 +299,7 @@ export class Car {
 
   /** Sets the health (0 wrecks the car on the next tick). */
   setHealth(hp: number): void {
-    this.hp.health = Math.max(0, Math.min(TUNING.damage.maxHealth, hp));
+    this.hp.health = Math.max(0, Math.min(this.spec.damage.maxHealth, hp));
   }
 
   /** Full health, not wrecked (respawn, reset). The next impact check is skipped. */
@@ -334,7 +339,7 @@ export class Car {
     handlingMods(this.hp.parts, this.mods);
     this.vehicle.update(dt, input, this.mods);
     this.braking = input.brake > 0.05;
-    if (this.vehicle.flippedTime > TUNING.car.flipRecoverTime) this.recoverUpright();
+    if (this.vehicle.flippedTime > this.spec.flipRecoverTime) this.recoverUpright();
   }
 
   /** Stuck on the roof / side: put the car back on its wheels where it is (same heading). */
@@ -353,7 +358,7 @@ export class Car {
    * spot's height.
    */
   private surfacePose(spot: Spot): { position: Vector3; rotation: Quaternion; forward: Vector3 } {
-    const c = TUNING.car;
+    const c = this.spec;
     const h = spot.heading;
     const fwd = new Vector3(Math.sin(h), 0, Math.cos(h));
     const right = new Vector3(Math.cos(h), 0, -Math.sin(h));
@@ -396,6 +401,7 @@ export class Car {
     this.captureRenderTick(false);
     const hp = this.hp;
     hp.impact(impactDv(this.prevVel, this.velocity, this.dvTmp), () => this.hitFrom());
+    hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
     this.contactImpulse = 0;
@@ -455,8 +461,8 @@ export class Car {
 
   private wheelLen(i: number): number {
     const w = this.vehicle.wheels[i];
-    const L0 = RaycastVehicle.fullLength();
-    return w.grounded ? L0 - w.compression * 2 * TUNING.car.suspensionTravel : L0;
+    const L0 = suspensionFullLength(this.spec);
+    return w.grounded ? L0 - w.compression * 2 * this.spec.suspensionTravel : L0;
   }
 
   /** Shifts the tick history (curr -> prev) and captures the current tick from the physics state. */
@@ -557,10 +563,16 @@ export class Car {
   onHit(impulse: Vector3, point: Vector3): void {
     this.hitCount++;
     const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
-    const angle = hitAngle(Vector3.Dot(rel, this.right), Vector3.Dot(rel, this.forward), TUNING.car.width / 2, TUNING.car.length / 2);
+    const angle = hitAngle(
+      Vector3.Dot(rel, this.right),
+      Vector3.Dot(rel, this.forward),
+      this.spec.width / 2,
+      this.spec.length / 2,
+    );
     this.hp.hit(TUNING.damage.missileDamage, angle, false, TUNING.damage.parts.missileGain);
     handlingMods(this.hp.parts, this.mods);
     this.ignoreImpact(2);
+    this.hp.startKnock();
     this.body.applyImpulse(impulse, point);
   }
 
@@ -625,9 +637,9 @@ export class Car {
   }
 
   updateVisuals(dt: number): void {
-    const c = TUNING.car;
+    const c = this.spec;
     this.model.setBraking(this.braking, dt);
-    const L0 = RaycastVehicle.fullLength();
+    const L0 = suspensionFullLength(this.spec);
     const speed = this.forwardSpeed;
     for (let i = 0; i < 4; i++) {
       const w = this.vehicle.wheels[i];
@@ -661,9 +673,14 @@ export class Car {
   }
 
   // ------------------------------------------------------------------ visuals (see CarModel.ts)
-  /** Paint/glass/rim reflection source: a dynamic cube, or null for the scene environment. */
+  /** Paint/glass/rim reflection source: a dynamic cube, or null for the environment reflection map. */
   setReflectionTexture(tex: BaseTexture | null): void {
     this.model.setReflectionTexture(tex);
+  }
+
+  /** The static environment as a reflection map (see CarModel.setEnvironmentTexture). */
+  setEnvironmentTexture(tex: BaseTexture | null): void {
+    this.model.setEnvironmentTexture(tex);
   }
 
   /** Per-map paint look: scales the HDR reflection on the body paint. */
@@ -673,14 +690,14 @@ export class Car {
 
   private buildVisuals(color: Color3): void {
     const anchors = [0, 1, 2, 3].map((i) => this.wheelAnchor(i));
-    this.model = buildCarModel(this.scene, this.root, this.name, color, -this.restHeight(), anchors);
+    this.model = buildCarModel(this.scene, this.root, this.name, this.spec, color, -this.restHeight(), anchors);
     this.meshes.push(...this.model.meshes);
     this.materials.push(...this.model.materials);
     this.wheelVisuals.push(...this.model.wheels);
     // browser only: a headless (NullEngine) engine has no rendering canvas
     if (this.scene.getEngine().getRenderingCanvas()) {
       try {
-        this.contactShadow = new ContactShadow(this.scene, this.name);
+        this.contactShadow = new ContactShadow(this.scene, this.name, this.spec);
       } catch (e) {
         console.warn("[car] contact shadow unavailable", e);
       }
@@ -688,12 +705,6 @@ export class Car {
   }
 
   private wheelAnchor(i: number): Vector3 {
-    const c = TUNING.car;
-    const anchorY = c.anchorY;
-    return new Vector3(
-      i % 2 === 0 ? -c.trackHalf : c.trackHalf,
-      anchorY - RaycastVehicle.fullLength(),
-      i < 2 ? c.wheelBaseHalf : -c.wheelBaseHalf,
-    );
+    return wheelAnchorOf(this.spec, i);
   }
 }

@@ -8,21 +8,24 @@ import { RaceSession } from "../race/RaceSession";
 import type { DebugApi, RacerSpec } from "../types";
 import { applyCarCommand } from "./carCommands";
 import { ScenarioRunner } from "./ScenarioRunner";
-import type { ScenarioDef, ScenarioProbe, ScenarioTarget, TargetCommand } from "./scenario";
+import type { CarClassId } from "../vehicle/CarClass";
+import type { ScenarioDef, ScenarioRacer, ScenarioProbe, ScenarioTarget, TargetCommand } from "./scenario";
 
 /** The RaceSession options a scenario needs: viewer -> local, autopilot -> autopilot (speedKmh), idle/script ->
  *  external (neutral until an "input" step). */
+const cls = (r: ScenarioRacer): { carClass?: CarClassId } => (r.carClass ? { carClass: r.carClass } : {});
+
 export function offlineSessionOptions(def: ScenarioDef): { racers: RacerSpec[]; dummies: boolean; laps: number } {
   const racers: RacerSpec[] = def.racers.map((r) => {
     switch (r.driver) {
       case "viewer":
-        return { name: r.name, control: "local" };
+        return { name: r.name, control: "local", ...cls(r) };
       case "autopilot":
         return r.speedKmh === undefined
-          ? { name: r.name, control: "autopilot" }
-          : { name: r.name, control: "autopilot", autopilotSpeedKmh: r.speedKmh };
+          ? { name: r.name, control: "autopilot", ...cls(r) }
+          : { name: r.name, control: "autopilot", autopilotSpeedKmh: r.speedKmh, ...cls(r) };
       default:
-        return { name: r.name, control: "external" };
+        return { name: r.name, control: "external", ...cls(r) };
     }
   });
   // The session's own lap count only matters for its default; reset({ laps }) sets the race's (start()).

@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "name": "class-mixed",
+  "description": "Four racers of different classes online (bots send their class in hello): the server builds each car with its class, and everyone keeps driving.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [
+    { "name": "Striker", "driver": "autopilot", "speedKmh": 120, "link": { "lagMs": 30, "jitterMs": 10 } },
+    { "name": "Bulwark", "driver": "autopilot", "speedKmh": 120, "carClass": "bulwark", "link": { "lagMs": 30, "jitterMs": 10 } },
+    { "name": "Wasp", "driver": "autopilot", "speedKmh": 120, "carClass": "wasp", "link": { "lagMs": 30, "jitterMs": 10 } },
+    { "name": "Lance", "driver": "autopilot", "speedKmh": 120, "carClass": "lance", "link": { "lagMs": 30, "jitterMs": 10 } }
+  ],
+  "duration": 6,
+  "steps": [],
+  "checks": [
+    { "name": "racer 0 striker", "at": 0.5, "path": "racers.0.carClass", "op": "==", "value": "striker" },
+    { "name": "racer 1 bulwark", "at": 0.5, "path": "racers.1.carClass", "op": "==", "value": "bulwark" },
+    { "name": "racer 2 wasp", "at": 0.5, "path": "racers.2.carClass", "op": "==", "value": "wasp" },
+    { "name": "racer 3 lance", "at": 0.5, "path": "racers.3.carClass", "op": "==", "value": "lance" },
+    { "name": "wasp HP pool", "at": 0.5, "path": "racers.2.maxHealth", "op": "==", "value": 76 },
+    { "name": "bulwark HP pool", "at": 0.5, "path": "racers.1.maxHealth", "op": "==", "value": 120 },
+    { "name": "all four moving", "at": "end", "path": "racers.3.speedKmh", "op": ">", "value": 60 },
+    { "name": "wasp moving", "at": "end", "path": "racers.2.speedKmh", "op": ">", "value": 60 }
+  ]
+}

@@ -24,6 +24,9 @@ export interface HealthState {
   wrecked: boolean;
   wreckLeft: number;
   skipImpact: number;
+  /** Missile-hit crash grace: seconds left, and seconds settled so far (see TUNING.damage.knock). */
+  knockLeft?: number;
+  knockCalm?: number;
   /** Damage per part (src/vehicle/Damage.ts DAMAGE_PARTS order), 0..100. */
   parts: number[];
 }

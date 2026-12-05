@@ -9,6 +9,7 @@ import type { InputState } from "../../types";
 import { bracketSnapshots, blendCar } from "../Interpolator";
 import { INPUT_REDUNDANCY, PROTOCOL_VERSION, SNAPSHOT_EVERY, TICK_RATE, encode } from "../protocol";
 import type { ClientMessage, ErrorCode, NetCar, NetRacer, NetSnapshot, ServerMessage } from "../protocol";
+import type { CarClassId } from "../../vehicle/CarClass";
 import { InterpDelay } from "../InterpDelay";
 import { BotAutopilot } from "./BotAutopilot";
 import { CLEAN_LINK, LatentSocket, linkOptsFrom } from "./LatentSocket";
@@ -116,7 +117,13 @@ export class BotClient {
     url: string,
     name: string,
     link: LinkOpts = CLEAN_LINK,
-    opts: { version?: number; hello?: boolean; seed?: number } = {},
+    opts: {
+      version?: number;
+      hello?: boolean;
+      seed?: number;
+      carClass?: CarClassId;
+      color?: [number, number, number];
+    } = {},
   ): Promise<BotClient> {
     const c = new BotClient(name, link, opts.seed ?? 1 + name.length * 7919, url);
     await new Promise<void>((resolve, reject) => {
@@ -125,7 +132,13 @@ export class BotClient {
       t.unref();
     });
     if (opts.hello !== false) {
-      c.send({ type: "hello", version: opts.version ?? PROTOCOL_VERSION, name });
+      c.send({
+        type: "hello",
+        version: opts.version ?? PROTOCOL_VERSION,
+        name,
+        ...(opts.carClass ? { carClass: opts.carClass } : {}),
+        ...(opts.color ? { color: opts.color } : {}),
+      });
       if (opts.version === undefined) await until(() => c.welcomed || c.closeCode !== null, 5000, `${name} welcome`);
     }
     return c;

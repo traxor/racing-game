@@ -12,9 +12,20 @@ import { scenarioLibrary } from "../../sandbox/library";
 import type { ScenarioDef } from "../../sandbox/scenario";
 import { buildSettings } from "./settingsView";
 import { h } from "./dom";
-import { PadNav, bestLapIndex, formatDelta, formatLength, formatTime, moveFocus, ordinal, trackLength } from "./menuLogic";
+import {
+  CAR_CLASS_INFO,
+  PadNav,
+  bestLapIndex,
+  formatDelta,
+  formatLength,
+  formatTime,
+  moveFocus,
+  ordinal,
+  trackLength,
+} from "./menuLogic";
 import type { Dir, PadAction } from "./menuLogic";
 import { drawTrackPreview } from "./preview";
+import { buildGarage, linearToCss } from "./garageView";
 import { segmented } from "./widgets";
 import "./menu.css";
 
@@ -88,7 +99,8 @@ export class MenuUi {
     this.sbMap = app.selectedMapId;
     this.sbUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname || "localhost"}:${DEFAULT_PORT}`;
     const lastMap = getMap(app.selectedMapId);
-    this.spLaps = lastMap && lastMap.id === app.settings.lastMapId ? app.settings.lastLaps : (lastMap?.defaultLaps ?? 3);
+    this.spLaps =
+      lastMap && lastMap.id === app.settings.lastMapId ? app.settings.lastLaps : (lastMap?.defaultLaps ?? 3);
     document.title = GAME_TITLE.replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => a + b.toLowerCase());
     window.addEventListener("keydown", this.onKeyDown, true);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
@@ -124,7 +136,10 @@ export class MenuUi {
         screen = this.loadingScreen(state.setup);
         break;
       case "paused":
-        screen = state.screen === "pause" ? this.pauseScreen() : this.settingsScreen(() => this.app.closePauseSettings(), true);
+        screen =
+          state.screen === "pause"
+            ? this.pauseScreen()
+            : this.settingsScreen(() => this.app.closePauseSettings(), true);
         break;
       case "results":
         screen = this.resultsScreen(state.result, state.setup.mode === "multiplayer");
@@ -134,6 +149,10 @@ export class MenuUi {
     }
     const key = state.kind + ("screen" in state ? `:${state.screen}` : "");
     this.screenKey = key;
+    // garage: the backdrop shows the chosen car on its turntable (idempotent: a repaint or a rebuild per change)
+    if (state.kind === "menu" && state.screen === "garage")
+      this.app.menuBackdrop?.showCar?.(this.app.settings.carClass, this.app.settings.carColor);
+    else this.app.menuBackdrop?.hideCar?.();
     const wasVisible = this.visible;
     this.visible = screen !== null;
     this.root.hidden = !this.visible;
@@ -167,6 +186,8 @@ export class MenuUi {
         return this.settingsScreen(() => this.app.showMenu("main"), false);
       case "sandbox":
         return this.sandboxScreen();
+      case "garage":
+        return this.garageScreen();
       default:
         return this.mainScreen(notice);
     }
@@ -174,13 +195,27 @@ export class MenuUi {
 
   private wordmark(): HTMLElement {
     const [a, ...rest] = GAME_TITLE.split(" ");
-    return h("h1", { class: "wordmark", "aria-label": GAME_TITLE }, h("span", { class: "wordmark-a" }, a ?? ""), h("span", { class: "wordmark-b" }, rest.join(" ")));
+    return h(
+      "h1",
+      { class: "wordmark", "aria-label": GAME_TITLE },
+      h("span", { class: "wordmark-a" }, a ?? ""),
+      h("span", { class: "wordmark-b" }, rest.join(" ")),
+    );
   }
 
-  private bigButton(label: string, onClick: () => void, opts: { sub?: string; primary?: boolean; autofocus?: boolean; fid?: string } = {}): HTMLButtonElement {
+  private bigButton(
+    label: string,
+    onClick: () => void,
+    opts: { sub?: string; primary?: boolean; autofocus?: boolean; fid?: string } = {},
+  ): HTMLButtonElement {
     const b = h(
       "button",
-      { class: `big-btn${opts.primary ? " big-btn--primary" : ""}`, type: "button", "data-fid": opts.fid ?? label, "data-autofocus": opts.autofocus },
+      {
+        class: `big-btn${opts.primary ? " big-btn--primary" : ""}`,
+        type: "button",
+        "data-fid": opts.fid ?? label,
+        "data-autofocus": opts.autofocus,
+      },
       h("span", { class: "big-btn-label" }, label),
       opts.sub ? h("span", { class: "big-btn-sub" }, opts.sub) : null,
     );
@@ -207,17 +242,29 @@ export class MenuUi {
     return h(
       "main",
       { class: "screen screen--main" },
-      h("div", { class: "main-left" }, this.wordmark(), h("p", { class: "tagline" }, "Combat racing. Real speed. No mercy."), notice ? h("p", { class: "notice", role: "alert" }, notice) : null),
+      h(
+        "div",
+        { class: "main-left" },
+        this.wordmark(),
+        h("p", { class: "tagline" }, "Combat racing. Real speed. No mercy."),
+        notice ? h("p", { class: "notice", role: "alert" }, notice) : null,
+      ),
       h(
         "nav",
         { class: "main-nav", "aria-label": "Main menu" },
-        this.bigButton("Single Player", () => this.app.showMenu("singlePlayer"), { sub: "Race a map against the clock", primary: true, autofocus: true }),
+        this.bigButton("Single Player", () => this.app.showMenu("singlePlayer"), {
+          sub: "Race a map against the clock",
+          primary: true,
+          autofocus: true,
+        }),
         this.bigButton(
           "Multiplayer",
           () => {
             this.mpView = "tiles";
             this.app.showMenu("multiplayer");
-          }, { sub: "Split-screen and online" }),
+          },
+          { sub: "Split-screen and online" },
+        ),
         this.bigButton("Settings", () => this.app.showMenu("settings"), { sub: "Graphics, audio, controls" }),
         this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), { sub: "Build, watch and save test scenarios" }),
       ),
@@ -256,7 +303,12 @@ export class MenuUi {
   private startSandbox(def: ScenarioDef): void {
     const url = this.sbUrl.trim() || this.online.url;
     this.app
-      .startRace({ mapId: def.map, laps: def.laps ?? 1, mode: "sandbox", sandbox: { def: structuredClone(def), serverUrl: url } })
+      .startRace({
+        mapId: def.map,
+        laps: def.laps ?? 1,
+        mode: "sandbox",
+        sandbox: { def: structuredClone(def), serverUrl: url },
+      })
       .catch((e) => console.error("[menu] sandbox failed to start", e));
   }
 
@@ -271,7 +323,15 @@ export class MenuUi {
         this.rerender();
       },
     });
-    const urlInput = h("input", { class: "text-input text-input--wide", type: "text", value: this.sbUrl, "aria-label": "Debug server address", "data-fid": "sb-server", autocomplete: "off", spellcheck: "false" });
+    const urlInput = h("input", {
+      class: "text-input text-input--wide",
+      type: "text",
+      value: this.sbUrl,
+      "aria-label": "Debug server address",
+      "data-fid": "sb-server",
+      autocomplete: "off",
+      spellcheck: "false",
+    });
     urlInput.addEventListener("input", () => (this.sbUrl = urlInput.value));
     const lib = scenarioLibrary();
     const rows = lib.map((e) => {
@@ -282,7 +342,9 @@ export class MenuUi {
         { class: `player${d ? "" : " player--bad"}` },
         h("span", { class: "player-name" }, d?.name ?? e.file),
         d ? h("span", { class: "badge badge--you" }, d.mode) : h("span", { class: "badge badge--soon" }, "invalid"),
-        d ? h("span", { class: "sb-meta" }, `${getMap(d.map)?.name ?? d.map} · ${d.racers.length} racers`) : h("span", { class: "sb-meta sb-meta--err" }, e.error ?? "invalid"),
+        d
+          ? h("span", { class: "sb-meta" }, `${getMap(d.map)?.name ?? d.map} · ${d.racers.length} racers`)
+          : h("span", { class: "sb-meta sb-meta--err" }, e.error ?? "invalid"),
         d?.description ? h("span", { class: "sb-desc" }, d.description) : null,
         play,
       );
@@ -299,25 +361,64 @@ export class MenuUi {
           "div",
           { class: "options" },
           h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Map"), mapPick),
-          h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Debug server", h("span", { class: "opt-note" }, "Online only: npm run server -- --debug")), urlInput),
+          h(
+            "div",
+            { class: "opt-row" },
+            h(
+              "span",
+              { class: "opt-label" },
+              "Debug server",
+              h("span", { class: "opt-note" }, "Online only: npm run server -- --debug"),
+            ),
+            urlInput,
+          ),
         ),
         h(
           "div",
           { class: "row-actions row-actions--end" },
-          this.button("New offline", () => this.startSandbox(newScenario("offline", this.sbMap)), "btn--primary", "sb-offline"),
+          this.button(
+            "New offline",
+            () => this.startSandbox(newScenario("offline", this.sbMap)),
+            "btn--primary",
+            "sb-offline",
+          ),
           this.button("New online", () => this.startSandbox(newScenario("online", this.sbMap)), "", "sb-online"),
         ),
         h("div", { class: "section-label sb-saved" }, `Saved scenarios (${lib.length})`),
-        lib.length ? h("ul", { class: "players" }, ...rows) : h("p", { class: "hint" }, "None yet. Build one in a sandbox and press Save."),
+        lib.length
+          ? h("ul", { class: "players" }, ...rows)
+          : h("p", { class: "hint" }, "None yet. Build one in a sandbox and press Save."),
         h("p", { class: "hint" }, "In a sandbox, F2 toggles the panel."),
       ),
     );
   }
 
   private connectScreen(): HTMLElement {
-    const nameInput = h("input", { class: "text-input", type: "text", maxlength: String(MAX_NAME), value: this.online.name, "aria-label": "Name", "data-fid": "name", autocomplete: "off", spellcheck: "false" });
-    const urlInput = h("input", { class: "text-input text-input--wide", type: "text", value: this.online.url, "aria-label": "Server address", "data-fid": "server", autocomplete: "off", spellcheck: "false" });
-    const connect = this.button(this.connecting ? "Connecting…" : "Connect", () => doConnect(), "btn--primary", "connect");
+    const nameInput = h("input", {
+      class: "text-input",
+      type: "text",
+      maxlength: String(MAX_NAME),
+      value: this.online.name,
+      "aria-label": "Name",
+      "data-fid": "name",
+      autocomplete: "off",
+      spellcheck: "false",
+    });
+    const urlInput = h("input", {
+      class: "text-input text-input--wide",
+      type: "text",
+      value: this.online.url,
+      "aria-label": "Server address",
+      "data-fid": "server",
+      autocomplete: "off",
+      spellcheck: "false",
+    });
+    const connect = this.button(
+      this.connecting ? "Connecting…" : "Connect",
+      () => doConnect(),
+      "btn--primary",
+      "connect",
+    );
     connect.disabled = this.connecting;
     const doConnect = (): void => {
       if (this.connecting) return;
@@ -365,7 +466,17 @@ export class MenuUi {
           "div",
           { class: "options" },
           h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Name"), nameInput),
-          h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Server", h("span", { class: "opt-note" }, "Address of a running game server")), urlInput),
+          h(
+            "div",
+            { class: "opt-row" },
+            h(
+              "span",
+              { class: "opt-label" },
+              "Server",
+              h("span", { class: "opt-note" }, "Address of a running game server"),
+            ),
+            urlInput,
+          ),
         ),
         this.connectError ? h("p", { class: "notice", role: "alert" }, this.connectError) : null,
         h("div", { class: "row-actions row-actions--end" }, connect),
@@ -382,11 +493,14 @@ export class MenuUi {
     const isHost = lobby.hostId === playerId;
     const racing = lobby.phase === "race";
     const map = getMap(lobby.mapId) ?? MAPS[0]!;
+    const me = lobby.players.find((p) => p.id === playerId);
     const rows = lobby.players.map((p) =>
       h(
         "li",
         { class: `player${p.id === playerId ? " player--you" : ""}` },
+        h("span", { class: "player-dot", style: `background:${linearToCss(p.color)}`, "aria-hidden": "true" }),
         h("span", { class: "player-name" }, p.name),
+        h("span", { class: "player-car" }, CAR_CLASS_INFO[p.carClass].name),
         p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
         racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,
@@ -395,7 +509,11 @@ export class MenuUi {
     const settings: (HTMLElement | null)[] = [];
     if (isHost) {
       settings.push(
-        h("div", { class: "cards", role: "radiogroup", "aria-label": "Track" }, ...MAPS.map((m) => this.mapCard(m, m.id === map.id, () => this.app.setOnlineLobby(m.id, m.defaultLaps)))),
+        h(
+          "div",
+          { class: "cards", role: "radiogroup", "aria-label": "Track" },
+          ...MAPS.map((m) => this.mapCard(m, m.id === map.id, () => this.app.setOnlineLobby(m.id, m.defaultLaps))),
+        ),
         h(
           "div",
           { class: "options" },
@@ -403,24 +521,48 @@ export class MenuUi {
             "div",
             { class: "opt-row" },
             h("span", { class: "opt-label" }, "Laps"),
-            segmented({ fid: "laps", label: "Laps", options: [1, 2, 3, 4, 5].map((n) => ({ value: n, label: String(n) })), value: lobby.laps, onPick: (n) => this.app.setOnlineLobby(map.id, n) }),
+            segmented({
+              fid: "laps",
+              label: "Laps",
+              options: [1, 2, 3, 4, 5].map((n) => ({ value: n, label: String(n) })),
+              value: lobby.laps,
+              onPick: (n) => this.app.setOnlineLobby(map.id, n),
+            }),
           ),
         ),
       );
     } else {
       settings.push(
         h("div", { class: "cards cards--single" }, this.mapCard(map, true)),
-        h("div", { class: "options" }, h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Laps"), h("span", { class: "opt-value" }, String(lobby.laps)))),
+        h(
+          "div",
+          { class: "options" },
+          h(
+            "div",
+            { class: "opt-row" },
+            h("span", { class: "opt-label" }, "Laps"),
+            h("span", { class: "opt-value" }, String(lobby.laps)),
+          ),
+        ),
       );
     }
     const enough = lobby.players.length >= MIN_PLAYERS_TO_START;
     let foot: HTMLElement;
     if (isHost) {
-      foot = this.bigButton("Start Race", () => this.app.startOnline(), { primary: true, autofocus: true, fid: "start", sub: !enough ? "Waiting for more players" : racing ? "A race is still running" : undefined });
+      foot = this.bigButton("Start Race", () => this.app.startOnline(), {
+        primary: true,
+        autofocus: true,
+        fid: "start",
+        sub: !enough ? "Waiting for more players" : racing ? "A race is still running" : undefined,
+      });
       foot.classList.add("start-btn");
       (foot as HTMLButtonElement).disabled = !enough || racing;
     } else {
-      foot = h("span", { class: "hint hint--foot" }, racing ? "A race is in progress. You join the next one." : "Waiting for the host to start the race…");
+      foot = h(
+        "span",
+        { class: "hint hint--foot" },
+        racing ? "A race is in progress. You join the next one." : "Waiting for the host to start the race…",
+      );
     }
     return h(
       "main",
@@ -431,12 +573,32 @@ export class MenuUi {
         { class: "panel panel--scroll" },
         h("div", { class: "section-label" }, `Players (${lobby.players.length})`),
         h("ul", { class: "players" }, ...rows),
+        racing
+          ? null
+          : h(
+              "div",
+              { class: "lobby-garage" },
+              h("div", { class: "section-label" }, "Your car"),
+              buildGarage({
+                classId: me?.carClass ?? this.app.settings.carClass,
+                color: me?.color ?? this.app.settings.carColor,
+                compact: true,
+                onChange: (classId, color) => this.app.setOnlineCar(classId, color),
+              }),
+            ),
         h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
         ...settings,
-        racing && isHost ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.") : null,
+        racing && isHost
+          ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.")
+          : null,
         error ? h("p", { class: "notice", role: "alert" }, error) : null,
       ),
-      h("footer", { class: "screen-foot screen-foot--split" }, this.button("Leave", () => this.app.leaveOnline(), "", "leave"), foot),
+      h(
+        "footer",
+        { class: "screen-foot screen-foot--split" },
+        this.button("Leave", () => this.app.leaveOnline(), "", "leave"),
+        foot,
+      ),
     );
   }
 
@@ -453,7 +615,12 @@ export class MenuUi {
         this.rerender();
       },
     });
-    const start = this.bigButton("Start Race", () => this.startSelected(selected), { primary: true, autofocus: true, fid: "start" });
+    const start = this.bigButton("Choose Car", () => this.app.showMenu("garage"), {
+      primary: true,
+      autofocus: true,
+      fid: "garage",
+      sub: CAR_CLASS_INFO[this.app.settings.carClass].name,
+    });
     start.classList.add("start-btn");
     return h(
       "main",
@@ -472,7 +639,12 @@ export class MenuUi {
             "div",
             { class: "opt-row opt-row--disabled" },
             h("span", { class: "opt-label" }, "Opponents"),
-            h("span", { class: "opt-value" }, "AI opponents — coming soon", h("span", { class: "badge badge--soon" }, "Soon")),
+            h(
+              "span",
+              { class: "opt-value" },
+              "AI opponents — coming soon",
+              h("span", { class: "badge badge--soon" }, "Soon"),
+            ),
           ),
         ),
       ),
@@ -487,12 +659,24 @@ export class MenuUi {
     drawTrackPreview(canvas, map);
     const card = h(
       "button",
-      { class: `card${selected ? " card--selected" : ""}`, type: "button", role: "radio", "aria-checked": String(selected), "data-fid": `map:${map.id}`, disabled: readOnly },
+      {
+        class: `card${selected ? " card--selected" : ""}`,
+        type: "button",
+        role: "radio",
+        "aria-checked": String(selected),
+        "data-fid": `map:${map.id}`,
+        disabled: readOnly,
+      },
       canvas,
       h(
         "span",
         { class: "card-body" },
-        h("span", { class: "card-top" }, h("span", { class: "card-name" }, map.name), h("span", { class: `badge badge--${map.difficulty}` }, map.difficulty)),
+        h(
+          "span",
+          { class: "card-top" },
+          h("span", { class: "card-name" }, map.name),
+          h("span", { class: `badge badge--${map.difficulty}` }, map.difficulty),
+        ),
         h("span", { class: "card-blurb" }, map.blurb),
         h("span", { class: "card-meta" }, `≈ ${formatLength(trackLength(map.controlPoints))} per lap`),
       ),
@@ -508,8 +692,35 @@ export class MenuUi {
     return card;
   }
 
+  /** Single player step 2: pick the car (class + paint) with the 3D turntable behind, then start. */
+  private garageScreen(): HTMLElement {
+    const selected = getMap(this.app.selectedMapId) ?? MAPS[0]!;
+    const { carClass, carColor } = this.app.settings;
+    const start = this.bigButton("Start Race", () => this.startSelected(selected), {
+      primary: true,
+      fid: "start",
+      sub: `${selected.name} · ${this.spLaps} ${this.spLaps === 1 ? "lap" : "laps"}`,
+    });
+    start.classList.add("start-btn");
+    return h(
+      "main",
+      { class: "screen screen--garage" },
+      this.header("Choose your car", () => this.app.showMenu("singlePlayer")),
+      buildGarage({
+        classId: carClass,
+        color: carColor,
+        onChange: (classId, color) => {
+          this.app.updateSettings({ carClass: classId, carColor: color });
+          this.rerender();
+        },
+      }),
+      h("footer", { class: "screen-foot" }, start),
+    );
+  }
+
   private startSelected(map: MapDefinition): void {
-    const setup: RaceSetup = { mapId: map.id, laps: this.spLaps, mode: "singlePlayer" };
+    const { carClass, carColor } = this.app.settings;
+    const setup: RaceSetup = { mapId: map.id, laps: this.spLaps, mode: "singlePlayer", carClass, color: [...carColor] };
     this.app.startRace(setup).catch((e) => console.error("[menu] race failed to start", e));
   }
 
@@ -546,7 +757,9 @@ export class MenuUi {
           "div",
           { class: "stack" },
           this.bigButton("Resume", () => this.app.resume(), { primary: true, autofocus: true }),
-          online && this.app.state.kind === "paused" && this.app.state.setup.mode !== "sandbox" ? null : this.bigButton("Restart", () => void this.app.restart()),
+          online && this.app.state.kind === "paused" && this.app.state.setup.mode !== "sandbox"
+            ? null
+            : this.bigButton("Restart", () => void this.app.restart()),
           this.bigButton("Settings", () => this.app.openPauseSettings()),
           this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
         ),
@@ -599,14 +812,37 @@ export class MenuUi {
             { class: "result-time" },
             h("span", { class: "result-time-label" }, "Total time"),
             h("span", { class: "result-time-value" }, formatTime(result.totalTime)),
-            h("span", { class: "result-meta" }, `${map?.name ?? result.mapId} · ${result.laps} ${result.laps === 1 ? "lap" : "laps"}`),
+            h(
+              "span",
+              { class: "result-meta" },
+              `${map?.name ?? result.mapId} · ${result.laps} ${result.laps === 1 ? "lap" : "laps"}${result.carClass ? ` · ${CAR_CLASS_INFO[result.carClass].name}` : ""}`,
+            ),
+            rec && !rec.isNewRecord && rec.previousBest !== null
+              ? h(
+                  "span",
+                  { class: "result-meta" },
+                  `Best ${formatTime(rec.previousBest)}${rec.previousBestClass ? ` · ${CAR_CLASS_INFO[rec.previousBestClass].name}` : ""}`,
+                )
+              : null,
           ),
           badges.length ? h("div", { class: "result-badges" }, ...badges) : "",
         ),
         h(
           "table",
           { class: "standings" },
-          h("thead", {}, h("tr", {}, h("th", {}, "Pos"), h("th", {}, "Driver"), h("th", {}, "Time"), h("th", {}, "Best lap"), h("th", {}, "Gap"))),
+          h(
+            "thead",
+            {},
+            h(
+              "tr",
+              {},
+              h("th", {}, "Pos"),
+              h("th", {}, "Driver"),
+              h("th", {}, "Time"),
+              h("th", {}, "Best lap"),
+              h("th", {}, "Gap"),
+            ),
+          ),
           h("tbody", {}, ...standRows),
         ),
         lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
@@ -614,7 +850,9 @@ export class MenuUi {
         h(
           "div",
           { class: "row-actions" },
-          online ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby") : this.button("Restart", () => void this.app.restart(), "btn--primary", "restart"),
+          online
+            ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby")
+            : this.button("Restart", () => void this.app.restart(), "btn--primary", "restart"),
           this.button(online ? "Leave" : "Back to Menu", () => this.app.quitToMenu(), "", "menu"),
         ),
       ),
@@ -640,7 +878,8 @@ export class MenuUi {
     else if (s.kind === "menu" && s.screen === "multiplayer" && this.mpView === "connect" && !this.connecting) {
       this.mpView = "tiles";
       this.rerender();
-    } else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
+    } else if (s.kind === "menu" && s.screen === "garage") this.app.showMenu("singlePlayer");
+    else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
     else if (s.kind === "paused") {
       if (s.screen === "settings") this.app.closePauseSettings();
       else this.app.resume();
@@ -713,7 +952,8 @@ export class MenuUi {
   private readonly padLoop = (): void => {
     this.rafId = requestAnimationFrame(this.padLoop);
     if (!this.visible) return;
-    const pad = typeof navigator.getGamepads === "function" ? [...navigator.getGamepads()].find((g) => g?.connected) : undefined;
+    const pad =
+      typeof navigator.getGamepads === "function" ? [...navigator.getGamepads()].find((g) => g?.connected) : undefined;
     const snap = pad ? { buttons: pad.buttons.map((b) => b.pressed), axes: [...pad.axes] } : null;
     for (const a of this.padNav.update(snap, performance.now())) this.onPadAction(a);
   };

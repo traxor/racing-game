@@ -10,7 +10,7 @@ import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { Scene } from "@babylonjs/core/scene";
-import { TUNING } from "../config/tuning";
+import type { CarSpec } from "./CarClass";
 
 const TEX_SIZE = 64;
 const shared = new WeakMap<Scene, { tex: RawTexture; refs: number }>();
@@ -81,10 +81,12 @@ export class ContactShadow {
   private readonly right = new Vector3();
   private readonly fwd = new Vector3();
   private disposed = false;
+  private readonly spec: CarSpec;
 
-  constructor(scene: Scene, name: string) {
+  constructor(scene: Scene, name: string, spec: CarSpec) {
     this.scene = scene;
-    const c = TUNING.car;
+    this.spec = spec;
+    const c = spec;
     const s = c.visual.contactShadow;
     this.mesh = MeshBuilder.CreateGround(
       `${name}_contactShadow`,
@@ -120,7 +122,7 @@ export class ContactShadow {
   /** Once per frame, after the car's cached pose is current. */
   update(car: ContactShadowCar): void {
     if (this.disposed) return;
-    const s = TUNING.car.visual.contactShadow;
+    const s = this.spec.visual.contactShadow;
     // ground below the car: mean of the grounded wheel contacts, else the last known ground
     let n = 0;
     const g = this.tmp.set(0, 0, 0);

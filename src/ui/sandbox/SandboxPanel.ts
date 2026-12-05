@@ -5,6 +5,7 @@
 import type { App } from "../../app/App";
 import type { CameraMode, SandboxController } from "../../app/SandboxController";
 import { describeStep, isTyping, savedThisSession } from "../../app/SandboxController";
+import { CAR_CLASSES, DEFAULT_CAR_CLASS } from "../../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../../vehicle/Damage";
 import type { DamagePart } from "../../vehicle/Damage";
 import { MAPS } from "../../maps";
@@ -16,7 +17,8 @@ import { h } from "../menu/dom";
 import "./sandbox.css";
 
 type Child = Node | string | null | undefined | false;
-const el = (tag: keyof HTMLElementTagNameMap, cls: string, ...kids: Child[]): HTMLElement => h(tag, cls ? { class: cls } : {}, ...kids);
+const el = (tag: keyof HTMLElementTagNameMap, cls: string, ...kids: Child[]): HTMLElement =>
+  h(tag, cls ? { class: cls } : {}, ...kids);
 
 const DRIVERS: DriverKind[] = ["viewer", "autopilot", "idle", "script"];
 const OPS: CheckOp[] = ["<", "<=", ">", ">=", "==", "!=", "between"];
@@ -29,7 +31,8 @@ const HOLDS: Record<string, Partial<InputState>> = {
   "drift right": { throttle: 1, steer: 1, drift: true },
 };
 
-const fmt = (v: unknown): string => (typeof v === "number" ? (Number.isInteger(v) ? String(v) : v.toFixed(2)) : String(v));
+const fmt = (v: unknown): string =>
+  typeof v === "number" ? (Number.isInteger(v) ? String(v) : v.toFixed(2)) : String(v);
 
 interface Leaf {
   path: string;
@@ -42,7 +45,8 @@ function leavesOf(obj: unknown, prefix: string, skip: readonly string[] = []): L
   if (!obj || typeof obj !== "object") return out;
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
     if (skip.includes(k)) continue;
-    if (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && k !== "name")) out.push({ path: `${prefix}${k}`, value: v });
+    if (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && k !== "name"))
+      out.push({ path: `${prefix}${k}`, value: v });
     else if (v === null) out.push({ path: `${prefix}${k}`, value: "null" });
   }
   return out;
@@ -103,7 +107,8 @@ export class SandboxPanel {
       if (b) queueMicrotask(() => b.blur());
     });
     this.root.addEventListener("change", (e) => {
-      if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) queueMicrotask(() => (e.target as HTMLElement).blur());
+      if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement)
+        queueMicrotask(() => (e.target as HTMLElement).blur());
     });
     window.addEventListener(
       "keydown",
@@ -183,8 +188,17 @@ export class SandboxPanel {
     return b;
   }
 
-  private num(value: number, onCommit: (v: number) => void, opts: { min?: number; max?: number; step?: number; cls?: string } = {}): HTMLInputElement {
-    const i = h("input", { class: `sb-in sb-in--num ${opts.cls ?? ""}`.trim(), type: "number", value: String(value), autocomplete: "off" });
+  private num(
+    value: number,
+    onCommit: (v: number) => void,
+    opts: { min?: number; max?: number; step?: number; cls?: string } = {},
+  ): HTMLInputElement {
+    const i = h("input", {
+      class: `sb-in sb-in--num ${opts.cls ?? ""}`.trim(),
+      type: "number",
+      value: String(value),
+      autocomplete: "off",
+    });
     if (opts.min !== undefined) i.min = String(opts.min);
     if (opts.max !== undefined) i.max = String(opts.max);
     i.step = String(opts.step ?? "any");
@@ -196,12 +210,22 @@ export class SandboxPanel {
   }
 
   private text(value: string, onCommit: (v: string) => void, cls = ""): HTMLInputElement {
-    const i = h("input", { class: `sb-in ${cls}`.trim(), type: "text", value, autocomplete: "off", spellcheck: "false" });
+    const i = h("input", {
+      class: `sb-in ${cls}`.trim(),
+      type: "text",
+      value,
+      autocomplete: "off",
+      spellcheck: "false",
+    });
     i.addEventListener("change", () => onCommit(i.value));
     return i;
   }
 
-  private select<T extends string | number>(options: { value: T; label?: string }[], value: T, onPick: (v: T) => void): HTMLSelectElement {
+  private select<T extends string | number>(
+    options: { value: T; label?: string }[],
+    value: T,
+    onPick: (v: T) => void,
+  ): HTMLSelectElement {
     const s = h("select", { class: "sb-sel" });
     for (const o of options) {
       const op = h("option", { value: String(o.value) }, o.label ?? String(o.value));
@@ -216,7 +240,11 @@ export class SandboxPanel {
     return s;
   }
 
-  private seg<T extends string | number>(options: { value: T; label: string }[], value: T, onPick: (v: T) => void): HTMLElement {
+  private seg<T extends string | number>(
+    options: { value: T; label: string }[],
+    value: T,
+    onPick: (v: T) => void,
+  ): HTMLElement {
     const g = el("div", "sb-seg");
     for (const o of options) {
       const b = h("button", { type: "button", class: o.value === value ? "on" : "" }, o.label);
@@ -244,20 +272,28 @@ export class SandboxPanel {
         status.textContent = "done";
       }
     });
-    const close = this.btn("×", () => {
-      this.shown = false;
-      this.updateVisible();
-    }, "sb-btn--x");
+    const close = this.btn(
+      "×",
+      () => {
+        this.shown = false;
+        this.updateVisible();
+      },
+      "sb-btn--x",
+    );
     close.title = "Hide (F2)";
     return [el("span", "sb-title", "Sandbox"), el("span", "sb-pill", c.mode), status, close];
   }
 
   private buildBar(c: SandboxController): HTMLElement {
     const restart = this.btn("Restart", () => void c.restart(), "");
-    const rec = this.btn(c.recording ? "● REC" : "○ Rec", () => {
-      c.recording = !c.recording;
-      c.emit();
-    }, c.recording ? "sb-btn--on" : "");
+    const rec = this.btn(
+      c.recording ? "● REC" : "○ Rec",
+      () => {
+        c.recording = !c.recording;
+        c.emit();
+      },
+      c.recording ? "sb-btn--on" : "",
+    );
     rec.title = "While recording, every panel action becomes a step at the current race time";
     const time = el("span", "sb-time", "");
     this.dyn.push(() => {
@@ -269,7 +305,13 @@ export class SandboxPanel {
     const kids: Child[] = [restart, rec];
     if (!c.isOnline) {
       kids.push(this.btn(c.playing ? "❚❚" : "▶", () => c.setPlaying(!c.playing)));
-      kids.push(this.seg(SPEEDS.map((s) => ({ value: s, label: s === 0.25 ? "¼×" : s === 0.5 ? "½×" : `${s}×` })), c.speed, (s) => c.setSpeed(s)));
+      kids.push(
+        this.seg(
+          SPEEDS.map((s) => ({ value: s, label: s === 0.25 ? "¼×" : s === 0.5 ? "½×" : `${s}×` })),
+          c.speed,
+          (s) => c.setSpeed(s),
+        ),
+      );
     }
     kids.push(time);
     return el("div", "sb-bar", ...kids);
@@ -286,7 +328,8 @@ export class SandboxPanel {
         "Mode",
         this.select([{ value: "offline" }, { value: "online" }], def.mode, (m) => {
           def.mode = m;
-          if (m === "offline") def.steps = def.steps.filter((s) => !["link", "silence", "stall", "disconnect"].includes(s.do));
+          if (m === "offline")
+            def.steps = def.steps.filter((s) => !["link", "silence", "stall", "disconnect"].includes(s.do));
           if (m === "online") def.dummies = false;
           void c.restart();
         }),
@@ -304,19 +347,27 @@ export class SandboxPanel {
       ),
       this.row(
         "Laps",
-        this.num(def.laps ?? 1, (v) => {
-          def.laps = Math.max(1, Math.min(20, Math.round(v)));
-          stale();
-        }, { min: 1, max: 20, step: 1 }),
+        this.num(
+          def.laps ?? 1,
+          (v) => {
+            def.laps = Math.max(1, Math.min(20, Math.round(v)));
+            stale();
+          },
+          { min: 1, max: 20, step: 1 },
+        ),
         c.isOnline ? null : this.chk("Dummies", def.dummies ?? false, (v) => ((def.dummies = v), stale())),
         c.isOnline ? null : this.chk("Countdown", def.countdown ?? false, (v) => ((def.countdown = v), stale())),
       ),
       this.row(
         "Duration",
-        this.num(def.duration, (v) => {
-          def.duration = Math.max(1, Math.min(1800, v));
-          c.emit();
-        }, { min: 1, max: 1800 }),
+        this.num(
+          def.duration,
+          (v) => {
+            def.duration = Math.max(1, Math.min(1800, v));
+            c.emit();
+          },
+          { min: 1, max: 1800 },
+        ),
         el("span", "sb-dim", "s of race time"),
       ),
     );
@@ -337,20 +388,48 @@ export class SandboxPanel {
         ),
       ];
       if (viewerFixed) (parts[2] as HTMLSelectElement).disabled = true;
-      if (r.driver === "autopilot") parts.push(this.num(r.speedKmh ?? 120, (v) => ((r.speedKmh = Math.max(10, Math.min(400, v))), stale()), { min: 10, max: 400 }), el("span", "sb-dim", "km/h"));
+      parts.push(
+        this.select(
+          CAR_CLASSES.map((k) => ({ value: k })),
+          r.carClass ?? DEFAULT_CAR_CLASS,
+          (k) => {
+            if (k === DEFAULT_CAR_CLASS) delete r.carClass;
+            else r.carClass = k;
+            stale();
+          },
+        ),
+      );
+      if (r.driver === "autopilot")
+        parts.push(
+          this.num(r.speedKmh ?? 120, (v) => ((r.speedKmh = Math.max(10, Math.min(400, v))), stale()), {
+            min: 10,
+            max: 400,
+          }),
+          el("span", "sb-dim", "km/h"),
+        );
       if (c.isOnline) {
         parts.push(
           el("span", "sb-dim", "lag"),
-          this.num(r.link?.lagMs ?? 0, (v) => ((r.link = { jitterMs: 0, ...r.link, lagMs: Math.max(0, v) }), stale()), { min: 0 }),
+          this.num(r.link?.lagMs ?? 0, (v) => ((r.link = { jitterMs: 0, ...r.link, lagMs: Math.max(0, v) }), stale()), {
+            min: 0,
+          }),
           el("span", "sb-dim", "jit"),
-          this.num(r.link?.jitterMs ?? 0, (v) => ((r.link = { lagMs: 0, ...r.link, jitterMs: Math.max(0, v) }), stale()), { min: 0 }),
+          this.num(
+            r.link?.jitterMs ?? 0,
+            (v) => ((r.link = { lagMs: 0, ...r.link, jitterMs: Math.max(0, v) }), stale()),
+            { min: 0 },
+          ),
         );
       }
-      const rm = this.btn("×", () => {
-        if (def.racers.length <= 1 || viewerFixed) return;
-        def.racers.splice(i, 1);
-        c.emit();
-      }, "sb-btn--x");
+      const rm = this.btn(
+        "×",
+        () => {
+          if (def.racers.length <= 1 || viewerFixed) return;
+          def.racers.splice(i, 1);
+          c.emit();
+        },
+        "sb-btn--x",
+      );
       rm.disabled = def.racers.length <= 1 || viewerFixed;
       parts.push(rm);
       rows.push(el("div", "sb-row", ...parts));
@@ -368,7 +447,9 @@ export class SandboxPanel {
       ),
     );
     const note = el("div", "sb-hint sb-warn", "");
-    this.dyn.push(() => (note.textContent = c.needsNewSession ? "Session settings changed: Restart builds a new session." : ""));
+    this.dyn.push(
+      () => (note.textContent = c.needsNewSession ? "Session settings changed: Restart builds a new session." : ""),
+    );
     rows.push(note);
     return rows;
   }
@@ -390,7 +471,13 @@ export class SandboxPanel {
     const list = el("ul", "sb-list");
     for (const car of cars) {
       const stats = el("span", "sb-dim sb-mono", "");
-      const li = h("li", { class: `sb-item sb-item--click${car.index === c.selected ? " sb-item--sel" : ""}` }, el("span", "sb-dim sb-mono", `#${car.index}`), el("span", "sb-grow", `${car.name}${car.kind === "dummy" ? " (dummy)" : ""}`), stats);
+      const li = h(
+        "li",
+        { class: `sb-item sb-item--click${car.index === c.selected ? " sb-item--sel" : ""}` },
+        el("span", "sb-dim sb-mono", `#${car.index}`),
+        el("span", "sb-grow", `${car.name}${car.kind === "dummy" ? " (dummy)" : ""}`),
+        stats,
+      );
       li.addEventListener("click", () => c.select(car.index));
       this.dyn.push(() => {
         const p = c.probe;
@@ -399,7 +486,9 @@ export class SandboxPanel {
         const dm = d
           ? `  FL ${Math.round(d.fl)} FR ${Math.round(d.fr)} RL ${Math.round(d.rl)} RR ${Math.round(d.rr)} F ${Math.round(d.front)} R ${Math.round(d.rear)} E ${Math.round(d.engine)}`
           : "";
-        stats.textContent = s ? `${Math.round(s.health)} hp  ${Math.round(s.speedKmh)} km/h${s.wrecked ? "  wrecked" : ""}${dm}` : "";
+        stats.textContent = s
+          ? `${Math.round(s.health)} hp  ${Math.round(s.speedKmh)} km/h${s.wrecked ? "  wrecked" : ""}${dm}`
+          : "";
       });
       list.append(li);
     }
@@ -421,21 +510,32 @@ export class SandboxPanel {
         ),
       ),
     );
-    if (c.camera === "free") out.push(el("div", "sb-hint", "WASD / QE fly, Shift fast, drag to look. The viewer car ignores keys meanwhile."));
+    if (c.camera === "free")
+      out.push(el("div", "sb-hint", "WASD / QE fly, Shift fast, drag to look. The viewer car ignores keys meanwhile."));
     // teleport
     const armed = c.picking === sel;
     out.push(
       this.row(
         "Teleport",
-        this.btn(armed ? "Click the map… (drag = heading)" : "Pick on map", () => (armed ? c.cancelPick() : c.armTeleport(sel)), armed ? "sb-btn--armed" : ""),
+        this.btn(
+          armed ? "Click the map… (drag = heading)" : "Pick on map",
+          () => (armed ? c.cancelPick() : c.armTeleport(sel)),
+          armed ? "sb-btn--armed" : "",
+        ),
       ),
     );
     const cpCount = Math.max(1, c.probe?.checkpointCount ?? 1);
     out.push(
       this.row(
         "To gate",
-        this.num(Math.min(this.cpIndex, cpCount - 1), (v) => (this.cpIndex = Math.round(v)), { min: 0, max: cpCount - 1, step: 1 }),
-        this.btn("Go", () => c.act({ do: "teleport", car: sel, to: { checkpoint: Math.min(this.cpIndex, cpCount - 1) } })),
+        this.num(Math.min(this.cpIndex, cpCount - 1), (v) => (this.cpIndex = Math.round(v)), {
+          min: 0,
+          max: cpCount - 1,
+          step: 1,
+        }),
+        this.btn("Go", () =>
+          c.act({ do: "teleport", car: sel, to: { checkpoint: Math.min(this.cpIndex, cpCount - 1) } }),
+        ),
         el("span", "sb-dim", `of ${cpCount}`),
       ),
     );
@@ -457,7 +557,9 @@ export class SandboxPanel {
         ),
         this.num(this.dmgPct, (v) => (this.dmgPct = v), { min: 0, max: 100, step: 5 }),
         el("span", "sb-dim", "%"),
-        this.btn("Set damage", () => c.act({ do: "damage", car: sel, part: this.dmgPart, value: Math.min(100, Math.max(0, this.dmgPct)) })),
+        this.btn("Set damage", () =>
+          c.act({ do: "damage", car: sel, part: this.dmgPart, value: Math.min(100, Math.max(0, this.dmgPct)) }),
+        ),
         this.btn("Repair", () => c.act({ do: "damage", car: sel, part: "all", value: 0 })),
       ),
     );
@@ -488,7 +590,9 @@ export class SandboxPanel {
         ),
         this.num(this.holdSeconds, (v) => (this.holdSeconds = Math.max(0.1, v)), { min: 0.1 }),
         el("span", "sb-dim", "s"),
-        this.btn("Hold", () => c.act({ do: "input", car: sel, input: HOLDS[this.holdName] ?? {}, seconds: this.holdSeconds })),
+        this.btn("Hold", () =>
+          c.act({ do: "input", car: sel, input: HOLDS[this.holdName] ?? {}, seconds: this.holdSeconds }),
+        ),
       ),
     );
     return out;
@@ -502,10 +606,27 @@ export class SandboxPanel {
     if (!net) return out;
     const live = net.viewerLink;
     const cur = { lagMs: live.lagMs, jitterMs: live.jitterMs, lossPercent: live.lossPercent };
-    const commit = (): void => c.act({ do: "link", racer: 0, link: { lagMs: cur.lagMs, jitterMs: cur.jitterMs, stallProb: cur.lossPercent / 100, stallMs: Math.max(20, 2 * cur.lagMs) } });
+    const commit = (): void =>
+      c.act({
+        do: "link",
+        racer: 0,
+        link: {
+          lagMs: cur.lagMs,
+          jitterMs: cur.jitterMs,
+          stallProb: cur.lossPercent / 100,
+          stallMs: Math.max(20, 2 * cur.lagMs),
+        },
+      });
     const slider = (label: string, key: keyof typeof cur, max: number, unit: string): HTMLElement => {
       const out2 = el("span", "sb-mono", `${cur[key]} ${unit}`);
-      const i = h("input", { class: "sb-slider", type: "range", min: "0", max: String(max), step: "1", value: String(cur[key]) });
+      const i = h("input", {
+        class: "sb-slider",
+        type: "range",
+        min: "0",
+        max: String(max),
+        step: "1",
+        value: String(cur[key]),
+      });
       i.addEventListener("input", () => {
         cur[key] = Number(i.value);
         out2.textContent = `${cur[key]} ${unit}`;
@@ -513,7 +634,12 @@ export class SandboxPanel {
       i.addEventListener("change", commit);
       return this.row(label, i, out2);
     };
-    out.push(el("div", "sb-sub", "You (racer 0)"), slider("Lag", "lagMs", 400, "ms"), slider("Jitter", "jitterMs", 200, "ms"), slider("Loss", "lossPercent", 30, "%"));
+    out.push(
+      el("div", "sb-sub", "You (racer 0)"),
+      slider("Lag", "lagMs", 400, "ms"),
+      slider("Jitter", "jitterMs", 200, "ms"),
+      slider("Loss", "lossPercent", 30, "%"),
+    );
     out.push(
       this.row(
         "Actions",
@@ -552,9 +678,15 @@ export class SandboxPanel {
     this.dyn.push(() => {
       const p = c.probe;
       if (!p) return;
-      const lines = p.net.map((n, i) => `${i} ${n.name.slice(0, 8).padEnd(8)} rtt ${n.rttMs.toFixed(0).padStart(3)}  ${n.snapshotsPerSec.toFixed(0).padStart(2)}/s  gaps ${n.snapshotGaps}  late ${n.lateInputs}  boom ${n.explosionsSeen}${n.connected ? "" : "  OFF"}${n.kicked ? "  KICKED" : ""}`);
+      const lines = p.net.map(
+        (n, i) =>
+          `${i} ${n.name.slice(0, 8).padEnd(8)} rtt ${n.rttMs.toFixed(0).padStart(3)}  ${n.snapshotsPerSec.toFixed(0).padStart(2)}/s  gaps ${n.snapshotGaps}  late ${n.lateInputs}  boom ${n.explosionsSeen}${n.connected ? "" : "  OFF"}${n.kicked ? "  KICKED" : ""}`,
+      );
       const s = p.server;
-      if (s) lines.push(`server: ${s.clients} clients  tick gaps ${s.tickGaps}  ${s.tickMsAvg.toFixed(1)}/${s.tickMsMax.toFixed(1)} ms  snap ${s.snapshotBytes} B`);
+      if (s)
+        lines.push(
+          `server: ${s.clients} clients  tick gaps ${s.tickGaps}  ${s.tickMsAvg.toFixed(1)}/${s.tickMsMax.toFixed(1)} ms  snap ${s.snapshotBytes} B`,
+        );
       stats.textContent = lines.join("\n");
     });
     out.push(stats);
@@ -565,7 +697,15 @@ export class SandboxPanel {
 
   private timelineSection(c: SandboxController): Child[] {
     const out: Child[] = [];
-    out.push(el("div", "sb-hint", c.recording ? "Recording: panel actions are added as steps." : "Not recording: panel actions run but are not saved (press Rec)."));
+    out.push(
+      el(
+        "div",
+        "sb-hint",
+        c.recording
+          ? "Recording: panel actions are added as steps."
+          : "Not recording: panel actions run but are not saved (press Rec).",
+      ),
+    );
     const list = el("ul", "sb-list");
     const items: HTMLElement[] = [];
     c.def.steps.forEach((s, i) => {
@@ -581,7 +721,13 @@ export class SandboxPanel {
     });
     out.push(list);
     let label = "";
-    out.push(this.row(null, this.text("", (v) => (label = v), "sb-in--wide"), this.btn("+ Mark", () => c.act({ do: "mark", label: label || "mark" }))));
+    out.push(
+      this.row(
+        null,
+        this.text("", (v) => (label = v), "sb-in--wide"),
+        this.btn("+ Mark", () => c.act({ do: "mark", label: label || "mark" })),
+      ),
+    );
     return out;
   }
 
@@ -625,7 +771,11 @@ export class SandboxPanel {
       pills.push({ row, res });
       const atSel = h("select", { class: "sb-sel" });
       const atVal = typeof chk.at === "number" ? "t" : chk.at;
-      for (const [v, l] of [["end", "at end"], ["always", "always"], ["t", typeof chk.at === "number" ? `at ${chk.at}s` : "at now"]] as const) {
+      for (const [v, l] of [
+        ["end", "at end"],
+        ["always", "always"],
+        ["t", typeof chk.at === "number" ? `at ${chk.at}s` : "at now"],
+      ] as const) {
         const o = h("option", { value: v }, l);
         if (v === atVal) o.selected = true;
         atSel.append(o);
@@ -634,16 +784,25 @@ export class SandboxPanel {
         chk.at = atSel.value === "t" ? Math.max(0, Math.round(c.now() * 100) / 100) : (atSel.value as "end" | "always");
         c.emit();
       });
-      const op = this.select(OPS.map((o) => ({ value: o })), chk.op, (o) => {
-        chk.op = o;
-        if (o === "between" && !Array.isArray(chk.value)) chk.value = typeof chk.value === "number" ? [chk.value, chk.value] : [0, 0];
-        if (o !== "between" && Array.isArray(chk.value)) chk.value = chk.value[0];
-        c.emit();
-      });
-      const val = this.text(Array.isArray(chk.value) ? chk.value.join(",") : String(chk.value), (t) => {
-        chk.value = parseValue(t, chk.op);
-        c.emit();
-      }, "sb-in--num");
+      const op = this.select(
+        OPS.map((o) => ({ value: o })),
+        chk.op,
+        (o) => {
+          chk.op = o;
+          if (o === "between" && !Array.isArray(chk.value))
+            chk.value = typeof chk.value === "number" ? [chk.value, chk.value] : [0, 0];
+          if (o !== "between" && Array.isArray(chk.value)) chk.value = chk.value[0];
+          c.emit();
+        },
+      );
+      const val = this.text(
+        Array.isArray(chk.value) ? chk.value.join(",") : String(chk.value),
+        (t) => {
+          chk.value = parseValue(t, chk.op);
+          c.emit();
+        },
+        "sb-in--num",
+      );
       val.style.width = "6em";
       const del = this.btn("×", () => c.removeCheck(i), "sb-btn--x");
       row.append(
@@ -673,7 +832,12 @@ export class SandboxPanel {
       const res = r.result();
       const bad = res.checks.filter((x) => !x.ok);
       final.className = `sb-msg ${res.ok ? "sb-msg--ok" : "sb-msg--err"}`;
-      final.textContent = res.checks.length === 0 ? "Run finished (no checks)." : res.ok ? `All ${res.checks.length} checks passed.` : `${bad.length} of ${res.checks.length} failed:\n${bad.map((b) => `- ${b.name}: ${b.value} (want ${b.expect})`).join("\n")}`;
+      final.textContent =
+        res.checks.length === 0
+          ? "Run finished (no checks)."
+          : res.ok
+            ? `All ${res.checks.length} checks passed.`
+            : `${bad.length} of ${res.checks.length} failed:\n${bad.map((b) => `- ${b.name}: ${b.value} (want ${b.expect})`).join("\n")}`;
     });
     out.push(final);
     return out;
@@ -681,7 +845,8 @@ export class SandboxPanel {
 
   private probeLeaves(c: SandboxController, p: ScenarioProbe, sel: number): Leaf[] {
     const leaves: Leaf[] = [];
-    for (const k of ["phase", "raceTime", "countdown", "weapons", "tick", "totalLaps", "checkpointCount"] as const) leaves.push({ path: k, value: p[k] });
+    for (const k of ["phase", "raceTime", "countdown", "weapons", "tick", "totalLaps", "checkpointCount"] as const)
+      leaves.push({ path: k, value: p[k] });
     const nR = p.racers.length;
     if (sel < nR) leaves.push(...leavesOf(p.racers[sel], `racers.${sel}.`, ["name"]));
     else if (p.dummies[sel - nR]) leaves.push(...leavesOf(p.dummies[sel - nR], `dummies.${sel - nR}.`, ["name"]));
@@ -712,17 +877,21 @@ export class SandboxPanel {
     const out: Child[] = [];
     const name = this.text(this.saveName, (v) => (this.saveName = v.trim()), "sb-in--wide");
     name.addEventListener("input", () => (this.saveName = name.value.trim()));
-    const save = this.btn("Save", () => {
-      if (!isScenarioName(this.saveName)) {
-        this.message = { text: "Name: lowercase letters, digits and dashes (max 64).", err: true };
-        c.emit();
-        return;
-      }
-      c.save(this.saveName).then(
-        (m) => ((this.message = { text: m, err: false }), c.emit()),
-        (e: unknown) => ((this.message = { text: e instanceof Error ? e.message : String(e), err: true }), c.emit()),
-      );
-    }, "sb-btn--primary");
+    const save = this.btn(
+      "Save",
+      () => {
+        if (!isScenarioName(this.saveName)) {
+          this.message = { text: "Name: lowercase letters, digits and dashes (max 64).", err: true };
+          c.emit();
+          return;
+        }
+        c.save(this.saveName).then(
+          (m) => ((this.message = { text: m, err: false }), c.emit()),
+          (e: unknown) => ((this.message = { text: e instanceof Error ? e.message : String(e), err: true }), c.emit()),
+        );
+      },
+      "sb-btn--primary",
+    );
     out.push(this.row("Name", name, save));
     out.push(
       this.row(
@@ -730,7 +899,8 @@ export class SandboxPanel {
         this.text(c.def.description ?? "", (v) => (c.def.description = v.trim() || undefined), "sb-in--wide"),
       ),
     );
-    if (this.message) out.push(el("div", `sb-msg${this.message.err ? " sb-msg--err" : " sb-msg--ok"}`, this.message.text));
+    if (this.message)
+      out.push(el("div", `sb-msg${this.message.err ? " sb-msg--err" : " sb-msg--ok"}`, this.message.text));
     const lib = scenarioLibrary();
     for (const [file, def] of savedThisSession) {
       const i = lib.findIndex((e) => e.file === file);
@@ -753,7 +923,10 @@ export class SandboxPanel {
         }),
       ),
     );
-    if (lib.length > valid.length) out.push(el("div", "sb-hint sb-warn", `${lib.length - valid.length} saved file(s) are invalid (see the Sandbox menu).`));
+    if (lib.length > valid.length)
+      out.push(
+        el("div", "sb-hint sb-warn", `${lib.length - valid.length} saved file(s) are invalid (see the Sandbox menu).`),
+      );
     if (c.log.length) out.push(el("div", "sb-sub", "Log"), el("div", "sb-msg sb-mono", c.log.slice(-6).join("\n")));
     return out;
   }

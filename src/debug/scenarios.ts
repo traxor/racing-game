@@ -1272,7 +1272,7 @@ Object.assign(scenarios, {
     const better = submitResult(store, res(95, 31));
     r.equal("better: new record", better.isNewRecord, true);
     r.equal("better: previous best lap", better.previousBestLap, 29);
-    r.equal("stored", JSON.stringify(getRecord(store, "m", 3)), JSON.stringify({ bestTotal: 95, bestLap: 29 }));
+    r.equal("stored", JSON.stringify(getRecord(store, "m", 3)), JSON.stringify({ bestTotal: 95, bestLap: 29, bestClass: "striker" }));
     r.equal("other lap count separate", getRecord(store, "m", 1), null);
     store.setItem(RECORDS_STORAGE_KEY, "{not json");
     r.equal("corrupt storage -> no record", getRecord(store, "m", 3), null);

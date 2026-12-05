@@ -87,6 +87,9 @@ function carSnapshot(c: Car): CarSnapshot {
     damage: partsRecord(c.damage),
     topSpeedKmh: c.topSpeedKmh,
     waterDepth: c.waterDepth,
+    carClass: c.spec.classId,
+    maxHealth: c.spec.damage.maxHealth,
+    effectiveHp: Math.round((c.spec.damage.maxHealth / c.spec.damage.armor) * 10) / 10,
   };
 }
 
@@ -173,6 +176,20 @@ export function createDebugApi(host: DebugHost): DebugApi {
     setCarHealth: (i, hp) => car(i).setHealth(hp),
     setCarDamage: (i, part, pct) => setCarDamage(i, part, pct),
     applyImpactAt: (i, angleDeg, hp) => car(i).applyImpactAt(angleDeg, hp),
+    missileHit: (i, fromAngleDeg = 180) => {
+      const c = car(i);
+      const M = TUNING.missile;
+      const a = (fromAngleDeg * Math.PI) / 180;
+      // unit vector on the ground plane from the car centre towards the burst (car frame: 0 = front, 90 = right)
+      const toBurst = c.forward.scale(Math.cos(a)).addInPlace(c.right.scale(Math.sin(a)));
+      toBurst.y = 0;
+      toBurst.normalize();
+      const at = c.position.add(toBurst.scale(M.hitRadius));
+      const away = toBurst.scale(-1);
+      const dirI = away.scale(Math.sqrt(1 - M.upFraction * M.upFraction));
+      dirI.y += M.upFraction;
+      c.onHit(dirI.scale(M.explosionImpulse), at);
+    },
     giveItemTo: (i, item: ItemId | null) => {
       car(i).heldItem = item;
     },

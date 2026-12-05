@@ -98,9 +98,10 @@ async function main(): Promise<void> {
   // network, ?autodrive sends the autopilot's input, ?autostart makes the host start with 2+ players, ?netstats shows a readout.
   const server = params.get("server");
   const num = (k: string): number => Math.max(0, Number(params.get(k)) || 0);
-  const lag = params.has("lag") || params.has("jitter") || params.has("loss")
-    ? { lagMs: num("lag"), jitterMs: num("jitter"), lossPercent: Math.min(100, num("loss")) }
-    : undefined;
+  const lag =
+    params.has("lag") || params.has("jitter") || params.has("loss")
+      ? { lagMs: num("lag"), jitterMs: num("jitter"), lossPercent: Math.min(100, num("loss")) }
+      : undefined;
   // ?sandbox opens a new offline sandbox (?map=<id>, ?sandbox&online for an online one); ?sandbox=<name> plays that saved
   // scenario (scenarios/**/<name>.json). ?server=ws://host:port overrides the online sandbox's debug server.
   const sandbox = params.has("sandbox") ? sandboxSetup(params, server) : undefined;
@@ -110,16 +111,27 @@ async function main(): Promise<void> {
     offFlags,
     settings,
     initialMapId: params.get("map") ?? undefined,
+    initialCarClass: params.get("car") ?? undefined,
     skipMenu,
     racers,
     sandbox,
-    online: server && !sandbox ? { url: server, name: (params.get("name") ?? "").slice(0, 16) || `Driver${100 + Math.floor(Math.random() * 900)}` } : undefined,
+    online:
+      server && !sandbox
+        ? {
+            url: server,
+            name: (params.get("name") ?? "").slice(0, 16) || `Driver${100 + Math.floor(Math.random() * 900)}`,
+          }
+        : undefined,
     lag,
     autodrive: params.has("autodrive"),
     autostart: params.has("autostart"),
   });
   if (params.has("netstats")) showNetStats(app);
-  const backdrop = new Backdrop3D(engine, () => app.getAssets(), () => resolveGraphics(app.settings, offFlags));
+  const backdrop = new Backdrop3D(
+    engine,
+    () => app.getAssets(),
+    () => resolveGraphics(app.settings, offFlags),
+  );
   app.onSettingsChange(() => backdrop.settingsChanged());
   app.setMenuBackdrop(backdrop);
   new MenuUi(app, document.body);

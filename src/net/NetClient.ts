@@ -28,6 +28,7 @@ import type { ReplicaSource } from "./replica";
 import { INTERP_DELAY_TICKS } from "./replica";
 import { RttFilter } from "./RttFilter";
 import type { Transport } from "./Transport";
+import type { CarClassId } from "../vehicle/CarClass";
 
 export interface NetClientEvents {
   lobby: LobbyInfo;
@@ -210,7 +211,11 @@ export class NetClient implements ReplicaSource {
   // ------------------------------------------------------------------ connection
 
   /** Opens the connection; resolves once the server has welcomed us and sent the first lobby state. */
-  connect(url: string, name: string): Promise<void> {
+  connect(
+    url: string,
+    name: string,
+    car?: { carClass: CarClassId; color: readonly [number, number, number] },
+  ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let transport: Transport;
       try {
@@ -225,7 +230,11 @@ export class NetClient implements ReplicaSource {
       transport.onOpen(() => {
         this.connected = true;
         this.lastRecv = this.now();
-        this.rawSend({ type: "hello", version: PROTOCOL_VERSION, name });
+        this.rawSend(
+          car
+            ? { type: "hello", version: PROTOCOL_VERSION, name, carClass: car.carClass, color: [...car.color] }
+            : { type: "hello", version: PROTOCOL_VERSION, name },
+        );
         this.startPings();
       });
       transport.onMessage((text) => this.onText(text));
@@ -245,6 +254,10 @@ export class NetClient implements ReplicaSource {
 
   setLobby(mapId: string, laps: number): void {
     this.rawSend({ type: "lobby", mapId, laps });
+  }
+  /** Lobby only: change this player's class and paint (the server answers with the updated lobby, or `raceRunning`). */
+  setCar(carClass: CarClassId, color: readonly [number, number, number]): void {
+    this.rawSend({ type: "car", carClass, color: [...color] });
   }
   start(): void {
     this.rawSend({ type: "start" });

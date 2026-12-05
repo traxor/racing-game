@@ -2,6 +2,8 @@
 // (records and saves them), the ScenarioRunner (plays them) and the headless runners (npm run sim / netsim).
 // JSON-serializable and DOM-free. Owned by the lead: implementers code against it, they do not change it.
 import type { DebugSnapshot, InputState, ItemId } from "../types";
+import { isCarClassId } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
 
@@ -33,6 +35,8 @@ export interface ScenarioRacer {
   driver: DriverKind;
   /** autopilot only. Default TUNING.autopilot.targetSpeedKmh. */
   speedKmh?: number;
+  /** The car class (src/vehicle/CarClass.ts). Absent = Striker. */
+  carClass?: CarClassId;
   /** online only: this client's link. Default: no added delay. */
   link?: LinkSpec;
 }
@@ -197,7 +201,14 @@ export function probeRaceTime(p: ScenarioProbe): number {
 export type DebugCommand =
   | TargetCommand
   /** Spawn an in-process bot client (it joins the lobby, or waits for the next race). */
-  | { do: "addBot"; name: string; driver: Exclude<DriverKind, "viewer">; speedKmh?: number; link?: LinkSpec }
+  | {
+      do: "addBot";
+      name: string;
+      driver: Exclude<DriverKind, "viewer">;
+      speedKmh?: number;
+      carClass?: CarClassId;
+      link?: LinkSpec;
+    }
   | { do: "removeBot"; name: string }
   /** Reply carries the server's ScenarioProbe (net: the bots' own probes; the asking client fills its own). */
   | { do: "probe" };
@@ -289,6 +300,7 @@ export function validateScenario(json: unknown): ScenarioDef {
     if (r.driver === "viewer") viewers++;
     if (r.speedKmh !== undefined && !(isNum(r.speedKmh) && r.speedKmh > 0 && r.speedKmh <= 400))
       err(`racers.${i}.speedKmh`);
+    if (r.carClass !== undefined && !isCarClassId(r.carClass)) err(`racers.${i}.carClass: unknown car class`);
     if (r.link !== undefined && !validLink(r.link)) err(`racers.${i}.link`);
   });
   if (viewers > 1) err("racers: at most one viewer");

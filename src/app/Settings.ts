@@ -4,6 +4,8 @@ import { DEFAULT_SETTINGS } from "./AppState";
 import type { UserSettings } from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
+import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
+import { DEFAULT_CAR_COLOR, parseLinearColor } from "../vehicle/paintSwatches";
 
 export const SETTINGS_STORAGE_KEY = "racing-game.settings";
 
@@ -32,8 +34,7 @@ function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | nu
     else if (typeof expected === "number" && typeof v === "number" && Number.isFinite(v)) {
       const r = RANGES[key];
       out[key] = r ? Math.min(Math.max(v, r[0]), r[1]) : v;
-    }
-    else if (key in ENUMS && typeof v === "string" && ENUMS[key]!.includes(v)) out[key] = v;
+    } else if (key in ENUMS && typeof v === "string" && ENUMS[key]!.includes(v)) out[key] = v;
     // anything else (wrong type, unknown value) is dropped
   }
   return out as UserSettings["graphicsOverrides"];
@@ -51,7 +52,7 @@ export function parseSettings(raw: string | null): UserSettings {
   if (!isObject(data) || data.version !== DEFAULT_SETTINGS.version) return defaults();
   const { graphicsPreset, renderer, audio, lastMapId, lastLaps } = data;
   const overrides = sanitizeOverrides(data.graphicsOverrides);
-  if (typeof graphicsPreset !== "string" || !(graphicsPreset in GRAPHICS_PRESETS)) return defaults();
+  if (typeof graphicsPreset !== "string" || !Object.hasOwn(GRAPHICS_PRESETS, graphicsPreset)) return defaults();
   if (renderer !== "auto" && renderer !== "webgpu" && renderer !== "webgl") return defaults();
   if (!isObject(audio) || !isUnit(audio.master) || !isUnit(audio.music) || !isUnit(audio.effects)) return defaults();
   if (typeof lastMapId !== "string" || lastMapId === "") return defaults();
@@ -65,6 +66,9 @@ export function parseSettings(raw: string | null): UserSettings {
     audio: { master: audio.master, music: audio.music, effects: audio.effects },
     lastMapId,
     lastLaps,
+    // the car fields are newer than version 2: a missing / unknown value falls back on its own, the rest is kept
+    carClass: isCarClassId(data.carClass) ? data.carClass : DEFAULT_CAR_CLASS,
+    carColor: parseLinearColor(data.carColor) ?? [...DEFAULT_CAR_COLOR],
   };
 }
 

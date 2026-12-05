@@ -6,10 +6,8 @@ import "../babylonSideEffects";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
-import { InterpDelay } from "../net/InterpDelay";
-import { RttFilter } from "../net/RttFilter";
 import { MAX_PLAYERS, PROTOCOL_VERSION } from "../net/protocol";
-import type { ServerMessage } from "../net/protocol";
+import type { NetRacer, ServerMessage } from "../net/protocol";
 import { BotClient } from "../net/testing/BotClient";
 import type { Raw } from "../net/testing/BotClient";
 import { CLEAN_LINK, LAN_LINK } from "../net/testing/LatentSocket";
@@ -22,6 +20,8 @@ import { startServer } from "../server/main";
 import type { RunningServer } from "../server/main";
 import type { ServerRace } from "../server/ServerRace";
 import type { RacerSpec } from "../types";
+import { CAR_CLASSES, isCarClassId, resolveCarSpec } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
 import { stateDivergence } from "../vehicle/CarState";
 import type { CarState } from "../vehicle/CarState";
 
@@ -75,7 +75,16 @@ interface Rig {
   ended: ServerRace[];
   /** Server tick numbers in order of execution, with wall time. */
   ticks: { tick: number; at: number }[];
-  connect(name: string, link?: LinkOpts, opts?: { version?: number; hello?: boolean }): Promise<BotClient>;
+  connect(
+    name: string,
+    link?: LinkOpts,
+    opts?: {
+      version?: number;
+      hello?: boolean;
+      carClass?: CarClassId;
+      color?: [number, number, number];
+    },
+  ): Promise<BotClient>;
 }
 
 async function withRig(
@@ -131,7 +140,12 @@ async function startRace(host: BotClient, all: BotClient[], mapId: string, laps:
 
 /** Replays the recorded applied inputs on a fresh headless session; returns the final racer states. */
 async function replayRace(env: NetEnv, engine: NullEngine, race: ServerRace): Promise<CarState[]> {
-  const specs: RacerSpec[] = race.racers.map((r) => ({ name: r.name, control: "external", color: r.color }));
+  const specs: RacerSpec[] = race.racers.map((r) => ({
+    name: r.name,
+    control: "external",
+    color: r.color,
+    carClass: r.carClass,
+  }));
   const session = await RaceSession.create({
     engine,
     map: getMap(race.mapId)!,
@@ -568,6 +582,199 @@ const lobbyFlow: ScenarioFn = async (env, c) => {
   });
 };
 
+/** Car classes online: lobby choice (hello and `car` message), validation, the race builds each car from its class
+ *  (server and a client replica), no changes during a race, forged values are violations, mid-race joiners keep their
+ *  choice for the next race. */
+const mixedClasses: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const server = rig.server.game;
+    const lobbyMsgs = new Map<BotClient, number>();
+    const watch = (b: BotClient): void => {
+      lobbyMsgs.set(b, 0);
+      const prev = b.onServer;
+      b.onServer = (m) => {
+        prev(m);
+        if (m.type === "lobby") lobbyMsgs.set(b, (lobbyMsgs.get(b) ?? 0) + 1);
+      };
+    };
+    const host = await rig.connect("Striker", LAN_LINK);
+    const bul = await rig.connect("Bulwark", LAN_LINK, { carClass: "bulwark", color: [1.5, 0, 0.5] });
+    const wasp = await rig.connect("Wasp", LAN_LINK, { carClass: "wasp", color: [0.3, 0.4, 0.5] });
+    const lance = await rig.connect("Lance", LAN_LINK); // joins with the defaults, then picks in the lobby
+    const all = [host, bul, wasp, lance];
+    for (const b of all) watch(b);
+    await until(() => all.every((b) => b.lobby?.players.length === 4), 3000, "four players");
+    const entry = (b: BotClient, who: BotClient) => b.lobby!.players.find((p) => p.id === who.playerId)!;
+    c.check(
+      "hello without a class gets the default, with a class keeps it",
+      entry(host, host).carClass === "striker" &&
+        entry(host, bul).carClass === "bulwark" &&
+        entry(host, wasp).carClass === "wasp" &&
+        entry(host, lance).carClass === "striker",
+      all.map((b) => entry(host, b).carClass).join(","),
+    );
+    c.check(
+      "colours: default, clamped to [0.01, 0.9], passed through",
+      entry(host, host).color.length === 3 &&
+        entry(host, bul).color.join() === "0.9,0.01,0.5" &&
+        entry(host, wasp).color.join() === "0.3,0.4,0.5",
+      `${entry(host, host).color.join()} | ${entry(host, bul).color.join()} | ${entry(host, wasp).color.join()}`,
+    );
+
+    // lobby `car` message: changes, broadcast once; an identical repeat is not broadcast again
+    const before = lobbyMsgs.get(host)!;
+    lance.send({ type: "car", carClass: "lance", color: [0.8, 0.38, 0.05] });
+    await until(() => entry(host, lance).carClass === "lance", 3000, "lance picks");
+    lance.send({ type: "car", carClass: "lance", color: [0.8, 0.38, 0.05] });
+    await sleep(300);
+    c.check(
+      "lobby car change broadcast once, a repeat of it is ignored",
+      lobbyMsgs.get(host)! - before === 1 && entry(bul, lance).color.join() === "0.8,0.38,0.05",
+      `${lobbyMsgs.get(host)! - before} lobby messages`,
+    );
+
+    // spam guard: far more than the allowed changes per second -> some are violations, not all broadcast
+    const v0 = server.violationCount;
+    for (let i = 0; i < 20; i++)
+      lance.send({ type: "car", carClass: i % 2 ? "wasp" : "lance", color: [0.1, 0.1, 0.1] });
+    await sleep(400);
+    c.check(
+      "car-change spam is cut off",
+      server.violationCount > v0 && lobbyMsgs.get(host)! - before < 12,
+      `+${server.violationCount - v0} violations, ${lobbyMsgs.get(host)! - before} lobby messages`,
+    );
+    await sleep(1100);
+    lance.send({ type: "car", carClass: "lance", color: [0.8, 0.38, 0.05] });
+    await until(() => entry(host, lance).carClass === "lance", 3000, "lance back");
+
+    // forged values: violations, nothing changes
+    const bad = await rig.connect("Forger", LAN_LINK, { hello: false });
+    const vb = server.violationCount;
+    bad.send({ type: "hello", version: PROTOCOL_VERSION, name: "Forger", carClass: "tank" });
+    await sleep(200);
+    c.check(
+      "hello with an unknown class is rejected as a violation",
+      !bad.welcomed && server.violationCount - vb === 1,
+      `welcomed ${bad.welcomed}, +${server.violationCount - vb}`,
+    );
+    const forgeries: Raw[] = [
+      { type: "car", carClass: "tank", color: [0.5, 0.5, 0.5] },
+      { type: "car", carClass: 3, color: [0.5, 0.5, 0.5] },
+      { type: "car", carClass: "wasp", color: [0.5, 0.5] },
+      { type: "car", carClass: "wasp", color: ["a", "b", "c"] },
+      { type: "car", carClass: "wasp" },
+    ];
+    const vf = server.violationCount;
+    for (const f of forgeries) wasp.send(f);
+    await sleep(300);
+    c.check(
+      "forged car messages are violations and change nothing",
+      server.violationCount - vf === forgeries.length && entry(host, wasp).carClass === "wasp",
+      `+${server.violationCount - vf} of ${forgeries.length}, class ${entry(host, wasp).carClass}`,
+    );
+
+    // the race
+    await startRace(host, all, "test-oval", 1);
+    const classes = all.map((b) => entry(host, b).carClass);
+    const racers = host.raceStart!.racers;
+    c.check(
+      "raceStart racers carry the lobby classes and colours",
+      racers.length === 4 &&
+        racers.every((r, i) => r.carClass === classes[i] && r.playerId === all[i]!.playerId) &&
+        racers[1]!.color.join() === "0.9,0.01,0.5" &&
+        all.every((b) => JSON.stringify(b.raceStart!.racers) === JSON.stringify(racers)),
+      racers.map((r) => `${r.name}:${r.carClass}`).join(" "),
+    );
+    const race = server.currentRace!;
+    c.check(
+      "server cars are built from each class's spec",
+      race.session.racers.every((car, i) => {
+        const want = resolveCarSpec(classes[i]!);
+        return (
+          car.spec.classId === classes[i] &&
+          car.spec.length === want.length &&
+          car.spec.damage.maxHealth === want.damage.maxHealth
+        );
+      }) && new Set(race.session.racers.map((car) => car.spec.length)).size === 4,
+      race.session.racers
+        .map((car) => `${car.spec.classId} ${car.spec.length} m ${car.spec.damage.maxHealth} HP`)
+        .join(", "),
+    );
+    await until(() => all.every((b) => b.lastSnap), 15000, "first snapshots");
+    const hps = host.lastSnap!.cars.map((car) => car.hp);
+    c.check(
+      "snapshot hp starts at each class's pool",
+      hps.every((hp, i) => hp === resolveCarSpec(classes[i]!).damage.maxHealth),
+      hps.join(","),
+    );
+
+    // a client replica built from raceStart has the classes' dimensions
+    const replica = await RaceSession.create({
+      engine: new NullEngine(),
+      map: getMap("test-oval")!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: env.wasmBinary,
+      replica: {
+        racers: racers as readonly NetRacer[],
+        myIndex: 0,
+        mapId: "test-oval",
+        laps: 1,
+        serverTick: () => 0,
+        snapshots: () => [],
+        interpDelayTicks: () => 6,
+      },
+    });
+    try {
+      c.check(
+        "client replicas have the classes' dimensions",
+        replica.racers.length === 4 &&
+          replica.racers.every((car, i) => {
+            const want = resolveCarSpec(classes[i]!);
+            return car.spec.classId === classes[i] && car.spec.length === want.length && car.spec.width === want.width;
+          }),
+        replica.racers.map((car) => `${car.spec.classId} ${car.spec.width}x${car.spec.length}`).join(", "),
+      );
+    } finally {
+      replica.dispose();
+    }
+
+    // during the race: raceRunning, nothing changes, no violation; a late joiner keeps its lobby choice
+    const vr = server.violationCount;
+    const lobbiesBefore = lobbyMsgs.get(host)!;
+    lance.send({ type: "car", carClass: "bulwark", color: [0.5, 0.5, 0.5] });
+    await until(() => lance.errors.includes("raceRunning"), 3000, "raceRunning");
+    await sleep(200);
+    c.check(
+      "car change during a race: raceRunning, nothing changes",
+      server.violationCount === vr &&
+        lobbyMsgs.get(host) === lobbiesBefore &&
+        entry(host, lance).carClass === "lance" &&
+        server.currentRace!.racers[3]!.carClass === "lance" &&
+        lance.closeCode === null,
+      `errors ${lance.errors.join(",")}, class ${entry(host, lance).carClass}`,
+    );
+    const late = await rig.connect("Late", LAN_LINK, { carClass: "wasp", color: [0.6, 0.1, 0.1] });
+    await until(() => !!late.lobby && late.lobby.phase === "race", 3000, "late lobby");
+    c.check(
+      "late joiner is not in the race and its choice is kept",
+      entry(late, late).inRace === false &&
+        entry(late, late).carClass === "wasp" &&
+        server.currentRace!.racers.length === 4,
+      `inRace ${entry(late, late).inRace}`,
+    );
+    server.abortRace();
+    await until(() => host.lobby?.phase === "lobby", 5000, "lobby after race");
+    c.check(
+      "after the race everybody keeps their car, the late joiner included",
+      entry(host, late).carClass === "wasp" &&
+        entry(host, late).color.join() === "0.6,0.1,0.1" &&
+        classes.every((k, i) => entry(host, all[i]!).carClass === k),
+      host.lobby!.players.map((p) => p.carClass).join(","),
+    );
+  });
+};
+
 /** The debug channel's security: a non-debug server and an untrusted peer are refused (violation, no effect); a trusted
  *  client gets results and its commands act on the race. */
 const debugChannel: ScenarioFn = async (env, c) => {
@@ -687,90 +894,27 @@ const debugChannel: ScenarioFn = async (env, c) => {
   });
 };
 
-/** Pure checks of the client's RTT filter and interpolation-delay jitter buffer (no sockets). */
-const rttFilter: ScenarioFn = async (_env, c) => {
-  await sleep(0);
-  const f = new RttFilter();
-  let t = 0;
-  const feed = (rtt: number): number => f.add(rtt, (t += 500));
-  for (let i = 0; i < 6; i++) feed(5);
-  c.check("steady link: estimate is the sample", f.value() === 5, `${f.value()} ms`);
-  // a 3 s stall releases its pongs in one burst (same receipt time), RTTs 3000..500
-  let peak = 0;
-  t += 3000;
-  for (const r of [3000, 2500, 2000, 1500, 1000, 700, 500, 300]) peak = Math.max(peak, f.add(r, t));
-  c.check("stall burst of delayed pongs barely moves the estimate", peak < 30, `peak ${peak} ms`);
-  feed(5);
-  c.check("recovered at the next normal pong", f.value() < 10, `${f.value()} ms`);
-  // sustained step to 200 ms: adopted within ~2 s
-  let at = -1;
-  const t0 = t;
-  for (let i = 1; i <= 8 && at < 0; i++) if (feed(200) > 150) at = t - t0;
-  c.check("sustained step to 200 ms adopted within 2 s", at > 0 && at <= 2000, `after ${at} ms`);
-  // step down is immediate
-  feed(5);
-  c.check("drop back to 5 ms is immediate", f.value() === 5, `${f.value()} ms`);
-  // jitter spikes (single large samples among normal ones) are ignored
-  let maxSpike = 0;
-  for (let i = 0; i < 20; i++) maxSpike = Math.max(maxSpike, feed(i % 4 === 3 ? 400 : 8));
-  c.check("isolated spikes ignored", maxSpike <= 8, `max ${maxSpike} ms`);
-
-  // interpolation delay
-  const d = new InterpDelay();
-  let now = 0;
-  const frame = (): number => d.current((now += 16));
-  for (let i = 0; i < 300; i++) {
-    if (i % 2 === 0) d.onSnapshot(i * 2, i * 2 + 1.5, now);
-    frame();
-  }
-  c.check("clean link: delay stays at the base", d.current(now) === 6, `${d.current(now)} ticks`);
-  // snapshots now arrive 20 ticks late
-  let prev = d.current(now);
-  let maxRise = 0;
-  for (let i = 0; i < 120; i++) {
-    if (i % 2 === 0) d.onSnapshot(1000 + i * 2, 1000 + i * 2 + 20, now);
-    const v = frame();
-    maxRise = Math.max(maxRise, v - prev);
-    prev = v;
-  }
-  c.check("late snapshots raise the delay to cover them", prev >= 22 && prev <= 24.01, `${prev.toFixed(1)} ticks`);
-  c.check(
-    "the delay rises slower than the clock (render tick never rewinds)",
-    maxRise < 1,
-    `${maxRise.toFixed(2)} ticks/frame`,
-  );
-  // link recovers: falls back gradually (never a jump), near the base within ~7 s
-  let maxDrop = 0;
-  let last = d.current(now);
-  for (let i = 0; i < 400; i++) {
-    if (i % 2 === 0) d.onSnapshot(5000 + i * 2, 5000 + i * 2 + 1, now);
-    frame();
-    const v = d.current(now);
-    maxDrop = Math.max(maxDrop, last - v);
-    last = v;
-  }
-  const after = d.current(now);
-  c.check("after recovery the delay falls gradually", maxDrop <= 0.1, `${maxDrop.toFixed(3)} ticks/frame at most`);
-  c.check(
-    "after recovery the delay is back near the base",
-    after >= 6 && after <= 12,
-    `${after.toFixed(1)} ticks after ~6.7 s`,
-  );
-};
-
 const SCENARIOS: Record<string, ScenarioFn> = {
-  rttFilter,
   authoritativeReplay,
   lossyLink,
   cheatAttempts,
   disconnect,
   lobbyFlow,
   debugChannel,
+  mixedClasses,
 };
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */
-export async function runBot(env: NetEnv, url: string, name: string, speedKmh?: number): Promise<void> {
-  const c = await BotClient.connect(url, name);
+export async function runBot(
+  env: NetEnv,
+  url: string,
+  name: string,
+  speedKmh?: number,
+  carClass?: string,
+): Promise<void> {
+  if (carClass !== undefined && !isCarClassId(carClass))
+    throw new Error(`unknown car class "${carClass}" (${CAR_CLASSES.join(", ")})`);
+  const c = await BotClient.connect(url, name, undefined, { carClass });
   c.onRaceStart = () => c.driveWithAutopilot(env, speedKmh);
   console.log(`[bot] ${name} joined ${url} as player #${c.playerId}`);
   await new Promise<void>((resolve) => {

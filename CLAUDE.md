@@ -5,15 +5,31 @@ with a more realistic look — realistic cars, realistic weapons, impressive gra
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
 **Status:** vertical slice done, plus v2:
-- **Menu (HTML overlay):** single player with map selection, a multiplayer placeholder, graphics/audio/controls settings, pause and results.
+- **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
+  preview), online lobby, graphics/audio/controls settings, pause and results.
 - **Three maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls).
-- **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs; fading skid marks when sliding: rubber on asphalt, soil ruts on grass/dirt (`effects/SkidMarks.ts`, `?off=skidMarks`).
-- **Gameplay:** one procedural coupe, a homing missile and three parked dummy cars. Sessions take N racers
+- **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs
+  in per-map foliage biomes (wind, camera fade), lake water shader, atmosphere (aerial perspective), dynamic car
+  reflection probe, metallic-flake car paint, fading skid marks (rubber on asphalt, soil ruts on grass/dirt).
+- **Graphics settings:** presets low/medium/high/ultra plus per-key overrides (`app/GraphicsConfig.ts`); changes apply
+  live in a running race (pause/sandbox too), only the renderer choice needs a reload.
+- **Car classes:** four original classes (`vehicle/CarClass.ts`, numbers in `TUNING.carClasses`): Striker
+  (all-rounder, = `TUNING.car`), Bulwark (heavy, armoured), Wasp (light, agile, off-road), Lance (fast, fragile,
+  downforce). Every car reads its resolved `car.spec`, never `TUNING.car`. Each class has its own procedural body
+  (`vehicle/carBody/` profiles: arches, wheels with brakes, glass and pillars, lights, aero). `npm run sim` checks
+  each class's role (`cars:`) and the balance (`balance:` clean-lap spread ≤ 5% per map, an expected-cost under-fire
+  model, no class dominating another); class and paint are saved in settings, chosen per player online, and per
+  racer in sandbox scenarios.
+- **Gameplay:** procedural cars of four classes, a homing missile and three parked dummy cars. Sessions take N racers
   (local / autopilot bot / external per-tick inputs; `?racers=N` adds bots) as groundwork for multiplayer; no real AI yet.
 - **Open run-off:** no track walls; grass is drivable but slower, trees/rocks are solid, an invisible boundary wall
   surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
-- **Damage:** cars have health; crashes and missiles cost HP, deep water floods the engine, and a wrecked car
-  respawns at the last checkpoint after 2.5 s.
+- **Damage:** HP pool (crashes, missiles, deep water) plus per-part damage (4 wheels, front, rear, engine:
+  `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. 0 HP or a destroyed engine wrecks the car;
+  it respawns repaired at the last checkpoint after 2.5 s.
+- **Camera smoothness:** `FrameClock` snaps frame times to the display's vsync, cars and missiles render interpolated
+  between sim ticks, the chase camera is a critically damped spring, and `CarMotionMask` keeps cars sharp under motion
+  blur. `npm run sim` checks it (`smoothness:` scenarios).
 - **Online multiplayer (step 2):** authoritative Node server (`npm run server`) runs the race headless; clients send
   only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online.
 - **Debug sandbox:** Menu -> Sandbox / `?sandbox[=<name>]`: set up cars, bots and network conditions, record timed
@@ -32,9 +48,13 @@ Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/
 - `npm run dev` — dev server
 - `npm run typecheck` — type check only
 - `npm run build` — type check + production build
-- `npm run sim` — headless acceptance scenarios for every map plus a leak/lifecycle check (Node, NullEngine + Havok); `-- <name>` filters, `-- -v` verbose
+- `npm run preview` — serve the production build
+- `npm run sim` — headless (Node, NullEngine + Havok): `unit:` pure-logic suites (`src/debug/unitChecks*.ts`), map
+  scenarios, `smoothness:` checks, `scenarios/offline/*.json`, then a leak/lifecycle check (skipped when filtered); `-- <name>` filters, `-- -v` verbose
 - `npm run server` — multiplayer server (ws://localhost:8787; `-- --debug` enables the sandbox debug channel for
-  loopback clients); `npm run netsim` — headless network acceptance run plus the online scenario files
+  loopback clients); `npm run netsim` — headless network acceptance run plus `scenarios/online/*.json`;
+  `npm run netbot [-- <url> [name] [speedKmh] [class]]` — autopilot bot that joins a running server's lobby (default
+  ws://localhost:8787, name Bot) and drives every race the host starts
 - `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier
 - `node scripts/fetch-assets.mjs` — re-download the CC0 assets (sources listed there; HDRs get peak-clamped)
 - `node scripts/simplify-models.mjs` — rebuild the game-ready GLBs from `public/assets/models/src/`
@@ -42,34 +62,44 @@ Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/
 ## Layout
 ```
 src/
-  main.ts                 entry: engine, settings, App, menu
+  main.ts                 entry: engine, settings, URL flags, App, menu
   babylonSideEffects.ts   Babylon side-effect imports (we never import the barrel)
   types.ts                shared gameplay contracts (InputState, GameContext, DebugApi, ...)
-  app/                    App (render loop + state machine), appStateMachine (pure reducer),
-                          AppState/GraphicsConfig (contracts), Settings (localStorage, presets)
-  net/                    protocol (wire contract), NetClient, Transport, replica contract, Interpolator,
-                          testing/ (protocol bot clients and link simulation for netsim and server-side bots)
-  server/                 GameServer (lobby), ServerRace (headless authoritative race), wsServer, validate
-  race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish),
-                          Autopilot, DebugApi
+  app/                    App (render loop + state machine), appStateMachine (pure reducer), AppState/GraphicsConfig
+                          (contracts), Settings (localStorage, presets), FrameClock, SandboxController, Records (bests)
+  net/                    protocol (wire contract), NetClient, Transport, replica contract, Interpolator, InterpDelay,
+                          RttFilter, testing/ (protocol bot clients and link simulation for netsim and server-side bots)
+  server/                 GameServer (lobby), ServerRace (headless authoritative race), wsServer, validate, main
+  race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish), RaceClock,
+                          CheckpointGates, InputQueue, drivers (names), Autopilot, DebugApi
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
                           testOval, pinewoodRidge, sunsetCanyon, index (registry)
-  track/                  TrackLayout (query contract), Track (spline track), TrackSpline,
-                          TrackBuilder (road, kerbs, barriers, bridges, colliders), Terrain (heightfield)
-  scenery/                Scenery (seeded thin-instance placement in chunks), card trees,
-                          TrackMaterials + TrackShadingPlugin (road/terrain/water PBR)
+  track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs,
+                          bridges, colliders), Terrain (heightfield), RoadSurface, Boundary, Checkpoints, Obstacles
+  scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
+                          MeshData), SceneryMaterials, TrackMaterials + TrackShadingPlugin (road/terrain/water PBR),
+                          Water, FoliageWindPlugin, OccluderFadePlugin
   assets/AssetLibrary.ts  GLB/texture loading + cache shared across scenes
-  vehicle/                Car, RaycastVehicle, CarCamera, CarModel (procedural coupe)
-  pickups/, weapons/      item boxes, boost pads, item roll, homing missile
-  effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles
-  ui/hud/Hud.ts           in-race HUD (Babylon GUI)
-  ui/menu/                DOM menu screens, settings view, Backdrop3D (menu flyover scene)
+  vehicle/                Car, CarClass (class ids, CarSpec), RaycastVehicle, CarCamera, CarModel (assembly + materials),
+                          carBody/ (per-class profiles, body shell, wheels, details), Showroom (physics-free preview
+                          car), restPose, paintSwatches, Damage, CarState, CarPaintPlugin,
+                          ContactShadow
+  pickups/, weapons/      item boxes, boost pads, item roll, homing missile (+ MissileVisual)
+  effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
+                          CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks
+  ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram
+  ui/menu/                DOM menu screens, settings view, garageView (class/paint picker), Backdrop3D (menu flyover
+                          scene + garage turntable)
   ui/sandbox/             sandbox panel (DOM view over app/SandboxController)
   input/Input.ts          keyboard + gamepad mapping
   config/tuning.ts        handling/gameplay numbers (map layouts live in maps/)
-  debug/                  scenarios, headless runner, lifecycle (leak) checks
+  debug/                  scenarios (+ headless runner), carScenarios (cars:/balance:), balanceMath, unitChecks*,
+                          smoothness, lifecycle (leak checks), netScenarios, benchmark
   sandbox/                scenario file contract, ScenarioRunner, offline/online targets, library (scenarios/*.json)
+scenarios/{offline,online}/  saved sandbox scenarios (JSON), run by sim / netsim
+scripts/                  sim, netsim, server, netbot, replica-probe, run-ts, clamp-hdr, hdr-sun, fetch-assets,
+                          simplify-models (.mjs); probes/*.ts are manual module tools (node scripts/run-ts.mjs <file>)
 public/assets/            CC0 textures, HDRs, models (from Poly Haven), simplified GLBs
 ```
 
@@ -96,13 +126,19 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 
 ## Working rules
 - Gameplay changes must keep `npm run sim` green (`src/debug/scenarios.ts`); add a scenario for
-  new mechanics. The sim runs in fixed ticks and must stay deterministic and DOM-free.
+  new mechanics, and a `unit:` check for new pure logic (parsing, validation, maths). The sim runs in fixed ticks and
+  must stay deterministic and DOM-free. Changing scenery placement on purpose means updating `EXPECTED_PLACEMENT`.
 - Gameplay code is DOM-free; the menu is a view over `App`. Graphics flags are a `GraphicsConfig`
   passed into each scene (preset + user overrides + URL flags), never a global.
 - In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`) plus
-  `runScenarios()` (scenarios of the current map), `renderNow()`, `scene` and `app`.
-  URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu), `?engine=webgl`,
-  `?off=ssao,bloom,motionBlur,shadows,scenery,...`.
+  `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
+  stats; needs a visible pane), `renderNow()`, `scene` and `app`.
+- URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`
+  (bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
+  `?lag=&jitter=&loss=`, `?netstats`.
+- `?off=a,b` turns graphics features off (bisecting): any boolean key (`ssao`, `bloom`, `motionBlur`,
+  `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`, `post`), `shadows`, `aa`, `msaa`, `taa`,
+  `reflections`/`probe`, `ssr`, `water`, `scenery` (foliage + grass), `foliage`, `grass`, `textures`, `fsr`.
 - WebGPU allows only 16 inter-stage varyings (incl. front_facing). PBR + CSM + the SSAO prepass sit
   near the limit; one material over it invalidates the pipeline and blacks out the whole frame. Test
   every material change on WebGPU and read the first validation warnings of a fresh load.
@@ -120,7 +156,10 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 - Environment: each map's theme names an HDR sky (`public/assets/env/*.hdr`) used as skybox and
   IBL, with the sun light aligned to the sun in the image (`scripts/hdr-sun.mjs` measures it).
   The procedural sky is the fallback when no HDR is set.
-- The car is procedural (`vehicle/CarModel.ts`) until a GLB is added.
+- Cars are procedural (`vehicle/CarModel.ts` + `vehicle/carBody/`) until GLBs are added; a GLB model must keep the
+  `CarModel` contract and take its dimensions from the class's `CarSpec`, so visuals match the physics.
+- A new class is data: an entry in `CAR_CLASSES`, `TUNING.carClasses` and a `carBody` profile; then `npm run sim --
+  balance` must still pass (it tunes nothing by itself: adjust the numbers until it does).
 - Lint runs typescript-eslint against a TypeScript 5 copy (`typescript5` + `eslint.shim.js`, plus
   `.npmrc` legacy-peer-deps) because typescript-eslint doesn't support TS 7 yet; remove both then.
 - Verify changes in the browser (run the dev server, screenshot, check console errors),

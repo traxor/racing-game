@@ -1,5 +1,7 @@
 // Strict validation of client messages: nothing the client sends is trusted beyond what is checked here.
 import { getMap } from "../maps";
+import { isCarClassId } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
 import { decode } from "../net/protocol";
@@ -23,6 +25,18 @@ export function sanitizeName(raw: string): string {
   const cleaned = raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "");
   const name = Array.from(cleaned.trim()).slice(0, MAX_NAME).join("").trim();
   return name === "" ? "Player" : name;
+}
+
+/** Paint colour limits (linear albedo): no emissive white, no pitch black. */
+export const CAR_COLOR_MIN = 0.01; // the darkest channel of the shipped swatches (paintSwatches.ts) passes unchanged
+export const CAR_COLOR_MAX = 0.9;
+
+/** A client-supplied paint colour: exactly three finite numbers, each clamped to [CAR_COLOR_MIN, CAR_COLOR_MAX]; null otherwise. */
+export function parseCarColor(v: unknown): [number, number, number] | null {
+  if (!Array.isArray(v) || v.length !== 3) return null;
+  if (!v.every(isFiniteNumber)) return null;
+  const c = (x: number): number => clamp(x, CAR_COLOR_MIN, CAR_COLOR_MAX);
+  return [c(v[0] as number), c(v[1] as number), c(v[2] as number)];
 }
 
 function flag(v: unknown): 0 | 1 | null {
@@ -163,7 +177,9 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
         link = parseLink(c.link) ?? undefined;
         if (!link) return null;
       }
+      if (c.carClass !== undefined && !isCarClassId(c.carClass)) return null;
       const out: DebugCommand = { do: "addBot", name: sanitizeName(c.name), driver: c.driver };
+      if (c.carClass !== undefined) out.carClass = c.carClass as CarClassId;
       if (c.speedKmh !== undefined) out.speedKmh = c.speedKmh as number;
       if (link) out.link = link;
       return out;
@@ -187,7 +203,26 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "hello": {
       if (!isFiniteNumber(m.version) || !Number.isInteger(m.version)) return null;
       if (m.name !== undefined && typeof m.name !== "string") return null;
-      return { type: "hello", version: m.version, name: sanitizeName(typeof m.name === "string" ? m.name : "") };
+      const out: ClientMessage & { type: "hello" } = {
+        type: "hello",
+        version: m.version,
+        name: sanitizeName(typeof m.name === "string" ? m.name : ""),
+      };
+      if (m.carClass !== undefined) {
+        if (!isCarClassId(m.carClass)) return null;
+        out.carClass = m.carClass;
+      }
+      if (m.color !== undefined) {
+        const color = parseCarColor(m.color);
+        if (!color) return null;
+        out.color = color;
+      }
+      return out;
+    }
+    case "car": {
+      const color = parseCarColor(m.color);
+      if (!isCarClassId(m.carClass) || !color) return null;
+      return { type: "car", carClass: m.carClass, color };
     }
     case "lobby": {
       if (typeof m.mapId !== "string" || !getMap(m.mapId)) return null;

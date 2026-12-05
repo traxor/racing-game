@@ -176,18 +176,41 @@ export function handlingMods(parts: readonly number[], out: DamageMods = neutral
   return out;
 }
 
+/** Per-class health numbers (CarSpec.damage). */
+export interface HealthSpec {
+  maxHealth: number;
+  /** Multiplies all incoming HP loss. */
+  armor: number;
+  /** Multiplies part-damage gains. */
+  partResist: number;
+}
+
 export class CarHealth {
-  health = TUNING.damage.maxHealth;
+  health: number;
+  private readonly maxHealth: number;
+  private readonly armor: number;
+  private readonly partResist: number;
   wrecked = false;
   /** Seconds of the wreck left (sim time). */
   wreckLeft = 0;
   /** Ticks for which the impact check is skipped (teleport, missile impulse). */
   skipImpact = 0;
+  /** Seconds of crash-damage grace left after a missile hit (0 = none): the tumble is not a second crash. */
+  knockLeft = 0;
+  /** Seconds the car has sat settled (4 wheels grounded, upright) during that grace. */
+  knockCalm = 0;
   /** Largest single-tick dv seen since the last reset (diagnostics). */
   peakDv = 0;
   /** Damage per part (DAMAGE_PARTS order), 0..PART_MAX. */
   readonly parts: number[] = new Array<number>(PART_COUNT).fill(0);
   private readonly wTmp: number[] = new Array<number>(PART_COUNT).fill(0);
+
+  constructor(spec: HealthSpec = { maxHealth: TUNING.damage.maxHealth, armor: 1, partResist: 1 }) {
+    this.maxHealth = spec.maxHealth;
+    this.armor = spec.armor;
+    this.partResist = spec.partResist;
+    this.health = spec.maxHealth;
+  }
 
   getState(): HealthState {
     return {
@@ -195,6 +218,8 @@ export class CarHealth {
       wrecked: this.wrecked,
       wreckLeft: this.wreckLeft,
       skipImpact: this.skipImpact,
+      knockLeft: this.knockLeft,
+      knockCalm: this.knockCalm,
       parts: [...this.parts],
     };
   }
@@ -204,14 +229,18 @@ export class CarHealth {
     this.wrecked = s.wrecked;
     this.wreckLeft = s.wreckLeft;
     this.skipImpact = s.skipImpact;
+    this.knockLeft = s.knockLeft ?? 0;
+    this.knockCalm = s.knockCalm ?? 0;
     for (let i = 0; i < PART_COUNT; i++) this.parts[i] = s.parts?.[i] ?? 0;
   }
 
   reset(): void {
-    this.health = TUNING.damage.maxHealth;
+    this.health = this.maxHealth;
     this.wrecked = false;
     this.wreckLeft = 0;
     this.skipImpact = 0;
+    this.knockLeft = 0;
+    this.knockCalm = 0;
     this.repairAll();
   }
 
@@ -241,14 +270,14 @@ export class CarHealth {
   hit(hp: number, angleDeg: number, below: boolean, gain: number): void {
     if (this.wrecked || hp <= 0) return;
     const w = below ? belowWeights(this.wTmp) : hitWeights(angleDeg, this.wTmp);
-    this.damageParts(hp, w, gain);
+    this.damageParts(hp, w, gain * this.partResist);
     this.damage(hp);
   }
 
-  /** Subtracts hit points (clamped at 0); a wrecked car takes no more damage. */
+  /** Subtracts hit points times armor (clamped at 0); a wrecked car takes no more damage. */
   damage(hp: number): void {
     if (this.wrecked || hp <= 0) return;
-    this.health = Math.max(0, this.health - hp);
+    this.health = Math.max(0, this.health - hp * this.armor);
   }
 
   /**
@@ -261,10 +290,28 @@ export class CarHealth {
       return;
     }
     if (dv > this.peakDv) this.peakDv = dv;
-    const hp = impactDamage(dv);
+    let hp = impactDamage(dv);
     if (hp <= 0) return;
+    if (this.knockLeft > 0) hp *= TUNING.damage.knock.crashFactor;
     const from = hitFrom ? hitFrom() : { angle: 0, below: false };
     this.hit(hp, from.angle, from.below, TUNING.damage.parts.hitGain);
+  }
+
+  /** A missile hit starts the crash-damage grace (see TUNING.damage.knock). */
+  startKnock(): void {
+    this.knockLeft = TUNING.damage.knock.maxSeconds;
+    this.knockCalm = 0;
+  }
+
+  /** Per tick after impact(): ends the grace once the car has been settled long enough, or at the hard maximum. */
+  knockTick(settled: boolean, dt: number): void {
+    if (this.knockLeft <= 0) return;
+    this.knockLeft -= dt;
+    this.knockCalm = settled ? this.knockCalm + dt : 0;
+    if (this.knockLeft <= 0 || this.knockCalm >= TUNING.damage.knock.settleSeconds) {
+      this.knockLeft = 0;
+      this.knockCalm = 0;
+    }
   }
 
   /** Engine flooding while deep in water. */
@@ -272,7 +319,7 @@ export class CarHealth {
     const W = TUNING.damage.water;
     if (depth > W.damageDepth && !this.wrecked) {
       this.damage(W.damagePerSecond * dt);
-      this.setPart(PART_ENGINE, this.parts[PART_ENGINE]! + TUNING.damage.parts.waterEnginePerSecond * dt);
+      this.setPart(PART_ENGINE, this.parts[PART_ENGINE]! + TUNING.damage.parts.waterEnginePerSecond * this.partResist * dt);
     }
   }
 

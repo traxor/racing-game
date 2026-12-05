@@ -6,6 +6,7 @@
 // probe (polled at 20 Hz) with the viewer's own NetProbe merged in; checks go by the probe's own race time. DOM-free.
 import type { NetClient } from "../net/NetClient";
 import type { LagTransport } from "../net/Transport";
+import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
 import { probeRaceTime } from "./scenario";
 import type { DebugCommand, NetProbe, ScenarioDef, ScenarioProbe, ScenarioTarget, TargetCommand } from "./scenario";
 
@@ -96,11 +97,24 @@ export class BrowserOnlineTarget implements ScenarioTarget {
   async prepare(): Promise<void> {
     const net = this.net;
     net.setLobby(this.def.map, this.def.laps ?? 1);
+    // the viewer's own class goes in a `car` message (only when the scenario names one), keeping the player's paint
+    const own = this.def.racers[this.viewer]?.carClass;
+    if (own) {
+      const me = net.lobby?.players.find((p) => p.id === net.playerId);
+      net.setCar(own, me?.color ?? DEFAULT_CAR_COLOR);
+    }
     for (let i = 1; i < this.def.racers.length; i++) {
       const r = this.def.racers[i]!;
       if (r.driver === "viewer") continue;
       const name = r.name.slice(0, MAX_BOT_NAME) || `Bot ${i + 1}`;
-      const reply = await net.debug({ do: "addBot", name, driver: r.driver, speedKmh: r.speedKmh, link: r.link });
+      const reply = await net.debug({
+        do: "addBot",
+        name,
+        driver: r.driver,
+        speedKmh: r.speedKmh,
+        carClass: r.carClass,
+        link: r.link,
+      });
       if (!reply.ok)
         throw new Error(
           `The server refused a bot: ${reply.error ?? "unknown error"}. Start it with: npm run server -- --debug`,

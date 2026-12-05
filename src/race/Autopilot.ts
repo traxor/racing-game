@@ -17,11 +17,19 @@ function clamp(x: number, lo: number, hi: number): number {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-const profiles = new WeakMap<TrackLayout, Float64Array>();
+const profiles = new WeakMap<TrackLayout, Map<number, Float64Array>>();
 
-/** Max safe speed (m/s) at each waypoint from the local corner radius, with braking distances folded in. */
-function speedProfile(track: TrackLayout): Float64Array {
-  let prof = profiles.get(track);
+/**
+ * Max safe speed (m/s) at each waypoint from the local corner radius (`lateralAccel` m/s^2, default
+ * TUNING.autopilot.lateralAccel), with braking distances folded in. Cached per (track, lateralAccel).
+ */
+function speedProfile(track: TrackLayout, lateralAccel: number = TUNING.autopilot.lateralAccel): Float64Array {
+  let perTrack = profiles.get(track);
+  if (!perTrack) {
+    perTrack = new Map<number, Float64Array>();
+    profiles.set(track, perTrack);
+  }
+  let prof = perTrack.get(lateralAccel);
   if (prof) return prof;
   const ap = TUNING.autopilot;
   const wps = track.waypoints;
@@ -41,7 +49,7 @@ function speedProfile(track: TrackLayout): Float64Array {
     const cross = Math.abs(abx * bcz - abz * bcx);
     const denom = Math.hypot(abx, abz) * Math.hypot(bcx, bcz) * Math.hypot(c.x - a.x, c.z - a.z);
     const curvature = denom > 1e-9 ? (2 * cross) / denom : 0;
-    prof[i] = curvature > 1e-4 ? Math.sqrt(ap.lateralAccel / curvature) : 1e3;
+    prof[i] = curvature > 1e-4 ? Math.sqrt(lateralAccel / curvature) : 1e3;
   }
   // braking: v_i <= sqrt(v_{i+1}^2 + 2 * decel * spacing); two laps round the loop settle the wrap
   for (let pass = 0; pass < 2; pass++) {
@@ -50,7 +58,7 @@ function speedProfile(track: TrackLayout): Float64Array {
       prof[i] = Math.min(prof[i]!, Math.sqrt(next * next + 2 * ap.brakeDecel * spacing));
     }
   }
-  profiles.set(track, prof);
+  perTrack.set(lateralAccel, prof);
   return prof;
 }
 
@@ -61,19 +69,31 @@ export interface AutopilotPose {
   readonly speedKmh: number;
 }
 
-export function autopilotInput(car: Car | AutopilotPose, track: TrackLayout, targetSpeedKmh: number): InputState {
+/**
+ * `lateralAccel` (m/s^2): the cornering limit the speed profile uses; default TUNING.autopilot.lateralAccel. Passing it
+ * makes this the "limit driver" of the class balance runs, which also looks further ahead at speed
+ * (TUNING.autopilot.limitLookAheadSeconds) so it does not weave at 180+ km/h; without it nothing changes.
+ */
+export function autopilotInput(
+  car: Car | AutopilotPose,
+  track: TrackLayout,
+  targetSpeedKmh: number,
+  lateralAccel?: number,
+): InputState {
   const ap = TUNING.autopilot;
   const wps = track.waypoints;
   const n = track.nearest(car.position);
   const spacing = track.length / wps.length;
   const ahead = (m: number): Vector3 => wps[(n.index + Math.max(1, Math.round(m / spacing))) % wps.length]!;
-  const target = ahead(ap.lookAhead);
+  const lookAhead =
+    lateralAccel === undefined ? ap.lookAhead : Math.max(ap.lookAhead, (car.speedKmh / 3.6) * ap.limitLookAheadSeconds);
+  const target = ahead(lookAhead);
   const desired = Math.atan2(target.x - car.position.x, target.z - car.position.z);
   const err = wrapAngle(desired - car.heading);
   const steer = clamp(err * ap.steerGain, -1, 1);
 
   // slow down for corners: the speed profile already includes the braking distance
-  const targetSpeed = Math.min(targetSpeedKmh, speedProfile(track)[n.index]! * 3.6);
+  const targetSpeed = Math.min(targetSpeedKmh, speedProfile(track, lateralAccel)[n.index]! * 3.6);
   const speed = car.speedKmh;
   let throttle = 0;
   let brake = 0;

@@ -3,6 +3,10 @@
 // Each section has one owning module (see docs/PLAN.md). Owners may change values and add keys
 // in their own section. Keys marked [spec] are read by src/debug/scenarios.ts: keep the key,
 // and keep the game's behaviour consistent with its value.
+// Per-class overrides are loosely typed here (tuning.ts cannot name its own `car` type); vehicle/CarClass.ts resolves
+// them and src/debug/unitChecksCars.ts checks every key against TUNING.car.
+type ClassOverride = { damage?: { maxHealth?: number; armor?: number; partResist?: number } } & Record<string, unknown>;
+
 export const TUNING = {
   sim: {
     fixedDt: 1 / 60, // [spec]
@@ -49,7 +53,7 @@ export const TUNING = {
     springDamping: 5200,
     // drive
     maxSpeedKmh: 190, // [spec] top speed on flat ground without boost
-    engineForce: 13000, // gives roughly 0-100 km/h in ~3 s
+    engineForce: 13000, // 0-100 km/h in ~2.6 s (~ 28 / (engineForce / mass))
     brakeForce: 22000,
     reverseMaxSpeedKmh: 45,
     reverseForce: 7000,
@@ -145,6 +149,145 @@ export const TUNING = {
     },
   },
 
+  // Per-class overrides of `car` (resolved by src/vehicle/CarClass.ts: plain objects merge recursively, arrays and
+  // primitives replace). Empty = the base `car` values. `damage` is per class: maxHealth (default damage.maxHealth),
+  // armor (default 1, multiplies all incoming HP loss) and partResist (default 1, multiplies part-damage gains).
+  carClasses: {
+    // Final balance (npm run sim -- balance -v, limit autopilot, measured in src/debug/carScenarios.ts):
+    //                              striker  bulwark   wasp   lance
+    //   0-100 km/h (s)                2.62     3.11    2.24    2.79
+    //   flat top speed (km/h)          190      182     179     205
+    //   skidpad lateral (m/s^2)       21.5     20.7    21.6    18.4   (best of a 40..100 km/h sweep, steer held)
+    //   100-0 km/h braking (m)        19.6     19.3    18.4    18.8
+    //   boosted peak (km/h)            250      236     238     266
+    //   off-road top speed (km/h)      110      115     125      95
+    //   missile knock-up (m)          1.42     1.09    2.10    1.55
+    //   wall 80 km/h HP lost           40       58      59      71
+    //   effective HP (hp / armor)     100      133      86      92
+    //   missiles to wreck                3        4       3       3
+    //   clean lap oval (s)           27.75    28.90   27.65   28.95
+    //   clean lap pinewood (s)       69.75    72.75   71.45   70.70
+    //   clean lap canyon (s)         71.10    74.15   73.80   71.05
+    //   under fire, model (s): oval 34.9 / 34.8 / 35.9 / 36.7, Pinewood 76.1 / 77.9 / 78.7 / 77.5,
+    //   Canyon 80.0 / 81.5 / 84.0 / 80.6 (striker / bulwark / wasp / lance; spreads 5.3%, 3.5%, 5.0% vs the 6% limit)
+    // Under fire is an expected-cost model, not a simulated lap (simulated laps after hits are chaotic): clean lap +
+    // hits per lap (3) x mean HP lost per hit / HP pool x the map's wreck cost (see expectedUnderFire in
+    // src/debug/balanceMath.ts). The HP pools above (bulwark 120, wasp 76, lance 97 with armor 0.9 / 0.88 / 1.05)
+    // were set so that model lands inside 6% with bulwark in the top two and lance in the bottom two.
+    // 0-100 is physics: ~ 28 / (engineForce / mass), so Striker's 13000 N / 1200 kg is 2.6 s (the old "3 s" note on
+    // car.engineForce was wrong). Clean laps stay within 5% per map. The wall-hit numbers: Striker's contact is
+    // resolved over two ticks (peak dv 16 m/s) while the other three stop in one (21-22 m/s), so Striker looks
+    // tougher there than its numbers say; among the new classes the Bulwark loses the least HP (armor 0.9).
+    // Bulwark is exempt from the "fastest or second on at least one map" balance rule: Striker beats it on 0-100, top
+    // speed and grip, so on a limit-autopilot lap it cannot be better than third. It must still stay inside the 5%
+    // clean-lap spread and not be last on all three maps.
+    // Striker: the all-rounder, today's base `car` values (no overrides).
+    striker: {} as ClassOverride,
+    // Bulwark: heavy brawler. Biggest health pool (most effective HP), resists part damage, strong brakes, barely
+    // moves when hit; the worst cornering of the heavies, slowest launch (3.1 s) and
+    // slowest clean lap on average; it pays back in durability (armor 0.9, 120 hp, most effective HP, least HP lost in a crash).
+    bulwark: {
+      width: 2.0,
+      height: 1.0,
+      length: 4.8,
+      wheelBaseHalf: 1.48,
+      trackHalf: 0.88,
+      wheelRadius: 0.37,
+      mass: 1500,
+      centerOfMassY: -0.38,
+      springStiffness: 75000,
+      springDamping: 6500,
+      suspensionTravel: 0.22,
+      maxSpeedKmh: 182,
+      engineForce: 13750,
+      brakeForce: 28000,
+      reverseForce: 8700, // x mass / 1200
+      engineBraking: 4500, // x mass / 1200
+      frontMu: 1.46,
+      rearMu: 1.56,
+      downforce: 2.1,
+      maxSteerAngle: 0.48,
+      steerAngleAtTopSpeed: 0.085,
+      steerSpeed: 3.8,
+      yawInertiaScale: 1.05,
+      driftRearMu: 1.05,
+      driftEngineCut: 0.4,
+      driftYawRate: 0.6,
+      offRoad: { gripFactor: 0.75, maxSpeedKmh: 115 },
+      boostForce: 20000,
+      boostMaxSpeedKmh: 236,
+      damage: { maxHealth: 120, armor: 0.9, partResist: 0.75 },
+    },
+    // Wasp: light and agile. Best grip, steering, launch and off-road pace; low top speed and weak boost, soft on
+    // crashes (small pool, parts break a bit easier).
+    wasp: {
+      width: 1.78,
+      height: 1.0,
+      length: 3.9,
+      wheelBaseHalf: 1.22,
+      trackHalf: 0.78,
+      wheelRadius: 0.32,
+      mass: 950,
+      centerOfMassY: -0.32,
+      springStiffness: 50000,
+      springDamping: 4300,
+      suspensionTravel: 0.24,
+      maxSpeedKmh: 179,
+      engineForce: 12050,
+      brakeForce: 18500,
+      reverseForce: 5500, // x mass / 1200
+      engineBraking: 2850, // x mass / 1200
+      frontMu: 1.5,
+      rearMu: 1.6,
+      downforce: 1.1,
+      maxSteerAngle: 0.58,
+      steerAngleAtTopSpeed: 0.1,
+      steerSpeed: 5.0,
+      yawInertiaScale: 0.8,
+      driftRearMu: 1.15,
+      driftEngineCut: 0.3,
+      driftYawRate: 0.8,
+      offRoad: { gripFactor: 0.82, maxSpeedKmh: 125 },
+      boostForce: 13500,
+      boostMaxSpeedKmh: 238,
+      damage: { maxHealth: 76, armor: 0.88, partResist: 1.1 },
+    },
+    // Lance: fast and fragile. Highest top speed and boost speed, strong downforce, poor off-road; low health,
+    // takes extra missile/crash damage and parts break easily.
+    lance: {
+      width: 1.98,
+      height: 0.8,
+      length: 4.6,
+      wheelBaseHalf: 1.4,
+      trackHalf: 0.86,
+      wheelRadius: 0.35,
+      mass: 1100,
+      centerOfMassY: -0.4,
+      springStiffness: 62000,
+      springDamping: 5600,
+      suspensionTravel: 0.16,
+      maxSpeedKmh: 205,
+      engineForce: 11200,
+      brakeForce: 21000,
+      reverseForce: 6400, // x mass / 1200
+      engineBraking: 3300, // x mass / 1200
+      frontMu: 1.23,
+      rearMu: 1.33,
+      downforce: 2.6,
+      maxSteerAngle: 0.5,
+      steerAngleAtTopSpeed: 0.075,
+      steerSpeed: 4.2,
+      yawInertiaScale: 0.95,
+      driftRearMu: 1.0,
+      driftEngineCut: 0.4,
+      driftYawRate: 0.65,
+      offRoad: { gripFactor: 0.6, maxSpeedKmh: 95 },
+      boostForce: 15000,
+      boostMaxSpeedKmh: 266,
+      damage: { maxHealth: 97, armor: 1.05, partResist: 1.25 },
+    },
+  },
+
   camera: {
     distance: 6.2,
     height: 2.3,
@@ -216,6 +359,7 @@ export const TUNING = {
     // 60 m turns and ~57 km/h in a 27 m hairpin.
     lateralAccel: 9.3,
     brakeDecel: 9,
+    limitLookAheadSeconds: 0.45, // limit driver only (autopilotInput with a lateralAccel): look-ahead = max(lookAhead, speed x this)
     curvatureSpan: 3, // waypoints either side used to measure the local radius
     throttleRampKmh: 10, // throttle = deficit / ramp + base
     throttleBase: 0.2,
@@ -331,6 +475,13 @@ export const TUNING = {
     impactThreshold: 5, // [spec] m/s per tick
     impactScale: 4, // [spec] HP per m/s above the threshold
     missileDamage: 35, // [spec] per direct hit / blast
+    // Tumble after a missile hit is not a second crash: until the car has sat settled (4 wheels grounded and upright)
+    // for settleSeconds, or maxSeconds have passed, impact damage and its part damage are x crashFactor.
+    knock: {
+      crashFactor: 0.1, // [spec]
+      settleSeconds: 0.5, // [spec]
+      maxSeconds: 3, // [spec]
+    },
     wreckSeconds: 2.5, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot)
     lowHealthSmoke: 0.35, // (legacy) engine smoke is now driven by engine damage: parts.engineSmokeStart
     // Per-part damage (src/vehicle/Damage.ts). Parts are 0..100 each, order fl, fr, rl, rr, front, rear, engine.

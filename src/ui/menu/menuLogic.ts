@@ -1,10 +1,13 @@
 // Pure (DOM-free) menu helpers: time/length formatting, track preview sampling, graphics override
 // bookkeeping, spatial focus navigation and gamepad edge/repeat detection. Probed headless by
-// scripts/probes/menu-logic.ts.
+// src/debug/unitChecks.ts ("unit: menu logic").
 import { GRAPHICS_PRESETS } from "../../app/GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
 import type { UserSettings } from "../../app/AppState";
 import type { ControlPoint } from "../../maps/types";
+import { TUNING } from "../../config/tuning";
+import { CAR_CLASSES, resolveCarSpec } from "../../vehicle/CarClass";
+import type { CarClassId, CarSpec } from "../../vehicle/CarClass";
 
 // ---------------------------------------------------------------- formatting
 
@@ -29,10 +32,14 @@ export function ordinal(n: number): string {
   const v = n % 100;
   if (v >= 11 && v <= 13) return `${n}th`;
   switch (n % 10) {
-    case 1: return `${n}st`;
-    case 2: return `${n}nd`;
-    case 3: return `${n}rd`;
-    default: return `${n}th`;
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
   }
 }
 
@@ -61,10 +68,17 @@ export function sampleLoop(points: readonly ControlPoint[], per = 8): { x: numbe
   const cr = (a: number, b: number, c: number, d: number, t: number): number =>
     0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t);
   for (let i = 0; i < n; i++) {
-    const p0 = points[(i - 1 + n) % n]!, p1 = points[i]!, p2 = points[(i + 1) % n]!, p3 = points[(i + 2) % n]!;
+    const p0 = points[(i - 1 + n) % n]!,
+      p1 = points[i]!,
+      p2 = points[(i + 1) % n]!,
+      p3 = points[(i + 2) % n]!;
     for (let k = 0; k < per; k++) {
       const t = k / per;
-      out.push({ x: cr(p0.x, p1.x, p2.x, p3.x, t), y: cr(p0.y, p1.y, p2.y, p3.y, t), z: cr(p0.z, p1.z, p2.z, p3.z, t) });
+      out.push({
+        x: cr(p0.x, p1.x, p2.x, p3.x, t),
+        y: cr(p0.y, p1.y, p2.y, p3.y, t),
+        z: cr(p0.z, p1.z, p2.z, p3.z, t),
+      });
     }
   }
   return out;
@@ -75,7 +89,8 @@ export function trackLength(points: readonly ControlPoint[]): number {
   const s = sampleLoop(points, 8);
   let len = 0;
   for (let i = 0; i < s.length; i++) {
-    const a = s[i]!, b = s[(i + 1) % s.length]!;
+    const a = s[i]!,
+      b = s[(i + 1) % s.length]!;
     len += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
   }
   return len;
@@ -83,7 +98,8 @@ export function trackLength(points: readonly ControlPoint[]): number {
 
 /** Elevation range of the control points. */
 export function elevationRange(points: readonly ControlPoint[]): { min: number; max: number } {
-  let min = Infinity, max = -Infinity;
+  let min = Infinity,
+    max = -Infinity;
   for (const p of points) {
     min = Math.min(min, p.y);
     max = Math.max(max, p.y);
@@ -126,14 +142,21 @@ export function isCustom(settings: Pick<UserSettings, "graphicsPreset" | "graphi
 }
 
 /** Preset merged with overrides (what the controls display). */
-export function effectiveGraphics(settings: Pick<UserSettings, "graphicsPreset" | "graphicsOverrides">): GraphicsConfig {
+export function effectiveGraphics(
+  settings: Pick<UserSettings, "graphicsPreset" | "graphicsOverrides">,
+): GraphicsConfig {
   return { ...GRAPHICS_PRESETS[settings.graphicsPreset], ...settings.graphicsOverrides };
 }
 
 // ---------------------------------------------------------------- spatial focus navigation
 
 export type Dir = "up" | "down" | "left" | "right";
-export interface Box { left: number; top: number; width: number; height: number }
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 
 /**
  * Index of the best focus target from `current` in direction `dir`, or -1 when nothing lies that
@@ -238,3 +261,84 @@ export class PadNav {
     return out;
   }
 }
+
+// ---------------------------------------------------------------- garage: car stats
+
+/** The five bars of the garage stat panel. */
+export const STAT_KEYS = ["topSpeed", "acceleration", "handling", "offRoad", "durability"] as const;
+export type StatKey = (typeof STAT_KEYS)[number];
+
+export interface CarStats {
+  /** Raw numbers, derived from the spec. */
+  raw: {
+    /** km/h: spec.maxSpeedKmh */
+    topSpeedKmh: number;
+    /** s: 28 / (engineForce / mass), the 0-100 km/h time documented in tuning.ts */
+    zeroTo100: number;
+    /** km/h off the asphalt: offRoad.maxSpeedKmh */
+    offRoadKmh: number;
+    /** mean of front and rear tyre mu */
+    gripMu: number;
+    /** km/h on grass/dirt: offRoad.maxSpeedKmh x offRoad.gripFactor */
+    offRoadScore: number;
+    /** hp: damage.maxHealth / damage.armor */
+    effectiveHp: number;
+    /** ceil(effectiveHp / missile damage) */
+    missilesToWreck: number;
+  };
+  /** 0.2 (worst class) .. 1 (best class), normalised across CAR_CLASSES. */
+  rating: Record<StatKey, number>;
+}
+
+/** Reference steering response (rad at top speed) of the base car; handling = grip x sqrt(response / reference). */
+const STEER_REF = 0.09;
+/** The worst class of a stat still gets a visible bar. */
+const RATING_FLOOR = 0.2;
+
+/** The value each bar ranks (higher = better) and its raw numbers. */
+function rawStats(spec: CarSpec): { raw: CarStats["raw"]; score: Record<StatKey, number> } {
+  const effectiveHp = spec.damage.maxHealth / spec.damage.armor;
+  const gripMu = (spec.frontMu + spec.rearMu) / 2;
+  const raw: CarStats["raw"] = {
+    topSpeedKmh: spec.maxSpeedKmh,
+    zeroTo100: 28 / (spec.engineForce / spec.mass),
+    offRoadKmh: spec.offRoad.maxSpeedKmh,
+    gripMu,
+    offRoadScore: spec.offRoad.maxSpeedKmh * spec.offRoad.gripFactor,
+    effectiveHp,
+    missilesToWreck: Math.ceil(effectiveHp / TUNING.damage.missileDamage),
+  };
+  return {
+    raw,
+    score: {
+      topSpeed: spec.maxSpeedKmh,
+      acceleration: spec.engineForce / spec.mass,
+      handling: gripMu * Math.sqrt(spec.steerAngleAtTopSpeed / STEER_REF),
+      offRoad: raw.offRoadScore,
+      durability: effectiveHp,
+    },
+  };
+}
+
+/** Stats of one car spec: raw values plus 0.2..1 ratings relative to the best and worst of CAR_CLASSES. */
+export function carStats(spec: CarSpec): CarStats {
+  const own = rawStats(spec);
+  const all = CAR_CLASSES.map((id) => rawStats(resolveCarSpec(id)).score);
+  const rating = {} as Record<StatKey, number>;
+  for (const k of STAT_KEYS) {
+    const lo = Math.min(own.score[k], ...all.map((a) => a[k]));
+    const hi = Math.max(own.score[k], ...all.map((a) => a[k]));
+    rating[k] = hi > lo ? RATING_FLOOR + (1 - RATING_FLOOR) * ((own.score[k] - lo) / (hi - lo)) : 1;
+  }
+  return { raw: own.raw, rating };
+}
+
+export const carClassStats = (id: CarClassId): CarStats => carStats(resolveCarSpec(id));
+
+/** Display data of the garage list. */
+export const CAR_CLASS_INFO: Record<CarClassId, { name: string; tagline: string }> = {
+  striker: { name: "Striker", tagline: "All-rounder" },
+  bulwark: { name: "Bulwark", tagline: "Heavy brawler" },
+  wasp: { name: "Wasp", tagline: "Light & agile" },
+  lance: { name: "Lance", tagline: "Fast & fragile" },
+};
