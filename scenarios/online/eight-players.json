@@ -1,0 +1,252 @@
+{
+  "format": 1,
+  "name": "eight-players",
+  "description": "Eight autopilot clients with different lag/jitter (5..150 ms one way) race on the test oval: the server loop keeps its 60 Hz without gaps and every client gets a full 30 Hz snapshot stream. Records the server's ms per tick and the size of a snapshot with 8 cars.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 2,
+  "racers": [
+    {
+      "name": "Bot1",
+      "driver": "autopilot",
+      "speedKmh": 70,
+      "link": {
+        "lagMs": 5,
+        "jitterMs": 2
+      }
+    },
+    {
+      "name": "Bot2",
+      "driver": "autopilot",
+      "speedKmh": 73,
+      "link": {
+        "lagMs": 20,
+        "jitterMs": 5
+      }
+    },
+    {
+      "name": "Bot3",
+      "driver": "autopilot",
+      "speedKmh": 76,
+      "link": {
+        "lagMs": 40,
+        "jitterMs": 10
+      }
+    },
+    {
+      "name": "Bot4",
+      "driver": "autopilot",
+      "speedKmh": 79,
+      "link": {
+        "lagMs": 60,
+        "jitterMs": 15
+      }
+    },
+    {
+      "name": "Bot5",
+      "driver": "autopilot",
+      "speedKmh": 82,
+      "link": {
+        "lagMs": 80,
+        "jitterMs": 20
+      }
+    },
+    {
+      "name": "Bot6",
+      "driver": "autopilot",
+      "speedKmh": 85,
+      "link": {
+        "lagMs": 100,
+        "jitterMs": 25
+      }
+    },
+    {
+      "name": "Bot7",
+      "driver": "autopilot",
+      "speedKmh": 88,
+      "link": {
+        "lagMs": 120,
+        "jitterMs": 30
+      }
+    },
+    {
+      "name": "Bot8",
+      "driver": "autopilot",
+      "speedKmh": 91,
+      "link": {
+        "lagMs": 150,
+        "jitterMs": 40
+      }
+    }
+  ],
+  "duration": 25,
+  "steps": [],
+  "checks": [
+    {
+      "name": "server loop has no gaps (ticks later than 4 intervals + schedule shifts)",
+      "at": "end",
+      "path": "server.tickGaps",
+      "op": "==",
+      "value": 0
+    },
+    {
+      "name": "server tick time, average ms (recorded, generous range)",
+      "at": "end",
+      "path": "server.tickMsAvg",
+      "op": "between",
+      "value": [
+        0,
+        12
+      ]
+    },
+    {
+      "name": "server tick time, worst ms (recorded, generous range)",
+      "at": "end",
+      "path": "server.tickMsMax",
+      "op": "between",
+      "value": [
+        0,
+        100
+      ]
+    },
+    {
+      "name": "snapshot size with 8 cars, bytes (recorded, generous range)",
+      "at": "end",
+      "path": "server.snapshotBytes",
+      "op": "between",
+      "value": [
+        2000,
+        30000
+      ]
+    },
+    {
+      "name": "all eight clients connected",
+      "at": "end",
+      "path": "server.clients",
+      "op": "==",
+      "value": 8
+    },
+    {
+      "name": "Bot1 receives at least 27 snapshots/s",
+      "at": "end",
+      "path": "net.0.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "Bot2 receives at least 27 snapshots/s",
+      "at": "end",
+      "path": "net.1.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "Bot3 receives at least 27 snapshots/s",
+      "at": "end",
+      "path": "net.2.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "Bot4 receives at least 27 snapshots/s",
+      "at": "end",
+      "path": "net.3.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "Bot5 receives at least 27 snapshots/s",
+      "at": "end",
+      "path": "net.4.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "Bot6 receives at least 27 snapshots/s",
+      "at": "end",
+      "path": "net.5.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "Bot7 receives at least 27 snapshots/s",
+      "at": "end",
+      "path": "net.6.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "Bot8 receives at least 27 snapshots/s",
+      "at": "end",
+      "path": "net.7.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "Bot1 still connected",
+      "at": "end",
+      "path": "net.0.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "Bot2 still connected",
+      "at": "end",
+      "path": "net.1.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "Bot3 still connected",
+      "at": "end",
+      "path": "net.2.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "Bot4 still connected",
+      "at": "end",
+      "path": "net.3.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "Bot5 still connected",
+      "at": "end",
+      "path": "net.4.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "Bot6 still connected",
+      "at": "end",
+      "path": "net.5.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "Bot7 still connected",
+      "at": "end",
+      "path": "net.6.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "Bot8 still connected",
+      "at": "end",
+      "path": "net.7.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "replica error of the measuring client (Bot1), max m",
+      "at": "end",
+      "path": "net.0.replicaErrorM",
+      "op": "between",
+      "value": [
+        0,
+        6
+      ]
+    }
+  ]
+}

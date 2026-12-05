@@ -1,9 +1,10 @@
-// Multiplayer game server: npm run server [-- --port N]   (PORT env also works; default DEFAULT_PORT)
+// Multiplayer game server: npm run server [-- --port N] [--debug]   (PORT env also works; default DEFAULT_PORT)
 // Loads the TypeScript sources through Vite's SSR loader (like scripts/sim.mjs) and keeps running until Ctrl-C.
 import { readFileSync } from "node:fs";
 import { createServer } from "vite";
 
 const args = process.argv.slice(2);
+const debug = args.includes("--debug");
 const portArg = args.indexOf("--port");
 const requestedPort =
   portArg >= 0 ? Number(args[portArg + 1]) : process.env.PORT ? Number(process.env.PORT) : undefined;
@@ -25,7 +26,11 @@ try {
   const protocol = await vite.ssrLoadModule("/src/net/protocol.ts");
   const mod = await vite.ssrLoadModule("/src/server/main.ts");
   const port = requestedPort ?? protocol.DEFAULT_PORT;
-  const server = await mod.startServer({ wasmBinary, port, host: "0.0.0.0" });
+  const server = await mod.startServer({ wasmBinary, port, host: "0.0.0.0", debug });
+  if (debug)
+    realLog(
+      "WARNING: DEBUG CHANNEL ENABLED (--debug): loopback clients can teleport/wreck cars and spawn bots. Never expose this server.",
+    );
   realLog(`racing-game server listening on ws://localhost:${server.port}`);
   let closing = false;
   const shutdown = async () => {

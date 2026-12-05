@@ -72,6 +72,16 @@ class DelayLine<T> {
     private readonly deliver: (item: T) => void,
   ) {}
 
+  /** Nothing queued now or pushed before `ms` from now is delivered earlier than that (a stalled reader). */
+  hold(ms: number): void {
+    const until = Date.now() + ms;
+    for (const q of this.queue) q.due = Math.max(q.due, until);
+    this.lastDue = Math.max(this.lastDue, until);
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.arm();
+  }
+
   push(item: T): void {
     const { lagMs, jitterMs, lossPercent } = this.opts;
     let delay = lagMs + Math.random() * jitterMs;
@@ -105,6 +115,8 @@ class DelayLine<T> {
 }
 
 export class LagTransport implements Transport {
+  private readonly opts: LagOptions;
+  private muteUntil = 0;
   private readonly up: DelayLine<string>;
   private readonly down: DelayLine<string>;
   private readonly msgCbs: ((t: string) => void)[] = [];
@@ -115,6 +127,8 @@ export class LagTransport implements Transport {
     private readonly inner: Transport,
     opts: LagOptions,
   ) {
+    this.opts = { ...opts }; // shared by both delay lines: setLink() changes the link live
+    opts = this.opts;
     this.up = new DelayLine(opts, (t) => this.inner.send(t));
     this.down = new DelayLine(opts, (t) => this.msgCbs.forEach((cb) => cb(t)));
     this.closeLine = new DelayLine<null>({ lagMs: 0, jitterMs: 0, lossPercent: 0 }, () => this.closeCbs.forEach((cb) => cb()));
@@ -126,7 +140,24 @@ export class LagTransport implements Transport {
     });
   }
 
+  /** Changes the simulated link live (sandbox); affects messages sent/received from now on. */
+  setLink(link: Partial<LagOptions>): void {
+    Object.assign(this.opts, link);
+  }
+  get link(): Readonly<LagOptions> {
+    return this.opts;
+  }
+  /** Sandbox: sends nothing for `ms` (a hidden browser tab); the messages are dropped. */
+  silence(ms: number): void {
+    this.muteUntil = Date.now() + ms;
+  }
+  /** Sandbox: stops delivering received messages for `ms` (a client that stopped reading its socket). */
+  stall(ms: number): void {
+    this.down.hold(ms);
+  }
+
   send(text: string): void {
+    if (Date.now() < this.muteUntil) return;
     this.up.push(text);
   }
   close(): void {

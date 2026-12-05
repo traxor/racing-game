@@ -34,7 +34,13 @@ export interface DebugHost {
   tickCount(): number;
   weaponCount(): number;
   /** Per-racer race state (racer index = grid order). */
-  racerInfo(racer: number): { control: RacerControl; lap: number; nextCheckpoint: number; position: number; finished: boolean };
+  racerInfo(racer: number): {
+    control: RacerControl;
+    lap: number;
+    nextCheckpoint: number;
+    position: number;
+    finished: boolean;
+  };
   checkpointCount(): number;
   /** Racer 0's gate warnings. */
   missedCheckpoint(): boolean;
@@ -45,6 +51,8 @@ export interface DebugHost {
   /** Autopilot override for racer `racer` (any control). */
   setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh: number): void;
   pushInput(racer: number, tick: number, input: Partial<InputState>): void;
+  setRacerInput(racer: number, input: Partial<InputState> | null): void;
+  pressUseItem(racer: number): void;
   setRealtime(on: boolean): void;
   /** Car index: racers first, then dummies. */
   teleportCar(car: number, spot: Spot, speedMs: number, keepRaceState: boolean): void;
@@ -129,13 +137,23 @@ export function createDebugApi(host: DebugHost): DebugApi {
       return snapshot();
     },
     setInput: (input) => host.setInputOverride(input),
-    setAutopilot: (on, targetSpeedKmh) => host.setRacerAutopilot(0, on, targetSpeedKmh ?? TUNING.autopilot.targetSpeedKmh),
-    teleport: (x, z, heading, speedMs = 0, keepRaceState = false) => teleportCar(0, x, z, heading, speedMs, keepRaceState),
+    setAutopilot: (on, targetSpeedKmh) =>
+      host.setRacerAutopilot(0, on, targetSpeedKmh ?? TUNING.autopilot.targetSpeedKmh),
+    teleport: (x, z, heading, speedMs = 0, keepRaceState = false) =>
+      teleportCar(0, x, z, heading, speedMs, keepRaceState),
     track: () => host.track,
     setHealth: (hp) => car(0).setHealth(hp),
     pushInput: (racer, tick, input) => {
       if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
       host.pushInput(racer, tick, input);
+    },
+    setRacerInput: (racer, input) => {
+      if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
+      host.setRacerInput(racer, input);
+    },
+    pressUseItem: (racer) => {
+      if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
+      host.pressUseItem(racer);
     },
     setRacerAutopilot: (racer, on, targetSpeedKmh) => {
       if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);

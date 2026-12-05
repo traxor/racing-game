@@ -27,8 +27,13 @@ export type AppEvent =
   /** Online: the player left the server on purpose. */
   | { type: "leaveOnline" };
 
+/** The race runs on a server (online multiplayer, or an online sandbox scenario). */
+export function isOnlineSetup(setup: RaceSetup): boolean {
+  return setup.mode === "multiplayer" || (setup.mode === "sandbox" && setup.sandbox?.def.mode === "online");
+}
+
 function isOnline(state: AppState): boolean {
-  return "setup" in state && state.setup.mode === "multiplayer";
+  return "setup" in state && isOnlineSetup(state.setup);
 }
 
 /** The setup of the race the state belongs to, if any. */
@@ -55,6 +60,7 @@ export function transition(state: AppState, event: AppEvent): AppState {
     case "closePauseSettings":
       return state.kind === "paused" && state.screen === "settings" ? { ...state, screen: "pause" } : state;
     case "finish":
+      if ("setup" in state && state.setup.mode === "sandbox") return state; // the sandbox panel shows the runner's results
       if (state.kind === "race" || (state.kind === "paused" && state.setup.mode === "multiplayer"))
         return { kind: "results", setup: state.setup, result: event.result };
       return state;

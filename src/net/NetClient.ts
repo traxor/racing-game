@@ -3,8 +3,26 @@
 // DOM-free: the Transport and the input source are handed in.
 import type { RaceResult } from "../app/AppState";
 import type { InputState } from "../types";
-import { INPUT_FUTURE_WINDOW, INPUT_REDUNDANCY, PROTOCOL_VERSION, TICK_RATE, decode, encode, toNetInput } from "./protocol";
-import type { ClientMessage, ErrorCode, LobbyInfo, NetInput, NetRacer, NetSnapshot, PlayerId } from "./protocol";
+import {
+  INPUT_FUTURE_WINDOW,
+  INPUT_REDUNDANCY,
+  PROTOCOL_VERSION,
+  TICK_RATE,
+  decode,
+  encode,
+  toNetInput,
+} from "./protocol";
+import type {
+  ClientMessage,
+  ErrorCode,
+  LobbyInfo,
+  NetInput,
+  NetRacer,
+  NetSnapshot,
+  PlayerId,
+  ServerMessage,
+} from "./protocol";
+import type { DebugCommand } from "../sandbox/scenario";
 import type { ReplicaSource } from "./replica";
 import type { Transport } from "./Transport";
 
@@ -28,6 +46,9 @@ export interface NetStats {
   serverTick: number;
   buffered: number;
 }
+
+/** The reply to a `debug` message (sandbox, --debug servers only). */
+export type DebugReply = Extract<ServerMessage, { type: "debugResult" }>;
 
 export interface NetClientOptions {
   createTransport: (url: string) => Transport;
@@ -70,7 +91,16 @@ export class NetClient implements ReplicaSource {
   private closedFlag = false;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private lastRecv = 0;
-  private connectSettle: { resolve: () => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  private debugSeq = 0;
+  private readonly debugPending = new Map<
+    number,
+    { resolve: (r: DebugReply) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }
+  >();
+  private connectSettle: {
+    resolve: () => void;
+    reject: (e: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
 
   // time sync
   private rtt = 100;
@@ -187,7 +217,9 @@ export class NetClient implements ReplicaSource {
         this.startPings();
       });
       transport.onMessage((text) => this.onText(text));
-      transport.onClose(() => this.handleClosed(this.connectSettle ? "Could not connect to the server" : "Connection to the server lost"));
+      transport.onClose(() =>
+        this.handleClosed(this.connectSettle ? "Could not connect to the server" : "Connection to the server lost"),
+      );
     });
   }
 
@@ -208,6 +240,24 @@ export class NetClient implements ReplicaSource {
   /** The race scene is loaded: the server starts the countdown once every racer is ready. */
   ready(): void {
     this.rawSend({ type: "ready" });
+  }
+
+  /** Sandbox: sends a debug command to a `--debug` server and resolves with its reply (or rejects on timeout/close).
+   *  A server without --debug (or a non-loopback client) treats it as a violation and drops us. */
+  debug(cmd: DebugCommand, timeoutMs = 5000, at?: number): Promise<DebugReply> {
+    return new Promise<DebugReply>((resolve, reject) => {
+      if (this.closedFlag || !this.connected) {
+        reject(new Error("not connected"));
+        return;
+      }
+      const id = ++this.debugSeq;
+      const timer = setTimeout(() => {
+        this.debugPending.delete(id);
+        reject(new Error(`debug ${cmd.do}: no reply from the server`));
+      }, timeoutMs);
+      this.debugPending.set(id, { resolve, reject, timer });
+      this.rawSend(at === undefined ? { type: "debug", id, cmd } : { type: "debug", id, cmd, at });
+    });
   }
 
   private fail(reason: string): void {
@@ -239,6 +289,11 @@ export class NetClient implements ReplicaSource {
     this.pingTimer = null;
     const settle = this.connectSettle;
     if (settle) clearTimeout(settle.timer);
+    for (const p of this.debugPending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error("connection closed"));
+    }
+    this.debugPending.clear();
   }
 
   private rawSend(msg: ClientMessage): void {
@@ -263,7 +318,13 @@ export class NetClient implements ReplicaSource {
       case "lobby": {
         const lobby = msg as unknown as LobbyInfo;
         if (!Array.isArray(lobby.players)) return;
-        this._lobby = { players: lobby.players, hostId: lobby.hostId, mapId: lobby.mapId, laps: lobby.laps, phase: lobby.phase };
+        this._lobby = {
+          players: lobby.players,
+          hostId: lobby.hostId,
+          mapId: lobby.mapId,
+          laps: lobby.laps,
+          phase: lobby.phase,
+        };
         if (lobby.phase === "lobby") this._racing = false;
         const settle = this.connectSettle;
         if (settle) {
@@ -285,6 +346,16 @@ export class NetClient implements ReplicaSource {
         this._result = msg["result"] as RaceResult;
         this.emit("result", this._result);
         break;
+      case "debugResult": {
+        const id = msg["id"];
+        const p = typeof id === "number" ? this.debugPending.get(id) : undefined;
+        if (typeof id === "number" && p) {
+          this.debugPending.delete(id);
+          clearTimeout(p.timer);
+          p.resolve(msg as unknown as DebugReply);
+        }
+        break;
+      }
       case "pong":
         this.onPong(msg["t"], msg["tick"], now);
         break;

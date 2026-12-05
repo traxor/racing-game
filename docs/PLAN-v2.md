@@ -202,6 +202,28 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
 - Next (step 3): predict the own car on the client (replay inputs from the last acked snapshot with
   `Car.getState/setState`) so input latency is not RTT + 100 ms.
 
+### Debug sandbox and scenario files
+- Format: `src/sandbox/scenario.ts` (contract). A scenario is JSON in `scenarios/offline/` or `scenarios/online/`:
+  map, laps, racers (driver `viewer` | `autopilot` | `idle` | `script`, online also a per-client `link`), timed
+  `steps` (teleport to a point or checkpoint, health/wreck, item, useItem, held input, autopilot; online also link,
+  silence, stall, disconnect) and `checks` (a dot path into `ScenarioProbe` = `DebugSnapshot` + per-client `net` +
+  `server` stats, an op and a value, at a time, at `end` or `always`). `validateScenario` checks a file;
+  `src/sandbox/library.ts` bundles them all (import.meta.glob).
+- Runner: `ScenarioRunner` is passive (owner advances time, then `update()`), against a `ScenarioTarget`:
+  `OfflineTarget` (a local session's DebugApi), `OnlineTarget` (headless: in-process `--debug` server + protocol bots
+  from `src/net/testing/`, replica error measured by one bot), `BrowserOnlineTarget` (the browser as racer 0, bots
+  spawned by the server). Browser steps are sent `leadSeconds` early with their race time and the server applies them
+  then; checks go by the probe's own race time. `replicaErrorM` = -1 (browser) skips its checks.
+- Headless: `npm run sim` runs the offline files, `npm run netsim` the online ones (same name filter).
+- Server debug channel: `npm run server -- --debug` accepts the protocol `debug` message (car commands, addBot /
+  removeBot, bot client commands, probe) from loopback addresses only; otherwise it is a violation (`debugChannel`
+  net scenario).
+- Browser: Menu -> Sandbox, `?sandbox[&map=][&online]`, `?sandbox=<name>`; panel docked right (F2): session, cars
+  (teleport by click or gate, HP, wreck, items, autopilot, follow / free camera), network (viewer link live, bot
+  link/silence/stall/disconnect), timeline (Rec turns panel actions into steps), checks (+check from any probed value),
+  save/load (dev: `POST /__sandbox/scenario` Vite middleware writes `scenarios/<mode>/<name>.json`; production builds
+  download the file).
+
 ### Proposals for the contract files (not applied)
 - `EnvironmentTheme.envIntensity?: number` and `paintEnv?: number`: the per-HDR look table now lives in
   `Environment.ts` (`HDR_LOOKS`, keyed by file name); moving it into the theme would let each map own it.

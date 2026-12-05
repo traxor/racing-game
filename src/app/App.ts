@@ -9,11 +9,13 @@ import { Input } from "../input/Input";
 import { NetClient } from "../net/NetClient";
 import type { NetStats } from "../net/NetClient";
 import { LagTransport, WebSocketTransport } from "../net/Transport";
+import type { BrowserOnlineTarget } from "../sandbox/BrowserOnlineTarget";
 import type { LagOptions, Transport } from "../net/Transport";
 import type { DebugApi, InputState, RacerSpec } from "../types";
 import { DEFAULT_SETTINGS } from "./AppState";
-import type { AppState, MenuScreen, RaceSetup, UserSettings } from "./AppState";
-import { transition } from "./appStateMachine";
+import type { AppState, MenuScreen, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
+import { isOnlineSetup, transition } from "./appStateMachine";
+import { SandboxController, normalizeScenario } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { loadSettings, resolveGraphics, saveSettings } from "./Settings";
 import { memoryStore, submitResult } from "./Records";
@@ -40,6 +42,8 @@ export interface AppOptions {
   autodrive?: boolean;
   /** Debug (?autostart): the host starts the race as soon as two players are in the lobby. */
   autostart?: boolean;
+  /** Boot straight into the debug sandbox (?sandbox, ?sandbox=<name>). */
+  sandbox?: SandboxSetup;
 }
 
 export interface OnlineBoot {
@@ -109,6 +113,11 @@ export class App {
   private _selectedMapId: string;
   private backdrop: MenuBackdrop | null = null;
   private _net: NetClient | null = null;
+  private _sandbox: SandboxController | null = null;
+  /** Online sandbox: the scenario being played, its lag-simulating transport and the target driving the server. */
+  private sandboxOnline: SandboxSetup | null = null;
+  private sandboxLag: LagTransport | null = null;
+  private sandboxTarget: BrowserOnlineTarget | null = null;
   private netUnsubs: (() => void)[] = [];
   private netInput: Input | null = null;
   private readonly lagOpts: LagOptions | undefined;
@@ -141,6 +150,11 @@ export class App {
   /** Debug. */
   get session(): RaceSession | null {
     return this._session;
+  }
+
+  /** The debug sandbox controller while a sandbox race runs (the sandbox panel is its view). */
+  get sandbox(): SandboxController | null {
+    return this._sandbox;
   }
 
   /** The online client while connected (lobby, online race, results). */
@@ -200,7 +214,9 @@ export class App {
     window.addEventListener("keydown", this.onKeyDown);
     this.engine.runRenderLoop(() => this.frame());
     this.wireWindow();
-    if (opts.online) {
+    if (opts.sandbox) {
+      await this.startRace({ mapId: opts.sandbox.def.map, laps: opts.sandbox.def.laps ?? 1, mode: "sandbox", sandbox: opts.sandbox });
+    } else if (opts.online) {
       this.showMenu("multiplayer");
       this.connectOnline(opts.online.url, opts.online.name).catch((e: unknown) => {
         console.error("[App] online connect failed", e);
@@ -222,7 +238,10 @@ export class App {
     const dt = Math.min(this.engine.getDeltaTime() / 1000, 0.1);
     let drew = false;
     if (this._session) {
+      const sb = this._sandbox;
+      sb?.beforeFrame(dt, this._state.kind === "race");
       this._session.frame(dt);
+      sb?.afterFrame();
       drew = true;
     } else if (this._state.kind === "menu" || this._state.kind === "lobby") {
       drew = this.backdrop?.frame?.(dt) ?? false;
@@ -284,22 +303,39 @@ export class App {
     const token = ++this.raceToken;
     this.disposeSession();
     if (getMap(setup.mapId)) this._selectedMapId = setup.mapId;
+    const sandbox = setup.mode === "sandbox" ? setup.sandbox : undefined;
+    if (setup.mode === "sandbox" && !sandbox) throw new Error("sandbox setup without a scenario");
     this.dispatch({ type: "startRace", setup });
-    this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
+    if (!sandbox) this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
 
     const map = getMap(setup.mapId);
     if (!map) {
       this.dispatch({ type: "loadFailed" });
       throw new Error(`Unknown map "${setup.mapId}"`);
     }
+    if (sandbox?.def.mode === "online") {
+      this.dropNet();
+      this.startSandboxOnline(sandbox, token).catch((e: unknown) => {
+        console.error("[App] online sandbox failed", e);
+        if (token === this.raceToken) this.handleDisconnect(e instanceof Error ? e.message : "Could not start the online sandbox.");
+      });
+      return;
+    }
     let session: RaceSession;
+    let sandboxOpts: { racers: RacerSpec[]; dummies: boolean; laps: number } | null = null;
+    let offlineMod: typeof import("../sandbox/OfflineTarget") | null = null;
     try {
+      if (sandbox) {
+        offlineMod = await import("../sandbox/OfflineTarget");
+        sandboxOpts = offlineMod.offlineSessionOptions(sandbox.def);
+      }
       session = await RaceSession.create({
         engine: this.engine,
         map,
         graphics: resolveGraphics(this._settings, this.offFlags),
-        laps: setup.laps,
-        racers: this.racersOpt,
+        laps: sandboxOpts?.laps ?? setup.laps,
+        racers: sandboxOpts?.racers ?? this.racersOpt,
+        dummies: sandboxOpts?.dummies,
         assets: await this.getAssets(),
       });
     } catch (e) {
@@ -312,22 +348,32 @@ export class App {
     }
     this._session = session;
     session.onFinished.add((result) => {
-      result.record = submitResult(recordStore(), result);
+      if (!sandbox) result.record = submitResult(recordStore(), result);
       this.dispatch({ type: "finish", result });
     });
+    if (sandbox && offlineMod) {
+      this._sandbox = new SandboxController({
+        app: this,
+        session,
+        setup: sandbox,
+        canvas: this.canvas,
+        offlineTarget: new offlineMod.OfflineTarget(session.debug, sandbox.def),
+      });
+      this._sandbox.start();
+    }
     this.wireWindow();
     this.dispatch({ type: "raceReady" });
   }
 
   pause(): void {
     if (this._state.kind !== "race") return;
-    if (this._state.setup.mode !== "multiplayer") this._session?.setPaused(true); // online the race keeps running
+    if (!isOnlineSetup(this._state.setup)) this._session?.setPaused(true); // online the race keeps running
     this.dispatch({ type: "pause" });
   }
 
   resume(): void {
     if (this._state.kind !== "paused") return;
-    if (this._state.setup.mode !== "multiplayer") this._session?.setPaused(false);
+    if (!isOnlineSetup(this._state.setup)) this._session?.setPaused(false);
     this.dispatch({ type: "resume" });
   }
 
@@ -343,6 +389,12 @@ export class App {
     const s = this._state;
     if (s.kind !== "race" && s.kind !== "paused" && s.kind !== "results" && s.kind !== "loading") return;
     if (s.setup.mode === "multiplayer") return; // online: the host starts the next race from the lobby
+    if (s.setup.mode === "sandbox" && this._sandbox) {
+      // restart with the scenario as it is now (recorded steps and checks included)
+      await this._sandbox.restart();
+      if (s.kind === "paused") this.resume();
+      return;
+    }
     await this.startRace(s.setup);
   }
 
@@ -356,11 +408,18 @@ export class App {
   // ------------------------------------------------------------------ online
 
   /** Connects to a server and enters its lobby. Rejects with a user-presentable error. */
-  async connectOnline(url: string, name: string): Promise<void> {
+  async connectOnline(url: string, name: string, sandbox?: SandboxSetup): Promise<void> {
     this.dropNet();
+    this.sandboxOnline = sandbox ?? null;
     const lag = this.lagOpts;
     const createTransport = (u: string): Transport => {
       const ws = new WebSocketTransport(u);
+      if (sandbox) {
+        // the sandbox always wraps the socket: the panel changes the viewer's link live
+        const link = sandbox.def.racers[0]?.link;
+        this.sandboxLag = new LagTransport(ws, { lagMs: link?.lagMs ?? lag?.lagMs ?? 0, jitterMs: link?.jitterMs ?? lag?.jitterMs ?? 0, lossPercent: lag?.lossPercent ?? 0 });
+        return this.sandboxLag;
+      }
       return lag && (lag.lagMs > 0 || lag.jitterMs > 0 || lag.lossPercent > 0) ? new LagTransport(ws, lag) : ws;
     };
     const net = new NetClient({ createTransport, inputSource: () => this.netInputNow() });
@@ -369,7 +428,7 @@ export class App {
       net.on("lobby", (lobby) => this.onNetLobby(net, lobby)),
       net.on("raceStart", () => void this.beginOnlineRace(net).catch((e) => console.error("[App] online race failed", e))),
       net.on("result", (result) => {
-        if (this._net !== net) return;
+        if (this._net !== net || this.sandboxOnline) return;
         this.dispatch({ type: "finish", result });
       }),
       net.on("error", (e) => {
@@ -417,8 +476,23 @@ export class App {
     this.dispatch({ type: "backToLobby", lobby: net.lobby, playerId: net.playerId });
   }
 
+  /** Online sandbox: connects to a `--debug` server, builds the lobby from the scenario and starts the race. The race
+   *  start event then creates the session (beginOnlineRace), which creates the controller. */
+  private async startSandboxOnline(setup: SandboxSetup, token: number): Promise<void> {
+    const { BrowserOnlineTarget } = await import("../sandbox/BrowserOnlineTarget");
+    const def = normalizeScenario(setup.def);
+    setup = { ...setup, def };
+    await this.connectOnline(setup.serverUrl, "Viewer", setup);
+    const net = this._net;
+    if (!net || token !== this.raceToken) return;
+    const target = new BrowserOnlineTarget(net, this.sandboxLag, def);
+    this.sandboxTarget = target;
+    await target.prepare();
+  }
+
   private onNetLobby(net: NetClient, lobby: NonNullable<NetClient["lobby"]>): void {
     if (this._net !== net || net.playerId === null) return;
+    if (this.sandboxOnline) return; // the sandbox has no lobby screen; its target drives the lobby
     const s = this._state;
     if ((s.kind === "race" || s.kind === "paused" || s.kind === "loading") && lobby.phase === "lobby") {
       // the race ended without a result for us: drop the session before the lobby shows
@@ -449,7 +523,10 @@ export class App {
     if (this._net !== net) return;
     const token = ++this.raceToken;
     this.disposeSession();
-    const setup: RaceSetup = { mapId: net.mapId, laps: net.laps, mode: "multiplayer" };
+    const sb = this.sandboxOnline;
+    const setup: RaceSetup = sb
+      ? { mapId: net.mapId, laps: net.laps, mode: "sandbox", sandbox: sb }
+      : { mapId: net.mapId, laps: net.laps, mode: "multiplayer" };
     this.dispatch({ type: "startRace", setup });
     const map = getMap(setup.mapId);
     if (!map) {
@@ -477,6 +554,10 @@ export class App {
       return;
     }
     this._session = session;
+    if (sb && this.sandboxTarget) {
+      this._sandbox = new SandboxController({ app: this, session, setup: sb, canvas: this.canvas, online: this.sandboxTarget });
+      this._sandbox.start();
+    }
     this.wireWindow();
     this.dispatch({ type: "raceReady" });
     net.ready();
@@ -486,6 +567,10 @@ export class App {
   private dropNet(): void {
     for (const u of this.netUnsubs) u();
     this.netUnsubs = [];
+    this.sandboxTarget?.dispose(); // removes its server-side bots while the connection is still open
+    this.sandboxTarget = null;
+    this.sandboxLag = null;
+    this.sandboxOnline = null;
     this._net?.leave();
     this._net = null;
     this.netInput?.dispose();
@@ -507,6 +592,8 @@ export class App {
   // ------------------------------------------------------------------ session / debug
 
   private disposeSession(): void {
+    this._sandbox?.dispose();
+    this._sandbox = null;
     this._session?.dispose();
     this._session = null;
     this.wireWindow();

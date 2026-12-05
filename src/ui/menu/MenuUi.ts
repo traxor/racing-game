@@ -6,6 +6,10 @@ import { DEFAULT_PORT, MIN_PLAYERS_TO_START } from "../../net/protocol";
 import type { LobbyInfo } from "../../net/protocol";
 import { MAPS, getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
+import { newScenario } from "../../app/SandboxController";
+import { isOnlineSetup } from "../../app/appStateMachine";
+import { scenarioLibrary } from "../../sandbox/library";
+import type { ScenarioDef } from "../../sandbox/scenario";
 import { buildSettings } from "./settingsView";
 import { h } from "./dom";
 import { PadNav, bestLapIndex, formatDelta, formatLength, formatTime, moveFocus, ordinal, trackLength } from "./menuLogic";
@@ -70,6 +74,8 @@ export class MenuUi {
   private shownAt = 0;
   private rafId = 0;
   private readonly initialRenderer: string;
+  private sbMap: string;
+  private sbUrl = "";
 
   constructor(
     private readonly app: App,
@@ -79,6 +85,8 @@ export class MenuUi {
     this.root.hidden = true;
     parent.append(this.root);
     this.initialRenderer = app.settings.renderer;
+    this.sbMap = app.selectedMapId;
+    this.sbUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname || "localhost"}:${DEFAULT_PORT}`;
     const lastMap = getMap(app.selectedMapId);
     this.spLaps = lastMap && lastMap.id === app.settings.lastMapId ? app.settings.lastLaps : (lastMap?.defaultLaps ?? 3);
     document.title = GAME_TITLE.replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => a + b.toLowerCase());
@@ -157,6 +165,8 @@ export class MenuUi {
         return this.multiplayerScreen();
       case "settings":
         return this.settingsScreen(() => this.app.showMenu("main"), false);
+      case "sandbox":
+        return this.sandboxScreen();
       default:
         return this.mainScreen(notice);
     }
@@ -209,6 +219,7 @@ export class MenuUi {
             this.app.showMenu("multiplayer");
           }, { sub: "Split-screen and online" }),
         this.bigButton("Settings", () => this.app.showMenu("settings"), { sub: "Graphics, audio, controls" }),
+        this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), { sub: "Build, watch and save test scenarios" }),
       ),
       h("div", { class: "build-label" }, BUILD_LABEL),
     );
@@ -239,6 +250,67 @@ export class MenuUi {
       { class: "screen screen--panel" },
       this.header("Multiplayer", () => this.app.showMenu("main")),
       h("div", { class: "panel" }, h("div", { class: "tiles" }, soon, online)),
+    );
+  }
+
+  private startSandbox(def: ScenarioDef): void {
+    const url = this.sbUrl.trim() || this.online.url;
+    this.app
+      .startRace({ mapId: def.map, laps: def.laps ?? 1, mode: "sandbox", sandbox: { def: structuredClone(def), serverUrl: url } })
+      .catch((e) => console.error("[menu] sandbox failed to start", e));
+  }
+
+  private sandboxScreen(): HTMLElement {
+    const mapPick = segmented({
+      fid: "sb-map",
+      label: "Map",
+      options: MAPS.map((m) => ({ value: m.id, label: m.name })),
+      value: this.sbMap,
+      onPick: (id) => {
+        this.sbMap = id;
+        this.rerender();
+      },
+    });
+    const urlInput = h("input", { class: "text-input text-input--wide", type: "text", value: this.sbUrl, "aria-label": "Debug server address", "data-fid": "sb-server", autocomplete: "off", spellcheck: "false" });
+    urlInput.addEventListener("input", () => (this.sbUrl = urlInput.value));
+    const lib = scenarioLibrary();
+    const rows = lib.map((e) => {
+      const d = e.def;
+      const play = d ? this.button("Play", () => this.startSandbox(d), "btn--primary", `sb:${e.file}`) : null;
+      return h(
+        "li",
+        { class: `player${d ? "" : " player--bad"}` },
+        h("span", { class: "player-name" }, d?.name ?? e.file),
+        d ? h("span", { class: "badge badge--you" }, d.mode) : h("span", { class: "badge badge--soon" }, "invalid"),
+        d ? h("span", { class: "sb-meta" }, `${getMap(d.map)?.name ?? d.map} · ${d.racers.length} racers`) : h("span", { class: "sb-meta sb-meta--err" }, e.error ?? "invalid"),
+        d?.description ? h("span", { class: "sb-desc" }, d.description) : null,
+        play,
+      );
+    });
+    return h(
+      "main",
+      { class: "screen screen--panel" },
+      this.header("Sandbox", () => this.app.showMenu("main")),
+      h(
+        "div",
+        { class: "panel panel--scroll" },
+        h("div", { class: "section-label" }, "New scenario"),
+        h(
+          "div",
+          { class: "options" },
+          h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Map"), mapPick),
+          h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Debug server", h("span", { class: "opt-note" }, "Online only: npm run server -- --debug")), urlInput),
+        ),
+        h(
+          "div",
+          { class: "row-actions row-actions--end" },
+          this.button("New offline", () => this.startSandbox(newScenario("offline", this.sbMap)), "btn--primary", "sb-offline"),
+          this.button("New online", () => this.startSandbox(newScenario("online", this.sbMap)), "", "sb-online"),
+        ),
+        h("div", { class: "section-label sb-saved" }, `Saved scenarios (${lib.length})`),
+        lib.length ? h("ul", { class: "players" }, ...rows) : h("p", { class: "hint" }, "None yet. Build one in a sandbox and press Save."),
+        h("p", { class: "hint" }, "In a sandbox, F2 toggles the panel."),
+      ),
     );
   }
 
@@ -461,7 +533,7 @@ export class MenuUi {
   }
 
   private pauseScreen(): HTMLElement {
-    const online = this.app.state.kind === "paused" && this.app.state.setup.mode === "multiplayer";
+    const online = this.app.state.kind === "paused" && isOnlineSetup(this.app.state.setup);
     return h(
       "main",
       { class: "screen screen--center" },
@@ -474,7 +546,7 @@ export class MenuUi {
           "div",
           { class: "stack" },
           this.bigButton("Resume", () => this.app.resume(), { primary: true, autofocus: true }),
-          online ? null : this.bigButton("Restart", () => void this.app.restart()),
+          online && this.app.state.kind === "paused" && this.app.state.setup.mode !== "sandbox" ? null : this.bigButton("Restart", () => void this.app.restart()),
           this.bigButton("Settings", () => this.app.openPauseSettings()),
           this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
         ),
@@ -597,6 +669,7 @@ export class MenuUi {
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (!this.visible) return; // in a race the game (and App's Esc handler) own the keyboard
     const t = e.target as HTMLElement | null;
+    if (t?.closest?.(".sandbox-panel")) return; // the sandbox panel stays usable under the pause overlay
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

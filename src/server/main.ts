@@ -21,8 +21,12 @@ export async function startServer(opts: {
   recordInputs?: boolean;
   onRaceEnd?: GameServerOptions["onRaceEnd"];
   onTick?: GameServerOptions["onTick"];
+  /** Enable the debug channel (loopback peers only unless `trust` says otherwise). */
+  debug?: boolean;
+  trust?: GameServerOptions["trust"];
 }): Promise<RunningServer> {
   const engine = new NullEngine();
+  let boundPort = 0;
   const game = new GameServer({
     engine,
     wasmBinary: opts.wasmBinary,
@@ -30,8 +34,12 @@ export async function startServer(opts: {
     recordInputs: opts.recordInputs,
     onRaceEnd: opts.onRaceEnd,
     onTick: opts.onTick,
+    debug: opts.debug,
+    trust: opts.trust,
+    botUrl: () => `ws://127.0.0.1:${boundPort}`,
   });
   const ws = await startWsServer({ port: opts.port, host: opts.host, onConnection: (c) => game.accept(c) });
+  boundPort = ws.port;
   return {
     port: ws.port,
     game,

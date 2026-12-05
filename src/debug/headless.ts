@@ -8,6 +8,8 @@ import { RaceSession } from "../race/RaceSession";
 import { checkLifecycle } from "./lifecycle";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
 import type { ScenarioResult } from "./scenarios";
+import { runOfflineScenario } from "../sandbox/OfflineTarget";
+import { scenarioLibrary } from "../sandbox/library";
 
 export async function runHeadless(opts: {
   wasmBinary: ArrayBuffer;
@@ -32,6 +34,18 @@ export async function runHeadless(opts: {
     results.push(...runScenarios(session.debug, opts.filter, group));
     session.dispose();
   }
+  // Saved scenario files (scenarios/offline/*.json): one fresh session each. An invalid file fails the run.
+  for (const entry of scenarioLibrary()) {
+    if (!entry.def) {
+      if (!entry.file.includes("/offline/")) continue; // online files are validated by netsim
+      results.push({ name: entry.file, ok: false, checks: [], error: entry.error });
+      continue;
+    }
+    const def = entry.def;
+    if (def.mode !== "offline") continue;
+    if (opts.filter && !def.name.toLowerCase().includes(opts.filter.toLowerCase())) continue;
+    results.push(await runOfflineScenario(def, { engine, wasmBinary: opts.wasmBinary }));
+  }
   console.log(formatResults(results, opts.verbose));
   // Leak checks run after every session has been disposed (skipped when a scenario filter is given).
   let lifecycleOk = true;
@@ -40,7 +54,9 @@ export async function runHeadless(opts: {
     lifecycleOk = life.ok;
     const shown = opts.verbose ? life.lines : life.lines.filter((l) => l.startsWith("FAIL"));
     for (const l of shown) console.log(l);
-    console.log(`lifecycle: ${life.lines.length} checks, ${life.lines.filter((l) => l.startsWith("FAIL")).length} failed`);
+    console.log(
+      `lifecycle: ${life.lines.length} checks, ${life.lines.filter((l) => l.startsWith("FAIL")).length} failed`,
+    );
   }
   console.log(`(${((Date.now() - started) / 1000).toFixed(1)} s)`);
   return results.every((r) => r.ok) && results.length > 0 && lifecycleOk ? 0 : 1;

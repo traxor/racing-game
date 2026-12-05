@@ -4,13 +4,18 @@
 // at 60 Hz), so a full run takes a few minutes. Node only.
 import "../babylonSideEffects";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
-import type { RaceResult } from "../app/AppState";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
-import { INPUT_REDUNDANCY, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, encode } from "../net/protocol";
-import type { ClientMessage, ErrorCode, NetRacer, NetSnapshot, ServerMessage } from "../net/protocol";
-import { Autopilot } from "./netAutopilot";
+import { MAX_PLAYERS, PROTOCOL_VERSION } from "../net/protocol";
+import type { ServerMessage } from "../net/protocol";
+import { BotClient } from "../net/testing/BotClient";
+import type { Raw } from "../net/testing/BotClient";
+import { CLEAN_LINK, LAN_LINK } from "../net/testing/LatentSocket";
+import type { LinkOpts } from "../net/testing/LatentSocket";
+import { sleep, until } from "../net/testing/util";
 import { RaceSession } from "../race/RaceSession";
+import { runOnlineScenario } from "../sandbox/OnlineTarget";
+import { scenarioLibrary } from "../sandbox/library";
 import { startServer } from "../server/main";
 import type { RunningServer } from "../server/main";
 import type { ServerRace } from "../server/ServerRace";
@@ -59,359 +64,23 @@ function fmt(x: number): string {
   return String(Math.round(x * 1000) / 1000);
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-async function until(cond: () => boolean, timeoutMs: number, what: string): Promise<void> {
-  const t0 = performance.now();
-  while (!cond()) {
-    if (performance.now() - t0 > timeoutMs)
-      throw new Error(`timeout (${Math.round(timeoutMs / 1000)} s) waiting for ${what}`);
-    await sleep(10);
-  }
-}
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-// ------------------------------------------------------------------ latency wrapper
-
-export interface LinkOpts {
-  /** One-way base delay, ms. */
-  oneWayMs: number;
-  /** Extra uniform random delay 0..jitterMs per message. */
-  jitterMs: number;
-  /** Probability per message of a stall (a reliable stream's retransmit): the message and everything behind it wait. */
-  stallProb: number;
-  stallMs: number;
-}
-const CLEAN_LINK: LinkOpts = { oneWayMs: 0, jitterMs: 0, stallProb: 0, stallMs: 0 };
-const LAN_LINK: LinkOpts = { oneWayMs: 10, jitterMs: 4, stallProb: 0, stallMs: 0 };
-
-/** One direction of a link: delivers in order (TCP semantics) after delay + jitter (+ occasional stall). */
-class Pipe {
-  private queue: { at: number; fn: () => void }[] = [];
-  private last = 0;
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  stalls = 0;
-  constructor(
-    private readonly link: LinkOpts,
-    private readonly rng: () => number,
-  ) {}
-  push(fn: () => void): void {
-    let d = this.link.oneWayMs + this.rng() * this.link.jitterMs;
-    if (this.rng() < this.link.stallProb) {
-      d += this.link.stallMs;
-      this.stalls++;
-    }
-    const at = Math.max(performance.now() + d, this.last);
-    this.last = at;
-    this.queue.push({ at, fn });
-    this.arm();
-  }
-  clear(): void {
-    this.queue = [];
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-  }
-  private arm(): void {
-    if (this.timer || this.queue.length === 0) return;
-    this.timer = setTimeout(
-      () => {
-        this.timer = null;
-        const now = performance.now();
-        while (this.queue.length > 0 && this.queue[0]!.at <= now) this.queue.shift()!.fn();
-        this.arm();
-      },
-      Math.max(0, this.queue[0]!.at - performance.now()),
-    );
-  }
-}
-
-/** A real WebSocket client with delay/jitter/stalls on both directions. */
-class LatentSocket {
-  readonly up: Pipe;
-  readonly down: Pipe;
-  private readonly ws: WebSocket;
-  onOpen: () => void = () => {};
-  onText: (text: string) => void = () => {};
-  onClose: (code: number) => void = () => {};
-  constructor(url: string, link: LinkOpts, seed: number) {
-    const rng = mulberry32(seed);
-    this.up = new Pipe(link, rng);
-    this.down = new Pipe(link, rng);
-    this.ws = new WebSocket(url);
-    this.ws.onopen = () => this.onOpen();
-    this.ws.onmessage = (e: MessageEvent) => {
-      const data: unknown = e.data;
-      if (typeof data === "string") this.down.push(() => this.onText(data));
-    };
-    this.ws.onclose = (e: CloseEvent) => this.down.push(() => this.onClose(e.code));
-    this.ws.onerror = () => {};
-  }
-  send(data: string | Uint8Array): void {
-    this.up.push(() => {
-      if (this.ws.readyState === WebSocket.OPEN) this.ws.send(data);
-    });
-  }
-  /** Closes after everything queued has been sent. */
-  close(): void {
-    this.up.push(() => {
-      if (this.ws.readyState === WebSocket.OPEN) this.ws.close(1000);
-    });
-  }
-  kill(): void {
-    this.up.clear();
-    this.down.clear();
-    try {
-      this.ws.close();
-    } catch {
-      /* already closed */
-    }
-  }
-}
-
-// ------------------------------------------------------------------ protocol client
-
-type Raw = Record<string, unknown>;
-/** Per-input generator: the control fields of the entry for the next tick(s); null = not ready. */
-type InputGen = () => Raw | null;
-
-class NetClient {
-  readonly sock: LatentSocket;
-  playerId = -1;
-  lobby: (ServerMessage & { type: "lobby" }) | null = null;
-  welcomed = false;
-  errors: ErrorCode[] = [];
-  closeCode: number | null = null;
-  raceStart: (ServerMessage & { type: "raceStart" }) | null = null;
-  myIndex = -1;
-  result: RaceResult | null = null;
-  lastSnap: NetSnapshot | null = null;
-  snapCount = 0;
-  snapTicks: number[] = [];
-  snapTimes: number[] = [];
-  snapOrderOk = true;
-  lastLateSeen = 0;
-  /** Inputs sent: distinct ticks. */
-  sentTicks = 0;
-  lead = 8;
-  /** Called for every parsed server message (after the built-in handling). */
-  onServer: (m: ServerMessage) => void = () => {};
-  private samples: { rtt: number; offset: number }[] = [];
-  private nextTick = -1;
-  private history: Raw[] = [];
-  private timers: ReturnType<typeof setInterval>[] = [];
-  private gen: InputGen | null = null;
-  /** Build the generator when the race starts (autopilot needs the map). */
-  onRaceStart: (() => Promise<void>) | null = null;
-  inRace = false;
-
-  private constructor(
-    readonly name: string,
-    link: LinkOpts,
-    seed: number,
-    url: string,
-  ) {
-    this.sock = new LatentSocket(url, link, seed);
-    this.sock.onText = (t) => this.handle(t);
-    this.sock.onClose = (code) => {
-      this.closeCode = code;
-      this.stop();
-    };
-  }
-
-  static async connect(
-    url: string,
-    name: string,
-    link: LinkOpts = CLEAN_LINK,
-    opts: { version?: number; hello?: boolean; seed?: number } = {},
-  ): Promise<NetClient> {
-    const c = new NetClient(name, link, opts.seed ?? 1 + name.length * 7919, url);
-    await new Promise<void>((resolve, reject) => {
-      c.sock.onOpen = resolve;
-      const t = setTimeout(() => reject(new Error(`${name}: connect timeout`)), 5000);
-      t.unref();
-    });
-    if (opts.hello !== false) {
-      c.send({ type: "hello", version: opts.version ?? PROTOCOL_VERSION, name });
-      if (opts.version === undefined) await until(() => c.welcomed || c.closeCode !== null, 5000, `${name} welcome`);
-    }
-    return c;
-  }
-
-  send(msg: ClientMessage | Raw): void {
-    this.sock.send(encode(msg as ClientMessage));
-  }
-  sendRaw(data: string | Uint8Array): void {
-    this.sock.send(data);
-  }
-  leave(): void {
-    this.stop();
-    this.sock.close();
-  }
-  stop(): void {
-    for (const t of this.timers) clearInterval(t);
-    this.timers = [];
-    this.gen = null;
-  }
-  kill(): void {
-    this.stop();
-    this.sock.kill();
-  }
-
-  /** Estimated server tick now (fractional), from the lowest-RTT pong of the current race. */
-  estTick(): number | null {
-    let best: { rtt: number; offset: number } | null = null;
-    for (const s of this.samples) if (!best || s.rtt < best.rtt) best = s;
-    return best ? performance.now() * (TICK_RATE / 1000) + best.offset : null;
-  }
-  get minRttMs(): number {
-    return this.samples.reduce((m, s) => Math.min(m, s.rtt), Infinity);
-  }
-
-  private handle(text: string): void {
-    const m = JSON.parse(text) as ServerMessage;
-    switch (m.type) {
-      case "welcome":
-        this.welcomed = true;
-        this.playerId = m.playerId;
-        break;
-      case "lobby":
-        this.lobby = m;
-        break;
-      case "error":
-        this.errors.push(m.code);
-        break;
-      case "raceStart":
-        this.raceStart = m;
-        this.send({ type: "ready" });
-        this.myIndex = m.racers.find((r: NetRacer) => r.playerId === this.playerId)?.index ?? -1;
-        this.inRace = true;
-        this.samples = [];
-        this.startClockSync();
-        if (this.onRaceStart) void this.onRaceStart();
-        break;
-      case "pong": {
-        if (!this.inRace) break;
-        const now = performance.now();
-        const rtt = now - m.t;
-        this.samples.push({ rtt, offset: m.tick + (rtt / 2) * (TICK_RATE / 1000) - now * (TICK_RATE / 1000) });
-        if (this.samples.length > 10) this.samples.shift();
-        break;
-      }
-      case "snapshot": {
-        const prev = this.snapTicks[this.snapTicks.length - 1];
-        if (prev !== undefined && m.tick <= prev) this.snapOrderOk = false;
-        this.snapTicks.push(m.tick);
-        this.snapTimes.push(performance.now());
-        this.snapCount++;
-        this.lastSnap = m;
-        if (m.ack.late > this.lastLateSeen) {
-          this.lastLateSeen = m.ack.late;
-          this.lead = Math.min(26, this.lead + 2);
-        }
-        break;
-      }
-      case "result":
-        this.result = m.result;
-        this.inRace = false;
-        this.stop();
-        break;
-      default:
-        break;
-    }
-    this.onServer(m);
-  }
-
-  private startClockSync(): void {
-    const ping = (): void => this.send({ type: "ping", t: performance.now() });
-    ping();
-    this.timers.push(setInterval(ping, 250));
-  }
-
-  /** Sends an input for every server tick from "estimated now + lead" on, with INPUT_REDUNDANCY recent entries. */
-  startDriving(gen: InputGen): void {
-    this.gen = gen;
-    this.timers.push(
-      setInterval(() => {
-        if (!this.gen || !this.inRace) return;
-        const est = this.estTick();
-        if (est === null) return;
-        if (this.nextTick < 0) {
-          this.lead = Math.max(6, Math.ceil(this.minRttMs * 0.03) + 5);
-          this.nextTick = Math.floor(est) + this.lead;
-        }
-        const target = Math.floor(est) + this.lead;
-        if (this.nextTick > target) return;
-        const input = this.gen();
-        if (!input) return;
-        while (this.nextTick <= target) {
-          this.history.push({ tick: this.nextTick++, ...input });
-          this.sentTicks++;
-          if (this.history.length > 16) this.history.shift();
-        }
-        this.send({ type: "input", inputs: this.history.slice(-INPUT_REDUNDANCY) } as Raw);
-      }, 1000 / TICK_RATE),
-    );
-  }
-
-  /** Autopilot driving from the snapshot pose (extrapolated by its age). */
-  async driveWithAutopilot(env: NetEnv, speedKmh?: number): Promise<void> {
-    const rs = this.raceStart!;
-    this.nextTick = -1;
-    this.history = [];
-    this.pilot?.dispose();
-    this.pilot = null;
-    const pilot = await Autopilot.create(env.wasmBinary, rs.mapId, rs.laps, this.name);
-    this.pilot = pilot;
-    this.startDriving(() => {
-      const snap = this.lastSnap;
-      const est = this.estTick();
-      if (!snap || est === null || this.myIndex < 0) return null;
-      const input = pilot.input(
-        snap.cars[this.myIndex]!,
-        Math.min(0.8, Math.max(0, (est + this.lead - snap.tick) / TICK_RATE)),
-        speedKmh,
-      );
-      return {
-        steer: input.steer,
-        throttle: input.throttle,
-        brake: input.brake,
-        drift: input.drift ? 1 : 0,
-        useItem: 0,
-        reset: 0,
-      };
-    });
-  }
-  private pilot: Autopilot | null = null;
-  dispose(): void {
-    this.kill();
-    this.pilot?.dispose();
-    this.pilot = null;
-  }
-}
-
 // ------------------------------------------------------------------ rig
 
 interface Rig {
   server: RunningServer;
   url: string;
-  clients: NetClient[];
+  clients: BotClient[];
   ended: ServerRace[];
   /** Server tick numbers in order of execution, with wall time. */
   ticks: { tick: number; at: number }[];
-  connect(name: string, link?: LinkOpts, opts?: { version?: number; hello?: boolean }): Promise<NetClient>;
+  connect(name: string, link?: LinkOpts, opts?: { version?: number; hello?: boolean }): Promise<BotClient>;
 }
 
-async function withRig(env: NetEnv, opts: { recordInputs?: boolean }, fn: (rig: Rig) => Promise<void>): Promise<void> {
+async function withRig(
+  env: NetEnv,
+  opts: { recordInputs?: boolean; debug?: boolean; trust?: (addr: string | undefined) => boolean },
+  fn: (rig: Rig) => Promise<void>,
+): Promise<void> {
   const ended: ServerRace[] = [];
   const ticks: { tick: number; at: number }[] = [];
   const server = await startServer({
@@ -420,10 +89,12 @@ async function withRig(env: NetEnv, opts: { recordInputs?: boolean }, fn: (rig: 
     host: "127.0.0.1",
     log: env.verbose ? (m) => console.log(`    [server] ${m}`) : () => {},
     recordInputs: opts.recordInputs,
+    debug: opts.debug,
+    trust: opts.trust,
     onRaceEnd: (r) => ended.push(r),
     onTick: (tick, at) => ticks.push({ tick, at }),
   });
-  const clients: NetClient[] = [];
+  const clients: BotClient[] = [];
   const rig: Rig = {
     server,
     url: `ws://127.0.0.1:${server.port}`,
@@ -431,7 +102,7 @@ async function withRig(env: NetEnv, opts: { recordInputs?: boolean }, fn: (rig: 
     ended,
     ticks,
     connect: async (name, link, o) => {
-      const c = await NetClient.connect(rig.url, name, link, o);
+      const c = await BotClient.connect(rig.url, name, link, o);
       clients.push(c);
       return c;
     },
@@ -444,12 +115,12 @@ async function withRig(env: NetEnv, opts: { recordInputs?: boolean }, fn: (rig: 
   }
 }
 
-async function racersReady(clients: NetClient[]): Promise<void> {
+async function racersReady(clients: BotClient[]): Promise<void> {
   await until(() => clients.every((c) => c.raceStart), 15000, "raceStart");
 }
 
 /** Host sets the lap count (and map), then starts; everybody gets raceStart. */
-async function startRace(host: NetClient, all: NetClient[], mapId: string, laps: number): Promise<void> {
+async function startRace(host: BotClient, all: BotClient[], mapId: string, laps: number): Promise<void> {
   host.send({ type: "lobby", mapId, laps });
   await until(() => all.every((c) => c.lobby?.laps === laps && c.lobby.mapId === mapId), 5000, "lobby settings");
   host.send({ type: "start" });
@@ -484,7 +155,7 @@ async function replayRace(env: NetEnv, engine: NullEngine, race: ServerRace): Pr
 
 // ------------------------------------------------------------------ scenarios
 
-function progressLine(clients: NetClient[]): void {
+function progressLine(clients: BotClient[]): void {
   const parts = clients.map((c) => {
     const s = c.lastSnap;
     const car = s?.cars[c.myIndex];
@@ -873,7 +544,7 @@ const lobbyFlow: ScenarioFn = async (env, c) => {
     await until(() => late.lobby?.phase === "lobby" && !rig.server.game.currentRace, 5000, "lobby again");
 
     // room limit
-    const fillers: NetClient[] = [];
+    const fillers: BotClient[] = [];
     while ((b.lobby?.players.length ?? 0) < MAX_PLAYERS) {
       const n = b.lobby!.players.length;
       fillers.push(await rig.connect(`F${n}`, CLEAN_LINK));
@@ -889,11 +560,137 @@ const lobbyFlow: ScenarioFn = async (env, c) => {
   });
 };
 
-const SCENARIOS: Record<string, ScenarioFn> = { authoritativeReplay, lossyLink, cheatAttempts, disconnect, lobbyFlow };
+/** The debug channel's security: a non-debug server and an untrusted peer are refused (violation, no effect); a trusted
+ *  client gets results and its commands act on the race. */
+const debugChannel: ScenarioFn = async (env, c) => {
+  /** Starts a one-bot race, sends `cmd` and reports whether anything came back / happened. */
+  const refused = async (
+    label: string,
+    opts: { debug: boolean; trust?: (a: string | undefined) => boolean },
+  ): Promise<void> => {
+    await withRig(env, opts, async (rig) => {
+      const a = await rig.connect("Alice", LAN_LINK);
+      await startRace(a, [a], "test-oval", 1);
+      await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 0.5, 15000, "racing");
+      const before = rig.server.game.violationCount;
+      const id = a.sendDebug({ do: "health", car: 0, hp: 0 });
+      a.sendDebug({ do: "probe" });
+      await sleep(600);
+      const car = a.lastSnap!.cars[0]!;
+      c.check(
+        `${label}: debug message refused`,
+        !a.debugResults.has(id) && a.debugResults.size === 0,
+        `${a.debugResults.size} debugResult messages`,
+      );
+      c.check(
+        `${label}: counted as violations, no effect`,
+        rig.server.game.violationCount - before === 2 && car.hp === 100 && (car.f & 8) === 0,
+        `+${rig.server.game.violationCount - before} violations, hp ${car.hp}`,
+      );
+      rig.server.game.abortRace();
+    });
+  };
+  await refused("server without --debug", { debug: false });
+  await refused("debug server, untrusted peer", { debug: true, trust: () => false });
+
+  // server-spawned bots: they join the lobby without taking the host, race, and obey client commands
+  await withRig(env, { debug: true }, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    const waitFor = async (id: number): Promise<{ ok: boolean; error?: string }> => {
+      await until(() => a.debugResults.has(id), 8000, `debugResult ${id}`);
+      return a.debugResults.get(id)!;
+    };
+    const r1 = await waitFor(
+      a.sendDebug({ do: "addBot", name: "Zed", driver: "autopilot", speedKmh: 60, link: { lagMs: 20, jitterMs: 5 } }),
+    );
+    const dup = await waitFor(a.sendDebug({ do: "addBot", name: "Zed", driver: "idle" }));
+    await until(() => a.lobby?.players.length === 2, 3000, "bot in the lobby");
+    c.check(
+      "addBot: the bot joins the lobby, Alice stays host, duplicate refused",
+      r1.ok && !dup.ok && a.lobby!.hostId === a.playerId && a.lobby!.players.some((p) => p.name === "Zed"),
+      `host ${a.lobby!.hostId}, players ${a.lobby!.players.map((p) => p.name).join(",")}, dup: ${dup.error}`,
+    );
+    await startRace(a, [a], "test-oval", 1);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 2, 15000, "racing");
+    const probe = (await waitFor(a.sendDebug({ do: "probe" }))) as {
+      ok: boolean;
+      probe?: { net: { name: string; connected: boolean; snapshotsPerSec: number }[] };
+    };
+    const zed = probe.probe?.net.find((n) => n.name === "Zed");
+    c.check(
+      "probe: the bot's own NetProbe is filled, the human's is not",
+      !!zed && zed.connected && zed.snapshotsPerSec > 20 && probe.probe!.net[0]!.snapshotsPerSec === -1,
+      `Zed ${zed?.snapshotsPerSec} snapshots/s, Alice ${probe.probe?.net[0]?.snapshotsPerSec}`,
+    );
+    const link = await waitFor(a.sendDebug({ do: "link", racer: 0, link: { lagMs: 5, jitterMs: 0 } }));
+    c.check(
+      "link on a human racer is an error (the browser applies its own)",
+      !link.ok && !!link.error,
+      link.error ?? "",
+    );
+    const sil = await waitFor(a.sendDebug({ do: "silence", racer: 1, seconds: 1 }));
+    const off = await waitFor(a.sendDebug({ do: "disconnect", racer: 1 }));
+    await until(() => a.lastSnap?.racers[1]?.retired === true, 5000, "bot retired");
+    c.check(
+      "silence and disconnect reach the bot",
+      sil.ok && off.ok && a.lastSnap!.racers[1]!.retired,
+      `retired ${a.lastSnap!.racers[1]!.retired}`,
+    );
+    rig.server.game.abortRace();
+  });
+
+  await withRig(env, { debug: true }, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    await startRace(a, [a], "test-oval", 1);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 0.5, 15000, "racing");
+    const wait = async (id: number): Promise<NonNullable<ReturnType<typeof a.debugResults.get>>> => {
+      await until(() => a.debugResults.has(id), 3000, `debugResult ${id}`);
+      return a.debugResults.get(id)!;
+    };
+    const probe = await wait(a.sendDebug({ do: "probe" }));
+    c.check(
+      "trusted client: probe answered",
+      probe.ok && !!probe.probe && probe.probe.racers.length === 1 && probe.probe.server!.clients === 1,
+      `ok ${probe.ok}, ${probe.probe?.racers.length} racers`,
+    );
+    const tp = await wait(a.sendDebug({ do: "teleport", car: 0, to: { x: 0, z: 0, heading: 1 }, speedKmh: 0 }));
+    const pos0 = (): [number, number, number] => a.lastSnap!.cars[0]!.p;
+    await sleep(500);
+    c.check(
+      "trusted client: teleport moved the car",
+      tp.ok && Math.hypot(pos0()[0], pos0()[2]) < 15,
+      `ok ${tp.ok}, car at ${pos0()[0].toFixed(1)}, ${pos0()[2].toFixed(1)}`,
+    );
+    const hp = await wait(a.sendDebug({ do: "health", car: 0, hp: 0 }));
+    await sleep(300);
+    c.check("trusted client: health 0 wrecked the car", hp.ok && (a.lastSnap!.cars[0]!.f & 8) !== 0, `ok ${hp.ok}`);
+    const bad = await wait(a.sendDebug({ do: "teleport", car: 5, to: { x: 0, z: 0, heading: 0 } }));
+    c.check("trusted client: bad car index answered with an error", !bad.ok && !!bad.error, bad.error ?? "no error");
+    const before = rig.server.game.violationCount;
+    a.send({ type: "debug", id: 99, cmd: { do: "teleport", car: 0, to: { x: "far", z: 0, heading: 0 } } });
+    a.send({ type: "debug", id: 100, cmd: { do: "format-disk" } });
+    await sleep(300);
+    c.check(
+      "invalid debug commands are violations",
+      rig.server.game.violationCount - before === 2 && a.debugResults.size === 4,
+      `+${rig.server.game.violationCount - before} violations`,
+    );
+    rig.server.game.abortRace();
+  });
+};
+
+const SCENARIOS: Record<string, ScenarioFn> = {
+  authoritativeReplay,
+  lossyLink,
+  cheatAttempts,
+  disconnect,
+  lobbyFlow,
+  debugChannel,
+};
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */
 export async function runBot(env: NetEnv, url: string, name: string, speedKmh?: number): Promise<void> {
-  const c = await NetClient.connect(url, name);
+  const c = await BotClient.connect(url, name);
   c.onRaceStart = () => c.driveWithAutopilot(env, speedKmh);
   console.log(`[bot] ${name} joined ${url} as player #${c.playerId}`);
   await new Promise<void>((resolve) => {
@@ -919,8 +716,9 @@ export async function runNetScenarios(
   onResult: (r: NetScenarioResult) => void,
 ): Promise<NetScenarioResult[]> {
   const out: NetScenarioResult[] = [];
+  const matches = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
   for (const [name, fn] of Object.entries(SCENARIOS)) {
-    if (filter && !name.toLowerCase().includes(filter.toLowerCase())) continue;
+    if (!matches(name)) continue;
     const t0 = performance.now();
     const c = new Checks();
     let error: string | undefined;
@@ -935,6 +733,28 @@ export async function runNetScenarios(
       seconds: (performance.now() - t0) / 1000,
       checks: c.list,
       error,
+    };
+    out.push(r);
+    onResult(r);
+  }
+  // Saved online scenarios (scenarios/online/*.json), played by OnlineTarget in real time.
+  for (const entry of scenarioLibrary()) {
+    if (!entry.def) {
+      if (!entry.file.includes("/online/")) continue; // offline files are validated by sim
+      const r: NetScenarioResult = { name: entry.file, ok: false, seconds: 0, checks: [], error: entry.error };
+      out.push(r);
+      onResult(r);
+      continue;
+    }
+    if (entry.def.mode !== "online" || !matches(entry.def.name)) continue;
+    const t0 = performance.now();
+    const res = await runOnlineScenario(entry.def, env);
+    const r: NetScenarioResult = {
+      name: entry.def.name,
+      ok: res.ok,
+      seconds: (performance.now() - t0) / 1000,
+      checks: res.checks.map((x) => ({ name: x.name, ok: x.ok, detail: `${x.value} (want ${x.expect})` })),
+      error: res.error,
     };
     out.push(r);
     onResult(r);

@@ -252,3 +252,11 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .card--selected:disabled:hover { border-color: var(--accent); }
 .screen-foot--split { justify-content: space-between; align-items: center; gap: 1em; }
 .hint--foot { margin: 0; }
+
+/* sandbox screen */
+.sb-saved { margin-top: 1.6em; }
+.player--bad { border-color: rgba(255, 84, 112, 0.5); }
+.sb-meta { color: var(--ink-dim); font-size: 0.85em; }
+.sb-meta--err { color: #ff8da0; }
+.sb-desc { flex-basis: 100%; color: var(--ink-dim); font-size: 0.85em; order: 5; }
+.player { flex-wrap: wrap; }

@@ -14,6 +14,9 @@ const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 /** What GameServer needs from a client connection (sockets, or an in-memory pair in tests). */
 export interface WsConnection {
   readonly id: number;
+  /** The peer's IP address as Node reports it ("127.0.0.1", "::1", "::ffff:127.0.0.1", ...); undefined for in-memory
+   *  connections. Used by the debug-channel trust check. */
+  readonly remoteAddress?: string;
   /** Sends one text message (no-op once closed). */
   send(text: string): void;
   /** Starts the close handshake (default code 1000). */
@@ -70,6 +73,7 @@ export function encodeFrame(opcode: number, payload: Buffer): Buffer {
 
 class SocketConnection implements WsConnection {
   readonly id = nextConnId++;
+  readonly remoteAddress: string | undefined;
   private buf: Buffer = Buffer.alloc(0);
   private fragments: Buffer[] = [];
   private fragmentBytes = 0;
@@ -82,7 +86,14 @@ class SocketConnection implements WsConnection {
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly decoder = new TextDecoder("utf-8", { fatal: true });
 
-  constructor(private readonly socket: Duplex & { setNoDelay?: (v: boolean) => void; writableLength: number }) {
+  constructor(
+    private readonly socket: Duplex & {
+      setNoDelay?: (v: boolean) => void;
+      writableLength: number;
+      remoteAddress?: string;
+    },
+  ) {
+    this.remoteAddress = socket.remoteAddress;
     socket.setNoDelay?.(true);
     socket.on("data", (chunk: Buffer) => this.feed(chunk));
     socket.on("error", () => socket.destroy());

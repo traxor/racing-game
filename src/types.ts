@@ -223,6 +223,11 @@ export interface DebugApi {
   /** Queues racer `racer`'s input for tick `tick` (see DebugSnapshot.tick). A tick without an input repeats the
    *  last one received. For external racers (and as a debug override, any racer whose control is not local). */
   pushInput(racer: number, tick: number, input: Partial<InputState>): void;
+  /** Holds `input` (fields merged over the racer's driver input, any control) from the next tick until cleared with
+   *  null (sandbox "input" step). Reset by reset(). */
+  setRacerInput(racer: number, input: Partial<InputState> | null): void;
+  /** Presses use-item once for `racer`: the next tick on which the button was up fires the held item (rising edge). */
+  pressUseItem(racer: number): void;
   /** Autopilot override for one racer (any control); off returns it to its own control. */
   setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh?: number): void;
   /** teleport() for any car (racer or dummy); racers resync their checkpoint state unless keepRaceState. */

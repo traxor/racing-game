@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "missile-hit-replicated",
+  "description": "A racer fires a homing missile at another racer's parked car from 30 m behind on the start straight: the victim loses health on the server and the explosion event reaches the measuring client (racer 0).",
+  "mode": "online",
+  "map": "test-oval",
+  "racers": [
+    { "name": "Shooter", "driver": "script", "link": { "lagMs": 30, "jitterMs": 10 } },
+    { "name": "Target", "driver": "idle", "link": { "lagMs": 30, "jitterMs": 10 } }
+  ],
+  "duration": 7,
+  "steps": [
+    { "at": 0.5, "do": "teleport", "car": 1, "to": { "checkpoint": 0, "offset": 120 } },
+    { "at": 0.5, "do": "teleport", "car": 0, "to": { "checkpoint": 0, "offset": 90 } },
+    { "at": 0.5, "do": "item", "car": 0, "item": "missile" },
+    { "at": 1.0, "do": "useItem", "car": 0 }
+  ],
+  "checks": [
+    { "name": "target is at full health before the shot", "at": 0.9, "path": "racers.1.health", "op": "==", "value": 100 },
+    { "name": "victim health drops below max", "at": "end", "path": "racers.1.health", "op": "<", "value": 100 },
+    { "name": "shooter keeps its health", "at": "end", "path": "racers.0.health", "op": "==", "value": 100 },
+    { "name": "explosion reached the measuring client", "at": "end", "path": "net.0.explosionsSeen", "op": ">=", "value": 1 },
+    { "name": "replica of the cars stays close to the server", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 3] }
+  ]
+}

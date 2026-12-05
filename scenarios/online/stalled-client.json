@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "name": "stalled-client",
+  "description": "A client stops reading its socket (frozen process): the unread snapshots pile up in the kernel buffers and then in the server's send buffer; at MAX_BUFFERED_BYTES (1 MB) the server drops that client and the race goes on for the others. Eight racers, whose idle-car snapshots are about 2 KB (30/s): measured on macOS loopback the drop comes about 32 s after the stall starts (about 1.9 MB sent: 1 MB server buffer plus kernel socket buffers), so the stall lasts 40 s.",
+  "mode": "online",
+  "map": "test-oval",
+  "racers": [
+    { "name": "Obs1", "driver": "idle" },
+    { "name": "Obs2", "driver": "idle" },
+    { "name": "Obs3", "driver": "idle" },
+    { "name": "Obs4", "driver": "idle" },
+    { "name": "Obs5", "driver": "idle" },
+    { "name": "Obs6", "driver": "idle" },
+    { "name": "Obs7", "driver": "idle" },
+    { "name": "Stalled", "driver": "idle" }
+  ],
+  "duration": 50,
+  "steps": [{ "at": 1, "do": "stall", "racer": 7, "seconds": 40 }],
+  "checks": [
+    { "name": "stalled client still counted at 5 s", "at": 5, "path": "server.clients", "op": "==", "value": 8 },
+    { "name": "server dropped the stalled client (buffer cap)", "at": 45, "path": "server.clients", "op": "==", "value": 7 },
+    { "name": "the stalled client finds its connection gone once it reads again (EOF, the close frame was discarded with the buffer)", "at": "end", "path": "net.7.connected", "op": "==", "value": false },
+    { "name": "the race goes on", "at": "end", "path": "phase", "op": "==", "value": "racing" },
+    { "name": "others keep the full snapshot rate", "at": "end", "path": "net.0.snapshotsPerSec", "op": ">=", "value": 27 },
+    { "name": "others see no missing snapshots", "at": "end", "path": "net.0.snapshotGaps", "op": "==", "value": 0 },
+    { "name": "the other seven are connected", "at": "end", "path": "net.6.connected", "op": "==", "value": true }
+  ]
+}

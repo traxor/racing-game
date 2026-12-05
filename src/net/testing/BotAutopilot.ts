@@ -1,17 +1,17 @@
-// Pose-holder autopilot for netsim bots: a light headless RaceSession whose single car is teleported to the latest
+// Pose-holder autopilot for test bots (moved from src/debug/netAutopilot.ts): a light headless RaceSession whose single car is teleported to the latest
 // server pose, then asked for the waypoint autopilot's input. Node only (not part of the game bundle).
-import "../babylonSideEffects";
+import "../../babylonSideEffects";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
-import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
-import { TUNING } from "../config/tuning";
-import { getMap } from "../maps";
-import type { NetCar } from "../net/protocol";
-import { autopilotInput } from "../race/Autopilot";
-import { RaceSession } from "../race/RaceSession";
-import type { InputState } from "../types";
+import { HEADLESS_GRAPHICS } from "../../app/GraphicsConfig";
+import { TUNING } from "../../config/tuning";
+import { getMap } from "../../maps";
+import type { NetCar } from "../protocol";
+import { autopilotInput } from "../../race/Autopilot";
+import { RaceSession } from "../../race/RaceSession";
+import type { InputState } from "../../types";
 
-export class Autopilot {
-  static async create(wasmBinary: ArrayBuffer, mapId: string, laps: number, name: string): Promise<Autopilot> {
+export class BotAutopilot {
+  static async create(wasmBinary: ArrayBuffer, mapId: string, laps: number, name: string): Promise<BotAutopilot> {
     const engine = new NullEngine();
     const session = await RaceSession.create({
       engine,
@@ -23,7 +23,7 @@ export class Autopilot {
       racers: [{ name, control: "external" }],
       dummies: false,
     });
-    return new Autopilot(engine, session);
+    return new BotAutopilot(engine, session);
   }
 
   private constructor(

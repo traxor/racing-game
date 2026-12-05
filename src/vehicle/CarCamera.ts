@@ -19,7 +19,10 @@ function wrapAngle(a: number): number {
 export class CarCamera {
   readonly camera: FreeCamera;
 
-  private readonly target: Car;
+  /** The car the camera follows (the sandbox can point it at another car). */
+  target: Car;
+  /** true: update() leaves the camera where it is (the sandbox's free-fly camera moves it). */
+  frozen = false;
   /** Smoothed yaw the camera sits behind (follows the car heading, damped). */
   private yaw = 0;
   private readonly pos = new Vector3();
@@ -70,6 +73,7 @@ export class CarCamera {
   }
 
   update(dt: number): void {
+    if (this.frozen) return;
     const c = TUNING.camera;
     const t = this.target;
     dt = Math.min(dt, 0.1);

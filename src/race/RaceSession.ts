@@ -86,6 +86,10 @@ interface RacerSlot {
   prevReset: boolean;
   /** Debug: drive this racer with the autopilot at this speed (km/h) whatever its control; null = off. */
   autopilotOverride: number | null;
+  /** Debug: held input replacing this racer's driver (not the countdown hold or the retired state); null = off. */
+  inputOverride: Partial<InputState> | null;
+  /** Debug: press use-item for one tick (a rising edge); cleared once applied. */
+  pulseUse: boolean;
   /** Left the race (disconnected): neutral input, not waited for at the finish, ranked DNF. */
   retired: boolean;
 }
@@ -183,6 +187,11 @@ export class RaceSession implements GameContext {
   private input: Input | null = null;
   private env: Environment | null = null;
   private chase: CarCamera | null = null;
+  /** The chase camera (null headless or without a view car). The post-processing chain is bound to it, so the
+   *  sandbox retargets / freezes it instead of rendering through another camera. */
+  get chaseCamera(): CarCamera | null {
+    return this.chase;
+  }
   private hud: Hud | null = null;
   private gates: CheckpointGates | null = null;
   private post: PostProcessing | null = null;
@@ -213,6 +222,8 @@ export class RaceSession implements GameContext {
       prevUse: false,
       prevReset: false,
       autopilotOverride: null,
+      inputOverride: null,
+      pulseUse: false,
       retired: false,
     }));
     this.withDummies = opts.replica ? false : (opts.dummies ?? true);
@@ -244,22 +255,36 @@ export class RaceSession implements GameContext {
       groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
     };
     this.specs.forEach((spec, i) => {
-      const c = spec.color ? new Color3(...spec.color) : i === 0 ? PLAYER_COLOR : RACER_COLORS[(i - 1) % RACER_COLORS.length]!;
+      const c = spec.color
+        ? new Color3(...spec.color)
+        : i === 0
+          ? PLAYER_COLOR
+          : RACER_COLORS[(i - 1) % RACER_COLORS.length]!;
       const car = new Car(scene, { name: spec.name, spot: track.gridSpot(i), color: c, role: "racer", env });
       this.racers.push(car);
       this.cars.push(car);
       this.carColors.push(c);
     });
-    if (this.withDummies) this.track.dummySpots.forEach((spot, i) => {
-      const c = DUMMY_COLORS[i % DUMMY_COLORS.length]!;
-      this.cars.push(new Car(scene, { name: `dummy${i + 1}`, spot, color: c, role: "dummy", env }));
-      this.carColors.push(c);
-    });
+    if (this.withDummies)
+      this.track.dummySpots.forEach((spot, i) => {
+        const c = DUMMY_COLORS[i % DUMMY_COLORS.length]!;
+        this.cars.push(new Car(scene, { name: `dummy${i + 1}`, spot, color: c, role: "dummy", env }));
+        this.carColors.push(c);
+      });
     for (const c of this.cars) this.bodyToCar.set(c.body, c);
     if (this.replica) {
       for (const c of this.cars) {
         c.makeReplicaProxy();
-        this.blended.push({ p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], st: 0, f: 0, hp: 0, item: null });
+        this.blended.push({
+          p: [0, 0, 0],
+          q: [0, 0, 0, 1],
+          v: [0, 0, 0],
+          w: [0, 0, 0],
+          st: 0,
+          f: 0,
+          hp: 0,
+          item: null,
+        });
       }
     }
     if (this.env) for (const c of this.cars) c.setPaintEnvScale(this.env.paintEnvScale);
@@ -403,8 +428,21 @@ export class RaceSession implements GameContext {
     this.checkFinish();
   }
 
-  /** Racer `i`'s raw input for this tick (before the countdown hold). */
+  /** Racer `i`'s raw input for this tick (before the countdown hold): the driver's input with the debug overrides
+   *  (held input, one-tick use-item press) applied. */
   private racerInput(ctl: RacerSlot, i: number): InputState {
+    const raw = this.driverInput(ctl, i);
+    if (ctl.retired) return raw;
+    const held: InputState = { ...raw, ...ctl.inputOverride };
+    if (ctl.pulseUse) {
+      // a rising edge needs the button up on the previous tick: if it was down, release it this tick, press the next
+      held.useItem = !ctl.prevUse;
+      if (held.useItem) ctl.pulseUse = false;
+    }
+    return held;
+  }
+
+  private driverInput(ctl: RacerSlot, i: number): InputState {
     const car = this.racers[i]!;
     const queued = ctl.queue.take(this.tickCount); // always consumed, so queued ticks do not pile up
     if (ctl.retired) return { ...NEUTRAL_INPUT };
@@ -661,14 +699,23 @@ export class RaceSession implements GameContext {
       missiles.push({
         id: this.weaponIds.get(w) ?? 0,
         p: [round(pose.p[0], 3), round(pose.p[1], 3), round(pose.p[2], 3)] as [number, number, number],
-        q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)] as [number, number, number, number],
+        q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)] as [
+          number,
+          number,
+          number,
+          number,
+        ],
       });
     }
     const events = this.netEvents;
     this.netEvents = [];
     return {
       tick: this.tickCount,
-      clock: { phase: this.clock.phase, countdown: round(this.clock.countdownLeft, 3), raceTime: round(this.clock.raceTime, 4) },
+      clock: {
+        phase: this.clock.phase,
+        countdown: round(this.clock.countdownLeft, 3),
+        raceTime: round(this.clock.raceTime, 4),
+      },
       cars,
       racers,
       raceStates: this.racers.map((car) => rm.getCarState(car)),
@@ -730,7 +777,11 @@ export class RaceSession implements GameContext {
       const out = blendCar(a, br.b?.cars[i] ?? null, br.t, br.extrap, this.blended[i]!);
       this.racers[i]!.applyNetState(out, dt);
     }
-    if (view && this.chase && (!this.replicaPosed || Vector3.Distance(before!, view.position) > TELEPORT_DISTANCE / 2)) {
+    if (
+      view &&
+      this.chase &&
+      (!this.replicaPosed || Vector3.Distance(before!, view.position) > TELEPORT_DISTANCE / 2)
+    ) {
       this.chase.snap();
       this.cameraSnapped = true;
     }
@@ -766,7 +817,15 @@ export class RaceSession implements GameContext {
     });
     s.racers.forEach((l, i) => {
       const car = this.racers[i];
-      if (car) rm.patchLive(car, { p: l.p, next: l.n, lap: l.lap, missed: l.missed, wrongWay: l.wrongWay, finishTime: l.finishTime });
+      if (car)
+        rm.patchLive(car, {
+          p: l.p,
+          next: l.n,
+          lap: l.lap,
+          missed: l.missed,
+          wrongWay: l.wrongWay,
+          finishTime: l.finishTime,
+        });
     });
     s.pickups.forEach((active, i) => this.pickups[i]?.setActive(active));
     for (const e of s.events) {
@@ -851,7 +910,8 @@ export class RaceSession implements GameContext {
     this.weapons = [];
     this.weaponIds.clear();
     this.netEvents = [];
-    if (this.withDummies) this.track.dummySpots.forEach((spot, i) => this.cars[this.racers.length + i]!.teleport(spot, 0));
+    if (this.withDummies)
+      this.track.dummySpots.forEach((spot, i) => this.cars[this.racers.length + i]!.teleport(spot, 0));
     this.racers.forEach((car, i) => car.teleport(this.track.gridSpot(i), 0));
     for (const c of this.cars) {
       c.heldItem = null;
@@ -870,6 +930,8 @@ export class RaceSession implements GameContext {
       ctl.prevUse = false;
       ctl.prevReset = false;
       ctl.autopilotOverride = null;
+      ctl.inputOverride = null;
+      ctl.pulseUse = false;
       ctl.retired = false;
     }
     this.sim.reset();
@@ -928,6 +990,12 @@ export class RaceSession implements GameContext {
         s.controls[racer]!.autopilotOverride = on ? targetSpeedKmh : null;
       },
       pushInput: (racer, tick, input) => s.controls[racer]!.queue.push(tick, input),
+      setRacerInput: (racer, input) => {
+        s.controls[racer]!.inputOverride = input ? { ...input } : null;
+      },
+      pressUseItem: (racer) => {
+        s.controls[racer]!.pulseUse = true;
+      },
       setRealtime: (on) => {
         s.sim.realtime = on;
       },

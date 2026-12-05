@@ -1,12 +1,22 @@
 // App-level contracts: the state machine states, race setup and user settings. Pure data/logic;
 // the DOM menu (src/ui/menu) is a view that renders these and calls App methods.
 import type { LobbyInfo, PlayerId } from "../net/protocol";
+import type { ScenarioDef } from "../sandbox/scenario";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
+
+/** A debug sandbox race (src/app/SandboxController.ts): the scenario being built/played and, online, the server. */
+export interface SandboxSetup {
+  def: ScenarioDef;
+  /** Online scenarios: a `--debug` game server. */
+  serverUrl: string;
+}
 
 export interface RaceSetup {
   mapId: string;
   laps: number;
-  mode: "singlePlayer" | "multiplayer";
+  /** "sandbox": debug sandbox (never shows the results screen; `sandbox` is set). */
+  mode: "singlePlayer" | "multiplayer" | "sandbox";
+  sandbox?: SandboxSetup;
 }
 
 export type AppState =
@@ -20,7 +30,7 @@ export type AppState =
   | { kind: "paused"; setup: RaceSetup; screen: "pause" | "settings" }
   | { kind: "results"; setup: RaceSetup; result: RaceResult };
 
-export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings";
+export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox";
 
 /** One row of the finish scoreboard. */
 export interface Standing {

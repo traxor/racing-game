@@ -9,6 +9,12 @@ import { loadSettings, resolveGraphics } from "./app/Settings";
 import { Backdrop3D } from "./ui/menu/Backdrop3D";
 import { MenuUi } from "./ui/menu/MenuUi";
 import { TUNING } from "./config/tuning";
+import { DEFAULT_MAP_ID, getMap } from "./maps";
+import { DEFAULT_PORT } from "./net/protocol";
+import { SandboxPanel } from "./ui/sandbox/SandboxPanel";
+import { newScenario } from "./app/SandboxController";
+import type { SandboxSetup } from "./app/AppState";
+import { findScenario } from "./sandbox/library";
 import type { RacerSpec } from "./types";
 
 function showError(e: unknown): void {
@@ -33,6 +39,20 @@ function showNetStats(app: App): void {
     if (s)
       div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  late ${s.late}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}`;
   }, 250);
+}
+
+function sandboxSetup(params: URLSearchParams, server: string | null): SandboxSetup {
+  const secure = location.protocol === "https:";
+  const serverUrl = server ?? `${secure ? "wss" : "ws"}://${location.hostname || "localhost"}:${DEFAULT_PORT}`;
+  const name = params.get("sandbox") ?? "";
+  if (name) {
+    const found = findScenario(name);
+    if (found) return { def: structuredClone(found), serverUrl };
+    console.warn(`[sandbox] no saved scenario "${name}"; opening a new sandbox`);
+  }
+  const wanted = params.get("map") ?? DEFAULT_MAP_ID;
+  const map = getMap(wanted) ?? getMap(DEFAULT_MAP_ID)!;
+  return { def: newScenario(params.has("online") ? "online" : "offline", map.id), serverUrl };
 }
 
 async function createEngine(canvas: HTMLCanvasElement, forceWebGL: boolean): Promise<AbstractEngine> {
@@ -81,6 +101,9 @@ async function main(): Promise<void> {
   const lag = params.has("lag") || params.has("jitter") || params.has("loss")
     ? { lagMs: num("lag"), jitterMs: num("jitter"), lossPercent: Math.min(100, num("loss")) }
     : undefined;
+  // ?sandbox opens a new offline sandbox (?map=<id>, ?sandbox&online for an online one); ?sandbox=<name> plays that saved
+  // scenario (scenarios/**/<name>.json). ?server=ws://host:port overrides the online sandbox's debug server.
+  const sandbox = params.has("sandbox") ? sandboxSetup(params, server) : undefined;
   const app = await App.create({
     engine,
     canvas,
@@ -89,7 +112,8 @@ async function main(): Promise<void> {
     initialMapId: params.get("map") ?? undefined,
     skipMenu,
     racers,
-    online: server ? { url: server, name: (params.get("name") ?? "").slice(0, 16) || `Driver${100 + Math.floor(Math.random() * 900)}` } : undefined,
+    sandbox,
+    online: server && !sandbox ? { url: server, name: (params.get("name") ?? "").slice(0, 16) || `Driver${100 + Math.floor(Math.random() * 900)}` } : undefined,
     lag,
     autodrive: params.has("autodrive"),
     autostart: params.has("autostart"),
@@ -99,6 +123,7 @@ async function main(): Promise<void> {
   app.onSettingsChange(() => backdrop.settingsChanged());
   app.setMenuBackdrop(backdrop);
   new MenuUi(app, document.body);
+  new SandboxPanel(app, document.body);
 }
 
 main().catch(showError);

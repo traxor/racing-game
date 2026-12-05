@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "silent-client",
+  "description": "CURRENT BEHAVIOUR (documented, not endorsed): a client holding full throttle goes silent for 3 s (no inputs, no pings; like a hidden browser tab). The server repeats the client's last input for the missing ticks, so the car keeps accelerating and the client is not dropped. A future fix (neutral input after silence) would flip these checks.",
+  "mode": "online",
+  "map": "test-oval",
+  "racers": [
+    { "name": "Steady", "driver": "idle" },
+    { "name": "Silent", "driver": "script" }
+  ],
+  "duration": 9,
+  "steps": [
+    { "at": 0, "do": "input", "car": 1, "input": { "throttle": 1 }, "seconds": 20 },
+    { "at": 4, "do": "silence", "racer": 1, "seconds": 3 }
+  ],
+  "checks": [
+    { "name": "accelerating before the silence", "at": 3.9, "path": "racers.1.speedKmh", "op": ">", "value": 60 },
+    { "name": "current behaviour: car is still at full throttle at the end of the silence, about 188 km/h (last input repeated; coasting would be about 113)", "at": 6.9, "path": "racers.1.speedKmh", "op": ">", "value": 160 },
+    { "name": "current behaviour: client is not dropped for being silent", "at": 6.9, "path": "net.1.connected", "op": "==", "value": true },
+    { "name": "current behaviour: server still counts the silent client as connected", "at": "end", "path": "server.clients", "op": "==", "value": 2 },
+    { "name": "the other client is unaffected: full snapshot rate", "at": "end", "path": "net.0.snapshotsPerSec", "op": ">=", "value": 27 }
+  ]
+}

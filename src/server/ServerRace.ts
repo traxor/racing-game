@@ -15,6 +15,8 @@ import {
 } from "../net/protocol";
 import type { NetInput, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
 import type { RaceCarState } from "../race/RaceManager";
+import { applyCarCommand } from "../sandbox/carCommands";
+import type { TargetCommand } from "../sandbox/scenario";
 import { RaceSession } from "../race/RaceSession";
 import type { InputState, RacerSpec } from "../types";
 import type { CarState } from "../vehicle/CarState";
@@ -26,6 +28,11 @@ const MAX_CATCHUP_TICKS = 15;
 const FULL_RACE_EVERY = 30;
 /** After the result is sent the race keeps running this long (cool-down laps on screen), then ends. */
 const FINISH_LINGER_MS = 1500;
+/** Ticks of pose history kept in debug mode (10 s). */
+const POSE_HISTORY_TICKS = 600;
+/** A tick that starts this much later than the previous one counts as a gap (ms): 4 ticks. */
+const TICK_GAP_MS = 4 * TICK_MS;
+
 /** A client whose socket buffer grows past this is not keeping up and gets dropped. */
 export const MAX_BUFFERED_BYTES = 1 << 20;
 
@@ -56,6 +63,8 @@ export interface ServerRaceOptions {
   players: readonly ServerRacePlayer[];
   /** Keep a copy of the applied inputs of every tick (netsim replay). */
   recordInputs?: boolean;
+  /** Debug server: keep a short per-tick pose history (poseAt) and accept applyDebug. */
+  debug?: boolean;
   /** Called once when the race is over (result sent and lingered, or every player left). */
   onEnd(race: ServerRace): void;
   /** Called after every sim tick with the tick number that just ran and performance.now(). */
@@ -133,6 +142,11 @@ export class ServerRace {
   /** Set when the race ended because everybody left or it was stopped, not by finishing. */
   aborted = false;
   finished = false;
+  /** Tick timing, always on: wall-clock ms one tick (sim step + snapshot) took, and gaps in the loop (a tick that
+   *  started more than 4 tick intervals after the previous one, plus every schedule shift). */
+  tickMsSum = 0;
+  tickMsMax = 0;
+  tickGaps = 0;
 
   private readonly slots: PlayerSlot[];
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -143,6 +157,9 @@ export class ServerRace {
   private prevSerial: number[];
   private lingerTimer: ReturnType<typeof setTimeout> | null = null;
   private readyTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastTickStart = 0;
+  /** Debug: car positions after each tick, keyed by the snapshot tick number. */
+  private readonly poses = new Map<number, [number, number, number][]>();
 
   private constructor(
     private readonly opts: ServerRaceOptions,
@@ -182,6 +199,7 @@ export class ServerRace {
       startTick: this.session.currentTick,
     };
     for (const s of this.slots) if (!s.gone) s.player.send(msg);
+    this.recordPoses();
     this.broadcastSnapshot();
     this.readyTimer = setTimeout(() => this.beginLoop(), READY_TIMEOUT_MS);
   }
@@ -296,6 +314,7 @@ export class ServerRace {
         // too far behind: do not spiral, shift the schedule to "now"
         this.nextTickAt = now;
         this.scheduleShifts++;
+        this.tickGaps++;
         break;
       }
       this.runTick();
@@ -308,13 +327,48 @@ export class ServerRace {
   }
 
   private runTick(): void {
+    const t0 = performance.now();
+    if (this.lastTickStart > 0 && t0 - this.lastTickStart > TICK_GAP_MS) this.tickGaps++;
+    this.lastTickStart = t0;
     const tick = this.session.currentTick;
     this.session.stepTick();
     this.ticksRun++;
+    this.recordPoses();
     if (this.opts.recordInputs) this.recorded.push(this.session.appliedInputs.map((i) => ({ ...i })));
     this.opts.onTick?.(tick, performance.now());
     if (this.stopped) return;
     if (this.session.currentTick % SNAPSHOT_EVERY === 0) this.broadcastSnapshot();
+    const ms = performance.now() - t0;
+    this.tickMsSum += ms;
+    if (ms > this.tickMsMax) this.tickMsMax = ms;
+  }
+
+  private recordPoses(): void {
+    if (!this.opts.debug) return;
+    const tick = this.session.currentTick;
+    this.poses.set(
+      tick,
+      this.session.racers.map((c) => [c.position.x, c.position.y, c.position.z] as [number, number, number]),
+    );
+    this.poses.delete(tick - POSE_HISTORY_TICKS);
+  }
+
+  // ------------------------------------------------------------------ debug (sandbox/tests; --debug servers only)
+
+  /** Debug: every car's position after tick `tick` (the snapshot tick numbering), or null when not kept. */
+  poseAt(tick: number): readonly [number, number, number][] | null {
+    return this.poses.get(tick) ?? null;
+  }
+
+  /** Debug: applies a car command to the running session through its DebugApi. Returns an error text or null. */
+  applyDebug(cmd: TargetCommand): string | null {
+    if (this.stopped) return "the race is over";
+    return applyCarCommand(this.session.debug, cmd);
+  }
+
+  /** Average wall-clock ms per tick so far. */
+  get tickMsAvg(): number {
+    return this.ticksRun > 0 ? this.tickMsSum / this.ticksRun : 0;
   }
 
   private broadcastSnapshot(): void {

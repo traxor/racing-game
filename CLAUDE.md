@@ -16,6 +16,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   respawns at the last checkpoint after 2.5 s.
 - **Online multiplayer (step 2):** authoritative Node server (`npm run server`) runs the race headless; clients send
   only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online.
+- **Debug sandbox:** Menu -> Sandbox / `?sandbox[=<name>]`: set up cars, bots and network conditions, record timed
+  steps and checks, save them as `scenarios/{offline,online}/*.json`, which `npm run sim` / `netsim` then run headless.
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/PLAN-v2.md` (app, maps, track, settings).
@@ -31,7 +33,8 @@ Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/
 - `npm run typecheck` — type check only
 - `npm run build` — type check + production build
 - `npm run sim` — headless acceptance scenarios for every map plus a leak/lifecycle check (Node, NullEngine + Havok); `-- <name>` filters, `-- -v` verbose
-- `npm run server` — multiplayer server (ws://localhost:8787); `npm run netsim` — headless network acceptance run
+- `npm run server` — multiplayer server (ws://localhost:8787; `-- --debug` enables the sandbox debug channel for
+  loopback clients); `npm run netsim` — headless network acceptance run plus the online scenario files
 - `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier
 - `node scripts/fetch-assets.mjs` — re-download the CC0 assets (sources listed there; HDRs get peak-clamped)
 - `node scripts/simplify-models.mjs` — rebuild the game-ready GLBs from `public/assets/models/src/`
@@ -44,7 +47,8 @@ src/
   types.ts                shared gameplay contracts (InputState, GameContext, DebugApi, ...)
   app/                    App (render loop + state machine), appStateMachine (pure reducer),
                           AppState/GraphicsConfig (contracts), Settings (localStorage, presets)
-  net/                    protocol (wire contract), NetClient, Transport, replica contract, Interpolator
+  net/                    protocol (wire contract), NetClient, Transport, replica contract, Interpolator,
+                          testing/ (protocol bot clients and link simulation for netsim and server-side bots)
   server/                 GameServer (lobby), ServerRace (headless authoritative race), wsServer, validate
   race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish),
                           Autopilot, DebugApi
@@ -61,9 +65,11 @@ src/
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles
   ui/hud/Hud.ts           in-race HUD (Babylon GUI)
   ui/menu/                DOM menu screens, settings view, Backdrop3D (menu flyover scene)
+  ui/sandbox/             sandbox panel (DOM view over app/SandboxController)
   input/Input.ts          keyboard + gamepad mapping
   config/tuning.ts        handling/gameplay numbers (map layouts live in maps/)
   debug/                  scenarios, headless runner, lifecycle (leak) checks
+  sandbox/                scenario file contract, ScenarioRunner, offline/online targets, library (scenarios/*.json)
 public/assets/            CC0 textures, HDRs, models (from Poly Haven), simplified GLBs
 ```
 

@@ -1,0 +1,415 @@
+/// <reference types="node" />
+// BotClient: a protocol client for tests (netsim, the sandbox's online target, the server's debug bots). Speaks the real
+// wire protocol over a LatentSocket (delay/jitter/stalls), drives with the waypoint autopilot, a held input or
+// nothing, and exposes switches for misbehaviour (silence, stall, disconnect, link changes) plus a NetProbe of what it
+// measured. Node only. (Moved out of src/debug/netScenarios.ts, where it was called NetClient.)
+import type { RaceResult } from "../../app/AppState";
+import type { LinkSpec, NetProbe } from "../../sandbox/scenario";
+import type { InputState } from "../../types";
+import { bracketSnapshots, blendCar } from "../Interpolator";
+import { INPUT_REDUNDANCY, PROTOCOL_VERSION, SNAPSHOT_EVERY, TICK_RATE, encode } from "../protocol";
+import type { ClientMessage, ErrorCode, NetCar, NetRacer, NetSnapshot, ServerMessage } from "../protocol";
+import { INTERP_DELAY_TICKS } from "../replica";
+import { BotAutopilot } from "./BotAutopilot";
+import { CLEAN_LINK, LatentSocket, linkOptsFrom } from "./LatentSocket";
+import type { LinkOpts } from "./LatentSocket";
+import { until } from "./util";
+
+/** A server pose change between two ticks bigger than this (m) is a jump (respawn/teleport): a car moves a few
+ *  metres per tick at most. Deliberately independent of the interpolator's TELEPORT_DISTANCE, the thing under test. */
+const SERVER_JUMP_M = 8;
+
+export interface BotEnv {
+  wasmBinary: ArrayBuffer;
+}
+
+export type Raw = Record<string, unknown>;
+/** Per-input generator: the control fields of the entry for the next tick(s); null = not ready. */
+export type InputGen = () => Raw | null;
+
+/** Server car positions at an integer tick (the server's pose history); null when unknown. */
+export type PoseSource = (tick: number) => readonly [number, number, number][] | null;
+
+const rawOf = (i: Partial<InputState>): Raw => ({
+  steer: i.steer ?? 0,
+  throttle: i.throttle ?? 0,
+  brake: i.brake ?? 0,
+  drift: i.drift ? 1 : 0,
+  useItem: i.useItem ? 1 : 0,
+  reset: i.reset ? 1 : 0,
+});
+
+export class BotClient {
+  readonly sock: LatentSocket;
+  playerId = -1;
+  lobby: (ServerMessage & { type: "lobby" }) | null = null;
+  welcomed = false;
+  errors: ErrorCode[] = [];
+  closeCode: number | null = null;
+  raceStart: (ServerMessage & { type: "raceStart" }) | null = null;
+  myIndex = -1;
+  result: RaceResult | null = null;
+  lastSnap: NetSnapshot | null = null;
+  snapCount = 0;
+  snapTicks: number[] = [];
+  snapTimes: number[] = [];
+  snapOrderOk = true;
+  lastLateSeen = 0;
+  /** Inputs sent: distinct ticks. */
+  sentTicks = 0;
+  lead = 8;
+  /** Missing snapshots (gaps in the SNAPSHOT_EVERY sequence) seen in the current race. */
+  snapGaps = 0;
+  explosions = 0;
+  /** Called for every parsed server message (after the built-in handling). */
+  onServer: (m: ServerMessage) => void = () => {};
+  /** debugResult messages by id (sent with sendDebug). */
+  readonly debugResults = new Map<number, Extract<ServerMessage, { type: "debugResult" }>>();
+  private samples: { rtt: number; offset: number }[] = [];
+  private lastRtt = -1;
+  private nextTick = -1;
+  private history: Raw[] = [];
+  private timers: ReturnType<typeof setInterval>[] = [];
+  private gen: InputGen | null = null;
+  /** Build the generator when the race starts (autopilot needs the map). */
+  onRaceStart: (() => Promise<void>) | null = null;
+  inRace = false;
+  private silentUntil = 0;
+  private stallTimer: ReturnType<typeof setTimeout> | null = null;
+  private held: Partial<InputState> | null = null;
+  private dead = false;
+  private nextDebugId = 1;
+  // replica error
+  private poseAt: PoseSource | null = null;
+  private replicaSnaps: NetSnapshot[] = [];
+  private replicaErr = -1;
+  private readonly blendOut: NetCar = {
+    p: [0, 0, 0],
+    q: [0, 0, 0, 1],
+    v: [0, 0, 0],
+    w: [0, 0, 0],
+    st: 0,
+    f: 0,
+    hp: 0,
+    item: null,
+  };
+
+  private constructor(
+    readonly name: string,
+    link: LinkOpts,
+    seed: number,
+    url: string,
+  ) {
+    this.sock = new LatentSocket(url, link, seed);
+    this.sock.onText = (t) => this.handle(t);
+    this.sock.onClose = (code) => {
+      this.closeCode = code;
+      this.stop();
+    };
+  }
+
+  static async connect(
+    url: string,
+    name: string,
+    link: LinkOpts = CLEAN_LINK,
+    opts: { version?: number; hello?: boolean; seed?: number } = {},
+  ): Promise<BotClient> {
+    const c = new BotClient(name, link, opts.seed ?? 1 + name.length * 7919, url);
+    await new Promise<void>((resolve, reject) => {
+      c.sock.onOpen = resolve;
+      const t = setTimeout(() => reject(new Error(`${name}: connect timeout`)), 5000);
+      t.unref();
+    });
+    if (opts.hello !== false) {
+      c.send({ type: "hello", version: opts.version ?? PROTOCOL_VERSION, name });
+      if (opts.version === undefined) await until(() => c.welcomed || c.closeCode !== null, 5000, `${name} welcome`);
+    }
+    return c;
+  }
+
+  send(msg: ClientMessage | Raw): void {
+    if (this.isSilent) return;
+    this.sock.send(encode(msg as ClientMessage));
+  }
+  sendRaw(data: string | Uint8Array): void {
+    if (this.isSilent) return;
+    this.sock.send(data);
+  }
+  /** Sends a debug command; the reply lands in debugResults[id]. Returns the id. */
+  sendDebug(cmd: Raw): number {
+    const id = this.nextDebugId++;
+    this.send({ type: "debug", id, cmd });
+    return id;
+  }
+  leave(): void {
+    this.stop();
+    this.sock.close();
+  }
+  stop(): void {
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    this.gen = null;
+  }
+  kill(): void {
+    this.dead = true;
+    this.stop();
+    if (this.stallTimer) clearTimeout(this.stallTimer);
+    this.sock.kill();
+  }
+
+  // ------------------------------------------------------------------ misbehaviour switches
+
+  get isSilent(): boolean {
+    return performance.now() < this.silentUntil;
+  }
+
+  /** Changes this client's link (both directions) from now on. */
+  setLink(link: LinkSpec): void {
+    this.sock.setLink(linkOptsFrom(link));
+  }
+
+  /** Sends nothing at all (no inputs, no pings) for `seconds`, like a hidden browser tab. The socket stays open and
+   *  keeps receiving. */
+  silence(seconds: number): void {
+    this.silentUntil = performance.now() + seconds * 1000;
+  }
+
+  /** Stops READING the socket for `seconds` (the socket is paused, so the unread snapshots pile up in the kernel
+   *  buffers and then in the server's send buffer, as with a frozen client). It still sends inputs. */
+  stall(seconds: number): void {
+    if (this.stallTimer) clearTimeout(this.stallTimer);
+    this.sock.pause();
+    this.stallTimer = setTimeout(() => {
+      this.stallTimer = null;
+      if (!this.dead) this.sock.resume();
+    }, seconds * 1000);
+  }
+
+  /** Abruptly drops the TCP connection (no close frame). */
+  disconnect(): void {
+    this.kill();
+    this.closeCode ??= 1006;
+  }
+
+  /** Holds this input in the bot's own input stream (idle/script drivers, and over the autopilot) until null. */
+  setHeldInput(input: Partial<InputState> | null): void {
+    this.held = input ? { ...input } : null;
+  }
+
+  // ------------------------------------------------------------------ probe
+
+  /** Estimated server tick now (fractional), from the lowest-RTT pong of the current race. */
+  estTick(): number | null {
+    let best: { rtt: number; offset: number } | null = null;
+    for (const s of this.samples) if (!best || s.rtt < best.rtt) best = s;
+    return best ? performance.now() * (TICK_RATE / 1000) + best.offset : null;
+  }
+  get minRttMs(): number {
+    return this.samples.reduce((m, s) => Math.min(m, s.rtt), Infinity);
+  }
+
+  /** What this client measured (see NetProbe). */
+  probe(): NetProbe {
+    const now = performance.now();
+    let perSec = 0;
+    for (let i = this.snapTimes.length - 1; i >= 0 && now - this.snapTimes[i]! <= 1000; i--) perSec++;
+    return {
+      name: this.name,
+      connected: this.welcomed && this.closeCode === null && !this.dead,
+      kicked: this.errors.includes("kicked") || this.closeCode === 1013,
+      rttMs: this.lastRtt,
+      snapshotsPerSec: perSec,
+      snapshotGaps: this.snapGaps,
+      lateInputs: this.lastLateSeen,
+      explosionsSeen: this.explosions,
+      replicaErrorM: this.replicaErr,
+    };
+  }
+
+  /** Starts measuring the replica error: from now on, ~60 times a second this client interpolates the cars of its
+   *  snapshots at (estimated server tick - INTERP_DELAY_TICKS) like a browser replica and compares them with the
+   *  server's poses at that tick (`poseAt`). NetProbe.replicaErrorM is the maximum so far. Where the server pose
+   *  jumps (a respawn) the client must show one side of the jump; a pose in between (a slide) counts as error. */
+  enableReplica(poseAt: PoseSource): void {
+    this.poseAt = poseAt;
+    this.replicaErr = 0;
+    this.timers.push(setInterval(() => this.sampleReplica(), 1000 / TICK_RATE));
+  }
+
+  private sampleReplica(): void {
+    const est = this.estTick();
+    const snaps = this.replicaSnaps;
+    if (est === null || !this.poseAt || snaps.length < 2) return;
+    const T = est - INTERP_DELAY_TICKS;
+    const br = bracketSnapshots(snaps, T);
+    if (!br || br.a.tick > T) return;
+    const lo = Math.floor(T);
+    const s0 = this.poseAt(lo);
+    if (!s0) return;
+    const s1 = this.poseAt(lo + 1);
+    const frac = T - lo;
+    for (let i = 0; i < br.a.cars.length; i++) {
+      const c = blendCar(br.a.cars[i]!, br.b?.cars[i] ?? null, br.t, br.extrap, this.blendOut).p;
+      const p0 = s0[i];
+      if (!p0) continue;
+      const d0 = Math.hypot(c[0] - p0[0], c[1] - p0[1], c[2] - p0[2]);
+      let err = d0;
+      const p1 = s1?.[i];
+      if (p1) {
+        const d1 = Math.hypot(c[0] - p1[0], c[1] - p1[1], c[2] - p1[2]);
+        if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]) > SERVER_JUMP_M) err = Math.min(d0, d1);
+        else {
+          const x = p0[0] + (p1[0] - p0[0]) * frac;
+          const y = p0[1] + (p1[1] - p0[1]) * frac;
+          const z = p0[2] + (p1[2] - p0[2]) * frac;
+          err = Math.hypot(c[0] - x, c[1] - y, c[2] - z);
+        }
+      }
+      if (err > this.replicaErr) this.replicaErr = err;
+    }
+  }
+
+  // ------------------------------------------------------------------ protocol
+
+  private handle(text: string): void {
+    const m = JSON.parse(text) as ServerMessage;
+    switch (m.type) {
+      case "welcome":
+        this.welcomed = true;
+        this.playerId = m.playerId;
+        break;
+      case "lobby":
+        this.lobby = m;
+        break;
+      case "error":
+        this.errors.push(m.code);
+        break;
+      case "raceStart":
+        this.raceStart = m;
+        this.send({ type: "ready" });
+        this.myIndex = m.racers.find((r: NetRacer) => r.playerId === this.playerId)?.index ?? -1;
+        this.inRace = true;
+        this.samples = [];
+        this.snapGaps = 0;
+        this.replicaSnaps = [];
+        this.startClockSync();
+        if (this.onRaceStart) void this.onRaceStart();
+        break;
+      case "pong": {
+        if (!this.inRace) break;
+        const now = performance.now();
+        const rtt = now - m.t;
+        this.lastRtt = rtt;
+        this.samples.push({ rtt, offset: m.tick + (rtt / 2) * (TICK_RATE / 1000) - now * (TICK_RATE / 1000) });
+        if (this.samples.length > 10) this.samples.shift();
+        break;
+      }
+      case "snapshot": {
+        const prev = this.snapTicks[this.snapTicks.length - 1];
+        if (prev !== undefined && m.tick <= prev) this.snapOrderOk = false;
+        else if (prev !== undefined && this.inRace && m.tick - prev > SNAPSHOT_EVERY)
+          this.snapGaps += Math.round((m.tick - prev) / SNAPSHOT_EVERY) - 1;
+        this.snapTicks.push(m.tick);
+        this.snapTimes.push(performance.now());
+        this.snapCount++;
+        this.lastSnap = m;
+        for (const e of m.events) if (e.type === "explosion") this.explosions++;
+        if (this.poseAt) {
+          this.replicaSnaps.push(m);
+          if (this.replicaSnaps.length > 90) this.replicaSnaps.shift();
+        }
+        if (m.ack.late > this.lastLateSeen) {
+          this.lastLateSeen = m.ack.late;
+          this.lead = Math.min(26, this.lead + 2);
+        }
+        break;
+      }
+      case "result":
+        this.result = m.result;
+        this.inRace = false;
+        this.stop();
+        break;
+      case "debugResult":
+        this.debugResults.set(m.id, m);
+        break;
+      default:
+        break;
+    }
+    this.onServer(m);
+  }
+
+  private startClockSync(): void {
+    const ping = (): void => this.send({ type: "ping", t: performance.now() });
+    ping();
+    this.timers.push(setInterval(ping, 250));
+  }
+
+  /** Sends an input for every server tick from "estimated now + lead" on, with INPUT_REDUNDANCY recent entries. */
+  startDriving(gen: InputGen): void {
+    this.gen = gen;
+    this.timers.push(
+      setInterval(() => {
+        if (!this.gen || !this.inRace) return;
+        const est = this.estTick();
+        if (est === null) return;
+        if (this.nextTick < 0) {
+          this.lead = Math.max(6, Math.ceil(this.minRttMs * 0.03) + 5);
+          this.nextTick = Math.floor(est) + this.lead;
+        }
+        const target = Math.floor(est) + this.lead;
+        if (this.nextTick > target) return;
+        const input = this.gen();
+        if (!input) return;
+        while (this.nextTick <= target) {
+          this.history.push({ tick: this.nextTick++, ...input });
+          this.sentTicks++;
+          if (this.history.length > 16) this.history.shift();
+        }
+        this.send({ type: "input", inputs: this.history.slice(-INPUT_REDUNDANCY) } as Raw);
+      }, 1000 / TICK_RATE),
+    );
+  }
+
+  /** Sends the held input (neutral when none) every tick: the idle and script drivers. */
+  startHeldDriving(): void {
+    this.nextTick = -1;
+    this.history = [];
+    this.startDriving(() => rawOf(this.held ?? {}));
+  }
+
+  /** Autopilot driving from the snapshot pose (extrapolated by its age); a held input replaces it while set. */
+  async driveWithAutopilot(env: BotEnv, speedKmh?: number): Promise<void> {
+    const rs = this.raceStart!;
+    this.nextTick = -1;
+    this.history = [];
+    this.pilot?.dispose();
+    this.pilot = null;
+    const pilot = await BotAutopilot.create(env.wasmBinary, rs.mapId, rs.laps, this.name);
+    this.pilot = pilot;
+    this.startDriving(() => {
+      if (this.held) return rawOf(this.held);
+      const snap = this.lastSnap;
+      const est = this.estTick();
+      if (!snap || est === null || this.myIndex < 0) return null;
+      const input = pilot.input(
+        snap.cars[this.myIndex]!,
+        Math.min(0.8, Math.max(0, (est + this.lead - snap.tick) / TICK_RATE)),
+        speedKmh,
+      );
+      return {
+        steer: input.steer,
+        throttle: input.throttle,
+        brake: input.brake,
+        drift: input.drift ? 1 : 0,
+        useItem: 0,
+        reset: 0,
+      };
+    });
+  }
+  private pilot: BotAutopilot | null = null;
+  dispose(): void {
+    this.kill();
+    this.pilot?.dispose();
+    this.pilot = null;
+  }
+}

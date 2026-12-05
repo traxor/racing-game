@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "name": "boost-pad",
+  "description": "Driving over the test oval's boost pad gives a timed boost beyond normal top speed (port of the TS scenario boostPad).",
+  "mode": "offline",
+  "map": "test-oval",
+  "racers": [{ "name": "You", "driver": "script" }],
+  "duration": 3.2,
+  "steps": [
+    { "at": 0, "do": "teleport", "car": 0, "to": { "x": -60, "z": 80, "heading": 3.141592653589793 }, "speedKmh": 172.8 },
+    { "at": 0, "do": "input", "car": 0, "input": { "throttle": 1 }, "seconds": 3.5 }
+  ],
+  "checks": [
+    { "name": "not boosting before the pad", "at": 0.2, "path": "player.boosting", "op": "==", "value": false },
+    { "name": "boosting on the pad", "at": 1.0, "path": "player.boosting", "op": "==", "value": true },
+    { "name": "speed beyond top speed while boosting (km/h)", "at": 1.5, "path": "player.speedKmh", "op": "between", "value": [205, 255] },
+    { "name": "boosting lasts longer than 1.3 s", "at": 2.2, "path": "player.boosting", "op": "==", "value": true },
+    { "name": "boost ended", "at": "end", "path": "player.boosting", "op": "==", "value": false },
+    { "name": "still on the straight, upright", "at": "end", "path": "player.upY", "op": "between", "value": [0.99, 1] }
+  ]
+}

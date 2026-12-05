@@ -13,6 +13,9 @@ import {
   encode,
 } from "../net/protocol";
 import type { ErrorCode, LobbyInfo, PlayerId, ServerMessage } from "../net/protocol";
+import { BotClient } from "../net/testing/BotClient";
+import { linkOptsFrom } from "../net/testing/LatentSocket";
+import type { DebugCommand, NetProbe, ScenarioProbe, ServerProbe } from "../sandbox/scenario";
 import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
 import type { ServerRacePlayer } from "./ServerRace";
 import { parseClientMessage } from "./validate";
@@ -30,6 +33,10 @@ interface Client {
   /** Racing in the current race. */
   inRace: boolean;
   closed: boolean;
+  /** A server-spawned debug bot (never the host while a human is around). */
+  isBot: boolean;
+  /** Being dropped (not keeping up): nothing more is sent. */
+  dropping: boolean;
   helloTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -43,7 +50,25 @@ export interface GameServerOptions {
   onRaceEnd?: (race: ServerRace) => void;
   /** Passed through to ServerRace (tick monitoring in tests). */
   onTick?: (tick: number, nowMs: number) => void;
+  /** Accept the debug channel (protocol "debug" messages, sandbox/tests), from trusted peers only. Off in production. */
+  debug?: boolean;
+  /** Which peers may use the debug channel when it is on. Default: loopback addresses only. Injectable for tests. */
+  trust?: (remoteAddress: string | undefined) => boolean;
+  /** The URL server-spawned debug bots connect to (this server's own listener). */
+  botUrl?: () => string;
 }
+
+/** True for 127.0.0.0/8, ::1 and IPv4-mapped loopback. (Behind a reverse proxy every peer looks like loopback: never
+ *  run --debug behind one.) */
+export function isLoopback(addr: string | undefined): boolean {
+  if (!addr) return false;
+  const a = addr.startsWith("::ffff:") ? addr.slice(7) : addr;
+  return a === "::1" || a.startsWith("127.");
+}
+
+type DebugReply = { ok: boolean; error?: string; probe?: ScenarioProbe };
+const fail = (error: string): DebugReply => ({ ok: false, error });
+const OK: DebugReply = { ok: true };
 
 export class GameServer {
   private readonly clients: Client[] = [];
@@ -56,6 +81,15 @@ export class GameServer {
   private closedDown = false;
   /** Totals for tests/monitoring. */
   kickedCount = 0;
+  /** Every violation counted so far, all clients (tests). */
+  violationCount = 0;
+  /** Bytes (characters) of the last snapshot message sent. */
+  lastSnapshotBytes = 0;
+  /** Players dropped by the server (kicked, or not keeping up). */
+  private readonly droppedIds = new Set<PlayerId>();
+  /** Debug bots spawned through the debug channel, by name. */
+  private readonly bots = new Map<string, BotClient>();
+  private readonly pendingBots = new Set<string>();
 
   constructor(private readonly opts: GameServerOptions) {}
 
@@ -74,7 +108,17 @@ export class GameServer {
   // ------------------------------------------------------------------ connections
 
   accept(conn: WsConnection): void {
-    const c: Client = { conn, id: null, name: "", violations: 0, inRace: false, closed: false, helloTimer: null };
+    const c: Client = {
+      conn,
+      id: null,
+      name: "",
+      violations: 0,
+      inRace: false,
+      closed: false,
+      isBot: false,
+      dropping: false,
+      helloTimer: null,
+    };
     this.clients.push(c);
     c.helloTimer = setTimeout(() => {
       if (c.id === null) this.drop(c, 1008);
@@ -88,18 +132,24 @@ export class GameServer {
   /** Disconnects everybody and stops the race. */
   close(): void {
     this.closedDown = true;
+    for (const b of this.bots.values()) b.dispose();
+    this.bots.clear();
     for (const c of [...this.clients]) c.conn.close(1001);
     this.race?.stop(true);
   }
 
   private send(c: Client, msg: ServerMessage): void {
-    if (c.closed) return;
+    if (c.closed || c.dropping) return;
     if (c.conn.bufferedBytes > MAX_BUFFERED_BYTES) {
+      c.dropping = true;
       this.log(`#${c.id ?? "?"} not keeping up, dropped`);
+      if (c.id !== null) this.droppedIds.add(c.id);
       this.drop(c, 1013);
       return;
     }
-    c.conn.send(encode(msg));
+    const text = encode(msg);
+    if (msg.type === "snapshot") this.lastSnapshotBytes = text.length;
+    c.conn.send(text);
   }
 
   private error(c: Client, code: ErrorCode, message: string): void {
@@ -113,10 +163,12 @@ export class GameServer {
 
   private violation(c: Client, reason: string): void {
     if (c.closed) return;
+    this.violationCount++;
     c.violations++;
     if (c.violations === 1 || c.violations % 10 === 0) this.log(`#${c.id ?? "?"} violation ${c.violations}: ${reason}`);
     if (c.violations > MAX_VIOLATIONS) {
       this.kickedCount++;
+      if (c.id !== null) this.droppedIds.add(c.id);
       this.log(`#${c.id ?? "?"} kicked (${reason})`);
       this.error(c, "kicked", "too many invalid messages");
       this.drop(c, 1008);
@@ -133,11 +185,16 @@ export class GameServer {
     this.log(`#${c.id} ${c.name} left`);
     this.race?.removePlayer(c.id);
     if (this.hostId === c.id) this.reassignHost();
+    // the last human is gone: the debug bots go with it
+    if (!this.clients.some((x) => x.id !== null && !x.isBot)) {
+      for (const b of this.bots.values()) b.disconnect();
+      this.bots.clear();
+    }
     if (!this.closedDown) this.broadcastLobby();
   }
 
   private reassignHost(): void {
-    const next = this.clients.find((x) => x.id !== null);
+    const next = this.clients.find((x) => x.id !== null && !x.isBot);
     this.hostId = next?.id ?? 0;
     if (next) this.log(`#${next.id} ${next.name} is the host now`);
   }
@@ -167,6 +224,8 @@ export class GameServer {
         if (res.rateLimited) this.violation(c, "input rate limit");
         return;
       }
+      case "debug":
+        return this.onDebug(c, msg.id, msg.cmd, msg.at);
       case "lobby":
       case "start":
         if (c.id !== this.hostId) {
@@ -195,8 +254,9 @@ export class GameServer {
     if (c.helloTimer) clearTimeout(c.helloTimer);
     c.id = this.nextPlayerId++;
     c.name = name;
+    c.isBot = this.pendingBots.delete(name);
     c.inRace = this.phase === "lobby";
-    if (this.hostId === 0) this.hostId = c.id;
+    if (this.hostId === 0 && !c.isBot) this.hostId = c.id;
     this.log(`#${c.id} ${name} joined${c.id === this.hostId ? " (host)" : ""}`);
     this.send(c, {
       type: "welcome",
@@ -206,6 +266,162 @@ export class GameServer {
       snapshotEvery: SNAPSHOT_EVERY,
     });
     this.broadcastLobby();
+  }
+
+  // ------------------------------------------------------------------ debug channel
+
+  private onDebug(c: Client, id: number, cmd: DebugCommand, at?: number): void {
+    const trusted = this.opts.trust ?? isLoopback;
+    if (!this.opts.debug || !trusted(c.conn.remoteAddress)) {
+      return this.violation(
+        c,
+        this.opts.debug ? "debug message from an untrusted address" : "debug message (debug off)",
+      );
+    }
+    const reply = (r: DebugReply): void => this.send(c, { type: "debugResult", id, ...r });
+    const run = (): void =>
+      void this.runDebug(cmd).then(reply, (e: unknown) => reply(fail(e instanceof Error ? e.message : String(e))));
+    // Scheduled for a race time: hold it until then (the race runs in real time, so a timer is tick-accurate enough).
+    const race = this.race;
+    if (at === undefined || !race) return run();
+    const s = race.session.debug.snapshot();
+    const delayMs = (at - (s.phase === "countdown" ? -s.countdown : s.raceTime)) * 1000;
+    if (delayMs <= 0) return run();
+    setTimeout(() => {
+      if (this.race === race) run();
+      else reply(fail("the race ended before the scheduled time"));
+    }, delayMs);
+  }
+
+  /** The client of racer `racer` of the running race, with its bot when it is a server-spawned one. */
+  private racerClient(racer: number): { client: Client | null; bot: BotClient | null } | string {
+    const race = this.race;
+    if (!race) return "no race running";
+    const r = race.racers[racer];
+    if (!r) return `no racer ${racer} (${race.racers.length} racers)`;
+    const client = this.clients.find((x) => x.id === r.playerId) ?? null;
+    let bot: BotClient | null = null;
+    if (client?.isBot) for (const b of this.bots.values()) if (b.playerId === client.id) bot = b;
+    return { client, bot };
+  }
+
+  private async runDebug(cmd: DebugCommand): Promise<DebugReply> {
+    switch (cmd.do) {
+      case "addBot":
+        return this.addBot(cmd);
+      case "removeBot": {
+        const bot = this.bots.get(cmd.name);
+        if (!bot) return fail(`no bot "${cmd.name}"`);
+        this.bots.delete(cmd.name);
+        bot.disconnect();
+        return OK;
+      }
+      case "probe": {
+        const race = this.race;
+        if (!race) return fail("no race running");
+        return { ok: true, probe: this.probe(race) };
+      }
+      case "link":
+      case "silence":
+      case "stall":
+      case "disconnect": {
+        const rc = this.racerClient(cmd.racer);
+        if (typeof rc === "string") return fail(rc);
+        if (!rc.client) return fail(`racer ${cmd.racer} is not connected`);
+        if (rc.bot) {
+          if (cmd.do === "link") rc.bot.setLink(cmd.link);
+          else if (cmd.do === "silence") rc.bot.silence(cmd.seconds);
+          else if (cmd.do === "stall") rc.bot.stall(cmd.seconds);
+          else {
+            this.bots.delete(rc.bot.name);
+            rc.bot.disconnect();
+          }
+          return OK;
+        }
+        if (cmd.do === "disconnect") {
+          this.drop(rc.client, 1000);
+          return OK;
+        }
+        return fail(`"${cmd.do}" applies to bots only: a browser client applies its own link/silence/stall`);
+      }
+      default: {
+        const race = this.race;
+        if (!race) return fail("no race running");
+        // A held input of a server-spawned bot goes into the bot's own input stream (so silence/stall act on it).
+        if (cmd.do === "input" || cmd.do === "release") {
+          const rc = this.racerClient(cmd.car);
+          if (typeof rc !== "string" && rc.bot) {
+            rc.bot.setHeldInput(cmd.do === "input" ? cmd.input : null);
+            return OK;
+          }
+        }
+        const err = race.applyDebug(cmd);
+        return err ? fail(err) : OK;
+      }
+    }
+  }
+
+  private async addBot(cmd: Extract<DebugCommand, { do: "addBot" }>): Promise<DebugReply> {
+    const url = this.opts.botUrl?.();
+    if (!url) return fail("this server cannot spawn bots (no own URL)");
+    if (this.bots.has(cmd.name) || this.pendingBots.has(cmd.name)) return fail(`bot "${cmd.name}" exists`);
+    if (this.clients.filter((x) => x.id !== null).length >= MAX_PLAYERS) return fail("the room is full");
+    this.pendingBots.add(cmd.name);
+    let bot: BotClient;
+    try {
+      bot = await BotClient.connect(url, cmd.name, linkOptsFrom(cmd.link));
+    } catch (e) {
+      this.pendingBots.delete(cmd.name);
+      return fail(e instanceof Error ? e.message : String(e));
+    }
+    this.pendingBots.delete(cmd.name);
+    if (!bot.welcomed) {
+      bot.dispose();
+      return fail("the bot was not accepted");
+    }
+    const env = { wasmBinary: this.opts.wasmBinary };
+    bot.onRaceStart =
+      cmd.driver === "autopilot"
+        ? () => bot.driveWithAutopilot(env, cmd.speedKmh)
+        : () => {
+            bot.startHeldDriving();
+            return Promise.resolve();
+          };
+    this.bots.set(cmd.name, bot);
+    return OK;
+  }
+
+  /** The server's side of the run: tick timing, snapshot size, clients. Zeros in the lobby. */
+  serverProbe(): ServerProbe {
+    const race = this.race;
+    return {
+      tickGaps: race?.tickGaps ?? 0,
+      tickMsAvg: race?.tickMsAvg ?? 0,
+      tickMsMax: race?.tickMsMax ?? 0,
+      snapshotBytes: this.lastSnapshotBytes,
+      clients: this.clients.filter((x) => x.id !== null).length,
+    };
+  }
+
+  private probe(race: ServerRace): ScenarioProbe {
+    const net: NetProbe[] = race.racers.map((r) => {
+      const client = this.clients.find((x) => x.id === r.playerId);
+      let bot: BotClient | undefined;
+      for (const b of this.bots.values()) if (b.playerId === r.playerId) bot = b;
+      if (bot) return bot.probe();
+      return {
+        name: r.name,
+        connected: !!client && !client.closed,
+        kicked: this.droppedIds.has(r.playerId),
+        rttMs: -1,
+        snapshotsPerSec: -1,
+        snapshotGaps: 0,
+        lateInputs: race.statsFor(r.playerId)?.late ?? 0,
+        explosionsSeen: 0,
+        replicaErrorM: -1,
+      };
+    });
+    return { ...race.session.debug.snapshot(), net, server: this.serverProbe() };
   }
 
   // ------------------------------------------------------------------ lobby + race
@@ -243,6 +459,7 @@ export class GameServer {
       laps: this.laps,
       players,
       recordInputs: this.opts.recordInputs,
+      debug: this.opts.debug,
       onTick: this.opts.onTick,
       log: (m) => this.log(m),
       onEnd: (r) => this.onRaceEnd(r),

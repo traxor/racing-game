@@ -4,6 +4,7 @@
 // that know the encoding, so a binary format can replace them later. DOM-free and Node-safe.
 import type { RaceResult } from "../app/AppState";
 import type { RaceCarState } from "../race/RaceManager";
+import type { DebugCommand, ScenarioProbe } from "../sandbox/scenario";
 import type { InputState, ItemId, RacePhase } from "../types";
 
 export const PROTOCOL_VERSION = 1;
@@ -56,7 +57,11 @@ export type ClientMessage =
   | { type: "input"; inputs: NetInput[] }
   /** t: client clock, ms (echoed in pong). */
   | { type: "ping"; t: number }
-  | { type: "leave" };
+  | { type: "leave" }
+  /** Sandbox/test only: accepted only by a server started with --debug and only from a loopback address; anything
+   *  else is a violation. `id` is echoed in the debugResult. `at`: race time to apply it at (the server holds it until
+   *  then and replies once applied); omitted = now. */
+  | { type: "debug"; id: number; cmd: DebugCommand; at?: number };
 
 // ------------------------------------------------------------------ server -> client
 
@@ -163,7 +168,9 @@ export type ServerMessage =
   | { type: "result"; result: RaceResult }
   /** t: echoed client time; tick: server tick when sent (fractional between ticks allowed). */
   | { type: "pong"; t: number; tick: number }
-  | { type: "error"; code: ErrorCode; message: string };
+  | { type: "error"; code: ErrorCode; message: string }
+  /** Reply to a debug message: ok, or an error text; probe for { do: "probe" }. */
+  | { type: "debugResult"; id: number; ok: boolean; error?: string; probe?: ScenarioProbe };
 
 export type ErrorCode = "version" | "full" | "notHost" | "badMessage" | "raceRunning" | "kicked";
 

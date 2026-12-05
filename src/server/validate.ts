@@ -2,6 +2,7 @@
 import { getMap } from "../maps";
 import { decode } from "../net/protocol";
 import type { ClientMessage, NetInput } from "../net/protocol";
+import type { DebugCommand, LinkSpec } from "../sandbox/scenario";
 
 const MAX_NAME = 16;
 const MAX_INPUT_ENTRIES = 8;
@@ -50,6 +51,121 @@ function parseInputEntry(v: unknown): NetInput | null {
   };
 }
 
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const intIn = (x: unknown, lo: number, hi: number): x is number =>
+  isFiniteNumber(x) && Number.isInteger(x) && x >= lo && x <= hi;
+const numIn = (x: unknown, lo: number, hi: number): x is number => isFiniteNumber(x) && x >= lo && x <= hi;
+
+function parseLink(l: unknown): LinkSpec | null {
+  if (!isObj(l) || !numIn(l.lagMs, 0, 5000) || !numIn(l.jitterMs, 0, 5000)) return null;
+  if (l.stallProb !== undefined && !numIn(l.stallProb, 0, 1)) return null;
+  if (l.stallMs !== undefined && !numIn(l.stallMs, 0, 10000)) return null;
+  const out: LinkSpec = { lagMs: l.lagMs, jitterMs: l.jitterMs };
+  if (l.stallProb !== undefined) out.stallProb = l.stallProb as number;
+  if (l.stallMs !== undefined) out.stallMs = l.stallMs as number;
+  return out;
+}
+
+const MAX_CAR = 63;
+const MAX_STEP_SECONDS = 3600;
+
+/** Validates a debug command (bounded numbers, known `do`, names at most 16 characters); null when invalid. */
+export function parseDebugCommand(c: unknown): DebugCommand | null {
+  if (!isObj(c) || typeof c.do !== "string") return null;
+  switch (c.do) {
+    case "teleport": {
+      if (!intIn(c.car, 0, MAX_CAR) || !isObj(c.to)) return null;
+      if (c.speedKmh !== undefined && !numIn(c.speedKmh, 0, 500)) return null;
+      const t = c.to;
+      const speed = c.speedKmh === undefined ? {} : { speedKmh: c.speedKmh as number };
+      if (numIn(t.x, -1e5, 1e5) && numIn(t.z, -1e5, 1e5) && numIn(t.heading, -1e3, 1e3))
+        return { do: "teleport", car: c.car, to: { x: t.x, z: t.z, heading: t.heading }, ...speed };
+      if (intIn(t.checkpoint, 0, 999) && (t.offset === undefined || numIn(t.offset, -1e4, 1e4)))
+        return {
+          do: "teleport",
+          car: c.car,
+          to:
+            t.offset === undefined
+              ? { checkpoint: t.checkpoint }
+              : { checkpoint: t.checkpoint, offset: t.offset as number },
+          ...speed,
+        };
+      return null;
+    }
+    case "health":
+      return intIn(c.car, 0, MAX_CAR) && numIn(c.hp, 0, 1000) ? { do: "health", car: c.car, hp: c.hp } : null;
+    case "item":
+      return intIn(c.car, 0, MAX_CAR) && (c.item === null || c.item === "missile")
+        ? { do: "item", car: c.car, item: c.item }
+        : null;
+    case "useItem":
+      return intIn(c.car, 0, MAX_CAR) ? { do: "useItem", car: c.car } : null;
+    case "release":
+      return intIn(c.car, 0, MAX_CAR) ? { do: "release", car: c.car } : null;
+    case "input": {
+      if (!intIn(c.car, 0, MAX_CAR) || !isObj(c.input) || !numIn(c.seconds, 0.01, MAX_STEP_SECONDS)) return null;
+      const i = c.input;
+      const out: Record<string, number | boolean> = {};
+      for (const [k, lo, hi] of [
+        ["throttle", 0, 1],
+        ["brake", 0, 1],
+        ["steer", -1, 1],
+      ] as const) {
+        if (i[k] === undefined) continue;
+        if (!numIn(i[k], lo, hi)) return null;
+        out[k] = i[k] as number;
+      }
+      for (const k of ["drift", "useItem", "reset"] as const) {
+        if (i[k] === undefined) continue;
+        if (typeof i[k] !== "boolean") return null;
+        out[k] = i[k] as boolean;
+      }
+      return { do: "input", car: c.car, input: out, seconds: c.seconds };
+    }
+    case "autopilot":
+      if (!intIn(c.car, 0, MAX_CAR) || typeof c.on !== "boolean") return null;
+      if (c.speedKmh !== undefined && !numIn(c.speedKmh, 1, 400)) return null;
+      return c.speedKmh === undefined
+        ? { do: "autopilot", car: c.car, on: c.on }
+        : { do: "autopilot", car: c.car, on: c.on, speedKmh: c.speedKmh as number };
+    case "link": {
+      const link = parseLink(c.link);
+      return intIn(c.racer, 0, MAX_CAR) && link ? { do: "link", racer: c.racer, link } : null;
+    }
+    case "silence":
+    case "stall":
+      return intIn(c.racer, 0, MAX_CAR) && numIn(c.seconds, 0.01, MAX_STEP_SECONDS)
+        ? { do: c.do, racer: c.racer, seconds: c.seconds }
+        : null;
+    case "disconnect":
+      return intIn(c.racer, 0, MAX_CAR) ? { do: "disconnect", racer: c.racer } : null;
+    case "mark":
+      return typeof c.label === "string" && c.label.length <= 64 ? { do: "mark", label: c.label } : null;
+    case "addBot": {
+      if (typeof c.name !== "string" || c.name.length === 0 || c.name.length > MAX_NAME) return null;
+      if (c.driver !== "autopilot" && c.driver !== "idle" && c.driver !== "script") return null;
+      if (c.speedKmh !== undefined && !numIn(c.speedKmh, 1, 400)) return null;
+      let link: LinkSpec | undefined;
+      if (c.link !== undefined) {
+        link = parseLink(c.link) ?? undefined;
+        if (!link) return null;
+      }
+      const out: DebugCommand = { do: "addBot", name: sanitizeName(c.name), driver: c.driver };
+      if (c.speedKmh !== undefined) out.speedKmh = c.speedKmh as number;
+      if (link) out.link = link;
+      return out;
+    }
+    case "removeBot":
+      return typeof c.name === "string" && c.name.length > 0 && c.name.length <= MAX_NAME
+        ? { do: "removeBot", name: sanitizeName(c.name) }
+        : null;
+    case "probe":
+      return { do: "probe" };
+    default:
+      return null;
+  }
+}
+
 /** Parses and validates one raw client message; null for anything invalid (callers count a violation). */
 export function parseClientMessage(raw: string): ClientMessage | null {
   const m = decode(raw);
@@ -83,6 +199,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (inputs.length === 0 && m.inputs.length > 0) return null;
       inputs.sort((a, b) => a.tick - b.tick);
       return { type: "input", inputs };
+    }
+    case "debug": {
+      if (!intIn(m.id, 0, Number.MAX_SAFE_INTEGER)) return null;
+      const cmd = parseDebugCommand(m.cmd);
+      if (!cmd) return null;
+      if (m.at === undefined) return { type: "debug", id: m.id, cmd };
+      if (!numIn(m.at, -10, 3600)) return null;
+      return { type: "debug", id: m.id, cmd, at: m.at };
     }
     default:
       return null;
