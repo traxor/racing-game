@@ -9,6 +9,9 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "sim": "node scripts/sim.mjs",
+    "server": "node scripts/server.mjs",
+    "netsim": "node scripts/netsim.mjs",
+    "netbot": "node scripts/netbot.mjs",
     "lint": "eslint .",
     "format": "prettier --write src scripts/*.mjs eslint.config.js"
   },

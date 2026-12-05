@@ -15,6 +15,7 @@ import { TUNING } from "../config/tuning";
 import { isRoadHit } from "../track/RoadSurface";
 import { CollisionGroup } from "../types";
 import type { InputState } from "../types";
+import type { VehicleState } from "./CarState";
 
 /** The V2 engine's raycast entry point (the barrel's IPhysicsEngine type does not list it). */
 interface RaycastEngine {
@@ -134,6 +135,69 @@ export class RaycastVehicle {
       w.compression = 0;
       this.prevLen[i] = 0;
     }
+  }
+
+  /** The state that carries over between ticks (everything else is recomputed in update() before use). */
+  getState(): VehicleState {
+    return {
+      steer: this.steer,
+      driftBlend: this.driftBlend,
+      boostTimeLeft: this.boostTimeLeft,
+      flippedTime: this.flippedTime,
+      drifting: this.drifting,
+      prevLen: [this.prevLen[0]!, this.prevLen[1]!, this.prevLen[2]!, this.prevLen[3]!],
+    };
+  }
+
+  setState(s: VehicleState): void {
+    this.steer = s.steer;
+    this.driftBlend = s.driftBlend;
+    this.boostTimeLeft = s.boostTimeLeft;
+    this.flippedTime = s.flippedTime;
+    this.drifting = s.drifting;
+    for (let i = 0; i < 4; i++) this.prevLen[i] = s.prevLen[i];
+  }
+
+  /**
+   * Replica: casts the wheel rays at the chassis' current pose and fills the per-wheel state (grounded, compression,
+   * contact point/normal, offRoad, steerAngle) plus wheelsGrounded/wheelsOffRoad, without applying any force or
+   * touching the simulation state (suspension damper memory, drift, boost). `steer` = the car's smoothed steer angle.
+   */
+  probe(steer: number): void {
+    const c = TUNING.car;
+    const q = this.chassis.rotationQuaternion as Quaternion;
+    const pos = this.chassis.position;
+    Vector3.Up().rotateByQuaternionToRef(q, this.up);
+    const L0 = RaycastVehicle.fullLength();
+    const rayLen = L0 + c.wheelRadius;
+    const ray = this.ray;
+    let grounded = 0;
+    let offRoadWheels = 0;
+    for (let i = 0; i < 4; i++) {
+      const w = this.wheels[i]!;
+      w.steerAngle = FRONT[i] ? steer : 0;
+      w.localAnchor.rotateByQuaternionToRef(q, this.from);
+      this.from.addInPlace(pos);
+      this.to.copyFrom(this.up).scaleInPlace(-rayLen).addInPlace(this.from);
+      ray.reset(this.from, this.to);
+      this.physics.raycastToRef(this.from, this.to, ray, { collideWith: CollisionGroup.GROUND });
+      if (!ray.hasHit) {
+        w.grounded = false;
+        w.offRoad = false;
+        w.compression = 0;
+        continue;
+      }
+      const len = clamp(ray.hitDistance - c.wheelRadius, 0.02, L0);
+      w.grounded = true;
+      w.offRoad = !isRoadHit(ray.body, ray.hitPointWorld.x, ray.hitPointWorld.z);
+      if (w.offRoad) offRoadWheels++;
+      w.compression = clamp((L0 - len) / (2 * c.suspensionTravel), 0, 1);
+      this.normals[i]!.copyFrom(ray.hitNormalWorld);
+      this.contact[i]!.copyFrom(ray.hitPointWorld);
+      grounded++;
+    }
+    this.wheelsGrounded = grounded;
+    this.wheelsOffRoad = offRoadWheels;
   }
 
   update(dt: number, input: InputState): void {

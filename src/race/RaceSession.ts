@@ -26,7 +26,8 @@ import { PickupBox } from "../pickups/PickupBox";
 import type { Scenery } from "../scenery/Scenery";
 import { Track } from "../track/Track";
 import { NEUTRAL_INPUT } from "../types";
-import type { DebugApi, GameContext, InputState, ResetOptions, Spot } from "../types";
+import { DEFAULT_RACERS } from "../types";
+import type { DebugApi, GameContext, InputState, RacerSpec, ResetOptions, Spot } from "../types";
 import { Hud } from "../ui/hud/Hud";
 import type { HudOptions } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
@@ -37,10 +38,18 @@ import { CheckpointGates } from "./CheckpointGates";
 import { autopilotInput } from "./Autopilot";
 import { createDebugApi } from "./DebugApi";
 import type { DebugHost } from "./DebugApi";
-import { PLAYER_NAME, driverName } from "./drivers";
+import { driverName } from "./drivers";
+import { InputQueue } from "./InputQueue";
 import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
+import type { RaceCarState } from "./RaceManager";
+import type { NetCar, NetEvent, NetSnapshot } from "../net/protocol";
+import type { ReplicaSource } from "../net/replica";
+import { INTERP_DELAY_TICKS } from "../net/replica";
+import { TELEPORT_DISTANCE, blendCar, blendClock, blendMissiles, bracketSnapshots } from "../net/Interpolator";
+import { MissileVisual } from "../weapons/MissileVisual";
+import { CAR_FLAG_BOOSTING, CAR_FLAG_BRAKING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED, round } from "../net/protocol";
 
 export type { AssetLibrary };
 
@@ -55,6 +64,30 @@ export interface RaceSessionOptions {
   wasmBinary?: ArrayBuffer;
   /** Browser: shared asset cache across races (created per session when absent). */
   assets?: AssetLibrary;
+  /** Who races, in grid order (default DEFAULT_RACERS: one local racer). Fixed for the session's lifetime. */
+  racers?: readonly RacerSpec[];
+  /** false: no parked dummy cars (online races). Default true. */
+  dummies?: boolean;
+  /** Browser: the racer the camera/HUD follow (default: the local racer, else racer 0). */
+  viewRacer?: number;
+  /** Online client: no gameplay sim; cars/race state come from server snapshots (src/net/replica.ts). Racers are
+   *  all "external", dummies off, viewRacer = source.myIndex. */
+  replica?: ReplicaSource;
+}
+
+/** The authoritative world state for a network snapshot (src/net/protocol.ts); the server adds ack/race/type. */
+export type NetWorld = Omit<NetSnapshot, "type" | "ack" | "race"> & { raceStates: RaceCarState[] };
+
+/** One racer's input state: its spec, queued external inputs, per-car edge state and debug autopilot override. */
+interface RacerSlot {
+  readonly spec: RacerSpec;
+  readonly queue: InputQueue;
+  prevUse: boolean;
+  prevReset: boolean;
+  /** Debug: drive this racer with the autopilot at this speed (km/h) whatever its control; null = off. */
+  autopilotOverride: number | null;
+  /** Left the race (disconnected): neutral input, not waited for at the finish, ranked DNF. */
+  retired: boolean;
 }
 
 /** The HUD edge glow starts this far from the boundary, metres. */
@@ -62,6 +95,13 @@ const BOUNDARY_GLOW_M = 5;
 
 // Paint albedo is linear: these are deep, saturated colours (the HDR reflection and the sun lift them a lot).
 const PLAYER_COLOR = new Color3(0.012, 0.08, 0.55);
+const RACER_COLORS = [
+  new Color3(0.75, 0.75, 0.72),
+  new Color3(0.35, 0.04, 0.45),
+  new Color3(0.02, 0.35, 0.38),
+  new Color3(0.8, 0.6, 0.02),
+  new Color3(0.5, 0.12, 0.02),
+];
 const DUMMY_COLORS = [new Color3(0.6, 0.06, 0.04), new Color3(0.75, 0.45, 0.02), new Color3(0.05, 0.4, 0.12)];
 
 function mulberry32(seed: number): () => number {
@@ -92,7 +132,10 @@ export class RaceSession implements GameContext {
   // GameContext (assigned in init)
   track!: Track;
   cars: Car[] = [];
-  player!: Car;
+  /** Racer cars in grid order (a prefix of `cars`). */
+  racers: Car[] = [];
+  /** The car camera/HUD/minimap follow: the local racer, else racer 0 in the browser; null headless. */
+  viewCar: Car | null = null;
   particles: Particles | null = null;
   skidMarks: SkidMarks | null = null;
   time = 0;
@@ -113,14 +156,28 @@ export class RaceSession implements GameContext {
   private totalLaps: number;
 
   // input state
+  private readonly specs: readonly RacerSpec[];
+  private controls: RacerSlot[] = [];
+  private carColors: Color3[] = [];
+  /** Debug override of racer 0's input (any control). */
   private inputOverride: Partial<InputState> | null = null;
-  private autopilot = false;
-  private autopilotSpeedKmh = TUNING.autopilot.targetSpeedKmh;
-  private prevUse = false;
-  private prevReset = false;
   private paused = false;
+  private readonly withDummies: boolean;
+  private readonly viewRacer: number | null;
+  /** Net: events since the last captureNet(), weapon ids, the inputs the last tick ran with. */
+  private netEvents: NetEvent[] = [];
+  private weaponIds = new Map<Weapon, number>();
+  private nextWeaponId = 1;
+  private lastInputs: InputState[] = [];
   private disposed = false;
   private cameraSnapped = false;
+
+  // replica mode (online client)
+  private readonly replica: ReplicaSource | null;
+  private lastProcessedTick = -1;
+  private replicaPosed = false;
+  private readonly missileVisuals = new Map<number, MissileVisual>();
+  private readonly blended: NetCar[] = [];
 
   // browser-only
   private input: Input | null = null;
@@ -142,7 +199,25 @@ export class RaceSession implements GameContext {
     this.graphics = opts.graphics;
     this.map = opts.map;
     this.assetsOpt = opts.assets;
-    this.laps = opts.laps ?? opts.map.defaultLaps;
+    this.replica = opts.replica ?? null;
+    if (opts.replica) {
+      this.specs = [...opts.replica.racers]
+        .sort((a, b) => a.index - b.index)
+        .map((r) => ({ name: r.name, control: "external" as const, color: r.color }));
+    } else {
+      this.specs = opts.racers && opts.racers.length > 0 ? opts.racers : DEFAULT_RACERS;
+    }
+    this.controls = this.specs.map((spec) => ({
+      spec,
+      queue: new InputQueue(),
+      prevUse: false,
+      prevReset: false,
+      autopilotOverride: null,
+      retired: false,
+    }));
+    this.withDummies = opts.replica ? false : (opts.dummies ?? true);
+    this.viewRacer = opts.replica ? opts.replica.myIndex : (opts.viewRacer ?? null);
+    this.laps = opts.replica?.laps ?? opts.laps ?? opts.map.defaultLaps;
     this.totalLaps = this.laps;
     this.scene = new Scene(opts.engine);
     this.sim = new SimLoop(() => this.tick());
@@ -168,20 +243,25 @@ export class RaceSession implements GameContext {
       waterLevel: this.map.terrain.waterLevel,
       groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
     };
-    this.player = new Car(scene, {
-      name: "player",
-      spot: this.track.spawn,
-      color: PLAYER_COLOR,
-      isPlayer: true,
-      env,
+    this.specs.forEach((spec, i) => {
+      const c = spec.color ? new Color3(...spec.color) : i === 0 ? PLAYER_COLOR : RACER_COLORS[(i - 1) % RACER_COLORS.length]!;
+      const car = new Car(scene, { name: spec.name, spot: track.gridSpot(i), color: c, role: "racer", env });
+      this.racers.push(car);
+      this.cars.push(car);
+      this.carColors.push(c);
     });
-    this.cars.push(this.player);
-    this.track.dummySpots.forEach((spot, i) => {
-      this.cars.push(
-        new Car(scene, { name: `dummy${i + 1}`, spot, color: DUMMY_COLORS[i % DUMMY_COLORS.length]!, isPlayer: false, env }),
-      );
+    if (this.withDummies) this.track.dummySpots.forEach((spot, i) => {
+      const c = DUMMY_COLORS[i % DUMMY_COLORS.length]!;
+      this.cars.push(new Car(scene, { name: `dummy${i + 1}`, spot, color: c, role: "dummy", env }));
+      this.carColors.push(c);
     });
     for (const c of this.cars) this.bodyToCar.set(c.body, c);
+    if (this.replica) {
+      for (const c of this.cars) {
+        c.makeReplicaProxy();
+        this.blended.push({ p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], st: 0, f: 0, hp: 0, item: null });
+      }
+    }
     if (this.env) for (const c of this.cars) c.setPaintEnvScale(this.env.paintEnvScale);
 
     for (const p of this.track.pickupSpots) this.pickups.push(new PickupBox(this, p));
@@ -191,8 +271,10 @@ export class RaceSession implements GameContext {
     this.clock.reset(this.headless ? 0 : TUNING.race.countdownSeconds);
 
     if (!this.headless) {
-      this.input = new Input();
-      this.chase = new CarCamera(scene, this.player);
+      const local = this.specs.findIndex((sp) => sp.control === "local");
+      this.viewCar = this.racers[this.viewRacer ?? (local >= 0 ? local : 0)] ?? this.racers[0]!;
+      if (local >= 0) this.input = new Input();
+      this.chase = new CarCamera(scene, this.viewCar);
       scene.activeCamera = this.chase.camera;
       for (const c of this.cars) this.particles!.attachCar(c);
       if (g.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
@@ -241,9 +323,23 @@ export class RaceSession implements GameContext {
   }
   spawnWeapon(weapon: Weapon): void {
     this.weapons.push(weapon);
+    this.weaponIds.set(weapon, this.nextWeaponId++);
   }
-  shakeCamera(amount: number): void {
-    this.chase?.shake(amount);
+  explosionAt(at: Vector3, struck: Car | null = null): void {
+    this.netEvents.push({
+      type: "explosion",
+      tick: this.tickCount,
+      at: [round(at.x, 3), round(at.y, 3), round(at.z, 3)],
+      car: struck ? this.cars.indexOf(struck) : null,
+    });
+    this.shakeFor(at);
+  }
+  /** Camera shake by the distance of an explosion to the view car. */
+  private shakeFor(at: Vector3): void {
+    const view = this.viewCar;
+    if (!view || !this.chase) return;
+    const dp = Vector3.Distance(view.position, at);
+    this.chase.shake(Math.max(0, Math.min(1, 1 - dp / 60)) * 0.9);
   }
   racePosition(car: Car): number {
     return this.raceManager.position(car);
@@ -255,30 +351,31 @@ export class RaceSession implements GameContext {
   private tick(): void {
     const dt = TUNING.sim.fixedDt;
 
-    // 1. input
+    // 1. input (per racer; the countdown holds every car)
     const phase = this.clock.phase;
-    let input: InputState;
-    if (this.autopilot) input = autopilotInput(this.player, this.track, this.autopilotSpeedKmh);
-    else if (this.inputOverride) input = { ...NEUTRAL_INPUT, ...this.inputOverride };
-    else if (phase === "finished")
-      input = autopilotInput(this.player, this.track, TUNING.autopilot.targetSpeedKmh * TUNING.race.coolDownSpeedFactor);
-    else if (this.input) input = this.input.poll();
-    else input = { ...NEUTRAL_INPUT };
-    const raw = input;
-    // Both pedals = the vehicle's "hold" state; brake alone would reverse once the car is at rest.
-    if (phase === "countdown") input = { ...NEUTRAL_INPUT, throttle: 1, brake: 1 };
+    const inputs = this.controls.map((ctl, i) => this.racerInput(ctl, i));
+    this.lastInputs = inputs;
 
-    // 2. rising edges (ignored in the countdown and after the finish, but still tracked, so a button
-    // held through GO does not fire on GO)
-    if (phase === "racing") {
-      if (raw.useItem && !this.prevUse && !this.player.wrecked) useHeldItem(this, this.player);
-      if (raw.reset && !this.prevReset && !this.player.wrecked) this.resetPlayerToTrack();
-    }
-    this.prevUse = raw.useItem;
-    this.prevReset = raw.reset;
+    // 2. rising edges per racer (ignored in the countdown and after the finish, but still tracked, so a
+    // button held through GO does not fire on GO)
+    this.controls.forEach((ctl, i) => {
+      const car = this.racers[i]!;
+      const raw = inputs[i]!;
+      if (phase === "racing" && !car.wrecked) {
+        if (raw.useItem && !ctl.prevUse) useHeldItem(this, car);
+        if (raw.reset && !ctl.prevReset) this.resetToTrack(car);
+      }
+      ctl.prevUse = raw.useItem;
+      ctl.prevReset = raw.reset;
+      // Both pedals = the vehicle's "hold" state; brake alone would reverse once the car is at rest.
+      if (phase === "countdown") inputs[i] = { ...NEUTRAL_INPUT, throttle: 1, brake: 1 };
+    });
 
     // 3. cars
-    for (const car of this.cars) car.update(dt, car === this.player ? input : NEUTRAL_INPUT);
+    for (const car of this.cars) {
+      const i = this.racers.indexOf(car);
+      car.update(dt, i >= 0 ? inputs[i]! : NEUTRAL_INPUT);
+    }
 
     // 4. pickups, pads, weapons
     for (const p of this.pickups) p.update(dt);
@@ -306,24 +403,54 @@ export class RaceSession implements GameContext {
     this.checkFinish();
   }
 
+  /** Racer `i`'s raw input for this tick (before the countdown hold). */
+  private racerInput(ctl: RacerSlot, i: number): InputState {
+    const car = this.racers[i]!;
+    const queued = ctl.queue.take(this.tickCount); // always consumed, so queued ticks do not pile up
+    if (ctl.retired) return { ...NEUTRAL_INPUT };
+    if (ctl.autopilotOverride !== null) return autopilotInput(car, this.track, ctl.autopilotOverride);
+    if (i === 0 && this.inputOverride) return { ...NEUTRAL_INPUT, ...this.inputOverride };
+    if (this.raceManager.finishTime(car) !== null)
+      return autopilotInput(car, this.track, TUNING.autopilot.targetSpeedKmh * TUNING.race.coolDownSpeedFactor);
+    switch (ctl.spec.control) {
+      case "local":
+        return this.input ? this.input.poll() : { ...NEUTRAL_INPUT };
+      case "autopilot":
+        return autopilotInput(car, this.track, ctl.spec.autopilotSpeedKmh ?? TUNING.autopilot.targetSpeedKmh);
+      case "external":
+        return queued;
+    }
+  }
+
+  /** The race ends when every human racer (local/external) has finished; with no humans, when every racer has. */
   private checkFinish(): void {
     const clock = this.clock;
     if (clock.phase === "racing") {
-      const t = this.raceManager.finishTime(this.player);
-      if (t !== null) clock.finish(t);
+      const nonBots = this.controls.map((c, i) => (c.spec.control === "autopilot" ? -1 : i)).filter((i) => i >= 0);
+      let humans = nonBots.filter((i) => !this.controls[i]!.retired);
+      if (nonBots.length === 0) humans = this.racers.map((_, i) => i);
+      let last = 0;
+      let all = true;
+      for (const i of humans) {
+        const t = this.raceManager.finishTime(this.racers[i]!);
+        if (t === null) all = false;
+        else last = Math.max(last, t);
+      }
+      if (all) clock.finish(last);
     }
     if (clock.phase !== "finished" || this.result || !clock.finishDelayElapsed(TUNING.race.finishDelaySeconds)) return;
-    this.result = this.buildResult();
+    this.result = this.buildResult(this.viewCar ?? this.racers[0]!);
     this.onFinished.notifyObservers(this.result);
   }
 
-  private buildResult(): RaceResult {
+  /** The result from `ref`'s point of view (its lap times and position; its standing has isPlayer). */
+  private buildResult(ref: Car): RaceResult {
     const rm = this.raceManager;
     const entries = this.cars.map((car, i) => {
       const laps = rm.lapTimes(car);
       return {
         car,
-        name: car === this.player ? PLAYER_NAME : driverName(i - 1),
+        name: i < this.specs.length ? this.specs[i]!.name : driverName(i - this.specs.length),
         finishTime: rm.finishTime(car),
         progress: rm.progress(car),
         bestLap: laps.length ? Math.min(...laps) : null,
@@ -343,7 +470,7 @@ export class RaceSession implements GameContext {
       if (finished) gap = i === 0 || winnerTime === null ? "" : `+${(e.finishTime! - winnerTime).toFixed(3)}`;
       return {
         name: e.name,
-        isPlayer: e.car === this.player,
+        isPlayer: e.car === ref && (this.specs[this.racers.indexOf(ref)]?.control === "local" || this.viewCar === null),
         position: i + 1,
         finished,
         totalTime: e.finishTime,
@@ -352,14 +479,14 @@ export class RaceSession implements GameContext {
         gap,
       };
     });
-    const lapTimes = [...rm.lapTimes(this.player)];
+    const lapTimes = [...rm.lapTimes(ref)];
     return {
       mapId: this.map.id,
       laps: this.totalLaps,
-      totalTime: rm.finishTime(this.player) ?? this.clock.raceTime,
+      totalTime: rm.finishTime(ref) ?? this.clock.raceTime,
       lapTimes,
       bestLap: lapTimes.length ? Math.min(...lapTimes) : this.clock.raceTime,
-      position: standings.find((x) => x.isPlayer)?.position ?? 1,
+      position: standings.find((x) => x.isPlayer)?.position ?? standings.findIndex((x) => x.name === ref.name) + 1,
       standings,
     };
   }
@@ -377,8 +504,8 @@ export class RaceSession implements GameContext {
       pickups: this.pickups,
       cars: this.cars.map((car, i) => ({
         car,
-        isPlayer: car === this.player,
-        color: css(car === this.player ? PLAYER_COLOR : DUMMY_COLORS[(i - 1) % DUMMY_COLORS.length]!),
+        isPlayer: car === this.viewCar,
+        color: css(this.carColors[i]!),
       })),
     };
   }
@@ -386,10 +513,11 @@ export class RaceSession implements GameContext {
   private hudState(): Parameters<Hud["update"]>[0] {
     const rm = this.raceManager;
     const clock = this.clock;
-    const laps = rm.lapTimes(this.player);
-    const finishTime = clock.phase === "finished" ? rm.finishTime(this.player) : null;
+    const view = this.viewCar!;
+    const laps = rm.lapTimes(view);
+    const finishTime = clock.phase === "finished" ? rm.finishTime(view) : null;
     let lapTime = 0;
-    if (clock.phase === "racing") lapTime = clock.raceTime - rm.lapStart(this.player);
+    if (clock.phase === "racing") lapTime = clock.raceTime - rm.lapStart(view);
     else if (clock.phase === "finished") lapTime = laps[laps.length - 1] ?? 0;
     let lastLap = null;
     if (laps.length > 0) {
@@ -397,22 +525,22 @@ export class RaceSession implements GameContext {
       lastLap = {
         index: laps.length,
         time: laps[laps.length - 1]!,
-        completedAt: rm.lapStart(this.player),
+        completedAt: rm.lapStart(view),
         deltaToBest: prev.length ? laps[laps.length - 1]! - Math.min(...prev) : null,
       };
     }
     return {
-      speedKmh: this.player.speedKmh,
-      health: this.player.health,
+      speedKmh: view.speedKmh,
+      health: view.health,
       maxHealth: TUNING.damage.maxHealth,
-      wrecked: this.player.wrecked,
-      wreckRespawnIn: this.player.wrecked ? this.player.hp.wreckLeft : 0,
-      waterDepth: this.player.waterDepth,
-      item: this.player.heldItem,
-      boosting: this.player.boosting,
-      lap: rm.lap(this.player),
+      wrecked: view.wrecked,
+      wreckRespawnIn: view.wrecked ? view.hp.wreckLeft : 0,
+      waterDepth: view.waterDepth,
+      item: view.heldItem,
+      boosting: view.boosting,
+      lap: rm.lap(view),
       totalLaps: this.totalLaps,
-      position: rm.position(this.player),
+      position: rm.position(view),
       totalCars: this.cars.length,
       fps: this.engine.getFps(),
       phase: clock.phase,
@@ -422,37 +550,231 @@ export class RaceSession implements GameContext {
       bestLap: laps.length ? Math.min(...laps) : null,
       lastLap,
       finishTime,
-      nextCheckpoint: rm.nextCheckpoint(this.player),
-      missedCheckpoint: rm.missed(this.player),
-      wrongWay: rm.wrongWay(this.player),
-      checkpoint: rm.lastGateEvent(this.player),
+      nextCheckpoint: rm.nextCheckpoint(view),
+      missedCheckpoint: rm.missed(view),
+      wrongWay: rm.wrongWay(view),
+      checkpoint: rm.lastGateEvent(view),
       boundaryGlow: this.boundaryGlow(),
     };
   }
 
   /** 0..1 within BOUNDARY_GLOW_M of the invisible boundary (distance from the road edge = boundary.distance). */
   private boundaryGlow(): number {
-    const p = this.player.position;
+    const p = this.viewCar!.position;
     const left = this.map.boundary.distance - this.track.distanceToRoad(p.x, p.z);
     return Math.min(Math.max(1 - left / BOUNDARY_GLOW_M, 0), 1);
   }
 
-  /** A wreck is over: back on the road with full health (player: last passed checkpoint, dummies: their spot). */
+  /** A wreck is over: back on the road with full health (racers: their last passed checkpoint, dummies: their spot). */
   private respawnWrecked(car: Car): void {
-    if (car === this.player) this.resetPlayerToTrack();
+    if (car.role === "racer") this.resetToTrack(car);
     else car.teleport(car.spot, 0);
     car.restore();
   }
 
-  private resetPlayerToTrack(): void {
-    // back onto the road at the last gate passed in order (the start grid before the first gate)
-    const gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(this.player)];
+  /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). */
+  private resetToTrack(car: Car): void {
+    const gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(car)];
     const spot: Spot = gate
       ? { position: new Vector3(gate.x, gate.y, gate.z), heading: gate.heading }
-      : this.track.spawn;
-    this.player.teleport(spot, 0);
-    this.raceManager.respawned(this.player);
-    this.chase?.snap();
+      : this.track.gridSpot(this.racers.indexOf(car));
+    car.teleport(spot, 0);
+    this.raceManager.respawned(car);
+    if (car === this.viewCar) this.chase?.snap();
+  }
+
+  // ------------------------------------------------------------------ server API (multiplayer step 2)
+
+  /** The tick the next stepTick() runs (= ticks run since the race start). */
+  get currentTick(): number {
+    return this.tickCount;
+  }
+  /** Runs one fixed sim tick (the server's real-time loop; the browser uses frame()). */
+  stepTick(): void {
+    if (!this.disposed) this.tick();
+  }
+  /** Queues racer `racer`'s input for `tick` (external racers; repeats the last one on a missing tick). */
+  pushInput(racer: number, tick: number, input: Partial<InputState>): void {
+    this.controls[racer]?.queue.push(tick, input);
+  }
+  /** The inputs the last tick ran with, per racer (after overrides/autopilot, before the countdown hold). */
+  get appliedInputs(): readonly InputState[] {
+    return this.lastInputs;
+  }
+  /** A racer left: neutral input from now on, the finish no longer waits for it, ranked DNF unless finished. */
+  retireRacer(racer: number): void {
+    const ctl = this.controls[racer];
+    if (ctl) ctl.retired = true;
+  }
+  isRetired(racer: number): boolean {
+    return this.controls[racer]?.retired ?? false;
+  }
+  /** Restarts the race on the grid (the same as debug reset). */
+  restartRace(opts: ResetOptions = {}): void {
+    this.resetAll(opts);
+  }
+  /** The finished race's result from racer `racer`'s point of view (null before the result is ready). */
+  resultFor(racer: number): RaceResult | null {
+    const car = this.racers[racer];
+    if (!this.result || !car) return null;
+    return this.buildResult(car);
+  }
+  /** The authoritative state for a snapshot; drains the events since the previous call. */
+  captureNet(): NetWorld {
+    const rm = this.raceManager;
+    const cars = this.cars.map((car) => {
+      const st = car.getState();
+      const q = st.rot;
+      let f = 0;
+      if (car.boosting) f |= CAR_FLAG_BOOSTING;
+      if (car.drifting) f |= CAR_FLAG_DRIFTING;
+      if (car.isBraking) f |= CAR_FLAG_BRAKING;
+      if (car.wrecked) f |= CAR_FLAG_WRECKED;
+      return {
+        p: [round(st.pos[0], 3), round(st.pos[1], 3), round(st.pos[2], 3)] as [number, number, number],
+        q: [round(q[0], 4), round(q[1], 4), round(q[2], 4), round(q[3], 4)] as [number, number, number, number],
+        v: [round(st.linVel[0], 3), round(st.linVel[1], 3), round(st.linVel[2], 3)] as [number, number, number],
+        w: [round(st.angVel[0], 3), round(st.angVel[1], 3), round(st.angVel[2], 3)] as [number, number, number],
+        st: round(st.vehicle.steer, 4),
+        f,
+        hp: round(car.health, 2),
+        item: car.heldItem,
+      };
+    });
+    const racers = this.racers.map((car, i) => {
+      const s = rm.getCarState(car);
+      return {
+        p: round(s.p, 5),
+        n: s.next,
+        lap: s.lap,
+        missed: s.missed,
+        wrongWay: s.wrongWay,
+        finishTime: s.finishTime,
+        serial: s.serial,
+        retired: this.controls[i]!.retired,
+      };
+    });
+    const missiles = [];
+    for (const w of this.weapons) {
+      const pose = w.netPose?.();
+      if (!pose) continue;
+      missiles.push({
+        id: this.weaponIds.get(w) ?? 0,
+        p: [round(pose.p[0], 3), round(pose.p[1], 3), round(pose.p[2], 3)] as [number, number, number],
+        q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)] as [number, number, number, number],
+      });
+    }
+    const events = this.netEvents;
+    this.netEvents = [];
+    return {
+      tick: this.tickCount,
+      clock: { phase: this.clock.phase, countdown: round(this.clock.countdownLeft, 3), raceTime: round(this.clock.raceTime, 4) },
+      cars,
+      racers,
+      raceStates: this.racers.map((car) => rm.getCarState(car)),
+      pickups: this.pickups.map((p) => p.active),
+      missiles,
+      events,
+    };
+  }
+
+  // ------------------------------------------------------------------ replica (online client)
+
+  /** The view car's autopilot input at its current (displayed) pose: the `?autodrive` debug flag. */
+  viewAutopilotInput(): InputState {
+    const car = this.viewCar ?? this.racers[this.replica?.myIndex ?? 0] ?? this.racers[0]!;
+    const src = this.replica;
+    const snaps = src?.snapshots();
+    const last = snaps?.[snaps.length - 1];
+    const c = last?.cars[src!.myIndex];
+    if (!src || !last || !c) return autopilotInput(car, this.track, TUNING.autopilot.targetSpeedKmh);
+    // Online (no prediction yet): steer from where the car will be when this input runs on the server, i.e. the
+    // newest snapshot extrapolated by its age plus the input lead (~4 ticks), not from the 100 ms old displayed pose.
+    const t = Math.max(0, src.serverTick() - last.tick + 4) * TUNING.sim.fixedDt;
+    const [qx, qy, qz, qw] = c.q;
+    const fx = 2 * (qx * qz + qw * qy);
+    const fz = 1 - 2 * (qx * qx + qy * qy);
+    const pose = {
+      position: new Vector3(c.p[0] + c.v[0] * t, c.p[1] + c.v[1] * t, c.p[2] + c.v[2] * t),
+      heading: Math.atan2(fx, fz) + c.w[1] * t,
+      speedKmh: Math.hypot(c.v[0], c.v[1], c.v[2]) * 3.6,
+    };
+    return autopilotInput(pose, this.track, TUNING.autopilot.targetSpeedKmh);
+  }
+
+  /**
+   * Replica mode, once per frame (frame() calls it; callable headless): applies every snapshot up to the render tick
+   * (race states, live racer fields, pickups, events), then shows cars, clock and missiles interpolated between the
+   * snapshots around `serverTick() - INTERP_DELAY_TICKS`.
+   */
+  updateReplica(dt: number): void {
+    const src = this.replica;
+    if (!src || this.disposed) return;
+    this.time += dt;
+    const snaps = src.snapshots();
+    const renderTick = src.serverTick() - INTERP_DELAY_TICKS;
+    for (const s of snaps) {
+      if (s.tick > renderTick) break;
+      if (s.tick <= this.lastProcessedTick) continue;
+      this.processSnapshot(s);
+      this.lastProcessedTick = s.tick;
+    }
+    const br = bracketSnapshots(snaps, renderTick);
+    if (!br) return;
+
+    const view = this.viewCar;
+    const before = view ? view.position.clone() : null;
+    for (let i = 0; i < this.racers.length; i++) {
+      const a = br.a.cars[i];
+      if (!a) continue;
+      const out = blendCar(a, br.b?.cars[i] ?? null, br.t, br.extrap, this.blended[i]!);
+      this.racers[i]!.applyNetState(out, dt);
+    }
+    if (view && this.chase && (!this.replicaPosed || Vector3.Distance(before!, view.position) > TELEPORT_DISTANCE / 2)) {
+      this.chase.snap();
+      this.cameraSnapped = true;
+    }
+    this.replicaPosed = true;
+
+    const clk = blendClock(br);
+    this.clock.set(clk.phase, clk.countdown, clk.raceTime);
+
+    const seen = new Set<number>();
+    for (const m of blendMissiles(br)) {
+      seen.add(m.id);
+      let vis = this.missileVisuals.get(m.id);
+      if (!vis) {
+        vis = new MissileVisual(this.scene, this.particles);
+        this.missileVisuals.set(m.id, vis);
+      }
+      vis.setPose(m.p, m.q);
+    }
+    for (const [id, vis] of this.missileVisuals) {
+      if (seen.has(id)) continue;
+      vis.dispose();
+      this.missileVisuals.delete(id);
+    }
+    for (const p of this.pickups) p.animate(dt);
+    for (const b of this.boostPads) b.update(dt);
+  }
+
+  private processSnapshot(s: NetSnapshot): void {
+    const rm = this.raceManager;
+    s.race?.forEach((state, i) => {
+      const car = this.racers[i];
+      if (state && car) rm.setCarState(car, state);
+    });
+    s.racers.forEach((l, i) => {
+      const car = this.racers[i];
+      if (car) rm.patchLive(car, { p: l.p, next: l.n, lap: l.lap, missed: l.missed, wrongWay: l.wrongWay, finishTime: l.finishTime });
+    });
+    s.pickups.forEach((active, i) => this.pickups[i]?.setActive(active));
+    for (const e of s.events) {
+      if (e.type !== "explosion") continue;
+      const at = new Vector3(e.at[0], e.at[1], e.at[2]);
+      this.particles?.explosion(at);
+      this.shakeFor(at);
+    }
   }
 
   // ------------------------------------------------------------------ frame
@@ -460,11 +782,12 @@ export class RaceSession implements GameContext {
   /** Called by the App's render loop: sim ticks (unless paused), visuals, render. */
   frame(dt: number): void {
     if (this.disposed) return;
-    if (this.paused) this.sim.reset();
+    if (this.replica) this.updateReplica(dt);
+    else if (this.paused) this.sim.reset();
     else this.sim.update(dt);
 
     for (const car of this.cars) car.updateVisuals(dt);
-    if (!this.cameraSnapped) {
+    if (!this.cameraSnapped && !this.replica) {
       // first frame of a session: sit behind the car right away instead of easing in from wherever the
       // camera was constructed (it can be far off before the first physics step has run)
       this.cameraSnapped = true;
@@ -472,18 +795,19 @@ export class RaceSession implements GameContext {
     }
     this.chase?.update(dt);
     // trees/rocks between the chase camera and the car fade out (camera only: colliders and shadows stay)
-    if (this.chase) {
-      const p = this.player.position;
+    const view = this.viewCar;
+    if (this.chase && view) {
+      const p = view.position;
       this.fadeFocus.set(p.x, p.y + 0.8, p.z);
       this.scenery?.setCameraFade(this.fadeFocus, this.chase.camera.position);
     }
     this.particles?.update(dt);
     this.skidMarks?.update(this.time);
-    this.boostSmooth += ((this.player.boosting ? 1 : 0) - this.boostSmooth) * Math.min(1, dt * 6);
+    this.boostSmooth += ((view?.boosting ? 1 : 0) - this.boostSmooth) * Math.min(1, dt * 6);
     this.post?.setBoost(this.boostSmooth);
-    this.gates?.setNext(this.raceManager.nextCheckpoint(this.player), this.raceManager.missed(this.player));
+    if (view) this.gates?.setNext(this.raceManager.nextCheckpoint(view), this.raceManager.missed(view));
     this.gates?.update(this.time);
-    this.hud?.update(this.hudState());
+    if (view) this.hud?.update(this.hudState());
     this.scene.render();
   }
 
@@ -494,6 +818,7 @@ export class RaceSession implements GameContext {
 
   /** Paused: no sim ticks (time and physics freeze), the scene still renders. */
   setPaused(paused: boolean): void {
+    if (this.replica) return; // an online race never pauses
     this.paused = paused;
     this.sim.reset();
   }
@@ -503,6 +828,8 @@ export class RaceSession implements GameContext {
     this.disposed = true;
     for (const w of this.weapons) w.dispose();
     this.weapons = [];
+    for (const v of this.missileVisuals.values()) v.dispose();
+    this.missileVisuals.clear();
     this.input?.dispose();
     this.hud?.dispose();
     this.gates?.dispose();
@@ -522,8 +849,10 @@ export class RaceSession implements GameContext {
   private resetAll(opts: ResetOptions = {}): void {
     for (const w of this.weapons) w.dispose();
     this.weapons = [];
-    this.track.dummySpots.forEach((spot, i) => this.cars[i + 1]!.teleport(spot, 0));
-    this.player.teleport(this.track.spawn, 0);
+    this.weaponIds.clear();
+    this.netEvents = [];
+    if (this.withDummies) this.track.dummySpots.forEach((spot, i) => this.cars[this.racers.length + i]!.teleport(spot, 0));
+    this.racers.forEach((car, i) => car.teleport(this.track.gridSpot(i), 0));
     for (const c of this.cars) {
       c.heldItem = null;
       c.hitCount = 0;
@@ -536,10 +865,13 @@ export class RaceSession implements GameContext {
     this.tickCount = 0;
     this.rngFn = mulberry32(TUNING.sim.rngSeed);
     this.inputOverride = null;
-    this.autopilot = false;
-    this.autopilotSpeedKmh = TUNING.autopilot.targetSpeedKmh;
-    this.prevUse = false;
-    this.prevReset = false;
+    for (const ctl of this.controls) {
+      ctl.queue.clear();
+      ctl.prevUse = false;
+      ctl.prevReset = false;
+      ctl.autopilotOverride = null;
+      ctl.retired = false;
+    }
     this.sim.reset();
     this.totalLaps = opts.laps ?? this.laps;
     this.raceManager.setTotalLaps(this.totalLaps);
@@ -562,8 +894,8 @@ export class RaceSession implements GameContext {
       get cars() {
         return s.cars;
       },
-      get player() {
-        return s.player;
+      get racers() {
+        return s.racers;
       },
       get pickups() {
         return s.pickups;
@@ -574,27 +906,36 @@ export class RaceSession implements GameContext {
       time: () => s.time,
       tickCount: () => s.tickCount,
       weaponCount: () => s.weapons.length,
-      playerLap: () => s.raceManager.lap(s.player),
-      nextCheckpoint: () => s.raceManager.nextCheckpoint(s.player),
+      racerInfo: (i) => {
+        const car = s.racers[i]!;
+        const rm = s.raceManager;
+        return {
+          control: s.specs[i]!.control,
+          lap: rm.lap(car),
+          nextCheckpoint: rm.nextCheckpoint(car),
+          position: rm.position(car),
+          finished: rm.finishTime(car) !== null,
+        };
+      },
       checkpointCount: () => s.raceManager.checkpointCount,
-      missedCheckpoint: () => s.raceManager.missed(s.player),
-      wrongWay: () => s.raceManager.wrongWay(s.player),
+      missedCheckpoint: () => s.raceManager.missed(s.racers[0]!),
+      wrongWay: () => s.raceManager.wrongWay(s.racers[0]!),
       step: () => s.tick(),
-      setHealth: (hp) => s.player.setHealth(hp),
       setInputOverride: (input) => {
         s.inputOverride = input;
       },
-      setAutopilot: (on, targetSpeedKmh) => {
-        s.autopilot = on;
-        s.autopilotSpeedKmh = targetSpeedKmh;
+      setRacerAutopilot: (racer, on, targetSpeedKmh) => {
+        s.controls[racer]!.autopilotOverride = on ? targetSpeedKmh : null;
       },
+      pushInput: (racer, tick, input) => s.controls[racer]!.queue.push(tick, input),
       setRealtime: (on) => {
         s.sim.realtime = on;
       },
-      teleportPlayer: (spot: Spot, speedMs, keepRaceState) => {
-        s.player.teleport(spot, speedMs);
-        s.raceManager.resync(s.player, keepRaceState);
-        s.chase?.snap();
+      teleportCar: (i, spot: Spot, speedMs, keepRaceState) => {
+        const car = s.cars[i]!;
+        car.teleport(spot, speedMs);
+        if (car.role === "racer") s.raceManager.resync(car, keepRaceState);
+        if (car === s.viewCar) s.chase?.snap();
       },
       phase: () => s.clock.phase,
       countdown: () => s.clock.countdownLeft,

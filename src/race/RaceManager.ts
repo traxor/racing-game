@@ -32,7 +32,7 @@ export interface GateEvent {
   delta: number | null;
 }
 
-interface CarState {
+interface RaceCarStateInternal {
   next: number;
   /** The last gate of the lap was passed (so crossing gate 0 completes a lap). */
   armed: boolean;
@@ -57,8 +57,39 @@ interface CarState {
   serial: number;
 }
 
+/** Per-car gate/lap state as plain JSON-safe data (getCarState / setCarState). `bestLapTime` is null for Infinity. */
+export interface RaceCarState {
+  next: number;
+  armed: boolean;
+  missed: boolean;
+  lap: number;
+  p: number;
+  lapTimes: number[];
+  lapStart: number;
+  finishTime: number | null;
+  finishPosition: number;
+  wrongTimer: number;
+  wrongWay: boolean;
+  px: number;
+  py: number;
+  pz: number;
+  /** Sparse gate indices become null. */
+  splits: (number | null)[];
+  bestSplits: (number | null)[] | null;
+  bestLapTime: number | null;
+  event: GateEvent | null;
+  serial: number;
+}
+
+const denseSplits = (a: readonly (number | null)[]): number[] => {
+  const out: number[] = [];
+  for (let i = 0; i < a.length; i++) if (a[i] !== null && a[i] !== undefined) out[i] = a[i]!;
+  return out;
+};
+const sparseSplits = (a: readonly number[]): (number | null)[] => Array.from({ length: a.length }, (_, i) => a[i] ?? null);
+
 export class RaceManager {
-  private readonly states = new Map<Car, CarState>();
+  private readonly states = new Map<Car, RaceCarStateInternal>();
   private readonly gates: readonly Checkpoint[];
   private elapsed = 0;
 
@@ -70,6 +101,71 @@ export class RaceManager {
   ) {
     this.gates = track.checkpoints;
     this.reset();
+  }
+
+  getCarState(car: Car): RaceCarState {
+    const s = this.states.get(car)!;
+    return {
+      next: s.next,
+      armed: s.armed,
+      missed: s.missed,
+      lap: s.lap,
+      p: s.p,
+      lapTimes: s.lapTimes.slice(),
+      lapStart: s.lapStart,
+      finishTime: s.finishTime,
+      finishPosition: s.finishPosition,
+      wrongTimer: s.wrongTimer,
+      wrongWay: s.wrongWay,
+      px: s.px,
+      py: s.py,
+      pz: s.pz,
+      splits: sparseSplits(s.splits),
+      bestSplits: s.bestSplits ? sparseSplits(s.bestSplits) : null,
+      bestLapTime: s.bestLapTime === Infinity ? null : s.bestLapTime,
+      event: s.event ? { ...s.event } : null,
+      serial: s.serial,
+    };
+  }
+
+  /** Restores a getCarState() snapshot; no gate crossing is counted (px/py/pz come from the snapshot). */
+  setCarState(car: Car, c: RaceCarState): void {
+    const s = this.states.get(car);
+    if (!s) return;
+    s.next = c.next;
+    s.armed = c.armed;
+    s.missed = c.missed;
+    s.lap = c.lap;
+    s.p = c.p;
+    s.lapTimes = c.lapTimes.slice();
+    s.lapStart = c.lapStart;
+    s.finishTime = c.finishTime;
+    s.finishPosition = c.finishPosition;
+    s.wrongTimer = c.wrongTimer;
+    s.wrongWay = c.wrongWay;
+    s.px = c.px;
+    s.py = c.py;
+    s.pz = c.pz;
+    s.splits = denseSplits(c.splits);
+    s.bestSplits = c.bestSplits ? denseSplits(c.bestSplits) : null;
+    s.bestLapTime = c.bestLapTime === null ? Infinity : c.bestLapTime;
+    s.event = c.event ? { ...c.event } : null;
+    s.serial = c.serial;
+  }
+
+  /** Replica: the per-snapshot live fields of a racer (the full state arrives with setCarState). */
+  patchLive(
+    car: Car,
+    live: { p: number; next: number; lap: number; missed: boolean; wrongWay: boolean; finishTime: number | null },
+  ): void {
+    const s = this.states.get(car);
+    if (!s) return;
+    s.p = live.p;
+    s.next = live.next;
+    s.lap = live.lap;
+    s.missed = live.missed;
+    s.wrongWay = live.wrongWay;
+    s.finishTime = live.finishTime;
   }
 
   /** Changes the lap count of the race; call reset() afterwards. */
@@ -85,7 +181,7 @@ export class RaceManager {
     this.states.clear();
     this.elapsed = 0;
     for (const car of this.cars) {
-      const s: CarState = {
+      const s: RaceCarStateInternal = {
         next: 0,
         armed: false,
         missed: false,
@@ -137,7 +233,7 @@ export class RaceManager {
     s.wrongWay = false;
   }
 
-  private syncNext(car: Car, s: CarState, armWrap: boolean): void {
+  private syncNext(car: Car, s: RaceCarStateInternal, armWrap: boolean): void {
     const L = this.track.length;
     const arc = this.track.nearest(car.position).progress * L;
     let next = 0;
@@ -154,7 +250,7 @@ export class RaceManager {
 
   update(dt: number): void {
     this.elapsed += dt;
-    const justFinished: CarState[] = [];
+    const justFinished: RaceCarStateInternal[] = [];
     const L = this.track.length;
     for (const car of this.cars) {
       const s = this.states.get(car)!;
@@ -178,7 +274,7 @@ export class RaceManager {
     }
   }
 
-  private crossGates(car: Car, s: CarState): void {
+  private crossGates(car: Car, s: RaceCarStateInternal): void {
     const gates = this.gates;
     const N = gates.length;
     if (N === 0) return;
@@ -202,13 +298,13 @@ export class RaceManager {
   }
 
   /** A gate the car has not reached yet this lap, i.e. one that skipping `next` would get it to. */
-  private isAhead(s: CarState, idx: number): boolean {
+  private isAhead(s: RaceCarStateInternal, idx: number): boolean {
     if (s.next === 0) return !s.armed && idx > 0; // all gates passed (armed) / not started yet
     if (idx === 0) return s.next > 1; // the line, with gates of this lap still missing (just passed it: next 1)
     return idx > s.next;
   }
 
-  private passGate(s: CarState, idx: number): void {
+  private passGate(s: RaceCarStateInternal, idx: number): void {
     const N = this.gates.length;
     const lapTime = this.elapsed - s.lapStart;
     s.missed = false;
@@ -243,7 +339,7 @@ export class RaceManager {
     if (s.next === 0) s.armed = true;
   }
 
-  private updateWrongWay(car: Car, s: CarState, trackHeading: number, dt: number): void {
+  private updateWrongWay(car: Car, s: RaceCarStateInternal, trackHeading: number, dt: number): void {
     const vx = car.velocity.x;
     const vz = car.velocity.z;
     const speed = Math.hypot(vx, vz);
@@ -260,7 +356,7 @@ export class RaceManager {
 
   /** Progress in laps for the car's arc position `arc` (m), clamped into the interval between the last
    *  passed gate and `next`. */
-  private computeProgress(s: CarState, arc: number): number {
+  private computeProgress(s: RaceCarStateInternal, arc: number): number {
     const L = this.track.length;
     const N = this.gates.length;
     if (N === 0) return s.lap + arc / L;

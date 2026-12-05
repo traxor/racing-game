@@ -9,6 +9,7 @@ import { loadSettings, resolveGraphics } from "./app/Settings";
 import { Backdrop3D } from "./ui/menu/Backdrop3D";
 import { MenuUi } from "./ui/menu/MenuUi";
 import { TUNING } from "./config/tuning";
+import type { RacerSpec } from "./types";
 
 function showError(e: unknown): void {
   const msg = e instanceof Error ? `${e.message}\n\n${e.stack ?? ""}` : String(e);
@@ -18,6 +19,20 @@ function showError(e: unknown): void {
     "position:fixed;inset:0;margin:0;padding:24px;background:#1a0b0b;color:#ffb4b4;font:13px/1.4 monospace;white-space:pre-wrap;overflow:auto;z-index:9999";
   div.textContent = `Failed to start the game\n\n${msg}`;
   document.body.appendChild(div);
+}
+
+/** ?netstats: a small fixed readout of the online connection (RTT, input lead, late inputs, snapshot rate). */
+function showNetStats(app: App): void {
+  const div = document.createElement("div");
+  div.style.cssText =
+    "position:fixed;left:8px;bottom:8px;z-index:20;padding:4px 8px;background:rgba(0,0,0,.6);color:#9fe;font:11px monospace;pointer-events:none;white-space:pre";
+  document.body.appendChild(div);
+  setInterval(() => {
+    const s = app.netStats();
+    div.hidden = !s;
+    if (s)
+      div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  late ${s.late}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}`;
+  }, 250);
 }
 
 async function createEngine(canvas: HTMLCanvasElement, forceWebGL: boolean): Promise<AbstractEngine> {
@@ -46,6 +61,26 @@ async function main(): Promise<void> {
   window.addEventListener("resize", () => engine.resize());
   // ?race and/or ?map=<id> skip the menu and boot straight into a race (verification, sim tooling).
   const skipMenu = params.has("race") || params.has("map");
+  // ?racers=N (debug): you plus N-1 autopilot bots on the grid, each a little slower than the last.
+  const nRacers = Math.min(8, Math.max(1, Math.floor(Number(params.get("racers")) || 1)));
+  const racers: RacerSpec[] | undefined =
+    nRacers > 1
+      ? [
+          { name: "You", control: "local" },
+          ...Array.from({ length: nRacers - 1 }, (_, k): RacerSpec => ({
+            name: `Bot ${k + 2}`,
+            control: "autopilot",
+            autopilotSpeedKmh: TUNING.autopilot.targetSpeedKmh * (1 - TUNING.race.botSpeedStep * (k + 1)),
+          })),
+        ]
+      : undefined;
+  // Online: ?server=ws://host:8787&name=X connects straight into the lobby. ?lag=ms&jitter=ms&loss=% simulates a bad
+  // network, ?autodrive sends the autopilot's input, ?autostart makes the host start with 2+ players, ?netstats shows a readout.
+  const server = params.get("server");
+  const num = (k: string): number => Math.max(0, Number(params.get(k)) || 0);
+  const lag = params.has("lag") || params.has("jitter") || params.has("loss")
+    ? { lagMs: num("lag"), jitterMs: num("jitter"), lossPercent: Math.min(100, num("loss")) }
+    : undefined;
   const app = await App.create({
     engine,
     canvas,
@@ -53,7 +88,13 @@ async function main(): Promise<void> {
     settings,
     initialMapId: params.get("map") ?? undefined,
     skipMenu,
+    racers,
+    online: server ? { url: server, name: (params.get("name") ?? "").slice(0, 16) || `Driver${100 + Math.floor(Math.random() * 900)}` } : undefined,
+    lag,
+    autodrive: params.has("autodrive"),
+    autostart: params.has("autostart"),
   });
+  if (params.has("netstats")) showNetStats(app);
   const backdrop = new Backdrop3D(engine, () => app.getAssets(), () => resolveGraphics(app.settings, offFlags));
   app.onSettingsChange(() => backdrop.settingsChanged());
   app.setMenuBackdrop(backdrop);

@@ -8,11 +8,14 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Menu (HTML overlay):** single player with map selection, a multiplayer placeholder, graphics/audio/controls settings, pause and results.
 - **Three maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls).
 - **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs; fading skid marks when sliding: rubber on asphalt, soil ruts on grass/dirt (`effects/SkidMarks.ts`, `?off=skidMarks`).
-- **Gameplay:** one procedural coupe, a homing missile and three parked dummy cars. No AI opponents yet.
+- **Gameplay:** one procedural coupe, a homing missile and three parked dummy cars. Sessions take N racers
+  (local / autopilot bot / external per-tick inputs; `?racers=N` adds bots) as groundwork for multiplayer; no real AI yet.
 - **Open run-off:** no track walls; grass is drivable but slower, trees/rocks are solid, an invisible boundary wall
   surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
 - **Damage:** cars have health; crashes and missiles cost HP, deep water floods the engine, and a wrecked car
   respawns at the last checkpoint after 2.5 s.
+- **Online multiplayer (step 2):** authoritative Node server (`npm run server`) runs the race headless; clients send
+  only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online.
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/PLAN-v2.md` (app, maps, track, settings).
@@ -28,6 +31,7 @@ Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/
 - `npm run typecheck` — type check only
 - `npm run build` — type check + production build
 - `npm run sim` — headless acceptance scenarios for every map plus a leak/lifecycle check (Node, NullEngine + Havok); `-- <name>` filters, `-- -v` verbose
+- `npm run server` — multiplayer server (ws://localhost:8787); `npm run netsim` — headless network acceptance run
 - `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier
 - `node scripts/fetch-assets.mjs` — re-download the CC0 assets (sources listed there; HDRs get peak-clamped)
 - `node scripts/simplify-models.mjs` — rebuild the game-ready GLBs from `public/assets/models/src/`
@@ -40,6 +44,8 @@ src/
   types.ts                shared gameplay contracts (InputState, GameContext, DebugApi, ...)
   app/                    App (render loop + state machine), appStateMachine (pure reducer),
                           AppState/GraphicsConfig (contracts), Settings (localStorage, presets)
+  net/                    protocol (wire contract), NetClient, Transport, replica contract, Interpolator
+  server/                 GameServer (lobby), ServerRace (headless authoritative race), wsServer, validate
   race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish),
                           Autopilot, DebugApi
   core/Physics.ts         Havok WASM (cached), physics stepping

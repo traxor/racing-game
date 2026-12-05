@@ -1,0 +1,47 @@
+// CarState: everything needed to put a car back exactly where it was (multiplayer prediction / reconciliation,
+// server snapshots). Plain data (JSON-safe, no Babylon objects), so it can be copied, compared and sent.
+// Lead-owned contract: Car.getState/setState must round-trip every field.
+import type { ItemId } from "../types";
+
+export type Vec3 = [number, number, number];
+
+/** RaycastVehicle internals that carry over between ticks. */
+export interface VehicleState {
+  /** Smoothed steering angle (rad). */
+  steer: number;
+  /** 0..1 blend between normal and drift rear grip. */
+  driftBlend: number;
+  boostTimeLeft: number;
+  flippedTime: number;
+  drifting: boolean;
+  /** Previous suspension length per wheel (damper velocity). */
+  prevLen: [number, number, number, number];
+}
+
+/** CarHealth (src/vehicle/Damage.ts). */
+export interface HealthState {
+  health: number;
+  wrecked: boolean;
+  wreckLeft: number;
+  skipImpact: number;
+}
+
+export interface CarState {
+  /** Chassis root position and rotation (quaternion x, y, z, w). */
+  pos: Vec3;
+  rot: [number, number, number, number];
+  linVel: Vec3;
+  angVel: Vec3;
+  /** Chassis velocity at the end of the previous tick (impact damage dv). */
+  prevVel: Vec3;
+  vehicle: VehicleState;
+  hp: HealthState;
+  heldItem: ItemId | null;
+  hitCount: number;
+}
+
+/** Largest position distance (m) and velocity difference (m/s) between two states: replay divergence. */
+export function stateDivergence(a: CarState, b: CarState): { pos: number; vel: number } {
+  const d = (p: Vec3, q: Vec3): number => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  return { pos: d(a.pos, b.pos), vel: d(a.linVel, b.linVel) };
+}

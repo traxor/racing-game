@@ -1,6 +1,7 @@
 // Damage: pure car health logic (no Babylon, no DOM). The Car owns one CarHealth and feeds it the
 // per-tick chassis velocity change, water depth and missile hits; everything is sim time.
 import { TUNING } from "../config/tuning";
+import type { HealthState } from "./CarState";
 
 /** What a car needs from the world: the map's water level and the ground height under a point. */
 export interface CarEnvironment {
@@ -55,6 +56,17 @@ export class CarHealth {
   skipImpact = 0;
   /** Largest single-tick dv seen since the last reset (diagnostics). */
   peakDv = 0;
+
+  getState(): HealthState {
+    return { health: this.health, wrecked: this.wrecked, wreckLeft: this.wreckLeft, skipImpact: this.skipImpact };
+  }
+
+  setState(s: HealthState): void {
+    this.health = s.health;
+    this.wrecked = s.wrecked;
+    this.wreckLeft = s.wreckLeft;
+    this.skipImpact = s.skipImpact;
+  }
 
   reset(): void {
     this.health = TUNING.damage.maxHealth;

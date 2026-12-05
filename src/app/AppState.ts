@@ -1,16 +1,20 @@
 // App-level contracts: the state machine states, race setup and user settings. Pure data/logic;
 // the DOM menu (src/ui/menu) is a view that renders these and calls App methods.
+import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 
 export interface RaceSetup {
   mapId: string;
   laps: number;
-  mode: "singlePlayer"; // multiplayer later
+  mode: "singlePlayer" | "multiplayer";
 }
 
 export type AppState =
   | { kind: "boot" }
-  | { kind: "menu"; screen: MenuScreen }
+  /** `notice`: a message shown on the screen (e.g. why the server connection ended). */
+  | { kind: "menu"; screen: MenuScreen; notice?: string }
+  /** Online lobby (connected to a server, no race running for us). `error`: last non-fatal server error. */
+  | { kind: "lobby"; lobby: LobbyInfo; playerId: PlayerId; error?: string }
   | { kind: "loading"; setup: RaceSetup }
   | { kind: "race"; setup: RaceSetup }
   | { kind: "paused"; setup: RaceSetup; screen: "pause" | "settings" }

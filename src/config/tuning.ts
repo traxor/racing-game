@@ -274,6 +274,12 @@ export const TUNING = {
     goBannerSeconds: 0.8, // "GO!" stays up this long after the start
     finishDelaySeconds: 4, // player finished -> onFinished (scoreboard) after this
     coolDownSpeedFactor: 0.6, // cool-down autopilot speed after the finish, x autopilot target speed
+    // Start grid (Track.gridSpot): slot 0 is the pole (map.spawn), the rest are staggered two-wide behind it.
+    grid: {
+      rowSpacing: 8, // m between rows
+      lateralOffset: 3, // m left/right of the pole's lateral position
+    },
+    botSpeedStep: 0.04, // browser ?racers=N: each further bot targets this fraction less autopilot speed
     // Checkpoint gates (src/race/Checkpoints.ts)
     checkpoints: {
       // A handful of gates per lap besides the start/finish line: round(length / metresPerGate), clamped to

@@ -1,6 +1,7 @@
 // The app state machine as a pure reducer: transition(state, event) -> state. No side effects;
 // App performs them (create/dispose sessions, pause the sim, persist settings) around dispatching.
 // An event that is not valid in the current state returns the same state object.
+import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { AppState, MenuScreen, RaceResult, RaceSetup } from "./AppState";
 
 export type AppEvent =
@@ -14,7 +15,21 @@ export type AppEvent =
   | { type: "closePauseSettings" }
   | { type: "finish"; result: RaceResult }
   | { type: "restart" }
-  | { type: "quit" };
+  | { type: "quit" }
+  /** Online: the server sent lobby state (first one after connecting, or any change). */
+  | { type: "lobbyUpdate"; lobby: LobbyInfo; playerId: PlayerId }
+  /** Online: leave the results screen for the lobby. */
+  | { type: "backToLobby"; lobby: LobbyInfo; playerId: PlayerId }
+  /** Online: a non-fatal server error (not host, race running...). */
+  | { type: "lobbyError"; message: string }
+  /** Online: the connection ended; back to the main menu with the reason. */
+  | { type: "disconnected"; message: string }
+  /** Online: the player left the server on purpose. */
+  | { type: "leaveOnline" };
+
+function isOnline(state: AppState): boolean {
+  return "setup" in state && state.setup.mode === "multiplayer";
+}
 
 /** The setup of the race the state belongs to, if any. */
 export function setupOf(state: AppState): RaceSetup | null {
@@ -40,12 +55,28 @@ export function transition(state: AppState, event: AppEvent): AppState {
     case "closePauseSettings":
       return state.kind === "paused" && state.screen === "settings" ? { ...state, screen: "pause" } : state;
     case "finish":
-      return state.kind === "race" ? { kind: "results", setup: state.setup, result: event.result } : state;
+      if (state.kind === "race" || (state.kind === "paused" && state.setup.mode === "multiplayer"))
+        return { kind: "results", setup: state.setup, result: event.result };
+      return state;
     case "restart": {
       const setup = setupOf(state);
       return setup ? { kind: "loading", setup } : state;
     }
     case "quit":
-      return setupOf(state) ? { kind: "menu", screen: "main" } : state;
+      return setupOf(state) || state.kind === "lobby" ? { kind: "menu", screen: "main" } : state;
+    case "lobbyUpdate":
+      if (state.kind === "menu" || state.kind === "lobby") return { kind: "lobby", lobby: event.lobby, playerId: event.playerId };
+      // The server is back in the lobby phase while we are still in a race (it was aborted): follow it. Results stay up.
+      if (isOnline(state) && state.kind !== "results" && event.lobby.phase === "lobby")
+        return { kind: "lobby", lobby: event.lobby, playerId: event.playerId };
+      return state;
+    case "backToLobby":
+      return state.kind === "results" && isOnline(state) ? { kind: "lobby", lobby: event.lobby, playerId: event.playerId } : state;
+    case "lobbyError":
+      return state.kind === "lobby" ? { ...state, error: event.message } : state;
+    case "disconnected":
+      return state.kind === "boot" ? state : { kind: "menu", screen: "main", notice: event.message };
+    case "leaveOnline":
+      return state.kind === "lobby" || isOnline(state) ? { kind: "menu", screen: "multiplayer" } : state;
   }
 }

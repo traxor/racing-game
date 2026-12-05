@@ -5,7 +5,12 @@ import { formatResults, runScenarios } from "../debug/scenarios";
 import { DEFAULT_MAP_ID, getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import type { AssetLibrary } from "../assets/AssetLibrary";
-import type { DebugApi } from "../types";
+import { Input } from "../input/Input";
+import { NetClient } from "../net/NetClient";
+import type { NetStats } from "../net/NetClient";
+import { LagTransport, WebSocketTransport } from "../net/Transport";
+import type { LagOptions, Transport } from "../net/Transport";
+import type { DebugApi, InputState, RacerSpec } from "../types";
 import { DEFAULT_SETTINGS } from "./AppState";
 import type { AppState, MenuScreen, RaceSetup, UserSettings } from "./AppState";
 import { transition } from "./appStateMachine";
@@ -23,9 +28,26 @@ export interface AppOptions {
   initialMapId?: string;
   /** Boot straight into a race instead of the menu (?race / ?map=<id>). Default false. */
   skipMenu?: boolean;
+  /** Debug (?racers=N): the racers of every race (default: one local racer). */
+  racers?: readonly RacerSpec[];
   /** Settings already loaded by the caller (main reads the renderer setting before the engine). */
   settings?: UserSettings;
+  /** Connect straight into an online lobby (?server=&name=). */
+  online?: OnlineBoot;
+  /** Simulated network conditions for every online connection (?lag=&jitter=&loss=). */
+  lag?: LagOptions;
+  /** Debug (?autodrive): online races send the autopilot's input instead of the keyboard. */
+  autodrive?: boolean;
+  /** Debug (?autostart): the host starts the race as soon as two players are in the lobby. */
+  autostart?: boolean;
 }
+
+export interface OnlineBoot {
+  url: string;
+  name: string;
+}
+
+const NEUTRAL: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, reset: false };
 
 /**
  * Hook for a 3D menu backdrop (orbit camera over the selected map). App calls `show(mapId)` when
@@ -49,6 +71,8 @@ export type GameWindowApi = Partial<DebugApi> & {
   runScenarios?: (filter?: string) => ReturnType<typeof runScenarios>;
   formatResults?: typeof formatResults;
   renderNow?: () => void;
+  /** The online client while connected. */
+  net?: NetClient;
 };
 
 const fallbackStore = memoryStore();
@@ -79,10 +103,17 @@ export class App {
   private canvasShown = true;
   private readonly offFlags: readonly string[];
   private readonly listeners = new Set<(s: AppState) => void>();
+  private readonly racersOpt: readonly RacerSpec[] | undefined;
   private raceToken = 0; // invalidates a race load that was superseded
   private prevGamepadStart = false;
   private _selectedMapId: string;
   private backdrop: MenuBackdrop | null = null;
+  private _net: NetClient | null = null;
+  private netUnsubs: (() => void)[] = [];
+  private netInput: Input | null = null;
+  private readonly lagOpts: LagOptions | undefined;
+  private readonly autodrive: boolean;
+  private readonly autostart: boolean;
   private readonly settingsListeners = new Set<(s: UserSettings) => void>();
   private readonly mapListeners = new Set<(id: string) => void>();
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -93,6 +124,10 @@ export class App {
     this.engine = opts.engine;
     this.canvas = opts.canvas;
     this.offFlags = opts.offFlags ?? [];
+    this.racersOpt = opts.racers;
+    this.lagOpts = opts.lag;
+    this.autodrive = opts.autodrive ?? false;
+    this.autostart = opts.autostart ?? false;
     this._settings = opts.settings ?? loadSettings();
     this._selectedMapId = (getMap(this._settings.lastMapId) ?? getMap(DEFAULT_MAP_ID)!).id;
   }
@@ -106,6 +141,15 @@ export class App {
   /** Debug. */
   get session(): RaceSession | null {
     return this._session;
+  }
+
+  /** The online client while connected (lobby, online race, results). */
+  get net(): NetClient | null {
+    return this._net;
+  }
+  /** Debug readout of the online connection, null when offline. */
+  netStats(): NetStats | null {
+    return this._net?.stats() ?? null;
   }
 
   /** Map highlighted in the single player menu (persisted as lastMapId when a race starts). */
@@ -128,6 +172,12 @@ export class App {
     if (this._state.kind === "menu") this.backdrop?.show(id);
   }
 
+  /** Map the menu backdrop shows: the lobby's map in an online lobby, else the selected one. */
+  private backdropMapId(state: AppState = this._state): string {
+    if (state.kind === "lobby" && getMap(state.lobby.mapId)) return state.lobby.mapId;
+    return this._selectedMapId;
+  }
+
   onSelectedMapChange(cb: (id: string) => void): () => void {
     this.mapListeners.add(cb);
     return () => this.mapListeners.delete(cb);
@@ -136,7 +186,7 @@ export class App {
   setMenuBackdrop(backdrop: MenuBackdrop | null): void {
     this.backdrop?.hide();
     this.backdrop = backdrop;
-    if (backdrop && this._state.kind === "menu") backdrop.show(this._selectedMapId);
+    if (backdrop && (this._state.kind === "menu" || this._state.kind === "lobby")) backdrop.show(this.backdropMapId());
   }
 
   onStateChange(cb: (s: AppState) => void): () => void {
@@ -150,7 +200,13 @@ export class App {
     window.addEventListener("keydown", this.onKeyDown);
     this.engine.runRenderLoop(() => this.frame());
     this.wireWindow();
-    if (opts.skipMenu ?? false) {
+    if (opts.online) {
+      this.showMenu("multiplayer");
+      this.connectOnline(opts.online.url, opts.online.name).catch((e: unknown) => {
+        console.error("[App] online connect failed", e);
+        this.dispatch({ type: "disconnected", message: e instanceof Error ? e.message : "Could not connect to the server." });
+      });
+    } else if (opts.skipMenu ?? false) {
       const wanted = opts.initialMapId ?? this._settings.lastMapId;
       const map = getMap(wanted) ?? getMap(DEFAULT_MAP_ID)!;
       if (map.id !== wanted) console.warn(`[App] unknown map "${wanted}", using "${map.id}"`);
@@ -162,12 +218,13 @@ export class App {
 
   private frame(): void {
     this.pollGamepad();
+    this._net?.update();
     const dt = Math.min(this.engine.getDeltaTime() / 1000, 0.1);
     let drew = false;
     if (this._session) {
       this._session.frame(dt);
       drew = true;
-    } else if (this._state.kind === "menu") {
+    } else if (this._state.kind === "menu" || this._state.kind === "lobby") {
       drew = this.backdrop?.frame?.(dt) ?? false;
     }
     // Nothing rendered (menu without a ready backdrop, loading): hide the canvas so it can never
@@ -200,10 +257,13 @@ export class App {
   private dispatch(event: AppEvent): void {
     const next = transition(this._state, event);
     if (next === this._state) return;
-    const wasMenu = this._state.kind === "menu";
+    const prev = this._state;
+    const wasMenu = prev.kind === "menu" || prev.kind === "lobby";
+    const isMenu = next.kind === "menu" || next.kind === "lobby";
     this._state = next;
-    if (next.kind === "menu" && !wasMenu) this.backdrop?.show(this._selectedMapId);
-    else if (next.kind !== "menu" && wasMenu) this.backdrop?.hide();
+    if (isMenu && !wasMenu) this.backdrop?.show(this.backdropMapId(next));
+    else if (!isMenu && wasMenu) this.backdrop?.hide();
+    else if (next.kind === "lobby" && prev.kind === "lobby" && next.lobby.mapId !== prev.lobby.mapId) this.backdrop?.show(this.backdropMapId(next));
     console.info("[App] state:", next.kind, "screen" in next ? next.screen : "");
     for (const cb of [...this.listeners]) cb(next);
   }
@@ -216,6 +276,7 @@ export class App {
   showMenu(screen: MenuScreen = "main"): void {
     this.raceToken++;
     this.disposeSession();
+    this.dropNet();
     this.dispatch({ type: "showMenu", screen });
   }
 
@@ -238,6 +299,7 @@ export class App {
         map,
         graphics: resolveGraphics(this._settings, this.offFlags),
         laps: setup.laps,
+        racers: this.racersOpt,
         assets: await this.getAssets(),
       });
     } catch (e) {
@@ -259,13 +321,13 @@ export class App {
 
   pause(): void {
     if (this._state.kind !== "race") return;
-    this._session?.setPaused(true);
+    if (this._state.setup.mode !== "multiplayer") this._session?.setPaused(true); // online the race keeps running
     this.dispatch({ type: "pause" });
   }
 
   resume(): void {
     if (this._state.kind !== "paused") return;
-    this._session?.setPaused(false);
+    if (this._state.setup.mode !== "multiplayer") this._session?.setPaused(false);
     this.dispatch({ type: "resume" });
   }
 
@@ -280,13 +342,155 @@ export class App {
   async restart(): Promise<void> {
     const s = this._state;
     if (s.kind !== "race" && s.kind !== "paused" && s.kind !== "results" && s.kind !== "loading") return;
+    if (s.setup.mode === "multiplayer") return; // online: the host starts the next race from the lobby
     await this.startRace(s.setup);
   }
 
   quitToMenu(): void {
     this.raceToken++;
     this.disposeSession();
+    this.dropNet();
     this.dispatch({ type: "quit" });
+  }
+
+  // ------------------------------------------------------------------ online
+
+  /** Connects to a server and enters its lobby. Rejects with a user-presentable error. */
+  async connectOnline(url: string, name: string): Promise<void> {
+    this.dropNet();
+    const lag = this.lagOpts;
+    const createTransport = (u: string): Transport => {
+      const ws = new WebSocketTransport(u);
+      return lag && (lag.lagMs > 0 || lag.jitterMs > 0 || lag.lossPercent > 0) ? new LagTransport(ws, lag) : ws;
+    };
+    const net = new NetClient({ createTransport, inputSource: () => this.netInputNow() });
+    this._net = net;
+    this.netUnsubs = [
+      net.on("lobby", (lobby) => this.onNetLobby(net, lobby)),
+      net.on("raceStart", () => void this.beginOnlineRace(net).catch((e) => console.error("[App] online race failed", e))),
+      net.on("result", (result) => {
+        if (this._net !== net) return;
+        this.dispatch({ type: "finish", result });
+      }),
+      net.on("error", (e) => {
+        if (this._net !== net || e.fatal) return; // fatal errors end in `close`/a rejected connect
+        this.dispatch({ type: "lobbyError", message: e.message });
+      }),
+      net.on("close", (e) => {
+        if (this._net !== net) return;
+        this.handleDisconnect(e.reason);
+      }),
+    ];
+    this.wireWindow();
+    try {
+      await net.connect(url, name);
+    } catch (e) {
+      if (this._net === net) this.dropNet();
+      throw e instanceof Error ? e : new Error(String(e));
+    }
+  }
+
+  /** Host: change the lobby's map / lap count (the server's lobby update confirms it). */
+  setOnlineLobby(mapId: string, laps: number): void {
+    this._net?.setLobby(mapId, laps);
+  }
+
+  /** Host: start the race. */
+  startOnline(): void {
+    this._net?.start();
+  }
+
+  /** Leaves the server and goes to the multiplayer menu. */
+  leaveOnline(): void {
+    this.raceToken++;
+    this.disposeSession();
+    this.dropNet();
+    this.dispatch({ type: "leaveOnline" });
+  }
+
+  /** Results -> lobby (the server has the lobby phase running or still has the race going for others). */
+  backToLobby(): void {
+    const net = this._net;
+    if (this._state.kind !== "results" || !net?.lobby || net.playerId === null) return;
+    this.raceToken++;
+    this.disposeSession();
+    this.dispatch({ type: "backToLobby", lobby: net.lobby, playerId: net.playerId });
+  }
+
+  private onNetLobby(net: NetClient, lobby: NonNullable<NetClient["lobby"]>): void {
+    if (this._net !== net || net.playerId === null) return;
+    const s = this._state;
+    if ((s.kind === "race" || s.kind === "paused" || s.kind === "loading") && lobby.phase === "lobby") {
+      // the race ended without a result for us: drop the session before the lobby shows
+      this.raceToken++;
+      this.disposeSession();
+    }
+    this.dispatch({ type: "lobbyUpdate", lobby, playerId: net.playerId });
+    if (this.autostart && net.isHost && lobby.phase === "lobby" && lobby.players.length >= 2) net.start();
+  }
+
+  private handleDisconnect(message: string): void {
+    this.raceToken++;
+    this.disposeSession();
+    this.dropNet();
+    this.dispatch({ type: "disconnected", message });
+  }
+
+  private netInputNow(): InputState {
+    if (this._state.kind !== "race") return NEUTRAL; // loading, pause overlay, results: neutral
+    const keys = this.netInput?.poll() ?? NEUTRAL;
+    // ?autodrive: the autopilot drives; the item and reset buttons still come from the keyboard/gamepad
+    if (this.autodrive && this._session)
+      return { ...this._session.viewAutopilotInput(), useItem: keys.useItem, reset: keys.reset };
+    return keys;
+  }
+
+  private async beginOnlineRace(net: NetClient): Promise<void> {
+    if (this._net !== net) return;
+    const token = ++this.raceToken;
+    this.disposeSession();
+    const setup: RaceSetup = { mapId: net.mapId, laps: net.laps, mode: "multiplayer" };
+    this.dispatch({ type: "startRace", setup });
+    const map = getMap(setup.mapId);
+    if (!map) {
+      this.dispatch({ type: "loadFailed" });
+      this.handleDisconnect(`The server chose a map this version does not have ("${setup.mapId}").`);
+      return;
+    }
+    this.netInput ??= new Input();
+    let session: RaceSession;
+    try {
+      session = await RaceSession.create({
+        engine: this.engine,
+        map,
+        graphics: resolveGraphics(this._settings, this.offFlags),
+        laps: setup.laps,
+        assets: await this.getAssets(),
+        replica: net,
+      });
+    } catch (e) {
+      if (token === this.raceToken && this._net === net) this.handleDisconnect("Could not load the race.");
+      throw e;
+    }
+    if (token !== this.raceToken || this._net !== net) {
+      session.dispose();
+      return;
+    }
+    this._session = session;
+    this.wireWindow();
+    this.dispatch({ type: "raceReady" });
+    net.ready();
+  }
+
+  /** Detaches and closes the online client (no events afterwards). */
+  private dropNet(): void {
+    for (const u of this.netUnsubs) u();
+    this.netUnsubs = [];
+    this._net?.leave();
+    this._net = null;
+    this.netInput?.dispose();
+    this.netInput = null;
+    this.wireWindow();
   }
 
   onSettingsChange(cb: (s: UserSettings) => void): () => void {
@@ -323,8 +527,9 @@ export class App {
             this.setCanvasShown(true); // a hidden pane drives frames by hand, bypassing the render loop
           },
           app: this,
+          ...(this._net ? { net: this._net } : {}),
         })
-      : { app: this };
+      : { app: this, ...(this._net ? { net: this._net } : {}) };
     (window as unknown as { __game: GameWindowApi }).__game = api;
   }
 }

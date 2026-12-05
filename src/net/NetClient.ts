@@ -1,0 +1,434 @@
+// NetClient: the online client. Talks the protocol over a Transport, tracks lobby/race state, keeps a snapshot buffer
+// and a smoothed server-tick estimate (ReplicaSource), and sends this player's inputs at a fixed per-tick cadence.
+// DOM-free: the Transport and the input source are handed in.
+import type { RaceResult } from "../app/AppState";
+import type { InputState } from "../types";
+import { INPUT_FUTURE_WINDOW, INPUT_REDUNDANCY, PROTOCOL_VERSION, TICK_RATE, decode, encode, toNetInput } from "./protocol";
+import type { ClientMessage, ErrorCode, LobbyInfo, NetInput, NetRacer, NetSnapshot, PlayerId } from "./protocol";
+import type { ReplicaSource } from "./replica";
+import type { Transport } from "./Transport";
+
+export interface NetClientEvents {
+  lobby: LobbyInfo;
+  raceStart: { mapId: string; laps: number };
+  result: RaceResult;
+  /** Server-reported error. `fatal`: the connection is (being) closed. */
+  error: { code: ErrorCode; message: string; fatal: boolean };
+  close: { reason: string };
+}
+
+export interface NetStats {
+  rttMs: number;
+  /** Input lead in ticks (base from RTT + bonus from late inputs). */
+  lead: number;
+  leadBonus: number;
+  /** Inputs the server reported as too late, cumulative. */
+  late: number;
+  snapshotsPerSec: number;
+  serverTick: number;
+  buffered: number;
+}
+
+export interface NetClientOptions {
+  createTransport: (url: string) => Transport;
+  /** Samples this player's input for a tick. Called once per tick that is sent. */
+  inputSource: () => InputState;
+  /** Wall clock, ms (injectable for tests). */
+  now?: () => number;
+}
+
+const FATAL: ReadonlySet<ErrorCode> = new Set<ErrorCode>(["version", "full", "kicked"]);
+const PING_INTERVAL_MS = 500;
+const TIMEOUT_MS = 6000;
+const CONNECT_TIMEOUT_MS = 8000;
+const SNAPSHOT_KEEP_TICKS = 120;
+/** Offset errors above this many ticks are jumped, below are slewed. */
+const JUMP_TICKS = 8;
+/** Clock slew limit: the estimate runs at most this fraction faster/slower than wall time. */
+const SLEW_RATE = 0.05;
+const MAX_LEAD_BONUS = 24;
+
+export class NetClient implements ReplicaSource {
+  private transport: Transport | null = null;
+  private readonly listeners: { [K in keyof NetClientEvents]: Set<(e: NetClientEvents[K]) => void> } = {
+    lobby: new Set(),
+    raceStart: new Set(),
+    result: new Set(),
+    error: new Set(),
+    close: new Set(),
+  };
+  private readonly now: () => number;
+  private _playerId: PlayerId | null = null;
+  private _lobby: LobbyInfo | null = null;
+  private _racers: readonly NetRacer[] = [];
+  private _myIndex = -1;
+  private _mapId = "";
+  private _laps = 0;
+  private _result: RaceResult | null = null;
+  private _racing = false;
+  private connected = false;
+  private closedFlag = false;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private lastRecv = 0;
+  private connectSettle: { resolve: () => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  // time sync
+  private rtt = 100;
+  private haveRtt = false;
+  private offset = 0; // serverTick = nowMs * TICK_RATE/1000 + offset
+  private targetOffset = 0;
+  private haveSync = false;
+  private lastTickCall = 0;
+  private syncEpoch = 0; // ignore pongs of pings sent before this local time
+
+  // snapshots
+  private snaps: NetSnapshot[] = [];
+  private recvTimes: number[] = [];
+
+  // input
+  private nextInputTick = -1;
+  private recent: NetInput[] = [];
+  private leadBonus = 0;
+  private lateSeen = 0;
+  private lastLateChange = 0;
+  private lastDecay = 0;
+
+  constructor(private readonly opts: NetClientOptions) {
+    this.now = opts.now ?? (() => Date.now());
+  }
+
+  // ------------------------------------------------------------------ ReplicaSource
+
+  get racers(): readonly NetRacer[] {
+    return this._racers;
+  }
+  get myIndex(): number {
+    return this._myIndex;
+  }
+  get mapId(): string {
+    return this._mapId;
+  }
+  get laps(): number {
+    return this._laps;
+  }
+  serverTick(): number {
+    const now = this.now();
+    if (!this.haveSync) return this.snaps.length ? this.snaps[this.snaps.length - 1]!.tick : 0;
+    const dt = Math.max(0, now - this.lastTickCall);
+    this.lastTickCall = now;
+    const maxStep = ((dt * TICK_RATE) / 1000) * SLEW_RATE;
+    this.offset += Math.max(-maxStep, Math.min(maxStep, this.targetOffset - this.offset));
+    return (now * TICK_RATE) / 1000 + this.offset;
+  }
+  snapshots(): readonly NetSnapshot[] {
+    return this.snaps;
+  }
+
+  // ------------------------------------------------------------------ state
+
+  get playerId(): PlayerId | null {
+    return this._playerId;
+  }
+  get lobby(): LobbyInfo | null {
+    return this._lobby;
+  }
+  get isHost(): boolean {
+    return this._lobby !== null && this._playerId !== null && this._lobby.hostId === this._playerId;
+  }
+  get lastResult(): RaceResult | null {
+    return this._result;
+  }
+  get isConnected(): boolean {
+    return this.connected && !this.closedFlag;
+  }
+
+  on<K extends keyof NetClientEvents>(event: K, cb: (e: NetClientEvents[K]) => void): () => void {
+    this.listeners[event].add(cb);
+    return () => this.listeners[event].delete(cb);
+  }
+
+  private emit<K extends keyof NetClientEvents>(event: K, payload: NetClientEvents[K]): void {
+    for (const cb of [...this.listeners[event]]) cb(payload);
+  }
+
+  stats(): NetStats {
+    const now = this.now();
+    const recent = this.recvTimes.filter((t) => now - t <= 2000);
+    return {
+      rttMs: this.rtt,
+      lead: this.leadTicks(),
+      leadBonus: this.leadBonus,
+      late: this.lateSeen,
+      snapshotsPerSec: recent.length / 2,
+      serverTick: this.haveSync ? this.serverTick() : 0,
+      buffered: this.snaps.length,
+    };
+  }
+
+  // ------------------------------------------------------------------ connection
+
+  /** Opens the connection; resolves once the server has welcomed us and sent the first lobby state. */
+  connect(url: string, name: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let transport: Transport;
+      try {
+        transport = this.opts.createTransport(url);
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
+        return;
+      }
+      this.transport = transport;
+      const timer = setTimeout(() => this.fail("Connection timed out"), CONNECT_TIMEOUT_MS);
+      this.connectSettle = { resolve, reject, timer };
+      transport.onOpen(() => {
+        this.connected = true;
+        this.lastRecv = this.now();
+        this.rawSend({ type: "hello", version: PROTOCOL_VERSION, name });
+        this.startPings();
+      });
+      transport.onMessage((text) => this.onText(text));
+      transport.onClose(() => this.handleClosed(this.connectSettle ? "Could not connect to the server" : "Connection to the server lost"));
+    });
+  }
+
+  /** Politely leaves and closes (no `close` event). */
+  leave(): void {
+    if (this.closedFlag) return;
+    if (this.connected) this.rawSend({ type: "leave" });
+    this.teardown();
+    this.transport?.close();
+  }
+
+  setLobby(mapId: string, laps: number): void {
+    this.rawSend({ type: "lobby", mapId, laps });
+  }
+  start(): void {
+    this.rawSend({ type: "start" });
+  }
+  /** The race scene is loaded: the server starts the countdown once every racer is ready. */
+  ready(): void {
+    this.rawSend({ type: "ready" });
+  }
+
+  private fail(reason: string): void {
+    if (this.closedFlag) return;
+    this.transport?.close();
+    this.handleClosed(reason);
+  }
+
+  private handleClosed(reason: string): void {
+    if (this.closedFlag) return;
+    this.teardown();
+    const settle = this.connectSettle;
+    if (settle) {
+      clearTimeout(settle.timer);
+      this.connectSettle = null;
+      settle.reject(new Error(this.fatalMessage ?? reason));
+      return;
+    }
+    this.emit("close", { reason: this.fatalMessage ?? reason });
+  }
+
+  private fatalMessage: string | null = null;
+
+  private teardown(): void {
+    this.closedFlag = true;
+    this.connected = false;
+    this._racing = false;
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = null;
+    const settle = this.connectSettle;
+    if (settle) clearTimeout(settle.timer);
+  }
+
+  private rawSend(msg: ClientMessage): void {
+    if (this.closedFlag || !this.transport) return;
+    this.transport.send(encode(msg));
+  }
+
+  // ------------------------------------------------------------------ incoming
+
+  private onText(text: string): void {
+    if (this.closedFlag) return;
+    const now = this.now();
+    this.lastRecv = now;
+    const msg = decode(text);
+    if (!msg) return;
+    switch (msg.type) {
+      case "welcome": {
+        const id = msg["playerId"];
+        if (typeof id === "number") this._playerId = id;
+        break;
+      }
+      case "lobby": {
+        const lobby = msg as unknown as LobbyInfo;
+        if (!Array.isArray(lobby.players)) return;
+        this._lobby = { players: lobby.players, hostId: lobby.hostId, mapId: lobby.mapId, laps: lobby.laps, phase: lobby.phase };
+        if (lobby.phase === "lobby") this._racing = false;
+        const settle = this.connectSettle;
+        if (settle) {
+          clearTimeout(settle.timer);
+          this.connectSettle = null;
+          settle.resolve();
+        }
+        this.emit("lobby", this._lobby);
+        break;
+      }
+      case "raceStart":
+        this.onRaceStart(msg as unknown as { mapId: string; laps: number; racers: NetRacer[]; startTick: number }, now);
+        break;
+      case "snapshot":
+        this.onSnapshot(msg as unknown as NetSnapshot, now);
+        break;
+      case "result":
+        this._racing = false;
+        this._result = msg["result"] as RaceResult;
+        this.emit("result", this._result);
+        break;
+      case "pong":
+        this.onPong(msg["t"], msg["tick"], now);
+        break;
+      case "error": {
+        const code = msg["code"] as ErrorCode;
+        const message = typeof msg["message"] === "string" ? msg["message"] : String(code);
+        const fatal = FATAL.has(code);
+        if (fatal) this.fatalMessage = message;
+        this.emit("error", { code, message, fatal });
+        if (fatal) this.fail(message);
+        break;
+      }
+    }
+  }
+
+  private onRaceStart(msg: { mapId: string; laps: number; racers: NetRacer[]; startTick: number }, now: number): void {
+    this._racers = msg.racers;
+    this._myIndex = msg.racers.findIndex((r) => r.playerId === this._playerId);
+    this._mapId = msg.mapId;
+    this._laps = msg.laps;
+    this._result = null;
+    this.snaps = [];
+    this.recvTimes = [];
+    this.recent = [];
+    this.nextInputTick = -1;
+    this.leadBonus = 0;
+    this.lateSeen = 0;
+    this._racing = true;
+    // Provisional sync: the race is at startTick now; pongs sent after this moment refine it.
+    this.syncEpoch = now;
+    this.syncedByPong = false;
+    this.haveSync = true;
+    this.lastTickCall = now;
+    this.offset = this.targetOffset = msg.startTick - (now * TICK_RATE) / 1000;
+    this.rawSend({ type: "ping", t: now });
+    this.emit("raceStart", { mapId: msg.mapId, laps: msg.laps });
+  }
+
+  private onSnapshot(s: NetSnapshot, now: number): void {
+    const last = this.snaps[this.snaps.length - 1];
+    if (last && s.tick <= last.tick) return;
+    this.snaps.push(s);
+    this.recvTimes.push(now);
+    if (this.recvTimes.length > 120) this.recvTimes.splice(0, this.recvTimes.length - 120);
+    const minTick = s.tick - SNAPSHOT_KEEP_TICKS;
+    let drop = 0;
+    while (drop < this.snaps.length - 1 && this.snaps[drop]!.tick < minTick) drop++;
+    if (drop) this.snaps.splice(0, drop);
+    // The server cannot be behind a state it already produced: hard floor on the estimate.
+    if (!this.haveSync) {
+      this.haveSync = true;
+      this.lastTickCall = now;
+      this.offset = this.targetOffset = s.tick - (now * TICK_RATE) / 1000;
+    } else {
+      const floor = s.tick - (now * TICK_RATE) / 1000;
+      if (this.targetOffset < floor) this.targetOffset = floor;
+      if (this.offset < floor) this.offset = floor;
+    }
+    // late inputs -> raise the lead
+    if (s.ack.late > this.lateSeen) {
+      this.leadBonus = Math.min(MAX_LEAD_BONUS, this.leadBonus + Math.min(4, s.ack.late - this.lateSeen) + 1);
+      this.lastLateChange = now;
+    }
+    this.lateSeen = s.ack.late;
+  }
+
+  private onPong(t: unknown, tick: unknown, now: number): void {
+    if (typeof t !== "number" || typeof tick !== "number") return;
+    if (t < this.syncEpoch) return;
+    const rtt = Math.max(0, now - t);
+    if (!this.haveRtt) {
+      this.rtt = rtt;
+      this.haveRtt = true;
+    } else {
+      this.rtt += (rtt - this.rtt) * 0.2;
+    }
+    // server tick at receipt ≈ pong.tick + half the RTT
+    const sampleOffset = tick + ((rtt / 2) * TICK_RATE) / 1000 - (now * TICK_RATE) / 1000;
+    if (!this.syncedByPong) {
+      this.syncedByPong = true;
+      this.offset = this.targetOffset = sampleOffset;
+      this.lastTickCall = now;
+      this.haveSync = true;
+      return;
+    }
+    // spiky samples (RTT well above the smoothed value) count less
+    const w = rtt > this.rtt * 1.5 + 10 ? 0.05 : 0.25;
+    const err = sampleOffset - this.targetOffset;
+    if (Math.abs(err) > JUMP_TICKS) {
+      this.targetOffset = this.offset = sampleOffset;
+      this.lastTickCall = now;
+    } else {
+      this.targetOffset += err * w;
+    }
+    // never below the newest snapshot
+    const newest = this.snaps[this.snaps.length - 1];
+    if (newest) {
+      const floor = newest.tick - (now * TICK_RATE) / 1000;
+      if (this.targetOffset < floor) this.targetOffset = floor;
+    }
+  }
+
+  private syncedByPong = false;
+
+  private startPings(): void {
+    const ping = (): void => {
+      const now = this.now();
+      if (now - this.lastRecv > TIMEOUT_MS) {
+        this.fail("Connection to the server timed out");
+        return;
+      }
+      this.rawSend({ type: "ping", t: now });
+    };
+    ping();
+    this.pingTimer = setInterval(ping, PING_INTERVAL_MS);
+  }
+
+  // ------------------------------------------------------------------ input
+
+  /** Input lead in ticks: half the RTT + margin + the late-input bonus, capped below the server's accepted future
+   *  window (a stalled link must not push inputs out of the window, where the server drops them all). */
+  private leadTicks(): number {
+    const lead = Math.ceil(((this.rtt / 2) * TICK_RATE) / 1000) + 2 + this.leadBonus;
+    return Math.min(lead, INPUT_FUTURE_WINDOW - 2);
+  }
+
+  /** Call every rendered frame: samples and sends the inputs of every tick that became due. */
+  update(): void {
+    if (!this._racing || !this.connected || !this.haveSync) return;
+    const now = this.now();
+    if (this.leadBonus > 0 && now - this.lastLateChange > 5000 && now - this.lastDecay > 2000) {
+      this.leadBonus--;
+      this.lastDecay = now;
+    }
+    const target = Math.floor(this.serverTick() + this.leadTicks());
+    if (this.nextInputTick < 0 || target - this.nextInputTick > 30) this.nextInputTick = target;
+    let sent = false;
+    while (this.nextInputTick <= target) {
+      this.recent.push(toNetInput(this.nextInputTick, this.opts.inputSource()));
+      this.nextInputTick++;
+      sent = true;
+    }
+    if (!sent) return;
+    if (this.recent.length > INPUT_REDUNDANCY) this.recent.splice(0, this.recent.length - INPUT_REDUNDANCY);
+    this.rawSend({ type: "input", inputs: this.recent });
+  }
+}

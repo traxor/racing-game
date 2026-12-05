@@ -165,6 +165,43 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   gates and wrong way. R resets to the last passed gate. Debug `teleport` resyncs the gate state unless
   `keepRaceState`.
 
+### Racers (multiplayer step 1: no networking yet)
+- A session has N racers (`RaceSessionOptions.racers: RacerSpec[]`, default one local racer) in grid order on
+  `Track.gridSpot(i)` (slot 0 = `map.spawn`), then the map's parked dummies. Car index = racers first, then dummies.
+- Control per racer: `local` (keyboard/gamepad), `autopilot` (bot), `external` (inputs pushed per tick:
+  `src/race/InputQueue.ts`, a missing tick repeats the last input: the server path). Rising edges (item, reset),
+  respawn at the car's own last gate, wreck respawn and the cool-down autopilot are per car.
+- The race ends when every human racer (local/external) has finished (no humans: every racer).
+- `viewCar` (camera, HUD, gates, fade, shake via `ctx.explosionAt`) is presentation only; null headless.
+- `Car.getState/setState` (`src/vehicle/CarState.ts`, plain JSON data) restore a car exactly; restore + replay is
+  bit-identical in one process (`stateRoundTrip`). `RaceManager.getCarState/setCarState` for the gate state (the
+  race-global `elapsed` is not in it yet). Only the very first run after a session is created differs by ~1e-5 m.
+- Browser: `?racers=N` adds N-1 autopilot bots.
+
+### Online multiplayer (step 2: authoritative server, no prediction yet)
+- Protocol: `src/net/protocol.ts` (JSON over WebSocket, `PROTOCOL_VERSION`). Clients send only `hello`, host-only
+  `lobby`/`start`, `ready`, `input` (the last 4 per-tick inputs, tagged with the server tick they are for), `ping`,
+  `leave`. The server validates everything (`src/server/validate.ts`: clamped values, tick window, rate limit,
+  violations -> kick); nothing but inputs can move a car.
+- Server: `npm run server` (port 8787, `--port`). `src/server/`: `wsServer.ts` (minimal RFC 6455 on `node:http`; the
+  `ws` package is not used), `GameServer.ts` (one room: lobby, host, late joiners wait), `ServerRace.ts` (headless
+  `RaceSession`, external racers, no dummies, real-time 60 Hz loop that never skips ticks, snapshot every 2 ticks with a
+  per-client ack, results per racer). After `raceStart` the server sends a grid snapshot and holds the countdown until
+  every racer sent `ready` (scene loaded) or 20 s passed. A player who leaves is retired (DNF, neutral input).
+- Client: `src/net/NetClient.ts` (time sync from pongs/snapshots, per-tick input sender with an adaptive lead,
+  snapshot buffer) implements `ReplicaSource` (`src/net/replica.ts`). `RaceSession` with `replica` runs no sim: cars
+  are kinematic proxies placed from snapshots interpolated 6 ticks (100 ms) behind (`src/net/Interpolator.ts`),
+  `RaycastVehicle.probe()` casts the wheel rays without forces so skid marks/particles work for every car, missiles
+  are `MissileVisual`s, explosions/pickups/race state/clock come from the snapshots, the HUD is unchanged.
+- App: Multiplayer -> Online (connect form, lobby; host picks map/laps), `AppState` `lobby`, results -> Back to lobby.
+  Pause online only opens the overlay. URL flags: `?server=ws://host:8787&name=X`, `?autodrive`, `?autostart`,
+  `?lag=&jitter=&loss=`, `?netstats`.
+- Checks: `npm run netsim` (in-process server + protocol bots over real sockets: bit-exact replay of the server race,
+  150 ms RTT link with stalls, cheat attempts, disconnect, lobby flow); `node scripts/replica-probe.mjs` (replica vs
+  authoritative session).
+- Next (step 3): predict the own car on the client (replay inputs from the last acked snapshot with
+  `Car.getState/setState`) so input latency is not RTT + 100 ms.
+
 ### Proposals for the contract files (not applied)
 - `EnvironmentTheme.envIntensity?: number` and `paintEnv?: number`: the per-HDR look table now lives in
   `Environment.ts` (`HDR_LOOKS`, keyed by file name); moving it into the theme would let each map own it.

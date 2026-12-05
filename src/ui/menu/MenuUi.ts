@@ -2,6 +2,8 @@
 // App.state and calls App methods; it owns no game state. Keyboard, mouse and gamepad navigation.
 import type { App } from "../../app/App";
 import type { AppState, MenuScreen, RaceResult, RaceSetup } from "../../app/AppState";
+import { DEFAULT_PORT, MIN_PLAYERS_TO_START } from "../../net/protocol";
+import type { LobbyInfo } from "../../net/protocol";
 import { MAPS, getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
 import { buildSettings } from "./settingsView";
@@ -16,7 +18,42 @@ import "./menu.css";
 export const GAME_TITLE = "VELOCITY STRIKE";
 export const BUILD_LABEL = `v0.2 · ${import.meta.env.MODE}`;
 
-const FOCUSABLE = "button:not([disabled]), input[type=range]:not([disabled])";
+const FOCUSABLE = "button:not([disabled]), input[type=range]:not([disabled]), input[type=text]:not([disabled])";
+const ONLINE_STORAGE_KEY = "racing-game.online";
+const MAX_NAME = 16;
+
+interface OnlinePrefs {
+  name: string;
+  url: string;
+}
+
+function loadOnlinePrefs(): OnlinePrefs {
+  const secure = typeof location !== "undefined" && location.protocol === "https:";
+  const host = typeof location !== "undefined" && location.hostname ? location.hostname : "localhost";
+  const prefs: OnlinePrefs = {
+    name: `Driver${100 + Math.floor(Math.random() * 900)}`,
+    url: `${secure ? "wss" : "ws"}://${host}:${DEFAULT_PORT}`,
+  };
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(ONLINE_STORAGE_KEY) ?? "null");
+    if (raw && typeof raw === "object") {
+      const r = raw as Partial<OnlinePrefs>;
+      if (typeof r.name === "string" && r.name.trim()) prefs.name = r.name.slice(0, MAX_NAME);
+      if (typeof r.url === "string" && r.url.trim()) prefs.url = r.url;
+    }
+  } catch {
+    /* storage unavailable or corrupt */
+  }
+  return prefs;
+}
+
+function saveOnlinePrefs(p: OnlinePrefs): void {
+  try {
+    localStorage.setItem(ONLINE_STORAGE_KEY, JSON.stringify(p));
+  } catch {
+    /* ignore */
+  }
+}
 const ARROWS: Record<string, Dir> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 
 export class MenuUi {
@@ -25,6 +62,10 @@ export class MenuUi {
   private screenKey = "";
   private settingsTab: "graphics" | "audio" | "controls" = "graphics";
   private spLaps: number;
+  private mpView: "tiles" | "connect" = "tiles";
+  private readonly online = loadOnlinePrefs();
+  private connecting = false;
+  private connectError = "";
   private visible = false;
   private shownAt = 0;
   private rafId = 0;
@@ -43,7 +84,7 @@ export class MenuUi {
     document.title = GAME_TITLE.replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => a + b.toLowerCase());
     window.addEventListener("keydown", this.onKeyDown, true);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
-    app.onStateChange((s) => this.render(s));
+    app.onStateChange((s) => this.render(s, s.kind === "lobby" && this.screenKey === "lobby"));
     this.render(app.state);
     this.rafId = requestAnimationFrame(this.padLoop);
   }
@@ -66,7 +107,10 @@ export class MenuUi {
     let screen: HTMLElement | null;
     switch (state.kind) {
       case "menu":
-        screen = this.menuScreen(state.screen);
+        screen = this.menuScreen(state.screen, state.notice);
+        break;
+      case "lobby":
+        screen = this.lobbyScreen(state.lobby, state.playerId, state.error);
         break;
       case "loading":
         screen = this.loadingScreen(state.setup);
@@ -75,7 +119,7 @@ export class MenuUi {
         screen = state.screen === "pause" ? this.pauseScreen() : this.settingsScreen(() => this.app.closePauseSettings(), true);
         break;
       case "results":
-        screen = this.resultsScreen(state.result);
+        screen = this.resultsScreen(state.result, state.setup.mode === "multiplayer");
         break;
       default:
         screen = null;
@@ -105,7 +149,7 @@ export class MenuUi {
     target?.focus({ preventScroll: false });
   }
 
-  private menuScreen(screen: MenuScreen): HTMLElement {
+  private menuScreen(screen: MenuScreen, notice?: string): HTMLElement {
     switch (screen) {
       case "singlePlayer":
         return this.singlePlayerScreen();
@@ -114,7 +158,7 @@ export class MenuUi {
       case "settings":
         return this.settingsScreen(() => this.app.showMenu("main"), false);
       default:
-        return this.mainScreen();
+        return this.mainScreen(notice);
     }
   }
 
@@ -149,16 +193,21 @@ export class MenuUi {
     );
   }
 
-  private mainScreen(): HTMLElement {
+  private mainScreen(notice?: string): HTMLElement {
     return h(
       "main",
       { class: "screen screen--main" },
-      h("div", { class: "main-left" }, this.wordmark(), h("p", { class: "tagline" }, "Combat racing. Real speed. No mercy.")),
+      h("div", { class: "main-left" }, this.wordmark(), h("p", { class: "tagline" }, "Combat racing. Real speed. No mercy."), notice ? h("p", { class: "notice", role: "alert" }, notice) : null),
       h(
         "nav",
         { class: "main-nav", "aria-label": "Main menu" },
         this.bigButton("Single Player", () => this.app.showMenu("singlePlayer"), { sub: "Race a map against the clock", primary: true, autofocus: true }),
-        this.bigButton("Multiplayer", () => this.app.showMenu("multiplayer"), { sub: "Split-screen and online" }),
+        this.bigButton(
+          "Multiplayer",
+          () => {
+            this.mpView = "tiles";
+            this.app.showMenu("multiplayer");
+          }, { sub: "Split-screen and online" }),
         this.bigButton("Settings", () => this.app.showMenu("settings"), { sub: "Graphics, audio, controls" }),
       ),
       h("div", { class: "build-label" }, BUILD_LABEL),
@@ -166,24 +215,156 @@ export class MenuUi {
   }
 
   private multiplayerScreen(): HTMLElement {
-    const tile = (title: string, text: string): HTMLElement =>
-      h(
-        "button",
-        { class: "tile", type: "button", disabled: true, "aria-disabled": "true" },
-        h("span", { class: "tile-title" }, title),
-        h("span", { class: "tile-text" }, text),
-        h("span", { class: "badge badge--soon" }, "Coming soon"),
-      );
+    if (this.mpView === "connect") return this.connectScreen();
+    const soon = h(
+      "button",
+      { class: "tile", type: "button", disabled: true, "aria-disabled": "true" },
+      h("span", { class: "tile-title" }, "Local split-screen"),
+      h("span", { class: "tile-text" }, "Two players, one screen."),
+      h("span", { class: "badge badge--soon" }, "Coming soon"),
+    );
+    const online = h(
+      "button",
+      { class: "tile tile--active", type: "button", "data-fid": "tile-online", "data-autofocus": true },
+      h("span", { class: "tile-title" }, "Online"),
+      h("span", { class: "tile-text" }, "Race friends over the internet."),
+    );
+    online.addEventListener("click", () => {
+      this.mpView = "connect";
+      this.connectError = "";
+      this.rerender();
+    });
     return h(
       "main",
       { class: "screen screen--panel" },
       this.header("Multiplayer", () => this.app.showMenu("main")),
+      h("div", { class: "panel" }, h("div", { class: "tiles" }, soon, online)),
+    );
+  }
+
+  private connectScreen(): HTMLElement {
+    const nameInput = h("input", { class: "text-input", type: "text", maxlength: String(MAX_NAME), value: this.online.name, "aria-label": "Name", "data-fid": "name", autocomplete: "off", spellcheck: "false" });
+    const urlInput = h("input", { class: "text-input text-input--wide", type: "text", value: this.online.url, "aria-label": "Server address", "data-fid": "server", autocomplete: "off", spellcheck: "false" });
+    const connect = this.button(this.connecting ? "Connecting…" : "Connect", () => doConnect(), "btn--primary", "connect");
+    connect.disabled = this.connecting;
+    const doConnect = (): void => {
+      if (this.connecting) return;
+      const name = nameInput.value.trim().slice(0, MAX_NAME);
+      const url = urlInput.value.trim();
+      this.online.name = name;
+      this.online.url = url;
+      if (!name) return this.failConnect("Enter a name.");
+      if (!/^wss?:\/\/\S+$/i.test(url)) return this.failConnect("The server address must start with ws:// or wss://.");
+      saveOnlinePrefs(this.online);
+      this.connecting = true;
+      this.connectError = "";
+      this.rerender();
+      this.app
+        .connectOnline(url, name)
+        .then(() => {
+          this.connecting = false;
+        })
+        .catch((e: unknown) => {
+          this.connecting = false;
+          this.failConnect(e instanceof Error && e.message ? e.message : "Could not connect to the server.");
+        });
+    };
+    for (const input of [nameInput, urlInput]) {
+      input.addEventListener("input", () => {
+        this.online.name = nameInput.value;
+        this.online.url = urlInput.value;
+      });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") doConnect();
+      });
+    }
+    nameInput.disabled = urlInput.disabled = this.connecting;
+    return h(
+      "main",
+      { class: "screen screen--panel" },
+      this.header("Online", () => {
+        this.mpView = "tiles";
+        this.rerender();
+      }),
       h(
         "div",
         { class: "panel" },
-        h("div", { class: "tiles" }, tile("Local split-screen", "Two players, one screen."), tile("Online", "Race friends over the internet.")),
-        h("p", { class: "hint" }, "Multiplayer is not available yet."),
+        h(
+          "div",
+          { class: "options" },
+          h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Name"), nameInput),
+          h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Server", h("span", { class: "opt-note" }, "Address of a running game server")), urlInput),
+        ),
+        this.connectError ? h("p", { class: "notice", role: "alert" }, this.connectError) : null,
+        h("div", { class: "row-actions row-actions--end" }, connect),
       ),
+    );
+  }
+
+  private failConnect(message: string): void {
+    this.connectError = message;
+    this.rerender();
+  }
+
+  private lobbyScreen(lobby: LobbyInfo, playerId: number, error?: string): HTMLElement {
+    const isHost = lobby.hostId === playerId;
+    const racing = lobby.phase === "race";
+    const map = getMap(lobby.mapId) ?? MAPS[0]!;
+    const rows = lobby.players.map((p) =>
+      h(
+        "li",
+        { class: `player${p.id === playerId ? " player--you" : ""}` },
+        h("span", { class: "player-name" }, p.name),
+        p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
+        p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
+        racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,
+      ),
+    );
+    const settings: (HTMLElement | null)[] = [];
+    if (isHost) {
+      settings.push(
+        h("div", { class: "cards", role: "radiogroup", "aria-label": "Track" }, ...MAPS.map((m) => this.mapCard(m, m.id === map.id, () => this.app.setOnlineLobby(m.id, m.defaultLaps)))),
+        h(
+          "div",
+          { class: "options" },
+          h(
+            "div",
+            { class: "opt-row" },
+            h("span", { class: "opt-label" }, "Laps"),
+            segmented({ fid: "laps", label: "Laps", options: [1, 2, 3, 4, 5].map((n) => ({ value: n, label: String(n) })), value: lobby.laps, onPick: (n) => this.app.setOnlineLobby(map.id, n) }),
+          ),
+        ),
+      );
+    } else {
+      settings.push(
+        h("div", { class: "cards cards--single" }, this.mapCard(map, true)),
+        h("div", { class: "options" }, h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Laps"), h("span", { class: "opt-value" }, String(lobby.laps)))),
+      );
+    }
+    const enough = lobby.players.length >= MIN_PLAYERS_TO_START;
+    let foot: HTMLElement;
+    if (isHost) {
+      foot = this.bigButton("Start Race", () => this.app.startOnline(), { primary: true, autofocus: true, fid: "start", sub: !enough ? "Waiting for more players" : racing ? "A race is still running" : undefined });
+      foot.classList.add("start-btn");
+      (foot as HTMLButtonElement).disabled = !enough || racing;
+    } else {
+      foot = h("span", { class: "hint hint--foot" }, racing ? "A race is in progress. You join the next one." : "Waiting for the host to start the race…");
+    }
+    return h(
+      "main",
+      { class: "screen screen--panel" },
+      this.header("Online Lobby", () => this.app.leaveOnline()),
+      h(
+        "div",
+        { class: "panel panel--scroll" },
+        h("div", { class: "section-label" }, `Players (${lobby.players.length})`),
+        h("ul", { class: "players" }, ...rows),
+        h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
+        ...settings,
+        racing && isHost ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.") : null,
+        error ? h("p", { class: "notice", role: "alert" }, error) : null,
+      ),
+      h("footer", { class: "screen-foot screen-foot--split" }, this.button("Leave", () => this.app.leaveOnline(), "", "leave"), foot),
     );
   }
 
@@ -227,12 +408,14 @@ export class MenuUi {
     );
   }
 
-  private mapCard(map: MapDefinition, selected: boolean): HTMLElement {
+  /** `onPick` overrides the single player behaviour; without it and without `readOnly` the card selects the map. */
+  private mapCard(map: MapDefinition, selected: boolean, onPick?: () => void): HTMLElement {
+    const readOnly = onPick === undefined && this.app.state.kind === "lobby";
     const canvas = h("canvas", { class: "card-thumb", width: "480", height: "270", "aria-hidden": "true" });
     drawTrackPreview(canvas, map);
     const card = h(
       "button",
-      { class: `card${selected ? " card--selected" : ""}`, type: "button", role: "radio", "aria-checked": String(selected), "data-fid": `map:${map.id}` },
+      { class: `card${selected ? " card--selected" : ""}`, type: "button", role: "radio", "aria-checked": String(selected), "data-fid": `map:${map.id}`, disabled: readOnly },
       canvas,
       h(
         "span",
@@ -243,6 +426,7 @@ export class MenuUi {
       ),
     );
     card.addEventListener("click", () => {
+      if (onPick) return onPick();
       if (map.id !== this.app.selectedMapId) {
         this.spLaps = map.defaultLaps;
         this.app.selectMap(map.id);
@@ -277,26 +461,28 @@ export class MenuUi {
   }
 
   private pauseScreen(): HTMLElement {
+    const online = this.app.state.kind === "paused" && this.app.state.setup.mode === "multiplayer";
     return h(
       "main",
       { class: "screen screen--center" },
       h(
         "div",
         { class: "panel panel--narrow", role: "dialog", "aria-modal": "true", "aria-labelledby": "pause-title" },
-        h("h2", { class: "dialog-title", id: "pause-title" }, "Paused"),
+        h("h2", { class: "dialog-title", id: "pause-title" }, online ? "Menu" : "Paused"),
+        online ? h("p", { class: "hint hint--top" }, "The race keeps running while this menu is open.") : null,
         h(
           "div",
           { class: "stack" },
           this.bigButton("Resume", () => this.app.resume(), { primary: true, autofocus: true }),
-          this.bigButton("Restart", () => void this.app.restart()),
+          online ? null : this.bigButton("Restart", () => void this.app.restart()),
           this.bigButton("Settings", () => this.app.openPauseSettings()),
-          this.bigButton("Quit to Menu", () => this.app.quitToMenu()),
+          this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
         ),
       ),
     );
   }
 
-  private resultsScreen(result: RaceResult): HTMLElement {
+  private resultsScreen(result: RaceResult, online: boolean): HTMLElement {
     const best = bestLapIndex(result.lapTimes);
     const rec = result.record;
     const lapRows = result.lapTimes.map((t, i) =>
@@ -351,13 +537,13 @@ export class MenuUi {
           h("thead", {}, h("tr", {}, h("th", {}, "Pos"), h("th", {}, "Driver"), h("th", {}, "Time"), h("th", {}, "Best lap"), h("th", {}, "Gap"))),
           h("tbody", {}, ...standRows),
         ),
-        h("div", { class: "section-label" }, "Your laps"),
-        h("table", { class: "laps" }, h("tbody", {}, ...lapRows)),
+        lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
+        lapRows.length ? h("table", { class: "laps" }, h("tbody", {}, ...lapRows)) : null,
         h(
           "div",
           { class: "row-actions" },
-          this.button("Restart", () => void this.app.restart(), "btn--primary", "restart"),
-          this.button("Back to Menu", () => this.app.quitToMenu(), "", "menu"),
+          online ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby") : this.button("Restart", () => void this.app.restart(), "btn--primary", "restart"),
+          this.button(online ? "Leave" : "Back to Menu", () => this.app.quitToMenu(), "", "menu"),
         ),
       ),
     );
@@ -378,7 +564,11 @@ export class MenuUi {
 
   private back(): void {
     const s = this.app.state;
-    if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
+    if (s.kind === "lobby") this.app.leaveOnline();
+    else if (s.kind === "menu" && s.screen === "multiplayer" && this.mpView === "connect" && !this.connecting) {
+      this.mpView = "tiles";
+      this.rerender();
+    } else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
     else if (s.kind === "paused") {
       if (s.screen === "settings") this.app.closePauseSettings();
       else this.app.resume();
@@ -414,6 +604,8 @@ export class MenuUi {
       return;
     }
     const dir = ARROWS[e.key];
+    // text fields keep their own keys (typing, caret, Enter); only Up/Down/Tab navigate away
+    if (t instanceof HTMLInputElement && t.type === "text" && e.key !== "Tab" && dir !== "up" && dir !== "down") return;
     if (dir) {
       this.root.classList.add("using-nav");
       // sliders use left/right for their value

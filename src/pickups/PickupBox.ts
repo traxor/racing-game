@@ -66,11 +66,24 @@ export class PickupBox {
     this.ctx.particles?.pickupBurst(this.cube.getAbsolutePosition());
   }
 
-  update(dt: number): void {
+  /** Spin/bob of the cube (presentation only). */
+  animate(dt: number): void {
     this.spin += dt * TUNING.pickup.spinSpeed;
     this.cube.rotation.y = this.spin;
     this.cube.rotation.x = 0.4;
     this.cube.position.y = TUNING.pickup.hoverHeight + TUNING.pickup.size * 0.5 + Math.sin(this.spin * 2) * 0.12;
+  }
+
+  /** Replica: show the server's active flag (burst when the box was just taken). */
+  setActive(active: boolean): void {
+    if (active === this._active) return;
+    this._active = active;
+    this.cube.setEnabled(active);
+    if (!active) this.ctx.particles?.pickupBurst(this.cube.getAbsolutePosition());
+  }
+
+  update(dt: number): void {
+    this.animate(dt);
     if (!this._active) {
       this.respawnLeft -= dt;
       if (this.respawnLeft <= 0) {

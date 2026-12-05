@@ -1,0 +1,361 @@
+/// <reference types="node" />
+// ServerRace: one authoritative online race. Runs a headless RaceSession at a real-time 60 Hz, accepts per-tick
+// inputs from the players (validated, windowed, rate limited), and broadcasts a snapshot every SNAPSHOT_EVERY ticks.
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { getMap } from "../maps";
+import {
+  INPUT_FUTURE_WINDOW,
+  INPUT_PAST_WINDOW,
+  MAX_INPUTS_PER_SECOND,
+  READY_TIMEOUT_MS,
+  SNAPSHOT_EVERY,
+  TICK_RATE,
+  fromNetInput,
+} from "../net/protocol";
+import type { NetInput, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
+import type { RaceCarState } from "../race/RaceManager";
+import { RaceSession } from "../race/RaceSession";
+import type { InputState, RacerSpec } from "../types";
+import type { CarState } from "../vehicle/CarState";
+
+const TICK_MS = 1000 / TICK_RATE;
+/** More than this many ticks behind (0.25 s): run this many and shift the schedule instead of spiralling. */
+const MAX_CATCHUP_TICKS = 15;
+/** Every this many snapshots carry the full race state of every racer (late-join / loss recovery). */
+const FULL_RACE_EVERY = 30;
+/** After the result is sent the race keeps running this long (cool-down laps on screen), then ends. */
+const FINISH_LINGER_MS = 1500;
+/** A client whose socket buffer grows past this is not keeping up and gets dropped. */
+export const MAX_BUFFERED_BYTES = 1 << 20;
+
+/** Linear paint albedo by grid slot (deep, saturated, like the sim's racer colours). */
+const PLAYER_COLORS: [number, number, number][] = [
+  [0.012, 0.08, 0.55],
+  [0.6, 0.04, 0.03],
+  [0.75, 0.75, 0.72],
+  [0.8, 0.6, 0.02],
+  [0.02, 0.35, 0.38],
+  [0.35, 0.04, 0.45],
+  [0.05, 0.4, 0.12],
+  [0.5, 0.12, 0.02],
+];
+
+export interface ServerRacePlayer {
+  id: PlayerId;
+  name: string;
+  /** Delivers a server message to this player (GameServer encodes it). */
+  send(msg: ServerMessage): void;
+}
+
+export interface ServerRaceOptions {
+  engine: AbstractEngine;
+  wasmBinary: ArrayBuffer;
+  mapId: string;
+  laps: number;
+  players: readonly ServerRacePlayer[];
+  /** Keep a copy of the applied inputs of every tick (netsim replay). */
+  recordInputs?: boolean;
+  /** Called once when the race is over (result sent and lingered, or every player left). */
+  onEnd(race: ServerRace): void;
+  /** Called after every sim tick with the tick number that just ran and performance.now(). */
+  onTick?(tick: number, nowMs: number): void;
+  log?(msg: string): void;
+}
+
+export interface InputStats {
+  /** Newest input tick accepted from the player (-1: none yet). */
+  lastInputTick: number;
+  /** Inputs that arrived after their tick had already run (dropped by the queue). */
+  late: number;
+  /** Entries accepted into the queue. */
+  accepted: number;
+  /** Entries outside the tick window (dropped). */
+  outOfWindow: number;
+  /** Entries dropped by the rate limit. */
+  rateLimited: number;
+}
+
+export interface PushResult {
+  /** The message exceeded the rate limit (the caller counts a violation). */
+  rateLimited: boolean;
+}
+
+interface PlayerSlot {
+  player: ServerRacePlayer;
+  index: number;
+  gone: boolean;
+  /** Reported ready (race loaded). */
+  ready: boolean;
+  stats: InputStats;
+  /** Sliding 1 s window of accepted entry counts: [timeMs, entries]. */
+  window: [number, number][];
+  windowCount: number;
+}
+
+export class ServerRace {
+  static async create(opts: ServerRaceOptions): Promise<ServerRace> {
+    const map = getMap(opts.mapId);
+    if (!map) throw new Error(`unknown map "${opts.mapId}"`);
+    const racers: RacerSpec[] = opts.players.map((p, i) => ({
+      name: p.name,
+      control: "external",
+      color: PLAYER_COLORS[i % PLAYER_COLORS.length]!,
+    }));
+    const session = await RaceSession.create({
+      engine: opts.engine,
+      map,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: opts.wasmBinary,
+      laps: opts.laps,
+      racers,
+      dummies: false,
+    });
+    session.restartRace({ countdown: true });
+    return new ServerRace(opts, session, racers);
+  }
+
+  readonly session: RaceSession;
+  readonly mapId: string;
+  readonly laps: number;
+  readonly racers: NetRacer[];
+  /** Applied inputs per ticks run (index = tick), when `recordInputs` is on. */
+  readonly recorded: InputState[][] = [];
+  /** Racer states at the moment the race stopped (netsim replay comparison). */
+  finalStates: CarState[] = [];
+  /** Number of sim ticks run. */
+  ticksRun = 0;
+  /** Largest number of ticks run back to back in one loop iteration (1 in normal operation). */
+  maxBurst = 0;
+  /** Times the schedule was shifted because the loop fell too far behind. */
+  scheduleShifts = 0;
+  /** Set when the race ended because everybody left or it was stopped, not by finishing. */
+  aborted = false;
+  finished = false;
+
+  private readonly slots: PlayerSlot[];
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private nextTickAt = 0;
+  private running = false;
+  private stopped = false;
+  private snapshotCount = 0;
+  private prevSerial: number[];
+  private lingerTimer: ReturnType<typeof setTimeout> | null = null;
+  private readyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private constructor(
+    private readonly opts: ServerRaceOptions,
+    session: RaceSession,
+    specs: readonly RacerSpec[],
+  ) {
+    this.session = session;
+    this.mapId = opts.mapId;
+    this.laps = opts.laps;
+    this.racers = opts.players.map((p, i) => ({
+      index: i,
+      playerId: p.id,
+      name: p.name,
+      color: specs[i]!.color!,
+    }));
+    this.slots = opts.players.map((player, index) => ({
+      player,
+      index,
+      gone: false,
+      ready: false,
+      stats: { lastInputTick: -1, late: 0, accepted: 0, outOfWindow: 0, rateLimited: 0 },
+      window: [],
+      windowCount: 0,
+    }));
+    this.prevSerial = this.racers.map(() => -1);
+    session.onFinished.add(() => this.onFinished());
+  }
+
+  /** Sends raceStart and a grid snapshot to every player; the real-time loop (and so the countdown) starts once
+   *  every player reported ready (markReady) or READY_TIMEOUT_MS passed. */
+  start(): void {
+    const msg: ServerMessage = {
+      type: "raceStart",
+      mapId: this.mapId,
+      laps: this.laps,
+      racers: this.racers,
+      startTick: this.session.currentTick,
+    };
+    for (const s of this.slots) if (!s.gone) s.player.send(msg);
+    this.broadcastSnapshot();
+    this.readyTimer = setTimeout(() => this.beginLoop(), READY_TIMEOUT_MS);
+  }
+
+  /** A player's client finished loading the race. */
+  markReady(playerId: PlayerId): void {
+    const slot = this.slots.find((s) => s.player.id === playerId);
+    if (slot) slot.ready = true;
+    this.maybeBegin();
+  }
+
+  private maybeBegin(): void {
+    if (!this.running && !this.stopped && this.slots.every((s) => s.gone || s.ready)) this.beginLoop();
+  }
+
+  private beginLoop(): void {
+    if (this.running || this.stopped) return;
+    if (this.readyTimer) clearTimeout(this.readyTimer);
+    this.readyTimer = null;
+    this.running = true;
+    this.nextTickAt = performance.now() + TICK_MS;
+    this.schedule();
+  }
+
+  get playerCount(): number {
+    return this.slots.filter((s) => !s.gone).length;
+  }
+
+  statsFor(playerId: PlayerId): InputStats | null {
+    return this.slots.find((s) => s.player.id === playerId)?.stats ?? null;
+  }
+
+  /** The server tick right now, fractional between ticks (for pongs). */
+  serverTickNow(): number {
+    const base = this.session.currentTick;
+    if (!this.running) return base;
+    const frac = 1 - (this.nextTickAt - performance.now()) / TICK_MS;
+    return base + Math.min(1, Math.max(0, frac));
+  }
+
+  /** Validated input entries from a player. Returns whether the rate limit was exceeded. */
+  pushInputs(playerId: PlayerId, inputs: readonly NetInput[]): PushResult {
+    const slot = this.slots.find((s) => s.player.id === playerId);
+    if (!slot || slot.gone || this.stopped) return { rateLimited: false };
+    const now = performance.now();
+    while (slot.window.length > 0 && now - slot.window[0]![0] > 1000) slot.windowCount -= slot.window.shift()![1];
+    const room = Math.max(0, MAX_INPUTS_PER_SECOND - slot.windowCount);
+    const take = Math.min(room, inputs.length);
+    const rateLimited = take < inputs.length;
+    if (take > 0) {
+      slot.window.push([now, take]);
+      slot.windowCount += take;
+    }
+    if (rateLimited) slot.stats.rateLimited += inputs.length - take;
+    const cur = this.session.currentTick;
+    for (let k = 0; k < take; k++) {
+      const e = inputs[k]!;
+      if (e.tick < cur - INPUT_PAST_WINDOW || e.tick > cur + INPUT_FUTURE_WINDOW) {
+        slot.stats.outOfWindow++;
+        continue;
+      }
+      const isNew = e.tick > slot.stats.lastInputTick;
+      if (isNew) {
+        // the queue drops ticks already taken; count only first sightings (redundant repeats are not "late")
+        if (e.tick < cur) slot.stats.late++;
+        slot.stats.lastInputTick = e.tick;
+      }
+      this.session.pushInput(slot.index, e.tick, fromNetInput(e));
+      slot.stats.accepted++;
+    }
+    return { rateLimited };
+  }
+
+  /** A player left: their racer retires (DNF) and receives nothing more. */
+  removePlayer(playerId: PlayerId): void {
+    const slot = this.slots.find((s) => s.player.id === playerId);
+    if (!slot || slot.gone) return;
+    slot.gone = true;
+    if (!this.stopped) this.session.retireRacer(slot.index);
+    if (this.playerCount === 0) this.stop(true);
+    else this.maybeBegin();
+  }
+
+  /** Stops the loop, captures the final car states and disposes the session. Idempotent. */
+  stop(aborted = false): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.running = false;
+    this.aborted = aborted && !this.finished;
+    if (this.timer) clearTimeout(this.timer);
+    if (this.lingerTimer) clearTimeout(this.lingerTimer);
+    if (this.readyTimer) clearTimeout(this.readyTimer);
+    this.finalStates = this.session.racers.map((c) => c.getState());
+    this.session.dispose();
+    this.opts.onEnd(this);
+  }
+
+  // ------------------------------------------------------------------ loop
+
+  private schedule(): void {
+    if (this.stopped) return;
+    const delay = Math.max(0, this.nextTickAt - performance.now());
+    this.timer = setTimeout(() => this.loop(), delay);
+  }
+
+  private loop(): void {
+    if (this.stopped) return;
+    let now = performance.now();
+    let burst = 0;
+    while (this.nextTickAt <= now && !this.stopped) {
+      if (burst >= MAX_CATCHUP_TICKS) {
+        // too far behind: do not spiral, shift the schedule to "now"
+        this.nextTickAt = now;
+        this.scheduleShifts++;
+        break;
+      }
+      this.runTick();
+      burst++;
+      this.nextTickAt += TICK_MS;
+      now = performance.now();
+    }
+    if (burst > this.maxBurst) this.maxBurst = burst;
+    this.schedule();
+  }
+
+  private runTick(): void {
+    const tick = this.session.currentTick;
+    this.session.stepTick();
+    this.ticksRun++;
+    if (this.opts.recordInputs) this.recorded.push(this.session.appliedInputs.map((i) => ({ ...i })));
+    this.opts.onTick?.(tick, performance.now());
+    if (this.stopped) return;
+    if (this.session.currentTick % SNAPSHOT_EVERY === 0) this.broadcastSnapshot();
+  }
+
+  private broadcastSnapshot(): void {
+    const world = this.session.captureNet();
+    const first = this.snapshotCount === 0;
+    const full = first || this.snapshotCount % FULL_RACE_EVERY === 0;
+    this.snapshotCount++;
+    const race: (RaceCarState | null)[] = world.raceStates.map((st, i) => {
+      const serial = world.racers[i]!.serial;
+      const changed = serial !== this.prevSerial[i];
+      this.prevSerial[i] = serial;
+      return full || changed ? st : null;
+    });
+    const hasRace = race.some((r) => r !== null);
+    for (const s of this.slots) {
+      if (s.gone) continue;
+      const snap: NetSnapshot = {
+        type: "snapshot",
+        tick: world.tick,
+        ack: { lastInputTick: s.stats.lastInputTick, late: s.stats.late },
+        clock: world.clock,
+        cars: world.cars,
+        racers: world.racers,
+        pickups: world.pickups,
+        missiles: world.missiles,
+        events: world.events,
+      };
+      if (hasRace) snap.race = race;
+      s.player.send(snap);
+    }
+  }
+
+  private onFinished(): void {
+    if (this.finished || this.stopped) return;
+    this.finished = true;
+    for (const s of this.slots) {
+      if (s.gone) continue;
+      const result = this.session.resultFor(s.index);
+      if (result) s.player.send({ type: "result", result });
+    }
+    this.opts.log?.(`race finished after ${this.ticksRun} ticks`);
+    this.lingerTimer = setTimeout(() => this.stop(false), FINISH_LINGER_MS);
+  }
+}

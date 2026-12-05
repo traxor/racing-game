@@ -1,0 +1,282 @@
+/// <reference types="node" />
+// Minimal RFC 6455 WebSocket server on node:http + node:crypto (the `ws` package is not a dependency).
+// Supports what the game needs: the upgrade handshake, masked client text frames (16/64-bit lengths, continuation
+// frames), ping/pong, the close handshake and size limits. Server frames are unmasked text frames.
+// Node only; GameServer talks to the WsConnection interface and never to sockets.
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
+import type { Duplex } from "node:stream";
+import { MAX_CLIENT_MESSAGE_BYTES } from "../net/protocol";
+
+const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+/** What GameServer needs from a client connection (sockets, or an in-memory pair in tests). */
+export interface WsConnection {
+  readonly id: number;
+  /** Sends one text message (no-op once closed). */
+  send(text: string): void;
+  /** Starts the close handshake (default code 1000). */
+  close(code?: number): void;
+  /** One complete text message. */
+  onMessage(cb: (text: string) => void): void;
+  /** Fired once when the connection is gone (either side). */
+  onClose(cb: (code: number) => void): void;
+  /** Protocol-level misbehaviour (binary frame, bad frame); the connection may stay open for binary frames. */
+  onViolation(cb: (reason: string) => void): void;
+  /** Bytes queued for sending but not yet written to the network. */
+  readonly bufferedBytes: number;
+}
+
+export interface WsServer {
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+let nextConnId = 1;
+
+/** Buffer.concat, spelled out: @types/node 20's Buffer does not satisfy TypeScript 7's Uint8Array. */
+function concat(parts: readonly Buffer[]): Buffer {
+  let n = 0;
+  for (const p of parts) n += p.length;
+  const out = Buffer.alloc(n);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p as unknown as Uint8Array, off);
+    off += p.length;
+  }
+  return out;
+}
+
+/** Encodes one unmasked server frame. */
+export function encodeFrame(opcode: number, payload: Buffer): Buffer {
+  const len = payload.length;
+  let head: Buffer;
+  if (len < 126) {
+    head = Buffer.from([0x80 | opcode, len]);
+  } else if (len < 65536) {
+    head = Buffer.alloc(4);
+    head[0] = 0x80 | opcode;
+    head[1] = 126;
+    head.writeUInt16BE(len, 2);
+  } else {
+    head = Buffer.alloc(10);
+    head[0] = 0x80 | opcode;
+    head[1] = 127;
+    head.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return concat([head, payload]);
+}
+
+class SocketConnection implements WsConnection {
+  readonly id = nextConnId++;
+  private buf: Buffer = Buffer.alloc(0);
+  private fragments: Buffer[] = [];
+  private fragmentBytes = 0;
+  private closing = false;
+  private closed = false;
+  private messageCb: (text: string) => void = () => {};
+  private closeCb: (code: number) => void = () => {};
+  private violationCb: (reason: string) => void = () => {};
+  private closeCode = 1006;
+  private closeTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly decoder = new TextDecoder("utf-8", { fatal: true });
+
+  constructor(private readonly socket: Duplex & { setNoDelay?: (v: boolean) => void; writableLength: number }) {
+    socket.setNoDelay?.(true);
+    socket.on("data", (chunk: Buffer) => this.feed(chunk));
+    socket.on("error", () => socket.destroy());
+    // the peer went away without a close frame (process killed, tab closed): Node keeps an upgraded socket
+    // half-open after the FIN, so 'close' would never fire on its own
+    socket.on("end", () => socket.destroy());
+    socket.on("close", () => this.finish());
+  }
+
+  get bufferedBytes(): number {
+    return this.socket.writableLength;
+  }
+
+  onMessage(cb: (text: string) => void): void {
+    this.messageCb = cb;
+  }
+  onClose(cb: (code: number) => void): void {
+    this.closeCb = cb;
+  }
+  onViolation(cb: (reason: string) => void): void {
+    this.violationCb = cb;
+  }
+
+  send(text: string): void {
+    if (this.closing || this.closed) return;
+    this.socket.write(encodeFrame(1, Buffer.from(text, "utf8")));
+  }
+
+  close(code = 1000): void {
+    if (this.closing || this.closed) return;
+    this.closing = true;
+    this.closeCode = code;
+    const payload = Buffer.alloc(2);
+    payload.writeUInt16BE(code, 0);
+    this.socket.write(encodeFrame(8, payload));
+    // Wait briefly for the peer's close frame, then drop the TCP connection.
+    this.closeTimer = setTimeout(() => this.socket.destroy(), 1000);
+    this.closeTimer.unref();
+  }
+
+  private finish(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.closing = true;
+    if (this.closeTimer) clearTimeout(this.closeTimer);
+    this.closeCb(this.closeCode);
+  }
+
+  private fail(code: number, reason: string): void {
+    this.violationCb(reason);
+    this.close(code);
+    this.buf = Buffer.alloc(0);
+  }
+
+  private feed(chunk: Buffer): void {
+    if (this.closing || this.closed) return;
+    this.buf = this.buf.length === 0 ? chunk : concat([this.buf, chunk]);
+    while (!this.closing && this.parseFrame()) {
+      /* keep parsing */
+    }
+  }
+
+  /** Parses and handles one complete frame from the buffer; false when more bytes are needed. */
+  private parseFrame(): boolean {
+    const b = this.buf;
+    if (b.length < 2) return false;
+    const fin = (b[0]! & 0x80) !== 0;
+    const rsv = b[0]! & 0x70;
+    const opcode = b[0]! & 0x0f;
+    const masked = (b[1]! & 0x80) !== 0;
+    let len = b[1]! & 0x7f;
+    let off = 2;
+    if (rsv !== 0) return (this.fail(1002, "reserved bits"), false);
+    if (!masked) return (this.fail(1002, "unmasked client frame"), false);
+    if (len === 126) {
+      if (b.length < 4) return false;
+      len = b.readUInt16BE(2);
+      off = 4;
+    } else if (len === 127) {
+      if (b.length < 10) return false;
+      const big = b.readBigUInt64BE(2);
+      if (big > BigInt(MAX_CLIENT_MESSAGE_BYTES)) return (this.fail(1009, "frame too large"), false);
+      len = Number(big);
+      off = 10;
+    }
+    const isControl = opcode >= 8;
+    if (isControl && (len > 125 || !fin)) return (this.fail(1002, "bad control frame"), false);
+    if (!isControl && this.fragmentBytes + len > MAX_CLIENT_MESSAGE_BYTES)
+      return (this.fail(1009, "message too large"), false);
+    if (b.length < off + 4 + len) return false;
+    const mask = b.subarray(off, off + 4);
+    const payload = Buffer.alloc(len);
+    for (let i = 0; i < len; i++) payload[i] = b[off + 4 + i]! ^ mask[i & 3]!;
+    this.buf = b.subarray(off + 4 + len);
+    this.handleFrame(fin, opcode, payload);
+    return true;
+  }
+
+  private handleFrame(fin: boolean, opcode: number, payload: Buffer): void {
+    switch (opcode) {
+      case 0: // continuation
+        if (this.fragments.length === 0) return this.fail(1002, "unexpected continuation");
+        this.fragments.push(payload);
+        this.fragmentBytes += payload.length;
+        if (fin) this.deliver();
+        return;
+      case 1: // text
+        if (this.fragments.length > 0) return this.fail(1002, "interleaved data frames");
+        this.fragments.push(payload);
+        this.fragmentBytes = payload.length;
+        if (fin) this.deliver();
+        return;
+      case 2: // binary: not part of the protocol
+        this.fragments = [];
+        this.fragmentBytes = 0;
+        this.violationCb("binary frame");
+        return;
+      case 8: {
+        const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1005;
+        if (!this.closing) {
+          this.closing = true;
+          this.closeCode = code;
+          this.socket.write(encodeFrame(8, payload.subarray(0, 2)));
+        }
+        this.socket.end();
+        return;
+      }
+      case 9:
+        this.socket.write(encodeFrame(10, payload));
+        return;
+      case 10:
+        return;
+      default:
+        this.fail(1002, "unknown opcode");
+    }
+  }
+
+  private deliver(): void {
+    const data = this.fragments.length === 1 ? this.fragments[0]! : concat(this.fragments);
+    this.fragments = [];
+    this.fragmentBytes = 0;
+    let text: string;
+    try {
+      text = this.decoder.decode(data);
+    } catch {
+      this.fail(1007, "invalid utf-8");
+      return;
+    }
+    this.messageCb(text);
+  }
+}
+
+/** Starts listening; `onConnection` runs once per accepted WebSocket (handlers are registered synchronously there). */
+export function startWsServer(opts: {
+  port: number;
+  host: string;
+  onConnection: (conn: WsConnection) => void;
+}): Promise<WsServer> {
+  const http: Server = createServer((_req, res) => {
+    res.writeHead(426, { "Content-Type": "text/plain", Connection: "close", Upgrade: "websocket" });
+    res.end("racing-game server: connect with a WebSocket\n");
+  });
+  const sockets = new Set<Duplex>();
+  http.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
+    const key = req.headers["sec-websocket-key"];
+    const version = req.headers["sec-websocket-version"];
+    if (typeof key !== "string" || version !== "13" || (req.headers.upgrade ?? "").toLowerCase() !== "websocket") {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    const accept = createHash("sha1")
+      .update(key + GUID)
+      .digest("base64");
+    socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    opts.onConnection(new SocketConnection(socket as ConstructorParameters<typeof SocketConnection>[0]));
+  });
+  return new Promise((resolve, reject) => {
+    http.once("error", reject);
+    http.listen(opts.port, opts.host, () => {
+      const addr = http.address();
+      const port = typeof addr === "object" && addr ? addr.port : opts.port;
+      resolve({
+        port,
+        close: () =>
+          new Promise<void>((res) => {
+            for (const s of sockets) s.destroy();
+            http.close(() => res());
+          }),
+      });
+    });
+  });
+}

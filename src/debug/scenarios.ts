@@ -6,7 +6,9 @@ import { RECORDS_STORAGE_KEY, getRecord, memoryStore, submitResult } from "../ap
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { TrackSpline } from "../track/TrackSpline";
-import type { DebugApi, DebugSnapshot } from "../types";
+import type { DebugApi, DebugSnapshot, RacerSpec } from "../types";
+import { stateDivergence } from "../vehicle/CarState";
+import type { CarState } from "../vehicle/CarState";
 
 export interface Check {
   name: string;
@@ -37,12 +39,33 @@ class Recorder {
 }
 
 type ScenarioFn = (d: DebugApi, r: Recorder) => void;
-/** A bare function runs on the default map; the object form picks a map (`map?: string`). */
-type Scenario = ScenarioFn | { map?: string; run: ScenarioFn };
+/** A bare function runs on the default map with the default racers (one local racer); the object form picks a
+ *  map and/or the session's racers (the runner makes one session per map + racers group). */
+type Scenario = ScenarioFn | { map?: string; racers?: readonly RacerSpec[]; run: ScenarioFn };
 
 export const DEFAULT_SCENARIO_MAP = "test-oval";
 const mapOf = (s: Scenario): string => (typeof s === "function" ? undefined : s.map) ?? DEFAULT_SCENARIO_MAP;
+const racersOf = (s: Scenario): readonly RacerSpec[] | undefined => (typeof s === "function" ? undefined : s.racers);
 const fnOf = (s: Scenario): ScenarioFn => (typeof s === "function" ? s : s.run);
+
+/** One session the scenarios share: a map and the racers it is created with (undefined = default racers). */
+export interface ScenarioGroup {
+  key: string;
+  mapId: string;
+  racers?: readonly RacerSpec[];
+}
+const groupKey = (mapId: string, racers?: readonly RacerSpec[]): string => `${mapId}|${racers ? JSON.stringify(racers) : ""}`;
+
+// Racer line-ups for the multi-racer scenarios
+const EXT2: readonly RacerSpec[] = [
+  { name: "A", control: "external" },
+  { name: "B", control: "external" },
+];
+const AUTO2: readonly RacerSpec[] = [
+  { name: "A", control: "autopilot", autopilotSpeedKmh: 120 },
+  { name: "B", control: "autopilot", autopilotSpeedKmh: 110 },
+];
+const dist2 = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0]! - b[0]!, a[2]! - b[2]!);
 
 const T = TUNING;
 const R = T.track.turnRadius;
@@ -438,6 +461,163 @@ const scenarios: Record<string, Scenario> = {
     d.setInput(null);
   },
 
+  // ---------------------------------------------------------------- several racers (multiplayer step 1)
+
+  // External inputs pushed per tick drive racer 0 exactly like setInput; a tick without an input repeats the last.
+  externalInputs: {
+    racers: EXT2,
+    run(d, r) {
+      const pattern = (k: number) => ({ throttle: 1, steer: Math.sin(k / 30) * 0.6, drift: k % 90 > 60 });
+      const N = 180;
+      // warm-up: the very first run after a session is created differs by ~1e-5 m from every later run (a
+      // first-step quirk of the physics engine, not of the input path), so compare two warm runs
+      d.reset();
+      d.setInput(pattern(0));
+      d.advance(N * DT);
+      d.setInput(null);
+      d.reset();
+      r.equal("two racers", d.snapshot().racers.length, 2);
+      r.equal("tick after reset", d.snapshot().tick, 0);
+      for (let k = 0; k < N; k++) d.pushInput(0, k, pattern(k)); // queued ahead of time, like network input
+      const a = d.advance(N * DT);
+      d.reset();
+      for (let k = 0; k < N; k++) {
+        d.setInput(pattern(k));
+        d.advance(DT);
+      }
+      const b = d.snapshot();
+      r.range("pushInput vs setInput: position difference m", dist2(a.racers[0]!.pos, b.racers[0]!.pos), 0, 1e-6);
+      r.range("racer B without inputs stays put km/h", a.racers[1]!.speedKmh, 0, 1);
+      d.setInput(null);
+      // a single input at tick 0 keeps applying (repeat-last)
+      d.reset();
+      d.pushInput(0, 0, { throttle: 1 });
+      const c = d.advance(2);
+      d.reset();
+      d.setInput({ throttle: 1 });
+      const e = d.advance(2);
+      d.setInput(null);
+      r.range("repeated last input == held input (speed diff km/h)", Math.abs(c.racers[0]!.speedKmh - e.racers[0]!.speedKmh), 0, 1e-6);
+      r.range("racer A accelerated km/h", c.racers[0]!.speedKmh, 50, 120);
+      d.reset();
+    },
+  },
+
+  // Racer B wrecks and respawns at its own last gate; racer A is unaffected.
+  perRacerRespawn: {
+    racers: EXT2,
+    run(d, r) {
+      d.reset({ laps: 3 });
+      d.setRacerAutopilot(0, true, 120);
+      d.setRacerAutopilot(1, true, 100);
+      let s = d.snapshot();
+      for (let t = 0; t < 40 && s.racers[1]!.nextCheckpoint < 2; t += DT) s = d.advance(DT);
+      r.equal("racer B passed checkpoint 1", s.racers[1]!.nextCheckpoint, 2);
+      const gate = d.track().checkpoints[1]!;
+      d.advance(1);
+      d.setCarHealth(1, 0);
+      s = d.advance(2 * DT);
+      r.equal("racer B wrecked", s.racers[1]!.wrecked, true);
+      r.equal("racer A not wrecked", s.racers[0]!.wrecked, false);
+      s = d.advance(T.damage.wreckSeconds + 0.3);
+      r.equal("racer B respawned", s.racers[1]!.wrecked, false);
+      r.range("racer B full health", s.racers[1]!.health, T.damage.maxHealth, T.damage.maxHealth);
+      r.range("racer B at its last passed gate m", Math.hypot(s.racers[1]!.pos[0] - gate.x, s.racers[1]!.pos[2] - gate.z), 0, 8);
+      r.equal("racer B lap state kept (next checkpoint)", s.racers[1]!.nextCheckpoint, 2);
+      r.range("racer A health", s.racers[0]!.health, T.damage.maxHealth - 10, T.damage.maxHealth);
+      r.range("racer A still driving km/h", s.racers[0]!.speedKmh, 40, 200);
+      d.reset();
+    },
+  },
+
+  // Racer B fires its item (its own rising edge) at racer A ahead.
+  perRacerItems: {
+    racers: EXT2,
+    run(d, r) {
+      d.reset();
+      d.teleportCar(0, R, -60, 0, 0);
+      d.teleportCar(1, R, -110, 0, 0);
+      d.advance(0.5);
+      d.giveItemTo(1, "missile");
+      const k = d.snapshot().tick;
+      d.pushInput(1, k, { useItem: true });
+      d.pushInput(1, k + 1, { useItem: false });
+      let s = d.advance(0.1);
+      r.equal("racer B's item used", s.racers[1]!.heldItem, null);
+      r.range("missile in flight", s.weapons, 1, 1);
+      s = d.advance(2.5);
+      r.equal("racer A hit", s.racers[0]!.hitCount, 1);
+      const max = T.damage.maxHealth;
+      r.range("racer A health after the hit", s.racers[0]!.health, max - T.damage.missileDamage - 25, max - T.damage.missileDamage);
+      r.range("racer B untouched (health)", s.racers[1]!.health, max, max);
+      r.equal("racer A's item untouched", s.racers[0]!.heldItem, null);
+      d.reset();
+    },
+  },
+
+  // With two human (external) racers the race only ends once both have finished.
+  finishAllHumans: {
+    racers: EXT2,
+    run(d, r) {
+      d.reset({ laps: 1 });
+      d.setRacerAutopilot(0, true, 120);
+      d.setRacerAutopilot(1, true, 90);
+      let s = d.snapshot();
+      let t = 0;
+      while (t < 120 && !s.racers[0]!.finished) {
+        s = d.advance(0.1);
+        t += 0.1;
+      }
+      r.equal("racer A finished", s.racers[0]!.finished, true);
+      r.equal("racer B still racing", s.racers[1]!.finished, false);
+      r.equal("race still on while B drives", s.phase, "racing");
+      s = d.advance(T.race.finishDelaySeconds + 1);
+      r.equal("no result while B drives", d.raceResult(), null);
+      while (t < 200 && !s.racers[1]!.finished) {
+        s = d.advance(0.1);
+        t += 0.1;
+      }
+      r.equal("racer B finished", s.racers[1]!.finished, true);
+      r.equal("phase finished", s.phase, "finished");
+      d.advance(T.race.finishDelaySeconds + 0.5);
+      const res = d.raceResult();
+      r.equal("result delivered", res !== null, true);
+      if (res) {
+        r.equal("winner", res.standings[0]!.name, "A");
+        r.equal("second", res.standings[1]!.name, "B");
+        r.equal("both finished", res.standings.filter((x) => x.finished).length, 2);
+      }
+      d.reset();
+    },
+  },
+
+  // Car state round trip: restore every car to a saved state and replay. Measures how closely Havok replays
+  // (multiplayer reconciliation re-simulates from server states).
+  stateRoundTrip(d, r) {
+    d.reset();
+    d.setAutopilot(true);
+    d.advance(4);
+    const s0 = d.snapshot();
+    const n = s0.racers.length + s0.dummies.length;
+    const saved = Array.from({ length: n }, (_, i) => d.carState(i));
+    const json = JSON.stringify(saved[0]);
+    r.equal("state is plain data (JSON round trip)", JSON.stringify(JSON.parse(json)), json);
+    d.advance(2);
+    const end1 = d.carState(0);
+    saved.forEach((st, i) => d.setCarState(i, JSON.parse(JSON.stringify(st)) as CarState));
+    const back = stateDivergence(d.carState(0), saved[0]!);
+    r.range("restore: position error m", back.pos, 0, 1e-4);
+    r.range("restore: velocity error m/s", back.vel, 0, 1e-4);
+    d.advance(2);
+    const end2 = d.carState(0);
+    const div = stateDivergence(end1, end2);
+    r.range("replay divergence after 2 s: position m", div.pos, 0, 0.25);
+    r.range("replay divergence after 2 s: velocity m/s", div.vel, 0, 0.5);
+    r.range("no impact damage from the restore (health)", end2.hp.health, end1.hp.health, end1.hp.health);
+    d.setAutopilot(false);
+    d.reset();
+  },
+
   // Off-road: lower top speed, still drivable and stable.
   offRoad(d, r) {
     d.reset();
@@ -622,6 +802,38 @@ function spawnGrounded(mapId: string): ScenarioFn {
 }
 
 /** Autopilot drives one full lap: no flips, stays on the road, progress never goes backwards. */
+/** Two autopilot racers start from the grid and both finish a 1-lap race. */
+function twoRacersLap(maxTime: number): ScenarioFn {
+  return (d, r) => {
+    d.reset({ laps: 1 });
+    let s = d.snapshot();
+    r.equal("racers", s.racers.length, 2);
+    r.range("grid gap between the racers m", dist2(s.racers[0]!.pos, s.racers[1]!.pos), 5, 20);
+    s = d.advance(1);
+    r.equal("both on four wheels after 1 s", s.racers[0]!.wheelsGrounded + s.racers[1]!.wheelsGrounded, 8);
+    let t = 1;
+    let minUp = 1;
+    let res = d.raceResult();
+    while (t < maxTime && !res) {
+      s = d.advance(0.5);
+      t += 0.5;
+      minUp = Math.min(minUp, s.racers[0]!.upY, s.racers[1]!.upY);
+      res = d.raceResult();
+    }
+    r.range("min upY (no flips)", minUp, 0.5, 1);
+    r.equal("result delivered", res !== null, true);
+    if (res) {
+      const names = res.standings.filter((x) => x.finished).map((x) => x.name);
+      r.equal("finished racers", names.join(","), "A,B");
+    }
+    r.equal("distinct positions", new Set(s.racers.map((x) => x.position)).size, 2);
+    const max = T.damage.maxHealth;
+    r.range("racer A health", s.racers[0]!.health, max - 10, max);
+    r.range("racer B health", s.racers[1]!.health, max - 10, max);
+    d.reset();
+  };
+}
+
 function autopilotLap(mapId: string, minTime: number, maxTime: number): ScenarioFn {
   return (d, r) => {
     const hw = getMap(mapId)!.halfWidth;
@@ -863,6 +1075,8 @@ function lakeWreck(mapId: string): ScenarioFn {
 }
 
 Object.assign(scenarios, {
+  twoRacersLap: { racers: AUTO2, run: twoRacersLap(120) },
+  pinewoodTwoRacersLap: { map: PINE, racers: AUTO2, run: twoRacersLap(320) },
   pinewoodSpawn: { map: PINE, run: spawnGrounded(PINE) },
   pinewoodLap: { map: PINE, run: autopilotLap(PINE, 90, 260) },
   canyonSpawn: { map: CANYON, run: spawnGrounded(CANYON) },
@@ -1045,19 +1259,26 @@ export const SCENARIO_NAMES = Object.keys(scenarios);
 /** Runs all scenarios (or those whose name contains `filter`). Leaves the game reset. */
 const matches = (name: string, filter?: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
 
-/** Distinct map ids of the scenarios matching `filter` (the headless runner makes one session per map). */
-export function scenarioMapIds(filter?: string): string[] {
-  const ids = new Set<string>();
-  for (const [name, sc] of Object.entries(scenarios)) if (matches(name, filter)) ids.add(mapOf(sc));
-  return [...ids];
+/** The sessions the scenarios matching `filter` need (the headless runner makes one session per group). */
+export function scenarioGroups(filter?: string): ScenarioGroup[] {
+  const groups = new Map<string, ScenarioGroup>();
+  for (const [name, sc] of Object.entries(scenarios)) {
+    if (!matches(name, filter)) continue;
+    const mapId = mapOf(sc);
+    const racers = racersOf(sc);
+    const key = groupKey(mapId, racers);
+    if (!groups.has(key)) groups.set(key, { key, mapId, racers });
+  }
+  return [...groups.values()];
 }
 
-/** Runs the scenarios for one map (default: the map of the session behind `d`). */
-export function runScenarios(d: DebugApi, filter?: string, mapId?: string): ScenarioResult[] {
+/** Runs the scenarios of one group (default: the default-racers group of the map of the session behind `d`,
+ *  i.e. what a normal browser race can run). */
+export function runScenarios(d: DebugApi, filter?: string, group?: ScenarioGroup): ScenarioResult[] {
   const results: ScenarioResult[] = [];
-  const map = mapId ?? d.snapshot().mapId;
+  const key = group?.key ?? groupKey(d.snapshot().mapId, undefined);
   for (const [name, sc] of Object.entries(scenarios)) {
-    if (!matches(name, filter) || mapOf(sc) !== map) continue;
+    if (!matches(name, filter) || groupKey(mapOf(sc), racersOf(sc)) !== key) continue;
     const fn = fnOf(sc);
     const rec = new Recorder();
     let error: string | undefined;

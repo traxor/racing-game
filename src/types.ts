@@ -15,6 +15,7 @@ import type { RaceResult } from "./app/AppState";
 import type { Particles } from "./effects/Particles";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
+import type { CarState } from "./vehicle/CarState";
 import type { Weapon } from "./weapons/Weapon";
 
 export interface InputState {
@@ -64,7 +65,9 @@ export interface GameContext {
   readonly track: TrackLayout;
   /** All cars: player first, then dummies. */
   readonly cars: readonly Car[];
-  readonly player: Car;
+  /** The car the camera/HUD follow (the local racer), or null (headless server session). Presentation only:
+   *  gameplay code must not depend on it. */
+  readonly viewCar: Car | null;
   /** null in headless mode. Always call as ctx.particles?.x(). */
   readonly particles: Particles | null;
   /** Simulated seconds since start/reset. */
@@ -74,11 +77,31 @@ export interface GameContext {
   carFromBody(body: PhysicsBody): Car | undefined;
   /** Registers a weapon; RaceSession calls update(dt) each tick and dispose() once done. */
   spawnWeapon(weapon: Weapon): void;
-  /** Camera hit shake, 0..1. No-op in headless mode. */
-  shakeCamera(amount: number): void;
+  /** An explosion happened at `at` (sim event; `struck` = the car hit directly, if any). The session turns it into presentation, e.g. camera shake by
+   *  the distance to the view car. No-op headless. */
+  explosionAt(at: Vector3, struck?: Car | null): void;
   /** 1-based race position of a car (slice: by track progress). */
   racePosition(car: Car): number;
 }
+
+// ---------------------------------------------------------------- racers
+
+/** Who drives a racer. local: this machine's keyboard/gamepad. autopilot: the built-in waypoint driver (bots).
+ *  external: inputs pushed per tick from outside (network/server path; DebugApi.pushInput). */
+export type RacerControl = "local" | "autopilot" | "external";
+
+/** One racer of a session (fixed at creation, grid order). Cars are indexed racers first, then the map's dummies. */
+export interface RacerSpec {
+  name: string;
+  control: RacerControl;
+  /** Linear paint albedo. Default: a palette colour by grid slot. */
+  color?: [number, number, number];
+  /** autopilot only: target speed. Default TUNING.autopilot.targetSpeedKmh. */
+  autopilotSpeedKmh?: number;
+}
+
+/** Default when RaceSessionOptions.racers is omitted: today's single player. */
+export const DEFAULT_RACERS: readonly RacerSpec[] = Object.freeze([{ name: "You", control: "local" }]);
 
 // ---------------------------------------------------------------- debug / verification API
 
@@ -110,12 +133,27 @@ export interface CarSnapshot {
   waterDepth: number;
 }
 
+export interface RacerSnapshot extends CarSnapshot {
+  control: RacerControl;
+  /** Completed laps. */
+  lap: number;
+  nextCheckpoint: number;
+  /** 1-based race position. */
+  position: number;
+  finished: boolean;
+}
+
 export interface DebugSnapshot {
   /** Id of the map this session is running. */
   mapId: string;
   time: number;
+  /** Ticks run since reset. The next advance() step runs tick number `tick` (DebugApi.pushInput). */
   tick: number;
+  /** racers[0] (the local racer in a normal session). Every player* field below refers to it. */
   player: CarSnapshot;
+  /** All racers in grid order (racers[0] is `player`). */
+  racers: RacerSnapshot[];
+  /** The map's parked dummy cars (not racers). */
   dummies: CarSnapshot[];
   /** Live weapons (missiles in flight). */
   weapons: number;
@@ -180,11 +218,28 @@ export interface DebugApi {
   track(): TrackLayout;
   /** Sets the player's health (0 wrecks the car on the next tick). */
   setHealth(hp: number): void;
+
+  // --- several racers (car index: racers first in grid order, then the dummies)
+  /** Queues racer `racer`'s input for tick `tick` (see DebugSnapshot.tick). A tick without an input repeats the
+   *  last one received. For external racers (and as a debug override, any racer whose control is not local). */
+  pushInput(racer: number, tick: number, input: Partial<InputState>): void;
+  /** Autopilot override for one racer (any control); off returns it to its own control. */
+  setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh?: number): void;
+  /** teleport() for any car (racer or dummy); racers resync their checkpoint state unless keepRaceState. */
+  teleportCar(car: number, x: number, z: number, heading: number, speedMs?: number, keepRaceState?: boolean): void;
+  setCarHealth(car: number, hp: number): void;
+  giveItemTo(car: number, item: ItemId | null): void;
+  /** Full serializable state of a car (src/vehicle/CarState.ts). */
+  carState(car: number): CarState;
+  /** Restores a car to a state from carState() (no impact damage from the jump). */
+  setCarState(car: number, state: CarState): void;
+
   giveItem(item: ItemId | null): void;
   /** false: the render loop stops ticking the sim; only advance() moves time. Default true. */
   setRealtime(on: boolean): void;
   /** Restores the initial state: cars at their spots and at rest, items/hit counts/laps cleared,
-   *  pickups active, weapons removed, time/tick 0, rng reseeded, input override and autopilot off.
+   *  pickups active, weapons removed, time/tick 0, rng reseeded, input override and autopilot off (every racer:
+   *  queued inputs cleared, per-racer autopilot overrides off, racers on their grid slots).
    *  Race flow: phase "racing" with raceTime 0 unless opts.countdown; result cleared. Every car at full
    *  health, not wrecked. */
   reset(opts?: ResetOptions): void;

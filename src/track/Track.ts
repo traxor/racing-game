@@ -8,6 +8,7 @@
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
+import { TUNING } from "../config/tuning";
 import type { MapDefinition, TrackPlacement } from "../maps/types";
 import { solidPlacement } from "../scenery/Placement";
 import type { Spot } from "../types";
@@ -57,6 +58,7 @@ export class Track implements TrackLayout {
   readonly boundary: BoundaryContour[];
   readonly obstacles: SolidObstacle[];
 
+  private readonly spawnPlacement: TrackPlacement;
   private readonly builder: TrackBuilder;
   private obstacleColliders: ObstacleColliders | null = null;
   private readonly hit = newHit();
@@ -90,6 +92,7 @@ export class Track implements TrackLayout {
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);
 
+    this.spawnPlacement = map.spawn;
     this.spawn = this.placement(map.spawn);
     for (const d of map.dummies) this.dummySpots.push(this.placement(d));
     for (const p of map.pickups) this.pickupSpots.push(this.placement(p).position);
@@ -102,6 +105,19 @@ export class Track implements TrackLayout {
 
   private placement(p: TrackPlacement): Spot {
     return this.spotAt(p.distance, p.lateral, p.headingOffset ?? 0);
+  }
+
+  /**
+   * Start grid slot `i` (grid order): slot 0 is the pole = `spawn`; the others are staggered two-wide behind it
+   * (TUNING.race.grid): slots 1, 2 in the first row behind, 3, 4 in the next, alternating left and right.
+   */
+  gridSpot(i: number): Spot {
+    if (i <= 0) return this.spawn;
+    const g = TUNING.race.grid;
+    const row = Math.ceil(i / 2);
+    const side = i % 2 === 1 ? -1 : 1;
+    const p = this.spawnPlacement;
+    return this.spotAt(p.distance - row * g.rowSpacing, p.lateral + side * g.lateralOffset, p.headingOffset ?? 0);
   }
 
   nearest(position: Vector3, hint?: number): NearestResult {

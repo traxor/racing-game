@@ -1,14 +1,13 @@
 // HomingMissile: first weapon. Kinematic (deterministic) homing flight, proximity fuse, physics impulse.
-import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Mesh } from "@babylonjs/core/Meshes/mesh";
-import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
-import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
+import { buildMissileMeshes } from "./MissileVisual";
 import type { Weapon } from "./Weapon";
 
 const UP = Vector3.Up();
@@ -38,31 +37,11 @@ export class HomingMissile implements Weapon {
     this.pos.copyFrom(owner.position).addInPlace(f.scale(T.spawnAhead));
     this.pos.y = owner.position.y + T.spawnUp;
 
-    this.node = new TransformNode("missile", scene);
-    const body = new StandardMaterial("missileBody", scene);
-    body.diffuseColor = new Color3(0.12, 0.12, 0.14);
-    body.specularColor = new Color3(0.4, 0.4, 0.4);
-    const glow = new StandardMaterial("missileGlow", scene);
-    glow.diffuseColor = Color3.Black();
-    glow.emissiveColor = new Color3(1.0, 0.55, 0.15);
-    this.mats.push(body, glow);
-
-    const tube = MeshBuilder.CreateCylinder("missileTube", { height: 1.5, diameter: 0.28, tessellation: 12 }, scene);
-    tube.rotation.x = Math.PI / 2;
-    tube.material = body;
-    const nose = MeshBuilder.CreateCylinder("missileNose", { height: 0.5, diameterTop: 0, diameterBottom: 0.28, tessellation: 12 }, scene);
-    nose.rotation.x = Math.PI / 2;
-    nose.position.z = 1.0;
-    nose.material = body;
-    const exhaust = MeshBuilder.CreateCylinder("missileExhaust", { height: 0.25, diameterTop: 0.1, diameterBottom: 0.24, tessellation: 10 }, scene);
-    exhaust.rotation.x = -Math.PI / 2;
-    exhaust.position.z = -0.85;
-    exhaust.material = glow;
-    for (const m of [tube, nose, exhaust]) {
-      m.parent = this.node;
-      m.isPickable = false;
-      this.meshes.push(m);
-    }
+    const built = buildMissileMeshes(scene);
+    this.node = built.node;
+    this.meshes.push(...built.meshes);
+    this.mats.push(...built.mats);
+    const exhaust = built.exhaust;
     this.syncNode();
     this.trail = ctx.particles?.missileTrail(exhaust) ?? null;
   }
@@ -89,6 +68,12 @@ export class HomingMissile implements Weapon {
       }
     }
     return best;
+  }
+
+  netPose(): { p: [number, number, number]; q: [number, number, number, number] } | null {
+    if (this.done) return null;
+    const q = this.node.rotationQuaternion ?? Quaternion.FromEulerAngles(this.node.rotation.x, this.node.rotation.y, this.node.rotation.z);
+    return { p: [this.pos.x, this.pos.y, this.pos.z], q: [q.x, q.y, q.z, q.w] };
   }
 
   private syncNode(): void {
@@ -212,8 +197,7 @@ export class HomingMissile implements Weapon {
         }
       }
       this.ctx.particles?.explosion(at);
-      const dp = Vector3.Distance(this.ctx.player.position, at);
-      this.ctx.shakeCamera(Math.max(0, Math.min(1, 1 - dp / 60)) * 0.9);
+      this.ctx.explosionAt(at, struck);
     }
     this.hide();
   }

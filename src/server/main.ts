@@ -1,0 +1,44 @@
+/// <reference types="node" />
+// Server entry (Node): NullEngine + Havok + GameServer on the WebSocket listener. Loaded through Vite's SSR loader
+// by scripts/server.mjs (and scripts/netsim.mjs).
+import "../babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { GameServer } from "./GameServer";
+import type { GameServerOptions } from "./GameServer";
+import { startWsServer } from "./wsServer";
+
+export interface RunningServer {
+  readonly port: number;
+  readonly game: GameServer;
+  close(): Promise<void>;
+}
+
+export async function startServer(opts: {
+  wasmBinary: ArrayBuffer;
+  port: number;
+  host: string;
+  log?: (msg: string) => void;
+  recordInputs?: boolean;
+  onRaceEnd?: GameServerOptions["onRaceEnd"];
+  onTick?: GameServerOptions["onTick"];
+}): Promise<RunningServer> {
+  const engine = new NullEngine();
+  const game = new GameServer({
+    engine,
+    wasmBinary: opts.wasmBinary,
+    log: opts.log ?? ((m) => console.log(`[server] ${m}`)),
+    recordInputs: opts.recordInputs,
+    onRaceEnd: opts.onRaceEnd,
+    onTick: opts.onTick,
+  });
+  const ws = await startWsServer({ port: opts.port, host: opts.host, onConnection: (c) => game.accept(c) });
+  return {
+    port: ws.port,
+    game,
+    close: async () => {
+      game.close();
+      await ws.close();
+      engine.dispose();
+    },
+  };
+}

@@ -6,7 +6,7 @@ import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { checkLifecycle } from "./lifecycle";
-import { formatResults, runScenarios, scenarioMapIds } from "./scenarios";
+import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
 import type { ScenarioResult } from "./scenarios";
 
 export async function runHeadless(opts: {
@@ -17,18 +17,19 @@ export async function runHeadless(opts: {
   const engine = new NullEngine();
   const started = Date.now();
   const results: ScenarioResult[] = [];
-  // One session per map the matching scenarios run on.
-  for (const mapId of scenarioMapIds(opts.filter)) {
-    const map = getMap(mapId);
-    if (!map) throw new Error(`scenario map "${mapId}" is not registered`);
+  // One session per map + racers group the matching scenarios run on.
+  for (const group of scenarioGroups(opts.filter)) {
+    const map = getMap(group.mapId);
+    if (!map) throw new Error(`scenario map "${group.mapId}" is not registered`);
     const session = await RaceSession.create({
       engine,
       map,
       graphics: HEADLESS_GRAPHICS,
       headless: true,
       wasmBinary: opts.wasmBinary,
+      racers: group.racers ? [...group.racers] : undefined,
     });
-    results.push(...runScenarios(session.debug, opts.filter, mapId));
+    results.push(...runScenarios(session.debug, opts.filter, group));
     session.dispose();
   }
   console.log(formatResults(results, opts.verbose));

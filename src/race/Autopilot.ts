@@ -54,7 +54,14 @@ function speedProfile(track: TrackLayout): Float64Array {
   return prof;
 }
 
-export function autopilotInput(car: Car, track: TrackLayout, targetSpeedKmh: number): InputState {
+/** The pose the autopilot steers from (a Car, or a predicted pose). */
+export interface AutopilotPose {
+  readonly position: Vector3;
+  readonly heading: number;
+  readonly speedKmh: number;
+}
+
+export function autopilotInput(car: Car | AutopilotPose, track: TrackLayout, targetSpeedKmh: number): InputState {
   const ap = TUNING.autopilot;
   const wps = track.waypoints;
   const n = track.nearest(car.position);

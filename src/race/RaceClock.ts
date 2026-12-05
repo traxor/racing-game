@@ -20,6 +20,13 @@ export class RaceClock {
     this.phase = this.countdownLeft > 0 ? "countdown" : "racing";
   }
 
+  /** Replica: take the server's clock as is. */
+  set(phase: RacePhase, countdownLeft: number, raceTime: number): void {
+    this.phase = phase;
+    this.countdownLeft = countdownLeft;
+    this.raceTime = raceTime;
+  }
+
   advance(dt: number): void {
     switch (this.phase) {
       case "countdown":

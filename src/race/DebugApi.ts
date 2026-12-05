@@ -6,14 +6,26 @@ import type { BoostPad } from "../pickups/BoostPad";
 import type { PickupBox } from "../pickups/PickupBox";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { RaceResult } from "../app/AppState";
-import type { CarSnapshot, DebugApi, DebugSnapshot, InputState, ItemId, RacePhase, ResetOptions, Spot } from "../types";
+import type {
+  CarSnapshot,
+  DebugApi,
+  DebugSnapshot,
+  InputState,
+  ItemId,
+  RacePhase,
+  RacerControl,
+  RacerSnapshot,
+  ResetOptions,
+  Spot,
+} from "../types";
 import type { Car } from "../vehicle/Car";
 
 export interface DebugHost {
   readonly mapId: string;
   readonly track: TrackLayout;
   readonly cars: readonly Car[];
-  readonly player: Car;
+  /** Racer cars in grid order (a prefix of `cars`). */
+  readonly racers: readonly Car[];
   readonly headless: boolean;
   readonly engineName: string;
   readonly pickups: readonly PickupBox[];
@@ -21,18 +33,21 @@ export interface DebugHost {
   time(): number;
   tickCount(): number;
   weaponCount(): number;
-  playerLap(): number;
-  nextCheckpoint(): number;
+  /** Per-racer race state (racer index = grid order). */
+  racerInfo(racer: number): { control: RacerControl; lap: number; nextCheckpoint: number; position: number; finished: boolean };
   checkpointCount(): number;
+  /** Racer 0's gate warnings. */
   missedCheckpoint(): boolean;
   wrongWay(): boolean;
   /** One fixed sim step. */
   step(): void;
-  setHealth(hp: number): void;
   setInputOverride(input: Partial<InputState> | null): void;
-  setAutopilot(on: boolean, targetSpeedKmh: number): void;
+  /** Autopilot override for racer `racer` (any control). */
+  setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh: number): void;
+  pushInput(racer: number, tick: number, input: Partial<InputState>): void;
   setRealtime(on: boolean): void;
-  teleportPlayer(spot: Spot, speedMs: number, keepRaceState: boolean): void;
+  /** Car index: racers first, then dummies. */
+  teleportCar(car: number, spot: Spot, speedMs: number, keepRaceState: boolean): void;
   reset(opts?: ResetOptions): void;
   phase(): RacePhase;
   countdown(): number;
@@ -67,17 +82,20 @@ const xyz = (v: Vector3): [number, number, number] => [v.x, v.y, v.z];
 
 export function createDebugApi(host: DebugHost): DebugApi {
   const snapshot = (): DebugSnapshot => {
-    const n = host.track.nearest(host.player.position);
+    const racers: RacerSnapshot[] = host.racers.map((c, i) => ({ ...carSnapshot(c), ...host.racerInfo(i) }));
+    const p0 = host.racers[0]!;
+    const n = host.track.nearest(p0.position);
     return {
       mapId: host.mapId,
       time: host.time(),
       tick: host.tickCount(),
-      player: carSnapshot(host.player),
-      dummies: host.cars.filter((c) => c !== host.player).map(carSnapshot),
+      player: carSnapshot(p0),
+      racers,
+      dummies: host.cars.filter((c) => c.role === "dummy").map(carSnapshot),
       weapons: host.weaponCount(),
       pickups: host.pickups.map((p) => ({ pos: xyz(p.position), active: p.active })),
       boostPads: host.boostPads.map((b) => ({ pos: xyz(b.spot.position), heading: b.spot.heading })),
-      lap: host.playerLap(),
+      lap: host.racerInfo(0).lap,
       progress: n.progress, // 0..1 round the track (DebugSnapshot contract), not cumulative laps
       offCentre: n.distance,
       engine: host.engineName,
@@ -86,11 +104,21 @@ export function createDebugApi(host: DebugHost): DebugApi {
       countdown: host.countdown(),
       raceTime: host.raceTime(),
       totalLaps: host.totalLaps(),
-      nextCheckpoint: host.nextCheckpoint(),
+      nextCheckpoint: host.racerInfo(0).nextCheckpoint,
       checkpointCount: host.checkpointCount(),
       missedCheckpoint: host.missedCheckpoint(),
       wrongWay: host.wrongWay(),
     };
+  };
+
+  const car = (i: number): Car => {
+    const c = host.cars[i];
+    if (!c) throw new Error(`No car ${i} (${host.cars.length} cars)`);
+    return c;
+  };
+  const teleportCar: DebugApi["teleportCar"] = (i, x, z, heading, speedMs = 0, keepRaceState = false) => {
+    car(i);
+    host.teleportCar(i, { position: new Vector3(x, host.track.heightAt(x, z), z), heading }, speedMs, keepRaceState);
   };
 
   return {
@@ -101,14 +129,27 @@ export function createDebugApi(host: DebugHost): DebugApi {
       return snapshot();
     },
     setInput: (input) => host.setInputOverride(input),
-    setAutopilot: (on, targetSpeedKmh) => host.setAutopilot(on, targetSpeedKmh ?? TUNING.autopilot.targetSpeedKmh),
-    teleport: (x, z, heading, speedMs = 0, keepRaceState = false) => {
-      host.teleportPlayer({ position: new Vector3(x, host.track.heightAt(x, z), z), heading }, speedMs, keepRaceState);
-    },
+    setAutopilot: (on, targetSpeedKmh) => host.setRacerAutopilot(0, on, targetSpeedKmh ?? TUNING.autopilot.targetSpeedKmh),
+    teleport: (x, z, heading, speedMs = 0, keepRaceState = false) => teleportCar(0, x, z, heading, speedMs, keepRaceState),
     track: () => host.track,
-    setHealth: (hp) => host.setHealth(hp),
+    setHealth: (hp) => car(0).setHealth(hp),
+    pushInput: (racer, tick, input) => {
+      if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
+      host.pushInput(racer, tick, input);
+    },
+    setRacerAutopilot: (racer, on, targetSpeedKmh) => {
+      if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
+      host.setRacerAutopilot(racer, on, targetSpeedKmh ?? TUNING.autopilot.targetSpeedKmh);
+    },
+    teleportCar,
+    setCarHealth: (i, hp) => car(i).setHealth(hp),
+    giveItemTo: (i, item: ItemId | null) => {
+      car(i).heldItem = item;
+    },
+    carState: (i) => car(i).getState(),
+    setCarState: (i, state) => car(i).setState(state),
     giveItem: (item: ItemId | null) => {
-      host.player.heldItem = item;
+      car(0).heldItem = item;
     },
     setRealtime: (on) => host.setRealtime(on),
     reset: (opts) => host.reset(opts),
