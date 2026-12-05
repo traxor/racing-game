@@ -39,7 +39,7 @@ export function backdropGraphics(base: GraphicsConfig): GraphicsConfig {
     shadows: base.shadows === "off" ? "off" : "low",
     // no temporal / screen-space stages behind the menu; FXAA instead of MSAA / TAA; atmosphere stays
     antiAliasing: base.antiAliasing === "off" ? "off" : "fxaa",
-    reflections: base.reflections === "high" ? "low" : base.reflections,
+    reflections: "low", // no car probe or screen-space reflections behind the menu (no cars are driven)
     lightShafts: false,
   };
 }

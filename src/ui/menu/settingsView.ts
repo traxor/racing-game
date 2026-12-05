@@ -143,7 +143,7 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     heading("Lighting"),
     seg("shadows", "Shadows", {}, "Shadow map resolution, cascades, softness and range"),
     sw("ssao", "Ambient occlusion", "Contact darkening in creases and under objects. Medium cost"),
-    seg("reflections", "Reflections", { low: "Standard", high: "Screen-space" }, "Screen-space adds screen-space reflections on the road and cars. High cost"),
+    seg("reflections", "Reflections", { low: "Standard", medium: "Car reflections", high: "Car + screen-space" }, "Car reflections show the road, trees and other cars in the paint and glass (a small cube map rendered every 2nd frame, low-medium cost). Car + screen-space renders it every frame at double resolution and adds screen-space reflections on the road. High cost"),
     seg("waterQuality", "Water", {}, "High renders a mirror reflection of the scene in the lake. Rebuilds the water when changed"),
     heading("Effects"),
     sw("atmosphere", "Atmosphere", "Distance haze and valley fog, cheap"),

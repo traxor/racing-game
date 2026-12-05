@@ -1,4 +1,5 @@
 // Car: a drivable car entity (visual mesh + physics body + controller).
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { HavokPlugin } from "@babylonjs/core/Physics/v2/Plugins/havokPlugin";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
@@ -451,6 +452,11 @@ export class Car {
   }
 
   // ------------------------------------------------------------------ visuals (see CarModel.ts)
+  /** Paint/glass/rim reflection source: a dynamic cube, or null for the scene environment. */
+  setReflectionTexture(tex: BaseTexture | null): void {
+    this.model.setReflectionTexture(tex);
+  }
+
   /** Per-map paint look: scales the HDR reflection on the body paint. */
   setPaintEnvScale(scale: number): void {
     this.model.setPaintEnvScale(scale);

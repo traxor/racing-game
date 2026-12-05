@@ -6,8 +6,15 @@
 export type GraphicsPreset = "low" | "medium" | "high" | "ultra";
 export type ShadowQuality = "off" | "low" | "medium" | "high" | "ultra";
 export type AntiAliasing = "off" | "fxaa" | "msaa" | "taa";
-/** low: environment (IBL) reflections only; high: + screen-space reflections. */
-export type ReflectionQuality = "low" | "high";
+/** low: static environment (IBL) reflections only; medium: + a dynamic cube probe on the cars (road, trees, other
+ *  cars in the paint; 128 px, every 2nd frame); high: probe at 256 px every frame + screen-space reflections. */
+export type ReflectionQuality = "low" | "medium" | "high";
+
+/** Car reflection probe (src/effects/CarReflectionProbe.ts) per reflection quality; low has none. */
+export const CAR_PROBE_SETTINGS: Record<Exclude<ReflectionQuality, "low">, { size: number; every: number }> = {
+  medium: { size: 128, every: 2 },
+  high: { size: 256, every: 1 },
+};
 /** low: IBL + depth tint; high: planar mirror reflection (resolution from the preset, see WATER_SETTINGS). */
 export type WaterQuality = "low" | "high";
 export type TextureQuality = "low" | "high";
@@ -49,12 +56,12 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     foliageDensity: 0.35, grassDensity: 0, drawDistance: 0.6, renderScale: 0.7, textureQuality: "low", post: true,
   },
   medium: {
-    preset: "medium", shadows: "medium", antiAliasing: "fxaa", ssao: false, reflections: "low", waterQuality: "low",
+    preset: "medium", shadows: "medium", antiAliasing: "fxaa", ssao: false, reflections: "medium", waterQuality: "low",
     bloom: true, motionBlur: false, lightShafts: false, atmosphere: true, gpuParticles: true, skidMarks: true,
     foliageDensity: 0.7, grassDensity: 0.5, drawDistance: 0.85, renderScale: 1, textureQuality: "high", post: true,
   },
   high: {
-    preset: "high", shadows: "high", antiAliasing: "taa", ssao: true, reflections: "low", waterQuality: "high",
+    preset: "high", shadows: "high", antiAliasing: "taa", ssao: true, reflections: "medium", waterQuality: "high",
     bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
     foliageDensity: 1, grassDensity: 1, drawDistance: 1, renderScale: 1, textureQuality: "high", post: true,
   },
@@ -69,7 +76,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
 export const GRAPHICS_ENUMS = {
   shadows: ["off", "low", "medium", "high", "ultra"],
   antiAliasing: ["off", "fxaa", "msaa", "taa"],
-  reflections: ["low", "high"],
+  reflections: ["low", "medium", "high"],
   waterQuality: ["low", "high"],
   textureQuality: ["low", "high"],
 } as const satisfies Partial<Record<keyof GraphicsConfig, readonly string[]>>;
@@ -115,8 +122,10 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
     else if (key === "antiAliasing" || key === "aa") out.antiAliasing = "off";
     else if (key === "msaa" || key === "taa") {
       if (out.antiAliasing === key) out.antiAliasing = "fxaa";
-    } else if (key === "reflections" || key === "ssr") out.reflections = "low";
-    else if (key === "water" || key === "waterQuality") out.waterQuality = "low";
+    } else if (key === "reflections" || key === "probe") out.reflections = "low";
+    else if (key === "ssr") {
+      if (out.reflections === "high") out.reflections = "medium";
+    } else if (key === "water" || key === "waterQuality") out.waterQuality = "low";
     else if (key === "sceneryDensity" || key === "scenery" || key === "foliageDensity" || key === "foliage") {
       out.foliageDensity = 0;
       if (key === "scenery") out.grassDensity = 0;

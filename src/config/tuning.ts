@@ -116,6 +116,13 @@ export const TUNING = {
       flakeFadeStart: 0.15, // flakes fade out when a pixel covers this many cells ...
       flakeFadeEnd: 0.5, // ... until none are left (anti-aliasing at distance)
       glassEnvIntensity: 1.5, // glass reflects the sky more than the paint
+      // multipliers while the dynamic reflection probe is on (see CarReflectionProbe): it reflects the real
+      // surroundings, which are darker than the sky patch the base values were tuned against
+      probePaintEnv: 4.7,
+      probeClearCoat: 2.5,
+      probeClearCoatIor: 2.0, // stylised: F0 ~0.11 instead of 0.04, so the sky/horizon reads in the coat
+      probePaintRoughness: 0.24, // sharper base-layer reflection of the real surroundings
+      probeGlassEnv: 2,
       glassRoughness: 0.04,
       glassTint: [0.012, 0.016, 0.02] as [number, number, number],
       rimMetallic: 0.95,

@@ -132,9 +132,22 @@ export interface Scenery {
   /** Camera-only fade of trees/rocks between `camera` and the car (`focus`, a point on the car); call every
    *  frame before rendering. null turns it off (menu backdrop). See OccluderFadePlugin. */
   setCameraFade(focus: { x: number; y: number; z: number } | null, camera?: { x: number; y: number; z: number }): void;
+  /** Tree/rock chunks for the car reflection probe: chunk centre (xz) and its near-LOD meshes. Static. */
+  readonly reflectChunks: readonly ReflectChunk[];
+  /** Chunk bounding radius (m): chunk-centre distance minus this is the nearest edge. */
+  readonly chunkRadius: number;
   stats(): SceneryStats;
   dispose(): void;
 }
+
+export interface ReflectChunk {
+  x: number;
+  z: number;
+  meshes: readonly AbstractMesh[];
+}
+
+/** Kinds worth reflecting in the cars: tall, solid silhouettes (no grass, plants, bushes, pebbles). */
+const REFLECT_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["conifer", "broadleaf", "birch", "deadTree", "rock", "boulder", "cactus"]);
 
 interface Template {
   meshes: Mesh[];
@@ -184,6 +197,8 @@ export async function buildScenery(
 
   const empty: Scenery = {
     casters,
+    reflectChunks: [],
+    chunkRadius: CHUNK_RADIUS,
     setShadowGenerator: () => undefined,
     setCameraFade: () => undefined,
     stats: () => stat,
@@ -467,6 +482,11 @@ export async function buildScenery(
     chunks.push(chunk);
   }
   stat.chunks = chunks.length;
+  const reflectChunks: ReflectChunk[] = [];
+  for (const c of chunks) {
+    const ms = c.groups.filter((g) => REFLECT_KINDS.has(g.kind)).flatMap((g) => g.near);
+    if (ms.length) reflectChunks.push({ x: c.x, z: c.z, meshes: ms });
+  }
 
   // ---------------------------------------------------------------- per-frame LOD / visibility / shadows
   const setCaster = (g: Group, on: boolean): void => {
@@ -519,6 +539,8 @@ export async function buildScenery(
 
   return {
     casters,
+    reflectChunks,
+    chunkRadius: CHUNK_RADIUS,
     setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
       if (shadowGen) for (const c of chunks) for (const g of c.groups) setCaster(g, false);
       shadowGen = sg;
@@ -552,6 +574,7 @@ export async function buildScenery(
       owned.length = 0;
       chunks.length = 0;
       casters.length = 0;
+      reflectChunks.length = 0;
     },
   };
 }

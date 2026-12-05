@@ -1,6 +1,7 @@
 // CarModel: procedural sports-coupe visuals (no assets, no earcut: lofted ribbons + merged primitives).
 // Built in a "ground-up" frame (y = 0 is the road, +z = front, x = right) and parented to a node that
 // sits at the chassis-space height of the road, so the model lines up with the collider and wheels.
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -28,6 +29,9 @@ export interface CarModel {
   setBraking(on: boolean, dt?: number): void;
   /** Multiplies the paint's HDR reflection strength (per-map look, see Environment.paintEnvScale). */
   setPaintEnvScale(scale: number): void;
+  /** Reflection source of the paint, glass and rims: a dynamic cube (CarReflectionProbe) or null for the scene's
+   *  static environment. */
+  setReflectionTexture(tex: BaseTexture | null): void;
 }
 
 // nominal dimensions the tables below were drawn for
@@ -367,9 +371,35 @@ export function buildCarModel(scene: Scene, parent: TransformNode, name: string,
     nodes.push(pivot, spin);
     wheels.push({ pivot, spin });
   }
-  const setPaintEnvScale = (scale: number): void => {
-    paint.environmentIntensity = v.paintEnvIntensity * scale;
-    paint.clearCoat.intensity = v.clearCoatIntensity * scale;
+  // With the dynamic probe the reflections are real (the reflected direction, not the old sky look-up that the
+  // base values were tuned for), so the paint and glass get the probe* multipliers from tuning.ts.
+  let envScale = 1;
+  let probe = false;
+  const applyEnv = (): void => {
+    paint.environmentIntensity = v.paintEnvIntensity * envScale * (probe ? v.probePaintEnv : 1);
+    paint.clearCoat.intensity = v.clearCoatIntensity * envScale * (probe ? v.probeClearCoat : 1);
+    paint.clearCoat.indexOfRefraction = probe ? v.probeClearCoatIor : v.clearCoatIor;
+    paint.roughness = probe ? v.probePaintRoughness : v.paintRoughness;
+    glass.environmentIntensity = v.glassEnvIntensity * (probe ? v.probeGlassEnv : 1);
   };
-  return { meshes, nodes, wheels, materials, setBraking, setPaintEnvScale };
+  const setPaintEnvScale = (scale: number): void => {
+    envScale = scale;
+    applyEnv();
+  };
+  const setReflectionTexture = (tex: BaseTexture | null): void => {
+    const mats = [paint, glass, metal];
+    for (const m of mats) m.reflectionTexture = tex;
+    probe = tex !== null;
+    applyEnv();
+    if (!tex) {
+      // Back to the scene environment (a SKYBOX_MODE texture): Babylon only resets the spherical-harmonics defines
+      // of a cube lookup when the texture is not in skybox mode, so the stale USESPHERICALINVERTEX would add a
+      // 17th varying to the prepass pipeline (WebGPU limit 16). A fresh defines object per submesh avoids that.
+      for (const mesh of meshes) {
+        if (!mesh.material || !mats.includes(mesh.material as PBRMaterial)) continue;
+        for (const sm of mesh.subMeshes ?? []) sm.materialDefines = null;
+      }
+    }
+  };
+  return { meshes, nodes, wheels, materials, setBraking, setPaintEnvScale, setReflectionTexture };
 }

@@ -7,12 +7,14 @@ import { Scene } from "@babylonjs/core/scene";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
+import { CAR_PROBE_SETTINGS } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { RaceResult, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { initPhysics, stepPhysics } from "../core/Physics";
 import { createEnvironment } from "../effects/Environment";
+import { CarReflectionProbe } from "../effects/CarReflectionProbe";
 import type { Environment } from "../effects/Environment";
 import { Particles } from "../effects/Particles";
 import { SkidMarks } from "../effects/SkidMarks";
@@ -198,6 +200,7 @@ export class RaceSession implements GameContext {
   private gates: CheckpointGates | null = null;
   private post: PostProcessing | null = null;
   private scenery: Scenery | null = null;
+  private carProbe: CarReflectionProbe | null = null;
   private trackDressing: { dispose(): void } | null = null;
   private ownedAssets: AssetLibrary | null = null;
   private readonly assetsOpt: AssetLibrary | undefined;
@@ -309,6 +312,7 @@ export class RaceSession implements GameContext {
       for (const c of this.cars) casters.push(...c.meshes);
       this.env!.addShadowCasters(casters);
       await this.buildScenery(scene, g);
+      this.syncCarProbe();
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.hud = new Hud(scene, this.hudOptions());
       this.gates = new CheckpointGates(scene, this.track);
@@ -349,11 +353,37 @@ export class RaceSession implements GameContext {
         const old = this.scenery;
         old?.setShadowGenerator(null);
         this.scenery = scenery;
+        this.carProbe?.setScenery(scenery);
         scenery.setShadowGenerator(this.env?.shadows ?? null, this.env?.shadowCasterRange);
         old?.dispose();
       }
     } catch (e) {
       console.error("[RaceSession] scenery/materials failed; continuing with placeholder visuals", e);
+    }
+  }
+
+  /** Browser only: (re)creates the shared car reflection probe for graphics.reflections (none on "low"); the old
+   *  one is disposed first, which gives the cars back the scene environment. */
+  private syncCarProbe(): void {
+    this.carProbe?.dispose();
+    this.carProbe = null;
+    const q = this.graphics.reflections;
+    const view = this.viewCar;
+    const env = this.env;
+    if (this.headless || this.disposed || q === "low" || !view || !env) return;
+    const v = this.track.visuals;
+    const fixed = [v.road, ...v.lines, ...v.kerbs, ...v.barriers, ...v.bridges, ...v.pads];
+    if (v.terrain) fixed.push(v.terrain);
+    try {
+      this.carProbe = new CarReflectionProbe(this.scene, CAR_PROBE_SETTINGS[q], {
+        fixed,
+        cars: this.cars,
+        view,
+        scenery: this.scenery,
+        envReady: env.ready,
+      });
+    } catch (e) {
+      console.warn("[RaceSession] car reflection probe unavailable; static reflections only", e);
     }
   }
 
@@ -403,6 +433,8 @@ export class RaceSession implements GameContext {
       this.scenery?.setShadowGenerator(env.shadows, env.shadowCasterRange);
     }
 
+    if (changed("reflections")) this.syncCarProbe();
+
     if (changed("gpuParticles")) this.particles?.setGpu(next.gpuParticles);
 
     if (changed("skidMarks")) {
@@ -419,7 +451,8 @@ export class RaceSession implements GameContext {
     const sceneryParts = changed("foliageDensity", "grassDensity", "drawDistance", "textureQuality");
     // the post chain is built after the world so it sees the final camera far plane, but is swapped first
     // when only it changed; either way the world rebuild below does not touch it
-    const postKeys: (keyof GraphicsConfig)[] = ["antiAliasing", "ssao", "reflections", "bloom", "motionBlur", "lightShafts", "atmosphere", "renderScale", "post", "preset"];
+    const postKeys: (keyof GraphicsConfig)[] = ["antiAliasing", "ssao", "bloom", "motionBlur", "lightShafts", "atmosphere", "renderScale", "post", "preset"];
+    if ((prev.reflections === "high") !== (next.reflections === "high")) postKeys.push("reflections"); // SSR on/off
     if (next.lightShafts) postKeys.push("drawDistance"); // the sun disc sits inside the far plane
     if (chase && changed(...postKeys)) {
       applyRenderScale(this.engine, next.renderScale);
@@ -955,6 +988,7 @@ export class RaceSession implements GameContext {
       this.fadeFocus.set(p.x, p.y + 0.8, p.z);
       this.scenery?.setCameraFade(this.fadeFocus, this.chase.camera.position);
     }
+    this.carProbe?.update(dt);
     this.particles?.update(dt);
     this.skidMarks?.update(this.time);
     this.boostSmooth += ((view?.boosting ? 1 : 0) - this.boostSmooth) * Math.min(1, dt * 6);
@@ -989,6 +1023,8 @@ export class RaceSession implements GameContext {
     this.hud?.dispose();
     this.gates?.dispose();
     this.post?.dispose();
+    this.carProbe?.dispose();
+    this.carProbe = null;
     this.particles?.dispose();
     this.skidMarks?.dispose();
     this.scenery?.dispose();
