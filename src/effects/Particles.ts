@@ -544,7 +544,7 @@ export class Particles {
     for (const fx of this.cars) {
       const car = fx.car;
       // exhaust: only while moving, denser with speed
-      const speed = car.speedKmh;
+      const speed = car.renderSpeedKmh;
       fx.exhaust.ps.emitRate = speed < 4 ? 0 : 6 + Math.min(speed / 190, 1) * 26;
 
       if (car.boosting !== fx.boostOn) {
@@ -586,12 +586,12 @@ export class Particles {
       const level = car.waterLevel;
       const inWater = car.waterDepth > D.water.dragStart;
       if (level !== undefined) {
-        const ms = car.speedKmh / 3.6;
+        const ms = car.renderSpeedKmh / 3.6;
         if (inWater && !fx.wasInWater && ms > 6) {
-          this.splash(new Vector3(car.position.x, level, car.position.z), Math.min(ms / 25, 1.4), 40);
+          this.splash(new Vector3(car.renderPosition.x, level, car.renderPosition.z), Math.min(ms / 25, 1.4), 40);
           fx.sprayAt = this.time;
         } else if (inWater && ms > 5 && this.time - fx.sprayAt > 0.12) {
-          this.splash(new Vector3(car.position.x, level, car.position.z), Math.min(ms / 40, 1), 8);
+          this.splash(new Vector3(car.renderPosition.x, level, car.renderPosition.z), Math.min(ms / 40, 1), 8);
           fx.sprayAt = this.time;
         }
       }

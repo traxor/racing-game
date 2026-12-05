@@ -17,9 +17,13 @@ export class HomingMissile implements Weapon {
   private age = 0;
   private readonly pos = new Vector3();
   private readonly dir = new Vector3();
+  private readonly prevPos = new Vector3();
+  private readonly prevDir = new Vector3();
   private readonly node: TransformNode;
   private readonly meshes: Mesh[] = [];
   private readonly mats: StandardMaterial[] = [];
+  private readonly tmpPos = new Vector3();
+  private readonly tmpDir = new Vector3();
   private trail: { stop(): void } | null = null;
   private disposed = false;
 
@@ -42,6 +46,8 @@ export class HomingMissile implements Weapon {
     this.meshes.push(...built.meshes);
     this.mats.push(...built.mats);
     const exhaust = built.exhaust;
+    this.prevPos.copyFrom(this.pos);
+    this.prevDir.copyFrom(this.dir);
     this.syncNode();
     this.trail = ctx.particles?.missileTrail(exhaust) ?? null;
   }
@@ -77,15 +83,33 @@ export class HomingMissile implements Weapon {
   }
 
   private syncNode(): void {
-    this.node.position.copyFrom(this.pos);
-    this.node.rotation.y = Math.atan2(this.dir.x, this.dir.z);
-    this.node.rotation.x = -Math.asin(Math.max(-1, Math.min(1, this.dir.y)));
+    this.placeNode(this.pos, this.dir);
+  }
+
+  /** Render only: shows the node between the previous and current tick (restoreNode() after the render). */
+  applyRenderPose(alpha: number): void {
+    if (this.done) return;
+    const a = Math.min(1, Math.max(0, alpha));
+    this.placeNode(Vector3.LerpToRef(this.prevPos, this.pos, a, this.tmpPos), Vector3.LerpToRef(this.prevDir, this.dir, a, this.tmpDir));
+  }
+
+  /** Puts the node back on the sim pose (netPose reads it). */
+  restoreNode(): void {
+    if (!this.done) this.syncNode();
+  }
+
+  private placeNode(pos: Vector3, dir: Vector3): void {
+    this.node.position.copyFrom(pos);
+    this.node.rotation.y = Math.atan2(dir.x, dir.z);
+    this.node.rotation.x = -Math.asin(Math.max(-1, Math.min(1, dir.y / (dir.length() || 1))));
   }
 
   update(dt: number): void {
     if (this.done) return;
     const T = TUNING.missile;
     this.age += dt;
+    this.prevPos.copyFrom(this.pos);
+    this.prevDir.copyFrom(this.dir);
 
     // --- steering: toward the target (with lead), or straight; hold a cruise altitude.
     const desired = new Vector3();

@@ -176,6 +176,12 @@ export function createDebugApi(host: DebugHost): DebugApi {
     giveItemTo: (i, item: ItemId | null) => {
       car(i).heldItem = item;
     },
+    renderPoseCycle: (alpha) => {
+      for (const c of host.cars) {
+        c.applyRenderPose(alpha);
+        c.restorePhysicsPose();
+      }
+    },
     carState: (i) => car(i).getState(),
     setCarState: (i, state) => car(i).setState(state),
     giveItem: (item: ItemId | null) => {

@@ -76,8 +76,43 @@ function slerpQ(a: Q4, b: Q4, t: number, out: Q4): Q4 {
   return out;
 }
 
-/** The car at `t` between a and b (flags/hp/item/w from a), or extrapolated `extrap` ticks beyond a when b is null. */
-export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number, out: NetCar): NetCar {
+/**
+ * Cubic Hermite position between two samples with velocities (seconds `span` apart): continuous velocity across
+ * samples, so a curve is not drawn as straight chords with a kink at every snapshot. Falls back to the straight lerp
+ * when the velocities disagree with the motion (a collision between the samples) and the curve would bulge.
+ */
+export function hermite3(
+  ap: readonly number[],
+  av: readonly number[],
+  bp: readonly number[],
+  bv: readonly number[],
+  span: number,
+  t: number,
+  out: number[],
+): void {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const h00 = 2 * t3 - 3 * t2 + 1;
+  const h10 = (t3 - 2 * t2 + t) * span;
+  const h01 = -2 * t3 + 3 * t2;
+  const h11 = (t3 - t2) * span;
+  let dev = 0;
+  for (let k = 0; k < 3; k++) {
+    const h = h00 * ap[k]! + h10 * av[k]! + h01 * bp[k]! + h11 * bv[k]!;
+    const l = ap[k]! + (bp[k]! - ap[k]!) * t;
+    dev = Math.max(dev, Math.abs(h - l));
+    out[k] = h;
+  }
+  if (dev > HERMITE_MAX_BULGE) for (let k = 0; k < 3; k++) out[k] = ap[k]! + (bp[k]! - ap[k]!) * t;
+}
+/** Metres the Hermite curve may leave the straight lerp before it is distrusted. */
+export const HERMITE_MAX_BULGE = 0.5;
+
+/**
+ * The car at `t` between a and b (flags/hp/item/w from a), or extrapolated `extrap` ticks beyond a when b is null.
+ * `spanTicks` = ticks between a and b (position is a Hermite curve through both samples and their velocities).
+ */
+export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number, out: NetCar, spanTicks = 0): NetCar {
   out.f = a.f;
   out.hp = a.hp;
   out.dm = a.dm;
@@ -98,7 +133,10 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
       out.item = src.item;
       return out;
     }
-    out.p = [lerp(a.p[0], b.p[0], t), lerp(a.p[1], b.p[1], t), lerp(a.p[2], b.p[2], t)] as V3;
+    const p: V3 = [0, 0, 0];
+    if (spanTicks > 0) hermite3(a.p, a.v, b.p, b.v, spanTicks / TICK_RATE, t, p);
+    else for (let k = 0; k < 3; k++) p[k] = lerp(a.p[k]!, b.p[k]!, t);
+    out.p = p;
     out.q = slerpQ(a.q, b.q, t, [0, 0, 0, 1]);
     out.v = [lerp(a.v[0], b.v[0], t), lerp(a.v[1], b.v[1], t), lerp(a.v[2], b.v[2], t)] as V3;
     out.st = lerp(a.st, b.st, t);

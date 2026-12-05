@@ -282,7 +282,7 @@ export class CarReflectionProbe {
   /** Per frame, before scene.render(): moves the cube to the view car and refreshes the render list on a timer. */
   update(dt: number): void {
     if (this.disposed) return;
-    const p = this.view.position;
+    const p = this.view.renderPosition;
     this.probe.position.set(p.x, p.y + LIFT, p.z);
     this.origin.copyFrom(this.probe.position);
     this.listTimer -= dt;

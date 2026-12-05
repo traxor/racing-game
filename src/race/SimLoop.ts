@@ -25,8 +25,13 @@ export class SimLoop {
       this.accumulator -= step;
       n++;
     }
-    if (n === MAX_TICKS_PER_FRAME) this.accumulator = 0; // drop the backlog
+    if (n === MAX_TICKS_PER_FRAME) this.accumulator %= step; // drop whole steps of backlog, keep the fraction
     return n;
+  }
+
+  /** Render interpolation factor: fraction of a fixed step left in the accumulator, in [0,1]. */
+  get alpha(): number {
+    return Math.min(1, Math.max(0, this.accumulator / TUNING.sim.fixedDt));
   }
 
   reset(): void {

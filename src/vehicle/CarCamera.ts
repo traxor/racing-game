@@ -11,6 +11,9 @@ function clamp(x: number, lo: number, hi: number): number {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
+/** A car jump larger than this (m) between two camera updates is treated as a cut (snap). */
+const CUT_DISTANCE = 8;
+
 function wrapAngle(a: number): number {
   while (a > Math.PI) a -= 2 * Math.PI;
   while (a < -Math.PI) a += 2 * Math.PI;
@@ -21,6 +24,34 @@ function wrapAngle(a: number): number {
 export function cameraFar(graphics?: Pick<GraphicsConfig, "drawDistance">): number {
   const g = TUNING.graphics;
   return clamp(g.farBase * (graphics?.drawDistance ?? 1), g.farMin, g.farMax);
+}
+
+/**
+ * Critically damped spring on one axis with velocity feed-forward (exact, frame-rate independent). The feed-forward
+ * is the car's own (physically smooth) velocity, not the ideal pose's finite difference: that would make the camera
+ * reproduce every twitch of the ideal (yaw changes, distance changes, snapshot kinks online) unfiltered. Only the
+ * car's translation is fed forward; the orbit round the car and distance changes go through the spring.
+ */
+class Spring {
+  x = 0;
+  v = 0;
+
+  set(x: number, v: number): void {
+    this.x = x;
+    this.v = v;
+  }
+
+  step(ideal: number, vt: number, w: number, dt: number): void {
+    // Over this step the target is assumed to have moved at vt and to end at `ideal`, so it started at
+    // ideal - vt*dt. The error against that moving reference decays critically damped; any other motion of the
+    // ideal (orbit, distance) shows up as error and is filtered instead of passed through.
+    const e = this.x - (ideal - vt * dt);
+    const vr = this.v - vt;
+    const j = vr + w * e;
+    const ex = Math.exp(-w * dt);
+    this.x = ideal + (e + j * dt) * ex;
+    this.v = vt + (vr - w * j * dt) * ex;
+  }
 }
 
 export class CarCamera {
@@ -35,7 +66,15 @@ export class CarCamera {
   /** Smoothed yaw the camera sits behind (follows the car heading, damped). */
   private yaw = 0;
   private readonly pos = new Vector3();
+  /** Car render position at the previous update: the feed-forward is the car's displayed motion, so a paused or
+   *  frozen sim (velocity still set, position not moving) does not carry the camera away. */
+  private readonly lastCarPos = new Vector3();
+  private readonly carVel = new Vector3();
   private readonly look = new Vector3();
+  private readonly sp = [new Spring(), new Spring(), new Spring()];
+  private readonly sl = [new Spring(), new Spring(), new Spring()];
+  private lastFwdSpeed = 0;
+  private accelSmooth = 0;
   private readonly ideal = new Vector3();
   private readonly lookIdeal = new Vector3();
   private fov: number = TUNING.camera.baseFov;
@@ -59,21 +98,37 @@ export class CarCamera {
     this.camera.maxZ = cameraFar(graphics);
   }
 
-  /** Ideal pose for the current car state, using `this.yaw`. */
+  /** Ideal pose for the current (render) car state, using `this.yaw` and the speed-dependent distance. */
   private computeIdeal(): void {
     const c = TUNING.camera;
     const t = this.target;
+    const p = t.renderPosition;
+    const dist =
+      c.distance +
+      (c.distanceAtTopSpeed - c.distance) * clamp(t.renderSpeedKmh / TUNING.car.maxSpeedKmh, 0, 1.3) +
+      clamp(c.accelPull * this.accelSmooth, -0.5, 1.2);
     const sy = Math.sin(this.yaw);
     const cy = Math.cos(this.yaw);
-    this.ideal.set(t.position.x - sy * c.distance, t.position.y + c.height, t.position.z - cy * c.distance);
-    this.lookIdeal.set(t.position.x + sy * c.lookAhead, t.position.y + 0.7, t.position.z + cy * c.lookAhead);
+    this.ideal.set(p.x - sy * dist, p.y + c.height, p.z - cy * dist);
+    this.lookIdeal.set(p.x + sy * c.lookAhead, p.y + 0.7, p.z + cy * c.lookAhead);
   }
 
   /** Jump straight to the ideal pose (after teleport / reset). */
   snap(): void {
     this.cuts++;
-    this.yaw = this.target.heading;
+    this.yaw = this.target.renderHeading;
+    this.accelSmooth = 0;
+    this.lastFwdSpeed = this.target.renderForwardSpeed;
+    this.lastCarPos.copyFrom(this.target.renderPosition);
     this.computeIdeal();
+    const v = this.target.renderVelocity;
+    const vel = [v.x, v.y, v.z];
+    const id = [this.ideal.x, this.ideal.y, this.ideal.z];
+    const li = [this.lookIdeal.x, this.lookIdeal.y, this.lookIdeal.z];
+    for (let i = 0; i < 3; i++) {
+      this.sp[i]!.set(id[i]!, vel[i]!);
+      this.sl[i]!.set(li[i]!, vel[i]!);
+    }
     this.pos.copyFrom(this.ideal);
     this.look.copyFrom(this.lookIdeal);
     this.shakeAmount = 0;
@@ -92,25 +147,50 @@ export class CarCamera {
     const c = TUNING.camera;
     const t = this.target;
     dt = Math.min(dt, 0.1);
+    if (dt <= 1e-5) return;
+
+    // Feed-forward: the car's displayed motion this frame. A jump (respawn, retarget) is a camera cut.
+    const p = t.renderPosition;
+    if (Vector3.DistanceSquared(p, this.lastCarPos) > CUT_DISTANCE * CUT_DISTANCE) {
+      this.snap();
+      return;
+    }
+    p.subtractToRef(this.lastCarPos, this.carVel).scaleInPlace(1 / dt);
+    this.lastCarPos.copyFrom(p);
 
     // Yaw: follow the car heading, but lean towards the velocity direction when travelling fast so a
     // drift shows the car's side. Damped with rotationLerp.
-    let desired = t.heading;
-    const planar = Math.hypot(t.velocity.x, t.velocity.z);
-    if (planar > 8 && t.forwardSpeed > 0) {
-      const velYaw = Math.atan2(t.velocity.x, t.velocity.z);
-      desired += wrapAngle(velYaw - t.heading) * 0.35;
+    const rv = t.renderVelocity;
+    // The lean fades in with speed and out as the slip angle approaches 90 degrees (a spin), so it never switches
+    // on/off in one frame (a jump in the desired yaw becomes a kick in the camera's orbit).
+    let desired = t.renderHeading;
+    const planar = Math.hypot(rv.x, rv.z);
+    if (planar > 1e-3) {
+      const slip = wrapAngle(Math.atan2(rv.x, rv.z) - t.renderHeading);
+      const speedW = clamp((planar - 6) / 6, 0, 1);
+      desired += slip * c.velocityLean * speedW * Math.max(0, Math.cos(slip));
     }
     this.yaw += wrapAngle(desired - this.yaw) * (1 - Math.exp(-c.rotationLerp * dt));
 
+    // Smoothed forward acceleration drives a bounded extra pull-back distance.
+    const acc = (t.renderForwardSpeed - this.lastFwdSpeed) / dt;
+    this.accelSmooth += (acc - this.accelSmooth) * (1 - Math.exp(-4 * dt));
+    this.lastFwdSpeed = t.renderForwardSpeed;
+
     this.computeIdeal();
-    const kp = 1 - Math.exp(-c.positionLerp * dt);
-    Vector3.LerpToRef(this.pos, this.ideal, kp, this.pos);
-    Vector3.LerpToRef(this.look, this.lookIdeal, 1 - Math.exp(-c.positionLerp * 1.6 * dt), this.look);
+    const id = [this.ideal.x, this.ideal.y, this.ideal.z];
+    const li = [this.lookIdeal.x, this.lookIdeal.y, this.lookIdeal.z];
+    const vel = [this.carVel.x, this.carVel.y, this.carVel.z];
+    for (let i = 0; i < 3; i++) {
+      this.sp[i]!.step(id[i]!, vel[i]!, c.positionOmega, dt);
+      this.sl[i]!.step(li[i]!, vel[i]!, c.lookOmega, dt);
+    }
+    this.pos.set(this.sp[0]!.x, this.sp[1]!.x, this.sp[2]!.x);
+    this.look.set(this.sl[0]!.x, this.sl[1]!.x, this.sl[2]!.x);
 
     // FOV widens with speed and more while boosting
     const maxSpeed = TUNING.car.maxSpeedKmh;
-    const speedRatio = clamp(t.speedKmh / maxSpeed, 0, 1.4);
+    const speedRatio = clamp(t.renderSpeedKmh / maxSpeed, 0, 1.4);
     this.boostBlend += ((t.boosting ? 1 : 0) - this.boostBlend) * (1 - Math.exp(-6 * dt));
     const targetFov = c.baseFov + c.maxFovAdd * speedRatio * speedRatio + c.boostFovAdd * this.boostBlend;
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-4 * dt));

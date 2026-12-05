@@ -149,8 +149,12 @@ export const TUNING = {
     distance: 6.2,
     height: 2.3,
     lookAhead: 2.5,
-    positionLerp: 6,
+    positionOmega: 7, // rad/s of the critically damped position spring (frame-rate independent)
+    lookOmega: 11, // same for the look-at target (stiffer than the position)
+    distanceAtTopSpeed: 7.7, // chase distance grows from `distance` to this at maxSpeedKmh
+    accelPull: 0.08, // extra metres of distance per m/s^2 of (smoothed) forward acceleration, clamped
     rotationLerp: 5,
+    velocityLean: 0.35, // share of the slip angle the camera yaw leans into (shows the car's side in a drift)
     baseFov: 0.95,
     maxFovAdd: 0.35, // at maxSpeed; more while boosting
     boostFovAdd: 0.15,
@@ -257,7 +261,16 @@ export const TUNING = {
     // TAA: weight of the current frame (history weight = 1 - factor); no reprojection, so it rises with speed
     taa: { factorRest: 0.12, factorFast: 0.7, fastKmh: 150, cutJumpMeters: 12 },
     // SSR (ultra): half resolution, roughness limited
-    ssr: { ratio: 0.5, maxDistance: 120, strength: 0.9, roughnessFactor: 0.25, blur: 0.04, thickness: 0.6, maxSteps: 90, step: 2 },
+    ssr: {
+      ratio: 0.5,
+      maxDistance: 120,
+      strength: 0.9,
+      roughnessFactor: 0.25,
+      blur: 0.04,
+      thickness: 0.6,
+      maxSteps: 90,
+      step: 2,
+    },
     // Menu backdrop depth of field
     backdropDof: { focalLength: 90, fStop: 2.4, focusDistance: 28000, lensSize: 50 }, // focusDistance in mm
     // Camera far plane = clamp(farBase * drawDistance, farMin, farMax); the sky sphere (900 m) must stay inside it

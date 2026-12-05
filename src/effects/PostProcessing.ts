@@ -4,7 +4,8 @@
 // Chain order (the scene renders into the first element):
 //   [FSR1 upscale when renderScale < 1] -> Atmosphere (HDR) -> light shafts (HDR) -> TAA (HDR) -> SSR (HDR)
 //   -> DefaultRenderingPipeline (bloom, FXAA, tonemapper with the theme grade, vignette, sharpen, DoF)
-//   -> SSAO2 -> motion blur (those two run on the tone-mapped image, as before).
+//   -> SSAO2 -> motion blur (those two run on the tone-mapped image, as before; the blur keeps the cars sharp,
+//   see CarMotionMask).
 // The DefaultRenderingPipeline is built after the HDR stages and its structural flags are never toggled
 // afterwards (toggling rebuilds it, which re-appends it to the end of the camera's chain).
 //
@@ -34,6 +35,8 @@ import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import type { EnvironmentTheme } from "../maps/types";
 import { Atmosphere } from "./Atmosphere";
+import { CAR_MOTION_BLUR_NAME, CarMotionMask } from "./CarMotionMask";
+import type { MaskCar } from "./CarMotionMask";
 import { DEFAULT_THEME } from "./Environment";
 import { applyRenderScale } from "./RenderScale";
 
@@ -52,6 +55,7 @@ export class PostProcessing {
   private readonly pipeline: DefaultRenderingPipeline;
   private ssao: SSAO2RenderingPipeline | null = null;
   private motionBlur: MotionBlurPostProcess | null = null;
+  private carMask: CarMotionMask | null = null;
   private atmosphere: Atmosphere | null = null;
   private shafts: VolumetricLightScatteringPostProcess | null = null;
   private sunDisc: Mesh | null = null;
@@ -104,7 +108,10 @@ export class PostProcessing {
           fsr.sharpnessStops = 0.35;
           fsr.scaleFactor = 1 / Math.max(graphics.renderScale, 0.25); // rebuilds the upscale stage
           // The first stages hold HDR values: give them half-float targets (the pipeline uses 8 bit)
-          const internals = fsr as unknown as { _upscalePostProcess: PostProcess | null; _sharpenPostProcess: PostProcess | null };
+          const internals = fsr as unknown as {
+            _upscalePostProcess: PostProcess | null;
+            _sharpenPostProcess: PostProcess | null;
+          };
           for (const pp of [internals._upscalePostProcess, internals._sharpenPostProcess]) {
             if (pp) (pp as unknown as { _textureType: number })._textureType = HDR;
           }
@@ -141,7 +148,11 @@ export class PostProcessing {
         const t = g.lightShafts;
         const far = camera.maxZ > 0 ? camera.maxZ : 2000;
         const dist = Math.min(t.distance, far * 0.8);
-        const disc = MeshBuilder.CreateSphere("sunDisc", { diameter: t.discSize * (dist / t.distance), segments: 12 }, scene);
+        const disc = MeshBuilder.CreateSphere(
+          "sunDisc",
+          { diameter: t.discSize * (dist / t.distance), segments: 12 },
+          scene,
+        );
         const mat = new StandardMaterial("sunDiscMat", scene);
         mat.disableLighting = true;
         mat.emissiveColor = new Color3(theme.sunColor[0], theme.sunColor[1], theme.sunColor[2]);
@@ -158,7 +169,16 @@ export class PostProcessing {
         this.sunDiscMat = mat;
         const samples = graphics.preset === "ultra" ? 70 : 40;
         const vls = new VolumetricLightScatteringPostProcess(
-          "lightShafts", { postProcessRatio: 1, passRatio: 0.5 }, camera, disc, samples, Texture.BILINEAR_SAMPLINGMODE, engine, false, scene, HDR,
+          "lightShafts",
+          { postProcessRatio: 1, passRatio: 0.5 },
+          camera,
+          disc,
+          samples,
+          Texture.BILINEAR_SAMPLINGMODE,
+          engine,
+          false,
+          scene,
+          HDR,
         );
         vls.exposure = t.exposure;
         vls.decay = t.decay;
@@ -302,7 +322,9 @@ export class PostProcessing {
     // fragment-input limit and blanked the screen. For a chase camera the difference is small.
     if (graphics.motionBlur && !backdrop) {
       try {
-        const mb = new MotionBlurPostProcess("motionBlur", scene, 1.0, camera);
+        // the car mask (CarMotionMask) keeps the cars sharp: they barely move relative to the chase camera
+        this.carMask = new CarMotionMask(scene, camera);
+        const mb = new MotionBlurPostProcess(CAR_MOTION_BLUR_NAME, scene, 1.0, camera);
         mb.isObjectBased = false;
         mb.motionStrength = g.motionBlurStrength;
         mb.motionBlurSamples = 16;
@@ -310,6 +332,8 @@ export class PostProcessing {
       } catch (e) {
         console.warn("[PostProcessing] motion blur disabled", e);
         this.motionBlur = null;
+        this.carMask?.dispose();
+        this.carMask = null;
       }
     }
     this.setBoost(0);
@@ -336,7 +360,8 @@ export class PostProcessing {
     const t = TUNING.graphics.taa;
     const pos = this.camera.globalPosition;
     let cut = cutId !== this.lastCut && this.lastCut >= 0;
-    if (this.hasLastPos && Vector3.DistanceSquared(pos, this.lastCamPos) > t.cutJumpMeters * t.cutJumpMeters) cut = true;
+    if (this.hasLastPos && Vector3.DistanceSquared(pos, this.lastCamPos) > t.cutJumpMeters * t.cutJumpMeters)
+      cut = true;
     this.lastCut = cutId;
     this.lastCamPos.copyFrom(pos);
     this.hasLastPos = true;
@@ -354,9 +379,16 @@ export class PostProcessing {
     this.sunDiscMat = null;
   }
 
+  /** Cars kept sharp under the motion blur (meshes, contact shadow, cast shadow). */
+  setMotionMaskCars(cars: readonly MaskCar[]): void {
+    this.carMask?.setCars(cars);
+  }
+
   dispose(): void {
     this.motionBlur?.dispose();
     this.motionBlur = null;
+    this.carMask?.dispose();
+    this.carMask = null;
     this.ssao?.dispose();
     this.ssao = null;
     this.pipeline.dispose();

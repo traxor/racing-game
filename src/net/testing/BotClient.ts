@@ -257,7 +257,14 @@ export class BotClient {
     const s1 = this.poseAt(lo + 1);
     const frac = T - lo;
     for (let i = 0; i < br.a.cars.length; i++) {
-      const c = blendCar(br.a.cars[i]!, br.b?.cars[i] ?? null, br.t, br.extrap, this.blendOut).p;
+      const c = blendCar(
+        br.a.cars[i]!,
+        br.b?.cars[i] ?? null,
+        br.t,
+        br.extrap,
+        this.blendOut,
+        br.b ? br.b.tick - br.a.tick : 0,
+      ).p;
       const p0 = s0[i];
       if (!p0) continue;
       const d0 = Math.hypot(c[0] - p0[0], c[1] - p0[1], c[2] - p0[2]);

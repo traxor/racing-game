@@ -29,7 +29,15 @@ function acquireTexture(scene: Scene): RawTexture {
         data[i + 3] = Math.round(a * 255);
       }
     }
-    const tex = RawTexture.CreateRGBATexture(data, TEX_SIZE, TEX_SIZE, scene, false, false, Texture.BILINEAR_SAMPLINGMODE);
+    const tex = RawTexture.CreateRGBATexture(
+      data,
+      TEX_SIZE,
+      TEX_SIZE,
+      scene,
+      false,
+      false,
+      Texture.BILINEAR_SAMPLINGMODE,
+    );
     tex.hasAlpha = true;
     tex.wrapU = Texture.CLAMP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
@@ -51,8 +59,8 @@ function releaseTexture(scene: Scene): void {
 }
 
 export interface ContactShadowCar {
-  position: Vector3;
-  forward: Vector3;
+  readonly renderPosition: Vector3;
+  readonly renderForward: Vector3;
   up: Vector3;
   readonly rideHeight: number;
   readonly wheelStates: readonly { grounded: boolean }[];
@@ -78,7 +86,11 @@ export class ContactShadow {
     this.scene = scene;
     const c = TUNING.car;
     const s = c.visual.contactShadow;
-    this.mesh = MeshBuilder.CreateGround(`${name}_contactShadow`, { width: c.width * s.widthScale, height: c.length * s.lengthScale }, scene);
+    this.mesh = MeshBuilder.CreateGround(
+      `${name}_contactShadow`,
+      { width: c.width * s.widthScale, height: c.length * s.lengthScale },
+      scene,
+    );
     this.mesh.rotationQuaternion = new Quaternion();
     this.mesh.isPickable = false;
     this.mesh.receiveShadows = false;
@@ -98,6 +110,11 @@ export class ContactShadow {
     this.mesh.visibility = 1;
     this.mat.alpha = 0;
     this.mesh.setEnabled(false);
+  }
+
+  /** The blob quad (the motion blur mask keeps it sharp). */
+  get maskMesh(): Mesh {
+    return this.mesh;
   }
 
   /** Once per frame, after the car's cached pose is current. */
@@ -127,14 +144,14 @@ export class ContactShadow {
       this.haveGround = true;
     } else if (!this.haveGround) {
       // never grounded yet: assume level ground one ride height below the car
-      this.ground.copyFrom(car.position).y -= car.rideHeight;
+      this.ground.copyFrom(car.renderPosition).y -= car.rideHeight;
       nrm.set(0, 1, 0);
       this.haveGround = true;
     }
     // height of the car's wheels above the ground (along the normal)
-    const dx = car.position.x - this.ground.x;
-    const dy = car.position.y - this.ground.y;
-    const dz = car.position.z - this.ground.z;
+    const dx = car.renderPosition.x - this.ground.x;
+    const dy = car.renderPosition.y - this.ground.y;
+    const dz = car.renderPosition.z - this.ground.z;
     const air = Math.max(0, dx * nrm.x + dy * nrm.y + dz * nrm.z - car.rideHeight);
     const k = Math.max(0, 1 - air / s.fadeHeight);
     const alpha = car.wrecked ? s.opacity * k * 0.7 : s.opacity * k;
@@ -145,7 +162,7 @@ export class ContactShadow {
     this.mesh.setEnabled(true);
     this.mat.alpha = alpha;
     // orientation: up = ground normal, forward = car forward projected onto the ground plane
-    const f = this.fwd.copyFrom(car.forward);
+    const f = this.fwd.copyFrom(car.renderForward);
     f.subtractInPlace(this.right.copyFrom(nrm).scaleInPlace(Vector3.Dot(f, nrm)));
     if (f.lengthSquared() < 1e-6) f.set(0, 0, 1);
     f.normalize();
@@ -155,7 +172,13 @@ export class ContactShadow {
     this.mesh.rotationQuaternion!.copyFrom(this.q);
     // sits at the ground below the car's centre (the car's centre dropped along the ground normal)
     const along = dx * nrm.x + dy * nrm.y + dz * nrm.z; // height of the car centre above the ground plane
-    this.mesh.position.set(car.position.x - nrm.x * along, car.position.y - nrm.y * along, car.position.z - nrm.z * along).addInPlace(this.tmp.copyFrom(nrm).scaleInPlace(s.lift));
+    this.mesh.position
+      .set(
+        car.renderPosition.x - nrm.x * along,
+        car.renderPosition.y - nrm.y * along,
+        car.renderPosition.z - nrm.z * along,
+      )
+      .addInPlace(this.tmp.copyFrom(nrm).scaleInPlace(s.lift));
     const grow = 1 + 0.35 * (1 - k);
     this.mesh.scaling.set(grow, 1, grow);
   }

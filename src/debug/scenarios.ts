@@ -619,6 +619,30 @@ const scenarios: Record<string, Scenario> = {
     d.reset();
   },
 
+  // Render interpolation is render-only: applying and restoring the render pose between ticks leaves the sim
+  // bit-identical.
+  renderPoseNoSimEffect(d, r) {
+    const ticks = 240;
+    const dt = 1 / 60;
+    const drive = (cycle: boolean): CarState => {
+      d.reset();
+      d.setInput({ throttle: 1, steer: 0.3 });
+      for (let i = 0; i < ticks; i++) {
+        d.advance(dt);
+        if (cycle) d.renderPoseCycle(0.37);
+      }
+      return d.carState(0);
+    };
+    drive(false); // warm-up: the very first run after load differs by ~1e-5 from later ones (Havok warm state)
+    const plain = drive(false);
+    const cycled = drive(true);
+    const div = stateDivergence(plain, cycled);
+    r.equal("position divergence", div.pos, 0);
+    r.equal("velocity divergence", div.vel, 0);
+    d.setInput(null);
+    d.reset();
+  },
+
   // Off-road: lower top speed, still drivable and stable.
   offRoad(d, r) {
     d.reset();

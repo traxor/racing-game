@@ -12,6 +12,7 @@ import { Quaternion } from "@babylonjs/core/Maths/math.vector";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
@@ -28,6 +29,7 @@ import type { Observer } from "@babylonjs/core/Misc/observable";
 import { buildCarModel } from "./CarModel";
 import type { CarModel, WheelParts } from "./CarModel";
 import { ContactShadow } from "./ContactShadow";
+import { hermite3 } from "../net/Interpolator";
 
 export interface CarOptions {
   name: string;
@@ -81,6 +83,26 @@ export class Car {
   private readonly contactLocal = new Vector3();
   private contactNormalUp = 0;
   private collisionObserver: Observer<IPhysicsCollisionEvent> | null = null;
+
+  /** Render-only pose between the previous and current tick (= the tick pose headless / in replica mode). */
+  readonly renderPosition = new Vector3();
+  readonly renderForward = new Vector3();
+  readonly renderVelocity = new Vector3();
+  renderHeading = 0;
+  renderSpeedKmh = 0;
+  renderForwardSpeed = 0;
+  // tick history for render interpolation (never read by the sim)
+  private readonly rPrevPos = new Vector3();
+  private readonly rCurrPos = new Vector3();
+  private readonly rPrevVel = new Vector3();
+  private readonly rCurrVel = new Vector3();
+  private readonly rPrevRot = new Quaternion();
+  private readonly rCurrRot = new Quaternion();
+  private readonly rPrevLen = [0, 0, 0, 0];
+  private readonly rCurrLen = [0, 0, 0, 0];
+  private renderPoseApplied = false;
+  private renderAlpha = 1;
+  private readonly hermTmp = [0, 0, 0];
   private readonly tmpV = new Vector3();
   private readonly dvTmp = new Vector3();
   private readonly scene: Scene;
@@ -88,6 +110,10 @@ export class Car {
   private model!: CarModel;
   private braking = false;
   private contactShadow: ContactShadow | null = null;
+  /** The contact-shadow blob (browser only), for the motion blur mask. */
+  get contactShadowMesh(): Mesh | null {
+    return this.contactShadow?.maskMesh ?? null;
+  }
   private readonly materials: PBRMaterial[] = [];
 
   constructor(scene: Scene, opts: CarOptions) {
@@ -142,6 +168,7 @@ export class Car {
     this.body.setCollisionCallbackEnabled(true);
     this.collisionObserver = this.body.getCollisionObservable().add((e) => this.onContact(e));
     this.cache();
+    this.resetRenderHistory();
   }
 
   /** Root height at which the suspension is at its static compression on flat ground. */
@@ -276,6 +303,7 @@ export class Car {
     handlingMods(this.hp.parts, this.mods);
     this.hp.skipImpact = 2;
     this.cache();
+    this.resetRenderHistory();
     this.prevVel.copyFrom(this.velocity);
   }
 
@@ -365,6 +393,7 @@ export class Car {
 
   postPhysics(dt: number): void {
     this.cache();
+    this.captureRenderTick(false);
     const hp = this.hp;
     hp.impact(impactDv(this.prevVel, this.velocity, this.dvTmp), () => this.hitFrom());
     hp.water(this.waterDepth, dt);
@@ -412,6 +441,89 @@ export class Car {
     this.hp.wrecked = wrecked;
     this.heldItem = s.item;
     this.vehicle.probe(s.st);
+    this.syncRenderFields();
+  }
+
+  private syncRenderFields(): void {
+    this.renderPosition.copyFrom(this.position);
+    this.renderForward.copyFrom(this.forward);
+    this.renderVelocity.copyFrom(this.velocity);
+    this.renderHeading = this.heading;
+    this.renderSpeedKmh = this.speedKmh;
+    this.renderForwardSpeed = this.forwardSpeed;
+  }
+
+  private wheelLen(i: number): number {
+    const w = this.vehicle.wheels[i];
+    const L0 = RaycastVehicle.fullLength();
+    return w.grounded ? L0 - w.compression * 2 * TUNING.car.suspensionTravel : L0;
+  }
+
+  /** Shifts the tick history (curr -> prev) and captures the current tick from the physics state. */
+  private captureRenderTick(reset: boolean): void {
+    if (!reset) {
+      this.rPrevPos.copyFrom(this.rCurrPos);
+      this.rPrevVel.copyFrom(this.rCurrVel);
+      this.rPrevRot.copyFrom(this.rCurrRot);
+      for (let i = 0; i < 4; i++) this.rPrevLen[i] = this.rCurrLen[i];
+    }
+    this.rCurrPos.copyFrom(this.root.position);
+    this.rCurrVel.copyFrom(this.velocity);
+    this.rCurrRot.copyFrom(this.root.rotationQuaternion as Quaternion);
+    for (let i = 0; i < 4; i++) this.rCurrLen[i] = this.wheelLen(i);
+    if (reset) {
+      this.rPrevPos.copyFrom(this.rCurrPos);
+      this.rPrevVel.copyFrom(this.rCurrVel);
+      this.rPrevRot.copyFrom(this.rCurrRot);
+      for (let i = 0; i < 4; i++) this.rPrevLen[i] = this.rCurrLen[i];
+    }
+  }
+
+  /** Every discontinuity (spawn, teleport, state restore, respawn): nothing interpolates across the jump. */
+  resetRenderHistory(): void {
+    this.captureRenderTick(true);
+    this.renderPoseApplied = false;
+    this.renderAlpha = 1;
+  }
+
+  /**
+   * Render only: moves root to the pose `alpha` of the way from the previous to the current tick and fills the
+   * render* fields. Call restorePhysicsPose() after rendering. Never in replica mode.
+   */
+  applyRenderPose(alpha: number): void {
+    const a = Math.min(1, Math.max(0, alpha));
+    // Hermite between the two ticks (continuous velocity across ticks, no 60 Hz kinks in curves)
+    const hp = this.hermTmp;
+    hermite3(
+      [this.rPrevPos.x, this.rPrevPos.y, this.rPrevPos.z],
+      [this.rPrevVel.x, this.rPrevVel.y, this.rPrevVel.z],
+      [this.rCurrPos.x, this.rCurrPos.y, this.rCurrPos.z],
+      [this.rCurrVel.x, this.rCurrVel.y, this.rCurrVel.z],
+      TUNING.sim.fixedDt,
+      a,
+      hp,
+    );
+    this.root.position.set(hp[0]!, hp[1]!, hp[2]!);
+    const q = this.root.rotationQuaternion as Quaternion;
+    Quaternion.SlerpToRef(this.rPrevRot, this.rCurrRot, a, q);
+    this.root.computeWorldMatrix(true);
+    this.renderPosition.copyFrom(this.root.position);
+    Vector3.Forward().rotateByQuaternionToRef(q, this.renderForward);
+    this.renderHeading = Math.atan2(this.renderForward.x, this.renderForward.z);
+    Vector3.LerpToRef(this.rPrevVel, this.rCurrVel, a, this.renderVelocity);
+    this.renderSpeedKmh = this.renderVelocity.length() * 3.6;
+    this.renderForwardSpeed = Vector3.Dot(this.renderVelocity, this.renderForward);
+    this.renderAlpha = a;
+    this.renderPoseApplied = true;
+  }
+
+  /** Writes the physics (current tick) pose back to root after a render. Render fields stay as they are. */
+  restorePhysicsPose(): void {
+    if (!this.renderPoseApplied) return;
+    this.root.position.copyFrom(this.rCurrPos);
+    (this.root.rotationQuaternion as Quaternion).copyFrom(this.rCurrRot);
+    this.root.computeWorldMatrix(true);
+    this.renderPoseApplied = false;
   }
 
   private updateWaterDepth(): void {
@@ -434,6 +546,7 @@ export class Car {
     this.lateralSpeed = Vector3.Dot(this.velocity, this.right);
     this.heading = Math.atan2(this.forward.x, this.forward.z);
     this.updateWaterDepth();
+    this.syncRenderFields();
   }
 
   applyBoost(duration: number): void {
@@ -464,6 +577,7 @@ export class Car {
     this.body.setAngularVelocity(Vector3.Zero());
     this.vehicle.resetState();
     this.cache();
+    this.resetRenderHistory();
     this.prevVel.copyFrom(this.velocity);
     this.hp.skipImpact = 2; // a teleport is not a crash
   }
@@ -506,6 +620,7 @@ export class Car {
     this.heldItem = s.heldItem;
     this.hitCount = s.hitCount;
     this.cache();
+    this.resetRenderHistory();
     this.prevVel.set(s.prevVel[0], s.prevVel[1], s.prevVel[2]);
   }
 
@@ -518,7 +633,11 @@ export class Car {
       const w = this.vehicle.wheels[i];
       const v = this.wheelVisuals[i];
       w.spin += (speed / c.wheelRadius) * dt;
-      const len = w.grounded ? L0 - w.compression * 2 * c.suspensionTravel : L0;
+      const len = this.renderPoseApplied
+        ? this.rPrevLen[i] + (this.rCurrLen[i] - this.rPrevLen[i]) * this.renderAlpha
+        : w.grounded
+          ? L0 - w.compression * 2 * c.suspensionTravel
+          : L0;
       v.pivot.position.set(w.localAnchor.x, w.localAnchor.y - len, w.localAnchor.z);
       v.pivot.rotation.y = w.steerAngle;
       // a damaged wheel leans in at the top (bent suspension) and wobbles as it turns

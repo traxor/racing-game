@@ -315,6 +315,7 @@ export class RaceSession implements GameContext {
       await this.buildScenery(scene, g);
       this.syncCarProbe();
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
+      this.post?.setMotionMaskCars(this.cars);
       this.hud = new Hud(scene, this.hudOptions());
       this.gates = new CheckpointGates(scene, this.track);
     }
@@ -323,7 +324,11 @@ export class RaceSession implements GameContext {
   /** Browser only: PBR materials for the track meshes and the trees/rocks/grass. Failures are logged, never fatal.
    *  `parts` picks what to (re)build on a live graphics change: the new part is built first and swapped in, so the
    *  old one keeps rendering meanwhile. */
-  private async buildScenery(scene: Scene, g: GraphicsConfig, parts = { dressing: true, scenery: true }): Promise<void> {
+  private async buildScenery(
+    scene: Scene,
+    g: GraphicsConfig,
+    parts = { dressing: true, scenery: true },
+  ): Promise<void> {
     try {
       const [{ AssetLibrary }, { dressTrack }, { buildScenery }] = await Promise.all([
         import("../assets/AssetLibrary"),
@@ -452,7 +457,17 @@ export class RaceSession implements GameContext {
     const sceneryParts = changed("foliageDensity", "grassDensity", "drawDistance", "textureQuality");
     // the post chain is built after the world so it sees the final camera far plane, but is swapped first
     // when only it changed; either way the world rebuild below does not touch it
-    const postKeys: (keyof GraphicsConfig)[] = ["antiAliasing", "ssao", "bloom", "motionBlur", "lightShafts", "atmosphere", "renderScale", "post", "preset"];
+    const postKeys: (keyof GraphicsConfig)[] = [
+      "antiAliasing",
+      "ssao",
+      "bloom",
+      "motionBlur",
+      "lightShafts",
+      "atmosphere",
+      "renderScale",
+      "post",
+      "preset",
+    ];
     if ((prev.reflections === "high") !== (next.reflections === "high")) postKeys.push("reflections"); // SSR on/off
     if (next.lightShafts) postKeys.push("drawDistance"); // the sun disc sits inside the far plane
     if (chase && changed(...postKeys)) {
@@ -460,6 +475,7 @@ export class RaceSession implements GameContext {
       this.post?.dispose();
       this.post = null;
       if (next.post) this.post = new PostProcessing(scene, chase.camera, next, this.map.theme);
+      this.post?.setMotionMaskCars(this.cars);
     }
 
     if (dressing || sceneryParts) {
@@ -504,6 +520,7 @@ export class RaceSession implements GameContext {
   /** One fixed step. */
   private tick(): void {
     const dt = TUNING.sim.fixedDt;
+    for (const car of this.cars) car.restorePhysicsPose(); // no-op unless something rendered in between
 
     // 1. input (per racer; the countdown holds every car)
     const phase = this.clock.phase;
@@ -905,7 +922,14 @@ export class RaceSession implements GameContext {
     for (let i = 0; i < this.racers.length; i++) {
       const a = br.a.cars[i];
       if (!a) continue;
-      const out = blendCar(a, br.b?.cars[i] ?? null, br.t, br.extrap, this.blended[i]!);
+      const out = blendCar(
+        a,
+        br.b?.cars[i] ?? null,
+        br.t,
+        br.extrap,
+        this.blended[i]!,
+        br.b ? br.b.tick - br.a.tick : 0,
+      );
       this.racers[i]!.applyNetState(out, dt);
     }
     if (
@@ -976,6 +1000,15 @@ export class RaceSession implements GameContext {
     else if (this.paused) this.sim.reset();
     else this.sim.update(dt);
 
+    // render interpolation: show the cars/missiles between the last two ticks (render only; root is restored
+    // to the physics pose right after scene.render())
+    const interp = !this.replica && !this.paused;
+    if (interp) {
+      const alpha = this.sim.alpha;
+      for (const car of this.cars) car.applyRenderPose(alpha);
+      for (const w of this.weapons) w.applyRenderPose?.(alpha);
+    }
+
     for (const car of this.cars) car.updateVisuals(dt);
     if (!this.cameraSnapped && !this.replica) {
       // first frame of a session: sit behind the car right away instead of easing in from wherever the
@@ -987,20 +1020,22 @@ export class RaceSession implements GameContext {
     // trees/rocks between the chase camera and the car fade out (camera only: colliders and shadows stay)
     const view = this.viewCar;
     if (this.chase && view) {
-      const p = view.position;
+      const p = view.renderPosition;
       this.fadeFocus.set(p.x, p.y + 0.8, p.z);
       this.scenery?.setCameraFade(this.fadeFocus, this.chase.camera.position);
     }
     this.carProbe?.update(dt);
     this.particles?.update(dt);
     this.skidMarks?.update(this.time);
-    this.boostSmooth += ((view?.boosting ? 1 : 0) - this.boostSmooth) * Math.min(1, dt * 6);
+    this.boostSmooth += ((view?.boosting ? 1 : 0) - this.boostSmooth) * (1 - Math.exp(-6 * dt));
     this.post?.setBoost(this.boostSmooth);
     this.post?.update(view?.speedKmh ?? 0, this.chase?.cuts ?? 0);
     if (view) this.gates?.setNext(this.raceManager.nextCheckpoint(view), this.raceManager.missed(view));
     this.gates?.update(this.time);
     if (view) this.hud?.update(this.hudState());
     this.scene.render();
+    for (const car of this.cars) car.restorePhysicsPose();
+    for (const w of this.weapons) w.restoreNode?.();
   }
 
   /** Debug: render one frame immediately, without waiting for requestAnimationFrame. */

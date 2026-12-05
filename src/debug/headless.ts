@@ -9,6 +9,13 @@ import { checkLifecycle } from "./lifecycle";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
 import type { ScenarioResult } from "./scenarios";
 import { runOfflineScenario } from "../sandbox/OfflineTarget";
+import {
+  frameClockScenario,
+  motionBlurPatchScenario,
+  pausedCameraScenario,
+  smoothnessScenarios,
+  turnSmoothnessScenario,
+} from "./smoothness";
 import { scenarioLibrary } from "../sandbox/library";
 
 export async function runHeadless(opts: {
@@ -32,6 +39,19 @@ export async function runHeadless(opts: {
       racers: group.racers ? [...group.racers] : undefined,
     });
     results.push(...runScenarios(session.debug, opts.filter, group));
+    session.dispose();
+  }
+  // Render-side smoothness (FrameClock + render interpolation + chase camera) on the test oval.
+  if (!opts.filter || "smoothness".includes(opts.filter.toLowerCase())) {
+    results.push(frameClockScenario(), motionBlurPatchScenario());
+    const session = await RaceSession.create({
+      engine,
+      map: getMap("test-oval")!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: opts.wasmBinary,
+    });
+    results.push(...smoothnessScenarios(session), turnSmoothnessScenario(session), pausedCameraScenario(session));
     session.dispose();
   }
   // Saved scenario files (scenarios/offline/*.json): one fresh session each. An invalid file fails the run.

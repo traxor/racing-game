@@ -4,8 +4,8 @@
 // client estimates the server at tick e is `lateness = e - s` ticks old (link latency + jitter + stalls). Snapshots
 // are only usable for interpolation while the delay covers that age, so the target delay is a high percentile of the
 // recent lateness plus a margin, never below the base (INTERP_DELAY_TICKS) and capped at MAX_DELAY_TICKS.
-// The applied delay follows the target at a limited rate: rising slower than the clock (the render tick stalls but
-// never goes backwards) and falling very slowly (the render tick speeds up by a few percent at most).
+// The applied delay follows the target at a limited rate: rising slower than the clock (9 ticks/s for small shortfalls, 24 for
+// big ones; the render tick slows but never goes backwards) and falling very slowly (the render tick speeds up by a few percent at most).
 
 export const INTERP_BASE_TICKS = 6;
 export const INTERP_MAX_TICKS = 30;
@@ -14,8 +14,13 @@ export const INTERP_WINDOW_MS = 3000;
 export const INTERP_PERCENTILE = 0.95;
 /** Ticks added on top of the measured lateness (snapshot spacing + interpolation slack). */
 export const INTERP_MARGIN_TICKS = 3;
-/** Max rise of the applied delay in ticks per second (< the 60 ticks/s clock, so the render tick never rewinds). */
-export const INTERP_RISE_PER_SEC = 24;
+/** Rise of the applied delay in ticks per second while the shortfall (target - delay) is small: remote cars play at
+ *  (60 - rise)/60 = 85% speed meanwhile. Must stay < the 60 ticks/s clock so the render tick never rewinds. */
+export const INTERP_RISE_PER_SEC = 9;
+/** Faster rise (60% speed) for a big shortfall (a stall), where freezing the cars would be worse than slow motion. */
+export const INTERP_RISE_FAST_PER_SEC = 24;
+/** Shortfall (ticks) above which the fast rise is used. */
+export const INTERP_FAST_RISE_SHORTFALL = 6;
 /** Max fall in ticks per second: remote cars play ~7% fast while it falls, and one hiccup (a 3 s stall drives the
  *  delay to the cap) is back near the base about 9 s later. */
 export const INTERP_FALL_PER_SEC = 4;
@@ -53,8 +58,10 @@ export class InterpDelay {
     const dt = this.lastAt < 0 ? 0 : Math.max(0, Math.min(1, (now - this.lastAt) / 1000));
     this.lastAt = now;
     const t = this.target(now);
-    if (t > this.delay) this.delay = Math.min(t, this.delay + INTERP_RISE_PER_SEC * dt);
-    else this.delay = Math.max(t, this.delay - INTERP_FALL_PER_SEC * dt);
+    if (t > this.delay) {
+      const rise = t - this.delay > INTERP_FAST_RISE_SHORTFALL ? INTERP_RISE_FAST_PER_SEC : INTERP_RISE_PER_SEC;
+      this.delay = Math.min(t, this.delay + rise * dt);
+    } else this.delay = Math.max(t, this.delay - INTERP_FALL_PER_SEC * dt);
     return this.delay;
   }
 

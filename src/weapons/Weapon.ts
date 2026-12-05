@@ -3,6 +3,9 @@ export interface Weapon {
   readonly done: boolean;
   update(dt: number): void;
   dispose(): void;
+  /** Render only: shows the weapon between the previous and current tick; restoreNode() undoes it after the render. */
+  applyRenderPose?(alpha: number): void;
+  restoreNode?(): void;
   /** Pose for network snapshots (position, rotation quaternion x,y,z,w), or null once it is gone. */
   netPose?(): { p: [number, number, number]; q: [number, number, number, number] } | null;
 }

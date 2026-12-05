@@ -20,6 +20,7 @@ import { isOnlineSetup, transition } from "./appStateMachine";
 import { SandboxController, normalizeScenario } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { loadSettings, resolveGraphics, saveSettings } from "./Settings";
+import { FrameClock } from "./FrameClock";
 import { memoryStore, submitResult } from "./Records";
 import type { KeyValueStore } from "./Records";
 
@@ -107,6 +108,7 @@ export class App {
 
   private _state: AppState = { kind: "boot" };
   private _settings: UserSettings;
+  private readonly frameClock = new FrameClock();
   private _session: RaceSession | null = null;
   private readonly engine: AbstractEngine;
   private readonly canvas: HTMLCanvasElement;
@@ -251,7 +253,7 @@ export class App {
   private frame(): void {
     this.pollGamepad();
     this._net?.update();
-    const dt = Math.min(this.engine.getDeltaTime() / 1000, 0.1);
+    const dt = Math.min(this.frameClock.next(this.engine.getDeltaTime() / 1000), 0.1);
     let drew = false;
     if (this._session) {
       const sb = this._sandbox;
@@ -365,6 +367,7 @@ export class App {
       return;
     }
     this._session = session;
+    this.frameClock.reset();
     session.onFinished.add((result) => {
       if (!sandbox) result.record = submitResult(recordStore(), result);
       this.dispatch({ type: "finish", result });
@@ -583,6 +586,7 @@ export class App {
       return;
     }
     this._session = session;
+    this.frameClock.reset();
     if (sb && this.sandboxTarget) {
       this._sandbox = new SandboxController({
         app: this,
@@ -634,7 +638,9 @@ export class App {
       this.graphicsTimer = null;
       const session = this._session;
       if (!session) return;
-      session.applyGraphics(resolveGraphics(this._settings, this.offFlags)).catch((e) => console.error("[App] applying graphics failed", e));
+      session
+        .applyGraphics(resolveGraphics(this._settings, this.offFlags))
+        .catch((e) => console.error("[App] applying graphics failed", e));
     }, GRAPHICS_APPLY_DEBOUNCE_MS);
   }
 
@@ -651,6 +657,7 @@ export class App {
     this._sandbox = null;
     this._session?.dispose();
     this._session = null;
+    this.frameClock.reset();
     this.wireWindow();
   }
 

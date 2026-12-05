@@ -246,6 +246,9 @@ export interface DebugApi {
    *  attribution path (HP pool + parts) without physics. */
   applyImpactAt(car: number, angleDeg: number, hp: number): void;
   giveItemTo(car: number, item: ItemId | null): void;
+  /** Render-pose round trip on every car (applyRenderPose(alpha) then restorePhysicsPose()): what a rendered frame
+   *  does to the cars. Must never change the sim (scenario renderPoseNoSimEffect). */
+  renderPoseCycle(alpha: number): void;
   /** Full serializable state of a car (src/vehicle/CarState.ts). */
   carState(car: number): CarState;
   /** Restores a car to a state from carState() (no impact damage from the jump). */
