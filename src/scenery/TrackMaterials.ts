@@ -163,7 +163,8 @@ export async function dressTrack(
     dispose(): void {
       water?.dispose();
       water = null;
-      for (const m of materials) m.dispose(false, true);
+      // textures belong to the AssetLibrary's per-scene cache (shared across rebuilds), not to the materials
+      for (const m of materials) m.dispose(false, false);
       materials.length = 0;
     },
   };

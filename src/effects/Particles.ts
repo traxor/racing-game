@@ -118,7 +118,9 @@ const TMP_UP = new Vector3(0, 1, 0);
 
 export class Particles {
   private readonly scene: Scene;
-  private readonly useGpu: boolean;
+  private useGpu: boolean;
+  /** The spec and emitter every live system was built from (so setGpu can rebuild them in place). */
+  private readonly built = new WeakMap<IParticleSystem, { spec: Spec; emitter: AbstractMesh | Vector3 }>();
   private time = 0;
 
   private readonly blob: Texture;
@@ -187,6 +189,60 @@ export class Particles {
   }
 
   // ------------------------------------------------------------------ public API
+
+  /**
+   * Live settings change: switches every system between GPU and CPU in place. Car systems, missile trails
+   * (the handles missileTrail returned stay valid) and the pooled light are kept; transient one-shots are
+   * dropped and the shader prewarm is redone for the new kind.
+   */
+  setGpu(enabled: boolean): void {
+    const want = enabled && GPUParticleSystem.IsSupported;
+    if (want === this.useGpu) return;
+    this.useGpu = want;
+    const engine = this.scene.getEngine();
+    if (engine.isWebGPU) {
+      this.scene.onBeforeRenderObservable.remove(this.multiRenderObserver);
+      this.multiRenderObserver = null;
+      if (want) this.guardMultiRender();
+    }
+    for (const fx of this.cars) {
+      for (const t of [fx.exhaust, ...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam]) this.rebuild(t);
+    }
+    for (const o of this.oneShots) for (const sys of o.systems) sys.dispose(false);
+    this.oneShots.length = 0;
+    for (let i = this.trails.length - 1; i >= 0; i--) {
+      const t = this.trails[i]!;
+      if (t.stopped) {
+        for (const sys of t.systems) sys.dispose(false);
+        t.proxy.dispose();
+        this.trails.splice(i, 1);
+        continue;
+      }
+      const old = t.systems.splice(0);
+      for (const sys of old) {
+        const info = this.built.get(sys);
+        const rate = sys.emitRate;
+        sys.dispose(false);
+        if (!info) continue;
+        const ps = this.build(info.spec, info.emitter);
+        ps.emitRate = rate;
+        ps.start();
+        t.systems.push(ps);
+      }
+    }
+    this.prewarm();
+  }
+
+  /** Replaces a tracked system by an equivalent one of the current kind (same spec, emitter, rate; started). */
+  private rebuild(t: Tracked): void {
+    const info = this.built.get(t.ps);
+    if (!info) return;
+    const rate = t.ps.emitRate;
+    t.ps.dispose(false);
+    t.ps = this.build(info.spec, info.emitter);
+    t.ps.emitRate = rate;
+    t.ps.start();
+  }
 
   attachCar(car: Car): void {
     const c = TUNING.car;
@@ -706,8 +762,7 @@ export class Particles {
     proxy.isPickable = false;
     proxy.position.copyFrom(emitter.getAbsolutePosition());
     proxy.computeWorldMatrix(true);
-    const flame = this.build(
-      {
+    const flameSpec: Spec = {
         name: "missileFlame",
         texture: this.blob,
         capacity: 120,
@@ -727,11 +782,8 @@ export class Particles {
           [0, 1],
           [1, 0.2],
         ],
-      },
-      proxy,
-    );
-    const smoke = this.build(
-      {
+    };
+    const smokeSpec: Spec = {
         name: "missileSmoke",
         texture: this.smoke,
         capacity: 280,
@@ -754,9 +806,9 @@ export class Particles {
         ],
         angularSpeed: [-1, 1],
         initialRotation: [0, 6.28],
-      },
-      proxy,
-    );
+    };
+    const flame = this.build(flameSpec, proxy);
+    const smoke = this.build(smokeSpec, proxy);
     flame.start();
     smoke.start();
     const trail: Trail = { systems: [flame, smoke], emitter, proxy, stopped: false, disposeAt: 0 };
@@ -958,6 +1010,7 @@ export class Particles {
     if (spec.velocityGradient) for (const [t, f] of spec.velocityGradient) ps.addVelocityGradient(t, f);
 
     ps.disposeOnStop = false;
+    this.built.set(ps, { spec, emitter });
     return ps;
   }
 

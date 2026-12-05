@@ -36,6 +36,8 @@ export interface TextureOptions {
 interface SceneCache {
   models: Map<string, Promise<ModelTemplate | null>>;
   textures: Map<string, Texture>;
+  /** Texture keys requested since the last beginTextureEpoch. */
+  touched: Set<string>;
 }
 
 export class AssetLibrary {
@@ -95,7 +97,7 @@ export class AssetLibrary {
   private cache(scene: Scene): SceneCache {
     let c = this.scenes.get(scene);
     if (!c) {
-      c = { models: new Map(), textures: new Map() };
+      c = { models: new Map(), textures: new Map(), touched: new Set() };
       this.scenes.set(scene, c);
       scene.onDisposeObservable.addOnce(() => this.scenes.delete(scene));
     }
@@ -109,6 +111,7 @@ export class AssetLibrary {
     const key = `${url}|${opts.clamp ? 1 : 0}|${opts.anisotropy ?? 8}|${opts.noMipmap ? 1 : 0}`;
     const c = this.cache(scene);
     let t = c.textures.get(key);
+    c.touched.add(key);
     if (!t) {
       t = new Texture(url, scene, opts.noMipmap, true, Texture.TRILINEAR_SAMPLINGMODE);
       if (!opts.clamp) {
@@ -122,6 +125,23 @@ export class AssetLibrary {
       c.textures.set(key, t);
     }
     return t;
+  }
+
+  /** Live graphics change: starts a texture generation. Textures requested from now on count as in use. */
+  beginTextureEpoch(scene: Scene): void {
+    this.scenes.get(scene)?.touched.clear();
+  }
+
+  /** Disposes the cached textures not requested since beginTextureEpoch (the old quality's variants). Call it
+   *  after the materials using them are gone. */
+  pruneTextures(scene: Scene): void {
+    const c = this.scenes.get(scene);
+    if (!c) return;
+    for (const [key, t] of c.textures) {
+      if (c.touched.has(key)) continue;
+      (t as BaseTexture).dispose();
+      c.textures.delete(key);
+    }
   }
 
   /**

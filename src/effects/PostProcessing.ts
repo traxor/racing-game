@@ -67,6 +67,8 @@ export class PostProcessing {
   private readonly sunToward: Vector3;
 
   private readonly graphics: GraphicsConfig;
+  private readonly scene: Scene;
+  private readonly theme: EnvironmentTheme;
 
   constructor(
     scene: Scene,
@@ -76,6 +78,8 @@ export class PostProcessing {
     options: PostProcessingOptions = {},
   ) {
     this.graphics = graphics;
+    this.scene = scene;
+    this.theme = theme;
     const g = TUNING.graphics;
     const engine = scene.getEngine();
     const backdrop = options.backdrop === true;
@@ -364,9 +368,17 @@ export class PostProcessing {
       delete (this.camera as unknown as Record<string, unknown>).hasMoved;
     }
     this.disposeShafts();
-    this.atmosphere?.dispose();
-    this.atmosphere = null;
-    this.fsr?.dispose();
-    this.fsr = null;
+    if (this.atmosphere) {
+      this.atmosphere.dispose();
+      this.atmosphere = null;
+      this.scene.fogDensity = this.theme.fogDensity; // the atmosphere lowered it (the post-process replaces the fog)
+    }
+    if (this.fsr) {
+      const name = this.fsr.name;
+      this.fsr.dispose();
+      this.fsr = null;
+      // FSR1RenderingPipeline.dispose leaves the pipeline registered with the scene's manager
+      this.scene.postProcessRenderPipelineManager.removePipeline(name);
+    }
   }
 }

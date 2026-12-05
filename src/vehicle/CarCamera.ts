@@ -54,6 +54,11 @@ export class CarCamera {
     this.snap();
   }
 
+  /** Live graphics change: new far plane for the draw distance. */
+  setGraphics(graphics: Pick<GraphicsConfig, "drawDistance">): void {
+    this.camera.maxZ = cameraFar(graphics);
+  }
+
   /** Ideal pose for the current car state, using `this.yaw`. */
   private computeIdeal(): void {
     const c = TUNING.camera;

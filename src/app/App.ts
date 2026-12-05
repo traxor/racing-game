@@ -53,6 +53,9 @@ export interface OnlineBoot {
   name: string;
 }
 
+/** Settings sliders fire continuously; the running race rebuilds its graphics this long after the last change. */
+const GRAPHICS_APPLY_DEBOUNCE_MS = 250;
+
 const NEUTRAL: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, reset: false };
 
 /**
@@ -128,6 +131,7 @@ export class App {
   private readonly autodrive: boolean;
   private readonly autostart: boolean;
   private readonly settingsListeners = new Set<(s: UserSettings) => void>();
+  private graphicsTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly mapListeners = new Set<(id: string) => void>();
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.code === "Escape" && !e.repeat) this.togglePause();
@@ -618,11 +622,31 @@ export class App {
     this._settings = { ...this._settings, ...patch, version: DEFAULT_SETTINGS.version };
     saveSettings(this._settings);
     for (const cb of [...this.settingsListeners]) cb(this._settings);
+    if ("graphicsPreset" in patch || "graphicsOverrides" in patch) this.scheduleGraphicsApply();
+  }
+
+  /** Live graphics: the running session (race, pause, sandbox) re-resolves the settings once the user stops
+   *  changing them (sliders fire continuously while dragging). The session serialises overlapping applies. */
+  private scheduleGraphicsApply(): void {
+    if (!this._session) return;
+    if (this.graphicsTimer !== null) clearTimeout(this.graphicsTimer);
+    this.graphicsTimer = setTimeout(() => {
+      this.graphicsTimer = null;
+      const session = this._session;
+      if (!session) return;
+      session.applyGraphics(resolveGraphics(this._settings, this.offFlags)).catch((e) => console.error("[App] applying graphics failed", e));
+    }, GRAPHICS_APPLY_DEBOUNCE_MS);
+  }
+
+  private cancelGraphicsApply(): void {
+    if (this.graphicsTimer !== null) clearTimeout(this.graphicsTimer);
+    this.graphicsTimer = null;
   }
 
   // ------------------------------------------------------------------ session / debug
 
   private disposeSession(): void {
+    this.cancelGraphicsApply();
     this._sandbox?.dispose();
     this._sandbox = null;
     this._session?.dispose();

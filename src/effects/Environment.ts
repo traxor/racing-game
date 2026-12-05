@@ -24,13 +24,17 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { SHADOW_SETTINGS } from "../app/GraphicsConfig";
-import type { GraphicsConfig } from "../app/GraphicsConfig";
+import type { GraphicsConfig, ShadowQuality } from "../app/GraphicsConfig";
 import type { EnvironmentTheme } from "../maps/types";
 
 export interface Environment {
   sun: DirectionalLight;
   shadows: ShadowGenerator | null;
   addShadowCasters(meshes: AbstractMesh[]): void;
+  /** Rebuilds the shadow generator at another quality (live settings change): the old one is disposed, every
+   *  caster added so far is re-added, `shadows` / `shadowCasterRange` are updated. Callers holding the old
+   *  generator (scenery) must release it first and re-bind the new one. */
+  setShadowQuality(quality: ShadowQuality): void;
   /** Scenery chunks within this horizontal distance of the camera should cast shadows, metres (0 = shadows off). */
   shadowCasterRange: number;
   /** Multiplier for the car paint's HDR reflection + clear coat (per-map look, 1 = TUNING.car.visual as is). */
@@ -299,10 +303,10 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   fill.specular = Color3.Black();
   fill.intensity = theme.fillIntensity;
 
-  // --- shadows ---
-  let shadows: ShadowGenerator | null = null;
-  if (graphics.shadows !== "off") {
-    const quality = SHADOW_SETTINGS[graphics.shadows];
+  // --- shadows (rebuilt in place by setShadowQuality) ---
+  const buildShadows = (q: ShadowQuality): ShadowGenerator | null => {
+    if (q === "off") return null;
+    const quality = SHADOW_SETTINGS[q];
     try {
       const csm = new CascadedShadowGenerator(quality.mapSize, sun);
       csm.numCascades = quality.cascades;
@@ -317,7 +321,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       csm.usePercentageCloserFiltering = true;
       csm.filteringQuality = FILTERING[quality.filtering];
       csm.darkness = 0.15;
-      shadows = csm;
+      return csm;
     } catch (e) {
       console.warn("[Environment] CascadedShadowGenerator unavailable, using ShadowGenerator", e);
       try {
@@ -327,13 +331,17 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
         sg.bias = 0.002;
         sg.normalBias = 0.02;
         sg.darkness = 0.15;
-        shadows = sg;
+        return sg;
       } catch (e2) {
         console.warn("[Environment] shadows disabled", e2);
-        shadows = null;
+        return null;
       }
     }
-  }
+  };
+  const casterRangeOf = (q: ShadowQuality, sg: ShadowGenerator | null): number =>
+    q === "off" || !sg ? 0 : SHADOW_SETTINGS[q].casterRange;
+  let shadows = buildShadows(graphics.shadows);
+  const casterMeshes: AbstractMesh[] = [];
 
   // --- image-based lighting for PBR (car paint) ---
   const engine = scene.getEngine();
@@ -437,10 +445,10 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   };
   const ready = setup();
 
-  return {
+  const env: Environment = {
     sun,
     shadows,
-    shadowCasterRange: graphics.shadows === "off" || !shadows ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange,
+    shadowCasterRange: casterRangeOf(graphics.shadows, shadows),
     paintEnvScale: hdrLook(theme.envFile).paintEnv,
     ready,
     envSource: () => source,
@@ -449,10 +457,22 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       return await bakeEnvFile(envTexture);
     },
     addShadowCasters(meshes: AbstractMesh[]): void {
+      casterMeshes.push(...meshes);
       if (!shadows) return;
       for (const m of meshes) {
         shadows.addShadowCaster(m, true);
         m.receiveShadows = true; // cars/walls also receive; ground must be set by Track
+      }
+    },
+    setShadowQuality(quality: ShadowQuality): void {
+      shadows?.dispose();
+      shadows = buildShadows(quality);
+      env.shadows = shadows;
+      env.shadowCasterRange = casterRangeOf(quality, shadows);
+      if (!shadows) return;
+      for (const m of casterMeshes) {
+        if (m.isDisposed()) continue;
+        shadows.addShadowCaster(m, true);
       }
     },
     dispose(): void {
@@ -475,4 +495,5 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       sun.dispose();
     },
   };
+  return env;
 }

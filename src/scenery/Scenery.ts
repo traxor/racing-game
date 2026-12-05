@@ -128,7 +128,7 @@ export interface Scenery {
   /** All near-LOD meshes (shadow casters). setShadowGenerator manages them dynamically instead. */
   readonly casters: readonly AbstractMesh[];
   /** Registers/unregisters nearby chunks as casters on this generator as the camera moves. */
-  setShadowGenerator(sg: ShadowGenerator | null): void;
+  setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void;
   /** Camera-only fade of trees/rocks between `camera` and the car (`focus`, a point on the car); call every
    *  frame before rendering. null turns it off (menu backdrop). See OccluderFadePlugin. */
   setCameraFade(focus: { x: number; y: number; z: number } | null, camera?: { x: number; y: number; z: number }): void;
@@ -478,7 +478,7 @@ export async function buildScenery(
     }
   };
 
-  const shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
+  let shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
   const lodFar = LOD_FAR * dd;
   const visibleOf = (kind: SceneryKind): number => (LOW_PLANTS.has(kind) ? grassVisible : KIND_RULES[kind].visible * dd);
   const camPos = new Vector3();
@@ -519,9 +519,10 @@ export async function buildScenery(
 
   return {
     casters,
-    setShadowGenerator(sg: ShadowGenerator | null): void {
+    setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
       if (shadowGen) for (const c of chunks) for (const g of c.groups) setCaster(g, false);
       shadowGen = sg;
+      if (casterRange !== undefined) shadowRange = casterRange;
       update();
     },
     setCameraFade(focus, camera): void {

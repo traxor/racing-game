@@ -132,17 +132,19 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
   return h(
     "div",
     { class: "group" },
-    h("p", { class: "hint hint--top" }, ctx.inRace ? "Changes apply to the next race — restart the race to use them." : "Changes apply to the next race you start."),
+    h("p", { class: "hint hint--top" }, ctx.inRace
+        ? "Changes apply immediately. World detail (foliage, grass, water, textures) takes a moment to rebuild. The renderer needs a reload."
+        : "Changes apply to the next race you start."),
     row("Preset", presetRow),
     heading("Display"),
     sl("renderScale", "Render scale", 0.05, "Below 100% renders fewer pixels and upscales with FSR. Biggest single speed-up"),
     seg("antiAliasing", "Anti-aliasing", { off: "Off", fxaa: "FXAA", msaa: "MSAA", taa: "TAA" }, "TAA: smoothest, slight blur in motion. MSAA: sharp, costly at high resolution"),
-    seg("textureQuality", "Texture filtering", {}, "Anisotropic filtering and texture resolution"),
+    seg("textureQuality", "Texture filtering", {}, "Anisotropic filtering and texture resolution. Rebuilds the world when changed"),
     heading("Lighting"),
     seg("shadows", "Shadows", {}, "Shadow map resolution, cascades, softness and range"),
     sw("ssao", "Ambient occlusion", "Contact darkening in creases and under objects. Medium cost"),
     seg("reflections", "Reflections", { low: "Standard", high: "Screen-space" }, "Screen-space adds screen-space reflections on the road and cars. High cost"),
-    seg("waterQuality", "Water", {}, "High renders a mirror reflection of the scene in the lake"),
+    seg("waterQuality", "Water", {}, "High renders a mirror reflection of the scene in the lake. Rebuilds the water when changed"),
     heading("Effects"),
     sw("atmosphere", "Atmosphere", "Distance haze and valley fog, cheap"),
     sw("lightShafts", "Light shafts", "Sun rays through trees and terrain. Medium cost"),

@@ -145,7 +145,7 @@ export class RaceSession implements GameContext {
 
   private readonly engine: AbstractEngine;
   private readonly headless: boolean;
-  private readonly graphics: GraphicsConfig;
+  private graphics: GraphicsConfig;
   private readonly sim: SimLoop;
   private tickCount = 0;
   private rngFn: () => number = mulberry32(TUNING.sim.rngSeed);
@@ -173,6 +173,9 @@ export class RaceSession implements GameContext {
   private nextWeaponId = 1;
   private lastInputs: InputState[] = [];
   private disposed = false;
+  /** Live graphics: the config waiting to be applied, and the running apply loop (see applyGraphics). */
+  private pendingGraphics: GraphicsConfig | null = null;
+  private applyLoop: Promise<void> | null = null;
   private cameraSnapped = false;
 
   // replica mode (online client)
@@ -312,8 +315,10 @@ export class RaceSession implements GameContext {
     }
   }
 
-  /** Browser only: PBR materials for the track meshes and the trees/rocks/grass. Failures are logged, never fatal. */
-  private async buildScenery(scene: Scene, g: GraphicsConfig): Promise<void> {
+  /** Browser only: PBR materials for the track meshes and the trees/rocks/grass. Failures are logged, never fatal.
+   *  `parts` picks what to (re)build on a live graphics change: the new part is built first and swapped in, so the
+   *  old one keeps rendering meanwhile. */
+  private async buildScenery(scene: Scene, g: GraphicsConfig, parts = { dressing: true, scenery: true }): Promise<void> {
     try {
       const [{ AssetLibrary }, { dressTrack }, { buildScenery }] = await Promise.all([
         import("../assets/AssetLibrary"),
@@ -321,19 +326,110 @@ export class RaceSession implements GameContext {
         import("../scenery/Scenery"),
       ]);
       if (this.disposed) return;
-      let assets = this.assetsOpt;
+      let assets = this.assetsOpt ?? this.ownedAssets;
       if (!assets) assets = this.ownedAssets = new AssetLibrary();
-      this.trackDressing = await dressTrack(scene, this.track.visuals, this.map, g, assets);
-      if (this.disposed) return;
-      const scenery = await buildScenery(scene, this.track, this.map, g, assets);
-      if (this.disposed) {
-        scenery.dispose();
-        return;
+      if (parts.dressing) {
+        assets.beginTextureEpoch(scene);
+        const dressing = await dressTrack(scene, this.track.visuals, this.map, g, assets);
+        if (this.disposed) {
+          dressing.dispose();
+          return;
+        }
+        const old = this.trackDressing;
+        this.trackDressing = dressing;
+        old?.dispose();
+        assets.pruneTextures(scene); // textures of the previous quality
       }
-      this.scenery = scenery;
-      scenery.setShadowGenerator(this.env?.shadows ?? null);
+      if (parts.scenery) {
+        const scenery = await buildScenery(scene, this.track, this.map, g, assets);
+        if (this.disposed) {
+          scenery.dispose();
+          return;
+        }
+        const old = this.scenery;
+        old?.setShadowGenerator(null);
+        this.scenery = scenery;
+        scenery.setShadowGenerator(this.env?.shadows ?? null, this.env?.shadowCasterRange);
+        old?.dispose();
+      }
     } catch (e) {
       console.error("[RaceSession] scenery/materials failed; continuing with placeholder visuals", e);
+    }
+  }
+
+  /**
+   * Browser only: applies a changed GraphicsConfig to the running race (settings menu, pause overlay) and
+   * rebuilds only what the changed keys affect. Applies are serialised and latest-wins: a call while a rebuild
+   * runs just replaces the pending config, which is applied right after. Resolves once this config (or a newer
+   * one) is applied. No-op headless.
+   */
+  applyGraphics(next: GraphicsConfig): Promise<void> {
+    if (this.headless || this.disposed) return Promise.resolve();
+    this.pendingGraphics = next;
+    this.applyLoop ??= this.runApplyLoop();
+    return this.applyLoop;
+  }
+
+  private async runApplyLoop(): Promise<void> {
+    await Promise.resolve(); // the caller stores the promise before the loop can finish
+    try {
+      while (this.pendingGraphics && !this.disposed) {
+        const next = this.pendingGraphics;
+        this.pendingGraphics = null;
+        try {
+          await this.applyGraphicsNow(next);
+        } catch (e) {
+          console.error("[RaceSession] applying graphics failed", e);
+        }
+      }
+    } finally {
+      this.applyLoop = null;
+    }
+  }
+
+  private async applyGraphicsNow(next: GraphicsConfig): Promise<void> {
+    const prev = this.graphics;
+    const changed = (...keys: (keyof GraphicsConfig)[]): boolean => keys.some((k) => prev[k] !== next[k]);
+    this.graphics = next;
+    const scene = this.scene;
+    const env = this.env;
+    const chase = this.chase;
+
+    if (changed("drawDistance")) chase?.setGraphics(next);
+
+    if (env && changed("shadows")) {
+      this.scenery?.setShadowGenerator(null); // release the old generator before it is disposed
+      env.setShadowQuality(next.shadows);
+      this.scenery?.setShadowGenerator(env.shadows, env.shadowCasterRange);
+    }
+
+    if (changed("gpuParticles")) this.particles?.setGpu(next.gpuParticles);
+
+    if (changed("skidMarks")) {
+      if (next.skidMarks && !this.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
+      else if (!next.skidMarks) {
+        this.skidMarks?.dispose();
+        this.skidMarks = null;
+      }
+    }
+
+    // track materials + water: texture quality, water quality (and the preset, which sizes the mirror)
+    const dressing = changed("textureQuality", "waterQuality", "preset");
+    // scenery: its density, draw distance and atlas resolution
+    const sceneryParts = changed("foliageDensity", "grassDensity", "drawDistance", "textureQuality");
+    // the post chain is built after the world so it sees the final camera far plane, but is swapped first
+    // when only it changed; either way the world rebuild below does not touch it
+    const postKeys: (keyof GraphicsConfig)[] = ["antiAliasing", "ssao", "reflections", "bloom", "motionBlur", "lightShafts", "atmosphere", "renderScale", "post", "preset"];
+    if (next.lightShafts) postKeys.push("drawDistance"); // the sun disc sits inside the far plane
+    if (chase && changed(...postKeys)) {
+      applyRenderScale(this.engine, next.renderScale);
+      this.post?.dispose();
+      this.post = null;
+      if (next.post) this.post = new PostProcessing(scene, chase.camera, next, this.map.theme);
+    }
+
+    if (dressing || sceneryParts) {
+      await this.buildScenery(scene, next, { dressing, scenery: sceneryParts });
     }
   }
 
