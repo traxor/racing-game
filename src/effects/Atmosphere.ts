@@ -1,0 +1,199 @@
+// Atmosphere: full-screen aerial perspective as a post-process (graphics.atmosphere).
+//  - distance fog toward a haze/horizon blend, starting `fogStart` metres from the camera
+//  - exponential height fog (valleys hazier than ridges), analytic integral along the view ray
+//  - warm sun in-scattering toward the sun
+//  - the sky (no depth) only gets a light horizon haze
+// It reads the view-space depth of a DepthRenderer (storeCameraSpaceZ, sky meshes excluded: cleared
+// to 0 = sky) and rebuilds the world position from the camera basis, so no matrices are needed in the
+// shader. It sits at the start of the camera's post-process chain, before the tonemapper (HDR).
+// GLSL + WGSL; the depth is fetched with texelFetch/textureLoad, so no sampler is needed.
+import { Constants } from "@babylonjs/core/Engines/constants";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { PostProcess } from "@babylonjs/core/PostProcesses/postProcess";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
+import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { Camera } from "@babylonjs/core/Cameras/camera";
+import { DepthRenderer } from "@babylonjs/core/Rendering/depthRenderer";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import type { Scene } from "@babylonjs/core/scene";
+import { TUNING } from "../config/tuning";
+import type { EnvironmentTheme } from "../maps/types";
+
+const NAME = "racingAtmosphere";
+
+const GLSL = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler;
+uniform sampler2D depthSampler;
+uniform vec3 camPos;
+uniform vec3 camFwd;
+uniform vec3 camRight;
+uniform vec3 camUp;
+uniform vec2 tanXY;
+uniform vec3 fogColor;
+uniform vec3 sunColor;
+uniform vec3 sunToward;
+uniform vec4 p0; // fogStart, density, heightDensity, heightFalloff
+uniform vec4 p1; // heightBase, inscatter, skyHaze, maxFog
+
+void main(void) {
+  vec4 base = texture2D(textureSampler, vUV);
+  ivec2 dims = textureSize(depthSampler, 0);
+  ivec2 tc = ivec2(vUV * vec2(dims));
+  float z = texelFetch(depthSampler, tc, 0).r;
+  vec2 ndc = vUV * 2.0 - 1.0;
+  vec3 ray = camFwd + camRight * (ndc.x * tanXY.x) + camUp * (ndc.y * tanXY.y);
+  vec3 dir = normalize(ray);
+  float sd = pow(max(dot(dir, sunToward), 0.0), 6.0);
+  vec3 haze = fogColor * (1.0 + 0.25 * sd) + sunColor * (p1.y * 0.55 * sd);
+  if (z <= 0.0) {
+    float h = exp(-abs(dir.y) * 3.0) * p1.z;
+    gl_FragColor = vec4(mix(base.rgb, haze, h), base.a);
+    return;
+  }
+  vec3 off = ray * z;
+  float d = length(off);
+  float fd = 1.0 - exp(-p0.y * max(d - p0.x, 0.0));
+  float k = p0.w * off.y;
+  float e = abs(k) < 1e-4 ? 1.0 : (1.0 - exp(-k)) / k;
+  float tau = p0.z * exp(-p0.w * (camPos.y - p1.x)) * d * e;
+  float fh = 1.0 - exp(-max(tau, 0.0));
+  float f = min(1.0 - (1.0 - fd) * (1.0 - fh), p1.w);
+  gl_FragColor = vec4(mix(base.rgb, haze, f), base.a);
+}
+`;
+
+const WGSL = `
+varying vUV: vec2f;
+var textureSamplerSampler: sampler;
+var textureSampler: texture_2d<f32>;
+var depthSampler: texture_2d<f32>;
+uniform camPos: vec3f;
+uniform camFwd: vec3f;
+uniform camRight: vec3f;
+uniform camUp: vec3f;
+uniform tanXY: vec2f;
+uniform fogColor: vec3f;
+uniform sunColor: vec3f;
+uniform sunToward: vec3f;
+uniform p0: vec4f;
+uniform p1: vec4f;
+
+#define CUSTOM_FRAGMENT_DEFINITIONS
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let base = textureSample(textureSampler, textureSamplerSampler, input.vUV);
+  let dims = vec2f(textureDimensions(depthSampler, 0));
+  let tc = vec2i(input.vUV * dims);
+  let z = textureLoad(depthSampler, tc, 0).r;
+  let ndc = input.vUV * 2.0 - 1.0;
+  let ray = uniforms.camFwd + uniforms.camRight * (ndc.x * uniforms.tanXY.x) + uniforms.camUp * (ndc.y * uniforms.tanXY.y);
+  let dir = normalize(ray);
+  let sd = pow(max(dot(dir, uniforms.sunToward), 0.0), 6.0);
+  let haze = uniforms.fogColor * (1.0 + 0.25 * sd) + uniforms.sunColor * (uniforms.p1.y * 0.55 * sd);
+  if (z <= 0.0) {
+    let h = exp(-abs(dir.y) * 3.0) * uniforms.p1.z;
+    fragmentOutputs.color = vec4f(mix(base.rgb, haze, h), base.a);
+    return fragmentOutputs;
+  }
+  let off = ray * z;
+  let d = length(off);
+  let fd = 1.0 - exp(-uniforms.p0.y * max(d - uniforms.p0.x, 0.0));
+  let k = uniforms.p0.w * off.y;
+  var e = 1.0;
+  if (abs(k) >= 1e-4) { e = (1.0 - exp(-k)) / k; }
+  let tau = uniforms.p0.z * exp(-uniforms.p0.w * (uniforms.camPos.y - uniforms.p1.x)) * d * e;
+  let fh = 1.0 - exp(-max(tau, 0.0));
+  let f = min(1.0 - (1.0 - fd) * (1.0 - fh), uniforms.p1.w);
+  fragmentOutputs.color = vec4f(mix(base.rgb, haze, f), base.a);
+}
+`;
+
+if (!ShaderStore.ShadersStore[`${NAME}FragmentShader`]) ShaderStore.ShadersStore[`${NAME}FragmentShader`] = GLSL;
+if (!ShaderStore.ShadersStoreWGSL[`${NAME}PixelShader`]) ShaderStore.ShadersStoreWGSL[`${NAME}PixelShader`] = WGSL;
+
+const toLinear = (c: number): number => Math.pow(Math.max(c, 0), 2.2);
+
+/** The colour fog fades into (linear): the theme haze blended with the sky's horizon colour. */
+export function atmosphereFogColor(theme: EnvironmentTheme): Color3 {
+  const k = TUNING.graphics.atmosphere.fogBrightness;
+  const mix = (i: number): number => toLinear(theme.haze[i]! * 0.5 + theme.skyHorizon[i]! * 0.5) * k;
+  return new Color3(mix(0), mix(1), mix(2));
+}
+
+export class Atmosphere {
+  readonly postProcess: PostProcess;
+  private readonly depth: DepthRenderer;
+  private readonly depthKey: string;
+  private readonly fwd = new Vector3();
+  private readonly right = new Vector3();
+  private readonly up = new Vector3();
+
+  constructor(
+    scene: Scene,
+    private readonly camera: Camera,
+    theme: EnvironmentTheme,
+  ) {
+    const engine = scene.getEngine();
+    const t = TUNING.graphics.atmosphere;
+    const fogColor = atmosphereFogColor(theme);
+    const sunColor = new Color3(toLinear(theme.sunColor[0]), toLinear(theme.sunColor[1]), toLinear(theme.sunColor[2]));
+    const sunToward = new Vector3(...theme.sunDirection).normalize().scaleInPlace(-1);
+    const p0 = [
+      theme.fogStart ?? t.fogStart,
+      theme.atmoDensity ?? theme.fogDensity * (t.density / 0.0013),
+      theme.heightFogDensity ?? t.heightFogDensity,
+      theme.heightFogFalloff ?? t.heightFogFalloff,
+    ] as const;
+    const p1 = [theme.heightFogBase ?? t.heightFogBase, theme.inscatter ?? t.inscatter, t.skyHaze, t.maxFog] as const;
+
+    // View-space z of the opaque scene; the renderer skips infinite-distance meshes (sky) and meshes
+    // without depth write, which read as 0. It is registered under its own key, not through
+    // enableDepthRenderer: the pipeline's depth of field (backdrop) calls that for the same camera and
+    // expects a normalised depth.
+    this.depth = new DepthRenderer(scene, Constants.TEXTURETYPE_HALF_FLOAT, camera, false, Texture.NEAREST_SAMPLINGMODE, true, "atmosphereDepth");
+    this.depth.useOnlyInActiveCamera = false; // rendered every frame, from the camera set on the depth map
+    this.depthKey = `atmosphere_${camera.uniqueId}`;
+    (scene as unknown as { _depthRenderer: Record<string, DepthRenderer> })._depthRenderer ??= {};
+    (scene as unknown as { _depthRenderer: Record<string, DepthRenderer> })._depthRenderer[this.depthKey] = this.depth;
+    // vUV, the depth texel rows and so the view ray have the same convention on WebGL and WebGPU.
+
+    const isWgsl = engine.isWebGPU;
+    this.postProcess = new PostProcess(NAME, NAME, {
+      uniforms: ["camPos", "camFwd", "camRight", "camUp", "tanXY", "fogColor", "sunColor", "sunToward", "p0", "p1"],
+      samplers: ["depthSampler"],
+      size: 1,
+      camera,
+      engine,
+      textureType: Constants.TEXTURETYPE_HALF_FLOAT,
+      shaderLanguage: isWgsl ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
+    });
+    this.postProcess.onApplyObservable.add((effect) => {
+      const cam = this.camera;
+      const w = cam.getWorldMatrix().m;
+      this.right.set(w[0]!, w[1]!, w[2]!).normalize();
+      this.up.set(w[4]!, w[5]!, w[6]!).normalize();
+      this.fwd.set(w[8]!, w[9]!, w[10]!).normalize();
+      const tanY = Math.tan(cam.fov * 0.5);
+      effect.setVector3("camPos", cam.globalPosition);
+      effect.setVector3("camFwd", this.fwd);
+      effect.setVector3("camRight", this.right);
+      effect.setVector3("camUp", this.up);
+      effect.setFloat2("tanXY", tanY * engine.getAspectRatio(cam), tanY);
+      effect.setColor3("fogColor", fogColor);
+      effect.setColor3("sunColor", sunColor);
+      effect.setVector3("sunToward", sunToward);
+      effect.setFloat4("p0", p0[0], p0[1], p0[2], p0[3]);
+      effect.setFloat4("p1", p1[0], p1[1], p1[2], p1[3]);
+      effect.setTexture("depthSampler", this.depth.getDepthMap());
+    });
+  }
+
+  dispose(): void {
+    this.postProcess.dispose(this.camera);
+    this.depth.dispose(); // also removes it from scene._depthRenderer and disposes the map
+
+  }
+}

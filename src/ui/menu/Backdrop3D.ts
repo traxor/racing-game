@@ -20,6 +20,7 @@ import { applyRenderScale } from "../../effects/RenderScale";
 import { getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
 import { Track } from "../../track/Track";
+import { cameraFar } from "../../vehicle/CarCamera";
 
 /** Flyover speed along the lap, m/s. */
 const FLY_SPEED = 11;
@@ -36,7 +37,10 @@ export function backdropGraphics(base: GraphicsConfig): GraphicsConfig {
     motionBlur: false,
     gpuParticles: false,
     shadows: base.shadows === "off" ? "off" : "low",
-    antiAliasing: base.antiAliasing === "msaa" ? "fxaa" : base.antiAliasing,
+    // no temporal / screen-space stages behind the menu; FXAA instead of MSAA / TAA; atmosphere stays
+    antiAliasing: base.antiAliasing === "off" ? "off" : "fxaa",
+    reflections: base.reflections === "high" ? "low" : base.reflections,
+    lightShafts: false,
   };
 }
 
@@ -65,7 +69,7 @@ class BackdropScene {
     this.scene = new Scene(engine);
     this.camera = new FreeCamera("backdropCamera", new Vector3(0, 10, 0), this.scene);
     this.camera.minZ = 0.3;
-    this.camera.maxZ = 2500;
+    this.camera.maxZ = cameraFar(graphics);
     this.camera.fov = 0.85;
     this.camera.inputs.clear();
     this.scene.activeCamera = this.camera;
@@ -102,7 +106,7 @@ class BackdropScene {
       console.error("[Backdrop3D] scenery/materials failed; continuing with placeholder visuals", e);
     }
     if (this.disposed) return false;
-    if (g.post) this.post = new PostProcessing(scene, this.camera, g);
+    if (g.post) this.post = new PostProcessing(scene, this.camera, g, map.theme, { backdrop: true });
     // A procedural sky needs this scene to render before its IBL exists, which only happens once it is
     // the visible one; only HDR maps (loaded without rendering) are worth waiting for.
     if (map.theme.envFile) await Promise.race([this.env.ready, sleep(READY_TIMEOUT_MS)]);

@@ -39,9 +39,47 @@ export interface EnvironmentTheme {
   fillIntensity: number;
   /** Optional HDR environment (served path, e.g. "/assets/env/forest_morning.env"). */
   envFile?: string;
+  // ---- optional grade (defaults: TUNING.graphics) ----
+  /** Tonemapper exposure. */
+  exposure?: number;
+  /** Tonemapper contrast. */
+  contrast?: number;
+  /** Colour saturation, 1 = neutral. */
+  saturation?: number;
+  /** Multiplier on the HDR environment's IBL strength (default 1). */
+  envIntensityScale?: number;
+  // ---- optional atmosphere (graphics.atmosphere; defaults: TUNING.graphics.atmosphere) ----
+  /** Distance fog starts this far from the camera, metres. */
+  fogStart?: number;
+  /** Aerial perspective density (1/m, exponential); defaults to fogDensity. */
+  atmoDensity?: number;
+  /** Height fog density at heightFogBase (1/m). */
+  heightFogDensity?: number;
+  /** Height fog exponential falloff per metre of altitude above heightFogBase. */
+  heightFogFalloff?: number;
+  /** World altitude where the height fog density applies in full, metres. */
+  heightFogBase?: number;
+  /** Strength of the warm in-scattering toward the sun (0 = none). */
+  inscatter?: number;
 }
 
-export type SceneryKind = "conifer" | "broadleaf" | "deadTree" | "bush" | "rock" | "grass" | "cactus";
+/** Solid kinds (colliders inside the boundary): conifer, broadleaf, deadTree, rock >= SOLID_ROCK_MIN_SCALE.
+ *  Everything else is decorative and never has a collider. */
+export type SceneryKind =
+  | "conifer"
+  | "broadleaf"
+  | "deadTree"
+  | "bush"
+  | "rock"
+  | "grass"
+  | "cactus"
+  | "grassTall"
+  | "flowers"
+  | "fern"
+  | "pebbles"
+  | "scrub"
+  | "birch"
+  | "boulder";
 
 export interface SceneryRule {
   kind: SceneryKind;
@@ -53,8 +91,20 @@ export interface SceneryRule {
   maxRoadDistance: number;
   /** Uniform scale range. */
   scale: [number, number];
-  /** Skip slopes steeper than this (radians). Default PI/5. */
+  /** Skip slopes steeper than this (radians). Default PI/5. Ignored when slopeRange is set. */
   maxSlope?: number;
+  /** Only place where the terrain height is within [min, max], metres. */
+  heightRange?: [number, number];
+  /** Only place where the slope angle is within [min, max], radians (replaces maxSlope). */
+  slopeRange?: [number, number];
+  /** Value-noise clumps: place only where noise (wavelength `scale` metres) is above `threshold` (0..1;
+   *  0.5 keeps about half of the area, raise the density to compensate). */
+  cluster?: { scale: number; threshold: number };
+  /** Density multiplier by distance from the road edge: [distance m, 0..1] points, linearly interpolated
+   *  and clamped at both ends. Dense near the road and thinning out: [[0, 1], [30, 0.2]]. */
+  roadFalloff?: [number, number][];
+  /** false: never a collider, even for a solid kind (decorative trees/rocks beyond the boundary). */
+  solid?: boolean;
 }
 
 export interface TerrainSpec {

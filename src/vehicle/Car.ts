@@ -8,7 +8,6 @@ import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResu
 import { PhysicsPrestepType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { PhysicsShapeBox } from "@babylonjs/core/Physics/v2/physicsShape";
 import { Quaternion } from "@babylonjs/core/Maths/math.vector";
-import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
@@ -25,6 +24,7 @@ import { CarHealth, impactDv, waterBog } from "./Damage";
 import type { CarEnvironment } from "./Damage";
 import { buildCarModel } from "./CarModel";
 import type { CarModel, WheelParts } from "./CarModel";
+import { ContactShadow } from "./ContactShadow";
 
 export interface CarOptions {
   name: string;
@@ -77,7 +77,8 @@ export class Car {
   private readonly wheelVisuals: WheelVisual[] = [];
   private model!: CarModel;
   private braking = false;
-  private readonly materials: (PBRMaterial | StandardMaterial)[] = [];
+  private contactShadow: ContactShadow | null = null;
+  private readonly materials: PBRMaterial[] = [];
 
   constructor(scene: Scene, opts: CarOptions) {
     this.scene = scene;
@@ -426,7 +427,7 @@ export class Car {
 
   updateVisuals(dt: number): void {
     const c = TUNING.car;
-    this.model.setBraking(this.braking);
+    this.model.setBraking(this.braking, dt);
     const L0 = RaycastVehicle.fullLength();
     const speed = this.forwardSpeed;
     for (let i = 0; i < 4; i++) {
@@ -438,9 +439,12 @@ export class Car {
       v.pivot.rotation.y = w.steerAngle;
       v.spin.rotation.x = w.spin;
     }
+    this.contactShadow?.update(this);
   }
 
   dispose(): void {
+    this.contactShadow?.dispose();
+    this.contactShadow = null;
     this.body.dispose();
     this.root.dispose(false, true); // children: model root, wheel pivots, meshes
     for (const m of this.materials) m.dispose();
@@ -458,6 +462,14 @@ export class Car {
     this.meshes.push(...this.model.meshes);
     this.materials.push(...this.model.materials);
     this.wheelVisuals.push(...this.model.wheels);
+    // browser only: a headless (NullEngine) engine has no rendering canvas
+    if (this.scene.getEngine().getRenderingCanvas()) {
+      try {
+        this.contactShadow = new ContactShadow(this.scene, this.name);
+      } catch (e) {
+        console.warn("[car] contact shadow unavailable", e);
+      }
+    }
   }
 
   private wheelAnchor(i: number): Vector3 {

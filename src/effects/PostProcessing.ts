@@ -1,34 +1,233 @@
-// PostProcessing: DefaultRenderingPipeline (HDR, ACES, bloom, FXAA/MSAA, vignette, sharpen,
-// chromatic aberration) plus optional SSAO2 and motion blur, each guarded so a failure only
-// degrades the look.
+// PostProcessing: builds the camera's post-process chain from the GraphicsConfig. Every stage is guarded,
+// so a failure only degrades the look (console.warn).
 //
-// Ordering note: the DefaultRenderingPipeline is built FIRST and its structural flags are never
-// toggled afterwards (toggling rebuilds it, which would re-append it after SSAO / motion blur in
-// the camera's post-process chain). SSAO and motion blur are added after it, so they run on the
-// tone-mapped image; this keeps HDR range available to bloom.
+// Chain order (the scene renders into the first element):
+//   [FSR1 upscale when renderScale < 1] -> Atmosphere (HDR) -> light shafts (HDR) -> TAA (HDR) -> SSR (HDR)
+//   -> DefaultRenderingPipeline (bloom, FXAA, tonemapper with the theme grade, vignette, sharpen, DoF)
+//   -> SSAO2 -> motion blur (those two run on the tone-mapped image, as before).
+// The DefaultRenderingPipeline is built after the HDR stages and its structural flags are never toggled
+// afterwards (toggling rebuilds it, which re-appends it to the end of the camera's chain).
+//
+// MSAA ("msaa") needs to sit on the first element of the chain, because that is the one the scene
+// is rendered into; whichever stage is first receives the sample count.
 import { Camera } from "@babylonjs/core/Cameras/camera";
+import { ColorCurves } from "@babylonjs/core/Materials/colorCurves";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline";
+import { FSR1RenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/fsr1RenderingPipeline";
 import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { MotionBlurPostProcess } from "@babylonjs/core/PostProcesses/motionBlurPostProcess";
+import { PostProcess } from "@babylonjs/core/PostProcesses/postProcess";
 import { Scene } from "@babylonjs/core/scene";
 import { SSAO2RenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline";
+import { SSRRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssrRenderingPipeline";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { TAARenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaRenderingPipeline";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { VolumetricLightScatteringPostProcess } from "@babylonjs/core/PostProcesses/volumetricLightScatteringPostProcess";
+import type { CubeTexture } from "@babylonjs/core/Materials/Textures/cubeTexture";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
+import type { EnvironmentTheme } from "../maps/types";
+import { Atmosphere } from "./Atmosphere";
+import { DEFAULT_THEME } from "./Environment";
+import { applyRenderScale } from "./RenderScale";
 
 /** MSAA sample count when graphics.antiAliasing is "msaa". */
 const MSAA_SAMPLES = 4;
+const HDR = Constants.TEXTURETYPE_HALF_FLOAT;
+
+export interface PostProcessingOptions {
+  /** Menu backdrop: depth of field behind the menu, none of the expensive temporal / screen-space stages. */
+  backdrop?: boolean;
+}
+
+const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 
 export class PostProcessing {
   private readonly pipeline: DefaultRenderingPipeline;
   private ssao: SSAO2RenderingPipeline | null = null;
   private motionBlur: MotionBlurPostProcess | null = null;
+  private atmosphere: Atmosphere | null = null;
+  private shafts: VolumetricLightScatteringPostProcess | null = null;
+  private sunDisc: Mesh | null = null;
+  private sunDiscMat: StandardMaterial | null = null;
+  private taa: TAARenderingPipeline | null = null;
+  private ssr: SSRRenderingPipeline | null = null;
+  private fsr: FSR1RenderingPipeline | null = null;
   private boost = -1;
+  private lastCut = -1;
+  private readonly lastCamPos = new Vector3();
+  private hasLastPos = false;
+  private msaaGiven = false;
+  private readonly sunToward: Vector3;
 
   private readonly graphics: GraphicsConfig;
 
-  constructor(scene: Scene, camera: Camera, graphics: GraphicsConfig) {
+  constructor(
+    scene: Scene,
+    private readonly camera: Camera,
+    graphics: GraphicsConfig,
+    theme: EnvironmentTheme = DEFAULT_THEME,
+    options: PostProcessingOptions = {},
+  ) {
     this.graphics = graphics;
     const g = TUNING.graphics;
+    const engine = scene.getEngine();
+    const backdrop = options.backdrop === true;
+    this.sunToward = new Vector3(...theme.sunDirection).normalize().scaleInPlace(-1);
+    const wantMsaa = graphics.antiAliasing === "msaa";
+    /** Gives MSAA to the first stage of the chain (once). */
+    const giveMsaa = (set: () => void, name: string): void => {
+      if (!wantMsaa || this.msaaGiven) return;
+      this.msaaGiven = true;
+      try {
+        set();
+      } catch (e) {
+        console.warn(`[PostProcessing] MSAA unsupported on ${name}`, e);
+      }
+    };
+
+    // ---- 1. FSR1: the scene renders at 1/scaleFactor of the screen, the upscale + sharpen come first ----
+    if (graphics.renderScale < 0.999 && !backdrop) {
+      try {
+        const fsr = new FSR1RenderingPipeline("fsr1", scene, [camera]);
+        if (fsr.isSupported) {
+          fsr.sharpnessStops = 0.35;
+          fsr.scaleFactor = 1 / Math.max(graphics.renderScale, 0.25); // rebuilds the upscale stage
+          // The first stages hold HDR values: give them half-float targets (the pipeline uses 8 bit)
+          const internals = fsr as unknown as { _upscalePostProcess: PostProcess | null; _sharpenPostProcess: PostProcess | null };
+          for (const pp of [internals._upscalePostProcess, internals._sharpenPostProcess]) {
+            if (pp) (pp as unknown as { _textureType: number })._textureType = HDR;
+          }
+          this.fsr = fsr;
+          applyRenderScale(engine, 1); // the pipeline does the scaling, the canvas stays native
+          giveMsaa(() => (fsr.samples = MSAA_SAMPLES), "FSR1");
+        } else {
+          fsr.dispose();
+          console.info("[PostProcessing] FSR1 unsupported, using plain hardware scaling");
+        }
+      } catch (e) {
+        console.warn("[PostProcessing] FSR1 disabled, using plain hardware scaling", e);
+        this.fsr = null;
+      }
+    }
+
+    // ---- 2. atmosphere (HDR) ----
+    if (graphics.atmosphere) {
+      try {
+        this.atmosphere = new Atmosphere(scene, camera, theme);
+        scene.fogDensity = theme.fogDensity * g.atmosphere.residualFog;
+        giveMsaa(() => (this.atmosphere!.postProcess.samples = MSAA_SAMPLES), "atmosphere");
+      } catch (e) {
+        console.warn("[PostProcessing] atmosphere disabled", e);
+        this.atmosphere?.dispose();
+        this.atmosphere = null;
+        scene.fogDensity = theme.fogDensity;
+      }
+    }
+
+    // ---- 3. light shafts (HDR) ----
+    if (graphics.lightShafts && !backdrop) {
+      try {
+        const t = g.lightShafts;
+        const far = camera.maxZ > 0 ? camera.maxZ : 2000;
+        const dist = Math.min(t.distance, far * 0.8);
+        const disc = MeshBuilder.CreateSphere("sunDisc", { diameter: t.discSize * (dist / t.distance), segments: 12 }, scene);
+        const mat = new StandardMaterial("sunDiscMat", scene);
+        mat.disableLighting = true;
+        mat.emissiveColor = new Color3(theme.sunColor[0], theme.sunColor[1], theme.sunColor[2]);
+        mat.fogEnabled = false;
+        mat.disableDepthWrite = true;
+        disc.material = mat;
+        disc.infiniteDistance = true;
+        disc.position.copyFrom(this.sunToward).scaleInPlace(dist);
+        disc.isPickable = false;
+        disc.alwaysSelectAsActiveMesh = true;
+        disc.receiveShadows = false;
+        disc.applyFog = false;
+        this.sunDisc = disc;
+        this.sunDiscMat = mat;
+        const samples = graphics.preset === "ultra" ? 70 : 40;
+        const vls = new VolumetricLightScatteringPostProcess(
+          "lightShafts", { postProcessRatio: 1, passRatio: 0.5 }, camera, disc, samples, Texture.BILINEAR_SAMPLINGMODE, engine, false, scene, HDR,
+        );
+        vls.exposure = t.exposure;
+        vls.decay = t.decay;
+        vls.weight = t.weight;
+        vls.density = t.density;
+        this.shafts = vls;
+        giveMsaa(() => (vls.samples = MSAA_SAMPLES), "light shafts");
+      } catch (e) {
+        console.warn("[PostProcessing] light shafts disabled", e);
+        this.disposeShafts();
+      }
+    }
+
+    // ---- 4. TAA (HDR) ----
+    let useFxaa = graphics.antiAliasing === "fxaa" || graphics.antiAliasing === "msaa";
+    if (graphics.antiAliasing === "taa" && !backdrop) {
+      try {
+        const taa = new TAARenderingPipeline("taa", scene, [camera], HDR);
+        if (!taa.isSupported) throw new Error("TAA unsupported");
+        taa.samples = 8;
+        taa.factor = g.taa.factorRest;
+        // The chase camera is always "moving"; with reprojection off (it needs the velocity prepass, which
+        // does not fit WebGPU's varying budget) the pipeline's own camera-move switch would disable it all
+        // the time. Keep it running and raise the current-frame weight with speed instead (update()).
+        taa.disableOnCameraMove = false;
+        taa.reprojectHistory = false;
+        taa.clampHistory = true;
+        Object.defineProperty(camera, "hasMoved", { configurable: true, get: () => false });
+        this.taa = taa;
+      } catch (e) {
+        console.warn("[PostProcessing] TAA unavailable, using FXAA", e);
+        this.taa?.dispose();
+        this.taa = null;
+        delete (camera as unknown as Record<string, unknown>).hasMoved;
+        useFxaa = true;
+      }
+    } else if (graphics.antiAliasing === "taa") {
+      useFxaa = true;
+    }
+
+    // ---- 5. screen-space reflections (HDR, ultra) ----
+    if (graphics.reflections === "high" && !backdrop) {
+      try {
+        const t = g.ssr;
+        const ssr = new SSRRenderingPipeline("ssr", scene, [camera], false, HDR);
+        ssr.thickness = t.thickness;
+        ssr.maxDistance = t.maxDistance;
+        ssr.maxSteps = t.maxSteps;
+        ssr.step = t.step;
+        ssr.strength = t.strength;
+        ssr.roughnessFactor = t.roughnessFactor;
+        ssr.blurDispersionStrength = t.blur;
+        ssr.reflectivityThreshold = 0.05;
+        ssr.ssrDownsample = Math.round(1 / t.ratio) - 1;
+        ssr.blurDownsample = 1;
+        ssr.enableSmoothReflections = true;
+        ssr.useFresnel = true;
+        // SSR sits before the tonemapper in a linear HDR chain (the defaults assume gamma input/output and
+        // wash the whole image out)
+        ssr.inputTextureColorIsInGammaSpace = false;
+        ssr.generateOutputInGammaSpace = false;
+        ssr.attenuateScreenBorders = true;
+        ssr.attenuateIntersectionDistance = true;
+        if (scene.environmentTexture) ssr.environmentTexture = scene.environmentTexture as CubeTexture;
+        this.ssr = ssr;
+      } catch (e) {
+        console.warn("[PostProcessing] SSR disabled", e);
+        this.ssr?.dispose();
+        this.ssr = null;
+      }
+    }
+
+    // ---- 6. the default pipeline: bloom, FXAA, tonemapper + grade, vignette, sharpen, DoF ----
     const p = new DefaultRenderingPipeline("defaultPipeline", true, scene, [camera]);
     this.pipeline = p;
 
@@ -38,19 +237,22 @@ export class PostProcessing {
     p.bloomKernel = g.bloomKernel;
     p.bloomScale = 0.5;
 
-    p.fxaaEnabled = graphics.antiAliasing !== "off";
-    try {
-      if (graphics.antiAliasing === "msaa") p.samples = MSAA_SAMPLES;
-    } catch (e) {
-      console.warn("[PostProcessing] MSAA unsupported, FXAA only", e);
-    }
+    p.fxaaEnabled = useFxaa;
+    giveMsaa(() => (p.samples = MSAA_SAMPLES), "the default pipeline");
 
     p.imageProcessingEnabled = true;
     const ip = p.imageProcessing;
     ip.toneMappingEnabled = true;
-    ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-    ip.exposure = g.exposure;
-    ip.contrast = g.contrast;
+    ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_KHR_PBR_NEUTRAL;
+    ip.exposure = theme.exposure ?? g.exposure;
+    ip.contrast = theme.contrast ?? g.contrast;
+    const saturation = theme.saturation ?? g.saturation;
+    if (Math.abs(saturation - 1) > 0.001) {
+      const curves = new ColorCurves();
+      curves.globalSaturation = (saturation - 1) * 100;
+      ip.colorCurves = curves;
+      ip.colorCurvesEnabled = true;
+    }
     ip.vignetteEnabled = true;
     ip.vignetteWeight = g.vignetteWeight;
     ip.vignetteStretch = 0.4;
@@ -66,15 +268,22 @@ export class PostProcessing {
     p.chromaticAberration.aberrationAmount = 0;
     p.chromaticAberration.radialIntensity = 1.2;
 
-    p.depthOfFieldEnabled = g.depthOfField; // off by default
+    p.depthOfFieldEnabled = g.depthOfField || backdrop;
+    if (backdrop) {
+      const d = g.backdropDof;
+      p.depthOfField.focalLength = d.focalLength;
+      p.depthOfField.fStop = d.fStop;
+      p.depthOfField.focusDistance = d.focusDistance;
+      p.depthOfField.lensSize = d.lensSize;
+    }
 
-    // ---- optional effects (added after the pipeline, see note at the top) ----
-    if (graphics.ssao) {
+    // ---- optional effects after the pipeline (they run on the tone-mapped image) ----
+    if (graphics.ssao && !backdrop) {
       try {
         const ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera]);
         ssao.radius = g.ssaoRadius;
         ssao.totalStrength = g.ssaoStrength;
-        ssao.samples = 12;
+        ssao.samples = graphics.preset === "ultra" ? g.ssaoSamples.ultra : g.ssaoSamples.high;
         ssao.maxZ = 120;
         ssao.expensiveBlur = false;
         this.ssao = ssao;
@@ -87,7 +296,7 @@ export class PostProcessing {
     // view-projection matrix. Object-based blur makes every material output a per-vertex velocity
     // varying, which on WebGPU pushed PBR + cascaded shadows + the SSAO prepass past the 16
     // fragment-input limit and blanked the screen. For a chase camera the difference is small.
-    if (graphics.motionBlur) {
+    if (graphics.motionBlur && !backdrop) {
       try {
         const mb = new MotionBlurPostProcess("motionBlur", scene, 1.0, camera);
         mb.isObjectBased = false;
@@ -113,11 +322,51 @@ export class PostProcessing {
     if (this.motionBlur) this.motionBlur.motionStrength = g.motionBlurStrength + g.motionBlurBoostAdd * a;
   }
 
+  /**
+   * Per frame: `speedKmh` of the viewed car (TAA current-frame weight rises with speed to limit ghosting),
+   * `cutId` a counter that changes on every camera cut (respawn / snap), which drops the TAA history.
+   */
+  update(speedKmh: number, cutId = 0): void {
+    const taa = this.taa;
+    if (!taa) return;
+    const t = TUNING.graphics.taa;
+    const pos = this.camera.globalPosition;
+    let cut = cutId !== this.lastCut && this.lastCut >= 0;
+    if (this.hasLastPos && Vector3.DistanceSquared(pos, this.lastCamPos) > t.cutJumpMeters * t.cutJumpMeters) cut = true;
+    this.lastCut = cutId;
+    this.lastCamPos.copyFrom(pos);
+    this.hasLastPos = true;
+    if (cut) this.camera.resetViewHistory();
+    const k = clamp01(speedKmh / t.fastKmh);
+    taa.factor = t.factorRest + (t.factorFast - t.factorRest) * k * k;
+  }
+
+  private disposeShafts(): void {
+    this.shafts?.dispose(this.camera);
+    this.shafts = null;
+    this.sunDisc?.dispose();
+    this.sunDisc = null;
+    this.sunDiscMat?.dispose();
+    this.sunDiscMat = null;
+  }
+
   dispose(): void {
     this.motionBlur?.dispose();
     this.motionBlur = null;
     this.ssao?.dispose();
     this.ssao = null;
     this.pipeline.dispose();
+    this.ssr?.dispose();
+    this.ssr = null;
+    if (this.taa) {
+      this.taa.dispose();
+      this.taa = null;
+      delete (this.camera as unknown as Record<string, unknown>).hasMoved;
+    }
+    this.disposeShafts();
+    this.atmosphere?.dispose();
+    this.atmosphere = null;
+    this.fsr?.dispose();
+    this.fsr = null;
   }
 }

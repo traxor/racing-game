@@ -1,64 +1,128 @@
 // GraphicsConfig: the resolved graphics flags for one race/scene. Built from a preset, the user's
 // overrides (Settings) and debug URL flags; passed into Environment / PostProcessing / Particles /
-// Scenery. Nothing reads graphics flags from a global.
+// Scenery / Water. Nothing reads graphics flags from a global. Every key must change the rendering;
+// the menu (ui/menu/settingsView.ts) shows all of them except preset/post.
 
 export type GraphicsPreset = "low" | "medium" | "high" | "ultra";
-export type ShadowQuality = "off" | "low" | "medium" | "high";
-export type AntiAliasing = "off" | "fxaa" | "msaa";
+export type ShadowQuality = "off" | "low" | "medium" | "high" | "ultra";
+export type AntiAliasing = "off" | "fxaa" | "msaa" | "taa";
+/** low: environment (IBL) reflections only; high: + screen-space reflections. */
+export type ReflectionQuality = "low" | "high";
+/** low: IBL + depth tint; high: planar mirror reflection (resolution from the preset, see WATER_SETTINGS). */
+export type WaterQuality = "low" | "high";
+export type TextureQuality = "low" | "high";
 
 export interface GraphicsConfig {
   preset: GraphicsPreset;
   shadows: ShadowQuality;
+  antiAliasing: AntiAliasing;
   ssao: boolean;
+  reflections: ReflectionQuality;
+  waterQuality: WaterQuality;
   bloom: boolean;
   motionBlur: boolean;
-  antiAliasing: AntiAliasing;
+  /** Sun light shafts (volumetric light scattering). */
+  lightShafts: boolean;
+  /** Depth-based aerial perspective + height fog post-process (otherwise flat scene fog). */
+  atmosphere: boolean;
   gpuParticles: boolean;
-  /** Scenery instance multiplier, 0..1.5. */
-  sceneryDensity: number;
-  /** Grass tufts near the road. */
-  grass: boolean;
-  /** Hardware scaling: 1 = native, 0.5 = half resolution. */
-  renderScale: number;
   /** Tyre skid marks on the road. */
   skidMarks: boolean;
+  /** Decorative trees/bushes/rocks multiplier, 0..1.5 (solid obstacles inside the boundary always exist). */
+  foliageDensity: number;
+  /** Grass/flowers/ferns multiplier, 0..1.5; 0 = no grass. Also scales the grass draw distance. */
+  grassDensity: number;
+  /** Draw-distance multiplier, 0.5..1.5: scenery visible distances, LOD switch, camera far plane. */
+  drawDistance: number;
+  /** Hardware scaling: 1 = native, 0.5 = half resolution (upscaled with FSR1 below 1). */
+  renderScale: number;
+  /** Texture filtering (anisotropy) and generated atlas resolution. */
+  textureQuality: TextureQuality;
   /** Post-processing pipeline at all (debug ?off=post). */
   post: boolean;
 }
 
 export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
   low: {
-    preset: "low", shadows: "low", ssao: false, bloom: false, motionBlur: false, antiAliasing: "fxaa",
-    gpuParticles: false, sceneryDensity: 0.4, grass: false, renderScale: 0.75, skidMarks: false, post: true,
+    preset: "low", shadows: "low", antiAliasing: "fxaa", ssao: false, reflections: "low", waterQuality: "low",
+    bloom: false, motionBlur: false, lightShafts: false, atmosphere: false, gpuParticles: false, skidMarks: false,
+    foliageDensity: 0.35, grassDensity: 0, drawDistance: 0.6, renderScale: 0.7, textureQuality: "low", post: true,
   },
   medium: {
-    preset: "medium", shadows: "medium", ssao: false, bloom: true, motionBlur: false, antiAliasing: "fxaa",
-    gpuParticles: true, sceneryDensity: 0.7, grass: true, renderScale: 1, skidMarks: true, post: true,
+    preset: "medium", shadows: "medium", antiAliasing: "fxaa", ssao: false, reflections: "low", waterQuality: "low",
+    bloom: true, motionBlur: false, lightShafts: false, atmosphere: true, gpuParticles: true, skidMarks: true,
+    foliageDensity: 0.7, grassDensity: 0.5, drawDistance: 0.85, renderScale: 1, textureQuality: "high", post: true,
   },
   high: {
-    preset: "high", shadows: "high", ssao: true, bloom: true, motionBlur: true, antiAliasing: "msaa",
-    gpuParticles: true, sceneryDensity: 1, grass: true, renderScale: 1, skidMarks: true, post: true,
+    preset: "high", shadows: "high", antiAliasing: "taa", ssao: true, reflections: "low", waterQuality: "high",
+    bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
+    foliageDensity: 1, grassDensity: 1, drawDistance: 1, renderScale: 1, textureQuality: "high", post: true,
   },
   ultra: {
-    preset: "ultra", shadows: "high", ssao: true, bloom: true, motionBlur: true, antiAliasing: "msaa",
-    gpuParticles: true, sceneryDensity: 1.5, grass: true, renderScale: 1, skidMarks: true, post: true,
+    preset: "ultra", shadows: "ultra", antiAliasing: "taa", ssao: true, reflections: "high", waterQuality: "high",
+    bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
+    foliageDensity: 1.4, grassDensity: 1.4, drawDistance: 1.3, renderScale: 1, textureQuality: "high", post: true,
   },
 };
 
-/** Shadow map size and cascade count per quality. */
-export const SHADOW_SETTINGS: Record<Exclude<ShadowQuality, "off">, { mapSize: number; cascades: number }> = {
-  low: { mapSize: 1024, cascades: 2 },
-  medium: { mapSize: 2048, cascades: 3 },
-  high: { mapSize: 2048, cascades: 4 },
+/** Option lists of the enum keys (Settings sanitising and the menu). */
+export const GRAPHICS_ENUMS = {
+  shadows: ["off", "low", "medium", "high", "ultra"],
+  antiAliasing: ["off", "fxaa", "msaa", "taa"],
+  reflections: ["low", "high"],
+  waterQuality: ["low", "high"],
+  textureQuality: ["low", "high"],
+} as const satisfies Partial<Record<keyof GraphicsConfig, readonly string[]>>;
+
+/** Ranges of the numeric keys (Settings clamps stored values into them; the menu sliders use them). */
+export const GRAPHICS_RANGES = {
+  foliageDensity: [0, 1.5],
+  grassDensity: [0, 1.5],
+  drawDistance: [0.5, 1.5],
+  renderScale: [0.5, 1],
+} as const satisfies Partial<Record<keyof GraphicsConfig, readonly [number, number]>>;
+
+export interface ShadowSettings {
+  mapSize: number;
+  cascades: number;
+  /** ShadowGenerator.QUALITY_LOW/MEDIUM/HIGH as 0/1/2 (PCF taps). */
+  filtering: 0 | 1 | 2;
+  /** CSM shadowMaxZ, metres. */
+  maxZ: number;
+  /** Scenery chunks within this horizontal distance of the camera cast shadows, metres. */
+  casterRange: number;
+}
+
+/** Shadow map size, cascades, filtering and range per quality. */
+export const SHADOW_SETTINGS: Record<Exclude<ShadowQuality, "off">, ShadowSettings> = {
+  low: { mapSize: 1024, cascades: 2, filtering: 0, maxZ: 90, casterRange: 70 },
+  medium: { mapSize: 2048, cascades: 3, filtering: 1, maxZ: 130, casterRange: 100 },
+  high: { mapSize: 2048, cascades: 4, filtering: 1, maxZ: 150, casterRange: 110 },
+  ultra: { mapSize: 4096, cascades: 4, filtering: 2, maxZ: 220, casterRange: 170 },
 };
+
+/** Planar water reflection: render-target size as a fraction of the screen, by preset (waterQuality "high"). */
+export const WATER_REFLECTION_RATIO: Record<GraphicsPreset, number> = { low: 0.25, medium: 0.35, high: 0.5, ultra: 1 };
+
+/** Texture anisotropy per textureQuality. */
+export const ANISOTROPY: Record<TextureQuality, number> = { low: 2, high: 8 };
 
 /** Debug URL flags (?off=ssao,bloom,...) turn individual features off on top of everything. */
 export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): GraphicsConfig {
   const out: GraphicsConfig = { ...cfg };
   for (const key of off) {
     if (key === "shadows") out.shadows = "off";
-    else if (key === "antiAliasing" || key === "msaa") out.antiAliasing = "fxaa";
-    else if (key === "sceneryDensity" || key === "scenery") out.sceneryDensity = 0;
+    else if (key === "antiAliasing" || key === "aa") out.antiAliasing = "off";
+    else if (key === "msaa" || key === "taa") {
+      if (out.antiAliasing === key) out.antiAliasing = "fxaa";
+    } else if (key === "reflections" || key === "ssr") out.reflections = "low";
+    else if (key === "water" || key === "waterQuality") out.waterQuality = "low";
+    else if (key === "sceneryDensity" || key === "scenery" || key === "foliageDensity" || key === "foliage") {
+      out.foliageDensity = 0;
+      if (key === "scenery") out.grassDensity = 0;
+    } else if (key === "grass" || key === "grassDensity") out.grassDensity = 0;
+    else if (key === "textureQuality" || key === "textures") out.textureQuality = "low";
+    else if (key === "renderScale" || key === "fsr") out.renderScale = 1;
     else if (key in out && typeof (out as unknown as Record<string, unknown>)[key] === "boolean") {
       (out as unknown as Record<string, boolean>)[key] = false;
     }
@@ -69,5 +133,6 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
 /** Headless sim: nothing visual. */
 export const HEADLESS_GRAPHICS: GraphicsConfig = {
   ...GRAPHICS_PRESETS.low,
-  shadows: "off", bloom: false, gpuParticles: false, sceneryDensity: 0, grass: false, post: false,
+  shadows: "off", bloom: false, gpuParticles: false, foliageDensity: 0, grassDensity: 0, post: false,
+  renderScale: 1, skidMarks: false,
 };

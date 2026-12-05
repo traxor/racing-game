@@ -31,6 +31,8 @@ export interface Environment {
   sun: DirectionalLight;
   shadows: ShadowGenerator | null;
   addShadowCasters(meshes: AbstractMesh[]): void;
+  /** Scenery chunks within this horizontal distance of the camera should cast shadows, metres (0 = shadows off). */
+  shadowCasterRange: number;
   /** Multiplier for the car paint's HDR reflection + clear coat (per-map look, 1 = TUNING.car.visual as is). */
   paintEnvScale: number;
   /** Resolves once the image-based lighting is final (prefiltered probe or .env file). */
@@ -58,7 +60,7 @@ export const DEFAULT_THEME: EnvironmentTheme = {
   fogDensity: 0.0013,
   fillIntensity: 0.55,
 };
-const SKY_RADIUS = 900; // must stay below camera.maxZ and above the ground half-size
+const SKY_RADIUS = 500; // depth write is off, only the far plane matters: the HDR box corner (~1.73 x) must stay below camera.maxZ (min 900)
 
 /**
  * Per shipped HDR: where its sun is, as (lon, lat) in degrees of the equirectangular image (lon from
@@ -90,6 +92,14 @@ const ENV_FILE_URL = "/assets/env/environment.env";
 const ENV_MAGIC = [0x86, 0x16, 0x87, 0x96, 0xf6, 0xd6, 0x96, 0x36];
 const PROBE_SIZE = 256;
 const PREFILTER_SAMPLES = 1024;
+
+/** Cascaded shadow tuning per cascade count: split blend (lambda), depth bias, normal bias (acne vs peter-panning). */
+const CSM_TUNING: Record<number, { lambda: number; bias: number; normalBias: number }> = {
+  2: { lambda: 0.65, bias: 0.0016, normalBias: 0.03 },
+  3: { lambda: 0.78, bias: 0.0012, normalBias: 0.025 },
+  4: { lambda: 0.9, bias: 0.0009, normalBias: 0.02 },
+};
+const FILTERING = [ShadowGenerator.QUALITY_LOW, ShadowGenerator.QUALITY_MEDIUM, ShadowGenerator.QUALITY_HIGH] as const;
 
 const toLinear = (c: number): number => Math.pow(Math.max(c, 0), 2.2);
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
@@ -296,15 +306,16 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
     try {
       const csm = new CascadedShadowGenerator(quality.mapSize, sun);
       csm.numCascades = quality.cascades;
-      csm.lambda = 0.85;
+      const tune = CSM_TUNING[quality.cascades] ?? CSM_TUNING[4]!;
+      csm.lambda = tune.lambda;
       csm.stabilizeCascades = true;
-      csm.shadowMaxZ = 150; // scenery casts only within Scenery.SHADOW_RANGE of the camera; tighter cascades = sharper shadows near the car
+      csm.shadowMaxZ = quality.maxZ; // scenery casts only within shadowCasterRange of the camera; tighter cascades = sharper shadows near the car
       csm.cascadeBlendPercentage = 0.1;
       csm.depthClamp = true;
-      csm.bias = 0.0015;
-      csm.normalBias = 0.02;
+      csm.bias = tune.bias * (quality.mapSize >= 4096 ? 0.7 : 1);
+      csm.normalBias = tune.normalBias;
       csm.usePercentageCloserFiltering = true;
-      csm.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+      csm.filteringQuality = FILTERING[quality.filtering];
       csm.darkness = 0.15;
       shadows = csm;
     } catch (e) {
@@ -312,6 +323,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       try {
         const sg = new ShadowGenerator(quality.mapSize, sun);
         sg.usePercentageCloserFiltering = true;
+        sg.filteringQuality = FILTERING[quality.filtering];
         sg.bias = 0.002;
         sg.normalBias = 0.02;
         sg.darkness = 0.15;
@@ -387,7 +399,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
     skybox.receiveShadows = false;
     skybox.renderingGroupId = 0;
     useEnv(tex, "file");
-    scene.environmentIntensity = hdrLook(theme.envFile).envIntensity;
+    scene.environmentIntensity = hdrLook(theme.envFile).envIntensity * (theme.envIntensityScale ?? 1);
     return true;
   };
 
@@ -428,6 +440,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   return {
     sun,
     shadows,
+    shadowCasterRange: graphics.shadows === "off" || !shadows ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange,
     paintEnvScale: hdrLook(theme.envFile).paintEnv,
     ready,
     envSource: () => source,

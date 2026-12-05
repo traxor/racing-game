@@ -34,7 +34,7 @@ export default function (): void {
 
   check("empty storage -> defaults", parseSettings(null).graphicsPreset === DEFAULT_SETTINGS.graphicsPreset);
   check("bad json -> defaults", parseSettings("{nope").lastLaps === DEFAULT_SETTINGS.lastLaps);
-  check("other version -> defaults", parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, version: 2 })).version === 1);
+  check("other version -> defaults", parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, version: 1, graphicsOverrides: { ssao: false } })).graphicsOverrides.ssao === undefined);
   const custom = { ...DEFAULT_SETTINGS, graphicsPreset: "low", graphicsOverrides: { ssao: true, bogus: 1 } };
   const parsed = parseSettings(JSON.stringify(custom));
   check("valid settings round-trip, unknown override keys dropped", parsed.graphicsPreset === "low" && parsed.graphicsOverrides.ssao === true && !("bogus" in parsed.graphicsOverrides));

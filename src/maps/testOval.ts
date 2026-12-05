@@ -71,6 +71,8 @@ export const TEST_OVAL: MapDefinition = {
     haze: [0.93, 0.8, 0.68],
     fogDensity: 0.0013,
     fillIntensity: 0.55,
+    saturation: 1.1,
+    contrast: 1.12,
     envFile: "/assets/env/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
   },
   terrain: {
@@ -85,5 +87,13 @@ export const TEST_OVAL: MapDefinition = {
     paved: [{ minX: -52, maxX: 52, minZ: -210, maxZ: 100 }],
     surface: "grassland",
   },
-  scenery: [],
+  // Light grassland dressing; the boundary is 60 m, so the trees and bushes stand beyond it (never solid).
+  scenery: [
+    { kind: "grass", density: 3000, minRoadDistance: 2.5, maxRoadDistance: 60, scale: [0.8, 1.3], roadFalloff: [[0, 1], [30, 0.7], [60, 0.35]] },
+    { kind: "grassTall", density: 500, minRoadDistance: 6, maxRoadDistance: 70, scale: [0.8, 1.4], cluster: { scale: 20, threshold: 0.5 } },
+    { kind: "flowers", density: 600, minRoadDistance: 4, maxRoadDistance: 70, scale: [0.8, 1.3], cluster: { scale: 16, threshold: 0.55 } },
+    { kind: "conifer", solid: false, density: 12, minRoadDistance: 68, maxRoadDistance: 170, scale: [0.9, 1.6], cluster: { scale: 40, threshold: 0.4 } },
+    { kind: "broadleaf", solid: false, density: 8, minRoadDistance: 68, maxRoadDistance: 170, scale: [0.9, 1.4], cluster: { scale: 45, threshold: 0.45 } },
+    { kind: "bush", density: 15, minRoadDistance: 66, maxRoadDistance: 150, scale: [0.8, 1.3] },
+  ],
 };

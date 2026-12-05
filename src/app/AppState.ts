@@ -77,7 +77,7 @@ export interface RaceResult {
 
 export interface UserSettings {
   /** Bump when the shape changes; older stored settings are discarded/migrated. */
-  version: 1;
+  version: 2;
   graphicsPreset: GraphicsPreset;
   /** Per-key overrides on top of the preset (only keys the user changed). */
   graphicsOverrides: Partial<Omit<GraphicsConfig, "preset" | "post">>;
@@ -89,7 +89,7 @@ export interface UserSettings {
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
-  version: 1,
+  version: 2,
   graphicsPreset: "high",
   graphicsOverrides: {},
   renderer: "auto",

@@ -1,6 +1,7 @@
 // Settings view (tabs: Graphics, Audio, Controls), shared by the main menu and the pause overlay.
 import type { App } from "../../app/App";
-import type { AntiAliasing, GraphicsConfig, GraphicsPreset, ShadowQuality } from "../../app/GraphicsConfig";
+import { GRAPHICS_ENUMS, GRAPHICS_RANGES } from "../../app/GraphicsConfig";
+import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
 import { CONTROLS, MENU_CONTROLS } from "./controlsData";
 import { h } from "./dom";
 import { effectiveGraphics, isCustom, percent, withOverride } from "./menuLogic";
@@ -46,14 +47,47 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
   const s = app.settings;
   const custom = isCustom(s);
   const g = effectiveGraphics(s);
-  const set = <K extends keyof GraphicsConfig>(key: K, value: GraphicsConfig[K]): void => {
+  type Key = Exclude<keyof GraphicsConfig, "preset" | "post">;
+  const set = <K extends Key>(key: K, value: GraphicsConfig[K]): void => {
     const cur = app.settings;
-    // the override map only knows overridable keys (not preset/post)
-    app.updateSettings({ graphicsOverrides: withOverride(cur.graphicsPreset, cur.graphicsOverrides, key as never, value as never) });
+    app.updateSettings({ graphicsOverrides: withOverride(cur.graphicsPreset, cur.graphicsOverrides, key, value) });
     ctx.rerender();
   };
-  const sw = (key: "ssao" | "bloom" | "motionBlur" | "gpuParticles" | "grass", label: string): HTMLElement =>
-    row(label, toggle(`g:${key}`, label, g[key], (v) => set(key, v)));
+  type BoolKey = { [K in Key]: GraphicsConfig[K] extends boolean ? K : never }[Key];
+  const sw = (key: BoolKey, label: string, note?: string): HTMLElement => row(label, toggle(`g:${key}`, label, g[key], (v) => set(key, v)), note);
+  type EnumKey = keyof typeof GRAPHICS_ENUMS;
+  const seg = <K extends EnumKey>(key: K, label: string, names: Partial<Record<string, string>>, note?: string): HTMLElement =>
+    row(
+      label,
+      segmented<string>({
+        fid: `g:${key}`,
+        label,
+        options: GRAPHICS_ENUMS[key].map((v) => ({ value: v, label: names[v] ?? cap(v) })),
+        value: g[key],
+        onPick: (v) => set(key, v as GraphicsConfig[K]),
+      }),
+      note,
+    );
+  type NumKey = keyof typeof GRAPHICS_RANGES;
+  const sl = (key: NumKey, label: string, step: number, note?: string): HTMLElement => {
+    const [min, max] = GRAPHICS_RANGES[key];
+    return row(
+      label,
+      slider({
+        fid: `g:${key}`,
+        label,
+        min,
+        max,
+        step,
+        value: g[key],
+        format: percent,
+        onInput: (v) => app.updateSettings({ graphicsOverrides: withOverride(app.settings.graphicsPreset, app.settings.graphicsOverrides, key, v) }),
+        onCommit: ctx.rerender,
+      }),
+      note,
+    );
+  };
+  const heading = (t: string): HTMLElement => h("h3", { class: "opt-group" }, t);
 
   const reset = h("button", { class: "btn btn--ghost", type: "button", "data-fid": "reset", disabled: !custom }, "Reset to preset");
   reset.addEventListener("click", () => {
@@ -100,19 +134,26 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     { class: "group" },
     h("p", { class: "hint hint--top" }, ctx.inRace ? "Changes apply to the next race — restart the race to use them." : "Changes apply to the next race you start."),
     row("Preset", presetRow),
-    h("div", { class: "sep" }),
-    row("Shadows", segmented<ShadowQuality>({ fid: "g:shadows", label: "Shadows", options: (["off", "low", "medium", "high"] as const).map((v) => ({ value: v, label: cap(v) })), value: g.shadows, onPick: (v) => set("shadows", v) })),
-    row(
-      "Anti-aliasing",
-      segmented<AntiAliasing>({ fid: "g:aa", label: "Anti-aliasing", options: [{ value: "off", label: "Off" }, { value: "fxaa", label: "FXAA" }, { value: "msaa", label: "MSAA" }], value: g.antiAliasing, onPick: (v) => set("antiAliasing", v) }),
-    ),
-    sw("ssao", "Ambient occlusion (SSAO)"),
-    sw("bloom", "Bloom"),
+    heading("Display"),
+    sl("renderScale", "Render scale", 0.05, "Below 100% renders fewer pixels and upscales with FSR. Biggest single speed-up"),
+    seg("antiAliasing", "Anti-aliasing", { off: "Off", fxaa: "FXAA", msaa: "MSAA", taa: "TAA" }, "TAA: smoothest, slight blur in motion. MSAA: sharp, costly at high resolution"),
+    seg("textureQuality", "Texture filtering", {}, "Anisotropic filtering and texture resolution"),
+    heading("Lighting"),
+    seg("shadows", "Shadows", {}, "Shadow map resolution, cascades, softness and range"),
+    sw("ssao", "Ambient occlusion", "Contact darkening in creases and under objects. Medium cost"),
+    seg("reflections", "Reflections", { low: "Standard", high: "Screen-space" }, "Screen-space adds screen-space reflections on the road and cars. High cost"),
+    seg("waterQuality", "Water", {}, "High renders a mirror reflection of the scene in the lake"),
+    heading("Effects"),
+    sw("atmosphere", "Atmosphere", "Distance haze and valley fog, cheap"),
+    sw("lightShafts", "Light shafts", "Sun rays through trees and terrain. Medium cost"),
+    sw("bloom", "Bloom", "Glow around bright lights and the sun"),
     sw("motionBlur", "Motion blur"),
-    sw("gpuParticles", "GPU particles"),
-    sw("grass", "Grass"),
-    row("Scenery density", slider({ fid: "g:density", label: "Scenery density", min: 0, max: 1.5, step: 0.05, value: g.sceneryDensity, format: percent, onInput: (v) => app.updateSettings({ graphicsOverrides: withOverride(app.settings.graphicsPreset, app.settings.graphicsOverrides, "sceneryDensity", v) }), onCommit: ctx.rerender })),
-    row("Render scale", slider({ fid: "g:scale", label: "Render scale", min: 0.5, max: 1, step: 0.05, value: g.renderScale, format: percent, onInput: (v) => app.updateSettings({ graphicsOverrides: withOverride(app.settings.graphicsPreset, app.settings.graphicsOverrides, "renderScale", v) }), onCommit: ctx.rerender })),
+    sw("gpuParticles", "GPU particles", "Off: fewer CPU particles for smoke, sparks and splashes"),
+    sw("skidMarks", "Skid marks"),
+    heading("World"),
+    sl("foliageDensity", "Foliage density", 0.05, "Trees, bushes and rocks you can't hit (obstacles are always there)"),
+    sl("grassDensity", "Grass density", 0.05, "Grass, flowers and ferns near the road. 0% turns grass off"),
+    sl("drawDistance", "Draw distance", 0.05, "How far away scenery is drawn and when trees switch to low detail"),
     h("div", { class: "sep" }),
     row("Renderer", h("div", { class: "inline" }, renderer, reload), "Applies after reload"),
   );

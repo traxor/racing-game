@@ -1,55 +1,96 @@
-// Scenery: trees, bushes, rocks, cacti and grass for one map, rendered with thin instances grouped
-// in spatial chunks (CHUNK m cells) so frustum culling works. Browser only (never built headless).
+// Scenery: trees, bushes, rocks, cacti, grass, flowers, ferns and scrub for one map, rendered with thin
+// instances grouped in spatial chunks (CHUNK m cells) so frustum culling works. Browser only (never
+// built headless).
 //  - placement: see Placement.ts (seeded, deterministic)
 //  - trees: procedural card trees (TreeGeometry.ts), one draw call per variant per chunk, with a
 //    cheap far impostor beyond LOD_FAR; bushes/rocks/dead trees use simplified GLBs (AssetLibrary)
 //    with procedural stand-ins when missing
-//  - shadows: only chunks within SHADOW_RANGE of the camera are registered as shadow casters
+//  - low plants (grass, tall grass, flowers, fern, scrub) share one atlas material; they fade out with a
+//    dithered discard before their chunks switch off (FoliageWindPlugin)
+//  - wind + colour variation: FoliageWindPlugin on tree, bush and plant materials
+//  - draw distances scale with graphics.drawDistance (grass also with grassDensity)
+//  - shadows: only chunks within SHADOW_SETTINGS[graphics.shadows].casterRange of the camera are
+//    registered as shadow casters (their shadows do not sway: see FoliageWindPlugin)
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { OccluderFadePlugin, OccluderFadeState } from "./OccluderFadePlugin";
+import { FoliageWindPlugin, FoliageWindState } from "./FoliageWindPlugin";
+import type { FoliageOptions } from "./FoliageWindPlugin";
 import type { Material } from "@babylonjs/core/Materials/material";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import type { Scene } from "@babylonjs/core/scene";
 import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import { SHADOW_SETTINGS } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, SceneryKind } from "../maps/types";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { MeshData } from "./MeshData";
-import { placeScenery, solidPlacement, VARIANTS } from "./Placement";
+import { GRASS_KINDS, placeScenery, solidPlacement, VARIANTS } from "./Placement";
 import type { SceneryInstance } from "./Placement";
 import { createSceneryMaterials } from "./SceneryMaterials";
 import type { SceneryMaterials } from "./SceneryMaterials";
 import {
+  buildBirch,
   buildBroadleaf,
   buildBroadleafImpostor,
   buildCactus,
   buildConifer,
   buildConiferImpostor,
   buildDeadTreeProcedural,
-  buildGrassTuft,
+  buildFern,
   buildLumpy,
+  buildTuft,
+  CONIFER_SHAPES,
+  PLANT_CELL,
 } from "./TreeGeometry";
 
 const CHUNK = 100;
 const CHUNK_RADIUS = CHUNK * 0.71;
-/** Beyond this horizontal distance a chunk's trees switch to the impostor mesh. */
+/** Beyond this horizontal distance (times graphics.drawDistance) a chunk's trees switch to the impostor mesh. */
 export const LOD_FAR = 250;
-/** Chunks closer than this register their meshes as shadow casters (measured: each extra 60 m of range
- *  adds roughly 25% more shadow-pass draw calls on Pinewood). Matches Environment's shadowMaxZ. */
-export const SHADOW_RANGE = 110;
+/** Low plants (grass, flowers, ...) are visible out to this distance at drawDistance 1 / grassDensity 1. */
+const GRASS_VISIBLE = 85;
 const UPDATE_EVERY = 8; // frames
 
 /** Base size (height, metres) that a rule scale of 1 gives, for model-based kinds. */
-const BASE_HEIGHT: Partial<Record<SceneryKind, number>> = { rock: 1.6, bush: 1.2 };
+const BASE_HEIGHT: Partial<Record<SceneryKind, number>> = { rock: 1.6, pebbles: 1.6, boulder: 1.6, bush: 1.2 };
 /** Dead trees are a fallen trunk model (about 10 x longer than tall): sized by their longest side instead. */
 const BASE_LENGTH: Partial<Record<SceneryKind, number>> = { deadTree: 5 };
 /** Procedural kinds: footprint half-extents (m at scale 1) used to seat instances on slopes. */
-const PROC_FOOTPRINT: Partial<Record<SceneryKind, number>> = { conifer: 0.7, broadleaf: 0.8, cactus: 0.5, grass: 0.25 };
+const PROC_FOOTPRINT: Partial<Record<SceneryKind, number>> = {
+  conifer: 0.7,
+  broadleaf: 0.8,
+  birch: 0.4,
+  cactus: 0.5,
+  grass: 0.25,
+  grassTall: 0.3,
+  flowers: 0.25,
+  fern: 0.5,
+  scrub: 0.45,
+};
 /** How far an instance is sunk into the ground, as a fraction of its height (+ the tilt allowance). */
-const SINK: Record<SceneryKind, number> = { conifer: 0.02, broadleaf: 0.02, deadTree: 0.15, bush: 0.08, rock: 0.14, grass: 0.04, cactus: 0.02 };
+const SINK: Record<SceneryKind, number> = {
+  conifer: 0.02,
+  broadleaf: 0.02,
+  deadTree: 0.15,
+  bush: 0.08,
+  rock: 0.14,
+  grass: 0.04,
+  cactus: 0.02,
+  grassTall: 0.04,
+  flowers: 0.04,
+  fern: 0.05,
+  scrub: 0.05,
+  pebbles: 0.25,
+  birch: 0.02,
+  boulder: 0.2,
+};
+/** Low plants: no camera fade, no shadows, wind and the distance fade. */
+const LOW_PLANTS: ReadonlySet<SceneryKind> = GRASS_KINDS;
+/** Kinds whose colour variation comes from FoliageWindPlugin (no instance colour buffer). */
+const PLUGIN_COLOUR: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["conifer", "broadleaf", "birch", ...GRASS_KINDS]);
 /** Kinds that must not overlap the road: their footprint is added to the rule's minRoadDistance. */
 const BULKY: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["rock", "deadTree"]);
 /** [visible distance, casts shadows] per kind. Distances are measured to the chunk centre (+ chunk radius slack). */
@@ -59,8 +100,15 @@ const KIND_RULES: Record<SceneryKind, { visible: number; shadow: boolean }> = {
   deadTree: { visible: 320, shadow: true },
   bush: { visible: 160, shadow: false },
   rock: { visible: 420, shadow: true },
-  grass: { visible: 85, shadow: false },
+  grass: { visible: GRASS_VISIBLE, shadow: false },
   cactus: { visible: 380, shadow: true },
+  grassTall: { visible: GRASS_VISIBLE, shadow: false },
+  flowers: { visible: GRASS_VISIBLE, shadow: false },
+  fern: { visible: GRASS_VISIBLE, shadow: false },
+  scrub: { visible: GRASS_VISIBLE, shadow: false },
+  pebbles: { visible: 120, shadow: false },
+  birch: { visible: 900, shadow: true },
+  boulder: { visible: 520, shadow: true },
 };
 
 export interface SceneryStats {
@@ -68,6 +116,8 @@ export interface SceneryStats {
   instancesByKind: Partial<Record<SceneryKind, number>>;
   chunks: number;
   meshes: number;
+  /** Near-LOD triangles per kind if every instance were drawn (upper bound). */
+  trianglesByKind: Partial<Record<SceneryKind, number>>;
   /** Triangles of all near meshes if every instance were drawn at full detail (upper bound). */
   fullDetailTriangles: number;
   /** Triangles actually queued last update (visible chunks, chosen LOD, ignoring frustum culling). */
@@ -127,7 +177,7 @@ export async function buildScenery(
   const owned: Mesh[] = [];
   const casters: Mesh[] = [];
   const chunks: Chunk[] = [];
-  const stat: SceneryStats = { instances: 0, instancesByKind: {}, chunks: 0, meshes: 0, fullDetailTriangles: 0, queuedTriangles: 0 };
+  const stat: SceneryStats = { instances: 0, instancesByKind: {}, trianglesByKind: {}, chunks: 0, meshes: 0, fullDetailTriangles: 0, queuedTriangles: 0 };
   let disposed = false;
   let shadowGen: ShadowGenerator | null = null;
   let observer: Observer<Scene> | null = null;
@@ -141,9 +191,9 @@ export async function buildScenery(
   };
   if (placed.size === 0) return empty;
 
-  const mats = await createSceneryMaterials(scene, assets);
+  const mats = await createSceneryMaterials(scene, assets, { surface: map.terrain.surface, textureQuality: graphics.textureQuality });
   const [rockModel, bushModel, deadModel] = await Promise.all([
-    placed.has("rock") ? assets.loadModel(scene, "rock_09") : null,
+    placed.has("rock") || placed.has("boulder") ? assets.loadModel(scene, "rock_09") : null,
     placed.has("bush") ? assets.loadModel(scene, "shrub_03") : null,
     placed.has("deadTree") ? assets.loadModel(scene, "dead_tree") : null,
   ]);
@@ -180,7 +230,7 @@ export async function buildScenery(
   if (need("conifer")) {
     templates.set(
       "conifer",
-      variantsOf("conifer", (v) => proc("conifer", [fromData(`conifer${v}`, buildConifer(v + 1).data, mats.conifer)], 1, 12)),
+      variantsOf("conifer", (v) => proc("conifer", [fromData(`conifer${v}`, buildConifer(v + 1, CONIFER_SHAPES[v]).data, mats.conifer)], 1, 12)),
     );
     far.set("conifer", proc("conifer", [fromData("coniferFar", buildConiferImpostor(12.5, 2.9), mats.coniferFar)], 1, 12));
   }
@@ -191,16 +241,30 @@ export async function buildScenery(
     );
     far.set("broadleaf", proc("broadleaf", [fromData("broadleafFar", buildBroadleafImpostor(9, 3.2), mats.broadleafFar)], 1, 9));
   }
+  if (need("birch")) {
+    templates.set(
+      "birch",
+      variantsOf("birch", (v) => proc("birch", [fromData(`birch${v}`, buildBirch(v + 21).data, mats.birch)], 1, 9)),
+    );
+    far.set("birch", proc("birch", [fromData("birchFar", buildBroadleafImpostor(9, 2.1), mats.birchFar)], 1, 9));
+  }
   if (need("cactus")) {
     templates.set(
       "cactus",
       variantsOf("cactus", (v) => proc("cactus", [fromData(`cactus${v}`, buildCactus(v + 1).data, mats.cactus)], 1, 4)),
     );
   }
-  if (need("grass")) templates.set("grass", [proc("grass", [fromData("grassTuft", buildGrassTuft(), mats.grass)], 1, 0.5)]);
-  if (need("rock")) {
-    const t = modelTemplate(rockModel, "rock");
-    templates.set("rock", t ? [t] : [proc("rock", [fromData("rockFallback", buildLumpy(3, 0.7, 0.45, 0.9), mats.rockFallback)], 1.1, 1)]);
+  if (need("grass")) templates.set("grass", [proc("grass", [fromData("grassShort", buildTuft(PLANT_CELL.grassShort, 0.8, 0.5, 3), mats.plants)], 1, 0.5)]);
+  if (need("grassTall")) templates.set("grassTall", [proc("grassTall", [fromData("grassTall", buildTuft(PLANT_CELL.grassTall, 0.9, 1.0, 3), mats.plants)], 1, 1)]);
+  if (need("flowers")) templates.set("flowers", [proc("flowers", [fromData("flowers", buildTuft(PLANT_CELL.flowers, 0.8, 0.62, 3), mats.plants)], 1, 0.6)]);
+  if (need("scrub")) templates.set("scrub", [proc("scrub", [fromData("scrub", buildTuft(PLANT_CELL.scrub, 1.1, 0.85, 4), mats.plants)], 1, 0.85)]);
+  if (need("fern")) templates.set("fern", [proc("fern", [fromData("fern", buildFern(7), mats.plants)], 1, 0.6)]);
+  // Pebbles are tiny and many: a ~100 triangle lumpy stone, not the 2000 triangle rock model.
+  if (need("pebbles")) templates.set("pebbles", [proc("pebbles", [fromData("pebble", buildLumpy(7, 0.6, 0.5, 0.9), mats.rockFallback)], 1.1, 1)]);
+  for (const kind of ["rock", "boulder"] as const) {
+    if (!need(kind)) continue;
+    const t = modelTemplate(rockModel, kind);
+    templates.set(kind, t ? [t] : [proc(kind, [fromData(`${kind}Fallback`, buildLumpy(3, 0.7, 0.45, 0.9), mats.rockFallback)], 1.1, 1)]);
   }
   if (need("bush")) {
     const t = modelTemplate(bushModel, "bush");
@@ -219,17 +283,47 @@ export async function buildScenery(
   for (const list of [...templates.values(), ...far.values()].flat()) for (const m of list.meshes) if (m.material) sceneryMats.add(m.material);
   sceneryMats.forEach((m) => {
     if ("forceIrradianceInFragment" in m) (m as { forceIrradianceInFragment: boolean }).forceIrradianceInFragment = true;
+    // glTF materials are double-sided with two-sided lighting, which adds a front_facing input: with the water
+    // mirror's clip plane that is the 17th fragment input on WebGPU (limit 16). Lit the same from both sides.
+    if ("twoSidedLighting" in m) (m as { twoSidedLighting: boolean }).twoSidedLighting = false;
   });
+  // Closed models (rocks, boulders, the fallen trunk): cull back faces. Double-sided without two-sided
+  // lighting would light their inner faces with flipped normals (bright rims on the silhouettes).
+  for (const kind of ["rock", "boulder", "deadTree"] as const) {
+    for (const t of templates.get(kind) ?? []) for (const m of t.meshes) if (m.material && m.material.name !== "rockFallbackMat") m.material.backFaceCulling = true;
+  }
   // Camera-only fade of everything tall enough to block the view (not grass tufts).
   const fade = new OccluderFadeState();
   const fadeMats = new Set<Material>();
   for (const [kind, list] of [...templates.entries(), ...far.entries()]) {
-    if (kind === "grass") continue;
+    if (LOW_PLANTS.has(kind) || kind === "pebbles") continue;
     for (const t of [list].flat()) for (const m of t.meshes) if (m.material) fadeMats.add(m.material);
   }
   fadeMats.forEach((m) => {
     if (!m.pluginManager?.getPlugin("OccluderFade")) new OccluderFadePlugin(m, fade);
   });
+  // Wind, colour variation and the grass distance fade (FoliageWindPlugin): vertex/fragment code only,
+  // no new varyings. Guarded: scenery still renders (static) if a plugin cannot be created.
+  const windState = new FoliageWindState();
+  const dd = graphics.drawDistance;
+  const grassVisible = GRASS_VISIBLE * dd * Math.min(1.15, 0.7 + 0.3 * graphics.grassDensity);
+  const plugin = (m: Material | null | undefined, o: FoliageOptions): void => {
+    if (!m || m.pluginManager?.getPlugin("FoliageWind")) return;
+    try {
+      new FoliageWindPlugin(m, windState, o);
+    } catch (e) {
+      console.warn("[Scenery] foliage plugin unavailable:", e);
+    }
+  };
+  if (templates.has("conifer")) plugin(mats.conifer, { wind: { strength: 0.0007, speed: 0.9 }, jitter: 0.3 });
+  if (templates.has("broadleaf")) plugin(mats.broadleaf, { wind: { strength: 0.0011, speed: 1.1 }, jitter: 0.35 });
+  if (templates.has("birch")) plugin(mats.birch, { wind: { strength: 0.0013, speed: 1.2 }, jitter: 0.25 });
+  if (far.has("conifer")) plugin(mats.coniferFar, { jitter: 0.3 });
+  if (far.has("broadleaf")) plugin(mats.broadleafFar, { jitter: 0.35 });
+  if (far.has("birch")) plugin(mats.birchFar, { jitter: 0.25 });
+  if ([...templates.keys()].some((k) => LOW_PLANTS.has(k)))
+    plugin(mats.plants, { wind: { strength: 0.07, speed: 2.2 }, fade: { start: grassVisible * 0.55, end: grassVisible * 0.97 }, jitter: 0.3 });
+  if (templates.has("bush") && bushModel) for (const m of bushModel.meshes) plugin(m.material, { wind: { strength: 0.02, speed: 1.8 } });
   const triOf = (m: Mesh): number => m.getTotalIndices() / 3;
 
   // ---------------------------------------------------------------- bucket instances into chunks
@@ -305,7 +399,7 @@ export async function buildScenery(
     tmp.copyToArray(arr, o);
   };
 
-  const makeInstanced = (src: Mesh, name: string, insts: SceneryInstance[], norm: number, _castsShadow: boolean): Mesh => {
+  const makeInstanced = (src: Mesh, name: string, insts: SceneryInstance[], norm: number, colours: boolean): Mesh => {
     const m = src.clone(name);
     // Thin-instance colours are registered as a vertex buffer on the (shared) Geometry, so every
     // instanced mesh needs its own copy or they overwrite each other's instance buffers.
@@ -313,17 +407,19 @@ export async function buildScenery(
     m.setEnabled(true);
     m.isPickable = false;
     const mats16 = new Float32Array(insts.length * 16);
-    const cols = new Float32Array(insts.length * 4);
+    const cols = colours ? new Float32Array(insts.length * 4) : null;
     for (let i = 0; i < insts.length; i++) {
       const inst = insts[i]!;
       writeMatrix(mats16, i * 16, inst, norm);
-      cols[i * 4] = inst.r;
-      cols[i * 4 + 1] = inst.g;
-      cols[i * 4 + 2] = inst.b;
-      cols[i * 4 + 3] = 1;
+      if (cols) {
+        cols[i * 4] = inst.r;
+        cols[i * 4 + 1] = inst.g;
+        cols[i * 4 + 2] = inst.b;
+        cols[i * 4 + 3] = 1;
+      }
     }
     m.thinInstanceSetBuffer("matrix", mats16, 16, true);
-    m.thinInstanceSetBuffer("color", cols, 4, true);
+    if (cols) m.thinInstanceSetBuffer("color", cols, 4, true);
     m.thinInstanceRefreshBoundingInfo(true);
     m.doNotSyncBoundingInfo = true;
     m.alwaysSelectAsActiveMesh = false;
@@ -349,9 +445,10 @@ export async function buildScenery(
         all.push(...insts);
         const t = tpl[v]!;
         t.meshes.forEach((src, mi) => {
-          const m = makeInstanced(src, `${kind}_${b.cx}_${b.cz}_${v}_${mi}`, insts, t.norm, rule.shadow);
+          const m = makeInstanced(src, `${kind}_${b.cx}_${b.cz}_${v}_${mi}`, insts, t.norm, !PLUGIN_COLOUR.has(kind));
           g.near.push(m);
           g.nearTris += triOf(src) * insts.length;
+          stat.trianglesByKind[kind] = (stat.trianglesByKind[kind] ?? 0) + triOf(src) * insts.length;
           if (rule.shadow) casters.push(m);
         });
       });
@@ -381,7 +478,9 @@ export async function buildScenery(
     }
   };
 
-  const shadowRange = SHADOW_RANGE * (graphics.shadows === "low" ? 0.65 : 1); // Low: only the nearest trees cast
+  const shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
+  const lodFar = LOD_FAR * dd;
+  const visibleOf = (kind: SceneryKind): number => (LOW_PLANTS.has(kind) ? grassVisible : KIND_RULES[kind].visible * dd);
   const camPos = new Vector3();
   const update = (): void => {
     const cam = scene.activeCamera;
@@ -392,8 +491,8 @@ export async function buildScenery(
       const d = Math.hypot(c.x - camPos.x, c.z - camPos.z);
       for (const g of c.groups) {
         const rule = KIND_RULES[g.kind];
-        const visible = d - CHUNK_RADIUS < rule.visible;
-        const useFar = g.far.length > 0 && d > LOD_FAR;
+        const visible = d - CHUNK_RADIUS < visibleOf(g.kind);
+        const useFar = g.far.length > 0 && d > lodFar;
         const nearOn = visible && !useFar;
         const farOn = visible && useFar;
         if (g.near.length && g.near[0]!.isEnabled() !== nearOn) for (const m of g.near) m.setEnabled(nearOn);
@@ -413,6 +512,7 @@ export async function buildScenery(
 
   let frame = 0;
   observer = scene.onBeforeRenderObservable.add(() => {
+    windState.time += Math.min(scene.getEngine().getDeltaTime(), 100) / 1000;
     if (frame++ % UPDATE_EVERY === 0) update();
   });
   update();

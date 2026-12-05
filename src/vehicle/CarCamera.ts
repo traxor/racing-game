@@ -3,6 +3,7 @@
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
+import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import type { Car } from "./Car";
 
@@ -16,6 +17,12 @@ function wrapAngle(a: number): number {
   return a;
 }
 
+/** Far plane from the draw-distance setting; the sky (infinite-distance, <= ~870 m to its corners) must stay inside it. */
+export function cameraFar(graphics?: Pick<GraphicsConfig, "drawDistance">): number {
+  const g = TUNING.graphics;
+  return clamp(g.farBase * (graphics?.drawDistance ?? 1), g.farMin, g.farMax);
+}
+
 export class CarCamera {
   readonly camera: FreeCamera;
 
@@ -23,6 +30,8 @@ export class CarCamera {
   target: Car;
   /** true: update() leaves the camera where it is (the sandbox's free-fly camera moves it). */
   frozen = false;
+  /** Incremented on every snap (camera cut): post-processing drops its temporal history. */
+  cuts = 0;
   /** Smoothed yaw the camera sits behind (follows the car heading, damped). */
   private yaw = 0;
   private readonly pos = new Vector3();
@@ -34,11 +43,11 @@ export class CarCamera {
   private shakeTime = 0;
   private boostBlend = 0;
 
-  constructor(scene: Scene, target: Car) {
+  constructor(scene: Scene, target: Car, graphics?: GraphicsConfig) {
     this.target = target;
     this.camera = new FreeCamera("carCamera", new Vector3(0, 3, -8), scene);
     this.camera.minZ = 0.2;
-    this.camera.maxZ = 2500;
+    this.camera.maxZ = cameraFar(graphics);
     this.camera.fov = TUNING.camera.baseFov;
     this.camera.inputs.clear(); // never user controlled
     scene.activeCamera = this.camera;
@@ -57,6 +66,7 @@ export class CarCamera {
 
   /** Jump straight to the ideal pose (after teleport / reset). */
   snap(): void {
+    this.cuts++;
     this.yaw = this.target.heading;
     this.computeIdeal();
     this.pos.copyFrom(this.ideal);

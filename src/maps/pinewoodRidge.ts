@@ -104,6 +104,14 @@ export const PINEWOOD_RIDGE: MapDefinition = {
     haze: [0.72, 0.79, 0.84],
     fogDensity: 0.0016,
     fillIntensity: 0.6,
+    // crisp and a little more saturated
+    exposure: 1.0,
+    contrast: 1.14,
+    saturation: 1.15,
+    envIntensityScale: 1.1,
+    heightFogDensity: 0.0012, // valleys and the lake basin get hazy, ridges stay clear
+    heightFogFalloff: 0.045,
+    inscatter: 0.45,
     envFile: "/assets/env/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
   },
   terrain: {
@@ -122,5 +130,20 @@ export const PINEWOOD_RIDGE: MapDefinition = {
     { kind: "bush", density: 9, minRoadDistance: 4, maxRoadDistance: 90, scale: [0.7, 1.3] },
     { kind: "rock", density: 1.6, minRoadDistance: 4, maxRoadDistance: 120, scale: [0.6, 1.8], maxSlope: Math.PI / 3 },
     { kind: "grass", density: 45, minRoadDistance: 2.5, maxRoadDistance: 40, scale: [0.8, 1.3] },
+    // Rules above are the solid / original set (their indices seed the placement): add new layers below only.
+    // Densities are per hectare (100 m x 100 m). Dense meadow band along the road edge and the run-off.
+    { kind: "grass", density: 6000, minRoadDistance: 1.5, maxRoadDistance: 18, scale: [0.8, 1.3], roadFalloff: [[0, 1], [10, 0.85], [18, 0.25]], maxSlope: Math.PI / 4 },
+    { kind: "grassTall", density: 1200, minRoadDistance: 3.5, maxRoadDistance: 34, scale: [0.8, 1.4], cluster: { scale: 14, threshold: 0.45 }, roadFalloff: [[0, 0.6], [12, 1], [34, 0.25]], maxSlope: Math.PI / 5 },
+    // Flowers in meadows: flat low ground only.
+    { kind: "flowers", density: 1500, minRoadDistance: 3, maxRoadDistance: 60, scale: [0.8, 1.3], heightRange: [-12, 7], slopeRange: [0, 0.12], cluster: { scale: 22, threshold: 0.55 } },
+    // Ferns in clumps under the trees.
+    { kind: "fern", density: 600, minRoadDistance: 5, maxRoadDistance: 75, scale: [0.8, 1.5], slopeRange: [0, 0.45], cluster: { scale: 18, threshold: 0.52 } },
+    // Pebbles on slopes.
+    { kind: "pebbles", density: 250, minRoadDistance: 3, maxRoadDistance: 90, scale: [0.1, 0.28], slopeRange: [0.2, 0.9], cluster: { scale: 9, threshold: 0.45 } },
+    // Beyond the boundary (45 m): birches by the lake, boulders, a denser tree line, a few broadleaves. Never solid.
+    { kind: "birch", density: 6, minRoadDistance: 50, maxRoadDistance: 220, scale: [0.9, 1.4], heightRange: [-14.4, -6], slopeRange: [0, 0.35], cluster: { scale: 30, threshold: 0.4 } },
+    { kind: "boulder", density: 0.8, minRoadDistance: 50, maxRoadDistance: 170, scale: [1.8, 4.5], slopeRange: [0, 0.9], cluster: { scale: 40, threshold: 0.5 } },
+    { kind: "conifer", solid: false, density: 40, minRoadDistance: 50, maxRoadDistance: 230, scale: [0.9, 1.9] },
+    { kind: "broadleaf", solid: false, density: 6, minRoadDistance: 52, maxRoadDistance: 160, scale: [0.9, 1.4], heightRange: [-14, 10], cluster: { scale: 35, threshold: 0.5 } },
   ],
 };

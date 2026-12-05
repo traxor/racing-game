@@ -3,17 +3,17 @@
 // terrain UVs are not needed (the terrain shader projects in world space); kerbs use v = arc length / 8 m.
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
-import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Material } from "@babylonjs/core/Materials/material";
-import type { Observer } from "@babylonjs/core/Misc/observable";
 import type { Scene } from "@babylonjs/core/scene";
+import { ANISOTROPY } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, TerrainSpec } from "../maps/types";
-import { makeRng } from "./MeshData";
 import { TrackShadingPlugin } from "./TrackShadingPlugin";
+import { createWater } from "./Water";
+import type { Water } from "./Water";
 import type { TerrainLayerTextures, TerrainSurfaceId } from "./TrackShadingPlugin";
 
 type MeshOrMeshes = AbstractMesh | readonly AbstractMesh[] | null | undefined;
@@ -56,47 +56,6 @@ const SURFACES: Record<TerrainSpec["surface"], { id: TerrainSurfaceId; a: string
   grassland: { id: 2, a: "aerial_grass_rock", b: "aerial_grass_rock", fallback: [0.18, 0.28, 0.1] },
 };
 
-/** Tileable ripple normal map for the water (sum of a few sines + noise), 256x256 RGBA. */
-function buildRipplePixels(): Uint8Array {
-  const S = 256;
-  const rnd = makeRng(777);
-  // many waves of mixed direction and wavelength (integer wave numbers keep the tile seamless); the
-  // amplitude falls off with wave number so the swell is broad and the ripples are fine. A handful of
-  // equal sines made a visible regular grid at grazing angles.
-  const waves = Array.from({ length: 18 }, () => {
-    const kx = Math.round((rnd() - 0.5) * 16);
-    const kz = Math.round((rnd() - 0.5) * 16);
-    return { kx, kz, amp: (0.4 + rnd() * 0.6) / (1 + 0.35 * Math.hypot(kx, kz)), ph: rnd() * 6.28 };
-  }).filter((w) => w.kx !== 0 || w.kz !== 0);
-  const h = new Float32Array(S * S);
-  for (let y = 0; y < S; y++)
-    for (let x = 0; x < S; x++) {
-      let v = 0;
-      for (const w of waves) v += w.amp * Math.sin(((w.kx * x + w.kz * y) / S) * Math.PI * 2 + w.ph);
-      h[y * S + x] = v;
-    }
-  const out = new Uint8Array(S * S * 4);
-  const k = 2.0; // normal strength (amplitudes fall off with wave number)
-  for (let y = 0; y < S; y++)
-    for (let x = 0; x < S; x++) {
-      const dx = h[y * S + ((x + 1) % S)]! - h[y * S + ((x + S - 1) % S)]!;
-      const dy = h[((y + 1) % S) * S + x]! - h[((y + S - 1) % S) * S + x]!;
-      let nx = -dx * k;
-      let ny = -dy * k;
-      let nz = 1;
-      const l = Math.hypot(nx, ny, nz);
-      nx /= l;
-      ny /= l;
-      nz /= l;
-      const i = (y * S + x) * 4;
-      out[i] = Math.round((nx * 0.5 + 0.5) * 255);
-      out[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      out[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-      out[i + 3] = 255;
-    }
-  return out;
-}
-
 export async function dressTrack(
   scene: Scene,
   visuals: TrackVisuals,
@@ -105,8 +64,8 @@ export async function dressTrack(
   assets: AssetLibrary,
 ): Promise<TrackDressing> {
   const materials: Material[] = [];
-  const observers: Observer<Scene>[] = [];
-  const aniso = graphics.preset === "low" ? 4 : 8;
+  let water: Water | null = null;
+  const aniso = ANISOTROPY[graphics.textureQuality];
   const surface = SURFACES[map.terrain.surface];
 
   const want = [...Object.values(set("asphalt_02")), ...Object.values(set(surface.a)), ...Object.values(set(surface.b))];
@@ -189,42 +148,23 @@ export async function dressTrack(
   }
 
   // ---------------------------------------------------------------- water
-  if (list(visuals.water).length) {
-    const m = pbr("waterMat", [0.012, 0.045, 0.06], 0.03); // dark body, the look comes from the sky reflection
-    m.alpha = 0.82;
-    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    m.backFaceCulling = false;
-    m.environmentIntensity = 1.2;
-    const rt = RawTexture.CreateRGBATexture(buildRippleCache(assets), 256, 256, scene, true, true, Texture.TRILINEAR_SAMPLINGMODE);
-    rt.wrapU = Texture.WRAP_ADDRESSMODE;
-    rt.wrapV = Texture.WRAP_ADDRESSMODE;
-    // the water plane is a ground mesh with UVs 0..1 across the terrain: one ripple tile per ~14 m
-    rt.uScale = map.terrain.size / 14;
-    rt.vScale = map.terrain.size / 14;
-    m.bumpTexture = rt;
-    m.bumpTexture.level = 0.3;
-    let t = 0;
-    observers.push(
-      scene.onBeforeRenderObservable.add(() => {
-        t += scene.getEngine().getDeltaTime() * 0.001;
-        rt.uOffset = t * 0.004;
-        rt.vOffset = t * 0.0025;
-      }),
-    );
-    apply(visuals.water, m, false);
+  const waterMeshes = list(visuals.water);
+  if (waterMeshes.length) {
+    try {
+      const reflectable = [visuals.road, visuals.lines, visuals.kerbs, visuals.barriers, visuals.bridges, visuals.pads].flatMap(list);
+      const level = map.terrain.waterLevel ?? waterMeshes[0]!.position.y;
+      water = createWater(scene, waterMeshes, reflectable, list(visuals.terrain), level, graphics, scene.activeCamera);
+    } catch (e) {
+      console.warn("[TrackMaterials] water shader failed; placeholder water kept", e);
+    }
   }
 
   return {
     dispose(): void {
-      for (const o of observers) scene.onBeforeRenderObservable.remove(o);
+      water?.dispose();
+      water = null;
       for (const m of materials) m.dispose(false, true);
       materials.length = 0;
     },
   };
-}
-
-let rippleCache: Uint8Array | null = null;
-function buildRippleCache(_assets: AssetLibrary): Uint8Array {
-  rippleCache ??= buildRipplePixels();
-  return rippleCache;
 }

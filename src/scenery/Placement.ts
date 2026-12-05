@@ -31,14 +31,24 @@ export type PlacementResult = Map<SceneryKind, SceneryInstance[]>;
 
 /** Number of geometry variants per kind (the model-based kinds use 1 when the GLB loads). */
 export const VARIANTS: Record<SceneryKind, number> = {
-  conifer: 3,
+  conifer: 5, // 3 fir shapes, a tall narrow spruce and a young short fir
   broadleaf: 2,
   deadTree: 2,
   bush: 1,
   rock: 1,
   grass: 1,
   cactus: 3,
+  grassTall: 1,
+  flowers: 1,
+  fern: 1,
+  pebbles: 1,
+  scrub: 1,
+  birch: 2,
+  boulder: 1,
 };
+
+/** Kinds scaled by graphics.grassDensity (the low plants); everything else follows foliageDensity. */
+export const GRASS_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["grass", "grassTall", "flowers", "fern", "scrub"]);
 
 const CELL = 25;
 const MAX_PER_RULE = 80000;
@@ -59,9 +69,12 @@ function tintFor(kind: SceneryKind, surface: MapDefinition["terrain"]["surface"]
       const base: [number, number, number] = surface === "canyon" ? [1.25, 1.0, 0.6] : surface === "forest" ? [0.75, 0.95, 0.6] : [1.0, 1.05, 0.75];
       return [base[0] * b * (1 + hue), base[1] * b, base[2] * b * (1 - hue)];
     }
-    case "rock": {
+    case "rock":
+    case "pebbles":
+    case "boulder": {
       const base: [number, number, number] = surface === "canyon" ? [1.15, 0.85, 0.7] : [0.95, 0.95, 0.95];
-      return [base[0] * b, base[1] * b, base[2] * b];
+      const k = kind === "boulder" ? 0.8 : kind === "pebbles" ? 1.1 : 1;
+      return [base[0] * b * k, base[1] * b * k, base[2] * b * k];
     }
     default:
       return [b * (1 + hue), b, b * (1 - hue)];
@@ -128,6 +141,53 @@ function isSolid(kind: SceneryKind, scale: number): boolean {
   return SOLID_KINDS.has(kind) && (kind !== "rock" || scale >= SOLID_ROCK_MIN_SCALE);
 }
 
+/** Integer-lattice hash to 0..1 (pure, no RNG stream: rule filters must not shift the seeded sequence). */
+function hash01(ix: number, iz: number, seed: number): number {
+  let h = Math.imul(ix, 0x27d4eb2d) ^ Math.imul(iz, 0x165667b1) ^ Math.imul(seed, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Smooth value noise 0..1 with the given wavelength in metres. */
+function valueNoise(x: number, z: number, wavelength: number, seed: number): number {
+  const fx = x / wavelength;
+  const fz = z / wavelength;
+  const ix = Math.floor(fx);
+  const iz = Math.floor(fz);
+  const tx = fx - ix;
+  const tz = fz - iz;
+  const sx = tx * tx * (3 - 2 * tx);
+  const sz = tz * tz * (3 - 2 * tz);
+  const a = hash01(ix, iz, seed);
+  const b = hash01(ix + 1, iz, seed);
+  const c = hash01(ix, iz + 1, seed);
+  const d = hash01(ix + 1, iz + 1, seed);
+  return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
+}
+
+/** roadFalloff curve value at distance `d` (points sorted by distance, clamped at both ends). */
+function falloffAt(curve: readonly [number, number][], d: number): number {
+  const first = curve[0]!;
+  if (d <= first[0]) return first[1];
+  for (let i = 1; i < curve.length; i++) {
+    const [d1, m1] = curve[i]!;
+    if (d <= d1) {
+      const [d0, m0] = curve[i - 1]!;
+      return m0 + ((m1 - m0) * (d - d0)) / Math.max(d1 - d0, 1e-6);
+    }
+  }
+  return curve[curve.length - 1]![1];
+}
+
+/** True inside a paved rectangle of the terrain (asphalt: no plants there), with a margin in metres. */
+function onPaved(map: MapDefinition, x: number, z: number, margin: number): boolean {
+  const rects = map.terrain.paved;
+  if (!rects) return false;
+  for (const r of rects) if (x > r.minX - margin && x < r.maxX + margin && z > r.minZ - margin && z < r.maxZ + margin) return true;
+  return false;
+}
+
 /**
  * Seeded scatter of one rule on a jittered grid near the track. `accept` sees each candidate that passed
  * the road/slope/water/terrain filters (with its distance to the road) and decides whether it is kept.
@@ -146,7 +206,9 @@ function scatter(
   const half = map.terrain.size / 2 - 4;
   const water = map.terrain.waterLevel;
   const rnd = makeRng(hashString(map.id) ^ Math.imul(ruleIdx + 1, 0x9e3779b1));
-  const maxSlope = rule.maxSlope ?? Math.PI / 5;
+  const maxSlope = rule.slopeRange ? rule.slopeRange[1] : (rule.maxSlope ?? Math.PI / 5);
+  const minSlope = rule.slopeRange ? rule.slopeRange[0] : 0;
+  const filterSeed = (hashString(map.id) ^ Math.imul(ruleIdx + 1, 0x85ebca6b)) | 0;
   const reach = track.halfWidth + maxRoadDistance + CELL;
   const cells = new Set<number>();
   const key = (cx: number, cz: number): number => (cx + 4096) * 8192 + (cz + 4096);
@@ -180,10 +242,22 @@ function scatter(
       if (d < Math.max(rule.minRoadDistance, 0.2) || d > maxRoadDistance) continue;
       const y = ground(x, z);
       if (water !== undefined && y < water + 0.4) continue;
+      if (rule.heightRange && (y < rule.heightRange[0] || y > rule.heightRange[1])) continue;
+      if (rule.cluster && valueNoise(x, z, rule.cluster.scale, filterSeed) < rule.cluster.threshold) continue;
+      if (rule.roadFalloff && hash01(Math.round(x * 16), Math.round(z * 16), filterSeed ^ 0x5bd1e995) > falloffAt(rule.roadFalloff, d)) continue;
+      if (map.terrain.paved && onPaved(map, x, z, 3)) continue;
       const sx = (ground(x + SLOPE_STEP, z) - ground(x - SLOPE_STEP, z)) / (2 * SLOPE_STEP);
       const sz = (ground(x, z + SLOPE_STEP) - ground(x, z - SLOPE_STEP)) / (2 * SLOPE_STEP);
-      if (Math.atan(Math.hypot(sx, sz)) > maxSlope) continue;
-      const tiltAmp = rule.kind === "rock" ? 0.25 : rule.kind === "deadTree" ? 0.12 : rule.kind === "grass" ? 0.1 : 0.03;
+      const slope = Math.atan(Math.hypot(sx, sz));
+      if (slope > maxSlope || slope < minSlope) continue;
+      const tiltAmp =
+        rule.kind === "rock" || rule.kind === "pebbles"
+          ? 0.25
+          : rule.kind === "deadTree" || rule.kind === "boulder"
+            ? 0.12
+            : GRASS_KINDS.has(rule.kind)
+              ? 0.1
+              : 0.03;
       const inst: SceneryInstance = {
         x,
         y,
@@ -234,7 +308,7 @@ export function solidPlacement(track: PlacementTrack, map: MapDefinition, terrai
   const out: SolidPlacement = { obstacles: [], instances: [], kinds: [] };
   const D = map.boundary.distance;
   map.scenery.forEach((rule, ruleIdx) => {
-    if (!SOLID_KINDS.has(rule.kind)) return;
+    if (!SOLID_KINDS.has(rule.kind) || rule.solid === false) return;
     const water = map.terrain.waterLevel;
     const list = scatter(track, map, rule, ruleIdx, 1, Math.min(rule.maxRoadDistance, D), ground, (inst, dr) => {
       if (!isSolid(rule.kind, inst.scale)) return false;
@@ -253,10 +327,10 @@ export function solidPlacement(track: PlacementTrack, map: MapDefinition, terrai
 }
 
 /**
- * Decoration placement for the renderer, scaled by graphics.sceneryDensity: everything that is not a
+ * Decoration placement for the renderer, scaled by graphics.foliageDensity (grass by grassDensity): everything that is not a
  * collider (bushes, grass, small rocks, and the solid kinds outside the boundary), plus the solid
  * instances themselves (from solidPlacement, always at full density, so low graphics keeps every tree
- * you can hit). sceneryDensity 0 = no scenery at all.
+ * you can hit). foliageDensity 0 = no decoration.
  */
 export function placeScenery(
   track: PlacementTrack,
@@ -265,16 +339,21 @@ export function placeScenery(
   terrainHeight?: (x: number, z: number) => number,
 ): PlacementResult {
   const out: PlacementResult = new Map();
-  const density = graphics.sceneryDensity;
-  if (density <= 0) return out;
+  const density = graphics.foliageDensity;
+  if (density <= 0 && graphics.grassDensity <= 0) return out;
   const ground = terrainHeight ?? ((x: number, z: number) => track.heightAt(x, z));
   const D = map.boundary.distance;
   map.scenery.forEach((rule, ruleIdx) => {
-    if (rule.kind === "grass" && !graphics.grass) return;
-    const list = scatter(track, map, rule, ruleIdx, density, rule.maxRoadDistance, ground, (inst, dr) =>
-      !SOLID_KINDS.has(rule.kind) ? true : dr > D || !isSolid(rule.kind, inst.scale),
+    const d = GRASS_KINDS.has(rule.kind) ? graphics.grassDensity : density;
+    if (d <= 0) return;
+    const decorative = !SOLID_KINDS.has(rule.kind) || rule.solid === false;
+    const list = scatter(track, map, rule, ruleIdx, d, rule.maxRoadDistance, ground, (inst, dr) =>
+      decorative ? true : dr > D || !isSolid(rule.kind, inst.scale),
     );
-    out.set(rule.kind, list);
+    // several rules may share a kind (biome layers): append
+    const prev = out.get(rule.kind);
+    if (prev) prev.push(...list);
+    else out.set(rule.kind, list);
   });
   const solid = solidPlacement(track, map, terrainHeight);
   solid.instances.forEach((inst, i) => {

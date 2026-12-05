@@ -6,11 +6,11 @@ import { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
-import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
+import { CarPaintPlugin } from "./CarPaintPlugin";
 
 export interface WheelParts {
   /** position + steer */
@@ -23,8 +23,9 @@ export interface CarModel {
   meshes: Mesh[];
   nodes: TransformNode[];
   wheels: WheelParts[];
-  materials: (PBRMaterial | StandardMaterial)[];
-  setBraking(on: boolean): void;
+  materials: PBRMaterial[];
+  /** Brake lights on/off; `dt` (s) eases the glow (omitted: jump). */
+  setBraking(on: boolean, dt?: number): void;
   /** Multiplies the paint's HDR reflection strength (per-map look, see Environment.paintEnvScale). */
   setPaintEnvScale(scale: number): void;
 }
@@ -235,10 +236,20 @@ export function buildCarModel(scene: Scene, parent: TransformNode, name: string,
   paint.clearCoat.isEnabled = true;
   paint.clearCoat.intensity = v.clearCoatIntensity;
   paint.clearCoat.roughness = v.clearCoatRoughness;
+  paint.clearCoat.indexOfRefraction = v.clearCoatIor;
+  try {
+    new CarPaintPlugin(paint, { size: v.flakeSize, normal: v.flakeNormal, sparkle: v.flakeSparkle, fadeStart: v.flakeFadeStart, fadeEnd: v.flakeFadeEnd });
+  } catch (e) {
+    console.warn("[car] flake paint unavailable", e);
+  }
   const glass = new PBRMaterial(`${n}_glass`, scene);
-  glass.albedoColor = new Color3(0.015, 0.02, 0.026);
+  glass.albedoColor = new Color3(...v.glassTint);
   glass.metallic = 0;
-  glass.roughness = 0.06;
+  glass.roughness = v.glassRoughness;
+  glass.environmentIntensity = v.glassEnvIntensity;
+  glass.clearCoat.isEnabled = true; // a second, sharper reflection layer: glossy dark glass
+  glass.clearCoat.intensity = 0.5;
+  glass.clearCoat.roughness = 0.02;
   const trim = new PBRMaterial(`${n}_trim`, scene);
   trim.albedoColor = new Color3(0.03, 0.03, 0.035);
   trim.metallic = 0.1;
@@ -246,28 +257,37 @@ export function buildCarModel(scene: Scene, parent: TransformNode, name: string,
   const rubber = new PBRMaterial(`${n}_rubber`, scene);
   rubber.albedoColor = new Color3(0.035, 0.035, 0.04);
   rubber.metallic = 0;
-  rubber.roughness = 0.85;
+  rubber.roughness = v.tyreRoughness;
   const metal = new PBRMaterial(`${n}_rim`, scene);
-  metal.albedoColor = new Color3(0.55, 0.56, 0.6);
-  metal.metallic = 0.85;
-  metal.roughness = 0.4;
-  const tail = new StandardMaterial(`${n}_tail`, scene);
-  tail.diffuseColor = new Color3(0.2, 0, 0);
-  tail.specularColor = Color3.Black();
-  const head = new StandardMaterial(`${n}_head`, scene);
-  head.diffuseColor = new Color3(0.8, 0.8, 0.7);
-  head.specularColor = Color3.Black();
-  head.emissiveColor = new Color3(1, 0.95, 0.8);
+  metal.albedoColor = new Color3(0.62, 0.63, 0.66);
+  metal.metallic = v.rimMetallic;
+  metal.roughness = v.rimRoughness;
+  if (v.rimAnisotropy > 0) {
+    metal.anisotropy.isEnabled = true;
+    metal.anisotropy.intensity = v.rimAnisotropy;
+  }
+  // light lenses: emissive HDR colour (bloom picks up what is above the threshold)
+  const tail = new PBRMaterial(`${n}_tail`, scene);
+  tail.albedoColor = new Color3(0.25, 0.01, 0.01);
+  tail.metallic = 0;
+  tail.roughness = 0.2;
+  const head = new PBRMaterial(`${n}_head`, scene);
+  head.albedoColor = new Color3(0.8, 0.8, 0.75);
+  head.metallic = 0;
+  head.roughness = 0.12;
+  head.emissiveColor = new Color3(1, 0.95, 0.8).scale(v.headEmissive);
   const materials = [paint, glass, trim, rubber, metal, tail, head];
-  const setBraking = (on: boolean): void => {
-    const k = on ? v.tailBrake : v.tailIdle;
-    tail.emissiveColor.set(k, k * 0.06, k * 0.04);
+  let tailGlow = v.tailIdle;
+  const setBraking = (on: boolean, dt = 1): void => {
+    const target = on ? v.tailBrake : v.tailIdle;
+    tailGlow += (target - tailGlow) * Math.min(1, dt * v.tailFade);
+    tail.emissiveColor.set(tailGlow, tailGlow * 0.07, tailGlow * 0.05);
   };
   setBraking(false);
 
   const meshes: Mesh[] = [];
   const statics: Mesh[] = [];
-  const finishStatic = (m: Mesh, mat: PBRMaterial | StandardMaterial): void => {
+  const finishStatic = (m: Mesh, mat: PBRMaterial): void => {
     if (Math.abs(c.width / NOM_W - 1) > 1e-3 || Math.abs(c.length / NOM_L - 1) > 1e-3) {
       m.bakeTransformIntoVertices(Matrix.Scaling(c.width / NOM_W, 1, c.length / NOM_L));
     }

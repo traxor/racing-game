@@ -103,13 +103,38 @@ export const TUNING = {
     },
     // looks only (see src/vehicle/CarModel.ts)
     visual: {
-      paintMetallic: 0.35, // metallic-flake paint; high values blow out under the low sun + bloom
-      paintRoughness: 0.34,
+      paintMetallic: 0.4, // metallic-flake paint; high values blow out under the low sun + bloom
+      paintRoughness: 0.36,
       clearCoatIntensity: 0.4, // lower keeps the sky/sun reflection from washing the colour out
       paintEnvIntensity: 0.55, // x scene.environmentIntensity: strength of the HDR reflection on the paint
-      clearCoatRoughness: 0.1, // low = small sharp glint instead of a broad hot spot
-      tailIdle: 0.6, // tail light emissive strength
-      tailBrake: 2.4, // ... while braking (>1 so bloom picks it up)
+      clearCoatRoughness: 0.05, // low = small sharp glint instead of a broad hot spot
+      clearCoatIor: 1.5,
+      // metallic flakes (CarPaintPlugin): object-space cells, base-layer normal jitter + brightness sparkle
+      flakeSize: 0.006, // m, flake cell edge
+      flakeNormal: 0.14, // normal jitter amplitude (0 = smooth)
+      flakeSparkle: 0.18, // +-albedo modulation per flake
+      flakeFadeStart: 0.15, // flakes fade out when a pixel covers this many cells ...
+      flakeFadeEnd: 0.5, // ... until none are left (anti-aliasing at distance)
+      glassEnvIntensity: 1.5, // glass reflects the sky more than the paint
+      glassRoughness: 0.04,
+      glassTint: [0.012, 0.016, 0.02] as [number, number, number],
+      rimMetallic: 0.95,
+      rimRoughness: 0.34,
+      rimAnisotropy: 0.6, // brushed look (0 = off)
+      tyreRoughness: 0.88,
+      // lights: emissive HDR strength (bloom threshold is on luminance, so red needs a large factor)
+      tailIdle: 1.8, // tail light emissive strength (dim glow, stays under the bloom threshold)
+      tailBrake: 8, // ... while braking (above the bloom threshold)
+      tailFade: 18, // 1/s, how fast the brake light follows
+      headEmissive: 1.7, // headlight lens glow
+      // contact shadow blob (vehicle/ContactShadow.ts)
+      contactShadow: {
+        opacity: 0.55, // peak alpha under the car
+        widthScale: 1.5, // x car width
+        lengthScale: 1.25, // x car length
+        lift: 0.03, // m above the ground
+        fadeHeight: 1.6, // m of air under the wheels at which it is gone
+      },
     },
   },
 
@@ -191,11 +216,12 @@ export const TUNING = {
   // app/GraphicsConfig.ts presets.
   graphics: {
     preferWebGPU: true,
-    bloomThreshold: 1.0,
-    bloomWeight: 0.3,
+    bloomThreshold: 1.2, // linear HDR before the (PBR neutral) tonemapper: sun glints and brake lights, not the sky
+    bloomWeight: 0.35,
     depthOfField: false,
     exposure: 1.0,
-    contrast: 1.15,
+    contrast: 1.1,
+    saturation: 1.0,
     bloomKernel: 48,
     vignetteWeight: 1.6,
     sharpen: 0.15,
@@ -205,6 +231,32 @@ export const TUNING = {
     motionBlurBoostAdd: 0.45,
     boostChromatic: 22, // chromatic aberration amount at full boost
     boostBloomAdd: 0.25, // extra bloom weight at full boost
+    ssaoSamples: { high: 8, ultra: 16 },
+    // Atmosphere post-process (effects/Atmosphere.ts); themes may override the optional fields.
+    atmosphere: {
+      fogStart: 25, // m, distance fog ramps in from here
+      density: 0.001, // 1/m exponential aerial perspective (themes scale it with their fogDensity)
+      heightFogDensity: 0.0016, // 1/m at heightFogBase
+      heightFogFalloff: 0.035, // per metre above heightFogBase
+      heightFogBase: 0, // world y
+      inscatter: 0.5,
+      skyHaze: 0.75, // sky pixels: haze tint toward the horizon, 0 = untouched
+      residualFog: 0.12, // scene fog density multiplier while the atmosphere pass is on
+      maxFog: 0.7, // max fraction of the fog colour
+      fogBrightness: 0.72, // fog colour scale: keeps fogged far trees from glowing brighter than the HDR horizon
+    },
+    // Light shafts: sun disc mesh + radial scattering (effects/PostProcessing.ts)
+    lightShafts: { exposure: 0.16, decay: 0.965, weight: 0.45, density: 0.85, discSize: 120, distance: 1100 },
+    // TAA: weight of the current frame (history weight = 1 - factor); no reprojection, so it rises with speed
+    taa: { factorRest: 0.12, factorFast: 0.7, fastKmh: 150, cutJumpMeters: 12 },
+    // SSR (ultra): half resolution, roughness limited
+    ssr: { ratio: 0.5, maxDistance: 120, strength: 0.9, roughnessFactor: 0.25, blur: 0.04, thickness: 0.6, maxSteps: 90, step: 2 },
+    // Menu backdrop depth of field
+    backdropDof: { focalLength: 90, fStop: 2.4, focusDistance: 28000, lensSize: 50 }, // focusDistance in mm
+    // Camera far plane = clamp(farBase * drawDistance, farMin, farMax); the sky sphere (900 m) must stay inside it
+    farBase: 1200,
+    farMin: 900,
+    farMax: 2500,
   },
 
   // Tyre skid marks (effects/SkidMarks.ts, visual only).

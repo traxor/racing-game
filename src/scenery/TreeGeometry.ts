@@ -22,14 +22,23 @@ const BARK_V: [number, number] = [0.05, 0.95];
 
 const trunkShade = (t: number, a: number): number => 0.75 + 0.25 * Math.sin(a * Math.PI * 2 * 3) * 0.5 + 0.1 * (1 - t);
 
+/** Multipliers that turn the base fir into another conifer shape (random draws are unchanged). */
+export interface ConiferShape {
+  height?: number;
+  radius?: number;
+  whorls?: number;
+}
+/** Shapes of conifer variants 3 and 4: a tall narrow spruce and a young, shorter and fuller fir. */
+export const CONIFER_SHAPES: ConiferShape[] = [{}, {}, {}, { height: 1.3, radius: 0.62, whorls: 1.25 }, { height: 0.58, radius: 0.88, whorls: 0.75 }];
+
 /** Fir-like conifer. ~11-14 m tall at scale 1, 300-500 triangles. */
-export function buildConifer(seed: number): { data: MeshData; height: number; radius: number } {
+export function buildConifer(seed: number, shape: ConiferShape = {}): { data: MeshData; height: number; radius: number } {
   const rnd = makeRng(seed * 9973 + 17);
   const data = new MeshData();
-  const H = 11 + rnd() * 3.5;
-  const crownStart = 1.6 + rnd() * 0.6;
-  const rMax = 2.5 + rnd() * 0.8;
-  const whorls = 15 + Math.floor(rnd() * 3);
+  const H = (11 + rnd() * 3.5) * (shape.height ?? 1);
+  const crownStart = (1.6 + rnd() * 0.6) * Math.min(1, (shape.height ?? 1) + 0.2);
+  const rMax = (2.5 + rnd() * 0.8) * (shape.radius ?? 1);
+  const whorls = Math.round((15 + Math.floor(rnd() * 3)) * (shape.whorls ?? 1));
   const droop = 0.28 + rnd() * 0.25;
   const trunkR = 0.26 + rnd() * 0.06;
   const lean: V3 = [(rnd() - 0.5) * 0.5, 0, (rnd() - 0.5) * 0.5];
@@ -285,21 +294,132 @@ export function buildCactus(seed: number): { data: MeshData; height: number } {
   return { data, height: H };
 }
 
-/** A grass tuft: three crossed alpha cards, 1 unit wide and ~0.6 tall (scaled by the instance). */
-export function buildGrassTuft(): MeshData {
+/** Birch: a slim pale trunk with dark banding and a loose, light crown of twig cards. ~8-10 m, ~250 triangles.
+ *  Colours are baked into the vertex colours (the material is white), so one material draws trunk and leaves. */
+export function buildBirch(seed: number): { data: MeshData; height: number; radius: number } {
+  const rnd = makeRng(seed * 6007 + 41);
   const data = new MeshData();
-  const w = 0.75;
-  const h = 0.6;
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI;
+  const H = 8 + rnd() * 2.5;
+  const crownR = 1.7 + rnd() * 0.5;
+  const trunkR = 0.1 + rnd() * 0.03;
+  const lean: V3 = [(rnd() - 0.5) * 1.2, 0, (rnd() - 0.5) * 1.2];
+  const tr: V3[] = [];
+  const rr: number[] = [];
+  const segs = 7;
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    tr.push([lean[0] * t * t + Math.sin(t * 5 + seed) * 0.08 * t, H * 0.82 * t, lean[2] * t * t + Math.cos(t * 4 + seed) * 0.08 * t]);
+    rr.push(trunkR * (1 - 0.7 * t) + 0.015);
+  }
+  // white bark (the bark texture is dark: boosted), with black lenticel bands
+  data.tube(tr, rr, 6, BARK_U, BARK_V, (t, a) => {
+    const band = Math.sin(t * 95 + a * 9) > 0.78 ? 0.35 : 1;
+    return (2.7 + 1.2 * Math.sin(a * 17 + t * 6)) * band * (0.85 + 0.15 * t);
+  });
+  const top = tr[tr.length - 1]!;
+  const centre: V3 = [top[0], top[1] + crownR * 0.35, top[2]];
+  for (let b = 0; b < 4; b++) {
+    const a = rnd() * Math.PI * 2;
+    const end: V3 = [centre[0] + Math.cos(a) * crownR * 0.6, centre[1] + crownR * (0.1 + rnd() * 0.5), centre[2] + Math.sin(a) * crownR * 0.6];
+    const start: V3 = [tr[5]![0], tr[5]![1], tr[5]![2]];
+    data.tube([start, v3.lerp(start, end, 0.5), end], [trunkR * 0.5, trunkR * 0.35, trunkR * 0.12], 4, BARK_U, BARK_V, () => 3);
+  }
+  const cards = 70;
+  const leafTint: V3 = [1.2, 1.25, 0.55];
+  const normalAt = (p: V3): V3 => v3.norm([p[0] - centre[0], (p[1] - centre[1]) * 0.8 + 0.3, p[2] - centre[2]]);
+  for (let i = 0; i < cards; i++) {
+    const f = (i + 0.5) / cards;
+    const yy = 1 - f * 1.7;
+    const rad = Math.sqrt(Math.max(0, 1 - yy * yy));
+    const th = i * 2.399963;
+    const depth = 0.5 + rnd() * 0.5;
+    const dir: V3 = [Math.cos(th) * rad, yy, Math.sin(th) * rad];
+    // taller than wide crown, hanging lower on the outside
+    const pos: V3 = [centre[0] + dir[0] * crownR * depth, centre[1] + dir[1] * crownR * depth * 1.25, centre[2] + dir[2] * crownR * depth];
+    const ref: V3 = Math.abs(dir[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    let tang = v3.norm(v3.cross(dir, ref));
+    const tang2 = v3.cross(dir, tang);
+    const rot = rnd() * Math.PI * 2;
+    tang = v3.add(v3.scale(tang, Math.cos(rot)), v3.scale(tang2, Math.sin(rot)));
+    const side = v3.norm(v3.cross(dir, tang));
+    const ti = i % TWIGS.length;
+    const L = 1.3 + rnd() * 0.7;
+    const W = L * TWIG_ASPECT[ti]!;
+    const axis = v3.norm(v3.add(v3.add(tang, v3.scale(dir, 0.3)), [0, -0.25, 0]));
+    const base = v3.sub(pos, v3.scale(axis, L * 0.5));
+    const tip = v3.add(pos, v3.scale(axis, L * 0.5));
+    const hw = W / 2;
+    data.card(
+      v3.sub(base, v3.scale(side, hw * 0.4)),
+      v3.add(base, v3.scale(side, hw * 0.4)),
+      v3.add(tip, v3.scale(side, hw)),
+      v3.sub(tip, v3.scale(side, hw)),
+      twigUv(ti, rnd() < 0.5),
+      normalAt,
+      (p) => 0.6 + 0.4 * Math.min(1, Math.max(0, (p[1] - (centre[1] - crownR)) / (crownR * 2))),
+      leafTint,
+    );
+  }
+  return { data, height: H, radius: crownR };
+}
+
+/** Cell of the plants atlas (see SceneryMaterials PLANT_CELLS): a 4 x 2 grid, row 0 on top. */
+export function plantUv(cell: number): { u0: number; v0: number; u1: number; v1: number } {
+  const col = cell % 4;
+  const row = Math.floor(cell / 4);
+  const inset = 0.004;
+  return { u0: col / 4 + inset, u1: (col + 1) / 4 - inset, v0: 1 - (row + 1) / 2 + inset, v1: 1 - row / 2 - inset };
+}
+
+/** Plants atlas cells. */
+export const PLANT_CELL = { grassShort: 0, grassTall: 1, flowers: 2, fern: 3, scrub: 4 } as const;
+
+/** A tuft of crossed alpha cards (`cards` of them, `w` wide, `h` tall), textured from a plants atlas cell. */
+export function buildTuft(cell: number, w: number, h: number, cards = 3, taper = 1.1): MeshData {
+  const data = new MeshData();
+  const uv = plantUv(cell);
+  for (let i = 0; i < cards; i++) {
+    const a = (i / cards) * Math.PI + 0.3;
     const dx = Math.cos(a) * w * 0.5;
     const dz = Math.sin(a) * w * 0.5;
     const n: V3 = [0, 1, 0]; // upward normals: lit like the ground, no card-edge shading
-    const i0 = data.vertex([-dx, 0, -dz], n, 0, 0, 0.55);
-    const i1 = data.vertex([dx, 0, dz], n, 1, 0, 0.55);
-    const i2 = data.vertex([dx * 1.1, h, dz * 1.1], n, 1, 1, 1);
-    const i3 = data.vertex([-dx * 1.1, h, -dz * 1.1], n, 0, 1, 1);
+    const i0 = data.vertex([-dx, 0, -dz], n, uv.u0, uv.v0, 0.55);
+    const i1 = data.vertex([dx, 0, dz], n, uv.u1, uv.v0, 0.55);
+    const i2 = data.vertex([dx * taper, h, dz * taper], n, uv.u1, uv.v1, 1);
+    const i3 = data.vertex([-dx * taper, h, -dz * taper], n, uv.u0, uv.v1, 1);
     data.quad(i0, i1, i2, i3);
+  }
+  return data;
+}
+
+/** A fern: `fronds` arching strips radiating from the centre (up, then drooping outward). ~1 m across. */
+export function buildFern(fronds = 7): MeshData {
+  const data = new MeshData();
+  const uv = plantUv(PLANT_CELL.fern);
+  const rnd = makeRng(777);
+  const n: V3 = [0, 1, 0];
+  for (let f = 0; f < fronds; f++) {
+    const a = (f / fronds) * Math.PI * 2 + rnd() * 0.4;
+    const dir: V3 = [Math.cos(a), 0, Math.sin(a)];
+    const side: V3 = [-Math.sin(a), 0, Math.cos(a)];
+    const len = 0.75 + rnd() * 0.35;
+    const wid = 0.34 + rnd() * 0.1;
+    const profile: [number, number][] = [
+      [0.04, 0.02],
+      [0.4, 0.5],
+      [0.82, 0.58],
+      [1, 0.38],
+    ];
+    const rows = profile.map(([r, y], k) => {
+      const t = k / (profile.length - 1);
+      const c = v3.add([0, y * len, 0], v3.scale(dir, r * len));
+      const half = (wid / 2) * Math.sin(Math.min(1, 0.25 + t * 1.5) * Math.PI * 0.5) * (1 - t * 0.5);
+      return {
+        l: data.vertex(v3.sub(c, v3.scale(side, half)), n, uv.u0, uv.v0 + (uv.v1 - uv.v0) * t, 0.5 + 0.5 * t),
+        r: data.vertex(v3.add(c, v3.scale(side, half)), n, uv.u1, uv.v0 + (uv.v1 - uv.v0) * t, 0.5 + 0.5 * t),
+      };
+    });
+    for (let k = 0; k < rows.length - 1; k++) data.quad(rows[k]!.l, rows[k]!.r, rows[k + 1]!.r, rows[k + 1]!.l);
   }
   return data;
 }

@@ -10,7 +10,6 @@
 // Deterministic (no Math.random). Pure data in, heights out; Babylon objects only for mesh/collider.
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
-import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { PhysicsShapeHeightField } from "@babylonjs/core/Physics/v2/physicsShape";
@@ -36,6 +35,9 @@ export interface TerrainOptions {
   /** false: no Havok heightfield (menu backdrop). Default true. */
   colliders?: boolean;
 }
+
+/** Water mesh grid spacing, metres (vertex waves need a few vertices per wavelength). */
+const WATER_STEP = 2.5;
 
 /** Terrain sits this far below the road surface so the two never z-fight. */
 export const TERRAIN_BELOW_ROAD = 0.06;
@@ -380,20 +382,81 @@ export class Terrain {
     this.mesh = mesh;
   }
 
+  /** Render-only water surface: a fine grid (WATER_STEP m) over the terrain cells that are near or below the
+   *  water level, plus a margin, so the water shader can displace vertices without wasting triangles over
+   *  the dry part of the map. World-space xz positions (the mesh sits at the origin, y = level). */
   private buildWater(): void {
     const level = this.spec.waterLevel;
     if (level === undefined) return;
-    const water = MeshBuilder.CreateGround(
-      "water",
-      { width: this.size, height: this.size, subdivisions: 1 },
-      this.scene,
-    );
+    const N = this.resolution;
+    const H = this.heights;
+    const cells = N - 1;
+    // cells with any corner below level + SHORE_MARGIN, dilated by DILATE cells
+    const SHORE_MARGIN = 0.6;
+    const DILATE = 1;
+    const wet = new Uint8Array(cells * cells);
+    for (let iz = 0; iz < cells; iz++) {
+      for (let ix = 0; ix < cells; ix++) {
+        const i = iz * N + ix;
+        const lo = Math.min(H[i]!, H[i + 1]!, H[i + N]!, H[i + N + 1]!);
+        if (lo >= level + SHORE_MARGIN) continue;
+        for (let dz = -DILATE; dz <= DILATE; dz++) {
+          for (let dx = -DILATE; dx <= DILATE; dx++) {
+            const x = ix + dx;
+            const z = iz + dz;
+            if (x >= 0 && z >= 0 && x < cells && z < cells) wet[z * cells + x] = 1;
+          }
+        }
+      }
+    }
+    // subdivide every wet cell into sub x sub quads (shared vertices through a lattice index map)
+    const sub = Math.max(1, Math.round(this.cell / WATER_STEP));
+    const lat = cells * sub + 1;
+    const vertIndex = new Map<number, number>();
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const vertex = (gx: number, gz: number): number => {
+      const key = gz * lat + gx;
+      let id = vertIndex.get(key);
+      if (id === undefined) {
+        id = positions.length / 3;
+        positions.push(-this.half + (gx / sub) * this.cell, 0, -this.half + (gz / sub) * this.cell);
+        vertIndex.set(key, id);
+      }
+      return id;
+    };
+    for (let iz = 0; iz < cells; iz++) {
+      for (let ix = 0; ix < cells; ix++) {
+        if (!wet[iz * cells + ix]) continue;
+        for (let sz = 0; sz < sub; sz++) {
+          for (let sx = 0; sx < sub; sx++) {
+            const gx = ix * sub + sx;
+            const gz = iz * sub + sz;
+            const a = vertex(gx, gz);
+            const b = vertex(gx + 1, gz);
+            const c = vertex(gx, gz + 1);
+            const d = vertex(gx + 1, gz + 1);
+            indices.push(a, b, c, b, d, c);
+          }
+        }
+      }
+    }
+    if (indices.length === 0) return;
+    const water = new Mesh("water", this.scene);
+    const normals = new Array<number>(positions.length).fill(0);
+    for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+    const vd = new VertexData();
+    vd.positions = positions;
+    vd.normals = normals;
+    vd.indices = indices;
+    vd.applyToMesh(water);
     water.position.y = level;
     const mat = new StandardMaterial("waterMat", this.scene);
     mat.diffuseColor = new Color3(0.06, 0.18, 0.24);
     mat.specularColor = new Color3(0.8, 0.85, 0.9);
     mat.specularPower = 128;
     mat.alpha = 0.85;
+    mat.backFaceCulling = false;
     water.material = mat;
     water.isPickable = false;
     this.materials.push(mat);

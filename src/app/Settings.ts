@@ -2,7 +2,7 @@
 // URL flags, into the GraphicsConfig for a race.
 import { DEFAULT_SETTINGS } from "./AppState";
 import type { UserSettings } from "./AppState";
-import { GRAPHICS_PRESETS, applyOffFlags } from "./GraphicsConfig";
+import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 
 export const SETTINGS_STORAGE_KEY = "racing-game.settings";
@@ -17,10 +17,8 @@ const isUnit = (v: unknown): v is number => typeof v === "number" && Number.isFi
 /** Types of the overridable GraphicsConfig keys (everything but preset/post), from the presets. */
 const OVERRIDE_KEYS = Object.keys(GRAPHICS_PRESETS.high).filter((k) => k !== "preset" && k !== "post");
 
-const ENUMS: Record<string, readonly string[]> = {
-  shadows: ["off", "low", "medium", "high"],
-  antiAliasing: ["off", "fxaa", "msaa"],
-};
+const ENUMS: Record<string, readonly string[]> = GRAPHICS_ENUMS;
+const RANGES: Record<string, readonly [number, number]> = GRAPHICS_RANGES;
 
 function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | null {
   if (!isObject(raw)) return null;
@@ -31,7 +29,10 @@ function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | nu
     const v = raw[key];
     const expected = sample[key];
     if (typeof expected === "boolean" && typeof v === "boolean") out[key] = v;
-    else if (typeof expected === "number" && typeof v === "number" && Number.isFinite(v)) out[key] = v;
+    else if (typeof expected === "number" && typeof v === "number" && Number.isFinite(v)) {
+      const r = RANGES[key];
+      out[key] = r ? Math.min(Math.max(v, r[0]), r[1]) : v;
+    }
     else if (key in ENUMS && typeof v === "string" && ENUMS[key]!.includes(v)) out[key] = v;
     // anything else (wrong type, unknown value) is dropped
   }

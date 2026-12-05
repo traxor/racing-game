@@ -298,7 +298,7 @@ export class RaceSession implements GameContext {
       const local = this.specs.findIndex((sp) => sp.control === "local");
       this.viewCar = this.racers[this.viewRacer ?? (local >= 0 ? local : 0)] ?? this.racers[0]!;
       if (local >= 0) this.input = new Input();
-      this.chase = new CarCamera(scene, this.viewCar);
+      this.chase = new CarCamera(scene, this.viewCar, g);
       scene.activeCamera = this.chase.camera;
       for (const c of this.cars) this.particles!.attachCar(c);
       if (g.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
@@ -306,7 +306,7 @@ export class RaceSession implements GameContext {
       for (const c of this.cars) casters.push(...c.meshes);
       this.env!.addShadowCasters(casters);
       await this.buildScenery(scene, g);
-      if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g);
+      if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.hud = new Hud(scene, this.hudOptions());
       this.gates = new CheckpointGates(scene, this.track);
     }
@@ -863,6 +863,7 @@ export class RaceSession implements GameContext {
     this.skidMarks?.update(this.time);
     this.boostSmooth += ((view?.boosting ? 1 : 0) - this.boostSmooth) * Math.min(1, dt * 6);
     this.post?.setBoost(this.boostSmooth);
+    this.post?.update(view?.speedKmh ?? 0, this.chase?.cuts ?? 0);
     if (view) this.gates?.setNext(this.raceManager.nextCheckpoint(view), this.raceManager.missed(view));
     this.gates?.update(this.time);
     if (view) this.hud?.update(this.hudState());

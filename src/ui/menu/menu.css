@@ -141,6 +141,7 @@
 .opt-note { display: block; color: var(--ink-dim); font-weight: 400; font-size: 0.8em; }
 .opt-value { color: var(--ink-dim); display: flex; align-items: center; }
 .sep { height: 0.6em; }
+.opt-group { margin: 1.1em 0 0.35em; font-size: 0.78em; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-dim); font-weight: 700; }
 .inline { display: flex; align-items: center; gap: 0.8em; flex-wrap: wrap; justify-content: flex-end; }
 .preset-row { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 0.4em; }
 
