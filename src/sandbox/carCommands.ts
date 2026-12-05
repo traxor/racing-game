@@ -31,6 +31,12 @@ export function applyCarCommand(debug: DebugApi, cmd: TargetCommand): string | n
       case "health":
         debug.setCarHealth(cmd.car, cmd.hp);
         return null;
+      case "damage":
+        debug.setCarDamage(cmd.car, cmd.part, cmd.value);
+        return null;
+      case "impact":
+        debug.applyImpactAt(cmd.car, cmd.angle, cmd.hp);
+        return null;
       case "item":
         debug.giveItemTo(cmd.car, cmd.item);
         return null;

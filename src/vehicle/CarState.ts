@@ -24,6 +24,8 @@ export interface HealthState {
   wrecked: boolean;
   wreckLeft: number;
   skipImpact: number;
+  /** Damage per part (src/vehicle/Damage.ts DAMAGE_PARTS order), 0..100. */
+  parts: number[];
 }
 
 export interface CarState {

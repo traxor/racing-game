@@ -16,6 +16,8 @@ import { isRoadHit } from "../track/RoadSurface";
 import { CollisionGroup } from "../types";
 import type { InputState } from "../types";
 import type { VehicleState } from "./CarState";
+import { NEUTRAL_MODS } from "./Damage";
+import type { DamageMods } from "./Damage";
 
 /** The V2 engine's raycast entry point (the barrel's IPhysicsEngine type does not list it). */
 interface RaycastEngine {
@@ -200,7 +202,8 @@ export class RaycastVehicle {
     this.wheelsOffRoad = offRoadWheels;
   }
 
-  update(dt: number, input: InputState): void {
+  /** One tick of forces. `mods` = handling multipliers from part damage (Damage.ts handlingMods). */
+  update(dt: number, input: InputState, mods: Readonly<DamageMods> = NEUTRAL_MODS): void {
     const c = TUNING.car;
     const q = this.chassis.rotationQuaternion as Quaternion;
     const pos = this.chassis.position;
@@ -215,15 +218,19 @@ export class RaycastVehicle {
     this.com.addInPlace(pos);
 
     const speed = vel.length();
-    const maxSpeed = c.maxSpeedKmh / 3.6;
-    const boostMax = c.boostMaxSpeedKmh / 3.6;
+    const maxSpeed = c.maxSpeedKmh / 3.6; // undamaged: steering speed sensitivity
+    const topSpeed = maxSpeed * mods.topSpeed; // the speed limit after engine damage
+    const boostMax = (c.boostMaxSpeedKmh / 3.6) * mods.boostMax;
     const boosting = this.boostTimeLeft > 0;
 
     // ------------------------------------------------ steering angle (speed sensitive, smoothed)
     const speedRatio = clamp(speed / maxSpeed, 0, 1);
-    const maxAngle = c.steerAngleAtTopSpeed + (c.maxSteerAngle - c.steerAngleAtTopSpeed) * (1 - Math.pow(speedRatio, c.steerCurve));
-    const targetSteer = clamp(input.steer, -1, 1) * maxAngle;
-    this.steer += (targetSteer - this.steer) * (1 - Math.exp(-c.steerSpeed * dt));
+    const maxAngle =
+      (c.steerAngleAtTopSpeed + (c.maxSteerAngle - c.steerAngleAtTopSpeed) * (1 - Math.pow(speedRatio, c.steerCurve))) * mods.steerAngle;
+    // damaged front wheels: a steady pull toward the bent side plus a small wobble (a pure function of position)
+    const dmgWobble = mods.steerWobble > 0 ? mods.steerWobble * clamp(speed / 15, 0, 1) * Math.sin(pos.x * 0.61 + pos.z * 0.83) : 0;
+    const targetSteer = (clamp(input.steer, -1, 1) + mods.steerBias + dmgWobble) * maxAngle;
+    this.steer += (targetSteer - this.steer) * (1 - Math.exp(-c.steerSpeed * mods.steerSpeed * dt));
 
     // ------------------------------------------------ suspension rays
     const L0 = RaycastVehicle.fullLength();
@@ -316,8 +323,8 @@ export class RaycastVehicle {
     // off the asphalt: the speed limit blends towards the off-road limit by the fraction of grounded wheels off-road
     const off = c.offRoad;
     const offFrac = grounded > 0 ? offRoadWheels / grounded : 0;
-    const offLimit = (off.maxSpeedKmh / 3.6) * (boosting ? boostMax / maxSpeed : 1);
-    const baseLimit = boosting ? boostMax : maxSpeed;
+    const offLimit = (off.maxSpeedKmh / 3.6) * mods.topSpeed * (boosting ? boostMax / topSpeed : 1);
+    const baseLimit = boosting ? boostMax : topSpeed;
     const limit = baseLimit + (Math.min(baseLimit, offLimit) - baseLimit) * offFrac;
     // thrust available to hold the speed limit (compensates drag so top speed converges to the limit)
     const fLimitFwd = Math.max(0, dragN + rollN + c.mass * c.limiterGain * (limit - fwdSpeed));
@@ -328,7 +335,7 @@ export class RaycastVehicle {
     let braking = false; // drive is a brake (must not reverse the wheel velocity)
     let neutral = false;
     if (throttle > 0 && brake === 0 && fwdSpeed > -1) {
-      drive = Math.min(c.engineForce * throttle * (1 - c.driftEngineCut * this.driftBlend), fLimitFwd);
+      drive = Math.min(c.engineForce * mods.drive * throttle * (1 - c.driftEngineCut * this.driftBlend), fLimitFwd);
     } else if (brake > 0 && throttle === 0 && fwdSpeed <= 0.8) {
       drive = -Math.min(c.reverseForce * brake, fLimitRev);
     } else if (brake > 0 && fwdSpeed > 0.8) {
@@ -345,7 +352,7 @@ export class RaycastVehicle {
     if (boosting) {
       const fade = clamp(this.boostTimeLeft / c.boostFadeTime, 0, 1);
       const room = clamp((boostMax - fwdSpeed) / 6, 0, 1);
-      drive += c.boostForce * fade * room;
+      drive += c.boostForce * mods.boostForce * fade * room;
     }
     if (fwdSpeed > limit) {
       // above the limit (boost ended, or running onto the grass): bleed the excess off
@@ -400,6 +407,12 @@ export class RaycastVehicle {
         grip = gripBase + (c.driftRearGrip - gripBase) * this.driftBlend;
         mu = muBase + (c.driftRearMu - muBase) * this.driftBlend;
       }
+      if (!front) {
+        grip *= mods.rearGrip;
+        mu *= mods.rearMu;
+      }
+      grip *= mods.wheelGrip[i];
+      mu *= mods.wheelGrip[i];
       if (w.offRoad) {
         grip *= off.gripFactor;
         mu *= off.gripFactor;
@@ -427,6 +440,12 @@ export class RaycastVehicle {
       if (!neutral) {
         const rr = c.rollingResistance * N;
         fLong -= clamp(vLong * wheelMass / dt, -rr, rr);
+      }
+      // a damaged wheel drags (the car pulls toward it)
+      const wd = mods.wheelDrag[i];
+      if (wd > 0) {
+        const dr = wd * N;
+        fLong -= clamp((vLong * wheelMass) / dt, -dr, dr);
       }
 
       this.force.copyFrom(this.f).scaleInPlace(fLong).addInPlace(this.r.scale(fLat)).scaleInPlace(dt);

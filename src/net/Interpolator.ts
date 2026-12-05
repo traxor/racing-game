@@ -80,6 +80,7 @@ function slerpQ(a: Q4, b: Q4, t: number, out: Q4): Q4 {
 export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number, out: NetCar): NetCar {
   out.f = a.f;
   out.hp = a.hp;
+  out.dm = a.dm;
   out.item = a.item;
   out.w = a.w;
   out.v = a.v;
@@ -93,6 +94,7 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
       out.st = src.st;
       out.f = src.f;
       out.hp = src.hp;
+      out.dm = src.dm;
       out.item = src.item;
       return out;
     }

@@ -94,6 +94,7 @@ export class BotClient {
     st: 0,
     f: 0,
     hp: 0,
+    dm: [0, 0, 0, 0, 0, 0, 0],
     item: null,
   };
 
@@ -227,6 +228,7 @@ export class BotClient {
       explosionsSeen: this.explosions,
       replicaErrorM: this.replicaErr,
       interpDelayMax: this.maxInterpDelay,
+      replicaDm: this.lastSnap ? this.lastSnap.cars.map((c) => [...c.dm]) : [],
     };
   }
 

@@ -602,6 +602,7 @@ const scenarios: Record<string, Scenario> = {
     const saved = Array.from({ length: n }, (_, i) => d.carState(i));
     const json = JSON.stringify(saved[0]);
     r.equal("state is plain data (JSON round trip)", JSON.stringify(JSON.parse(json)), json);
+    r.equal("state carries the part damage (7 parts)", saved[0]!.hp.parts.length, 7);
     d.advance(2);
     const end1 = d.carState(0);
     saved.forEach((st, i) => d.setCarState(i, JSON.parse(JSON.stringify(st)) as CarState));
@@ -1253,6 +1254,421 @@ Object.assign(scenarios, {
     r.equal("corrupt storage -> no record", getRecord(store, "m", 3), null);
   },
 });
+
+// ---------------------------------------------------------------------------------------------
+// Per-part damage (src/vehicle/Damage.ts): attribution, handling effects, drivability.
+
+const DMG = T.damage.parts;
+const PARTS = ["fl", "fr", "rl", "rr", "front", "rear", "engine"] as const;
+
+/** Throttle that holds `kmh` (simple P controller on the player's speed). */
+function holdKmh(d: DebugApi, kmh: number, extra: Partial<Parameters<DebugApi["setInput"]>[0] & object> = {}): void {
+  const v = d.snapshot().player.speedKmh;
+  d.setInput({ throttle: Math.min(1, Math.max(0, 0.45 + (kmh - v) * 0.08)), ...extra });
+}
+
+/** Drives straight (steer 0) at `kmh` for `secs` with the given damage; returns the sideways drift (+ = right) and the heading change. */
+function straightDrift(d: DebugApi, part: (typeof PARTS)[number] | null, pct: number, kmh: number, secs: number) {
+  d.reset();
+  if (part) d.setDamage(part, pct);
+  d.teleport(0, -150, 0, kmh / 3.6);
+  const x0 = d.snapshot().player.pos[0];
+  let s = d.snapshot();
+  for (let t = 0; t < secs - 1e-9; t += DT) {
+    holdKmh(d, kmh);
+    s = d.advance(DT);
+  }
+  d.setInput(null);
+  return { drift: s.player.pos[0] - x0, heading: s.player.heading, kmh: s.player.speedKmh };
+}
+
+/** Time from 0 to `kmh` at full throttle (teleport at rest on the infield); Infinity if not reached. */
+function timeTo(d: DebugApi, kmh: number, maxSecs: number): number {
+  d.teleport(0, -190, 0, 0);
+  d.setInput({ throttle: 1 });
+  for (let t = 0; t < maxSecs; t += DT) {
+    const s = d.advance(DT);
+    if (s.player.speedKmh >= kmh) {
+      d.setInput(null);
+      return s.time;
+    }
+  }
+  d.setInput(null);
+  return Infinity;
+}
+
+/** Steer step at `kmh`: time to 90% of the steady yaw rate (rad/s) and the steady value. */
+function steerStep(d: DebugApi, frontPct: number, kmh: number) {
+  d.reset();
+  d.setDamage("front", frontPct);
+  d.teleport(0, -190, 0, kmh / 3.6);
+  for (let t = 0; t < 0.5; t += DT) {
+    holdKmh(d, kmh);
+    d.advance(DT);
+  }
+  let last = d.snapshot().player.heading;
+  const rates: number[] = [];
+  for (let t = 0; t < 3; t += DT) {
+    holdKmh(d, kmh, { steer: 0.6 });
+    const s = d.advance(DT);
+    rates.push(angleDiff(s.player.heading, last) / DT);
+    last = s.player.heading;
+  }
+  d.setInput(null);
+  const tail = rates.slice(-30);
+  const steady = tail.reduce((a, b) => a + b, 0) / tail.length;
+  const i90 = rates.findIndex((v) => v >= 0.9 * steady);
+  return { steady, t90: (i90 + 1) * DT };
+}
+
+/** Constant steer circle at `kmh`: steady lateral acceleration, yaw rate and the worst sideslip. */
+function circle(d: DebugApi, rearPct: number, kmh: number, steer: number) {
+  d.reset();
+  d.setDamage("rear", rearPct);
+  d.teleport(0, -150, 0, kmh / 3.6);
+  let last = d.snapshot().player.heading;
+  const rates: number[] = [];
+  const speeds: number[] = [];
+  let maxSlip = 0;
+  let minUp = 1;
+  for (let t = 0; t < 4; t += DT) {
+    holdKmh(d, kmh, { steer });
+    const s = d.advance(DT);
+    rates.push(angleDiff(s.player.heading, last) / DT);
+    speeds.push(s.player.speedKmh / 3.6);
+    last = s.player.heading;
+    maxSlip = Math.max(maxSlip, Math.abs(s.player.lateralSpeed));
+    minUp = Math.min(minUp, s.player.upY);
+  }
+  d.setInput(null);
+  const n = rates.length;
+  let latAcc = 0;
+  let yaw = 0;
+  for (let i = n - 60; i < n; i++) {
+    latAcc += (speeds[i]! * rates[i]!) / 60;
+    yaw += rates[i]! / 60;
+  }
+  return { latAcc, yaw, maxSlip, minUp };
+}
+
+const sumParts = (p: Record<string, number>, keys: readonly string[]): number => keys.reduce((a, k) => a + (p[k] ?? 0), 0);
+
+/** Autopilot drives one lap with every part at 90 (engine too): no wreck, no stalling. */
+function damagedLap(maxTime: number): ScenarioFn {
+  return (d, r) => {
+    d.reset();
+    d.setDamage("all", 90);
+    d.setAutopilot(true, 100);
+    let wrecked = false;
+    let lapTime = -1;
+    let minUp = 1;
+    let t = 0;
+    while (t < maxTime && lapTime < 0) {
+      const s = d.advance(0.1);
+      t += 0.1;
+      wrecked ||= s.player.wrecked;
+      minUp = Math.min(minUp, s.player.upY);
+      if (s.lap >= 1) lapTime = t;
+    }
+    const s = d.snapshot();
+    r.equal("never wrecked", wrecked, false);
+    r.range("lap time s (completed within the limit)", lapTime, 1, maxTime);
+    r.range("min upY (never flips)", minUp, 0.5, 1);
+    r.range("top speed limit km/h", s.player.topSpeedKmh, 140, 160);
+    r.range("engine damage still 90 (no extra damage)", s.player.damage.engine, 90, 99.9);
+    d.setAutopilot(false);
+  };
+}
+
+/** Deep water of `mapId` nearest to the road: the car is teleported at it, driving in. Returns the run. */
+function driveIntoLake(d: DebugApi, mapId: string) {
+  const m = getMap(mapId)!;
+  const level = m.terrain.waterLevel!;
+  d.reset();
+  const t = d.track();
+  let best = { dr: Infinity, x: 0, z: 0 };
+  const half = m.terrain.size / 2 - 20;
+  for (let x = -half; x <= half; x += 8) {
+    for (let z = -half; z <= half; z += 8) {
+      if (t.heightAt(x, z) >= level - 1.5) continue;
+      const dr = t.distanceToRoad(x, z);
+      if (dr < best.dr) best = { dr, x, z };
+    }
+  }
+  let bi = 0;
+  let bd = Infinity;
+  t.waypoints.forEach((w, i) => {
+    const dd = (w.x - best.x) ** 2 + (w.z - best.z) ** 2;
+    if (dd < bd) {
+      bd = dd;
+      bi = i;
+    }
+  });
+  const w = t.waypoints[bi]!;
+  d.teleport(w.x, w.z, Math.atan2(best.x - w.x, best.z - w.z), 15);
+  d.setInput({ throttle: 1 });
+  let maxEngine = 0;
+  let engineAtWreck = -1;
+  let wrecked = false;
+  let engineBeforeWet = 0;
+  for (let time = 0; time < 12; time += DT) {
+    const s = d.advance(DT);
+    if (s.player.waterDepth <= T.damage.water.damageDepth) engineBeforeWet = Math.max(engineBeforeWet, s.player.damage.engine);
+    maxEngine = Math.max(maxEngine, s.player.damage.engine);
+    if (!wrecked && s.player.wrecked) {
+      wrecked = true;
+      engineAtWreck = s.player.damage.engine;
+    }
+    if (wrecked) break;
+  }
+  d.setInput(null);
+  return { maxEngine, engineAtWreck, wrecked, engineBeforeWet };
+}
+
+const damageScenarios: Record<string, Scenario> = {
+  // The player's front-left corner hits a parked dummy at ~70 km/h: damage lands on the struck zones only.
+  damageFrontLeftCrash(d, r) {
+    d.reset();
+    d.advance(0.5);
+    const target = d.snapshot().dummies[0]!;
+    d.teleport(target.pos[0] + 1.5, target.pos[2] - 45, 0, 70 / 3.6);
+    d.setInput({ throttle: 0.15 });
+    let s = d.snapshot();
+    let minHealth = T.damage.maxHealth;
+    for (let t = 0; t < 4; t += DT) {
+      s = d.advance(DT);
+      minHealth = Math.min(minHealth, s.player.health);
+    }
+    d.setInput(null);
+    const p = s.player.damage;
+    const dm = s.dummies[0]!.damage;
+    r.range("player fl", p.fl, 4, 100);
+    r.range("player front", p.front, 4, 100);
+    r.range("player rr", p.rr, 0, 3);
+    r.range("player rear", p.rear, 0, 3);
+    r.range("player health lost (HP)", T.damage.maxHealth - minHealth, 5, 60);
+    r.equal("not wrecked", s.player.wrecked, false);
+    r.range("dummy struck side (rr + rear)", dm.rr + dm.rear, 5, 400);
+    r.range("dummy untouched side (fl + front + fr)", dm.fl + dm.front + dm.fr, 0, 3);
+  },
+
+  // A damaged front-left wheel pulls the car left (fr mirrors it); rear wheels pull by drag alone, less; undamaged
+  // cars hold the line.
+  damagePullFrontLeft(d, r) {
+    const base = straightDrift(d, null, 0, 100, 3);
+    const fl = straightDrift(d, "fl", 100, 100, 3);
+    const fr = straightDrift(d, "fr", 100, 100, 3);
+    r.range("undamaged drift m", Math.abs(base.drift), 0, 0.5);
+    r.range("fl=100 drift m (left = negative)", fl.drift, -8, -3);
+    r.range("fr=100 drift m (right = positive)", fr.drift, 3, 8);
+    r.range("fl/fr symmetry", Math.abs(fl.drift) / Math.abs(fr.drift), 0.8, 1.25);
+    r.range("fl=100 still holds speed km/h", fl.kmh, 85, 115);
+  },
+
+  damageRearWheelPull(d, r) {
+    const fl = straightDrift(d, "fl", 100, 100, 3);
+    const rl = straightDrift(d, "rl", 100, 100, 3);
+    const rr = straightDrift(d, "rr", 100, 100, 3);
+    r.range("rl=100 drift m (left = negative)", rl.drift, -3, -0.3);
+    r.range("rr=100 drift m (right = positive)", rr.drift, 0.3, 3);
+    r.range("rl pull < fl pull (ratio)", Math.abs(rl.drift) / Math.abs(fl.drift), 0.02, 0.9);
+  },
+
+  // Engine damage: lower top speed, slower acceleration, lower boost peak; engine 100 wrecks.
+  damageEngine(d, r) {
+    const topAt = (engine: number): number => {
+      d.reset();
+      d.setDamage("engine", engine);
+      d.teleport(0, -190, 0, 36);
+      d.setInput({ throttle: 1 });
+      let peak = 0;
+      run(d, 7, (x) => (peak = Math.max(peak, x.player.speedKmh)), DT);
+      d.setInput(null);
+      return peak;
+    };
+    const base = topAt(0);
+    const hurt = topAt(80);
+    const expected = T.car.maxSpeedKmh * (1 - DMG.engineTopSpeedLoss * 0.8);
+    r.range("baseline peak km/h", base, T.car.maxSpeedKmh - 10, T.car.maxSpeedKmh + 5);
+    r.range("engine=80 top speed km/h", hurt, expected - 4, expected + 4);
+    d.reset();
+    d.setDamage("engine", 80);
+    r.range("snapshot topSpeedKmh", d.snapshot().player.topSpeedKmh, expected - 1, expected + 1);
+    d.reset();
+    const t0 = timeTo(d, 100, 20);
+    d.reset();
+    d.setDamage("engine", 80);
+    const t80 = timeTo(d, 100, 20);
+    r.range("0-100 km/h baseline s", t0, 1, 15);
+    r.range("0-100 km/h slowdown x (engine=80)", t80 / t0, 1.25, 3);
+    // boost pad: peak stays below the undamaged boost speed
+    const boostPeak = (engine: number): number => {
+      d.reset();
+      d.setDamage("engine", engine);
+      const pad = d.snapshot().boostPads[0]!;
+      d.teleport(pad.pos[0] - Math.sin(pad.heading) * 30, pad.pos[2] - Math.cos(pad.heading) * 30, pad.heading, 48);
+      d.setInput({ throttle: 1 });
+      let peak = 0;
+      run(d, 3, (x) => (peak = Math.max(peak, x.player.speedKmh)), 0.05);
+      d.setInput(null);
+      return peak;
+    };
+    const b0 = boostPeak(0);
+    const b80 = boostPeak(80);
+    r.range("boost peak km/h (engine=80) stays below 250", b80, T.car.maxSpeedKmh, 249);
+    r.range("boost peak lower than undamaged (km/h)", b0 - b80, 3, 100);
+    // a destroyed engine wrecks the car on the next tick
+    d.reset();
+    d.setDamage("engine", 99);
+    r.equal("engine 99: not wrecked", d.advance(3 * DT).player.wrecked, false);
+    d.setDamage("engine", 100);
+    r.equal("engine 100: wrecked", d.advance(3 * DT).player.wrecked, true);
+    d.reset();
+  },
+
+  // Front damage: lazier turn-in (slower to reach the steady yaw rate), same steady turn.
+  damageFrontSteer(d, r) {
+    const base = steerStep(d, 0, 80);
+    const hurt = steerStep(d, 100, 80);
+    r.range("baseline time to 90% yaw s", base.t90, 0.05, 2);
+    r.range("front=100 time to 90% / baseline", hurt.t90 / base.t90, 1.4, 6);
+    r.range("front=100 steady yaw / baseline", hurt.steady / base.steady, 0.6, 1.05);
+    d.reset();
+  },
+
+  // Rear damage: the rear lets go sooner (more sideslip at the same steer and speed), but the steady lateral
+  // acceleration stays near the front's limit and the car does not spin out.
+  damageRearGrip(d, r) {
+    const base = circle(d, 0, 170, 1);
+    const hurt = circle(d, 100, 170, 1);
+    r.range("baseline lateral acceleration m/s2", base.latAcc, 8, 40);
+    r.range("rear=100 sideslip / baseline", hurt.maxSlip / base.maxSlip, 1.4, 4);
+    r.range("rear=100 worst sideslip m/s (a slide, not a spin)", hurt.maxSlip, 0, 8);
+    r.range("rear=100 lateral acceleration / baseline (never a cliff)", hurt.latAcc / base.latAcc, 0.9, 1.02);
+    r.range("rear=100 yaw rate / baseline (no spin-out)", hurt.yaw / base.yaw, 0.9, 1.05);
+    r.range("rear=100 min upY", hurt.minUp, 0.9, 1);
+    d.reset();
+  },
+
+  // The "stays fun" guard: a car with every part at 90 still finishes a lap on every map.
+  damageDrivableTestOval: damagedLap(120),
+  damageDrivablePinewood: { map: PINE, run: damagedLap(360) },
+  damageDrivableCanyon: { map: CANYON, run: damagedLap(300) },
+
+  // applyImpactAt spreads a hit over the parts as TUNING.damage.parts.hitTable says, continuously.
+  damageAttributionTable(d, r) {
+    const hp = 10;
+    const probe = (angle: number): Record<string, number> => {
+      d.reset();
+      d.applyImpactAt(0, angle, hp);
+      return { ...d.snapshot().player.damage };
+    };
+    const rows: [number, number][] = [
+      [0, 0],
+      [45, 1],
+      [90, 2],
+      [135, 3],
+      [180, 4],
+      [-90, 6],
+    ];
+    for (const [angle, row] of rows) {
+      const got = probe(angle);
+      const want = DMG.hitTable[row]!;
+      let err = 0;
+      PARTS.forEach((k, i) => (err = Math.max(err, Math.abs(got[k]! - want[i]! * hp * DMG.hitGain))));
+      r.range(`angle ${angle}: max part error vs table`, err, 0, 1e-6);
+    }
+    let jump = 0;
+    for (const edge of [45, 135, -135, 22.5]) {
+      const a = probe(edge - 0.1);
+      const b = probe(edge + 0.1);
+      for (const k of PARTS) jump = Math.max(jump, Math.abs(a[k]! - b[k]!));
+    }
+    r.range("weights continuous across sector edges (max part jump over 0.2 deg)", jump, 0, 0.1);
+    const h = probe(0);
+    r.range("hit also costs the HP pool", T.damage.maxHealth - d.snapshot().player.health, hp - 1e-6, hp + 1e-6);
+    r.range("front hit: engine takes damage", h.engine!, 1, 100);
+    d.reset();
+  },
+
+  // A missile from behind hurts the dummy's rear, not its front.
+  damageMissileFromBehind(d, r) {
+    d.reset();
+    d.advance(0.5);
+    const target = d.snapshot().dummies[0]!;
+    d.teleport(target.pos[0] - 5, target.pos[2] - 70, 0, 20);
+    d.giveItem("missile");
+    d.advance(0.1);
+    d.setInput({ useItem: true });
+    d.advance(0.1);
+    d.setInput({ brake: 1 });
+    const end = run(d, T.missile.lifetime + 1, undefined, 0.05);
+    const dm = end.dummies[0]!.damage;
+    r.equal("dummy hit", end.dummies[0]!.hitCount, 1);
+    r.range("dummy rear damage", dm.rear, 10, 100);
+    r.range("dummy rear - front", dm.rear - dm.front, 5, 100);
+    r.range("dummy engine untouched by a rear hit", dm.engine, 0, 3);
+    r.range("player undamaged (all parts)", sumParts(end.player.damage, PARTS), 0, 0);
+    d.setInput(null);
+    d.reset();
+  },
+
+  // Deep water floods the engine; the car wrecks.
+  pinewoodWaterEngine: {
+    map: PINE,
+    run(d, r) {
+      const res = driveIntoLake(d, PINE);
+      r.range("engine damage before the deep water", res.engineBeforeWet, 0, 0);
+      r.range("engine damage rose in the lake", res.maxEngine, 30, 100);
+      r.equal("wrecked", res.wrecked, true);
+      d.reset();
+    },
+  },
+
+  // A wreck respawn repairs every part (and a reset does too).
+  damageRepairOnRespawn(d, r) {
+    d.reset();
+    d.setDamage("fl", 60);
+    d.setDamage("rear", 40);
+    d.setDamage("engine", 30);
+    d.advance(0.2);
+    d.setHealth(0);
+    let s = d.advance(2 * DT);
+    r.equal("wrecked", s.player.wrecked, true);
+    r.range("parts kept while wrecked (sum)", sumParts(s.player.damage, PARTS), 130, 130 + 1e-6);
+    s = d.advance(T.damage.wreckSeconds + 0.5);
+    r.equal("respawned", s.player.wrecked, false);
+    r.range("all parts repaired after the respawn (sum)", sumParts(s.player.damage, PARTS), 0, 0);
+    r.range("top speed back to full km/h", s.player.topSpeedKmh, T.car.maxSpeedKmh - 1, T.car.maxSpeedKmh + 1);
+    d.setDamage("all", 50);
+    d.reset();
+    r.range("reset repairs all parts (sum)", sumParts(d.snapshot().player.damage, PARTS), 0, 0);
+    // an engine kill wrecks and respawns repaired as well
+    d.setDamage("engine", 100);
+    s = d.advance(3 * DT);
+    r.equal("engine kill: wrecked", s.player.wrecked, true);
+    s = d.advance(T.damage.wreckSeconds + 0.5);
+    r.equal("engine kill: respawned", s.player.wrecked, false);
+    r.range("engine kill: repaired (sum)", sumParts(s.player.damage, PARTS), 0, 0);
+    d.reset();
+  },
+
+  // Part damage round-trips through carState / setCarState (the CarState contract).
+  damageStateRoundTrip(d, r) {
+    d.reset();
+    d.setDamage("fl", 12);
+    d.setDamage("rr", 34);
+    d.setDamage("engine", 56);
+    const saved = JSON.parse(JSON.stringify(d.carState(0))) as CarState;
+    r.equal("parts in the state", JSON.stringify(saved.hp.parts), JSON.stringify([12, 0, 0, 34, 0, 0, 56]));
+    d.setDamage("all", 0);
+    d.setCarState(0, saved);
+    const dm = d.snapshot().player.damage;
+    r.equal("restored parts", JSON.stringify([dm.fl, dm.fr, dm.rl, dm.rr, dm.front, dm.rear, dm.engine]), JSON.stringify(saved.hp.parts));
+    d.reset();
+  },
+};
+Object.assign(scenarios, damageScenarios);
 
 export const SCENARIO_NAMES = Object.keys(scenarios);
 

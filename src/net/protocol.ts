@@ -7,7 +7,7 @@ import type { RaceCarState } from "../race/RaceManager";
 import type { DebugCommand, ScenarioProbe } from "../sandbox/scenario";
 import type { InputState, ItemId, RacePhase } from "../types";
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -105,6 +105,8 @@ export interface NetCar {
   /** Bit flags: CAR_FLAG_*. */
   f: number;
   hp: number;
+  /** Damage per part, integers 0..100 (src/vehicle/Damage.ts DAMAGE_PARTS order: fl, fr, rl, rr, front, rear, engine). */
+  dm: number[];
   item: ItemId | null;
 }
 

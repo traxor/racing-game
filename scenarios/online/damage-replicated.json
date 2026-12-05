@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "damage-replicated",
+  "description": "Per-part damage over the debug channel: front-left of racer 1 is set to 80 and reaches the measuring client (racer 0) in its snapshots within 0.3 s; a later wreck respawns the car with every part at 0.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [
+    { "name": "Watcher", "driver": "idle", "link": { "lagMs": 30, "jitterMs": 10 } },
+    { "name": "Parked", "driver": "idle", "link": { "lagMs": 30, "jitterMs": 10 } }
+  ],
+  "duration": 9,
+  "steps": [
+    { "at": 1, "do": "teleport", "car": 1, "to": { "checkpoint": 0, "offset": 40 } },
+    { "at": 2, "do": "damage", "car": 1, "part": "fl", "value": 80 },
+    { "at": 4, "do": "health", "car": 1, "hp": 0 }
+  ],
+  "checks": [
+    { "name": "no damage before the step", "at": 1.9, "path": "racers.1.damage.fl", "op": "==", "value": 0 },
+    { "name": "server: fl is 80", "at": 2.1, "path": "racers.1.damage.fl", "op": "==", "value": 80 },
+    { "name": "server: other parts untouched", "at": 2.1, "path": "racers.1.damage.rear", "op": "==", "value": 0 },
+    { "name": "measuring client sees fl 80 within 0.3 s", "at": 2.3, "path": "net.0.replicaDm.1.0", "op": "==", "value": 80 },
+    { "name": "measuring client sees fr untouched", "at": 2.3, "path": "net.0.replicaDm.1.1", "op": "==", "value": 0 },
+    { "name": "wrecked", "at": 4.3, "path": "racers.1.wrecked", "op": "==", "value": true },
+    { "name": "respawned", "at": 7.3, "path": "racers.1.wrecked", "op": "==", "value": false },
+    { "name": "respawn repaired fl", "at": 7.3, "path": "racers.1.damage.fl", "op": "==", "value": 0 },
+    { "name": "respawn repaired engine", "at": 7.3, "path": "racers.1.damage.engine", "op": "==", "value": 0 },
+    { "name": "client sees every part at 0 after the respawn", "at": 7.5, "path": "net.0.replicaDm.1.0", "op": "==", "value": 0 }
+  ]
+}

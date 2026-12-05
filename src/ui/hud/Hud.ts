@@ -14,6 +14,7 @@ import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
 import { formatTime } from "../menu/menuLogic";
+import { DamageDiagram } from "./DamageDiagram";
 import { Minimap } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Checkpoint } from "../../track/TrackLayout";
@@ -25,6 +26,8 @@ export interface HudState {
   /** Player hit points and the maximum (health bar). */
   health: number;
   maxHealth: number;
+  /** Per-part damage 0..100 (DAMAGE_PARTS order), drawn as the damage diagram. */
+  damage: readonly number[];
   /** Health reached 0: "WRECKED" banner. */
   wrecked: boolean;
   /** Seconds until the wreck respawns (sim time). */
@@ -164,6 +167,7 @@ export class Hud {
   private readonly healthFill: Rectangle;
   private readonly healthText: TextBlock;
   private readonly hitFlash: Rectangle;
+  private readonly damageDiagram: DamageDiagram;
   private readonly wreckBox: Rectangle;
   private readonly wreckSub: TextBlock;
   private readonly waterBox: Rectangle;
@@ -276,23 +280,31 @@ export class Hud {
     barTrack.addControl(this.speedBarFill);
 
     // ---------------- health (bottom-right, under the speed bar) ----------------
-    const healthTrack = box(340, 16, "rgba(255,255,255,0.18)");
+    const healthTrack = box(340, 10, "rgba(255,255,255,0.18)");
     healthTrack.horizontalAlignment = R;
     healthTrack.verticalAlignment = BOT;
     healthTrack.left = "-44px";
-    healthTrack.top = "-22px";
-    healthTrack.cornerRadius = 8;
+    healthTrack.top = "-24px";
+    healthTrack.cornerRadius = 5;
     adt.addControl(healthTrack);
-    this.healthFill = box(0, 16, "#4ade80");
+    this.healthFill = box(0, 10, "#4ade80");
     this.healthFill.width = "100%";
     this.healthFill.horizontalAlignment = L;
-    this.healthFill.cornerRadius = 8;
+    this.healthFill.cornerRadius = 5;
     healthTrack.addControl(this.healthFill);
     this.healthText = text("HP 100", 24, { h: R, v: BOT, color: DIM, italic: true, width: "70px", height: "30px", weight: "700" });
     this.healthText.left = "-394px";
-    this.healthText.top = "-18px";
+    this.healthText.top = "-14px";
     this.healthText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     adt.addControl(this.healthText);
+
+    // per-part damage diagram: left of the speed readout, bottom aligned with the HP bar
+    this.damageDiagram = new DamageDiagram();
+    this.damageDiagram.root.horizontalAlignment = R;
+    this.damageDiagram.root.verticalAlignment = BOT;
+    this.damageDiagram.root.left = "-490px";
+    this.damageDiagram.root.top = "-24px";
+    adt.addControl(this.damageDiagram.root);
 
     // ---------------- item slot (top-left) ----------------
     const slot = new Rectangle();
@@ -646,6 +658,7 @@ export class Hud {
     if (flashing !== this.hitFlash.isVisible) this.hitFlash.isVisible = flashing;
     if (flashing) this.hitFlash.alpha = 0.45 * Math.min(1, left / 450);
     this.healthText.color = flashing ? "#ff8a7a" : DIM;
+    this.damageDiagram.update(s.damage, s.wrecked, now);
 
     // wrecked banner + respawn countdown
     if (s.wrecked !== this.wreckBox.isVisible) this.wreckBox.isVisible = s.wrecked;

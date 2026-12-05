@@ -288,6 +288,7 @@ export class RaceSession implements GameContext {
           st: 0,
           f: 0,
           hp: 0,
+          dm: [0, 0, 0, 0, 0, 0, 0],
           item: null,
         });
       }
@@ -698,6 +699,7 @@ export class RaceSession implements GameContext {
     return {
       speedKmh: view.speedKmh,
       health: view.health,
+      damage: view.damage,
       maxHealth: TUNING.damage.maxHealth,
       wrecked: view.wrecked,
       wreckRespawnIn: view.wrecked ? view.hp.wreckLeft : 0,
@@ -804,6 +806,7 @@ export class RaceSession implements GameContext {
         st: round(st.vehicle.steer, 4),
         f,
         hp: round(car.health, 2),
+        dm: car.damage.map((d) => Math.round(d)),
         item: car.heldItem,
       };
     });

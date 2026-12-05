@@ -5,6 +5,8 @@
 import type { App } from "../../app/App";
 import type { CameraMode, SandboxController } from "../../app/SandboxController";
 import { describeStep, isTyping, savedThisSession } from "../../app/SandboxController";
+import { DAMAGE_PARTS } from "../../vehicle/Damage";
+import type { DamagePart } from "../../vehicle/Damage";
 import { MAPS } from "../../maps";
 import { scenarioLibrary } from "../../sandbox/library";
 import { isScenarioName } from "../../sandbox/scenario";
@@ -71,6 +73,8 @@ export class SandboxPanel {
   private message: { text: string; err: boolean } | null = null;
   private cpIndex = 1;
   private hp = 50;
+  private dmgPart: DamagePart | "all" = "fl";
+  private dmgPct = 70;
   private autoSpeed = 120;
   private netSeconds = 3;
 
@@ -391,7 +395,11 @@ export class SandboxPanel {
       this.dyn.push(() => {
         const p = c.probe;
         const s = car.kind === "racer" ? p?.racers[car.index] : p?.dummies[car.index - c.session.racers.length];
-        stats.textContent = s ? `${Math.round(s.health)} hp  ${Math.round(s.speedKmh)} km/h${s.wrecked ? "  wrecked" : ""}` : "";
+        const d = s?.damage;
+        const dm = d
+          ? `  FL ${Math.round(d.fl)} FR ${Math.round(d.fr)} RL ${Math.round(d.rl)} RR ${Math.round(d.rr)} F ${Math.round(d.front)} R ${Math.round(d.rear)} E ${Math.round(d.engine)}`
+          : "";
+        stats.textContent = s ? `${Math.round(s.health)} hp  ${Math.round(s.speedKmh)} km/h${s.wrecked ? "  wrecked" : ""}${dm}` : "";
       });
       list.append(li);
     }
@@ -437,6 +445,20 @@ export class SandboxPanel {
         this.num(this.hp, (v) => (this.hp = v), { min: 0, max: 1000 }),
         this.btn("Set HP", () => c.act({ do: "health", car: sel, hp: Math.max(0, this.hp) })),
         this.btn("Wreck", () => c.act({ do: "health", car: sel, hp: 0 })),
+      ),
+    );
+    out.push(
+      this.row(
+        "Damage",
+        this.select<DamagePart | "all">(
+          [...DAMAGE_PARTS.map((p) => ({ value: p as DamagePart | "all" })), { value: "all" as const }],
+          this.dmgPart,
+          (v) => (this.dmgPart = v),
+        ),
+        this.num(this.dmgPct, (v) => (this.dmgPct = v), { min: 0, max: 100, step: 5 }),
+        el("span", "sb-dim", "%"),
+        this.btn("Set damage", () => c.act({ do: "damage", car: sel, part: this.dmgPart, value: Math.min(100, Math.max(0, this.dmgPct)) })),
+        this.btn("Repair", () => c.act({ do: "damage", car: sel, part: "all", value: 0 })),
       ),
     );
     out.push(

@@ -18,6 +18,8 @@
   "checks": [
     { "name": "target is at full health before the shot", "at": 0.9, "path": "racers.1.health", "op": "==", "value": 100 },
     { "name": "victim health drops below max", "at": "end", "path": "racers.1.health", "op": "<", "value": 100 },
+    { "name": "shot from behind: the victim's rear is damaged on the server", "at": "end", "path": "racers.1.damage.rear", "op": ">", "value": 0 },
+    { "name": "the measuring client sees the damage (rear is dm[5])", "at": "end", "path": "net.0.replicaDm.1.5", "op": ">", "value": 0 },
     { "name": "shooter keeps its health", "at": "end", "path": "racers.0.health", "op": "==", "value": 100 },
     { "name": "explosion reached the measuring client", "at": "end", "path": "net.0.explosionsSeen", "op": ">=", "value": 1 },
     { "name": "replica of the cars stays close to the server", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 3] },

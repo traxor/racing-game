@@ -247,6 +247,12 @@ const lossyLink: ScenarioFn = async (env, c) => {
       const rate = (cl.snapCount - 1) / span;
       c.range(`${cl.name} snapshots/s`, rate, 28, 31);
       c.check(`${cl.name} snapshot ticks strictly increasing`, cl.snapOrderOk, `${cl.snapCount} snapshots`);
+      const dmOk = !!cl.lastSnap && cl.lastSnap.cars.length > 0 && cl.lastSnap.cars.every((k) => k.dm.length === 7);
+      c.check(
+        `${cl.name} snapshots carry dm (7 part entries per car, protocol v${PROTOCOL_VERSION})`,
+        dmOk,
+        `${cl.lastSnap?.cars.length ?? 0} cars`,
+      );
       const st = race.statsFor(cl.playerId)!;
       const ratio = st.late / Math.max(1, cl.sentTicks);
       c.range(`${cl.name} late inputs / sent`, ratio, 0, 0.1);

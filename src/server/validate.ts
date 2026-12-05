@@ -1,5 +1,7 @@
 // Strict validation of client messages: nothing the client sends is trusted beyond what is checked here.
 import { getMap } from "../maps";
+import { DAMAGE_PARTS } from "../vehicle/Damage";
+import type { DamagePart } from "../vehicle/Damage";
 import { decode } from "../net/protocol";
 import type { ClientMessage, NetInput } from "../net/protocol";
 import type { DebugCommand, LinkSpec } from "../sandbox/scenario";
@@ -94,6 +96,17 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
     }
     case "health":
       return intIn(c.car, 0, MAX_CAR) && numIn(c.hp, 0, 1000) ? { do: "health", car: c.car, hp: c.hp } : null;
+    case "damage":
+      return intIn(c.car, 0, MAX_CAR) &&
+        typeof c.part === "string" &&
+        (c.part === "all" || (DAMAGE_PARTS as readonly string[]).includes(c.part)) &&
+        numIn(c.value, 0, 100)
+        ? { do: "damage", car: c.car, part: c.part as DamagePart | "all", value: c.value }
+        : null;
+    case "impact":
+      return intIn(c.car, 0, MAX_CAR) && numIn(c.angle, -360, 360) && numIn(c.hp, 0.001, 1000)
+        ? { do: "impact", car: c.car, angle: c.angle, hp: c.hp }
+        : null;
     case "item":
       return intIn(c.car, 0, MAX_CAR) && (c.item === null || c.item === "missile")
         ? { do: "item", car: c.car, item: c.item }

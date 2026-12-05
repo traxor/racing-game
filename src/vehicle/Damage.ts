@@ -1,5 +1,7 @@
 // Damage: pure car health logic (no Babylon, no DOM). The Car owns one CarHealth and feeds it the
 // per-tick chassis velocity change, water depth and missile hits; everything is sim time.
+// Two layers: the HP pool (wreck at 0) and per-part damage (DAMAGE_PARTS) that the same hits spread over the
+// zones they struck; the parts drive the handling (handlingMods) and the HUD diagram. A destroyed engine also wrecks.
 import { TUNING } from "../config/tuning";
 import type { HealthState } from "./CarState";
 
@@ -47,6 +49,133 @@ export function waterBog(depth: number): number {
   return depth > TUNING.damage.water.dragStart ? Math.min(depth, 1) : 0;
 }
 
+// ------------------------------------------------------------------ per-part damage
+/** Damage zones, in state/wire order. 0..3 follow the wheel order (0,1 front; even = left). */
+export const DAMAGE_PARTS = ["fl", "fr", "rl", "rr", "front", "rear", "engine"] as const;
+export type DamagePart = (typeof DAMAGE_PARTS)[number];
+export const PART_COUNT = DAMAGE_PARTS.length;
+export const PART_FRONT = 4;
+export const PART_REAR = 5;
+export const PART_ENGINE = 6;
+/** Part damage is a percentage, 0 (intact) .. 100 (destroyed). */
+export const PART_MAX = 100;
+
+/** Index of a part name, or -1. */
+export function partIndex(name: string): number {
+  return (DAMAGE_PARTS as readonly string[]).indexOf(name);
+}
+
+/** Part damage as a named record (debug snapshots). */
+export function partsRecord(parts: readonly number[]): Record<DamagePart, number> {
+  const r = {} as Record<DamagePart, number>;
+  for (let i = 0; i < PART_COUNT; i++) r[DAMAGE_PARTS[i]!] = parts[i] ?? 0;
+  return r;
+}
+
+/**
+ * Share of a hit each part takes when struck from `angleDeg` in the car frame (0 = front, 90 = right, 180 = rear,
+ * -90/270 = left): a linear blend between the rows of TUNING.damage.parts.hitTable (one per 45 degrees), so there is no
+ * jump between sectors. Writes PART_COUNT weights (summing to 1) into `out`.
+ */
+export function hitWeights(angleDeg: number, out: number[]): number[] {
+  const table = TUNING.damage.parts.hitTable;
+  let a = angleDeg % 360;
+  if (a < 0) a += 360;
+  const s = a / 45;
+  const i0 = Math.floor(s) % 8;
+  const i1 = (i0 + 1) % 8;
+  const t = s - Math.floor(s);
+  const r0 = table[i0]!;
+  const r1 = table[i1]!;
+  let sum = 0;
+  for (let k = 0; k < PART_COUNT; k++) {
+    out[k] = r0[k]! + (r1[k]! - r0[k]!) * t;
+    sum += out[k]!;
+  }
+  if (sum > 0) for (let k = 0; k < PART_COUNT; k++) out[k]! /= sum;
+  return out;
+}
+
+/** Weights of a hit from below (hard landing, bottoming out): the four wheels evenly. */
+export function belowWeights(out: number[]): number[] {
+  for (let k = 0; k < PART_COUNT; k++) out[k] = k < 4 ? 0.25 : 0;
+  return out;
+}
+
+/**
+ * Direction a hit came from, in degrees in the car frame (see hitWeights), from a car-local point or direction
+ * (x = right, z = forward). `halfW`/`halfL` normalise a contact point by the box half extents (a corner reads 45
+ * degrees); pass 1, 1 for a pure direction.
+ */
+export function hitAngle(x: number, z: number, halfW = 1, halfL = 1): number {
+  return (Math.atan2(x / halfW, z / halfL) * 180) / Math.PI;
+}
+
+/** Handling multipliers from part damage (see TUNING.damage.parts). Neutral = no damage. */
+export interface DamageMods {
+  /** x lateral grip and mu per wheel. */
+  wheelGrip: [number, number, number, number];
+  /** Extra rolling drag per wheel, in multiples of that wheel's load (pulls the car toward a damaged wheel). */
+  wheelDrag: [number, number, number, number];
+  /** Steering offset as a fraction of the current max steer angle (+ = right): a bent front wheel pulls. */
+  steerBias: number;
+  /** Amplitude of the deterministic steering wobble, fraction of the max steer angle. */
+  steerWobble: number;
+  steerSpeed: number;
+  steerAngle: number;
+  rearGrip: number;
+  rearMu: number;
+  /** x engine force (engine and rear traction). */
+  drive: number;
+  /** x top speed. */
+  topSpeed: number;
+  boostForce: number;
+  boostMax: number;
+}
+
+export function neutralMods(): DamageMods {
+  return {
+    wheelGrip: [1, 1, 1, 1],
+    wheelDrag: [0, 0, 0, 0],
+    steerBias: 0,
+    steerWobble: 0,
+    steerSpeed: 1,
+    steerAngle: 1,
+    rearGrip: 1,
+    rearMu: 1,
+    drive: 1,
+    topSpeed: 1,
+    boostForce: 1,
+    boostMax: 1,
+  };
+}
+
+export const NEUTRAL_MODS: Readonly<DamageMods> = Object.freeze(neutralMods());
+
+/** Fills `out` from part damage (0..100 each). Every effect is linear in damage and capped at its full-damage value. */
+export function handlingMods(parts: readonly number[], out: DamageMods = neutralMods()): DamageMods {
+  const P = TUNING.damage.parts;
+  const d = (i: number): number => Math.min(Math.max((parts[i] ?? 0) / PART_MAX, 0), 1);
+  for (let i = 0; i < 4; i++) {
+    out.wheelGrip[i] = 1 - P.wheelGripLoss * d(i);
+    out.wheelDrag[i] = P.wheelDrag * d(i);
+  }
+  out.steerBias = P.frontWheelPull * (d(1) - d(0));
+  out.steerWobble = P.frontWheelWobble * Math.max(d(0), d(1));
+  const front = d(PART_FRONT);
+  const rear = d(PART_REAR);
+  const engine = d(PART_ENGINE);
+  out.steerSpeed = 1 - P.frontSteerSpeedLoss * front;
+  out.steerAngle = 1 - P.frontSteerAngleLoss * front;
+  out.rearGrip = 1 - P.rearGripLoss * rear;
+  out.rearMu = 1 - P.rearMuLoss * rear;
+  out.drive = (1 - P.engineDriveLoss * engine) * (1 - P.rearTractionLoss * rear);
+  out.topSpeed = 1 - P.engineTopSpeedLoss * engine;
+  out.boostForce = 1 - P.engineBoostLoss * engine;
+  out.boostMax = 1 - P.engineBoostMaxLoss * engine;
+  return out;
+}
+
 export class CarHealth {
   health = TUNING.damage.maxHealth;
   wrecked = false;
@@ -56,9 +185,18 @@ export class CarHealth {
   skipImpact = 0;
   /** Largest single-tick dv seen since the last reset (diagnostics). */
   peakDv = 0;
+  /** Damage per part (DAMAGE_PARTS order), 0..PART_MAX. */
+  readonly parts: number[] = new Array<number>(PART_COUNT).fill(0);
+  private readonly wTmp: number[] = new Array<number>(PART_COUNT).fill(0);
 
   getState(): HealthState {
-    return { health: this.health, wrecked: this.wrecked, wreckLeft: this.wreckLeft, skipImpact: this.skipImpact };
+    return {
+      health: this.health,
+      wrecked: this.wrecked,
+      wreckLeft: this.wreckLeft,
+      skipImpact: this.skipImpact,
+      parts: [...this.parts],
+    };
   }
 
   setState(s: HealthState): void {
@@ -66,6 +204,7 @@ export class CarHealth {
     this.wrecked = s.wrecked;
     this.wreckLeft = s.wreckLeft;
     this.skipImpact = s.skipImpact;
+    for (let i = 0; i < PART_COUNT; i++) this.parts[i] = s.parts?.[i] ?? 0;
   }
 
   reset(): void {
@@ -73,6 +212,37 @@ export class CarHealth {
     this.wrecked = false;
     this.wreckLeft = 0;
     this.skipImpact = 0;
+    this.repairAll();
+  }
+
+  repairAll(): void {
+    this.parts.fill(0);
+  }
+
+  /** Sets one part's damage (clamped to 0..PART_MAX). */
+  setPart(i: number, pct: number): void {
+    if (i < 0 || i >= PART_COUNT) return;
+    this.parts[i] = Math.min(PART_MAX, Math.max(0, pct));
+  }
+
+  /** Spreads `hp` of hit damage over the parts: part += hp * weight * gain. A wrecked car takes no more damage. */
+  damageParts(hp: number, weights: readonly number[], gain: number): void {
+    if (this.wrecked || hp <= 0) return;
+    for (let i = 0; i < PART_COUNT; i++) {
+      const w = weights[i] ?? 0;
+      if (w > 0) this.parts[i] = Math.min(PART_MAX, this.parts[i]! + hp * w * gain);
+    }
+  }
+
+  /**
+   * A hit of `hp` from `angleDeg` (car frame, see hitWeights), or from below: costs the HP pool and the parts struck.
+   * `gain` = TUNING.damage.parts.hitGain (crashes) or missileGain.
+   */
+  hit(hp: number, angleDeg: number, below: boolean, gain: number): void {
+    if (this.wrecked || hp <= 0) return;
+    const w = below ? belowWeights(this.wTmp) : hitWeights(angleDeg, this.wTmp);
+    this.damageParts(hp, w, gain);
+    this.damage(hp);
   }
 
   /** Subtracts hit points (clamped at 0); a wrecked car takes no more damage. */
@@ -81,25 +251,34 @@ export class CarHealth {
     this.health = Math.max(0, this.health - hp);
   }
 
-  /** Per tick after physics: `dv` = |v - vPrev| of the chassis. */
-  impact(dv: number): void {
+  /**
+   * Per tick after physics: `dv` = crash size (impactDv). `hitFrom` gives where the hit came from (car frame angle,
+   * or below); it is only asked for when the crash costs damage.
+   */
+  impact(dv: number, hitFrom?: () => { angle: number; below: boolean }): void {
     if (this.skipImpact > 0) {
       this.skipImpact--;
       return;
     }
     if (dv > this.peakDv) this.peakDv = dv;
-    this.damage(impactDamage(dv));
+    const hp = impactDamage(dv);
+    if (hp <= 0) return;
+    const from = hitFrom ? hitFrom() : { angle: 0, below: false };
+    this.hit(hp, from.angle, from.below, TUNING.damage.parts.hitGain);
   }
 
   /** Engine flooding while deep in water. */
   water(depth: number, dt: number): void {
     const W = TUNING.damage.water;
-    if (depth > W.damageDepth) this.damage(W.damagePerSecond * dt);
+    if (depth > W.damageDepth && !this.wrecked) {
+      this.damage(W.damagePerSecond * dt);
+      this.setPart(PART_ENGINE, this.parts[PART_ENGINE]! + TUNING.damage.parts.waterEnginePerSecond * dt);
+    }
   }
 
-  /** Health 0 -> wrecked (start the countdown). Returns true on the tick it happens. */
+  /** Health 0 or a destroyed engine -> wrecked (start the countdown). Returns true on the tick it happens. */
   checkWreck(): boolean {
-    if (this.wrecked || this.health > 0) return false;
+    if (this.wrecked || (this.health > 0 && this.parts[PART_ENGINE]! < PART_MAX)) return false;
     this.wrecked = true;
     this.wreckLeft = TUNING.damage.wreckSeconds;
     return true;

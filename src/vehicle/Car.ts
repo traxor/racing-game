@@ -21,8 +21,10 @@ import { CAR_FLAG_BOOSTING, CAR_FLAG_BRAKING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKE
 import type { NetCar } from "../net/protocol";
 import { RaycastVehicle } from "./RaycastVehicle";
 import type { CarState } from "./CarState";
-import { CarHealth, impactDv, waterBog } from "./Damage";
-import type { CarEnvironment } from "./Damage";
+import { CarHealth, PART_COUNT, PART_MAX, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
+import type { CarEnvironment, DamageMods } from "./Damage";
+import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
+import type { Observer } from "@babylonjs/core/Misc/observable";
 import { buildCarModel } from "./CarModel";
 import type { CarModel, WheelParts } from "./CarModel";
 import { ContactShadow } from "./ContactShadow";
@@ -72,6 +74,13 @@ export class Car {
   readonly spot: Spot;
   private readonly env: CarEnvironment | null;
   private readonly prevVel = new Vector3();
+  /** Handling multipliers from part damage, refreshed every tick (Damage.ts handlingMods). */
+  readonly mods: DamageMods = neutralMods();
+  // strongest chassis contact of the current tick (impact attribution), car-local; cleared in postPhysics
+  private contactImpulse = 0;
+  private readonly contactLocal = new Vector3();
+  private contactNormalUp = 0;
+  private collisionObserver: Observer<IPhysicsCollisionEvent> | null = null;
   private readonly tmpV = new Vector3();
   private readonly dvTmp = new Vector3();
   private readonly scene: Scene;
@@ -129,6 +138,9 @@ export class Car {
 
     this.buildVisuals(opts.color);
     this.vehicle = new RaycastVehicle(scene, this.body, this.root);
+    // chassis contacts: where a crash struck (point + normal of the strongest contact per tick)
+    this.body.setCollisionCallbackEnabled(true);
+    this.collisionObserver = this.body.getCollisionObservable().add((e) => this.onContact(e));
     this.cache();
   }
 
@@ -193,6 +205,66 @@ export class Car {
     return this.hp.wrecked;
   }
 
+  /** Damage per part (Damage.ts DAMAGE_PARTS order), 0..100. */
+  get damage(): readonly number[] {
+    return this.hp.parts;
+  }
+
+  /** Current top speed without boost after engine damage, km/h. */
+  get topSpeedKmh(): number {
+    return TUNING.car.maxSpeedKmh * this.mods.topSpeed;
+  }
+
+  /** Sets one part's damage (index in DAMAGE_PARTS, or -1 for every part); engine 100 wrecks on the next tick. */
+  setDamage(part: number, pct: number): void {
+    if (part < 0) for (let i = 0; i < PART_COUNT; i++) this.hp.setPart(i, pct);
+    else this.hp.setPart(part, pct);
+    handlingMods(this.hp.parts, this.mods);
+  }
+
+  /** A hit of `hp` struck from `angleDeg` in the car frame (0 front, 90 right), through the same path as a crash. */
+  applyImpactAt(angleDeg: number, hp: number): void {
+    this.hp.hit(hp, angleDeg, false, TUNING.damage.parts.hitGain);
+    handlingMods(this.hp.parts, this.mods);
+  }
+
+  /** Keeps the strongest chassis contact of this tick (car-local point, vertical share of the normal). */
+  private onContact(e: IPhysicsCollisionEvent): void {
+    if (!e.point || e.impulse <= this.contactImpulse) return;
+    this.contactImpulse = e.impulse;
+    const q = this.root.rotationQuaternion as Quaternion;
+    const rel = this.tmpV.copyFrom(e.point).subtractInPlace(this.root.position);
+    const r = Vector3.Right().rotateByQuaternionToRef(q, this.contactLocal);
+    const x = Vector3.Dot(rel, r);
+    const f = Vector3.Forward().rotateByQuaternionToRef(q, this.contactLocal);
+    const z = Vector3.Dot(rel, f);
+    const u = Vector3.Up().rotateByQuaternionToRef(q, this.contactLocal);
+    const y = Vector3.Dot(rel, u);
+    this.contactNormalUp = e.normal ? Math.abs(Vector3.Dot(e.normal, u)) : 0;
+    this.contactLocal.set(x, y, z);
+  }
+
+  /** Where this tick's crash came from: the strongest contact, else the opposite of the velocity change. */
+  private hitFrom(): { angle: number; below: boolean } {
+    const c = TUNING.car;
+    const P = TUNING.damage.parts;
+    if (this.contactImpulse > 0) {
+      return {
+        angle: hitAngle(this.contactLocal.x, this.contactLocal.z, c.width / 2, c.length / 2),
+        below: this.contactNormalUp > P.belowNormalY,
+      };
+    }
+    // the obstacle pushed the car away from it: the struck side is opposite the velocity change
+    const dx = this.prevVel.x - this.velocity.x;
+    const dy = this.prevVel.y - this.velocity.y;
+    const dz = this.prevVel.z - this.velocity.z;
+    const lx = dx * this.right.x + dy * this.right.y + dz * this.right.z;
+    const ly = dx * this.up.x + dy * this.up.y + dz * this.up.z;
+    const lz = dx * this.forward.x + dy * this.forward.y + dz * this.forward.z;
+    const len = Math.hypot(lx, ly, lz) || 1;
+    return { angle: hitAngle(lx, lz), below: -ly / len > P.belowNormalY };
+  }
+
   /** Sets the health (0 wrecks the car on the next tick). */
   setHealth(hp: number): void {
     this.hp.health = Math.max(0, Math.min(TUNING.damage.maxHealth, hp));
@@ -201,6 +273,7 @@ export class Car {
   /** Full health, not wrecked (respawn, reset). The next impact check is skipped. */
   restore(): void {
     this.hp.reset();
+    handlingMods(this.hp.parts, this.mods);
     this.hp.skipImpact = 2;
     this.cache();
     this.prevVel.copyFrom(this.velocity);
@@ -230,7 +303,8 @@ export class Car {
         this.prevVel.z *= k;
       }
     }
-    this.vehicle.update(dt, input);
+    handlingMods(this.hp.parts, this.mods);
+    this.vehicle.update(dt, input, this.mods);
     this.braking = input.brake > 0.05;
     if (this.vehicle.flippedTime > TUNING.car.flipRecoverTime) this.recoverUpright();
   }
@@ -292,9 +366,10 @@ export class Car {
   postPhysics(dt: number): void {
     this.cache();
     const hp = this.hp;
-    hp.impact(impactDv(this.prevVel, this.velocity, this.dvTmp));
+    hp.impact(impactDv(this.prevVel, this.velocity, this.dvTmp), () => this.hitFrom());
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
+    this.contactImpulse = 0;
     hp.checkWreck();
   }
 
@@ -309,7 +384,7 @@ export class Car {
    * effects read, the display flags (boosting/drifting/braking), health, held item, and the wheel rays (probe) so
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
-  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "item">, dt: number): void {
+  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "item">, dt: number): void {
     const q = this.root.rotationQuaternion as Quaternion;
     this.root.position.set(s.p[0], s.p[1], s.p[2]);
     q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
@@ -329,6 +404,8 @@ export class Car {
     this.vehicle.boostTimeLeft = s.f & CAR_FLAG_BOOSTING ? 1 : 0;
     this.vehicle.drifting = (s.f & CAR_FLAG_DRIFTING) !== 0;
     this.hp.health = s.hp;
+    for (let i = 0; i < PART_COUNT; i++) this.hp.parts[i] = s.dm?.[i] ?? 0;
+    handlingMods(this.hp.parts, this.mods);
     const wrecked = (s.f & CAR_FLAG_WRECKED) !== 0;
     if (wrecked) this.hp.wreckLeft = this.hp.wrecked ? Math.max(0, this.hp.wreckLeft - dt) : TUNING.damage.wreckSeconds;
     else this.hp.wreckLeft = 0;
@@ -363,9 +440,13 @@ export class Car {
     this.vehicle.boostTimeLeft = Math.max(this.vehicle.boostTimeLeft, duration);
   }
 
+  /** Direct missile hit: `point` = the blast position (picks the parts struck). */
   onHit(impulse: Vector3, point: Vector3): void {
     this.hitCount++;
-    this.hp.damage(TUNING.damage.missileDamage);
+    const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
+    const angle = hitAngle(Vector3.Dot(rel, this.right), Vector3.Dot(rel, this.forward), TUNING.car.width / 2, TUNING.car.length / 2);
+    this.hp.hit(TUNING.damage.missileDamage, angle, false, TUNING.damage.parts.missileGain);
+    handlingMods(this.hp.parts, this.mods);
     this.ignoreImpact(2);
     this.body.applyImpulse(impulse, point);
   }
@@ -420,6 +501,8 @@ export class Car {
     this.body.setAngularVelocity(this.dvTmp.set(s.angVel[0], s.angVel[1], s.angVel[2]));
     this.vehicle.setState(s.vehicle);
     this.hp.setState(s.hp);
+    handlingMods(this.hp.parts, this.mods);
+    this.contactImpulse = 0;
     this.heldItem = s.heldItem;
     this.hitCount = s.hitCount;
     this.cache();
@@ -438,12 +521,19 @@ export class Car {
       const len = w.grounded ? L0 - w.compression * 2 * c.suspensionTravel : L0;
       v.pivot.position.set(w.localAnchor.x, w.localAnchor.y - len, w.localAnchor.z);
       v.pivot.rotation.y = w.steerAngle;
+      // a damaged wheel leans in at the top (bent suspension) and wobbles as it turns
+      const dmg = Math.min(1, (this.hp.parts[i] ?? 0) / PART_MAX);
+      const side = i % 2 === 0 ? 1 : -1;
+      v.pivot.rotation.z = side * dmg * TUNING.damage.parts.wheelCamber;
       v.spin.rotation.x = w.spin;
+      v.spin.rotation.y = dmg * TUNING.damage.parts.wheelWobble * Math.sin(w.spin);
     }
     this.contactShadow?.update(this);
   }
 
   dispose(): void {
+    if (this.collisionObserver) this.body.getCollisionObservable().remove(this.collisionObserver);
+    this.collisionObserver = null;
     this.contactShadow?.dispose();
     this.contactShadow = null;
     this.body.dispose();

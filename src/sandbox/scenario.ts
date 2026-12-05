@@ -2,6 +2,8 @@
 // (records and saves them), the ScenarioRunner (plays them) and the headless runners (npm run sim / netsim).
 // JSON-serializable and DOM-free. Owned by the lead: implementers code against it, they do not change it.
 import type { DebugSnapshot, InputState, ItemId } from "../types";
+import { DAMAGE_PARTS } from "../vehicle/Damage";
+import type { DamagePart } from "../vehicle/Damage";
 
 export const SCENARIO_FORMAT_VERSION = 1;
 
@@ -47,6 +49,10 @@ export type StepAction =
   | { do: "teleport"; car: number; to: TeleportTarget; speedKmh?: number }
   /** hp 0 wrecks the car on the next tick. */
   | { do: "health"; car: number; hp: number }
+  /** Sets one part's damage (0..100) or all of them; engine 100 wrecks the car. */
+  | { do: "damage"; car: number; part: DamagePart | "all"; value: number }
+  /** Applies hp of impact damage as if the car were struck from `angle` degrees (0 = front, +90 = right side). */
+  | { do: "impact"; car: number; angle: number; hp: number }
   | { do: "item"; car: number; item: ItemId | null }
   /** Presses use-item for one tick (rising edge fires the held item). */
   | { do: "useItem"; car: number }
@@ -129,6 +135,9 @@ export interface NetProbe {
   replicaErrorM: number;
   /** Max interpolation delay (ticks) the measuring replica applied so far (absent where not measured). */
   interpDelayMax?: number;
+  /** Per-part damage (`dm`, 7 ints in DAMAGE_PARTS order) of every car in this client's latest snapshot: what the
+   *  client sees ("net.0.replicaDm.1.0" = car 1's fl). Absent where not measured. */
+  replicaDm?: number[][];
 }
 
 /** Server-side extras of an online run. */
@@ -305,6 +314,20 @@ export function validateScenario(json: unknown): ScenarioDef {
       }
       case "health":
         if (!carOk || !isNum(s.hp) || s.hp < 0) err(`steps.${i}: health { car, hp >= 0 }`);
+        break;
+      case "damage":
+        if (
+          !carOk ||
+          !(s.part === "all" || DAMAGE_PARTS.includes(s.part as DamagePart)) ||
+          !isNum(s.value) ||
+          s.value < 0 ||
+          s.value > 100
+        )
+          err(`steps.${i}: damage { car, part: ${DAMAGE_PARTS.join("|")}|all, value 0..100 }`);
+        break;
+      case "impact":
+        if (!carOk || !isNum(s.angle) || Math.abs(s.angle) > 360 || !isNum(s.hp) || s.hp <= 0 || s.hp > 1000)
+          err(`steps.${i}: impact { car, angle -360..360, hp in (0, 1000] }`);
         break;
       case "item":
         if (!carOk || (s.item !== null && s.item !== "missile"))

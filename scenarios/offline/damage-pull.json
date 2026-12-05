@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "damage-pull",
+  "description": "A destroyed front-left wheel (fl 100) pulls the car left: driving straight at ~100 km/h for 3 s drifts it several metres to the left and turns its nose left, an undamaged car holds the line (file-format twin of the TS scenario damagePullFrontLeft; the car is a script racer, throttle held with an input step).",
+  "mode": "offline",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [{ "name": "You", "driver": "script" }],
+  "duration": 4,
+  "steps": [
+    { "at": 0, "do": "teleport", "car": 0, "to": { "x": 0, "z": -150, "heading": 0 }, "speedKmh": 100 },
+    { "at": 0.05, "do": "damage", "car": 0, "part": "fl", "value": 100 },
+    { "at": 0.1, "do": "input", "car": 0, "input": { "throttle": 0.3 }, "seconds": 3 }
+  ],
+  "checks": [
+    { "name": "fl damage set", "at": 0.5, "path": "player.damage.fl", "op": "==", "value": 100 },
+    { "name": "rest of the car intact", "at": 0.5, "path": "player.damage.rr", "op": "==", "value": 0 },
+    { "name": "no drift yet", "at": 0.2, "path": "player.pos.0", "op": "between", "value": [-0.5, 0.5] },
+    { "name": "drifted left (x, m)", "at": 3.1, "path": "player.pos.0", "op": "between", "value": [-12, -2] },
+    { "name": "still moving fast (km/h)", "at": 3.1, "path": "player.speedKmh", "op": "between", "value": [70, 150] },
+    { "name": "not wrecked", "at": 3.1, "path": "player.wrecked", "op": "==", "value": false }
+  ]
+}

@@ -19,6 +19,8 @@ import type {
   Spot,
 } from "../types";
 import type { Car } from "../vehicle/Car";
+import { partIndex, partsRecord } from "../vehicle/Damage";
+import type { DamagePart } from "../vehicle/Damage";
 
 export interface DebugHost {
   readonly mapId: string;
@@ -82,6 +84,8 @@ function carSnapshot(c: Car): CarSnapshot {
     hitCount: c.hitCount,
     health: c.health,
     wrecked: c.wrecked,
+    damage: partsRecord(c.damage),
+    topSpeedKmh: c.topSpeedKmh,
     waterDepth: c.waterDepth,
   };
 }
@@ -124,6 +128,11 @@ export function createDebugApi(host: DebugHost): DebugApi {
     if (!c) throw new Error(`No car ${i} (${host.cars.length} cars)`);
     return c;
   };
+  const setCarDamage = (i: number, part: DamagePart | "all", pct: number): void => {
+    const idx = part === "all" ? -1 : partIndex(part);
+    if (part !== "all" && idx < 0) throw new Error(`No damage part ${part}`);
+    car(i).setDamage(idx, pct);
+  };
   const teleportCar: DebugApi["teleportCar"] = (i, x, z, heading, speedMs = 0, keepRaceState = false) => {
     car(i);
     host.teleportCar(i, { position: new Vector3(x, host.track.heightAt(x, z), z), heading }, speedMs, keepRaceState);
@@ -143,6 +152,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       teleportCar(0, x, z, heading, speedMs, keepRaceState),
     track: () => host.track,
     setHealth: (hp) => car(0).setHealth(hp),
+    setDamage: (part, pct) => setCarDamage(0, part, pct),
     pushInput: (racer, tick, input) => {
       if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
       host.pushInput(racer, tick, input);
@@ -161,6 +171,8 @@ export function createDebugApi(host: DebugHost): DebugApi {
     },
     teleportCar,
     setCarHealth: (i, hp) => car(i).setHealth(hp),
+    setCarDamage: (i, part, pct) => setCarDamage(i, part, pct),
+    applyImpactAt: (i, angleDeg, hp) => car(i).applyImpactAt(angleDeg, hp),
     giveItemTo: (i, item: ItemId | null) => {
       car(i).heldItem = item;
     },

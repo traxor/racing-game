@@ -109,6 +109,10 @@ export function describeStep(s: ScenarioStep): string {
     }
     case "health":
       return `${t}  car ${s.car} ${s.hp <= 0 ? "wreck" : `hp ${s.hp}`}`;
+    case "damage":
+      return `${t}  car ${s.car} damage ${s.part} ${s.value}%`;
+    case "impact":
+      return `${t}  car ${s.car} impact ${s.angle}\u00b0 ${s.hp} hp`;
     case "item":
       return `${t}  car ${s.car} item ${s.item ?? "none"}`;
     case "useItem":

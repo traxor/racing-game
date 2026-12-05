@@ -319,7 +319,47 @@ export const TUNING = {
     impactScale: 4, // [spec] HP per m/s above the threshold
     missileDamage: 35, // [spec] per direct hit / blast
     wreckSeconds: 2.5, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot)
-    lowHealthSmoke: 0.35, // engine smoke below this fraction of max health
+    lowHealthSmoke: 0.35, // (legacy) engine smoke is now driven by engine damage: parts.engineSmokeStart
+    // Per-part damage (src/vehicle/Damage.ts). Parts are 0..100 each, order fl, fr, rl, rr, front, rear, engine.
+    // A hit still costs the HP pool as above; the same hp is spread over the parts it struck:
+    // part += hp * weight * gain. Engine at 100 wrecks the car like health 0.
+    parts: {
+      hitGain: 1.6, // [spec] crashes: part damage per HP of the hit (x the hit-table weight)
+      missileGain: 1.4, // [spec] direct missile hits
+      waterEnginePerSecond: 70, // [spec] engine damage/s while deeper than water.damageDepth
+      belowNormalY: 0.7, // a contact whose normal is this vertical (car frame) is a hit from below: the 4 wheels
+      // Weights per 45 degrees in the car frame (0 = struck at the front, 90 = right, 180 = rear, 270 = left),
+      // blended linearly between rows; columns fl, fr, rl, rr, front, rear, engine. Contact points are normalised
+      // by the box half extents, so a corner reads 45 degrees.
+      hitTable: [
+        [0.05, 0.05, 0, 0, 0.55, 0, 0.35], // 0 front
+        [0, 0.45, 0, 0, 0.35, 0, 0.2], // 45 front-right
+        [0, 0.45, 0, 0.45, 0.05, 0.05, 0], // 90 right
+        [0, 0, 0, 0.5, 0, 0.5, 0], // 135 rear-right
+        [0, 0, 0.1, 0.1, 0, 0.8, 0], // 180 rear
+        [0, 0, 0.5, 0, 0, 0.5, 0], // 225 rear-left
+        [0.45, 0, 0.45, 0, 0.05, 0.05, 0], // 270 left
+        [0.45, 0, 0, 0, 0.35, 0, 0.2], // 315 front-left
+      ] as readonly (readonly number[])[],
+      // Handling at full damage of a part (every effect is linear in damage, so these are also the caps)
+      wheelGripLoss: 0.25, // wheel: x(1 - this) lateral grip and mu
+      wheelDrag: 0.05, // wheel: extra rolling drag, x the wheel's load (pulls toward that wheel)
+      frontWheelPull: 0.025, // front wheel: steering offset toward its side, fraction of the max steer angle
+      frontWheelWobble: 0.02, // front wheel: steering wobble amplitude, fraction of the max steer angle
+      engineDriveLoss: 0.35, // engine: x(1 - this) engine force
+      engineTopSpeedLoss: 0.22, // engine: top speed 190 -> 148 km/h
+      engineBoostLoss: 0.3, // engine: boost force
+      engineBoostMaxLoss: 0.12, // engine: boost top speed 250 -> 220 km/h
+      frontSteerSpeedLoss: 0.35, // front: steering response (steerSpeed)
+      frontSteerAngleLoss: 0.08, // front: max steering angle
+      rearGripLoss: 0.2, // rear: rear lateral grip
+      rearMuLoss: 0.09, // rear: rear peak grip (mu)
+      rearTractionLoss: 0.1, // rear: engine force (traction)
+      // looks
+      engineSmokeStart: 35, // hood smoke above this engine damage, thicker toward 100
+      wheelCamber: 0.14, // rad of wheel tilt at full wheel damage
+      wheelWobble: 0.06, // rad of spin-axis wobble at full wheel damage
+    },
     // Water (maps with terrain.waterLevel; no wall at the shore any more)
     water: {
       dragStart: 0.25, // m of water under the car before the drag starts (shallows are just splashy)

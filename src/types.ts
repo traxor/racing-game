@@ -16,6 +16,7 @@ import type { Particles } from "./effects/Particles";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
 import type { CarState } from "./vehicle/CarState";
+import type { DamagePart } from "./vehicle/Damage";
 import type { Weapon } from "./weapons/Weapon";
 
 export interface InputState {
@@ -127,8 +128,12 @@ export interface CarSnapshot {
   offRoad: boolean;
   /** Hit points, 0..TUNING.damage.maxHealth. */
   health: number;
-  /** Health reached 0: no control, smoking; respawns after TUNING.damage.wreckSeconds. */
+  /** Health reached 0 (or the engine is destroyed): no control, smoking; respawns after TUNING.damage.wreckSeconds. */
   wrecked: boolean;
+  /** Damage per part, 0..100 (src/vehicle/Damage.ts): scenario paths like "racers.1.damage.fl". */
+  damage: Record<DamagePart, number>;
+  /** Top speed without boost after engine damage, km/h. */
+  topSpeedKmh: number;
   /** Water depth at the car (water level - ground height under the car), metres; 0 on dry land. */
   waterDepth: number;
 }
@@ -218,6 +223,8 @@ export interface DebugApi {
   track(): TrackLayout;
   /** Sets the player's health (0 wrecks the car on the next tick). */
   setHealth(hp: number): void;
+  /** Sets the player's damage of one part, or "all" (0..100; engine 100 wrecks on the next tick). */
+  setDamage(part: DamagePart | "all", pct: number): void;
 
   // --- several racers (car index: racers first in grid order, then the dummies)
   /** Queues racer `racer`'s input for tick `tick` (see DebugSnapshot.tick). A tick without an input repeats the
@@ -233,6 +240,11 @@ export interface DebugApi {
   /** teleport() for any car (racer or dummy); racers resync their checkpoint state unless keepRaceState. */
   teleportCar(car: number, x: number, z: number, heading: number, speedMs?: number, keepRaceState?: boolean): void;
   setCarHealth(car: number, hp: number): void;
+  /** setDamage() for any car. */
+  setCarDamage(car: number, part: DamagePart | "all", pct: number): void;
+  /** A hit of `hp` struck from `angleDeg` in the car frame (0 front, 90 right, 180 rear, -90 left), through the crash
+   *  attribution path (HP pool + parts) without physics. */
+  applyImpactAt(car: number, angleDeg: number, hp: number): void;
   giveItemTo(car: number, item: ItemId | null): void;
   /** Full serializable state of a car (src/vehicle/CarState.ts). */
   carState(car: number): CarState;

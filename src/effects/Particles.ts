@@ -33,6 +33,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
+import { PART_ENGINE } from "../vehicle/Damage";
 import type { Car } from "../vehicle/Car";
 
 type GradientStop = [t: number, color: [number, number, number, number]];
@@ -571,11 +572,13 @@ export class Particles {
     const D = TUNING.damage;
     for (const fx of this.cars) {
       const car = fx.car;
-      const frac = car.health / D.maxHealth;
-      // smoke from the hood below lowHealthSmoke, thicker as health drops; a wreck smokes black and burns
+      // hood smoke from engine damage above engineSmokeStart, thicker toward 100; a wreck smokes black and burns
       let smoke = 0;
+      const engine = car.damage[PART_ENGINE] ?? 0;
       if (car.wrecked) smoke = 70;
-      else if (frac < D.lowHealthSmoke) smoke = 8 + (1 - frac / D.lowHealthSmoke) * 42;
+      else if (engine > D.parts.engineSmokeStart) {
+        smoke = 8 + ((engine - D.parts.engineSmokeStart) / (100 - D.parts.engineSmokeStart)) * 42;
+      }
       fx.hoodSmoke.ps.emitRate = smoke;
       for (const f of fx.fire) f.ps.emitRate = car.wrecked ? f.rate : 0;
 
