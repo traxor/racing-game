@@ -46,7 +46,6 @@ import { SimLoop } from "./SimLoop";
 import type { RaceCarState } from "./RaceManager";
 import type { NetCar, NetEvent, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource } from "../net/replica";
-import { INTERP_DELAY_TICKS } from "../net/replica";
 import { TELEPORT_DISTANCE, blendCar, blendClock, blendMissiles, bracketSnapshots } from "../net/Interpolator";
 import { MissileVisual } from "../weapons/MissileVisual";
 import { CAR_FLAG_BOOSTING, CAR_FLAG_BRAKING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED, round } from "../net/protocol";
@@ -752,14 +751,14 @@ export class RaceSession implements GameContext {
   /**
    * Replica mode, once per frame (frame() calls it; callable headless): applies every snapshot up to the render tick
    * (race states, live racer fields, pickups, events), then shows cars, clock and missiles interpolated between the
-   * snapshots around `serverTick() - INTERP_DELAY_TICKS`.
+   * snapshots around `serverTick() - interpDelayTicks()`.
    */
   updateReplica(dt: number): void {
     const src = this.replica;
     if (!src || this.disposed) return;
     this.time += dt;
     const snaps = src.snapshots();
-    const renderTick = src.serverTick() - INTERP_DELAY_TICKS;
+    const renderTick = src.serverTick() - src.interpDelayTicks();
     for (const s of snaps) {
       if (s.tick > renderTick) break;
       if (s.tick <= this.lastProcessedTick) continue;

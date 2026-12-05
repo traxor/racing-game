@@ -189,8 +189,11 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   per-client ack, results per racer). After `raceStart` the server sends a grid snapshot and holds the countdown until
   every racer sent `ready` (scene loaded) or 20 s passed. A player who leaves is retired (DNF, neutral input).
 - Client: `src/net/NetClient.ts` (time sync from pongs/snapshots, per-tick input sender with an adaptive lead,
-  snapshot buffer) implements `ReplicaSource` (`src/net/replica.ts`). `RaceSession` with `replica` runs no sim: cars
-  are kinematic proxies placed from snapshots interpolated 6 ticks (100 ms) behind (`src/net/Interpolator.ts`),
+  snapshot buffer) implements `ReplicaSource` (`src/net/replica.ts`). RTT = minimum of the last 1.6 s of pongs, rising
+  only when slow samples are spread over time (`src/net/RttFilter.ts`: a stall's burst of delayed pongs is ignored).
+  `RaceSession` with `replica` runs no sim: cars are kinematic proxies placed from snapshots interpolated behind the
+  estimated server tick by an adaptive delay (`src/net/InterpDelay.ts`: 95th percentile of snapshot lateness over 3 s
+  + 3 ticks, 6..30 ticks, rises ≤ 24 ticks/s so it never rewinds, falls 4 ticks/s) (`src/net/Interpolator.ts`),
   `RaycastVehicle.probe()` casts the wheel rays without forces so skid marks/particles work for every car, missiles
   are `MissileVisual`s, explosions/pickups/race state/clock come from the snapshots, the HUD is unchanged.
 - App: Multiplayer -> Online (connect form, lobby; host picks map/laps), `AppState` `lobby`, results -> Back to lobby.

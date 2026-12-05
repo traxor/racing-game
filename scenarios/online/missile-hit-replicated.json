@@ -20,6 +20,7 @@
     { "name": "victim health drops below max", "at": "end", "path": "racers.1.health", "op": "<", "value": 100 },
     { "name": "shooter keeps its health", "at": "end", "path": "racers.0.health", "op": "==", "value": 100 },
     { "name": "explosion reached the measuring client", "at": "end", "path": "net.0.explosionsSeen", "op": ">=", "value": 1 },
-    { "name": "replica of the cars stays close to the server", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 3] }
+    { "name": "replica of the cars stays close to the server", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 3] },
+    { "name": "clean link: the interpolation delay stays at the base 6 ticks", "at": "end", "path": "net.0.interpDelayMax", "op": "between", "value": [6, 6.01] }
   ]
 }

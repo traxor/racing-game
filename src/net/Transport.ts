@@ -105,12 +105,15 @@ class DelayLine<T> {
 
   private arm(): void {
     if (this.timer || !this.queue.length) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      const now = Date.now();
-      while (this.queue.length && this.queue[0]!.due <= now) this.deliver(this.queue.shift()!.item);
-      this.arm();
-    }, Math.max(0, this.queue[0]!.due - Date.now()));
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        const now = Date.now();
+        while (this.queue.length && this.queue[0]!.due <= now) this.deliver(this.queue.shift()!.item);
+        this.arm();
+      },
+      Math.max(0, this.queue[0]!.due - Date.now()),
+    );
   }
 }
 
@@ -131,7 +134,9 @@ export class LagTransport implements Transport {
     opts = this.opts;
     this.up = new DelayLine(opts, (t) => this.inner.send(t));
     this.down = new DelayLine(opts, (t) => this.msgCbs.forEach((cb) => cb(t)));
-    this.closeLine = new DelayLine<null>({ lagMs: 0, jitterMs: 0, lossPercent: 0 }, () => this.closeCbs.forEach((cb) => cb()));
+    this.closeLine = new DelayLine<null>({ lagMs: 0, jitterMs: 0, lossPercent: 0 }, () =>
+      this.closeCbs.forEach((cb) => cb()),
+    );
     inner.onMessage((t) => this.down.push(t));
     inner.onClose(() => {
       // deliver the close after the messages still in flight

@@ -6,6 +6,8 @@ import "../babylonSideEffects";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
+import { InterpDelay } from "../net/InterpDelay";
+import { RttFilter } from "../net/RttFilter";
 import { MAX_PLAYERS, PROTOCOL_VERSION } from "../net/protocol";
 import type { ServerMessage } from "../net/protocol";
 import { BotClient } from "../net/testing/BotClient";
@@ -679,7 +681,79 @@ const debugChannel: ScenarioFn = async (env, c) => {
   });
 };
 
+/** Pure checks of the client's RTT filter and interpolation-delay jitter buffer (no sockets). */
+const rttFilter: ScenarioFn = async (_env, c) => {
+  await sleep(0);
+  const f = new RttFilter();
+  let t = 0;
+  const feed = (rtt: number): number => f.add(rtt, (t += 500));
+  for (let i = 0; i < 6; i++) feed(5);
+  c.check("steady link: estimate is the sample", f.value() === 5, `${f.value()} ms`);
+  // a 3 s stall releases its pongs in one burst (same receipt time), RTTs 3000..500
+  let peak = 0;
+  t += 3000;
+  for (const r of [3000, 2500, 2000, 1500, 1000, 700, 500, 300]) peak = Math.max(peak, f.add(r, t));
+  c.check("stall burst of delayed pongs barely moves the estimate", peak < 30, `peak ${peak} ms`);
+  feed(5);
+  c.check("recovered at the next normal pong", f.value() < 10, `${f.value()} ms`);
+  // sustained step to 200 ms: adopted within ~2 s
+  let at = -1;
+  const t0 = t;
+  for (let i = 1; i <= 8 && at < 0; i++) if (feed(200) > 150) at = t - t0;
+  c.check("sustained step to 200 ms adopted within 2 s", at > 0 && at <= 2000, `after ${at} ms`);
+  // step down is immediate
+  feed(5);
+  c.check("drop back to 5 ms is immediate", f.value() === 5, `${f.value()} ms`);
+  // jitter spikes (single large samples among normal ones) are ignored
+  let maxSpike = 0;
+  for (let i = 0; i < 20; i++) maxSpike = Math.max(maxSpike, feed(i % 4 === 3 ? 400 : 8));
+  c.check("isolated spikes ignored", maxSpike <= 8, `max ${maxSpike} ms`);
+
+  // interpolation delay
+  const d = new InterpDelay();
+  let now = 0;
+  const frame = (): number => d.current((now += 16));
+  for (let i = 0; i < 300; i++) {
+    if (i % 2 === 0) d.onSnapshot(i * 2, i * 2 + 1.5, now);
+    frame();
+  }
+  c.check("clean link: delay stays at the base", d.current(now) === 6, `${d.current(now)} ticks`);
+  // snapshots now arrive 20 ticks late
+  let prev = d.current(now);
+  let maxRise = 0;
+  for (let i = 0; i < 120; i++) {
+    if (i % 2 === 0) d.onSnapshot(1000 + i * 2, 1000 + i * 2 + 20, now);
+    const v = frame();
+    maxRise = Math.max(maxRise, v - prev);
+    prev = v;
+  }
+  c.check("late snapshots raise the delay to cover them", prev >= 22 && prev <= 24.01, `${prev.toFixed(1)} ticks`);
+  c.check(
+    "the delay rises slower than the clock (render tick never rewinds)",
+    maxRise < 1,
+    `${maxRise.toFixed(2)} ticks/frame`,
+  );
+  // link recovers: falls back gradually (never a jump), near the base within ~7 s
+  let maxDrop = 0;
+  let last = d.current(now);
+  for (let i = 0; i < 400; i++) {
+    if (i % 2 === 0) d.onSnapshot(5000 + i * 2, 5000 + i * 2 + 1, now);
+    frame();
+    const v = d.current(now);
+    maxDrop = Math.max(maxDrop, last - v);
+    last = v;
+  }
+  const after = d.current(now);
+  c.check("after recovery the delay falls gradually", maxDrop <= 0.1, `${maxDrop.toFixed(3)} ticks/frame at most`);
+  c.check(
+    "after recovery the delay is back near the base",
+    after >= 6 && after <= 12,
+    `${after.toFixed(1)} ticks after ~6.7 s`,
+  );
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  rttFilter,
   authoritativeReplay,
   lossyLink,
   cheatAttempts,

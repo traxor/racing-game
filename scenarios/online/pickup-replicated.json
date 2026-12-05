@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "name": "pickup-replicated",
+  "description": "An autopilot bot is dropped 45 m before the test-oval item box (right straight, z = 60) at 100 km/h and drives through it: the box deactivates on the server, the bot is granted a missile, the box is active again after TUNING.pickup.respawnTime (4 s), and a useItem step fires the missile.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [
+    { "name": "Picker", "driver": "autopilot", "speedKmh": 100, "link": { "lagMs": 30, "jitterMs": 10 } },
+    { "name": "Bystander", "driver": "idle", "link": { "lagMs": 30, "jitterMs": 10 } }
+  ],
+  "duration": 14,
+  "steps": [
+    { "at": 0.5, "do": "teleport", "car": 1, "to": { "checkpoint": 0, "offset": 100 } },
+    { "at": 1, "do": "teleport", "car": 0, "to": { "checkpoint": 0, "offset": 150 }, "speedKmh": 100 },
+    { "at": 9, "do": "useItem", "car": 0 }
+  ],
+  "checks": [
+    { "name": "box is active before the pass", "at": 1.2, "path": "pickups.0.active", "op": "==", "value": true },
+    { "name": "bot holds nothing before the pass", "at": 1.2, "path": "racers.0.heldItem", "op": "!=", "value": "missile" },
+    { "name": "box taken (inactive) during respawn window", "at": 4.2, "path": "pickups.0.active", "op": "==", "value": false },
+    { "name": "bot holds a missile", "at": 4.2, "path": "racers.0.heldItem", "op": "==", "value": "missile" },
+    { "name": "box active again after respawnTime", "at": 8.5, "path": "pickups.0.active", "op": "==", "value": true },
+    { "name": "bot still holds the missile before firing", "at": 8.9, "path": "racers.0.heldItem", "op": "==", "value": "missile" },
+    { "name": "missile in flight after useItem", "at": 9.15, "path": "weapons", "op": ">=", "value": 1 },
+    { "name": "held item consumed", "at": 9.5, "path": "racers.0.heldItem", "op": "!=", "value": "missile" },
+    { "name": "no replica error blow-up", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 3] }
+  ]
+}

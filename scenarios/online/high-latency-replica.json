@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "name": "high-latency-replica",
+  "description": "The measuring bot (racer 0) sits on a steady 200 ms one-way + 40 ms jitter link for the whole race while two other cars autopilot on clean links. With a ~400 ms RTT the interpolated replica must still match the server pose at the same tick, snapshots keep coming at the full rate, and the server never skips ticks.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [
+    {
+      "name": "Far",
+      "driver": "autopilot",
+      "speedKmh": 90,
+      "link": {
+        "lagMs": 200,
+        "jitterMs": 40
+      }
+    },
+    {
+      "name": "NearA",
+      "driver": "autopilot",
+      "speedKmh": 110
+    },
+    {
+      "name": "NearB",
+      "driver": "autopilot",
+      "speedKmh": 120
+    }
+  ],
+  "duration": 14,
+  "steps": [],
+  "checks": [
+    {
+      "name": "RTT is the expected ~400 ms",
+      "at": 10,
+      "path": "net.0.rttMs",
+      "op": "between",
+      "value": [
+        330,
+        520
+      ]
+    },
+    {
+      "name": "replica error small despite the RTT (m) (measured ~2.6 once)",
+      "at": "end",
+      "path": "net.0.replicaErrorM",
+      "op": "between",
+      "value": [
+        0,
+        4
+      ]
+    },
+    {
+      "name": "snapshot rate",
+      "at": "end",
+      "path": "net.0.snapshotsPerSec",
+      "op": ">=",
+      "value": 25
+    },
+    {
+      "name": "no missing snapshot ticks seen",
+      "at": "end",
+      "path": "net.0.snapshotGaps",
+      "op": "==",
+      "value": 0
+    },
+    {
+      "name": "not kicked",
+      "at": "end",
+      "path": "net.0.kicked",
+      "op": "==",
+      "value": false
+    },
+    {
+      "name": "server never skipped ticks",
+      "at": "end",
+      "path": "server.tickGaps",
+      "op": "==",
+      "value": 0
+    },
+    {
+      "name": "cars racing (far car driving)",
+      "at": 10,
+      "path": "racers.0.speedKmh",
+      "op": ">",
+      "value": 40
+    },
+    {
+      "name": "others driving",
+      "at": 10,
+      "path": "racers.2.speedKmh",
+      "op": ">",
+      "value": 40
+    }
+  ]
+}

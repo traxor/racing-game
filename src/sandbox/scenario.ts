@@ -127,6 +127,8 @@ export interface NetProbe {
    *  car at the same tick, over all cars. Only measured where a replica runs (headless: the first non-viewer bot
    *  keeps an interpolation buffer). -1 = not measured (the browser sandbox): checks on it are skipped, not failed. */
   replicaErrorM: number;
+  /** Max interpolation delay (ticks) the measuring replica applied so far (absent where not measured). */
+  interpDelayMax?: number;
 }
 
 /** Server-side extras of an online run. */

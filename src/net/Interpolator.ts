@@ -121,12 +121,17 @@ export function blendClock(br: Bracket): BlendedClock {
   if (br.b) {
     const b = br.b.clock;
     if (a.phase === b.phase) {
-      return { phase: a.phase, countdown: lerp(a.countdown, b.countdown, br.t), raceTime: lerp(a.raceTime, b.raceTime, br.t) };
+      return {
+        phase: a.phase,
+        countdown: lerp(a.countdown, b.countdown, br.t),
+        raceTime: lerp(a.raceTime, b.raceTime, br.t),
+      };
     }
     return { ...a };
   }
   const dt = br.extrap / TICK_RATE;
-  if (a.phase === "countdown") return { phase: a.phase, countdown: Math.max(0, a.countdown - dt), raceTime: a.raceTime };
+  if (a.phase === "countdown")
+    return { phase: a.phase, countdown: Math.max(0, a.countdown - dt), raceTime: a.raceTime };
   if (a.phase === "racing") return { phase: a.phase, countdown: a.countdown, raceTime: a.raceTime + dt };
   return { ...a };
 }

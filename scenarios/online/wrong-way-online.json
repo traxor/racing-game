@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "name": "wrong-way-online",
+  "description": "Racer 0 (the viewer slot; a scripted bot headless) is put on the right straight facing against the driving direction (heading PI at x = 60, z = 100) and holds throttle: the wrong-way flag (racer 0's) must come up after TUNING.race.checkpoints.wrongWaySeconds (1.5 s) and clear again once it is turned round (teleported to 100 m past the start line facing forward). missedCheckpoint is not scenario-reachable: scenario teleports always resync the checkpoint state (keepRaceState is not exposed), so it is not tested here.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [
+    { "name": "Wrong", "driver": "script", "link": { "lagMs": 30, "jitterMs": 10 } },
+    { "name": "Other", "driver": "idle", "link": { "lagMs": 30, "jitterMs": 10 } }
+  ],
+  "duration": 12,
+  "steps": [
+    { "at": 0.2, "do": "teleport", "car": 1, "to": { "checkpoint": 0, "offset": 20 } },
+    { "at": 0.5, "do": "input", "car": 0, "input": { "throttle": 1 }, "seconds": 40 },
+    { "at": 1, "do": "teleport", "car": 0, "to": { "x": 60, "z": 100, "heading": 3.14159 } },
+    { "at": 7, "do": "teleport", "car": 0, "to": { "checkpoint": 0, "offset": 100 }, "speedKmh": 30 }
+  ],
+  "checks": [
+    { "name": "not wrong way at the start", "at": 0.9, "path": "wrongWay", "op": "==", "value": false },
+    { "name": "not yet wrong way right after the turn-around (needs 1.5 s)", "at": 1.5, "path": "wrongWay", "op": "==", "value": false },
+    { "name": "driving against the track: forward speed along heading", "at": 3, "path": "racers.0.speedKmh", "op": ">", "value": 20 },
+    { "name": "wrongWay raised", "at": 4, "path": "wrongWay", "op": "==", "value": true },
+    { "name": "still wrongWay just before the fix", "at": 6.8, "path": "wrongWay", "op": "==", "value": true },
+    { "name": "wrongWay cleared after turning round", "at": 10, "path": "wrongWay", "op": "==", "value": false },
+    { "name": "driving the right way afterwards", "at": 10, "path": "racers.0.speedKmh", "op": ">", "value": 40 },
+    { "name": "no replica trouble", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 3] }
+  ]
+}

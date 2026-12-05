@@ -1,0 +1,91 @@
+{
+  "format": 1,
+  "name": "disconnect-midrace",
+  "description": "Three autopilot bots race one lap on the test oval. One (racer 2) disconnects at 6 s. The server notices (client count 3 -> 2), the other two still finish the lap and the race ends for them despite the DNF, the disconnected racer never finishes, and the server never skips ticks.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 1,
+  "racers": [
+    {
+      "name": "A",
+      "driver": "autopilot",
+      "speedKmh": 130
+    },
+    {
+      "name": "B",
+      "driver": "autopilot",
+      "speedKmh": 130
+    },
+    {
+      "name": "Quitter",
+      "driver": "autopilot",
+      "speedKmh": 130
+    }
+  ],
+  "duration": 40,
+  "steps": [
+    {
+      "at": 6,
+      "do": "disconnect",
+      "racer": 2
+    }
+  ],
+  "checks": [
+    {
+      "name": "all three connected before",
+      "at": 5.5,
+      "path": "server.clients",
+      "op": "==",
+      "value": 3
+    },
+    {
+      "name": "server noticed the disconnect",
+      "at": 9,
+      "path": "server.clients",
+      "op": "==",
+      "value": 2
+    },
+    {
+      "name": "the quitter is flagged disconnected on its side",
+      "at": 9,
+      "path": "net.2.connected",
+      "op": "==",
+      "value": false
+    },
+    {
+      "name": "nobody finished yet at the disconnect",
+      "at": 6,
+      "path": "racers.0.finished",
+      "op": "==",
+      "value": false
+    },
+    {
+      "name": "A finishes",
+      "at": "end",
+      "path": "racers.0.finished",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "B finishes",
+      "at": "end",
+      "path": "racers.1.finished",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "the quitter never finishes",
+      "at": "end",
+      "path": "racers.2.finished",
+      "op": "==",
+      "value": false
+    },
+    {
+      "name": "server never skipped ticks",
+      "at": "end",
+      "path": "server.tickGaps",
+      "op": "==",
+      "value": 0
+    }
+  ]
+}

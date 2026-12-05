@@ -55,7 +55,8 @@ export function newScenario(mode: "offline" | "online", map: string): ScenarioDe
     name: "sandbox",
     mode,
     map,
-    laps: 1,
+    // online: the server ends the race once every racer finished, so give a sandbox session room (the server's max)
+    laps: mode === "online" ? 5 : 1,
     countdown: false,
     dummies: mode === "offline",
     racers:
@@ -257,6 +258,13 @@ export class SandboxController {
   emit(): void {
     for (const cb of [...this.listeners]) cb();
   }
+  /** Online: the server ended the race (every racer finished). The run stops here; Restart starts a new race. */
+  serverRaceOver(): void {
+    if (this.disposed) return;
+    this.runner?.stop();
+    this.say("The server ended the race (every racer finished). Press Restart for a new run.");
+  }
+
   say(msg: string): void {
     console.info("[sandbox]", msg);
     this.log.push(msg);

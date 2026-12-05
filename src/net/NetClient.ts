@@ -23,7 +23,10 @@ import type {
   ServerMessage,
 } from "./protocol";
 import type { DebugCommand } from "../sandbox/scenario";
+import { InterpDelay } from "./InterpDelay";
 import type { ReplicaSource } from "./replica";
+import { INTERP_DELAY_TICKS } from "./replica";
+import { RttFilter } from "./RttFilter";
 import type { Transport } from "./Transport";
 
 export interface NetClientEvents {
@@ -37,6 +40,8 @@ export interface NetClientEvents {
 
 export interface NetStats {
   rttMs: number;
+  /** Current interpolation delay in ticks (adaptive; base 6). */
+  interpDelay: number;
   /** Input lead in ticks (base from RTT + bonus from late inputs). */
   lead: number;
   leadBonus: number;
@@ -103,8 +108,11 @@ export class NetClient implements ReplicaSource {
   } | null = null;
 
   // time sync
-  private rtt = 100;
-  private haveRtt = false;
+  private readonly rttFilter = new RttFilter();
+  private readonly interp = new InterpDelay();
+  private get rtt(): number {
+    return this.rttFilter.value(100);
+  }
   private offset = 0; // serverTick = nowMs * TICK_RATE/1000 + offset
   private targetOffset = 0;
   private haveSync = false;
@@ -153,6 +161,9 @@ export class NetClient implements ReplicaSource {
   snapshots(): readonly NetSnapshot[] {
     return this.snaps;
   }
+  interpDelayTicks(): number {
+    return this.interp.current(this.now());
+  }
 
   // ------------------------------------------------------------------ state
 
@@ -186,6 +197,7 @@ export class NetClient implements ReplicaSource {
     const recent = this.recvTimes.filter((t) => now - t <= 2000);
     return {
       rttMs: this.rtt,
+      interpDelay: this.haveSync ? this.interp.current(now) : INTERP_DELAY_TICKS,
       lead: this.leadTicks(),
       leadBonus: this.leadBonus,
       late: this.lateSeen,
@@ -381,6 +393,7 @@ export class NetClient implements ReplicaSource {
     this.recvTimes = [];
     this.recent = [];
     this.nextInputTick = -1;
+    this.interp.reset();
     this.leadBonus = 0;
     this.lateSeen = 0;
     this._racing = true;
@@ -414,6 +427,7 @@ export class NetClient implements ReplicaSource {
       if (this.targetOffset < floor) this.targetOffset = floor;
       if (this.offset < floor) this.offset = floor;
     }
+    this.interp.onSnapshot(s.tick, (now * TICK_RATE) / 1000 + this.offset, now);
     // late inputs -> raise the lead
     if (s.ack.late > this.lateSeen) {
       this.leadBonus = Math.min(MAX_LEAD_BONUS, this.leadBonus + Math.min(4, s.ack.late - this.lateSeen) + 1);
@@ -426,12 +440,7 @@ export class NetClient implements ReplicaSource {
     if (typeof t !== "number" || typeof tick !== "number") return;
     if (t < this.syncEpoch) return;
     const rtt = Math.max(0, now - t);
-    if (!this.haveRtt) {
-      this.rtt = rtt;
-      this.haveRtt = true;
-    } else {
-      this.rtt += (rtt - this.rtt) * 0.2;
-    }
+    this.rttFilter.add(rtt, now);
     // server tick at receipt ≈ pong.tick + half the RTT
     const sampleOffset = tick + ((rtt / 2) * TICK_RATE) / 1000 - (now * TICK_RATE) / 1000;
     if (!this.syncedByPong) {

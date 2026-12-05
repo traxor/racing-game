@@ -1,0 +1,119 @@
+{
+  "format": 1,
+  "name": "silence-burst",
+  "description": "An autopilot bot sends nothing for 1 s (60 ticks, far beyond the 4-tick input redundancy) on the start straight, then resumes. It must not be dropped, late inputs after the resume stay bounded, the car keeps driving, and the other client's replica and snapshot rate are unaffected.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [
+    {
+      "name": "Watcher",
+      "driver": "autopilot",
+      "speedKmh": 90,
+      "link": {
+        "lagMs": 30,
+        "jitterMs": 10
+      }
+    },
+    {
+      "name": "Mute",
+      "driver": "autopilot",
+      "speedKmh": 90,
+      "link": {
+        "lagMs": 30,
+        "jitterMs": 10
+      }
+    }
+  ],
+  "duration": 14,
+  "steps": [
+    {
+      "at": 4,
+      "do": "silence",
+      "racer": 1,
+      "seconds": 1
+    }
+  ],
+  "checks": [
+    {
+      "name": "mute is driving before the burst",
+      "at": 3.9,
+      "path": "racers.1.speedKmh",
+      "op": ">",
+      "value": 40
+    },
+    {
+      "name": "mute not dropped after the burst",
+      "at": 6,
+      "path": "net.1.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "mute never kicked",
+      "at": "always",
+      "path": "net.1.kicked",
+      "op": "==",
+      "value": false
+    },
+    {
+      "name": "late inputs bounded",
+      "at": "end",
+      "path": "net.1.lateInputs",
+      "op": "<=",
+      "value": 30
+    },
+    {
+      "name": "mute still driving afterwards",
+      "at": 9,
+      "path": "racers.1.speedKmh",
+      "op": ">",
+      "value": 40
+    },
+    {
+      "name": "mute not wrecked",
+      "at": "end",
+      "path": "racers.1.wrecked",
+      "op": "==",
+      "value": false
+    },
+    {
+      "name": "mute keeps its health",
+      "at": "end",
+      "path": "racers.1.health",
+      "op": ">=",
+      "value": 90
+    },
+    {
+      "name": "watcher's replica unaffected (m)",
+      "at": "end",
+      "path": "net.0.replicaErrorM",
+      "op": "between",
+      "value": [
+        0,
+        3
+      ]
+    },
+    {
+      "name": "watcher snapshot rate",
+      "at": "end",
+      "path": "net.0.snapshotsPerSec",
+      "op": ">=",
+      "value": 27
+    },
+    {
+      "name": "both still connected",
+      "at": "end",
+      "path": "server.clients",
+      "op": "==",
+      "value": 2
+    },
+    {
+      "name": "server never skipped ticks",
+      "at": "end",
+      "path": "server.tickGaps",
+      "op": "==",
+      "value": 0
+    }
+  ]
+}

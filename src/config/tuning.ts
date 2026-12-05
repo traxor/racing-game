@@ -219,7 +219,9 @@ export const TUNING = {
     lift: 0.06, // m along the ground normal (paved pads are drawn 0.03 above their collider)
     maxSegments: 3000, // ring buffer size (quads, all cars)
     minSegmentLength: 0.4, // m the wheel moves before a new quad is added
-    breakDistance: 3, // m jump in one update that breaks the strip (teleport / respawn)
+    breakDistance: 3, // m jump in one update, beyond the distance the car's speed covers, that breaks the strip (teleport)
+    breakSpeedFactor: 1.5, // margin on speed x time since the last update (slow frames move fast cars metres)
+    maxFrameGap: 0.25, // s between updates beyond which strips break (a hitch leaves a gap, not a long chord)
     lifeSeconds: 8, // fully visible
     fadeSeconds: 4, // then fades to 0
     maxAlpha: 0.8,

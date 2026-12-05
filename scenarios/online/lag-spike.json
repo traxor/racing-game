@@ -1,0 +1,163 @@
+{
+  "format": 1,
+  "name": "lag-spike",
+  "description": "Two autopilot bots on a decent link. The measuring bot's link turns terrible (250 ms one-way, 80 ms jitter, 10% stalls of 300 ms) from 2 s to 8 s (the start straight, so the bot's delayed steering loop cannot run it off a corner; on a turn the lagged autopilot overshoots by 20-45 m, a rig effect), then goes clean. It must stay connected, the server must not skip ticks, its car must keep driving and making progress, the replica error stays bounded and late inputs stay limited.",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 3,
+  "racers": [
+    {
+      "name": "Spiky",
+      "driver": "autopilot",
+      "speedKmh": 100,
+      "link": {
+        "lagMs": 30,
+        "jitterMs": 10
+      }
+    },
+    {
+      "name": "Steady",
+      "driver": "autopilot",
+      "speedKmh": 100,
+      "link": {
+        "lagMs": 30,
+        "jitterMs": 10
+      }
+    }
+  ],
+  "duration": 24,
+  "steps": [
+    {
+      "at": 2,
+      "do": "link",
+      "racer": 0,
+      "link": {
+        "lagMs": 250,
+        "jitterMs": 80,
+        "stallProb": 0.1,
+        "stallMs": 300
+      }
+    },
+    {
+      "at": 8,
+      "do": "link",
+      "racer": 0,
+      "link": {
+        "lagMs": 0,
+        "jitterMs": 0
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "accelerating before the spike",
+      "at": 1.9,
+      "path": "racers.0.speedKmh",
+      "op": ">",
+      "value": 15
+    },
+    {
+      "name": "stays connected through the spike",
+      "at": 7.9,
+      "path": "net.0.connected",
+      "op": "==",
+      "value": true
+    },
+    {
+      "name": "never kicked",
+      "at": "always",
+      "path": "net.0.kicked",
+      "op": "==",
+      "value": false
+    },
+    {
+      "name": "car still driving at the end of the spike",
+      "at": 7.9,
+      "path": "racers.0.speedKmh",
+      "op": ">",
+      "value": 25
+    },
+    {
+      "name": "not wrecked during/after",
+      "at": "always",
+      "path": "racers.0.wrecked",
+      "op": "==",
+      "value": false
+    },
+    {
+      "name": "still near full health",
+      "at": "always",
+      "path": "racers.0.health",
+      "op": ">=",
+      "value": 90
+    },
+    {
+      "name": "back to sensible speed after recovery",
+      "at": 16,
+      "path": "racers.0.speedKmh",
+      "op": "between",
+      "value": [
+        60,
+        140
+      ]
+    },
+    {
+      "name": "lap progress made (about 0.6 of the first lap by the end)",
+      "at": "end",
+      "path": "progress",
+      "op": "between",
+      "value": [
+        0.4,
+        0.95
+      ]
+    },
+    {
+      "name": "late inputs bounded (measured 6..149 over runs)",
+      "at": "end",
+      "path": "net.0.lateInputs",
+      "op": "<=",
+      "value": 300
+    },
+    {
+      "name": "replica error bounded (measured 7 m with the adaptive interpolation delay, was 22..25 m with a fixed 6 ticks)",
+      "at": "end",
+      "path": "net.0.replicaErrorM",
+      "op": "between",
+      "value": [
+        0,
+        12
+      ]
+    },
+    {
+      "name": "the interpolation delay grew to cover the lag (max ticks, capped at 30)",
+      "at": "end",
+      "path": "net.0.interpDelayMax",
+      "op": "between",
+      "value": [
+        15,
+        30.01
+      ]
+    },
+    {
+      "name": "snapshot rate recovered",
+      "at": "end",
+      "path": "net.0.snapshotsPerSec",
+      "op": ">=",
+      "value": 25
+    },
+    {
+      "name": "server never skipped ticks",
+      "at": "end",
+      "path": "server.tickGaps",
+      "op": "==",
+      "value": 0
+    },
+    {
+      "name": "both clients still connected",
+      "at": "end",
+      "path": "server.clients",
+      "op": "==",
+      "value": 2
+    }
+  ]
+}

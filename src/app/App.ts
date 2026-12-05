@@ -215,12 +215,20 @@ export class App {
     this.engine.runRenderLoop(() => this.frame());
     this.wireWindow();
     if (opts.sandbox) {
-      await this.startRace({ mapId: opts.sandbox.def.map, laps: opts.sandbox.def.laps ?? 1, mode: "sandbox", sandbox: opts.sandbox });
+      await this.startRace({
+        mapId: opts.sandbox.def.map,
+        laps: opts.sandbox.def.laps ?? 1,
+        mode: "sandbox",
+        sandbox: opts.sandbox,
+      });
     } else if (opts.online) {
       this.showMenu("multiplayer");
       this.connectOnline(opts.online.url, opts.online.name).catch((e: unknown) => {
         console.error("[App] online connect failed", e);
-        this.dispatch({ type: "disconnected", message: e instanceof Error ? e.message : "Could not connect to the server." });
+        this.dispatch({
+          type: "disconnected",
+          message: e instanceof Error ? e.message : "Could not connect to the server.",
+        });
       });
     } else if (opts.skipMenu ?? false) {
       const wanted = opts.initialMapId ?? this._settings.lastMapId;
@@ -282,7 +290,8 @@ export class App {
     this._state = next;
     if (isMenu && !wasMenu) this.backdrop?.show(this.backdropMapId(next));
     else if (!isMenu && wasMenu) this.backdrop?.hide();
-    else if (next.kind === "lobby" && prev.kind === "lobby" && next.lobby.mapId !== prev.lobby.mapId) this.backdrop?.show(this.backdropMapId(next));
+    else if (next.kind === "lobby" && prev.kind === "lobby" && next.lobby.mapId !== prev.lobby.mapId)
+      this.backdrop?.show(this.backdropMapId(next));
     console.info("[App] state:", next.kind, "screen" in next ? next.screen : "");
     for (const cb of [...this.listeners]) cb(next);
   }
@@ -317,7 +326,8 @@ export class App {
       this.dropNet();
       this.startSandboxOnline(sandbox, token).catch((e: unknown) => {
         console.error("[App] online sandbox failed", e);
-        if (token === this.raceToken) this.handleDisconnect(e instanceof Error ? e.message : "Could not start the online sandbox.");
+        if (token === this.raceToken)
+          this.handleDisconnect(e instanceof Error ? e.message : "Could not start the online sandbox.");
       });
       return;
     }
@@ -417,7 +427,11 @@ export class App {
       if (sandbox) {
         // the sandbox always wraps the socket: the panel changes the viewer's link live
         const link = sandbox.def.racers[0]?.link;
-        this.sandboxLag = new LagTransport(ws, { lagMs: link?.lagMs ?? lag?.lagMs ?? 0, jitterMs: link?.jitterMs ?? lag?.jitterMs ?? 0, lossPercent: lag?.lossPercent ?? 0 });
+        this.sandboxLag = new LagTransport(ws, {
+          lagMs: link?.lagMs ?? lag?.lagMs ?? 0,
+          jitterMs: link?.jitterMs ?? lag?.jitterMs ?? 0,
+          lossPercent: lag?.lossPercent ?? 0,
+        });
         return this.sandboxLag;
       }
       return lag && (lag.lagMs > 0 || lag.jitterMs > 0 || lag.lossPercent > 0) ? new LagTransport(ws, lag) : ws;
@@ -426,9 +440,16 @@ export class App {
     this._net = net;
     this.netUnsubs = [
       net.on("lobby", (lobby) => this.onNetLobby(net, lobby)),
-      net.on("raceStart", () => void this.beginOnlineRace(net).catch((e) => console.error("[App] online race failed", e))),
+      net.on(
+        "raceStart",
+        () => void this.beginOnlineRace(net).catch((e) => console.error("[App] online race failed", e)),
+      ),
       net.on("result", (result) => {
-        if (this._net !== net || this.sandboxOnline) return;
+        if (this._net !== net) return;
+        if (this.sandboxOnline) {
+          this._sandbox?.serverRaceOver();
+          return;
+        }
         this.dispatch({ type: "finish", result });
       }),
       net.on("error", (e) => {
@@ -555,7 +576,13 @@ export class App {
     }
     this._session = session;
     if (sb && this.sandboxTarget) {
-      this._sandbox = new SandboxController({ app: this, session, setup: sb, canvas: this.canvas, online: this.sandboxTarget });
+      this._sandbox = new SandboxController({
+        app: this,
+        session,
+        setup: sb,
+        canvas: this.canvas,
+        online: this.sandboxTarget,
+      });
       this._sandbox.start();
     }
     this.wireWindow();

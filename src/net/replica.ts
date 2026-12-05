@@ -1,10 +1,10 @@
 // Contract between the network client (src/net/NetClient.ts) and a RaceSession in replica mode (lead-owned).
 // A replica session builds the same scene/track/cars as a local race but runs no gameplay sim: every frame it places
-// the cars from server snapshots interpolated INTERP_DELAY_TICKS behind the estimated server time, and derives all
+// the cars from server snapshots interpolated interpDelayTicks() (>= INTERP_DELAY_TICKS) behind the estimated server time, and derives all
 // cosmetics (skid marks, particles, missile visuals, explosions, HUD) from that replicated state.
 import type { NetRacer, NetSnapshot } from "./protocol";
 
-/** Remote state is shown this many ticks behind the estimated server tick (100 ms at 60 Hz): about three snapshot
+/** Minimum (base) delay: remote state is shown at least this many ticks behind the estimated server tick (100 ms at 60 Hz): about three snapshot
  *  intervals, so one lost/late snapshot does not stall interpolation. */
 export const INTERP_DELAY_TICKS = 6;
 /** With no newer snapshot, extrapolate from the last one at most this many ticks, then hold. */
@@ -23,4 +23,7 @@ export interface ReplicaSource {
    *  once in this list; consumers track the newest tick they processed (events/race states must be applied for every
    *  snapshot in order, even ones interpolation skips). */
   snapshots(): readonly NetSnapshot[];
+  /** Current interpolation delay in ticks (fractional, >= INTERP_DELAY_TICKS): adaptive jitter buffer (InterpDelay),
+   *  changes smoothly. Render at `serverTick() - interpDelayTicks()`. Call once per frame. */
+  interpDelayTicks(): number;
 }

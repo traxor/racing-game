@@ -9,7 +9,7 @@ import type { InputState } from "../../types";
 import { bracketSnapshots, blendCar } from "../Interpolator";
 import { INPUT_REDUNDANCY, PROTOCOL_VERSION, SNAPSHOT_EVERY, TICK_RATE, encode } from "../protocol";
 import type { ClientMessage, ErrorCode, NetCar, NetRacer, NetSnapshot, ServerMessage } from "../protocol";
-import { INTERP_DELAY_TICKS } from "../replica";
+import { InterpDelay } from "../InterpDelay";
 import { BotAutopilot } from "./BotAutopilot";
 import { CLEAN_LINK, LatentSocket, linkOptsFrom } from "./LatentSocket";
 import type { LinkOpts } from "./LatentSocket";
@@ -83,6 +83,9 @@ export class BotClient {
   private poseAt: PoseSource | null = null;
   private replicaSnaps: NetSnapshot[] = [];
   private replicaErr = -1;
+  private readonly interp = new InterpDelay();
+  /** Max interpolation delay (ticks) the replica measurement used. */
+  maxInterpDelay = 0;
   private readonly blendOut: NetCar = {
     p: [0, 0, 0],
     q: [0, 0, 0, 1],
@@ -223,11 +226,12 @@ export class BotClient {
       lateInputs: this.lastLateSeen,
       explosionsSeen: this.explosions,
       replicaErrorM: this.replicaErr,
+      interpDelayMax: this.maxInterpDelay,
     };
   }
 
   /** Starts measuring the replica error: from now on, ~60 times a second this client interpolates the cars of its
-   *  snapshots at (estimated server tick - INTERP_DELAY_TICKS) like a browser replica and compares them with the
+   *  snapshots at (estimated server tick - the adaptive InterpDelay) like a browser replica and compares them with the
    *  server's poses at that tick (`poseAt`). NetProbe.replicaErrorM is the maximum so far. Where the server pose
    *  jumps (a respawn) the client must show one side of the jump; a pose in between (a slide) counts as error. */
   enableReplica(poseAt: PoseSource): void {
@@ -240,7 +244,9 @@ export class BotClient {
     const est = this.estTick();
     const snaps = this.replicaSnaps;
     if (est === null || !this.poseAt || snaps.length < 2) return;
-    const T = est - INTERP_DELAY_TICKS;
+    const delay = this.interp.current(performance.now());
+    if (delay > this.maxInterpDelay) this.maxInterpDelay = delay;
+    const T = est - delay;
     const br = bracketSnapshots(snaps, T);
     if (!br || br.a.tick > T) return;
     const lo = Math.floor(T);
@@ -292,6 +298,7 @@ export class BotClient {
         this.samples = [];
         this.snapGaps = 0;
         this.replicaSnaps = [];
+        this.interp.reset();
         this.startClockSync();
         if (this.onRaceStart) void this.onRaceStart();
         break;
@@ -316,6 +323,8 @@ export class BotClient {
         for (const e of m.events) if (e.type === "explosion") this.explosions++;
         if (this.poseAt) {
           this.replicaSnaps.push(m);
+          const est = this.estTick();
+          if (est !== null) this.interp.onSnapshot(m.tick, est, performance.now());
           if (this.replicaSnaps.length > 90) this.replicaSnaps.shift();
         }
         if (m.ack.late > this.lastLateSeen) {

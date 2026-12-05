@@ -188,6 +188,8 @@ export class SkidMarks {
   /** Rut colour off the asphalt for this map's terrain. */
   private readonly soil: readonly number[];
   private head = 0;
+  /** Wall-clock ms of the previous update() (jump detection), or -1. */
+  private lastWall = -1;
   /** Segments that may still be visible (upper bound; scanned only while > 0). */
   private live = 0;
   private colorsDirty = false;
@@ -279,10 +281,18 @@ export class SkidMarks {
     if (this.disposed) return;
     const t = TUNING.skidMarks;
     let wrote = false;
+    // Wall-clock time since the previous update: replica cars move with the server's real time while the session's
+    // frame dt is capped, and a slow frame moves a fast car metres, so the jump test must allow for it.
+    const wall = performance.now();
+    const elapsed = this.lastWall < 0 ? 0 : Math.min(1, (wall - this.lastWall) / 1000);
+    this.lastWall = wall;
     for (let ci = 0; ci < this.cars.length; ci++) {
       const car = this.cars[ci]!;
       const strips = this.strips[ci]!;
       const slip = Math.abs(car.lateralSpeed);
+      // farther than the car could have travelled since the last update (with margin) = a teleport / respawn
+      // a hitch (a frame longer than maxFrameGap) leaves a gap rather than a long straight chord across a curve
+      const jump = elapsed > t.maxFrameGap ? 0 : t.breakDistance + (car.speedKmh / 3.6) * elapsed * t.breakSpeedFactor;
       const states = car.wheelStates;
       for (let wi = 0; wi < 4; wi++) {
         const s = strips[wi]!;
@@ -300,7 +310,7 @@ export class SkidMarks {
         if (!p && s.active && !car.wrecked && now - s.groundedAt < t.airGrace) continue;
         if (p) s.groundedAt = now;
         // a jump since the previous update (teleport / respawn) breaks the strip
-        if (p && s.seenValid && Vector3.DistanceSquared(p, s.seen) > t.breakDistance * t.breakDistance) this.breakStrip(s);
+        if (p && s.seenValid && Vector3.DistanceSquared(p, s.seen) > jump * jump) this.breakStrip(s);
         if (p) {
           s.seen.copyFrom(p);
           s.seenValid = true;
@@ -345,10 +355,11 @@ export class SkidMarks {
     for (let i = 0; i < this.max * 4; i++) this.colors[i * 4 + 3] = 0;
     this.head = 0;
     this.live = 0;
-    for (const strips of this.strips) for (const s of strips) {
-      this.breakStrip(s);
-      s.seenValid = false;
-    }
+    for (const strips of this.strips)
+      for (const s of strips) {
+        this.breakStrip(s);
+        s.seenValid = false;
+      }
     this.mesh.updateVerticesData(VertexBuffer.PositionKind, this.positions);
     this.mesh.updateVerticesData(VertexBuffer.ColorKind, this.colors);
     this.colorsDirty = false;
@@ -391,10 +402,18 @@ export class SkidMarks {
     this.head = (this.head + 1) % this.max;
     const o = i * 12;
     const P = this.positions;
-    P[o] = s.edgeL.x; P[o + 1] = s.edgeL.y; P[o + 2] = s.edgeL.z;
-    P[o + 3] = s.edgeR.x; P[o + 4] = s.edgeR.y; P[o + 5] = s.edgeR.z;
-    P[o + 6] = cur.x - side.x; P[o + 7] = cur.y - side.y; P[o + 8] = cur.z - side.z;
-    P[o + 9] = cur.x + side.x; P[o + 10] = cur.y + side.y; P[o + 11] = cur.z + side.z;
+    P[o] = s.edgeL.x;
+    P[o + 1] = s.edgeL.y;
+    P[o + 2] = s.edgeL.z;
+    P[o + 3] = s.edgeR.x;
+    P[o + 4] = s.edgeR.y;
+    P[o + 5] = s.edgeR.z;
+    P[o + 6] = cur.x - side.x;
+    P[o + 7] = cur.y - side.y;
+    P[o + 8] = cur.z - side.z;
+    P[o + 9] = cur.x + side.x;
+    P[o + 10] = cur.y + side.y;
+    P[o + 11] = cur.z + side.z;
     s.edgeL.set(P[o + 6]!, P[o + 7]!, P[o + 8]!);
     s.edgeR.set(P[o + 9]!, P[o + 10]!, P[o + 11]!);
     s.last.copyFrom(cur);
@@ -407,10 +426,14 @@ export class SkidMarks {
     const v1 = s.dist / tile;
     const U = this.uvs;
     const q = i * 8;
-    U[q] = u0; U[q + 1] = v0;
-    U[q + 2] = u1; U[q + 3] = v0;
-    U[q + 4] = u0; U[q + 5] = v1;
-    U[q + 6] = u1; U[q + 7] = v1;
+    U[q] = u0;
+    U[q + 1] = v0;
+    U[q + 2] = u1;
+    U[q + 3] = v0;
+    U[q + 4] = u0;
+    U[q + 5] = v1;
+    U[q + 6] = u1;
+    U[q + 7] = v1;
     if (s.dist > tile * 1000) s.dist -= tile * 1000; // keep v small (precision); the texture repeats
     const C = this.colors;
     for (let k = 0; k < 4; k++) {
@@ -465,5 +488,4 @@ export class SkidMarks {
       this.colorsDirty = false;
     }
   }
-
 }
