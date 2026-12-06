@@ -36,10 +36,10 @@ export interface Checkpoint {
   halfSpan: number;
 }
 
-/** A solid scenery object the cars collide with (tree trunk, rock, fallen log). Gameplay data:
+/** A solid object the cars collide with (tree trunk, rock, fallen log, city building). Gameplay data:
  *  identical headless and in the browser at every graphics setting. */
 export interface SolidObstacle {
-  kind: SceneryKind;
+  kind: SceneryKind | "building";
   x: number;
   /** Ground height at the base. */
   y: number;
@@ -50,7 +50,7 @@ export interface SolidObstacle {
   /** Fallen logs only: length along `heading` (capsule). */
   length?: number;
   heading?: number;
-  /** Rocks only: collider half-extent along `heading` (a box `radius` across x `halfAlong` along). */
+  /** Rocks and buildings: collider half-extent along `heading` (a box `radius` across x `halfAlong` along). */
   halfAlong?: number;
 }
 
@@ -84,7 +84,7 @@ export interface TrackLayout {
   /** Closed boundary contours (x, z), as built into the invisible wall: the outer loop and any
    *  inner islands (infields, lakes). */
   readonly boundary: readonly (readonly { x: number; z: number }[])[];
-  /** Solid trees/rocks inside the boundary (they have colliders). */
+  /** Solid trees/rocks inside the boundary and city buildings (they have colliders). */
   readonly obstacles: readonly SolidObstacle[];
 
   /** Nearest centreline point. Uses 3D distance, so where the road crosses itself (bridge) the

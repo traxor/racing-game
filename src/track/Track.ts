@@ -13,6 +13,7 @@ import type { MapDefinition, TrackPlacement } from "../maps/types";
 import { solidPlacement } from "../scenery/Placement";
 import type { Spot } from "../types";
 import { computeBoundary } from "./Boundary";
+import type { CityLayout } from "./City";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
 import { generateCheckpoints } from "./Checkpoints";
 import { allPickupPlacements } from "./placements";
@@ -62,6 +63,8 @@ export class Track implements TrackLayout {
   readonly checkpoints: Checkpoint[];
   readonly boundary: BoundaryContour[];
   readonly obstacles: SolidObstacle[];
+  /** City maps (MapDefinition.city): buildings, blockades, side streets and props (src/track/City.ts); else null. */
+  readonly city: CityLayout | null = null;
 
   private readonly spawnPlacement: TrackPlacement;
   private readonly builder: TrackBuilder;
@@ -93,6 +96,7 @@ export class Track implements TrackLayout {
       lite: opts.lite,
       colliders: opts.colliders,
       boundary: { contours: this.boundary, height: map.boundary.height ?? 8 },
+      kerbStyle: map.city ? "curb" : "rumble",
     });
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);

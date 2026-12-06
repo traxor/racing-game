@@ -44,6 +44,9 @@ export interface BuilderOptions {
   colliders?: boolean;
   /** Invisible boundary wall: contours (src/track/Boundary.ts) become tall thin WALL boxes. */
   boundary?: { contours: readonly BoundaryContour[]; height: number };
+  /** "rumble": red/white kerbs on the inside of tight curves (default). "curb": a raised 12 cm concrete curb along
+   *  both road edges (city maps). Visual only. */
+  kerbStyle?: "rumble" | "curb";
 }
 
 /** Boundary wall boxes: piece length, thickness (thick enough that a fast car cannot tunnel) and how far
