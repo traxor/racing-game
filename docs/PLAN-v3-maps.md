@@ -1,0 +1,291 @@
+# Plan v3: map variety, more items, ramps, city maps
+
+Builds on `docs/PLAN.md` and `docs/PLAN-v2.md` (tick order, conventions, scenario rules, contracts still apply).
+Goal: races with more choices per lap. Varying road widths give pinch points and overtaking zones, item rows give more
+frequent pickups, ramps let cars jump for air boxes, and two new city maps add a street-grid style of track.
+
+## What exists already (findings)
+- **Width per point is already supported.** `ControlPoint.halfWidth` flows through `TrackSpline.hw` into the road
+  mesh, kerbs, edge lines, bridges, terrain flattening, `distanceToRoad`, the boundary, checkpoint spans and the AI
+  (`RacingLine` limits, `HumanModel`, `Recovery` U-turn fit). No map uses it, and `roadDsl.buildRoad` cannot express it.
+- **Pickups** are single boxes (`MapDefinition.pickups: TrackPlacement[]`, about 3 per 3 km lap). Everything
+  downstream uses the flat `track.pickupSpots` list: `RaceSession`, AI `Perception`/`Combat`, the protocol's
+  `pickups: boolean[]`. Each `PickupBox` has its own mesh and material.
+- **Wheels raycast the Havok GROUND group** and ask `isRoadHit` whether they are on asphalt, so any static collider in
+  GROUND marked as road (`markRoadBody`) can be driven on, ramps included. Hard landings already cost HP
+  (`Damage`: "hit from below").
+- **Box obstacles exist**: `SolidObstacle` with `radius` + `halfAlong` + `heading` is a rotated box collider (rocks).
+  City buildings can use this, and AI `Hazards` and `Recovery` will see them for free.
+- **Self-crossing tracks** work through `bridges` ranges and 3D `nearest`.
+
+## Contracts (lead-owned; change these first, in one commit)
+`src/maps/types.ts`:
+```ts
+interface TrackPlacement { /* + */ height?: number }  // metres above the road surface (air boxes); default 0
+
+interface ItemRow {            // a row of boxes across the road, expanded into pickupSpots by Track
+  distance: number;
+  count: number;               // 2..5
+  spacing?: number;            // lateral metres between boxes, default 3.2; centred on `lateral`
+  lateral?: number;
+}
+
+interface RampSpec {
+  distance: number;            // arc distance of the ramp's lip
+  lateral: number;             // centre offset, + = right
+  width: number;               // across the road, metres
+  length: number;              // run-up length along the road
+  height: number;              // lip height above the road, metres (angle = atan(height / length))
+  kind: "kicker" | "table";    // table = kicker + flat top + down slope (no real flight, a hop)
+  airBox?: boolean;            // put a pickup at the flight apex for the design speed (TUNING.ramps.designSpeed)
+}
+
+interface MapDefinition {
+  /* + */ itemRows?: ItemRow[];
+  /* + */ ramps?: RampSpec[];
+  /* + */ city?: CitySpec;     // see City toolkit
+}
+interface TerrainSpec {
+  surface: "forest" | "canyon" | "grassland" | "city";
+  /* + */ channels?: { points: [number, number][]; halfWidth: number; depth: number }[]; // canals cut below waterLevel
+}
+```
+`src/maps/roadDsl.ts`: `RoadSpec.widths?: WidthSection[]` (`{ from, to, ramp, halfWidth }`, the same shape as
+`banks`; outside a section the map default applies). `buildRoad` writes `ControlPoint.halfWidth` and adds sample points
+at every section and ramp boundary, so a short narrow section cannot fall between two 20 m samples.
+
+`src/track/TrackLayout.ts`: `readonly ramps: readonly RampSpec[]` (resolved to world poses), and `heightAt` includes
+ramp tops. Teleport, deployables dropped on a ramp, contact shadows and AI ground queries then agree with the colliders.
+
+No protocol change: ramps and rows are static map data. The server builds the same `Track`, and `pickups: boolean[]`
+just gets longer (about 40 entries on the biggest map).
+
+## WP1: varying road width (existing asphalt maps)
+- DSL `widths` as above, plus a taper rule: `ramp >= 6 * |delta halfWidth|` (no visible kinks). A `unit:` check
+  enforces it for every map, and checks that every placement (spawn grid, pickups, rows, pads, dummies, ramps) lies
+  within `halfWidth - 1` of the centreline.
+- **Pinewood Ridge** (default 7):
+  - Start straight 9 (grid room, a first-corner fan-out).
+  - Bridge deck and the blind crest narrow to 5.5 (single-file pinch points).
+  - Hairpin braking zone and the hairpin itself widen to 11 (outside-line overtakes, a late-apex choice).
+  - Lakeside straight 8.
+- **Sunset Canyon** (default 8): a 5.5 m gorge between the canyon walls, sweepers widened to 10 to reward a wide
+  line, and a wide exit to the main straight.
+- **Test oval** stays unchanged: it is the baseline of the slice scenarios.
+- Visuals: edge lines and kerbs already follow `hw`. Add chevron taper markings where the width changes by more
+  than 2 m (road shader decal in `TrackShadingPlugin`, no new varyings). Optionally add paved run-off aprons outside the
+  widened hairpin (`terrain.paved` generalised to a road-relative band).
+- Re-baseline on purpose: `EXPECTED_PLACEMENT` (scenery follows `distanceToRoad`), `ai:` pace and lap-spread
+  expectations, `balance:` clean-lap spread (must stay at most 5% per map).
+- Done when: sim green after re-baselining, bots use the wide zones to pass (`ai:` pack race overtakes do not drop),
+  and a browser screenshot of each pinch point and wide zone.
+
+## WP2: more items
+- **Item rows**: `itemRows` are expanded in `Track` into `pickupSpots` (map order: rows in distance order, boxes left
+  to right), so AI, protocol and HUD code do not change.
+- **Target density**: about one row every 350 to 450 m, plus a few single boxes on risky lines (the inside of the
+  hairpin, the narrow bridge, ramp air boxes). Pinewood goes from 3 boxes to about 7 rows (around 25 boxes). Canyon is
+  similar. The oval gets 2 rows.
+- `TUNING.pickup.respawnTime` stays at 4 s at first. Revisit it after the balance run.
+- **Rendering**: one shared material plus thin instances for all boxes (40 separate materials would cost draw calls
+  and shader variants). The trigger height grows with `height` for air boxes.
+- **AI**: `Combat` already detours to boxes. Check that the detour choice still picks the nearest useful box in a row
+  and does not weave between rows. `perf:` must stay at most 1 ms per bot per tick.
+- **Balance**: more items means more fire per lap. Run `balance:` (expected-cost under fire) and `ai:` combat and pack
+  suites. If wrecks per race rise a lot, tune `TUNING.weapons` (roll shares or damage), not the box count.
+- Done when: sim green, `weapons:` and `balance:` within bounds, netsim green (longer `pickups` array), and a box row
+  visible in the browser on WebGPU and WebGL.
+
+## WP3: ramps and air boxes
+- **Geometry** (`src/track/Ramps.ts`, built by `TrackBuilder`):
+  - A wedge (kicker) or a table aligned with the road frame at `distance`.
+  - Static collider in GROUND, marked as road, so it counts as asphalt.
+  - Asphalt top with yellow/black edge paint, and solid sides. A car that hits the side gets a normal crash.
+  - Kickers sit on straights at least 120 m long. The landing zone (flight length at 1.3x design speed) must be
+    straight, flat or downhill, with no gate, pad or other ramp in it (`unit:` check).
+- **Flight maths** (pure, `src/track/rampFlight.ts`): launch speed and angle give the apex position and height, and
+  the landing distance. It places the air box (`airBox: true`) at the apex for `TUNING.ramps.designSpeed`
+  (about 110 km/h).
+  - `unit:` check: for every class, the band from minimum to top speed through the box trigger still passes
+    (the trigger is about 4 m tall for air boxes).
+- **Car in the air** (`TUNING.car.air`, `RaycastVehicle`):
+  - With no wheels grounded, add pitch/roll damping and a gentle self-levelling torque toward the road normal,
+    so cars land flat instead of nose-diving.
+  - No steering or drive force in the air; a small yaw input stays for feel.
+  - `CarState` already times airborne spells.
+- **Landing**: a landing after a ramp flight up to the design drop has no damage (a grace keyed on "left a ramp",
+  like the missile tumble grace). Overshooting, or landing off the road, uses the normal impact damage.
+- **Checkpoints**: no gate inside a flight zone (generated gates shift out of it), so `heightWindow` never misses a
+  car in the air.
+- **AI**:
+  - `RacingLine` and `SpeedProfile` treat a ramp as a feature: no braking into it, and a minimum speed when the line
+    goes over it.
+  - `Combat`/`Tactics` take the ramp only when they want the air box or the ramp is on the line; otherwise they
+    keep a lateral clearance.
+  - The controller holds the steer still in the air.
+  - `Recovery` already covers a missed landing (off-road rejoin, water).
+- **Placement on current maps**:
+  - Pinewood: a kicker on one side of the long downhill to the lake (s about 1500 to 1650) with an air box, and a
+    table on the 445 m west straight.
+  - Canyon: a kicker over a dry wash on the main straight, half the road wide, so the lap stays clean without it.
+  - Oval: one kicker off the racing line on the back straight, for testing only (its widths and items stay unchanged).
+- **Sim** (`ramps:` suite):
+  - Every ramp at design speed, for every class: lands upright on the road, takes no damage, collects the air box.
+  - At 60% of design speed: no wreck. Off-centre launch: no wreck.
+  - Bots that want the box take it.
+  - Determinism. A sandbox scenario per ramp kind.
+- Done when: the above suite passes, plus a browser check (screenshot sequence of a jump).
+
+## WP4: city toolkit (shared by both city maps)
+`CitySpec` (pure data):
+```ts
+interface CitySpec {
+  grid: { originX: number; originZ: number; angle: number; cell: number };  // street grid the blocks align to
+  sidewalk: number;                // metres from road edge to building line (about 4)
+  districts: { rect: [number, number, number, number]; style: "towers" | "midrise" | "warehouse" | "oldtown"; heightRange: [number, number] }[];
+  open?: { rect: [number, number, number, number]; kind: "park" | "plaza" }[];  // no buildings
+  seed?: number;
+}
+```
+- **Buildings** (`src/track/City.ts`, gameplay data like `Obstacles`):
+  - Every grid cell becomes a block, cut into seeded lots.
+  - A lot is dropped if any corner is closer than `sidewalk` to the road (`distanceToRoad`) or lies in an `open`
+    rect. That way curves and diagonal boulevards carve the blocks naturally.
+  - Each surviving lot is a `SolidObstacle` of kind `"building"` (box collider). It is identical headless and in the
+    browser, and AI `Hazards` see it.
+  - New `EXPECTED_PLACEMENT` entries cover it.
+- **Blockades**: the drivable area is the road plus the sidewalk; `boundary.distance` is about `sidewalk + 1`.
+  - Where the boundary contour cuts a side street (a grid line the route does not take), place a visible barricade
+    (jersey barriers, a construction fence, a parked truck), so the invisible wall is never invisible.
+  - The side street is drawn as paved ground for some 30 m beyond it, for depth.
+  - `barriers` becomes `boolean | { from; to }[]` so canal edges and expressway sections get concrete barriers and
+    city streets do not.
+- **Surface**: `surface: "city"` means the terrain is paved (sidewalks count as asphalt) except parks.
+  - Concrete sidewalk material, plus a raised 12 cm curb instead of rumble kerbs (a `TrackBuilder` kerb style).
+  - Crosswalk and lane-line decals at the fake intersections.
+- **Canals**: `terrain.channels` carve water channels (the existing `Water` shader). Bridges over them use the
+  existing `bridges` ranges (deck structure, carved terrain).
+- **Props**: all procedural and original, thin-instanced per 100 m chunk, decorative (no collider) unless behind the
+  sidewalk line.
+  - Streetlights (emissive heads, used at dusk), traffic lights at intersections, bollards, benches, trees in pits.
+  - Parked cars use our own procedural car bodies.
+- **Render**:
+  - Building meshes are merged per chunk with a facade material: CC0 facade and concrete textures via
+    `scripts/fetch-assets.mjs`, and a window grid from UVs with an emissive night mask.
+  - Test the facade material on WebGPU (16-varying limit with PBR + CSM + SSAO; read the first validation
+    warnings).
+  - Tall buildings in CSM are the main cost: cap their shadow-caster distance per quality, and cull per chunk.
+- **Theme**: a CC0 urban HDR (peak-clamped with `scripts/clamp-hdr.mjs`, sun measured with `hdr-sun.mjs`), golden
+  hour or dusk, light shafts between buildings.
+- **Done when**:
+  - A city test map builds headless (colliders) and in the browser.
+  - `lifecycle` has no leaks.
+  - The `benchmark()` frame time on medium is within 15% of Pinewood.
+  - The menu flyover does not clip into buildings.
+
+## WP5: city map 1, "Canal Quarter" (about 2.4 km, medium)
+A flat harbour district on a square grid, cut by two canals.
+- **Squared-off streets**: 90 degree corners at radius 14 to 18 m. A grid of 120 m blocks gives straights of
+  80 to 250 m.
+- **Width**: 5 m alleys through the old town, 8 m avenues, a 10 m quay boulevard.
+- **Curves**: the quay boulevard is a long sweeper (radius 180) along the harbour. There is a cobbled S-chicane through
+  a plaza (an `open` plaza rect), and a roundabout-style 270 degree loop around a fountain.
+- **Bridges**: two canal bridges.
+  - A drawbridge jump: half the road width is a raised bascule leaf (a kicker), the other half a normal bridge.
+    Jumping gives an air box; missing the landing means the canal, which counts as water damage and a respawn.
+- **Items**: about 7 rows, the drawbridge air box, and a box inside the roundabout.
+- **Blockades** at every side street. Concrete barriers along the canal edges.
+- Golden-hour theme (low warm sun, long shadows down the streets).
+
+## WP6: city map 2, "Skyline Loop" (about 3 km, hard)
+Downtown towers with an elevated expressway, as a figure eight.
+- **Streets**: the grid section in the towers district, with a diagonal avenue cutting the grid at 45 degrees (two
+  135 degree corners).
+- **Expressway**:
+  - A banked on-ramp spiral (270 degrees, bank 0.12) climbs to an elevated expressway (one long `bridges` range,
+    about 350 m, 9 m clearance) that crosses the street section below (crossover).
+  - Then a sweeping descent off-ramp back to street level.
+- **Width**: narrow 5.5 m on the spiral, 9 m on the expressway.
+- **Ramps**: a table ramp at the expressway's end for a downhill air box.
+- **Items**: about 8 rows.
+- Depends on WP3 (ramps) and the WP4 toolkit.
+- Tunnels are out of scope (lighting and terrain cut); possible later.
+- Runs at night: see WP6b.
+
+## WP6b: night lighting (Skyline Loop)
+The hard limit: real dynamic lights are expensive, and every extra light in a PBR material adds varyings and
+uniforms. WebGPU allows only 16 inter-stage varyings, and PBR + CSM + SSAO are already near that. A street with
+hundreds of lamps therefore can't use one real light per lamp. Plan: few real lights, plus baked and emissive tricks.
+
+- **Theme contract**: `EnvironmentTheme.night?: { moonIntensity; ambient; lampColor; windowLitShare }`.
+  - A CC0 night HDR, peak-clamped, used for the sky and a very dim IBL.
+  - The sun light becomes a weak cool moon light that still casts CSM shadows.
+  - Exposure and tonemapping are tuned for dark scenes.
+- **Street lamp light pools (baked)**:
+  - At track build time, rasterise every lamp's light falloff (and colour: sodium orange in old streets, cool white
+    LED downtown) into a world-xz light-map texture covering the map, at about 0.5 m per texel.
+  - `TrackShadingPlugin` (road, sidewalk, terrain) adds it as emissive-like irradiance, from the world position it
+    already has. No new varyings.
+  - Building facades sample the same map at their base for a lit-from-below falloff.
+  - Lamp heads are emissive meshes with bloom, plus a soft cone glow (additive camera-facing quads, fading with
+    fog).
+- **Windows**:
+  - The facade shader's window grid gets a seeded per-window lit/unlit mask: about 35% lit downtown, varied warm
+    and cool tints, and a few flickering TV-blue windows.
+  - Lobby floors are brighter. Rooftop aviation lights blink red on the towers.
+  - All of this is emissive in the facade material, so it costs no light count.
+- **Neon and signage**: emissive panels with our own invented names and shapes (no real brands). They are bloom
+  sources and sit near intersections.
+- **Car lights**:
+  - Car-body headlight and tail-light meshes go emissive at night; brake lights get brighter on brake input.
+  - The player car gets one real spot light (headlights, shadowless or low-res shadow). The nearest 2 to 3 other cars
+    get spot lights by distance to the camera; the rest show only emissive lenses plus a fake light pool decal
+    projected on the road.
+  - The headlight light count is capped per quality preset (`GraphicsConfig`: `nightCarLights` 0..4).
+- **Weapons and effects**: muzzle flashes, missile exhaust and explosions get short-lived point lights from a small
+  pool (at most 4, the oldest recycled).
+  - These matter much more at night: an explosion should light the street.
+  - The rest use the existing emissive particles, with more bloom.
+- **Wet look (optional, high/ultra)**: lower road roughness and puddle patches from a noise mask, so SSR and the
+  reflection probe pick up lamp and neon reflections. This is the biggest visual win at night; it is cosmetic only,
+  with no grip change.
+- **Evaluate first**: if Babylon 9's clustered light container works on both WebGPU and WebGL 2 within the varying
+  budget, use it for the effect lights and lamps near the camera instead of the pool. The baked light map remains
+  either way for distant streets and low presets.
+- **HUD/readability**: check that the missile warning, the item boxes (brighter emissive at night), the hazards
+  (oil, spikes, mines need a faint emissive edge or reflector so they read in the dark) and the minimap still read.
+- **Done when**:
+  - A fresh WebGPU load has no validation warnings with every night feature on.
+  - `benchmark()` on medium is within 15% of Pinewood; the low preset uses the light map plus emissive only.
+  - Screenshots: street level, expressway, an explosion lighting a street, headlights in an alley.
+
+## WP7: integration and verification
+- Register the maps in `src/maps/index.ts`, with menu cards and blurbs.
+- `npm run sim`:
+  - unit placement checks
+  - `ai:` pace/clean laps on both city maps (tight corners and narrow alleys are new for the line and recovery)
+  - `balance:` spread at most 5%, `cars:`, `ramps:`, `perf:` with every item active and 8 bots on Skyline Loop
+- `npm run netsim` with an online race on a city map.
+- Browser: WebGPU and WebGL fresh loads with no validation warnings, screenshots of each new feature, and
+  `benchmark()` on each new map.
+- Docs: `CLAUDE.md` status and layout, `docs/AI.md` (ramps, city), `docs/WEAPONS.md` (item rows and density).
+
+## Order and parallelism
+1. Contracts commit (lead).
+2. WP1, WP2 and WP4 can run in parallel (separate files: maps/roadDsl, pickups, track/City + scenery).
+3. WP3 after WP2 (air boxes use `height`).
+4. WP5 after WP3 and WP4; WP6 after WP5 (it reuses its tuning of the city look). The WP6b light-map baker and
+   the window mask can start alongside WP5, because they only need the WP4 lamp and facade data.
+5. WP7 last.
+
+Following the project's working pattern: implementers on cheaper subagents per WP, the lead reviews, runs the
+sim and browser checks, and owns the contracts.
+
+## Decisions (confirmed 2026-12-06)
+- **Test oval**: its width and items stay unchanged as the scenario baseline. It gets only the single test kicker,
+  placed off the racing line, so the slice scenarios stay valid.
+- **Item density**: about one row per 400 m, as planned.
+- **Ramps**: only where they fit naturally (Pinewood x2, Canyon x1, oval x1 for testing, the two city set pieces).
+  No ramp is added just to have one.
+- **City maps**: both. Canal Quarter is golden hour. Skyline Loop is a **night race** with lamp, window and
+  headlight lighting (WP6b).
