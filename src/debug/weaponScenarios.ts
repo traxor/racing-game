@@ -620,7 +620,7 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
           yaws.push(car.yawRate);
           slips.push(car.slipAngle);
         }
-        return { yaws, slips, maxYaw, maxSlip, oiled, dHeading: car.heading - h0, hp: hp(d, 0) };
+        return { yaws, slips, maxYaw, maxSlip, oiled, dHeading: car.heading - h0, hp: hp(d, 0), x: car.position.x, z: car.position.z };
       });
     const norm = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
     const straightControl = await pass(null, 0);
@@ -628,8 +628,9 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     const straightRight = await pass(3.5, 0);
     r.range("control straight: no yaw at all", Math.abs(norm(straightControl.dHeading)), 0, 0.001);
     r.equal("one side: the two left wheels were in oil", straightLeft.oiled, 2);
-    r.ok("one side, straight: a kick to the left", norm(straightLeft.dHeading) < -0.005, norm(straightLeft.dHeading).toFixed(4), "< -0.005");
-    r.ok("the other side kicks the other way", norm(straightRight.dHeading) > 0.005, norm(straightRight.dHeading).toFixed(4), "> 0.005");
+    // measured 0.172 rad after 2 s with no steering input (was 0.015 with the first slick): a twitch the driver has to catch
+    r.ok("one side, straight: a clear kick to the left (>= 0.15 rad without input)", norm(straightLeft.dHeading) < -0.15, norm(straightLeft.dHeading).toFixed(4), "< -0.15");
+    r.ok("the other side kicks the other way", norm(straightRight.dHeading) > 0.15, norm(straightRight.dHeading).toFixed(4), "> 0.15");
     r.equal("no damage from oil", straightLeft.hp, MAXHP);
     const control = await pass(null, 0.3, 24);
     const left = await pass(-3.5, 0.3, 24);
@@ -638,11 +639,16 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     // deviation from the control run, tick by tick (the runs are identical until the first wheel meets the oil)
     const dev = (a: number[], b: number[]): number => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i]!)), 0);
     const yawDev = Math.max(dev(left.yaws, control.yaws), dev(right.yaws, control.yaws));
-    r.ok("turning: a one-sided slick changes the yaw rate by more than 0.1 rad/s", yawDev > 0.1, yawDev.toFixed(3), "> 0.1");
+    r.ok("turning: a one-sided slick changes the yaw rate by more than 0.25 rad/s", yawDev > 0.25, yawDev.toFixed(3), "> 0.25 (measured 0.32 / 0.59)");
+    const sideDev = Math.max(Math.hypot(left.x - control.x, left.z - control.z), Math.hypot(right.x - control.x, right.z - control.z));
+    r.ok("turning: a one-sided slick moves the car 5 m off the control path in 2 s", sideDev > 5, sideDev.toFixed(2), "> 5 (measured 6.9 / 8)");
     r.equal("all four wheels were in oil", all.oiled, 4);
     const slipDev = dev(all.slips, control.slips);
     const yawDevAll = dev(all.yaws, control.yaws);
-    r.ok("all four wheels: yaw and slip depart from the control", yawDevAll > 0.1 && slipDev > 0.005, `${yawDevAll.toFixed(3)} / ${slipDev.toFixed(4)}`, "yaw > 0.1, slip > 0.005");
+    r.ok("all four wheels: yaw and slip depart from the control", yawDevAll > 0.3 && slipDev > 0.03, `${yawDevAll.toFixed(3)} / ${slipDev.toFixed(4)}`, "yaw > 0.3, slip > 0.03 (measured 0.38 / 0.036)");
+    const allDev = Math.hypot(all.x - control.x, all.z - control.z);
+    r.ok("all four wheels: a visible slide, the car ends 8 m off the control path", allDev > 8, allDev.toFixed(2), "> 8 (measured 11.1)");
+    r.ok("all four wheels: and its heading is 0.2 rad off the control's", Math.abs(norm(all.dHeading - control.dHeading)) > 0.2, norm(all.dHeading - control.dHeading).toFixed(3), "> 0.2 (measured 0.256)");
     r.ok("no oil on the control run", control.oiled === 0);
   });
 
@@ -742,9 +748,11 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
         minSpeed = Math.min(minSpeed, car.forwardSpeed);
       }
       const maxDev = Math.hypot(b.position.x - x0, b.position.z - z0);
-      r.ok("the car was slowed or stopped by the block", minSpeed < 38 * 0.85, minSpeed.toFixed(2), "< 32.3 (38 m/s in; a 400 kg block is shoved, not a wall)");
-      r.ok("it took crash damage", MAXHP - hp(d, 0) > 0.5, (MAXHP - hp(d, 0)).toFixed(2), "> 0.5");
-      r.ok("the barrier was shoved", maxDev > 1, maxDev.toFixed(2), "> 1 m");
+      r.ok("the car lost at least 45% of its speed to the block", minSpeed < 38 * 0.55, minSpeed.toFixed(2), "< 20.9 (38 m/s in; measured about 18 m/s right after the hit, then it stops)");
+      const lost = MAXHP - hp(d, 0);
+      r.range("crash damage is a hard hit, not a wreck (a wall at this speed would wreck)", lost, 15, 75);
+      r.ok("the barrier was shoved a little", maxDev > 1, maxDev.toFixed(2), "> 1 m");
+      r.ok("but it stays close: a block, not a toy (throttle held for 4 s)", maxDev <= 20, maxDev.toFixed(2), "<= 20 m");
       r.ok("the barrier is still a live prop", session.barrierList.length === 1 && Number.isFinite(b.position.y));
       r.ok("it neither fell through nor took off", Math.abs(b.position.y - spotOf(session, 0, 0).y) < 3, b.position.y.toFixed(2), "near the road");
       r.ok("nobody is wrecked", !d.snapshot().racers[0]!.wrecked);

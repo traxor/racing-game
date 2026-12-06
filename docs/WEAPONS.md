@@ -1,7 +1,7 @@
 # Weapons v3 plan: arsenal, car mounts, deployables
 
-Status: phases 1 (framework), 2 (missile family), 3 (gatling + visible roof mounts), 4 (bumper shields) and 5
-(deployables) are done; phase 6 (balance and polish) is next. Decided: every weapon and addon comes from item boxes on the track
+Status: **complete** (phases 1 to 6 done: framework, missile family, gatling + visible roof mounts, bumper shields,
+deployables, balance and polish). Decided: every weapon and addon comes from item boxes on the track
 (a random item, weighted by race position); there is no garage loadout. Two item buttons, **Primary fire** and
 **Secondary fire**. Expands the single homing missile (`weapons/HomingMissile.ts`, `pickups/ItemTypes.ts`)
 into a full combat roster: more missile types (homing, dumb-fire, rear-firing, swarm), a gatling cannon, bumper
@@ -46,9 +46,9 @@ Working names; numbers are first drafts for `TUNING.weapons`, tuned by the `weap
 
 | Item | Behaviour |
 |---|---|
-| **Oil slick** | Spreads a 6 m disc on the ground behind the car over 0.3 s; lasts 18 s. A wheel whose contact point is in it gets `oilGripMul` (0.25) lateral grip and mu, so one side in = a yaw kick, all four = a slide. No damage. |
+| **Oil slick** | Spreads a 7 m disc on the ground behind the car over 0.3 s; lasts 18 s. A wheel whose contact point is in it gets `gripMul` (0.1) grip and keeps part of the loss for 1.2 s after (`OilyTyres`), so one side in = a clear yaw kick (about 0.17 rad at 30 m/s), all four = a slide. No damage. |
 | **Spike strip** | 5 m strip across the road, lasts 15 s or until 3 cars cross it. Each wheel rolling over it takes puncture damage (+45 to that wheel part, reusing the wheel damage handling in `vehicle/Damage.ts`). |
-| **Barrier** | A procedural crash barrier block (2.5 × 0.9 × 0.8 m, 400 kg) dropped behind the car: a dynamic Havok body that cars hit and push. Despawns after 20 s or when knocked far off the road. Normal crash damage applies. |
+| **Barrier** | A procedural crash barrier block (2.5 × 0.9 × 0.8 m, 1200 kg) dropped behind the car: a dynamic Havok body that stops a car (a 38 m/s hit loses over half the speed) and moves only about 13 m. Despawns after 20 s or when knocked far off the road. Normal crash damage applies. |
 | **Proximity mine** (stretch) | Arms after 1 s, triggers when a car is within 2.5 m: blast like a Seeker hit, splash. Lasts 30 s. |
 | **Flares** | Countermeasure, not a hazard: breaks the lock of every missile currently homing on the car (they fly on straight). Bots and players fire it when warned. 2 charges. |
 
@@ -233,14 +233,64 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
    marks (oil black, spikes grey, barrier white, mine red). AI: `docs/AI.md` "Deployables". Scenarios: `weapons:oilSpinsCar`,
    `oilOwnerGrace`, `spikesPuncture`, `barrierBlocks`, `barrierDespawns`, `mineTriggers`, `hazardsExpire`, all deployables in
    `weapons:determinismAll`; `unit: hazards ...`, `unit: bot hazard awareness`; `ai:` drop / avoid / barrier lap.
-6. **Balance and polish.** Roll weights by position, `balance:` and `perf:` passes, online scenarios, docs
-   (`docs/AI.md`, `docs/PLAN.md` tick order, CLAUDE.md status).
-   Open items carried into this phase: (a) the 8-bot pack race's pile-up check (`ai: pack race`, pinewood seed 4242)
-   flips with small changes to the item stream (the shield roll weights were lowered to [0.3, 0.6] / [0.7, 0.3] to keep
-   it green) — make the check robust to item variety (several seeds, a rate rather than one race) instead of tuning
-   weights to one seed; (b) no netsim scenario exercises shields online yet; (c) a replica's shield seconds reset only on
-   an HP increase, so a refresh at full HP leaves the client HUD timer stale; (d) netsim `class-mixed` failed once
-   ("all four moving" 46.9 km/h, random grid seed) and passed on rerun — find out whether it is a start-contact flake.
+6. **Balance and polish (done).**
+   - **Roll weights** (`TUNING.weapons.roll`, `rollShares` in `weapons/rollWeights.ts`): defensive = rearguard, flares, oil,
+     spikes, barrier, mine, tail-gunner; offensive = missile, hornet, gatling, darts, ramplate. Final weights (leader, last):
+     missile [0.9, 1.6], darts [1, 1], tailgunner [0.9, 0.3], hornet [0.6, 1.5], flares [1.2, 0.7], gatling [0.9, 1.3],
+     ramplate [0.6, 1.1], rearguard [1.4, 0.6], oil [1.0, 0.5], spikes [0.8, 0.4], barrier [0.5, 0.45], mine [0.5, 0.4]
+     (the shields went back up from [0.3, 0.6] / [0.7, 0.3] once the pack checks stopped depending on one seed). Share of
+     rolls in an 8-car race (`unit: weapons roll shares` holds the bands):
+
+     | Position | Defensive | Offensive |
+     |---|---|---|
+     | Leader (1st) | 61.2% | 38.8% |
+     | Mid-pack (4th/5th) | 47.9% | 52.1% |
+     | Last (8th) | 34.0% | 66.0% |
+
+   - **Oil matters now:** radius 3.5 m (7 m across), `gripMul` 0.1, plus a per-wheel residual (`OilyTyres` in
+     `race/GroundHazards.ts`, pure state: a wheel that was in the slick keeps `1 - (1 - gripMul) * level` of its grip, the level
+     falls linearly to 0 over `residualS` = 1.2 s after leaving it, `clearOily` on a respawn). Measured at 30 m/s on the oval:
+     a one-sided straight pass turns the car by 0.163 to 0.172 rad with no input (was 0.015 with the first slick); all four
+     wheels in a turn leave the car 10.7 to 11.1 m off the control path with a heading about 0.25 rad off (yaw rate deviation
+     0.31 to 0.59 rad/s). `weapons:oilSpinsCar` thresholds: straight kick > 0.15 rad, one-sided turn yaw dev > 0.25 and path
+     dev > 5 m, all four yaw dev > 0.3, slip dev > 0.03, path dev > 8 m, heading dev > 0.2. A radius-4 slick blocked too much
+     road in the pack races, hence 3.5.
+   - **Barrier blocks now:** 1200 kg, friction 3, restitution 0.05, damping 3 / 4. A 38 m/s hit (throttle held) drops the car
+     from about 40.6 to 18.2 m/s at the impact (a 55% loss), costs about 55 HP (a wall hit at that speed would wreck, the
+     range check is 15..75 HP) and the block is shoved about 12.8 m in 4 s (the check allows at most 20 m).
+     `weapons:barrierBlocks` asserts min speed < 55% of the entry speed, damage 15..75, shove 1..20 m.
+   - **Balance** (`balance:` expected cost under fire, `carScenarios.damageSources`, `balanceMath.classAttackCost`): the
+     damage sources per class are the Seeker (measured mean hit), darts, hornet, gatling bursts, mines, spikes, barrier and
+     ram, weighted by their roll share over an 8-car field (about 4 attacks per lap). Expected lap seconds under fire
+     (striker / bulwark / wasp / lance): oval 35.96 / 35.41 / 36.34 / 37.05, Pinewood 79.19 / 80.04 / 81.17 / 79.78, canyon
+     81.32 / 82.23 / 84.48 / 80.72 (every spread inside 5%, no class dominates). Cost per attack (s): 29.89 / 26.83 / 27.11 /
+     31.12; chip damage (gatling, darts, hornet, spikes, mines) is 82.6% / 64.3% / 90.5% / 83.4% of the HP pool; a gatling
+     burst takes 15.1% / 11.9% / 16.3% / 15.3%: the Bulwark shrugs chip damage off, the Lance fears the gatling. Class changes in
+     `TUNING.carClasses`: bulwark `maxHealth` 120 -> 112, `armor` 0.9, `partResist` 0.75; wasp `maxHealth` 76 -> 84,
+     `armor` 0.88, `partResist` 1.1; lance `maxHealth` 97 -> 103, `armor` 1.25 -> 1.05, `partResist` 1.0 (effective HP
+     124 / 100 / 95 / 98 for bulwark / striker / wasp / lance). The saved scenarios `class-roster`, `class-ram` and online
+     `class-mixed` follow the new pools.
+   - **Pack checks no longer depend on one seed.** A jam is at least 3 racers below 20 km/h continuously for longer than
+     `JAM_CONFIG.maxS` (8 s), not counting the 3 s after a weapon hit on any of them (`debug/jamTracker.ts`, `unit: pack
+     jam metric`). It runs on several grid seeds per map; the old "cars below 20 km/h at one instant" metric stays in the no-items
+     control. A guard proves the metric still catches a genuinely stuck pack (a wall of barriers across the road: a 37.1 s
+     jam). In the suite (seeds 4242 / 3 / 4 per map) the longest jam is 0 s on the oval and canyon, 1.3 / 1.5 / 6.5 s on Pinewood
+     (the old instant count there: 4 / 3 / 4 cars against a limit of 2, which is what failed on seed 3; seed 4's 6.5 s is
+     queued cars shoving a wedged car, see `docs/AI.md` known limits; a wider sample of 26 races also had Pinewood seed 2 at 2.9 s). Real AI bugs fixed on the way (`Tactics`): a stale
+     `pullCap` after a despawned barrier left a bot crawling at 8 km/h; a bot standing inside a freshly dropped slick
+     emergency-braked to a stop (`hardSep`: only hard obstacles trigger an emergency); `Recovery` idle detection keeps counting
+     through a shove smaller than `idleBumpM`; bots do not drop a barrier a racer on the line could not react to
+     (`deployBarrierReactS`). A wreck within 5 s of a weapon hit counts as a weapon wreck.
+   - **Online:** the shield's remaining seconds are now on the wire (`NetCar.sl`, tenths of a second `[front, rear]`, present
+     while a shield is mounted; a replica takes it over and counts down from it only when absent), so a refresh at full
+     HP updates the client HUD timer. Netsim scenarios `gatling-replicated`, `shield-replicated`, `shield-refresh-replicated`,
+     `hazards-replicated` (the bot clients' `NetProbe` gained `eventsSeen`, `replicaHp/Flags/Loadout/ShieldLeft/Heat/
+     Firing/GunTarget`, `replicaHazards`, `replicaBarrierMoveM`; a scenario's `gridSeed` now pins the online grid too).
+     Open item (d): `class-mixed` is a start-contact flake of the random grid (lance at 47 and 67 km/h after 6 s in two of 12
+     runs, 105 to 122 km/h otherwise); the scenario now pins `gridSeed` 2 (5 reruns at 118 to 120 km/h).
+   - **perf:** a new case with 8 bots, gatlings refilled, 10 live ground hazards and 3 barriers on Pinewood for 20 s:
+     0.029 ms mean per bot per tick (p99 0.18 ms; limit 1 ms), whole sim tick 0.47 ms mean (budget 16.7 ms).
+   - **Docs:** `docs/PLAN.md` tick order rewritten to what `RaceSession.tick` does, `docs/AI.md`, CLAUDE.md status.
 
 ## Decisions
 

@@ -19,6 +19,7 @@ export async function startServer(opts: {
   host: string;
   log?: (msg: string) => void;
   recordInputs?: boolean;
+  gridSeed?: number;
   onRaceEnd?: GameServerOptions["onRaceEnd"];
   onTick?: GameServerOptions["onTick"];
   /** Enable the debug channel (loopback peers only unless `trust` says otherwise). */
@@ -32,6 +33,7 @@ export async function startServer(opts: {
     wasmBinary: opts.wasmBinary,
     log: opts.log ?? ((m) => console.log(`[server] ${m}`)),
     recordInputs: opts.recordInputs,
+    gridSeed: opts.gridSeed,
     onRaceEnd: opts.onRaceEnd,
     onTick: opts.onTick,
     debug: opts.debug,

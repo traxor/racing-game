@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "name": "shield-refresh-replicated",
+  "description": "A ram plate on a parked car counts down on the client from the wire's seconds-left; a second plate pickup at full hit points refreshes its life, and the client's countdown jumps back up with it.",
+  "mode": "online",
+  "map": "test-oval",
+  "racers": [
+    { "name": "Idle", "driver": "idle", "link": { "lagMs": 30, "jitterMs": 10 } }
+  ],
+  "duration": 16,
+  "steps": [
+    { "at": 0.3, "do": "item", "car": 0, "item": "ramplate" },
+    { "at": 13.5, "do": "item", "car": 0, "item": "ramplate" }
+  ],
+  "checks": [
+    { "name": "a fresh plate: about 25 s on the client", "at": 1.0, "path": "net.0.replicaShieldLeft.0.0", "op": "between", "value": [230, 250] },
+    { "name": "counting down: under 13 s left at 13.2 s", "at": 13.2, "path": "net.0.replicaShieldLeft.0.0", "op": "between", "value": [80, 130] },
+    { "name": "the refresh at full hit points reaches the client HUD timer", "at": 14.5, "path": "net.0.replicaShieldLeft.0.0", "op": "between", "value": [220, 250] },
+    { "name": "hit points are still full", "at": "end", "path": "net.0.replicaLoadout.0.3", "op": "==", "value": 60 }
+  ]
+}

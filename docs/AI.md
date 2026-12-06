@@ -83,7 +83,9 @@ most `deployLineM` ("a similar line"). Where: oil and spikes want a braking zone
 `deployCornerM` ahead) or a narrow road (`deployNarrowHalfM`); the barrier wants a straight (|steer| < `straightSteer`, no
 corner near); the mine goes at once. After `itemPatienceS` plus the reaction time any of them goes anyway. The leader keeps the
 item until a chaser shows up; a bot further back also unloads it at a racer within `deployFarM` behind after `deployHoldCapS`
-(so a held item does not sit for the whole race). The press is the Secondary button (`pressingSecondary`, shared with
+(so a held item does not sit for the whole race). A barrier is only dropped when a racer on the line could not reach it within `deployBarrierReactS` (1.2 s at its speed, at
+least `deployBarrierMinSpeedMs`): a block dropped on a chaser is a wall, not a hazard; the unload path obeys the same
+rule. The press is the Secondary button (`pressingSecondary`, shared with
 flares); `counts.deployed` and `counts.byItem[id]` count the drops.
 
 **Avoiding** (`HazardAwareness`, `WorldView` hazard arrays, `Tactics.addHazards`): the session fills the world view with
@@ -92,11 +94,13 @@ a hazard at once: it must have been inside the see range (`TUNING.ai.hazards.see
 expert 130 m) for the reaction time plus an extra delay (`extraDelayS`: easy 0.5 s, expert 0), and some are missed outright
 until `closeNoticeM` (8 m: too late to steer round) with a chance `missChance` (easy 35%, expert 0) decided by a seeded
 hash of bot index and hazard id (no RNG, same outcome every run). A bot knows its own drops. Known hazards enter the
-Tactics scratch as stopped virtual cars (id `count + k`, the footprint of the hazard as extents: oil radius 3 m, mine
+Tactics scratch as stopped virtual cars (id `count + k`, the footprint of the hazard as extents: oil radius 3.5 m, mine
 2.5 m, spikes 0.3 x 2.5 m, barrier 2.5 x 0.8 m by its yaw to the road), so the existing path check (`evalSep`) and avoid
 search steer round them with no new logic. Oil, spikes and mines are "soft": never a follow lead, never an emergency, never a
 stopped car for the pull-out logic (the bot steers round and otherwise drives on, even through one if the road has no
-room). A barrier is hard, like a parked car (follow cap, overtake round it on either side: both sides are tried, and the
+room). A bot standing inside a soft hazard (a slick dropped under it) is not in an emergency: `Tactics` tracks the hard
+separation (`hardSep`) apart, so only a hard obstacle (a car, a barrier) brakes it to a stop. `pullCap` is reset whenever
+the lead is gone, so a barrier that despawns leaves no stale crawl speed. A barrier is hard, like a parked car (follow cap, overtake round it on either side: both sides are tried, and the
 pass is given up when a later-noticed neighbour blocks the chosen side). A bot that hits a barrier it missed recovers by
 the existing `Recovery` (unstuck / rejoin). Known limit: three barriers side by side across half the road with the middle
 one missed make a hard bot stop, creep and recover for about 80 s (the lap is still finished); a realistic single or
@@ -118,10 +122,10 @@ through), `a bot gets past barriers and finishes the lap` (a row of three on the
 | `ai: recovery scenarios`, `damaged cars` | each recovery state gets back racing; damaged laps stay near the undamaged one |
 | `ai: idle car on the grid` | one parked external car + 3 hard bots, 24 grid seeds on the oval (every one that used to jam) + 8 on Pinewood, started with the countdown like the server: every bot > 40 km/h at 8 s, no contact, no wreck |
 | `ai: combat`, `lone bot takes boxes and pads` | fires only with a lock (never at dummies or wrecks), boxes and pads taken |
-| `ai: pack race ...` (4 variants) | 8 bots: finish, contacts, pile-ups, overtakes, other grid seeds, items off control, determinism |
+| `ai: pack race ...` (5 variants) | 8 bots: finish, contacts, overtakes, other grid seeds, determinism. Jam metric (`debug/jamTracker.ts`): at least 3 racers under 20 km/h for longer than 8 s (the 3 s after a weapon hit do not count) fails; max and mean slow cars and the longest jam are reported per seed. The no-items control keeps the old instant pile-up count; the barrier-wall control proves the metric catches a stuck pack (37.1 s jam) |
 | `ai: bots drop the rear deployables`, `steer round a known slick`, `gets past barriers` | see "Deployables" |
 | `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each roof item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet, Gatling: presses, hold ticks and hits all > 0); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
-| `perf: bot cost` | mean ms per bot per tick (fails above 1 ms; ~0.02 measured) |
+| `perf: bot cost` (3 cases) | mean ms per bot per tick (fails above 1 ms): plain ~0.02, gatling on every bot ~0.03, every item kind active (gatlings, 10 hazards, 3 barriers) ~0.03 with the whole sim tick ~0.5 ms |
 
 The pace, band, damage and clean-lap runs set `BotDriver.combatOff` so a box detour or a boost does not blur the lap
 time; human-likeness and all pack races run with combat on. Online: `netsim` covers `setBots`, server bots and `botMsPerTick`.
@@ -151,6 +155,9 @@ dummy lane changes; the checks run on those lines. The pack races are sensitive 
 Probe: `node scripts/run-ts.mjs scripts/probes/aiIdleStart.ts <map> <seedFrom> <seedTo> [traceSeed]`.
 
 ## Known limits
+
+- A wedged car is shoved by the cars queued behind it, and a stopped car 3 m off the lane still counts as "in the lane" for
+  the followers (`findLead` margin): Pinewood grid seed 4 shows a 6.5 s jam (limit 8 s) after a barrier drop. Not fixed.
 
 - No slipstream mechanic, so following closely gives no speed gain and the overtake is a plain lane change.
 - The missile dodge (a weave when a missile homes close) has no scenario that proves it works.

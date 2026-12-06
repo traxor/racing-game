@@ -43,6 +43,7 @@ export class OnlineTarget implements ScenarioTarget {
       port: 0,
       host: "127.0.0.1",
       debug: true,
+      ...(def.gridSeed === undefined ? {} : { gridSeed: def.gridSeed }),
       log: env.verbose ? (m) => console.log(`    [server] ${m}`) : () => {},
     });
     const bots: BotClient[] = [];

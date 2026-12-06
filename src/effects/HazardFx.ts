@@ -9,6 +9,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { FresnelParameters } from "@babylonjs/core/Materials/fresnelParameters";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
@@ -194,6 +195,16 @@ export class HazardFx {
     m.diffuseColor = new Color3(0.03, 0.03, 0.04);
     m.specularColor = new Color3(0.9, 0.92, 1);
     m.specularPower = 90;
+    // a sheen of the sky at grazing angles (fresnel), so the slick reads as wet oil, not as a shadow
+    if (scene.environmentTexture) {
+      m.reflectionTexture = scene.environmentTexture;
+      m.reflectionFresnelParameters = new FresnelParameters({
+        bias: 0.02,
+        power: 4,
+        leftColor: new Color3(0.3, 0.27, 0.32),
+        rightColor: new Color3(0.01, 0.01, 0.012),
+      });
+    }
     m.alpha = 1;
     m.zOffset = -3;
     m.backFaceCulling = false;

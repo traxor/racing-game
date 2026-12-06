@@ -539,7 +539,7 @@ export class Car {
    * effects read, the display flags (boosting/drifting/braking), health, held item, and the wheel rays (probe) so
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
-  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh">, dt: number): void {
+  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl">, dt: number): void {
     const q = this.root.rotationQuaternion as Quaternion;
     this.root.position.set(s.p[0], s.p[1], s.p[2]);
     q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
@@ -567,12 +567,18 @@ export class Car {
     if (wrecked) this.hp.wreckLeft = this.hp.wrecked ? Math.max(0, this.hp.wreckLeft - dt) : TUNING.damage.wreckSeconds;
     else this.hp.wreckLeft = 0;
     this.hp.wrecked = wrecked;
-    // a shield's life is not on the wire: keep counting it down here, refresh it when its hit points go up
+    // a shield's seconds left ride in `sl` (tenths); without it, count the old value down here
     const prevShield = [this.loadout.front, this.loadout.rear];
     decodeLoadout(s.ld, this.loadout);
     [this.loadout.front, this.loadout.rear].forEach((cur, i) => {
+      if (cur === null || !isShield(cur)) return;
+      const wire = s.sl?.[i];
+      if (wire !== undefined && wire > 0) {
+        cur.ttl = wire / 10;
+        return;
+      }
       const prev = prevShield[i]!;
-      if (cur === null || !isShield(cur) || prev === null || prev.id !== cur.id || cur.hp > prev.hp) return;
+      if (prev === null || prev.id !== cur.id || cur.hp > prev.hp) return;
       cur.ttl = Math.max(0.01, prev.ttl - dt);
     });
     // gatling: the flags say whether it fires, which way it aims and whether it is overheated (the session slews the yaw)

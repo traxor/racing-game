@@ -492,6 +492,7 @@ export class Combat {
     const range = lerp2(C.deployRangeM, this.skill.aggression);
     let chaser = false;
     let farBehind = false;
+    let unfair = false;
     for (let j = 0; j < f.count && j < traffic.world.racers; j++) {
       if (j === me || f.wrecked[j] === 1) continue;
       let rel = f.s[j]! - f.s[me]!;
@@ -500,10 +501,18 @@ export class Combat {
       if (behind <= 0) continue;
       if (behind <= C.deployFarM) farBehind = true;
       if (behind >= C.deployMinM && behind <= range && Math.abs(f.d[j]! - f.d[me]!) <= C.deployLineM) chaser = true;
+      // a barrier is a wall (1200 kg): never dropped in front of a car on this line that could not see and steer round it in
+      // time (a trap at 0.8 s wedged the pack behind the first car to hit it), also when the bot only unloads it
+      if (
+        id === "barrier" &&
+        Math.abs(f.d[j]! - f.d[me]!) <= C.deployLineM &&
+        behind / Math.max(f.vAlong[j]!, C.deployBarrierMinSpeedMs) < C.deployBarrierReactS
+      )
+        unfair = true;
     }
     const leader = f.racePos[me] === 1;
     const unload = !leader && farBehind && this.deployHeld >= Math.round(C.deployHoldCapS / TUNING.sim.fixedDt);
-    if (!chaser && !unload) {
+    if ((!chaser && !unload) || unfair) {
       this.deploySeen = 0;
       return;
     }

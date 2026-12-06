@@ -172,6 +172,8 @@ export class RecoveryMachine {
   private onT = 0;
   private stuckT = 0;
   private idleT = 0;
+  private idleX = 0;
+  private idleZ = 0;
   private boxedT = 0;
   /** The car has been near the line since the last respawn / start (a grid spot far from the racing line is not an error). */
   private lineArmed = false;
@@ -301,10 +303,17 @@ export class RecoveryMachine {
         this.stuckT = s.speedKmh < C.stuckKmh && s.throttleCmd > C.stuckThrottle ? this.stuckT + dt : 0;
         if (this.stuckT >= C.stuckSeconds) stuck = true;
         // not throttling although the profile wants to go: held by traffic (a dummy or stopped car in the lane)
-        this.idleT =
-          s.speedKmh < C.stuckKmh && s.throttleCmd <= C.stuckThrottle && s.intentMs > C.idleIntentMs
-            ? this.idleT + dt
-            : 0;
+        const idleNow = s.throttleCmd <= C.stuckThrottle && s.intentMs > C.idleIntentMs;
+        if (idleNow && s.speedKmh < C.stuckKmh) {
+          if (this.idleT === 0) {
+            this.idleX = s.x;
+            this.idleZ = s.z;
+          }
+          this.idleT += dt;
+        } else if (idleNow && this.idleT > 0 && Math.hypot(s.x - this.idleX, s.z - this.idleZ) < C.idleBumpM) {
+          // a shove from the car queuing behind is not progress: the count goes on while the car has not moved
+          this.idleT += dt;
+        } else this.idleT = 0;
         // ... or held right behind a car that has stayed stopped (a grid slot behind a parked car): back off at once
         this.boxedT = s.boxedIn !== 0 && this.idleT > 0 ? this.boxedT + dt : 0;
         if (this.idleT >= C.idleSeconds || this.boxedT >= C.boxedInSeconds) stuck = true;

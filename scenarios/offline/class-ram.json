@@ -16,8 +16,8 @@
     { "at": 0, "do": "input", "car": 1, "input": { "throttle": 0.3 }, "seconds": 3 }
   ],
   "checks": [
-    { "name": "wasp unhurt before the crash", "at": 0.05, "path": "racers.1.health", "op": "==", "value": 76 },
-    { "name": "bulwark unhurt before the crash", "at": 0.05, "path": "racers.0.health", "op": "==", "value": 120 },
+    { "name": "wasp unhurt before the crash", "at": 0.05, "path": "racers.1.health", "op": "==", "value": 84 },
+    { "name": "bulwark unhurt before the crash", "at": 0.05, "path": "racers.0.health", "op": "==", "value": 112 },
     { "name": "the wasp lost 28..56 HP", "at": 2.5, "path": "racers.1.health", "op": "between", "value": [20, 48] },
     { "name": "the bulwark lost 10..30 HP, under the wasp (loss about 41)", "at": 2.5, "path": "racers.0.health", "op": "between", "value": [90, 110] },
     { "name": "nobody wrecked", "at": 2.5, "path": "racers.1.wrecked", "op": "==", "value": false }

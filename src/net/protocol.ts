@@ -139,6 +139,9 @@ export interface NetCar {
   gt?: number;
   /** Gatling heat in percent, integer 0..100 (only while a gatling is mounted; drives the HUD bar). */
   gh?: number;
+  /** Shield seconds left in tenths, `[front, rear]` (integers; only present while a shield is mounted). Lets a replica
+   *  refresh its countdown (a refresh at full hit points leaves `ld` unchanged). */
+  sl?: [number, number];
 }
 
 /**
@@ -159,6 +162,14 @@ export function encodeLoadout(l: Loadout): NetLoadout {
     l.rear ? l.rear.id : null,
     l.rear ? (itemMeta(l.rear.id).shield ? Math.ceil(l.rear.hp) : l.rear.charges) : 0,
   ];
+}
+
+/** Shield seconds left per bumper slot in tenths (0 for a non-shield or empty slot), or undefined when no shield. */
+export function encodeShieldLeft(l: Loadout): [number, number] | undefined {
+  const t = (m: Loadout["front"]): number => (m && itemMeta(m.id).shield ? Math.max(1, Math.ceil(m.ttl * 10)) : 0);
+  const a = t(l.front);
+  const b = t(l.rear);
+  return a || b ? [a, b] : undefined;
 }
 
 function isItemId(x: unknown): x is ItemId {

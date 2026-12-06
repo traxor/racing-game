@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "gatling-replicated",
+  "description": "A racer mounts a gatling and holds fire at a parked car 30 m ahead: the firing flag, the aim target and the heat reach the measuring client, bullet hits arrive as events and the victim's HP drops on the server and on the client.",
+  "mode": "online",
+  "map": "test-oval",
+  "racers": [
+    { "name": "Gunner", "driver": "script", "link": { "lagMs": 30, "jitterMs": 10 } },
+    { "name": "Target", "driver": "idle", "link": { "lagMs": 30, "jitterMs": 10 } }
+  ],
+  "duration": 6,
+  "steps": [
+    { "at": 0.5, "do": "teleport", "car": 1, "to": { "checkpoint": 0, "offset": 120 } },
+    { "at": 0.5, "do": "teleport", "car": 0, "to": { "checkpoint": 0, "offset": 90 } },
+    { "at": 0.5, "do": "item", "car": 0, "item": "gatling" },
+    { "at": 1.0, "do": "input", "car": 0, "input": { "useItem": true }, "seconds": 2.5 }
+  ],
+  "checks": [
+    { "name": "the target is unhurt before the burst", "at": 0.9, "path": "racers.1.health", "op": "==", "value": 100 },
+    { "name": "the client sees the gatling on the roof", "at": 0.9, "path": "net.0.replicaLoadout.0.0", "op": "==", "value": "gatling" },
+    { "name": "the firing flag reaches the client", "at": 2.5, "path": "net.0.replicaFiring.0", "op": "==", "value": true },
+    { "name": "the turret aims at the target (racer 1)", "at": 2.5, "path": "net.0.replicaGunTarget.0", "op": "==", "value": 1 },
+    { "name": "the gatling heats up on the client", "at": 2.5, "path": "net.0.replicaHeat.0", "op": ">", "value": 0 },
+    { "name": "the target is shot on the server", "at": "end", "path": "racers.1.health", "op": "<", "value": 95 },
+    { "name": "the client sees the victim's HP drop", "at": "end", "path": "net.0.replicaHp.1", "op": "<", "value": 95 },
+    { "name": "bullet hits arrive as events", "at": "end", "path": "net.0.eventsSeen.bulletHit", "op": ">=", "value": 5 },
+    { "name": "the firing flag clears after the burst", "at": "end", "path": "net.0.replicaFiring.0", "op": "==", "value": false },
+    { "name": "the gunner keeps its health", "at": "end", "path": "racers.0.health", "op": "==", "value": 100 }
+  ]
+}

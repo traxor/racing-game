@@ -78,17 +78,34 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
 
 `scene.physicsEnabled = false`; `RaceSession.tick()` advances one fixed step of `TUNING.sim.fixedDt`:
 
-1. resolve player input (autopilot > debug override > `Input.poll()`; neutral in headless)
-2. per racer, while racing and not wrecked: item buttons -> `routeItemInput` (`pickups/ItemTypes.ts`): the rising
-   edge of `useItem` (Primary fire) presses the roof item, of `useSecondary` the rear item (`onPress(aim)`, aim
-   "back" while `lookBack` is held; a returned `true` uses a charge), held buttons call `onHold`, releases
-   `onRelease`; then `tickItems` (cooldowns, lifetimes, `tick` hooks); `reset` -> put the car back on
-   the track at the nearest waypoint. (Phase 2+: projectiles/hitscan after the physics step, hazards vs wheels,
-   shields inside `Car.applyHit`: see `docs/WEAPONS.md` section 2.)
-3. `car.update(dt, input)` for every car (dummies get `NEUTRAL_INPUT`) — applies forces
-4. `pickup.update(dt)`, `boostPad.update(dt)`, each weapon `update(dt)`; dispose weapons that are `done`
-5. physics step: `(scene.getPhysicsEngine() as any)._step(dt)` (Havok syncs bodies to nodes)
-6. `car.postPhysics()` for every car, `raceManager.update(dt)`, `time += dt`, `tick++`
+0. `restorePhysicsPose()` on every car (undoes a render-interpolated pose, no-op otherwise)
+1. input: the bots' traffic view is captured and every bot brain runs (`Traffic.capture`, `captureWorld`: cars, boxes,
+   missiles, hazards and barriers as the bots see them); then each racer's input is resolved (autopilot > debug override >
+   `Input.poll()` / bot / network input; neutral in headless)
+2. per racer, while racing and not wrecked: item buttons -> `routeItemInput` (`pickups/ItemTypes.ts`, `weapons/loadout.ts`):
+   the rising edge of `useItem` (Primary fire) presses the roof item, of `useSecondary` the rear item (`onPress(aim)`,
+   aim "back" while `lookBack` is held; a returned `true` uses a charge), held buttons call `onHold`, releases
+   `onRelease`; then `tickItems` (cooldowns, shield lifetimes, `tick` hooks). **The gatling fires here**: its spin-up,
+   heat, turret slew and hitscan rounds (`weapons/gatling.ts`) run in `tickItems` against the car poses the last physics
+   step left, and hit damage is applied at once. `reset` -> put the car back on the track
+3. `car.update(dt, input)` for every car (dummies get `NEUTRAL_INPUT`): applies the forces. The per-wheel grip multiplier
+   the oil residual wrote last tick (`OilyTyres`, `race/GroundHazards.ts`) goes into `RaycastVehicle.update`
+4. `pickup.update(dt)` (a car in reach takes the box), `boostPad.update(dt)`, each weapon `update(dt)` (missiles, darts,
+   hornets, tail-gunner shots move, test their contacts and explode), `barrier.update(dt)` (ageing); dispose weapons
+   that are `done`
+5. physics step: `stepPhysics` (Havok syncs bodies to nodes), car-vs-car, car-vs-world and car-vs-barrier contacts included
+6. post: `car.postPhysics(dt)` for every car (crash damage, the ram plate's damage transfer and shove, bumper shields
+   absorbing hits), then `stepHazards`: barriers cache their pose and despawn (ttl, off the road, fell), ground hazards
+   age, every car's four wheel contacts are tested against oil / spikes / mines (oil writes the grip multipliers for the
+   next tick, spikes puncture wheels, a mine goes off), then `drainShields` (queues `shieldHit` / `shieldBreak` events),
+   wreck respawns, `clock.advance`, `raceManager.update(dt)` (laps, gates, positions), `time += dt`, `tick++`,
+   `checkFinish`
+
+The order the weapons plan wrote down was items -> physics prep -> Havok -> projectiles/hitscan -> hazards vs wheels ->
+damage/shields -> pickups -> race manager. The code differs in two places, on purpose: missiles and the gatling resolve
+their hits *before* the physics step (steps 2 and 4, against last tick's poses, which the bots also see), and pickups are
+taken in step 4, not after the step. Everything that needs the new contact data (crash damage, shields, hazards vs wheels)
+is after the step. Ground hazards act with one tick of latency on the grip (written in 6, used in 3 of the next tick).
 
 The browser render loop gets a vsync-aligned frame time from `FrameClock` (`src/app/FrameClock.ts`),
 accumulates it in `SimLoop` and runs 0..4 ticks per frame (when `realtime` is on). Then it places each

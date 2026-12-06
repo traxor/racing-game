@@ -1,0 +1,159 @@
+{
+  "format": 1,
+  "name": "hazards-replicated",
+  "description": "A racer drops oil, spikes and a barrier: they appear in the client's snapshots (deploy events too), a car rammed into the barrier moves its pose on the client, and the oil and spikes expire and disappear.",
+  "mode": "online",
+  "map": "test-oval",
+  "racers": [
+    {
+      "name": "Dropper",
+      "driver": "script",
+      "link": {
+        "lagMs": 30,
+        "jitterMs": 10
+      }
+    },
+    {
+      "name": "Rammer",
+      "driver": "script",
+      "link": {
+        "lagMs": 30,
+        "jitterMs": 10
+      }
+    }
+  ],
+  "duration": 22,
+  "steps": [
+    {
+      "at": 0.3,
+      "do": "teleport",
+      "car": 0,
+      "to": {
+        "checkpoint": 0,
+        "offset": 120
+      }
+    },
+    {
+      "at": 0.3,
+      "do": "teleport",
+      "car": 1,
+      "to": {
+        "checkpoint": 0,
+        "offset": 20
+      }
+    },
+    {
+      "at": 0.5,
+      "do": "item",
+      "car": 0,
+      "item": "oil"
+    },
+    {
+      "at": 1.0,
+      "do": "useItem",
+      "car": 0,
+      "button": "secondary"
+    },
+    {
+      "at": 1.5,
+      "do": "item",
+      "car": 0,
+      "item": "spikes"
+    },
+    {
+      "at": 2.0,
+      "do": "useItem",
+      "car": 0,
+      "button": "secondary"
+    },
+    {
+      "at": 2.5,
+      "do": "item",
+      "car": 0,
+      "item": "barrier"
+    },
+    {
+      "at": 3.0,
+      "do": "useItem",
+      "car": 0,
+      "button": "secondary"
+    },
+    {
+      "at": 4.0,
+      "do": "teleport",
+      "car": 1,
+      "to": {
+        "checkpoint": 0,
+        "offset": 70
+      },
+      "speedKmh": 110
+    },
+    {
+      "at": 4.0,
+      "do": "input",
+      "car": 1,
+      "input": {
+        "throttle": 0.3
+      },
+      "seconds": 3
+    }
+  ],
+  "checks": [
+    {
+      "name": "no hazards before the drops",
+      "at": 0.8,
+      "path": "net.0.replicaHazards.oil",
+      "op": "==",
+      "value": 0
+    },
+    {
+      "name": "the oil slick is in the client's snapshot",
+      "at": 3.8,
+      "path": "net.0.replicaHazards.oil",
+      "op": "==",
+      "value": 1
+    },
+    {
+      "name": "the spike strip is in the client's snapshot",
+      "at": 3.8,
+      "path": "net.0.replicaHazards.spikes",
+      "op": "==",
+      "value": 1
+    },
+    {
+      "name": "the barrier is in the client's snapshot",
+      "at": 3.8,
+      "path": "net.0.replicaHazards.barrier",
+      "op": "==",
+      "value": 1
+    },
+    {
+      "name": "deploy events arrived",
+      "at": 3.8,
+      "path": "net.0.eventsSeen.deploy",
+      "op": ">=",
+      "value": 3
+    },
+    {
+      "name": "the rammed barrier moved on the client",
+      "at": 9,
+      "path": "net.0.replicaBarrierMoveM",
+      "op": ">",
+      "value": 1
+    },
+    {
+      "name": "the oil expired and left the snapshots",
+      "at": "end",
+      "path": "net.0.replicaHazards.oil",
+      "op": "==",
+      "value": 0
+    },
+    {
+      "name": "the spikes expired and left the snapshots",
+      "at": "end",
+      "path": "net.0.replicaHazards.spikes",
+      "op": "==",
+      "value": 0
+    }
+  ]
+}

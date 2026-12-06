@@ -73,6 +73,8 @@ export interface GameServerOptions {
   engine: AbstractEngine;
   wasmBinary: ArrayBuffer;
   log?: (msg: string) => void;
+  /** Fixed start-grid seed for every race (scenarios); absent = a random one per race. */
+  gridSeed?: number;
   /** Record applied inputs of every race (netsim). */
   recordInputs?: boolean;
   /** Called when a race ended (finished or aborted), before the lobby is announced. */
@@ -611,7 +613,7 @@ export class GameServer {
     // bots race after the humans (racer order); the start grid is shuffled by gridSeed
     for (const b of this.botSeats)
       players.push({ id: b.id, name: b.name, carClass: b.carClass, color: b.color, bot: b.difficulty });
-    const gridSeed = Math.floor(Math.random() * 0x100000000);
+    const gridSeed = this.opts.gridSeed ?? Math.floor(Math.random() * 0x100000000);
     this.log(
       `race starting: ${this.mapId}, ${this.laps} laps, ${members.length} players, ${this.botSeats.length} bots`,
     );

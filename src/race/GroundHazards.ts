@@ -129,6 +129,26 @@ export function segmentHitsRect(
   return slab(a0, a1 - a0, halfAlong) && slab(c0, c1 - c0, halfAcross);
 }
 
+/** Per-wheel "oily tyres" (pure): 1 while the wheel is in a slick, then decaying to 0 over TUNING.weapons.oil.residualS. The wheel's
+ *  grip multiplier is 1 - (1 - gripMul) * level, so it stays at gripMul inside the slick and recovers linearly afterwards. */
+export class OilyTyres {
+  readonly level = [0, 0, 0, 0];
+
+  step(inSlick: readonly boolean[], dt: number): void {
+    const decay = dt / Math.max(1e-6, TUNING.weapons.oil.residualS);
+    for (let w = 0; w < 4; w++) this.level[w] = inSlick[w] ? 1 : Math.max(0, this.level[w]! - decay);
+  }
+
+  multiplier(w: number): number {
+    const l = this.level[w]!;
+    return l >= 1 ? TUNING.weapons.oil.gripMul : l <= 0 ? 1 : 1 - (1 - TUNING.weapons.oil.gripMul) * l;
+  }
+
+  reset(): void {
+    this.level.fill(0);
+  }
+}
+
 /** Current radius of an oil slick: it spreads in linearly over TUNING.weapons.oil.spreadS. */
 export function oilRadiusAt(h: Pick<GroundHazard, "radius" | "age">): number {
   const s = TUNING.weapons.oil.spreadS;
@@ -167,6 +187,7 @@ export class GroundHazards {
   clear(): void {
     this.list.length = 0;
     this.prev.clear();
+    this.oilyTyres.clear();
     this.nextId = 1;
   }
 
@@ -214,6 +235,23 @@ export class GroundHazards {
     if (i >= 0) this.list.splice(i, 1);
   }
 
+  private readonly slickFlags: boolean[] = [false, false, false, false];
+  private readonly oilyTyres = new Map<number, OilyTyres>();
+
+  private oilyOf(car: number): OilyTyres {
+    let o = this.oilyTyres.get(car);
+    if (!o) {
+      o = new OilyTyres();
+      this.oilyTyres.set(car, o);
+    }
+    return o;
+  }
+
+  /** Forgets a car's oily tyres (respawn). */
+  clearOily(car: number): void {
+    this.oilyTyres.get(car)?.reset();
+  }
+
   private contactsOf(car: number): PrevContacts {
     let p = this.prev.get(car);
     if (!p) {
@@ -227,12 +265,14 @@ export class GroundHazards {
    * One pass over `cars` after the physics step: writes each car's `oil` multipliers and appends the puncture / mine events
    * (mines are removed here). The wheel contact points of the previous pass make the spike test a swept one.
    */
-  process(cars: readonly HazardCar[], out: HazardEvent[]): void {
+  process(cars: readonly HazardCar[], out: HazardEvent[], dt = 1 / 60): void {
     const H = TUNING.weapons.hazards;
     const W = TUNING.weapons;
     for (const c of cars) {
       c.oil[0] = c.oil[1] = c.oil[2] = c.oil[3] = 1;
       const pv = this.contactsOf(c.index);
+      const slick = this.slickFlags;
+      slick[0] = slick[1] = slick[2] = slick[3] = false;
       for (const h of this.list) {
         if (h.kind === "mine") continue;
         if (!hazardAffects(h, c.index)) continue;
@@ -245,7 +285,10 @@ export class GroundHazards {
               pv.ok[w] === 1 && Math.hypot(c.wx[w]! - pv.x[w]!, c.wz[w]! - pv.z[w]!) <= H.sweepMaxM
                 ? segmentHitsDisc(pv.x[w]!, pv.z[w]!, c.wx[w]!, c.wz[w]!, h.x, h.z, r)
                 : pointInDisc(c.wx[w]!, c.wz[w]!, h.x, h.z, r);
-            if (inside && W.oil.gripMul < c.oil[w]!) c.oil[w] = W.oil.gripMul;
+            if (inside) {
+              slick[w] = true;
+              if (W.oil.gripMul < c.oil[w]!) c.oil[w] = W.oil.gripMul;
+            }
           }
         } else if (!c.wrecked) {
           // spikes: a car beyond the strip's use limit is not affected unless it has already started crossing
@@ -270,6 +313,13 @@ export class GroundHazards {
             out.push({ type: "puncture", car: c.index, wheel: w, hazard: h.id });
           }
         }
+      }
+      // oily tyres: a wheel that was in a slick keeps a reduced multiplier that decays back to 1 after it leaves
+      const oily = this.oilyOf(c.index);
+      oily.step(slick, dt);
+      for (let w = 0; w < 4; w++) {
+        const m = oily.multiplier(w);
+        if (m < c.oil[w]!) c.oil[w] = m;
       }
     }
     // mines: the first affected car whose centre is inside the trigger radius sets it off

@@ -269,7 +269,7 @@ export const TUNING = {
       offRoad: { gripFactor: 0.75, maxSpeedKmh: 115 },
       boostForce: 20000,
       boostMaxSpeedKmh: 236,
-      damage: { maxHealth: 120, armor: 0.9, partResist: 0.75 },
+      damage: { maxHealth: 112, armor: 0.9, partResist: 0.75 },
     },
     // Wasp: light and agile. Best grip, steering, launch and off-road pace; low top speed and weak boost, soft on
     // crashes (small pool, parts break a bit easier).
@@ -310,7 +310,7 @@ export const TUNING = {
       offRoad: { gripFactor: 0.82, maxSpeedKmh: 125 },
       boostForce: 13500,
       boostMaxSpeedKmh: 238,
-      damage: { maxHealth: 76, armor: 0.88, partResist: 1.1 },
+      damage: { maxHealth: 84, armor: 0.88, partResist: 1.1 },
     },
     // Lance: fast and fragile. Highest top speed and boost speed, strong downforce, poor off-road; low health,
     // takes extra missile/crash damage and parts break easily.
@@ -350,7 +350,7 @@ export const TUNING = {
       offRoad: { gripFactor: 0.6, maxSpeedKmh: 95 },
       boostForce: 15000,
       boostMaxSpeedKmh: 266,
-      damage: { maxHealth: 97, armor: 1.05, partResist: 1.25 },
+      damage: { maxHealth: 103, armor: 1.05, partResist: 1.0 },
     },
   },
 
@@ -432,19 +432,22 @@ export const TUNING = {
     // Item roll weight by race position: [weight for the leader, weight for the last car], linear in between
     // (src/weapons/rollWeights.ts). Leaders get more defence (Tail-gunner, Flares), the back of the pack more Seeker/Hornet.
     roll: {
-      missile: [0.8, 1.5],
+      // Offensive: missile, darts, hornet, gatling, ramplate. Defensive: tailgunner, flares, rearguard, oil, spikes, barrier,
+      // mine. By design (a unit check holds the bands, docs/WEAPONS.md has the table): the leader rolls ~60% defensive, the
+      // last car ~65% offensive, mid-pack a mix.
+      missile: [0.9, 1.6],
       darts: [1, 1],
-      tailgunner: [1.6, 0.4],
-      hornet: [0.5, 1.6],
-      flares: [1.5, 0.7],
-      gatling: [0.8, 1.2], // mid-pack favoured over the leader, a little more for the chasers
-      ramplate: [0.3, 0.6], // the back of the pack: it wants to push through (shields are ~14% of the rolls)
-      rearguard: [0.7, 0.3], // the leader: it has the chasers behind it
+      tailgunner: [0.9, 0.3],
+      hornet: [0.6, 1.5],
+      flares: [1.2, 0.7],
+      gatling: [0.9, 1.3],
+      ramplate: [0.6, 1.1], // the back of the pack: it wants to push through
+      rearguard: [1.4, 0.6], // the leader: it has the chasers behind it
       // Deployables favour the leaders (they have the chasers behind them)
-      oil: [1.2, 0.5],
-      spikes: [1.0, 0.5],
-      barrier: [0.8, 0.4],
-      mine: [0.8, 0.4],
+      oil: [1.0, 0.5],
+      spikes: [0.8, 0.4],
+      barrier: [0.5, 0.45],
+      mine: [0.5, 0.4],
     },
     // A shield already mounted takes a box again (refreshed to full hp and life) while its hp is below full or its life
     // is down to this fraction (a fresh, undamaged one counts as a full mount and the car drives through the box).
@@ -544,10 +547,11 @@ export const TUNING = {
     },
     // Oil slick: a disc that spreads in over spreadS; a wheel inside gets gripMul on its lateral grip and mu (one tick at a time).
     oil: {
-      radius: 3, // m (6 m across)
+      radius: 3.5, // m (7 m across)
       spreadS: 0.3, // s from the drop to the full radius
       ttl: 18, // s
-      gripMul: 0.25, // x lateral grip and mu of a wheel inside (oilGripMul)
+      gripMul: 0.1, // x lateral grip and mu of a wheel inside (oilGripMul)
+      residualS: 1.2, // s: "oily tyres": a wheel that touched oil keeps a reduced multiplier that recovers to 1 over this long after it leaves
       dropBackM: 3.5, // m behind the rear mount that the centre lands
       fadeS: 3, // s over which the decal fades out at the end (presentation)
     },
@@ -567,15 +571,15 @@ export const TUNING = {
       length: 2.5, // m across the car's heading
       height: 0.9,
       depth: 0.8, // m along the heading
-      mass: 400, // kg
+      mass: 1200, // kg: a concrete-filled block, about a car's weight, so it stops a car rather than being swatted aside
       ttl: 20, // s
       cap: 8, // live barriers (the oldest is removed beyond this)
       dropBackM: 2.4, // m behind the rear mount
       dropLiftM: 0.08, // m above the ground it is dropped from
-      friction: 0.8,
-      restitution: 0.1,
-      linearDamping: 0.25,
-      angularDamping: 0.6,
+      friction: 3,
+      restitution: 0.05,
+      linearDamping: 3,
+      angularDamping: 4,
       minBelowGroundM: 2.5, // despawn this far below the ground under it
       maxOffRoadM: 45, // despawn this far from the road (outside the boundary)
     },
@@ -801,6 +805,8 @@ export const TUNING = {
       deployLineM: 4.5, // m: "a similar line": the chaser's lateral offset from the bot is at most this
       deployCornerM: 50, // m: a braking zone is a corner turn-in this close ahead (or the bot is in one): the place for oil and spikes
       deployNarrowHalfM: 6.5, // m: a road this narrow (half width) is also a good place for oil and spikes
+      deployBarrierReactS: 1.2, // s: a barrier is only dropped when the chaser would take at least this long to reach it (it is a wall: time to see it and steer)
+      deployBarrierMinSpeedMs: 10, // m/s: the chaser's speed is taken as at least this for that time
       deployHoldCapS: 20, // s: a bot that is not the leader unloads a deployable at a racer within deployFarM after this long
       deployFarM: 70, // m
     },
@@ -845,6 +851,7 @@ export const TUNING = {
       stuckSeconds: 1.2,
       stuckThrottle: 0.3,
       idleSeconds: 3, // or: at a standstill this long while the profile wants this much speed but traffic holds the throttle off (stopped behind a car or dummy in the lane)
+      idleBumpM: 1, // m: a shove (a car queuing behind touches it) that moves the car less than this does not restart the idle count
       boxedInSeconds: 1.6, // or: this long boxed in right behind a stopped car (a grid slot behind a parked one): back off
       idleIntentMs: 8,
       noProgressM: 2.5, // or: moved less than this over noProgressSeconds while throttling (pushing on an obstacle)

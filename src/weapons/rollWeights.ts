@@ -10,3 +10,17 @@ export function rollWeight(id: ItemId, position: number, total: number): number 
   const t = total > 1 ? Math.min(1, Math.max(0, (position - 1) / (total - 1))) : 0;
   return row[0]! + (row[1]! - row[0]!) * t;
 }
+
+/** Items that help the car in front (shields, countermeasures, deployables, the rear-firing missile). */
+export const DEFENSIVE_ITEMS: readonly ItemId[] = ["rearguard", "flares", "oil", "spikes", "barrier", "mine", "tailgunner"];
+/** Items that attack or push (homing/unguided rockets, the swarm, the gatling, the ram plate). */
+export const OFFENSIVE_ITEMS: readonly ItemId[] = ["missile", "darts", "hornet", "gatling", "ramplate"];
+
+/** The share of rolls (an empty loadout, `total` racers) that are defensive / offensive for a car in `position`. */
+export function rollShares(position: number, total: number): { defensive: number; offensive: number } {
+  let d = 0;
+  let o = 0;
+  for (const id of DEFENSIVE_ITEMS) d += rollWeight(id, position, total);
+  for (const id of OFFENSIVE_ITEMS) o += rollWeight(id, position, total);
+  return { defensive: d / (d + o), offensive: o / (d + o) };
+}

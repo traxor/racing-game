@@ -346,6 +346,10 @@ export interface HazardAvoidResult {
   avoids: number;
   hazardDecisions: number;
   seconds: number;
+  /** After the pass (9 s from the start of the run): wrecked, ticks with a wheel off the asphalt, and the speed (km/h) at the end. */
+  wrecked: boolean;
+  offRoadTicks: number;
+  endSpeedKmh: number;
 }
 
 /**
@@ -376,6 +380,7 @@ export async function runOilAvoid(ctx: Ctx, difficulty: BotDifficulty, kind: "oi
     let maxSlip = 0;
     let clearance = Infinity;
     let best = Infinity;
+    let offRoadTicks = 0;
     for (let t = 0; t < 60 * 60; t++) {
       d.advance(DT);
       if (started < 0) {
@@ -395,6 +400,7 @@ export async function runOilAvoid(ctx: Ctx, difficulty: BotDifficulty, kind: "oi
         continue;
       }
       if (car.oil.some((o) => o < 1)) touched = true;
+      if (touched && car.wheelsOffRoad > 0) offRoadTicks++;
       maxSlip = Math.max(maxSlip, Math.abs(car.slipAngle));
       const dist = Math.hypot(car.position.x - hz!.x, car.position.z - hz!.z);
       if (dist < best) {
@@ -412,6 +418,9 @@ export async function runOilAvoid(ctx: Ctx, difficulty: BotDifficulty, kind: "oi
       avoids: bot.tactic.counts.avoids,
       hazardDecisions: bot.tactic.counts.hazardDecisions,
       seconds: s.raceTime,
+      wrecked: s.racers[0]!.wrecked,
+      offRoadTicks,
+      endSpeedKmh: s.racers[0]!.speedKmh,
     };
   } finally {
     session.dispose();

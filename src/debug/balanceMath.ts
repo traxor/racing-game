@@ -66,3 +66,54 @@ export function expectedUnderFire(
 ): number {
   return clean + ((hits * meanHpPerHit) / health) * wreckCost;
 }
+
+/**
+ * One way a car gets hurt in a race (weapons v3): `hp` the raw HP one landing attack costs (before armour), `partPoints` the raw
+ * part damage it does (before the class's partResist), `share` the chance that a landing attack is this one (the shares sum to 1).
+ */
+export interface DamageSource {
+  readonly id: string;
+  readonly hp: number;
+  readonly partPoints: number;
+  readonly share: number;
+}
+
+/** Share of each item among `weights` (id -> roll weight), averaged over the race positions: `weightAt(id, position)`. */
+export function meanRollShares(ids: readonly string[], weightAt: (id: string, position: number) => number, positions: number): Record<string, number> {
+  const out: Record<string, number> = Object.fromEntries(ids.map((id) => [id, 0]));
+  for (let p = 1; p <= positions; p++) {
+    const total = ids.reduce((a, id) => a + weightAt(id, p), 0);
+    for (const id of ids) out[id]! += weightAt(id, p) / total / positions;
+  }
+  return out;
+}
+
+/**
+ * Expected cost of one landing attack on a class, in HP equivalents: the sources' mean of `hp * armor` plus the part damage
+ * (`partPoints * partResist`) at `partHp` HP per part point (a wheel or the engine at 45 points handles badly, which costs time like
+ * lost HP does). `hpOverride` replaces a source's HP term for this class (the Seeker's is measured, not computed).
+ */
+export function classAttackCost(
+  sources: readonly DamageSource[],
+  armor: number,
+  partResist: number,
+  partHp: number,
+  hpOverride?: Readonly<Record<string, number>>,
+): number {
+  let sum = 0;
+  for (const s of sources) {
+    const hp = hpOverride?.[s.id] ?? s.hp * armor;
+    sum += s.share * (hp + s.partPoints * partResist * partHp);
+  }
+  return sum;
+}
+
+/**
+ * Landing attacks per lap: the raw HP-equivalent a lap brings is held at `seekerHits` Seeker hits' worth (the model's old
+ * "3 hits per lap"), spread over the mix of sources, so a mix of weaker items means more but smaller attacks.
+ */
+export function attacksPerLap(sources: readonly DamageSource[], seekerRaw: number, seekerHits: number, partHp: number): number {
+  let mean = 0;
+  for (const s of sources) mean += s.share * (s.hp + s.partPoints * partHp);
+  return (seekerHits * seekerRaw) / Math.max(mean, 1e-9);
+}

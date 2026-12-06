@@ -114,7 +114,7 @@ export interface ScenarioDef {
   dummies?: boolean;
   /** offline: rng seed for reset(). Default the session's. */
   seed?: number;
-  /** offline: seed of the start-grid order (2+ racers). Absent: racer i starts in slot i. */
+  /** seed of the start-grid order (2+ racers). Absent: offline racer i starts in slot i, online the grid is random. */
   gridSeed?: number;
   /** 1..8 racers, grid order. */
   racers: ScenarioRacer[];
@@ -151,6 +151,23 @@ export interface NetProbe {
   /** Per-part damage (`dm`, 7 ints in DAMAGE_PARTS order) of every car in this client's latest snapshot: what the
    *  client sees ("net.0.replicaDm.1.0" = car 1's fl). Absent where not measured. */
   replicaDm?: number[][];
+  /** Events received so far by type ("shieldHit", "shieldBreak", "deploy", "puncture", "flare", "explosion"); bulletHit
+   *  counts the rounds (hits in each batch), not the batches. Absent where not measured. */
+  eventsSeen?: Record<string, number>;
+  /** Per car of the latest snapshot: hit points, flag bits (CAR_FLAG_*), the loadout array ("net.0.replicaLoadout.1.2" =
+   *  car 1's front item id, ".3" its shield hit points), shield seconds left in tenths [front, rear] and gatling heat %. */
+  replicaHp?: number[];
+  replicaFlags?: number[];
+  replicaLoadout?: (string | number | null)[][];
+  replicaShieldLeft?: number[][];
+  replicaHeat?: number[];
+  /** Gatling firing flag and the racer index it aims at (-1 = along the nose / tail), per car of the latest snapshot. */
+  replicaFiring?: boolean[];
+  replicaGunTarget?: number[];
+  /** Hazards in the latest snapshot by kind ("oil", "spikes", "mine", "barrier"; kinds not present read 0) and the
+   *  furthest (m) any barrier has been seen from where this client first saw it. */
+  replicaHazards?: Record<string, number>;
+  replicaBarrierMoveM?: number;
 }
 
 /** Server-side extras of an online run. */

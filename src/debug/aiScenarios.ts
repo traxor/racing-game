@@ -17,6 +17,8 @@ import type { DamagePart } from "../vehicle/Damage";
 import { runBarrierLap, runFire, runFlareDefense, runItemPack, runLoneItems, runOilAvoid } from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
+import { JamTracker } from "./jamTracker";
+import type { JamConfig } from "./jamTracker";
 import { runRecovery } from "./aiRecoveryScenarios";
 import type { RecoveryKind } from "./aiRecoveryScenarios";
 import type { Check, ScenarioResult } from "./scenarios";
@@ -335,6 +337,13 @@ interface PackStats {
   /** Footprint overlaps seen at 10 Hz (info only: a touch that does no damage). */
   touches: number;
   pileUpMax: number;
+  /** Jam metric (see PILE_*): the most cars below PILE_SPEED_KMH at once with no grace at all, the mean over the race
+   *  (after PILE_FROM_S), the longest stretch (s) with at least JAM_CONFIG.minCars of them continuously (see jamTracker.ts:
+   *  the stretch restarts after every weapon hit), and how many stretches lasted JAM_CONFIG.maxS or more. */
+  pileRaw: number;
+  meanSlow: number;
+  jamLongestS: number;
+  jams: number;
   wrecks: number;
   /** Wrecks with a car within WRECK_CONTACT_M that no missile hit caused. */
   carWrecks: number;
@@ -356,6 +365,8 @@ interface PackStats {
 const CONTACT_M = 6.5;
 /** A wreck with another car this close is "caused by a car contact". */
 const WRECK_CONTACT_M = 8;
+/** A wreck within this long (s) of a weapon hit on that car counts as a weapon wreck, not a car contact. */
+const WRECK_HIT_WINDOW_S = 5;
 const SAMPLE_TICKS = 6;
 /** A pair's order must differ this long (s) to count as a position change. */
 const OVERTAKE_CONFIRM_S = 1;
@@ -367,6 +378,11 @@ const PILE_MAX = 2;
 /** A missile blast (a direct hit, or the splash that shoves cars nearby) can leave cars stopped in a bend: cars slower
  *  than PILE_SPEED_KMH only count as a pile-up when no missile exploded within the last PILE_HIT_GRACE_S (s). */
 const PILE_HIT_GRACE_S = 12;
+/** The jam metric of the pack races: at least minCars racers below PILE_SPEED_KMH continuously for maxS, where every
+ *  weapon hit (a blast, a bullet burst, a shield hit: any racer's hitCount going up) restarts the stretch and a car is not
+ *  counted for hitGraceS after it was hit itself (slowed, knocked, spun) -- momentary bunching after combat is not a jam,
+ *  a bot that stays stuck is. The old single-sample maximum (PILE_MAX) flipped with every change of the item stream. */
+export const JAM_CONFIG: JamConfig = { minCars: 3, maxS: 8, hitGraceS: 3 };
 
 /** OBB overlap of two cars' footprints (separating axis; sizes from the class specs), position/heading from snapshots. */
 function boxesOverlap(
@@ -397,12 +413,34 @@ function boxesOverlap(
   return true;
 }
 
-async function runPack(ctx: Ctx, map: MapId, laps = PACK_LAPS, gridSeed = PACK_SEED, items = true): Promise<PackStats> {
+/** Barrier wall control: a full-width row of barriers across the road `wallArcM` m from the start, kept up for `wallTtlS`. */
+const WALL_ARC_M = 90;
+const WALL_TTL_S = 40;
+
+export async function runPack(
+  ctx: Ctx,
+  map: MapId,
+  laps = PACK_LAPS,
+  gridSeed = PACK_SEED,
+  items = true,
+  wall = false,
+): Promise<PackStats> {
   const session = await packSession(ctx, map, undefined, gridSeed);
   try {
     if (!items) for (let i = 0; i < session.racers.length; i++) session.botOf(i)!.combatOff = true;
     const d = session.debug;
     d.reset({ laps });
+    if (wall) {
+      const track = session.track;
+      const mid = track.spotAt(WALL_ARC_M, 0, 0);
+      const hw = track.halfWidthAt(track.nearest(mid.position).index);
+      const count = Math.ceil((2 * hw) / (TUNING.weapons.barrier.length - 0.1)) + 1;
+      for (let k = 0; k < count; k++) {
+        const sp = track.spotAt(WALL_ARC_M, -hw + (k * 2 * hw) / (count - 1), 0);
+        const b = session.spawnBarrier({ x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading });
+        b.ttl = WALL_TTL_S;
+      }
+    }
     const N = session.racers.length;
     const specs = session.racers.map((c) => c.spec);
     const cap = Math.max(...CAR_CLASSES.map((c) => REFERENCE_LAP[c][map])) * laps * 1.7 + 20;
@@ -430,6 +468,11 @@ async function runPack(ctx: Ctx, map: MapId, laps = PACK_LAPS, gridSeed = PACK_S
     let wrecks = 0;
     let carWrecks = 0;
     let pileUpMax = 0;
+    let pileRaw = 0;
+    let slowSum = 0;
+    let slowSamples = 0;
+    const jam = new JamTracker(JAM_CONFIG);
+    const hitGraceSamples = Math.round(JAM_CONFIG.hitGraceS / (SAMPLE_TICKS * DT));
     let sample = 0;
     let lastAnyHit = -1e9;
     let liveBefore: ReturnType<RaceSession["liveMissiles"]> = [];
@@ -453,6 +496,7 @@ async function runPack(ctx: Ctx, map: MapId, laps = PACK_LAPS, gridSeed = PACK_S
       }
       const others = [...s.racers, ...s.dummies];
       let slow = 0;
+      let slowJam = 0;
       for (let i = 0; i < N; i++) {
         const r = s.racers[i]!;
         if (r.wrecked || r.wheelsOffRoad > 0) lastBad[i] = sample;
@@ -497,13 +541,25 @@ async function runPack(ctx: Ctx, map: MapId, laps = PACK_LAPS, gridSeed = PACK_S
         }
         if (r.wrecked && !prevWrecked[i]) {
           wrecks++;
-          if (byMissile) missileWrecks++;
+          // a car shot down (a gatling burst, a missile, a mine) in the last WRECK_HIT_WINDOW_S that then dies in a bump was
+          // wrecked by the weapon: only a healthy car dying in a contact is a driving problem
+          if (sample - hitAt[i]! <= Math.round(WRECK_HIT_WINDOW_S / (SAMPLE_TICKS * DT))) missileWrecks++;
           else if (nearest < WRECK_CONTACT_M) carWrecks++;
         }
         prevHealth[i] = r.health;
         prevWrecked[i] = r.wrecked ? 1 : 0;
-        if (s.raceTime > PILE_FROM_S && !r.wrecked && !r.finished && r.speedKmh < PILE_SPEED_KMH) slow++;
+        if (s.raceTime > PILE_FROM_S && !r.wrecked && !r.finished && r.speedKmh < PILE_SPEED_KMH) {
+          slow++;
+          if (sample - hitAt[i]! > hitGraceSamples) slowJam++;
+        }
       }
+      pileRaw = Math.max(pileRaw, slow);
+      if (s.raceTime > PILE_FROM_S) {
+        slowSum += slow;
+        slowSamples++;
+      }
+      // a jam stretch: JAM_CONFIG.minCars slow cars (none of them just hit) continuously, restarted by any weapon hit
+      jam.step(slowJam, (sample - lastAnyHit) * SAMPLE_TICKS * DT, SAMPLE_TICKS * DT);
       if (sample - lastAnyHit <= Math.round(PILE_HIT_GRACE_S / (SAMPLE_TICKS * DT))) slow = 0;
       pileUpMax = Math.max(pileUpMax, slow);
       // position changes: pairs by race position, with hysteresis
@@ -550,6 +606,10 @@ async function runPack(ctx: Ctx, map: MapId, laps = PACK_LAPS, gridSeed = PACK_S
       contactsPerBotLap: contacts / (N * laps),
       touches,
       pileUpMax,
+      pileRaw,
+      meanSlow: slowSamples > 0 ? slowSum / slowSamples : 0,
+      jamLongestS: jam.longestS,
+      jams: jam.jams,
       wrecks,
       carWrecks,
     };
@@ -601,8 +661,8 @@ async function packPerf(
   ctx: Ctx,
   map: MapId,
   seconds: number,
-  gatling = false,
-): Promise<{ meanMs: number; p99Ms: number; maxMs: number; bots: number; ticks: number }> {
+  load: "none" | "gatling" | "all" = "none",
+): Promise<{ meanMs: number; p99Ms: number; maxMs: number; bots: number; ticks: number; tickMs: number }> {
   const session = await packSession(ctx, map, () => performance.now());
   try {
     const d = session.debug;
@@ -610,10 +670,26 @@ async function packPerf(
     const bots = session.racers.length;
     const n = Math.round(seconds / DT);
     const perTick: number[] = [];
+    const wall0 = performance.now();
     for (let t = 0; t < n; t++) {
       const before = session.botMsTotal;
       // every bot always carries a gatling (refilled when spent): the bots' firing logic and its line-of-sight queries are in the cost
-      if (gatling) for (let i = 0; i < bots; i++) if (session.racers[i]!.loadout.roof === null) d.giveItemTo(i, "gatling");
+      if (load !== "none") for (let i = 0; i < bots; i++) if (session.racers[i]!.loadout.roof === null) d.giveItemTo(i, "gatling");
+      // "all": every item kind in play, kept topped up: gatlings (bursts), 10 live ground hazards (oil, spikes, mines)
+      // and 3 live barriers spread round the lap, so the bots' hazard awareness, deploy and avoidance code all run
+      if (load === "all" && t % 60 === 0) {
+        const track = session.track;
+        const L = track.length;
+        for (let k = session.hazards.list.length; k < 10; k++) {
+          const sp = track.spotAt((L * (k + 0.5)) / 10, k % 2 === 0 ? 2 : -2, 0);
+          const kind = (["oil", "spikes", "mine"] as const)[k % 3]!;
+          session.hazards.spawn({ kind, owner: -1, x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading });
+        }
+        for (let k = session.barrierList.length; k < 3; k++) {
+          const sp = track.spotAt((L * (k + 0.25)) / 3, k % 2 === 0 ? 1.5 : -1.5, 0);
+          session.spawnBarrier({ x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading });
+        }
+      }
       d.advance(DT);
       perTick.push((session.botMsTotal - before) / bots);
     }
@@ -624,6 +700,7 @@ async function packPerf(
       maxMs: sorted[sorted.length - 1] ?? 0,
       bots,
       ticks: n,
+      tickMs: (performance.now() - wall0) / n,
     };
   } finally {
     session.dispose();
@@ -794,8 +871,10 @@ export const AI_SCENARIO_NAMES = [
   "ai: pack race (8 bots, every map)",
   "ai: pack race robustness (other grid seeds)",
   "ai: pack race without items (control)",
+  "ai: pack race jam check catches a stuck pack (barrier wall control)",
   "ai: pack determinism",
   "perf: bot cost (8 bots, pinewood-ridge, 20 s)",
+  "perf: bot cost with every item kind active (8 bots, pinewood-ridge, 20 s)",
 ];
 
 const f = (x: number, n = 2): string => x.toFixed(n);
@@ -1152,9 +1231,17 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     for (const diff of ["expert", "hard", "easy"] as const) {
       const r = await runOilAvoid(ctx, diff);
       table.push(
-        `  slick ${diff.padEnd(7)} on the line 110 m ahead: wheels in oil ${r.touched}  clearance ${f(r.clearanceM, 1)} m  max slip ${f(r.maxSlip, 2)} rad  avoids ${r.avoids}  decisions with a hazard ${r.hazardDecisions}`,
+        `  slick ${diff.padEnd(7)} on the line 110 m ahead: wheels in oil ${r.touched}  clearance ${f(r.clearanceM, 1)} m  max slip ${f(r.maxSlip, 2)} rad  avoids ${r.avoids}  decisions with a hazard ${r.hazardDecisions}  off road ${r.offRoadTicks} ticks  after 9 s: ${f(r.endSpeedKmh, 0)} km/h${r.wrecked ? " WRECKED" : ""}`,
       );
-      if (diff === "easy") continue;
+      if (diff === "easy") {
+        // an easy bot may miss the slick; it has to recover from the slide (the oil now costs real control)
+        rec.ok("easy: drives through the slick (the check is the recovery)", r.touched, String(r.touched), "true");
+        rec.ok("easy: not wrecked", !r.wrecked);
+        rec.range("easy: no more than 1 s off the asphalt after the slick (ticks)", r.offRoadTicks, 0, 60, 0);
+        rec.range("easy: back up to speed 6 s after the slick (km/h)", r.endSpeedKmh, 90, 1e9, 0);
+        rec.range("easy: no spin (max body slip, rad)", r.maxSlip, 0, 0.5);
+        continue;
+      }
       rec.ok(`${diff}: never in the oil`, !r.touched, String(r.touched), "false");
       rec.range(`${diff}: passes the slick centre at least this far (m)`, r.clearanceM, 3.5, 1e9, 1);
       rec.range(`${diff}: no spin (max body slip, rad)`, r.maxSlip, 0, 0.35);
@@ -1203,13 +1290,14 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     return p;
   };
   const packLine = (p: PackStats, seed: number): string =>
-    `  pack ${p.map.padEnd(15)} seed ${String(seed).padEnd(4)} finished ${p.finished}/8 in ${f(p.raceSeconds, 1)} s  overtakes ${p.overtakes}  contacts ${p.contacts} (${f(p.contactsPerBotLap, 2)} per bot per lap)  pile-up max ${p.pileUpMax}  wrecks ${p.wrecks} (car contact ${p.carWrecks}, missile ${p.missileWrecks})` +
+    `  pack ${p.map.padEnd(15)} seed ${String(seed).padEnd(4)} finished ${p.finished}/8 in ${f(p.raceSeconds, 1)} s  overtakes ${p.overtakes}  contacts ${p.contacts} (${f(p.contactsPerBotLap, 2)} per bot per lap)  pile-up max ${p.pileUpMax} (no grace ${p.pileRaw}, mean slow ${f(p.meanSlow, 2)}, longest jam ${f(p.jamLongestS, 1)} s)  wrecks ${p.wrecks} (car contact ${p.carWrecks}, missile ${p.missileWrecks})` +
     `  items picked ${p.picked} fired ${p.fired} (bots count ${p.botFired}, item presses ${p.botUses}, no target ${p.firedNoTarget}, at a wreck ${p.firedAtWrecked}) direct hits ${p.hits}`;
   const packChecks = (rec: Rec, p: PackStats, tag: string): void => {
     rec.range(`${tag}: bots finished`, p.finished, 8, 8, 0);
     rec.range(`${tag}: overtakes (every race at least ${MIN_OVERTAKES_RACE})`, p.overtakes, MIN_OVERTAKES_RACE, 1e9, 0);
     rec.range(`${tag}: car contacts per bot per lap (missile damage excluded)`, p.contactsPerBotLap, 0, MAX_CONTACTS_PER_BOT_LAP);
-    rec.range(`${tag}: most cars below ${PILE_SPEED_KMH} km/h at once`, p.pileUpMax, 0, PILE_MAX, 0);
+    rec.range(`${tag}: longest jam (>= ${JAM_CONFIG.minCars} cars below ${PILE_SPEED_KMH} km/h, s; limit ${JAM_CONFIG.maxS})`, p.jamLongestS, 0, JAM_CONFIG.maxS - 0.001, 1);
+    rec.range(`${tag}: jams of ${JAM_CONFIG.maxS} s or more`, p.jams, 0, 0, 0);
     rec.range(`${tag}: bots wrecked by a car contact (missile wrecks are fine)`, p.carWrecks, 0, 0, 0);
     rec.range(`${tag}: items picked up`, p.picked, 1, 1e9, 0);
     // a race has few boxes (the oval ~3 roof items in 85 s) and bumper shields now take a share of the rolls, so the
@@ -1253,6 +1341,16 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       rec.range(`${map}: missiles fired`, p.fired, 0, 0, 0);
     }
   });
+  await guard("ai: pack race jam check catches a stuck pack (barrier wall control)", async (rec) => {
+    // proof that the jam metric is strict enough: the same race with a full-width barrier wall that stays up for 40 s.
+    // The pack queues behind it; the metric must see at least one jam of JAM_CONFIG.maxS seconds
+    const p = await runPack(ctx, "test-oval", 1, PACK_SEED, true, true);
+    table.push(
+      `  pack (barrier wall) test-oval seed ${PACK_SEED} finished ${p.finished}/8 in ${f(p.raceSeconds, 1)} s  no grace ${p.pileRaw}  mean slow ${f(p.meanSlow, 2)}  longest jam ${f(p.jamLongestS, 1)} s  jams ${p.jams}`,
+    );
+    rec.range("a pack stuck behind a wall: the longest jam (s)", p.jamLongestS, JAM_CONFIG.maxS, 1e9, 1);
+    rec.range("a pack stuck behind a wall: jams counted", p.jams, 1, 1e9, 0);
+  });
   await guard("ai: pack determinism", async (rec) => {
     const a = await packHash(ctx, "test-oval", 30);
     const b = await packHash(ctx, "test-oval", 30);
@@ -1268,11 +1366,21 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
   });
 
   await guard("perf: bot cost with a gatling on every bot (8 bots, pinewood-ridge, 20 s)", async (rec) => {
-    const r = await packPerf(ctx, "pinewood-ridge", 20, true);
+    const r = await packPerf(ctx, "pinewood-ridge", 20, "gatling");
     table.push(
       `  bot cost with gatlings (${r.bots} bots, pinewood-ridge, ${r.ticks} ticks): mean ${f(r.meanMs, 4)} ms  p99 ${f(r.p99Ms, 4)} ms  max ${f(r.maxMs, 4)} ms per bot per tick (target <= ${PERF_TARGET_MS}; fails above ${PERF_FAIL_MS} mean)`,
     );
     rec.range("mean ms per bot per tick with gatlings (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
+  });
+
+  await guard("perf: bot cost with every item kind active (8 bots, pinewood-ridge, 20 s)", async (rec) => {
+    const r = await packPerf(ctx, "pinewood-ridge", 20, "all");
+    table.push(
+      `  bot cost with every item (gatlings, 10 hazards, 3 barriers; ${r.bots} bots, pinewood-ridge, ${r.ticks} ticks): mean ${f(r.meanMs, 4)} ms  p99 ${f(r.p99Ms, 4)} ms  max ${f(r.maxMs, 4)} ms per bot per tick, whole sim tick ${f(r.tickMs, 2)} ms mean (target <= ${PERF_TARGET_MS}; fails above ${PERF_FAIL_MS} mean)`,
+    );
+    rec.range("mean ms per bot per tick with every item (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
+    // the whole sim tick (physics, hazards, bots) stays inside the 60 Hz budget (16.7 ms) with room to spare
+    rec.range("whole sim tick, mean ms (budget 16.7 at 60 Hz)", r.tickMs, 0, 16.7, 2);
   });
 
   if (table.length > 0 && (verbose || !filter || results.length > 0)) {

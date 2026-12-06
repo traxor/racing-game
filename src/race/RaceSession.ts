@@ -75,6 +75,7 @@ import {
   CAR_FLAG_OVERHEAT,
   CAR_FLAG_WRECKED,
   encodeLoadout,
+  encodeShieldLeft,
   round,
 } from "../net/protocol";
 import { emptyLoadout } from "../weapons/loadout";
@@ -805,7 +806,7 @@ export class RaceSession implements GameContext {
     }
     const events = this.hazardEvents;
     events.length = 0;
-    this.hazards.process(this.hazardCars, events);
+    this.hazards.process(this.hazardCars, events, dt);
     const S = TUNING.weapons.spikes;
     for (const e of events) {
       const car = this.cars[e.car]!;
@@ -1129,6 +1130,7 @@ export class RaceSession implements GameContext {
     if (car.role === "racer") this.resetToTrack(car);
     else car.teleport(car.spot, 0);
     car.restore();
+    this.hazards.clearOily(this.cars.indexOf(car));
   }
 
   /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). */
@@ -1207,6 +1209,7 @@ export class RaceSession implements GameContext {
       const aimed = gatling && gun.firing && gun.target >= 0 && gun.target < this.racers.length;
       return {
         ...(aimed ? { gt: gun.target } : {}),
+        ...(encodeShieldLeft(car.loadout) ? { sl: encodeShieldLeft(car.loadout) } : {}),
         ...(gatling ? { gh: Math.round((car.loadout.roof?.heat ?? 0) * 100) } : {}),
         p: [round(st.pos[0], 3), round(st.pos[1], 3), round(st.pos[2], 3)] as [number, number, number],
         q: [round(q[0], 4), round(q[1], 4), round(q[2], 4), round(q[3], 4)] as [number, number, number, number],

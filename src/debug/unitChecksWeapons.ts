@@ -3,7 +3,7 @@
 import { TUNING } from "../config/tuning";
 import { ITEMS, rollItem, routeItemInput, tickItems } from "../pickups/ItemTypes";
 import { ITEM_IDS } from "../types";
-import { CAR_FLAG_AIMBACK, CAR_FLAG_FIRING, CAR_FLAG_OVERHEAT, PROTOCOL_VERSION, decode, decodeLoadout, encodeLoadout, fromNetInput, isNetLoadout, toNetInput } from "../net/protocol";
+import { CAR_FLAG_AIMBACK, CAR_FLAG_FIRING, CAR_FLAG_OVERHEAT, PROTOCOL_VERSION, decode, decodeLoadout, encodeLoadout, encodeShieldLeft, fromNetInput, isNetLoadout, toNetInput } from "../net/protocol";
 import type { NetInput } from "../net/protocol";
 import { NEUTRAL_INPUT } from "../types";
 import type { GameContext, InputState } from "../types";
@@ -30,8 +30,8 @@ import { resolveCarSpec } from "../vehicle/CarClass";
 import { mountPoints } from "../vehicle/carBody/profiles";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
 import { isRam, ramSplit } from "../weapons/ram";
-import { rollWeight } from "../weapons/rollWeights";
-import { GroundHazards, hazardAffects, oilRadiusAt, pointInDisc, pointInRect, segmentHitsDisc, segmentHitsRect } from "../race/GroundHazards";
+import { DEFENSIVE_ITEMS, OFFENSIVE_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
+import { GroundHazards, OilyTyres, hazardAffects, oilRadiusAt, pointInDisc, pointInRect, segmentHitsDisc, segmentHitsRect } from "../race/GroundHazards";
 import type { HazardCar, HazardEvent } from "../race/GroundHazards";
 import { blendHazards } from "../net/Interpolator";
 import { HazardAwareness, hash01 } from "../ai/HazardAwareness";
@@ -238,6 +238,17 @@ function bumperShieldChecks(r: UnitRecorder): void {
   const evMsg = { type: "snapshot", events: [{ type: "shieldHit", tick: 5, car: 1, slot: "front" }, { type: "shieldBreak", tick: 6, car: 0, slot: "rear" }] };
   r.eq("shieldHit / shieldBreak events survive the wire", (decode(JSON.stringify(evMsg)) as unknown as typeof evMsg).events, evMsg.events);
 
+  // the shield's life: tenths of a second per bumper, rounded up (never 0 for a live shield), absent without a shield
+  const sl = fresh("ramplate");
+  r.eq("shield life: a fresh plate is 25 s = 250 tenths, no rear", encodeShieldLeft(sl), [250, 0]);
+  sl.front!.ttl = 12.34;
+  addItem(sl, "rearguard");
+  sl.rear!.ttl = 0.01;
+  r.eq("shield life: rounded up, a nearly gone guard still reads 1", encodeShieldLeft(sl), [124, 1]);
+  r.eq("shield life: absent for no shield (Flares, empty)", [encodeShieldLeft(emptyLoadout()), encodeShieldLeft(fl)], [undefined, undefined]);
+  const slMsg = { type: "snapshot", cars: [{ sl: encodeShieldLeft(sl) }] };
+  r.eq("shield life survives the wire", (decode(JSON.stringify(slMsg)) as unknown as typeof slMsg).cars, slMsg.cars);
+
   // the roll: leaders favour the rear guard, the back of the pack the ram plate
   r.ok("roll: the leader favours the rear guard", rollWeight("rearguard", 1, 8) > rollWeight("rearguard", 8, 8) && rollWeight("rearguard", 1, 8) > rollWeight("ramplate", 1, 8));
   r.ok("roll: the last car favours the ram plate", rollWeight("ramplate", 8, 8) > rollWeight("ramplate", 1, 8) && rollWeight("ramplate", 8, 8) > rollWeight("rearguard", 8, 8));
@@ -331,6 +342,16 @@ function rollChecks(r: UnitRecorder): void {
   const sum = (pos: number): number => ITEM_IDS.reduce((a, id) => a + w(id, pos), 0);
   const expectSum = (pos: number): number => ITEM_IDS.reduce((a, id) => a + TUNING.weapons.roll[id][0] + (TUNING.weapons.roll[id][1] - TUNING.weapons.roll[id][0]) * ((pos - 1) / (N - 1)), 0);
   r.ok("weights: totals are the sums of the table rows", Math.abs(sum(1) - expectSum(1)) < 1e-9 && Math.abs(sum(N) - expectSum(N)) < 1e-9);
+
+  // by design: every item is in exactly one of the two groups, and the shares by position keep their bands (docs/WEAPONS.md table)
+  r.eq("weights: defensive + offensive groups are the whole roster, disjoint", [...DEFENSIVE_ITEMS, ...OFFENSIVE_ITEMS].sort(), [...ITEM_IDS].sort());
+  const lead = rollShares(1, N);
+  const last = rollShares(N, N);
+  const mid = (rollShares(4, N).defensive + rollShares(5, N).defensive) / 2;
+  r.ok("weights: the leader's rolls are about 60% defensive", lead.defensive >= 0.57 && lead.defensive <= 0.64, lead.defensive.toFixed(3), "0.57 .. 0.64");
+  r.ok("weights: the last car's rolls are about 65% offensive", last.offensive >= 0.62 && last.offensive <= 0.69, last.offensive.toFixed(3), "0.62 .. 0.69");
+  r.ok("weights: mid-pack is a mix (40% .. 55% defensive)", mid >= 0.4 && mid <= 0.55, mid.toFixed(3), "0.40 .. 0.55");
+  r.ok("weights: the defensive share falls steadily from the leader to the last car", [1, 2, 3, 4, 5, 6, 7, 8].every((p, i, a) => i === 0 || rollShares(p, N).defensive < rollShares(a[i - 1]!, N).defensive));
 
   // the roll: a stratified sweep of rng values gives each item about its share, and the shares follow the position
   const share = (pos: number, id: string): number => {
@@ -778,18 +799,42 @@ function hazardChecks(r: UnitRecorder): void {
   const c = hazardCar(0, 0, 0);
   hz.process([c], ev);
   r.eq("oil: only the left wheels are slick", c.oil, [W.oil.gripMul, 1, W.oil.gripMul, 1]);
-  const c2 = hazardCar(0, 0, 0);
+  const c2 = hazardCar(1, 0, 0);
   c2.grounded[0] = false;
   hz.process([c2], ev);
   r.eq("oil: a wheel in the air is not slick", c2.oil, [1, 1, W.oil.gripMul, 1]);
-  const c3 = hazardCar(0, 40, 0);
+  const c3 = hazardCar(2, 40, 0);
   hz.process([c3], ev);
   r.eq("oil: far away, nothing", c3.oil, [1, 1, 1, 1]);
   hz.spawn({ kind: "oil", owner: -1, x: 3.5, y: 0, z: 0, yaw: 0 });
   hz.step(1);
-  const c4 = hazardCar(0, 0, 0);
+  const c4 = hazardCar(3, 0, 0);
   hz.process([c4], ev);
   r.eq("oil: two slicks, all four wheels, the multiplier does not stack", c4.oil, [W.oil.gripMul, W.oil.gripMul, W.oil.gripMul, W.oil.gripMul]);
+  // oily tyres: a wheel that was in a slick keeps a reduced multiplier that recovers linearly to 1 over residualS
+  const oily = new OilyTyres();
+  oily.step([true, false, true, false], 1 / 60);
+  r.eq("oily tyres: in the slick the multiplier is the slick's", [oily.multiplier(0), oily.multiplier(1)], [W.oil.gripMul, 1]);
+  const half = Math.round((W.oil.residualS / 2) * 60);
+  for (let i = 0; i < half; i++) oily.step([false, false, false, false], 1 / 60);
+  const mid = 1 - (1 - W.oil.gripMul) * (1 - half / (W.oil.residualS * 60));
+  r.ok("oily tyres: halfway through the recovery it is halfway back", Math.abs(oily.multiplier(0) - mid) < 1e-9 && oily.multiplier(0) > W.oil.gripMul && oily.multiplier(0) < 1, oily.multiplier(0).toFixed(3), mid.toFixed(3));
+  for (let i = 0; i < Math.ceil(W.oil.residualS * 60); i++) oily.step([false, false, false, false], 1 / 60);
+  r.eq("oily tyres: after residualS the wheel is clean again", oily.multiplier(0), 1);
+  // through the pass: a car that drove out of the slick still has its left wheels reduced for a moment
+  const rz = new GroundHazards();
+  rz.spawn({ kind: "oil", owner: -1, x: -3.5, y: 0, z: 0, yaw: 0 });
+  rz.step(1);
+  const cr = hazardCar(5, 0, 0);
+  rz.process([cr], ev);
+  const away = hazardCar(5, 0, 40);
+  rz.process([away], ev, 1 / 60);
+  r.ok("oily tyres: the left wheels keep a reduced multiplier just after leaving", away.oil[0]! < 1 && away.oil[0]! >= W.oil.gripMul && away.oil[1] === 1, away.oil.join("/"), "left < 1, right 1");
+  rz.process([hazardCar(5, 0, 40)], ev, W.oil.residualS);
+  const clean = hazardCar(5, 0, 40);
+  rz.process([clean], ev, 1 / 60);
+  r.eq("oily tyres: and are clean again after residualS", clean.oil, [1, 1, 1, 1]);
+  rz.clearOily(5);
   const own = new GroundHazards();
   own.spawn({ kind: "oil", owner: 0, x: 0, y: 0, z: 0, yaw: 0 });
   own.step(W.oil.spreadS + 0.1);

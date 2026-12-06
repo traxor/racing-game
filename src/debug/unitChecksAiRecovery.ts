@@ -7,6 +7,7 @@ import type { RecoverySense } from "../ai/Recovery";
 import { TUNING } from "../config/tuning";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import { JamTracker } from "./jamTracker";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -229,6 +230,17 @@ function machineChecks(r: UnitRecorder): void {
   r.eq("no missed gate: nothing", run(new RecoveryMachine(), { ...base(), missedBehind: NO_MISSED_GATE }, 3), "racing");
   r.eq("a gate ahead of the car: nothing to do", run(new RecoveryMachine(), { ...base(), missedBehind: -40 }, 3), "racing");
 
+  // idle (held by traffic, not throttling): a shove from the queue behind that moves the car less than idleBumpM does not restart the count
+  m = new RecoveryMachine();
+  const idle = { ...base(), speedKmh: 0, throttleCmd: 0, intentMs: C.idleIntentMs + 10 };
+  run(m, idle, C.idleSeconds - 0.6);
+  run(m, { ...idle, speedKmh: 16 }, 0.2); // a bump: a moment over stuckKmh, the car has not moved
+  r.eq("idle: a bump that moves nothing does not restart the count", run(m, idle, 0.8), "unstuck");
+  m = new RecoveryMachine();
+  run(m, idle, C.idleSeconds - 0.6);
+  run(m, { ...idle, speedKmh: 16, x: idle.x + C.idleBumpM + 2 }, 0.2); // the car really moved
+  r.eq("idle: a car that moved past idleBumpM starts over", run(m, { ...idle, x: idle.x + C.idleBumpM + 2 }, 0.8), "racing");
+
   // priorities: wrecked beats everything, flipped beats stuck
   m = new RecoveryMachine();
   r.eq("wrecked and flipped and in water: wrecked", run(m, { ...base(), wrecked: true, upY: -1, waterDepth: 1 }, 0.1), "wrecked");
@@ -252,8 +264,39 @@ function machineChecks(r: UnitRecorder): void {
   r.ok("two machines on the same inputs agree", same);
 }
 
+function jamChecks(r: UnitRecorder): void {
+  const cfg = { minCars: 3, maxS: 4, hitGraceS: 3 };
+  const feed = (t: JamTracker, cars: number, sinceHit: number, seconds: number): void => {
+    for (let i = 0; i < Math.round(seconds / 0.1); i++) t.step(cars, sinceHit, 0.1);
+  };
+  let t = new JamTracker(cfg);
+  feed(t, 3, 99, 3.9);
+  r.eq("jam: 3 slow cars for 3.9 s is not a jam", [t.jams, t.longestS > 3.85 && t.longestS < 3.95], [0, true]);
+  feed(t, 3, 99, 0.3);
+  r.eq("jam: ... 4.2 s is one, counted once", [t.jams, t.longestS > 4.15], [1, true]);
+  feed(t, 5, 99, 5);
+  r.eq("jam: a longer stretch is still one jam", t.jams, 1);
+  t = new JamTracker(cfg);
+  feed(t, 2, 99, 30);
+  r.eq("jam: two slow cars never make a jam", [t.jams, t.longestS], [0, 0]);
+  t = new JamTracker(cfg);
+  feed(t, 3, 99, 3);
+  feed(t, 2, 99, 0.1);
+  feed(t, 3, 99, 3);
+  r.eq("jam: a break resets the stretch", [t.jams, t.longestS < 3.1], [0, true]);
+  t = new JamTracker(cfg);
+  feed(t, 4, 1, 30);
+  r.eq("jam: right after a weapon hit nothing counts, however long", [t.jams, t.longestS], [0, 0]);
+  t = new JamTracker(cfg);
+  feed(t, 4, 99, 3.5);
+  feed(t, 4, 0.5, 0.1);
+  feed(t, 4, 99, 3.5);
+  r.eq("jam: a hit restarts the stretch", [t.jams, t.longestS < 3.6], [0, true]);
+}
+
 export function aiRecoverySuites(): UnitSuite[] {
   return [
+    { name: "unit: pack jam metric", run: jamChecks },
     { name: "unit: ai recovery geometry", run: geometryChecks },
     { name: "unit: ai hazard grid", run: hazardChecks },
     { name: "unit: ai recovery state machine", run: machineChecks },

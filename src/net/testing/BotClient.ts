@@ -8,7 +8,7 @@ import type { RaceResult } from "../../app/AppState";
 import type { LinkSpec, NetProbe } from "../../sandbox/scenario";
 import type { InputState } from "../../types";
 import { bracketSnapshots, blendCar } from "../Interpolator";
-import { INPUT_REDUNDANCY, PROTOCOL_VERSION, SNAPSHOT_EVERY, TICK_RATE, encode } from "../protocol";
+import { CAR_FLAG_FIRING, INPUT_REDUNDANCY, PROTOCOL_VERSION, SNAPSHOT_EVERY, TICK_RATE, encode } from "../protocol";
 import type { ClientMessage, ErrorCode, NetCar, NetRacer, NetSnapshot, ServerMessage } from "../protocol";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { InterpDelay } from "../InterpDelay";
@@ -65,6 +65,10 @@ export class BotClient {
   /** Missing snapshots (gaps in the SNAPSHOT_EVERY sequence) seen in the current race. */
   snapGaps = 0;
   explosions = 0;
+  /** Events received by type (bulletHit: rounds). */
+  readonly eventCounts: Record<string, number> = {};
+  private readonly barrierStart = new Map<number, [number, number]>();
+  private barrierMove = 0;
   /** Called for every parsed server message (after the built-in handling). */
   onServer: (m: ServerMessage) => void = () => {};
   /** debugResult messages by id (sent with sendDebug). */
@@ -245,7 +249,23 @@ export class BotClient {
       replicaErrorM: this.replicaErr,
       interpDelayMax: this.maxInterpDelay,
       replicaDm: this.lastSnap ? this.lastSnap.cars.map((c) => [...c.dm]) : [],
+      eventsSeen: { ...this.eventCounts },
+      replicaHp: this.lastSnap ? this.lastSnap.cars.map((c) => c.hp) : [],
+      replicaFlags: this.lastSnap ? this.lastSnap.cars.map((c) => c.f) : [],
+      replicaLoadout: this.lastSnap ? this.lastSnap.cars.map((c) => [...c.ld]) : [],
+      replicaShieldLeft: this.lastSnap ? this.lastSnap.cars.map((c) => [...(c.sl ?? [0, 0])]) : [],
+      replicaFiring: this.lastSnap ? this.lastSnap.cars.map((c) => (c.f & CAR_FLAG_FIRING) !== 0) : [],
+      replicaGunTarget: this.lastSnap ? this.lastSnap.cars.map((c) => c.gt ?? -1) : [],
+      replicaHeat: this.lastSnap ? this.lastSnap.cars.map((c) => c.gh ?? 0) : [],
+      replicaHazards: this.hazardCounts(),
+      replicaBarrierMoveM: this.barrierMove,
     };
+  }
+
+  private hazardCounts(): Record<string, number> {
+    const out: Record<string, number> = { oil: 0, spikes: 0, mine: 0, barrier: 0 };
+    if (this.lastSnap) for (const h of this.lastSnap.hazards) out[h.k] = (out[h.k] ?? 0) + 1;
+    return out;
   }
 
   /** Starts measuring the replica error: from now on, ~60 times a second this client interpolates the cars of its
@@ -345,7 +365,16 @@ export class BotClient {
         this.snapTimes.push(performance.now());
         this.snapCount++;
         this.lastSnap = m;
-        for (const e of m.events) if (e.type === "explosion") this.explosions++;
+        for (const e of m.events) {
+          if (e.type === "explosion") this.explosions++;
+          this.eventCounts[e.type] = (this.eventCounts[e.type] ?? 0) + (e.type === "bulletHit" ? e.h.length : 1);
+        }
+        for (const h of m.hazards) {
+          if (h.k !== "barrier") continue;
+          const s0 = this.barrierStart.get(h.id);
+          if (!s0) this.barrierStart.set(h.id, [h.p[0], h.p[2]]);
+          else this.barrierMove = Math.max(this.barrierMove, Math.hypot(h.p[0] - s0[0], h.p[2] - s0[1]));
+        }
         if (this.poseAt) {
           this.replicaSnaps.push(m);
           const est = this.estTick();

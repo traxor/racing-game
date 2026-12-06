@@ -1,10 +1,11 @@
 {
   "format": 1,
   "name": "class-mixed",
-  "description": "Four racers of different classes online (bots send their class in hello): the server builds each car with its class, and everyone keeps driving.",
+  "description": "Four racers of different classes online (bots send their class in hello): the server builds each car with its class, and everyone keeps driving. The start grid is pinned (gridSeed): with the server's random grid an unlucky order sometimes brushed a car at the start and left it at 47-67 km/h at 6 s.",
   "mode": "online",
   "map": "test-oval",
   "laps": 3,
+  "gridSeed": 2,
   "racers": [
     { "name": "Striker", "driver": "autopilot", "speedKmh": 120, "link": { "lagMs": 30, "jitterMs": 10 } },
     { "name": "Bulwark", "driver": "autopilot", "speedKmh": 120, "carClass": "bulwark", "link": { "lagMs": 30, "jitterMs": 10 } },
@@ -18,8 +19,8 @@
     { "name": "racer 1 bulwark", "at": 0.5, "path": "racers.1.carClass", "op": "==", "value": "bulwark" },
     { "name": "racer 2 wasp", "at": 0.5, "path": "racers.2.carClass", "op": "==", "value": "wasp" },
     { "name": "racer 3 lance", "at": 0.5, "path": "racers.3.carClass", "op": "==", "value": "lance" },
-    { "name": "wasp HP pool", "at": 0.5, "path": "racers.2.maxHealth", "op": "==", "value": 76 },
-    { "name": "bulwark HP pool", "at": 0.5, "path": "racers.1.maxHealth", "op": "==", "value": 120 },
+    { "name": "wasp HP pool", "at": 0.5, "path": "racers.2.maxHealth", "op": "==", "value": 84 },
+    { "name": "bulwark HP pool", "at": 0.5, "path": "racers.1.maxHealth", "op": "==", "value": 112 },
     { "name": "all four moving", "at": "end", "path": "racers.3.speedKmh", "op": ">", "value": 60 },
     { "name": "wasp moving", "at": "end", "path": "racers.2.speedKmh", "op": ">", "value": 60 }
   ]

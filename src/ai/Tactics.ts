@@ -93,6 +93,7 @@ export class Tactics {
   private vEval = 0;
   private lineRef: RacingLine | null = null;
   private lineSpacing = 1;
+  private hardSep = 0; // the smallest separation to anything but a soft hazard in the last evalSep
   private firstSep = 0; // the separation at the first horizon step of the last evalSep (the nearest car's)
 
   constructor(
@@ -198,8 +199,10 @@ export class Tactics {
     this.standT = vMe < 1 ? this.standT + dt : 0;
     if (this.standT > TUNING.ai.tactics.pullOutStillS) this.launched = false; // stopped again (beside the parked car): a standing start once more
     if (traffic && (this.tick + this.phase) % C.period === 0) this.decide(car, track, mem, traffic, vMe, dt);
-    else if (!traffic && this.mode === "line") this.Tc = this.itemTarget(track, mem.lineIndex);
-    else if (this.itemOnly && this.mode === "line") this.Tc = this.itemTarget(track, mem.lineIndex); // every tick: no 10 Hz staircase
+    else if (!traffic && this.mode === "line") {
+      this.Tc = this.itemTarget(track, mem.lineIndex);
+      this.pullCap = Infinity;
+    } else if (this.itemOnly && this.mode === "line") this.Tc = this.itemTarget(track, mem.lineIndex); // every tick: no 10 Hz staircase
     // speed limit for traffic, from the last decision's gap
     let cap = Infinity;
     if (this.capActive) {
@@ -424,10 +427,13 @@ export class Tactics {
     this.itemOnly = mode === "line" && chosen === want && this.itemOffset !== 0 && sep >= required;
     // a crash that is about to happen (clear now, overlapping within the horizon) is an emergency; boxes already touching
     // at standstill are not (nothing the brakes do changes that, and a pile of stopped cars must be able to creep apart)
+    // (a soft hazard -- a slick, a strip, a mine -- never makes an emergency: it is steered round when there is room, driven
+    // over when there is none; a bot that stands inside a freshly dropped slick used to brake to a stop for it, and the pack
+    // queued behind it)
     this.emergency = false;
     if (sep < 0) {
       this.evalSep(chosen, fast, vMe);
-      this.emergency = this.firstSep > 0;
+      this.emergency = this.firstSep > 0 && this.hardSep < 0;
     }
 
     // ---- the speed limit for what is in the lane the bot will be in
@@ -516,6 +522,7 @@ export class Tactics {
     this.capActive = false;
     this.tooClose = false;
     this.stillSide = 0;
+    this.pullCap = Infinity; // a stood-still obstacle that was cleared away (a despawned barrier) must not leave a crawl limit behind
     this.emergency = false;
     this.name = this.mode === "overtake" ? this.label("overtake", this.side) : "line";
   }
@@ -731,6 +738,7 @@ export class Tactics {
     const rate = this.rateFor(dev0, cand, fast);
     const v = Math.max(this.vEval, 0.5 * vMe);
     let minSep = Infinity;
+    let minHard = Infinity;
     let first = Infinity;
     for (let i = 0; i < this.rm; i++) {
       let sepC = Infinity;
@@ -756,8 +764,10 @@ export class Tactics {
       }
       if (behind && sepH < C.keepSep && sepC >= sepH - 0.05) continue; // no worse than holding the lane
       if (sepC < minSep) minSep = sepC;
+      if (this.rSoft[i] !== 1 && sepC < minHard) minHard = sepC;
     }
     this.firstSep = first;
+    this.hardSep = minHard;
     return minSep;
   }
 }
