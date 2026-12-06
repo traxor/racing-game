@@ -39,7 +39,8 @@ const LENGTH = roadLength(SEGMENTS);
 /** Start line: 35 m into the long straight after the first left-hander of the west lobe. */
 const START_S = 1620;
 
-const SPEC: RoadSpec = {
+/** The road as DSL data (exported for the unit: checks: width tapers). */
+export const PINEWOOD_ROAD_SPEC: RoadSpec = {
   x: 70,
   z: 155,
   heading: 45,
@@ -71,6 +72,15 @@ const SPEC: RoadSpec = {
     { from: 1428, to: 1585, ramp: 25, bank: -0.08 }, // first left sweep
     { from: 2249, to: 2327, ramp: 30, bank: -0.18 }, // the hairpin
   ],
+  // Road widths (default 7 = MapDefinition.halfWidth). Tapers keep ramp >= WIDTH_TAPER x |delta| (roadDsl.ts).
+  halfWidth: 7,
+  widths: [
+    { from: -90, to: 90, ramp: 9, halfWidth: 5.5 }, // bridge deck (the whole span): single file over the crossover
+    { from: 700, to: 800, ramp: 9, halfWidth: 5.5 }, // blind crest (750) and the turn-in behind it
+    { from: 1560, to: 1790, ramp: 12, halfWidth: 9 }, // start straight: grid room, fan-out into the lakeside S
+    { from: 1860, to: 2060, ramp: 6, halfWidth: 8 }, // lakeside straight between the S bends, water on both sides
+    { from: 2150, to: 2333, ramp: 24, halfWidth: 11 }, // hairpin braking zone and the hairpin: outside-line passes
+  ],
 };
 
 /** Lap distance (from the start line) of DSL arc length s. */
@@ -87,7 +97,7 @@ export const PINEWOOD_RIDGE: MapDefinition = {
   difficulty: "medium",
   defaultLaps: 3,
   halfWidth: 7,
-  controlPoints: buildRoad(SPEC),
+  controlPoints: buildRoad(PINEWOOD_ROAD_SPEC),
   spawn: { distance: LENGTH - 5, lateral: 0 },
   dummies: [at(1700, 4.5), at(2150, -4), at(380, 4)],
   pickups: [at(1690, -2), at(690, 0), at(2230, 2)],

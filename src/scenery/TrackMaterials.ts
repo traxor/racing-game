@@ -11,6 +11,7 @@ import { ANISOTROPY } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, TerrainSpec } from "../maps/types";
+import type { TaperMark } from "../track/taperMarks";
 import { TrackShadingPlugin } from "./TrackShadingPlugin";
 import { createWater } from "./Water";
 import type { Water } from "./Water";
@@ -28,6 +29,8 @@ export interface TrackVisuals {
   pads?: MeshOrMeshes;
   terrain?: MeshOrMeshes;
   water?: MeshOrMeshes;
+  /** Width tapers that get chevron markings on the road (src/track/taperMarks.ts). */
+  tapers?: readonly TaperMark[];
 }
 
 const list = (m: MeshOrMeshes): AbstractMesh[] => (!m ? [] : Array.isArray(m) ? [...(m as readonly AbstractMesh[])] : [m as AbstractMesh]);
@@ -95,7 +98,9 @@ export async function dressTrack(
     if (d && n && a) {
       // Textures are sampled in world space by the plugin: no texture UV varyings (PBR + CSM + prepass
       // is already at WebGPU's 16 inter-stage variable limit).
-      new TrackShadingPlugin(m, "road").setRoad({ diffuse: d, normal: n, arm: a });
+      const plugin = new TrackShadingPlugin(m, "road");
+      plugin.setRoad({ diffuse: d, normal: n, arm: a });
+      plugin.setTaperMarks(visuals.tapers ?? []);
       m.roughness = 0.88;
     } else {
       m.albedoColor = new Color3(0.07, 0.07, 0.075);

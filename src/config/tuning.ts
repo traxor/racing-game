@@ -890,6 +890,8 @@ export const TUNING = {
       turnBlockSeconds: 6, // s: no new turn round for this long after giving up (the rejoin and unstuck get their turn)
       turnWidthSlack: 1.5, // m: spare road width a U-turn needs beyond the car's turning circle
       turnLegStuckS: 0.8, // a leg that does not move for this long ends
+      unstuckAlignRad: 0.5, // unstuck with no steer wish: turned further than this from the track, reverse the nose toward it
+      turnBlockedRevS: 1.2, // s: a reverse leg after a blocked forward leg runs at least this long (ignores the edge)
       // --- missed gate
       missedBackM: 60, // the missed gate is up to this far behind: back up to it; further: press reset
       missedClearM: 4, // m before the gate the backing up stops

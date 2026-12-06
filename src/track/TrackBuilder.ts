@@ -20,6 +20,8 @@ import { CollisionGroup } from "../types";
 import type { BoundaryContour } from "./Boundary";
 import { markRoadBody } from "./RoadSurface";
 import type { Terrain } from "./Terrain";
+import { findTaperMarks } from "./taperMarks";
+import type { TaperMark } from "./taperMarks";
 import { newHit } from "./TrackSpline";
 import type { TrackSpline } from "./TrackSpline";
 
@@ -35,6 +37,8 @@ export interface TrackVisuals {
   pads: Mesh[];
   terrain: Mesh | null;
   water: Mesh | null;
+  /** Width tapers that get chevron markings in the road shader (empty headless). */
+  tapers: TaperMark[];
 }
 
 export interface BuilderOptions {
@@ -166,6 +170,7 @@ export class TrackBuilder {
       pads: [],
       terrain: terrain.mesh,
       water: terrain.water,
+      tapers: opts.lite ? [] : findTaperMarks(sp),
     };
     this.buildBarriers(barriers);
     this.buildBridgeDecks();

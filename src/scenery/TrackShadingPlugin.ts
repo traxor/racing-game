@@ -7,6 +7,9 @@
 //    multiplied by a low-frequency brightness variation. Samplers: tA_d/n/a, tB_d/n/a (diffuse,
 //    normal GL, arm) -> 6 textures.
 //  - mode "variation": only a macro brightness / dirt variation (road, barriers, bridges).
+//  - mode "road": asphalt in world space plus chevron hatching over width tapers (setTaperMarks, src/track/taperMarks.ts):
+//    the marks come in as a uniform vec4 array and the fragment works out its road-relative position from
+//    vPositionW, so the markings add no varyings (WebGPU allows only 16 and PBR + CSM + SSAO sit near that).
 // Roughness and metalness stay the material's constants (ARM's red channel gives AO, folded into albedo).
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
@@ -14,6 +17,8 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import type { Material } from "@babylonjs/core/Materials/material";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
+import { MAX_TAPER_MARKS, packTaperMarks } from "../track/taperMarks";
+import type { TaperMark } from "../track/taperMarks";
 
 export type TerrainSurfaceId = 0 | 1 | 2; // forest, canyon, grassland
 export interface TerrainLayerTextures {
@@ -158,15 +163,82 @@ const WGSL_ROAD = `
 }
 `;
 
+// chevron hatching over width tapers: per mark trackChev[3i] = (x, z, tx, tz) of the narrow end, [3i+1] = (length,
+// hwNarrow, hwWide, curvature), [3i+2] = (y, -, -, -). The narrow section's edge line (hw - 0.9 .. hw - 0.55) carries on
+// through the taper, and the strip between it and the widening edge gets diagonal stripes.
+const GLSL_CHEVRONS = `
+#ifdef TRACK_CHEVRONS
+{
+  float chevPaint = 0.0;
+  for (int ci = 0; ci < ${MAX_TAPER_MARKS}; ci++) {
+    vec4 cA = trackChev[ci*3];
+    vec4 cB = trackChev[ci*3+1];
+    vec4 cC = trackChev[ci*3+2];
+    vec2 cd = vPositionW.xz - cA.xy;
+    float ca = dot(cd, cA.zw);
+    if (cB.x <= 0.0 || ca < 0.0 || ca > cB.x || abs(vPositionW.y - cC.x) > 6.0) { continue; }
+    float cl = abs(dot(cd, vec2(cA.w, -cA.z)) - 0.5*cB.w*ca*ca);
+    float ct = ca / cB.x;
+    float cEdge = mix(cB.y, cB.z, ct*ct*(3.0-2.0*ct)) - 0.55;
+    float cIn = cl - (cB.y - 0.55);
+    if (cIn < -0.35 || cl > cEdge) { continue; }
+    float border = cIn < 0.0 ? 1.0 : 0.0;
+    float u = fract((ca + cIn) / 2.6);
+    float stripe = smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.42, 0.47, u)) * step(0.0, cIn);
+    chevPaint = max(chevPaint, max(border, stripe));
+  }
+  surfaceAlbedo = mix(surfaceAlbedo, vec3(0.62), chevPaint * 0.9);
+}
+#endif
+`;
+const WGSL_CHEVRONS = `
+#ifdef TRACK_CHEVRONS
+{
+  var chevPaint = 0.0;
+  for (var ci = 0; ci < ${MAX_TAPER_MARKS}; ci++) {
+    let cA = uniforms.trackChev[ci*3];
+    let cB = uniforms.trackChev[ci*3+1];
+    let cC = uniforms.trackChev[ci*3+2];
+    let cd = input.vPositionW.xz - cA.xy;
+    let ca = dot(cd, cA.zw);
+    if (cB.x <= 0.0 || ca < 0.0 || ca > cB.x || abs(input.vPositionW.y - cC.x) > 6.0) { continue; }
+    let cl = abs(dot(cd, vec2f(cA.w, -cA.z)) - 0.5*cB.w*ca*ca);
+    let ct = ca / cB.x;
+    let cEdge = mix(cB.y, cB.z, ct*ct*(3.0-2.0*ct)) - 0.55;
+    let cIn = cl - (cB.y - 0.55);
+    if (cIn < -0.35 || cl > cEdge) { continue; }
+    let border = select(0.0, 1.0, cIn < 0.0);
+    let u = fract((ca + cIn) / 2.6);
+    let stripe = smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.42, 0.47, u)) * step(0.0, cIn);
+    chevPaint = max(chevPaint, max(border, stripe));
+  }
+  surfaceAlbedo = mix(surfaceAlbedo, vec3f(0.62), chevPaint * 0.9);
+}
+#endif
+`;
+
 const SAMPLERS = ["tA_d", "tA_n", "tA_a", "tB_d", "tB_n", "tB_a"] as const;
 
 export class TrackShadingPlugin extends MaterialPluginBase {
   private layers: { a: TerrainLayerTextures; b: TerrainLayerTextures } | null = null;
   private surface: TerrainSurfaceId = 0;
+  private chevrons: Float32Array | null = null;
 
   constructor(material: Material, readonly mode: "terrain" | "variation" | "road") {
-    super(material, "TrackShading", 200, { TRACK_TERRAIN: false, TRACK_VARIATION: false, TRACK_ROAD: false, TERRAIN_SURFACE: 0 });
+    super(material, "TrackShading", 200, {
+      TRACK_TERRAIN: false,
+      TRACK_VARIATION: false,
+      TRACK_ROAD: false,
+      TRACK_CHEVRONS: false,
+      TERRAIN_SURFACE: 0,
+    });
     this._enable(true);
+  }
+
+  /** Road mode: chevron markings over these width tapers (none: the shader skips the loop). */
+  setTaperMarks(marks: readonly TaperMark[]): void {
+    this.chevrons = marks.length ? packTaperMarks(marks) : null;
+    this.markAllDefinesAsDirty();
   }
 
   setRoad(a: TerrainLayerTextures): void {
@@ -193,7 +265,16 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     d.TRACK_TERRAIN = this.mode === "terrain";
     d.TRACK_VARIATION = this.mode === "variation";
     d.TRACK_ROAD = this.mode === "road";
+    d.TRACK_CHEVRONS = this.mode === "road" && this.chevrons !== null;
     d.TERRAIN_SURFACE = this.surface;
+  }
+
+  override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize: number }[]; fragment: string } {
+    if (this.mode !== "road") return { ubo: [], fragment: "" };
+    return {
+      ubo: [{ name: "trackChev", size: 4, type: "vec4", arraySize: MAX_TAPER_MARKS * 3 }],
+      fragment: `#ifdef TRACK_CHEVRONS\nuniform vec4 trackChev[${MAX_TAPER_MARKS * 3}];\n#endif`,
+    };
   }
 
   private all(): BaseTexture[] {
@@ -220,6 +301,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
 
   override bindForSubMesh(uniformBuffer: UniformBuffer): void {
     if (this.mode === "variation" || !this.layers) return;
+    if (this.mode === "road" && this.chevrons) uniformBuffer.updateFloatArray("trackChev", this.chevrons);
     const t = this.all();
     t.forEach((tex, i) => uniformBuffer.setTexture(SAMPLERS[i]!, tex));
   }
@@ -240,7 +322,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       const decl = wgsl ? names.map((n) => `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;`).join("\n") : names.map((n) => `uniform sampler2D ${n};`).join("\n");
       return {
         CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef TRACK_ROAD\n${decl}\n${noise}\n#endif`,
-        CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef TRACK_ROAD\n${wgsl ? WGSL_ROAD : GLSL_ROAD}\n#endif`,
+        CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef TRACK_ROAD\n${wgsl ? WGSL_ROAD : GLSL_ROAD}\n${wgsl ? WGSL_CHEVRONS : GLSL_CHEVRONS}\n#endif`,
       };
     }
     const samplerDecl = wgsl

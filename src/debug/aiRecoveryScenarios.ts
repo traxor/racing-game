@@ -104,7 +104,8 @@ export async function runRecovery(
     const rm = (session as unknown as { raceManager: RaceManager }).raceManager;
     d.reset({ laps: 3 });
     while (d.snapshot().phase !== "racing") d.advance(DT);
-    const hw = track.halfWidth;
+    // the road's half-width at arc a (maps vary it: docs/PLAN-v3-maps.md WP1)
+    const hwAt = (a: number): number => track.halfWidthAt(track.nearest(track.spotAt(a, 0).position).index);
     const spec = car.spec;
     const place = (x: number, z: number, heading: number, speed = 0, keep = false): void =>
       d.teleportCar(0, x, z, heading, speed, keep);
@@ -122,7 +123,7 @@ export async function runRecovery(
     const start = setup.gate >= 0 ? gd(setup.gate) - RUN_UP : 0;
     if (kind === "grass-backwards") {
       for (const side of [1, -1]) {
-        const s = track.spotAt(start, side * (hw + 6), Math.PI);
+        const s = track.spotAt(start, side * (hwAt(start) + 6), Math.PI);
         place(s.position.x, s.position.z, s.heading);
         break;
       }
@@ -165,6 +166,7 @@ export async function runRecovery(
       let best: { x: number; z: number; ux: number; uz: number; arc: number; gap: number } | null = null;
       for (let a = 0; a < track.length; a += 20) {
         const sp = track.spotAt(a, 0);
+        const hw = hwAt(a);
         for (const side of [1, -1]) {
           for (let k = hw; k <= hw + 90; k += 2) {
             const s = track.spotAt(a, side * k);
@@ -197,25 +199,30 @@ export async function runRecovery(
       if (wl === undefined) return result({ skipped: "no water on this map" });
       let best: { x: number; z: number; heading: number; arc: number; score: number } | null = null;
       for (let a = 0; a < track.length; a += 10) {
+        const hw = hwAt(a);
         for (const side of [1, -1]) {
           for (let k = hw + 2; k <= hw + 120; k += 2) {
             const s = track.spotAt(a, side * k);
             const depth = wl - track.heightAt(s.position.x, s.position.z);
-            if (depth >= 0.3 && depth <= 0.5) {
+            // the car rolls on a few metres before it has turned for the road: the water ahead must stay shallow too
+            const ahead = wl - track.heightAt(s.position.x + Math.sin(s.heading) * 8, s.position.z + Math.cos(s.heading) * 8);
+            if (depth >= 0.3 && depth <= 0.5 && ahead <= 0.5) {
               const g = gateAhead(track, a);
               const toGate = g === null ? 999 : gd(g) - a;
               const score = k + Math.abs(toGate - RUN_UP) * 0.2;
               if (!best || score < best.score) best = { x: s.position.x, z: s.position.z, heading: s.heading, arc: a, score };
               break;
             }
-            if (depth > 1.5) break;
+            // deeper than the target band between the road and the spot: no shallow way out on this side
+            if (depth > 0.5) break;
           }
         }
       }
       if (!best) return result({ skipped: "no shallow water near the road" });
       place(best.x, best.z, best.heading, 0);
       const g = gateAhead(track, best.arc);
-      if (g !== null && gd(g) - best.arc < 160) setup = { gate: g, targetArc: gd(g), limit: 8 };
+      // a gate close ahead is no target: a car coming out of the water beside it rejoins past its end and misses it
+      if (g !== null && gd(g) - best.arc < 160 && gd(g) - best.arc >= 40) setup = { gate: g, targetArc: gd(g), limit: 8 };
       else setup = { gate: -1, targetArc: best.arc + RUN_UP, limit: 8 };
     } else if (kind === "wrecked") {
       // just after a gate, so the respawn is close to the target line

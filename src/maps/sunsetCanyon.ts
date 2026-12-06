@@ -56,7 +56,8 @@ for (let i = 0; i < SEGMENTS.length; i++) {
   banks.push({ from: start, to: start + length, ramp: 25, bank: Math.sign(g.turn) * Math.min(0.08, 12 / g.radius) });
 }
 
-const SPEC: RoadSpec = {
+/** The road as DSL data (exported for the unit: checks: width tapers). */
+export const SUNSET_CANYON_ROAD_SPEC: RoadSpec = {
   x: -422,
   z: -270,
   heading: 0,
@@ -79,6 +80,14 @@ const SPEC: RoadSpec = {
     [3200, 3],
   ],
   banks,
+  // Road widths (default 8 = MapDefinition.halfWidth). Tapers keep ramp >= WIDTH_TAPER x |delta| (roadDsl.ts).
+  halfWidth: 8,
+  widths: [
+    { from: 392, to: 1000, ramp: 12, halfWidth: 10 }, // opening sweepers (segments 1-5): room for a wide line
+    { from: 2078, to: 2537, ramp: 12, halfWidth: 10 }, // back-straight exit sweepers (segments 11-13)
+    { from: 2580, to: 2700, ramp: 15, halfWidth: 5.5 }, // the gorge: walls close in on the short straight (14)
+    { from: 3290, to: 3715, ramp: 12, halfWidth: 10 }, // wide exit of the last corner, closing straight and the first 200 m of the main straight
+  ],
 };
 
 // lap distances are measured from the start line, 60 m into segment 0 (see startAt)
@@ -95,7 +104,7 @@ export const SUNSET_CANYON: MapDefinition = {
   difficulty: "easy",
   defaultLaps: 3,
   halfWidth: 8,
-  controlPoints: buildRoad(SPEC),
+  controlPoints: buildRoad(SUNSET_CANYON_ROAD_SPEC),
   spawn: { distance: LENGTH - 5, lateral: 0 },
   dummies: [lapOf(onSegment(0, 0.5, 4.5)), lapOf(onSegment(10, 0.25, 4)), lapOf(onSegment(10, 0.75, -4))],
   pickups: [lapOf(onSegment(0, 0.6, 0)), lapOf(onSegment(10, 0.5, 2)), lapOf(onSegment(20, 0.5, -2))],

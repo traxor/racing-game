@@ -8,6 +8,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby, graphics/audio/controls settings, pause and results.
 - **Three maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls).
+  The two DSL maps vary their road width (`RoadSpec.widths`: narrow bridge, crest and gorge, wide start, hairpin and
+  sweepers) with chevron hatching over each taper (`track/taperMarks.ts`, road shader).
 - **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs
   in per-map foliage biomes (wind, camera fade), lake water shader, atmosphere (aerial perspective), dynamic car
   reflection probe, metallic-flake car paint, fading skid marks (rubber on asphalt, soil ruts on grass/dirt).
@@ -117,7 +119,8 @@ src/
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
                           testOval, pinewoodRidge, sunsetCanyon, index (registry)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs,
-                          bridges, colliders), Terrain (heightfield), RoadSurface, Boundary, Checkpoints, Obstacles
+                          bridges, colliders), taperMarks (width tapers for the road chevrons), Terrain (heightfield),
+                          RoadSurface, Boundary, Checkpoints, Obstacles
   scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
                           MeshData), SceneryMaterials, TrackMaterials + TrackShadingPlugin (road/terrain/water PBR),
                           Water, FoliageWindPlugin, OccluderFadePlugin

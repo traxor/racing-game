@@ -162,8 +162,9 @@ function lineChecks(r: UnitRecorder, mapId: string, track: Track): void {
     String(minObs),
     ">= 1.5",
   );
-  // side changes between corners are the steepest part: up to 2 m per 5 m waypoint (~22 degrees across the road) in the turn-in to the Pinewood hairpin
-  r.range(`${mapId}: offset change between neighbouring waypoints (m)`, maxStep, 0, 2);
+  // side changes between corners are the steepest part: up to 2.8 m per 5 m waypoint (~29 degrees across the road) in the
+  // turn-in to the Pinewood hairpin, which is 22 m wide since the v3 road widths (it was 2 m at 14 m wide)
+  r.range(`${mapId}: offset change between neighbouring waypoints (m)`, maxStep, 0, 2.8);
   let maxJump = 0;
   for (let i = 0; i < n; i++) maxJump = Math.max(maxJump, Math.abs(line.kappa[i]! - line.kappa[(i + 1) % n]!));
   r.range(`${mapId}: curvature change between neighbouring waypoints (1/m)`, maxJump, 0, 0.01);

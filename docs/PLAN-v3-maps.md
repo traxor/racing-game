@@ -67,6 +67,28 @@ No protocol change: ramps and rows are static map data. The server builds the sa
 just gets longer (about 40 entries on the biggest map).
 
 ## WP1: varying road width (existing asphalt maps)
+**Status: done.** Final sections (DSL arc metres, lap metres in brackets; full value from..to, taper ramp outside):
+- Pinewood Ridge (default 7, `PINEWOOD_ROAD_SPEC`): bridge deck 5.5 on -90..90, ramp 9 [lap 1398..1578]; blind crest
+  5.5 on 700..800, ramp 9 [2188..2288]; start straight 9 on 1560..1790, ramp 12 [3048..170, across the line];
+  lakeside straight 8 on 1860..2060, ramp 6 [240..440]; hairpin braking zone and hairpin 11 on 2150..2333, ramp 24
+  [530..713].
+- Sunset Canyon (default 8, `SUNSET_CANYON_ROAD_SPEC`): opening sweepers 10 on 392..1000, ramp 12 [332..940];
+  back-straight exit sweepers 10 on 2078..2537, ramp 12 [2018..2477]; gorge 5.5 on 2580..2700, ramp 15
+  [2520..2640]; wide last-corner exit, closing straight and the first 200 m of the main straight 10 on 3290..3715,
+  ramp 12 [3230..140, across the line; carried into the main straight because the shorter exit cost the pack race
+  overtakes].
+- `ROAD_SPECS` (`src/maps/index.ts`) lists the DSL specs; `unit: map road widths` runs `widthProblems` on each.
+- Chevrons: `src/track/taperMarks.ts` finds tapers with a full width change over 2 m (`unit: taper marks`), the road
+  shader hatches the appearing strip from a uniform vec4 array (no varyings; WebGPU and WebGL checked).
+- Re-baselined: `EXPECTED_PLACEMENT` (both maps); `unit: ai racing line` offset step 2 -> 2.8 m (the 22 m wide hairpin
+  turn-in). Not changed: `ai:` pace bands, `balance:` (spread Pinewood 3.7%, Canyon 4.9%). Pack overtakes (seeds
+  4242/3/4): Pinewood 8/9/7 -> 9/19/15, Canyon 5/4/6 -> 4/8/7.
+- The recovery scenarios assumed one width: they now use the local half-width, and the water spot needs shallow water
+  ahead and a gate at least 40 m on (else a virtual line). The moved trees exposed a bot that bounced forever between a
+  tree and the road edge in a 3-point turn: `Recovery` now backs off a blocked forward leg for `turnBlockedRevS`, and
+  an unstuck with no steer wish reverses the nose toward the track heading (`unstuckAlignRad`).
+
+Plan:
 - DSL `widths` as above, plus a taper rule: `ramp >= 6 * |delta halfWidth|` (no visible kinks). A `unit:` check
   enforces it for every map, and checks that every placement (spawn grid, pickups, rows, pads, dummies, ramps) lies
   within `halfWidth - 1` of the centreline.

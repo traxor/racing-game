@@ -183,6 +183,8 @@ export class RecoveryMachine {
   private wrongT = 0;
   private phaseT = 0;
   private legStuckT = 0;
+  /** The last forward leg of a turn round ended blocked (nose against a tree): the reverse leg then runs on past the edge. */
+  private fwdBlocked = false;
   private cooldown = 0;
   /** No new turn round for this long after one gave up. */
   private wrongBlock = 0;
@@ -220,6 +222,7 @@ export class RecoveryMachine {
     this.entries[s]++;
     this.phaseT = 0;
     this.legStuckT = 0;
+    this.fwdBlocked = false;
     if (s === "racing" || s === "rejoin") this.wrongT = 0;
   }
 
@@ -430,7 +433,17 @@ export class RecoveryMachine {
     this.phase = "rev";
     // boxed in behind a stopped car: reverse with the nose swinging toward the side to pass on (reversing, the
     // steering turns the nose the other way)
-    this.turnSign = s.boxedIn !== 0 ? -s.boxedIn : Math.abs(s.wantSteer) > 0.15 ? -Math.sign(s.wantSteer) : this.nTries % 2 === 1 ? 1 : -1;
+    // (no clear steer wish but turned away from the track: swing the nose toward the track heading)
+    this.turnSign =
+      s.boxedIn !== 0
+        ? -s.boxedIn
+        : Math.abs(s.wantSteer) > 0.15
+          ? -Math.sign(s.wantSteer)
+          : s.headingErr > C.unstuckAlignRad
+            ? -s.turnDir
+            : this.nTries % 2 === 1
+              ? 1
+              : -1;
   }
 
   /** The turn-round legs: brake, then forward / reverse arcs until the car points along the track. */
@@ -455,8 +468,16 @@ export class RecoveryMachine {
     this.legStuckT = s.speedKmh < C.stuckKmh ? this.legStuckT + dt : 0;
     const blocked = this.legStuckT >= C.turnLegStuckS;
     if (this.phase === "fwd") {
-      if (blocked || (!this.uTurn && (s.frontEdge || this.phaseT >= C.turnPhaseMax))) this.setPhase("rev");
-    } else if (blocked || s.rearEdge || this.phaseT >= C.turnPhaseMax) this.setPhase("fwd");
+      if (blocked || (!this.uTurn && (s.frontEdge || this.phaseT >= C.turnPhaseMax))) {
+        this.fwdBlocked = blocked;
+        this.setPhase("rev");
+      }
+    } else {
+      // after a blocked forward leg the rear edge does not end the reverse at once (it would bounce between the
+      // obstacle and the edge forever): back off the obstacle for a while first, onto the verge if need be
+      const edge = s.rearEdge && (!this.fwdBlocked || this.phaseT >= C.turnBlockedRevS);
+      if (blocked || edge || this.phaseT >= C.turnPhaseMax) this.setPhase("fwd");
+    }
   }
 
   private setPhase(p: TurnPhase): void {
