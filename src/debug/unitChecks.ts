@@ -14,7 +14,7 @@ import { parseSettings, resolveGraphics } from "../app/Settings";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { initPhysics } from "../core/Physics";
-import { MAPS, getMap } from "../maps";
+import { ALL_MAPS, getMap } from "../maps";
 import { InterpDelay } from "../net/InterpDelay";
 import { RttFilter } from "../net/RttFilter";
 import type { LobbyInfo } from "../net/protocol";
@@ -47,6 +47,7 @@ import { botFieldSuite, lockSuite } from "./unitChecksBots";
 import { carClassSuite } from "./unitChecksCars";
 import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
+import { citySuites } from "./unitChecksCity";
 import { mapSuites } from "./unitChecksMaps";
 import { weaponsSuites } from "./unitChecksWeapons";
 import { UnitRecorder } from "./unitRecorder";
@@ -549,7 +550,7 @@ function menuLogic(r: UnitRecorder): void {
   r.eq("ordinals", [1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal).join(), "1st,2nd,3rd,4th,11th,12th,13th,21st,22nd");
   r.eq("bestLapIndex", [bestLapIndex([30, 28.5, 29, 28.5]), bestLapIndex([])], [1, -1]);
   r.eq("formatLength", [formatLength(2437), formatLength(640)], ["2.4 km", "640 m"]);
-  for (const m of MAPS) {
+  for (const m of ALL_MAPS) {
     const len = trackLength(m.controlPoints);
     r.range(`track length of ${m.id} is plausible`, len, 300, 20000);
   }
@@ -702,6 +703,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "test-oval": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "pinewood-ridge": { n: 562, obstacles: "f38e88c9", instances: "a1e34a61", trackObstacles: "b862aab0" },
     "sunset-canyon": { n: 75, obstacles: "f80eb7ec", instances: "3f192dd8", trackObstacles: "763bf298" },
+    "city-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
   };
 
 function fnv(s: string): string {
@@ -714,7 +716,7 @@ async function placementHashes(r: UnitRecorder, ctx: UnitContext): Promise<void>
   const hint = "if the scenery placement changed on purpose, update EXPECTED_PLACEMENT in src/debug/unitChecks.ts";
   r.eq(
     "every registered map has expected hashes",
-    MAPS.map((m) => m.id).filter((id) => !(id in EXPECTED_PLACEMENT)),
+    ALL_MAPS.map((m) => m.id).filter((id) => !(id in EXPECTED_PLACEMENT)),
     [],
   );
   const f = (n: number): string => n.toFixed(4);
@@ -792,7 +794,7 @@ async function startGridGeometry(r: UnitRecorder, ctx: UnitContext): Promise<voi
   const maxL = Math.max(...specs.map((c) => c.length));
   r.ok("lateralOffset leaves a 0.6 m gap for the widest class", g.lateralOffset >= maxW / 2 + 0.6);
   r.ok("rowSpacing leaves 2.5 m for the longest class", g.rowSpacing >= maxL + 2.5);
-  for (const map of MAPS) {
+  for (const map of ALL_MAPS) {
     const scene = new Scene(ctx.engine);
     try {
       await initPhysics(scene, ctx.wasmBinary);
@@ -951,6 +953,7 @@ export function unitSuites(): UnitSuite[] {
     ...aiLineSuites(),
     ...aiRecoverySuites(),
     ...mapSuites(),
+    ...citySuites(),
   ];
 }
 

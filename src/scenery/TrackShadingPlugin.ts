@@ -20,7 +20,7 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import { MAX_TAPER_MARKS, packTaperMarks } from "../track/taperMarks";
 import type { TaperMark } from "../track/taperMarks";
 
-export type TerrainSurfaceId = 0 | 1 | 2; // forest, canyon, grassland
+export type TerrainSurfaceId = 0 | 1 | 2 | 3; // forest, canyon, grassland, city (paving slabs + worn concrete)
 export interface TerrainLayerTextures {
   diffuse: BaseTexture;
   normal: BaseTexture;
@@ -48,6 +48,7 @@ const CONSTS = (lang: "glsl" | "wgsl"): string => {
     { tileA: 11, tileB: 9, lo: 0.74, hi: 0.9, patch: 0.56, tint: [1.0, 1.0, 1.0] }, // forest
     { tileA: 10, tileB: 13, lo: 0.7, hi: 0.9, patch: 0.5, tint: [1.0, 0.95, 0.9] }, // canyon
     { tileA: 9, tileB: 6.5, lo: 0.78, hi: 0.92, patch: 0.62, tint: [0.85, 0.8, 0.7] }, // grassland
+    { tileA: 3.2, tileB: 7.5, lo: 0.78, hi: 0.92, patch: 0.55, tint: [0.9, 0.9, 0.9] }, // city: paving slabs / worn concrete
   ];
   const decl = (name: string, v: string, type: string): string => (lang === "glsl" ? `const ${type} ${name} = ${v};` : `const ${name}: ${type === "float" ? "f32" : "vec3f"} = ${v};`);
   const vec3 = (t: number[]): string => (lang === "glsl" ? `vec3(${f(t[0]!)},${f(t[1]!)},${f(t[2]!)})` : `vec3f(${f(t[0]!)},${f(t[1]!)},${f(t[2]!)})`);
@@ -109,6 +110,49 @@ const WGSL_TERRAIN = `
   let nxz = mix(nA*0.9, nB*1.1*(1.0-sideW*0.7), w);
   surfaceAlbedo = alb;
   normalW = normalize(normalW + vec3f(nxz.x, 0.0, nxz.y));
+}
+`;
+
+// "city" surface (TERRAIN_SURFACE 3): paving slabs (layer A) with large patches of worn concrete (layer B) and a gentle
+// large-scale brightness variation; no slope/rock/grass logic. Same samplers as the other terrain surfaces.
+const GLSL_CITY = `
+{
+  vec2 wp = vPositionW.xz;
+  float patchN = smoothstep(0.42, 0.68, tFbm(wp*0.023 + 7.3));
+  float macroN = tFbm(wp*0.0105 + 31.7);
+  vec2 uvA = wp / TILE_A;
+  vec2 uvA2 = vec2(wp.x*0.8 - wp.y*0.6, wp.x*0.6 + wp.y*0.8) / (TILE_A*4.3);
+  vec2 uvB = wp / TILE_B;
+  vec3 cA = pow(mix(texture2D(tA_d, uvA).rgb, texture2D(tA_d, uvA2).rgb, 0.3), vec3(2.2));
+  vec3 cB = pow(texture2D(tB_d, uvB).rgb, vec3(2.2)) * TINT_B;
+  float aoA = mix(1.0, texture2D(tA_a, uvA).r, 0.85);
+  float aoB = mix(1.0, texture2D(tB_a, uvB).r, 0.85);
+  float w = patchN * 0.7;
+  surfaceAlbedo = mix(cA*aoA, cB*aoB, w) * (0.8 + 0.4*macroN) * (0.9 + 0.2*tNoise(wp*0.9));
+  vec2 nA = texture2D(tA_n, uvA).xy*2.0-1.0;
+  vec2 nB = texture2D(tB_n, uvB).xy*2.0-1.0;
+  vec2 nxz = mix(nA, nB, w);
+  normalW = normalize(normalW + vec3(nxz.x, 0.0, nxz.y) * 0.8);
+}
+`;
+const WGSL_CITY = `
+{
+  let wp = input.vPositionW.xz;
+  let patchN = smoothstep(0.42, 0.68, tFbm(wp*0.023 + 7.3));
+  let macroN = tFbm(wp*0.0105 + 31.7);
+  let uvA = wp / TILE_A;
+  let uvA2 = vec2f(wp.x*0.8 - wp.y*0.6, wp.x*0.6 + wp.y*0.8) / (TILE_A*4.3);
+  let uvB = wp / TILE_B;
+  let cA = pow(mix(textureSample(tA_d, tA_dSampler, uvA).rgb, textureSample(tA_d, tA_dSampler, uvA2).rgb, 0.3), vec3f(2.2));
+  let cB = pow(textureSample(tB_d, tB_dSampler, uvB).rgb, vec3f(2.2)) * TINT_B;
+  let aoA = mix(1.0, textureSample(tA_a, tA_aSampler, uvA).r, 0.85);
+  let aoB = mix(1.0, textureSample(tB_a, tB_aSampler, uvB).r, 0.85);
+  let w = patchN * 0.7;
+  surfaceAlbedo = mix(cA*aoA, cB*aoB, w) * (0.8 + 0.4*macroN) * (0.9 + 0.2*tNoise(wp*0.9));
+  let nA = textureSample(tA_n, tA_nSampler, uvA).xy*2.0-1.0;
+  let nB = textureSample(tB_n, tB_nSampler, uvB).xy*2.0-1.0;
+  let nxz = mix(nA, nB, w);
+  normalW = normalize(normalW + vec3f(nxz.x, 0.0, nxz.y) * 0.8);
 }
 `;
 
@@ -330,7 +374,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       : SAMPLERS.map((n) => `uniform sampler2D ${n};`).join("\n");
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef TRACK_TERRAIN\n${samplerDecl}\n${noise}\n${CONSTS(lang)}\n#endif`,
-      CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef TRACK_TERRAIN\n${wgsl ? WGSL_TERRAIN : GLSL_TERRAIN}\n#endif`,
+      CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef TRACK_TERRAIN\n#if TERRAIN_SURFACE == 3\n${wgsl ? WGSL_CITY : GLSL_CITY}\n#else\n${wgsl ? WGSL_TERRAIN : GLSL_TERRAIN}\n#endif\n#endif`,
     };
   }
 }

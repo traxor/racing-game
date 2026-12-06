@@ -34,6 +34,8 @@ export interface TerrainOptions {
   lite?: boolean;
   /** false: no Havok heightfield (menu backdrop). Default true. */
   colliders?: boolean;
+  /** City maps: parks, left unpaved (holes in the paved terrain square, RoadSurface.markPavedAreas). */
+  parks?: { minX: number; maxX: number; minZ: number; maxZ: number }[];
 }
 
 /** Water mesh grid spacing, metres (vertex waves need a few vertices per wavelength). */
@@ -106,6 +108,7 @@ export class Terrain {
   private shape: PhysicsShapeHeightField | null = null;
   private node: TransformNode | null = null;
   private readonly materials: StandardMaterial[] = [];
+  private readonly parks: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[];
 
   constructor(
     private readonly scene: Scene,
@@ -121,6 +124,7 @@ export class Terrain {
     this.half = spec.size / 2;
     this.cell = spec.size / (this.resolution - 1);
     this.heights = new Float32Array(this.resolution * this.resolution);
+    this.parks = opts.parks ?? [];
     this.generate(spline, bridges, seed);
     if (opts.colliders !== false) this.buildCollider();
     if (!opts.lite) {
@@ -167,6 +171,7 @@ export class Terrain {
     const wallStart = spec.wallRiseStart ?? 0;
     const wallRamp = Math.max(8, wallRise * 1.1);
     const T = TUNING.track.build;
+    const channels = spec.channels ?? [];
 
     // large-scale road elevation trend on a coarse grid (hills follow the road's rise and fall)
     const trendN = Math.max(2, Math.min(96, Math.round(spec.size / 40)));
@@ -271,6 +276,22 @@ export class Terrain {
         }
         if (wSum > 0) h += (wTarget / wSum - h) * wMax;
         for (const c of carve) if (h > c.cap) h -= c.b * (h - c.cap);
+        // canals: a flat bed `depth` below the ground inside the half-width, a steep bank about one cell wide
+        for (const ch of channels) {
+          let d = Infinity;
+          for (let k = 0; k + 1 < ch.points.length; k++) {
+            const a = ch.points[k]!;
+            const b = ch.points[k + 1]!;
+            const sx = b[0] - a[0];
+            const sz = b[1] - a[1];
+            const l2 = sx * sx + sz * sz;
+            let t = l2 > 1e-12 ? ((x - a[0]) * sx + (z - a[1]) * sz) / l2 : 0;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            d = Math.min(d, Math.hypot(x - (a[0] + sx * t), z - (a[1] + sz * t)));
+          }
+          const w = 1 - smoothstep((d - ch.halfWidth) / this.cell);
+          if (w > 0) h = Math.min(h, h - ch.depth * w);
+        }
         this.heights[iz * N + ix] = h;
       }
     }
@@ -479,7 +500,11 @@ export class Terrain {
     shape.filterMembershipMask = CollisionGroup.GROUND;
     shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
     body.shape = shape;
-    if (this.spec.paved) markPavedAreas(body, this.spec.paved);
+    if (this.spec.surface === "city") {
+      // the whole terrain square is paved (sidewalks count as asphalt for the wheels), parks excepted
+      const e = this.half + 1;
+      markPavedAreas(body, [...(this.spec.paved ?? []), { minX: -e, maxX: e, minZ: -e, maxZ: e }], this.parks);
+    } else if (this.spec.paved) markPavedAreas(body, this.spec.paved);
     this.node = node;
     this.body = body;
     this.shape = shape;

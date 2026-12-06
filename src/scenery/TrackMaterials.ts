@@ -57,8 +57,8 @@ const SURFACES: Record<TerrainSpec["surface"], { id: TerrainSurfaceId; a: string
   forest: { id: 0, a: "forrest_ground_01", b: "aerial_grass_rock", fallback: [0.12, 0.17, 0.07] },
   canyon: { id: 1, a: "red_laterite_soil_stones", b: "rocky_terrain_02", fallback: [0.36, 0.14, 0.07] },
   grassland: { id: 2, a: "aerial_grass_rock", b: "aerial_grass_rock", fallback: [0.18, 0.28, 0.1] },
-  // placeholder until the city toolkit (docs/PLAN-v3-maps.md WP4) adds concrete textures and its own shader id
-  city: { id: 2, a: "aerial_grass_rock", b: "aerial_grass_rock", fallback: [0.42, 0.41, 0.4] },
+  // paving slabs + worn concrete, shader id 3 (city toolkit, docs/PLAN-v3-maps.md WP4)
+  city: { id: 3, a: "concrete_pavers_02", b: "concrete_floor_worn_001", fallback: [0.42, 0.41, 0.4] },
 };
 
 export async function dressTrack(

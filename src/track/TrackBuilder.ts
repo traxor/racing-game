@@ -48,6 +48,9 @@ export interface BuilderOptions {
   colliders?: boolean;
   /** Invisible boundary wall: contours (src/track/Boundary.ts) become tall thin WALL boxes. */
   boundary?: { contours: readonly BoundaryContour[]; height: number };
+  /** "rumble": red/white kerbs on the inside of tight curves (default). "curb": a raised 12 cm concrete curb along
+   *  both road edges (city maps). Visual only. */
+  kerbStyle?: "rumble" | "curb";
 }
 
 /** Boundary wall boxes: piece length, thickness (thick enough that a fast car cannot tunnel) and how far
@@ -177,7 +180,8 @@ export class TrackBuilder {
     if (opts.boundary) this.buildBoundaryWall(opts.boundary.contours, opts.boundary.height);
     if (!opts.lite) {
       this.buildLines();
-      this.buildKerbs();
+      if (opts.kerbStyle === "curb") this.buildCurbs();
+      else this.buildKerbs();
       this.buildPads(terrain);
     }
     this.finishWalls();
@@ -362,6 +366,52 @@ export class TrackBuilder {
       const kerb = this.track(md.build(`kerb${n++}`, this.scene));
       kerb.material = mat;
       this.visuals.kerbs.push(kerb);
+    }
+  }
+
+  // ------------------------------------------------------------------ curbs (city maps)
+
+  /** A raised 12 cm concrete curb along both road edges, except on bridges (they have parapets): a 0.3 m wide strip
+   *  just outside the road edge, flat top with a small chamfer toward the road. Visual only (no collider); it uses
+   *  the kerb visual list and light-grey vertex colours, so dressTrack's kerb material applies. */
+  private buildCurbs(): void {
+    const sp = this.sp;
+    const K = this.K;
+    const mat = this.mat("curb", new Color3(1, 1, 1));
+    const H = 0.12;
+    const CHAMFER = 0.04;
+    const WIDTH = 0.3;
+    const grey: [number, number, number] = [0.74, 0.74, 0.72];
+    const maxPoints = Math.max(8, Math.round(100 / sp.ds)); // one mesh per ~100 m so frustum culling works
+    let n = 0;
+    let a = 0;
+    while (a <= K) {
+      if (this.isBridge[a]) {
+        a++;
+        continue;
+      }
+      let b = a;
+      while (b < K && !this.isBridge[b + 1] && b - a < maxPoints) b++;
+      if (b > a) {
+        for (const side of [-1, 1]) {
+          const md = new MeshData();
+          const row = (lat: number, lift: number): V3[] => this.row(a, b, (k) => side * (sp.hw[k]! + lat), lift);
+          const up = this.upOf(a);
+          const out = this.rightOf(a);
+          const outward: V3 = [out[0] * side, out[1] * side, out[2] * side];
+          const inward: V3 = [-outward[0], -outward[1], -outward[2]];
+          const uv = (k: number, s: 0 | 1): [number, number] => [s, ((a + k) * sp.ds) / ASPHALT_V_METRES];
+          const col = (): [number, number, number] => grey;
+          md.strip(row(0, 0), row(0, H - CHAMFER), inward, uv, col); // face toward the road
+          md.strip(row(0, H - CHAMFER), row(CHAMFER, H), [inward[0] + up[0], inward[1] + up[1], inward[2] + up[2]], uv, col); // chamfer
+          md.strip(row(CHAMFER, H), row(WIDTH, H), up, uv, col); // top
+          md.strip(row(WIDTH, H), row(WIDTH, -0.03), outward, uv, col); // face away from the road
+          const curb = this.track(md.build(`curb${n++}`, this.scene));
+          curb.material = mat;
+          this.visuals.kerbs.push(curb);
+        }
+      }
+      a = b > a ? b : b + 1;
     }
   }
 

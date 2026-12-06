@@ -1,7 +1,7 @@
 // unit: map data checks (docs/PLAN-v3-maps.md): road DSL width sections, item row expansion, and that every map's
 // placements (grid, boxes, pads, dummies, ramps) lie on the road with room to spare.
 import { TUNING } from "../config/tuning";
-import { MAPS, ROAD_SPECS } from "../maps";
+import { ALL_MAPS, ROAD_SPECS } from "../maps";
 import { buildRoad, halfWidthAt, roadLength, WIDTH_TAPER, widthProblems } from "../maps/roadDsl";
 import type { RoadSpec } from "../maps/roadDsl";
 import type { MapDefinition } from "../maps/types";
@@ -121,7 +121,7 @@ function taperMarks(r: UnitRecorder): void {
 function mapRoadWidths(r: UnitRecorder): void {
   r.ok("road DSL specs are registered", Object.keys(ROAD_SPECS).length > 0);
   for (const [id, spec] of Object.entries(ROAD_SPECS)) {
-    const map = MAPS.find((m) => m.id === id);
+    const map = ALL_MAPS.find((m) => m.id === id);
     r.ok(`${id}: registered spec belongs to a map`, map !== undefined);
     r.eq(`${id}: no width problems`, widthProblems(spec), []);
     if (spec.widths?.length && map) r.eq(`${id}: spec default half-width = map halfWidth`, spec.halfWidth, map.halfWidth);
@@ -162,6 +162,6 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: taper marks", run: taperMarks },
     { name: "unit: map road widths", run: mapRoadWidths },
     { name: "unit: item rows", run: itemRows },
-    { name: "unit: map placements on the road", run: (r) => MAPS.forEach((m) => placementsOnRoad(r, m)) },
+    { name: "unit: map placements on the road", run: (r) => ALL_MAPS.forEach((m) => placementsOnRoad(r, m)) },
   ];
 }

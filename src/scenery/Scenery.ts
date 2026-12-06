@@ -25,6 +25,8 @@ import { SHADOW_SETTINGS } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, SceneryKind } from "../maps/types";
+import type { CityLayout } from "../track/City";
+import type { CityRender } from "./CityRender";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { MeshData } from "./MeshData";
 import { GRASS_KINDS, placeScenery, solidPlacement, VARIANTS } from "./Placement";
@@ -136,6 +138,8 @@ export interface Scenery {
   readonly reflectChunks: readonly ReflectChunk[];
   /** Chunk bounding radius (m): chunk-centre distance minus this is the nearest edge. */
   readonly chunkRadius: number;
+  /** City maps: 0 = day .. 1 = night (lit windows, lamp lenses). A no-op elsewhere. */
+  setNight(level: number): void;
   stats(): SceneryStats;
   dispose(): void;
 }
@@ -176,7 +180,53 @@ interface Chunk {
   groups: Group[];
 }
 
+/**
+ * Vegetation + rocks (map.scenery) and, on city maps (track.city), the city: buildings, blockades, side streets,
+ * props, parks and quay walls (CityRender.ts). One Scenery handle covers both (shadows, reflection chunks, night,
+ * stats, dispose), so RaceSession and the menu backdrop need no city code.
+ */
 export async function buildScenery(
+  scene: Scene,
+  track: TrackLayout,
+  map: MapDefinition,
+  graphics: GraphicsConfig,
+  assets: AssetLibrary,
+  terrainHeight?: (x: number, z: number) => number,
+): Promise<Scenery> {
+  const veg = await buildVegetation(scene, track, map, graphics, assets, terrainHeight);
+  const layout = (track as { city?: CityLayout | null }).city ?? null;
+  if (!layout || scene.isDisposed) return veg;
+  let city: CityRender;
+  try {
+    const { buildCity } = await import("./CityRender");
+    city = await buildCity(scene, track as TrackLayout & { city: CityLayout }, map, graphics, assets, terrainHeight);
+  } catch (e) {
+    console.error("[Scenery] city renderer failed; continuing without the city", e);
+    return veg;
+  }
+  const cityStats = city.stats();
+  return {
+    casters: veg.casters,
+    reflectChunks: [...veg.reflectChunks, ...city.reflectChunks],
+    chunkRadius: veg.chunkRadius,
+    setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
+      veg.setShadowGenerator(sg, casterRange);
+      city.setShadowGenerator(sg, casterRange);
+    },
+    setCameraFade: (focus, camera) => veg.setCameraFade(focus, camera),
+    setNight: (level) => city.setNight(level),
+    stats: () => {
+      const v = veg.stats();
+      return { ...v, chunks: v.chunks + cityStats.chunks, meshes: v.meshes + cityStats.meshes, fullDetailTriangles: v.fullDetailTriangles + cityStats.triangles };
+    },
+    dispose(): void {
+      city.dispose();
+      veg.dispose();
+    },
+  };
+}
+
+async function buildVegetation(
   scene: Scene,
   track: TrackLayout,
   map: MapDefinition,
@@ -201,6 +251,7 @@ export async function buildScenery(
     chunkRadius: CHUNK_RADIUS,
     setShadowGenerator: () => undefined,
     setCameraFade: () => undefined,
+    setNight: () => undefined,
     stats: () => stat,
     dispose: () => undefined,
   };
@@ -560,6 +611,7 @@ export async function buildScenery(
       fade.b[2] = camera.z;
       fade.b[3] = 1;
     },
+    setNight: () => undefined,
     stats: () => stat,
     dispose(): void {
       if (disposed) return;
