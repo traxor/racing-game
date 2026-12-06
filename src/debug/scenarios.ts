@@ -1296,7 +1296,8 @@ Object.assign(scenarios, {
       const m = getMap(PINE)!;
       const rows = m.itemRows ?? [];
       const singles = m.pickups.length;
-      r.equal("box count = singles + row boxes", d.snapshot().pickups.length, singles + rows.reduce((a, x) => a + x.count, 0));
+      const air = (m.ramps ?? []).filter((x) => x.airBox).length;
+      r.equal("box count = singles + row boxes + ramp air boxes", d.snapshot().pickups.length, singles + rows.reduce((a, x) => a + x.count, 0) + air);
       const row = rows[0]!;
       const gap = row.spacing ?? T.pickup.rowSpacing;
       const first = -((row.count - 1) / 2) * gap;

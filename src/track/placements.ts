@@ -1,5 +1,6 @@
 // Pure expansion of map placement shorthands into plain TrackPlacements (no Babylon, unit-checked).
-import type { ItemRow, TrackPlacement } from "../maps/types";
+import type { ItemRow, RampSpec, TrackPlacement } from "../maps/types";
+import { airBoxPlacement } from "./rampFlight";
 
 /** The boxes of the item rows as single placements: rows in list order, boxes left to right (- lateral first). */
 export function expandItemRows(rows: readonly ItemRow[], defaultSpacing: number): TrackPlacement[] {
@@ -13,11 +14,16 @@ export function expandItemRows(rows: readonly ItemRow[], defaultSpacing: number)
   return out;
 }
 
-/** Every item box of a map in pickupSpots order: single pickups, then the rows' boxes. Ramp air boxes (WP3) will
- *  follow the rows. */
+/** Every item box of a map in pickupSpots order: single pickups, then the rows' boxes, then one air box per ramp with
+ *  `airBox: true` (map order) at its flight apex for TUNING.ramps.designSpeed (src/track/rampFlight.ts; `height` > 0).
+ *  `downGradeAt(distance)`: the road's downhill grade at a lip (Track passes the spline's; default flat). */
 export function allPickupPlacements(
-  map: { pickups: readonly TrackPlacement[]; itemRows?: readonly ItemRow[] },
+  map: { pickups: readonly TrackPlacement[]; itemRows?: readonly ItemRow[]; ramps?: readonly RampSpec[] },
   defaultSpacing: number,
+  downGradeAt?: (distance: number) => number,
 ): TrackPlacement[] {
-  return [...map.pickups, ...expandItemRows(map.itemRows ?? [], defaultSpacing)];
+  const air = (map.ramps ?? [])
+    .filter((r) => r.airBox)
+    .map((r) => airBoxPlacement(r, { downGrade: downGradeAt?.(r.distance) ?? 0 }));
+  return [...map.pickups, ...expandItemRows(map.itemRows ?? [], defaultSpacing), ...air];
 }

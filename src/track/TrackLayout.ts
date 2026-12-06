@@ -92,9 +92,9 @@ export interface TrackLayout {
   nearest(position: Vector3, hint?: number): NearestResult;
   /** Road half-width at waypoint index. */
   halfWidthAt(index: number): number;
-  /** Ground height at (x, z): road surface where on the road, else terrain (ramp tops: WP3, see
-   *  docs/PLAN-v3-maps.md). For a crossover,
-   *  `nearY` picks the surface closest to that height (default: highest). */
+  /** Ground height at (x, z): road surface where on the road, else terrain; inside a jump ramp's footprint its top
+   *  (src/track/rampFlight.ts rampTopHeight, matching the ramp collider). Where surfaces overlap (a crossover, a ramp
+   *  on the road) `nearY` picks the surface closest to that height (default: highest). */
   heightAt(x: number, z: number, nearY?: number): number;
   /** Horizontal distance from (x, z) to the nearest road edge; negative = on the road. */
   distanceToRoad(x: number, z: number): number;

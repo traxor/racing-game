@@ -1,14 +1,41 @@
 // unit: map data checks (docs/PLAN-v3-maps.md): road DSL width sections, item row expansion, and that every map's
-// placements (grid, boxes, pads, dummies, ramps) lie on the road with room to spare.
+// placements (grid, boxes, pads, dummies, ramps) lie on the road with room to spare; jump ramps (WP3): flight maths,
+// air box speed bands per class, landing zones clear and straight, ramp tops in heightAt and the colliders.
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
+import { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
+import { initPhysics } from "../core/Physics";
 import { ALL_MAPS, ROAD_SPECS } from "../maps";
 import { buildRoad, halfWidthAt, roadLength, WIDTH_TAPER, widthProblems } from "../maps/roadDsl";
 import type { RoadSpec } from "../maps/roadDsl";
-import type { MapDefinition } from "../maps/types";
+import type { MapDefinition, RampSpec } from "../maps/types";
+import { CollisionGroup } from "../types";
+import { generateCheckpoints, rampFlightZones, shiftOutOfZones } from "../track/Checkpoints";
 import { allPickupPlacements, expandItemRows } from "../track/placements";
+import {
+  airBoxPlacement,
+  airBoxSpeedBand,
+  airTriggerHalf,
+  boxCentreLift,
+  carCentreHeight,
+  carRestHeight,
+  landingZone,
+  RAMP_FAST_FACTOR,
+  rampAngle,
+  rampExtent,
+  rampFlight,
+  rampFrameOf,
+  rampLocalToWorld,
+  rampProfile,
+  rampTopHeight,
+} from "../track/rampFlight";
+import { Track } from "../track/Track";
+import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import { restHeightOf } from "../vehicle/restPose";
 import { findTaperMarks, packTaperMarks } from "../track/taperMarks";
 import { TrackSpline } from "../track/TrackSpline";
-import type { UnitSuite } from "./unitChecks";
+import type { UnitContext, UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
 /** A 400 m x 200 m rounded rectangle (closes exactly). */
@@ -144,15 +171,246 @@ function placementsOnRoad(r: UnitRecorder, map: MapDefinition): void {
       check(`grid row ${row}`, d, map.spawn.lateral + side * g.lateralOffset);
     }
   }
-  allPickupPlacements(map, TUNING.pickup.rowSpacing).forEach((p, i) => check(`box ${i}`, p.distance, p.lateral));
+  allPickupPlacements(map, TUNING.pickup.rowSpacing, gradeAt(sp)).forEach((p, i) => check(`box ${i}`, p.distance, p.lateral));
   map.boostPads.forEach((p, i) => check(`boost pad ${i}`, p.distance, p.lateral));
   map.dummies.forEach((p, i) => check(`dummy ${i}`, p.distance, p.lateral));
+  // a ramp keeps EDGE_ROOM of road outside both side edges over its whole length; air boxes are in the boxes above
   (map.ramps ?? []).forEach((p, i) => {
-    check(`ramp ${i} left edge`, p.distance, p.lateral - p.width / 2 - EDGE_ROOM);
-    check(`ramp ${i} right edge`, p.distance, p.lateral + p.width / 2 + EDGE_ROOM);
+    const [a0, a1] = rampExtent(p);
+    for (const a of [a0, (a0 + a1) / 2, 0, a1]) {
+      check(`ramp ${i} left edge`, p.distance + a, p.lateral - p.width / 2);
+      check(`ramp ${i} right edge`, p.distance + a, p.lateral + p.width / 2);
+    }
   });
   for (const range of Array.isArray(map.barriers) ? map.barriers : []) {
     r.ok(`${map.id}: barrier range ${range.from}..${range.to} within the lap`, range.from >= 0 && range.to <= sp.length && range.from <= range.to);
+  }
+}
+
+// ------------------------------------------------------------------ jump ramps (WP3)
+
+const DEG = Math.PI / 180;
+const kmh = (v: number): string => (v * 3.6).toFixed(0);
+
+/** The road's downhill grade at arc distance d (as Track passes it to the air box placement). */
+const gradeAt =
+  (sp: TrackSpline) =>
+  (d: number): number => {
+    const f = sp.frame(d);
+    return -f.ty / Math.max(1e-6, Math.hypot(f.tx, f.tz));
+  };
+
+function rampMaths(r: UnitRecorder): void {
+  const g = 14;
+  const v = 30;
+  const th = 10 * DEG;
+  const f = rampFlight(v, th, { g });
+  r.near("apex time = v sin / g", f.apexTime, (v * Math.sin(th)) / g, 1e-9);
+  r.near("apex distance = v^2 sin 2th / 2g", f.apexDistance, (v * v * Math.sin(2 * th)) / (2 * g), 1e-9);
+  r.near("apex rise = (v sin)^2 / 2g", f.apexRise, (v * Math.sin(th)) ** 2 / (2 * g), 1e-9);
+  r.near("landing on the lip plane = v^2 sin 2th / g", f.landingDistance, (v * v * Math.sin(2 * th)) / g, 1e-9);
+  r.near("symmetric parabola: landing = 2 x apex", f.landingDistance, 2 * f.apexDistance, 1e-9);
+  const drop = rampFlight(v, th, { g, drop: 1.2 });
+  const vx = v * Math.cos(th);
+  const vy = v * Math.sin(th);
+  r.near("landing with a drop: closed form", drop.landingDistance, (vx * (vy + Math.sqrt(vy * vy + 2 * g * 1.2))) / g, 1e-9);
+  const down = rampFlight(v, th, { g, drop: 1.2, downGrade: 0.05 });
+  const up = rampFlight(v, th, { g, drop: 1.2, downGrade: -0.05 });
+  r.ok("downhill lands further than flat", down.landingDistance > drop.landingDistance, down.landingDistance.toFixed(2), `> ${drop.landingDistance.toFixed(2)}`);
+  r.ok("uphill lands shorter than flat", up.landingDistance < drop.landingDistance, up.landingDistance.toFixed(2), `< ${drop.landingDistance.toFixed(2)}`);
+  r.ok("downhill: lower, earlier apex", down.apexRise < drop.apexRise && down.apexDistance < drop.apexDistance);
+  r.near("ramp angle = atan(height / length)", rampAngle({ height: 1, length: 6 }), Math.atan(1 / 6), 1e-12);
+
+  const kicker: RampSpec = { distance: 100, lateral: 0, width: 4, length: 6, height: 1, kind: "kicker" };
+  const table: RampSpec = { distance: 100, lateral: 0, width: 4, length: 6, height: 1, kind: "table", top: 8 };
+  r.eq("kicker extent", rampExtent(kicker), [-6, 0]);
+  r.eq("table extent", rampExtent(table), [-6, 14]);
+  r.near("kicker top at the lip = height", rampProfile(kicker, 0)!, 1, 1e-12);
+  r.ok("kicker front edge just under the road", rampProfile(kicker, -6)! < 0 && rampProfile(kicker, -6)! > -0.05);
+  r.ok("nothing past the kicker lip", rampProfile(kicker, 0.01) === null && rampProfile(kicker, -6.01) === null);
+  r.near("table flat top", rampProfile(table, 4)!, 1, 1e-12);
+  r.ok("table down slope", rampProfile(table, 11)! < 1 && rampProfile(table, 11)! > 0);
+  const kz = landingZone(kicker);
+  const kf = landingZone(kicker, TUNING.ramps.designSpeed * RAMP_FAST_FACTOR);
+  r.ok("landing zone starts at the lip and grows with speed", kz[0] === 100 && kf[1] > kz[1] && kz[1] > 110, `${kz.join("..")} / ${kf.join("..")}`);
+  r.ok("table zone covers its down slope and the margin", landingZone(table)[1] >= 100 + 14 + 5);
+
+  // a flat frame heading +z at the origin: rampTopHeight = profile, null off the footprint
+  const fr = rampFrameOf(kicker, { x: 0, y: 2, z: 0, tx: 0, ty: 0, tz: 1, rx: 1, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0 });
+  r.near("top height mid-ramp (flat frame)", rampTopHeight(fr, 1, -3)!, 2 + rampProfile(kicker, -3)!, 1e-9);
+  r.ok("off the side: null", rampTopHeight(fr, 2.1, -3) === null);
+  r.ok("past the lip: null", rampTopHeight(fr, 0, 0.1) === null);
+  // tilted (5% downhill) frame: the analytic top matches the local-to-world point
+  const n = Math.hypot(1, 0.05);
+  const tilt = rampFrameOf(kicker, { x: 10, y: 0, z: 5, tx: 0, ty: -0.05 / n, tz: 1 / n, rx: 1, ry: 0, rz: 0, ux: 0, uy: 1 / n, uz: 0.05 / n });
+  const w = rampLocalToWorld(tilt, -2.5, 0.7, rampProfile(kicker, -2.5)!);
+  r.near("top height on a tilted frame", rampTopHeight(tilt, w[0], w[2])!, w[1], 1e-6);
+  r.ok("frame grade: 5% downhill", Math.abs(tilt.downGrade - 0.05) < 1e-9);
+
+  // gates out of flight zones
+  r.eq("gate inside a zone moves past its end", shiftOutOfZones(170, [[140, 190]], 1000), 193);
+  r.eq("gate near the run-up moves before it", shiftOutOfZones(145, [[140, 190]], 1000), 137);
+  r.eq("gate outside stays", shiftOutOfZones(300, [[140, 190]], 1000), 300);
+  r.eq("zone across the start line wraps", shiftOutOfZones(5, [[980, 1030]], 1000), 33);
+
+  for (const id of CAR_CLASSES) {
+    const spec = resolveCarSpec(id);
+    r.near(`${id}: carRestHeight = restHeightOf`, carRestHeight(spec), restHeightOf(spec), 1e-9);
+  }
+  const box = airBoxPlacement({ ...kicker, airBox: true });
+  r.ok("air box past the lip, raised", box.distance > 100 && box.height >= TUNING.ramps.airBoxMinHeight, `${box.distance.toFixed(1)} m, h ${box.height.toFixed(2)}`);
+}
+
+/** Every class's take-off speed band through each air box (as Track places it) contains the design speed +-8%. */
+function airBoxBands(r: UnitRecorder): void {
+  const V = TUNING.ramps.designSpeed;
+  const ref: RampSpec = { distance: 100, lateral: 0, width: 4.5, length: 7, height: 1.2, kind: "kicker", airBox: true };
+  const cases: { name: string; spec: RampSpec; sp: TrackSpline | null }[] = [{ name: "reference kicker (flat)", spec: ref, sp: null }];
+  for (const map of ALL_MAPS) {
+    const sp = new TrackSpline(map.controlPoints, map.halfWidth);
+    (map.ramps ?? []).forEach((spec, i) => {
+      if (spec.airBox) cases.push({ name: `${map.id} ramp ${i}`, spec, sp });
+    });
+  }
+  for (const c of cases) {
+    const grade = c.sp ? gradeAt(c.sp)(c.spec.distance) : 0;
+    const box = airBoxPlacement(c.spec, { downGrade: grade });
+    // the box centre above the lip's road point, from the real road heights where there is one
+    const rise = c.sp ? c.sp.frame(box.distance).y - c.sp.frame(c.spec.distance).y : 0;
+    const centre = rise + box.height + boxCentreLift();
+    for (const id of CAR_CLASSES) {
+      const spec = resolveCarSpec(id);
+      const band = airBoxSpeedBand(
+        c.spec,
+        { distance: box.distance - c.spec.distance, centreHeight: centre },
+        airTriggerHalf(),
+        { centreHeight: carCentreHeight(spec), halfHeight: spec.height / 2, halfLength: spec.length / 2 },
+        { downGrade: grade },
+      );
+      const ok = band !== null && band[0] <= V * 0.92 && band[1] >= V * 1.08;
+      r.ok(
+        `${c.name}, ${id}: take-off band through the air box contains ${kmh(V)} km/h +-8%`,
+        ok,
+        band ? `${kmh(band[0])}..${kmh(band[1])} km/h` : "misses",
+        `<= ${kmh(V * 0.92)} .. >= ${kmh(V * 1.08)}`,
+      );
+    }
+  }
+}
+
+/** Lap-wrapped: does arc distance d lie in [from, to] (not wrapped)? */
+const inRange = (d: number, from: number, to: number, L: number): boolean => ((((d - from) % L) + L) % L) <= to - from;
+
+/** Per map with ramps: flight zones clear (gates, pads, boxes, other ramps), straight, flat or downhill. */
+function rampZones(r: UnitRecorder, map: MapDefinition): void {
+  const ramps = map.ramps ?? [];
+  if (ramps.length === 0) return;
+  const sp = new TrackSpline(map.controlPoints, map.halfWidth);
+  const L = sp.length;
+  const gates = generateCheckpoints(sp, map);
+  const boxes = allPickupPlacements(map, TUNING.pickup.rowSpacing, gradeAt(sp));
+  // air boxes come last, one per ramp with airBox, in ramp order: box index -> its ramp
+  const airOf = new Map<number, number>();
+  let next = boxes.length - ramps.filter((x) => x.airBox).length;
+  ramps.forEach((x, i) => {
+    if (x.airBox) airOf.set(next++, i);
+  });
+  const zones = rampFlightZones(sp, ramps);
+  ramps.forEach((spec, i) => {
+    const tag = `${map.id} ramp ${i} (${spec.kind} at ${spec.distance.toFixed(0)} m)`;
+    const [from, to] = zones[i]!;
+    const hits: string[] = [];
+    gates.forEach((g) => {
+      if (inRange(g.distance, from, to, L)) hits.push(`gate ${g.index} at ${g.distance.toFixed(0)}`);
+    });
+    map.boostPads.forEach((p, k) => {
+      if (inRange(p.distance, from, to, L)) hits.push(`pad ${k}`);
+    });
+    boxes.forEach((p, k) => {
+      if (airOf.get(k) === i) return;
+      if (inRange(p.distance, from, to, L)) hits.push(`box ${k} at ${p.distance.toFixed(0)}`);
+    });
+    ramps.forEach((o, k) => {
+      if (k === i) return;
+      const [e0, e1] = rampExtent(o);
+      if (inRange(o.distance + e0, from, to, L) || inRange(from, o.distance + e0, o.distance + e1, L)) hits.push(`ramp ${k}`);
+    });
+    r.eq(`${tag}: flight zone ${from.toFixed(0)}..${to.toFixed(0)} m clear of gates, pads, boxes, ramps`, hits, []);
+    // straight: radius > 400 m over the whole zone
+    let maxK = 0;
+    for (let d = from; d <= to; d += sp.ds) maxK = Math.max(maxK, Math.abs(sp.curvature[sp.wrap(Math.round(d / sp.ds))]!));
+    r.ok(`${tag}: flight zone straight (radius > 400 m)`, maxK < 1 / 400, maxK > 0 ? `radius ${(1 / maxK).toFixed(0)} m` : "straight", "> 400 m");
+    // flat or downhill: kicker: the road never rises over 0.3 m above the lip's road height over the landing zone;
+    // table (a hop on any straight): never 0.3 m above the line through the lip at the lip's grade
+    const lip = sp.frame(spec.distance);
+    const grade = gradeAt(sp)(spec.distance);
+    let rise = -Infinity;
+    for (let d = spec.distance; d <= to; d += sp.ds) {
+      const y = sp.frame(d).y;
+      const ref = spec.kind === "table" ? lip.y - grade * (d - spec.distance) : lip.y;
+      rise = Math.max(rise, y - ref);
+    }
+    r.ok(`${tag}: landing zone flat or downhill (${spec.kind === "table" ? "vs the lip grade" : "vs the lip height"})`, rise <= 0.3, `${rise.toFixed(2)} m`, "<= 0.3 m");
+    if (spec.kind === "kicker") {
+      // the low-curvature stretch around the zone is at least 120 m
+      const low = (d: number): boolean => Math.abs(sp.curvature[sp.wrap(Math.round(d / sp.ds))]!) < 1 / 400;
+      let a = from;
+      while (a - from > -L && low(a - sp.ds)) a -= sp.ds;
+      let b = to;
+      while (b - to < L && low(b + sp.ds)) b += sp.ds;
+      r.ok(`${tag}: kicker straight >= 120 m`, b - a >= 120, `${(b - a).toFixed(0)} m`, ">= 120 m");
+    }
+  });
+}
+
+/** Track.heightAt over each ramp equals the analytic top (and the road just off it), and a Havok ray down onto the
+ *  ramp collider hits the same height. */
+async function rampHeights(r: UnitRecorder, ctx: UnitContext): Promise<void> {
+  for (const map of ALL_MAPS) {
+    if (!map.ramps?.length) continue;
+    const scene = new Scene(ctx.engine);
+    try {
+      await initPhysics(scene, ctx.wasmBinary);
+      const track = new Track(scene, map, { lite: true });
+      const pe = scene.getPhysicsEngine() as unknown as {
+        raycastToRef(from: Vector3, to: Vector3, result: PhysicsRaycastResult, query?: { collideWith?: number }): void;
+      };
+      const ray = new PhysicsRaycastResult();
+      const rayY = (x: number, y: number, z: number): number => {
+        pe.raycastToRef(new Vector3(x, y + 6, z), new Vector3(x, y - 6, z), ray, { collideWith: CollisionGroup.GROUND });
+        return ray.hasHit ? ray.hitPointWorld.y : NaN;
+      };
+      r.eq(`${map.id}: one frame per ramp`, track.rampFrames.length, map.ramps.length);
+      track.rampFrames.forEach((fr, i) => {
+        const spec = fr.spec;
+        const [a0, a1] = rampExtent(spec);
+        let topErr = 0;
+        let rayErr = 0;
+        let offErr = 0;
+        for (let k = 1; k < 12; k++) {
+          const a = a0 + ((a1 - a0) * k) / 12;
+          for (const l of [-spec.width / 2 + 0.15, 0, spec.width / 2 - 0.15]) {
+            const p = rampLocalToWorld(fr, a, l, rampProfile(spec, a)!);
+            if (p[1] < track.heightAt(p[0], p[2]) - 0.05) continue; // front edge under the road
+            topErr = Math.max(topErr, Math.abs(track.heightAt(p[0], p[2]) - p[1]));
+            rayErr = Math.max(rayErr, Math.abs(rayY(p[0], p[1], p[2]) - p[1]));
+          }
+          for (const side of [-1, 1]) {
+            const q = rampLocalToWorld(fr, a, side * (spec.width / 2 + 0.6), 0);
+            offErr = Math.max(offErr, Math.abs(track.heightAt(q[0], q[2]) - q[1]));
+          }
+        }
+        const tag = `${map.id} ramp ${i}`;
+        r.ok(`${tag}: heightAt on the top = analytic top`, topErr < 0.01, `${(topErr * 100).toFixed(2)} cm`, "< 1 cm");
+        r.ok(`${tag}: ray onto the collider = analytic top`, rayErr < 0.02, Number.isNaN(rayErr) ? "no hit" : `${(rayErr * 100).toFixed(2)} cm`, "< 2 cm");
+        r.ok(`${tag}: heightAt just off the side = road`, offErr < 0.03, `${(offErr * 100).toFixed(2)} cm`, "< 3 cm");
+        const lipTop = rampLocalToWorld(fr, -0.05, 0, rampProfile(spec, -0.05)!);
+        r.near(`${tag}: rampTopHeight at the lip`, rampTopHeight(fr, lipTop[0], lipTop[2])!, lipTop[1], 1e-6);
+      });
+      track.dispose();
+    } finally {
+      scene.dispose();
+    }
   }
 }
 
@@ -163,5 +421,9 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: map road widths", run: mapRoadWidths },
     { name: "unit: item rows", run: itemRows },
     { name: "unit: map placements on the road", run: (r) => ALL_MAPS.forEach((m) => placementsOnRoad(r, m)) },
+    { name: "unit: ramp flight maths", run: rampMaths },
+    { name: "unit: ramp air box speed bands", run: airBoxBands },
+    { name: "unit: ramp landing zones", run: (r) => ALL_MAPS.forEach((m) => rampZones(r, m)) },
+    { name: "unit: ramp heights and colliders", run: rampHeights },
   ];
 }

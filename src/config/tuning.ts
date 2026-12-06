@@ -70,7 +70,24 @@ export const TUNING = {
     driftMinSpeedKmh: 30, // [spec] `drifting` only reports true above this speed
     downforce: 1.6, // N per (m/s)^2
     angularDamping: 1.2,
-    airControlTorque: 0, // none for now
+    // In the air (no wheel grounded; RaycastVehicle): no drive, brake, steer or grip forces. A PD controller turns the
+    // car's up axis toward the last non-ramp road normal so a jump lands flat; torques are x the body's inertia, so
+    // every class gets the same angular accelerations. Off while a missile knock grace runs (the tumble stays).
+    air: {
+      levelStiffness: 22, // rad/s^2 of pitch/roll acceleration per rad of tilt from the target normal
+      levelDamping: 8, // 1/s: pitch/roll rate damping (on top of angularDamping)
+      levelMaxAccel: 9, // rad/s^2 cap on the levelling pitch/roll acceleration
+      yawRate: 0.6, // rad/s: full steer in the air turns the nose at most this fast ...
+      yawGain: 4, // 1/s: ... reached at this rate (only while steering)
+      yawMaxAccel: 3, // rad/s^2 cap on that yaw acceleration
+      yawDelay: 0.4, // s in the air before the steer yaws the car (a crest hop is not a jump; bots still steer over crests)
+      // Ramp landing grace (Damage.ts rampGraceHp): a landing after leaving a ramp costs no impact damage while the
+      // tick's crash dv is at most landingGraceDv and the wheels are on the road. Measured (handling: air control, 10 deg
+      // 1 m kicker over flat road): design speed 2.0-3.4 m/s (below impactThreshold), 1.3x design speed (what landing
+      // zones are sized for) 2.9-6.4 (wasp worst); this is that worst x 1.3.
+      landingGraceDv: 8.3, // m/s per tick
+      landingGraceSeconds: 0.3, // the grace runs this long after the first wheel touches down
+    },
     // boost
     boostForce: 16000,
     boostMaxSpeedKmh: 250, // [spec] hard-ish cap while boosting
@@ -393,6 +410,8 @@ export const TUNING = {
   ramps: {
     designSpeed: 110 / 3.6, // m/s: air boxes sit at the flight apex for this take-off speed
     tableTop: 8, // m: default flat top of a "table" ramp
+    airTriggerHeight: 4, // m: an air box's trigger height (centred on the cube), tall enough for every class's flight band
+    airBoxMinHeight: 1.5, // m: lowest air box placement height (the trigger then clears a car driving on the road under it)
   },
 
   missile: {

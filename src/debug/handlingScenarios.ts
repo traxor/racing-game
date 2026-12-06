@@ -5,12 +5,14 @@
 // Conventions: steer +1 = right; slip angle beta = heading - velocity direction (CarSnapshot.slipAngle), so a drift to
 // the right has beta > 0 and yaw rate > 0. "side" = the drift's side (+1 right, -1 left); beta * side > 0 = nose inside.
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import type { DebugApi, DebugSnapshot, InputState } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import { impactDv } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
 import type { Check, ScenarioResult } from "./scenarios";
 
@@ -147,7 +149,115 @@ export const HANDLING_SCENARIO_NAMES = CAR_CLASSES.flatMap((c) => [
   `handling: ${c} drift edge cases`,
   `handling: ${c} drift damage, grass and boost`,
   `handling: ${c} grip feel`,
+  `handling: ${c} air control`,
 ]);
+
+/** One airborne run: pose and speed at the start, then per tick until `secs`. Angles in degrees. */
+interface AirRun {
+  /** Pitch / roll (deg) at the first tick with a wheel grounded; NaN if it never landed. */
+  pitchTd: number;
+  rollTd: number;
+  /** Seconds from the first grounded wheel to all four grounded (99 = never). */
+  allFourAfter: number;
+  /** Seconds in the air before the touchdown. */
+  flight: number;
+  /** Heading change (rad) and max |yaw rate| (rad/s) while airborne. */
+  yawTurn: number;
+  maxAirYaw: number;
+  /** Horizontal speed (m/s) at launch and on the last tick in the air (before the wheels can drive). */
+  v0: number;
+  vTd: number;
+  /** Largest per-tick crash dv (Damage.impactDv) from touchdown to 0.5 s after it, and HP lost over the run. */
+  landingDv: number;
+  hpLoss: number;
+  upYEnd: number;
+  minUpYAfter: number;
+}
+
+/**
+ * Puts the car `height` m above its resting pose on the flat infield, heading +Z, nose `pitchDeg` up (+) / down (-),
+ * rolled `rollDeg`, moving `fwd` m/s along the heading and `vy` m/s up; then plays `input` for `secs`.
+ */
+function airRun(d: DebugApi, height: number, pitchDeg: number, rollDeg: number, fwd: number, vy: number, input: Partial<InputState>, secs: number): AirRun {
+  d.reset();
+  d.teleport(-40, -110, 0, 0);
+  d.advance(DT);
+  const st = d.carState(0);
+  const p = pitchDeg * DEG;
+  const rl = rollDeg * DEG;
+  const f = new Vector3(0, Math.sin(p), Math.cos(p));
+  const r0 = new Vector3(1, 0, 0);
+  const u0 = Vector3.Cross(f, r0);
+  const right = r0.scale(Math.cos(rl)).add(u0.scale(Math.sin(rl)));
+  const up = u0.scale(Math.cos(rl)).subtract(r0.scale(Math.sin(rl)));
+  const q = Quaternion.RotationQuaternionFromAxis(right, up, f);
+  d.setCarState(0, {
+    ...st,
+    pos: [st.pos[0], st.pos[1] + height, st.pos[2]],
+    rot: [q.x, q.y, q.z, q.w],
+    linVel: [0, vy, fwd],
+    angVel: [0, 0, 0],
+    prevVel: [0, vy, fwd],
+  });
+  const hp0 = d.snapshot().player.health;
+  const pose = (): { pitch: number; roll: number } => {
+    const s = d.carState(0);
+    const qq = new Quaternion(s.rot[0], s.rot[1], s.rot[2], s.rot[3]);
+    const fw = Vector3.Forward().rotateByQuaternionToRef(qq, new Vector3());
+    const rt = Vector3.Right().rotateByQuaternionToRef(qq, new Vector3());
+    return { pitch: deg(Math.asin(Math.max(-1, Math.min(1, fw.y)))), roll: deg(Math.asin(Math.max(-1, Math.min(1, rt.y)))) };
+  };
+  d.setInput(input);
+  const out: AirRun = {
+    pitchTd: NaN,
+    rollTd: NaN,
+    allFourAfter: 99,
+    flight: 0,
+    yawTurn: 0,
+    maxAirYaw: 0,
+    v0: Math.abs(fwd),
+    vTd: 0,
+    landingDv: 0,
+    hpLoss: 0,
+    upYEnd: 0,
+    minUpYAfter: 1,
+  };
+  let tdT = -1;
+  let prevHeading = d.snapshot().player.heading;
+  let prevVel = new Vector3(0, vy, fwd);
+  const n = Math.round(secs / DT);
+  for (let i = 0; i < n; i++) {
+    const s = d.advance(DT).player;
+    const t = (i + 1) * DT;
+    const lv = d.carState(0).linVel;
+    const vel = new Vector3(lv[0], lv[1], lv[2]);
+    const dv = impactDv(prevVel, vel, new Vector3());
+    prevVel = vel;
+    if (tdT < 0) {
+      if (s.wheelsGrounded > 0) {
+        tdT = t;
+        const ps = pose();
+        out.pitchTd = ps.pitch;
+        out.rollTd = ps.roll;
+        out.flight = t;
+      } else {
+        out.vTd = Math.hypot(lv[0], lv[2]);
+        out.yawTurn += wrap(s.heading - prevHeading);
+        out.maxAirYaw = Math.max(out.maxAirYaw, Math.abs(s.yawRate));
+      }
+    }
+    if (tdT >= 0) {
+      if (t <= tdT + 0.5) out.landingDv = Math.max(out.landingDv, dv);
+      if (out.allFourAfter === 99 && s.wheelsGrounded === 4) out.allFourAfter = t - tdT;
+      out.minUpYAfter = Math.min(out.minUpYAfter, s.upY);
+    }
+    prevHeading = s.heading;
+    out.upYEnd = s.upY;
+    out.hpLoss = hp0 - s.health;
+  }
+  d.setInput(null);
+  return out;
+}
 
 export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = false): Promise<ScenarioResult[]> {
   const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
@@ -372,6 +482,50 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
       r.range("H14: speed gain at full lock from 60 km/h over 2.5 s (km/h)", g[g.length - 1]!.kmh - 60, -60, 25);
       r.range("H14: max |beta| (deg, still gripping)", maxOf(g.map((s) => Math.abs(deg(s.beta)))), 0, 8);
       r.ok("H14: no drifting flag", !g.some((s) => s.drifting));
+    });
+
+    // A1 in-air levelling, A2 steer/throttle in the air, A3 the design ramp launch (TUNING.car.air)
+    guard(`handling: ${cls} air control`, (r) => {
+      const fmt = (a: AirRun): string =>
+        `flight ${a.flight.toFixed(2)} s pitch ${a.pitchTd.toFixed(1)} roll ${a.rollTd.toFixed(1)} all4 +${a.allFourAfter.toFixed(2)} s ` +
+        `dv ${a.landingDv.toFixed(2)} hp -${a.hpLoss.toFixed(1)} yaw ${deg(a.yawTurn).toFixed(1)} deg (max ${a.maxAirYaw.toFixed(2)} rad/s) ` +
+        `v ${a.v0.toFixed(1)} -> ${a.vTd.toFixed(1)} upY ${a.upYEnd.toFixed(3)}`;
+      // A1: dropped 4 m with the nose 15 deg down and 10 deg of roll: lands flat, on four wheels, and stays upright
+      const drop = airRun(d, 4, -15, 10, 20, 0, {}, 2.5);
+      log(`  ${cls} drop: ${fmt(drop)}`);
+      r.range("A1: |pitch| at touchdown (deg)", Math.abs(drop.pitchTd), 0, 4);
+      r.range("A1: |roll| at touchdown (deg)", Math.abs(drop.rollTd), 0, 4);
+      r.range("A1: first wheel -> all four grounded (s)", drop.allFourAfter, 0, 0.12);
+      r.range("A1: min upY after touchdown", drop.minUpYAfter, 0.9, 1);
+      r.range("A1: upY at the end", drop.upYEnd, 0.98, 1);
+      // A2: steering in the air turns the nose only a little; throttle in the air adds no speed
+      const coast = airRun(d, 6, 0, 0, 25, 0, {}, 1.2);
+      const steer = airRun(d, 6, 0, 0, 25, 0, { steer: 1 }, 1.2);
+      const gas = airRun(d, 6, 0, 0, 25, 0, { throttle: 1 }, 1.2);
+      log(`  ${cls} coast: ${fmt(coast)}\n  ${cls} steer: ${fmt(steer)}\n  ${cls} gas:   ${fmt(gas)}`);
+      const air = resolveCarSpec(cls).air;
+      const yawCap = air.yawRate;
+      r.range("A2: max |yaw rate| in the air, full steer (rad/s)", steer.maxAirYaw, 0.1, yawCap * 1.1);
+      r.range("A2: heading change in the air, full steer - none (deg)", deg(steer.yawTurn - coast.yawTurn), 2, deg(yawCap * steer.flight) + 1);
+      r.range("A2: horizontal speed at touchdown, throttle - coasting (m/s)", gas.vTd - coast.vTd, -0.05, 0.05);
+      r.range("A2: |pitch| at touchdown, steering (deg)", Math.abs(steer.pitchTd), 0, 4);
+      // A3: the design ramp take-off (10 deg kicker, 1 m lip, 110 km/h) over flat road: lands flat; its landing dv is
+      // what TUNING.car.air.landingGraceDv must cover
+      const v = T.ramps.designSpeed;
+      const jump = airRun(d, 1, 10, 0, v * Math.cos(10 * DEG), v * Math.sin(10 * DEG), { throttle: 1 }, 2.5);
+      // ... and the overshoot the landing zones are sized for (1.3x design speed)
+      const v13 = v * 1.3;
+      const long = airRun(d, 1, 10, 0, v13 * Math.cos(10 * DEG), v13 * Math.sin(10 * DEG), { throttle: 1 }, 2.5);
+      log(`  ${cls} design jump: ${fmt(jump)}\n  ${cls} 1.3x jump:    ${fmt(long)}`);
+      r.range("A3: |pitch| at touchdown (deg)", Math.abs(jump.pitchTd), 0, 4);
+      r.range("A3: first wheel -> all four grounded (s)", jump.allFourAfter, 0, 0.12);
+      r.range("A3: landing dv / landingGraceDv", jump.landingDv / air.landingGraceDv, 0, 0.6);
+      r.range("A3: 1.3x design speed landing dv / landingGraceDv", long.landingDv / air.landingGraceDv, 0, 0.9);
+      r.range("A3: 1.3x design speed |pitch| at touchdown (deg)", Math.abs(long.pitchTd), 0, 4);
+      r.range("A3: upY at the end", jump.upYEnd, 0.98, 1);
+      // A4: determinism
+      const again = airRun(d, 4, -15, 10, 20, 0, {}, 2.5);
+      r.range("A4: same drop twice, touchdown pitch difference (deg)", Math.abs(again.pitchTd - drop.pitchTd), 0, 1e-6);
     });
 
     session.dispose();

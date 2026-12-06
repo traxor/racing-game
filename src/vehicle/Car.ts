@@ -175,7 +175,7 @@ export class Car {
     this.env = opts.env ?? null;
     this.spec = resolveCarSpec(opts.carClass);
     this.mounts = mountPoints(this.spec);
-    this.hp = new CarHealth(this.spec.damage);
+    this.hp = new CarHealth(this.spec.damage, this.spec.air);
     this.hp.absorb = (angle, hp) => loadoutAbsorb(this.loadout, angle, hp, (slot, broke) => this.pushShieldEvent(slot, broke ? "break" : "hit"));
     const c = this.spec;
 
@@ -413,6 +413,7 @@ export class Car {
       }
     }
     handlingMods(this.hp.parts, this.mods);
+    this.vehicle.airAssist = this.hp.knockLeft <= 0; // a missile tumble is not levelled out
     this.vehicle.update(dt, input, this.mods, this.oil);
     this.braking = input.brake > 0.05;
     if (this.vehicle.flippedTime > this.spec.flipRecoverTime) this.recoverUpright();
@@ -476,7 +477,14 @@ export class Car {
     this.cache();
     this.captureRenderTick(false);
     const hp = this.hp;
-    hp.impact(impactDv(this.prevVel, this.velocity, this.dvTmp), () => this.hitFrom(), (loss, from) => this.ram(loss, from));
+    const veh = this.vehicle;
+    hp.impact(
+      impactDv(this.prevVel, this.velocity, this.dvTmp),
+      () => this.hitFrom(),
+      (loss, from) => this.ram(loss, from),
+      veh.wheelsGrounded === 0 || veh.wheelsOffRoad > 0,
+    );
+    hp.rampTick(veh.wheelsGrounded, veh.wheelsOnRamp > 0, dt);
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
@@ -766,6 +774,7 @@ export class Car {
     this.resetRenderHistory();
     this.prevVel.copyFrom(this.velocity);
     this.hp.skipImpact = 2; // a teleport is not a crash
+    this.hp.clearRampGrace();
   }
 
   /** Plain-data snapshot of everything that carries over between ticks (see CarState). */

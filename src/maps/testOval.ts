@@ -60,6 +60,9 @@ export const TEST_OVAL: MapDefinition = {
   ],
   pickups: [{ distance: rightStraight(TUNING.layout.pickupZ), lateral: 0 }],
   boostPads: [{ distance: backStraight(TUNING.layout.boostPadZ), lateral: 0 }],
+  // one kicker for testing only (WP3): inside lane of the back straight, off the racing line, no air box (the slice
+  // scenarios count the pickups)
+  ramps: [{ distance: backStraight(-10), lateral: -5, width: 4, length: 7, height: 1.2, kind: "kicker" }],
   barriers: false,
   boundary: { distance: 60 },
   theme: {

@@ -1,7 +1,8 @@
 // Checkpoints: gate generation from the spline and the deterministic gate-crossing test. Pure maths
 // (no Babylon, no DOM), shared by the Track (headless and browser), RaceManager and the gate visuals.
 import { TUNING } from "../config/tuning";
-import type { MapDefinition } from "../maps/types";
+import type { MapDefinition, RampSpec } from "../maps/types";
+import { rampFlightZone } from "./rampFlight";
 import type { Checkpoint } from "./TrackLayout";
 import type { TrackSpline } from "./TrackSpline";
 
@@ -25,9 +26,42 @@ export function gateCountFor(L: number): number {
   return Math.min(c.maxGates, Math.max(c.minGates, Math.round(L / c.metresPerGate)));
 }
 
+/** Gap between a shifted gate and the ramp flight zone it was moved out of, metres. */
+const ZONE_GAP = 3;
+
+/** Flight zones [from, to] of the map's ramps (rampFlightZone with the road grade at each lip), not wrapped. */
+export function rampFlightZones(spline: TrackSpline, ramps: readonly RampSpec[]): [number, number][] {
+  return ramps.map((r) => {
+    const f = spline.frame(r.distance);
+    return rampFlightZone(r, { downGrade: -f.ty / Math.max(1e-6, Math.hypot(f.tx, f.tz)) });
+  });
+}
+
+/** Signed lap offset of s from the zone start, wrapped into [0, L). */
+const offsetIn = (s: number, from: number, L: number): number => (((s - from) % L) + L) % L;
+
+/** Moves s out of every ramp flight zone (to just past its end or just before its run-up, whichever is closer), so a
+ *  gate never sits under a car in the air (gateCrossing's heightWindow). */
+export function shiftOutOfZones(s: number, zones: readonly [number, number][], L: number): number {
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    for (const [from, to] of zones) {
+      const off = offsetIn(s, from - ZONE_GAP, L);
+      const len = to - from + 2 * ZONE_GAP;
+      if (off <= 0 || off >= len) continue;
+      s = off < len / 2 ? from - ZONE_GAP : to + ZONE_GAP;
+      s = ((s % L) + L) % L;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return s;
+}
+
 /** Gate 0 = start/finish line; then `map.checkpoints` if given, else a handful of gates (gateCountFor)
  *  spread evenly over the lap, each moved to the sharpest corner within `apexSnap` x the spacing (a gate at
- *  an apex catches corner cuts best). */
+ *  an apex catches corner cuts best), then out of any ramp's flight zone (shiftOutOfZones). Explicit lists are
+ *  kept as given (the unit suite checks them against the zones). */
 export function generateCheckpoints(spline: TrackSpline, map: MapDefinition): Checkpoint[] {
   const L = spline.length;
   let dists: number[];
@@ -54,6 +88,8 @@ export function generateCheckpoints(spline: TrackSpline, map: MapDefinition): Ch
       }
       dists.push(best);
     }
+    const zones = rampFlightZones(spline, map.ramps ?? []);
+    if (zones.length) dists = dists.map((d) => shiftOutOfZones(d, zones, L)).sort((a, b) => a - b);
   }
   return [0, ...dists].map((s, i) => gateAt(spline, i, s));
 }

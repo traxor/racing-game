@@ -27,6 +27,8 @@ export interface VehicleState {
   drifting: boolean;
   /** Previous suspension length per wheel (damper velocity). */
   prevLen: [number, number, number, number];
+  /** Last non-ramp ground normal while grounded (the in-air levelling target); absent = world up. */
+  airUp?: Vec3;
 }
 
 /** CarHealth (src/vehicle/Damage.ts). */
@@ -38,6 +40,10 @@ export interface HealthState {
   /** Missile-hit crash grace: seconds left, and seconds settled so far (see TUNING.damage.knock). */
   knockLeft?: number;
   knockCalm?: number;
+  /** Ramp landing grace (Damage.ts stepRampGrace): last grounded tick on a ramp, in a ramp flight, grace seconds left. */
+  rampTouch?: boolean;
+  rampAir?: boolean;
+  rampGraceLeft?: number;
   /** Damage per part (src/vehicle/Damage.ts DAMAGE_PARTS order), 0..100. */
   parts: number[];
 }

@@ -12,6 +12,8 @@ import {
   tyreLoadFactor,
 } from "../vehicle/driftModel";
 import type { DriftPhaseState, DriftStepInput } from "../vehicle/driftModel";
+import { CarHealth, impactDamage, rampGraceActive, rampGraceHp, stepRampGrace } from "../vehicle/Damage";
+import type { RampGraceState } from "../vehicle/Damage";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -194,6 +196,60 @@ function loadSensitivity(r: UnitRecorder): void {
   r.near("zero sensitivity is neutral", tyreLoadFactor(2, 0), 1);
 }
 
+/** Ramp landing grace (Damage.ts): the hp decision and the flight / touchdown state machine. */
+function rampGrace(r: UnitRecorder): void {
+  const G = 8;
+  r.eq("grace: within the limit on the road costs nothing", rampGraceHp(12, 7, false, true, G), 0);
+  r.eq("grace: at the limit costs nothing", rampGraceHp(12, G, false, true, G), 0);
+  r.eq("grace: overshoot (dv above the limit) pays in full", rampGraceHp(12, 8.01, false, true, G), 12);
+  r.eq("grace: off the road pays in full", rampGraceHp(12, 7, true, true, G), 12);
+  r.eq("grace: inactive pays in full", rampGraceHp(12, 7, false, false, G), 12);
+
+  const S = (): RampGraceState => ({ rampTouch: false, rampAir: false, rampGraceLeft: 0 });
+  const s = S();
+  stepRampGrace(s, 4, true, DT, 0.3);
+  r.ok("grace: on the ramp, not active yet", s.rampTouch && !rampGraceActive(s));
+  stepRampGrace(s, 0, false, DT, 0.3);
+  r.ok("grace: leaving the ramp starts the flight", s.rampAir && !s.rampTouch && rampGraceActive(s));
+  for (let i = 0; i < 60; i++) stepRampGrace(s, 0, false, DT, 0.3);
+  r.ok("grace: still in flight after 1 s", s.rampAir);
+  stepRampGrace(s, 2, false, DT, 0.3);
+  r.ok("grace: touchdown ends the flight, starts the landing grace", !s.rampAir && s.rampGraceLeft === 0.3 && rampGraceActive(s));
+  for (let i = 0; i < 16; i++) stepRampGrace(s, 4, false, DT, 0.3);
+  r.ok("grace: still active 16 ticks after touchdown", rampGraceActive(s));
+  for (let i = 0; i < 2; i++) stepRampGrace(s, 4, false, DT, 0.3);
+  r.ok("grace: ends ~0.3 s after touchdown", !rampGraceActive(s));
+  const plain = S();
+  stepRampGrace(plain, 4, false, DT, 0.3);
+  stepRampGrace(plain, 0, false, DT, 0.3);
+  stepRampGrace(plain, 4, false, DT, 0.3);
+  r.ok("grace: a hop off the plain road gets none", !rampGraceActive(plain));
+  const bounce = S();
+  stepRampGrace(bounce, 4, true, DT, 0.3);
+  stepRampGrace(bounce, 0, false, DT, 0.3);
+  stepRampGrace(bounce, 4, false, DT, 0.3);
+  stepRampGrace(bounce, 0, false, DT, 0.3);
+  r.ok("grace: a bounce keeps counting down (no new flight)", !bounce.rampAir && bounce.rampGraceLeft > 0 && bounce.rampGraceLeft < 0.3);
+
+  // CarHealth: the grace waives a landing on the road, not one off it; the state round-trips; reset clears it
+  const grace = { landingGraceDv: G, landingGraceSeconds: 0.3 };
+  const h = new CarHealth(undefined, grace);
+  h.rampTick(4, true, DT);
+  h.rampTick(0, false, DT);
+  h.impact(7.5, undefined, undefined, false);
+  r.eq("CarHealth: a ramp landing within the limit is free", h.health, 100);
+  const copy = new CarHealth(undefined, grace);
+  copy.setState(h.getState());
+  r.ok("CarHealth: get/setState carries the grace", copy.rampAir && rampGraceActive(copy));
+  h.impact(7.5, undefined, undefined, true);
+  r.near("CarHealth: landing off the road pays the normal damage", h.health, 100 - impactDamage(7.5));
+  h.reset();
+  r.ok("CarHealth: reset clears the grace", !rampGraceActive(h) && !h.rampTouch);
+  const old = new CarHealth(undefined, grace);
+  old.setState({ health: 100, wrecked: false, wreckLeft: 0, skipImpact: 0, parts: [] });
+  r.ok("CarHealth: a state without the grace fields loads as none", !rampGraceActive(old) && !old.rampTouch);
+}
+
 export function handlingSuite(): UnitSuite {
   return {
     name: "unit: powerslide model",
@@ -201,6 +257,7 @@ export function handlingSuite(): UnitSuite {
       targetSlip(r);
       phases(r);
       loadSensitivity(r);
+      rampGrace(r);
     },
   };
 }

@@ -15,8 +15,6 @@ import { addItem } from "../weapons/loadout";
 import { rollItem } from "./ItemTypes";
 import { TriggerVolume } from "./TriggerVolume";
 
-/** Trigger height of an air box (TrackPlacement.height > 0), metres: tall enough for the flight band of every class. */
-const AIR_TRIGGER_HEIGHT = 4;
 const TILT = 0.4;
 const HIDDEN = Matrix.Scaling(0, 0, 0);
 
@@ -120,7 +118,7 @@ export class PickupBox {
     // Ground box: the trigger spans from the road up past the cube so any car driving through touches it.
     // Air box: a taller volume centred on the cube, so a car in flight anywhere in the apex band takes it.
     const air = height > 0;
-    const h = air ? AIR_TRIGGER_HEIGHT : 2.6;
+    const h = air ? TUNING.ramps.airTriggerHeight : 2.6; // air: tall enough for every class's flight band
     const cy = air ? T.hoverHeight + T.size * 0.5 : 1.3;
     this.trigger = new TriggerVolume(ctx, this.root, new Vector3(0, cy, 0), new Vector3(T.size * 1.6, h, T.size * 1.6), (car) =>
       this.tryCollect(car),

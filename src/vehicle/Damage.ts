@@ -44,6 +44,58 @@ export function impactDamage(dv: number): number {
   return dv > D.impactThreshold ? (dv - D.impactThreshold) * D.impactScale : 0;
 }
 
+/** The ramp landing grace's state (CarHealth carries these fields; HealthState saves them). */
+export interface RampGraceState {
+  /** The last tick with a wheel grounded had one on a ramp. */
+  rampTouch: boolean;
+  /** In the air after leaving a ramp (not landed yet). */
+  rampAir: boolean;
+  /** Seconds of landing grace left after the touchdown (0 = none). */
+  rampGraceLeft: number;
+}
+
+/** The ramp grace numbers (CarSpec.air). */
+export interface RampGraceSpec {
+  readonly landingGraceDv: number;
+  readonly landingGraceSeconds: number;
+}
+
+/** The grace covers this tick's crash: in a ramp flight, or within landingGraceSeconds of its touchdown. */
+export function rampGraceActive(s: Readonly<RampGraceState>): boolean {
+  return s.rampAir || s.rampGraceLeft > 0;
+}
+
+/**
+ * Crash hit points after the ramp landing grace: a landing within the design drop (dv <= `graceDv`) on the road costs
+ * nothing while the grace is active; overshooting (dv above it) or landing off the road (or on the chassis, no wheel
+ * grounded) pays the full `hp`.
+ */
+export function rampGraceHp(hp: number, dv: number, offRoad: boolean, active: boolean, graceDv: number): number {
+  return active && !offRoad && dv <= graceDv ? 0 : hp;
+}
+
+const graceCountdown = (left: number, dt: number): number => (left - dt > 1e-9 ? left - dt : 0);
+
+/**
+ * Per tick after the impact check: `grounded` = wheels grounded this tick, `onRamp` = one of them is on a ramp body.
+ * Leaving a ramp (grounded on it, then no wheel grounded) starts the flight; the first touchdown starts
+ * `graceSeconds` of landing grace, which then counts down (also through a bounce).
+ */
+export function stepRampGrace(s: RampGraceState, grounded: number, onRamp: boolean, dt: number, graceSeconds: number): void {
+  if (grounded > 0) {
+    if (s.rampAir) {
+      s.rampAir = false;
+      s.rampGraceLeft = graceSeconds;
+    } else if (s.rampGraceLeft > 0) s.rampGraceLeft = graceCountdown(s.rampGraceLeft, dt);
+    s.rampTouch = onRamp;
+  } else {
+    if (s.rampTouch) {
+      s.rampAir = true;
+      s.rampTouch = false;
+    } else if (s.rampGraceLeft > 0) s.rampGraceLeft = graceCountdown(s.rampGraceLeft, dt);
+  }
+}
+
 /** 0 until the water is deeper than dragStart, then min(depth, 1): scales speed decay and engine fade. */
 export function waterBog(depth: number): number {
   return depth > TUNING.damage.water.dragStart ? Math.min(depth, 1) : 0;
@@ -202,7 +254,7 @@ export interface HitSpec {
   below?: boolean;
 }
 
-export class CarHealth {
+export class CarHealth implements RampGraceState {
   health: number;
   /**
    * Shield hook (set by Car from its loadout): given the hit's angle and hit points, returns the hit points left after
@@ -221,13 +273,19 @@ export class CarHealth {
   knockLeft = 0;
   /** Seconds the car has sat settled (4 wheels grounded, upright) during that grace. */
   knockCalm = 0;
+  /** Ramp landing grace (see stepRampGrace / rampGraceHp). */
+  rampTouch = false;
+  rampAir = false;
+  rampGraceLeft = 0;
+  private readonly grace: RampGraceSpec;
   /** Largest single-tick dv seen since the last reset (diagnostics). */
   peakDv = 0;
   /** Damage per part (DAMAGE_PARTS order), 0..PART_MAX. */
   readonly parts: number[] = new Array<number>(PART_COUNT).fill(0);
   private readonly wTmp: number[] = new Array<number>(PART_COUNT).fill(0);
 
-  constructor(spec: HealthSpec = { maxHealth: TUNING.damage.maxHealth, armor: 1, partResist: 1 }) {
+  constructor(spec: HealthSpec = { maxHealth: TUNING.damage.maxHealth, armor: 1, partResist: 1 }, grace: RampGraceSpec = TUNING.car.air) {
+    this.grace = grace;
     this.maxHealth = spec.maxHealth;
     this.armor = spec.armor;
     this.partResist = spec.partResist;
@@ -242,6 +300,9 @@ export class CarHealth {
       skipImpact: this.skipImpact,
       knockLeft: this.knockLeft,
       knockCalm: this.knockCalm,
+      rampTouch: this.rampTouch,
+      rampAir: this.rampAir,
+      rampGraceLeft: this.rampGraceLeft,
       parts: [...this.parts],
     };
   }
@@ -253,6 +314,9 @@ export class CarHealth {
     this.skipImpact = s.skipImpact;
     this.knockLeft = s.knockLeft ?? 0;
     this.knockCalm = s.knockCalm ?? 0;
+    this.rampTouch = s.rampTouch ?? false;
+    this.rampAir = s.rampAir ?? false;
+    this.rampGraceLeft = s.rampGraceLeft ?? 0;
     for (let i = 0; i < PART_COUNT; i++) this.parts[i] = s.parts?.[i] ?? 0;
   }
 
@@ -263,7 +327,15 @@ export class CarHealth {
     this.skipImpact = 0;
     this.knockLeft = 0;
     this.knockCalm = 0;
+    this.clearRampGrace();
     this.repairAll();
+  }
+
+  /** Drops any ramp flight / landing grace (reset, teleport). */
+  clearRampGrace(): void {
+    this.rampTouch = false;
+    this.rampAir = false;
+    this.rampGraceLeft = 0;
   }
 
   repairAll(): void {
@@ -317,11 +389,13 @@ export class CarHealth {
    * Per tick after physics: `dv` = crash size (impactDv). `hitFrom` gives where the hit came from (car frame angle,
    * or below); it is only asked for when the crash costs damage. `redirect` (the ram plate) may move part of the
    * crash onto another car: given the crash hit points and where it came from, it returns what stays on this car.
+   * `landingOffRoad` = this tick's wheels are off the road (or none grounded): no ramp landing grace (rampGraceHp).
    */
   impact(
     dv: number,
     hitFrom?: () => { angle: number; below: boolean },
     redirect?: (hp: number, from: { angle: number; below: boolean }) => number,
+    landingOffRoad = false,
   ): void {
     if (this.skipImpact > 0) {
       this.skipImpact--;
@@ -329,6 +403,8 @@ export class CarHealth {
     }
     if (dv > this.peakDv) this.peakDv = dv;
     let hp = impactDamage(dv);
+    if (hp <= 0) return;
+    hp = rampGraceHp(hp, dv, landingOffRoad, rampGraceActive(this), this.grace.landingGraceDv);
     if (hp <= 0) return;
     if (this.knockLeft > 0) hp *= TUNING.damage.knock.crashFactor;
     const from = hitFrom ? hitFrom() : { angle: 0, below: false };
@@ -351,6 +427,11 @@ export class CarHealth {
       this.knockLeft = 0;
       this.knockCalm = 0;
     }
+  }
+
+  /** Per tick after impact(): ramp flight / landing grace bookkeeping (stepRampGrace). */
+  rampTick(grounded: number, onRamp: boolean, dt: number): void {
+    stepRampGrace(this, grounded, onRamp, dt, this.grace.landingGraceSeconds);
   }
 
   /** Engine flooding while deep in water. */

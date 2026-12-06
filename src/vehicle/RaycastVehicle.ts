@@ -14,7 +14,7 @@ import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { TUNING } from "../config/tuning";
 import { suspensionFullLength } from "./CarClass";
 import type { CarSpec } from "./CarClass";
-import { isRoadHit } from "../track/RoadSurface";
+import { isRampBody, isRoadHit } from "../track/RoadSurface";
 import { CollisionGroup } from "../types";
 import type { InputState } from "../types";
 import type { VehicleState } from "./CarState";
@@ -55,6 +55,10 @@ export class RaycastVehicle {
   /** Grounded wheels on the terrain (not the road). */
   wheelsOffRoad = 0;
   drifting = false;
+  /** Grounded wheels whose ray hit a ramp (ramps are road too). */
+  wheelsOnRamp = 0;
+  /** In-air levelling on (Car turns it off while a missile knock grace runs, so the tumble stays). */
+  airAssist = true;
   /** Seconds spent on the side / roof and nearly still (Car flips the car back when this is long enough). */
   flippedTime = 0;
 
@@ -67,6 +71,12 @@ export class RaycastVehicle {
   private driftBlend = 0;
   private readonly dp: DriftPhaseState = newDriftPhaseState();
   private readonly gravity = Math.abs(TUNING.sim.gravity);
+  /** Last non-ramp ground normal (load-weighted) while grounded: the in-air levelling target. */
+  private readonly airUp = new Vector3(0, 1, 0);
+  /** Body inertia (kg m^2) about the chassis' right (pitch), up (yaw) and forward (roll) axes, as Car sets it. */
+  private readonly inertiaPitch: number;
+  private readonly inertiaYaw: number;
+  private readonly inertiaRoll: number;
 
   // scratch
   private readonly vel = new Vector3();
@@ -100,6 +110,9 @@ export class RaycastVehicle {
     this.body = body;
     this.chassis = chassis;
     const c = this.spec;
+    this.inertiaPitch = (c.mass * (c.height * c.height + c.length * c.length) * c.pitchInertiaScale) / 12;
+    this.inertiaYaw = (c.mass * (c.width * c.width + c.length * c.length) * c.yawInertiaScale) / 12;
+    this.inertiaRoll = (c.mass * (c.width * c.width + c.height * c.height) * c.rollInertiaScale) / 12;
     const anchorY = c.anchorY;
     for (let i = 0; i < 4; i++) {
       const x = i % 2 === 0 ? -c.trackHalf : c.trackHalf;
@@ -153,6 +166,8 @@ export class RaycastVehicle {
     this.drifting = false;
     this.wheelsGrounded = 0;
     this.wheelsOffRoad = 0;
+    this.wheelsOnRamp = 0;
+    this.airUp.set(0, 1, 0);
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
       w.grounded = false;
@@ -179,6 +194,7 @@ export class RaycastVehicle {
       flippedTime: this.flippedTime,
       drifting: this.drifting,
       prevLen: [this.prevLen[0]!, this.prevLen[1]!, this.prevLen[2]!, this.prevLen[3]!],
+      airUp: [this.airUp.x, this.airUp.y, this.airUp.z],
     };
   }
 
@@ -196,6 +212,8 @@ export class RaycastVehicle {
     this.flippedTime = s.flippedTime;
     this.drifting = s.drifting;
     for (let i = 0; i < 4; i++) this.prevLen[i] = s.prevLen[i];
+    if (s.airUp) this.airUp.set(s.airUp[0], s.airUp[1], s.airUp[2]);
+    else this.airUp.set(0, 1, 0);
   }
 
   /**
@@ -213,6 +231,7 @@ export class RaycastVehicle {
     const ray = this.ray;
     let grounded = 0;
     let offRoadWheels = 0;
+    let rampWheels = 0;
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i]!;
       w.steerAngle = FRONT[i] ? steer : 0;
@@ -231,6 +250,7 @@ export class RaycastVehicle {
       w.grounded = true;
       w.offRoad = !isRoadHit(ray.body, ray.hitPointWorld.x, ray.hitPointWorld.z);
       if (w.offRoad) offRoadWheels++;
+      if (isRampBody(ray.body)) rampWheels++;
       w.compression = clamp((L0 - len) / (2 * c.suspensionTravel), 0, 1);
       this.normals[i]!.copyFrom(ray.hitNormalWorld);
       this.contact[i]!.copyFrom(ray.hitPointWorld);
@@ -238,6 +258,7 @@ export class RaycastVehicle {
     }
     this.wheelsGrounded = grounded;
     this.wheelsOffRoad = offRoadWheels;
+    this.wheelsOnRamp = rampWheels;
   }
 
   /**
@@ -285,6 +306,7 @@ export class RaycastVehicle {
     const ray = this.ray;
     let grounded = 0;
     let offRoadWheels = 0;
+    let rampWheels = 0;
     let totalLoad = 0;
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
@@ -311,6 +333,7 @@ export class RaycastVehicle {
       w.grounded = true;
       w.offRoad = !isRoadHit(ray.body, ray.hitPointWorld.x, ray.hitPointWorld.z);
       if (w.offRoad) offRoadWheels++;
+      if (isRampBody(ray.body)) rampWheels++;
       w.compression = clamp(x / (2 * c.suspensionTravel), 0, 1);
       this.normals[i].copyFrom(ray.hitNormalWorld);
       this.contact[i].copyFrom(ray.hitPointWorld);
@@ -323,6 +346,7 @@ export class RaycastVehicle {
     }
     this.wheelsGrounded = grounded;
     this.wheelsOffRoad = offRoadWheels;
+    this.wheelsOnRamp = rampWheels;
     if (this.up.y < 0.35 && speed < 4) this.flippedTime += dt;
     else this.flippedTime = 0;
 
@@ -346,6 +370,7 @@ export class RaycastVehicle {
       }
       this.boostTimeLeft = Math.max(0, this.boostTimeLeft - dt);
       for (let i = 0; i < 4; i++) this.wheels[i].steerAngle = FRONT[i] ? this.steer : 0;
+      if (this.airAssist) this.airControl(dt, input.steer);
       return;
     }
 
@@ -354,6 +379,8 @@ export class RaycastVehicle {
     this.n.set(0, 0, 0);
     for (let i = 0; i < 4; i++) if (this.wheels[i].grounded) this.n.addInPlace(this.normals[i].scale(this.loads[i] + 1));
     this.n.normalize();
+    // the in-air levelling target: the road the car drives on, not the ramp it takes off from
+    if (rampWheels === 0) this.airUp.copyFrom(this.n);
     // forward projected on the ground plane
     const gf = this.tmp.copyFrom(this.fwd);
     gf.subtractInPlace(this.n.scale(Vector3.Dot(gf, this.n)));
@@ -596,5 +623,40 @@ export class RaycastVehicle {
     }
 
     this.boostTimeLeft = Math.max(0, this.boostTimeLeft - dt);
+  }
+
+  /**
+   * No wheel grounded (TUNING.car.air): pitch/roll PD control that turns the up axis toward the last non-ramp road
+   * normal (lands flat), and a small capped yaw rate from the steer. Torques are x the body's inertia, so every class
+   * gets the same angular accelerations. Uses this.up/right/fwd/angVel from update().
+   */
+  private airControl(dt: number, steerIn: number): void {
+    const A = this.spec.air;
+    const up = this.up;
+    const target = this.airUp;
+    // tilt error: the rotation (axis * angle) that takes `up` onto the target, split into pitch and roll
+    const axis = Vector3.CrossToRef(up, target, this.tmp);
+    const sinA = axis.length();
+    const cosA = Vector3.Dot(up, target);
+    const angle = Math.atan2(sinA, cosA);
+    const k = sinA > 1e-6 ? angle / sinA : 1;
+    const errPitch = Vector3.Dot(axis, this.right) * k;
+    const errRoll = Vector3.Dot(axis, this.fwd) * k;
+    const wPitch = Vector3.Dot(this.angVel, this.right);
+    const wRoll = Vector3.Dot(this.angVel, this.fwd);
+    const wYaw = Vector3.Dot(this.angVel, up);
+    const cap = A.levelMaxAccel;
+    const aPitch = clamp(A.levelStiffness * errPitch - A.levelDamping * wPitch, -cap, cap);
+    const aRoll = clamp(A.levelStiffness * errRoll - A.levelDamping * wRoll, -cap, cap);
+    const steer = clamp(steerIn, -1, 1);
+    // the yaw input waits for a real flight (dp.airTime: seconds with < 2 wheels grounded), so crest hops stay as they were
+    const aYaw = this.dp.airTime >= A.yawDelay && Math.abs(steer) > 0.05 ? clamp(A.yawGain * (steer * A.yawRate - wYaw), -A.yawMaxAccel, A.yawMaxAccel) : 0;
+    const imp = this.force;
+    imp.copyFrom(this.right).scaleInPlace(this.inertiaPitch * aPitch * dt);
+    this.tmp.copyFrom(this.fwd).scaleInPlace(this.inertiaRoll * aRoll * dt);
+    imp.addInPlace(this.tmp);
+    this.tmp.copyFrom(up).scaleInPlace(this.inertiaYaw * aYaw * dt);
+    imp.addInPlace(this.tmp);
+    this.body.applyAngularImpulse(imp);
   }
 }

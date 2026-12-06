@@ -2,7 +2,7 @@
 // elevation (+-10 m), canyon walls rising beyond the barriers, dead trees, shrubs and many rocks.
 import { buildRoad, roadLength } from "./roadDsl";
 import type { BankSection, RoadSegment, RoadSpec } from "./roadDsl";
-import type { ItemRow, MapDefinition, TrackPlacement } from "./types";
+import type { ItemRow, MapDefinition, RampSpec, TrackPlacement } from "./types";
 
 const SEGMENTS: RoadSegment[] = [
   { straight: 380 }, // 0: main straight (the start line is on it, the closing straight joins it)
@@ -92,7 +92,7 @@ export const SUNSET_CANYON_ROAD_SPEC: RoadSpec = {
 
 // lap distances are measured from the start line, 60 m into segment 0 (see startAt)
 const LAP0 = 60;
-const lapOf = (p: TrackPlacement): TrackPlacement => ({
+const lapOf = <T extends { distance: number }>(p: T): T => ({
   ...p,
   distance: (((p.distance - LAP0) % LENGTH) + LENGTH) % LENGTH,
 });
@@ -127,6 +127,9 @@ export const SUNSET_CANYON: MapDefinition = {
     row(3170, 4), // straight 18, before the last sweeper
   ],
   boostPads: [lapOf(onSegment(0, 0.8)), lapOf(onSegment(10, 0.12))],
+  // a kicker over a dry wash on the right of the closing straight (WP3), about a third of the road wide: the racing
+  // line and a clean lap pass beside it; it lands 60 m before the grid
+  ramps: [lapOf<RampSpec>({ distance: onSegment(20, 0.6).distance, lateral: 5.25, width: 7, length: 7, height: 1.2, kind: "kicker", airBox: true })],
   barriers: false,
   // narrow: the canyon walls rise from 14 m off the road; you can run up their foot but not climb out
   boundary: { distance: 22 },

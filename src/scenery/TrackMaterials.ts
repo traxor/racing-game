@@ -27,6 +27,8 @@ export interface TrackVisuals {
   barriers?: MeshOrMeshes;
   bridges?: MeshOrMeshes;
   pads?: MeshOrMeshes;
+  /** Jump ramp tops (src/track/Ramps.ts): asphalt like the road. */
+  ramps?: MeshOrMeshes;
   terrain?: MeshOrMeshes;
   water?: MeshOrMeshes;
   /** Width tapers that get chevron markings on the road (src/track/taperMarks.ts). */
@@ -90,7 +92,7 @@ export async function dressTrack(
   };
 
   // ---------------------------------------------------------------- road
-  if (list(visuals.road).length || list(visuals.pads).length) {
+  if (list(visuals.road).length || list(visuals.pads).length || list(visuals.ramps).length) {
     const m = pbr("roadMat", [1, 1, 1], 0.9);
     const d = tex(set("asphalt_02").d);
     const n = tex(set("asphalt_02").n);
@@ -109,6 +111,7 @@ export async function dressTrack(
     m.environmentIntensity = 0.8;
     apply(visuals.road, m, true);
     apply(visuals.pads, m, true);
+    apply(visuals.ramps, m, true);
   }
 
   if (list(visuals.lines).length) {
@@ -158,7 +161,7 @@ export async function dressTrack(
   const waterMeshes = list(visuals.water);
   if (waterMeshes.length) {
     try {
-      const reflectable = [visuals.road, visuals.lines, visuals.kerbs, visuals.barriers, visuals.bridges, visuals.pads].flatMap(list);
+      const reflectable = [visuals.road, visuals.lines, visuals.kerbs, visuals.barriers, visuals.bridges, visuals.pads, visuals.ramps].flatMap(list);
       const level = map.terrain.waterLevel ?? waterMeshes[0]!.position.y;
       water = createWater(scene, waterMeshes, reflectable, list(visuals.terrain), level, graphics, scene.activeCamera);
     } catch (e) {

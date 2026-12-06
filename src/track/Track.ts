@@ -18,6 +18,9 @@ import type { CityLayout } from "./City";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
 import { generateCheckpoints } from "./Checkpoints";
 import { allPickupPlacements } from "./placements";
+import { rampFrameOf, rampTopHeight } from "./rampFlight";
+import type { RampFrame } from "./rampFlight";
+import { Ramps } from "./Ramps";
 import { ObstacleColliders } from "./Obstacles";
 import { hashString, Terrain } from "./Terrain";
 import { TrackBuilder } from "./TrackBuilder";
@@ -62,6 +65,8 @@ export class Track implements TrackLayout {
   readonly pickupHeights: number[] = [];
   readonly boostPadSpots: Spot[] = [];
   readonly ramps: RampPose[] = [];
+  /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
+  readonly rampFrames: RampFrame[] = [];
   readonly shadowCasters: AbstractMesh[] = [];
   readonly visuals: TrackVisuals;
   readonly spline: TrackSpline;
@@ -75,6 +80,7 @@ export class Track implements TrackLayout {
   private readonly spawnPlacement: TrackPlacement;
   private readonly builder: TrackBuilder;
   private obstacleColliders: ObstacleColliders | null = null;
+  private readonly rampObjects: Ramps;
   private readonly hit = newHit();
   private readonly hits: RoadHit[] = [];
 
@@ -116,13 +122,23 @@ export class Track implements TrackLayout {
     this.spawnPlacement = map.spawn;
     this.spawn = this.placement(map.spawn);
     if (opts.dummies !== false) for (const d of map.dummies) this.dummySpots.push(this.placement(d));
-    for (const p of allPickupPlacements(map, TUNING.pickup.rowSpacing)) {
+    const downGradeAt = (d: number): number => {
+      const f = sp.frame(d);
+      return -f.ty / Math.max(1e-6, Math.hypot(f.tx, f.tz));
+    };
+    for (const p of allPickupPlacements(map, TUNING.pickup.rowSpacing, downGradeAt)) {
       const pos = this.placement(p).position;
       pos.y += p.height ?? 0;
       this.pickupSpots.push(pos);
       this.pickupHeights.push(p.height ?? 0);
     }
-    for (const r of map.ramps ?? []) this.ramps.push({ spec: r, lip: this.spotAt(r.distance, r.lateral) });
+    for (const r of map.ramps ?? []) {
+      this.ramps.push({ spec: r, lip: this.spotAt(r.distance, r.lateral) });
+      this.rampFrames.push(rampFrameOf(r, sp.frame(r.distance)));
+    }
+    this.rampObjects = new Ramps(scene, this.rampFrames, { lite: opts.lite, colliders: opts.colliders });
+    this.visuals.ramps.push(...this.rampObjects.tops);
+    this.shadowCasters.push(...this.rampObjects.shadowCasters);
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));
     this.checkpoints = generateCheckpoints(sp, map);
     // solid trees and rocks: pure placement (identical headless and in the browser), one static compound
@@ -220,6 +236,11 @@ export class Track implements TrackLayout {
       const y = roadSurfaceHeight(h, h.lateral);
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
+    for (const fr of this.rampFrames) {
+      const y = rampTopHeight(fr, x, z);
+      if (y === null) continue;
+      if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
+    }
     return best;
   }
 
@@ -250,6 +271,7 @@ export class Track implements TrackLayout {
   dispose(): void {
     this.obstacleColliders?.dispose();
     this.obstacleColliders = null;
+    this.rampObjects.dispose();
     this.builder.dispose();
     this.terrain.dispose();
   }

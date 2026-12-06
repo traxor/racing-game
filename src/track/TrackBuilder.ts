@@ -39,6 +39,8 @@ export interface TrackVisuals {
   water: Mesh | null;
   /** Width tapers that get chevron markings in the road shader (empty headless). */
   tapers: TaperMark[];
+  /** Jump ramp tops (src/track/Ramps.ts, filled by Track; empty headless): drawn with the road material. */
+  ramps: Mesh[];
 }
 
 export interface BuilderOptions {
@@ -174,6 +176,7 @@ export class TrackBuilder {
       terrain: terrain.mesh,
       water: terrain.water,
       tapers: opts.lite ? [] : findTaperMarks(sp),
+      ramps: [],
     };
     this.buildBarriers(barriers);
     this.buildBridgeDecks();
