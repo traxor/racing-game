@@ -5,7 +5,7 @@ import { Scene } from "@babylonjs/core/scene";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { initPhysics, stepPhysics } from "../core/Physics";
-import { MAPS } from "../maps";
+import { ALL_MAPS } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { Track } from "../track/Track";
 
@@ -32,7 +32,7 @@ async function trackLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out: 
     observers: scene.onBeforeRenderObservable.observers.length + scene.onDisposeObservable.observers.length,
   });
   const base = JSON.stringify(counts());
-  for (const map of MAPS) {
+  for (const map of ALL_MAPS) {
     for (const lite of [true, false]) {
       const t1 = new Track(scene, map, { lite });
       stepPhysics(scene, 1 / 60);
@@ -54,7 +54,7 @@ async function trackLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out: 
 /** RaceSession create -> dispose, twice per map: the engine has no scenes left and Havok holds no bodies. */
 async function sessionLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out: LifecycleResult): Promise<void> {
   const baseScenes = engine.scenes.length;
-  for (const map of MAPS) {
+  for (const map of ALL_MAPS) {
     const seen: string[] = [];
     let ok = true;
     for (let round = 0; round < 2; round++) {

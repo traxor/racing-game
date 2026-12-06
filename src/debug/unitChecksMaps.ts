@@ -1,7 +1,7 @@
 // unit: map data checks (docs/PLAN-v3-maps.md): road DSL width sections, item row expansion, and that every map's
 // placements (grid, boxes, pads, dummies, ramps) lie on the road with room to spare.
 import { TUNING } from "../config/tuning";
-import { MAPS } from "../maps";
+import { ALL_MAPS } from "../maps";
 import { buildRoad, halfWidthAt, roadLength, WIDTH_TAPER, widthProblems } from "../maps/roadDsl";
 import type { RoadSpec } from "../maps/roadDsl";
 import type { MapDefinition } from "../maps/types";
@@ -112,6 +112,6 @@ export function mapSuites(): UnitSuite[] {
   return [
     { name: "unit: road DSL widths", run: roadDslWidths },
     { name: "unit: item rows", run: itemRows },
-    { name: "unit: map placements on the road", run: (r) => MAPS.forEach((m) => placementsOnRoad(r, m)) },
+    { name: "unit: map placements on the road", run: (r) => ALL_MAPS.forEach((m) => placementsOnRoad(r, m)) },
   ];
 }

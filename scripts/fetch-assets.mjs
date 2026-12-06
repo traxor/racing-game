@@ -24,6 +24,11 @@ const ASSETS = [
   { id: "red_laterite_soil_stones", kind: "texture", dir: "textures/red_laterite_soil_stones" },
   { id: "rocky_terrain_02", kind: "texture", dir: "textures/rocky_terrain_02" },
   { id: "asphalt_02", kind: "texture", dir: "textures/asphalt_02" },
+  // city toolkit: paving slabs + worn concrete (sidewalks / plazas), facade walls (docs/PLAN-v3-maps.md WP4)
+  { id: "concrete_pavers_02", kind: "texture", dir: "textures/concrete_pavers_02" },
+  { id: "concrete_floor_worn_001", kind: "texture", dir: "textures/concrete_floor_worn_001" },
+  { id: "red_brick_03", kind: "texture", dir: "textures/red_brick_03" },
+  { id: "grey_plaster_02", kind: "texture", dir: "textures/grey_plaster_02" },
   // skies
   { id: "kloofendal_48d_partly_cloudy_puresky", kind: "hdri", res: "2k", dir: "env" },
   { id: "qwantani_dusk_2_puresky", kind: "hdri", res: "2k", dir: "env" },

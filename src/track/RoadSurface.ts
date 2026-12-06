@@ -20,19 +20,34 @@ export interface PavedRect {
   maxZ: number;
 }
 
-const pavedAreas = new WeakMap<object, readonly PavedRect[]>();
-
-/** Parts of a non-road body (the terrain) that are asphalt too (TerrainSpec.paved). */
-export function markPavedAreas(body: PhysicsBody, rects: readonly PavedRect[]): void {
-  if (rects.length) pavedAreas.set(body, rects);
+interface Paved {
+  rects: readonly PavedRect[];
+  holes: readonly PavedRect[];
 }
 
-/** A wheel ray hit at (x, z) on `body` is asphalt: the road ribbon, or a paved area of the terrain. */
+const pavedAreas = new WeakMap<object, Paved>();
+
+/** Parts of a non-road body (the terrain) that are asphalt too (TerrainSpec.paved): inside a rect and not inside a
+ *  hole (a city's parks are holes in its paved terrain square). */
+export function markPavedAreas(body: PhysicsBody, rects: readonly PavedRect[], holes: readonly PavedRect[] = []): void {
+  if (rects.length) pavedAreas.set(body, { rects, holes });
+}
+
+const inside = (r: PavedRect, x: number, z: number): boolean => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
+
+/** A wheel ray hit at (x, z) on `body` is asphalt: the road ribbon, or a paved area of the terrain (minus its holes). */
 export function isRoadHit(body: PhysicsBody | undefined, x: number, z: number): boolean {
   if (body === undefined) return false;
   if (roadBodies.has(body)) return true;
-  const rects = pavedAreas.get(body);
-  if (!rects) return false;
-  for (const r of rects) if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) return true;
-  return false;
+  const paved = pavedAreas.get(body);
+  if (!paved) return false;
+  let hit = false;
+  for (const r of paved.rects)
+    if (inside(r, x, z)) {
+      hit = true;
+      break;
+    }
+  if (!hit) return false;
+  for (const h of paved.holes) if (inside(h, x, z)) return false;
+  return true;
 }

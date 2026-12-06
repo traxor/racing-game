@@ -8,6 +8,7 @@
 //   world = origin + u * U + v * V. Grid lines (streets) run along u = k * cell and v = k * cell.
 import type { CitySpec, MapDefinition, WorldRect } from "../maps/types";
 import type { BoundaryContour } from "./Boundary";
+import { hashString } from "./Terrain";
 
 export type BuildingStyle = CitySpec["districts"][number]["style"];
 
@@ -92,6 +93,9 @@ export interface CityLayout {
   plazas: WorldRect[];
 }
 
+/** Half the asphalt width of a side street (grid lines the route does not take), metres. */
+export const SIDE_STREET_HALF = 5.5;
+
 /** What the layout needs from the track (all pure queries). */
 export interface CityQueries {
   /** Horizontal distance to the nearest road edge; negative on the road (Track.distanceToRoad). */
@@ -101,18 +105,708 @@ export interface CityQueries {
   /** The boundary contours (Track.boundary) and their distance from the road edge (BoundarySpec.distance). */
   boundary: readonly BoundaryContour[];
   boundaryDistance: number;
+  /** Terrain square side, metres (centred on the origin). */
+  size: number;
+  /** Lap length, metres. */
+  length: number;
+  /** Road frame at an arc distance from the start line (wraps): centreline point, driving heading, half-width. */
+  frameAt(distance: number): { x: number; y: number; z: number; heading: number; halfWidth: number };
+}
+
+// ------------------------------------------------------------------ box geometry (shared with the AI hazards)
+
+/** An oriented box on the ground: `halfWidth` across `heading`, `halfDepth` along it (heading 0 = +Z). */
+export interface GroundBox {
+  x: number;
+  z: number;
+  halfWidth: number;
+  halfDepth: number;
+  heading: number;
+}
+
+/** Distance from (px, pz) to an oriented box (across half-extent `ha`, along half-extent `hl`, `heading`); negative
+ *  inside (minus the depth to the nearest face). Across axis = (cos h, -sin h), along axis = (sin h, cos h). */
+export function orientedBoxDistance(
+  px: number,
+  pz: number,
+  cx: number,
+  cz: number,
+  ha: number,
+  hl: number,
+  heading: number,
+): number {
+  const dx = px - cx;
+  const dz = pz - cz;
+  const c = Math.cos(heading);
+  const s = Math.sin(heading);
+  const ox = Math.abs(dx * c - dz * s) - ha;
+  const oz = Math.abs(dx * s + dz * c) - hl;
+  if (ox > 0 || oz > 0) return Math.hypot(Math.max(ox, 0), Math.max(oz, 0));
+  return Math.max(ox, oz);
+}
+
+/** The four corners (x, z) of a box. */
+export function boxCorners(b: GroundBox): [number, number][] {
+  const c = Math.cos(b.heading);
+  const s = Math.sin(b.heading);
+  const out: [number, number][] = [];
+  for (const [a, l] of [[1, 1], [1, -1], [-1, -1], [-1, 1]] as const) {
+    const ax = a * b.halfWidth;
+    const lz = l * b.halfDepth;
+    out.push([b.x + ax * c + lz * s, b.z - ax * s + lz * c]);
+  }
+  return out;
+}
+
+/** Penetration depth of two convex polygons along the best separating axis: > 0 apart (the gap), <= 0 overlapping. */
+function satGap(a: [number, number][], b: [number, number][], axes: [number, number][]): number {
+  let best = -Infinity;
+  for (const [ax, az] of axes) {
+    let a0 = Infinity;
+    let a1 = -Infinity;
+    let b0 = Infinity;
+    let b1 = -Infinity;
+    for (const [x, z] of a) {
+      const p = x * ax + z * az;
+      if (p < a0) a0 = p;
+      if (p > a1) a1 = p;
+    }
+    for (const [x, z] of b) {
+      const p = x * ax + z * az;
+      if (p < b0) b0 = p;
+      if (p > b1) b1 = p;
+    }
+    best = Math.max(best, Math.max(b0 - a1, a0 - b1));
+  }
+  return best;
+}
+
+const boxAxes = (b: GroundBox): [number, number][] => [
+  [Math.cos(b.heading), -Math.sin(b.heading)],
+  [Math.sin(b.heading), Math.cos(b.heading)],
+];
+
+/** Gap between two boxes along the best separating axis: > 0 apart, <= 0 overlapping. */
+export function boxGap(a: GroundBox, b: GroundBox): number {
+  return satGap(boxCorners(a), boxCorners(b), [...boxAxes(a), ...boxAxes(b)]);
+}
+
+/** Gap between a box and an axis-aligned rect [minX, minZ, maxX, maxZ]: > 0 apart, <= 0 overlapping. */
+export function boxRectGap(b: GroundBox, r: WorldRect): number {
+  const rc: [number, number][] = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+  return satGap(boxCorners(b), rc, [...boxAxes(b), [1, 0], [0, 1]]);
+}
+
+// ------------------------------------------------------------------ build
+
+/** Lot widths, gaps and depths by style, metres. */
+const STYLE_LOTS: Record<BuildingStyle, { width: [number, number]; gap: [number, number]; depth: [number, number] }> = {
+  oldtown: { width: [10, 18], gap: [0, 0], depth: [16, 24] },
+  midrise: { width: [15, 30], gap: [0, 1.5], depth: [22, 32] },
+  warehouse: { width: [25, 45], gap: [3, 6], depth: [36, 50] },
+  towers: { width: [22, 36], gap: [6, 12], depth: [30, 50] },
+};
+/** Pull a lot's face back by this much per step when it is too close to the road, up to this share of its size. */
+const PULL_STEP = 2;
+const PULL_MAX = 0.4;
+const MIN_LOT = 8;
+/** Lot outlines are sampled this densely (m); a lot is dropped when a sample is closer than the sidewalk + a hair, so a curve cannot poke between samples. */
+const OUTLINE_STEP = 2;
+const SIDEWALK_SLACK = 0.06;
+/** Lots whose nearest outline point is further than this from the road are not built (keeps counts sane). */
+const FAR_LOT = 150;
+/** Lots keep this far from a canal, metres. */
+const CANAL_MARGIN = 2;
+/** Boundary samples within this of a building footprint are "backed" (the wall hides behind the building). */
+const BACKED = 2.5;
+const SAMPLE_STEP = 2;
+const MAX_PIECE = 12;
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const wrapAngle = (a: number): number => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+
+function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const l2 = dx * dx + dz * dz;
+  let t = l2 > 1e-12 ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+
+const inRect = (r: WorldRect, x: number, z: number): boolean => x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3];
+
+/** Spatial index of the buildings: nearest footprint distance within a limit. */
+class BuildingIndex {
+  private static readonly CELL = 32;
+  private readonly cells = new Map<number, number[]>();
+  constructor(private readonly list: readonly CityBuilding[]) {
+    const C = BuildingIndex.CELL;
+    list.forEach((b, i) => {
+      const r = Math.hypot(b.halfWidth, b.halfDepth);
+      for (let ix = Math.floor((b.x - r) / C); ix <= Math.floor((b.x + r) / C); ix++)
+        for (let iz = Math.floor((b.z - r) / C); iz <= Math.floor((b.z + r) / C); iz++) {
+          const k = ix * 65536 + iz;
+          const l = this.cells.get(k);
+          if (l) l.push(i);
+          else this.cells.set(k, [i]);
+        }
+    });
+  }
+  /** Distance to the nearest footprint, or `limit` when none is closer. */
+  nearest(x: number, z: number, limit: number): number {
+    const C = BuildingIndex.CELL;
+    let best = limit;
+    for (let ix = Math.floor((x - limit) / C); ix <= Math.floor((x + limit) / C); ix++)
+      for (let iz = Math.floor((z - limit) / C); iz <= Math.floor((z + limit) / C); iz++) {
+        const l = this.cells.get(ix * 65536 + iz);
+        if (!l) continue;
+        for (const i of l) {
+          const b = this.list[i]!;
+          const d = orientedBoxDistance(x, z, b.x, b.z, b.halfWidth, b.halfDepth, b.heading);
+          if (d < best) best = d;
+        }
+      }
+    return best;
+  }
+}
+
+interface Lot {
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+  /** Row direction: "u" rows run along U (depth along V), "v" rows along V. */
+  row: "u" | "v";
 }
 
 /** The city layout of `map` (empty lists when the map has no city). Deterministic: same map, same layout. */
 export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout {
-  void q;
   const city = map.city;
-  return {
+  const opens = city?.open ?? [];
+  const layout: CityLayout = {
     buildings: [],
     blockades: [],
     streets: [],
     props: [],
-    parks: (city?.open ?? []).filter((o) => o.kind === "park").map((o) => o.rect),
-    plazas: (city?.open ?? []).filter((o) => o.kind === "plaza").map((o) => o.rect),
+    parks: opens.filter((o) => o.kind === "park").map((o) => o.rect),
+    plazas: opens.filter((o) => o.kind === "plaza").map((o) => o.rect),
   };
+  if (!city) return layout;
+
+  const seed = city.seed ?? hashString(map.id);
+  const stage = (n: number): (() => number) => mulberry32((seed ^ Math.imul(n + 1, 0x9e3779b1)) >>> 0);
+  const { originX: ox, originZ: oz, angle, cell } = city.grid;
+  const ca = Math.cos(angle);
+  const sa = Math.sin(angle);
+  const toU = (x: number, z: number): number => (x - ox) * ca - (z - oz) * sa;
+  const toV = (x: number, z: number): number => (x - ox) * sa + (z - oz) * ca;
+  const toX = (u: number, v: number): number => ox + u * ca + v * sa;
+  const toZ = (u: number, v: number): number => oz - u * sa + v * ca;
+  const sidewalk = city.sidewalk;
+  const inset = SIDE_STREET_HALF + sidewalk;
+  const waterLevel = map.terrain.waterLevel;
+  const channels = map.terrain.channels ?? [];
+  const districtAt = (x: number, z: number): CitySpec["districts"][number] | undefined =>
+    city.districts.find((d) => inRect(d.rect, x, z));
+  const wet = (x: number, z: number): boolean => waterLevel !== undefined && q.groundHeight(x, z) < waterLevel;
+  const nearCanal = (x: number, z: number, margin: number): boolean => {
+    for (const ch of channels)
+      for (let i = 0; i + 1 < ch.points.length; i++) {
+        const a = ch.points[i]!;
+        const b = ch.points[i + 1]!;
+        if (segDist(x, z, a[0], a[1], b[0], b[1]) < ch.halfWidth + margin) return true;
+      }
+    return false;
+  };
+
+  // ---------------------------------------------------------------- buildings
+  const rngB = stage(0);
+  const half = q.size / 2;
+  let umin = Infinity;
+  let umax = -Infinity;
+  let vmin = Infinity;
+  let vmax = -Infinity;
+  for (const [x, z] of [[-half, -half], [half, -half], [half, half], [-half, half]] as const) {
+    umin = Math.min(umin, toU(x, z));
+    umax = Math.max(umax, toU(x, z));
+    vmin = Math.min(vmin, toV(x, z));
+    vmax = Math.max(vmax, toV(x, z));
+  }
+  const lotBox = (l: Lot): GroundBox => {
+    const cu = (l.u0 + l.u1) / 2;
+    const cv = (l.v0 + l.v1) / 2;
+    const hu = (l.u1 - l.u0) / 2;
+    const hv = (l.v1 - l.v0) / 2;
+    return l.row === "u"
+      ? { x: toX(cu, cv), z: toZ(cu, cv), halfWidth: hu, halfDepth: hv, heading: angle }
+      : { x: toX(cu, cv), z: toZ(cu, cv), halfWidth: hv, halfDepth: hu, heading: angle + Math.PI / 2 };
+  };
+  /** Outline samples (corners and every OUTLINE_STEP metres along each edge), tagged with their edge: 0 = v0, 1 = v1, 2 = u0, 3 = u1. */
+  const outline = (l: Lot): { x: number; z: number; edge: number }[] => {
+    const out: { x: number; z: number; edge: number }[] = [];
+    const edge = (e: number, au: number, av: number, bu: number, bv: number): void => {
+      const n = Math.max(1, Math.ceil(Math.hypot(bu - au, bv - av) / OUTLINE_STEP));
+      for (let k = 0; k <= n; k++) {
+        const t = k / n;
+        const u = au + (bu - au) * t;
+        const v = av + (bv - av) * t;
+        out.push({ x: toX(u, v), z: toZ(u, v), edge: e });
+      }
+    };
+    edge(0, l.u0, l.v0, l.u1, l.v0);
+    edge(1, l.u0, l.v1, l.u1, l.v1);
+    edge(2, l.u0, l.v0, l.u0, l.v1);
+    edge(3, l.u1, l.v0, l.u1, l.v1);
+    return out;
+  };
+
+  const tryLot = (l: Lot, maxPull: [number, number, number, number]): Lot | null => {
+    const pulled = [0, 0, 0, 0];
+    for (let iter = 0; iter < 60; iter++) {
+      if (l.u1 - l.u0 < MIN_LOT || l.v1 - l.v0 < MIN_LOT) return null;
+      const box = lotBox(l);
+      const dc = q.distanceToRoad(box.x, box.z);
+      const hd = Math.hypot(box.halfWidth, box.halfDepth);
+      if (dc - hd >= FAR_LOT) return null;
+      const bad = [false, false, false, false];
+      if (dc - hd < sidewalk + SIDEWALK_SLACK) {
+        let any = false;
+        for (const p of outline(l)) {
+          if (q.distanceToRoad(p.x, p.z) < sidewalk + SIDEWALK_SLACK) {
+            bad[p.edge] = true;
+            any = true;
+          }
+        }
+        if (!any) {
+          // no sample too close; also drop the lot when even its nearest outline point is far from the road
+          return outline(l).every((p) => q.distanceToRoad(p.x, p.z) > FAR_LOT) ? null : l;
+        }
+      } else {
+        if (dc - hd > FAR_LOT - 50) {
+          let far = Infinity;
+          for (const [x, z] of boxCorners(box)) far = Math.min(far, q.distanceToRoad(x, z));
+          if (far > FAR_LOT) return null;
+        }
+        return l;
+      }
+      let progress = false;
+      for (let e = 0; e < 4; e++) {
+        if (!bad[e] || pulled[e]! + PULL_STEP > maxPull[e]!) continue;
+        pulled[e]! += PULL_STEP;
+        progress = true;
+        if (e === 0) l = { ...l, v0: l.v0 + PULL_STEP };
+        else if (e === 1) l = { ...l, v1: l.v1 - PULL_STEP };
+        else if (e === 2) l = { ...l, u0: l.u0 + PULL_STEP };
+        else l = { ...l, u1: l.u1 - PULL_STEP };
+      }
+      if (!progress) return null;
+    }
+    return null;
+  };
+
+  const accept = (l: Lot): boolean => {
+    const box = lotBox(l);
+    for (const o of opens) if (boxRectGap(box, o.rect) <= 0) return false;
+    if (channels.length > 0) {
+      if (nearCanal(box.x, box.z, CANAL_MARGIN + Math.hypot(box.halfWidth, box.halfDepth)))
+        for (const p of outline(l)) if (nearCanal(p.x, p.z, CANAL_MARGIN)) return false;
+    }
+    return true;
+  };
+
+  for (let i = Math.floor(umin / cell); i < Math.ceil(umax / cell); i++) {
+    for (let j = Math.floor(vmin / cell); j < Math.ceil(vmax / cell); j++) {
+      const bu0 = i * cell + inset;
+      const bu1 = (i + 1) * cell - inset;
+      const bv0 = j * cell + inset;
+      const bv1 = (j + 1) * cell - inset;
+      const W = Math.min(bu1 - bu0, bv1 - bv0);
+      if (W < 2 * MIN_LOT) continue;
+      const ccx = toX((bu0 + bu1) / 2, (bv0 + bv1) / 2);
+      const ccz = toZ((bu0 + bu1) / 2, (bv0 + bv1) / 2);
+      if (Math.abs(ccx) > half + cell || Math.abs(ccz) > half + cell) continue;
+      const blockStyle = districtAt(ccx, ccz)?.style ?? "midrise";
+      const [d0, d1] = STYLE_LOTS[blockStyle].depth;
+      const maxD = (Math.min(bu1 - bu0, bv1 - bv0) - 0.5) / 2;
+      const depth = (): number => Math.min(maxD, d0 + rngB() * (d1 - d0));
+      const dA = depth();
+      const dB = depth();
+      const dC = depth();
+      const dD = depth();
+      const rows: { row: "u" | "v"; a0: number; a1: number; c0: number; c1: number }[] = [
+        // row, along-range [a0, a1], across-range [c0, c1] (the lot depth)
+        { row: "u", a0: bu0, a1: bu1, c0: bv0, c1: bv0 + dA },
+        { row: "u", a0: bu0, a1: bu1, c0: bv1 - dB, c1: bv1 },
+        { row: "v", a0: bv0 + dA, a1: bv1 - dB, c0: bu0, c1: bu0 + dC },
+        { row: "v", a0: bv0 + dA, a1: bv1 - dB, c0: bu1 - dD, c1: bu1 },
+      ];
+      for (const row of rows) {
+        const length = row.a1 - row.a0;
+        if (length < MIN_LOT) continue;
+        let cursor = row.a0;
+        while (cursor < row.a1 - MIN_LOT + 1e-9) {
+          const mid = (row.c0 + row.c1) / 2;
+          const probeA = Math.min(row.a1, cursor + 10);
+          const px = row.row === "u" ? toX(probeA, mid) : toX(mid, probeA);
+          const pz = row.row === "u" ? toZ(probeA, mid) : toZ(mid, probeA);
+          const style = districtAt(px, pz)?.style ?? "midrise";
+          const lots = STYLE_LOTS[style];
+          let w = lots.width[0] + rngB() * (lots.width[1] - lots.width[0]);
+          if (row.a1 - cursor - w < lots.width[0] * 0.6) w = row.a1 - cursor;
+          const gap = lots.gap[0] + rngB() * (lots.gap[1] - lots.gap[0]);
+          const bseed = Math.floor(rngB() * 4294967296) >>> 0;
+          const hr = rngB();
+          const a0 = cursor;
+          const a1 = Math.min(row.a1, cursor + w);
+          cursor = a1 + gap;
+          const lot: Lot =
+            row.row === "u"
+              ? { u0: a0, u1: a1, v0: row.c0, v1: row.c1, row: "u" }
+              : { u0: row.c0, u1: row.c1, v0: a0, v1: a1, row: "v" };
+          const box0 = lotBox(lot);
+          const dist = districtAt(box0.x, box0.z);
+          if (!dist) continue;
+          const maxPull: [number, number, number, number] = [
+            PULL_MAX * (lot.v1 - lot.v0),
+            PULL_MAX * (lot.v1 - lot.v0),
+            PULL_MAX * (lot.u1 - lot.u0),
+            PULL_MAX * (lot.u1 - lot.u0),
+          ];
+          const fin = tryLot(lot, maxPull);
+          if (!fin || !accept(fin)) continue;
+          const box = lotBox(fin);
+          let y = q.groundHeight(box.x, box.z);
+          for (const [x, z] of boxCorners(box)) y = Math.min(y, q.groundHeight(x, z));
+          const [h0, h1] = dist.heightRange;
+          layout.buildings.push({
+            x: box.x,
+            y,
+            z: box.z,
+            halfWidth: box.halfWidth,
+            halfDepth: box.halfDepth,
+            heading: box.heading,
+            height: Math.round((h0 + hr * (h1 - h0)) * 2) / 2,
+            style: dist.style,
+            seed: bseed,
+          });
+        }
+      }
+    }
+  }
+
+  const index = new BuildingIndex(layout.buildings);
+
+  // ---------------------------------------------------------------- blockades and side-street stubs
+  const rngK = stage(1);
+  interface Sample {
+    x: number;
+    z: number;
+    open: boolean;
+  }
+  const mouthMargin = inset;
+  /** Grid line crossed by a piece: the street axis it blocks, if the piece spans a side street. */
+  const streetOf = (
+    mx: number,
+    mz: number,
+    dx: number,
+    dz: number,
+  ): { axis: "u" | "v"; k: number } | null => {
+    const u = toU(mx, mz);
+    const v = toV(mx, mz);
+    const du = dx * ca - dz * sa;
+    const dv = dx * sa + dz * ca;
+    const ku = Math.round(u / cell);
+    const kv = Math.round(v / cell);
+    if (Math.abs(u - ku * cell) < mouthMargin && Math.abs(du) > 0.8) return { axis: "u", k: ku };
+    if (Math.abs(v - kv * cell) < mouthMargin && Math.abs(dv) > 0.8) return { axis: "v", k: kv };
+    return null;
+  };
+  const stubs: { axis: "u" | "v"; k: number; dir: number; s0: number; s1: number }[] = [];
+  const rngS = stage(2);
+  for (const contour of q.boundary) {
+    // samples every SAMPLE_STEP metres along the closed contour
+    const samples: Sample[] = [];
+    let carry = 0;
+    for (let i = 0; i < contour.length; i++) {
+      const a = contour[i]!;
+      const b = contour[(i + 1) % contour.length]!;
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      let t = carry;
+      while (t < len) {
+        const x = a.x + ((b.x - a.x) * t) / len;
+        const z = a.z + ((b.z - a.z) * t) / len;
+        samples.push({ x, z, open: !wet(x, z) && index.nearest(x, z, BACKED) >= BACKED });
+        t += SAMPLE_STEP;
+      }
+      carry = t - len;
+    }
+    const n = samples.length;
+    if (n === 0) continue;
+    let first = samples.findIndex((s) => !s.open);
+    if (first < 0) first = 0;
+    for (let k = 0; k < n; ) {
+      const idx = (first + k) % n;
+      if (!samples[idx]!.open) {
+        k++;
+        continue;
+      }
+      let end = k;
+      while (end + 1 < n && samples[(first + end + 1) % n]!.open) end++;
+      // split the run k..end into straight pieces of at most MAX_PIECE metres
+      let i0 = k;
+      while (i0 <= end) {
+        const p0 = samples[(first + i0) % n]!;
+        let i1 = i0;
+        while (i1 + 1 <= end) {
+          const pn = samples[(first + i1 + 1) % n]!;
+          if (Math.hypot(pn.x - p0.x, pn.z - p0.z) > MAX_PIECE) break;
+          let ok = true;
+          for (let m = i0 + 1; m <= i1; m++) {
+            const pm = samples[(first + m) % n]!;
+            if (segDist(pm.x, pm.z, p0.x, p0.z, pn.x, pn.z) > 0.6) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) break;
+          i1++;
+        }
+        const p1 = samples[(first + i1) % n]!;
+        let dx = p1.x - p0.x;
+        let dz = p1.z - p0.z;
+        let len = Math.hypot(dx, dz);
+        if (len < 1e-6) {
+          // a single sample: use the contour direction
+          const nx = samples[(first + i1 + 1) % n]!;
+          dx = nx.x - p0.x;
+          dz = nx.z - p0.z;
+          len = Math.hypot(dx, dz) || 1;
+        }
+        dx /= len;
+        dz /= len;
+        // extend by 1 m at both ends: the unbacked region reaches up to one step beyond the last open sample
+        const x0 = p0.x - dx;
+        const z0 = p0.z - dz;
+        const x1 = p1.x + dx;
+        const z1 = p1.z + dz;
+        const mx = (x0 + x1) / 2;
+        const mz = (z0 + z1) / 2;
+        const pieceLen = Math.hypot(x1 - x0, z1 - z0);
+        const street = streetOf(mx, mz, dx, dz);
+        const r = rngK();
+        const bseed = Math.floor(rngK() * 4294967296) >>> 0;
+        let kind: BlockadeKind = "railing";
+        if (street) kind = r < 0.5 ? "jersey" : r < 0.85 ? "fence" : pieceLen >= 7 && pieceLen <= 14 ? "truck" : "jersey";
+        layout.blockades.push({ x0, z0, x1, z1, y: q.groundHeight(mx, mz), kind, seed: bseed });
+        if (street) {
+          // side street: walk along the street axis toward the route until on the road
+          const axisU = street.axis === "v"; // street along U when it is a v-line
+          const along0 = axisU ? toU(mx, mz) : toV(mx, mz);
+          const fixed = street.k * cell;
+          const at = (a: number): [number, number] => (axisU ? [toX(a, fixed), toZ(a, fixed)] : [toX(fixed, a), toZ(fixed, a)]);
+          let found: { dir: number; s: number } | null = null;
+          for (let s = 0; s <= 40 && !found; s += 0.5)
+            for (const dir of [1, -1]) {
+              const [x, z] = at(along0 + dir * s);
+              if (q.distanceToRoad(x, z) <= 0) {
+                found = { dir, s };
+                break;
+              }
+            }
+          if (found) {
+            const out = -found.dir; // away from the road
+            const sRoad = along0 + found.dir * found.s;
+            const sEnd = along0 + out * 30;
+            const dup = stubs.find(
+              (st) => st.axis === (axisU ? "v" : "u") && st.k === street.k && st.dir === out && Math.abs(st.s0 - sRoad) < 8,
+            );
+            if (dup) dup.s1 = out > 0 ? Math.max(dup.s1, sEnd) : Math.min(dup.s1, sEnd);
+            else stubs.push({ axis: axisU ? "v" : "u", k: street.k, dir: out, s0: sRoad, s1: sEnd });
+          }
+        }
+        i0 = i1 + 1;
+      }
+      k = end + 1;
+    }
+  }
+  for (const st of stubs) {
+    const axisU = st.axis === "v";
+    const fixed = st.k * cell;
+    const mid = (st.s0 + st.s1) / 2;
+    const cx = axisU ? toX(mid, fixed) : toX(fixed, mid);
+    const cz = axisU ? toZ(mid, fixed) : toZ(fixed, mid);
+    // the street axis direction away from the road, as a heading
+    const ax = axisU ? ca : sa;
+    const az = axisU ? -sa : ca;
+    const heading = Math.atan2(ax * st.dir, az * st.dir);
+    layout.streets.push({ x: cx, y: q.groundHeight(cx, cz), z: cz, heading, halfWidth: SIDE_STREET_HALF, halfLength: Math.abs(st.s1 - st.s0) / 2 });
+    // traffic light at the street's road corner, on a seeded side
+    const side0 = rngS() < 0.5 ? 1 : -1;
+    const lightSeed = Math.floor(rngS() * 4294967296) >>> 0;
+    let px = NaN;
+    let pz = NaN;
+    // the road corner on a seeded side; where that spot is on the road (a street joining at a bend) take the other
+    // side, or move out along the street
+    search: for (let off = 1.2; off <= 6; off += 1.2)
+      for (const side of [side0, -side0]) {
+        const sx = axisU ? toX(st.s0 + st.dir * off, fixed) : toX(fixed, st.s0 + st.dir * off);
+        const sz = axisU ? toZ(st.s0 + st.dir * off, fixed) : toZ(fixed, st.s0 + st.dir * off);
+        const x = sx + -az * side * (SIDE_STREET_HALF + 0.8);
+        const z = sz + ax * side * (SIDE_STREET_HALF + 0.8);
+        if (q.distanceToRoad(x, z) > 0.8 && index.nearest(x, z, 1) >= 1) {
+          px = x;
+          pz = z;
+          break search;
+        }
+      }
+    if (Number.isNaN(px)) continue;
+    layout.props.push({
+      kind: "trafficLight",
+      x: px,
+      y: q.groundHeight(px, pz),
+      z: pz,
+      heading: Math.atan2(-ax * st.dir, -az * st.dir),
+      seed: lightSeed,
+    });
+  }
+
+  // ---------------------------------------------------------------- props
+  const clear = (x: number, z: number, r: number): boolean => index.nearest(x, z, r) >= r;
+  const bridges = map.bridges ?? [];
+  const onBridge = (s: number): boolean => bridges.some((b) => s >= b.from - 2 && s <= b.to + 2);
+  const frameStep = 2;
+  const nFrames = Math.max(1, Math.round(q.length / frameStep));
+  /** The route direction in grid coordinates and whether (x, z) sits in the mouth of a side street. */
+  const inMouth = (x: number, z: number, heading: number): boolean => {
+    const u = toU(x, z);
+    const v = toV(x, z);
+    const dx = Math.sin(heading);
+    const dz = Math.cos(heading);
+    const du = dx * ca - dz * sa;
+    const dv = dx * sa + dz * ca;
+    const m = SIDE_STREET_HALF + 1.5;
+    if (Math.abs(u - Math.round(u / cell) * cell) < m && Math.abs(dv) < 0.9) return true;
+    if (Math.abs(v - Math.round(v / cell) * cell) < m && Math.abs(du) < 0.9) return true;
+    return false;
+  };
+  const pushProp = (kind: CityPropKind, x: number, z: number, heading: number, rng: () => number): void => {
+    layout.props.push({ kind, x, y: q.groundHeight(x, z), z, heading, seed: Math.floor(rng() * 4294967296) >>> 0 });
+  };
+  /** A spot at lateral offset `lat` (+ right) of the road frame at `s`, facing the road, if it is a legal prop spot. */
+  const roadSpot = (s: number, lat: number, minBuilding: number): { x: number; z: number; heading: number } | null => {
+    const f = q.frameAt(s);
+    const x = f.x + Math.cos(f.heading) * lat;
+    const z = f.z - Math.sin(f.heading) * lat;
+    if (onBridge(((s % q.length) + q.length) % q.length)) return null;
+    if (wet(x, z) || inMouth(x, z, f.heading) || !clear(x, z, minBuilding)) return null;
+    return { x, z, heading: f.heading + (lat > 0 ? -Math.PI / 2 : Math.PI / 2) };
+  };
+
+  // streetlights: both sides every ~32 m
+  const rngL = stage(3);
+  for (let s = 0; s < q.length; s += 32) {
+    for (const side of [1, -1]) {
+      const f = q.frameAt(s);
+      const spot = roadSpot(s, side * (f.halfWidth + 0.7), 1.5);
+      if (spot) pushProp("lamp", spot.x, spot.z, spot.heading, rngL);
+      else rngL();
+    }
+  }
+  // tree pits mid-sidewalk every ~16 m (offset from the lamps), seeded gaps, only in midrise / oldtown
+  const rngT = stage(4);
+  for (let s = 8; s < q.length; s += 16) {
+    for (const side of [1, -1]) {
+      const f = q.frameAt(s);
+      const gapRoll = rngT();
+      const spot = roadSpot(s, side * (f.halfWidth + sidewalk / 2), 1.5);
+      if (!spot || gapRoll < 0.25) continue;
+      const st = districtAt(spot.x, spot.z)?.style;
+      if (st === "midrise" || st === "oldtown") pushProp("treePit", spot.x, spot.z, spot.heading, rngT);
+    }
+  }
+  // benches every ~60 m near the building line
+  const rngBn = stage(5);
+  for (let s = 20; s < q.length; s += 60) {
+    const ss = s + (rngBn() - 0.5) * 20;
+    const side = rngBn() < 0.5 ? 1 : -1;
+    for (const sd of [side, -side]) {
+      const f = q.frameAt(ss);
+      const spot = roadSpot(ss, sd * (f.halfWidth + Math.max(2, sidewalk - 1.6)), 1.5);
+      if (spot && index.nearest(spot.x, spot.z, 8) < 8) {
+        pushProp("bench", spot.x, spot.z, spot.heading, rngBn);
+        break;
+      }
+    }
+  }
+  // bollards: plaza edges and the outside of tight corners
+  const rngBo = stage(6);
+  for (const p of layout.plazas) {
+    const edges: [number, number, number, number][] = [
+      [p[0], p[1], p[2], p[1]],
+      [p[2], p[1], p[2], p[3]],
+      [p[2], p[3], p[0], p[3]],
+      [p[0], p[3], p[0], p[1]],
+    ];
+    for (const [ax, az, bx, bz] of edges) {
+      const len = Math.hypot(bx - ax, bz - az);
+      const nb = Math.max(1, Math.floor(len / 3));
+      for (let k = 0; k <= nb; k++) {
+        const x = ax + ((bx - ax) * k) / nb;
+        const z = az + ((bz - az) * k) / nb;
+        if (q.distanceToRoad(x, z) > 1 && clear(x, z, 1.5) && !wet(x, z)) pushProp("bollard", x, z, 0, rngBo);
+      }
+    }
+  }
+  {
+    const hs: number[] = [];
+    for (let k = 0; k <= nFrames; k++) hs.push(q.frameAt(k * frameStep).heading);
+    let k = 0;
+    while (k < nFrames) {
+      const dh = wrapAngle(hs[k + 1]! - hs[k]!);
+      if (Math.abs(dh) / frameStep <= 1 / 30) {
+        k++;
+        continue;
+      }
+      let end = k;
+      let total = 0;
+      while (end < nFrames && Math.abs(wrapAngle(hs[end + 1]! - hs[end]!)) / frameStep > 1 / 30) {
+        total += wrapAngle(hs[end + 1]! - hs[end]!);
+        end++;
+      }
+      if (Math.abs(total) > 1) {
+        const outside = total > 0 ? -1 : 1; // a right turn (heading grows) has its outside on the left
+        for (let s = k * frameStep; s <= end * frameStep; s += 3.5) {
+          const f = q.frameAt(s);
+          const lat = outside * (f.halfWidth + 1);
+          const x = f.x + Math.cos(f.heading) * lat;
+          const z = f.z - Math.sin(f.heading) * lat;
+          if (!onBridge(s) && !wet(x, z) && clear(x, z, 1.5)) pushProp("bollard", x, z, f.heading, rngBo);
+        }
+      }
+      k = end + 1;
+    }
+  }
+  // park trees inside park rects, ~9 m spacing (jittered), clear of the boundary
+  const rngP = stage(7);
+  for (const p of layout.parks) {
+    for (let x = p[0] + 4; x < p[2] - 2; x += 9)
+      for (let z = p[1] + 4; z < p[3] - 2; z += 9) {
+        const jx = x + (rngP() - 0.5) * 5;
+        const jz = z + (rngP() - 0.5) * 5;
+        if (jx < p[0] || jx > p[2] || jz < p[1] || jz > p[3]) continue;
+        if (q.distanceToRoad(jx, jz) > q.boundaryDistance + 2 && !wet(jx, jz)) pushProp("parkTree", jx, jz, rngP() * Math.PI * 2, rngP);
+      }
+  }
+  return layout;
 }

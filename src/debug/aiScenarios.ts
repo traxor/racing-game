@@ -27,6 +27,13 @@ const DT = TUNING.sim.fixedDt;
 
 const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon"] as const;
 type MapId = (typeof MAPS)[number];
+/** The dev city map: not in MAPS (no limit-autopilot reference lap, no pace bands); `ai: city-test clean laps` runs it. */
+const CITY_MAP = "city-test";
+type RunMap = MapId | typeof CITY_MAP;
+/** Cap for a city-test run: the race ends after this many seconds per lap even when the bot has not finished. */
+const CITY_LAP_CAP = 120;
+/** City-test: the lap (best of laps 2..) must be within this share of the speed profile's predicted lap time. */
+const CITY_PREDICTED = [0.9, 1.25] as const;
 
 /** Clean lap (s) of the limit autopilot per class and map (the table in config/tuning.ts `carClasses`, measured by
  *  `balance: clean laps`). The bot has to be within a few percent of it, and aims to beat it. */
@@ -84,7 +91,7 @@ interface Ctx {
 
 interface Run {
   cls: CarClassId;
-  map: MapId;
+  map: RunMap;
   difficulty: BotDifficulty;
   seed: number;
   /** Lap times (s) of the completed laps. */
@@ -168,7 +175,7 @@ type DamageSpec = readonly [DamagePart, number];
 async function runBot(
   ctx: Ctx,
   cls: CarClassId,
-  map: MapId,
+  map: RunMap,
   difficulty: BotDifficulty,
   seed = 0,
   laps_ = LAPS,
@@ -201,7 +208,7 @@ async function runBot(
     let profMax = 0;
     for (let i = 0; i < prof.length; i++) profMax = Math.max(profMax, prof[i]!);
 
-    const cap = REFERENCE_LAP[cls][map] * 5;
+    const cap = map === CITY_MAP ? CITY_LAP_CAP * laps_ : REFERENCE_LAP[cls][map] * 5;
     const laps: number[] = [];
     let s = d.snapshot();
     const hits0 = s.player.hitCount;
@@ -855,6 +862,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: clean laps (hard and expert)",
   "ai: clean laps (medium and easy)",
   "ai: human-likeness (striker)",
+  "ai: city-test clean laps (every class, expert; striker hard)",
   "ai: determinism",
   "ai: no speed cap",
   "ai: reaction to a car dropped ahead",
@@ -890,7 +898,7 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
   const wanted = AI_SCENARIO_NAMES.filter(want);
   if (wanted.length === 0) return [];
   const runs = new Map<string, Run>();
-  const get = async (cls: CarClassId, map: MapId, diff: BotDifficulty, seed = 0, combat = false): Promise<Run> => {
+  const get = async (cls: CarClassId, map: RunMap, diff: BotDifficulty, seed = 0, combat = false): Promise<Run> => {
     const key = `${cls}|${map}|${diff}|${seed}|${combat ? "c" : ""}`;
     let r = runs.get(key);
     if (!r) {
@@ -917,7 +925,7 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
 
   const table: string[] = [];
   const row = (r: Run): void => {
-    const ref = REFERENCE_LAP[r.cls][r.map];
+    const ref = r.map === CITY_MAP ? r.predicted : REFERENCE_LAP[r.cls][r.map];
     const t = bestLap(r);
     table.push(
       `  ${r.cls.padEnd(8)} ${r.difficulty.padEnd(7)} ${r.map.padEnd(15)} seed ${r.seed} lap ${f(t).padStart(6)}  ref ${f(ref).padStart(6)}` +
@@ -1056,6 +1064,30 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       table.push(
         `  ${diff.padEnd(7)} mistakes over ${corners} planned corners (3 maps x ${SEEDS.length} seeds x 3 laps): ${totalMistakes}`,
       );
+    }
+  });
+  await guard("ai: city-test clean laps (every class, expert; striker hard)", async (rec) => {
+    // the dev city map: 90 degree corners (radius 16), a jog, a long sweeper, a canal bridge hump. Every class laps
+    // cleanly: no hit, no wreck, no recovery state, no boundary or building contact (any contact is a hit).
+    const set: [CarClassId, BotDifficulty][] = CAR_CLASSES.map((c) => [c, "expert"]);
+    set.push(["striker", "hard"]);
+    for (const [cls, diff] of set) {
+      const r = await get(cls, CITY_MAP, diff);
+      const t = bestLap(r);
+      const tag = `${cls} ${diff} ${CITY_MAP}`;
+      table.push(
+        `  ${cls.padEnd(8)} ${diff.padEnd(7)} ${CITY_MAP.padEnd(15)} laps ${r.laps.map((l) => f(l)).join(" / ")} s  x predicted ${f(t / r.predicted, 3)}  hits ${r.hits}  health lost ${f(r.maxHealth - r.minHealth, 1)}  wheels off road ${f(r.offRoadShare * 100, 2)}%  max ${f(r.maxKmh, 0)} km/h`,
+      );
+      rec.ok(`${tag}: laps finished`, t > 0, f(t));
+      rec.range(`${tag}: best lap / predicted lap`, t > 0 ? t / r.predicted : 99, CITY_PREDICTED[0], CITY_PREDICTED[1]);
+      rec.range(`${tag}: hits (walls, buildings, anything)`, r.hits, 0, 0, 0);
+      rec.range(`${tag}: health lost`, r.maxHealth - r.minHealth, 0, 0, 1);
+      rec.ok(`${tag}: never wrecked`, !r.wrecked);
+      rec.ok(`${tag}: no missed checkpoint`, !r.missed);
+      rec.range(`${tag}: ticks in a recovery state`, r.recoveryTicks, 0, 0, 0);
+      rec.range(`${tag}: entries into unstuck, wrong way, flipped, wrecked, missed gate or water`, r.hardRecoveries, 0, 0, 0);
+      rec.range(`${tag}: resets pressed`, r.resets, 0, 0, 0);
+      rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, MAX_OFFROAD_SHARE);
     }
   });
   await guard("ai: determinism", async (rec) => {

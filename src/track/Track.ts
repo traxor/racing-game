@@ -13,6 +13,7 @@ import type { MapDefinition, TrackPlacement } from "../maps/types";
 import { solidPlacement } from "../scenery/Placement";
 import type { Spot } from "../types";
 import { computeBoundary } from "./Boundary";
+import { buildCityLayout } from "./City";
 import type { CityLayout } from "./City";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
 import { generateCheckpoints } from "./Checkpoints";
@@ -46,6 +47,9 @@ function cachedBoundary(mapId: string, src: BoundarySource, distance: number): B
   return c;
 }
 
+/** The city layout is a pure function of the map too (and costs a few hundred ms): built once per map id. */
+const cityByMap = new Map<string, CityLayout>();
+
 export class Track implements TrackLayout {
   readonly mapId: string;
   readonly waypoints: Vector3[] = [];
@@ -64,7 +68,7 @@ export class Track implements TrackLayout {
   readonly boundary: BoundaryContour[];
   readonly obstacles: SolidObstacle[];
   /** City maps (MapDefinition.city): buildings, blockades, side streets and props (src/track/City.ts); else null. */
-  readonly city: CityLayout | null = null;
+  readonly city: CityLayout | null;
 
   private readonly spawnPlacement: TrackPlacement;
   private readonly builder: TrackBuilder;
@@ -82,7 +86,13 @@ export class Track implements TrackLayout {
       this.waypoints.push(new Vector3(sp.px[i]!, sp.py[i]!, sp.pz[i]!));
     }
     const bridges = map.bridges ?? [];
-    this.terrain = new Terrain(scene, map.terrain, sp, bridges, hashString(map.id), { lite: opts.lite, colliders: opts.colliders });
+    this.terrain = new Terrain(scene, map.terrain, sp, bridges, hashString(map.id), {
+      lite: opts.lite,
+      colliders: opts.colliders,
+      parks: (map.city?.open ?? [])
+        .filter((o) => o.kind === "park")
+        .map((o) => ({ minX: o.rect[0], minZ: o.rect[1], maxX: o.rect[2], maxZ: o.rect[3] })),
+    });
     // the boundary needs distanceToRoad (spline + terrain only), so it is ready before the builder
     this.boundary = cachedBoundary(
       map.id,
@@ -113,7 +123,39 @@ export class Track implements TrackLayout {
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));
     this.checkpoints = generateCheckpoints(sp, map);
     // solid trees and rocks: pure placement (identical headless and in the browser), one static compound
-    this.obstacles = solidPlacement(this, map, (x, z) => this.terrain.terrainHeight(x, z)).obstacles;
+    // a copy: the solid placement is memoised per map, and the city buildings are appended below
+    this.obstacles = [...solidPlacement(this, map, (x, z) => this.terrain.terrainHeight(x, z)).obstacles];
+    this.city = null;
+    if (map.city) {
+      let layout = cityByMap.get(map.id);
+      if (!layout) {
+        layout = buildCityLayout(map, {
+          distanceToRoad: (x, z) => this.distanceToRoad(x, z),
+          groundHeight: (x, z) => this.terrain.terrainHeight(x, z),
+          boundary: this.boundary,
+          boundaryDistance: map.boundary.distance,
+          size: map.terrain.size,
+          length: this.length,
+          frameAt: (d) => {
+            const f = sp.frame(d);
+            return { x: f.x, y: f.y, z: f.z, heading: f.heading, halfWidth: f.hw };
+          },
+        });
+        cityByMap.set(map.id, layout);
+      }
+      this.city = layout;
+      for (const b of layout.buildings)
+        this.obstacles.push({
+          kind: "building",
+          x: b.x,
+          y: b.y,
+          z: b.z,
+          radius: b.halfWidth,
+          halfAlong: b.halfDepth,
+          heading: b.heading,
+          height: b.height,
+        });
+    }
     if (opts.colliders !== false) this.obstacleColliders = new ObstacleColliders(scene, this.obstacles);
   }
 

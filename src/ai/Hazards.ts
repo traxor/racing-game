@@ -1,6 +1,7 @@
 // Static hazards a recovering bot steers around: solid scenery (trees, rocks, logs as circles) and the boundary contours
 // (segments), in one uniform grid built once per track and cached. Pure and deterministic, no allocation per query.
 // A query looks at the 3x3 cells around a point, so a clearance must stay below `CELL` metres.
+import { orientedBoxDistance } from "../track/City";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
 
 /** Cell edge (m). Queries reach at most this far from a point. */
@@ -17,6 +18,10 @@ export class HazardGrid {
   private readonly cx: Float64Array;
   private readonly cz: Float64Array;
   private readonly cr: Float64Array;
+  /** City buildings: exact oriented boxes (across half-extent, along half-extent, heading); NaN `bw` = a circle. */
+  private readonly bw: Float64Array;
+  private readonly bl: Float64Array;
+  private readonly bh: Float64Array;
   private readonly sx0: Float64Array;
   private readonly sz0: Float64Array;
   private readonly sx1: Float64Array;
@@ -31,10 +36,26 @@ export class HazardGrid {
     this.cx = new Float64Array(obstacles.length);
     this.cz = new Float64Array(obstacles.length);
     this.cr = new Float64Array(obstacles.length);
+    this.bw = new Float64Array(obstacles.length).fill(NaN);
+    this.bl = new Float64Array(obstacles.length);
+    this.bh = new Float64Array(obstacles.length);
     obstacles.forEach((o, i) => {
       this.cx[i] = o.x;
       this.cz[i] = o.z;
       this.cr[i] = obstacleRadius(o);
+      if (o.kind === "building") {
+        // a 40 m building is not a circle: exact box distance, registered in every cell its footprint overlaps
+        this.bw[i] = o.radius;
+        this.bl[i] = o.halfAlong ?? o.radius;
+        this.bh[i] = o.heading ?? 0;
+        const ext = Math.hypot(o.radius, o.halfAlong ?? o.radius);
+        for (let ix = Math.floor((o.x - ext) / HAZARD_CELL); ix <= Math.floor((o.x + ext) / HAZARD_CELL); ix++)
+          for (let iz = Math.floor((o.z - ext) / HAZARD_CELL); iz <= Math.floor((o.z + ext) / HAZARD_CELL); iz++) {
+            const d = orientedBoxDistance((ix + 0.5) * HAZARD_CELL, (iz + 0.5) * HAZARD_CELL, o.x, o.z, this.bw[i]!, this.bl[i]!, this.bh[i]!);
+            if (d <= HAZARD_CELL * Math.SQRT1_2) push(this.circleCells, ix * 65536 + iz, i);
+          }
+        return;
+      }
       push(this.circleCells, cellKey(o.x, o.z), i);
     });
     let segs = 0;
@@ -82,7 +103,11 @@ export class HazardGrid {
         if (circles) {
           for (let n = 0; n < circles.length; n++) {
             const i = circles[n]!;
-            const d = Math.hypot(x - this.cx[i]!, z - this.cz[i]!) - this.cr[i]!;
+            const bw = this.bw[i]!;
+            const d =
+              bw === bw
+                ? orientedBoxDistance(x, z, this.cx[i]!, this.cz[i]!, bw, this.bl[i]!, this.bh[i]!)
+                : Math.hypot(x - this.cx[i]!, z - this.cz[i]!) - this.cr[i]!;
             if (d < best) best = d;
           }
         }

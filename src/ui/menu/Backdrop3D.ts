@@ -193,7 +193,12 @@ class BackdropScene {
     if (!track) return;
     this.t += dt;
     this.s = (this.s + FLY_SPEED * dt) % track.length;
-    const lateral = (track.halfWidth + 3) * (1 + 0.25 * Math.sin(this.t * 0.13));
+    let lateral = (track.halfWidth + 3) * (1 + 0.25 * Math.sin(this.t * 0.13));
+    if (this.map.city) {
+      // city maps: stay inside the street (road + sidewalk), buildings start at the sidewalk's outer edge
+      const idx = Math.min(track.waypoints.length - 1, Math.floor((this.s / track.length) * track.waypoints.length));
+      lateral = Math.min(lateral, track.halfWidthAt(idx) + this.map.city.sidewalk - 1.5);
+    }
     const side = track.spotAt(this.s, lateral).position;
     const ahead = track.spotAt((this.s + 55) % track.length, -1.5).position;
     const ground = track.heightAt(side.x, side.z, side.y);
