@@ -1286,6 +1286,7 @@ function snap(tick: number, cars: NetCar[], clock: Partial<NetSnapshot["clock"]>
     racers: [],
     pickups: [],
     projectiles: [],
+    hazards: [],
     events: [],
   };
 }

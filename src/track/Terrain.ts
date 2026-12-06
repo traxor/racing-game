@@ -476,7 +476,7 @@ export class Terrain {
     const shape = new PhysicsShapeHeightField(this.size, this.size, N, N, data, this.scene);
     shape.material = { friction: 0.8, restitution: 0 };
     shape.filterMembershipMask = CollisionGroup.GROUND;
-    shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE;
+    shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
     body.shape = shape;
     if (this.spec.paved) markPavedAreas(body, this.spec.paved);
     this.node = node;

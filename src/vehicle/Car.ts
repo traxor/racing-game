@@ -95,6 +95,11 @@ export class Car {
   private mounts!: ReturnType<typeof mountPoints>;
   /** Look back is held (set by the item router every racing tick; aims the roof weapon backward). */
   lookBackHeld = false;
+  /**
+   * Per-wheel lateral grip and mu multiplier from the oil slicks the wheels are in (1 = none), written by the session's
+   * hazard pass after each physics step and read by the next tick's vehicle update (see race/GroundHazards.ts).
+   */
+  readonly oil: [number, number, number, number] = [1, 1, 1, 1];
 
   readonly position = new Vector3();
   readonly forward = new Vector3(0, 0, 1);
@@ -194,7 +199,8 @@ export class Car {
       CollisionGroup.WALL |
       CollisionGroup.CAR |
       CollisionGroup.PROJECTILE |
-      CollisionGroup.TRIGGER;
+      CollisionGroup.TRIGGER |
+      CollisionGroup.PROP;
     this.body.shape = shape;
     const m = c.mass;
     // NB: Havok multiplies the inertia given here by the mass, so pass inertia per unit mass.
@@ -317,6 +323,17 @@ export class Car {
     this.applyHit({ hp, fromAngleDeg: angleDeg, kind: "crash", partGain: TUNING.damage.parts.hitGain });
   }
 
+  /**
+   * A spike strip punctured wheel `wheel`: `part` is added to that wheel's part damage (so the wheel handling effects apply)
+   * and `hp` hit points are lost. A hit from below: shields do not cover it.
+   */
+  puncture(wheel: number, part: number, hp: number): void {
+    if (this.hp.wrecked) return;
+    this.hp.setPart(wheel, (this.hp.parts[wheel] ?? 0) + part);
+    this.hp.damage(hp);
+    handlingMods(this.hp.parts, this.mods);
+  }
+
   /** Keeps the strongest chassis contact of this tick (car-local point, vertical share of the normal). */
   private onContact(e: IPhysicsCollisionEvent): void {
     if (!e.point || e.impulse <= this.contactImpulse) return;
@@ -362,6 +379,7 @@ export class Car {
 
   /** Full health, not wrecked (respawn, reset). The next impact check is skipped. */
   restore(): void {
+    this.oil.fill(1);
     this.hp.reset();
     handlingMods(this.hp.parts, this.mods);
     this.hp.skipImpact = 2;
@@ -395,7 +413,7 @@ export class Car {
       }
     }
     handlingMods(this.hp.parts, this.mods);
-    this.vehicle.update(dt, input, this.mods);
+    this.vehicle.update(dt, input, this.mods, this.oil);
     this.braking = input.brake > 0.05;
     if (this.vehicle.flippedTime > this.spec.flipRecoverTime) this.recoverUpright();
   }

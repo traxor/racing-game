@@ -94,6 +94,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer; args: 
         race,
         pickups: w.pickups,
         projectiles: w.projectiles,
+        hazards: w.hazards,
         events: w.events,
       });
       snapIndex++;

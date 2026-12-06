@@ -252,7 +252,7 @@ export class TrackBuilder {
       this.scene,
     );
     agg.shape.filterMembershipMask = CollisionGroup.GROUND;
-    agg.shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE;
+    agg.shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
     markRoadBody(agg.body);
     this.aggregates.push(agg);
     return road;
@@ -495,7 +495,7 @@ export class TrackBuilder {
       this.wallBody = new PhysicsBody(this.wallNode, PhysicsMotionType.STATIC, false, this.scene);
       this.wallShape = new PhysicsShapeContainer(this.scene);
       this.wallShape.filterMembershipMask = CollisionGroup.WALL;
-      this.wallShape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE;
+      this.wallShape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
     }
     const box = new PhysicsShapeBox(
       Vector3.Zero(),
@@ -505,7 +505,7 @@ export class TrackBuilder {
     );
     box.material = { friction: 0.1, restitution: 0.1 };
     box.filterMembershipMask = CollisionGroup.WALL;
-    box.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE;
+    box.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
     this.wallShape.addChild(box, new Vector3(centre[0], centre[1], centre[2]), q);
     this.wallChildren.push(box);
   }

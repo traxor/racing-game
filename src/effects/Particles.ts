@@ -728,6 +728,80 @@ export class Particles {
     );
   }
 
+  /** A short dust puff where a deployable (oil, spikes, barrier, mine) lands; `tint` = the puff colour (linear rgb). */
+  deployPuff(position: Vector3, tint: [number, number, number] = [0.5, 0.45, 0.4]): void {
+    const p = position.clone();
+    p.y += 0.2;
+    this.burst(
+      {
+        name: "deployPuff",
+        texture: this.smoke,
+        capacity: 30,
+        emitRate: 0,
+        life: [0.5, 1.0],
+        size: [0.5, 1.2],
+        power: [1.5, 4],
+        additive: false,
+        gravity: new Vector3(0, 0.4, 0),
+        dir1: new Vector3(-1, 0.2, -1),
+        dir2: new Vector3(1, 0.7, 1),
+        colors: [
+          [0, [tint[0], tint[1], tint[2], 0.6]],
+          [1, [tint[0], tint[1], tint[2], 0]],
+        ],
+      },
+      p,
+      14,
+    );
+  }
+
+  /** Sparks and a little rubber where a wheel hits a spike strip. */
+  punctureBurst(position: Vector3): void {
+    const p = position.clone();
+    this.burst(
+      {
+        name: "punctureSparks",
+        texture: this.spark,
+        capacity: 24,
+        emitRate: 0,
+        life: [0.25, 0.6],
+        size: [0.1, 0.25],
+        power: [3, 8],
+        additive: true,
+        gravity: new Vector3(0, -8, 0),
+        dir1: new Vector3(-1, 0.5, -1),
+        dir2: new Vector3(1, 1.4, 1),
+        colors: [
+          [0, [1, 0.9, 0.6, 1]],
+          [0.5, [1, 0.55, 0.15, 1]],
+          [1, [0.4, 0.1, 0.02, 0]],
+        ],
+      },
+      p,
+      16,
+    );
+    this.burst(
+      {
+        name: "punctureHiss",
+        texture: this.smoke,
+        capacity: 16,
+        emitRate: 0,
+        life: [0.4, 0.9],
+        size: [0.3, 0.8],
+        power: [0.5, 2],
+        additive: false,
+        dir1: new Vector3(-0.6, 0.3, -0.6),
+        dir2: new Vector3(0.6, 0.9, 0.6),
+        colors: [
+          [0, [0.12, 0.12, 0.12, 0.7]],
+          [1, [0.2, 0.2, 0.2, 0]],
+        ],
+      },
+      p,
+      8,
+    );
+  }
+
   /**
    * A bumper shield breaking or falling off: grey metal chips thrown outward (`out` = unit direction away from the
    * car, flat), cold sparks and a short cyan flash at the mount.

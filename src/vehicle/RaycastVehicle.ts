@@ -42,6 +42,7 @@ export interface WheelState {
 }
 
 const FRONT = [true, true, false, false];
+const UNIT_GRIP: readonly number[] = [1, 1, 1, 1];
 
 function clamp(x: number, lo: number, hi: number): number {
   return x < lo ? lo : x > hi ? hi : x;
@@ -239,8 +240,11 @@ export class RaycastVehicle {
     this.wheelsOffRoad = offRoadWheels;
   }
 
-  /** One tick of forces. `mods` = handling multipliers from part damage (Damage.ts handlingMods). */
-  update(dt: number, input: InputState, mods: Readonly<DamageMods> = NEUTRAL_MODS): void {
+  /**
+   * One tick of forces. `mods` = handling multipliers from part damage (Damage.ts handlingMods); `gripMul` = an extra
+   * per-wheel multiplier on lateral grip and mu for this tick only (the oil slicks the wheels are in).
+   */
+  update(dt: number, input: InputState, mods: Readonly<DamageMods> = NEUTRAL_MODS, gripMul: readonly number[] = UNIT_GRIP): void {
     const c = this.spec;
     const q = this.chassis.rotationQuaternion as Quaternion;
     const pos = this.chassis.position;
@@ -464,8 +468,8 @@ export class RaycastVehicle {
         grip *= mods.rearGrip;
         mu *= mods.rearMu;
       }
-      grip *= mods.wheelGrip[i];
-      mu *= mods.wheelGrip[i];
+      grip *= mods.wheelGrip[i] * gripMul[i]!;
+      mu *= mods.wheelGrip[i] * gripMul[i]!;
       if (w.offRoad) {
         grip *= off.gripFactor;
         mu *= off.gripFactor;
@@ -491,6 +495,8 @@ export class RaycastVehicle {
       } else {
         fLong = driveTotal * share;
       }
+      // a wheel in oil also loses its drive / brake bite (this is what yaws a car that drives through a one-sided slick)
+      if (!neutral) fLong *= gripMul[i]!;
       // rolling resistance
       if (!neutral) {
         const rr = c.rollingResistance * N;

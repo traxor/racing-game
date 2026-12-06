@@ -89,6 +89,90 @@ export class WorldView {
     this.missileCount = 0;
   }
 
+  // ---- road hazards (oil, spikes, mines, barriers), refilled every tick; in track coordinates like the car frames
+  hazardCount = 0;
+  readonly hId = new Int32Array(WORLD_HAZARDS);
+  readonly hKind = new Uint8Array(WORLD_HAZARDS);
+  readonly hOwner = new Int32Array(WORLD_HAZARDS);
+  readonly hx = new Float64Array(WORLD_HAZARDS);
+  readonly hz = new Float64Array(WORLD_HAZARDS);
+  readonly hy = new Float64Array(WORLD_HAZARDS);
+  /** Position along the centreline (m) and signed lateral offset (+ = right), like TrafficFrame.s / d. */
+  readonly hs = new Float64Array(WORLD_HAZARDS);
+  readonly hd = new Float64Array(WORLD_HAZARDS);
+  /** Velocity along / across the road (m/s; 0 for the static ones). */
+  readonly hvA = new Float64Array(WORLD_HAZARDS);
+  readonly hvL = new Float64Array(WORLD_HAZARDS);
+  /** Half extents of the footprint along / across the road. */
+  readonly hExtA = new Float64Array(WORLD_HAZARDS);
+  readonly hExtL = new Float64Array(WORLD_HAZARDS);
+  readonly hAge = new Float64Array(WORLD_HAZARDS);
+  /** Static hazards do not move: their track coordinates are computed once (by id). */
+  private readonly hazardCache = new Map<number, { s: number; d: number; extA: number; extL: number }>();
+  private readonly hazardSeen = new Set<number>();
+
+  beginHazards(): void {
+    this.hazardCount = 0;
+    this.hazardSeen.clear();
+  }
+
+  /** Adds one hazard, mapped onto the track (`track.nearest` once for a static one, every tick for a moving barrier). */
+  addHazard(h: HazardInput, track: TrackLayout): void {
+    const k = this.hazardCount;
+    if (k >= WORLD_HAZARDS) return;
+    const moving = h.kind === HZ_BARRIER;
+    let c = moving ? undefined : this.hazardCache.get(h.id);
+    let heading = 0;
+    if (!c) {
+      const near = track.nearest({ x: h.x, y: h.y, z: h.z } as never);
+      heading = near.heading;
+      const rel = h.yaw - heading;
+      const sr = Math.abs(Math.sin(rel));
+      const cr = Math.abs(Math.cos(rel));
+      c = {
+        s: near.progress * track.length,
+        d: near.lateral,
+        extA: cr * h.halfAlong + sr * h.halfAcross,
+        extL: sr * h.halfAlong + cr * h.halfAcross,
+      };
+      if (!moving) this.hazardCache.set(h.id, c);
+    }
+    this.hazardSeen.add(h.id);
+    this.hId[k] = h.id;
+    this.hKind[k] = h.kind;
+    this.hOwner[k] = h.owner;
+    this.hx[k] = h.x;
+    this.hz[k] = h.z;
+    this.hy[k] = h.y;
+    this.hs[k] = c.s;
+    this.hd[k] = c.d;
+    this.hExtA[k] = c.extA;
+    this.hExtL[k] = c.extL;
+    this.hAge[k] = h.age;
+    if (moving) {
+      const sh = Math.sin(heading);
+      const ch = Math.cos(heading);
+      this.hvA[k] = h.vx * sh + h.vz * ch;
+      this.hvL[k] = h.vx * ch - h.vz * sh;
+    } else {
+      this.hvA[k] = 0;
+      this.hvL[k] = 0;
+    }
+    this.hazardCount = k + 1;
+  }
+
+  /** Drops the cached track coordinates of hazards that are gone. */
+  endHazards(): void {
+    if (this.hazardCache.size <= this.hazardSeen.size) return;
+    for (const id of this.hazardCache.keys()) if (!this.hazardSeen.has(id)) this.hazardCache.delete(id);
+  }
+
+  /** Forgets everything about hazards (a race restart). */
+  clearHazards(): void {
+    this.hazardCount = 0;
+    this.hazardCache.clear();
+  }
+
   addMissile(x: number, z: number, dx: number, dz: number, target: number, owner: number): void {
     const k = this.missileCount;
     if (k >= WORLD_MISSILES) return;
@@ -101,6 +185,36 @@ export class WorldView {
     this.mOwner[k] = owner;
     this.missileCount = k + 1;
   }
+}
+
+/** What the bots can see lying on the road (capacity of the scratch arrays). */
+export const WORLD_HAZARDS = 40;
+
+/** Hazard kinds in WorldView.hKind. */
+export const HZ_OIL = 0;
+export const HZ_SPIKES = 1;
+export const HZ_MINE = 2;
+export const HZ_BARRIER = 3;
+
+/** One hazard as the session hands it to `WorldView.addHazard` (world frame; the footprint is a rectangle in its own frame). */
+export interface HazardInput {
+  id: number;
+  kind: number;
+  /** Car index of the dropper (-1 = none). */
+  owner: number;
+  x: number;
+  y: number;
+  z: number;
+  /** Heading of the footprint's along axis (rad). */
+  yaw: number;
+  /** Footprint half extents along the heading and across it (a disc: radius, radius). */
+  halfAlong: number;
+  halfAcross: number;
+  /** Velocity (m/s, the barrier when pushed). */
+  vx: number;
+  vz: number;
+  /** Seconds since the drop. */
+  age: number;
 }
 
 export class Traffic {

@@ -11,6 +11,20 @@ const ACCENT = "#ff9a1f";
 const PICKUP = "#7fd4ff";
 const MOVE_EPS = 0.5;
 
+/** A road hazard to mark on the map: oil black, spikes grey, barrier white, mine red. */
+export interface HazardMark {
+  x: number;
+  z: number;
+  k: "oil" | "spikes" | "barrier" | "mine";
+}
+
+const HAZARD_COLORS: Record<HazardMark["k"], string> = {
+  oil: "#05060a",
+  spikes: "#a0a6ae",
+  barrier: "#ffffff",
+  mine: "#ff3b30",
+};
+
 interface Pt {
   x: number;
   y: number;
@@ -39,6 +53,10 @@ export class Minimap extends Rectangle {
   private readonly pickupActive: boolean[];
   private readonly carPx: Pt[];
   private readonly carHeading: number[];
+
+  /** Hazard marks (map px) and a cheap signature of them (a redraw only when it changes). */
+  private hazardPx: { x: number; y: number; k: HazardMark["k"] }[] = [];
+  private hazardSig = 0;
 
   private k = 1;
   private minX = 0;
@@ -147,8 +165,16 @@ export class Minimap extends Rectangle {
   }
 
   /** Re-read live markers; marks the control dirty only when something visibly changed. */
-  update(nextCheckpoint = 0, missed = false): void {
+  update(nextCheckpoint = 0, missed = false, hazards: readonly HazardMark[] = []): void {
     let dirty = false;
+    // the barrier moves when it is hit: its mark follows to about a pixel
+    let sig = hazards.length;
+    for (const h of hazards) sig = (sig * 31 + Math.round(h.x * this.k) * 7 + Math.round(h.z * this.k) * 13 + h.k.length) | 0;
+    if (sig !== this.hazardSig) {
+      this.hazardSig = sig;
+      this.hazardPx = hazards.map((h) => ({ ...this.toMap(h.x, h.z), k: h.k }));
+      dirty = true;
+    }
     if (nextCheckpoint !== this.nextGate || missed !== this.gateMissed) {
       this.nextGate = nextCheckpoint;
       this.gateMissed = missed;
@@ -265,6 +291,19 @@ export class Minimap extends Rectangle {
       context.lineTo(4, 3);
       context.stroke();
       context.restore();
+    }
+
+    // hazards: small marks (oil a black blot, spikes a grey bar, barrier a white block, a mine a red dot)
+    for (const h of this.hazardPx) {
+      context.fillStyle = HAZARD_COLORS[h.k];
+      context.strokeStyle = h.k === "oil" ? "rgba(255,255,255,0.6)" : "rgba(10,14,22,0.9)";
+      context.lineWidth = 1.2;
+      context.beginPath();
+      if (h.k === "spikes") context.rect(h.x - 4, h.y - 1.5, 8, 3);
+      else if (h.k === "barrier") context.rect(h.x - 3, h.y - 2, 6, 4);
+      else context.arc(h.x, h.y, h.k === "oil" ? 4 : 2.8, 0, Math.PI * 2);
+      context.fill();
+      context.stroke();
     }
 
     // pickups

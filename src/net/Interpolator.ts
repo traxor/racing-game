@@ -1,5 +1,5 @@
 // Snapshot interpolation for replica sessions: pure maths on NetSnapshot data (no Babylon, no DOM, Node-safe).
-import type { NetCar, NetProjectile, NetSnapshot } from "./protocol";
+import type { NetCar, NetHazard, NetProjectile, NetSnapshot } from "./protocol";
 import { TICK_RATE } from "./protocol";
 import { MAX_EXTRAPOLATE_TICKS } from "./replica";
 
@@ -193,6 +193,26 @@ export function blendProjectiles(br: Bracket): NetProjectile[] {
       k: m.k,
       p: [lerp(m.p[0], n.p[0], t), lerp(m.p[1], n.p[1], t), lerp(m.p[2], n.p[2], t)] as V3,
       q,
+    };
+  });
+}
+
+/**
+ * Road hazards of snapshot a for display: static ones as they are, a barrier moved toward its pose in b (matched by id, like
+ * cars). A barrier that jumped further than TELEPORT_DISTANCE between the two stays where it was. Without b the list is a's.
+ */
+export function blendHazards(br: Bracket): NetHazard[] {
+  const { a, b, t } = br;
+  if (!b) return a.hazards;
+  return a.hazards.map((h) => {
+    if (h.k !== "barrier" || !h.q) return h;
+    const n = b.hazards.find((x) => x.id === h.id);
+    if (!n || !n.q) return h;
+    if (Math.hypot(n.p[0] - h.p[0], n.p[1] - h.p[1], n.p[2] - h.p[2]) > TELEPORT_DISTANCE) return h;
+    return {
+      ...h,
+      p: [lerp(h.p[0], n.p[0], t), lerp(h.p[1], n.p[1], t), lerp(h.p[2], n.p[2], t)] as V3,
+      q: slerpQ(h.q, n.q, t, [0, 0, 0, 1]),
     };
   });
 }

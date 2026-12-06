@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "pickup-replicated",
-  "description": "An autopilot bot is dropped 45 m before the test-oval item box (right straight, z = 60) at 100 km/h and drives through it: the box deactivates on the server, the bot is granted a roof item (whatever the position-weighted roll gives: Darts with the server's seed), the box is active again after TUNING.pickup.respawnTime (4 s), and a useItem step fires it (one charge is used).",
+  "description": "An autopilot bot is dropped 45 m before the test-oval item box (right straight, z = 60) at 100 km/h and drives through it: the box deactivates on the server, the bot is granted a roof item (whatever the position-weighted roll gives: it depends on the roster and the server's seed, so before firing the roof is cleared and Darts are given, which makes the charge count deterministic), the box is active again after TUNING.pickup.respawnTime (4 s), and a useItem step fires it (one charge is used).",
   "mode": "online",
   "map": "test-oval",
   "laps": 3,
@@ -13,6 +13,8 @@
   "steps": [
     { "at": 0.5, "do": "teleport", "car": 1, "to": { "checkpoint": 0, "offset": 100 } },
     { "at": 1, "do": "teleport", "car": 0, "to": { "checkpoint": 0, "offset": 150 }, "speedKmh": 100 },
+    { "at": 8.6, "do": "item", "car": 0, "item": null },
+    { "at": 8.7, "do": "item", "car": 0, "item": "darts" },
     { "at": 9, "do": "useItem", "car": 0 }
   ],
   "checks": [

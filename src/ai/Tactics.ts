@@ -20,7 +20,9 @@ import type { Corner } from "./RacingLine";
 import { racingLine } from "./RacingLine";
 import type { RacingLine } from "./RacingLine";
 import { longitudinalModel } from "./SpeedProfile";
+import { HZ_BARRIER, WORLD_HAZARDS } from "./Perception";
 import type { Traffic } from "./Perception";
+import { HazardAwareness } from "./HazardAwareness";
 import type { BotSkill } from "./types";
 
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
@@ -32,7 +34,7 @@ export class Tactics {
   /** Current tactic for the debug view: line, follow, overtake L/R, defend, avoid. */
   name = "line";
   /** Decisions made, overtakes started, defences made (tests and tuning read them). */
-  readonly counts = { decisions: 0, overtakes: 0, defends: 0, avoids: 0 };
+  readonly counts = { decisions: 0, overtakes: 0, defends: 0, avoids: 0, hazardDecisions: 0 };
 
   private mode: Mode = "line";
   private tick = 0;
@@ -76,7 +78,13 @@ export class Tactics {
   private rEL = new Float64Array(0);
   private rW = new Uint8Array(0);
   private rBehind = new Uint8Array(0);
+  /** 1 = a hazard the bot steers round but never brakes for (oil, spikes, mine): no follow cap, no emergency, not a stopped car. */
+  private rSoft = new Uint8Array(0);
+  /** What this bot has seen lying on the road. */
+  readonly awareness: HazardAwareness;
   private rm = 0;
+  /** Scratch ids from here on are hazards (virtual cars), the ones below are cars. */
+  private hazBase = 0;
   /** Seconds each car (by racer index) has been standing still, as seen at the decisions. */
   private still = new Float64Array(0);
   // the bot's frame for the current decision
@@ -98,6 +106,7 @@ export class Tactics {
     this.halfA = spec.length / 2;
     this.halfL = spec.width / 2;
     this.phase = selfIndex % TUNING.ai.tactics.period;
+    this.awareness = new HazardAwareness(selfIndex);
     this.delay = delayTicks(skill.reactionMs, dt);
   }
 
@@ -108,7 +117,8 @@ export class Tactics {
 
   reset(skill: BotSkill, dt: number): void {
     this.setSkill(skill, dt);
-    this.counts.decisions = this.counts.overtakes = this.counts.defends = this.counts.avoids = 0;
+    this.counts.decisions = this.counts.overtakes = this.counts.defends = this.counts.avoids = this.counts.hazardDecisions = 0;
+    this.awareness.reset();
     this.forget();
     this.itemOffset = 0;
   }
@@ -245,8 +255,8 @@ export class Tactics {
     const line = racingLine(track);
     this.lineRef = line;
     this.lineSpacing = L / line.n;
-    if (this.rId.length < f.count) this.allocScratch(f.count);
-    if (this.still.length < f.count) this.still = new Float64Array(f.count);
+    if (this.rId.length < f.count + WORLD_HAZARDS) this.allocScratch(f.count + WORLD_HAZARDS);
+    if (this.still.length < f.count + WORLD_HAZARDS) this.still = new Float64Array(f.count + WORLD_HAZARDS);
     for (let j = 0; j < f.count; j++)
       this.still[j] = Math.abs(f.vAlong[j]!) < C.pullOutStoppedMs && Math.abs(f.vLat[j]!) < C.pullOutStoppedMs ? this.still[j]! + C.period * dt : 0;
 
@@ -277,8 +287,11 @@ export class Tactics {
       this.rEL[m] = f.extL[j]!;
       this.rW[m] = f.wrecked[j]!;
       this.rBehind[m] = rel < -(f.extA[j]! + this.halfA) ? 1 : 0;
+      this.rSoft[m] = 0;
       m++;
     }
+    this.hazBase = f.count;
+    m = this.addHazards(traffic, f.count, sMe, myY, m);
     this.rm = m;
     if (m === 0) {
       this.idle(this.itemTarget(track, idx));
@@ -313,7 +326,8 @@ export class Tactics {
         mode = "overtake";
         want = this.overtakeOffset(pi, sideNow, hw, aggr);
         leadI = pi;
-        if (this.finalGap(pi, want) < C.finalGapMin) {
+        // (a hazard that is being passed: a later-noticed neighbour that blocks the chosen side ends the pass too)
+        if (this.finalGap(pi, want) < C.finalGapMin || (this.rId[pi]! >= this.hazBase && this.evalSep(want, false, vMe) < 0)) {
           // the road no longer has room on that side: give the overtake up
           this.mode = "line";
           this.passId = -1;
@@ -336,7 +350,8 @@ export class Tactics {
         const pref = this.preferredSide(track, idx, leadI, hw);
         const need = lerp2(C.overtakeSep, aggr);
         // a car that has stood still keeps its side: switching sides at a standstill wedges the bot beside it
-        const stoppedLead = this.still[this.rId[leadI]!]! >= C.pullOutStillS;
+        // (a barrier is no car: both sides are tried, a row of them may leave room on one side only)
+        const stoppedLead = this.still[this.rId[leadI]!]! >= C.pullOutStillS && this.rId[leadI]! < this.hazBase;
         for (let k = 0; k < (stoppedLead ? 1 : 2); k++) {
           const s = k === 0 ? pref : -pref;
           if (this.stillSide !== 0 && s !== this.stillSide) continue; // never across a stopped car's other side
@@ -450,7 +465,7 @@ export class Tactics {
     yaw -= 2 * Math.PI * Math.round(yaw / (2 * Math.PI)); // + = pointing right of the road direction
     for (let i = 0; i < this.rm; i++) {
       const rel = this.rs[i]!;
-      if (rel <= 0 || this.still[this.rId[i]!]! < C.pullOutStillS) continue;
+      if (rel <= 0 || this.rSoft[i] === 1 || this.still[this.rId[i]!]! < C.pullOutStillS) continue;
       const gap = rel - this.rEA[i]! - this.halfA;
       if (gap > C.pullOutRangeM) continue;
       const need = this.rEL[i]! + this.halfL + C.pullOutMarginM;
@@ -505,6 +520,52 @@ export class Tactics {
     this.name = this.mode === "overtake" ? this.label("overtake", this.side) : "line";
   }
 
+  /**
+   * Appends the hazards this bot knows (ai/HazardAwareness) to the scratch as stopped virtual cars: id `count + k`, centre and
+   * footprint from the world view. A barrier is a hard obstacle like a parked car; oil, spikes and mines are "soft" (steered
+   * round, never braked for). Returns the new scratch length.
+   */
+  private addHazards(traffic: Traffic, count: number, sMe: number, myY: number, m0: number): number {
+    const C = TUNING.ai.tactics;
+    const w = traffic.world;
+    const dt = TUNING.sim.fixedDt;
+    if (this.counts.decisions % 50 === 0) {
+      this.awareness.prune((id) => {
+        for (let k = 0; k < w.hazardCount; k++) if (w.hId[k] === id) return true;
+        return false;
+      });
+    }
+    if (w.hazardCount === 0) return m0;
+    const L = this.lineSpacing * this.lineRef!.n;
+    const half = L / 2;
+    let m = m0;
+    let any = false;
+    for (let k = 0; k < w.hazardCount; k++) {
+      let rel = w.hs[k]! - sMe;
+      rel -= L * Math.round(rel / L);
+      if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
+      if (Math.abs(w.hy[k]! - myY) > C.sameLevelM) continue;
+      if (!this.awareness.knows(w.hId[k]!, w.hOwner[k]!, rel, this.tick, this.skill, this.delay, dt)) continue;
+      const barrier = w.hKind[k] === HZ_BARRIER;
+      const id = count + k;
+      this.rId[m] = id;
+      this.rs[m] = rel;
+      this.rd[m] = w.hd[k]!;
+      this.rvA[m] = w.hvA[k]!;
+      this.rvL[m] = clamp(w.hvL[k]!, -C.maxSideSpeed, C.maxSideSpeed);
+      this.rEA[m] = w.hExtA[k]!;
+      this.rEL[m] = w.hExtL[k]!;
+      this.rW[m] = 1; // never a car to defend against
+      this.rBehind[m] = rel < -(w.hExtA[k]! + this.halfA) ? 1 : 0;
+      this.rSoft[m] = barrier ? 0 : 1;
+      this.still[id] = barrier && Math.abs(w.hvA[k]!) < C.pullOutStoppedMs && Math.abs(w.hvL[k]!) < C.pullOutStoppedMs ? 1e9 : 0;
+      m++;
+      any = true;
+    }
+    if (any) this.counts.hazardDecisions++;
+    return m;
+  }
+
   private allocScratch(n: number): void {
     this.rId = new Int32Array(n);
     this.rs = new Float64Array(n);
@@ -515,6 +576,7 @@ export class Tactics {
     this.rEL = new Float64Array(n);
     this.rW = new Uint8Array(n);
     this.rBehind = new Uint8Array(n);
+    this.rSoft = new Uint8Array(n);
   }
 
   private indexOfCar(id: number): number {
@@ -535,7 +597,7 @@ export class Tactics {
     const rate = this.rateFor(dev, target, this.fast);
     for (let i = 0; i < this.rm; i++) {
       const rel = this.rs[i]!;
-      if (rel <= 0) continue;
+      if (rel <= 0 || this.rSoft[i] === 1) continue;
       const gap = rel - this.rEA[i]! - this.halfA;
       if (gap >= bestGap) continue;
       const closing = Math.max(vMe - this.rvA[i]!, 1);
@@ -684,7 +746,7 @@ export class Tactics {
         const gapL = Math.abs(dj - dT) - (this.rEL[i]! + this.halfL);
         const sep = gapA > gapL ? gapA : gapL;
         if (sep < sepC) sepC = sep;
-        if (k === 1 && sep < first && (!behind || sep < C.keepSep)) first = sep;
+        if (k === 1 && sep < first && (!behind || sep < C.keepSep) && this.rSoft[i] !== 1) first = sep;
         if (behind) {
           const dH = this.lineOffAt(this.sMe + sT) + dev0;
           const gl = Math.abs(dj - dH) - (this.rEL[i]! + this.halfL);

@@ -1,0 +1,298 @@
+// GroundHazards: the rear deployables that live on the road as pure data (oil slick, spike strip, proximity mine). DOM- and
+// Babylon-free and deterministic: no clock, no RNG. Each tick, after the physics step, every car's four wheel contact points
+// are tested against every live hazard: a disc for oil, an oriented rectangle for spikes (swept from the wheel's previous
+// contact, so a fast car cannot skip the 0.6 m strip between two ticks), the car centre for a mine's trigger.
+//   * oil gives a per-wheel grip multiplier (`HazardCar.oil`), fed into the vehicle for the next tick;
+//   * spikes report the wheels that rolled over them for the first time (`puncture` events);
+//   * a mine reports the car that triggered it (`mine` event) and is used up.
+// A hazard affects its owner only after TUNING.weapons.hazards.ownerGraceS. The list is capped (oldest removed first).
+// The barrier is the one physics prop (weapons/Barrier.ts); it only borrows this module's id counter.
+import { TUNING } from "../config/tuning";
+
+export type GroundHazardKind = "oil" | "spikes" | "mine";
+
+export interface GroundHazard {
+  id: number;
+  kind: GroundHazardKind;
+  /** Car index of the dropper (-1 = nobody). */
+  owner: number;
+  x: number;
+  y: number;
+  z: number;
+  /** Heading of the dropping car (atan2(forward.x, forward.z)): the spike strip lies across it. */
+  yaw: number;
+  /** Disc radius (oil: full radius; the current one is oilRadiusAt), mine trigger radius. */
+  radius: number;
+  /** Spikes: half extent along the heading and across it, metres. */
+  halfAlong: number;
+  halfAcross: number;
+  /** Seconds left; <= 0 = expired. */
+  ttl: number;
+  age: number;
+  /** Spikes: cars that have crossed so far. */
+  uses: number;
+  /** Spikes: per car index, the bit mask of its wheels that were punctured (first contact only). */
+  hits: Map<number, number>;
+  /** Spikes: seconds until a used-up strip is removed, Infinity while it still has uses. */
+  retireIn: number;
+}
+
+export interface SpawnSpec {
+  kind: GroundHazardKind;
+  owner: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+/** What the hazard pass needs of one car: its centre, its wheel contacts and a slot for the oil multipliers it writes. */
+export interface HazardCar {
+  index: number;
+  /** A wrecked car triggers nothing. */
+  wrecked: boolean;
+  x: number;
+  y: number;
+  z: number;
+  /** Wheel i (0,1 front; even = left): grounded flag and the world contact point. */
+  grounded: boolean[];
+  wx: number[];
+  wy: number[];
+  wz: number[];
+  /** Output: lateral grip and mu multiplier per wheel for the next tick (1 = untouched). */
+  oil: [number, number, number, number];
+}
+
+export type HazardEvent =
+  | { type: "puncture"; car: number; wheel: number; hazard: number }
+  | { type: "mine"; car: number; hazard: number; x: number; y: number; z: number };
+
+// ------------------------------------------------------------------ geometry (pure)
+
+/** Is the point inside the disc? */
+export function pointInDisc(px: number, pz: number, cx: number, cz: number, r: number): boolean {
+  const dx = px - cx;
+  const dz = pz - cz;
+  return dx * dx + dz * dz <= r * r;
+}
+
+/** Does the segment (ax,az)-(bx,bz) come within `r` of the centre? (A disc test that cannot be tunnelled.) */
+export function segmentHitsDisc(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, r: number): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  let t = len2 > 1e-12 ? ((cx - ax) * dx + (cz - az) * dz) / len2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return pointInDisc(ax + dx * t, az + dz * t, cx, cz, r);
+}
+
+/** Point in an oriented rectangle: centre (cx, cz), `yaw` = heading of its along axis, half extents along / across. */
+export function pointInRect(px: number, pz: number, cx: number, cz: number, yaw: number, halfAlong: number, halfAcross: number): boolean {
+  const sn = Math.sin(yaw);
+  const cs = Math.cos(yaw);
+  const dx = px - cx;
+  const dz = pz - cz;
+  const along = dx * sn + dz * cs;
+  const across = dx * cs - dz * sn;
+  return Math.abs(along) <= halfAlong && Math.abs(across) <= halfAcross;
+}
+
+/** Does the segment a-b touch the oriented rectangle? (Slab test in the rectangle's frame.) */
+export function segmentHitsRect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  yaw: number,
+  halfAlong: number,
+  halfAcross: number,
+): boolean {
+  const sn = Math.sin(yaw);
+  const cs = Math.cos(yaw);
+  const a0 = (ax - cx) * sn + (az - cz) * cs;
+  const c0 = (ax - cx) * cs - (az - cz) * sn;
+  const a1 = (bx - cx) * sn + (bz - cz) * cs;
+  const c1 = (bx - cx) * cs - (bz - cz) * sn;
+  let t0 = 0;
+  let t1 = 1;
+  const slab = (p: number, d: number, half: number): boolean => {
+    if (Math.abs(d) < 1e-12) return Math.abs(p) <= half;
+    let ta = (-half - p) / d;
+    let tb = (half - p) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    if (ta > t0) t0 = ta;
+    if (tb < t1) t1 = tb;
+    return t0 <= t1;
+  };
+  return slab(a0, a1 - a0, halfAlong) && slab(c0, c1 - c0, halfAcross);
+}
+
+/** Current radius of an oil slick: it spreads in linearly over TUNING.weapons.oil.spreadS. */
+export function oilRadiusAt(h: Pick<GroundHazard, "radius" | "age">): number {
+  const s = TUNING.weapons.oil.spreadS;
+  return h.radius * (s > 0 ? Math.min(1, h.age / s) : 1);
+}
+
+/** Is `car` affected by `h`? The owner is immune for ownerGraceS after the drop. */
+export function hazardAffects(h: Pick<GroundHazard, "owner" | "age">, car: number): boolean {
+  return !(h.owner === car && h.age < TUNING.weapons.hazards.ownerGraceS);
+}
+
+/** Is a contact at height `y` on the hazard's level? */
+function sameLevel(h: GroundHazard, y: number, window: number): boolean {
+  return Math.abs(y - h.y) <= window;
+}
+
+// ------------------------------------------------------------------ the list
+
+interface PrevContacts {
+  x: Float64Array;
+  z: Float64Array;
+  ok: Uint8Array;
+}
+
+export class GroundHazards {
+  readonly list: GroundHazard[] = [];
+  private nextId = 1;
+  private readonly prev = new Map<number, PrevContacts>();
+
+  /** An id for a new hazard or barrier (one id space on the wire). */
+  allocId(): number {
+    return this.nextId++;
+  }
+
+  /** Forgets everything (a race restart). */
+  clear(): void {
+    this.list.length = 0;
+    this.prev.clear();
+    this.nextId = 1;
+  }
+
+  /** Adds a hazard with the sizes of TUNING.weapons.<kind>; beyond the cap the oldest one is removed. */
+  spawn(s: SpawnSpec): GroundHazard {
+    const W = TUNING.weapons;
+    const h: GroundHazard = {
+      id: this.allocId(),
+      kind: s.kind,
+      owner: s.owner,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      yaw: s.yaw,
+      radius: s.kind === "oil" ? W.oil.radius : s.kind === "mine" ? W.mine.triggerRadius : 0,
+      halfAlong: s.kind === "spikes" ? W.spikes.width / 2 : 0,
+      halfAcross: s.kind === "spikes" ? W.spikes.length / 2 : 0,
+      ttl: s.kind === "oil" ? W.oil.ttl : s.kind === "spikes" ? W.spikes.ttl : W.mine.ttl,
+      age: 0,
+      uses: 0,
+      hits: new Map(),
+      retireIn: Infinity,
+    };
+    this.list.push(h);
+    while (this.list.length > W.hazards.cap) this.list.shift();
+    return h;
+  }
+
+  /** Ages every hazard by `dt` and removes the expired ones (ttl over, or a used-up strip's retire delay over). */
+  step(dt: number): void {
+    let w = 0;
+    for (const h of this.list) {
+      h.age += dt;
+      h.ttl -= dt;
+      h.retireIn -= dt;
+      if (h.ttl <= 0 || h.retireIn <= 0) continue;
+      this.list[w++] = h;
+    }
+    this.list.length = w;
+  }
+
+  /** Removes one hazard by id (a mine that went off). */
+  remove(id: number): void {
+    const i = this.list.findIndex((h) => h.id === id);
+    if (i >= 0) this.list.splice(i, 1);
+  }
+
+  private contactsOf(car: number): PrevContacts {
+    let p = this.prev.get(car);
+    if (!p) {
+      p = { x: new Float64Array(4), z: new Float64Array(4), ok: new Uint8Array(4) };
+      this.prev.set(car, p);
+    }
+    return p;
+  }
+
+  /**
+   * One pass over `cars` after the physics step: writes each car's `oil` multipliers and appends the puncture / mine events
+   * (mines are removed here). The wheel contact points of the previous pass make the spike test a swept one.
+   */
+  process(cars: readonly HazardCar[], out: HazardEvent[]): void {
+    const H = TUNING.weapons.hazards;
+    const W = TUNING.weapons;
+    for (const c of cars) {
+      c.oil[0] = c.oil[1] = c.oil[2] = c.oil[3] = 1;
+      const pv = this.contactsOf(c.index);
+      for (const h of this.list) {
+        if (h.kind === "mine") continue;
+        if (!hazardAffects(h, c.index)) continue;
+        if (h.kind === "oil") {
+          const r = oilRadiusAt(h);
+          if (r <= 0) continue;
+          for (let w = 0; w < 4; w++) {
+            if (!c.grounded[w] || !sameLevel(h, c.wy[w]!, H.heightWindowM)) continue;
+            const inside =
+              pv.ok[w] === 1 && Math.hypot(c.wx[w]! - pv.x[w]!, c.wz[w]! - pv.z[w]!) <= H.sweepMaxM
+                ? segmentHitsDisc(pv.x[w]!, pv.z[w]!, c.wx[w]!, c.wz[w]!, h.x, h.z, r)
+                : pointInDisc(c.wx[w]!, c.wz[w]!, h.x, h.z, r);
+            if (inside && W.oil.gripMul < c.oil[w]!) c.oil[w] = W.oil.gripMul;
+          }
+        } else if (!c.wrecked) {
+          // spikes: a car beyond the strip's use limit is not affected unless it has already started crossing
+          let mask = h.hits.get(c.index);
+          if (mask === undefined && h.hits.size >= W.spikes.maxCars) continue;
+          for (let w = 0; w < 4; w++) {
+            if (mask !== undefined && (mask & (1 << w)) !== 0) continue;
+            if (!c.grounded[w] || !sameLevel(h, c.wy[w]!, H.heightWindowM)) continue;
+            const swept = pv.ok[w] === 1 && Math.hypot(c.wx[w]! - pv.x[w]!, c.wz[w]! - pv.z[w]!) <= H.sweepMaxM;
+            const hit = swept
+              ? segmentHitsRect(pv.x[w]!, pv.z[w]!, c.wx[w]!, c.wz[w]!, h.x, h.z, h.yaw, h.halfAlong, h.halfAcross)
+              : pointInRect(c.wx[w]!, c.wz[w]!, h.x, h.z, h.yaw, h.halfAlong, h.halfAcross);
+            if (!hit) continue;
+            if (mask === undefined) {
+              mask = 0;
+              h.hits.set(c.index, 0);
+              h.uses = h.hits.size;
+              if (h.uses >= W.spikes.maxCars && h.retireIn === Infinity) h.retireIn = W.spikes.retireDelayS;
+            }
+            mask |= 1 << w;
+            h.hits.set(c.index, mask);
+            out.push({ type: "puncture", car: c.index, wheel: w, hazard: h.id });
+          }
+        }
+      }
+    }
+    // mines: the first affected car whose centre is inside the trigger radius sets it off
+    for (let i = 0; i < this.list.length; i++) {
+      const h = this.list[i]!;
+      if (h.kind !== "mine" || h.age < W.mine.armS) continue;
+      for (const c of cars) {
+        if (c.wrecked || !hazardAffects(h, c.index)) continue;
+        if (Math.abs(c.y - h.y) > W.mine.heightM) continue;
+        if (!pointInDisc(c.x, c.z, h.x, h.z, h.radius)) continue;
+        out.push({ type: "mine", car: c.index, hazard: h.id, x: h.x, y: h.y, z: h.z });
+        this.list.splice(i--, 1);
+        break;
+      }
+    }
+    // remember this pass's contacts for the next swept test
+    for (const c of cars) {
+      const pv = this.contactsOf(c.index);
+      for (let w = 0; w < 4; w++) {
+        pv.ok[w] = c.grounded[w] ? 1 : 0;
+        pv.x[w] = c.wx[w]!;
+        pv.z[w] = c.wz[w]!;
+      }
+    }
+  }
+}

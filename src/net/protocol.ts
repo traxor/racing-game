@@ -226,6 +226,40 @@ export interface NetProjectile {
   q: [number, number, number, number];
 }
 
+/** What a hazard of the snapshot is (the rear deployables that stay on the road). */
+export type NetHazardKind = "oil" | "spikes" | "mine" | "barrier";
+export const NET_HAZARD_KINDS: readonly NetHazardKind[] = ["oil", "spikes", "mine", "barrier"];
+
+/**
+ * A live road hazard (every snapshot: the list is small, 24 at most). Oil, spikes and mines are static (`p` = centre on the
+ * ground, `yaw` = the dropper's heading, `ttl` = seconds left, `ag` = seconds since the drop: the oil spreads in, the mine
+ * arms); the barrier is a moving physics block: `p` and `q` (rotation) change every snapshot and clients interpolate them.
+ */
+export interface NetHazard {
+  id: number;
+  k: NetHazardKind;
+  p: [number, number, number];
+  yaw: number;
+  ttl?: number;
+  ag?: number;
+  /** Barrier only: the block's rotation quaternion x, y, z, w. */
+  q?: [number, number, number, number];
+}
+
+const isFiniteNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+/** Is `x` a well-formed NetHazard (known kind, finite position and yaw, a quaternion only on a barrier)? */
+export function isNetHazard(x: unknown): x is NetHazard {
+  if (!x || typeof x !== "object") return false;
+  const h = x as Partial<NetHazard>;
+  if (!Number.isInteger(h.id) || !(NET_HAZARD_KINDS as readonly unknown[]).includes(h.k)) return false;
+  if (!Array.isArray(h.p) || h.p.length !== 3 || !h.p.every(isFiniteNum) || !isFiniteNum(h.yaw)) return false;
+  if (h.ttl !== undefined && !isFiniteNum(h.ttl)) return false;
+  if (h.ag !== undefined && !isFiniteNum(h.ag)) return false;
+  if (h.q !== undefined && (h.k !== "barrier" || !Array.isArray(h.q) || h.q.length !== 4 || !h.q.every(isFiniteNum))) return false;
+  return true;
+}
+
 /** Gameplay events since the previous snapshot (snapshots arrive in order over the reliable channel). */
 export type NetEvent =
   | {
@@ -237,6 +271,10 @@ export type NetEvent =
       s?: number;
     }
   | { type: "flare"; tick: number; car: number }
+  /** Racer `car` dropped a rear deployable (`k`: oil, spikes, barrier or mine): a puff behind it. */
+  | { type: "deploy"; tick: number; car: number; k: "oil" | "spikes" | "barrier" | "mine" }
+  /** A spike strip punctured wheel `wheel` (0,1 front; even = left) of car `car`. */
+  | { type: "puncture"; tick: number; car: number; wheel: number }
   /** A bumper shield absorbed a hit (a short flash on `slot` of racer `car`). */
   | { type: "shieldHit"; tick: number; car: number; slot: "front" | "rear" }
   /** A bumper shield broke (0 hit points) or fell off (its time ran out): debris and a flash. */
@@ -261,6 +299,8 @@ export interface NetSnapshot {
   /** Active flag of each pickup box (map order). */
   pickups: boolean[];
   projectiles: NetProjectile[];
+  /** Live road hazards (oil, spikes, mines, barriers). */
+  hazards: NetHazard[];
   events: NetEvent[];
 }
 

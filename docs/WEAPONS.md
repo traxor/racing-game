@@ -1,7 +1,7 @@
 # Weapons v3 plan: arsenal, car mounts, deployables
 
-Status: phases 1 (framework), 2 (missile family), 3 (gatling + visible roof mounts) and 4 (bumper shields) are done;
-phase 5 (deployables) is next. Decided: every weapon and addon comes from item boxes on the track
+Status: phases 1 (framework), 2 (missile family), 3 (gatling + visible roof mounts), 4 (bumper shields) and 5
+(deployables) are done; phase 6 (balance and polish) is next. Decided: every weapon and addon comes from item boxes on the track
 (a random item, weighted by race position); there is no garage loadout. Two item buttons, **Primary fire** and
 **Secondary fire**. Expands the single homing missile (`weapons/HomingMissile.ts`, `pickups/ItemTypes.ts`)
 into a full combat roster: more missile types (homing, dumb-fire, rear-firing, swarm), a gatling cannon, bumper
@@ -206,8 +206,33 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
    down itself. HUD: FRONT/REAR slots show the name, an HP bar and the seconds left; the damage diagram outlines the
    front/rear bumper while a shield is mounted (cyan, yellow below half, red below a quarter). AI: `docs/AI.md` "Items".
    Scenarios: `weapons:ramplate*`, `weapons:rearguard*`, `weapons:shieldExpires`, `unit: weapons bumper shields`.
-5. **Deployables.** Hazards module, oil (per-wheel grip), spikes (wheel damage), barrier (physics prop), mine;
-   decals/meshes; AI drop + avoidance; minimap.
+5. **Deployables (done).** Oil, Spikes, Barrier, Mine: rear slot, Secondary fire, 1 charge, dropped behind the car
+   (`weapons/deploy.ts` `dropPoint`: behind the rear mount by `dropBackM`, on the ground), numbers in
+   `TUNING.weapons.{oil,spikes,barrier,mine,hazards}`, roll weights oil [1.2, 0.5], spikes [1.0, 0.5], barrier [0.8, 0.4], mine
+   [0.8, 0.4]. `race/GroundHazards.ts` (pure): the hazard list (cap 24, oldest out), tested after the physics step against
+   each car's four wheel contacts (the ray hits of the step, swept from the previous contact so a fast car cannot skip the 0.6 m
+   strip), an owner is spared for `ownerGraceS` (1.5 s). **Oil**: a 6 m disc that spreads in over 0.3 s and lasts 18 s; a wheel
+   inside gets `oilGripMul` 0.25 on lateral grip and mu, per wheel and per tick (computed after one step, used by the next:
+   `Car.oil` -> `RaycastVehicle.update(..., gripMul)`). Spec addition: the same multiplier also scales that wheel's drive and
+   brake force (without it a one-sided slick barely yaws the car: lateral forces alone cancel out). Measured on the oval at
+   about 30 m/s: a one-sided slick kicks a straight car by 0.015 rad of heading and changes the yaw rate by 0.16 rad/s when
+   turning, all four wheels by 0.26 rad/s and 0.013 rad of slip: noticeable, not a spin (the disc is crossed in 0.2 s).
+   **Spikes**: 5 x 0.6 m across the heading, 15 s or 3 different cars (the strip goes 1 s after the third); the first contact
+   of each wheel per car gives +45 on that wheel's part damage and 3 HP (`Car.puncture`). **Barrier** (`weapons/Barrier.ts`):
+   2.5 x 0.9 x 0.8 m, 400 kg, a dynamic Havok body in the new `CollisionGroup.PROP` (collides with cars, ground, walls and
+   other props, never with wheel rays; the ground, wall and obstacle shapes now also list PROP in their collide masks), normal
+   crash damage (a 38 m/s hit costs about 17 HP; the block weighs a third of a car, so it is shoved far rather than a wall),
+   20 s ttl, removed below the ground or beyond `maxOffRoadM` of the road, at most 8 alive. **Mine**: armed after 1 s,
+   triggers within 2.5 m of a car centre (owner after the grace), explodes through `blast.ts` like a smaller Seeker (25 HP,
+   knock-up, splash on the others), 30 s. Visuals (`effects/HazardFx.ts`, browser only, StandardMaterial with vertex colours, no
+   new PBR variants): a terrain-draped oil decal that spreads and fades, a spike bar with cones, a jersey-block barrier with
+   orange bands, a mine with a blinking lamp (faster when armed); `Particles.deployPuff`, `punctureBurst`. Protocol (still v5):
+   `NetSnapshot.hazards: NetHazard[]` `{ id, k, p, yaw, ttl?, ag?, q? }` every snapshot (statics plus the barrier pose with its
+   quaternion, interpolated by `Interpolator.blendHazards`), NetEvents `deploy { car, k }` and `puncture { car, wheel }`, the
+   mine reuses `explosion`; `NetClient` drops malformed hazards. HUD: OIL / SPIKES / BARRIER / MINE in the rear slot, minimap
+   marks (oil black, spikes grey, barrier white, mine red). AI: `docs/AI.md` "Deployables". Scenarios: `weapons:oilSpinsCar`,
+   `oilOwnerGrace`, `spikesPuncture`, `barrierBlocks`, `barrierDespawns`, `mineTriggers`, `hazardsExpire`, all deployables in
+   `weapons:determinismAll`; `unit: hazards ...`, `unit: bot hazard awareness`; `ai:` drop / avoid / barrier lap.
 6. **Balance and polish.** Roll weights by position, `balance:` and `perf:` passes, online scenarios, docs
    (`docs/AI.md`, `docs/PLAN.md` tick order, CLAUDE.md status).
    Open items carried into this phase: (a) the 8-bot pack race's pile-up check (`ai: pack race`, pinewood seed 4242)

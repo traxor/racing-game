@@ -21,6 +21,10 @@
 //     lets go at the heat limit, firing again once the gun has cooled. Dummies and wrecks are never shot at.
 //   * Flares (rear item, Secondary fire): when a homing projectile aimed at the bot is closer than a difficulty-scaled
 //     range for the reaction time (easy: late, expert: early), the bot presses Secondary.
+//   * Deployables (rear item, Secondary fire: oil, spikes, barrier, mine): dropped when a racer is close behind on a similar
+//     line (deployRangeM by aggression, deployLineM). Oil and spikes wait for a braking zone (a corner turn-in ahead, or a
+//     narrow road), the barrier for a straight, the mine goes at once; after the item patience any of them goes anyway.
+//     The leader keeps them for a chaser; a bot further back also unloads one at a racer behind it after deployHoldCapS.
 //   * Dodge: a missile homing on the bot, close and approaching, is answered by a late small sideways move (hard and
 //     expert only); the throttle is never touched, because nothing else in the driving reacts to a missile.
 import { TUNING } from "../config/tuning";
@@ -31,7 +35,7 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { canAcceptAny } from "../weapons/loadout";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
-import { delayTicks } from "./HumanModel";
+import { cornersOf, delayTicks } from "./HumanModel";
 import type { Traffic } from "./Perception";
 import { racingLine } from "./RacingLine";
 import { speedProfile } from "./SpeedProfile";
@@ -101,7 +105,7 @@ export class Combat {
   /** What the bot is doing about items, for the debug view: nothing, holding an item, aiming at a lock, firing, dodging. */
   intent: CombatIntent = "none";
   /** Counters (tests and tuning read them). */
-  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0, backward: 0, flares: 0, gunTicks: 0, byItem: {} as Record<string, number> };
+  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0, backward: 0, flares: 0, gunTicks: 0, deployed: 0, byItem: {} as Record<string, number> };
   /** The car index fired at last (-1 = none yet). */
   lastTarget = -1;
 
@@ -109,6 +113,8 @@ export class Combat {
   private pressBack = false; // the press in progress is aimed backward (Look back held)
   private flarePress = 0; // ticks of the Secondary button still to hold
   private flareCool = 0;
+  private deploySeen = 0; // ticks a chaser (or the unload condition) has held for the deployable in the rear slot
+  private deployHeld = 0; // ticks a deployable has sat in the rear slot
   private flareSeen = 0; // ticks a homing projectile has been inside the flare range
   private rearTicks = 0; // ticks a car has stayed in the backward Seeker's range
   private cooldownTicks = 0; // Darts: ticks until the next shot
@@ -147,7 +153,7 @@ export class Combat {
 
   reset(skill: BotSkill, dt: number): void {
     this.setSkill(skill, dt);
-    this.counts.fired = this.counts.firedNoLock = this.counts.dodges = this.counts.backward = this.counts.flares = this.counts.gunTicks = 0;
+    this.counts.fired = this.counts.firedNoLock = this.counts.dodges = this.counts.backward = this.counts.flares = this.counts.gunTicks = this.counts.deployed = 0;
     this.counts.byItem = {};
     this.lastTarget = -1;
     this.forget();
@@ -163,6 +169,8 @@ export class Combat {
     this.flarePress = 0;
     this.flareCool = 0;
     this.flareSeen = 0;
+    this.deploySeen = 0;
+    this.deployHeld = 0;
     this.rearTicks = 0;
     this.cooldownTicks = 0;
     this.heldTicks = 0;
@@ -207,6 +215,7 @@ export class Combat {
     this.pressBack = false;
     this.flarePress = 0;
     this.flareSeen = 0;
+    this.deploySeen = 0;
     this.rearTicks = 0;
     this.intent = "none";
   }
@@ -228,6 +237,7 @@ export class Combat {
       return;
     }
     this.flares(car, traffic);
+    this.deployItem(car, track, mem, traffic);
     if (this.press > 0) {
       // the button is down: count it out (the item is already gone on the first tick)
       this.press--;
@@ -449,6 +459,67 @@ export class Combat {
       this.flareSeen = 0;
       this.counts.flares++;
     }
+  }
+
+  /** Is waypoint `idx` in a corner, or does one turn in within `ahead` m? (A braking zone for the bot's purposes.) */
+  private static nearCorner(track: TrackLayout, idx: number, ahead: number): boolean {
+    const n = racingLine(track).n;
+    const h = track.length / n;
+    for (const c of cornersOf(track)) {
+      const len = (c.end - c.start + n) % n;
+      if ((idx - c.start + n) % n <= len) return true;
+      if (((c.start - idx + n) % n) * h <= ahead) return true;
+    }
+    return false;
+  }
+
+  /** Rear deployables (Secondary): drop one behind a chaser at a sensible place (see the file header). */
+  private deployItem(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic): void {
+    const rear = car.loadout.rear;
+    const id = rear?.id;
+    if (!rear || rear.charges <= 0 || (id !== "oil" && id !== "spikes" && id !== "barrier" && id !== "mine")) {
+      this.deploySeen = 0;
+      this.deployHeld = 0;
+      return;
+    }
+    this.deployHeld++;
+    if (this.flarePress > 0) return; // the button is down: the item goes on its first tick
+    const f = traffic.frameAt(0);
+    if (!f) return;
+    const C = TUNING.ai.combat;
+    const me = this.selfIndex;
+    const L = track.length;
+    const range = lerp2(C.deployRangeM, this.skill.aggression);
+    let chaser = false;
+    let farBehind = false;
+    for (let j = 0; j < f.count && j < traffic.world.racers; j++) {
+      if (j === me || f.wrecked[j] === 1) continue;
+      let rel = f.s[j]! - f.s[me]!;
+      rel -= L * Math.round(rel / L);
+      const behind = -rel;
+      if (behind <= 0) continue;
+      if (behind <= C.deployFarM) farBehind = true;
+      if (behind >= C.deployMinM && behind <= range && Math.abs(f.d[j]! - f.d[me]!) <= C.deployLineM) chaser = true;
+    }
+    const leader = f.racePos[me] === 1;
+    const unload = !leader && farBehind && this.deployHeld >= Math.round(C.deployHoldCapS / TUNING.sim.fixedDt);
+    if (!chaser && !unload) {
+      this.deploySeen = 0;
+      return;
+    }
+    this.deploySeen++;
+    if (this.deploySeen < this.delay) return;
+    const idx = mem.lineIndex;
+    const corner = Combat.nearCorner(track, idx, C.deployCornerM);
+    const narrow = track.halfWidthAt(idx) <= C.deployNarrowHalfM;
+    const straight = Math.abs(mem.steer) < C.straightSteer && !corner;
+    const good = id === "mine" || (id === "barrier" ? straight : corner || narrow);
+    const patient = this.deploySeen >= this.patience + this.delay;
+    if (!(good || patient || unload)) return;
+    this.flarePress = C.pressTicks;
+    this.counts.deployed++;
+    this.counts.byItem[id] = (this.counts.byItem[id] ?? 0) + 1;
+    this.deploySeen = 0;
   }
 
   // ------------------------------------------------------------------ boxes, pads, dodge

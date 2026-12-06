@@ -333,3 +333,144 @@ export async function runFlareDefense(ctx: Ctx, difficulty: BotDifficulty): Prom
     session.dispose();
   }
 }
+
+export interface HazardAvoidResult {
+  difficulty: BotDifficulty;
+  /** The bot's wheels touched the slick at any point. */
+  touched: boolean;
+  /** Largest body slip angle (rad) over the pass. */
+  maxSlip: number;
+  /** Lateral distance (m) of the car's centre from the slick's centre when level with it. */
+  clearanceM: number;
+  /** Tactics counters at the end. */
+  avoids: number;
+  hazardDecisions: number;
+  seconds: number;
+}
+
+/**
+ * A lone bot accelerating along the oval's straight with a slick (an enemy's, owner -1) lying on its racing line 110 m
+ * ahead: does it steer round it, without spinning? `known` = false drops the slick unseen (control: it is driven through).
+ */
+export async function runOilAvoid(ctx: Ctx, difficulty: BotDifficulty, kind: "oil" | "spikes" | "mine" = "oil"): Promise<HazardAvoidResult> {
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap("test-oval")!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers: [{ name: "lone", control: "ai", carClass: "striker", ai: { difficulty } }],
+  });
+  try {
+    const d = session.debug;
+    const track = session.track;
+    const line = racingLine(track);
+    const L = track.length;
+    d.reset({ laps: 3 });
+    const car = session.racers[0]!;
+    const bot = session.botOf(0)!;
+    const nd = session.cars.length - session.racers.length;
+    let started = -1;
+    let hz: { x: number; z: number } | null = null;
+    let touched = false;
+    let maxSlip = 0;
+    let clearance = Infinity;
+    let best = Infinity;
+    for (let t = 0; t < 60 * 60; t++) {
+      d.advance(DT);
+      if (started < 0) {
+        const near = track.nearest(car.position);
+        if (t > 60 && car.speedKmh >= 70 && near.progress * L < 100) {
+          started = t;
+          const a = near.progress * L + 110;
+          for (let i = 0; i < nd; i++) {
+            const sp = track.spotAt((((near.progress * L - 100 - 60 * (i + 1)) % L) + L) % L, 3, 0);
+            d.teleportCar(session.racers.length + i, sp.position.x, sp.position.z, sp.heading, 0);
+          }
+          const idx = Math.round((a / L) * line.n) % line.n;
+          const sp = track.spotAt(a % L, line.offset[idx]!, 0);
+          session.hazards.spawn({ kind, owner: -1, x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading });
+          hz = { x: sp.position.x, z: sp.position.z };
+        }
+        continue;
+      }
+      if (car.oil.some((o) => o < 1)) touched = true;
+      maxSlip = Math.max(maxSlip, Math.abs(car.slipAngle));
+      const dist = Math.hypot(car.position.x - hz!.x, car.position.z - hz!.z);
+      if (dist < best) {
+        best = dist;
+        clearance = dist;
+      }
+      if (t - started > 9 / DT) break;
+    }
+    const s = d.snapshot();
+    return {
+      difficulty,
+      touched,
+      maxSlip,
+      clearanceM: clearance,
+      avoids: bot.tactic.counts.avoids,
+      hazardDecisions: bot.tactic.counts.hazardDecisions,
+      seconds: s.raceTime,
+    };
+  } finally {
+    session.dispose();
+  }
+}
+
+export interface BarrierRecoverResult {
+  finished: boolean;
+  seconds: number;
+  /** Closest approach (m) of the bot's centre to any barrier, and barriers still alive at the end. */
+  closestM: number;
+  hits: number;
+  hp: number;
+}
+
+/**
+ * A lone bot, one lap: a row of `count` barriers is dropped on its racing line 120 m after the start. It has to get by (round
+ * them, or shove through and recover) and finish the lap.
+ */
+export async function runBarrierLap(ctx: Ctx, difficulty: BotDifficulty, count = 3): Promise<BarrierRecoverResult> {
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap("test-oval")!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers: [{ name: "lone", control: "ai", carClass: "striker", ai: { difficulty } }],
+  });
+  try {
+    const d = session.debug;
+    const track = session.track;
+    const line = racingLine(track);
+    const L = track.length;
+    d.reset({ laps: 1 });
+    const car = session.racers[0]!;
+    const nd = session.cars.length - session.racers.length;
+    for (let i = 0; i < nd; i++) {
+      const sp = track.spotAt((((L - 100 - 60 * (i + 1)) % L) + L) % L, 3, 0);
+      d.teleportCar(session.racers.length + i, sp.position.x, sp.position.z, sp.heading, 0);
+    }
+    // the row: barriers side by side across the line, at arc 120
+    const a = 120;
+    const idx = Math.round((a / L) * line.n) % line.n;
+    const lateral0 = line.offset[idx]!;
+    const barrierSpots: { x: number; z: number }[] = [];
+    for (let k = 0; k < count; k++) {
+      const sp = track.spotAt(a, lateral0 + (k - (count - 1) / 2) * 2.6, 0);
+      barrierSpots.push({ x: sp.position.x, z: sp.position.z });
+      session.spawnBarrier({ x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading });
+    }
+    let closest = Infinity;
+    let s = d.snapshot();
+    const cap = 150;
+    while (!s.racers[0]!.finished && s.raceTime < cap) {
+      s = d.advance(3 * DT);
+      for (const b of barrierSpots) closest = Math.min(closest, Math.hypot(car.position.x - b.x, car.position.z - b.z));
+    }
+    return { finished: s.racers[0]!.finished, seconds: s.raceTime, closestM: closest, hits: s.racers[0]!.hitCount, hp: s.racers[0]!.health };
+  } finally {
+    session.dispose();
+  }
+}

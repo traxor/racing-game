@@ -60,6 +60,7 @@ export const CollisionGroup = {
   CAR: 4, // car chassis
   PROJECTILE: 8, // missiles
   TRIGGER: 16, // pickup boxes, boost pads (trigger shapes)
+  PROP: 32, // barriers (dynamic props): collide with cars, ground, walls and other props, never with wheel rays
 } as const;
 
 /** A position on the ground plus a facing direction. */
@@ -69,7 +70,20 @@ export interface Spot {
 }
 
 /** Every item a box can give (one entry per TUNING.weapons.items key). */
-export const ITEM_IDS = ["missile", "darts", "tailgunner", "hornet", "flares", "gatling", "ramplate", "rearguard"] as const;
+export const ITEM_IDS = [
+  "missile",
+  "darts",
+  "tailgunner",
+  "hornet",
+  "flares",
+  "gatling",
+  "ramplate",
+  "rearguard",
+  "oil",
+  "spikes",
+  "barrier",
+  "mine",
+] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
 /** Passed to gameplay objects so they can reach the rest of the game without importing RaceSession. */
@@ -104,7 +118,12 @@ export interface GameContext {
   flareAt(car: Car): void;
   /** 1-based race position of a car (slice: by track progress). */
   racePosition(car: Car): number;
+  /** `owner` drops a rear deployable behind it (sim event): oil, spikes and mine are ground hazards, the barrier a physics block. */
+  deploy(owner: Car, kind: DeployKind): void;
 }
+
+/** The rear deployables (the item ids whose press drops something on the road). */
+export type DeployKind = "oil" | "spikes" | "barrier" | "mine";
 
 // ---------------------------------------------------------------- racers
 

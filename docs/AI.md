@@ -73,6 +73,39 @@ where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg
 `hornetMinTargets`, `flareRangeM`, `flareCooldownS`, `gatlingStartDelayS`, `gatlingKeepS`, `gatlingRangeM`, `gatlingHeatStop`) and the difficulty rows (`reactionMs`, `aggression`, `itemPatienceS`).
 `Combat.counts.byItem` (presses per item), `counts.backward` and `counts.flares` are what the `ai:` scenarios read.
 
+## Deployables (`Combat`, `HazardAwareness`, `Tactics`; weapons v3 phase 5)
+
+Rear items on Secondary fire: oil, spikes, barrier, mine (they share the rear slot with Flares and the Rear guard).
+
+**Dropping** (`Combat.deployItem`, reaction time first): a racer (not a dummy or a wreck) is behind the bot within
+`deployRangeM` (lerp by `aggression`: easy 18 m, expert 30 m; at least `deployMinM`) with a lateral offset from it of at
+most `deployLineM` ("a similar line"). Where: oil and spikes want a braking zone (inside a corner or a turn-in within
+`deployCornerM` ahead) or a narrow road (`deployNarrowHalfM`); the barrier wants a straight (|steer| < `straightSteer`, no
+corner near); the mine goes at once. After `itemPatienceS` plus the reaction time any of them goes anyway. The leader keeps the
+item until a chaser shows up; a bot further back also unloads it at a racer within `deployFarM` behind after `deployHoldCapS`
+(so a held item does not sit for the whole race). The press is the Secondary button (`pressingSecondary`, shared with
+flares); `counts.deployed` and `counts.byItem[id]` count the drops.
+
+**Avoiding** (`HazardAwareness`, `WorldView` hazard arrays, `Tactics.addHazards`): the session fills the world view with
+every live hazard in track coordinates (a barrier every tick, as it moves; static ones once by id). A bot does not know
+a hazard at once: it must have been inside the see range (`TUNING.ai.hazards.seeRangeM`, lerp by aggression: easy 40 m,
+expert 130 m) for the reaction time plus an extra delay (`extraDelayS`: easy 0.5 s, expert 0), and some are missed outright
+until `closeNoticeM` (8 m: too late to steer round) with a chance `missChance` (easy 35%, expert 0) decided by a seeded
+hash of bot index and hazard id (no RNG, same outcome every run). A bot knows its own drops. Known hazards enter the
+Tactics scratch as stopped virtual cars (id `count + k`, the footprint of the hazard as extents: oil radius 3 m, mine
+2.5 m, spikes 0.3 x 2.5 m, barrier 2.5 x 0.8 m by its yaw to the road), so the existing path check (`evalSep`) and avoid
+search steer round them with no new logic. Oil, spikes and mines are "soft": never a follow lead, never an emergency, never a
+stopped car for the pull-out logic (the bot steers round and otherwise drives on, even through one if the road has no
+room). A barrier is hard, like a parked car (follow cap, overtake round it on either side: both sides are tried, and the
+pass is given up when a later-noticed neighbour blocks the chosen side). A bot that hits a barrier it missed recovers by
+the existing `Recovery` (unstuck / rejoin). Known limit: three barriers side by side across half the road with the middle
+one missed make a hard bot stop, creep and recover for about 80 s (the lap is still finished); a realistic single or
+double drop costs nothing.
+
+Checks: `ai: bots drop the rear deployables` (8 hard bots refilled with each: drops > 0), `bots steer round a known slick`
+(expert and hard: wheels never in the oil, centre at least 3.5 m from the slick, no spin; easy is reported: it drives
+through), `a bot gets past barriers and finishes the lap` (a row of three on the racing line, hard and easy finish).
+
 ## Checks
 
 | Suite (`npm run sim -- <filter>`) | Guards |
@@ -86,6 +119,7 @@ where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg
 | `ai: idle car on the grid` | one parked external car + 3 hard bots, 24 grid seeds on the oval (every one that used to jam) + 8 on Pinewood, started with the countdown like the server: every bot > 40 km/h at 8 s, no contact, no wreck |
 | `ai: combat`, `lone bot takes boxes and pads` | fires only with a lock (never at dummies or wrecks), boxes and pads taken |
 | `ai: pack race ...` (4 variants) | 8 bots: finish, contacts, pile-ups, overtakes, other grid seeds, items off control, determinism |
+| `ai: bots drop the rear deployables`, `steer round a known slick`, `gets past barriers` | see "Deployables" |
 | `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each roof item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet, Gatling: presses, hold ticks and hits all > 0); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
 | `perf: bot cost` | mean ms per bot per tick (fails above 1 ms; ~0.02 measured) |
 

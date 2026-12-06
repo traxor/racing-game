@@ -7,6 +7,7 @@ import type { Loadout, MountSlot, MountedItem } from "../weapons/loadout";
 import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
 import { pressDarts } from "../weapons/Darts";
+import { pressDeploy } from "../weapons/deploy";
 import { pressFlares } from "../weapons/flares";
 import { gatlingTick, resetGun } from "../weapons/gatling";
 import { HomingMissile } from "../weapons/HomingMissile";
@@ -81,6 +82,23 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   flares: def("flares", "Flares", "#fff0b0", {
     weight: (pos, total) => rollWeight("flares", pos, total),
     onPress: (ctx, owner, item) => pressFlares(ctx, owner, item),
+  }),
+  // Rear deployables (Secondary fire, one use): dropped behind the car by the session (race/GroundHazards.ts, weapons/Barrier.ts)
+  oil: def("oil", "Oil slick", "#6b6f7a", {
+    weight: (pos, total) => rollWeight("oil", pos, total),
+    onPress: (ctx, owner) => pressDeploy(ctx, owner, "oil"),
+  }),
+  spikes: def("spikes", "Spike strip", "#b8bcc4", {
+    weight: (pos, total) => rollWeight("spikes", pos, total),
+    onPress: (ctx, owner) => pressDeploy(ctx, owner, "spikes"),
+  }),
+  barrier: def("barrier", "Barrier", "#f2f2ee", {
+    weight: (pos, total) => rollWeight("barrier", pos, total),
+    onPress: (ctx, owner) => pressDeploy(ctx, owner, "barrier"),
+  }),
+  mine: def("mine", "Proximity mine", "#ff4a3a", {
+    weight: (pos, total) => rollWeight("mine", pos, total),
+    onPress: (ctx, owner) => pressDeploy(ctx, owner, "mine"),
   }),
   // Gatling cannon: hold Primary; the trigger, aim and rounds all run in `tick` (weapons/gatling.ts), the press and the
   // hold only say "the button is down this tick". It uses no charge on the press: charges are rounds.

@@ -34,6 +34,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   rounds; `weapons/gatling.ts`, `hitscan.ts`; replicated as firing flags + a batched `bulletHit` event, not per round),
   with visible roof mounts on the cars (`vehicle/carBody/mounts.ts`) and `effects/GunFx.ts` tracers/sparks. Bots use all
   of it. Bumper shields and deployables are next.
+- **Weapons v3 (`docs/WEAPONS.md`):** item boxes roll from a roster by race position; roof (Primary) missiles, darts, tail-gunner, hornet swarm, gatling, bumper shields (ram plate, rear guard), and rear deployables on Secondary: flares, oil slick, spike strip, barrier (physics prop), proximity mine (`race/GroundHazards.ts`, `weapons/Barrier.ts`; bots drop and avoid them, `docs/AI.md`).
 - **Gameplay:** procedural cars of four classes and a homing missile. Items come from item boxes into a per-car
   **loadout** (roof / front / rear mounts, `weapons/loadout.ts`; `ItemDef` in `pickups/ItemTypes.ts`, meta in
   `TUNING.weapons`): Primary fire (E/F/Ctrl, pad X) drives the roof item, Secondary fire (Q, pad B/LB) the rear item,
@@ -109,12 +110,12 @@ src/
                           RttFilter, testing/ (protocol bot clients and link simulation for netsim and server-side bots)
   server/                 GameServer (lobby), ServerRace (headless authoritative race), wsServer, validate, main
   race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish), RaceClock,
-                          CheckpointGates, InputQueue, drivers (names), Autopilot, DebugApi, grid (two-wide grid
+                          CheckpointGates, GroundHazards (oil/spikes/mines), InputQueue, drivers (names), Autopilot, DebugApi, grid (two-wide grid
                           order from gridSeed), botField (seeded bot names/classes/paints, count/difficulty sanitizers)
   ai/                     BotDriver (one bot's brain, own seeded RNG), RacingLine (min-curvature line per track),
                           SpeedProfile (per-class speed along the line), Controller (pure pursuit + pedals),
                           HumanModel (lag, noise, corner plans, mistakes), Perception (delayed traffic frames),
-                          Tactics (follow/overtake/defend/avoid), Recovery (state machine), Hazards (scenery/boundary
+                          Tactics (follow/overtake/defend/avoid), HazardAwareness (what a bot has seen on the road), Recovery (state machine), Hazards (scenery/boundary
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),

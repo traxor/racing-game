@@ -16,6 +16,7 @@ import { TUNING } from "../../config/tuning";
 import { formatTime } from "../menu/menuLogic";
 import { DamageDiagram, shieldCss } from "./DamageDiagram";
 import { Minimap } from "./Minimap";
+import type { HazardMark } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Checkpoint } from "../../track/TrackLayout";
 import type { ItemId, RacePhase, Spot } from "../../types";
@@ -74,6 +75,8 @@ export interface HudState {
   boundaryGlow: number;
   /** A homing projectile is aimed at the player and close: the side it comes from and its distance (m), else null. */
   incoming: { side: "front" | "left" | "right" | "rear"; distance: number } | null;
+  /** Live road hazards (oil, spikes, barriers, mines) for the minimap marks. */
+  hazards: readonly HazardMark[];
 }
 
 /** Static data for the minimap, given once at construction. Markers are read live every update. */
@@ -114,6 +117,10 @@ const ITEM_NAMES: Record<ItemId, string> = {
   gatling: "GATLING",
   ramplate: "RAM PLATE",
   rearguard: "REAR GUARD",
+  oil: "OIL",
+  spikes: "SPIKES",
+  barrier: "BARRIER",
+  mine: "MINE",
 };
 /** Colour and big mark of each roof item in the big slot (the Seeker has its icon instead of a mark). */
 const ITEM_STYLE: Record<ItemId, { color: string; mark: string }> = {
@@ -125,6 +132,10 @@ const ITEM_STYLE: Record<ItemId, { color: string; mark: string }> = {
   gatling: { color: "#ff9a3a", mark: "////" },
   ramplate: { color: "#c8ced6", mark: "" },
   rearguard: { color: "#9fb4c8", mark: "" },
+  oil: { color: "#8a8fa0", mark: "" },
+  spikes: { color: "#b8bcc4", mark: "" },
+  barrier: { color: "#f2f2ee", mark: "" },
+  mine: { color: "#ff4a3a", mark: "" },
 };
 const INCOMING_ARROW = { front: "\u25B2", left: "\u25C4", right: "\u25BA", rear: "\u25BC" } as const;
 
@@ -813,7 +824,7 @@ export class Hud {
     this.updateHealth(s);
     this.updateRaceFlow(s);
     this.updateWarnings(s);
-    this.minimap.update(s.nextCheckpoint, s.missedCheckpoint);
+    this.minimap.update(s.nextCheckpoint, s.missedCheckpoint, s.hazards);
 
     const fps = Math.round(s.fps);
     if (fps !== this.lastFps) {

@@ -25,12 +25,12 @@ export class ObstacleColliders {
     this.body = new PhysicsBody(this.node, PhysicsMotionType.STATIC, false, scene);
     const container = new PhysicsShapeContainer(scene);
     container.filterMembershipMask = CollisionGroup.WALL;
-    container.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE;
+    container.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
     this.container = container;
     const tag = (shape: PhysicsShape): void => {
       shape.material = { friction: 0.2, restitution: 0.1 };
       shape.filterMembershipMask = CollisionGroup.WALL;
-      shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE;
+      shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
       this.shapes.push(shape);
     };
     for (const o of obstacles) {

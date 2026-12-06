@@ -106,13 +106,20 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:rearguardGatlingFromBehind",
   "weapons:shieldExpires",
   "weapons:ramplateRam",
+  "weapons:oilSpinsCar",
+  "weapons:oilOwnerGrace",
+  "weapons:spikesPuncture",
+  "weapons:barrierBlocks",
+  "weapons:barrierDespawns",
+  "weapons:mineTriggers",
+  "weapons:hazardsExpire",
   "weapons:determinismAll",
 ];
 
 const D = TUNING.weapons;
 
 /** The state a determinism run compares: every car's pose, health, hit count and loadout. */
-function fingerprint(d: DebugApi, cars: number): string {
+function fingerprint(d: DebugApi, cars: number, session?: RaceSession): string {
   const s = d.snapshot();
   const out: unknown[] = [];
   for (let i = 0; i < cars; i++) {
@@ -120,6 +127,10 @@ function fingerprint(d: DebugApi, cars: number): string {
     out.push([c.pos.map((x) => Math.round(x * 1000)), c.health, c.hitCount, c.loadout.roof?.charges ?? -1, c.loadout.rear?.charges ?? -1, c.loadout.roof?.heat ?? -1, c.loadout.front?.hp ?? -1, c.loadout.rear?.hp ?? -1, c.wrecked]);
   }
   out.push(s.weapons);
+  if (session) {
+    out.push(session.hazards.list.map((h) => [h.id, h.kind, h.owner, Math.round(h.x * 100), Math.round(h.z * 100), Math.round(h.age * 100), h.uses, [...h.hits.entries()]]));
+    out.push(session.barrierList.map((b) => [b.id, b.position.asArray().map((x) => Math.round(x * 1000)), Math.round(b.age * 100)]));
+  }
   return JSON.stringify(out);
 }
 
@@ -577,10 +588,241 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     r.ok("nobody is wrecked", !ram.rammerWrecked && ram.target < MAXHP);
   });
 
-  // Every missile item fired in one scene, twice from a fresh session: identical end state.
+  // ---- the rear deployables -------------------------------------------------------------------------------------------
+
+  /** Position and heading of the spot `ahead` m along the straight (scene origin) and `lateral` m to the right. */
+  const spotOf = (session: RaceSession, ahead: number, lateral: number): { x: number; y: number; z: number; yaw: number } => {
+    const L = session.track.length;
+    const sp = session.track.spotAt((((30 + ahead) % L) + L) % L, lateral, 0);
+    return { x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading };
+  };
+
+  // A car at speed through an oil slick: the wheels inside it lose lateral grip (and bite). One side only yaws the car
+  // (straight: a small kick, turning: clearly more yaw than the control run), all four wheels make it slide wider.
+  await run("weapons:oilSpinsCar", async (r) => {
+    const pass = async (lateral: number | null, steer: number, steerFrom = 0) =>
+      withScene(ctx, 1, ({ d, place, session }) => {
+        place(0, 0, 0, "fwd", 30);
+        if (lateral !== null) session.hazards.spawn({ kind: "oil", owner: -1, ...spotOf(session, 22, lateral) });
+        const car = session.racers[0]!;
+        const h0 = car.heading;
+        let maxYaw = 0;
+        let maxSlip = 0;
+        let oiled = 0;
+        const yaws: number[] = [];
+        const slips: number[] = [];
+        for (let k = 0; k < 120; k++) {
+          d.setRacerInput(0, { throttle: 1, steer: k >= steerFrom ? steer : 0 });
+          d.advance(DT);
+          maxYaw = Math.max(maxYaw, Math.abs(car.yawRate));
+          maxSlip = Math.max(maxSlip, Math.abs(car.slipAngle));
+          oiled = Math.max(oiled, car.oil.filter((o) => o < 1).length);
+          yaws.push(car.yawRate);
+          slips.push(car.slipAngle);
+        }
+        return { yaws, slips, maxYaw, maxSlip, oiled, dHeading: car.heading - h0, hp: hp(d, 0) };
+      });
+    const norm = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+    const straightControl = await pass(null, 0);
+    const straightLeft = await pass(-3.5, 0);
+    const straightRight = await pass(3.5, 0);
+    r.range("control straight: no yaw at all", Math.abs(norm(straightControl.dHeading)), 0, 0.001);
+    r.equal("one side: the two left wheels were in oil", straightLeft.oiled, 2);
+    r.ok("one side, straight: a kick to the left", norm(straightLeft.dHeading) < -0.005, norm(straightLeft.dHeading).toFixed(4), "< -0.005");
+    r.ok("the other side kicks the other way", norm(straightRight.dHeading) > 0.005, norm(straightRight.dHeading).toFixed(4), "> 0.005");
+    r.equal("no damage from oil", straightLeft.hp, MAXHP);
+    const control = await pass(null, 0.3, 24);
+    const left = await pass(-3.5, 0.3, 24);
+    const right = await pass(3.5, 0.3, 24);
+    const all = await pass(0, 0.3, 24);
+    // deviation from the control run, tick by tick (the runs are identical until the first wheel meets the oil)
+    const dev = (a: number[], b: number[]): number => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i]!)), 0);
+    const yawDev = Math.max(dev(left.yaws, control.yaws), dev(right.yaws, control.yaws));
+    r.ok("turning: a one-sided slick changes the yaw rate by more than 0.1 rad/s", yawDev > 0.1, yawDev.toFixed(3), "> 0.1");
+    r.equal("all four wheels were in oil", all.oiled, 4);
+    const slipDev = dev(all.slips, control.slips);
+    const yawDevAll = dev(all.yaws, control.yaws);
+    r.ok("all four wheels: yaw and slip depart from the control", yawDevAll > 0.1 && slipDev > 0.005, `${yawDevAll.toFixed(3)} / ${slipDev.toFixed(4)}`, "yaw > 0.1, slip > 0.005");
+    r.ok("no oil on the control run", control.oiled === 0);
+  });
+
+  // The dropper drives over its own slick unharmed for 1.5 s; after that it is as slippery for the owner as for anyone.
+  await run("weapons:oilOwnerGrace", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      place(1, 150, 6);
+      // drop through the real item flow: the slick lands behind the car, the slot empties
+      place(0, 0, 0, "fwd", 0);
+      d.advance(0.3);
+      d.giveItemTo(0, "oil");
+      press(d, 0, "secondary");
+      const car = session.racers[0]!;
+      const list = session.hazards.list;
+      r.equal("one slick on the road", list.length, 1);
+      r.equal("owned by the dropper", list[0]?.owner, 0);
+      r.ok("the rear slot is empty", d.snapshot().racers[0]!.loadout.rear === null);
+      const behind = list[0] ? Math.hypot(list[0].x - car.position.x, list[0].z - car.position.z) : 99;
+      r.range("it lies behind the car (rear mount + dropBackM)", behind, 2.5, 6);
+      // the owner sitting in it: not affected inside the grace, affected after it
+      const h = list[0]!;
+      place(0, 0, 0, "fwd", 0);
+      d.teleportCar(0, h.x, h.z, h.yaw, 0);
+      d.advance(0.5);
+      r.ok("inside the grace the owner's wheels are untouched", car.oil.every((o) => o === 1), car.oil.join("/"), "1/1/1/1");
+      d.advance(1.2);
+      r.ok("after the grace the owner slips too", car.oil.every((o) => o < 1), car.oil.join("/"), `all ${D.oil.gripMul}`);
+      r.range("with the tuned multiplier", car.oil[0], D.oil.gripMul - 1e-6, D.oil.gripMul + 1e-6);
+    });
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      place(0, 0, 0);
+      place(1, 150, 6);
+      const here = spotOf(session, 0, 0);
+      session.hazards.spawn({ kind: "oil", owner: 1, ...here });
+      d.advance(0.3);
+      r.ok("a car that is not the owner is affected at once", session.racers[0]!.oil.every((o) => o < 1), session.racers[0]!.oil.join("/"), "all < 1");
+    });
+  });
+
+  // A strip across the right wheels only punctures exactly those two wheels (once each); three cars use it up.
+  await run("weapons:spikesPuncture", async (r) => {
+    await withScene(ctx, 1, ({ d, place, session }) => {
+      place(0, -12, 0, "fwd", 20);
+      session.hazards.spawn({ kind: "spikes", owner: -1, ...spotOf(session, 0, 3.2) });
+      session.captureNet();
+      d.advance(2);
+      const dmg = d.snapshot().racers[0]!.damage;
+      r.ok("front-right and rear-right took the spikes", dmg.fr >= D.spikes.wheelDamage - 1 && dmg.rr >= D.spikes.wheelDamage - 1, `${dmg.fr}/${dmg.rr}`, `>= ${D.spikes.wheelDamage - 1}`);
+      r.equal("the left wheels did not", dmg.fl + dmg.rl, 0);
+      r.range("about 3 HP per wheel", MAXHP - hp(d, 0), 2 * D.spikes.hpPerWheel - 1, 2 * D.spikes.hpPerWheel + 2);
+      const punctures = session.captureNet().events.filter((e) => e.type === "puncture");
+      r.equal("one puncture event per wheel", punctures.length, 2);
+      r.equal("the strip stays for the next car", session.hazards.list.length, 1);
+    });
+    await withScene(ctx, 4, ({ d, place, session }) => {
+      for (let i = 1; i < 4; i++) place(i, 120 + 30 * i, 6);
+      session.hazards.spawn({ kind: "spikes", owner: -1, ...spotOf(session, 0, 0) });
+      session.captureNet();
+      const worn = (i: number): number => {
+        const x = d.snapshot().racers[i]!.damage;
+        return x.fl + x.fr + x.rl + x.rr;
+      };
+      for (let i = 0; i < 3; i++) {
+        place(i, -12, 0, "fwd", 20);
+        d.advance(1);
+        r.ok(`car ${i} had all four wheels punctured`, worn(i) >= 4 * (D.spikes.wheelDamage - 1), String(worn(i)), `>= ${4 * (D.spikes.wheelDamage - 1)}`);
+      }
+      r.equal("the strip counts three cars", session.hazards.list[0]?.uses ?? -1, 3);
+      d.advance(D.spikes.retireDelayS + 0.3);
+      r.equal("and is gone after the third", session.hazards.list.length, 0);
+      place(3, -12, 0, "fwd", 20);
+      d.advance(1);
+      r.equal("a fourth car is unharmed", worn(3), 0);
+      r.equal("twelve puncture events in all", session.captureNet().events.filter((e) => e.type === "puncture").length, 12);
+    });
+  });
+
+  // A car rams a dropped barrier: it is slowed or deflected, takes crash damage, and the block is knocked about.
+  await run("weapons:barrierBlocks", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      place(1, 0, 0);
+      d.advance(0.2);
+      session.deploy(session.racers[1]!, "barrier");
+      place(1, 200, 6);
+      place(0, -28, 0, "fwd", 38);
+      d.advance(0.2);
+      const b = session.barrierList[0];
+      r.equal("a barrier is on the road", session.barrierList.length, 1);
+      if (!b) return;
+      const x0 = b.position.x;
+      const z0 = b.position.z;
+      const car = session.racers[0]!;
+      let minSpeed = 99;
+      for (let k = 0; k < 240; k++) {
+        d.setRacerInput(0, { throttle: 1 });
+        d.advance(DT);
+        minSpeed = Math.min(minSpeed, car.forwardSpeed);
+      }
+      const maxDev = Math.hypot(b.position.x - x0, b.position.z - z0);
+      r.ok("the car was slowed or stopped by the block", minSpeed < 38 * 0.85, minSpeed.toFixed(2), "< 32.3 (38 m/s in; a 400 kg block is shoved, not a wall)");
+      r.ok("it took crash damage", MAXHP - hp(d, 0) > 0.5, (MAXHP - hp(d, 0)).toFixed(2), "> 0.5");
+      r.ok("the barrier was shoved", maxDev > 1, maxDev.toFixed(2), "> 1 m");
+      r.ok("the barrier is still a live prop", session.barrierList.length === 1 && Number.isFinite(b.position.y));
+      r.ok("it neither fell through nor took off", Math.abs(b.position.y - spotOf(session, 0, 0).y) < 3, b.position.y.toFixed(2), "near the road");
+      r.ok("nobody is wrecked", !d.snapshot().racers[0]!.wrecked);
+    });
+  });
+
+  // The barrier is gone after its 20 s.
+  await run("weapons:barrierDespawns", async (r) => {
+    await withScene(ctx, 1, ({ d, place, session }) => {
+      place(0, 0, 0);
+      d.advance(0.2);
+      session.deploy(session.racers[0]!, "barrier");
+      place(0, 100, 6);
+      d.advance(0.2);
+      r.equal("one barrier", session.barrierList.length, 1);
+      r.ok("its pose is in the snapshot", session.captureNet().hazards.some((h) => h.k === "barrier" && h.q !== undefined));
+      d.advance(D.barrier.ttl - 1);
+      r.equal("still there a second before", session.barrierList.length, 1);
+      d.advance(1.5);
+      r.equal("gone after 20 s", session.barrierList.length, 0);
+      r.equal("and off the wire", session.captureNet().hazards.length, 0);
+    });
+  });
+
+  // A mine is inert for 1 s, then goes off for a car inside 2.5 m (not outside), costing about 25 HP and sending it up.
+  await run("weapons:mineTriggers", async (r) => {
+    await withScene(ctx, 1, ({ d, place, session }) => {
+      session.hazards.spawn({ kind: "mine", owner: -1, ...spotOf(session, 30, 0) });
+      place(0, 27.8, 0); // 2.2 m short of the mine: inside the trigger, but it is not armed yet
+      d.advance(0.5);
+      r.equal("not armed: the mine is still there", session.hazards.list.length, 1);
+      r.equal("no damage", hp(d, 0), MAXHP);
+      place(0, 26.7, 0); // 3.3 m: outside the radius
+      d.advance(1.5);
+      r.equal("armed, car outside the radius: nothing", session.hazards.list.length, 1);
+      session.captureNet();
+      place(0, 27.8, 0);
+      const y0 = session.racers[0]!.position.y;
+      let maxUp = 0;
+      for (let k = 0; k < 60; k++) {
+        d.advance(DT);
+        maxUp = Math.max(maxUp, session.racers[0]!.position.y - y0);
+      }
+      r.equal("armed, car inside the radius: it went off", session.hazards.list.length, 0);
+      const lost = MAXHP - hp(d, 0);
+      r.range("about 25 HP", lost, D.mine.hp * 0.6, D.mine.hp * 1.6);
+      r.ok("the blast threw the car up", maxUp > 0.15, maxUp.toFixed(2), "> 0.15 m");
+      r.ok("an explosion event went out", session.captureNet().events.some((e) => e.type === "explosion"));
+    });
+  });
+
+  // Oil 18 s, spikes 15 s, mine 30 s; the list is capped; a dropped item lands as an owned hazard.
+  await run("weapons:hazardsExpire", async (r) => {
+    await withScene(ctx, 1, ({ d, place, session }) => {
+      place(0, 100, 6);
+      const kinds = (): string => session.hazards.list.map((h) => h.kind).sort().join(",");
+      session.hazards.spawn({ kind: "oil", owner: -1, ...spotOf(session, 0, 0) });
+      session.hazards.spawn({ kind: "spikes", owner: -1, ...spotOf(session, 10, 0) });
+      session.hazards.spawn({ kind: "mine", owner: -1, ...spotOf(session, 20, 0) });
+      d.advance(D.spikes.ttl - 0.5);
+      r.equal("all three just before the spikes end", kinds(), "mine,oil,spikes");
+      d.advance(1);
+      r.equal("the spikes are gone at 15 s", kinds(), "mine,oil");
+      d.advance(D.oil.ttl - D.spikes.ttl);
+      r.equal("the oil is gone at 18 s", kinds(), "mine");
+      d.advance(D.mine.ttl - D.oil.ttl + 0.2);
+      r.equal("the mine is gone at 30 s", kinds(), "");
+      for (let i = 0; i < D.hazards.cap + 6; i++) session.hazards.spawn({ kind: "oil", owner: -1, ...spotOf(session, 50 + i, 0) });
+      r.equal("the list is capped", session.hazards.list.length, D.hazards.cap);
+      r.ok("the oldest were dropped", session.hazards.list.every((h) => h.id > 6));
+    });
+  });
+
+  // Every item (missiles and deployables) used in one scene, twice from a fresh session: identical end state.
   await run("weapons:determinismAll", async (r) => {
     const once = (): Promise<string> =>
-      withScene(ctx, 5, ({ d, place }) => {
+      withScene(ctx, 6, ({ d, place, session }) => {
+        place(5, -60, 3, "fwd", 14);
         place(0, 0, -6);
         place(1, 20, 5);
         place(2, 45, -3);
@@ -597,12 +839,16 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
         d.giveItemTo(1, "ramplate");
         d.giveItemTo(3, "ramplate");
         d.giveItemTo(0, "rearguard");
+        d.giveItemTo(1, "oil");
+        d.giveItemTo(3, "barrier");
+        d.giveItemTo(4, "spikes");
+        d.giveItemTo(5, "mine");
         for (const i of [0, 1, 2, 3]) d.pressUseItem(i, "primary");
-        d.pressUseItem(2, "secondary");
+        for (const i of [1, 2, 3, 4, 5]) d.pressUseItem(i, "secondary");
         d.advance(0.4);
         for (const i of [0, 1, 3]) d.pressUseItem(i, "primary");
         d.advance(4);
-        return fingerprint(d, 5);
+        return fingerprint(d, 6, session);
       });
     const a = await once();
     const b = await once();

@@ -14,7 +14,7 @@ import type { RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { DamagePart } from "../vehicle/Damage";
-import { runFire, runFlareDefense, runItemPack, runLoneItems } from "./aiCombatScenarios";
+import { runBarrierLap, runFire, runFlareDefense, runItemPack, runLoneItems, runOilAvoid } from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
 import { runRecovery } from "./aiRecoveryScenarios";
@@ -786,6 +786,9 @@ export const AI_SCENARIO_NAMES = [
   "ai: damaged cars (pinewood-ridge)",
   "ai: combat (fire with a lock, never without)",
   "ai: weapons v3 items (bots use every missile item in a pack race)",
+  "ai: bots drop the rear deployables (pack race)",
+  "ai: bots steer round a known slick (hard and expert)",
+  "ai: a bot gets past barriers and finishes the lap",
   "ai: flares against an incoming Seeker",
   "ai: lone bot takes boxes and pads (test-oval)",
   "ai: pack race (8 bots, every map)",
@@ -1136,6 +1139,33 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
         rec.range("gatling: the bots held Primary (ticks)", r.holdTicks, 1, 1e9, 0);
         rec.range("gatling: the rounds hit cars (direct hits)", r.hits, 1, 1e9, 0);
       }
+    }
+  });
+  await guard("ai: bots drop the rear deployables (pack race)", async (rec) => {
+    for (const item of ["oil", "spikes", "barrier", "mine"] as const) {
+      const r = await runItemPack(ctx, item, 90);
+      table.push(`  deploy ${item.padEnd(8)} 8 hard bots, ${r.seconds} s: bot drops ${r.used}`);
+      rec.range(`${item}: the bots dropped it (drops in ${r.seconds} s)`, r.used, 1, 1e9, 0);
+    }
+  });
+  await guard("ai: bots steer round a known slick (hard and expert)", async (rec) => {
+    for (const diff of ["expert", "hard", "easy"] as const) {
+      const r = await runOilAvoid(ctx, diff);
+      table.push(
+        `  slick ${diff.padEnd(7)} on the line 110 m ahead: wheels in oil ${r.touched}  clearance ${f(r.clearanceM, 1)} m  max slip ${f(r.maxSlip, 2)} rad  avoids ${r.avoids}  decisions with a hazard ${r.hazardDecisions}`,
+      );
+      if (diff === "easy") continue;
+      rec.ok(`${diff}: never in the oil`, !r.touched, String(r.touched), "false");
+      rec.range(`${diff}: passes the slick centre at least this far (m)`, r.clearanceM, 3.5, 1e9, 1);
+      rec.range(`${diff}: no spin (max body slip, rad)`, r.maxSlip, 0, 0.35);
+      rec.range(`${diff}: the avoid logic ran`, r.hazardDecisions, 1, 1e9, 0);
+    }
+  });
+  await guard("ai: a bot gets past barriers and finishes the lap", async (rec) => {
+    for (const diff of ["hard", "easy"] as const) {
+      const r = await runBarrierLap(ctx, diff, 3);
+      table.push(`  barriers ${diff.padEnd(7)} row of 3 on the line: lap ${r.finished ? f(r.seconds, 1) + " s" : "NOT finished"}  closest ${f(r.closestM, 1)} m  hits ${r.hits}  hp ${f(r.hp, 0)}`);
+      rec.ok(`${diff}: finished the lap`, r.finished, String(r.finished), "true");
     }
   });
   await guard("ai: flares against an incoming Seeker", async (rec) => {

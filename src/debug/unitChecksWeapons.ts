@@ -31,6 +31,13 @@ import { mountPoints } from "../vehicle/carBody/profiles";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
 import { isRam, ramSplit } from "../weapons/ram";
 import { rollWeight } from "../weapons/rollWeights";
+import { GroundHazards, hazardAffects, oilRadiusAt, pointInDisc, pointInRect, segmentHitsDisc, segmentHitsRect } from "../race/GroundHazards";
+import type { HazardCar, HazardEvent } from "../race/GroundHazards";
+import { blendHazards } from "../net/Interpolator";
+import { HazardAwareness, hash01 } from "../ai/HazardAwareness";
+import type { BotSkill } from "../ai/types";
+import { NET_HAZARD_KINDS, isNetHazard } from "../net/protocol";
+import type { NetHazard, NetSnapshot } from "../net/protocol";
 import type { Weapon } from "../weapons/Weapon";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -288,7 +295,7 @@ function rollChecks(r: UnitRecorder): void {
   roofFull.loadout.roof!.charges = 1; // below the cap of 3: more darts can still be picked up
   const seen = new Set<string>();
   for (let i = 0; i < 20; i++) seen.add(rollItem(ctxAt([roofFull], 1, () => (i + 0.5) / 20), roofFull) ?? "null");
-  r.eq("roll: darts below the cap: only more darts and the empty bumper mounts' items can roll", [...seen].sort(), ["darts", "flares", "ramplate", "rearguard"]);
+  r.eq("roll: darts below the cap: only more darts and the empty bumper mounts' items can roll", [...seen].sort(), ["barrier", "darts", "flares", "mine", "oil", "ramplate", "rearguard", "spikes"]);
   r.eq(
     "item defs carry the meta",
     ITEM_IDS.map((id) => [ITEMS[id].slot, ITEMS[id].button, ITEMS[id].charges, ITEMS[id].maxCharges]),
@@ -301,6 +308,10 @@ function rollChecks(r: UnitRecorder): void {
       ["roof", "primary", 80, 120], // gatling (phase 3): rounds
       ["front", "none", 1, 1], // ram plate (phase 4): passive shield
       ["rear", "none", 1, 1], // rear guard
+      ["rear", "secondary", 1, 1], // oil (phase 5)
+      ["rear", "secondary", 1, 1], // spikes
+      ["rear", "secondary", 1, 1], // barrier
+      ["rear", "secondary", 1, 1], // mine
     ],
   );
   r.eq("every item id has a def and a roll row", ITEM_IDS.every((id) => ITEMS[id].id === id && TUNING.weapons.roll[id] !== undefined), true);
@@ -728,6 +739,201 @@ function gatlingProtocolChecks(r: UnitRecorder): void {
   r.ok("at the cap a gatling box is refused", !canAccept(l, "gatling") || l.roof!.charges < TUNING.weapons.items.gatling.maxCharges);
 }
 
+/** A fake car for the hazard pass: four wheels `half` m either side of (x, z), `base` m apart, all grounded. */
+function hazardCar(index: number, x: number, z: number, half = 0.9, base = 2.7): HazardCar {
+  return {
+    index,
+    wrecked: false,
+    x,
+    y: 0,
+    z,
+    grounded: [true, true, true, true],
+    wx: [x - half, x + half, x - half, x + half],
+    wy: [0, 0, 0, 0],
+    wz: [z + base / 2, z + base / 2, z - base / 2, z - base / 2],
+    oil: [1, 1, 1, 1],
+  };
+}
+
+function hazardChecks(r: UnitRecorder): void {
+  const W = TUNING.weapons;
+  // geometry
+  r.ok("disc: inside / outside", pointInDisc(1, 1, 0, 0, 2) && !pointInDisc(2, 2, 0, 0, 2));
+  r.ok("swept disc: a segment that jumps across it still hits", segmentHitsDisc(-10, 0, 10, 0, 0, 0.5, 1) && !segmentHitsDisc(-10, 3, 10, 3, 0, 0.5, 1));
+  // heading 0 = +z: along = z, across = x
+  r.ok("rect: inside along 0.3 / across 2.5", pointInRect(2.4, 0.29, 0, 0, 0, 0.3, 2.5) && !pointInRect(2.6, 0, 0, 0, 0, 0.3, 2.5) && !pointInRect(0, 0.4, 0, 0, 0, 0.3, 2.5));
+
+  r.ok("rect: rotated by 90 degrees the long side lies along x", pointInRect(2.4, 0.2, 0, 0, Math.PI / 2, 2.5, 0.3) && !pointInRect(0.2, 2.4, 0, 0, Math.PI / 2, 2.5, 0.3));
+  r.ok("swept rect: a 20 m step over a 0.6 m strip hits", segmentHitsRect(0, -10, 0, 10, 0, 0, 0, 0.3, 2.5) && !segmentHitsRect(5, -10, 5, 10, 0, 0, 0, 0.3, 2.5));
+  r.ok("swept rect: a segment ending short of the strip misses", !segmentHitsRect(0, -10, 0, -0.5, 0, 0, 0, 0.3, 2.5));
+  // owner grace and the oil spread
+  r.ok("owner grace: the owner is spared 1.5 s, others never", !hazardAffects({ owner: 2, age: 1 }, 2) && hazardAffects({ owner: 2, age: 1.6 }, 2) && hazardAffects({ owner: 2, age: 0 }, 3));
+  r.ok("oil spreads in over spreadS", Math.abs(oilRadiusAt({ radius: 3, age: W.oil.spreadS / 2 }) - 1.5) < 1e-9 && oilRadiusAt({ radius: 3, age: 5 }) === 3);
+
+  // per-wheel oil multipliers: a disc covering the left wheels only
+  const hz = new GroundHazards();
+  const ev: HazardEvent[] = [];
+  hz.spawn({ kind: "oil", owner: -1, x: -3.5, y: 0, z: 0, yaw: 0 });
+  hz.step(1);
+  const c = hazardCar(0, 0, 0);
+  hz.process([c], ev);
+  r.eq("oil: only the left wheels are slick", c.oil, [W.oil.gripMul, 1, W.oil.gripMul, 1]);
+  const c2 = hazardCar(0, 0, 0);
+  c2.grounded[0] = false;
+  hz.process([c2], ev);
+  r.eq("oil: a wheel in the air is not slick", c2.oil, [1, 1, W.oil.gripMul, 1]);
+  const c3 = hazardCar(0, 40, 0);
+  hz.process([c3], ev);
+  r.eq("oil: far away, nothing", c3.oil, [1, 1, 1, 1]);
+  hz.spawn({ kind: "oil", owner: -1, x: 3.5, y: 0, z: 0, yaw: 0 });
+  hz.step(1);
+  const c4 = hazardCar(0, 0, 0);
+  hz.process([c4], ev);
+  r.eq("oil: two slicks, all four wheels, the multiplier does not stack", c4.oil, [W.oil.gripMul, W.oil.gripMul, W.oil.gripMul, W.oil.gripMul]);
+  const own = new GroundHazards();
+  own.spawn({ kind: "oil", owner: 0, x: 0, y: 0, z: 0, yaw: 0 });
+  own.step(W.oil.spreadS + 0.1);
+  const co = hazardCar(0, 0, 0);
+  own.process([co], ev);
+  r.eq("oil: the owner inside the grace is untouched", co.oil, [1, 1, 1, 1]);
+  own.step(W.hazards.ownerGraceS);
+  own.process([co], ev);
+  r.eq("oil: after the grace the owner is slick", co.oil, [W.oil.gripMul, W.oil.gripMul, W.oil.gripMul, W.oil.gripMul]);
+
+  // ttl expiry and the cap
+  const t = new GroundHazards();
+  t.spawn({ kind: "oil", owner: -1, x: 0, y: 0, z: 0, yaw: 0 });
+  t.step(W.oil.ttl - 0.1);
+  const aliveBefore = t.list.length;
+  t.step(0.2);
+  r.eq("oil expires at its ttl", [aliveBefore, t.list.length], [1, 0]);
+  const cap = new GroundHazards();
+  const ids: number[] = [];
+  for (let i = 0; i < W.hazards.cap + 5; i++) ids.push(cap.spawn({ kind: "oil", owner: -1, x: i, y: 0, z: 0, yaw: 0 }).id);
+  r.eq("the list is capped and the oldest are dropped", [cap.list.length, cap.list[0]!.id], [W.hazards.cap, ids[5]]);
+
+  // spikes: first contact per wheel per car, 3 cars use the strip up
+  const sp = new GroundHazards();
+  const strip = sp.spawn({ kind: "spikes", owner: -1, x: 0, y: 0, z: 0, yaw: 0 });
+  // the car rolls through the strip in 0.5 m steps along +z; its right wheels (x = +0.9) are on the strip (across +-2.5), its left wheels too
+  const roll = (idx: number, x: number): number[] => {
+    const wheels = new Set<number>();
+    let events = 0;
+    let prevHits = 0;
+    for (let z = -6; z <= 6; z += 0.5) {
+      const out: HazardEvent[] = [];
+      sp.process([hazardCar(idx, x, z)], out);
+      for (const e of out) if (e.type === "puncture") {
+        wheels.add(e.wheel);
+        events++;
+      }
+      prevHits = events;
+    }
+    void prevHits;
+    return [wheels.size, events];
+  };
+  r.eq("spikes: a car across the strip punctures its four wheels once each", roll(0, 0), [4, 4]);
+  r.eq("spikes: driving back and forth over it again does nothing for the same car", roll(0, 0), [0, 0]);
+  r.eq("spikes: a car beside the strip is untouched", roll(1, 5), [0, 0]);
+  r.eq("spikes: one half only (right wheels): exactly two wheels", roll(1, 3.2), [2, 2]);
+  r.eq("spikes: use count", strip.uses, 2);
+  const third = roll(2, 0);
+  r.eq("spikes: the third car is punctured and uses it up", [third, strip.uses, Number.isFinite(strip.retireIn)], [[4, 4], 3, true]);
+  r.eq("spikes: a fourth car is spared", roll(3, 0), [0, 0]);
+  sp.step(W.spikes.retireDelayS + 0.1);
+  r.eq("spikes: the strip is removed a moment after the third car", sp.list.length, 0);
+  // a fast car: 20 m between two ticks must not tunnel
+  const fast = new GroundHazards();
+  fast.spawn({ kind: "spikes", owner: -1, x: 0, y: 0, z: 0, yaw: 0 });
+  const o1: HazardEvent[] = [];
+  fast.process([hazardCar(0, 0, -1.4)], o1);
+  fast.process([hazardCar(0, 0, 1.4)], o1);
+  r.eq("spikes: a 2.8 m step that jumps over the 0.6 m strip still punctures", o1.length, 4);
+
+  // mines: arming, radius, owner
+  const m = new GroundHazards();
+  m.spawn({ kind: "mine", owner: 5, x: 0, y: 0, z: 0, yaw: 0 });
+  const mo: HazardEvent[] = [];
+  const near = hazardCar(0, 2.4, 0);
+  m.process([near], mo);
+  r.eq("mine: not armed yet", mo.length, 0);
+  m.step(W.mine.armS + 0.01);
+  m.process([hazardCar(0, 2.6, 0)], mo);
+  r.eq("mine: armed, but a car at 2.6 m is outside", mo.length, 0);
+  m.process([near], mo);
+  r.eq("mine: armed, a car at 2.4 m sets it off (and it is used up)", [mo.map((e) => e.type), m.list.length], [["mine"], 0]);
+  const m2 = new GroundHazards();
+  m2.spawn({ kind: "mine", owner: 0, x: 0, y: 0, z: 0, yaw: 0 });
+  m2.step(W.mine.armS + 0.1);
+  const mo2: HazardEvent[] = [];
+  m2.process([hazardCar(0, 0, 0)], mo2);
+  r.eq("mine: the owner inside the grace does not trigger it", mo2.length, 0);
+  m2.step(W.hazards.ownerGraceS);
+  m2.process([hazardCar(0, 0, 0)], mo2);
+  r.eq("mine: after the grace it does", mo2.length, 1);
+
+  // roll weights
+  for (const id of ["oil", "spikes", "barrier", "mine"] as const) {
+    r.ok(`${id}: positive roll weight at both ends`, rollWeight(id, 1, 8) > 0 && rollWeight(id, 8, 8) > 0);
+  }
+}
+
+function hazardProtocolChecks(r: UnitRecorder): void {
+  const hazards: NetHazard[] = [
+    { id: 1, k: "oil", p: [1, 0, 2], yaw: 0.5, ttl: 12, ag: 6 },
+    { id: 2, k: "barrier", p: [3, 0.45, 4], yaw: 1, q: [0, 0.38, 0, 0.92] },
+    { id: 3, k: "mine", p: [5, 0, 6], yaw: 0, ttl: 20, ag: 0.5 },
+  ];
+  const msg = {
+    type: "snapshot",
+    hazards,
+    events: [
+      { type: "deploy", tick: 3, car: 1, k: "oil" },
+      { type: "puncture", tick: 4, car: 2, wheel: 3 },
+    ],
+  };
+  const back = decode(JSON.stringify(msg)) as unknown as typeof msg;
+  r.eq("hazards, deploy and puncture survive the wire", back, msg);
+  r.ok("every well-formed hazard passes isNetHazard", hazards.every(isNetHazard));
+  r.ok("unknown kind, bad position or a quaternion on an oil slick are refused", !isNetHazard({ id: 1, k: "napalm", p: [0, 0, 0], yaw: 0 }) && !isNetHazard({ id: 1, k: "oil", p: [0, 0], yaw: 0 }) && !isNetHazard({ id: 1, k: "oil", p: [0, 0, NaN], yaw: 0 }) && !isNetHazard({ id: 1, k: "oil", p: [0, 0, 0], yaw: 0, q: [0, 0, 0, 1] }) && !isNetHazard(null) && !isNetHazard({ id: 1.5, k: "oil", p: [0, 0, 0], yaw: 0 }));
+  r.eq("the wire kinds", NET_HAZARD_KINDS, ["oil", "spikes", "mine", "barrier"]);
+  // interpolation: the barrier blends by id, statics stay
+  const snap = (tick: number, bx: number): NetSnapshot => ({ tick, hazards: [hazards[0]!, { id: 2, k: "barrier", p: [bx, 0.45, 4], yaw: 1, q: [0, 0, 0, 1] }] }) as unknown as NetSnapshot;
+  const mid = blendHazards({ a: snap(10, 0), b: snap(12, 2), t: 0.5, extrap: 0 });
+  r.eq("barrier is interpolated, oil is not", [mid[0]!.p, mid[1]!.p[0]], [[1, 0, 2], 1]);
+  const far = blendHazards({ a: snap(10, 0), b: snap(12, 500), t: 0.5, extrap: 0 });
+  r.eq("a teleporting barrier stays", far[1]!.p[0], 0);
+  const alone = blendHazards({ a: snap(10, 0), b: null, t: 0, extrap: 0 });
+  r.eq("without a next snapshot the list is the newest one", alone.length, 2);
+}
+
+function awarenessChecks(r: UnitRecorder): void {
+  const H = TUNING.ai.hazards;
+  const dt = TUNING.sim.fixedDt;
+  const skill = (aggression: number): BotSkill => ({ aggression }) as BotSkill;
+  r.ok("hash01: deterministic, in [0, 1), differs per id", hash01(3, 1) === hash01(3, 1) && hash01(3, 1) >= 0 && hash01(3, 1) < 1 && hash01(3, 1) !== hash01(4, 1));
+  // find ids that are never / always missed by an easy bot
+  let seen = -1;
+  let missed = -1;
+  for (let id = 1; id < 400 && (seen < 0 || missed < 0); id++) {
+    if (hash01(id, 2) < H.missChance[0]!) missed = missed < 0 ? id : missed;
+    else seen = seen < 0 ? id : seen;
+  }
+  const a = new HazardAwareness(2);
+  r.ok("out of the see range: not known", !a.knows(seen, -1, H.seeRangeM[0]! + 5, 0, skill(0), 10, dt));
+  r.ok("in range: not known before the reaction time", !a.knows(seen, -1, 30, 1, skill(0), 10, dt));
+  const extra = Math.round(H.extraDelayS[0]! / dt);
+  r.ok("known once the reaction time and the easy extra delay have passed", a.knows(seen, -1, 30, 1 + 10 + extra, skill(0), 10, dt));
+  r.ok("a missed hazard is not known at 30 m even much later", !a.knows(missed, -1, 30, 5000, skill(0), 10, dt));
+  r.ok("... but is at the close-notice distance", a.knows(missed, -1, H.closeNoticeM - 1, 5001, skill(0), 10, dt));
+  r.ok("an expert (aggression 1) never misses and has no extra delay", new HazardAwareness(2).knows(missed, -1, 100, 12, skill(1), 10, dt) === false && new HazardAwareness(2).knows(missed, -1, 100, 10, skill(1), 10, dt) === false);
+  const b = new HazardAwareness(2);
+  b.knows(missed, -1, 100, 0, skill(1), 10, dt);
+  r.ok("... after the reaction time the expert knows it at 100 m", b.knows(missed, -1, 100, 10, skill(1), 10, dt));
+  r.ok("a bot always knows its own drop", new HazardAwareness(2).knows(missed, 2, 20, 0, skill(0), 10, dt));
+  r.ok("a hazard behind the bot is forgotten", !b.knows(missed, -1, -(H.passedM + 1), 20, skill(1), 10, dt));
+}
+
 export function weaponsSuites(): UnitSuite[] {
   return [
     { name: "unit: weapons loadout", run: loadoutChecks },
@@ -744,5 +950,8 @@ export function weaponsSuites(): UnitSuite[] {
     { name: "unit: gatling trigger, heat and turret slew", run: gatlingStepChecks },
     { name: "unit: gatling aim, line of sight and mounts", run: gatlingAimChecks },
     { name: "unit: gatling protocol", run: gatlingProtocolChecks },
+    { name: "unit: hazards (oil, spikes, mine, caps, grace)", run: hazardChecks },
+    { name: "unit: hazards protocol and interpolation", run: hazardProtocolChecks },
+    { name: "unit: bot hazard awareness", run: awarenessChecks },
   ];
 }

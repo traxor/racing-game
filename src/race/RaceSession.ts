@@ -19,6 +19,8 @@ import { createEnvironment } from "../effects/Environment";
 import { CarReflectionProbe } from "../effects/CarReflectionProbe";
 import type { Environment } from "../effects/Environment";
 import { Particles } from "../effects/Particles";
+import { HazardFx, buildBarrierMesh } from "../effects/HazardFx";
+import type { HazardView } from "../effects/HazardFx";
 import { SkidMarks } from "../effects/SkidMarks";
 import { PostProcessing } from "../effects/PostProcessing";
 import { applyRenderScale } from "../effects/RenderScale";
@@ -31,7 +33,7 @@ import type { Scenery } from "../scenery/Scenery";
 import { Track } from "../track/Track";
 import { NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
-import type { DebugApi, GameContext, InputState, RacerSpec, ResetOptions, Spot } from "../types";
+import type { DebugApi, DeployKind, GameContext, InputState, RacerSpec, ResetOptions, Spot } from "../types";
 import { Hud } from "../ui/hud/Hud";
 import type { HudOptions } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
@@ -42,7 +44,12 @@ import type { Weapon } from "../weapons/Weapon";
 import { CheckpointGates } from "./CheckpointGates";
 import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
-import { Traffic } from "../ai/Perception";
+import { HZ_BARRIER, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
+import type { HazardInput } from "../ai/Perception";
+import { GroundHazards } from "./GroundHazards";
+import type { HazardCar, HazardEvent } from "./GroundHazards";
+import { Barrier } from "../weapons/Barrier";
+import { dropPoint, mineBlast } from "../weapons/deploy";
 import type { BotRaceView } from "../ai/types";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import { createDebugApi } from "./DebugApi";
@@ -53,9 +60,9 @@ import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
 import type { RaceCarState } from "./RaceManager";
-import type { NetCar, NetEvent, NetProjectile, NetSnapshot } from "../net/protocol";
+import type { NetCar, NetEvent, NetHazard, NetProjectile, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource } from "../net/replica";
-import { TELEPORT_DISTANCE, blendCar, blendClock, blendProjectiles, bracketSnapshots } from "../net/Interpolator";
+import { TELEPORT_DISTANCE, blendCar, blendClock, blendHazards, blendProjectiles, bracketSnapshots } from "../net/Interpolator";
 import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { MissileVisual } from "../weapons/MissileVisual";
@@ -180,6 +187,14 @@ export class RaceSession implements GameContext {
   private tickCount = 0;
   private rngFn: () => number = mulberry32(TUNING.sim.rngSeed);
   private weapons: Weapon[] = [];
+  /** Rear deployables on the road: oil, spikes and mines as pure data; barriers as physics bodies (see race/GroundHazards.ts). */
+  readonly hazards = new GroundHazards();
+  private barriers: Barrier[] = [];
+  private hazardCars: HazardCar[] = [];
+  private readonly hazardEvents: HazardEvent[] = [];
+  private hazardFx: HazardFx | null = null;
+  /** Browser: the hazards the minimap draws (offline: the live ones; replica: the displayed snapshot's). */
+  private hazardMarks: { x: number; z: number; k: NetHazard["k"] }[] = [];
   private pickups: PickupBox[] = [];
   private boostPads: BoostPad[] = [];
   private raceManager!: RaceManager;
@@ -311,6 +326,7 @@ export class RaceSession implements GameContext {
     // Headless skips render-only track meshes; the physics (colliders) is identical.
     this.track = new Track(scene, this.map, { lite: this.headless, dummies: this.withDummies });
     const track = this.track;
+    if (!this.headless) this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY));
     const env: CarEnvironment = {
       waterLevel: this.map.terrain.waterLevel,
       groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
@@ -340,6 +356,18 @@ export class RaceSession implements GameContext {
         this.carColors.push(c);
       });
     for (const c of this.cars) this.bodyToCar.set(c.body, c);
+    this.hazardCars = this.cars.map((c, i) => ({
+      index: i,
+      wrecked: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      grounded: [false, false, false, false],
+      wx: [0, 0, 0, 0],
+      wy: [0, 0, 0, 0],
+      wz: [0, 0, 0, 0],
+      oil: c.oil,
+    }));
     if (this.controls.some((c) => c.bot)) this.traffic = new Traffic(this.cars.length);
     if (this.replica) {
       for (const c of this.cars) {
@@ -595,6 +623,30 @@ export class RaceSession implements GameContext {
     this.netEvents.push({ type: "flare", tick: this.tickCount, car: this.racers.indexOf(car) });
     this.flareBurstAt(car);
   }
+  deploy(owner: Car, kind: DeployKind): void {
+    const p = dropPoint(this, owner, kind);
+    const ownerIdx = this.cars.indexOf(owner);
+    if (kind === "barrier") {
+      this.spawnBarrier(p, ownerIdx);
+    } else {
+      this.hazards.spawn({ kind, owner: ownerIdx, x: p.x, y: p.y, z: p.z, yaw: p.yaw });
+    }
+    this.netEvents.push({ type: "deploy", tick: this.tickCount, car: ownerIdx, k: kind });
+    this.deployFx(kind, p.x, p.y, p.z);
+  }
+  /** Puts a barrier block on the road at `pose` (the drop path of a Barrier item; scenarios place them with owner -1). */
+  spawnBarrier(pose: { x: number; y: number; z: number; yaw: number }, owner = -1): Barrier {
+    const mesh = this.headless ? undefined : buildBarrierMesh;
+    const b = new Barrier(this.scene, this.track, this.hazards.allocId(), owner, pose, mesh);
+    this.barriers.push(b);
+    while (this.barriers.length > TUNING.weapons.barrier.cap) this.barriers.shift()!.dispose();
+    return b;
+  }
+  /** The puff where a deployable lands (presentation; also played on replicas from the `deploy` event). */
+  private deployFx(kind: DeployKind, x: number, y: number, z: number): void {
+    const tint: [number, number, number] = kind === "oil" ? [0.05, 0.05, 0.06] : kind === "mine" ? [0.35, 0.33, 0.25] : [0.5, 0.46, 0.4];
+    this.particles?.deployPuff(new Vector3(x, y, z), tint);
+  }
   /** Turns the bumper shield events of this tick into net events and effects (flash, debris). */
   private drainShields(): void {
     for (const car of this.cars) {
@@ -693,6 +745,7 @@ export class RaceSession implements GameContext {
     for (const p of this.pickups) p.update(dt);
     for (const b of this.boostPads) b.update(dt);
     for (const w of [...this.weapons]) w.update(dt);
+    for (const b of this.barriers) b.update(dt);
     if (this.weapons.some((w) => w.done)) {
       const alive: Weapon[] = [];
       for (const w of this.weapons) {
@@ -707,6 +760,7 @@ export class RaceSession implements GameContext {
 
     // 6. post
     for (const car of this.cars) car.postPhysics(dt);
+    this.stepHazards(dt);
     this.drainShields();
     for (const car of this.cars) if (car.wreckOver(dt)) this.respawnWrecked(car);
     this.clock.advance(dt);
@@ -714,6 +768,61 @@ export class RaceSession implements GameContext {
     this.time += dt;
     this.tickCount++;
     this.checkFinish();
+  }
+
+  /**
+   * Road hazards after the physics step (docs/WEAPONS.md "tick order": hazards vs wheels): barriers cache their pose and
+   * despawn, the ground hazards age, then every car's wheel contacts are tested against them: oil writes each car's per-wheel
+   * grip multipliers (used by the next tick's vehicle update), spikes puncture the wheels that rolled over them, a mine goes off.
+   */
+  private stepHazards(dt: number): void {
+    if (this.barriers.length > 0) {
+      let alive = 0;
+      for (const b of this.barriers) {
+        b.postPhysics();
+        if (b.done) b.dispose();
+        else this.barriers[alive++] = b;
+      }
+      this.barriers.length = alive;
+    }
+    this.hazards.step(dt);
+    for (let i = 0; i < this.cars.length; i++) {
+      const car = this.cars[i]!;
+      const s = this.hazardCars[i]!;
+      s.wrecked = car.wrecked;
+      s.x = car.position.x;
+      s.y = car.position.y;
+      s.z = car.position.z;
+      for (let w = 0; w < 4; w++) {
+        const g = car.vehicle.wheels[w]!.grounded;
+        s.grounded[w] = g;
+        if (!g) continue;
+        const c = car.wheelContact(w);
+        s.wx[w] = c.x;
+        s.wy[w] = c.y;
+        s.wz[w] = c.z;
+      }
+    }
+    const events = this.hazardEvents;
+    events.length = 0;
+    this.hazards.process(this.hazardCars, events);
+    const S = TUNING.weapons.spikes;
+    for (const e of events) {
+      const car = this.cars[e.car]!;
+      if (e.type === "puncture") {
+        car.puncture(e.wheel, S.wheelDamage, S.hpPerWheel);
+        this.netEvents.push({ type: "puncture", tick: this.tickCount, car: e.car, wheel: e.wheel });
+        const c = car.wheelContact(e.wheel);
+        this.particles?.punctureBurst(new Vector3(c.x, c.y + 0.1, c.z));
+      } else {
+        mineBlast(this, e.x, e.y, e.z, car);
+      }
+    }
+  }
+
+  /** The barriers in play (tests, the bots' world view). */
+  get barrierList(): readonly Barrier[] {
+    return this.barriers;
   }
 
   /** The missiles in flight (tests; the bots read them through `Traffic.world`). */
@@ -737,7 +846,42 @@ export class RaceSession implements GameContext {
       const t = wp.targetCar;
       w.addMissile(p.x, p.z, d.x, d.z, t ? this.cars.indexOf(t) : -1, this.cars.indexOf(wp.ownerCar));
     }
+    w.beginHazards();
+    const hz = this.hazardInput;
+    for (const h of this.hazards.list) {
+      hz.id = h.id;
+      hz.kind = h.kind === "oil" ? HZ_OIL : h.kind === "spikes" ? HZ_SPIKES : HZ_MINE;
+      hz.owner = h.owner;
+      hz.x = h.x;
+      hz.y = h.y;
+      hz.z = h.z;
+      hz.yaw = h.yaw;
+      hz.halfAlong = h.kind === "spikes" ? h.halfAlong : h.radius;
+      hz.halfAcross = h.kind === "spikes" ? h.halfAcross : h.radius;
+      hz.vx = 0;
+      hz.vz = 0;
+      hz.age = h.age;
+      w.addHazard(hz, this.track);
+    }
+    const B = TUNING.weapons.barrier;
+    for (const b of this.barriers) {
+      hz.id = b.id;
+      hz.kind = HZ_BARRIER;
+      hz.owner = b.owner;
+      hz.x = b.position.x;
+      hz.y = b.position.y;
+      hz.z = b.position.z;
+      hz.yaw = b.yaw;
+      hz.halfAlong = B.depth / 2;
+      hz.halfAcross = B.length / 2;
+      hz.vx = b.velocity.x;
+      hz.vz = b.velocity.z;
+      hz.age = b.age;
+      w.addHazard(hz, this.track);
+    }
+    w.endHazards();
   }
+  private readonly hazardInput: HazardInput = { id: 0, kind: 0, owner: -1, x: 0, y: 0, z: 0, yaw: 0, halfAlong: 0, halfAcross: 0, vx: 0, vz: 0, age: 0 };
 
   /** Racer `i`'s raw input for this tick (before the countdown hold): the driver's input with the debug overrides
    *  (held input, one-tick use-item press) applied. */
@@ -941,6 +1085,7 @@ export class RaceSession implements GameContext {
       checkpoint: rm.lastGateEvent(view),
       boundaryGlow: this.boundaryGlow(),
       incoming: this.incomingThreat(view),
+      hazards: this.hazardMarks,
     };
   }
 
@@ -1105,6 +1250,29 @@ export class RaceSession implements GameContext {
         ],
       });
     }
+    const hazards: NetHazard[] = [];
+    for (const h of this.hazards.list) {
+      hazards.push({
+        id: h.id,
+        k: h.kind,
+        p: [round(h.x, 2), round(h.y, 2), round(h.z, 2)],
+        yaw: round(h.yaw, 3),
+        ttl: round(h.ttl, 1),
+        ag: round(h.age, 1),
+      });
+    }
+    for (const b of this.barriers) {
+      const pose = b.netPose();
+      hazards.push({
+        id: b.id,
+        k: "barrier",
+        p: [round(pose.p[0], 3), round(pose.p[1], 3), round(pose.p[2], 3)],
+        yaw: round(b.yaw, 3),
+        ttl: round(b.ttl, 1),
+        ag: round(b.age, 1),
+        q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)],
+      });
+    }
     if (this.bulletHits.length > 0) {
       this.netEvents.push({ type: "bulletHit", tick: this.tickCount, h: this.bulletHits });
       this.bulletHits = [];
@@ -1123,6 +1291,7 @@ export class RaceSession implements GameContext {
       raceStates: this.racers.map((car) => rm.getCarState(car)),
       pickups: this.pickups.map((p) => p.active),
       projectiles,
+      hazards,
       events,
     };
   }
@@ -1216,8 +1385,21 @@ export class RaceSession implements GameContext {
       vis.dispose();
       this.missileVisuals.delete(id);
     }
+    this.replicaHazards(blendHazards(br), dt);
     for (const p of this.pickups) p.animate(dt);
     for (const b of this.boostPads) b.update(dt);
+  }
+
+  /** Replica: shows the (interpolated) snapshot hazards and keeps the minimap marks. */
+  private replicaHazards(list: readonly NetHazard[], dt: number): void {
+    const marks = this.hazardMarks;
+    marks.length = 0;
+    const views: HazardView[] = [];
+    for (const h of list) {
+      marks.push({ x: h.p[0], z: h.p[2], k: h.k });
+      views.push({ id: h.id, k: h.k, x: h.p[0], y: h.p[1], z: h.p[2], yaw: h.yaw, ttl: h.ttl ?? 99, age: h.ag ?? 99, q: h.q });
+    }
+    this.hazardFx?.sync(views, dt);
   }
 
   private readonly tmpHit = new Vector3();
@@ -1291,6 +1473,22 @@ export class RaceSession implements GameContext {
         if (car) this.flareBurstAt(car);
         continue;
       }
+      if (e.type === "deploy") {
+        const car = this.racers[e.car];
+        if (car) {
+          const p = dropPoint(this, car, e.k);
+          this.deployFx(e.k, p.x, p.y, p.z);
+        }
+        continue;
+      }
+      if (e.type === "puncture") {
+        const car = this.racers[e.car];
+        if (car && this.particles) {
+          const c = car.wheelContact(e.wheel);
+          this.particles.punctureBurst(new Vector3(c.x, c.y + 0.1, c.z));
+        }
+        continue;
+      }
       if (e.type === "shieldHit" || e.type === "shieldBreak") {
         const car = this.cars[e.car];
         if (car) this.shieldFx(car, e.slot, e.type === "shieldBreak");
@@ -1322,7 +1520,9 @@ export class RaceSession implements GameContext {
       const alpha = this.sim.alpha;
       for (const car of this.cars) car.applyRenderPose(alpha);
       for (const w of this.weapons) w.applyRenderPose?.(alpha);
+      for (const b of this.barriers) b.applyRenderPose(alpha);
     }
+    if (!this.replica) this.offlineHazards(dt);
 
     for (const car of this.cars) car.updateVisuals(dt);
     if (!this.cameraSnapped && !this.replica) {
@@ -1354,6 +1554,19 @@ export class RaceSession implements GameContext {
     this.scene.render();
     for (const car of this.cars) car.restorePhysicsPose();
     for (const w of this.weapons) w.restoreNode?.();
+    for (const b of this.barriers) b.restorePhysicsPose();
+  }
+
+  /** Offline: the ground hazards' visuals (a barrier carries its own mesh) and the minimap marks. */
+  private offlineHazards(dt: number): void {
+    const marks = this.hazardMarks;
+    marks.length = 0;
+    for (const h of this.hazards.list) marks.push({ x: h.x, z: h.z, k: h.kind });
+    for (const b of this.barriers) marks.push({ x: b.position.x, z: b.position.z, k: "barrier" });
+    if (!this.hazardFx) return;
+    const views: HazardView[] = [];
+    for (const h of this.hazards.list) views.push({ id: h.id, k: h.kind, x: h.x, y: h.y, z: h.z, yaw: h.yaw, ttl: h.ttl, age: h.age });
+    this.hazardFx.sync(views, dt);
   }
 
   /** Debug: render one frame immediately, without waiting for requestAnimationFrame. */
@@ -1384,6 +1597,10 @@ export class RaceSession implements GameContext {
     this.particles?.dispose();
     this.gunFx?.dispose();
     this.gunFx = null;
+    for (const b of this.barriers) b.dispose();
+    this.barriers = [];
+    this.hazardFx?.dispose();
+    this.hazardFx = null;
     this.skidMarks?.dispose();
     this.scenery?.dispose();
     this.trackDressing?.dispose();
@@ -1399,6 +1616,10 @@ export class RaceSession implements GameContext {
     for (const w of this.weapons) w.dispose();
     this.weapons = [];
     this.weaponIds.clear();
+    for (const b of this.barriers) b.dispose();
+    this.barriers = [];
+    this.hazards.clear();
+    this.traffic?.world.clearHazards();
     this.netEvents = [];
     if (this.withDummies)
       this.track.dummySpots.forEach((spot, i) => this.cars[this.racers.length + i]!.teleport(spot, 0));

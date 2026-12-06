@@ -421,6 +421,11 @@ export const TUNING = {
       // (front 0, rear 180), gone at 0 hp or after `ttl` seconds. The same pickup again refreshes hp and ttl to full.
       ramplate: { slot: "front", button: "none", charges: 1, maxCharges: 1, shield: { hp: 60, sectorDeg: 120, ttl: 25 } }, // HUD name RAM PLATE
       rearguard: { slot: "rear", button: "none", charges: 1, maxCharges: 1, shield: { hp: 60, sectorDeg: 120, ttl: 25 } }, // HUD name REAR GUARD
+      // Rear deployables (Secondary fire, one use each; they share the rear mount with Flares and the Rear guard)
+      oil: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name OIL
+      spikes: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name SPIKES
+      barrier: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name BARRIER
+      mine: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name MINE
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -435,6 +440,11 @@ export const TUNING = {
       gatling: [0.8, 1.2], // mid-pack favoured over the leader, a little more for the chasers
       ramplate: [0.3, 0.6], // the back of the pack: it wants to push through (shields are ~14% of the rolls)
       rearguard: [0.7, 0.3], // the leader: it has the chasers behind it
+      // Deployables favour the leaders (they have the chasers behind them)
+      oil: [1.2, 0.5],
+      spikes: [1.0, 0.5],
+      barrier: [0.8, 0.4],
+      mine: [0.8, 0.4],
     },
     // A shield already mounted takes a box again (refreshed to full hp and life) while its hp is below full or its life
     // is down to this fraction (a fresh, undamaged one counts as a full mount and the car drives through the box).
@@ -523,6 +533,68 @@ export const TUNING = {
       tracerEvery: 2, // every 2nd round draws a tracer
       tracerSpeed: 260, // m/s (presentation)
       muzzleLifeS: 0.05, // s a muzzle flash stays lit after a round
+    },
+    // Ground hazards (src/race/GroundHazards.ts): oil slick, spike strip, proximity mine. Pure data tested against each car's
+    // wheel contact points every tick; the barrier is a physics body (weapons/Barrier.ts).
+    hazards: {
+      cap: 24, // live hazards (oil, spikes, mines, barriers); the oldest is removed beyond this
+      ownerGraceS: 1.5, // s after the drop during which the owner is immune to its own hazard
+      sweepMaxM: 3, // m: a wheel (or car) that moved further than this in one tick teleported: no swept test across the jump
+      heightWindowM: 1.6, // m: a wheel contact this far above or below a hazard is on another level (bridge) and not affected
+    },
+    // Oil slick: a disc that spreads in over spreadS; a wheel inside gets gripMul on its lateral grip and mu (one tick at a time).
+    oil: {
+      radius: 3, // m (6 m across)
+      spreadS: 0.3, // s from the drop to the full radius
+      ttl: 18, // s
+      gripMul: 0.25, // x lateral grip and mu of a wheel inside (oilGripMul)
+      dropBackM: 3.5, // m behind the rear mount that the centre lands
+      fadeS: 3, // s over which the decal fades out at the end (presentation)
+    },
+    // Spike strip: a rectangle across the car's heading; each wheel rolling over it for the first time takes wheelDamage.
+    spikes: {
+      length: 5, // m across the road
+      width: 0.6, // m along it
+      ttl: 15, // s
+      maxCars: 3, // the strip is used up once this many different cars have crossed it
+      retireDelayS: 1, // s after the last car's first contact that the strip stays (the rest of that car's wheels cross)
+      wheelDamage: 45, // part damage (0..100) added to the wheel that rolled over it
+      hpPerWheel: 3, // HP cost of one puncture (before armour)
+      dropBackM: 2.2,
+    },
+    // Barrier: a procedural crash-barrier block, a dynamic Havok body (CollisionGroup.PROP).
+    barrier: {
+      length: 2.5, // m across the car's heading
+      height: 0.9,
+      depth: 0.8, // m along the heading
+      mass: 400, // kg
+      ttl: 20, // s
+      cap: 8, // live barriers (the oldest is removed beyond this)
+      dropBackM: 2.4, // m behind the rear mount
+      dropLiftM: 0.08, // m above the ground it is dropped from
+      friction: 0.8,
+      restitution: 0.1,
+      linearDamping: 0.25,
+      angularDamping: 0.6,
+      minBelowGroundM: 2.5, // despawn this far below the ground under it
+      maxOffRoadM: 45, // despawn this far from the road (outside the boundary)
+    },
+    // Proximity mine: arms after armS, then triggers when a car's centre is within triggerRadius; explodes like a small Seeker.
+    mine: {
+      armS: 1,
+      triggerRadius: 2.5, // m (car centre, ground plane)
+      heightM: 3, // m: a car further above or below is on another level
+      ttl: 30, // s
+      dropBackM: 1.6,
+      hp: 25, // damage of the direct hit
+      partGain: 1.3,
+      impulse: 6500, // N*s on the triggering car (the Seeker's is 9000)
+      upFraction: 0.55,
+      blastRadius: 6, // m of the splash on the other cars
+      splashFactor: 0.45,
+      fxScale: 0.7,
+      blinkSlowS: 0.9, // s per blink while arming ... (presentation)
+      blinkFastS: 0.25, // ... and once armed
     },
     // Flares: break the lock of every homing projectile aimed at the owner; the projectile veers off by deflectDeg.
     flares: {
@@ -723,6 +795,22 @@ export const TUNING = {
       gatlingKeepS: [0.2, 1], // s the bot keeps holding after the target left the cone, at aggression 0 and 1 (easy stops early)
       gatlingRangeM: [45, 85], // m: the bot opens fire at a car this close, at aggression 0 and 1 (the gun reaches 90)
       gatlingHeatStop: 0.97, // the bot releases above this heat (before the lock), so it never rides the overheat
+      // --- rear deployables (oil, spikes, barrier, mine; docs/AI.md "Deployables")
+      deployRangeM: [18, 30], // m: a racer this close behind (and on a similar line) is worth a drop, at aggression 0 and 1
+      deployMinM: 3, // m: closer than this the drop would land under the chaser's nose before it can be reacted to: still dropped
+      deployLineM: 4.5, // m: "a similar line": the chaser's lateral offset from the bot is at most this
+      deployCornerM: 50, // m: a braking zone is a corner turn-in this close ahead (or the bot is in one): the place for oil and spikes
+      deployNarrowHalfM: 6.5, // m: a road this narrow (half width) is also a good place for oil and spikes
+      deployHoldCapS: 20, // s: a bot that is not the leader unloads a deployable at a racer within deployFarM after this long
+      deployFarM: 70, // m
+    },
+    // What a bot has seen lying on the road (ai/HazardAwareness): it avoids the hazards it knows through the Tactics' avoid offset.
+    hazards: {
+      seeRangeM: [40, 130], // m ahead at which a hazard is noticed, at aggression 0 and 1
+      extraDelayS: [0.5, 0], // s added to the reaction time before the bot acts on it, at aggression 0 and 1 (easy is late)
+      missChance: [0.35, 0], // chance (a seeded hash of bot and hazard, no RNG) that a bot does not see a hazard before closeNoticeM, at aggression 0 and 1
+      closeNoticeM: 8, // m: a hazard that was missed is seen at this distance (too late to steer round)
+      passedM: 12, // m: a hazard this far behind is forgotten
     },
     // Recovery (src/ai/Recovery.ts): rejoin, unstuck, wrong way, flipped, wrecked, missed gate, water. Times are sim s.
     recovery: {
