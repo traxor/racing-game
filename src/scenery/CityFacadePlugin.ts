@@ -10,7 +10,7 @@
 //  - windows: a procedural grid (floor height 3.2-5 m by style, shopfront ground floors): darker glass with low
 //    roughness (via the reflectivity hook), frames; beyond ~110 m the pattern fades to its average coverage (no moire).
 //  - night: a seeded per-window lit / unlit mask times the `night` uniform, written to finalEmissive. Costs no light.
-// Samplers: fcDiff, fcNor, fcArm, fcId. Uniforms: 3 vec4 (fcA id raster frame, fcB night + step, fcC tile + tint).
+// Samplers: fcDiff, fcNor, fcArm, fcId. Uniforms: 3 vec4 (fcA id raster frame, fcB night + step, fcC tile, tint, palette, mean luminance).
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
@@ -27,8 +27,12 @@ export interface FacadeTextures {
 export interface FacadeOptions {
   /** Metres per texture repeat on the wall. */
   tile: number;
-  /** Per-building colour variation amplitude (0.3 = about +-15%). */
+  /** Per-building warm/cool shift amplitude (0.3 = about +-15% red against blue). */
   tint: number;
+  /** Plaster: greyscale texture detail times a palette colour per building, normalised by `meanLum` (the texture's
+   *  mean linear luminance). Default false (the texture's own colour, e.g. brick). */
+  palette?: boolean;
+  meanLum?: number;
 }
 
 const SAMPLERS = ["fcDiff", "fcNor", "fcArm", "fcId"] as const;
@@ -115,17 +119,59 @@ const GLSL_MAIN = `
   fcWin = mix(fcWin, fcCov, fcFar);
   fcFrame = fcFrame * (1.0 - fcFar);
 
-  // per-building tint (hue + brightness from the seed)
-  vec3 fcTint = 1.0 + (vec3(fcHash2(vec2(fcSeed * 251.0, 3.0)), fcHash2(vec2(fcSeed * 251.0, 7.0)), fcHash2(vec2(fcSeed * 251.0, 11.0))) - 0.5) * fcC.y;
-  fcTint *= 0.82 + 0.34 * fcHash2(vec2(fcSeed * 251.0, 17.0));
-  vec3 fcBase = fcWallC * fcTint * fcAo;
+  // per-building colour. Brick: the texture's own colour with brightness and a small warm/cool shift along one axis
+  // (independent per-channel jitter gave random hues such as olive). Plaster (fcC.z = 1): the texture as greyscale
+  // detail (normalised by its mean linear luminance fcC.w) times a facade colour from a fixed palette.
+  float fcK = fcHash2(vec2(fcSeed * 251.0, 3.0)) - 0.5;
+  float fcBright = 0.86 + 0.28 * fcHash2(vec2(fcSeed * 251.0, 17.0));
+  vec3 fcTint = vec3(1.0 + fcK * fcC.y, 1.0, 1.0 - fcK * fcC.y) * fcBright;
+  float fcP = floor(fcHash2(vec2(fcSeed * 251.0, 7.0)) * 6.0);
+  vec3 fcPal = vec3(0.80, 0.74, 0.62);
+  if (fcP > 0.5) { fcPal = vec3(0.87, 0.84, 0.77); }
+  if (fcP > 1.5) { fcPal = vec3(0.71, 0.71, 0.70); }
+  if (fcP > 2.5) { fcPal = vec3(0.78, 0.55, 0.42); }
+  if (fcP > 3.5) { fcPal = vec3(0.84, 0.71, 0.47); }
+  if (fcP > 4.5) { fcPal = vec3(0.64, 0.69, 0.74); }
+  float fcWl = dot(fcWallC, vec3(0.2126, 0.7152, 0.0722));
+  vec3 fcPlaster = pow(fcPal, vec3(2.2)) * clamp(mix(1.0, fcWl / max(fcC.w, 0.01), 0.6), 0.5, 1.5) * fcBright;
+  vec3 fcBase = mix(fcWallC * fcTint, fcPlaster, fcC.z) * fcAo;
   // roofs: dark, desaturated; a darker plinth on the ground floor
   float fcLum = dot(fcBase, vec3(0.3, 0.55, 0.15));
   fcBase = mix(fcBase, vec3(fcLum) * 0.55, fcRoof * 0.8);
   fcBase *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.7, fcH)) * fcWall * fcHas;
-  vec3 fcGlassC = vec3(0.012, 0.02, 0.03) + vec3(0.01, 0.015, 0.02) * fcRnd;
-  fcBase = mix(fcBase, vec3(0.035), fcFrame);
+  // window detail (near only): light or dark frames per building, a stone sill (and a lintel on brick), a mullion on
+  // wide windows and a transom, blinds in some windows, a recess shadow at the top of the glass
+  float fcNear = 1.0 - fcFar;
+  float fcWv = clamp((fcFv - fcSq.x) / (fcSq.y - fcSq.x), 0.0, 1.0);
+  float fcR2 = fcHash2(vec2(fcCell * 3.1 + fcSeed * 41.0, fcFloor * 1.3 + 2.0));
+  float fcR3 = fcHash2(vec2(fcCell * 0.7 + fcSeed * 17.0, fcFloor * 5.1 + 8.0));
+  vec3 fcFrameC = mix(vec3(0.03), vec3(0.6, 0.59, 0.56), step(0.4, fcHash2(vec2(fcSeed * 251.0, 23.0))));
+  float fcBandU = (step(fcM2 - 0.03, fcFu) - step(1.0 - fcM2 + 0.03, fcFu)) * fcUpper * fcGate * fcNear;
+  float fcSill = fcBandU * (step(fcSq.x - 0.1, fcFv) - step(fcSq.x - 0.05, fcFv));
+  float fcLintel = fcBandU * (step(fcSq.y + 0.05, fcFv) - step(fcSq.y + 0.1, fcFv)) * (1.0 - fcC.z);
+  float fcWide = step(1.5, fcSp.x * fcSp.y);
+  float fcBars = max((1.0 - step(0.016, abs(fcFu - 0.5))) * fcWide, 1.0 - step(0.025, abs(fcWv - 0.74))) * fcWinUp * fcGate * fcNear;
+  float fcBlind = step(fcR2, 0.4) * step(1.0 - 0.7 * fcR3, fcWv) * fcWinUp;
+  vec3 fcGlassC = vec3(0.02, 0.026, 0.034) * (0.8 + 0.5 * fcRnd);
+  fcGlassC = mix(fcGlassC, vec3(0.3, 0.28, 0.24) * (0.7 + 0.6 * fcR3), fcBlind * fcNear);
+  fcGlassC *= 1.0 - 0.6 * smoothstep(0.8, 1.0, fcWv) * fcWinUp * fcNear;
+  fcBase = mix(fcBase, vec3(0.42, 0.41, 0.38), clamp(fcSill + fcLintel, 0.0, 1.0));
+  fcBase = mix(fcBase, fcFrameC, fcFrame);
   fcBase = mix(fcBase, fcGlassC, fcWin);
+  // shopfronts: a visible lit interior by day, a centre mullion and a transom, a plain coloured fascia band above
+  float fcShopN = fcShop * fcGate * fcNear;
+  float fcShopV = clamp((fcH - 0.55) / max(fcSp.w - 1.45, 0.5), 0.0, 1.0);
+  float fcR4 = fcHash2(vec2(fcCell * 2.3 + fcSeed * 7.0, 19.0));
+  fcBase = mix(fcBase, vec3(0.1, 0.085, 0.07) * (0.7 + 0.9 * fcR4), fcShopN * (1.0 - smoothstep(0.7, 1.0, fcShopV) * 0.6));
+  fcBars = max(fcBars, fcShopN * max(1.0 - step(0.012, abs(fcFu - 0.5)), 1.0 - step(0.02, abs(fcShopV - 0.8))));
+  float fcFascia = (step(0.02, fcFu) - step(0.98, fcFu)) * (step(fcSp.w - 0.85, fcH) - step(fcSp.w - 0.3, fcH)) * (1.0 - fcUpper) * fcSq.w * fcGate * fcNear;
+  float fcR5 = fcHash2(vec2(fcCell * 1.9 + fcSeed * 3.0, 29.0));
+  vec3 fcFasC = vec3(0.03, 0.1, 0.06);
+  if (fcR5 > 0.25) { fcFasC = vec3(0.22, 0.035, 0.04); }
+  if (fcR5 > 0.5) { fcFasC = vec3(0.025, 0.05, 0.14); }
+  if (fcR5 > 0.75) { fcFasC = vec3(0.5, 0.46, 0.38); }
+  fcBase = mix(fcBase, fcFasC, fcFascia);
+  fcBase = mix(fcBase, fcFrameC, fcBars);
   surfaceAlbedo = fcBase;
   fcGlass = fcWin;
   vec3 fcPerturb = mix(vec3(fcTan.x * fcNm.x, fcNm.y, fcTan.y * fcNm.x), vec3(fcNm.x, 0.0, fcNm.y), fcRoof);
@@ -193,15 +239,52 @@ const WGSL_MAIN = `
   fcWin = mix(fcWin, fcCov, fcFar);
   fcFrame = fcFrame * (1.0 - fcFar);
 
-  var fcTint = 1.0 + (vec3f(fcHash2(vec2f(fcSeed * 251.0, 3.0)), fcHash2(vec2f(fcSeed * 251.0, 7.0)), fcHash2(vec2f(fcSeed * 251.0, 11.0))) - 0.5) * uniforms.fcC.y;
-  fcTint = fcTint * (0.82 + 0.34 * fcHash2(vec2f(fcSeed * 251.0, 17.0)));
-  var fcBase = fcWallC * fcTint * fcAo;
+  let fcK = fcHash2(vec2f(fcSeed * 251.0, 3.0)) - 0.5;
+  let fcBright = 0.86 + 0.28 * fcHash2(vec2f(fcSeed * 251.0, 17.0));
+  let fcTint = vec3f(1.0 + fcK * uniforms.fcC.y, 1.0, 1.0 - fcK * uniforms.fcC.y) * fcBright;
+  let fcP = floor(fcHash2(vec2f(fcSeed * 251.0, 7.0)) * 6.0);
+  var fcPal = vec3f(0.80, 0.74, 0.62);
+  if (fcP > 0.5) { fcPal = vec3f(0.87, 0.84, 0.77); }
+  if (fcP > 1.5) { fcPal = vec3f(0.71, 0.71, 0.70); }
+  if (fcP > 2.5) { fcPal = vec3f(0.78, 0.55, 0.42); }
+  if (fcP > 3.5) { fcPal = vec3f(0.84, 0.71, 0.47); }
+  if (fcP > 4.5) { fcPal = vec3f(0.64, 0.69, 0.74); }
+  let fcWl = dot(fcWallC, vec3f(0.2126, 0.7152, 0.0722));
+  let fcPlaster = pow(fcPal, vec3f(2.2)) * clamp(mix(1.0, fcWl / max(uniforms.fcC.w, 0.01), 0.6), 0.5, 1.5) * fcBright;
+  var fcBase = mix(fcWallC * fcTint, fcPlaster, uniforms.fcC.z) * fcAo;
   let fcLum = dot(fcBase, vec3f(0.3, 0.55, 0.15));
   fcBase = mix(fcBase, vec3f(fcLum) * 0.55, fcRoof * 0.8);
   fcBase = fcBase * (1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.7, fcH)) * fcWall * fcHas);
-  let fcGlassC = vec3f(0.012, 0.02, 0.03) + vec3f(0.01, 0.015, 0.02) * fcRnd;
-  fcBase = mix(fcBase, vec3f(0.035), fcFrame);
+  let fcNear = 1.0 - fcFar;
+  let fcWv = clamp((fcFv - fcSq.x) / (fcSq.y - fcSq.x), 0.0, 1.0);
+  let fcR2 = fcHash2(vec2f(fcCell * 3.1 + fcSeed * 41.0, fcFloor * 1.3 + 2.0));
+  let fcR3 = fcHash2(vec2f(fcCell * 0.7 + fcSeed * 17.0, fcFloor * 5.1 + 8.0));
+  let fcFrameC = mix(vec3f(0.03), vec3f(0.6, 0.59, 0.56), step(0.4, fcHash2(vec2f(fcSeed * 251.0, 23.0))));
+  let fcBandU = (step(fcM2 - 0.03, fcFu) - step(1.0 - fcM2 + 0.03, fcFu)) * fcUpper * fcGate * fcNear;
+  let fcSill = fcBandU * (step(fcSq.x - 0.1, fcFv) - step(fcSq.x - 0.05, fcFv));
+  let fcLintel = fcBandU * (step(fcSq.y + 0.05, fcFv) - step(fcSq.y + 0.1, fcFv)) * (1.0 - uniforms.fcC.z);
+  let fcWide = step(1.5, fcSp.x * fcSp.y);
+  let fcBars = max((1.0 - step(0.016, abs(fcFu - 0.5))) * fcWide, 1.0 - step(0.025, abs(fcWv - 0.74))) * fcWinUp * fcGate * fcNear;
+  let fcBlind = step(fcR2, 0.4) * step(1.0 - 0.7 * fcR3, fcWv) * fcWinUp;
+  var fcGlassC = vec3f(0.02, 0.026, 0.034) * (0.8 + 0.5 * fcRnd);
+  fcGlassC = mix(fcGlassC, vec3f(0.3, 0.28, 0.24) * (0.7 + 0.6 * fcR3), fcBlind * fcNear);
+  fcGlassC = fcGlassC * (1.0 - 0.6 * smoothstep(0.8, 1.0, fcWv) * fcWinUp * fcNear);
+  fcBase = mix(fcBase, vec3f(0.42, 0.41, 0.38), clamp(fcSill + fcLintel, 0.0, 1.0));
+  fcBase = mix(fcBase, fcFrameC, fcFrame);
   fcBase = mix(fcBase, fcGlassC, fcWin);
+  let fcShopN = fcShop * fcGate * fcNear;
+  let fcShopV = clamp((fcH - 0.55) / max(fcSp.w - 1.45, 0.5), 0.0, 1.0);
+  let fcR4 = fcHash2(vec2f(fcCell * 2.3 + fcSeed * 7.0, 19.0));
+  fcBase = mix(fcBase, vec3f(0.1, 0.085, 0.07) * (0.7 + 0.9 * fcR4), fcShopN * (1.0 - smoothstep(0.7, 1.0, fcShopV) * 0.6));
+  let fcBars2 = max(fcBars, fcShopN * max(1.0 - step(0.012, abs(fcFu - 0.5)), 1.0 - step(0.02, abs(fcShopV - 0.8))));
+  let fcFascia = (step(0.02, fcFu) - step(0.98, fcFu)) * (step(fcSp.w - 0.85, fcH) - step(fcSp.w - 0.3, fcH)) * (1.0 - fcUpper) * fcSq.w * fcGate * fcNear;
+  let fcR5 = fcHash2(vec2f(fcCell * 1.9 + fcSeed * 3.0, 29.0));
+  var fcFasC = vec3f(0.03, 0.1, 0.06);
+  if (fcR5 > 0.25) { fcFasC = vec3f(0.22, 0.035, 0.04); }
+  if (fcR5 > 0.5) { fcFasC = vec3f(0.025, 0.05, 0.14); }
+  if (fcR5 > 0.75) { fcFasC = vec3f(0.5, 0.46, 0.38); }
+  fcBase = mix(fcBase, fcFasC, fcFascia);
+  fcBase = mix(fcBase, fcFrameC, fcBars2);
   surfaceAlbedo = fcBase;
   fcGlass = fcWin;
   let fcPerturb = mix(vec3f(fcTan.x * fcNm.x, fcNm.y, fcTan.y * fcNm.x), vec3f(fcNm.x, 0.0, fcNm.y), fcRoof);
@@ -295,7 +378,7 @@ export class CityFacadePlugin extends MaterialPluginBase {
     t.forEach((tex, i) => uniformBuffer.setTexture(SAMPLERS[i]!, tex));
     uniformBuffer.updateFloat4("fcA", this.frame[0]!, this.frame[1]!, this.frame[2]!, this.frame[3]!);
     uniformBuffer.updateFloat4("fcB", this.night, this.step, 0, 0);
-    uniformBuffer.updateFloat4("fcC", this.options.tile, this.options.tint, 0, 0);
+    uniformBuffer.updateFloat4("fcC", this.options.tile, this.options.tint, this.options.palette ? 1 : 0, this.options.meanLum ?? 0.25);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [pointName: string]: string } | null {

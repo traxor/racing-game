@@ -190,12 +190,12 @@ export async function buildCity(
     idTexture.name = "cityBuildingIds";
   }
   const facadePlugins: CityFacadePlugin[] = [];
-  const facadeMat = (name: string, set: string, tile: number, tint: number, rough: number): PBRMaterial => {
+  const facadeMat = (name: string, set: string, tile: number, opts: { tint: number; palette?: boolean; meanLum?: number }, rough: number): PBRMaterial => {
     const m = pbr(name, [1, 1, 1], rough);
     m.environmentIntensity = 0.9;
     const t = triple(set);
     if (t && idTexture && raster) {
-      const plugin = new CityFacadePlugin(m, { tile, tint });
+      const plugin = new CityFacadePlugin(m, { tile, ...opts });
       plugin.setTextures(t, idTexture, raster);
       facadePlugins.push(plugin);
     } else {
@@ -205,8 +205,9 @@ export async function buildCity(
     return m;
   };
   const facade = {
-    brick: facadeMat("cityBrickMat", BRICK, 3.2, 0.3, 0.88),
-    plaster: facadeMat("cityPlasterMat", PLASTER, 4.2, 0.4, 0.8),
+    brick: facadeMat("cityBrickMat", BRICK, 3.2, { tint: 0.25 }, 0.88),
+    // grey_plaster_02 is a warm beige (mean linear luminance 0.232): used as greyscale detail under a palette colour
+    plaster: facadeMat("cityPlasterMat", PLASTER, 4.2, { tint: 0, palette: true, meanLum: 0.232 }, 0.8),
   };
 
   // ---------------------------------------------------------------- the other materials

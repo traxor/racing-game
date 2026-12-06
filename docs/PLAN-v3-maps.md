@@ -180,8 +180,12 @@ just gets longer (about 40 entries on the biggest map).
   31.0 fps, p95 40.5 ms, 1035 draw calls (same session; both near the preview pane's frame cap, so the fair
   comparison is the p95 and draw calls). The flyover camera stays >= 1.9 m from every building
   (`scripts/probes/flyoverClearance.ts`).
-- Still open for the city maps: an urban HDR theme (WP5), facade colour grading (the plaster reads slightly olive
-  under the test oval's sky), windows cut at building corners (the grid is world-aligned).
+- Facade look: brick keeps its texture colour (brightness and a warm/cool shift per building); plaster is greyscale
+  texture detail under a per-building palette colour (sand, cream, grey, terracotta, ochre, blue-grey). Windows have
+  light or dark frames per building, stone sills (and lintels on brick), mullions, transoms, seeded blinds and a
+  recess shadow; shopfronts show a lit interior, mullions and a plain coloured fascia (no text or logos).
+- Still open for the city maps: an urban HDR theme (WP5), windows cut at building corners (the grid is
+  world-aligned).
 
 `CitySpec` (pure data):
 ```ts
