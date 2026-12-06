@@ -290,6 +290,9 @@ export async function buildCity(
   const addInstanced = (name: string, template: Mesh, insts: readonly Inst[], visible: number, shadow: boolean): Mesh | null => {
     if (insts.length === 0) return null;
     const m = template.clone(name);
+    // a clone shares the template's Geometry, and thin-instance buffers live on the geometry: without this every
+    // chunk's clone would draw from the last chunk's instance buffer (WebGPU: "Instance range ... larger buffer")
+    m.makeGeometryUnique();
     m.setEnabled(true);
     const arr = new Float32Array(insts.length * 16);
     insts.forEach((i, k) => writeInstance(arr, k * 16, i.x, i.y, i.z, i.yaw, i.sx, i.sy, i.sz));

@@ -22,8 +22,7 @@ frequent pickups, ramps let cars jump for air boxes, and two new city maps add a
 **Status: landed.** Types, the DSL `widths`, item-row expansion (`src/track/placements.ts`), `Track.ramps` poses,
 barrier arc ranges in `TrackBuilder`, `TUNING.pickup.rowSpacing` / `TUNING.ramps`, and the `unit:` suites in
 `src/debug/unitChecksMaps.ts` (DSL widths, item rows, every map's placements on the road). Not yet: ramp tops in
-`heightAt` (WP3), `channels` and `city` consumers (WP4), and the `night` theme consumer (WP6b). The `"city"` surface
-uses grassland textures and shader id 2 as a placeholder until WP4.
+`heightAt` (WP3) and the `night` theme consumer (WP6b). The `channels` and `city` consumers landed with WP4.
 
 `src/maps/types.ts`:
 ```ts
@@ -143,6 +142,47 @@ just gets longer (about 40 entries on the biggest map).
 - Done when: the above suite passes, plus a browser check (screenshot sequence of a jump).
 
 ## WP4: city toolkit (shared by both city maps)
+**Status: done** (branch `claude/wp4-city-toolkit-050303`). What landed and what WP5/WP6/WP6b need to know:
+- **Data** (`src/track/City.ts`, pure): `buildCityLayout(map, queries)` gives `Track.city` = buildings, blockades,
+  side-street stubs, props, parks, plazas (cached per map id). Buildings are appended to `Track.obstacles` as
+  `kind: "building"` boxes after the solid scenery (scenery indices unchanged). `SIDE_STREET_HALF = 5.5`: blocks are
+  inset `SIDE_STREET_HALF + sidewalk` from every grid line, so a route road may be at most 5.5 m half-wide on a grid
+  line before whole lot rows drop (wider roads: offset the road from the grid line). Lots are sampled every 2 m and
+  dropped (after pulling the face back up to 40%) within `sidewalk` of the road, in `open` rects, within 2 m of a
+  canal, or > 150 m from the road. A building's `heading` is its depth axis, `halfWidth` runs along the facade.
+- **Blockades**: every boundary sample not within 2.5 m of a building (and not over water) is covered by a blockade
+  piece (<= 12 m). Side-street mouths get jersey / fence / truck, everything else (park edges, the outside of a sweeper,
+  lot gaps) a "railing". A `unit:` check enforces the coverage, so a new map cannot ship an invisible wall.
+- **AI**: `Hazards` measures buildings as oriented boxes registered in every cell they cover (trees/rocks unchanged).
+  Bots ran clean laps on `city-test` with every class (radius 16 corners were no problem).
+- **Surface**: `"city"` is terrain shader id 3 (`concrete_pavers_02` + `concrete_floor_worn_001`); the whole terrain
+  square counts as asphalt for the wheels except park rects (`RoadSurface` holes, `TerrainOptions.parks`). Curbs:
+  `TrackBuilder` `kerbStyle: "curb"` (12 cm, visual only, no collider: cars ride through them, so the sidewalk stays
+  drivable as planned).
+- **Canals**: `terrain.channels` are carved in `Terrain` (flat bed, one-cell bank); the renderer adds vertical quay
+  walls. Bridges use `bridges` ranges as before. Not yet: concrete barriers along canal edges (WP5 can use `barriers`
+  ranges) and crosswalk / lane decals at the side-street mouths (stubs have a centre line only).
+- **Render** (`src/scenery/CityRender.ts`, `CityGeometry.ts`, `CityFacadePlugin.ts`; built from `buildScenery`, so
+  races, live graphics changes and the menu backdrop all get it): buildings merged per 100 m chunk and facade
+  material, props / blockades / trees thin-instanced per chunk, side-street stubs with the road shader, park grass
+  overlays. Facades are world-space (`red_brick_03`, `grey_plaster_02`) with a procedural window grid; per-building
+  variation comes from a "building id" RGBA8 raster (1 m texels: seed, style, base height, roof height) sampled at
+  the fragment, so there are no UV or colour varyings (4 samplers, 3 vec4 uniforms). Building chunks cast shadows
+  only within the quality's `casterRange`. Clean fresh loads on WebGPU (medium, ultra) and WebGL.
+- **For WP6b**: `scenery.setNight(level 0..1)` drives the lit-window emissive (seeded 20-55% share by style, warm /
+  cool tints) and the lamp lens emissive. Lamp positions are `Track.city.props` of kind `"lamp"`; the head is
+  `LAMP_HEIGHT` up and `LAMP_REACH` out along the prop heading. Traffic-light lenses are not emissive yet. The
+  building-id raster is the pattern to copy for the baked lamp light map.
+- **Test map** `city-test` (`src/maps/cityTest.ts`, 1.6 km: 90 degree corners at radius 16, a sweeper, one canal bridge,
+  a park and a plaza). It is a dev map: `DEV_MAPS` / `ALL_MAPS` in `src/maps/index.ts`; `getMap` (URL flags, server,
+  sandbox) finds it, the menu lists only `MAPS`. Unit map checks, placement hashes and lifecycle cover `ALL_MAPS`.
+- **Benchmark** (WebGPU, medium, 15 s autopilot): city-test 31.1 fps avg, p95 39.3 ms, 621 draw calls; Pinewood
+  31.0 fps, p95 40.5 ms, 1035 draw calls (same session; both near the preview pane's frame cap, so the fair
+  comparison is the p95 and draw calls). The flyover camera stays >= 1.9 m from every building
+  (`scripts/probes/flyoverClearance.ts`).
+- Still open for the city maps: an urban HDR theme (WP5), facade colour grading (the plaster reads slightly olive
+  under the test oval's sky), windows cut at building corners (the grid is world-aligned).
+
 `CitySpec` (pure data):
 ```ts
 interface CitySpec {

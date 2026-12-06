@@ -13,6 +13,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   reflection probe, metallic-flake car paint, fading skid marks (rubber on asphalt, soil ruts on grass/dirt).
 - **Graphics settings:** presets low/medium/high/ultra plus per-key overrides (`app/GraphicsConfig.ts`); changes apply
   live in a running race (pause/sandbox too), only the renderer choice needs a reload.
+- **City toolkit (`track/City.ts`, `scenery/CityRender.ts`):** maps with `city` get seeded buildings on the street grid
+  (box colliders in `Track.obstacles`, AI-aware), visible blockades wherever the boundary would otherwise be an
+  invisible wall, concrete city surface with 12 cm curbs, canals (`terrain.channels`), streetlights and other props,
+  facades with a night window mask (`scenery.setNight`). Dev test map: `?map=city-test` (not in the menu).
 - **Car classes:** four original classes (`vehicle/CarClass.ts`, numbers in `TUNING.carClasses`): Striker
   (all-rounder, = `TUNING.car`), Bulwark (heavy, armoured), Wasp (light, agile, off-road), Lance (fast, fragile,
   downforce). Every car reads its resolved `car.spec`, never `TUNING.car`. Each class has its own procedural body
@@ -115,12 +119,16 @@ src/
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
-                          testOval, pinewoodRidge, sunsetCanyon, index (registry)
-  track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs,
-                          bridges, colliders), Terrain (heightfield), RoadSurface, Boundary, Checkpoints, Obstacles
+                          testOval, pinewoodRidge, sunsetCanyon, cityTest (dev map `?map=city-test`), index (registry:
+                          MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
+  track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or
+                          city curbs, bridges, colliders), Terrain (heightfield, canal channels), RoadSurface (paved
+                          areas with holes), Boundary, Checkpoints, Obstacles, City (city maps: buildings as box
+                          obstacles, blockades where the boundary cuts a side street, street stubs, props; pure)
   scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
                           MeshData), SceneryMaterials, TrackMaterials + TrackShadingPlugin (road/terrain/water PBR),
-                          Water, FoliageWindPlugin, OccluderFadePlugin
+                          Water, FoliageWindPlugin, OccluderFadePlugin, CityRender + CityGeometry + CityFacadePlugin
+                          (city buildings per chunk with a world-space window grid and night emissive, props, blockades)
   assets/AssetLibrary.ts  GLB/texture loading + cache shared across scenes
   vehicle/                Car, CarClass (class ids, CarSpec), RaycastVehicle, driftModel (powerslide logic), CarCamera, CarModel (assembly + materials),
                           carBody/ (per-class profiles + mountPoints, body shell, wheels, details, mounts = roof launcher/gatling meshes), Showroom (physics-free preview
