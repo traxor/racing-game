@@ -6,7 +6,7 @@
 // (pass A, heading NE), s 1346 is the lower road passing underneath (pass B, 8.5 m lower).
 import { buildRoad, roadLength } from "./roadDsl";
 import type { RoadSegment, RoadSpec } from "./roadDsl";
-import type { MapDefinition, TrackPlacement } from "./types";
+import type { ItemRow, MapDefinition, TrackPlacement } from "./types";
 
 const SEGMENTS: RoadSegment[] = [
   // east lobe (clockwise): out over the bridge, ridge, crest, back down to the crossing
@@ -76,6 +76,7 @@ const SPEC: RoadSpec = {
 /** Lap distance (from the start line) of DSL arc length s. */
 const lap = (s: number): number => (((s - START_S) % LENGTH) + LENGTH) % LENGTH;
 const at = (s: number, lateral = 0): TrackPlacement => ({ distance: lap(s), lateral });
+const row = (s: number, count: number, spacing?: number): ItemRow => ({ distance: lap(s), count, spacing });
 
 const DECK = lap(0);
 
@@ -90,7 +91,18 @@ export const PINEWOOD_RIDGE: MapDefinition = {
   controlPoints: buildRoad(SPEC),
   spawn: { distance: LENGTH - 5, lateral: 0 },
   dummies: [at(1700, 4.5), at(2150, -4), at(380, 4)],
-  pickups: [at(1690, -2), at(690, 0), at(2230, 2)],
+  // singles: the original three, the inside of the hairpin (left-hander) and the narrow bridge deck (risky lines)
+  pickups: [at(1690, -2), at(690, 0), at(2230, 2), at(2290, -5), at(30, 2.5)],
+  // one row every ~300-500 m (docs/PLAN-v3-maps.md WP2); |lateral| <= 4.5 outside the straights and the hairpin
+  itemRows: [
+    row(1870, 4, 2.8), // gentle S after the start
+    row(2370, 4, 2.8), // hairpin exit
+    row(2760, 4), // long climb to the bridge (straight)
+    row(180, 3), // first right-hander after the bridge
+    row(480, 3), // entry of the banked ridge corner
+    row(982, 3), // after the blind crest
+    row(1422, 4, 2.8), // under the bridge, before the lakeside sweep
+  ],
   boostPads: [at(2120), at(330)],
   bridges: [{ from: DECK - 90, to: DECK + 90 }],
   barriers: false,

@@ -556,10 +556,17 @@ export class Combat {
     // the nearest wanted box or pad ahead
     let best = 0;
     let bestAhead = Infinity;
+    let bestLat = Infinity;
+    // Spots within C.rowTieM along the road are one row (MapDefinition.itemRows): of those, the box nearest to where the
+    // bot already steers wins, so it takes the cheapest box of a row and keeps that choice instead of flipping sides.
     const consider = (sp: Spot, ahead: number, detourMax: number): void => {
       if (ahead < -C.passedM - sp.half || ahead > C.boxRangeM) return;
-      if (sp.detour > detourMax || !sp.onRoad || ahead >= bestAhead) return;
+      if (sp.detour > detourMax || !sp.onRoad) return;
+      const lat = Math.abs(sp.lat - lineHere - this.itemTarget);
+      if (ahead > bestAhead + C.rowTieM) return;
+      if (ahead > bestAhead - C.rowTieM && lat >= bestLat) return;
       bestAhead = ahead;
+      bestLat = lat;
       // blended in from the edge of the range to `fullM` before the spot; the offset is then the spot's lateral minus the line's
       const frac = clamp((C.boxRangeM - ahead) / (C.boxRangeM - C.fullM), 0, 1);
       best = frac * (sp.lat - lineHere);

@@ -87,6 +87,14 @@ just gets longer (about 40 entries on the biggest map).
   and a browser screenshot of each pinch point and wide zone.
 
 ## WP2: more items
+**Status: done.** Pinewood: 7 rows (25 boxes) + 5 singles (the original 3, the inside of the hairpin, the bridge deck)
+= 30 boxes. Canyon: 8 rows (30 boxes) + the 3 singles = 33. Test oval: no rows (two rows change the slice scenario
+`rest: pickup count`, so per this plan's rule it keeps its single box). All boxes of a session are thin instances of
+one cube and one material (`PickupBoxSet` in `pickups/PickupBox.ts`); air boxes get a 4 m tall trigger. A car
+straddling two boxes of a row took both, so a per-car `TUNING.pickup.rowLockout` (0.8 s) makes one pass give one
+item (`pinewoodItemRow` scenario). AI: `Combat` treats spots within `TUNING.ai.combat.rowTieM` along the road as one
+row and keeps the box nearest its current aim (no side flips). Balance: see docs/WEAPONS.md "Item rows"; no
+`TUNING.weapons` change.
 - **Item rows**: `itemRows` are expanded in `Track` into `pickupSpots` (map order: rows in distance order, boxes left
   to right), so AI, protocol and HUD code do not change.
 - **Target density**: about one row every 350 to 450 m, plus a few single boxes on risky lines (the inside of the

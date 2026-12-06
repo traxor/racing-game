@@ -53,6 +53,8 @@ export class Track implements TrackLayout {
   readonly spawn: Spot;
   readonly dummySpots: Spot[] = [];
   readonly pickupSpots: Vector3[] = [];
+  /** Per pickupSpots entry: metres above the road surface (TrackPlacement.height; > 0 = air box). */
+  readonly pickupHeights: number[] = [];
   readonly boostPadSpots: Spot[] = [];
   readonly ramps: RampPose[] = [];
   readonly shadowCasters: AbstractMesh[] = [];
@@ -104,6 +106,7 @@ export class Track implements TrackLayout {
       const pos = this.placement(p).position;
       pos.y += p.height ?? 0;
       this.pickupSpots.push(pos);
+      this.pickupHeights.push(p.height ?? 0);
     }
     for (const r of map.ramps ?? []) this.ramps.push({ spec: r, lip: this.spotAt(r.distance, r.lateral) });
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));

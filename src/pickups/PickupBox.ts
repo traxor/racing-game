@@ -1,10 +1,13 @@
-// PickupBox: item box; a Havok trigger volume that grants a random item, then respawns.
+// PickupBox: item box; a Havok trigger volume that grants a random item, then respawns. All boxes of a session draw
+// as thin instances of one cube with one shared material (PickupBoxSet): ~40 boxes stay one draw call.
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { Observer } from "@babylonjs/core/Misc/observable";
+import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
@@ -12,45 +15,115 @@ import { addItem } from "../weapons/loadout";
 import { rollItem } from "./ItemTypes";
 import { TriggerVolume } from "./TriggerVolume";
 
-export class PickupBox {
-  readonly position: Vector3;
-  private _active = true;
-  private respawnLeft = 0;
-  private spin = 0;
-  private readonly root: TransformNode;
-  private readonly cube: Mesh;
-  private readonly mat: StandardMaterial;
-  private readonly trigger: TriggerVolume;
+/** Trigger height of an air box (TrackPlacement.height > 0), metres: tall enough for the flight band of every class. */
+const AIR_TRIGGER_HEIGHT = 4;
+const TILT = 0.4;
+const HIDDEN = Matrix.Scaling(0, 0, 0);
 
+/** What a session's item boxes share: one cube mesh + material (one thin instance per box), and the per-car pickup
+ *  lockout that makes one pass through an item row grant one item, even when the car straddles two boxes. */
+export class PickupBoxSet {
+  private lockedUntil = new WeakMap<Car, number>();
+  private readonly mat: StandardMaterial | null = null;
+  private readonly cube: Mesh | null = null;
+  private readonly observer: Observer<Scene> | null = null;
+  private dirty = false;
+
+  /** `render` false (headless): no mesh, only the pickup bookkeeping. */
   constructor(
-    private readonly ctx: GameContext,
-    groundPosition: Vector3,
+    private readonly scene: Scene,
+    render: boolean,
   ) {
-    const T = TUNING.pickup;
-    const scene = ctx.scene;
-    this.position = groundPosition.clone();
-    this.root = new TransformNode("pickupBox", scene);
-    this.root.position.copyFrom(groundPosition);
-
+    if (!render) return;
     this.mat = new StandardMaterial("pickupBoxMat", scene);
     this.mat.diffuseColor = new Color3(0.1, 0.4, 0.6);
     this.mat.emissiveColor = new Color3(0.15, 0.55, 0.9);
     this.mat.specularColor = Color3.Black();
     this.mat.alpha = 0.55;
 
-    this.cube = MeshBuilder.CreateBox("pickupBoxCube", { size: T.size }, scene);
-    this.cube.parent = this.root;
-    this.cube.position.y = T.hoverHeight + T.size * 0.5;
+    this.cube = MeshBuilder.CreateBox("pickupBoxCube", { size: TUNING.pickup.size }, scene);
     this.cube.material = this.mat;
     this.cube.isPickable = false;
+    // the boxes spread over the whole lap; per-instance culling is not worth it for one cheap draw
+    this.cube.alwaysSelectAsActiveMesh = true;
+    this.cube.thinInstanceEnablePicking = false;
+    this.observer = scene.onBeforeRenderObservable.add(() => this.flush());
+  }
 
-    // Trigger spans from the ground up past the cube so any car driving through touches it.
-    this.trigger = new TriggerVolume(
-      ctx,
-      this.root,
-      new Vector3(0, 1.3, 0),
-      new Vector3(T.size * 1.6, 2.6, T.size * 1.6),
-      (car) => this.tryCollect(car),
+  /** True when `car` took a box less than TUNING.pickup.rowLockout seconds ago (sim time `now`). */
+  locked(car: Car, now: number): boolean {
+    return now < (this.lockedUntil.get(car) ?? -Infinity);
+  }
+
+  lock(car: Car, now: number): void {
+    this.lockedUntil.set(car, now + TUNING.pickup.rowLockout);
+  }
+
+  /** Session reset: the sim clock restarts at 0. */
+  clearLocks(): void {
+    this.lockedUntil = new WeakMap();
+  }
+
+  /** A new instance (hidden until its first setMatrix()); -1 when not rendering; returns its index. */
+  add(): number {
+    return this.cube ? this.cube.thinInstanceAdd(HIDDEN, false) : -1;
+  }
+
+  setMatrix(index: number, m: Matrix): void {
+    if (!this.cube) return;
+    this.cube.thinInstanceSetMatrixAt(index, m, false);
+    this.dirty = true;
+  }
+
+  /** Upload the changed matrices (once per rendered frame). */
+  flush(): void {
+    if (!this.dirty || !this.cube) return;
+    this.dirty = false;
+    this.cube.thinInstanceBufferUpdated("matrix");
+  }
+
+  dispose(): void {
+    if (this.observer) this.scene.onBeforeRenderObservable.remove(this.observer);
+    this.cube?.dispose();
+    this.mat?.dispose();
+  }
+}
+
+export class PickupBox {
+  /** Box base point (road surface, raised by `height` for air boxes). */
+  readonly position: Vector3;
+  private _active = true;
+  private respawnLeft = 0;
+  private spin = 0;
+  private readonly root: TransformNode;
+  private readonly trigger: TriggerVolume;
+  private readonly instance: number;
+  private readonly cubePos = new Vector3();
+  private readonly rot = new Quaternion();
+  private readonly scale = Vector3.One();
+  private readonly mat = new Matrix();
+
+  /** `height` = metres above the road surface (already included in `basePosition`); > 0 makes an air box. */
+  constructor(
+    private readonly ctx: GameContext,
+    basePosition: Vector3,
+    private readonly boxes: PickupBoxSet,
+    height = 0,
+  ) {
+    const T = TUNING.pickup;
+    this.position = basePosition.clone();
+    this.root = new TransformNode("pickupBox", ctx.scene);
+    this.root.position.copyFrom(basePosition);
+    this.instance = boxes.add();
+    this.animate(0);
+
+    // Ground box: the trigger spans from the road up past the cube so any car driving through touches it.
+    // Air box: a taller volume centred on the cube, so a car in flight anywhere in the apex band takes it.
+    const air = height > 0;
+    const h = air ? AIR_TRIGGER_HEIGHT : 2.6;
+    const cy = air ? T.hoverHeight + T.size * 0.5 : 1.3;
+    this.trigger = new TriggerVolume(ctx, this.root, new Vector3(0, cy, 0), new Vector3(T.size * 1.6, h, T.size * 1.6), (car) =>
+      this.tryCollect(car),
     );
   }
 
@@ -59,54 +132,62 @@ export class PickupBox {
   }
 
   private tryCollect(car: Car): void {
-    if (!this._active) return;
+    if (!this._active || this.boxes.locked(car, this.ctx.time)) return;
     // a car that cannot take anything (full loadout) drives through; the box stays up for the next car
     const item = rollItem(this.ctx, car);
     if (item === null || !addItem(car.loadout, item)) return;
     this._active = false;
+    this.boxes.lock(car, this.ctx.time);
     this.respawnLeft = TUNING.pickup.respawnTime;
-    this.cube.setEnabled(false);
-    this.ctx.particles?.pickupBurst(this.cube.getAbsolutePosition());
+    this.show();
+    this.ctx.particles?.pickupBurst(this.cubePos);
   }
 
   /** Spin/bob of the cube (presentation only). */
   animate(dt: number): void {
-    this.spin += dt * TUNING.pickup.spinSpeed;
-    this.cube.rotation.y = this.spin;
-    this.cube.rotation.x = 0.4;
-    this.cube.position.y = TUNING.pickup.hoverHeight + TUNING.pickup.size * 0.5 + Math.sin(this.spin * 2) * 0.12;
+    const T = TUNING.pickup;
+    this.spin += dt * T.spinSpeed;
+    this.cubePos.copyFrom(this.position);
+    this.cubePos.y += T.hoverHeight + T.size * 0.5 + Math.sin(this.spin * 2) * 0.12;
+    this.show();
+  }
+
+  private show(): void {
+    if (!this._active) {
+      this.boxes.setMatrix(this.instance, HIDDEN);
+      return;
+    }
+    Quaternion.RotationYawPitchRollToRef(this.spin, TILT, 0, this.rot);
+    Matrix.ComposeToRef(this.scale, this.rot, this.cubePos, this.mat);
+    this.boxes.setMatrix(this.instance, this.mat);
   }
 
   /** Replica: show the server's active flag (burst when the box was just taken). */
   setActive(active: boolean): void {
     if (active === this._active) return;
     this._active = active;
-    this.cube.setEnabled(active);
-    if (!active) this.ctx.particles?.pickupBurst(this.cube.getAbsolutePosition());
+    this.show();
+    if (!active) this.ctx.particles?.pickupBurst(this.cubePos);
   }
 
   update(dt: number): void {
-    this.animate(dt);
     if (!this._active) {
       this.respawnLeft -= dt;
-      if (this.respawnLeft <= 0) {
-        this._active = true;
-        this.cube.setEnabled(true);
-      }
+      if (this.respawnLeft <= 0) this._active = true;
     }
+    this.animate(dt);
   }
 
   reset(): void {
     this._active = true;
     this.respawnLeft = 0;
-    this.cube.setEnabled(true);
+    this.show();
+    this.boxes.clearLocks();
     this.trigger.inside.clear();
   }
 
   dispose(): void {
     this.trigger.dispose();
-    this.cube.dispose();
-    this.mat.dispose();
     this.root.dispose();
   }
 }

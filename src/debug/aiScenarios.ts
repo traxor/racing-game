@@ -491,8 +491,9 @@ export async function runPack(
         if (seenMissiles.has(m)) continue;
         seenMissiles.add(m);
         fired++;
-        if (!m.targetCar) firedNoTarget++;
-        else if (m.targetCar.wrecked) firedAtWrecked++;
+        // launched without a lock (a flare may already have cleared a real lock before this sample)
+        if (!m.launchedWithLock) firedNoTarget++;
+        else if (m.targetCar?.wrecked) firedAtWrecked++;
       }
       const others = [...s.racers, ...s.dummies];
       let slow = 0;

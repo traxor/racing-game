@@ -28,7 +28,7 @@ import { Input } from "../input/Input";
 import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
 import { routeItemInput, tickItems } from "../pickups/ItemTypes";
-import { PickupBox } from "../pickups/PickupBox";
+import { PickupBox, PickupBoxSet } from "../pickups/PickupBox";
 import type { Scenery } from "../scenery/Scenery";
 import { Track } from "../track/Track";
 import { NEUTRAL_INPUT } from "../types";
@@ -396,7 +396,10 @@ export class RaceSession implements GameContext {
         for (const c of this.cars) c.setEnvironmentTexture(tex);
       });
 
-    for (const p of this.track.pickupSpots) this.pickups.push(new PickupBox(this, p));
+    const boxSet = new PickupBoxSet(scene, !this.headless);
+    this.track.pickupSpots.forEach((p, i) =>
+      this.pickups.push(new PickupBox(this, p, boxSet, this.track.pickupHeights[i] ?? 0)),
+    );
     for (const s of this.track.boostPadSpots) this.boostPads.push(new BoostPad(this, s));
     this.raceManager = new RaceManager(this.track, this.cars, this.laps);
     // same state as reset({ countdown: !headless })

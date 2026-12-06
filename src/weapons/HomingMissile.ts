@@ -109,6 +109,8 @@ export class HomingMissile extends Projectile {
   private trail: { stop(): void } | null = null;
   private readonly V: HomingVariant;
   private target: Car | null;
+  /** True when the missile left the launcher with a lock (flares may clear the lock later). */
+  readonly launchedWithLock: boolean;
 
   /**
    * `aim` "back": launched backward (spawned behind the car, flying along -forward); the target (if any) comes from
@@ -125,6 +127,7 @@ export class HomingMissile extends Projectile {
     this.V = variant;
     this.kind = variant.kind;
     this.target = target;
+    this.launchedWithLock = target !== null;
     const T = variant;
     const scene = ctx.scene;
     const f = new Vector3(owner.forward.x, 0, owner.forward.z);
