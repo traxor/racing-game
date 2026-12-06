@@ -325,7 +325,7 @@ export async function createSceneryMaterials(scene: Scene, assets: AssetLibrary,
   const cactus = pbr(scene, "cactusMat", [0.18, 0.34, 0.14], 0.65);
   cactus.backFaceCulling = true;
 
-  const tint: Record<MapDefinition["terrain"]["surface"], [number, number, number]> = { forest: [0.92, 1, 0.82], canyon: [1.2, 1, 0.74], grassland: [1, 1.02, 0.85] };
+  const tint: Record<MapDefinition["terrain"]["surface"], [number, number, number]> = { forest: [0.92, 1, 0.82], canyon: [1.2, 1, 0.74], grassland: [1, 1.02, 0.85], city: [1, 1.02, 0.85] };
   const plants = pbr(scene, "plantsMat", tint[options.surface], 0.95);
   const pt = RawTexture.CreateRGBATexture(plantPixels, plantCell * 4, plantCell * 2, scene, true, true, Texture.TRILINEAR_SAMPLINGMODE);
   pt.hasAlpha = true;

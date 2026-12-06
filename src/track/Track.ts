@@ -15,11 +15,12 @@ import type { Spot } from "../types";
 import { computeBoundary } from "./Boundary";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
 import { generateCheckpoints } from "./Checkpoints";
+import { allPickupPlacements } from "./placements";
 import { ObstacleColliders } from "./Obstacles";
 import { hashString, Terrain } from "./Terrain";
 import { TrackBuilder } from "./TrackBuilder";
 import type { TrackVisuals } from "./TrackBuilder";
-import type { Checkpoint, NearestResult, SolidObstacle, TrackLayout } from "./TrackLayout";
+import type { Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
 import { newHit, roadSurfaceHeight, TrackSpline, WAYPOINT_STEP } from "./TrackSpline";
 import type { RoadHit } from "./TrackSpline";
 
@@ -53,6 +54,7 @@ export class Track implements TrackLayout {
   readonly dummySpots: Spot[] = [];
   readonly pickupSpots: Vector3[] = [];
   readonly boostPadSpots: Spot[] = [];
+  readonly ramps: RampPose[] = [];
   readonly shadowCasters: AbstractMesh[] = [];
   readonly visuals: TrackVisuals;
   readonly spline: TrackSpline;
@@ -87,7 +89,7 @@ export class Track implements TrackLayout {
       },
       map.boundary.distance,
     );
-    this.builder = new TrackBuilder(scene, sp, bridges, map.barriers !== false, this.terrain, {
+    this.builder = new TrackBuilder(scene, sp, bridges, map.barriers ?? true, this.terrain, {
       lite: opts.lite,
       colliders: opts.colliders,
       boundary: { contours: this.boundary, height: map.boundary.height ?? 8 },
@@ -98,7 +100,12 @@ export class Track implements TrackLayout {
     this.spawnPlacement = map.spawn;
     this.spawn = this.placement(map.spawn);
     if (opts.dummies !== false) for (const d of map.dummies) this.dummySpots.push(this.placement(d));
-    for (const p of map.pickups) this.pickupSpots.push(this.placement(p).position);
+    for (const p of allPickupPlacements(map, TUNING.pickup.rowSpacing)) {
+      const pos = this.placement(p).position;
+      pos.y += p.height ?? 0;
+      this.pickupSpots.push(pos);
+    }
+    for (const r of map.ramps ?? []) this.ramps.push({ spec: r, lip: this.spotAt(r.distance, r.lateral) });
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));
     this.checkpoints = generateCheckpoints(sp, map);
     // solid trees and rocks: pure placement (identical headless and in the browser), one static compound

@@ -385,6 +385,13 @@ export const TUNING = {
     hoverHeight: 1.1,
     respawnTime: 4, // [spec]
     spinSpeed: 1.2,
+    rowSpacing: 3.2, // m between neighbouring boxes of an item row (MapDefinition.itemRows)
+  },
+
+  /** Jump ramps (MapDefinition.ramps, docs/PLAN-v3-maps.md WP3). */
+  ramps: {
+    designSpeed: 110 / 3.6, // m/s: air boxes sit at the flight apex for this take-off speed
+    tableTop: 8, // m: default flat top of a "table" ramp
   },
 
   missile: {
@@ -1076,6 +1083,7 @@ export const TUNING = {
         forest: [0.85, 0.6, 0.38], // grass -> brown forest earth
         grassland: [0.85, 0.62, 0.4],
         canyon: [0.72, 0.56, 0.48], // red dirt -> darker, deeper red-brown
+        city: [0.7, 0.62, 0.52], // park lawns between the paved blocks
       },
     },
   },

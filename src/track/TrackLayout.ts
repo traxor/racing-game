@@ -2,7 +2,7 @@
 // Implemented by the generic spline Track (src/track/Track.ts). Everything here is deterministic
 // and DOM-free (used by the headless sim).
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import type { SceneryKind } from "../maps/types";
+import type { RampSpec, SceneryKind } from "../maps/types";
 import type { Spot } from "../types";
 
 export interface NearestResult {
@@ -54,6 +54,13 @@ export interface SolidObstacle {
   halfAlong?: number;
 }
 
+/** A map ramp resolved on the track. */
+export interface RampPose {
+  spec: RampSpec;
+  /** Road surface point under the centre of the lip (the ramp's highest edge) and the road heading there. */
+  lip: Spot;
+}
+
 export interface TrackLayout {
   readonly mapId: string;
   /** Evenly spaced centreline points (about every 5 m), y = road height. waypoints[0] = start line. */
@@ -66,7 +73,11 @@ export interface TrackLayout {
   /** Start grid slot of a race with `count` racers (one racer: the spawn; 2+: two-wide behind it). */
   gridSpot(slot: number, count: number): Spot;
   readonly dummySpots: readonly Spot[];
+  /** Item boxes (ground point, raised by TrackPlacement.height for air boxes): the map's single pickups, then its
+   *  item rows expanded left to right (src/track/placements.ts). */
   readonly pickupSpots: readonly Vector3[];
+  /** Jump ramps in map order. */
+  readonly ramps: readonly RampPose[];
   readonly boostPadSpots: readonly Spot[];
   /** Checkpoint gates in driving order; [0] is the start/finish line. */
   readonly checkpoints: readonly Checkpoint[];
@@ -81,7 +92,8 @@ export interface TrackLayout {
   nearest(position: Vector3, hint?: number): NearestResult;
   /** Road half-width at waypoint index. */
   halfWidthAt(index: number): number;
-  /** Ground height at (x, z): road surface where on the road, else terrain. For a crossover,
+  /** Ground height at (x, z): road surface where on the road, else terrain (ramp tops: WP3, see
+   *  docs/PLAN-v3-maps.md). For a crossover,
    *  `nearY` picks the surface closest to that height (default: highest). */
   heightAt(x: number, z: number, nearY?: number): number;
   /** Horizontal distance from (x, z) to the nearest road edge; negative = on the road. */

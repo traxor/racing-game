@@ -70,7 +70,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   steps and checks, save them as `scenarios/{offline,online}/*.json`, which `npm run sim` / `netsim` then run headless.
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
-Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/PLAN-v2.md` (app, maps, track, settings).
+Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings) and
+`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps, city maps, night lighting).
 
 ## Stack
 - **Babylon.js 9** (`@babylonjs/core`, `gui`, `loaders`), ES module imports

@@ -372,6 +372,7 @@ export class Terrain {
       forest: new Color3(0.18, 0.3, 0.14),
       canyon: new Color3(0.55, 0.32, 0.2),
       grassland: new Color3(0.2, 0.3, 0.17),
+      city: new Color3(0.42, 0.41, 0.4),
     };
     mat.diffuseColor = palette[this.spec.surface];
     mat.specularColor = new Color3(0.03, 0.03, 0.03);

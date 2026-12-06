@@ -146,7 +146,7 @@ export class TrackBuilder {
     private readonly scene: Scene,
     private readonly sp: TrackSpline,
     private readonly bridges: readonly { from: number; to: number }[],
-    barriers: boolean,
+    barriers: boolean | readonly { from: number; to: number }[],
     private readonly terrain: Terrain,
     private readonly opts: BuilderOptions = {},
   ) {
@@ -362,10 +362,17 @@ export class TrackBuilder {
 
   // ------------------------------------------------------------------ barriers
 
-  /** `all`: barriers along the whole road. Otherwise only the bridge parapets. */
-  private buildBarriers(all: boolean): void {
+  /** `true`: barriers along the whole road; a list: only these arc ranges; `false`: none. Bridge parapets are
+   *  always built. */
+  private buildBarriers(barriers: boolean | readonly { from: number; to: number }[]): void {
     const sp = this.sp;
     const K = this.K;
+    // per frame: 1 = a barrier here (on top of the bridge parapets)
+    const want = new Uint8Array(K + 1);
+    for (let i = 0; i <= K; i++) {
+      const s = i * sp.ds;
+      want[i] = barriers === true ? 1 : barriers === false ? 0 : barriers.some((r) => s >= r.from && s <= r.to) ? 1 : 0;
+    }
     const wallH = TUNING.track.wallHeight;
     const t = TUNING.track.wallThickness;
     const concrete = this.mat("barrier", new Color3(0.55, 0.53, 0.5));
@@ -377,10 +384,11 @@ export class TrackBuilder {
         let a = 0;
         while (a < K) {
           const kind = this.isBridge[a]!;
+          const wanted = want[a]!;
           let b = a;
-          while (b < K && this.isBridge[b + 1] === kind) b++;
+          while (b < K && this.isBridge[b + 1] === kind && want[b + 1] === wanted) b++;
           b = Math.min(K, b + 1);
-          if (!all && !kind) {
+          if (!wanted && !kind) {
             a = b;
             continue;
           }
@@ -415,7 +423,7 @@ export class TrackBuilder {
     for (const side of [-1, 1]) {
       for (let i = 0; i < K; i += step) {
         const i2 = i + step;
-        if (!all && !this.isBridge[i] && !this.isBridge[Math.min(K, i2)]) continue;
+        if (!want[i] && !want[Math.min(K, i2)] && !this.isBridge[i] && !this.isBridge[Math.min(K, i2)]) continue;
         const k0 = sp.wrap(i);
         const k1 = sp.wrap(i2);
         const lat0 = side * (sp.hw[k0]! + t / 2);

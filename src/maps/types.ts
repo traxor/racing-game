@@ -22,6 +22,67 @@ export interface TrackPlacement {
   lateral: number;
   /** Heading relative to the driving direction, radians. Default 0. */
   headingOffset?: number;
+  /** Height above the road surface, metres (air boxes over a ramp's flight path). Default 0. */
+  height?: number;
+}
+
+/** A row of item boxes across the road. Track expands it into `pickupSpots`, boxes left to right. */
+export interface ItemRow {
+  /** Arc distance from the start line, metres. */
+  distance: number;
+  /** Boxes in the row, 1..5. */
+  count: number;
+  /** Lateral metres between neighbouring boxes. Default TUNING.pickup.rowSpacing. */
+  spacing?: number;
+  /** Lateral offset of the row's centre, + = right. Default 0. */
+  lateral?: number;
+}
+
+/** A jump ramp on the road, aligned with the road frame at `distance` (docs/PLAN-v3-maps.md, WP3). */
+export interface RampSpec {
+  /** Arc distance of the lip (the ramp's highest edge), metres from the start line. */
+  distance: number;
+  /** Lateral offset of the ramp's centre, + = right. */
+  lateral: number;
+  /** Width across the road, metres. */
+  width: number;
+  /** Run-up length along the road (before the lip), metres. */
+  length: number;
+  /** Lip height above the road surface, metres. Take-off angle = atan(height / length). */
+  height: number;
+  /** "kicker": a wedge that launches. "table": run-up, flat top `top` m long, then a down slope as long as the run-up. */
+  kind: "kicker" | "table";
+  /** Table only: flat top length, metres. Default TUNING.ramps.tableTop. */
+  top?: number;
+  /** Put an item box at the flight apex for TUNING.ramps.designSpeed. Default false. */
+  airBox?: boolean;
+}
+
+/** Axis-aligned world rectangle [minX, minZ, maxX, maxZ], metres. */
+export type WorldRect = [number, number, number, number];
+
+/** City maps: buildings fill the street grid's blocks wherever they clear the road and sidewalk (WP4). */
+export interface CitySpec {
+  /** Street grid the blocks align to: origin, rotation (radians, about +Y) and block pitch (metres). */
+  grid: { originX: number; originZ: number; angle: number; cell: number };
+  /** Metres from the road edge to the building line. */
+  sidewalk: number;
+  /** Building styles by area; the first rect containing a lot's centre wins. */
+  districts: {
+    rect: WorldRect;
+    style: "towers" | "midrise" | "warehouse" | "oldtown";
+    heightRange: [number, number];
+  }[];
+  /** Areas kept free of buildings. */
+  open?: { rect: WorldRect; kind: "park" | "plaza" }[];
+  /** Placement seed. Default: hash of the map id. */
+  seed?: number;
+}
+
+/** A range of arc length (metres from the start line). */
+export interface ArcRange {
+  from: number;
+  to: number;
 }
 
 /** Look of the sky, light and fog. Colours are display (sRGB-ish) triples 0..1. */
@@ -61,6 +122,19 @@ export interface EnvironmentTheme {
   heightFogBase?: number;
   /** Strength of the warm in-scattering toward the sun (0 = none). */
   inscatter?: number;
+  /** Night lighting (docs/PLAN-v3-maps.md, WP6b): the sun becomes a weak moon, lamps and windows carry the light. */
+  night?: NightTheme;
+}
+
+export interface NightTheme {
+  /** Moon (the directional light) intensity, replacing sunIntensity. */
+  moonIntensity: number;
+  /** Ambient fill at night, replacing fillIntensity. */
+  ambient: number;
+  /** Street lamp light colour (display triple). */
+  lampColor: [number, number, number];
+  /** Share of building windows lit, 0..1. */
+  windowLitShare: number;
 }
 
 /** Solid kinds (colliders inside the boundary): conifer, broadleaf, deadTree, rock >= SOLID_ROCK_MIN_SCALE.
@@ -128,8 +202,11 @@ export interface TerrainSpec {
   /** Axis-aligned paved areas (x/z rectangles): the terrain there is asphalt — drawn as asphalt and
    *  counted as road by the wheels (no off-road penalty). The test oval's infield skid pad. */
   paved?: { minX: number; maxX: number; minZ: number; maxZ: number }[];
-  /** Palette: grass / dirt / rock surface hint for the terrain material. */
-  surface: "forest" | "canyon" | "grassland";
+  /** Water channels (canals) carved below waterLevel: a polyline of (x, z) points, half-width and depth below
+   *  the surrounding ground, metres. */
+  channels?: { points: [number, number][]; halfWidth: number; depth: number }[];
+  /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. */
+  surface: "forest" | "canyon" | "grassland" | "city";
 }
 
 export interface BoundarySpec {
@@ -156,10 +233,18 @@ export interface MapDefinition {
   /** Player spawn and dummy cars. */
   spawn: TrackPlacement;
   dummies: TrackPlacement[];
+  /** Single item boxes. */
   pickups: TrackPlacement[];
+  /** Rows of item boxes across the road (expanded after `pickups` in pickupSpots order). */
+  itemRows?: ItemRow[];
+  /** Jump ramps (src/track/Ramps.ts). */
+  ramps?: RampSpec[];
+  /** City maps: buildings, blockades, street props. */
+  city?: CitySpec;
   boostPads: TrackPlacement[];
-  /** Concrete barriers on both road edges (bridge parapets are always built). Default true. */
-  barriers?: boolean;
+  /** Concrete barriers on both road edges (bridge parapets are always built). true: the whole lap; a list: only
+   *  these arc ranges. Default true. */
+  barriers?: boolean | ArcRange[];
   /** Invisible wall around the drivable area (src/track/Boundary.ts). */
   boundary: BoundarySpec;
   /** Checkpoint gates as arc distances (metres from the start line, ascending, excluding 0, which is
@@ -167,7 +252,7 @@ export interface MapDefinition {
   checkpoints?: number[];
   /** Ranges of arc length (metres) that are bridges: terrain is cut away beneath, the deck gets a
    *  visible structure. Used for the crossover. */
-  bridges?: { from: number; to: number }[];
+  bridges?: ArcRange[];
   theme: EnvironmentTheme;
   terrain: TerrainSpec;
   scenery: SceneryRule[];

@@ -19,6 +19,12 @@ frequent pickups, ramps let cars jump for air boxes, and two new city maps add a
 - **Self-crossing tracks** work through `bridges` ranges and 3D `nearest`.
 
 ## Contracts (lead-owned; change these first, in one commit)
+**Status: landed.** Types, the DSL `widths`, item-row expansion (`src/track/placements.ts`), `Track.ramps` poses,
+barrier arc ranges in `TrackBuilder`, `TUNING.pickup.rowSpacing` / `TUNING.ramps`, and the `unit:` suites in
+`src/debug/unitChecksMaps.ts` (DSL widths, item rows, every map's placements on the road). Not yet: ramp tops in
+`heightAt` (WP3), `channels` and `city` consumers (WP4), and the `night` theme consumer (WP6b). The `"city"` surface
+uses grassland textures and shader id 2 as a placeholder until WP4.
+
 `src/maps/types.ts`:
 ```ts
 interface TrackPlacement { /* + */ height?: number }  // metres above the road surface (air boxes); default 0

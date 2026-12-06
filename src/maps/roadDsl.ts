@@ -19,6 +19,20 @@ export interface BankSection {
   bank: number;
 }
 
+/** A stretch of road with its own half-width (pinch points, overtaking zones). Same shape as BankSection. */
+export interface WidthSection {
+  /** Arc length range (from the DSL origin, before `startAt`) where the half-width is at full value. */
+  from: number;
+  to: number;
+  /** Metres to taper in before `from` and out after `to`. Keep ramp >= WIDTH_TAPER * |halfWidth - default|. */
+  ramp: number;
+  /** Road half-width in the section, metres. */
+  halfWidth: number;
+}
+
+/** Minimum taper length per metre of half-width change (a 1:6 taper reads as a smooth widening, not a kink). */
+export const WIDTH_TAPER = 6;
+
 export interface RoadSpec {
   /** DSL origin, world metres and heading in degrees (0 = +Z, + = turning right). */
   x?: number;
@@ -30,6 +44,10 @@ export interface RoadSpec {
   /** Road height keyframes [s, y], s from the DSL origin; periodic smooth interpolation. */
   elevation?: [number, number][];
   banks?: BankSection[];
+  /** Default road half-width, metres (the map's halfWidth). Required with `widths`. */
+  halfWidth?: number;
+  /** Sections with their own half-width; sections must not overlap (ramps included). */
+  widths?: WidthSection[];
 }
 
 const DEG = Math.PI / 180;
@@ -118,6 +136,38 @@ export function bankAt(banks: readonly BankSection[], s: number): number {
   return b;
 }
 
+/** Road half-width at arc length s (from the DSL origin): the default, eased to each section's value. */
+export function halfWidthAt(base: number, widths: readonly WidthSection[], s: number, L = Infinity): number {
+  let hw = base;
+  for (const sec of widths) {
+    // the nearest periodic copy of s, so a section near the DSL origin tapers across it
+    const ss = Number.isFinite(L) ? s + L * Math.round(((sec.from + sec.to) / 2 - s) / L) : s;
+    const up = sec.ramp > 0 ? smooth((ss - (sec.from - sec.ramp)) / sec.ramp) : ss >= sec.from ? 1 : 0;
+    const down = sec.ramp > 0 ? 1 - smooth((ss - sec.to) / sec.ramp) : ss <= sec.to ? 1 : 0;
+    hw += (sec.halfWidth - base) * up * down;
+  }
+  return hw;
+}
+
+/** Problems with a spec's width sections (overlaps, tapers steeper than WIDTH_TAPER); empty when fine. */
+export function widthProblems(spec: RoadSpec): string[] {
+  const out: string[] = [];
+  const ws = [...(spec.widths ?? [])].sort((a, b) => a.from - b.from);
+  if (ws.length && spec.halfWidth === undefined) out.push("widths need RoadSpec.halfWidth");
+  const base = spec.halfWidth ?? 0;
+  ws.forEach((w, i) => {
+    if (w.to < w.from) out.push(`width section ${w.from}..${w.to}: to < from`);
+    if (w.ramp < WIDTH_TAPER * Math.abs(w.halfWidth - base) - 1e-9)
+      out.push(
+        `width section ${w.from}..${w.to}: ramp ${w.ramp} m < ${WIDTH_TAPER} x ${Math.abs(w.halfWidth - base).toFixed(2)} m`,
+      );
+    const next = ws[i + 1];
+    if (next && w.to + w.ramp > next.from - next.ramp)
+      out.push(`width sections ${w.from}..${w.to} and ${next.from}..${next.to} overlap`);
+  });
+  return out;
+}
+
 /** Samples the road into control points; point 0 is at `startAt`. Points sit exactly on segment
  *  boundaries and every few metres inside arcs (so the spline reproduces the radii). */
 export function buildRoad(spec: RoadSpec): ControlPoint[] {
@@ -135,6 +185,17 @@ export function buildRoad(spec: RoadSpec): ControlPoint[] {
     for (let k = 0; k < n; k++) at.push(s0 + (len * k) / n);
     s0 += len;
   }
+  // width tapers: points at the section edges and every quarter of each ramp, so the spline follows the easing
+  const widths = spec.widths ?? [];
+  if (widths.length && spec.halfWidth === undefined) throw new Error("roadDsl: widths need RoadSpec.halfWidth");
+  for (const w of widths) {
+    for (const [a, b] of [
+      [w.from - w.ramp, w.from],
+      [w.to, w.to + w.ramp],
+    ] as const) {
+      for (let k = 0; k <= 4; k++) at.push((((a + ((b - a) * k) / 4) % L) + L) % L);
+    }
+  }
   at.push(start);
   at.sort((a, b) => a - b);
   const uniq = at.filter((v, i) => i === 0 || v - at[i - 1]! > 0.05);
@@ -148,6 +209,7 @@ export function buildRoad(spec: RoadSpec): ControlPoint[] {
       y: Math.round(y * 100) / 100,
       z: Math.round(p.z * 100) / 100,
       bank: Math.round(bankAt(banks, world) * 1000) / 1000,
+      ...(widths.length ? { halfWidth: Math.round(halfWidthAt(spec.halfWidth!, widths, world, L) * 100) / 100 } : {}),
     };
   });
 }
