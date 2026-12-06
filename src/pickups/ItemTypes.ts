@@ -101,6 +101,17 @@ export const ITEMS: Record<ItemId, ItemDef> = {
       }
     },
   }),
+  // Bumper shields: passive (no button); the hit points, sector and life are TUNING.weapons.items.*.shield, the absorb
+  // runs in Car.hp.absorb (loadoutAbsorb) and the ram in Car.postPhysics. Nothing to do per tick: the ttl is counted
+  // down (and the shield dropped) by tickItems.
+  ramplate: def("ramplate", "Ram plate", "#c8ced6", {
+    weight: (pos, total) => rollWeight("ramplate", pos, total),
+    onPress: () => false,
+  }),
+  rearguard: def("rearguard", "Rear guard", "#9fb4c8", {
+    weight: (pos, total) => rollWeight("rearguard", pos, total),
+    onPress: () => false,
+  }),
 };
 
 /** The item the box gives `car`, or null when nothing fits (full loadout). Consumes one rng draw when it rolls. */
@@ -172,7 +183,10 @@ export function tickItems(ctx: GameContext, car: Car, dt: number): void {
     ITEMS[item.id].tick?.(ctx, car, item, dt);
     if (item.ttl > 0) {
       item.ttl -= dt;
-      if (item.ttl <= 0) car.loadout[slot] = null;
+      if (item.ttl <= 0) {
+        car.loadout[slot] = null;
+        if (slot !== "roof" && itemMeta(item.id).shield) car.expireShield(slot); // falls off: debris like a break
+      }
     }
   }
   if (car.loadout.roof?.id !== "gatling") resetGun(car.gun); // no gatling mounted: nothing spins, nothing aims

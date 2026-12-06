@@ -70,7 +70,10 @@ export function canAccept(l: Loadout, id: ItemId): boolean {
   const m = itemMeta(id);
   const cur = l[m.slot];
   if (cur === null) return true;
-  return cur.id === id && cur.charges < m.maxCharges;
+  if (cur.id !== id) return false;
+  // a shield picked up again is refreshed: worth a box while it is below full hit points or past `shieldRefreshTtlFrac` of its life
+  if (m.shield) return cur.hp < m.shield.hp || cur.ttl <= m.shield.ttl * TUNING.weapons.shieldRefreshTtlFrac;
+  return cur.charges < m.maxCharges;
 }
 
 /** Could a box give this loadout anything? false = full (a box is not worth a detour, a car drives through it). */
@@ -78,13 +81,16 @@ export function canAcceptAny(l: Loadout): boolean {
   return ITEM_IDS.some((id) => canAccept(l, id));
 }
 
-/** Picks `id` up: the same item mounted gains charges (up to its cap), else it fills its empty slot. false = rejected. */
+/** Picks `id` up: the same item mounted gains charges (up to its cap; a shield is refreshed to full hp and life), else it fills its empty slot. false = rejected. */
 export function addItem(l: Loadout, id: ItemId): boolean {
   if (!canAccept(l, id)) return false;
   const m = itemMeta(id);
   const cur = l[m.slot];
   if (cur === null) l[m.slot] = mountItem(id);
-  else cur.charges = Math.min(m.maxCharges, cur.charges + m.charges);
+  else if (m.shield) {
+    cur.hp = m.shield.hp;
+    cur.ttl = m.shield.ttl;
+  } else cur.charges = Math.min(m.maxCharges, cur.charges + m.charges);
   return true;
 }
 
@@ -141,8 +147,14 @@ export function shieldAbsorb(shields: readonly ShieldEntry[], fromAngleDeg: numb
  * shieldAbsorb over the shields mounted in a loadout (items whose meta has `shield`); a shield that reaches 0 hit
  * points breaks (its slot clears). With no shield mounted (every item today) it returns `hp` untouched.
  */
-export function loadoutAbsorb(l: Loadout, fromAngleDeg: number, hp: number): number {
+export function loadoutAbsorb(
+  l: Loadout,
+  fromAngleDeg: number,
+  hp: number,
+  onShield?: (slot: "front" | "rear", broke: boolean) => void,
+): number {
   let entries: ShieldEntry[] | null = null;
+  const before = [0, 0];
   const items: (MountedItem | null)[] = [l.front, l.rear];
   for (let i = 0; i < 2; i++) {
     const it = items[i]!;
@@ -150,14 +162,22 @@ export function loadoutAbsorb(l: Loadout, fromAngleDeg: number, hp: number): num
     const sh = itemMeta(it.id).shield;
     if (!sh) continue;
     (entries ??= []).push({ slot: i === 0 ? "front" : "rear", hp: it.hp, sectorDeg: sh.sectorDeg });
+    before[i] = it.hp;
   }
   if (entries === null) return hp;
   const left = shieldAbsorb(entries, fromAngleDeg, hp);
   for (const e of entries) {
     const it = l[e.slot];
     if (it === null) continue;
+    const was = before[e.slot === "front" ? 0 : 1]!;
     it.hp = e.hp;
     if (it.hp <= 0) l[e.slot] = null;
+    if (onShield && e.hp < was) onShield(e.slot, e.hp <= 0);
   }
   return left;
+}
+
+/** Is the item in `slot` a shield (a bumper addon with hit points)? */
+export function isShield(m: MountedItem | null): boolean {
+  return m !== null && itemMeta(m.id).shield !== undefined;
 }

@@ -296,7 +296,7 @@ const PACK_DIFFICULTIES: BotDifficulty[] = ["hard", "hard", "medium", "medium", 
 const PACK_SEED = 4242;
 const PACK_LAPS = 3;
 
-function packSpecs(): RacerSpec[] {
+export function packSpecs(): RacerSpec[] {
   return PACK_DIFFICULTIES.map((difficulty, i) => ({
     name: `${CAR_CLASSES[i % CAR_CLASSES.length]}-${difficulty}-${i}`,
     control: "ai" as const,
@@ -348,6 +348,8 @@ interface PackStats {
   firedAtWrecked: number;
   hits: number;
   botFired: number;
+  /** Item presses by the bots, every item (Seeker, Darts, Tail-gunner, Hornet, Gatling, Flares). */
+  botUses: number;
 }
 
 /** A health loss with another car this close (centres, m) is a car contact. */
@@ -524,9 +526,11 @@ async function runPack(ctx: Ctx, map: MapId, laps = PACK_LAPS, gridSeed = PACK_S
     for (const r of s.racers) hits += r.hitCount;
     for (const dm of s.dummies) hits += dm.hitCount;
     let botFired = 0;
+    let botUses = 0;
     // homing projectiles the bots launched: a Seeker or a Tail-gunner is one, a Hornet swarm `count` micro-missiles (darts are not homing)
     for (let i = 0; i < N; i++) {
       const by = session.botOf(i)?.combat.counts.byItem ?? {};
+      for (const n of Object.values(by)) botUses += n;
       botFired += (by.missile ?? 0) + (by.tailgunner ?? 0) + (by.hornet ?? 0) * TUNING.weapons.hornet.count;
     }
     return {
@@ -536,6 +540,7 @@ async function runPack(ctx: Ctx, map: MapId, laps = PACK_LAPS, gridSeed = PACK_S
       firedAtWrecked,
       hits,
       botFired,
+      botUses,
       missileWrecks,
       map,
       finished: fin,
@@ -1169,7 +1174,7 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
   };
   const packLine = (p: PackStats, seed: number): string =>
     `  pack ${p.map.padEnd(15)} seed ${String(seed).padEnd(4)} finished ${p.finished}/8 in ${f(p.raceSeconds, 1)} s  overtakes ${p.overtakes}  contacts ${p.contacts} (${f(p.contactsPerBotLap, 2)} per bot per lap)  pile-up max ${p.pileUpMax}  wrecks ${p.wrecks} (car contact ${p.carWrecks}, missile ${p.missileWrecks})` +
-    `  items picked ${p.picked} fired ${p.fired} (bots count ${p.botFired}, no target ${p.firedNoTarget}, at a wreck ${p.firedAtWrecked}) direct hits ${p.hits}`;
+    `  items picked ${p.picked} fired ${p.fired} (bots count ${p.botFired}, item presses ${p.botUses}, no target ${p.firedNoTarget}, at a wreck ${p.firedAtWrecked}) direct hits ${p.hits}`;
   const packChecks = (rec: Rec, p: PackStats, tag: string): void => {
     rec.range(`${tag}: bots finished`, p.finished, 8, 8, 0);
     rec.range(`${tag}: overtakes (every race at least ${MIN_OVERTAKES_RACE})`, p.overtakes, MIN_OVERTAKES_RACE, 1e9, 0);
@@ -1177,7 +1182,9 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     rec.range(`${tag}: most cars below ${PILE_SPEED_KMH} km/h at once`, p.pileUpMax, 0, PILE_MAX, 0);
     rec.range(`${tag}: bots wrecked by a car contact (missile wrecks are fine)`, p.carWrecks, 0, 0, 0);
     rec.range(`${tag}: items picked up`, p.picked, 1, 1e9, 0);
-    rec.range(`${tag}: missiles fired`, p.fired, 1, 1e9, 0);
+    // a race has few boxes (the oval ~3 roof items in 85 s) and bumper shields now take a share of the rolls, so the
+    // check is "the bots used some item", not "some roof item was a homing one" (each item has its own `ai:` check)
+    rec.range(`${tag}: item presses by the bots`, p.botUses, 1, 1e9, 0);
     rec.range(`${tag}: missiles fired with no lock target`, p.firedNoTarget, 0, 0, 0);
     rec.range(`${tag}: missiles fired at a wrecked car`, p.firedAtWrecked, 0, 0, 0);
     rec.ok(`${tag}: every bot fire is one missile in flight`, p.botFired === p.fired, `${p.botFired} vs ${p.fired}`, "equal");

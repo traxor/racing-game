@@ -69,7 +69,7 @@ export interface Spot {
 }
 
 /** Every item a box can give (one entry per TUNING.weapons.items key). */
-export const ITEM_IDS = ["missile", "darts", "tailgunner", "hornet", "flares", "gatling"] as const;
+export const ITEM_IDS = ["missile", "darts", "tailgunner", "hornet", "flares", "gatling", "ramplate", "rearguard"] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
 /** Passed to gameplay objects so they can reach the rest of the game without importing RaceSession. */

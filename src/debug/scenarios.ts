@@ -295,7 +295,7 @@ const scenarios: Record<string, Scenario> = {
     d.setInput({ throttle: 0.3 });
     const s = run(d, 1.5);
     // the box rolls any item of the roster (weapons v3): it lands on its own mount
-    const gained = (x: DebugSnapshot): string | null => x.player.loadout.roof?.id ?? x.player.loadout.rear?.id ?? null;
+    const gained = (x: DebugSnapshot): string | null => x.player.loadout.roof?.id ?? x.player.loadout.front?.id ?? x.player.loadout.rear?.id ?? null;
     const got = gained(s);
     r.equal("an item was gained", got !== null && (ITEM_IDS as readonly string[]).includes(got), true);
     r.equal("box inactive after pickup", s.pickups[0].active, false);
@@ -303,8 +303,9 @@ const scenarios: Record<string, Scenario> = {
     const s2 = run(d, T.pickup.respawnTime + 0.3);
     r.equal("box respawned", s2.pickups[0].active, true);
     r.equal("item kept", gained(s2), got);
-    // A car whose mounts are all taken (roof Seeker, rear Flares) does not consume the box.
+    // A car whose mounts are all taken (roof Seeker, front Ram plate, rear Flares) does not consume the box.
     d.giveItem("missile");
+    d.giveItemTo(0, "ramplate");
     d.giveItemTo(0, "flares");
     d.teleport(box.pos[0], box.pos[2] - 20, 0, 25);
     d.setInput({ throttle: 0.3 });
@@ -405,19 +406,20 @@ const scenarios: Record<string, Scenario> = {
     r.equal("no Look back: the car behind was ignored", fwd.dummies[0].hitCount, 0);
   },
 
-  // A car that cannot take anything (roof and rear mounts full) drives through a box: it stays up and the loadout is kept.
+  // A car that cannot take anything (all three mounts full) drives through a box: it stays up and the loadout is kept.
   fullLoadoutSkipsBox(d, r) {
     d.reset();
     const box = d.snapshot().pickups[0];
     d.giveItem("missile");
-    d.giveItemTo(0, "flares"); // roof and rear mounts both taken (the front mount has no item yet)
+    d.giveItemTo(0, "ramplate");
+    d.giveItemTo(0, "flares"); // all three mounts taken
     d.teleport(box.pos[0], box.pos[2] - 20, 0, 25);
     d.setInput({ throttle: 0.3 });
     const s = run(d, 1.5);
     r.equal("box stays active", s.pickups[0].active, true);
     r.equal("roof item kept", s.player.loadout.roof?.id ?? null, "missile");
     r.equal("one charge", s.player.loadout.roof?.charges ?? 0, 1);
-    r.equal("front mount empty", s.player.loadout.front, null);
+    r.equal("front plate kept", s.player.loadout.front?.id ?? null, "ramplate");
     r.equal("rear item kept", s.player.loadout.rear?.id ?? null, "flares");
     r.equal("rear charges kept", s.player.loadout.rear?.charges ?? 0, 2);
     // an empty car does take it
@@ -426,7 +428,7 @@ const scenarios: Record<string, Scenario> = {
     d.setInput({ throttle: 0.3 });
     const s2 = run(d, 1.5);
     r.equal("empty car: box taken", s2.pickups[0].active, false);
-    r.equal("empty car: an item on a mount", (s2.player.loadout.roof ?? s2.player.loadout.rear) !== null, true);
+    r.equal("empty car: an item on a mount", (s2.player.loadout.roof ?? s2.player.loadout.front ?? s2.player.loadout.rear) !== null, true);
   },
 
   // Secondary fire with nothing on the rear mount does nothing (and never throws), also with a roof item mounted.

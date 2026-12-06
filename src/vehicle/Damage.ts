@@ -315,9 +315,14 @@ export class CarHealth {
 
   /**
    * Per tick after physics: `dv` = crash size (impactDv). `hitFrom` gives where the hit came from (car frame angle,
-   * or below); it is only asked for when the crash costs damage.
+   * or below); it is only asked for when the crash costs damage. `redirect` (the ram plate) may move part of the
+   * crash onto another car: given the crash hit points and where it came from, it returns what stays on this car.
    */
-  impact(dv: number, hitFrom?: () => { angle: number; below: boolean }): void {
+  impact(
+    dv: number,
+    hitFrom?: () => { angle: number; below: boolean },
+    redirect?: (hp: number, from: { angle: number; below: boolean }) => number,
+  ): void {
     if (this.skipImpact > 0) {
       this.skipImpact--;
       return;
@@ -327,6 +332,7 @@ export class CarHealth {
     if (hp <= 0) return;
     if (this.knockLeft > 0) hp *= TUNING.damage.knock.crashFactor;
     const from = hitFrom ? hitFrom() : { angle: 0, below: false };
+    if (redirect) hp = redirect(hp, from);
     this.applyHit({ hp, fromAngleDeg: from.angle, kind: "crash", partGain: TUNING.damage.parts.hitGain, below: from.below });
   }
 

@@ -53,9 +53,9 @@ async function withScene<T>(
     const L = track.length;
     d.reset({ laps: 3 });
     const base = 30; // arc (m) of the scene origin on the main straight
-    const place = (car: number, ahead: number, lateral: number, facing: "fwd" | "back" = "fwd"): void => {
+    const place = (car: number, ahead: number, lateral: number, facing: "fwd" | "back" = "fwd", speed = 0): void => {
       const spot = track.spotAt((((base + ahead) % L) + L) % L, lateral, 0);
-      d.teleportCar(car, spot.position.x, spot.position.z, spot.heading + (facing === "back" ? Math.PI : 0), 0);
+      d.teleportCar(car, spot.position.x, spot.position.z, spot.heading + (facing === "back" ? Math.PI : 0), speed);
     };
     const nd = session.cars.length - session.racers.length;
     for (let i = 0; i < nd; i++) place(session.racers.length + i, -160 - 40 * i, 3);
@@ -68,8 +68,8 @@ async function withScene<T>(
 interface Scene {
   session: RaceSession;
   d: DebugApi;
-  /** Teleports car `car` to `ahead` metres along the straight from the scene origin and `lateral` metres to the right. */
-  place: (car: number, ahead: number, lateral: number, facing?: "fwd" | "back") => void;
+  /** Teleports car `car` to `ahead` metres along the straight from the scene origin and `lateral` metres to the right (`speed` m/s along its heading). */
+  place: (car: number, ahead: number, lateral: number, facing?: "fwd" | "back", speed?: number) => void;
 }
 
 const hp = (d: DebugApi, car: number): number => {
@@ -100,6 +100,12 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:gatlingRearWithLookBack",
   "weapons:gatlingOverheat",
   "weapons:gatlingNoOwnerHit",
+  "weapons:ramplateAbsorbsFrontSeeker",
+  "weapons:ramplateIgnoresRear",
+  "weapons:rearguardAbsorbsChaser",
+  "weapons:rearguardGatlingFromBehind",
+  "weapons:shieldExpires",
+  "weapons:ramplateRam",
   "weapons:determinismAll",
 ];
 
@@ -111,7 +117,7 @@ function fingerprint(d: DebugApi, cars: number): string {
   const out: unknown[] = [];
   for (let i = 0; i < cars; i++) {
     const c = s.racers[i]!;
-    out.push([c.pos.map((x) => Math.round(x * 1000)), c.health, c.hitCount, c.loadout.roof?.charges ?? -1, c.loadout.rear?.charges ?? -1, c.loadout.roof?.heat ?? -1, c.wrecked]);
+    out.push([c.pos.map((x) => Math.round(x * 1000)), c.health, c.hitCount, c.loadout.roof?.charges ?? -1, c.loadout.rear?.charges ?? -1, c.loadout.roof?.heat ?? -1, c.loadout.front?.hp ?? -1, c.loadout.rear?.hp ?? -1, c.wrecked]);
   }
   out.push(s.weapons);
   return JSON.stringify(out);
@@ -438,6 +444,139 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     });
   });
 
+  // A frontal Seeker on a car with a ram plate: the plate takes the 35, the car and its parts nothing; the next one breaks the
+  // plate and the overflow reaches the car.
+  await run("weapons:ramplateAbsorbsFrontSeeker", async (r) => {
+    await withScene(ctx, 2, ({ d, place }) => {
+      place(0, 0, 0);
+      place(1, 60, 0, "back"); // facing the shooter: the Seeker arrives at its nose
+      d.advance(0.5);
+      d.giveItemTo(1, "ramplate");
+      r.equal("the plate starts at 60", d.snapshot().racers[1]!.loadout.front?.hp, D.items.ramplate.shield.hp);
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      r.equal("the Seeker hit", hits(d, 1), 1);
+      r.equal("the car lost no HP", hp(d, 1), MAXHP);
+      r.range("the plate took the Seeker's damage", d.snapshot().racers[1]!.loadout.front?.hp ?? -1, D.items.ramplate.shield.hp - TUNING.damage.missileDamage - 0.01, D.items.ramplate.shield.hp - TUNING.damage.missileDamage + 0.01);
+      r.ok("no part damage while the plate holds", Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0));
+      d.advance(0.5);
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      const left = D.items.ramplate.shield.hp - TUNING.damage.missileDamage; // what the second Seeker finds on the plate
+      const overflow = TUNING.damage.missileDamage - left;
+      r.equal("the second Seeker hit", hits(d, 1), 2);
+      r.equal("the plate is gone", d.snapshot().racers[1]!.loadout.front, null);
+      r.range("the overflow went to the car's HP (armour scales it)", MAXHP - hp(d, 1), overflow * 0.5, overflow * 1.5 + 0.01);
+      r.ok("and a little part damage", Object.values(d.snapshot().racers[1]!.damage).some((x) => x > 0));
+    });
+  });
+
+  // From behind the plate does nothing: the Seeker costs full HP and the plate keeps its 60.
+  await run("weapons:ramplateIgnoresRear", async (r) => {
+    const fire = async (plate: boolean): Promise<{ lost: number; plate: number | undefined }> =>
+      withScene(ctx, 2, ({ d, place }) => {
+        place(0, 0, 0);
+        place(1, 60, 0); // facing away: the Seeker arrives at its tail
+        d.advance(0.5);
+        if (plate) d.giveItemTo(1, "ramplate");
+        d.giveItemTo(0, "missile");
+        press(d, 0);
+        d.advance(TUNING.missile.lifetime);
+        return { lost: MAXHP - hp(d, 1), plate: d.snapshot().racers[1]!.loadout.front?.hp };
+      });
+    const control = await fire(false);
+    const withPlate = await fire(true);
+    r.ok("control: the Seeker hurts the car", control.lost > TUNING.damage.missileDamage * 0.5, control.lost.toFixed(2), `> ${TUNING.damage.missileDamage * 0.5}`);
+    r.equal("with a front plate the rear hit costs the same", withPlate.lost, control.lost);
+    r.equal("the plate is untouched", withPlate.plate, D.items.ramplate.shield.hp);
+  });
+
+  // The Seeker of a chaser hits the rear: the guard takes it, the car is unharmed.
+  await run("weapons:rearguardAbsorbsChaser", async (r) => {
+    await withScene(ctx, 2, ({ d, place }) => {
+      place(0, 0, 0);
+      place(1, 60, 0);
+      d.advance(0.5);
+      d.giveItemTo(1, "rearguard");
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      r.equal("the Seeker hit", hits(d, 1), 1);
+      r.equal("the car lost no HP", hp(d, 1), MAXHP);
+      r.range("the guard took the damage", d.snapshot().racers[1]!.loadout.rear?.hp ?? -1, D.items.rearguard.shield.hp - TUNING.damage.missileDamage - 0.01, D.items.rearguard.shield.hp - TUNING.damage.missileDamage + 0.01);
+      r.ok("no part damage", Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0));
+    });
+  });
+
+  // Gatling rounds from behind: each is absorbed by the guard (0.9 HP of its 60), nothing reaches the car.
+  await run("weapons:rearguardGatlingFromBehind", async (r) => {
+    await withScene(ctx, 2, ({ d, place }) => {
+      place(0, 0, 0);
+      place(1, 50, 0);
+      d.advance(0.5);
+      d.giveItemTo(1, "rearguard");
+      d.giveItemTo(0, "gatling");
+      d.setRacerInput(0, { useItem: true });
+      d.advance(1.5);
+      d.setRacerInput(0, null);
+      const hit = hits(d, 1);
+      r.ok("the rounds hit", hit >= 10, String(hit), ">= 10");
+      r.equal("the car lost no HP", hp(d, 1), MAXHP);
+      r.ok("no part damage", Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0));
+      const guard = d.snapshot().racers[1]!.loadout.rear?.hp ?? -1;
+      r.range("the guard lost hits x 0.9", D.items.rearguard.shield.hp - guard, hit * D.gatling.hp * 0.98, hit * D.gatling.hp * 1.02 + 0.05);
+    });
+  });
+
+  // 25 s and the shields fall off by themselves (an unused plate and guard).
+  await run("weapons:shieldExpires", async (r) => {
+    await withScene(ctx, 1, ({ d, place, session }) => {
+      place(0, 0, 0);
+      d.advance(0.5);
+      d.giveItemTo(0, "ramplate");
+      d.giveItemTo(0, "rearguard");
+      const car = session.racers[0]!;
+      session.captureNet(); // drain earlier events
+      d.advance(D.items.ramplate.shield.ttl - 1);
+      r.ok("still mounted a second before", car.loadout.front !== null && car.loadout.rear !== null);
+      d.advance(1.2);
+      r.ok("both gone after 25 s", car.loadout.front === null && car.loadout.rear === null);
+      const ev = session.captureNet().events.filter((e) => e.type === "shieldBreak");
+      r.equal("a shieldBreak event per shield", ev.length, 2);
+      r.ok("another box is welcome again", d.snapshot().racers[0]!.loadout.front === null);
+    });
+  });
+
+  // Driving into a parked car with the plate: it takes more than in the control run, the rammer less.
+  await run("weapons:ramplateRam", async (r) => {
+    const crash = async (plate: boolean) =>
+      withScene(ctx, 2, ({ d, place }) => {
+        place(0, 0, 0, "fwd", 28);
+        place(1, 22, 0); // a parked car dead ahead (its rear takes the nose)
+        d.advance(0.1);
+        if (plate) d.giveItemTo(0, "ramplate");
+        d.advance(2);
+        const s = d.snapshot();
+        return {
+          rammer: MAXHP - hp(d, 0),
+          target: MAXHP - hp(d, 1),
+          plate: s.racers[0]!.loadout.front?.hp ?? 0,
+          targetSpeed: s.racers[1]!.forwardSpeed,
+          rammerWrecked: s.racers[0]!.wrecked,
+        };
+      });
+    const control = await crash(false);
+    const ram = await crash(true);
+    r.ok("control: the crash costs the rammer something", control.rammer > 3, control.rammer.toFixed(2), "> 3");
+    r.ok("the parked car takes more with the plate", ram.target > control.target + 3, `${ram.target.toFixed(2)} vs ${control.target.toFixed(2)}`, "control + 3");
+    r.ok("the rammer takes less", ram.rammer < control.rammer * 0.5, `${ram.rammer.toFixed(2)} vs ${control.rammer.toFixed(2)}`, "< half of control");
+    r.ok("the plate paid for it", ram.plate < D.items.ramplate.shield.hp - 1, ram.plate.toFixed(2), `< ${D.items.ramplate.shield.hp - 1}`);
+    r.ok("the parked car is shoved harder", ram.targetSpeed > control.targetSpeed + 0.5, `${ram.targetSpeed.toFixed(2)} vs ${control.targetSpeed.toFixed(2)}`, "control + 0.5");
+    r.ok("nobody is wrecked", !ram.rammerWrecked && ram.target < MAXHP);
+  });
+
   // Every missile item fired in one scene, twice from a fresh session: identical end state.
   await run("weapons:determinismAll", async (r) => {
     const once = (): Promise<string> =>
@@ -455,6 +594,9 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
         d.giveItemTo(2, "darts");
         d.giveItemTo(3, "hornet");
         d.giveItemTo(2, "flares");
+        d.giveItemTo(1, "ramplate");
+        d.giveItemTo(3, "ramplate");
+        d.giveItemTo(0, "rearguard");
         for (const i of [0, 1, 2, 3]) d.pressUseItem(i, "primary");
         d.pressUseItem(2, "secondary");
         d.advance(0.4);

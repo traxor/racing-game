@@ -16,6 +16,8 @@ import { CarPaintPlugin } from "./CarPaintPlugin";
 import { buildBody, makeCtx } from "./carBody/body";
 import { buildDetails } from "./carBody/details";
 import { merge } from "./carBody/geom";
+import { NO_BUMPERS, buildBumperMounts } from "./carBody/bumpers";
+import type { ShieldView } from "./carBody/bumpers";
 import { buildRoofMounts } from "./carBody/mounts";
 import { carProfile, mountPoints } from "./carBody/profiles";
 import type { ItemId } from "../types";
@@ -39,6 +41,10 @@ export interface CarModel {
   setRoof(id: ItemId | null): void;
   /** The gatling turret pose: yaw relative to the car (rad), barrel angle (rad), muzzle flash lit. */
   setGun(yaw: number, barrel: number, flash: boolean): void;
+  /** Shows the front / rear bumper shield (null = none mounted) by item and hit point fraction; `dt` fades the hit flashes. */
+  setShields(front: ShieldView | null, rear: ShieldView | null, dt: number): void;
+  /** A short hit flash on a bumper shield. */
+  flashShield(slot: "front" | "rear"): void;
   /** Brake lights on/off; `dt` (s) eases the glow (omitted: jump). */
   setBraking(on: boolean, dt?: number): void;
   /** Multiplies the paint's HDR reflection strength (per-map look, see Environment.paintEnvScale). */
@@ -201,6 +207,14 @@ export function buildCarModel(
     : { set: (): void => {}, setGun: (): void => {}, meshes: [], nodes: [], materials: [] };
   meshes.push(...roofMounts.meshes);
   nodes.push(...roofMounts.nodes);
+  const bumpers = scene.getEngine().getRenderingCanvas()
+    ? (() => {
+        const mp = mountPoints(c);
+        return buildBumperMounts(scene, n, root, c.width, mp.front, mp.rear, trim, metal);
+      })()
+    : NO_BUMPERS;
+  meshes.push(...bumpers.meshes);
+  nodes.push(...bumpers.nodes);
   // With the dynamic probe or the environment reflection map the reflections are real (the reflected direction, not
   // the old sky look-up by vertex position that the base values were tuned for), so the paint and glass get the
   // probe* multipliers from tuning.ts. The base values only apply before the environment is ready.
@@ -254,6 +268,8 @@ export function buildCarModel(
     materials,
     setRoof: (id) => roofMounts.set(id),
     setGun: (yaw, barrel, flash) => roofMounts.setGun(yaw, barrel, flash),
+    setShields: (f, r, dt) => bumpers.set(f, r, dt),
+    flashShield: (slot) => bumpers.flash(slot),
     setBraking,
     setPaintEnvScale,
     setReflectionTexture,

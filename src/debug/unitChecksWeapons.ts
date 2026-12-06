@@ -29,6 +29,7 @@ import type { Obb, RayHit } from "../weapons/hitscan";
 import { resolveCarSpec } from "../vehicle/CarClass";
 import { mountPoints } from "../vehicle/carBody/profiles";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
+import { isRam, ramSplit } from "../weapons/ram";
 import { rollWeight } from "../weapons/rollWeights";
 import type { Weapon } from "../weapons/Weapon";
 import type { UnitSuite } from "./unitChecks";
@@ -45,8 +46,11 @@ function loadoutChecks(r: UnitRecorder): void {
   r.ok("roof full: the rear mount still takes Flares", canAcceptAny(l) && canAccept(l, "flares") && !canAccept(l, "darts"));
   addItem(l, "flares");
   r.eq("flares mount on the rear with their 2 charges", [l.rear?.id, l.rear?.charges], ["flares", 2]);
+  r.ok("the front mount is still free for a ram plate", canAcceptAny(l) && canAccept(l, "ramplate") && !canAccept(l, "rearguard"));
+  addItem(l, "ramplate");
   r.ok("a full loadout accepts nothing", !canAcceptAny(l));
   l.rear = null;
+  l.front = null;
   r.ok("consume a charge", consumeCharge(l, "roof"));
   r.eq("the slot clears at 0 charges", l.roof, null);
   r.ok("consuming an empty slot does nothing", !consumeCharge(l, "roof") && !consumeCharge(l, "rear"));
@@ -136,6 +140,102 @@ function shieldChecks(r: UnitRecorder): void {
   }
 }
 
+/** The real bumper shields (phase 4): sectors, sharing the rear mount, refresh, expiry, the ram split and the wire. */
+function bumperShieldChecks(r: UnitRecorder): void {
+  const S = TUNING.weapons.items.ramplate.shield;
+  r.eq("ram plate numbers", [S.hp, S.sectorDeg, S.ttl, TUNING.weapons.items.ramplate.slot, TUNING.weapons.items.ramplate.button], [60, 120, 25, "front", "none"]);
+  r.eq("rear guard numbers", [TUNING.weapons.items.rearguard.shield.hp, TUNING.weapons.items.rearguard.shield.sectorDeg, TUNING.weapons.items.rearguard.slot], [60, 120, "rear"]);
+  const fresh = (id: "ramplate" | "rearguard"): Loadout => {
+    const l = emptyLoadout();
+    addItem(l, id);
+    return l;
+  };
+  for (const a of [0, 30, 60, -60]) r.eq(`ram plate absorbs a hit from ${a}`, loadoutAbsorb(fresh("ramplate"), a, 10), 0);
+  for (const a of [61, -61, 90, -90, 120, 180]) r.eq(`ram plate lets a hit from ${a} through`, loadoutAbsorb(fresh("ramplate"), a, 10), 10);
+  for (const a of [180, -180, 120, -120, 150]) r.eq(`rear guard absorbs a hit from ${a}`, loadoutAbsorb(fresh("rearguard"), a, 10), 0);
+  for (const a of [119, -119, 90, -90, 0, 30]) r.eq(`rear guard lets a hit from ${a} through`, loadoutAbsorb(fresh("rearguard"), a, 10), 10);
+  const both = fresh("ramplate");
+  addItem(both, "rearguard");
+  r.eq("both mounted: each absorbs its own sector only", [loadoutAbsorb(both, 0, 20), both.front?.hp, both.rear?.hp, loadoutAbsorb(both, 180, 25), both.rear?.hp], [0, 40, 60, 0, 35]);
+  r.eq("a side hit hurts the car and neither shield", [loadoutAbsorb(both, 90, 12), both.front?.hp, both.rear?.hp], [12, 40, 35]);
+  // events: a hit reports its slot, the killing blow reports a break
+  const ev: string[] = [];
+  const f = fresh("ramplate");
+  loadoutAbsorb(f, 0, 20, (slot, broke) => ev.push(`${slot}:${broke ? "break" : "hit"}`));
+  loadoutAbsorb(f, 180, 20, (slot, broke) => ev.push(`${slot}:${broke ? "break" : "hit"}`));
+  loadoutAbsorb(f, 0, 100, (slot, broke) => ev.push(`${slot}:${broke ? "break" : "hit"}`));
+  r.eq("shield events: hit, nothing for a miss, break", ev, ["front:hit", "front:break"]);
+  r.eq("the broken plate is gone from the slot", f.front, null);
+
+  // the rear mount is shared with Flares: one or the other
+  const rear = emptyLoadout();
+  addItem(rear, "flares");
+  r.ok("a rear guard is refused while Flares are mounted", !canAccept(rear, "rearguard") && !addItem(rear, "rearguard") && rear.rear?.id === "flares");
+  const guard = fresh("rearguard");
+  r.ok("Flares are refused while a rear guard is mounted", !canAccept(guard, "flares"));
+  r.ok("the front plate does not block the rear mount", canAccept(fresh("ramplate"), "rearguard") && canAccept(fresh("ramplate"), "flares"));
+
+  // the same pickup again refreshes hit points and life (no charges); a fresh shield refuses the box
+  const l = fresh("ramplate");
+  r.ok("a fresh plate refuses another box", !canAccept(l, "ramplate") && !addItem(l, "ramplate"));
+  l.front!.ttl = 24.9; // a moment later: still a full mount
+  r.ok("a plate a moment old still refuses", !canAccept(l, "ramplate"));
+  l.front!.ttl = 25;
+  l.front!.hp = 12;
+  l.front!.ttl = 3;
+  r.ok("a worn plate accepts one", canAccept(l, "ramplate") && canAcceptAny(l));
+  r.ok("and is refreshed to full hit points and life", addItem(l, "ramplate") && l.front?.hp === 60 && l.front?.ttl === 25 && l.front?.charges === 1);
+  l.front!.hp = 60;
+  l.front!.ttl = 20;
+  r.ok("an undamaged plate with most of its life left refuses the box (a full mount)", !canAccept(l, "ramplate") && !addItem(l, "ramplate"));
+  l.front!.ttl = 9;
+  r.ok("an undamaged plate in the second half of its life is refreshed", canAccept(l, "ramplate") && addItem(l, "ramplate") && l.front?.ttl === 25);
+
+  // life: ticked down by tickItems, the slot clears at 0 and the car is told
+  const expired: string[] = [];
+  const car = { ...fakeCar(fresh("ramplate")), expireShield: (slot: string) => expired.push(slot) } as unknown as Car;
+  addItem(car.loadout, "rearguard");
+  const ctx = fakeCtx([car]);
+  for (let i = 0; i < 24; i++) tickItems(ctx, car, 1);
+  r.eq("after 24 s both shields are still on, one second left", [car.loadout.front?.id, car.loadout.rear?.id, Math.round(car.loadout.front!.ttl)], ["ramplate", "rearguard", 1]);
+  tickItems(ctx, car, 1);
+  r.eq("at 25 s both are gone and the car was told, front first", [car.loadout.front, car.loadout.rear, expired], [null, null, ["front", "rear"]]);
+
+  // ram: where the crash damage goes
+  const sp = ramSplit(10);
+  r.ok("ram split: 70% moves to the other car", Math.abs(sp.moved - 7) < 1e-9 && Math.abs(sp.keep - 3) < 1e-9);
+  r.eq("ram split: nothing to split", [ramSplit(0).moved, ramSplit(-4).keep], [0, 0]);
+  r.eq("ram split: share is clamped to 0..1", [ramSplit(10, 2).keep, ramSplit(10, -1).moved], [0, 0]);
+  const plate = fresh("ramplate");
+  r.ok("a front car-to-car crash is a ram", isRam(plate, 0, false, true) && isRam(plate, 60, false, true) && isRam(plate, -60, false, true));
+  r.ok("a side or rear crash is not", !isRam(plate, 61, false, true) && !isRam(plate, 90, false, true) && !isRam(plate, 180, false, true));
+  r.ok("a wall / scenery crash is not (the shield just absorbs it)", !isRam(plate, 0, false, false));
+  r.ok("a crash from below is not", !isRam(plate, 0, true, true));
+  r.ok("without a plate, or with a spent one, it is not", !isRam(emptyLoadout(), 0, false, true) && !isRam(fresh("rearguard"), 0, false, true) && !isRam({ ...plate, front: { ...plate.front!, hp: 0 } }, 0, false, true));
+
+  // the wire: the front carries the plate's hp, the rear the guard's hp (Flares keep charges)
+  const w = fresh("ramplate");
+  addItem(w, "rearguard");
+  w.front!.hp = 41.2;
+  w.rear!.hp = 7.01;
+  const wire = encodeLoadout(w);
+  r.eq("encode: shield hp rounded up on both mounts", wire, [null, 0, "ramplate", 42, "rearguard", 8]);
+  const back = decodeLoadout(decode(JSON.stringify({ type: "x", ld: wire }))!.ld as typeof wire, emptyLoadout());
+  r.eq("round trip: ids and hp", [back.front?.id, back.front?.hp, back.rear?.id, back.rear?.hp, back.rear?.charges], ["ramplate", 42, "rearguard", 8, 1]);
+  r.ok("the wire form validates", isNetLoadout(wire));
+  const fl = emptyLoadout();
+  addItem(fl, "flares");
+  r.eq("Flares still travel as charges", encodeLoadout(fl), [null, 0, null, 0, "flares", 2]);
+  const flBack = decodeLoadout(encodeLoadout(fl), emptyLoadout());
+  r.eq("and decode as charges", [flBack.rear?.charges, flBack.rear?.hp], [2, 0]);
+  const evMsg = { type: "snapshot", events: [{ type: "shieldHit", tick: 5, car: 1, slot: "front" }, { type: "shieldBreak", tick: 6, car: 0, slot: "rear" }] };
+  r.eq("shieldHit / shieldBreak events survive the wire", (decode(JSON.stringify(evMsg)) as unknown as typeof evMsg).events, evMsg.events);
+
+  // the roll: leaders favour the rear guard, the back of the pack the ram plate
+  r.ok("roll: the leader favours the rear guard", rollWeight("rearguard", 1, 8) > rollWeight("rearguard", 8, 8) && rollWeight("rearguard", 1, 8) > rollWeight("ramplate", 1, 8));
+  r.ok("roll: the last car favours the ram plate", rollWeight("ramplate", 8, 8) > rollWeight("ramplate", 1, 8) && rollWeight("ramplate", 8, 8) > rollWeight("rearguard", 8, 8));
+}
+
 function lockChecks(r: UnitRecorder): void {
   const car = (x: number, z: number, fx = 0, fz = 1) => ({ position: { x, z }, forward: { x: fx, z: fz } });
   const me = car(0, 0);
@@ -177,6 +277,7 @@ function rollChecks(r: UnitRecorder): void {
   const full = fakeCar(emptyLoadout());
   addItem(full.loadout, "missile");
   addItem(full.loadout, "flares");
+  addItem(full.loadout, "ramplate");
   r.eq("roll: a full loadout rolls null", rollItem(fakeCtx([full]), full), null);
   let draws = 0;
   const ctx = { ...fakeCtx([full]), rng: () => (draws++, 0.5) } as GameContext;
@@ -187,7 +288,7 @@ function rollChecks(r: UnitRecorder): void {
   roofFull.loadout.roof!.charges = 1; // below the cap of 3: more darts can still be picked up
   const seen = new Set<string>();
   for (let i = 0; i < 20; i++) seen.add(rollItem(ctxAt([roofFull], 1, () => (i + 0.5) / 20), roofFull) ?? "null");
-  r.eq("roll: darts below the cap: only more darts and flares can roll", [...seen].sort(), ["darts", "flares"]);
+  r.eq("roll: darts below the cap: only more darts and the empty bumper mounts' items can roll", [...seen].sort(), ["darts", "flares", "ramplate", "rearguard"]);
   r.eq(
     "item defs carry the meta",
     ITEM_IDS.map((id) => [ITEMS[id].slot, ITEMS[id].button, ITEMS[id].charges, ITEMS[id].maxCharges]),
@@ -198,6 +299,8 @@ function rollChecks(r: UnitRecorder): void {
       ["roof", "primary", 1, 1],
       ["rear", "secondary", 2, 2],
       ["roof", "primary", 80, 120], // gatling (phase 3): rounds
+      ["front", "none", 1, 1], // ram plate (phase 4): passive shield
+      ["rear", "none", 1, 1], // rear guard
     ],
   );
   r.eq("every item id has a def and a roll row", ITEM_IDS.every((id) => ITEMS[id].id === id && TUNING.weapons.roll[id] !== undefined), true);
@@ -629,6 +732,7 @@ export function weaponsSuites(): UnitSuite[] {
   return [
     { name: "unit: weapons loadout", run: loadoutChecks },
     { name: "unit: weapons shield sectors", run: shieldChecks },
+    { name: "unit: weapons bumper shields", run: bumperShieldChecks },
     { name: "unit: weapons rear lock", run: lockChecks },
     { name: "unit: weapons item roll", run: rollChecks },
     { name: "unit: weapons button routing", run: routingChecks },

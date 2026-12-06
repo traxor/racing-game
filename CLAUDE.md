@@ -39,8 +39,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `TUNING.weapons`): Primary fire (E/F/Ctrl, pad X) drives the roof item, Secondary fire (Q, pad B/LB) the rear item,
   Look back (C, pad RB, held) shows the rear camera and aims roof weapons backward (the missile then launches
   backward at the nearest car in a rear cone, `weapons/locks.ts`). A full loadout drives through a box. One hit entry
-  point (`Car.applyHit`, shields intercept by sector). Plan for the arsenal: `docs/WEAPONS.md` (phases 1, the
-  framework, and 2, the missile family above, are done). Each map defines three parked dummy cars, but
+  point (`Car.applyHit`, shields intercept by sector). Bumper shields (phase 4): Ram plate (front) and Rear guard (rear,
+  shares the slot with Flares), passive, 60 HP over a 120 degree sector, 25 s life, refreshed by the same pickup; the
+  plate also rams (`weapons/ram.ts`: a front car-to-car crash moves 70% of its damage and an impulse onto the other car).
+  Plan for the arsenal: `docs/WEAPONS.md` (phases 1 to 4 are done: framework, missile family, gatling, bumper shields). Each map defines three parked dummy cars, but
   they are test targets only: normal races (menu, `?map`/`?race`, online) have none; `npm run sim` scenarios (session
   default `dummies: true`) and the sandbox's Dummies switch put them in. Sessions take N racers
   (local / autopilot / AI bot / external per-tick inputs) on a two-wide start grid (order from `gridSeed`).

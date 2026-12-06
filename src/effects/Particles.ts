@@ -728,6 +728,80 @@ export class Particles {
     );
   }
 
+  /**
+   * A bumper shield breaking or falling off: grey metal chips thrown outward (`out` = unit direction away from the
+   * car, flat), cold sparks and a short cyan flash at the mount.
+   */
+  shieldBurst(position: Vector3, out: Vector3): void {
+    const p = position.clone();
+    const dir1 = new Vector3(out.x * 1 - 0.6, 0.2, out.z * 1 - 0.6);
+    const dir2 = new Vector3(out.x * 1 + 0.6, 1.1, out.z * 1 + 0.6);
+    this.burst(
+      {
+        name: "shieldChips",
+        texture: this.spark,
+        capacity: 40,
+        emitRate: 0,
+        life: [0.5, 1.1],
+        size: [0.12, 0.3],
+        power: [3, 9],
+        additive: false,
+        gravity: new Vector3(0, -9, 0),
+        dir1,
+        dir2,
+        colors: [
+          [0, [0.75, 0.78, 0.82, 1]],
+          [0.7, [0.3, 0.32, 0.35, 1]],
+          [1, [0.15, 0.15, 0.16, 0]],
+        ],
+      },
+      p,
+      22,
+    );
+    this.burst(
+      {
+        name: "shieldSparks",
+        texture: this.spark,
+        capacity: 40,
+        emitRate: 0,
+        life: [0.3, 0.7],
+        size: [0.15, 0.35],
+        power: [5, 12],
+        additive: true,
+        gravity: new Vector3(0, -3, 0),
+        dir1,
+        dir2,
+        colors: [
+          [0, [0.8, 1, 1, 1]],
+          [0.4, [0.4, 0.8, 1, 1]],
+          [1, [0.1, 0.4, 1, 0]],
+        ],
+      },
+      p,
+      18,
+    );
+    this.burst(
+      {
+        name: "shieldFlash",
+        texture: this.blob,
+        capacity: 8,
+        emitRate: 0,
+        life: [0.12, 0.25],
+        size: [1.2, 2],
+        power: [0.2, 1],
+        additive: true,
+        dir1,
+        dir2,
+        colors: [
+          [0, [0.7, 0.95, 1, 0.9]],
+          [1, [0.2, 0.5, 1, 0]],
+        ],
+      },
+      p,
+      4,
+    );
+  }
+
   private explosionSpecs(): [Spec, number][] {
     return [
       [{

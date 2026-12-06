@@ -17,7 +17,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
 import { NEUTRAL_INPUT } from "../types";
-import type { InputState, Spot } from "../types";
+import type { InputState, ItemId, Spot } from "../types";
 import {
   CAR_FLAG_AIMBACK,
   CAR_FLAG_BOOSTING,
@@ -30,8 +30,9 @@ import {
 } from "../net/protocol";
 import { newGunState, resetGun } from "../weapons/gatling";
 import type { GunState } from "../weapons/gatling";
-import { cloneLoadout, emptyLoadout, loadoutAbsorb } from "../weapons/loadout";
-import type { Loadout } from "../weapons/loadout";
+import { cloneLoadout, emptyLoadout, isShield, itemMeta, loadoutAbsorb } from "../weapons/loadout";
+import type { Loadout, MountedItem } from "../weapons/loadout";
+import { isRam, ramSplit } from "../weapons/ram";
 import type { NetCar } from "../net/protocol";
 import { RaycastVehicle } from "./RaycastVehicle";
 import { resolveCarSpec, suspensionFullLength } from "./CarClass";
@@ -63,6 +64,15 @@ export interface CarOptions {
 
 type WheelVisual = WheelParts;
 
+/** A bumper shield event of the sim (drained by the session each tick: net events and effects). */
+export interface ShieldEvent {
+  slot: "front" | "rear";
+  kind: "hit" | "break";
+}
+
+/** Which Car owns a chassis body (car-to-car contacts, the ram plate). */
+const CAR_BY_BODY = new WeakMap<PhysicsBody, Car>();
+
 /** The V2 engine's raycast entry point (the barrel's IPhysicsEngine type does not list it). */
 interface GroundProbe {
   raycastToRef(from: Vector3, to: Vector3, result: PhysicsRaycastResult, query?: { collideWith?: number }): void;
@@ -78,6 +88,8 @@ export class Car {
   /** What is mounted on the car (roof / front / rear): see weapons/loadout.ts. */
   loadout: Loadout = emptyLoadout();
   hitCount = 0;
+  /** Bumper shield hits and breaks since the session last drained them (sim only; capped). */
+  readonly shieldEvents: ShieldEvent[] = [];
   /** Gatling state (timing, turret aim, presentation): see weapons/gatling.ts. Reset whenever no gatling is mounted. */
   readonly gun: GunState = newGunState();
   private mounts!: ReturnType<typeof mountPoints>;
@@ -114,6 +126,8 @@ export class Car {
   private contactImpulse = 0;
   private readonly contactLocal = new Vector3();
   private contactNormalUp = 0;
+  /** The car the strongest contact of this tick struck, or null (wall, scenery, ground). */
+  private contactCar: Car | null = null;
   private collisionObserver: Observer<IPhysicsCollisionEvent> | null = null;
 
   /** Render-only pose between the previous and current tick (= the tick pose headless / in replica mode). */
@@ -157,7 +171,7 @@ export class Car {
     this.spec = resolveCarSpec(opts.carClass);
     this.mounts = mountPoints(this.spec);
     this.hp = new CarHealth(this.spec.damage);
-    this.hp.absorb = (angle, hp) => loadoutAbsorb(this.loadout, angle, hp);
+    this.hp.absorb = (angle, hp) => loadoutAbsorb(this.loadout, angle, hp, (slot, broke) => this.pushShieldEvent(slot, broke ? "break" : "hit"));
     const c = this.spec;
 
     this.root = new TransformNode(`${opts.name}_root`, scene);
@@ -203,6 +217,7 @@ export class Car {
     // chassis contacts: where a crash struck (point + normal of the strongest contact per tick)
     this.body.setCollisionCallbackEnabled(true);
     this.collisionObserver = this.body.getCollisionObservable().add((e) => this.onContact(e));
+    CAR_BY_BODY.set(this.body, this);
     this.cache();
     this.resetRenderHistory();
   }
@@ -306,6 +321,7 @@ export class Car {
   private onContact(e: IPhysicsCollisionEvent): void {
     if (!e.point || e.impulse <= this.contactImpulse) return;
     this.contactImpulse = e.impulse;
+    this.contactCar = CAR_BY_BODY.get(e.collidedAgainst) ?? null;
     const q = this.root.rotationQuaternion as Quaternion;
     const rel = this.tmpV.copyFrom(e.point).subtractInPlace(this.root.position);
     const r = Vector3.Right().rotateByQuaternionToRef(q, this.contactLocal);
@@ -442,12 +458,56 @@ export class Car {
     this.cache();
     this.captureRenderTick(false);
     const hp = this.hp;
-    hp.impact(impactDv(this.prevVel, this.velocity, this.dvTmp), () => this.hitFrom());
+    hp.impact(impactDv(this.prevVel, this.velocity, this.dvTmp), () => this.hitFrom(), (loss, from) => this.ram(loss, from));
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
     this.contactImpulse = 0;
+    this.contactCar = null;
     hp.checkWreck();
+  }
+
+  /**
+   * Ram plate: a car-to-car crash from inside the front plate's sector moves most of its damage onto the other car
+   * and shoves it (TUNING.weapons.ram). Returns the crash hit points that stay on this car (the plate absorbs those).
+   */
+  private ram(loss: number, from: { angle: number; below: boolean }): number {
+    const other = this.contactCar;
+    if (other === null || other.hp.wrecked || !isRam(this.loadout, from.angle, from.below, true)) return loss;
+    const R = TUNING.weapons.ram;
+    const { keep, moved } = ramSplit(loss, R.damageShare);
+    const rel = this.tmpV.copyFrom(this.position).subtractInPlace(other.position);
+    const angle = hitAngle(
+      Vector3.Dot(rel, other.right),
+      Vector3.Dot(rel, other.forward),
+      other.spec.width / 2,
+      other.spec.length / 2,
+    );
+    // shove along the line between the cars (flat) with a bit of lift
+    const dx = other.position.x - this.position.x;
+    const dz = other.position.z - this.position.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const push = new Vector3((dx / len) * R.impulse * (1 - R.upFraction), R.impulse * R.upFraction, (dz / len) * R.impulse * (1 - R.upFraction));
+    other.applyHit({ hp: moved, fromAngleDeg: angle, kind: "crash", partGain: TUNING.damage.parts.hitGain, impulse: push, point: other.position });
+    return keep;
+  }
+
+  private pushShieldEvent(slot: "front" | "rear", kind: "hit" | "break"): void {
+    const ev = this.shieldEvents;
+    for (let i = ev.length - 1; i >= 0 && i >= ev.length - 4; i--) if (ev[i]!.slot === slot && ev[i]!.kind === kind) return; // one per tick is enough
+    if (ev.length < 16) ev.push({ slot, kind });
+  }
+
+  /** The shield on `slot` fell off by itself (its time ran out): same event as a break. */
+  expireShield(slot: "front" | "rear"): void {
+    this.pushShieldEvent(slot, "break");
+  }
+
+  /** Takes the shield events since the last call (the session turns them into net events and effects). */
+  drainShieldEvents(out: ShieldEvent[]): void {
+    out.length = 0;
+    for (const e of this.shieldEvents) out.push(e);
+    this.shieldEvents.length = 0;
   }
 
   /** Replica: make the body a kinematic proxy (no simulation reacts to it; the static world stays raycastable). */
@@ -489,7 +549,14 @@ export class Car {
     if (wrecked) this.hp.wreckLeft = this.hp.wrecked ? Math.max(0, this.hp.wreckLeft - dt) : TUNING.damage.wreckSeconds;
     else this.hp.wreckLeft = 0;
     this.hp.wrecked = wrecked;
+    // a shield's life is not on the wire: keep counting it down here, refresh it when its hit points go up
+    const prevShield = [this.loadout.front, this.loadout.rear];
     decodeLoadout(s.ld, this.loadout);
+    [this.loadout.front, this.loadout.rear].forEach((cur, i) => {
+      const prev = prevShield[i]!;
+      if (cur === null || !isShield(cur) || prev === null || prev.id !== cur.id || cur.hp > prev.hp) return;
+      cur.ttl = Math.max(0.01, prev.ttl - dt);
+    });
     // gatling: the flags say whether it fires, which way it aims and whether it is overheated (the session slews the yaw)
     const g = this.gun;
     g.firing = (s.f & CAR_FLAG_FIRING) !== 0;
@@ -654,6 +721,11 @@ export class Car {
     if (h.impulse && h.point) this.body.applyImpulse(h.impulse, h.point);
   }
 
+  /** Presentation: the shield on `slot` took a hit (a short flash). Called by the session from the sim drain / a net event. */
+  flashShield(slot: "front" | "rear"): void {
+    this.model.flashShield(slot);
+  }
+
   teleport(spot: Spot, speedMs = 0): void {
     const pose = this.surfacePose(spot);
     this.root.rotationQuaternion = pose.rotation;
@@ -707,6 +779,7 @@ export class Car {
     this.hp.setState(s.hp);
     handlingMods(this.hp.parts, this.mods);
     this.contactImpulse = 0;
+    this.contactCar = null;
     this.loadout = cloneLoadout(s.loadout);
     this.hitCount = s.hitCount;
     this.cache();
@@ -719,6 +792,7 @@ export class Car {
     this.model.setBraking(this.braking, dt);
     const roof = this.loadout.roof;
     this.model.setRoof(roof ? roof.id : null);
+    this.model.setShields(shieldView(this.loadout.front), shieldView(this.loadout.rear), dt);
     if (roof?.id === "gatling") this.model.setGun(this.gun.yaw, this.gun.barrel, this.gun.flash > 0);
     const L0 = suspensionFullLength(this.spec);
     const speed = this.forwardSpeed;
@@ -788,6 +862,13 @@ export class Car {
   private wheelAnchor(i: number): Vector3 {
     return wheelAnchorOf(this.spec, i);
   }
+}
+
+/** What the model shows of a bumper shield: its item and hit points as a fraction of full (null = nothing mounted). */
+function shieldView(m: MountedItem | null): { id: ItemId; frac: number } | null {
+  if (m === null || !isShield(m)) return null;
+  const full = itemMeta(m.id).shield!.hp;
+  return { id: m.id, frac: Math.max(0, Math.min(1, m.hp / full)) };
 }
 
 /** Slip angle from the body-frame planar velocity (rad, + = nose right of travel); 0 below 1 m/s. */

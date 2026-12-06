@@ -35,6 +35,7 @@ import type { DebugApi, GameContext, InputState, RacerSpec, ResetOptions, Spot }
 import { Hud } from "../ui/hud/Hud";
 import type { HudOptions } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
+import type { ShieldEvent } from "../vehicle/Car";
 import { CarCamera } from "../vehicle/CarCamera";
 import type { CarEnvironment } from "../vehicle/Damage";
 import type { Weapon } from "../weapons/Weapon";
@@ -208,6 +209,7 @@ export class RaceSession implements GameContext {
   private readonly viewRacer: number | null;
   /** Net: events since the last captureNet(), weapon ids, the inputs the last tick ran with. */
   private netEvents: NetEvent[] = [];
+  private readonly shieldTmp: ShieldEvent[] = [];
   private weaponIds = new Map<Weapon, number>();
   /** Gatling rounds that struck something since the last snapshot (batched into one `bulletHit` event, capped). */
   private bulletHits: [number, number, number, 0 | 1][] = [];
@@ -593,6 +595,28 @@ export class RaceSession implements GameContext {
     this.netEvents.push({ type: "flare", tick: this.tickCount, car: this.racers.indexOf(car) });
     this.flareBurstAt(car);
   }
+  /** Turns the bumper shield events of this tick into net events and effects (flash, debris). */
+  private drainShields(): void {
+    for (const car of this.cars) {
+      if (car.shieldEvents.length === 0) continue;
+      car.drainShieldEvents(this.shieldTmp);
+      const idx = this.cars.indexOf(car);
+      for (const e of this.shieldTmp) {
+        this.netEvents.push({ type: e.kind === "break" ? "shieldBreak" : "shieldHit", tick: this.tickCount, car: idx, slot: e.slot });
+        this.shieldFx(car, e.slot, e.kind === "break");
+      }
+    }
+  }
+  /** The flash on a hit shield, or the debris burst when it breaks / falls off (presentation; also played on replicas from the events). */
+  private shieldFx(car: Car, slot: "front" | "rear", broke: boolean): void {
+    car.flashShield(slot);
+    if (!broke || !this.particles) return;
+    const dir = slot === "front" ? 1 : -1;
+    const out = new Vector3(car.forward.x * dir, 0, car.forward.z * dir);
+    if (out.lengthSquared() < 1e-6) out.set(0, 0, dir);
+    out.normalize();
+    this.particles.shieldBurst(car.mountWorld(slot, new Vector3()), out);
+  }
   /** The flare burst behind a car (presentation; also played on replicas from the event). */
   private flareBurstAt(car: Car): void {
     const back = new Vector3(-car.forward.x, 0, -car.forward.z);
@@ -683,6 +707,7 @@ export class RaceSession implements GameContext {
 
     // 6. post
     for (const car of this.cars) car.postPhysics(dt);
+    this.drainShields();
     for (const car of this.cars) if (car.wreckOver(dt)) this.respawnWrecked(car);
     this.clock.advance(dt);
     if (phase !== "countdown") this.raceManager.update(dt);
@@ -1264,6 +1289,11 @@ export class RaceSession implements GameContext {
       if (e.type === "flare") {
         const car = this.racers[e.car];
         if (car) this.flareBurstAt(car);
+        continue;
+      }
+      if (e.type === "shieldHit" || e.type === "shieldBreak") {
+        const car = this.cars[e.car];
+        if (car) this.shieldFx(car, e.slot, e.type === "shieldBreak");
         continue;
       }
       if (e.type === "bulletHit") {

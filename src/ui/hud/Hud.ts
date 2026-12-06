@@ -14,11 +14,12 @@ import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
 import { formatTime } from "../menu/menuLogic";
-import { DamageDiagram } from "./DamageDiagram";
+import { DamageDiagram, shieldCss } from "./DamageDiagram";
 import { Minimap } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Checkpoint } from "../../track/TrackLayout";
 import type { ItemId, RacePhase, Spot } from "../../types";
+import { isShield, itemMeta } from "../../weapons/loadout";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
 
@@ -111,6 +112,8 @@ const ITEM_NAMES: Record<ItemId, string> = {
   hornet: "HORNET",
   flares: "FLARES",
   gatling: "GATLING",
+  ramplate: "RAM PLATE",
+  rearguard: "REAR GUARD",
 };
 /** Colour and big mark of each roof item in the big slot (the Seeker has its icon instead of a mark). */
 const ITEM_STYLE: Record<ItemId, { color: string; mark: string }> = {
@@ -120,6 +123,8 @@ const ITEM_STYLE: Record<ItemId, { color: string; mark: string }> = {
   hornet: { color: "#ffc83a", mark: "::" },
   flares: { color: "#fff0b0", mark: "*" },
   gatling: { color: "#ff9a3a", mark: "////" },
+  ramplate: { color: "#c8ced6", mark: "" },
+  rearguard: { color: "#9fb4c8", mark: "" },
 };
 const INCOMING_ARROW = { front: "\u25B2", left: "\u25C4", right: "\u25BA", rear: "\u25BC" } as const;
 
@@ -128,14 +133,24 @@ interface MiniSlot {
   box: Rectangle;
   label: TextBlock;
   name: TextBlock;
+  /** Shield hit point bar (shown while a shield is mounted). */
+  track: Rectangle;
+  fill: Rectangle;
 }
+
+const MINI_BAR_W = 104;
 
 /** What a slot displays for `m` (also its change-detection key): the item name, with charges or shield hit points. */
 function slotText(m: MountedItem | null): string {
   if (m === null) return "";
   const name = ITEM_NAMES[m.id];
-  if (m.hp > 0) return `${name} ${Math.ceil(m.hp)}`;
+  if (isShield(m)) return `${name}|${Math.ceil(m.hp)}|${Math.ceil(m.ttl)}`;
   return m.charges > 1 ? `${name} x${m.charges}` : name;
+}
+
+/** A mounted shield's hit points as a fraction of full, or null (nothing / not a shield). */
+function shieldFrac(m: MountedItem | null): number | null {
+  return m !== null && isShield(m) ? m.hp / itemMeta(m.id).shield!.hp : null;
 }
 
 function ordinal(n: number): string {
@@ -466,7 +481,27 @@ export class Hud {
         height: "32px",
       });
       box.addControl(name);
-      this.miniSlots.push({ box, label, name });
+      const track = new Rectangle();
+      track.width = `${MINI_BAR_W}px`;
+      track.height = "9px";
+      track.thickness = 0;
+      track.cornerRadius = 4;
+      track.background = "rgba(255,255,255,0.18)";
+      track.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      track.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+      track.top = "-9px";
+      track.isVisible = false;
+      track.isHitTestVisible = false;
+      box.addControl(track);
+      const fill = new Rectangle();
+      fill.width = "0px";
+      fill.height = "9px";
+      fill.thickness = 0;
+      fill.cornerRadius = 4;
+      fill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+      fill.isHitTestVisible = false;
+      track.addControl(fill);
+      this.miniSlots.push({ box, label, name, track, fill });
     });
 
     // ---------------- lap + position (top-right) ----------------
@@ -709,11 +744,23 @@ export class Hud {
         this.slot.color = style ? style.color : "rgba(255,255,255,0.75)";
       } else {
         const mini = this.miniSlots[k - 1]!;
-        mini.name.text = has ? key : "-";
+        const shield = m !== null && isShield(m);
+        const title = k === 1 ? "FRONT" : "REAR";
+        // a shield shows its name small, an HP bar and its seconds left; other items just their name and charges
+        mini.name.text = has ? (shield ? ITEM_NAMES[m!.id] : key) : "-";
+        mini.name.fontSize = shield ? 17 : 22;
+        mini.name.top = shield ? "4px" : "12px";
+        mini.label.text = shield ? `${title} ${Math.ceil(m!.ttl)}s` : title;
         mini.name.color = has ? WHITE : "rgba(255,255,255,0.25)";
         const color = m ? ITEM_STYLE[m.id].color : ACCENT;
         mini.label.color = has ? color : DIM;
         mini.box.color = has ? color : "rgba(255,255,255,0.55)";
+        mini.track.isVisible = shield;
+        if (shield) {
+          const frac = Math.max(0, Math.min(1, m!.hp / itemMeta(m!.id).shield!.hp));
+          mini.fill.width = `${Math.round(frac * MINI_BAR_W)}px`;
+          mini.fill.background = shieldCss(frac);
+        }
       }
       if (has && !had) this.popUntil[k] = performance.now() + 260; // little "pop" when an item is picked up
     }
@@ -795,6 +842,7 @@ export class Hud {
     if (flashing) this.hitFlash.alpha = 0.45 * Math.min(1, left / 450);
     this.healthText.color = flashing ? "#ff8a7a" : DIM;
     this.damageDiagram.update(s.damage, s.wrecked, now);
+    this.damageDiagram.setShields(shieldFrac(s.loadout.front), shieldFrac(s.loadout.rear));
 
     // wrecked banner + respawn countdown
     if (s.wrecked !== this.wreckBox.isVisible) this.wreckBox.isVisible = s.wrecked;

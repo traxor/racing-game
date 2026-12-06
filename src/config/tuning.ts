@@ -417,6 +417,10 @@ export const TUNING = {
       hornet: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 },
       flares: { slot: "rear", button: "secondary", charges: 2, maxCharges: 2 },
       gatling: { slot: "roof", button: "primary", charges: 80, maxCharges: 120 }, // charges = rounds
+      // Bumper shields (passive, no button): `hp` shield hit points over a `sectorDeg` wide sector centred on the mount
+      // (front 0, rear 180), gone at 0 hp or after `ttl` seconds. The same pickup again refreshes hp and ttl to full.
+      ramplate: { slot: "front", button: "none", charges: 1, maxCharges: 1, shield: { hp: 60, sectorDeg: 120, ttl: 25 } }, // HUD name RAM PLATE
+      rearguard: { slot: "rear", button: "none", charges: 1, maxCharges: 1, shield: { hp: 60, sectorDeg: 120, ttl: 25 } }, // HUD name REAR GUARD
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -429,6 +433,19 @@ export const TUNING = {
       hornet: [0.5, 1.6],
       flares: [1.5, 0.7],
       gatling: [0.8, 1.2], // mid-pack favoured over the leader, a little more for the chasers
+      ramplate: [0.3, 0.6], // the back of the pack: it wants to push through (shields are ~14% of the rolls)
+      rearguard: [0.7, 0.3], // the leader: it has the chasers behind it
+    },
+    // A shield already mounted takes a box again (refreshed to full hp and life) while its hp is below full or its life
+    // is down to this fraction (a fresh, undamaged one counts as a full mount and the car drives through the box).
+    shieldRefreshTtlFrac: 0.5,
+    // Ramming with the front plate (Car.postPhysics -> CarHealth.impact): a car-to-car crash whose strongest contact is
+    // inside the plate's sector moves `damageShare` of the crash HP onto the other car and shoves it with `impulse` N*s
+    // along the line between them (the plate then absorbs what is left of the rammer's share). Walls and scenery: no ram.
+    ram: {
+      damageShare: 0.7,
+      impulse: 3500,
+      upFraction: 0.1, // share of the shove directed upward
     },
     // Dart rockets: unguided, along the nose (backward with Look back), small blast, proximity fuse.
     darts: {

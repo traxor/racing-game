@@ -63,6 +63,11 @@ dummy or a wreck. Every shot is a real press (`pressTicks` ticks down, then up),
 | Gatling (hold Primary) | `gatlingTarget` (the turret's own pick: nearest car in the 25 degree cone ahead, with line of sight through the session's `WorldView.los`, the same physics ray the weapon uses) inside `gatlingRangeM` (lerp by `aggression`: easy 45 m, expert 85 m, once firing the gun's 90 m). The target must stay in the cone for max(reaction, `gatlingStartDelayS`: easy 0.5 s, expert 0.15 s); the bot then holds Primary and keeps holding `gatlingKeepS` after the target left (easy 0.2 s, expert 1 s, so easy bots stop early). It lets go at `gatlingHeatStop` heat (or the lock) and starts again once heat <= 0.7. Never at dummies or wrecks. It never uses Look back. `counts.gunTicks` = ticks held |
 | Flares (rear, Secondary) | a homing projectile aimed at the bot (`WorldView.mTarget`, Seekers, Tail-gunner missiles and Hornets alike) is approaching and closer than `flareRangeM` (lerp by `aggression`: easy 30 m, expert 56 m) for the reaction time; one press per `flareCooldownS` |
 
+Bumper shields (Ram plate front, Rear guard rear; phase 4) are passive: no button, no decision. The only AI effect is the
+pickup rule (`canAcceptAny`: a box is worth a detour while any of the three mounts is empty, a worn shield counts as
+refreshable), so a bot with a fresh plate and guard plus a roof item drives through boxes like a full one. Bots ram by
+accident only (the plate absorbs and moves crash damage by itself); there is no ram tactic.
+
 Easy bots are late by construction (small range, 380 ms reaction): they usually press after the missile has passed the point
 where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg`, `tailRangeM`, `rearSeekerRangeM`,
 `hornetMinTargets`, `flareRangeM`, `flareCooldownS`, `gatlingStartDelayS`, `gatlingKeepS`, `gatlingRangeM`, `gatlingHeatStop`) and the difficulty rows (`reactionMs`, `aggression`, `itemPatienceS`).

@@ -8,7 +8,7 @@ import type { RaceCarState } from "../race/RaceManager";
 import type { DebugCommand, ScenarioProbe } from "../sandbox/scenario";
 import type { InputState, ItemId, RacePhase } from "../types";
 import { ITEM_IDS } from "../types";
-import { mountItem } from "../weapons/loadout";
+import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
@@ -142,9 +142,11 @@ export interface NetCar {
 }
 
 /**
- * Wire form of a car's Loadout: `[roofId, roofCharges, frontId, frontHp, rearId, rearCharges]`, each id an ItemId or
- * null (empty mount; its number is then 0). Roof and rear carry charges (integers); the front carries its shield hit
- * points (integer, rounded up so a live shield never reads 0). Heat, ttl and cooldown are not replicated.
+ * Wire form of a car's Loadout: `[roofId, roofCharges, frontId, frontHp, rearId, rearCountOrHp]`, each id an ItemId or
+ * null (empty mount; its number is then 0). The roof carries charges (integer); the front carries its shield hit
+ * points (integer, rounded up so a live shield never reads 0); the rear carries charges, or the hit points when the
+ * item is a shield (the Rear guard; Flares carry charges). Heat, ttl and cooldown are not replicated (a replica counts
+ * a shield's remaining seconds down itself, see Car.applyNetState).
  */
 export type NetLoadout = [ItemId | null, number, ItemId | null, number, ItemId | null, number];
 
@@ -155,7 +157,7 @@ export function encodeLoadout(l: Loadout): NetLoadout {
     l.front ? l.front.id : null,
     l.front ? Math.ceil(l.front.hp) : 0,
     l.rear ? l.rear.id : null,
-    l.rear ? l.rear.charges : 0,
+    l.rear ? (itemMeta(l.rear.id).shield ? Math.ceil(l.rear.hp) : l.rear.charges) : 0,
   ];
 }
 
@@ -175,7 +177,7 @@ function netMounted(id: unknown, n: number, useHp: boolean): MountedItem | null 
 export function decodeLoadout(ld: NetLoadout, into: Loadout): Loadout {
   into.roof = netMounted(ld[0], ld[1], false);
   into.front = netMounted(ld[2], ld[3], true);
-  into.rear = netMounted(ld[4], ld[5], false);
+  into.rear = netMounted(ld[4], ld[5], isItemId(ld[4]) && itemMeta(ld[4]).shield !== undefined);
   return into;
 }
 
@@ -235,6 +237,10 @@ export type NetEvent =
       s?: number;
     }
   | { type: "flare"; tick: number; car: number }
+  /** A bumper shield absorbed a hit (a short flash on `slot` of racer `car`). */
+  | { type: "shieldHit"; tick: number; car: number; slot: "front" | "rear" }
+  /** A bumper shield broke (0 hit points) or fell off (its time ran out): debris and a flash. */
+  | { type: "shieldBreak"; tick: number; car: number; slot: "front" | "rear" }
   /** Gatling rounds that struck something since the previous snapshot, batched: [x, y, z, kind] with kind 1 = a car, 0 = ground or scenery. */
   | { type: "bulletHit"; tick: number; h: [number, number, number, 0 | 1][] };
 

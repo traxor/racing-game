@@ -37,6 +37,13 @@ function damageRgb(pct: number): number[] | null {
   return f < 0.5 ? lerpRgb(YELLOW, ORANGE, f / 0.5) : lerpRgb(ORANGE, RED, (f - 0.5) / 0.5);
 }
 
+/** Outline colour of a bumper shield at `frac` of its hit points: cyan, yellow below half, red below a quarter. */
+export function shieldCss(frac: number): string {
+  const f = Math.max(0, Math.min(1, frac));
+  const c = f > 0.5 ? [90, 208, 255] : f > 0.25 ? [255, 210, 58] : [255, 59, 48];
+  return `rgba(${c[0]},${c[1]},${c[2]},0.95)`;
+}
+
 export class DamageDiagram {
   readonly root: Rectangle;
   private readonly body: Rectangle;
@@ -45,6 +52,9 @@ export class DamageDiagram {
   private readonly pulseUntil: number[] = DAMAGE_PARTS.map(() => 0);
   private readonly shown: string[] = DAMAGE_PARTS.map(() => "");
   private shownBody = "";
+  /** Outlines of the front / rear bumper shield (hidden while none is mounted). */
+  private readonly shields: Rectangle[] = [];
+  private readonly shownShield: string[] = ["", ""];
 
   constructor() {
     const root = new Rectangle();
@@ -85,6 +95,40 @@ export class DamageDiagram {
       root.addControl(r);
       this.parts.push(r);
     }
+    // bumper shield outlines: a border around the front and rear bumper while a shield is mounted
+    for (const y of [0, 134]) {
+      const o = new Rectangle();
+      o.left = "12px";
+      o.top = `${y}px`;
+      o.width = "60px";
+      o.height = "16px";
+      o.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+      o.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+      o.thickness = 3;
+      o.cornerRadius = 7;
+      o.background = "rgba(0,0,0,0)";
+      o.isVisible = false;
+      o.isHitTestVisible = false;
+      root.addControl(o);
+      this.shields.push(o);
+    }
+  }
+
+  /** `front` / `rear`: shield hit points as a fraction of full, or null when no shield is mounted there. */
+  setShields(front: number | null, rear: number | null): void {
+    [front, rear].forEach((f, i) => {
+      const o = this.shields[i]!;
+      if (f === null) {
+        if (o.isVisible) o.isVisible = false;
+        return;
+      }
+      if (!o.isVisible) o.isVisible = true;
+      const css = shieldCss(f);
+      if (css !== this.shownShield[i]) {
+        this.shownShield[i] = css;
+        o.color = css;
+      }
+    });
   }
 
   /** `damage` is Car.damage (0..100 per part); `now` is wall-clock ms (blink and pulse are UI feedback, not sim). */
