@@ -62,11 +62,11 @@ export const TUNING = {
     // steering
     maxSteerAngle: 0.52, // rad at low speed
     steerAngleAtTopSpeed: 0.09, // rad at maxSpeed (speed-sensitive steering)
-    steerSpeed: 4.5, // how fast the steering angle follows input, 1/s
+    steerSpeed: 4.5, // how fast the steering angle follows input (turning in), 1/s
+    steerReturnSpeed: 9, // ... and back toward centre (smaller |target| or a sign change), 1/s
     // grip
     frontGrip: 9.5, // lateral velocity cancelled per second, per unit of load
     rearGrip: 10.5,
-    driftRearGrip: 6, // rear grip while drift is held
     driftMinSpeedKmh: 30, // [spec] `drifting` only reports true above this speed
     downforce: 1.6, // N per (m/s)^2
     angularDamping: 1.2,
@@ -85,13 +85,55 @@ export const TUNING = {
     yawInertiaScale: 0.9,
     frontMu: 1.5, // peak lateral grip, multiples of wheel load
     rearMu: 1.6,
-    driftRearMu: 1.1,
+    loadSensitivity: 0.05, // mu x (1 - this x (N / N_static - 1)), clamped 0.75..1.05 (tyreLoadFactor)
+    corneringDrag: 0.35, // speed-opposing force = this x net lateral tyre force while gripping (fades out in a drift)
+    corneringDragSlipDeg: 3, // ... full up to this body slip angle (deg), fading to nothing over the next corneringDragFadeDeg
+    corneringDragFadeDeg: 10,
+    corneringDragFromKmh: 70, // the scrub is full below this speed ...
+    corneringDragSpanKmh: 60, // ... and eases to corneringDragFast of itself over this much more
+    corneringDragFast: 0.4,
+    corneringDragMaxAccel: 8, // m/s^2 cap on the cornering scrub (landings and impacts spike the tyre force)
     gripLift: 0.45, // tyre forces act this far above the contact point (less body roll)
-    driftBlendRate: 8, // 1/s, how fast rear grip moves between normal and drift
-    driftYawRate: 0.7, // rad/s at full steer while drifting (yaw-rate controller target, at >= 20 m/s)
-    driftYawGain: 12, // 1/s, strength of that controller (also damps spin-outs)
-    driftEngineCut: 0.35, // fraction of engine force lost while sliding (scrubbed speed)
-    driftYawMaxAccel: 12, // rad/s^2 cap
+    // --- powerslide (src/vehicle/driftModel.ts + RaycastVehicle): the drift steers the slip angle, not the yaw rate ---
+    driftBlendRate: 8, // 1/s, how fast the drift forces fade in (and out when not exiting)
+    driftYawGain: 12, // 1/s, how fast the yaw rate follows its target
+    driftYawMaxAccel: 12, // rad/s^2 cap on the drift's yaw acceleration
+    driftEngineCut: 0.3, // fraction of engine force lost while sliding
+    driftSlipCounter: 6, // deg, steady slip angle at full counter-steer
+    driftSlipNeutral: 28, // deg, ... with the steering centred
+    driftSlipFull: 48, // deg, ... at full steer into the turn (reached slowly: driftSlipRate)
+    driftSlipThrottle: 4, // deg added at full throttle (lifting tightens the angle)
+    driftSlipLoose: 5, // deg added with all wheels off-road (loose surface)
+    driftSlipDamage: 25, // deg per unit of rear grip lost (full rear damage loses 0.2: +5 deg)
+    driftSlipCap: 55, // deg, hard cap on the target angle
+    driftEntrySteer: 0.25, // |steer| above this (or |slip| > driftEntryBeta) starts a drift while the button is held
+    driftEntryBeta: 8, // deg
+    driftFlickWindow: 0.4, // s: a brake or throttle lift this long before the entry makes it a flick (stronger swing)
+    driftEnterTime: 0.8, // s, longest the entering phase lasts
+    driftHoldFrac: 0.85, // entering becomes holding at this share of the target angle
+    driftSwitchTime: 0.65, // s the opposite steer must be held to swap the drift's side (S-bends)
+    driftSwitchSteer: 0.5, // steer into the opposite side that counts
+    driftSpinBeta: 90, // deg: beyond this the car has spun and the drift ends
+    driftAirTime: 0.3, // s with fewer than 2 wheels down before the drift ends
+    driftExitSpeedMargin: 5, // km/h below driftMinSpeedKmh that ends the drift
+    driftYawK: 5, // 1/s, slip-angle error -> yaw-rate command
+    driftSlipRate: 0.7, // rad/s, fastest the slip angle opens (the body's extra rotation over the path's turn)
+    driftSlipReturnRate: 0.6, // rad/s, fastest it closes (counter-steer, centring the steer)
+    driftTurnRampDeg: 12, // deg of slip at which the path force is full
+    driftEnterBoost: 2, // x driftYawK while entering
+    driftFlickBoost: 1.2, // extra x driftYawK at the start of a flick entry (fades with the flick window)
+    driftCounterYaw: 0.3, // rad/s, fastest the nose may swing back out of the drift (counter-steer)
+    driftRearRelief: 0.95, // share of rear lateral grip given up while drifting
+    driftFrontRelief: 0.9, // share of front lateral grip given up while drifting
+    driftTurnShare: 0.8, // x mu * g: the centre-of-mass force that turns the path at full slip
+    driftCoastRelief: 0.7, // share of engine braking given up while drifting (coasting keeps the momentum)
+    driftSlideFriction: 0.7, // x g * |sin(slip)|: sliding-tyre friction slowing the car along its velocity
+    driftExitTime: 0.35, // s of the exit phase
+    driftExitBlendRate: 3, // 1/s, how fast the drift forces fade out in the exit phase
+    driftExitAlign: 0.5, // share of the remaining slip closed by turning the velocity (the rest by the nose)
+    driftExitK: 8, // 1/s, rate at which the exit closes the slip angle
+    driftExitMaxTurn: 1.2, // rad/s, cap on the velocity direction change in the exit
+    driftExitYaw: 0.7, // rad/s, fastest the nose swings back toward the travel direction in the exit
     flipRecoverTime: 1.2, // s upside down / on the side and nearly still before the car is flipped back
     engineBraking: 3600, // N, coast decel when no pedal is pressed
     holdGain: 7, // 1/s, parking-brake stiffness at very low speed
@@ -104,6 +146,7 @@ export const TUNING = {
       maxSpeedKmh: 110, // [spec] top speed with all wheels off-road
       rollingDrag: 0.9, // 1/s extra speed decay per off-road wheel fraction above the off-road limit
       wobble: 0.04, // rad of steering noise from the rough ground (deterministic, from position)
+      driftScrub: 0.3, // extra x g * |sin(slip)| speed loss while drifting off-road
     },
     // looks only (see src/vehicle/CarModel.ts)
     visual: {
@@ -155,21 +198,23 @@ export const TUNING = {
   carClasses: {
     // Final balance (npm run sim -- balance -v, limit autopilot, measured in src/debug/carScenarios.ts):
     //                              striker  bulwark   wasp   lance
-    //   0-100 km/h (s)                2.62     3.11    2.24    2.79
-    //   flat top speed (km/h)          190      182     179     205
-    //   skidpad lateral (m/s^2)       21.5     20.7    21.6    18.4   (best of a 40..100 km/h sweep, steer held)
+    //   0-100 km/h (s)                2.62     3.03    2.24    2.79
+    //   flat top speed (km/h)          190      182     180     205
+    //   skidpad lateral (m/s^2)       22.9     21.9    23.1    20.1   (best of a 40..100 km/h sweep, steer held)
     //   100-0 km/h braking (m)        19.6     19.3    18.4    18.8
     //   boosted peak (km/h)            250      236     238     266
     //   off-road top speed (km/h)      110      115     125      95
-    //   missile knock-up (m)          1.42     1.09    2.10    1.55
+    //   missile knock-up (m)          1.42     1.07    2.10    1.55
     //   wall 80 km/h HP lost           40       58      59      71
     //   effective HP (hp / armor)     100      133      86      92
     //   missiles to wreck                3        4       3       3
-    //   clean lap oval (s)           27.75    28.90   27.65   28.95
-    //   clean lap pinewood (s)       69.75    72.75   71.45   70.70
-    //   clean lap canyon (s)         71.10    74.15   73.80   71.05
-    //   under fire, model (s): oval 34.9 / 34.8 / 35.9 / 36.7, Pinewood 76.1 / 77.9 / 78.7 / 77.5,
-    //   Canyon 80.0 / 81.5 / 84.0 / 80.6 (striker / bulwark / wasp / lance; spreads 5.3%, 3.5%, 5.0% vs the 6% limit)
+    //   clean lap oval (s)           28.15    29.15   27.90   29.15
+    //   clean lap pinewood (s)       70.65    73.20   71.95   71.15
+    //   clean lap canyon (s)         71.80    74.60   74.20   71.10
+    //   under fire, model (s): oval 35.3 / 35.0 / 36.0 / 36.8, Pinewood 78.4 / 79.6 / 80.8 / 79.5,
+    //   Canyon 80.5 / 81.7 / 84.1 / 80.4 (striker / bulwark / wasp / lance; spreads 5.1%, 3.1%, 4.6% vs the 6% limit)
+    // Grip retune (cornering scrub + load sensitivity + steer return) made laps ~1.5% slower than the old baseline; Bulwark
+    // got mu 1.50/1.60 + 14100 N + corneringDrag 0.25, Wasp maxSpeed 180, Lance mu 1.27/1.37 to keep the spreads.
     // Under fire is an expected-cost model, not a simulated lap (simulated laps after hits are chaotic): clean lap +
     // hits per lap (3) x mean HP lost per hit / HP pool x the map's wreck cost (see expectedUnderFire in
     // src/debug/balanceMath.ts). The HP pools above (bulwark 120, wasp 76, lance 97 with armor 0.9 / 0.88 / 1.05)
@@ -199,20 +244,28 @@ export const TUNING = {
       springDamping: 6500,
       suspensionTravel: 0.22,
       maxSpeedKmh: 182,
-      engineForce: 13750,
+      engineForce: 14100,
       brakeForce: 28000,
       reverseForce: 8700, // x mass / 1200
       engineBraking: 4500, // x mass / 1200
-      frontMu: 1.46,
-      rearMu: 1.56,
+      frontMu: 1.50,
+      rearMu: 1.60,
+      corneringDrag: 0.25, // heavy car: less cornering scrub (it is the slowest class on the laps otherwise)
       downforce: 2.1,
       maxSteerAngle: 0.48,
       steerAngleAtTopSpeed: 0.085,
       steerSpeed: 3.8,
       yawInertiaScale: 1.05,
-      driftRearMu: 1.05,
-      driftEngineCut: 0.4,
-      driftYawRate: 0.6,
+      // powerslide: small angles, lazy entry (inertia), keeps its momentum
+      driftSlipCounter: 5,
+      driftSlipNeutral: 24,
+      driftSlipFull: 42,
+      driftSlipRate: 0.55,
+      driftYawK: 3.5,
+      driftYawMaxAccel: 9,
+      driftEnterBoost: 1.6,
+      driftSlideFriction: 0.55,
+      driftEngineCut: 0.25,
       offRoad: { gripFactor: 0.75, maxSpeedKmh: 115 },
       boostForce: 20000,
       boostMaxSpeedKmh: 236,
@@ -232,7 +285,7 @@ export const TUNING = {
       springStiffness: 50000,
       springDamping: 4300,
       suspensionTravel: 0.24,
-      maxSpeedKmh: 179,
+      maxSpeedKmh: 180,
       engineForce: 12050,
       brakeForce: 18500,
       reverseForce: 5500, // x mass / 1200
@@ -244,9 +297,16 @@ export const TUNING = {
       steerAngleAtTopSpeed: 0.1,
       steerSpeed: 5.0,
       yawInertiaScale: 0.8,
-      driftRearMu: 1.15,
-      driftEngineCut: 0.3,
-      driftYawRate: 0.8,
+      // powerslide: biggest angles, fastest entry, least scrub
+      driftSlipCounter: 7,
+      driftSlipNeutral: 32,
+      driftSlipFull: 52,
+      driftSlipRate: 0.88,
+      driftYawK: 8,
+      driftYawMaxAccel: 16,
+      driftEnterBoost: 1.5,
+      driftSlideFriction: 0.6,
+      driftEngineCut: 0.25,
       offRoad: { gripFactor: 0.82, maxSpeedKmh: 125 },
       boostForce: 13500,
       boostMaxSpeedKmh: 238,
@@ -271,16 +331,22 @@ export const TUNING = {
       brakeForce: 21000,
       reverseForce: 6400, // x mass / 1200
       engineBraking: 3300, // x mass / 1200
-      frontMu: 1.23,
-      rearMu: 1.33,
+      frontMu: 1.27,
+      rearMu: 1.37,
       downforce: 2.6,
       maxSteerAngle: 0.5,
       steerAngleAtTopSpeed: 0.075,
       steerSpeed: 4.2,
       yawInertiaScale: 0.95,
-      driftRearMu: 1.0,
-      driftEngineCut: 0.4,
-      driftYawRate: 0.65,
+      // powerslide: moderate angle, stable at speed, scrubs more
+      driftSlipCounter: 5,
+      driftSlipNeutral: 26,
+      driftSlipFull: 45,
+      driftSlipRate: 0.62,
+      driftYawK: 4.5,
+      driftYawMaxAccel: 11,
+      driftSlideFriction: 0.8,
+      driftEngineCut: 0.35,
       offRoad: { gripFactor: 0.6, maxSpeedKmh: 95 },
       boostForce: 15000,
       boostMaxSpeedKmh: 266,
@@ -298,6 +364,9 @@ export const TUNING = {
     accelPull: 0.08, // extra metres of distance per m/s^2 of (smoothed) forward acceleration, clamped
     rotationLerp: 5,
     velocityLean: 0.35, // share of the slip angle the camera yaw leans into (shows the car's side in a drift)
+    driftLean: 0.55, // the same share while powersliding (blended in by the drifting flag)
+    driftBlendRate: 4, // 1/s, how fast the drift lean and FOV blend in and out
+    driftFovAdd: 0.04, // extra FOV while powersliding
     baseFov: 0.95,
     maxFovAdd: 0.35, // at maxSpeed; more while boosting
     boostFovAdd: 0.15,
@@ -354,7 +423,7 @@ export const TUNING = {
   ai: {
     // Skidpad lateral acceleration per class (m/s^2), from the measurement table in `carClasses` below. A `cars:`
     // check will verify these against a fresh measurement (step 2).
-    classGrip: { striker: 21.5, bulwark: 20.7, wasp: 21.6, lance: 18.4 },
+    classGrip: { striker: 22.7, bulwark: 21.8, wasp: 22.9, lance: 19.9 },
     // Racing line (src/ai/RacingLine.ts): a minimum-curvature elastic band over the waypoints.
     line: {
       margin: 1.6, // m kept between the line and the road edge (Bulwark half width 1.0 plus room)
@@ -593,7 +662,7 @@ export const TUNING = {
     skillJitter: 0.03,
     difficulty: {
       easy: {
-        gripUsage: 0.68,
+        gripUsage: 0.65,
         reactionMs: 380,
         steerNoise: 0.045,
         mistakeRate: 0.08,
@@ -611,7 +680,7 @@ export const TUNING = {
         highSpeedFear: 1,
       },
       medium: {
-        gripUsage: 0.82,
+        gripUsage: 0.79,
         reactionMs: 260,
         steerNoise: 0.03,
         mistakeRate: 0.04,
@@ -629,7 +698,7 @@ export const TUNING = {
         highSpeedFear: 0.8,
       },
       hard: {
-        gripUsage: 0.98,
+        gripUsage: 0.95,
         reactionMs: 180,
         steerNoise: 0.015,
         mistakeRate: 0.015,

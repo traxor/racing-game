@@ -124,6 +124,12 @@ export interface CarSnapshot {
   /** Signed speed along the car's right axis, m/s. */
   lateralSpeed: number;
   heading: number;
+  /** Yaw rate about the car's up axis, rad/s (+ = turning right, heading increasing). 0 on online replicas. */
+  yawRate: number;
+  /** Heading minus the planar velocity direction, rad (+ = nose right of travel, e.g. drifting right); 0 below 1 m/s. */
+  slipAngle: number;
+  /** Powerslide phase (src/vehicle/driftModel.ts DRIFT_*: 0 idle, 1 entering, 2 holding, 3 exiting). */
+  driftPhase: number;
   /** World Y of the car's up axis: 1 upright, 0 on its side, -1 on its roof. */
   upY: number;
   wheelsGrounded: number;

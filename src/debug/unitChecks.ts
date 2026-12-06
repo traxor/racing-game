@@ -45,6 +45,7 @@ import { aiLineSuites } from "./unitChecksAiLine";
 import { aiRecoverySuites } from "./unitChecksAiRecovery";
 import { botFieldSuite, lockSuite } from "./unitChecksBots";
 import { carClassSuite } from "./unitChecksCars";
+import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { UnitRecorder } from "./unitRecorder";
 
@@ -940,6 +941,7 @@ export function unitSuites(): UnitSuite[] {
     { name: "unit: start grid geometry", run: startGridGeometry },
     { name: "unit: start grid order", run: gridOrderSuite },
     carClassSuite(),
+    handlingSuite(),
     aiSuite(),
     botFieldSuite(),
     lockSuite(),

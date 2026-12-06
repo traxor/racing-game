@@ -1,0 +1,380 @@
+// Handling scenarios ("handling: ..."): the controllable powerslide and the grip feel, per car class.
+// Headless only (npm run sim, filter "handling"). One RaceSession per class on the test oval's open infield.
+// Owned by the lead: implementers must NOT edit this file to make a check pass. If a check looks wrong, report it.
+//
+// Conventions: steer +1 = right; slip angle beta = heading - velocity direction (CarSnapshot.slipAngle), so a drift to
+// the right has beta > 0 and yaw rate > 0. "side" = the drift's side (+1 right, -1 left); beta * side > 0 = nose inside.
+import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { TUNING } from "../config/tuning";
+import { getMap } from "../maps";
+import { RaceSession } from "../race/RaceSession";
+import type { DebugApi, DebugSnapshot, InputState } from "../types";
+import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import type { DamagePart } from "../vehicle/Damage";
+import type { Check, ScenarioResult } from "./scenarios";
+
+const T = TUNING;
+const DT = T.sim.fixedDt;
+const DEG = Math.PI / 180;
+const R = T.track.turnRadius;
+const HW = T.track.halfWidth;
+
+class Rec {
+  readonly checks: Check[] = [];
+  range(name: string, value: number, min: number, max: number): void {
+    this.checks.push({
+      name,
+      ok: Number.isFinite(value) && value >= min && value <= max,
+      value: value.toFixed(3),
+      expect: `${min} .. ${max}`,
+    });
+  }
+  ok(name: string, cond: boolean, value = String(cond), expect = "true"): void {
+    this.checks.push({ name, ok: cond, value, expect });
+  }
+}
+
+interface Ctx {
+  engine: NullEngine;
+  wasmBinary: ArrayBuffer;
+}
+
+/** One sample per tick. beta / yaw / velDir in rad, speed in km/h, t in s since the run's start. */
+interface Sample {
+  t: number;
+  beta: number;
+  yaw: number;
+  heading: number;
+  velDir: number;
+  kmh: number;
+  upY: number;
+  grounded: number;
+  offRoadWheels: number;
+  drifting: boolean;
+}
+
+/** A timed input change: from `t` seconds on, `input` (merged over the previous one). */
+type Step = { t: number; input: Partial<InputState> };
+
+const wrap = (a: number): number => {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+};
+
+function sample(s: DebugSnapshot, t: number): Sample {
+  const p = s.player;
+  return {
+    t,
+    beta: p.slipAngle,
+    yaw: p.yawRate,
+    heading: p.heading,
+    velDir: wrap(p.heading - p.slipAngle),
+    kmh: p.speedKmh,
+    upY: p.upY,
+    grounded: p.wheelsGrounded,
+    offRoadWheels: p.wheelsOffRoad,
+    drifting: p.drifting,
+  };
+}
+
+interface Start {
+  x: number;
+  z: number;
+  heading: number;
+  kmh: number;
+  damage?: { part: DamagePart; pct: number };
+}
+
+/** Resets, places the car, plays `steps` for `secs`; `at` runs once at its time (e.g. to give a boost). */
+function drive(d: DebugApi, start: Start, steps: Step[], secs: number, at?: { t: number; fn: () => void }): Sample[] {
+  d.reset();
+  if (start.damage) d.setDamage(start.damage.part, start.damage.pct);
+  d.teleport(start.x, start.z, start.heading, start.kmh / 3.6);
+  let input: Partial<InputState> = {};
+  let si = 0;
+  let fired = false;
+  const out: Sample[] = [];
+  const n = Math.round(secs / DT);
+  for (let i = 0; i < n; i++) {
+    const t = i * DT;
+    while (si < steps.length && steps[si]!.t <= t + 1e-9) input = { ...input, ...steps[si++]!.input };
+    if (at && !fired && at.t <= t + 1e-9) {
+      at.fn();
+      fired = true;
+    }
+    d.setInput(input);
+    out.push(sample(d.advance(DT), (i + 1) * DT));
+  }
+  d.setInput(null);
+  return out;
+}
+
+const within = (xs: Sample[], t0: number, t1: number): Sample[] => xs.filter((s) => s.t > t0 - 1e-9 && s.t <= t1 + 1e-9);
+const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+const maxOf = (xs: number[]): number => xs.reduce((a, b) => Math.max(a, b), -Infinity);
+const minOf = (xs: number[]): number => xs.reduce((a, b) => Math.min(a, b), Infinity);
+const at = (xs: Sample[], t: number): Sample => xs.reduce((best, s) => (Math.abs(s.t - t) < Math.abs(best.t - t) ? s : best));
+/** Total change of the velocity direction over the run (unwrapped), rad. */
+const velTurn = (xs: Sample[]): number => {
+  let sum = 0;
+  for (let i = 1; i < xs.length; i++) sum += wrap(xs[i]!.velDir - xs[i - 1]!.velDir);
+  return sum;
+};
+const headingTurn = (xs: Sample[]): number => {
+  let sum = 0;
+  for (let i = 1; i < xs.length; i++) sum += wrap(xs[i]!.heading - xs[i - 1]!.heading);
+  return sum;
+};
+const deg = (rad: number): number => rad / DEG;
+
+const SLIP_CAP_DEG = 55;
+const SPEEDS = [70, 100, 140];
+
+// Right-hand drifts start on the infield's left and drive +Z; the circle stays on the asphalt infield.
+const rightStart = (kmh: number): Start => ({ x: -40, z: -110, heading: 0, kmh });
+// Grass: outside the oval's right straight driving -Z (heading PI); a right turn from there curves back toward the track.
+const grassStart = (kmh: number): Start => ({ x: R + HW + 37, z: 40, heading: Math.PI, kmh });
+
+const FULL: Partial<InputState> = { throttle: 1, steer: 1, drift: true };
+const RELEASE: Partial<InputState> = { throttle: 1, steer: 0, drift: false };
+
+export const HANDLING_SCENARIO_NAMES = CAR_CLASSES.flatMap((c) => [
+  `handling: ${c} drift entry and hold`,
+  `handling: ${c} drift modulation and counter-steer`,
+  `handling: ${c} drift exit`,
+  `handling: ${c} drift edge cases`,
+  `handling: ${c} drift damage, grass and boost`,
+  `handling: ${c} grip feel`,
+]);
+
+export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = false): Promise<ScenarioResult[]> {
+  const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
+  if (!HANDLING_SCENARIO_NAMES.some(want)) return [];
+  const results: ScenarioResult[] = [];
+  const log = (msg: string): void => {
+    if (verbose) console.log(msg);
+  };
+
+  for (const cls of CAR_CLASSES) {
+    const names = HANDLING_SCENARIO_NAMES.filter((n) => n.startsWith(`handling: ${cls} `) && want(n));
+    if (names.length === 0) continue;
+    const session = await RaceSession.create({
+      engine: ctx.engine,
+      map: getMap("test-oval")!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      racers: [{ name: "H", control: "external", carClass: cls }],
+    });
+    const d = session.debug;
+    const guard = (name: string, fn: (r: Rec) => void): void => {
+      if (!want(name)) return;
+      const r = new Rec();
+      let error: string | undefined;
+      try {
+        fn(r);
+      } catch (e) {
+        error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+      }
+      results.push({ name, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
+    };
+
+    // H1 entry, H2 hold, H3 momentum: per speed
+    guard(`handling: ${cls} drift entry and hold`, (r) => {
+      for (const kmh of SPEEDS) {
+        const grip = drive(d, rightStart(kmh), [{ t: 0, input: { throttle: 1, steer: 1 } }], 2.5);
+        const drift = drive(d, rightStart(kmh), [{ t: 0, input: FULL }], 2.5);
+        const coast = drive(d, rightStart(kmh), [{ t: 0, input: { throttle: 0, steer: 1, drift: true } }], 2.5);
+        const gripYaw = mean(within(grip, 0.3, 0.6).map((s) => s.yaw));
+        const full = resolveCarSpec(cls).driftSlipFull;
+        const build = within(drift, 0, 1.5);
+        const b06 = deg(at(drift, 0.6).beta);
+        const b15 = deg(at(drift, 1.5).beta);
+        const maxBeta = maxOf(drift.map((s) => Math.abs(deg(s.beta))));
+        // largest drop of beta while the slip builds (full steer held: it must only open, never wobble back)
+        let peak = -Infinity;
+        let drop = 0;
+        for (const s of build) {
+          peak = Math.max(peak, deg(s.beta));
+          drop = Math.max(drop, peak - deg(s.beta));
+        }
+        const v0 = kmh;
+        const vEnd = drift[drift.length - 1]!.kmh;
+        log(
+          `  ${cls} ${kmh}: gripYaw ${gripYaw.toFixed(2)} peakYaw1.2 ${maxOf(within(drift, 0, 1.2).map((s) => s.yaw)).toFixed(2)} ` +
+            `beta@0.6 ${b06.toFixed(1)} @1.5 ${b15.toFixed(1)} max ${maxBeta.toFixed(1)} (full ${full}) v ${vEnd.toFixed(0)} ` +
+            `coast ${coast[coast.length - 1]!.kmh.toFixed(0)} velTurn ${deg(velTurn(drift)).toFixed(0)} grip ${deg(velTurn(grip)).toFixed(0)}`,
+        );
+        // H1: the nose comes round gradually (no snap to the angle) but clearly faster than a grip turn
+        r.ok(`${kmh} km/h: drifting flag on`, drift.some((s) => s.drifting));
+        r.range(`${kmh} km/h H1: beta at 0.6 s (deg, gradual)`, b06, 6, 25);
+        r.range(`${kmh} km/h H1: peak yaw in 1.2 s / grip-turn yaw`, maxOf(within(drift, 0, 1.2).map((s) => s.yaw)) / Math.max(gripYaw, 0.05), 1.1, 10);
+        // H2: holding the steer keeps it rotating, up to the class's full-steer angle, never past the cap
+        r.range(`${kmh} km/h H2: beta still opening, 0.6 -> 1.5 s (deg)`, b15 - b06, 8, 90);
+        r.range(`${kmh} km/h H2: largest beta drop while building (deg)`, drop, 0, 1.5);
+        r.range(`${kmh} km/h H2: max |beta| - driftSlipFull (deg)`, maxBeta - full, -8, 5);
+        r.range(`${kmh} km/h H2: max |beta| (deg)`, maxBeta, 0, SLIP_CAP_DEG);
+        r.range(`${kmh} km/h H2: min upY`, minOf(drift.map((s) => s.upY)), 0.9, 1);
+        r.range(`${kmh} km/h H2: min wheels grounded (hold)`, minOf(within(drift, 1.0, 2.5).map((s) => s.grounded)), 3, 4);
+        // H3: the throttle carries the slide; sliding friction costs speed (lifting off bleeds it); the path still turns
+        r.range(`${kmh} km/h H3: speed kept, throttle (ratio)`, vEnd / v0, 0.85, 1.6);
+        r.range(`${kmh} km/h H3: speed kept, coasting (ratio)`, coast[coast.length - 1]!.kmh / v0, 0.15, 0.85);
+        r.range(`${kmh} km/h H3: drift speed / grip-turn speed after 2.5 s`, vEnd / grip[grip.length - 1]!.kmh, 0.5, 1.1);
+        r.range(`${kmh} km/h H3: path turn / grip path turn`, velTurn(drift) / Math.max(velTurn(grip), 0.01), 0.75, 10);
+      }
+    });
+
+    // H4 modulation, H5 counter response, H12 side switch (100 km/h): enter with full steer, then change the steer
+    guard(`handling: ${cls} drift modulation and counter-steer`, (r) => {
+      const st = rightStart(100);
+      const after = (steer: number, secs = 2.5) => drive(d, st, [{ t: 0, input: FULL }, { t: 0.8, input: { steer } }], secs);
+      const full = after(1);
+      const neutral = after(0);
+      const counter = after(-1);
+      const bFull = mean(within(full, 1.8, 2.5).map((s) => deg(s.beta)));
+      const bNeutral = mean(within(neutral, 1.8, 2.5).map((s) => deg(s.beta)));
+      const c06 = within(counter, 0.8, 1.4);
+      const bCounter06 = deg(at(counter, 1.4).beta);
+      log(`  ${cls}: beta full ${bFull.toFixed(1)} neutral ${bNeutral.toFixed(1)} counter@0.6s ${bCounter06.toFixed(1)}`);
+      r.range("H4: beta(full) - beta(neutral) (deg)", bFull - bNeutral, 8, 90);
+      r.range(
+        "H3: speed kept at the full-steer angle / at the neutral angle (deeper slide, more friction)",
+        full[full.length - 1]!.kmh / Math.max(neutral[neutral.length - 1]!.kmh, 1),
+        0,
+        0.99,
+      );
+      r.range("H4: beta(neutral) - beta(counter, 0.6 s) (deg)", bNeutral - bCounter06, 8, 90);
+      r.range("H4: min beta*side over 0.6 s of counter-steer (deg)", minOf(c06.map((s) => deg(s.beta))), 2, 90);
+      // H5: from the steady state (1.5 s of full steer), full counter-steer
+      const steady = drive(d, st, [{ t: 0, input: FULL }, { t: 1.5, input: { steer: -1 } }], 2.5);
+      const b0 = deg(at(steady, 1.5).beta);
+      r.range("H5: beta*side 0.7 s into counter-steer / beta before", deg(at(steady, 2.2).beta) / Math.max(b0, 1), -1, 0.5);
+      r.range("H5: min yaw*side in the first 0.6 s of counter-steer (rad/s)", minOf(within(steady, 1.5, 2.1).map((s) => s.yaw)), -0.5, 10);
+      // H12: hold the opposite steer: the drift swaps sides without spinning
+      const swap = drive(d, { ...st, x: 0 }, [{ t: 0, input: FULL }, { t: 1.0, input: { steer: -1 } }], 2.6);
+      log(`  ${cls}: swap beta@1.0 ${deg(at(swap, 1).beta).toFixed(1)} end ${deg(swap[swap.length - 1]!.beta).toFixed(1)}`);
+      r.range("H12: beta at the end of the swap (deg, new side < 0)", deg(minOf(within(swap, 2.4, 2.6).map((s) => s.beta))), -90, -12);
+      r.range("H12: max |beta| through the swap (deg)", maxOf(swap.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
+      r.range("H12: min upY", minOf(swap.map((s) => s.upY)), 0.9, 1);
+    });
+
+    // H6 exit: release button and steer at the steady state
+    guard(`handling: ${cls} drift exit`, (r) => {
+      for (const kmh of [70, 100]) {
+        const x = drive(d, rightStart(kmh), [{ t: 0, input: FULL }, { t: 1.5, input: RELEASE }], 2.6);
+        const post = within(x, 1.5, 2.6);
+        const vRel = at(x, 1.5).kmh;
+        const settle = post.find((s) => Math.abs(deg(s.beta)) < 3);
+        log(`  ${cls} ${kmh}: exit beta@rel ${deg(at(x, 1.5).beta).toFixed(1)} settle ${settle ? (settle.t - 1.5).toFixed(2) : "never"} s`);
+        r.range(`${kmh} km/h H6: time to |beta| < 3 deg (s)`, settle ? settle.t - 1.5 : 99, 0, 0.8);
+        r.range(`${kmh} km/h H6: max opposite beta (deg)`, maxOf(post.map((s) => -deg(s.beta))), -90, 4);
+        r.range(`${kmh} km/h H6: max opposite yaw (rad/s)`, maxOf(post.map((s) => -s.yaw)), -10, 0.4);
+        r.range(`${kmh} km/h H6: speed 0.5 s after release / at release`, at(x, 2.0).kmh / vRel, 0.97, 2);
+        r.ok(`${kmh} km/h H6: drifting flag off 0.5 s after release`, !at(x, 2.0).drifting);
+      }
+    });
+
+    // H7 straight tap, H8 low speed, H13 determinism and state round trip
+    guard(`handling: ${cls} drift edge cases`, (r) => {
+      const tap = drive(d, rightStart(100), [{ t: 0, input: { throttle: 1, steer: 0, drift: true } }], 1);
+      r.range("H7: heading change, drift held with no steer (deg)", Math.abs(deg(headingTurn(tap))), 0, 2);
+      r.range("H7: speed kept (ratio)", tap[tap.length - 1]!.kmh / 100, 0.97, 2);
+      const low = drive(d, rightStart(25), [{ t: 0, input: { throttle: 0, steer: 1, drift: true } }], 1.5);
+      const lowGrip = drive(d, rightStart(25), [{ t: 0, input: { throttle: 0, steer: 1 } }], 1.5);
+      r.ok("H8: never drifting at 25 km/h", !low.some((s) => s.drifting));
+      r.range(
+        "H8: max |beta| with drift held - without (deg)",
+        maxOf(low.map((s) => Math.abs(deg(s.beta)))) - maxOf(lowGrip.map((s) => Math.abs(deg(s.beta)))),
+        -90,
+        1,
+      );
+      const a = drive(d, rightStart(100), [{ t: 0, input: FULL }, { t: 1.2, input: { steer: -0.4 } }], 2);
+      const b = drive(d, rightStart(100), [{ t: 0, input: FULL }, { t: 1.2, input: { steer: -0.4 } }], 2);
+      const la = a[a.length - 1]!;
+      const lb = b[b.length - 1]!;
+      r.range("H13: same run twice, heading difference (rad)", Math.abs(wrap(la.heading - lb.heading)), 0, 1e-6);
+      r.range("H13: same run twice, beta difference (rad)", Math.abs(la.beta - lb.beta), 0, 1e-6);
+      // round trip: save mid-drift, run on; restore, run on with the same input; the two must match
+      drive(d, rightStart(100), [{ t: 0, input: FULL }], 0.9);
+      d.setInput(FULL);
+      const saved = d.carState(0);
+      const run1 = d.advance(0.5);
+      d.setCarState(0, saved);
+      d.setInput(FULL);
+      const run2 = d.advance(0.5);
+      d.setInput(null);
+      const dp = Math.hypot(
+        run1.player.pos[0] - run2.player.pos[0],
+        run1.player.pos[1] - run2.player.pos[1],
+        run1.player.pos[2] - run2.player.pos[2],
+      );
+      r.range("H13: getState/setState mid-drift, position difference after 0.5 s (m)", dp, 0, 1e-4);
+    });
+
+    // H9 grass, H10 damage, H11 boost
+    guard(`handling: ${cls} drift damage, grass and boost`, (r) => {
+      const asphalt = drive(d, rightStart(90), [{ t: 0, input: FULL }, { t: 1.5, input: RELEASE }], 2.6);
+      const grass = drive(d, grassStart(90), [{ t: 0, input: FULL }, { t: 1.5, input: RELEASE }], 2.6);
+      const gHold = within(grass, 0, 1.5);
+      const gPost = within(grass, 1.5, 2.6);
+      log(
+        `  ${cls}: grass offroad share ${mean(gHold.map((s) => (s.offRoadWheels >= 3 ? 1 : 0))).toFixed(2)} max beta ${maxOf(grass.map((s) => Math.abs(deg(s.beta)))).toFixed(1)} v ${at(grass, 1.5).kmh.toFixed(0)} vs ${at(asphalt, 1.5).kmh.toFixed(0)}`,
+      );
+      r.range("H9: share of the hold with 3+ wheels off-road", mean(gHold.map((s) => (s.offRoadWheels >= 3 ? 1 : 0))), 0.8, 1);
+      r.ok("H9: drifting on grass", gHold.some((s) => s.drifting));
+      r.range("H9: max |beta| on grass (deg)", maxOf(grass.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
+      r.range("H9: max opposite beta after release (deg)", maxOf(gPost.map((s) => -deg(s.beta))), -90, 5);
+      r.range("H9: speed at release, grass / asphalt", at(grass, 1.5).kmh / Math.max(at(asphalt, 1.5).kmh, 1), 0, 0.999);
+      r.range("H9: min upY on grass", minOf(grass.map((s) => s.upY)), 0.9, 1);
+      const parts: { part: DamagePart; pct: number }[] = [
+        { part: "rear", pct: 100 },
+        { part: "rl", pct: 100 },
+        { part: "fl", pct: 100 },
+        { part: "front", pct: 100 },
+        { part: "engine", pct: 80 },
+      ];
+      for (const dm of parts) {
+        const x = drive(d, { ...rightStart(100), damage: dm }, [{ t: 0, input: FULL }, { t: 1.5, input: RELEASE }], 2.6);
+        const post = within(x, 1.5, 2.6);
+        const tag = `H10: ${dm.part}=${dm.pct}`;
+        r.range(`${tag} max |beta| (deg)`, maxOf(x.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
+        r.range(`${tag} min upY`, minOf(x.map((s) => s.upY)), 0.9, 1);
+        // against the same damaged car driven straight without drifting (a damaged wheel pulls on its own)
+        const straight = drive(d, { ...rightStart(100), damage: dm }, [{ t: 0, input: RELEASE }], 1.1);
+        const base = deg(straight[straight.length - 1]!.beta);
+        r.range(
+          `${tag} max opposite beta after release, beyond the straight-line pull (deg)`,
+          maxOf(post.map((s) => -deg(s.beta))) - Math.max(0, -base),
+          -90,
+          5,
+        );
+        r.range(`${tag} |beta 1.1 s after release - straight-line beta| (deg)`, Math.abs(deg(x[x.length - 1]!.beta) - base), 0, 6);
+      }
+      // H11: a boost given mid-drift
+      const boost = drive(d, rightStart(100), [{ t: 0, input: FULL }], 2.5, {
+        t: 1.0,
+        fn: () => {
+          const s = d.carState(0);
+          d.setCarState(0, { ...s, vehicle: { ...s.vehicle, boostTimeLeft: 1.5 } });
+        },
+      });
+      r.range("H11: max |beta| with a boost (deg)", maxOf(boost.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
+      r.range("H11: min upY", minOf(boost.map((s) => s.upY)), 0.9, 1);
+      r.range("H11: speed gain over the boost (km/h)", at(boost, 2.5).kmh - at(boost, 1.0).kmh, 0, 200);
+    });
+
+    // H14 grip feel: full lock with throttle stops gaining speed; still a grip turn
+    guard(`handling: ${cls} grip feel`, (r) => {
+      const g = drive(d, rightStart(60), [{ t: 0, input: { throttle: 1, steer: 1 } }], 2.5);
+      log(`  ${cls}: grip full lock 60 -> ${g[g.length - 1]!.kmh.toFixed(0)} km/h, max beta ${maxOf(g.map((s) => Math.abs(deg(s.beta)))).toFixed(1)}`);
+      r.range("H14: speed gain at full lock from 60 km/h over 2.5 s (km/h)", g[g.length - 1]!.kmh - 60, -60, 25);
+      r.range("H14: max |beta| (deg, still gripping)", maxOf(g.map((s) => Math.abs(deg(s.beta)))), 0, 8);
+      r.ok("H14: no drifting flag", !g.some((s) => s.drifting));
+    });
+
+    session.dispose();
+  }
+  return results;
+}

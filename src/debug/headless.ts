@@ -7,6 +7,7 @@ import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { runAiScenarios } from "./aiScenarios";
 import { runCarScenarios } from "./carScenarios";
+import { runHandlingScenarios } from "./handlingScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
 import type { ScenarioResult } from "./scenarios";
@@ -49,6 +50,8 @@ export async function runHeadless(opts: {
   }
   // Car classes: per-class measurements and role checks ("cars:") and the class x map lap matrix ("balance:").
   results.push(...(await runCarScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
+  // Handling: the controllable powerslide and the grip feel per class ("handling:").
+  results.push(...(await runHandlingScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // AI bots: a lone bot per class x map and difficulty against the limit autopilot ("ai:").
   results.push(...(await runAiScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Render-side smoothness (FrameClock + render interpolation + chase camera) on the test oval.

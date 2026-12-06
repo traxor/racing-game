@@ -74,6 +74,10 @@ export class Car {
   forwardSpeed = 0;
   lateralSpeed = 0;
   heading = 0;
+  /** Yaw rate about the car's up axis, rad/s (+ = heading increasing, i.e. turning right). 0 on replicas. */
+  yawRate = 0;
+  /** Slip angle: heading minus the velocity direction on the ground, rad (+ = nose right of travel); 0 below 1 m/s. */
+  slipAngle = 0;
 
   /** Resolved class spec: every per-car number (handling, size, damage) comes from here. */
   readonly spec: CarSpec;
@@ -207,6 +211,10 @@ export class Car {
   /** Brake lights on (last input braking). */
   get isBraking(): boolean {
     return this.braking;
+  }
+  /** Powerslide phase (driftModel.ts DRIFT_*: 0 idle, 1 entering, 2 holding, 3 exiting). */
+  get driftPhase(): number {
+    return this.vehicle.driftPhase;
   }
   get drifting(): boolean {
     return this.vehicle.drifting;
@@ -434,6 +442,8 @@ export class Car {
     this.forwardSpeed = Vector3.Dot(this.velocity, this.forward);
     this.lateralSpeed = Vector3.Dot(this.velocity, this.right);
     this.heading = Math.atan2(this.forward.x, this.forward.z);
+    this.yawRate = 0;
+    this.slipAngle = slipOf(this.forwardSpeed, this.lateralSpeed);
     this.updateWaterDepth();
     this.braking = (s.f & CAR_FLAG_BRAKING) !== 0;
     this.vehicle.boostTimeLeft = s.f & CAR_FLAG_BOOSTING ? 1 : 0;
@@ -551,6 +561,9 @@ export class Car {
     this.forwardSpeed = Vector3.Dot(this.velocity, this.forward);
     this.lateralSpeed = Vector3.Dot(this.velocity, this.right);
     this.heading = Math.atan2(this.forward.x, this.forward.z);
+    this.body.getAngularVelocityToRef(this.tmpV);
+    this.yawRate = Vector3.Dot(this.tmpV, this.up);
+    this.slipAngle = slipOf(this.forwardSpeed, this.lateralSpeed);
     this.updateWaterDepth();
     this.syncRenderFields();
   }
@@ -707,4 +720,9 @@ export class Car {
   private wheelAnchor(i: number): Vector3 {
     return wheelAnchorOf(this.spec, i);
   }
+}
+
+/** Slip angle from the body-frame planar velocity (rad, + = nose right of travel); 0 below 1 m/s. */
+function slipOf(forward: number, lateral: number): number {
+  return forward * forward + lateral * lateral < 1 ? 0 : Math.atan2(-lateral, forward);
 }

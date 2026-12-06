@@ -9,8 +9,19 @@ export type Vec3 = [number, number, number];
 export interface VehicleState {
   /** Smoothed steering angle (rad). */
   steer: number;
-  /** 0..1 blend between normal and drift rear grip. */
+  /** 0..1 blend of the drift forces (tyre relief, path force, yaw control). */
   driftBlend: number;
+  /** Powerslide phase (driftModel.ts): 0 idle, 1 entering, 2 holding, 3 exiting. */
+  driftPhase: number;
+  /** +1 right, -1 left, 0 never drifted. */
+  driftSide: number;
+  driftPhaseTime: number;
+  flickTimer: number;
+  switchTimer: number;
+  /** Seconds with fewer than 2 wheels grounded (drift airborne timer). */
+  driftAirTime: number;
+  /** Throttle of the previous tick (flick detection). */
+  prevThrottle: number;
   boostTimeLeft: number;
   flippedTime: number;
   drifting: boolean;

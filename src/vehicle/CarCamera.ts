@@ -20,6 +20,11 @@ function wrapAngle(a: number): number {
   return a;
 }
 
+/** Signed travel speed (m/s): the velocity's magnitude, negative when reversing. */
+function travelSpeed(t: Car): number {
+  return (t.renderForwardSpeed < 0 ? -1 : 1) * (t.renderSpeedKmh / 3.6);
+}
+
 /** Far plane from the draw-distance setting; the sky (infinite-distance, <= ~870 m to its corners) must stay inside it. */
 export function cameraFar(graphics?: Pick<GraphicsConfig, "drawDistance">): number {
   const g = TUNING.graphics;
@@ -81,6 +86,8 @@ export class CarCamera {
   private shakeAmount = 0;
   private shakeTime = 0;
   private boostBlend = 0;
+  /** 0..1, smoothed `drifting` flag: blends the drift lean and FOV in and out (never a step). */
+  private driftBlend = 0;
 
   constructor(scene: Scene, target: Car, graphics?: GraphicsConfig) {
     this.target = target;
@@ -118,7 +125,7 @@ export class CarCamera {
     this.cuts++;
     this.yaw = this.target.renderHeading;
     this.accelSmooth = 0;
-    this.lastFwdSpeed = this.target.renderForwardSpeed;
+    this.lastFwdSpeed = travelSpeed(this.target);
     this.lastCarPos.copyFrom(this.target.renderPosition);
     this.computeIdeal();
     const v = this.target.renderVelocity;
@@ -133,6 +140,7 @@ export class CarCamera {
     this.look.copyFrom(this.lookIdeal);
     this.shakeAmount = 0;
     this.boostBlend = this.target.boosting ? 1 : 0;
+    this.driftBlend = this.target.drifting ? 1 : 0;
     this.fov = TUNING.camera.baseFov;
     this.apply();
   }
@@ -163,19 +171,25 @@ export class CarCamera {
     const rv = t.renderVelocity;
     // The lean fades in with speed and out as the slip angle approaches 90 degrees (a spin), so it never switches
     // on/off in one frame (a jump in the desired yaw becomes a kick in the camera's orbit).
+    // A powerslide leans further (driftLean): the camera follows the travel direction and shows the car's flank.
+    this.driftBlend += ((t.drifting ? 1 : 0) - this.driftBlend) * (1 - Math.exp(-c.driftBlendRate * dt));
+    const lean = c.velocityLean + (c.driftLean - c.velocityLean) * this.driftBlend;
     let desired = t.renderHeading;
     const planar = Math.hypot(rv.x, rv.z);
     if (planar > 1e-3) {
       const slip = wrapAngle(Math.atan2(rv.x, rv.z) - t.renderHeading);
       const speedW = clamp((planar - 6) / 6, 0, 1);
-      desired += slip * c.velocityLean * speedW * Math.max(0, Math.cos(slip));
+      desired += slip * lean * speedW * Math.max(0, Math.cos(slip));
     }
     this.yaw += wrapAngle(desired - this.yaw) * (1 - Math.exp(-c.rotationLerp * dt));
 
     // Smoothed forward acceleration drives a bounded extra pull-back distance.
-    const acc = (t.renderForwardSpeed - this.lastFwdSpeed) / dt;
+    // The travel speed, not the forward component: in a slide the forward component drops by cos(slip) and jumps back
+    // on the exit, which read as a braking / boost kick in the chase distance.
+    const spd = travelSpeed(t);
+    const acc = (spd - this.lastFwdSpeed) / dt;
     this.accelSmooth += (acc - this.accelSmooth) * (1 - Math.exp(-4 * dt));
-    this.lastFwdSpeed = t.renderForwardSpeed;
+    this.lastFwdSpeed = spd;
 
     this.computeIdeal();
     const id = [this.ideal.x, this.ideal.y, this.ideal.z];
@@ -192,7 +206,8 @@ export class CarCamera {
     const maxSpeed = this.target.spec.maxSpeedKmh;
     const speedRatio = clamp(t.renderSpeedKmh / maxSpeed, 0, 1.4);
     this.boostBlend += ((t.boosting ? 1 : 0) - this.boostBlend) * (1 - Math.exp(-6 * dt));
-    const targetFov = c.baseFov + c.maxFovAdd * speedRatio * speedRatio + c.boostFovAdd * this.boostBlend;
+    const targetFov =
+      c.baseFov + c.maxFovAdd * speedRatio * speedRatio + c.boostFovAdd * this.boostBlend + c.driftFovAdd * this.driftBlend;
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-4 * dt));
     this.camera.fov = this.fov;
 

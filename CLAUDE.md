@@ -39,6 +39,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Damage:** HP pool (crashes, missiles, deep water) plus per-part damage (4 wheels, front, rear, engine:
   `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. 0 HP or a destroyed engine wrecks the car;
   it respawns repaired at the last checkpoint after 2.5 s.
+- **Handling (`docs/HANDLING.md`):** a controllable powerslide (`vehicle/driftModel.ts`): holding the steer keeps the
+  nose rotating at a capped rate up to a per-class angle while the path keeps its momentum; sliding friction costs
+  speed by the angle; counter-steer shrinks it, held opposite steer swaps sides, clean exit along the nose. Grip feel: steering return speed, cornering scrub, tyre load
+  sensitivity; the camera leans further in a slide. `npm run sim` checks it (`handling:` per class).
 - **Camera smoothness:** `FrameClock` snaps frame times to the display's vsync, cars and missiles render interpolated
   between sim ticks, the chase camera is a critically damped spring, and `CarMotionMask` keeps cars sharp under motion
   blur. `npm run sim` checks it (`smoothness:` scenarios).
@@ -99,7 +103,7 @@ src/
                           MeshData), SceneryMaterials, TrackMaterials + TrackShadingPlugin (road/terrain/water PBR),
                           Water, FoliageWindPlugin, OccluderFadePlugin
   assets/AssetLibrary.ts  GLB/texture loading + cache shared across scenes
-  vehicle/                Car, CarClass (class ids, CarSpec), RaycastVehicle, CarCamera, CarModel (assembly + materials),
+  vehicle/                Car, CarClass (class ids, CarSpec), RaycastVehicle, driftModel (powerslide logic), CarCamera, CarModel (assembly + materials),
                           carBody/ (per-class profiles, body shell, wheels, details), Showroom (physics-free preview
                           car), restPose, paintSwatches, Damage, CarState, CarPaintPlugin,
                           ContactShadow
@@ -112,7 +116,7 @@ src/
   ui/sandbox/             sandbox panel (DOM view over app/SandboxController)
   input/Input.ts          keyboard + gamepad mapping
   config/tuning.ts        handling/gameplay numbers (map layouts live in maps/)
-  debug/                  scenarios (+ headless runner), carScenarios (cars:/balance:), balanceMath, unitChecks*,
+  debug/                  scenarios (+ headless runner), carScenarios (cars:/balance:), handlingScenarios (handling:), balanceMath, unitChecks*,
                           smoothness, lifecycle (leak checks), netScenarios, benchmark, aiScenarios/aiCombatScenarios/aiRecoveryScenarios (ai:, perf:)
   sandbox/                scenario file contract, ScenarioRunner, offline/online targets, library (scenarios/*.json)
 scenarios/{offline,online}/  saved sandbox scenarios (JSON), run by sim / netsim

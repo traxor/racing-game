@@ -235,7 +235,7 @@ const scenarios: Record<string, Scenario> = {
     const slide = turn(true);
     r.equal("drifting flag while drifting", slide.drifted, true);
     r.equal("drifting flag without drift", normal.drifted, false);
-    r.range("drift slip m/s", slide.maxSlip, 3.5, 22);
+    r.range("drift slip m/s", slide.maxSlip, 3.5, 28); // ~50 deg full-steer slide at ~28 m/s (sin 50 x 28 = 21.5 + entry)
     r.range("drift slip / normal slip", slide.maxSlip / Math.max(normal.maxSlip, 0.01), 1.6, 1000);
     r.range("drift min upY", slide.minUp, 0.9, 1);
     r.range("drift keeps speed km/h", slide.s.player.speedKmh, 55, 140);

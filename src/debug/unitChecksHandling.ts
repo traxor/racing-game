@@ -1,0 +1,206 @@
+// Unit suite: the powerslide model (vehicle/driftModel.ts): slip-angle target and the phase machine. Pure logic.
+import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import {
+  DRIFT_ENTERING,
+  DRIFT_EXITING,
+  DRIFT_HOLDING,
+  DRIFT_IDLE,
+  driftTargetSlip,
+  isDriftActive,
+  newDriftPhaseState,
+  stepDriftPhase,
+  tyreLoadFactor,
+} from "../vehicle/driftModel";
+import type { DriftPhaseState, DriftStepInput } from "../vehicle/driftModel";
+import type { UnitSuite } from "./unitChecks";
+import type { UnitRecorder } from "./unitRecorder";
+
+const DEG = Math.PI / 180;
+const DT = 1 / 60;
+const NEUTRAL = { rearGrip: 1 };
+
+const base = (over: Partial<DriftStepInput> = {}): DriftStepInput => ({
+  drift: true,
+  steer: 1,
+  throttle: 1,
+  brake: 0,
+  speedKmh: 100,
+  grounded: 4,
+  beta: 0,
+  targetBeta: 36 * DEG,
+  dt: DT,
+  ...over,
+});
+
+/** Steps `n` ticks with `input` (or a function of the tick). */
+function run(s: DriftPhaseState, spec: ReturnType<typeof resolveCarSpec>, n: number, input: Partial<DriftStepInput> | ((k: number) => Partial<DriftStepInput>)): void {
+  for (let k = 0; k < n; k++) stepDriftPhase(s, base(typeof input === "function" ? input(k) : input), spec);
+}
+
+function targetSlip(r: UnitRecorder): void {
+  for (const id of CAR_CLASSES) {
+    const c = resolveCarSpec(id);
+    let mono = true;
+    let prev = -1;
+    for (let st = -1; st <= 1.0001; st += 0.1) {
+      const b = driftTargetSlip(st, 1, 0, c, NEUTRAL);
+      if (b < prev) mono = false;
+      prev = b;
+    }
+    r.ok(`${id}: slip target monotone in steer`, mono);
+    r.near(`${id}: full counter-steer (no throttle) = counter angle`, driftTargetSlip(-1, 0, 0, c, NEUTRAL), c.driftSlipCounter * DEG, 1e-9);
+    r.near(`${id}: centred steer (no throttle) = neutral angle`, driftTargetSlip(0, 0, 0, c, NEUTRAL), c.driftSlipNeutral * DEG, 1e-9);
+    r.near(`${id}: full steer (no throttle) = full angle`, driftTargetSlip(1, 0, 0, c, NEUTRAL), c.driftSlipFull * DEG, 1e-9);
+    r.ok(`${id}: counter < neutral < full`, c.driftSlipCounter < c.driftSlipNeutral && c.driftSlipNeutral < c.driftSlipFull);
+    r.near(`${id}: throttle adds driftSlipThrottle`, driftTargetSlip(0.5, 1, 0, c, NEUTRAL) - driftTargetSlip(0.5, 0, 0, c, NEUTRAL), c.driftSlipThrottle * DEG, 1e-9);
+    r.ok(`${id}: lifting tightens the angle`, driftTargetSlip(1, 0.2, 0, c, NEUTRAL) < driftTargetSlip(1, 1, 0, c, NEUTRAL));
+    r.near(`${id}: off-road term`, driftTargetSlip(0, 0, 1, c, NEUTRAL) - driftTargetSlip(0, 0, 0, c, NEUTRAL), c.driftSlipLoose * DEG, 1e-9);
+    const dmg = driftTargetSlip(0, 0, 0, c, { rearGrip: 0.8 }) - driftTargetSlip(0, 0, 0, c, NEUTRAL);
+    r.range(`${id}: rear damage adds up to ~5 deg`, dmg / DEG, 4, 6);
+    r.ok(`${id}: slip target capped`, driftTargetSlip(1, 1, 1, { ...c, driftSlipFull: 80 }, { rearGrip: 0 }) <= c.driftSlipCap * DEG + 1e-12);
+    r.ok(`${id}: full + throttle + loose + damage is held at the cap`, driftTargetSlip(1, 1, 1, c, { rearGrip: 0.8 }) <= c.driftSlipCap * DEG + 1e-12);
+    r.ok(`${id}: steer beyond +-1 clamps`, driftTargetSlip(3, 1, 0, c, NEUTRAL) === driftTargetSlip(1, 1, 0, c, NEUTRAL));
+  }
+}
+
+function phases(r: UnitRecorder): void {
+  const c = resolveCarSpec("striker");
+  const fresh = (): DriftPhaseState => newDriftPhaseState();
+
+  // entry conditions
+  let s = fresh();
+  run(s, c, 1, { drift: false });
+  r.eq("button not held: stays idle", s.phase, DRIFT_IDLE);
+  s = fresh();
+  run(s, c, 1, { speedKmh: c.driftMinSpeedKmh - 1 });
+  r.eq("too slow: stays idle", s.phase, DRIFT_IDLE);
+  s = fresh();
+  run(s, c, 1, { grounded: 1 });
+  r.eq("fewer than 2 wheels grounded: stays idle", s.phase, DRIFT_IDLE);
+  s = fresh();
+  run(s, c, 1, { steer: 0.1, beta: 0 });
+  r.eq("no steer and no slip: stays idle", s.phase, DRIFT_IDLE);
+  s = fresh();
+  run(s, c, 1, { steer: 0.5 });
+  r.eq("steer > entry: entering", s.phase, DRIFT_ENTERING);
+  r.eq("side latched from steer (right)", s.side, 1);
+  s = fresh();
+  run(s, c, 1, { steer: -0.5 });
+  r.eq("side latched from steer (left)", s.side, -1);
+  s = fresh();
+  run(s, c, 1, { steer: 0, beta: -12 * DEG });
+  r.eq("slip > entry beta without steer: entering", s.phase, DRIFT_ENTERING);
+  r.eq("side latched from the slip sign", s.side, -1);
+  s = fresh();
+  run(s, c, 1, { steer: 0, beta: 100 * DEG });
+  r.eq("already spun: no entry", s.phase, DRIFT_IDLE);
+  r.ok("entering counts as drifting, idle and exiting do not", isDriftActive(DRIFT_ENTERING) && isDriftActive(DRIFT_HOLDING) && !isDriftActive(DRIFT_IDLE) && !isDriftActive(DRIFT_EXITING));
+
+  // entering -> holding
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 1, { beta: 20 * DEG });
+  r.eq("entering until the angle is near the target", s.phase, DRIFT_ENTERING);
+  run(s, c, 1, { beta: 33 * DEG });
+  r.eq("holding once at driftHoldFrac of the target", s.phase, DRIFT_HOLDING);
+  s = fresh();
+  run(s, c, Math.ceil(c.driftEnterTime / DT) + 2, { beta: 5 * DEG });
+  r.eq("holding after driftEnterTime even without the angle", s.phase, DRIFT_HOLDING);
+
+  // flick
+  s = fresh();
+  run(s, c, 1, { drift: true, steer: 0, brake: 1 });
+  r.near("brake opens the flick window", s.flickTimer, c.driftFlickWindow, 1e-9);
+  run(s, c, 12, { steer: 0 });
+  r.ok("window runs down", s.flickTimer < c.driftFlickWindow);
+  run(s, c, 1, { steer: 1 });
+  r.eq("entry inside the window", s.phase, DRIFT_ENTERING);
+  r.ok("flick strength kept at entry", s.flickTimer > 0);
+  s = fresh();
+  run(s, c, 1, { steer: 0, throttle: 1 });
+  run(s, c, 1, { steer: 0, throttle: 0 });
+  r.near("a throttle lift opens the window too", s.flickTimer, c.driftFlickWindow, 1e-9);
+  s = fresh();
+  run(s, c, Math.ceil((c.driftFlickWindow + 0.1) / DT), { steer: 0, brake: 1 });
+  run(s, c, Math.ceil((c.driftFlickWindow + 0.1) / DT), { steer: 0, brake: 0 });
+  r.eq("window expires", s.flickTimer, 0);
+  s = fresh();
+  run(s, c, 5, { steer: 0, throttle: 0 });
+  r.eq("coasting from the start is not a lift", s.flickTimer, 0);
+
+  // exit causes
+  const exitFrom = (over: Partial<DriftStepInput>, ticks = 1): number => {
+    const x = fresh();
+    run(x, c, 1, {});
+    run(x, c, 2, { beta: 35 * DEG });
+    run(x, c, ticks, over);
+    return x.phase;
+  };
+  r.eq("button released: exiting", exitFrom({ drift: false, beta: 35 * DEG }), DRIFT_EXITING);
+  r.eq("speed below min - margin: exiting", exitFrom({ speedKmh: c.driftMinSpeedKmh - c.driftExitSpeedMargin - 1, beta: 35 * DEG }), DRIFT_EXITING);
+  r.eq("speed between min - margin and min: still drifting", exitFrom({ speedKmh: c.driftMinSpeedKmh - 2, beta: 35 * DEG }), DRIFT_HOLDING);
+  r.eq("airborne briefly: still drifting", exitFrom({ grounded: 0, beta: 35 * DEG }, 10), DRIFT_HOLDING);
+  r.eq("airborne > driftAirTime: exiting", exitFrom({ grounded: 0, beta: 35 * DEG }, Math.ceil(c.driftAirTime / DT) + 2), DRIFT_EXITING);
+  r.eq("spun (|beta| > 90): exiting", exitFrom({ beta: 95 * DEG }), DRIFT_EXITING);
+  r.eq("spun the other way: exiting", exitFrom({ beta: -95 * DEG }), DRIFT_EXITING);
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 2, { beta: 35 * DEG });
+  run(s, c, 1, { drift: false });
+  run(s, c, Math.ceil(c.driftExitTime / DT) + 1, { drift: false });
+  r.eq("exit runs its course, then idle", s.phase, DRIFT_IDLE);
+
+  // side switch: the opposite steer held; not before ~0.6 s, then the side swaps and the phase is entering again
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 2, { beta: 35 * DEG });
+  r.eq("latched right", s.side, 1);
+  run(s, c, Math.round(0.55 / DT), { steer: -1, beta: 10 * DEG });
+  r.eq("0.55 s of counter-steer: no switch yet", s.side, 1);
+  run(s, c, Math.round(0.2 / DT), { steer: -1, beta: 2 * DEG });
+  r.eq("held long enough: side swaps", s.side, -1);
+  r.eq("... and the car enters the new side", s.phase, DRIFT_ENTERING);
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 2, { beta: 35 * DEG });
+  for (let k = 0; k < 8; k++) {
+    run(s, c, Math.round(0.3 / DT), { steer: -1, beta: 10 * DEG });
+    run(s, c, Math.round(0.3 / DT), { steer: 1, beta: 10 * DEG });
+  }
+  r.eq("a wiggle of the steer never swaps the side", s.side, 1);
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 2, { beta: 35 * DEG });
+  run(s, c, Math.round(2 / DT), { steer: -0.3, beta: 10 * DEG });
+  r.eq("a light counter-steer does not swap", s.side, 1);
+
+  // airborne timer resets on landing
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 2, { beta: 35 * DEG });
+  run(s, c, 12, { grounded: 0, beta: 35 * DEG });
+  run(s, c, 1, { beta: 35 * DEG });
+  r.eq("landing resets the air timer", s.airTime, 0);
+}
+
+function loadSensitivity(r: UnitRecorder): void {
+  r.near("tyre load factor is 1 at the static load", tyreLoadFactor(1, 0.1), 1);
+  let mono = true;
+  for (let x = 0.1; x < 3; x += 0.1) if (tyreLoadFactor(x + 0.1, 0.1) > tyreLoadFactor(x, 0.1)) mono = false;
+  r.ok("tyre load factor is monotone decreasing in load", mono);
+  r.ok("more load, less grip per load", tyreLoadFactor(1.5, 0.1) < 1 && tyreLoadFactor(0.5, 0.1) > 1);
+  r.near("clamped low", tyreLoadFactor(50, 0.1), 0.75);
+  r.near("clamped high", tyreLoadFactor(0, 0.5), 1.05);
+  r.near("zero sensitivity is neutral", tyreLoadFactor(2, 0), 1);
+}
+
+export function handlingSuite(): UnitSuite {
+  return {
+    name: "unit: powerslide model",
+    run: (r) => {
+      targetSlip(r);
+      phases(r);
+      loadSensitivity(r);
+    },
+  };
+}

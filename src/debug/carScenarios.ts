@@ -49,7 +49,7 @@ interface Expect {
 const EXPECT: Record<CarClassId, Expect> = {
   striker: {
     accel0100: [2.45, 2.8],
-    skidpad: [20.5, 22.5],
+    skidpad: [21.9, 23.9],
     braking: [18.5, 20.7],
     boosted: [243, 255],
     offRoad: [105, 115],
@@ -59,7 +59,7 @@ const EXPECT: Record<CarClassId, Expect> = {
   },
   bulwark: {
     accel0100: [3.0, 3.35],
-    skidpad: [19.8, 21.1],
+    skidpad: [21.0, 22.9],
     braking: [18, 20.4],
     boosted: [229, 241],
     offRoad: [110, 120],
@@ -69,17 +69,17 @@ const EXPECT: Record<CarClassId, Expect> = {
   },
   wasp: {
     accel0100: [2.15, 2.4],
-    skidpad: [21.5, 22.6],
+    skidpad: [22.2, 24.1],
     braking: [17.3, 19.5],
     boosted: [231, 243],
     offRoad: [120, 130],
     wall80: [49, 66],
     knockUp: [1.7, 2.6],
-    topSpeed: [176, 180],
+    topSpeed: [178, 182],
   },
   lance: {
     accel0100: [2.65, 2.95],
-    skidpad: [17.5, 19.5],
+    skidpad: [19.1, 21.1],
     braking: [17.7, 19.9],
     boosted: [259, 272],
     offRoad: [90, 100],
