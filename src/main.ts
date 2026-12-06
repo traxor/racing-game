@@ -1,5 +1,7 @@
 // Entry point: create the Babylon engine on #renderCanvas and start the App (which owns the
 // render loop, the app state machine, settings and the window.__game debug wiring).
+import { isBotDifficulty } from "./ai/types";
+import { buildBotRacers } from "./race/botField";
 import "./babylonSideEffects";
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
@@ -82,16 +84,21 @@ async function main(): Promise<void> {
   // ?race and/or ?map=<id> skip the menu and boot straight into a race (verification, sim tooling).
   const skipMenu = params.has("race") || params.has("map");
   // ?racers=N (debug): you plus N-1 autopilot bots on the grid, each a little slower than the last.
+  // ?racers=N&ai=<easy|medium|hard|expert> makes them AI bots of that difficulty instead.
   const nRacers = Math.min(8, Math.max(1, Math.floor(Number(params.get("racers")) || 1)));
+  const aiParam = params.get("ai");
+  const aiDifficulty = isBotDifficulty(aiParam) ? aiParam : null;
   const racers: RacerSpec[] | undefined =
     nRacers > 1
       ? [
           { name: "You", control: "local" },
-          ...Array.from({ length: nRacers - 1 }, (_, k): RacerSpec => ({
-            name: `Bot ${k + 2}`,
-            control: "autopilot",
-            autopilotSpeedKmh: TUNING.autopilot.targetSpeedKmh * (1 - TUNING.race.botSpeedStep * (k + 1)),
-          })),
+          ...(aiDifficulty
+            ? buildBotRacers(nRacers - 1, aiDifficulty, Math.floor(Math.random() * 0x100000000))
+            : Array.from({ length: nRacers - 1 }, (_, k): RacerSpec => ({
+                name: `Bot ${k + 2}`,
+                control: "autopilot",
+                autopilotSpeedKmh: TUNING.autopilot.targetSpeedKmh * (1 - TUNING.race.botSpeedStep * (k + 1)),
+              }))),
         ]
       : undefined;
   // Online: ?server=ws://host:8787&name=X connects straight into the lobby. ?lag=ms&jitter=ms&loss=% simulates a bad

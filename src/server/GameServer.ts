@@ -1,6 +1,11 @@
 /// <reference types="node" />
 // GameServer: transport-agnostic room logic (one room per process). Connections arrive as WsConnection; the lobby,
 // host rules, violations and race start/end live here, the race itself in ServerRace.
+import { isBotDifficulty } from "../ai/types";
+import type { BotDifficulty } from "../ai/types";
+import { mulberry32 } from "../core/rng";
+import { buildBotRacers } from "../race/botField";
+import { pickDriverName } from "../race/drivers";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { DEFAULT_MAP_ID, getMap } from "../maps";
 import {
@@ -12,7 +17,7 @@ import {
   TICK_RATE,
   encode,
 } from "../net/protocol";
-import type { ClientMessage, ErrorCode, LobbyInfo, PlayerId, ServerMessage } from "../net/protocol";
+import type { ClientMessage, ErrorCode, LobbyInfo, LobbyPlayer, PlayerId, ServerMessage } from "../net/protocol";
 import { DEFAULT_CAR_COLOR, PAINT_SWATCHES } from "../vehicle/paintSwatches";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -27,8 +32,20 @@ import type { WsConnection } from "./wsServer";
 /** Car changes accepted per second and player (spam guard: each one is broadcast to the whole room). */
 const MAX_CAR_CHANGES_PER_SECOND = 5;
 
+/** setBots messages accepted per second and player (spam guard: each change is broadcast to the whole room). */
+const MAX_BOT_CHANGES_PER_SECOND = 5;
+
 /** A connection that never says hello is dropped after this long. */
 const HELLO_TIMEOUT_MS = 10_000;
+
+/** A server-side AI bot seat: no socket, driven by the race session. Lives in the lobby between races. */
+interface BotSeat {
+  id: PlayerId;
+  name: string;
+  carClass: CarClassId;
+  color: [number, number, number];
+  difficulty: BotDifficulty;
+}
 
 interface Client {
   conn: WsConnection;
@@ -39,6 +56,8 @@ interface Client {
   color: [number, number, number];
   /** performance.now() of recent accepted car changes (spam guard). */
   carChangeTimes: number[];
+  /** performance.now() of recent setBots messages (spam guard). */
+  botChangeTimes: number[];
   violations: number;
   /** Racing in the current race. */
   inRace: boolean;
@@ -100,6 +119,10 @@ export class GameServer {
   /** Debug bots spawned through the debug channel, by name. */
   private readonly bots = new Map<string, BotClient>();
   private readonly pendingBots = new Set<string>();
+  /** Server-side AI bot seats (setBots), in seat order; humans always win a seat (see onHello). */
+  private botSeats: BotSeat[] = [];
+  /** Seed of the bot seats' name/class/paint deal (server-only randomness). */
+  private botSeed = Math.floor(Math.random() * 0x100000000);
 
   constructor(private readonly opts: GameServerOptions) {}
 
@@ -125,6 +148,7 @@ export class GameServer {
       carClass: DEFAULT_CAR_CLASS,
       color: [...DEFAULT_CAR_COLOR],
       carChangeTimes: [],
+      botChangeTimes: [],
       violations: 0,
       inRace: false,
       closed: false,
@@ -198,10 +222,11 @@ export class GameServer {
     this.log(`#${c.id} ${c.name} left`);
     this.race?.removePlayer(c.id);
     if (this.hostId === c.id) this.reassignHost();
-    // the last human is gone: the debug bots go with it
+    // the last human is gone: the debug protocol bots and the AI bot seats go with it
     if (!this.clients.some((x) => x.id !== null && !x.isBot)) {
       for (const b of this.bots.values()) b.disconnect();
       this.bots.clear();
+      this.botSeats = [];
     }
     if (!this.closedDown) this.broadcastLobby();
   }
@@ -241,6 +266,8 @@ export class GameServer {
         return this.onDebug(c, msg.id, msg.cmd, msg.at);
       case "car":
         return this.onCar(c, msg.carClass, msg.color);
+      case "setBots":
+        return this.onSetBots(c, msg.count, msg.difficulty);
       case "lobby":
       case "start":
         if (c.id !== this.hostId) {
@@ -270,15 +297,75 @@ export class GameServer {
     this.broadcastLobby();
   }
 
+  /** Host only, lobby phase only: the number and difficulty of the AI bot seats. Count clamped to the free seats. */
+  private onSetBots(c: Client, count: number, difficulty: BotDifficulty): void {
+    if (c.id !== this.hostId) {
+      this.error(c, "notHost", "only the host can do that");
+      return this.violation(c, "non-host setBots");
+    }
+    if (this.phase === "race") return this.error(c, "raceRunning", "bots cannot be changed during a race");
+    const now = performance.now();
+    c.botChangeTimes = c.botChangeTimes.filter((t) => now - t < 1000);
+    if (c.botChangeTimes.length >= MAX_BOT_CHANGES_PER_SECOND) return this.violation(c, "setBots rate limit");
+    c.botChangeTimes.push(now);
+    if (!isBotDifficulty(difficulty) || !Number.isInteger(count)) return this.violation(c, "bad setBots");
+    const humans = this.clients.filter((x) => x.id !== null).length;
+    const want = Math.max(0, Math.min(count, MAX_PLAYERS - humans));
+    let changed = false;
+    while (this.botSeats.length > want) {
+      this.botSeats.pop();
+      changed = true;
+    }
+    while (this.botSeats.length < want) {
+      this.botSeats.push(this.newBotSeat(difficulty));
+      changed = true;
+    }
+    for (const b of this.botSeats)
+      if (b.difficulty !== difficulty) {
+        b.difficulty = difficulty;
+        changed = true;
+      }
+    if (changed) {
+      this.log(`#${c.id} set ${want} bots (${difficulty})`);
+      this.broadcastLobby();
+    }
+  }
+
+  /**
+   * The next seat. Class, paint and name come from `buildBotRacers` (dealt decks: every class shows up before one
+   * repeats; no bot wears the host's paint) with one seed per server, so seat k is the same whatever the count
+   * (the deal is prefix-stable). A name a human already uses is replaced.
+   */
+  private newBotSeat(difficulty: BotDifficulty): BotSeat {
+    const idx = this.botSeats.length;
+    const host = this.clients.find((x) => x.id !== null && x.id === this.hostId);
+    const spec = buildBotRacers(idx + 1, difficulty, this.botSeed, host?.color)[idx]!;
+    const taken = new Set<string>([...this.clients.map((x) => x.name), ...this.botSeats.map((b) => b.name)]);
+    const name = taken.has(spec.name) ? pickDriverName(mulberry32(this.botSeed + idx)(), taken) : spec.name;
+    return {
+      id: this.nextPlayerId++,
+      name,
+      carClass: spec.carClass!,
+      color: [...spec.color!],
+      difficulty,
+    };
+  }
+
   private onHello(c: Client, hello: Extract<ClientMessage, { type: "hello" }>): void {
     const { version, name } = hello;
     if (version !== PROTOCOL_VERSION) {
       this.error(c, "version", `protocol version ${PROTOCOL_VERSION} required`);
       return this.drop(c, 1002);
     }
-    if (this.clients.filter((x) => x.id !== null).length >= MAX_PLAYERS) {
+    const humans = this.clients.filter((x) => x.id !== null).length;
+    if (humans >= MAX_PLAYERS) {
       this.error(c, "full", "the room is full");
       return this.drop(c, 1008);
+    }
+    // humans always win seats: a full room with bots drops one bot (the broadcast after the welcome shows it)
+    if (humans + this.botSeats.length >= MAX_PLAYERS) {
+      const gone = this.botSeats.pop();
+      if (gone) this.log(`bot ${gone.name} gave its seat to a joining player`);
     }
     if (c.helloTimer) clearTimeout(c.helloTimer);
     c.id = this.nextPlayerId++;
@@ -339,9 +426,9 @@ export class GameServer {
 
   private async runDebug(cmd: DebugCommand): Promise<DebugReply> {
     switch (cmd.do) {
-      case "addBot":
-        return this.addBot(cmd);
-      case "removeBot": {
+      case "addClientBot":
+        return this.addClientBot(cmd);
+      case "removeClientBot": {
         const bot = this.bots.get(cmd.name);
         if (!bot) return fail(`no bot "${cmd.name}"`);
         this.bots.delete(cmd.name);
@@ -393,7 +480,7 @@ export class GameServer {
     }
   }
 
-  private async addBot(cmd: Extract<DebugCommand, { do: "addBot" }>): Promise<DebugReply> {
+  private async addClientBot(cmd: Extract<DebugCommand, { do: "addClientBot" }>): Promise<DebugReply> {
     const url = this.opts.botUrl?.();
     if (!url) return fail("this server cannot spawn bots (no own URL)");
     if (this.bots.has(cmd.name) || this.pendingBots.has(cmd.name)) return fail(`bot "${cmd.name}" exists`);
@@ -435,6 +522,7 @@ export class GameServer {
       tickGaps: race?.tickGaps ?? 0,
       tickMsAvg: race?.tickMsAvg ?? 0,
       tickMsMax: race?.tickMsMax ?? 0,
+      botMsPerTick: race?.botMsPerTick ?? 0,
       snapshotBytes: this.lastSnapshotBytes,
       clients: this.clients.filter((x) => x.id !== null).length,
     };
@@ -446,6 +534,18 @@ export class GameServer {
       let bot: BotClient | undefined;
       for (const b of this.bots.values()) if (b.playerId === r.playerId) bot = b;
       if (bot) return bot.probe();
+      if (r.bot)
+        return {
+          name: r.name,
+          connected: true,
+          kicked: false,
+          rttMs: -1,
+          snapshotsPerSec: -1,
+          snapshotGaps: 0,
+          lateInputs: 0,
+          explosionsSeen: 0,
+          replicaErrorM: -1,
+        };
       return {
         name: r.name,
         connected: !!client && !client.closed,
@@ -465,9 +565,25 @@ export class GameServer {
 
   private lobbyInfo(): LobbyInfo {
     return {
-      players: this.clients
-        .filter((x) => x.id !== null)
-        .map((x) => ({ id: x.id!, name: x.name, inRace: x.inRace, carClass: x.carClass, color: x.color })),
+      players: [
+        ...this.clients
+          .filter((x) => x.id !== null)
+          .map((x): LobbyPlayer => ({
+            id: x.id!,
+            name: x.name,
+            inRace: x.inRace,
+            carClass: x.carClass,
+            color: x.color,
+          })),
+        ...this.botSeats.map((b): LobbyPlayer => ({
+          id: b.id,
+          name: b.name,
+          inRace: true,
+          carClass: b.carClass,
+          color: b.color,
+          bot: b.difficulty,
+        })),
+      ],
       hostId: this.hostId,
       mapId: this.mapId,
       laps: this.laps,
@@ -492,13 +608,20 @@ export class GameServer {
       color: c.color,
       send: (m) => this.send(c, m),
     }));
-    this.log(`race starting: ${this.mapId}, ${this.laps} laps, ${players.length} players`);
+    // bots race after the humans (racer order); the start grid is shuffled by gridSeed
+    for (const b of this.botSeats)
+      players.push({ id: b.id, name: b.name, carClass: b.carClass, color: b.color, bot: b.difficulty });
+    const gridSeed = Math.floor(Math.random() * 0x100000000);
+    this.log(
+      `race starting: ${this.mapId}, ${this.laps} laps, ${members.length} players, ${this.botSeats.length} bots`,
+    );
     ServerRace.create({
       engine: this.opts.engine,
       wasmBinary: this.opts.wasmBinary,
       mapId: this.mapId,
       laps: this.laps,
       players,
+      gridSeed,
       recordInputs: this.opts.recordInputs,
       debug: this.opts.debug,
       onTick: this.opts.onTick,

@@ -6,7 +6,9 @@ import { benchmark } from "../debug/benchmark";
 import type { BenchmarkResult } from "../debug/benchmark";
 import { DEFAULT_MAP_ID, getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
+import { buildBotRacers } from "../race/botField";
 import type { AssetLibrary } from "../assets/AssetLibrary";
+import type { BotDifficulty } from "../ai/types";
 import { Input } from "../input/Input";
 import { NetClient } from "../net/NetClient";
 import type { NetStats } from "../net/NetClient";
@@ -360,20 +362,28 @@ export class App {
       return;
     }
     let session: RaceSession;
-    let sandboxOpts: { racers: RacerSpec[]; dummies: boolean; laps: number } | null = null;
+    let sandboxOpts: { racers: RacerSpec[]; dummies: boolean; laps: number; gridSeed?: number } | null = null;
     let offlineMod: typeof import("../sandbox/OfflineTarget") | null = null;
     try {
       if (sandbox) {
         offlineMod = await import("../sandbox/OfflineTarget");
         sandboxOpts = offlineMod.offlineSessionOptions(sandbox.def);
       }
+      const racers = sandboxOpts?.racers ?? this.racersFor(setup) ?? DEFAULT_RACERS;
       session = await RaceSession.create({
         engine: this.engine,
         map,
         graphics: resolveGraphics(this._settings, this.offFlags),
         laps: sandboxOpts?.laps ?? setup.laps,
-        racers: sandboxOpts?.racers ?? this.racersFor(setup),
-        dummies: sandboxOpts?.dummies,
+        racers,
+        // random start order for a normal offline race with 2+ racers (app code: Math.random is fine here)
+        gridSeed: sandbox
+          ? sandboxOpts?.gridSeed
+          : racers.length > 1
+            ? Math.floor(Math.random() * 0x100000000)
+            : undefined,
+        // parked dummy cars are test targets: only the sandbox (its Dummies switch) puts them in a race
+        dummies: sandboxOpts?.dummies ?? false,
         assets: await this.getAssets(),
       });
     } catch (e) {
@@ -407,13 +417,20 @@ export class App {
     this.dispatch({ type: "raceReady" });
   }
 
-  /** The racers of an offline race: `?racers=N` bots (or just the player), the player's car from the setup. */
+  /** The racers of an offline race: the `?racers=N` debug field, else you plus the setup's AI bots (seeded picks). */
   private racersFor(setup: RaceSetup): readonly RacerSpec[] | undefined {
-    if (setup.mode !== "singlePlayer" || (!setup.carClass && !setup.color)) return this.racersOpt;
-    return (this.racersOpt ?? DEFAULT_RACERS).map((r, i) =>
-      i === 0 && r.control === "local"
-        ? { ...r, carClass: setup.carClass ?? r.carClass, color: setup.color ?? r.color }
-        : r,
+    if (setup.mode !== "singlePlayer") return this.racersOpt;
+    const carClass = setup.carClass;
+    const color = setup.color;
+    let field: readonly RacerSpec[] | undefined = this.racersOpt;
+    if (!field && setup.bots && setup.bots.count > 0) {
+      // app code: Math.random is fine here (the sim never gets here)
+      const seed = Math.floor(Math.random() * 0x100000000);
+      field = [DEFAULT_RACERS[0]!, ...buildBotRacers(setup.bots.count, setup.bots.difficulty, seed, color)];
+    }
+    if (!carClass && !color) return field;
+    return (field ?? DEFAULT_RACERS).map((r, i) =>
+      i === 0 && r.control === "local" ? { ...r, carClass: carClass ?? r.carClass, color: color ?? r.color } : r,
     );
   }
 
@@ -515,6 +532,11 @@ export class App {
   /** Host: change the lobby's map / lap count (the server's lobby update confirms it). */
   setOnlineLobby(mapId: string, laps: number): void {
     this._net?.setLobby(mapId, laps);
+  }
+
+  /** Host: the number and difficulty of server-side AI bots (the server clamps and confirms with a lobby update). */
+  setOnlineBots(count: number, difficulty: BotDifficulty): void {
+    this._net?.setBots(count, difficulty);
   }
 
   /** Online lobby: picks this player's car (stored like the single player choice, sent to the server). */

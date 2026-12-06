@@ -15,7 +15,12 @@ import type { ScenarioDef, ScenarioRacer, ScenarioProbe, ScenarioTarget, TargetC
  *  external (neutral until an "input" step). */
 const cls = (r: ScenarioRacer): { carClass?: CarClassId } => (r.carClass ? { carClass: r.carClass } : {});
 
-export function offlineSessionOptions(def: ScenarioDef): { racers: RacerSpec[]; dummies: boolean; laps: number } {
+export function offlineSessionOptions(def: ScenarioDef): {
+  racers: RacerSpec[];
+  dummies: boolean;
+  laps: number;
+  gridSeed?: number;
+} {
   const racers: RacerSpec[] = def.racers.map((r) => {
     switch (r.driver) {
       case "viewer":
@@ -24,12 +29,19 @@ export function offlineSessionOptions(def: ScenarioDef): { racers: RacerSpec[]; 
         return r.speedKmh === undefined
           ? { name: r.name, control: "autopilot", ...cls(r) }
           : { name: r.name, control: "autopilot", autopilotSpeedKmh: r.speedKmh, ...cls(r) };
+      case "ai":
+        return { name: r.name, control: "ai", ai: { difficulty: r.difficulty ?? "medium" }, ...cls(r) };
       default:
         return { name: r.name, control: "external", ...cls(r) };
     }
   });
   // The session's own lap count only matters for its default; reset({ laps }) sets the race's (start()).
-  return { racers, dummies: def.dummies ?? false, laps: def.laps ?? 1 };
+  return {
+    racers,
+    dummies: def.dummies ?? false,
+    laps: def.laps ?? 1,
+    ...(def.gridSeed === undefined ? {} : { gridSeed: def.gridSeed }),
+  };
 }
 
 export class OfflineTarget implements ScenarioTarget {
@@ -85,6 +97,7 @@ export async function runOfflineScenario(
     racers: o.racers,
     dummies: o.dummies,
     laps: o.laps,
+    gridSeed: o.gridSeed,
   });
   try {
     const target = new OfflineTarget(session.debug, def);

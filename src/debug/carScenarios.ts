@@ -9,6 +9,7 @@ import { RaceSession } from "../race/RaceSession";
 import type { DebugApi, DebugSnapshot, RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
+import { longitudinalModel } from "../ai/SpeedProfile";
 import { dominatedPairs, expectedUnderFire, rankLowToHigh, relativeSpread } from "./balanceMath";
 import type { BalanceMetric } from "./balanceMath";
 import type { Check, ScenarioResult } from "./scenarios";
@@ -636,6 +637,23 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       r.range("flat top speed role range (km/h)", s.topSpeed, ...e.topSpeed);
       r.range("skidpad lateral acceleration (m/s^2)", s.skidpad, ...e.skidpad);
       r.range("100-0 km/h braking distance (m)", s.braking, ...e.braking);
+      // the AI's data and model (src/ai) against this fresh measurement
+      r.range("ai: TUNING.ai.classGrip vs measured skidpad (ratio)", T.ai.classGrip[c] / s.skidpad, 0.97, 1.03);
+      const model = longitudinalModel(spec);
+      let t = 0;
+      let v = 0;
+      while (v < 100 / 3.6 && t < 30) {
+        v += model.accel(v, 0) * 0.001;
+        t += 0.001;
+      }
+      r.range("ai: longitudinal model 0-100 km/h vs measured (ratio)", t / s.accel0100, 0.9, 1.1);
+      let dist = 0;
+      v = 100 / 3.6;
+      while (v > 1 / 3.6) {
+        dist += v * 0.001;
+        v -= model.brake(v, 0) * 0.001;
+      }
+      r.range("ai: longitudinal model 100-0 km/h braking distance vs measured (ratio)", dist / s.braking, 0.9, 1.1);
       r.range("boosted peak (km/h)", s.boosted, ...e.boosted);
       r.range("boosted peak above flat top speed (km/h)", s.boosted - spec.maxSpeedKmh, 12, 90);
       r.range("off-road top speed (km/h)", s.offRoad, ...e.offRoad);

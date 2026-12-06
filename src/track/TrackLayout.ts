@@ -63,6 +63,8 @@ export interface TrackLayout {
   /** Default road half-width (maps may vary it per control point; see halfWidthAt). */
   readonly halfWidth: number;
   readonly spawn: Spot;
+  /** Start grid slot of a race with `count` racers (one racer: the spawn; 2+: two-wide behind it). */
+  gridSpot(slot: number, count: number): Spot;
   readonly dummySpots: readonly Spot[];
   readonly pickupSpots: readonly Vector3[];
   readonly boostPadSpots: readonly Spot[];

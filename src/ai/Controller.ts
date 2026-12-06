@@ -1,0 +1,333 @@
+// Bot driving controller: pure pursuit on the racing line plus a speed-profile tracking pedal loop. A pure function of
+// (car, track, the bot's own memory, TUNING.ai.control): no RNG, no clock, no allocation per tick (the output is written
+// into the memory's scratch InputState). Steering geometry mirrors vehicle/RaycastVehicle.ts (a bicycle model with the
+// speed-sensitive max steer angle); the pedals mirror its longitudinal model through ai/SpeedProfile.
+import { TUNING } from "../config/tuning";
+import type { TrackLayout } from "../track/TrackLayout";
+import type { InputState } from "../types";
+import type { Car } from "../vehicle/Car";
+import type { CarSpec } from "../vehicle/CarClass";
+import { lineIndexAhead, racingLine } from "./RacingLine";
+import type { RacingLine } from "./RacingLine";
+import { lineSteps, longitudinalModel, speedProfile } from "./SpeedProfile";
+import type { LongitudinalModel } from "./SpeedProfile";
+
+const G = Math.abs(TUNING.sim.gravity);
+
+/**
+ * What the human model feeds the controller each tick (scratch, owned by the HumanModel). All zero/false = the ideal
+ * driver. A late (+) or early (-) braking point is `shiftM`: while `shiftActive` (the car is before the next corner's
+ * turn-in), braking distances to the points up to `peakAhead` waypoints ahead are read `shiftM` longer, and the target
+ * speed is looked up `shiftM` metres further back along the profile.
+ */
+export interface DriveMods {
+  shiftActive: boolean;
+  shiftM: number;
+  /** Waypoints from the car to the next corner's apex (the braking scan shift covers points up to it). */
+  peakAhead: number;
+  /** Extra lateral offset from the line the bot steers for (m, + = right). */
+  offsetM: number;
+  /** The skill's high-speed fear (see SpeedProfile.cornerBudget); constant per bot. */
+  fear: number;
+  /** Offset from the line chosen by the traffic tactics (m, + = right); adds to `offsetM`. */
+  trafficOffsetM: number;
+  /** Speed limit for traffic (m/s); Infinity = none. */
+  speedCap: number;
+  /** Recovery: steer for the point (aimX, aimZ) instead of the racing line (no line feedback, no curvature feed-forward). */
+  aimActive: boolean;
+  aimX: number;
+  aimZ: number;
+}
+
+export function newDriveMods(): DriveMods {
+  return { shiftActive: false, shiftM: 0, peakAhead: 0, offsetM: 0, fear: 0, trafficOffsetM: 0, speedCap: Infinity, aimActive: false, aimX: 0, aimZ: 0 };
+}
+
+const NO_MODS: DriveMods = newDriveMods();
+
+/** The bot's own controller state (one per bot). */
+export interface ControlMemory {
+  /** Last waypoint index of the car on the track (hint for `nearest`); -1 = none yet. */
+  hint: number;
+  prevHeading: number;
+  hasPrev: boolean;
+  /** Speed-error integral (pedal units). */
+  integral: number;
+  /** Adaptive grip scale, TUNING.ai.control.gripMin..gripMax, quantised. */
+  gripScale: number;
+  /** Unquantised grip scale. */
+  gripRaw: number;
+  /** The input the controller wrote this tick (scratch, reused). */
+  readonly out: InputState;
+  // --- last tick's values, for debug and tests
+  vStar: number;
+  lineOffset: number;
+  latError: number;
+  steer: number;
+  brakeDemand: number;
+  aLat: number;
+  lineIndex: number;
+}
+
+export function newControlMemory(): ControlMemory {
+  return {
+    hint: -1,
+    prevHeading: 0,
+    hasPrev: false,
+    integral: 0,
+    gripScale: 1,
+    gripRaw: 1,
+    out: { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, reset: false },
+    vStar: 0,
+    lineOffset: 0,
+    latError: 0,
+    steer: 0,
+    brakeDemand: 0,
+    aLat: 0,
+    lineIndex: 0,
+  };
+}
+
+export function resetControlMemory(m: ControlMemory): void {
+  m.hint = -1;
+  m.hasPrev = false;
+  m.integral = 0;
+  m.gripScale = 1;
+  m.gripRaw = 1;
+  m.vStar = 0;
+  m.steer = 0;
+  m.lineIndex = 0;
+  m.lineOffset = 0;
+  m.latError = 0;
+}
+
+const models = new WeakMap<CarSpec, LongitudinalModel>();
+function modelOf(spec: CarSpec): LongitudinalModel {
+  let m = models.get(spec);
+  if (!m) {
+    m = longitudinalModel(spec);
+    models.set(spec, m);
+  }
+  return m;
+}
+
+const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
+
+function wrapAngle(a: number): number {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+}
+
+/** Max front-wheel angle (rad) at speed `v`, as RaycastVehicle computes it (including damage to the steering). */
+export function maxSteerAngle(spec: CarSpec, v: number, steerAngleMod: number): number {
+  const ratio = clamp(v / (spec.maxSpeedKmh / 3.6), 0, 1);
+  return (
+    (spec.steerAngleAtTopSpeed +
+      (spec.maxSteerAngle - spec.steerAngleAtTopSpeed) * (1 - Math.pow(ratio, spec.steerCurve))) *
+    steerAngleMod
+  );
+}
+
+/**
+ * One tick of driving: writes and returns `mem.out`. `aLatBase` (m/s^2) is the cornering budget before the bot's own
+ * adaptive grip scale and damage (classGrip x skill grip usage).
+ */
+export function drive(
+  car: Car,
+  track: TrackLayout,
+  mem: ControlMemory,
+  aLatBase: number,
+  dt: number,
+  mods: DriveMods = NO_MODS,
+): InputState {
+  const C = TUNING.ai.control;
+  const spec = car.spec;
+  const line: RacingLine = racingLine(track);
+  const n = line.n;
+  const spacing = line.length / n;
+  const out = mem.out;
+  const px = car.position.x;
+  const pz = car.position.z;
+  const heading = car.heading;
+
+  // ---- where am I on the line
+  let near = track.nearest(car.position, mem.hint < 0 ? undefined : mem.hint);
+  if (mem.hint >= 0 && near.distance > 25) near = track.nearest(car.position);
+  let idx = near.index;
+  mem.hint = idx;
+  // refine along the line: the nearest centreline waypoint can be a few waypoints off the line's nearest point
+  const ni = (idx + 1) % n;
+  let tx = line.x[ni]! - line.x[idx]!;
+  let tz = line.z[ni]! - line.z[idx]!;
+  const along0 = ((px - line.x[idx]!) * tx + (pz - line.z[idx]!) * tz) / (Math.hypot(tx, tz) || 1);
+  const shift = Math.round(along0 / spacing);
+  if (shift !== 0) {
+    idx = (((idx + shift) % n) + n) % n;
+    const nj = (idx + 1) % n;
+    tx = line.x[nj]! - line.x[idx]!;
+    tz = line.z[nj]! - line.z[idx]!;
+  }
+  mem.lineIndex = idx;
+  const lineH = Math.atan2(tx, tz);
+  const dxl = px - line.x[idx]!;
+  const dzl = pz - line.z[idx]!;
+  // + = the car is right of the line (road normal (cos h, -sin h))
+  const latLine = dxl * Math.cos(lineH) - dzl * Math.sin(lineH);
+  const offM = mods.offsetM + mods.trafficOffsetM;
+  const aim = mods.aimActive;
+  const lat = aim ? 0 : latLine - offM; // error to the line the bot is steering for (line + the human's and the traffic offset)
+  mem.latError = latLine;
+  mem.lineOffset = line.offset[idx]!;
+
+  const vFwd = car.forwardSpeed;
+  const v = Math.max(vFwd, 0);
+  const vSpeed = car.speedKmh / 3.6;
+  const yawRate = mem.hasPrev ? wrapAngle(heading - mem.prevHeading) / dt : 0;
+  mem.prevHeading = heading;
+  mem.hasPrev = true;
+
+  // ---- adaptive grip: slip and running wide in a corner lower it, calm driving restores it
+  const kHere = line.kappa[idx]!;
+  const slip = vSpeed > 8 ? Math.atan2(Math.abs(car.lateralSpeed), Math.max(Math.abs(vFwd), 5)) : 0;
+  const wide = Math.abs(kHere) > C.cornerCurvature && lat * (kHere > 0 ? 1 : -1) < -C.wideThreshold;
+  let drop = 0;
+  if (slip > C.slipThreshold) drop = (slip - C.slipThreshold) / C.slipThreshold;
+  if (wide) drop = Math.max(drop, 0.5);
+  if (drop > 0) mem.gripRaw -= C.gripDropRate * drop * dt;
+  else mem.gripRaw += C.gripRecoverRate * dt;
+  // damaged wheels widen the range downward (a slow, bounded estimate may need to go lower than on a healthy car)
+  const worstWheel = Math.min(car.mods.wheelGrip[0], car.mods.wheelGrip[1], car.mods.wheelGrip[2], car.mods.wheelGrip[3]);
+  const gripFloor = C.gripMin + (C.gripMinDamaged - C.gripMin) * clamp((1 - worstWheel) / C.gripDamageSpan, 0, 1);
+  mem.gripRaw = clamp(mem.gripRaw, gripFloor, C.gripMax);
+  mem.gripScale = Math.round(mem.gripRaw / C.gripQuantum) * C.gripQuantum;
+
+  // ---- steering: pure pursuit toward a look-ahead point on the line
+  const L = clamp(v * C.lookAheadSeconds, C.lookAheadMin, C.lookAheadMax);
+  // The look-ahead point is L metres ahead of the car's own position along the line, interpolated between waypoints: an
+  // integer waypoint would step the pursuit angle once per waypoint (a sawtooth in the steering while off the line).
+  const ti = lineIndexAhead(line, idx, L);
+  const alongNow = (px - line.x[idx]!) * Math.sin(lineH) + (pz - line.z[idx]!) * Math.cos(lineH);
+  const fr = clamp(alongNow / spacing, -0.5, 0.5);
+  const ti0 = fr >= 0 ? ti : (ti - 1 + n) % n;
+  const ti1 = (ti0 + 1) % n;
+  const w1 = fr >= 0 ? fr : 1 + fr;
+  let tgx = line.x[ti0]! + (line.x[ti1]! - line.x[ti0]!) * w1;
+  let tgz = line.z[ti0]! + (line.z[ti1]! - line.z[ti0]!) * w1;
+  if (aim) {
+    tgx = mods.aimX;
+    tgz = mods.aimZ;
+  } else if (offM !== 0) {
+    const th = Math.atan2(line.x[ti1]! - line.x[ti0]!, line.z[ti1]! - line.z[ti0]!);
+    tgx += Math.cos(th) * offM;
+    tgz -= Math.sin(th) * offM;
+  }
+  const ddx = tgx - px;
+  const ddz = tgz - pz;
+  const ld = Math.max(Math.hypot(ddx, ddz), 1);
+  const alpha = wrapAngle(Math.atan2(ddx, ddz) - heading);
+  const kPursuit = (2 * Math.sin(alpha)) / ld;
+  const latRate = aim ? 0 : vSpeed * Math.sin(wrapAngle(heading - lineH));
+  const ff = aim ? 0 : C.curvatureFeedForward;
+  const kWanted =
+    (1 - ff) * kPursuit +
+    ff * kHere -
+    C.lateralGain * lat -
+    C.lateralRateGain * latRate;
+  const maxAngle = Math.max(maxSteerAngle(spec, vSpeed, car.mods.steerAngle), 0.02);
+  const wheelbase = 2 * spec.wheelBaseHalf;
+  let kSteer = kWanted;
+  if (aim) {
+    // pure pursuit assumes a near target: with the aim far to one side (or behind) it asks for too little curvature, so
+    // the more the aim is off the nose, the more of the full-lock curvature is demanded (a U-turn on the grass)
+    const kLock = Math.tan(maxAngle) / wheelbase;
+    const share = clamp((Math.abs(alpha) - C.aimLockFrom) / C.aimLockSpan, 0, 1);
+    if (share > 0) kSteer = Math.sign(alpha) * Math.max(Math.abs(kWanted), kLock * share);
+  }
+  let delta = Math.atan(wheelbase * kSteer);
+  // yaw-rate loop: the kinematic angle for the wanted yaw rate is wheelbase * rate / v; add the shortfall (understeer)
+  if (v > 4) {
+    const rWanted = v * kSteer;
+    delta += clamp(
+      C.yawGain * ((wheelbase * (rWanted - yawRate)) / v),
+      -C.yawMaxExtra * maxAngle,
+      C.yawMaxExtra * maxAngle,
+    );
+  }
+  // counter-steer toward the slide direction beyond the deadband
+  if (vSpeed > 8) {
+    const beta = Math.atan2(car.lateralSpeed, Math.max(Math.abs(vFwd), 5));
+    const ex = Math.abs(beta) - C.slipDeadband;
+    if (ex > 0) delta += C.counterSteerGain * ex * Math.sign(beta);
+  }
+  const steer = clamp(delta / maxAngle, -1, 1);
+  mem.steer = steer;
+
+  // ---- speed target from the profile
+  const dmgGrip =
+    (car.mods.wheelGrip[0] + car.mods.wheelGrip[1] + car.mods.wheelGrip[2] + car.mods.wheelGrip[3]) * 0.25;
+  const aLat = aLatBase * mem.gripScale * (1 - C.damagedGripBlend * (1 - dmgGrip));
+  mem.aLat = aLat;
+  const prof = speedProfile(line, spec, aLat, mods.fear);
+  const topCap = (spec.maxSpeedKmh / 3.6) * car.mods.topSpeed;
+  const model = modelOf(spec);
+  const { ds, slope } = lineSteps(line);
+
+  let pi = lineIndexAhead(line, idx, Math.max(v * C.previewSeconds, spacing));
+  if (mods.shiftActive) pi = (((pi - Math.round(mods.shiftM / spacing)) % n) + n) % n;
+  const vProfile = Math.min(prof[pi]!, topCap);
+  mem.vStar = vProfile;
+  const vStar = Math.min(vProfile, mods.speedCap); // traffic ahead may lower it
+
+  // braking demand: the deceleration needed to reach each slower point ahead at its profile speed, vs. the full brake
+  const bFull = model.brake(v, slope[idx]!);
+  const scan = (v * v) / (2 * Math.max(0.5 * model.brakeDecel, 1)) + C.brakeScanMargin;
+  let demand = 0;
+  let dist = -along0; // distance from the car to waypoint idx + k (the car is `along0`-ish past waypoint idx)
+  if (dist < 0) dist = 0;
+  for (let k = 1; k < n; k++) {
+    dist += ds[(idx + k - 1) % n]!;
+    if (dist > scan) break;
+    const p = Math.min(prof[(idx + k) % n]!, topCap);
+    if (v > p) {
+      const dEff = mods.shiftActive && k <= mods.peakAhead ? dist + mods.shiftM : dist;
+      const need = (v * v - p * p) / (2 * Math.max(dEff, 1));
+      const d = need / bFull;
+      if (d > demand) demand = d;
+    }
+  }
+  mem.brakeDemand = demand;
+
+  // ---- pedals: feed-forward hold throttle + PI on the speed error; the brake comes from the demand or a negative loop
+  const resist = spec.airDrag * v * v + spec.rollingResistance * (spec.mass * G + spec.downforce * v * v);
+  const thrHold = clamp((resist + spec.mass * G * slope[idx]!) / (spec.engineForce * car.mods.drive), 0, 1);
+  const eV = vStar - v;
+  let u = thrHold + C.speedP * eV + mem.integral;
+  const saturated = (u > 1 && eV > 0) || (u < 0 && eV < 0);
+  if (!saturated && demand < C.brakeStart) {
+    mem.integral = clamp(mem.integral + C.speedI * eV * dt, -C.integralMax, C.integralMax);
+  } else {
+    mem.integral *= 1 - 2 * dt; // leak while saturated or braking: no windup
+  }
+  u = thrHold + C.speedP * eV + mem.integral;
+
+  let throttle = clamp(u, 0, 1);
+  let brake = 0;
+  if (demand > C.brakeStart) brake = clamp((demand - C.brakeStart) / (1 - C.brakeStart), 0, 1);
+  if (u < -C.brakeDeadband) brake = Math.max(brake, clamp((-u - C.brakeDeadband) * C.brakeGain, 0, 1));
+  if (brake > 0) {
+    throttle = 0;
+    brake *= 1 - C.trailBraking * Math.abs(steer);
+  } else {
+    const cap = Math.max(C.exitMinThrottle, 1 - C.exitThrottle * Math.max(0, Math.abs(steer) - C.exitFree));
+    if (!aim) throttle = Math.min(throttle, Math.max(cap, thrHold)); // a recovery aim has its own speed limit
+  }
+
+  out.throttle = throttle;
+  out.brake = brake;
+  out.steer = steer;
+  out.drift = false;
+  out.useItem = false;
+  out.reset = false;
+  return out;
+}

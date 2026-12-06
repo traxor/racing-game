@@ -11,6 +11,7 @@
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { BotDebug, BotDifficulty } from "./ai/types";
 import type { RaceResult } from "./app/AppState";
 import type { Particles } from "./effects/Particles";
 import type { TrackLayout } from "./track/TrackLayout";
@@ -89,8 +90,9 @@ export interface GameContext {
 // ---------------------------------------------------------------- racers
 
 /** Who drives a racer. local: this machine's keyboard/gamepad. autopilot: the built-in waypoint driver (bots).
+ *  ai: the racing-line bot (src/ai/BotDriver), skill from `ai.difficulty`.
  *  external: inputs pushed per tick from outside (network/server path; DebugApi.pushInput). */
-export type RacerControl = "local" | "autopilot" | "external";
+export type RacerControl = "local" | "autopilot" | "ai" | "external";
 
 /** One racer of a session (fixed at creation, grid order). Cars are indexed racers first, then the map's dummies. */
 export interface RacerSpec {
@@ -104,6 +106,8 @@ export interface RacerSpec {
   autopilotLateralAccel?: number;
   /** Car class (vehicle/CarClass.ts). Default striker. */
   carClass?: CarClassId;
+  /** ai only: the bot's difficulty. Default "medium". */
+  ai?: { difficulty: BotDifficulty };
 }
 
 /** Default when RaceSessionOptions.racers is omitted: today's single player. */
@@ -157,6 +161,8 @@ export interface RacerSnapshot extends CarSnapshot {
   /** 1-based race position. */
   position: number;
   finished: boolean;
+  /** ai racers only: the bot's debug view. */
+  ai?: BotDebug;
 }
 
 export interface DebugSnapshot {

@@ -8,6 +8,7 @@ import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import { buildMissileMeshes } from "./MissileVisual";
+import { missileLockTarget } from "./missileLock";
 import type { Weapon } from "./Weapon";
 
 const UP = Vector3.Up();
@@ -52,28 +53,23 @@ export class HomingMissile implements Weapon {
     this.trail = ctx.particles?.missileTrail(exhaust) ?? null;
   }
 
-  /** Nearest non-owner car inside lockRange and the lockCone ahead of the owner, or null. */
+  /** Nearest non-owner car inside lockRange and the lockCone ahead of the owner, or null (see missileLock.ts). */
   static pickTarget(ctx: GameContext, owner: Car): Car | null {
-    const T = TUNING.missile;
-    const cosCone = Math.cos((T.lockConeDeg * Math.PI) / 180);
-    const fx = owner.forward.x;
-    const fz = owner.forward.z;
-    const fl = Math.hypot(fx, fz) || 1;
-    let best: Car | null = null;
-    let bestD = Infinity;
-    for (const car of ctx.cars) {
-      if (car === owner) continue;
-      const dx = car.position.x - owner.position.x;
-      const dz = car.position.z - owner.position.z;
-      const d = Math.hypot(dx, dz);
-      if (d > T.lockRange || d < 1e-3) continue;
-      if ((dx * fx + dz * fz) / (d * fl) < cosCone) continue;
-      if (d < bestD) {
-        bestD = d;
-        best = car;
-      }
-    }
-    return best;
+    return missileLockTarget(owner, ctx.cars);
+  }
+
+  /** Read-only state for the bots' perception (a missile in flight is visible to everyone). */
+  get position(): Readonly<Vector3> {
+    return this.pos;
+  }
+  get direction(): Readonly<Vector3> {
+    return this.dir;
+  }
+  get targetCar(): Car | null {
+    return this.target;
+  }
+  get ownerCar(): Car {
+    return this.owner;
   }
 
   netPose(): { p: [number, number, number]; q: [number, number, number, number] } | null {

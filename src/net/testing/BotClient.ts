@@ -3,6 +3,7 @@
 // wire protocol over a LatentSocket (delay/jitter/stalls), drives with the waypoint autopilot, a held input or
 // nothing, and exposes switches for misbehaviour (silence, stall, disconnect, link changes) plus a NetProbe of what it
 // measured. Node only. (Moved out of src/debug/netScenarios.ts, where it was called NetClient.)
+import type { BotDifficulty } from "../../ai/types";
 import type { RaceResult } from "../../app/AppState";
 import type { LinkSpec, NetProbe } from "../../sandbox/scenario";
 import type { InputState } from "../../types";
@@ -144,7 +145,7 @@ export class BotClient {
     return c;
   }
 
-  send(msg: ClientMessage | Raw): void {
+  send(msg: Raw): void {
     if (this.isSilent) return;
     this.sock.send(encode(msg as ClientMessage));
   }
@@ -408,14 +409,21 @@ export class BotClient {
     this.startDriving(() => rawOf(this.held ?? {}));
   }
 
-  /** Autopilot driving from the snapshot pose (extrapolated by its age); a held input replaces it while set. */
-  async driveWithAutopilot(env: BotEnv, speedKmh?: number): Promise<void> {
+  /** Autopilot driving from the snapshot pose (extrapolated by its age); a held input replaces it while set. `ai`: the
+   *  racing-line BotDriver at that difficulty drives the held pose instead (netbot --ai; real bots live on the server). */
+  async driveWithAutopilot(env: BotEnv, speedKmh?: number, ai?: BotDifficulty): Promise<void> {
     const rs = this.raceStart!;
     this.nextTick = -1;
     this.history = [];
     this.pilot?.dispose();
     this.pilot = null;
-    const pilot = await BotAutopilot.create(env.wasmBinary, rs.mapId, rs.laps, this.name);
+    const pilot = await BotAutopilot.create(
+      env.wasmBinary,
+      rs.mapId,
+      rs.laps,
+      this.name,
+      ai ? { difficulty: ai, carClass: rs.racers.find((r) => r.playerId === this.playerId)?.carClass } : undefined,
+    );
     this.pilot = pilot;
     this.startDriving(() => {
       if (this.held) return rawOf(this.held);

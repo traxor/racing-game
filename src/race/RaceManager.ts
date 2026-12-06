@@ -437,7 +437,8 @@ export class RaceManager {
     const mine = this.progress(car);
     let pos = 1;
     for (const other of this.cars) {
-      if (other === car) continue;
+      // parked dummies are targets, not competitors: they never take a race position
+      if (other === car || other.role === "dummy") continue;
       const o = this.progress(other);
       if (o > mine || (o === mine && this.cars.indexOf(other) < this.cars.indexOf(car))) pos++;
     }

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "name": "server-bots",
+  "description": "One idle protocol client plus three server-side AI bots (online ai racers become a host setBots). Bot names, classes, paints and grid slots are the server's picks; racer indices follow the server order (clients first, then bots).",
+  "mode": "online",
+  "map": "test-oval",
+  "laps": 2,
+  "racers": [
+    { "name": "Host", "driver": "idle" },
+    { "name": "Bot A", "driver": "ai", "difficulty": "hard" },
+    { "name": "Bot B", "driver": "ai", "difficulty": "hard" },
+    { "name": "Bot C", "driver": "ai", "difficulty": "hard" }
+  ],
+  "duration": 8,
+  "steps": [],
+  "checks": [
+    { "name": "bot 1 is driving", "at": "end", "path": "racers.1.speedKmh", "op": ">", "value": 40 },
+    { "name": "bot 2 is driving", "at": "end", "path": "racers.2.speedKmh", "op": ">", "value": 40 },
+    { "name": "bot 3 is driving", "at": "end", "path": "racers.3.speedKmh", "op": ">", "value": 40 },
+    { "name": "bot 1 is an ai racer", "at": "end", "path": "racers.1.control", "op": "==", "value": "ai" },
+    { "name": "host stays parked", "at": "end", "path": "racers.0.speedKmh", "op": "<", "value": 5 },
+    { "name": "no skipped server ticks", "at": "end", "path": "server.tickGaps", "op": "<=", "value": 2 }
+  ]
+}

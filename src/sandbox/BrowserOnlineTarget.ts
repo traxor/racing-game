@@ -1,5 +1,5 @@
 // BrowserOnlineTarget: the ScenarioTarget of an online sandbox in the browser. The browser is racer 0 (the viewer, the
-// lobby host); every other racer is a bot client the server spawns (debug "addBot", server started with --debug).
+// lobby host); every other racer is a bot client the server spawns (debug "addClientBot", server started with --debug).
 // Car steps and bot client steps are debug messages; the viewer's own link/silence/stall go to its LagTransport.
 // Race time is the replicated clock (newest snapshot), which runs behind the server's. Steps are therefore handed over
 // LEAD_SECONDS early and sent with their race time: the server applies them exactly then. probe() is the latest server
@@ -106,9 +106,10 @@ export class BrowserOnlineTarget implements ScenarioTarget {
     for (let i = 1; i < this.def.racers.length; i++) {
       const r = this.def.racers[i]!;
       if (r.driver === "viewer") continue;
+      if (r.driver === "ai") continue; // server bots: one setBots below
       const name = r.name.slice(0, MAX_BOT_NAME) || `Bot ${i + 1}`;
       const reply = await net.debug({
-        do: "addBot",
+        do: "addClientBot",
         name,
         driver: r.driver,
         speedKmh: r.speedKmh,
@@ -121,6 +122,9 @@ export class BrowserOnlineTarget implements ScenarioTarget {
         );
       this.bots.push(name);
     }
+    // ai racers become server bots (protocol setBots, host only): their count, one shared difficulty (validateScenario)
+    const ai = this.def.racers.filter((r) => r.driver === "ai");
+    if (ai.length > 0) net.setBots(ai.length, ai[0]!.difficulty ?? "medium");
     net.start();
     this.pollTimer = setInterval(() => void this.poll(), PROBE_INTERVAL_MS);
   }
@@ -145,7 +149,7 @@ export class BrowserOnlineTarget implements ScenarioTarget {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
     if (this.net.isConnected)
-      for (const name of this.bots) void this.net.debug({ do: "removeBot", name }, 1000).catch(() => undefined);
+      for (const name of this.bots) void this.net.debug({ do: "removeClientBot", name }, 1000).catch(() => undefined);
     this.bots = [];
   }
 

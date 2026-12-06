@@ -1,0 +1,701 @@
+// Traffic tactics of one bot: follow, overtake, defend, avoid. Each decision (every TUNING.ai.tactics.period ticks, about
+// 10 Hz) reads the bot's delayed view of the other cars (ai/Perception), moved forward by the view's age at constant
+// velocity, and picks
+//   * a lateral offset from the racing line (the target, slewed per tick: 1.5 m/s, faster only to avoid a crash, back to
+//     the line in about a second), and
+//   * a speed limit for traffic: a follow gap (time gap by aggression) or a comfortable stop behind whatever is in the
+//     lane. The limit is re-evaluated every tick from the last decision's gap, so braking does not wait for 10 Hz.
+// Every candidate path is checked against every car's predicted path over a 2 s horizon (box to box separation); an
+// overtake starts only through a clear path, holds its side for a minimum time, and ends once the car is passed.
+// Alone on the track (or with nobody near) the output is exactly "no offset, no limit", so a lone bot drives the line.
+// Pure and DOM-free: no clock, no RNG, preallocated scratch (nothing allocated per tick except the `nearest` result).
+import { TUNING } from "../config/tuning";
+import type { TrackLayout } from "../track/TrackLayout";
+import type { Car } from "../vehicle/Car";
+import { resolveCarSpec } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
+import type { ControlMemory, DriveMods } from "./Controller";
+import { cornersOf, delayTicks } from "./HumanModel";
+import type { Corner } from "./RacingLine";
+import { racingLine } from "./RacingLine";
+import type { RacingLine } from "./RacingLine";
+import { longitudinalModel } from "./SpeedProfile";
+import type { Traffic } from "./Perception";
+import type { BotSkill } from "./types";
+
+const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
+const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1]! - pair[0]!) * t;
+
+type Mode = "line" | "follow" | "overtake" | "defend" | "avoid";
+
+export class Tactics {
+  /** Current tactic for the debug view: line, follow, overtake L/R, defend, avoid. */
+  name = "line";
+  /** Decisions made, overtakes started, defences made (tests and tuning read them). */
+  readonly counts = { decisions: 0, overtakes: 0, defends: 0, avoids: 0 };
+
+  private mode: Mode = "line";
+  private tick = 0;
+  /** The commanded offset from the line now (m), and its target. */
+  private T = 0;
+  private Tc = 0;
+  private itemOnly = false; // the target is the item offset alone (refreshed every tick)
+  private fast = false; // the slew uses the avoid rate
+  private vNow = 0; // forward speed at the last step, m/s
+  private standT = 0; // seconds at a standstill
+  private launched = false; // the car has been above pullOutMs since the start or the last respawn (not a standing start any more)
+  private side = 0; // + right / - left, of the overtake
+  private passId = -1; // car index being passed
+  private commitUntil = 0;
+  private defendCorner = -1; // corner (start index) already defended on this approach
+  private defendUntil = 0;
+  // follow / stop limit from the last decision
+  private capActive = false;
+  private capGap0 = 0;
+  private capV = 0;
+  private capTick = 0;
+  private capGapWanted = 0;
+  private emergency = false;
+  private stillSide = 0; // the side a stopped car just ahead (not yet cleared) has to be passed on, 0 none
+  private tooCloseSide = 0; // ... and the side (+1 right, -1 left) it is to be passed on
+  private halfWidth = 8; // road half width at the bot (last decision)
+  private pullCap = Infinity; // speed limit (m/s) for approaching a stood-still car that must be turned round
+  private tooClose = false; // a stopped car so close ahead that the bot cannot steer round it: hold (and back off)
+  private readonly bComf: number;
+  private readonly halfA: number;
+  private readonly halfL: number;
+  private readonly phase: number;
+  private delay: number;
+  // scratch: the others in the bot's frame (rs ahead of the bot, rd centre lateral, ...)
+  private rId = new Int32Array(0);
+  private rs = new Float64Array(0);
+  private rd = new Float64Array(0);
+  private rvA = new Float64Array(0);
+  private rvL = new Float64Array(0);
+  private rEA = new Float64Array(0);
+  private rEL = new Float64Array(0);
+  private rW = new Uint8Array(0);
+  private rBehind = new Uint8Array(0);
+  private rm = 0;
+  /** Seconds each car (by racer index) has been standing still, as seen at the decisions. */
+  private still = new Float64Array(0);
+  // the bot's frame for the current decision
+  private sMe = 0;
+  private dev0 = 0;
+  private vEval = 0;
+  private lineRef: RacingLine | null = null;
+  private lineSpacing = 1;
+  private firstSep = 0; // the separation at the first horizon step of the last evalSep (the nearest car's)
+
+  constructor(
+    private skill: BotSkill,
+    readonly selfIndex: number,
+    carClass: CarClassId,
+    dt: number,
+  ) {
+    const spec = resolveCarSpec(carClass);
+    this.bComf = longitudinalModel(spec).brakeDecel * TUNING.ai.tactics.brakeShare;
+    this.halfA = spec.length / 2;
+    this.halfL = spec.width / 2;
+    this.phase = selfIndex % TUNING.ai.tactics.period;
+    this.delay = delayTicks(skill.reactionMs, dt);
+  }
+
+  setSkill(skill: BotSkill, dt: number): void {
+    this.skill = skill;
+    this.delay = delayTicks(skill.reactionMs, dt);
+  }
+
+  reset(skill: BotSkill, dt: number): void {
+    this.setSkill(skill, dt);
+    this.counts.decisions = this.counts.overtakes = this.counts.defends = this.counts.avoids = 0;
+    this.forget();
+    this.itemOffset = 0;
+  }
+
+  /** Drops the decision state (mode, offsets, commitments, caps) but keeps the counters (a respawn or a recovery). */
+  forget(): void {
+    this.name = "line";
+    this.mode = "line";
+    this.tick = 0;
+    this.T = this.Tc = 0;
+    this.itemOnly = false;
+    this.fast = false;
+    this.side = 0;
+    this.passId = -1;
+    this.commitUntil = 0;
+    this.defendCorner = -1;
+    this.defendUntil = 0;
+    this.capActive = false;
+    this.still.fill(0);
+    this.tooClose = false;
+    this.stillSide = 0;
+    this.pullCap = Infinity;
+    this.launched = false;
+    this.standT = 0;
+    this.emergency = false;
+  }
+
+  /**
+   * The offset a pickup box, boost pad or dodge asks for (m from the line, 0 = none; ai/Combat). Lowest priority: it only
+   * replaces "stay on the line", so an overtake, a defence or an avoid in progress ignore it; the path check still applies.
+   */
+  itemOffset = 0;
+
+  /** Gives up an overtake in progress (a back-off: the side is chosen afresh once the car is rolling again). */
+  releaseOvertake(): void {
+    if (this.mode !== "overtake") return;
+    this.mode = "line";
+    this.passId = -1;
+    this.side = 0;
+    this.commitUntil = 0;
+    this.Tc = this.T = 0;
+    this.name = "line";
+  }
+
+  /** The offset now (m from the line; + = right). */
+  get offset(): number {
+    return this.T;
+  }
+
+  /**
+   * Held at a standstill right behind a stopped car, too close to steer round it (a grid slot behind a parked car): the
+   * way out is to back off first (ai/Recovery's short idle time).
+   */
+  get boxedIn(): boolean {
+    return this.tooClose && this.vNow < 1;
+  }
+
+  /** The side (+1 right, -1 left) the car boxed in should point its nose to, for backing off (0: not boxed in). */
+  get boxedSide(): number {
+    return this.boxedIn ? this.tooCloseSide : 0;
+  }
+
+  /** Whether the bot is committed to an overtake (tests). */
+  get overtaking(): boolean {
+    return this.mode === "overtake";
+  }
+
+  /**
+   * One tick: decides on the cadence, then writes `mods.trafficOffsetM` and `mods.speedCap`. `traffic` null = nobody else.
+   */
+  step(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic | null, mods: DriveMods, dt: number): void {
+    const C = TUNING.ai.tactics;
+    this.tick++;
+    const vMe = Math.max(car.forwardSpeed, 0);
+    this.vNow = vMe;
+    if (vMe > TUNING.ai.tactics.pullOutMs) this.launched = true;
+    this.standT = vMe < 1 ? this.standT + dt : 0;
+    if (this.standT > TUNING.ai.tactics.pullOutStillS) this.launched = false; // stopped again (beside the parked car): a standing start once more
+    if (traffic && (this.tick + this.phase) % C.period === 0) this.decide(car, track, mem, traffic, vMe, dt);
+    else if (!traffic && this.mode === "line") this.Tc = this.itemTarget(track, mem.lineIndex);
+    else if (this.itemOnly && this.mode === "line") this.Tc = this.itemTarget(track, mem.lineIndex); // every tick: no 10 Hz staircase
+    // speed limit for traffic, from the last decision's gap
+    let cap = Infinity;
+    if (this.capActive) {
+      const gap = this.capGap0 - (vMe - this.capV) * (this.tick - this.capTick) * dt;
+      cap = this.limitFor(gap, this.capV, vMe);
+    }
+    if (this.tooClose) cap = 0;
+    cap = Math.min(cap, this.pullCap);
+    if (this.emergency) cap = Math.min(cap, Math.max(0, vMe - C.emergencyDropMs));
+    mods.speedCap = cap;
+    // offset slew
+    const diff = this.Tc - this.T;
+    if (diff !== 0) {
+      const rate = this.rateFor(this.T, this.Tc, this.fast);
+      const m = rate * dt;
+      this.T = diff > m ? this.T + m : diff < -m ? this.T - m : this.Tc;
+    }
+    mods.trafficOffsetM = this.T;
+  }
+
+  private rateFor(from: number, to: number, fast: boolean): number {
+    const C = TUNING.ai.tactics;
+    if (fast) return C.avoidRate;
+    if (to === 0) return Math.max(C.rate, Math.abs(from) / C.returnS);
+    return C.rate;
+  }
+
+  /** The speed that still allows a comfortable stop in `gap` m behind a car of speed `vj`, and a follow gap. */
+  private limitFor(gap: number, vj: number, vMe: number): number {
+    const C = TUNING.ai.tactics;
+    const g = Math.max(gap, 0);
+    const wanted =
+      this.capGapWanted > 0 ? this.capGapWanted : Math.max(C.minGapM, lerp2(C.timeGapS, this.skill.aggression) * vMe);
+    const follow = vj + C.followGain * (g - wanted);
+    const stop = Math.sqrt(vj * vj + 2 * this.bComf * Math.max(g - C.stopGapM, 0));
+    return Math.max(0, Math.min(follow, stop));
+  }
+
+  private lineOffAt(s: number): number {
+    const line = this.lineRef!;
+    const n = line.n;
+    return line.offset[((Math.round(s / this.lineSpacing) % n) + n) % n]!;
+  }
+
+  private decide(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic, vMe: number, dt: number): void {
+    const C = TUNING.ai.tactics;
+    this.counts.decisions++;
+    const ageTicks = Math.min(this.delay, traffic.available);
+    const f = traffic.frameAt(ageTicks);
+    if (!f) return;
+    const age = ageTicks * dt;
+    const L = track.length;
+    const line = racingLine(track);
+    this.lineRef = line;
+    this.lineSpacing = L / line.n;
+    if (this.rId.length < f.count) this.allocScratch(f.count);
+    if (this.still.length < f.count) this.still = new Float64Array(f.count);
+    for (let j = 0; j < f.count; j++)
+      this.still[j] = Math.abs(f.vAlong[j]!) < C.pullOutStoppedMs && Math.abs(f.vLat[j]!) < C.pullOutStoppedMs ? this.still[j]! + C.period * dt : 0;
+
+    // ---- me
+    const near = track.nearest(car.position, mem.hint < 0 ? undefined : mem.hint);
+    const sMe = near.progress * L;
+    this.sMe = sMe;
+    this.dev0 = near.lateral - this.lineOffAt(sMe);
+    const idx = near.index;
+
+    // ---- the others, in my frame, moved forward by the age of the view
+    let m = 0;
+    const half = L / 2;
+    const myY = car.position.y;
+    for (let j = 0; j < f.count; j++) {
+      if (j === this.selfIndex) continue;
+      let rel = f.s[j]! + f.vAlong[j]! * age - sMe;
+      rel -= L * Math.round(rel / L);
+      if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
+      if (Math.abs(f.y[j]! - myY) > C.sameLevelM) continue;
+      const vL = clamp(f.vLat[j]!, -C.maxSideSpeed, C.maxSideSpeed);
+      this.rId[m] = j;
+      this.rs[m] = rel;
+      this.rd[m] = f.d[j]! + vL * age;
+      this.rvA[m] = f.vAlong[j]!;
+      this.rvL[m] = vL;
+      this.rEA[m] = f.extA[j]!;
+      this.rEL[m] = f.extL[j]!;
+      this.rW[m] = f.wrecked[j]!;
+      this.rBehind[m] = rel < -(f.extA[j]! + this.halfA) ? 1 : 0;
+      m++;
+    }
+    this.rm = m;
+    if (m === 0) {
+      this.idle(this.itemTarget(track, idx));
+      return;
+    }
+
+    const aggr = this.skill.aggression;
+    const hw = track.halfWidthAt(idx);
+    this.halfWidth = hw;
+    const T0 = this.T;
+
+    // speed assumed over the horizon: the limit the current lane already implies
+    this.vEval = vMe;
+    const lead0 = this.findLead(this.dev0, this.dev0, vMe, 1);
+    if (lead0 >= 0) this.vEval = Math.min(vMe, this.capSpeedFor(lead0, vMe));
+
+    // ---- the intent: stay on the line, overtake, defend
+    let want = 0;
+    let mode: Mode = "line";
+    let sideNow = this.side;
+    const committed = this.tick < this.commitUntil;
+    let leadI = this.findLead(this.dev0 + 0, this.T, vMe, 0);
+    if (this.mode === "overtake") {
+      const pi = this.indexOfCar(this.passId);
+      const passed = pi < 0 || this.rs[pi]! < -(this.rEA[pi]! + this.halfA + C.passClearM);
+      if (passed && !committed) {
+        this.mode = "line";
+        this.passId = -1;
+        this.side = 0;
+        sideNow = 0;
+      } else if (pi >= 0 && !passed) {
+        mode = "overtake";
+        want = this.overtakeOffset(pi, sideNow, hw, aggr);
+        leadI = pi;
+        if (this.finalGap(pi, want) < C.finalGapMin) {
+          // the road no longer has room on that side: give the overtake up
+          this.mode = "line";
+          this.passId = -1;
+          this.side = 0;
+          this.commitUntil = 0;
+          sideNow = 0;
+          mode = "line";
+          want = 0;
+        }
+      } else {
+        mode = "overtake"; // passed but still committed: hold the side until the minimum time is over
+        want = T0;
+      }
+    }
+    if (mode === "line" && leadI >= 0 && aggr >= C.minAggression) {
+      const gap = this.rs[leadI]! - this.rEA[leadI]! - this.halfA;
+      const vj = this.rvA[leadI]!;
+      const faster = mem.vStar > vj + C.fasterMarginMs || vMe - vj > C.closingMs;
+      if (faster && gap < C.startBaseM + C.startSpeedS * vMe && this.rs[leadI]! > 0) {
+        const pref = this.preferredSide(track, idx, leadI, hw);
+        const need = lerp2(C.overtakeSep, aggr);
+        // a car that has stood still keeps its side: switching sides at a standstill wedges the bot beside it
+        const stoppedLead = this.still[this.rId[leadI]!]! >= C.pullOutStillS;
+        for (let k = 0; k < (stoppedLead ? 1 : 2); k++) {
+          const s = k === 0 ? pref : -pref;
+          if (this.stillSide !== 0 && s !== this.stillSide) continue; // never across a stopped car's other side
+          const cand = this.overtakeOffset(leadI, s, hw, aggr);
+          if (this.finalGap(leadI, cand) >= C.finalGapMin && this.evalSep(cand, false, vMe) >= need) {
+            this.mode = "overtake";
+            this.side = s;
+            this.passId = this.rId[leadI]!;
+            this.commitUntil = this.tick + Math.round(C.commitS / dt);
+            this.counts.overtakes++;
+            mode = "overtake";
+            want = cand;
+            sideNow = s;
+            break;
+          }
+        }
+      }
+    }
+    if (mode === "line") {
+      const def = this.defendOffset(track, idx, hw, vMe, dt);
+      if (def !== null) {
+        mode = "defend";
+        want = def;
+      } else if (this.itemOffset !== 0) {
+        // a box or pad (or a dodge): kept inside the road, and still checked against the traffic below
+        want = this.itemTarget(track, idx);
+      }
+    }
+
+    // ---- check the path; avoid when it is not clear
+    const required = mode === "overtake" ? Math.min(C.keepSep, lerp2(C.overtakeSep, aggr)) : C.keepSep;
+    let fast = false;
+    let chosen = want;
+    let sep = this.evalSep(want, false, vMe);
+    if (sep < required) {
+      fast = true;
+      mode = "avoid";
+      this.counts.avoids++;
+      const ahead = idx; // road limits at the car; the offset limit keeps the car centre inside the road edge
+      const lim = track.halfWidthAt(ahead) - C.roadMargin;
+      const off0 = this.lineOffAt(sMe + vMe * 0.8);
+      let best = want;
+      let bestScore = -Infinity;
+      let bestSep = -Infinity;
+      const dir = Math.sign(this.Tc - this.dev0) || Math.sign(this.dev0);
+      for (let k = -C.avoidSteps; k <= C.avoidSteps + 1; k++) {
+        let cand: number;
+        if (k === C.avoidSteps + 1)
+          cand = 0; // back to the line
+        else if (k === 0) cand = this.Tc;
+        else cand = this.dev0 + k * C.avoidStepM;
+        const lo = -lim - off0;
+        const hi = lim - off0;
+        cand = clamp(cand, Math.min(lo, 0), Math.max(hi, 0));
+        const cs = this.evalSep(cand, true, vMe);
+        const score =
+          cs + (Math.sign(cand - this.dev0) === dir && dir !== 0 ? C.avoidKeepBonus : 0) - 0.02 * Math.abs(cand - want);
+        if (score > bestScore) {
+          bestScore = score;
+          best = cand;
+          bestSep = cs;
+        }
+      }
+      chosen = best;
+      sep = bestSep;
+    }
+    this.fast = fast;
+    this.Tc = chosen;
+    // the box / pad offset alone (nothing to avoid) follows the item every tick, between the decisions
+    this.itemOnly = mode === "line" && chosen === want && this.itemOffset !== 0 && sep >= required;
+    // a crash that is about to happen (clear now, overlapping within the horizon) is an emergency; boxes already touching
+    // at standstill are not (nothing the brakes do changes that, and a pile of stopped cars must be able to creep apart)
+    this.emergency = false;
+    if (sep < 0) {
+      this.evalSep(chosen, fast, vMe);
+      this.emergency = this.firstSep > 0;
+    }
+
+    // ---- the speed limit for what is in the lane the bot will be in
+    const leadF = this.findLead(this.dev0, chosen, vMe, 2);
+    if (leadF >= 0) {
+      const gap = this.rs[leadF]! - this.rEA[leadF]! - this.halfA;
+      this.capActive = true;
+      this.capGap0 = gap;
+      this.capV = Math.max(this.rvA[leadF]!, 0);
+      this.capTick = this.tick;
+      // a wider gap before and in corners: the car ahead brakes there, and the bot must not need more than the grip allows
+      const scale = this.nextCorner(track, idx, C.cornerGapRangeM) || this.inCorner(track, idx) ? C.cornerGapScale : 1;
+      this.capGapWanted = Math.max(C.minGapM, lerp2(C.timeGapS, aggr) * vMe) * scale;
+      const lim = this.limitFor(gap, this.capV, vMe);
+      if (mode === "line" && lim < vMe + 1) mode = "follow";
+    } else {
+      this.capActive = false;
+    }
+    this.tooClose = this.stoppedCarTooClose(car, near.heading, near.lateral, vMe);
+    this.name = this.label(mode, sideNow);
+  }
+
+  /**
+   * A stopped car ahead that the bot cannot pass any more: its lateral clearance now plus what the car can still gain
+   * by turning in the gap (the heading already pointing away, then a turning circle) is less than the passing clearance.
+   * Only on a standing start (the grid, a respawn): a car that has been rolling has placed itself earlier, and in a jam
+   * the usual path checks (creeping round) work.
+   */
+  private stoppedCarTooClose(car: Car, trackHeading: number, lateral: number, vMe: number): boolean {
+    const C = TUNING.ai.tactics;
+    this.pullCap = Infinity;
+    this.stillSide = 0;
+    if (vMe > C.pullOutMs * 2) return false;
+    let yaw = car.heading - trackHeading;
+    yaw -= 2 * Math.PI * Math.round(yaw / (2 * Math.PI)); // + = pointing right of the road direction
+    for (let i = 0; i < this.rm; i++) {
+      const rel = this.rs[i]!;
+      if (rel <= 0 || this.still[this.rId[i]!]! < C.pullOutStillS) continue;
+      const gap = rel - this.rEA[i]! - this.halfA;
+      if (gap > C.pullOutRangeM) continue;
+      const need = this.rEL[i]! + this.halfL + C.pullOutMarginM;
+      const diff = lateral - this.rd[i]!;
+      if (Math.abs(diff) >= need) continue; // already clear of it
+      // the side to pass on: the one the racing line takes (the same for every decision, so the back-off and the pass
+      // agree), unless the road has no room there
+      const away = this.stillPassSide(i, need);
+      if (this.stillSide === 0) this.stillSide = away;
+      const g = Math.max(gap, 0);
+      const reach = Math.max(0, away * Math.sin(yaw)) * g + (g * g) / (2 * C.turnRadiusM);
+      if (Math.abs(diff) + reach < need) {
+        if (this.launched || vMe > C.pullOutMs) {
+          this.pullCap = Math.min(this.pullCap, C.pullCrawlMs); // rolling and too close: no faster than a crawl
+          continue;
+        }
+        this.tooCloseSide = away;
+        return true;
+      }
+      // enough room to turn out: arrive no sooner than the lateral move takes
+      const tLat = (need - Math.abs(diff)) / C.rate;
+      this.pullCap = Math.min(this.pullCap, Math.max(C.pullCrawlMs, g / (tLat + 0.3)));
+    }
+    return false;
+  }
+
+  private label(mode: Mode, side: number): string {
+    if (mode === "overtake") return side > 0 ? "overtake R" : "overtake L";
+    return mode;
+  }
+
+  /** The item offset (ai/Combat) kept inside the road at waypoint `idx`. */
+  private itemTarget(track: TrackLayout, idx: number): number {
+    if (this.itemOffset === 0) return 0;
+    const lim = track.halfWidthAt(idx) - TUNING.ai.tactics.roadMargin;
+    const off = racingLine(track).offset[idx]!;
+    return clamp(this.itemOffset, Math.min(-lim - off, 0), Math.max(lim - off, 0));
+  }
+
+  private idle(item: number): void {
+    if (this.mode === "overtake" && this.tick >= this.commitUntil) {
+      this.mode = "line";
+      this.passId = -1;
+      this.side = 0;
+    }
+    this.Tc = this.mode === "overtake" ? this.Tc : item;
+    this.fast = false;
+    this.capActive = false;
+    this.tooClose = false;
+    this.stillSide = 0;
+    this.emergency = false;
+    this.name = this.mode === "overtake" ? this.label("overtake", this.side) : "line";
+  }
+
+  private allocScratch(n: number): void {
+    this.rId = new Int32Array(n);
+    this.rs = new Float64Array(n);
+    this.rd = new Float64Array(n);
+    this.rvA = new Float64Array(n);
+    this.rvL = new Float64Array(n);
+    this.rEA = new Float64Array(n);
+    this.rEL = new Float64Array(n);
+    this.rW = new Uint8Array(n);
+    this.rBehind = new Uint8Array(n);
+  }
+
+  private indexOfCar(id: number): number {
+    for (let i = 0; i < this.rm; i++) if (this.rId[i] === id) return i;
+    return -1;
+  }
+
+  /**
+   * The nearest car ahead that is in the bot's lane when it will be there: the path goes from deviation `dev` to `target`
+   * (m from the line) at the lane-change rate. Returns its scratch index, or -1. `kind` 0 = for overtake decisions (a
+   * margin as wide as the lane), 1/2 = the follow limit (narrow margin).
+   */
+  private findLead(dev: number, target: number, vMe: number, kind: number): number {
+    const C = TUNING.ai.tactics;
+    const margin = kind === 0 ? C.laneMargin : C.capLaneMargin;
+    let best = -1;
+    let bestGap = Infinity;
+    const rate = this.rateFor(dev, target, this.fast);
+    for (let i = 0; i < this.rm; i++) {
+      const rel = this.rs[i]!;
+      if (rel <= 0) continue;
+      const gap = rel - this.rEA[i]! - this.halfA;
+      if (gap >= bestGap) continue;
+      const closing = Math.max(vMe - this.rvA[i]!, 1);
+      const ta = Math.min(Math.max(gap, 0) / closing, vMe < C.slowMs ? C.slowHorizonS : C.horizonS);
+      const T = dev + clamp(target - dev, -rate * ta, rate * ta);
+      const dLane = this.lineOffAt(this.sMe + rel) + T;
+      if (Math.abs(this.rd[i]! + this.rvL[i]! * ta - dLane) < this.rEL[i]! + this.halfL + margin) {
+        best = i;
+        bestGap = gap;
+      }
+    }
+    return best;
+  }
+
+  /** The speed limit (m/s) implied by car `i` right now. */
+  private capSpeedFor(i: number, vMe: number): number {
+    const gap = this.rs[i]! - this.rEA[i]! - this.halfA;
+    return this.limitFor(gap, Math.max(this.rvA[i]!, 0), vMe);
+  }
+
+  /** Centre-lateral offset (from the line) that passes car `i` on `side` with the lateral gap of the skill. */
+  private overtakeOffset(i: number, side: number, hw: number, aggr: number): number {
+    const C = TUNING.ai.tactics;
+    const dTarget = this.rd[i]! + side * (this.rEL[i]! + this.halfL + lerp2(C.sideClearM, aggr));
+    const lim = hw - C.roadMargin;
+    const off = this.lineOffAt(this.sMe + this.rs[i]!);
+    return clamp(dTarget, -lim, lim) - off;
+  }
+
+  /** Lateral gap (m, box to box) between car `i` and the bot once it has reached offset `cand` beside it. */
+  private finalGap(i: number, cand: number): number {
+    const dMe = this.lineOffAt(this.sMe + this.rs[i]!) + cand;
+    return Math.abs(this.rd[i]! - dMe) - (this.rEL[i]! + this.halfL);
+  }
+
+  /** The side (+1 right) to pass a stopped car on: the racing line's side, unless the road has no room there. */
+  private stillPassSide(i: number, need: number): number {
+    const lineSide = this.lineOffAt(this.sMe + this.rs[i]!) >= this.rd[i]! ? 1 : -1;
+    const room = this.halfWidth - TUNING.ai.tactics.roadMargin - lineSide * this.rd[i]!;
+    return room >= need + 0.5 ? lineSide : -lineSide;
+  }
+
+  /** Which side to pass on: the inside of a corner starting soon, else the side with more road. */
+  private preferredSide(track: TrackLayout, idx: number, i: number, hw: number): number {
+    const C = TUNING.ai.tactics;
+    if (Math.abs(this.rvA[i]!) < C.stationaryMs) {
+      // a parked or stopped car: pass on the side the racing line already takes
+      return this.stillPassSide(i, this.rEL[i]! + this.halfL + C.pullOutMarginM);
+    }
+    const cor = this.nextCorner(track, idx, C.insideCornerM);
+    if (cor) return cor.side;
+    const d = this.rd[i]!;
+    return hw - d >= hw + d ? 1 : -1;
+  }
+
+  /** Whether waypoint `idx` is inside a corner. */
+  private inCorner(track: TrackLayout, idx: number): boolean {
+    const n = this.lineRef!.n;
+    for (const c of cornersOf(track)) if ((idx - c.start + n) % n <= (c.end - c.start + n) % n) return true;
+    return false;
+  }
+
+  /** The next corner whose turn-in is within `maxM` ahead (not one the bot is in), or null. */
+  private nextCorner(track: TrackLayout, idx: number, maxM: number): Corner | null {
+    const corners = cornersOf(track);
+    const n = this.lineRef!.n;
+    const h = this.lineSpacing;
+    let best: Corner | null = null;
+    let bestD = Infinity;
+    for (const c of corners) {
+      const toStart = (c.start - idx + n) % n;
+      const len = (c.end - c.start + n) % n;
+      if ((idx - c.start + n) % n <= len) continue; // inside it
+      const d = toStart * h;
+      if (d <= maxM && d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  /** A defensive move toward the inside of the corner ahead (once per approach), or null. */
+  private defendOffset(track: TrackLayout, idx: number, hw: number, vMe: number, dt: number): number | null {
+    const C = TUNING.ai.tactics;
+    if (this.skill.aggression < C.defendMinAggression) return null;
+    const cor = this.nextCorner(track, idx, C.defendCornerM[1]!);
+    if (!cor) {
+      this.defendCorner = -1;
+      return null;
+    }
+    const n = this.lineRef!.n;
+    const toStart = ((cor.start - idx + n) % n) * this.lineSpacing;
+    if (this.defendCorner === cor.start) {
+      // already defended: hold the move until shortly before the turn-in
+      return this.tick < this.defendUntil && toStart > C.defendReleaseM ? this.Tc : null;
+    }
+    if (toStart < C.defendCornerM[0]!) return null;
+    let behind = false;
+    for (let i = 0; i < this.rm; i++) {
+      const rel = this.rs[i]!;
+      const ahead = rel > 0;
+      // a car alongside (overlapping lengthwise): never move
+      if (
+        Math.abs(rel) < this.rEA[i]! + this.halfA + 2 &&
+        Math.abs(this.rd[i]! - (this.dev0 + this.lineOffAt(this.sMe))) < 5
+      )
+        return null;
+      if (!ahead && -rel < C.defendBehindM && this.rvA[i]! > vMe - 0.5 && this.rW[i] === 0) behind = true;
+    }
+    if (!behind) return null;
+    this.defendCorner = cor.start;
+    this.defendUntil = this.tick + Math.round((toStart - C.defendReleaseM) / Math.max(vMe, 10) / dt);
+    this.counts.defends++;
+    const lim = hw - C.roadMargin;
+    const lineOff = this.lineOffAt(this.sMe + toStart * 0.5);
+    const target = clamp(lineOff + cor.side * C.defendOffsetM, -lim, lim) - lineOff;
+    return cor.side > 0 ? Math.max(target, 0) : Math.min(target, 0);
+  }
+
+  /**
+   * Minimum box separation (m) between the bot and every other car over the horizon along a path that moves from the
+   * current deviation toward `cand` at the lane-change rate. Positive = clear. Cars behind the bot only count when the
+   * candidate is worse than holding the lane (a faster car behind is its driver's business, not a reason to move).
+   */
+  private evalSep(cand: number, fast: boolean, vMe: number): number {
+    const C = TUNING.ai.tactics;
+    const steps = C.horizonSteps;
+    const dtS = C.horizonS / steps;
+    const dev0 = this.dev0;
+    const rate = this.rateFor(dev0, cand, fast);
+    const v = Math.max(this.vEval, 0.5 * vMe);
+    let minSep = Infinity;
+    let first = Infinity;
+    for (let i = 0; i < this.rm; i++) {
+      let sepC = Infinity;
+      let sepH = Infinity;
+      const behind = this.rBehind[i] === 1;
+      for (let k = 1; k <= steps; k++) {
+        const t = k * dtS;
+        const sT = v * t;
+        const T = dev0 + clamp(cand - dev0, -rate * t, rate * t);
+        const dT = this.lineOffAt(this.sMe + sT) + T;
+        const gapA = Math.abs(this.rs[i]! + this.rvA[i]! * t - sT) - (this.rEA[i]! + this.halfA);
+        const dj = this.rd[i]! + this.rvL[i]! * t;
+        const gapL = Math.abs(dj - dT) - (this.rEL[i]! + this.halfL);
+        const sep = gapA > gapL ? gapA : gapL;
+        if (sep < sepC) sepC = sep;
+        if (k === 1 && sep < first && (!behind || sep < C.keepSep)) first = sep;
+        if (behind) {
+          const dH = this.lineOffAt(this.sMe + sT) + dev0;
+          const gl = Math.abs(dj - dH) - (this.rEL[i]! + this.halfL);
+          const sh = gapA > gl ? gapA : gl;
+          if (sh < sepH) sepH = sh;
+        }
+      }
+      if (behind && sepH < C.keepSep && sepC >= sepH - 0.05) continue; // no worse than holding the lane
+      if (sepC < minSep) minSep = sepC;
+    }
+    this.firstSep = first;
+    return minSep;
+  }
+}

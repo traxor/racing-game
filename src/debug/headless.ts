@@ -5,6 +5,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
+import { runAiScenarios } from "./aiScenarios";
 import { runCarScenarios } from "./carScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
@@ -41,12 +42,15 @@ export async function runHeadless(opts: {
       headless: true,
       wasmBinary: opts.wasmBinary,
       racers: group.racers ? [...group.racers] : undefined,
+      gridSeed: group.gridSeed,
     });
     results.push(...runScenarios(session.debug, opts.filter, group));
     session.dispose();
   }
   // Car classes: per-class measurements and role checks ("cars:") and the class x map lap matrix ("balance:").
   results.push(...(await runCarScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
+  // AI bots: a lone bot per class x map and difficulty against the limit autopilot ("ai:").
+  results.push(...(await runAiScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Render-side smoothness (FrameClock + render interpolation + chase camera) on the test oval.
   if (!opts.filter || "smoothness".includes(opts.filter.toLowerCase())) {
     results.push(frameClockScenario(), motionBlurPatchScenario());

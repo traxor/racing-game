@@ -20,6 +20,8 @@ import { RttFilter } from "../net/RttFilter";
 import type { LobbyInfo } from "../net/protocol";
 import { solidPlacement } from "../scenery/Placement";
 import { Track } from "../track/Track";
+import { gridOrder } from "../race/grid";
+import { TUNING } from "../config/tuning";
 import {
   PadNav,
   bestLapIndex,
@@ -38,6 +40,10 @@ import {
 import type { Box } from "../ui/menu/menuLogic";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { ScenarioResult } from "./scenarios";
+import { aiSuite } from "./unitChecksAi";
+import { aiLineSuites } from "./unitChecksAiLine";
+import { aiRecoverySuites } from "./unitChecksAiRecovery";
+import { botFieldSuite, lockSuite } from "./unitChecksBots";
 import { carClassSuite } from "./unitChecksCars";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { UnitRecorder } from "./unitRecorder";
@@ -734,6 +740,115 @@ async function placementHashes(r: UnitRecorder, ctx: UnitContext): Promise<void>
   }
 }
 
+// ------------------------------------------------------------------ start grid
+
+type Corner = readonly [number, number];
+
+/** The four corners of a car footprint at a spot (heading h: forward = (sin h, cos h), right = (cos h, -sin h)). */
+function footprint(x: number, z: number, h: number, width: number, length: number): Corner[] {
+  const fx = Math.sin(h);
+  const fz = Math.cos(h);
+  const rx = Math.cos(h);
+  const rz = -Math.sin(h);
+  const hw = width / 2;
+  const hl = length / 2;
+  return [
+    [x + fx * hl + rx * hw, z + fz * hl + rz * hw],
+    [x + fx * hl - rx * hw, z + fz * hl - rz * hw],
+    [x - fx * hl - rx * hw, z - fz * hl - rz * hw],
+    [x - fx * hl + rx * hw, z - fz * hl + rz * hw],
+  ];
+}
+
+/** Separating-axis gap between two convex quads: > 0 apart (metres along the best axis), <= 0 overlapping. */
+function rectGap(a: Corner[], b: Corner[]): number {
+  let best = -Infinity;
+  for (const poly of [a, b]) {
+    for (let i = 0; i < 2; i++) {
+      const p = poly[i]!;
+      const q = poly[i + 1]!;
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const ax = -(q[1] - p[1]) / len;
+      const az = (q[0] - p[0]) / len;
+      const proj = (c: Corner[]): [number, number] => {
+        const v = c.map((k) => k[0] * ax + k[1] * az);
+        return [Math.min(...v), Math.max(...v)];
+      };
+      const [a0, a1] = proj(a);
+      const [b0, b1] = proj(b);
+      best = Math.max(best, Math.max(b0 - a1, a0 - b1));
+    }
+  }
+  return best;
+}
+
+async function startGridGeometry(r: UnitRecorder, ctx: UnitContext): Promise<void> {
+  const g = TUNING.race.grid;
+  const specs = CAR_CLASSES.map((id) => resolveCarSpec(id));
+  const maxW = Math.max(...specs.map((c) => c.width));
+  const maxL = Math.max(...specs.map((c) => c.length));
+  r.ok("lateralOffset leaves a 0.6 m gap for the widest class", g.lateralOffset >= maxW / 2 + 0.6);
+  r.ok("rowSpacing leaves 2.5 m for the longest class", g.rowSpacing >= maxL + 2.5);
+  for (const map of MAPS) {
+    const scene = new Scene(ctx.engine);
+    try {
+      await initPhysics(scene, ctx.wasmBinary);
+      const track = new Track(scene, map, { lite: true });
+      r.eq(`${map.id}: a single racer starts at the spawn`, track.gridSpot(0, 1).position, track.spawn.position);
+      let minGap = Infinity;
+      let minEdge = Infinity;
+      let minBehind = Infinity;
+      let maxBehind = 0;
+      for (const cls of CAR_CLASSES) {
+        const c = resolveCarSpec(cls);
+        const rects = Array.from({ length: 8 }, (_, slot) => {
+          const s = track.gridSpot(slot, 8);
+          return footprint(s.position.x, s.position.z, s.heading, c.width, c.length);
+        });
+        // every class in every slot: also swap the biggest class into each slot against the others
+        for (let i = 0; i < 8; i++) {
+          for (let j = i + 1; j < 8; j++) minGap = Math.min(minGap, rectGap(rects[i]!, rects[j]!));
+          for (const [x, z] of rects[i]!) minEdge = Math.min(minEdge, -track.distanceToRoad(x, z));
+          const s = track.gridSpot(i, 8);
+          const behind = (1 - track.nearest(s.position).progress) * track.length;
+          minBehind = Math.min(minBehind, behind);
+          maxBehind = Math.max(maxBehind, behind);
+        }
+      }
+      r.range(`${map.id}: min gap between car footprints (m)`, minGap, 0.5, Infinity);
+      r.range(`${map.id}: min footprint corner clearance inside the road edge (m)`, minEdge, 0.5, Infinity);
+      r.range(`${map.id}: every slot is behind the start line (m)`, minBehind, 0.1, Infinity);
+      r.range(`${map.id}: the grid is not absurdly far back (m)`, maxBehind, 0, 60);
+    } finally {
+      scene.dispose();
+    }
+  }
+}
+
+function gridOrderSuite(r: UnitRecorder): void {
+  r.eq("no seed: identity order", gridOrder(5), [0, 1, 2, 3, 4]);
+  r.eq("seed: reproducible", gridOrder(8, 1234), gridOrder(8, 1234));
+  r.eq("one racer", gridOrder(1, 7), [0]);
+  r.eq("no racers", gridOrder(0, 7), []);
+  r.ok("different seeds differ somewhere", gridOrder(8, 1).join() !== gridOrder(8, 2).join());
+  const counts = Array.from({ length: 8 }, () => new Array<number>(8).fill(0));
+  let allPerms = true;
+  for (let seed = 0; seed < 1000; seed++) {
+    const o = gridOrder(8, seed);
+    if ([...o].sort((a, b) => a - b).join() !== "0,1,2,3,4,5,6,7") allPerms = false;
+    o.forEach((slot, racer) => counts[racer]![slot]!++);
+  }
+  r.ok("every order is a permutation (1000 seeds)", allPerms);
+  const flat = counts.flat();
+  r.ok(
+    "every racer starts in every slot",
+    flat.every((n) => n > 0),
+    `min ${Math.min(...flat)}`,
+  );
+  r.range("no bias: slot counts within 125 +-50 of the mean", Math.min(...flat), 75, 125);
+  r.range("no bias: slot counts max", Math.max(...flat), 125, 175);
+}
+
 // ------------------------------------------------------------------ garage
 
 function garageSuite(r: UnitRecorder): void {
@@ -822,7 +937,14 @@ export function unitSuites(): UnitSuite[] {
     { name: "unit: rtt filter and interp delay", run: rttFilter },
     { name: "unit: snapshot interpolator", run: interpolatorSuite },
     { name: "unit: scenery placement hashes", run: placementHashes },
+    { name: "unit: start grid geometry", run: startGridGeometry },
+    { name: "unit: start grid order", run: gridOrderSuite },
     carClassSuite(),
+    aiSuite(),
+    botFieldSuite(),
+    lockSuite(),
+    ...aiLineSuites(),
+    ...aiRecoverySuites(),
   ];
 }
 

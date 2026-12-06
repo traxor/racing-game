@@ -1,5 +1,6 @@
 // App-level contracts: the state machine states, race setup and user settings. Pure data/logic;
 // the DOM menu (src/ui/menu) is a view that renders these and calls App methods.
+import type { BotDifficulty } from "../ai/types";
 import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
@@ -23,6 +24,8 @@ export interface RaceSetup {
   /** Single player: the player's car class and linear paint colour (default striker / the default swatch). */
   carClass?: CarClassId;
   color?: [number, number, number];
+  /** Single player: the AI opponents (the `?racers=N` debug flag wins over it). */
+  bots?: { count: number; difficulty: BotDifficulty };
 }
 
 export type AppState =
@@ -100,6 +103,9 @@ export interface UserSettings {
   carClass: CarClassId;
   /** Linear paint albedo of the player's car. */
   carColor: [number, number, number];
+  /** Single player: AI opponents (0..7) and their difficulty. Missing / invalid values fall back individually. */
+  botCount: number;
+  botDifficulty: BotDifficulty;
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -112,4 +118,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   lastLaps: 3,
   carClass: DEFAULT_CAR_CLASS,
   carColor: [...DEFAULT_CAR_COLOR],
+  botCount: 5,
+  botDifficulty: "medium",
 };

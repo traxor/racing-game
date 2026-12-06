@@ -2,7 +2,10 @@
 // App.state and calls App methods; it owns no game state. Keyboard, mouse and gamepad navigation.
 import type { App } from "../../app/App";
 import type { AppState, MenuScreen, RaceResult, RaceSetup } from "../../app/AppState";
-import { DEFAULT_PORT, MIN_PLAYERS_TO_START } from "../../net/protocol";
+import { BOT_DIFFICULTIES } from "../../ai/types";
+import { MAX_BOTS } from "../../race/botField";
+import type { BotDifficulty } from "../../ai/types";
+import { DEFAULT_PORT, MAX_PLAYERS, MIN_PLAYERS_TO_START } from "../../net/protocol";
 import type { LobbyInfo } from "../../net/protocol";
 import { MAPS, getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
@@ -26,7 +29,7 @@ import {
 import type { Dir, PadAction } from "./menuLogic";
 import { drawTrackPreview } from "./preview";
 import { buildGarage, linearToCss } from "./garageView";
-import { segmented } from "./widgets";
+import { segmented, stepper } from "./widgets";
 import "./menu.css";
 
 /** Working title: change it here only. */
@@ -77,6 +80,10 @@ export class MenuUi {
   private screenKey = "";
   private settingsTab: "graphics" | "audio" | "controls" = "graphics";
   private spLaps: number;
+  /** Host's bot difficulty choice while the lobby has no bots to read it from. */
+  private lobbyBotDifficulty: BotDifficulty = "medium";
+  /** Host: the bot count last asked for, until the lobby echoes it (clicks can outrun the server's reply). */
+  private lobbyBotTarget: number | null = null;
   private mpView: "tiles" | "connect" = "tiles";
   private readonly online = loadOnlinePrefs();
   private connecting = false;
@@ -504,8 +511,55 @@ export class MenuUi {
         p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
         racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,
+        p.bot ? h("span", { class: `badge badge--bot badge--${p.bot}` }, `BOT \u00b7 ${p.bot}`) : null,
       ),
     );
+    const humans = lobby.players.filter((p) => !p.bot).length;
+    const botCount = lobby.players.length - humans;
+    if (this.lobbyBotTarget === botCount) this.lobbyBotTarget = null;
+    const botDifficulty = lobby.players.find((p) => p.bot)?.bot ?? this.lobbyBotDifficulty;
+    const botRows: HTMLElement[] = [];
+    if (!racing) {
+      if (isHost)
+        botRows.push(
+          h(
+            "div",
+            { class: "options" },
+            h(
+              "div",
+              { class: "opt-row" },
+              h("span", { class: "opt-label" }, "Bots"),
+              stepper({
+                fid: "bots",
+                label: "bots",
+                min: 0,
+                max: MAX_PLAYERS - humans,
+                value: Math.min(this.lobbyBotTarget ?? botCount, MAX_PLAYERS - humans),
+                onChange: (n) => {
+                  this.lobbyBotTarget = n;
+                  this.app.setOnlineBots(n, botDifficulty);
+                },
+              }),
+            ),
+            h(
+              "div",
+              { class: "opt-row" },
+              h("span", { class: "opt-label" }, "Bot difficulty"),
+              segmented({
+                fid: "botdiff",
+                label: "Bot difficulty",
+                options: BOT_DIFFICULTIES.map((d) => ({ value: d, label: d.charAt(0).toUpperCase() + d.slice(1) })),
+                value: botDifficulty,
+                onPick: (d) => {
+                  this.lobbyBotDifficulty = d;
+                  this.app.setOnlineBots(this.lobbyBotTarget ?? botCount, d);
+                  this.rerender();
+                },
+              }),
+            ),
+          ),
+        );
+    }
     const settings: (HTMLElement | null)[] = [];
     if (isHost) {
       settings.push(
@@ -571,6 +625,8 @@ export class MenuUi {
       h(
         "div",
         { class: "panel panel--scroll" },
+        // the host's bot controls sit above the list: rows added below never move the + button
+        ...botRows,
         h("div", { class: "section-label" }, `Players (${lobby.players.length})`),
         h("ul", { class: "players" }, ...rows),
         racing
@@ -637,14 +693,34 @@ export class MenuUi {
           h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Laps"), lapBox),
           h(
             "div",
-            { class: "opt-row opt-row--disabled" },
-            h("span", { class: "opt-label" }, "Opponents"),
-            h(
-              "span",
-              { class: "opt-value" },
-              "AI opponents — coming soon",
-              h("span", { class: "badge badge--soon" }, "Soon"),
-            ),
+            { class: "opt-row" },
+            h("span", { class: "opt-label" }, "Bots"),
+            stepper({
+              fid: "bots",
+              label: "bots",
+              min: 0,
+              max: MAX_BOTS,
+              value: this.app.settings.botCount,
+              onChange: (n) => {
+                this.app.updateSettings({ botCount: n });
+                this.rerender();
+              },
+            }),
+          ),
+          h(
+            "div",
+            { class: "opt-row" },
+            h("span", { class: "opt-label" }, "Difficulty"),
+            segmented({
+              fid: "botdiff",
+              label: "Bot difficulty",
+              options: BOT_DIFFICULTIES.map((d) => ({ value: d, label: d.charAt(0).toUpperCase() + d.slice(1) })),
+              value: this.app.settings.botDifficulty,
+              onPick: (d) => {
+                this.app.updateSettings({ botDifficulty: d });
+                this.rerender();
+              },
+            }),
           ),
         ),
       ),
@@ -719,8 +795,12 @@ export class MenuUi {
   }
 
   private startSelected(map: MapDefinition): void {
-    const { carClass, carColor } = this.app.settings;
-    const setup: RaceSetup = { mapId: map.id, laps: this.spLaps, mode: "singlePlayer", carClass, color: [...carColor] };
+    const { carClass, carColor, botCount, botDifficulty } = this.app.settings;
+    const setup: RaceSetup = { mapId: map.id, laps: this.spLaps, mode: "singlePlayer",
+      carClass,
+      color: [...carColor],
+      bots: { count: botCount, difficulty: botDifficulty },
+    };
     this.app.startRace(setup).catch((e) => console.error("[menu] race failed to start", e));
   }
 

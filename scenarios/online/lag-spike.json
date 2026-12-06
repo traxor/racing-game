@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "lag-spike",
-  "description": "Two autopilot bots on a decent link. The measuring bot's link turns terrible (250 ms one-way, 80 ms jitter, 10% stalls of 300 ms) from 2 s to 8 s (the start straight, so the bot's delayed steering loop cannot run it off a corner; on a turn the lagged autopilot overshoots by 20-45 m, a rig effect), then goes clean. It must stay connected, the server must not skip ticks, its car must keep driving and making progress, the replica error stays bounded and late inputs stay limited.",
+  "description": "Two autopilot bots on a decent link. The measuring bot's link turns terrible (250 ms one-way, 80 ms jitter, 10% stalls of 300 ms) from 2 s to 8 s (the start straight, so the bot's delayed steering loop cannot run it off a corner; on a turn the lagged autopilot overshoots by 20-45 m, a rig effect), then goes clean. It must stay connected, the server must not skip ticks, its car must keep driving and making progress, the replica error stays bounded and late inputs stay limited. Spiky starts on the centreline 10 m past the line (teleport at 0 s): from its two-wide grid slot it would still be steering back to the line when the lag hits, and the lagged loop turns that into a weave off the track. Steady drives at 60 km/h behind it, so it never catches Spiky while the spike slows Spiky down.",
   "mode": "online",
   "map": "test-oval",
   "laps": 3,
@@ -18,7 +18,7 @@
     {
       "name": "Steady",
       "driver": "autopilot",
-      "speedKmh": 100,
+      "speedKmh": 60,
       "link": {
         "lagMs": 30,
         "jitterMs": 10
@@ -27,6 +27,15 @@
   ],
   "duration": 24,
   "steps": [
+    {
+      "at": 0,
+      "do": "teleport",
+      "car": 0,
+      "to": {
+        "checkpoint": 0,
+        "offset": 10
+      }
+    },
     {
       "at": 2,
       "do": "link",

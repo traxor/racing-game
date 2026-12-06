@@ -8,6 +8,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TUNING } from "../config/tuning";
+import { RacingLineOverlay } from "../ui/sandbox/RacingLineOverlay";
 import type { CarCamera } from "../vehicle/CarCamera";
 import type { Car } from "../vehicle/Car";
 import type { RaceSession } from "../race/RaceSession";
@@ -93,6 +94,7 @@ function sessionKey(def: ScenarioDef): string {
     def.dummies ?? false,
     def.countdown ?? false,
     def.seed ?? null,
+    def.gridSeed ?? null,
     def.racers,
   ]);
 }
@@ -171,6 +173,7 @@ export class SandboxController {
   private freeSpeed = 20;
   private dragging = false;
   private marker: Mesh | null = null;
+  private lineOverlay: RacingLineOverlay | null = null;
   private pickStart: { x: number; z: number; px: number; py: number } | null = null;
   private viewerHeld = false;
 
@@ -307,6 +310,7 @@ export class SandboxController {
     }
     this.updateCameras(dt);
     this.updateMarker();
+    this.lineOverlay?.update();
   }
 
   /** After the session rendered: online, takes the frame's network state (steps and checks run on replicated time). */
@@ -325,6 +329,20 @@ export class SandboxController {
         this.target.apply({ do: "release", car });
       }
     }
+  }
+
+  /** Debug overlay: the AI racing line plus each ai racer's target point (browser only). */
+  get racingLineShown(): boolean {
+    return this.lineOverlay !== null;
+  }
+  setRacingLine(on: boolean): void {
+    if (on === this.racingLineShown) return;
+    if (on) this.lineOverlay = new RacingLineOverlay(this.session);
+    else {
+      this.lineOverlay?.dispose();
+      this.lineOverlay = null;
+    }
+    this.emit();
   }
 
   // ------------------------------------------------------------------ playback
@@ -634,6 +652,8 @@ export class SandboxController {
     window.removeEventListener("pointerup", this.onPointerUp, true);
     window.removeEventListener("pointermove", this.onPointerMove);
     this.canvas.style.cursor = "";
+    this.lineOverlay?.dispose();
+    this.lineOverlay = null;
     // the cameras and the marker belong to the scene, which the session disposes
     this.listeners.clear();
   }

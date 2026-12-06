@@ -3,6 +3,7 @@
 // on Node's global WebSocket behind a latency wrapper, bot drivers using the autopilot. Real time (the server runs
 // at 60 Hz), so a full run takes a few minutes. Node only.
 import "../babylonSideEffects";
+import { BOT_DIFFICULTIES, isBotDifficulty } from "../ai/types";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
@@ -155,6 +156,7 @@ async function replayRace(env: NetEnv, engine: NullEngine, race: ServerRace): Pr
     laps: race.laps,
     racers: specs,
     dummies: false,
+    gridSeed: race.gridSeed,
   });
   try {
     session.restartRace({ countdown: true });
@@ -816,12 +818,18 @@ const debugChannel: ScenarioFn = async (env, c) => {
       return a.debugResults.get(id)!;
     };
     const r1 = await waitFor(
-      a.sendDebug({ do: "addBot", name: "Zed", driver: "autopilot", speedKmh: 60, link: { lagMs: 20, jitterMs: 5 } }),
+      a.sendDebug({
+        do: "addClientBot",
+        name: "Zed",
+        driver: "autopilot",
+        speedKmh: 60,
+        link: { lagMs: 20, jitterMs: 5 },
+      }),
     );
-    const dup = await waitFor(a.sendDebug({ do: "addBot", name: "Zed", driver: "idle" }));
+    const dup = await waitFor(a.sendDebug({ do: "addClientBot", name: "Zed", driver: "idle" }));
     await until(() => a.lobby?.players.length === 2, 3000, "bot in the lobby");
     c.check(
-      "addBot: the bot joins the lobby, Alice stays host, duplicate refused",
+      "addClientBot: the bot joins the lobby, Alice stays host, duplicate refused",
       r1.ok && !dup.ok && a.lobby!.hostId === a.playerId && a.lobby!.players.some((p) => p.name === "Zed"),
       `host ${a.lobby!.hostId}, players ${a.lobby!.players.map((p) => p.name).join(",")}, dup: ${dup.error}`,
     );
@@ -894,6 +902,287 @@ const debugChannel: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ server-side AI bots (protocol setBots)
+
+const aiBots = (b: BotClient): NonNullable<BotClient["lobby"]>["players"] =>
+  b.lobby?.players.filter((p) => p.bot) ?? [];
+
+/** setBots: host/lobby-phase rules, validation, clamping to the free seats, humans winning seats, persistence between
+ *  races, host migration and lobby clearing ignoring bots, rate limit. */
+const botSeats: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2 && b.lobby?.players.length === 2, 3000, "two players");
+
+    // not the host
+    const v0 = game.violationCount;
+    b.send({ type: "setBots", count: 3, difficulty: "hard" });
+    await until(() => b.errors.includes("notHost"), 3000, "notHost");
+    await sleep(100);
+    c.check(
+      "non-host setBots refused",
+      aiBots(a).length === 0 && game.violationCount > v0,
+      `errors ${b.errors.join(",")}, bots ${aiBots(a).length}`,
+    );
+
+    // host adds bots: seeded picks, bot flag, unique ids and names
+    a.send({ type: "setBots", count: 3, difficulty: "hard" });
+    await until(() => aiBots(b).length === 3 && a.lobby!.players.length === 5, 3000, "three bots");
+    const seats = aiBots(b);
+    c.check(
+      "setBots adds bot rows (difficulty set, unique ids and names, classes valid)",
+      seats.every((p) => p.bot === "hard" && isCarClassId(p.carClass) && p.color.length === 3) &&
+        new Set(seats.map((p) => p.id)).size === 3 &&
+        new Set(b.lobby!.players.map((p) => p.name)).size === 5 &&
+        seats.every((p) => p.id !== a.playerId && p.id !== b.playerId),
+      seats.map((p) => `${p.name}/${p.carClass}`).join(", "),
+    );
+    a.send({ type: "setBots", count: 3, difficulty: "easy" });
+    await until(() => aiBots(b).every((p) => p.bot === "easy"), 3000, "difficulty change");
+    c.check(
+      "a difficulty change keeps the seats",
+      aiBots(b)
+        .map((p) => p.id)
+        .join() === seats.map((p) => p.id).join(),
+      "same ids, easy",
+    );
+
+    // bad values: violations, nothing changes
+    const v1 = game.violationCount;
+    a.send({ type: "setBots", count: 2, difficulty: "godlike" });
+    a.send({ type: "setBots", count: 2.5, difficulty: "hard" });
+    a.send({ type: "setBots", count: "2", difficulty: "hard" });
+    a.sendRaw('{"type":"setBots","count":NaN,"difficulty":"hard"}');
+    await sleep(300);
+    c.check(
+      "bad difficulty / count rejected (violations), lobby unchanged",
+      game.violationCount - v1 === 4 && aiBots(b).length === 3,
+      `+${game.violationCount - v1} violations, ${aiBots(b).length} bots`,
+    );
+
+    // clamp: 8 - humans (2 humans)
+    await sleep(1100); // the rate-limit window
+    a.send({ type: "setBots", count: 99, difficulty: "medium" });
+    await until(() => aiBots(b).length === MAX_PLAYERS - 2, 3000, "clamped");
+    c.check(
+      "count clamped to MAX_PLAYERS - humans",
+      a.lobby!.players.length === MAX_PLAYERS,
+      `${aiBots(b).length} bots + 2 humans`,
+    );
+    a.send({ type: "setBots", count: -3, difficulty: "medium" });
+    await until(() => aiBots(b).length === 0, 3000, "negative clamps to 0");
+    c.check("negative count clamps to 0", a.lobby!.players.length === 2, `${a.lobby!.players.length} players`);
+
+    // rate limit: a burst is cut off (violations)
+    await sleep(1100);
+    const v2 = game.violationCount;
+    for (let i = 0; i < 12; i++) a.send({ type: "setBots", count: i % 3, difficulty: "medium" });
+    await sleep(500);
+    c.check(
+      "setBots is rate limited",
+      game.violationCount > v2,
+      `+${game.violationCount - v2} violations for 12 messages`,
+    );
+
+    // humans win seats: fill with 6 bots (8 seats), then humans join one by one
+    await sleep(1100);
+    a.send({ type: "setBots", count: 6, difficulty: "medium" });
+    await until(() => aiBots(b).length === 6, 3000, "six bots");
+    const humans: BotClient[] = [a, b];
+    const counts: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const h = await rig.connect(`H${i}`, CLEAN_LINK);
+      humans.push(h);
+      await until(() => h.welcomed && !!h.lobby && h.lobby.players.length >= humans.length, 3000, "joined");
+      await until(() => a.lobby!.players.filter((p) => !p.bot).length === humans.length, 3000, "human row");
+      counts.push(aiBots(a).length);
+    }
+    c.check(
+      "a human joining a full lobby takes a bot's seat (bots 5,4,3,...)",
+      counts.join() === "5,4,3,2,1,0" && a.lobby!.players.length === MAX_PLAYERS,
+      `bots after each join: ${counts.join(",")}`,
+    );
+    const ninth = await rig.connect("Ninth", CLEAN_LINK, { version: PROTOCOL_VERSION });
+    await until(() => ninth.closeCode !== null || ninth.welcomed, 3000, "ninth");
+    c.check(
+      "refused only when all 8 seats are humans",
+      ninth.errors.includes("full") && !ninth.welcomed,
+      ninth.errors.join(),
+    );
+    for (const h of humans.slice(2)) h.leave();
+    await until(() => a.lobby!.players.length === 2, 5000, "back to two");
+
+    // host migration and lobby clearing ignore bots
+    await sleep(1100);
+    a.send({ type: "setBots", count: 2, difficulty: "medium" });
+    await until(() => aiBots(b).length === 2, 3000, "two bots");
+    a.leave();
+    await until(() => b.lobby?.hostId === b.playerId, 3000, "host migration");
+    c.check(
+      "host passes to the next human, not a bot; bots stay",
+      !b.lobby!.players.find((p) => p.id === b.lobby!.hostId)!.bot && aiBots(b).length === 2,
+      `host ${b.lobby!.hostId}, ${aiBots(b).length} bots`,
+    );
+    b.leave();
+    await sleep(300);
+    const d = await rig.connect("Dora", LAN_LINK);
+    await until(() => !!d.lobby, 3000, "fresh lobby");
+    c.check(
+      "the last human leaving clears the bots",
+      aiBots(d).length === 0 && d.lobby!.hostId === d.playerId,
+      `${aiBots(d).length} bots`,
+    );
+  });
+
+  // mid-race rejection and persistence across races
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    await until(() => !!a.lobby, 3000, "lobby");
+    a.send({ type: "setBots", count: 2, difficulty: "hard" });
+    await until(() => aiBots(a).length === 2, 3000, "two bots");
+    const ids = aiBots(a)
+      .map((p) => p.id)
+      .join();
+    await startRace(a, [a], "test-oval", 1);
+    a.startHeldDriving();
+    const rs = a.raceStart!;
+    c.check(
+      "raceStart lists the bots after the humans, with their difficulty and a grid seed",
+      rs.racers.length === 3 &&
+        !rs.racers[0]!.bot &&
+        rs.racers.slice(1).every((r) => r.bot === "hard") &&
+        Number.isInteger(rs.gridSeed),
+      `${rs.racers.map((r) => r.name).join(", ")}, seed ${rs.gridSeed}`,
+    );
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 0.3, 15000, "racing");
+    const errs = a.errors.length;
+    a.send({ type: "setBots", count: 0, difficulty: "easy" });
+    await until(() => a.errors.length > errs, 3000, "raceRunning");
+    c.check(
+      "setBots mid-race rejected",
+      a.errors[a.errors.length - 1] === "raceRunning" &&
+        aiBots(a).length === 2 &&
+        game.currentRace!.racers.length === 3,
+      `error ${a.errors[a.errors.length - 1]}, ${aiBots(a).length} bots`,
+    );
+    game.abortRace();
+    await until(() => a.lobby?.phase === "lobby" && !game.currentRace, 5000, "lobby again");
+    c.check(
+      "bots persist in the lobby after the race (same seats, same difficulty)",
+      aiBots(a)
+        .map((p) => p.id)
+        .join() === ids && aiBots(a).every((p) => p.bot === "hard"),
+      `${aiBots(a).length} bots`,
+    );
+    a.raceStart = null;
+    a.send({ type: "start" });
+    await until(() => !!a.raceStart, 15000, "second race");
+    c.check(
+      "bots race again in the next race",
+      a.raceStart!.racers.filter((r) => r.bot).length === 2 && a.raceStart!.gridSeed !== undefined,
+      `seed ${a.raceStart!.gridSeed}`,
+    );
+    game.abortRace();
+  });
+};
+
+/** 7 server bots + 1 idle protocol client on the oval, 2 laps: every bot finishes, the server holds its tick budget, and
+ *  the same race run offline (same specs in racer order, same gridSeed) gives the same bot lap times and finish order. */
+const botRace: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const idle = await rig.connect("Idle", LAN_LINK);
+    await until(() => !!idle.lobby, 3000, "lobby");
+    idle.send({ type: "setBots", count: 7, difficulty: "medium" });
+    await until(() => aiBots(idle).length === 7, 3000, "seven bots");
+    await startRace(idle, [idle], "test-oval", 2);
+    idle.startHeldDriving();
+    const rs = idle.raceStart!;
+    const race = rig.server.game.currentRace!;
+    const botIdx = rs.racers.filter((r) => r.bot).map((r) => r.index);
+    const timesOf = (r: ServerRace): { lapTimes: number[]; finishTime: number | null }[] =>
+      botIdx.map((i) => r.session.racerTimes(i));
+    await until(() => timesOf(race).every((t) => t.finishTime !== null), 150000, "all bots finished");
+    const online = timesOf(race);
+    const ticksRun = race.ticksRun;
+    c.check(
+      "all 7 bots finish 2 laps",
+      botIdx.length === 7 && online.every((t) => t.finishTime !== null && t.lapTimes.length === 2),
+      online.map((t) => fmt(t.finishTime ?? NaN)).join(", "),
+    );
+    const skipped = race.tickGaps + race.scheduleShifts;
+    c.range("server skipped ticks (gaps + schedule shifts)", skipped, 0, 2);
+    c.check(
+      "bot ms per tick reported",
+      Number.isFinite(race.botMsPerTick) && race.botMsPerTick > 0,
+      `${fmt(race.botMsPerTick)} ms/tick for 7 bots (${fmt(race.botMsPerTick / 7)} per bot); tick avg ${fmt(race.tickMsAvg)} ms, max ${fmt(race.tickMsMax)} ms over ${ticksRun} ticks`,
+    );
+    rig.server.game.abortRace();
+
+    // the same race offline: specs in racer order, the idle client as an external racer with no inputs
+    const specs: RacerSpec[] = rs.racers.map((r) => ({
+      name: r.name,
+      control: r.bot ? "ai" : "external",
+      ...(r.bot ? { ai: { difficulty: r.bot } } : {}),
+      color: r.color,
+      carClass: r.carClass,
+    }));
+    const engine = new NullEngine();
+    try {
+      const session = await RaceSession.create({
+        engine,
+        map: getMap(rs.mapId)!,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary: env.wasmBinary,
+        laps: rs.laps,
+        racers: specs,
+        dummies: false,
+        gridSeed: rs.gridSeed,
+      });
+      try {
+        session.restartRace({ countdown: true });
+        let ticks = 0;
+        while (ticks < 60 * 200 && !botIdx.every((i) => session.racerTimes(i).finishTime !== null)) {
+          session.stepTick();
+          ticks++;
+        }
+        const offline = botIdx.map((i) => session.racerTimes(i));
+        const order = (t: { finishTime: number | null }[]): string =>
+          t
+            .map((x, k) => [x.finishTime ?? Infinity, k] as const)
+            .sort((p, q) => p[0] - q[0] || p[1] - q[1])
+            .map((x) => x[1])
+            .join(",");
+        const dt = 1 / 60;
+        let worst = 0;
+        online.forEach((t, k) => {
+          const o = offline[k]!;
+          worst = Math.max(worst, Math.abs((t.finishTime ?? NaN) - (o.finishTime ?? NaN)));
+          t.lapTimes.forEach((lt, j) => (worst = Math.max(worst, Math.abs(lt - (o.lapTimes[j] ?? NaN)))));
+        });
+        c.check(
+          "parity: same bot finish order online and offline",
+          order(online) === order(offline),
+          `online ${order(online)}, offline ${order(offline)}`,
+        );
+        c.range("parity: worst lap/finish time difference (want exact, tolerance 1 tick)", worst, 0, dt, " s");
+        c.check(
+          "parity: exact match",
+          worst === 0,
+          `worst difference ${fmt(worst)} s over ${ticks} offline ticks (online ${ticksRun})`,
+        );
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      engine.dispose();
+    }
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   authoritativeReplay,
   lossyLink,
@@ -902,6 +1191,8 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   lobbyFlow,
   debugChannel,
   mixedClasses,
+  botSeats,
+  botRace,
 };
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */
@@ -911,11 +1202,14 @@ export async function runBot(
   name: string,
   speedKmh?: number,
   carClass?: string,
+  ai?: string,
 ): Promise<void> {
   if (carClass !== undefined && !isCarClassId(carClass))
     throw new Error(`unknown car class "${carClass}" (${CAR_CLASSES.join(", ")})`);
+  if (ai !== undefined && !isBotDifficulty(ai))
+    throw new Error(`unknown difficulty "${ai}" (${BOT_DIFFICULTIES.join(", ")})`);
   const c = await BotClient.connect(url, name, undefined, { carClass });
-  c.onRaceStart = () => c.driveWithAutopilot(env, speedKmh);
+  c.onRaceStart = () => c.driveWithAutopilot(env, speedKmh, ai);
   console.log(`[bot] ${name} joined ${url} as player #${c.playerId}`);
   await new Promise<void>((resolve) => {
     const prev = c.onServer;

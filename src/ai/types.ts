@@ -1,0 +1,69 @@
+// AI bot contracts: difficulty ids, the resolved per-bot skill and the debug view. Pure data, DOM-free.
+
+export const BOT_DIFFICULTIES = ["easy", "medium", "hard", "expert"] as const;
+export type BotDifficulty = (typeof BOT_DIFFICULTIES)[number];
+
+export function isBotDifficulty(x: unknown): x is BotDifficulty {
+  return typeof x === "string" && (BOT_DIFFICULTIES as readonly string[]).includes(x);
+}
+
+/** One bot's resolved skill: the TUNING.ai.difficulty row with seeded per-bot jitter applied. */
+export interface BotSkill {
+  /** Fraction of the class's skidpad lateral acceleration the bot cornering plan uses (<= 1). */
+  gripUsage: number;
+  /** Perception delay, ms. */
+  reactionMs: number;
+  /** Steering noise amplitude (fraction of full lock). */
+  steerNoise: number;
+  /** Chance per corner of a mistake (late brake / wide line). */
+  mistakeRate: number;
+  /** Braking point error, +- metres. */
+  brakeJitterM: number;
+  /** 0..1: willingness to overtake, defend and take risks. */
+  aggression: number;
+  /** Seconds a bot holds an item waiting for a better moment. */
+  itemPatienceS: number;
+  /** Max steer change per second (full lock = 1). */
+  steerRateLimit: number;
+  /** Max throttle/brake change per second (full range = 1). */
+  pedalRateLimit: number;
+  /** Neuromuscular lag time constant of the steering / of the pedals, ms. */
+  steerLagMs: number;
+  pedalLagMs: number;
+  /** Correlation time of the steering noise (Ornstein-Uhlenbeck), s. */
+  noiseTauS: number;
+  /** Corner-entry line error, +- metres (seeded per corner). */
+  lineErrorM: number;
+  /** Throttle noise amplitude (fraction of the pedal range). */
+  throttleNoise: number;
+  /** Mean braking point shift, metres (negative = brakes earlier than the ideal point). */
+  brakeBiasM: number;
+  /** Share of the cornering budget not used at top speed (0 = none; a person commits less in fast corners). */
+  highSpeedFear: number;
+}
+
+/** What the sandbox shows about a bot's brain (placeholder until the controller lands). */
+export interface BotDebug {
+  /** Name of the current driving state. */
+  state: string;
+  /** What the bot does about items: none, hold (has an item), aim (a lock, waiting for the shot), fire, dodge. */
+  combat: string;
+  /** Target lateral offset from the centreline, metres (+ = right). */
+  targetOffset: number;
+  /** Speed the controller is aiming for, m/s. */
+  targetSpeed: number;
+  /** The bot's adaptive grip scale (1 = the nominal cornering budget). */
+  gripScale: number;
+}
+
+/** What a bot may know about its own race state: the same things the HUD shows a human driver. Scratch, owned by the caller. */
+export interface BotRaceView {
+  /** The race is on (after GO, before this car's finish). */
+  racing: boolean;
+  /** Index of the gate this car must pass next. */
+  nextCheckpoint: number;
+  /** A later gate was crossed while `nextCheckpoint` is still missing. */
+  missed: boolean;
+  /** The race's wrong-way warning. */
+  wrongWay: boolean;
+}

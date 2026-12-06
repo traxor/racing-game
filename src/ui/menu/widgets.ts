@@ -64,3 +64,41 @@ export function slider(o: SliderOpts): HTMLElement {
   input.addEventListener("change", () => o.onCommit?.());
   return h("div", { class: "slider-wrap" }, input, out);
 }
+
+export interface StepperOpts {
+  fid: string;
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+  onChange: (v: number) => void;
+}
+
+/** A "- N +" counter: two real buttons around the value (disabled at the ends). The widget keeps its own current
+ *  value between re-renders, so clicks faster than a round trip (online lobby: the server echoes the count) add up
+ *  instead of each sending the last rendered value + 1. */
+export function stepper(o: StepperOpts): HTMLElement {
+  let value = o.value;
+  const out = h("output", { class: "step-out", "aria-live": "polite" }, String(value));
+  const buttons: HTMLButtonElement[] = [];
+  const sync = (): void => {
+    out.textContent = String(value);
+    buttons[0]!.disabled = value <= o.min;
+    buttons[1]!.disabled = value >= o.max;
+  };
+  const step = (dir: -1 | 1): HTMLButtonElement => {
+    const b = h("button", { class: "step-btn", type: "button", "aria-label": `${dir < 0 ? "Fewer" : "More"} ${o.label}`, "data-fid": `${o.fid}:${dir < 0 ? "minus" : "plus"}` }, dir < 0 ? "\u2212" : "+") as HTMLButtonElement;
+    b.addEventListener("click", () => {
+      const next = Math.max(o.min, Math.min(o.max, value + dir));
+      if (next === value) return;
+      value = next;
+      sync();
+      o.onChange(value);
+    });
+    buttons.push(b);
+    return b;
+  };
+  const el = h("div", { class: "stepper", role: "group", "aria-label": o.label }, step(-1), out, step(1));
+  sync();
+  return el;
+}

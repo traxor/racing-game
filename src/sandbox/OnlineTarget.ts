@@ -28,8 +28,16 @@ export class OnlineTarget implements ScenarioTarget {
   static async create(def: ScenarioDef, env: OnlineEnv): Promise<OnlineTarget> {
     if (!getMap(def.map)) throw new Error(`unknown map "${def.map}"`);
     if (def.racers.length > MAX_PLAYERS) throw new Error(`at most ${MAX_PLAYERS} racers online`);
-    const names = new Set(def.racers.map((r) => r.name));
-    if (names.size !== def.racers.length) throw new Error("online racer names must be unique");
+    // ai racers are server bots (setBots): they come last, so racer index = server racer order (clients, then bots)
+    const clientRacers = def.racers.filter((r) => r.driver !== "ai");
+    const aiRacers = def.racers.filter((r) => r.driver === "ai");
+    if (clientRacers.length === 0 || def.racers.slice(0, clientRacers.length).some((r) => r.driver === "ai"))
+      throw new Error('online "ai" racers must come after all other racers (and there must be one other racer)');
+    const difficulty = aiRacers[0]?.difficulty ?? "medium";
+    if (aiRacers.some((r) => (r.difficulty ?? "medium") !== difficulty))
+      throw new Error('online "ai" racers share one difficulty');
+    const names = new Set(clientRacers.map((r) => r.name));
+    if (names.size !== clientRacers.length) throw new Error("online racer names must be unique");
     const server = await startServer({
       wasmBinary: env.wasmBinary,
       port: 0,
@@ -40,14 +48,21 @@ export class OnlineTarget implements ScenarioTarget {
     const bots: BotClient[] = [];
     try {
       const url = `ws://127.0.0.1:${server.port}`;
-      for (const r of def.racers)
+      for (const r of clientRacers)
         bots.push(
           await BotClient.connect(url, r.name, linkOptsFrom(r.link), r.carClass ? { carClass: r.carClass } : {}),
         );
       const host = bots[0]!;
       host.send({ type: "lobby", mapId: def.map, laps: def.laps ?? 1 });
+      if (aiRacers.length > 0) host.send({ type: "setBots", count: aiRacers.length, difficulty });
       await until(
-        () => bots.every((b) => b.lobby?.mapId === def.map && b.lobby.laps === (def.laps ?? 1)),
+        () =>
+          bots.every(
+            (b) =>
+              b.lobby?.mapId === def.map &&
+              b.lobby.laps === (def.laps ?? 1) &&
+              b.lobby.players.filter((p) => p.bot).length === aiRacers.length,
+          ),
         10000,
         "lobby settings",
       );
@@ -58,7 +73,9 @@ export class OnlineTarget implements ScenarioTarget {
       await until(() => !!server.game.currentRace, 5000, "race session");
       const race = server.game.currentRace!;
       def.racers.forEach((r, i) => {
-        if (race.racers[i]?.name !== r.name)
+        if (r.driver === "ai") {
+          if (!race.racers[i]?.bot) throw new Error(`racer ${i} is not a server bot`);
+        } else if (race.racers[i]?.name !== r.name)
           throw new Error(`racer ${i} is "${race.racers[i]?.name}" on the server, expected "${r.name}"`);
       });
       // replica error: the first non-viewer bot interpolates like a browser client and compares with the server
@@ -82,10 +99,12 @@ export class OnlineTarget implements ScenarioTarget {
     readonly bots: readonly BotClient[],
   ) {}
 
-  /** viewer/idle/script bots send their held input (neutral by default); autopilot bots drive themselves. */
+  /** viewer/idle/script bots send their held input (neutral by default); autopilot bots drive themselves. (`bots` holds
+   *  the protocol clients only; ai racers are server bots and come after them.) */
   private drive(): void {
     this.def.racers.forEach((r, i) => {
-      const bot = this.bots[i]!;
+      const bot = this.bots[i];
+      if (!bot) return;
       if (r.driver === "autopilot") void bot.driveWithAutopilot(this.env, r.speedKmh);
       else bot.startHeldDriving();
     });
@@ -105,16 +124,23 @@ export class OnlineTarget implements ScenarioTarget {
     return s.phase === "countdown" ? -s.countdown : s.raceTime;
   }
 
+  /** The protocol client of racer `i` (ai racers are server bots with no client: an error). */
+  private clientBot(i: number): BotClient {
+    const b = this.bots[i];
+    if (!b) throw new Error(`racer ${i} is a server bot: it has no client link to change`);
+    return b;
+  }
+
   apply(cmd: TargetCommand): void {
     switch (cmd.do) {
       case "link":
-        return this.bots[cmd.racer]!.setLink(cmd.link);
+        return this.clientBot(cmd.racer).setLink(cmd.link);
       case "silence":
-        return this.bots[cmd.racer]!.silence(cmd.seconds);
+        return this.clientBot(cmd.racer).silence(cmd.seconds);
       case "stall":
-        return this.bots[cmd.racer]!.stall(cmd.seconds);
+        return this.clientBot(cmd.racer).stall(cmd.seconds);
       case "disconnect":
-        return this.bots[cmd.racer]!.disconnect();
+        return this.clientBot(cmd.racer).disconnect();
       case "input":
         // a bot's held input travels through its own input stream, so silence/stall/lag act on it
         return this.bots[cmd.car]?.setHeldInput(cmd.input);
@@ -133,7 +159,21 @@ export class OnlineTarget implements ScenarioTarget {
     if (!race && this.lastProbe) return this.lastProbe;
     const p: ScenarioProbe = {
       ...this.race.session.debug.snapshot(),
-      net: this.bots.map((b) => b.probe()),
+      net: [
+        ...this.bots.map((b) => b.probe()),
+        // server bots: no client, so nothing measured (indices stay the racer indices)
+        ...this.race.racers.slice(this.bots.length).map((r) => ({
+          name: r.name,
+          connected: true,
+          kicked: false,
+          rttMs: -1,
+          snapshotsPerSec: -1,
+          snapshotGaps: 0,
+          lateInputs: 0,
+          explosionsSeen: 0,
+          replicaErrorM: -1,
+        })),
+      ],
       server: this.server.game.serverProbe(),
     };
     this.lastProbe = p;

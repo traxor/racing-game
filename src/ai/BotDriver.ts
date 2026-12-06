@@ -1,0 +1,146 @@
+// BotDriver: one AI racer's brain. Owns its own seeded RNG (never the session's), so adding bots does not change any
+// existing gameplay draw. DOM-free; no wall-clock reads, no Math.random.
+import { TUNING } from "../config/tuning";
+import type { TrackLayout } from "../track/TrackLayout";
+import type { InputState } from "../types";
+import type { Car } from "../vehicle/Car";
+import type { CarClassId } from "../vehicle/CarClass";
+import { mulberry32 } from "../core/rng";
+import { drive, newControlMemory, resetControlMemory } from "./Controller";
+import { HumanModel } from "./HumanModel";
+import type { Traffic } from "./Perception";
+import { Tactics } from "./Tactics";
+import { Combat } from "./Combat";
+import { resolveBotSkill } from "./skill";
+import { Recovery } from "./Recovery";
+import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
+
+/** Small integer hash (xorshift-multiply) so neighbouring racer indices give unrelated seeds. */
+export function hashIndex(i: number): number {
+  let x = (i + 1) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+export class BotDriver {
+  private rng: () => number;
+  private skillValue: BotSkill;
+  private readonly mem = newControlMemory();
+  private readonly humanModel: HumanModel;
+  private readonly tactics: Tactics;
+  private readonly recovery = new Recovery();
+  private readonly combatMind: Combat;
+  /** Test option: the bot ignores pickup boxes and boost pads and never fires (clean pace measurements). Off by default. */
+  combatOff = false;
+
+  constructor(
+    readonly racerIndex: number,
+    readonly difficulty: BotDifficulty,
+    readonly carClass: CarClassId,
+    private seed: number = TUNING.sim.rngSeed,
+  ) {
+    this.rng = mulberry32(this.seedFor());
+    this.skillValue = resolveBotSkill(difficulty, this.rng);
+    this.humanModel = new HumanModel(this.rng, this.skillValue);
+    this.tactics = new Tactics(this.skillValue, racerIndex, carClass, TUNING.sim.fixedDt);
+    this.combatMind = new Combat(this.skillValue, racerIndex, carClass, TUNING.sim.fixedDt);
+  }
+
+  private seedFor(): number {
+    return (this.seed ^ hashIndex(this.racerIndex)) >>> 0;
+  }
+
+  get skill(): BotSkill {
+    return this.skillValue;
+  }
+
+  /** Changes the base seed and resets (tests: several seeds of one racer index). */
+  setSeed(seed: number): void {
+    this.seed = seed;
+    this.reset();
+  }
+
+  /** Reseeds the RNG and re-resolves the skill (session reset). */
+  reset(): void {
+    this.rng = mulberry32(this.seedFor());
+    this.skillValue = resolveBotSkill(this.difficulty, this.rng);
+    resetControlMemory(this.mem);
+    this.humanModel.reset(this.rng, this.skillValue);
+    this.tactics.reset(this.skillValue, TUNING.sim.fixedDt);
+    this.recovery.reset();
+    this.combatMind.reset(this.skillValue, TUNING.sim.fixedDt);
+    this.tactics.itemOffset = 0;
+  }
+
+  /**
+   * One tick of driving: recovery first (a respawn clears the driving memory; a scripted recovery input, or a rejoin aim),
+   * then the traffic tactics and the controller's ideal command, shaped by the human model (lag, rate limits, noise,
+   * braking points, line errors, mistakes). `race` is what the driver may know of the race (null: always racing, no
+   * gate or wrong-way info). The returned object is scratch, reused every tick: the caller copies it.
+   */
+  input(car: Car, track: TrackLayout, traffic: Traffic | null = null, race: BotRaceView | null = null): InputState {
+    const dt = TUNING.sim.fixedDt;
+    const rec = this.recovery;
+    if (rec.begin(car)) {
+      resetControlMemory(this.mem);
+      this.humanModel.forget();
+      this.tactics.forget();
+      this.combatMind.forget();
+    }
+    const mods = this.humanModel.pre(this.mem, Math.max(car.forwardSpeed, 0), track, dt);
+    const aLatBase = TUNING.ai.classGrip[this.carClass] * this.skillValue.gripUsage;
+    if (rec.step(car, track, race, mods, aLatBase, this.mem.steer, this.mem.out.throttle, this.mem.vStar, this.tactics.name !== "line", this.tactics.boxedSide, dt)) {
+      this.combatMind.idle();
+      this.tactics.itemOffset = 0;
+      if (rec.state === "unstuck") this.tactics.releaseOvertake();
+      return rec.out;
+    }
+    if (rec.state === "racing") {
+      if (this.combatOff) this.combatMind.idle();
+      else this.combatMind.step(car, track, this.mem, traffic, race, aLatBase, dt);
+      this.tactics.itemOffset = this.combatMind.itemOffset;
+      this.tactics.step(car, track, this.mem, traffic, mods, dt);
+    }
+    const ideal = drive(car, track, this.mem, aLatBase, dt, mods);
+    const out = this.humanModel.post(ideal, dt);
+    out.useItem = this.combatMind.pressing;
+    if (rec.machine.pressReset) out.reset = true;
+    return out;
+  }
+
+  /** The human model (tests read its counters). */
+  get human(): HumanModel {
+    return this.humanModel;
+  }
+
+  /** Controller state for tests and tuning (the wired values of the last tick). */
+  get control(): Readonly<typeof this.mem> {
+    return this.mem;
+  }
+
+  /** The recovery state machine (tests read its counters). */
+  get recover(): Recovery {
+    return this.recovery;
+  }
+
+  /** The traffic tactics (tests read its counters). */
+  get tactic(): Tactics {
+    return this.tactics;
+  }
+
+  /** The item decisions (tests read its counters). */
+  get combat(): Combat {
+    return this.combatMind;
+  }
+
+  debug(): BotDebug {
+    return {
+      combat: this.combatMind.intent,
+      state: this.recovery.state === "racing" ? this.tactics.name : this.recovery.state,
+      targetOffset: this.mem.lineOffset + this.humanModel.mods.offsetM + this.tactics.offset,
+      targetSpeed: this.mem.vStar,
+      gripScale: this.mem.gripScale,
+    };
+  }
+}

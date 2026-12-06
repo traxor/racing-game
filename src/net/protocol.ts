@@ -2,13 +2,14 @@
 // The server is authoritative: clients send only inputs (plus lobby requests); the server runs the race headless
 // (RaceSession) and broadcasts snapshots. Everything is plain JSON for now; encode()/decode() are the only places
 // that know the encoding, so a binary format can replace them later. DOM-free and Node-safe.
+import type { BotDifficulty } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
 import type { RaceCarState } from "../race/RaceManager";
 import type { DebugCommand, ScenarioProbe } from "../sandbox/scenario";
 import type { InputState, ItemId, RacePhase } from "../types";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -53,6 +54,9 @@ export type ClientMessage =
   | { type: "car"; carClass: CarClassId; color: [number, number, number] }
   /** Host only, in the lobby. */
   | { type: "lobby"; mapId: string; laps: number }
+  /** Host only, in the lobby (during a race: error raceRunning). The server keeps `count` AI bots in the lobby, clamped
+   *  to 0..(MAX_PLAYERS - humans); each gets a server-picked name, class and paint. Rate limited per player. */
+  | { type: "setBots"; count: number; difficulty: BotDifficulty }
   /** Host only, in the lobby. */
   | { type: "start" }
   /** The race scene finished loading after raceStart (the server holds the countdown until every racer is ready
@@ -78,6 +82,8 @@ export interface LobbyPlayer {
   carClass: CarClassId;
   /** Linear paint albedo (validated/clamped by the server). */
   color: [number, number, number];
+  /** Set for a server-side AI bot seat (no socket); its difficulty. */
+  bot?: BotDifficulty;
 }
 
 export interface LobbyInfo {
@@ -98,6 +104,8 @@ export interface NetRacer {
   color: [number, number, number];
   /** Fixed for the whole race (NetCar snapshots do not repeat it). */
   carClass: CarClassId;
+  /** Set for a server-side AI bot (its playerId belongs to no connection); its difficulty. */
+  bot?: BotDifficulty;
 }
 
 /** Car state for rendering (positions rounded to mm, rotations/velocities to 1e-3/1e-4). */
@@ -174,7 +182,15 @@ export type ServerMessage =
   | { type: "welcome"; version: number; playerId: PlayerId; tickRate: number; snapshotEvery: number }
   | ({ type: "lobby" } & LobbyInfo)
   /** Followed by one snapshot of the grid; the countdown starts once every racer sent `ready`. */
-  | { type: "raceStart"; mapId: string; laps: number; racers: NetRacer[]; startTick: number }
+  | {
+      type: "raceStart";
+      mapId: string;
+      laps: number;
+      racers: NetRacer[];
+      startTick: number;
+      /** Seed of the start-grid shuffle (the server's RaceSession used it; clients only render server poses). */
+      gridSeed: number;
+    }
   | NetSnapshot
   /** Per client: its own racer is the one with `isPlayer` (standings flagged per receiver). */
   | { type: "result"; result: RaceResult }

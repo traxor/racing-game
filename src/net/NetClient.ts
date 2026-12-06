@@ -1,6 +1,7 @@
 // NetClient: the online client. Talks the protocol over a Transport, tracks lobby/race state, keeps a snapshot buffer
 // and a smoothed server-tick estimate (ReplicaSource), and sends this player's inputs at a fixed per-tick cadence.
 // DOM-free: the Transport and the input source are handed in.
+import type { BotDifficulty } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
 import type { InputState } from "../types";
 import {
@@ -258,6 +259,10 @@ export class NetClient implements ReplicaSource {
   /** Lobby only: change this player's class and paint (the server answers with the updated lobby, or `raceRunning`). */
   setCar(carClass: CarClassId, color: readonly [number, number, number]): void {
     this.rawSend({ type: "car", carClass, color: [...color] });
+  }
+  /** Host, lobby only: keep `count` AI bots at `difficulty` (the server clamps the count to the free seats). */
+  setBots(count: number, difficulty: BotDifficulty): void {
+    this.rawSend({ type: "setBots", count, difficulty });
   }
   start(): void {
     this.rawSend({ type: "start" });

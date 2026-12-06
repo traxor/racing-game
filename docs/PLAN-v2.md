@@ -240,21 +240,29 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
 
 ### Racers (multiplayer step 1: no networking yet)
 - A session has N racers (`RaceSessionOptions.racers: RacerSpec[]`, default one local racer) in grid order on
-  `Track.gridSpot(i)` (slot 0 = `map.spawn`), then the map's parked dummies. Car index = racers first, then dummies.
-- Control per racer: `local` (keyboard/gamepad), `autopilot` (bot), `external` (inputs pushed per tick:
-  `src/race/InputQueue.ts`, a missing tick repeats the last input: the server path). Rising edges (item, reset),
+  `Track.gridSpot(slot, count)` (one racer = `map.spawn`; 2+ racers: two-wide grid behind it, slot order from `gridOrder(count, gridSeed)`), then the map's parked dummies. Car index = racers first, then dummies.
+- Dummies only with `RaceSessionOptions.dummies` (default true, for sim scenarios). The app passes false for normal
+  offline races (the sandbox uses its Dummies switch), and online/replica sessions never have them. Without dummies,
+  `Track` is built with `dummies: false`, so `track.dummySpots` is empty and the AI racing line does not plan around them.
+- Control per racer (`RacerControl`): `local` (keyboard/gamepad), `autopilot` (waypoint bot), `ai` (the racing-line bot of
+  `src/ai/`, see `docs/AI.md`), `external` (inputs pushed per tick:
+  `src/race/InputQueue.ts`, a missing tick repeats the last input: the server path). `RacerSpec.ai?: { difficulty }`
+  (easy | medium | hard | expert, default medium) applies to `ai` racers only; every bot owns a seeded RNG
+  (`TUNING.sim.rngSeed` + racer index), so adding bots never changes another draw. `RaceSessionOptions.gridSeed` shuffles
+  the grid slots (`race/grid.ts` `gridOrder`; undefined = grid order). Rising edges (item, reset),
   respawn at the car's own last gate, wreck respawn and the cool-down autopilot are per car.
-- The race ends when every human racer (local/external) has finished (no humans: every racer).
+- The race ends when every human racer (local/external) has finished (no humans: every racer); autopilot and `ai` bots still racing are cut off.
 - `viewCar` (camera, HUD, gates, fade, shake via `ctx.explosionAt`) is presentation only; null headless.
 - `Car.getState/setState` (`src/vehicle/CarState.ts`, plain JSON data) restore a car exactly; restore + replay is
   bit-identical in one process (`stateRoundTrip`). `RaceManager.getCarState/setCarState` for the gate state (the
   race-global `elapsed` is not in it yet). Only the very first run after a session is created differs by ~1e-5 m.
-- Browser: `?racers=N` adds N-1 autopilot bots.
+- Browser: `?racers=N` adds N-1 autopilot bots (`&ai=<difficulty>`: AI bots); the offline menu has a Bots counter (0..7) and a difficulty.
 
 ### Online multiplayer (step 2: authoritative server, no prediction yet)
-- Protocol: `src/net/protocol.ts` (JSON over WebSocket, `PROTOCOL_VERSION` 3: car snapshots carry per-part damage `dm`; `hello` and the lobby `car`
-  message carry the player's car class and colour). Clients send only `hello`, host-only
-  `lobby`/`start`, `ready`, `input` (the last 4 per-tick inputs, tagged with the server tick they are for), `ping`,
+- Protocol: `src/net/protocol.ts` (JSON over WebSocket, `PROTOCOL_VERSION` 4: car snapshots carry per-part damage `dm`; `hello` and the lobby `car`
+  message carry the player's car class and colour; v4 adds the host-only `setBots {count, difficulty}`, `bot?` (difficulty)
+  on `LobbyPlayer` and `NetRacer` for server-side AI bot seats, and `raceStart.gridSeed`). Clients send only `hello`, host-only
+  `lobby`/`start`/`setBots`, `ready`, `input` (the last 4 per-tick inputs, tagged with the server tick they are for), `ping`,
   `leave`. The server validates everything (`src/server/validate.ts`: clamped values, tick window, rate limit,
   violations -> kick); nothing but inputs can move a car.
 - Server: `npm run server` (port 8787, `--port`). `src/server/`: `wsServer.ts` (minimal RFC 6455 on `node:http`; the
@@ -262,6 +270,11 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   `RaceSession`, external racers, no dummies, real-time 60 Hz loop that never skips ticks, snapshot every 2 ticks with a
   per-client ack, results per racer). After `raceStart` the server sends a grid snapshot and holds the countdown until
   every racer sent `ready` (scene loaded) or 20 s passed. A player who leaves is retired (DNF, neutral input).
+- Server bots: `setBots` (lobby only; rate limited; count clamped to the free seats; humans always win a seat) keeps
+  bot seats in `GameServer` (no socket; ids from the player-id counter). Name, class and paint come from
+  `race/botField.ts` `buildBotRacers` (dealt decks: every class before a repeat, no bot in the host's paint) with one
+  server seed. A race lists the humans first, then the bots (`control: "ai"`), and sends a random `gridSeed`. Bot time is
+  in the server tick stats (`botMsPerTick`). The race ends when the humans finish.
 - Client: `src/net/NetClient.ts` (time sync from pongs/snapshots, per-tick input sender with an adaptive lead,
   snapshot buffer) implements `ReplicaSource` (`src/net/replica.ts`). RTT = minimum of the last 1.6 s of pongs, rising
   only when slow samples are spread over time (`src/net/RttFilter.ts`: a stall's burst of delayed pongs is ignored).
@@ -275,7 +288,7 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   `?lag=&jitter=&loss=`, `?netstats`.
 - Checks: `npm run netsim` (in-process server + protocol bots over real sockets: bit-exact replay of the server race,
   150 ms RTT link with stalls, cheat attempts, disconnect, lobby flow, plus `scenarios/online/*.json`);
-  `npm run netbot [-- <url> [name] [speedKmh] [class]]` (an autopilot bot joins a running server's lobby and drives every
+  `npm run netbot [-- <url> [name] [speedKmh] [class] [--ai <difficulty>]]` (an autopilot or, with `--ai`, an AI bot joins a running server's lobby and drives every
   race the host starts, for trying online play alone); `node scripts/replica-probe.mjs` (replica vs authoritative
   session).
 - Next (step 3): predict the own car on the client (replay inputs from the last acked snapshot with
@@ -320,8 +333,9 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   spawned by the server). Browser steps are sent `leadSeconds` early with their race time and the server applies them
   then; checks go by the probe's own race time. `replicaErrorM` = -1 (browser) skips its checks.
 - Headless: `npm run sim` runs the offline files, `npm run netsim` the online ones (same name filter).
-- Server debug channel: `npm run server -- --debug` accepts the protocol `debug` message (car commands, addBot /
-  removeBot, bot client commands, probe) from loopback addresses only; otherwise it is a violation (`debugChannel`
+- Server debug channel: `npm run server -- --debug` accepts the protocol `debug` message (car commands, `addClientBot` /
+  `removeClientBot` (protocol-bot clients over a real socket; renamed from addBot / removeBot because "bot" now also
+  means the server-side AI seats of `setBots`), bot client commands, probe) from loopback addresses only; otherwise it is a violation (`debugChannel`
   net scenario).
 - Browser: Menu -> Sandbox, `?sandbox[&map=][&online]`, `?sandbox=<name>`; panel docked right (F2): session, cars
   (teleport by click or gate, HP, wreck, items, autopilot, follow / free camera), network (viewer link live, bot

@@ -350,6 +350,323 @@ export const TUNING = {
     pickupZ: 60, // at x = +turnRadius
   },
 
+  // AI bots (src/ai). Data only; steps 3-5 of the AI plan tune the difficulty rows against the `ai:` checks.
+  ai: {
+    // Skidpad lateral acceleration per class (m/s^2), from the measurement table in `carClasses` below. A `cars:`
+    // check will verify these against a fresh measurement (step 2).
+    classGrip: { striker: 21.5, bulwark: 20.7, wasp: 21.6, lance: 18.4 },
+    // Racing line (src/ai/RacingLine.ts): a minimum-curvature elastic band over the waypoints.
+    line: {
+      margin: 1.6, // m kept between the line and the road edge (Bulwark half width 1.0 plus room)
+      levels: 6, // coarse-to-fine levels of the relaxation (each halves the point count)
+      levelIterations: 1500, // Gauss-Seidel sweeps on each coarse level (fixed counts: deterministic)
+      iterations: 1500, // sweeps on the full-resolution level
+      relax: 1.9, // over-relaxation factor of each sweep (1 = plain Gauss-Seidel, must stay below 2)
+      maxStep: 0.5, // m, trust region: the most one offset moves in one round
+      outer: 40, // Gauss-Newton rounds on the exact curvature after the linear solve (stop early under `tolerance`)
+      outerSweeps: 200, // Gauss-Seidel sweeps per round
+      apexMinTurning: 60, // deg: corners with at least this much turning get an apex and turn-in pins
+      pinRadius: 70, // m: only corners tighter than this are pinned (a gentle corner is faster on the smooth line)
+      turnInMetres: 25, // m before and after a corner at which the line is pinned to the outside margin
+      tolerance: 0.01, // m, largest offset change at which the rounds stop
+      curvatureSpan: 3, // waypoints either side used to measure the line's curvature (5 m spacing noise)
+      lengthWeight: 0.0001, // 1/m^2: cost of path length relative to curvature^2 (a small tie-break; higher cuts corners more)
+      dummyClearance: 2.9, // m: the line stays this far (centre to centre) from a parked dummy car, on its roomier side
+      dummyFlat: 6, // m: along the road either side of a dummy over which that clearance applies in full
+      dummyOpen: 0.12, // m of lateral room regained per metre along the road beyond that (a smooth lane change)
+      lateApex: 0, // m the apex pin is moved past the curvature peak (later apex, a better exit)
+    },
+    // Driving controller (src/ai/Controller.ts): pure pursuit steering plus a speed-profile tracking pedal loop.
+    control: {
+      // --- steering
+      lookAheadSeconds: 0.4, // s: pure-pursuit look-ahead L = clamp(speed * this, lookAheadMin, lookAheadMax)
+      lookAheadMin: 8, // m
+      lookAheadMax: 40, // m
+      curvatureFeedForward: 0.3, // 0..1: share of the line's own curvature at the car mixed into the pursuit curvature
+      lateralGain: 0.0002, // 1/m^2: curvature added per metre of offset from the line (small: pursuit already corrects)
+      lateralRateGain: 0.002, // 1/m per m/s: curvature added per m/s of drift across the line
+      yawGain: 0.15, // 0..1: how much of the yaw-rate error (wanted - actual) is turned into extra steer angle
+      yawMaxExtra: 0.25, // fraction of the current max steer angle the yaw-rate loop may add
+      slipDeadband: 0.07, // rad: slip angle below which no counter-steer is applied
+      counterSteerGain: 1.2, // steer angle (rad) per rad of slip beyond the deadband, toward the slide
+      aimLockFrom: 0.5, // rad: a recovery aim this far off the nose starts to demand full-lock curvature ...
+      aimLockSpan: 0.7, // ... reaching it this much further round
+      // --- speed
+      previewSeconds: 0.1, // s: the target speed is the profile this far ahead (about the brake reaction)
+      brakeScanMargin: 25, // m scanned beyond the car's braking distance for a slower point
+      brakeStart: 0.8, // fraction of full braking demand below which the brake stays off (demand 1 = full brake)
+      speedP: 0.45, // pedal per m/s of speed error (throttle when below target, brake when above)
+      speedI: 0.12, // pedal per m of speed-error integral (per s)
+      integralMax: 0.35, // anti-windup clamp of the integral term (pedal units)
+      brakeDeadband: 0.1, // pedal: negative loop output below this does not brake (lift instead)
+      brakeGain: 1.5, // brake per unit of pedal beyond the deadband
+      trailBraking: 0.55, // k_trail: brake = demand * (1 - this * |steer|), the pressure tapers into the apex
+      exitThrottle: 0.5, // throttle cap = 1 - this * |steer| above exitFree: power comes in as steer unwinds
+      exitFree: 0.12, // |steer| below which the throttle is not limited
+      exitMinThrottle: 0.35, // the throttle cap never goes below this
+      fearOnset: 0.65, // fraction of top speed above which the skill's high-speed fear starts to cut the cornering budget
+      fearCurve: 1, // exponent of the fear ramp (below 1: fear reaches fast-but-gentle corners sooner)
+      // --- adaptive grip (a bounded scale on the cornering limit the speed profile uses)
+      gripMin: 0.85,
+      gripMinDamaged: 0.6, // the lower bound with damaged wheels (blended in by the wheel grip loss over gripDamageSpan)
+      gripDamageSpan: 0.15, // wheel grip loss at which the lower bound is gripMinDamaged
+      gripMax: 1, // never above the table value, so the difficulty levels stay separated
+      gripQuantum: 0.01, // s_grip is rounded to this (keeps the profile cache small)
+      slipThreshold: 0.13, // rad: sliding beyond this lowers the grip scale
+      wideThreshold: 1.6, // m: running this far outside the line in a corner lowers the grip scale
+      cornerCurvature: 0.004, // 1/m: line curvature above which "running wide" is judged
+      gripDropRate: 0.5, // per second per unit of excess slip ratio
+      gripRecoverRate: 0.012, // per second when neither slipping nor running wide
+      // --- damage
+      damagedGripBlend: 1, // 0..1: how much of the mean wheel grip loss lowers the profile's cornering limit
+    },
+    // Human model (src/ai/HumanModel.ts): shared parameters; the per-level numbers are in `difficulty`.
+    human: {
+      cornerMinTurningDeg: 45, // corners with at least this much turning get a per-corner plan (jitter, errors, mistakes)
+      approachM: 150, // m before a corner's turn-in over which its braking point shift applies
+      reactionShare: 0.35, // share of reaction x speed (m) added to the braking point (corners are anticipated)
+      lateBrakeM: [6, 15], // m: extra late-braking distance of a late-brake mistake
+      wideExitM: [1, 2], // m: outward offset pushed through the exit of a wide-exit mistake
+      liftS: [0.2, 0.4], // s: throttle lifted mid-corner by a lift mistake
+      liftBeforePeakM: 8, // m before the apex at which the lift starts
+      lagLead: 0.8, // 0..1: share of the steering lag the bot anticipates (feed-forward on the steer rate)
+      pedalDeadZone: 0.02, // pedal output below this is 0 (the car holds when both pedals are down)
+      dummyCalmM: 70, // m before a parked dummy car from which line errors stop and the steering noise is cut
+      calmNoise: 0.25, // share of the steering noise kept near a dummy
+      offsetBlendS: 0.6, // s: time constant of the blend to the line offset target (no snap changes)
+      entryEdgeMargin: 1.1, // m: line offset errors keep the car centre this far inside the road edge
+      mistakeEdgeMargin: -0.4, // m: a wide mistake may go this far past the road edge (a wheel on the grass)
+    },
+    // Traffic tactics (src/ai/Tactics.ts): follow, overtake, defend, avoid. Decisions run every `period` ticks on the
+    // delayed view of the other cars; the speed limit for traffic is re-evaluated every tick from the last decision.
+    tactics: {
+      period: 6, // ticks between decisions (10 Hz)
+      horizonS: 2, // s: look-ahead of the collision check (every car predicted at constant velocity)
+      slowMs: 6, // m/s: below this speed ...
+      slowHorizonS: 5, // s: ... the lane-change time to a car ahead may be this long (a standing bot has not got there yet)
+      horizonSteps: 10, // samples over the horizon
+      rate: 1.5, // m/s: lateral rate of the offset target (overtaking, defending)
+      avoidRate: 4, // m/s: lateral rate when avoiding a crash
+      returnS: 1, // s: return to the racing line takes about this long
+      keepSep: 0.35, // m: the path may come this close (box to box) to another car before it counts as a conflict
+      laneMargin: 0.5, // m: a car ahead within this much beyond the half widths of the bot's lane is "in my lane" (a dummy the line dodges is not)
+      capLaneMargin: 0.15, // m: the same for the follow / stopping speed limit (parked dummies at the line stay outside)
+      roadMargin: 1.2, // m: the offset keeps the car centre this far inside the road edge
+      relRange: [-60, 220], // m: cars further behind / ahead than this are not considered
+      sameLevelM: 4, // m: cars at a different height (a bridge over the road) are ignored
+      maxSideSpeed: 2, // m/s: cap on the lateral speed used to predict other cars
+      commitS: 1.5, // s: a started overtake holds its side at least this long
+      passClearM: 3, // m: the overtake is over once the car is this far behind the passed car's tail
+      startBaseM: 25, // m: an overtake starts at this gap plus startSpeedS x speed
+      startSpeedS: 0.8,
+      fasterMarginMs: 1, // m/s: the bot is "faster" when its profile speed beats the car ahead by this much (or it closes)
+      closingMs: 1, // m/s: closing speed that also counts as faster
+      minAggression: 0.15, // overtaking needs at least this aggression
+      overtakeSep: [1.4, 0.5], // m: clearance an overtake needs, at aggression 0 and 1
+      sideClearM: [1.6, 1], // m: lateral gap kept to the passed car's side, at aggression 0 and 1
+      stationaryMs: 3, // m/s: a car slower than this is parked / stopped (passed on the racing line's side)
+      finalGapMin: 0.5, // m: an overtake needs this much lateral room to the passed car once beside it
+      insideCornerM: 150, // m: an overtake takes the inside of a corner starting within this distance
+      timeGapS: [0.8, 0.4], // s: following time gap at aggression 0 and 1
+      cornerGapScale: 1.6, // the following gap is this much wider before and in corners
+      cornerGapRangeM: 250, // m: "before a corner" for that
+      minGapM: 5, // m: never follow closer than this (bumper to bumper)
+      pullOutMs: 6, // m/s: below this speed a stopped car close ahead is checked for "too close to steer round"
+      pullOutStoppedMs: 1, // m/s: a car slower than this is standing still ...
+      pullOutStillS: 1, // s: ... and is an obstacle once it has stood this long (a car launching off the grid is not)
+      pullCrawlMs: 1.5, // m/s: the slowest approach limit to a stood-still car that has to be turned round
+      pullOutRangeM: 15, // m: gap within which that check applies
+      pullOutMarginM: 0.3, // m: clearance (box to box) the pull-out needs beside the stopped car
+      turnRadiusM: 6, // m: the tightest circle the pull-out is assumed to turn (rear axle path at an easy lock)
+      stopGapM: 4, // m: stopping distance kept to an obstacle
+      followGain: 0.6, // 1/s: speed difference allowed per metre of gap beyond the wanted gap
+      brakeShare: 0.55, // share of the class's braking deceleration used for comfortable stops
+      avoidStepM: 1.5, // m: spacing of the avoid candidates (3 steps each way)
+      avoidSteps: 3,
+      avoidKeepBonus: 0.3, // m of separation: preference for the side the bot is already moving to
+      emergencyDropMs: 8, // m/s: the speed limit when no path is clear
+      defendMinAggression: 0.7, // only hard and expert defend
+      defendBehindM: 25, // m: a faster car this close behind starts a defence
+      defendCornerM: [40, 220], // m: the corner must start within this range ahead
+      defendOffsetM: 2.5, // m: how far toward the inside the defence moves (from the line)
+      defendReleaseM: 40, // m before the corner at which the defence is dropped
+    },
+    // Combat and items (src/ai/Combat.ts): when to fire the missile, which boxes and pads are worth a detour, dodging.
+    combat: {
+      pressTicks: 4, // the use-item button is held this many ticks, then released (a real rising edge)
+      holdCapS: 20, // a held item is fired at the first lock after this long, whatever the shot
+      goodDistM: [50, 110], // m: a "good" shot is this close, at aggression 0 and 1 (the lock range is 150)
+      straightSteer: 0.1, // |steer| below this counts as a straight (the missile tracks well from a straight)
+      lockLostTicks: 12, // the lock must be gone this long before the bot forgets how long it has had it
+      fullM: 60, // m before a box or pad at which its full offset is reached (blended in from boxRangeM)
+      boxRangeM: 220, // m ahead within which an active box or pad is considered (a 6 m move at 1.5 m/s takes 4 s)
+      passedM: 4, // m past a box that its offset is kept (the trigger is a few metres long)
+      boxDetourM: [2.5, 6.5], // m of lateral move a box is worth, at aggression 0 and 1 (the racing line sits 3-6 m off the middle on the straights, so a smaller limit would never allow a box)
+      boxCurvature: 0.005, // 1/m: a box in a bend tighter than this is skipped
+      padDetourM: [3, 6.5], // m of lateral move a boost pad is worth, at aggression 0 and 1
+      padRoadMarginM: 1.2, // m: the pad's centre must be this far inside the road edge
+      padBrakeSkipM: 80, // m: a pad this close before a big braking zone is skipped (the boost would overshoot it)
+      padBrakeDropMs: 12, // m/s: a drop of the speed profile this big over padBrakeLookM is a big braking zone
+      padBrakeLookM: 60,
+      padSearchM: 400, // m searched ahead of a pad for a braking zone
+      dodgeRangeM: 45, // m: a missile homing on the bot this close is dodged
+      dodgeMinM: 6, // m: closer than this a weave no longer helps
+      dodgeMinAggression: 0.6, // only hard and expert weave
+      dodgeWeaveM: 1.5, // m of late sideways move
+      offsetSmoothS: 0.4, // s: time constant of the smoothing of the box / pad offset
+      offsetRateMps: 1.5, // m/s: the most the wanted box / pad offset moves (before the smoothing): no steps when the nearest spot changes
+      itemOffsetMaxM: 9, // m: the most an item (box, pad, weave) offset may add to the line (the road limits it further)
+    },
+    // Recovery (src/ai/Recovery.ts): rejoin, unstuck, wrong way, flipped, wrecked, missed gate, water. Times are sim s.
+    recovery: {
+      teleportJumpM: 8, // m moved in one tick: the car was respawned or teleported (the bot forgets its memory)
+      // --- rejoin: back to the racing line from the grass or from far off the line
+      offRoadWheels: 3, // wheels off the road for offRoadSeconds start a rejoin (two at the road edge are the normal driving's to fix) ...
+      offRoadWheelsFew: 2, // ... two wheels off for offRoadFewSeconds do too
+      offRoadFewSeconds: 3,
+      offRoadSeconds: 0.3,
+      offRoadBusySeconds: 2.5, // ... while the traffic tactics are overtaking or avoiding (running wide on purpose)
+      offLineM: 5.5, // m from the line the bot steers for (not counting its own overtake / avoid offset) for offLineSeconds, once it has been on the line
+      offLineSeconds: 1,
+      backOnLineM: 2.5, // rejoin ends: all wheels on the road, this close to the line, for backSeconds
+      backSeconds: 0.3,
+      backHeadingDeg: 60, // ... and pointing within this of the track direction
+      aimMin: 25, // m ahead on the racing line that the rejoin aims at: aimMin + aimPerMetre x distance off, up to aimMax
+      aimMax: 40,
+      aimPerMetre: 1,
+      grassWheels: 3, // wheels off the road from which the rejoin speed limit is the grass speed
+      grassSpeedShare: 0.8, // share of the class's off-road top speed used on the grass
+      turnGripShare: 0.5, // share of the cornering budget a rejoin turn uses (the ground is not known)
+      minSpeedMs: 5, // m/s: the rejoin speed limit never goes below this
+      awaySpeedMs: 7, // m/s: limit while the aim is more than 90 degrees to one side
+      probeStepM: 3, // m between the points checked along the planned path
+      probeLengthM: 24, // m of path checked for trees, rocks, the boundary and water
+      clearanceM: 0.8, // m kept from a hazard beyond the car's half width
+      waterMarginM: 0.3, // m: ground this close to the water level counts as water
+      replanTicks: 6, // the avoidance angle is chosen this often
+      probeAnglesDeg: [0, 12, -12, 25, -25, 40, -40, 60, -60, 90, -90, 130, -130],
+      // --- unstuck
+      stuckKmh: 3, // below this speed while throttling for stuckSeconds
+      stuckSeconds: 1.2,
+      stuckThrottle: 0.3,
+      idleSeconds: 3, // or: at a standstill this long while the profile wants this much speed but traffic holds the throttle off (stopped behind a car or dummy in the lane)
+      boxedInSeconds: 1.6, // or: this long boxed in right behind a stopped car (a grid slot behind a parked one): back off
+      idleIntentMs: 8,
+      noProgressM: 2.5, // or: moved less than this over noProgressSeconds while throttling (pushing on an obstacle)
+      noProgressSeconds: 2,
+      noProgressMaxKmh: 15, // ... and never faster than this in that time
+      reverseSeconds: 1.3, // reverse this long with the opposite steer, then forward again
+      reverseMaxKmh: 14, // the brake pedal is released above this reverse speed
+      cooldownSeconds: 1, // no stuck detection this long after an attempt
+      attempts: 3, // failed attempts within attemptWindowS, then the reset button
+      attemptWindowS: 15,
+      resetPressSeconds: 0.12, // the reset button is held this long (a person's press)
+      // --- flipped, water, wrecked
+      flipUpY: 0.3, // body up vector below this: on its roof or side
+      flipSeconds: 2, // ... for this long, then reset
+      waterDeepBog: 0.5, // waterBog() above this is deep (the engine floods)
+      waterDeepSeconds: 3, // deep for this long, then reset
+      waterThrottle: 0.8,
+      waterSpeedMs: 12,
+      waterAimM: 10, // m ahead on the road the water exit aims at
+      waterEdgeM: 2, // m inside the road edge
+      // --- wrong way
+      wrongWayDeg: 120, // heading error above this at low speed (or the race's wrong-way flag) starts the turn round
+      wrongWayKmh: 25,
+      wrongWayExitDeg: 60,
+      turnKmh: 14, // speed held while turning round
+      turnPhaseMax: 2.2, // s: a forward / reverse leg of a 3-point turn ends at the road edge or after this
+      turnEdgeM: 1.2, // m: a leg ends this close to the road edge
+      turnMax: 14, // s: give up the turn round
+      turnBlockSeconds: 6, // s: no new turn round for this long after giving up (the rejoin and unstuck get their turn)
+      turnWidthSlack: 1.5, // m: spare road width a U-turn needs beyond the car's turning circle
+      turnLegStuckS: 0.8, // a leg that does not move for this long ends
+      // --- missed gate
+      missedBackM: 60, // the missed gate is up to this far behind: back up to it; further: press reset
+      missedClearM: 4, // m before the gate the backing up stops
+      missedDelayS: 0.4,
+      missedResetDelayS: 0.5,
+      missedMaxS: 9,
+      missedReverseMs: 8, // m/s: reverse speed held when backing up to a gate
+    },
+    // Per-bot variation: each skill field gets a seeded +- this fraction.
+    skillJitter: 0.03,
+    difficulty: {
+      easy: {
+        gripUsage: 0.68,
+        reactionMs: 380,
+        steerNoise: 0.045,
+        mistakeRate: 0.08,
+        brakeJitterM: 3,
+        aggression: 0.25,
+        itemPatienceS: 0,
+        steerRateLimit: 3,
+        pedalRateLimit: 4,
+        steerLagMs: 120,
+        pedalLagMs: 160,
+        noiseTauS: 0.6,
+        lineErrorM: 0.8,
+        throttleNoise: 0.04,
+        brakeBiasM: -1.5,
+        highSpeedFear: 1,
+      },
+      medium: {
+        gripUsage: 0.82,
+        reactionMs: 260,
+        steerNoise: 0.03,
+        mistakeRate: 0.04,
+        brakeJitterM: 2,
+        aggression: 0.5,
+        itemPatienceS: 1,
+        steerRateLimit: 4,
+        pedalRateLimit: 6,
+        steerLagMs: 100,
+        pedalLagMs: 130,
+        noiseTauS: 0.5,
+        lineErrorM: 0.5,
+        throttleNoise: 0.03,
+        brakeBiasM: -0.8,
+        highSpeedFear: 0.8,
+      },
+      hard: {
+        gripUsage: 0.98,
+        reactionMs: 180,
+        steerNoise: 0.015,
+        mistakeRate: 0.015,
+        brakeJitterM: 1.5,
+        aggression: 0.8,
+        itemPatienceS: 2.5,
+        steerRateLimit: 5.5,
+        pedalRateLimit: 8,
+        steerLagMs: 80,
+        pedalLagMs: 100,
+        noiseTauS: 0.45,
+        lineErrorM: 0.3,
+        throttleNoise: 0.02,
+        brakeBiasM: -0.3,
+        highSpeedFear: 0.65,
+      },
+      expert: {
+        gripUsage: 0.99,
+        reactionMs: 120,
+        steerNoise: 0.01,
+        mistakeRate: 0.005,
+        brakeJitterM: 1,
+        aggression: 0.9,
+        itemPatienceS: 3,
+        steerRateLimit: 8,
+        pedalRateLimit: 12,
+        steerLagMs: 60,
+        pedalLagMs: 70,
+        noiseTauS: 0.4,
+        lineErrorM: 0.15,
+        throttleNoise: 0.01,
+        brakeBiasM: 0,
+        highSpeedFear: 0,
+      },
+    },
+  },
+
   autopilot: {
     lookAhead: 14,
     targetSpeedKmh: 120,
@@ -539,10 +856,12 @@ export const TUNING = {
     goBannerSeconds: 0.8, // "GO!" stays up this long after the start
     finishDelaySeconds: 4, // player finished -> onFinished (scoreboard) after this
     coolDownSpeedFactor: 0.6, // cool-down autopilot speed after the finish, x autopilot target speed
-    // Start grid (Track.gridSpot): slot 0 is the pole (map.spawn), the rest are staggered two-wide behind it.
+    // Start grid (Track.gridSpot, 2+ racers; one racer starts at map.spawn): two cars per row, behind the spawn.
+    // Sized for the biggest class (Bulwark, 2.0 x 4.8 m) on the narrowest road.
     grid: {
-      rowSpacing: 8, // m between rows
-      lateralOffset: 3, // m left/right of the pole's lateral position
+      rowSpacing: 8, // m between rows (>= max car length 4.8 + 2.5)
+      lateralOffset: 1.8, // m left/right of the spawn lateral (>= max half width 1.0 + 0.6 gap; 1.6 m between cars)
+      stagger: 4, // m the right-hand car of each row sits further back (half a row)
     },
     botSpeedStep: 0.04, // browser ?racers=N: each further bot targets this fraction less autopilot speed
     // Checkpoint gates (src/race/Checkpoints.ts)

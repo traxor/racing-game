@@ -1,6 +1,8 @@
 // Scenario file format (scenarios/offline/*.json, scenarios/online/*.json): the contract between the sandbox UI
 // (records and saves them), the ScenarioRunner (plays them) and the headless runners (npm run sim / netsim).
 // JSON-serializable and DOM-free. Owned by the lead: implementers code against it, they do not change it.
+import { BOT_DIFFICULTIES, isBotDifficulty } from "../ai/types";
+import type { BotDifficulty } from "../ai/types";
 import type { DebugSnapshot, InputState, ItemId } from "../types";
 import { isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -24,17 +26,21 @@ export interface LinkSpec {
  * How a racer is driven.
  * - viewer: the person in the browser (keyboard/gamepad). Headless runs treat it as idle. At most one.
  * - autopilot: the waypoint autopilot at speedKmh.
+ * - ai: the racing-line bot (src/ai) at `difficulty` (default medium). Online it is a server bot (setBots): all online
+ *   ai racers share one difficulty, come last, and keep only their count (name/class/paint/grid slot are the server's).
  * - idle: neutral input (parked on the grid unless a step moves it).
  * - script: neutral until "input" steps drive it.
  * Online, every racer is a protocol client: the viewer is the browser, the others are bot clients.
  */
-export type DriverKind = "viewer" | "autopilot" | "idle" | "script";
+export type DriverKind = "viewer" | "autopilot" | "ai" | "idle" | "script";
 
 export interface ScenarioRacer {
   name: string;
   driver: DriverKind;
   /** autopilot only. Default TUNING.autopilot.targetSpeedKmh. */
   speedKmh?: number;
+  /** ai only. Default "medium". */
+  difficulty?: BotDifficulty;
   /** The car class (src/vehicle/CarClass.ts). Absent = Striker. */
   carClass?: CarClassId;
   /** online only: this client's link. Default: no added delay. */
@@ -107,6 +113,8 @@ export interface ScenarioDef {
   dummies?: boolean;
   /** offline: rng seed for reset(). Default the session's. */
   seed?: number;
+  /** offline: seed of the start-grid order (2+ racers). Absent: racer i starts in slot i. */
+  gridSeed?: number;
   /** 1..8 racers, grid order. */
   racers: ScenarioRacer[];
   /** Seconds of race time. The run ends here, or earlier once every racer has finished. */
@@ -151,6 +159,8 @@ export interface ServerProbe {
   /** Average / max wall-clock ms one server tick took. */
   tickMsAvg: number;
   tickMsMax: number;
+  /** Average ms per tick all AI bots' brains cost together (0 without bots). */
+  botMsPerTick?: number;
   /** Bytes of the last snapshot message. */
   snapshotBytes: number;
   /** Clients currently connected. */
@@ -200,16 +210,16 @@ export function probeRaceTime(p: ScenarioProbe): number {
 /** Commands a client may send a server started with --debug, from a loopback address only. */
 export type DebugCommand =
   | TargetCommand
-  /** Spawn an in-process bot client (it joins the lobby, or waits for the next race). */
+  /** Spawn an in-process protocol test client (it joins the lobby, or waits for the next race). Not the server-side AI bots (protocol "setBots"). */
   | {
-      do: "addBot";
+      do: "addClientBot";
       name: string;
-      driver: Exclude<DriverKind, "viewer">;
+      driver: Exclude<DriverKind, "viewer" | "ai">;
       speedKmh?: number;
       carClass?: CarClassId;
       link?: LinkSpec;
     }
-  | { do: "removeBot"; name: string }
+  | { do: "removeClientBot"; name: string }
   /** Reply carries the server's ScenarioProbe (net: the bots' own probes; the asking client fills its own). */
   | { do: "probe" };
 
@@ -252,7 +262,7 @@ export function evalCheck(c: ScenarioCheck, v: unknown): boolean {
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
-const DRIVERS: readonly DriverKind[] = ["viewer", "autopilot", "idle", "script"];
+const DRIVERS: readonly DriverKind[] = ["viewer", "autopilot", "ai", "idle", "script"];
 const OPS: readonly CheckOp[] = ["<", "<=", ">", ">=", "==", "!=", "between"];
 const ONLINE_ONLY = new Set(["link", "silence", "stall", "disconnect"]);
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -288,6 +298,8 @@ export function validateScenario(json: unknown): ScenarioDef {
   if (typeof d.map !== "string") err("map: a map id");
   if (d.laps !== undefined && !(isNum(d.laps) && Number.isInteger(d.laps) && d.laps >= 1 && d.laps <= 20))
     err("laps: 1..20");
+  if (d.gridSeed !== undefined && !(isNum(d.gridSeed) && Number.isInteger(d.gridSeed) && d.gridSeed >= 0))
+    err("gridSeed: a non-negative integer");
   if (!isNum(d.duration) || d.duration <= 0 || d.duration > 1800) err("duration: 0..1800 s");
   const racers = Array.isArray(d.racers) ? d.racers : [];
   if (!Array.isArray(d.racers) || racers.length < 1 || racers.length > 8) err("racers: 1..8");
@@ -298,12 +310,31 @@ export function validateScenario(json: unknown): ScenarioDef {
       return;
     }
     if (r.driver === "viewer") viewers++;
+    if (r.difficulty !== undefined && !(r.driver === "ai" && isBotDifficulty(r.difficulty)))
+      err(`racers.${i}.difficulty: ${BOT_DIFFICULTIES.join("|")}, ai drivers only`);
     if (r.speedKmh !== undefined && !(isNum(r.speedKmh) && r.speedKmh > 0 && r.speedKmh <= 400))
       err(`racers.${i}.speedKmh`);
     if (r.carClass !== undefined && !isCarClassId(r.carClass)) err(`racers.${i}.carClass: unknown car class`);
     if (r.link !== undefined && !validLink(r.link)) err(`racers.${i}.link`);
   });
   if (viewers > 1) err("racers: at most one viewer");
+  if (d.mode === "online") {
+    // Online, ai racers are the server's bots (protocol setBots): one count and one difficulty for all of them, seated
+    // after the protocol clients. Their names, classes and paints are the server's picks and their start-grid slots
+    // are shuffled by the server, so racer indices follow the server order: clients first, then bots.
+    const isAi = (r: unknown): boolean => isObj(r) && r.driver === "ai";
+    const firstAi = racers.findIndex(isAi);
+    if (firstAi === 0) err('racers.0: online, the first racer is the browser/host and cannot be an "ai" bot');
+    else if (firstAi > 0) {
+      if (racers.slice(firstAi).some((r) => !isAi(r)))
+        err('racers: online "ai" racers must come after all other racers');
+      const diffs = new Set(
+        racers.filter(isAi).map((r) => (isObj(r) && isBotDifficulty(r.difficulty) ? r.difficulty : "medium")),
+      );
+      if (diffs.size > 1)
+        err('racers: online "ai" racers share one difficulty (the server has a single setBots difficulty)');
+    }
+  }
   const steps = Array.isArray(d.steps) ? d.steps : [];
   if (!Array.isArray(d.steps)) err("steps: an array");
   steps.forEach((s, i) => {

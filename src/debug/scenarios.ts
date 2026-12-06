@@ -7,6 +7,7 @@ import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { TrackSpline } from "../track/TrackSpline";
 import type { DebugApi, DebugSnapshot, RacerSpec } from "../types";
+import { gridOrder } from "../race/grid";
 import { stateDivergence } from "../vehicle/CarState";
 import type { CarState } from "../vehicle/CarState";
 
@@ -41,11 +42,12 @@ class Recorder {
 type ScenarioFn = (d: DebugApi, r: Recorder) => void;
 /** A bare function runs on the default map with the default racers (one local racer); the object form picks a
  *  map and/or the session's racers (the runner makes one session per map + racers group). */
-type Scenario = ScenarioFn | { map?: string; racers?: readonly RacerSpec[]; run: ScenarioFn };
+type Scenario = ScenarioFn | { map?: string; racers?: readonly RacerSpec[]; gridSeed?: number; run: ScenarioFn };
 
 export const DEFAULT_SCENARIO_MAP = "test-oval";
 const mapOf = (s: Scenario): string => (typeof s === "function" ? undefined : s.map) ?? DEFAULT_SCENARIO_MAP;
 const racersOf = (s: Scenario): readonly RacerSpec[] | undefined => (typeof s === "function" ? undefined : s.racers);
+const gridSeedOf = (s: Scenario): number | undefined => (typeof s === "function" ? undefined : s.gridSeed);
 const fnOf = (s: Scenario): ScenarioFn => (typeof s === "function" ? s : s.run);
 
 /** One session the scenarios share: a map and the racers it is created with (undefined = default racers). */
@@ -53,8 +55,11 @@ export interface ScenarioGroup {
   key: string;
   mapId: string;
   racers?: readonly RacerSpec[];
+  /** RaceSessionOptions.gridSeed of the group's session. */
+  gridSeed?: number;
 }
-const groupKey = (mapId: string, racers?: readonly RacerSpec[]): string => `${mapId}|${racers ? JSON.stringify(racers) : ""}`;
+const groupKey = (mapId: string, racers?: readonly RacerSpec[], gridSeed?: number): string =>
+  `${mapId}|${racers ? JSON.stringify(racers) : ""}|${gridSeed ?? ""}`;
 
 // Racer line-ups for the multi-racer scenarios
 const EXT2: readonly RacerSpec[] = [
@@ -65,6 +70,12 @@ const AUTO2: readonly RacerSpec[] = [
   { name: "A", control: "autopilot", autopilotSpeedKmh: 120 },
   { name: "B", control: "autopilot", autopilotSpeedKmh: 110 },
 ];
+const EXT8_BULWARK: readonly RacerSpec[] = Array.from({ length: 8 }, (_, i): RacerSpec => ({
+  name: `G${i + 1}`,
+  control: "external",
+  carClass: "bulwark",
+}));
+const GRID_SEED = 20240607;
 const dist2 = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0]! - b[0]!, a[2]! - b[2]!);
 
 const T = TUNING;
@@ -333,7 +344,12 @@ const scenarios: Record<string, Scenario> = {
     r.equal("other dummies untouched", end.dummies[1].hitCount + end.dummies[2].hitCount, 0);
     r.equal("player not hit", end.player.hitCount, 0);
     // the blast costs missileDamage; landing after being thrown may add a little impact damage
-    r.range("dummy health after the hit", end.dummies[0].health, T.damage.maxHealth - T.damage.missileDamage - 25, T.damage.maxHealth - T.damage.missileDamage + 1e-6);
+    r.range(
+      "dummy health after the hit",
+      end.dummies[0].health,
+      T.damage.maxHealth - T.damage.missileDamage - 25,
+      T.damage.maxHealth - T.damage.missileDamage + 1e-6,
+    );
     r.equal("player health untouched", end.player.health, T.damage.maxHealth);
     r.equal("never more than one missile", maxWeapons, 1);
     r.equal("weapons cleaned up", end.weapons, 0);
@@ -381,7 +397,8 @@ const scenarios: Record<string, Scenario> = {
     const contours = d.track().boundary;
     r.range("boundary contours", contours.length, 1, 4);
     let worst = 0;
-    for (const c of contours) for (const p of c) worst = Math.max(worst, Math.abs(d.track().distanceToRoad(p.x, p.z) - D));
+    for (const c of contours)
+      for (const p of c) worst = Math.max(worst, Math.abs(d.track().distanceToRoad(p.x, p.z) - D));
     r.range("boundary points lie at the boundary distance (max error m)", worst, 0, 3);
     r.equal("no obstacles on the oval", d.track().obstacles.length, 0);
   },
@@ -497,7 +514,12 @@ const scenarios: Record<string, Scenario> = {
       d.setInput({ throttle: 1 });
       const e = d.advance(2);
       d.setInput(null);
-      r.range("repeated last input == held input (speed diff km/h)", Math.abs(c.racers[0]!.speedKmh - e.racers[0]!.speedKmh), 0, 1e-6);
+      r.range(
+        "repeated last input == held input (speed diff km/h)",
+        Math.abs(c.racers[0]!.speedKmh - e.racers[0]!.speedKmh),
+        0,
+        1e-6,
+      );
       r.range("racer A accelerated km/h", c.racers[0]!.speedKmh, 50, 120);
       d.reset();
     },
@@ -522,7 +544,12 @@ const scenarios: Record<string, Scenario> = {
       s = d.advance(T.damage.wreckSeconds + 0.3);
       r.equal("racer B respawned", s.racers[1]!.wrecked, false);
       r.range("racer B full health", s.racers[1]!.health, T.damage.maxHealth, T.damage.maxHealth);
-      r.range("racer B at its last passed gate m", Math.hypot(s.racers[1]!.pos[0] - gate.x, s.racers[1]!.pos[2] - gate.z), 0, 8);
+      r.range(
+        "racer B at its last passed gate m",
+        Math.hypot(s.racers[1]!.pos[0] - gate.x, s.racers[1]!.pos[2] - gate.z),
+        0,
+        8,
+      );
       r.equal("racer B lap state kept (next checkpoint)", s.racers[1]!.nextCheckpoint, 2);
       r.range("racer A health", s.racers[0]!.health, T.damage.maxHealth - 10, T.damage.maxHealth);
       r.range("racer A still driving km/h", s.racers[0]!.speedKmh, 40, 200);
@@ -548,7 +575,12 @@ const scenarios: Record<string, Scenario> = {
       s = d.advance(2.5);
       r.equal("racer A hit", s.racers[0]!.hitCount, 1);
       const max = T.damage.maxHealth;
-      r.range("racer A health after the hit", s.racers[0]!.health, max - T.damage.missileDamage - 25, max - T.damage.missileDamage);
+      r.range(
+        "racer A health after the hit",
+        s.racers[0]!.health,
+        max - T.damage.missileDamage - 25,
+        max - T.damage.missileDamage,
+      );
       r.range("racer B untouched (health)", s.racers[1]!.health, max, max);
       r.equal("racer A's item untouched", s.racers[0]!.heldItem, null);
       d.reset();
@@ -890,7 +922,12 @@ function autopilotLap(mapId: string, minTime: number, maxTime: number): Scenario
     r.range("worst backwards progress step (fraction of a lap)", backwards, -0.0005, 0);
     r.range("cumulative progress over the lap (laps)", cum, 0.9, 1.1);
     r.equal("laps", d.snapshot().lap, 1);
-    r.range("no damage on a clean lap (health)", d.snapshot().player.health, T.damage.maxHealth - 1, T.damage.maxHealth);
+    r.range(
+      "no damage on a clean lap (health)",
+      d.snapshot().player.health,
+      T.damage.maxHealth - 1,
+      T.damage.maxHealth,
+    );
   };
 }
 
@@ -953,7 +990,12 @@ function boundaryHill(mapId: string): ScenarioFn {
     r.range("furthest distance from the road edge m", worst, 0, D + 3);
     r.range("min final upY (flip recovery may run)", minFinalUp, -1, 1); // informational
     const t = d.track();
-    r.range("gates besides the start line (a handful)", t.checkpoints.length - 1, T.race.checkpoints.minGates, T.race.checkpoints.maxGates);
+    r.range(
+      "gates besides the start line (a handful)",
+      t.checkpoints.length - 1,
+      T.race.checkpoints.minGates,
+      T.race.checkpoints.maxGates,
+    );
     r.equal("gate 0 at the start line", t.checkpoints[0]?.distance, 0);
     let gap = 0;
     for (let i = 0; i < t.checkpoints.length; i++) {
@@ -1090,7 +1132,12 @@ function lakeWreck(mapId: string): ScenarioFn {
     d.setInput(null);
     r.range("drove into the water (max depth m)", maxDepth, T.damage.water.damageDepth, 50);
     r.range("health ran out", minHealth, 0, 0);
-    r.range("wreck -> respawn delay s", respawnedAt - wreckedAt, T.damage.wreckSeconds - 2 * DT, T.damage.wreckSeconds + 2 * DT);
+    r.range(
+      "wreck -> respawn delay s",
+      respawnedAt - wreckedAt,
+      T.damage.wreckSeconds - 2 * DT,
+      T.damage.wreckSeconds + 2 * DT,
+    );
     r.range("full health after respawn", s.player.health, T.damage.maxHealth, T.damage.maxHealth);
     r.range("respawned on dry land (depth m)", s.player.waterDepth, 0, 0);
     const spots = [...t.checkpoints.map((g) => [g.x, g.z] as const), [t.spawn.position.x, t.spawn.position.z] as const];
@@ -1099,7 +1146,42 @@ function lakeWreck(mapId: string): ScenarioFn {
   };
 }
 
+// Three "ai" bots (different classes and difficulties) on the oval: every one laps, none wrecks, and a second run
+// from reset gives (nearly) the same positions (bots draw only from their own seeded RNG).
+const AI3: readonly RacerSpec[] = [
+  { name: "A", control: "ai", carClass: "striker", ai: { difficulty: "expert" } },
+  { name: "B", control: "ai", carClass: "wasp", ai: { difficulty: "medium" } },
+  { name: "C", control: "ai", carClass: "lance", ai: { difficulty: "easy" } },
+];
+
+function aiRacersLap(d: DebugApi, r: Recorder): void {
+  const lapRun = (): DebugSnapshot => {
+    d.reset({ laps: 3 });
+    let wrecks = 0;
+    const s = run(d, 40, (x) => void (wrecks += x.racers.filter((c) => c.wrecked).length), 0.5);
+    r.equal("no bot wrecked during the run", wrecks, 0);
+    return s;
+  };
+  const s1 = lapRun();
+  r.equal("racers", s1.racers.length, 3);
+  for (const c of s1.racers) {
+    r.equal(`${c.name} is an ai racer`, c.control, "ai");
+    r.range(`${c.name} laps after 40 s`, c.lap, 1, 3);
+    r.equal(`${c.name} not wrecked`, c.wrecked, false);
+    r.equal(`${c.name} has a bot debug view`, c.ai !== undefined, true);
+  }
+  const s2 = lapRun();
+  // reset() is not bit-exact over 40 s of racing (Havok contact state), like the `determinism` scenario: a few metres
+  // would still be a different race, so the bound is tight relative to the lap.
+  s1.racers.forEach((c, i) => {
+    r.range(`${c.name} position difference between runs m`, dist2(c.pos, s2.racers[i]!.pos), 0, 1.5);
+    r.equal(`${c.name} same lap count`, s2.racers[i]!.lap, c.lap);
+  });
+  d.reset();
+}
+
 Object.assign(scenarios, {
+  aiRacersLap: { racers: AI3, run: aiRacersLap },
   twoRacersLap: { racers: AUTO2, run: twoRacersLap(120) },
   pinewoodTwoRacersLap: { map: PINE, racers: AUTO2, run: twoRacersLap(320) },
   pinewoodSpawn: { map: PINE, run: spawnGrounded(PINE) },
@@ -1208,7 +1290,12 @@ Object.assign(scenarios, {
     r.range("raceTime 1 s into the countdown", s.raceTime, 0, 0);
     s = d.advance(T.race.countdownSeconds);
     r.range("raceTime 1 s after GO", s.raceTime, 1 - 2 * DT, 1 + 2 * DT);
-    r.range("sim time = countdown + raceTime", s.time - s.raceTime, T.race.countdownSeconds - 2 * DT, T.race.countdownSeconds + 2 * DT);
+    r.range(
+      "sim time = countdown + raceTime",
+      s.time - s.raceTime,
+      T.race.countdownSeconds - 2 * DT,
+      T.race.countdownSeconds + 2 * DT,
+    );
     r.equal("no lap counted", s.lap, 0);
     r.equal("totalLaps = session laps", s.totalLaps, getMap(DEFAULT_SCENARIO_MAP)!.defaultLaps);
   },
@@ -1242,7 +1329,11 @@ Object.assign(scenarios, {
     r.equal("player gap", res.standings[0]?.gap, "");
     r.equal("player name", res.standings[0]?.name, "You");
     r.equal("positions 1..n in order", res.standings.map((x) => x.position).join(","), "1,2,3,4");
-    r.equal("dummies DNF", res.standings.slice(1).every((x) => !x.finished && x.gap === "DNF" && x.totalTime === null), true);
+    r.equal(
+      "dummies DNF",
+      res.standings.slice(1).every((x) => !x.finished && x.gap === "DNF" && x.totalTime === null),
+      true,
+    );
     r.equal("dummy names unique and not 'You'", new Set(res.standings.map((x) => x.name)).size, 4);
     const b = finishRace(d, true);
     r.range("deterministic total time (delta s)", Math.abs((b.result?.totalTime ?? -1) - res.totalTime), 0, 1e-9);
@@ -1272,7 +1363,11 @@ Object.assign(scenarios, {
     const better = submitResult(store, res(95, 31));
     r.equal("better: new record", better.isNewRecord, true);
     r.equal("better: previous best lap", better.previousBestLap, 29);
-    r.equal("stored", JSON.stringify(getRecord(store, "m", 3)), JSON.stringify({ bestTotal: 95, bestLap: 29, bestClass: "striker" }));
+    r.equal(
+      "stored",
+      JSON.stringify(getRecord(store, "m", 3)),
+      JSON.stringify({ bestTotal: 95, bestLap: 29, bestClass: "striker" }),
+    );
     r.equal("other lap count separate", getRecord(store, "m", 1), null);
     store.setItem(RECORDS_STORAGE_KEY, "{not json");
     r.equal("corrupt storage -> no record", getRecord(store, "m", 3), null);
@@ -1375,7 +1470,8 @@ function circle(d: DebugApi, rearPct: number, kmh: number, steer: number) {
   return { latAcc, yaw, maxSlip, minUp };
 }
 
-const sumParts = (p: Record<string, number>, keys: readonly string[]): number => keys.reduce((a, k) => a + (p[k] ?? 0), 0);
+const sumParts = (p: Record<string, number>, keys: readonly string[]): number =>
+  keys.reduce((a, k) => a + (p[k] ?? 0), 0);
 
 /** Autopilot drives one lap with every part at 90 (engine too): no wreck, no stalling. */
 function damagedLap(maxTime: number): ScenarioFn {
@@ -1437,7 +1533,8 @@ function driveIntoLake(d: DebugApi, mapId: string) {
   let engineBeforeWet = 0;
   for (let time = 0; time < 12; time += DT) {
     const s = d.advance(DT);
-    if (s.player.waterDepth <= T.damage.water.damageDepth) engineBeforeWet = Math.max(engineBeforeWet, s.player.damage.engine);
+    if (s.player.waterDepth <= T.damage.water.damageDepth)
+      engineBeforeWet = Math.max(engineBeforeWet, s.player.damage.engine);
     maxEngine = Math.max(maxEngine, s.player.damage.engine);
     if (!wrecked && s.player.wrecked) {
       wrecked = true;
@@ -1688,16 +1785,93 @@ const damageScenarios: Record<string, Scenario> = {
     d.setDamage("all", 0);
     d.setCarState(0, saved);
     const dm = d.snapshot().player.damage;
-    r.equal("restored parts", JSON.stringify([dm.fl, dm.fr, dm.rl, dm.rr, dm.front, dm.rear, dm.engine]), JSON.stringify(saved.hp.parts));
+    r.equal(
+      "restored parts",
+      JSON.stringify([dm.fl, dm.fr, dm.rl, dm.rr, dm.front, dm.rear, dm.engine]),
+      JSON.stringify(saved.hp.parts),
+    );
     d.reset();
   },
 };
 Object.assign(scenarios, damageScenarios);
 
+// Start grid: eight Bulwarks (the biggest class) parked on the two-wide grid sit still, untouched, for 2 s.
+// (During the countdown, like in a real race. Pinewood's start straight slopes ~3% and curves: the parking hold is a
+// velocity spring, so the back rows creep ~0.1 m in 2 s there; hence its looser drift limit.)
+const gridAtRest =
+  (maxDriftM = 0.05): ScenarioFn =>
+  (d, r) => {
+    d.reset({ countdown: true });
+    const t = d.track();
+    const start = d.snapshot().racers;
+    const before = start.map((c) => [c.pos[0], c.pos[2]] as const);
+    const spots = Array.from({ length: 8 }, (_, i) => t.gridSpot(i, 8).position);
+    r.range(
+      "spawn within 0.15 m of its grid slot (max m)",
+      Math.max(...before.map((p, i) => Math.hypot(p[0] - spots[i]!.x, p[1] - spots[i]!.z))),
+      0,
+      0.15,
+    );
+    const s = d.advance(2);
+    r.equal("eight racers", s.racers.length, 8);
+    r.equal(
+      "no car-car contacts (hitCount sum)",
+      s.racers.reduce((a, c) => a + c.hitCount, 0),
+      0,
+    );
+    r.equal(
+      "no HP lost",
+      s.racers.every((c, i) => c.health === start[i]!.health),
+      true,
+    );
+    const moved = s.racers.map((c, i) => Math.hypot(c.pos[0] - before[i]![0], c.pos[2] - before[i]![1]));
+    r.range("max horizontal drift in 2 s (m)", Math.max(...moved), 0, maxDriftM);
+    r.equal(
+      "none wrecked",
+      s.racers.some((c) => c.wrecked),
+      false,
+    );
+  };
+
+// Start grid: with a gridSeed, racer i starts in slot gridOrder(8, seed)[i], also after reset().
+const gridSeeded = (): ScenarioFn => (d, r) => {
+  const order = gridOrder(8, GRID_SEED);
+  r.equal(
+    "the seed shuffles the grid",
+    order.some((slot, i) => slot !== i),
+    true,
+  );
+  for (const pass of ["initial", "after a drive and reset()"]) {
+    d.reset();
+    if (pass !== "initial") {
+      d.advance(0.5);
+      d.reset();
+    }
+    const t = d.track();
+    const s = d.snapshot();
+    const err = Math.max(
+      ...s.racers.map((c, i) => {
+        const p = t.gridSpot(order[i]!, 8).position;
+        return Math.hypot(c.pos[0] - p.x, c.pos[2] - p.z);
+      }),
+    );
+    r.range(`racers in the gridOrder slots, ${pass} (max error m)`, err, 0, 0.15);
+  }
+};
+
+Object.assign(scenarios, {
+  testOvalGridAtRest: { racers: EXT8_BULWARK, run: gridAtRest() },
+  pinewoodGridAtRest: { map: PINE, racers: EXT8_BULWARK, run: gridAtRest(0.25) },
+  canyonGridAtRest: { map: CANYON, racers: EXT8_BULWARK, run: gridAtRest() },
+  testOvalGridSeeded: { racers: EXT8_BULWARK, gridSeed: GRID_SEED, run: gridSeeded() },
+  pinewoodGridSeeded: { map: PINE, racers: EXT8_BULWARK, gridSeed: GRID_SEED, run: gridSeeded() },
+});
+
 export const SCENARIO_NAMES = Object.keys(scenarios);
 
 /** Runs all scenarios (or those whose name contains `filter`). Leaves the game reset. */
-const matches = (name: string, filter?: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
+const matches = (name: string, filter?: string): boolean =>
+  !filter || name.toLowerCase().includes(filter.toLowerCase());
 
 /** The sessions the scenarios matching `filter` need (the headless runner makes one session per group). */
 export function scenarioGroups(filter?: string): ScenarioGroup[] {
@@ -1706,8 +1880,9 @@ export function scenarioGroups(filter?: string): ScenarioGroup[] {
     if (!matches(name, filter)) continue;
     const mapId = mapOf(sc);
     const racers = racersOf(sc);
-    const key = groupKey(mapId, racers);
-    if (!groups.has(key)) groups.set(key, { key, mapId, racers });
+    const gridSeed = gridSeedOf(sc);
+    const key = groupKey(mapId, racers, gridSeed);
+    if (!groups.has(key)) groups.set(key, { key, mapId, racers, gridSeed });
   }
   return [...groups.values()];
 }
@@ -1718,7 +1893,7 @@ export function runScenarios(d: DebugApi, filter?: string, group?: ScenarioGroup
   const results: ScenarioResult[] = [];
   const key = group?.key ?? groupKey(d.snapshot().mapId, undefined);
   for (const [name, sc] of Object.entries(scenarios)) {
-    if (!matches(name, filter) || groupKey(mapOf(sc), racersOf(sc)) !== key) continue;
+    if (!matches(name, filter) || groupKey(mapOf(sc), racersOf(sc), gridSeedOf(sc)) !== key) continue;
     const fn = fnOf(sc);
     const rec = new Recorder();
     let error: string | undefined;

@@ -5,6 +5,7 @@ import { TUNING } from "../config/tuning";
 import type { BoostPad } from "../pickups/BoostPad";
 import type { PickupBox } from "../pickups/PickupBox";
 import type { TrackLayout } from "../track/TrackLayout";
+import type { BotDebug } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
 import type {
   CarSnapshot,
@@ -42,6 +43,7 @@ export interface DebugHost {
     nextCheckpoint: number;
     position: number;
     finished: boolean;
+    ai?: BotDebug;
   };
   checkpointCount(): number;
   /** Racer 0's gate warnings. */

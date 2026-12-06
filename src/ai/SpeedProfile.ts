@@ -1,0 +1,178 @@
+// Per-class speed profile along the racing line, as precomputed data: corner limit, a forward pass with the car's real
+// acceleration (engine, drag, rolling resistance, the speed limiter, slope) and a backward pass with its braking (with a
+// friction-circle reduction in corners), both round the closed loop. The longitudinal model mirrors
+// vehicle/RaycastVehicle.ts: drive = min(engineForce, drag + roll + mass * limiterGain * (limit - v)), the net force is
+// drive - drag - roll, brakes are brakeForce, gravity acts along the slope.
+import { TUNING } from "../config/tuning";
+import type { CarSpec } from "../vehicle/CarClass";
+import type { RacingLine } from "./RacingLine";
+
+const G = Math.abs(TUNING.sim.gravity);
+
+export interface LongitudinalModel {
+  /** Net acceleration (m/s^2) at speed v (m/s) on a slope with sin(theta) = `slope` (+ = uphill), full throttle. */
+  accel(v: number, slope: number): number;
+  /** Peak braking deceleration of the brakes alone, brakeForce / mass (m/s^2). */
+  readonly brakeDecel: number;
+  /** Total deceleration (m/s^2, > 0) at speed v with the brakes fully on: brakes + drag + rolling resistance + slope. */
+  brake(v: number, slope: number): number;
+  /** The physical top speed on flat ground (m/s): spec.maxSpeedKmh. */
+  readonly topSpeed: number;
+}
+
+/** The car's longitudinal behaviour (undamaged, on asphalt, no boost). */
+export function longitudinalModel(spec: CarSpec): LongitudinalModel {
+  const m = spec.mass;
+  const topSpeed = spec.maxSpeedKmh / 3.6;
+  const resist = (v: number): number =>
+    spec.airDrag * v * v + spec.rollingResistance * (m * G + spec.downforce * v * v);
+  return {
+    topSpeed,
+    brakeDecel: spec.brakeForce / m,
+    accel(v, slope) {
+      const f = resist(v);
+      const drive = Math.min(spec.engineForce, Math.max(0, f + m * spec.limiterGain * (topSpeed - v)));
+      return (drive - f) / m - G * slope;
+    },
+    brake(v, slope) {
+      return (spec.brakeForce + resist(v)) / m + G * slope;
+    },
+  };
+}
+
+interface Steps {
+  /** Distance travelled from waypoint i to i+1 (m, along the slope). */
+  readonly ds: Float64Array;
+  /** sin(theta) of that segment, + = uphill. */
+  readonly slope: Float64Array;
+}
+
+const stepCache = new WeakMap<RacingLine, Steps>();
+
+/** Segment lengths and slopes of the line (segment i runs from waypoint i to i+1, wrapping). */
+export function lineSteps(line: RacingLine): Steps {
+  let st = stepCache.get(line);
+  if (!st) {
+    const n = line.n;
+    const ds = new Float64Array(n);
+    const slope = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const dh = Math.hypot(line.x[j]! - line.x[i]!, line.z[j]! - line.z[i]!);
+      const dy = line.y[j]! - line.y[i]!;
+      ds[i] = Math.hypot(dh, dy);
+      slope[i] = ds[i]! > 1e-9 ? dy / ds[i]! : 0;
+    }
+    st = { ds, slope };
+    stepCache.set(line, st);
+  }
+  return st;
+}
+
+/** Braking deceleration available with the friction circle: brake * sqrt(1 - (v^2 |k| / aLat)^2), at least 0.3 of it. */
+export function brakeAvailable(brake: number, v: number, kappa: number, aLat: number): number {
+  const u = Math.min(1, (v * v * Math.abs(kappa)) / aLat);
+  return brake * Math.max(0.3, Math.sqrt(1 - u * u));
+}
+
+/**
+ * Lateral acceleration (m/s^2) a driver of nominal budget `aLat` will use at speed v: the budget, less `fear` of it at
+ * top speed (a person commits less in fast corners; a straight has no corner, so top speed is never capped). The
+ * reduction ramps in linearly from `fearOnset` x top speed.
+ */
+export function cornerBudget(aLat: number, fear: number, v: number, topSpeed: number): number {
+  if (fear <= 0) return aLat;
+  const v0 = TUNING.ai.control.fearOnset * topSpeed;
+  const x = Math.min(1, Math.max(0, (v - v0) / Math.max(topSpeed - v0, 1e-6)));
+  return aLat * (1 - fear * Math.pow(x, TUNING.ai.control.fearCurve));
+}
+
+/** The speed (m/s) at which a corner of curvature k is taken: v^2 k = cornerBudget(v), by bisection (monotone). */
+function cornerSpeed(k: number, aLat: number, fear: number, topSpeed: number): number {
+  if (k < 1e-6) return topSpeed;
+  if (fear <= 0) return Math.min(topSpeed, Math.sqrt(aLat / k));
+  if (topSpeed * topSpeed * k <= cornerBudget(aLat, fear, topSpeed, topSpeed)) return topSpeed;
+  let lo = 0;
+  let hi = topSpeed;
+  for (let i = 0; i < 40; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (mid * mid * k > cornerBudget(aLat, fear, mid, topSpeed)) hi = mid;
+    else lo = mid;
+  }
+  return lo;
+}
+
+const profiles = new WeakMap<RacingLine, Map<string, Float64Array>>();
+
+/**
+ * Target speed (m/s) at each waypoint of the line for a car of `spec` that corners at `aLat` m/s^2 (already scaled by
+ * skill) and loses `fear` of it at top speed (see cornerBudget): cached per (line, class, aLat rounded to 0.01, fear
+ * rounded to 0.01).
+ */
+export function speedProfile(line: RacingLine, spec: CarSpec, aLat: number, fear = 0): Float64Array {
+  const a = Math.round(aLat * 100) / 100;
+  const f = Math.round(fear * 100) / 100;
+  const key = `${spec.classId}|${a}|${f}|${TUNING.ai.control.fearCurve}|${TUNING.ai.control.fearOnset}`;
+  let perLine = profiles.get(line);
+  if (!perLine) {
+    perLine = new Map<string, Float64Array>();
+    profiles.set(line, perLine);
+  }
+  let prof = perLine.get(key);
+  if (!prof) {
+    prof = computeSpeedProfile(line, spec, a, f);
+    perLine.set(key, prof);
+  }
+  return prof;
+}
+
+export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: number, fear = 0): Float64Array {
+  const n = line.n;
+  const model = longitudinalModel(spec);
+  const { ds, slope } = lineSteps(line);
+  const v = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    v[i] = cornerSpeed(Math.abs(line.kappa[i]!), aLat, fear, model.topSpeed);
+  }
+  // alternate the passes (two laps each settle the wrap) until nothing moves: lowering a value in the backward pass
+  // can break an acceleration pair on a steep climb, and the forward pass then restores it
+  for (let round = 0; round < 50; round++) {
+    let moved = 0;
+    for (let i = 0; i < 2 * n; i++) {
+      const p = i % n;
+      const q = (p + 1) % n;
+      const a = model.accel(v[p]!, slope[p]!);
+      const lim = Math.sqrt(Math.max(0, v[p]! * v[p]! + 2 * a * ds[p]!));
+      if (lim < v[q]!) {
+        moved = Math.max(moved, v[q]! - lim);
+        v[q] = lim;
+      }
+    }
+    for (let i = 2 * n - 1; i >= 0; i--) {
+      const p = i % n;
+      const q = (p + 1) % n;
+      const b = brakeAvailable(
+        model.brake(v[q]!, slope[p]!),
+        v[q]!,
+        line.kappa[q]!,
+        cornerBudget(aLat, fear, v[q]!, model.topSpeed),
+      );
+      const lim = Math.sqrt(v[q]! * v[q]! + 2 * b * ds[p]!);
+      if (lim < v[p]!) {
+        moved = Math.max(moved, v[p]! - lim);
+        v[p] = lim;
+      }
+    }
+    if (moved < 1e-12) break;
+  }
+  return v;
+}
+
+/** Lap time (s) of the profile: the sum of ds / mean speed of each segment. */
+export function predictedLapTime(line: RacingLine, profile: Float64Array): number {
+  const n = line.n;
+  const { ds } = lineSteps(line);
+  let t = 0;
+  for (let i = 0; i < n; i++) t += ds[i]! / (0.5 * (profile[i]! + profile[(i + 1) % n]!));
+  return t;
+}

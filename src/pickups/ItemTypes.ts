@@ -26,7 +26,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
 
 export function rollItem(ctx: GameContext, car: Car): ItemId {
   const pos = ctx.racePosition(car);
-  const total = ctx.cars.length;
+  let total = 0; // racers only: parked dummies take no race position
+  for (const c of ctx.cars) if (c.role === "racer") total++;
   const defs = Object.values(ITEMS);
   const weights = defs.map((d) => Math.max(0, d.weight(pos, total)));
   const sum = weights.reduce((a, b) => a + b, 0);

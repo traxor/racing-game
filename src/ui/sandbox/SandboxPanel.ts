@@ -5,6 +5,7 @@
 import type { App } from "../../app/App";
 import type { CameraMode, SandboxController } from "../../app/SandboxController";
 import { describeStep, isTyping, savedThisSession } from "../../app/SandboxController";
+import { BOT_DIFFICULTIES } from "../../ai/types";
 import { CAR_CLASSES, DEFAULT_CAR_CLASS } from "../../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../../vehicle/Damage";
 import type { DamagePart } from "../../vehicle/Damage";
@@ -20,7 +21,7 @@ type Child = Node | string | null | undefined | false;
 const el = (tag: keyof HTMLElementTagNameMap, cls: string, ...kids: Child[]): HTMLElement =>
   h(tag, cls ? { class: cls } : {}, ...kids);
 
-const DRIVERS: DriverKind[] = ["viewer", "autopilot", "idle", "script"];
+const DRIVERS: DriverKind[] = ["viewer", "autopilot", "ai", "idle", "script"];
 const OPS: CheckOp[] = ["<", "<=", ">", ">=", "==", "!=", "between"];
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
 const HOLDS: Record<string, Partial<InputState>> = {
@@ -383,6 +384,7 @@ export class SandboxPanel {
           (d) => {
             if (d === "viewer") for (const o of def.racers) if (o.driver === "viewer") o.driver = "idle";
             r.driver = d;
+            if (d !== "ai") delete r.difficulty;
             stale();
           },
         ),
@@ -399,6 +401,14 @@ export class SandboxPanel {
           },
         ),
       );
+      if (r.driver === "ai")
+        parts.push(
+          this.select(
+            BOT_DIFFICULTIES.map((d) => ({ value: d })),
+            r.difficulty ?? "medium",
+            (d) => ((r.difficulty = d), stale()),
+          ),
+        );
       if (r.driver === "autopilot")
         parts.push(
           this.num(r.speedKmh ?? 120, (v) => ((r.speedKmh = Math.max(10, Math.min(400, v))), stale()), {
@@ -451,6 +461,7 @@ export class SandboxPanel {
       () => (note.textContent = c.needsNewSession ? "Session settings changed: Restart builds a new session." : ""),
     );
     rows.push(note);
+    rows.push(this.chk("Show racing line (AI debug)", c.racingLineShown, (v) => c.setRacingLine(v)));
     return rows;
   }
 

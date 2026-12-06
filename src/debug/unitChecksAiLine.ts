@@ -1,0 +1,265 @@
+// Unit suites: the AI racing line and the per-class speed profile (src/ai/RacingLine.ts, SpeedProfile.ts), on the real
+// tracks of every map.
+import { Scene } from "@babylonjs/core/scene";
+import { computeRacingLine, findCorners, racingLine } from "../ai/RacingLine";
+import type { RacingLine } from "../ai/RacingLine";
+import {
+  brakeAvailable,
+  computeSpeedProfile,
+  lineSteps,
+  longitudinalModel,
+  predictedLapTime,
+  speedProfile,
+} from "../ai/SpeedProfile";
+import { TUNING } from "../config/tuning";
+import { initPhysics } from "../core/Physics";
+import { MAPS } from "../maps";
+import { Track } from "../track/Track";
+import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
+import { LIMIT_CAP, LIMIT_FACTOR } from "./carScenarios";
+import type { UnitContext, UnitSuite } from "./unitChecks";
+import type { UnitRecorder } from "./unitRecorder";
+
+/** Clean lap (s) of the limit autopilot per map and class (the comment table in config/tuning.ts, `balance:` runs). */
+const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
+  "test-oval": { striker: 27.75, bulwark: 28.9, wasp: 27.65, lance: 28.95 },
+  "pinewood-ridge": { striker: 69.75, bulwark: 72.75, wasp: 71.45, lance: 70.7 },
+  "sunset-canyon": { striker: 71.1, bulwark: 74.15, wasp: 73.8, lance: 71.05 },
+};
+
+async function withTracks(ctx: UnitContext, fn: (mapId: string, track: Track) => void): Promise<void> {
+  for (const map of MAPS) {
+    const scene = new Scene(ctx.engine);
+    try {
+      await initPhysics(scene, ctx.wasmBinary);
+      fn(map.id, new Track(scene, map, { lite: true }));
+    } finally {
+      scene.dispose();
+    }
+  }
+}
+
+/** Mean squared and max |curvature| (1/m) of the centreline, measured like the line's (+-curvatureSpan waypoints). */
+function centreCurvature(track: Track): { meanSq: number; max: number } {
+  const w = track.waypoints;
+  const n = w.length;
+  const k = TUNING.ai.line.curvatureSpan;
+  let sum = 0;
+  let max = 0;
+  for (let i = 0; i < n; i++) {
+    const a = w[(i - k + n) % n]!;
+    const b = w[i]!;
+    const c = w[(i + k) % n]!;
+    const cross = Math.abs((b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x));
+    const den = Math.hypot(b.x - a.x, b.z - a.z) * Math.hypot(c.x - b.x, c.z - b.z) * Math.hypot(c.x - a.x, c.z - a.z);
+    const kappa = den > 1e-9 ? (2 * cross) / den : 0;
+    sum += kappa * kappa;
+    max = Math.max(max, kappa);
+  }
+  return { meanSq: sum / n, max };
+}
+
+/** Distance from (x, z) to a solid obstacle's footprint (bounding circle for rocks, the segment for logs). */
+function obstacleDistance(o: Track["obstacles"][number], x: number, z: number): number {
+  if (o.length !== undefined && o.heading !== undefined) {
+    const hx = Math.sin(o.heading) * o.length * 0.5;
+    const hz = Math.cos(o.heading) * o.length * 0.5;
+    const dx = hx * 2;
+    const dz = hz * 2;
+    const t = Math.max(0, Math.min(1, ((x - (o.x - hx)) * dx + (z - (o.z - hz)) * dz) / (dx * dx + dz * dz || 1)));
+    return Math.hypot(x - (o.x - hx + dx * t), z - (o.z - hz + dz * t)) - o.radius;
+  }
+  return Math.hypot(x - o.x, z - o.z) - Math.hypot(o.radius, o.halfAlong ?? 0);
+}
+
+/**
+ * The racing line as if the map had no parked dummy cars. The dummies force a lane change that can break the free line's
+ * geometry (a corner entry cannot start on the outside, so the turn is tighter), so the pure geometry checks (apex,
+ * outside entry, curvature against the centre) run on this line, and the dummy clearance on the real one.
+ */
+function lineWithoutDummies(track: Track): RacingLine {
+  return computeRacingLine(Object.create(track, { dummySpots: { value: [] } }) as Track);
+}
+
+function apexChecks(r: UnitRecorder, mapId: string, track: Track, line: RacingLine): void {
+  const cfg = TUNING.ai.line;
+  const n = line.n;
+  const h = track.length / n;
+  // Gentle corners (radius over pinRadius) are exempt: the smooth line is faster through them than an apex line
+  // (Sunset Canyon's two ~65 degree corners, radius ~150 m, are the only such corners of the maps).
+  const all = findCorners(track, cfg.apexMinTurning);
+  const corners = all.filter((c) => c.peakKappa >= 1 / cfg.pinRadius);
+  r.ok(`${mapId}: ${all.length - corners.length} of ${all.length} corners over 60 degrees are gentle (exempt)`, true);
+  for (const c of corners) {
+    const lim = (i: number): number => track.halfWidthAt(i) - cfg.margin;
+    const name = `${mapId}: corner at waypoint ${c.start}-${c.end} (${((c.turning * 180) / Math.PI).toFixed(0)} deg, ${c.side > 0 ? "right" : "left"})`;
+    // inside margin at the peak: the offset towards the inside, relative to the margin
+    const inner = c.side * line.offset[c.peak]!;
+    r.range(
+      `${name}: apex within 0.6 m of the inside margin (${inner.toFixed(2)} of ${lim(c.peak).toFixed(2)})`,
+      lim(c.peak) - inner,
+      0,
+      0.6,
+    );
+    // outside margin somewhere in the 40 m before the entry
+    let best = Infinity;
+    for (let m = 0; m <= Math.ceil(40 / h); m++) {
+      const j = (((c.start - m) % n) + n) % n;
+      best = Math.min(best, lim(j) + c.side * line.offset[j]!);
+    }
+    r.range(
+      `${name}: within 1.0 m of the outside margin in the 40 m before it (${best.toFixed(2)} m away)`,
+      best,
+      0,
+      1.0,
+    );
+  }
+}
+
+function lineChecks(r: UnitRecorder, mapId: string, track: Track): void {
+  const cfg = TUNING.ai.line;
+  const line = racingLine(track);
+  const n = line.n;
+  r.eq(`${mapId}: one point per waypoint`, n, track.waypoints.length);
+  // crossover indices: another part of the lap (further than 60 m along it) passes within 20 m
+  const spacing = track.length / n;
+  const near = Math.ceil(60 / spacing);
+  const crossing = new Uint8Array(n);
+  for (let i = 0; i < n; i++)
+    for (let j = i + near; j < i + n - near; j++) {
+      const q = track.waypoints[j % n]!;
+      if (Math.hypot(q.x - track.waypoints[i]!.x, q.z - track.waypoints[i]!.z) < 20) crossing[i] = 1;
+    }
+  // parked dummy cars are solid: the line clears each of them by more than the two half widths (1.0 + 1.0)
+  for (const [q, d] of track.dummySpots.entries()) {
+    let best = Infinity;
+    for (let i = 0; i < n; i++) best = Math.min(best, Math.hypot(line.x[i]! - d.position.x, line.z[i]! - d.position.z));
+    r.range(`${mapId}: line clears dummy ${q + 1} by at least 2.4 m (${best.toFixed(2)})`, best, 2.4, Infinity);
+  }
+  let minOwn = Infinity;
+  let minRoad = Infinity;
+  let minObs = Infinity;
+  let maxStep = 0;
+  let onTrack = 0;
+  for (let i = 0; i < n; i++) {
+    minOwn = Math.min(minOwn, track.halfWidthAt(i) - Math.abs(line.offset[i]!));
+    if (!crossing[i]) minRoad = Math.min(minRoad, -track.distanceToRoad(line.x[i]!, line.z[i]!));
+    maxStep = Math.max(maxStep, Math.abs(line.offset[i]! - line.offset[(i + 1) % n]!));
+    onTrack += line.y[i] === track.waypoints[i]!.y ? 1 : 0;
+  }
+  for (const o of track.obstacles) {
+    for (let i = 0; i < n; i++) {
+      if (Math.abs(line.x[i]! - o.x) > 40 || Math.abs(line.z[i]! - o.z) > 40) continue;
+      minObs = Math.min(minObs, obstacleDistance(o, line.x[i]!, line.z[i]!));
+    }
+  }
+  r.range(`${mapId}: edge clearance by the index's own half width (m)`, minOwn, cfg.margin - 1e-6, Infinity);
+  r.range(`${mapId}: edge clearance by distanceToRoad off the crossovers (m)`, minRoad, cfg.margin - 0.1, Infinity);
+  r.ok(
+    `${mapId}: clearance to the nearest solid obstacle >= 1.5 m beyond its radius (${track.obstacles.length} obstacles)`,
+    minObs >= 1.5,
+    String(minObs),
+    ">= 1.5",
+  );
+  // side changes between corners are the steepest part: up to 2 m per 5 m waypoint (~22 degrees across the road) in the turn-in to the Pinewood hairpin
+  r.range(`${mapId}: offset change between neighbouring waypoints (m)`, maxStep, 0, 2);
+  let maxJump = 0;
+  for (let i = 0; i < n; i++) maxJump = Math.max(maxJump, Math.abs(line.kappa[i]! - line.kappa[(i + 1) % n]!));
+  r.range(`${mapId}: curvature change between neighbouring waypoints (1/m)`, maxJump, 0, 0.01);
+  r.eq(`${mapId}: the line's y is the road's`, onTrack, n);
+  const c = centreCurvature(track);
+  const free = lineWithoutDummies(track);
+  let sq = 0;
+  let max = 0;
+  for (let i = 0; i < n; i++) {
+    sq += free.kappa[i]! * free.kappa[i]!;
+    max = Math.max(max, Math.abs(free.kappa[i]!));
+  }
+  r.range(`${mapId}: mean curvature^2 of the free line vs the centre (ratio)`, sq / n / c.meanSq, 0, 1);
+  r.range(
+    `${mapId}: max curvature of the free line vs the centre (ratio ${max.toFixed(4)} / ${c.max.toFixed(4)})`,
+    max / c.max,
+    0,
+    0.9999,
+  );
+  r.range(`${mapId}: lap length of the line vs the centre (ratio)`, line.length / track.length, 0.9, 1.1);
+  r.same(`${mapId}: cached per layout`, racingLine(track), line);
+  const fresh = computeRacingLine(track);
+  let same = fresh.n === n;
+  for (let i = 0; same && i < n; i++)
+    same =
+      Object.is(fresh.offset[i], line.offset[i]) &&
+      Object.is(fresh.kappa[i], line.kappa[i]) &&
+      Object.is(fresh.s[i], line.s[i]);
+  r.ok(`${mapId}: a fresh computation is bit-identical`, same);
+}
+
+function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
+  const line = racingLine(track);
+  const n = line.n;
+  const { ds, slope } = lineSteps(line);
+  const best = Math.max(...CAR_CLASSES.map((c) => TUNING.ai.classGrip[c]));
+  const factor = Math.min(LIMIT_FACTOR, LIMIT_CAP / best);
+  for (const cls of CAR_CLASSES) {
+    const spec = resolveCarSpec(cls);
+    const model = longitudinalModel(spec);
+    const aLat = Math.round(TUNING.ai.classGrip[cls] * factor * 100) / 100; // the profile's own rounding
+    const prof = speedProfile(line, spec, aLat);
+    r.same(`${mapId} ${cls}: cached per (line, class, aLat)`, speedProfile(line, spec, aLat + 0.001), prof);
+    r.eq(
+      `${mapId} ${cls}: a fresh computation is identical`,
+      Array.from(computeSpeedProfile(line, spec, aLat)),
+      Array.from(prof),
+    );
+    let finite = true;
+    let top = 0;
+    let worstAcc = -Infinity;
+    let worstBrake = -Infinity;
+    let cornerOk = true;
+    for (let i = 0; i < n; i++) {
+      const v = prof[i]!;
+      const q = prof[(i + 1) % n]!;
+      if (!(v > 0) || !Number.isFinite(v)) finite = false;
+      top = Math.max(top, v);
+      worstAcc = Math.max(worstAcc, q * q - (v * v + 2 * model.accel(v, slope[i]!) * ds[i]!));
+      const b = brakeAvailable(model.brake(q, slope[i]!), q, line.kappa[(i + 1) % n]!, aLat);
+      worstBrake = Math.max(worstBrake, v * v - (q * q + 2 * b * ds[i]!));
+      const k = Math.abs(line.kappa[i]!);
+      if (k > 1e-6 && v > Math.sqrt(aLat / k) + 1e-9) cornerOk = false;
+    }
+    r.ok(`${mapId} ${cls}: positive and finite`, finite);
+    r.range(`${mapId} ${cls}: acceleration constraint violation (m^2/s^2)`, worstAcc, -Infinity, 1e-6);
+    r.range(`${mapId} ${cls}: braking constraint violation (m^2/s^2)`, worstBrake, -Infinity, 1e-6);
+    r.ok(`${mapId} ${cls}: never above the corner limit sqrt(aLat / |kappa|)`, cornerOk);
+    r.range(`${mapId} ${cls}: top of the profile vs the model's top speed (m/s)`, top, 0, model.topSpeed + 1e-9);
+    const t = predictedLapTime(line, prof);
+    const ref = REFERENCE_LAP[mapId]![cls];
+    r.range(
+      `${mapId} ${cls}: predicted lap ${t.toFixed(2)} s vs limit autopilot ${ref.toFixed(2)} s (ratio)`,
+      t / ref,
+      0.85,
+      1.1,
+    );
+  }
+}
+
+export function aiLineSuites(): UnitSuite[] {
+  return [
+    {
+      name: "unit: ai racing line",
+      run: async (r: UnitRecorder, ctx: UnitContext) => {
+        await withTracks(ctx, (id, track) => {
+          lineChecks(r, id, track);
+          apexChecks(r, id, track, lineWithoutDummies(track));
+        });
+      },
+    },
+    {
+      name: "unit: ai speed profile",
+      run: async (r: UnitRecorder, ctx: UnitContext) => {
+        await withTracks(ctx, (id, track) => profileChecks(r, id, track));
+      },
+    },
+  ];
+}

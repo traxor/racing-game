@@ -1,5 +1,6 @@
 // Strict validation of client messages: nothing the client sends is trusted beyond what is checked here.
 import { getMap } from "../maps";
+import { isBotDifficulty } from "../ai/types";
 import { isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../vehicle/Damage";
@@ -168,7 +169,7 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
       return intIn(c.racer, 0, MAX_CAR) ? { do: "disconnect", racer: c.racer } : null;
     case "mark":
       return typeof c.label === "string" && c.label.length <= 64 ? { do: "mark", label: c.label } : null;
-    case "addBot": {
+    case "addClientBot": {
       if (typeof c.name !== "string" || c.name.length === 0 || c.name.length > MAX_NAME) return null;
       if (c.driver !== "autopilot" && c.driver !== "idle" && c.driver !== "script") return null;
       if (c.speedKmh !== undefined && !numIn(c.speedKmh, 1, 400)) return null;
@@ -178,15 +179,15 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
         if (!link) return null;
       }
       if (c.carClass !== undefined && !isCarClassId(c.carClass)) return null;
-      const out: DebugCommand = { do: "addBot", name: sanitizeName(c.name), driver: c.driver };
+      const out: DebugCommand = { do: "addClientBot", name: sanitizeName(c.name), driver: c.driver };
       if (c.carClass !== undefined) out.carClass = c.carClass as CarClassId;
       if (c.speedKmh !== undefined) out.speedKmh = c.speedKmh as number;
       if (link) out.link = link;
       return out;
     }
-    case "removeBot":
+    case "removeClientBot":
       return typeof c.name === "string" && c.name.length > 0 && c.name.length <= MAX_NAME
-        ? { do: "removeBot", name: sanitizeName(c.name) }
+        ? { do: "removeClientBot", name: sanitizeName(c.name) }
         : null;
     case "probe":
       return { do: "probe" };
@@ -228,6 +229,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (typeof m.mapId !== "string" || !getMap(m.mapId)) return null;
       if (!isFiniteNumber(m.laps) || !Number.isInteger(m.laps) || m.laps < 1 || m.laps > MAX_LAPS) return null;
       return { type: "lobby", mapId: m.mapId, laps: m.laps };
+    }
+    case "setBots": {
+      // count: any integer (the server clamps it to the free seats); difficulty: a known id
+      if (!isFiniteNumber(m.count) || !Number.isInteger(m.count)) return null;
+      if (!isBotDifficulty(m.difficulty)) return null;
+      return { type: "setBots", count: m.count, difficulty: m.difficulty };
     }
     case "start":
       return { type: "start" };

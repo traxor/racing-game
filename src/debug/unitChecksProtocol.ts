@@ -109,7 +109,7 @@ function clientMessageSuite(r: UnitRecorder): void {
   );
   r.eq(
     "server-only message types are rejected from clients",
-    pm({ type: "raceStart", mapId: "test-oval", laps: 1, racers: [], startTick: 0 }),
+    pm({ type: "raceStart", mapId: "test-oval", laps: 1, racers: [], startTick: 0, gridSeed: 1 }),
     null,
   );
 
@@ -164,6 +164,45 @@ function clientMessageSuite(r: UnitRecorder): void {
     "lobby: laps 0, 6, -1, 2.5, string, null, missing",
     [0, 6, -1, 2.5, "3", null, undefined].map((laps) => pm({ type: "lobby", mapId: "test-oval", laps })),
     Array(7).fill(null),
+  );
+  // setBots
+  r.eq(
+    "setBots: integer count (not clamped by the parser) and a known difficulty",
+    [
+      pm({ type: "setBots", count: 3, difficulty: "hard" }),
+      pm({ type: "setBots", count: 0, difficulty: "easy" }),
+      pm({ type: "setBots", count: 99, difficulty: "expert" }),
+      pm({ type: "setBots", count: -4, difficulty: "medium", evil: 1 }),
+    ],
+    [
+      { type: "setBots", count: 3, difficulty: "hard" },
+      { type: "setBots", count: 0, difficulty: "easy" },
+      { type: "setBots", count: 99, difficulty: "expert" },
+      { type: "setBots", count: -4, difficulty: "medium" },
+    ],
+  );
+  r.eq(
+    "setBots: fractional / non-numeric / missing count, bad difficulty rejected",
+    [
+      pm({ type: "setBots", count: 2.5, difficulty: "hard" }),
+      pm({ type: "setBots", count: "2", difficulty: "hard" }),
+      pm({ type: "setBots", count: null, difficulty: "hard" }),
+      pm({ type: "setBots", difficulty: "hard" }),
+      pm({ type: "setBots", count: 2 }),
+      pm({ type: "setBots", count: 2, difficulty: "godlike" }),
+      pm({ type: "setBots", count: 2, difficulty: 3 }),
+      pm({ type: "setBots", count: 2, difficulty: "__proto__" }),
+      pm({ type: "setBots", count: 2, difficulty: ["hard"] }),
+    ],
+    Array(9).fill(null),
+  );
+  r.eq(
+    "setBots: Infinity / NaN count rejected",
+    [
+      parseClientMessage('{"type":"setBots","count":1e999,"difficulty":"hard"}'),
+      parseClientMessage('{"type":"setBots","count":NaN,"difficulty":"hard"}'),
+    ],
+    [null, null],
   );
   r.eq("lobby: Infinity laps", parseClientMessage('{"type":"lobby","mapId":"test-oval","laps":1e999}'), null);
 
@@ -607,70 +646,73 @@ function debugCommandSuite(r: UnitRecorder): void {
     ],
     [true, null, null, null],
   );
-  r.eq("addBot", p({ do: "addBot", name: "Rex", driver: "autopilot", speedKmh: 150 }), {
-    do: "addBot",
+  r.eq("addClientBot", p({ do: "addClientBot", name: "Rex", driver: "autopilot", speedKmh: 150 }), {
+    do: "addClientBot",
     name: "Rex",
     driver: "autopilot",
     speedKmh: 150,
   });
   r.eq(
-    "addBot: idle / script, with link",
-    [p({ do: "addBot", name: "A", driver: "idle" }), p({ do: "addBot", name: "B", driver: "script", link })],
+    "addClientBot: idle / script, with link",
     [
-      { do: "addBot", name: "A", driver: "idle" },
-      { do: "addBot", name: "B", driver: "script", link },
+      p({ do: "addClientBot", name: "A", driver: "idle" }),
+      p({ do: "addClientBot", name: "B", driver: "script", link }),
+    ],
+    [
+      { do: "addClientBot", name: "A", driver: "idle" },
+      { do: "addClientBot", name: "B", driver: "script", link },
     ],
   );
   r.eq(
-    "addBot: viewer driver, unknown driver, bad name, bad speed, bad link",
+    "addClientBot: viewer driver, unknown driver, bad name, bad speed, bad link",
     [
-      p({ do: "addBot", name: "A", driver: "viewer" }),
-      p({ do: "addBot", name: "A", driver: "god" }),
-      p({ do: "addBot", name: "", driver: "idle" }),
-      p({ do: "addBot", name: "x".repeat(17), driver: "idle" }),
-      p({ do: "addBot", name: 5, driver: "idle" }),
-      p({ do: "addBot", name: "A", driver: "idle", speedKmh: 0 }),
-      p({ do: "addBot", name: "A", driver: "idle", speedKmh: 401 }),
-      p({ do: "addBot", name: "A", driver: "idle", link: { lagMs: -1, jitterMs: 0 } }),
+      p({ do: "addClientBot", name: "A", driver: "viewer" }),
+      p({ do: "addClientBot", name: "A", driver: "god" }),
+      p({ do: "addClientBot", name: "", driver: "idle" }),
+      p({ do: "addClientBot", name: "x".repeat(17), driver: "idle" }),
+      p({ do: "addClientBot", name: 5, driver: "idle" }),
+      p({ do: "addClientBot", name: "A", driver: "idle", speedKmh: 0 }),
+      p({ do: "addClientBot", name: "A", driver: "idle", speedKmh: 401 }),
+      p({ do: "addClientBot", name: "A", driver: "idle", link: { lagMs: -1, jitterMs: 0 } }),
     ],
     Array(8).fill(null),
   );
   r.eq(
-    "addBot: carClass accepted and passed through, absent stays absent",
+    "addClientBot: carClass accepted and passed through, absent stays absent",
     [
-      p({ do: "addBot", name: "A", driver: "idle", carClass: "wasp" }),
-      p({ do: "addBot", name: "A", driver: "idle", carClass: "striker" }),
-      "carClass" in (p({ do: "addBot", name: "A", driver: "idle" }) as object),
+      p({ do: "addClientBot", name: "A", driver: "idle", carClass: "wasp" }),
+      p({ do: "addClientBot", name: "A", driver: "idle", carClass: "striker" }),
+      "carClass" in (p({ do: "addClientBot", name: "A", driver: "idle" }) as object),
     ],
     [
-      { do: "addBot", name: "A", driver: "idle", carClass: "wasp" },
-      { do: "addBot", name: "A", driver: "idle", carClass: "striker" },
+      { do: "addClientBot", name: "A", driver: "idle", carClass: "wasp" },
+      { do: "addClientBot", name: "A", driver: "idle", carClass: "striker" },
       false,
     ],
   );
   r.eq(
-    "addBot: unknown / non-string carClass rejected",
+    "addClientBot: unknown / non-string carClass rejected",
     [
-      p({ do: "addBot", name: "A", driver: "idle", carClass: "tank" }),
-      p({ do: "addBot", name: "A", driver: "idle", carClass: 1 }),
-      p({ do: "addBot", name: "A", driver: "idle", carClass: null }),
+      p({ do: "addClientBot", name: "A", driver: "idle", carClass: "tank" }),
+      p({ do: "addClientBot", name: "A", driver: "idle", carClass: 1 }),
+      p({ do: "addClientBot", name: "A", driver: "idle", carClass: null }),
     ],
     [null, null, null],
   );
   r.eq(
-    "addBot: name is sanitized (control chars)",
-    (p({ do: "addBot", name: "a\u0000b", driver: "idle" }) as { name: string }).name,
+    "addClientBot: name is sanitized (control chars)",
+    (p({ do: "addClientBot", name: "a\u0000b", driver: "idle" }) as { name: string }).name,
     "ab",
   );
   r.eq(
-    "removeBot",
+    "removeClientBot",
     [
-      p({ do: "removeBot", name: "Rex" }),
-      p({ do: "removeBot", name: "" }),
-      p({ do: "removeBot", name: "y".repeat(17) }),
-      p({ do: "removeBot" }),
+      p({ do: "removeClientBot", name: "Rex" }),
+      p({ do: "removeClientBot", name: "" }),
+      p({ do: "removeClientBot", name: "y".repeat(17) }),
+      p({ do: "removeClientBot" }),
     ],
-    [{ do: "removeBot", name: "Rex" }, null, null, null],
+    [{ do: "removeClientBot", name: "Rex" }, null, null, null],
   );
   r.eq("probe", p({ do: "probe", junk: 1 }), { do: "probe" });
 }

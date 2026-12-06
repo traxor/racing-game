@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from "./AppState";
 import type { UserSettings } from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
+import { sanitizeBotCount, sanitizeBotDifficulty } from "../race/botField";
 import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR, parseLinearColor } from "../vehicle/paintSwatches";
 
@@ -69,6 +70,8 @@ export function parseSettings(raw: string | null): UserSettings {
     // the car fields are newer than version 2: a missing / unknown value falls back on its own, the rest is kept
     carClass: isCarClassId(data.carClass) ? data.carClass : DEFAULT_CAR_CLASS,
     carColor: parseLinearColor(data.carColor) ?? [...DEFAULT_CAR_COLOR],
+    botCount: sanitizeBotCount(data.botCount),
+    botDifficulty: sanitizeBotDifficulty(data.botDifficulty),
   };
 }
 

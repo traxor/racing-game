@@ -3,6 +3,7 @@
 // in-order delivery (TCP semantics), a settable link, and pause/resume of the read path. Moved out of
 // src/debug/netScenarios.ts; used by BotClient (netsim, the sandbox's online target and the server's debug bots).
 import type { LinkSpec } from "../../sandbox/scenario";
+import { mulberry32 } from "../../core/rng";
 import { RawWebSocket } from "./RawWebSocket";
 
 export interface LinkOpts {
@@ -22,17 +23,6 @@ export function linkOptsFrom(l: LinkSpec | undefined): LinkOpts {
   return l
     ? { oneWayMs: l.lagMs, jitterMs: l.jitterMs, stallProb: l.stallProb ?? 0, stallMs: l.stallMs ?? 0 }
     : { ...CLEAN_LINK };
-}
-
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 /** One direction of a link: delivers in order (TCP semantics) after delay + jitter (+ occasional stall). */

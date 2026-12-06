@@ -28,6 +28,9 @@ export interface TrackOptions {
   lite?: boolean;
   /** false: visuals only, no Havok bodies (the scene needs no physics). Default true. */
   colliders?: boolean;
+  /** false: the map's parked dummy spots are left out (empty `dummySpots`), so nothing (e.g. the AI racing line)
+   *  plans around cars that are not there. Default true. */
+  dummies?: boolean;
 }
 
 /** Contours are a pure function of the map: computed once per map id and shared by every Track of it. */
@@ -94,7 +97,7 @@ export class Track implements TrackLayout {
 
     this.spawnPlacement = map.spawn;
     this.spawn = this.placement(map.spawn);
-    for (const d of map.dummies) this.dummySpots.push(this.placement(d));
+    if (opts.dummies !== false) for (const d of map.dummies) this.dummySpots.push(this.placement(d));
     for (const p of map.pickups) this.pickupSpots.push(this.placement(p).position);
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));
     this.checkpoints = generateCheckpoints(sp, map);
@@ -108,16 +111,21 @@ export class Track implements TrackLayout {
   }
 
   /**
-   * Start grid slot `i` (grid order): slot 0 is the pole = `spawn`; the others are staggered two-wide behind it
-   * (TUNING.race.grid): slots 1, 2 in the first row behind, 3, 4 in the next, alternating left and right.
+   * Start grid slot `slot` of a race with `count` racers. One racer starts exactly at `spawn`; with 2+ the grid is
+   * two-wide behind the spawn distance (TUNING.race.grid): row floor(slot / 2), left (even slots) or right (odd,
+   * staggered back). Pure and deterministic.
    */
-  gridSpot(i: number): Spot {
-    if (i <= 0) return this.spawn;
-    const g = TUNING.race.grid;
-    const row = Math.ceil(i / 2);
-    const side = i % 2 === 1 ? -1 : 1;
+  gridSpot(slot: number, count: number): Spot {
     const p = this.spawnPlacement;
-    return this.spotAt(p.distance - row * g.rowSpacing, p.lateral + side * g.lateralOffset, p.headingOffset ?? 0);
+    if (count <= 1) return this.spawn;
+    const g = TUNING.race.grid;
+    const row = Math.floor(slot / 2);
+    const right = slot % 2 === 1;
+    return this.spotAt(
+      p.distance - row * g.rowSpacing - (right ? g.stagger : 0),
+      p.lateral + (right ? g.lateralOffset : -g.lateralOffset),
+      p.headingOffset ?? 0,
+    );
   }
 
   nearest(position: Vector3, hint?: number): NearestResult {

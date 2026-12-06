@@ -1,6 +1,8 @@
 // Pose-holder autopilot for test bots (moved from src/debug/netAutopilot.ts): a light headless RaceSession whose single car is teleported to the latest
 // server pose, then asked for the waypoint autopilot's input. Node only (not part of the game bundle).
 import "../../babylonSideEffects";
+import { BotDriver } from "../../ai/BotDriver";
+import type { BotDifficulty } from "../../ai/types";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../../app/GraphicsConfig";
 import { TUNING } from "../../config/tuning";
@@ -9,9 +11,18 @@ import type { NetCar } from "../protocol";
 import { autopilotInput } from "../../race/Autopilot";
 import { RaceSession } from "../../race/RaceSession";
 import type { InputState } from "../../types";
+import { DEFAULT_CAR_CLASS } from "../../vehicle/CarClass";
+import type { CarClassId } from "../../vehicle/CarClass";
 
 export class BotAutopilot {
-  static async create(wasmBinary: ArrayBuffer, mapId: string, laps: number, name: string): Promise<BotAutopilot> {
+  /** `ai`: drive with the racing-line BotDriver at that difficulty instead of the waypoint autopilot (netbot --ai). */
+  static async create(
+    wasmBinary: ArrayBuffer,
+    mapId: string,
+    laps: number,
+    name: string,
+    ai?: { difficulty: BotDifficulty; carClass?: CarClassId },
+  ): Promise<BotAutopilot> {
     const engine = new NullEngine();
     const session = await RaceSession.create({
       engine,
@@ -20,15 +31,17 @@ export class BotAutopilot {
       headless: true,
       wasmBinary,
       laps,
-      racers: [{ name, control: "external" }],
+      racers: [{ name, control: "external", ...(ai?.carClass ? { carClass: ai.carClass } : {}) }],
       dummies: false,
     });
-    return new BotAutopilot(engine, session);
+    const brain = ai ? new BotDriver(0, ai.difficulty, ai.carClass ?? DEFAULT_CAR_CLASS) : null;
+    return new BotAutopilot(engine, session, brain);
   }
 
   private constructor(
     private readonly engine: NullEngine,
     private readonly session: RaceSession,
+    private readonly brain: BotDriver | null,
   ) {}
 
   /** The autopilot's input for a car at the pose of `car`, extrapolated `ageS` seconds along its velocities. */
@@ -51,6 +64,7 @@ export class BotAutopilot {
     st.linVel = [...car.v];
     st.angVel = [0, 0, 0];
     holder.setState(st);
+    if (this.brain) return { ...this.brain.input(holder, this.session.track) }; // the brain reuses its result object
     return autopilotInput(holder, this.session.track, speedKmh);
   }
 

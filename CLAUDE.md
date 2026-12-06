@@ -20,8 +20,20 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   each class's role (`cars:`) and the balance (`balance:` clean-lap spread ≤ 5% per map, an expected-cost under-fire
   model, no class dominating another); class and paint are saved in settings, chosen per player online, and per
   racer in sandbox scenarios.
-- **Gameplay:** procedural cars of four classes, a homing missile and three parked dummy cars. Sessions take N racers
-  (local / autopilot bot / external per-tick inputs; `?racers=N` adds bots) as groundwork for multiplayer; no real AI yet.
+- **Gameplay:** procedural cars of four classes and a homing missile. Each map defines three parked dummy cars, but
+  they are test targets only: normal races (menu, `?map`/`?race`, online) have none; `npm run sim` scenarios (session
+  default `dummies: true`) and the sandbox's Dummies switch put them in. Sessions take N racers
+  (local / autopilot / AI bot / external per-tick inputs) on a two-wide start grid (order from `gridSeed`).
+- **AI bots (`src/ai/`, `docs/AI.md`):** a racing-line bot per "ai" racer: minimum-curvature line, per-class speed
+  profile, pure-pursuit controller, a human model (lag, rate limits, noise, braking-point errors, mistakes), delayed
+  perception of other cars, tactics (follow / overtake / defend / avoid), recovery (rejoin, unstuck, wrong way, flipped,
+  missed gate, water), item pickup detours and missile fire/dodge (holds fire at parked dummies and wrecks). Four
+  difficulties (easy/medium/hard/expert = `TUNING.ai.difficulty`, seeded jitter per bot). Offline: menu Bots counter
+  (0..7, default 5) and difficulty; `?racers=N&ai=<difficulty>`; sandbox `"ai"` driver (+ racing-line overlay). Online:
+  server-side bot seats (protocol v4 `setBots`, host-only, lobby counter), run inside the authoritative race. `npm run
+  sim` `ai:` suites check pace per class/map, difficulty bands, clean laps, human-likeness (steer rate, straight-line
+  chatter, lap spread; combat on), recovery, damaged cars, combat, 8-bot pack races (contacts, pile-ups, overtakes, other
+  grid seeds, determinism) and `perf:` bot cost (<= 1 ms per bot per tick, measured ~0.02).
 - **Open run-off:** no track walls; grass is drivable but slower, trees/rocks are solid, an invisible boundary wall
   surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
 - **Damage:** HP pool (crashes, missiles, deep water) plus per-part damage (4 wheels, front, rear, engine:
@@ -53,8 +65,8 @@ Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API) and `docs/
   scenarios, `smoothness:` checks, `scenarios/offline/*.json`, then a leak/lifecycle check (skipped when filtered); `-- <name>` filters, `-- -v` verbose
 - `npm run server` — multiplayer server (ws://localhost:8787; `-- --debug` enables the sandbox debug channel for
   loopback clients); `npm run netsim` — headless network acceptance run plus `scenarios/online/*.json`;
-  `npm run netbot [-- <url> [name] [speedKmh] [class]]` — autopilot bot that joins a running server's lobby (default
-  ws://localhost:8787, name Bot) and drives every race the host starts
+  `npm run netbot [-- <url> [name] [speedKmh] [class] [--ai <difficulty>]]` — autopilot bot (`--ai`: the racing-line
+  AI bot) that joins a running server's lobby (default ws://localhost:8787, name Bot) and drives every race the host starts
 - `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier
 - `node scripts/fetch-assets.mjs` — re-download the CC0 assets (sources listed there; HDRs get peak-clamped)
 - `node scripts/simplify-models.mjs` — rebuild the game-ready GLBs from `public/assets/models/src/`
@@ -71,7 +83,13 @@ src/
                           RttFilter, testing/ (protocol bot clients and link simulation for netsim and server-side bots)
   server/                 GameServer (lobby), ServerRace (headless authoritative race), wsServer, validate, main
   race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish), RaceClock,
-                          CheckpointGates, InputQueue, drivers (names), Autopilot, DebugApi
+                          CheckpointGates, InputQueue, drivers (names), Autopilot, DebugApi, grid (two-wide grid
+                          order from gridSeed), botField (seeded bot names/classes/paints, count/difficulty sanitizers)
+  ai/                     BotDriver (one bot's brain, own seeded RNG), RacingLine (min-curvature line per track),
+                          SpeedProfile (per-class speed along the line), Controller (pure pursuit + pedals),
+                          HumanModel (lag, noise, corner plans, mistakes), Perception (delayed traffic frames),
+                          Tactics (follow/overtake/defend/avoid), Recovery (state machine), Hazards (scenery/boundary
+                          grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
                           testOval, pinewoodRidge, sunsetCanyon, index (registry)
@@ -85,7 +103,7 @@ src/
                           carBody/ (per-class profiles, body shell, wheels, details), Showroom (physics-free preview
                           car), restPose, paintSwatches, Damage, CarState, CarPaintPlugin,
                           ContactShadow
-  pickups/, weapons/      item boxes, boost pads, item roll, homing missile (+ MissileVisual)
+  pickups/, weapons/      item boxes, boost pads, item roll, homing missile (+ MissileVisual), missileLock (lock test)
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
                           CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks
   ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram
@@ -95,11 +113,12 @@ src/
   input/Input.ts          keyboard + gamepad mapping
   config/tuning.ts        handling/gameplay numbers (map layouts live in maps/)
   debug/                  scenarios (+ headless runner), carScenarios (cars:/balance:), balanceMath, unitChecks*,
-                          smoothness, lifecycle (leak checks), netScenarios, benchmark
+                          smoothness, lifecycle (leak checks), netScenarios, benchmark, aiScenarios/aiCombatScenarios/aiRecoveryScenarios (ai:, perf:)
   sandbox/                scenario file contract, ScenarioRunner, offline/online targets, library (scenarios/*.json)
 scenarios/{offline,online}/  saved sandbox scenarios (JSON), run by sim / netsim
 scripts/                  sim, netsim, server, netbot, replica-probe, run-ts, clamp-hdr, hdr-sun, fetch-assets,
-                          simplify-models (.mjs); probes/*.ts are manual module tools (node scripts/run-ts.mjs <file>)
+                          simplify-models (.mjs); probes/*.ts are manual module tools (node scripts/run-ts.mjs <file>;
+                          AI ones: racingLine, aiTrace, aiPack)
 public/assets/            CC0 textures, HDRs, models (from Poly Haven), simplified GLBs
 ```
 
@@ -134,7 +153,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
   stats; needs a visible pane), `renderNow()`, `scene` and `app`.
 - URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`
-  (bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
+  (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
   `?lag=&jitter=&loss=`, `?netstats`.
 - `?off=a,b` turns graphics features off (bisecting): any boolean key (`ssao`, `bloom`, `motionBlur`,
   `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`, `post`), `shadows`, `aa`, `msaa`, `taa`,

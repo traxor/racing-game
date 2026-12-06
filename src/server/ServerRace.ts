@@ -2,6 +2,7 @@
 // ServerRace: one authoritative online race. Runs a headless RaceSession at a real-time 60 Hz, accepts per-tick
 // inputs from the players (validated, windowed, rate limited), and broadcasts a snapshot every SNAPSHOT_EVERY ticks.
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import type { BotDifficulty } from "../ai/types";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
 import {
@@ -44,8 +45,10 @@ export interface ServerRacePlayer {
   /** Validated lobby choice (GameServer). */
   carClass: CarClassId;
   color: [number, number, number];
-  /** Delivers a server message to this player (GameServer encodes it). */
-  send(msg: ServerMessage): void;
+  /** Set for a server-side AI bot: driven by the session itself, no socket, no inputs, nothing sent, never waited on. */
+  bot?: BotDifficulty;
+  /** Delivers a server message to this player (GameServer encodes it); absent for bots. */
+  send?(msg: ServerMessage): void;
 }
 
 export interface ServerRaceOptions {
@@ -53,7 +56,10 @@ export interface ServerRaceOptions {
   wasmBinary: ArrayBuffer;
   mapId: string;
   laps: number;
+  /** Humans first, then bots: the racer order (grid slots come from `gridSeed`). */
   players: readonly ServerRacePlayer[];
+  /** Seed of the start-grid shuffle (sent in raceStart; the session uses it). */
+  gridSeed: number;
   /** Keep a copy of the applied inputs of every tick (netsim replay). */
   recordInputs?: boolean;
   /** Debug server: keep a short per-tick pose history (poseAt) and accept applyDebug. */
@@ -101,7 +107,8 @@ export class ServerRace {
     if (!map) throw new Error(`unknown map "${opts.mapId}"`);
     const racers: RacerSpec[] = opts.players.map((p) => ({
       name: p.name,
-      control: "external",
+      control: p.bot ? "ai" : "external",
+      ...(p.bot ? { ai: { difficulty: p.bot } } : {}),
       color: p.color,
       carClass: p.carClass,
     }));
@@ -114,6 +121,8 @@ export class ServerRace {
       laps: opts.laps,
       racers,
       dummies: false,
+      gridSeed: opts.gridSeed,
+      botTimer: () => performance.now(),
     });
     session.restartRace({ countdown: true });
     return new ServerRace(opts, session, racers);
@@ -136,6 +145,21 @@ export class ServerRace {
   /** Set when the race ended because everybody left or it was stopped, not by finishing. */
   aborted = false;
   finished = false;
+  /** Wall-clock ms spent in the bot brains so far, and how many bot inputs that was (see botMsPerTick). */
+  get botMsTotal(): number {
+    return this.session.botMsTotal;
+  }
+  get botCount(): number {
+    return this.opts.players.filter((p) => p.bot).length;
+  }
+  /** The seed of this race's start grid (random per race): an offline replay needs it to start the cars in the same slots. */
+  get gridSeed(): number {
+    return this.opts.gridSeed;
+  }
+  /** Average ms per tick all bots together cost (0 with no bots). */
+  get botMsPerTick(): number {
+    return this.ticksRun > 0 && this.botCount > 0 ? this.session.botMsTotal / this.ticksRun : 0;
+  }
   /** Tick timing, always on: wall-clock ms one tick (sim step + snapshot) took, and gaps in the loop (a tick that
    *  started more than 4 tick intervals after the previous one, plus every schedule shift). */
   tickMsSum = 0;
@@ -169,12 +193,13 @@ export class ServerRace {
       name: p.name,
       color: specs[i]!.color!,
       carClass: specs[i]!.carClass!,
+      ...(p.bot ? { bot: p.bot } : {}),
     }));
     this.slots = opts.players.map((player, index) => ({
       player,
       index,
       gone: false,
-      ready: false,
+      ready: !!player.bot,
       stats: { lastInputTick: -1, late: 0, accepted: 0, outOfWindow: 0, rateLimited: 0 },
       window: [],
       windowCount: 0,
@@ -192,8 +217,10 @@ export class ServerRace {
       laps: this.laps,
       racers: this.racers,
       startTick: this.session.currentTick,
+      gridSeed: this.opts.gridSeed,
     };
-    for (const s of this.slots) if (!s.gone) s.player.send(msg);
+    this.opts.log?.(`race: ${this.racers.length} racers, ${this.botCount} bots, grid seed ${this.opts.gridSeed}`);
+    for (const s of this.slots) if (!s.gone) s.player.send?.(msg);
     this.recordPoses();
     this.broadcastSnapshot();
     this.readyTimer = setTimeout(() => this.beginLoop(), READY_TIMEOUT_MS);
@@ -219,8 +246,9 @@ export class ServerRace {
     this.schedule();
   }
 
+  /** Connected human players (bots do not count). */
   get playerCount(): number {
-    return this.slots.filter((s) => !s.gone).length;
+    return this.slots.filter((s) => !s.gone && !s.player.bot).length;
   }
 
   statsFor(playerId: PlayerId): InputStats | null {
@@ -238,7 +266,7 @@ export class ServerRace {
   /** Validated input entries from a player. Returns whether the rate limit was exceeded. */
   pushInputs(playerId: PlayerId, inputs: readonly NetInput[]): PushResult {
     const slot = this.slots.find((s) => s.player.id === playerId);
-    if (!slot || slot.gone || this.stopped) return { rateLimited: false };
+    if (!slot || slot.gone || slot.player.bot || this.stopped) return { rateLimited: false };
     const now = performance.now();
     while (slot.window.length > 0 && now - slot.window[0]![0] > 1000) slot.windowCount -= slot.window.shift()![1];
     const room = Math.max(0, MAX_INPUTS_PER_SECOND - slot.windowCount);
@@ -271,7 +299,7 @@ export class ServerRace {
   /** A player left: their racer retires (DNF) and receives nothing more. */
   removePlayer(playerId: PlayerId): void {
     const slot = this.slots.find((s) => s.player.id === playerId);
-    if (!slot || slot.gone) return;
+    if (!slot || slot.gone || slot.player.bot) return;
     slot.gone = true;
     if (!this.stopped) this.session.retireRacer(slot.index);
     if (this.playerCount === 0) this.stop(true);
@@ -379,7 +407,7 @@ export class ServerRace {
     });
     const hasRace = race.some((r) => r !== null);
     for (const s of this.slots) {
-      if (s.gone) continue;
+      if (s.gone || !s.player.send) continue;
       const snap: NetSnapshot = {
         type: "snapshot",
         tick: world.tick,
@@ -400,7 +428,7 @@ export class ServerRace {
     if (this.finished || this.stopped) return;
     this.finished = true;
     for (const s of this.slots) {
-      if (s.gone) continue;
+      if (s.gone || !s.player.send) continue;
       const result = this.session.resultFor(s.index);
       if (result) s.player.send({ type: "result", result });
     }
