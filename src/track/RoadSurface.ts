@@ -51,3 +51,16 @@ export function isRoadHit(body: PhysicsBody | undefined, x: number, z: number): 
   for (const h of paved.holes) if (inside(h, x, z)) return false;
   return true;
 }
+
+const rampBodies = new WeakSet<object>();
+
+/** Jump ramps (src/track/Ramps.ts): road bodies a car can take off from. A car whose last grounded wheels were on a
+ *  ramp body gets the ramp landing grace (TUNING.car.air). Ramp bodies are marked as road too. */
+export function markRampBody(body: PhysicsBody): void {
+  roadBodies.add(body);
+  rampBodies.add(body);
+}
+
+export function isRampBody(body: PhysicsBody | undefined): boolean {
+  return body !== undefined && rampBodies.has(body);
+}
