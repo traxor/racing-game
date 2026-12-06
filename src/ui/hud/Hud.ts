@@ -1,4 +1,4 @@
-// Hud: Babylon GUI overlay (speed, boost, item slot, lap, position, FPS).
+// Hud: Babylon GUI overlay (speed, boost, item slots, lap, position, FPS).
 //
 // Post-processing: AdvancedDynamicTexture.CreateFullscreenUI renders through a scene Layer. By
 // default a foreground layer is drawn BEFORE the camera's post-processes (so bloom/tone mapping/
@@ -19,6 +19,7 @@ import { Minimap } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Checkpoint } from "../../track/TrackLayout";
 import type { ItemId, RacePhase, Spot } from "../../types";
+import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
 
 export interface HudState {
@@ -34,7 +35,8 @@ export interface HudState {
   wreckRespawnIn: number;
   /** Water depth at the car, metres: past TUNING.damage.water.damageDepth the engine floods ("WATER" warning). */
   waterDepth: number;
-  item: ItemId | null;
+  /** What is mounted on the car: the roof item (big slot), the front and rear mounts (small slots). */
+  loadout: Loadout;
   boosting: boolean;
   /** completed laps */
   lap: number;
@@ -100,6 +102,21 @@ const CP_FLASH_SECONDS = 2;
 
 const ITEM_NAMES: Record<ItemId, string> = { missile: "MISSILE" };
 
+/** One small mount slot of the item panel. */
+interface MiniSlot {
+  box: Rectangle;
+  label: TextBlock;
+  name: TextBlock;
+}
+
+/** What a slot displays for `m` (also its change-detection key): the item name, with charges or shield hit points. */
+function slotText(m: MountedItem | null): string {
+  if (m === null) return "";
+  const name = ITEM_NAMES[m.id];
+  if (m.hp > 0) return `${name} ${Math.ceil(m.hp)}`;
+  return m.charges > 1 ? `${name} x${m.charges}` : name;
+}
+
 function ordinal(n: number): string {
   const v = n % 100;
   if (v >= 11 && v <= 13) return "th";
@@ -130,6 +147,8 @@ export class Hud {
   private readonly slotLabel: TextBlock;
   private readonly slotEmpty: TextBlock;
   private readonly missileIcon: Rectangle;
+  /** The small FRONT / REAR slots next to the big ROOF slot. */
+  private readonly miniSlots: MiniSlot[] = [];
   private readonly minimap: Minimap;
 
   // countdown / banners
@@ -181,13 +200,14 @@ export class Hud {
   private lastSpeed = -1;
   private lastBarPct = -1;
   private lastBoost: boolean | null = null;
-  private lastItem: ItemId | null | undefined = undefined;
+  /** Per mount (roof, front, rear): what the slot shows ("" empty), null before the first update. */
+  private readonly lastSlotKeys: (string | null)[] = [null, null, null];
   private lastLap = "";
   private lastPos = -1;
   private lastTotal = -1;
   private lastFps = -1;
-  private popUntil = 0;
-  private popping = false;
+  /** Pickup "pop" per mount: when it ends (performance.now ms; 0 = idle). */
+  private readonly popUntil = [0, 0, 0];
 
   constructor(scene: Scene, opts: HudOptions) {
     const adt = AdvancedDynamicTexture.CreateFullscreenUI("hud", true, scene);
@@ -322,7 +342,7 @@ export class Hud {
     adt.addControl(slot);
     this.slot = slot;
 
-    this.slotLabel = text("ITEM", 22, { h: Control.HORIZONTAL_ALIGNMENT_CENTER, top: 10, color: DIM, width: "168px", height: "28px" });
+    this.slotLabel = text("ROOF", 22, { h: Control.HORIZONTAL_ALIGNMENT_CENTER, top: 10, color: DIM, width: "168px", height: "28px" });
     slot.addControl(this.slotLabel);
 
     this.slotEmpty = text("-", 72, {
@@ -373,6 +393,38 @@ export class Hud {
     icon.isVisible = false;
     slot.addControl(icon);
     this.missileIcon = icon;
+
+    // FRONT / REAR mounts: two small slots to the right of the roof slot
+    [
+      ["FRONT", 36],
+      ["REAR", 128],
+    ].forEach(([title, top]) => {
+      const box = new Rectangle();
+      box.width = "128px";
+      box.height = "76px";
+      box.cornerRadius = 14;
+      box.thickness = 2;
+      box.color = "rgba(255,255,255,0.55)";
+      box.background = PANEL_BG;
+      box.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+      box.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+      box.left = "218px";
+      box.top = `${top as number}px`;
+      box.isHitTestVisible = false;
+      adt.addControl(box);
+      const label = text(title as string, 16, { h: Control.HORIZONTAL_ALIGNMENT_CENTER, top: 6, color: DIM, width: "128px", height: "22px" });
+      box.addControl(label);
+      const name = text("-", 22, {
+        h: Control.HORIZONTAL_ALIGNMENT_CENTER,
+        v: Control.VERTICAL_ALIGNMENT_CENTER,
+        top: 12,
+        color: "rgba(255,255,255,0.25)",
+        width: "128px",
+        height: "32px",
+      });
+      box.addControl(name);
+      this.miniSlots.push({ box, label, name });
+    });
 
     // ---------------- lap + position (top-right) ----------------
     const topRight = box(360, 200);
@@ -557,7 +609,7 @@ export class Hud {
     this.wreckBox.addControl(this.wreckSub);
 
     // ---------------- fps (top-left, under the slot) ----------------
-    this.fpsText = text("", 20, { h: L, top: 214, left: 44, color: DIM, width: "160px", height: "26px", weight: "600" });
+    this.fpsText = text("", 20, { h: L, top: 222, left: 44, color: DIM, width: "160px", height: "26px", weight: "600" });
     adt.addControl(this.fpsText);
   }
 
@@ -582,31 +634,44 @@ export class Hud {
       this.speedBarFill.background = s.boosting ? ACCENT : WHITE;
     }
 
-    // item slot
-    if (s.item !== this.lastItem) {
-      const had = this.lastItem !== undefined && this.lastItem !== null;
-      this.lastItem = s.item;
-      const has = s.item !== null;
-      this.missileIcon.isVisible = s.item === "missile";
-      this.slotEmpty.isVisible = !has;
-      this.slotLabel.text = has ? ITEM_NAMES[s.item as ItemId] : "ITEM";
-      this.slotLabel.color = has ? WHITE : DIM;
-      this.slot.color = has ? ACCENT : "rgba(255,255,255,0.75)";
-      if (has && !had) {
-        this.popUntil = performance.now() + 260; // little "pop" when an item is picked up
-        this.popping = true;
-      }
-    }
-    if (this.popping) {
-      const left = this.popUntil - performance.now();
-      if (left <= 0) {
-        this.popping = false;
-        this.slot.scaleX = 1;
-        this.slot.scaleY = 1;
+    // item slots: roof (big), front and rear (small); the pickup "pop" plays on the slot that changed
+    const mounted = [s.loadout.roof, s.loadout.front, s.loadout.rear];
+    const popBoxes: Rectangle[] = [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
+    for (let k = 0; k < 3; k++) {
+      const m = mounted[k]!;
+      const key = slotText(m);
+      const last = this.lastSlotKeys[k];
+      if (key === last) continue;
+      const had = last !== null && last !== "";
+      this.lastSlotKeys[k] = key;
+      const has = m !== null;
+      if (k === 0) {
+        this.missileIcon.isVisible = m !== null && m.id === "missile";
+        this.slotEmpty.isVisible = !has;
+        this.slotLabel.text = has ? key : "ROOF";
+        this.slotLabel.color = has ? WHITE : DIM;
+        this.slot.color = has ? ACCENT : "rgba(255,255,255,0.75)";
       } else {
-        const k = 1 + 0.18 * Math.sin((left / 260) * Math.PI);
-        this.slot.scaleX = k;
-        this.slot.scaleY = k;
+        const mini = this.miniSlots[k - 1]!;
+        mini.name.text = has ? key : "-";
+        mini.name.color = has ? WHITE : "rgba(255,255,255,0.25)";
+        mini.label.color = has ? ACCENT : DIM;
+        mini.box.color = has ? ACCENT : "rgba(255,255,255,0.55)";
+      }
+      if (has && !had) this.popUntil[k] = performance.now() + 260; // little "pop" when an item is picked up
+    }
+    for (let k = 0; k < 3; k++) {
+      if (this.popUntil[k]! === 0) continue;
+      const left = this.popUntil[k]! - performance.now();
+      const b = popBoxes[k]!;
+      if (left <= 0) {
+        this.popUntil[k] = 0;
+        b.scaleX = 1;
+        b.scaleY = 1;
+      } else {
+        const p = 1 + 0.18 * Math.sin((left / 260) * Math.PI);
+        b.scaleX = p;
+        b.scaleY = p;
       }
     }
 

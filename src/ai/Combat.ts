@@ -1,6 +1,6 @@
 // Item decisions of one bot: when to fire the missile, which pickup boxes and boost pads are worth a lateral detour, and
 // a late weave against a missile homing on it. Pure and DOM-free: no clock, no RNG, nothing allocated per tick.
-//   * Firing: only with a lock, and "a lock" is exactly what the missile will get (weapons/missileLock, the same function
+//   * Firing: only with a lock, and "a lock" is exactly what the missile will get (weapons/locks, the same function
 //     HomingMissile uses). A good shot (the car directly ahead in the race, or the leader; close; the bot on a straight)
 //     is taken at once; otherwise the bot waits `itemPatienceS` of continuous lock, then fires at any lock that is not a
 //     wrecked car. A held item is fired at the first lock after `holdCapS`. A human-like delay (the reaction time) lies
@@ -18,7 +18,8 @@ import type { TrackLayout } from "../track/TrackLayout";
 import { resolveCarSpec } from "../vehicle/CarClass";
 import type { Car } from "../vehicle/Car";
 import type { CarClassId } from "../vehicle/CarClass";
-import { missileLockTarget } from "../weapons/missileLock";
+import { canAcceptAny } from "../weapons/loadout";
+import { missileLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
 import { delayTicks } from "./HumanModel";
 import type { Traffic } from "./Perception";
@@ -186,10 +187,10 @@ export class Combat {
       this.intent = "fire";
       return;
     }
-    const held = car.heldItem !== null;
+    const held = car.loadout.roof !== null; // the Primary fire weapon (the only one bots fire so far)
     this.intent = held ? "hold" : "none";
     this.fire(car, mem, traffic, held);
-    this.offsets(car, track, mem, traffic, held, aLatBase, dt);
+    this.offsets(car, track, mem, traffic, canAcceptAny(car.loadout), aLatBase, dt);
     if (this.weave !== 0 && this.press === 0 && (this.intent as CombatIntent) !== "aim") this.intent = "dodge";
   }
 
@@ -247,7 +248,7 @@ export class Combat {
     track: TrackLayout,
     mem: ControlMemory,
     traffic: Traffic,
-    held: boolean,
+    wantsBox: boolean,
     aLatBase: number,
     dt: number,
   ): void {
@@ -274,7 +275,7 @@ export class Combat {
       best = frac * (sp.lat - lineHere);
     };
     const wrap = (d: number): number => d - L * Math.round(d / L);
-    if (!held) {
+    if (wantsBox) {
       const detour = lerp2(C.boxDetourM, aggr);
       for (let i = 0; i < spots.boxes.length; i++) {
         const sp = spots.boxes[i]!;

@@ -8,6 +8,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
+import { addItem } from "../weapons/loadout";
 import { rollItem } from "./ItemTypes";
 import { TriggerVolume } from "./TriggerVolume";
 
@@ -58,8 +59,10 @@ export class PickupBox {
   }
 
   private tryCollect(car: Car): void {
-    if (!this._active || car.heldItem !== null) return;
-    car.heldItem = rollItem(this.ctx, car);
+    if (!this._active) return;
+    // a car that cannot take anything (full loadout) drives through; the box stays up for the next car
+    const item = rollItem(this.ctx, car);
+    if (item === null || !addItem(car.loadout, item)) return;
     this._active = false;
     this.respawnLeft = TUNING.pickup.respawnTime;
     this.cube.setEnabled(false);

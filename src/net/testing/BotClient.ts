@@ -38,6 +38,8 @@ const rawOf = (i: Partial<InputState>): Raw => ({
   brake: i.brake ?? 0,
   drift: i.drift ? 1 : 0,
   useItem: i.useItem ? 1 : 0,
+  useSecondary: i.useSecondary ? 1 : 0,
+  lookBack: i.lookBack ? 1 : 0,
   reset: i.reset ? 1 : 0,
 });
 
@@ -97,7 +99,7 @@ export class BotClient {
     f: 0,
     hp: 0,
     dm: [0, 0, 0, 0, 0, 0, 0],
-    item: null,
+    ld: [null, 0, null, 0, null, 0],
   };
 
   private constructor(
@@ -441,6 +443,8 @@ export class BotClient {
         brake: input.brake,
         drift: input.drift ? 1 : 0,
         useItem: 0,
+        useSecondary: 0,
+        lookBack: 0,
         reset: 0,
       };
     });

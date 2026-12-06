@@ -7,7 +7,9 @@ export const CONTROLS: readonly ControlRow[] = [
   { action: "Brake / reverse", keyboard: "S / Down", gamepad: "Left trigger" },
   { action: "Steer", keyboard: "A D / Left Right", gamepad: "Left stick" },
   { action: "Drift", keyboard: "Space / Shift", gamepad: "A" },
-  { action: "Use item", keyboard: "E / F / Ctrl", gamepad: "X" },
+  { action: "Primary fire (roof weapon)", keyboard: "E / F / Ctrl", gamepad: "X" },
+  { action: "Secondary fire (rear item)", keyboard: "Q", gamepad: "B / Left bumper" },
+  { action: "Look back (rear camera, aim backward)", keyboard: "C (hold)", gamepad: "Right bumper (hold)" },
   { action: "Reset to track", keyboard: "R", gamepad: "Y" },
   { action: "Pause", keyboard: "Esc", gamepad: "Start" },
 ];

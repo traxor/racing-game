@@ -463,7 +463,7 @@ export class RecoveryMachine {
 export class Recovery {
   readonly machine = new RecoveryMachine();
   /** The scripted input (valid when `step` returned true). */
-  readonly out: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, reset: false };
+  readonly out: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, useSecondary: false, lookBack: false, reset: false };
   private readonly sense = newSense();
   private hint = -1;
   private lastX = NaN;

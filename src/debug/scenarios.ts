@@ -358,6 +358,90 @@ const scenarios: Record<string, Scenario> = {
     r.range("dummy y after settling", settled.dummies[0].pos[1], 0.1, 1.6);
   },
 
+  // Fired with Look back held, the missile launches backward at the car behind and ignores the one ahead; without it
+  // the same setup hits the car ahead.
+  missileBackward(d, r) {
+    const setup = (): void => {
+      d.reset();
+      d.advance(0.5);
+      const behind = d.snapshot().dummies[0];
+      // the player 40 m before dummy 0, facing away from it (-Z); another parked car 35 m ahead of the player
+      d.teleport(behind.pos[0], behind.pos[2] - 40, Math.PI, 0);
+      d.teleportCar(2, behind.pos[0], behind.pos[2] - 75, Math.PI, 0);
+      d.giveItem("missile");
+      d.advance(0.2);
+    };
+    setup();
+    d.setInput({ useItem: true, lookBack: true });
+    const fired = d.advance(0.1);
+    r.equal("fired one missile", fired.weapons, 1);
+    r.equal("item consumed", fired.player.heldItem, null);
+    d.setInput({ brake: 1 });
+    const end = run(d, T.missile.lifetime + 1, undefined, 0.05);
+    r.equal("the car behind was hit", end.dummies[0].hitCount, 1);
+    r.range(
+      "the car behind lost the missile damage",
+      end.dummies[0].health,
+      T.damage.maxHealth - T.damage.missileDamage - 25,
+      T.damage.maxHealth - T.damage.missileDamage + 1e-6,
+    );
+    r.equal("the car ahead was ignored", end.dummies[1].hitCount, 0);
+    r.equal("player not hit", end.player.hitCount, 0);
+    r.equal("weapons cleaned up", end.weapons, 0);
+
+    // control: without Look back the same missile goes for the car ahead
+    setup();
+    d.setInput({ useItem: true });
+    d.advance(0.1);
+    d.setInput({ brake: 1 });
+    const fwd = run(d, T.missile.lifetime + 1, undefined, 0.05);
+    r.equal("no Look back: the car ahead was hit", fwd.dummies[1].hitCount, 1);
+    r.equal("no Look back: the car behind was ignored", fwd.dummies[0].hitCount, 0);
+  },
+
+  // A car that cannot take anything (the roof mount is full) drives through a box: it stays up and the loadout is kept.
+  fullLoadoutSkipsBox(d, r) {
+    d.reset();
+    const box = d.snapshot().pickups[0];
+    d.giveItem("missile");
+    d.teleport(box.pos[0], box.pos[2] - 20, 0, 25);
+    d.setInput({ throttle: 0.3 });
+    const s = run(d, 1.5);
+    r.equal("box stays active", s.pickups[0].active, true);
+    r.equal("roof item kept", s.player.loadout.roof?.id ?? null, "missile");
+    r.equal("one charge", s.player.loadout.roof?.charges ?? 0, 1);
+    r.equal("front mount empty", s.player.loadout.front, null);
+    r.equal("rear mount empty", s.player.loadout.rear, null);
+    // an empty car does take it
+    d.giveItem(null);
+    d.teleport(box.pos[0], box.pos[2] - 20, 0, 25);
+    d.setInput({ throttle: 0.3 });
+    const s2 = run(d, 1.5);
+    r.equal("empty car: box taken", s2.pickups[0].active, false);
+    r.equal("empty car: roof item", s2.player.loadout.roof?.id ?? null, "missile");
+  },
+
+  // Secondary fire with nothing on the rear mount does nothing (and never throws), also with a roof item mounted.
+  secondaryNoItem(d, r) {
+    d.reset();
+    d.advance(0.3);
+    d.setInput({ useSecondary: true });
+    r.equal("empty loadout: nothing fired", d.advance(0.3).weapons, 0);
+    d.setInput({});
+    d.advance(0.1);
+    d.giveItem("missile");
+    d.setInput({ useSecondary: true });
+    const s = d.advance(0.3);
+    r.equal("roof item: secondary fires nothing", s.weapons, 0);
+    r.equal("roof item kept", s.player.heldItem, "missile");
+    d.pressUseItem(0, "secondary");
+    const s2 = d.advance(0.2);
+    r.equal("pulsed secondary press: still nothing", s2.weapons, 0);
+    r.equal("roof item still kept", s2.player.loadout.roof?.id ?? null, "missile");
+    d.setInput({ lookBack: true });
+    r.equal("look back alone fires nothing", d.advance(0.2).weapons, 0);
+  },
+
   // No target in the cone: the missile flies straight and self-destructs. No item: nothing fires.
   missileNoTarget(d, r) {
     d.reset();

@@ -19,6 +19,7 @@ import type { Car } from "./vehicle/Car";
 import type { CarClassId } from "./vehicle/CarClass";
 import type { CarState } from "./vehicle/CarState";
 import type { DamagePart } from "./vehicle/Damage";
+import type { Loadout } from "./weapons/loadout";
 import type { Weapon } from "./weapons/Weapon";
 
 export interface InputState {
@@ -30,8 +31,13 @@ export interface InputState {
   steer: number;
   /** Held: drift / handbrake. */
   drift: boolean;
-  /** Held state of the use-item button. Items fire on the rising edge (handled in RaceSession). */
+  /** Held state of the Primary fire button (roof weapon). Presses fire on the rising edge, holds/releases are routed
+   *  to the item (handled in RaceSession via pickups/ItemTypes). */
   useItem: boolean;
+  /** Held state of the Secondary fire button (the rear item). */
+  useSecondary: boolean;
+  /** Held: rear camera, and roof weapons that can fire backward aim backward. */
+  lookBack: boolean;
   /** Held state of the reset-car button (rising edge handled in RaceSession). */
   reset: boolean;
 }
@@ -42,6 +48,8 @@ export const NEUTRAL_INPUT: Readonly<InputState> = Object.freeze({
   steer: 0,
   drift: false,
   useItem: false,
+  useSecondary: false,
+  lookBack: false,
   reset: false,
 });
 
@@ -60,7 +68,9 @@ export interface Spot {
   heading: number;
 }
 
-export type ItemId = "missile";
+/** Every item a box can give (one entry per TUNING.weapons.items key). */
+export const ITEM_IDS = ["missile"] as const;
+export type ItemId = (typeof ITEM_IDS)[number];
 
 /** Passed to gameplay objects so they can reach the rest of the game without importing RaceSession. */
 export interface GameContext {
@@ -135,7 +145,10 @@ export interface CarSnapshot {
   wheelsGrounded: number;
   boosting: boolean;
   drifting: boolean;
+  /** The roof item id (the pre-loadout single held item), or null. Kept so scenarios can keep reading it. */
   heldItem: ItemId | null;
+  /** Everything mounted on the car (roof / front / rear). */
+  loadout: Loadout;
   hitCount: number;
   /** Wheels whose ray hit the terrain (grass/dirt) instead of the road. */
   wheelsOffRoad: number;
@@ -260,8 +273,9 @@ export interface DebugApi {
    *  (explosionImpulse, upFraction up, the rest horizontal away from the burst), the burst `hitRadius` from the car
    *  centre on the side `fromAngleDeg` in the car frame (0 front, 90 right, 180 rear = default, a chasing missile). */
   missileHit(car: number, fromAngleDeg?: number): void;
-  /** Presses use-item once for `racer`: the next tick on which the button was up fires the held item (rising edge). */
-  pressUseItem(racer: number): void;
+  /** Presses Primary fire (default) or Secondary fire once for `racer`: the next tick on which the button was up
+   *  presses it (rising edge). */
+  pressUseItem(racer: number, button?: "primary" | "secondary"): void;
   /** Autopilot override for one racer (any control); off returns it to its own control. */
   setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh?: number): void;
   /** teleport() for any car (racer or dummy); racers resync their checkpoint state unless keepRaceState. */
@@ -272,6 +286,7 @@ export interface DebugApi {
   /** A hit of `hp` struck from `angleDeg` in the car frame (0 front, 90 right, 180 rear, -90 left), through the crash
    *  attribution path (HP pool + parts) without physics. */
   applyImpactAt(car: number, angleDeg: number, hp: number): void;
+  /** Mounts a fresh `item` in its slot (replacing what was there); null clears the car's whole loadout. */
   giveItemTo(car: number, item: ItemId | null): void;
   /** Render-pose round trip on every car (applyRenderPose(alpha) then restorePhysicsPose()): what a rendered frame
    *  does to the cars. Must never change the sim (scenario renderPoseNoSimEffect). */

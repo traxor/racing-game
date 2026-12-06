@@ -7,7 +7,7 @@ import type { BotDifficulty } from "../ai/types";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
-import { missileLockTarget } from "../weapons/missileLock";
+import { missileLockTarget } from "../weapons/locks";
 
 const DT = TUNING.sim.fixedDt;
 

@@ -1,37 +1,72 @@
-// ItemTypes: the item roster and the weighted random roll (by race position).
-import type { GameContext, ItemId } from "../types";
+// ItemTypes: the item roster, the weighted random roll (by race position and by what the car can still carry) and the
+// routing of the fire buttons to the mounted items.
+// An item mounts in one slot (roof / front / rear, see weapons/loadout.ts) and is driven by a button: Primary fire
+// drives the roof item, Secondary fire the rear item, "none" = passive (bumper shields). Hooks run in the sim.
+import { MOUNT_SLOTS, canAccept, consumeCharge, itemMeta } from "../weapons/loadout";
+import type { Loadout, MountSlot, MountedItem } from "../weapons/loadout";
+import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
 import { HomingMissile } from "../weapons/HomingMissile";
+
+/** Which way a press aims: "back" while Look back is held. */
+export type Aim = "front" | "back";
+export type ItemButton = "primary" | "secondary" | "none";
 
 export interface ItemDef {
   id: ItemId;
   name: string;
   /** CSS colour, for the HUD. */
   color: string;
-  weight(racePosition: number, totalCars: number): number;
-  use(ctx: GameContext, owner: Car): void;
+  /** Mount (TUNING.weapons.items). */
+  slot: MountSlot;
+  /** The fire button that drives it. */
+  button: ItemButton;
+  /** Charges one pickup gives, and the most the mount holds. */
+  charges: number;
+  maxCharges: number;
+  /** Roll weight for a car in `racePosition` of `totalCars` carrying `loadout` (0 = never). */
+  weight(racePosition: number, totalCars: number, loadout: Loadout): number;
+  /** The button went down. Return true when it used a charge (the router then consumes one). */
+  onPress(ctx: GameContext, owner: Car, item: MountedItem, aim: Aim): boolean;
+  /** Every tick the button stays down after the press. */
+  onHold?(ctx: GameContext, owner: Car, item: MountedItem, dt: number): void;
+  /** The button went up. */
+  onRelease?(ctx: GameContext, owner: Car, item: MountedItem): void;
+  /** Every racing tick the item is mounted (shields, heat, ...). */
+  tick?(ctx: GameContext, owner: Car, item: MountedItem, dt: number): void;
+}
+
+/** An ItemDef from the TUNING.weapons.items meta plus its behaviour. */
+function def(
+  id: ItemId,
+  name: string,
+  color: string,
+  behaviour: Pick<ItemDef, "weight" | "onPress"> & Partial<Pick<ItemDef, "onHold" | "onRelease" | "tick">>,
+): ItemDef {
+  const m = itemMeta(id);
+  return { id, name, color, slot: m.slot, button: m.button, charges: m.charges, maxCharges: m.maxCharges, ...behaviour };
 }
 
 export const ITEMS: Record<ItemId, ItemDef> = {
-  missile: {
-    id: "missile",
-    name: "Missile",
-    color: "#ff6a2b",
+  missile: def("missile", "Missile", "#ff6a2b", {
     weight: () => 1,
-    use(ctx, owner) {
-      ctx.spawnWeapon(new HomingMissile(ctx, owner, HomingMissile.pickTarget(ctx, owner)));
+    onPress(ctx, owner, _item, aim) {
+      // aim "back": launched backward at the nearest car in the rear cone (see HomingMissile / weapons/locks.ts)
+      ctx.spawnWeapon(new HomingMissile(ctx, owner, HomingMissile.pickTarget(ctx, owner, aim), aim));
+      return true;
     },
-  },
+  }),
 };
 
-export function rollItem(ctx: GameContext, car: Car): ItemId {
+/** The item the box gives `car`, or null when nothing fits (full loadout). Consumes one rng draw when it rolls. */
+export function rollItem(ctx: GameContext, car: Car): ItemId | null {
   const pos = ctx.racePosition(car);
   let total = 0; // racers only: parked dummies take no race position
   for (const c of ctx.cars) if (c.role === "racer") total++;
   const defs = Object.values(ITEMS);
-  const weights = defs.map((d) => Math.max(0, d.weight(pos, total)));
+  const weights = defs.map((d) => (canAccept(car.loadout, d.id) ? Math.max(0, d.weight(pos, total, car.loadout)) : 0));
   const sum = weights.reduce((a, b) => a + b, 0);
-  if (sum <= 0) return defs[0]!.id;
+  if (sum <= 0) return null;
   let r = ctx.rng() * sum;
   for (let i = 0; i < defs.length; i++) {
     r -= weights[i]!;
@@ -40,10 +75,58 @@ export function rollItem(ctx: GameContext, car: Car): ItemId {
   return defs[defs.length - 1]!.id;
 }
 
-export function useHeldItem(ctx: GameContext, car: Car): boolean {
-  const id = car.heldItem;
-  if (id === null) return false;
-  car.heldItem = null;
-  ITEMS[id].use(ctx, car);
-  return true;
+/** Held state of the item buttons on the previous tick (edge detection), kept per racer by the session. */
+export interface ButtonEdges {
+  primary: boolean;
+  secondary: boolean;
+}
+
+/**
+ * One tick of button routing for `car`: for each button, the rising edge presses the item(s) it drives (onPress; a
+ * charge is used when it returns true), a held button calls onHold, the falling edge onRelease. Updates `edges` to
+ * this tick's state. `Look back` held makes the aim "back".
+ */
+export function routeItemInput(
+  ctx: GameContext,
+  car: Car,
+  edges: ButtonEdges,
+  input: Pick<InputState, "useItem" | "useSecondary" | "lookBack">,
+  dt: number,
+): void {
+  const aim: Aim = input.lookBack ? "back" : "front";
+  const buttons: [ItemButton, boolean, boolean][] = [
+    ["primary", input.useItem, edges.primary],
+    ["secondary", input.useSecondary, edges.secondary],
+  ];
+  for (const [button, down, was] of buttons) {
+    for (const slot of MOUNT_SLOTS) {
+      const item = car.loadout[slot];
+      if (item === null) continue;
+      const d = ITEMS[item.id];
+      if (d.button !== button) continue;
+      if (down && !was) {
+        if (item.cooldown <= 0 && d.onPress(ctx, car, item, aim)) consumeCharge(car.loadout, slot);
+      } else if (down) {
+        d.onHold?.(ctx, car, item, dt);
+      } else if (was) {
+        d.onRelease?.(ctx, car, item);
+      }
+    }
+  }
+  edges.primary = input.useItem;
+  edges.secondary = input.useSecondary;
+}
+
+/** Per racing tick: cooldowns, lifetimes (an item whose ttl runs out falls off) and each item's `tick` hook. */
+export function tickItems(ctx: GameContext, car: Car, dt: number): void {
+  for (const slot of MOUNT_SLOTS) {
+    const item = car.loadout[slot];
+    if (item === null) continue;
+    if (item.cooldown > 0) item.cooldown = Math.max(0, item.cooldown - dt);
+    ITEMS[item.id].tick?.(ctx, car, item, dt);
+    if (item.ttl > 0) {
+      item.ttl -= dt;
+      if (item.ttl <= 0) car.loadout[slot] = null;
+    }
+  }
 }

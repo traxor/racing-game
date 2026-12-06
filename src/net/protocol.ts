@@ -7,9 +7,12 @@ import type { RaceResult } from "../app/AppState";
 import type { RaceCarState } from "../race/RaceManager";
 import type { DebugCommand, ScenarioProbe } from "../sandbox/scenario";
 import type { InputState, ItemId, RacePhase } from "../types";
+import { ITEM_IDS } from "../types";
+import { mountItem } from "../weapons/loadout";
+import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -40,7 +43,12 @@ export interface NetInput {
   throttle: number;
   brake: number;
   drift: 0 | 1;
+  /** Primary fire (roof weapon). */
   useItem: 0 | 1;
+  /** Secondary fire (rear item). */
+  useSecondary: 0 | 1;
+  /** Look back (rear camera, backward aim). */
+  lookBack: 0 | 1;
   reset: 0 | 1;
 }
 
@@ -125,7 +133,54 @@ export interface NetCar {
   hp: number;
   /** Damage per part, integers 0..100 (src/vehicle/Damage.ts DAMAGE_PARTS order: fl, fr, rl, rr, front, rear, engine). */
   dm: number[];
-  item: ItemId | null;
+  /** The loadout, compact (see NetLoadout). */
+  ld: NetLoadout;
+}
+
+/**
+ * Wire form of a car's Loadout: `[roofId, roofCharges, frontId, frontHp, rearId, rearCharges]`, each id an ItemId or
+ * null (empty mount; its number is then 0). Roof and rear carry charges (integers); the front carries its shield hit
+ * points (integer, rounded up so a live shield never reads 0). Heat, ttl and cooldown are not replicated.
+ */
+export type NetLoadout = [ItemId | null, number, ItemId | null, number, ItemId | null, number];
+
+export function encodeLoadout(l: Loadout): NetLoadout {
+  return [
+    l.roof ? l.roof.id : null,
+    l.roof ? l.roof.charges : 0,
+    l.front ? l.front.id : null,
+    l.front ? Math.ceil(l.front.hp) : 0,
+    l.rear ? l.rear.id : null,
+    l.rear ? l.rear.charges : 0,
+  ];
+}
+
+function isItemId(x: unknown): x is ItemId {
+  return typeof x === "string" && (ITEM_IDS as readonly string[]).includes(x);
+}
+
+function netMounted(id: unknown, n: number, useHp: boolean): MountedItem | null {
+  if (!isItemId(id)) return null;
+  const m = mountItem(id);
+  if (useHp) m.hp = n;
+  else m.charges = n;
+  return m;
+}
+
+/** Writes a NetLoadout into `into` (a replica car's loadout); unknown item ids read as an empty mount. */
+export function decodeLoadout(ld: NetLoadout, into: Loadout): Loadout {
+  into.roof = netMounted(ld[0], ld[1], false);
+  into.front = netMounted(ld[2], ld[3], true);
+  into.rear = netMounted(ld[4], ld[5], false);
+  return into;
+}
+
+/** Is `x` a well-formed NetLoadout (array of 6, ids ItemId|null, non-negative integers)? */
+export function isNetLoadout(x: unknown): x is NetLoadout {
+  if (!Array.isArray(x) || x.length !== 6) return false;
+  for (const i of [0, 2, 4]) if (x[i] !== null && !isItemId(x[i])) return false;
+  for (const i of [1, 3, 5]) if (!Number.isInteger(x[i]) || (x[i] as number) < 0 || (x[i] as number) > 1000) return false;
+  return true;
 }
 
 export const CAR_FLAG_BOOSTING = 1;
@@ -149,8 +204,10 @@ export interface NetRacerLive {
   retired: boolean;
 }
 
-export interface NetMissile {
+/** A projectile in flight (every snapshot): `k` = its kind ("missile" today). */
+export interface NetProjectile {
   id: number;
+  k: string;
   p: [number, number, number];
   q: [number, number, number, number];
 }
@@ -174,7 +231,7 @@ export interface NetSnapshot {
   race?: (RaceCarState | null)[];
   /** Active flag of each pickup box (map order). */
   pickups: boolean[];
-  missiles: NetMissile[];
+  projectiles: NetProjectile[];
   events: NetEvent[];
 }
 
@@ -229,6 +286,8 @@ export function toNetInput(tick: number, i: InputState): NetInput {
     brake: Math.round(i.brake * 1000) / 1000,
     drift: i.drift ? 1 : 0,
     useItem: i.useItem ? 1 : 0,
+    useSecondary: i.useSecondary ? 1 : 0,
+    lookBack: i.lookBack ? 1 : 0,
     reset: i.reset ? 1 : 0,
   };
 }
@@ -240,6 +299,8 @@ export function fromNetInput(n: NetInput): InputState {
     brake: n.brake,
     drift: n.drift === 1,
     useItem: n.useItem === 1,
+    useSecondary: n.useSecondary === 1,
+    lookBack: n.lookBack === 1,
     reset: n.reset === 1,
   };
 }

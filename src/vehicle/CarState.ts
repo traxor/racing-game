@@ -1,7 +1,7 @@
 // CarState: everything needed to put a car back exactly where it was (multiplayer prediction / reconciliation,
 // server snapshots). Plain data (JSON-safe, no Babylon objects), so it can be copied, compared and sent.
 // Lead-owned contract: Car.getState/setState must round-trip every field.
-import type { ItemId } from "../types";
+import type { Loadout } from "../weapons/loadout";
 
 export type Vec3 = [number, number, number];
 
@@ -52,7 +52,8 @@ export interface CarState {
   prevVel: Vec3;
   vehicle: VehicleState;
   hp: HealthState;
-  heldItem: ItemId | null;
+  /** What is mounted (roof / front / rear): plain data, copied on get/set. */
+  loadout: Loadout;
   hitCount: number;
 }
 

@@ -118,7 +118,7 @@ export function describeStep(s: ScenarioStep): string {
     case "item":
       return `${t}  car ${s.car} item ${s.item ?? "none"}`;
     case "useItem":
-      return `${t}  car ${s.car} use item`;
+      return `${t}  car ${s.car} ${s.button === "secondary" ? "use secondary" : "use item"}`;
     case "input":
       return `${t}  car ${s.car} hold ${JSON.stringify(s.input)} ${s.seconds}s`;
     case "autopilot":

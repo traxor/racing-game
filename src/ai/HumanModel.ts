@@ -171,7 +171,7 @@ export class HumanModel {
 
   private rng: () => number;
   private skill: BotSkill;
-  private readonly out: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, reset: false };
+  private readonly out: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, useSecondary: false, lookBack: false, reset: false };
   private steerNoise: OuNoise;
   private throttleNoise: OuNoise;
   private steerLag = 0;

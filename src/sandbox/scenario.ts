@@ -3,6 +3,7 @@
 // JSON-serializable and DOM-free. Owned by the lead: implementers code against it, they do not change it.
 import { BOT_DIFFICULTIES, isBotDifficulty } from "../ai/types";
 import type { BotDifficulty } from "../ai/types";
+import { ITEM_IDS } from "../types";
 import type { DebugSnapshot, InputState, ItemId } from "../types";
 import { isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -64,8 +65,8 @@ export type StepAction =
   /** Applies hp of impact damage as if the car were struck from `angle` degrees (0 = front, +90 = right side). */
   | { do: "impact"; car: number; angle: number; hp: number }
   | { do: "item"; car: number; item: ItemId | null }
-  /** Presses use-item for one tick (rising edge fires the held item). */
-  | { do: "useItem"; car: number }
+  /** Presses Primary fire (default) or Secondary fire for one tick (a rising edge). */
+  | { do: "useItem"; car: number; button?: "primary" | "secondary" }
   /** Holds this input for `seconds`, overriding the racer's driver; then the driver resumes. */
   | { do: "input"; car: number; input: Partial<InputState>; seconds: number }
   | { do: "autopilot"; car: number; on: boolean; speedKmh?: number }
@@ -373,11 +374,12 @@ export function validateScenario(json: unknown): ScenarioDef {
           err(`steps.${i}: impact { car, angle -360..360, hp in (0, 1000] }`);
         break;
       case "item":
-        if (!carOk || (s.item !== null && s.item !== "missile"))
-          err(`steps.${i}: item { car, item: "missile" | null }`);
+        if (!carOk || (s.item !== null && !(typeof s.item === "string" && (ITEM_IDS as readonly string[]).includes(s.item))))
+          err(`steps.${i}: item { car, item: ${ITEM_IDS.map((x) => `"${x}"`).join(" | ")} | null }`);
         break;
       case "useItem":
-        if (!carOk) err(`steps.${i}: useItem { car }`);
+        if (!carOk || (s.button !== undefined && s.button !== "primary" && s.button !== "secondary"))
+          err(`steps.${i}: useItem { car, button?: "primary" | "secondary" }`);
         break;
       case "input":
         if (!carOk || !isObj(s.input) || !isNum(s.seconds) || s.seconds <= 0)

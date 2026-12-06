@@ -20,6 +20,7 @@ import type {
   Spot,
 } from "../types";
 import type { Car } from "../vehicle/Car";
+import { cloneLoadout, emptyLoadout, itemMeta, mountItem } from "../weapons/loadout";
 import { partIndex, partsRecord } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
 
@@ -56,7 +57,7 @@ export interface DebugHost {
   setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh: number): void;
   pushInput(racer: number, tick: number, input: Partial<InputState>): void;
   setRacerInput(racer: number, input: Partial<InputState> | null): void;
-  pressUseItem(racer: number): void;
+  pressUseItem(racer: number, button: "primary" | "secondary"): void;
   setRealtime(on: boolean): void;
   /** Car index: racers first, then dummies. */
   teleportCar(car: number, spot: Spot, speedMs: number, keepRaceState: boolean): void;
@@ -85,7 +86,8 @@ function carSnapshot(c: Car): CarSnapshot {
     offRoad: c.offRoad,
     boosting: c.boosting,
     drifting: c.drifting,
-    heldItem: c.heldItem,
+    heldItem: c.loadout.roof ? c.loadout.roof.id : null,
+    loadout: cloneLoadout(c.loadout),
     hitCount: c.hitCount,
     health: c.health,
     wrecked: c.wrecked,
@@ -96,6 +98,12 @@ function carSnapshot(c: Car): CarSnapshot {
     maxHealth: c.spec.damage.maxHealth,
     effectiveHp: Math.round((c.spec.damage.maxHealth / c.spec.damage.armor) * 10) / 10,
   };
+}
+
+/** Debug: mounts a fresh `item` in its slot (replacing what was there); null clears the whole loadout. */
+function giveItem(c: Car, item: ItemId | null): void {
+  if (item === null) c.loadout = emptyLoadout();
+  else c.loadout[itemMeta(item).slot] = mountItem(item);
 }
 
 const xyz = (v: Vector3): [number, number, number] => [v.x, v.y, v.z];
@@ -169,9 +177,9 @@ export function createDebugApi(host: DebugHost): DebugApi {
       if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
       host.setRacerInput(racer, input);
     },
-    pressUseItem: (racer) => {
+    pressUseItem: (racer, button = "primary") => {
       if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
-      host.pressUseItem(racer);
+      host.pressUseItem(racer, button);
     },
     setRacerAutopilot: (racer, on, targetSpeedKmh) => {
       if (racer < 0 || racer >= host.racers.length) throw new Error(`No racer ${racer}`);
@@ -195,9 +203,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       dirI.y += M.upFraction;
       c.onHit(dirI.scale(M.explosionImpulse), at);
     },
-    giveItemTo: (i, item: ItemId | null) => {
-      car(i).heldItem = item;
-    },
+    giveItemTo: (i, item: ItemId | null) => giveItem(car(i), item),
     renderPoseCycle: (alpha) => {
       for (const c of host.cars) {
         c.applyRenderPose(alpha);
@@ -206,9 +212,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     },
     carState: (i) => car(i).getState(),
     setCarState: (i, state) => car(i).setState(state),
-    giveItem: (item: ItemId | null) => {
-      car(0).heldItem = item;
-    },
+    giveItem: (item: ItemId | null) => giveItem(car(0), item),
     setRealtime: (on) => host.setRealtime(on),
     reset: (opts) => host.reset(opts),
     raceResult: () => host.result(),

@@ -306,9 +306,9 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
     );
 
     await startRace(honest, [honest, cheat], "test-oval", 3);
-    honest.startDriving(() => ({ steer: 0, throttle: 1, brake: 0, drift: 0, useItem: 0, reset: 0 }));
+    honest.startDriving(() => ({ steer: 0, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }));
     // legal-looking but out of range: steer 50 / throttle 50 / brake -5 must be clamped to full lock + full throttle
-    cheat.startDriving(() => ({ steer: 50, throttle: 50, brake: -5, drift: 1, useItem: 1, reset: 0 }));
+    cheat.startDriving(() => ({ steer: 50, throttle: 50, brake: -5, drift: 1, useItem: 1, useSecondary: 1, lookBack: 1, reset: 0 }));
 
     // garbage, one message every 400 ms
     const nanText = '{"type":"input","inputs":[{"tick":100,"steer":NaN,"throttle":1,"brake":0}]}';
@@ -383,6 +383,8 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
           brake: 0,
           drift: 0,
           useItem: 0,
+          useSecondary: 0,
+          lookBack: 0,
           reset: 0,
         })),
       } as Raw);

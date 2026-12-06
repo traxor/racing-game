@@ -579,6 +579,7 @@ export class SandboxPanel {
         "Item",
         this.btn("Give missile", () => c.act({ do: "item", car: sel, item: "missile" })),
         this.btn("Use item", () => c.act({ do: "useItem", car: sel })),
+        this.btn("Use secondary", () => c.act({ do: "useItem", car: sel, button: "secondary" })),
         this.btn("Clear", () => c.act({ do: "item", car: sel, item: null })),
       ),
     );

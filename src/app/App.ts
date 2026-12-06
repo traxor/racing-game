@@ -64,7 +64,16 @@ export interface OnlineBoot {
 /** Settings sliders fire continuously; the running race rebuilds its graphics this long after the last change. */
 const GRAPHICS_APPLY_DEBOUNCE_MS = 250;
 
-const NEUTRAL: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, reset: false };
+const NEUTRAL: InputState = {
+  throttle: 0,
+  brake: 0,
+  steer: 0,
+  drift: false,
+  useItem: false,
+  useSecondary: false,
+  lookBack: false,
+  reset: false,
+};
 
 /**
  * Hook for a 3D menu backdrop (orbit camera over the selected map). App calls `show(mapId)` when
@@ -604,9 +613,16 @@ export class App {
   private netInputNow(): InputState {
     if (this._state.kind !== "race") return NEUTRAL; // loading, pause overlay, results: neutral
     const keys = this.netInput?.poll() ?? NEUTRAL;
+    this._session?.setLookBack(keys.lookBack); // the rear camera is local (not predicted by the server)
     // ?autodrive: the autopilot drives; the item and reset buttons still come from the keyboard/gamepad
     if (this.autodrive && this._session)
-      return { ...this._session.viewAutopilotInput(), useItem: keys.useItem, reset: keys.reset };
+      return {
+        ...this._session.viewAutopilotInput(),
+        useItem: keys.useItem,
+        useSecondary: keys.useSecondary,
+        lookBack: keys.lookBack,
+        reset: keys.reset,
+      };
     return keys;
   }
 

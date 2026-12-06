@@ -11,6 +11,7 @@ import { RaceSession } from "../../src/race/RaceSession";
 import { INTERP_DELAY_TICKS } from "../../src/net/replica";
 import type { ReplicaSource } from "../../src/net/replica";
 import { SNAPSHOT_EVERY } from "../../src/net/protocol";
+import { addItem } from "../../src/weapons/loadout";
 import type { NetRacer, NetSnapshot } from "../../src/net/protocol";
 
 export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer; args: string[] }): Promise<void> {
@@ -64,7 +65,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer; args: 
       const d = Math.hypot(a.x - b.position.x, a.z - b.position.z);
       const ahead = ((a.x - b.position.x) * b.forward.x + (a.z - b.position.z) * b.forward.z) / (d || 1);
       if (d < 40 && ahead > 0.9) {
-        b.heldItem = "missile";
+        addItem(b.loadout, "missile");
         inB.useItem = true;
         fired = tick;
       }
@@ -92,7 +93,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer; args: 
         racers: w.racers,
         race,
         pickups: w.pickups,
-        missiles: w.missiles,
+        projectiles: w.projectiles,
         events: w.events,
       });
       snapIndex++;

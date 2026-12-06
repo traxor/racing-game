@@ -1,0 +1,96 @@
+// Projectile: the kinematic part shared by every projectile weapon (Seeker now; darts, hornets, tail-gunner later):
+// position/direction, the previous pose for render interpolation, age, the network pose and the visual node.
+// Subclasses steer in update() (calling beginStep first), decide hits, and set `done`.
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { Weapon } from "./Weapon";
+
+export abstract class Projectile implements Weapon {
+  done = false;
+  /** Network kind tag (NetProjectile.k). */
+  abstract readonly kind: string;
+  protected age = 0;
+  protected readonly pos = new Vector3();
+  protected readonly dir = new Vector3();
+  protected readonly prevPos = new Vector3();
+  protected readonly prevDir = new Vector3();
+  protected node!: TransformNode;
+  protected readonly meshes: Mesh[] = [];
+  protected readonly mats: StandardMaterial[] = [];
+  private readonly tmpPos = new Vector3();
+  private readonly tmpDir = new Vector3();
+  private disposed = false;
+
+  abstract update(dt: number): void;
+
+  /** Hooks the visual built by the subclass (node, its meshes and materials, disposed with the projectile). */
+  protected attachVisual(built: { node: TransformNode; meshes: Mesh[]; mats: StandardMaterial[] }): void {
+    this.node = built.node;
+    this.meshes.push(...built.meshes);
+    this.mats.push(...built.mats);
+  }
+
+  /** Start of a step: advances the age and remembers the pose the render interpolates from. */
+  protected beginStep(dt: number): void {
+    this.age += dt;
+    this.prevPos.copyFrom(this.pos);
+    this.prevDir.copyFrom(this.dir);
+  }
+
+  /** Read-only state for the bots' perception (a projectile in flight is visible to everyone). */
+  get position(): Readonly<Vector3> {
+    return this.pos;
+  }
+  get direction(): Readonly<Vector3> {
+    return this.dir;
+  }
+
+  netPose(): { p: [number, number, number]; q: [number, number, number, number] } | null {
+    if (this.done) return null;
+    const q = this.node.rotationQuaternion ?? Quaternion.FromEulerAngles(this.node.rotation.x, this.node.rotation.y, this.node.rotation.z);
+    return { p: [this.pos.x, this.pos.y, this.pos.z], q: [q.x, q.y, q.z, q.w] };
+  }
+
+  protected syncNode(): void {
+    this.placeNode(this.pos, this.dir);
+  }
+
+  /** Render only: shows the node between the previous and current tick (restoreNode() after the render). */
+  applyRenderPose(alpha: number): void {
+    if (this.done) return;
+    const a = Math.min(1, Math.max(0, alpha));
+    this.placeNode(Vector3.LerpToRef(this.prevPos, this.pos, a, this.tmpPos), Vector3.LerpToRef(this.prevDir, this.dir, a, this.tmpDir));
+  }
+
+  /** Puts the node back on the sim pose (netPose reads it). */
+  restoreNode(): void {
+    if (!this.done) this.syncNode();
+  }
+
+  private placeNode(pos: Vector3, dir: Vector3): void {
+    this.node.position.copyFrom(pos);
+    this.node.rotation.y = Math.atan2(dir.x, dir.z);
+    this.node.rotation.x = -Math.asin(Math.max(-1, Math.min(1, dir.y / (dir.length() || 1))));
+  }
+
+  /** Subclass hook: stop trails and other effects (called by dispose and by hide()). */
+  protected stopEffects(): void {}
+
+  /** The projectile is over: stop its effects and hide the node (disposed later by the session). */
+  protected hide(): void {
+    this.stopEffects();
+    this.node.setEnabled(false);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stopEffects();
+    for (const m of this.meshes) m.dispose();
+    for (const m of this.mats) m.dispose();
+    this.node.dispose();
+    this.done = true;
+  }
+}

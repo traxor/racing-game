@@ -7,7 +7,7 @@ import {
   TELEPORT_DISTANCE,
   blendCar,
   blendClock,
-  blendMissiles,
+  blendProjectiles,
   bracketSnapshots,
   hermite3,
 } from "../net/Interpolator";
@@ -222,13 +222,13 @@ function clientMessageSuite(r: UnitRecorder): void {
   const entry = { tick: 10, steer: 0.5, throttle: 1, brake: 0 };
   r.eq("input: one entry, flags default to 0", pm({ type: "input", inputs: [entry] }), {
     type: "input",
-    inputs: [{ tick: 10, steer: 0.5, throttle: 1, brake: 0, drift: 0, useItem: 0, reset: 0 }],
+    inputs: [{ tick: 10, steer: 0.5, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }],
   });
   r.eq("input: empty list is valid", pm({ type: "input", inputs: [] }), { type: "input", inputs: [] });
   r.eq(
     "input: values are clamped (steer -1..1, throttle/brake 0..1)",
     (pm({ type: "input", inputs: [{ tick: 1, steer: -9, throttle: 5, brake: -2 }] }) as { inputs: unknown[] }).inputs,
-    [{ tick: 1, steer: -1, throttle: 1, brake: 0, drift: 0, useItem: 0, reset: 0 }],
+    [{ tick: 1, steer: -1, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }],
   );
   r.eq(
     "input: flags accept booleans and numbers",
@@ -238,6 +238,15 @@ function clientMessageSuite(r: UnitRecorder): void {
       }
     ).inputs.map((i) => [i.drift, i.useItem, i.reset]),
     [[1, 1, 1]],
+  );
+  r.eq(
+    "input: useSecondary and lookBack flags are carried",
+    (
+      pm({ type: "input", inputs: [{ ...entry, useSecondary: true, lookBack: 1 }] }) as {
+        inputs: Array<Record<string, number>>;
+      }
+    ).inputs.map((i) => [i.useItem, i.useSecondary, i.lookBack]),
+    [[0, 1, 1]],
   );
   r.eq(
     "input: false / 0 flags",
@@ -319,6 +328,8 @@ function clientMessageSuite(r: UnitRecorder): void {
     ["brake null", { ...entry, brake: null }],
     ["drift string", { ...entry, drift: "1" }],
     ["useItem null", { ...entry, useItem: null }],
+    ["useSecondary string", { ...entry, useSecondary: "1" }],
+    ["lookBack object", { ...entry, lookBack: {} }],
     ["reset object", { ...entry, reset: {} }],
   ];
   for (const [what, e] of badEntries) r.eq(`input entry rejected: ${what}`, pm({ type: "input", inputs: [e] }), null);
@@ -1261,7 +1272,7 @@ function car(x: number, vx = 0, extra: Partial<NetCar> = {}): NetCar {
     f: 0,
     hp: 100,
     dm: [0, 0, 0, 0, 0, 0, 0],
-    item: null,
+    ld: [null, 0, null, 0, null, 0],
     ...extra,
   };
 }
@@ -1274,7 +1285,7 @@ function snap(tick: number, cars: NetCar[], clock: Partial<NetSnapshot["clock"]>
     cars,
     racers: [],
     pickups: [],
-    missiles: [],
+    projectiles: [],
     events: [],
   };
 }
@@ -1319,11 +1330,11 @@ export function interpolatorSuite(r: UnitRecorder): void {
   r.ok("bracket: duplicate ticks do not divide by zero", Number.isFinite(dup.t), String(dup.t), "finite");
 
   // blendCar between two snapshots, no velocity info (spanTicks 0 -> plain lerp)
-  const a = car(0, 0, { hp: 90, f: 1, item: "missile" });
-  const b = car(10, 0, { hp: 40, f: 2, item: null, st: 0.4 });
+  const a = car(0, 0, { hp: 90, f: 1, ld: ["missile", 1, null, 0, null, 0] });
+  const b = car(10, 0, { hp: 40, f: 2, ld: [null, 0, null, 0, null, 0], st: 0.4 });
   const m = blendCar(a, b, 0.25, 0, out());
   r.near("blend: position lerps", m.p[0], 2.5);
-  r.eq("blend: discrete fields come from a", [m.hp, m.f, m.item], [90, 1, "missile"]);
+  r.eq("blend: discrete fields come from a", [m.hp, m.f, m.ld], [90, 1, ["missile", 1, null, 0, null, 0]]);
   r.near("blend: steering lerps", m.st, 0.1);
   r.near("blend: t=0 is a, t=1 is b", blendCar(a, b, 0, 0, out()).p[0] + blendCar(a, b, 1, 0, out()).p[0], 10);
   // Hermite with consistent velocities: constant 60 m/s over 2 ticks = 2 m
@@ -1460,30 +1471,30 @@ export function interpolatorSuite(r: UnitRecorder): void {
     42,
   );
 
-  // missiles
+  // projectiles
   const mq: [number, number, number, number] = [0, 0, 0, 1];
   const ms0: NetSnapshot = {
     ...snap(0, []),
-    missiles: [
-      { id: 1, p: [0, 0, 0], q: mq },
-      { id: 2, p: [5, 0, 0], q: mq },
+    projectiles: [
+      { id: 1, k: "missile", p: [0, 0, 0], q: mq },
+      { id: 2, k: "missile", p: [5, 0, 0], q: mq },
     ],
   };
   const ms1: NetSnapshot = {
     ...snap(2, []),
-    missiles: [
-      { id: 1, p: [10, 0, 0], q: mq },
-      { id: 3, p: [9, 9, 9], q: mq },
+    projectiles: [
+      { id: 1, k: "missile", p: [10, 0, 0], q: mq },
+      { id: 3, k: "missile", p: [9, 9, 9], q: mq },
     ],
   };
-  const mm = blendMissiles({ a: ms0, b: ms1, t: 0.5, extrap: 0 });
+  const mm = blendProjectiles({ a: ms0, b: ms1, t: 0.5, extrap: 0 });
   r.eq(
-    "missiles: matched by id and lerped; a missile gone in b stays; a new one in b is not shown yet",
+    "projectiles: matched by id and lerped; a missile gone in b stays; a new one in b is not shown yet",
     mm.map((x) => [x.id, x.p[0]]),
     [
       [1, 5],
       [2, 5],
     ],
   );
-  r.same("missiles: without b the list is a's", blendMissiles({ a: ms0, b: null, t: 0, extrap: 0 }), ms0.missiles);
+  r.same("projectiles: without b the list is a's", blendProjectiles({ a: ms0, b: null, t: 0, extrap: 0 }), ms0.projectiles);
 }

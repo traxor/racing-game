@@ -10,7 +10,8 @@ import type { Car } from "../../src/vehicle/Car";
 import type { Weapon } from "../../src/weapons/Weapon";
 import { BoostPad } from "../../src/pickups/BoostPad";
 import { PickupBox } from "../../src/pickups/PickupBox";
-import { useHeldItem } from "../../src/pickups/ItemTypes";
+import { routeItemInput } from "../../src/pickups/ItemTypes";
+import { addItem, emptyLoadout } from "../../src/weapons/loadout";
 
 const DT = TUNING.sim.fixedDt;
 const T = TUNING;
@@ -54,7 +55,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
     body.shape = shape;
     body.setMassProperties({ mass: 1200, centerOfMass: new Vector3(0, -0.35, 0) });
     const car = {
-      name, body, root: node, heldItem: null, hitCount: 0, boostCalls: [] as number[],
+      name, body, root: node, loadout: emptyLoadout(), hitCount: 0, boostCalls: [] as number[],
       position: node.position.clone(), velocity: new Vector3(), forward: new Vector3(Math.sin(heading), 0, Math.cos(heading)),
       applyBoost(d: number) { this.boostCalls.push(d); },
       onHit(imp: Vector3, p: Vector3) { this.hitCount++; body.applyImpulse(imp, p); },
@@ -64,6 +65,12 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
     hits.set(car, 0);
     return car as unknown as Car;
   }
+  /** One Primary fire press (rising edge) then release. */
+  const press = (c: Car): void => {
+    const edges = { primary: false, secondary: false };
+    routeItemInput(ctx, c, edges, { useItem: true, useSecondary: false, lookBack: false }, 1 / 60);
+    routeItemInput(ctx, c, edges, { useItem: false, useSecondary: false, lookBack: false }, 1 / 60);
+  };
   const C = (c: Car) => c as unknown as { boostCalls: number[]; sync(): void; body: PhysicsBody };
 
   const weapons: Weapon[] = [];
@@ -127,24 +134,24 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
   const rider = makeCar("rider", 60, 40, 0);
   run(0.5);
   equal("itemBox: active at start", box.active, true);
-  equal("itemBox: no item at start", rider.heldItem, null);
+  equal("itemBox: no item at start", rider.loadout.roof?.id ?? null, null);
   stop = cruise(rider, 0, 25);
   run(1.5);
   stop();
-  equal("itemBox: held item", rider.heldItem, "missile");
+  equal("itemBox: held item", rider.loadout.roof?.id ?? null, "missile");
   equal("itemBox: box inactive after pickup", box.active, false);
   run(T.pickup.respawnTime + 0.3);
   equal("itemBox: box respawned", box.active, true);
-  equal("itemBox: item kept", rider.heldItem, "missile");
+  equal("itemBox: item kept", rider.loadout.roof?.id ?? null, "missile");
   // second pass while holding an item
   const rider2 = makeCar("rider2", 60, 40, 0);
-  rider2.heldItem = "missile";
+  addItem(rider2.loadout, "missile");
   run(0.5);
   stop = cruise(rider2, 0, 25);
   run(1.5);
   stop();
   equal("itemBox: box stays active when item held", box.active, true);
-  equal("itemBox: held item unchanged", rider2.heldItem, "missile");
+  equal("itemBox: held item unchanged", rider2.loadout.roof?.id ?? null, "missile");
   box.reset();
 
   // ---- missileHit: owner 70 m behind and 5 m left of the dummy
@@ -153,11 +160,13 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
   const dummy = makeCar("dummy", 195, 50, 0);
   const bystander = makeCar("bystander", 130, 50, 0);
   run(1);
-  owner.heldItem = "missile";
-  equal("missileHit: useHeldItem", useHeldItem(ctx, owner), true);
-  equal("missileHit: item consumed", owner.heldItem, null);
+  addItem(owner.loadout, "missile");
+  press(owner);
+  equal("missileHit: fired", weapons.length, 1);
+  equal("missileHit: item consumed", owner.loadout.roof?.id ?? null, null);
   equal("missileHit: weapons after firing", weapons.length, 1);
-  equal("missileHit: second use does nothing", useHeldItem(ctx, owner), false);
+  press(owner);
+  equal("missileHit: second use does nothing", weapons.length, 1);
   let hitAt = -1, peak = 0, maxY = 0, maxW = 0;
   const f0 = time;
   run(T.missile.lifetime + 1, () => {
@@ -185,8 +194,8 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
   makeCar("behind", -50, 0, 0); // behind the owner: outside the cone
   makeCar("side", 0, 60, 0);    // 90 deg off: outside the cone
   run(0.5);
-  lone.heldItem = "missile";
-  useHeldItem(ctx, lone);
+  addItem(lone.loadout, "missile");
+  press(lone);
   equal("missileNoTarget: fired", weapons.length, 1);
   run(T.missile.lifetime * 0.5);
   equal("missileNoTarget: still flying at half life", weapons.length, 1);
@@ -198,8 +207,8 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
   cars.length = 0;
   const shooter = makeCar("shooter", 0, 100, -Math.PI / 2);
   run(0.5);
-  shooter.heldItem = "missile";
-  useHeldItem(ctx, shooter);
+  addItem(shooter.loadout, "missile");
+  press(shooter);
   const w = weapons[0]!;
   let wallAt = -1;
   const w0 = time;

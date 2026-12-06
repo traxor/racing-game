@@ -6,7 +6,7 @@ import { MAX_BOTS, buildBotRacers, sanitizeBotCount } from "../race/botField";
 import { CAR_CLASSES } from "../vehicle/CarClass";
 import { PAINT_SWATCHES, sameColor } from "../vehicle/paintSwatches";
 import { TUNING } from "../config/tuning";
-import { missileLockTarget } from "../weapons/missileLock";
+import { missileLockTarget } from "../weapons/locks";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 

@@ -185,8 +185,29 @@ export interface HealthSpec {
   partResist: number;
 }
 
+/** What kind of hit: drives the extras the car adds (a missile knocks the car about and starts the crash grace). */
+export type HitKind = "missile" | "crash";
+
+/** One hit on a car, from any source (the single entry point: CarHealth.applyHit / Car.applyHit). */
+export interface HitSpec {
+  /** Hit points of damage before shields and armour. */
+  hp: number;
+  /** Where it came from in the car frame, degrees: 0 front, 90 right, 180 rear, -90 left. */
+  fromAngleDeg: number;
+  kind: HitKind;
+  /** Part damage gain (TUNING.damage.parts.hitGain for crashes, missileGain, ...). */
+  partGain: number;
+  /** A hit from below (hard landing): no shield sector applies, the four wheels share it. */
+  below?: boolean;
+}
+
 export class CarHealth {
   health: number;
+  /**
+   * Shield hook (set by Car from its loadout): given the hit's angle and hit points, returns the hit points left after
+   * the shields covering that angle absorbed what they could. null = no shields.
+   */
+  absorb: ((fromAngleDeg: number, hp: number) => number) | null = null;
   private readonly maxHealth: number;
   private readonly armor: number;
   private readonly partResist: number;
@@ -274,6 +295,17 @@ export class CarHealth {
     this.damage(hp);
   }
 
+  /**
+   * The one hit entry point: shields intercept first (by sector, not for hits from below), what is left costs the HP
+   * pool and the parts struck. Returns the hit points that got through the shields.
+   */
+  applyHit(h: HitSpec): number {
+    let hp = h.hp;
+    if (!h.below && this.absorb !== null) hp = this.absorb(h.fromAngleDeg, hp);
+    this.hit(hp, h.fromAngleDeg, h.below === true, h.partGain);
+    return hp;
+  }
+
   /** Subtracts hit points times armor (clamped at 0); a wrecked car takes no more damage. */
   damage(hp: number): void {
     if (this.wrecked || hp <= 0) return;
@@ -294,7 +326,7 @@ export class CarHealth {
     if (hp <= 0) return;
     if (this.knockLeft > 0) hp *= TUNING.damage.knock.crashFactor;
     const from = hitFrom ? hitFrom() : { angle: 0, below: false };
-    this.hit(hp, from.angle, from.below, TUNING.damage.parts.hitGain);
+    this.applyHit({ hp, fromAngleDeg: from.angle, kind: "crash", partGain: TUNING.damage.parts.hitGain, below: from.below });
   }
 
   /** A missile hit starts the crash-damage grace (see TUNING.damage.knock). */

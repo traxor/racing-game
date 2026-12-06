@@ -41,7 +41,7 @@ export function applyCarCommand(debug: DebugApi, cmd: TargetCommand): string | n
         debug.giveItemTo(cmd.car, cmd.item);
         return null;
       case "useItem":
-        debug.pressUseItem(cmd.car);
+        debug.pressUseItem(cmd.car, cmd.button);
         return null;
       case "input":
         debug.setRacerInput(cmd.car, cmd.input);

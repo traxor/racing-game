@@ -1,5 +1,5 @@
 // Snapshot interpolation for replica sessions: pure maths on NetSnapshot data (no Babylon, no DOM, Node-safe).
-import type { NetCar, NetMissile, NetSnapshot } from "./protocol";
+import type { NetCar, NetProjectile, NetSnapshot } from "./protocol";
 import { TICK_RATE } from "./protocol";
 import { MAX_EXTRAPOLATE_TICKS } from "./replica";
 
@@ -109,14 +109,14 @@ export function hermite3(
 export const HERMITE_MAX_BULGE = 0.5;
 
 /**
- * The car at `t` between a and b (flags/hp/item/w from a), or extrapolated `extrap` ticks beyond a when b is null.
+ * The car at `t` between a and b (flags/hp/loadout/w from a), or extrapolated `extrap` ticks beyond a when b is null.
  * `spanTicks` = ticks between a and b (position is a Hermite curve through both samples and their velocities).
  */
 export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number, out: NetCar, spanTicks = 0): NetCar {
   out.f = a.f;
   out.hp = a.hp;
   out.dm = a.dm;
-  out.item = a.item;
+  out.ld = a.ld;
   out.w = a.w;
   out.v = a.v;
   if (b) {
@@ -130,7 +130,7 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
       out.f = src.f;
       out.hp = src.hp;
       out.dm = src.dm;
-      out.item = src.item;
+      out.ld = src.ld;
       return out;
     }
     const p: V3 = [0, 0, 0];
@@ -176,16 +176,17 @@ export function blendClock(br: Bracket): BlendedClock {
   return { ...a };
 }
 
-/** Missiles of snapshot a, moved towards their pose in b (matched by id; a missile gone in b stays where it was). */
-export function blendMissiles(br: Bracket): NetMissile[] {
+/** Projectiles of snapshot a, moved towards their pose in b (matched by id; one gone in b stays where it was). */
+export function blendProjectiles(br: Bracket): NetProjectile[] {
   const { a, b, t } = br;
-  if (!b) return a.missiles;
-  return a.missiles.map((m) => {
-    const n = b.missiles.find((x) => x.id === m.id);
+  if (!b) return a.projectiles;
+  return a.projectiles.map((m) => {
+    const n = b.projectiles.find((x) => x.id === m.id);
     if (!n) return m;
     const q = slerpQ(m.q, n.q, t, [0, 0, 0, 1]);
     return {
       id: m.id,
+      k: m.k,
       p: [lerp(m.p[0], n.p[0], t), lerp(m.p[1], n.p[1], t), lerp(m.p[2], n.p[2], t)] as V3,
       q,
     };

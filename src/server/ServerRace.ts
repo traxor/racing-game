@@ -416,7 +416,7 @@ export class ServerRace {
         cars: world.cars,
         racers: world.racers,
         pickups: world.pickups,
-        missiles: world.missiles,
+        projectiles: world.projectiles,
         events: world.events,
       };
       if (hasRace) snap.race = race;

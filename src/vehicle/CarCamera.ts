@@ -86,6 +86,8 @@ export class CarCamera {
   private shakeAmount = 0;
   private shakeTime = 0;
   private boostBlend = 0;
+  /** Look back held: the camera sits in front of the car looking back, snapped (no spring, no lag). */
+  private lookBack = false;
   /** 0..1, smoothed `drifting` flag: blends the drift lean and FOV in and out (never a step). */
   private driftBlend = 0;
 
@@ -120,10 +122,17 @@ export class CarCamera {
     this.lookIdeal.set(p.x + sy * c.lookAhead, p.y + 0.7, p.z + cy * c.lookAhead);
   }
 
+  /** Rear view on/off (the local player's Look back button). Switching snaps the camera, in and out. */
+  setLookBack(on: boolean): void {
+    if (on === this.lookBack) return;
+    this.lookBack = on;
+    this.snap();
+  }
+
   /** Jump straight to the ideal pose (after teleport / reset). */
   snap(): void {
     this.cuts++;
-    this.yaw = this.target.renderHeading;
+    this.yaw = this.target.renderHeading + (this.lookBack ? Math.PI : 0);
     this.accelSmooth = 0;
     this.lastFwdSpeed = travelSpeed(this.target);
     this.lastCarPos.copyFrom(this.target.renderPosition);
@@ -165,6 +174,27 @@ export class CarCamera {
     }
     p.subtractToRef(this.lastCarPos, this.carVel).scaleInPlace(1 / dt);
     this.lastCarPos.copyFrom(p);
+
+    if (this.lookBack) {
+      // Rear view: straight to the ideal pose every frame (the springs follow so releasing the button is clean).
+      this.yaw = t.renderHeading + Math.PI;
+      this.accelSmooth = 0;
+      this.lastFwdSpeed = travelSpeed(t);
+      this.computeIdeal();
+      const id = [this.ideal.x, this.ideal.y, this.ideal.z];
+      const li = [this.lookIdeal.x, this.lookIdeal.y, this.lookIdeal.z];
+      const vel = [this.carVel.x, this.carVel.y, this.carVel.z];
+      for (let i = 0; i < 3; i++) {
+        this.sp[i]!.set(id[i]!, vel[i]!);
+        this.sl[i]!.set(li[i]!, vel[i]!);
+      }
+      this.pos.copyFrom(this.ideal);
+      this.look.copyFrom(this.lookIdeal);
+      this.shakeTime += dt;
+      this.shakeAmount = Math.max(0, this.shakeAmount - c.shakeDecay * dt);
+      this.apply();
+      return;
+    }
 
     // Yaw: follow the car heading, but lean towards the velocity direction when travelling fast so a
     // drift shows the car's side. Damped with rotationLerp.

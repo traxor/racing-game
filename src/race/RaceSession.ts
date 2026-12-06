@@ -25,7 +25,7 @@ import { applyRenderScale } from "../effects/RenderScale";
 import { Input } from "../input/Input";
 import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
-import { useHeldItem } from "../pickups/ItemTypes";
+import { routeItemInput, tickItems } from "../pickups/ItemTypes";
 import { PickupBox } from "../pickups/PickupBox";
 import type { Scenery } from "../scenery/Scenery";
 import { Track } from "../track/Track";
@@ -52,12 +52,20 @@ import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
 import type { RaceCarState } from "./RaceManager";
-import type { NetCar, NetEvent, NetSnapshot } from "../net/protocol";
+import type { NetCar, NetEvent, NetProjectile, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource } from "../net/replica";
-import { TELEPORT_DISTANCE, blendCar, blendClock, blendMissiles, bracketSnapshots } from "../net/Interpolator";
+import { TELEPORT_DISTANCE, blendCar, blendClock, blendProjectiles, bracketSnapshots } from "../net/Interpolator";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { MissileVisual } from "../weapons/MissileVisual";
-import { CAR_FLAG_BOOSTING, CAR_FLAG_BRAKING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED, round } from "../net/protocol";
+import {
+  CAR_FLAG_BOOSTING,
+  CAR_FLAG_BRAKING,
+  CAR_FLAG_DRIFTING,
+  CAR_FLAG_WRECKED,
+  encodeLoadout,
+  round,
+} from "../net/protocol";
+import { emptyLoadout } from "../weapons/loadout";
 
 export type { AssetLibrary };
 
@@ -95,14 +103,17 @@ export type NetWorld = Omit<NetSnapshot, "type" | "ack" | "race"> & { raceStates
 interface RacerSlot {
   readonly spec: RacerSpec;
   readonly queue: InputQueue;
+  /** Held state of Primary / Secondary fire on the previous tick (edge detection). */
   prevUse: boolean;
+  prevSecondary: boolean;
   prevReset: boolean;
   /** Debug: drive this racer with the autopilot at this speed (km/h) whatever its control; null = off. */
   autopilotOverride: number | null;
   /** Debug: held input replacing this racer's driver (not the countdown hold or the retired state); null = off. */
   inputOverride: Partial<InputState> | null;
-  /** Debug: press use-item for one tick (a rising edge); cleared once applied. */
+  /** Debug: press Primary / Secondary fire for one tick (a rising edge); cleared once applied. */
   pulseUse: boolean;
+  pulseSecondary: boolean;
   /** Left the race (disconnected): neutral input, not waited for at the finish, ranked DNF. */
   retired: boolean;
   /** control "ai" only: this racer's bot brain. */
@@ -202,6 +213,8 @@ export class RaceSession implements GameContext {
 
   // browser-only
   private input: Input | null = null;
+  /** Look back is held on the view car (offline: read from its input each tick; online: App sets it): rear camera. */
+  private lookBackHeld = false;
   private env: Environment | null = null;
   private chase: CarCamera | null = null;
   /** The chase camera (null headless or without a view car). The post-processing chain is bound to it, so the
@@ -239,10 +252,12 @@ export class RaceSession implements GameContext {
       spec,
       queue: new InputQueue(),
       prevUse: false,
+      prevSecondary: false,
       prevReset: false,
       autopilotOverride: null,
       inputOverride: null,
       pulseUse: false,
+      pulseSecondary: false,
       retired: false,
       bot:
         spec.control === "ai"
@@ -316,7 +331,7 @@ export class RaceSession implements GameContext {
           f: 0,
           hp: 0,
           dm: [0, 0, 0, 0, 0, 0, 0],
-          item: null,
+          ld: [null, 0, null, 0, null, 0],
         });
       }
     }
@@ -552,6 +567,11 @@ export class RaceSession implements GameContext {
 
   // ------------------------------------------------------------------ sim
 
+  /** Online client: the local player's Look back state (the offline sim reads it from the view car's input). */
+  setLookBack(on: boolean): void {
+    this.lookBackHeld = on;
+  }
+
   /** One fixed step. */
   private tick(): void {
     const dt = TUNING.sim.fixedDt;
@@ -568,6 +588,10 @@ export class RaceSession implements GameContext {
     const phase = this.clock.phase;
     const inputs = this.controls.map((ctl, i) => this.racerInput(ctl, i));
     this.lastInputs = inputs;
+    if (this.viewCar) {
+      const vi = this.racers.indexOf(this.viewCar);
+      this.lookBackHeld = vi >= 0 && inputs[vi]!.lookBack; // the view car's Look back drives the rear camera
+    }
 
     // 2. rising edges per racer (ignored in the countdown and after the finish, but still tracked, so a
     // button held through GO does not fire on GO)
@@ -575,10 +599,13 @@ export class RaceSession implements GameContext {
       const car = this.racers[i]!;
       const raw = inputs[i]!;
       if (phase === "racing" && !car.wrecked) {
-        if (raw.useItem && !ctl.prevUse) useHeldItem(this, car);
+        const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary };
+        routeItemInput(this, car, edges, raw, dt);
+        tickItems(this, car, dt);
         if (raw.reset && !ctl.prevReset) this.resetToTrack(car);
       }
       ctl.prevUse = raw.useItem;
+      ctl.prevSecondary = raw.useSecondary;
       ctl.prevReset = raw.reset;
       // Both pedals = the vehicle's "hold" state; brake alone would reverse once the car is at rest.
       if (phase === "countdown") inputs[i] = { ...NEUTRAL_INPUT, throttle: 1, brake: 1 };
@@ -648,6 +675,10 @@ export class RaceSession implements GameContext {
       // a rising edge needs the button up on the previous tick: if it was down, release it this tick, press the next
       held.useItem = !ctl.prevUse;
       if (held.useItem) ctl.pulseUse = false;
+    }
+    if (ctl.pulseSecondary) {
+      held.useSecondary = !ctl.prevSecondary;
+      if (held.useSecondary) ctl.pulseSecondary = false;
     }
     return held;
   }
@@ -815,7 +846,7 @@ export class RaceSession implements GameContext {
       wrecked: view.wrecked,
       wreckRespawnIn: view.wrecked ? view.hp.wreckLeft : 0,
       waterDepth: view.waterDepth,
-      item: view.heldItem,
+      loadout: view.loadout,
       boosting: view.boosting,
       lap: rm.lap(view),
       totalLaps: this.totalLaps,
@@ -928,7 +959,7 @@ export class RaceSession implements GameContext {
         f,
         hp: round(car.health, 2),
         dm: car.damage.map((d) => Math.round(d)),
-        item: car.heldItem,
+        ld: encodeLoadout(car.loadout),
       };
     });
     const racers = this.racers.map((car, i) => {
@@ -944,12 +975,13 @@ export class RaceSession implements GameContext {
         retired: this.controls[i]!.retired,
       };
     });
-    const missiles = [];
+    const projectiles: NetProjectile[] = [];
     for (const w of this.weapons) {
       const pose = w.netPose?.();
       if (!pose) continue;
-      missiles.push({
+      projectiles.push({
         id: this.weaponIds.get(w) ?? 0,
+        k: w.kind ?? "missile",
         p: [round(pose.p[0], 3), round(pose.p[1], 3), round(pose.p[2], 3)] as [number, number, number],
         q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)] as [
           number,
@@ -972,7 +1004,7 @@ export class RaceSession implements GameContext {
       racers,
       raceStates: this.racers.map((car) => rm.getCarState(car)),
       pickups: this.pickups.map((p) => p.active),
-      missiles,
+      projectiles,
       events,
     };
   }
@@ -1050,7 +1082,7 @@ export class RaceSession implements GameContext {
     this.clock.set(clk.phase, clk.countdown, clk.raceTime);
 
     const seen = new Set<number>();
-    for (const m of blendMissiles(br)) {
+    for (const m of blendProjectiles(br)) {
       seen.add(m.id);
       let vis = this.missileVisuals.get(m.id);
       if (!vis) {
@@ -1120,6 +1152,7 @@ export class RaceSession implements GameContext {
       this.cameraSnapped = true;
       this.chase?.snap();
     }
+    this.chase?.setLookBack(this.lookBackHeld && !this.paused);
     this.chase?.update(dt);
     // trees/rocks between the chase camera and the car fade out (camera only: colliders and shadows stay)
     const view = this.viewCar;
@@ -1188,7 +1221,7 @@ export class RaceSession implements GameContext {
       this.track.dummySpots.forEach((spot, i) => this.cars[this.racers.length + i]!.teleport(spot, 0));
     this.racers.forEach((car, i) => car.teleport(this.track.gridSpot(this.gridSlots[i]!, this.racers.length), 0));
     for (const c of this.cars) {
-      c.heldItem = null;
+      c.loadout = emptyLoadout();
       c.hitCount = 0;
       c.restore();
     }
@@ -1203,10 +1236,12 @@ export class RaceSession implements GameContext {
     for (const ctl of this.controls) {
       ctl.queue.clear();
       ctl.prevUse = false;
+      ctl.prevSecondary = false;
       ctl.prevReset = false;
       ctl.autopilotOverride = null;
       ctl.inputOverride = null;
       ctl.pulseUse = false;
+      ctl.pulseSecondary = false;
       ctl.retired = false;
       ctl.bot?.reset();
     }
@@ -1270,8 +1305,9 @@ export class RaceSession implements GameContext {
       setRacerInput: (racer, input) => {
         s.controls[racer]!.inputOverride = input ? { ...input } : null;
       },
-      pressUseItem: (racer) => {
-        s.controls[racer]!.pulseUse = true;
+      pressUseItem: (racer, button) => {
+        if (button === "secondary") s.controls[racer]!.pulseSecondary = true;
+        else s.controls[racer]!.pulseUse = true;
       },
       setRealtime: (on) => {
         s.sim.realtime = on;

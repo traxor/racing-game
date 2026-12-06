@@ -405,6 +405,18 @@ export const TUNING = {
     upFraction: 0.55, // share of the direct-hit impulse directed upward (rest is horizontal, away)
   },
 
+  // Item meta for the weapons framework (src/weapons/loadout.ts, src/pickups/ItemTypes.ts). One entry per ItemId.
+  // `slot`: the mount the item takes (roof/front/rear); `button`: which fire button drives it ("none" = passive);
+  // `charges`: given per pickup; `maxCharges`: cap when the same item is picked up again. Shield items (later phases)
+  // add `shield: { hp, sectorDeg, ttl }`.
+  weapons: {
+    items: {
+      missile: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 },
+    },
+    // The rear lock cone (a missile fired with Look back held): nearest car behind the owner.
+    rearLock: { range: 120, coneDeg: 40 },
+  },
+
   dummies: {
     // [spec] three parked cars: lateral offset from the centreline (+ = right of driving
     // direction) and the Z where they sit. First is on the main straight, others on the back one.

@@ -6,6 +6,8 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
 import { decode } from "../net/protocol";
+import { ITEM_IDS } from "../types";
+import type { ItemId } from "../types";
 import type { ClientMessage, NetInput } from "../net/protocol";
 import type { DebugCommand, LinkSpec } from "../sandbox/scenario";
 
@@ -55,8 +57,10 @@ function parseInputEntry(v: unknown): NetInput | null {
   if (!isFiniteNumber(e.steer) || !isFiniteNumber(e.throttle) || !isFiniteNumber(e.brake)) return null;
   const drift = flag(e.drift);
   const useItem = flag(e.useItem);
+  const useSecondary = flag(e.useSecondary);
+  const lookBack = flag(e.lookBack);
   const reset = flag(e.reset);
-  if (drift === null || useItem === null || reset === null) return null;
+  if (drift === null || useItem === null || useSecondary === null || lookBack === null || reset === null) return null;
   return {
     tick: e.tick,
     steer: clamp(e.steer, -1, 1),
@@ -64,6 +68,8 @@ function parseInputEntry(v: unknown): NetInput | null {
     brake: clamp(e.brake, 0, 1),
     drift,
     useItem,
+    useSecondary,
+    lookBack,
     reset,
   };
 }
@@ -123,11 +129,15 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
         ? { do: "impact", car: c.car, angle: c.angle, hp: c.hp }
         : null;
     case "item":
-      return intIn(c.car, 0, MAX_CAR) && (c.item === null || c.item === "missile")
-        ? { do: "item", car: c.car, item: c.item }
+      if (!intIn(c.car, 0, MAX_CAR)) return null;
+      if (c.item === null) return { do: "item", car: c.car, item: null };
+      return typeof c.item === "string" && (ITEM_IDS as readonly string[]).includes(c.item)
+        ? { do: "item", car: c.car, item: c.item as ItemId }
         : null;
     case "useItem":
-      return intIn(c.car, 0, MAX_CAR) ? { do: "useItem", car: c.car } : null;
+      if (!intIn(c.car, 0, MAX_CAR)) return null;
+      if (c.button === undefined) return { do: "useItem", car: c.car };
+      return c.button === "primary" || c.button === "secondary" ? { do: "useItem", car: c.car, button: c.button } : null;
     case "release":
       return intIn(c.car, 0, MAX_CAR) ? { do: "release", car: c.car } : null;
     case "input": {
@@ -143,7 +153,7 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
         if (!numIn(i[k], lo, hi)) return null;
         out[k] = i[k] as number;
       }
-      for (const k of ["drift", "useItem", "reset"] as const) {
+      for (const k of ["drift", "useItem", "useSecondary", "lookBack", "reset"] as const) {
         if (i[k] === undefined) continue;
         if (typeof i[k] !== "boolean") return null;
         out[k] = i[k] as boolean;

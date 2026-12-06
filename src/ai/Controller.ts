@@ -77,7 +77,7 @@ export function newControlMemory(): ControlMemory {
     integral: 0,
     gripScale: 1,
     gripRaw: 1,
-    out: { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, reset: false },
+    out: { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, useSecondary: false, lookBack: false, reset: false },
     vStar: 0,
     lineOffset: 0,
     latError: 0,

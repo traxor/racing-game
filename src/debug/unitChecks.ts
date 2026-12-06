@@ -47,6 +47,7 @@ import { botFieldSuite, lockSuite } from "./unitChecksBots";
 import { carClassSuite } from "./unitChecksCars";
 import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
+import { weaponsSuites } from "./unitChecksWeapons";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -945,6 +946,7 @@ export function unitSuites(): UnitSuite[] {
     aiSuite(),
     botFieldSuite(),
     lockSuite(),
+    ...weaponsSuites(),
     ...aiLineSuites(),
     ...aiRecoverySuites(),
   ];

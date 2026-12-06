@@ -1,51 +1,42 @@
 // HomingMissile: first weapon. Kinematic (deterministic) homing flight, proximity fuse, physics impulse.
-import type { Mesh } from "@babylonjs/core/Meshes/mesh";
-import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
-import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
-import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
+import { missileLockTarget, rearLockTarget } from "./locks";
 import { buildMissileMeshes } from "./MissileVisual";
-import { missileLockTarget } from "./missileLock";
-import type { Weapon } from "./Weapon";
+import { Projectile } from "./Projectile";
 
 const UP = Vector3.Up();
 
-export class HomingMissile implements Weapon {
-  done = false;
-  private age = 0;
-  private readonly pos = new Vector3();
-  private readonly dir = new Vector3();
-  private readonly prevPos = new Vector3();
-  private readonly prevDir = new Vector3();
-  private readonly node: TransformNode;
-  private readonly meshes: Mesh[] = [];
-  private readonly mats: StandardMaterial[] = [];
-  private readonly tmpPos = new Vector3();
-  private readonly tmpDir = new Vector3();
+export class HomingMissile extends Projectile {
+  readonly kind = "missile";
   private trail: { stop(): void } | null = null;
-  private disposed = false;
 
+  /**
+   * `aim` "back": launched backward (spawned behind the car, flying along -forward); the target (if any) comes from
+   * the rear cone (see pickTarget).
+   */
   constructor(
     private readonly ctx: GameContext,
     private readonly owner: Car,
     private readonly target: Car | null,
+    aim: "front" | "back" = "front",
   ) {
+    super();
     const T = TUNING.missile;
     const scene = ctx.scene;
     const f = new Vector3(owner.forward.x, 0, owner.forward.z);
     if (f.lengthSquared() < 1e-6) f.set(0, 0, 1);
     f.normalize();
+    if (aim === "back") f.scaleInPlace(-1);
     this.dir.copyFrom(f);
     this.pos.copyFrom(owner.position).addInPlace(f.scale(T.spawnAhead));
     this.pos.y = owner.position.y + T.spawnUp;
 
     const built = buildMissileMeshes(scene);
-    this.node = built.node;
-    this.meshes.push(...built.meshes);
-    this.mats.push(...built.mats);
+    this.attachVisual(built);
     const exhaust = built.exhaust;
     this.prevPos.copyFrom(this.pos);
     this.prevDir.copyFrom(this.dir);
@@ -53,18 +44,12 @@ export class HomingMissile implements Weapon {
     this.trail = ctx.particles?.missileTrail(exhaust) ?? null;
   }
 
-  /** Nearest non-owner car inside lockRange and the lockCone ahead of the owner, or null (see missileLock.ts). */
-  static pickTarget(ctx: GameContext, owner: Car): Car | null {
-    return missileLockTarget(owner, ctx.cars);
+  /** The lock for a launch: nearest non-owner car in the forward cone (aim "front") or the rear cone (aim "back"),
+   *  or null (see locks.ts). */
+  static pickTarget(ctx: GameContext, owner: Car, aim: "front" | "back" = "front"): Car | null {
+    return aim === "back" ? rearLockTarget(owner, ctx.cars) : missileLockTarget(owner, ctx.cars);
   }
 
-  /** Read-only state for the bots' perception (a missile in flight is visible to everyone). */
-  get position(): Readonly<Vector3> {
-    return this.pos;
-  }
-  get direction(): Readonly<Vector3> {
-    return this.dir;
-  }
   get targetCar(): Car | null {
     return this.target;
   }
@@ -72,40 +57,10 @@ export class HomingMissile implements Weapon {
     return this.owner;
   }
 
-  netPose(): { p: [number, number, number]; q: [number, number, number, number] } | null {
-    if (this.done) return null;
-    const q = this.node.rotationQuaternion ?? Quaternion.FromEulerAngles(this.node.rotation.x, this.node.rotation.y, this.node.rotation.z);
-    return { p: [this.pos.x, this.pos.y, this.pos.z], q: [q.x, q.y, q.z, q.w] };
-  }
-
-  private syncNode(): void {
-    this.placeNode(this.pos, this.dir);
-  }
-
-  /** Render only: shows the node between the previous and current tick (restoreNode() after the render). */
-  applyRenderPose(alpha: number): void {
-    if (this.done) return;
-    const a = Math.min(1, Math.max(0, alpha));
-    this.placeNode(Vector3.LerpToRef(this.prevPos, this.pos, a, this.tmpPos), Vector3.LerpToRef(this.prevDir, this.dir, a, this.tmpDir));
-  }
-
-  /** Puts the node back on the sim pose (netPose reads it). */
-  restoreNode(): void {
-    if (!this.done) this.syncNode();
-  }
-
-  private placeNode(pos: Vector3, dir: Vector3): void {
-    this.node.position.copyFrom(pos);
-    this.node.rotation.y = Math.atan2(dir.x, dir.z);
-    this.node.rotation.x = -Math.asin(Math.max(-1, Math.min(1, dir.y / (dir.length() || 1))));
-  }
-
   update(dt: number): void {
     if (this.done) return;
     const T = TUNING.missile;
-    this.age += dt;
-    this.prevPos.copyFrom(this.pos);
-    this.prevDir.copyFrom(this.dir);
+    this.beginStep(dt);
 
     // --- steering: toward the target (with lead), or straight; hold a cruise altitude.
     const desired = new Vector3();
@@ -222,20 +177,8 @@ export class HomingMissile implements Weapon {
     this.hide();
   }
 
-  private hide(): void {
+  protected override stopEffects(): void {
     this.trail?.stop();
     this.trail = null;
-    this.node.setEnabled(false);
-  }
-
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.trail?.stop();
-    this.trail = null;
-    for (const m of this.meshes) m.dispose();
-    for (const m of this.mats) m.dispose();
-    this.node.dispose();
-    this.done = true;
   }
 }

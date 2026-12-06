@@ -6,6 +6,7 @@
 // probe (polled at 20 Hz) with the viewer's own NetProbe merged in; checks go by the probe's own race time. DOM-free.
 import type { NetClient } from "../net/NetClient";
 import type { LagTransport } from "../net/Transport";
+import { emptyLoadout } from "../weapons/loadout";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
 import { probeRaceTime } from "./scenario";
 import type { DebugCommand, NetProbe, ScenarioDef, ScenarioProbe, ScenarioTarget, TargetCommand } from "./scenario";
@@ -29,6 +30,7 @@ function emptyProbe(mapId: string): ScenarioProbe {
     boosting: false,
     drifting: false,
     heldItem: null,
+    loadout: emptyLoadout(),
     hitCount: 0,
     wheelsOffRoad: 0,
     offRoad: false,

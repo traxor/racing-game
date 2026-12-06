@@ -1,8 +1,9 @@
-// Input: keyboard + gamepad mapping to throttle, brake, steer, drift, use item.
+// Input: keyboard + gamepad mapping to throttle, brake, steer, drift, primary/secondary fire, look back.
 import { TUNING } from "../config/tuning";
 import type { InputState } from "../types";
 
-// Standard gamepad mapping: RT throttle, LT brake, left stick steer, A drift, X item, Y reset.
+// Standard gamepad mapping: RT throttle, LT brake, left stick steer, A drift, X primary fire, B or LB secondary fire,
+// RB look back, Y reset.
 
 export class Input {
   private readonly keys = new Set<string>();
@@ -35,6 +36,8 @@ export class Input {
     let steer = (this.down("KeyD", "ArrowRight") ? 1 : 0) - (this.down("KeyA", "ArrowLeft") ? 1 : 0);
     let drift = this.down("Space", "ShiftLeft", "ShiftRight");
     let useItem = this.down("KeyE", "KeyF", "ControlLeft", "ControlRight");
+    let useSecondary = this.down("KeyQ");
+    let lookBack = this.down("KeyC");
     let reset = this.down("KeyR");
 
     if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
@@ -51,6 +54,8 @@ export class Input {
         }
         drift = drift || !!b[0]?.pressed;
         useItem = useItem || !!b[2]?.pressed;
+        useSecondary = useSecondary || !!b[1]?.pressed || !!b[4]?.pressed;
+        lookBack = lookBack || !!b[5]?.pressed;
         reset = reset || !!b[3]?.pressed;
       }
     }
@@ -60,6 +65,8 @@ export class Input {
       steer: Math.max(-1, Math.min(1, steer)),
       drift,
       useItem,
+      useSecondary,
+      lookBack,
       reset,
     };
   }

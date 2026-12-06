@@ -1,0 +1,184 @@
+# Weapons v3 plan: arsenal, car mounts, deployables
+
+Status: **plan agreed, phase 1 (framework) done**, phase 2 next. Decided: every weapon and addon comes from item boxes on the track
+(a random item, weighted by race position); there is no garage loadout. Two item buttons, **Primary fire** and
+**Secondary fire**. Expands the single homing missile (`weapons/HomingMissile.ts`, `pickups/ItemTypes.ts`)
+into a full combat roster: more missile types (homing, dumb-fire, rear-firing, swarm), a gatling cannon, bumper
+shields on the car, and rear deployables (oil slick, spike strip, barrier, mine). Read CLAUDE.md, `docs/PLAN.md`
+(tick order, conventions) and `docs/AI.md` first.
+
+## Goals and constraints
+
+- **Kart-racer flow, realistic look.** Items still come from item boxes; what changes is that a car now carries
+  several items at once, on visible mounts (roof, front bumper, rear bumper).
+- **Everything stays in the sim:** deterministic fixed ticks, DOM-free, seeded RNG, every number in
+  `config/tuning.ts` (`TUNING.weapons.*`), server-authoritative online. Projectiles stay kinematic like the missile
+  (no Havok rigid bodies for bullets/missiles); only the barrier is a physics body.
+- **Bots use everything.** No item ships without its AI decision in `ai/Combat.ts` and an `ai:` scenario.
+- **Original IP.** Our own names and designs; no item that copies a specific kart-racer item's look or role
+  (e.g. no "hits the leader wherever they are" shell).
+- **WebGPU varyings budget.** New materials (shield, tracer, oil) use `StandardMaterial`/unlit or small custom
+  shaders, never PBR + extra varyings. Test each on WebGPU (CLAUDE.md working rules).
+
+## 1. The roster
+
+Working names; numbers are first drafts for `TUNING.weapons`, tuned by the `weapons:`/`balance:` sims.
+
+### Roof weapons (fired with **Primary fire**)
+
+| Item | Behaviour | Charges | Damage | Counter |
+|---|---|---|---|---|
+| **Seeker** (existing missile) | Homing, lock cone ahead. Hold **Look back** while firing to launch it backward at the nearest car behind. | 1 | 35 + knock-up | Flare, rear shield, late dodge |
+| **Dart rockets** | Unguided, fast (140 m/s), fly straight along the nose; small blast. Skill shot. | 3 | 15 each, small knock | Dodge, front shield |
+| **Hornet swarm** | 6 micro-missiles in a fan, weak homing (turn rate ~1.4 rad/s), spread over up to 3 locked targets. Fired as one ripple over 0.5 s. | 1 (6 rockets) | 7 each, no knock-up, part damage | Flare breaks all, shields absorb |
+| **Tail-gunner** | Rear-firing homing missile: launches backward, locks the nearest car in a rear cone. The "defend the lead" item. | 1 | 30 + knock-up | Front shield, dodge |
+| **Gatling cannon** | Roof turret, auto-aims within a 25° forward cone (Look back = rear cone). Hold Primary to shoot: 20 rounds/s, 4 s of ammo, spin-up 0.3 s, heat limit. Hitscan per round with spread. | 80 rounds | 0.9 per hit, part damage by hit side, no knock | Shields, breaking line of sight (trees, rocks, crests) |
+
+### Bumper addons (passive, fill the **front** / **rear** mounts)
+
+| Item | Behaviour |
+|---|---|
+| **Ram plate** (front shield) | 60 shield HP across the front 120° sector. Absorbs missile/rocket/bullet hits and crash damage from the front; ramming another car with it adds an impulse and moves the crash damage to them. Breaks visibly at 0 HP, or falls off after 25 s. |
+| **Rear guard** (rear shield) | 60 shield HP across the rear 120° sector: chasing missiles, gatling from behind, rear-end shunts. Same 25 s life. |
+
+### Rear deployables (dropped with **Secondary fire**, fill the **rear** mount)
+
+| Item | Behaviour |
+|---|---|
+| **Oil slick** | Spreads a 6 m disc on the ground behind the car over 0.3 s; lasts 18 s. A wheel whose contact point is in it gets `oilGripMul` (0.25) lateral grip and mu, so one side in = a yaw kick, all four = a slide. No damage. |
+| **Spike strip** | 5 m strip across the road, lasts 15 s or until 3 cars cross it. Each wheel rolling over it takes puncture damage (+45 to that wheel part, reusing the wheel damage handling in `vehicle/Damage.ts`). |
+| **Barrier** | A procedural crash barrier block (2.5 × 0.9 × 0.8 m, 400 kg) dropped behind the car: a dynamic Havok body that cars hit and push. Despawns after 20 s or when knocked far off the road. Normal crash damage applies. |
+| **Proximity mine** (stretch) | Arms after 1 s, triggers when a car is within 2.5 m: blast like a Seeker hit, splash. Lasts 30 s. |
+| **Flares** | Countermeasure, not a hazard: breaks the lock of every missile currently homing on the car (they fly on straight). Bots and players fire it when warned. 2 charges. |
+
+## 2. Core model: mounts instead of one held item
+
+Today `CarState.heldItem: ItemId | null` and one `useItem` edge. New model (pure, in a new `src/weapons/loadout.ts`):
+
+```ts
+type MountSlot = "roof" | "front" | "rear";
+interface MountedItem { id: ItemId; charges: number; heat: number; hp: number; ttl: number; cooldown: number }
+interface Loadout { roof: MountedItem | null; front: MountedItem | null; rear: MountedItem | null }
+```
+
+- Every `ItemDef` (in `pickups/ItemTypes.ts`, grown into `weapons/items/*.ts`, one file per item) gains `slot`,
+  `charges`, and lifecycle hooks: `onPress`, `onHold(dt)`, `onRelease`, `tick(dt)` (shields, heat), plus
+  `weight(position, total, loadout)` so the roll prefers items for empty slots.
+- **Pickup rule:** the roll is weighted by race position and by which slots are empty. A box gives an item for an
+  empty slot if there is one; the same item as already mounted adds charges (capped); a full loadout
+  drives through without taking the box (as today with a held item). Max three items at once, one per slot.
+- **Inputs** (`types.ts` `InputState`): `useItem` stays the field name of **Primary fire** (roof weapon; held, so
+  the gatling can use the hold); add `useSecondary` = **Secondary fire** (the rear item: drop a hazard, fire flares)
+  and `lookBack` (held: rear camera, and aims the roof weapon backward: Seeker launched backward, gatling rear arc).
+  Each `ItemDef` names the button that drives it (`button: "primary" | "secondary"`), so the routing is data, not
+  code: roof items are primary, rear items secondary, front shields need no button. Keyboard: Primary E/F/Ctrl
+  (unchanged), Secondary Q, Look back C; gamepad: Primary = X/□ (unchanged), Secondary = B/○ or LB, Look back = RB.
+  Bots produce the same inputs.
+- **Hits go through one function.** `Damage.ts` gets `applyHit({ hp, fromAngleDeg, kind, partGain, impulse })`;
+  `Car.onHit` and the existing missile call it. The loadout's shields intercept first by sector
+  (`shieldAbsorb(loadout, fromAngleDeg, hp)` — pure, unit-tested); what's left goes to HP and parts. Crash damage
+  passes the same sector test using the contact angle already computed for the part hit table.
+- **Projectiles generalise `Weapon`:** a `Projectile` base (kinematic pos/dir, prev pose for interpolation, arm time,
+  proximity fuse, `netPose`) shared by Seeker, Dart, Hornet, Tail-gunner. `missileLock.ts` grows into `locks.ts`:
+  `lockTarget(owner, cars, cone: "front" | "rear", range, coneDeg)` and `multiLock(...)` for the swarm; the AI keeps
+  calling the same functions, so bots and weapons always agree.
+- **Gatling hitscan:** pure ray vs car OBB per round (`weapons/hitscan.ts`, unit-tested) plus one Havok raycast
+  against scenery/terrain for line of sight. Spread from the sim RNG. Rounds are batched per tick (20/s = one
+  round every 3 ticks), so it is cheap and deterministic.
+- **Ground hazards are pure data**, not trigger volumes: `race/Hazards.ts` holds active slicks/strips/mines as
+  shapes with a ttl; each tick, each car's four wheel contact points are tested against them (disc / oriented
+  rectangle). Oil gives per-wheel grip multipliers into `RaycastVehicle`; spikes give wheel part damage. The barrier
+  is the one physics body (`CollisionGroup.PROP`, new bit) and is also registered as a dynamic obstacle for the AI.
+- **Tick order** (`docs/PLAN.md`): inputs → item presses/holds (loadout) → car physics prep → Havok step →
+  projectiles/hitscan → hazards vs wheels → damage/shields → pickups → race manager. Update `docs/PLAN.md` with it.
+
+## 3. Visuals, HUD and camera
+
+- **Mounts on the car:** each `carBody/` profile exposes `mountPoints` (roof, front, rear) derived from its
+  `CarSpec` dimensions. Procedural meshes per item: roof launcher pod (Seeker/Dart/Hornet), turret (gatling, yaws
+  toward its aim), rear launch tube, ram plate, rear guard cage, deploy box. Mesh appears on pickup, disappears when
+  spent; shields show cracks by HP and break off with debris particles. Showroom/garage can preview them.
+- **Effects:** muzzle flash and thin-instance tracers for the gatling, bullet sparks on cars/ground, smaller trails
+  for darts/hornets (GPU particles, capped counts), flare burst, shield hit flash (unlit fresnel shell segment,
+  short-lived), oil slick as a road decal (same projection as `effects/SkidMarks.ts`, glossy dark, fades out),
+  spike strip and barrier meshes, mine with blinking light.
+- **HUD:** item slot becomes three slots (roof / front / rear) with charges, a gatling ammo + heat bar, shield HP on
+  the damage diagram's front/rear, an **incoming missile** warning with direction (drives flare use), a lock
+  indicator for the current target (front or rear while Look back is held). Minimap shows hazards and projectiles.
+- **Look back camera:** `CarCamera` gets a rear-view mode while `lookBack` is held (snap, no spring lag).
+- **Sound:** there is no audio engine yet; leave event hooks (`fire`, `impact`, `shieldHit`, `deploy`) that a later
+  audio pass consumes.
+
+## 4. AI (`ai/Combat.ts`, `docs/AI.md`)
+
+Generalise the missile-only logic into one evaluator per item, all pure and sharing the weapons' lock functions:
+
+- **Seeker / Tail-gunner / Dart:** as today's missile logic, plus rear locks (Tail-gunner, and Seeker + Look back
+  when a car sits close behind and none is ahead). Darts fire only with a car on the nose line within ~60 m.
+- **Hornet:** fire when ≥ 2 cars are locked, or 1 after patience.
+- **Gatling:** hold Primary while a target stays in the cone with line of sight; release on heat; easier difficulties
+  start late and stop early.
+- **Deployables:** drop when a car is within ~25 m behind on a similar line, preferably entering a braking zone or a
+  narrow section (oil/spikes) or on a straight (barrier). Leaders hold them for defence.
+- **Flares:** fired when a missile homing on the bot is inside a reaction-delayed range (difficulty-scaled; easy
+  bots often forget).
+- **Avoidance:** active hazards and barriers enter `Perception` (delayed like traffic) and the Tactics' avoid
+  offset, so bots steer around slicks and strips they have seen; easy bots see them later.
+- **Pickup detours:** a box is worth more when the bot has empty slots.
+
+## 5. Online (protocol v5)
+
+- `PROTOCOL_VERSION = 5`; `InputState` gains `useSecondary`, `lookBack` (validate in `server/validate.ts`).
+- `NetCar.item` → `ld: [roofId|null, roofCharges, frontId|null, frontHp, rearId|null, rearCharges]` (compact array,
+  `net/protocol.ts` `NetLoadout`; heat is added with the gatling). Implemented in phase 1; `NetMissile` is now
+  `NetProjectile { id, k, p, q }` (`snapshot.projectiles`).
+- `NetMissile` → `NetProjectile { id, k (kind), p, q }`; new `hazards: NetHazard[]` (`{ id, k, p, yaw, ttl }`;
+  barrier pose every snapshot, static hazards only on spawn/despawn via events).
+- New `NetEvent`s: `gunBurst` (car, tick range, aim side; clients draw tracers), `bulletHit`, `shieldHit`,
+  `shieldBreak`, `deploy`, `flare`, `puncture`. Gatling rounds are not replicated one by one.
+- Server bot seats run the same Combat logic. Netsim: an online scenario per weapon family.
+
+## 6. Verification
+
+- `unit:` checks: shield sector absorb, pickup slot rule, rear/multi lock, ray-vs-OBB, disc/strip vs wheel tests,
+  heat/ammo logic, protocol encode of the new fields.
+- `weapons:` scenarios (`src/debug/weaponScenarios.ts`, run by `npm run sim`): one or more per item —
+  dart hits a car on the nose / misses one off-axis; hornet splits over 3 dummies; tail-gunner hits a chaser and
+  ignores cars ahead; Seeker + Look back; gatling damages a dummy in the cone, not one behind a rock; ram plate
+  absorbs a frontal Seeker (and a Tail-gunner, which hits the chaser head-on) but not a rear one; rear guard absorbs a
+  chasing Seeker; oil spins a car at
+  speed with one side in; spikes damage exactly the wheels that crossed; barrier blocks and can be pushed; flare
+  breaks a lock; full loadout ignores a box; determinism with every item active.
+- `ai:` additions: each item used by bots in a pack race; bots avoid known hazards; flares on hard/expert.
+- `balance:`: extend the expected-cost under-fire model with the new damage sources per class (Bulwark should
+  shrug off gatling, Lance fears it); no class or item dominating; position-weighted roll keeps races close.
+- `perf:`: gatling + 8 bots + 10 hazards still within the bot and tick budgets.
+- Sandbox: `giveItemTo(car, item)` keeps working (fills the item's slot); scenario JSON gains `loadout` per racer
+  and hazard placement; save a scenario per item to `scenarios/offline/`.
+- Browser on WebGPU: every new material, first validation warnings of a fresh load, FPS with a full gatling burst.
+
+## 7. Phases
+
+Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser check on WebGPU.
+
+1. **Framework, no new content (done).** Loadout state and pickup rule, `ItemDef` lifecycle, `Projectile` base,
+   `applyHit` + shield hook, `locks.ts`, `useSecondary`/`lookBack` inputs and rear camera, protocol v5 with the
+   existing missile only, HUD three slots. All existing scenarios unchanged.
+2. **Missile family.** Seeker backward, Dart rockets, Tail-gunner, Hornet swarm, Flares; launcher meshes; AI
+   evaluators; scenarios.
+3. **Gatling.** Hitscan, turret mesh and aim, tracers/sparks, heat/ammo HUD, AI, net burst events.
+4. **Bumper shields.** Ram plate and rear guard: sector absorb, ram impulse transfer, meshes and break FX, damage
+   diagram, AI value in the roll.
+5. **Deployables.** Hazards module, oil (per-wheel grip), spikes (wheel damage), barrier (physics prop), mine;
+   decals/meshes; AI drop + avoidance; minimap.
+6. **Balance and polish.** Roll weights by position, `balance:` and `perf:` passes, online scenarios, docs
+   (`docs/AI.md`, `docs/PLAN.md` tick order, CLAUDE.md status).
+
+## Decisions
+
+- **Item boxes only.** Every weapon and addon is a random item from a box on the track; no garage loadout.
+- **Two item buttons:** Primary fire (roof weapon) and Secondary fire (rear item), plus Look back as the aim
+  modifier for roof weapons that can fire backward.
+- **Full loadout:** a box gives nothing when all three slots hold items (the box stays up for the next car, as today). Revisit if races
+  feel item-starved.
+- **Own hazards:** they can hit their owner 1.5 s after the drop.

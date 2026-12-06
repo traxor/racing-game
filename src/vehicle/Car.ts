@@ -17,13 +17,16 @@ import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
 import { NEUTRAL_INPUT } from "../types";
-import type { InputState, ItemId, Spot } from "../types";
-import { CAR_FLAG_BOOSTING, CAR_FLAG_BRAKING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED } from "../net/protocol";
+import type { InputState, Spot } from "../types";
+import { CAR_FLAG_BOOSTING, CAR_FLAG_BRAKING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED, decodeLoadout } from "../net/protocol";
+import { cloneLoadout, emptyLoadout, loadoutAbsorb } from "../weapons/loadout";
+import type { Loadout } from "../weapons/loadout";
 import type { NetCar } from "../net/protocol";
 import { RaycastVehicle } from "./RaycastVehicle";
 import { resolveCarSpec, suspensionFullLength } from "./CarClass";
 import type { CarClassId, CarSpec } from "./CarClass";
 import type { CarState } from "./CarState";
+import type { HitSpec } from "./Damage";
 import { CarHealth, PART_COUNT, PART_MAX, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
@@ -60,7 +63,8 @@ export class Car {
   readonly body: PhysicsBody;
   readonly vehicle: RaycastVehicle;
   readonly meshes: AbstractMesh[] = [];
-  heldItem: ItemId | null = null;
+  /** What is mounted on the car (roof / front / rear): see weapons/loadout.ts. */
+  loadout: Loadout = emptyLoadout();
   hitCount = 0;
 
   readonly position = new Vector3();
@@ -135,6 +139,7 @@ export class Car {
     this.env = opts.env ?? null;
     this.spec = resolveCarSpec(opts.carClass);
     this.hp = new CarHealth(this.spec.damage);
+    this.hp.absorb = (angle, hp) => loadoutAbsorb(this.loadout, angle, hp);
     const c = this.spec;
 
     this.root = new TransformNode(`${opts.name}_root`, scene);
@@ -264,8 +269,7 @@ export class Car {
 
   /** A hit of `hp` struck from `angleDeg` in the car frame (0 front, 90 right), through the same path as a crash. */
   applyImpactAt(angleDeg: number, hp: number): void {
-    this.hp.hit(hp, angleDeg, false, TUNING.damage.parts.hitGain);
-    handlingMods(this.hp.parts, this.mods);
+    this.applyHit({ hp, fromAngleDeg: angleDeg, kind: "crash", partGain: TUNING.damage.parts.hitGain });
   }
 
   /** Keeps the strongest chassis contact of this tick (car-local point, vertical share of the normal). */
@@ -427,7 +431,7 @@ export class Car {
    * effects read, the display flags (boosting/drifting/braking), health, held item, and the wheel rays (probe) so
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
-  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "item">, dt: number): void {
+  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld">, dt: number): void {
     const q = this.root.rotationQuaternion as Quaternion;
     this.root.position.set(s.p[0], s.p[1], s.p[2]);
     q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
@@ -455,7 +459,7 @@ export class Car {
     if (wrecked) this.hp.wreckLeft = this.hp.wrecked ? Math.max(0, this.hp.wreckLeft - dt) : TUNING.damage.wreckSeconds;
     else this.hp.wreckLeft = 0;
     this.hp.wrecked = wrecked;
-    this.heldItem = s.item;
+    decodeLoadout(s.ld, this.loadout);
     this.vehicle.probe(s.st);
     this.syncRenderFields();
   }
@@ -572,7 +576,7 @@ export class Car {
     this.vehicle.boostTimeLeft = Math.max(this.vehicle.boostTimeLeft, duration);
   }
 
-  /** Direct missile hit: `point` = the blast position (picks the parts struck). */
+  /** Direct missile hit: `point` = the blast position (picks the side and the parts struck). */
   onHit(impulse: Vector3, point: Vector3): void {
     this.hitCount++;
     const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
@@ -582,11 +586,29 @@ export class Car {
       this.spec.width / 2,
       this.spec.length / 2,
     );
-    this.hp.hit(TUNING.damage.missileDamage, angle, false, TUNING.damage.parts.missileGain);
+    this.applyHit({
+      hp: TUNING.damage.missileDamage,
+      fromAngleDeg: angle,
+      kind: "missile",
+      partGain: TUNING.damage.parts.missileGain,
+      impulse,
+      point,
+    });
+  }
+
+  /**
+   * The one hit entry point for weapons and debug hits: shields (loadout) intercept by sector, the rest costs HP and
+   * parts (CarHealth.applyHit), handling follows the parts. A missile also knocks the car about: crash-damage grace
+   * and the impulse at `point`.
+   */
+  applyHit(h: HitSpec & { impulse?: Vector3; point?: Vector3 }): void {
+    this.hp.applyHit(h);
     handlingMods(this.hp.parts, this.mods);
-    this.ignoreImpact(2);
-    this.hp.startKnock();
-    this.body.applyImpulse(impulse, point);
+    if (h.kind === "missile") {
+      this.ignoreImpact(2);
+      this.hp.startKnock();
+    }
+    if (h.impulse && h.point) this.body.applyImpulse(h.impulse, h.point);
   }
 
   teleport(spot: Spot, speedMs = 0): void {
@@ -621,7 +643,7 @@ export class Car {
       prevVel: [this.prevVel.x, this.prevVel.y, this.prevVel.z],
       vehicle: this.vehicle.getState(),
       hp: this.hp.getState(),
-      heldItem: this.heldItem,
+      loadout: cloneLoadout(this.loadout),
       hitCount: this.hitCount,
     };
   }
@@ -642,7 +664,7 @@ export class Car {
     this.hp.setState(s.hp);
     handlingMods(this.hp.parts, this.mods);
     this.contactImpulse = 0;
-    this.heldItem = s.heldItem;
+    this.loadout = cloneLoadout(s.loadout);
     this.hitCount = s.hitCount;
     this.cache();
     this.resetRenderHistory();

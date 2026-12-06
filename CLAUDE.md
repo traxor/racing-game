@@ -20,7 +20,13 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   each class's role (`cars:`) and the balance (`balance:` clean-lap spread ≤ 5% per map, an expected-cost under-fire
   model, no class dominating another); class and paint are saved in settings, chosen per player online, and per
   racer in sandbox scenarios.
-- **Gameplay:** procedural cars of four classes and a homing missile. Each map defines three parked dummy cars, but
+- **Gameplay:** procedural cars of four classes and a homing missile. Items come from item boxes into a per-car
+  **loadout** (roof / front / rear mounts, `weapons/loadout.ts`; `ItemDef` in `pickups/ItemTypes.ts`, meta in
+  `TUNING.weapons`): Primary fire (E/F/Ctrl, pad X) drives the roof item, Secondary fire (Q, pad B/LB) the rear item,
+  Look back (C, pad RB, held) shows the rear camera and aims roof weapons backward (the missile then launches
+  backward at the nearest car in a rear cone, `weapons/locks.ts`). A full loadout drives through a box. One hit entry
+  point (`Car.applyHit`, shields intercept by sector). Plan for the arsenal: `docs/WEAPONS.md` (phase 1, the
+  framework, is done; no new items yet). Each map defines three parked dummy cars, but
   they are test targets only: normal races (menu, `?map`/`?race`, online) have none; `npm run sim` scenarios (session
   default `dummies: true`) and the sandbox's Dummies switch put them in. Sessions take N racers
   (local / autopilot / AI bot / external per-tick inputs) on a two-wide start grid (order from `gridSeed`).
@@ -30,7 +36,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   missed gate, water), item pickup detours and missile fire/dodge (holds fire at parked dummies and wrecks). Four
   difficulties (easy/medium/hard/expert = `TUNING.ai.difficulty`, seeded jitter per bot). Offline: menu Bots counter
   (0..7, default 5) and difficulty; `?racers=N&ai=<difficulty>`; sandbox `"ai"` driver (+ racing-line overlay). Online:
-  server-side bot seats (protocol v4 `setBots`, host-only, lobby counter), run inside the authoritative race. `npm run
+  server-side bot seats (protocol `setBots`, host-only, lobby counter), run inside the authoritative race. `npm run
   sim` `ai:` suites check pace per class/map, difficulty bands, clean laps, human-likeness (steer rate, straight-line
   chatter, lap spread; combat on), recovery, damaged cars, combat, 8-bot pack races (contacts, pile-ups, overtakes, other
   grid seeds, determinism) and `perf:` bot cost (<= 1 ms per bot per tick, measured ~0.02).
@@ -107,7 +113,8 @@ src/
                           carBody/ (per-class profiles, body shell, wheels, details), Showroom (physics-free preview
                           car), restPose, paintSwatches, Damage, CarState, CarPaintPlugin,
                           ContactShadow
-  pickups/, weapons/      item boxes, boost pads, item roll, homing missile (+ MissileVisual), missileLock (lock test)
+  pickups/, weapons/      item boxes, boost pads, item roll + fire-button routing (ItemTypes), loadout (mounts, shield
+                          sectors), Projectile base, homing missile (+ MissileVisual), locks (front/rear lock queries)
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
                           CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks
   ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram
@@ -153,7 +160,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
   must stay deterministic and DOM-free. Changing scenery placement on purpose means updating `EXPECTED_PLACEMENT`.
 - Gameplay code is DOM-free; the menu is a view over `App`. Graphics flags are a `GraphicsConfig`
   passed into each scene (preset + user overrides + URL flags), never a global.
-- In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`) plus
+- In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all) plus
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
   stats; needs a visible pane), `renderNow()`, `scene` and `app`.
 - URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`

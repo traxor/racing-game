@@ -79,8 +79,12 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {
 `scene.physicsEnabled = false`; `RaceSession.tick()` advances one fixed step of `TUNING.sim.fixedDt`:
 
 1. resolve player input (autopilot > debug override > `Input.poll()`; neutral in headless)
-2. rising edges: `useItem` -> `useHeldItem(ctx, player)`; `reset` -> put the player back on
-   the track at the nearest waypoint
+2. per racer, while racing and not wrecked: item buttons -> `routeItemInput` (`pickups/ItemTypes.ts`): the rising
+   edge of `useItem` (Primary fire) presses the roof item, of `useSecondary` the rear item (`onPress(aim)`, aim
+   "back" while `lookBack` is held; a returned `true` uses a charge), held buttons call `onHold`, releases
+   `onRelease`; then `tickItems` (cooldowns, lifetimes, `tick` hooks); `reset` -> put the car back on
+   the track at the nearest waypoint. (Phase 2+: projectiles/hitscan after the physics step, hazards vs wheels,
+   shields inside `Car.applyHit`: see `docs/WEAPONS.md` section 2.)
 3. `car.update(dt, input)` for every car (dummies get `NEUTRAL_INPUT`) — applies forces
 4. `pickup.update(dt)`, `boostPad.update(dt)`, each weapon `update(dt)`; dispose weapons that are `done`
 5. physics step: `(scene.getPhysicsEngine() as any)._step(dt)` (Havok syncs bodies to nodes)
@@ -143,8 +147,9 @@ export class Track {
   Inner face of each barrier exactly `halfWidth` from the centreline.
 - `Input`: `export class Input { constructor(); poll(): InputState; dispose(): void }`.
   Keyboard: W/Up throttle, S/Down brake, A/D or Left/Right steer, Space or Shift drift,
-  E or F or Ctrl use item, R reset. Gamepad (standard mapping): RT throttle, LT brake, left stick X
-  steer (deadzone), A drift, X use item, Y reset. Combine keyboard + gamepad. Clear keys on blur.
+  E or F or Ctrl Primary fire (roof weapon), Q Secondary fire (rear item), C Look back (held), R reset.
+  Gamepad (standard mapping): RT throttle, LT brake, left stick X steer (deadzone), A drift, X Primary fire,
+  B or LB Secondary fire, RB Look back, Y reset. Combine keyboard + gamepad. Clear keys on blur.
 - `RaceManager`: `export class RaceManager { constructor(track: Track, cars: readonly Car[]);
   update(dt: number): void; lap(car: Car): number; progress(car: Car): number;
   position(car: Car): number /* 1-based */; reset(): void }`.
@@ -173,7 +178,7 @@ export class Car {
   readonly body: PhysicsBody;           // dynamic, box shape, membership CAR, collides GROUND|WALL|CAR|TRIGGER... (not own rays)
   readonly vehicle: RaycastVehicle;
   readonly meshes: AbstractMesh[];      // for shadows
-  heldItem: ItemId | null;
+  loadout: Loadout;                     // roof / front / rear MountedItem | null (weapons/loadout.ts)
   hitCount: number;
   update(dt: number, input: InputState): void;   // before the physics step
   postPhysics(): void;                            // after the step: cache position/velocity/basis
@@ -269,17 +274,21 @@ export class BoostPad {
 }
 // pickups/ItemTypes.ts
 export interface ItemDef { id: ItemId; name: string; color: string /* css, for the HUD */;
-  weight(racePosition: number, totalCars: number): number;
-  use(ctx: GameContext, owner: Car): void }
+  slot: MountSlot; button: "primary" | "secondary" | "none"; charges: number; maxCharges: number; // TUNING.weapons.items
+  weight(racePosition: number, totalCars: number, loadout: Loadout): number;
+  onPress(ctx: GameContext, owner: Car, item: MountedItem, aim: "front" | "back"): boolean; // true = used a charge
+  onHold?(...): void; onRelease?(...): void; tick?(...): void }
 export const ITEMS: Record<ItemId, ItemDef>;
-export function rollItem(ctx: GameContext, car: Car): ItemId;       // weighted by ctx.racePosition(car), uses ctx.rng()
-export function useHeldItem(ctx: GameContext, car: Car): boolean;   // false if none; clears car.heldItem, calls use()
+export function rollItem(ctx: GameContext, car: Car): ItemId | null; // weighted by race position, only items the loadout can accept, uses ctx.rng(); null = full
+export function routeItemInput(ctx, car, edges, input, dt): void;   // button edges/holds -> item hooks
+export function tickItems(ctx, car, dt): void;
 // weapons/Weapon.ts
-export interface Weapon { readonly done: boolean; update(dt: number): void; dispose(): void }
+export interface Weapon { readonly done: boolean; readonly kind?: string; update(dt: number): void; dispose(): void }
+// weapons/Projectile.ts: abstract kinematic base (pos/dir, prev pose, age, netPose) shared by projectile weapons
 // weapons/HomingMissile.ts
 export class HomingMissile implements Weapon {
-  constructor(ctx: GameContext, owner: Car, target: Car | null);
-  static pickTarget(ctx: GameContext, owner: Car): Car | null;   // nearest car inside lockRange and lockCone ahead
+  constructor(ctx: GameContext, owner: Car, target: Car | null, aim?: "front" | "back"); // back: launched backward
+  static pickTarget(ctx: GameContext, owner: Car, aim?: "front" | "back"): Car | null;   // nearest car inside lockRange and lockCone ahead
   ...
 }
 ```
