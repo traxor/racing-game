@@ -114,10 +114,11 @@ export const PINEWOOD_RIDGE: MapDefinition = {
     row(1422, 4, 2.8), // under the bridge, before the lakeside sweep
   ],
   boostPads: [at(2120), at(330)],
-  // jump ramps (docs/PLAN-v3-maps.md WP3): a kicker on the left of the downhill start straight toward the lake (lip at
-  // s 1720, landing well before the S at 1785) with an air box; a table on the right of the long west straight
+  // jump ramps (docs/PLAN-v3-maps.md WP3): a kicker on the left of the downhill straight before the crossover underpass
+  // (lip at s 1215, landing well before the underpass at 1346; off the line, which stays right for the left sweep at
+  // 1428) with an air box; a table on the right of the long west straight. No ramp in the first ~400 m: the lap-1 pack.
   ramps: [
-    { distance: lap(1720), lateral: -4.5, width: 4.5, length: 7, height: 1.2, kind: "kicker", airBox: true },
+    { distance: lap(1215), lateral: -4, width: 4, length: 7, height: 1.2, kind: "kicker", airBox: true },
     { distance: lap(2880), lateral: 3, width: 5, length: 8, height: 0.8, kind: "table", top: 8 },
   ],
   bridges: [{ from: DECK - 90, to: DECK + 90 }],
