@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "name": "ramp-kicker",
+  "description": "Pinewood Ridge's kicker (WP3) at about the design speed: a striker 52 m before the lip on the ramp's line at 105 km/h, light throttle held, takes off, flies ~0.9 s through the air box (pickup 30, the map's last), lands upright on the road with no damage (ramp landing grace). Twin of the ramps: suite's design-speed launch.",
+  "mode": "offline",
+  "map": "pinewood-ridge",
+  "racers": [{ "name": "You", "driver": "script" }],
+  "duration": 4,
+  "steps": [
+    { "at": 0, "do": "teleport", "car": 0, "to": { "x": 197.41, "z": 21.92, "heading": -0.78063 }, "speedKmh": 105 },
+    { "at": 0, "do": "input", "car": 0, "input": { "throttle": 0.2 }, "seconds": 4.5 }
+  ],
+  "checks": [
+    { "name": "air box up before the jump", "at": 1.2, "path": "pickups.30.active", "op": "==", "value": true },
+    { "name": "on the run-up at about the design speed (km/h)", "at": 1.5, "path": "player.speedKmh", "op": "between", "value": [100, 125] },
+    { "name": "airborne", "at": 2.1, "path": "player.wheelsGrounded", "op": "==", "value": 0 },
+    { "name": "air box collected", "at": 2.5, "path": "pickups.30.active", "op": "==", "value": false },
+    { "name": "landed on four wheels", "at": 3.2, "path": "player.wheelsGrounded", "op": "==", "value": 4 },
+    { "name": "landed on the road", "at": 3.2, "path": "player.wheelsOffRoad", "op": "==", "value": 0 },
+    { "name": "upright throughout", "at": "always", "path": "player.upY", "op": ">=", "value": 0.9 },
+    { "name": "never wrecked", "at": "always", "path": "player.wrecked", "op": "==", "value": false },
+    { "name": "no hp lost", "at": "end", "path": "player.health", "op": "==", "value": 100 },
+    { "name": "no front damage", "at": "end", "path": "player.damage.front", "op": "==", "value": 0 },
+    { "name": "no fl damage", "at": "end", "path": "player.damage.fl", "op": "==", "value": 0 },
+    { "name": "no rr damage", "at": "end", "path": "player.damage.rr", "op": "==", "value": 0 },
+    { "name": "settled upright", "at": "end", "path": "player.upY", "op": "between", "value": [0.98, 1] }
+  ]
+}

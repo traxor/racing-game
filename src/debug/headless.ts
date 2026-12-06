@@ -8,6 +8,7 @@ import { RaceSession } from "../race/RaceSession";
 import { runAiScenarios } from "./aiScenarios";
 import { runCarScenarios } from "./carScenarios";
 import { runHandlingScenarios } from "./handlingScenarios";
+import { runRampScenarios } from "./rampScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runWeaponScenarios } from "./weaponScenarios";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
@@ -53,6 +54,8 @@ export async function runHeadless(opts: {
   results.push(...(await runCarScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Handling: the controllable powerslide and the grip feel per class ("handling:").
   results.push(...(await runHandlingScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
+  // Ramps: every map ramp launched by every class ("ramps:").
+  results.push(...(await runRampScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Weapons: the missile family against parked cars ("weapons:").
   results.push(...(await runWeaponScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // AI bots: a lone bot per class x map and difficulty against the limit autopilot ("ai:").

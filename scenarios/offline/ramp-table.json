@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "name": "ramp-table",
+  "description": "Pinewood Ridge's table ramp (WP3) on the west straight at about the design speed: a striker 53 m before the lip on the ramp's line at 105 km/h, light throttle held, hops off the flat top (~0.6 s in the air, no air box) and lands upright on the road past the down slope with no damage.",
+  "mode": "offline",
+  "map": "pinewood-ridge",
+  "racers": [{ "name": "You", "driver": "script" }],
+  "duration": 4,
+  "steps": [
+    { "at": 0, "do": "teleport", "car": 0, "to": { "x": -127.05, "z": -46.29, "heading": 0.78486 }, "speedKmh": 105 },
+    { "at": 0, "do": "input", "car": 0, "input": { "throttle": 0.1 }, "seconds": 4.5 }
+  ],
+  "checks": [
+    { "name": "on the run-up at about the design speed (km/h)", "at": 1.4, "path": "player.speedKmh", "op": "between", "value": [95, 120] },
+    { "name": "airborne off the top", "at": 2.1, "path": "player.wheelsGrounded", "op": "==", "value": 0 },
+    { "name": "landed on four wheels", "at": 2.9, "path": "player.wheelsGrounded", "op": "==", "value": 4 },
+    { "name": "landed on the road", "at": 2.9, "path": "player.wheelsOffRoad", "op": "==", "value": 0 },
+    { "name": "upright throughout", "at": "always", "path": "player.upY", "op": ">=", "value": 0.9 },
+    { "name": "never wrecked", "at": "always", "path": "player.wrecked", "op": "==", "value": false },
+    { "name": "no hp lost", "at": "end", "path": "player.health", "op": "==", "value": 100 },
+    { "name": "no front damage", "at": "end", "path": "player.damage.front", "op": "==", "value": 0 },
+    { "name": "no fl damage", "at": "end", "path": "player.damage.fl", "op": "==", "value": 0 },
+    { "name": "no rr damage", "at": "end", "path": "player.damage.rr", "op": "==", "value": 0 },
+    { "name": "settled upright", "at": "end", "path": "player.upY", "op": "between", "value": [0.98, 1] }
+  ]
+}
