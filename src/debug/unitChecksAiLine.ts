@@ -12,6 +12,10 @@ import {
   speedProfile,
 } from "../ai/SpeedProfile";
 import { TUNING } from "../config/tuning";
+import { hazardGrid } from "../ai/Hazards";
+import { rampPlan, wpIndex } from "../ai/Ramps";
+import { rampZones } from "../ai/SpeedProfile";
+import type { RampPose } from "../track/TrackLayout";
 import { initPhysics } from "../core/Physics";
 import { MAPS } from "../maps";
 import { Track } from "../track/Track";
@@ -79,7 +83,87 @@ function obstacleDistance(o: Track["obstacles"][number], x: number, z: number): 
  * outside entry, curvature against the centre) run on this line, and the dummy clearance on the real one.
  */
 function lineWithoutDummies(track: Track): RacingLine {
-  return computeRacingLine(Object.create(track, { dummySpots: { value: [] } }) as Track);
+  return computeRacingLine(Object.create(track, { dummySpots: { value: [] }, ramps: { value: [] } }) as Track);
+}
+
+/**
+ * Jump ramps (ai/Ramps): the line keeps `clearanceM` from the side edge of every ramp it passes (over the ramp and
+ * alongMarginM either side), the recovery's hazard grid has the ramp as a solid, the speed profile has no braking zone
+ * ending at a lip, and a full-width ramp (the city maps' kind, put on this track for the test) is driven over on its
+ * centre line at one speed of at least lineMinSpeed x the design speed.
+ */
+function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
+  const R = TUNING.ai.ramps;
+  const plan = rampPlan(track);
+  r.eq(`${mapId}: one plan entry per ramp`, plan.ramps.length, track.ramps.length);
+  if (plan.ramps.length === 0) return;
+  const line = racingLine(track);
+  const n = line.n;
+  const h = track.length / n;
+  const grid = hazardGrid(track);
+  for (const rp of plan.ramps) {
+    const name = `${mapId}: ${rp.spec.kind} at ${rp.lip.toFixed(0)} m (lateral ${rp.spec.lateral}, ${rp.spec.width} m wide)`;
+    r.ok(`${name}: the line passes beside it (road room)`, rp.side !== 0, String(rp.side), "+-1");
+    let clear = Infinity;
+    for (let d = rp.from - R.alongMarginM; d <= rp.to + R.alongMarginM; d += h) {
+      const o = line.offset[wpIndex(track, d)]!;
+      clear = Math.min(clear, rp.side > 0 ? o - rp.right : rp.left - o);
+    }
+    r.range(`${name}: line clearance from its side edge over the ramp (m)`, clear, R.clearanceM - 0.05, Infinity);
+    const mid = track.spotAt((rp.from + rp.to) / 2, rp.spec.lateral).position;
+    r.range(`${name}: solid in the recovery's hazard grid (clearance at its middle)`, grid.clearance(mid.x, mid.z), -Infinity, 0);
+    const li = wpIndex(track, rp.lip);
+    const lp = { x: line.x[li]!, z: line.z[li]! };
+    r.range(`${name}: the line at the lip is clear in the hazard grid (m)`, grid.clearance(lp.x, lp.z), 1.5, Infinity);
+    if (rp.airBox >= 0) {
+      const box = track.pickupSpots[rp.airBox]!;
+      const nb = track.nearest(box);
+      r.range(`${name}: its air box sits over the ramp's centre line (m)`, Math.abs(nb.lateral - rp.spec.lateral), 0, 0.3);
+    }
+    // no braking zone ending at the lip, for any class: the profile has no local minimum within 10 m of it
+    for (const cls of CAR_CLASSES) {
+      const prof = speedProfile(line, resolveCarSpec(cls), TUNING.ai.classGrip[cls]);
+      let dip = 0;
+      for (let k = -2; k <= 2; k++) {
+        const i = (li + k + n) % n;
+        const a = prof[(i - 1 + n) % n]!;
+        const b = prof[(i + 1) % n]!;
+        dip = Math.max(dip, Math.min(a, b) - prof[i]!);
+      }
+      r.range(`${name} ${cls}: no braking zone ending at the lip (dip of the profile, m/s)`, dip, 0, 1e-6);
+    }
+  }
+  // a full-width kicker on the first ramp's spot: the line goes over it (side 0) on its centre line, straight over the
+  // landing zone, and the profile is flat over the ramp zone at >= lineMinSpeed x design
+  const base = plan.ramps[0]!;
+  const full: RampPose = {
+    spec: { distance: base.spec.distance, lateral: 0, width: 2 * track.halfWidthAt(wpIndex(track, base.lip)), length: 7, height: 1.2, kind: "kicker" },
+    lip: track.ramps[0]!.lip,
+  };
+  const fake = Object.create(track, { ramps: { value: [full] }, dummySpots: { value: [] } }) as Track;
+  const fp = rampPlan(fake);
+  r.eq(`${mapId}: a full-width ramp is on the line (side 0)`, fp.ramps[0]!.side, 0);
+  const fl = computeRacingLine(fake);
+  let worst = 0;
+  for (let d = fp.ramps[0]!.from - R.alongMarginM; d <= fp.ramps[0]!.landTo; d += h) worst = Math.max(worst, Math.abs(fl.offset[wpIndex(track, d)]!));
+  r.range(`${mapId}: full-width ramp: the line on its centre line from the run-up to the landing end (m)`, worst, 0, 0.05);
+  r.eq(`${mapId}: full-width ramp: one speed zone`, rampZones(fl).length, 1);
+  const z = rampZones(fl)[0]!;
+  for (const cls of CAR_CLASSES) {
+    const prof = computeSpeedProfile(fl, resolveCarSpec(cls), TUNING.ai.classGrip[cls]);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = z.from; i !== (z.to + 1) % n; i = (i + 1) % n) {
+      lo = Math.min(lo, prof[i]!);
+      hi = Math.max(hi, prof[i]!);
+    }
+    r.range(`${mapId} ${cls}: full-width ramp: speed spread over the ramp zone (m/s)`, hi - lo, 0, 1e-9);
+    r.range(
+      `${mapId} ${cls}: full-width ramp: zone speed vs design speed`,
+      lo / TUNING.ramps.designSpeed,
+      R.lineMinSpeed - 1e-9,
+      R.lineMaxSpeed + 1e-9);
+  }
 }
 
 function apexChecks(r: UnitRecorder, mapId: string, track: Track, line: RacingLine): void {
@@ -253,6 +337,7 @@ export function aiLineSuites(): UnitSuite[] {
         await withTracks(ctx, (id, track) => {
           lineChecks(r, id, track);
           apexChecks(r, id, track, lineWithoutDummies(track));
+          rampChecks(r, id, track);
         });
       },
     },

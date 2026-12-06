@@ -4,6 +4,8 @@
 // lateral + = right of the driving direction, so the road normal at a point with tangent heading h is (cos h, -sin h).
 import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
+import { rampPlan, wpIndex } from "./Ramps";
+import type { LineRamp } from "./Ramps";
 
 export interface RacingLine {
   /** Lateral offset from the centreline per waypoint (m, + = right). */
@@ -20,6 +22,8 @@ export interface RacingLine {
   readonly length: number;
   /** Number of waypoints. */
   readonly n: number;
+  /** The track's jump ramps (ai/Ramps): the line passes beside each one (side != 0) or goes over it (side 0). */
+  readonly ramps: readonly LineRamp[];
 }
 
 const lines = new WeakMap<TrackLayout, RacingLine>();
@@ -347,6 +351,28 @@ export function computeRacingLine(track: TrackLayout): RacingLine {
       else lo[i] = Math.min(hi[i]!, Math.max(lo[i]!, nr.lateral + cfg.dummyClearance - open));
     }
   }
+  // Jump ramps (ai/Ramps, docs/AI.md "Ramps"): a ramp the line passes is a wall at its side edge plus the clearance, in
+  // full from alongMarginM before the run-up to alongMarginM past its end, then opening at `openRate` (like a dummy). A
+  // ramp that leaves no room either side is driven over on its centre line, from the run-up to the end of the landing
+  // zone (straight: the line does not turn in the air), and opens the same way outside.
+  const R = TUNING.ai.ramps;
+  const plan = rampPlan(track);
+  for (const r of plan.ramps) {
+    const a = r.from - R.alongMarginM;
+    const b = (r.side === 0 ? Math.max(r.to, r.landTo) : r.to) + R.alongMarginM;
+    const reachM = (2 * (track.halfWidth + 4)) / R.openRate;
+    for (let d = a - reachM; d <= b + reachM + 1e-9; d += h) {
+      const i = wpIndex(track, d);
+      const open = R.openRate * Math.max(0, a - d, d - b);
+      if (r.side > 0) lo[i] = Math.min(hi[i]!, Math.max(lo[i]!, r.right + R.clearanceM - open));
+      else if (r.side < 0) hi[i] = Math.max(lo[i]!, Math.min(hi[i]!, r.left - R.clearanceM + open));
+      else {
+        const c = Math.max(-lim[i]!, Math.min(lim[i]!, r.spec.lateral));
+        lo[i] = Math.min(hi[i]!, Math.max(lo[i]!, c - open));
+        hi[i] = Math.max(lo[i]!, Math.min(hi[i]!, c + open));
+      }
+    }
+  }
   const near = (i: number, c: Corner): boolean => {
     // is waypoint i within the corner, or `margin` waypoints of it?
     const m = Math.ceil((cfg.turnInMetres * 2) / h);
@@ -400,7 +426,7 @@ export function computeRacingLine(track: TrackLayout): RacingLine {
   const s = new Float64Array(n);
   for (let i = 1; i < n; i++) s[i] = s[i - 1]! + Math.hypot(x[i]! - x[i - 1]!, z[i]! - z[i - 1]!);
   const length = s[n - 1]! + Math.hypot(x[0]! - x[n - 1]!, z[0]! - z[n - 1]!);
-  return { offset: o, x, y, z, kappa, s, length, n };
+  return { offset: o, x, y, z, kappa, s, length, n, ramps: plan.ramps };
 }
 
 /** Index `metres` (along the line, wrapping) ahead of `index`; at least one waypoint ahead. */

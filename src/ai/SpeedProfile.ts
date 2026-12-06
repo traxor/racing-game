@@ -126,13 +126,64 @@ export function speedProfile(line: RacingLine, spec: CarSpec, aLat: number, fear
   return prof;
 }
 
+/**
+ * Waypoints of the jump ramps the line goes over (ai/Ramps side 0): from `approachM` before the run-up to the end of the
+ * landing zone. Inside, the profile is one constant speed (no braking into the lip, none in the air) of at least
+ * `lineMinSpeed` x the design speed, and the landing zone counts as straight. Empty on maps whose line passes every ramp.
+ */
+export function rampZones(line: RacingLine): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  for (const r of line.ramps ?? []) if (r.side === 0) out.push({ from: r.zoneFrom, to: r.zoneTo });
+  return out;
+}
+
+const inZone = (i: number, z: { from: number; to: number }): boolean =>
+  z.from <= z.to ? i >= z.from && i <= z.to : i >= z.from || i <= z.to;
+
 export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: number, fear = 0): Float64Array {
   const n = line.n;
   const model = longitudinalModel(spec);
+  const zones = rampZones(line);
+  const pinned = new Uint8Array(n);
+  let kappa: Float64Array = line.kappa;
+  if (zones.length > 0) {
+    kappa = new Float64Array(line.kappa);
+    for (const z of zones) for (let i = 0; i < n; i++) if (inZone(i, z)) kappa[i] = 0;
+  }
+  const v = profilePasses(line, model, kappa, aLat, fear, pinned, null);
+  if (zones.length === 0) return v;
+  // pin each zone to one speed: what the free profile reaches there, within [lineMinSpeed, lineMaxSpeed] x design
+  const R = TUNING.ai.ramps;
+  const target = new Float64Array(n);
+  for (const z of zones) {
+    let lo = Infinity;
+    for (let i = 0; i < n; i++) if (inZone(i, z)) lo = Math.min(lo, v[i]!);
+    const d = TUNING.ramps.designSpeed;
+    const t = Math.min(model.topSpeed, Math.max(R.lineMinSpeed * d, Math.min(R.lineMaxSpeed * d, lo)));
+    for (let i = 0; i < n; i++)
+      if (inZone(i, z)) {
+        pinned[i] = 1;
+        target[i] = t;
+      }
+  }
+  return profilePasses(line, model, kappa, aLat, fear, pinned, target);
+}
+
+/** The corner limit, then alternating forward and backward passes; `pinned` points keep `target` and are not lowered. */
+function profilePasses(
+  line: RacingLine,
+  model: LongitudinalModel,
+  kappa: Float64Array,
+  aLat: number,
+  fear: number,
+  pinned: Uint8Array,
+  target: Float64Array | null,
+): Float64Array {
+  const n = line.n;
   const { ds, slope } = lineSteps(line);
   const v = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    v[i] = cornerSpeed(Math.abs(line.kappa[i]!), aLat, fear, model.topSpeed);
+    v[i] = target && pinned[i] ? target[i]! : cornerSpeed(Math.abs(kappa[i]!), aLat, fear, model.topSpeed);
   }
   // alternate the passes (two laps each settle the wrap) until nothing moves: lowering a value in the backward pass
   // can break an acceleration pair on a steep climb, and the forward pass then restores it
@@ -141,6 +192,7 @@ export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: numbe
     for (let i = 0; i < 2 * n; i++) {
       const p = i % n;
       const q = (p + 1) % n;
+      if (pinned[q]) continue;
       const a = model.accel(v[p]!, slope[p]!);
       const lim = Math.sqrt(Math.max(0, v[p]! * v[p]! + 2 * a * ds[p]!));
       if (lim < v[q]!) {
@@ -151,10 +203,11 @@ export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: numbe
     for (let i = 2 * n - 1; i >= 0; i--) {
       const p = i % n;
       const q = (p + 1) % n;
+      if (pinned[p]) continue;
       const b = brakeAvailable(
         model.brake(v[q]!, slope[p]!),
         v[q]!,
-        line.kappa[q]!,
+        kappa[q]!,
         cornerBudget(aLat, fear, v[q]!, model.topSpeed),
       );
       const lim = Math.sqrt(v[q]! * v[q]! + 2 * b * ds[p]!);

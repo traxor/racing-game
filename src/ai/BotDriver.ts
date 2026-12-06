@@ -45,6 +45,7 @@ export class BotDriver {
     this.humanModel = new HumanModel(this.rng, this.skillValue);
     this.tactics = new Tactics(this.skillValue, racerIndex, carClass, TUNING.sim.fixedDt);
     this.combatMind = new Combat(this.skillValue, racerIndex, carClass, TUNING.sim.fixedDt);
+    this.combatMind.seed = this.seedFor();
   }
 
   private seedFor(): number {
@@ -70,7 +71,10 @@ export class BotDriver {
     this.tactics.reset(this.skillValue, TUNING.sim.fixedDt);
     this.recovery.reset();
     this.combatMind.reset(this.skillValue, TUNING.sim.fixedDt);
+    this.combatMind.seed = this.seedFor();
     this.tactics.itemOffset = 0;
+    this.tactics.rampTake = -1;
+    this.tactics.itemSpeedCap = Infinity;
   }
 
   /**
@@ -93,6 +97,8 @@ export class BotDriver {
     if (rec.step(car, track, race, mods, aLatBase, this.mem.steer, this.mem.out.throttle, this.mem.vStar, this.tactics.name !== "line", this.tactics.boxedSide, dt)) {
       this.combatMind.idle();
       this.tactics.itemOffset = 0;
+      this.tactics.rampTake = -1;
+      this.tactics.itemSpeedCap = Infinity;
       if (rec.state === "unstuck") this.tactics.releaseOvertake();
       return rec.out;
     }
@@ -100,7 +106,18 @@ export class BotDriver {
       if (this.combatOff) this.combatMind.idle();
       else this.combatMind.step(car, track, this.mem, traffic, race, aLatBase, dt);
       this.tactics.itemOffset = this.combatMind.itemOffset;
+      this.tactics.rampTake = this.combatMind.rampTake;
+      this.tactics.itemSpeedCap = this.combatMind.speedCap;
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
+      // lining up for a ramp on a clear road: follow the road at the ramp's centre line (Combat moves that lateral)
+      mods.centreActive = this.combatMind.rampTake >= 0 && this.tactics.lineMode;
+      mods.centreLat = this.combatMind.rampLateral;
+    } else if (this.combatMind.rampTake >= 0 || mods.centreActive) {
+      mods.centreActive = false;
+      // a rejoin or the water: a ramp take in progress is given up
+      this.combatMind.dropRamp();
+      this.tactics.rampTake = -1;
+      this.tactics.itemSpeedCap = Infinity;
     }
     const ideal = drive(car, track, this.mem, aLatBase, dt, mods);
     const out = this.humanModel.post(ideal, dt);

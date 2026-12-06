@@ -14,7 +14,7 @@ import type { RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { DamagePart } from "../vehicle/Damage";
-import { runBarrierLap, runFire, runFlareDefense, runItemPack, runLoneItems, runOilAvoid } from "./aiCombatScenarios";
+import { runBarrierLap, runFire, runFlareDefense, runItemPack, runLoneItems, runOilAvoid, runRampTake } from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
 import { JamTracker } from "./jamTracker";
@@ -877,6 +877,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: a bot gets past barriers and finishes the lap",
   "ai: flares against an incoming Seeker",
   "ai: lone bot takes boxes and pads (test-oval)",
+  "ai: bots that want an item take the air box ramp",
   "ai: pack race (8 bots, every map)",
   "ai: pack race robustness (other grid seeds)",
   "ai: pack race without items (control)",
@@ -1310,6 +1311,45 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       rec.range(`${diff}: boxes taken in ${r.laps} laps`, r.boxes, 1, 1e9, 0);
       for (let lap = 0; lap < r.laps; lap++)
         rec.range(`${diff}: pad passes in lap ${lap + 1}`, r.padsPerLap[lap] ?? 0, 1, 1e9, 0);
+    }
+  });
+  await guard("ai: bots that want an item take the air box ramp", async (rec) => {
+    // a lone bot with an empty loadout, placed 650 m before the lip of the air box ramp on the racing line; the ramp
+    // decision is forced (the seeded chance is a unit check): with "take" it lines up, jumps through the box at about the
+    // design speed and lands clean; without, it passes beside the ramp on the ground and leaves the box alone
+    const design = TUNING.ramps.designSpeed * 3.6;
+    const cases: [CarClassId, BotDifficulty, boolean][] = [
+      ["striker", "expert", true],
+      ["striker", "hard", true],
+      ["striker", "medium", true],
+      ["wasp", "hard", true],
+      ["bulwark", "hard", true],
+      ["lance", "hard", true],
+      ["striker", "easy", true],
+      ["striker", "expert", false],
+      ["lance", "easy", false],
+    ];
+    for (const map of ["pinewood-ridge", "sunset-canyon"] as const) {
+      for (const [cls, diff, take] of cases) {
+        const r = await runRampTake(ctx, map, cls, diff, take);
+        const tag = `${map} ${cls} ${diff} ${take ? "take" : "pass"}`;
+        table.push(
+          `  ramp ${tag.padEnd(36)} decided ${r.takes} given up ${r.aborts}  air box ${r.airBox}  air ${f(r.airS, 2)} s  lip ${f(r.lipKmh, 0)} km/h (design ${f(design, 0)})  off the ramp centre ${f(r.lipLatErr, 2)} m  hp lost ${f(r.hpLost, 1)}  recovery ticks ${r.recoveryTicks}  items at ${r.itemAt.join(" / ")}`,
+        );
+        rec.ok(`${tag}: no wreck`, !r.wrecked);
+        rec.range(`${tag}: health lost`, r.hpLost, 0, 0, 1);
+        rec.range(`${tag}: ticks in a recovery state after the lip`, r.recoveryTicks, 0, 0, 0);
+        if (diff === "easy" && take) continue; // easy: reported (it lines up late or gives the jump up; either is clean)
+        if (take) {
+          rec.range(`${tag}: decided to take it, never gave up`, r.takes - r.aborts, 1, 1, 0);
+          rec.ok(`${tag}: collected the air box in the air`, r.airBox);
+          rec.range(`${tag}: lip speed (km/h)`, r.lipKmh, design * 0.9, design * 1.1, 0);
+          rec.range(`${tag}: off the ramp's centre line at the lip (m)`, Math.abs(r.lipLatErr), 0, 0.6, 2);
+        } else {
+          rec.ok(`${tag}: left the air box alone`, !r.airBox);
+          rec.range(`${tag}: airborne past the lip (s)`, r.airS, 0, 0.05, 2);
+        }
+      }
     }
   });
   const packRuns = new Map<string, PackStats>();

@@ -38,7 +38,8 @@ import type { ControlMemory } from "./Controller";
 import { cornersOf, delayTicks } from "./HumanModel";
 import type { Traffic } from "./Perception";
 import { racingLine } from "./RacingLine";
-import { speedProfile } from "./SpeedProfile";
+import { longitudinalModel, speedProfile } from "./SpeedProfile";
+import { rampPlan } from "./Ramps";
 import type { BotRaceView, BotSkill } from "./types";
 
 const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1]! - pair[0]!) * t;
@@ -60,6 +61,8 @@ interface Spot {
   half: number;
   /** Waypoint index. */
   index: number;
+  /** An air box: the ramp (track.ramps index) it sits over, -1 = a box on the road. */
+  air: number;
 }
 
 interface ItemSpots {
@@ -75,7 +78,9 @@ function spotsOf(track: TrackLayout): ItemSpots {
   const line = racingLine(track);
   const n = line.n;
   const L = track.length;
-  const make = (pos: Parameters<TrackLayout["nearest"]>[0], half: number): Spot => {
+  const airOf = new Map<number, number>();
+  for (const r of rampPlan(track).ramps) if (r.airBox >= 0) airOf.set(r.airBox, r.index);
+  const make = (pos: Parameters<TrackLayout["nearest"]>[0], half: number, air = -1): Spot => {
     const near = track.nearest(pos);
     const s = near.progress * L;
     const i = near.index;
@@ -89,10 +94,11 @@ function spotsOf(track: TrackLayout): ItemSpots {
       onRoad: Math.abs(near.lateral) <= track.halfWidthAt(i) - TUNING.ai.combat.padRoadMarginM,
       half,
       index: i,
+      air,
     };
   };
   c = {
-    boxes: track.pickupSpots.map((p) => make(p, 0)),
+    boxes: track.pickupSpots.map((p, k) => make(p, 0, airOf.get(k) ?? -1)),
     pads: track.boostPadSpots.map((p) => make(p.position, TUNING.boostPad.length / 2)),
   };
   spotCache.set(track, c);
@@ -105,7 +111,19 @@ export class Combat {
   /** What the bot is doing about items, for the debug view: nothing, holding an item, aiming at a lock, firing, dodging. */
   intent: CombatIntent = "none";
   /** Counters (tests and tuning read them). */
-  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0, backward: 0, flares: 0, gunTicks: 0, deployed: 0, byItem: {} as Record<string, number> };
+  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0, backward: 0, flares: 0, gunTicks: 0, deployed: 0, rampTakes: 0, rampSkips: 0, rampAborts: 0, byItem: {} as Record<string, number> };
+  /** Base seed of the bot (BotDriver): the seeded ramp decisions hash it, so they never draw from the bot's RNG. */
+  seed = 0;
+  /** Test option: true = every ramp decision takes the ramp (when the box is wanted and active), false = never, null = seeded. */
+  forceRampTake: boolean | null = null;
+  /** The ramp (track.ramps index) being taken for its air box, -1 = none (Tactics.rampTake). */
+  rampTake = -1;
+  /** Speed limit of the ramp take (m/s), Infinity = none (Tactics.itemSpeedCap). */
+  speedCap = Infinity;
+  /** While taking a ramp: the lateral (m from the centreline) the car follows the road at (DriveMods.centreLat). */
+  get rampLateral(): number {
+    return this.rampAbs;
+  }
   /** The car index fired at last (-1 = none yet). */
   lastTarget = -1;
 
@@ -128,6 +146,14 @@ export class Combat {
   private itemWant = 0; // box / pad offset (m), the target smoothed
   private weave = 0; // dodge offset (m)
   private padOk: Uint8Array | null = null;
+  private rampDecided = -1; // the ramp decided on in this approach (-1 none)
+  private rampApproaches = 0; // decisions made so far (varies the seeded draw from lap to lap)
+  private rampAbs = 0; // absolute lateral target (m from the centreline) while lining up for a ramp
+  private rampCommitted = false;
+  private rampVPlan = 0; // the line speed at the lip when the take was decided (m/s)
+  private vLip: Float64Array | null = null; // per ramp: the bot's own line speed at the lip (m/s), cached per track
+  private vLipFor: TrackLayout | null = null;
+  private readonly brakeDecel: number;
   private padFor: TrackLayout | null = null;
   private delay: number;
   private patience: number;
@@ -140,6 +166,7 @@ export class Combat {
     dt: number,
   ) {
     this.spec = resolveCarSpec(carClass);
+    this.brakeDecel = longitudinalModel(this.spec).brakeDecel;
     this.delay = delayTicks(skill.reactionMs, dt);
     this.patience = Math.round(skill.itemPatienceS / dt);
   }
@@ -149,11 +176,14 @@ export class Combat {
     this.delay = delayTicks(skill.reactionMs, dt);
     this.patience = Math.round(skill.itemPatienceS / dt);
     this.padFor = null;
+    this.vLipFor = null;
   }
 
   reset(skill: BotSkill, dt: number): void {
     this.setSkill(skill, dt);
     this.counts.fired = this.counts.firedNoLock = this.counts.dodges = this.counts.backward = this.counts.flares = this.counts.gunTicks = this.counts.deployed = 0;
+    this.counts.rampTakes = this.counts.rampSkips = this.counts.rampAborts = 0;
+    this.rampApproaches = 0;
     this.counts.byItem = {};
     this.lastTarget = -1;
     this.forget();
@@ -180,6 +210,19 @@ export class Combat {
     this.itemWant = 0;
     this.weave = 0;
     this.intent = "none";
+    this.releaseRamp();
+    this.rampDecided = -1;
+  }
+
+  /** Gives up a ramp take in progress (the bot left the racing state). */
+  dropRamp(): void {
+    this.releaseRamp();
+  }
+
+  private releaseRamp(): void {
+    this.rampTake = -1;
+    this.speedCap = Infinity;
+    this.rampCommitted = false;
   }
 
   /** Whether the use-item (Primary fire) button is down this tick. */
@@ -199,6 +242,8 @@ export class Combat {
 
   /** The offset (m from the line) the bot would like for an item, 0 = none. The Tactics apply it when nothing else is on. */
   get itemOffset(): number {
+    // a ramp's centre line, and the way back from it (the Tactics keep it inside the road)
+    if (this.rampTake >= 0 || Math.abs(this.itemWant) > TUNING.ai.combat.itemOffsetMaxM) return this.itemWant + this.weave;
     return clamp(this.itemWant + this.weave, -TUNING.ai.combat.itemOffsetMaxM, TUNING.ai.combat.itemOffsetMaxM);
   }
 
@@ -218,6 +263,7 @@ export class Combat {
     this.deploySeen = 0;
     this.rearTicks = 0;
     this.intent = "none";
+    this.releaseRamp();
   }
 
   /**
@@ -576,7 +622,8 @@ export class Combat {
       const detour = lerp2(C.boxDetourM, aggr);
       for (let i = 0; i < spots.boxes.length; i++) {
         const sp = spots.boxes[i]!;
-        if (world.pickupActive[i] !== 1 || sp.kappa > C.boxCurvature) continue;
+        // an air box hangs over a ramp: only the ramp reaches it (rampOffset), never a detour from the side
+        if (world.pickupActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.air >= 0) continue;
         consider(sp, wrap(sp.s - sMe), detour);
       }
     }
@@ -590,8 +637,15 @@ export class Combat {
     // The wanted offset steps (another spot becomes the nearest; the line's offset steps from waypoint to waypoint), and
     // a steering that follows steps chatters: so the target is rate limited (lateral m/s, as Tactics does), then smoothed.
     const maxMove = C.offsetRateMps * dt;
-    this.itemTarget += clamp(best - this.itemTarget, -maxMove, maxMove);
-    this.itemWant += (this.itemTarget - this.itemWant) * (1 - Math.exp(-dt / C.offsetSmoothS));
+    this.rampOffset(car, track, mem, traffic, wantsBox, aLatBase, dt);
+    if (this.rampTake >= 0) {
+      // lining up for a ramp: the absolute target as an offset from the line at the car (the Controller follows the road
+      // at rampAbs itself; this keeps the Tactics' path checks and the Recovery's off-line test consistent)
+      this.itemTarget = this.itemWant = this.rampAbs - line.offset[mem.lineIndex]!;
+    } else {
+      this.itemTarget += clamp(best - this.itemTarget, -maxMove, maxMove);
+      this.itemWant += (this.itemTarget - this.itemWant) * (1 - Math.exp(-dt / C.offsetSmoothS));
+    }
 
     // dodge: a missile homing on me, close, approaching
     this.weave = 0;
@@ -611,6 +665,117 @@ export class Combat {
         break;
       }
     }
+  }
+
+  /**
+   * Jump ramps with an air box (ai/Ramps, docs/AI.md "Ramps"). `decideM` before the lip the bot decides once per approach
+   * whether to take the ramp: only while it wants an item (any mount empty), the box is there and its own line speed at
+   * the lip reaches `minProfile` x the design speed; then with a seeded chance by aggression (less when only a shield or
+   * rear mount is empty). Taking it: the absolute lateral target moves to the ramp's centre line at `lateralRateMps`, the
+   * speed is capped to the take speed from `approachM` before the run-up (planned braking with `brakeShare` of the brake),
+   * and by `commitM` before the lip the car must be lined up within `alignTolM`, else the jump is given up (the ramp is
+   * then kept clear of again). Released once the box is passed.
+   */
+  private rampOffset(
+    car: Car,
+    track: TrackLayout,
+    mem: ControlMemory,
+    traffic: Traffic,
+    wantsBox: boolean,
+    aLatBase: number,
+    dt: number,
+  ): void {
+    const R = TUNING.ai.ramps;
+    const plan = rampPlan(track);
+    if (plan.ramps.length === 0) return;
+    const line = racingLine(track);
+    const L = track.length;
+    const h = L / line.n;
+    const sMe = mem.lineIndex * h;
+    const wrap = (d: number): number => d - L * Math.round(d / L);
+    const v = Math.max(car.forwardSpeed, 0);
+    const design = TUNING.ramps.designSpeed;
+    for (const r of plan.ramps) {
+      if (r.airBox < 0 || r.side === 0) continue; // a ramp the line goes over needs no decision
+      const ahead = wrap(r.lip - sMe);
+      if (this.rampTake === r.index) {
+        // held through the flight to the end of the landing zone; the offset then returns to the line at the item rate
+        const done = Math.max((spotsOf(track).boxes[r.airBox]?.s ?? r.lip) - r.lip + TUNING.ai.combat.passedM, r.landTo - r.lip);
+        if (ahead < -done && car.wheelsGrounded >= 2) {
+          this.releaseRamp();
+          continue;
+        }
+        const active = traffic.world.pickupActive[r.airBox] === 1;
+        const lat = mem.lineOffset + mem.latError;
+        if (!this.rampCommitted) {
+          // given up while there is still time to stay clear: the box is gone or not wanted any more, or the lateral
+          // move cannot be finished by the commit point at this speed
+          const late =
+            ahead > R.commitM && (Math.abs(r.spec.lateral - this.rampAbs) / R.lateralRateMps) * Math.max(v, this.rampVPlan) > ahead - R.commitM;
+          if (!wantsBox || !active || late) {
+            this.counts.rampAborts++;
+            this.releaseRamp();
+            continue;
+          }
+          if (ahead <= R.commitM) {
+            if (Math.abs(lat - r.spec.lateral) > R.alignTolM) {
+              this.counts.rampAborts++;
+              this.releaseRamp();
+              continue;
+            }
+            this.rampCommitted = true;
+          }
+        }
+        const step = R.lateralRateMps * dt;
+        this.rampAbs += clamp(r.spec.lateral - this.rampAbs, -step, step);
+        const vTake = design * R.takeSpeed;
+        const bd = this.brakeDecel * R.brakeShare;
+        const brakeDist = Math.max(0, (v * v - vTake * vTake) / (2 * bd));
+        if (ahead - (r.lip - r.from) < brakeDist + R.approachM || ahead < 0) this.speedCap = vTake; // latched
+        continue;
+      }
+      if (ahead < 0 && this.rampDecided === r.index) this.rampDecided = -1;
+      // the decision comes early enough for the lateral move to the ramp's centre line at the line speed
+      const move = Math.abs(r.spec.lateral - (mem.lineOffset + mem.latError));
+      const decideAt = R.decideM + (Math.max(v, design) * move) / R.lateralRateMps;
+      if (this.rampTake >= 0 || this.rampDecided === r.index || ahead > decideAt || ahead <= R.commitM) continue;
+      if (Math.abs(mem.latError) > R.alignTolM * 2) continue; // off its line (a mistake): decide once back on it
+      const vLip = this.lipSpeed(track, r.index, aLatBase);
+      // too late to line up at the speed the bot will be doing (its line speed at the lip, or faster now)
+      if ((move / R.lateralRateMps) * Math.max(v, vLip) > ahead - R.commitM - 20) continue;
+      this.rampDecided = r.index;
+      if (!wantsBox || traffic.world.pickupActive[r.airBox] !== 1) continue;
+      if (vLip < R.minProfile * design) continue;
+      let take: boolean;
+      if (this.forceRampTake !== null) take = this.forceRampTake;
+      else {
+        const chance = lerp2(R.takeChance, this.skill.aggression) * (car.loadout.roof === null ? 1 : R.takeOtherMounts);
+        take = rampHash(this.seed, this.selfIndex, r.index, this.rampApproaches++) < chance;
+      }
+      if (!take) {
+        this.counts.rampSkips++;
+        continue;
+      }
+      this.counts.rampTakes++;
+      this.rampTake = r.index;
+      this.rampCommitted = false;
+      this.rampVPlan = vLip;
+      const lim = track.halfWidthAt(mem.lineIndex) - TUNING.ai.tactics.roadMargin;
+      this.rampAbs = clamp(mem.lineOffset + mem.latError, -lim, lim); // where the car is now, inside the road
+      this.speedCap = Infinity;
+    }
+  }
+
+  /** The bot's own line speed (its speed profile) at the lip of ramp `k`, cached per track and skill. */
+  private lipSpeed(track: TrackLayout, k: number, aLatBase: number): number {
+    if (!this.vLip || this.vLipFor !== track) {
+      const line = racingLine(track);
+      const prof = speedProfile(line, this.spec, aLatBase, this.skill.highSpeedFear);
+      const h = track.length / line.n;
+      this.vLip = new Float64Array(rampPlan(track).ramps.map((r) => prof[Math.round(r.lip / h) % line.n]!));
+      this.vLipFor = track;
+    }
+    return this.vLip[k] ?? 0;
   }
 
   /** Per pad: 1 = worth taking for this bot (no big braking zone just after it, by the bot's own speed profile). */
@@ -641,4 +806,12 @@ export class Combat {
     this.padFor = track;
     return ok;
   }
+}
+
+/** A seeded draw in [0, 1) for a ramp decision: bot seed, racer index, ramp and approach number (no RNG, deterministic). */
+export function rampHash(seed: number, racer: number, ramp: number, approach: number): number {
+  let x = (seed ^ Math.imul(racer + 1, 0x9e3779b1) ^ Math.imul(ramp + 1, 0x85ebca6b) ^ Math.imul(approach + 1, 0xc2b2ae35)) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0;
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 }

@@ -846,6 +846,25 @@ export const TUNING = {
       closeNoticeM: 8, // m: a hazard that was missed is seen at this distance (too late to steer round)
       passedM: 12, // m: a hazard this far behind is forgotten
     },
+    // Jump ramps (src/ai/Ramps.ts, docs/AI.md "Ramps"): the line and the traffic lanes keep clear of a ramp the line does
+    // not go over; a bot that wants the air box may take the ramp on purpose.
+    ramps: {
+      clearanceM: 2.2, // m from a ramp's side edge to a car centre passing it (widest half width 1.0 plus room for an easy bot's line error)
+      alongMarginM: 4, // m before the run-up and after the ramp's end over which the clearance applies in full
+      openRate: 0.08, // m of lateral room the line regains per metre along the road beyond that (a smooth lane change)
+      lineMinSpeed: 0.8, // x designSpeed: a ramp the line goes over is taken at least this fast (clears the landing zone) ...
+      lineMaxSpeed: 1.2, // ... and at most this fast (the landing zones are sized for 1.3x)
+      takeChance: [0.35, 0.85], // chance (seeded hash per bot and approach) that a bot wanting an item takes an air box ramp, at aggression 0 and 1 ...
+      takeOtherMounts: 0.5, // ... times this when the roof mount is full (only a shield or rear mount is empty)
+      decideM: 200, // m before the lip at which the bot decides about the ramp, plus the run the lateral move takes at the line speed
+      commitM: 75, // m before the lip: by here the bot must be on the ramp's centre line (else it gives the jump up)
+      alignTolM: 1.2, // m: lateral error at the commit point that still counts as lined up
+      approachM: 40, // m before the run-up start that the speed is down to the take speed (a straight, steady approach)
+      takeSpeed: 1, // x designSpeed: the speed cap while taking a ramp
+      minProfile: 0.9, // x designSpeed: the bot's own line speed at the lip must reach this, else it never takes the ramp
+      brakeShare: 0.5, // share of the full brake the slow-down to the take speed is planned with
+      lateralRateMps: 2, // m/s: the absolute lateral target moves to the ramp's centre line this fast
+    },
     // Recovery (src/ai/Recovery.ts): rejoin, unstuck, wrong way, flipped, wrecked, missed gate, water. Times are sim s.
     recovery: {
       teleportJumpM: 8, // m moved in one tick: the car was respawned or teleported (the bot forgets its memory)

@@ -7,6 +7,7 @@
 //     exit or a mid-corner lift. Mistakes stay survivable (small, clamped to the road plus a little grass).
 // The bot's own steering feedback is never delayed (that oscillates); reaction only moves the braking point.
 import { TUNING } from "../config/tuning";
+import { rampPlan, wpIndex } from "./Ramps";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { InputState } from "../types";
 import { newDriveMods } from "./Controller";
@@ -125,7 +126,8 @@ export function cornersOf(track: TrackLayout): Corner[] {
   return c;
 }
 
-/** Per-waypoint limits on the line offset near parked dummy cars (the racing line's own caps), and a calm flag. */
+/** Per-waypoint limits on the line offset near parked dummy cars (the racing line's own caps) and beside jump ramps, and
+ *  a calm flag. */
 interface DummyZones {
   lo: Float64Array;
   hi: Float64Array;
@@ -153,6 +155,16 @@ function dummyZones(track: TrackLayout): DummyZones {
       else lo[i] = Math.max(lo[i]!, nr.lateral + cfg.dummyClearance - open);
     }
     for (let m = -calmBefore; m <= Math.ceil(10 / h); m++) calm[(((nr.index + m) % n) + n) % n] = 1;
+  }
+  // jump ramps beside the line (ai/Ramps): the same kind of wall, and the same calm hands going past one
+  const plan = rampPlan(track);
+  for (let i = 0; i < n; i++) {
+    lo[i] = Math.max(lo[i]!, plan.lo[i]!);
+    hi[i] = Math.min(hi[i]!, plan.hi[i]!);
+  }
+  for (const r of plan.ramps) {
+    if (r.side === 0) continue;
+    for (let d = r.from - TUNING.ai.human.dummyCalmM; d <= r.to + 10; d += h) calm[wpIndex(track, d)] = 1;
   }
   z = { lo, hi, calm };
   zoneCache.set(track, z);

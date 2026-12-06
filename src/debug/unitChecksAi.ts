@@ -3,6 +3,7 @@ import { BotDriver, hashIndex } from "../ai/BotDriver";
 import { maxSteerAngle, newControlMemory, resetControlMemory } from "../ai/Controller";
 import { DelayLine, OuNoise, delayTicks, lagAlpha, rateLimit, rollCorner } from "../ai/HumanModel";
 import { Traffic } from "../ai/Perception";
+import { rampHash } from "../ai/Combat";
 import { resolveBotSkill } from "../ai/skill";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { Car } from "../vehicle/Car";
@@ -192,6 +193,27 @@ function humanChecks(r: UnitRecorder): void {
   );
   r.ok("corner rolls: sizes and line error stay in their ranges", inRange);
   r.eq("corner rolls: zero rate never mistakes", rollCorner(mulberry32(9), { ...sk, mistakeRate: 0 }).mistake, "none");
+
+  // ramp decisions (ai/Combat): a seeded draw per bot seed, racer, ramp and approach, uniform enough that the take chance
+  // (TUNING.ai.ramps.takeChance by aggression) is what bots do over many approaches, and the same every run
+  {
+    const [c0, c1] = TUNING.ai.ramps.takeChance;
+    let below0 = 0;
+    let below1 = 0;
+    let inRange = true;
+    const N = 4000;
+    for (let k = 0; k < N; k++) {
+      const x = rampHash(TUNING.sim.rngSeed ^ hashIndex(k % 8), k % 8, k % 3, Math.floor(k / 24));
+      if (!(x >= 0 && x < 1)) inRange = false;
+      if (x < c0!) below0++;
+      if (x < c1!) below1++;
+    }
+    r.ok("ramp draws: in [0, 1)", inRange);
+    r.range(`ramp draws: share taken at aggression 0 (chance ${c0})`, below0 / N, c0! - 0.03, c0! + 0.03);
+    r.range(`ramp draws: share taken at aggression 1 (chance ${c1})`, below1 / N, c1! - 0.03, c1! + 0.03);
+    r.eq("ramp draws: deterministic", rampHash(123, 4, 1, 7), rampHash(123, 4, 1, 7));
+    r.ok("ramp draws: the approach number changes the draw", rampHash(123, 4, 1, 7) !== rampHash(123, 4, 1, 8));
+  }
 
   // perception: the delay ring returns the frame `age` ticks old, and clamps to what exists
   const fakeTrack = {

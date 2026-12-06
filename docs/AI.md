@@ -10,7 +10,7 @@ Precomputed per track (cached per `TrackLayout`) or per class:
 1. `RacingLine`: minimum-curvature elastic band over the waypoints (fixed iteration count), capped near parked dummies.
 2. `SpeedProfile`: per-class speed along the line: corner limit from grip, a forward pass (real engine, drag, slope) and a
    backward pass (real brakes, friction circle).
-3. `Hazards`: uniform grid of solid scenery and boundary segments for recovery.
+3. `Hazards`: uniform grid of solid scenery, the jump ramps beside the line and boundary segments for recovery.
 4. `Combat` item spots: boxes and boost pads as (arc length, offset from the line).
 
 Per bot, per tick (`BotDriver.input`):
@@ -110,6 +110,56 @@ Checks: `ai: bots drop the rear deployables` (8 hard bots refilled with each: dr
 (expert and hard: wheels never in the oil, centre at least 3.5 m from the slick, no spin; easy is reported: it drives
 through), `a bot gets past barriers and finishes the lap` (a row of three on the racing line, hard and easy finish).
 
+## Ramps (`Ramps`, WP3)
+
+Jump ramps (`TrackLayout.ramps`, maths in `track/rampFlight.ts`) are a feature of the track, planned once per layout in
+`ai/Ramps.ts` (`rampPlan`). All numbers: `TUNING.ai.ramps`.
+
+- **Which side:** per ramp, the room the line has left and right of its footprint (road half-width less the line margin,
+  less `clearanceM` = 2.2 m from the side edge to a car centre). The side with more room is where the line passes
+  (`side` +1 / -1); with no room on either side the line goes over it (`side` 0, the city maps' full-width ramps).
+- **Racing line:** a passed ramp is a wall like a parked dummy: the bound `edge + clearanceM` holds in full from
+  `alongMarginM` before the run-up to `alongMarginM` past the end (a table's whole length), then opens at `openRate`
+  (a smooth lane change, not a step). A ramp on the line pins the line to its centre line from the run-up to the end of
+  the landing zone (at 1.3x design speed): straight in the air.
+- **Speed profile:** only a ramp on the line changes it (`rampZones`): from `approachM` before the run-up to the end of
+  the landing zone the profile is one constant speed (no braking into the lip, none in the air), what the free profile
+  reaches there but within `lineMinSpeed`..`lineMaxSpeed` x `TUNING.ramps.designSpeed`, and the landing zone counts as
+  straight. A passed ramp leaves the profile alone.
+- **Traffic lanes (`Tactics`):** every lane offset (overtake, defend, avoid candidates, the item offset) is kept inside the
+  ramp band of the next max(30 m, 2.5 s) of road (`rampPlan.lo/hi`, the same bound as the line's), so no lane crosses a
+  footprint; the line itself is always inside. An offset already inside a footprint (a given-up take, a late move) leaves
+  at the avoid rate. `HumanModel` clamps its line errors to the same band and calms the steering noise beside a ramp.
+- **Air boxes (`Combat`):** an air box (the last `pickupSpots`, one per ramp with `airBox`) is never a ground detour. At
+  `decideM` (plus the run the lateral move needs at line speed) before the lip the bot decides once per approach:
+  only when it wants an item (any mount empty, as for ground boxes), the box is up and its own line speed at the lip is at
+  least `minProfile` x design; then with a seeded chance (`takeChance` by aggression, x `takeOtherMounts` when the roof
+  is full; a hash of bot seed, racer, ramp and approach, never the bot's RNG). Taking it: the bot follows the road at
+  an absolute lateral (`DriveMods.centreActive`/`centreLat`: the controller's pursuit, damping and feed-forward
+  referenced to the centreline, since the racing line swings across the road there) that moves to the ramp's centre
+  line at `lateralRateMps`; the speed is capped to `takeSpeed` x design from `approachM` before the run-up (braking
+  planned with `brakeShare`); no overtake or defence starts. By `commitM` before the lip the car must be within
+  `alignTolM` of the centre line, else the jump is given up (also when the box goes, the item is no longer wanted, or
+  the move cannot finish in time); then the ramp is a wall again. The take ends past the landing zone.
+- **Controller in the air:** with no wheel grounded the steer and throttle of the last grounded tick are held and the
+  brake is off (the car only yaws in the air, `TUNING.car.air`; a constant input is no steer-rate spike).
+- **Recovery:** passed ramps are solid boxes in the hazard grid, so a rejoin never steers into a ramp side or the
+  kicker's lip face; a missed landing is the usual off-road rejoin or water exit.
+- **City maps (WP5/WP6):** a full-width ramp or a drawbridge jump over a canal is `side` 0: the line goes straight over
+  its centre line and the profile holds one speed of at least 0.8x design over run-up, flight and landing; nothing
+  else changes (the unit suite proves it on a full-width kicker placed on each map). A table at the end of an elevated
+  expressway is the same if it fills the road; if it leaves a lane, the line passes it like the Pinewood table. Check
+  that the landing zone of a ramp on the line is straight and that the drop is within the landing grace, and that the
+  run-up is not right after a corner whose exit speed is below `lineMinSpeed` (the profile then jumps up at the zone).
+
+Checks: `unit: ai racing line` (per ramp: the line's clearance from the side edge over the ramp, the ramp is solid in
+the hazard grid, the air box over its centre line, no braking zone ending at a lip for any class; a full-width ramp on
+each map: line on its centre line, one zone speed within the band), `unit: ai bots` (ramp draws: share vs chance,
+deterministic), `ai: bots that want an item take the air box ramp` (Pinewood kicker and Canyon kicker: a lone bot with
+an empty loadout 650 m before the lip, the decision forced: expert/hard/medium and every class line up, jump at about
+the design speed, collect the box, no damage, no recovery; easy is reported; without the decision the bot passes on
+the ground and leaves the box). The `ramps:` suite (`debug/rampScenarios.ts`) covers the flights themselves.
+
 ## Checks
 
 | Suite (`npm run sim -- <filter>`) | Guards |
@@ -124,6 +174,7 @@ through), `a bot gets past barriers and finishes the lap` (a row of three on the
 | `ai: combat`, `lone bot takes boxes and pads` | fires only with a lock (never at dummies or wrecks), boxes and pads taken |
 | `ai: pack race ...` (5 variants) | 8 bots: finish, contacts, overtakes, other grid seeds, determinism. Jam metric (`debug/jamTracker.ts`): at least 3 racers under 20 km/h for longer than 8 s (the 3 s after a weapon hit do not count) fails; max and mean slow cars and the longest jam are reported per seed. The no-items control keeps the old instant pile-up count; the barrier-wall control proves the metric catches a stuck pack (37.1 s jam) |
 | `ai: bots drop the rear deployables`, `steer round a known slick`, `gets past barriers` | see "Deployables" |
+| `ai: bots that want an item take the air box ramp` | see "Ramps" |
 | `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each roof item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet, Gatling: presses, hold ticks and hits all > 0); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
 | `perf: bot cost` (3 cases) | mean ms per bot per tick (fails above 1 ms): plain ~0.02, gatling on every bot ~0.03, every item kind active (gatlings, 10 hazards, 3 barriers) ~0.03 with the whole sim tick ~0.5 ms |
 

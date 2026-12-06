@@ -37,13 +37,29 @@ export interface DriveMods {
   aimActive: boolean;
   aimX: number;
   aimZ: number;
+  /** A ramp take (ai/Combat): follow the centreline at the fixed lateral `centreLat` (m, + = right) instead of the racing
+   *  line plus offsets: the same pursuit, damping and feed-forward, referenced to the road (the line swings across the
+   *  road there, and its curvature and heading would pull the car with it). Ignored while `aimActive`. */
+  centreActive: boolean;
+  centreLat: number;
 }
 
 export function newDriveMods(): DriveMods {
-  return { shiftActive: false, shiftM: 0, peakAhead: 0, offsetM: 0, fear: 0, trafficOffsetM: 0, speedCap: Infinity, aimActive: false, aimX: 0, aimZ: 0 };
+  return { shiftActive: false, shiftM: 0, peakAhead: 0, offsetM: 0, fear: 0, trafficOffsetM: 0, speedCap: Infinity, aimActive: false, aimX: 0, aimZ: 0, centreActive: false, centreLat: 0 };
 }
 
 const NO_MODS: DriveMods = newDriveMods();
+
+/** Signed Menger curvature of three points in the horizontal plane (+ = turning right), as RacingLine measures it. */
+function menger(ax: number, az: number, bx: number, bz: number, cx: number, cz: number): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const bcx = cx - bx;
+  const bcz = cz - bz;
+  const cross = abz * bcx - abx * bcz;
+  const denom = Math.hypot(abx, abz) * Math.hypot(bcx, bcz) * Math.hypot(cx - ax, cz - az);
+  return denom > 1e-9 ? (2 * cross) / denom : 0;
+}
 
 /** The bot's own controller state (one per bot). */
 export interface ControlMemory {
@@ -67,6 +83,10 @@ export interface ControlMemory {
   brakeDemand: number;
   aLat: number;
   lineIndex: number;
+  /** The last grounded tick's steer and throttle (held while no wheel is grounded); `hasAir` = they are set. */
+  airSteer: number;
+  airThrottle: number;
+  hasAir: boolean;
 }
 
 export function newControlMemory(): ControlMemory {
@@ -85,6 +105,9 @@ export function newControlMemory(): ControlMemory {
     brakeDemand: 0,
     aLat: 0,
     lineIndex: 0,
+    airSteer: 0,
+    airThrottle: 0,
+    hasAir: false,
   };
 }
 
@@ -99,6 +122,7 @@ export function resetControlMemory(m: ControlMemory): void {
   m.lineIndex = 0;
   m.lineOffset = 0;
   m.latError = 0;
+  m.hasAir = false;
 }
 
 const models = new WeakMap<CarSpec, LongitudinalModel>();
@@ -176,7 +200,8 @@ export function drive(
   const latLine = dxl * Math.cos(lineH) - dzl * Math.sin(lineH);
   const offM = mods.offsetM + mods.trafficOffsetM;
   const aim = mods.aimActive;
-  const lat = aim ? 0 : latLine - offM; // error to the line the bot is steering for (line + the human's and the traffic offset)
+  const centre = !aim && mods.centreActive;
+  const lat = aim ? 0 : centre ? near.lateral - mods.centreLat : latLine - offM; // error to the line the bot is steering for (line + the human's and the traffic offset)
   mem.latError = latLine;
   mem.lineOffset = line.offset[idx]!;
 
@@ -214,9 +239,34 @@ export function drive(
   const w1 = fr >= 0 ? fr : 1 + fr;
   let tgx = line.x[ti0]! + (line.x[ti1]! - line.x[ti0]!) * w1;
   let tgz = line.z[ti0]! + (line.z[ti1]! - line.z[ti0]!) * w1;
+  let kFF = kHere;
+  let refH = lineH;
   if (aim) {
     tgx = mods.aimX;
     tgz = mods.aimZ;
+  } else if (centre) {
+    // the centreline at `centreLat`: the look-ahead point interpolated between centre waypoints, the road's heading and
+    // curvature at the car
+    const w = track.waypoints;
+    const nc = w.length;
+    const hc = track.length / nc;
+    const ci = near.index;
+    refH = near.heading;
+    const alongC = (px - w[ci]!.x) * Math.sin(refH) + (pz - w[ci]!.z) * Math.cos(refH);
+    const frc = clamp(alongC / hc, -0.5, 0.5);
+    const tc = (ci + Math.max(1, Math.round(L / hc))) % nc;
+    const c0 = frc >= 0 ? tc : (tc - 1 + nc) % nc;
+    const c1 = (c0 + 1) % nc;
+    const wc = frc >= 0 ? frc : 1 + frc;
+    const a = w[c0]!;
+    const b = w[c1]!;
+    const thc = Math.atan2(b.x - a.x, b.z - a.z);
+    tgx = a.x + (b.x - a.x) * wc + Math.cos(thc) * mods.centreLat;
+    tgz = a.z + (b.z - a.z) * wc - Math.sin(thc) * mods.centreLat;
+    const k = TUNING.ai.line.curvatureSpan;
+    const p = w[(ci - k + nc) % nc]!;
+    const q = w[(ci + k) % nc]!;
+    kFF = menger(p.x, p.z, w[ci]!.x, w[ci]!.z, q.x, q.z);
   } else if (offM !== 0) {
     const th = Math.atan2(line.x[ti1]! - line.x[ti0]!, line.z[ti1]! - line.z[ti0]!);
     tgx += Math.cos(th) * offM;
@@ -227,11 +277,11 @@ export function drive(
   const ld = Math.max(Math.hypot(ddx, ddz), 1);
   const alpha = wrapAngle(Math.atan2(ddx, ddz) - heading);
   const kPursuit = (2 * Math.sin(alpha)) / ld;
-  const latRate = aim ? 0 : vSpeed * Math.sin(wrapAngle(heading - lineH));
+  const latRate = aim ? 0 : vSpeed * Math.sin(wrapAngle(heading - refH));
   const ff = aim ? 0 : C.curvatureFeedForward;
   const kWanted =
     (1 - ff) * kPursuit +
-    ff * kHere -
+    ff * kFF -
     C.lateralGain * lat -
     C.lateralRateGain * latRate;
   const maxAngle = Math.max(maxSteerAngle(spec, vSpeed, car.mods.steerAngle), 0.02);
@@ -323,6 +373,21 @@ export function drive(
     if (!aim) throttle = Math.min(throttle, Math.max(cap, thrHold)); // a recovery aim has its own speed limit
   }
 
+  if (car.wheelsGrounded === 0 && mem.hasAir) {
+    // in the air (a jump, a crest): the steer only yaws the car (TUNING.car.air) and the pedals do nothing, so hold the
+    // take-off steer and throttle (no spike: the human model's rate limits see a constant) and keep the brake off
+    mem.steer = mem.airSteer;
+    out.throttle = mem.airThrottle;
+    out.brake = 0;
+    out.steer = mem.airSteer;
+    out.drift = false;
+    out.useItem = false;
+    out.reset = false;
+    return out;
+  }
+  mem.hasAir = true;
+  mem.airSteer = steer;
+  mem.airThrottle = throttle;
   out.throttle = throttle;
   out.brake = brake;
   out.steer = steer;

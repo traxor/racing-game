@@ -23,6 +23,7 @@ import { longitudinalModel } from "./SpeedProfile";
 import { HZ_BARRIER, WORLD_HAZARDS } from "./Perception";
 import type { Traffic } from "./Perception";
 import { HazardAwareness } from "./HazardAwareness";
+import { rampPlan } from "./Ramps";
 import type { BotSkill } from "./types";
 
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
@@ -152,6 +153,15 @@ export class Tactics {
    * replaces "stay on the line", so an overtake, a defence or an avoid in progress ignore it; the path check still applies.
    */
   itemOffset = 0;
+  /** The jump ramp (track.ramps index) the bot is taking on purpose for its air box (ai/Combat), -1 = none. While set,
+   *  the item offset is applied as it is (Combat moves it in absolute terms), no overtake or defence starts, and that
+   *  ramp is not kept clear of. */
+  rampTake = -1;
+  /** Speed limit (m/s) of the ramp take (ai/Combat), Infinity = none. */
+  itemSpeedCap = Infinity;
+  // the lateral band (m from the line) that keeps clear of the ramps ahead (ai/Ramps), refreshed by rampBand
+  private bandLo = -Infinity;
+  private bandHi = Infinity;
 
   /** Gives up an overtake in progress (a back-off: the side is chosen afresh once the car is rolling again). */
   releaseOvertake(): void {
@@ -182,6 +192,11 @@ export class Tactics {
     return this.boxedIn ? this.tooCloseSide : 0;
   }
 
+  /** The bot drives its line (plus any item offset): no overtake, defence or avoid going on. */
+  get lineMode(): boolean {
+    return this.mode === "line" && !this.fast;
+  }
+
   /** Whether the bot is committed to an overtake (tests). */
   get overtaking(): boolean {
     return this.mode === "overtake";
@@ -210,13 +225,23 @@ export class Tactics {
       cap = this.limitFor(gap, this.capV, vMe);
     }
     if (this.tooClose) cap = 0;
-    cap = Math.min(cap, this.pullCap);
+    cap = Math.min(cap, this.pullCap, this.itemSpeedCap);
     if (this.emergency) cap = Math.min(cap, Math.max(0, vMe - C.emergencyDropMs));
     mods.speedCap = cap;
+    if (this.rampTake >= 0 && this.mode === "line" && !this.fast) {
+      // lining up for a ramp: Combat's offset already moves at a lateral rate in absolute terms (the line swings away
+      // from the ramp there, so a slew relative to the line would lag it)
+      this.Tc = this.T = this.itemTarget(track, mem.lineIndex);
+    }
+    // beside a jump ramp: the target never crosses its footprint, and an offset that is already inside it (a ramp take
+    // given up, a late lane change) leaves at the avoid rate
+    this.rampBand(track, mem.lineIndex, vMe);
+    this.Tc = this.inBand(this.Tc);
+    const outside = this.inBand(this.T) !== this.T;
     // offset slew
     const diff = this.Tc - this.T;
     if (diff !== 0) {
-      const rate = this.rateFor(this.T, this.Tc, this.fast);
+      const rate = this.rateFor(this.T, this.Tc, this.fast || outside);
       const m = rate * dt;
       this.T = diff > m ? this.T + m : diff < -m ? this.T - m : this.Tc;
     }
@@ -305,6 +330,7 @@ export class Tactics {
     const hw = track.halfWidthAt(idx);
     this.halfWidth = hw;
     const T0 = this.T;
+    this.rampBand(track, idx, vMe);
 
     // speed assumed over the horizon: the limit the current lane already implies
     this.vEval = vMe;
@@ -342,10 +368,10 @@ export class Tactics {
         }
       } else {
         mode = "overtake"; // passed but still committed: hold the side until the minimum time is over
-        want = T0;
+        want = this.inBand(T0);
       }
     }
-    if (mode === "line" && leadI >= 0 && aggr >= C.minAggression) {
+    if (mode === "line" && leadI >= 0 && aggr >= C.minAggression && this.rampTake < 0) {
       const gap = this.rs[leadI]! - this.rEA[leadI]! - this.halfA;
       const vj = this.rvA[leadI]!;
       const faster = mem.vStar > vj + C.fasterMarginMs || vMe - vj > C.closingMs;
@@ -374,7 +400,7 @@ export class Tactics {
       }
     }
     if (mode === "line") {
-      const def = this.defendOffset(track, idx, hw, vMe, dt);
+      const def = this.rampTake < 0 ? this.defendOffset(track, idx, hw, vMe, dt) : null;
       if (def !== null) {
         mode = "defend";
         want = def;
@@ -408,7 +434,7 @@ export class Tactics {
         else cand = this.dev0 + k * C.avoidStepM;
         const lo = -lim - off0;
         const hi = lim - off0;
-        cand = clamp(cand, Math.min(lo, 0), Math.max(hi, 0));
+        cand = this.inBand(clamp(cand, Math.min(lo, 0), Math.max(hi, 0)));
         const cs = this.evalSep(cand, true, vMe);
         const score =
           cs + (Math.sign(cand - this.dev0) === dir && dir !== 0 ? C.avoidKeepBonus : 0) - 0.02 * Math.abs(cand - want);
@@ -508,7 +534,36 @@ export class Tactics {
     if (this.itemOffset === 0) return 0;
     const lim = track.halfWidthAt(idx) - TUNING.ai.tactics.roadMargin;
     const off = racingLine(track).offset[idx]!;
-    return clamp(this.itemOffset, Math.min(-lim - off, 0), Math.max(lim - off, 0));
+    this.rampBand(track, idx, this.vNow);
+    return this.inBand(clamp(this.itemOffset, Math.min(-lim - off, 0), Math.max(lim - off, 0)));
+  }
+
+  /**
+   * The lateral band (m from the line) that keeps the car clear of the jump ramps over the next max(30 m, 2.5 s) of road
+   * (ai/Ramps: beside a ramp the line passes, the car centre stays `clearanceM` off its side edge), except the ramp being
+   * taken on purpose. The line itself is always inside (0 is in the band). Cheap: nothing is scanned away from ramps.
+   */
+  private rampBand(track: TrackLayout, idx: number, vMe: number): void {
+    this.bandLo = -Infinity;
+    this.bandHi = Infinity;
+    const plan = rampPlan(track);
+    if (plan.ramps.length === 0 || plan.soon[idx] !== 1) return;
+    const line = racingLine(track);
+    const n = line.n;
+    const steps = Math.ceil(Math.max(30, vMe * 2.5) / (track.length / n));
+    for (let k = -1; k <= steps; k++) {
+      const j = (((idx + k) % n) + n) % n;
+      const o = plan.owner[j]!;
+      if (o < 0 || o === this.rampTake) continue;
+      const off = line.offset[j]!;
+      if (plan.lo[j]! - off > this.bandLo) this.bandLo = plan.lo[j]! - off;
+      if (plan.hi[j]! - off < this.bandHi) this.bandHi = plan.hi[j]! - off;
+    }
+  }
+
+  /** `x` (m from the line) kept inside the last ramp band (the line, 0, always is). */
+  private inBand(x: number): number {
+    return clamp(x, Math.min(this.bandLo, 0), Math.max(this.bandHi, 0));
   }
 
   private idle(item: number): void {
@@ -631,7 +686,7 @@ export class Tactics {
     const dTarget = this.rd[i]! + side * (this.rEL[i]! + this.halfL + lerp2(C.sideClearM, aggr));
     const lim = hw - C.roadMargin;
     const off = this.lineOffAt(this.sMe + this.rs[i]!);
-    return clamp(dTarget, -lim, lim) - off;
+    return this.inBand(clamp(dTarget, -lim, lim) - off);
   }
 
   /** Lateral gap (m, box to box) between car `i` and the bot once it has reached offset `cand` beside it. */
@@ -721,7 +776,7 @@ export class Tactics {
     this.counts.defends++;
     const lim = hw - C.roadMargin;
     const lineOff = this.lineOffAt(this.sMe + toStart * 0.5);
-    const target = clamp(lineOff + cor.side * C.defendOffsetM, -lim, lim) - lineOff;
+    const target = this.inBand(clamp(lineOff + cor.side * C.defendOffsetM, -lim, lim) - lineOff);
     return cor.side > 0 ? Math.max(target, 0) : Math.min(target, 0);
   }
 

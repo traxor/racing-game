@@ -1,8 +1,10 @@
-// Static hazards a recovering bot steers around: solid scenery (trees, rocks, logs as circles) and the boundary contours
+// Static hazards a recovering bot steers around: solid scenery (trees, rocks, logs as circles), jump ramps beside the
+// racing line (boxes) and the boundary contours
 // (segments), in one uniform grid built once per track and cached. Pure and deterministic, no allocation per query.
 // A query looks at the 3x3 cells around a point, so a clearance must stay below `CELL` metres.
 import { orientedBoxDistance } from "../track/City";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
+import { rampObstacles } from "./Ramps";
 
 /** Cell edge (m). Queries reach at most this far from a point. */
 export const HAZARD_CELL = 12;
@@ -147,11 +149,13 @@ export function segmentDistance(px: number, pz: number, ax: number, az: number, 
 
 const grids = new WeakMap<TrackLayout, HazardGrid>();
 
-/** The hazard grid of `track`, built on first use and cached per layout. */
+/** The hazard grid of `track`, built on first use and cached per layout. The jump ramps the racing line passes beside are
+ *  solid boxes in it (their sides and the kicker's lip face are walls; ai/Ramps), so a rejoin never steers into one. */
 export function hazardGrid(track: TrackLayout): HazardGrid {
   let g = grids.get(track);
   if (!g) {
-    g = new HazardGrid(track.obstacles, track.boundary);
+    const ramps = track.ramps && track.ramps.length > 0 ? rampObstacles(track) : [];
+    g = new HazardGrid(ramps.length > 0 ? [...track.obstacles, ...ramps] : track.obstacles, track.boundary);
     grids.set(track, g);
   }
   return g;

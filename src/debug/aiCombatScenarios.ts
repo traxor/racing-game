@@ -3,6 +3,7 @@
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { racingLine } from "../ai/RacingLine";
+import { rampPlan } from "../ai/Ramps";
 import type { BotDifficulty } from "../ai/types";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
@@ -479,6 +480,124 @@ export async function runBarrierLap(ctx: Ctx, difficulty: BotDifficulty, count =
       for (const b of barrierSpots) closest = Math.min(closest, Math.hypot(car.position.x - b.x, car.position.z - b.z));
     }
     return { finished: s.racers[0]!.finished, seconds: s.raceTime, closestM: closest, hits: s.racers[0]!.hitCount, hp: s.racers[0]!.health };
+  } finally {
+    session.dispose();
+  }
+}
+
+export interface RampTakeResult {
+  map: string;
+  carClass: string;
+  difficulty: BotDifficulty;
+  /** Forced decision (true: the bot takes every air box ramp it wants, false: never). */
+  take: boolean;
+  /** The bot decided to take the ramp (Combat counter) and gave it up again (not lined up in time). */
+  takes: number;
+  aborts: number;
+  /** An item was gained while airborne between the lip and 60 m past it (the air box). */
+  airBox: boolean;
+  /** Seconds with no wheel grounded within 80 m after the lip. */
+  airS: number;
+  /** Speed (km/h) and lateral error from the ramp's centre line (m) at the lip (NaN when the car never got there). */
+  lipKmh: number;
+  lipLatErr: number;
+  /** Health lost, wrecks, and the car was in a recovery state after the ramp. */
+  hpLost: number;
+  wrecked: boolean;
+  recoveryTicks: number;
+  /** Seconds from the start to 150 m past the lip (-1 = never got there). */
+  seconds: number;
+  /** Where each item was gained (m ahead of the lip, "air" when airborne). */
+  itemAt: string[];
+}
+
+/**
+ * A lone bot with an empty loadout placed `startM` before the lip of the first air box ramp of `map`, on the racing line at
+ * 25 m/s (a clear road, no other car): with `take` it must line up, jump through the air box and land clean; without, it
+ * must pass beside the ramp on the ground and leave the box alone.
+ */
+export async function runRampTake(
+  ctx: Ctx,
+  map: string,
+  carClass: (typeof CAR_CLASSES)[number],
+  difficulty: BotDifficulty,
+  take: boolean,
+  startM = 650,
+): Promise<RampTakeResult> {
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap(map)!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers: [{ name: "jumper", control: "ai", carClass, ai: { difficulty } }],
+  });
+  try {
+    const d = session.debug;
+    const track = session.track;
+    const L = track.length;
+    const line = racingLine(track);
+    const ramp = rampPlan(track).ramps.find((r) => r.airBox >= 0)!;
+    d.reset({ laps: 3 });
+    const bot = session.botOf(0)!;
+    bot.combat.forceRampTake = take;
+    const car = session.racers[0]!;
+    const n = line.n;
+    const startArc = (((ramp.lip - startM) % L) + L) % L;
+    const i0 = Math.round(startArc / (L / n)) % n;
+    const spot = track.spotAt(startArc, line.offset[i0]!, 0);
+    d.teleportCar(0, spot.position.x, spot.position.z, spot.heading, 25);
+    const hp0 = car.health;
+    const res: RampTakeResult = {
+      map,
+      carClass,
+      difficulty,
+      take,
+      takes: 0,
+      aborts: 0,
+      airBox: false,
+      airS: 0,
+      lipKmh: NaN,
+      lipLatErr: NaN,
+      hpLost: 0,
+      wrecked: false,
+      recoveryTicks: 0,
+      seconds: -1,
+      itemAt: [],
+    };
+    let hint = -1;
+    let prevAhead = startM;
+    let hadItem = 0;
+    for (let t = 0; t < 40 / DT; t++) {
+      d.advance(DT);
+      const near = track.nearest(car.position, hint < 0 ? undefined : hint);
+      hint = near.index;
+      let ahead = ramp.lip - near.progress * L;
+      ahead -= L * Math.round(ahead / L);
+      if (prevAhead > 0 && ahead <= 0 && Number.isNaN(res.lipKmh)) {
+        res.lipKmh = car.speedKmh;
+        res.lipLatErr = near.lateral - ramp.spec.lateral;
+      }
+      prevAhead = ahead;
+      const l = car.loadout;
+      const has = (l.roof ? 1 : 0) + (l.front ? 1 : 0) + (l.rear ? 1 : 0);
+      if (has > hadItem) {
+        res.itemAt.push(`${ahead.toFixed(1)}${car.wheelsGrounded === 0 ? " air" : ""}`);
+        if (ahead <= 0 && ahead > -60 && car.wheelsGrounded === 0) res.airBox = true;
+      }
+      hadItem = has;
+      if (ahead <= 0 && ahead > -80 && car.wheelsGrounded === 0) res.airS += DT;
+      if (car.wrecked) res.wrecked = true;
+      if (ahead < 0 && bot.recover.state !== "racing") res.recoveryTicks++;
+      if (ahead < -150) {
+        res.seconds = t * DT;
+        break;
+      }
+    }
+    res.takes = bot.combat.counts.rampTakes;
+    res.aborts = bot.combat.counts.rampAborts;
+    res.hpLost = hp0 - car.health;
+    return res;
   } finally {
     session.dispose();
   }
