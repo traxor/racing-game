@@ -123,7 +123,7 @@ export const SUNSET_CANYON: MapDefinition = {
     row(1560, 4), // start of the back straight
     row(2000, 5), // end of the back straight
     row(2300, 3), // long fast kink
-    row(2640, 4), // straight 14
+    row(2760, 4), // past the gorge (straight 14 is 5.5 m wide): the pack is through the pinch before the items
     row(3170, 4), // straight 18, before the last sweeper
   ],
   boostPads: [lapOf(onSegment(0, 0.8)), lapOf(onSegment(10, 0.12))],
