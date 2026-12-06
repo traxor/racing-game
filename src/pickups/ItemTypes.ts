@@ -6,7 +6,12 @@ import { MOUNT_SLOTS, canAccept, consumeCharge, itemMeta } from "../weapons/load
 import type { Loadout, MountSlot, MountedItem } from "../weapons/loadout";
 import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
+import { pressDarts } from "../weapons/Darts";
+import { pressFlares } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
+import { pressHornet } from "../weapons/Hornet";
+import { rollWeight } from "../weapons/rollWeights";
+import { pressTailgunner } from "../weapons/Tailgunner";
 
 /** Which way a press aims: "back" while Look back is held. */
 export type Aim = "front" | "back";
@@ -48,13 +53,33 @@ function def(
 }
 
 export const ITEMS: Record<ItemId, ItemDef> = {
-  missile: def("missile", "Missile", "#ff6a2b", {
-    weight: () => 1,
+  // Seeker: homing; Look back launches it backward at the rear lock (see HomingMissile / weapons/locks.ts)
+  missile: def("missile", "Seeker", "#ff6a2b", {
+    weight: (pos, total) => rollWeight("missile", pos, total),
     onPress(ctx, owner, _item, aim) {
-      // aim "back": launched backward at the nearest car in the rear cone (see HomingMissile / weapons/locks.ts)
       ctx.spawnWeapon(new HomingMissile(ctx, owner, HomingMissile.pickTarget(ctx, owner, aim), aim));
       return true;
     },
+  }),
+  // Dart rockets: 3 unguided shots along the nose, a cooldown between them (weapons/Darts.ts)
+  darts: def("darts", "Darts", "#ffd24a", {
+    weight: (pos, total) => rollWeight("darts", pos, total),
+    onPress: (ctx, owner, item, aim) => pressDarts(ctx, owner, item, aim),
+  }),
+  // Tail-gunner: always backward, homing on the rear lock (weapons/Tailgunner.ts)
+  tailgunner: def("tailgunner", "Tail-gunner", "#5ad0ff", {
+    weight: (pos, total) => rollWeight("tailgunner", pos, total),
+    onPress: (ctx, owner) => pressTailgunner(ctx, owner),
+  }),
+  // Hornet swarm: 6 micro-missiles over half a second on up to 3 locked cars (weapons/Hornet.ts)
+  hornet: def("hornet", "Hornet", "#ffc83a", {
+    weight: (pos, total) => rollWeight("hornet", pos, total),
+    onPress: (ctx, owner, _item, aim) => pressHornet(ctx, owner, aim),
+  }),
+  // Flares: rear mount, Secondary fire; break every lock on the owner (weapons/flares.ts)
+  flares: def("flares", "Flares", "#fff0b0", {
+    weight: (pos, total) => rollWeight("flares", pos, total),
+    onPress: (ctx, owner, item) => pressFlares(ctx, owner, item),
   }),
 };
 

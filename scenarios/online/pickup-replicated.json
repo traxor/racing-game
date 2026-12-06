@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "pickup-replicated",
-  "description": "An autopilot bot is dropped 45 m before the test-oval item box (right straight, z = 60) at 100 km/h and drives through it: the box deactivates on the server, the bot is granted a missile, the box is active again after TUNING.pickup.respawnTime (4 s), and a useItem step fires the missile.",
+  "description": "An autopilot bot is dropped 45 m before the test-oval item box (right straight, z = 60) at 100 km/h and drives through it: the box deactivates on the server, the bot is granted a roof item (whatever the position-weighted roll gives: Darts with the server's seed), the box is active again after TUNING.pickup.respawnTime (4 s), and a useItem step fires it (one charge is used).",
   "mode": "online",
   "map": "test-oval",
   "laps": 3,
@@ -19,11 +19,11 @@
     { "name": "box is active before the pass", "at": 1.2, "path": "pickups.0.active", "op": "==", "value": true },
     { "name": "bot holds nothing before the pass", "at": 1.2, "path": "racers.0.heldItem", "op": "!=", "value": "missile" },
     { "name": "box taken (inactive) during respawn window", "at": 4.2, "path": "pickups.0.active", "op": "==", "value": false },
-    { "name": "bot holds a missile", "at": 4.2, "path": "racers.0.heldItem", "op": "==", "value": "missile" },
+    { "name": "bot holds a roof item", "at": 4.2, "path": "racers.0.loadout.roof.charges", "op": ">=", "value": 1 },
     { "name": "box active again after respawnTime", "at": 8.5, "path": "pickups.0.active", "op": "==", "value": true },
-    { "name": "bot still holds the missile before firing", "at": 8.9, "path": "racers.0.heldItem", "op": "==", "value": "missile" },
-    { "name": "missile in flight after useItem", "at": 9.15, "path": "weapons", "op": ">=", "value": 1 },
-    { "name": "held item consumed", "at": 9.5, "path": "racers.0.heldItem", "op": "!=", "value": "missile" },
+    { "name": "bot still holds the item before firing", "at": 8.9, "path": "racers.0.loadout.roof.charges", "op": ">=", "value": 1 },
+    { "name": "a projectile in flight after useItem", "at": 9.15, "path": "weapons", "op": ">=", "value": 1 },
+    { "name": "a charge was used", "at": 9.5, "path": "racers.0.loadout.roof.charges", "op": "<", "value": 3 },
     { "name": "no replica error blow-up", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 3] }
   ]
 }

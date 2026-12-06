@@ -2,6 +2,7 @@
 // loadout / input encoding. Pure logic, no physics.
 import { TUNING } from "../config/tuning";
 import { ITEMS, rollItem, routeItemInput, tickItems } from "../pickups/ItemTypes";
+import { ITEM_IDS } from "../types";
 import { PROTOCOL_VERSION, decode, decodeLoadout, encodeLoadout, fromNetInput, isNetLoadout, toNetInput } from "../net/protocol";
 import type { NetInput } from "../net/protocol";
 import { NEUTRAL_INPUT } from "../types";
@@ -20,7 +21,11 @@ import {
   shieldCovers,
 } from "../weapons/loadout";
 import type { Loadout, ShieldEntry } from "../weapons/loadout";
-import { lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
+import { breakLocks, homingOn, incomingSide } from "../weapons/flares";
+import { fanOffset } from "../weapons/HornetSwarm";
+import { hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
+import { rollWeight } from "../weapons/rollWeights";
+import type { Weapon } from "../weapons/Weapon";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -32,7 +37,11 @@ function loadoutChecks(r: UnitRecorder): void {
   r.eq("the missile is on the roof with its charge", [l.roof?.id, l.roof?.charges, l.front, l.rear], ["missile", 1, null, null]);
   const max = TUNING.weapons.items.missile.maxCharges;
   r.ok("same item at its charge cap: rejected", !canAccept(l, "missile") && !addItem(l, "missile") && l.roof?.charges === max);
+  r.ok("roof full: the rear mount still takes Flares", canAcceptAny(l) && canAccept(l, "flares") && !canAccept(l, "darts"));
+  addItem(l, "flares");
+  r.eq("flares mount on the rear with their 2 charges", [l.rear?.id, l.rear?.charges], ["flares", 2]);
   r.ok("a full loadout accepts nothing", !canAcceptAny(l));
+  l.rear = null;
   r.ok("consume a charge", consumeCharge(l, "roof"));
   r.eq("the slot clears at 0 charges", l.roof, null);
   r.ok("consuming an empty slot does nothing", !consumeCharge(l, "roof") && !consumeCharge(l, "rear"));
@@ -155,16 +164,69 @@ function fakeCtx(cars: Car[], spawned: unknown[] = []): GameContext {
 const fakeCar = (loadout: Loadout): Car => ({ role: "racer", loadout }) as unknown as Car;
 
 function rollChecks(r: UnitRecorder): void {
-  const empty = fakeCar(emptyLoadout());
-  r.eq("roll: an empty car rolls the missile", rollItem(fakeCtx([empty]), empty), "missile");
+  const roster = (n: number): Car[] => Array.from({ length: n }, () => fakeCar(emptyLoadout()));
+  const ctxAt = (cars: Car[], pos: number, rng: () => number): GameContext => ({ ...fakeCtx(cars), racePosition: () => pos, rng }) as GameContext;
+  const lone = roster(1)[0]!;
+  const ids = rollItem(fakeCtx([lone]), lone);
+  r.ok("roll: an empty car rolls an item of the roster", ids !== null && (ITEM_IDS as readonly string[]).includes(ids));
   const full = fakeCar(emptyLoadout());
   addItem(full.loadout, "missile");
+  addItem(full.loadout, "flares");
   r.eq("roll: a full loadout rolls null", rollItem(fakeCtx([full]), full), null);
   let draws = 0;
   const ctx = { ...fakeCtx([full]), rng: () => (draws++, 0.5) } as GameContext;
   rollItem(ctx, full);
   r.eq("roll: nothing fits, no rng draw", draws, 0);
-  r.eq("item defs carry the meta", [ITEMS.missile.slot, ITEMS.missile.button, ITEMS.missile.charges, ITEMS.missile.maxCharges], ["roof", "primary", 1, 1]);
+  const roofFull = fakeCar(emptyLoadout());
+  addItem(roofFull.loadout, "darts");
+  roofFull.loadout.roof!.charges = 1; // below the cap of 3: more darts can still be picked up
+  const seen = new Set<string>();
+  for (let i = 0; i < 20; i++) seen.add(rollItem(ctxAt([roofFull], 1, () => (i + 0.5) / 20), roofFull) ?? "null");
+  r.eq("roll: darts below the cap: only more darts and flares can roll", [...seen].sort(), ["darts", "flares"]);
+  r.eq(
+    "item defs carry the meta",
+    ITEM_IDS.map((id) => [ITEMS[id].slot, ITEMS[id].button, ITEMS[id].charges, ITEMS[id].maxCharges]),
+    [
+      ["roof", "primary", 1, 1],
+      ["roof", "primary", 3, 3],
+      ["roof", "primary", 1, 1],
+      ["roof", "primary", 1, 1],
+      ["rear", "secondary", 2, 2],
+    ],
+  );
+  r.eq("every item id has a def and a roll row", ITEM_IDS.every((id) => ITEMS[id].id === id && TUNING.weapons.roll[id] !== undefined), true);
+
+  // weights by position: leaders more Tail-gunner / Flares, the back more Seeker / Hornet, Darts flat
+  const N = 8;
+  const w = (id: (typeof ITEM_IDS)[number], pos: number): number => rollWeight(id, pos, N);
+  r.ok("weights: Tail-gunner leader > last", w("tailgunner", 1) > w("tailgunner", N));
+  r.ok("weights: Flares leader > last", w("flares", 1) > w("flares", N));
+  r.ok("weights: Seeker last > leader", w("missile", N) > w("missile", 1));
+  r.ok("weights: Hornet last > leader", w("hornet", N) > w("hornet", 1));
+  r.eq("weights: Darts flat", [w("darts", 1), w("darts", 4), w("darts", N)], [1, 1, 1]);
+  r.ok("weights: the leader and last are the table's ends", Math.abs(w("tailgunner", 1) - TUNING.weapons.roll.tailgunner[0]!) < 1e-9 && Math.abs(w("tailgunner", N) - TUNING.weapons.roll.tailgunner[1]!) < 1e-9);
+  r.ok("weights: halfway is the mean", Math.abs(w("hornet", 1) + (w("hornet", N) - w("hornet", 1)) * (3 / 7) - w("hornet", 4)) < 1e-9);
+  r.eq("weights: a lone car gets the leader's", rollWeight("hornet", 1, 1), TUNING.weapons.roll.hornet[0]);
+  r.eq("weights: positions outside 1..N clamp", [w("hornet", 0), w("hornet", 99)], [w("hornet", 1), w("hornet", N)]);
+  const sum = (pos: number): number => ITEM_IDS.reduce((a, id) => a + w(id, pos), 0);
+  const expectSum = (pos: number): number => ITEM_IDS.reduce((a, id) => a + TUNING.weapons.roll[id][0] + (TUNING.weapons.roll[id][1] - TUNING.weapons.roll[id][0]) * ((pos - 1) / (N - 1)), 0);
+  r.ok("weights: totals are the sums of the table rows", Math.abs(sum(1) - expectSum(1)) < 1e-9 && Math.abs(sum(N) - expectSum(N)) < 1e-9);
+
+  // the roll: a stratified sweep of rng values gives each item about its share, and the shares follow the position
+  const share = (pos: number, id: string): number => {
+    const cars = roster(N);
+    const me = fakeCar(emptyLoadout());
+    let n = 0;
+    const steps = 1000;
+    for (let i = 0; i < steps; i++) if (rollItem(ctxAt([...cars, me], pos, () => (i + 0.5) / steps), me) === id) n++;
+    return n / steps;
+  };
+  const exact = (pos: number, id: (typeof ITEM_IDS)[number]): number => rollWeight(id, pos, N + 1) / ITEM_IDS.reduce((a, o) => a + rollWeight(o, pos, N + 1), 0);
+  r.ok("roll: the leader's Tail-gunner share matches its weight", Math.abs(share(1, "tailgunner") - exact(1, "tailgunner")) < 0.01);
+  r.ok("roll: the last car's Hornet share matches its weight", Math.abs(share(N + 1, "hornet") - exact(N + 1, "hornet")) < 0.01);
+  r.ok("roll: leaders roll more Tail-gunner than the last car", share(1, "tailgunner") > share(N + 1, "tailgunner") + 0.05);
+  r.ok("roll: the last car rolls more Hornet than the leader", share(N + 1, "hornet") > share(1, "hornet") + 0.05);
+  r.ok("roll: the shares of all items add up to 1", Math.abs(ITEM_IDS.reduce((a, id) => a + share(3, id), 0) - 1) < 1e-9);
 }
 
 function routingChecks(r: UnitRecorder): void {
@@ -259,6 +321,115 @@ function protocolV5Checks(r: UnitRecorder): void {
   r.eq("each flag is independent", [only.useItem, only.useSecondary, only.lookBack], [false, true, false]);
 }
 
+function multiLockChecks(r: UnitRecorder): void {
+  const car = (x: number, z: number, fx = 0, fz = 1) => ({ position: { x, z }, forward: { x: fx, z: fz } });
+  const me = car(0, 0);
+  const at = (dist: number, deg: number) => car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
+  const a = at(30, -10);
+  const b = at(50, 0);
+  const c = at(70, 12);
+  const d = at(60, 5);
+  const H = TUNING.weapons.hornet;
+  const lock = (cars: ReturnType<typeof car>[], max = 3) => multiLock(me, [me, ...cars], "front", H.lockRange, H.lockConeDeg, max);
+  const nearestFirst = lock([c, a, b]);
+  r.ok("multiLock: nearest first", nearestFirst[0] === a && nearestFirst[1] === b && nearestFirst[2] === c);
+  r.eq("multiLock: three targets", lock([a, b, c]).length, 3);
+  r.ok("multiLock: capped at max, nearest kept", lock([c, d, b, a], 3).length === 3 && !lock([c, d, b, a], 3).includes(c));
+  r.eq("multiLock: fewer targets than max", lock([a]).length, 1);
+  r.eq("multiLock: none", lock([]).length, 0);
+  r.eq("multiLock: never the owner", multiLock(me, [me], "front", 100, 30, 3).length, 0);
+  r.eq("multiLock: outside the cone / range / behind are skipped", lock([at(50, 45), at(H.lockRange + 5, 0), at(40, 180)]).length, 0);
+  r.eq("multiLock: the first of one is lockTarget's", multiLock(me, [me, a, b], "front", H.lockRange, H.lockConeDeg, 1)[0], lockTarget(me, [me, a, b], "front", H.lockRange, H.lockConeDeg));
+  r.eq("multiLock: max 0 gives nothing", lock([a, b], 0).length, 0);
+  r.eq("multiLock: the rear cone", multiLock(me, [me, at(30, 180), at(40, 0)], "rear", 100, 30, 3).length, 1);
+  r.eq("hornetLockTargets: front uses the swarm's cone", hornetLockTargets(me, [me, a, b, c, d], "front").length, H.maxTargets);
+  r.eq("hornetLockTargets: rear uses the rear lock", hornetLockTargets(me, [me, at(40, 180), at(60, 175)], "rear").length, 2);
+
+  // round robin: 6 rockets over 3 targets are 2 each, over 2 targets 3 each, over 1 all, over none null
+  const names = ["A", "B", "C"];
+  r.eq("roundRobin: 6 rockets, 3 targets", roundRobin(names, 6), ["A", "B", "C", "A", "B", "C"]);
+  r.eq("roundRobin: 6 rockets, 2 targets", roundRobin(["A", "B"], 6), ["A", "B", "A", "B", "A", "B"]);
+  r.eq("roundRobin: 6 rockets, 1 target", roundRobin(["A"], 6), ["A", "A", "A", "A", "A", "A"]);
+  r.eq("roundRobin: no target: every rocket flies straight", roundRobin([], 6), [null, null, null, null, null, null]);
+  r.eq("roundRobin: 4 rockets, 3 targets (the nearest get the extra)", roundRobin(names, 4), ["A", "B", "C", "A"]);
+  const counts = (xs: (string | null)[]): number[] => names.map((n) => xs.filter((x) => x === n).length);
+  r.eq("roundRobin: 6 over 3 is an even 2-2-2", counts(roundRobin(names, 6)), [2, 2, 2]);
+
+  // the fan
+  const fan = Array.from({ length: H.count }, (_, i) => fanOffset(i, H.count, H.fanDeg));
+  r.ok("fanOffset: symmetric about the launch direction", Math.abs(fan.reduce((x, y) => x + y, 0)) < 1e-9);
+  r.ok("fanOffset: the ends are half the fan either side", Math.abs(fan[0]! + (H.fanDeg * Math.PI) / 360) < 1e-9 && Math.abs(fan[H.count - 1]! - (H.fanDeg * Math.PI) / 360) < 1e-9);
+  r.ok("fanOffset: increasing", fan.every((x, i) => i === 0 || x > fan[i - 1]!));
+  r.eq("fanOffset: one rocket goes straight", fanOffset(0, 1, 24), 0);
+  r.ok("the ripple spans about half a second", Math.abs((H.count - 1) * H.intervalS - 0.5) < 0.05);
+}
+
+/** A homing projectile stand-in: the part the flares read. */
+function fakeHoming(target: object | null) {
+  const w = {
+    done: false,
+    cleared: 0,
+    targetCar: target as object | null,
+    position: { x: 0, y: 0, z: 0 },
+    clearTarget() {
+      this.cleared++;
+      this.targetCar = null;
+    },
+    update() {},
+    dispose() {},
+  };
+  return w;
+}
+
+function flareChecks(r: UnitRecorder): void {
+  const me = {};
+  const other = {};
+  const onMe1 = fakeHoming(me);
+  const onMe2 = fakeHoming(me);
+  const onOther = fakeHoming(other);
+  const free = fakeHoming(null);
+  const gone = fakeHoming(me);
+  gone.done = true;
+  const dumb: Weapon = { done: false, update() {}, dispose() {} }; // a dart: nothing homes
+  const all: Weapon[] = [onMe1, onOther, dumb, free, onMe2, gone];
+  r.eq("homingOn finds the live projectiles locked on the car", homingOn(all, me), [onMe1, onMe2]);
+  r.eq("homingOn: the other car's", homingOn(all, other), [onOther]);
+  r.eq("flares clear every lock on the owner and report how many", breakLocks(all, me), 2);
+  r.eq("the owner's projectiles lost their target", [onMe1.targetCar, onMe2.targetCar, onMe1.cleared, onMe2.cleared], [null, null, 1, 1]);
+  r.eq("a projectile on another car is untouched", [onOther.targetCar === other, onOther.cleared], [true, 0]);
+  r.eq("an unlocked projectile, a dart and a finished one are untouched", [free.cleared, gone.cleared, gone.targetCar === me], [0, 0, true]);
+  r.eq("a second burst finds nothing left", breakLocks(all, me), 0);
+  r.eq("breakLocks with no weapons", breakLocks([], me), 0);
+
+  // incoming side: a car at the origin facing +Z (right = +X)
+  const side = (x: number, z: number) => incomingSide(0, 0, 0, 1, x, z);
+  r.eq("incoming: ahead", side(2, 40), "front");
+  r.eq("incoming: behind", side(-3, -40), "rear");
+  r.eq("incoming: right", side(40, 5), "right");
+  r.eq("incoming: left", side(-40, 5), "left");
+  r.eq("incoming: just inside the front sector", side(30, 31), "front");
+  r.eq("incoming: just inside the right sector", side(31, 30), "right");
+  r.eq("incoming: turns with the heading (facing -Z the +Z side is the rear)", incomingSide(0, 0, 0, -1, 0, 40), "rear");
+  r.eq("incoming: facing +X, a threat at -Z is on the right", incomingSide(0, 0, 1, 0, 0, -40), "right");
+}
+
+function weaponProtocolChecks(r: UnitRecorder): void {
+  const msg = {
+    type: "snapshot",
+    events: [
+      { type: "explosion", tick: 3, at: [1, 2, 3], car: null, s: 0.35 },
+      { type: "flare", tick: 4, car: 1 },
+    ],
+    projectiles: [
+      { id: 1, k: "dart", p: [0, 0, 0], q: [0, 0, 0, 1] },
+      { id: 2, k: "hornet", t: 2, p: [0, 0, 0], q: [0, 0, 0, 1] },
+    ],
+  };
+  const back = decode(JSON.stringify(msg)) as unknown as typeof msg;
+  r.eq("flare and sized explosion events survive the wire", back.events, msg.events);
+  r.eq("projectile kind and target survive the wire", back.projectiles.map((p) => [p.k, (p as { t?: number }).t ?? null]), [["dart", null], ["hornet", 2]]);
+}
+
 export function weaponsSuites(): UnitSuite[] {
   return [
     { name: "unit: weapons loadout", run: loadoutChecks },
@@ -267,5 +438,8 @@ export function weaponsSuites(): UnitSuite[] {
     { name: "unit: weapons item roll", run: rollChecks },
     { name: "unit: weapons button routing", run: routingChecks },
     { name: "unit: weapons protocol v5", run: protocolV5Checks },
+    { name: "unit: weapons multiLock, swarm fan and round robin", run: multiLockChecks },
+    { name: "unit: weapons flares and incoming warning", run: flareChecks },
+    { name: "unit: weapons protocol missile family", run: weaponProtocolChecks },
   ];
 }

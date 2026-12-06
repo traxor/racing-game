@@ -7,6 +7,9 @@ import type { BotDifficulty } from "../ai/types";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
+import type { ItemId, RacerSpec } from "../types";
+import { CAR_CLASSES } from "../vehicle/CarClass";
+import { itemMeta } from "../weapons/loadout";
 import { missileLockTarget } from "../weapons/locks";
 
 const DT = TUNING.sim.fixedDt;
@@ -206,6 +209,121 @@ export async function runLoneItems(
       padOffsetM,
       fired: session.botOf(0)!.combat.counts.fired,
       finished: s.racers[0]!.finished,
+    };
+  } finally {
+    session.dispose();
+  }
+}
+
+export interface ItemPackResult {
+  item: ItemId;
+  /** Times the bots pressed the item's button (Combat.counts.byItem) over the run, and how many of those were aimed backward. */
+  used: number;
+  backward: number;
+  /** Direct hits on any car at the end (info). */
+  hits: number;
+  seconds: number;
+}
+
+/**
+ * 8 bots on the test oval from a standing grid, every bot refilled with `item` whenever its roof (or rear) mount is
+ * empty: how often do they use it within `seconds` of racing?
+ */
+export async function runItemPack(ctx: Ctx, item: ItemId, seconds = 60, difficulty: BotDifficulty = "hard"): Promise<ItemPackResult> {
+  const racers: RacerSpec[] = [];
+  for (let i = 0; i < 8; i++)
+    racers.push({ name: `bot${i}`, control: "ai", carClass: CAR_CLASSES[i % CAR_CLASSES.length]!, ai: { difficulty } });
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap("test-oval")!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers,
+    gridSeed: 0,
+  });
+  try {
+    const d = session.debug;
+    d.reset({ laps: 5 });
+    const slot = itemMeta(item).slot;
+    let s = d.snapshot();
+    for (let t = 0; t < seconds; t++) {
+      for (let i = 0; i < racers.length; i++) if (s.racers[i]!.loadout[slot] === null) d.giveItemTo(i, item);
+      s = d.advance(1);
+    }
+    let used = 0;
+    let backward = 0;
+    for (let i = 0; i < racers.length; i++) {
+      const c = session.botOf(i)!.combat.counts;
+      used += c.byItem[item] ?? 0;
+      backward += c.backward;
+    }
+    let hits = 0;
+    for (const r of s.racers) hits += r.hitCount;
+    return { item, used, backward, hits, seconds };
+  } finally {
+    session.dispose();
+  }
+}
+
+export interface FlareDefenseResult {
+  difficulty: BotDifficulty;
+  /** Flare presses by the defender, flares left, and whether the Seeker hit it. */
+  flares: number;
+  chargesLeft: number;
+  hit: boolean;
+  /** Seconds from the shot to the first flare press; -1 = never. */
+  reactionS: number;
+}
+
+/**
+ * A bot with Flares drives along the oval's straight with a Seeker fired at it from 90 m behind (an external racer coasting
+ * at the same speed): does it press Secondary?
+ */
+export async function runFlareDefense(ctx: Ctx, difficulty: BotDifficulty): Promise<FlareDefenseResult> {
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap("test-oval")!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers: [
+      { name: "defender", control: "ai", carClass: "striker", ai: { difficulty } },
+      { name: "shooter", control: "external", carClass: "striker" },
+    ],
+  });
+  try {
+    const d = session.debug;
+    const track = session.track;
+    const L = track.length;
+    d.reset({ laps: 3 });
+    const bot = session.botOf(0)!;
+    const nd = session.cars.length - session.racers.length;
+    const place = (i: number, arc: number, speed: number): void => {
+      const spot = track.spotAt((((arc % L) + L) % L), 0, 0);
+      d.teleportCar(i, spot.position.x, spot.position.z, spot.heading, speed);
+    };
+    for (let i = 0; i < nd; i++) place(session.racers.length + i, 300 + 40 * i, 0);
+    place(0, 120, 25);
+    place(1, 30, 25);
+    d.advance(1);
+    place(1, track.nearest(session.racers[0]!.position).progress * L - 90, 25); // 90 m behind the defender
+    d.giveItemTo(0, "flares");
+    d.giveItemTo(1, "missile");
+    d.pressUseItem(1, "primary");
+    const t0 = d.snapshot().tick;
+    let firstFlare = -1;
+    for (let t = 0; t < 6 * 60; t++) {
+      d.advance(DT);
+      if (firstFlare < 0 && bot.combat.counts.flares > 0) firstFlare = d.snapshot().tick - t0;
+    }
+    const s = d.snapshot();
+    return {
+      difficulty,
+      flares: bot.combat.counts.flares,
+      chargesLeft: s.racers[0]!.loadout.rear?.charges ?? 0,
+      hit: s.racers[0]!.hitCount > 0,
+      reactionS: firstFlare < 0 ? -1 : firstFlare * DT,
     };
   } finally {
     session.dispose();

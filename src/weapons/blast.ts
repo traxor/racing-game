@@ -1,0 +1,77 @@
+// Shared explosion and proximity helpers of the projectile weapons (Seeker, Tail-gunner, Hornet, Darts).
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { CollisionGroup } from "../types";
+import type { GameContext } from "../types";
+import type { Car } from "../vehicle/Car";
+import type { HitKind } from "../vehicle/Damage";
+
+const UP = Vector3.Up();
+
+export interface BlastSpec {
+  /** Impulse (N*s) on the struck car; neighbours in the radius get impulse * splashFactor * falloff. */
+  impulse: number;
+  radius: number;
+  splashFactor: number;
+  /** Share of the direct-hit impulse that points up (the rest is horizontal, away from the blast). */
+  upFraction: number;
+  /** Damage of a direct hit; undefined = the Seeker's (Car.onHit default). */
+  hit?: { hp: number; partGain: number; kind: HitKind };
+  /** Explosion size relative to the Seeker's. */
+  fxScale: number;
+}
+
+/** The closest non-owner car whose centre passed within `radius` of the segment a..b, or null. */
+export function carOnSegment(cars: readonly Car[], owner: Car, a: Vector3, b: Vector3, radius: number): Car | null {
+  const ab = b.subtract(a);
+  const len2 = ab.lengthSquared() || 1e-9;
+  let best: Car | null = null;
+  let bestD = Infinity;
+  for (const car of cars) {
+    if (car === owner) continue;
+    const ap = car.position.subtract(a);
+    const t = Math.max(0, Math.min(1, Vector3.Dot(ap, ab) / len2));
+    const d = Vector3.Distance(a.add(ab.scale(t)), car.position);
+    if (d <= radius && d < bestD) {
+      bestD = d;
+      best = car;
+    }
+  }
+  return best;
+}
+
+/** Does the segment a..b cross a collider of `mask` (CollisionGroup bits)? */
+export function segmentHitsWorld(ctx: GameContext, a: Vector3, b: Vector3, mask: number = CollisionGroup.WALL): boolean {
+  const pe = ctx.scene.getPhysicsEngine();
+  if (!pe) return false;
+  return pe.raycast(a, b, { collideWith: mask }).hasHit;
+}
+
+/**
+ * The blast at `at`: the struck car takes a direct hit (impulse, damage through Car.onHit -> applyHit with the side
+ * the blast came from), every other car except the owner inside the radius a falloff shove. The owner is never hit by
+ * its own weapon, not even by splash. `flying` = the projectile's direction (the push direction when a car sits at
+ * the centre of the blast).
+ */
+export function detonate(ctx: GameContext, owner: Car, at: Vector3, flying: Vector3, struck: Car | null, B: BlastSpec): void {
+  for (const car of ctx.cars) {
+    if (car === owner && car !== struck) continue;
+    const away = new Vector3(car.position.x - at.x, 0, car.position.z - at.z);
+    if (away.lengthSquared() < 1e-4) away.set(flying.x, 0, flying.z);
+    if (away.lengthSquared() < 1e-6) away.set(0, 0, 1);
+    away.normalize();
+    const up = B.upFraction;
+    const dirI = away.scale(Math.sqrt(1 - up * up)).addInPlace(UP.scale(up));
+    if (car === struck) {
+      car.onHit(dirI.scale(B.impulse), at, B.hit);
+    } else {
+      const d = Vector3.Distance(car.position, at);
+      if (d < B.radius) {
+        const f = (1 - d / B.radius) * B.splashFactor;
+        car.body.applyImpulse(dirI.scale(B.impulse * f), car.position);
+        car.ignoreImpact(2); // the shove is not a crash
+      }
+    }
+  }
+  ctx.particles?.explosion(at, B.fxScale);
+  ctx.explosionAt(at, struck, B.fxScale);
+}

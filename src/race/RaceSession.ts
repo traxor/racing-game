@@ -55,6 +55,7 @@ import type { RaceCarState } from "./RaceManager";
 import type { NetCar, NetEvent, NetProjectile, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource } from "../net/replica";
 import { TELEPORT_DISTANCE, blendCar, blendClock, blendProjectiles, bracketSnapshots } from "../net/Interpolator";
+import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { MissileVisual } from "../weapons/MissileVisual";
 import {
@@ -545,21 +546,40 @@ export class RaceSession implements GameContext {
     this.weapons.push(weapon);
     this.weaponIds.set(weapon, this.nextWeaponId++);
   }
-  explosionAt(at: Vector3, struck: Car | null = null): void {
-    this.netEvents.push({
+  explosionAt(at: Vector3, struck: Car | null = null, scale = 1): void {
+    const e: NetEvent = {
       type: "explosion",
       tick: this.tickCount,
       at: [round(at.x, 3), round(at.y, 3), round(at.z, 3)],
       car: struck ? this.cars.indexOf(struck) : null,
-    });
-    this.shakeFor(at);
+    };
+    if (scale !== 1) e.s = round(scale, 2);
+    this.netEvents.push(e);
+    this.shakeFor(at, scale);
   }
-  /** Camera shake by the distance of an explosion to the view car. */
-  private shakeFor(at: Vector3): void {
+  /** Every weapon in flight (the flares and the missile warning read it). */
+  get liveWeapons(): readonly Weapon[] {
+    return this.weapons;
+  }
+  flareAt(car: Car): void {
+    this.netEvents.push({ type: "flare", tick: this.tickCount, car: this.racers.indexOf(car) });
+    this.flareBurstAt(car);
+  }
+  /** The flare burst behind a car (presentation; also played on replicas from the event). */
+  private flareBurstAt(car: Car): void {
+    const back = new Vector3(-car.forward.x, 0, -car.forward.z);
+    if (back.lengthSquared() < 1e-6) back.set(0, 0, -1);
+    back.normalize();
+    const at = car.position.add(back.scale(car.spec.length * 0.5 + 0.3));
+    at.y += 0.5;
+    this.particles?.flareBurst(at, back);
+  }
+  /** Camera shake by the distance of an explosion to the view car (`scale`: the weapon's blast size). */
+  private shakeFor(at: Vector3, scale = 1): void {
     const view = this.viewCar;
     if (!view || !this.chase) return;
     const dp = Vector3.Distance(view.position, at);
-    this.chase.shake(Math.max(0, Math.min(1, 1 - dp / 60)) * 0.9);
+    this.chase.shake(Math.max(0, Math.min(1, 1 - dp / 60)) * 0.9 * Math.min(1, Math.max(0.25, scale)));
   }
   racePosition(car: Car): number {
     return this.raceManager.position(car);
@@ -865,7 +885,36 @@ export class RaceSession implements GameContext {
       wrongWay: rm.wrongWay(view),
       checkpoint: rm.lastGateEvent(view),
       boundaryGlow: this.boundaryGlow(),
+      incoming: this.incomingThreat(view),
     };
+  }
+
+  /**
+   * The nearest homing projectile aimed at `view` within TUNING.hud.incomingMissileM, as the side it comes from (offline:
+   * the weapons; online: the replica visuals, which carry the target racer index), or null.
+   */
+  private incomingThreat(view: Car): { side: "front" | "left" | "right" | "rear"; distance: number } | null {
+    const range = TUNING.hud.incomingMissileM;
+    const fx = view.forward.x;
+    const fz = view.forward.z;
+    let best: { x: number; z: number } | null = null;
+    let bestD = range;
+    const consider = (x: number, z: number): void => {
+      const d = Math.hypot(x - view.position.x, z - view.position.z);
+      if (d < bestD) {
+        bestD = d;
+        best = { x, z };
+      }
+    };
+    if (this.replica) {
+      const me = this.racers.indexOf(view);
+      for (const v of this.missileVisuals.values()) if (v.target === me && me >= 0) consider(v.position.x, v.position.z);
+    } else {
+      for (const w of homingOn(this.weapons, view)) consider(w.position.x, w.position.z);
+    }
+    if (best === null) return null;
+    const b = best as { x: number; z: number };
+    return { side: incomingSide(view.position.x, view.position.z, fx, fz, b.x, b.z), distance: bestD };
   }
 
   /** 0..1 within BOUNDARY_GLOW_M of the invisible boundary (distance from the road edge = boundary.distance). */
@@ -979,9 +1028,11 @@ export class RaceSession implements GameContext {
     for (const w of this.weapons) {
       const pose = w.netPose?.();
       if (!pose) continue;
+      const target = isHoming(w) ? w.targetCar : null;
       projectiles.push({
         id: this.weaponIds.get(w) ?? 0,
         k: w.kind ?? "missile",
+        ...(isHoming(w) ? { t: target ? this.racers.indexOf(target as Car) : -1 } : {}),
         p: [round(pose.p[0], 3), round(pose.p[1], 3), round(pose.p[2], 3)] as [number, number, number],
         q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)] as [
           number,
@@ -1086,10 +1137,11 @@ export class RaceSession implements GameContext {
       seen.add(m.id);
       let vis = this.missileVisuals.get(m.id);
       if (!vis) {
-        vis = new MissileVisual(this.scene, this.particles);
+        vis = new MissileVisual(this.scene, this.particles, m.k);
         this.missileVisuals.set(m.id, vis);
       }
       vis.setPose(m.p, m.q);
+      vis.target = m.t ?? -1;
     }
     for (const [id, vis] of this.missileVisuals) {
       if (seen.has(id)) continue;
@@ -1120,10 +1172,14 @@ export class RaceSession implements GameContext {
     });
     s.pickups.forEach((active, i) => this.pickups[i]?.setActive(active));
     for (const e of s.events) {
-      if (e.type !== "explosion") continue;
+      if (e.type === "flare") {
+        const car = this.racers[e.car];
+        if (car) this.flareBurstAt(car);
+        continue;
+      }
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
-      this.particles?.explosion(at);
-      this.shakeFor(at);
+      this.particles?.explosion(at, e.s ?? 1);
+      this.shakeFor(at, e.s ?? 1);
     }
   }
 

@@ -20,13 +20,21 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   each class's role (`cars:`) and the balance (`balance:` clean-lap spread ≤ 5% per map, an expected-cost under-fire
   model, no class dominating another); class and paint are saved in settings, chosen per player online, and per
   racer in sandbox scenarios.
+- **Weapons (v3 phase 2, `docs/WEAPONS.md`):** items from the boxes mount on the car (roof / front / rear) and are driven by
+  Primary fire (E/F/Ctrl, X), Secondary fire (Q, B/LB) and Look back (C, RB). Missile family: **Seeker** (homing, Look back
+  fires it backward at the rear lock), **Darts** (3 unguided rockets, 15 HP each), **Tail-gunner** (always backward,
+  homing, 30 HP), **Hornet** (6 weak homing micro-missiles over 0.5 s on up to 3 locked cars, 7 HP each) and rear
+  **Flares** (Secondary: every homing projectile aimed at you loses its lock). The roll is weighted by race position
+  (`TUNING.weapons.roll`). The HUD shows the three mounts with charges and a red MISSILE warning with the side when a
+  homing projectile targets you within 60 m. Bots use all of them (`docs/AI.md`); `npm run sim` checks them (`weapons:`,
+  `ai:`).
 - **Gameplay:** procedural cars of four classes and a homing missile. Items come from item boxes into a per-car
   **loadout** (roof / front / rear mounts, `weapons/loadout.ts`; `ItemDef` in `pickups/ItemTypes.ts`, meta in
   `TUNING.weapons`): Primary fire (E/F/Ctrl, pad X) drives the roof item, Secondary fire (Q, pad B/LB) the rear item,
   Look back (C, pad RB, held) shows the rear camera and aims roof weapons backward (the missile then launches
   backward at the nearest car in a rear cone, `weapons/locks.ts`). A full loadout drives through a box. One hit entry
-  point (`Car.applyHit`, shields intercept by sector). Plan for the arsenal: `docs/WEAPONS.md` (phase 1, the
-  framework, is done; no new items yet). Each map defines three parked dummy cars, but
+  point (`Car.applyHit`, shields intercept by sector). Plan for the arsenal: `docs/WEAPONS.md` (phases 1, the
+  framework, and 2, the missile family above, are done). Each map defines three parked dummy cars, but
   they are test targets only: normal races (menu, `?map`/`?race`, online) have none; `npm run sim` scenarios (session
   default `dummies: true`) and the sandbox's Dummies switch put them in. Sessions take N racers
   (local / autopilot / AI bot / external per-tick inputs) on a two-wide start grid (order from `gridSeed`).
@@ -114,7 +122,8 @@ src/
                           car), restPose, paintSwatches, Damage, CarState, CarPaintPlugin,
                           ContactShadow
   pickups/, weapons/      item boxes, boost pads, item roll + fire-button routing (ItemTypes), loadout (mounts, shield
-                          sectors), Projectile base, homing missile (+ MissileVisual), locks (front/rear lock queries)
+                          sectors), Projectile base, HomingMissile (Seeker / Tail-gunner / Hornet variants), DartRocket, HornetSwarm, flares,
+                          blast (shared hit helpers), rollWeights, MissileVisual (look per kind), locks (single / rear / multi)
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
                           CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks
   ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram

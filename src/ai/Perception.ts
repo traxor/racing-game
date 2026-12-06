@@ -59,7 +59,7 @@ export class TrafficFrame {
 }
 
 /** Missiles the bots can see in flight (capacity of the scratch arrays). */
-export const WORLD_MISSILES = 16;
+export const WORLD_MISSILES = 32;
 
 /**
  * What every bot may know of the world besides the delayed car frames: the live cars (the missile lock query needs the

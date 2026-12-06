@@ -13,7 +13,8 @@ import { MAPS } from "../../maps";
 import { scenarioLibrary } from "../../sandbox/library";
 import { isScenarioName } from "../../sandbox/scenario";
 import type { CheckOp, DriverKind, LinkSpec, ScenarioCheck, ScenarioProbe } from "../../sandbox/scenario";
-import type { InputState } from "../../types";
+import { ITEM_IDS } from "../../types";
+import type { InputState, ItemId } from "../../types";
 import { h } from "../menu/dom";
 import "./sandbox.css";
 
@@ -79,6 +80,7 @@ export class SandboxPanel {
   private cpIndex = 1;
   private hp = 50;
   private dmgPart: DamagePart | "all" = "fl";
+  private giveId: ItemId = "missile";
   private dmgPct = 70;
   private autoSpeed = 120;
   private netSeconds = 3;
@@ -577,7 +579,12 @@ export class SandboxPanel {
     out.push(
       this.row(
         "Item",
-        this.btn("Give missile", () => c.act({ do: "item", car: sel, item: "missile" })),
+        this.select<ItemId>(
+          ITEM_IDS.map((id) => ({ value: id })),
+          this.giveId,
+          (v) => (this.giveId = v),
+        ),
+        this.btn("Give", () => c.act({ do: "item", car: sel, item: this.giveId })),
         this.btn("Use item", () => c.act({ do: "useItem", car: sel })),
         this.btn("Use secondary", () => c.act({ do: "useItem", car: sel, button: "secondary" })),
         this.btn("Clear", () => c.act({ do: "item", car: sel, item: null })),

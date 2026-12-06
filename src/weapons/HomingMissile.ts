@@ -4,15 +4,111 @@ import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
+import type { HitKind } from "../vehicle/Damage";
+import { carOnSegment, detonate, segmentHitsWorld } from "./blast";
 import { missileLockTarget, rearLockTarget } from "./locks";
-import { buildMissileMeshes } from "./MissileVisual";
+import { buildMissileMeshes, projectileLook } from "./MissileVisual";
+import type { ProjectileKind } from "./MissileVisual";
 import { Projectile } from "./Projectile";
 
-const UP = Vector3.Up();
+/** What distinguishes the homing projectiles (Seeker, Tail-gunner missile, Hornet micro-missile): flight and blast numbers. */
+export interface HomingVariant {
+  kind: ProjectileKind;
+  speed: number;
+  turnRate: number;
+  lifetime: number;
+  armTime: number;
+  hitRadius: number;
+  impulse: number;
+  explosionRadius: number;
+  splashFactor: number;
+  upFraction: number;
+  spawnAhead: number;
+  spawnUp: number;
+  flyHeight: number;
+  leadFactor: number;
+  /** Damage of a direct hit; null = the Seeker's (TUNING.damage.missileDamage / missileGain). */
+  hit: { hp: number; partGain: number; kind: HitKind } | null;
+  /** Explosion size relative to the Seeker's. */
+  fxScale: number;
+  /** Cruise and ground checks relative to the terrain (new variants; the Seeker keeps its flat-oval absolute heights). */
+  followGround: boolean;
+  /** Launch direction turned this many radians about the vertical (the Hornet's fan). */
+  yawOffset: number;
+}
+
+export function seekerVariant(): HomingVariant {
+  const T = TUNING.missile;
+  return {
+    kind: "missile",
+    speed: T.speed,
+    turnRate: T.turnRate,
+    lifetime: T.lifetime,
+    armTime: T.armTime,
+    hitRadius: T.hitRadius,
+    impulse: T.explosionImpulse,
+    explosionRadius: T.explosionRadius,
+    splashFactor: T.splashFactor,
+    upFraction: T.upFraction,
+    spawnAhead: T.spawnAhead,
+    spawnUp: T.spawnUp,
+    flyHeight: T.flyHeight,
+    leadFactor: T.leadFactor,
+    hit: null,
+    fxScale: 1,
+    followGround: false,
+    yawOffset: 0,
+  };
+}
+
+/** The Tail-gunner's missile: the Seeker's flight with its own damage and blast. */
+export function tailgunnerVariant(): HomingVariant {
+  const T = TUNING.weapons.tailgunner;
+  return {
+    ...seekerVariant(),
+    kind: "tailgunner",
+    speed: T.speed,
+    turnRate: T.turnRate,
+    lifetime: T.lifetime,
+    armTime: T.armTime,
+    hitRadius: T.hitRadius,
+    impulse: T.impulse,
+    explosionRadius: T.explosionRadius,
+    splashFactor: T.splashFactor,
+    upFraction: T.upFraction,
+    hit: { hp: T.hp, partGain: T.partGain, kind: "missile" },
+    fxScale: T.fxScale,
+  };
+}
+
+/** One Hornet micro-missile, launched `yawOffset` radians off the launch direction. */
+export function hornetVariant(yawOffset: number): HomingVariant {
+  const H = TUNING.weapons.hornet;
+  return {
+    ...seekerVariant(),
+    kind: "hornet",
+    speed: H.speed,
+    turnRate: H.turnRate,
+    lifetime: H.lifetime,
+    armTime: H.armTime,
+    hitRadius: H.hitRadius,
+    impulse: H.impulse,
+    explosionRadius: H.explosionRadius,
+    splashFactor: H.splashFactor,
+    upFraction: H.upFraction,
+    spawnAhead: H.spawnAhead,
+    hit: { hp: H.hp, partGain: H.partGain, kind: "rocket" },
+    fxScale: H.fxScale,
+    followGround: true,
+    yawOffset,
+  };
+}
 
 export class HomingMissile extends Projectile {
-  readonly kind = "missile";
+  readonly kind: string;
   private trail: { stop(): void } | null = null;
+  private readonly V: HomingVariant;
+  private target: Car | null;
 
   /**
    * `aim` "back": launched backward (spawned behind the car, flying along -forward); the target (if any) comes from
@@ -21,27 +117,36 @@ export class HomingMissile extends Projectile {
   constructor(
     private readonly ctx: GameContext,
     private readonly owner: Car,
-    private readonly target: Car | null,
+    target: Car | null,
     aim: "front" | "back" = "front",
+    variant: HomingVariant = seekerVariant(),
   ) {
     super();
-    const T = TUNING.missile;
+    this.V = variant;
+    this.kind = variant.kind;
+    this.target = target;
+    const T = variant;
     const scene = ctx.scene;
     const f = new Vector3(owner.forward.x, 0, owner.forward.z);
     if (f.lengthSquared() < 1e-6) f.set(0, 0, 1);
     f.normalize();
     if (aim === "back") f.scaleInPlace(-1);
+    if (T.yawOffset !== 0) {
+      const c = Math.cos(T.yawOffset);
+      const sn = Math.sin(T.yawOffset);
+      f.set(f.x * c + f.z * sn, 0, -f.x * sn + f.z * c);
+    }
     this.dir.copyFrom(f);
     this.pos.copyFrom(owner.position).addInPlace(f.scale(T.spawnAhead));
     this.pos.y = owner.position.y + T.spawnUp;
 
-    const built = buildMissileMeshes(scene);
+    const built = buildMissileMeshes(scene, this.kind);
     this.attachVisual(built);
     const exhaust = built.exhaust;
     this.prevPos.copyFrom(this.pos);
     this.prevDir.copyFrom(this.dir);
     this.syncNode();
-    this.trail = ctx.particles?.missileTrail(exhaust) ?? null;
+    this.trail = ctx.particles?.missileTrail(exhaust, projectileLook(this.kind).trail) ?? null;
   }
 
   /** The lock for a launch: nearest non-owner car in the forward cone (aim "front") or the rear cone (aim "back"),
@@ -53,14 +158,33 @@ export class HomingMissile extends Projectile {
   get targetCar(): Car | null {
     return this.target;
   }
+
+  /**
+   * Loses the lock (flares): the projectile flies on straight, turned `TUNING.weapons.flares.deflectDeg` away from where
+   * the target was, so a flare made in time really is a miss. No-op without a target.
+   */
+  clearTarget(): void {
+    const t = this.target;
+    if (!t) return;
+    this.target = null;
+    const toX = t.position.x - this.pos.x;
+    const toZ = t.position.z - this.pos.z;
+    const side = toX * this.dir.z - toZ * this.dir.x >= 0 ? 1 : -1; // + = the target was to the right
+    const a = (-side * TUNING.weapons.flares.deflectDeg * Math.PI) / 180;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    this.dir.set(this.dir.x * c + this.dir.z * sn, this.dir.y, -this.dir.x * sn + this.dir.z * c);
+    this.dir.normalize();
+  }
   get ownerCar(): Car {
     return this.owner;
   }
 
   update(dt: number): void {
     if (this.done) return;
-    const T = TUNING.missile;
+    const T = this.V;
     this.beginStep(dt);
+    const ground = T.followGround ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0;
 
     // --- steering: toward the target (with lead), or straight; hold a cruise altitude.
     const desired = new Vector3();
@@ -73,7 +197,7 @@ export class HomingMissile extends Projectile {
     } else {
       desired.copyFrom(this.dir);
     }
-    if (!this.target) desired.y = (T.flyHeight - this.pos.y) * 0.5;
+    if (!this.target) desired.y = (ground + T.flyHeight - this.pos.y) * 0.5;
     if (desired.lengthSquared() < 1e-8) desired.copyFrom(this.dir);
     desired.normalize();
     const dot = Math.max(-1, Math.min(1, Vector3.Dot(this.dir, desired)));
@@ -91,7 +215,7 @@ export class HomingMissile extends Projectile {
       this.dir.normalize();
     }
     // never dive into the ground / climb away
-    if (this.pos.y < T.flyHeight * 0.5 && this.dir.y < 0) {
+    if (this.pos.y < ground + T.flyHeight * 0.5 && this.dir.y < 0) {
       this.dir.y = 0;
       this.dir.normalize();
     }
@@ -107,7 +231,7 @@ export class HomingMissile extends Projectile {
         this.explode(hit);
         return;
       }
-      if (this.hitsWall(from, this.pos) || this.pos.y < 0.05) {
+      if (this.hitsWall(from, this.pos) || this.pos.y < (T.followGround ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0) + 0.05) {
         this.explode(null);
         return;
       }
@@ -119,60 +243,26 @@ export class HomingMissile extends Projectile {
 
   /** Closest non-owner car whose centre passed within hitRadius of the segment a..b. */
   private findCarHit(a: Vector3, b: Vector3): Car | null {
-    const T = TUNING.missile;
-    const ab = b.subtract(a);
-    const len2 = ab.lengthSquared() || 1e-9;
-    let best: Car | null = null;
-    let bestD = Infinity;
-    for (const car of this.ctx.cars) {
-      if (car === this.owner) continue;
-      const ap = car.position.subtract(a);
-      const t = Math.max(0, Math.min(1, Vector3.Dot(ap, ab) / len2));
-      const d = Vector3.Distance(a.add(ab.scale(t)), car.position);
-      if (d <= T.hitRadius && d < bestD) {
-        bestD = d;
-        best = car;
-      }
-    }
-    return best;
+    return carOnSegment(this.ctx.cars, this.owner, a, b, this.V.hitRadius);
   }
 
   private hitsWall(a: Vector3, b: Vector3): boolean {
-    const pe = this.ctx.scene.getPhysicsEngine();
-    if (!pe) return false;
-    const r = pe.raycast(a, b, { collideWith: CollisionGroup.WALL });
-    return r.hasHit;
+    const mask = this.V.followGround ? CollisionGroup.WALL | CollisionGroup.GROUND : CollisionGroup.WALL;
+    return segmentHitsWorld(this.ctx, a, b, mask);
   }
 
   private explode(struck: Car | null, expired = false): void {
-    const T = TUNING.missile;
+    const T = this.V;
     this.done = true;
-    const at = this.pos.clone();
     if (!expired || struck) {
-      for (const car of this.ctx.cars) {
-        if (car === this.owner && car !== struck) {
-          // owner is never hit by its own missile, not even by splash
-          continue;
-        }
-        const away = new Vector3(car.position.x - at.x, 0, car.position.z - at.z);
-        if (away.lengthSquared() < 1e-4) away.set(this.dir.x, 0, this.dir.z);
-        if (away.lengthSquared() < 1e-6) away.set(0, 0, 1);
-        away.normalize();
-        const up = T.upFraction;
-        const dirI = away.scale(Math.sqrt(1 - up * up)).addInPlace(UP.scale(up));
-        if (car === struck) {
-          car.onHit(dirI.scale(T.explosionImpulse), at);
-        } else {
-          const d = Vector3.Distance(car.position, at);
-          if (d < T.explosionRadius) {
-            const f = (1 - d / T.explosionRadius) * T.splashFactor;
-            car.body.applyImpulse(dirI.scale(T.explosionImpulse * f), car.position);
-            car.ignoreImpact(2); // the shove is not a crash
-          }
-        }
-      }
-      this.ctx.particles?.explosion(at);
-      this.ctx.explosionAt(at, struck);
+      detonate(this.ctx, this.owner, this.pos.clone(), this.dir, struck, {
+        impulse: T.impulse,
+        radius: T.explosionRadius,
+        splashFactor: T.splashFactor,
+        upFraction: T.upFraction,
+        hit: T.hit ?? undefined,
+        fxScale: T.fxScale,
+      });
     }
     this.hide();
   }

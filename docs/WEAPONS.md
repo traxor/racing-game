@@ -1,6 +1,6 @@
 # Weapons v3 plan: arsenal, car mounts, deployables
 
-Status: **plan agreed, phase 1 (framework) done**, phase 2 next. Decided: every weapon and addon comes from item boxes on the track
+Status: **plan agreed, phases 1 (framework) and 2 (missile family) done**, phase 3 (gatling) next. Decided: every weapon and addon comes from item boxes on the track
 (a random item, weighted by race position); there is no garage loadout. Two item buttons, **Primary fire** and
 **Secondary fire**. Expands the single homing missile (`weapons/HomingMissile.ts`, `pickups/ItemTypes.ts`)
 into a full combat roster: more missile types (homing, dumb-fire, rear-firing, swarm), a gatling cannon, bumper
@@ -164,8 +164,16 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
 1. **Framework, no new content (done).** Loadout state and pickup rule, `ItemDef` lifecycle, `Projectile` base,
    `applyHit` + shield hook, `locks.ts`, `useSecondary`/`lookBack` inputs and rear camera, protocol v5 with the
    existing missile only, HUD three slots. All existing scenarios unchanged.
-2. **Missile family.** Seeker backward, Dart rockets, Tail-gunner, Hornet swarm, Flares; launcher meshes; AI
-   evaluators; scenarios.
+2. **Missile family (done).** Seeker backward, Dart rockets, Tail-gunner, Hornet swarm, Flares; scaled meshes, trails
+   and explosions; AI evaluators (`docs/AI.md` "Items"); `weapons:` and `ai:` scenarios. What shipped: items in
+   `src/weapons/` (`DartRocket`/`Darts`, `Tailgunner`, `Hornet` + `HornetSwarm`, `flares`), numbers in
+   `TUNING.weapons.<item>`, roll weights `TUNING.weapons.roll` (`rollWeights.ts`), `HomingMissile` variants (Seeker,
+   Tail-gunner, Hornet micro-missile; `clearTarget()`, flares deflect a freed projectile `deflectDeg` so a timely flare is
+   a miss), `blast.ts` (shared hit/blast helpers), `multiLock`/`roundRobin`, `Car.onHit` with a hit spec (`HitKind`
+   "rocket" for darts/hornets: HP and part damage through `applyHit`, an impulse, no knock-up), protocol: `NetProjectile.t`
+   (homing target racer, drives the incoming warning online), `NetEvent` `flare` and `explosion.s` (blast size), HUD names,
+   colours and the red MISSILE side warning (`incomingMissileM`), sandbox item picker. Roof launcher meshes on the car are
+   not built yet (the roof mount has no mesh; it comes with the other mounts).
 3. **Gatling.** Hitscan, turret mesh and aim, tracers/sparks, heat/ammo HUD, AI, net burst events.
 4. **Bumper shields.** Ram plate and rear guard: sector absorb, ram impulse transfer, meshes and break FX, damage
    diagram, AI value in the roll.

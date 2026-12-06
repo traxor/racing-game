@@ -411,10 +411,83 @@ export const TUNING = {
   // add `shield: { hp, sectorDeg, ttl }`.
   weapons: {
     items: {
-      missile: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 },
+      missile: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 }, // HUD name SEEKER
+      darts: { slot: "roof", button: "primary", charges: 3, maxCharges: 3 },
+      tailgunner: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 },
+      hornet: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 },
+      flares: { slot: "rear", button: "secondary", charges: 2, maxCharges: 2 },
     },
-    // The rear lock cone (a missile fired with Look back held): nearest car behind the owner.
+    // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
+    // Item roll weight by race position: [weight for the leader, weight for the last car], linear in between
+    // (src/weapons/rollWeights.ts). Leaders get more defence (Tail-gunner, Flares), the back of the pack more Seeker/Hornet.
+    roll: {
+      missile: [0.8, 1.5],
+      darts: [1, 1],
+      tailgunner: [1.6, 0.4],
+      hornet: [0.5, 1.6],
+      flares: [1.5, 0.7],
+    },
+    // Dart rockets: unguided, along the nose (backward with Look back), small blast, proximity fuse.
+    darts: {
+      speed: 140, // m/s
+      lifetime: 2, // s
+      armTime: 0.04, // s before it can hit scenery / terrain
+      fuseRadius: 1.4, // m: a car centre this close to the flight path is hit
+      hp: 15, // damage of a hit
+      partGain: 1.1, // part damage gain (the Seeker's is damage.parts.missileGain)
+      impulse: 2700, // N*s on a direct hit (30% of the Seeker's), mostly horizontal
+      upFraction: 0.2,
+      splashRadius: 3,
+      splashFactor: 0.3,
+      spawnAhead: 2.6,
+      spawnUp: 0.45,
+      flyHeight: 0.8, // m above the ground it holds (terrain following, no steering)
+      cooldown: 0.25, // s between two shots
+      fxScale: 0.35, // explosion and trail size relative to the Seeker
+    },
+    // Tail-gunner: the Seeker's flight, always launched backward at the rear lock.
+    tailgunner: {
+      speed: 85,
+      turnRate: 3.2,
+      lifetime: 4,
+      armTime: 0.15,
+      hitRadius: 2.2,
+      hp: 30,
+      partGain: 1.4,
+      impulse: 7500,
+      upFraction: 0.5,
+      explosionRadius: 8,
+      splashFactor: 0.5,
+      fxScale: 0.85,
+    },
+    // Hornet swarm: `count` micro-missiles released one every `intervalS` in a fan, weak homing over up to `maxTargets` cars.
+    hornet: {
+      count: 6,
+      intervalS: 0.1, // 6 rockets over 0.5 s
+      fanDeg: 24, // total width of the launch fan
+      lockRange: 100,
+      lockConeDeg: 30,
+      maxTargets: 3,
+      speed: 75,
+      turnRate: 1.4,
+      lifetime: 3.5,
+      armTime: 0.12,
+      hitRadius: 1.7,
+      hp: 7,
+      partGain: 0.9,
+      impulse: 600, // a nudge, no knock-up
+      upFraction: 0.1,
+      explosionRadius: 3,
+      splashFactor: 0.3,
+      spawnAhead: 2.4,
+      fxScale: 0.3,
+    },
+    // Flares: break the lock of every homing projectile aimed at the owner; the projectile veers off by deflectDeg.
+    flares: {
+      deflectDeg: 22,
+      cooldown: 0.5, // s between two bursts
+    },
   },
 
   dummies: {
@@ -597,6 +670,14 @@ export const TUNING = {
       offsetSmoothS: 0.4, // s: time constant of the smoothing of the box / pad offset
       offsetRateMps: 1.5, // m/s: the most the wanted box / pad offset moves (before the smoothing): no steps when the nearest spot changes
       itemOffsetMaxM: 9, // m: the most an item (box, pad, weave) offset may add to the line (the road limits it further)
+      // --- weapons v3 items (docs/AI.md "Items")
+      dartRangeM: 60, // m: Darts are fired at a car this close on the nose line ...
+      dartConeDeg: 2.5, // ... within this many degrees (the dart flies straight; the fuse is 1.4 m)
+      tailRangeM: 50, // m: the Tail-gunner is fired at a car this close behind (the rear lock)
+      rearSeekerRangeM: 45, // m: a Seeker is fired backward (Look back held) at a rear lock this close, with no lock ahead
+      hornetMinTargets: 2, // cars locked at once that make the swarm worth firing (one car: after itemPatienceS)
+      flareRangeM: [20, 60], // m: a homing projectile aimed at the bot this close is answered with flares, at aggression 0 and 1 (easy is late, expert early)
+      flareCooldownS: 1, // s between two flare presses
     },
     // Recovery (src/ai/Recovery.ts): rejoin, unstuck, wrong way, flipped, wrecked, missed gate, water. Times are sim s.
     recovery: {
@@ -863,6 +944,7 @@ export const TUNING = {
     speedBarMaxKmh: 260,
     lapToastSeconds: 2.5, // lap split toast after each completed lap
     minimapSizePx: 280, // 1080p units, bottom-left
+    incomingMissileM: 60, // a homing projectile aimed at the player this close raises the MISSILE warning
   },
 
   // Car health / damage (src/vehicle/Damage.ts). Sim time, deterministic.

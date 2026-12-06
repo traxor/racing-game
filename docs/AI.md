@@ -48,6 +48,25 @@ All numbers: `TUNING.ai` (`config/tuning.ts`).
 - Change `gripUsage` first for pace, then re-run `npm run sim -- ai:` and read the pace and band tables. Bands are
   checked per difficulty against the expert reference lap; the order easy > medium > hard > expert must hold.
 
+## Items (`Combat`, weapons v3 phase 2)
+
+`Combat.step` reads the roof item and decides per item; everything uses the weapons' own lock functions
+(`weapons/locks.ts`), so what a bot believes it can lock is what the weapon will lock. A bot never shoots at a parked
+dummy or a wreck. Every shot is a real press (`pressTicks` ticks down, then up), after the reaction time (`reactionMs`).
+
+| Item | Bot rule |
+|---|---|
+| Seeker | as before (forward lock: good shot at once, else after `itemPatienceS`). With no lock ahead and a car that has stayed within `rearSeekerRangeM` behind for `reaction + patience/2`: press Primary with Look back held (`Combat.lookBack` -> `InputState.lookBack`) |
+| Darts | a car on the nose line: within `dartConeDeg` of the heading and `dartRangeM`; one shot per `weapons.darts.cooldown`, the next shot needs no new reaction while the car stays on the nose |
+| Tail-gunner | the rear lock finds a car within `tailRangeM` behind (reaction time only) |
+| Hornet | `hornetLockTargets` finds >= `hornetMinTargets` cars at once, or one car after `itemPatienceS` |
+| Flares (rear, Secondary) | a homing projectile aimed at the bot (`WorldView.mTarget`, Seekers, Tail-gunner missiles and Hornets alike) is approaching and closer than `flareRangeM` (lerp by `aggression`: easy 30 m, expert 56 m) for the reaction time; one press per `flareCooldownS` |
+
+Easy bots are late by construction (small range, 380 ms reaction): they usually press after the missile has passed the point
+where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg`, `tailRangeM`, `rearSeekerRangeM`,
+`hornetMinTargets`, `flareRangeM`, `flareCooldownS`) and the difficulty rows (`reactionMs`, `aggression`, `itemPatienceS`).
+`Combat.counts.byItem` (presses per item), `counts.backward` and `counts.flares` are what the `ai:` scenarios read.
+
 ## Checks
 
 | Suite (`npm run sim -- <filter>`) | Guards |
@@ -61,6 +80,7 @@ All numbers: `TUNING.ai` (`config/tuning.ts`).
 | `ai: idle car on the grid` | one parked external car + 3 hard bots, 24 grid seeds on the oval (every one that used to jam) + 8 on Pinewood, started with the countdown like the server: every bot > 40 km/h at 8 s, no contact, no wreck |
 | `ai: combat`, `lone bot takes boxes and pads` | fires only with a lock (never at dummies or wrecks), boxes and pads taken |
 | `ai: pack race ...` (4 variants) | 8 bots: finish, contacts, pile-ups, overtakes, other grid seeds, items off control, determinism |
+| `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each missile item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
 | `perf: bot cost` | mean ms per bot per tick (fails above 1 ms; ~0.02 measured) |
 
 The pace, band, damage and clean-lap runs set `BotDriver.combatOff` so a box detour or a boost does not blur the lap

@@ -1,0 +1,63 @@
+// Hornet swarm: the launcher weapon of the Hornet item. Not a projectile itself: it releases `count` micro-missiles
+// (homing weakly, each on its own target) one every `intervalS` in a fan, scheduled by its own age so the ripple is
+// deterministic and independent of the input. It is removed once the last rocket is out.
+import type { Weapon } from "./Weapon";
+import { TUNING } from "../config/tuning";
+import type { GameContext } from "../types";
+import type { Car } from "../vehicle/Car";
+import { HomingMissile, hornetVariant } from "./HomingMissile";
+import { hornetLockTargets, roundRobin } from "./locks";
+
+/** Launch yaw (radians) of rocket `i` of `count`, spread evenly over `fanDeg` and centred on the launch direction. */
+export function fanOffset(i: number, count: number, fanDeg: number): number {
+  if (count <= 1) return 0;
+  return ((i / (count - 1) - 0.5) * fanDeg * Math.PI) / 180;
+}
+
+export class HornetSwarm implements Weapon {
+  done = false;
+  private age = 0;
+  private launched = 0;
+  private readonly targets: (Car | null)[];
+
+  /** `targets`: one entry per rocket (round robin over the locked cars, null = fly straight). */
+  constructor(
+    private readonly ctx: GameContext,
+    private readonly owner: Car,
+    private readonly aim: "front" | "back",
+    targets: (Car | null)[],
+  ) {
+    this.targets = targets;
+  }
+
+  /** Locks up to maxTargets cars in the front (or rear) cone and builds the swarm for them. */
+  static launch(ctx: GameContext, owner: Car, aim: "front" | "back"): HornetSwarm {
+    const locked = hornetLockTargets(owner, ctx.cars, aim === "front" ? "front" : "rear");
+    return new HornetSwarm(ctx, owner, aim, roundRobin(locked, TUNING.weapons.hornet.count));
+  }
+
+  /** Rockets still to come (tests). */
+  get remaining(): number {
+    return this.targets.length - this.launched;
+  }
+
+  update(dt: number): void {
+    if (this.done) return;
+    const H = TUNING.weapons.hornet;
+    this.age += dt;
+    while (this.launched < this.targets.length && this.age + 1e-9 >= this.launched * H.intervalS) {
+      if (this.owner.wrecked) {
+        this.done = true; // a wrecked car stops firing
+        return;
+      }
+      const i = this.launched++;
+      const variant = hornetVariant(fanOffset(i, this.targets.length, H.fanDeg));
+      this.ctx.spawnWeapon(new HomingMissile(this.ctx, this.owner, this.targets[i] ?? null, this.aim, variant));
+    }
+    if (this.launched >= this.targets.length) this.done = true;
+  }
+
+  dispose(): void {
+    this.done = true;
+  }
+}

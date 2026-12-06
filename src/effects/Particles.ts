@@ -650,16 +650,82 @@ export class Particles {
     }
   }
 
-  explosion(position: Vector3): void {
+  /** An explosion; `scale` 1 = the Seeker's, smaller for darts and hornets (fewer, smaller, slower particles; weaker light). */
+  explosion(position: Vector3, scale = 1): void {
     const p = position.clone();
     p.y += 0.4;
 
     this.lightAge = 0;
     this.light.position.copyFrom(p);
     this.light.position.y += 1.5;
-    this.light.intensity = Particles.LIGHT_PEAK;
+    this.light.intensity = Particles.LIGHT_PEAK * Math.min(1, Math.max(0.15, scale));
 
-    for (const [spec, count] of this.explosionSpecs()) this.burst(spec, p, count);
+    for (const [spec, count] of this.explosionSpecs()) {
+      if (scale >= 0.999) {
+        this.burst(spec, p, count);
+        continue;
+      }
+      const size = 0.35 + 0.65 * scale;
+      const power = 0.45 + 0.55 * scale;
+      this.burst(
+        { ...spec, size: [spec.size[0] * size, spec.size[1] * size], power: [spec.power[0] * power, spec.power[1] * power] },
+        p,
+        Math.max(3, Math.round(count * scale)),
+      );
+    }
+  }
+
+  /** The flare burst behind a car: bright sparks thrown backward (`back` = unit direction away from the car's nose) and a short glow. */
+  flareBurst(position: Vector3, back: Vector3): void {
+    const p = position.clone();
+    const dir1 = new Vector3(back.x * 1 - 0.5, 0.1, back.z * 1 - 0.5);
+    const dir2 = new Vector3(back.x * 1 + 0.5, 0.9, back.z * 1 + 0.5);
+    this.burst(
+      {
+        name: "flareSparks",
+        texture: this.spark,
+        capacity: 80,
+        emitRate: 0,
+        life: [0.6, 1.2],
+        size: [0.25, 0.55],
+        power: [5, 13],
+        additive: true,
+        gravity: new Vector3(0, -2.5, 0),
+        dir1,
+        dir2,
+        colors: [
+          [0, [1, 1, 0.9, 1]],
+          [0.35, [1, 0.8, 0.35, 1]],
+          [1, [1, 0.35, 0.05, 0]],
+        ],
+        velocityGradient: [
+          [0, 1],
+          [1, 0.25],
+        ],
+      },
+      p,
+      60,
+    );
+    this.burst(
+      {
+        name: "flareGlow",
+        texture: this.blob,
+        capacity: 12,
+        emitRate: 0,
+        life: [0.25, 0.5],
+        size: [1.6, 2.6],
+        power: [0.5, 2],
+        additive: true,
+        dir1,
+        dir2,
+        colors: [
+          [0, [1, 0.95, 0.8, 0.9]],
+          [1, [1, 0.5, 0.15, 0]],
+        ],
+      },
+      p,
+      6,
+    );
   }
 
   private explosionSpecs(): [Spec, number][] {
@@ -762,7 +828,8 @@ export class Particles {
     ];
   }
 
-  missileTrail(emitter: AbstractMesh): { stop(): void } {
+  /** A rocket trail on `emitter`; `scale` 1 = the Seeker's, less for darts and hornets (thinner, fewer particles). */
+  missileTrail(emitter: AbstractMesh, scale = 1): { stop(): void } {
     const proxy = new Mesh("missileTrailEmitter", this.scene);
     proxy.isPickable = false;
     proxy.position.copyFrom(emitter.getAbsolutePosition());
@@ -770,10 +837,10 @@ export class Particles {
     const flameSpec: Spec = {
         name: "missileFlame",
         texture: this.blob,
-        capacity: 120,
-        emitRate: 220,
+        capacity: Math.max(16, Math.round(120 * scale)),
+        emitRate: 220 * scale,
         life: [0.08, 0.16],
-        size: [0.5, 0.75],
+        size: [0.5 * (0.4 + 0.6 * scale), 0.75 * (0.4 + 0.6 * scale)],
         power: [0.2, 1],
         additive: true,
         dir1: new Vector3(-0.1, -0.1, -0.1),
@@ -791,10 +858,10 @@ export class Particles {
     const smokeSpec: Spec = {
         name: "missileSmoke",
         texture: this.smoke,
-        capacity: 280,
-        emitRate: 160,
+        capacity: Math.max(24, Math.round(280 * scale)),
+        emitRate: 160 * scale,
         life: [0.7, 1.2],
-        size: [0.35, 0.55],
+        size: [0.35 * (0.4 + 0.6 * scale), 0.55 * (0.4 + 0.6 * scale)],
         power: [0.2, 0.9],
         additive: false,
         gravity: new Vector3(0, 0.5, 0),

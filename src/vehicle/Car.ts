@@ -26,7 +26,7 @@ import { RaycastVehicle } from "./RaycastVehicle";
 import { resolveCarSpec, suspensionFullLength } from "./CarClass";
 import type { CarClassId, CarSpec } from "./CarClass";
 import type { CarState } from "./CarState";
-import type { HitSpec } from "./Damage";
+import type { HitKind, HitSpec } from "./Damage";
 import { CarHealth, PART_COUNT, PART_MAX, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
@@ -576,8 +576,11 @@ export class Car {
     this.vehicle.boostTimeLeft = Math.max(this.vehicle.boostTimeLeft, duration);
   }
 
-  /** Direct missile hit: `point` = the blast position (picks the side and the parts struck). */
-  onHit(impulse: Vector3, point: Vector3): void {
+  /**
+   * Direct weapon hit: `point` = the blast position (picks the side and the parts struck). `hit` overrides the Seeker's
+   * damage (hit points, part damage gain, kind); without it the hit is a Seeker's.
+   */
+  onHit(impulse: Vector3, point: Vector3, hit?: { hp: number; partGain: number; kind: HitKind }): void {
     this.hitCount++;
     const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
     const angle = hitAngle(
@@ -587,10 +590,10 @@ export class Car {
       this.spec.length / 2,
     );
     this.applyHit({
-      hp: TUNING.damage.missileDamage,
+      hp: hit?.hp ?? TUNING.damage.missileDamage,
       fromAngleDeg: angle,
-      kind: "missile",
-      partGain: TUNING.damage.parts.missileGain,
+      kind: hit?.kind ?? "missile",
+      partGain: hit?.partGain ?? TUNING.damage.parts.missileGain,
       impulse,
       point,
     });
@@ -607,6 +610,8 @@ export class Car {
     if (h.kind === "missile") {
       this.ignoreImpact(2);
       this.hp.startKnock();
+    } else if (h.kind === "rocket") {
+      this.ignoreImpact(2); // the nudge is not a crash
     }
     if (h.impulse && h.point) this.body.applyImpulse(h.impulse, h.point);
   }

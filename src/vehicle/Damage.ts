@@ -186,7 +186,8 @@ export interface HealthSpec {
 }
 
 /** What kind of hit: drives the extras the car adds (a missile knocks the car about and starts the crash grace). */
-export type HitKind = "missile" | "crash";
+/** "missile": big blast (knock-up, crash-damage grace); "rocket": small blast (dart, hornet: an impulse only); "crash". */
+export type HitKind = "missile" | "rocket" | "crash";
 
 /** One hit on a car, from any source (the single entry point: CarHealth.applyHit / Car.applyHit). */
 export interface HitSpec {

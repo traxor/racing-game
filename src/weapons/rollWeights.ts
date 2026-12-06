@@ -1,0 +1,12 @@
+// Item roll weights by race position (pure; the numbers are TUNING.weapons.roll). A car in `position` of `total`
+// gets lerp(leaderWeight, lastWeight, (position - 1) / (total - 1)) for each item; the box rolls among them.
+import { TUNING } from "../config/tuning";
+import type { ItemId } from "../types";
+
+/** Weight of `id` for a car in 1-based `position` of `total` racers (1 car: the leader's weight). */
+export function rollWeight(id: ItemId, position: number, total: number): number {
+  const row = (TUNING.weapons.roll as Record<string, readonly number[]>)[id];
+  if (!row) return 1;
+  const t = total > 1 ? Math.min(1, Math.max(0, (position - 1) / (total - 1))) : 0;
+  return row[0]! + (row[1]! - row[0]!) * t;
+}

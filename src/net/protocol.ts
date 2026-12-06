@@ -204,16 +204,27 @@ export interface NetRacerLive {
   retired: boolean;
 }
 
-/** A projectile in flight (every snapshot): `k` = its kind ("missile" today). */
+/** A projectile in flight (every snapshot): `k` = its kind ("missile", "tailgunner", "hornet", "dart"). */
 export interface NetProjectile {
   id: number;
   k: string;
+  /** Homing projectiles: the racer index it is locked on (-1 = nobody); absent for unguided ones. Drives the incoming-missile warning. */
+  t?: number;
   p: [number, number, number];
   q: [number, number, number, number];
 }
 
 /** Gameplay events since the previous snapshot (snapshots arrive in order over the reliable channel). */
-export type NetEvent = { type: "explosion"; tick: number; at: [number, number, number]; car: number | null };
+export type NetEvent =
+  | {
+      type: "explosion";
+      tick: number;
+      at: [number, number, number];
+      car: number | null;
+      /** Blast size relative to the Seeker's (absent = 1): darts and hornets are smaller. */
+      s?: number;
+    }
+  | { type: "flare"; tick: number; car: number };
 
 export interface NetSnapshot {
   type: "snapshot";

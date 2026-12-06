@@ -11,6 +11,12 @@
 //     next big braking zone. The line swings several metres across a straight, so the offset is not a constant: it is
 //     blended in over the approach as a fraction of "where the spot is, minus where the line is here". The offset goes to
 //     the Tactics, which uses it only while nothing else is going on.
+//   * Other roof items (weapons v3, docs/AI.md "Items"): Darts at a car on the nose line (a few degrees, <= dartRangeM),
+//     one shot per cooldown; Tail-gunner at the rear lock within tailRangeM; Hornet at >= 2 locked cars at once, or one
+//     after the patience; a Seeker with no lock ahead goes backward (Look back held while the button is down) at a car
+//     that has stayed close behind. Parked dummies and wrecks are never shot at.
+//   * Flares (rear item, Secondary fire): when a homing projectile aimed at the bot is closer than a difficulty-scaled
+//     range for the reaction time (easy: late, expert: early), the bot presses Secondary.
 //   * Dodge: a missile homing on the bot, close and approaching, is answered by a late small sideways move (hard and
 //     expert only); the throttle is never touched, because nothing else in the driving reacts to a missile.
 import { TUNING } from "../config/tuning";
@@ -19,7 +25,7 @@ import { resolveCarSpec } from "../vehicle/CarClass";
 import type { Car } from "../vehicle/Car";
 import type { CarClassId } from "../vehicle/CarClass";
 import { canAcceptAny } from "../weapons/loadout";
-import { missileLockTarget } from "../weapons/locks";
+import { hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
 import { delayTicks } from "./HumanModel";
 import type { Traffic } from "./Perception";
@@ -91,11 +97,17 @@ export class Combat {
   /** What the bot is doing about items, for the debug view: nothing, holding an item, aiming at a lock, firing, dodging. */
   intent: CombatIntent = "none";
   /** Counters (tests and tuning read them). */
-  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0 };
+  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0, backward: 0, flares: 0, byItem: {} as Record<string, number> };
   /** The car index fired at last (-1 = none yet). */
   lastTarget = -1;
 
   private press = 0; // ticks of the button still to hold
+  private pressBack = false; // the press in progress is aimed backward (Look back held)
+  private flarePress = 0; // ticks of the Secondary button still to hold
+  private flareCool = 0;
+  private flareSeen = 0; // ticks a homing projectile has been inside the flare range
+  private rearTicks = 0; // ticks a car has stayed in the backward Seeker's range
+  private cooldownTicks = 0; // Darts: ticks until the next shot
   private heldTicks = 0;
   private lockTicks = 0;
   private lostTicks = 0;
@@ -128,7 +140,8 @@ export class Combat {
 
   reset(skill: BotSkill, dt: number): void {
     this.setSkill(skill, dt);
-    this.counts.fired = this.counts.firedNoLock = this.counts.dodges = 0;
+    this.counts.fired = this.counts.firedNoLock = this.counts.dodges = this.counts.backward = this.counts.flares = 0;
+    this.counts.byItem = {};
     this.lastTarget = -1;
     this.forget();
   }
@@ -136,6 +149,12 @@ export class Combat {
   /** Drops the decision state (a respawn or a recovery) but keeps the counters. */
   forget(): void {
     this.press = 0;
+    this.pressBack = false;
+    this.flarePress = 0;
+    this.flareCool = 0;
+    this.flareSeen = 0;
+    this.rearTicks = 0;
+    this.cooldownTicks = 0;
     this.heldTicks = 0;
     this.lockTicks = 0;
     this.lostTicks = 0;
@@ -145,9 +164,19 @@ export class Combat {
     this.intent = "none";
   }
 
-  /** Whether the use-item button is down this tick. */
+  /** Whether the use-item (Primary fire) button is down this tick. */
   get pressing(): boolean {
     return this.press > 0;
+  }
+
+  /** Whether Look back is held this tick (a Seeker fired backward). */
+  get lookBack(): boolean {
+    return this.press > 0 && this.pressBack;
+  }
+
+  /** Whether the Secondary fire button (flares) is down this tick. */
+  get pressingSecondary(): boolean {
+    return this.flarePress > 0;
   }
 
   /** The offset (m from the line) the bot would like for an item, 0 = none. The Tactics apply it when nothing else is on. */
@@ -162,6 +191,10 @@ export class Combat {
     this.itemWant = 0;
     this.weave = 0;
     this.press = 0;
+    this.pressBack = false;
+    this.flarePress = 0;
+    this.flareSeen = 0;
+    this.rearTicks = 0;
     this.intent = "none";
   }
 
@@ -181,13 +214,15 @@ export class Combat {
       this.idle();
       return;
     }
+    this.flares(car, traffic);
     if (this.press > 0) {
       // the button is down: count it out (the item is already gone on the first tick)
       this.press--;
       this.intent = "fire";
       return;
     }
-    const held = car.loadout.roof !== null; // the Primary fire weapon (the only one bots fire so far)
+    if (this.cooldownTicks > 0) this.cooldownTicks--;
+    const held = car.loadout.roof !== null; // the Primary fire weapon
     this.intent = held ? "hold" : "none";
     this.fire(car, mem, traffic, held);
     this.offsets(car, track, mem, traffic, canAcceptAny(car.loadout), aLatBase, dt);
@@ -202,15 +237,60 @@ export class Combat {
       this.heldTicks = 0;
       this.lockTicks = 0;
       this.lostTicks = 0;
+      this.rearTicks = 0;
       return;
     }
     this.heldTicks++;
+    switch (car.loadout.roof!.id) {
+      case "darts":
+        this.fireDarts(car, traffic);
+        return;
+      case "tailgunner":
+        this.fireTailgunner(car, traffic);
+        return;
+      case "hornet":
+        this.fireHornet(car, traffic);
+        return;
+      default:
+        this.fireSeeker(car, mem, traffic, C);
+    }
+  }
+
+  /** A target the bot may shoot at: not a wreck and not a parked dummy (the map's static targets). */
+  private static shootable(t: Car): boolean {
+    return !t.wrecked && t.role !== "dummy";
+  }
+
+  /** Presses Primary (Look back too when `back`): the item is used on the first tick of the press. */
+  private press1(item: string, target: Car | null, traffic: Traffic, back = false): void {
+    const idx = target ? traffic.world.cars.indexOf(target) : -1;
+    this.counts.fired++;
+    this.counts.byItem[item] = (this.counts.byItem[item] ?? 0) + 1;
+    if (back) this.counts.backward++;
+    this.lastTarget = idx;
+    this.press = TUNING.ai.combat.pressTicks;
+    this.pressBack = back;
+    this.intent = "fire";
+    this.lockTicks = 0;
+    this.rearTicks = 0;
+  }
+
+  private fireSeeker(car: Car, mem: ControlMemory, traffic: Traffic, C: typeof TUNING.ai.combat): void {
     const world = traffic.world;
     const target = missileLockTarget(car, world.cars);
     if (!target) {
       if (++this.lostTicks > C.lockLostTicks) this.lockTicks = 0;
+      // no lock ahead: a car that has stayed close behind gets the Seeker backward (Look back held)
+      const rear = rearLockTarget(car, world.cars);
+      const dist = rear ? Math.hypot(rear.position.x - car.position.x, rear.position.z - car.position.z) : Infinity;
+      if (rear && Combat.shootable(rear) && dist <= C.rearSeekerRangeM) {
+        this.rearTicks++;
+        this.intent = "aim";
+        if (this.rearTicks >= this.delay + Math.round(this.patience * 0.5)) this.press1("missile", rear, traffic, true);
+      } else this.rearTicks = 0;
       return;
     }
+    this.rearTicks = 0;
     this.lostTicks = 0;
     if (target.wrecked || target.role === "dummy") {
       // a wreck, or a parked dummy car (the map's static targets): not worth a missile
@@ -234,11 +314,81 @@ export class Combat {
     const capped = this.heldTicks >= Math.round(C.holdCapS / TUNING.sim.fixedDt);
     if (!(good || patient || capped)) return;
     // fire: the lock was just checked with the helper the missile itself uses
-    this.counts.fired++;
-    this.lastTarget = idx;
-    this.press = C.pressTicks;
-    this.intent = "fire";
-    this.lockTicks = 0;
+    this.press1("missile", target, traffic);
+  }
+
+  /** Darts: a car on the nose line (the dart flies straight), one shot per cooldown. */
+  private fireDarts(car: Car, traffic: Traffic): void {
+    const C = TUNING.ai.combat;
+    const t = lockTarget(car, traffic.world.cars, "front", C.dartRangeM, C.dartConeDeg);
+    if (!t || !Combat.shootable(t)) {
+      this.lockTicks = 0;
+      return;
+    }
+    this.lockTicks++;
+    this.intent = "aim";
+    if (this.lockTicks < this.delay || this.cooldownTicks > 0) return;
+    this.cooldownTicks = Math.ceil(TUNING.weapons.darts.cooldown / TUNING.sim.fixedDt);
+    this.press1("darts", t, traffic);
+    this.lockTicks = this.delay; // the next shot needs no new reaction while the car stays on the nose
+  }
+
+  /** Tail-gunner: a car close behind (the rear lock). */
+  private fireTailgunner(car: Car, traffic: Traffic): void {
+    const C = TUNING.ai.combat;
+    const t = rearLockTarget(car, traffic.world.cars);
+    const dist = t ? Math.hypot(t.position.x - car.position.x, t.position.z - car.position.z) : Infinity;
+    if (!t || !Combat.shootable(t) || dist > C.tailRangeM) {
+      this.lockTicks = 0;
+      return;
+    }
+    this.lockTicks++;
+    this.intent = "aim";
+    if (this.lockTicks < this.delay) return;
+    this.press1("tailgunner", t, traffic);
+  }
+
+  /** Hornet: at least hornetMinTargets cars locked at once, or one after the patience. */
+  private fireHornet(car: Car, traffic: Traffic): void {
+    const C = TUNING.ai.combat;
+    const world = traffic.world;
+    const locked = hornetLockTargets(car, world.cars, "front").filter((t) => Combat.shootable(t));
+    if (locked.length === 0) {
+      this.lockTicks = 0;
+      return;
+    }
+    this.lockTicks++;
+    this.intent = "aim";
+    if (this.lockTicks < this.delay) return;
+    if (locked.length >= C.hornetMinTargets || this.lockTicks >= this.patience + this.delay) this.press1("hornet", locked[0]!, traffic);
+  }
+
+  /** Flares (Secondary fire): a homing projectile aimed at the bot inside the flare range for the reaction time. */
+  private flares(car: Car, traffic: Traffic): void {
+    if (this.flarePress > 0) this.flarePress--;
+    if (this.flareCool > 0) this.flareCool--;
+    const rear = car.loadout.rear;
+    if (rear === null || rear.id !== "flares" || rear.charges <= 0) {
+      this.flareSeen = 0;
+      return;
+    }
+    const C = TUNING.ai.combat;
+    const world = traffic.world;
+    const range = lerp2(C.flareRangeM, this.skill.aggression);
+    let threat = false;
+    for (let k = 0; k < world.missileCount && !threat; k++) {
+      if (world.mTarget[k] !== this.selfIndex) continue;
+      const dx = car.position.x - world.mx[k]!;
+      const dz = car.position.z - world.mz[k]!;
+      if (Math.hypot(dx, dz) <= range && dx * world.mdx[k]! + dz * world.mdz[k]! > 0) threat = true;
+    }
+    this.flareSeen = threat ? this.flareSeen + 1 : 0;
+    if (this.flareSeen >= this.delay && this.flarePress === 0 && this.flareCool === 0) {
+      this.flarePress = C.pressTicks;
+      this.flareCool = Math.ceil(C.flareCooldownS / TUNING.sim.fixedDt);
+      this.flareSeen = 0;
+      this.counts.flares++;
+    }
   }
 
   // ------------------------------------------------------------------ boxes, pads, dodge

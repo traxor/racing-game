@@ -14,7 +14,7 @@ import type { RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { DamagePart } from "../vehicle/Damage";
-import { runFire, runLoneItems } from "./aiCombatScenarios";
+import { runFire, runFlareDefense, runItemPack, runLoneItems } from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
 import { runRecovery } from "./aiRecoveryScenarios";
@@ -524,7 +524,11 @@ async function runPack(ctx: Ctx, map: MapId, laps = PACK_LAPS, gridSeed = PACK_S
     for (const r of s.racers) hits += r.hitCount;
     for (const dm of s.dummies) hits += dm.hitCount;
     let botFired = 0;
-    for (let i = 0; i < N; i++) botFired += session.botOf(i)?.combat.counts.fired ?? 0;
+    // homing projectiles the bots launched: a Seeker or a Tail-gunner is one, a Hornet swarm `count` micro-missiles (darts are not homing)
+    for (let i = 0; i < N; i++) {
+      const by = session.botOf(i)?.combat.counts.byItem ?? {};
+      botFired += (by.missile ?? 0) + (by.tailgunner ?? 0) + (by.hornet ?? 0) * TUNING.weapons.hornet.count;
+    }
     return {
       picked,
       fired,
@@ -773,6 +777,8 @@ export const AI_SCENARIO_NAMES = [
   "ai: idle car on the grid (bots pull out and pass)",
   "ai: damaged cars (pinewood-ridge)",
   "ai: combat (fire with a lock, never without)",
+  "ai: weapons v3 items (bots use every missile item in a pack race)",
+  "ai: flares against an incoming Seeker",
   "ai: lone bot takes boxes and pads (test-oval)",
   "ai: pack race (8 bots, every map)",
   "ai: pack race robustness (other grid seeds)",
@@ -1107,6 +1113,25 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
         );
         rec.ok(`${diff} ${mode}: no lock expected in the set-up`, mode === "wrecked" || mode === "dummy" ? r.locked : !r.locked, String(r.locked));
         rec.ok(`${diff} ${mode}: never fired (${f(r.seconds, 1)} s)`, r.lockToFireS < 0, String(r.lockToFireS >= 0), "false");
+      }
+    }
+  });
+  await guard("ai: weapons v3 items (bots use every missile item in a pack race)", async (rec) => {
+    for (const item of ["missile", "darts", "tailgunner", "hornet"] as const) {
+      const r = await runItemPack(ctx, item, 60);
+      table.push(`  items ${item.padEnd(10)} 8 hard bots, ${r.seconds} s: bot presses ${r.used} (backward ${r.backward})  direct hits ${r.hits}`);
+      rec.range(`${item}: the bots used it (presses in ${r.seconds} s)`, r.used, 1, 1e9, 0);
+    }
+  });
+  await guard("ai: flares against an incoming Seeker", async (rec) => {
+    for (const diff of ["easy", "medium", "hard", "expert"] as const) {
+      const r = await runFlareDefense(ctx, diff);
+      table.push(
+        `  flares ${diff.padEnd(7)} Seeker from 90 m behind: flare presses ${r.flares}  first after ${f(r.reactionS, 2)} s  charges left ${r.chargesLeft}  hit ${r.hit}`,
+      );
+      if (diff === "hard" || diff === "expert") {
+        rec.range(`${diff}: flares pressed`, r.flares, 1, 2, 0);
+        rec.ok(`${diff}: the Seeker missed`, !r.hit, String(r.hit), "false");
       }
     }
   });

@@ -105,6 +105,8 @@ export class BotDriver {
     const ideal = drive(car, track, this.mem, aLatBase, dt, mods);
     const out = this.humanModel.post(ideal, dt);
     out.useItem = this.combatMind.pressing;
+    out.useSecondary = this.combatMind.pressingSecondary;
+    out.lookBack = this.combatMind.lookBack;
     if (rec.machine.pressReset) out.reset = true;
     return out;
   }

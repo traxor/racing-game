@@ -69,7 +69,7 @@ export interface Spot {
 }
 
 /** Every item a box can give (one entry per TUNING.weapons.items key). */
-export const ITEM_IDS = ["missile"] as const;
+export const ITEM_IDS = ["missile", "darts", "tailgunner", "hornet", "flares"] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
 /** Passed to gameplay objects so they can reach the rest of the game without importing RaceSession. */
@@ -92,7 +92,11 @@ export interface GameContext {
   spawnWeapon(weapon: Weapon): void;
   /** An explosion happened at `at` (sim event; `struck` = the car hit directly, if any). The session turns it into presentation, e.g. camera shake by
    *  the distance to the view car. No-op headless. */
-  explosionAt(at: Vector3, struck?: Car | null): void;
+  explosionAt(at: Vector3, struck?: Car | null, scale?: number): void;
+  /** Every weapon in flight (read-only: the flares look for the homing ones aimed at their owner). */
+  readonly liveWeapons: readonly Weapon[];
+  /** `car` fired flares (sim event: the burst behind it is presentation; replicas get it as a NetEvent). */
+  flareAt(car: Car): void;
   /** 1-based race position of a car (slice: by track progress). */
   racePosition(car: Car): number;
 }

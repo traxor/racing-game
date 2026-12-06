@@ -52,3 +52,47 @@ export function rearLockTarget<C extends LockCar>(owner: C, cars: readonly C[]):
   const T = TUNING.weapons.rearLock;
   return lockTarget(owner, cars, "rear", T.range, T.coneDeg);
 }
+
+/**
+ * Up to `max` distinct cars other than `owner` inside the cone (same test as lockTarget), nearest first. Allocates the
+ * result array (a launch, not a per-tick query); ties keep the order of `cars`.
+ */
+export function multiLock<C extends LockCar>(
+  owner: C,
+  cars: readonly C[],
+  cone: "front" | "rear",
+  range: number,
+  coneDeg: number,
+  max: number,
+): C[] {
+  const cosCone = Math.cos((coneDeg * Math.PI) / 180);
+  const sign = cone === "front" ? 1 : -1;
+  const fx = owner.forward.x * sign;
+  const fz = owner.forward.z * sign;
+  const fl = Math.hypot(fx, fz) || 1;
+  const found: { car: C; d: number }[] = [];
+  for (const car of cars) {
+    if (car === owner) continue;
+    const dx = car.position.x - owner.position.x;
+    const dz = car.position.z - owner.position.z;
+    const d = Math.hypot(dx, dz);
+    if (d > range || d < 1e-3) continue;
+    if ((dx * fx + dz * fz) / (d * fl) < cosCone) continue;
+    found.push({ car, d });
+  }
+  found.sort((a, b) => a.d - b.d); // stable: equal distances keep the order of `cars`
+  return found.slice(0, Math.max(0, max)).map((f) => f.car);
+}
+
+/** The Hornet swarm's lock: up to `TUNING.weapons.hornet.maxTargets` cars in its cone, ahead or (Look back) behind. */
+export function hornetLockTargets<C extends LockCar>(owner: C, cars: readonly C[], cone: "front" | "rear"): C[] {
+  const H = TUNING.weapons.hornet;
+  return multiLock(owner, cars, cone, cone === "front" ? H.lockRange : TUNING.weapons.rearLock.range, cone === "front" ? H.lockConeDeg : TUNING.weapons.rearLock.coneDeg, H.maxTargets);
+}
+
+/** Rocket i of `count` goes to `targets[i % targets.length]` (round robin, so 6 rockets over 3 cars are 2 each); with no targets every slot is null (they fly straight). */
+export function roundRobin<T>(targets: readonly T[], count: number): (T | null)[] {
+  const out: (T | null)[] = [];
+  for (let i = 0; i < count; i++) out.push(targets.length > 0 ? targets[i % targets.length]! : null);
+  return out;
+}

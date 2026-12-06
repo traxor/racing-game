@@ -69,6 +69,8 @@ export interface HudState {
   checkpoint: { serial: number; index: number; time: number; delta: number | null } | null;
   /** 0..1: how close the player is to the invisible boundary (0 = more than 5 m away). Edge glow. */
   boundaryGlow: number;
+  /** A homing projectile is aimed at the player and close: the side it comes from and its distance (m), else null. */
+  incoming: { side: "front" | "left" | "right" | "rear"; distance: number } | null;
 }
 
 /** Static data for the minimap, given once at construction. Markers are read live every update. */
@@ -100,7 +102,22 @@ const PANEL_BG = "rgba(8, 12, 20, 0.55)";
 /** The "CHECKPOINT +split" flash stays up this long (sim seconds). */
 const CP_FLASH_SECONDS = 2;
 
-const ITEM_NAMES: Record<ItemId, string> = { missile: "MISSILE" };
+const ITEM_NAMES: Record<ItemId, string> = {
+  missile: "SEEKER",
+  darts: "DARTS",
+  tailgunner: "TAIL-GUN",
+  hornet: "HORNET",
+  flares: "FLARES",
+};
+/** Colour and big mark of each roof item in the big slot (the Seeker has its icon instead of a mark). */
+const ITEM_STYLE: Record<ItemId, { color: string; mark: string }> = {
+  missile: { color: "#ff6a2b", mark: "" },
+  darts: { color: "#ffd24a", mark: "III" },
+  tailgunner: { color: "#5ad0ff", mark: "<<" },
+  hornet: { color: "#ffc83a", mark: "::" },
+  flares: { color: "#fff0b0", mark: "*" },
+};
+const INCOMING_ARROW = { front: "\u25B2", left: "\u25C4", right: "\u25BA", rear: "\u25BC" } as const;
 
 /** One small mount slot of the item panel. */
 interface MiniSlot {
@@ -175,6 +192,9 @@ export class Hud {
   private readonly glowInner: Rectangle;
   private readonly missedBox: Rectangle;
   private readonly wrongBox: Rectangle;
+  private readonly incomingBox: Rectangle;
+  private readonly incomingText: TextBlock;
+  private lastIncoming = "";
   private readonly cpBox: Rectangle;
   private readonly cpText: TextBlock;
   private readonly cpDelta: TextBlock;
@@ -550,6 +570,16 @@ export class Hud {
     adt.addControl(this.wrongBox);
     this.wrongBox.addControl(text("WRONG WAY", 84, { h: C, top: 0, italic: true, weight: "800", color: ACCENT, width: "800px", height: "100px" }));
 
+    // incoming homing projectile: red "MISSILE <side>" above the bottom centre (drives flare use)
+    this.incomingBox = box(700, 90);
+    this.incomingBox.horizontalAlignment = C;
+    this.incomingBox.verticalAlignment = BOT;
+    this.incomingBox.top = "-230px";
+    this.incomingBox.isVisible = false;
+    adt.addControl(this.incomingBox);
+    this.incomingText = text("MISSILE", 72, { h: C, top: 0, italic: true, weight: "800", color: "#ff3b2e", width: "700px", height: "90px" });
+    this.incomingBox.addControl(this.incomingText);
+
     // boundary proximity: red edge glow (two nested borders)
     const glow = (thickness: number): Rectangle => {
       const r = new Rectangle();
@@ -647,16 +677,20 @@ export class Hud {
       const has = m !== null;
       if (k === 0) {
         this.missileIcon.isVisible = m !== null && m.id === "missile";
-        this.slotEmpty.isVisible = !has;
+        const style = m ? ITEM_STYLE[m.id] : null;
+        this.slotEmpty.isVisible = !has || (style !== null && style.mark !== "");
+        this.slotEmpty.text = style ? style.mark : "-";
+        this.slotEmpty.color = style ? style.color : "rgba(255,255,255,0.25)";
         this.slotLabel.text = has ? key : "ROOF";
         this.slotLabel.color = has ? WHITE : DIM;
-        this.slot.color = has ? ACCENT : "rgba(255,255,255,0.75)";
+        this.slot.color = style ? style.color : "rgba(255,255,255,0.75)";
       } else {
         const mini = this.miniSlots[k - 1]!;
         mini.name.text = has ? key : "-";
         mini.name.color = has ? WHITE : "rgba(255,255,255,0.25)";
-        mini.label.color = has ? ACCENT : DIM;
-        mini.box.color = has ? ACCENT : "rgba(255,255,255,0.55)";
+        const color = m ? ITEM_STYLE[m.id].color : ACCENT;
+        mini.label.color = has ? color : DIM;
+        mini.box.color = has ? color : "rgba(255,255,255,0.55)";
       }
       if (has && !had) this.popUntil[k] = performance.now() + 260; // little "pop" when an item is picked up
     }
@@ -787,6 +821,16 @@ export class Hud {
     const missed = racing && s.missedCheckpoint;
     if (missed !== this.missedBox.isVisible) this.missedBox.isVisible = missed;
     if (missed) this.missedBox.alpha = blink;
+    const inc = racing && !s.wrecked ? s.incoming : null;
+    if ((inc !== null) !== this.incomingBox.isVisible) this.incomingBox.isVisible = inc !== null;
+    if (inc) {
+      const label = `MISSILE ${INCOMING_ARROW[inc.side]}`;
+      if (label !== this.lastIncoming) {
+        this.lastIncoming = label;
+        this.incomingText.text = label;
+      }
+      this.incomingBox.alpha = 0.55 + 0.45 * Math.sin(performance.now() / 60 + 0.5 * Math.min(1, inc.distance / 60));
+    }
     const wrong = racing && s.wrongWay;
     if (wrong !== this.wrongBox.isVisible) this.wrongBox.isVisible = wrong;
     if (wrong) {
