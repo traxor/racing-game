@@ -13,6 +13,15 @@
         "--strictPort"
       ],
       "port": 5173
+    },
+    {
+      "name": "game-server",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "server"
+      ],
+      "port": 8787
     }
   ]
 }
