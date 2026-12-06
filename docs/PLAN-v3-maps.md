@@ -21,8 +21,8 @@ frequent pickups, ramps let cars jump for air boxes, and two new city maps add a
 ## Contracts (lead-owned; change these first, in one commit)
 **Status: landed.** Types, the DSL `widths`, item-row expansion (`src/track/placements.ts`), `Track.ramps` poses,
 barrier arc ranges in `TrackBuilder`, `TUNING.pickup.rowSpacing` / `TUNING.ramps`, and the `unit:` suites in
-`src/debug/unitChecksMaps.ts` (DSL widths, item rows, every map's placements on the road). Not yet: ramp tops in
-`heightAt` (WP3) and the `night` theme consumer (WP6b). The `channels` and `city` consumers landed with WP4.
+`src/debug/unitChecksMaps.ts` (DSL widths, item rows, every map's placements on the road), ramp tops in `heightAt`
+(WP3). Not yet: the `night` theme consumer (WP6b). The `channels` and `city` consumers landed with WP4.
 
 `src/maps/types.ts`:
 ```ts
@@ -60,7 +60,7 @@ interface TerrainSpec {
 at every section and ramp boundary, so a short narrow section cannot fall between two 20 m samples.
 
 `src/track/TrackLayout.ts`: `readonly ramps: readonly RampSpec[]` (resolved to world poses), and `heightAt` includes
-ramp tops. Teleport, deployables dropped on a ramp, contact shadows and AI ground queries then agree with the colliders.
+ramp tops (landed with WP3). Teleport, deployables dropped on a ramp, contact shadows and AI ground queries then agree with the colliders.
 
 No protocol change: ramps and rows are static map data. The server builds the same `Track`, and `pickups: boolean[]`
 just gets longer (about 40 entries on the biggest map).
@@ -132,6 +132,46 @@ row and keeps the box nearest its current aim (no side flips). Balance: see docs
   visible in the browser on WebGPU and WebGL.
 
 ## WP3: ramps and air boxes
+**Status: done** (branch `claude/wp3-ramps-519119`). What landed:
+- **Placed** (lap metres; DSL s in brackets):
+  - Pinewood: kicker on the left of the downhill straight before the crossover underpass [s 1215], lateral -4, 4 wide,
+    7 long, 1.2 high (9.7 deg), air box; table on the right of the west straight [s 2880], lateral +3, 5 wide, 8 run-up,
+    0.8 high, 8 top. No ramp in the first ~400 m after the start (the lap-1 pack); the brief's s 1500-1650 was the
+    start straight.
+  - Canyon: kicker on the closing straight, right side (lateral +5.25, 7 wide = half the road, 1.2 high), air box. On
+    the left the racing line ran into it. The "dry wash" is only the kicker (no terrain cut).
+  - Oval: kicker on the back straight, inside lane (lateral -5, 4 wide), no air box (the `rest: pickup count` scenario).
+- **Geometry** `src/track/Ramps.ts`: one static convex hull per ramp in GROUND, `markRampBody` (road + ramp), base sunk
+  12 cm, visuals (StandardMaterial sides and hazard strips; the top takes the road's PBR material in `dressTrack`) only
+  when not `lite`. `Track.rampFrames` (index-aligned with `ramps`) carries each ramp's rigid frame at the lip;
+  `rampTopHeight(frame, x, z)` feeds `heightAt` (agrees with a Havok ray within 0.01 cm).
+- **Flight maths** `src/track/rampFlight.ts` (pure, g = 14): `rampFlight`, `airBoxPlacement` (apex of the chassis centre
+  at design speed, at least `TUNING.ramps.airBoxMinHeight` 1.5 m up so a car on the road never takes it),
+  `airBoxSpeedBand`, `landingZone`, `rampFlightZone` (run-up start to lip + 1.15 x landing at 1.3 x design: real cars
+  fly 6-9% past the point-mass model). Air triggers are `TUNING.ramps.airTriggerHeight` 4 m tall, so the take-off band
+  through the box is wide (about 40-50 km/h up to top speed for every class).
+- **Car in the air** `TUNING.car.air` (`RaycastVehicle.airControl`, only with no wheel grounded): a PD controller turns
+  the up axis toward the last non-ramp road normal (stiffness 22, damping 8, cap 9 rad/s^2, x the body's inertia),
+  capped yaw from the steer after 0.4 s in the air (0.6 rad/s target); no drive, brake, grip or boost. Off during a
+  missile knock grace. Touchdown pitch is within about 1 deg at design speed.
+- **Landing grace** (`CarHealth.rampAir` / `rampGraceLeft`, pure `rampGraceHp`): after leaving a ramp, a landing with
+  crash dv <= `landingGraceDv` 8.3 m/s on the road costs nothing (design-speed landings are 2.0-3.4, 1.3 x 2.9-6.4);
+  more, off the road, or a chassis hit with no wheel down pays full damage. In `HealthState`, not on the wire.
+- **Gates**: generated gates shift out of `rampFlightZones` (none needed to on the current maps).
+- **AI**: see `docs/AI.md` (Ramps).
+- **Checks**: `unit:` ramp flight maths, air box speed bands (per class), landing zones (no gate, pad, row, single or
+  other ramp inside; straight, flat or downhill; kickers on >= 120 m straights), ramp heights vs colliders; `handling:
+  <class> air control`; `ramps:` (every map x ramp x class: design speed lands upright on the road with no damage and
+  takes the box; 60%, 1.3x, edge and angled launches never wreck; determinism; no pickup from the road);
+  `scenarios/offline/ramp-kicker.json`, `ramp-table.json`. Probes: `scripts/probes/rampLaunch.ts <map> <factor>`.
+- **For the city set pieces (WP5/WP6)**: ramps are map data, so a drawbridge jump is a full-width `kicker` (width =
+  road width - 2 m, the `placements on the road` check keeps 1 m each side) with its landing zone over the canal: the
+  unit check wants the landing zone straight and flat/downhill, and the far bank must be at or below the lip-line
+  (a channel under a bridge deck is fine; the flight is computed against the road frame, not the water). The
+  expressway table is a `table` at the end of the elevated section. A full-width ramp is on the racing line by
+  construction: the AI then takes it at speed (no braking into it, minimum speed over it). If the landing must
+  climb, extend `landingZone` with an uphill grade first (`rampFlight` accepts `downGrade`, negative = uphill).
+
 - **Geometry** (`src/track/Ramps.ts`, built by `TrackBuilder`):
   - A wedge (kicker) or a table aligned with the road frame at `distance`.
   - Static collider in GROUND, marked as road, so it counts as asphalt.

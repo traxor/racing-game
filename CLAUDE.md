@@ -60,6 +60,13 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   sim` `ai:` suites check pace per class/map, difficulty bands, clean laps, human-likeness (steer rate, straight-line
   chatter, lap spread; combat on), recovery, damaged cars, combat, 8-bot pack races (contacts, jams of 3+ cars, overtakes, other
   grid seeds, determinism) and `perf:` bot cost (<= 1 ms per bot per tick, measured ~0.02).
+- **Ramps (WP3, `track/Ramps.ts`, `track/rampFlight.ts`):** kickers and tables as map data (`MapDefinition.ramps`):
+  static GROUND colliders marked as road + ramp, ramp tops in `heightAt`, air boxes at the design-speed apex
+  (`airBox`, appended after the item rows), generated gates shifted out of flight zones. In the air (`TUNING.car.air`)
+  cars self-level toward the road and keep only a little yaw; a landing after a ramp within `landingGraceDv` costs no
+  damage. Bots avoid ramps off their line and take them for the air box (`docs/AI.md`). Pinewood: kicker (air box) and
+  table; Canyon: half-width kicker (air box); oval: one test kicker. `npm run sim` checks it (`ramps:`, `unit:` ramp
+  suites, `handling: <class> air control`).
 - **Open run-off:** no track walls; grass is drivable but slower, trees/rocks are solid, an invisible boundary wall
   surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
 - **Damage:** HP pool (crashes, missiles, deep water) plus per-part damage (4 wheels, front, rear, engine:
@@ -79,7 +86,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings) and
-`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps, city maps, night lighting).
+`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps done; city maps, night lighting).
 
 ## Stack
 - **Babylon.js 9** (`@babylonjs/core`, `gui`, `loaders`), ES module imports
@@ -126,7 +133,8 @@ src/
                           testOval, pinewoodRidge, sunsetCanyon, cityTest (dev map `?map=city-test`), index (registry:
                           MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or
-                          city curbs, bridges, colliders), taperMarks (width tapers for the road chevrons), Terrain (heightfield, canal channels), RoadSurface (paved
+                          city curbs, bridges, colliders), Ramps (jump ramp colliders + visuals), rampFlight (pure flight
+                          maths, air boxes, landing/flight zones), taperMarks (width tapers for the road chevrons), Terrain (heightfield, canal channels), RoadSurface (paved
                           areas with holes), Boundary, Checkpoints, Obstacles, City (city maps: buildings as box
                           obstacles, blockades where the boundary cuts a side street, street stubs, props; pure)
   scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
@@ -150,7 +158,7 @@ src/
   ui/sandbox/             sandbox panel (DOM view over app/SandboxController)
   input/Input.ts          keyboard + gamepad mapping
   config/tuning.ts        handling/gameplay numbers (map layouts live in maps/)
-  debug/                  scenarios (+ headless runner), carScenarios (cars:/balance:), handlingScenarios (handling:), balanceMath (damage-source cost model), jamTracker (pack-race jam metric), unitChecks*, weaponScenarios (weapons:),
+  debug/                  scenarios (+ headless runner), carScenarios (cars:/balance:), handlingScenarios (handling:), rampScenarios (ramps:), balanceMath (damage-source cost model), jamTracker (pack-race jam metric), unitChecks*, weaponScenarios (weapons:),
                           smoothness, lifecycle (leak checks), netScenarios, benchmark, aiScenarios/aiCombatScenarios/aiRecoveryScenarios (ai:, perf:)
   sandbox/                scenario file contract, ScenarioRunner, offline/online targets, library (scenarios/*.json)
 scenarios/{offline,online}/  saved sandbox scenarios (JSON), run by sim / netsim
