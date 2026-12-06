@@ -1288,6 +1288,36 @@ Object.assign(scenarios, {
   canyonSolidRock: { map: CANYON, run: solidTree(CANYON) },
   pinewoodWater: { map: PINE, run: lakeWreck(PINE) },
 
+  // Item rows (docs/PLAN-v3-maps.md WP2): every row box exists, and one pass through a row grants one item, also for
+  // a car straddling two boxes (TUNING.pickup.rowLockout).
+  pinewoodItemRow: {
+    map: PINE,
+    run(d: DebugApi, r: Recorder) {
+      const m = getMap(PINE)!;
+      const rows = m.itemRows ?? [];
+      const singles = m.pickups.length;
+      r.equal("box count = singles + row boxes", d.snapshot().pickups.length, singles + rows.reduce((a, x) => a + x.count, 0));
+      const row = rows[0]!;
+      const gap = row.spacing ?? T.pickup.rowSpacing;
+      const first = -((row.count - 1) / 2) * gap;
+      const held = (x: DebugSnapshot): number =>
+        [x.player.loadout.roof, x.player.loadout.front, x.player.loadout.rear].filter((v) => v !== null).length;
+      // on a box, between two boxes (straddling), on the next box
+      for (const lat of [first, first + gap / 2, first + gap]) {
+        d.reset();
+        const st = d.track().spotAt(row.distance - 25, lat);
+        d.teleport(st.position.x, st.position.z, st.heading, 15);
+        d.setInput({ throttle: 0.3 });
+        const s = run(d, 3);
+        const taken = s.pickups.slice(singles, singles + row.count).filter((p) => !p.active).length;
+        r.equal(`lateral ${lat.toFixed(1)}: one box of the row taken`, taken, 1);
+        r.equal(`lateral ${lat.toFixed(1)}: one item held`, held(s), 1);
+      }
+      d.setInput({});
+      d.reset();
+    },
+  },
+
   // Driving over the bridge deck: the car stays on the deck (well above the road below).
   pinewoodBridgeDeck: {
     map: PINE,

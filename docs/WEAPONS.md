@@ -292,6 +292,33 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
      0.029 ms mean per bot per tick (p99 0.18 ms; limit 1 ms), whole sim tick 0.47 ms mean (budget 16.7 ms).
    - **Docs:** `docs/PLAN.md` tick order rewritten to what `RaceSession.tick` does, `docs/AI.md`, CLAUDE.md status.
 
+## Item rows (docs/PLAN-v3-maps.md WP2)
+
+- **Density:** besides single boxes, maps place `itemRows` (3-5 boxes across the road, `TUNING.pickup.rowSpacing` 3.2 m
+  apart), about one row every 350-450 m. Pinewood Ridge: 7 rows + 5 singles = 30 boxes (was 3); Sunset Canyon: 8 rows +
+  3 singles = 33 (was 3); the test oval keeps its single box (the slice scenarios count it). A row is expanded into
+  `track.pickupSpots`, so bots, the protocol (`pickups: boolean[]`) and the minimap see a flat list.
+- **One item per pass:** a car straddling two boxes of a row overlaps both triggers; after a pickup the same car takes
+  no other box for `TUNING.pickup.rowLockout` (0.8 s), so one pass through a row gives one item.
+- **Bots:** `Combat` treats spots within `TUNING.ai.combat.rowTieM` (4 m) along the road as one row and keeps the box
+  nearest its current aim, so it takes the cheapest box and does not flip sides. Boxes in bends tighter than
+  `boxCurvature` are still skipped (a bot driving its line through such a row usually takes one anyway).
+- **Balance run** (8 AI bots, 3 laps; `ai: pack race`, seeds 4242 / 3 / 4). Before the rows (seed 4242): Pinewood 6
+  items picked, 1 wreck; Canyon 7 picked, 1 wreck. With the rows:
+
+  | Map | Items picked | Shots fired | Wrecks (weapon) | Car-contact wrecks |
+  |---|---|---|---|---|
+  | Pinewood Ridge | 29 / 40 / 28 | 33 / 48 / 28 | 5 / 4 / 4 | 0 |
+  | Sunset Canyon | 28 / 33 / 36 | 23 / 49 / 48 | 5 / 6 / 4 | 0 |
+
+  Wrecks went from about 1 to about 5 per race (0.6 per car per race), all from weapons. Most of the damage is Gatling
+  rounds and Darts/Hornet rockets, not the Seeker. `TUNING.weapons` is unchanged, for two reasons. The `balance:`
+  expected-cost model was designed for about 4 attacks per car per lap, and the rows bring the bots to about 1.5, so
+  the old 3-box maps were item-starved against the design. Also, two candidate tunes did not move wrecks beyond the
+  race-to-race noise: weight moved from the Seeker to Darts (share-neutral; it also breaks `unit: weapons item roll`,
+  which keeps Darts flat), and Gatling 0.9 -> 0.6, Darts 15 -> 11, Hornet 7 -> 5 HP (6 / 7 and 4 / 5 wrecks on two
+  seeds). Next levers if playtests find races too wreck-heavy: `TUNING.pickup.respawnTime` (4 s), then Gatling damage.
+
 ## Decisions
 
 - **Item boxes only.** Every weapon and addon is a random item from a box on the track; no garage loadout.

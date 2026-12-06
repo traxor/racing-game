@@ -386,6 +386,7 @@ export const TUNING = {
     respawnTime: 4, // [spec]
     spinSpeed: 1.2,
     rowSpacing: 3.2, // m between neighbouring boxes of an item row (MapDefinition.itemRows)
+    rowLockout: 0.8, // s after a pickup in which the same car takes no other box (one item per pass through a row)
   },
 
   /** Jump ramps (MapDefinition.ramps, docs/PLAN-v3-maps.md WP3). */
@@ -781,6 +782,7 @@ export const TUNING = {
       passedM: 4, // m past a box that its offset is kept (the trigger is a few metres long)
       boxDetourM: [2.5, 6.5], // m of lateral move a box is worth, at aggression 0 and 1 (the racing line sits 3-6 m off the middle on the straights, so a smaller limit would never allow a box)
       boxCurvature: 0.005, // 1/m: a box in a bend tighter than this is skipped
+      rowTieM: 4, // m: spots this close along the road are one item row; the box nearest the current aim wins
       padDetourM: [3, 6.5], // m of lateral move a boost pad is worth, at aggression 0 and 1
       padRoadMarginM: 1.2, // m: the pad's centre must be this far inside the road edge
       padBrakeSkipM: 80, // m: a pad this close before a big braking zone is skipped (the boost would overshoot it)

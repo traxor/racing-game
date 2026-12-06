@@ -2,7 +2,7 @@
 // elevation (+-10 m), canyon walls rising beyond the barriers, dead trees, shrubs and many rocks.
 import { buildRoad, roadLength } from "./roadDsl";
 import type { BankSection, RoadSegment, RoadSpec } from "./roadDsl";
-import type { MapDefinition, TrackPlacement } from "./types";
+import type { ItemRow, MapDefinition, TrackPlacement } from "./types";
 
 const SEGMENTS: RoadSegment[] = [
   { straight: 380 }, // 0: main straight (the start line is on it, the closing straight joins it)
@@ -97,6 +97,13 @@ const lapOf = (p: TrackPlacement): TrackPlacement => ({
   distance: (((p.distance - LAP0) % LENGTH) + LENGTH) % LENGTH,
 });
 
+/** An item row at DSL arc length s. */
+const row = (s: number, count: number, spacing?: number): ItemRow => ({
+  distance: (((s - LAP0) % LENGTH) + LENGTH) % LENGTH,
+  count,
+  spacing,
+});
+
 export const SUNSET_CANYON: MapDefinition = {
   id: "sunset-canyon",
   name: "Sunset Canyon",
@@ -108,6 +115,17 @@ export const SUNSET_CANYON: MapDefinition = {
   spawn: { distance: LENGTH - 5, lateral: 0 },
   dummies: [lapOf(onSegment(0, 0.5, 4.5)), lapOf(onSegment(10, 0.25, 4)), lapOf(onSegment(10, 0.75, -4))],
   pickups: [lapOf(onSegment(0, 0.6, 0)), lapOf(onSegment(10, 0.5, 2)), lapOf(onSegment(20, 0.5, -2))],
+  // one row every ~300-500 m (docs/PLAN-v3-maps.md WP2); |lateral| <= 4.5 outside the straights
+  itemRows: [
+    row(400, 3), // turn-in of the first sweeper
+    row(800, 4, 2.8), // short straight between sweepers
+    row(1200, 3), // mid sweeper
+    row(1560, 4), // start of the back straight
+    row(2000, 5), // end of the back straight
+    row(2300, 3), // long fast kink
+    row(2640, 4), // straight 14
+    row(3170, 4), // straight 18, before the last sweeper
+  ],
   boostPads: [lapOf(onSegment(0, 0.8)), lapOf(onSegment(10, 0.12))],
   barriers: false,
   // narrow: the canyon walls rise from 14 m off the road; you can run up their foot but not climb out

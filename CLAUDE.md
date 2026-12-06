@@ -22,7 +22,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   each class's role (`cars:`) and the balance (`balance:` clean-lap spread ≤ 5% per map, an expected-cost under-fire
   model, no class dominating another); class and paint are saved in settings, chosen per player online, and per
   racer in sandbox scenarios.
-- **Weapons (weapons v3, complete, `docs/WEAPONS.md`):** item boxes roll from a 12-item roster weighted by race position
+- **Weapons (weapons v3, complete, `docs/WEAPONS.md`):** item boxes (single boxes plus **item rows** of 3-5 across the
+  road, about one row every 350-450 m on Pinewood and Canyon, `MapDefinition.itemRows`; one pass through a row gives one
+  item, `TUNING.pickup.rowLockout`; all boxes draw as thin instances of one mesh) roll from a 12-item roster weighted by race position
   (`TUNING.weapons.roll`: the leader rolls ~61% defensive, the last car ~66% offensive; shares in docs/WEAPONS.md). Cars carry
   items on three visible mounts and drive them with **Primary fire** (E/F/Ctrl, pad X: roof), **Secondary fire** (Q, pad B/LB:
   rear) and **Look back** (C, pad RB, held: rear camera, roof weapons aim backward). Roof: **Seeker** (homing), **Darts** (3
