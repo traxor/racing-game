@@ -135,6 +135,10 @@ export interface NetCar {
   dm: number[];
   /** The loadout, compact (see NetLoadout). */
   ld: NetLoadout;
+  /** Gatling firing at a car: that car's racer index (flags CAR_FLAG_FIRING set); absent = along the nose / tail. */
+  gt?: number;
+  /** Gatling heat in percent, integer 0..100 (only while a gatling is mounted; drives the HUD bar). */
+  gh?: number;
 }
 
 /**
@@ -187,6 +191,12 @@ export const CAR_FLAG_BOOSTING = 1;
 export const CAR_FLAG_DRIFTING = 2;
 export const CAR_FLAG_BRAKING = 4;
 export const CAR_FLAG_WRECKED = 8;
+/** The roof gatling is firing (rounds are not replicated: clients draw tracers and the muzzle flash from this). */
+export const CAR_FLAG_FIRING = 16;
+/** The gatling aims backward (Look back held). */
+export const CAR_FLAG_AIMBACK = 32;
+/** The gatling is overheated (HUD flash). */
+export const CAR_FLAG_OVERHEAT = 64;
 
 /** Per racer race progress, every snapshot (what the HUD/minimap need continuously). */
 export interface NetRacerLive {
@@ -224,7 +234,9 @@ export type NetEvent =
       /** Blast size relative to the Seeker's (absent = 1): darts and hornets are smaller. */
       s?: number;
     }
-  | { type: "flare"; tick: number; car: number };
+  | { type: "flare"; tick: number; car: number }
+  /** Gatling rounds that struck something since the previous snapshot, batched: [x, y, z, kind] with kind 1 = a car, 0 = ground or scenery. */
+  | { type: "bulletHit"; tick: number; h: [number, number, number, 0 | 1][] };
 
 export interface NetSnapshot {
   type: "snapshot";

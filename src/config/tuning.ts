@@ -416,6 +416,7 @@ export const TUNING = {
       tailgunner: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 },
       hornet: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 },
       flares: { slot: "rear", button: "secondary", charges: 2, maxCharges: 2 },
+      gatling: { slot: "roof", button: "primary", charges: 80, maxCharges: 120 }, // charges = rounds
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -427,6 +428,7 @@ export const TUNING = {
       tailgunner: [1.6, 0.4],
       hornet: [0.5, 1.6],
       flares: [1.5, 0.7],
+      gatling: [0.8, 1.2], // mid-pack favoured over the leader, a little more for the chasers
     },
     // Dart rockets: unguided, along the nose (backward with Look back), small blast, proximity fuse.
     darts: {
@@ -482,6 +484,28 @@ export const TUNING = {
       splashFactor: 0.3,
       spawnAhead: 2.4,
       fxScale: 0.3,
+    },
+    // Gatling cannon (src/weapons/gatling.ts): hold Primary; spin-up, then `roundsPerS` hitscan rounds with spread. An
+    // auto-aim turret picks the nearest car in a cone ahead (behind with Look back) with line of sight and slews to it.
+    // Heat rises per round and falls when not firing; at 1 the gun locks until it has cooled to `unlockHeat`.
+    gatling: {
+      spinUpS: 0.3, // s from the press to the first round
+      spinDownS: 0.5, // s for the barrels to stop once the button is released (presentation and the next spin-up)
+      roundsPerS: 20, // one round every 3 ticks at 60 Hz
+      range: 90, // m: target pick and the ray length
+      coneDeg: 25, // half-angle of the auto-aim cone around the nose (or tail)
+      slewRate: 5, // rad/s: how fast the turret turns toward its aim
+      spreadDeg: 0.4, // half-angle of the random cone of one round
+      hp: 0.9, // damage of a hit (before shields and armour)
+      partGain: 1.2, // part damage gain (crashes: 1.6)
+      impulse: 45, // N*s on the struck car, along the ray (a nudge, no knock-up)
+      heatPerRound: 1 / 60, // 60 rounds (3 s of fire) from cold to the limit
+      coolPerS: 0.4, // heat lost per second while not firing
+      unlockHeat: 0.4, // an overheated gun fires again once it has cooled to this
+      muzzleAhead: 0.9, // m: the muzzle is this far ahead of the turret axis along its aim
+      tracerEvery: 2, // every 2nd round draws a tracer
+      tracerSpeed: 260, // m/s (presentation)
+      muzzleLifeS: 0.05, // s a muzzle flash stays lit after a round
     },
     // Flares: break the lock of every homing projectile aimed at the owner; the projectile veers off by deflectDeg.
     flares: {
@@ -678,6 +702,10 @@ export const TUNING = {
       hornetMinTargets: 2, // cars locked at once that make the swarm worth firing (one car: after itemPatienceS)
       flareRangeM: [20, 60], // m: a homing projectile aimed at the bot this close is answered with flares, at aggression 0 and 1 (easy is late, expert early)
       flareCooldownS: 1, // s between two flare presses
+      gatlingStartDelayS: [0.5, 0.15], // s a target must stay in the cone before the bot holds Primary, at aggression 0 and 1 (easy starts late)
+      gatlingKeepS: [0.2, 1], // s the bot keeps holding after the target left the cone, at aggression 0 and 1 (easy stops early)
+      gatlingRangeM: [45, 85], // m: the bot opens fire at a car this close, at aggression 0 and 1 (the gun reaches 90)
+      gatlingHeatStop: 0.97, // the bot releases above this heat (before the lock), so it never rides the overheat
     },
     // Recovery (src/ai/Recovery.ts): rejoin, unstuck, wrong way, flipped, wrecked, missed gate, water. Times are sim s.
     recovery: {

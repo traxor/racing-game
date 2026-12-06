@@ -35,12 +35,13 @@ async function withScene<T>(
   ctx: Ctx,
   n: number,
   fn: (s: Scene) => T | Promise<T>,
+  mapId = "test-oval",
 ): Promise<T> {
   const racers: RacerSpec[] = [];
   for (let i = 0; i < n; i++) racers.push({ name: `r${i}`, control: "external", carClass: "striker" });
   const session = await RaceSession.create({
     engine: ctx.engine,
-    map: getMap("test-oval")!,
+    map: getMap(mapId)!,
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
@@ -94,6 +95,11 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:hornetSplits",
   "weapons:hornetNoLock",
   "weapons:flareBreaksLock",
+  "weapons:gatlingHitsAhead",
+  "weapons:gatlingBlockedByScenery",
+  "weapons:gatlingRearWithLookBack",
+  "weapons:gatlingOverheat",
+  "weapons:gatlingNoOwnerHit",
   "weapons:determinismAll",
 ];
 
@@ -105,7 +111,7 @@ function fingerprint(d: DebugApi, cars: number): string {
   const out: unknown[] = [];
   for (let i = 0; i < cars; i++) {
     const c = s.racers[i]!;
-    out.push([c.pos.map((x) => Math.round(x * 1000)), c.health, c.hitCount, c.loadout.roof?.charges ?? -1, c.loadout.rear?.charges ?? -1, c.wrecked]);
+    out.push([c.pos.map((x) => Math.round(x * 1000)), c.health, c.hitCount, c.loadout.roof?.charges ?? -1, c.loadout.rear?.charges ?? -1, c.loadout.roof?.heat ?? -1, c.wrecked]);
   }
   out.push(s.weapons);
   return JSON.stringify(out);
@@ -291,15 +297,159 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     });
   });
 
+  // The gatling: hold Primary at a car in the cone; each hit costs 0.9 HP and each round one charge. Nothing else is hit.
+  await run("weapons:gatlingHitsAhead", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      place(0, 0, 0);
+      place(1, 60, 0);
+      d.advance(0.5);
+      d.giveItemTo(0, "gatling");
+      const rounds = (): number => D.items.gatling.charges - (session.racers[0]!.loadout.roof?.charges ?? 0);
+      d.setRacerInput(0, { useItem: true });
+      d.advance(0.2);
+      r.equal("no round inside the spin-up (0.3 s)", rounds(), 0);
+      d.advance(1.0);
+      d.setRacerInput(0, null);
+      const fired = rounds();
+      const hit = hits(d, 1);
+      r.range("rounds fired in 1.2 s of hold (0.9 s at 20 per second)", fired, 16, 20);
+      r.ok("nearly every round hit the car in the cone", hit >= fired - 2 && hit <= fired, String(hit), `${fired - 2} .. ${fired}`);
+      r.range("HP lost = hits x 0.9", MAXHP - hp(d, 1), hit * D.gatling.hp * 0.98, hit * D.gatling.hp * 1.02 + 0.05);
+      r.equal("the slot keeps the gatling with the rounds left", session.racers[0]!.loadout.roof?.charges, D.items.gatling.charges - fired);
+      const parts = d.snapshot().racers[1]!.damage;
+      r.ok("the rear (the side the rounds came from) took part damage", parts.rear > 0 && parts.front === 0);
+      r.ok("the car is not wrecked or flipped by the nudges", !d.snapshot().racers[1]!.wrecked);
+      r.equal("the shooter is not hit", hits(d, 0), 0);
+      // released: the barrels spin down, nothing more is fired
+      d.advance(1);
+      r.equal("no more rounds after the release", D.items.gatling.charges - (session.racers[0]!.loadout.roof?.charges ?? 0), fired);
+    });
+  });
+
+  // A tree between the shooter and the car: the rounds hit the world, the car takes nothing. Pinewood Ridge has trunks.
+  await run("weapons:gatlingBlockedByScenery", async (r) => {
+    await withScene(
+      ctx,
+      2,
+      ({ d, session }) => {
+        const track = session.track;
+        // the thickest trunk within 25 m of the road (a thin one lets some of the spread rounds slip past)
+        let trunk: (typeof track.obstacles)[number] | undefined;
+        for (const o of track.obstacles) {
+          if (o.length !== undefined || o.halfAlong !== undefined || o.height < 2.5) continue;
+          if (Math.abs(track.nearest({ x: o.x, y: o.y, z: o.z } as never).lateral) >= 25) continue;
+          if (!trunk || o.radius > trunk.radius) trunk = o;
+        }
+        r.ok("a trunk near the road exists on the map", trunk !== undefined);
+        if (!trunk) return;
+        // shooter 14 m before the trunk on the x axis, the car 14 m behind it, on one line through the trunk's centre
+        const heading = Math.PI / 2; // +x
+        d.teleportCar(0, trunk.x - 14, trunk.z, heading, 0);
+        d.teleportCar(1, trunk.x + 14, trunk.z, heading, 0);
+        d.advance(0.8);
+        d.giveItemTo(0, "gatling");
+        session.captureNet(); // drain earlier events
+        const before = hp(d, 1);
+        d.setRacerInput(0, { useItem: true });
+        d.advance(1.5);
+        d.setRacerInput(0, null);
+        const spent = D.items.gatling.charges - (session.racers[0]!.loadout.roof?.charges ?? 0);
+        r.range("the gun fired", spent, 15, 30);
+        r.equal("the car behind the trunk was not hit", hits(d, 1), 0);
+        r.equal("its health is untouched", hp(d, 1), before);
+        const ev = session.captureNet().events.filter((e) => e.type === "bulletHit");
+        const batch = ev.flatMap((e) => (e.type === "bulletHit" ? e.h : []));
+        r.ok("rounds struck the world (ground / scenery hits reported)", batch.length > 0 && batch.every((h) => h[3] === 0), String(batch.length), "> 0, none on a car");
+      },
+      "pinewood-ridge",
+    );
+  });
+
+  // Look back aims the turret at the car behind (a slew of 180 degrees first), and not at the one ahead.
+  await run("weapons:gatlingRearWithLookBack", async (r) => {
+    await withScene(ctx, 3, ({ d, place, session }) => {
+      place(0, 0, 0);
+      place(1, -40, 0); // behind
+      place(2, 40, 0); // ahead
+      d.advance(0.5);
+      d.giveItemTo(0, "gatling");
+      d.setRacerInput(0, { useItem: true });
+      d.advance(1.5);
+      const aheadOnly = hits(d, 2);
+      r.ok("without Look back it shoots the car ahead", aheadOnly > 0 && hits(d, 1) === 0, `${aheadOnly} / ${hits(d, 1)}`, "> 0 / 0");
+      d.setRacerInput(0, { useItem: true, lookBack: true });
+      d.advance(2);
+      d.setRacerInput(0, null);
+      r.ok("with Look back the car behind takes hits", hits(d, 1) >= 8, String(hits(d, 1)), ">= 8");
+      r.equal("the car ahead takes no more", hits(d, 2), aheadOnly);
+      r.range("the turret ended pointing backward", Math.abs(session.racers[0]!.gun.yaw), 2.9, Math.PI + 1e-6);
+      r.equal("the shooter is not hit", hits(d, 0), 0);
+    });
+  });
+
+  // Firing stops at the heat limit; once released and cooled it fires again.
+  await run("weapons:gatlingOverheat", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      place(0, 0, 0);
+      place(1, 70, 0);
+      d.advance(0.5);
+      d.giveItemTo(0, "gatling");
+      const car = session.racers[0]!;
+      car.loadout.roof!.charges = D.items.gatling.maxCharges; // more rounds than the heat allows
+      const rounds = (): number => D.items.gatling.maxCharges - (car.loadout.roof?.charges ?? 0);
+      d.setRacerInput(0, { useItem: true });
+      d.advance(D.gatling.spinUpS + 2.5);
+      r.ok("still firing before the limit", !car.gun.locked && car.gun.firing);
+      r.range("heat is high", car.loadout.roof!.heat, 0.7, 1);
+      d.advance(1.5);
+      r.ok("overheated: locked, not firing", car.gun.locked && !car.gun.firing);
+      const atLock = rounds();
+      r.range("rounds until the lock = about 1 / heatPerRound", atLock, 1 / D.gatling.heatPerRound - 2, 1 / D.gatling.heatPerRound + 2);
+      d.advance(0.5);
+      r.equal("no rounds while locked", rounds(), atLock);
+      d.setRacerInput(0, null);
+      d.advance(2);
+      r.ok("cooled below the unlock level and unlocked", !car.gun.locked && car.loadout.roof!.heat <= D.gatling.unlockHeat + 1e-6, String(car.loadout.roof!.heat), `<= ${D.gatling.unlockHeat}`);
+      d.setRacerInput(0, { useItem: true });
+      d.advance(D.gatling.spinUpS + 0.6);
+      d.setRacerInput(0, null);
+      r.ok("it fires again after cooling", rounds() > atLock + 5, String(rounds()), `> ${atLock + 5}`);
+    });
+  });
+
+  // The owner is never hit: cars on both sides, turret turning between them, the shooter's health stays full.
+  await run("weapons:gatlingNoOwnerHit", async (r) => {
+    await withScene(ctx, 3, ({ d, place, session }) => {
+      place(0, 0, 0);
+      place(1, 8, 0); // very close ahead
+      place(2, -8, 0); // very close behind
+      d.advance(0.5);
+      d.giveItemTo(0, "gatling");
+      d.setRacerInput(0, { useItem: true });
+      d.advance(1.2);
+      d.setRacerInput(0, { useItem: true, lookBack: true });
+      d.advance(1.2);
+      d.setRacerInput(0, null);
+      r.ok("it did shoot", hits(d, 1) > 0 && hits(d, 2) > 0, `${hits(d, 1)} / ${hits(d, 2)}`, "both > 0");
+      r.equal("the shooter was never hit", hits(d, 0), 0);
+      r.equal("its health is full", hp(d, 0), MAXHP);
+      r.ok("no part damage on the shooter", Object.values(d.snapshot().racers[0]!.damage).every((x) => x === 0));
+      void session;
+    });
+  });
+
   // Every missile item fired in one scene, twice from a fresh session: identical end state.
   await run("weapons:determinismAll", async (r) => {
     const once = (): Promise<string> =>
-      withScene(ctx, 4, ({ d, place }) => {
+      withScene(ctx, 5, ({ d, place }) => {
         place(0, 0, -6);
         place(1, 20, 5);
         place(2, 45, -3);
         place(3, 70, 6);
+        place(4, -30, 0);
         d.advance(0.5);
+        d.giveItemTo(4, "gatling");
+        d.setRacerInput(4, { useItem: true });
         d.giveItemTo(0, "missile");
         d.giveItemTo(1, "tailgunner");
         d.giveItemTo(2, "darts");
@@ -310,7 +460,7 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
         d.advance(0.4);
         for (const i of [0, 1, 3]) d.pressUseItem(i, "primary");
         d.advance(4);
-        return fingerprint(d, 4);
+        return fingerprint(d, 5);
       });
     const a = await once();
     const b = await once();

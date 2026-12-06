@@ -8,6 +8,7 @@ import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
 import { pressDarts } from "../weapons/Darts";
 import { pressFlares } from "../weapons/flares";
+import { gatlingTick, resetGun } from "../weapons/gatling";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
 import { rollWeight } from "../weapons/rollWeights";
@@ -81,6 +82,25 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     weight: (pos, total) => rollWeight("flares", pos, total),
     onPress: (ctx, owner, item) => pressFlares(ctx, owner, item),
   }),
+  // Gatling cannon: hold Primary; the trigger, aim and rounds all run in `tick` (weapons/gatling.ts), the press and the
+  // hold only say "the button is down this tick". It uses no charge on the press: charges are rounds.
+  gatling: def("gatling", "Gatling", "#ff9a3a", {
+    weight: (pos, total) => rollWeight("gatling", pos, total),
+    onPress(_ctx, owner) {
+      owner.gun.held = true;
+      return false;
+    },
+    onHold(_ctx, owner) {
+      owner.gun.held = true;
+    },
+    tick(ctx, owner, item, dt) {
+      gatlingTick(ctx, owner, item, dt);
+      if (item.charges <= 0 && owner.loadout.roof === item) {
+        owner.loadout.roof = null;
+        resetGun(owner.gun);
+      }
+    },
+  }),
 };
 
 /** The item the box gives `car`, or null when nothing fits (full loadout). Consumes one rng draw when it rolls. */
@@ -119,6 +139,7 @@ export function routeItemInput(
   dt: number,
 ): void {
   const aim: Aim = input.lookBack ? "back" : "front";
+  car.lookBackHeld = input.lookBack;
   const buttons: [ItemButton, boolean, boolean][] = [
     ["primary", input.useItem, edges.primary],
     ["secondary", input.useSecondary, edges.secondary],
@@ -154,4 +175,5 @@ export function tickItems(ctx: GameContext, car: Car, dt: number): void {
       if (item.ttl <= 0) car.loadout[slot] = null;
     }
   }
+  if (car.loadout.roof?.id !== "gatling") resetGun(car.gun); // no gatling mounted: nothing spins, nothing aims
 }

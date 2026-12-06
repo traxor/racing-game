@@ -60,11 +60,12 @@ dummy or a wreck. Every shot is a real press (`pressTicks` ticks down, then up),
 | Darts | a car on the nose line: within `dartConeDeg` of the heading and `dartRangeM`; one shot per `weapons.darts.cooldown`, the next shot needs no new reaction while the car stays on the nose |
 | Tail-gunner | the rear lock finds a car within `tailRangeM` behind (reaction time only) |
 | Hornet | `hornetLockTargets` finds >= `hornetMinTargets` cars at once, or one car after `itemPatienceS` |
+| Gatling (hold Primary) | `gatlingTarget` (the turret's own pick: nearest car in the 25 degree cone ahead, with line of sight through the session's `WorldView.los`, the same physics ray the weapon uses) inside `gatlingRangeM` (lerp by `aggression`: easy 45 m, expert 85 m, once firing the gun's 90 m). The target must stay in the cone for max(reaction, `gatlingStartDelayS`: easy 0.5 s, expert 0.15 s); the bot then holds Primary and keeps holding `gatlingKeepS` after the target left (easy 0.2 s, expert 1 s, so easy bots stop early). It lets go at `gatlingHeatStop` heat (or the lock) and starts again once heat <= 0.7. Never at dummies or wrecks. It never uses Look back. `counts.gunTicks` = ticks held |
 | Flares (rear, Secondary) | a homing projectile aimed at the bot (`WorldView.mTarget`, Seekers, Tail-gunner missiles and Hornets alike) is approaching and closer than `flareRangeM` (lerp by `aggression`: easy 30 m, expert 56 m) for the reaction time; one press per `flareCooldownS` |
 
 Easy bots are late by construction (small range, 380 ms reaction): they usually press after the missile has passed the point
 where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg`, `tailRangeM`, `rearSeekerRangeM`,
-`hornetMinTargets`, `flareRangeM`, `flareCooldownS`) and the difficulty rows (`reactionMs`, `aggression`, `itemPatienceS`).
+`hornetMinTargets`, `flareRangeM`, `flareCooldownS`, `gatlingStartDelayS`, `gatlingKeepS`, `gatlingRangeM`, `gatlingHeatStop`) and the difficulty rows (`reactionMs`, `aggression`, `itemPatienceS`).
 `Combat.counts.byItem` (presses per item), `counts.backward` and `counts.flares` are what the `ai:` scenarios read.
 
 ## Checks
@@ -80,7 +81,7 @@ where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg
 | `ai: idle car on the grid` | one parked external car + 3 hard bots, 24 grid seeds on the oval (every one that used to jam) + 8 on Pinewood, started with the countdown like the server: every bot > 40 km/h at 8 s, no contact, no wreck |
 | `ai: combat`, `lone bot takes boxes and pads` | fires only with a lock (never at dummies or wrecks), boxes and pads taken |
 | `ai: pack race ...` (4 variants) | 8 bots: finish, contacts, pile-ups, overtakes, other grid seeds, items off control, determinism |
-| `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each missile item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
+| `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each roof item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet, Gatling: presses, hold ticks and hits all > 0); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
 | `perf: bot cost` | mean ms per bot per tick (fails above 1 ms; ~0.02 measured) |
 
 The pace, band, damage and clean-lap runs set `BotDriver.combatOff` so a box detour or a boost does not blur the lap

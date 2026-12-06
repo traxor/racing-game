@@ -15,6 +15,10 @@
 //     one shot per cooldown; Tail-gunner at the rear lock within tailRangeM; Hornet at >= 2 locked cars at once, or one
 //     after the patience; a Seeker with no lock ahead goes backward (Look back held while the button is down) at a car
 //     that has stayed close behind. Parked dummies and wrecks are never shot at.
+//   * Gatling (hold Primary): the bot looks for what the turret would pick (weapons/locks gatlingTarget, with the session's
+//     line-of-sight query) inside a difficulty-scaled range; once a target has stayed in the cone for a difficulty-scaled
+//     delay it holds the button, keeps holding for a difficulty-scaled time after the target left (easy stops early) and
+//     lets go at the heat limit, firing again once the gun has cooled. Dummies and wrecks are never shot at.
 //   * Flares (rear item, Secondary fire): when a homing projectile aimed at the bot is closer than a difficulty-scaled
 //     range for the reaction time (easy: late, expert: early), the bot presses Secondary.
 //   * Dodge: a missile homing on the bot, close and approaching, is answered by a late small sideways move (hard and
@@ -25,7 +29,7 @@ import { resolveCarSpec } from "../vehicle/CarClass";
 import type { Car } from "../vehicle/Car";
 import type { CarClassId } from "../vehicle/CarClass";
 import { canAcceptAny } from "../weapons/loadout";
-import { hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
+import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
 import { delayTicks } from "./HumanModel";
 import type { Traffic } from "./Perception";
@@ -97,7 +101,7 @@ export class Combat {
   /** What the bot is doing about items, for the debug view: nothing, holding an item, aiming at a lock, firing, dodging. */
   intent: CombatIntent = "none";
   /** Counters (tests and tuning read them). */
-  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0, backward: 0, flares: 0, byItem: {} as Record<string, number> };
+  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0, backward: 0, flares: 0, gunTicks: 0, byItem: {} as Record<string, number> };
   /** The car index fired at last (-1 = none yet). */
   lastTarget = -1;
 
@@ -109,6 +113,9 @@ export class Combat {
   private rearTicks = 0; // ticks a car has stayed in the backward Seeker's range
   private cooldownTicks = 0; // Darts: ticks until the next shot
   private heldTicks = 0;
+  private gunHold = false; // Primary held for the gatling
+  private gunSeen = 0; // ticks a target has stayed in the cone
+  private gunKeep = 0; // ticks left to keep holding after the target left
   private lockTicks = 0;
   private lostTicks = 0;
   private itemTarget = 0; // rate-limited wanted box / pad offset (m)
@@ -140,7 +147,7 @@ export class Combat {
 
   reset(skill: BotSkill, dt: number): void {
     this.setSkill(skill, dt);
-    this.counts.fired = this.counts.firedNoLock = this.counts.dodges = this.counts.backward = this.counts.flares = 0;
+    this.counts.fired = this.counts.firedNoLock = this.counts.dodges = this.counts.backward = this.counts.flares = this.counts.gunTicks = 0;
     this.counts.byItem = {};
     this.lastTarget = -1;
     this.forget();
@@ -148,6 +155,9 @@ export class Combat {
 
   /** Drops the decision state (a respawn or a recovery) but keeps the counters. */
   forget(): void {
+    this.gunHold = false;
+    this.gunSeen = 0;
+    this.gunKeep = 0;
     this.press = 0;
     this.pressBack = false;
     this.flarePress = 0;
@@ -166,7 +176,7 @@ export class Combat {
 
   /** Whether the use-item (Primary fire) button is down this tick. */
   get pressing(): boolean {
-    return this.press > 0;
+    return this.press > 0 || this.gunHold;
   }
 
   /** Whether Look back is held this tick (a Seeker fired backward). */
@@ -186,6 +196,9 @@ export class Combat {
 
   /** Clears the wanted offsets (the bot is recovering). */
   idle(): void {
+    this.gunHold = false;
+    this.gunSeen = 0;
+    this.gunKeep = 0;
     this.itemTarget = 0;
     this.itemTarget = 0;
     this.itemWant = 0;
@@ -233,6 +246,11 @@ export class Combat {
 
   private fire(car: Car, mem: ControlMemory, traffic: Traffic, held: boolean): void {
     const C = TUNING.ai.combat;
+    if (!held || car.loadout.roof!.id !== "gatling") {
+      this.gunHold = false;
+      this.gunSeen = 0;
+      this.gunKeep = 0;
+    }
     if (!held) {
       this.heldTicks = 0;
       this.lockTicks = 0;
@@ -250,6 +268,9 @@ export class Combat {
         return;
       case "hornet":
         this.fireHornet(car, traffic);
+        return;
+      case "gatling":
+        this.fireGatling(car, traffic);
         return;
       default:
         this.fireSeeker(car, mem, traffic, C);
@@ -331,6 +352,45 @@ export class Combat {
     this.cooldownTicks = Math.ceil(TUNING.weapons.darts.cooldown / TUNING.sim.fixedDt);
     this.press1("darts", t, traffic);
     this.lockTicks = this.delay; // the next shot needs no new reaction while the car stays on the nose
+  }
+
+  /** Gatling: hold Primary while a target stays in the turret's cone with line of sight (see the file header). */
+  private fireGatling(car: Car, traffic: Traffic): void {
+    const C = TUNING.ai.combat;
+    const G = TUNING.weapons.gatling;
+    const dt = TUNING.sim.fixedDt;
+    const aggr = this.skill.aggression;
+    const world = traffic.world;
+    const item = car.loadout.roof!;
+    const los = world.los ? (o: Car, t: Car): boolean => world.los!(o, t) : undefined;
+    // while holding, anything the gun reaches counts; to open fire the car must be inside the bot's own range
+    const range = this.gunHold ? G.range : Math.min(G.range, lerp2(C.gatlingRangeM, aggr));
+    const target = gatlingTarget(car, world.cars, "front", range, G.coneDeg, los, (t) => !Combat.shootable(t));
+    const hot = car.gun.locked || item.heat >= C.gatlingHeatStop;
+    if (hot) {
+      this.gunHold = false;
+      this.gunSeen = 0;
+      this.gunKeep = 0;
+      return;
+    }
+    if (target) {
+      this.gunSeen++;
+      this.gunKeep = Math.round(lerp2(C.gatlingKeepS, aggr) / dt);
+      const wait = Math.max(this.delay, Math.round(lerp2(C.gatlingStartDelayS, aggr) / dt));
+      if (!this.gunHold && this.gunSeen >= wait && item.heat <= 0.7) {
+        this.gunHold = true;
+        this.counts.fired++;
+        this.counts.byItem.gatling = (this.counts.byItem.gatling ?? 0) + 1;
+        this.lastTarget = world.cars.indexOf(target);
+      }
+    } else {
+      this.gunSeen = 0;
+      if (this.gunHold && --this.gunKeep <= 0) this.gunHold = false;
+    }
+    if (this.gunHold) {
+      this.counts.gunTicks++;
+      this.intent = "fire";
+    } else if (target) this.intent = "aim";
   }
 
   /** Tail-gunner: a car close behind (the rear lock). */

@@ -69,7 +69,7 @@ export interface Spot {
 }
 
 /** Every item a box can give (one entry per TUNING.weapons.items key). */
-export const ITEM_IDS = ["missile", "darts", "tailgunner", "hornet", "flares"] as const;
+export const ITEM_IDS = ["missile", "darts", "tailgunner", "hornet", "flares", "gatling"] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
 /** Passed to gameplay objects so they can reach the rest of the game without importing RaceSession. */
@@ -95,6 +95,11 @@ export interface GameContext {
   explosionAt(at: Vector3, struck?: Car | null, scale?: number): void;
   /** Every weapon in flight (read-only: the flares look for the homing ones aimed at their owner). */
   readonly liveWeapons: readonly Weapon[];
+  /**
+   * One gatling round left `from` and ended at `to` (sim event): `hit` says what it struck. Presentation only: the
+   * session draws tracers, sparks and dust (no-op headless) and batches the hits into a NetEvent for replicas.
+   */
+  gunRound(owner: Car, from: Vector3, to: Vector3, hit: "none" | "ground" | "car", tracer: boolean): void;
   /** `car` fired flares (sim event: the burst behind it is presentation; replicas get it as a NetEvent). */
   flareAt(car: Car): void;
   /** 1-based race position of a car (slice: by track progress). */

@@ -3,7 +3,7 @@
 import { TUNING } from "../config/tuning";
 import { ITEMS, rollItem, routeItemInput, tickItems } from "../pickups/ItemTypes";
 import { ITEM_IDS } from "../types";
-import { PROTOCOL_VERSION, decode, decodeLoadout, encodeLoadout, fromNetInput, isNetLoadout, toNetInput } from "../net/protocol";
+import { CAR_FLAG_AIMBACK, CAR_FLAG_FIRING, CAR_FLAG_OVERHEAT, PROTOCOL_VERSION, decode, decodeLoadout, encodeLoadout, fromNetInput, isNetLoadout, toNetInput } from "../net/protocol";
 import type { NetInput } from "../net/protocol";
 import { NEUTRAL_INPUT } from "../types";
 import type { GameContext, InputState } from "../types";
@@ -23,7 +23,12 @@ import {
 import type { Loadout, ShieldEntry } from "../weapons/loadout";
 import { breakLocks, homingOn, incomingSide } from "../weapons/flares";
 import { fanOffset } from "../weapons/HornetSwarm";
-import { hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
+import { gatlingStep, newGunState, slewAngle } from "../weapons/gatling";
+import { rayObb, spreadDir } from "../weapons/hitscan";
+import type { Obb, RayHit } from "../weapons/hitscan";
+import { resolveCarSpec } from "../vehicle/CarClass";
+import { mountPoints } from "../vehicle/carBody/profiles";
+import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
 import { rollWeight } from "../weapons/rollWeights";
 import type { Weapon } from "../weapons/Weapon";
 import type { UnitSuite } from "./unitChecks";
@@ -161,7 +166,7 @@ function fakeCtx(cars: Car[], spawned: unknown[] = []): GameContext {
     spawnWeapon: (w: unknown) => spawned.push(w),
   } as unknown as GameContext;
 }
-const fakeCar = (loadout: Loadout): Car => ({ role: "racer", loadout }) as unknown as Car;
+const fakeCar = (loadout: Loadout): Car => ({ role: "racer", loadout, gun: newGunState() }) as unknown as Car;
 
 function rollChecks(r: UnitRecorder): void {
   const roster = (n: number): Car[] => Array.from({ length: n }, () => fakeCar(emptyLoadout()));
@@ -192,6 +197,7 @@ function rollChecks(r: UnitRecorder): void {
       ["roof", "primary", 1, 1],
       ["roof", "primary", 1, 1],
       ["rear", "secondary", 2, 2],
+      ["roof", "primary", 80, 120], // gatling (phase 3): rounds
     ],
   );
   r.eq("every item id has a def and a roll row", ITEM_IDS.every((id) => ITEMS[id].id === id && TUNING.weapons.roll[id] !== undefined), true);
@@ -430,6 +436,195 @@ function weaponProtocolChecks(r: UnitRecorder): void {
   r.eq("projectile kind and target survive the wire", back.projectiles.map((p) => [p.k, (p as { t?: number }).t ?? null]), [["dart", null], ["hornet", 2]]);
 }
 
+// ------------------------------------------------------------------ gatling (phase 3)
+
+function boxAt(cx: number, cy: number, cz: number, yaw = 0): Obb {
+  const c = Math.cos(yaw);
+  const sn = Math.sin(yaw);
+  return {
+    cx,
+    cy,
+    cz,
+    hx: 0.95,
+    hy: 0.45,
+    hz: 2.2,
+    right: { x: c, y: 0, z: -sn },
+    up: { x: 0, y: 1, z: 0 },
+    forward: { x: sn, y: 0, z: c },
+  };
+}
+
+function hitscanChecks(r: UnitRecorder): void {
+  const out: RayHit = { t: 0, lx: 0, ly: 0, lz: 0 };
+  const b = boxAt(0, 0.5, 20);
+  r.ok("front hit", rayObb(0, 0.5, 0, 0, 0, 1, b, 100, out));
+  r.near("front hit distance = 20 - half length", out.t, 17.8, 1e-9);
+  r.near("front hit point is on the nose (local z = -half length: the near face)", out.lz, -2.2, 1e-9);
+  r.ok("side hit from the right", rayObb(10, 0.5, 20, -1, 0, 0, b, 100, out));
+  r.near("side hit distance", out.t, 10 - 0.95, 1e-9);
+  r.near("side hit local x = +half width", out.lx, 0.95, 1e-9);
+  r.ok("corner graze inside the box edge", rayObb(0.9, 0.5, 0, 0, 0, 1, b, 100, out));
+  r.ok("a ray just outside the corner misses", !rayObb(1.0, 0.5, 0, 0, 0, 1, b, 100, out));
+  r.ok("above the box misses", !rayObb(0, 1.5, 0, 0, 0, 1, b, 100, out));
+  r.ok("a box behind the ray misses", !rayObb(0, 0.5, 40, 0, 0, 1, b, 100, out));
+  r.ok("a box beyond maxT misses", !rayObb(0, 0.5, 0, 0, 0, 1, b, 10, out));
+  r.ok("a ray starting inside hits at t = 0", rayObb(0, 0.5, 20, 0, 0, 1, b, 100, out));
+  r.near("inside: t = 0", out.t, 0, 1e-12);
+  // rotated 90 degrees: the long axis now runs along world x
+  const rot = boxAt(0, 0.5, 20, Math.PI / 2);
+  r.ok("rotated box: the ray along z meets its narrow side", rayObb(0, 0.5, 0, 0, 0, 1, rot, 100, out));
+  r.near("rotated: distance = 20 - half width", out.t, 19.05, 1e-9);
+  r.ok("rotated: a ray along z at x = 1.5 (inside the long half length) hits", rayObb(1.5, 0.5, 0, 0, 0, 1, rot, 100, out));
+  r.ok("rotated: a ray along z at x = 2.5 misses", !rayObb(2.5, 0.5, 0, 0, 0, 1, rot, 100, out));
+  // an oblique ray: 45 degrees onto the right flank
+  const d = Math.SQRT1_2;
+  r.ok("oblique hit", rayObb(10, 0.5, 10, -d, 0, d, b, 100, out));
+  r.range("oblique hit lands on the flank (local x near +half width)", out.lx, 0.94, 0.96);
+  // spread
+  let worst = 0;
+  const v = { x: 0, y: 0, z: 0 };
+  const cone = (0.8 * Math.PI) / 180;
+  for (let i = 0; i < 200; i++) {
+    spreadDir(0, 0, 1, cone, (i * 0.618) % 1, (i * 0.377) % 1, v);
+    worst = Math.max(worst, Math.acos(Math.min(1, v.z)));
+    if (Math.abs(Math.hypot(v.x, v.y, v.z) - 1) > 1e-9) r.ok("spread keeps unit length", false);
+  }
+  r.range("spread stays inside the cone", worst, 0, cone + 1e-9);
+  spreadDir(0, 1, 0, cone, 0.5, 0.25, v);
+  r.near("spread around straight up stays unit", Math.hypot(v.x, v.y, v.z), 1, 1e-9);
+  spreadDir(0, 0, 1, cone, 0, 0.3, v);
+  r.near("u1 = 0 is the aim itself", v.z, 1, 1e-12);
+}
+
+function gatlingStepChecks(r: UnitRecorder): void {
+  const T = TUNING.weapons.gatling;
+  const dt = TUNING.sim.fixedDt;
+  const g = newGunState();
+  let heat = 0;
+  let ammo = 80;
+  const roundTicks: number[] = [];
+  const run = (held: boolean, ticks: number, from: number): void => {
+    for (let t = 0; t < ticks; t++) {
+      const s = gatlingStep(g, heat, held, ammo, dt);
+      heat = s.heat;
+      ammo -= s.rounds;
+      if (s.rounds > 0) roundTicks.push(from + t);
+    }
+  };
+  run(true, 17, 0); // 0.283 s: still spinning up
+  r.eq("no round before the spin-up is over", roundTicks.length, 0);
+  r.ok("not firing yet", !g.firing);
+  run(true, 3, 17);
+  r.eq("the first round comes when the spin-up ends (the 18th tick)", roundTicks[0], 17);
+  run(true, 30, 20);
+  const gaps = roundTicks.slice(1).map((t, i) => t - roundTicks[i]!);
+  r.eq("one round every 3 ticks", gaps.every((x) => x === 3), true);
+  r.eq("rounds fired and ammo agree", roundTicks.length, 80 - ammo);
+  r.range("heat rises per round", heat, roundTicks.length * T.heatPerRound - 1e-9, roundTicks.length * T.heatPerRound + 1e-9);
+  run(false, 30, 50); // 0.5 s released
+  r.ok("barrels spun down, not firing", !g.firing && g.spin === 0);
+  r.near("heat falls while not firing", heat, Math.max(0, roundTicks.length * T.heatPerRound - T.coolPerS * 0.5), 1e-9);
+
+  // overheat: a big magazine held until the limit
+  const h = newGunState();
+  let hh = 0;
+  let left = 500;
+  let total = 0;
+  let lockTick = -1;
+  for (let t = 0; t < 600 && lockTick < 0; t++) {
+    const s = gatlingStep(h, hh, true, left, dt);
+    hh = s.heat;
+    left -= s.rounds;
+    total += s.rounds;
+    if (h.locked) lockTick = t;
+  }
+  r.ok("the gun locks at the heat limit", h.locked && hh === 1, `locked ${h.locked} heat ${hh}`, "locked at 1");
+  r.range("rounds until the lock = 1 / heatPerRound", total, 1 / T.heatPerRound - 1, 1 / T.heatPerRound + 1);
+  const before = total;
+  for (let t = 0; t < 150; t++) {
+    const s = gatlingStep(h, hh, true, left, dt);
+    hh = s.heat;
+    total += s.rounds;
+    if (h.locked && s.rounds > 0) r.ok("no round while locked", false);
+    if (!h.locked) break;
+  }
+  r.ok("held through the lock: still no rounds until it cooled", total === before || !h.locked);
+  r.ok("the unlock happens at or below unlockHeat", !h.locked && hh <= T.unlockHeat + 1e-9, `heat ${hh}`, `<= ${T.unlockHeat}`);
+  // ammo: never more rounds than the magazine
+  const a = newGunState();
+  let ah = 0;
+  let aa = 2;
+  let fired = 0;
+  for (let t = 0; t < 120; t++) {
+    const s = gatlingStep(a, ah, true, aa, dt);
+    ah = s.heat;
+    aa -= s.rounds;
+    fired += s.rounds;
+  }
+  r.eq("a 2-round magazine fires 2 rounds", fired, 2);
+  r.ok("an empty gun does not spin up", (() => {
+    const e = newGunState();
+    gatlingStep(e, 0, true, 0, dt);
+    return e.spin === 0 && !e.firing;
+  })());
+  r.near("slewAngle: limited step", slewAngle(0, 1, 0.1), 0.1, 1e-12);
+  r.near("slewAngle: reaches the target", slewAngle(0.95, 1, 0.1), 1, 1e-12);
+  r.near("slewAngle: the short way round (3.0 -> -3.0 passes PI)", slewAngle(3.0, -3.0, 0.1), 3.1, 1e-12);
+  r.range("slewAngle: result wrapped", slewAngle(3.1, -3.1, 0.2), -Math.PI, Math.PI);
+}
+
+function gatlingAimChecks(r: UnitRecorder): void {
+  const car = (x: number, z: number, fx = 0, fz = 1) => ({ position: { x, z }, forward: { x: fx, z: fz } });
+  const me = car(0, 0);
+  const at = (dist: number, deg: number) => car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
+  const near = at(30, 10);
+  const far = at(60, 0);
+  const wide = at(20, 40);
+  const away = at(80, 0);
+  const cars = [me, far, near, wide];
+  const T = TUNING.weapons.gatling;
+  r.same("the nearest car in the cone", gatlingTarget(me, cars, "front", T.range, T.coneDeg), near);
+  r.same("a car outside the 25 degree cone is ignored", gatlingTarget(me, [me, wide], "front", T.range, T.coneDeg), null);
+  r.same("out of range is ignored", gatlingTarget(me, [me, car(0, 120)], "front", T.range, T.coneDeg), null);
+  r.same("the owner is never its own target", gatlingTarget(me, [me], "front", T.range, T.coneDeg), null);
+  const behind = at(30, 180);
+  r.same("rear cone picks the car behind, not the ones ahead", gatlingTarget(me, [me, near, behind], "rear", T.range, T.coneDeg), behind);
+  // line of sight: the nearest is blocked, the next clear one is taken
+  const blockNear = (_o: unknown, t: unknown): boolean => t !== near;
+  r.same("a blocked nearest car falls through to the next", gatlingTarget(me, cars, "front", T.range, T.coneDeg, blockNear), far);
+  r.same("all blocked: no target (fires along the nose)", gatlingTarget(me, cars, "front", T.range, T.coneDeg, () => false), null);
+  r.same("a clear line keeps the nearest", gatlingTarget(me, cars, "front", T.range, T.coneDeg, () => true), near);
+  r.same("skip rejects wrecks", gatlingTarget(me, cars, "front", T.range, T.coneDeg, undefined, (c) => c === near), far);
+  r.same("beyond the range stays out", gatlingTarget(me, [me, away], "front", 70, T.coneDeg), null);
+  // mount points follow the spec dims
+  for (const id of ["striker", "bulwark", "wasp", "lance"] as const) {
+    const spec = resolveCarSpec(id);
+    const m = mountPoints(spec);
+    r.ok(`${id}: roof above the bumpers and inside the body`, m.roof.y > m.front.y && Math.abs(m.roof.z) < spec.length / 2 && m.front.z > 0 && m.rear.z < 0);
+    r.ok(`${id}: roof mount is on the centreline`, m.roof.x === 0);
+  }
+  r.ok("the gatling rolls with a positive weight at both ends", rollWeight("gatling", 1, 8) > 0 && rollWeight("gatling", 8, 8) > 0);
+}
+
+function gatlingProtocolChecks(r: UnitRecorder): void {
+  const msg = {
+    type: "snapshot",
+    events: [{ type: "bulletHit", tick: 5, h: [[1, 2, 3, 1], [4, 5, 6, 0]] }],
+    cars: [{ f: CAR_FLAG_FIRING | CAR_FLAG_AIMBACK | CAR_FLAG_OVERHEAT, gt: 2, gh: 73 }],
+  };
+  const back = decode(JSON.stringify(msg)) as unknown as typeof msg;
+  r.eq("bulletHit batch survives the wire", back.events, msg.events);
+  r.eq("flags, aim target and heat survive the wire", back.cars, msg.cars);
+  r.ok("the three flag bits are distinct from the old ones", [CAR_FLAG_FIRING, CAR_FLAG_AIMBACK, CAR_FLAG_OVERHEAT].every((f) => f > 8 && (f & (f - 1)) === 0));
+  const l = emptyLoadout();
+  addItem(l, "gatling");
+  r.eq("a gatling mounts on the roof with its rounds", [l.roof?.id, l.roof?.charges], ["gatling", TUNING.weapons.items.gatling.charges]);
+  r.eq("its charges travel in the loadout", encodeLoadout(l), ["gatling", TUNING.weapons.items.gatling.charges, null, 0, null, 0]);
+  addItem(l, "gatling");
+  r.eq("a second pickup adds rounds up to the cap", l.roof?.charges, Math.min(TUNING.weapons.items.gatling.maxCharges, 2 * TUNING.weapons.items.gatling.charges));
+  r.ok("at the cap a gatling box is refused", !canAccept(l, "gatling") || l.roof!.charges < TUNING.weapons.items.gatling.maxCharges);
+}
+
 export function weaponsSuites(): UnitSuite[] {
   return [
     { name: "unit: weapons loadout", run: loadoutChecks },
@@ -441,5 +636,9 @@ export function weaponsSuites(): UnitSuite[] {
     { name: "unit: weapons multiLock, swarm fan and round robin", run: multiLockChecks },
     { name: "unit: weapons flares and incoming warning", run: flareChecks },
     { name: "unit: weapons protocol missile family", run: weaponProtocolChecks },
+    { name: "unit: gatling ray vs box and spread", run: hitscanChecks },
+    { name: "unit: gatling trigger, heat and turret slew", run: gatlingStepChecks },
+    { name: "unit: gatling aim, line of sight and mounts", run: gatlingAimChecks },
+    { name: "unit: gatling protocol", run: gatlingProtocolChecks },
   ];
 }

@@ -96,3 +96,54 @@ export function roundRobin<T>(targets: readonly T[], count: number): (T | null)[
   for (let i = 0; i < count; i++) out.push(targets.length > 0 ? targets[i % targets.length]! : null);
   return out;
 }
+
+/** Line-of-sight query between the owner and a candidate (true = clear). Injected: the weapon uses a physics ray, the bots the same one through the world view. */
+export type LosFn<C> = (owner: C, target: C) => boolean;
+
+/**
+ * The gatling's aim: the nearest car other than `owner` inside the cone (same test as lockTarget) that `los` says is
+ * visible. Candidates are tried nearest first, so a blocked car falls through to the next one. `skip` rejects cars
+ * outright (wrecks). No allocation: repeated minimum selection over `cars` (a handful of entries).
+ */
+export function gatlingTarget<C extends LockCar>(
+  owner: C,
+  cars: readonly C[],
+  cone: "front" | "rear",
+  range: number,
+  coneDeg: number,
+  los?: LosFn<C>,
+  skip?: (c: C) => boolean,
+): C | null {
+  const cosCone = Math.cos((coneDeg * Math.PI) / 180);
+  const sign = cone === "front" ? 1 : -1;
+  const fx = owner.forward.x * sign;
+  const fz = owner.forward.z * sign;
+  const fl = Math.hypot(fx, fz) || 1;
+  let floor = -1; // distance of the last rejected candidate: the next pick is strictly farther (ties: next index)
+  let floorIdx = -1;
+  for (let guard = 0; guard < cars.length; guard++) {
+    let best: C | null = null;
+    let bestD = Infinity;
+    let bestI = -1;
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i]!;
+      if (car === owner || (skip && skip(car))) continue;
+      const dx = car.position.x - owner.position.x;
+      const dz = car.position.z - owner.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d > range || d < 1e-3) continue;
+      if ((dx * fx + dz * fz) / (d * fl) < cosCone) continue;
+      if (d < floor || (d === floor && i <= floorIdx)) continue;
+      if (d < bestD) {
+        bestD = d;
+        best = car;
+        bestI = i;
+      }
+    }
+    if (best === null) return null;
+    if (!los || los(owner, best)) return best;
+    floor = bestD;
+    floorIdx = bestI;
+  }
+  return null;
+}

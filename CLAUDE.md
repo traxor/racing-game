@@ -28,6 +28,12 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   (`TUNING.weapons.roll`). The HUD shows the three mounts with charges and a red MISSILE warning with the side when a
   homing projectile targets you within 60 m. Bots use all of them (`docs/AI.md`); `npm run sim` checks them (`weapons:`,
   `ai:`).
+- **Weapons (weapons v3, `docs/WEAPONS.md`):** cars carry items on roof/front/rear mounts (Primary/Secondary fire, Look back
+  aims backward); phases 1-3 done: loadout + hit framework, missile family (Seeker, Darts, Tail-gunner, Hornet, Flares) and
+  the **gatling cannon** (hold Primary: auto-aim turret, 20 hitscan rounds/s with spread, heat/overheat, scenery blocks
+  rounds; `weapons/gatling.ts`, `hitscan.ts`; replicated as firing flags + a batched `bulletHit` event, not per round),
+  with visible roof mounts on the cars (`vehicle/carBody/mounts.ts`) and `effects/GunFx.ts` tracers/sparks. Bots use all
+  of it. Bumper shields and deployables are next.
 - **Gameplay:** procedural cars of four classes and a homing missile. Items come from item boxes into a per-car
   **loadout** (roof / front / rear mounts, `weapons/loadout.ts`; `ItemDef` in `pickups/ItemTypes.ts`, meta in
   `TUNING.weapons`): Primary fire (E/F/Ctrl, pad X) drives the roof item, Secondary fire (Q, pad B/LB) the rear item,
@@ -118,14 +124,14 @@ src/
                           Water, FoliageWindPlugin, OccluderFadePlugin
   assets/AssetLibrary.ts  GLB/texture loading + cache shared across scenes
   vehicle/                Car, CarClass (class ids, CarSpec), RaycastVehicle, driftModel (powerslide logic), CarCamera, CarModel (assembly + materials),
-                          carBody/ (per-class profiles, body shell, wheels, details), Showroom (physics-free preview
+                          carBody/ (per-class profiles + mountPoints, body shell, wheels, details, mounts = roof launcher/gatling meshes), Showroom (physics-free preview
                           car), restPose, paintSwatches, Damage, CarState, CarPaintPlugin,
                           ContactShadow
   pickups/, weapons/      item boxes, boost pads, item roll + fire-button routing (ItemTypes), loadout (mounts, shield
                           sectors), Projectile base, HomingMissile (Seeker / Tail-gunner / Hornet variants), DartRocket, HornetSwarm, flares,
                           blast (shared hit helpers), rollWeights, MissileVisual (look per kind), locks (single / rear / multi)
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
-                          CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks
+                          CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks, GunFx (gatling tracers/sparks)
   ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram
   ui/menu/                DOM menu screens, settings view, garageView (class/paint picker), Backdrop3D (menu flyover
                           scene + garage turntable)

@@ -65,12 +65,14 @@ export async function runIdleStart(ctx: Ctx, map: string, gridSeed: number): Pro
     const t0 = s.raceTime;
     const p0 = s.racers[0]!.pos;
     const hp0 = s.racers.map((r) => r.health);
+    const hits0 = s.racers.map((r) => r.hitCount);
     let lost = 0;
     let wrecks = 0;
     while (s.raceTime - t0 < IDLE_START_SECONDS - 1e-9) {
       s = d.advance(6 * DT);
       for (let i = 0; i < s.racers.length; i++) {
-        lost = Math.max(lost, hp0[i]! - s.racers[i]!.health);
+        // health lost to a weapon (a bot with a box item shooting the parked car) is not a contact or a crash
+        if (s.racers[i]!.hitCount === hits0[i]!) lost = Math.max(lost, hp0[i]! - s.racers[i]!.health);
         if (s.racers[i]!.wrecked) wrecks++;
       }
     }

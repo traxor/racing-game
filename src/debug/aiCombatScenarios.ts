@@ -222,6 +222,8 @@ export interface ItemPackResult {
   backward: number;
   /** Direct hits on any car at the end (info). */
   hits: number;
+  /** Ticks the bots held Primary for a gatling (Combat.counts.gunTicks). */
+  holdTicks: number;
   seconds: number;
 }
 
@@ -260,7 +262,9 @@ export async function runItemPack(ctx: Ctx, item: ItemId, seconds = 60, difficul
     }
     let hits = 0;
     for (const r of s.racers) hits += r.hitCount;
-    return { item, used, backward, hits, seconds };
+    let holdTicks = 0;
+    for (let i = 0; i < racers.length; i++) holdTicks += session.botOf(i)!.combat.counts.gunTicks;
+    return { item, used, backward, hits, holdTicks, seconds };
   } finally {
     session.dispose();
   }

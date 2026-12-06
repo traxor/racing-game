@@ -37,6 +37,8 @@ export interface HudState {
   waterDepth: number;
   /** What is mounted on the car: the roof item (big slot), the front and rear mounts (small slots). */
   loadout: Loadout;
+  /** The roof gatling is overheated (its heat bar flashes red until it has cooled). */
+  gunLocked: boolean;
   boosting: boolean;
   /** completed laps */
   lap: number;
@@ -108,6 +110,7 @@ const ITEM_NAMES: Record<ItemId, string> = {
   tailgunner: "TAIL-GUN",
   hornet: "HORNET",
   flares: "FLARES",
+  gatling: "GATLING",
 };
 /** Colour and big mark of each roof item in the big slot (the Seeker has its icon instead of a mark). */
 const ITEM_STYLE: Record<ItemId, { color: string; mark: string }> = {
@@ -116,6 +119,7 @@ const ITEM_STYLE: Record<ItemId, { color: string; mark: string }> = {
   tailgunner: { color: "#5ad0ff", mark: "<<" },
   hornet: { color: "#ffc83a", mark: "::" },
   flares: { color: "#fff0b0", mark: "*" },
+  gatling: { color: "#ff9a3a", mark: "////" },
 };
 const INCOMING_ARROW = { front: "\u25B2", left: "\u25C4", right: "\u25BA", rear: "\u25BC" } as const;
 
@@ -164,6 +168,10 @@ export class Hud {
   private readonly slotLabel: TextBlock;
   private readonly slotEmpty: TextBlock;
   private readonly missileIcon: Rectangle;
+  /** Gatling heat bar in the roof slot (track, fill) and the overheat label. */
+  private readonly heatTrack: Rectangle;
+  private readonly heatFill: Rectangle;
+  private lastHeatPct = -1;
   /** The small FRONT / REAR slots next to the big ROOF slot. */
   private readonly miniSlots: MiniSlot[] = [];
   private readonly minimap: Minimap;
@@ -413,6 +421,21 @@ export class Hud {
     icon.isVisible = false;
     slot.addControl(icon);
     this.missileIcon = icon;
+
+    // gatling heat bar along the bottom of the roof slot (shown only while a gatling is mounted)
+    const heatTrack = box(140, 12, "rgba(255,255,255,0.18)");
+    heatTrack.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+    heatTrack.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    heatTrack.top = "-14px";
+    heatTrack.cornerRadius = 6;
+    heatTrack.isVisible = false;
+    slot.addControl(heatTrack);
+    const heatFill = box(0, 12, "#ffb347");
+    heatFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    heatFill.cornerRadius = 6;
+    heatTrack.addControl(heatFill);
+    this.heatTrack = heatTrack;
+    this.heatFill = heatFill;
 
     // FRONT / REAR mounts: two small slots to the right of the roof slot
     [
@@ -694,6 +717,20 @@ export class Hud {
       }
       if (has && !had) this.popUntil[k] = performance.now() + 260; // little "pop" when an item is picked up
     }
+    // gatling heat bar: fill by heat, red and flashing while overheated
+    const gun = s.loadout.roof !== null && s.loadout.roof.id === "gatling" ? s.loadout.roof : null;
+    if (this.heatTrack.isVisible !== (gun !== null)) this.heatTrack.isVisible = gun !== null;
+    if (gun) {
+      const pct = Math.round(Math.min(1, Math.max(0, gun.heat)) * 100);
+      if (pct !== this.lastHeatPct) {
+        this.lastHeatPct = pct;
+        this.heatFill.width = `${Math.round(pct * 1.4)}px`;
+      }
+      const flashOn = s.gunLocked && Math.floor(performance.now() / 150) % 2 === 0;
+      this.heatFill.background = s.gunLocked ? (flashOn ? "#ff2b1f" : "#7a1510") : pct > 70 ? "#ff6a2b" : "#ffb347";
+      if (s.gunLocked) this.slotLabel.text = "OVERHEAT";
+      else this.slotLabel.text = slotText(gun);
+    } else this.lastHeatPct = -1;
     for (let k = 0; k < 3; k++) {
       if (this.popUntil[k]! === 0) continue;
       const left = this.popUntil[k]! - performance.now();

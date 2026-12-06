@@ -18,7 +18,18 @@ import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
 import { NEUTRAL_INPUT } from "../types";
 import type { InputState, Spot } from "../types";
-import { CAR_FLAG_BOOSTING, CAR_FLAG_BRAKING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED, decodeLoadout } from "../net/protocol";
+import {
+  CAR_FLAG_AIMBACK,
+  CAR_FLAG_BOOSTING,
+  CAR_FLAG_BRAKING,
+  CAR_FLAG_DRIFTING,
+  CAR_FLAG_FIRING,
+  CAR_FLAG_OVERHEAT,
+  CAR_FLAG_WRECKED,
+  decodeLoadout,
+} from "../net/protocol";
+import { newGunState, resetGun } from "../weapons/gatling";
+import type { GunState } from "../weapons/gatling";
 import { cloneLoadout, emptyLoadout, loadoutAbsorb } from "../weapons/loadout";
 import type { Loadout } from "../weapons/loadout";
 import type { NetCar } from "../net/protocol";
@@ -32,6 +43,7 @@ import type { CarEnvironment, DamageMods } from "./Damage";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import { buildCarModel } from "./CarModel";
+import { mountPoints } from "./carBody/profiles";
 import { restHeightOf, wheelAnchorOf } from "./restPose";
 import type { CarModel, WheelParts } from "./CarModel";
 import { ContactShadow } from "./ContactShadow";
@@ -66,6 +78,11 @@ export class Car {
   /** What is mounted on the car (roof / front / rear): see weapons/loadout.ts. */
   loadout: Loadout = emptyLoadout();
   hitCount = 0;
+  /** Gatling state (timing, turret aim, presentation): see weapons/gatling.ts. Reset whenever no gatling is mounted. */
+  readonly gun: GunState = newGunState();
+  private mounts!: ReturnType<typeof mountPoints>;
+  /** Look back is held (set by the item router every racing tick; aims the roof weapon backward). */
+  lookBackHeld = false;
 
   readonly position = new Vector3();
   readonly forward = new Vector3(0, 0, 1);
@@ -138,6 +155,7 @@ export class Car {
     this.spot = opts.spot;
     this.env = opts.env ?? null;
     this.spec = resolveCarSpec(opts.carClass);
+    this.mounts = mountPoints(this.spec);
     this.hp = new CarHealth(this.spec.damage);
     this.hp.absorb = (angle, hp) => loadoutAbsorb(this.loadout, angle, hp);
     const c = this.spec;
@@ -192,6 +210,18 @@ export class Car {
   /** Root height at which the suspension is at its static compression on flat ground. */
   private restHeight(): number {
     return restHeightOf(this.spec);
+  }
+
+  /** World position of a weapon mount (from the class's mount points; the cached sim pose, not the render pose). */
+  mountWorld(slot: "roof" | "front" | "rear", out: Vector3): Vector3 {
+    const m = this.mounts[slot];
+    const y = m.y - this.restHeight();
+    out.set(
+      this.position.x + this.right.x * m.x + this.up.x * y + this.forward.x * m.z,
+      this.position.y + this.right.y * m.x + this.up.y * y + this.forward.y * m.z,
+      this.position.z + this.right.z * m.x + this.up.z * y + this.forward.z * m.z,
+    );
+    return out;
   }
 
   /** Height of the root above the ground at rest (emitters and attachments hang this far below the root). */
@@ -431,7 +461,7 @@ export class Car {
    * effects read, the display flags (boosting/drifting/braking), health, held item, and the wheel rays (probe) so
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
-  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld">, dt: number): void {
+  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh">, dt: number): void {
     const q = this.root.rotationQuaternion as Quaternion;
     this.root.position.set(s.p[0], s.p[1], s.p[2]);
     q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
@@ -460,6 +490,14 @@ export class Car {
     else this.hp.wreckLeft = 0;
     this.hp.wrecked = wrecked;
     decodeLoadout(s.ld, this.loadout);
+    // gatling: the flags say whether it fires, which way it aims and whether it is overheated (the session slews the yaw)
+    const g = this.gun;
+    g.firing = (s.f & CAR_FLAG_FIRING) !== 0;
+    g.back = (s.f & CAR_FLAG_AIMBACK) !== 0;
+    g.locked = (s.f & CAR_FLAG_OVERHEAT) !== 0;
+    g.target = s.gt ?? -1;
+    if (this.loadout.roof?.id === "gatling") this.loadout.roof.heat = (s.gh ?? 0) / 100;
+    else resetGun(g);
     this.vehicle.probe(s.st);
     this.syncRenderFields();
   }
@@ -679,6 +717,9 @@ export class Car {
   updateVisuals(dt: number): void {
     const c = this.spec;
     this.model.setBraking(this.braking, dt);
+    const roof = this.loadout.roof;
+    this.model.setRoof(roof ? roof.id : null);
+    if (roof?.id === "gatling") this.model.setGun(this.gun.yaw, this.gun.barrel, this.gun.flash > 0);
     const L0 = suspensionFullLength(this.spec);
     const speed = this.forwardSpeed;
     for (let i = 0; i < 4; i++) {

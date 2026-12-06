@@ -646,3 +646,32 @@ export function exhaustAnchor(spec: Pick<CarSpec, "width" | "length" | "classId"
   const e = p.aero.exhaust;
   return { x: e.x * (spec.width / p.nomWidth), y: e.y, z: e.tipZ * (spec.length / p.nomLength) - 0.01 };
 }
+
+/** A weapon mount point in the car's ground-up frame (y = 0 is the road, +z front, x right), metres. */
+export interface MountPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+export interface MountPoints {
+  roof: MountPoint;
+  front: MountPoint;
+  rear: MountPoint;
+}
+
+/**
+ * Where the roof, front and rear mounts sit, derived from the profile and the spec's dimensions: the roof mount is on
+ * the highest point of the cabin (a little behind its middle), the bumper mounts at the nose and tail at bumper height.
+ */
+export function mountPoints(spec: Pick<CarSpec, "width" | "length" | "classId">): MountPoints {
+  const p = carProfile(spec.classId);
+  const sz = spec.length / p.nomLength;
+  let top = p.cabin[0]!;
+  for (const row of p.cabin) if (row[4]! > top[4]!) top = row;
+  const roofZ = top[0]! * sz - 0.1 * sz;
+  return {
+    roof: { x: 0, y: top[4]! + 0.02, z: roofZ },
+    front: { x: 0, y: 0.45, z: spec.length / 2 - 0.1 },
+    rear: { x: 0, y: 0.5, z: -spec.length / 2 + 0.1 },
+  };
+}

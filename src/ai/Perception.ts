@@ -82,6 +82,8 @@ export class WorldView {
   readonly mTarget = new Int32Array(WORLD_MISSILES);
   /** Index (in `cars`) of the car that fired it. */
   readonly mOwner = new Int32Array(WORLD_MISSILES);
+  /** Line-of-sight query (scenery and terrain between two cars), injected by the session: the gatling's own test. null = always clear. */
+  los: ((a: Car, b: Car) => boolean) | null = null;
 
   beginMissiles(): void {
     this.missileCount = 0;

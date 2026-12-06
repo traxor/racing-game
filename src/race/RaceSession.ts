@@ -59,14 +59,19 @@ import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { MissileVisual } from "../weapons/MissileVisual";
 import {
+  CAR_FLAG_AIMBACK,
   CAR_FLAG_BOOSTING,
   CAR_FLAG_BRAKING,
   CAR_FLAG_DRIFTING,
+  CAR_FLAG_FIRING,
+  CAR_FLAG_OVERHEAT,
   CAR_FLAG_WRECKED,
   encodeLoadout,
   round,
 } from "../net/protocol";
 import { emptyLoadout } from "../weapons/loadout";
+import { carsSeeEachOther, resetGun, slewAngle } from "../weapons/gatling";
+import { GunFx } from "../effects/GunFx";
 
 export type { AssetLibrary };
 
@@ -123,6 +128,8 @@ interface RacerSlot {
 
 /** The HUD edge glow starts this far from the boundary, metres. */
 const BOUNDARY_GLOW_M = 5;
+/** Most gatling hits one snapshot carries (the rest of a long burst is simply not drawn on replicas). */
+const MAX_BULLET_HITS = 24;
 
 // Paint albedo is linear: these are deep, saturated colours (the HDR reflection and the sun lift them a lot).
 const PLAYER_COLOR = new Color3(0.012, 0.08, 0.55);
@@ -137,6 +144,11 @@ const DUMMY_COLORS = [new Color3(0.6, 0.06, 0.04), new Color3(0.75, 0.45, 0.02),
 
 export class RaceSession implements GameContext {
   static async create(opts: RaceSessionOptions): Promise<RaceSession> {
+    // Babylon unregisters observers on dispose through setTimeout(0) (Observable._deferUnregister), and those pending
+    // callbacks keep every disposed scene alive until the event loop gets a turn. A headless run (npm run sim) creates
+    // sessions back to back without ever yielding, so the dead scenes piled up to an out-of-memory crash. Yield once
+    // here so the previous sessions' deferred removals run first (wall clock only; the sim stays deterministic).
+    if (opts.headless) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const session = new RaceSession(opts);
     await session.init(opts.wasmBinary);
     return session;
@@ -197,6 +209,12 @@ export class RaceSession implements GameContext {
   /** Net: events since the last captureNet(), weapon ids, the inputs the last tick ran with. */
   private netEvents: NetEvent[] = [];
   private weaponIds = new Map<Weapon, number>();
+  /** Gatling rounds that struck something since the last snapshot (batched into one `bulletHit` event, capped). */
+  private bulletHits: [number, number, number, 0 | 1][] = [];
+  /** Browser only: tracers, sparks and dust of the gatling. */
+  private gunFx: GunFx | null = null;
+  /** Replica: seconds until the next drawn tracer of each firing car (the gun fires 20 rounds a second). */
+  private replicaGunClock: number[] = [];
   private nextWeaponId = 1;
   private lastInputs: InputState[] = [];
   private disposed = false;
@@ -285,6 +303,7 @@ export class RaceSession implements GameContext {
       applyRenderScale(this.engine, g.renderScale);
       this.env = createEnvironment(scene, g, this.map.theme);
       this.particles = new Particles(scene, g);
+      this.gunFx = new GunFx(scene);
     }
 
     // Headless skips render-only track meshes; the physics (colliders) is identical.
@@ -557,6 +576,15 @@ export class RaceSession implements GameContext {
     this.netEvents.push(e);
     this.shakeFor(at, scale);
   }
+  gunRound(owner: Car, from: Vector3, to: Vector3, hit: "none" | "ground" | "car", tracer: boolean): void {
+    owner.gun.flash = TUNING.weapons.gatling.muzzleLifeS;
+    if (hit !== "none" && this.bulletHits.length < MAX_BULLET_HITS) {
+      this.bulletHits.push([round(to.x, 2), round(to.y, 2), round(to.z, 2), hit === "car" ? 1 : 0]);
+    }
+    if (!this.gunFx) return;
+    if (tracer) this.gunFx.tracer(from, to);
+    if (hit !== "none") this.gunFx.impact(to, hit === "car");
+  }
   /** Every weapon in flight (the flares and the missile warning read it). */
   get liveWeapons(): readonly Weapon[] {
     return this.weapons;
@@ -673,6 +701,7 @@ export class RaceSession implements GameContext {
     const w = traffic.world;
     w.cars = this.cars;
     w.racers = this.racers.length;
+    if (w.los === null) w.los = (a, b) => carsSeeEachOther(this, a, b);
     if (w.pickupActive.length !== this.pickups.length) w.pickupActive = new Uint8Array(this.pickups.length);
     for (let i = 0; i < this.pickups.length; i++) w.pickupActive[i] = this.pickups[i]!.active ? 1 : 0;
     w.beginMissiles();
@@ -867,6 +896,7 @@ export class RaceSession implements GameContext {
       wreckRespawnIn: view.wrecked ? view.hp.wreckLeft : 0,
       waterDepth: view.waterDepth,
       loadout: view.loadout,
+      gunLocked: view.gun.locked,
       boosting: view.boosting,
       lap: rm.lap(view),
       totalLaps: this.totalLaps,
@@ -999,7 +1029,15 @@ export class RaceSession implements GameContext {
       if (car.drifting) f |= CAR_FLAG_DRIFTING;
       if (car.isBraking) f |= CAR_FLAG_BRAKING;
       if (car.wrecked) f |= CAR_FLAG_WRECKED;
+      const gun = car.gun;
+      const gatling = car.loadout.roof?.id === "gatling";
+      if (gatling && gun.firing && !car.wrecked) f |= CAR_FLAG_FIRING;
+      if (gatling && gun.back) f |= CAR_FLAG_AIMBACK;
+      if (gatling && gun.locked) f |= CAR_FLAG_OVERHEAT;
+      const aimed = gatling && gun.firing && gun.target >= 0 && gun.target < this.racers.length;
       return {
+        ...(aimed ? { gt: gun.target } : {}),
+        ...(gatling ? { gh: Math.round((car.loadout.roof?.heat ?? 0) * 100) } : {}),
         p: [round(st.pos[0], 3), round(st.pos[1], 3), round(st.pos[2], 3)] as [number, number, number],
         q: [round(q[0], 4), round(q[1], 4), round(q[2], 4), round(q[3], 4)] as [number, number, number, number],
         v: [round(st.linVel[0], 3), round(st.linVel[1], 3), round(st.linVel[2], 3)] as [number, number, number],
@@ -1041,6 +1079,10 @@ export class RaceSession implements GameContext {
           number,
         ],
       });
+    }
+    if (this.bulletHits.length > 0) {
+      this.netEvents.push({ type: "bulletHit", tick: this.tickCount, h: this.bulletHits });
+      this.bulletHits = [];
     }
     const events = this.netEvents;
     this.netEvents = [];
@@ -1129,6 +1171,7 @@ export class RaceSession implements GameContext {
     }
     this.replicaPosed = true;
 
+    this.updateReplicaGuns(dt);
     const clk = blendClock(br);
     this.clock.set(clk.phase, clk.countdown, clk.raceTime);
 
@@ -1150,6 +1193,52 @@ export class RaceSession implements GameContext {
     }
     for (const p of this.pickups) p.animate(dt);
     for (const b of this.boostPads) b.update(dt);
+  }
+
+  private readonly tmpHit = new Vector3();
+  private readonly tmpMuzzle = new Vector3();
+  private readonly tmpAimPt = new Vector3();
+
+  /**
+   * Replica: the gatlings of the cars that fire. The flags say who fires and which way; the turret yaw slews toward the
+   * target's racer (or the nose / tail), a tracer is drawn at the gun's rate and the muzzle flash is kept lit.
+   */
+  private updateReplicaGuns(dt: number): void {
+    const T = TUNING.weapons.gatling;
+    for (let i = 0; i < this.racers.length; i++) {
+      const car = this.racers[i]!;
+      const g = car.gun;
+      let want = g.back ? Math.PI : 0;
+      const tgt = g.target >= 0 ? this.racers[g.target] : undefined;
+      if (g.firing && tgt) {
+        const dx = tgt.position.x - car.position.x;
+        const dz = tgt.position.z - car.position.z;
+        want = Math.atan2(dx * car.right.x + dz * car.right.z, dx * car.forward.x + dz * car.forward.z);
+      }
+      g.yaw = slewAngle(g.yaw, want, T.slewRate * dt);
+      g.barrel += (g.firing ? 40 : 0) * dt;
+      if (!g.firing) {
+        this.replicaGunClock[i] = 0;
+        continue;
+      }
+      let clock = (this.replicaGunClock[i] ?? 0) - dt;
+      while (clock <= 0) {
+        clock += 1 / T.roundsPerS;
+        g.rounds++;
+        g.flash = T.muzzleLifeS;
+        if (this.gunFx && g.rounds % T.tracerEvery === 0) {
+          car.mountWorld("roof", this.tmpMuzzle);
+          const s = Math.sin(g.yaw);
+          const c = Math.cos(g.yaw);
+          const dx = car.forward.x * c + car.right.x * s;
+          const dz = car.forward.z * c + car.right.z * s;
+          if (tgt) this.tmpAimPt.set(tgt.position.x, tgt.position.y + 0.3, tgt.position.z);
+          else this.tmpAimPt.set(this.tmpMuzzle.x + dx * 60, this.tmpMuzzle.y, this.tmpMuzzle.z + dz * 60);
+          this.gunFx.tracer(this.tmpMuzzle, this.tmpAimPt);
+        }
+      }
+      this.replicaGunClock[i] = clock;
+    }
   }
 
   private processSnapshot(s: NetSnapshot): void {
@@ -1175,6 +1264,10 @@ export class RaceSession implements GameContext {
       if (e.type === "flare") {
         const car = this.racers[e.car];
         if (car) this.flareBurstAt(car);
+        continue;
+      }
+      if (e.type === "bulletHit") {
+        if (this.gunFx) for (const h of e.h) this.gunFx.impact(this.tmpHit.set(h[0], h[1], h[2]), h[3] === 1);
         continue;
       }
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
@@ -1219,6 +1312,8 @@ export class RaceSession implements GameContext {
     }
     this.carProbe?.update(dt);
     this.particles?.update(dt);
+    this.gunFx?.update(dt);
+    for (const car of this.cars) if (car.gun.flash > 0) car.gun.flash = Math.max(0, car.gun.flash - dt);
     this.skidMarks?.update(this.time);
     this.boostSmooth += ((view?.boosting ? 1 : 0) - this.boostSmooth) * (1 - Math.exp(-6 * dt));
     this.post?.setBoost(this.boostSmooth);
@@ -1257,6 +1352,8 @@ export class RaceSession implements GameContext {
     this.carProbe?.dispose();
     this.carProbe = null;
     this.particles?.dispose();
+    this.gunFx?.dispose();
+    this.gunFx = null;
     this.skidMarks?.dispose();
     this.scenery?.dispose();
     this.trackDressing?.dispose();
@@ -1278,6 +1375,7 @@ export class RaceSession implements GameContext {
     this.racers.forEach((car, i) => car.teleport(this.track.gridSpot(this.gridSlots[i]!, this.racers.length), 0));
     for (const c of this.cars) {
       c.loadout = emptyLoadout();
+      resetGun(c.gun);
       c.hitCount = 0;
       c.restore();
     }

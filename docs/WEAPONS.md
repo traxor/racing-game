@@ -1,6 +1,7 @@
 # Weapons v3 plan: arsenal, car mounts, deployables
 
-Status: **plan agreed, phases 1 (framework) and 2 (missile family) done**, phase 3 (gatling) next. Decided: every weapon and addon comes from item boxes on the track
+Status: phases 1 (framework), 2 (missile family) and 3 (gatling + visible roof mounts) are done and verified; phase 4
+(bumper shields) is next. Decided: every weapon and addon comes from item boxes on the track
 (a random item, weighted by race position); there is no garage loadout. Two item buttons, **Primary fire** and
 **Secondary fire**. Expands the single homing missile (`weapons/HomingMissile.ts`, `pickups/ItemTypes.ts`)
 into a full combat roster: more missile types (homing, dumb-fire, rear-firing, swarm), a gatling cannon, bumper
@@ -174,7 +175,21 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
    (homing target racer, drives the incoming warning online), `NetEvent` `flare` and `explosion.s` (blast size), HUD names,
    colours and the red MISSILE side warning (`incomingMissileM`), sandbox item picker. Roof launcher meshes on the car are
    not built yet (the roof mount has no mesh; it comes with the other mounts).
-3. **Gatling.** Hitscan, turret mesh and aim, tracers/sparks, heat/ammo HUD, AI, net burst events.
+3. **Gatling (done).** `weapons/gatling.ts` (pure `gatlingStep` trigger/heat state machine, `slewAngle`, `gatlingTick` for the sim),
+   `weapons/hitscan.ts` (ray vs car OBB, spread), `gatlingTarget` in `locks.ts` (cone pick with an injected line-of-sight
+   test). Hold Primary: spin-up 0.3 s, 20 rounds/s (one every 3 ticks), heat +1/60 per round, locks at 1 until cooled to
+   0.4; charges = rounds (80 per box, cap 120), the press uses no charge. Each round: one ray per car box plus one Havok
+   ray against WALL|GROUND (trees, rocks, crests, terrain block it), spread from `ctx.rng`, hit = `Car.onHit` with
+   HitKind `"bullet"` (0.9 HP, side from the hit point, a 45 N*s nudge). `Car.gun` (`GunState`) holds the timing and
+   turret yaw; numbers in `TUNING.weapons.gatling`, roll weight `[0.8, 1.2]`. Visible roof mounts: `carBody/mounts.ts`
+   (Seeker tube, Tail-gunner tube pointing back, Darts triple tube, Hornet 6-cell box, gatling turret with spinning
+   barrels and a muzzle flash), `mountPoints(spec)` in `carBody/profiles.ts`, driven by `Car.updateVisuals` from the
+   loadout (also on replicas); the garage showroom never mounts anything. Effects: `effects/GunFx.ts` (pooled thin-instance
+   tracers, sparks on cars, dust on ground, unlit). Online: rounds are not replicated; `CAR_FLAG_FIRING` / `AIMBACK` /
+   `OVERHEAT` + `NetCar.gt` (aim target racer) and `gh` (heat %) let clients draw the turret, flash and tracers at the gun's
+   rate, and one batched `bulletHit` event per snapshot (cap 24) draws sparks/dust. HUD: ammo in the roof slot label, a
+   heat bar that flashes red with OVERHEAT. AI: `docs/AI.md` "Items". Scenarios: `weapons:gatling*`, `unit: gatling *`,
+   `ai:` pack use and `perf:` with a gatling on every bot.
 4. **Bumper shields.** Ram plate and rear guard: sector absorb, ram impulse transfer, meshes and break FX, damage
    diagram, AI value in the roll.
 5. **Deployables.** Hazards module, oil (per-wheel grip), spikes (wheel damage), barrier (physics prop), mine;
@@ -190,3 +205,14 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
 - **Full loadout:** a box gives nothing when all three slots hold items (the box stays up for the next car, as today). Revisit if races
   feel item-starved.
 - **Own hazards:** they can hit their owner 1.5 s after the drop.
+
+## Working notes
+
+- Work happens on branch `weapons-v3` (not merged, not pushed), one commit per phase: implementation brief to a cheaper
+  subagent, then the lead reviews the diff, runs the checks, verifies on WebGPU in the browser and commits.
+- Testing by script in a hidden/background browser pane: the game runs at ~2–30 FPS there, so hold synthetic key presses
+  for at least 300 ms.
+- `npm run sim` memory: Babylon unregisters observers on dispose through `setTimeout(0)`, which keeps disposed scenes
+  alive until the event loop runs. A headless `RaceSession.create` now yields once first, so the sim's peak memory is
+  ~1.3 GB instead of running out of heap at 4 GB. Any new headless loop that creates many scenes without
+  `RaceSession.create` must yield the same way.

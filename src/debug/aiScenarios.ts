@@ -596,6 +596,7 @@ async function packPerf(
   ctx: Ctx,
   map: MapId,
   seconds: number,
+  gatling = false,
 ): Promise<{ meanMs: number; p99Ms: number; maxMs: number; bots: number; ticks: number }> {
   const session = await packSession(ctx, map, () => performance.now());
   try {
@@ -606,6 +607,8 @@ async function packPerf(
     const perTick: number[] = [];
     for (let t = 0; t < n; t++) {
       const before = session.botMsTotal;
+      // every bot always carries a gatling (refilled when spent): the bots' firing logic and its line-of-sight queries are in the cost
+      if (gatling) for (let i = 0; i < bots; i++) if (session.racers[i]!.loadout.roof === null) d.giveItemTo(i, "gatling");
       d.advance(DT);
       perTick.push((session.botMsTotal - before) / bots);
     }
@@ -1117,10 +1120,17 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     }
   });
   await guard("ai: weapons v3 items (bots use every missile item in a pack race)", async (rec) => {
-    for (const item of ["missile", "darts", "tailgunner", "hornet"] as const) {
+    for (const item of ["missile", "darts", "tailgunner", "hornet", "gatling"] as const) {
       const r = await runItemPack(ctx, item, 60);
-      table.push(`  items ${item.padEnd(10)} 8 hard bots, ${r.seconds} s: bot presses ${r.used} (backward ${r.backward})  direct hits ${r.hits}`);
+      table.push(
+        `  items ${item.padEnd(10)} 8 hard bots, ${r.seconds} s: bot presses ${r.used} (backward ${r.backward})  direct hits ${r.hits}` +
+          (item === "gatling" ? `  hold ticks ${r.holdTicks}` : ""),
+      );
       rec.range(`${item}: the bots used it (presses in ${r.seconds} s)`, r.used, 1, 1e9, 0);
+      if (item === "gatling") {
+        rec.range("gatling: the bots held Primary (ticks)", r.holdTicks, 1, 1e9, 0);
+        rec.range("gatling: the rounds hit cars (direct hits)", r.hits, 1, 1e9, 0);
+      }
     }
   });
   await guard("ai: flares against an incoming Seeker", async (rec) => {
@@ -1218,6 +1228,14 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       `  bot cost (${r.bots} bots, pinewood-ridge, ${r.ticks} ticks): mean ${f(r.meanMs, 4)} ms  p99 ${f(r.p99Ms, 4)} ms  max ${f(r.maxMs, 4)} ms per bot per tick (target <= ${PERF_TARGET_MS}; fails above ${PERF_FAIL_MS} mean)`,
     );
     rec.range("mean ms per bot per tick (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
+  });
+
+  await guard("perf: bot cost with a gatling on every bot (8 bots, pinewood-ridge, 20 s)", async (rec) => {
+    const r = await packPerf(ctx, "pinewood-ridge", 20, true);
+    table.push(
+      `  bot cost with gatlings (${r.bots} bots, pinewood-ridge, ${r.ticks} ticks): mean ${f(r.meanMs, 4)} ms  p99 ${f(r.p99Ms, 4)} ms  max ${f(r.maxMs, 4)} ms per bot per tick (target <= ${PERF_TARGET_MS}; fails above ${PERF_FAIL_MS} mean)`,
+    );
+    rec.range("mean ms per bot per tick with gatlings (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
   });
 
   if (table.length > 0 && (verbose || !filter || results.length > 0)) {

@@ -16,7 +16,9 @@ import { CarPaintPlugin } from "./CarPaintPlugin";
 import { buildBody, makeCtx } from "./carBody/body";
 import { buildDetails } from "./carBody/details";
 import { merge } from "./carBody/geom";
-import { carProfile } from "./carBody/profiles";
+import { buildRoofMounts } from "./carBody/mounts";
+import { carProfile, mountPoints } from "./carBody/profiles";
+import type { ItemId } from "../types";
 import { wheelGeometry } from "./carBody/wheel";
 
 export { exhaustAnchor } from "./carBody/profiles";
@@ -33,6 +35,10 @@ export interface CarModel {
   nodes: TransformNode[];
   wheels: WheelParts[];
   materials: PBRMaterial[];
+  /** Shows the roof mount mesh of item `id` (a launcher pod or the gatling turret); null = nothing mounted. */
+  setRoof(id: ItemId | null): void;
+  /** The gatling turret pose: yaw relative to the car (rad), barrel angle (rad), muzzle flash lit. */
+  setGun(yaw: number, barrel: number, flash: boolean): void;
   /** Brake lights on/off; `dt` (s) eases the glow (omitted: jump). */
   setBraking(on: boolean, dt?: number): void;
   /** Multiplies the paint's HDR reflection strength (per-map look, see Environment.paintEnvScale). */
@@ -188,6 +194,13 @@ export function buildCarModel(
     nodes.push(pivot, spin);
     wheels.push({ pivot, spin });
   }
+  // ---------------------------------------------------------------- weapon mounts (hidden until an item is mounted)
+  // browser only: a headless (NullEngine) session draws nothing, so it builds no mount meshes (the sim never reads them)
+  const roofMounts = scene.getEngine().getRenderingCanvas()
+    ? buildRoofMounts(scene, n, root, mountPoints(c).roof, trim, metal)
+    : { set: (): void => {}, setGun: (): void => {}, meshes: [], nodes: [], materials: [] };
+  meshes.push(...roofMounts.meshes);
+  nodes.push(...roofMounts.nodes);
   // With the dynamic probe or the environment reflection map the reflections are real (the reflected direction, not
   // the old sky look-up by vertex position that the base values were tuned for), so the paint and glass get the
   // probe* multipliers from tuning.ts. The base values only apply before the environment is ready.
@@ -239,6 +252,8 @@ export function buildCarModel(
     nodes,
     wheels,
     materials,
+    setRoof: (id) => roofMounts.set(id),
+    setGun: (yaw, barrel, flash) => roofMounts.setGun(yaw, barrel, flash),
     setBraking,
     setPaintEnvScale,
     setReflectionTexture,
