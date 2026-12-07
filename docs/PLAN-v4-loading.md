@@ -99,7 +99,7 @@ collider) is unsliced (~10-35 ms). Package 7 (worker) is not needed for now: pla
 - `index.html` paints an inline splash (wordmark, CSS bar, status line) before any JS; `src/ui/bootSplash.ts` updates the
   status from `main.ts` and fades it out once the first backdrop scene has rendered >= 8 frames / 250 ms
   (`Backdrop3D.whenSettled()`), so the first-frame shader stutter happens under it. `?map`/`?race` boots hand over when the
-  race is ready; failsafes at 12 s (module) and 20 s (inline). Havok and the AssetLibrary chunk load in parallel with the
+  race is ready; failsafes at 30 s (module) and 40 s (inline). Havok and the AssetLibrary chunk load in parallel with the
   WebGPU engine.
 - `Backdrop3D` keeps every built menu map (`cache`, LRU, cap by preset: low 2, medium 3, high/ultra 5; the shown scene
   is never evicted). After the shown map settles the rest build one at a time with `MENU_SLICE_MS`; a user pick cancels or
@@ -109,3 +109,10 @@ collider) is unsliced (~10-35 ms). Package 7 (worker) is not needed for now: pla
   task on revisits, one 70-250 ms task (under the faded canvas) the first time a parked map is shown. Memory with all five:
   ~500 MB unique textures (photo textures are shared across scenes by the engine's texture cache; `memoryReport()` counts
   them per scene, so its totals overlap) + ~170 MB geometry, JS heap ~470 MB.
+- Boot preload (follow-up: the background builds still stuttered the visible menu): once the first scene settles,
+  `main.ts` calls `Backdrop3D.preloadAll()` while the splash is still up. Every other menu map (up to the preset's cap) is
+  built with `LOAD_SLICE_MS` and rendered 4 frames in place of the shown scene (only while the splash covers the canvas),
+  then parked; the splash bar shows "Loading tracks n / 5". A pick or a hidden splash stops it and the normal background
+  prebuild carries on. Leaving a race still frees everything; the menu then rebuilds in the background as before.
+- Measured (WebGPU, High, dev): splash gone at ~7.2 s with all five maps built (preload ~4.3 s after the first settle);
+  no long task after the splash, none on any map switch, first shows included (were 70-250 ms).

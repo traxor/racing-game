@@ -18,7 +18,7 @@ import { newScenario } from "./app/SandboxController";
 import type { SandboxSetup } from "./app/AppState";
 import { findScenario } from "./sandbox/library";
 import type { RacerSpec } from "./types";
-import { armBootSplashFailsafe, bootSplashVisible, hideBootSplash, setBootStatus } from "./ui/bootSplash";
+import { armBootSplashFailsafe, bootSplashVisible, hideBootSplash, setBootProgress, setBootStatus } from "./ui/bootSplash";
 
 function showError(e: unknown): void {
   hideBootSplash(); // the error must be visible
@@ -78,7 +78,8 @@ async function createEngine(canvas: HTMLCanvasElement, forceWebGL: boolean): Pro
  * The splash stays up (covering the menu DOM and the canvas) until the first menu backdrop scene is built AND has
  * rendered a few frames, so its first-frame shader stutter happens under the splash. Boots that skip the menu (?map,
  * ?race, ?sandbox) are already past their race load when we get here (App.create awaits it), so they hide at once;
- * a later "loading" state (restart, next race) hides it too. The 12 s failsafe lives in bootSplash.
+ * a later "loading" state (restart, next race) hides it too. After the first scene settles, Backdrop3D.preloadAll()
+ * builds and warms the other menu maps under the splash (progress on its bar). The 30 s failsafe lives in bootSplash.
  */
 function hideSplashWhenReady(app: App, backdrop: Backdrop3D): void {
   if (!bootSplashVisible()) return;
@@ -94,10 +95,21 @@ function hideSplashWhenReady(app: App, backdrop: Backdrop3D): void {
       hideBootSplash();
     }
   });
-  void backdrop.whenSettled().then(() => {
-    off();
-    hideBootSplash();
-  });
+  // then every other menu map is built and warmed behind the splash, so the menu has nothing left to load once visible
+  void backdrop
+    .whenSettled()
+    .then(() => {
+      if (!bootSplashVisible()) return;
+      return backdrop.preloadAll((done, total) => {
+        setBootStatus(`Loading tracks ${done} / ${total}`);
+        setBootProgress(total > 0 ? done / total : 1);
+      }, bootSplashVisible);
+    })
+    .catch((e: unknown) => console.error("[main] menu preload failed", e))
+    .finally(() => {
+      off();
+      hideBootSplash();
+    });
 }
 
 async function main(): Promise<void> {

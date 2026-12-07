@@ -10,8 +10,11 @@
 // swaps to it at once (short canvas dip, no rebuild). Selecting an unbuilt map builds it first (the old scene keeps
 // rendering until it is ready, no flash). When the menu is idle the remaining menu maps are built one at a time in the
 // background (small slice budget, never rendered, never delaying a build the user asked for: that one cancels the
-// background build, or takes it over when it is the same map). Only `current.frame()` renders. A parked scene (cached,
-// not shown) releases its post-processing (screen-sized render targets) and gets it back when shown.
+// background build, or takes it over when it is the same map). On a fresh start main.ts calls preloadAll() while the
+// boot splash is still up: every map is built with a large budget and rendered a few frames there (pipelines compile
+// behind the splash), so the menu has nothing left to build or compile once it is visible. Only `current.frame()`
+// renders (or, during preloadAll, the scene being warmed). A parked scene (cached, not shown) releases its
+// post-processing (screen-sized render targets) and gets it back when shown.
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { Scene } from "@babylonjs/core/scene";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -27,7 +30,7 @@ import { PostProcessing } from "../../effects/PostProcessing";
 import { applyRenderScale } from "../../effects/RenderScale";
 import { MAPS, getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
-import { SliceCancelled, Slicer, MENU_SLICE_MS } from "../../core/slicing";
+import { SliceCancelled, Slicer, MENU_SLICE_MS, LOAD_SLICE_MS } from "../../core/slicing";
 import type { BuildPacing } from "../../core/slicing";
 import { Track } from "../../track/Track";
 import type { Geometry } from "@babylonjs/core/Meshes/geometry";
@@ -53,6 +56,9 @@ const BG_GAP_MS = 400;
 /** The first scene counts as settled after this many frames and this long after its first frame (shader compiles). */
 const SETTLE_FRAMES = 8;
 const SETTLE_MS = 250;
+/** preloadAll(): frames each preloaded scene renders behind the splash (pipelines, post), and the cap per scene. */
+const PRELOAD_WARM_FRAMES = 4;
+const PRELOAD_WARM_TIMEOUT_MS = 1500;
 /** Built scenes kept per graphics preset (the shown one included). A menu map is a few 100 MB of GPU memory at most; see docs. */
 export const CACHE_CAP: Record<GraphicsConfig["preset"], number> = { low: 2, medium: 3, high: 5, ultra: 5 };
 /** Flyover speed along the lap, m/s. */
@@ -155,13 +161,13 @@ class BackdropScene {
   }
 
   /** Builds everything; resolves true when the scene is ready to render, false when disposed meanwhile. */
-  async build(getAssets: () => Promise<AssetLibrary>, withPost = true): Promise<boolean> {
+  async build(getAssets: () => Promise<AssetLibrary>, withPost = true, sliceMs = MENU_SLICE_MS): Promise<boolean> {
     const { scene, map, graphics: g } = this;
     applyRenderScale(this.engine, g.renderScale);
     this.env = createEnvironment(scene, g, map.theme);
     // Everything heavy is time-sliced (core/slicing.ts, a small budget) so the previous backdrop keeps animating while
     // this one builds; a superseded build (dispose) stops at its next safe point.
-    const pacing: BuildPacing = { slicer: new Slicer(MENU_SLICE_MS), isCancelled: () => this.disposed };
+    const pacing: BuildPacing = { slicer: new Slicer(sliceMs), isCancelled: () => this.disposed };
     let assets: AssetLibrary | null = null;
     try {
       assets = await getAssets();
@@ -441,6 +447,11 @@ export class Backdrop3D implements MenuBackdrop {
   private shownFrames = 0;
   private firstFrameAt = 0;
   private frameTotal = 0;
+  /** preloadAll(): the parked scene rendered instead of the shown one (behind the boot splash), and its run id. */
+  private warmTarget: BackdropScene | null = null;
+  private preloading = false;
+  private preloadRun = 0;
+  private covered: () => boolean = () => true;
 
   constructor(
     private readonly engine: AbstractEngine,
@@ -502,6 +513,65 @@ export class Backdrop3D implements MenuBackdrop {
     this.scheduleBackground();
   }
 
+  /**
+   * Boot: builds every menu map the cache cap allows (large slice budget: nothing visible animates, the boot splash
+   * covers the canvas) and renders each one a few frames with its post-processing, so the first show of a parked map no
+   * longer compiles pipelines. Call after whenSettled(), while the splash is still up; `covered` says whether it still
+   * is (a parked scene is only rendered while it is). Resolves when done, when the backdrop is hidden, the splash went
+   * away or the user picked a map meanwhile (then the normal background prebuild carries on).
+   */
+  async preloadAll(onProgress?: (done: number, total: number) => void, covered: () => boolean = () => true): Promise<void> {
+    if (!this.active || !this.current || this.preloading) return;
+    const run = ++this.preloadRun;
+    this.covered = covered;
+    const alive = (): boolean => run === this.preloadRun && this.active && this.current !== null && !this.busy && covered();
+    this.preloading = true;
+    this.cancelBackground();
+    const t0 = performance.now();
+    const total = Math.min(this.cap(), MAPS.length);
+    try {
+      onProgress?.(this.cache.size, total);
+      for (let map = this.nextBackgroundMap(); map && alive(); map = this.nextBackgroundMap()) {
+        const scene = new BackdropScene(this.engine, map, backdropGraphics(this.getGraphics()));
+        const job: Job = { scene, map, user: false, token: 0, t0: performance.now(), heap0: heapUsed() };
+        let ok = false;
+        try {
+          ok = await scene.build(this.getAssets, true, LOAD_SLICE_MS);
+        } catch (e) {
+          console.error(`[Backdrop3D] preload of ${map.id} failed`, e);
+        }
+        scene.buildMs = performance.now() - job.t0;
+        if (!ok || scene.disposed || !alive() || !this.fresh(scene)) {
+          scene.dispose();
+          if (!ok) this.failed.add(map.id);
+          continue;
+        }
+        this.logBuild(job);
+        // warm: render it a few frames (post included) in place of the shown scene, then park it
+        this.warmTarget = scene;
+        await this.waitFrames(PRELOAD_WARM_FRAMES, PRELOAD_WARM_TIMEOUT_MS);
+        this.warmTarget = null;
+        if (!alive() || scene.disposed) {
+          scene.dispose();
+          continue;
+        }
+        scene.usedAt = performance.now() - 1; // older than the shown one (LRU)
+        scene.park();
+        this.cache.set(map.id, scene);
+        this.enforceCap();
+        onProgress?.(this.cache.size, total);
+      }
+      if (run === this.preloadRun)
+        console.info(`[Backdrop3D] boot preload: [${this.cachedMaps.join(", ")}] in ${Math.round(performance.now() - t0)} ms`);
+    } finally {
+      if (run === this.preloadRun) {
+        this.warmTarget = null;
+        this.preloading = false;
+        this.scheduleBackground(); // anything left (a failed or superseded build) continues the normal way
+      }
+    }
+  }
+
   show(mapId: string): void {
     this.active = true;
     this.mapId = mapId;
@@ -548,6 +618,9 @@ export class Backdrop3D implements MenuBackdrop {
   /** Leaving the menu: frees EVERYTHING synchronously (the race needs the GPU memory). */
   hide(): void {
     this.active = false;
+    this.preloadRun++;
+    this.preloading = false;
+    this.warmTarget = null;
     this.carReq = null;
     this.token++;
     this.clearTimer();
@@ -569,8 +642,11 @@ export class Backdrop3D implements MenuBackdrop {
   /** Renders the backdrop (only the shown scene). Returns true when something was drawn. */
   frame(dt: number): boolean {
     if (!this.active || !this.current) return false;
-    this.current.frame(dt);
+    // boot preload: a parked scene renders instead (the splash covers the canvas) so its pipelines compile there
+    const warm = this.warmTarget && !this.warmTarget.disposed && this.covered() ? this.warmTarget : null;
+    (warm ?? this.current).frame(dt);
     this.frameTotal++;
+    if (warm) return true;
     if (!this.settledDone) {
       const now = performance.now();
       if (this.firstFrameAt === 0) this.firstFrameAt = now;
@@ -695,7 +771,7 @@ export class Backdrop3D implements MenuBackdrop {
   }
 
   private scheduleBackground(delayMs = BG_START_DELAY_MS): void {
-    if (!this.active || !this.settledDone) return; // the first settle schedules it
+    if (!this.active || !this.settledDone || this.preloading) return; // the first settle schedules it; preloadAll owns it
     this.clearBgTimer();
     this.bgTimer = setTimeout(() => {
       this.bgTimer = null;

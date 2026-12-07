@@ -3,7 +3,7 @@
 
 const FADE_MS = 400;
 /** Whatever happens, the splash goes away after this long (a stuck load must never hide the page forever). */
-const FAILSAFE_MS = 12000;
+const FAILSAFE_MS = 30000;
 
 let hidden = false;
 let failsafe: ReturnType<typeof setTimeout> | null = null;
@@ -23,6 +23,15 @@ export function setBootStatus(text: string): void {
   if (hidden) return;
   const el = document.getElementById("boot-status");
   if (el) el.textContent = text;
+}
+
+/** Switches the bar from the indeterminate slide to a filled fraction (0..1). */
+export function setBootProgress(fraction: number): void {
+  if (hidden) return;
+  const fill = document.querySelector<HTMLElement>("#boot-splash .bs-fill");
+  if (!fill) return;
+  fill.classList.add("bs-fill--det");
+  fill.style.transform = `scaleX(${Math.max(0.04, Math.min(1, fraction))})`;
 }
 
 /** True until hideBootSplash was called. */
