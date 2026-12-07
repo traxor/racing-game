@@ -111,9 +111,11 @@ export function impactCue(dv: number): ImpactCue {
   return dv < 6 ? "impactSmall" : dv < 11 ? "impactMedium" : "impactHeavy";
 }
 export const GLASS_DV = 11;
+/** Crash size above which a window may actually shatter (rarely: see RaceAudio.crash). */
+export const SHATTER_DV = 20;
 /** Gain of an impact cue by crash size (louder with dv inside a class). */
 export function impactGain(dv: number): number {
-  return 0.55 + 0.45 * clamp01((dv - 2.5) / 16);
+  return 0.75 + 0.25 * clamp01((dv - 2.5) / 12);
 }
 /** Landing after air: downward speed at touchdown to a cue (null below the threshold). */
 export function landingCue(vy: number): "landingLight" | "landingHeavy" | null {

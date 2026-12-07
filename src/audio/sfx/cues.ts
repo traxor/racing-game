@@ -83,11 +83,12 @@ const defs = {
   landingLight: cue(car.landingLight, { variants: 2, gain: 0.8, priority: 6, ref: 8, max: 160, cooldown: 0.15 }),
   landingHeavy: cue(car.landingHeavy, { variants: 2, gain: 0.95, priority: 7, ref: 10, max: 220, cooldown: 0.2 }),
   // ------------------------------------------------------------ collisions
-  impactSmall: cue(car.impactSmall, { variants: 3, gain: 0.8, priority: 6, ref: 8, max: 200, cooldown: 0.05, maxInstances: 4 }),
-  impactMedium: cue(car.impactMedium, { variants: 3, gain: 0.9, priority: 7, ref: 10, max: 280, cooldown: 0.06, maxInstances: 3 }),
-  impactHeavy: cue(car.impactHeavy, { variants: 2, gain: 1.0, priority: 8, ref: 12, max: 380, cooldown: 0.08, maxInstances: 3 }),
+  impactSmall: cue(car.impactSmall, { variants: 3, gain: 1.0, priority: 6, ref: 12, max: 200, cooldown: 0.05, maxInstances: 4 }),
+  impactMedium: cue(car.impactMedium, { variants: 3, gain: 1.0, priority: 7, ref: 16, max: 280, cooldown: 0.06, maxInstances: 3 }),
+  impactHeavy: cue(car.impactHeavy, { variants: 2, gain: 1.0, priority: 8, ref: 20, max: 380, cooldown: 0.08, maxInstances: 3 }),
   metalScrape: loop(car.metalScrape, { gain: 0.5, ref: 7, max: 140, priority: 5 }),
-  glassShatter: cue(car.glassShatter, { variants: 2, gain: 0.8, priority: 6, ref: 8, max: 200, cooldown: 0.1 }),
+  windowCrack: cue(car.windowCrack, { variants: 3, gain: 1.0, priority: 6, ref: 10, max: 160, cooldown: 0.15 }),
+  glassShatter: cue(car.glassShatter, { variants: 2, gain: 0.9, priority: 6, ref: 8, max: 200, cooldown: 0.1 }),
   waterSplash: cue(car.waterSplash, { variants: 2, gain: 0.85, priority: 5, ref: 8, max: 200, cooldown: 0.1 }),
   // ------------------------------------------------------------ boost
   boostStart: cue(car.boostStart, { gain: 0.85, priority: 6, ref: 8, max: 200, cooldown: 0.2 }),

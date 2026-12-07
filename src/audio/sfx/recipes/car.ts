@@ -151,29 +151,55 @@ export const landingHeavy = (seed: number): Float32Array => landing(seed, true);
 
 /** Metal crunch in three sizes: noise transient + inharmonic panel resonances + low thud + debris tail. */
 function impact(seed: number, size: 0 | 1 | 2): Float32Array {
+  // A dense car hitting something: a dead, damped, broadband crunch, not a ringing box. Layers: a low punch (short
+  // sine drop blended with dark noise, so it thuds rather than "boings"), a heavy damped body thud (noise through a low
+  // broad band, decaying fast: no resonance), a dark crack, a burst of crumpling metal (micro-impacts in 200 Hz-1.3 kHz),
+  // a faint, very short panel ring, and a grinding / debris tail. Bigger sizes: longer crumple, a second hit, a grind.
   const r = rng(seed);
-  const dur = [0.7, 1.0, 1.6][size]!;
+  const dur = [0.9, 1.3, 1.9][size]!;
   const n = seconds(dur);
-  const base = [520, 340, 230][size]! * (0.9 + r() * 0.2);
-  const decayScale = [0.09, 0.14, 0.22][size]!;
-  const transient = env(filt(whiteNoise(n, seed), "bandpass", 2200 + r() * 800, 0.6), attDecay(0.0003, [0.005, 0.008, 0.012][size]!));
-  const exc = env(whiteNoise(n, seed + 1), attDecay(0.0003, 0.006));
-  const metal = ring(exc, metalModes(base, r, decayScale));
-  const thud = env(osc(n, expSweep([95, 75, 58][size]! * 1.6, [95, 75, 58][size]! * 0.6, 0.07)), attDecay(0.002, [0.05, 0.09, 0.15][size]!));
-  const body = env(filt(whiteNoise(n, seed + 2), "lowpass", [1800, 1300, 900][size]!), attDecay(0.001, [0.03, 0.06, 0.11][size]!));
-  const debris = env(filt(impulses(n, seed + 3, (t) => (size + 1) * 70 * Math.exp(-t * 3), 2), "bandpass", 3200, 0.8), (t) => Math.exp(-t * 2.6));
-  const layers: [Float32Array, number, number?][] = [[transient, 0.9], [pk(metal, 1), 0.55], [thud, 0.8], [body, 0.55], [pk(debris, 1), 0.3, 0.03]];
+  const base = [210, 150, 105][size]! * (0.9 + r() * 0.2);
+  const punch = env(osc(n, expSweep([105, 90, 80][size]!, [45, 38, 32][size]!, 0.05)), attDecay(0.002, [0.07, 0.1, 0.14][size]!));
+  const punchNoise = env(filt(brownNoise(n, seed + 10), "lowpass", 160, 0.7), attDecay(0.002, [0.1, 0.14, 0.2][size]!));
+  const thud = env(filt(filt(whiteNoise(n, seed + 2), "lowpass", (t) => 300 + [900, 750, 600][size]! * Math.exp(-t / 0.05), 0.6, 0, 16), "highpass", 70, 0.6), attDecay(0.0015, [0.07, 0.1, 0.15][size]!));
+  const crack = env(filt(whiteNoise(n, seed), "bandpass", 1100, 0.6), attDecay(0.0008, [0.01, 0.013, 0.016][size]!));
+  // crumple: dense micro-impacts spread over the first 70-300 ms
+  const crunch = new Float32Array(n);
+  const hits = [12, 22, 34][size]!;
+  const spread = [0.07, 0.16, 0.3][size]!;
+  for (let k = 0; k < hits; k++) {
+    const at = Math.floor(Math.pow(r(), 1.5) * spread * SR);
+    const m = seconds(0.035);
+    const b = env(filt(whiteNoise(m, seed + 40 + k), "bandpass", 200 + r() * 1100, 0.8), attDecay(0.0005, 0.007 + r() * 0.01));
+    const a = (1 - at / (spread * SR + 1)) * (0.5 + r() * 0.5);
+    for (let i = 0; i < m && at + i < n; i++) crunch[at + i]! += b[i]! * a;
+  }
+  const exc = env(whiteNoise(n, seed + 1), attDecay(0.0003, 0.004));
+  const panel = ring(exc, metalModes(base, r, [0.035, 0.05, 0.07][size]!, 5)); // heavily damped: a hint of metal, no ring
+  const grind = env(filt(impulses(n, seed + 3, (t) => (size + 1) * 120 * Math.exp(-t * 3), 1.5), "bandpass", 900, 0.6), (t) => (t < 0.03 ? 0 : Math.exp(-t * 3)));
+  const debris = env(filt(impulses(n, seed + 4, (t) => (size + 1) * 40 * Math.exp(-t * 2.5), 2), "bandpass", 1800, 0.8), (t) => (t < 0.06 ? 0 : Math.exp(-t * 2.2)));
+  const layers: [Float32Array, number, number?][] = [
+    [pk(punch, 1), 0.7],
+    [pk(punchNoise, 1), 0.8],
+    [pk(thud, 1), 1.1],
+    [crack, 0.5],
+    [pk(crunch, 1), 1.3],
+    [pk(panel, 1), 0.18],
+    [pk(grind, 1), 0.45],
+    [pk(debris, 1), 0.2],
+  ];
   if (size >= 1) {
-    // secondary crumple a moment later
-    const exc2 = env(whiteNoise(n, seed + 5), attDecay(0.0003, 0.008));
-    layers.push([pk(ring(exc2, metalModes(base * 0.8, r, decayScale * 0.8, 6)), 1), 0.4, 0.06 + r() * 0.03]);
-    layers.push([env(filt(whiteNoise(n, seed + 6), "bandpass", 1500, 0.7), attDecay(0.001, 0.05)), 0.4, 0.07]);
+    // the car folds / rebounds: a second, smaller damped hit
+    const thud2 = env(filt(whiteNoise(n, seed + 5), "lowpass", 700, 0.6), attDecay(0.0015, 0.07));
+    layers.push([pk(thud2, 1), 0.6, 0.08 + r() * 0.04]);
   }
   if (size === 2) {
-    layers.push([pk(env(ring(env(whiteNoise(n, seed + 7), attDecay(0.0003, 0.01)), metalModes(base * 0.55, r, 0.3, 6)), attDecay(0.001, 0.5)), 1), 0.3, 0.14]);
-    layers.push([env(filt(whiteNoise(n, seed + 8), "lowpass", 260), attDecay(0.1, 0.3)), 0.3]);
+    // grinding metal and a low rumble as it settles
+    const grind2 = env(filt(impulses(n, seed + 7, 260, 1.2), "bandpass", 600, 0.7), (t) => (t < 0.12 ? 0 : Math.exp(-(t - 0.12) * 3.5)));
+    layers.push([pk(grind2, 1), 0.4]);
+    layers.push([pk(env(filt(brownNoise(n, seed + 8), "lowpass", 220), attDecay(0.02, 0.35)), 1), 0.45]);
   }
-  return finish(drive(sum(n, ...layers), 1.5), 0.92);
+  return finish(drive(sum(n, ...layers), 3.4), 0.94); // hard saturation: a dense, loud crunch
 }
 export const impactSmall = (seed: number): Float32Array => impact(seed, 0);
 export const impactMedium = (seed: number): Float32Array => impact(seed, 1);
@@ -194,6 +220,33 @@ export function metalScrape(seed: number): Float32Array {
     return out;
   };
   return noiseLoop(gen, 1.8, 0.8, 0.25);
+}
+
+/**
+ * Window crack (heavy hits; a car window rarely shatters): a sharp glassy snap, a few quick "tick-tick" cracks running
+ * through the pane (bright clicks with a glassy ring), and a faint crunch of the laminated layer. No falling shards.
+ */
+export function windowCrack(seed: number): Float32Array {
+  const n = seconds(0.45);
+  const r = rng(seed);
+  const snap = env(filt(whiteNoise(n, seed), "highpass", 2200, 0.7), attDecay(0.0002, 0.006));
+  const snapRing = ring(env(whiteNoise(n, seed + 1), attDecay(0.0001, 0.001)), [
+    { f: 3200 + r() * 600, decay: 0.03, gain: 1 },
+    { f: 5100 + r() * 800, decay: 0.02, gain: 0.6 },
+    { f: 7400 + r() * 900, decay: 0.012, gain: 0.35 },
+  ]);
+  const ticks = new Float32Array(n);
+  const count = 4 + Math.floor(r() * 4);
+  for (let k = 0; k < count; k++) {
+    const at = Math.floor((0.01 + Math.pow(r(), 1.3) * 0.16) * SR);
+    const m = seconds(0.03);
+    const c = ring(env(whiteNoise(m, seed + 20 + k), attDecay(0.0001, 0.0006)), [{ f: 2600 + r() * 4500, decay: 0.008 + r() * 0.01, gain: 1 }]);
+    const a = 0.35 + r() * 0.5;
+    for (let i = 0; i < m && at + i < n; i++) ticks[at + i]! += c[i]! * a;
+  }
+  const crunch = env(filt(whiteNoise(n, seed + 3), "bandpass", 2400, 0.9), attDecay(0.002, 0.05));
+  const thock = env(filt(whiteNoise(n, seed + 4), "bandpass", 1300, 1.2), attDecay(0.0005, 0.02)); // the pane taking the hit
+  return finish(drive(sum(n, [snap, 0.9], [pk(snapRing, 1), 0.6], [pk(ticks, 1), 0.8, 0.004], [pk(crunch, 1), 0.4], [pk(thock, 1), 0.5]), 2.2), 0.92);
 }
 
 /** Glass shatter: crack + a cloud of falling tinkles. */

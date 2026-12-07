@@ -12,7 +12,7 @@ import { SfxPlayer } from "./SfxPlayer";
 import type { LoopHandle } from "./SfxPlayer";
 
 const GROUPS: [string, SfxCueId[]][] = [
-  ["Car and world", ["suspensionThump", "landingLight", "landingHeavy", "impactSmall", "impactMedium", "impactHeavy", "glassShatter", "waterSplash", "boostStart", "boostPad", "respawn", "puncturePop"]],
+  ["Car and world", ["suspensionThump", "landingLight", "landingHeavy", "impactSmall", "impactMedium", "impactHeavy", "windowCrack", "glassShatter", "waterSplash", "boostStart", "boostPad", "respawn", "puncturePop"]],
   ["Explosions", ["explosionSmall", "explosionMedium", "explosionBig", "explosionSmallFar", "explosionMediumFar", "explosionBigFar"]],
   ["Weapons", ["boxBreak", "rollTick", "revealOffensive", "revealDefensive", "missileLaunch", "dartLaunch", "hornetLaunch", "lockBeep", "lockAcquired", "gatlingSpinUp", "gatlingSpinDown", "gatlingOverheat", "gatlingCooled", "bulletHitCar", "bulletHitDirt", "bulletHitConcrete", "ramHit", "shieldHit", "shieldBreak", "flareLaunch", "oilSplat", "spikesDrop", "barrierDrop", "mineArm", "mineChirp"]],
   ["Race flow", ["countdownBeep", "countdownGo", "lapComplete", "bestLap", "finalLap", "raceFinish", "placeGained", "placeLost", "wrongWay", "missedGate", "stuckPing"]],

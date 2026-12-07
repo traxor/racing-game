@@ -31,6 +31,7 @@ import type { Vec3Like } from "./Listener";
 import { DEFENSIVE_ITEMS } from "../weapons/rollWeights";
 import {
   GLASS_DV,
+  SHATTER_DV,
   LOOP_FLOOR,
   LOOP_QUIET_S,
   MAX_OTHER_ENGINES,
@@ -667,7 +668,9 @@ export class RaceAudio {
     if (this.time - w.lastCrashAt < 0.08) return;
     w.lastCrashAt = this.time;
     this.playAt(car, impactCue(dv), impactGain(dv));
-    if (dv >= GLASS_DV) this.playAt(car, "glassShatter", 0.9, 1, 0.03);
+    // a heavy hit cracks a window; only a huge one sometimes shatters it (deterministic per crash: no Math.random)
+    if (dv >= SHATTER_DV && Math.floor(dv * 7.31) % 3 === 0) this.playAt(car, "glassShatter", 0.9, 1, 0.03);
+    else if (dv >= GLASS_DV) this.playAt(car, "windowCrack", 1, 1, 0.02);
   }
 
   /** Online replicas have no per-tick crash size: a sudden loss of velocity within ~0.1 s is the crash. */
