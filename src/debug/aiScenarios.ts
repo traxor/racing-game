@@ -10,6 +10,8 @@ import type { BotDifficulty } from "../ai/types";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
+import { HomingMissile } from "../weapons/HomingMissile";
+import { HornetSwarm } from "../weapons/HornetSwarm";
 import type { RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -493,6 +495,15 @@ export async function runPack(
     let sample = 0;
     let lastAnyHit = -1e9;
     let liveBefore: ReturnType<RaceSession["liveMissiles"]> = [];
+    // every missile launched, seen at spawn: a Hornet fired from close range can hit and be gone between two samples
+    const spawned: HomingMissile[] = [];
+    const swarms: HornetSwarm[] = [];
+    const spawnWeapon = session.spawnWeapon.bind(session);
+    session.spawnWeapon = (w) => {
+      if (w instanceof HomingMissile) spawned.push(w);
+      else if (w instanceof HornetSwarm) swarms.push(w);
+      spawnWeapon(w);
+    };
     let s = d.snapshot();
     for (let i = 0; i < N; i++) {
       prevHealth[i] = s.racers[i]!.health;
@@ -504,7 +515,7 @@ export async function runPack(
       // a missile that was in flight and is gone has exploded (hit, wall or time-out): its blast shoves cars near it
       for (const m of liveBefore) if (!live.includes(m)) lastAnyHit = sample;
       liveBefore = live;
-      for (const m of live) {
+      for (const m of spawned) {
         if (seenMissiles.has(m)) continue;
         seenMissiles.add(m);
         fired++;
@@ -609,6 +620,8 @@ export async function runPack(
       for (const n of Object.values(by)) botUses += n;
       botFired += (by.missile ?? 0) + (by.tailgunner ?? 0) + (by.hornet ?? 0) * TUNING.weapons.hornet.count;
     }
+    // a swarm whose owner was wrecked mid-salvo stops firing: those rockets were never launched
+    for (const sw of swarms) if (sw.done) botFired -= sw.remaining;
     return {
       picked,
       fired,
