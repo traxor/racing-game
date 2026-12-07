@@ -18,6 +18,8 @@ import {
   airBoxSpeedBand,
   airTriggerHalf,
   boxCentreLift,
+  inGapAlong,
+  inRampGap,
   carCentreHeight,
   carRestHeight,
   landingZone,
@@ -26,11 +28,13 @@ import {
   rampExtent,
   rampFlight,
   rampFrameOf,
+  rampGap,
   rampLocalToWorld,
   rampProfile,
   rampTopHeight,
 } from "../track/rampFlight";
 import { Track } from "../track/Track";
+import { waterDepthAt } from "../vehicle/Car";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import { restHeightOf } from "../vehicle/restPose";
 import { findTaperMarks, packTaperMarks } from "../track/taperMarks";
@@ -406,12 +410,67 @@ async function rampHeights(r: UnitRecorder, ctx: UnitContext): Promise<void> {
         r.ok(`${tag}: heightAt just off the side = road`, offErr < 0.03, `${(offErr * 100).toFixed(2)} cm`, "< 3 cm");
         const lipTop = rampLocalToWorld(fr, -0.05, 0, rampProfile(spec, -0.05)!);
         r.near(`${tag}: rampTopHeight at the lip`, rampTopHeight(fr, lipTop[0], lipTop[2])!, lipTop[1], 1e-6);
+        const gap = rampGap(spec);
+        if (gap) {
+          // drawbridge: no deck (heightAt, road collider) beyond the inner edge over the gap; the deck half is road
+          let gapTop = -Infinity;
+          let gapRay = -Infinity;
+          let deckErr = 0;
+          for (let a = 0.5; a < gap.to - gap.from - 0.5; a += 1) {
+            for (const off of [0.6, 2, 4, 7]) {
+              const q = rampLocalToWorld(fr, a, gap.inner + gap.side * off - spec.lateral, 0);
+              gapTop = Math.max(gapTop, track.heightAt(q[0], q[2]) - q[1]);
+              const y = rayY(q[0], q[1], q[2]);
+              if (!Number.isNaN(y)) gapTop = Math.max(gapTop, y - q[1]);
+              gapRay = Math.max(gapRay, Number.isNaN(y) ? -Infinity : y - q[1]);
+            }
+            const p = rampLocalToWorld(fr, a, gap.inner - gap.side * 1.5 - spec.lateral, 0);
+            deckErr = Math.max(deckErr, Math.abs(track.heightAt(p[0], p[2]) - p[1]), Math.abs(rayY(p[0], p[1], p[2]) - p[1]));
+          }
+          r.ok(`${tag}: gap: heightAt and the ground ray are >= 1 m under the road`, gapTop < -1, `${gapTop.toFixed(2)} m (ray ${gapRay.toFixed(2)})`, "< -1 m");
+          r.ok(`${tag}: gap: the deck half is road (heightAt, ray)`, deckErr < 0.03, `${(deckErr * 100).toFixed(2)} cm`, "< 3 cm");
+          r.ok(`${tag}: gap: track.inGap agrees`, track.inGap(gap.from + 5, gap.inner + gap.side) && !track.inGap(gap.from + 5, gap.inner - gap.side));
+        }
       });
       track.dispose();
     } finally {
       scene.dispose();
     }
   }
+}
+
+/** Drawbridge deck gaps (RampSpec.gap): the pure helpers, including the lap wrap. */
+function rampGaps(r: UnitRecorder): void {
+  const leaf: RampSpec = { distance: 100, lateral: -5, width: 8, length: 8, height: 1.4, kind: "kicker", gap: 18 };
+  r.eq("no gap: null", rampGap({ ...leaf, gap: undefined }), null);
+  r.eq("gap 0: null", rampGap({ ...leaf, gap: 0 }), null);
+  r.eq("a table never has a gap", rampGap({ ...leaf, kind: "table" }), null);
+  const g = rampGap(leaf)!;
+  r.eq("left leaf: side, inner edge, lip .. lip + gap", [g.side, g.inner, g.from, g.to], [-1, -1, 100, 118]);
+  const gr = rampGap({ ...leaf, lateral: 4, width: 6 })!;
+  r.eq("right leaf: side +1, inner edge = lateral - width / 2", [gr.side, gr.inner], [1, 1]);
+  const L = 1000;
+  r.ok("on the leaf's line just past the lip: in the gap", inRampGap(g, 100.01, -5, L));
+  r.ok("at the lip itself: in the gap", inRampGap(g, 100, -5, L));
+  r.ok("before the lip (on the ramp): not in the gap", !inRampGap(g, 99.9, -5, L));
+  r.ok("past the far end: not in the gap", !inRampGap(g, 118, -5, L) && inRampGap(g, 117.9, -5, L));
+  r.ok("deck side of the inner edge: not in the gap", !inRampGap(g, 110, -0.99, L) && !inRampGap(g, 110, 3, L));
+  r.ok("just beyond the inner edge: in the gap", inRampGap(g, 110, -1.01, L));
+  r.ok("right leaf: the left half is deck", !inRampGap(gr, 110, -3, L) && inRampGap(gr, 110, 3, L));
+  // a gap across the start line: lip at 990, 18 m gap -> 990 .. 1008 = 990 .. 1000 and 0 .. 8
+  const w = rampGap({ ...leaf, distance: 990 })!;
+  r.ok("wrapped gap: before the line", inGapAlong(w, 995, L) && inRampGap(w, 999.9, -5, L));
+  r.ok("wrapped gap: after the line", inGapAlong(w, 0, L) && inGapAlong(w, 7.9, L) && inRampGap(w, 3, -5, L));
+  r.ok("wrapped gap: outside", !inGapAlong(w, 8, L) && !inGapAlong(w, 989.9, L) && !inGapAlong(w, 500, L));
+  r.ok("unwrapped distances work too", inGapAlong(w, 1003, L) && inGapAlong(w, -5, L) && !inGapAlong(w, -11, L));
+  // water depth under a car (vehicle/Car.ts waterDepthAt): water -1.5, canal bed -3.5, full-droop reach 0.8
+  r.near("on the bed: water over the ground (as before)", waterDepthAt(-1.5, -3.5, -2.9, true, 0.8), 2, 1e-12);
+  r.near("on the bed, suspension extended: still the plain depth", waterDepthAt(-1.5, -3.5, -2.75, true, 0.8), 2, 1e-12);
+  r.near("on dry ground: 0", waterDepthAt(-1.5, 0, 0.6, true, 0.8), 0, 1e-12);
+  r.near("airborne high over the canal: 0", waterDepthAt(-1.5, -3.5, 2.5, false, 0.8), 0, 1e-12);
+  r.near("grounded on a ramp lip 2 m up, canal under the centre: 0", waterDepthAt(-1.5, -3.5, 2.0, true, 0.8), 0, 1e-12);
+  r.near("airborne, wheels 0.5 m under the surface: 0.5", waterDepthAt(-1.5, -3.5, -1.2, false, 0.8), 0.5, 1e-12);
+  r.near("airborne just over the bed: the bed counts", waterDepthAt(-1.5, -3.5, -3.0, false, 0.8), 2, 1e-12);
 }
 
 export function mapSuites(): UnitSuite[] {
@@ -422,6 +481,7 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: item rows", run: itemRows },
     { name: "unit: map placements on the road", run: (r) => ALL_MAPS.forEach((m) => placementsOnRoad(r, m)) },
     { name: "unit: ramp flight maths", run: rampMaths },
+    { name: "unit: ramp deck gaps", run: rampGaps },
     { name: "unit: ramp air box speed bands", run: airBoxBands },
     { name: "unit: ramp landing zones", run: (r) => ALL_MAPS.forEach((m) => rampZones(r, m)) },
     { name: "unit: ramp heights and colliders", run: rampHeights },

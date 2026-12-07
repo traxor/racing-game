@@ -25,7 +25,7 @@ import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
 
-const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon"] as const;
+const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter"] as const;
 type MapId = (typeof MAPS)[number];
 /** The dev city map: not in MAPS (no limit-autopilot reference lap, no pace bands); `ai: city-test clean laps` runs it. */
 const CITY_MAP = "city-test";
@@ -38,10 +38,10 @@ const CITY_PREDICTED = [0.9, 1.25] as const;
 /** Clean lap (s) of the limit autopilot per class and map (the table in config/tuning.ts `carClasses`, measured by
  *  `balance: clean laps`). The bot has to be within a few percent of it, and aims to beat it. */
 const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
-  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1 },
-  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15 },
-  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8 },
-  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05 },
+  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1, "canal-quarter": 63.05 },
+  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15, "canal-quarter": 65.25 },
+  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8, "canal-quarter": 62.6 },
+  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05, "canal-quarter": 65.3 },
 };
 
 /** Best lap <= this x the reference, per difficulty. */

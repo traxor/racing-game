@@ -6,6 +6,9 @@
 // Per map x ramp x class: the design-speed launch (upright, on the road, no damage, air box collected), 60% and 1.3x
 // the design speed (no wreck), off-centre launches (half the car over either edge, a 5 degree angle: no wreck), the
 // same launch twice (bit-identical), and per air box: driving under it and alongside the ramp does not collect it.
+// Drawbridge leaves (RampSpec.gap): 60% ends in the canal (asserted: in the water or not wrecked), the outer-edge launch
+// lands past the gap or in the water without wrecking, and per class a 60% launch lands short of the far bank in the
+// water with water damage while a design-speed run on the deck half crosses dry with no damage.
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
@@ -14,7 +17,7 @@ import { ALL_MAPS } from "../maps";
 import type { MapDefinition } from "../maps/types";
 import { RaceSession } from "../race/RaceSession";
 import type { RampFrame } from "../track/rampFlight";
-import { landingZone, rampExtent } from "../track/rampFlight";
+import { landingZone, rampExtent, rampGap } from "../track/rampFlight";
 import type { DebugApi, InputState, RacerSpec } from "../types";
 import { CAR_CLASSES } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -83,6 +86,11 @@ interface Run {
   /** First tick that lost hp: seconds after the lip and along-road metres from the lip (NaN if none). */
   hitT: number;
   hitA: number;
+  /** Max water depth under the car over the run (> 0: it went into the water). */
+  maxWater: number;
+  /** Final lateral (m from the centreline) and along-road distance from the lip. */
+  endLateral: number;
+  endA: number;
   /** Final pose / health fingerprint (for determinism). */
   hash: string;
 }
@@ -156,6 +164,7 @@ function launch(
   let lipT = -1;
   let hitT = NaN;
   let landedTick = -1;
+  let maxWater = 0;
   let hitA = NaN;
   const upEnd: number[] = [];
   const maxTicks = Math.round((l.approach / Math.max(5, v) + 8) / DT);
@@ -184,6 +193,7 @@ function launch(
       lipSpeed = q.forwardSpeed;
     }
     if (q.wrecked) wrecked = true;
+    maxWater = Math.max(maxWater, q.waterDepth);
     if (Number.isNaN(hitT) && q.health < hp0) {
       hitT = lipT < 0 ? -1 : (i - lipT) * DT;
       hitA = ql.a;
@@ -214,6 +224,7 @@ function launch(
   d.setRacerInput(car, null);
   const s = d.snapshot().racers[car]!;
   const st = d.carState(car);
+  const endN = track.nearest(new Vector3(s.pos[0], s.pos[1], s.pos[2]));
   return {
     airTime: Math.max(longestAir, air),
     landedAt,
@@ -228,6 +239,9 @@ function launch(
     lipSpeed,
     hitT,
     hitA,
+    maxWater,
+    endLateral: endN.lateral,
+    endA: local(fr, s.pos).a,
     hash: JSON.stringify([st.pos, st.rot, st.linVel, st.angVel, s.health, s.damage]),
   };
 }
@@ -243,6 +257,11 @@ export const RAMP_SCENARIO_NAMES: string[] = ALL_MAPS.flatMap((m) => [
     ]),
     `ramps: ${rampName(m, i)} repeat after reset`,
     ...(r.airBox ? [`ramps: ${rampName(m, i)} air box not collected from the road`] : []),
+    ...((r.gap ?? 0) > 0
+      ? CAR_CLASSES.flatMap((c) => [
+          `ramps: ${rampName(m, i)} ${c} drawbridge: too slow ends in the canal, the deck half crosses dry`,
+        ])
+      : []),
   ]),
 ]);
 
@@ -327,6 +346,7 @@ export async function runRampScenarios(ctx: Ctx, filter?: string, verbose = fals
         const box = airBoxIndex(map, pickupCount, ri);
         const tag = rampName(map, ri);
         const predicted = landingZone(spec, V_DESIGN, { downGrade: fr.downGrade })[1] - spec.distance;
+        const gap = rampGap(spec);
         const straight: Launch = { factor: 1, lateral: 0, yaw: 0, steer: true, approach: APPROACH };
         // the side toward the road centre (the other wheels then stay on the road)
         const inward = spec.lateral > 0 ? -1 : 1;
@@ -365,8 +385,35 @@ export async function runRampScenarios(ctx: Ctx, filter?: string, verbose = fals
               log(
                 `  ${tag} ${cls} ${name}: lip ${(x.lipSpeed * 3.6).toFixed(1)} km/h, air ${x.airTime.toFixed(2)} s, landed ${x.landedAt.toFixed(1)} m, ` +
                   `minUpY ${x.minUpY.toFixed(3)}, end upY ${x.minUpYEnd.toFixed(3)}, hp -${x.hpLoss.toFixed(2)}, parts +${x.partGain.toFixed(1)}` +
-                  `${x.hpLoss > 0 ? ` (first hit ${x.hitT.toFixed(2)} s after the lip, ${x.hitA.toFixed(1)} m past it; off-road at touchdown ${x.offRoadAtTouchdown})` : ""}${x.wrecked ? " WRECKED" : ""}`,
+                  `${x.hpLoss > 0 ? ` (first hit ${x.hitT.toFixed(2)} s after the lip, ${x.hitA.toFixed(1)} m past it; off-road at touchdown ${x.offRoadAtTouchdown})` : ""}` +
+                  `${x.maxWater > 0 ? ` water ${x.maxWater.toFixed(2)} m` : ""}, end ${x.endA.toFixed(1)} m / lateral ${x.endLateral.toFixed(1)}${x.wrecked ? " WRECKED" : ""}`,
               );
+              if (gap && ln.factor < 1) {
+                // a drawbridge leaf: too slow is meant to end in the canal (water damage, then a wreck and respawn)
+                log(`    -> ${x.maxWater > 0 ? "in the canal" : "cleared the canal"}${x.wrecked ? " (wrecked)" : ""}`);
+                r.ok(
+                  `${name}: in the water or not wrecked`,
+                  x.maxWater > 0 || !x.wrecked,
+                  x.maxWater > 0 ? `water ${x.maxWater.toFixed(2)} m` : `wrecked ${x.wrecked}`,
+                );
+                continue;
+              }
+              if (gap && name === "half the car over the outer edge") {
+                // a drawbridge leaf's outer edge: half the car hangs over the gap's side, where the leaf (Canal
+                // Quarter: 1 m) leaves little road before the quay barrier: the car may land with its outer wheels on
+                // the barrier (tilted) or drop into the canal, but it never wrecks (on the barrier or the divider)
+                const landed = !Number.isNaN(x.landedAt) && x.landedAt > gap.to - gap.from;
+                log(
+                  `    -> ${x.maxWater > 0 ? "in the canal" : landed ? "landed past the gap" : "short of the far bank"}, end upY ${x.minUpYEnd.toFixed(3)}`,
+                );
+                r.ok(
+                  `${name}: landed past the gap or in the water`,
+                  landed || x.maxWater > 0,
+                  `landed ${x.landedAt.toFixed(1)} m, water ${x.maxWater.toFixed(2)} m`,
+                );
+                r.ok(`${name}: not wrecked`, !x.wrecked);
+                continue;
+              }
               r.ok(`${name}: not wrecked`, !x.wrecked);
               r.range(`${name}: min upY over the last second`, x.minUpYEnd, 0.9, 1);
             }
@@ -408,7 +455,8 @@ export async function runRampScenarios(ctx: Ctx, filter?: string, verbose = fals
                 2,
               );
               r.ok(`${cls} under the box: not collected`, !under.boxTaken);
-              r.range(`${cls} under the box: never airborne (s)`, under.airTime, 0, 0.2);
+              // a drawbridge leaf: past its lip there is no deck under the box (the car drops into the canal)
+              if (!gap) r.range(`${cls} under the box: never airborne (s)`, under.airTime, 0, 0.2);
               // alongside the ramp on the road side, past it and the box at design speed
               const side = launch(
                 session,
@@ -423,6 +471,55 @@ export async function runRampScenarios(ctx: Ctx, filter?: string, verbose = fals
               r.range(`${cls} alongside the ramp: never airborne (s)`, side.airTime, 0, 0.2);
             }
           });
+        }
+        if (gap) {
+          for (const cls of CAR_CLASSES) {
+            guard(`ramps: ${tag} ${cls} drawbridge: too slow ends in the canal, the deck half crosses dry`, (r) => {
+              const car = carOf(cls);
+              // 60% of the design speed on the leaf's centre line: falls short of the far bank, into the water
+              const slow = launch(
+                session,
+                d,
+                car,
+                fr,
+                -1,
+                { factor: 0.6, lateral: 0, yaw: 0, steer: true, approach: APPROACH },
+                4,
+              );
+              log(
+                `  ${tag} ${cls} drawbridge 60%: lip ${(slow.lipSpeed * 3.6).toFixed(1)} km/h, landed ${slow.landedAt.toFixed(1)} m, water ${slow.maxWater.toFixed(2)} m, ` +
+                  `hp -${slow.hpLoss.toFixed(1)}${slow.wrecked ? " WRECKED" : ""}`,
+              );
+              r.range("60%: lands short of the gap's far end (m past the lip)", slow.landedAt, 0, gap.to - gap.from);
+              r.range("60%: water depth reached (m)", slow.maxWater, TUNING.damage.water.damageDepth, 10);
+              r.ok("60%: water damage taken", slow.hpLoss > 0, slow.hpLoss.toFixed(1), "> 0");
+              // the deck half at speed: 3 m from the leaf's inner edge on the deck side (clear of the divider wall)
+              const lat = gap.inner - gap.side * 3 - spec.lateral;
+              const deck = launch(
+                session,
+                d,
+                car,
+                fr,
+                -1,
+                { factor: 1, lateral: lat, yaw: 0, steer: true, approach: APPROACH },
+                3,
+              );
+              log(
+                `  ${tag} ${cls} drawbridge deck half: ${(deck.lipSpeed * 3.6).toFixed(1)} km/h, air ${deck.airTime.toFixed(2)} s, water ${deck.maxWater.toFixed(2)} m, ` +
+                  `hp -${deck.hpLoss.toFixed(2)}, end ${deck.endA.toFixed(1)} m / lateral ${deck.endLateral.toFixed(1)}`,
+              );
+              r.range("deck half: never airborne (s)", deck.airTime, 0, 0.2);
+              r.range("deck half: water depth (m)", deck.maxWater, 0, 0);
+              r.range("deck half: hp lost", deck.hpLoss, 0, 0);
+              r.range("deck half: part damage gained", deck.partGain, 0, 0);
+              r.ok(
+                "deck half: past the gap's far end",
+                deck.endA > gap.to - gap.from + 20,
+                `${deck.endA.toFixed(1)} m`,
+                `> ${(gap.to - gap.from + 20).toFixed(0)} m`,
+              );
+            });
+          }
         }
       });
     } finally {

@@ -30,6 +30,7 @@ const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
   "test-oval": { striker: 27.75, bulwark: 28.9, wasp: 27.65, lance: 28.95 },
   "pinewood-ridge": { striker: 69.75, bulwark: 72.75, wasp: 71.45, lance: 70.7 },
   "sunset-canyon": { striker: 71.1, bulwark: 74.15, wasp: 73.8, lance: 71.05 },
+  "canal-quarter": { striker: 63.05, bulwark: 65.25, wasp: 62.6, lance: 65.3 },
 };
 
 async function withTracks(ctx: UnitContext, fn: (mapId: string, track: Track) => void): Promise<void> {
@@ -73,6 +74,15 @@ function obstacleDistance(o: Track["obstacles"][number], x: number, z: number): 
     const dz = hz * 2;
     const t = Math.max(0, Math.min(1, ((x - (o.x - hx)) * dx + (z - (o.z - hz)) * dz) / (dx * dx + dz * dz || 1)));
     return Math.hypot(x - (o.x - hx + dx * t), z - (o.z - hz + dz * t)) - o.radius;
+  }
+  if (o.kind === "building" && o.heading !== undefined) {
+    // city buildings are oriented boxes (radius across x halfAlong along `heading`), like ai/Hazards measures them:
+    // their bounding circle would reach far over the sidewalk of a long facade
+    const ax = Math.sin(o.heading);
+    const az = Math.cos(o.heading);
+    const along = Math.abs((x - o.x) * ax + (z - o.z) * az) - (o.halfAlong ?? o.radius);
+    const across = Math.abs((x - o.x) * az - (z - o.z) * ax) - o.radius;
+    return Math.hypot(Math.max(along, 0), Math.max(across, 0)) + Math.min(Math.max(along, across), 0);
   }
   return Math.hypot(x - o.x, z - o.z) - Math.hypot(o.radius, o.halfAlong ?? 0);
 }
@@ -248,10 +258,14 @@ function lineChecks(r: UnitRecorder, mapId: string, track: Track): void {
   );
   // side changes between corners are the steepest part: up to 2.8 m per 5 m waypoint (~29 degrees across the road) in the
   // turn-in to the Pinewood hairpin, which is 22 m wide since the v3 road widths (it was 2 m at 14 m wide)
-  r.range(`${mapId}: offset change between neighbouring waypoints (m)`, maxStep, 0, 2.8);
+  // City maps (squared 90 degree corners at radius 18 on 16-20 m wide streets, the fountain loop's 20 m entry bend
+  // reversing into its 35 m loop): the centreline's curvature itself jumps by 1/18 in one waypoint there, so the line
+  // may swing up to 3.2 m per waypoint and change curvature by up to 0.02 (the ai: clean-lap suites prove bots drive it)
+  const city = track.city !== null;
+  r.range(`${mapId}: offset change between neighbouring waypoints (m)`, maxStep, 0, city ? 3.2 : 2.8);
   let maxJump = 0;
   for (let i = 0; i < n; i++) maxJump = Math.max(maxJump, Math.abs(line.kappa[i]! - line.kappa[(i + 1) % n]!));
-  r.range(`${mapId}: curvature change between neighbouring waypoints (1/m)`, maxJump, 0, 0.01);
+  r.range(`${mapId}: curvature change between neighbouring waypoints (1/m)`, maxJump, 0, city ? 0.02 : 0.01);
   r.eq(`${mapId}: the line's y is the road's`, onTrack, n);
   const c = centreCurvature(track);
   const free = lineWithoutDummies(track);

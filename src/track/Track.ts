@@ -13,13 +13,13 @@ import type { MapDefinition, TrackPlacement } from "../maps/types";
 import { solidPlacement } from "../scenery/Placement";
 import type { Spot } from "../types";
 import { computeBoundary } from "./Boundary";
-import { buildCityLayout } from "./City";
+import { buildCityLayout, FOUNTAIN_RIM_HEIGHT } from "./City";
 import type { CityLayout } from "./City";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
 import { generateCheckpoints } from "./Checkpoints";
 import { allPickupPlacements } from "./placements";
-import { rampFrameOf, rampTopHeight } from "./rampFlight";
-import type { RampFrame } from "./rampFlight";
+import { inRampGap, rampFrameOf, rampGap, rampTopHeight } from "./rampFlight";
+import type { RampFrame, RampGap } from "./rampFlight";
 import { Ramps } from "./Ramps";
 import { ObstacleColliders } from "./Obstacles";
 import { hashString, Terrain } from "./Terrain";
@@ -67,6 +67,8 @@ export class Track implements TrackLayout {
   readonly ramps: RampPose[] = [];
   /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
   readonly rampFrames: RampFrame[] = [];
+  /** Drawbridge deck gaps (RampSpec.gap, src/track/rampFlight.ts rampGap): no road there (heightAt, road collider). */
+  readonly rampGaps: RampGap[] = [];
   readonly shadowCasters: AbstractMesh[] = [];
   readonly visuals: TrackVisuals;
   readonly spline: TrackSpline;
@@ -110,7 +112,12 @@ export class Track implements TrackLayout {
       },
       map.boundary.distance,
     );
+    for (const r of map.ramps ?? []) {
+      const g = rampGap(r);
+      if (g) this.rampGaps.push(g);
+    }
     this.builder = new TrackBuilder(scene, sp, bridges, map.barriers ?? true, this.terrain, {
+      gaps: this.rampGaps,
       lite: opts.lite,
       colliders: opts.colliders,
       boundary: { contours: this.boundary, height: map.boundary.height ?? 8 },
@@ -174,6 +181,10 @@ export class Track implements TrackLayout {
           heading: b.heading,
           height: b.height,
         });
+      // fountains: a round basin is a cylinder collider (a "rock" without halfAlong: ObstacleColliders builds a vertical
+      // cylinder of `radius`, ai/Hazards a circle of `radius`), after the buildings
+      for (const f of layout.fountains)
+        this.obstacles.push({ kind: "rock", x: f.x, y: f.y, z: f.z, radius: f.radius, height: FOUNTAIN_RIM_HEIGHT });
     }
     if (opts.colliders !== false) this.obstacleColliders = new ObstacleColliders(scene, this.obstacles);
   }
@@ -233,6 +244,7 @@ export class Track implements TrackLayout {
     for (let q = 0; q < n; q++) {
       const h = this.hits[q]!;
       if (Math.abs(h.lateral) > h.hw) continue;
+      if (this.inGap(h.s, h.lateral)) continue;
       const y = roadSurfaceHeight(h, h.lateral);
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
@@ -242,6 +254,12 @@ export class Track implements TrackLayout {
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
     return best;
+  }
+
+  /** True when the road point (lap distance s, lateral) lies in a drawbridge deck gap (no deck: heightAt skips it). */
+  inGap(s: number, lateral: number): boolean {
+    for (const g of this.rampGaps) if (inRampGap(g, s, lateral, this.length)) return true;
+    return false;
   }
 
   distanceToRoad(x: number, z: number): number {

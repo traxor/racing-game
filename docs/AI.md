@@ -141,6 +141,13 @@ Jump ramps (`TrackLayout.ramps`, maths in `track/rampFlight.ts`) are a feature o
   planned with `brakeShare`); no overtake or defence starts. By `commitM` before the lip the car must be within
   `alignTolM` of the centre line, else the jump is given up (also when the box goes, the item is no longer wanted, or
   the move cannot finish in time); then the ramp is a wall again. The take ends past the landing zone.
+- **Drawbridge leaves (`RampSpec.gap`, Canal Quarter):** the passed solid runs from the run-up start on to the far end of
+  the deck gap (`to` = lip + gap) and out to the road edge on the gap's side (`left`/`right`, also `rampObstacles`), so
+  the line and every lane keep `clearanceM` off the leaf's inner edge until the far bank (no swing back into the gap
+  after the lip); the gap's side never counts as room, so the line passes on the deck half. A take of a leaf's air box is
+  given up (`rampAborts`, the leaf is a wall again) while still `GAP_ABORT_M` (30 m) before the run-up when full
+  throttle from the current speed (the longitudinal model, drive scaled by damage) cannot reach `GAP_MIN_LIP` (0.85) x
+  design at the lip; after that the car is committed (too slow = the canal; Recovery's water exit).
 - **Controller in the air:** with no wheel grounded the steer and throttle of the last grounded tick are held and the
   brake is off (the car only yaws in the air, `TUNING.car.air`; a constant input is no steer-rate spike).
 - **Recovery:** passed ramps are solid boxes in the hazard grid, so a rejoin never steers into a ramp side or the

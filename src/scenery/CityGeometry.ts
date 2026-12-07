@@ -2,8 +2,8 @@
 // the building shells, the prop / blockade templates and the "building id" raster the facade shader reads.
 // Heading convention (src/track/City.ts): heading a points along V = (sin a, cos a), its right is U = (cos a, -sin a);
 // local +Z of a template is the heading direction.
-import type { CityBuilding } from "../track/City";
-import { LAMP_HEIGHT, LAMP_REACH } from "../track/City";
+import type { CityBuilding, CityFountain } from "../track/City";
+import { FOUNTAIN_RIM_HEIGHT, LAMP_HEIGHT, LAMP_REACH } from "../track/City";
 import { makeRng } from "./MeshData";
 
 export type V3 = [number, number, number];
@@ -483,6 +483,77 @@ export function truckTemplate(variant: number): Soup {
 export const yawOf = (dx: number, dz: number): number => Math.atan2(dx, dz);
 
 /** Writes a thin-instance matrix (scale, then yaw about Y, then translation) at `o`. */
+/**
+ * A plaza fountain (world space, our own design): a round stone basin (a low plinth step, the rim wall of
+ * FOUNTAIN_RIM_HEIGHT with a coping slab overhanging both faces, the basin floor) and a two-tier centre: a column
+ * carrying a wide shallow bowl, a slimmer stem with a small upper bowl and a finial. `water`: the basin and both bowls'
+ * water surfaces (flat discs).
+ */
+export function fountainGeometry(f: CityFountain): { stone: Soup; water: Soup } {
+  const stone = new Soup();
+  const water = new Soup();
+  const N = 36;
+  const R = f.radius;
+  const y = f.y;
+  const H = FOUNTAIN_RIM_HEIGHT;
+  const WALL = 0.45;
+  const at = (r: number, k: number, h: number): V3 => {
+    const t = (k / N) * Math.PI * 2;
+    return [f.x + Math.cos(t) * r, y + h, f.z + Math.sin(t) * r];
+  };
+  const radial = (k: number, sgn: number): V3 => {
+    const t = ((k + 0.5) / N) * Math.PI * 2;
+    return [Math.cos(t) * sgn, 0, Math.sin(t) * sgn];
+  };
+  const UP: V3 = [0, 1, 0];
+  const pale: V3 = [1.18, 1.14, 1.06];
+  const dark: V3 = [0.95, 0.92, 0.86];
+  /** A ring band between radii r0 < r1 at height h (facing up), or a wall at radius r from h0 to h1 facing out/in. */
+  const ring = (r0: number, r1: number, h: number, c: V3): void => {
+    for (let k = 0; k < N; k++) stone.quad(at(r0, k, h), at(r0, k + 1, h), at(r1, k + 1, h), at(r1, k, h), UP, c);
+  };
+  const wall = (r: number, h0: number, h1: number, sgn: number, c: V3): void => {
+    for (let k = 0; k < N; k++) stone.quad(at(r, k, h0), at(r, k + 1, h0), at(r, k + 1, h1), at(r, k, h1), radial(k, sgn), c);
+  };
+  // plinth step round the basin
+  wall(R + 0.6, -0.05, 0.15, 1, dark);
+  ring(R, R + 0.6, 0.15, dark);
+  // rim wall and coping (overhanging 8 cm on both sides, 12 cm thick)
+  wall(R, 0.15, H - 0.12, 1, dark);
+  wall(R - WALL, 0.2, H - 0.12, -1, dark);
+  wall(R + 0.08, H - 0.12, H, 1, pale);
+  wall(R - WALL - 0.08, H - 0.12, H, -1, pale);
+  ring(R - WALL - 0.08, R + 0.08, H, pale);
+  ring(R - WALL - 0.08, R - WALL, H - 0.12, pale);
+  ring(R, R + 0.08, H - 0.12, pale);
+  // basin floor (under the water) and the water
+  const disc = (s: Soup, r: number, h: number, c: V3): void => {
+    const pts: V3[] = [];
+    for (let k = 0; k < N; k++) pts.push(at(r, k, h));
+    s.poly(pts, UP, c);
+  };
+  disc(stone, R - WALL, 0.2, [0.6, 0.62, 0.6]);
+  disc(water, R - WALL, H - 0.22, [1, 1, 1]);
+  // the centre: column, lower bowl (a flared cone with a lip), stem, upper bowl, finial
+  const c = (h: number): V3 => [f.x, y + h, f.z];
+  stone.tube(c(0.2), c(1.45), 0.75, 0.55, 16, dark, false, false); // column
+  stone.tube(c(1.45), c(1.75), 0.6, 0.85, 16, pale, false, false); // capital
+  stone.tube(c(1.75), c(2.1), 0.85, 2.2, 20, dark, false, false); // lower bowl underside
+  stone.tube(c(2.1), c(2.25), 2.2, 2.2, 20, pale, false, false); // its lip
+  ring(1.95, 2.2, 2.25, pale);
+  wall(1.95, 2.05, 2.25, -1, pale);
+  disc(water, 1.95, 2.17, [1, 1, 1]);
+  stone.tube(c(2.17), c(3.2), 0.32, 0.24, 12, dark, false, false); // stem
+  stone.tube(c(3.2), c(3.45), 0.3, 1.05, 16, dark, false, false); // upper bowl underside
+  stone.tube(c(3.45), c(3.55), 1.05, 1.05, 16, pale, false, false);
+  ring(0.9, 1.05, 3.55, pale);
+  wall(0.9, 3.42, 3.55, -1, pale);
+  disc(water, 0.9, 3.5, [1, 1, 1]);
+  stone.tube(c(3.5), c(3.95), 0.2, 0.12, 10, pale, false, true); // finial
+  stone.tube(c(3.95), c(4.2), 0.16, 0.02, 10, pale, false, true);
+  return { stone, water };
+}
+
 export function writeInstance(arr: Float32Array, o: number, x: number, y: number, z: number, yaw: number, sx = 1, sy = 1, sz = 1): void {
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);

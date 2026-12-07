@@ -228,6 +228,7 @@ export const TUNING = {
     //   clean lap oval (s)           28.15    29.15   27.90   29.15
     //   clean lap pinewood (s)       70.65    73.20   71.95   71.15
     //   clean lap canyon (s)         71.80    74.60   74.20   71.10
+    //   clean lap canal quarter (s)  63.05    65.25   62.60   65.30   (city: spread 4.3%, the agile Wasp's map)
     //   under fire, model (s): oval 35.3 / 35.0 / 36.0 / 36.8, Pinewood 78.4 / 79.6 / 80.8 / 79.5,
     //   Canyon 80.5 / 81.7 / 84.1 / 80.4 (striker / bulwark / wasp / lance; spreads 5.1%, 3.1%, 4.6% vs the 6% limit)
     // Grip retune (cornering scrub + load sensitivity + steer return) made laps ~1.5% slower than the old baseline; Bulwark
