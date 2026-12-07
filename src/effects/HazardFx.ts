@@ -1,14 +1,16 @@
 // HazardFx: the visuals of the rear deployables (browser only; the headless sim builds none).
 //   * oil: a glossy dark decal draped over the ground (a blobby disc whose vertices follow the terrain height, soft vertex-alpha
 //     rim), spreading in over the first 0.3 s and fading out at the end of its life;
-//   * spikes: a base bar with a chain of small cones;
+//   * spikes: a hazard-yellow chevron base with tall steel cones and pulsing warning strips along both edges;
 //   * barrier: a concrete jersey block with orange / white warning bands (also built by the offline Barrier body);
-//   * mine: a low dark disc with a blinking light (slow while arming, fast once armed).
+//   * mine: a red / black disc with a big blinking lamp (slow while arming, fast once armed) and a ground ring at the
+//     trigger radius (faint while arming, pulsing red once armed).
 // Only unlit-ish StandardMaterials with vertex colours: no PBR variants, no extra varyings (WebGPU 16-varying budget).
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { FresnelParameters } from "@babylonjs/core/Materials/fresnelParameters";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
@@ -29,6 +31,17 @@ export interface HazardView {
   age: number;
   /** Barrier only: rotation quaternion x, y, z, w. */
   q?: [number, number, number, number];
+}
+
+interface SharedMats {
+  base: StandardMaterial;
+  steel: StandardMaterial;
+  strip: StandardMaterial;
+  mineBody: StandardMaterial;
+  mineDark: StandardMaterial;
+  lamp: StandardMaterial;
+  ringArming: StandardMaterial;
+  ringArmed: StandardMaterial;
 }
 
 interface Visual {
@@ -107,6 +120,10 @@ const OIL_SEGS = 28;
 export class HazardFx {
   private readonly visuals = new Map<number, Visual>();
   private time = 0;
+  private mats: SharedMats | null = null;
+  private chevronTex: DynamicTexture | null = null;
+  private chevronGlowTex: DynamicTexture | null = null;
+  private ringTex: DynamicTexture | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -119,6 +136,7 @@ export class HazardFx {
   /** Creates, updates and removes the visuals so that exactly `views` are shown. `dt` advances the blink clock. */
   sync(views: readonly HazardView[], dt: number): void {
     this.time += dt;
+    this.pulse();
     const seen = new Set<number>();
     for (const v of views) {
       seen.add(v.id);
@@ -140,6 +158,17 @@ export class HazardFx {
     NIGHT_SCENES.delete(this.scene);
     for (const vis of this.visuals.values()) vis.dispose();
     this.visuals.clear();
+    if (this.mats) {
+      const { base, steel, strip, mineBody, mineDark, lamp, ringArming, ringArmed } = this.mats;
+      for (const m of [base, steel, strip, mineBody, mineDark, lamp, ringArming, ringArmed]) m.dispose();
+    }
+    this.mats = null;
+    this.chevronTex?.dispose();
+    this.chevronGlowTex?.dispose();
+    this.chevronGlowTex = null;
+    this.ringTex?.dispose();
+    this.chevronTex = null;
+    this.ringTex = null;
   }
 
   private build(v: HazardView): Visual {
@@ -242,29 +271,163 @@ export class HazardFx {
     };
   }
 
+  /** Chevron texture for the spike base (hazard yellow with black stripes), built once per scene. */
+  private chevronTexture(glow = false): DynamicTexture {
+    if (!glow && this.chevronTex) return this.chevronTex;
+    if (glow && this.chevronGlowTex) return this.chevronGlowTex;
+    const W = 256;
+    const H = 64;
+    const t = new DynamicTexture(glow ? "spikeChevronsGlow" : "spikeChevrons", { width: W, height: H }, this.scene, true);
+    const g = t.getContext() as unknown as CanvasRenderingContext2D;
+    g.fillStyle = "#f2c200";
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = "#101010";
+    const step = 32;
+    for (let x = -H; x < W + H; x += step) {
+      // a chevron "<": two slanted bars meeting at the middle row
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x + step / 2, 0);
+      g.lineTo(x + step / 2 - H / 2, H / 2);
+      g.lineTo(x + step / 2, H);
+      g.lineTo(x, H);
+      g.lineTo(x - H / 2, H / 2);
+      g.closePath();
+      g.fill();
+    }
+    t.update();
+    if (glow) this.chevronGlowTex = t;
+    else this.chevronTex = t;
+    return t;
+  }
+
+  /** Flat ring texture (white, soft edge) tinted by the ring materials' emissive colour. */
+  private ringTexture(): DynamicTexture {
+    if (this.ringTex) return this.ringTex;
+    const N = 256;
+    const t = new DynamicTexture("mineRingTex", { width: N, height: N }, this.scene, true);
+    const g = t.getContext() as unknown as CanvasRenderingContext2D;
+    g.clearRect(0, 0, N, N);
+    g.lineWidth = 14;
+    g.strokeStyle = "#ffffff";
+    g.beginPath();
+    g.arc(N / 2, N / 2, N / 2 - 10, 0, Math.PI * 2);
+    g.stroke();
+    // inner dashed ring and a faint fill so the footprint reads as an area
+    g.lineWidth = 6;
+    g.setLineDash([10, 10]);
+    g.beginPath();
+    g.arc(N / 2, N / 2, N / 2 - 34, 0, Math.PI * 2);
+    g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = "rgba(255,255,255,0.12)";
+    g.beginPath();
+    g.arc(N / 2, N / 2, N / 2 - 10, 0, Math.PI * 2);
+    g.fill();
+    t.hasAlpha = true;
+    t.update();
+    this.ringTex = t;
+    return t;
+  }
+
+  /** Materials shared by every spike strip / mine of this scene (created on first use, disposed with the HazardFx). */
+  private shared(): SharedMats {
+    if (this.mats) return this.mats;
+    const scene = this.scene;
+    const night = NIGHT_SCENES.has(scene);
+    const base = new StandardMaterial("spikeBaseMat", scene);
+    base.diffuseTexture = this.chevronTexture();
+    const glow = this.chevronTexture(true);
+    glow.level = night ? 0.6 : 0.3; // the self-lit share of the chevron pattern
+    base.emissiveTexture = glow;
+    base.specularColor = new Color3(0.1, 0.1, 0.1);
+    const steel = new StandardMaterial("spikeSteelMat", scene);
+    steel.diffuseColor = new Color3(0.85, 0.87, 0.92);
+    steel.specularColor = new Color3(1, 1, 1);
+    steel.specularPower = 48;
+    steel.emissiveColor = new Color3(night ? 0.34 : 0.16, night ? 0.35 : 0.17, night ? 0.38 : 0.19);
+    const strip = new StandardMaterial("spikeStripMat", scene);
+    strip.diffuseColor = Color3.Black();
+    strip.emissiveColor = new Color3(1, 0.5, 0);
+    strip.disableLighting = true;
+    const mineBody = new StandardMaterial("mineBodyMat", scene);
+    mineBody.diffuseColor = new Color3(0.55, 0.04, 0.03);
+    mineBody.specularColor = new Color3(0.3, 0.3, 0.3);
+    mineBody.emissiveColor = new Color3(night ? 0.2 : 0.07, 0.01, 0.01);
+    const mineDark = new StandardMaterial("mineDarkMat", scene);
+    mineDark.diffuseColor = new Color3(0.06, 0.06, 0.07);
+    mineDark.specularColor = new Color3(0.2, 0.2, 0.2);
+    const lamp = new StandardMaterial("mineLampMat", scene);
+    lamp.diffuseColor = Color3.Black();
+    lamp.emissiveColor = new Color3(1, 0.1, 0.05);
+    lamp.disableLighting = true;
+    const mkRing = (name: string): StandardMaterial => {
+      const m = new StandardMaterial(name, scene);
+      m.diffuseColor = Color3.Black();
+      m.specularColor = Color3.Black();
+      m.opacityTexture = this.ringTexture();
+      m.disableLighting = true;
+      m.backFaceCulling = false;
+      m.zOffset = -4;
+      return m;
+    };
+    this.mats = { base, steel, strip, mineBody, mineDark, lamp, ringArming: mkRing("mineRingArming"), ringArmed: mkRing("mineRingArmed") };
+    this.mats.ringArming.emissiveColor = new Color3(0.9, 0.55, 0.1);
+    this.mats.ringArming.alpha = 0.3;
+    return this.mats;
+  }
+
+  /** Slow pulses of the shared warning materials (once per sync, not per hazard). */
+  private pulse(): void {
+    const m = this.mats;
+    if (!m) return;
+    const s = 0.5 + 0.5 * Math.sin(this.time * 2.4); // ~2.6 s period
+    const k = 0.45 + 0.55 * s;
+    m.strip.emissiveColor.set(1 * k, 0.5 * k, 0);
+    const r = 0.5 + 0.5 * Math.sin(this.time * 7);
+    m.ringArmed.emissiveColor.set(1, 0.12 + 0.1 * r, 0.06);
+    m.ringArmed.alpha = 0.45 + 0.4 * r;
+  }
+
   private buildSpikes(): Visual {
     const scene = this.scene;
     const S = TUNING.weapons.spikes;
+    const m = this.shared();
     const node = new TransformNode("spikeStrip", scene);
-    const dark = mat(scene, "spikeBase", [0.08, 0.08, 0.09]);
-    const steel = mat(scene, "spikeSteel", [0.62, 0.64, 0.68]);
-    steel.specularColor = new Color3(0.8, 0.8, 0.85);
-    const bar = MeshBuilder.CreateBox("spikeBar", { width: S.length, height: 0.04, depth: S.width * 0.55 }, scene);
+    const BASE_H = 0.08;
+    const bar = MeshBuilder.CreateBox("spikeBar", { width: S.length, height: BASE_H, depth: S.width * 0.9 }, scene);
     bar.parent = node;
-    bar.position.y = 0.03;
-    bar.material = dark;
+    bar.position.y = BASE_H / 2;
+    bar.material = m.base;
     bar.isPickable = false;
-    const cones: Mesh[] = [];
+    // stretch the chevron texture along the length (about one chevron per 25 cm)
+    const uv = bar.getVerticesData("uv");
+    if (uv) {
+      const reps = S.length / 1.6;
+      for (let i = 0; i < uv.length; i += 2) uv[i] = (uv[i] as number) * reps;
+      bar.setVerticesData("uv", uv);
+    }
+    const parts: Mesh[] = [];
     const n = 20;
     for (let i = 0; i < n; i++) {
-      const c = MeshBuilder.CreateCylinder(`spike${i}`, { height: 0.22, diameterTop: 0, diameterBottom: 0.1, tessellation: 6 }, scene);
-      c.position.set(-S.length / 2 + (S.length / n) * (i + 0.5), 0.14, (i % 2 === 0 ? 1 : -1) * S.width * 0.12);
-      cones.push(c);
+      const c = MeshBuilder.CreateCylinder(`spike${i}`, { height: 0.33, diameterTop: 0, diameterBottom: 0.1, tessellation: 6 }, scene);
+      c.position.set(-S.length / 2 + (S.length / n) * (i + 0.5), BASE_H + 0.165, (i % 2 === 0 ? 1 : -1) * S.width * 0.12);
+      parts.push(c);
     }
-    const merged = Mesh.MergeMeshes(cones, true, true) as Mesh;
+    const merged = Mesh.MergeMeshes(parts, true, true) as Mesh;
     merged.parent = node;
-    merged.material = steel;
+    merged.material = m.steel;
     merged.isPickable = false;
+    // warning strips along both long edges
+    const strips: Mesh[] = [];
+    for (const side of [-1, 1]) {
+      const st = MeshBuilder.CreateBox("spikeStrip" + side, { width: S.length, height: 0.02, depth: 0.05 }, scene);
+      st.parent = node;
+      st.position.set(0, BASE_H + 0.01, side * (S.width * 0.45 - 0.025));
+      st.material = m.strip;
+      st.isPickable = false;
+      strips.push(st);
+    }
     return {
       node,
       update(h: HazardView): void {
@@ -274,8 +437,7 @@ export class HazardFx {
       dispose(): void {
         bar.dispose();
         merged.dispose();
-        dark.dispose();
-        steel.dispose();
+        for (const st of strips) st.dispose();
         node.dispose();
       },
     };
@@ -284,42 +446,44 @@ export class HazardFx {
   private buildMine(v: HazardView): Visual {
     const scene = this.scene;
     const M = TUNING.weapons.mine;
+    const m = this.shared();
     const node = new TransformNode("mine", scene);
-    const body = mat(scene, "mineBody", [0.1, 0.12, 0.09]);
-    const disc = MeshBuilder.CreateCylinder("mineDisc", { height: 0.12, diameter: 0.62, tessellation: 20 }, scene);
+    const disc = MeshBuilder.CreateCylinder("mineDisc", { height: 0.14, diameter: 0.9, tessellation: 24 }, scene);
     disc.parent = node;
-    disc.position.y = 0.07;
-    disc.material = body;
+    disc.position.y = 0.08;
+    disc.material = m.mineBody;
     disc.isPickable = false;
-    const lightMat = new StandardMaterial("mineLight", scene);
-    lightMat.diffuseColor = Color3.Black();
-    lightMat.emissiveColor = new Color3(1, 0.1, 0.05);
-    const lamp = MeshBuilder.CreateSphere("mineLamp", { diameter: 0.14, segments: 6 }, scene);
-    lamp.parent = node;
-    lamp.position.y = 0.17;
-    lamp.material = lightMat;
-    lamp.isPickable = false;
-    const ring = MeshBuilder.CreateTorus("mineRing", { diameter: 0.5, thickness: 0.04, tessellation: 20 }, scene);
+    const ring = MeshBuilder.CreateTorus("mineBand", { diameter: 0.72, thickness: 0.05, tessellation: 24 }, scene);
     ring.parent = node;
-    ring.position.y = 0.13;
-    ring.material = body;
+    ring.position.y = 0.155;
+    ring.material = m.mineDark;
     ring.isPickable = false;
+    const lamp = MeshBuilder.CreateSphere("mineLamp", { diameter: 0.25, segments: 8 }, scene);
+    lamp.parent = node;
+    lamp.position.y = 0.2;
+    lamp.material = m.lamp;
+    lamp.isPickable = false;
+    const zone = MeshBuilder.CreateDisc("mineZone", { radius: M.triggerRadius, tessellation: 48 }, scene);
+    zone.parent = node;
+    zone.rotation.x = Math.PI / 2;
+    zone.position.y = 0.04;
+    zone.material = m.ringArming;
+    zone.isPickable = false;
     node.position.set(v.x, v.y, v.z);
     return {
       node,
       update(h: HazardView, time: number): void {
         node.position.set(h.x, h.y, h.z);
-        const period = h.age < M.armS ? M.blinkSlowS : M.blinkFastS;
-        const on = Math.floor(time / period) % 2 === 0;
-        lamp.isVisible = on;
-        lightMat.emissiveColor.set(on ? 1 : 0.2, on ? 0.12 : 0.02, on ? 0.05 : 0.01);
+        const armed = h.age >= M.armS;
+        const period = armed ? M.blinkFastS : M.blinkSlowS;
+        lamp.isVisible = Math.floor(time / period) % 2 === 0;
+        zone.material = armed ? m.ringArmed : m.ringArming;
       },
       dispose(): void {
         disc.dispose();
         lamp.dispose();
         ring.dispose();
-        body.dispose();
-        lightMat.dispose();
+        zone.dispose();
         node.dispose();
       },
     };
