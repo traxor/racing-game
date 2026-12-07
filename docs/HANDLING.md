@@ -35,7 +35,14 @@ The result is capped at `driftSlipCap`.
 - **Side swap (S-bends):** holding the opposite steer (> `driftSwitchSteer`) first shrinks the angle toward the
   counter angle. After `driftSwitchTime` the side re-latches and the car swings to the other side.
 - **Exit:** the button is released, the speed drops below the minimum minus `driftExitSpeedMargin`, the car is
-  airborne longer than `driftAirTime`, or it spins (|β| > `driftSpinBeta`). The exiting phase lasts `driftExitTime`.
+  airborne longer than `driftAirTime`, or it spins (|β| > `driftSpinBeta`). The exiting phase ends on a condition:
+  |β| < `driftExitDoneDeg` and |yaw rate − grip yaw rate| < `driftExitDoneYaw` after at least `driftExitMinTime`, or at
+  `driftExitMaxTime` at the latest (`DriftStepInput.yawErr`). `gripYawRate` is the steady yaw rate the front wheels ask
+  for, v·tan(δ)/L capped at a_lat/v, with the sign of the steer (positive = right turn = positive yaw rate about +Y).
+- **Re-entry:** pressing the button again while exiting goes back to entering (phase time 0) if the button was up at the
+  exit or at some tick since (`DriftPhaseState.exitReleased`, so holding it through a speed/spin exit is not a press),
+  the speed is above `driftMinSpeedKmh`, 2+ wheels are down and |β| is below the spin angle. The side is kept unless the
+  steer is beyond `driftSwitchSteer` the other way, then it is latched from the steer.
 
 `drifting` (the display flag for HUD, skid marks, smoke and the network flag) is true while entering and holding.
 
@@ -60,10 +67,20 @@ The result is capped at `driftSlipCap`.
   further the travel direction is from the nose, the harder the tyres scrub. `driftEngineCut` takes part of the engine
   force away. `driftCoastRelief` removes most of the engine braking; the sliding friction already slows a coasting
   slide. A shallow slide on the throttle holds its speed, a deep one costs speed, and lifting off bleeds it fast.
-- **Exit:** `driftExitAlign` of the remaining slip is closed by turning the velocity toward the nose (its magnitude
-  is kept, at most `driftExitMaxTurn`). The rest is closed by the nose, critically damped, at `driftExitK`, swinging
-  back at most `driftExitYaw`. You leave the drift going where the
-  nose points, with no snap oversteer. The drift forces fade at `driftExitBlendRate`.
+- **Exit (regrip):** when the rear tyres regain grip, the path turns toward the nose and the yaw rate decays smoothly onto
+  the grip yaw rate (`gripYawRate` of the actual smoothed front wheel angle, a_lat = mu · (g + downforce · v² / m)).
+  - Yaw target = grip yaw rate + `noseShare` · max(−`driftExitK` · (1 − `driftExitAlign`) · β, −`driftExitYaw`), with
+    `noseShare` = 1 − clamp(steer · side, 0, 1). Steer held into the turn: the nose keeps rotating into it and just slows
+    to normal cornering, never swinging back. Steer centred: the grip rate is 0, so it decays to 0 and the nose closes
+    the slip as before. Counter-steer: the grip rate is negative, the nose may swing back. The yaw follows its target at
+    `driftExitYawGain`, at most `driftExitYawMaxAccel` (softer than the drift's own).
+  - The velocity is rotated toward the nose (magnitude kept, at most `driftExitMaxTurn`) at `driftExitK` ·
+    `alignShare` · β, `alignShare` = `driftExitAlign` + (1 − `driftExitAlign`) · clamp(steer · side, 0, 1): held steer
+    closes all of it by the path.
+  - The drift forces (tyre relief) hand back with the slip: `driftBlend` targets |β| / `driftExitRegripDeg` (clamped
+    0..1), falling at most at `driftExitBlendRate`.
+  - Numbers: `driftExitYawGain` 3.5, `driftExitYawMaxAccel` 3, `driftExitRegripDeg` 15, `driftExitDoneDeg` 3,
+    `driftExitDoneYaw` 0.15, `driftExitMinTime` 0.15, `driftExitMaxTime` 1.0.
 
 ### Classes
 
@@ -97,7 +114,8 @@ Bots never press drift (`src/ai/Controller.ts`), so the `ai:` and `balance:` num
   - a gradual entry that keeps opening (never wobbling back) up to `driftSlipFull`, within the cap;
   - speed kept with throttle, sliding friction (coasting and deeper slides lose more), path turn;
   - modulation and counter-steer;
-  - side swap and clean exit;
+  - side swap and clean exit (H6: release with the steer centred; H6b: release with the steer held, the yaw rate must
+    stay positive and smooth, no opposite slip; H6c: release and press again re-enters on the same side);
   - straight tap and low speed;
   - determinism and state round trip;
   - grass, damage, boost and grip feel (H14).

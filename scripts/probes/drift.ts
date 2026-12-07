@@ -30,6 +30,10 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
         { t: 0, input: { throttle: 1, steer: 1, drift: true } },
         { t: 1.2, input: { throttle: 1, steer: -1, drift: true } },
       ],
+      drift_rel_steer: [
+        { t: 0, input: { throttle: 1, steer: 1, drift: true } },
+        { t: 1.2, input: { throttle: 1, steer: 1, drift: false } },
+      ],
       drift_release: [
         { t: 0, input: { throttle: 1, steer: 1, drift: true } },
         { t: 1.2, input: { throttle: 1, steer: 0, drift: false } },
@@ -60,7 +64,7 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
           const slip = (Math.atan2(p.lateralSpeed, Math.max(0.1, p.forwardSpeed)) * 180) / Math.PI;
           maxSlip = Math.max(maxSlip, Math.abs(slip));
           maxYaw = Math.max(maxYaw, Math.abs(yaw));
-          if ((i + 1) % 15 === 0)
+          if ((i + 1) % (process.env.V === "12" ? 5 : 15) === 0)
             rows.push(`${((i + 1) / 60).toFixed(2)}s yaw ${yaw.toFixed(2)} slip ${slip.toFixed(1)}° v ${p.speedKmh.toFixed(0)}`);
         }
         const p = d.snapshot().player;

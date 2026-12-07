@@ -146,12 +146,18 @@ export const TUNING = {
     driftTurnShare: 0.8, // x mu * g: the centre-of-mass force that turns the path at full slip
     driftCoastRelief: 0.7, // share of engine braking given up while drifting (coasting keeps the momentum)
     driftSlideFriction: 0.7, // x g * |sin(slip)|: sliding-tyre friction slowing the car along its velocity
-    driftExitTime: 0.35, // s of the exit phase
     driftExitBlendRate: 3, // 1/s, how fast the drift forces fade out in the exit phase
     driftExitAlign: 0.5, // share of the remaining slip closed by turning the velocity (the rest by the nose)
     driftExitK: 8, // 1/s, rate at which the exit closes the slip angle
     driftExitMaxTurn: 1.2, // rad/s, cap on the velocity direction change in the exit
     driftExitYaw: 0.7, // rad/s, fastest the nose swings back toward the travel direction in the exit
+    driftExitYawGain: 3.5, // 1/s, how the exit's yaw rate follows its target (softer than driftYawGain)
+    driftExitYawMaxAccel: 3, // rad/s^2, cap on the exit's yaw acceleration
+    driftExitRegripDeg: 15, // deg of slip at which the tyres' lateral grip is fully given up in the exit (less: partly back)
+    driftExitDoneDeg: 3, // deg: the exit ends below this slip ...
+    driftExitDoneYaw: 0.15, // rad/s: ... and this distance from the grip yaw rate ...
+    driftExitMinTime: 0.15, // s: ... after at least this long
+    driftExitMaxTime: 1, // s, longest the exit lasts
     flipRecoverTime: 1.2, // s upside down / on the side and nearly still before the car is flipped back
     engineBraking: 3600, // N, coast decel when no pedal is pressed
     holdGain: 7, // 1/s, parking-brake stiffness at very low speed

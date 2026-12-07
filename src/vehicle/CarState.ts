@@ -22,6 +22,8 @@ export interface VehicleState {
   driftAirTime: number;
   /** Throttle of the previous tick (flick detection). */
   prevThrottle: number;
+  /** Exiting: the drift button was released during the exit (a fresh press re-enters). Absent = false. */
+  exitReleased?: boolean;
   boostTimeLeft: number;
   flippedTime: number;
   drifting: boolean;

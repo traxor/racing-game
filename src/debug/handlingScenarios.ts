@@ -146,6 +146,7 @@ export const HANDLING_SCENARIO_NAMES = CAR_CLASSES.flatMap((c) => [
   `handling: ${c} drift entry and hold`,
   `handling: ${c} drift modulation and counter-steer`,
   `handling: ${c} drift exit`,
+  `handling: ${c} drift release steer held`,
   `handling: ${c} drift edge cases`,
   `handling: ${c} drift damage, grass and boost`,
   `handling: ${c} grip feel`,
@@ -383,6 +384,52 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
         r.range(`${kmh} km/h H6: max opposite yaw (rad/s)`, maxOf(post.map((s) => -s.yaw)), -10, 0.4);
         r.range(`${kmh} km/h H6: speed 0.5 s after release / at release`, at(x, 2.0).kmh / vRel, 0.97, 2);
         r.ok(`${kmh} km/h H6: drifting flag off 0.5 s after release`, !at(x, 2.0).drifting);
+      }
+    });
+
+    // H6b regrip: release the button with the steer still held into the turn; the nose keeps rotating into it
+    // (slower, onto the grip yaw rate), no swing back; and a quick second press re-enters the same side
+    guard(`handling: ${cls} drift release steer held`, (r) => {
+      for (const kmh of [70, 100]) {
+        const x = drive(d, rightStart(kmh), [{ t: 0, input: FULL }, { t: 1.5, input: { throttle: 1, steer: 1, drift: false } }], 3.0);
+        const post = within(x, 1.5, 3.0);
+        const first = within(x, 1.5, 2.5);
+        const last = within(x, 2.7, 3.0);
+        const meanLast = mean(last.map((s) => s.yaw));
+        // yaw acceleration between samples 1/12 s apart
+        let maxAcc = 0;
+        const step = 5;
+        for (let i = step; i < post.length; i += 1) maxAcc = Math.max(maxAcc, Math.abs(post[i]!.yaw - post[i - step]!.yaw) / (step * DT));
+        const settle = post.find((s) => Math.abs(deg(s.beta)) < 3);
+        log(
+          `  ${cls} ${kmh}: steer-held release yaw@rel ${at(x, 1.5).yaw.toFixed(2)} min ${minOf(first.map((s) => s.yaw)).toFixed(2)} end ${meanLast.toFixed(2)} ` +
+            `maxAcc ${maxAcc.toFixed(1)} settle ${settle ? (settle.t - 1.5).toFixed(2) : "never"} s`,
+        );
+        r.range(`${kmh} km/h H6b: min yaw*side over 1 s after release (rad/s)`, minOf(first.map((s) => s.yaw)), 0.1, 10);
+        r.range(`${kmh} km/h H6b: min yaw after release / mean yaw of the last 0.3 s`, minOf(post.map((s) => s.yaw)) / Math.max(meanLast, 1e-3), 0.8, 10);
+        r.range(`${kmh} km/h H6b: max |d yaw/dt| after release (rad/s^2)`, maxAcc, 0, 4);
+        r.range(`${kmh} km/h H6b: time to |beta| < 3 deg (s)`, settle ? settle.t - 1.5 : 99, 0, 1.0);
+        r.ok(`${kmh} km/h H6b: drifting flag off 0.6 s after release`, !at(x, 2.1).drifting);
+        r.range(`${kmh} km/h H6b: max opposite beta (deg)`, maxOf(post.map((s) => -deg(s.beta))), -90, 4);
+      }
+      // re-entry: release for 0.15 s, press again
+      for (const kmh of [70, 100]) {
+        const x = drive(
+          d,
+          rightStart(kmh),
+          [
+            { t: 0, input: FULL },
+            { t: 1.5, input: { throttle: 1, steer: 1, drift: false } },
+            { t: 1.65, input: { drift: true } },
+          ],
+          3.0,
+        );
+        const again = within(x, 1.65, 1.75);
+        r.ok(`${kmh} km/h H6c: drifting again within 0.1 s of the second press`, again.some((s) => s.drifting));
+        const end = within(x, 2.5, 3.0);
+        r.ok(`${kmh} km/h H6c: still drifting, same side`, end.every((s) => s.drifting) && mean(end.map((s) => s.beta)) > 0);
+        r.range(`${kmh} km/h H6c: min upY`, minOf(x.map((s) => s.upY)), 0.9, 1);
+        r.range(`${kmh} km/h H6c: max |beta| (deg)`, maxOf(x.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
       }
     });
 

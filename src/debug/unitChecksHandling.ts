@@ -6,6 +6,7 @@ import {
   DRIFT_HOLDING,
   DRIFT_IDLE,
   driftTargetSlip,
+  gripYawRate,
   isDriftActive,
   newDriftPhaseState,
   stepDriftPhase,
@@ -37,6 +38,19 @@ const base = (over: Partial<DriftStepInput> = {}): DriftStepInput => ({
 /** Steps `n` ticks with `input` (or a function of the tick). */
 function run(s: DriftPhaseState, spec: ReturnType<typeof resolveCarSpec>, n: number, input: Partial<DriftStepInput> | ((k: number) => Partial<DriftStepInput>)): void {
   for (let k = 0; k < n; k++) stepDriftPhase(s, base(typeof input === "function" ? input(k) : input), spec);
+}
+
+function gripYaw(r: UnitRecorder): void {
+  const L = 2.7;
+  const aMax = 9;
+  r.near("low speed: v * tan(delta) / L", gripYawRate(0.1, 5, L, aMax), (5 * Math.tan(0.1)) / L, 1e-12);
+  r.near("sign follows the steer (left)", gripYawRate(-0.1, 5, L, aMax), -(5 * Math.tan(0.1)) / L, 1e-12);
+  r.ok("right steer gives a positive yaw rate", gripYawRate(0.05, 20, L, aMax) > 0);
+  r.near("high speed: capped at aLatMax / v", gripYawRate(0.2, 40, L, aMax), aMax / 40, 1e-12);
+  r.near("... and negative the same", gripYawRate(-0.2, 40, L, aMax), -aMax / 40, 1e-12);
+  r.eq("at rest: 0", gripYawRate(0.3, 0, L, aMax), 0);
+  r.eq("below 1 m/s: 0", gripYawRate(0.3, 0.9, L, aMax), 0);
+  r.eq("straight wheels: 0", gripYawRate(0, 30, L, aMax), 0);
 }
 
 function targetSlip(r: UnitRecorder): void {
@@ -149,8 +163,59 @@ function phases(r: UnitRecorder): void {
   run(s, c, 1, {});
   run(s, c, 2, { beta: 35 * DEG });
   run(s, c, 1, { drift: false });
-  run(s, c, Math.ceil(c.driftExitTime / DT) + 1, { drift: false });
-  r.eq("exit runs its course, then idle", s.phase, DRIFT_IDLE);
+  r.eq("exit holds while the slip is still open", (run(s, c, Math.ceil(c.driftExitMaxTime / DT) - 5, { drift: false, beta: 20 * DEG }), s.phase), DRIFT_EXITING);
+  run(s, c, 10, { drift: false, beta: 20 * DEG });
+  r.eq("exit ends at driftExitMaxTime even with slip left", s.phase, DRIFT_IDLE);
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 2, { beta: 35 * DEG });
+  run(s, c, 1, { drift: false, beta: 35 * DEG });
+  run(s, c, 3, { drift: false, beta: 1 * DEG, yawErr: 0 });
+  r.eq("slip closed but before driftExitMinTime: still exiting", s.phase, DRIFT_EXITING);
+  run(s, c, Math.ceil(c.driftExitMinTime / DT), { drift: false, beta: 1 * DEG, yawErr: 0 });
+  r.eq("slip closed and yaw settled: idle", s.phase, DRIFT_IDLE);
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 2, { beta: 35 * DEG });
+  run(s, c, 1, { drift: false, beta: 35 * DEG });
+  run(s, c, Math.ceil(c.driftExitMinTime / DT) + 3, { drift: false, beta: 1 * DEG, yawErr: 2 * c.driftExitDoneYaw });
+  r.eq("yaw rate still off the grip rate: still exiting", s.phase, DRIFT_EXITING);
+
+  // re-entry: a fresh press during the exit
+  const exiting = (ticks: number, over: Partial<DriftStepInput>): DriftPhaseState => {
+    const x = fresh();
+    run(x, c, 1, {});
+    run(x, c, 2, { beta: 35 * DEG });
+    run(x, c, ticks, { drift: false, beta: 20 * DEG, ...over });
+    return x;
+  };
+  s = exiting(3, {});
+  run(s, c, 1, { drift: true, beta: 20 * DEG });
+  r.eq("released, then pressed again: entering", s.phase, DRIFT_ENTERING);
+  r.eq("... on the same side", s.side, 1);
+  r.eq("... with the phase time reset", s.phaseTime, 0);
+  s = exiting(3, {});
+  run(s, c, 1, { drift: true, steer: -1, beta: 20 * DEG });
+  r.eq("re-entry with the opposite steer: side re-latched", s.side, -1);
+  s = exiting(3, {});
+  run(s, c, 1, { drift: true, steer: -0.3, beta: 20 * DEG });
+  r.eq("re-entry with a light opposite steer keeps the side", s.side, 1);
+  s = exiting(3, { speedKmh: c.driftMinSpeedKmh - 1 });
+  run(s, c, 1, { drift: true, beta: 20 * DEG, speedKmh: c.driftMinSpeedKmh - 1 });
+  r.eq("not re-entered at low speed", s.phase, DRIFT_EXITING);
+  s = exiting(3, {});
+  run(s, c, 1, { drift: true, beta: 20 * DEG, grounded: 1 });
+  r.eq("not re-entered with fewer than 2 wheels down", s.phase, DRIFT_EXITING);
+  // the button was held through an exit caused by speed / spin: holding it is not a fresh press
+  s = fresh();
+  run(s, c, 1, {});
+  run(s, c, 2, { beta: 35 * DEG });
+  run(s, c, 1, { beta: 95 * DEG });
+  run(s, c, 3, { beta: 30 * DEG });
+  r.eq("exit with the button still held (spin): no re-entry", s.phase, DRIFT_EXITING);
+  run(s, c, 1, { drift: false, beta: 30 * DEG });
+  run(s, c, 1, { drift: true, beta: 30 * DEG });
+  r.eq("... until it was released and pressed again", s.phase, DRIFT_ENTERING);
 
   // side switch: the opposite steer held; not before ~0.6 s, then the side swaps and the phase is entering again
   s = fresh();
@@ -255,6 +320,7 @@ export function handlingSuite(): UnitSuite {
     name: "unit: powerslide model",
     run: (r) => {
       targetSlip(r);
+      gripYaw(r);
       phases(r);
       loadSensitivity(r);
       rampGrace(r);

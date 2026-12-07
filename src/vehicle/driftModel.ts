@@ -22,7 +22,10 @@ export interface DriftSpec {
   driftSpinBeta: number;
   driftAirTime: number;
   driftExitSpeedMargin: number;
-  driftExitTime: number;
+  driftExitDoneDeg: number;
+  driftExitDoneYaw: number;
+  driftExitMinTime: number;
+  driftExitMaxTime: number;
   driftEnterTime: number;
   driftHoldFrac: number;
 }
@@ -55,10 +58,12 @@ export interface DriftPhaseState {
   airTime: number;
   /** Throttle of the previous tick (lift detection). */
   prevThrottle: number;
+  /** Exiting only: the button was up at the exit or at some tick since, so pressing it again re-enters (a fresh press). */
+  exitReleased: boolean;
 }
 
 export function newDriftPhaseState(): DriftPhaseState {
-  return { phase: DRIFT_IDLE, side: 0, phaseTime: 0, flickTimer: 0, switchTimer: 0, airTime: 0, prevThrottle: 0 };
+  return { phase: DRIFT_IDLE, side: 0, phaseTime: 0, flickTimer: 0, switchTimer: 0, airTime: 0, prevThrottle: 0, exitReleased: false };
 }
 
 /** True while the car counts as drifting (the display flag). */
@@ -99,14 +104,28 @@ export interface DriftStepInput {
   beta: number;
   /** driftTargetSlip for the current side (rad, >= 0). */
   targetBeta: number;
+  /** Exiting: |measured yaw rate - grip yaw rate| (rad/s); default 0. */
+  yawErr?: number;
   dt: number;
+}
+
+/**
+ * The steady yaw rate (rad/s) the gripping tyres produce for a front wheel angle: v * tan(delta) / L, capped at the
+ * lateral grip limit aLatMax / v. Signed like the steer: positive steer (a right turn) gives a positive yaw rate, the
+ * same sign as `Vector3.Dot(angVel, up)` (Babylon is left-handed, +Y up: positive yaw turns the nose to the right).
+ * 0 below ~1 m/s.
+ */
+export function gripYawRate(steerAngle: number, speed: number, wheelBase: number, aLatMax: number): number {
+  if (speed < 1 || wheelBase <= 0) return 0;
+  const mag = Math.min(Math.abs((speed * Math.tan(steerAngle)) / wheelBase), aLatMax / speed);
+  return steerAngle < 0 ? -mag : mag;
 }
 
 /**
  * One tick of the phase machine; mutates `s`. Entry: button held, speed > min, 2+ wheels grounded, |steer| > entry
  * steer or |beta| > entry beta (side latched from the steer, else from beta). A brake or throttle lift in the flick
  * window before entry makes it a flick (RaycastVehicle boosts the nose swing by flickTimer). Exit: button released,
- * speed below min - margin, airborne too long, or spun. Side switch: the opposite steer held for driftSwitchTime.
+ * speed below min - margin, airborne too long, or spun; the exit ends on slip + yaw error (see stepDriftPhase body) and a fresh press re-enters. Side switch: the opposite steer held for driftSwitchTime.
  */
 export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: DriftSpec): void {
   const dt = i.dt;
@@ -140,6 +159,7 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
         s.phase = DRIFT_EXITING;
         s.phaseTime = 0;
         s.switchTimer = 0;
+        s.exitReleased = !i.drift;
         break;
       }
       // side switch: holding the opposite steer first shrinks the angle (the target is the counter angle); only
@@ -160,11 +180,22 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
       break;
     }
     default: {
-      // exiting: runs its course, then idle
-      if (s.phaseTime >= spec.driftExitTime) {
+      // exiting: a fresh press re-enters; otherwise it ends once the slip and the yaw error are gone (or at the max time)
+      if (!i.drift) s.exitReleased = true;
+      else if (s.exitReleased && kmh > spec.driftMinSpeedKmh && i.grounded >= 2 && Math.abs(i.beta) < spinRad) {
+        if (i.steer * s.side < -spec.driftSwitchSteer) s.side = i.steer > 0 ? 1 : -1;
+        s.phase = DRIFT_ENTERING;
+        s.phaseTime = 0;
+        s.switchTimer = 0;
+        s.exitReleased = false;
+        break;
+      }
+      const done = Math.abs(i.beta) < spec.driftExitDoneDeg * DEG && (i.yawErr ?? 0) < spec.driftExitDoneYaw && s.phaseTime >= spec.driftExitMinTime;
+      if (done || s.phaseTime >= spec.driftExitMaxTime) {
         s.phase = DRIFT_IDLE;
         s.phaseTime = 0;
         s.flickTimer = 0;
+        s.exitReleased = false;
       }
     }
   }

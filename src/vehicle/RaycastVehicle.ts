@@ -20,7 +20,7 @@ import type { InputState } from "../types";
 import type { VehicleState } from "./CarState";
 import { NEUTRAL_MODS } from "./Damage";
 import type { DamageMods } from "./Damage";
-import { DRIFT_ENTERING, DRIFT_EXITING, driftTargetSlip, isDriftActive, newDriftPhaseState, stepDriftPhase, tyreLoadFactor } from "./driftModel";
+import { DRIFT_ENTERING, DRIFT_EXITING, driftTargetSlip, gripYawRate, isDriftActive, newDriftPhaseState, stepDriftPhase, tyreLoadFactor } from "./driftModel";
 import type { DriftPhaseState } from "./driftModel";
 
 const DEG = Math.PI / 180;
@@ -190,6 +190,7 @@ export class RaycastVehicle {
       switchTimer: this.dp.switchTimer,
       driftAirTime: this.dp.airTime,
       prevThrottle: this.dp.prevThrottle,
+      exitReleased: this.dp.exitReleased,
       boostTimeLeft: this.boostTimeLeft,
       flippedTime: this.flippedTime,
       drifting: this.drifting,
@@ -208,6 +209,7 @@ export class RaycastVehicle {
     this.dp.switchTimer = s.switchTimer;
     this.dp.airTime = s.driftAirTime;
     this.dp.prevThrottle = s.prevThrottle;
+    this.dp.exitReleased = s.exitReleased ?? false;
     this.boostTimeLeft = s.boostTimeLeft;
     this.flippedTime = s.flippedTime;
     this.drifting = s.drifting;
@@ -395,12 +397,23 @@ export class RaycastVehicle {
     const latSpeed = Vector3.Dot(vel, this.rg);
     const beta = fwdSpeed * fwdSpeed + latSpeed * latSpeed < 1 ? 0 : Math.atan2(-latSpeed, fwdSpeed); // + = nose right of travel
     const sideNow = dp.side !== 0 ? dp.side : input.steer >= 0 ? 1 : -1;
-    const stepIn = { drift: input.drift, steer: input.steer, throttle, brake, speedKmh: speed * 3.6, grounded, beta, targetBeta: 0, dt };
+    const stepIn = { drift: input.drift, steer: input.steer, throttle, brake, speedKmh: speed * 3.6, grounded, beta, targetBeta: 0, yawErr: 0, dt };
     stepIn.targetBeta = driftTargetSlip(input.steer * sideNow, throttle, offFrac, c, mods);
+    // the yaw rate the gripping front tyres would produce for the current wheel angle (world sign: + = right); the exit
+    // ends when the measured yaw rate has settled onto it
+    const yawW = Vector3.Dot(this.angVel, this.up);
+    const gripOffNow = 1 + (off.gripFactor - 1) * offFrac;
+    const vGround = Math.hypot(fwdSpeed, latSpeed);
+    const aLatMax = 0.5 * (c.frontMu + c.rearMu) * gripOffNow * mods.rearMu * (this.gravity + (c.downforce * vGround * vGround) / c.mass);
+    const gripYawW = gripYawRate(this.steer, vGround, 2 * c.wheelBaseHalf, aLatMax);
+    stepIn.yawErr = Math.abs(yawW - gripYawW);
     stepDriftPhase(dp, stepIn, c);
     this.drifting = isDriftActive(dp.phase);
-    const dRate = this.drifting ? c.driftBlendRate : dp.phase === DRIFT_EXITING ? c.driftExitBlendRate : c.driftBlendRate;
-    this.driftBlend += clamp((this.drifting ? 1 : 0) - this.driftBlend, -dRate * dt, dRate * dt);
+    // exit: the tyres' grip comes back with the slip closing (|beta| / driftExitRegripDeg), never faster than driftExitBlendRate
+    const exitingNow = dp.phase === DRIFT_EXITING;
+    const dRate = this.drifting ? c.driftBlendRate : exitingNow ? c.driftExitBlendRate : c.driftBlendRate;
+    const blendTarget = this.drifting ? 1 : exitingNow ? clamp(Math.abs(beta) / (c.driftExitRegripDeg * DEG), 0, 1) : 0;
+    this.driftBlend += clamp(blendTarget - this.driftBlend, -dRate * dt, dRate * dt);
 
     // ------------------------------------------------ longitudinal command
     const dragN = c.airDrag * speed * speed;
@@ -579,9 +592,16 @@ export class RaycastVehicle {
         const turnRate = aPath / vSpeed; // velocity direction change into the side, rad/s
         let extraTurn = 0; // exit: velocity rotated toward the heading, rad/s (signed in world terms)
         if (exiting) {
+          // regrip: the yaw rate settles onto what the front wheels ask for (steer held in: the nose keeps turning, slower;
+          // centred: 0; counter: back), and only the part of the steer not asking for the turn swings the nose back
           const k = c.driftExitK;
-          yawTarget = Math.max(-k * (1 - c.driftExitAlign) * beta * side, -c.driftExitYaw);
-          extraTurn = clamp(k * c.driftExitAlign * beta, -c.driftExitMaxTurn, c.driftExitMaxTurn);
+          const steerInto = clamp(input.steer * side, 0, 1);
+          const noseShare = 1 - steerInto;
+          yawTarget = gripYawW * side + noseShare * Math.max(-k * (1 - c.driftExitAlign) * betaIn, -c.driftExitYaw);
+          // the path closes the slip: more of it the more the steer holds the turn (the yaw keeps rotating, so this is the
+          // closing rate on top of the car's own turn)
+          const alignShare = c.driftExitAlign + (1 - c.driftExitAlign) * steerInto;
+          extraTurn = clamp(k * alignShare * beta, -c.driftExitMaxTurn, c.driftExitMaxTurn);
         } else {
           const target = driftTargetSlip(input.steer * side, throttle, offFrac, c, mods);
           const flick = dp.flickTimer / c.driftFlickWindow;
@@ -594,8 +614,10 @@ export class RaycastVehicle {
           const slipRate = clamp(k * (target - betaIn), -c.driftSlipReturnRate, openRate);
           yawTarget = Math.max(turnRate + slipRate, -c.driftCounterYaw);
         }
-        const wy = Vector3.Dot(this.angVel, this.up) * side;
-        const alpha = clamp(c.driftYawGain * (yawTarget - wy), -c.driftYawMaxAccel, c.driftYawMaxAccel) * blend * side;
+        const wy = yawW * side;
+        const yawGain = exiting ? c.driftExitYawGain : c.driftYawGain;
+        const yawAcc = exiting ? c.driftExitYawMaxAccel : c.driftYawMaxAccel;
+        const alpha = clamp(yawGain * (yawTarget - wy), -yawAcc, yawAcc) * blend * side;
         const inertiaYaw = ((c.mass * (c.width * c.width + c.length * c.length)) / 12) * c.yawInertiaScale;
         this.tmp.copyFrom(this.up).scaleInPlace(inertiaYaw * alpha * dt);
         body.applyAngularImpulse(this.tmp);
