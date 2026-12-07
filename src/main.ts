@@ -18,8 +18,10 @@ import { newScenario } from "./app/SandboxController";
 import type { SandboxSetup } from "./app/AppState";
 import { findScenario } from "./sandbox/library";
 import type { RacerSpec } from "./types";
+import { armBootSplashFailsafe, bootSplashVisible, hideBootSplash, setBootStatus } from "./ui/bootSplash";
 
 function showError(e: unknown): void {
+  hideBootSplash(); // the error must be visible
   const msg = e instanceof Error ? `${e.message}\n\n${e.stack ?? ""}` : String(e);
   console.error(e);
   const div = document.createElement("pre");
@@ -72,7 +74,40 @@ async function createEngine(canvas: HTMLCanvasElement, forceWebGL: boolean): Pro
   return new Engine(canvas, true, { adaptToDeviceRatio: true, powerPreference: "high-performance" });
 }
 
+/**
+ * The splash stays up (covering the menu DOM and the canvas) until the first menu backdrop scene is built AND has
+ * rendered a few frames, so its first-frame shader stutter happens under the splash. Boots that skip the menu (?map,
+ * ?race, ?sandbox) are already past their race load when we get here (App.create awaits it), so they hide at once;
+ * a later "loading" state (restart, next race) hides it too. The 12 s failsafe lives in bootSplash.
+ */
+function hideSplashWhenReady(app: App, backdrop: Backdrop3D): void {
+  if (!bootSplashVisible()) return;
+  const inMenu = (k: string): boolean => k === "menu" || k === "lobby";
+  if (!inMenu(app.state.kind)) {
+    hideBootSplash();
+    return;
+  }
+  setBootStatus("Preparing menu");
+  const off = app.onStateChange((s) => {
+    if (!inMenu(s.kind)) {
+      off();
+      hideBootSplash();
+    }
+  });
+  void backdrop.whenSettled().then(() => {
+    off();
+    hideBootSplash();
+  });
+}
+
 async function main(): Promise<void> {
+  armBootSplashFailsafe();
+  setBootStatus("Starting renderer");
+  // Boot parallelism: the Havok WASM (fetch + compile) and the asset library chunk (glTF loaders) only need the network,
+  // so they load while the engine initialises (WebGPU adapter / device, or WebGL context). Both are cached by their
+  // modules, so App / RaceSession / the backdrop reuse the same promises.
+  const havok = import("./core/Physics").then((m) => m.warmHavok()).catch((e: unknown) => console.warn("[boot] physics preload failed", e));
+  void import("./assets/AssetLibrary").catch(() => undefined);
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
   const params = new URLSearchParams(location.search);
   const settings = loadSettings();
@@ -117,6 +152,12 @@ async function main(): Promise<void> {
   // ?sandbox opens a new offline sandbox (?map=<id>, ?sandbox&online for an online one); ?sandbox=<name> plays that saved
   // scenario (scenarios/**/<name>.json). ?server=ws://host:port overrides the online sandbox's debug server.
   const sandbox = params.has("sandbox") ? sandboxSetup(params, server) : undefined;
+  if (skipMenu || sandbox) {
+    // these boots start a race right away: it needs physics before anything else
+    setBootStatus("Loading physics");
+    await havok;
+  }
+  setBootStatus(skipMenu || sandbox ? "Loading race" : "Building scene");
   const app = await App.create({
     engine,
     canvas,
@@ -148,6 +189,7 @@ async function main(): Promise<void> {
   app.setMenuBackdrop(backdrop);
   new MenuUi(app, document.body);
   new SandboxPanel(app, document.body);
+  hideSplashWhenReady(app, backdrop);
 }
 
 main().catch(showError);

@@ -26,6 +26,14 @@ function loadHavok(wasmBinary?: ArrayBuffer): Promise<HavokInstance> {
   return browserInstance;
 }
 
+/** Browser boot: starts fetching and compiling the Havok WASM (shared, cached) without waiting for a scene. Never rejects. */
+export function warmHavok(): Promise<void> {
+  return loadHavok().then(
+    () => undefined,
+    (e: unknown) => console.warn("[Physics] Havok warm-up failed (a race will retry the same cached promise)", e),
+  );
+}
+
 /** Browser: pass nothing (the wasm is loaded through a Vite `?url` import).
  *  Node: pass wasmBinary. Physics is enabled but `scene.physicsEnabled` is set false:
  *  the game steps it manually with stepPhysics(). */

@@ -94,3 +94,18 @@ Tracked below as packages land, with measured numbers.
 Left: the longest load tasks are pipeline creation / texture uploads inside the warm-up renders (one render cannot be
 split), and one ~120-150 ms task right after `raceReady`. The constructor part of `Track` (meshes, the heightfield
 collider) is unsliced (~10-35 ms). Package 7 (worker) is not needed for now: placement is cached and sliced.
+
+### Boot splash and pre-built menu backdrops
+- `index.html` paints an inline splash (wordmark, CSS bar, status line) before any JS; `src/ui/bootSplash.ts` updates the
+  status from `main.ts` and fades it out once the first backdrop scene has rendered >= 8 frames / 250 ms
+  (`Backdrop3D.whenSettled()`), so the first-frame shader stutter happens under it. `?map`/`?race` boots hand over when the
+  race is ready; failsafes at 12 s (module) and 20 s (inline). Havok and the AssetLibrary chunk load in parallel with the
+  WebGPU engine.
+- `Backdrop3D` keeps every built menu map (`cache`, LRU, cap by preset: low 2, medium 3, high/ultra 5; the shown scene
+  is never evicted). After the shown map settles the rest build one at a time with `MENU_SLICE_MS`; a user pick cancels or
+  promotes the background build. Parked scenes release their post-processing and get it back on show (3 frames rendered
+  under the fade). `hide()` (race) still disposes everything; the menu rebuilds the shown map first, then the rest.
+- Measured (WebGPU, High): all five menu maps built ~9 s after boot; switching to a built map ~0.55 s (the fade), no long
+  task on revisits, one 70-250 ms task (under the faded canvas) the first time a parked map is shown. Memory with all five:
+  ~500 MB unique textures (photo textures are shared across scenes by the engine's texture cache; `memoryReport()` counts
+  them per scene, so its totals overlap) + ~170 MB geometry, JS heap ~470 MB.

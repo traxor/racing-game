@@ -103,6 +103,13 @@ export interface MenuBackdrop {
   /** Debug (loadProbe): map of the scene being shown, and whether another one is being built behind it. */
   readonly readyMapId?: string | null;
   readonly busy?: boolean;
+  /** Debug (loadProbe): ids of the built (cached) scenes, how many scenes exist, whether prebuilds are still due. */
+  readonly cachedMaps?: readonly string[];
+  readonly sceneCount?: number;
+  readonly backgroundPending?: boolean;
+  /** Debug: estimated memory per built scene; drop every cached scene but the shown one. */
+  memoryReport?(): readonly unknown[];
+  purgeCache?(): void;
 }
 
 /** Gamepad "Start" in the standard mapping. */

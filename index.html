@@ -7,10 +7,60 @@
     <style>
       html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #070b12; }
       #renderCanvas { width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+
+      /* Boot splash: pure HTML + CSS so it paints before any script. Look mirrors the menu (ui/menu/menu.css). */
+      #boot-splash {
+        position: fixed; inset: 0; z-index: 5000; box-sizing: border-box;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.2em;
+        font: 400 clamp(13px, 1.45vmin + 4.5px, 36px) / 1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        color: #eef3fb; -webkit-font-smoothing: antialiased; user-select: none;
+        background:
+          radial-gradient(ellipse 80% 60% at 78% 110%, rgba(255, 90, 43, 0.28), transparent 60%),
+          radial-gradient(ellipse 60% 50% at 8% -10%, rgba(56, 209, 255, 0.18), transparent 60%),
+          repeating-linear-gradient(115deg, transparent 0 3.2em, rgba(255, 255, 255, 0.022) 3.2em 3.3em),
+          linear-gradient(180deg, #0e1624, #070b12);
+      }
+      #boot-splash.boot-splash--out { opacity: 0; pointer-events: none; transition: opacity 400ms ease; }
+      #boot-splash h1 {
+        margin: 0; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.02em; line-height: 0.9;
+        font-size: clamp(2.6em, 6.5vw, 6.5em); transform: skewX(-6deg); text-align: center;
+      }
+      #boot-splash h1 span { display: block; }
+      #boot-splash .bs-a { color: #eef3fb; text-shadow: 0 0.04em 0 rgba(0, 0, 0, 0.5); }
+      #boot-splash .bs-b {
+        background: linear-gradient(95deg, #ff5a2b, #ffb224);
+        -webkit-background-clip: text; background-clip: text; color: transparent;
+        filter: drop-shadow(0 0 0.35em rgba(255, 90, 43, 0.45));
+      }
+      #boot-splash .bs-bar { position: relative; width: min(22em, 60vw); height: 0.28em; overflow: hidden; border-radius: 1em; background: rgba(255, 255, 255, 0.1); }
+      /* compositor-only: the fill slides with transform */
+      #boot-splash .bs-fill {
+        position: absolute; left: 0; top: 0; bottom: 0; width: 40%; border-radius: 1em;
+        background: linear-gradient(90deg, #ff5a2b, #ffb224);
+        animation: bs-slide 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite; will-change: transform;
+      }
+      #boot-splash .bs-status { margin: -1.2em 0 0; min-height: 1.4em; color: #93a2b8; letter-spacing: 0.18em; text-transform: uppercase; font-size: 0.8em; }
+      @keyframes bs-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash .bs-fill { animation: none; width: 100%; opacity: 0.55; }
+        #boot-splash.boot-splash--out { transition: none; }
+      }
     </style>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-live="polite">
+      <h1 aria-label="VELOCITY STRIKE"><span class="bs-a">Velocity</span><span class="bs-b">Strike</span></h1>
+      <div class="bs-bar"><div class="bs-fill"></div></div>
+      <p class="bs-status" id="boot-status">Loading</p>
+    </div>
     <canvas id="renderCanvas"></canvas>
+    <script>
+      // Last resort if the bundle never runs: do not leave the splash up forever.
+      setTimeout(function () {
+        var s = document.getElementById("boot-splash");
+        if (s) s.remove();
+      }, 20000);
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -24,8 +24,10 @@ export interface TaskStats {
 
 export interface MenuSwitchEvent extends TaskStats {
   map: string;
-  /** Time until the backdrop of the map reported ready, ms (null: timed out or no backdrop). */
+  /** Time from selectMap until the backdrop shows the map (ready and idle), ms (null: timed out or no backdrop). */
   readyMs: number | null;
+  /** True when the map's scene was already built (cached) at selectMap: an instant swap is expected. */
+  cached?: boolean;
 }
 
 export interface RaceLoadEvent {
@@ -55,6 +57,10 @@ export interface RestartEvent {
 export interface LoadProbeReport {
   engine: string;
   menuSwitches: MenuSwitchEvent[];
+  /** Second pass: switches after the background prebuild finished (cached scenes swap, the rest build). */
+  menuSwitchesCached: MenuSwitchEvent[];
+  /** Backdrop scene memory estimates after the prebuild (SceneMemory[]), when the backdrop reports them. */
+  backdropMemory: unknown[];
   raceLoads: RaceLoadEvent[];
   restart: RestartEvent | null;
   /** Largest single long task over all events, ms. */
@@ -136,6 +142,8 @@ export async function runLoadProbe(app: App, opts: LoadProbeOptions = {}): Promi
   const report: LoadProbeReport = {
     engine: app.engineName,
     menuSwitches: [],
+    menuSwitchesCached: [],
+    backdropMemory: [],
     raceLoads: [],
     restart: null,
     worstLongTaskMs: 0,
@@ -150,22 +158,35 @@ export async function runLoadProbe(app: App, opts: LoadProbeOptions = {}): Promi
   app.showMenu("singlePlayer");
   if (!app.menuBackdrop) notes.push("no menu backdrop installed: menu switches are not measured");
   else await waitBackdrop(app, app.selectedMapId, timeout);
-  for (const id of menuMaps) {
-    if (id === app.selectedMapId) {
-      notes.push(`menu switch to ${id} skipped (already selected)`);
-      continue;
+  const switchPass = async (out: MenuSwitchEvent[]): Promise<void> => {
+    for (const id of menuMaps) {
+      if (id === app.selectedMapId) {
+        notes.push(`menu switch to ${id} skipped (already selected)`);
+        continue;
+      }
+      const cached = app.menuBackdrop?.cachedMaps?.includes(id) ?? false;
+      const w = watchLongTasks();
+      app.selectMap(id);
+      const readyMs = await waitBackdrop(app, id, timeout);
+      await sleep(100); // trailing tasks of the swap (disposing / parking the old scene)
+      const tasks = w.stop();
+      track(tasks);
+      out.push({ map: id, readyMs: readyMs === null ? null : round(readyMs), cached, ...stats(tasks) });
     }
-    const w = watchLongTasks();
-    app.selectMap(id);
-    const readyMs = await waitBackdrop(app, id, timeout);
-    await sleep(100); // trailing tasks of the swap (disposing the old scene)
-    const tasks = w.stop();
-    track(tasks);
-    report.menuSwitches.push({
-      map: id,
-      readyMs: readyMs === null ? null : round(readyMs),
-      ...stats(tasks),
-    });
+  };
+  // pass 1 starts cold: only the shown scene is kept
+  app.menuBackdrop?.purgeCache?.();
+  await switchPass(report.menuSwitches);
+
+  // pass 2: wait for the background prebuild of the remaining maps, then switch through them again
+  const bd = app.menuBackdrop;
+  if (bd?.cachedMaps) {
+    const t0 = performance.now();
+    while (bd.backgroundPending && performance.now() - t0 < 90000) await sleep(250);
+    if (bd.backgroundPending) notes.push("background prebuild did not finish within 90 s");
+    notes.push(`prebuild done after ${Math.round(performance.now() - t0)} ms, cached: ${bd.cachedMaps.join(", ")}`);
+    report.backdropMemory = [...(bd.memoryReport?.() ?? [])];
+    await switchPass(report.menuSwitchesCached);
   }
 
   // (b) race loads

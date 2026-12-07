@@ -1,0 +1,48 @@
+// Boot splash helpers: the splash itself is plain HTML + CSS in index.html (it paints before any JS runs).
+// This module only updates its status line and fades it out. Everything is DOM-guarded and idempotent.
+
+const FADE_MS = 400;
+/** Whatever happens, the splash goes away after this long (a stuck load must never hide the page forever). */
+const FAILSAFE_MS = 12000;
+
+let hidden = false;
+let failsafe: ReturnType<typeof setTimeout> | null = null;
+
+function splash(): HTMLElement | null {
+  return typeof document === "undefined" ? null : document.getElementById("boot-splash");
+}
+
+/** Arms the failsafe timer (called once from main.ts as soon as the bundle runs). */
+export function armBootSplashFailsafe(): void {
+  if (failsafe !== null || hidden || typeof window === "undefined") return;
+  failsafe = setTimeout(hideBootSplash, FAILSAFE_MS);
+}
+
+/** Updates the small status line under the progress bar. */
+export function setBootStatus(text: string): void {
+  if (hidden) return;
+  const el = document.getElementById("boot-status");
+  if (el) el.textContent = text;
+}
+
+/** True until hideBootSplash was called. */
+export function bootSplashVisible(): boolean {
+  return !hidden && splash() !== null;
+}
+
+/** Fades the splash out (instant with reduced motion) and removes it from the DOM. Safe to call repeatedly. */
+export function hideBootSplash(): void {
+  if (hidden) return;
+  hidden = true;
+  if (failsafe !== null) clearTimeout(failsafe);
+  failsafe = null;
+  const el = splash();
+  if (!el) return;
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  if (reduced) {
+    el.remove();
+    return;
+  }
+  el.classList.add("boot-splash--out");
+  setTimeout(() => el.remove(), FADE_MS + 100);
+}
