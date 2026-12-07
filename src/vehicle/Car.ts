@@ -43,7 +43,7 @@ import type { CarState } from "./CarState";
 import { newGearbox, stepGearbox } from "./gearbox";
 import type { GearboxSpec, GearboxState } from "./gearbox";
 import type { HitKind, HitSpec } from "./Damage";
-import { CarHealth, PART_COUNT, PART_MAX, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
+import { CarHealth, PART_COUNT, PART_MAX, blastSpinShare, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { Observer } from "@babylonjs/core/Misc/observable";
@@ -54,6 +54,7 @@ import type { CarModel, WheelParts } from "./CarModel";
 import { ContactShadow } from "./ContactShadow";
 import { StuckDetector } from "./stuckDetector";
 import { hermite3 } from "../net/Interpolator";
+import { oilSummary } from "../race/GroundHazards";
 
 export interface CarOptions {
   name: string;
@@ -128,6 +129,7 @@ export class Car {
    * hazard pass after each physics step and read by the next tick's vehicle update (see race/GroundHazards.ts).
    */
   readonly oil: [number, number, number, number] = [1, 1, 1, 1];
+  private readonly oilNow = { level: 0, inSlick: false };
 
   readonly position = new Vector3();
   readonly forward = new Vector3(0, 0, 1);
@@ -522,6 +524,10 @@ export class Car {
     }
     handlingMods(this.hp.parts, this.mods);
     this.vehicle.airAssist = this.hp.knockLeft <= 0; // a missile tumble is not levelled out
+    this.vehicle.knockGrip = this.hp.knockGrip();
+    oilSummary(this.oil, this.oilNow);
+    this.vehicle.oilLevel = this.oilNow.level;
+    this.vehicle.oilInSlick = this.oilNow.inSlick;
     this.vehicle.update(dt, input, this.mods, this.oil);
     this.braking = input.brake > 0.05;
     this.throttle = engineThrottle ?? input.throttle;
@@ -605,6 +611,7 @@ export class Car {
     );
     hp.rampTick(veh.wheelsGrounded, veh.wheelsOnRamp > 0, dt);
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
+    hp.slideTick(this.vehicle.wheelsGrounded >= 2, dt);
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
     this.contactImpulse = 0;
@@ -846,7 +853,7 @@ export class Car {
    * Direct weapon hit: `point` = the blast position (picks the side and the parts struck). `hit` overrides the Seeker's
    * damage (hit points, part damage gain, kind); without it the hit is a Seeker's.
    */
-  onHit(impulse: Vector3, point: Vector3, hit?: { hp: number; partGain: number; kind: HitKind }): void {
+  onHit(impulse: Vector3, point: Vector3, hit?: { hp: number; partGain: number; kind: HitKind }, spin = 0): void {
     this.hitCount++;
     const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
     const angle = hitAngle(
@@ -862,6 +869,7 @@ export class Car {
       partGain: hit?.partGain ?? TUNING.damage.parts.missileGain,
       impulse,
       point,
+      spin: spin * blastSpinShare(Vector3.Dot(rel, this.right), Vector3.Dot(rel, this.forward)),
     });
   }
 
@@ -870,16 +878,31 @@ export class Car {
    * parts (CarHealth.applyHit), handling follows the parts. A missile also knocks the car about: crash-damage grace
    * and the impulse at `point`.
    */
-  applyHit(h: HitSpec & { impulse?: Vector3; point?: Vector3 }): void {
+  applyHit(h: HitSpec & { impulse?: Vector3; point?: Vector3; spin?: number }): void {
     this.hp.applyHit(h);
     handlingMods(this.hp.parts, this.mods);
+    const K = TUNING.damage.knock;
     if (h.kind === "missile") {
       this.ignoreImpact(2);
       this.hp.startKnock();
+      this.hp.startSlide(K.gripMul, K.gripRecoverS);
     } else if (h.kind === "rocket") {
       this.ignoreImpact(2); // the nudge is not a crash
+      this.hp.startSlide(K.rocketGripMul, K.rocketRecoverS);
     }
-    if (h.impulse && h.point) this.body.applyImpulse(h.impulse, h.point);
+    if (h.impulse && h.point) {
+      // The shove acts at the blast point's side and end but at the height of the centre of mass, and the lift at the centre:
+      // the blasts are far stronger than they were, and an impulse above the centre of mass rolls a fast car over (or
+      // pitches it end over end). The yaw comes from the offset along the car (and from `spin`).
+      const com = this.tmpV.copyFrom(this.position).addInPlace(this.up.scale(this.spec.centerOfMassY));
+      const at = h.point.clone();
+      at.y = com.y;
+      const flat = h.impulse.clone();
+      flat.y = 0;
+      this.body.applyImpulse(flat, at);
+      this.body.applyImpulse(new Vector3(0, h.impulse.y, 0), com);
+    }
+    if (h.spin) this.body.applyAngularImpulse(Vector3.Up().scaleInPlace(h.spin)); // the blast swings the car round
   }
 
   /** Presentation: the shield on `slot` took a hit (a short flash). Called by the session from the sim drain / a net event. */

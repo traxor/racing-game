@@ -209,7 +209,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       const away = toBurst.scale(-1);
       const dirI = away.scale(Math.sqrt(1 - M.upFraction * M.upFraction));
       dirI.y += M.upFraction;
-      c.onHit(dirI.scale(M.explosionImpulse), at);
+      c.onHit(dirI.scale(M.explosionImpulse), at, undefined, M.spin);
     },
     giveItemTo: (i, item: ItemId | null) => giveItem(car(i), item),
     renderPoseCycle: (alpha) => {

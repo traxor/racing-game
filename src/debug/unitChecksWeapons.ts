@@ -37,7 +37,7 @@ import { mountPoints } from "../vehicle/carBody/profiles";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
 import { isRam, ramSplit } from "../weapons/ram";
 import { DEFENSIVE_ITEMS, OFFENSIVE_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
-import { GroundHazards, OilyTyres, hazardAffects, oilRadiusAt, pointInDisc, pointInRect, segmentHitsDisc, segmentHitsRect } from "../race/GroundHazards";
+import { GroundHazards, OilyTyres, hazardAffects, oilLevelOf, oilSummary, oilRadiusAt, pointInDisc, pointInRect, segmentHitsDisc, segmentHitsRect } from "../race/GroundHazards";
 import type { HazardCar, HazardEvent } from "../race/GroundHazards";
 import { blendHazards } from "../net/Interpolator";
 import { HazardAwareness, hash01 } from "../ai/HazardAwareness";
@@ -922,11 +922,11 @@ function hazardChecks(r: UnitRecorder): void {
   hz.step(1);
   const c = hazardCar(0, 0, 0);
   hz.process([c], ev);
-  r.eq("oil: only the left wheels are slick", c.oil, [W.oil.gripMul, 1, W.oil.gripMul, 1]);
+  r.eq("oil: only the left wheels are slick (front 0.35, rear 0.06)", c.oil, [W.oil.gripMulFront, 1, W.oil.gripMulRear, 1]);
   const c2 = hazardCar(1, 0, 0);
   c2.grounded[0] = false;
   hz.process([c2], ev);
-  r.eq("oil: a wheel in the air is not slick", c2.oil, [1, 1, W.oil.gripMul, 1]);
+  r.eq("oil: a wheel in the air is not slick", c2.oil, [1, 1, W.oil.gripMulRear, 1]);
   const c3 = hazardCar(2, 40, 0);
   hz.process([c3], ev);
   r.eq("oil: far away, nothing", c3.oil, [1, 1, 1, 1]);
@@ -934,15 +934,22 @@ function hazardChecks(r: UnitRecorder): void {
   hz.step(1);
   const c4 = hazardCar(3, 0, 0);
   hz.process([c4], ev);
-  r.eq("oil: two slicks, all four wheels, the multiplier does not stack", c4.oil, [W.oil.gripMul, W.oil.gripMul, W.oil.gripMul, W.oil.gripMul]);
+  r.eq("oil: two slicks, all four wheels, the multiplier does not stack", c4.oil, [W.oil.gripMulFront, W.oil.gripMulFront, W.oil.gripMulRear, W.oil.gripMulRear]);
   // oily tyres: a wheel that was in a slick keeps a reduced multiplier that recovers linearly to 1 over residualS
   const oily = new OilyTyres();
   oily.step([true, false, true, false], 1 / 60);
-  r.eq("oily tyres: in the slick the multiplier is the slick's", [oily.multiplier(0), oily.multiplier(1)], [W.oil.gripMul, 1]);
+  r.eq("oily tyres: in the slick the multiplier is the slick's, front and rear differ", [oily.multiplier(0), oily.multiplier(1), oily.multiplier(2), oily.multiplier(3)], [W.oil.gripMulFront, 1, W.oil.gripMulRear, 1]);
+  r.ok("oily tyres: the rear lets go harder than the front (rear < front < 1)", W.oil.gripMulRear < W.oil.gripMulFront && W.oil.gripMulFront < 1, `${W.oil.gripMulRear} < ${W.oil.gripMulFront}`, "rear < front < 1");
+  r.eq("oil level from the multipliers: in the slick 1, clean 0", [oilLevelOf(0, W.oil.gripMulFront), oilLevelOf(2, W.oil.gripMulRear), oilLevelOf(1, 1)], [1, 1, 0]);
+  const sum = { level: 0, inSlick: false };
+  oilSummary([W.oil.gripMulFront, 1, W.oil.gripMulRear, 1], sum);
+  r.ok("oil summary: two wheels in = level 0.5, in a slick", Math.abs(sum.level - 0.5) < 1e-9 && sum.inSlick, `${sum.level} ${sum.inSlick}`, "0.5 true");
+  oilSummary([0.9, 1, 1, 1], sum);
+  r.ok("oil summary: a wheel on its way back is not 'in the slick'", !sum.inSlick && sum.level > 0 && sum.level < 0.1, `${sum.level.toFixed(3)} ${sum.inSlick}`, "< 0.1 false");
   const half = Math.round((W.oil.residualS / 2) * 60);
   for (let i = 0; i < half; i++) oily.step([false, false, false, false], 1 / 60);
-  const mid = 1 - (1 - W.oil.gripMul) * (1 - half / (W.oil.residualS * 60));
-  r.ok("oily tyres: halfway through the recovery it is halfway back", Math.abs(oily.multiplier(0) - mid) < 1e-9 && oily.multiplier(0) > W.oil.gripMul && oily.multiplier(0) < 1, oily.multiplier(0).toFixed(3), mid.toFixed(3));
+  const mid = 1 - (1 - W.oil.gripMulFront) * (1 - half / (W.oil.residualS * 60));
+  r.ok("oily tyres: halfway through the recovery it is halfway back", Math.abs(oily.multiplier(0) - mid) < 1e-9 && oily.multiplier(0) > W.oil.gripMulFront && oily.multiplier(0) < 1, oily.multiplier(0).toFixed(3), mid.toFixed(3));
   for (let i = 0; i < Math.ceil(W.oil.residualS * 60); i++) oily.step([false, false, false, false], 1 / 60);
   r.eq("oily tyres: after residualS the wheel is clean again", oily.multiplier(0), 1);
   // through the pass: a car that drove out of the slick still has its left wheels reduced for a moment
@@ -953,7 +960,7 @@ function hazardChecks(r: UnitRecorder): void {
   rz.process([cr], ev);
   const away = hazardCar(5, 0, 40);
   rz.process([away], ev, 1 / 60);
-  r.ok("oily tyres: the left wheels keep a reduced multiplier just after leaving", away.oil[0]! < 1 && away.oil[0]! >= W.oil.gripMul && away.oil[1] === 1, away.oil.join("/"), "left < 1, right 1");
+  r.ok("oily tyres: the left wheels keep a reduced multiplier just after leaving", away.oil[0]! < 1 && away.oil[0]! >= W.oil.gripMulFront && away.oil[1] === 1, away.oil.join("/"), "left < 1, right 1");
   rz.process([hazardCar(5, 0, 40)], ev, W.oil.residualS);
   const clean = hazardCar(5, 0, 40);
   rz.process([clean], ev, 1 / 60);
@@ -967,7 +974,7 @@ function hazardChecks(r: UnitRecorder): void {
   r.eq("oil: the owner inside the grace is untouched", co.oil, [1, 1, 1, 1]);
   own.step(W.hazards.ownerGraceS);
   own.process([co], ev);
-  r.eq("oil: after the grace the owner is slick", co.oil, [W.oil.gripMul, W.oil.gripMul, W.oil.gripMul, W.oil.gripMul]);
+  r.eq("oil: after the grace the owner is slick", co.oil, [W.oil.gripMulFront, W.oil.gripMulFront, W.oil.gripMulRear, W.oil.gripMulRear]);
 
   // ttl expiry and the cap
   const t = new GroundHazards();

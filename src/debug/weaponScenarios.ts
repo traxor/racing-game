@@ -106,7 +106,9 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:rearguardGatlingFromBehind",
   "weapons:shieldExpires",
   "weapons:ramplateRam",
+  "weapons:seekerKnockSlide",
   "weapons:oilSpinsCar",
+  "weapons:oilSteerSpin",
   "weapons:oilOwnerGrace",
   "weapons:spikesPuncture",
   "weapons:barrierBlocks",
@@ -117,6 +119,10 @@ export const WEAPON_SCENARIO_NAMES = [
 ];
 
 const D = TUNING.weapons;
+const KNOCK_LAT_MIN = 8; // m in 1 s after a side Seeker hit at 100 km/h (measured 9.2; 6.9 before weapons v7)
+const KNOCK_YAW_MIN = 0.2; // rad toward the blast side (measured 17 deg = 0.30; it was 12 deg the other way before)
+const OIL_SPIN_MIN = 120; // deg in 2 s through a slick at 120 km/h with 0.25 steer (measured 143 / 131; 37 / 32 before weapons v7)
+const OIL_STRAIGHT_MAX = 45; // deg with no steer (measured 0)
 
 /** The state a determinism run compares: every car's pose, health, hit count and loadout. */
 function fingerprint(d: DebugApi, cars: number, session?: RaceSession): string {
@@ -597,6 +603,65 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     return { x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading };
   };
 
+  // A Seeker hit shoves a car at 100 km/h: the blast carries it across the road (the knock lowers the tyres' lateral grip), not
+  // just into the air. Compared with an untouched control run, tick for tick.
+  await run("weapons:seekerKnockSlide", async (r) => {
+    const pass = async (angle: number | null) =>
+      withScene(ctx, 1, ({ d, place, session }) => {
+        place(0, 0, 0, "fwd", 100 / 3.6);
+        const car = session.racers[0]!;
+        const right = car.right.clone();
+        const p0 = car.position.clone();
+        const h0 = car.heading;
+        let peakY = 0;
+        let lat = 0;
+        for (let k = 0; k < 60; k++) {
+          d.setRacerInput(0, { throttle: 0, steer: 0 });
+          if (k === 0 && angle !== null) d.missileHit(0, angle);
+          d.advance(DT);
+          peakY = Math.max(peakY, car.position.y - p0.y);
+          lat = (car.position.x - p0.x) * right.x + (car.position.z - p0.z) * right.z;
+        }
+        return { lat, peakY, dHeading: car.heading - h0, x: car.position.x, z: car.position.z };
+      });
+    const norm = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+    const control = await pass(null);
+    const side = await pass(90);
+    const sideL = await pass(270);
+    r.range("control: no sideways drift", Math.abs(control.lat), 0, 0.05);
+    r.ok("a side hit moves the car sideways (away from the blast)", side.lat < -KNOCK_LAT_MIN && sideL.lat > KNOCK_LAT_MIN, `${side.lat.toFixed(2)} / ${sideL.lat.toFixed(2)}`, `< -${KNOCK_LAT_MIN} / > ${KNOCK_LAT_MIN}`);
+    r.ok("a hit from the right swings the nose into the blast (tail out)", norm(side.dHeading - control.dHeading) > KNOCK_YAW_MIN, (norm(side.dHeading - control.dHeading) * 57.3).toFixed(0), `> ${(KNOCK_YAW_MIN * 57.3).toFixed(0)} deg`);
+  });
+
+  // Oil spins the car: through a slick at 120 km/h with a light left steer the car turns round (>= 120 deg in 2 s); driven
+  // straight it stays controllable (< 45 deg).
+  await run("weapons:oilSteerSpin", async (r) => {
+    const pass = async (steer: number, oil: boolean) =>
+      withScene(ctx, 1, ({ d, place, session }) => {
+        place(0, 0, 0, "fwd", 120 / 3.6);
+        if (oil) session.hazards.spawn({ kind: "oil", owner: -1, ...spotOf(session, 22, 0) });
+        const car = session.racers[0]!;
+        let yaw = 0;
+        let prev = car.heading;
+        for (let k = 0; k < 120; k++) {
+          d.setRacerInput(0, { throttle: 1, steer });
+          d.advance(DT);
+          const h = car.heading;
+          yaw += Math.atan2(Math.sin(h - prev), Math.cos(h - prev));
+          prev = h;
+        }
+        return { yawDeg: (yaw * 180) / Math.PI };
+      });
+    const straight = await pass(0, true);
+    const left = await pass(-0.25, true);
+    const right = await pass(0.25, true);
+    const control = await pass(-0.25, false);
+    r.ok("oil, no steer: under 45 deg of yaw in 2 s", Math.abs(straight.yawDeg) < OIL_STRAIGHT_MAX, straight.yawDeg.toFixed(0), `< ${OIL_STRAIGHT_MAX}`);
+    r.ok("oil, light left steer: turns at least 120 deg to the left in 2 s", left.yawDeg <= -OIL_SPIN_MIN, left.yawDeg.toFixed(0), `<= -${OIL_SPIN_MIN}`);
+    r.ok("oil, light right steer: turns at least 120 deg to the right", right.yawDeg >= OIL_SPIN_MIN, right.yawDeg.toFixed(0), `>= ${OIL_SPIN_MIN}`);
+    r.ok("the same steer on dry road turns far less", Math.abs(control.yawDeg) < Math.abs(left.yawDeg) / 2, control.yawDeg.toFixed(0), "< half of the oil run");
+  });
+
   // A car at speed through an oil slick: the wheels inside it lose lateral grip (and bite). One side only yaws the car
   // (straight: a small kick, turning: clearly more yaw than the control run), all four wheels make it slide wider.
   await run("weapons:oilSpinsCar", async (r) => {
@@ -641,7 +706,7 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     const yawDev = Math.max(dev(left.yaws, control.yaws), dev(right.yaws, control.yaws));
     r.ok("turning: a one-sided slick changes the yaw rate by more than 0.25 rad/s", yawDev > 0.25, yawDev.toFixed(3), "> 0.25 (measured 0.32 / 0.59)");
     const sideDev = Math.max(Math.hypot(left.x - control.x, left.z - control.z), Math.hypot(right.x - control.x, right.z - control.z));
-    r.ok("turning: a one-sided slick moves the car 5 m off the control path in 2 s", sideDev > 5, sideDev.toFixed(2), "> 5 (measured 6.9 / 8)");
+    r.ok("turning: a one-sided slick moves the car 3 m off the control path in 2 s", sideDev > 3, sideDev.toFixed(2), "> 3 (measured 3.7 / 6.9 before: the car now spins round instead of sliding wide)");
     r.equal("all four wheels were in oil", all.oiled, 4);
     const slipDev = dev(all.slips, control.slips);
     const yawDevAll = dev(all.yaws, control.yaws);
@@ -675,8 +740,8 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.advance(0.5);
       r.ok("inside the grace the owner's wheels are untouched", car.oil.every((o) => o === 1), car.oil.join("/"), "1/1/1/1");
       d.advance(1.2);
-      r.ok("after the grace the owner slips too", car.oil.every((o) => o < 1), car.oil.join("/"), `all ${D.oil.gripMul}`);
-      r.range("with the tuned multiplier", car.oil[0], D.oil.gripMul - 1e-6, D.oil.gripMul + 1e-6);
+      r.ok("after the grace the owner slips too", car.oil.every((o) => o < 1), car.oil.join("/"), `front ${D.oil.gripMulFront}, rear ${D.oil.gripMulRear}`);
+      r.range("with the tuned multipliers (front, rear)", car.oil[0] + car.oil[2], D.oil.gripMulFront + D.oil.gripMulRear - 1e-6, D.oil.gripMulFront + D.oil.gripMulRear + 1e-6);
     });
     await withScene(ctx, 2, ({ d, place, session }) => {
       place(0, 0, 0);

@@ -41,6 +41,7 @@ export function blastSpecOfMine(): BlastSpec {
     radius: M.blastRadius,
     splashFactor: M.splashFactor,
     upFraction: M.upFraction,
+    spin: M.spin,
     hit: { hp: M.hp, partGain: M.partGain, kind: "missile" },
     fxScale: M.fxScale,
   };

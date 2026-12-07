@@ -43,6 +43,10 @@ export interface HealthState {
   /** Missile-hit crash grace: seconds left, and seconds settled so far (see TUNING.damage.knock). */
   knockLeft?: number;
   knockCalm?: number;
+  /** Knock slide (lateral grip loss after a blast): seconds of recovery left, its length and the starting multiplier. */
+  slideLeft?: number;
+  slideTotal?: number;
+  slideMin?: number;
   /** Ramp landing grace (Damage.ts stepRampGrace): last grounded tick on a ramp, in a ramp flight, grace seconds left. */
   rampTouch?: boolean;
   rampAir?: boolean;

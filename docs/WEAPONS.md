@@ -361,3 +361,20 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
   alive until the event loop runs. A headless `RaceSession.create` now yields once first, so the sim's peak memory is
   ~1.3 GB instead of running out of heap at 4 GB. Any new headless loop that creates many scenes without
   `RaceSession.create` must yield the same way.
+
+## Weapons v7, steps 2-3: explosion push and oil spin (`docs/PLAN-v7-weapons-tweaks.md`)
+
+- **Blast impulses** (N*s, share up): Seeker 13500 (0.4), Tail-gunner 11000 (0.38), Darts 4500 (0.2), Mine 10000 (0.45),
+  Hornet 1100; was 9000 (0.55), 7500 (0.5), 2700, 6500 (0.55), 600. The shove acts at the blast point's side and end but at the
+  centre-of-mass height, the lift at the centre (`Car.applyHit`): an impulse above the COM rolled fast cars over once it was
+  this strong. `BlastSpec.spin` (Seeker 1600, Tail-gunner 1300, Mine 1500, Darts 450 N*m*s, `blastSpinShare` by hit angle)
+  swings the nose into the blast side, tail out. Side Seeker hit at 100 km/h: 6.9 m sideways in 1 s before, 9.1 m now.
+- **Knock slide** (`TUNING.damage.knock`): a missile-kind hit drops the lateral grip of all tyres to `gripMul` 0.3, recovering
+  linearly over `gripRecoverS` 0.7 s (counted on the ground); rocket-kind hits (darts, hornet) 0.55 over 0.35 s. It is a separate
+  `RaycastVehicle.knockGrip` factor (lateral grip and mu only, not drive or brake). It also stops the high-speed roll-overs.
+  `knock.crashFactor` 0.1 -> 0.05 (the landing after a harder throw is not a second crash). The missile knock-up height
+  (`cars:` table) is now about half (0.76 m Striker) because the blast shoves more than it lifts.
+- **Oil**: `oil.gripMulFront` 0.35 / `gripMulRear` 0.06 (wheels 0, 1 front; 2, 3 rear; `oilGripMul`), and a steering yaw
+  torque `steer x spinGain (14 rad/s^2) x speedFactor x oilyLevel` (`RaycastVehicle`; `spinResidual` 0.5 after leaving the
+  slick; reversing flips it). While the mean oily level is above `driftCapOff` 0.5 the powerslide model is off. Through a slick at
+  120 km/h with 0.25 steer the car turns 143 deg in 2 s (37 deg before); with no steer it holds its line.

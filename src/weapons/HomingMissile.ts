@@ -23,6 +23,8 @@ export interface HomingVariant {
   explosionRadius: number;
   splashFactor: number;
   upFraction: number;
+  /** Angular impulse (N*m*s, about world up) of the direct hit; 0 = none. */
+  spin: number;
   spawnAhead: number;
   spawnUp: number;
   flyHeight: number;
@@ -50,6 +52,7 @@ export function seekerVariant(): HomingVariant {
     explosionRadius: T.explosionRadius,
     splashFactor: T.splashFactor,
     upFraction: T.upFraction,
+    spin: T.spin,
     spawnAhead: T.spawnAhead,
     spawnUp: T.spawnUp,
     flyHeight: T.flyHeight,
@@ -76,6 +79,7 @@ export function tailgunnerVariant(): HomingVariant {
     explosionRadius: T.explosionRadius,
     splashFactor: T.splashFactor,
     upFraction: T.upFraction,
+    spin: T.spin,
     hit: { hp: T.hp, partGain: T.partGain, kind: "missile" },
     fxScale: T.fxScale,
   };
@@ -96,6 +100,7 @@ export function hornetVariant(yawOffset: number): HomingVariant {
     explosionRadius: H.explosionRadius,
     splashFactor: H.splashFactor,
     upFraction: H.upFraction,
+    spin: 0,
     spawnAhead: H.spawnAhead,
     hit: { hp: H.hp, partGain: H.partGain, kind: "rocket" },
     fxScale: H.fxScale,
@@ -263,6 +268,7 @@ export class HomingMissile extends Projectile {
         radius: T.explosionRadius,
         splashFactor: T.splashFactor,
         upFraction: T.upFraction,
+        spin: T.spin,
         hit: T.hit ?? undefined,
         fxScale: T.fxScale,
       });
