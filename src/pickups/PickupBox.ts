@@ -11,8 +11,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
-import { addItem } from "../weapons/loadout";
-import { rollItem } from "./ItemTypes";
+import { pickUpItem, rollItem } from "./ItemTypes";
 import { TriggerVolume } from "./TriggerVolume";
 
 const TILT = 0.4;
@@ -138,9 +137,9 @@ export class PickupBox {
 
   private tryCollect(car: Car): void {
     if (!this._active || this.boxes.locked(car, this.ctx.time)) return;
-    // a car that cannot take anything (full loadout) drives through; the box stays up for the next car
+    // a car with every item capped drives through (the box stays up for the next car); otherwise a full loadout swaps an item
     const item = rollItem(this.ctx, car);
-    if (item === null || !addItem(car.loadout, item)) return;
+    if (item === null || !pickUpItem(car, item)) return;
     this._active = false;
     this.boxes.lock(car, this.ctx.time);
     this.respawnLeft = TUNING.pickup.respawnTime;

@@ -624,6 +624,7 @@ export class GameServer {
       laps: this.laps,
       players,
       gridSeed,
+      rngSeed: Math.floor(Math.random() * 0x100000000), // a fresh item sequence per race
       recordInputs: this.opts.recordInputs,
       debug: this.opts.debug,
       onTick: this.opts.onTick,

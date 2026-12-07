@@ -202,6 +202,9 @@ async function runBot(
     // blur the lap time. The human-likeness runs pass `combat` = true: the bot then takes boxes and pads like in a race.
     // Boxes and pads are checked in "ai: lone bot takes boxes and pads", combat in "ai: combat".
     bot.combatOff = !combat;
+    // Ramps have their own scenarios ("ai: bots that want an item take the air box ramp"): which ramp a bot takes depends on the
+    // items it happens to hold, and a crash on one would make these lap checks follow the item sequence. Never take one here.
+    bot.combat.forceRampTake = false;
     if (seed !== 0) bot.setSeed(TUNING.sim.rngSeed + seed * SEED_STEP);
     d.reset({ laps: laps_ });
     for (const [part, pct] of damage) d.setDamage(part, pct);

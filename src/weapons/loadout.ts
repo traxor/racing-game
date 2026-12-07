@@ -76,9 +76,48 @@ export function canAccept(l: Loadout, id: ItemId): boolean {
   return cur.charges < m.maxCharges;
 }
 
-/** Could a box give this loadout anything? false = full (a box is not worth a detour, a car drives through it). */
+/** What a box roll of `id` does to this loadout: top up / fill an empty mount ("add"), swap a different item for it
+ *  ("replace") or nothing ("none": the same item already at its cap). */
+export type PickupMode = "add" | "replace" | "none";
+
+export function pickupMode(l: Loadout, id: ItemId): PickupMode {
+  if (canAccept(l, id)) return "add";
+  const cur = l[itemMeta(id).slot];
+  return cur !== null && cur.id !== id ? "replace" : "none";
+}
+
+/** Roll weight multiplier of `id` for this loadout: 1 for an empty mount or a top-up, TUNING.weapons.replaceWeight for a
+ *  different item in that mount, 0 for the same item at its cap. */
+export function pickupFactor(l: Loadout, id: ItemId): number {
+  const m = pickupMode(l, id);
+  return m === "add" ? 1 : m === "replace" ? TUNING.weapons.replaceWeight : 0;
+}
+
+/** Could a box give this loadout anything? false only when every item is capped (a car drives through the box). A full
+ *  loadout still takes a box: it swaps one item. */
 export function canAcceptAny(l: Loadout): boolean {
+  return ITEM_IDS.some((id) => pickupMode(l, id) !== "none");
+}
+
+/** Would `addItem` take something (an empty mount or a top-up)? false = every mount holds a fresh item: a box can only swap. */
+export function canFillAny(l: Loadout): boolean {
   return ITEM_IDS.some((id) => canAccept(l, id));
+}
+
+/** Share of the mounts that are empty (0..1): how much a box is worth to the car (AI item detours). */
+export function emptySlotShare(l: Loadout): number {
+  let n = 0;
+  for (const slot of MOUNT_SLOTS) if (l[slot] === null) n++;
+  return n / MOUNT_SLOTS.length;
+}
+
+/** Mounts a fresh `id` in its slot, replacing what is there. Returns the item that was displaced (null if the mount was
+ *  empty). Pure data: the caller handles side effects (gatling reset, shield debris). */
+export function replaceItem(l: Loadout, id: ItemId): MountedItem | null {
+  const slot = itemMeta(id).slot;
+  const old = l[slot];
+  l[slot] = mountItem(id);
+  return old;
 }
 
 /** Picks `id` up: the same item mounted gains charges (up to its cap; a shield is refreshed to full hp and life), else it fills its empty slot. false = rejected. */

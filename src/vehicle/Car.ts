@@ -113,6 +113,8 @@ export class Car {
   readonly meshes: AbstractMesh[] = [];
   /** What is mounted on the car (roof / front / rear): see weapons/loadout.ts. */
   loadout: Loadout = emptyLoadout();
+  /** The last items this car rolled from a box, newest first (at most 2; plain data): the roll penalises repeats. */
+  recentRolls: ItemId[] = [];
   hitCount = 0;
   /** Bumper shield hits and breaks since the session last drained them (sim only; capped). */
   readonly shieldEvents: ShieldEvent[] = [];

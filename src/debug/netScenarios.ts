@@ -157,6 +157,7 @@ async function replayRace(env: NetEnv, engine: NullEngine, race: ServerRace): Pr
     racers: specs,
     dummies: false,
     gridSeed: race.gridSeed,
+    rngSeed: race.rngSeed,
   });
   try {
     session.restartRace({ countdown: true });
@@ -1143,6 +1144,7 @@ const botRace: ScenarioFn = async (env, c) => {
         racers: specs,
         dummies: false,
         gridSeed: rs.gridSeed,
+        rngSeed: race.rngSeed,
       });
       try {
         session.restartRace({ countdown: true });

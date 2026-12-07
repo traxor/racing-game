@@ -117,6 +117,9 @@ export interface RaceSessionOptions {
   /** Online client: no gameplay sim; cars/race state come from server snapshots (src/net/replica.ts). Racers are
    *  all "external", dummies off, viewRacer = source.myIndex. */
   replica?: ReplicaSource;
+  /** Seed of the item-roll rng (default TUNING.sim.rngSeed: the sim, scenarios and netsim stay deterministic). The
+   *  browser App and the online server pass a fresh one per race. */
+  rngSeed?: number;
   /** Seed of the start-grid order (races with 2+ racers). Absent: racer i starts in slot i. */
   gridSeed?: number;
   /** Optional wall clock (ms, e.g. performance.now) used only to total the time spent in the bots' brains
@@ -207,7 +210,8 @@ export class RaceSession implements GameContext {
   private graphics: GraphicsConfig;
   private readonly sim: SimLoop;
   private tickCount = 0;
-  private rngFn: () => number = mulberry32(TUNING.sim.rngSeed);
+  private rngSeed: number;
+  private rngFn: () => number;
   private weapons: Weapon[] = [];
   /** Rear deployables on the road: oil, spikes and mines as pure data; barriers as physics bodies (see race/GroundHazards.ts). */
   readonly hazards = new GroundHazards();
@@ -298,6 +302,8 @@ export class RaceSession implements GameContext {
 
   private constructor(opts: RaceSessionOptions) {
     this.engine = opts.engine;
+    this.rngSeed = opts.rngSeed ?? TUNING.sim.rngSeed;
+    this.rngFn = mulberry32(this.rngSeed);
     this.headless = !!opts.headless;
     this.graphics = opts.graphics;
     this.map = opts.map;
@@ -1909,8 +1915,9 @@ export class RaceSession implements GameContext {
    * lights are derived from that state every frame, so they need nothing. The grid order and the bot field stay the
    * ones this session was created with (a rebuild drew new random ones).
    */
-  restartInPlace(): void {
+  restartInPlace(rngSeed?: number): void {
     if (this.disposed || this.replica) return;
+    if (rngSeed !== undefined) this.rngSeed = rngSeed; // a new item sequence for the new race
     this.setPaused(false);
     this.lookBackHeld = false;
     this.resetAll({ countdown: true });
@@ -1965,6 +1972,7 @@ export class RaceSession implements GameContext {
     this.racers.forEach((car, i) => car.teleport(this.track.gridSpot(this.gridSlots[i]!, this.racers.length), 0));
     for (const c of this.cars) {
       c.loadout = emptyLoadout();
+      c.recentRolls = [];
       resetGun(c.gun);
       c.hitCount = 0;
       c.restore();
@@ -1975,7 +1983,7 @@ export class RaceSession implements GameContext {
     this.traffic?.clear();
     this.time = 0;
     this.tickCount = 0;
-    this.rngFn = mulberry32(TUNING.sim.rngSeed);
+    this.rngFn = mulberry32(this.rngSeed);
     this.inputOverride = null;
     for (const ctl of this.controls) {
       ctl.queue.clear();

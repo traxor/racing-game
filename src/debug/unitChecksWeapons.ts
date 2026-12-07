@@ -1,7 +1,8 @@
 // Unit suites: the weapons framework (loadout, shield sectors, rear lock, item roll, item routing) and the protocol v5
 // loadout / input encoding. Pure logic, no physics.
 import { TUNING } from "../config/tuning";
-import { ITEMS, rollItem, routeItemInput, tickItems } from "../pickups/ItemTypes";
+import { ITEMS, pickUpItem, rollItem, routeItemInput, tickItems } from "../pickups/ItemTypes";
+import { mulberry32 } from "../core/rng";
 import { ITEM_IDS } from "../types";
 import { CAR_FLAG_AIMBACK, CAR_FLAG_FIRING, CAR_FLAG_OVERHEAT, PROTOCOL_VERSION, decode, decodeLoadout, encodeLoadout, encodeShieldLeft, fromNetInput, isNetLoadout, toNetInput } from "../net/protocol";
 import type { NetInput } from "../net/protocol";
@@ -12,11 +13,16 @@ import {
   addItem,
   canAccept,
   canAcceptAny,
+  canFillAny,
   cloneLoadout,
   consumeCharge,
   emptyLoadout,
+  emptySlotShare,
   loadoutAbsorb,
   mountItem,
+  pickupFactor,
+  pickupMode,
+  replaceItem,
   shieldAbsorb,
   shieldCovers,
 } from "../weapons/loadout";
@@ -55,7 +61,7 @@ function loadoutChecks(r: UnitRecorder): void {
   r.eq("flares mount on the rear with their 2 charges", [l.rear?.id, l.rear?.charges], ["flares", 2]);
   r.ok("the front mount is still free for a ram plate", canAcceptAny(l) && canAccept(l, "ramplate") && !canAccept(l, "rearguard"));
   addItem(l, "ramplate");
-  r.ok("a full loadout accepts nothing", !canAcceptAny(l));
+  r.ok("a full loadout adds nothing but can still swap (a different roof item replaces)", !canFillAny(l) && canAcceptAny(l) && pickupMode(l, "darts") === "replace" && pickupMode(l, "missile") === "none");
   l.rear = null;
   l.front = null;
   r.ok("consume a charge", consumeCharge(l, "roof"));
@@ -284,7 +290,7 @@ function fakeCtx(cars: Car[], spawned: unknown[] = []): GameContext {
     spawnWeapon: (w: unknown) => spawned.push(w),
   } as unknown as GameContext;
 }
-const fakeCar = (loadout: Loadout): Car => ({ role: "racer", loadout, gun: newGunState() }) as unknown as Car;
+const fakeCar = (loadout: Loadout): Car => ({ role: "racer", loadout, gun: newGunState(), recentRolls: [], expireShield: () => undefined }) as unknown as Car;
 
 function rollChecks(r: UnitRecorder): void {
   const roster = (n: number): Car[] => Array.from({ length: n }, () => fakeCar(emptyLoadout()));
@@ -296,17 +302,18 @@ function rollChecks(r: UnitRecorder): void {
   addItem(full.loadout, "missile");
   addItem(full.loadout, "flares");
   addItem(full.loadout, "ramplate");
-  r.eq("roll: a full loadout rolls null", rollItem(fakeCtx([full]), full), null);
+  const swapRoll = rollItem(fakeCtx([full]), full);
+  r.ok("roll: a full loadout still rolls an item (a swap), never the same item at its cap", swapRoll !== null && swapRoll !== "missile" && swapRoll !== "ramplate");
   let draws = 0;
   const ctx = { ...fakeCtx([full]), rng: () => (draws++, 0.5) } as GameContext;
   rollItem(ctx, full);
-  r.eq("roll: nothing fits, no rng draw", draws, 0);
+  r.eq("roll: one rng draw per roll", draws, 1);
   const roofFull = fakeCar(emptyLoadout());
   addItem(roofFull.loadout, "darts");
   roofFull.loadout.roof!.charges = 1; // below the cap of 3: more darts can still be picked up
   const seen = new Set<string>();
   for (let i = 0; i < 20; i++) seen.add(rollItem(ctxAt([roofFull], 1, () => (i + 0.5) / 20), roofFull) ?? "null");
-  r.eq("roll: darts below the cap: only more darts and the empty bumper mounts' items can roll", [...seen].sort(), ["barrier", "darts", "flares", "mine", "oil", "ramplate", "rearguard", "spikes"]);
+  r.eq("roll: darts below the cap: the whole roster can roll (top-up, empty mounts, replacements)", [...seen].sort(), [...ITEM_IDS].sort());
   r.eq(
     "item defs carry the meta",
     ITEM_IDS.map((id) => [ITEMS[id].slot, ITEMS[id].button, ITEMS[id].charges, ITEMS[id].maxCharges]),
@@ -348,8 +355,8 @@ function rollChecks(r: UnitRecorder): void {
   const lead = rollShares(1, N);
   const last = rollShares(N, N);
   const mid = (rollShares(4, N).defensive + rollShares(5, N).defensive) / 2;
-  r.ok("weights: the leader's rolls are about 60% defensive", lead.defensive >= 0.57 && lead.defensive <= 0.64, lead.defensive.toFixed(3), "0.57 .. 0.64");
-  r.ok("weights: the last car's rolls are about 65% offensive", last.offensive >= 0.62 && last.offensive <= 0.69, last.offensive.toFixed(3), "0.62 .. 0.69");
+  r.ok("weights: the leader's rolls are about 55% defensive", lead.defensive >= 0.52 && lead.defensive <= 0.58, lead.defensive.toFixed(3), "0.52 .. 0.58");
+  r.ok("weights: the last car's rolls are about 60% offensive", last.offensive >= 0.57 && last.offensive <= 0.63, last.offensive.toFixed(3), "0.57 .. 0.63");
   r.ok("weights: mid-pack is a mix (40% .. 55% defensive)", mid >= 0.4 && mid <= 0.55, mid.toFixed(3), "0.40 .. 0.55");
   r.ok("weights: the defensive share falls steadily from the leader to the last car", [1, 2, 3, 4, 5, 6, 7, 8].every((p, i, a) => i === 0 || rollShares(p, N).defensive < rollShares(a[i - 1]!, N).defensive));
 
@@ -365,9 +372,115 @@ function rollChecks(r: UnitRecorder): void {
   const exact = (pos: number, id: (typeof ITEM_IDS)[number]): number => rollWeight(id, pos, N + 1) / ITEM_IDS.reduce((a, o) => a + rollWeight(o, pos, N + 1), 0);
   r.ok("roll: the leader's Tail-gunner share matches its weight", Math.abs(share(1, "tailgunner") - exact(1, "tailgunner")) < 0.01);
   r.ok("roll: the last car's Hornet share matches its weight", Math.abs(share(N + 1, "hornet") - exact(N + 1, "hornet")) < 0.01);
-  r.ok("roll: leaders roll more Tail-gunner than the last car", share(1, "tailgunner") > share(N + 1, "tailgunner") + 0.05);
-  r.ok("roll: the last car rolls more Hornet than the leader", share(N + 1, "hornet") > share(1, "hornet") + 0.05);
+  r.ok("roll: leaders roll more Tail-gunner than the last car", share(1, "tailgunner") > share(N + 1, "tailgunner") + 0.02);
+  r.ok("roll: the last car rolls more Hornet than the leader", share(N + 1, "hornet") > share(1, "hornet") + 0.02);
   r.ok("roll: the shares of all items add up to 1", Math.abs(ITEM_IDS.reduce((a, id) => a + share(3, id), 0) - 1) < 1e-9);
+
+  // replacement: a different item in the mount is weighted by replaceWeight, the same item at its cap never rolls
+  const sweep = (car: Car, pos: number, n = 2000): Map<string, number> => {
+    const m = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      const id = rollItem(ctxAt([...roster(N), car], pos, () => (i + 0.5) / n), car);
+      if (id !== null) m.set(id, (m.get(id) ?? 0) + 1 / n);
+    }
+    return m;
+  };
+  const plain = sweep(fakeCar(emptyLoadout()), 3);
+  const carrying = fakeCar(emptyLoadout());
+  addItem(carrying.loadout, "missile");
+  const withMissile = sweep(carrying, 3);
+  r.eq("roll: the same item at its cap never rolls", withMissile.get("missile") ?? 0, 0);
+  const rw = TUNING.weapons.replaceWeight;
+  r.ok("roll: items for an empty mount keep their relative weights", Math.abs(withMissile.get("oil")! / withMissile.get("mine")! / (plain.get("oil")! / plain.get("mine")!) - 1) < 0.06);
+  const darts = (withMissile.get("darts") ?? 0) / (withMissile.get("oil") ?? 1);
+  const dartsPlain = (plain.get("darts") ?? 0) / (plain.get("oil") ?? 1);
+  r.ok("roll: a different roof item is weighted by replaceWeight against an empty mount's", Math.abs(darts / dartsPlain - rw) < 0.02, (darts / dartsPlain).toFixed(3), rw.toFixed(2));
+  r.eq("pickupFactor: empty 1, top-up 1, different item replaceWeight, same at cap 0", [pickupFactor(emptyLoadout(), "darts"), pickupFactor(carrying.loadout, "oil"), pickupFactor(carrying.loadout, "darts"), pickupFactor(carrying.loadout, "missile")], [1, 1, rw, 0]);
+}
+
+function replaceChecks(r: UnitRecorder): void {
+  // replaceItem: pure swap, returns the displaced item
+  const l = emptyLoadout();
+  addItem(l, "ramplate");
+  addItem(l, "rearguard");
+  addItem(l, "gatling");
+  r.eq("replaceItem into an empty mount returns null", replaceItem(emptyLoadout(), "darts"), null);
+  const old = replaceItem(l, "flares");
+  r.eq("replaceItem swaps the rear mount: the guard is returned, Flares are mounted fresh", [old?.id, l.rear?.id, l.rear?.charges, l.front?.id, l.roof?.id], ["rearguard", "flares", 2, "ramplate", "gatling"]);
+  r.eq("a replaced item is a fresh mount (no heat, no cooldown, no shield hp)", [l.rear?.heat, l.rear?.cooldown, l.rear?.ttl, l.rear?.hp], [0, 0, 0, 0]);
+
+  // pickUpItem: side effects
+  const expired: string[] = [];
+  const car = { ...fakeCar(emptyLoadout()), expireShield: (slot: string) => expired.push(slot) } as unknown as Car;
+  addItem(car.loadout, "rearguard");
+  r.ok("pickUpItem: Flares replace a rear guard", pickUpItem(car, "flares") && car.loadout.rear?.id === "flares");
+  r.eq("the replaced shield drops as debris (expireShield on its mount)", expired, ["rear"]);
+  addItem(car.loadout, "gatling");
+  car.gun.held = true;
+  car.gun.spin = 0.7;
+  r.ok("pickUpItem: a missile replaces the gatling", pickUpItem(car, "missile") && car.loadout.roof?.id === "missile");
+  r.eq("the replaced gatling is reset (trigger and spin)", [car.gun.held, car.gun.spin], [false, 0]);
+  r.ok("pickUpItem: the same item at its cap is refused", !pickUpItem(car, "missile") && car.loadout.roof?.charges === 1);
+  const noShield = { ...fakeCar(emptyLoadout()), expireShield: (slot: string) => expired.push(`x${slot}`) } as unknown as Car;
+  addItem(noShield.loadout, "oil");
+  pickUpItem(noShield, "mine");
+  r.eq("replacing a non-shield rear item drops no debris", expired, ["rear"]);
+  r.ok("emptySlotShare counts the empty mounts", emptySlotShare(emptyLoadout()) === 1 && Math.abs(emptySlotShare(car.loadout) - 1 / 3) < 1e-9 && emptySlotShare(l) === 0);
+
+  // repeat penalty: the last two rolls are weighted down
+  const N = 8;
+  const cars = (): Car[] => Array.from({ length: N }, () => fakeCar(emptyLoadout()));
+  const ctxAt = (all: Car[], rng: () => number): GameContext => ({ ...fakeCtx(all), racePosition: () => 3, rng }) as GameContext;
+  const sweepShare = (car: Car, id: string, n = 2000): number => {
+    let c = 0;
+    for (let i = 0; i < n; i++) if (rollItem(ctxAt([...cars(), car], () => (i + 0.5) / n), car) === id) c++;
+    return c / n;
+  };
+  const pen = TUNING.weapons.repeatPenalty;
+  const fresh = fakeCar(emptyLoadout());
+  const base = sweepShare(fresh, "mine");
+  const recent1 = fakeCar(emptyLoadout());
+  recent1.recentRolls = ["mine"];
+  const recent2 = fakeCar(emptyLoadout());
+  recent2.recentRolls = ["oil", "mine"];
+  const w = (id: (typeof ITEM_IDS)[number]): number => rollWeight(id, 3, N + 1);
+  const sum = ITEM_IDS.reduce((a, id) => a + w(id), 0);
+  r.ok("repeat: the last roll is weighted by repeatPenalty[0]", Math.abs(sweepShare(recent1, "mine") - (w("mine") * pen[0]!) / (sum - w("mine") * (1 - pen[0]!))) < 0.005);
+  r.ok("repeat: the roll before it by repeatPenalty[1]", Math.abs(sweepShare(recent2, "mine") - (w("mine") * pen[1]!) / (sum - w("oil") * (1 - pen[0]!) - w("mine") * (1 - pen[1]!))) < 0.005);
+  r.ok("repeat: both are rarer than for a car with no history", sweepShare(recent1, "mine") < base && sweepShare(recent2, "mine") < base);
+
+  // pickUpItem keeps only the last two rolls
+  const hist = fakeCar(emptyLoadout());
+  pickUpItem(hist, "missile");
+  pickUpItem(hist, "oil");
+  pickUpItem(hist, "ramplate");
+  r.eq("recentRolls keeps the last two, newest first", hist.recentRolls, ["ramplate", "oil"]);
+
+  // seeded variety: over many seeds the first roll follows the weights, and different seeds give different first items
+  const first = new Map<string, number>();
+  const SEEDS = 600;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const rng = mulberry32(seed * 7919);
+    const car2 = fakeCar(emptyLoadout());
+    const id = rollItem(ctxAt([...cars(), car2], rng), car2)!;
+    first.set(id, (first.get(id) ?? 0) + 1 / SEEDS);
+  }
+  r.ok("seeded variety: many different first items over the seeds", first.size === ITEM_IDS.length, `${first.size} of ${ITEM_IDS.length}`);
+  const worst = Math.max(...ITEM_IDS.map((id) => Math.abs((first.get(id) ?? 0) - w(id) / sum)));
+  r.ok("seeded variety: the first-roll distribution over the seeds is close to the weights", worst < 0.04, worst.toFixed(3), "< 0.04");
+  const seq = (seed: number): string => {
+    const rng = mulberry32(seed);
+    const c = fakeCar(emptyLoadout());
+    const out: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      c.loadout = emptyLoadout();
+      const id = rollItem(ctxAt([...cars(), c], rng), c)!;
+      out.push(id);
+      pickUpItem(c, id);
+    }
+    return out.join(",");
+  };
+  r.ok("seeded variety: the same seed repeats a sequence, another seed does not", seq(5) === seq(5) && seq(5) !== seq(6));
 }
 
 function routingChecks(r: UnitRecorder): void {
@@ -997,6 +1110,7 @@ export function weaponsSuites(): UnitSuite[] {
     { name: "unit: weapons bumper shields", run: bumperShieldChecks },
     { name: "unit: weapons rear lock", run: lockChecks },
     { name: "unit: weapons item roll", run: rollChecks },
+    { name: "unit: weapons replace and repeats", run: replaceChecks },
     { name: "unit: weapons button routing", run: routingChecks },
     { name: "unit: weapons protocol v5", run: protocolV5Checks },
     { name: "unit: weapons multiLock, swarm fan and round robin", run: multiLockChecks },

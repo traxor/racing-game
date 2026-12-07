@@ -494,6 +494,8 @@ export class App {
             : undefined,
         // parked dummy cars are test targets: only the sandbox (its Dummies switch) puts them in a race
         dummies: sandboxOpts?.dummies ?? false,
+        // a fresh item sequence per race (app code: Math.random is fine here); sandbox scenarios stay deterministic
+        ...(sandbox ? {} : { rngSeed: Math.floor(Math.random() * 0x100000000) }),
         assets,
         audio: this.audio ?? undefined,
       });
@@ -616,7 +618,7 @@ export class App {
     try {
       this.raceToken++; // nothing else loads now; invalidate stray loads anyway
       this.dispatch({ type: "restart" });
-      session.restartInPlace();
+      session.restartInPlace(Math.floor(Math.random() * 0x100000000));
       this.frameClock.reset();
       this.dispatch({ type: "raceReady" });
       return true;
