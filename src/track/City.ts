@@ -9,6 +9,8 @@
 import type { CitySpec, MapDefinition, WorldRect } from "../maps/types";
 import type { BoundaryContour } from "./Boundary";
 import { TUNING } from "../config/tuning";
+import { runSync } from "../core/slicing";
+import type { Sliced } from "../core/slicing";
 import { hashString } from "./Terrain";
 
 export type BuildingStyle = CitySpec["districts"][number]["style"];
@@ -314,6 +316,11 @@ interface Lot {
 
 /** The city layout of `map` (empty lists when the map has no city). Deterministic: same map, same layout. */
 export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout {
+  return runSync(buildCityLayoutGen(map, q));
+}
+
+/** buildCityLayout as a resumable computation (core/slicing.ts): a safe point per block, contour chunk, stub and prop row. */
+export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<CityLayout> {
   const city = map.city;
   const opens = city?.open ?? [];
   const layout: CityLayout = {
@@ -449,8 +456,11 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
     return true;
   };
 
+  const blockRows = Math.max(1, Math.ceil(umax / cell) - Math.floor(umin / cell));
   for (let i = Math.floor(umin / cell); i < Math.ceil(umax / cell); i++) {
+    yield (0.5 * (i - Math.floor(umin / cell))) / blockRows;
     for (let j = Math.floor(vmin / cell); j < Math.ceil(vmax / cell); j++) {
+      if (j % 2 === 0) yield undefined;
       const bu0 = i * cell + inset;
       const bu1 = (i + 1) * cell - inset;
       const bv0 = j * cell + inset;
@@ -563,6 +573,7 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
     const samples: Sample[] = [];
     let carry = 0;
     for (let i = 0; i < contour.length; i++) {
+      if (i % 8 === 0) yield undefined;
       const a = contour[i]!;
       const b = contour[(i + 1) % contour.length]!;
       const len = Math.hypot(b.x - a.x, b.z - a.z);
@@ -664,7 +675,9 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
       k = end + 1;
     }
   }
+  yield 0.7;
   for (const st of stubs) {
+    yield undefined;
     const axisU = st.axis === "v";
     const fixed = st.k * cell;
     const mid = (st.s0 + st.s1) / 2;
@@ -739,7 +752,9 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
 
   // streetlights: both sides every ~32 m
   const rngL = stage(3);
+  yield 0.8;
   for (let s = 0; s < q.length; s += 32) {
+    if (s % 512 === 0) yield undefined;
     for (const side of [1, -1]) {
       const f = q.frameAt(s);
       const spot = roadSpot(s, side * (f.halfWidth + 0.7), 1.5);
@@ -772,7 +787,9 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
   }
   // tree pits mid-sidewalk every ~16 m (offset from the lamps), seeded gaps, only in midrise / oldtown
   const rngT = stage(4);
+  yield 0.9;
   for (let s = 8; s < q.length; s += 16) {
+    if (s % 256 === 8) yield undefined;
     for (const side of [1, -1]) {
       const f = q.frameAt(s);
       const gapRoll = rngT();
@@ -846,6 +863,7 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
   }
   // park trees inside park rects, ~9 m spacing (jittered), clear of the boundary
   const rngP = stage(7);
+  yield 0.95;
   for (const p of layout.parks) {
     for (let x = p[0] + 4; x < p[2] - 2; x += 9)
       for (let z = p[1] + 4; z < p[3] - 2; z += 9) {

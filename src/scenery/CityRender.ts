@@ -32,6 +32,8 @@ import type { Scene } from "@babylonjs/core/scene";
 import { ANISOTROPY, SHADOW_SETTINGS } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
+import { makePause } from "../core/slicing";
+import type { BuildPacing } from "../core/slicing";
 import type { MapDefinition } from "../maps/types";
 import type { CityBlockade, CityLayout, CityProp } from "../track/City";
 import { cityLampLightMap, lampSources, LED_LAMP_COLOR } from "../track/lampLightMap";
@@ -152,6 +154,7 @@ export async function buildCity(
   graphics: GraphicsConfig,
   assets: AssetLibrary,
   terrainHeight?: (x: number, z: number) => number,
+  pacing?: BuildPacing,
 ): Promise<CityRender> {
   const layout = track.city ?? null;
   const channels = map.terrain.channels ?? [];
@@ -182,12 +185,42 @@ export async function buildCity(
   let disposed = false;
   let observer: Observer<Scene> | null = null;
 
+  // time slicing: a superseded build (SliceCancelled from a pause) frees what it created so far
+  const basePause = makePause(pacing);
+  const progress = (f: number): void => pacing?.onProgress?.(f);
+  const pause = async (): Promise<void> => {
+    try {
+      await basePause();
+    } catch (e) {
+      disposed = true;
+      for (const m of owned) m.dispose(false, false);
+      for (const m of materials) m.dispose(false, false);
+      if (sceneryMats) {
+        for (const mat of Object.values(sceneryMats) as unknown[]) {
+          if (typeof mat === "object" && mat !== null && "dispose" in mat) (mat as Material).dispose(false, true);
+        }
+      }
+      idTexture?.dispose();
+      hub?.clear();
+      for (const t of textures) t.dispose();
+      owned.length = 0;
+      materials.length = 0;
+      textures.length = 0;
+      throw e;
+    }
+  };
+  /** Pause every `n`-th call of a loop (each iteration is only microseconds). */
+  const every = (n: number): (() => Promise<void>) => {
+    let k = 0;
+    return () => (++k % n === 0 ? pause() : Promise.resolve());
+  };
+
   const wanted = [BRICK, PLASTER, ASPHALT, GRASS].flatMap((n) => Object.values(setUrls(n)));
   const missing = await assets.preload(wanted);
   if (scene.isDisposed) return noop;
   const tex = (url: string, noMips = false): Texture | null => {
     if (missing.has(url)) return null;
-    const t = new Texture(url, scene, noMips, true, Texture.TRILINEAR_SAMPLINGMODE);
+    const t = assets.createTexture(scene, url, noMips);
     t.anisotropicFilteringLevel = aniso;
     textures.push(t);
     return t;
@@ -211,7 +244,9 @@ export async function buildCity(
   };
 
   // ---------------------------------------------------------------- facade materials + building id raster
+  await pause();
   const raster = buildingIdRaster(layout.buildings, low ? 1024 : 2048);
+  await pause();
   let idTexture: RawTexture | null = null;
   if (raster) {
     idTexture = RawTexture.CreateRGBATexture(raster.data, raster.width, raster.height, scene, false, false, Texture.NEAREST_SAMPLINGMODE);
@@ -278,6 +313,7 @@ export async function buildCity(
   // ---------------------------------------------------------------- night: bake the lamp light map into the hub
   // 0.5 m per texel (1 m on the low texture preset), at most 2048 (1024 low) texels a side, RGBA8
   if (hub) {
+    await pause();
     const t0 = performance.now();
     const lm = cityLampLightMap(map, layout, { texel: low ? 1 : 0.5, maxSize: low ? 1024 : 2048 });
     const t1 = performance.now();
@@ -289,7 +325,9 @@ export async function buildCity(
     }
     hub.level = 1;
   }
+  await pause();
   const nightSources = hub ? lampSources(layout, map) : [];
+  await pause();
 
   // ---------------------------------------------------------------- trees (scenery materials, only when needed)
   const treeKinds = layout.props.some((p) => p.kind === "parkTree" || p.kind === "treePit");
@@ -385,7 +423,11 @@ export async function buildCity(
 
   // ---------------------------------------------------------------- buildings
   const buildingBuckets = new Map<string, { brick: Soup; plaster: Soup }>();
+  const buildingTick = every(6);
+  let buildingNo = 0;
   for (const b of layout.buildings) {
+    await buildingTick();
+    if (buildingNo++ % 32 === 0) progress(0.5 * (buildingNo / layout.buildings.length));
     const id = chunkId(b.x, b.z);
     chunkSet.add(id);
     let g = buildingBuckets.get(id);
@@ -396,7 +438,9 @@ export async function buildCity(
     buildBuilding(facadeOf(b.style) === "brick" ? g.brick : g.plaster, b, !low);
   }
   const reflectChunks: ReflectChunk[] = [];
+  progress(0.5);
   for (const [id, g] of buildingBuckets) {
+    await pause();
     const meshes: Mesh[] = [];
     const a = addMerged(`cityBrick_${id}`, g.brick, facade.brick, VISIBLE.buildings, { shadow: true });
     const b = addMerged(`cityPlaster_${id}`, g.plaster, facade.plaster, VISIBLE.buildings, { shadow: true });
@@ -438,7 +482,9 @@ export async function buildCity(
     };
     const GROUND_FLOOR: Record<string, number> = { oldtown: 5.5, midrise: 4.5, towers: 3.8, warehouse: 99 };
     const neonSoups = new Map<string, Soup>();
+    const neonTick = every(48);
     for (const b of layout.buildings) {
+      await neonTick();
       if (b.height >= 45) {
         push(aviationBuckets[Math.floor(hashB(b.seed, 61) * 3) % 3]!, chunkId(b.x, b.z), { x: b.x, y: b.y + b.height, z: b.z, yaw: 0, sx: 1, sy: 1, sz: 1 });
       }
@@ -489,6 +535,7 @@ export async function buildCity(
       return m;
     });
     for (const [key, soup] of neonSoups) {
+      await pause();
       const [id, ci] = key.split("|") as [string, string];
       chunkSet.add(id);
       addMerged(`cityNeon_${id}_${ci}`, soup, neonMats[Number(ci)]!, VISIBLE.neon, { receive: false });
@@ -525,7 +572,10 @@ export async function buildCity(
     h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0;
     return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
   };
+  progress(0.6);
+  const propTick = every(96);
   for (const p of layout.props) {
+    await propTick();
     const id = chunkId(p.x, p.z);
     if (p.kind === "parkTree" || p.kind === "treePit") {
       if (!sceneryMats) continue;
@@ -561,13 +611,20 @@ export async function buildCity(
     bench: { soup: benchTemplate, visible: VISIBLE.small },
     treePit: { soup: treeGrateTemplate, visible: VISIBLE.small },
   };
+  progress(0.7);
   for (const [kind, per] of propBuckets) {
     const def = propTemplates[kind];
     if (!def) continue;
+    await pause();
     const t = template(`cityProp_${kind}`, def.soup(), propMat);
-    for (const [id, insts] of per) addInstanced(`city_${kind}_${id}`, t, insts, def.visible, false);
+    const instTick = every(24);
+    for (const [id, insts] of per) {
+      await instTick();
+      addInstanced(`city_${kind}_${id}`, t, insts, def.visible, false);
+    }
   }
   if (lensBuckets.size) {
+    await pause();
     const t = template("cityLampLens", lampLensTemplate(), lensMat);
     for (const [id, insts] of lensBuckets) addInstanced(`city_lampLens_${id}`, t, insts, VISIBLE.lamp, false);
   }
@@ -603,6 +660,7 @@ export async function buildCity(
     ];
     for (const [buckets, mat] of glows) {
       if (!buckets.size) continue;
+      await pause();
       const t = glowTemplate.clone(`cityLampGlow_${mat.name}`);
       t.material = mat;
       t.hasVertexAlpha = true;
@@ -627,6 +685,7 @@ export async function buildCity(
     for (const [which, col, label] of signalDefs) {
       const per = signalBuckets[which]!;
       if (!per.size) continue;
+      await pause();
       const mat = emissivePbr(`citySignal${label}Mat`, col);
       nightMats.signals.push(mat);
       const t = template(`citySignal${label}`, trafficLensTemplate(which as 0 | 1 | 2), mat);
@@ -636,6 +695,7 @@ export async function buildCity(
 
   // trees: three variants (two broadleaf, one birch), wind + colour jitter from FoliageWindPlugin
   const windState = new FoliageWindState();
+  await pause();
   if (sceneryMats && treeBuckets.some((b) => b.size)) {
     const sm = sceneryMats;
     const treeSrc: [Mesh, Material][] = [
@@ -662,6 +722,8 @@ export async function buildCity(
   }
 
   // ---------------------------------------------------------------- blockades
+  progress(0.8);
+  await pause();
   const runTemplates = {
     jersey: template("cityJersey", jerseyTemplate(2, false), propMat),
     jerseyStriped: template("cityJerseyStriped", jerseyTemplate(2, true), propMat),
@@ -719,8 +781,13 @@ export async function buildCity(
       }
     }
   };
-  for (const b of layout.blockades) blockade(b);
+  const blockTick = every(24);
+  for (const b of layout.blockades) {
+    await blockTick();
+    blockade(b);
+  }
   for (const [part, per] of runBuckets) {
+    await pause();
     const t = runTemplates[part as keyof typeof runTemplates];
     for (const [id, insts] of per) addInstanced(`city_${part}_${id}`, t, insts, VISIBLE.blockade, false);
   }
@@ -731,7 +798,10 @@ export async function buildCity(
   // ---------------------------------------------------------------- side-street stubs (asphalt + centre dashes)
   const stubSoups = new Map<string, { asphalt: Soup; paint: Soup }>();
   const UP: [number, number, number] = [0, 1, 0];
+  progress(0.9);
+  const streetTick = every(12);
   for (const st of layout.streets) {
+    await streetTick();
     const id = chunkId(st.x, st.z);
     chunkSet.add(id);
     let g = stubSoups.get(id);
@@ -755,6 +825,7 @@ export async function buildCity(
     }
   }
   for (const [id, g] of stubSoups) {
+    await pause();
     addMerged(`cityStub_${id}`, g.asphalt, stubMat, VISIBLE.stubs, {});
     addMerged(`cityStubPaint_${id}`, g.paint, paintMat, VISIBLE.stubs / 2, {});
   }
@@ -779,10 +850,12 @@ export async function buildCity(
   const waterLevel = map.terrain.waterLevel;
   const cell = map.terrain.size / (map.terrain.resolution - 1);
   for (const ch of channels) {
+    await pause();
     // the terrain bank is about one cell wide outside the half-width: the wall stands at the middle of it
     const off = ch.halfWidth + cell * 0.55;
     const pts = ch.points;
     for (let k = 0; k + 1 < pts.length; k++) {
+      if (k % 4 === 3) await pause();
       const a = pts[k]!;
       const b = pts[k + 1]!;
       const dx = b[0] - a[0];
@@ -825,7 +898,10 @@ export async function buildCity(
       }
     }
   }
-  for (const [id, s] of quay) addMerged(`cityQuay_${id}`, s, quayMat, VISIBLE.quay, { colors: true });
+  for (const [id, s] of quay) {
+    await pause();
+    addMerged(`cityQuay_${id}`, s, quayMat, VISIBLE.quay, { colors: true });
+  }
 
   // ---------------------------------------------------------------- fountains: stone basin and two-tier centre
   if (layout.fountains.length > 0) {

@@ -1,10 +1,16 @@
 // Unit suite: loading progress maths (phase weights), the profiler's records and progress events, the loading hints.
 import { LOAD_PHASES, LoadProfiler, loadFraction, loadPhaseLabel } from "../app/LoadProfiler";
 import { LOAD_HINTS, hintAt } from "../ui/menu/loadHints";
+import { GRAPHICS_PRESETS } from "../app/GraphicsConfig";
+import { checkMapAssets } from "../assets/mapAssets";
+import { ALL_MAPS } from "../maps";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
 function loadChecks(r: UnitRecorder): void {
+  // prefetch manifests (src/assets/mapAssets.ts): every preset, every map
+  for (const preset of ["low", "high"] as const)
+    r.eq(`map asset manifests (${preset})`, checkMapAssets(ALL_MAPS, GRAPHICS_PRESETS[preset]), []);
   const total = LOAD_PHASES.reduce((s, p) => s + p.weight, 0);
   r.eq("weights add up to 100", total, 100);
   r.near("first phase starts at 0", loadFraction(LOAD_PHASES[0]!.id, 0), 0);
@@ -63,5 +69,5 @@ function loadChecks(r: UnitRecorder): void {
 }
 
 export function loadSuite(): UnitSuite {
-  return { name: "unit: load progress and profiler", run: loadChecks };
+  return { name: "unit: load progress, profiler and asset manifests", run: loadChecks };
 }

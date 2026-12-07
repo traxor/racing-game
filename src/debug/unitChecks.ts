@@ -49,6 +49,7 @@ import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { citySuites } from "./unitChecksCity";
 import { loadSuite } from "./unitChecksLoad";
+import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
 import { weaponsSuites } from "./unitChecksWeapons";
 import { UnitRecorder } from "./unitRecorder";
@@ -954,6 +955,7 @@ export function unitSuites(): UnitSuite[] {
     botFieldSuite(),
     lockSuite(),
     loadSuite(),
+    ...slicingSuites(),
     ...weaponsSuites(),
     ...aiLineSuites(),
     ...aiRecoverySuites(),

@@ -17,6 +17,8 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { Scene } from "@babylonjs/core/scene";
+import { runSync } from "../core/slicing";
+import type { Sliced } from "../core/slicing";
 import { markPavedAreas } from "./RoadSurface";
 import { TUNING } from "../config/tuning";
 import type { TerrainSpec } from "../maps/types";
@@ -36,6 +38,36 @@ export interface TerrainOptions {
   colliders?: boolean;
   /** City maps: parks, left unpaved (holes in the paved terrain square, RoadSurface.markPavedAreas). */
   parks?: { minX: number; maxX: number; minZ: number; maxZ: number }[];
+  /** Heights already computed by `terrainHeightsGen` for this spec / spline / seed (a pure function of them): skips
+   *  the generation. Read-only: it may be shared between Terrains (a cached result). */
+  heights?: Float32Array;
+}
+
+/** Terrain height at (x, z) from a heights grid (resolution N, side `size`, `half` = size / 2, `cell` = size / (N - 1)):
+ *  the same triangulation as the mesh and the Havok heightfield. Clamped at the map edge. */
+export function sampleTerrainHeights(h: Float32Array, N: number, half: number, cell: number, x: number, z: number): number {
+  let gx = (x + half) / cell;
+  let gz = (z + half) / cell;
+  gx = gx < 0 ? 0 : gx > N - 1 ? N - 1 : gx;
+  gz = gz < 0 ? 0 : gz > N - 1 ? N - 1 : gz;
+  const ix = Math.min(N - 2, Math.floor(gx));
+  const iz = Math.min(N - 2, Math.floor(gz));
+  const fx = gx - ix;
+  const fz = gz - iz;
+  const ha = h[iz * N + ix]!;
+  const hb = h[iz * N + ix + 1]!;
+  const hc = h[(iz + 1) * N + ix]!;
+  const hd = h[(iz + 1) * N + ix + 1]!;
+  // triangles (a, b, c) and (b, d, c): the b-c diagonal, matching the Havok heightfield and the mesh
+  return fx + fz <= 1 ? ha + (hb - ha) * fx + (hc - ha) * fz : hd + (hc - hd) * (1 - fx) + (hb - hd) * (1 - fz);
+}
+
+/** A `terrainHeight(x, z)` function over a heights grid of `spec` (what `Terrain.terrainHeight` returns), without a Terrain. */
+export function terrainSampler(spec: TerrainSpec, heights: Float32Array): (x: number, z: number) => number {
+  const N = Math.max(2, Math.round(spec.resolution));
+  const half = spec.size / 2;
+  const cell = spec.size / (N - 1);
+  return (x, z) => sampleTerrainHeights(heights, N, half, cell, x, z);
 }
 
 /** Water mesh grid spacing, metres (vertex waves need a few vertices per wavelength). */
@@ -93,6 +125,196 @@ export function hashString(s: string): number {
   return h | 0;
 }
 
+/**
+ * The terrain heights (row-major, heights[iz * N + ix]) of a map: a pure function of the spec, the road spline, the
+ * bridges and the seed. A generator: it yields after each trend row, terrain row and distance-transform row, so a
+ * browser build can time-slice it (core/slicing.ts); `runSync` gives the same Float32Array.
+ */
+export function* terrainHeightsGen(spec: TerrainSpec, spline: TrackSpline, bridges: readonly BridgeRange[], seed: number): Sliced<Float32Array> {
+  const N = Math.max(2, Math.round(spec.resolution));
+  const half = spec.size / 2;
+  const cell = spec.size / (N - 1);
+  const heights = new Float32Array(N * N);
+  const noise = new ValueNoise(seed);
+
+  const base = spec.baseHeight ?? 0;
+  const amp = spec.hillAmplitude;
+  const wavelength = Math.max(1, spec.hillWavelength);
+  const flat = spec.flatMargin;
+  const blend = Math.max(0.01, spec.blendWidth);
+  const reach = spline.maxHalfWidth + flat + blend;
+  const wallRise = spec.wallRise ?? 0;
+  const wallStart = spec.wallRiseStart ?? 0;
+  const wallRamp = Math.max(8, wallRise * 1.1);
+  const T = TUNING.track.build;
+  const channels = spec.channels ?? [];
+  const bridgeFloor = spec.bridgeFloor ?? -Infinity;
+
+  // large-scale road elevation trend on a coarse grid (hills follow the road's rise and fall)
+  const trendN = Math.max(2, Math.min(96, Math.round(spec.size / 40)));
+  const trendCell = spec.size / (trendN - 1);
+  const trend = new Float32Array(trendN * trendN);
+  if (amp > 0 && T.trendStrength > 0) {
+    const sigma = T.trendSigma;
+    const inv = 1 / (2 * sigma * sigma);
+    const cut = 3.2 * sigma;
+    const step = 4; // frames
+    const eps = 0.05 * ((sigma * 2.5) / step); // fades the trend out far from any road
+    for (let gz = 0; gz < trendN; gz++) {
+      yield (0.2 * gz) / trendN;
+      const z = -half + gz * trendCell;
+      for (let gx = 0; gx < trendN; gx++) {
+        const x = -half + gx * trendCell;
+        let sw = 0;
+        let swy = 0;
+        for (let k = 0; k < spline.count; k += step) {
+          const dx = spline.px[k]! - x;
+          const dz = spline.pz[k]! - z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 > cut * cut) continue;
+          const w = Math.exp(-d2 * inv);
+          sw += w;
+          swy += w * (spline.py[k]! - base);
+        }
+        trend[gz * trendN + gx] = (T.trendStrength * swy) / (sw + eps);
+      }
+    }
+  }
+  const trendAt = (x: number, z: number): number => {
+    let gx = (x + half) / trendCell;
+    let gz = (z + half) / trendCell;
+    gx = Math.max(0, Math.min(trendN - 1.0001, gx));
+    gz = Math.max(0, Math.min(trendN - 1.0001, gz));
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    const fx = gx - ix;
+    const fz = gz - iz;
+    const a = trend[iz * trendN + ix]!;
+    const b = trend[iz * trendN + ix + 1]!;
+    const c = trend[(iz + 1) * trendN + ix]!;
+    const d = trend[(iz + 1) * trendN + ix + 1]!;
+    return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+  };
+
+  const edgeDist = new Float32Array(N * N).fill(Infinity);
+  const exact = new Uint8Array(N * N);
+  const hits: RoadHit[] = [];
+  const bridgeAt = (s: number): BridgeRange | null => {
+    for (const b of bridges) if (s >= b.from && s <= b.to) return b;
+    return null;
+  };
+
+  for (let iz = 0; iz < N; iz++) {
+    yield 0.2 + (0.7 * iz) / N;
+    const z = -half + iz * cell;
+    for (let ix = 0; ix < N; ix++) {
+      const x = -half + ix * cell;
+      let h = base;
+      if (amp > 0) h += amp * noise.fbm(x / wavelength, z / wavelength) + trendAt(x, z);
+
+      const n = spline.roadHits(x, z, reach, hits);
+      let nearestEdge = Infinity;
+      // road pull
+      let wSum = 0;
+      let wTarget = 0;
+      let wMax = 0;
+      const carve: { b: number; cap: number }[] = [];
+      // wall rise needs the edge distance of every pass (before the noise is modified)
+      for (let q = 0; q < n; q++) {
+        const hit = hits[q]!;
+        nearestEdge = Math.min(nearestEdge, Math.max(0, Math.abs(hit.lateral) - hit.hw));
+      }
+      if (wallRise > 0) {
+        // distance is exact within `reach`; further out the chamfer pass below extends it
+        if (n > 0) {
+          edgeDist[iz * N + ix] = nearestEdge;
+          exact[iz * N + ix] = 1;
+          h += wallRise * smoothstep((nearestEdge - wallStart) / wallRamp);
+        }
+      }
+      for (let q = 0; q < n; q++) {
+        const hit = hits[q]!;
+        const d = Math.max(0, Math.abs(hit.lateral) - hit.hw);
+        let b = 1 - smoothstep((d - flat) / blend);
+        if (b <= 0) continue;
+        const lat = Math.max(-hit.hw, Math.min(hit.hw, hit.lateral));
+        const surface = roadSurfaceHeight(hit, lat);
+        const target = surface - TERRAIN_BELOW_ROAD;
+        const br = bridgeAt(hit.s);
+        if (br) {
+          // bridge: the terrain meets the deck at the ends and is cut away underneath
+          const e = Math.min(hit.s - br.from, br.to - hit.s);
+          const ramp = smoothstep(e / T.bridgeRamp);
+          carve.push({ b, cap: Math.max(bridgeFloor, surface - TERRAIN_BELOW_ROAD - T.bridgeClearance * ramp) });
+          b *= 1 - ramp;
+          if (b <= 0) continue;
+        }
+        wSum += b;
+        wTarget += b * target;
+        if (b > wMax) wMax = b;
+      }
+      if (wSum > 0) h += (wTarget / wSum - h) * wMax;
+      for (const c of carve) if (h > c.cap) h -= c.b * (h - c.cap);
+      // canals: a flat bed `depth` below the ground inside the half-width, a steep bank about one cell wide
+      for (const ch of channels) {
+        let d = Infinity;
+        for (let k = 0; k + 1 < ch.points.length; k++) {
+          const a = ch.points[k]!;
+          const b = ch.points[k + 1]!;
+          const sx = b[0] - a[0];
+          const sz = b[1] - a[1];
+          const l2 = sx * sx + sz * sz;
+          let t = l2 > 1e-12 ? ((x - a[0]) * sx + (z - a[1]) * sz) / l2 : 0;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          d = Math.min(d, Math.hypot(x - (a[0] + sx * t), z - (a[1] + sz * t)));
+        }
+        const w = 1 - smoothstep((d - ch.halfWidth) / cell);
+        if (w > 0) h = Math.min(h, h - ch.depth * w);
+      }
+      heights[iz * N + ix] = h;
+    }
+  }
+
+  // canyon walls beyond the exact search radius: distance transform seeded with the exact distances
+  if (wallRise > 0) {
+    const c1 = cell;
+    const c2 = cell * Math.SQRT2;
+    const at = (ix: number, iz: number): number => edgeDist[iz * N + ix]!;
+    const relax = (ix: number, iz: number, dx: number, dz: number, cost: number): void => {
+      const jx = ix + dx;
+      const jz = iz + dz;
+      if (jx < 0 || jz < 0 || jx >= N || jz >= N) return;
+      const v = at(jx, jz) + cost;
+      if (v < at(ix, iz)) edgeDist[iz * N + ix] = v;
+    };
+    for (let iz = 0; iz < N; iz++) {
+      yield 0.9 + (0.04 * iz) / N;
+      for (let ix = 0; ix < N; ix++) {
+        relax(ix, iz, -1, 0, c1);
+        relax(ix, iz, 0, -1, c1);
+        relax(ix, iz, -1, -1, c2);
+        relax(ix, iz, 1, -1, c2);
+      }
+    }
+    for (let iz = N - 1; iz >= 0; iz--) {
+      yield 0.94 + (0.05 * (N - iz)) / N;
+      for (let ix = N - 1; ix >= 0; ix--) {
+        relax(ix, iz, 1, 0, c1);
+        relax(ix, iz, 0, 1, c1);
+        relax(ix, iz, 1, 1, c2);
+        relax(ix, iz, -1, 1, c2);
+      }
+    }
+    // add the rise for the vertices that had no exact distance (beyond `reach`)
+    for (let i = 0; i < N * N; i++) {
+      if (exact[i]) continue;
+      const d = edgeDist[i]!;
+      if (Number.isFinite(d)) heights[i]! += wallRise * smoothstep((d - wallStart) / wallRamp);
+    }
+  }
+  return heights;
+}
+
 export class Terrain {
   readonly spec: TerrainSpec;
   readonly size: number;
@@ -123,9 +345,8 @@ export class Terrain {
     this.resolution = Math.max(2, Math.round(spec.resolution));
     this.half = spec.size / 2;
     this.cell = spec.size / (this.resolution - 1);
-    this.heights = new Float32Array(this.resolution * this.resolution);
     this.parks = opts.parks ?? [];
-    this.generate(spline, bridges, seed);
+    this.heights = opts.heights ?? runSync(terrainHeightsGen(spec, spline, bridges, seed));
     if (opts.colliders !== false) this.buildCollider();
     if (!opts.lite) {
       this.buildMesh();
@@ -135,203 +356,7 @@ export class Terrain {
 
   /** Terrain height at (x, z): the same triangulation as the mesh. Clamped at the map edge. */
   terrainHeight(x: number, z: number): number {
-    const N = this.resolution;
-    let gx = (x + this.half) / this.cell;
-    let gz = (z + this.half) / this.cell;
-    gx = gx < 0 ? 0 : gx > N - 1 ? N - 1 : gx;
-    gz = gz < 0 ? 0 : gz > N - 1 ? N - 1 : gz;
-    const ix = Math.min(N - 2, Math.floor(gx));
-    const iz = Math.min(N - 2, Math.floor(gz));
-    const fx = gx - ix;
-    const fz = gz - iz;
-    const h = this.heights;
-    const ha = h[iz * N + ix]!;
-    const hb = h[iz * N + ix + 1]!;
-    const hc = h[(iz + 1) * N + ix]!;
-    const hd = h[(iz + 1) * N + ix + 1]!;
-    // triangles (a, b, c) and (b, d, c): the b-c diagonal, matching the Havok heightfield and the mesh
-    return fx + fz <= 1
-      ? ha + (hb - ha) * fx + (hc - ha) * fz
-      : hd + (hc - hd) * (1 - fx) + (hb - hd) * (1 - fz);
-  }
-
-  // ------------------------------------------------------------------ generation
-
-  private generate(spline: TrackSpline, bridges: readonly BridgeRange[], seed: number): void {
-    const spec = this.spec;
-    const N = this.resolution;
-    const noise = new ValueNoise(seed);
-    const base = spec.baseHeight ?? 0;
-    const amp = spec.hillAmplitude;
-    const wavelength = Math.max(1, spec.hillWavelength);
-    const flat = spec.flatMargin;
-    const blend = Math.max(0.01, spec.blendWidth);
-    const reach = spline.maxHalfWidth + flat + blend;
-    const wallRise = spec.wallRise ?? 0;
-    const wallStart = spec.wallRiseStart ?? 0;
-    const wallRamp = Math.max(8, wallRise * 1.1);
-    const T = TUNING.track.build;
-    const channels = spec.channels ?? [];
-    const bridgeFloor = spec.bridgeFloor ?? -Infinity;
-
-    // large-scale road elevation trend on a coarse grid (hills follow the road's rise and fall)
-    const trendN = Math.max(2, Math.min(96, Math.round(spec.size / 40)));
-    const trendCell = spec.size / (trendN - 1);
-    const trend = new Float32Array(trendN * trendN);
-    if (amp > 0 && T.trendStrength > 0) {
-      const sigma = T.trendSigma;
-      const inv = 1 / (2 * sigma * sigma);
-      const cut = 3.2 * sigma;
-      const step = 4; // frames
-      const eps = 0.05 * ((sigma * 2.5) / step); // fades the trend out far from any road
-      for (let gz = 0; gz < trendN; gz++) {
-        const z = -this.half + gz * trendCell;
-        for (let gx = 0; gx < trendN; gx++) {
-          const x = -this.half + gx * trendCell;
-          let sw = 0;
-          let swy = 0;
-          for (let k = 0; k < spline.count; k += step) {
-            const dx = spline.px[k]! - x;
-            const dz = spline.pz[k]! - z;
-            const d2 = dx * dx + dz * dz;
-            if (d2 > cut * cut) continue;
-            const w = Math.exp(-d2 * inv);
-            sw += w;
-            swy += w * (spline.py[k]! - base);
-          }
-          trend[gz * trendN + gx] = (T.trendStrength * swy) / (sw + eps);
-        }
-      }
-    }
-    const trendAt = (x: number, z: number): number => {
-      let gx = (x + this.half) / trendCell;
-      let gz = (z + this.half) / trendCell;
-      gx = Math.max(0, Math.min(trendN - 1.0001, gx));
-      gz = Math.max(0, Math.min(trendN - 1.0001, gz));
-      const ix = Math.floor(gx);
-      const iz = Math.floor(gz);
-      const fx = gx - ix;
-      const fz = gz - iz;
-      const a = trend[iz * trendN + ix]!;
-      const b = trend[iz * trendN + ix + 1]!;
-      const c = trend[(iz + 1) * trendN + ix]!;
-      const d = trend[(iz + 1) * trendN + ix + 1]!;
-      return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
-    };
-
-    const edgeDist = new Float32Array(N * N).fill(Infinity);
-    const exact = new Uint8Array(N * N);
-    const hits: RoadHit[] = [];
-    const bridgeAt = (s: number): BridgeRange | null => {
-      for (const b of bridges) if (s >= b.from && s <= b.to) return b;
-      return null;
-    };
-
-    for (let iz = 0; iz < N; iz++) {
-      const z = -this.half + iz * this.cell;
-      for (let ix = 0; ix < N; ix++) {
-        const x = -this.half + ix * this.cell;
-        let h = base;
-        if (amp > 0) h += amp * noise.fbm(x / wavelength, z / wavelength) + trendAt(x, z);
-
-        const n = spline.roadHits(x, z, reach, hits);
-        let nearestEdge = Infinity;
-        // road pull
-        let wSum = 0;
-        let wTarget = 0;
-        let wMax = 0;
-        const carve: { b: number; cap: number }[] = [];
-        // wall rise needs the edge distance of every pass (before the noise is modified)
-        for (let q = 0; q < n; q++) {
-          const hit = hits[q]!;
-          nearestEdge = Math.min(nearestEdge, Math.max(0, Math.abs(hit.lateral) - hit.hw));
-        }
-        if (wallRise > 0) {
-          // distance is exact within `reach`; further out the chamfer pass below extends it
-          if (n > 0) {
-            edgeDist[iz * N + ix] = nearestEdge;
-            exact[iz * N + ix] = 1;
-            h += wallRise * smoothstep((nearestEdge - wallStart) / wallRamp);
-          }
-        }
-        for (let q = 0; q < n; q++) {
-          const hit = hits[q]!;
-          const d = Math.max(0, Math.abs(hit.lateral) - hit.hw);
-          let b = 1 - smoothstep((d - flat) / blend);
-          if (b <= 0) continue;
-          const lat = Math.max(-hit.hw, Math.min(hit.hw, hit.lateral));
-          const surface = roadSurfaceHeight(hit, lat);
-          const target = surface - TERRAIN_BELOW_ROAD;
-          const br = bridgeAt(hit.s);
-          if (br) {
-            // bridge: the terrain meets the deck at the ends and is cut away underneath
-            const e = Math.min(hit.s - br.from, br.to - hit.s);
-            const ramp = smoothstep(e / T.bridgeRamp);
-            carve.push({ b, cap: Math.max(bridgeFloor, surface - TERRAIN_BELOW_ROAD - T.bridgeClearance * ramp) });
-            b *= 1 - ramp;
-            if (b <= 0) continue;
-          }
-          wSum += b;
-          wTarget += b * target;
-          if (b > wMax) wMax = b;
-        }
-        if (wSum > 0) h += (wTarget / wSum - h) * wMax;
-        for (const c of carve) if (h > c.cap) h -= c.b * (h - c.cap);
-        // canals: a flat bed `depth` below the ground inside the half-width, a steep bank about one cell wide
-        for (const ch of channels) {
-          let d = Infinity;
-          for (let k = 0; k + 1 < ch.points.length; k++) {
-            const a = ch.points[k]!;
-            const b = ch.points[k + 1]!;
-            const sx = b[0] - a[0];
-            const sz = b[1] - a[1];
-            const l2 = sx * sx + sz * sz;
-            let t = l2 > 1e-12 ? ((x - a[0]) * sx + (z - a[1]) * sz) / l2 : 0;
-            t = t < 0 ? 0 : t > 1 ? 1 : t;
-            d = Math.min(d, Math.hypot(x - (a[0] + sx * t), z - (a[1] + sz * t)));
-          }
-          const w = 1 - smoothstep((d - ch.halfWidth) / this.cell);
-          if (w > 0) h = Math.min(h, h - ch.depth * w);
-        }
-        this.heights[iz * N + ix] = h;
-      }
-    }
-
-    // canyon walls beyond the exact search radius: distance transform seeded with the exact distances
-    if (wallRise > 0) {
-      const c1 = this.cell;
-      const c2 = this.cell * Math.SQRT2;
-      const at = (ix: number, iz: number): number => edgeDist[iz * N + ix]!;
-      const relax = (ix: number, iz: number, dx: number, dz: number, cost: number): void => {
-        const jx = ix + dx;
-        const jz = iz + dz;
-        if (jx < 0 || jz < 0 || jx >= N || jz >= N) return;
-        const v = at(jx, jz) + cost;
-        if (v < at(ix, iz)) edgeDist[iz * N + ix] = v;
-      };
-      for (let iz = 0; iz < N; iz++) {
-        for (let ix = 0; ix < N; ix++) {
-          relax(ix, iz, -1, 0, c1);
-          relax(ix, iz, 0, -1, c1);
-          relax(ix, iz, -1, -1, c2);
-          relax(ix, iz, 1, -1, c2);
-        }
-      }
-      for (let iz = N - 1; iz >= 0; iz--) {
-        for (let ix = N - 1; ix >= 0; ix--) {
-          relax(ix, iz, 1, 0, c1);
-          relax(ix, iz, 0, 1, c1);
-          relax(ix, iz, 1, 1, c2);
-          relax(ix, iz, -1, 1, c2);
-        }
-      }
-      // add the rise for the vertices that had no exact distance (beyond `reach`)
-      for (let i = 0; i < N * N; i++) {
-        if (exact[i]) continue;
-        const d = edgeDist[i]!;
-        if (Number.isFinite(d)) this.heights[i]! += wallRise * smoothstep((d - wallStart) / wallRamp);
-      }
-    }
+    return sampleTerrainHeights(this.heights, this.resolution, this.half, this.cell, x, z);
   }
 
   // ------------------------------------------------------------------ mesh / collider

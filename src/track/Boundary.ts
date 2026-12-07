@@ -21,6 +21,9 @@ export interface BoundarySource {
   distanceToRoad(x: number, z: number): number;
 }
 
+import { runSync } from "../core/slicing";
+import type { Sliced } from "../core/slicing";
+
 export const BOUNDARY_GRID = 4; // m
 const SIMPLIFY_TOLERANCE = 1; // m (Douglas-Peucker)
 
@@ -32,6 +35,11 @@ export function blockedField(src: BoundarySource, distance: number, x: number, z
 }
 
 export function computeBoundary(src: BoundarySource, distance: number): BoundaryContour[] {
+  return runSync(computeBoundaryGen(src, distance));
+}
+
+/** computeBoundary as a resumable computation (core/slicing.ts): safe points between field rows, the same result. */
+export function* computeBoundaryGen(src: BoundarySource, distance: number): Sliced<BoundaryContour[]> {
   const h = BOUNDARY_GRID;
   const half = src.size / 2;
   // nodes cover the terrain square plus a one-node ring that is always blocked, so every contour closes
@@ -40,6 +48,7 @@ export function computeBoundary(src: BoundarySource, distance: number): Boundary
   const x0 = -half - h; // x of node column 0
   const field = new Float32Array(W * W);
   for (let j = 0; j < W; j++) {
+    yield (0.9 * j) / W;
     for (let i = 0; i < W; i++) {
       if (i === 0 || j === 0 || i === W - 1 || j === W - 1) {
         field[j * W + i] = 1;

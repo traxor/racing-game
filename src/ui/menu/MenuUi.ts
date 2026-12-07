@@ -765,6 +765,9 @@ export class MenuUi {
         h("span", { class: "card-meta" }, `≈ ${formatLength(trackLength(map.controlPoints))} per lap`),
       ),
     );
+    const warm = (): void => this.app.prefetchMap(map.id);
+    card.addEventListener("pointerenter", warm);
+    card.addEventListener("focus", warm);
     card.addEventListener("click", () => {
       if (onPick) return onPick();
       if (map.id !== this.app.selectedMapId) {

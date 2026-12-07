@@ -16,6 +16,8 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
+import { runSync } from "../core/slicing";
+import type { Sliced } from "../core/slicing";
 import { CollisionGroup } from "../types";
 import type { BoundaryContour } from "./Boundary";
 import { markRoadBody } from "./RoadSurface";
@@ -59,6 +61,9 @@ export interface BuilderOptions {
    *  edge line, bridge slab, parapet, barrier and curbs stop at the gap's inner edge over its frames, and a low
    *  divider wall (DIVIDER_*) runs along that edge. Expected inside a `bridges` range (the terrain under it is cut). */
   gaps?: readonly RampGap[];
+  /** Leave the boundary wall (the many Havok boxes) and the wall body's final assignment to the caller: `completeWalls()`
+   *  is a resumable computation (core/slicing.ts) that adds them, in the same order as without this option. */
+  deferWalls?: boolean;
 }
 
 /** Drawbridge divider wall along a gap's inner edge: height above the road (a jumping car clears it, a car on the
@@ -225,14 +230,22 @@ export class TrackBuilder {
     this.buildBarriers(barriers);
     this.buildBridgeDecks();
     this.buildDividers(opts.gaps ?? []);
-    if (opts.boundary) this.buildBoundaryWall(opts.boundary.contours, opts.boundary.height);
+    if (!opts.deferWalls) runSync(this.completeWalls(false));
     if (!opts.lite) {
       this.buildLines();
       if (opts.kerbStyle === "curb") this.buildCurbs();
       else this.buildKerbs();
       this.buildPads(terrain);
     }
-    this.finishWalls();
+    if (!opts.deferWalls) this.finishWalls();
+  }
+
+  /** With `BuilderOptions.deferWalls`: adds the boundary wall boxes (a safe point every few boxes) and hands the wall
+   *  compound to its body. Call once, right after construction. */
+  *completeWalls(finish = true): Sliced<void> {
+    const b = this.opts.boundary;
+    if (b) yield* this.buildBoundaryWall(b.contours, b.height);
+    if (finish) this.finishWalls();
   }
 
   // ------------------------------------------------------------------ helpers
@@ -608,8 +621,9 @@ export class TrackBuilder {
   }
 
   /** The invisible boundary: thin boxes along every contour (terrain height + `height`), in the wall compound. */
-  private buildBoundaryWall(contours: readonly BoundaryContour[], height: number): void {
+  private *buildBoundaryWall(contours: readonly BoundaryContour[], height: number): Sliced<void> {
     if (this.opts.colliders === false) return;
+    let boxes = 0;
     const ground = (x: number, z: number): number => this.terrain.terrainHeight(x, z);
     for (const c of contours) {
       for (let i = 0; i < c.length; i++) {
@@ -633,6 +647,7 @@ export class TrackBuilder {
           const bottom = lo - WALL_SKIRT;
           const top = hi + height;
           const tm = (t0 + t1) / 2;
+          if (boxes++ % 12 === 0) yield undefined;
           this.addWallBox(
             [a.x + dx * tm, (bottom + top) / 2, a.z + dz * tm],
             [dx, 0, dz],

@@ -29,7 +29,9 @@ import type { CityLayout } from "../track/City";
 import type { CityRender } from "./CityRender";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { MeshData } from "./MeshData";
-import { GRASS_KINDS, placeScenery, solidPlacement, VARIANTS } from "./Placement";
+import { makePause, SliceCancelled, subPacing } from "../core/slicing";
+import type { BuildPacing } from "../core/slicing";
+import { cachedPlacement, GRASS_KINDS, solidPlacement, VARIANTS } from "./Placement";
 import type { SceneryInstance } from "./Placement";
 import { createSceneryMaterials } from "./SceneryMaterials";
 import type { SceneryMaterials } from "./SceneryMaterials";
@@ -64,6 +66,8 @@ export const LOD_FAR = 250;
 /** Low plants (grass, flowers, ...) are visible out to this distance at drawDistance 1 / grassDensity 1. */
 const GRASS_VISIBLE = 85;
 const UPDATE_EVERY = 8; // frames
+/** Instances seated between two pauses (a few tens of microseconds each: 12 terrain samples). */
+const SETTLE_PAUSE = 256;
 
 /** Base size (height, metres) that a rule scale of 1 gives, for model-based kinds. */
 const BASE_HEIGHT: Partial<Record<SceneryKind, number>> = { rock: 1.6, pebbles: 1.6, boulder: 1.6, bush: 1.2 };
@@ -218,15 +222,21 @@ export async function buildScenery(
   graphics: GraphicsConfig,
   assets: AssetLibrary,
   terrainHeight?: (x: number, z: number) => number,
+  pacing?: BuildPacing,
 ): Promise<Scenery> {
-  const veg = await buildVegetation(scene, track, map, graphics, assets, terrainHeight);
   const layout = (track as { city?: CityLayout | null }).city ?? null;
+  // city maps: the city is nearly all of the work (their vegetation rules place nothing)
+  const veg = await buildVegetation(scene, track, map, graphics, assets, terrainHeight, subPacing(pacing, 0, layout ? 0.15 : 1));
   if (!layout || scene.isDisposed) return veg;
   let city: CityRender;
   try {
     const { buildCity } = await import("./CityRender");
-    city = await buildCity(scene, track as TrackLayout & { city: CityLayout }, map, graphics, assets, terrainHeight);
+    city = await buildCity(scene, track as TrackLayout & { city: CityLayout }, map, graphics, assets, terrainHeight, subPacing(pacing, 0.15, 1));
   } catch (e) {
+    if (e instanceof SliceCancelled) {
+      veg.dispose();
+      throw e;
+    }
     console.error("[Scenery] city renderer failed; continuing without the city", e);
     return veg;
   }
@@ -259,13 +269,38 @@ async function buildVegetation(
   graphics: GraphicsConfig,
   assets: AssetLibrary,
   terrainHeight?: (x: number, z: number) => number,
+  pacing?: BuildPacing,
 ): Promise<Scenery> {
-  const placed = placeScenery(track, map, graphics, terrainHeight);
+  const basePause = makePause(pacing);
+  const progress = (f: number): void => pacing?.onProgress?.(f);
+  const placed = await cachedPlacement(assets, track, map, graphics, terrainHeight, subPacing(pacing, 0, 0.4));
+  progress(0.4);
   // solid instances (they have colliders): exactly as placed, never culled by the road-overlap check below
   const solidSet = new Set<SceneryInstance>(placed.size > 0 ? solidPlacement(track, map, terrainHeight).instances : []);
   const owned: Mesh[] = [];
   const casters: Mesh[] = [];
   const chunks: Chunk[] = [];
+  let matsRef: SceneryMaterials | null = null;
+  // a superseded build (SliceCancelled from a pause) frees what it created so far
+  const pause = async (): Promise<void> => {
+    try {
+      await basePause();
+    } catch (e) {
+      disposed = true;
+      for (const m of owned) m.dispose(false, false);
+      owned.length = 0;
+      disposeMaterials();
+      throw e;
+    }
+  };
+  const disposeMaterials = (): void => {
+    if (matsRef) {
+      for (const mat of Object.values(matsRef) as unknown[]) {
+        if (typeof mat === "object" && mat !== null && "dispose" in mat) (mat as Material).dispose(false, true);
+      }
+    }
+    matsRef = null;
+  };
   const stat: SceneryStats = { instances: 0, instancesByKind: {}, trianglesByKind: {}, chunks: 0, meshes: 0, fullDetailTriangles: 0, queuedTriangles: 0 };
   let disposed = false;
   let shadowGen: ShadowGenerator | null = null;
@@ -284,12 +319,15 @@ async function buildVegetation(
   if (placed.size === 0) return empty;
 
   const mats = await createSceneryMaterials(scene, assets, { surface: map.terrain.surface, textureQuality: graphics.textureQuality });
+  matsRef = mats;
   const [rockModel, bushModel, deadModel] = await Promise.all([
     placed.has("rock") || placed.has("boulder") ? assets.loadModel(scene, "rock_09") : null,
     placed.has("bush") ? assets.loadModel(scene, "shrub_03") : null,
     placed.has("deadTree") ? assets.loadModel(scene, "dead_tree") : null,
   ]);
   if (disposed || scene.isDisposed) return empty;
+  await pause();
+  progress(0.45);
 
   // ---------------------------------------------------------------- template meshes per kind/variant
   const hold = (m: Mesh): Mesh => {
@@ -326,6 +364,7 @@ async function buildVegetation(
     );
     far.set("conifer", proc("conifer", [fromData("coniferFar", buildConiferImpostor(12.5, 2.9), mats.coniferFar)], 1, 12));
   }
+  await pause();
   if (need("broadleaf")) {
     templates.set(
       "broadleaf",
@@ -333,6 +372,7 @@ async function buildVegetation(
     );
     far.set("broadleaf", proc("broadleaf", [fromData("broadleafFar", buildBroadleafImpostor(9, 3.2), mats.broadleafFar)], 1, 9));
   }
+  await pause();
   if (need("birch")) {
     templates.set(
       "birch",
@@ -340,17 +380,20 @@ async function buildVegetation(
     );
     far.set("birch", proc("birch", [fromData("birchFar", buildBroadleafImpostor(9, 2.1), mats.birchFar)], 1, 9));
   }
+  await pause();
   if (need("cactus")) {
     templates.set(
       "cactus",
       variantsOf("cactus", (v) => proc("cactus", [fromData(`cactus${v}`, buildCactus(v + 1).data, mats.cactus)], 1, 4)),
     );
   }
+  await pause();
   if (need("grass")) templates.set("grass", [proc("grass", [fromData("grassShort", buildTuft(PLANT_CELL.grassShort, 0.8, 0.5, 3), mats.plants)], 1, 0.5)]);
   if (need("grassTall")) templates.set("grassTall", [proc("grassTall", [fromData("grassTall", buildTuft(PLANT_CELL.grassTall, 0.9, 1.0, 3), mats.plants)], 1, 1)]);
   if (need("flowers")) templates.set("flowers", [proc("flowers", [fromData("flowers", buildTuft(PLANT_CELL.flowers, 0.8, 0.62, 3), mats.plants)], 1, 0.6)]);
   if (need("scrub")) templates.set("scrub", [proc("scrub", [fromData("scrub", buildTuft(PLANT_CELL.scrub, 1.1, 0.85, 4), mats.plants)], 1, 0.85)]);
   if (need("fern")) templates.set("fern", [proc("fern", [fromData("fern", buildFern(7), mats.plants)], 1, 0.6)]);
+  await pause();
   // Pebbles are tiny and many: a ~100 triangle lumpy stone, not the 2000 triangle rock model.
   if (need("pebbles")) templates.set("pebbles", [proc("pebbles", [fromData("pebble", buildLumpy(7, 0.6, 0.5, 0.9), mats.rockFallback)], 1.1, 1)]);
   for (const kind of ["rock", "boulder"] as const) {
@@ -425,7 +468,7 @@ async function buildVegetation(
    * leaves wide objects (boulders, logs) hovering on slopes. The footprint ellipse is sampled and the
    * instance rests on the lowest sample, then sinks a little (more for tilted rocks).
    */
-  const settle = (inst: SceneryInstance, kind: SceneryKind, t: Template): void => {
+  const settle = (inst: SceneryInstance, kind: SceneryKind, t: Template): SceneryInstance => {
     const ex = t.ex * inst.scale;
     const ez = t.ez * inst.scale;
     const c = Math.cos(inst.yaw);
@@ -440,9 +483,13 @@ async function buildVegetation(
     }
     const tilt = Math.max(Math.abs(inst.tiltX), Math.abs(inst.tiltZ));
     inst.y = low - SINK[kind] * t.height * inst.scale - Math.max(ex, ez) * tilt * 0.6;
+    return inst;
   };
   type Bucket = Map<SceneryKind, SceneryInstance[][]>; // kind -> per-variant lists (plus all)
   const buckets = new Map<string, { cx: number; cz: number; size: number; kinds: Bucket }>();
+  let total = 1;
+  for (const [kind, list] of placed) if (templates.has(kind)) total += list.length;
+  let done = 0;
   for (const [kind, list] of placed) {
     if (!templates.has(kind)) continue;
     const nVar = templates.get(kind)!.length;
@@ -450,11 +497,17 @@ async function buildVegetation(
     stat.instances += list.length;
     const tp = templates.get(kind)![0]!;
     const kept: SceneryInstance[] = [];
-    for (const inst of list) {
+    for (let li = 0; li < list.length; li++) {
+      if (li % SETTLE_PAUSE === SETTLE_PAUSE - 1) {
+        await pause();
+        progress(0.45 + 0.25 * (li / list.length) * (done / total));
+      }
+      const inst = list[li]!;
       if (BULKY.has(kind) && !solidSet.has(inst) && track.distanceToRoad(inst.x, inst.z) < Math.max(tp.ex, tp.ez) * inst.scale * 0.7) continue; // would overlap the road
-      settle(inst, kind, templates.get(kind)![Math.min(inst.variant, nVar - 1)]!);
-      kept.push(inst);
+      // the placement is shared (cached) and read-only: seat a copy
+      kept.push(settle({ ...inst }, kind, templates.get(kind)![Math.min(inst.variant, nVar - 1)]!));
     }
+    done += list.length;
     stat.instancesByKind[kind] = kept.length;
     stat.instances += kept.length - list.length;
     for (const inst of kept) {
@@ -529,7 +582,10 @@ async function buildVegetation(
   const sortedBuckets = [...buckets.values()].sort((a, b) => a.size - b.size || a.cx - b.cx || a.cz - b.cz);
   // far impostors per (super cell, kind): sub-chunk groups and their instances, in chunk order
   const farBuild = new Map<string, { kind: SceneryKind; sx: number; sz: number; entries: { g: Group; insts: SceneryInstance[] }[] }>();
+  let bucketNo = 0;
   for (const b of sortedBuckets) {
+    await pause();
+    progress(0.7 + 0.25 * (bucketNo++ / sortedBuckets.length));
     const chunk: Chunk = {
       cx: b.cx,
       cz: b.cz,
@@ -575,6 +631,7 @@ async function buildVegetation(
   }
   // one far mesh per template mesh per (super cell, kind); starts empty (disabled), update() fills it
   for (const fb of farBuild.values()) {
+    await pause();
     const farT = far.get(fb.kind)!;
     const all: SceneryInstance[] = [];
     const offsets: number[] = [];
@@ -612,6 +669,7 @@ async function buildVegetation(
       m.setEnabled(n > 0);
     }
   };
+  progress(0.97);
   stat.chunks = chunks.length;
   const reflectChunks: ReflectChunk[] = [];
   for (const c of chunks) {
@@ -708,9 +766,7 @@ async function buildVegetation(
       shadowGen = null;
       if (observer) scene.onBeforeRenderObservable.remove(observer);
       for (const m of owned) m.dispose(false, false);
-      for (const mat of Object.values(mats) as unknown[]) {
-        if (typeof mat === "object" && mat !== null && "dispose" in mat) (mat as Material).dispose(false, true);
-      }
+      disposeMaterials();
       owned.length = 0;
       chunks.length = 0;
       casters.length = 0;

@@ -10,10 +10,13 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { ArcRange, MapDefinition, TrackPlacement } from "../maps/types";
-import { solidPlacement } from "../scenery/Placement";
+import { makePause, runSliced, runSync, scaled } from "../core/slicing";
+import type { BuildPacing, Sliced } from "../core/slicing";
+import { solidPlacementSliced } from "../scenery/Placement";
+import type { PlacementTrack, SolidPlacement } from "../scenery/Placement";
 import type { Spot } from "../types";
-import { computeBoundary } from "./Boundary";
-import { buildCityLayout, FOUNTAIN_RIM_HEIGHT } from "./City";
+import { computeBoundaryGen } from "./Boundary";
+import { buildCityLayoutGen, FOUNTAIN_RIM_HEIGHT } from "./City";
 import type { CityLayout } from "./City";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
 import { generateCheckpoints } from "./Checkpoints";
@@ -22,7 +25,7 @@ import { inRampGap, rampFrameOf, rampGap, rampTopHeight } from "./rampFlight";
 import type { RampFrame, RampGap } from "./rampFlight";
 import { Ramps } from "./Ramps";
 import { ObstacleColliders } from "./Obstacles";
-import { hashString, Terrain } from "./Terrain";
+import { hashString, Terrain, terrainHeightsGen, terrainSampler } from "./Terrain";
 import { TrackBuilder } from "./TrackBuilder";
 import type { TrackVisuals } from "./TrackBuilder";
 import type { Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
@@ -37,14 +40,18 @@ export interface TrackOptions {
   /** false: the map's parked dummy spots are left out (empty `dummySpots`), so nothing (e.g. the AI racing line)
    *  plans around cars that are not there. Default true. */
   dummies?: boolean;
+  /** Browser: a store for the pure heavy data of a map (terrain heights, keyed by map id), so a second Track of the same
+   *  map (the race after the menu backdrop, a restart) skips recomputing it. Entries are shared and read-only. The
+   *  headless sim passes none. */
+  dataCache?: Map<string, unknown>;
 }
 
 /** Contours are a pure function of the map: computed once per map id and shared by every Track of it. */
 const boundaryByMap = new Map<string, BoundaryContour[]>();
-function cachedBoundary(mapId: string, src: BoundarySource, distance: number): BoundaryContour[] {
+function* cachedBoundary(mapId: string, src: BoundarySource, distance: number): Sliced<BoundaryContour[]> {
   let c = boundaryByMap.get(mapId);
   if (!c) {
-    c = computeBoundary(src, distance);
+    c = yield* computeBoundaryGen(src, distance);
     boundaryByMap.set(mapId, c);
   }
   return c;
@@ -52,6 +59,87 @@ function cachedBoundary(mapId: string, src: BoundarySource, distance: number): B
 
 /** The city layout is a pure function of the map too (and costs a few hundred ms): built once per map id. */
 const cityByMap = new Map<string, CityLayout>();
+
+/** Horizontal distance from (x, z) to the nearest road edge (< 0 on the road): Track.distanceToRoad without a Track. */
+function splineDistanceToRoad(sp: TrackSpline, hits: RoadHit[], hit: RoadHit, x: number, z: number): number {
+  const n = sp.roadHits(x, z, sp.maxHalfWidth + 24, hits);
+  if (n > 0) {
+    let best = Infinity;
+    for (let q = 0; q < n; q++) {
+      const h = hits[q]!;
+      best = Math.min(best, h.dist - h.hw);
+    }
+    return best;
+  }
+  const { i } = sp.nearestFrame3D(x, 0, z, undefined, 0, true);
+  const h = sp.project(x, z, i, hit);
+  return h.dist - h.hw;
+}
+
+function waypointsOf(sp: TrackSpline): Vector3[] {
+  const out: Vector3[] = [];
+  for (let i = 0; i < sp.count; i += WAYPOINT_STEP) out.push(new Vector3(sp.px[i]!, sp.py[i]!, sp.pz[i]!));
+  return out;
+}
+
+/** The pure, expensive part of a Track (no scene): everything a `Track` is built on. */
+export interface TrackPrep {
+  spline: TrackSpline;
+  /** Terrain heights (read-only, may be shared through TrackOptions.dataCache). */
+  heights: Float32Array;
+  boundary: BoundaryContour[];
+  solid: SolidPlacement;
+  city: CityLayout | null;
+}
+
+/**
+ * Computes a map's TrackPrep as a resumable computation (core/slicing.ts): spline, terrain heights, boundary contours,
+ * solid scenery placement and the city layout, each time-sliceable. The module-level per-map memos (boundary, solid
+ * placement, city layout) and `opts.dataCache` (heights) make a repeat of the same map almost free. `new Track(...)`
+ * runs this synchronously when no prep is given, so sync and sliced Tracks are identical.
+ */
+export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "dataCache"> = {}): Sliced<TrackPrep> {
+  const spline = new TrackSpline(map.controlPoints, map.halfWidth);
+  const bridges = map.bridges ?? [];
+  yield 0.02;
+  const heightsKey = `terrainHeights:${map.id}`;
+  let heights = opts.dataCache?.get(heightsKey) as Float32Array | undefined;
+  if (!heights) {
+    heights = yield* scaled(terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id)), 0.02, 0.3);
+    opts.dataCache?.set(heightsKey, heights);
+  }
+  const ground = terrainSampler(map.terrain, heights);
+  const hits: RoadHit[] = [];
+  const hit = newHit();
+  const distanceToRoad = (x: number, z: number): number => splineDistanceToRoad(spline, hits, hit, x, z);
+  const boundary = yield* scaled(cachedBoundary(map.id, { size: map.terrain.size, distanceToRoad }, map.boundary.distance), 0.3, 0.45);
+  const pt: PlacementTrack = { waypoints: waypointsOf(spline), halfWidth: map.halfWidth, distanceToRoad, heightAt: ground };
+  const solid = yield* scaled(solidPlacementSliced(pt, map, ground), 0.45, 0.8);
+  let city: CityLayout | null = null;
+  if (map.city) {
+    city = cityByMap.get(map.id) ?? null;
+    if (!city) {
+      city = yield* scaled(
+        buildCityLayoutGen(map, {
+          distanceToRoad,
+          groundHeight: ground,
+          boundary,
+          boundaryDistance: map.boundary.distance,
+          size: map.terrain.size,
+          length: spline.length,
+          frameAt: (d) => {
+            const f = spline.frame(d);
+            return { x: f.x, y: f.y, z: f.z, heading: f.heading, halfWidth: f.hw };
+          },
+        }),
+        0.8,
+        1,
+      );
+      cityByMap.set(map.id, city);
+    }
+  }
+  return { spline, heights, boundary, solid, city };
+}
 
 export class Track implements TrackLayout {
   readonly mapId: string;
@@ -84,36 +172,33 @@ export class Track implements TrackLayout {
   private readonly builder: TrackBuilder;
   private obstacleColliders: ObstacleColliders | null = null;
   private readonly rampObjects: Ramps;
+  private deferredFill: { scene: Scene; obstacles: SolidObstacle[] } | null = null;
   private readonly hit = newHit();
   private readonly hits: RoadHit[] = [];
 
-  constructor(scene: Scene, map: MapDefinition, opts: TrackOptions = {}) {
+  /**
+   * `prep` is the pure heavy part (spline, terrain heights, boundary, solid placement, city layout: `prepareTrack`);
+   * without it the constructor computes it synchronously. `Track.createAsync` computes it time-sliced first.
+   */
+  constructor(scene: Scene, map: MapDefinition, opts: TrackOptions = {}, prep?: TrackPrep, deferColliders = false) {
+    const pre = prep ?? runSync(prepareTrack(map, opts));
     this.mapId = map.id;
     this.halfWidth = map.halfWidth;
-    const sp = new TrackSpline(map.controlPoints, map.halfWidth);
+    const sp = pre.spline;
     this.spline = sp;
     this.length = sp.length;
-    for (let i = 0; i < sp.count; i += WAYPOINT_STEP) {
-      this.waypoints.push(new Vector3(sp.px[i]!, sp.py[i]!, sp.pz[i]!));
-    }
+    this.waypoints.push(...waypointsOf(sp));
     const bridges = map.bridges ?? [];
     this.bridges = bridges.map((b) => ({ from: b.from, to: b.to }));
     this.terrain = new Terrain(scene, map.terrain, sp, bridges, hashString(map.id), {
       lite: opts.lite,
       colliders: opts.colliders,
+      heights: pre.heights,
       parks: (map.city?.open ?? [])
         .filter((o) => o.kind === "park")
         .map((o) => ({ minX: o.rect[0], minZ: o.rect[1], maxX: o.rect[2], maxZ: o.rect[3] })),
     });
-    // the boundary needs distanceToRoad (spline + terrain only), so it is ready before the builder
-    this.boundary = cachedBoundary(
-      map.id,
-      {
-        size: map.terrain.size,
-        distanceToRoad: (x, z) => this.distanceToRoad(x, z),
-      },
-      map.boundary.distance,
-    );
+    this.boundary = pre.boundary;
     for (const r of map.ramps ?? []) {
       const g = rampGap(r);
       if (g) this.rampGaps.push(g);
@@ -124,6 +209,7 @@ export class Track implements TrackLayout {
       colliders: opts.colliders,
       boundary: { contours: this.boundary, height: map.boundary.height ?? 8 },
       kerbStyle: map.city ? "curb" : "rumble",
+      deferWalls: deferColliders,
     });
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);
@@ -152,25 +238,10 @@ export class Track implements TrackLayout {
     this.checkpoints = generateCheckpoints(sp, map);
     // solid trees and rocks: pure placement (identical headless and in the browser), one static compound
     // a copy: the solid placement is memoised per map, and the city buildings are appended below
-    this.obstacles = [...solidPlacement(this, map, (x, z) => this.terrain.terrainHeight(x, z)).obstacles];
+    this.obstacles = [...pre.solid.obstacles];
     this.city = null;
-    if (map.city) {
-      let layout = cityByMap.get(map.id);
-      if (!layout) {
-        layout = buildCityLayout(map, {
-          distanceToRoad: (x, z) => this.distanceToRoad(x, z),
-          groundHeight: (x, z) => this.terrain.terrainHeight(x, z),
-          boundary: this.boundary,
-          boundaryDistance: map.boundary.distance,
-          size: map.terrain.size,
-          length: this.length,
-          frameAt: (d) => {
-            const f = sp.frame(d);
-            return { x: f.x, y: f.y, z: f.z, heading: f.heading, halfWidth: f.hw };
-          },
-        });
-        cityByMap.set(map.id, layout);
-      }
+    if (pre.city) {
+      const layout = pre.city;
       this.city = layout;
       for (const b of layout.buildings)
         this.obstacles.push({
@@ -188,7 +259,38 @@ export class Track implements TrackLayout {
       for (const f of layout.fountains)
         this.obstacles.push({ kind: "rock", x: f.x, y: f.y, z: f.z, radius: f.radius, height: FOUNTAIN_RIM_HEIGHT });
     }
-    if (opts.colliders !== false) this.obstacleColliders = new ObstacleColliders(scene, this.obstacles);
+    if (opts.colliders !== false) this.obstacleColliders = new ObstacleColliders(scene, this.obstacles, deferColliders);
+    this.deferredFill = deferColliders && opts.colliders !== false ? { scene, obstacles: this.obstacles } : null;
+  }
+
+  /** The Havok boxes and shapes left out by a deferred constructor (createAsync): boundary wall boxes, then the solid
+   *  scenery compound. A resumable computation; a no-op on a normally built Track. */
+  private *fillColliders(): Sliced<void> {
+    const f = this.deferredFill;
+    if (!f) return;
+    this.deferredFill = null;
+    yield* this.builder.completeWalls();
+    yield* this.obstacleColliders!.fill(f.scene, f.obstacles);
+  }
+
+  /**
+   * `new Track(...)` with the heavy pure part time-sliced: the browser builds (loading screen, menu backdrop) use this so
+   * frames keep painting. The same Track as the sync constructor. The scene-touching rest of the constructor runs in one
+   * go afterwards. Throws SliceCancelled (core/slicing.ts) when `pacing.isCancelled()` turns true.
+   */
+  static async createAsync(scene: Scene, map: MapDefinition, opts: TrackOptions = {}, pacing?: BuildPacing): Promise<Track> {
+    if (!pacing) return new Track(scene, map, opts);
+    const prep = await runSliced(prepareTrack(map, opts), pacing.slicer, { onProgress: (f) => pacing.onProgress?.(0.9 * f), isCancelled: pacing.isCancelled });
+    await makePause(pacing)();
+    const track = new Track(scene, map, opts, prep, true);
+    try {
+      await runSliced(track.fillColliders(), pacing.slicer, { isCancelled: pacing.isCancelled });
+    } catch (e) {
+      track.dispose(); // cancelled half way: free the bodies and meshes made so far
+      throw e;
+    }
+    pacing.onProgress?.(1);
+    return track;
   }
 
   private placement(p: TrackPlacement): Spot {
@@ -265,19 +367,7 @@ export class Track implements TrackLayout {
   }
 
   distanceToRoad(x: number, z: number): number {
-    const sp = this.spline;
-    const n = sp.roadHits(x, z, sp.maxHalfWidth + 24, this.hits);
-    if (n > 0) {
-      let best = Infinity;
-      for (let q = 0; q < n; q++) {
-        const h = this.hits[q]!;
-        best = Math.min(best, h.dist - h.hw);
-      }
-      return best;
-    }
-    const { i } = sp.nearestFrame3D(x, 0, z, undefined, 0, true);
-    const h = sp.project(x, z, i, this.hit);
-    return h.dist - h.hw;
+    return splineDistanceToRoad(this.spline, this.hits, this.hit, x, z);
   }
 
   spotAt(distance: number, lateral: number, headingOffset = 0): Spot {

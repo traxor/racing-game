@@ -21,12 +21,17 @@ import { PostProcessing } from "../../effects/PostProcessing";
 import { applyRenderScale } from "../../effects/RenderScale";
 import { getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
+import { SliceCancelled, Slicer, MENU_SLICE_MS } from "../../core/slicing";
+import type { BuildPacing } from "../../core/slicing";
 import { Track } from "../../track/Track";
 import { cameraFar } from "../../vehicle/CarCamera";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { buildShowroomCar } from "../../vehicle/Showroom";
 import type { ShowroomCar } from "../../vehicle/Showroom";
 
+/** Map switch fade: out (old map) and in (new map), ms. */
+const FADE_OUT_MS = 160;
+const FADE_IN_MS = 260;
 /** Flyover speed along the lap, m/s. */
 const FLY_SPEED = 11;
 /** How long a rebuild after a settings change waits for further changes (slider drags). */
@@ -105,12 +110,28 @@ class BackdropScene {
     const { scene, map, graphics: g } = this;
     applyRenderScale(this.engine, g.renderScale);
     this.env = createEnvironment(scene, g, map.theme);
-    this.track = new Track(scene, map, { colliders: false });
+    // Everything heavy is time-sliced (core/slicing.ts, a small budget) so the previous backdrop keeps animating while
+    // this one builds; a superseded build (dispose) stops at its next safe point.
+    const pacing: BuildPacing = { slicer: new Slicer(MENU_SLICE_MS), isCancelled: () => this.disposed };
+    let assets: AssetLibrary | null = null;
+    try {
+      assets = await getAssets();
+    } catch (e) {
+      console.error("[Backdrop3D] assets unavailable; continuing with placeholder visuals", e);
+    }
+    if (this.disposed) return false;
+    try {
+      const dataCache = assets ? await assets.memo("trackData", () => Promise.resolve(new Map<string, unknown>())) : undefined;
+      this.track = await Track.createAsync(scene, map, { colliders: false, dataCache }, pacing);
+    } catch (e) {
+      if (e instanceof SliceCancelled) return false;
+      throw e;
+    }
+    if (this.disposed) return false;
     this.env.addShadowCasters([...this.track.shadowCasters]);
     this.update(0);
     try {
-      const assets = await getAssets();
-      if (this.disposed) return false;
+      if (!assets) throw new Error("no asset library");
       const [{ dressTrack }, { buildScenery }] = await Promise.all([
         import("../../scenery/TrackMaterials"),
         import("../../scenery/Scenery"),
@@ -122,7 +143,7 @@ class BackdropScene {
         return false;
       }
       this.dressing = dressing;
-      const scenery = await buildScenery(scene, this.track, map, g, assets);
+      const scenery = await buildScenery(scene, this.track, map, g, assets, undefined, pacing);
       if (this.disposed) {
         scenery.dispose();
         return false;
@@ -130,6 +151,7 @@ class BackdropScene {
       this.scenery = scenery;
       scenery.setShadowGenerator(this.env.shadows);
     } catch (e) {
+      if (e instanceof SliceCancelled) return false;
       console.error("[Backdrop3D] scenery/materials failed; continuing with placeholder visuals", e);
     }
     if (this.disposed) return false;
@@ -321,6 +343,7 @@ export class Backdrop3D implements MenuBackdrop {
     this.pending = null;
     this.current?.dispose();
     this.current = null;
+    void this.fadeCanvas(1, 0); // the race shares the canvas: never leave it faded
   }
 
   /** Renders the backdrop. Returns true when something was drawn. */
@@ -351,6 +374,18 @@ export class Backdrop3D implements MenuBackdrop {
     this.rebuildTimer = null;
   }
 
+  /** Map switch: the canvas dips to the menu background and back instead of a hard cut (CSS opacity, compositor-only;
+   *  reduced motion: instant). Resolves when the transition is over. */
+  private fadeCanvas(opacity: number, ms: number): Promise<void> {
+    const canvas = this.engine.getRenderingCanvas();
+    if (!canvas || typeof window === "undefined") return Promise.resolve();
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const t = reduced ? 0 : ms;
+    canvas.style.transition = t > 0 ? `opacity ${t}ms ease` : "";
+    canvas.style.opacity = opacity >= 1 ? "" : String(opacity);
+    return t > 0 ? new Promise((r) => setTimeout(r, t)) : Promise.resolve();
+  }
+
   private start(mapId: string): void {
     const map = getMap(mapId);
     if (!map) return;
@@ -360,16 +395,19 @@ export class Backdrop3D implements MenuBackdrop {
     this.pending = next;
     void next
       .build(this.getAssets)
-      .then((ok) => {
+      .then(async (ok) => {
+        if (ok && this.current && token === this.token && this.active) await this.fadeCanvas(0, FADE_OUT_MS); // old map keeps flying
         if (this.pending === next) this.pending = null;
         if (!ok || token !== this.token || !this.active) {
           next.dispose();
+          void this.fadeCanvas(1, 0);
           return;
         }
         const old = this.current;
         this.current = next;
         if (this.carReq) next.setCar(this.carReq.classId, this.carReq.color);
         old?.dispose();
+        void this.fadeCanvas(1, FADE_IN_MS);
       })
       .catch((e: unknown) => {
         console.error("[Backdrop3D] build failed", e);

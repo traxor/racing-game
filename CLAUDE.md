@@ -98,9 +98,18 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online.
 - **Debug sandbox:** Menu -> Sandbox / `?sandbox[=<name>]`: set up cars, bots and network conditions, record timed
   steps and checks, save them as `scenarios/{offline,online}/*.json`, which `npm run sim` / `netsim` then run headless.
+- **Loading (v4, `docs/PLAN-v4-loading.md`):** heavy map builds are generators (`core/slicing.ts`: `runSync` in the sim,
+  `runSliced` in the browser with `MENU_SLICE_MS` / `LOAD_SLICE_MS`), so the menu backdrop keeps animating and the loading
+  screen shows real progress (`app/LoadProfiler.ts` phases). Scenery placement and terrain heights are cached in the shared
+  `AssetLibrary` (backdrop -> race reuse). Skies load pre-baked `public/assets/env/*.ibl` (Babylon .env bytes; rebake with
+  `window.__bakeSkies()` on `?engine=webgl` after changing an HDR), HDR as fallback. A shader warm-up runs before
+  `raceReady`. `assets/Prefetcher.ts` downloads map assets on hover / menu idle (`assets/mapAssets.ts` mirrors the
+  material file lists: keep them in step). Offline restart resets the live session. `__game.loadProfile()` /
+  `loadProbe()` / `prefetchStats()` measure it.
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
-Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings) and
+Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
+`docs/PLAN-v4-loading.md` (loading: slicing, caches, prefetch, warm-up, measured numbers) and
 `docs/PLAN-v3-maps.md` (done: road widths, item rows, ramps, city toolkit, Canal Quarter, night lighting, Skyline Loop and the
 WP7 integration pass with its measured numbers).
 

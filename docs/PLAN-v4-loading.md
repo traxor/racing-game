@@ -46,3 +46,51 @@ because it is a compositor CSS animation.
 
 ## Status
 Tracked below as packages land, with measured numbers.
+
+### WP1 + WP2 (data part) landed: time-slicing and cached pure data
+
+- `src/core/slicing.ts`: heavy builders are generators (`Sliced<T>`, yield at safe points, optional 0..1 progress). `runSync`
+  (sim, probes, the sync APIs) and `runSliced(gen, Slicer, { onProgress, isCancelled })` (browser; `scheduler.yield()`, else a
+  MessageChannel / `setTimeout(0)`; never rAF) give bit-identical results (`unit: time slicing ...`). Async builders that await
+  assets (`buildScenery`, `buildCity`) take a `BuildPacing` and call `makePause(pacing)()`. Budgets: `MENU_SLICE_MS` 6 (backdrop,
+  live graphics rebuild), `LOAD_SLICE_MS` 35 (loading screen). A superseded build throws `SliceCancelled` and frees what it made.
+- Sliced: `Track.createAsync` (`prepareTrack`: terrain heights, boundary contours, solid placement, city layout; then the
+  constructor, then the Havok wall boxes and obstacle shapes in slices), `placeSceneryGen`/`solidPlacementSliced`, `buildScenery`
+  (templates, seating, chunk meshes), `buildCity` (buildings, props, blockades, streets, quay). The sync `new Track(...)`,
+  `placeScenery(...)` keep their signatures.
+- Cached in the shared `AssetLibrary` (`memo`): scenery placement per `placementKey` (map id + foliageDensity + grassDensity, at
+  most 4 entries, read-only: `buildVegetation` seats copies), terrain heights in `trackData` (a Map keyed by map id). Boundary,
+  city layout and solid placement were already memoised per map id at module level.
+- Probe: `node scripts/run-ts.mjs scripts/probes/loadTiming.ts` (headless totals and the longest chunk between safe points).
+
+### WP3 landed: prefetch
+- `src/assets/mapAssets.ts`: per-map manifest (`mapAssets(map, g)`: sky `.ibl`, track/terrain/city texture sets, fir
+  textures, scenery GLBs; 13-24 files, 9.5-14.8 MB per map, 39 files / 30 MB for all), `checkMapAssets` in `unit: load ...`.
+  The lists mirror Environment / TrackMaterials / CityRender / SceneryMaterials / Scenery: change both.
+- `src/assets/Prefetcher.ts` (browser only): high/low queue, dedupe, concurrency 2. High: hovered/focused map card,
+  selected map, lobby map, the race being loaded. Low: 2 s after the menu or lobby is shown, every map. Paused while
+  a race loads or runs. Textures and GLBs go through `AssetLibrary.fetchBuffer` (kept in memory); the sky `.ibl` warms
+  the HTTP cache. `__game.prefetchStats()`.
+- Textures are created from the fetched bytes (`AssetLibrary.createTexture`, Babylon's `data:<url>` + buffer form), so
+  a race load requests nothing but the sky (a 304 in dev). Public files are served `no-cache` (not content-hashed): a
+  static host should send a `max-age` for `/assets/`.
+
+### Rest of WP5/WP6
+- Warm-up compiles materials four at a time with yields, checks mesh readiness per mesh, then renders 3 hidden frames.
+  Cars are built one per task.
+- Backdrop map switch: canvas opacity dip (160 ms out on the old map, 260 ms in), instant with reduced motion; reset on
+  hide (the race shares the canvas).
+
+### Measured after v4 (2026-12-07, WebGPU, High, `__game.loadProbe()`, dev server)
+
+| Event | Before | After |
+|---|---|---|
+| Menu map switch, longest task | 200-600 ms, 3-5 of them | 54-57 ms (Skyline 157 ms), one per switch |
+| Race load (Pinewood / Canyon / Canal) | 1.7 s, three 400-540 ms tasks | 1.9 / 1.7 / 1.3 s, longest 305 / 222 / 248 ms (warm-up) |
+| First race frames, work | 520 + 261 ms long tasks | <= 61 ms per frame |
+| Restart | full rebuild | in-place reset, ~3-6 ms |
+| Network during a race load | every texture (+ HDR decode) | sky only (304), no HDR decode |
+
+Left: the longest load tasks are pipeline creation / texture uploads inside the warm-up renders (one render cannot be
+split), and one ~120-150 ms task right after `raceReady`. The constructor part of `Track` (meshes, the heightfield
+collider) is unsliced (~10-35 ms). Package 7 (worker) is not needed for now: placement is cached and sliced.

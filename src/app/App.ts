@@ -4,10 +4,13 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { formatResults, runScenarios } from "../debug/scenarios";
 import { benchmark, passTimes } from "../debug/benchmark";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
-import { DEFAULT_MAP_ID, getMap } from "../maps";
+import { DEFAULT_MAP_ID, MAPS, getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { buildBotRacers } from "../race/botField";
 import type { AssetLibrary } from "../assets/AssetLibrary";
+import { commonAssets, mapAssets } from "../assets/mapAssets";
+import { Prefetcher } from "../assets/Prefetcher";
+import type { PrefetchStats } from "../assets/Prefetcher";
 import type { BotDifficulty } from "../ai/types";
 import { Input } from "../input/Input";
 import { NetClient } from "../net/NetClient";
@@ -121,6 +124,8 @@ export type GameWindowApi = Partial<DebugApi> & {
   loadProfile?: () => LoadReport;
   /** In-page loading benchmark: menu map switches, race loads, a restart (src/app/loadProbe.ts). */
   loadProbe?: (opts?: LoadProbeOptions) => Promise<LoadProbeReport>;
+  /** Prefetcher counters: queued / active / done / failed / bytes / paused (src/assets/Prefetcher.ts). */
+  prefetchStats?: () => PrefetchStats;
 };
 
 const fallbackStore = memoryStore();
@@ -151,6 +156,9 @@ export class App {
   private readonly engine: AbstractEngine;
   private readonly canvas: HTMLCanvasElement;
   private assets: Promise<AssetLibrary> | null = null;
+  /** Background download of map assets (browser only; a no-op headless). */
+  private readonly prefetcher = new Prefetcher({ getAssets: () => this.getAssets() });
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private canvasShown = true;
   private readonly offFlags: readonly string[];
   private readonly listeners = new Set<(s: AppState) => void>();
@@ -238,7 +246,32 @@ export class App {
     return this.backdrop !== null;
   }
 
+  /** Prefetches a map's files (hover / focus / selection in the menus: "high"; the idle sweep uses "low"). */
+  prefetchMap(id: string, priority: "high" | "low" = "high"): void {
+    const map = getMap(id);
+    if (!map) return;
+    this.prefetcher.enqueue(mapAssets(map, resolveGraphics(this._settings, this.offFlags)), priority);
+  }
+
+  prefetchStats(): PrefetchStats {
+    return this.prefetcher.stats();
+  }
+
+  /** After ~2 s in the menu with no load running: every menu map at low priority (the shown map first), then the shared files. */
+  private scheduleIdlePrefetch(): void {
+    if (typeof window === "undefined" || this.idleTimer !== null) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this._state.kind !== "menu" && this._state.kind !== "lobby") return;
+      const first = this.backdropMapId();
+      this.prefetchMap(first, "low");
+      for (const m of MAPS) if (m.id !== first) this.prefetchMap(m.id, "low");
+      this.prefetcher.enqueue(commonAssets(), "low");
+    }, 2000);
+  }
+
   selectMap(id: string): void {
+    if (getMap(id)) this.prefetchMap(id);
     if (!getMap(id) || id === this._selectedMapId) return;
     this._selectedMapId = id;
     for (const cb of [...this.mapListeners]) cb(id);
@@ -366,6 +399,14 @@ export class App {
     else if (!isMenu && wasMenu) this.backdrop?.hide();
     else if (next.kind === "lobby" && prev.kind === "lobby" && next.lobby.mapId !== prev.lobby.mapId)
       this.backdrop?.show(this.backdropMapId(next));
+    // prefetch: the menu (and the lobby's map) fetch ahead; a load or race owns the network (see startRace)
+    if (isMenu) {
+      if (!wasMenu) this.prefetcher.resume();
+      this.prefetchMap(this.backdropMapId(next));
+      this.scheduleIdlePrefetch();
+    } else if (wasMenu) {
+      this.prefetcher.pause();
+    }
     console.info("[App] state:", next.kind, "screen" in next ? next.screen : "");
     for (const cb of [...this.listeners]) cb(next);
   }
@@ -390,6 +431,8 @@ export class App {
     const sandbox = setup.mode === "sandbox" ? setup.sandbox : undefined;
     if (setup.mode === "sandbox" && !sandbox) throw new Error("sandbox setup without a scenario");
     this.loadProfiler.start(setup.mapId); // before the dispatch: the loading screen starts from this state
+    this.prefetcher.pause(); // low-priority background downloads stop; the target map's files go first
+    this.prefetchMap(setup.mapId);
     this.dispatch({ type: "startRace", setup });
     if (!sandbox) this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
 
@@ -858,6 +901,7 @@ export class App {
     const loadTools = {
       loadProfile: (): LoadReport => this.loadProfiler.report(),
       loadProbe: (opts?: LoadProbeOptions): Promise<LoadProbeReport> => runLoadProbe(this, opts),
+      prefetchStats: (): PrefetchStats => this.prefetcher.stats(),
     };
     const api: GameWindowApi = session
       ? Object.assign(session.debug, loadTools, {

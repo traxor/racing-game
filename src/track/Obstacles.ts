@@ -7,6 +7,8 @@ import { PhysicsShapeBox, PhysicsShapeCapsule, PhysicsShapeContainer, PhysicsSha
 import type { PhysicsShape } from "@babylonjs/core/Physics/v2/physicsShape";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
+import { runSync } from "../core/slicing";
+import type { Sliced } from "../core/slicing";
 import { CollisionGroup } from "../types";
 import type { SolidObstacle } from "./TrackLayout";
 
@@ -19,7 +21,13 @@ export class ObstacleColliders {
   private container: PhysicsShapeContainer | null = null;
   private readonly shapes: PhysicsShape[] = [];
 
-  constructor(scene: Scene, obstacles: readonly SolidObstacle[]) {
+  /** `deferred`: build nothing yet; the caller runs `fill()` (a resumable computation, core/slicing.ts) once. */
+  constructor(scene: Scene, obstacles: readonly SolidObstacle[], deferred = false) {
+    if (!deferred) runSync(this.fill(scene, obstacles));
+  }
+
+  /** Creates the compound body and its shapes, with a safe point every few shapes. */
+  *fill(scene: Scene, obstacles: readonly SolidObstacle[]): Sliced<void> {
     if (obstacles.length === 0) return;
     this.node = new TransformNode("trackObstacles", scene);
     this.body = new PhysicsBody(this.node, PhysicsMotionType.STATIC, false, scene);
@@ -33,7 +41,9 @@ export class ObstacleColliders {
       shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
       this.shapes.push(shape);
     };
+    let n = 0;
     for (const o of obstacles) {
+      if (n++ % 16 === 0) yield undefined;
       const y0 = o.y - SKIRT;
       const y1 = o.y + o.height;
       if (o.length !== undefined) {

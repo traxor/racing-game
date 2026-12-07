@@ -42,9 +42,12 @@ interface SceneCache {
 
 export class AssetLibrary {
   private readonly buffers = new Map<string, Promise<ArrayBuffer | null>>();
+  /** Settled fetchBuffer results, for synchronous use (texture creation from the bytes). */
+  private readonly loaded = new Map<string, ArrayBuffer>();
   private readonly scenes = new WeakMap<Scene, SceneCache>();
   private readonly missing = new Set<string>();
   private readonly memos = new Map<string, Promise<unknown>>();
+  private readonly memoGroups = new Map<string, string[]>();
   private readonly warned = new Set<string>();
 
   /** Fetches bytes once for the lifetime of the library. A dev server answers unknown paths with
@@ -56,7 +59,9 @@ export class AssetLibrary {
         try {
           const res = await fetch(url);
           if (!res.ok || (res.headers.get("content-type") ?? "").includes("text/html")) throw new Error(`HTTP ${res.status}`);
-          return await res.arrayBuffer();
+          const buf = await res.arrayBuffer();
+          this.loaded.set(url, buf);
+          return buf;
         } catch (e) {
           this.missing.add(url);
           this.warnOnce(url, `[AssetLibrary] missing asset ${url} (${String(e)}); using a stand-in`);
@@ -113,7 +118,7 @@ export class AssetLibrary {
     let t = c.textures.get(key);
     c.touched.add(key);
     if (!t) {
-      t = new Texture(url, scene, opts.noMipmap, true, Texture.TRILINEAR_SAMPLINGMODE);
+      t = this.createTexture(scene, url, opts.noMipmap);
       if (!opts.clamp) {
         t.wrapU = Texture.WRAP_ADDRESSMODE;
         t.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -124,6 +129,16 @@ export class AssetLibrary {
       t.anisotropicFilteringLevel = opts.anisotropy ?? 8;
       c.textures.set(key, t);
     }
+    return t;
+  }
+
+  /** A new, uncached texture (the caller owns and disposes it). Bytes already fetched (preload / prefetch) feed it
+   *  directly, with no second request; Babylon only reads `buffer` for a "data:" url (the rest names the file). */
+  createTexture(scene: Scene, url: string, noMipmap = false): Texture {
+    const bytes = this.loaded.get(url);
+    if (!bytes) return new Texture(url, scene, noMipmap, true, Texture.TRILINEAR_SAMPLINGMODE);
+    const t = new Texture(`data:${url}`, scene, { noMipmap, invertY: true, samplingMode: Texture.TRILINEAR_SAMPLINGMODE, buffer: bytes, deleteBuffer: false });
+    t.name = url;
     return t;
   }
 
@@ -199,14 +214,28 @@ export class AssetLibrary {
     }
   }
 
-  /** Computes something once for the lifetime of the library (e.g. decoded texture atlases as raw pixels). */
-  memo<T>(key: string, make: () => Promise<T>): Promise<T> {
+  /** Computes something once for the lifetime of the library (e.g. decoded texture atlases as raw pixels).
+   *  `group` bounds a family of keys (e.g. one scenery placement per map and density): only the `max` most
+   *  recently created keys of a group are kept (the oldest is dropped; its promise stays valid for those holding it). */
+  memo<T>(key: string, make: () => Promise<T>, group?: { name: string; max: number }): Promise<T> {
     let p = this.memos.get(key) as Promise<T> | undefined;
     if (!p) {
       p = make();
       this.memos.set(key, p);
+      if (group) {
+        const keys = this.memoGroups.get(group.name) ?? [];
+        keys.push(key);
+        while (keys.length > group.max) this.memos.delete(keys.shift()!);
+        this.memoGroups.set(group.name, keys);
+      }
     }
     return p;
+  }
+
+  /** Drops a memo entry (only if it still holds `only`): a failed or cancelled computation must not stay cached. */
+  forgetMemo(key: string, only?: Promise<unknown>): void {
+    if (only && this.memos.get(key) !== only) return;
+    this.memos.delete(key);
   }
 
   /** Releases per-scene objects now (they are also released when the scene is disposed). */
@@ -223,6 +252,7 @@ export class AssetLibrary {
   dispose(): void {
     this.buffers.clear();
     this.memos.clear();
+    this.memoGroups.clear();
     this.missing.clear();
   }
 }

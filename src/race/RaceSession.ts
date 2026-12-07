@@ -8,6 +8,7 @@ import { mulberry32 } from "../core/rng";
 import { gridOrder } from "./grid";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { Material } from "@babylonjs/core/Materials/material";
 import type { LoadSink } from "../app/LoadProfiler";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
@@ -17,6 +18,8 @@ import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { RaceResult, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { initPhysics, stepPhysics } from "../core/Physics";
+import { LOAD_SLICE_MS, MENU_SLICE_MS, SliceCancelled, Slicer, yieldToMain } from "../core/slicing";
+import type { BuildPacing } from "../core/slicing";
 import { createEnvironment } from "../effects/Environment";
 import { CarReflectionProbe } from "../effects/CarReflectionProbe";
 import type { Environment } from "../effects/Environment";
@@ -346,7 +349,14 @@ export class RaceSession implements GameContext {
 
     // Headless skips render-only track meshes; the physics (colliders) is identical.
     P?.begin("track");
-    this.track = new Track(scene, this.map, { lite: this.headless, dummies: this.withDummies });
+    if (this.headless) this.track = new Track(scene, this.map, { lite: true, dummies: this.withDummies });
+    else {
+      // browser: the heavy pure part of the track is time-sliced and its terrain heights are shared with the menu
+      // backdrop's track of the same map (AssetLibrary memo)
+      const assets = await this.libraryForLoad();
+      const dataCache = await assets.memo("trackData", () => Promise.resolve(new Map<string, unknown>()));
+      this.track = await Track.createAsync(scene, this.map, { dummies: this.withDummies, dataCache }, this.pacing("track"));
+    }
     const track = this.track;
     P?.end("track");
     await this.paintYield();
@@ -356,7 +366,13 @@ export class RaceSession implements GameContext {
       waterLevel: this.map.terrain.waterLevel,
       groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
     };
-    this.specs.forEach((spec, i) => {
+    // browser: one car per task (each is ~20 ms of mesh + body building), so the progress bar keeps painting
+    for (let i = 0; i < this.specs.length; i++) {
+      const spec = this.specs[i]!;
+      if (!this.headless && i > 0) {
+        await yieldToMain();
+        P?.within("cars", i / this.specs.length);
+      }
       const c = spec.color
         ? new Color3(...spec.color)
         : i === 0
@@ -373,7 +389,7 @@ export class RaceSession implements GameContext {
       this.racers.push(car);
       this.cars.push(car);
       this.carColors.push(c);
-    });
+    }
     if (this.withDummies)
       this.track.dummySpots.forEach((spot, i) => {
         const c = DUMMY_COLORS[i % DUMMY_COLORS.length]!;
@@ -463,6 +479,28 @@ export class RaceSession implements GameContext {
     this.loadProfiler = null;
   }
 
+  /** The asset library of this session (the App's shared one, else its own). */
+  private async libraryForLoad(): Promise<AssetLibrary> {
+    let assets = this.assetsOpt ?? this.ownedAssets;
+    if (!assets) {
+      const { AssetLibrary: Library } = await import("../assets/AssetLibrary");
+      assets = this.ownedAssets ??= new Library();
+    }
+    return assets;
+  }
+
+  /** Time-slicing for a browser build step: a big budget on the loading screen (a profiler is attached: progress moves
+   *  the `phase` bar), a small one for a live rebuild (pause menu: frames keep running). Undefined headless. */
+  private pacing(phase: string): BuildPacing | undefined {
+    if (this.headless) return undefined;
+    const P = this.loadProfiler;
+    return {
+      slicer: new Slicer(P ? LOAD_SLICE_MS : MENU_SLICE_MS),
+      isCancelled: () => this.disposed,
+      onProgress: P ? (f) => P.within(phase, f) : undefined,
+    };
+  }
+
   /** Browser: lets the page paint (and the progress bar move) between two load phases. No-op headless / without a
    *  profiler. Races a timer against requestAnimationFrame because rAF stops in a hidden tab or pane. */
   private paintYield(): Promise<void> {
@@ -524,26 +562,53 @@ export class RaceSession implements GameContext {
       P?.within("warmup", 0.1);
 
       // (2) every distinct material against the first mesh that uses it
+      // Each start compiles its shaders synchronously (WebGPU: GLSL -> SPIR-V on the main thread), so the starts are
+      // spread over tasks (~30 ms each) while the async rest of every job overlaps.
       const seen = new Set<unknown>();
-      const jobs: Promise<void>[] = [];
+      const mats: [Material, Mesh][] = [];
       for (const mesh of scene.meshes) {
         const mat = mesh.material;
         if (!mat || seen.has(mat) || !(mesh instanceof Mesh)) continue;
         seen.add(mat);
-        jobs.push(
-          mat.forceCompilationAsync(mesh).catch(() => {
-            /* a material that cannot be pre-compiled simply compiles on first use */
-          }),
-        );
+        mats.push([mat, mesh]);
       }
-      await Promise.all(jobs);
+      // The compile work runs in the jobs' async continuations, so a few jobs at a time keep each task short.
+      const PARALLEL = 4;
+      for (let k = 0; k < mats.length; k += PARALLEL) {
+        await Promise.all(
+          mats.slice(k, k + PARALLEL).map(([mat, mesh]) =>
+            mat.forceCompilationAsync(mesh).catch(() => {
+              /* a material that cannot be pre-compiled simply compiles on first use */
+            }),
+          ),
+        );
+        if (this.disposed) return;
+        P?.within("warmup", 0.1 + (0.35 * Math.min(mats.length, k + PARALLEL)) / mats.length);
+        await yieldToMain();
+      }
       if (this.disposed) return;
       P?.within("warmup", 0.45);
 
-      // (3) everything the scene still waits for (textures, effects)
+      // (3) per-mesh readiness (effects incl. shadow / depth variants), spread over tasks; then whatever the scene
+      // still waits for (textures)
+      let sliceStart = performance.now();
+      const meshes = scene.meshes.slice();
+      for (let k = 0; k < meshes.length; k++) {
+        try {
+          meshes[k]!.isReady(true);
+        } catch {
+          /* checked again by whenReadyAsync */
+        }
+        if (performance.now() - sliceStart > 30) {
+          await yieldToMain();
+          if (this.disposed) return;
+          P?.within("warmup", 0.45 + (0.1 * (k + 1)) / meshes.length);
+          sliceStart = performance.now();
+        }
+      }
       await Promise.race([scene.whenReadyAsync(), pause(4000)]); // never hang the load on a scene that is not "ready"
       if (this.disposed) return;
-      P?.within("warmup", 0.6);
+      P?.within("warmup", 0.55);
 
       // (4) real renders from the chase camera, real gaps between them
       this.chase?.snap();
@@ -551,7 +616,7 @@ export class RaceSession implements GameContext {
         scene.render();
         await pause(16);
         if (this.disposed) return;
-        P?.within("warmup", 0.6 + 0.13 * (i + 1));
+        P?.within("warmup", 0.7 + 0.1 * (i + 1));
       }
     } catch (e) {
       console.error("[RaceSession] shader warm-up failed; continuing", e);
@@ -592,6 +657,7 @@ export class RaceSession implements GameContext {
       let assets = this.assetsOpt ?? this.ownedAssets;
       if (!assets) assets = this.ownedAssets = new AssetLibrary();
       const P = this.loadProfiler;
+      const pacing = this.pacing("scenery");
       if (parts.dressing) {
         P?.begin("materials");
         assets.beginTextureEpoch(scene);
@@ -609,7 +675,7 @@ export class RaceSession implements GameContext {
       }
       if (parts.scenery) {
         P?.begin("scenery");
-        const scenery = await buildScenery(scene, this.track, this.map, g, assets);
+        const scenery = await buildScenery(scene, this.track, this.map, g, assets, undefined, pacing);
         P?.end("scenery");
         if (this.disposed) {
           scenery.dispose();
@@ -623,6 +689,7 @@ export class RaceSession implements GameContext {
         old?.dispose();
       }
     } catch (e) {
+      if (e instanceof SliceCancelled) return; // the session was disposed meanwhile
       console.error("[RaceSession] scenery/materials failed; continuing with placeholder visuals", e);
     }
   }

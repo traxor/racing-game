@@ -4,6 +4,8 @@
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { MapDefinition, SceneryKind, SceneryRule } from "../maps/types";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
+import { runSliced, runSync, scaled, SliceCancelled } from "../core/slicing";
+import type { BuildPacing, Sliced } from "../core/slicing";
 import { makeRng } from "./MeshData";
 
 export interface SceneryInstance {
@@ -53,6 +55,8 @@ export const GRASS_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["gras
 const CELL = 25;
 const MAX_PER_RULE = 80000;
 const SLOPE_STEP = 1.5;
+/** Scatter cells between two safe points (time-slicing granularity). */
+const YIELD_CELLS = 12;
 
 function hashString(s: string): number {
   let h = 2166136261;
@@ -192,7 +196,7 @@ function onPaved(map: MapDefinition, x: number, z: number, margin: number): bool
  * Seeded scatter of one rule on a jittered grid near the track. `accept` sees each candidate that passed
  * the road/slope/water/terrain filters (with its distance to the road) and decides whether it is kept.
  */
-function scatter(
+function* scatter(
   track: PlacementTrack,
   map: MapDefinition,
   rule: SceneryRule,
@@ -201,7 +205,7 @@ function scatter(
   maxRoadDistance: number,
   ground: (x: number, z: number) => number,
   accept: (inst: SceneryInstance, roadDistance: number) => boolean,
-): SceneryInstance[] {
+): Sliced<SceneryInstance[]> {
   const list: SceneryInstance[] = [];
   const half = map.terrain.size / 2 - 4;
   const water = map.terrain.waterLevel;
@@ -222,7 +226,10 @@ function scatter(
   const sorted = [...cells].sort((a, b) => a - b);
   const perCell = (rule.density * density * CELL * CELL) / 10000;
   const variants = VARIANTS[rule.kind];
+  let cellNo = 0;
   for (const k of sorted) {
+    // a safe point every few cells (a cell is a few microseconds of work); progress = share of the cells done
+    if (cellNo++ % YIELD_CELLS === 0) yield cellNo / sorted.length;
     const cx = Math.floor(k / 8192) - 4096;
     const cz = (k % 8192) - 4096;
     let n = Math.floor(perCell);
@@ -297,6 +304,15 @@ const solidByMap = new Map<string, SolidPlacement>();
  * Babylon scene), so the headless sim builds the same colliders as the browser. Memoised per track.
  */
 export function solidPlacement(track: PlacementTrack, map: MapDefinition, terrainHeight?: (x: number, z: number) => number): SolidPlacement {
+  return runSync(solidPlacementSliced(track, map, terrainHeight));
+}
+
+/** solidPlacement as a resumable computation (see core/slicing.ts): the same result, with safe points between scatter cells. */
+export function* solidPlacementSliced(
+  track: PlacementTrack,
+  map: MapDefinition,
+  terrainHeight?: (x: number, z: number) => number,
+): Sliced<SolidPlacement> {
   const cached = solidCache.get(track);
   if (cached) return cached;
   const byMap = solidByMap.get(map.id);
@@ -307,20 +323,26 @@ export function solidPlacement(track: PlacementTrack, map: MapDefinition, terrai
   const ground = terrainHeight ?? ((x: number, z: number) => track.heightAt(x, z));
   const out: SolidPlacement = { obstacles: [], instances: [], kinds: [] };
   const D = map.boundary.distance;
-  map.scenery.forEach((rule, ruleIdx) => {
-    if (!SOLID_KINDS.has(rule.kind) || rule.solid === false) return;
+  const rules = map.scenery;
+  for (let ruleIdx = 0; ruleIdx < rules.length; ruleIdx++) {
+    const rule = rules[ruleIdx]!;
+    if (!SOLID_KINDS.has(rule.kind) || rule.solid === false) continue;
     const water = map.terrain.waterLevel;
-    const list = scatter(track, map, rule, ruleIdx, 1, Math.min(rule.maxRoadDistance, D), ground, (inst, dr) => {
-      if (!isSolid(rule.kind, inst.scale)) return false;
-      if (water !== undefined && nearWater(ground, water, inst.x, inst.z)) return false;
-      return dr >= SOLID_ROAD_GAP + solidExtent(solidObstacle(rule.kind, inst));
-    });
+    const list = yield* scaled(
+      scatter(track, map, rule, ruleIdx, 1, Math.min(rule.maxRoadDistance, D), ground, (inst, dr) => {
+        if (!isSolid(rule.kind, inst.scale)) return false;
+        if (water !== undefined && nearWater(ground, water, inst.x, inst.z)) return false;
+        return dr >= SOLID_ROAD_GAP + solidExtent(solidObstacle(rule.kind, inst));
+      }),
+      ruleIdx / rules.length,
+      (ruleIdx + 1) / rules.length,
+    );
     for (const inst of list) {
       out.instances.push(inst);
       out.obstacles.push(solidObstacle(rule.kind, inst));
       out.kinds.push(rule.kind);
     }
-  });
+  }
   solidCache.set(track, out);
   solidByMap.set(map.id, out);
   return out;
@@ -338,24 +360,46 @@ export function placeScenery(
   graphics: GraphicsConfig,
   terrainHeight?: (x: number, z: number) => number,
 ): PlacementResult {
+  return runSync(placeSceneryGen(track, map, graphics, terrainHeight));
+}
+
+/** What placeScenery reads of the graphics config (the key of a cached placement). */
+export function placementKey(map: MapDefinition, graphics: Pick<GraphicsConfig, "foliageDensity" | "grassDensity">): string {
+  return `placement:${map.id}:${graphics.foliageDensity}:${graphics.grassDensity}`;
+}
+
+/** placeScenery as a resumable computation (see core/slicing.ts): the same result, with safe points between scatter cells. */
+export function* placeSceneryGen(
+  track: PlacementTrack,
+  map: MapDefinition,
+  graphics: GraphicsConfig,
+  terrainHeight?: (x: number, z: number) => number,
+): Sliced<PlacementResult> {
   const out: PlacementResult = new Map();
   const density = graphics.foliageDensity;
   if (density <= 0 && graphics.grassDensity <= 0) return out;
   const ground = terrainHeight ?? ((x: number, z: number) => track.heightAt(x, z));
   const D = map.boundary.distance;
-  map.scenery.forEach((rule, ruleIdx) => {
+  const rules = map.scenery;
+  // the rules are the bulk; the solid placement (memoised per map, usually done by the Track) is the last 10%
+  for (let ruleIdx = 0; ruleIdx < rules.length; ruleIdx++) {
+    const rule = rules[ruleIdx]!;
     const d = GRASS_KINDS.has(rule.kind) ? graphics.grassDensity : density;
-    if (d <= 0) return;
+    if (d <= 0) continue;
     const decorative = !SOLID_KINDS.has(rule.kind) || rule.solid === false;
-    const list = scatter(track, map, rule, ruleIdx, d, rule.maxRoadDistance, ground, (inst, dr) =>
-      decorative ? true : dr > D || !isSolid(rule.kind, inst.scale),
+    const list = yield* scaled(
+      scatter(track, map, rule, ruleIdx, d, rule.maxRoadDistance, ground, (inst, dr) =>
+        decorative ? true : dr > D || !isSolid(rule.kind, inst.scale),
+      ),
+      (0.9 * ruleIdx) / rules.length,
+      (0.9 * (ruleIdx + 1)) / rules.length,
     );
-    // several rules may share a kind (biome layers): append
+    // several rules may share a kind (biome layers): append (a loop: spreading 80k items would overflow the stack)
     const prev = out.get(rule.kind);
-    if (prev) prev.push(...list);
+    if (prev) for (const inst of list) prev.push(inst);
     else out.set(rule.kind, list);
-  });
-  const solid = solidPlacement(track, map, terrainHeight);
+  }
+  const solid = yield* scaled(solidPlacementSliced(track, map, terrainHeight), 0.9, 1);
   solid.instances.forEach((inst, i) => {
     const kind = solid.kinds[i]!;
     const list = out.get(kind) ?? [];
@@ -363,4 +407,45 @@ export function placeScenery(
     out.set(kind, list);
   });
   return out;
+}
+
+/** What `cachedPlacement` needs of an AssetLibrary (a structural type: this module stays free of browser imports). */
+export interface PlacementMemo {
+  memo<T>(key: string, make: () => Promise<T>, group?: { name: string; max: number }): Promise<T>;
+  forgetMemo(key: string, only?: Promise<unknown>): void;
+}
+
+/** Scenery placements kept per AssetLibrary (a map x density combination each, about 100 B per instance). */
+const PLACEMENT_CACHE = { name: "placement", max: 4 };
+
+/**
+ * The seeded placement of a map's scenery, computed once per (map, foliage / grass density) and shared through the
+ * AssetLibrary (the menu backdrop, the race and a restart reuse it). The result is read-only for every consumer. With
+ * `pacing` the computation is time-sliced; a computation abandoned by its (cancelled) owner is dropped from the cache
+ * and restarted by whoever else still waits for it.
+ */
+export async function cachedPlacement(
+  assets: PlacementMemo,
+  track: PlacementTrack,
+  map: MapDefinition,
+  graphics: GraphicsConfig,
+  terrainHeight?: (x: number, z: number) => number,
+  pacing?: BuildPacing,
+): Promise<PlacementResult> {
+  const key = placementKey(map, graphics);
+  for (;;) {
+    const gen = placeSceneryGen(track, map, graphics, terrainHeight);
+    const p = assets.memo(
+      key,
+      () => (pacing ? runSliced(gen, pacing.slicer, { onProgress: pacing.onProgress, isCancelled: pacing.isCancelled }) : Promise.resolve(runSync(gen))),
+      PLACEMENT_CACHE,
+    );
+    try {
+      return await p;
+    } catch (e) {
+      assets.forgetMemo(key, p);
+      if (e instanceof SliceCancelled && !pacing?.isCancelled?.()) continue; // another build's cancelled run: redo it
+      throw e;
+    }
+  }
 }
