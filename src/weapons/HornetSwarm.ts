@@ -14,6 +14,17 @@ export function fanOffset(i: number, count: number, fanDeg: number): number {
   return ((i / (count - 1) - 0.5) * fanDeg * Math.PI) / 180;
 }
 
+/** The target of rocket `i`: its own lock while that car is up, else the next locked car (round robin) that is not
+ *  wrecked (the swarm ripples out over ~1 s and a lock can be shot down meanwhile), else null (fly straight). */
+export function liveHornetTarget<T extends { wrecked: boolean }>(targets: readonly (T | null)[], i: number): T | null {
+  const n = targets.length;
+  for (let k = 0; k < n; k++) {
+    const t = targets[(i + k) % n];
+    if (t && !t.wrecked) return t;
+  }
+  return null;
+}
+
 export class HornetSwarm implements Weapon {
   done = false;
   private age = 0;
@@ -52,7 +63,7 @@ export class HornetSwarm implements Weapon {
       }
       const i = this.launched++;
       const variant = hornetVariant(fanOffset(i, this.targets.length, H.fanDeg));
-      this.ctx.spawnWeapon(new HomingMissile(this.ctx, this.owner, this.targets[i] ?? null, this.aim, variant));
+      this.ctx.spawnWeapon(new HomingMissile(this.ctx, this.owner, liveHornetTarget(this.targets, i), this.aim, variant));
     }
     if (this.launched >= this.targets.length) this.done = true;
   }

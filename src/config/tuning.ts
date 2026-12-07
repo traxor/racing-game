@@ -31,6 +31,7 @@ export const TUNING = {
       trendSigma: 150, // m, smoothing radius of that trend
       bridgeRamp: 25, // m, terrain meets the deck at a bridge end and drops away over this distance
       bridgeClearance: 7, // m, terrain is at least this far below a bridge deck (mid-bridge)
+      bridgeFlareLength: 30, // m: a flared bridge start (BridgeSpec.flare) closes in to the road edge over this distance
       kerbRadius: 120, // m, corners tighter than this get kerbs on the inside
       barrierStep: 4, // frames (~m) per barrier collider box
     },
@@ -734,6 +735,8 @@ export const TUNING = {
       calmNoise: 0.25, // share of the steering noise kept near a dummy
       offsetBlendS: 0.6, // s: time constant of the blend to the line offset target (no snap changes)
       entryEdgeMargin: 1.1, // m: line offset errors keep the car centre this far inside the road edge
+      wallEdgeMargin: 1.6, // m: beside a parapet (bridge ranges) line errors and wide exits keep the car centre this far inside the road edge (the line's own margin)
+      wallLeadM: 60, // m before a bridge from which that margin applies (about three offsetBlendS at 110 km/h)
       mistakeEdgeMargin: -0.4, // m: a wide mistake may go this far past the road edge (a wheel on the grass)
     },
     // Traffic tactics (src/ai/Tactics.ts): follow, overtake, defend, avoid. Decisions run every `period` ticks on the

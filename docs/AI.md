@@ -18,6 +18,9 @@ Per bot, per tick (`BotDriver.input`):
 1. `Recovery.begin/step`: a state machine (racing, rejoin, unstuck, wrongWay, flipped, wrecked, missed, water). In any
    state but racing it returns its own input and the rest is skipped.
 2. `HumanModel.pre`: the corner plan (braking-point shift, line error, a seeded mistake) as `DriveMods`.
+   Line errors stay `entryEdgeMargin` inside the road edge (a wide exit `mistakeEdgeMargin`); between bridge parapets
+   (`TrackLayout.bridges`, from `wallLeadM` before them) both keep `wallEdgeMargin`, the line's own margin, from the
+   wall. The bound is the tightest over the next 2 x `offsetBlendS` of road (the error follows its target with that lag).
 3. `Combat.step`: fire decision, wanted item offset (rate limited, smoothed), dodge weave.
 4. `Tactics.step`: every 6 ticks decide follow / overtake / defend / avoid from the delayed view of the traffic
    (`Perception`); every tick slew the lateral offset (1.5 m/s, faster to avoid) and apply the speed cap.

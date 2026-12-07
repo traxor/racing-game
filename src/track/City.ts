@@ -8,6 +8,7 @@
 //   world = origin + u * U + v * V. Grid lines (streets) run along u = k * cell and v = k * cell.
 import type { CitySpec, MapDefinition, WorldRect } from "../maps/types";
 import type { BoundaryContour } from "./Boundary";
+import { TUNING } from "../config/tuning";
 import { hashString } from "./Terrain";
 
 export type BuildingStyle = CitySpec["districts"][number]["style"];
@@ -227,8 +228,15 @@ const MIN_LOT = 8;
 /** Lot outlines are sampled this densely (m); a lot is dropped when a sample is closer than the sidewalk + a hair, so a curve cannot poke between samples. */
 const OUTLINE_STEP = 2;
 const SIDEWALK_SLACK = 0.06;
-/** Lots whose nearest outline point is further than this from the road are not built (keeps counts sane). */
+/** Lots whose nearest outline point is further than this from the road are not built (keeps counts sane). Default of
+ *  CitySpec.reach. */
 const FAR_LOT = 150;
+/** Elevated decks: a bridge deck at least this high above the ground gets its own lamps on the parapets, this far
+ *  apart (an expressway; low canal bridges stay dark between the street lamps at their ends). */
+const ELEVATED_DECK = 4;
+const ELEVATED_LAMP_STEP = 36;
+/** Lateral offset of a parapet's middle from the road edge (TrackBuilder: the parapet is wallThickness wide). */
+const PARAPET_MID = TUNING.track.wallThickness / 2;
 /** Lots keep this far from a canal, metres. */
 const CANAL_MARGIN = 2;
 /** Boundary samples within this of a building footprint are "backed" (the wall hides behind the building). */
@@ -329,6 +337,7 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
   const toX = (u: number, v: number): number => ox + u * ca + v * sa;
   const toZ = (u: number, v: number): number => oz - u * sa + v * ca;
   const sidewalk = city.sidewalk;
+  const farLot = city.reach ?? FAR_LOT;
   const inset = SIDE_STREET_HALF + sidewalk;
   const waterLevel = map.terrain.waterLevel;
   const channels = map.terrain.channels ?? [];
@@ -393,7 +402,7 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
       const box = lotBox(l);
       const dc = q.distanceToRoad(box.x, box.z);
       const hd = Math.hypot(box.halfWidth, box.halfDepth);
-      if (dc - hd >= FAR_LOT) return null;
+      if (dc - hd >= farLot) return null;
       const bad = [false, false, false, false];
       if (dc - hd < sidewalk + SIDEWALK_SLACK) {
         let any = false;
@@ -405,13 +414,13 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
         }
         if (!any) {
           // no sample too close; also drop the lot when even its nearest outline point is far from the road
-          return outline(l).every((p) => q.distanceToRoad(p.x, p.z) > FAR_LOT) ? null : l;
+          return outline(l).every((p) => q.distanceToRoad(p.x, p.z) > farLot) ? null : l;
         }
       } else {
-        if (dc - hd > FAR_LOT - 50) {
+        if (dc - hd > farLot - 50) {
           let far = Infinity;
           for (const [x, z] of boxCorners(box)) far = Math.min(far, q.distanceToRoad(x, z));
-          if (far > FAR_LOT) return null;
+          if (far > farLot) return null;
         }
         return l;
       }
@@ -736,6 +745,29 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
       const spot = roadSpot(s, side * (f.halfWidth + 0.7), 1.5);
       if (spot) pushProp("lamp", spot.x, spot.z, spot.heading, rngL);
       else rngL();
+    }
+  }
+  // elevated decks (an expressway, ELEVATED_DECK m or more above the ground): lamps on both parapets every
+  // ELEVATED_LAMP_STEP m, standing on the deck (y = the road surface) at the parapet's middle; the ground lamps above
+  // skip every bridge
+  const rngE = stage(9);
+  for (let s = 0; s < q.length; s += ELEVATED_LAMP_STEP) {
+    if (!onBridge(s)) continue;
+    const f = q.frameAt(s);
+    for (const side of [1, -1]) {
+      const lat = side * (f.halfWidth + PARAPET_MID);
+      const x = f.x + Math.cos(f.heading) * lat;
+      const z = f.z - Math.sin(f.heading) * lat;
+      if (f.y - q.groundHeight(x, z) < ELEVATED_DECK) continue;
+      if (q.distanceToRoad(x, z) <= 0) continue; // over a road passing underneath
+      layout.props.push({
+        kind: "lamp",
+        x,
+        y: f.y,
+        z,
+        heading: f.heading + (side > 0 ? -Math.PI / 2 : Math.PI / 2),
+        seed: Math.floor(rngE() * 4294967296) >>> 0,
+      });
     }
   }
   // tree pits mid-sidewalk every ~16 m (offset from the lamps), seeded gaps, only in midrise / oldtown

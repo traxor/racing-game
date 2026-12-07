@@ -21,9 +21,17 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
   });
   const d = s.debug;
   d.reset({ laps: 3 });
+  // SEED=k reseeds the bot like the ai: scenarios (rngSeed + k * 7919)
+  if (process.env.COMBAT_OFF) s.botOf(0)!.combatOff = true;
+  if (process.env.SEED) s.botOf(0)!.setSeed(TUNING.sim.rngSeed + Number(process.env.SEED) * 7919);
   const n = Math.round(Number(secs) * 60);
+  let prevState = "";
   for (let i = 0; i < n; i++) {
     const sn = d.advance(1 / 60);
+    // print each recovery state change (RECOVERY=1)
+    const st = String((s.botOf(0)!.recover.machine as unknown as { state: string }).state);
+    if (process.env.RECOVERY && st !== prevState) console.log(`RECOVERY ${prevState} -> ${st} at t ${sn.raceTime.toFixed(2)} prog ${sn.progress.toFixed(4)} (${(sn.progress * s.track.length).toFixed(0)} m) off ${sn.offCentre.toFixed(1)} v ${sn.player.speedKmh.toFixed(0)}`);
+    prevState = st;
     if (i % Number(every) === 0) {
       const p = sn.player;
       const a = sn.racers[0]!.ai!;

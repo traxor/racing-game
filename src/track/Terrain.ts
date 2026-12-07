@@ -172,6 +172,7 @@ export class Terrain {
     const wallRamp = Math.max(8, wallRise * 1.1);
     const T = TUNING.track.build;
     const channels = spec.channels ?? [];
+    const bridgeFloor = spec.bridgeFloor ?? -Infinity;
 
     // large-scale road elevation trend on a coarse grid (hills follow the road's rise and fall)
     const trendN = Math.max(2, Math.min(96, Math.round(spec.size / 40)));
@@ -266,7 +267,7 @@ export class Terrain {
             // bridge: the terrain meets the deck at the ends and is cut away underneath
             const e = Math.min(hit.s - br.from, br.to - hit.s);
             const ramp = smoothstep(e / T.bridgeRamp);
-            carve.push({ b, cap: surface - TERRAIN_BELOW_ROAD - T.bridgeClearance * ramp });
+            carve.push({ b, cap: Math.max(bridgeFloor, surface - TERRAIN_BELOW_ROAD - T.bridgeClearance * ramp) });
             b *= 1 - ramp;
             if (b <= 0) continue;
           }

@@ -22,7 +22,7 @@ import {
 } from "../weapons/loadout";
 import type { Loadout, ShieldEntry } from "../weapons/loadout";
 import { breakLocks, homingOn, incomingSide } from "../weapons/flares";
-import { fanOffset } from "../weapons/HornetSwarm";
+import { fanOffset, liveHornetTarget } from "../weapons/HornetSwarm";
 import { gatlingStep, newGunState, slewAngle } from "../weapons/gatling";
 import { rayObb, spreadDir } from "../weapons/hitscan";
 import type { Obb, RayHit } from "../weapons/hitscan";
@@ -502,6 +502,17 @@ function multiLockChecks(r: UnitRecorder): void {
   r.ok("fanOffset: the ends are half the fan either side", Math.abs(fan[0]! + (H.fanDeg * Math.PI) / 360) < 1e-9 && Math.abs(fan[H.count - 1]! - (H.fanDeg * Math.PI) / 360) < 1e-9);
   r.ok("fanOffset: increasing", fan.every((x, i) => i === 0 || x > fan[i - 1]!));
   r.eq("fanOffset: one rocket goes straight", fanOffset(0, 1, 24), 0);
+  {
+    const a = { id: "a", wrecked: false };
+    const b = { id: "b", wrecked: true };
+    const c = { id: "c", wrecked: false };
+    const t = [a, b, c, a, b, c];
+    r.eq("liveHornetTarget: an intact lock keeps its rocket", liveHornetTarget(t, 2)?.id, "c");
+    r.eq("liveHornetTarget: a wrecked lock passes to the next car up", liveHornetTarget(t, 4)?.id, "c");
+    r.eq("liveHornetTarget: wraps round", liveHornetTarget([a, b], 1)?.id, "a");
+    r.eq("liveHornetTarget: every lock down -> flies straight", liveHornetTarget([b, b], 0), null);
+    r.eq("liveHornetTarget: no lock -> flies straight", liveHornetTarget([null, null], 1), null);
+  }
   r.ok("the ripple spans about half a second", Math.abs((H.count - 1) * H.intervalS - 0.5) < 0.05);
 }
 

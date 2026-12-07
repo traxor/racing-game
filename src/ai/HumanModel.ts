@@ -126,12 +126,14 @@ export function cornersOf(track: TrackLayout): Corner[] {
   return c;
 }
 
-/** Per-waypoint limits on the line offset near parked dummy cars (the racing line's own caps) and beside jump ramps, and
- *  a calm flag. */
+/** Per-waypoint limits on the line offset near parked dummy cars (the racing line's own caps), beside jump ramps and
+ *  between bridge parapets, and a calm flag. */
 interface DummyZones {
   lo: Float64Array;
   hi: Float64Array;
   calm: Uint8Array;
+  /** |offset| limit between bridge parapets (Infinity elsewhere), applied with a look-ahead. */
+  wall: Float64Array;
 }
 const zoneCache = new WeakMap<TrackLayout, DummyZones>();
 function dummyZones(track: TrackLayout): DummyZones {
@@ -166,7 +168,17 @@ function dummyZones(track: TrackLayout): DummyZones {
     if (r.side === 0) continue;
     for (let d = r.from - TUNING.ai.human.dummyCalmM; d <= r.to + 10; d += h) calm[wpIndex(track, d)] = 1;
   }
-  z = { lo, hi, calm };
+  // bridge parapets: a wall at the road edge, so the errors keep the line's own margin from it (an easy bot's turn-in
+  // error on Skyline Loop's elevated spiral put the car 0.1 m from the inner parapet); from wallLeadM before the first
+  const wall = new Float64Array(n).fill(Infinity);
+  for (const b of track.bridges) {
+    const len = (((b.to - b.from) % track.length) + track.length) % track.length;
+    for (let d = -TUNING.ai.human.wallLeadM; d <= len; d += h) {
+      const i = wpIndex(track, b.from + d);
+      wall[i] = Math.max(0, track.halfWidthAt(i) - TUNING.ai.human.wallEdgeMargin);
+    }
+  }
+  z = { lo, hi, calm, wall };
   zoneCache.set(track, z);
   return z;
 }
@@ -311,8 +323,18 @@ export class HumanModel {
       const edge = plan.mistake === "wideExit" ? H.mistakeEdgeMargin : H.entryEdgeMargin;
       const lineOff = line.offset[idx]!;
       const zones = dummyZones(track);
-      const lo = Math.max(-(hw - edge), zones.lo[idx]!) - lineOff;
-      const hi = Math.min(hw - edge, zones.hi[idx]!) - lineOff;
+      let lo = Math.max(-(hw - edge), zones.lo[idx]!) - lineOff;
+      let hi = Math.min(hw - edge, zones.hi[idx]!) - lineOff;
+      // a parapet: the tightest room over the next 2 x offsetBlendS of road (the offset follows its target with that lag,
+      // and the line can swing to the wall within it)
+      const ahead = Math.ceil((speed * 2 * H.offsetBlendS) / spacing);
+      for (let k = 0; k <= ahead; k++) {
+        const j = (idx + k) % n;
+        const w = zones.wall[j]!;
+        if (w === Infinity) continue;
+        lo = Math.max(lo, -w - line.offset[j]!);
+        hi = Math.min(hi, w - line.offset[j]!);
+      }
       this.offsetTarget = clamp(target, Math.min(lo, 0), Math.max(hi, 0));
 
       // a lift mistake: the throttle is lifted just before the apex

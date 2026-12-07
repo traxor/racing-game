@@ -7,9 +7,13 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 **Status:** vertical slice done, plus v2:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby, graphics/audio/controls settings, pause and results.
-- **Four maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
+- **Five maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
   Canal Quarter (city, golden hour: squared corners, old-town alleys, a fountain loop, a plaza chicane, the harbour
-  sweeper and a drawbridge jump over a canal: `maps/canalQuarter.ts`, a kicker with a deck gap, `RampSpec.gap`).
+  sweeper and a drawbridge jump over a canal: `maps/canalQuarter.ts`, a kicker with a deck gap, `RampSpec.gap`);
+  Skyline Loop (city at night, hard: `maps/skylineLoop.ts`, a cloverleaf figure eight: a banked 270 degree spiral climbs
+  to an 11 m expressway that crosses over its own feeder street, an elevated sweeper, a kicker at the top of the
+  off-ramp, a diagonal avenue and a four-corner zig-zag between towers; elevated decks get parapet lamps, flared
+  parapet starts `BridgeSpec.flare`, `TerrainSpec.bridgeFloor`, `CitySpec.reach`).
   The two DSL maps vary their road width (`RoadSpec.widths`: narrow bridge, crest and gorge, wide start, hairpin and
   sweepers) with chevron hatching over each taper (`track/taperMarks.ts`, road shader).
 - **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs
@@ -21,7 +25,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   (box colliders in `Track.obstacles`, AI-aware), visible blockades wherever the boundary would otherwise be an
   invisible wall, concrete city surface with 12 cm curbs, canals (`terrain.channels`), streetlights and other props,
   facades with a night window mask (`scenery.setNight`). Dev test map: `?map=city-test` (not in the menu).
-- **Night lighting (WP6b):** maps with `theme.night` get a moonlit HDR sky, a baked street-lamp light map
+- **Night lighting (WP6b):** maps with `theme.night` (Skyline Loop; dev map `city-test-night`) get a moonlit HDR sky, a baked street-lamp light map
   (`track/lampLightMap.ts`, `scenery/NightLightMap.ts`; sampled by the track and facade shaders, no varyings), lit
   windows / neon / aviation and signal lights, a wet look (medium up), and `effects/NightLights.ts`: headlight spots
   for the nearest cars (`GraphicsConfig.nightCarLights`), an effect light pool (explosions, muzzle, missiles) and fake
@@ -94,7 +98,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings) and
-`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps, city toolkit, Canal Quarter, night lighting done; Skyline Loop).
+`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps, city toolkit, Canal Quarter, night lighting and Skyline Loop done;
+WP7 integration left).
 
 ## Stack
 - **Babylon.js 9** (`@babylonjs/core`, `gui`, `loaders`), ES module imports
@@ -138,7 +143,7 @@ src/
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
-                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, cityTest (dev map `?map=city-test`),
+                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, cityTest (dev map `?map=city-test`),
                           cityTestNight (dev map `?map=city-test-night`), index (registry:
                           MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or

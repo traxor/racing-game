@@ -372,6 +372,63 @@ Downtown towers with an elevated expressway, as a figure eight.
 - Tunnels are out of scope (lighting and terrain cut); possible later.
 - Runs at night: see WP6b.
 
+**Status: done** (branch `claude/inspiring-bohr-7e8481`, `src/maps/skylineLoop.ts`). What landed:
+- **Layout** (2856 m, closes by construction from `CELL` = 150 m): a cloverleaf figure eight. The on-ramp spiral (270
+  degrees left, R55, 7 m half-width, bank 0.12; flat for its first 125 m, then climbing ~5.5%) circles a small park up to the
+  expressway (9 m half-width, deck at 11 m), which crosses over the spiral's own feeder street (the crossover, 10 m clearance under the slab) and two side
+  streets, then the elevated sweeper (90 degrees, R160) and the off-ramp south (a constant 2.5% grade through the kicker,
+  then steeper; back at street level at the bridge end, ~240 m down). Below: corner c1 (R28, hard braking off the descent), the boulevard
+  west (start line, 9 m), the diagonal avenue (two 45 degree bends at R60, i.e. two 135 degree corners, across a block and
+  a crossing), corner c2 (R20), the zig-zag round one tower block (four 90 degree corners at R18, 6 m streets) and the
+  feeder street north under the expressway. Fast half (expressway, sweeper, descent, boulevard) ~55% of the lap.
+- **Elevated range**: one `bridges` range from 95 m into the spiral (still at street level) to the foot of the descent
+  (~1.1 km of parapets, slab and pillars). Both ends sit at ground level on purpose: an earlier start 30 m before the
+  spiral put a blunt parapet end on the racing line (an easy bot wrecked on it), and a raised start over an embankment
+  let bots drop off its side. New `BridgeSpec.flare` (Skyline: 6.5 m over `TUNING.track.build.bridgeFlareLength` =
+  30 m): the parapets start that much further out (beyond the 5 m boundary, so no gap is left outside them) and close
+  in to the deck edge, so a car running wide meets a glancing wall, not the parapet's end (visual and collider). A flare
+  needs the deck level with the ground: where the deck had already risen ~1 m, the strip between its edge and the flared
+  parapet was a ditch bots dropped into and never left, so the spiral stays within 0.2 m of the street over the flare
+  and the bank starts after it.
+- **Spiral width**: planned 5.5 m half-width, built at the default 7: at 5.5 a bot overtaking into the spiral at 113 km/h
+  hit the outer parapet and was rear-ended (a contact wreck, pack seed 4); at 6.5 the pack (no items) still had three
+  cars below 20 km/h at once there. Its exit is already 9 m wide (an expert tracking out at 160 km/h met the parapet
+  where the expressway's width began 30 m later).
+- **Bridge floor**: new `TerrainSpec.bridgeFloor`: under a deck the terrain is never carved below it, so the low
+  ends of the ramps do not dig a pit into the street (the old carve went `bridgeClearance` below any deck).
+- **Expressway lamps** (`City.ts`): a bridge deck >= 4 m above the ground gets lamps on both parapets every 36 m,
+  standing on the deck (prop `y` = road surface), skipped where another road passes underneath. They feed the baked light
+  map like street lamps (the map is 2D, so their pools also fall on the ground under the deck; not noticeable at
+  night). Low canal bridges are unchanged (placement hashes of the other maps unchanged).
+- **`CitySpec.reach`** (default 150): the big lobe's middle blocks are up to ~300 m from the road and stayed empty (a dark
+  hole downtown seen from the expressway); Skyline uses 200.
+- **Ramp**: a kicker (5 m wide, 1.2 m, 2-7 m right of the centre line on the 18 m deck) at the top of the off-ramp with an
+  air box over the downhill flight, not the planned table: a table only hops, so its "apex" air box sits 0.5 m above
+  the table top and every car driving over the table collects it (`ramps: ... air box not collected from the road`
+  caught it). A kicker straddling the centre line stopped the limit autopilot dead (Bulwark, 15 s descent), so it sits
+  fully on one half: the right one, since out of the right-hand sweeper the racing line keeps left for c1 (on the left
+  half an expert at ~188 km/h a metre off its line hopped it and landed past the grade change, `ai: human-likeness`).
+- Items: 8 rows (spiral, expressway, sweeper, descent foot, boulevard, feeder, zig-zag, feeder before the crossover)
+  plus the kicker air box; 2 boost pads (boulevard, zig-zag exit). Districts: towers inside the lobe and round the
+  zig-zag, midrise elsewhere, warehouses east. Night theme copied from `city-test-night` (lit share 0.4).
+- **Bots beside parapets** (`ai/HumanModel.ts`, `TrackLayout.bridges`): the human model's line errors kept 1.1 m from
+  the road edge, fine beside a sidewalk but 0.1 m from a parapet; between bridge parapets (and `wallLeadM` = 60 m before
+  them) they now keep `wallEdgeMargin` = 1.6 m (the line's own margin), with a look-ahead over 2 x `offsetBlendS`
+  (the spiral's line swings to the inner parapet within 30 m and the error lags 0.6 s). Only bridge frames change, so
+  maps without bridges drive as before.
+- **Pack-race check** (`ai: pack race`): a car a weapon left at <= 10 HP that dies in a bump within 15 s counts as a
+  weapon wreck, like one hit within 5 s (a Canal Quarter car shot down to 2 HP and bumped 6.7 s later was counted as a
+  driving problem).
+- **Hornet fix** (`weapons/HornetSwarm.ts`, `liveHornetTarget`): the swarm locks its cars at launch and ripples out
+  over ~1 s; a lock shot down meanwhile now passes its remaining rockets to the next locked car still up (straight if
+  none). Skyline's pack race (seed 4242) caught two micro-missiles launched at a wreck.
+- **Balance** (limit autopilot clean laps striker / bulwark / wasp / lance): 80.20 / 83.10 / 79.60 / 82.50 s (spread 4.4%; under fire 95.6 / 95.4 / 96.2 / 98.1).
+- **Benchmark** (WebGPU, medium, 15 s autopilot, visible pane): 33.3 fps avg, 1% low 21.4, 482 draw calls, 1.85 M triangles; Pinewood in the same pane 33.3 avg, 1% low 4.2, 1001 draw calls (the pane caps near 33 fps, so the averages tie).
+- Known: lap-1 pack contacts at the spiral entry still cost cars health (no wrecks in the checks).
+- Known: teleporting (debug API) onto the feeder at the crossover lands the car on the deck above; the 2D boundary
+  leaves the corridor under the expressway drivable at street level (as under Pinewood's bridge): gates there are
+  missed (height window), so it is no shortcut.
+
 ## WP6b: night lighting (Skyline Loop)
 **Status: done** (branch `claude/wp6b-night-lighting-8f1abc`), developed on the dev map `city-test-night`
 (`src/maps/cityTestNight.ts`: city-test's layout and buildings with a night theme, `?map=city-test-night`). Every night

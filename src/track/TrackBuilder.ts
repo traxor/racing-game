@@ -166,12 +166,14 @@ export class TrackBuilder {
   private readonly isBridge: Uint8Array;
   /** Per frame, per side (0 = left, 1 = right): 1 = no deck beyond `cutEdge` on that side (a drawbridge gap). */
   private readonly cut: [Uint8Array, Uint8Array];
+  /** Per frame: extra lateral offset of the bridge parapets (BridgeSpec.flare), metres. */
+  private readonly flare: Float32Array;
   private readonly cutEdge: [Float32Array, Float32Array];
 
   constructor(
     private readonly scene: Scene,
     private readonly sp: TrackSpline,
-    private readonly bridges: readonly { from: number; to: number }[],
+    private readonly bridges: readonly { from: number; to: number; flare?: number }[],
     barriers: boolean | readonly { from: number; to: number }[],
     private readonly terrain: Terrain,
     private readonly opts: BuilderOptions = {},
@@ -181,6 +183,18 @@ export class TrackBuilder {
     for (let i = 0; i <= sp.count; i++) {
       const s = i * sp.ds;
       for (const b of bridges) if (s >= b.from && s <= b.to) this.isBridge[i] = 1;
+    }
+    // flared bridge starts: the parapets' extra lateral offset per frame (smoothstep from `flare` to 0)
+    this.flare = new Float32Array(sp.count + 1);
+    const flareLen = TUNING.track.build.bridgeFlareLength;
+    for (const b of bridges) {
+      if (!b.flare) continue;
+      for (let i = 0; i <= sp.count; i++) {
+        const t = (i * sp.ds - b.from) / flareLen;
+        if (t < 0 || t > 1) continue;
+        const u = 1 - t;
+        this.flare[i] = Math.max(this.flare[i]!, b.flare * u * u * (3 - 2 * u));
+      }
     }
     this.cut = [new Uint8Array(sp.count + 1), new Uint8Array(sp.count + 1)];
     this.cutEdge = [new Float32Array(sp.count + 1), new Float32Array(sp.count + 1)];
@@ -529,8 +543,9 @@ export class TrackBuilder {
             continue;
           }
           const h = kind ? wallH + 0.15 : wallH;
-          const inner = (k: number): number => side * sp.hw[k]!;
-          const outer = (k: number): number => side * (sp.hw[k]! + t);
+          const fl = (k: number): number => (kind ? this.flare[Math.min(K, Math.max(0, k))]! : 0);
+          const inner = (k: number): number => side * (sp.hw[k]! + fl(k));
+          const outer = (k: number): number => side * (sp.hw[k]! + fl(k) + t);
           const bot = -0.4;
           const md = new MeshData();
           const vv = (k: number): number => (k * sp.ds) / 4;
@@ -564,8 +579,10 @@ export class TrackBuilder {
         if (!want[i] && !want[Math.min(K, i2)] && !isBridge[i] && !isBridge[Math.min(K, i2)]) continue;
         const k0 = sp.wrap(i);
         const k1 = sp.wrap(i2);
-        const lat0 = side * (sp.hw[k0]! + t / 2);
-        const lat1 = side * (sp.hw[k1]! + t / 2);
+        // a parapet (no barrier wanted here) follows its flare
+        const fl = (k: number): number => (!want[Math.min(K, k)] && isBridge[Math.min(K, k)] ? this.flare[Math.min(K, k)]! : 0);
+        const lat0 = side * (sp.hw[k0]! + fl(i) + t / 2);
+        const lat1 = side * (sp.hw[k1]! + fl(i2) + t / 2);
         const lift = (wallH - 0.4) / 2;
         const p0 = this.pt(i, lat0, lift);
         const p1 = this.pt(i2, lat1, lift);

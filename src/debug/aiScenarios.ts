@@ -25,7 +25,7 @@ import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
 
-const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter"] as const;
+const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop"] as const;
 type MapId = (typeof MAPS)[number];
 /** The dev city map: not in MAPS (no limit-autopilot reference lap, no pace bands); `ai: city-test clean laps` runs it. */
 const CITY_MAP = "city-test";
@@ -38,10 +38,10 @@ const CITY_PREDICTED = [0.9, 1.25] as const;
 /** Clean lap (s) of the limit autopilot per class and map (the table in config/tuning.ts `carClasses`, measured by
  *  `balance: clean laps`). The bot has to be within a few percent of it, and aims to beat it. */
 const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
-  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1, "canal-quarter": 63.05 },
-  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15, "canal-quarter": 65.25 },
-  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8, "canal-quarter": 62.6 },
-  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05, "canal-quarter": 65.3 },
+  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1, "canal-quarter": 63.05, "skyline-loop": 80.25 },
+  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15, "canal-quarter": 65.25, "skyline-loop": 83.1 },
+  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8, "canal-quarter": 62.6, "skyline-loop": 79.6 },
+  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05, "canal-quarter": 65.3, "skyline-loop": 82.55 },
 };
 
 /** Best lap <= this x the reference, per difficulty. */
@@ -374,6 +374,9 @@ const CONTACT_M = 6.5;
 const WRECK_CONTACT_M = 8;
 /** A wreck within this long (s) of a weapon hit on that car counts as a weapon wreck, not a car contact. */
 const WRECK_HIT_WINDOW_S = 5;
+/** ... and so does one of a car already down to this much health (HP) that a weapon hit within WRECK_LOW_WINDOW_S. */
+const WRECK_LOW_HP = 10;
+const WRECK_LOW_WINDOW_S = 15;
 const SAMPLE_TICKS = 6;
 /** A pair's order must differ this long (s) to count as a position change. */
 const OVERTAKE_CONFIRM_S = 1;
@@ -550,8 +553,10 @@ export async function runPack(
         if (r.wrecked && !prevWrecked[i]) {
           wrecks++;
           // a car shot down (a gatling burst, a missile, a mine) in the last WRECK_HIT_WINDOW_S that then dies in a bump was
-          // wrecked by the weapon: only a healthy car dying in a contact is a driving problem
-          if (sample - hitAt[i]! <= Math.round(WRECK_HIT_WINDOW_S / (SAMPLE_TICKS * DT))) missileWrecks++;
+          // wrecked by the weapon, and so was one the weapons left nearly dead (WRECK_LOW_HP) a little earlier: only a
+          // healthy car dying in a contact is a driving problem
+          const sinceHit = (sample - hitAt[i]!) * SAMPLE_TICKS * DT;
+          if (sinceHit <= WRECK_HIT_WINDOW_S || (prevHealth[i]! <= WRECK_LOW_HP && sinceHit <= WRECK_LOW_WINDOW_S)) missileWrecks++;
           else if (nearest < WRECK_CONTACT_M) carWrecks++;
         }
         prevHealth[i] = r.health;

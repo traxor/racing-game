@@ -81,6 +81,9 @@ export interface CitySpec {
   open?: { rect: WorldRect; kind: "park" | "plaza" }[];
   /** Fountains (world x/z, basin radius in metres): a solid round basin with a centre column, e.g. inside a loop. */
   fountains?: { x: number; z: number; radius: number }[];
+  /** Lots further than this from the road (nearest outline point) are not built, metres. Default 150; raise it when
+   *  the route encloses blocks further from it than that (no empty hole in the middle of a lobe). */
+  reach?: number;
   /** Placement seed. Default: hash of the map id. */
   seed?: number;
 }
@@ -89,6 +92,13 @@ export interface CitySpec {
 export interface ArcRange {
   from: number;
   to: number;
+}
+
+/** A bridge range. `flare`: at the range's start both parapets begin this many metres outside the road edge and
+ *  close in to it over TUNING.track.build.bridgeFlareLength (a flared end, as on real highways), so a car running wide
+ *  at a deck that starts at street level glances off instead of hitting a blunt parapet end. Default 0. */
+export interface BridgeSpec extends ArcRange {
+  flare?: number;
 }
 
 /** Look of the sky, light and fog. Colours are display (sRGB-ish) triples 0..1. */
@@ -211,6 +221,9 @@ export interface TerrainSpec {
   /** Water channels (canals) carved below waterLevel: a polyline of (x, z) points, half-width and depth below
    *  the surrounding ground, metres. */
   channels?: { points: [number, number][]; halfWidth: number; depth: number }[];
+  /** Under bridge decks the terrain is never carved below this height (flat city maps: an elevated road's low ends do
+   *  not dig a pit into the street). Default: no floor. */
+  bridgeFloor?: number;
   /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. */
   surface: "forest" | "canyon" | "grassland" | "city";
 }
@@ -258,7 +271,7 @@ export interface MapDefinition {
   checkpoints?: number[];
   /** Ranges of arc length (metres) that are bridges: terrain is cut away beneath, the deck gets a
    *  visible structure. Used for the crossover. */
-  bridges?: ArcRange[];
+  bridges?: BridgeSpec[];
   theme: EnvironmentTheme;
   terrain: TerrainSpec;
   scenery: SceneryRule[];

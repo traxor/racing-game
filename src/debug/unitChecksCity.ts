@@ -7,6 +7,7 @@ import { HazardGrid } from "../ai/Hazards";
 import { initPhysics, stepPhysics } from "../core/Physics";
 import type { PhysicsEngine } from "@babylonjs/core/Physics/v2/physicsEngine";
 import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
+import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
 import { getMap } from "../maps";
 import type { MapDefinition } from "../maps/types";
@@ -270,7 +271,9 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
           const x = a.x + ((e.x - a.x) * t) / len;
           const z = a.z + ((e.z - a.z) * t) / len;
           t += 2;
-          if (track.terrain.terrainHeight(x, z) < waterLevel || index(x, z) < 2.5) continue;
+          // 2.5 m = City's BACKED; a 0.25 m margin keeps a contour grazing a facade at ~2.5 m (the layout samples
+          // another phase and may see it backed) from counting as a gap
+          if (track.terrain.terrainHeight(x, z) < waterLevel || index(x, z) < 2.75) continue;
           unbacked++;
           let d = Infinity;
           for (const k of layout.blockades) d = Math.min(d, segDist(x, z, k.x0, k.z0, k.x1, k.z1));
@@ -311,11 +314,25 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
     const count = (kind: string): number => layout.props.filter((p) => p.kind === kind).length;
     const kinds = ["lamp", "bollard", "bench", "treePit", ...(layout.parks.length > 0 ? ["parkTree"] : [])];
     r.ok(`props: lamps (${count("lamp")}), bollards (${count("bollard")}), benches (${count("bench")}), tree pits (${count("treePit")}), park trees (${count("parkTree")}) all present`, kinds.every((k) => count(k) > 0));
+    // street lamps stand on the ground; an elevated deck (an expressway) has its own lamps on the parapets, at deck height
+    const elevated = (p: { x: number; y: number; z: number }): boolean => p.y - track.terrain.terrainHeight(p.x, p.z) > 3;
+    const lamps = layout.props.filter((p) => p.kind === "lamp");
     r.ok(
-      "props: lamps stand 0.7 m off the road edge, not in a building, not over water",
-      layout.props.filter((p) => p.kind === "lamp").every((p) => {
+      "props: street lamps stand 0.7 m off the road edge, not in a building, not over water",
+      lamps.filter((p) => !elevated(p)).every((p) => {
         const d = track.distanceToRoad(p.x, p.z);
         return d > 0.3 && d < 1.1 && index(p.x, p.z) >= 1.49 && p.y >= waterLevel;
+      }),
+    );
+    const parapetMid = TUNING.track.wallThickness / 2;
+    r.ok(
+      "props: elevated lamps stand on a parapet of a bridge deck, at the deck's height",
+      lamps.filter(elevated).every((p) => {
+        const n = track.nearest(new Vector3(p.x, p.y, p.z));
+        const s = n.progress * track.length;
+        const f = track.spline.frame(s);
+        const d = track.distanceToRoad(p.x, p.z);
+        return (map.bridges ?? []).some((b) => s >= b.from && s <= b.to) && Math.abs(d - parapetMid) < 0.15 && Math.abs(p.y - f.y) < 0.3;
       }),
     );
     r.ok(
@@ -328,16 +345,17 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
     );
     const bridges = map.bridges ?? [];
     r.ok(
-      "props: no lamp on a bridge",
-      layout.props.filter((p) => p.kind === "lamp").every((p) => {
+      "props: no street lamp on a bridge",
+      lamps.filter((p) => !elevated(p)).every((p) => {
         const n = track.nearest(new Vector3(p.x, 0, p.z));
         return bridges.every((bridge) => !(n.progress * track.length >= bridge.from && n.progress * track.length <= bridge.to));
       }),
     );
     checkParks(r, layout, city);
 
-    // canal: the bed is below the water level, the bank steep, and the water mesh covers it
-    const ch = map.terrain.channels![0]!;
+    // canal (maps with channels): the bed is below the water level, the bank steep, and the water mesh covers it
+    if (!map.terrain.channels?.length) return;
+    const ch = map.terrain.channels[0]!;
     let high = -Infinity;
     for (let t = 0; t <= 1; t += 0.02) {
       const x = ch.points[0]![0] + (ch.points[1]![0] - ch.points[0]![0]) * t;
@@ -491,6 +509,7 @@ export function citySuites(): UnitSuite[] {
     cityNoCitySuite(),
     { name: "unit: city layout (city-test)", run: (r, ctx) => cityLayoutChecks(r, ctx, MAP_ID) },
     { name: "unit: city layout (canal-quarter)", run: (r, ctx) => cityLayoutChecks(r, ctx, "canal-quarter") },
+    { name: "unit: city layout (skyline-loop)", run: (r, ctx) => cityLayoutChecks(r, ctx, "skyline-loop") },
     { name: "unit: night lamp light map", run: nightLampChecks },
   ];
 }

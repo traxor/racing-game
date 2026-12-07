@@ -2,7 +2,7 @@
 // Implemented by the generic spline Track (src/track/Track.ts). Everything here is deterministic
 // and DOM-free (used by the headless sim).
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import type { RampSpec, SceneryKind } from "../maps/types";
+import type { ArcRange, RampSpec, SceneryKind } from "../maps/types";
 import type { Spot } from "../types";
 
 export interface NearestResult {
@@ -78,6 +78,8 @@ export interface TrackLayout {
   readonly pickupSpots: readonly Vector3[];
   /** Jump ramps in map order. */
   readonly ramps: readonly RampPose[];
+  /** Bridge ranges (lap distance, `to` may wrap past the line): a parapet stands at both road edges there. */
+  readonly bridges: readonly ArcRange[];
   readonly boostPadSpots: readonly Spot[];
   /** Checkpoint gates in driving order; [0] is the start/finish line. */
   readonly checkpoints: readonly Checkpoint[];

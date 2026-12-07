@@ -9,7 +9,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
-import type { MapDefinition, TrackPlacement } from "../maps/types";
+import type { ArcRange, MapDefinition, TrackPlacement } from "../maps/types";
 import { solidPlacement } from "../scenery/Placement";
 import type { Spot } from "../types";
 import { computeBoundary } from "./Boundary";
@@ -65,6 +65,7 @@ export class Track implements TrackLayout {
   readonly pickupHeights: number[] = [];
   readonly boostPadSpots: Spot[] = [];
   readonly ramps: RampPose[] = [];
+  readonly bridges: ArcRange[];
   /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
   readonly rampFrames: RampFrame[] = [];
   /** Drawbridge deck gaps (RampSpec.gap, src/track/rampFlight.ts rampGap): no road there (heightAt, road collider). */
@@ -96,6 +97,7 @@ export class Track implements TrackLayout {
       this.waypoints.push(new Vector3(sp.px[i]!, sp.py[i]!, sp.pz[i]!));
     }
     const bridges = map.bridges ?? [];
+    this.bridges = bridges.map((b) => ({ from: b.from, to: b.to }));
     this.terrain = new Terrain(scene, map.terrain, sp, bridges, hashString(map.id), {
       lite: opts.lite,
       colliders: opts.colliders,
