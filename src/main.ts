@@ -18,7 +18,14 @@ import { newScenario } from "./app/SandboxController";
 import type { SandboxSetup } from "./app/AppState";
 import { findScenario } from "./sandbox/library";
 import type { RacerSpec } from "./types";
-import { armBootSplashFailsafe, bootSplashVisible, hideBootSplash, setBootProgress, setBootStatus } from "./ui/bootSplash";
+import {
+  armBootSplashFailsafe,
+  bootSplashVisible,
+  hideBootSplash,
+  setBootProgress,
+  setBootStatus,
+  showBootSplash,
+} from "./ui/bootSplash";
 
 function showError(e: unknown): void {
   hideBootSplash(); // the error must be visible
@@ -75,41 +82,53 @@ async function createEngine(canvas: HTMLCanvasElement, forceWebGL: boolean): Pro
 }
 
 /**
- * The splash stays up (covering the menu DOM and the canvas) until the first menu backdrop scene is built AND has
- * rendered a few frames, so its first-frame shader stutter happens under the splash. Boots that skip the menu (?map,
- * ?race, ?sandbox) are already past their race load when we get here (App.create awaits it), so they hide at once;
- * a later "loading" state (restart, next race) hides it too. After the first scene settles, Backdrop3D.preloadAll()
- * builds and warms the other menu maps under the splash (progress on its bar). The 30 s failsafe lives in bootSplash.
+ * The splash covers the menu DOM and the canvas until the menu's backdrop scene is built AND has rendered a few frames
+ * (its first-frame shader stutter happens under it), then Backdrop3D.preloadAll() builds and warms the other menu maps
+ * behind it (progress on its bar), so the visible menu has nothing left to build or compile. Same on every return to the
+ * menu (after a race or a failed load: leaving the menu frees all backdrop scenes). Boots that skip the menu (?map,
+ * ?race, ?sandbox) are already past their race load when we get here (App.create awaits it), so they hide at once. The
+ * 30 s failsafe lives in bootSplash.
  */
-function hideSplashWhenReady(app: App, backdrop: Backdrop3D): void {
-  if (!bootSplashVisible()) return;
-  const inMenu = (k: string): boolean => k === "menu" || k === "lobby";
-  if (!inMenu(app.state.kind)) {
-    hideBootSplash();
-    return;
-  }
+const inMenu = (k: string): boolean => k === "menu" || k === "lobby";
+
+function coverMenuUntilReady(app: App, backdrop: Backdrop3D, visit: { n: number }): void {
+  const n = ++visit.n;
   setBootStatus("Preparing menu");
-  const off = app.onStateChange((s) => {
-    if (!inMenu(s.kind)) {
-      off();
-      hideBootSplash();
-    }
-  });
-  // then every other menu map is built and warmed behind the splash, so the menu has nothing left to load once visible
+  const current = (): boolean => n === visit.n && bootSplashVisible();
   void backdrop
     .whenSettled()
     .then(() => {
-      if (!bootSplashVisible()) return;
+      if (!current() || !inMenu(app.state.kind)) return;
       return backdrop.preloadAll((done, total) => {
+        if (!current()) return;
         setBootStatus(`Loading tracks ${done} / ${total}`);
         setBootProgress(total > 0 ? done / total : 1);
-      }, bootSplashVisible);
+      }, current);
     })
     .catch((e: unknown) => console.error("[main] menu preload failed", e))
     .finally(() => {
-      off();
-      hideBootSplash();
+      if (n === visit.n && inMenu(app.state.kind)) hideBootSplash();
     });
+}
+
+function wireMenuCover(app: App, backdrop: Backdrop3D): void {
+  const visit = { n: 0 };
+  if (bootSplashVisible()) {
+    if (inMenu(app.state.kind)) coverMenuUntilReady(app, backdrop, visit);
+    else hideBootSplash();
+  }
+  let wasMenu = inMenu(app.state.kind);
+  app.onStateChange((s) => {
+    const isMenu = inMenu(s.kind);
+    if (isMenu && !wasMenu) {
+      showBootSplash("Preparing menu"); // backdrop.show() already ran in the same dispatch: its settle is re-armed
+      coverMenuUntilReady(app, backdrop, visit);
+    } else if (!isMenu && wasMenu) {
+      visit.n++; // a menu visit cut short (race started): its cover is void
+      hideBootSplash();
+    }
+    wasMenu = isMenu;
+  });
 }
 
 async function main(): Promise<void> {
@@ -201,7 +220,7 @@ async function main(): Promise<void> {
   app.setMenuBackdrop(backdrop);
   new MenuUi(app, document.body);
   new SandboxPanel(app, document.body);
-  hideSplashWhenReady(app, backdrop);
+  wireMenuCover(app, backdrop);
 }
 
 main().catch(showError);

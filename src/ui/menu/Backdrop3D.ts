@@ -440,10 +440,10 @@ export class Backdrop3D implements MenuBackdrop {
   private token = 0;
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private bgTimer: ReturnType<typeof setTimeout> | null = null;
-  /** First-scene settle tracking (see whenSettled). */
+  /** First-scene settle tracking (see whenSettled), re-armed each time the menu is entered. */
   private settledDone = false;
   private settledResolve: (() => void) | null = null;
-  private readonly settledPromise: Promise<void>;
+  private settledPromise: Promise<void>;
   private shownFrames = 0;
   private firstFrameAt = 0;
   private frameTotal = 0;
@@ -462,8 +462,9 @@ export class Backdrop3D implements MenuBackdrop {
   }
 
   /**
-   * Resolves once the first backdrop scene is shown and has rendered a few frames (SETTLE_FRAMES and SETTLE_MS after the
-   * first one), so its first-frame shader / pipeline stutter is over. Also resolves when the backdrop is hidden first.
+   * Resolves once the first backdrop scene of this menu visit (boot, or back from a race) is shown and has rendered a
+   * few frames (SETTLE_FRAMES and SETTLE_MS after the first one), so its first-frame shader / pipeline stutter is over.
+   * Also resolves when the backdrop is hidden first. Read it after show() of the visit.
    */
   whenSettled(): Promise<void> {
     return this.settledPromise;
@@ -573,6 +574,13 @@ export class Backdrop3D implements MenuBackdrop {
   }
 
   show(mapId: string): void {
+    if (!this.active && this.settledDone) {
+      // entering the menu again (hide() disposed everything): a new visit settles anew
+      this.settledDone = false;
+      this.shownFrames = 0;
+      this.firstFrameAt = 0;
+      this.settledPromise = new Promise<void>((r) => (this.settledResolve = r));
+    }
     this.active = true;
     this.mapId = mapId;
     const cached = this.cache.get(mapId);

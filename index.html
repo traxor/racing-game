@@ -21,6 +21,7 @@
           linear-gradient(180deg, #0e1624, #070b12);
       }
       #boot-splash.boot-splash--out { opacity: 0; pointer-events: none; transition: opacity 400ms ease; }
+      #boot-splash.boot-splash--gone { display: none; }
       #boot-splash h1 {
         margin: 0; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.02em; line-height: 0.9;
         font-size: clamp(2.6em, 6.5vw, 6.5em); transform: skewX(-6deg); text-align: center;
@@ -60,7 +61,7 @@
       // Last resort if the bundle never runs: do not leave the splash up forever.
       setTimeout(function () {
         var s = document.getElementById("boot-splash");
-        if (s) s.remove();
+        if (s && !window.__bootSplashJs) s.classList.add("boot-splash--gone"); // the bundle owns it once it runs
       }, 40000);
     </script>
     <script type="module" src="/src/main.ts"></script>

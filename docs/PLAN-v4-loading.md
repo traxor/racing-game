@@ -113,6 +113,7 @@ collider) is unsliced (~10-35 ms). Package 7 (worker) is not needed for now: pla
   `main.ts` calls `Backdrop3D.preloadAll()` while the splash is still up. Every other menu map (up to the preset's cap) is
   built with `LOAD_SLICE_MS` and rendered 4 frames in place of the shown scene (only while the splash covers the canvas),
   then parked; the splash bar shows "Loading tracks n / 5". A pick or a hidden splash stops it and the normal background
-  prebuild carries on. Leaving a race still frees everything; the menu then rebuilds in the background as before.
+  prebuild carries on. Leaving a race still frees everything; every return to the menu (after a race, a failed load, a
+  `?map` boot) shows the splash again (`showBootSplash`) and runs the same settle + `preloadAll` under it (~6-8 s).
 - Measured (WebGPU, High, dev): splash gone at ~7.2 s with all five maps built (preload ~4.3 s after the first settle);
   no long task after the splash, none on any map switch, first shows included (were 70-250 ms).
