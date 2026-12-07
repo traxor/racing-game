@@ -50,6 +50,14 @@ export interface HealthState {
   parts: number[];
 }
 
+/** StuckDetector (src/vehicle/stuckDetector.ts): seconds undrivable and still, seconds drivable since, anchor x/z. */
+export interface StuckState {
+  time: number;
+  drivable: number;
+  ax: number;
+  az: number;
+}
+
 export interface CarState {
   /** Chassis root position and rotation (quaternion x, y, z, w). */
   pos: Vec3;
@@ -63,6 +71,8 @@ export interface CarState {
   /** What is mounted (roof / front / rear): plain data, copied on get/set. */
   loadout: Loadout;
   hitCount: number;
+  /** Stuck-hint timer; absent = fresh. */
+  stuck?: StuckState;
 }
 
 /** Largest position distance (m) and velocity difference (m/s) between two states: replay divergence. */

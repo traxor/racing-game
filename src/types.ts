@@ -171,6 +171,8 @@ export interface CarSnapshot {
   /** World Y of the car's up axis: 1 upright, 0 on its side, -1 on its roof. */
   upY: number;
   wheelsGrounded: number;
+  /** The "press R to reset" hint is showing (undrivable and still for TUNING.car.stuck.seconds). */
+  stuckHint: boolean;
   boosting: boolean;
   drifting: boolean;
   /** The roof item id (the pre-loadout single held item), or null. Kept so scenarios can keep reading it. */

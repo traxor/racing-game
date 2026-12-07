@@ -108,6 +108,19 @@ Bots never press drift (`src/ai/Controller.ts`), so the `ai:` and `balance:` num
   not the forward component. The forward component drops by cos β in a slide and jumps back on the exit, which read
   as a boost.
 
+## Recovery: flipped and stuck
+
+- **Flip-back in place:** upside down / on the side (up.y < 0.35) and under 4 m/s for `flipRecoverTime` (1.2 s):
+  `Car.recoverUpright()` puts the car back on its wheels where it is, same heading.
+- **Stuck hint:** when that does not free the car (wedged against a wall, falling back over on a slope, high-centred
+  on a log or ramp edge with the wheels in the air) `vehicle/stuckDetector.ts` counts the time the car is not drivable
+  (up.y < 0.5 or fewer than 3 wheels grounded) without moving more than 1.5 m. After 5 s the HUD shows "STUCK? Press R / Y
+  to reset". Being drivable for 0.5 s in a row clears the timer (a bounce does not); a teleport or respawn resets it,
+  the in-place flip-back does not. Numbers: `TUNING.car.stuck`. Online the server's detector sets `CAR_FLAG_STUCK` and
+  the client shows the hint from the flag (additive, protocol stays v5).
+- **Manual reset, any time:** R / pad Y (`InputState.reset`, rising edge) teleports to the last passed checkpoint. The
+  game never does it by itself. Bots use the same button (`ai/Recovery.ts`).
+
 ## Checks and tools
 
 - **`npm run sim -- handling -v`** (`src/debug/handlingScenarios.ts`, lead-owned) runs per class:

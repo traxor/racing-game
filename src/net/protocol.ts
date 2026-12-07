@@ -210,6 +210,8 @@ export const CAR_FLAG_FIRING = 16;
 export const CAR_FLAG_AIMBACK = 32;
 /** The gatling is overheated (HUD flash). */
 export const CAR_FLAG_OVERHEAT = 64;
+/** The car is stuck (undrivable and still for TUNING.car.stuck.seconds): the owner's HUD shows the reset hint. */
+export const CAR_FLAG_STUCK = 128;
 
 /** Per racer race progress, every snapshot (what the HUD/minimap need continuously). */
 export interface NetRacerLive {

@@ -13,6 +13,9 @@ import {
   tyreLoadFactor,
 } from "../vehicle/driftModel";
 import type { DriftPhaseState, DriftStepInput } from "../vehicle/driftModel";
+import { StuckDetector } from "../vehicle/stuckDetector";
+import type { StuckState } from "../vehicle/CarState";
+import { TUNING } from "../config/tuning";
 import { CarHealth, impactDamage, rampGraceActive, rampGraceHp, stepRampGrace } from "../vehicle/Damage";
 import type { RampGraceState } from "../vehicle/Damage";
 import type { UnitSuite } from "./unitChecks";
@@ -315,6 +318,68 @@ function rampGrace(r: UnitRecorder): void {
   r.ok("CarHealth: a state without the grace fields loads as none", !rampGraceActive(old) && !old.rampTouch);
 }
 
+/** Stuck hint (vehicle/stuckDetector.ts): n ticks of `sample`. */
+function stuckRun(d: StuckDetector, seconds: number, sample: { x: number; z: number; upY: number; wheelsGrounded: number } | ((t: number) => { x: number; z: number; upY: number; wheelsGrounded: number })): void {
+  const n = Math.round(seconds / DT);
+  for (let k = 0; k < n; k++) d.update(DT, typeof sample === "function" ? sample(k * DT) : sample);
+}
+
+function stuckHint(r: UnitRecorder): void {
+  const T = TUNING.car.stuck;
+  const side = { x: 3, z: 4, upY: 0.1, wheelsGrounded: 2 };
+  const up = { x: 3, z: 4, upY: 1, wheelsGrounded: 4 };
+  let d = new StuckDetector(T);
+  stuckRun(d, 4.9, side);
+  r.near("still and on its side: time accumulates", d.stuckTime, 4.9, 0.02);
+  r.ok("no hint at 4.9 s", !d.showHint);
+  stuckRun(d, 0.1 + 2 * DT, side);
+  r.ok("hint at 5 s", d.showHint);
+  stuckRun(d, 0.3, up);
+  r.ok("upright for less than recoveredHold: hint stays", d.showHint);
+  stuckRun(d, T.recoveredHold, up);
+  r.ok("upright for recoveredHold: cleared", !d.showHint && d.stuckTime === 0);
+
+  d = new StuckDetector(T);
+  stuckRun(d, 3, side);
+  stuckRun(d, 3, { ...side, x: 3 + T.moveM + 0.1 });
+  r.ok("moving past moveM restarts the timer", d.stuckTime < 3.1);
+  d = new StuckDetector(T);
+  stuckRun(d, 4, (t) => ({ ...side, x: 3 + 1.2 * (t / 4) }));
+  r.near("drifting less than moveM keeps counting", d.stuckTime, 4, 0.02);
+
+  d = new StuckDetector(T);
+  stuckRun(d, 3, side);
+  stuckRun(d, 0.2, up);
+  stuckRun(d, 2.1, side);
+  r.ok("a 0.2 s bounce onto the wheels does not clear it", d.stuckTime > 5);
+  d = new StuckDetector(T);
+  stuckRun(d, 3, side);
+  stuckRun(d, 0.5 + 2 * DT, up);
+  r.eq("a 0.5 s spell on the wheels clears it", d.stuckTime, 0);
+  d = new StuckDetector(T);
+  stuckRun(d, 10, { ...up, wheelsGrounded: 2 });
+  r.ok("upright with 2 wheels in the air is stuck too", d.showHint);
+  d = new StuckDetector(T);
+  stuckRun(d, 10, up);
+  r.ok("an idle upright car is never stuck", !d.showHint && d.stuckTime === 0);
+
+  // snapshot / restore: identical afterwards; absent state = fresh
+  const script = (t: number) => ({ x: 3, z: 4, upY: t % 1 < 0.3 ? 1 : 0.2, wheelsGrounded: 3 });
+  const a = new StuckDetector(T);
+  stuckRun(a, 2.3, script);
+  const b = new StuckDetector(T);
+  b.restore(JSON.parse(JSON.stringify(a.snapshot())) as StuckState);
+  r.eq("restore reproduces the snapshot", b.snapshot(), a.snapshot());
+  for (let k = 0; k < 600; k++) {
+    const t = 2.3 + k * DT;
+    a.update(DT, script(t));
+    b.update(DT, script(t));
+  }
+  r.eq("... and every later tick", b.snapshot(), a.snapshot());
+  b.restore(undefined);
+  r.eq("restore(undefined) is fresh", b.snapshot(), new StuckDetector(T).snapshot());
+}
+
 export function handlingSuite(): UnitSuite {
   return {
     name: "unit: powerslide model",
@@ -324,6 +389,7 @@ export function handlingSuite(): UnitSuite {
       phases(r);
       loadSensitivity(r);
       rampGrace(r);
+      stuckHint(r);
     },
   };
 }

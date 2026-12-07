@@ -159,6 +159,14 @@ export const TUNING = {
     driftExitMinTime: 0.15, // s: ... after at least this long
     driftExitMaxTime: 1, // s, longest the exit lasts
     flipRecoverTime: 1.2, // s upside down / on the side and nearly still before the car is flipped back
+    // stuck hint (src/vehicle/stuckDetector.ts): HUD "press R to reset" only, the game never resets by itself
+    stuck: {
+      seconds: 5, // s undrivable (see upY / minWheels) and not moving before the hint shows
+      moveM: 1.5, // m from where it got stuck: moving further than this restarts the timer
+      upY: 0.5, // up vector y below this = on the side / roof
+      minWheels: 3, // fewer wheels on the ground than this = not drivable
+      recoveredHold: 0.5, // s drivable in a row before the timer clears (a bounce does not)
+    },
     engineBraking: 3600, // N, coast decel when no pedal is pressed
     holdGain: 7, // 1/s, parking-brake stiffness at very low speed
     limiterGain: 1.1, // 1/s, how hard the speed limiter pulls back towards the limit

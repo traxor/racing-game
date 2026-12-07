@@ -75,6 +75,7 @@ import {
   CAR_FLAG_DRIFTING,
   CAR_FLAG_FIRING,
   CAR_FLAG_OVERHEAT,
+  CAR_FLAG_STUCK,
   CAR_FLAG_WRECKED,
   encodeLoadout,
   encodeShieldLeft,
@@ -1085,6 +1086,7 @@ export class RaceSession implements GameContext {
       maxHealth: view.spec.damage.maxHealth,
       wrecked: view.wrecked,
       wreckRespawnIn: view.wrecked ? view.hp.wreckLeft : 0,
+      stuckHint: view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view) && view.stuckHint,
       waterDepth: view.waterDepth,
       loadout: view.loadout,
       gunLocked: view.gun.locked,
@@ -1222,6 +1224,7 @@ export class RaceSession implements GameContext {
       if (car.drifting) f |= CAR_FLAG_DRIFTING;
       if (car.isBraking) f |= CAR_FLAG_BRAKING;
       if (car.wrecked) f |= CAR_FLAG_WRECKED;
+      if (car.stuckHint && !car.wrecked) f |= CAR_FLAG_STUCK;
       const gun = car.gun;
       const gatling = car.loadout.roof?.id === "gatling";
       if (gatling && gun.firing && !car.wrecked) f |= CAR_FLAG_FIRING;

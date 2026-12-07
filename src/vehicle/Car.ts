@@ -25,6 +25,7 @@ import {
   CAR_FLAG_DRIFTING,
   CAR_FLAG_FIRING,
   CAR_FLAG_OVERHEAT,
+  CAR_FLAG_STUCK,
   CAR_FLAG_WRECKED,
   decodeLoadout,
 } from "../net/protocol";
@@ -48,6 +49,7 @@ import { mountPoints } from "./carBody/profiles";
 import { restHeightOf, wheelAnchorOf } from "./restPose";
 import type { CarModel, WheelParts } from "./CarModel";
 import { ContactShadow } from "./ContactShadow";
+import { StuckDetector } from "./stuckDetector";
 import { hermite3 } from "../net/Interpolator";
 
 export interface CarOptions {
@@ -141,6 +143,10 @@ export class Car {
   readonly spot: Spot;
   private readonly env: CarEnvironment | null;
   private readonly prevVel = new Vector3();
+  /** Stuck-hint timer (offline / server: ticked in postPhysics). */
+  private readonly stuck: StuckDetector;
+  /** Replica: the server's CAR_FLAG_STUCK of the displayed snapshot. */
+  private netStuck = false;
   /** Handling multipliers from part damage, refreshed every tick (Damage.ts handlingMods). */
   readonly mods: DamageMods = neutralMods();
   // strongest chassis contact of the current tick (impact attribution), car-local; cleared in postPhysics
@@ -240,6 +246,7 @@ export class Car {
     this.body.setCollisionCallbackEnabled(true);
     this.collisionObserver = this.body.getCollisionObservable().add((e) => this.onContact(e));
     CAR_BY_BODY.set(this.body, this);
+    this.stuck = new StuckDetector(this.spec.stuck);
     this.cache();
     this.resetRenderHistory();
   }
@@ -264,6 +271,14 @@ export class Car {
   /** Height of the root above the ground at rest (emitters and attachments hang this far below the root). */
   get rideHeight(): number {
     return this.restHeight();
+  }
+
+  /**
+   * Show the "press R to reset" hint: undrivable and still for TUNING.car.stuck.seconds. Offline / server: this car's
+   * detector; online replica: the server's CAR_FLAG_STUCK (the replica's own detector never runs).
+   */
+  get stuckHint(): boolean {
+    return this.stuck.showHint || this.netStuck;
   }
 
   get wheelsGrounded(): number {
@@ -399,6 +414,7 @@ export class Car {
     this.hp.reset();
     handlingMods(this.hp.parts, this.mods);
     this.hp.skipImpact = 2;
+    this.stuck.reset();
     this.cache();
     this.resetRenderHistory();
     this.prevVel.copyFrom(this.velocity);
@@ -441,7 +457,10 @@ export class Car {
     const p = this.root.position;
     // p.y is only a hint of which surface we are on (e.g. under or on a bridge); the pose is
     // found by ray casts from just above it
+    // not a fresh start for the stuck timer: a car that keeps falling back over / stays wedged must still get the hint
+    const stuck = this.stuck.snapshot();
     this.teleport({ position: new Vector3(p.x, p.y - this.restHeight(), p.z), heading }, 0);
+    this.stuck.restore(stuck);
   }
 
   /**
@@ -507,6 +526,7 @@ export class Car {
     this.contactImpulse = 0;
     this.contactCar = null;
     hp.checkWreck();
+    this.stuck.update(dt, { x: this.position.x, z: this.position.z, upY: this.up.y, wheelsGrounded: veh.wheelsGrounded });
   }
 
   /**
@@ -587,6 +607,7 @@ export class Car {
     this.hp.health = s.hp;
     for (let i = 0; i < PART_COUNT; i++) this.hp.parts[i] = s.dm?.[i] ?? 0;
     handlingMods(this.hp.parts, this.mods);
+    this.netStuck = (s.f & CAR_FLAG_STUCK) !== 0;
     const wrecked = (s.f & CAR_FLAG_WRECKED) !== 0;
     if (wrecked) this.hp.wreckLeft = this.hp.wrecked ? Math.max(0, this.hp.wreckLeft - dt) : TUNING.damage.wreckSeconds;
     else this.hp.wreckLeft = 0;
@@ -792,6 +813,7 @@ export class Car {
     this.body.setLinearVelocity(pose.forward.scale(speedMs));
     this.body.setAngularVelocity(Vector3.Zero());
     this.vehicle.resetState();
+    this.stuck.reset();
     this.cache();
     this.resetRenderHistory();
     this.prevVel.copyFrom(this.velocity);
@@ -815,6 +837,7 @@ export class Car {
       hp: this.hp.getState(),
       loadout: cloneLoadout(this.loadout),
       hitCount: this.hitCount,
+      stuck: this.stuck.snapshot(),
     };
   }
 
@@ -837,6 +860,7 @@ export class Car {
     this.contactCar = null;
     this.loadout = cloneLoadout(s.loadout);
     this.hitCount = s.hitCount;
+    this.stuck.restore(s.stuck);
     this.cache();
     this.resetRenderHistory();
     this.prevVel.set(s.prevVel[0], s.prevVel[1], s.prevVel[2]);

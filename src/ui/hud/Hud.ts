@@ -35,6 +35,8 @@ export interface HudState {
   wrecked: boolean;
   /** Seconds until the wreck respawns (sim time). */
   wreckRespawnIn: number;
+  /** Undrivable and still for a while (flipped, wedged, wheels in the air): "press R to reset" hint. */
+  stuckHint: boolean;
   /** Water depth at the car, metres: past TUNING.damage.water.damageDepth the engine floods ("WATER" warning). */
   waterDepth: number;
   /** What is mounted on the car: the roof item (big slot), the front and rear mounts (small slots). */
@@ -243,6 +245,7 @@ export class Hud {
   private readonly damageDiagram: DamageDiagram;
   private readonly wreckBox: Rectangle;
   private readonly wreckSub: TextBlock;
+  private readonly stuckBox: Rectangle;
   private readonly waterBox: Rectangle;
   private readonly waterGlow: Rectangle;
   private lastHealth = -1;
@@ -649,6 +652,15 @@ export class Hud {
     this.incomingText = text("MISSILE", 72, { h: C, top: 0, italic: true, weight: "800", color: "#ff3b2e", width: "700px", height: "90px" });
     this.incomingBox.addControl(this.incomingText);
 
+    // stuck hint: small text above the bottom centre (manual reset; the game never does it by itself)
+    this.stuckBox = box(760, 56);
+    this.stuckBox.horizontalAlignment = C;
+    this.stuckBox.verticalAlignment = BOT;
+    this.stuckBox.top = "-120px";
+    this.stuckBox.isVisible = false;
+    adt.addControl(this.stuckBox);
+    this.stuckBox.addControl(text("STUCK?  Press R / Y to reset", 40, { h: C, top: 0, italic: true, weight: "800", color: WHITE, width: "760px", height: "56px" }));
+
     // boundary proximity: red edge glow (two nested borders)
     const glow = (thickness: number): Rectangle => {
       const r = new Rectangle();
@@ -864,6 +876,9 @@ export class Hud {
         this.wreckSub.text = sub;
       }
     }
+
+    const stuckShown = s.stuckHint && !s.wrecked;
+    if (stuckShown !== this.stuckBox.isVisible) this.stuckBox.isVisible = stuckShown;
 
     // water warning
     const flooding = !s.wrecked && s.waterDepth > TUNING.damage.water.damageDepth;

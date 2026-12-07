@@ -83,6 +83,7 @@ function carSnapshot(c: Car): CarSnapshot {
     driftPhase: c.driftPhase,
     upY: c.up.y,
     wheelsGrounded: c.wheelsGrounded,
+    stuckHint: c.stuckHint,
     wheelsOffRoad: c.wheelsOffRoad,
     offRoad: c.offRoad,
     boosting: c.boosting,

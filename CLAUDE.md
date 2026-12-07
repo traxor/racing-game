@@ -83,7 +83,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
 - **Damage:** HP pool (crashes, missiles, deep water) plus per-part damage (4 wheels, front, rear, engine:
   `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. 0 HP or a destroyed engine wrecks the car;
-  it respawns repaired at the last checkpoint after 2.5 s.
+  it respawns repaired at the last checkpoint after 2.5 s. A flipped car is turned back in place after 1.2 s; one that
+  stays undrivable and still for 5 s (wedged, beached, wheels in the air) gets a "STUCK? Press R / Y to reset" HUD hint
+  (`vehicle/stuckDetector.ts`, `TUNING.car.stuck`; online: `CAR_FLAG_STUCK`, additive, protocol stays v5). The game never
+  resets the player by itself; R / pad Y resets to the last checkpoint at any time. `npm run sim` checks it (`stuck:`).
 - **Handling (`docs/HANDLING.md`):** a controllable powerslide (`vehicle/driftModel.ts`): holding the steer keeps the
   nose rotating at a capped rate up to a per-class angle while the path keeps its momentum; sliding friction costs
   speed by the angle; counter-steer shrinks it, held opposite steer swaps sides, clean exit along the nose. Grip feel: steering return speed, cornering scrub, tyre load
