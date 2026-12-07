@@ -5,6 +5,7 @@ import { TUNING } from "../config/tuning";
 import type { BoostPad } from "../pickups/BoostPad";
 import type { PickupBox } from "../pickups/PickupBox";
 import type { TrackLayout } from "../track/TrackLayout";
+import { placementHeight } from "../track/roadLevel";
 import type { BotDebug } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
 import type {
@@ -151,7 +152,9 @@ export function createDebugApi(host: DebugHost): DebugApi {
   };
   const teleportCar: DebugApi["teleportCar"] = (i, x, z, heading, speedMs = 0, keepRaceState = false) => {
     car(i);
-    host.teleportCar(i, { position: new Vector3(x, host.track.heightAt(x, z), z), heading }, speedMs, keepRaceState);
+    // the road level that runs along `heading` (at a crossover: the street under the deck when facing along it)
+    const y = placementHeight(host.track, x, z, heading);
+    host.teleportCar(i, { position: new Vector3(x, y, z), heading }, speedMs, keepRaceState);
   };
 
   return {

@@ -34,6 +34,7 @@ import {
   rampTopHeight,
 } from "../track/rampFlight";
 import { Track } from "../track/Track";
+import { placementHeight } from "../track/roadLevel";
 import { waterDepthAt } from "../vehicle/Car";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import { restHeightOf } from "../vehicle/restPose";
@@ -473,6 +474,44 @@ function rampGaps(r: UnitRecorder): void {
   r.near("airborne just over the bed: the bed counts", waterDepthAt(-1.5, -3.5, -3.0, false, 0.8), 2, 1e-12);
 }
 
+/** placementHeight (debug teleport) at every self-crossing: facing along the lower road gives the lower road, facing
+ *  along the deck gives the deck (heightAt alone always gives the deck). */
+async function crossoverPlacement(r: UnitRecorder, ctx: UnitContext): Promise<void> {
+  for (const map of ALL_MAPS) {
+    const scene = new Scene(ctx.engine);
+    try {
+      await initPhysics(scene, ctx.wasmBinary);
+      const track = new Track(scene, map, { lite: true });
+      const wp = track.waypoints;
+      const n = wp.length;
+      const head = (i: number): number => {
+        const q = wp[(i + 1) % n]!;
+        return Math.atan2(q.x - wp[i]!.x, q.z - wp[i]!.z);
+      };
+      // one pair per crossing: the lower waypoint closest (2D) under a deck at least 4 m above it
+      let pair: [number, number] | null = null;
+      let pairD = 3;
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++) {
+          if (wp[j]!.y - wp[i]!.y < 4) continue;
+          const d = Math.hypot(wp[j]!.x - wp[i]!.x, wp[j]!.z - wp[i]!.z);
+          if (d < pairD) {
+            pairD = d;
+            pair = [i, j];
+          }
+        }
+      if (!pair) continue;
+      const [lo, hi] = pair;
+      const p = wp[lo]!;
+      r.near(`${map.id}: teleport along the lower road lands on it`, placementHeight(track, p.x, p.z, head(lo)), p.y, 0.3);
+      r.near(`${map.id}: teleport along the deck lands on the deck`, placementHeight(track, p.x, p.z, head(hi)), track.heightAt(p.x, p.z), 0.01);
+      r.ok(`${map.id}: heightAt there is the deck`, track.heightAt(p.x, p.z) - p.y > 3, (track.heightAt(p.x, p.z) - p.y).toFixed(2), "> 3");
+    } finally {
+      scene.dispose();
+    }
+  }
+}
+
 export function mapSuites(): UnitSuite[] {
   return [
     { name: "unit: road DSL widths", run: roadDslWidths },
@@ -485,5 +524,6 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: ramp air box speed bands", run: airBoxBands },
     { name: "unit: ramp landing zones", run: (r) => ALL_MAPS.forEach((m) => rampZones(r, m)) },
     { name: "unit: ramp heights and colliders", run: rampHeights },
+    { name: "unit: teleport height at road crossovers", run: crossoverPlacement },
   ];
 }

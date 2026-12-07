@@ -383,11 +383,11 @@ export function lampGlowTemplate(): Soup {
   };
   // cone: apex at the lens, two rings down to the ground
   const cone: [number, number, number][] = [
-    [0.5, 1.2, 0.035],
-    [0.97, 2.8, 0.0],
+    [0.5, 1.0, 0.018],
+    [0.97, 2.4, 0.0],
   ];
   let base = s.pos.length / 3;
-  pushV(0, cy, LAMP_REACH, 0.07);
+  pushV(0, cy, LAMP_REACH, 0.04);
   for (const [f, r, a] of cone)
     for (let k = 0; k < sides; k++) {
       const t = (k / sides) * Math.PI * 2;
@@ -398,16 +398,16 @@ export function lampGlowTemplate(): Soup {
     s.idx.push(base, ring(0, k), ring(0, k + 1));
     s.idx.push(ring(0, k), ring(1, k), ring(1, k + 1), ring(0, k), ring(1, k + 1), ring(0, k + 1));
   }
-  // halo discs: centre alpha 0.5, mid ring 0.16 at r = 0.8, edge 0 at r = 2.1
+  // halo discs: centre alpha 0.4, mid ring 0.08 at r = 0.55, edge 0 at r = 1.4 (WP7: was 0.5 / 0.16 at 0.8 / 2.1, read as fog puffs)
   for (let plane = 0; plane < 3; plane++) {
     const yaw = (plane / 3) * Math.PI;
     const ux = Math.cos(yaw);
     const uz = -Math.sin(yaw);
     base = s.pos.length / 3;
-    pushV(0, cy, LAMP_REACH, 0.5);
+    pushV(0, cy, LAMP_REACH, 0.4);
     for (const [r, a] of [
-      [0.8, 0.16],
-      [2.1, 0.0],
+      [0.55, 0.08],
+      [1.4, 0.0],
     ] as [number, number][])
       for (let k = 0; k < sides; k++) {
         const t = (k / sides) * Math.PI * 2;

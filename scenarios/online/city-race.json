@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "name": "city-race",
+  "description": "An online race on a city map (Skyline Loop, night): one idle client on a 60 ms one-way link (parked on the grid: a 60 km/h autopilot client in front of the bots sometimes kept one of them behind it for the whole run, an AI follow limitation in the narrow streets, not a network effect) plus three server-side AI bots run off the boulevard, past the diagonal avenue and through the first city corners. The server keeps its 60 Hz without gaps with the city's building colliders, the client gets a full snapshot stream and its replica of the bots matches the server pose, and the bots pass checkpoints without wrecking.",
+  "mode": "online",
+  "map": "skyline-loop",
+  "laps": 2,
+  "racers": [
+    {
+      "name": "Client",
+      "driver": "idle",
+      "link": {
+        "lagMs": 60,
+        "jitterMs": 10
+      }
+    },
+    { "name": "Bot A", "driver": "ai", "difficulty": "hard" },
+    { "name": "Bot B", "driver": "ai", "difficulty": "hard" },
+    { "name": "Bot C", "driver": "ai", "difficulty": "hard" }
+  ],
+  "duration": 36,
+  "steps": [],
+  "checks": [
+    { "name": "client stays parked on the grid", "at": "end", "path": "racers.0.speedKmh", "op": "<", "value": 5 },
+    { "name": "bot 2 not wrecked", "at": "end", "path": "racers.2.wrecked", "op": "==", "value": false },
+    {
+      "name": "bot 1 passed a city checkpoint",
+      "at": "end",
+      "path": "racers.1.nextCheckpoint",
+      "op": ">=",
+      "value": 2
+    },
+    {
+      "name": "bot 2 passed a city checkpoint",
+      "at": "end",
+      "path": "racers.2.nextCheckpoint",
+      "op": ">=",
+      "value": 2
+    },
+    {
+      "name": "bot 3 passed a city checkpoint",
+      "at": "end",
+      "path": "racers.3.nextCheckpoint",
+      "op": ">=",
+      "value": 2
+    },
+    { "name": "bot 1 not wrecked", "at": "end", "path": "racers.1.wrecked", "op": "==", "value": false },
+    { "name": "bot 3 not wrecked", "at": "end", "path": "racers.3.wrecked", "op": "==", "value": false },
+    { "name": "replica error small (m)", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 4] },
+    { "name": "snapshot rate", "at": "end", "path": "net.0.snapshotsPerSec", "op": ">=", "value": 25 },
+    { "name": "not kicked", "at": "end", "path": "net.0.kicked", "op": "==", "value": false },
+    { "name": "server skipped at most 2 ticks", "at": "end", "path": "server.tickGaps", "op": "<=", "value": 2 }
+  ]
+}

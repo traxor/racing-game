@@ -906,7 +906,7 @@ export async function buildCity(
       if (hub) {
         hub.level = n;
         if (lensCoolMat) lensCoolMat.emissiveIntensity = 0.15 + 5.5 * n;
-        for (const m of nightMats.glow) m.alpha = 0.45 * n; // soft: brighter halos read as smoke puffs under bloom
+        for (const m of nightMats.glow) m.alpha = 0.3 * n; // soft: brighter halos read as smoke puffs under bloom (WP7: 0.45 looked heavy)
         for (const m of nightMats.signals) m.emissiveIntensity = 4 * n;
         for (const m of nightMats.neon) m.emissiveIntensity = 6 * n;
       }

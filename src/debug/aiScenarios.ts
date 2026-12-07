@@ -68,6 +68,9 @@ const STRAIGHT_KAPPA = 0.0005;
 const MAX_STEER_FLIPS_PER_S = 2;
 const MIN_PARTIAL_THROTTLE_SHARE = 0.1;
 const MAX_EXPERT_LAP_SPREAD = 0.02;
+/** Laps vary: per difficulty and map, the largest lap-2/lap-3 spread over the seeds (WP7: one random spread can land
+ *  arbitrarily close to 0, as medium test-oval seed 0 did at < 0.001%; the smallest per-map maximum measured is 0.15%). */
+const MIN_MAX_LAP_SPREAD = 0.0005;
 /** Overtakes per race: the mean over the grid seeds of a map, and the least any single race may have. */
 const MIN_OVERTAKES_MEAN = 4;
 const MIN_OVERTAKES_RACE = 2;
@@ -890,6 +893,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: pack determinism",
   "perf: bot cost (8 bots, pinewood-ridge, 20 s)",
   "perf: bot cost with every item kind active (8 bots, pinewood-ridge, 20 s)",
+  "perf: bot cost with every item kind active (8 bots, skyline-loop, 20 s)",
 ];
 
 const f = (x: number, n = 2): string => x.toFixed(n);
@@ -1037,7 +1041,8 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     for (const diff of BOT_DIFFICULTIES) {
       let totalMistakes = 0;
       let corners = 0;
-      for (const map of MAPS)
+      for (const map of MAPS) {
+        let maxSpread = 0;
         for (const seed of SEEDS) {
           const r = await get("striker", map, diff, seed, true); // combat on: boxes, pads, fire
           const tag = `${diff} ${map} seed ${seed}`;
@@ -1065,9 +1070,12 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
             1,
           );
           const spread = lapSpread(r);
-          rec.ok(`${tag}: lap-to-lap spread > 0`, spread > 0, f(spread * 100, 3) + "%", "> 0");
+          rec.ok(`${tag}: laps 2 and 3 finished`, spread >= 0, f(spread * 100, 3) + "%", ">= 0");
+          maxSpread = Math.max(maxSpread, spread);
           if (diff === "expert") rec.range(`${tag}: lap-to-lap spread (expert)`, spread, 0, MAX_EXPERT_LAP_SPREAD);
         }
+        rec.range(`${diff} ${map}: largest lap-to-lap spread over the seeds`, maxSpread, MIN_MAX_LAP_SPREAD, 1);
+      }
       table.push(
         `  ${diff.padEnd(7)} mistakes over ${corners} planned corners (3 maps x ${SEEDS.length} seeds x 3 laps): ${totalMistakes}`,
       );
@@ -1458,6 +1466,16 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     );
     rec.range("mean ms per bot per tick with every item (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
     // the whole sim tick (physics, hazards, bots) stays inside the 60 Hz budget (16.7 ms) with room to spare
+    rec.range("whole sim tick, mean ms (budget 16.7 at 60 Hz)", r.tickMs, 0, 16.7, 2);
+  });
+
+  // the night city map: building box colliders, bridge parapets and the obstacle grid on top of every item kind
+  await guard("perf: bot cost with every item kind active (8 bots, skyline-loop, 20 s)", async (rec) => {
+    const r = await packPerf(ctx, "skyline-loop", 20, "all");
+    table.push(
+      `  bot cost with every item (gatlings, 10 hazards, 3 barriers; ${r.bots} bots, skyline-loop, ${r.ticks} ticks): mean ${f(r.meanMs, 4)} ms  p99 ${f(r.p99Ms, 4)} ms  max ${f(r.maxMs, 4)} ms per bot per tick, whole sim tick ${f(r.tickMs, 2)} ms mean (target <= ${PERF_TARGET_MS}; fails above ${PERF_FAIL_MS} mean)`,
+    );
+    rec.range("mean ms per bot per tick with every item (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
     rec.range("whole sim tick, mean ms (budget 16.7 at 60 Hz)", r.tickMs, 0, 16.7, 2);
   });
 
