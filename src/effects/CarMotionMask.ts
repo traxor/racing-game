@@ -136,6 +136,7 @@ export class CarMotionMask {
   private silhouettes: Silhouette[] = [];
   private readonly shadowMatrix = Matrix.Identity();
   private readonly beforeRender: Observer<number> | null;
+  private readonly afterRender: Observer<number> | null;
   private readonly resizeObs: Observer<AbstractEngine> | null;
 
   constructor(
@@ -173,6 +174,11 @@ export class CarMotionMask {
     this.blobMaterial = b;
     scene.customRenderTargets.push(this.texture);
     this.beforeRender = this.texture.onBeforeRenderObservable.add(() => this.updateSilhouettes());
+    // The silhouettes are instances of the real car meshes. Left enabled after the mask pass, they were drawn in the
+    // main pass too (with the car paint, flattened on the ground: a ghost car beside the player on WebGL), because
+    // instances are drawn in their source mesh's batch and alwaysSelectAsActiveMesh skips the layer check. They are
+    // enabled only for the mask render: the object renderer notifies onBeforeRender before it picks its meshes.
+    this.afterRender = this.texture.onAfterRenderObservable.add(() => this.hideSilhouettes());
     CarMotionMask.active = this;
   }
 
@@ -196,6 +202,7 @@ export class CarMotionMask {
           inst.isPickable = false;
           inst.alwaysSelectAsActiveMesh = true;
           inst.setParent(null);
+          inst.setEnabled(false); // enabled only around the mask render (updateSilhouettes / hideSilhouettes)
           sil.instances.push({ source: mesh, inst, world: new Matrix() });
           list.push(inst);
         }
@@ -253,6 +260,11 @@ export class CarMotionMask {
     }
   }
 
+  /** After each mask render: the silhouettes must never be enabled during the main pass. */
+  private hideSilhouettes(): void {
+    for (const sil of this.silhouettes) for (const { inst } of sil.instances) inst.setEnabled(false);
+  }
+
   private clear(): void {
     for (const mesh of this.overridden) if (!mesh.isDisposed()) this.texture.setMaterialForRendering(mesh, undefined);
     this.overridden = [];
@@ -264,6 +276,7 @@ export class CarMotionMask {
   dispose(): void {
     if (CarMotionMask.active === this) CarMotionMask.active = null;
     if (this.beforeRender) this.texture.onBeforeRenderObservable.remove(this.beforeRender);
+    if (this.afterRender) this.texture.onAfterRenderObservable.remove(this.afterRender);
     if (this.resizeObs) this.scene.getEngine().onResizeObservable.remove(this.resizeObs);
     this.clear();
     const i = this.scene.customRenderTargets.indexOf(this.texture);

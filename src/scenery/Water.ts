@@ -130,7 +130,9 @@ fn wFbm(p: vec2f) -> f32 { return 0.5*wNoise(p)+0.25*wNoise(p*2.03+17.1)+0.125*w
 `;
 
 // wParams: x = time (s), y = mirror distortion, z = foam depth band (m), w = fine normal strength
-// wScreen: x,y = render size (px)
+// wScreen: x,y = render size (px); wViewZ: the view matrix z row (view-space z = dot(xyz, posW) + w). GLSL uses it
+// instead of Babylon's `view`: without uniform buffers (Babylon turns them off by user agent, e.g. on macOS WebKit) the
+// PBR fragment shader declares `view` only with PREPASS, so presets without SSAO failed to compile the water.
 // wDeep: rgb = deep colour (linear), w = absorption per metre; wShallow: rgb = shallow tint
 const GLSL_MAIN = `
 #ifdef WATER_PLUGIN
@@ -157,7 +159,7 @@ float wMirrorW = 0.0;
   #ifdef WATER_DEPTH
   ivec2 wDims = textureSize(wDepthTex, 0);
   float wZb = texelFetch(wDepthTex, ivec2(gl_FragCoord.xy / wScreen.xy * vec2(wDims)), 0).r;
-  float wZw = (view * vec4(vPositionW, 1.0)).z;
+  float wZw = dot(wViewZ.xyz, vPositionW) + wViewZ.w;
   if (wZb > 0.0) {
     wRay = max(wZb - wZw, 0.0) * wDist / max(wZw, 0.1);
     wVert = wRay * abs(wVr.y);
@@ -336,13 +338,15 @@ class WaterPlugin extends MaterialPluginBase {
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string; fragment: string } {
-    const decl = "#ifdef WATER_PLUGIN\nuniform vec4 wParams;\nuniform vec4 wScreen;\nuniform vec4 wDeep;\nuniform vec4 wShallow;\n#endif";
+    const decl =
+      "#ifdef WATER_PLUGIN\nuniform vec4 wParams;\nuniform vec4 wScreen;\nuniform vec4 wDeep;\nuniform vec4 wShallow;\nuniform vec4 wViewZ;\n#endif";
     return {
       ubo: [
         { name: "wParams", size: 4, type: "vec4" },
         { name: "wScreen", size: 4, type: "vec4" },
         { name: "wDeep", size: 4, type: "vec4" },
         { name: "wShallow", size: 4, type: "vec4" },
+        { name: "wViewZ", size: 4, type: "vec4" },
       ],
       vertex: decl,
       fragment: decl,
@@ -357,6 +361,8 @@ class WaterPlugin extends MaterialPluginBase {
     uniformBuffer.updateFloat4("wScreen", this.screenW, this.screenH, 0, 0);
     uniformBuffer.updateFloat4("wDeep", DEEP[0], DEEP[1], DEEP[2], ABSORPTION);
     uniformBuffer.updateFloat4("wShallow", SHALLOW[0], SHALLOW[1], SHALLOW[2], 0);
+    const vm = this.scene.getViewMatrix().m; // z row of the current pass's view (Babylon matrices: z = x*m2 + y*m6 + z*m10 + m14)
+    uniformBuffer.updateFloat4("wViewZ", vm[2], vm[6], vm[10], vm[14]);
     uniformBuffer.setTexture("wNormTex", this.inputs.normal);
     if (this.inputs.mirror) uniformBuffer.setTexture("wMirrorTex", this.inputs.mirror);
     const dm = this.inputs.depth?.getDepthMap();
@@ -439,7 +445,9 @@ export function createWater(
   let mirror: MirrorTexture | null = null;
   if (graphics.waterQuality === "high") {
     try {
-      const type = engine.getCaps().textureHalfFloatRender ? Constants.TEXTURETYPE_HALF_FLOAT : Constants.TEXTURETYPE_UNSIGNED_BYTE;
+      const type = engine.getCaps().textureHalfFloatRender
+        ? Constants.TEXTURETYPE_HALF_FLOAT
+        : Constants.TEXTURETYPE_UNSIGNED_BYTE;
       const ratio = WATER_REFLECTION_RATIO[graphics.preset];
       mirror = new MirrorTexture("waterMirror", { ratio }, scene, false, type, Texture.BILINEAR_SAMPLINGMODE, true);
       mirror.mirrorPlane = new Plane(0, -1, 0, waterLevel);
@@ -505,7 +513,9 @@ function setupMirrorList(
   // and the ground below the water is removed geometrically: a copy of the terrain without the triangles that
   // lie fully under the water, and the rest raised to the water level. It shares the terrain material, is only
   // visible during the mirror pass, and replaces the real terrain in the mirror list.
-  const proxies = terrainMeshes.map((t) => buildMirrorTerrain(scene, t, waterLevel)).filter((m): m is Mesh => m !== null);
+  const proxies = terrainMeshes
+    .map((t) => buildMirrorTerrain(scene, t, waterLevel))
+    .filter((m): m is Mesh => m !== null);
   const fixed = new Set<AbstractMesh>(reflectable);
   const proxySet = new Set<AbstractMesh>(proxies);
   const before = mirror.onBeforeRenderObservable.add(() => {
