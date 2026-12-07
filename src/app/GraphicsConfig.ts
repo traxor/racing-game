@@ -45,6 +45,9 @@ export interface GraphicsConfig {
   renderScale: number;
   /** Texture filtering (anisotropy) and generated atlas resolution. */
   textureQuality: TextureQuality;
+  /** Night maps only (theme.night): real spot lights for the headlights of the cars nearest the camera, 0..4 (the
+   *  player car first). The rest show emissive lenses and a fake light pool. See NIGHT_LIGHT_SLOTS. */
+  nightCarLights: number;
   /** Post-processing pipeline at all (debug ?off=post). */
   post: boolean;
 }
@@ -53,22 +56,22 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
   low: {
     preset: "low", shadows: "low", antiAliasing: "fxaa", ssao: false, reflections: "low", waterQuality: "low",
     bloom: false, motionBlur: false, lightShafts: false, atmosphere: false, gpuParticles: false, skidMarks: false,
-    foliageDensity: 0.35, grassDensity: 0, drawDistance: 0.6, renderScale: 0.7, textureQuality: "low", post: true,
+    foliageDensity: 0.35, grassDensity: 0, drawDistance: 0.6, renderScale: 0.7, textureQuality: "low", nightCarLights: 0, post: true,
   },
   medium: {
     preset: "medium", shadows: "medium", antiAliasing: "fxaa", ssao: false, reflections: "medium", waterQuality: "low",
     bloom: true, motionBlur: false, lightShafts: false, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 0.7, grassDensity: 0.5, drawDistance: 0.85, renderScale: 1, textureQuality: "high", post: true,
+    foliageDensity: 0.7, grassDensity: 0.5, drawDistance: 0.85, renderScale: 1, textureQuality: "high", nightCarLights: 2, post: true,
   },
   high: {
     preset: "high", shadows: "high", antiAliasing: "taa", ssao: true, reflections: "medium", waterQuality: "high",
     bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 1, grassDensity: 1, drawDistance: 1, renderScale: 1, textureQuality: "high", post: true,
+    foliageDensity: 1, grassDensity: 1, drawDistance: 1, renderScale: 1, textureQuality: "high", nightCarLights: 3, post: true,
   },
   ultra: {
     preset: "ultra", shadows: "ultra", antiAliasing: "taa", ssao: true, reflections: "high", waterQuality: "high",
     bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 1.4, grassDensity: 1.4, drawDistance: 1.3, renderScale: 1, textureQuality: "high", post: true,
+    foliageDensity: 1.4, grassDensity: 1.4, drawDistance: 1.3, renderScale: 1, textureQuality: "high", nightCarLights: 3, post: true,
   },
 };
 
@@ -87,6 +90,7 @@ export const GRAPHICS_RANGES = {
   grassDensity: [0, 1.5],
   drawDistance: [0.5, 1.5],
   renderScale: [0.5, 1],
+  nightCarLights: [0, 4],
 } as const satisfies Partial<Record<keyof GraphicsConfig, readonly [number, number]>>;
 
 export interface ShadowSettings {
@@ -114,6 +118,16 @@ export const WATER_REFLECTION_RATIO: Record<GraphicsPreset, number> = { low: 0.2
 /** Texture anisotropy per textureQuality. */
 export const ANISOTROPY: Record<TextureQuality, number> = { low: 2, high: 8 };
 
+/**
+ * Night maps: real (unshadowed) lights besides the moon (sun) and the fill, shared by the car headlight spots and the
+ * effect point lights (explosions, muzzle flashes, missile exhaust). The cap is WebGPU's 12 uniform buffers per shader
+ * stage: every PBR material already binds uniforms, internals, scene, mesh, cascades0 and one buffer per light, so 5
+ * slots + sun + fill = 12. Clustered lights (one buffer for many lights) were ruled out: they add a varying to every PBR
+ * material, and the kerb / line / wheel-rim materials already use all 16 on high/ultra (frame goes black).
+ * Effect lights = max(1, NIGHT_LIGHT_SLOTS - nightCarLights), at most 4; the low preset keeps only the one day light.
+ */
+export const NIGHT_LIGHT_SLOTS = 5;
+
 /** Debug URL flags (?off=ssao,bloom,...) turn individual features off on top of everything. */
 export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): GraphicsConfig {
   const out: GraphicsConfig = { ...cfg };
@@ -132,6 +146,7 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
     } else if (key === "grass" || key === "grassDensity") out.grassDensity = 0;
     else if (key === "textureQuality" || key === "textures") out.textureQuality = "low";
     else if (key === "renderScale" || key === "fsr") out.renderScale = 1;
+    else if (key === "nightCarLights" || key === "carLights") out.nightCarLights = 0;
     else if (key in out && typeof (out as unknown as Record<string, unknown>)[key] === "boolean") {
       (out as unknown as Record<string, boolean>)[key] = false;
     }
@@ -143,5 +158,5 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
 export const HEADLESS_GRAPHICS: GraphicsConfig = {
   ...GRAPHICS_PRESETS.low,
   shadows: "off", bloom: false, gpuParticles: false, foliageDensity: 0, grassDensity: 0, post: false,
-  renderScale: 1, skidMarks: false,
+  renderScale: 1, skidMarks: false, nightCarLights: 0,
 };

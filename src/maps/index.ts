@@ -1,5 +1,6 @@
 // Map registry. Add new maps here; ids are stable (used in URLs and saved settings).
 import { CITY_TEST } from "./cityTest";
+import { CITY_TEST_NIGHT } from "./cityTestNight";
 import { PINEWOOD_RIDGE, PINEWOOD_ROAD_SPEC } from "./pinewoodRidge";
 import { SUNSET_CANYON, SUNSET_CANYON_ROAD_SPEC } from "./sunsetCanyon";
 import { TEST_OVAL } from "./testOval";
@@ -15,7 +16,7 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
 };
 
 /** Development maps: loadable (`?map=<id>`, tests, sandbox files) but not listed in the menus. */
-export const DEV_MAPS: readonly MapDefinition[] = [CITY_TEST];
+export const DEV_MAPS: readonly MapDefinition[] = [CITY_TEST, CITY_TEST_NIGHT];
 
 /** Every registered map, menu and dev. Lookups by id search this; menus list MAPS only. */
 export const ALL_MAPS: readonly MapDefinition[] = [...MAPS, ...DEV_MAPS];
