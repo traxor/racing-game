@@ -13,6 +13,8 @@ import { PostProcess } from "@babylonjs/core/PostProcesses/postProcess";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
 import { DepthRenderer } from "@babylonjs/core/Rendering/depthRenderer";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
@@ -123,6 +125,29 @@ export function atmosphereFogColor(theme: EnvironmentTheme): Color3 {
   return new Color3(mix(0), mix(1), mix(2));
 }
 
+/** Low plants and ground clutter (alpha-tested, tiny, thin instances named `<kind>_...`): not worth a depth draw.
+ *  The ground behind them gives the depth. */
+const DEPTH_SKIP = /^(grass|flowers|fern|scrub|pebbles)/;
+
+/**
+ * Leaves the low plants out of a depth map. Filters the camera's frustum-culled active meshes (the map's default list)
+ * with getCustomRenderList: a renderListPredicate would build the list from every scene mesh and skip frustum culling,
+ * drawing everything behind the camera too. Infinite-distance meshes (sky) are skipped by the DepthRenderer itself.
+ * Used by Atmosphere's depth map and Water's own one (when atmosphere is off).
+ */
+export function skipLowPlantsInDepth(map: RenderTargetTexture): void {
+  const out: AbstractMesh[] = [];
+  map.getCustomRenderList = (_layer, list, length) => {
+    out.length = 0;
+    if (!list) return null;
+    for (let i = 0; i < length; i++) {
+      const m = list[i]!;
+      if (!DEPTH_SKIP.test(m.name)) out.push(m as AbstractMesh);
+    }
+    return out;
+  };
+}
+
 export class Atmosphere {
   readonly postProcess: PostProcess;
   private readonly depth: DepthRenderer;
@@ -154,6 +179,7 @@ export class Atmosphere {
     // enableDepthRenderer: the pipeline's depth of field (backdrop) calls that for the same camera and
     // expects a normalised depth.
     this.depth = new DepthRenderer(scene, Constants.TEXTURETYPE_HALF_FLOAT, camera, false, Texture.NEAREST_SAMPLINGMODE, true, "atmosphereDepth");
+    skipLowPlantsInDepth(this.depth.getDepthMap());
     this.depth.useOnlyInActiveCamera = false; // rendered every frame, from the camera set on the depth map
     this.depthKey = `atmosphere_${camera.uniqueId}`;
     (scene as unknown as { _depthRenderer: Record<string, DepthRenderer> })._depthRenderer ??= {};

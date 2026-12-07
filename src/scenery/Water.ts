@@ -8,9 +8,17 @@
 //    at the screen position distorted by the normal.
 // No new varyings: everything is derived from vPositionW / the fragment coordinate / scene uniforms.
 //
-// The depth map is the shared scene DepthRenderer (view-space z, sky cleared to 0) that Atmosphere also uses:
-// both must call `enableDepthRenderer(camera, false, false, undefined, true)` so they get the same instance.
-// Alpha-blended meshes (the water itself) are not drawn into it. Reading it by texel needs no sampler.
+// The depth map (view-space z, sky cleared to 0) is Atmosphere's DepthRenderer when atmosphere is on (both store
+// camera-space z; found in scene._depthRenderer under `atmosphere_<camera id>`, resolved every frame because
+// Atmosphere is created after the track). Only without atmosphere (or when it failed) Water enables its own
+// `enableDepthRenderer(camera, false, false, undefined, true)`, and drops it again once Atmosphere appears.
+// Neither is disposed here when shared. Both skip the low plants (see skipLowPlantsInDepth). Alpha-blended meshes
+// (the water itself) are not drawn into it. Reading it by texel needs no sampler.
+//
+// The planar mirror is the expensive part (CPU: one draw per scenery chunk mesh). It is limited to what a lake
+// can show: a WetMap (coarse cells over the real water vertices, not the 1500 m bbox of the water mesh) decides
+// which scenery goes in (far impostors within 200 m of water, near LODs only within 40-60 m), the mirror is only
+// rendered while a wet cell is inside the camera frustum, and every 2nd frame below the ultra preset.
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
@@ -36,7 +44,8 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { WATER_REFLECTION_RATIO } from "../app/GraphicsConfig";
-import type { GraphicsConfig } from "../app/GraphicsConfig";
+import type { GraphicsConfig, GraphicsPreset } from "../app/GraphicsConfig";
+import { skipLowPlantsInDepth } from "../effects/Atmosphere";
 import { makeRng } from "./MeshData";
 
 // ------------------------------------------------------------------------------------------------ ripples
@@ -267,7 +276,10 @@ positionUpdated.y = positionUpdated.y + wWaves(positionUpdated.xz, uniforms.wPar
 interface WaterPluginInputs {
   normal: BaseTexture;
   mirror: RenderTargetTexture | null;
-  depth: DepthRenderer | null;
+  /** The current depth renderer (shared with Atmosphere, Water's own, or none). */
+  getDepth: () => DepthRenderer | null;
+  /** Whether the mirror should be rendered this frame (the lake is in view). Null: always. */
+  mirrorWanted: (() => boolean) | null;
 }
 
 class WaterPlugin extends MaterialPluginBase {
@@ -298,13 +310,13 @@ class WaterPlugin extends MaterialPluginBase {
     const d = defines as unknown as Record<string, unknown>;
     d.WATER_PLUGIN = true;
     d.WATER_MIRROR = this.inputs.mirror !== null;
-    d.WATER_DEPTH = this.inputs.depth !== null;
+    d.WATER_DEPTH = this.inputs.getDepth() !== null;
   }
 
   private textures(): BaseTexture[] {
     const out: BaseTexture[] = [this.inputs.normal];
     if (this.inputs.mirror) out.push(this.inputs.mirror);
-    const dm = this.inputs.depth?.getDepthMap();
+    const dm = this.inputs.getDepth()?.getDepthMap();
     if (dm) out.push(dm);
     return out;
   }
@@ -328,13 +340,14 @@ class WaterPlugin extends MaterialPluginBase {
   }
 
   override fillRenderTargetTextures(renderTargets: SmartArray<RenderTargetTexture>): void {
-    if (this.inputs.mirror) renderTargets.push(this.inputs.mirror);
+    // runs once per frame during the active-mesh pass (current frustum); not listed = not rendered this frame
+    if (this.inputs.mirror && (!this.inputs.mirrorWanted || this.inputs.mirrorWanted())) renderTargets.push(this.inputs.mirror);
   }
 
   override getSamplers(samplers: string[]): void {
     samplers.push("wNormTex");
     if (this.inputs.mirror) samplers.push("wMirrorTex");
-    if (this.inputs.depth) samplers.push("wDepthTex");
+    if (this.inputs.getDepth()) samplers.push("wDepthTex");
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string; fragment: string } {
@@ -365,7 +378,7 @@ class WaterPlugin extends MaterialPluginBase {
     uniformBuffer.updateFloat4("wViewZ", vm[2], vm[6], vm[10], vm[14]);
     uniformBuffer.setTexture("wNormTex", this.inputs.normal);
     if (this.inputs.mirror) uniformBuffer.setTexture("wMirrorTex", this.inputs.mirror);
-    const dm = this.inputs.depth?.getDepthMap();
+    const dm = this.inputs.getDepth()?.getDepthMap();
     if (dm) uniformBuffer.setTexture("wDepthTex", dm);
   }
 
@@ -401,10 +414,180 @@ export interface Water {
   dispose(): void;
 }
 
-/** How far from the lake (m) scenery still goes into the planar reflection. */
-const REFLECT_RANGE = 260;
+/** Reflection ranges (m) from the nearest wet cell. Far impostors (`<kind>_far_*`, enabled only where the chunk is
+ *  far from the camera) carry the treeline; near LODs only matter right at the shore. */
+const REFLECT_FAR_RANGE = 200;
+const REFLECT_NEAR_TREE_RANGE = 60;
+const REFLECT_NEAR_SMALL_RANGE = 40;
+/** Mirror terrain proxy: triangles farther than this from any wet cell are dropped. */
+const REFLECT_TERRAIN_RANGE = 600;
 /** Scenery kinds that are too small / too many to be worth reflecting. */
-const SKIP_REFLECT = /grass|tuft|flower|fern|pebble/i;
+const SKIP_REFLECT = /^(grass|tuft|flower|fern|scrub|pebble)/i;
+const TREE_KIND = /^(conifer|broadleaf|birch|deadTree|cactus)/;
+/** The mirror is skipped when no wet cell is within this distance (x graphics.drawDistance) of the camera. */
+const MIRROR_MAX_DISTANCE = 450;
+/** Mirror refresh: every Nth frame (cost halves; the texture is half-res and rippled anyway). */
+const MIRROR_REFRESH: Record<GraphicsPreset, number> = { low: 2, medium: 2, high: 2, ultra: 1 };
+const WET_CELL = 32;
+
+// ------------------------------------------------------------------------------------------------ wet extent
+
+interface WetBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/** The real water area: a coarse grid (WET_CELL m) of the cells that hold water mesh vertices (Terrain builds the
+ *  water mesh over the wet terrain cells only, canal channels included, in world xz). Pure, built once. */
+export class WetMap {
+  /** Wet cells merged into x runs (one rectangle per run), for the frustum test. */
+  readonly boxes: WetBox[] = [];
+  private readonly keys = new Set<number>();
+  private static key(ix: number, iz: number): number {
+    return (ix + 4096) * 8192 + (iz + 4096);
+  }
+
+  /** `xz`: flat x,z pairs of water vertices. */
+  constructor(xz: ArrayLike<number>, readonly cell = WET_CELL) {
+    const cells: [number, number][] = [];
+    for (let i = 0; i + 1 < xz.length; i += 2) {
+      const ix = Math.floor(xz[i]! / cell);
+      const iz = Math.floor(xz[i + 1]! / cell);
+      const k = WetMap.key(ix, iz);
+      if (!this.keys.has(k)) {
+        this.keys.add(k);
+        cells.push([ix, iz]);
+      }
+    }
+    cells.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+    let run: WetBox | null = null;
+    let runEnd = 0;
+    let runZ = 0;
+    for (const [ix, iz] of cells) {
+      if (run && iz === runZ && ix === runEnd + 1) {
+        run.maxX = (ix + 1) * cell;
+        runEnd = ix;
+        continue;
+      }
+      run = { minX: ix * cell, maxX: (ix + 1) * cell, minZ: iz * cell, maxZ: (iz + 1) * cell };
+      runEnd = ix;
+      runZ = iz;
+      this.boxes.push(run);
+    }
+  }
+
+  get empty(): boolean {
+    return this.keys.size === 0;
+  }
+
+  /** True when a wet cell lies within `r` metres (xz) of the point. */
+  within(x: number, z: number, r: number): boolean {
+    const c = this.cell;
+    const x0 = Math.floor((x - r) / c);
+    const x1 = Math.floor((x + r) / c);
+    const z0 = Math.floor((z - r) / c);
+    const z1 = Math.floor((z + r) / c);
+    const r2 = r * r;
+    for (let iz = z0; iz <= z1; iz++) {
+      const dz = Math.max(iz * c - z, 0, z - (iz + 1) * c);
+      for (let ix = x0; ix <= x1; ix++) {
+        if (!this.keys.has(WetMap.key(ix, iz))) continue;
+        const dx = Math.max(ix * c - x, 0, x - (ix + 1) * c);
+        if (dx * dx + dz * dz <= r2) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether any wet cell is inside the frustum planes and within `maxDist` (xz) of (cx, cz). */
+  inView(planes: readonly Plane[], cx: number, cz: number, maxDist: number, level: number): boolean {
+    const m2 = maxDist * maxDist;
+    const y0 = level - 0.5;
+    const y1 = level + 0.5;
+    for (const b of this.boxes) {
+      const dx = Math.max(b.minX - cx, 0, cx - b.maxX);
+      const dz = Math.max(b.minZ - cz, 0, cz - b.maxZ);
+      if (dx * dx + dz * dz > m2) continue;
+      let inside = true;
+      for (const pl of planes) {
+        const n = pl.normal;
+        const px = n.x >= 0 ? b.maxX : b.minX;
+        const py = n.y >= 0 ? y1 : y0;
+        const pz = n.z >= 0 ? b.maxZ : b.minZ;
+        if (n.x * px + n.y * py + n.z * pz + pl.d < 0) {
+          inside = false;
+          break;
+        }
+      }
+      if (inside) return true;
+    }
+    return false;
+  }
+}
+
+function waterVertexXZ(waterMeshes: readonly AbstractMesh[]): number[] {
+  const out: number[] = [];
+  for (const w of waterMeshes) {
+    const pos = (w as Mesh).getVerticesData?.(VertexBuffer.PositionKind);
+    if (!pos) continue;
+    const ox = w.position.x;
+    const oz = w.position.z;
+    for (let i = 0; i + 2 < pos.length; i += 3) out.push(pos[i]! + ox, pos[i + 2]! + oz);
+  }
+  return out;
+}
+
+/** Depth for the water thickness: Atmosphere's renderer when it exists, else Water's own. Resolved per frame. */
+function createDepthSource(
+  scene: Scene,
+  camera: Camera,
+  atmosphereWanted: boolean,
+  onChange: () => void,
+): { get: () => DepthRenderer | null; update: () => void; dispose: () => void } {
+  const reg = (): Record<string, DepthRenderer> | undefined =>
+    (scene as unknown as { _depthRenderer?: Record<string, DepthRenderer> })._depthRenderer;
+  const sharedKey = `atmosphere_${camera.uniqueId}`;
+  let current: DepthRenderer | null = null;
+  let own: DepthRenderer | null = null;
+  let ownCreated = false; // false: borrowed (an existing renderer under the camera key), never disposed here
+  let waited = 0;
+  const dropOwn = (): void => {
+    if (own && ownCreated) scene.disableDepthRenderer(camera);
+    own = null;
+    ownCreated = false;
+  };
+  const update = (): void => {
+    const shared = reg()?.[sharedKey] ?? null;
+    let next: DepthRenderer | null;
+    if (shared) {
+      dropOwn();
+      next = shared;
+    } else {
+      // atmosphere is created after the track: give it a few frames before building our own
+      if (!own && (!atmosphereWanted || ++waited > 30)) {
+        try {
+          ownCreated = !reg()?.[String(camera.uniqueId)];
+          own = scene.enableDepthRenderer(camera, false, false, undefined, true);
+          const map = own.getDepthMap();
+          if (ownCreated) skipLowPlantsInDepth(map);
+        } catch (e) {
+          console.warn("[Water] depth renderer unavailable; flat water colour", e);
+          own = null;
+          ownCreated = false;
+          waited = -1e9;
+        }
+      }
+      next = own;
+    }
+    if (next !== current) {
+      current = next;
+      onChange();
+    }
+  };
+  return { get: () => current, update, dispose: dropOwn };
+}
 
 /** Builds the water material for `waterMeshes` (Terrain's water mesh) and assigns it. `reflectable` are the
  *  track meshes (terrain, road, bridges, ...) that belong in the mirror. Throws are caught by the caller. */
@@ -428,21 +611,22 @@ export function createWater(
   normal.anisotropicFilteringLevel = anisotropy;
   disposers.push(() => normal.dispose());
 
-  // ---- scene depth for the thickness-based colour (shared with Atmosphere: same call signature)
-  let depth: DepthRenderer | null = null;
-  if (camera) {
-    try {
-      depth = scene.enableDepthRenderer(camera, false, false, undefined, true);
-      const map = depth.getDepthMap();
-      if (!map.renderListPredicate) map.renderListPredicate = (m) => !m.infiniteDistance;
-    } catch (e) {
-      console.warn("[Water] depth renderer unavailable; flat water colour", e);
-      depth = null;
-    }
+  // ---- wet extent (the real water area, not the water mesh bounds)
+  const wet = new WetMap(waterVertexXZ(waterMeshes));
+
+  // ---- scene depth for the thickness-based colour (Atmosphere's when on, see createDepthSource)
+  let matRef: PBRMaterial | null = null;
+  const depthSrc = camera
+    ? createDepthSource(scene, camera, graphics.atmosphere, () => matRef?.markAsDirty(Constants.MATERIAL_MiscDirtyFlag))
+    : null;
+  if (depthSrc) {
+    depthSrc.update();
+    disposers.push(() => depthSrc.dispose());
   }
 
   // ---- planar reflection (waterQuality high)
   let mirror: MirrorTexture | null = null;
+  let mirrorWanted: (() => boolean) | null = null;
   if (graphics.waterQuality === "high") {
     try {
       const type = engine.getCaps().textureHalfFloatRender
@@ -454,14 +638,32 @@ export function createWater(
       mirror.renderParticles = false;
       mirror.renderSprites = false;
       mirror.noPrePassRenderer = true;
-      mirror.refreshRate = 1;
-      disposers.push(setupMirrorList(scene, mirror, waterMeshes, reflectable, terrainMeshes, waterLevel));
+      mirror.refreshRate = MIRROR_REFRESH[graphics.preset];
+      disposers.push(setupMirrorList(scene, mirror, waterMeshes, reflectable, terrainMeshes, waterLevel, wet));
+      // visibility gate: evaluated once per frame (the material hook can run per submesh); a fresh frame
+      // after the lake was out of view restarts the refresh counter so the texture is never stale
       const m = mirror;
+      const maxDist = MIRROR_MAX_DISTANCE * graphics.drawDistance;
+      let frame = -1;
+      let wanted = true;
+      let wasWanted = true;
+      mirrorWanted = (): boolean => {
+        const f = scene.getFrameId();
+        if (f === frame) return wanted;
+        frame = f;
+        const cam = scene.activeCamera;
+        const planes = scene.frustumPlanes;
+        wanted = !cam || !planes || wet.inView(planes, cam.globalPosition.x, cam.globalPosition.z, maxDist, waterLevel);
+        if (wanted && !wasWanted) m.resetRefreshCounter();
+        wasWanted = wanted;
+        return wanted;
+      };
       disposers.push(() => m.dispose());
     } catch (e) {
       console.warn("[Water] planar reflection unavailable; IBL reflection only", e);
       mirror?.dispose();
       mirror = null;
+      mirrorWanted = null;
     }
   }
 
@@ -474,7 +676,9 @@ export function createWater(
   mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   mat.backFaceCulling = false;
   mat.environmentIntensity = mirror ? 0.5 : 1.2;
-  const plugin = new WaterPlugin(mat, { normal, mirror, depth }, scene);
+  const plugin = new WaterPlugin(mat, { normal, mirror, getDepth: () => depthSrc?.get() ?? null, mirrorWanted }, scene);
+  matRef = mat;
+  disposers.push(() => (matRef = null));
   for (const mesh of waterMeshes) {
     mesh.material = mat;
     mesh.receiveShadows = false;
@@ -485,6 +689,7 @@ export function createWater(
   });
 
   const obs: Observer<Scene> = scene.onBeforeRenderObservable.add(() => {
+    depthSrc?.update();
     plugin.time += engine.getDeltaTime() * 0.001;
   })!;
   disposers.push(() => scene.onBeforeRenderObservable.remove(obs));
@@ -507,6 +712,7 @@ function setupMirrorList(
   reflectable: readonly AbstractMesh[],
   terrainMeshes: readonly AbstractMesh[],
   waterLevel: number,
+  wet: WetMap,
 ): () => void {
   // The mirror pass cannot use a clip plane: it adds a varying to every material, and PBR + CSM / the car paint
   // are at WebGPU's 16 inter-stage limit (the whole frame goes black). So the mirror pass runs without clipping,
@@ -514,7 +720,7 @@ function setupMirrorList(
   // lie fully under the water, and the rest raised to the water level. It shares the terrain material, is only
   // visible during the mirror pass, and replaces the real terrain in the mirror list.
   const proxies = terrainMeshes
-    .map((t) => buildMirrorTerrain(scene, t, waterLevel))
+    .map((t) => buildMirrorTerrain(scene, t, waterLevel, wet))
     .filter((m): m is Mesh => m !== null);
   const fixed = new Set<AbstractMesh>(reflectable);
   const proxySet = new Set<AbstractMesh>(proxies);
@@ -526,49 +732,40 @@ function setupMirrorList(
     for (const p of proxies) p.isVisible = false;
   });
   const water = new Set<AbstractMesh>(waterMeshes);
-  // lake rectangle (xz) from the water mesh bounds
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const w of waterMeshes) {
-    const b = w.getBoundingInfo().boundingBox;
-    minX = Math.min(minX, b.minimumWorld.x);
-    maxX = Math.max(maxX, b.maximumWorld.x);
-    minZ = Math.min(minZ, b.minimumWorld.z);
-    maxZ = Math.max(maxZ, b.maximumWorld.z);
-  }
   const isCarPart = (m: AbstractMesh): boolean => {
     let p = m.parent;
     for (let i = 0; i < 5 && p; i++, p = p.parent) if (p.name.endsWith("_model")) return true;
     return false;
   };
-  const decide = (m: AbstractMesh): boolean => {
-    if (proxySet.has(m)) return true; // invisible except during the mirror pass
-    if (water.has(m) || !m.isEnabled() || !m.isVisible) return false;
+  // Static part of the decision (does this mesh belong near the lake), cached; enabled / visible are checked live
+  // so the scenery LOD switch (setEnabled) takes effect at once.
+  const decideStatic = (m: AbstractMesh): boolean => {
     if (m.infiniteDistance || fixed.has(m)) return true;
     if (isCarPart(m)) return true;
     if (((m as Mesh).thinInstanceCount ?? 0) > 0 && !SKIP_REFLECT.test(m.name)) {
+      if (wet.empty) return false;
       const bs = m.getBoundingInfo().boundingSphere;
       const c = bs.centerWorld;
-      const dx = Math.max(minX - c.x, 0, c.x - maxX);
-      const dz = Math.max(minZ - c.z, 0, c.z - maxZ);
-      return Math.hypot(dx, dz) - bs.radiusWorld < REFLECT_RANGE;
+      const far = /_far/.test(m.name);
+      const range = far ? REFLECT_FAR_RANGE : TREE_KIND.test(m.name) ? REFLECT_NEAR_TREE_RANGE : REFLECT_NEAR_SMALL_RANGE;
+      return wet.within(c.x, c.z, range + bs.radiusWorld);
     }
     return false;
   };
   const cache = new Map<number, boolean>();
   mirror.renderListPredicate = (m): boolean => {
+    if (proxySet.has(m)) return true; // invisible except during the mirror pass
+    if (water.has(m) || !m.isEnabled() || !m.isVisible) return false;
     let v = cache.get(m.uniqueId);
     if (v === undefined) {
-      v = decide(m);
+      v = decideStatic(m);
       cache.set(m.uniqueId, v);
     }
     return v;
   };
   let frames = 0;
   const obs = scene.onBeforeRenderObservable.add(() => {
-    if (++frames % 60 === 0) cache.clear();
+    if (++frames % 600 === 0) cache.clear();
   });
   return () => {
     scene.onBeforeRenderObservable.remove(obs);
@@ -580,7 +777,7 @@ function setupMirrorList(
 }
 
 /** Copy of the terrain mesh for the mirror pass: triangles fully below `level` dropped, the others clamped up to it. */
-function buildMirrorTerrain(scene: Scene, terrain: AbstractMesh, level: number): Mesh | null {
+function buildMirrorTerrain(scene: Scene, terrain: AbstractMesh, level: number, wet: WetMap): Mesh | null {
   const src = terrain as Mesh;
   const pos = src.getVerticesData(VertexBuffer.PositionKind);
   const nor = src.getVerticesData(VertexBuffer.NormalKind);
@@ -590,11 +787,25 @@ function buildMirrorTerrain(scene: Scene, terrain: AbstractMesh, level: number):
   const mat = src.getWorldMatrix();
   if (!mat.isIdentity()) return null; // the terrain mesh is built in world space
   const keep: number[] = [];
+  // drop triangles far from any water (memoised per wet-grid cell)
+  const nearMemo = new Map<number, boolean>();
+  const near = (x: number, z: number): boolean => {
+    const ix = Math.floor(x / wet.cell);
+    const iz = Math.floor(z / wet.cell);
+    const k = ix * 100003 + iz;
+    let v = nearMemo.get(k);
+    if (v === undefined) {
+      v = wet.within((ix + 0.5) * wet.cell, (iz + 0.5) * wet.cell, REFLECT_TERRAIN_RANGE);
+      nearMemo.set(k, v);
+    }
+    return v;
+  };
   for (let i = 0; i < idx.length; i += 3) {
     const a = idx[i]!;
     const b = idx[i + 1]!;
     const c = idx[i + 2]!;
     if (pos[a * 3 + 1]! < level && pos[b * 3 + 1]! < level && pos[c * 3 + 1]! < level) continue;
+    if (!near((pos[a * 3]! + pos[b * 3]! + pos[c * 3]!) / 3, (pos[a * 3 + 2]! + pos[b * 3 + 2]! + pos[c * 3 + 2]!) / 3)) continue;
     keep.push(a, b, c);
   }
   if (keep.length === 0) return null;

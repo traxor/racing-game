@@ -76,3 +76,89 @@ export async function benchmark(scene: Scene, debug: DebugApi, seconds = 20, war
     resolution: `${engine.getRenderWidth()}x${engine.getRenderHeight()}`,
   };
 }
+
+export interface PassTiming {
+  /** Render target (depth map, shadow map, mirror, probe, ...) or "frame". */
+  name: string;
+  /** CPU ms per frame spent between the target's before/after render observers. */
+  msPerFrame: number;
+  /** Renders per frame (a cube probe renders several faces; a skipped target 0). */
+  rendersPerFrame: number;
+}
+
+/**
+ * Browser-only CPU cost per render pass (window.__game.passTimes(seconds)): restarts the race without the countdown,
+ * lets the autopilot drive and times every render target's before/after observers (depth renderers, shadow maps,
+ * custom targets, material render targets such as the water mirror, reflection probes) plus scene.render itself
+ * ("frame"). On WebGPU the CPU time of scene.render is close to the frame time when the frame is draw-call bound.
+ */
+export async function passTimes(scene: Scene, debug: DebugApi, seconds = 6, warmupSeconds = 2): Promise<PassTiming[]> {
+  type Target = { onBeforeRenderObservable: { add(cb: () => void): unknown; remove(o: never): void }; onAfterRenderObservable: { add(cb: () => void): unknown; remove(o: never): void } };
+  const targets = new Map<Target, string>();
+  const add = (t: unknown, name: string): void => {
+    if (t && !targets.has(t as Target)) targets.set(t as Target, name);
+  };
+  const s = scene as unknown as {
+    _depthRenderer?: Record<string, { getDepthMap(): unknown }>;
+    reflectionProbes?: { name: string; cubeTexture: unknown }[];
+  };
+  for (const [k, d] of Object.entries(s._depthRenderer ?? {})) add(d.getDepthMap(), `depth ${k}`);
+  for (const l of scene.lights) {
+    const sg = (l as unknown as { getShadowGenerator?: () => { getShadowMap(): unknown } | null }).getShadowGenerator?.();
+    if (sg) add(sg.getShadowMap(), `shadow ${l.name}`);
+  }
+  for (const p of s.reflectionProbes ?? []) add(p.cubeTexture, `probe ${p.name}`);
+  for (const t of scene.customRenderTargets) add(t, `custom ${t.name}`);
+  for (const m of scene.materials) {
+    const rt = (m as unknown as { getRenderTargetTextures?: () => { length: number; data: { name: string }[] } }).getRenderTargetTextures?.();
+    if (rt) for (let i = 0; i < rt.length; i++) add(rt.data[i], `rtt ${rt.data[i]!.name}`);
+  }
+  const stats = new Map<Target, { ms: number; n: number }>();
+  const observers: (() => void)[] = [];
+  let measuring = false;
+  for (const [t] of targets) {
+    const st = { ms: 0, n: 0 };
+    stats.set(t, st);
+    let t0 = 0;
+    const b = t.onBeforeRenderObservable.add(() => (t0 = performance.now()));
+    const a = t.onAfterRenderObservable.add(() => {
+      if (!measuring) return;
+      st.ms += performance.now() - t0;
+      st.n++;
+    });
+    observers.push(() => {
+      t.onBeforeRenderObservable.remove(b as never);
+      t.onAfterRenderObservable.remove(a as never);
+    });
+  }
+  let frames = 0;
+  let frameMs = 0;
+  let f0 = 0;
+  const fb = scene.onBeforeRenderObservable.add(() => (f0 = performance.now()));
+  const fa = scene.onAfterRenderObservable.add(() => {
+    if (!measuring) return;
+    frames++;
+    frameMs += performance.now() - f0;
+  });
+  debug.reset({ countdown: false });
+  debug.setAutopilot(true);
+  try {
+    await new Promise((r) => setTimeout(r, warmupSeconds * 1000));
+    measuring = true;
+    await new Promise((r) => setTimeout(r, seconds * 1000));
+  } finally {
+    measuring = false;
+    debug.setAutopilot(false);
+    for (const o of observers) o();
+    scene.onBeforeRenderObservable.remove(fb);
+    scene.onAfterRenderObservable.remove(fa);
+  }
+  const n = Math.max(frames, 1);
+  const r2 = (v: number): number => Math.round(v * 100) / 100;
+  const out: PassTiming[] = [{ name: "frame (scene.render)", msPerFrame: r2(frameMs / n), rendersPerFrame: 1 }];
+  for (const [t, name] of targets) {
+    const st = stats.get(t)!;
+    out.push({ name, msPerFrame: r2(st.ms / n), rendersPerFrame: r2(st.n / n) });
+  }
+  return out.sort((a, b) => b.msPerFrame - a.msPerFrame);
+}

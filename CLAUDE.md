@@ -214,7 +214,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
   passed into each scene (preset + user overrides + URL flags), never a global.
 - In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all; `teleport(x, z, heading)` lands on the road level running along `heading`, so under Skyline's expressway it is the street) plus
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
-  stats; needs a visible pane), `renderNow()`, `scene` and `app`.
+  stats; needs a visible pane), `passTimes(seconds?)` (CPU ms per frame per render pass: depth, shadow, mirror, probe), `renderNow()`, `scene` and `app`.
 - URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
   `?lag=&jitter=&loss=`, `?netstats`.
@@ -233,6 +233,10 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 - WebGPU + GPU particles: more than one `scene.render()` per engine frame breaks compute particles;
   `Particles.guardMultiRender()` flushes in that case. When driving frames by hand, leave real async
   gaps (e.g. 16 ms) between `renderNow()` calls so pipelines can compile.
+- Render targets: a `renderListPredicate` builds the list from every scene mesh and skips frustum culling (the
+  pass draws what is behind the camera too). To filter a depth/shadow-style pass, filter the camera's culled list with
+  `getCustomRenderList` (`Atmosphere.skipLowPlantsInDepth`); keep predicates for small fixed lists (the water mirror).
+  Scenes are draw-call (CPU) bound on WebGPU: count draws per pass before cutting instances or triangles.
 - Motion blur is screen-based (`isObjectBased = false`): object-based blur exceeds WebGPU's 16
   fragment-input limit together with PBR + CSM + SSAO.
 - Environment: each map's theme names an HDR sky (`public/assets/env/*.hdr`) used as skybox and

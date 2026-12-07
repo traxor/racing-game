@@ -50,6 +50,15 @@ import {
 
 const CHUNK = 100;
 const CHUNK_RADIUS = CHUNK * 0.71;
+/** Trees (kinds with variants and a far impostor) use bigger chunks: one draw call per variant per chunk, so 4x
+ *  the area cuts the near draws to a quarter. Everything else (grass, bushes, rocks) keeps the fine chunks. */
+const TREE_CHUNK = 200;
+const TREE_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["conifer", "broadleaf", "birch", "cactus"]);
+/** Far impostors of TREE_SUPER x TREE_SUPER tree chunks share one mesh per kind (a super cell). */
+const TREE_SUPER = 3;
+/** Big tree chunks switch to impostors this much earlier (m): a chunk is judged by its nearest edge, so the
+ *  nearest impostor stays about as far as it was with the 100 m chunks. */
+const FAR_BIAS = 80;
 /** Beyond this horizontal distance (times graphics.drawDistance) a chunk's trees switch to the impostor mesh. */
 export const LOD_FAR = 250;
 /** Low plants (grass, flowers, ...) are visible out to this distance at drawDistance 1 / grassDensity 1. */
@@ -147,6 +156,8 @@ export interface Scenery {
 export interface ReflectChunk {
   x: number;
   z: number;
+  /** Bounding radius of this chunk (m); defaults to Scenery.chunkRadius. */
+  radius?: number;
   meshes: readonly AbstractMesh[];
 }
 
@@ -163,9 +174,22 @@ interface Template {
   height: number;
 }
 
+/** The far impostors of a super cell for one kind: one mesh per template mesh holding the instances of every
+ *  sub-chunk currently on far LOD (compacted in place when the set changes). */
+interface FarSuper {
+  meshes: Mesh[];
+  master: Float32Array;
+  work: Float32Array[];
+  groups: Group[];
+  offsets: number[];
+  counts: number[];
+  dirty: boolean;
+}
+
 interface Group {
   near: Mesh[];
-  far: Mesh[];
+  far: FarSuper | null;
+  farOn: boolean;
   kind: SceneryKind;
   nearTris: number;
   farTris: number;
@@ -177,6 +201,8 @@ interface Chunk {
   cz: number;
   x: number;
   z: number;
+  /** Bounding radius (m). */
+  r: number;
   groups: Group[];
 }
 
@@ -416,7 +442,7 @@ async function buildVegetation(
     inst.y = low - SINK[kind] * t.height * inst.scale - Math.max(ex, ez) * tilt * 0.6;
   };
   type Bucket = Map<SceneryKind, SceneryInstance[][]>; // kind -> per-variant lists (plus all)
-  const buckets = new Map<string, { cx: number; cz: number; kinds: Bucket }>();
+  const buckets = new Map<string, { cx: number; cz: number; size: number; kinds: Bucket }>();
   for (const [kind, list] of placed) {
     if (!templates.has(kind)) continue;
     const nVar = templates.get(kind)!.length;
@@ -432,12 +458,13 @@ async function buildVegetation(
     stat.instancesByKind[kind] = kept.length;
     stat.instances += kept.length - list.length;
     for (const inst of kept) {
-      const cx = Math.floor(inst.x / CHUNK);
-      const cz = Math.floor(inst.z / CHUNK);
-      const id = `${cx},${cz}`;
+      const size = TREE_KINDS.has(kind) ? TREE_CHUNK : CHUNK;
+      const cx = Math.floor(inst.x / size);
+      const cz = Math.floor(inst.z / size);
+      const id = `${size}:${cx},${cz}`;
       let b = buckets.get(id);
       if (!b) {
-        b = { cx, cz, kinds: new Map() };
+        b = { cx, cz, size, kinds: new Map() };
         buckets.set(id, b);
       }
       let per = b.kinds.get(kind);
@@ -465,7 +492,7 @@ async function buildVegetation(
     tmp.copyToArray(arr, o);
   };
 
-  const makeInstanced = (src: Mesh, name: string, insts: SceneryInstance[], norm: number, colours: boolean): Mesh => {
+  const makeInstanced = (src: Mesh, name: string, insts: SceneryInstance[], norm: number, colours: boolean, keep?: { mats?: Float32Array }): Mesh => {
     const m = src.clone(name);
     // Thin-instance colours are registered as a vertex buffer on the (shared) Geometry, so every
     // instanced mesh needs its own copy or they overwrite each other's instance buffers.
@@ -485,6 +512,7 @@ async function buildVegetation(
       }
     }
     m.thinInstanceSetBuffer("matrix", mats16, 16, true);
+    if (keep) keep.mats = mats16;
     if (cols) m.thinInstanceSetBuffer("color", cols, 4, true);
     m.thinInstanceRefreshBoundingInfo(true);
     m.doNotSyncBoundingInfo = true;
@@ -498,13 +526,22 @@ async function buildVegetation(
     return m;
   };
 
-  const sortedBuckets = [...buckets.values()].sort((a, b) => a.cx - b.cx || a.cz - b.cz);
+  const sortedBuckets = [...buckets.values()].sort((a, b) => a.size - b.size || a.cx - b.cx || a.cz - b.cz);
+  // far impostors per (super cell, kind): sub-chunk groups and their instances, in chunk order
+  const farBuild = new Map<string, { kind: SceneryKind; sx: number; sz: number; entries: { g: Group; insts: SceneryInstance[] }[] }>();
   for (const b of sortedBuckets) {
-    const chunk: Chunk = { cx: b.cx, cz: b.cz, x: (b.cx + 0.5) * CHUNK, z: (b.cz + 0.5) * CHUNK, groups: [] };
+    const chunk: Chunk = {
+      cx: b.cx,
+      cz: b.cz,
+      x: (b.cx + 0.5) * b.size,
+      z: (b.cz + 0.5) * b.size,
+      r: b.size * 0.71,
+      groups: [],
+    };
     for (const [kind, per] of b.kinds) {
       const tpl = templates.get(kind)!;
       const rule = KIND_RULES[kind];
-      const g: Group = { near: [], far: [], kind, nearTris: 0, farTris: 0, shadowOn: false };
+      const g: Group = { near: [], far: null, farOn: false, kind, nearTris: 0, farTris: 0, shadowOn: false };
       const all: SceneryInstance[] = [];
       per.forEach((insts, v) => {
         if (insts.length === 0) return;
@@ -520,23 +557,66 @@ async function buildVegetation(
       });
       const farT = far.get(kind);
       if (farT) {
-        farT.meshes.forEach((src, mi) => {
-          const m = makeInstanced(src, `${kind}_far_${b.cx}_${b.cz}_${mi}`, all, farT.norm, false);
-          m.setEnabled(false);
-          g.far.push(m);
-          g.farTris += triOf(src) * all.length;
-        });
+        const sx = Math.floor(b.cx / TREE_SUPER);
+        const sz = Math.floor(b.cz / TREE_SUPER);
+        const key = `${kind}:${sx},${sz}`;
+        let fb = farBuild.get(key);
+        if (!fb) {
+          fb = { kind, sx, sz, entries: [] };
+          farBuild.set(key, fb);
+        }
+        fb.entries.push({ g, insts: all });
+        for (const src of farT.meshes) g.farTris += triOf(src) * all.length;
       }
       stat.fullDetailTriangles += g.nearTris;
       chunk.groups.push(g);
     }
     chunks.push(chunk);
   }
+  // one far mesh per template mesh per (super cell, kind); starts empty (disabled), update() fills it
+  for (const fb of farBuild.values()) {
+    const farT = far.get(fb.kind)!;
+    const all: SceneryInstance[] = [];
+    const offsets: number[] = [];
+    const counts: number[] = [];
+    for (const e of fb.entries) {
+      offsets.push(all.length);
+      counts.push(e.insts.length);
+      all.push(...e.insts);
+    }
+    const sup: FarSuper = { meshes: [], master: new Float32Array(0), work: [], groups: fb.entries.map((e) => e.g), offsets, counts, dirty: false };
+    farT.meshes.forEach((src, mi) => {
+      const keep: { mats?: Float32Array } = {};
+      const m = makeInstanced(src, `${fb.kind}_far_${fb.sx}_${fb.sz}_${mi}`, all, farT.norm, false, keep);
+      m.thinInstanceCount = 0;
+      m.setEnabled(false);
+      sup.meshes.push(m);
+      if (mi === 0) sup.master = new Float32Array(keep.mats!);
+      sup.work.push(keep.mats!);
+    });
+    for (const g of sup.groups) g.far = sup;
+  }
+  const rebuildFar = (sup: FarSuper): void => {
+    sup.dirty = false;
+    let n = 0;
+    sup.groups.forEach((g, i) => {
+      if (!g.farOn) return;
+      const o = sup.offsets[i]! * 16;
+      const len = sup.counts[i]! * 16;
+      for (const w of sup.work) w.set(sup.master.subarray(o, o + len), n * 16);
+      n += sup.counts[i]!;
+    });
+    for (const m of sup.meshes) {
+      if (n > 0) m.thinInstanceBufferUpdated("matrix");
+      m.thinInstanceCount = n;
+      m.setEnabled(n > 0);
+    }
+  };
   stat.chunks = chunks.length;
   const reflectChunks: ReflectChunk[] = [];
   for (const c of chunks) {
     const ms = c.groups.filter((g) => REFLECT_KINDS.has(g.kind)).flatMap((g) => g.near);
-    if (ms.length) reflectChunks.push({ x: c.x, z: c.z, meshes: ms });
+    if (ms.length) reflectChunks.push({ x: c.x, z: c.z, radius: c.r, meshes: ms });
   }
 
   // ---------------------------------------------------------------- per-frame LOD / visibility / shadows
@@ -553,6 +633,7 @@ async function buildVegetation(
   const lodFar = LOD_FAR * dd;
   const visibleOf = (kind: SceneryKind): number => (LOW_PLANTS.has(kind) ? grassVisible : KIND_RULES[kind].visible * dd);
   const camPos = new Vector3();
+  const dirtyFar: FarSuper[] = [];
   const update = (): void => {
     const cam = scene.activeCamera;
     if (!cam) return;
@@ -562,22 +643,29 @@ async function buildVegetation(
       const d = Math.hypot(c.x - camPos.x, c.z - camPos.z);
       for (const g of c.groups) {
         const rule = KIND_RULES[g.kind];
-        const visible = d - CHUNK_RADIUS < visibleOf(g.kind);
-        const useFar = g.far.length > 0 && d > lodFar;
+        const visible = d - c.r < visibleOf(g.kind);
+        // small chunks: switch by the centre; big tree chunks: by the nearest edge (see FAR_BIAS)
+        const useFar = g.far !== null && (c.r > CHUNK_RADIUS ? d - c.r > lodFar - FAR_BIAS : d > lodFar);
         const nearOn = visible && !useFar;
         const farOn = visible && useFar;
         if (g.near.length && g.near[0]!.isEnabled() !== nearOn) for (const m of g.near) m.setEnabled(nearOn);
-        if (g.far.length && g.far[0]!.isEnabled() !== farOn) for (const m of g.far) m.setEnabled(farOn);
+        if (g.far && g.farOn !== farOn) {
+          g.farOn = farOn;
+          g.far.dirty = true;
+          dirtyFar.push(g.far);
+        }
         if (nearOn) queued += g.nearTris;
         else if (farOn) queued += g.farTris;
         if (shadowGen && rule.shadow) {
-          const want = nearOn && d - CHUNK_RADIUS < shadowRange;
+          const want = nearOn && d - c.r < shadowRange;
           // hysteresis: stay registered until clearly out of range
           if (want) setCaster(g, true);
-          else if (!nearOn || d - CHUNK_RADIUS > shadowRange + 40) setCaster(g, false);
+          else if (!nearOn || d - c.r > shadowRange + 40) setCaster(g, false);
         }
       }
     }
+    for (const sup of dirtyFar) if (sup.dirty) rebuildFar(sup);
+    dirtyFar.length = 0;
     stat.queuedTriangles = queued;
   };
 

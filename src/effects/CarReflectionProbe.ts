@@ -42,7 +42,7 @@ import type { Car } from "../vehicle/Car";
 import type { Scenery } from "../scenery/Scenery";
 
 /** Trees/rocks whose chunk lies within this distance (m) of the view car are drawn into the cube. */
-const SCENERY_RANGE = 120;
+const SCENERY_RANGE = 70;
 /** Seconds between render-list refreshes (scenery chunks near the car, cars, sky). */
 const LIST_EVERY = 0.5;
 /** Probe origin above the car's root (m): roughly the roof line. */
@@ -333,7 +333,7 @@ export class CarReflectionProbe {
     if (s) {
       const o = this.origin;
       for (const ch of s.reflectChunks) {
-        if (Math.hypot(ch.x - o.x, ch.z - o.z) - s.chunkRadius < SCENERY_RANGE) for (const m of ch.meshes) list.push(m);
+        if (Math.hypot(ch.x - o.x, ch.z - o.z) - (ch.radius ?? s.chunkRadius) < SCENERY_RANGE) for (const m of ch.meshes) list.push(m);
       }
     }
   }

@@ -7,12 +7,12 @@ export type GraphicsPreset = "low" | "medium" | "high" | "ultra";
 export type ShadowQuality = "off" | "low" | "medium" | "high" | "ultra";
 export type AntiAliasing = "off" | "fxaa" | "msaa" | "taa";
 /** low: static environment (IBL) reflections only; medium: + a dynamic cube probe on the cars (road, trees, other
- *  cars in the paint; 128 px, every 2nd frame); high: probe at 256 px every frame + screen-space reflections. */
+ *  cars in the paint; 128 px, every 3rd frame); high: probe at 256 px every frame + screen-space reflections. */
 export type ReflectionQuality = "low" | "medium" | "high";
 
 /** Car reflection probe (src/effects/CarReflectionProbe.ts) per reflection quality; low has none. */
 export const CAR_PROBE_SETTINGS: Record<Exclude<ReflectionQuality, "low">, { size: number; every: number }> = {
-  medium: { size: 128, every: 2 },
+  medium: { size: 128, every: 3 },
   high: { size: 256, every: 1 },
 };
 /** low: IBL + depth tint; high: planar mirror reflection (resolution ratio: WATER_REFLECTION_RATIO). */

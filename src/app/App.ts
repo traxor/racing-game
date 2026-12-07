@@ -2,8 +2,8 @@
 // user settings and the window.__game debug wiring. One RaceSession exists at a time.
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { formatResults, runScenarios } from "../debug/scenarios";
-import { benchmark } from "../debug/benchmark";
-import type { BenchmarkResult } from "../debug/benchmark";
+import { benchmark, passTimes } from "../debug/benchmark";
+import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
 import { DEFAULT_MAP_ID, getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { buildBotRacers } from "../race/botField";
@@ -103,6 +103,8 @@ export type GameWindowApi = Partial<DebugApi> & {
   renderNow?: () => void;
   /** Browser frame benchmark: autopilot drives for `seconds`, returns fps / draw calls (src/debug/benchmark.ts). */
   benchmark?: (seconds?: number) => Promise<BenchmarkResult>;
+  /** CPU ms per frame per render pass, autopilot driving (src/debug/benchmark.ts passTimes). */
+  passTimes?: (seconds?: number) => Promise<PassTiming[]>;
   /** The online client while connected. */
   net?: NetClient;
 };
@@ -744,6 +746,7 @@ export class App {
       ? Object.assign(session.debug, {
           runScenarios: (filter?: string) => runScenarios(session.debug, filter),
           benchmark: (seconds?: number) => benchmark(session.scene, session.debug, seconds),
+          passTimes: (seconds?: number) => passTimes(session.scene, session.debug, seconds),
           formatResults,
           scene: session.scene,
           /** Runs one render frame now (the pane may be hidden and requestAnimationFrame throttled). */
