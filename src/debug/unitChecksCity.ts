@@ -11,7 +11,8 @@ import { CollisionGroup } from "../types";
 import { getMap } from "../maps";
 import type { MapDefinition } from "../maps/types";
 import { boxCorners, boxGap, boxRectGap, buildCityLayout, orientedBoxDistance, SIDE_STREET_HALF } from "../track/City";
-import type { CityLayout, CityQueries, GroundBox } from "../track/City";
+import type { CityLayout, CityProp, CityQueries, GroundBox } from "../track/City";
+import { bakeLampLightMap, cityLampLightMap, LAMP_CUTOFF, LAMP_PEAK, lampSources, LED_LAMP_COLOR, sampleLampLightMap } from "../track/lampLightMap";
 import { isRoadHit, markPavedAreas } from "../track/RoadSurface";
 import type { SolidObstacle } from "../track/TrackLayout";
 import { Track } from "../track/Track";
@@ -429,6 +430,56 @@ function noCity(r: UnitRecorder): void {
   r.eq("a map without a city has an empty layout", [empty.buildings.length, empty.blockades.length, empty.streets.length, empty.props.length], [0, 0, 0, 0]);
 }
 
+/** WP6b: the baked street-lamp light map (pure part: src/track/lampLightMap.ts). */
+function nightLampChecks(r: UnitRecorder): void {
+  const lamp = (x: number, z: number, heading = 0): CityProp => ({ kind: "lamp", x, y: 0, z, heading, seed: 1 });
+  const emptyLayout = (props: CityProp[]): CityLayout => ({ buildings: [], blockades: [], streets: [], props, parks: [], plazas: [], fountains: [] });
+  const night = getMap("city-test-night")!;
+  const day = getMap(MAP_ID)!;
+  r.ok("night map: city-test-night has a night theme, city-test does not", night.theme?.night !== undefined && day.theme?.night === undefined);
+
+  // a lamp at the origin with its arm along +Z: the head (and the pool's peak) is 1.6 m toward +Z
+  const one = bakeLampLightMap(lampSources(emptyLayout([lamp(-400, 0)]), night))!;
+  const hx = -400;
+  const hz = 1.6;
+  const peak = sampleLampLightMap(one, hx, hz);
+  const sodium = night.theme!.night!.lampColor;
+  r.ok(
+    `light map: the pool peaks under the lamp head at about colour x peak (${peak.map((v) => v.toFixed(2)).join(",")})`,
+    Math.abs(peak[0] - sodium[0] * LAMP_PEAK) < 0.1 && peak[0] > 0 && peak[0] >= sampleLampLightMap(one, hx + 3, hz)[0] && peak[0] >= sampleLampLightMap(one, hx, hz + 3)[0],
+  );
+  r.eq("light map: zero at 25 m", [sampleLampLightMap(one, hx + 25, hz), sampleLampLightMap(one, hx, hz - 25), sampleLampLightMap(one, hx + 22, hz)], [[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+  const near = sampleLampLightMap(one, hx + 6, hz)[0];
+  const far = sampleLampLightMap(one, hx + 12, hz)[0];
+  r.ok(`light map: falls off smoothly (6 m ${near.toFixed(2)} > 12 m ${far.toFixed(2)} > 0)`, near > far && far > 0 && near < peak[0]);
+  // elongated along the street (the arm points along z, the street runs along x): further reach along x than across
+  r.ok("light map: elongated along the street", sampleLampLightMap(one, hx + 14, hz)[0] > sampleLampLightMap(one, hx, hz + 14)[0]);
+  r.ok(`light map: the pool vanishes at the ${LAMP_CUTOFF} m cut-off across the street`, sampleLampLightMap(one, hx, hz + LAMP_CUTOFF + 0.5)[0] === 0);
+
+  // two lamps 8 m apart add up between them
+  const two = bakeLampLightMap(lampSources(emptyLayout([lamp(-400, 0), lamp(-392, 0)]), night))!;
+  const midOne = sampleLampLightMap(one, hx + 4, hz)[0];
+  const midTwo = sampleLampLightMap(two, hx + 4, hz)[0];
+  r.ok(`light map: two lamps add (${midOne.toFixed(2)} -> ${midTwo.toFixed(2)})`, midTwo > midOne * 1.7 && midTwo < midOne * 2.3);
+
+  // colour by district: oldtown (west) sodium, towers (east) cool white
+  const layout = emptyLayout([lamp(-300, 0), lamp(300, 200)]);
+  const src = lampSources(layout, night);
+  r.eq("district colours: oldtown takes the theme lamp colour, towers the LED white", [src[0]!.color, src[1]!.color], [sodium, LED_LAMP_COLOR]);
+  const mixed = bakeLampLightMap(src)!;
+  const w = sampleLampLightMap(mixed, -300, 1.6);
+  const e = sampleLampLightMap(mixed, 300, 201.6);
+  r.ok(`light map: sodium is orange (r > b), LED is cool (b >= r) (${w.map((v) => v.toFixed(2)).join(",")} / ${e.map((v) => v.toFixed(2)).join(",")})`, w[0] > w[2] * 2 && e[2] >= e[0]);
+
+  // deterministic, and cached per map id; day maps have none
+  const again = bakeLampLightMap(lampSources(emptyLayout([lamp(-400, 0), lamp(-392, 0)]), night))!;
+  r.ok("light map: two bakes are byte-identical", again.width === two.width && again.height === two.height && again.data.every((v, i) => v === two.data[i]));
+  const cached = cityLampLightMap(night, layout);
+  r.ok("light map: cached per map, none on day maps", cached === cityLampLightMap(night, layout) && cached !== null && cityLampLightMap(day, layout) === null);
+  r.ok("light map: empty without lamps", bakeLampLightMap([]) === null);
+  r.ok(`light map: 0.5 m texels (${one.texel}), RGBA8 size ${one.width}x${one.height}`, one.texel === 0.5 && one.data.length === one.width * one.height * 4);
+}
+
 export function cityNoCitySuite(): UnitSuite {
   return { name: "unit: city layout without a city", run: noCity };
 }
@@ -440,5 +491,6 @@ export function citySuites(): UnitSuite[] {
     cityNoCitySuite(),
     { name: "unit: city layout (city-test)", run: (r, ctx) => cityLayoutChecks(r, ctx, MAP_ID) },
     { name: "unit: city layout (canal-quarter)", run: (r, ctx) => cityLayoutChecks(r, ctx, "canal-quarter") },
+    { name: "unit: night lamp light map", run: nightLampChecks },
   ];
 }

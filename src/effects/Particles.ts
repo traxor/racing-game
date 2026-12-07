@@ -137,6 +137,8 @@ export class Particles {
 
   private readonly light: PointLight;
   private lightAge = 99;
+  /** Night maps: the explosion flash goes to NightLights' pool instead of the one light below (see setFlashSink). */
+  private flashSink: ((position: Vector3, scale: number) => void) | null = null;
   private static readonly LIGHT_LIFE = 0.7;
   private static readonly LIGHT_PEAK = 9;
 
@@ -158,6 +160,17 @@ export class Particles {
     this.light.intensity = 0;
 
     this.prewarm();
+  }
+
+  /**
+   * Night maps (WP6b): hands the explosion flash to an external light pool. Returns the pooled explosionLight for the
+   * pool to adopt (it stops driving it); null removes the sink and the light is idle again.
+   */
+  setFlashSink(sink: ((position: Vector3, scale: number) => void) | null): PointLight | null {
+    this.flashSink = sink;
+    this.light.intensity = 0;
+    this.lightAge = 99;
+    return sink ? this.light : null;
   }
 
   /** See the header comment: flush WebGPU commands when a second scene render starts in one engine frame. */
@@ -602,7 +615,7 @@ export class Particles {
     }
 
     // pooled explosion light
-    if (this.lightAge < Particles.LIGHT_LIFE) {
+    if (!this.flashSink && this.lightAge < Particles.LIGHT_LIFE) {
       this.lightAge += dt;
       const k = Math.max(1 - this.lightAge / Particles.LIGHT_LIFE, 0);
       this.light.intensity = Particles.LIGHT_PEAK * k * k;
@@ -655,10 +668,14 @@ export class Particles {
     const p = position.clone();
     p.y += 0.4;
 
-    this.lightAge = 0;
-    this.light.position.copyFrom(p);
-    this.light.position.y += 1.5;
-    this.light.intensity = Particles.LIGHT_PEAK * Math.min(1, Math.max(0.15, scale));
+    if (this.flashSink) {
+      this.flashSink(p, scale);
+    } else {
+      this.lightAge = 0;
+      this.light.position.copyFrom(p);
+      this.light.position.y += 1.5;
+      this.light.intensity = Particles.LIGHT_PEAK * Math.min(1, Math.max(0.15, scale));
+    }
 
     for (const [spec, count] of this.explosionSpecs()) {
       if (scale >= 0.999) {

@@ -47,6 +47,8 @@ export interface CarModel {
   flashShield(slot: "front" | "rear"): void;
   /** Brake lights on/off; `dt` (s) eases the glow (omitted: jump). */
   setBraking(on: boolean, dt?: number): void;
+  /** Night maps (WP6b): headlight lenses blaze (bloom), tail lights glow dimly and brighter on the brake. Day: off. */
+  setNight(on: boolean): void;
   /** Multiplies the paint's HDR reflection strength (per-map look, see Environment.paintEnvScale). */
   setPaintEnvScale(scale: number): void;
   /** Reflection source of the paint, glass and rims: a dynamic cube (CarReflectionProbe), or null for the
@@ -142,12 +144,17 @@ export function buildCarModel(
   caliperMat.roughness = 0.38;
   const materials = [paint, glass, trim, rubber, metal, tail, head, tailLens, caliperMat];
   let tailGlow = v.tailIdle;
+  let night = false;
   const setBraking = (on: boolean, dt = 1): void => {
-    const target = on ? v.tailBrake : v.tailIdle;
+    const target = night ? (on ? v.tailBrake * 1.3 : v.tailIdle * 1.7) : on ? v.tailBrake : v.tailIdle;
     tailGlow += (target - tailGlow) * Math.min(1, dt * v.tailFade);
     tail.emissiveColor.set(tailGlow, tailGlow * 0.07, tailGlow * 0.05);
   };
   setBraking(false);
+  const setNight = (on: boolean): void => {
+    night = on;
+    head.emissiveColor.set(1, 0.95, 0.8).scaleInPlace(v.headEmissive * (on ? 5 : 1));
+  };
 
   const meshes: Mesh[] = [];
   const sx = c.width / profile.nomWidth;
@@ -271,6 +278,7 @@ export function buildCarModel(
     setShields: (f, r, dt) => bumpers.set(f, r, dt),
     flashShield: (slot) => bumpers.flash(slot),
     setBraking,
+    setNight,
     setPaintEnvScale,
     setReflectionTexture,
     setEnvironmentTexture,

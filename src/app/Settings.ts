@@ -34,7 +34,8 @@ function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | nu
     if (typeof expected === "boolean" && typeof v === "boolean") out[key] = v;
     else if (typeof expected === "number" && typeof v === "number" && Number.isFinite(v)) {
       const r = RANGES[key];
-      out[key] = r ? Math.min(Math.max(v, r[0]), r[1]) : v;
+      const c = r ? Math.min(Math.max(v, r[0]), r[1]) : v;
+      out[key] = key === "nightCarLights" ? Math.round(c) : c;
     } else if (key in ENUMS && typeof v === "string" && ENUMS[key]!.includes(v)) out[key] = v;
     // anything else (wrong type, unknown value) is dropped
   }

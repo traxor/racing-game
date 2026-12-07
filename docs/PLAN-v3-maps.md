@@ -22,7 +22,7 @@ frequent pickups, ramps let cars jump for air boxes, and two new city maps add a
 **Status: landed.** Types, the DSL `widths`, item-row expansion (`src/track/placements.ts`), `Track.ramps` poses,
 barrier arc ranges in `TrackBuilder`, `TUNING.pickup.rowSpacing` / `TUNING.ramps`, and the `unit:` suites in
 `src/debug/unitChecksMaps.ts` (DSL widths, item rows, every map's placements on the road), ramp tops in `heightAt`
-(WP3). Not yet: the `night` theme consumer (WP6b). The `channels` and `city` consumers landed with WP4.
+(WP3). The `channels` and `city` consumers landed with WP4, the `night` theme consumer with WP6b.
 
 `src/maps/types.ts`:
 ```ts
@@ -354,8 +354,8 @@ A flat harbour district on a square grid, cut by two canals.
   half-road ramp with `gap` works on any bridge range (keep the inner edge 2 m or more off the centreline, so a
   car on the centre line never hits the divider end); `unit: city layout (<map>)` runs the generic city checks per
   map. Keep barrier ends, parapet ends and parked sim dummies away from corner exits (bots with noise run 1-5 m
-  past the line there); `ai: clean laps` catches it. Known issue outside this map: on WebGL the water shader fails to compile (`view` undeclared in the water
-  plugin fragment), on Pinewood as well; WebGPU is fine.
+  past the line there); `ai: clean laps` catches it.
+  (The WebGL water `view` error seen during WP5 was fixed on main in 77b8803.)
 
 ## WP6: city map 2, "Skyline Loop" (about 3 km, hard)
 Downtown towers with an elevated expressway, as a figure eight.
@@ -373,6 +373,54 @@ Downtown towers with an elevated expressway, as a figure eight.
 - Runs at night: see WP6b.
 
 ## WP6b: night lighting (Skyline Loop)
+**Status: done** (branch `claude/wp6b-night-lighting-8f1abc`), developed on the dev map `city-test-night`
+(`src/maps/cityTestNight.ts`: city-test's layout and buildings with a night theme, `?map=city-test-night`). Every night
+path keys off `map.theme.night`; day maps build no extra light, define, sampler or mesh. What landed:
+- **Light budget, measured** (WebGPU, this Mac): a lit PBR material binds 8 of the 12 allowed uniform buffers (uniforms,
+  internals, scene, mesh, cascades0 + one per light: sun, fill, the old `explosionLight`); kerb / line / wheel-rim
+  materials use 16 of 16 varyings on high/ultra (4 cascades + SSAO), road / terrain / facades 15. So night gets
+  `NIGHT_LIGHT_SLOTS = 5` unshadowed dynamic lights (incl. `explosionLight`), created once and driven by intensity.
+- **Clustered lights: ruled out.** Babylon 9.38's `ClusteredLightContainer` works on both engines (WebGL 2 needs float
+  blending), and holds many lights in one buffer, but it adds `vViewDepth` to every PBR material: kerb / line / rim
+  go to 17 varyings and the whole frame goes black (tested live on ultra). Usable only if a varying is freed first
+  (e.g. the HDR environment is bound in SKYBOX_MODE and costs every material `vPositionUVW`; a CUBIC view would free it).
+- **Theme** (`Environment.ts`, `PostProcessing.ts`, `Atmosphere.ts`, `TUNING.graphics.night`): CC0
+  `kloppenheim_07_puresky` (overcast with urban sky glow, peak-clamped) as sky (dimmed to `skyLevel`) and a faint IBL
+  (`envIntensity` 0.15); the sun is a weak cool moon (`moonIntensity`) that still casts the CSM; fill = `ambient`;
+  exposure 1.5, bloom threshold 0.8 / weight 0.55, stronger vignette, no light shafts, no warm in-scattering, fog into
+  dark blue-grey. `Environment.night` exposes the theme.
+- **Baked lamp pools** (`src/track/lampLightMap.ts` pure + `unit:` check, `src/scenery/NightLightMap.ts` texture hub):
+  every `"lamp"` prop rasterised at 0.5 m texels (1 m on low textures; RGBA8 sqrt-encoded, 3.6 MB on city-test-night,
+  ~25 ms bake, cached per map). Sodium `night.lampColor` in oldtown / warehouse, LED white in midrise / towers; tight
+  profile (5.5 m falloff, 14 m cutoff) so the 32 m lamp spacing leaves dark gaps. Sampled from `vPositionW` (no
+  varyings, 1 sampler + 2 vec4) by `TrackShadingPlugin` (`TRACK_LAMPS`: road, terrain, kerbs, barriers, bridges,
+  lines and stub paint in a new "lit" mode at 0.55 gain) and the facades (`CITY_NIGHT`: wash fading by 7.5 m).
+- **City extras** (`CityRender`, `CityGeometry`, `CityFacadePlugin`): `setNight(1)` from the theme at build time
+  (menu backdrop too); lit share from `windowLitShare`, warm / neutral / cool tints, ~3% flickering TV-blue windows,
+  brighter shopfronts; lamp lenses emissive per district plus a soft additive cone + halo (fades 100-190 m); traffic
+  signal lenses lit; 29 invented neon signs (glyph strips, blade, ring, arrow, bars) on corner lots near crossings;
+  blinking red aviation lights on a roof mast of buildings >= 45 m.
+- **Wet look** (night and `reflections !== "low"`, i.e. medium up): darker, glossier asphalt and city surface with
+  noise puddles (lower roughness) so SSR and the car probe pick up lamps and neon. Cosmetic only.
+- **Car and effect lights** (`src/effects/NightLights.ts`, browser only): `nightCarLights` headlight spots (45 m, 70
+  deg) on the cars nearest the camera (view car first, 0.2 s crossfade); the rest of the slots an effect pool (at most
+  4, priorities boom > launch > muzzle > exhaust hold, oldest recycled) that adopts `explosionLight` via
+  `Particles.setFlashSink`; explosions, gatling muzzle flicker, launch flashes and the exhaust of the 2 nearest
+  projectiles. Every car gets an additive fake light pool on the road (weaker under a real spot). `maxSimultaneousLights`
+  of every material is raised to the light count. Headlight lenses x5 emissive, tail lights brighter, brake brighter.
+  Presets: low 0 (3 lights in total: light map + emissive only), medium 2 (+3 effect), high/ultra 3 (+2 effect).
+- **Readability**: item boxes brighter at night, hazards (oil sheen, spikes, mines, barrier) carry a faint self-lit
+  share (`HazardFx`, per scene). HUD, minimap and the MISSILE warning read fine on the dark scene (unchanged).
+- **Verified**: typecheck, lint, full `npm run sim` green (night is render only; placement hashes unchanged, new
+  `city-test-night` entry). Fresh WebGPU ultra load with every night feature on: no validation warnings; WebGL 2 loads
+  clean (its SSR streaks behind the car also show on day maps: pre-existing). Pinewood and day city-test unchanged.
+  Benchmarks (WebGPU, 15 s autopilot, preview pane hidden so frames are throttled: indicative only): medium
+  city-test-night 27.6 fps avg / p95 38.5 ms / 741 draw calls, Pinewood 16.3 / 40.8 / 1069, day city-test 43.8 / 37.6 /
+  619. Re-measure with a visible pane.
+- **For Skyline Loop (WP6)**: give the map `theme.night` (copy `cityTestNight.ts`: moon 0.1, ambient 0.05, the
+  kloppenheim HDR, dark haze), lamps come from `city` props automatically. An expressway needs its own lamp props
+  (or a `lampLightMap` source list extension); tune `LAMP_PEAK` / falloff there if its lamp spacing differs from 32 m.
+
 The hard limit: real dynamic lights are expensive, and every extra light in a PBR material adds varyings and
 uniforms. WebGPU allows only 16 inter-stage varyings, and PBR + CSM + SSAO are already near that. A street with
 hundreds of lamps therefore can't use one real light per lamp. Plan: few real lights, plus baked and emissive tricks.

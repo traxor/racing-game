@@ -33,6 +33,7 @@ const ASSETS = [
   { id: "kloofendal_48d_partly_cloudy_puresky", kind: "hdri", res: "2k", dir: "env" },
   { id: "qwantani_dusk_2_puresky", kind: "hdri", res: "2k", dir: "env" },
   { id: "hilly_terrain_01_puresky", kind: "hdri", res: "2k", dir: "env" }, // Canal Quarter golden hour
+  { id: "kloppenheim_07_puresky", kind: "hdri", res: "2k", dir: "env" }, // night (WP6b)
 ];
 
 async function exists(p) {

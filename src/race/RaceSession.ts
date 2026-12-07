@@ -65,6 +65,8 @@ import type { ReplicaSource } from "../net/replica";
 import { TELEPORT_DISTANCE, blendCar, blendClock, blendHazards, blendProjectiles, bracketSnapshots } from "../net/Interpolator";
 import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
+import { Projectile } from "../weapons/Projectile";
+import { NightLights } from "../effects/NightLights";
 import { MissileVisual } from "../weapons/MissileVisual";
 import {
   CAR_FLAG_AIMBACK,
@@ -231,6 +233,8 @@ export class RaceSession implements GameContext {
   private bulletHits: [number, number, number, 0 | 1][] = [];
   /** Browser only: tracers, sparks and dust of the gatling. */
   private gunFx: GunFx | null = null;
+  /** Night maps (theme.night), browser only: headlight spots, the effect light pool and the fake light pools. */
+  private nightLights: NightLights | null = null;
   /** Replica: seconds until the next drawn tracer of each firing car (the gun fires 20 rounds a second). */
   private replicaGunClock: number[] = [];
   private nextWeaponId = 1;
@@ -327,7 +331,7 @@ export class RaceSession implements GameContext {
     // Headless skips render-only track meshes; the physics (colliders) is identical.
     this.track = new Track(scene, this.map, { lite: this.headless, dummies: this.withDummies });
     const track = this.track;
-    if (!this.headless) this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY));
+    if (!this.headless) this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
     const env: CarEnvironment = {
       waterLevel: this.map.terrain.waterLevel,
       groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
@@ -401,6 +405,11 @@ export class RaceSession implements GameContext {
       this.pickups.push(new PickupBox(this, p, boxSet, this.track.pickupHeights[i] ?? 0)),
     );
     for (const s of this.track.boostPadSpots) this.boostPads.push(new BoostPad(this, s));
+    if (!this.headless && this.map.theme?.night) {
+      boxSet.setNight(true);
+      for (const c of this.cars) c.setNight(true);
+      this.buildNightLights(g);
+    }
     this.raceManager = new RaceManager(this.track, this.cars, this.laps);
     // same state as reset({ countdown: !headless })
     this.clock.reset(this.headless ? 0 : TUNING.race.countdownSeconds);
@@ -423,6 +432,13 @@ export class RaceSession implements GameContext {
       this.hud = new Hud(scene, this.hudOptions());
       this.gates = new CheckpointGates(scene, this.track);
     }
+  }
+
+  /** Night maps: (re)creates the light pool for the graphics' `nightCarLights` (the old one is disposed first). */
+  private buildNightLights(g: GraphicsConfig): void {
+    this.nightLights?.dispose();
+    const track = this.track;
+    this.nightLights = new NightLights(this.scene, g, this.particles, this.racers, (x, z, nearY) => track.heightAt(x, z, nearY));
   }
 
   /** Browser only: PBR materials for the track meshes and the trees/rocks/grass. Failures are logged, never fatal.
@@ -546,6 +562,8 @@ export class RaceSession implements GameContext {
     if (changed("reflections")) this.syncCarProbe();
 
     if (changed("gpuParticles")) this.particles?.setGpu(next.gpuParticles);
+
+    if (this.nightLights && changed("nightCarLights")) this.buildNightLights(next);
 
     if (changed("skidMarks")) {
       if (next.skidMarks && !this.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
@@ -1549,6 +1567,7 @@ export class RaceSession implements GameContext {
     this.carProbe?.update(dt);
     this.particles?.update(dt);
     this.gunFx?.update(dt);
+    if (this.nightLights) this.updateNightLights(dt, view);
     for (const car of this.cars) if (car.gun.flash > 0) car.gun.flash = Math.max(0, car.gun.flash - dt);
     this.skidMarks?.update(this.time);
     this.boostSmooth += ((view?.boosting ? 1 : 0) - this.boostSmooth) * (1 - Math.exp(-6 * dt));
@@ -1561,6 +1580,21 @@ export class RaceSession implements GameContext {
     for (const car of this.cars) car.restorePhysicsPose();
     for (const w of this.weapons) w.restoreNode?.();
     for (const b of this.barriers) b.restorePhysicsPose();
+  }
+
+  /** Night maps: feeds the projectiles in flight (sim or replica) to the light pool, then moves and fades the lights. */
+  private updateNightLights(dt: number, view: Car | null): void {
+    const night = this.nightLights!;
+    if (this.replica) {
+      for (const v of this.missileVisuals.values()) night.addProjectile(v, v.position.x, v.position.y, v.position.z, v.kind);
+    } else {
+      for (const w of this.weapons) {
+        if (w.done || !(w instanceof Projectile)) continue;
+        const p = w.position;
+        night.addProjectile(w, p.x, p.y, p.z, w.kind);
+      }
+    }
+    night.update(dt, view);
   }
 
   /** Offline: the ground hazards' visuals (a barrier carries its own mesh) and the minimap marks. */
@@ -1600,6 +1634,8 @@ export class RaceSession implements GameContext {
     this.post?.dispose();
     this.carProbe?.dispose();
     this.carProbe = null;
+    this.nightLights?.dispose();
+    this.nightLights = null;
     this.particles?.dispose();
     this.gunFx?.dispose();
     this.gunFx = null;

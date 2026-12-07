@@ -893,6 +893,11 @@ export class Car {
     this.model.setEnvironmentTexture(tex);
   }
 
+  /** Night maps: headlight and tail light lenses glow (see CarModel.setNight). */
+  setNight(on: boolean): void {
+    this.model.setNight(on);
+  }
+
   /** Per-map paint look: scales the HDR reflection on the body paint. */
   setPaintEnvScale(scale: number): void {
     this.model.setPaintEnvScale(scale);

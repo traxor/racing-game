@@ -355,6 +355,199 @@ export function trafficLightTemplate(): Soup {
   return s;
 }
 
+/** Night (WP6b): the three signal lenses of `traffic light` heads for one lit colour (0 red, 1 amber, 2 green), on both
+ *  heads and both faces, a hair proud of the baked lens plates in `trafficLightTemplate` (same positions). */
+export function trafficLensTemplate(which: 0 | 1 | 2): Soup {
+  const s = new Soup();
+  const y: [number, number][] = [
+    [5.5, 5.64],
+    [5.17, 5.31],
+    [4.84, 4.98],
+  ];
+  const [y0, y1] = y[which]!;
+  for (const z of [3.5, 0.45]) for (const x of [-0.17, 0.17]) s.box(x, z, y0, y1, 0.03, 0.11, 0, [1, 1, 1], false);
+  return s;
+}
+
+/** Night (WP6b): the glow of a lamp head: a very faint cone down to the ground plus three crossed vertical halo discs
+ *  around the lens (vertex alpha = the radial falloff; additive material, colour from the material). Local space like
+ *  `lampTemplate`. Discs seen edge-on vanish and the cone is kept faint, so no hard silhouette shows. */
+export function lampGlowTemplate(): Soup {
+  const s = new Soup();
+  const sides = 12;
+  const cy = LAMP_HEIGHT - 0.08;
+  const pushV = (x: number, y: number, z: number, a: number): void => {
+    s.pos.push(x, y, z);
+    s.nor.push(0, 1, 0);
+    s.col.push(1, 1, 1, a);
+  };
+  // cone: apex at the lens, two rings down to the ground
+  const cone: [number, number, number][] = [
+    [0.5, 1.2, 0.035],
+    [0.97, 2.8, 0.0],
+  ];
+  let base = s.pos.length / 3;
+  pushV(0, cy, LAMP_REACH, 0.07);
+  for (const [f, r, a] of cone)
+    for (let k = 0; k < sides; k++) {
+      const t = (k / sides) * Math.PI * 2;
+      pushV(Math.sin(t) * r, LAMP_HEIGHT * (1 - f) + 0.05, LAMP_REACH + Math.cos(t) * r, a);
+    }
+  const ring = (lv: number, k: number): number => base + 1 + lv * sides + (k % sides);
+  for (let k = 0; k < sides; k++) {
+    s.idx.push(base, ring(0, k), ring(0, k + 1));
+    s.idx.push(ring(0, k), ring(1, k), ring(1, k + 1), ring(0, k), ring(1, k + 1), ring(0, k + 1));
+  }
+  // halo discs: centre alpha 0.5, mid ring 0.16 at r = 0.8, edge 0 at r = 2.1
+  for (let plane = 0; plane < 3; plane++) {
+    const yaw = (plane / 3) * Math.PI;
+    const ux = Math.cos(yaw);
+    const uz = -Math.sin(yaw);
+    base = s.pos.length / 3;
+    pushV(0, cy, LAMP_REACH, 0.5);
+    for (const [r, a] of [
+      [0.8, 0.16],
+      [2.1, 0.0],
+    ] as [number, number][])
+      for (let k = 0; k < sides; k++) {
+        const t = (k / sides) * Math.PI * 2;
+        pushV(ux * Math.cos(t) * r, cy + Math.sin(t) * r, LAMP_REACH + uz * Math.cos(t) * r, a);
+      }
+    for (let k = 0; k < sides; k++) {
+      s.idx.push(base, base + 1 + k, base + 1 + ((k + 1) % sides));
+      const a0 = base + 1 + k;
+      const a1 = base + 1 + ((k + 1) % sides);
+      s.idx.push(a0, a0 + sides, a1 + sides, a0, a1 + sides, a1);
+    }
+  }
+  return s;
+}
+
+/** Night (WP6b): the mast of a tall building's aviation light (local origin on the roof) and the light itself. */
+export const AVIATION_MAST = 6.5;
+export function aviationMastTemplate(): Soup {
+  const s = new Soup();
+  s.tube([0, 0, 0], [0, AVIATION_MAST, 0], 0.09, 0.05, 5, STEEL, false, true);
+  s.box(0, 0, 3.2, 3.26, 0.7, 0.03, 0, STEEL);
+  return s;
+}
+export function aviationLightTemplate(): Soup {
+  const s = new Soup();
+  s.box(0, 0, AVIATION_MAST - 0.02, AVIATION_MAST + 0.34, 0.17, 0.17, 0, [1, 1, 1], true, true);
+  return s;
+}
+
+/** Neon sign colours (display values, brightened by the material's emissive intensity). */
+export const NEON_COLORS: V3[] = [
+  [1.0, 0.12, 0.5], // pink
+  [0.08, 0.85, 1.0], // cyan
+  [0.55, 0.22, 1.0], // violet
+  [0.18, 1.0, 0.42], // green
+];
+
+export type NeonShape = "word" | "blade" | "ring" | "arrow" | "bars";
+export const NEON_SHAPES: NeonShape[] = ["word", "blade", "ring", "arrow", "bars"];
+
+/**
+ * One invented neon sign into `soup` (all lit strips, no backing): `shape` on a wall at (x, y, z) whose outward
+ * normal is `n` (xz, unit). `seed` in [0, 1) varies the glyph pattern. Original shapes only: a strip of random
+ * "letters" (bars, hooks, dots), a vertical blade sign, a ring with a dot, an arrow, double bars.
+ */
+export function neonSign(soup: Soup, shape: NeonShape, x: number, y: number, z: number, n: [number, number], seed: number): void {
+  const rnd = makeRng(Math.floor(seed * 4294967295) >>> 0);
+  const t: [number, number] = [-n[1], n[0]]; // tangent along the wall
+  const nrm: V3 = [n[0], 0, n[1]];
+  const P = (u: number, v: number, o = 0): V3 => [x + t[0] * u + n[0] * o, y + v, z + t[1] * u + n[1] * o];
+  const strip = (u0: number, u1: number, v0: number, v1: number, o = 0.1): void => soup.quad(P(u0, v0, o), P(u0, v1, o), P(u1, v1, o), P(u1, v0, o), nrm);
+  switch (shape) {
+    case "word": {
+      // a row of 4-7 glyphs: tall bar, bar with a cap, a hook (L), a dot
+      const count = 4 + Math.floor(rnd() * 4);
+      const h = 0.7;
+      let u = 0;
+      const glyphs: { w: number; draw: (u0: number) => void }[] = [];
+      for (let i = 0; i < count; i++) {
+        const k = Math.floor(rnd() * 4);
+        const w = k === 3 ? 0.18 : 0.5 + rnd() * 0.2;
+        glyphs.push({
+          w,
+          draw: (u0) => {
+            if (k === 0) strip(u0, u0 + 0.1, 0, h);
+            else if (k === 1) {
+              strip(u0, u0 + 0.1, 0, h);
+              strip(u0, u0 + w, h - 0.1, h);
+              strip(u0 + w - 0.1, u0 + w, h * 0.45, h);
+            } else if (k === 2) {
+              strip(u0, u0 + 0.1, 0, h);
+              strip(u0, u0 + w, 0, 0.1);
+              strip(u0 + w * 0.55, u0 + w * 0.55 + 0.1, 0, h * 0.5);
+            } else strip(u0, u0 + 0.16, h * 0.4, h * 0.4 + 0.16);
+          },
+        });
+        u += w + 0.22;
+      }
+      let u0 = -u / 2;
+      for (const g of glyphs) {
+        g.draw(u0);
+        u0 += g.w + 0.22;
+      }
+      break;
+    }
+    case "blade": {
+      // a vertical sign projecting 0.9 m from the wall: a tall frame with 3-5 cross bars, lit on both faces
+      const segs = 3 + Math.floor(rnd() * 3);
+      const h = 0.9 * segs;
+      const far = 0.9;
+      const face = (o: number, flip: boolean): void => {
+        const nn: V3 = [(flip ? -1 : 1) * t[0], 0, (flip ? -1 : 1) * t[1]];
+        const q = (a: number, b: number, v0: number, v1: number): void => {
+          const A: V3 = [x + n[0] * (o + a * far), y + v0, z + n[1] * (o + a * far)];
+          const B: V3 = [x + n[0] * (o + b * far), y + v0, z + n[1] * (o + b * far)];
+          const C: V3 = [x + n[0] * (o + b * far), y + v1, z + n[1] * (o + b * far)];
+          const D: V3 = [x + n[0] * (o + a * far), y + v1, z + n[1] * (o + a * far)];
+          soup.quad(A, D, C, B, nn);
+        };
+        q(0, 1, 0, 0.08);
+        q(0, 1, h - 0.08, h);
+        q(0, 0.08, 0, h);
+        q(0.92, 1, 0, h);
+        for (let i = 1; i < segs; i++) q(0.1, 0.9, i * 0.9 - 0.04, i * 0.9 + 0.04);
+      };
+      face(0.06, false);
+      face(0.06, true);
+      break;
+    }
+    case "ring": {
+      const sides = 16;
+      const r0 = 0.62;
+      const r1 = 0.78;
+      const o = 0.1;
+      for (let k = 0; k < sides; k++) {
+        const a0 = (k / sides) * Math.PI * 2;
+        const a1 = ((k + 1) / sides) * Math.PI * 2;
+        soup.quad(P(Math.cos(a0) * r0, 0.9 + Math.sin(a0) * r0, o), P(Math.cos(a0) * r1, 0.9 + Math.sin(a0) * r1, o), P(Math.cos(a1) * r1, 0.9 + Math.sin(a1) * r1, o), P(Math.cos(a1) * r0, 0.9 + Math.sin(a1) * r0, o), nrm);
+      }
+      strip(-0.14, 0.14, 0.76, 1.04);
+      break;
+    }
+    case "arrow": {
+      const dir = rnd() < 0.5 ? 1 : -1;
+      strip(-0.9, 0.5, 0.35, 0.47);
+      if (dir < 0) strip(-0.5, 0.9, 0.35, 0.47);
+      soup.poly([P(0.5 * dir, 0.05, 0.1), P(0.5 * dir, 0.77, 0.1), P(1.0 * dir, 0.41, 0.1)], nrm);
+      break;
+    }
+    case "bars": {
+      const w = 1.4 + rnd() * 1.4;
+      strip(-w / 2, w / 2, 0, 0.12);
+      strip(-w / 2, w / 2, 0.5, 0.62);
+      strip(-w / 2, -w / 2 + 0.12, 0, 0.62);
+      strip(w / 2 - 0.12, w / 2, 0, 0.62);
+      break;
+    }
+  }
+}
+
 export function bollardTemplate(): Soup {
   const s = new Soup();
   s.tube([0, 0, 0], [0, 0.95, 0], 0.09, 0.09, 8, [0.14, 0.14, 0.16], false, true);

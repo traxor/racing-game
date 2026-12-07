@@ -10,6 +10,13 @@
 //  - mode "road": asphalt in world space plus chevron hatching over width tapers (setTaperMarks, src/track/taperMarks.ts):
 //    the marks come in as a uniform vec4 array and the fragment works out its road-relative position from
 //    vPositionW, so the markings add no varyings (WebGPU allows only 16 and PBR + CSM + SSAO sit near that).
+//  - mode "lit": no surface code, only the night lamp light (lines and paint share the road's lamp pools).
+// Night (WP6b, only when `attachNight` was called, i.e. a night map): TRACK_LAMPS adds the baked street-lamp light map
+// (src/track/lampLightMap.ts, held by NightLightHub) as irradiance: finalEmissive += surfaceAlbedo * lamp * level, read
+// from vPositionW.xz (no varyings; one sampler tLamp, two vec4 uniforms trackLampA = map frame, trackLampB = level,
+// lamp gain, wet strength). TRACK_WET (road, and the city surface): darker, glossier asphalt with mirror-like puddles
+// (a noise mask kept in tPud) so SSR / the car probe / IBL show the lamps and neon. Day materials never get either define,
+// the sampler or the uniforms.
 // Roughness and metalness stay the material's constants (ARM's red channel gives AO, folded into albedo).
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
@@ -18,6 +25,8 @@ import type { Material } from "@babylonjs/core/Materials/material";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import { MAX_TAPER_MARKS, packTaperMarks } from "../track/taperMarks";
+import { LAMP_MAP_RANGE } from "../track/lampLightMap";
+import type { NightLightHub } from "./NightLightMap";
 import type { TaperMark } from "../track/taperMarks";
 
 export type TerrainSurfaceId = 0 | 1 | 2 | 3; // forest, canyon, grassland, city (paving slabs + worn concrete)
@@ -261,19 +270,85 @@ const WGSL_CHEVRONS = `
 #endif
 `;
 
+// night lamp pools: the map stores sqrt(value / LAMP_MAP_RANGE); see src/track/lampLightMap.ts
+const GLSL_LAMP_DEFS = `
+#ifdef TRACK_LAMPS
+uniform sampler2D tLamp;
+float tPud;
+#endif
+`;
+const WGSL_LAMP_DEFS = `
+#ifdef TRACK_LAMPS
+var tLampSampler: sampler;
+var tLamp: texture_2d<f32>;
+var<private> tPud: f32 = 0.0;
+#endif
+`;
+const GLSL_LAMP_LIGHT = `
+#ifdef TRACK_LAMPS
+{
+  vec3 tlS = texture2D(tLamp, (vPositionW.xz - trackLampA.xy) * trackLampA.zw).rgb;
+  vec3 tl = tlS * tlS * ${LAMP_MAP_RANGE.toFixed(1)} * trackLampB.x * trackLampB.y;
+  float tlUp = 0.35 + 0.65 * clamp(normalW.y, 0.0, 1.0);
+  finalEmissive += surfaceAlbedo * tl * tlUp;
+#ifdef TRACK_WET
+  finalEmissive += tl * (0.005 + 0.06 * tPud) * trackLampB.z * tlUp;
+#endif
+}
+#endif
+`;
+const WGSL_LAMP_LIGHT = `
+#ifdef TRACK_LAMPS
+{
+  let tlS = textureSampleLevel(tLamp, tLampSampler, (fragmentInputs.vPositionW.xz - uniforms.trackLampA.xy) * uniforms.trackLampA.zw, 0.0).rgb;
+  let tl = tlS * tlS * ${LAMP_MAP_RANGE.toFixed(1)} * uniforms.trackLampB.x * uniforms.trackLampB.y;
+  let tlUp = 0.35 + 0.65 * clamp(normalW.y, 0.0, 1.0);
+  finalEmissive = finalEmissive + surfaceAlbedo * tl * tlUp;
+#ifdef TRACK_WET
+  finalEmissive = finalEmissive + tl * (0.005 + 0.06 * tPud) * uniforms.trackLampB.z * tlUp;
+#endif
+}
+#endif
+`;
+const GLSL_WET_ALBEDO = `
+#ifdef TRACK_WET
+{
+  tPud = smoothstep(0.5, 0.64, tFbm(vPositionW.xz * 0.06 + 41.3));
+  surfaceAlbedo *= 1.0 - trackLampB.z * (0.32 + 0.22 * tPud);
+}
+#endif
+`;
+const WGSL_WET_ALBEDO = `
+#ifdef TRACK_WET
+{
+  tPud = smoothstep(0.5, 0.64, tFbm(fragmentInputs.vPositionW.xz * 0.06 + 41.3));
+  surfaceAlbedo = surfaceAlbedo * (1.0 - uniforms.trackLampB.z * (0.32 + 0.22 * tPud));
+}
+#endif
+`;
+const WET_ROUGHNESS = `
+#ifdef TRACK_WET
+metallicRoughness.g = mix(metallicRoughness.g, mix(0.34, 0.045, tPud), 0.85 * LAMPB_Z);
+#endif
+`;
+
 const SAMPLERS = ["tA_d", "tA_n", "tA_a", "tB_d", "tB_n", "tB_a"] as const;
 
 export class TrackShadingPlugin extends MaterialPluginBase {
   private layers: { a: TerrainLayerTextures; b: TerrainLayerTextures } | null = null;
   private surface: TerrainSurfaceId = 0;
   private chevrons: Float32Array | null = null;
+  private hub: NightLightHub | null = null;
+  private wetOn = false;
 
-  constructor(material: Material, readonly mode: "terrain" | "variation" | "road") {
+  constructor(material: Material, readonly mode: "terrain" | "variation" | "road" | "lit") {
     super(material, "TrackShading", 200, {
       TRACK_TERRAIN: false,
       TRACK_VARIATION: false,
       TRACK_ROAD: false,
       TRACK_CHEVRONS: false,
+      TRACK_LAMPS: false,
+      TRACK_WET: false,
       TERRAIN_SURFACE: 0,
     });
     this._enable(true);
@@ -282,6 +357,14 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   /** Road mode: chevron markings over these width tapers (none: the shader skips the loop). */
   setTaperMarks(marks: readonly TaperMark[]): void {
     this.chevrons = marks.length ? packTaperMarks(marks) : null;
+    this.markAllDefinesAsDirty();
+  }
+
+  /** Night map: sample the hub's lamp light map (and, with `wet`, show wet asphalt in road mode and on the city surface).
+   *  Call before the material first renders: it changes the shader. Day materials never call it. */
+  attachNight(hub: NightLightHub, wet = false): void {
+    this.hub = hub;
+    this.wetOn = wet;
     this.markAllDefinesAsDirty();
   }
 
@@ -311,23 +394,37 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     d.TRACK_ROAD = this.mode === "road";
     d.TRACK_CHEVRONS = this.mode === "road" && this.chevrons !== null;
     d.TERRAIN_SURFACE = this.surface;
+    d.TRACK_LAMPS = this.hub !== null;
+    d.TRACK_WET = this.hub !== null && this.wetOn && (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
   }
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize: number }[]; fragment: string } {
-    if (this.mode !== "road") return { ubo: [], fragment: "" };
-    return {
-      ubo: [{ name: "trackChev", size: 4, type: "vec4", arraySize: MAX_TAPER_MARKS * 3 }],
-      fragment: `#ifdef TRACK_CHEVRONS\nuniform vec4 trackChev[${MAX_TAPER_MARKS * 3}];\n#endif`,
-    };
+  override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize?: number }[]; fragment: string } {
+    const ubo: { name: string; size: number; type: string; arraySize?: number }[] = [];
+    let fragment = "";
+    if (this.mode === "road") {
+      ubo.push({ name: "trackChev", size: 4, type: "vec4", arraySize: MAX_TAPER_MARKS * 3 });
+      fragment += `#ifdef TRACK_CHEVRONS\nuniform vec4 trackChev[${MAX_TAPER_MARKS * 3}];\n#endif\n`;
+    }
+    if (this.hub) {
+      ubo.push({ name: "trackLampA", size: 4, type: "vec4" }, { name: "trackLampB", size: 4, type: "vec4" });
+      fragment += "#ifdef TRACK_LAMPS\nuniform vec4 trackLampA;\nuniform vec4 trackLampB;\n#endif\n";
+    }
+    return { ubo, fragment: fragment.replace(/\n$/, "") };
   }
 
   private all(): BaseTexture[] {
+    if (this.mode === "variation" || this.mode === "lit") return this.hub ? [this.hub.texture] : [];
+    const lamp = this.hub ? [this.hub.texture] : [];
+    return [...this.allLayers(), ...lamp];
+  }
+
+  private allLayers(): BaseTexture[] {
     if (this.mode === "road") return this.layers ? [this.layers.a.diffuse, this.layers.a.normal, this.layers.a.arm] : [];
     return this.layers ? [this.layers.a.diffuse, this.layers.a.normal, this.layers.a.arm, this.layers.b.diffuse, this.layers.b.normal, this.layers.b.arm] : [];
   }
 
   override isReadyForSubMesh(): boolean {
-    return this.mode === "variation" || (this.layers !== null && this.all().every((t) => t.isReady()));
+    return this.mode === "variation" || this.mode === "lit" || (this.layers !== null && this.all().every((t) => t.isReady()));
   }
 
   override hasTexture(texture: BaseTexture): boolean {
@@ -341,13 +438,20 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   override getSamplers(samplers: string[]): void {
     if (this.mode === "terrain") samplers.push(...SAMPLERS);
     else if (this.mode === "road") samplers.push(...SAMPLERS.slice(0, 3));
+    if (this.hub) samplers.push("tLamp");
   }
 
   override bindForSubMesh(uniformBuffer: UniformBuffer): void {
-    if (this.mode === "variation" || !this.layers) return;
+    const hub = this.hub;
+    if (hub) {
+      uniformBuffer.setTexture("tLamp", hub.texture);
+      uniformBuffer.updateFloat4("trackLampA", hub.frame.originX, hub.frame.originZ, hub.frame.invWidth, hub.frame.invHeight);
+      // lamp gain: painted lines and stub paint (white, high albedo) get less, or they glare and bloom under every lamp
+      uniformBuffer.updateFloat4("trackLampB", hub.level, this.mode === "lit" ? 0.55 : 1, this.wetOn ? hub.level : 0, 0);
+    }
+    if (this.mode === "variation" || this.mode === "lit" || !this.layers) return;
     if (this.mode === "road" && this.chevrons) uniformBuffer.updateFloatArray("trackChev", this.chevrons);
-    const t = this.all();
-    t.forEach((tex, i) => uniformBuffer.setTexture(SAMPLERS[i]!, tex));
+    this.allLayers().forEach((tex, i) => uniformBuffer.setTexture(SAMPLERS[i]!, tex));
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [pointName: string]: string } | null {
@@ -355,26 +459,43 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
     const lang = wgsl ? "wgsl" : "glsl";
     const noise = wgsl ? WGSL_NOISE : GLSL_NOISE;
+    const lampDefs = wgsl ? WGSL_LAMP_DEFS : GLSL_LAMP_DEFS;
+    const lampLight = wgsl ? WGSL_LAMP_LIGHT : GLSL_LAMP_LIGHT;
+    const wetAlbedo = wgsl ? WGSL_WET_ALBEDO : GLSL_WET_ALBEDO;
+    const wetRough = WET_ROUGHNESS.replace("LAMPB_Z", wgsl ? "uniforms.trackLampB.z" : "trackLampB.z");
+    // the lamp / wet parts (all behind TRACK_LAMPS / TRACK_WET, which day materials never define)
+    const lit = this.hub !== null;
+    const night = (extra: { defs?: string; alpha?: string }): { [pointName: string]: string } =>
+      lit
+        ? {
+            CUSTOM_FRAGMENT_DEFINITIONS: `${extra.defs ?? ""}\n${lampDefs}`,
+            CUSTOM_FRAGMENT_UPDATE_ALPHA: extra.alpha ?? "",
+            CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: wetRough,
+            CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: lampLight,
+          }
+        : { CUSTOM_FRAGMENT_DEFINITIONS: extra.defs ?? "", CUSTOM_FRAGMENT_UPDATE_ALPHA: extra.alpha ?? "" };
+    const wetA = lit ? `\n${wetAlbedo}` : "";
+    if (this.mode === "lit") return lit ? night({}) : null;
     if (this.mode === "variation") {
-      return {
-        CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef TRACK_VARIATION\n${noise}\n#endif`,
-        CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef TRACK_VARIATION\n${wgsl ? WGSL_VARIATION : GLSL_VARIATION}\n#endif`,
-      };
+      return night({
+        defs: `#ifdef TRACK_VARIATION\n${noise}\n#endif`,
+        alpha: `#ifdef TRACK_VARIATION\n${wgsl ? WGSL_VARIATION : GLSL_VARIATION}\n#endif`,
+      });
     }
     if (this.mode === "road") {
       const names = SAMPLERS.slice(0, 3);
       const decl = wgsl ? names.map((n) => `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;`).join("\n") : names.map((n) => `uniform sampler2D ${n};`).join("\n");
-      return {
-        CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef TRACK_ROAD\n${decl}\n${noise}\n#endif`,
-        CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef TRACK_ROAD\n${wgsl ? WGSL_ROAD : GLSL_ROAD}\n${wgsl ? WGSL_CHEVRONS : GLSL_CHEVRONS}\n#endif`,
-      };
+      return night({
+        defs: `#ifdef TRACK_ROAD\n${decl}\n${noise}\n#endif`,
+        alpha: `#ifdef TRACK_ROAD\n${wgsl ? WGSL_ROAD : GLSL_ROAD}\n${wgsl ? WGSL_CHEVRONS : GLSL_CHEVRONS}${wetA}\n#endif`,
+      });
     }
     const samplerDecl = wgsl
       ? SAMPLERS.map((n) => `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;`).join("\n")
       : SAMPLERS.map((n) => `uniform sampler2D ${n};`).join("\n");
-    return {
-      CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef TRACK_TERRAIN\n${samplerDecl}\n${noise}\n${CONSTS(lang)}\n#endif`,
-      CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef TRACK_TERRAIN\n#if TERRAIN_SURFACE == 3\n${wgsl ? WGSL_CITY : GLSL_CITY}\n#else\n${wgsl ? WGSL_TERRAIN : GLSL_TERRAIN}\n#endif\n#endif`,
-    };
+    return night({
+      defs: `#ifdef TRACK_TERRAIN\n${samplerDecl}\n${noise}\n${CONSTS(lang)}\n#endif`,
+      alpha: `#ifdef TRACK_TERRAIN\n#if TERRAIN_SURFACE == 3\n${wgsl ? WGSL_CITY : GLSL_CITY}${wetA}\n#else\n${wgsl ? WGSL_TERRAIN : GLSL_TERRAIN}\n#endif\n#endif`,
+    });
   }
 }

@@ -10,13 +10,20 @@
 //  - windows: a procedural grid (floor height 3.2-5 m by style, shopfront ground floors): darker glass with low
 //    roughness (via the reflectivity hook), frames; beyond ~110 m the pattern fades to its average coverage (no moire).
 //  - night: a seeded per-window lit / unlit mask times the `night` uniform, written to finalEmissive. Costs no light.
-// Samplers: fcDiff, fcNor, fcArm, fcId. Uniforms: 3 vec4 (fcA id raster frame, fcB night + step, fcC tile, tint, palette, mean luminance).
+//  - night map (WP6b, only when `attachNight` was called: CITY_NIGHT): lit share from the theme (`windowLitShare`, the
+//    per-style shares scaled around it), warm / neutral / cool tints, ~3% of lit windows a flickering TV blue (time
+//    uniform), brighter shopfronts / lobbies on the ground floor, and the baked street-lamp light map (NightLightHub,
+//    sampled one metre outside the wall) as a lit-from-below wash that fades out by ~7.5 m height.
+// Samplers: fcDiff, fcNor, fcArm, fcId (+ fcLamp at night). Uniforms: 3 vec4 (fcA id raster frame, fcB night + step, fcC
+// tile, tint, palette, mean luminance) (+ fcD lamp map frame, fcE lamp level / lit share scale / time at night).
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { Material } from "@babylonjs/core/Materials/material";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
+import { LAMP_MAP_RANGE } from "../track/lampLightMap";
+import type { NightLightHub } from "./NightLightMap";
 
 export interface FacadeTextures {
   diffuse: BaseTexture;
@@ -36,6 +43,8 @@ export interface FacadeOptions {
 }
 
 const SAMPLERS = ["fcDiff", "fcNor", "fcArm", "fcId"] as const;
+/** Mean of the style lit shares hard-coded in the shader (0.55, 0.45, 0.2, 0.5): the theme's windowLitShare replaces it. */
+const MEAN_STYLE_SHARE = 0.425;
 
 const GLSL_DEFS = `
 #ifdef CITY_FACADE
@@ -43,6 +52,9 @@ uniform sampler2D fcDiff;
 uniform sampler2D fcNor;
 uniform sampler2D fcArm;
 uniform sampler2D fcId;
+#ifdef CITY_NIGHT
+uniform sampler2D fcLamp;
+#endif
 vec3 fcEmit;
 float fcGlass;
 float fcHash2(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -58,6 +70,10 @@ var fcArmSampler: sampler;
 var fcArm: texture_2d<f32>;
 var fcIdSampler: sampler;
 var fcId: texture_2d<f32>;
+#ifdef CITY_NIGHT
+var fcLampSampler: sampler;
+var fcLamp: texture_2d<f32>;
+#endif
 var<private> fcEmit: vec3f = vec3f(0.0);
 var<private> fcGlass: f32 = 0.0;
 fn fcHash2(p: vec2f) -> f32 { var p3 = fract(vec3f(p.xyx) * 0.1031); p3 = p3 + dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -177,12 +193,33 @@ const GLSL_MAIN = `
   vec3 fcPerturb = mix(vec3(fcTan.x * fcNm.x, fcNm.y, fcTan.y * fcNm.x), vec3(fcNm.x, 0.0, fcNm.y), fcRoof);
   normalW = normalize(normalW + fcPerturb * 0.7 * (1.0 - fcWin));
 
+#ifdef CITY_NIGHT
+  // night: the theme's lit share, warm / neutral / cool tints, TV flicker, bright shopfronts and lobbies
+  float fcShare = clamp(fcSq.z * fcE.y, 0.0, 1.0);
+  float fcShopZ = fcShop * fcGate;
+  float fcLit = mix(step(fcRnd, fcShare), step(fcRnd, 0.5), fcShopZ);
+  float fcMix = fcHash2(vec2(fcCell * 1.7 + fcSeed * 13.0, fcFloor * 2.3 + 5.0));
+  vec3 fcCol = vec3(1.0, 0.7, 0.38);
+  if (fcMix > 0.55) { fcCol = vec3(1.0, 0.9, 0.72); }
+  if (fcMix > 0.8) { fcCol = vec3(0.62, 0.78, 1.0); }
+  float fcInt = 1.1 + 2.2 * fcHash2(vec2(fcFloor + fcSeed * 5.0, fcCell * 0.37 + 9.0));
+  float fcTv = step(fcHash2(vec2(fcCell * 2.9 + fcSeed * 5.0, fcFloor * 4.1 + 1.0)), 0.03) * (1.0 - fcShopZ);
+  float fcFl = 0.5 + 0.5 * sin(fcE.z * (5.0 + 9.0 * fcR3) + fcR2 * 40.0) * (0.6 + 0.4 * sin(fcE.z * 1.7 + fcR3 * 17.0));
+  fcCol = mix(fcCol, vec3(0.2, 0.4, 1.0), fcTv);
+  fcInt = mix(fcInt, 0.5 + 2.4 * fcFl, fcTv);
+  fcCol = mix(fcCol, vec3(1.0, 0.82, 0.55), fcShopZ * 0.6);
+  fcInt *= 0.32 * (1.0 + 0.3 * fcShopZ);
+  fcEmit = fcCol * fcInt * mix(fcWin * fcLit, fcCov * fcShare * 0.6, fcFar) * fcB.x;
+  vec3 fcLs = texture2D(fcLamp, (fcWp + fcDir * 0.8 - fcD.xy) * fcD.zw).rgb;
+  fcEmit += fcBase * fcLs * fcLs * ${LAMP_MAP_RANGE.toFixed(1)} * fcE.x * (1.0 - smoothstep(0.4, 7.5, fcH)) * fcWall * fcHas * (1.0 - 0.8 * fcWin) * 0.9;
+#else
   // night: a seeded share of the windows is lit, warm or cool, never flat
   float fcLit = step(fcRnd, fcSq.z);
   float fcMix = fcHash2(vec2(fcCell * 1.7 + fcSeed * 13.0, fcFloor * 2.3 + 5.0));
   vec3 fcCol = mix(vec3(1.0, 0.7, 0.38), vec3(0.62, 0.78, 1.0), step(0.72, fcMix));
   float fcInt = 1.1 + 2.2 * fcHash2(vec2(fcFloor + fcSeed * 5.0, fcCell * 0.37 + 9.0));
   fcEmit = fcCol * fcInt * mix(fcWin * fcLit, fcCov * fcSq.z * 0.6, fcFar) * fcB.x;
+#endif
 }
 #endif
 `;
@@ -290,11 +327,31 @@ const WGSL_MAIN = `
   let fcPerturb = mix(vec3f(fcTan.x * fcNm.x, fcNm.y, fcTan.y * fcNm.x), vec3f(fcNm.x, 0.0, fcNm.y), fcRoof);
   normalW = normalize(normalW + fcPerturb * 0.7 * (1.0 - fcWin));
 
+#ifdef CITY_NIGHT
+  let fcShare = clamp(fcSq.z * uniforms.fcE.y, 0.0, 1.0);
+  let fcShopZ = fcShop * fcGate;
+  let fcLit = mix(step(fcRnd, fcShare), step(fcRnd, 0.5), fcShopZ);
+  let fcMix = fcHash2(vec2f(fcCell * 1.7 + fcSeed * 13.0, fcFloor * 2.3 + 5.0));
+  var fcCol = vec3f(1.0, 0.7, 0.38);
+  if (fcMix > 0.55) { fcCol = vec3f(1.0, 0.9, 0.72); }
+  if (fcMix > 0.8) { fcCol = vec3f(0.62, 0.78, 1.0); }
+  var fcInt = 1.1 + 2.2 * fcHash2(vec2f(fcFloor + fcSeed * 5.0, fcCell * 0.37 + 9.0));
+  let fcTv = step(fcHash2(vec2f(fcCell * 2.9 + fcSeed * 5.0, fcFloor * 4.1 + 1.0)), 0.03) * (1.0 - fcShopZ);
+  let fcFl = 0.5 + 0.5 * sin(uniforms.fcE.z * (5.0 + 9.0 * fcR3) + fcR2 * 40.0) * (0.6 + 0.4 * sin(uniforms.fcE.z * 1.7 + fcR3 * 17.0));
+  fcCol = mix(fcCol, vec3f(0.2, 0.4, 1.0), fcTv);
+  fcInt = mix(fcInt, 0.5 + 2.4 * fcFl, fcTv);
+  fcCol = mix(fcCol, vec3f(1.0, 0.82, 0.55), fcShopZ * 0.6);
+  fcInt = fcInt * 0.32 * (1.0 + 0.3 * fcShopZ);
+  fcEmit = fcCol * fcInt * mix(fcWin * fcLit, fcCov * fcShare * 0.6, fcFar) * uniforms.fcB.x;
+  let fcLs = textureSampleLevel(fcLamp, fcLampSampler, (fcWp + fcDir * 0.8 - uniforms.fcD.xy) * uniforms.fcD.zw, 0.0).rgb;
+  fcEmit = fcEmit + fcBase * fcLs * fcLs * ${LAMP_MAP_RANGE.toFixed(1)} * uniforms.fcE.x * (1.0 - smoothstep(0.4, 7.5, fcH)) * fcWall * fcHas * (1.0 - 0.8 * fcWin) * 0.9;
+#else
   let fcLit = step(fcRnd, fcSq.z);
   let fcMix = fcHash2(vec2f(fcCell * 1.7 + fcSeed * 13.0, fcFloor * 2.3 + 5.0));
   let fcCol = mix(vec3f(1.0, 0.7, 0.38), vec3f(0.62, 0.78, 1.0), step(0.72, fcMix));
   let fcInt = 1.1 + 2.2 * fcHash2(vec2f(fcFloor + fcSeed * 5.0, fcCell * 0.37 + 9.0));
   fcEmit = fcCol * fcInt * mix(fcWin * fcLit, fcCov * fcSq.z * 0.6, fcFar) * uniforms.fcB.x;
+#endif
 }
 #endif
 `;
@@ -307,12 +364,17 @@ export class CityFacadePlugin extends MaterialPluginBase {
   private step = 0.75;
   /** 0 = day, 1 = night: scales the lit windows' emissive. */
   night = 0;
+  /** Night map: the shared lamp light map hub (null on day maps), and the theme's window lit share. */
+  private hub: NightLightHub | null = null;
+  private litScale = 1;
+  /** Seconds, drives the flickering TV windows (set once per frame by CityRender). */
+  time = 0;
 
   constructor(
     material: Material,
     private readonly options: FacadeOptions,
   ) {
-    super(material, "CityFacade", 210, { CITY_FACADE: false });
+    super(material, "CityFacade", 210, { CITY_FACADE: false, CITY_NIGHT: false });
     this._enable(true);
   }
 
@@ -327,6 +389,14 @@ export class CityFacadePlugin extends MaterialPluginBase {
     this.markAllDefinesAsDirty();
   }
 
+  /** Night map: windows follow `litShare` (0..1; the per-style shares are scaled so their mean equals it), and the walls
+   *  catch the hub's lamp light. Call before the material first renders: it changes the shader. */
+  attachNight(hub: NightLightHub, litShare: number): void {
+    this.hub = hub;
+    this.litScale = litShare / MEAN_STYLE_SHARE;
+    this.markAllDefinesAsDirty();
+  }
+
   override getClassName(): string {
     return "CityFacadePlugin";
   }
@@ -336,12 +406,14 @@ export class CityFacadePlugin extends MaterialPluginBase {
   }
 
   override prepareDefines(defines: MaterialDefines): void {
-    (defines as unknown as Record<string, unknown>).CITY_FACADE = this.textures !== null;
+    const d = defines as unknown as Record<string, unknown>;
+    d.CITY_FACADE = this.textures !== null;
+    d.CITY_NIGHT = this.textures !== null && this.hub !== null;
   }
 
   private all(): BaseTexture[] {
     const t = this.textures;
-    return t && this.idTexture ? [t.diffuse, t.normal, t.arm, this.idTexture] : [];
+    return t && this.idTexture ? [t.diffuse, t.normal, t.arm, this.idTexture, ...(this.hub ? [this.hub.texture] : [])] : [];
   }
 
   override isReadyForSubMesh(): boolean {
@@ -358,24 +430,32 @@ export class CityFacadePlugin extends MaterialPluginBase {
 
   override getSamplers(samplers: string[]): void {
     samplers.push(...SAMPLERS);
+    if (this.hub) samplers.push("fcLamp");
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string; fragment: string } {
-    return {
-      ubo: [
-        { name: "fcA", size: 4, type: "vec4" },
-        { name: "fcB", size: 4, type: "vec4" },
-        { name: "fcC", size: 4, type: "vec4" },
-      ],
-      vertex: "",
-      fragment: "#ifdef CITY_FACADE\nuniform vec4 fcA;\nuniform vec4 fcB;\nuniform vec4 fcC;\n#endif",
-    };
+    const ubo = [
+      { name: "fcA", size: 4, type: "vec4" },
+      { name: "fcB", size: 4, type: "vec4" },
+      { name: "fcC", size: 4, type: "vec4" },
+    ];
+    let fragment = "#ifdef CITY_FACADE\nuniform vec4 fcA;\nuniform vec4 fcB;\nuniform vec4 fcC;\n#endif";
+    if (this.hub) {
+      ubo.push({ name: "fcD", size: 4, type: "vec4" }, { name: "fcE", size: 4, type: "vec4" });
+      fragment += "\n#ifdef CITY_NIGHT\nuniform vec4 fcD;\nuniform vec4 fcE;\n#endif";
+    }
+    return { ubo, vertex: "", fragment };
   }
 
   override bindForSubMesh(uniformBuffer: UniformBuffer): void {
     if (!this.textures) return;
     const t = this.all();
-    t.forEach((tex, i) => uniformBuffer.setTexture(SAMPLERS[i]!, tex));
+    t.forEach((tex, i) => uniformBuffer.setTexture(i < SAMPLERS.length ? SAMPLERS[i]! : "fcLamp", tex));
+    const hub = this.hub;
+    if (hub) {
+      uniformBuffer.updateFloat4("fcD", hub.frame.originX, hub.frame.originZ, hub.frame.invWidth, hub.frame.invHeight);
+      uniformBuffer.updateFloat4("fcE", hub.level, this.litScale, this.time, 0);
+    }
     uniformBuffer.updateFloat4("fcA", this.frame[0]!, this.frame[1]!, this.frame[2]!, this.frame[3]!);
     uniformBuffer.updateFloat4("fcB", this.night, this.step, 0, 0);
     uniformBuffer.updateFloat4("fcC", this.options.tile, this.options.tint, this.options.palette ? 1 : 0, this.options.meanLum ?? 0.25);

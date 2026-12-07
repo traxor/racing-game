@@ -705,6 +705,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "sunset-canyon": { n: 75, obstacles: "f80eb7ec", instances: "3f192dd8", trackObstacles: "763bf298" },
     "city-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "canal-quarter": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "40163b1f" },
+    "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
   };
 
 function fnv(s: string): string {

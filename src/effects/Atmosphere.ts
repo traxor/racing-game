@@ -118,7 +118,7 @@ const toLinear = (c: number): number => Math.pow(Math.max(c, 0), 2.2);
 
 /** The colour fog fades into (linear): the theme haze blended with the sky's horizon colour. */
 export function atmosphereFogColor(theme: EnvironmentTheme): Color3 {
-  const k = TUNING.graphics.atmosphere.fogBrightness;
+  const k = theme.night ? TUNING.graphics.night.fogBrightness : TUNING.graphics.atmosphere.fogBrightness;
   const mix = (i: number): number => toLinear(theme.haze[i]! * 0.5 + theme.skyHorizon[i]! * 0.5) * k;
   return new Color3(mix(0), mix(1), mix(2));
 }
@@ -147,7 +147,7 @@ export class Atmosphere {
       theme.heightFogDensity ?? t.heightFogDensity,
       theme.heightFogFalloff ?? t.heightFogFalloff,
     ] as const;
-    const p1 = [theme.heightFogBase ?? t.heightFogBase, theme.inscatter ?? t.inscatter, t.skyHaze, t.maxFog] as const;
+    const p1 = [theme.heightFogBase ?? t.heightFogBase, theme.night ? 0 : (theme.inscatter ?? t.inscatter), t.skyHaze, t.maxFog] as const;
 
     // View-space z of the opaque scene; the renderer skips infinite-distance meshes (sky) and meshes
     // without depth write, which read as 0. It is registered under its own key, not through

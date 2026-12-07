@@ -10,7 +10,13 @@
 //    through TrackShadingPlugin, world space, no UVs).
 //  - shadows: only chunks within the quality's caster range are registered (the same pattern as Scenery); every mesh
 //    is frustum culled by its own bounds and switched off beyond its visible distance (x graphics.drawDistance).
-//  - night (WP6b): setNight(level) drives the facade's lit-window emissive and the lamp lenses; day = 0.
+//  - night (WP6b): setNight(level) drives the facade's lit-window emissive and the lamp lenses; day = 0. On a night map
+//    (map.theme.night) the build also bakes the street-lamp light map (src/track/lampLightMap.ts) into the scene's
+//    NightLightHub, which the track materials and the facades sample, and adds: lamp lens emissive per district colour
+//    (sodium / LED) with a soft additive cone under each head (fades out with distance), lit traffic-signal lenses, neon
+//    signs near intersections and blinking red aviation lights on masts over buildings >= 45 m. Setting up nothing of
+//    this on day maps.
+import { Constants } from "@babylonjs/core/Engines/constants";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
@@ -28,9 +34,12 @@ import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition } from "../maps/types";
 import type { CityBlockade, CityLayout, CityProp } from "../track/City";
+import { cityLampLightMap, lampSources, LED_LAMP_COLOR } from "../track/lampLightMap";
 import type { TrackLayout } from "../track/TrackLayout";
 import { CityFacadePlugin } from "./CityFacadePlugin";
 import {
+  aviationLightTemplate,
+  aviationMastTemplate,
   bollardTemplate,
   benchTemplate,
   buildBuilding,
@@ -39,10 +48,15 @@ import {
   fenceTemplate,
   fountainGeometry,
   jerseyTemplate,
+  lampGlowTemplate,
   lampLensTemplate,
+  NEON_COLORS,
+  NEON_SHAPES,
+  neonSign,
   lampTemplate,
   railingTemplate,
   Soup,
+  trafficLensTemplate,
   trafficLightTemplate,
   treeGrateTemplate,
   truckTemplate,
@@ -52,6 +66,7 @@ import {
   yawOf,
 } from "./CityGeometry";
 import { FoliageWindPlugin, FoliageWindState } from "./FoliageWindPlugin";
+import { nightLightHub } from "./NightLightMap";
 import { buildBirch, buildBroadleaf } from "./TreeGeometry";
 import { createSceneryMaterials } from "./SceneryMaterials";
 import type { SceneryMaterials } from "./SceneryMaterials";
@@ -84,7 +99,12 @@ const VISIBLE = {
   stubs: 450,
   park: 700,
   quay: 450,
+  /** Night extras: the lamp glow cones fade out between `glowFade` and `glow`; neon and aviation lights carry far (bloom). */
+  glow: 190,
+  neon: 340,
+  aviation: 900,
 } as const;
+const GLOW_FADE_FROM = 90;
 
 export interface CityRender {
   /** Registers/unregisters nearby buildings and trees as shadow casters as the camera moves. */
@@ -108,6 +128,9 @@ interface Item {
   visible: number;
   shadow: boolean;
   shadowOn: boolean;
+  /** Fade the mesh out between `visible - fade` and `visible` (night glow cones). */
+  fade?: number;
+  fadeValue?: number;
 }
 
 interface Inst {
@@ -145,6 +168,11 @@ export async function buildCity(
   const dd = graphics.drawDistance;
   const low = graphics.textureQuality === "low";
   const aniso = ANISOTROPY[graphics.textureQuality];
+  // night map: the shared hub the track materials sample (their plugins attach in dressTrack), baked below
+  const nightTheme = map.theme?.night ?? null;
+  const hub = nightTheme ? nightLightHub(scene) : null;
+  const wetLook = nightTheme !== null && graphics.reflections !== "low";
+  const warmLamp = nightTheme?.lampColor ?? [1, 0.62, 0.3];
 
   // ---------------------------------------------------------------- textures (own instances: disposed with the city)
   const owned: Mesh[] = [];
@@ -198,6 +226,7 @@ export async function buildCity(
     const t = triple(set);
     if (t && idTexture && raster) {
       const plugin = new CityFacadePlugin(m, { tile, ...opts });
+      if (hub && nightTheme) plugin.attachNight(hub, nightTheme.windowLitShare);
       plugin.setTextures(t, idTexture, raster);
       facadePlugins.push(plugin);
     } else {
@@ -216,25 +245,51 @@ export async function buildCity(
   const propMat = pbr("cityPropMat", [1, 1, 1], 0.55, 0.2);
   propMat.environmentIntensity = 1;
   const lensMat = pbr("cityLampLensMat", [0.9, 0.9, 0.85], 0.3);
-  lensMat.emissiveColor = new Color3(1, 0.82, 0.55);
+  lensMat.emissiveColor = hub ? new Color3(warmLamp[0], warmLamp[1], warmLamp[2]) : new Color3(1, 0.82, 0.55);
   lensMat.emissiveIntensity = 0.15;
+  const lensCoolMat = hub ? pbr("cityLampLensCoolMat", [0.9, 0.9, 0.85], 0.3) : null;
+  if (lensCoolMat) {
+    lensCoolMat.emissiveColor = new Color3(...LED_LAMP_COLOR);
+    lensCoolMat.emissiveIntensity = 0.15;
+  }
   const stubTex = layout.streets.length ? triple(ASPHALT) : null;
   const stubMat = pbr("cityStubMat", [1, 1, 1], 0.88);
   stubMat.environmentIntensity = 0.8;
-  if (stubTex) new TrackShadingPlugin(stubMat, "road").setRoad(stubTex);
+  const night = <P extends TrackShadingPlugin>(p: P, wet = false): P => {
+    if (hub) p.attachNight(hub, wet && wetLook);
+    return p;
+  };
+  if (stubTex) night(new TrackShadingPlugin(stubMat, "road"), true).setRoad(stubTex);
   else {
     stubMat.albedoColor = new Color3(0.07, 0.07, 0.075);
-    new TrackShadingPlugin(stubMat, "variation");
+    night(new TrackShadingPlugin(stubMat, "variation"));
   }
   const paintMat = pbr("cityStubPaintMat", [0.85, 0.85, 0.8], 0.75);
   paintMat.zOffset = -3;
+  if (hub) night(new TrackShadingPlugin(paintMat, "lit"));
   const parkTex = layout.parks.length ? triple(GRASS) : null;
   const parkMat = pbr("cityParkMat", [0.18, 0.28, 0.1], 0.92);
   parkMat.environmentIntensity = 0.9;
   parkMat.zOffset = -2;
-  if (parkTex) new TrackShadingPlugin(parkMat, "terrain").setTerrain(2, parkTex, parkTex);
+  if (parkTex) night(new TrackShadingPlugin(parkMat, "terrain")).setTerrain(2, parkTex, parkTex);
   const quayMat = pbr("cityQuayMat", [0.5, 0.5, 0.48], 0.9);
-  new TrackShadingPlugin(quayMat, "variation");
+  night(new TrackShadingPlugin(quayMat, "variation"));
+
+  // ---------------------------------------------------------------- night: bake the lamp light map into the hub
+  // 0.5 m per texel (1 m on the low texture preset), at most 2048 (1024 low) texels a side, RGBA8
+  if (hub) {
+    const t0 = performance.now();
+    const lm = cityLampLightMap(map, layout, { texel: low ? 1 : 0.5, maxSize: low ? 1024 : 2048 });
+    const t1 = performance.now();
+    if (lm) {
+      hub.setMap(lm, scene);
+      console.info(
+        `[CityRender] night lamp light map: ${lm.lamps} lamps, ${lm.width}x${lm.height} texels at ${lm.texel} m (${((lm.width * lm.height * 4) / 1048576).toFixed(1)} MB), bake ${(t1 - t0).toFixed(0)} ms (cached after the first build), texture ${(performance.now() - t1).toFixed(0)} ms`,
+      );
+    }
+    hub.level = 1;
+  }
+  const nightSources = hub ? lampSources(layout, map) : [];
 
   // ---------------------------------------------------------------- trees (scenery materials, only when needed)
   const treeKinds = layout.props.some((p) => p.kind === "parkTree" || p.kind === "treePit");
@@ -353,9 +408,116 @@ export async function buildCity(
     }
   }
 
+  const nightMats = { glow: [] as StandardMaterial[], signals: [] as PBRMaterial[], neon: [] as PBRMaterial[], aviation: [] as PBRMaterial[] };
+  const emissivePbr = (name: string, c: readonly number[]): PBRMaterial => {
+    const m = pbr(name, [0, 0, 0], 0.6);
+    m.emissiveColor = new Color3(c[0]!, c[1]!, c[2]!);
+    m.emissiveIntensity = 0;
+    return m;
+  };
+  // ---------------------------------------------------------------- night: neon signs and aviation lights
+  // Neon: a few invented emissive signs on route-facing walls of corner lots (within 36 m of a street grid crossing),
+  // merged per chunk and colour. Aviation lights: a mast + a blinking red light on every building >= 45 m, three blink
+  // phases (three materials, animated in the frame observer), thin-instanced per chunk.
+  const aviationBuckets = [bucket<Inst>(), bucket<Inst>(), bucket<Inst>()];
+  const hashB = (seed: number, k: number): number => {
+    let h = (seed ^ Math.imul(k, 0x9e3779b1)) >>> 0;
+    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
+    h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0;
+    return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+  };
+  let neonCount = 0;
+  if (hub && map.city) {
+    const grid = map.city.grid;
+    const gc = Math.cos(grid.angle);
+    const gs = Math.sin(grid.angle);
+    const toGrid = (x: number, z: number): [number, number] => [(x - grid.originX) * gc - (z - grid.originZ) * gs, (x - grid.originX) * gs + (z - grid.originZ) * gc];
+    const toLine = (a: number): number => {
+      const m = ((a % grid.cell) + grid.cell) % grid.cell;
+      return Math.min(m, grid.cell - m);
+    };
+    const GROUND_FLOOR: Record<string, number> = { oldtown: 5.5, midrise: 4.5, towers: 3.8, warehouse: 99 };
+    const neonSoups = new Map<string, Soup>();
+    for (const b of layout.buildings) {
+      if (b.height >= 45) {
+        push(aviationBuckets[Math.floor(hashB(b.seed, 61) * 3) % 3]!, chunkId(b.x, b.z), { x: b.x, y: b.y + b.height, z: b.z, yaw: 0, sx: 1, sy: 1, sz: 1 });
+      }
+      const gf = GROUND_FLOOR[b.style] ?? 99;
+      if (gf > 50 || hashB(b.seed, 41) > 0.6) continue;
+      const [gu, gv] = toGrid(b.x, b.z);
+      if (toLine(gu) > 36 || toLine(gv) > 36) continue;
+      const c = Math.cos(b.heading);
+      const sn = Math.sin(b.heading);
+      // the four faces: +V, -V (facade runs along U, half-length halfWidth), +U, -U (half-length halfDepth)
+      const faces: { n: [number, number]; hn: number; hl: number }[] = [
+        { n: [sn, c], hn: b.halfDepth, hl: b.halfWidth },
+        { n: [-sn, -c], hn: b.halfDepth, hl: b.halfWidth },
+        { n: [c, -sn], hn: b.halfWidth, hl: b.halfDepth },
+        { n: [-c, sn], hn: b.halfWidth, hl: b.halfDepth },
+      ];
+      let best = -1;
+      let bestD = 9;
+      faces.forEach((f, i) => {
+        const d = track.distanceToRoad(b.x + f.n[0] * (f.hn + 3), b.z + f.n[1] * (f.hn + 3));
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      });
+      if (best < 0) continue;
+      const f = faces[best]!;
+      const towers = b.style === "towers";
+      const shapeI = Math.floor(hashB(b.seed, 43) * (towers ? 4 : 5));
+      const shape = NEON_SHAPES[towers && shapeI >= 1 ? shapeI + 1 : shapeI]!;
+      const rel = gf + 0.9 + hashB(b.seed, 47) * (towers ? 0.3 : 2.0);
+      if (b.height < rel + 5.5) continue;
+      const along = f.hl > 6 ? (hashB(b.seed, 53) * 2 - 1) * (f.hl - 3.5) : 0;
+      const tx = -f.n[1];
+      const tz = f.n[0];
+      const sx = b.x + f.n[0] * f.hn + tx * along;
+      const sz = b.z + f.n[1] * f.hn + tz * along;
+      const ci = Math.floor(hashB(b.seed, 59) * NEON_COLORS.length) % NEON_COLORS.length;
+      const key = `${chunkId(sx, sz)}|${ci}`;
+      let soup = neonSoups.get(key);
+      if (!soup) neonSoups.set(key, (soup = new Soup()));
+      neonSign(soup, shape, sx, b.y + rel, sz, f.n, hashB(b.seed, 67));
+      neonCount++;
+    }
+    const neonMats = NEON_COLORS.map((c, i) => {
+      const m = emissivePbr(`cityNeon${i}Mat`, c);
+      nightMats.neon.push(m);
+      return m;
+    });
+    for (const [key, soup] of neonSoups) {
+      const [id, ci] = key.split("|") as [string, string];
+      chunkSet.add(id);
+      addMerged(`cityNeon_${id}_${ci}`, soup, neonMats[Number(ci)]!, VISIBLE.neon, { receive: false });
+    }
+    if (aviationBuckets.some((m) => m.size)) {
+      const mastT = template("cityAviationMast", aviationMastTemplate(), propMat);
+      const lightT = soupMesh("cityAviationLight", aviationLightTemplate(), propMat, true);
+      lightT.setEnabled(false);
+      owned.push(lightT);
+      aviationBuckets.forEach((per, ph) => {
+        const mat = emissivePbr(`cityAviation${ph}Mat`, [1, 0.04, 0.02]);
+        nightMats.aviation.push(mat);
+        for (const [id, insts] of per) {
+          addInstanced(`city_aviationMast${ph}_${id}`, mastT, insts, VISIBLE.aviation, false);
+          const m = addInstanced(`city_aviationLight${ph}_${id}`, lightT, insts, VISIBLE.aviation, false);
+          if (m) m.material = mat;
+        }
+      });
+    }
+  }
+
   // ---------------------------------------------------------------- props
   const propBuckets = new Map<CityProp["kind"], Map<string, Inst[]>>();
   const lensBuckets = new Map<string, Inst[]>();
+  const lensCoolBuckets = new Map<string, Inst[]>();
+  const glowBuckets = new Map<string, Inst[]>();
+  const glowCoolBuckets = new Map<string, Inst[]>();
+  const signalBuckets = [new Map<string, Inst[]>(), new Map<string, Inst[]>(), new Map<string, Inst[]>()];
+  let lampIndex = 0;
   const treeBuckets = [bucket<Inst>(), bucket<Inst>(), bucket<Inst>()];
   const hash01 = (seed: number, k: number): number => {
     let h = (seed ^ Math.imul(k, 0x9e3779b1)) >>> 0;
@@ -381,7 +543,16 @@ export async function buildCity(
     let m = propBuckets.get(p.kind);
     if (!m) propBuckets.set(p.kind, (m = new Map<string, Inst[]>()));
     push(m, id, { x: p.x, y: p.y, z: p.z, yaw: p.heading, sx: 1, sy: 1, sz: 1 });
-    if (p.kind === "lamp") push(lensBuckets, id, { x: p.x, y: p.y, z: p.z, yaw: p.heading, sx: 1, sy: 1, sz: 1 });
+    if (p.kind === "lamp") {
+      const inst = { x: p.x, y: p.y, z: p.z, yaw: p.heading, sx: 1, sy: 1, sz: 1 };
+      const cool = hub !== null && nightSources[lampIndex++]?.color === LED_LAMP_COLOR;
+      push(cool ? lensCoolBuckets : lensBuckets, id, inst);
+      if (hub) push(cool ? glowCoolBuckets : glowBuckets, id, inst);
+    } else if (p.kind === "trafficLight" && hub) {
+      // static lit signal colour per light, seeded: 45% red, 40% green, 15% amber
+      const r = hash01(p.seed, 7);
+      push(signalBuckets[r < 0.45 ? 0 : r < 0.85 ? 2 : 1]!, id, { x: p.x, y: p.y, z: p.z, yaw: p.heading, sx: 1, sy: 1, sz: 1 });
+    }
   }
   const propTemplates: Record<string, { soup: () => Soup; visible: number }> = {
     lamp: { soup: lampTemplate, visible: VISIBLE.lamp },
@@ -399,6 +570,68 @@ export async function buildCity(
   if (lensBuckets.size) {
     const t = template("cityLampLens", lampLensTemplate(), lensMat);
     for (const [id, insts] of lensBuckets) addInstanced(`city_lampLens_${id}`, t, insts, VISIBLE.lamp, false);
+  }
+  // ---- night extras: cool LED lenses, glow cones, lit signal lenses (all empty on day maps)
+  if (lensCoolMat && lensCoolBuckets.size) {
+    const t = template("cityLampLensCool", lampLensTemplate(), lensCoolMat);
+    for (const [id, insts] of lensCoolBuckets) addInstanced(`city_lampLensCool_${id}`, t, insts, VISIBLE.lamp, false);
+  }
+  if (hub) {
+    // soft additive cone under every lamp head: vertex alpha fades apex -> ground, the whole chunk fades with distance
+    const glowTemplate = soupMesh("cityLampGlow", lampGlowTemplate(), propMat, true);
+    glowTemplate.hasVertexAlpha = true;
+    glowTemplate.setEnabled(false);
+    owned.push(glowTemplate);
+    const glowOf = (name: string, c: readonly number[]): StandardMaterial => {
+      const m = new StandardMaterial(name, scene);
+      m.disableLighting = true;
+      m.diffuseColor = Color3.Black();
+      m.specularColor = Color3.Black();
+      m.emissiveColor = new Color3(c[0]!, c[1]!, c[2]!);
+      m.alphaMode = Constants.ALPHA_ADD;
+      m.backFaceCulling = false;
+      m.disableDepthWrite = true;
+      m.fogEnabled = false;
+      m.alpha = 0;
+      materials.push(m);
+      nightMats.glow.push(m);
+      return m;
+    };
+    const glows: [Map<string, Inst[]>, StandardMaterial][] = [
+      [glowBuckets, glowOf("cityLampGlowWarm", warmLamp)],
+      [glowCoolBuckets, glowOf("cityLampGlowCool", LED_LAMP_COLOR)],
+    ];
+    for (const [buckets, mat] of glows) {
+      if (!buckets.size) continue;
+      const t = glowTemplate.clone(`cityLampGlow_${mat.name}`);
+      t.material = mat;
+      t.hasVertexAlpha = true;
+      t.setEnabled(false);
+      owned.push(t);
+      for (const [id, insts] of buckets) {
+        const m = addInstanced(`city_lampGlow_${mat.name}_${id}`, t, insts, VISIBLE.glow, false);
+        if (m) {
+          m.hasVertexAlpha = true;
+          m.material = mat;
+          const it = items[items.length - 1]!;
+          it.fade = (VISIBLE.glow - GLOW_FADE_FROM) * dd;
+        }
+      }
+    }
+    // traffic signal lenses: one lit colour per light
+    const signalDefs: [number, readonly number[], string][] = [
+      [0, [1, 0.07, 0.03], "Red"],
+      [1, [1, 0.5, 0.04], "Amber"],
+      [2, [0.08, 1, 0.28], "Green"],
+    ];
+    for (const [which, col, label] of signalDefs) {
+      const per = signalBuckets[which]!;
+      if (!per.size) continue;
+      const mat = emissivePbr(`citySignal${label}Mat`, col);
+      nightMats.signals.push(mat);
+      const t = template(`citySignal${label}`, trafficLensTemplate(which as 0 | 1 | 2), mat);
+      for (const [id, insts] of per) addInstanced(`city_signal${label}_${id}`, t, insts, VISIBLE.trafficLight, false);
+    }
   }
 
   // trees: three variants (two broadleaf, one birch), wind + colour jitter from FoliageWindPlugin
@@ -630,6 +863,13 @@ export async function buildCity(
       const d = Math.hypot(it.x - camPos.x, it.z - camPos.z) - it.radius;
       const on = d < it.visible;
       if (it.mesh.isEnabled() !== on) it.mesh.setEnabled(on);
+      if (it.fade && on) {
+        const v = Math.min(1, Math.max(0, (it.visible - d) / it.fade));
+        if (Math.abs(v - (it.fadeValue ?? -1)) > 0.02) {
+          it.mesh.visibility = v * v * (3 - 2 * v);
+          it.fadeValue = v;
+        }
+      }
       if (shadowGen && it.shadow) {
         if (on && d < shadowRange) setCaster(it, true);
         else if (!on || d > shadowRange + 40) setCaster(it, false);
@@ -639,11 +879,19 @@ export async function buildCity(
   let frame = 0;
   observer = scene.onBeforeRenderObservable.add(() => {
     windState.time += Math.min(scene.getEngine().getDeltaTime(), 100) / 1000;
+    if (hub) {
+      for (const p of facadePlugins) p.time = windState.time;
+      // aviation lights: about 1 Hz, on for 0.35 s, three phases
+      nightMats.aviation.forEach((m, ph) => {
+        const on = (windState.time + ph / 3) % 1.05 < 0.35;
+        m.emissiveIntensity = (on ? 7 : 0.15) * hub.level;
+      });
+    }
     if (frame++ % UPDATE_EVERY === 0) update();
   });
   update();
 
-  return {
+  const api: CityRender = {
     reflectChunks,
     setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
       if (shadowGen) for (const it of items) setCaster(it, false);
@@ -655,6 +903,13 @@ export async function buildCity(
       const n = Math.min(1, Math.max(0, level));
       for (const p of facadePlugins) p.night = n;
       lensMat.emissiveIntensity = 0.15 + 5.5 * n;
+      if (hub) {
+        hub.level = n;
+        if (lensCoolMat) lensCoolMat.emissiveIntensity = 0.15 + 5.5 * n;
+        for (const m of nightMats.glow) m.alpha = 0.45 * n; // soft: brighter halos read as smoke puffs under bloom
+        for (const m of nightMats.signals) m.emissiveIntensity = 4 * n;
+        for (const m of nightMats.neon) m.emissiveIntensity = 6 * n;
+      }
     },
     stats: () => stat,
     dispose(): void {
@@ -671,6 +926,7 @@ export async function buildCity(
         }
       }
       idTexture?.dispose();
+      hub?.clear();
       for (const t of textures) t.dispose();
       items.length = 0;
       owned.length = 0;
@@ -678,4 +934,8 @@ export async function buildCity(
       textures.length = 0;
     },
   };
+  // night maps start at night (the menu backdrop and races both build through here); day maps keep the 0 default
+  if (nightTheme) api.setNight(1);
+  if (neonCount > 0) console.info(`[CityRender] night: ${neonCount} neon signs, ${aviationBuckets.reduce((a, m) => a + [...m.values()].reduce((q, v) => q + v.length, 0), 0)} aviation lights`);
+  return api;
 }

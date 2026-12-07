@@ -69,7 +69,7 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       note,
     );
   type NumKey = keyof typeof GRAPHICS_RANGES;
-  const sl = (key: NumKey, label: string, step: number, note?: string): HTMLElement => {
+  const sl = (key: NumKey, label: string, step: number, note?: string, format: (v: number) => string = percent): HTMLElement => {
     const [min, max] = GRAPHICS_RANGES[key];
     return row(
       label,
@@ -80,7 +80,7 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
         max,
         step,
         value: g[key],
-        format: percent,
+        format,
         onInput: (v) => app.updateSettings({ graphicsOverrides: withOverride(app.settings.graphicsPreset, app.settings.graphicsOverrides, key, v) }),
         onCommit: ctx.rerender,
       }),
@@ -145,6 +145,7 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     sw("ssao", "Ambient occlusion", "Contact darkening in creases and under objects. Medium cost"),
     seg("reflections", "Reflections", { low: "Standard", medium: "Car reflections", high: "Car + screen-space" }, "Car reflections show the road, trees and other cars in the paint and glass (a small cube map rendered every 2nd frame, low-medium cost). Car + screen-space renders it every frame at double resolution and adds screen-space reflections on the road. High cost"),
     seg("waterQuality", "Water", {}, "High renders a mirror reflection of the scene in the lake. Rebuilds the water when changed"),
+    sl("nightCarLights", "Night headlights", 1, "Night maps: how many cars nearest the camera light the road with real headlights (the rest get a cheap glow). Each costs GPU time on every pixel", (v) => String(Math.round(v))),
     heading("Effects"),
     sw("atmosphere", "Atmosphere", "Distance haze and valley fog, cheap"),
     sw("lightShafts", "Light shafts", "Sun rays through trees and terrain. Medium cost"),

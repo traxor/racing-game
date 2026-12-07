@@ -37,11 +37,21 @@ interface Visual {
   update(v: HazardView, time: number): void;
 }
 
+/** Night maps: hazard materials built in these scenes carry a faint self-lit share (a reflector look) so they read on
+ *  a dark road. Registered by the scene's HazardFx (per scene, so the menu or the next race never inherits it). */
+const NIGHT_SCENES = new WeakSet<Scene>();
+const NIGHT_REFLECT = 0.3;
+
 function mat(scene: Scene, name: string, color: [number, number, number], emissive?: [number, number, number]): StandardMaterial {
   const m = new StandardMaterial(name, scene);
   m.diffuseColor = new Color3(...color);
   m.specularColor = new Color3(0.15, 0.15, 0.15);
-  if (emissive) m.emissiveColor = new Color3(...emissive);
+  const nightGlow = NIGHT_SCENES.has(scene);
+  if (emissive || nightGlow) {
+    const e = emissive ?? [0, 0, 0];
+    const k = nightGlow ? NIGHT_REFLECT : 0;
+    m.emissiveColor = new Color3(e[0] + color[0] * k, e[1] + color[1] * k, e[2] + color[2] * k);
+  }
   return m;
 }
 
@@ -101,7 +111,10 @@ export class HazardFx {
   constructor(
     private readonly scene: Scene,
     private readonly heightAt: (x: number, z: number, nearY?: number) => number,
-  ) {}
+    night = false,
+  ) {
+    if (night) NIGHT_SCENES.add(scene);
+  }
 
   /** Creates, updates and removes the visuals so that exactly `views` are shown. `dt` advances the blink clock. */
   sync(views: readonly HazardView[], dt: number): void {
@@ -124,6 +137,7 @@ export class HazardFx {
   }
 
   dispose(): void {
+    NIGHT_SCENES.delete(this.scene);
     for (const vis of this.visuals.values()) vis.dispose();
     this.visuals.clear();
   }
@@ -205,6 +219,7 @@ export class HazardFx {
         rightColor: new Color3(0.01, 0.01, 0.012),
       });
     }
+    if (NIGHT_SCENES.has(scene)) m.emissiveColor = new Color3(0.02, 0.028, 0.045); // a faint sheen so the slick reads on a dark road
     m.alpha = 1;
     m.zOffset = -3;
     m.backFaceCulling = false;

@@ -1,0 +1,69 @@
+// NightLightMap: the browser side of the baked street-lamp light map (src/track/lampLightMap.ts). A per-scene hub
+// holds the texture and its world frame; every night material plugin (TrackShadingPlugin, CityFacadePlugin) reads the
+// hub when it binds, so the materials made by dressTrack (which runs BEFORE the city scenery) and the city's own
+// materials share one texture without any build-order coupling. Until the city bakes the map the hub holds a 1x1
+// black texture (same shader, no light), then `setMap` swaps the texture without a recompile.
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
+import type { Scene } from "@babylonjs/core/scene";
+import type { LampLightMap } from "../track/lampLightMap";
+
+export interface NightLightFrame {
+  /** World xz of texel (0, 0)'s corner. */
+  originX: number;
+  originZ: number;
+  /** 1 / extent in metres. */
+  invWidth: number;
+  invHeight: number;
+}
+
+export class NightLightHub {
+  /** The light map (or the black placeholder). */
+  texture: BaseTexture;
+  readonly frame: NightLightFrame = { originX: 0, originZ: 0, invWidth: 1, invHeight: 1 };
+  /** 0 = day .. 1 = night; scales the lamp pools and the lit windows. */
+  level = 0;
+  private readonly placeholder: RawTexture;
+  private owned: RawTexture | null = null;
+
+  constructor(scene: Scene) {
+    this.placeholder = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene, false, false, Texture.NEAREST_SAMPLINGMODE);
+    this.placeholder.name = "nightLightPlaceholder";
+    this.texture = this.placeholder;
+  }
+
+  /** Installs a baked map (the hub takes ownership of the texture it creates). */
+  setMap(m: LampLightMap, scene: Scene): void {
+    this.clear();
+    const t = RawTexture.CreateRGBATexture(m.data, m.width, m.height, scene, false, false, Texture.BILINEAR_SAMPLINGMODE);
+    t.wrapU = Texture.CLAMP_ADDRESSMODE;
+    t.wrapV = Texture.CLAMP_ADDRESSMODE;
+    t.name = "nightLampLightMap";
+    this.owned = t;
+    this.texture = t;
+    this.frame.originX = m.originX;
+    this.frame.originZ = m.originZ;
+    this.frame.invWidth = 1 / (m.width * m.texel);
+    this.frame.invHeight = 1 / (m.height * m.texel);
+  }
+
+  /** Back to the black placeholder (the city scenery was disposed). */
+  clear(): void {
+    this.texture = this.placeholder;
+    this.owned?.dispose();
+    this.owned = null;
+  }
+}
+
+const hubs = new WeakMap<Scene, NightLightHub>();
+
+/** The scene's night light hub (created on first use; the placeholder is disposed with the scene). */
+export function nightLightHub(scene: Scene): NightLightHub {
+  let h = hubs.get(scene);
+  if (!h) {
+    h = new NightLightHub(scene);
+    hubs.set(scene, h);
+  }
+  return h;
+}

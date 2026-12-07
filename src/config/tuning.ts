@@ -1048,6 +1048,17 @@ export const TUNING = {
     saturation: 1.0,
     bloomKernel: 48,
     vignetteWeight: 1.6,
+    // Night maps (theme.night, WP6b): render-only look numbers used by effects/Environment, PostProcessing, Atmosphere.
+    night: {
+      skyLevel: 0.14, // visible HDR sky brightness (linear multiplier on the 2k night HDR; its horizon averages ~0.3)
+      fillSky: [0.34, 0.42, 0.62] as [number, number, number], // hemispheric fill colours: dark blue-grey
+      fillGround: [0.1, 0.11, 0.14] as [number, number, number],
+      exposure: 1.5,
+      bloomThreshold: 0.8, // lamp heads, lit windows, neon, headlights (> ~1.5 linear) glow; a moonlit road (< 0.1) does not
+      bloomWeight: 0.55,
+      vignetteWeight: 2.2,
+      fogBrightness: 1, // atmosphere fog colour scale (day 0.72); the fog is a dim blue-grey so far buildings fade into the dark
+    },
     sharpen: 0.15,
     ssaoStrength: 1.0,
     ssaoRadius: 2.0,
