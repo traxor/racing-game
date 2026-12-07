@@ -39,7 +39,8 @@ import { cornersOf, delayTicks } from "./HumanModel";
 import type { Traffic } from "./Perception";
 import { racingLine } from "./RacingLine";
 import { longitudinalModel, speedProfile } from "./SpeedProfile";
-import { rampPlan } from "./Ramps";
+import type { LongitudinalModel } from "./SpeedProfile";
+import { GAP_ABORT_M, GAP_MIN_LIP, rampPlan } from "./Ramps";
 import type { BotRaceView, BotSkill } from "./types";
 
 const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1]! - pair[0]!) * t;
@@ -154,6 +155,7 @@ export class Combat {
   private vLip: Float64Array | null = null; // per ramp: the bot's own line speed at the lip (m/s), cached per track
   private vLipFor: TrackLayout | null = null;
   private readonly brakeDecel: number;
+  private readonly lon: LongitudinalModel;
   private padFor: TrackLayout | null = null;
   private delay: number;
   private patience: number;
@@ -166,7 +168,8 @@ export class Combat {
     dt: number,
   ) {
     this.spec = resolveCarSpec(carClass);
-    this.brakeDecel = longitudinalModel(this.spec).brakeDecel;
+    this.lon = longitudinalModel(this.spec);
+    this.brakeDecel = this.lon.brakeDecel;
     this.delay = delayTicks(skill.reactionMs, dt);
     this.patience = Math.round(skill.itemPatienceS / dt);
   }
@@ -726,6 +729,14 @@ export class Combat {
             this.rampCommitted = true;
           }
         }
+        // a drawbridge leaf (deck gap behind the lip): too slow means the canal. Given up while there is still room to
+        // move off the leaf's line (GAP_ABORT_M before the run-up) when full throttle from here cannot reach
+        // GAP_MIN_LIP x design at the lip (a hit, a scrape or damage cost the speed); the leaf is then a wall again
+        if (r.gap && ahead > r.lip - r.from + GAP_ABORT_M && this.reachSpeed(v, ahead, car.mods.drive) < GAP_MIN_LIP * design) {
+          this.counts.rampAborts++;
+          this.releaseRamp();
+          continue;
+        }
         const step = R.lateralRateMps * dt;
         this.rampAbs += clamp(r.spec.lateral - this.rampAbs, -step, step);
         const vTake = design * R.takeSpeed;
@@ -764,6 +775,18 @@ export class Combat {
       this.rampAbs = clamp(mem.lineOffset + mem.latError, -lim, lim); // where the car is now, inside the road
       this.speedCap = Infinity;
     }
+  }
+
+  /** Speed (m/s) reached from `v` after `dist` metres at full throttle on flat road (the car's longitudinal model, drive
+   *  scaled by damage), integrated in 5 m steps. Deterministic, no allocation. */
+  private reachSpeed(v: number, dist: number, drive: number): number {
+    let v2 = v * v;
+    for (let d = 0; d < dist; d += 5) {
+      const vv = Math.sqrt(v2);
+      const a = this.lon.accel(vv, 0);
+      v2 = Math.max(0, v2 + 2 * (a > 0 ? a * drive : a) * Math.min(5, dist - d));
+    }
+    return Math.sqrt(v2);
   }
 
   /** The bot's own line speed (its speed profile) at the lip of ramp `k`, cached per track and skill. */

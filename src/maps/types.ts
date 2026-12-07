@@ -56,6 +56,10 @@ export interface RampSpec {
   top?: number;
   /** Put an item box at the flight apex for TUNING.ramps.designSpeed. Default false. */
   airBox?: boolean;
+  /** Kicker only: a drawbridge leaf. For `gap` metres past the lip the road has no deck on the ramp's side (from the
+   *  leaf's inner edge to the road edge; a low divider wall runs along the inner edge), so a short jump lands in the
+   *  water below. Default 0 (no gap). */
+  gap?: number;
 }
 
 /** Axis-aligned world rectangle [minX, minZ, maxX, maxZ], metres. */
@@ -75,6 +79,8 @@ export interface CitySpec {
   }[];
   /** Areas kept free of buildings. */
   open?: { rect: WorldRect; kind: "park" | "plaza" }[];
+  /** Fountains (world x/z, basin radius in metres): a solid round basin with a centre column, e.g. inside a loop. */
+  fountains?: { x: number; z: number; radius: number }[];
   /** Placement seed. Default: hash of the map id. */
   seed?: number;
 }

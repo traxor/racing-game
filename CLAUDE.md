@@ -7,7 +7,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 **Status:** vertical slice done, plus v2:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby, graphics/audio/controls settings, pause and results.
-- **Three maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls).
+- **Four maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
+  Canal Quarter (city, golden hour: squared corners, old-town alleys, a fountain loop, a plaza chicane, the harbour
+  sweeper and a drawbridge jump over a canal: `maps/canalQuarter.ts`, a kicker with a deck gap, `RampSpec.gap`).
   The two DSL maps vary their road width (`RoadSpec.widths`: narrow bridge, crest and gorge, wide start, hairpin and
   sweepers) with chevron hatching over each taper (`track/taperMarks.ts`, road shader).
 - **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs
@@ -86,7 +88,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings) and
-`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps done; city maps, night lighting).
+`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps, city toolkit, Canal Quarter done; Skyline Loop, night lighting).
 
 ## Stack
 - **Babylon.js 9** (`@babylonjs/core`, `gui`, `loaders`), ES module imports
@@ -130,7 +132,7 @@ src/
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
-                          testOval, pinewoodRidge, sunsetCanyon, cityTest (dev map `?map=city-test`), index (registry:
+                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, cityTest (dev map `?map=city-test`), index (registry:
                           MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or
                           city curbs, bridges, colliders), Ramps (jump ramp colliders + visuals), rampFlight (pure flight

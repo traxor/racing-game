@@ -317,6 +317,46 @@ A flat harbour district on a square grid, cut by two canals.
 - **Blockades** at every side street. Concrete barriers along the canal edges.
 - Golden-hour theme (low warm sun, long shadows down the streets).
 
+**Status: done** (branch `claude/wp5-canal-quarter-21afb0`, `src/maps/canalQuarter.ts`). What landed:
+- **Layout** (2306 m, `closureError` ~0, all derived from `CELL` = 130 m so it closes by construction): the west
+  leg with the first canal bridge (0.6 m hump), the old-town S lane (2 x 60 degrees, R130) and the north alley; a
+  north avenue with corner c1 (90 degrees, R18), a plaza S-chicane (R80, -20/+40/-20 degrees, `open` plaza rect) and
+  the harbour corner c2 (90 degrees, R30: from 190 km/h an R18 corner ran most bots wide at its exit); the quay
+  boulevard (310 m straight) into the harbour sweeper (90 degrees, R180) with the drawbridge on the quay; the south
+  avenue; the fountain loop (R20 entry bend, 270 degrees at R30 round a fountain, R20 exit bend). Widths (half): 5 m
+  alleys (lane and north; the west leg and its bridge stay 8 m, because a parapet end at the edge of a 5 m alley
+  wrecked bots that strayed a metre), 8 m avenues, 10 m quay and sweeper.
+  Districts: oldtown west, midrise centre, warehouses by the harbour. Items: 7 rows, the drawbridge air box, a box
+  inside the fountain loop, 2 boost pads (loop exit, south avenue). Concrete `barriers` from 60 m into the quay
+  to the end of the sweeper (none at the c2 exit, where bots run wide: a blunt barrier end there wrecked them; the
+  old-town bridge has its parapets only).
+- **Drawbridge** (canal 2 on the quay, lap ~1784): a half-road leaf (lateral -5.5, width 7, 8 m long, 1.4 m tall
+  kicker with an air box) with a real deck gap (`RampSpec.gap` = 18 m): no road, collider or slab beside the leaf,
+  so a short jump lands in the canal (water damage, respawn). The other half is a normal bridge deck, separated by a
+  0.7 m divider wall. Bascule look of our own (tower, counterweight, rams, rest pier, `track/Ramps.ts`). Why half
+  road and not the WP3 full-width rule: the jump is optional; a full-width gap would put every slow or damaged car
+  (and every lap-1 pack car) in the canal. Design speed 30.5 m/s lands ~18 m past the gap end with no damage;
+  18 m/s drops into the canal. Bots abandon the take below 0.85x design speed or within 30 m of the lip
+  (`ai/Ramps.ts`). A car in the air over water has water depth 0 (`Car.ts`), so a clean jump never floods.
+- **New toolkit pieces**: `RampSpec.gap` (cuts the ribbon, colliders, parapet, curbs and pillars on the gap side;
+  `rampGap`/`inRampGap` in `rampFlight.ts`; `heightAt` skips the gap), `CitySpec.fountains` (a solid basin in
+  `Track.obstacles` after the buildings, drawn by `CityGeometry`), the AI-line clearance check uses oriented boxes
+  for buildings, and city maps get a looser offset-step/curvature-change limit in `unit: ai line` (squared corners).
+- **Theme**: golden hour on the CC0 `hilly_terrain_01_puresky` sky (peak-clamped, sun measured, `HDR_LOOKS` entry).
+- **Balance** (clean laps 63.05 / 65.25 / 62.60 / 65.30 s, spread 4.3%, Wasp fastest): a slow-corner city lap
+  favours the light Wasp (top speed 180 km/h is no limit, its grip wins every 90-degree corner) and punishes Lance
+  and Bulwark. The first draft (more squared corners, a zig-zag) was at 6-7%; it took a long quay, wider chicane and
+  lane radii and a boost at the loop exit to get under 5%.
+- **Benchmark** (WebGPU, medium, 20 s autopilot lap, same machine): Canal Quarter 31.0 fps avg / 769 draw calls,
+  Pinewood 27.9 fps / 1029 draw calls.
+- **For Skyline Loop (WP6)**: budget fast sections (straights over 250 m, sweepers) for at least ~40% of the lap or
+  the balance spread breaks on a grid; derive every segment from one cell constant so `closureError` stays 0; a
+  half-road ramp with `gap` works on any bridge range (keep the inner edge 2 m or more off the centreline, so a
+  car on the centre line never hits the divider end); `unit: city layout (<map>)` runs the generic city checks per
+  map. Keep barrier ends, parapet ends and parked sim dummies away from corner exits (bots with noise run 1-5 m
+  past the line there); `ai: clean laps` catches it. Known issue outside this map: on WebGL the water shader fails to compile (`view` undeclared in the water
+  plugin fragment), on Pinewood as well; WebGPU is fine.
+
 ## WP6: city map 2, "Skyline Loop" (about 3 km, hard)
 Downtown towers with an elevated expressway, as a figure eight.
 - **Streets**: the grid section in the towers district, with a diagonal avenue cutting the grid at 45 degrees (two

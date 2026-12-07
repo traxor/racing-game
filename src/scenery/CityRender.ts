@@ -13,6 +13,7 @@
 //  - night (WP6b): setNight(level) drives the facade's lit-window emissive and the lamp lenses; day = 0.
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -36,6 +37,7 @@ import {
   buildingIdRaster,
   facadeOf,
   fenceTemplate,
+  fountainGeometry,
   jerseyTemplate,
   lampLensTemplate,
   lampTemplate,
@@ -137,7 +139,7 @@ export async function buildCity(
     stats: () => ({ meshes: 0, chunks: 0, triangles: 0 }),
     dispose: () => undefined,
   };
-  if (!layout || (layout.buildings.length + layout.blockades.length + layout.streets.length + layout.props.length + layout.parks.length === 0 && channels.length === 0)) return noop;
+  if (!layout || (layout.buildings.length + layout.blockades.length + layout.streets.length + layout.props.length + layout.parks.length + layout.fountains.length === 0 && channels.length === 0)) return noop;
 
   const ground = terrainHeight ?? ((x: number, z: number): number => track.heightAt(x, z));
   const dd = graphics.drawDistance;
@@ -591,6 +593,23 @@ export async function buildCity(
     }
   }
   for (const [id, s] of quay) addMerged(`cityQuay_${id}`, s, quayMat, VISIBLE.quay, { colors: true });
+
+  // ---------------------------------------------------------------- fountains: stone basin and two-tier centre
+  if (layout.fountains.length > 0) {
+    // the water: a plain, slightly emissive blue-grey StandardMaterial (not the Water shader)
+    const fountainWater = new StandardMaterial("cityFountainWaterMat", scene);
+    fountainWater.diffuseColor = new Color3(0.2, 0.29, 0.33);
+    fountainWater.specularColor = new Color3(0.7, 0.72, 0.75);
+    fountainWater.specularPower = 96;
+    fountainWater.emissiveColor = new Color3(0.04, 0.07, 0.09);
+    materials.push(fountainWater);
+    layout.fountains.forEach((f, i) => {
+      chunkSet.add(chunkId(f.x, f.z));
+      const g = fountainGeometry(f);
+      addMerged(`cityFountain_${i}`, g.stone, quayMat, VISIBLE.quay, { colors: true, shadow: true });
+      addMerged(`cityFountainWater_${i}`, g.water, fountainWater, VISIBLE.quay, {});
+    });
+  }
   stat.chunks = chunkSet.size;
 
   // ---------------------------------------------------------------- per-frame visibility and shadow casters

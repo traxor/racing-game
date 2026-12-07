@@ -15,7 +15,7 @@ import { PhysicsShapeConvexHull } from "@babylonjs/core/Physics/v2/physicsShape"
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup } from "../types";
-import { RAMP_BASE_SINK, rampExtent, rampLocalToWorld, rampProfile } from "./rampFlight";
+import { RAMP_BASE_SINK, rampExtent, rampGap, rampLocalToWorld, rampProfile } from "./rampFlight";
 import type { RampFrame } from "./rampFlight";
 import { markRampBody } from "./RoadSurface";
 
@@ -38,6 +38,20 @@ const STRIPE_SLANT = 1;
 const PAINT_LIFT = 0.012;
 /** The run-up band starts this far up the ramp, where the top is clear of the road surface. */
 const FRONT_BAND_START = 0.35;
+
+/** Drawbridge (RampSpec.gap) bascule look: side girder width and depth below the top, counterweight and pit, tower,
+ *  hydraulic rams and the far-bank rest pier (ramp-local metres). Visual only. */
+const GIRDER_W = 0.28;
+const GIRDER_DEPTH = 0.9;
+const GIRDER_RISE = 0.07;
+const CW_LEN = 3.2;
+const CW_WIDTH = 3.0;
+const CW_HEIGHT = 2.6;
+const CW_SUNK = 1.6;
+const TOWER_H = 7.5;
+const RAM_R = 0.22;
+const ROD_R = 0.09;
+const PIER_LEN = 2.2;
 
 /** Corners of the ramp's side profile in (a, h), counter-clockwise from the base under the run-up start. */
 function profilePolygon(fr: RampFrame): [number, number][] {
@@ -77,6 +91,71 @@ class Tris {
       if (flip) this.idx.push(base, base + k + 1, base + k);
       else this.idx.push(base, base + k, base + k + 1);
     }
+  }
+
+  /** A box from eight corners given by `at(sx, sy, sz)` (each -1 or 1; x = along, y = up, z = across), faces outward. */
+  box(at: (sx: number, sy: number, sz: number) => V3): void {
+    const c = (sx: number, sy: number, sz: number): V3 => at(sx, sy, sz);
+    const mid = c(0, 0, 0);
+    const face = (pts: V3[]): void => {
+      let x = 0;
+      let y = 0;
+      let z = 0;
+      for (const p of pts) {
+        x += p[0] / 4;
+        y += p[1] / 4;
+        z += p[2] / 4;
+      }
+      this.poly(pts, [x - mid[0], y - mid[1], z - mid[2]]);
+    };
+    for (const s of [-1, 1]) {
+      face([c(s, -1, -1), c(s, 1, -1), c(s, 1, 1), c(s, -1, 1)]);
+      face([c(-1, s, -1), c(1, s, -1), c(1, s, 1), c(-1, s, 1)]);
+      face([c(-1, -1, s), c(1, -1, s), c(1, 1, s), c(-1, 1, s)]);
+    }
+  }
+
+  /** An 8-sided prism of radius r from world point p to q (capped). */
+  cylinder(p: V3, q: V3, r: number): void {
+    const d: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    const len = Math.hypot(d[0], d[1], d[2]);
+    if (len < 1e-6) return;
+    const n: V3 = [d[0] / len, d[1] / len, d[2] / len];
+    // two unit vectors across the axis
+    const ref: V3 = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const cross = (a: V3, b: V3): V3 => [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ];
+    const u0 = cross(n, ref);
+    const ul = Math.hypot(u0[0], u0[1], u0[2]);
+    const u: V3 = [u0[0] / ul, u0[1] / ul, u0[2] / ul];
+    const v = cross(n, u);
+    const N = 8;
+    const ring = (o: V3, k: number): V3 => {
+      const a = (k / N) * Math.PI * 2;
+      const ca = Math.cos(a) * r;
+      const sa = Math.sin(a) * r;
+      return [o[0] + u[0] * ca + v[0] * sa, o[1] + u[1] * ca + v[1] * sa, o[2] + u[2] * ca + v[2] * sa];
+    };
+    for (let k = 0; k < N; k++) {
+      const a = ((k + 0.5) / N) * Math.PI * 2;
+      const out: V3 = [
+        u[0] * Math.cos(a) + v[0] * Math.sin(a),
+        u[1] * Math.cos(a) + v[1] * Math.sin(a),
+        u[2] * Math.cos(a) + v[2] * Math.sin(a),
+      ];
+      this.poly([ring(p, k), ring(p, k + 1), ring(q, k + 1), ring(q, k)], out);
+    }
+    const capP: V3[] = [];
+    const capQ: V3[] = [];
+    for (let k = 0; k < N; k++) {
+      capP.push(ring(p, k));
+      capQ.push(ring(q, k));
+    }
+    this.poly(capP, [-n[0], -n[1], -n[2]]);
+    this.poly(capQ, n);
   }
 
   build(name: string, scene: Scene): Mesh | null {
@@ -181,7 +260,15 @@ export class Ramps {
     const sides = new Tris();
     const yellow = new Tris();
     const black = new Tris();
-    for (const fr of frames) this.addRamp(fr, top, sides, yellow, black);
+    const steel = new Tris();
+    const concrete = new Tris();
+    const rods = new Tris();
+    for (const fr of frames) {
+      const bascule = rampGap(fr.spec) !== null;
+      // a drawbridge leaf: its side plates are steel, plus the bascule's machinery
+      this.addRamp(fr, top, bascule ? steel : sides, yellow, black);
+      if (bascule) this.addBascule(fr, steel, concrete, rods);
+    }
     const topMat = this.mat("rampTopMat", [0.09, 0.09, 0.095], 0.04);
     const sideMat = this.mat("rampSideMat", [0.46, 0.45, 0.43], 0.03);
     const yellowMat = this.mat("rampPaintYellow", [0.85, 0.62, 0.04], 0.1);
@@ -199,6 +286,11 @@ export class Ramps {
     const topMesh = add(top, "rampTops", topMat, true);
     if (topMesh) this.tops.push(topMesh);
     add(sides, "rampSides", sideMat, true);
+    if (steel.idx.length > 0) {
+      add(steel, "basculeSteel", this.mat("basculeSteelMat", [0.17, 0.2, 0.23], 0.25), true);
+      add(concrete, "basculeConcrete", this.mat("basculeConcreteMat", [0.5, 0.49, 0.46], 0.03), true);
+      add(rods, "basculeRods", this.mat("basculeRodMat", [0.72, 0.73, 0.75], 0.8), false);
+    }
     add(yellow, "rampPaintYellow", yellowMat, false);
     add(black, "rampPaintBlack", blackMat, false);
   }
@@ -307,6 +399,100 @@ export class Ramps {
     // a band where the run-up leaves the road (the front edge itself sits RAMP_EDGE_SINK under the road surface)
     const [front] = rampExtent(spec);
     lipBand(front + FRONT_BAND_START, front + FRONT_BAND_START + LIP_BAND);
+  }
+
+  /**
+   * The bascule look of a drawbridge leaf (our own design; visual only, no collider): steel side girders along both leaf
+   * edges, a counterweight in a concrete pit beside the road on the gap's side behind the hinge (the run-up start), a
+   * steel tower with a control cab on that side at the hinge, two hydraulic rams from the canal wall up to the lip,
+   * and a low concrete rest pier at the far bank where the lowered leaf would sit.
+   */
+  private addBascule(fr: RampFrame, steel: Tris, concrete: Tris, rods: Tris): void {
+    const spec = fr.spec;
+    const g = rampGap(spec)!;
+    const w = spec.width / 2;
+    const L = spec.length;
+    const o = g.side; // ramp-local lateral sign of the gap's (outer) side
+    const gapLen = g.to - g.from;
+    const W = (a: number, l: number, h: number): V3 => rampLocalToWorld(fr, a, l, h);
+    /** A ramp-aligned box [a0, a1] x [l0, l1] x [h0, h1]. */
+    const box = (t: Tris, a0: number, a1: number, l0: number, l1: number, h0: number, h1: number): void =>
+      t.box((sx, sy, sz) =>
+        W(a0 + ((a1 - a0) * (sx + 1)) / 2, l0 + ((l1 - l0) * (sz + 1)) / 2, h0 + ((h1 - h0) * (sy + 1)) / 2),
+      );
+    // side girders: a plain plate box along each leaf edge, a little proud of the deck, deepest at the lip
+    const top = (a: number): number => rampProfile(spec, a)!;
+    for (const e of [-1, 1]) {
+      const l0 = e > 0 ? w - GIRDER_W : -w;
+      const l1 = e > 0 ? w : -w + GIRDER_W;
+      steel.poly(
+        [
+          W(-L, l0, top(-L) + GIRDER_RISE),
+          W(0, l0, top(0) + GIRDER_RISE),
+          W(0, l1, top(0) + GIRDER_RISE),
+          W(-L, l1, top(-L) + GIRDER_RISE),
+        ],
+        [fr.ux, fr.uy, fr.uz],
+      );
+      for (const l of [l0, l1]) {
+        const out = l === l0 ? -1 : 1;
+        steel.poly(
+          [
+            W(-L, l, top(-L) + GIRDER_RISE),
+            W(0, l, top(0) + GIRDER_RISE),
+            W(0, l, top(0) - GIRDER_DEPTH),
+            W(-L, l, -RAMP_BASE_SINK),
+          ],
+          [fr.rx * out, fr.ry * out, fr.rz * out],
+        );
+      }
+      steel.poly(
+        [
+          W(0, l0, top(0) + GIRDER_RISE),
+          W(0, l1, top(0) + GIRDER_RISE),
+          W(0, l1, top(0) - GIRDER_DEPTH),
+          W(0, l0, top(0) - GIRDER_DEPTH),
+        ],
+        [fr.tx, fr.ty, fr.tz],
+      );
+    }
+    // the counterweight behind the hinge, on the gap's side beyond the road edge, half sunk into a concrete pit
+    const beyond = 1.6; // past the outer leaf edge: clear of the road edge and its barrier
+    const cl0 = o * (w + beyond);
+    const cl1 = o * (w + beyond + CW_WIDTH);
+    const [lo, hi] = cl0 < cl1 ? [cl0, cl1] : [cl1, cl0];
+    const ca0 = -L - CW_LEN - 0.5;
+    const ca1 = -L - 0.5;
+    box(steel, ca0, ca1, lo, hi, -CW_SUNK, CW_HEIGHT - CW_SUNK);
+    // the pit: a concrete kerb ring round the counterweight, 0.25 m above the ground
+    const P = 0.35;
+    box(concrete, ca0 - P, ca1 + P, lo - P, lo, -0.4, 0.25);
+    box(concrete, ca0 - P, ca1 + P, hi, hi + P, -0.4, 0.25);
+    box(concrete, ca0 - P, ca0, lo, hi, -0.4, 0.25);
+    box(concrete, ca1, ca1 + P, lo, hi, -0.4, 0.25);
+    // the tower at the hinge: four legs, a cab on top, and a beam out over the counterweight
+    const tl0 = o * (w + beyond + 0.2);
+    const tl1 = o * (w + beyond + 2.2);
+    const T = 0.22;
+    for (const ta of [-L - 0.9, -L + 0.9])
+      for (const tl of [tl0, tl1]) box(steel, ta - T, ta + T, tl - T, tl + T, -0.2, TOWER_H);
+    const [tlo, thi] = tl0 < tl1 ? [tl0, tl1] : [tl1, tl0];
+    for (const h of [2.6, 5.2]) box(steel, -L - 1.1, -L + 1.1, tlo - 0.1, thi + 0.1, h, h + 0.18);
+    box(steel, -L - 1.4, -L + 1.4, tlo - 0.3, thi + 0.3, TOWER_H, TOWER_H + 2.2); // the cab
+    box(steel, ca0, -L + 1.1, tlo + 0.3, thi - 0.3, TOWER_H - 0.5, TOWER_H - 0.1); // beam to the counterweight side
+    // hydraulic rams: from the canal wall below the lip up to the leaf's front face, inside both girders
+    for (const e of [-1, 1]) {
+      const l = e * (w - 1.4);
+      const base = W(1.4, l, -2.6);
+      const head = W(-0.3, l, top(0) * 0.45);
+      const mid: V3 = [(base[0] + head[0]) / 2, (base[1] + head[1]) / 2, (base[2] + head[2]) / 2];
+      steel.cylinder(base, mid, RAM_R);
+      rods.cylinder(mid, head, ROD_R);
+      box(concrete, 1.0, 1.9, l - 0.5, l + 0.5, -3.0, -2.5); // ram foot on the canal wall
+    }
+    // the rest pier on the far bank: where the lowered leaf's tip would sit, just under the deck level
+    box(concrete, gapLen - PIER_LEN, gapLen, -w, w, -3.2, -0.18);
+    box(steel, gapLen - PIER_LEN + 0.2, gapLen - 0.2, -w + 0.4, w - 0.4, -0.18, -0.1); // bearing plate
   }
 
   dispose(): void {

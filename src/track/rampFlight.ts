@@ -342,3 +342,37 @@ export function rampTopHeight(fr: RampFrame, x: number, z: number): number | nul
   if (a < a0 || a > a1 || Math.abs(l) > spec.width / 2) return null;
   return fr.y + fr.ty * a + fr.ry * l + fr.uy * h;
 }
+
+// ------------------------------------------------------------------ drawbridge gaps
+
+/** A drawbridge leaf's deck gap (RampSpec.gap): over lap distances [from, to) the road has no deck on `side` of the
+ *  lateral `inner` (the leaf's inner edge) out to the road edge on that side. */
+export interface RampGap {
+  /** The gap's side of the road: the sign of the ramp's lateral (+1 = right; a centred ramp counts as right). */
+  side: -1 | 1;
+  /** Lateral of the gap's inner edge (the leaf's inner edge, m from the centreline, + = right). */
+  inner: number;
+  /** Lap distances of the lip and of the far end of the gap (`to` = from + gap, may exceed the lap length). */
+  from: number;
+  to: number;
+}
+
+/** The deck gap of a ramp, or null (no `gap`, or not a kicker). */
+export function rampGap(spec: RampSpec): RampGap | null {
+  const gap = spec.gap ?? 0;
+  if (spec.kind !== "kicker" || !(gap > 0)) return null;
+  const side: -1 | 1 = spec.lateral < 0 ? -1 : 1;
+  return { side, inner: spec.lateral - (side * spec.width) / 2, from: spec.distance, to: spec.distance + gap };
+}
+
+/** True when lap distance `d` lies in [g.from, g.to) (wrapped into a lap of `length` metres). Allocation-free. */
+export function inGapAlong(g: RampGap, d: number, length: number): boolean {
+  const a = (((d - g.from) % length) + length) % length;
+  return a < g.to - g.from;
+}
+
+/** True when the road point at lap distance `d`, lateral `lateral` lies inside the gap (beyond the inner edge on the
+ *  gap's side; the road edge bounds it anyway). Allocation-free. */
+export function inRampGap(g: RampGap, d: number, lateral: number, length: number): boolean {
+  return lateral * g.side > g.inner * g.side && inGapAlong(g, d, length);
+}

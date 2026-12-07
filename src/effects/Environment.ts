@@ -126,6 +126,7 @@ const SKY_RADIUS = 500; // depth write is off, only the far plane matters: the H
 const HDR_LOOKS: Record<string, { lon: number; lat: number; envIntensity: number; paintEnv: number }> = {
   "kloofendal_48d_partly_cloudy_puresky_2k.hdr": { lon: 33.79, lat: 48.29, envIntensity: 0.6, paintEnv: 1 },
   "qwantani_dusk_2_puresky_2k.hdr": { lon: 36.03, lat: 11.37, envIntensity: 0.6, paintEnv: 0.45 },
+  "hilly_terrain_01_puresky_2k.hdr": { lon: 35.95, lat: 11.43, envIntensity: 0.6, paintEnv: 0.55 },
 };
 const DEFAULT_HDR_LOOK = { envIntensity: 0.6, paintEnv: 0.7 };
 

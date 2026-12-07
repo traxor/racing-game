@@ -78,6 +78,22 @@ interface GroundProbe {
   raycastToRef(from: Vector3, to: Vector3, result: PhysicsRaycastResult, query?: { collideWith?: number }): void;
 }
 
+/** Slack (m) below a grounded car's lowest wheel reach before the ground under its centre counts for its water depth
+ *  (a tilted car's low wheel reaches a little further). */
+const WATER_GROUNDED_SLACK = 0.5;
+
+/**
+ * Water depth under a car (m): the water over the ground under its centre (waterLevel - ground), unless the car is
+ * clearly above that ground: its lowest possible wheel point (root height less `reach`, the root's height over the
+ * wheel bottoms at full droop) counts instead when it is higher. A car on the ground (or the canal bed) always reaches
+ * it (grounded: within WATER_GROUNDED_SLACK more), so the result is the plain depth; a car flying over the water, or
+ * still grounded on a ramp lip with the canal under its centre, has depth 0 until its wheels go under. Pure.
+ */
+export function waterDepthAt(waterLevel: number, ground: number, rootY: number, grounded: boolean, reach: number): number {
+  const lowest = rootY - reach - (grounded ? WATER_GROUNDED_SLACK : 0);
+  return Math.max(0, waterLevel - Math.max(ground, lowest));
+}
+
 export class Car {
   readonly name: string;
   readonly role: "racer" | "dummy";
@@ -687,7 +703,13 @@ export class Car {
     const env = this.env;
     this.waterDepth =
       env && env.waterLevel !== undefined
-        ? Math.max(0, env.waterLevel - env.groundHeight(this.position.x, this.position.z, this.position.y))
+        ? waterDepthAt(
+            env.waterLevel,
+            env.groundHeight(this.position.x, this.position.z, this.position.y),
+            this.position.y,
+            this.vehicle.wheelsGrounded > 0,
+            -this.spec.anchorY + suspensionFullLength(this.spec) + this.spec.wheelRadius,
+          )
         : 0;
   }
 

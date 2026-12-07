@@ -77,6 +77,18 @@ export interface CityProp {
   seed: number;
 }
 
+/** A plaza fountain (CitySpec.fountains): round stone basin of `radius` on the ground at y. Solid: Track appends it to
+ *  `obstacles` (after the buildings) as a cylinder of FOUNTAIN_RIM_HEIGHT. */
+export interface CityFountain {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
+/** Height of a fountain's basin rim above the ground (and of its collider), metres. */
+export const FOUNTAIN_RIM_HEIGHT = 0.8;
+
 /** Streetlight geometry shared by the renderer and the night light map (WP6b): the lamp head sits LAMP_HEIGHT above
  *  the base, LAMP_REACH out along the prop's heading. */
 export const LAMP_HEIGHT = 7.5;
@@ -91,6 +103,8 @@ export interface CityLayout {
   parks: WorldRect[];
   /** CitySpec.open rects of kind "plaza": paved, no buildings. */
   plazas: WorldRect[];
+  /** CitySpec.fountains with their ground height. */
+  fountains: CityFountain[];
 }
 
 /** Half the asphalt width of a side street (grid lines the route does not take), metres. */
@@ -301,6 +315,7 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
     props: [],
     parks: opens.filter((o) => o.kind === "park").map((o) => o.rect),
     plazas: opens.filter((o) => o.kind === "plaza").map((o) => o.rect),
+    fountains: (map.city?.fountains ?? []).map((f) => ({ x: f.x, y: q.groundHeight(f.x, f.z), z: f.z, radius: f.radius })),
   };
   if (!city) return layout;
 
@@ -808,5 +823,8 @@ export function buildCityLayout(map: MapDefinition, q: CityQueries): CityLayout 
         if (q.distanceToRoad(jx, jz) > q.boundaryDistance + 2 && !wet(jx, jz)) pushProp("parkTree", jx, jz, rngP() * Math.PI * 2, rngP);
       }
   }
+  // no street furniture inside or right at a fountain's basin
+  if (layout.fountains.length > 0)
+    layout.props = layout.props.filter((p) => layout.fountains.every((f) => Math.hypot(p.x - f.x, p.z - f.z) > f.radius + 1));
   return layout;
 }

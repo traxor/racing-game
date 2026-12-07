@@ -20,6 +20,8 @@ import { CollisionGroup } from "../types";
 import type { BoundaryContour } from "./Boundary";
 import { markRoadBody } from "./RoadSurface";
 import type { Terrain } from "./Terrain";
+import { inGapAlong } from "./rampFlight";
+import type { RampGap } from "./rampFlight";
 import { findTaperMarks } from "./taperMarks";
 import type { TaperMark } from "./taperMarks";
 import { newHit } from "./TrackSpline";
@@ -53,7 +55,19 @@ export interface BuilderOptions {
   /** "rumble": red/white kerbs on the inside of tight curves (default). "curb": a raised 12 cm concrete curb along
    *  both road edges (city maps). Visual only. */
   kerbStyle?: "rumble" | "curb";
+  /** Drawbridge deck gaps (src/track/rampFlight.ts rampGap): on the gap's side the road ribbon (and its collider),
+   *  edge line, bridge slab, parapet, barrier and curbs stop at the gap's inner edge over its frames, and a low
+   *  divider wall (DIVIDER_*) runs along that edge. Expected inside a `bridges` range (the terrain under it is cut). */
+  gaps?: readonly RampGap[];
 }
+
+/** Drawbridge divider wall along a gap's inner edge: height above the road (a jumping car clears it, a car on the
+ *  deck cannot slide into the gap), thickness (on the deck side of the edge), how far it reaches below the road, and
+ *  how far it runs before the lip and past the gap's far end. */
+const DIVIDER_HEIGHT = 0.7;
+const DIVIDER_THICKNESS = 0.4;
+const DIVIDER_SINK = 0.3;
+const DIVIDER_OVERRUN = 0.5;
 
 /** Boundary wall boxes: piece length, thickness (thick enough that a fast car cannot tunnel) and how far
  *  they reach below the lowest terrain under the piece. */
@@ -150,6 +164,9 @@ export class TrackBuilder {
 
   private readonly K: number;
   private readonly isBridge: Uint8Array;
+  /** Per frame, per side (0 = left, 1 = right): 1 = no deck beyond `cutEdge` on that side (a drawbridge gap). */
+  private readonly cut: [Uint8Array, Uint8Array];
+  private readonly cutEdge: [Float32Array, Float32Array];
 
   constructor(
     private readonly scene: Scene,
@@ -164,6 +181,19 @@ export class TrackBuilder {
     for (let i = 0; i <= sp.count; i++) {
       const s = i * sp.ds;
       for (const b of bridges) if (s >= b.from && s <= b.to) this.isBridge[i] = 1;
+    }
+    this.cut = [new Uint8Array(sp.count + 1), new Uint8Array(sp.count + 1)];
+    this.cutEdge = [new Float32Array(sp.count + 1), new Float32Array(sp.count + 1)];
+    for (const g of opts.gaps ?? []) {
+      // from one frame before the lip (under the ramp's end, which covers it): the ribbon's diagonal between a full
+      // and a cut frame then lies under the ramp, and the deck ends where heightAt's gap starts
+      const early: RampGap = { ...g, from: g.from - sp.ds };
+      const k = g.side < 0 ? 0 : 1;
+      for (let i = 0; i <= sp.count; i++) {
+        if (!inGapAlong(early, i * sp.ds, sp.length)) continue;
+        this.cut[k][i] = 1;
+        this.cutEdge[k][i] = g.inner;
+      }
     }
     const road = this.buildRoad();
     this.visuals = {
@@ -180,6 +210,7 @@ export class TrackBuilder {
     };
     this.buildBarriers(barriers);
     this.buildBridgeDecks();
+    this.buildDividers(opts.gaps ?? []);
     if (opts.boundary) this.buildBoundaryWall(opts.boundary.contours, opts.boundary.height);
     if (!opts.lite) {
       this.buildLines();
@@ -236,6 +267,35 @@ export class TrackBuilder {
     return out;
   }
 
+  /** Signed lateral of the deck edge on `side` at frame i: the road edge, or a drawbridge gap's inner edge. */
+  private deckEdge(i: number, side: number): number {
+    const k = this.sp.wrap(i);
+    const c = side < 0 ? 0 : 1;
+    return this.cut[c][k] ? this.cutEdge[c][k]! : side * this.sp.hw[k]!;
+  }
+
+  /** 1 when frame i has a drawbridge gap on `side`. */
+  private isCut(i: number, side: number): boolean {
+    return this.cut[side < 0 ? 0 : 1][this.sp.wrap(i)] === 1;
+  }
+
+  /** Runs [a, b] of frames 0..K that are not cut on `side`. */
+  private uncutRuns(side: number): [number, number][] {
+    const out: [number, number][] = [];
+    let a = 0;
+    while (a <= this.K) {
+      if (this.isCut(a, side)) {
+        a++;
+        continue;
+      }
+      let b = a;
+      while (b < this.K && !this.isCut(b + 1, side)) b++;
+      out.push([a, b]);
+      a = b + 1;
+    }
+    return out;
+  }
+
   private upOf(i: number): V3 {
     const k = this.sp.wrap(i);
     return [this.sp.ux[k]!, this.sp.uy[k]!, this.sp.uz[k]!];
@@ -251,8 +311,8 @@ export class TrackBuilder {
     const sp = this.sp;
     const K = this.K;
     const md = new MeshData();
-    const left = this.row(0, K, (k) => -sp.hw[k]!, 0);
-    const right = this.row(0, K, (k) => sp.hw[k]!, 0);
+    const left = this.row(0, K, (k) => this.deckEdge(k, -1), 0);
+    const right = this.row(0, K, (k) => this.deckEdge(k, 1), 0);
     md.strip(left, right, this.upOf(0), (k, side) => [side, (k * sp.ds) / ASPHALT_V_METRES]);
     const road = this.track(md.build("road", this.scene));
     road.material = this.mat("asphalt", new Color3(0.3, 0.3, 0.32));
@@ -274,13 +334,15 @@ export class TrackBuilder {
 
   private buildLines(): void {
     const sp = this.sp;
-    const K = this.K;
     const white = this.mat("lines", new Color3(0.85, 0.85, 0.82));
     for (const side of [-1, 1]) {
       const md = new MeshData();
-      const a = this.row(0, K, (k) => side * (sp.hw[k]! - 0.9), 0.025);
-      const b = this.row(0, K, (k) => side * (sp.hw[k]! - 0.55), 0.025);
-      md.strip(a, b, this.upOf(0), (k, s) => [s, (k * sp.ds) / ASPHALT_V_METRES]);
+      // no edge line over a drawbridge gap on this side (no deck there)
+      for (const [i0, i1] of this.uncutRuns(side)) {
+        const a = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.9), 0.025);
+        const b = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.55), 0.025);
+        md.strip(a, b, this.upOf(i0), (k, s) => [s, ((i0 + k) * sp.ds) / ASPHALT_V_METRES]);
+      }
       const line = this.track(md.build(`edgeLine${side > 0 ? "R" : "L"}`, this.scene), true);
       line.material = white;
       this.visuals.lines.push(line);
@@ -388,13 +450,15 @@ export class TrackBuilder {
     const maxPoints = Math.max(8, Math.round(100 / sp.ds)); // one mesh per ~100 m so frustum culling works
     let n = 0;
     let a = 0;
+    // no curbs on bridges nor beside a drawbridge gap
+    const skip = (i: number): boolean => this.isBridge[i] === 1 || this.isCut(i, -1) || this.isCut(i, 1);
     while (a <= K) {
-      if (this.isBridge[a]) {
+      if (skip(a)) {
         a++;
         continue;
       }
       let b = a;
-      while (b < K && !this.isBridge[b + 1] && b - a < maxPoints) b++;
+      while (b < K && !skip(b + 1) && b - a < maxPoints) b++;
       if (b > a) {
         for (const side of [-1, 1]) {
           const md = new MeshData();
@@ -435,16 +499,30 @@ export class TrackBuilder {
     const t = TUNING.track.wallThickness;
     const concrete = this.mat("barrier", new Color3(0.55, 0.53, 0.5));
     const parapet = this.mat("parapet", new Color3(0.62, 0.6, 0.57));
+    // per side: bridge parapet / barrier wanted, both off beside a drawbridge gap (no deck to stand on)
+    const sideMasks = (side: number): { bridge: Uint8Array; want: Uint8Array } => {
+      const bridge = new Uint8Array(K + 1);
+      const w = new Uint8Array(K + 1);
+      for (let i = 0; i <= K; i++) {
+        const cut = this.isCut(i, side);
+        bridge[i] = cut ? 0 : this.isBridge[i]!;
+        w[i] = cut ? 0 : want[i]!;
+      }
+      return { bridge, want: w };
+    };
+    const masks = { [-1]: sideMasks(-1), [1]: sideMasks(1) } as Record<number, { bridge: Uint8Array; want: Uint8Array }>;
 
     // visual strips, split into runs of (not bridge) / (bridge)
     if (!this.opts.lite) {
       for (const side of [-1, 1]) {
+        const isBridge = masks[side]!.bridge;
+        const want = masks[side]!.want;
         let a = 0;
         while (a < K) {
-          const kind = this.isBridge[a]!;
+          const kind = isBridge[a]!;
           const wanted = want[a]!;
           let b = a;
-          while (b < K && this.isBridge[b + 1] === kind && want[b + 1] === wanted) b++;
+          while (b < K && isBridge[b + 1] === kind && want[b + 1] === wanted) b++;
           b = Math.min(K, b + 1);
           if (!wanted && !kind) {
             a = b;
@@ -479,9 +557,11 @@ export class TrackBuilder {
     // colliders: boxes along both edges in one static compound body
     const step = TUNING.track.build.barrierStep;
     for (const side of [-1, 1]) {
+      const isBridge = masks[side]!.bridge;
+      const want = masks[side]!.want;
       for (let i = 0; i < K; i += step) {
         const i2 = i + step;
-        if (!want[i] && !want[Math.min(K, i2)] && !this.isBridge[i] && !this.isBridge[Math.min(K, i2)]) continue;
+        if (!want[i] && !want[Math.min(K, i2)] && !isBridge[i] && !isBridge[Math.min(K, i2)]) continue;
         const k0 = sp.wrap(i);
         const k1 = sp.wrap(i2);
         const lat0 = side * (sp.hw[k0]! + t / 2);
@@ -594,9 +674,11 @@ export class TrackBuilder {
       const b = Math.min(this.K, Math.ceil(br.to / sp.ds));
       if (b - a < 2) continue;
       const over = (k: number): number => sp.hw[sp.wrap(k)]! + t + 0.2;
+      // the slab's edge on each side: beyond the parapet, or a drawbridge gap's inner edge
+      const slabEdge = (k: number, s: number): number => (this.isCut(k, s) ? this.deckEdge(k, s) : s * over(k));
       if (!this.opts.lite) {
         const md = new MeshData();
-        const lat = (s: number) => (k: number) => s * over(k);
+        const lat = (s: number) => (k: number) => slabEdge(k, s);
         const upTop = this.row(a, b, lat(-1), -0.03);
         const upTopR = this.row(a, b, lat(1), -0.03);
         const dnL = this.row(a, b, lat(-1), -thickness);
@@ -616,8 +698,8 @@ export class TrackBuilder {
           const kk = sp.wrap(k);
           const tn: V3 = [sp.tx[kk]! * sgn, sp.ty[kk]! * sgn, sp.tz[kk]! * sgn];
           md.strip(
-            [this.pt(k, -over(k), -thickness), this.pt(k, -over(k), -0.03)],
-            [this.pt(k, over(k), -thickness), this.pt(k, over(k), -0.03)],
+            [this.pt(k, slabEdge(k, -1), -thickness), this.pt(k, slabEdge(k, -1), -0.03)],
+            [this.pt(k, slabEdge(k, 1), -thickness), this.pt(k, slabEdge(k, 1), -0.03)],
             tn,
             (kq, s) => [s, kq],
           );
@@ -634,6 +716,7 @@ export class TrackBuilder {
       for (let k = a + 7; k < b - 4; k += spacing) {
         const kk = sp.wrap(k);
         for (const side of [-1, 1]) {
+          if (this.isCut(k, side)) continue; // no deck above on this side
           const lat = side * (sp.hw[kk]! - 1.2);
           const top = this.pt(k, lat, -thickness + 0.1);
           const ground = this.terrain.terrainHeight(top[0], top[2]);
@@ -657,6 +740,86 @@ export class TrackBuilder {
         this.shadowCasters.push(pillars);
         this.visuals.bridges.push(pillars);
       }
+    }
+  }
+
+  // ------------------------------------------------------------------ drawbridge dividers
+
+  /** A low divider wall along each drawbridge gap's inner edge, on the deck side, from DIVIDER_OVERRUN before the lip to
+   *  DIVIDER_OVERRUN past the gap's far end: WALL boxes in the wall compound (like the barriers) plus a concrete body
+   *  (TrackVisuals.barriers: the barrier material) with a steel cap rail. */
+  private buildDividers(gaps: readonly RampGap[]): void {
+    const sp = this.sp;
+    const H = DIVIDER_HEIGHT;
+    const T = DIVIDER_THICKNESS;
+    const steel = gaps.length > 0 && !this.opts.lite ? this.mat("dividerRail", new Color3(0.2, 0.22, 0.24)) : null;
+    if (steel) steel.specularColor = new Color3(0.35, 0.35, 0.35);
+    for (const [gi, g] of gaps.entries()) {
+      const i0 = Math.floor((g.from - DIVIDER_OVERRUN) / sp.ds);
+      const i1 = Math.ceil((g.to + DIVIDER_OVERRUN) / sp.ds);
+      if (i1 - i0 < 2) continue;
+      // lateral of the wall's two faces: the gap-side face on the edge, the deck-side face T inward
+      const outer = g.inner;
+      const inner = g.inner - g.side * T;
+      const mid = (outer + inner) / 2;
+      // colliders: ~2 m boxes, overlapping a little (no seam for a sliding car to catch)
+      const step = Math.max(1, Math.round(2 / sp.ds));
+      for (let i = i0; i < i1; i += step) {
+        const i2 = Math.min(i1, i + step);
+        const lift = (H - DIVIDER_SINK) / 2;
+        const p0 = this.pt(i, mid, lift);
+        const p1 = this.pt(i2, mid, lift);
+        const dx = p1[0] - p0[0];
+        const dy = p1[1] - p0[1];
+        const dz = p1[2] - p0[2];
+        const len = Math.hypot(dx, dy, dz);
+        if (len < 1e-6) continue;
+        const u0 = this.upOf(i);
+        const u1 = this.upOf(i2);
+        this.addWallBox(
+          [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2],
+          [dx / len, dy / len, dz / len],
+          [u0[0] + u1[0], u0[1] + u1[1], u0[2] + u1[2]],
+          T,
+          H + DIVIDER_SINK,
+          len + 0.1,
+        );
+      }
+      if (this.opts.lite || !steel) continue;
+      const up = this.upOf(i0);
+      const r = this.rightOf(i0);
+      const toGap: V3 = [r[0] * g.side, r[1] * g.side, r[2] * g.side];
+      const toDeck: V3 = [-toGap[0], -toGap[1], -toGap[2]];
+      const uv = (k: number, s: 0 | 1): [number, number] => [s, ((i0 + k) * sp.ds) / 4];
+      // concrete body up to the rail; its gap-side face drops a metre under the deck (the leaf's pit edge)
+      const RAIL = 0.12;
+      const body = new MeshData();
+      const rowAt = (lat: number, lift: number): V3[] => this.row(i0, i1, () => lat, lift);
+      body.strip(rowAt(inner, -0.03), rowAt(inner, H - RAIL), toDeck, uv);
+      body.strip(rowAt(outer, -1.0), rowAt(outer, H - RAIL), toGap, uv);
+      body.strip(rowAt(inner, H - RAIL), rowAt(outer, H - RAIL), up, uv);
+      for (const [k, sgn] of [
+        [i0, -1],
+        [i1, 1],
+      ] as const) {
+        const kk = sp.wrap(k);
+        const tn: V3 = [sp.tx[kk]! * sgn, sp.ty[kk]! * sgn, sp.tz[kk]! * sgn];
+        body.quad(this.pt(k, inner, -0.03), this.pt(k, outer, -0.03), this.pt(k, inner, H - RAIL), this.pt(k, outer, H - RAIL), tn, [1, 1, 1]);
+      }
+      const bodyMesh = this.track(body.build(`divider${gi}`, this.scene));
+      bodyMesh.material = this.mat(`dividerConcrete${gi}`, new Color3(0.55, 0.53, 0.5));
+      this.shadowCasters.push(bodyMesh);
+      this.visuals.barriers.push(bodyMesh);
+      // steel cap rail: a flat box section on top, slightly overhanging both faces
+      const rail = new MeshData();
+      const ri = inner - g.side * 0.04;
+      const ro = outer + g.side * 0.04;
+      rail.strip(rowAt(ri, H), rowAt(ro, H), up, uv);
+      rail.strip(rowAt(ri, H - RAIL), rowAt(ri, H), toDeck, uv);
+      rail.strip(rowAt(ro, H - RAIL), rowAt(ro, H), toGap, uv);
+      const railMesh = this.track(rail.build(`dividerRail${gi}`, this.scene));
+      railMesh.material = steel;
+      this.shadowCasters.push(railMesh);
     }
   }
 

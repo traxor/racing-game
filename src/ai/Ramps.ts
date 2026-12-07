@@ -2,7 +2,7 @@
 // that it goes over it), the lateral band the traffic lanes must stay in beside a ramp, and the air box of each ramp.
 // Pure and deterministic, computed once per TrackLayout and cached; nothing allocated per query.
 import { TUNING } from "../config/tuning";
-import { RAMP_FAST_FACTOR, landingZone, rampExtent } from "../track/rampFlight";
+import { RAMP_FAST_FACTOR, landingZone, rampExtent, rampGap } from "../track/rampFlight";
 import type { RampSpec } from "../maps/types";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
 
@@ -14,18 +14,22 @@ export interface LineRamp {
   spec: RampSpec;
   /** Lap distance of the lip, in [0, length). */
   lip: number;
-  /** Start of the run-up and end of the solid (lip + rampExtent). */
+  /** Start of the run-up and end of the solid (lip + rampExtent; a drawbridge leaf's solid runs on to the far end of its
+   *  deck gap, lip + gap: the line never swings back into the gap). */
   from: number;
   to: number;
   /** End of the landing zone at RAMP_FAST_FACTOR x design speed (lip + ...). */
   landTo: number;
-  /** Lateral of the footprint's left and right side edges (m from the centreline, + = right). */
+  /** Lateral of the footprint's left and right side edges (m from the centreline, + = right; a drawbridge leaf's reaches
+   *  out to the road edge on the gap's side). */
   left: number;
   right: number;
   /** The side the racing line passes the ramp on (+1 = right of it, -1 = left), 0 = the line goes over it (no room). */
   side: -1 | 0 | 1;
   /** Index into track.pickupSpots of the ramp's air box, -1 = none. */
   airBox: number;
+  /** A drawbridge leaf (RampSpec.gap): a take needs at least GAP_MIN_LIP x design speed at the lip (Combat). */
+  gap: boolean;
   /** Waypoints from approachM before the run-up to the end of the landing zone (the speed profile's ramp zone). */
   zoneFrom: number;
   zoneTo: number;
@@ -42,6 +46,12 @@ export interface RampPlan {
   /** Per waypoint: 1 when some band lies within `lookM` metres ahead (the Tactics skip the scan elsewhere). */
   soon: Uint8Array;
 }
+
+/** A drawbridge take (a ramp with a deck gap) is given up when the bot cannot reach this x TUNING.ramps.designSpeed at
+ *  the lip (below it the car drops into the canal). */
+export const GAP_MIN_LIP = 0.85;
+/** ... checked until this far before the run-up start (later there is no room left to move off the leaf's line). */
+export const GAP_ABORT_M = 30;
 
 /** How far ahead `soon` looks, metres. */
 export const RAMP_SOON_M = 300;
@@ -81,22 +91,32 @@ function computeRampPlan(track: TrackLayout): RampPlan {
   specs.forEach((pose, index) => {
     const spec = pose.spec;
     const lip = ((spec.distance % L) + L) % L;
-    const [a0, a1] = rampExtent(spec);
+    const gap = rampGap(spec);
+    const [a0, solidEnd] = rampExtent(spec);
+    // a drawbridge leaf: the solid the line passes beside runs on over the deck gap to its far end
+    const a1 = gap ? Math.max(solidEnd, gap.to - gap.from) : solidEnd;
     const [, land] = landingZone(spec, TUNING.ramps.designSpeed * RAMP_FAST_FACTOR);
-    const left = spec.lateral - spec.width / 2;
-    const right = spec.lateral + spec.width / 2;
+    let left = spec.lateral - spec.width / 2;
+    let right = spec.lateral + spec.width / 2;
     // the room the line has on either side of the ramp (the line keeps `TUNING.ai.line.margin` from the road edge)
     let lim = Infinity;
-    for (let d = lip + a0 - R.alongMarginM; d <= lip + a1 + R.alongMarginM; d += h)
-      lim = Math.min(lim, track.halfWidthAt(wpIndex(track, d)) - TUNING.ai.line.margin);
-    const roomL = left - R.clearanceM + lim;
-    const roomR = lim - (right + R.clearanceM);
+    let hwMax = 0;
+    for (let d = lip + a0 - R.alongMarginM; d <= lip + a1 + R.alongMarginM; d += h) {
+      const hw = track.halfWidthAt(wpIndex(track, d));
+      lim = Math.min(lim, hw - TUNING.ai.line.margin);
+      hwMax = Math.max(hwMax, hw);
+    }
+    if (gap && gap.side < 0) left = -hwMax;
+    else if (gap) right = hwMax;
+    // no room on the gap's side (the footprint reaches the road edge there)
+    const roomL = gap?.side === -1 ? -Infinity : left - R.clearanceM + lim;
+    const roomR = gap?.side === 1 ? -Infinity : lim - (right + R.clearanceM);
     const side: -1 | 0 | 1 = Math.max(roomL, roomR) < 0 ? 0 : roomR >= roomL ? 1 : -1;
     const airBox = spec.airBox ? track.pickupSpots.length - airCount + airK++ : -1;
     const landTo = lip + (land - spec.distance);
     const zoneFrom = wpIndex(track, lip + a0 - R.approachM);
     const zoneTo = wpIndex(track, Math.max(lip + a1, landTo));
-    const r: LineRamp = { index, spec, lip, from: lip + a0, to: lip + a1, landTo, left, right, side, airBox, zoneFrom, zoneTo };
+    const r: LineRamp = { index, spec, lip, from: lip + a0, to: lip + a1, landTo, left, right, side, airBox, gap: gap !== null, zoneFrom, zoneTo };
     ramps.push(r);
     if (side === 0) return;
     for (let d = r.from - R.alongMarginM; d <= r.to + R.alongMarginM + 1e-9; d += h) {
@@ -115,14 +135,15 @@ export function rampObstacles(track: TrackLayout): SolidObstacle[] {
   const out: SolidObstacle[] = [];
   for (const r of rampPlan(track).ramps) {
     if (r.side === 0) continue;
+    // the footprint (a drawbridge leaf's runs over its deck gap out to the road edge)
     const mid = (r.from + r.to) / 2;
-    const spot = track.spotAt(mid, r.spec.lateral);
+    const spot = track.spotAt(mid, (r.left + r.right) / 2);
     out.push({
       kind: "building",
       x: spot.position.x,
       y: spot.position.y,
       z: spot.position.z,
-      radius: r.spec.width / 2,
+      radius: (r.right - r.left) / 2,
       halfAlong: (r.to - r.from) / 2,
       heading: spot.heading,
       height: r.spec.height,

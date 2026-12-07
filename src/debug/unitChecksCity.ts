@@ -112,8 +112,11 @@ function pavedChecks(r: UnitRecorder): void {
   r.eq("paved: no body is off-road", isRoadHit(undefined, 0, 0), false);
 }
 
-async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext): Promise<void> {
-  const map = getMap(MAP_ID)!;
+/** The layout checks of one city map; the canal-structure and water-mesh checks are specific to city-test's single canal
+ *  and basin (`isTest`), the rest hold for every city map. */
+async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_ID): Promise<void> {
+  const isTest = mapId === MAP_ID;
+  const map = getMap(mapId)!;
   const city = map.city!;
   const scene = new Scene(ctx.engine);
   const scene2 = new Scene(ctx.engine);
@@ -165,7 +168,7 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext): Promise<void
       return d !== undefined && d.style === b.style && b.height >= d.heightRange[0] && b.height <= d.heightRange[1];
     });
     r.ok("buildings: style and height come from the district containing the centre", heights);
-    r.ok("buildings: every style appears", ["oldtown", "midrise", "warehouse", "towers"].every((s) => bs.some((b) => b.style === s)));
+    r.ok("buildings: every district style appears", city.districts.every((d) => bs.some((b) => b.style === d.style)));
     r.ok("buildings: ground height under the corners is at or above y", bs.every((b) => boxCorners(boxOf(b)).every(([x, z]) => track.terrain.terrainHeight(x, z) >= b.y - 1e-6)));
     const inRange = bs.length > 100 && bs.length < 1500;
     r.ok(`buildings: sane count (${bs.length})`, inRange);
@@ -177,7 +180,10 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext): Promise<void
       "track.obstacles: buildings are boxes of the right size (radius = half width, halfAlong = half depth)",
       solid.every((o, i) => o.radius === bs[i]!.halfWidth && o.halfAlong === bs[i]!.halfDepth && o.heading === bs[i]!.heading && o.height === bs[i]!.height),
     );
-    r.ok("track.obstacles: buildings come after the scenery", track.obstacles.slice(track.obstacles.length - bs.length).every((o) => o.kind === "building"));
+    // (the fountains, CitySpec.fountains, follow the buildings)
+    const nf = layout.fountains.length;
+    r.ok("track.obstacles: buildings come after the scenery", track.obstacles.slice(track.obstacles.length - nf - bs.length, track.obstacles.length - nf).every((o) => o.kind === "building"));
+    r.eq("track.obstacles: one cylinder per fountain at the end", track.obstacles.slice(track.obstacles.length - nf).map((o) => [o.radius, o.halfAlong]), layout.fountains.map((f) => [f.radius, undefined]));
 
     // the colliders are boxes of the right size and orientation: horizontal rays at the four faces of some buildings
     stepPhysics(scene, 1 / 60);
@@ -302,7 +308,8 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext): Promise<void
 
     // props
     const count = (kind: string): number => layout.props.filter((p) => p.kind === kind).length;
-    r.ok(`props: lamps (${count("lamp")}), bollards (${count("bollard")}), benches (${count("bench")}), tree pits (${count("treePit")}), park trees (${count("parkTree")}) all present`, ["lamp", "bollard", "bench", "treePit", "parkTree"].every((k) => count(k) > 0));
+    const kinds = ["lamp", "bollard", "bench", "treePit", ...(layout.parks.length > 0 ? ["parkTree"] : [])];
+    r.ok(`props: lamps (${count("lamp")}), bollards (${count("bollard")}), benches (${count("bench")}), tree pits (${count("treePit")}), park trees (${count("parkTree")}) all present`, kinds.every((k) => count(k) > 0));
     r.ok(
       "props: lamps stand 0.7 m off the road edge, not in a building, not over water",
       layout.props.filter((p) => p.kind === "lamp").every((p) => {
@@ -318,15 +325,15 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext): Promise<void
       "props: no street furniture on the road",
       layout.props.every((p) => p.kind === "parkTree" || track.distanceToRoad(p.x, p.z) > 0),
     );
-    const bridge = map.bridges![0]!;
+    const bridges = map.bridges ?? [];
     r.ok(
-      "props: no lamp on the bridge",
+      "props: no lamp on a bridge",
       layout.props.filter((p) => p.kind === "lamp").every((p) => {
         const n = track.nearest(new Vector3(p.x, 0, p.z));
-        return !(n.progress * track.length >= bridge.from && n.progress * track.length <= bridge.to);
+        return bridges.every((bridge) => !(n.progress * track.length >= bridge.from && n.progress * track.length <= bridge.to));
       }),
     );
-    checkParks(r, layout);
+    checkParks(r, layout, city);
 
     // canal: the bed is below the water level, the bank steep, and the water mesh covers it
     const ch = map.terrain.channels![0]!;
@@ -337,11 +344,14 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext): Promise<void
       high = Math.max(high, track.terrain.terrainHeight(x, z));
     }
     r.ok(`canal: bed below the water level along the centre (highest ${high.toFixed(2)} m, level ${waterLevel})`, high < waterLevel - 1);
-    const mid = ch.points[0]!;
-    const bank = (dz: number): number => track.terrain.terrainHeight(mid[0] + 40, mid[1] + dz);
+    // across the first segment (an east-west one on both maps), 40% along it: clear of the harbour or basin at its ends
+    const mid: [number, number] = [ch.points[0]![0] + 0.4 * (ch.points[1]![0] - ch.points[0]![0]), ch.points[0]![1]];
+    const bank = (dz: number): number => track.terrain.terrainHeight(mid[0], mid[1] + dz);
     r.ok("canal: inside the half-width is below the water, 2 cells beyond the bank is ground", bank(ch.halfWidth - 1) < waterLevel && bank(ch.halfWidth + 2 * track.terrain.cell + 0.5) > waterLevel + 1);
-    const basin = map.terrain.channels![1]!;
-    r.ok("canal: the basin is below the water level at its centre", track.terrain.terrainHeight((basin.points[0]![0] + basin.points[1]![0]) / 2, basin.points[0]![1]) < waterLevel - 1);
+    if (isTest) {
+      const basin = map.terrain.channels![1]!;
+      r.ok("canal: the basin is below the water level at its centre", track.terrain.terrainHeight((basin.points[0]![0] + basin.points[1]![0]) / 2, basin.points[0]![1]) < waterLevel - 1);
+    }
     // the road crosses the canal on the bridge: the deck is above the water and the route does not enter the channel elsewhere
     let wet = 0;
     for (let d = 0; d < track.length; d += 2) {
@@ -360,14 +370,20 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext): Promise<void
       if (inside && !was) crossings.push(d);
       was = inside;
     }
-    r.eq("canal: the route crosses the water exactly once", crossings.length, 1);
-    r.ok("canal: the crossing is inside the bridge range", crossings.length === 1 && crossings[0]! >= bridge.from && crossings[0]! <= bridge.to, String(crossings[0]), `${bridge.from}..${bridge.to}`);
+    r.eq("canal: the route crosses the water once per bridge", crossings.length, bridges.length);
+    r.ok(
+      "canal: every crossing is inside a bridge range",
+      crossings.every((c) => bridges.some((b) => c >= b.from && c <= b.to)),
+      crossings.map((c) => c.toFixed(0)).join(", "),
+      bridges.map((b) => `${b.from.toFixed(0)}..${b.to.toFixed(0)}`).join(", "),
+    );
   } finally {
     scene2.dispose();
     scene.dispose();
   }
 
   // the water mesh of a full track covers the channel (render meshes need no physics)
+  if (!isTest) return;
   const scene3 = new Scene(ctx.engine);
   try {
     await initPhysics(scene3, ctx.wasmBinary);
@@ -394,8 +410,9 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext): Promise<void
   }
 }
 
-function checkParks(r: UnitRecorder, layout: CityLayout): void {
-  r.eq("layout: parks and plazas come from the open rects", [layout.parks.length, layout.plazas.length], [1, 1]);
+function checkParks(r: UnitRecorder, layout: CityLayout, city: NonNullable<MapDefinition["city"]>): void {
+  const want = (k: string): number => (city.open ?? []).filter((o) => o.kind === k).length;
+  r.eq("layout: parks and plazas come from the open rects", [layout.parks.length, layout.plazas.length], [want("park"), want("plaza")]);
 }
 
 function noCity(r: UnitRecorder): void {
@@ -421,6 +438,7 @@ export function citySuites(): UnitSuite[] {
     { name: "unit: city box distance and hazard grid", run: boxDistanceChecks },
     { name: "unit: paved terrain with park holes", run: pavedChecks },
     cityNoCitySuite(),
-    { name: "unit: city layout (city-test)", run: cityLayoutChecks },
+    { name: "unit: city layout (city-test)", run: (r, ctx) => cityLayoutChecks(r, ctx, MAP_ID) },
+    { name: "unit: city layout (canal-quarter)", run: (r, ctx) => cityLayoutChecks(r, ctx, "canal-quarter") },
   ];
 }
