@@ -15,7 +15,7 @@ import type { Car } from "../vehicle/Car";
 import { resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { ControlMemory, DriveMods } from "./Controller";
-import { cornersOf, delayTicks } from "./HumanModel";
+import { cornersOf, delayTicks, wallLimits } from "./HumanModel";
 import type { Corner } from "./RacingLine";
 import { racingLine } from "./RacingLine";
 import type { RacingLine } from "./RacingLine";
@@ -245,7 +245,26 @@ export class Tactics {
       const m = rate * dt;
       this.T = diff > m ? this.T + m : diff < -m ? this.T - m : this.Tc;
     }
-    mods.trafficOffsetM = this.T;
+    // beside bridge parapets the whole commanded offset (line + the human's + this one) stays inside the wall margin over the
+    // next stretch: the offset is relative to a line that can swing across the road there, and a relative offset kept from
+    // before the swing drove cars into the inner parapet
+    const wall = wallLimits(track);
+    const line = racingLine(track);
+    const wallAhead = Math.ceil((vMe * 2 * TUNING.ai.human.offsetBlendS) / (track.length / line.n));
+    if (wall[mem.lineIndex]! === Infinity && wall[(mem.lineIndex + wallAhead) % wall.length]! === Infinity)
+      mods.trafficOffsetM = this.T;
+    else {
+      let lo = -Infinity;
+      let hi = Infinity;
+      for (let k = 0; k <= wallAhead; k += 2) {
+        const j = (mem.lineIndex + k) % wall.length;
+        const w = wall[j]!;
+        if (w === Infinity) continue;
+        lo = Math.max(lo, -w - line.offset[j]! - mods.offsetM);
+        hi = Math.min(hi, w - line.offset[j]! - mods.offsetM);
+      }
+      mods.trafficOffsetM = clamp(this.T, Math.min(lo, 0), Math.max(hi, 0));
+    }
   }
 
   private rateFor(from: number, to: number, fast: boolean): number {
@@ -286,7 +305,10 @@ export class Tactics {
     if (this.rId.length < f.count + WORLD_HAZARDS) this.allocScratch(f.count + WORLD_HAZARDS);
     if (this.still.length < f.count + WORLD_HAZARDS) this.still = new Float64Array(f.count + WORLD_HAZARDS);
     for (let j = 0; j < f.count; j++)
-      this.still[j] = Math.abs(f.vAlong[j]!) < C.pullOutStoppedMs && Math.abs(f.vLat[j]!) < C.pullOutStoppedMs ? this.still[j]! + C.period * dt : 0;
+      this.still[j] =
+        Math.abs(f.vAlong[j]!) < C.pullOutStoppedMs && Math.abs(f.vLat[j]!) < C.pullOutStoppedMs
+          ? this.still[j]! + C.period * dt
+          : 0;
 
     // ---- me
     const near = track.nearest(car.position, mem.hint < 0 ? undefined : mem.hint);
@@ -356,7 +378,10 @@ export class Tactics {
         want = this.overtakeOffset(pi, sideNow, hw, aggr);
         leadI = pi;
         // (a hazard that is being passed: a later-noticed neighbour that blocks the chosen side ends the pass too)
-        if (this.finalGap(pi, want) < C.finalGapMin || (this.rId[pi]! >= this.hazBase && this.evalSep(want, false, vMe) < 0)) {
+        if (
+          this.finalGap(pi, want) < C.finalGapMin ||
+          (this.rId[pi]! >= this.hazBase && this.evalSep(want, false, vMe) < 0)
+        ) {
           // the road no longer has room on that side: give the overtake up
           this.mode = "line";
           this.passId = -1;
@@ -620,7 +645,8 @@ export class Tactics {
       this.rW[m] = 1; // never a car to defend against
       this.rBehind[m] = rel < -(w.hExtA[k]! + this.halfA) ? 1 : 0;
       this.rSoft[m] = barrier ? 0 : 1;
-      this.still[id] = barrier && Math.abs(w.hvA[k]!) < C.pullOutStoppedMs && Math.abs(w.hvL[k]!) < C.pullOutStoppedMs ? 1e9 : 0;
+      this.still[id] =
+        barrier && Math.abs(w.hvA[k]!) < C.pullOutStoppedMs && Math.abs(w.hvL[k]!) < C.pullOutStoppedMs ? 1e9 : 0;
       m++;
       any = true;
     }

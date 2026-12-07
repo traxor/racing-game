@@ -185,6 +185,13 @@ function dummyZones(track: TrackLayout): DummyZones {
 
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
 
+/** Per-waypoint |offset| limit between bridge parapets (and `wallLeadM` before them), Infinity elsewhere. The traffic
+ *  tactics keep the whole commanded offset inside it (an offset relative to a line that swings 10 m across the road,
+ *  as in the Skyline Loop spiral entry, otherwise carries the car into the parapet). */
+export function wallLimits(track: TrackLayout): Float64Array {
+  return dummyZones(track).wall;
+}
+
 /** One bot's human model (per-bot memory). */
 export class HumanModel {
   readonly mods: DriveMods = newDriveMods();

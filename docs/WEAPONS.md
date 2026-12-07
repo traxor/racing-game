@@ -295,9 +295,16 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
 ## Item rows (docs/PLAN-v3-maps.md WP2)
 
 - **Density:** besides single boxes, maps place `itemRows` (3-5 boxes across the road, `TUNING.pickup.rowSpacing` 3.2 m
-  apart), about one row every 350-450 m. Pinewood Ridge: 7 rows + 5 singles = 30 boxes (was 3); Sunset Canyon: 8 rows +
-  3 singles = 33 (was 3); the test oval keeps its single box (the slice scenarios count it). A row is expanded into
-  `track.pickupSpots`, so bots, the protocol (`pickups: boolean[]`) and the minimap see a flat list.
+  apart), about one row every 350-450 m. A row is expanded into `track.pickupSpots`, so bots, the protocol
+  (`pickups: boolean[]`) and the minimap see a flat list. Per map (boxes incl. ramp air boxes, WP7 count):
+
+  | Map | Lap | Rows | Singles | Air boxes | Boxes | Row spacing |
+  |---|---|---|---|---|---|---|
+  | Test oval | 1.0 km | 0 | 1 | 0 | 1 | (slice scenarios count the single box) |
+  | Pinewood Ridge | 3.1 km | 7 | 5 | 1 | 31 (was 3) | ~350-450 m |
+  | Sunset Canyon | 3.5 km | 8 | 3 | 1 | 34 (was 3) | ~350-450 m |
+  | Canal Quarter | 2.3 km | 7 | 1 (fountain loop) | 1 (drawbridge) | 29 | ~230-430 m (mean 330); 3 boxes at 2.8 m in the alleys, 5 on the quay |
+  | Skyline Loop | 2.9 km | 8 | 0 | 1 (kicker) | 31 | ~300-450 m; 3 in the spiral and zig-zag, 5 on the expressway |
 - **One item per pass:** a car straddling two boxes of a row overlaps both triggers; after a pickup the same car takes
   no other box for `TUNING.pickup.rowLockout` (0.8 s), so one pass through a row gives one item.
 - **Bots:** `Combat` treats spots within `TUNING.ai.combat.rowTieM` (4 m) along the road as one row and keeps the box
@@ -318,6 +325,10 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
   race-to-race noise: weight moved from the Seeker to Darts (share-neutral; it also breaks `unit: weapons item roll`,
   which keeps Darts flat), and Gatling 0.9 -> 0.6, Darts 15 -> 11, Hornet 7 -> 5 HP (6 / 7 and 4 / 5 wrecks on two
   seeds). Next levers if playtests find races too wreck-heavy: `TUNING.pickup.respawnTime` (4 s), then Gatling damage.
+- **WP7 re-measure with the city maps** (same suite, seeds 4242 / 3 / 4): wrecks per race Pinewood 4 / 6 / 2, Canyon
+  6 / 6 / 4, Canal Quarter 4 / 4 / 4, Skyline Loop 6 / 3 / 7, car-contact wrecks 0 everywhere; items picked 19-37 and
+  shots 22-61 per race on every map. The city rows give the same wreck rate as the open maps (mean 4.7 per race, ~0.6
+  per car), so `TUNING.weapons` stays unchanged.
 
 ## Decisions
 

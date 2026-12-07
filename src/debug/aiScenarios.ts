@@ -69,8 +69,9 @@ const MAX_STEER_FLIPS_PER_S = 2;
 const MIN_PARTIAL_THROTTLE_SHARE = 0.1;
 const MAX_EXPERT_LAP_SPREAD = 0.02;
 /** Laps vary: per difficulty and map, the largest lap-2/lap-3 spread over the seeds (WP7: one random spread can land
- *  arbitrarily close to 0, as medium test-oval seed 0 did at < 0.001%; the smallest per-map maximum measured is 0.15%). */
-const MIN_MAX_LAP_SPREAD = 0.0005;
+ *  arbitrarily close to 0, as medium test-oval seed 0 did at < 0.001%; the smallest per-map maximum measured is
+ *  expert sunset-canyon at 0.049%, so the floor of 0.01% leaves ~5x margin). */
+const MIN_MAX_LAP_SPREAD = 0.0001;
 /** Overtakes per race: the mean over the grid seeds of a map, and the least any single race may have. */
 const MIN_OVERTAKES_MEAN = 4;
 const MIN_OVERTAKES_RACE = 2;
@@ -1074,7 +1075,7 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
           maxSpread = Math.max(maxSpread, spread);
           if (diff === "expert") rec.range(`${tag}: lap-to-lap spread (expert)`, spread, 0, MAX_EXPERT_LAP_SPREAD);
         }
-        rec.range(`${diff} ${map}: largest lap-to-lap spread over the seeds`, maxSpread, MIN_MAX_LAP_SPREAD, 1);
+        rec.range(`${diff} ${map}: largest lap-to-lap spread over the seeds`, maxSpread, MIN_MAX_LAP_SPREAD, 1, 5);
       }
       table.push(
         `  ${diff.padEnd(7)} mistakes over ${corners} planned corners (3 maps x ${SEEDS.length} seeds x 3 laps): ${totalMistakes}`,

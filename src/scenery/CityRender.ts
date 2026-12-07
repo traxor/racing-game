@@ -13,7 +13,7 @@
 //  - night (WP6b): setNight(level) drives the facade's lit-window emissive and the lamp lenses; day = 0. On a night map
 //    (map.theme.night) the build also bakes the street-lamp light map (src/track/lampLightMap.ts) into the scene's
 //    NightLightHub, which the track materials and the facades sample, and adds: lamp lens emissive per district colour
-//    (sodium / LED) with a soft additive cone under each head (fades out with distance), lit traffic-signal lenses, neon
+//    (sodium / LED) with a soft additive halo round each head (fades out with distance), lit traffic-signal lenses, neon
 //    signs near intersections and blinking red aviation lights on masts over buildings >= 45 m. Setting up nothing of
 //    this on day maps.
 import { Constants } from "@babylonjs/core/Engines/constants";
@@ -99,7 +99,7 @@ const VISIBLE = {
   stubs: 450,
   park: 700,
   quay: 450,
-  /** Night extras: the lamp glow cones fade out between `glowFade` and `glow`; neon and aviation lights carry far (bloom). */
+  /** Night extras: the lamp glow halos fade out between `glowFade` and `glow`; neon and aviation lights carry far (bloom). */
   glow: 190,
   neon: 340,
   aviation: 900,
@@ -128,7 +128,7 @@ interface Item {
   visible: number;
   shadow: boolean;
   shadowOn: boolean;
-  /** Fade the mesh out between `visible - fade` and `visible` (night glow cones). */
+  /** Fade the mesh out between `visible - fade` and `visible` (night glow halos). */
   fade?: number;
   fadeValue?: number;
 }
@@ -571,13 +571,13 @@ export async function buildCity(
     const t = template("cityLampLens", lampLensTemplate(), lensMat);
     for (const [id, insts] of lensBuckets) addInstanced(`city_lampLens_${id}`, t, insts, VISIBLE.lamp, false);
   }
-  // ---- night extras: cool LED lenses, glow cones, lit signal lenses (all empty on day maps)
+  // ---- night extras: cool LED lenses, glow halos, lit signal lenses (all empty on day maps)
   if (lensCoolMat && lensCoolBuckets.size) {
     const t = template("cityLampLensCool", lampLensTemplate(), lensCoolMat);
     for (const [id, insts] of lensCoolBuckets) addInstanced(`city_lampLensCool_${id}`, t, insts, VISIBLE.lamp, false);
   }
   if (hub) {
-    // soft additive cone under every lamp head: vertex alpha fades apex -> ground, the whole chunk fades with distance
+    // soft additive halo round every lamp head: vertex alpha fades out radially, the whole chunk fades with distance
     const glowTemplate = soupMesh("cityLampGlow", lampGlowTemplate(), propMat, true);
     glowTemplate.hasVertexAlpha = true;
     glowTemplate.setEnabled(false);

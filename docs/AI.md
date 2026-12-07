@@ -23,7 +23,11 @@ Per bot, per tick (`BotDriver.input`):
    wall. The bound is the tightest over the next 2 x `offsetBlendS` of road (the error follows its target with that lag).
 3. `Combat.step`: fire decision, wanted item offset (rate limited, smoothed), dodge weave.
 4. `Tactics.step`: every 6 ticks decide follow / overtake / defend / avoid from the delayed view of the traffic
-   (`Perception`); every tick slew the lateral offset (1.5 m/s, faster to avoid) and apply the speed cap.
+   (`Perception`); every tick slew the lateral offset (1.5 m/s, faster to avoid) and apply the speed cap. Beside bridge
+   parapets (and `wallLeadM` before them) the traffic offset is clamped so that line + human offset + traffic offset
+   stays inside `wallEdgeMargin` of the wall over the next 2 x `offsetBlendS` (WP7, `HumanModel.wallLimits`): the
+   offset is relative to the line, and on Skyline's spiral entry the line swings ~10 m across the road in 75 m, so an
+   overtake offset kept through the swing put cars into the flared inner parapet (60-77 HP hits on every lap).
 5. `Controller.drive`: pure pursuit on the line (look-ahead point interpolated between waypoints) + yaw-rate loop +
    pedals tracking the profile.
 6. `HumanModel.post`: lag, rate limits and noise on steer and pedals.
@@ -177,7 +181,7 @@ the ground and leaves the box). The `ramps:` suite (`debug/rampScenarios.ts`) co
 | `unit:` ai / line / recovery / bots | line geometry, profile, perception delay, tactics, state machine, field building, lock test |
 | `ai: pace`, `pace by difficulty`, `difficulty order and bands` | lap times vs the autopilot limit lap per class/map; difficulty ordering |
 | `ai: clean laps` | no hits, wrecks, recovery or off-road beyond small limits (combat off: pure driving) |
-| `ai: human-likeness` | steer rate <= skill limit, steer sign flips on straights < 2/s, partial throttle, lap spread (combat ON) |
+| `ai: human-likeness` | steer rate <= skill limit, steer sign flips on straights < 2/s, partial throttle, laps vary: the largest lap-2/lap-3 spread over the 3 seeds >= 0.01% per difficulty and map (expert canyon, the tightest, 0.049%), expert spread <= 2% (combat ON) |
 | `ai: determinism`, `no speed cap`, `reaction to a car dropped ahead` | repeatability; no cheating; reaction time and a safe stop |
 | `ai: recovery scenarios`, `damaged cars` | each recovery state gets back racing; damaged laps stay near the undamaged one |
 | `ai: idle car on the grid` | one parked external car + 3 hard bots, 24 grid seeds on the oval (every one that used to jam) + 8 on Pinewood, started with the countdown like the server: every bot > 40 km/h at 8 s, no contact, no wreck |
@@ -186,10 +190,22 @@ the ground and leaves the box). The `ramps:` suite (`debug/rampScenarios.ts`) co
 | `ai: bots drop the rear deployables`, `steer round a known slick`, `gets past barriers` | see "Deployables" |
 | `ai: bots that want an item take the air box ramp` | see "Ramps" |
 | `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each roof item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet, Gatling: presses, hold ticks and hits all > 0); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
-| `perf: bot cost` (3 cases) | mean ms per bot per tick (fails above 1 ms): plain ~0.02, gatling on every bot ~0.03, every item kind active (gatlings, 10 hazards, 3 barriers) ~0.03 with the whole sim tick ~0.5 ms |
+| `perf: bot cost` (4 cases) | mean ms per bot per tick (fails above 1 ms): plain ~0.02, gatling on every bot ~0.03, every item kind active (gatlings, 10 hazards, 3 barriers) ~0.03 with the whole sim tick ~0.5 ms, on Pinewood and on Skyline Loop (city buildings, parapets: 0.033 ms, tick 0.50 ms) |
 
 The pace, band, damage and clean-lap runs set `BotDriver.combatOff` so a box detour or a boost does not blur the lap
-time; human-likeness and all pack races run with combat on. Online: `netsim` covers `setBots`, server bots and `botMsPerTick`.
+time; human-likeness and all pack races run with combat on. Online: `netsim` covers `setBots`, server bots and `botMsPerTick`
+(`server-bots` on the oval, `city-race` on Skyline Loop).
+
+**City maps (WP5/WP6/WP7).** Every `ai:` suite runs on Canal Quarter and Skyline Loop too (`MAPS` in
+`debug/aiScenarios.ts`): pace refs per class, clean laps (hard/expert and medium/easy: 0 hits, 0 hard recoveries, 0%
+off-road on both), human-likeness and pack races on three grid seeds. City-specific behaviour: buildings, blockades and
+fountains are boxes in the `Hazards` grid (recovery never steers into a facade); squared corners are ordinary
+`cornersOf` corners (R18-R30); kerbs are 12 cm city curbs (the line keeps its margin, sidewalks count as off-road);
+bridge parapets get the wall margin above (human model and tactics). Lessons: keep barrier ends, parapet ends and sim
+dummies away from corner exits and narrow alleys; parapet starts at street level need a flare beyond the boundary
+distance with the deck still level (docs/PLAN-v3-maps.md WP6). Probe for damage on a map:
+`node scripts/run-ts.mjs scripts/probes/aiPackDamage.ts <map> [seed] [items 1|0]` (every non-weapon HP loss and wreck with
+lap distance, lateral offset, nearest car and speed).
 Manual tools: `scripts/probes/racingLine.ts` (line stats, SVG), `aiTrace.ts` (one bot, per tick), `aiPack.ts` (pack).
 
 ## Standing start behind a stopped car
@@ -220,6 +236,13 @@ Probe: `node scripts/run-ts.mjs scripts/probes/aiIdleStart.ts <map> <seedFrom> <
 - A wedged car is shoved by the cars queued behind it, and a stopped car 3 m off the lane still counts as "in the lane" for
   the followers (`findLead` margin): Pinewood grid seed 4 shows a 6.5 s jam (limit 8 s) after a barrier drop. Not fixed.
 
+- City streets (WP7): online, a hard bot sometimes followed a 60 km/h autopilot client through Skyline's boulevard and
+  first corners for 30 s without passing (the overtake never found room it trusted); `city-race` parks the client instead.
+- Skyline solo hits not fixed (WP7 probe): at the end of the elevated sweeper (lap ~2226 m) a pass on the outside plus
+  the line swinging out can still carry an expert into the left parapet at ~170 km/h (one wreck in the old no-items
+  control; gone from the suite seeds since the tactics clamp, cause not removed: a wider margin on fast decks would);
+  and at the boulevard start (~134-150 m, right side, the 9 -> 7 m taper) cars running 0.4-2 m beyond the road edge take 2-68 HP hits, mostly on laps 2-3, from something
+  that is not in `Track.obstacles` (curb, prop or blockade collider: not investigated).
 - No slipstream mechanic, so following closely gives no speed gain and the overtake is a plain lane change.
 - The missile dodge (a weave when a missile homes close) has no scenario that proves it works.
 - Overtakes are chaotic: results depend on the grid seed and small controller changes (the standing start can pile up

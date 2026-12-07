@@ -98,8 +98,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings) and
-`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps, city toolkit, Canal Quarter, night lighting and Skyline Loop done;
-WP7 integration left).
+`docs/PLAN-v3-maps.md` (done: road widths, item rows, ramps, city toolkit, Canal Quarter, night lighting, Skyline Loop and the
+WP7 integration pass with its measured numbers).
 
 ## Stack
 - **Babylon.js 9** (`@babylonjs/core`, `gui`, `loaders`), ES module imports
@@ -148,7 +148,8 @@ src/
                           MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or
                           city curbs, bridges, colliders), Ramps (jump ramp colliders + visuals), rampFlight (pure flight
-                          maths, air boxes, landing/flight zones), lampLightMap (night lamp pools, pure), taperMarks (width tapers for the road chevrons), Terrain (heightfield, canal channels), RoadSurface (paved
+                          maths, air boxes, landing/flight zones), lampLightMap (night lamp pools, pure), taperMarks (width tapers for the road chevrons), roadLevel (which
+                          road level a car placed by x/z/heading belongs on at a crossover: debug teleport), Terrain (heightfield, canal channels), RoadSurface (paved
                           areas with holes), Boundary, Checkpoints, Obstacles, City (city maps: buildings as box
                           obstacles, blockades where the boundary cuts a side street, street stubs, props; pure)
   scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
@@ -211,7 +212,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
   must stay deterministic and DOM-free. Changing scenery placement on purpose means updating `EXPECTED_PLACEMENT`.
 - Gameplay code is DOM-free; the menu is a view over `App`. Graphics flags are a `GraphicsConfig`
   passed into each scene (preset + user overrides + URL flags), never a global.
-- In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all) plus
+- In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all; `teleport(x, z, heading)` lands on the road level running along `heading`, so under Skyline's expressway it is the street) plus
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
   stats; needs a visible pane), `renderNow()`, `scene` and `app`.
 - URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`
