@@ -26,6 +26,10 @@ import { SandboxController, normalizeScenario } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { loadSettings, resolveGraphics, saveSettings } from "./Settings";
 import { FrameClock } from "./FrameClock";
+import { LoadProfiler } from "./LoadProfiler";
+import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
+import { runLoadProbe } from "./loadProbe";
+import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
 import { memoryStore, submitResult } from "./Records";
 import type { KeyValueStore } from "./Records";
 
@@ -64,6 +68,9 @@ export interface OnlineBoot {
 /** Settings sliders fire continuously; the running race rebuilds its graphics this long after the last change. */
 const GRAPHICS_APPLY_DEBOUNCE_MS = 250;
 
+/** Online: the longest the loading screen waits for the server's race to start after our own load is done, ms. */
+const WAIT_FOR_PLAYERS_MS = 20000;
+
 const NEUTRAL: InputState = {
   throttle: 0,
   brake: 0,
@@ -90,6 +97,9 @@ export interface MenuBackdrop {
   hideCar?(): void;
   /** Called by the render loop while in the menu; returns true when it drew a frame. */
   frame?(dt: number): boolean;
+  /** Debug (loadProbe): map of the scene being shown, and whether another one is being built behind it. */
+  readonly readyMapId?: string | null;
+  readonly busy?: boolean;
 }
 
 /** Gamepad "Start" in the standard mapping. */
@@ -107,6 +117,10 @@ export type GameWindowApi = Partial<DebugApi> & {
   passTimes?: (seconds?: number) => Promise<PassTiming[]>;
   /** The online client while connected. */
   net?: NetClient;
+  /** The last race load: phases, long tasks, the first frames (src/app/LoadProfiler.ts). */
+  loadProfile?: () => LoadReport;
+  /** In-page loading benchmark: menu map switches, race loads, a restart (src/app/loadProbe.ts). */
+  loadProbe?: (opts?: LoadProbeOptions) => Promise<LoadProbeReport>;
 };
 
 const fallbackStore = memoryStore();
@@ -132,6 +146,8 @@ export class App {
   private _settings: UserSettings;
   private readonly frameClock = new FrameClock();
   private _session: RaceSession | null = null;
+  /** Phases, progress and long tasks of the latest race load (the loading screen listens via onLoadProgress). */
+  readonly loadProfiler = new LoadProfiler();
   private readonly engine: AbstractEngine;
   private readonly canvas: HTMLCanvasElement;
   private assets: Promise<AssetLibrary> | null = null;
@@ -178,6 +194,17 @@ export class App {
   }
   get settings(): UserSettings {
     return this._settings;
+  }
+  /** "webgpu" or "webgl2" (debug readouts). */
+  get engineName(): string {
+    return this.engine.isWebGPU ? "webgpu" : "webgl2";
+  }
+  /** Progress of the race load in flight (the loading screen subscribes with onLoadProgress). */
+  onLoadProgress(cb: (p: LoadProgress) => void): () => void {
+    return this.loadProfiler.onProgress(cb);
+  }
+  get loadProgress(): LoadProgress {
+    return this.loadProfiler.progress;
   }
   /** Debug. */
   get session(): RaceSession | null {
@@ -282,6 +309,12 @@ export class App {
   }
 
   private frame(): void {
+    const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+    this.frameBody();
+    if (t0 > 0) this.loadProfiler.frame(t0, performance.now() - t0);
+  }
+
+  private frameBody(): void {
     this.pollGamepad();
     this._net?.update();
     const dt = Math.min(this.frameClock.next(this.engine.getDeltaTime() / 1000), 0.1);
@@ -344,6 +377,7 @@ export class App {
 
   showMenu(screen: MenuScreen = "main"): void {
     this.raceToken++;
+    this.loadProfiler.abort();
     this.disposeSession();
     this.dropNet();
     this.dispatch({ type: "showMenu", screen });
@@ -355,6 +389,7 @@ export class App {
     if (getMap(setup.mapId)) this._selectedMapId = setup.mapId;
     const sandbox = setup.mode === "sandbox" ? setup.sandbox : undefined;
     if (setup.mode === "sandbox" && !sandbox) throw new Error("sandbox setup without a scenario");
+    this.loadProfiler.start(setup.mapId); // before the dispatch: the loading screen starts from this state
     this.dispatch({ type: "startRace", setup });
     if (!sandbox) this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
 
@@ -381,7 +416,12 @@ export class App {
         sandboxOpts = offlineMod.offlineSessionOptions(sandbox.def);
       }
       const racers = sandboxOpts?.racers ?? this.racersFor(setup) ?? DEFAULT_RACERS;
+      const sink = this.loadSink(token);
+      sink.begin("assets");
+      const assets = await this.getAssets();
+      sink.end("assets");
       session = await RaceSession.create({
+        profiler: sink,
         engine: this.engine,
         map,
         graphics: resolveGraphics(this._settings, this.offFlags),
@@ -395,10 +435,13 @@ export class App {
             : undefined,
         // parked dummy cars are test targets: only the sandbox (its Dummies switch) puts them in a race
         dummies: sandboxOpts?.dummies ?? false,
-        assets: await this.getAssets(),
+        assets,
       });
     } catch (e) {
-      if (token === this.raceToken) this.dispatch({ type: "loadFailed" });
+      if (token === this.raceToken) {
+        this.loadProfiler.abort();
+        this.dispatch({ type: "loadFailed" });
+      }
       throw e;
     }
     if (token !== this.raceToken) {
@@ -426,6 +469,24 @@ export class App {
     }
     this.wireWindow();
     this.dispatch({ type: "raceReady" });
+    void this.loadProfiler.finish(); // the next frames are recorded as the first race frames
+  }
+
+  /** The profiler handle of the load with this token: calls from a superseded load (its session still builds until
+   *  it notices it was disposed) are ignored, so they cannot corrupt the records or the progress of the new one. */
+  private loadSink(token: number): LoadSink {
+    const p = this.loadProfiler;
+    return {
+      begin: (phase) => {
+        if (token === this.raceToken) p.begin(phase);
+      },
+      end: (phase) => {
+        if (token === this.raceToken) p.end(phase);
+      },
+      within: (phase, within) => {
+        if (token === this.raceToken) p.within(phase, within);
+      },
+    };
   }
 
   /** The racers of an offline race: the `?racers=N` debug field, else you plus the setup's AI bots (seeded picks). */
@@ -475,11 +536,39 @@ export class App {
       if (s.kind === "paused") this.resume();
       return;
     }
+    if (s.kind !== "loading" && s.setup.mode === "singlePlayer" && this.restartInPlace(s.setup)) return;
     await this.startRace(s.setup);
+  }
+
+  /**
+   * Offline single player restart without rebuilding the scene (which cost 1.7 s of frozen frames on Pinewood).
+   * `RaceSession.restartInPlace` resets cars (position, speed, damage, loadouts, guns), weapons, barriers, ground
+   * hazards, pickups, boost pads, race manager, clock + countdown, skid marks, bots, RNG and camera; the HUD, gates and
+   * minimap are derived from that state every frame. Not covered, hence the rule "same setup only": a different map,
+   * car class, bot field or grid order needs a new session, and so do sandbox and online races (their controllers and
+   * the server own the state). The grid order and the bot field stay the ones of the session (a rebuild drew a new
+   * random seed); that is accepted. The state goes through the same transitions as a rebuild (restart -> loading ->
+   * raceReady), within one task, so the menu and HUD follow as before. Returns false when it fell back to a rebuild.
+   */
+  private restartInPlace(setup: RaceSetup): boolean {
+    const session = this._session;
+    if (!session || this._sandbox || session.map.id !== setup.mapId) return false;
+    try {
+      this.raceToken++; // nothing else loads now; invalidate stray loads anyway
+      this.dispatch({ type: "restart" });
+      session.restartInPlace();
+      this.frameClock.reset();
+      this.dispatch({ type: "raceReady" });
+      return true;
+    } catch (e) {
+      console.error("[App] in-place restart failed, rebuilding", e);
+      return false;
+    }
   }
 
   quitToMenu(): void {
     this.raceToken++;
+    this.loadProfiler.abort();
     this.disposeSession();
     this.dropNet();
     this.dispatch({ type: "quit" });
@@ -636,6 +725,7 @@ export class App {
     const setup: RaceSetup = sb
       ? { mapId: net.mapId, laps: net.laps, mode: "sandbox", sandbox: sb }
       : { mapId: net.mapId, laps: net.laps, mode: "multiplayer" };
+    this.loadProfiler.start(setup.mapId);
     this.dispatch({ type: "startRace", setup });
     const map = getMap(setup.mapId);
     if (!map) {
@@ -646,12 +736,17 @@ export class App {
     this.netInput ??= new Input();
     let session: RaceSession;
     try {
+      const sink = this.loadSink(token);
+      sink.begin("assets");
+      const assets = await this.getAssets();
+      sink.end("assets");
       session = await RaceSession.create({
+        profiler: sink,
         engine: this.engine,
         map,
         graphics: resolveGraphics(this._settings, this.offFlags),
         laps: setup.laps,
-        assets: await this.getAssets(),
+        assets,
         replica: net,
       });
     } catch (e) {
@@ -675,8 +770,26 @@ export class App {
       this._sandbox.start();
     }
     this.wireWindow();
-    this.dispatch({ type: "raceReady" });
-    net.ready();
+    if (!sb) {
+      // Own load done: tell the server, then keep the loading screen ("Waiting for other players") until its race
+      // loop runs (the first snapshot arrives); a slow player is waited for at most WAIT_FOR_PLAYERS_MS here.
+      net.ready();
+      if (net.snapshots().length === 0) this.loadProfiler.waiting();
+      const t0 = Date.now();
+      while (
+        token === this.raceToken &&
+        this._net === net &&
+        net.snapshots().length === 0 &&
+        Date.now() - t0 < WAIT_FOR_PLAYERS_MS
+      )
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      if (token !== this.raceToken || this._net !== net) return;
+      this.dispatch({ type: "raceReady" });
+    } else {
+      this.dispatch({ type: "raceReady" });
+      net.ready();
+    }
+    void this.loadProfiler.finish();
   }
 
   /** Detaches and closes the online client (no events afterwards). */
@@ -742,8 +855,12 @@ export class App {
   private wireWindow(): void {
     if (typeof window === "undefined") return;
     const session = this._session;
+    const loadTools = {
+      loadProfile: (): LoadReport => this.loadProfiler.report(),
+      loadProbe: (opts?: LoadProbeOptions): Promise<LoadProbeReport> => runLoadProbe(this, opts),
+    };
     const api: GameWindowApi = session
-      ? Object.assign(session.debug, {
+      ? Object.assign(session.debug, loadTools, {
           runScenarios: (filter?: string) => runScenarios(session.debug, filter),
           benchmark: (seconds?: number) => benchmark(session.scene, session.debug, seconds),
           passTimes: (seconds?: number) => passTimes(session.scene, session.debug, seconds),
@@ -757,7 +874,7 @@ export class App {
           app: this,
           ...(this._net ? { net: this._net } : {}),
         })
-      : { app: this, ...(this._net ? { net: this._net } : {}) };
+      : { app: this, ...loadTools, ...(this._net ? { net: this._net } : {}) };
     (window as unknown as { __game: GameWindowApi }).__game = api;
   }
 }

@@ -81,6 +81,11 @@ async function main(): Promise<void> {
   const forceWebGL = params.get("engine") === "webgl" || settings.renderer === "webgl";
   const engine = await createEngine(canvas, forceWebGL);
   window.addEventListener("resize", () => engine.resize());
+  if (import.meta.env.DEV) {
+    // Dev tool: bakes every map sky HDR to a prefiltered .env in public/assets/env (see debug/bakeSkies.ts).
+    (window as unknown as { __bakeSkies?: () => Promise<unknown> }).__bakeSkies = async () =>
+      (await import("./debug/bakeSkies")).bakeSkies(engine);
+  }
   // ?race and/or ?map=<id> skip the menu and boot straight into a race (verification, sim tooling).
   const skipMenu = params.has("race") || params.has("map");
   // ?racers=N (debug): you plus N-1 autopilot bots on the grid, each a little slower than the last.

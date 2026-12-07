@@ -238,7 +238,7 @@ async function fetchEnvFile(url: string): Promise<ArrayBuffer | null> {
   }
 }
 
-async function fetchOk(url: string): Promise<boolean> {
+export async function fetchOk(url: string): Promise<boolean> {
   if (typeof fetch !== "function") return false;
   try {
     const head = await fetch(url, { method: "HEAD" });
@@ -248,7 +248,21 @@ async function fetchOk(url: string): Promise<boolean> {
   }
 }
 
-const HDR_SIZE = 512;
+/** Cube size and flags the game (and the bake tool, `debug/bakeSkies.ts`) load an equirectangular sky with. */
+export const HDR_SIZE = 512;
+
+/** The game's HDR sky texture: prefiltered on load, spherical harmonics, linear space. Same args at runtime and bake. */
+export function createHdrSky(url: string, scene: Scene): HDRCubeTexture {
+  return new HDRCubeTexture(url, scene, HDR_SIZE, false, true, false, true);
+}
+
+/** The prebaked sibling of a theme's HDR (`x.hdr` -> `x.ibl`, Babylon .env bytes), or null for a non-.hdr name. */
+export const skyEnvUrl = (hdrUrl: string): string | null => (/\.hdr$/i.test(hdrUrl) ? hdrUrl.replace(/\.hdr$/i, ".ibl") : null);
+
+/** .env bytes of a loaded, prefiltered cube that was uploaded (not rendered), e.g. an HDRCubeTexture: no flip needed. */
+export async function bakeUploadedCube(cube: BaseTexture): Promise<ArrayBuffer> {
+  return await EnvironmentTextureTools.CreateEnvTextureAsync(cube);
+}
 
 const nextRender = (scene: Scene): Promise<void> =>
   new Promise((resolve) => {
@@ -409,7 +423,9 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   let envTexture: BaseTexture | null = null;
   let source: "none" | "file" | "procedural" = "none";
   let fileUrl: string | null = null;
-  let hdr: HDRCubeTexture | null = null;
+  let bakedUrl: string | null = null;
+  /** The sky cube (HDRCubeTexture, or a CubeTexture over a prebaked .env); both rotate with `rotationY`. */
+  let hdr: (BaseTexture & { rotationY: number }) | null = null;
   let skybox: Mesh | null = null;
   let skyboxMat: PBRMaterial | null = null;
   let hdrView: CubeView | null = null;
@@ -422,22 +438,55 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
     scene.markAllMaterialsAsDirty(Constants.MATERIAL_TextureDirtyFlag); // spherical harmonics / lod info changed
   };
 
-  /** Loads theme.envFile (an equirectangular .hdr) as prefiltered IBL + visible sky. Returns false on failure. */
+  /** Loads the prebaked `.env` next to an HDR (small, no decode/convert on the main thread); null if absent or broken. */
+  const loadBakedSky = async (hdrUrl: string): Promise<(BaseTexture & { rotationY: number }) | null> => {
+    const envUrl = skyEnvUrl(hdrUrl);
+    if (!envUrl) return null;
+    const bytes = await fetchEnvFile(envUrl);
+    if (disposed || !bytes) return null;
+    const blobUrl = URL.createObjectURL(new Blob([bytes]));
+    bakedUrl = blobUrl; // revoked in dispose (a context restore re-reads it)
+    try {
+      const tex = CubeTexture.CreateFromPrefilteredData(blobUrl, scene, ".env");
+      const ok = await new Promise<boolean>((resolve) => {
+        tex.onLoadObservable.addOnce(() => resolve(true));
+        setTimeout(() => resolve(false), 10000);
+      });
+      if (!ok || disposed) {
+        tex.dispose();
+        return null;
+      }
+      return tex;
+    } catch (e) {
+      console.warn(`[Environment] ${envUrl} failed to load, falling back to the HDR`, e);
+      return null;
+    }
+  };
+
+  /** Loads theme.envFile as prefiltered IBL + visible sky: its prebaked .env first, else the .hdr. Returns false on failure. */
   const loadHdr = async (url: string): Promise<boolean> => {
-    if (!(await fetchOk(url))) {
-      console.warn(`[Environment] ${url} not found; using the procedural sky`);
+    let tex = await loadBakedSky(url);
+    if (disposed) {
+      tex?.dispose();
       return false;
     }
-    const tex = new HDRCubeTexture(url, scene, HDR_SIZE, false, true, false, true);
-    const loaded = await new Promise<boolean>((resolve) => {
-      tex.onLoadObservable.addOnce(() => resolve(true));
-      // HDRCubeTexture reports failures through its onError callback only; poll for a stuck load
-      setTimeout(() => resolve(false), 20000);
-    });
-    if (disposed || !loaded) {
-      tex.dispose();
-      if (!disposed) console.warn(`[Environment] failed to load ${url}; using the procedural sky`);
-      return false;
+    if (!tex) {
+      if (!(await fetchOk(url))) {
+        console.warn(`[Environment] ${url} not found; using the procedural sky`);
+        return false;
+      }
+      const hdrTex = createHdrSky(url, scene);
+      const loaded = await new Promise<boolean>((resolve) => {
+        hdrTex.onLoadObservable.addOnce(() => resolve(true));
+        // HDRCubeTexture reports failures through its onError callback only; poll for a stuck load
+        setTimeout(() => resolve(false), 20000);
+      });
+      if (disposed || !loaded) {
+        hdrTex.dispose();
+        if (!disposed) console.warn(`[Environment] failed to load ${url}; using the procedural sky`);
+        return false;
+      }
+      tex = hdrTex;
     }
     const known = HDR_LOOKS[url.split("/").pop() ?? ""];
     if (known) {
@@ -558,6 +607,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       probe?.dispose(); // also disposes the cube when it is the active environment
       if (envTexture && envTexture !== probe?.cubeTexture) envTexture.dispose();
       if (fileUrl) URL.revokeObjectURL(fileUrl);
+      if (bakedUrl) URL.revokeObjectURL(bakedUrl);
       sky.material?.dispose();
       sky.dispose();
       fill.dispose();

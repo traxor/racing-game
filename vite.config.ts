@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,8 +70,71 @@ function sandboxSave(): Plugin {
   };
 }
 
+const ENV_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "public", "assets", "env");
+const MAX_ENV_BODY = 8 * 1024 * 1024;
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/** Dev only: POST /__dev/save-env?name=<file>.ibl (binary body) writes public/assets/env/<file>.ibl (the sky bake tool). */
+function envSave(): Plugin {
+  return {
+    name: "env-save",
+    apply: "serve",
+    enforce: "post",
+    // a rewritten public file would otherwise full-reload the page (and wipe the bake run in it)
+    hotUpdate({ file, modules }) {
+      if (!file.startsWith(ENV_DIR + sep) || !file.endsWith(".ibl")) return undefined;
+      for (const m of modules) this.environment.moduleGraph.invalidateModule(m);
+      return [];
+    },
+    configureServer(server) {
+      server.middlewares.use("/__dev/save-env", (req, res) => {
+        const reply = (code: number, body: object): void => {
+          res.statusCode = code;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(body));
+        };
+        if (req.method !== "POST") return reply(405, { ok: false, error: "POST only" });
+        if (!LOOPBACK.has(req.socket.remoteAddress ?? "")) return reply(403, { ok: false, error: "loopback only" });
+        const name = new URL(req.url ?? "", "http://localhost").searchParams.get("name") ?? "";
+        if (!/^[a-z0-9_]+\.ibl$/.test(name)) return reply(400, { ok: false, error: "bad name" });
+        const file = resolve(ENV_DIR, name);
+        if (dirname(file) !== ENV_DIR) return reply(400, { ok: false, error: "path outside public/assets/env" });
+        const declared = Number(req.headers["content-length"] ?? 0);
+        if (declared > MAX_ENV_BODY) return reply(413, { ok: false, error: "body too large" });
+        let size = 0;
+        const chunks: Buffer[] = [];
+        let failed = false;
+        req.on("data", (c: Buffer) => {
+          size += c.length;
+          if (size > MAX_ENV_BODY) {
+            failed = true;
+            reply(413, { ok: false, error: "body too large" });
+            req.destroy();
+            return;
+          }
+          chunks.push(c);
+        });
+        req.on("end", () => {
+          if (failed) return;
+          try {
+            if (size === 0) return reply(400, { ok: false, error: "empty body" });
+            mkdirSync(ENV_DIR, { recursive: true });
+            const tmp = `${file}.tmp`;
+            writeFileSync(tmp, Buffer.concat(chunks));
+            renameSync(tmp, file);
+            reply(200, { ok: true, file: `public/assets/env/${name}`, bytes: size });
+          } catch (e) {
+            reply(500, { ok: false, error: e instanceof Error ? e.message : String(e) });
+          }
+        });
+        req.on("error", () => undefined);
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [sandboxSave()],
+  plugins: [sandboxSave(), envSave()],
   build: {
     // Babylon (engine + PBR + post-processing + Havok glue) is ~2.7 MB minified even when tree-shaken.
     chunkSizeWarningLimit: 3000,

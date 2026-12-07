@@ -216,10 +216,12 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .stand-dnf td { opacity: 0.5; }
 
 /* loading */
-.spinner { width: 3.4em; height: 3.4em; border-radius: 50%; border: 0.3em solid rgba(255, 255, 255, 0.12); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
-.loading-label { margin-top: 1.4em; font-size: 0.8em; letter-spacing: 0.3em; text-transform: uppercase; color: var(--ink-dim); }
 .loading-map { font-size: 2.2em; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.06em; }
-@keyframes spin { to { transform: rotate(360deg); } }
+.load-bar { margin-top: 1.4em; width: min(26em, 70vw); height: 0.45em; border-radius: 0.25em; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.load-fill { height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0); background: linear-gradient(90deg, var(--accent), #ff9a3d); border-radius: inherit; transition: transform 0.25s ease-out; }
+.loading-label { margin-top: 0.9em; font-size: 0.8em; letter-spacing: 0.3em; text-transform: uppercase; color: var(--ink-dim); min-height: 1.35em; }
+.load-hint { margin-top: 2.2em; max-width: 34em; padding: 0 1.5em; text-align: center; font-size: 0.9em; color: var(--ink-dim); min-height: 2.7em; transition: opacity 0.25s; }
+.load-hint--out { opacity: 0; }
 
 /* small screens */
 @media (max-width: 900px), (max-height: 640px) {
@@ -231,7 +233,7 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
   .screen--main { flex-direction: column; justify-content: center; align-items: flex-start; }
   .main-nav { width: 100%; }
 }
-@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .big-btn { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .load-fill, .load-hint { transition: none; } .big-btn { transition: none; } }
 
 /* multiplayer */
 .tile--active { opacity: 1; cursor: pointer; border-style: solid; border-color: var(--accent); background: linear-gradient(135deg, rgba(255, 90, 43, 0.22), rgba(8, 13, 22, 0.6)); }

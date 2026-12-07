@@ -28,6 +28,7 @@ import {
 } from "./menuLogic";
 import type { Dir, PadAction } from "./menuLogic";
 import { drawTrackPreview } from "./preview";
+import { LOAD_HINTS, hintAt } from "./loadHints";
 import { buildGarage, linearToCss } from "./garageView";
 import { segmented, stepper } from "./widgets";
 import "./menu.css";
@@ -91,6 +92,10 @@ export class MenuUi {
   private visible = false;
   private shownAt = 0;
   private rafId = 0;
+  /** The loading screen's live elements (updated directly from App.onLoadProgress, never through a re-render). */
+  private loadRefs: { fill: HTMLElement; bar: HTMLElement; label: HTMLElement; hint: HTMLElement } | null = null;
+  private hintTimer: ReturnType<typeof setInterval> | null = null;
+  private hintIndex = 0;
   private readonly initialRenderer: string;
   private sbMap: string;
   private sbUrl = "";
@@ -112,11 +117,13 @@ export class MenuUi {
     window.addEventListener("keydown", this.onKeyDown, true);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
     app.onStateChange((s) => this.render(s, s.kind === "lobby" && this.screenKey === "lobby"));
+    app.onLoadProgress((p) => this.showLoadProgress(p.label, p.fraction));
     this.render(app.state);
     this.rafId = requestAnimationFrame(this.padLoop);
   }
 
   dispose(): void {
+    this.stopLoadingUi();
     window.removeEventListener("keydown", this.onKeyDown, true);
     cancelAnimationFrame(this.rafId);
     this.root.remove();
@@ -131,6 +138,7 @@ export class MenuUi {
   private render(state: AppState, keepFocus = false): void {
     const prevKey = this.screenKey;
     const focusId = keepFocus ? (document.activeElement as HTMLElement | null)?.dataset?.fid : undefined;
+    this.stopLoadingUi();
     let screen: HTMLElement | null;
     switch (state.kind) {
       case "menu":
@@ -941,13 +949,54 @@ export class MenuUi {
 
   private loadingScreen(setup: RaceSetup): HTMLElement {
     const map = getMap(setup.mapId);
+    const p = this.app.loadProgress;
+    const fill = h("div", { class: "load-fill" });
+    const bar = h(
+      "div",
+      { class: "load-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-label": "Loading progress" },
+      fill,
+    );
+    const label = h("div", { class: "loading-label" }, p.label);
+    const hint = h("div", { class: "load-hint" });
+    this.loadRefs = { fill, bar, label, hint };
+    this.showLoadProgress(p.label, p.fraction);
+    this.hintIndex = Math.floor(Math.random() * LOAD_HINTS.length);
+    hint.textContent = hintAt(this.hintIndex);
+    this.hintTimer = setInterval(() => {
+      const refs = this.loadRefs;
+      if (!refs) return;
+      this.hintIndex++;
+      refs.hint.classList.add("load-hint--out");
+      setTimeout(() => {
+        if (this.loadRefs !== refs) return;
+        refs.hint.textContent = hintAt(this.hintIndex);
+        refs.hint.classList.remove("load-hint--out");
+      }, 250);
+    }, 4500);
     return h(
       "main",
       { class: "screen screen--center", role: "status", "aria-live": "polite" },
-      h("div", { class: "spinner", "aria-hidden": "true" }),
-      h("div", { class: "loading-label" }, "Loading"),
       h("div", { class: "loading-map" }, map?.name ?? setup.mapId),
+      bar,
+      label,
+      hint,
     );
+  }
+
+  /** Moves the loading bar and its phase label (no-op outside the loading screen). */
+  private showLoadProgress(text: string, fraction: number): void {
+    const r = this.loadRefs;
+    if (!r) return;
+    const f = Math.max(0, Math.min(1, fraction));
+    r.fill.style.transform = `scaleX(${f})`;
+    r.bar.setAttribute("aria-valuenow", String(Math.round(f * 100)));
+    r.label.textContent = text;
+  }
+
+  private stopLoadingUi(): void {
+    if (this.hintTimer !== null) clearInterval(this.hintTimer);
+    this.hintTimer = null;
+    this.loadRefs = null;
   }
 
   // ------------------------------------------------------------------ navigation

@@ -7,6 +7,8 @@ import { Scene } from "@babylonjs/core/scene";
 import { mulberry32 } from "../core/rng";
 import { gridOrder } from "./grid";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { LoadSink } from "../app/LoadProfiler";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { CAR_PROBE_SETTINGS } from "../app/GraphicsConfig";
@@ -67,7 +69,7 @@ import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { Projectile } from "../weapons/Projectile";
 import { NightLights } from "../effects/NightLights";
-import { MissileVisual } from "../weapons/MissileVisual";
+import { MissileVisual, buildMissileMeshes } from "../weapons/MissileVisual";
 import {
   CAR_FLAG_AIMBACK,
   CAR_FLAG_BOOSTING,
@@ -112,6 +114,9 @@ export interface RaceSessionOptions {
   /** Optional wall clock (ms, e.g. performance.now) used only to total the time spent in the bots' brains
    *  (`botMsTotal`). The sim never reads time itself: without it nothing is measured. */
   botTimer?: () => number;
+  /** Browser: records the load phases (progress bar, long tasks); also makes `create` yield to the browser between the
+   *  big phases so the loading screen can paint. Never passed headless (the sim stays synchronous). */
+  profiler?: LoadSink;
 }
 
 /** The authoritative world state for a network snapshot (src/net/protocol.ts); the server adds ack/race/type. */
@@ -272,6 +277,8 @@ export class RaceSession implements GameContext {
   private trackDressing: { dispose(): void } | null = null;
   private ownedAssets: AssetLibrary | null = null;
   private readonly assetsOpt: AssetLibrary | undefined;
+  /** Only while `init` runs (a later live graphics rebuild must not touch the load phases). */
+  private loadProfiler: LoadSink | null = null;
   private boostSmooth = 0;
   private readonly fadeFocus = new Vector3();
 
@@ -281,6 +288,7 @@ export class RaceSession implements GameContext {
     this.graphics = opts.graphics;
     this.map = opts.map;
     this.assetsOpt = opts.assets;
+    this.loadProfiler = opts.headless ? null : (opts.profiler ?? null);
     this.replica = opts.replica ?? null;
     if (opts.replica) {
       this.specs = [...opts.replica.racers]
@@ -319,19 +327,30 @@ export class RaceSession implements GameContext {
   private async init(wasmBinary?: ArrayBuffer): Promise<void> {
     const scene = this.scene;
     const g = this.graphics;
+    const P = this.loadProfiler;
+    P?.begin("physics");
     await initPhysics(scene, wasmBinary);
+    P?.end("physics");
+    await this.paintYield();
 
     // Browser presentation that must exist before other materials render.
+    P?.begin("environment");
     if (!this.headless) {
       applyRenderScale(this.engine, g.renderScale);
       this.env = createEnvironment(scene, g, this.map.theme);
       this.particles = new Particles(scene, g);
       this.gunFx = new GunFx(scene);
     }
+    P?.end("environment");
+    await this.paintYield();
 
     // Headless skips render-only track meshes; the physics (colliders) is identical.
+    P?.begin("track");
     this.track = new Track(scene, this.map, { lite: this.headless, dummies: this.withDummies });
     const track = this.track;
+    P?.end("track");
+    await this.paintYield();
+    P?.begin("cars");
     if (!this.headless) this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
     const env: CarEnvironment = {
       waterLevel: this.map.terrain.waterLevel,
@@ -426,12 +445,125 @@ export class RaceSession implements GameContext {
       const casters = [...this.track.shadowCasters];
       for (const c of this.cars) casters.push(...c.meshes);
       this.env!.addShadowCasters(casters);
+      P?.end("cars");
+      await this.paintYield();
       await this.buildScenery(scene, g);
+      if (this.disposed) return;
+      await this.paintYield();
+      P?.begin("hud");
       this.syncCarProbe();
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
       this.hud = new Hud(scene, this.hudOptions());
       this.gates = new CheckpointGates(scene, this.track);
+      P?.end("hud");
+      await this.paintYield();
+      await this.warmUp();
+    }
+    this.loadProfiler = null;
+  }
+
+  /** Browser: lets the page paint (and the progress bar move) between two load phases. No-op headless / without a
+   *  profiler. Races a timer against requestAnimationFrame because rAF stops in a hidden tab or pane. */
+  private paintYield(): Promise<void> {
+    if (this.headless || !this.loadProfiler) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const fin = (): void => {
+        if (!done) {
+          done = true;
+          resolve();
+        }
+      };
+      setTimeout(fin, 60);
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(fin, 0));
+    });
+  }
+
+  /**
+   * Browser, last load phase: compiles what the first race frames would otherwise compile (hundreds of ms of long
+   * tasks on WebGPU). The canvas is hidden and the App render loop does not see this session yet. Steps:
+   * (1) a few effect templates far below the world (one missile per look, one hazard of each kind) so their materials
+   * exist, (2) `forceCompilationAsync` for every distinct material with the first mesh that uses it (covers meshes that
+   * are not in view), (3) `scene.whenReadyAsync()`, (4) two or three real scene renders from the chase camera with
+   * ~16 ms gaps (several `scene.render()` in one engine frame break WebGPU compute particles), then (5) the templates
+   * are removed again. Nothing keeps its warm-up state: no sim tick runs, the clock, cars and camera are untouched.
+   * Failures are logged and never fatal; a superseded load (`dispose`) stops at the next step.
+   */
+  private async warmUp(): Promise<void> {
+    const P = this.loadProfiler;
+    const scene = this.scene;
+    P?.begin("warmup");
+    const temps: { dispose(): void }[] = [];
+    try {
+      const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+      // (1) effect templates, far below the world
+      const NEAR = this.track.gridSpot(0, Math.max(1, this.specs.length));
+      const far = new Vector3(NEAR.position.x, NEAR.position.y - 400, NEAR.position.z);
+      for (const kind of ["missile", "tailgunner", "hornet", "dart"] as const) {
+        const m = buildMissileMeshes(scene, kind);
+        m.node.position.copyFrom(far);
+        temps.push({
+          dispose: () => {
+            for (const mesh of m.meshes) mesh.dispose();
+            for (const mat of m.mats) mat.dispose();
+            m.node.dispose();
+          },
+        });
+      }
+      if (this.hazardFx) {
+        const fx = this.hazardFx;
+        const kinds = ["oil", "spikes", "mine"] as const;
+        fx.sync(
+          kinds.map((k, i) => ({ id: -1 - i, k, x: far.x + i * 4, y: far.y, z: far.z, yaw: 0, ttl: 10, age: 0 })),
+          0,
+        );
+        temps.push({ dispose: () => fx.sync([], 0) });
+      }
+      if (this.disposed) return;
+      P?.within("warmup", 0.1);
+
+      // (2) every distinct material against the first mesh that uses it
+      const seen = new Set<unknown>();
+      const jobs: Promise<void>[] = [];
+      for (const mesh of scene.meshes) {
+        const mat = mesh.material;
+        if (!mat || seen.has(mat) || !(mesh instanceof Mesh)) continue;
+        seen.add(mat);
+        jobs.push(
+          mat.forceCompilationAsync(mesh).catch(() => {
+            /* a material that cannot be pre-compiled simply compiles on first use */
+          }),
+        );
+      }
+      await Promise.all(jobs);
+      if (this.disposed) return;
+      P?.within("warmup", 0.45);
+
+      // (3) everything the scene still waits for (textures, effects)
+      await Promise.race([scene.whenReadyAsync(), pause(4000)]); // never hang the load on a scene that is not "ready"
+      if (this.disposed) return;
+      P?.within("warmup", 0.6);
+
+      // (4) real renders from the chase camera, real gaps between them
+      this.chase?.snap();
+      for (let i = 0; i < 3; i++) {
+        scene.render();
+        await pause(16);
+        if (this.disposed) return;
+        P?.within("warmup", 0.6 + 0.13 * (i + 1));
+      }
+    } catch (e) {
+      console.error("[RaceSession] shader warm-up failed; continuing", e);
+    } finally {
+      for (const t of temps) {
+        try {
+          t.dispose();
+        } catch {
+          /* disposed with the scene */
+        }
+      }
+      P?.end("warmup");
     }
   }
 
@@ -459,9 +591,13 @@ export class RaceSession implements GameContext {
       if (this.disposed) return;
       let assets = this.assetsOpt ?? this.ownedAssets;
       if (!assets) assets = this.ownedAssets = new AssetLibrary();
+      const P = this.loadProfiler;
       if (parts.dressing) {
+        P?.begin("materials");
         assets.beginTextureEpoch(scene);
         const dressing = await dressTrack(scene, this.track.visuals, this.map, g, assets);
+        P?.end("materials");
+        await this.paintYield();
         if (this.disposed) {
           dressing.dispose();
           return;
@@ -472,7 +608,9 @@ export class RaceSession implements GameContext {
         assets.pruneTextures(scene); // textures of the previous quality
       }
       if (parts.scenery) {
+        P?.begin("scenery");
         const scenery = await buildScenery(scene, this.track, this.map, g, assets);
+        P?.end("scenery");
         if (this.disposed) {
           scenery.dispose();
           return;
@@ -1622,6 +1760,20 @@ export class RaceSession implements GameContext {
     if (this.replica) return; // an online race never pauses
     this.paused = paused;
     this.sim.reset();
+  }
+
+  /**
+   * Offline restart without rebuilding the scene (App.restart): everything `resetAll` restores (cars, damage, loadouts,
+   * guns, weapons, barriers, ground hazards, pickups, boost pads, race manager, clock, countdown, skid marks, bots, the
+   * sim RNG and tick count, camera snap) plus the pause flag and the held look-back. The HUD, gates, minimap and night
+   * lights are derived from that state every frame, so they need nothing. The grid order and the bot field stay the
+   * ones this session was created with (a rebuild drew new random ones).
+   */
+  restartInPlace(): void {
+    if (this.disposed || this.replica) return;
+    this.setPaused(false);
+    this.lookBackHeld = false;
+    this.resetAll({ countdown: true });
   }
 
   dispose(): void {

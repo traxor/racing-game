@@ -279,6 +279,16 @@ export class Backdrop3D implements MenuBackdrop {
     private readonly getGraphics: () => GraphicsConfig,
   ) {}
 
+  /** Map of the scene being shown (null before the first one is ready). */
+  get readyMapId(): string | null {
+    return this.current && !this.current.disposed ? this.current.map.id : null;
+  }
+
+  /** A new scene is being built behind the shown one. */
+  get busy(): boolean {
+    return this.pending !== null;
+  }
+
   /** Debug: how many backdrop scenes exist right now (current + one being built). */
   get sceneCount(): number {
     return (this.current ? 1 : 0) + (this.pending ? 1 : 0);
