@@ -12,6 +12,7 @@ import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, TerrainSpec } from "../maps/types";
 import type { TaperMark } from "../track/taperMarks";
+import { nightLightHub } from "./NightLightMap";
 import { TrackShadingPlugin } from "./TrackShadingPlugin";
 import { createWater } from "./Water";
 import type { Water } from "./Water";
@@ -74,6 +75,15 @@ export async function dressTrack(
   let water: Water | null = null;
   const aniso = ANISOTROPY[graphics.textureQuality];
   const surface = SURFACES[map.terrain.surface];
+  // night maps (theme.night): every ground material samples the baked lamp light map (NightLightMap.ts); the city's own
+  // scenery bakes and installs it later. Wet look (darker, glossier asphalt with puddles) when the preset has reflections.
+  const night = map.theme?.night ? nightLightHub(scene) : null;
+  if (night) night.level = 1;
+  const wet = night !== null && graphics.reflections !== "low";
+  const lamps = <P extends TrackShadingPlugin>(p: P, wetLook = false): P => {
+    if (night) p.attachNight(night, wetLook && wet);
+    return p;
+  };
 
   const want = [...Object.values(set("asphalt_02")), ...Object.values(set(surface.a)), ...Object.values(set(surface.b))];
   const missing = await assets.preload(want);
@@ -100,13 +110,13 @@ export async function dressTrack(
     if (d && n && a) {
       // Textures are sampled in world space by the plugin: no texture UV varyings (PBR + CSM + prepass
       // is already at WebGPU's 16 inter-stage variable limit).
-      const plugin = new TrackShadingPlugin(m, "road");
+      const plugin = lamps(new TrackShadingPlugin(m, "road"), true);
       plugin.setRoad({ diffuse: d, normal: n, arm: a });
       plugin.setTaperMarks(visuals.tapers ?? []);
       m.roughness = 0.88;
     } else {
       m.albedoColor = new Color3(0.07, 0.07, 0.075);
-      new TrackShadingPlugin(m, "variation");
+      lamps(new TrackShadingPlugin(m, "variation"));
     }
     m.environmentIntensity = 0.8;
     apply(visuals.road, m, true);
@@ -118,6 +128,7 @@ export async function dressTrack(
     // white paint; the start line's black/white squares come from its vertex colours
     const m = pbr("linesMat", [0.85, 0.85, 0.82], 0.75);
     m.zOffset = -2;
+    if (night) lamps(new TrackShadingPlugin(m, "lit"));
     apply(visuals.lines, m, true);
   }
 
@@ -125,18 +136,18 @@ export async function dressTrack(
     // red/white comes from the kerb pieces' vertex colours (white albedo lets them through)
     const m = pbr("kerbMat", [1, 1, 1], 0.7);
     m.zOffset = -1;
-    new TrackShadingPlugin(m, "variation");
+    lamps(new TrackShadingPlugin(m, "variation"));
     apply(visuals.kerbs, m, true);
   }
 
   if (list(visuals.barriers).length) {
     const m = pbr("barrierMat", [0.55, 0.55, 0.53], 0.88);
-    new TrackShadingPlugin(m, "variation");
+    lamps(new TrackShadingPlugin(m, "variation"));
     apply(visuals.barriers, m, true);
   }
   if (list(visuals.bridges).length) {
     const m = pbr("bridgeMat", [0.5, 0.5, 0.48], 0.9);
-    new TrackShadingPlugin(m, "variation");
+    lamps(new TrackShadingPlugin(m, "variation"));
     apply(visuals.bridges, m, true);
   }
 
@@ -148,7 +159,7 @@ export async function dressTrack(
     const ta = [tex(a.d), tex(a.n), tex(a.a)];
     const tb = [tex(b.d), tex(b.n), tex(b.a)];
     if (ta.every(Boolean) && tb.every(Boolean)) {
-      const plugin = new TrackShadingPlugin(m, "terrain");
+      const plugin = lamps(new TrackShadingPlugin(m, "terrain"), true);
       plugin.setTerrain(surface.id, { diffuse: ta[0]!, normal: ta[1]!, arm: ta[2]! } as TerrainLayerTextures, { diffuse: tb[0]!, normal: tb[1]!, arm: tb[2]! } as TerrainLayerTextures);
     } else {
       console.warn(`[TrackMaterials] terrain textures for "${map.terrain.surface}" missing; flat colour used`);

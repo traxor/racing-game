@@ -26,9 +26,12 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { SHADOW_SETTINGS } from "../app/GraphicsConfig";
 import type { GraphicsConfig, ShadowQuality } from "../app/GraphicsConfig";
-import type { EnvironmentTheme } from "../maps/types";
+import { TUNING } from "../config/tuning";
+import type { EnvironmentTheme, NightTheme } from "../maps/types";
 
 export interface Environment {
+  /** The map's night theme (WP6b), null on day maps. At night `sun` is the weak cool moon. */
+  readonly night: NightTheme | null;
   sun: DirectionalLight;
   shadows: ShadowGenerator | null;
   addShadowCasters(meshes: AbstractMesh[]): void;
@@ -126,6 +129,8 @@ const SKY_RADIUS = 500; // depth write is off, only the far plane matters: the H
 const HDR_LOOKS: Record<string, { lon: number; lat: number; envIntensity: number; paintEnv: number }> = {
   "kloofendal_48d_partly_cloudy_puresky_2k.hdr": { lon: 33.79, lat: 48.29, envIntensity: 0.6, paintEnv: 1 },
   "qwantani_dusk_2_puresky_2k.hdr": { lon: 36.03, lat: 11.37, envIntensity: 0.6, paintEnv: 0.45 },
+  // night (WP6b): overcast with urban sky glow; the brightest pixel (a star / lamp glint) is only a reference azimuth
+  "kloppenheim_07_puresky_2k.hdr": { lon: 35.77, lat: 38.23, envIntensity: 0.15, paintEnv: 0.8 },
 };
 const DEFAULT_HDR_LOOK = { envIntensity: 0.6, paintEnv: 0.7 };
 
@@ -323,6 +328,8 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   const HAZE = theme.haze;
   const sunToward = SUN_DIRECTION.scale(-1);
   const hazeLinear = new Color3(toLinear(HAZE[0]), toLinear(HAZE[1]), toLinear(HAZE[2]));
+  const night = theme.night ?? null;
+  const nightLook = TUNING.graphics.night;
 
   scene.clearColor = new Color4(hazeLinear.r, hazeLinear.g, hazeLinear.b, 1);
 
@@ -338,7 +345,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   const sun = new DirectionalLight("sun", SUN_DIRECTION.clone(), scene);
   sun.diffuse = new Color3(...theme.sunColor);
   sun.specular = new Color3(theme.sunColor[0] * 0.22, theme.sunColor[1] * 0.22, theme.sunColor[2] * 0.22);
-  sun.intensity = theme.sunIntensity;
+  sun.intensity = night ? night.moonIntensity : theme.sunIntensity;
   sun.position = sunToward.scale(300);
 
   const fill = new HemisphericLight("fill", new Vector3(0, 1, 0), scene);
@@ -347,6 +354,11 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   fill.groundColor = new Color3(HAZE[0] * 0.45, HAZE[1] * 0.45, HAZE[2] * 0.45);
   fill.specular = Color3.Black();
   fill.intensity = theme.fillIntensity;
+  if (night) {
+    fill.diffuse = new Color3(...nightLook.fillSky);
+    fill.groundColor = new Color3(...nightLook.fillGround);
+    fill.intensity = night.ambient;
+  }
 
   // --- shadows (rebuilt in place by setShadowQuality) ---
   const buildShadows = (q: ShadowQuality): ShadowGenerator | null => {
@@ -444,6 +456,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
     m.disableLighting = true;
     m.fogEnabled = false;
     m.disableDepthWrite = true;
+    if (night) m.environmentIntensity = nightLook.skyLevel / hdrLook(theme.envFile).envIntensity; // dim visible sky, IBL unchanged
     skyboxMat = m;
     skybox.material = m;
     skybox.infiniteDistance = true;
@@ -492,6 +505,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
   const ready = setup();
 
   const env: Environment = {
+    night,
     sun,
     shadows,
     shadowCasterRange: casterRangeOf(graphics.shadows, shadows),

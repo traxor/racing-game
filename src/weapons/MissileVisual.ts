@@ -72,8 +72,11 @@ export class MissileVisual {
   /** Where it was last shown (the incoming-missile warning reads it) and whom it homes on (racer index, -1 = nobody). */
   readonly position = { x: 0, y: 0, z: 0 };
   target = -1;
+  /** Projectile kind (NetProjectile.k), for the night glow. */
+  readonly kind: string;
 
   constructor(scene: Scene, particles: Particles | null, kind: string = "missile") {
+    this.kind = kind;
     this.parts = buildMissileMeshes(scene, kind);
     this.parts.node.rotationQuaternion = new Quaternion();
     this.trail = particles?.missileTrail(this.parts.exhaust, projectileLook(kind).trail) ?? null;

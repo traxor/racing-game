@@ -19,6 +19,12 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   (box colliders in `Track.obstacles`, AI-aware), visible blockades wherever the boundary would otherwise be an
   invisible wall, concrete city surface with 12 cm curbs, canals (`terrain.channels`), streetlights and other props,
   facades with a night window mask (`scenery.setNight`). Dev test map: `?map=city-test` (not in the menu).
+- **Night lighting (WP6b):** maps with `theme.night` get a moonlit HDR sky, a baked street-lamp light map
+  (`track/lampLightMap.ts`, `scenery/NightLightMap.ts`; sampled by the track and facade shaders, no varyings), lit
+  windows / neon / aviation and signal lights, a wet look (medium up), and `effects/NightLights.ts`: headlight spots
+  for the nearest cars (`GraphicsConfig.nightCarLights`), an effect light pool (explosions, muzzle, missiles) and fake
+  headlight pools. At most `NIGHT_LIGHT_SLOTS` (5) extra lights: WebGPU's 12 uniform buffers per stage; clustered
+  lights add a varying and black out the frame. Day maps run none of it. Dev map: `?map=city-test-night`.
 - **Car classes:** four original classes (`vehicle/CarClass.ts`, numbers in `TUNING.carClasses`): Striker
   (all-rounder, = `TUNING.car`), Bulwark (heavy, armoured), Wasp (light, agile, off-road), Lance (fast, fragile,
   downforce). Every car reads its resolved `car.spec`, never `TUNING.car`. Each class has its own procedural body
@@ -86,7 +92,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings) and
-`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps done; city maps, night lighting).
+`docs/PLAN-v3-maps.md` (in progress: road widths, item rows, ramps, city toolkit, night lighting done; city maps).
 
 ## Stack
 - **Babylon.js 9** (`@babylonjs/core`, `gui`, `loaders`), ES module imports
@@ -130,17 +136,19 @@ src/
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
-                          testOval, pinewoodRidge, sunsetCanyon, cityTest (dev map `?map=city-test`), index (registry:
+                          testOval, pinewoodRidge, sunsetCanyon, cityTest (dev map `?map=city-test`), cityTestNight
+                          (dev map `?map=city-test-night`), index (registry:
                           MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or
                           city curbs, bridges, colliders), Ramps (jump ramp colliders + visuals), rampFlight (pure flight
-                          maths, air boxes, landing/flight zones), taperMarks (width tapers for the road chevrons), Terrain (heightfield, canal channels), RoadSurface (paved
+                          maths, air boxes, landing/flight zones), lampLightMap (night lamp pools, pure), taperMarks (width tapers for the road chevrons), Terrain (heightfield, canal channels), RoadSurface (paved
                           areas with holes), Boundary, Checkpoints, Obstacles, City (city maps: buildings as box
                           obstacles, blockades where the boundary cuts a side street, street stubs, props; pure)
   scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
                           MeshData), SceneryMaterials, TrackMaterials + TrackShadingPlugin (road/terrain/water PBR),
                           Water, FoliageWindPlugin, OccluderFadePlugin, CityRender + CityGeometry + CityFacadePlugin
-                          (city buildings per chunk with a world-space window grid and night emissive, props, blockades)
+                          (city buildings per chunk with a world-space window grid and night emissive, props, blockades,
+                          neon / aviation lights), NightLightMap (lamp light-map texture shared per scene)
   assets/AssetLibrary.ts  GLB/texture loading + cache shared across scenes
   vehicle/                Car, CarClass (class ids, CarSpec), RaycastVehicle, driftModel (powerslide logic), CarCamera, CarModel (assembly + materials),
                           carBody/ (per-class profiles + mountPoints, body shell, wheels, details, mounts = roof launcher/gatling meshes), Showroom (physics-free preview
@@ -151,7 +159,8 @@ src/
                           gatling + hitscan, ram, Barrier (physics prop), deploy (drop point), blast (shared hit helpers),
                           rollWeights (roll + defensive/offensive shares), MissileVisual (look per kind), locks (single / rear / multi)
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
-                          CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks, GunFx (gatling tracers/sparks)
+                          CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks, GunFx (gatling tracers/sparks),
+                          NightLights (night maps: headlight spots, effect light pool, fake headlight pools)
   ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram
   ui/menu/                DOM menu screens, settings view, garageView (class/paint picker), Backdrop3D (menu flyover
                           scene + garage turntable)
@@ -202,7 +211,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
   `?lag=&jitter=&loss=`, `?netstats`.
 - `?off=a,b` turns graphics features off (bisecting): any boolean key (`ssao`, `bloom`, `motionBlur`,
-  `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`, `post`), `shadows`, `aa`, `msaa`, `taa`,
+  `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`, `post`), `shadows`, `carLights` (night headlight spots), `aa`, `msaa`, `taa`,
   `reflections`/`probe`, `ssr`, `water`, `scenery` (foliage + grass), `foliage`, `grass`, `textures`, `fsr`.
 - WebGPU allows only 16 inter-stage varyings (incl. front_facing). PBR + CSM + the SSAO prepass sit
   near the limit; one material over it invalidates the pipeline and blacks out the whole frame. Test

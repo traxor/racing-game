@@ -48,6 +48,13 @@ export class PickupBoxSet {
     this.observer = scene.onBeforeRenderObservable.add(() => this.flush());
   }
 
+  /** Night maps (WP6b): brighter emissive (bloom) so the boxes read in the dark. */
+  setNight(on: boolean): void {
+    if (!this.mat) return;
+    this.mat.emissiveColor = on ? new Color3(0.35, 1.2, 2.0) : new Color3(0.15, 0.55, 0.9);
+    this.mat.alpha = on ? 0.7 : 0.55;
+  }
+
   /** True when `car` took a box less than TUNING.pickup.rowLockout seconds ago (sim time `now`). */
   locked(car: Car, now: number): boolean {
     return now < (this.lockedUntil.get(car) ?? -Infinity);

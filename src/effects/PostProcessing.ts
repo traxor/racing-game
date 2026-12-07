@@ -64,6 +64,7 @@ export class PostProcessing {
   private ssr: SSRRenderingPipeline | null = null;
   private fsr: FSR1RenderingPipeline | null = null;
   private boost = -1;
+  private baseBloomWeight = 0;
   private lastCut = -1;
   private readonly lastCamPos = new Vector3();
   private hasLastPos = false;
@@ -143,7 +144,8 @@ export class PostProcessing {
     }
 
     // ---- 3. light shafts (HDR) ----
-    if (graphics.lightShafts && !backdrop) {
+    if (graphics.lightShafts && !backdrop && !theme.night) {
+      // (no light shafts at night: a weak moon makes none)
       try {
         const t = g.lightShafts;
         const far = camera.maxZ > 0 ? camera.maxZ : 2000;
@@ -256,8 +258,10 @@ export class PostProcessing {
     this.pipeline = p;
 
     p.bloomEnabled = graphics.bloom;
-    p.bloomThreshold = g.bloomThreshold;
-    p.bloomWeight = g.bloomWeight;
+    const night = theme.night ? g.night : null;
+    p.bloomThreshold = night ? night.bloomThreshold : g.bloomThreshold;
+    p.bloomWeight = night ? night.bloomWeight : g.bloomWeight;
+    this.baseBloomWeight = p.bloomWeight;
     p.bloomKernel = g.bloomKernel;
     p.bloomScale = 0.5;
 
@@ -268,7 +272,7 @@ export class PostProcessing {
     const ip = p.imageProcessing;
     ip.toneMappingEnabled = true;
     ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_KHR_PBR_NEUTRAL;
-    ip.exposure = theme.exposure ?? g.exposure;
+    ip.exposure = theme.exposure ?? (night ? night.exposure : g.exposure);
     ip.contrast = theme.contrast ?? g.contrast;
     const saturation = theme.saturation ?? g.saturation;
     if (Math.abs(saturation - 1) > 0.001) {
@@ -278,7 +282,7 @@ export class PostProcessing {
       ip.colorCurvesEnabled = true;
     }
     ip.vignetteEnabled = true;
-    ip.vignetteWeight = g.vignetteWeight;
+    ip.vignetteWeight = night ? night.vignetteWeight : g.vignetteWeight;
     ip.vignetteStretch = 0.4;
     ip.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
 
@@ -346,7 +350,7 @@ export class PostProcessing {
     this.boost = a;
     const g = TUNING.graphics;
     this.pipeline.chromaticAberration.aberrationAmount = g.boostChromatic * a;
-    if (this.graphics.bloom) this.pipeline.bloomWeight = g.bloomWeight + g.boostBloomAdd * a;
+    if (this.graphics.bloom) this.pipeline.bloomWeight = this.baseBloomWeight + g.boostBloomAdd * a;
     if (this.motionBlur) this.motionBlur.motionStrength = g.motionBlurStrength + g.motionBlurBoostAdd * a;
   }
 

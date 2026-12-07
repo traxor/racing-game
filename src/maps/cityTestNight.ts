@@ -11,21 +11,21 @@ export const CITY_TEST_NIGHT: MapDefinition = {
   // the same buildings as city-test: its city seed defaults to hashString("city-test") (track/Terrain.ts) = -1118593891
   city: { ...CITY_TEST.city!, seed: CITY_TEST.city!.seed ?? -1118593891 },
   theme: {
-    // the moon: high and from the south-east, cool
-    sunDirection: [-0.35, -0.75, 0.56],
+    // the moon: 38 degrees up (the elevation of the HDR's reference pixel), azimuth 148, cool
+    sunDirection: [-0.416, -0.619, 0.667],
     sunColor: [0.62, 0.72, 1.0],
-    sunIntensity: 0.25,
+    sunIntensity: 0.1,
     skyZenith: [0.02, 0.025, 0.045],
     skyHorizon: [0.08, 0.07, 0.08],
     haze: [0.06, 0.055, 0.065],
     fogDensity: 0.0035,
-    fillIntensity: 0.12,
+    fillIntensity: 0.05,
     saturation: 1.05,
     contrast: 1.08,
     envFile: "/assets/env/kloppenheim_07_puresky_2k.hdr",
     night: {
-      moonIntensity: 0.25,
-      ambient: 0.12,
+      moonIntensity: 0.1,
+      ambient: 0.05,
       lampColor: [1.0, 0.62, 0.3],
       windowLitShare: 0.35,
     },
