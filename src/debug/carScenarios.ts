@@ -57,7 +57,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     boosted: [243, 255],
     offRoad: [105, 115],
     wall80: [34, 47],
-    knockUp: [1.1, 1.8],
+    knockUp: [0.5, 1.1], // weapons v7: 0.76 (was 1.42; the blast shoves more than it lifts)
     topSpeed: [188, 192],
   },
   bulwark: {
@@ -67,7 +67,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     boosted: [229, 241],
     offRoad: [110, 120],
     wall80: [48, 66],
-    knockUp: [0.8, 1.4],
+    knockUp: [0.3, 0.7], // 0.49 (was 1.07)
     topSpeed: [178, 182],
   },
   wasp: {
@@ -77,7 +77,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     boosted: [231, 243],
     offRoad: [120, 130],
     wall80: [49, 66],
-    knockUp: [1.7, 2.6],
+    knockUp: [0.8, 1.6], // 1.20 (was 2.10)
     topSpeed: [178, 182],
   },
   lance: {
@@ -87,7 +87,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     boosted: [259, 272],
     offRoad: [90, 100],
     wall80: [65, 75.5],
-    knockUp: [1.2, 2.0],
+    knockUp: [0.6, 1.2], // 0.90 (was 1.55)
     topSpeed: [204, 208],
   },
 };
@@ -612,7 +612,8 @@ async function hitSurvival(ctx: Ctx, cls: CarClassId): Promise<{ label: string; 
         let wrecked = false;
         let minHp = hp0;
         ticks(d, 6, (s) => {
-          d.setInput({ ...holdSpeed(s.player.speedKmh, kmh), steer: 0 });
+          // the driver straightens the car (a blast can swing it 60 degrees; driving on blind would run it into the boundary)
+          d.setInput({ ...holdSpeed(s.player.speedKmh, kmh), steer: Math.max(-1, Math.min(1, -s.player.heading * 1.5)) });
           wrecked ||= s.player.wrecked;
           minHp = Math.min(minHp, s.player.health);
         });

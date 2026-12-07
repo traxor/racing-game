@@ -129,8 +129,32 @@ export function segmentHitsRect(
   return slab(a0, a1 - a0, halfAlong) && slab(c0, c1 - c0, halfAcross);
 }
 
+/** The grip multiplier of wheel `w` (0, 1 = front; 2, 3 = rear) inside a slick: the rear lets go first. */
+export function oilGripMul(w: number): number {
+  return w < 2 ? TUNING.weapons.oil.gripMulFront : TUNING.weapons.oil.gripMulRear;
+}
+
+/** Oily level 0..1 of one wheel recovered from its grip multiplier (1 = in the slick, 0 = clean). */
+export function oilLevelOf(w: number, multiplier: number): number {
+  const full = oilGripMul(w);
+  return Math.max(0, Math.min(1, (1 - multiplier) / (1 - full)));
+}
+
+/** Mean oily level of the four wheels (0..1) and whether any wheel is in a slick right now, from a car's `oil` multipliers (pure). */
+export function oilSummary(oil: readonly number[], out: { level: number; inSlick: boolean }): void {
+  let sum = 0;
+  let inSlick = false;
+  for (let w = 0; w < 4; w++) {
+    const l = oilLevelOf(w, oil[w]!);
+    sum += l;
+    if (l >= 0.999) inSlick = true;
+  }
+  out.level = sum / 4;
+  out.inSlick = inSlick;
+}
+
 /** Per-wheel "oily tyres" (pure): 1 while the wheel is in a slick, then decaying to 0 over TUNING.weapons.oil.residualS. The wheel's
- *  grip multiplier is 1 - (1 - gripMul) * level, so it stays at gripMul inside the slick and recovers linearly afterwards. */
+ *  grip multiplier is 1 - (1 - oilGripMul(w)) * level, so it stays at oilGripMul(w) inside the slick and recovers linearly afterwards. */
 export class OilyTyres {
   readonly level = [0, 0, 0, 0];
 
@@ -141,7 +165,7 @@ export class OilyTyres {
 
   multiplier(w: number): number {
     const l = this.level[w]!;
-    return l >= 1 ? TUNING.weapons.oil.gripMul : l <= 0 ? 1 : 1 - (1 - TUNING.weapons.oil.gripMul) * l;
+    return l >= 1 ? oilGripMul(w) : l <= 0 ? 1 : 1 - (1 - oilGripMul(w)) * l;
   }
 
   reset(): void {
@@ -287,7 +311,7 @@ export class GroundHazards {
                 : pointInDisc(c.wx[w]!, c.wz[w]!, h.x, h.z, r);
             if (inside) {
               slick[w] = true;
-              if (W.oil.gripMul < c.oil[w]!) c.oil[w] = W.oil.gripMul;
+              if (oilGripMul(w) < c.oil[w]!) c.oil[w] = oilGripMul(w);
             }
           }
         } else if (!c.wrecked) {

@@ -253,7 +253,7 @@ export const TUNING = {
     //   100-0 km/h braking (m)        19.6     19.3    18.4    18.8
     //   boosted peak (km/h)            250      236     238     266
     //   off-road top speed (km/h)      110      115     125      95
-    //   missile knock-up (m)          1.42     1.07    2.10    1.55
+    //   missile knock-up (m)          0.76     0.49    1.20    0.90   (weapons v7: the blast shoves more than it lifts)
     //   wall 80 km/h HP lost           40       58      59      71
     //   effective HP (hp / armor)     100      133      86      92
     //   missiles to wreck                3        4       3       3
@@ -506,14 +506,15 @@ export const TUNING = {
     lockRange: 150, // [spec]
     lockConeDeg: 35, // [spec] half-angle in front of the owner
     hitRadius: 2.2, // proximity fuse
-    explosionImpulse: 9000, // N*s on a direct hit: upward + away
+    explosionImpulse: 13500, // N*s on a direct hit: away (mostly sideways) + upward; was 9000 / 0.55 before weapons v7
+    spin: 1600, // N*m*s angular impulse about up on a direct hit: the nose swings INTO the blast side, tail out (x0.25..1 by hit angle)
     explosionRadius: 8,
     spawnAhead: 2.8,
     spawnUp: 0.5,
     flyHeight: 0.8, // cruise altitude above the ground
     leadFactor: 1, // aim-ahead multiplier on the target's velocity * time-to-impact
     splashFactor: 0.5, // impulse of the falloff splash on non-struck cars, relative to explosionImpulse
-    upFraction: 0.55, // share of the direct-hit impulse directed upward (rest is horizontal, away)
+    upFraction: 0.4, // share of the direct-hit impulse directed upward (rest is horizontal, away)
   },
 
   // Item meta for the weapons framework (src/weapons/loadout.ts, src/pickups/ItemTypes.ts). One entry per ItemId.
@@ -579,8 +580,9 @@ export const TUNING = {
       fuseRadius: 1.4, // m: a car centre this close to the flight path is hit
       hp: 15, // damage of a hit
       partGain: 1.1, // part damage gain (the Seeker's is damage.parts.missileGain)
-      impulse: 2700, // N*s on a direct hit (30% of the Seeker's), mostly horizontal
+      impulse: 4500, // N*s on a direct hit (a third of the Seeker's), mostly horizontal
       upFraction: 0.2,
+      spin: 450,
       splashRadius: 3,
       splashFactor: 0.3,
       spawnAhead: 2.6,
@@ -598,8 +600,9 @@ export const TUNING = {
       hitRadius: 2.2,
       hp: 30,
       partGain: 1.4,
-      impulse: 7500,
-      upFraction: 0.5,
+      impulse: 11000,
+      upFraction: 0.38,
+      spin: 1300,
       explosionRadius: 8,
       splashFactor: 0.5,
       fxScale: 0.85,
@@ -619,7 +622,7 @@ export const TUNING = {
       hitRadius: 1.7,
       hp: 7,
       partGain: 0.9,
-      impulse: 600, // a nudge, no knock-up
+      impulse: 1100, // a shove, little knock-up
       upFraction: 0.1,
       explosionRadius: 3,
       splashFactor: 0.3,
@@ -661,7 +664,17 @@ export const TUNING = {
       radius: 3.5, // m (7 m across)
       spreadS: 0.3, // s from the drop to the full radius
       ttl: 18, // s
-      gripMul: 0.1, // x lateral grip and mu of a wheel inside (oilGripMul)
+      // x lateral grip, mu and bite of a wheel inside, split by axle (wheels 0, 1 = front; 2, 3 = rear): the rear lets go first
+      // (was 0.1 on all four, which mostly slid the car straight on). See OilyTyres in race/GroundHazards.ts.
+      gripMulFront: 0.35,
+      gripMulRear: 0.06,
+      // Amplified steering yaw (RaycastVehicle): while the wheels are oily the car gets a yaw acceleration of
+      // steer x spinGain x speedFactor x oilyLevel (rad/s^2, in the direction the driver steers; reversed when reversing),
+      // oilyLevel = the mean of the four wheels' OilyTyres levels. After the slick (no wheel inside) only spinResidual of it.
+      spinGain: 14,
+      spinResidual: 0.5,
+      spinFullSpeed: 20, // m/s: speedFactor = |forward speed| / this, capped at 1
+      driftCapOff: 0.5, // oilyLevel above this: the powerslide model is off (no rate / angle caps, no new drift)
       residualS: 1.2, // s: "oily tyres": a wheel that touched oil keeps a reduced multiplier that recovers to 1 over this long after it leaves
       dropBackM: 3.5, // m behind the rear mount that the centre lands
       fadeS: 3, // s over which the decal fades out at the end (presentation)
@@ -703,8 +716,9 @@ export const TUNING = {
       dropBackM: 1.6,
       hp: 25, // damage of the direct hit
       partGain: 1.3,
-      impulse: 6500, // N*s on the triggering car (the Seeker's is 9000)
-      upFraction: 0.55,
+      impulse: 10000, // N*s on the triggering car (the Seeker's is 13500)
+      upFraction: 0.45,
+      spin: 1500,
       blastRadius: 6, // m of the splash on the other cars
       splashFactor: 0.45,
       fxScale: 0.7,
@@ -1245,9 +1259,16 @@ export const TUNING = {
     // Tumble after a missile hit is not a second crash: until the car has sat settled (4 wheels grounded and upright)
     // for settleSeconds, or maxSeconds have passed, impact damage and its part damage are x crashFactor.
     knock: {
-      crashFactor: 0.1, // [spec]
+      crashFactor: 0.05, // [spec] (was 0.1: the stronger blasts throw cars higher; their landing is not a second crash)
       settleSeconds: 0.5, // [spec]
       maxSeconds: 3, // [spec]
+      // Knock slide (weapons v7): a blast hit drops the tyres' lateral grip to gripMul, recovering linearly over gripRecoverS
+      // (counted while the car is on the ground), so the push carries the car across the road instead of the tyres killing
+      // it in a few ticks. Rocket hits (darts, hornet) get the weaker, shorter one.
+      gripMul: 0.3,
+      gripRecoverS: 0.7,
+      rocketGripMul: 0.55,
+      rocketRecoverS: 0.35,
     },
     wreckSeconds: 2.5, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot)
     lowHealthSmoke: 0.35, // (legacy) engine smoke is now driven by engine damage: parts.engineSmokeStart

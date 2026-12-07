@@ -1,6 +1,6 @@
 // Unit suite: car classes (resolved specs, merge helper, per-class health numbers). Pure logic.
 import { TUNING } from "../config/tuning";
-import { CarHealth } from "../vehicle/Damage";
+import { CarHealth, blastSpinShare } from "../vehicle/Damage";
 import {
   CAR_CLASSES,
   DEFAULT_CAR_CLASS,
@@ -57,6 +57,31 @@ function carClasses(r: UnitRecorder): void {
     "merge: result does not alias base",
     merged.nested !== fixture.nested && mergeDeep(fixture, {}).arr !== fixture.arr,
   );
+}
+
+function knockSlide(r: UnitRecorder): void {
+  const K = TUNING.damage.knock;
+  const h = new CarHealth();
+  r.eq("knock slide: none before a hit", h.knockGrip(), 1);
+  h.startSlide(K.gripMul, K.gripRecoverS);
+  r.near("knock slide: starts at gripMul", h.knockGrip(), K.gripMul, 1e-9);
+  h.startSlide(K.rocketGripMul, K.rocketRecoverS);
+  r.ok("knock slide: a weaker rocket hit does not cut a stronger slide short", h.slideMin === K.gripMul, String(h.slideMin), String(K.gripMul));
+  h.slideTick(false, 1);
+  r.near("knock slide: does not recover in the air", h.knockGrip(), K.gripMul, 1e-9);
+  h.slideTick(true, K.gripRecoverS / 2);
+  r.near("knock slide: halfway back after half the time", h.knockGrip(), (1 + K.gripMul) / 2, 1e-9);
+  h.slideTick(true, K.gripRecoverS);
+  r.eq("knock slide: over after the recovery time", h.knockGrip(), 1);
+  h.startSlide(K.rocketGripMul, K.rocketRecoverS);
+  h.reset();
+  r.eq("knock slide: reset clears it", h.knockGrip(), 1);
+  r.ok("knock slide: a missile bites harder and longer than a rocket", K.gripMul < K.rocketGripMul && K.gripRecoverS > K.rocketRecoverS, "", "gripMul < rocketGripMul, longer");
+  // blast spin: the nose swings away from the blast side (Babylon yaw + = right), most for side and rear-corner hits
+  r.ok("blast spin: a blast on the right swings the nose into it (positive yaw)", blastSpinShare(2, 0) > 0 && blastSpinShare(-2, 0) < 0, "", "right > 0 > left");
+  r.ok("blast spin: side > front / rear in magnitude", Math.abs(blastSpinShare(2, 0)) > Math.abs(blastSpinShare(0.1, 2)) && Math.abs(blastSpinShare(0.1, 2)) > 0, "", "side > front");
+  r.ok("blast spin: a rear corner spins more than a front corner", Math.abs(blastSpinShare(1, -2)) > Math.abs(blastSpinShare(1, 2)), "", "rear corner > front corner");
+  r.ok("blast spin: never more than the full impulse", Math.abs(blastSpinShare(5, 0)) <= 1 && Math.abs(blastSpinShare(1, -1)) <= 1, "", "<= 1");
 }
 
 function carHealth(r: UnitRecorder): void {
@@ -135,6 +160,7 @@ export function carClassSuite(): UnitSuite {
     run: (r) => {
       carClasses(r);
       carHealth(r);
+      knockSlide(r);
       balanceMath(r);
     },
   };

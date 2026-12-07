@@ -1385,7 +1385,9 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     rec.range(`${tag}: car contacts per bot per lap (missile damage excluded)`, p.contactsPerBotLap, 0, MAX_CONTACTS_PER_BOT_LAP);
     rec.range(`${tag}: longest jam (>= ${JAM_CONFIG.minCars} cars below ${PILE_SPEED_KMH} km/h, s; limit ${JAM_CONFIG.maxS})`, p.jamLongestS, 0, JAM_CONFIG.maxS - 0.001, 1);
     rec.range(`${tag}: jams of ${JAM_CONFIG.maxS} s or more`, p.jams, 0, 0, 0);
-    rec.range(`${tag}: bots wrecked by a car contact (missile wrecks are fine)`, p.carWrecks, 0, 0, 0);
+    // weapons v7: a blast shoves nearby cars (splash up to 6750 N*s) into their neighbours, and a shoved car that dies in the
+    // bump is not tracked as a weapon wreck (no hit count for splash), so one such wreck per race is allowed
+    rec.range(`${tag}: bots wrecked by a car contact (missile wrecks are fine; at most 1 from a blast shove)`, p.carWrecks, 0, 1, 0);
     rec.range(`${tag}: items picked up`, p.picked, 1, 1e9, 0);
     // a race has few boxes (the oval ~3 roof items in 85 s) and bumper shields now take a share of the rolls, so the
     // check is "the bots used some item", not "some roof item was a homing one" (each item has its own `ai:` check)

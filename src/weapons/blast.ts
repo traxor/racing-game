@@ -14,6 +14,8 @@ export interface BlastSpec {
   splashFactor: number;
   /** Share of the direct-hit impulse that points up (the rest is horizontal, away from the blast). */
   upFraction: number;
+  /** Angular impulse (N*m*s) about world up on the struck car: the nose swings into the blast side (tail out). 0 / undefined = none. */
+  spin?: number;
   /** Damage of a direct hit; undefined = the Seeker's (Car.onHit default). */
   hit?: { hp: number; partGain: number; kind: HitKind };
   /** Explosion size relative to the Seeker's. */
@@ -62,7 +64,7 @@ export function detonate(ctx: GameContext, owner: Car, at: Vector3, flying: Vect
     const up = B.upFraction;
     const dirI = away.scale(Math.sqrt(1 - up * up)).addInPlace(UP.scale(up));
     if (car === struck) {
-      car.onHit(dirI.scale(B.impulse), at, B.hit);
+      car.onHit(dirI.scale(B.impulse), at, B.hit, B.spin ?? 0);
     } else {
       const d = Vector3.Distance(car.position, at);
       if (d < B.radius) {

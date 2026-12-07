@@ -273,6 +273,10 @@ export class CarHealth implements RampGraceState {
   knockLeft = 0;
   /** Seconds the car has sat settled (4 wheels grounded, upright) during that grace. */
   knockCalm = 0;
+  /** Knock slide: seconds of grip recovery left (only counts down while the wheels touch the ground), its full length and the lateral grip multiplier it starts at. */
+  slideLeft = 0;
+  slideTotal = 0;
+  slideMin = 1;
   /** Ramp landing grace (see stepRampGrace / rampGraceHp). */
   rampTouch = false;
   rampAir = false;
@@ -300,6 +304,9 @@ export class CarHealth implements RampGraceState {
       skipImpact: this.skipImpact,
       knockLeft: this.knockLeft,
       knockCalm: this.knockCalm,
+      slideLeft: this.slideLeft,
+      slideTotal: this.slideTotal,
+      slideMin: this.slideMin,
       rampTouch: this.rampTouch,
       rampAir: this.rampAir,
       rampGraceLeft: this.rampGraceLeft,
@@ -314,6 +321,9 @@ export class CarHealth implements RampGraceState {
     this.skipImpact = s.skipImpact;
     this.knockLeft = s.knockLeft ?? 0;
     this.knockCalm = s.knockCalm ?? 0;
+    this.slideLeft = s.slideLeft ?? 0;
+    this.slideTotal = s.slideTotal ?? 0;
+    this.slideMin = s.slideMin ?? 1;
     this.rampTouch = s.rampTouch ?? false;
     this.rampAir = s.rampAir ?? false;
     this.rampGraceLeft = s.rampGraceLeft ?? 0;
@@ -327,6 +337,7 @@ export class CarHealth implements RampGraceState {
     this.skipImpact = 0;
     this.knockLeft = 0;
     this.knockCalm = 0;
+    this.slideLeft = 0;
     this.clearRampGrace();
     this.repairAll();
   }
@@ -418,6 +429,28 @@ export class CarHealth implements RampGraceState {
     this.knockCalm = 0;
   }
 
+  /**
+   * A blast hit starts the knock slide: the tyres' lateral grip drops to `gripMul` and recovers linearly over `recoverS`
+   * (see TUNING.damage.knock), so the push carries the car across the road. A stronger slide is never cut short by a weaker one.
+   */
+  startSlide(gripMul: number, recoverS: number): void {
+    if (this.slideLeft > 0 && gripMul > this.knockGrip()) return;
+    this.slideMin = gripMul;
+    this.slideTotal = recoverS;
+    this.slideLeft = recoverS;
+  }
+
+  /** Lateral grip multiplier of the knock slide (1 = none). */
+  knockGrip(): number {
+    if (this.slideLeft <= 0 || this.slideTotal <= 0) return 1;
+    return this.slideMin + (1 - this.slideMin) * (1 - this.slideLeft / this.slideTotal);
+  }
+
+  /** Per tick: the slide recovers while the car is on the ground (a car in the air keeps it for the landing). */
+  slideTick(grounded: boolean, dt: number): void {
+    if (this.slideLeft > 0 && grounded) this.slideLeft = Math.max(0, this.slideLeft - dt);
+  }
+
   /** Per tick after impact(): ends the grace once the car has been settled long enough, or at the hard maximum. */
   knockTick(settled: boolean, dt: number): void {
     if (this.knockLeft <= 0) return;
@@ -457,4 +490,18 @@ export class CarHealth implements RampGraceState {
     this.wreckLeft -= dt;
     return this.wreckLeft <= 0;
   }
+}
+
+/**
+ * Blast spin share (pure): how much of a blast's yaw impulse a hit at (`right`, `forward`) metres from the car's centre gets,
+ * signed for a yaw about world up (Babylon: + = turning right). The nose swings into the side the blast came from (tail out); a hit on the
+ * side or a rear corner spins the car most, a hit dead ahead or behind least (0.1).
+ */
+export function blastSpinShare(right: number, forward: number): number {
+  const len = Math.hypot(right, forward);
+  if (len < 1e-6) return 0;
+  const side = Math.abs(right) / len; // 1 = from the side, 0 = dead ahead / astern
+  const rearBoost = forward < 0 ? 1 : 0.7;
+  const mag = (0.1 + 0.9 * side) * rearBoost;
+  return right >= 0 ? mag : -mag; // a blast on the right swings the nose into it, tail out (+ yaw): the car goes sideways
 }

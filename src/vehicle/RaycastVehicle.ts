@@ -59,6 +59,11 @@ export class RaycastVehicle {
   wheelsOnRamp = 0;
   /** In-air levelling on (Car turns it off while a missile knock grace runs, so the tumble stays). */
   airAssist = true;
+  /** Lateral grip multiplier of the knock slide after a blast (1 = none; Car sets it each tick). Not applied to drive / brake force. */
+  knockGrip = 1;
+  /** Mean oily level of the four wheels, 0..1, and whether a wheel is in a slick now (Car sets them each tick; TUNING.weapons.oil). */
+  oilLevel = 0;
+  oilInSlick = false;
   /** Seconds spent on the side / roof and nearly still (Car flips the car back when this is long enough). */
   flippedTime = 0;
 
@@ -397,7 +402,8 @@ export class RaycastVehicle {
     const latSpeed = Vector3.Dot(vel, this.rg);
     const beta = fwdSpeed * fwdSpeed + latSpeed * latSpeed < 1 ? 0 : Math.atan2(-latSpeed, fwdSpeed); // + = nose right of travel
     const sideNow = dp.side !== 0 ? dp.side : input.steer >= 0 ? 1 : -1;
-    const stepIn = { drift: input.drift, steer: input.steer, throttle, brake, speedKmh: speed * 3.6, grounded, beta, targetBeta: 0, yawErr: 0, dt };
+    const oilOff = this.oilLevel > TUNING.weapons.oil.driftCapOff; // an oily car spins: no powerslide caps, no new drift
+    const stepIn = { drift: input.drift && !oilOff, steer: input.steer, throttle, brake, speedKmh: speed * 3.6, grounded, beta, targetBeta: 0, yawErr: 0, dt };
     stepIn.targetBeta = driftTargetSlip(input.steer * sideNow, throttle, offFrac, c, mods);
     // the yaw rate the gripping front tyres would produce for the current wheel angle (world sign: + = right); the exit
     // ends when the measured yaw rate has settled onto it
@@ -508,8 +514,8 @@ export class RaycastVehicle {
         grip *= mods.rearGrip;
         mu *= mods.rearMu;
       }
-      grip *= mods.wheelGrip[i] * gripMul[i]!;
-      mu *= mods.wheelGrip[i] * gripMul[i]!;
+      grip *= mods.wheelGrip[i] * gripMul[i]! * this.knockGrip;
+      mu *= mods.wheelGrip[i] * gripMul[i]! * this.knockGrip;
       if (w.offRoad) {
         grip *= off.gripFactor;
         mu *= off.gripFactor;
@@ -573,7 +579,7 @@ export class RaycastVehicle {
     }
 
     // ------------------------------------------------ drift: slip-angle control, path force, scrub, exit alignment
-    if (this.driftBlend > 0) {
+    if (this.driftBlend > 0 && !oilOff) {
       const blend = this.driftBlend;
       const side = dp.side;
       const vg = this.vg.copyFrom(vel).subtractInPlace(this.n.scale(Vector3.Dot(vel, this.n)));
@@ -641,6 +647,19 @@ export class RaycastVehicle {
         this.force.copyFrom(vg).scaleInPlace(c.mass * (along * dt + dvAlong));
         this.force.addInPlace(this.rg.scale(c.mass * (across * dt + dvAcross)));
         body.applyImpulse(this.force, this.com);
+      }
+    }
+
+    // ------------------------------------------------ oil: the steering yaw is amplified (the car spins the way it is steered)
+    if (this.oilLevel > 0) {
+      const O = TUNING.weapons.oil;
+      const share = this.oilInSlick ? 1 : O.spinResidual;
+      const speedFactor = clamp(fwdSpeed / O.spinFullSpeed, -1, 1); // reversing flips the direction
+      const alpha = clamp(input.steer, -1, 1) * O.spinGain * share * speedFactor * this.oilLevel;
+      if (alpha !== 0) {
+        const inertiaYaw = ((c.mass * (c.width * c.width + c.length * c.length)) / 12) * c.yawInertiaScale;
+        this.tmp.copyFrom(this.up).scaleInPlace(inertiaYaw * alpha * dt);
+        body.applyAngularImpulse(this.tmp);
       }
     }
 

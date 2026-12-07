@@ -78,6 +78,7 @@ export class DartRocket extends Projectile {
         radius: T.splashRadius,
         splashFactor: T.splashFactor,
         upFraction: T.upFraction,
+        spin: T.spin,
         hit: { hp: T.hp, partGain: T.partGain, kind: "rocket" },
         fxScale: T.fxScale,
       });
