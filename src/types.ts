@@ -285,6 +285,8 @@ export interface DebugApi {
    *  new position (next gate = the first gate ahead of it, missed flag cleared); keepRaceState = true
    *  keeps it (used to test shortcuts). */
   teleport(x: number, z: number, heading: number, speedMs?: number, keepRaceState?: boolean): void;
+  /** Forces the HUD's button prompts to a device (and pad style); null clears the force. */
+  setInputDevice(device: "kbm" | "pad" | null, style?: "xbox" | "playstation" | "generic"): void;
   /** The session's track (read-only queries: checkpoints, boundary, obstacles, heights). */
   track(): TrackLayout;
   /** Sets the player's health (0 wrecks the car on the next tick). */

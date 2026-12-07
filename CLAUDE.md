@@ -50,7 +50,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   rams, `weapons/ram.ts`), **Flares** and the deployables **Oil** (slick with a residual `OilyTyres` grip loss),
   **Spikes**, **Barrier** (1200 kg physics prop, `weapons/Barrier.ts`) and **Mine** (`race/GroundHazards.ts`). A full
   loadout drives through a box. One hit entry point (`Car.applyHit`, shields intercept by sector). The HUD shows the
-  three mounts with charges/HP bars and a red MISSILE warning with the side. Bots use and avoid everything (`docs/AI.md`);
+  three mounts with SVG item icons (`ui/hud/icons/`, decoded once by `iconCache.ts`), charges/HP bars, a button
+  prompt per slot plus an AIM BACK strip (`ui/hud/ButtonPrompt.ts`, `itemPrompt.ts`; keycap or Xbox/PlayStation glyph
+  from the last-used device, `input/InputDevice.ts`; bindings in one table, `input/bindings.ts`) and a red MISSILE
+  warning with the side. Bots use and avoid everything (`docs/AI.md`);
   online it is replicated as loadout `ld`, shield seconds `sl`, gatling flags/target/heat, hazard lists and
   `deploy`/`puncture`/`shieldHit`/`shieldBreak`/`bulletHit` events (protocol v5). `npm run sim` checks it (`weapons:`,
   `ai:`, `balance:` with the damage sources per class, `perf:` with every item active), `npm run netsim` the online side.
@@ -229,7 +232,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
   stats; needs a visible pane), `passTimes(seconds?)` (CPU ms per frame per render pass: depth, shadow, mirror, probe), `renderNow()`, `scene` and `app`.
 - URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
-  `?lag=&jitter=&loss=`, `?netstats`.
+  `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).
 - `?off=a,b` turns graphics features off (bisecting): any boolean key (`ssao`, `bloom`, `motionBlur`,
   `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`, `post`), `shadows`, `carLights` (night headlight spots), `aa`, `msaa`, `taa`,
   `reflections`/`probe`, `ssr`, `water`, `scenery` (foliage + grass), `foliage`, `grass`, `textures`, `fsr`.

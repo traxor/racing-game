@@ -51,6 +51,7 @@ import { citySuites } from "./unitChecksCity";
 import { loadSuite } from "./unitChecksLoad";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
+import { hudSuites } from "./unitChecksHud";
 import { weaponsSuites } from "./unitChecksWeapons";
 import { UnitRecorder } from "./unitRecorder";
 
@@ -961,6 +962,7 @@ export function unitSuites(): UnitSuite[] {
     ...aiRecoverySuites(),
     ...mapSuites(),
     ...citySuites(),
+    ...hudSuites(),
   ];
 }
 

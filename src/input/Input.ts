@@ -1,9 +1,21 @@
 // Input: keyboard + gamepad mapping to throttle, brake, steer, drift, primary/secondary fire, look back.
 import { TUNING } from "../config/tuning";
 import type { InputState } from "../types";
+import { KEY_BINDINGS, PAD_BINDINGS } from "./bindings";
+import type { Action, PadInput } from "./bindings";
+import { sharedInputDevice } from "./InputDevice";
 
-// Standard gamepad mapping: RT throttle, LT brake, left stick steer, A drift, X primary fire, B or LB secondary fire,
-// RB look back, Y reset.
+// Bindings live in ./bindings.ts (standard gamepad mapping). The steering stick is axis 0 with the deadzone below.
+
+function padValue(pad: Gamepad, i: PadInput): number {
+  if ("axis" in i) return 0; // stick axes are handled by the steer logic
+  return pad.buttons["button" in i ? i.button : i.trigger]?.value ?? 0;
+}
+
+function padPressed(pad: Gamepad, i: PadInput): boolean {
+  if ("axis" in i) return false;
+  return !!pad.buttons["button" in i ? i.button : i.trigger]?.pressed;
+}
 
 export class Input {
   private readonly keys = new Set<string>();
@@ -31,32 +43,36 @@ export class Input {
   }
 
   poll(): InputState {
-    let throttle = this.down("KeyW", "ArrowUp") ? 1 : 0;
-    let brake = this.down("KeyS", "ArrowDown") ? 1 : 0;
-    let steer = (this.down("KeyD", "ArrowRight") ? 1 : 0) - (this.down("KeyA", "ArrowLeft") ? 1 : 0);
-    let drift = this.down("Space", "ShiftLeft", "ShiftRight");
-    let useItem = this.down("KeyE", "KeyF", "ControlLeft", "ControlRight");
-    let useSecondary = this.down("KeyQ");
-    let lookBack = this.down("KeyC");
-    let reset = this.down("KeyR");
+    const key = (a: Action): boolean => this.down(...KEY_BINDINGS[a]);
+    let throttle = key("throttle") ? 1 : 0;
+    let brake = key("brake") ? 1 : 0;
+    let steer = (key("steerRight") ? 1 : 0) - (key("steerLeft") ? 1 : 0);
+    let drift = key("drift");
+    let useItem = key("primary");
+    let useSecondary = key("secondary");
+    let lookBack = key("lookBack");
+    let reset = key("reset");
 
     if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
+      const tracker = sharedInputDevice();
       for (const pad of navigator.getGamepads()) {
         if (!pad || !pad.connected) continue;
-        const b = pad.buttons;
-        throttle = Math.max(throttle, b[7]?.value ?? 0);
-        brake = Math.max(brake, b[6]?.value ?? 0);
+        tracker.notePadSample({ id: pad.id, buttons: pad.buttons.map((b) => b.value), axes: pad.axes });
+        const analog = (a: Action): number => Math.max(0, ...PAD_BINDINGS[a].map((i) => padValue(pad, i)));
+        const held = (a: Action): boolean => PAD_BINDINGS[a].some((i) => padPressed(pad, i));
+        throttle = Math.max(throttle, analog("throttle"));
+        brake = Math.max(brake, analog("brake"));
         const x = pad.axes[0] ?? 0;
         const dz = TUNING.input.gamepadDeadzone;
         if (Math.abs(x) > dz) {
           const gs = (Math.sign(x) * (Math.abs(x) - dz)) / (1 - dz);
           if (Math.abs(gs) > Math.abs(steer)) steer = gs;
         }
-        drift = drift || !!b[0]?.pressed;
-        useItem = useItem || !!b[2]?.pressed;
-        useSecondary = useSecondary || !!b[1]?.pressed || !!b[4]?.pressed;
-        lookBack = lookBack || !!b[5]?.pressed;
-        reset = reset || !!b[3]?.pressed;
+        drift = drift || held("drift");
+        useItem = useItem || held("primary");
+        useSecondary = useSecondary || held("secondary");
+        lookBack = lookBack || held("lookBack");
+        reset = reset || held("reset");
       }
     }
     return {

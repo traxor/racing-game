@@ -6,15 +6,22 @@
 // draw it in the "after camera post-process" stage instead (LayerSceneComponent registers
 // _drawCameraForegroundWithoutPostProcessing there). The lead should verify this visually: the HUD
 // should be crisp, with true white text and no bloom halo or vignette darkening.
+import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import { Scene } from "@babylonjs/core/scene";
 import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
 import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
+import { Image } from "@babylonjs/gui/2D/controls/image";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
 import { formatTime } from "../menu/menuLogic";
 import { DamageDiagram, shieldCss } from "./DamageDiagram";
+import { ButtonPrompt, measureText } from "./ButtonPrompt";
+import { HUD_FONT } from "./hudFont";
+import { hudIcon, mountIcon } from "./iconCache";
+import { aimBackPrompt, promptFor, resetPrompt } from "./itemPrompt";
+import type { Mount, Prompt } from "./itemPrompt";
 import { Minimap } from "./Minimap";
 import type { HazardMark } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -25,6 +32,9 @@ import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
 
 export interface HudState {
+  /** Last-used input device and the connected pad's style (button prompts). */
+  inputDevice: InputDevice;
+  padStyle: PadStyle;
   speedKmh: number;
   /** Player hit points and the maximum (health bar). */
   health: number;
@@ -37,6 +47,8 @@ export interface HudState {
   wreckRespawnIn: number;
   /** Undrivable and still for a while (flipped, wedged, wheels in the air): "press R to reset" hint. */
   stuckHint: boolean;
+  /** Look back is held (rear camera; roof weapons aim backward): lights the aim-back strip. */
+  lookBack: boolean;
   /** Water depth at the car, metres: past TUNING.damage.water.damageDepth the engine floods ("WATER" warning). */
   waterDepth: number;
   /** What is mounted on the car: the roof item (big slot), the front and rear mounts (small slots). */
@@ -101,7 +113,7 @@ export interface HudOptions {
   cars: readonly { readonly car: Car; readonly color: string; readonly isPlayer: boolean }[];
 }
 
-const FONT = '"Rajdhani", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+const FONT = HUD_FONT;
 const WHITE = "#f4f7fb";
 const DIM = "#8fa0b8";
 const ACCENT = "#ff9a1f"; // boost / highlights
@@ -124,21 +136,28 @@ const ITEM_NAMES: Record<ItemId, string> = {
   barrier: "BARRIER",
   mine: "MINE",
 };
-/** Colour and big mark of each roof item in the big slot (the Seeker has its icon instead of a mark). */
-const ITEM_STYLE: Record<ItemId, { color: string; mark: string }> = {
-  missile: { color: "#ff6a2b", mark: "" },
-  darts: { color: "#ffd24a", mark: "III" },
-  tailgunner: { color: "#5ad0ff", mark: "<<" },
-  hornet: { color: "#ffc83a", mark: "::" },
-  flares: { color: "#fff0b0", mark: "*" },
-  gatling: { color: "#ff9a3a", mark: "////" },
-  ramplate: { color: "#c8ced6", mark: "" },
-  rearguard: { color: "#9fb4c8", mark: "" },
-  oil: { color: "#8a8fa0", mark: "" },
-  spikes: { color: "#b8bcc4", mark: "" },
-  barrier: { color: "#f2f2ee", mark: "" },
-  mine: { color: "#ff4a3a", mark: "" },
+/** Border / accent colour of each item. */
+const ITEM_COLOR: Record<ItemId, string> = {
+  missile: "#ff6a2b",
+  darts: "#ffd24a",
+  tailgunner: "#5ad0ff",
+  hornet: "#ffc83a",
+  flares: "#fff0b0",
+  gatling: "#ff9a3a",
+  ramplate: "#c8ced6",
+  rearguard: "#9fb4c8",
+  oil: "#8a8fa0",
+  spikes: "#b8bcc4",
+  barrier: "#f2f2ee",
+  mine: "#ff4a3a",
 };
+const EMPTY_BORDER = "rgba(255,255,255,0.75)";
+
+function hexAlpha(hex: string, a: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
 const INCOMING_ARROW = { front: "\u25B2", left: "\u25C4", right: "\u25BA", rear: "\u25BC" } as const;
 
 /** One small mount slot of the item panel. */
@@ -146,19 +165,33 @@ interface MiniSlot {
   box: Rectangle;
   label: TextBlock;
   name: TextBlock;
+  charges: TextBlock;
+  image: Image;
+  flash: Rectangle;
+  prompt: ButtonPrompt;
   /** Shield hit point bar (shown while a shield is mounted). */
   track: Rectangle;
   fill: Rectangle;
+  /** Bar width in px (set with the layout). */
+  barW: number;
 }
 
-const MINI_BAR_W = 104;
+const MINI_W = 150;
+const MINI_H = 76;
+const MINI_ICON = 52;
 
-/** What a slot displays for `m` (also its change-detection key): the item name, with charges or shield hit points. */
+/** What a slot displays for `m` (also its change-detection key): the item, its charges, shield hit points. */
 function slotText(m: MountedItem | null): string {
   if (m === null) return "";
-  const name = ITEM_NAMES[m.id];
-  if (isShield(m)) return `${name}|${Math.ceil(m.hp)}|${Math.ceil(m.ttl)}`;
-  return m.charges > 1 ? `${name} x${m.charges}` : name;
+  if (isShield(m)) return `${m.id}|${Math.ceil(m.hp)}|${Math.ceil(m.ttl)}`;
+  return `${m.id} x${m.charges}`;
+}
+
+/** The charges badge of a mount ("x3", gatling: rounds), "" for none. */
+function chargesText(m: MountedItem | null): string {
+  if (m === null || isShield(m)) return "";
+  if (m.id === "gatling") return String(m.charges);
+  return m.charges > 1 ? `x${m.charges}` : "";
 }
 
 /** A mounted shield's hit points as a fraction of full, or null (nothing / not a shield). */
@@ -194,8 +227,19 @@ export class Hud {
   private readonly fpsText: TextBlock;
   private readonly slot: Rectangle;
   private readonly slotLabel: TextBlock;
-  private readonly slotEmpty: TextBlock;
-  private readonly missileIcon: Rectangle;
+  private readonly roofImage: Image;
+  private readonly roofFlash: Rectangle;
+  private readonly roofBadge: TextBlock;
+  private readonly roofBadgeBox: Rectangle;
+  private readonly roofPrompt: ButtonPrompt;
+  private readonly aimBox: Rectangle;
+  private readonly aimPrompt: ButtonPrompt;
+  private readonly aimText: TextBlock;
+  private lastAimKey = "";
+  private lastPromptCtx = "";
+  private readonly lastHas: boolean[] = [false, false, false];
+  private readonly stuckParts: { pre: TextBlock; prompt: ButtonPrompt; post: TextBlock; box: Rectangle };
+  private lastStuckKey = "";
   /** Gatling heat bar in the roof slot (track, fill) and the overheat label. */
   private readonly heatTrack: Rectangle;
   private readonly heatFill: Rectangle;
@@ -339,7 +383,15 @@ export class Hud {
     const unit = text("KM/H", 34, { h: R, v: TOP, top: 96, color: DIM, italic: true, width: "110px", height: "44px" });
     speedBox.addControl(unit);
 
-    this.boostLabel = text("BOOST", 30, { h: R, v: TOP, top: 54, color: ACCENT, italic: true, width: "110px", height: "40px" });
+    this.boostLabel = text("BOOST", 30, {
+      h: R,
+      v: TOP,
+      top: 54,
+      color: ACCENT,
+      italic: true,
+      width: "110px",
+      height: "40px",
+    });
     this.boostLabel.alpha = 0;
     speedBox.addControl(this.boostLabel);
 
@@ -369,7 +421,15 @@ export class Hud {
     this.healthFill.horizontalAlignment = L;
     this.healthFill.cornerRadius = 5;
     healthTrack.addControl(this.healthFill);
-    this.healthText = text("HP 100", 24, { h: R, v: BOT, color: DIM, italic: true, width: "70px", height: "30px", weight: "700" });
+    this.healthText = text("HP 100", 24, {
+      h: R,
+      v: BOT,
+      color: DIM,
+      italic: true,
+      width: "70px",
+      height: "30px",
+      weight: "700",
+    });
     this.healthText.left = "-394px";
     this.healthText.top = "-14px";
     this.healthText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
@@ -379,7 +439,7 @@ export class Hud {
     this.damageDiagram = new DamageDiagram();
     this.damageDiagram.root.horizontalAlignment = R;
     this.damageDiagram.root.verticalAlignment = BOT;
-    this.damageDiagram.root.left = "-490px";
+    this.damageDiagram.root.left = "-484px";
     this.damageDiagram.root.top = "-24px";
     adt.addControl(this.damageDiagram.root);
 
@@ -399,63 +459,70 @@ export class Hud {
     adt.addControl(slot);
     this.slot = slot;
 
-    this.slotLabel = text("ROOF", 22, { h: Control.HORIZONTAL_ALIGNMENT_CENTER, top: 10, color: DIM, width: "168px", height: "28px" });
+    this.slotLabel = text("ROOF", 22, {
+      h: Control.HORIZONTAL_ALIGNMENT_CENTER,
+      top: 10,
+      color: DIM,
+      width: "168px",
+      height: "28px",
+    });
     slot.addControl(this.slotLabel);
 
-    this.slotEmpty = text("-", 72, {
+    // item artwork: one Image whose element is swapped when the item changes
+    const img = (size: number): Image => {
+      const i = new Image();
+      i.width = `${size}px`;
+      i.height = `${size}px`;
+      i.stretch = Image.STRETCH_UNIFORM;
+      i.horizontalAlignment = L;
+      i.verticalAlignment = TOP;
+      i.isHitTestVisible = false;
+      i.isVisible = false;
+      return i;
+    };
+    const flash = (size: number, radius: number): Rectangle => {
+      const r = box(size, size, "#ffffff");
+      r.cornerRadius = radius;
+      r.horizontalAlignment = L;
+      r.verticalAlignment = TOP;
+      r.alpha = 0;
+      r.isVisible = false;
+      return r;
+    };
+    this.roofImage = img(104);
+    this.roofImage.left = "50px";
+    this.roofImage.top = "32px";
+    slot.addControl(this.roofImage);
+    this.roofFlash = flash(104, 18);
+    this.roofFlash.left = "50px";
+    this.roofFlash.top = "32px";
+    slot.addControl(this.roofFlash);
+
+    // charges badge (bottom right; gatling: rounds, above its heat bar)
+    this.roofBadgeBox = box(30, 26, "rgba(8, 12, 20, 0.8)");
+    this.roofBadgeBox.cornerRadius = 13;
+    this.roofBadgeBox.horizontalAlignment = R;
+    this.roofBadgeBox.verticalAlignment = BOT;
+    this.roofBadgeBox.left = "-10px";
+    this.roofBadgeBox.top = "-10px";
+    this.roofBadgeBox.isVisible = false;
+    slot.addControl(this.roofBadgeBox);
+    this.roofBadge = text("", 22, {
       h: Control.HORIZONTAL_ALIGNMENT_CENTER,
       v: Control.VERTICAL_ALIGNMENT_CENTER,
-      color: "rgba(255,255,255,0.25)",
-      width: "168px",
-      height: "90px",
-      top: 8,
+      width: "80px",
+      height: "26px",
     });
-    slot.addControl(this.slotEmpty);
+    this.roofBadge.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.roofBadge.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.roofBadgeBox.addControl(this.roofBadge);
 
-    // missile icon: a rotated group of simple shapes
-    const icon = box(110, 40);
-    icon.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    icon.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    icon.top = "6px";
-    icon.rotation = -0.55;
-    const body = box(76, 16, "#d9dee6");
-    body.cornerRadius = 6;
-    body.left = "0px";
-    icon.addControl(body);
-    const nose = new Ellipse();
-    nose.width = "30px";
-    nose.height = "16px";
-    nose.thickness = 0;
-    nose.background = "#e8412f";
-    nose.left = "44px";
-    nose.isHitTestVisible = false;
-    icon.addControl(nose);
-    const stripe = box(10, 16, "#e8412f");
-    stripe.left = "16px";
-    icon.addControl(stripe);
-    for (const dy of [-13, 13]) {
-      const fin = box(18, 8, "#9aa4b4");
-      fin.left = "-30px";
-      fin.top = `${dy}px`;
-      icon.addControl(fin);
-    }
-    const flame = new Ellipse();
-    flame.width = "26px";
-    flame.height = "11px";
-    flame.thickness = 0;
-    flame.background = ACCENT;
-    flame.left = "-52px";
-    flame.isHitTestVisible = false;
-    icon.addControl(flame);
-    icon.isVisible = false;
-    slot.addControl(icon);
-    this.missileIcon = icon;
-
-    // gatling heat bar along the bottom of the roof slot (shown only while a gatling is mounted)
-    const heatTrack = box(140, 12, "rgba(255,255,255,0.18)");
+    // gatling heat bar along the bottom of the roof slot, right of the fire prompt (shown only while a gatling is mounted)
+    const heatTrack = box(64, 12, "rgba(255,255,255,0.18)");
     heatTrack.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-    heatTrack.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    heatTrack.top = "-14px";
+    heatTrack.horizontalAlignment = L;
+    heatTrack.left = "88px";
+    heatTrack.top = "-19px";
     heatTrack.cornerRadius = 6;
     heatTrack.isVisible = false;
     slot.addControl(heatTrack);
@@ -466,14 +533,42 @@ export class Hud {
     this.heatTrack = heatTrack;
     this.heatFill = heatFill;
 
-    // FRONT / REAR mounts: two small slots to the right of the roof slot
+    // fire prompt: inside the roof slot, bottom-left
+    this.roofPrompt = new ButtonPrompt("roofPrompt", 30, true);
+    this.roofPrompt.left = "10px";
+    this.roofPrompt.verticalAlignment = BOT;
+    this.roofPrompt.top = "-10px";
+    slot.addControl(this.roofPrompt);
+
+    // aim-back strip under the roof slot
+    this.aimBox = box(168, 30);
+    this.aimBox.cornerRadius = 8;
+    this.aimBox.horizontalAlignment = L;
+    this.aimBox.verticalAlignment = TOP;
+    this.aimBox.left = "40px";
+    this.aimBox.top = "226px";
+    adt.addControl(this.aimBox);
+    this.aimPrompt = new ButtonPrompt("aimPrompt", 24);
+    this.aimPrompt.left = "6px";
+    this.aimPrompt.top = "3px";
+    this.aimBox.addControl(this.aimPrompt);
+    this.aimText = text("AIM BACK", 22, {
+      v: Control.VERTICAL_ALIGNMENT_CENTER,
+      color: DIM,
+      width: "110px",
+      height: "28px",
+    });
+    this.aimText.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.aimBox.addControl(this.aimText);
+
+    // FRONT / REAR mounts: two slots to the right of the roof slot
     [
       ["FRONT", 36],
       ["REAR", 128],
     ].forEach(([title, top]) => {
       const box = new Rectangle();
-      box.width = "128px";
-      box.height = "76px";
+      box.width = `${MINI_W}px`;
+      box.height = `${MINI_H}px`;
       box.cornerRadius = 14;
       box.thickness = 2;
       box.color = "rgba(255,255,255,0.55)";
@@ -484,26 +579,34 @@ export class Hud {
       box.top = `${top as number}px`;
       box.isHitTestVisible = false;
       adt.addControl(box);
-      const label = text(title as string, 16, { h: Control.HORIZONTAL_ALIGNMENT_CENTER, top: 6, color: DIM, width: "128px", height: "22px" });
+      const label = text(title as string, 16, { h: L, top: 4, left: 10, color: DIM, width: "100px", height: "22px" });
       box.addControl(label);
-      const name = text("-", 22, {
-        h: Control.HORIZONTAL_ALIGNMENT_CENTER,
-        v: Control.VERTICAL_ALIGNMENT_CENTER,
-        top: 12,
-        color: "rgba(255,255,255,0.25)",
-        width: "128px",
-        height: "32px",
-      });
+      const image = img(MINI_ICON);
+      image.top = "17px";
+      image.left = "6px";
+      box.addControl(image);
+      const mflash = flash(MINI_ICON, 10);
+      mflash.top = "17px";
+      mflash.left = "6px";
+      box.addControl(mflash);
+      const name = text("", 16, { h: L, top: 24, left: 66, color: WHITE, width: "80px", height: "22px" });
       box.addControl(name);
+      const charges = text("", 16, { h: L, top: 44, left: 66, color: DIM, width: "80px", height: "22px" });
+      box.addControl(charges);
+      const prompt = new ButtonPrompt(`${title as string}Prompt`, 24);
+      prompt.left = "6px";
+      prompt.top = "31px";
+      box.addControl(prompt);
       const track = new Rectangle();
-      track.width = `${MINI_BAR_W}px`;
+      track.width = "70px";
       track.height = "9px";
       track.thickness = 0;
       track.cornerRadius = 4;
       track.background = "rgba(255,255,255,0.18)";
-      track.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      track.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
       track.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-      track.top = "-9px";
+      track.left = "66px";
+      track.top = "-6px";
       track.isVisible = false;
       track.isHitTestVisible = false;
       box.addControl(track);
@@ -515,7 +618,7 @@ export class Hud {
       fill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
       fill.isHitTestVisible = false;
       track.addControl(fill);
-      this.miniSlots.push({ box, label, name, track, fill });
+      this.miniSlots.push({ box, label, name, charges, image, flash: mflash, prompt, track, fill, barW: 70 });
     });
 
     // ---------------- lap + position (top-right) ----------------
@@ -551,9 +654,23 @@ export class Hud {
     // ---------------- timer (top centre) ----------------
     const C = Control.HORIZONTAL_ALIGNMENT_CENTER;
     const MID = Control.VERTICAL_ALIGNMENT_CENTER;
-    this.timerText = text("0:00.000", 72, { h: C, top: 28, italic: true, weight: "800", width: "520px", height: "86px" });
+    this.timerText = text("0:00.000", 72, {
+      h: C,
+      top: 28,
+      italic: true,
+      weight: "800",
+      width: "520px",
+      height: "86px",
+    });
     adt.addControl(this.timerText);
-    this.subTimerText = text("LAP 0:00.000   BEST -:--.---", 32, { h: C, top: 110, color: DIM, italic: true, width: "640px", height: "40px" });
+    this.subTimerText = text("LAP 0:00.000   BEST -:--.---", 32, {
+      h: C,
+      top: 110,
+      color: DIM,
+      italic: true,
+      width: "640px",
+      height: "40px",
+    });
     adt.addControl(this.subTimerText);
 
     // lap split toast
@@ -591,10 +708,27 @@ export class Hud {
       this.lampRow.addControl(lamp);
       this.lamps.push(lamp);
     }
-    this.countText = text("3", 260, { h: C, v: MID, italic: true, weight: "800", width: "400px", height: "300px", top: -50 });
+    this.countText = text("3", 260, {
+      h: C,
+      v: MID,
+      italic: true,
+      weight: "800",
+      width: "400px",
+      height: "300px",
+      top: -50,
+    });
     this.countText.isVisible = false;
     adt.addControl(this.countText);
-    this.goText = text("GO!", 260, { h: C, v: MID, italic: true, weight: "800", color: ACCENT, width: "700px", height: "300px", top: -50 });
+    this.goText = text("GO!", 260, {
+      h: C,
+      v: MID,
+      italic: true,
+      weight: "800",
+      color: ACCENT,
+      width: "700px",
+      height: "300px",
+      top: -50,
+    });
     this.goText.isVisible = false;
     adt.addControl(this.goText);
 
@@ -604,7 +738,14 @@ export class Hud {
     this.finishBox.top = "-60px";
     this.finishBox.isVisible = false;
     adt.addControl(this.finishBox);
-    const finishTitle = text("FINISH", 190, { h: C, top: 0, italic: true, weight: "800", width: "900px", height: "230px" });
+    const finishTitle = text("FINISH", 190, {
+      h: C,
+      top: 0,
+      italic: true,
+      weight: "800",
+      width: "900px",
+      height: "230px",
+    });
     this.finishBox.addControl(finishTitle);
     this.finishSub = text("", 76, { h: C, top: 220, italic: true, color: ACCENT, width: "900px", height: "96px" });
     this.finishBox.addControl(this.finishSub);
@@ -631,8 +772,28 @@ export class Hud {
     this.missedBox.top = "300px";
     this.missedBox.isVisible = false;
     adt.addControl(this.missedBox);
-    this.missedBox.addControl(text("MISSED CHECKPOINT", 72, { h: C, top: 0, italic: true, weight: "800", color: "#ff5a4d", width: "1000px", height: "86px" }));
-    this.missedBox.addControl(text("Go back through the gate  -  R resets to the last checkpoint", 30, { h: C, top: 90, italic: true, color: WHITE, width: "1000px", height: "38px", weight: "600" }));
+    this.missedBox.addControl(
+      text("MISSED CHECKPOINT", 72, {
+        h: C,
+        top: 0,
+        italic: true,
+        weight: "800",
+        color: "#ff5a4d",
+        width: "1000px",
+        height: "86px",
+      }),
+    );
+    this.missedBox.addControl(
+      text("Go back through the gate  -  R resets to the last checkpoint", 30, {
+        h: C,
+        top: 90,
+        italic: true,
+        color: WHITE,
+        width: "1000px",
+        height: "38px",
+        weight: "600",
+      }),
+    );
 
     this.wrongBox = box(800, 100);
     this.wrongBox.horizontalAlignment = C;
@@ -640,7 +801,17 @@ export class Hud {
     this.wrongBox.top = "300px";
     this.wrongBox.isVisible = false;
     adt.addControl(this.wrongBox);
-    this.wrongBox.addControl(text("WRONG WAY", 84, { h: C, top: 0, italic: true, weight: "800", color: ACCENT, width: "800px", height: "100px" }));
+    this.wrongBox.addControl(
+      text("WRONG WAY", 84, {
+        h: C,
+        top: 0,
+        italic: true,
+        weight: "800",
+        color: ACCENT,
+        width: "800px",
+        height: "100px",
+      }),
+    );
 
     // incoming homing projectile: red "MISSILE <side>" above the bottom centre (drives flare use)
     this.incomingBox = box(700, 90);
@@ -649,7 +820,15 @@ export class Hud {
     this.incomingBox.top = "-230px";
     this.incomingBox.isVisible = false;
     adt.addControl(this.incomingBox);
-    this.incomingText = text("MISSILE", 72, { h: C, top: 0, italic: true, weight: "800", color: "#ff3b2e", width: "700px", height: "90px" });
+    this.incomingText = text("MISSILE", 72, {
+      h: C,
+      top: 0,
+      italic: true,
+      weight: "800",
+      color: "#ff3b2e",
+      width: "700px",
+      height: "90px",
+    });
     this.incomingBox.addControl(this.incomingText);
 
     // stuck hint: small text above the bottom centre (manual reset; the game never does it by itself)
@@ -659,7 +838,14 @@ export class Hud {
     this.stuckBox.top = "-120px";
     this.stuckBox.isVisible = false;
     adt.addControl(this.stuckBox);
-    this.stuckBox.addControl(text("STUCK?  Press R / Y to reset", 40, { h: C, top: 0, italic: true, weight: "800", color: WHITE, width: "760px", height: "56px" }));
+    const stuckPre = text("STUCK?  Press", 40, { italic: true, weight: "800", width: "10px", height: "56px" });
+    const stuckPost = text("to reset", 40, { italic: true, weight: "800", width: "10px", height: "56px" });
+    const stuckPrompt = new ButtonPrompt("stuckPrompt", 36);
+    stuckPrompt.top = "8px";
+    this.stuckBox.addControl(stuckPre);
+    this.stuckBox.addControl(stuckPrompt);
+    this.stuckBox.addControl(stuckPost);
+    this.stuckParts = { pre: stuckPre, prompt: stuckPrompt, post: stuckPost, box: this.stuckBox };
 
     // boundary proximity: red edge glow (two nested borders)
     const glow = (thickness: number): Rectangle => {
@@ -707,7 +893,17 @@ export class Hud {
     this.waterBox.top = "-190px";
     this.waterBox.isVisible = false;
     adt.addControl(this.waterBox);
-    this.waterBox.addControl(text("WATER  -  ENGINE FLOODING", 56, { h: C, top: 0, italic: true, weight: "800", color: "#6cc8ff", width: "900px", height: "70px" }));
+    this.waterBox.addControl(
+      text("WATER  -  ENGINE FLOODING", 56, {
+        h: C,
+        top: 0,
+        italic: true,
+        weight: "800",
+        color: "#6cc8ff",
+        width: "900px",
+        height: "70px",
+      }),
+    );
 
     // wrecked banner (centre)
     this.wreckBox = box(1000, 260);
@@ -715,12 +911,30 @@ export class Hud {
     this.wreckBox.top = "-60px";
     this.wreckBox.isVisible = false;
     adt.addControl(this.wreckBox);
-    this.wreckBox.addControl(text("WRECKED", 170, { h: C, top: 0, italic: true, weight: "800", color: "#ff4a3a", width: "1000px", height: "200px" }));
+    this.wreckBox.addControl(
+      text("WRECKED", 170, {
+        h: C,
+        top: 0,
+        italic: true,
+        weight: "800",
+        color: "#ff4a3a",
+        width: "1000px",
+        height: "200px",
+      }),
+    );
     this.wreckSub = text("", 64, { h: C, top: 190, italic: true, color: WHITE, width: "1000px", height: "76px" });
     this.wreckBox.addControl(this.wreckSub);
 
     // ---------------- fps (top-left, under the slot) ----------------
-    this.fpsText = text("", 20, { h: L, top: 222, left: 44, color: DIM, width: "160px", height: "26px", weight: "600" });
+    this.fpsText = text("", 20, {
+      h: L,
+      top: 266,
+      left: 44,
+      color: DIM,
+      width: "160px",
+      height: "26px",
+      weight: "600",
+    });
     adt.addControl(this.fpsText);
   }
 
@@ -745,76 +959,7 @@ export class Hud {
       this.speedBarFill.background = s.boosting ? ACCENT : WHITE;
     }
 
-    // item slots: roof (big), front and rear (small); the pickup "pop" plays on the slot that changed
-    const mounted = [s.loadout.roof, s.loadout.front, s.loadout.rear];
-    const popBoxes: Rectangle[] = [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
-    for (let k = 0; k < 3; k++) {
-      const m = mounted[k]!;
-      const key = slotText(m);
-      const last = this.lastSlotKeys[k];
-      if (key === last) continue;
-      const had = last !== null && last !== "";
-      this.lastSlotKeys[k] = key;
-      const has = m !== null;
-      if (k === 0) {
-        this.missileIcon.isVisible = m !== null && m.id === "missile";
-        const style = m ? ITEM_STYLE[m.id] : null;
-        this.slotEmpty.isVisible = !has || (style !== null && style.mark !== "");
-        this.slotEmpty.text = style ? style.mark : "-";
-        this.slotEmpty.color = style ? style.color : "rgba(255,255,255,0.25)";
-        this.slotLabel.text = has ? key : "ROOF";
-        this.slotLabel.color = has ? WHITE : DIM;
-        this.slot.color = style ? style.color : "rgba(255,255,255,0.75)";
-      } else {
-        const mini = this.miniSlots[k - 1]!;
-        const shield = m !== null && isShield(m);
-        const title = k === 1 ? "FRONT" : "REAR";
-        // a shield shows its name small, an HP bar and its seconds left; other items just their name and charges
-        mini.name.text = has ? (shield ? ITEM_NAMES[m!.id] : key) : "-";
-        mini.name.fontSize = shield ? 17 : 22;
-        mini.name.top = shield ? "4px" : "12px";
-        mini.label.text = shield ? `${title} ${Math.ceil(m!.ttl)}s` : title;
-        mini.name.color = has ? WHITE : "rgba(255,255,255,0.25)";
-        const color = m ? ITEM_STYLE[m.id].color : ACCENT;
-        mini.label.color = has ? color : DIM;
-        mini.box.color = has ? color : "rgba(255,255,255,0.55)";
-        mini.track.isVisible = shield;
-        if (shield) {
-          const frac = Math.max(0, Math.min(1, m!.hp / itemMeta(m!.id).shield!.hp));
-          mini.fill.width = `${Math.round(frac * MINI_BAR_W)}px`;
-          mini.fill.background = shieldCss(frac);
-        }
-      }
-      if (has && !had) this.popUntil[k] = performance.now() + 260; // little "pop" when an item is picked up
-    }
-    // gatling heat bar: fill by heat, red and flashing while overheated
-    const gun = s.loadout.roof !== null && s.loadout.roof.id === "gatling" ? s.loadout.roof : null;
-    if (this.heatTrack.isVisible !== (gun !== null)) this.heatTrack.isVisible = gun !== null;
-    if (gun) {
-      const pct = Math.round(Math.min(1, Math.max(0, gun.heat)) * 100);
-      if (pct !== this.lastHeatPct) {
-        this.lastHeatPct = pct;
-        this.heatFill.width = `${Math.round(pct * 1.4)}px`;
-      }
-      const flashOn = s.gunLocked && Math.floor(performance.now() / 150) % 2 === 0;
-      this.heatFill.background = s.gunLocked ? (flashOn ? "#ff2b1f" : "#7a1510") : pct > 70 ? "#ff6a2b" : "#ffb347";
-      if (s.gunLocked) this.slotLabel.text = "OVERHEAT";
-      else this.slotLabel.text = slotText(gun);
-    } else this.lastHeatPct = -1;
-    for (let k = 0; k < 3; k++) {
-      if (this.popUntil[k]! === 0) continue;
-      const left = this.popUntil[k]! - performance.now();
-      const b = popBoxes[k]!;
-      if (left <= 0) {
-        this.popUntil[k] = 0;
-        b.scaleX = 1;
-        b.scaleY = 1;
-      } else {
-        const p = 1 + 0.18 * Math.sin((left / 260) * Math.PI);
-        b.scaleX = p;
-        b.scaleY = p;
-      }
-    }
+    this.updateItems(s);
 
     // lap: show the lap being driven (completed + 1), clamped
     const lapStr = `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;
@@ -843,6 +988,193 @@ export class Hud {
       this.lastFps = fps;
       this.fpsText.text = `${fps} FPS`;
     }
+  }
+
+  /** Item panel: artwork, names, charges, shields, button prompts, aim-back strip, pickup pop and flash. */
+  private updateItems(s: HudState): void {
+    const mounted = [s.loadout.roof, s.loadout.front, s.loadout.rear];
+    const popBoxes: Rectangle[] = [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
+    const loaded = hudIcon("missile") !== null;
+    const inactive = s.wrecked || s.phase !== "racing";
+    const ctx = `${s.inputDevice}|${s.padStyle}|${loaded ? 1 : 0}|${inactive ? 1 : 0}|${s.gunLocked ? 1 : 0}`;
+    let promptsDirty = ctx !== this.lastPromptCtx;
+    this.lastPromptCtx = ctx;
+    const mounts: Mount[] = ["roof", "front", "rear"];
+    for (let k = 0; k < 3; k++) {
+      const m = mounted[k]!;
+      const key = `${slotText(m)}#${loaded ? 1 : 0}`;
+      const last = this.lastSlotKeys[k];
+      if (key === last) continue;
+      const had = this.lastHas[k]!;
+      this.lastSlotKeys[k] = key;
+      const has = m !== null;
+      this.lastHas[k] = has;
+      promptsDirty = true;
+      const icon = m ? hudIcon(m.id) : mountIcon(mounts[k]!);
+      if (k === 0) {
+        if (icon) this.roofImage.domImage = icon;
+        this.roofImage.isVisible = icon !== null;
+        this.slotLabel.text = has ? ITEM_NAMES[m!.id] : "ROOF";
+        this.slotLabel.color = has ? WHITE : DIM;
+        this.slot.color = m ? ITEM_COLOR[m.id] : EMPTY_BORDER;
+        const badge = chargesText(m);
+        this.roofBadge.text = badge;
+        this.roofBadgeBox.isVisible = badge !== "";
+        this.roofBadgeBox.width = `${Math.ceil(measureText(badge, `700 22px ${FONT}`)) + 18}px`;
+        this.roofBadgeBox.top = m?.id === "gatling" ? "-34px" : "-10px";
+      } else {
+        const mini = this.miniSlots[k - 1]!;
+        const shield = m !== null && isShield(m);
+        const title = k === 1 ? "FRONT" : "REAR";
+        if (icon) mini.image.domImage = icon;
+        mini.image.isVisible = icon !== null;
+        mini.name.text = has ? ITEM_NAMES[m!.id] : "";
+        mini.charges.text = chargesText(m);
+        // a shield shows an HP bar under its name and its seconds left in the label
+        mini.charges.isVisible = !shield;
+        mini.label.text = shield ? `${title} ${Math.ceil(m!.ttl)}s` : title;
+        const color = m ? ITEM_COLOR[m.id] : ACCENT;
+        mini.label.color = has ? color : DIM;
+        mini.charges.color = has ? color : DIM;
+        mini.box.color = has ? color : "rgba(255,255,255,0.55)";
+        mini.track.isVisible = shield;
+        if (shield) {
+          const frac = Math.max(0, Math.min(1, m!.hp / itemMeta(m!.id).shield!.hp));
+          mini.fill.width = `${Math.round(frac * mini.barW)}px`;
+          mini.fill.background = shieldCss(frac);
+        }
+      }
+      if (has && !had) this.popUntil[k] = performance.now() + 260; // little "pop" when an item is picked up
+    }
+
+    if (promptsDirty) {
+      const gunOff = s.loadout.roof?.id === "gatling" && s.gunLocked;
+      for (let k = 0; k < 3; k++) {
+        const pr = promptFor(mounts[k]!, mounted[k]!, s.inputDevice, s.padStyle);
+        const dim = inactive || (k === 0 && gunOff);
+        if (k === 0) {
+          if (pr) this.roofPrompt.set(pr, dim);
+          this.roofPrompt.isVisible = pr !== null;
+        } else this.layoutMini(this.miniSlots[k - 1]!, pr, dim, mounted[k]!);
+      }
+    }
+
+    // aim-back strip: lit in the item's colour while Look back is held
+    const roof = s.loadout.roof;
+    const aim = aimBackPrompt(roof, s.inputDevice, s.padStyle);
+    const lit = s.lookBack && roof !== null;
+    const aimKey = `${ctx}|${aim.text}|${lit ? 1 : 0}|${roof?.id ?? ""}`;
+    if (aimKey !== this.lastAimKey) {
+      this.lastAimKey = aimKey;
+      this.aimPrompt.set(aim.prompt, inactive);
+      this.aimText.text = aim.text;
+      const textLeft = 6 + this.aimPrompt.contentWidth + 8;
+      const tw = Math.ceil(measureText(aim.text, `700 22px ${FONT}`));
+      this.aimText.left = `${textLeft}px`;
+      this.aimText.width = `${tw + 4}px`;
+      this.aimText.fontSize = 22;
+      this.aimBox.width = `${textLeft + tw + 12}px`;
+      const color = roof ? ITEM_COLOR[roof.id] : ACCENT;
+      this.aimText.color = lit ? WHITE : roof ? "#c7d0dc" : DIM;
+      this.aimBox.background = lit ? hexAlpha(color, 0.55) : "rgba(8, 12, 20, 0.4)";
+      this.aimBox.thickness = lit ? 2 : 0;
+      this.aimBox.color = color;
+      this.aimBox.alpha = inactive ? 0.5 : 1;
+    }
+
+    // gatling heat bar: fill by heat, red and flashing while overheated
+    const gun = roof !== null && roof.id === "gatling" ? roof : null;
+    if (this.heatTrack.isVisible !== (gun !== null)) this.heatTrack.isVisible = gun !== null;
+    if (gun) {
+      const pct = Math.round(Math.min(1, Math.max(0, gun.heat)) * 100);
+      if (pct !== this.lastHeatPct) {
+        this.lastHeatPct = pct;
+        this.heatFill.width = `${Math.round(pct * 0.8)}px`;
+      }
+      const flashOn = s.gunLocked && Math.floor(performance.now() / 150) % 2 === 0;
+      this.heatFill.background = s.gunLocked ? (flashOn ? "#ff2b1f" : "#7a1510") : pct > 70 ? "#ff6a2b" : "#ffb347";
+      const label = s.gunLocked ? "OVERHEAT" : ITEM_NAMES.gatling;
+      if (label !== this.slotLabel.text) this.slotLabel.text = label;
+    } else this.lastHeatPct = -1;
+
+    const flashes = [this.roofFlash, this.miniSlots[0]!.flash, this.miniSlots[1]!.flash];
+    for (let k = 0; k < 3; k++) {
+      if (this.popUntil[k]! === 0) continue;
+      const left = this.popUntil[k]! - performance.now();
+      const b = popBoxes[k]!;
+      const f = flashes[k]!;
+      if (left <= 0) {
+        this.popUntil[k] = 0;
+        b.scaleX = 1;
+        b.scaleY = 1;
+        f.isVisible = false;
+      } else {
+        const p = 1 + 0.18 * Math.sin((left / 260) * Math.PI);
+        b.scaleX = p;
+        b.scaleY = p;
+        f.isVisible = true;
+        f.alpha = 0.6 * (left / 260);
+      }
+    }
+  }
+
+  /** Places a FRONT / REAR slot's prompt, icon and text. A passive tag goes in the label row, a button before the icon. */
+  private layoutMini(mini: MiniSlot, pr: Prompt | null, dim: boolean, m: MountedItem | null): void {
+    const passive = pr !== null && pr.kind === "passive";
+    const shield = m !== null && isShield(m);
+    if (pr) mini.prompt.set(pr, dim);
+    mini.prompt.isVisible = pr !== null && !(passive && m === null);
+    let iconLeft = 6;
+    if (pr && !passive) {
+      mini.prompt.left = "6px";
+      mini.prompt.top = "31px";
+      iconLeft = 6 + Math.max(24, mini.prompt.contentWidth) + 3;
+    }
+    const textLeft = iconLeft + MINI_ICON + 4;
+    if (passive) {
+      // the PASSIVE tag sits under the name, above the shield bar
+      mini.prompt.left = `${textLeft}px`;
+      mini.prompt.top = shield ? "36px" : "40px";
+    }
+    mini.name.top = shield ? "19px" : "24px";
+    mini.image.left = `${iconLeft}px`;
+    mini.flash.left = `${iconLeft}px`;
+    mini.name.left = `${textLeft}px`;
+    mini.charges.left = `${textLeft}px`;
+    mini.track.left = `${textLeft}px`;
+    mini.barW = Math.max(30, MINI_W - 10 - textLeft);
+    mini.track.width = `${mini.barW}px`;
+    const w = MINI_W - 4 - textLeft;
+    mini.name.width = `${w}px`;
+    // shrink long names to fit whatever font the browser ends up with
+    const nameW = mini.name.text ? measureText(mini.name.text, `700 16px ${FONT}`) : 0;
+    mini.name.fontSize = nameW > w ? Math.max(11, Math.floor((16 * w) / nameW)) : 16;
+    mini.charges.width = `${w}px`;
+    if (shield) {
+      const frac = Math.max(0, Math.min(1, m.hp / itemMeta(m.id).shield!.hp));
+      mini.fill.width = `${Math.round(frac * mini.barW)}px`;
+    }
+  }
+
+  /** "STUCK?  Press [glyph] to reset": text, glyph, text laid out centred (re-laid only when the device changes). */
+  private layoutStuck(s: HudState): void {
+    const key = `${s.inputDevice}|${s.padStyle}`;
+    if (key === this.lastStuckKey) return;
+    this.lastStuckKey = key;
+    const { pre, prompt, post, box } = this.stuckParts;
+    prompt.set(resetPrompt(s.inputDevice, s.padStyle), false);
+    const font = `italic 800 40px ${FONT}`;
+    const w1 = Math.ceil(measureText(pre.text, font)) + 4;
+    const w2 = Math.ceil(measureText(post.text, font)) + 4;
+    const gap = 14;
+    const pw = prompt.contentWidth;
+    const total = w1 + gap + pw + gap + w2;
+    const x0 = (parseInt(box.width as string, 10) - total) / 2;
+    pre.width = `${w1}px`;
+    pre.left = `${x0}px`;
+    prompt.left = `${x0 + w1 + gap}px`;
+    post.width = `${w2}px`;
+    post.left = `${x0 + w1 + gap + pw + gap}px`;
   }
 
   private updateHealth(s: HudState): void {
@@ -879,6 +1211,7 @@ export class Hud {
 
     const stuckShown = s.stuckHint && !s.wrecked;
     if (stuckShown !== this.stuckBox.isVisible) this.stuckBox.isVisible = stuckShown;
+    if (stuckShown) this.layoutStuck(s);
 
     // water warning
     const flooding = !s.wrecked && s.waterDepth > TUNING.damage.water.damageDepth;

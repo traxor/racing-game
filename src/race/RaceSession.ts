@@ -1,6 +1,7 @@
 // RaceSession: one race = one Scene. Wires all systems together and implements GameContext.
 // Fixed-timestep sim (see docs/PLAN.md "Sim architecture"); presentation is browser-only.
 // The App owns the render loop and calls frame(dt); headless callers drive debug.advance().
+import { sharedInputDevice } from "../input/InputDevice";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Observable } from "@babylonjs/core/Misc/observable";
 import { Scene } from "@babylonjs/core/scene";
@@ -40,6 +41,7 @@ import { NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
 import type { DebugApi, DeployKind, GameContext, InputState, RacerSpec, ResetOptions, Spot } from "../types";
 import { Hud } from "../ui/hud/Hud";
+import { loadHudIcons } from "../ui/hud/iconCache";
 import type { HudOptions } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
 import type { ShieldEvent } from "../vehicle/Car";
@@ -470,6 +472,7 @@ export class RaceSession implements GameContext {
       this.syncCarProbe();
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
+      await loadHudIcons();
       this.hud = new Hud(scene, this.hudOptions());
       this.gates = new CheckpointGates(scene, this.track);
       P?.end("hud");
@@ -1284,13 +1287,17 @@ export class RaceSession implements GameContext {
         deltaToBest: prev.length ? laps[laps.length - 1]! - Math.min(...prev) : null,
       };
     }
+    const dev = sharedInputDevice();
     return {
+      inputDevice: dev.device,
+      padStyle: dev.padStyle,
       speedKmh: view.speedKmh,
       health: view.health,
       damage: view.damage,
       maxHealth: view.spec.damage.maxHealth,
       wrecked: view.wrecked,
       wreckRespawnIn: view.wrecked ? view.hp.wreckLeft : 0,
+      lookBack: this.lookBackHeld,
       stuckHint: view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view) && view.stuckHint,
       waterDepth: view.waterDepth,
       loadout: view.loadout,

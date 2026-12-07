@@ -1,0 +1,55 @@
+// Which button prompt each item slot shows (pure; the HUD draws it). Reads the binding table and the item's button.
+import { KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../../input/bindings";
+import type { Action } from "../../input/bindings";
+import type { InputDevice, PadStyle } from "../../input/InputDevice";
+import { itemMeta } from "../../weapons/loadout";
+import type { MountedItem } from "../../weapons/loadout";
+
+export type Mount = "roof" | "front" | "rear";
+
+export interface Prompt {
+  kind: "key" | "pad" | "passive";
+  /** keyLabel or padLabel; "" for passive. */
+  label: string;
+  padStyle?: PadStyle;
+  hold: boolean;
+  dim: boolean;
+}
+
+const PASSIVE: Prompt = { kind: "passive", label: "", hold: false, dim: false };
+
+function actionPrompt(action: Action, device: InputDevice, padStyle: PadStyle, hold: boolean, dim: boolean): Prompt {
+  if (device === "kbm") return { kind: "key", label: keyLabel(KEY_BINDINGS[action][0]!), hold, dim };
+  return { kind: "pad", label: padLabel(PAD_BINDINGS[action][0]!, padStyle), padStyle, hold, dim };
+}
+
+export function promptFor(
+  mount: Mount,
+  item: MountedItem | null,
+  device: InputDevice,
+  padStyle: PadStyle,
+): Prompt | null {
+  if (item === null) {
+    if (mount === "front") return { ...PASSIVE, dim: true };
+    return actionPrompt(mount === "roof" ? "primary" : "secondary", device, padStyle, false, true);
+  }
+  const button = itemMeta(item.id).button;
+  if (button === "none") return { ...PASSIVE };
+  return actionPrompt(button, device, padStyle, item.id === "gatling", false);
+}
+
+export function aimBackPrompt(
+  item: MountedItem | null,
+  device: InputDevice,
+  padStyle: PadStyle,
+): { prompt: Prompt; text: "AIM BACK" | "LOOK BACK" } {
+  return {
+    prompt: actionPrompt("lookBack", device, padStyle, false, item === null),
+    text: item?.id === "tailgunner" ? "LOOK BACK" : "AIM BACK",
+  };
+}
+
+/** The reset-to-checkpoint prompt for the stuck hint. */
+export function resetPrompt(device: InputDevice, padStyle: PadStyle): Prompt {
+  return actionPrompt("reset", device, padStyle, false, false);
+}

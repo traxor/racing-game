@@ -1,16 +1,62 @@
-// Control reference shown in Settings > Controls. Mirrors src/input/Input.ts (keep in sync) plus
-// the app-level pause binding from src/app/App.ts.
-export interface ControlRow { action: string; keyboard: string; gamepad: string }
+// Control reference shown in Settings > Controls, built from src/input/bindings.ts plus the app-level pause binding
+// from src/app/App.ts.
+import { KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../../input/bindings";
+import type { Action } from "../../input/bindings";
+
+export interface ControlRow {
+  action: string;
+  keyboard: string;
+  gamepad: string;
+}
+
+const PAD_NAMES: Record<string, string> = {
+  LB: "Left bumper",
+  RB: "Right bumper",
+  LT: "Left trigger",
+  RT: "Right trigger",
+};
+
+function keys(...actions: Action[]): string {
+  const out: string[] = [];
+  for (const a of actions) for (const c of KEY_BINDINGS[a]) if (!out.includes(keyLabel(c))) out.push(keyLabel(c));
+  return out.join(" / ");
+}
+
+/** Left/right pairs by alternative: "A D / LEFT RIGHT". */
+function steerKeys(): string {
+  const n = Math.max(KEY_BINDINGS.steerLeft.length, KEY_BINDINGS.steerRight.length);
+  const groups: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const pair = [KEY_BINDINGS.steerLeft[i], KEY_BINDINGS.steerRight[i]].filter((c): c is string => c !== undefined);
+    groups.push(pair.map(keyLabel).join(" "));
+  }
+  return groups.join(" / ");
+}
+
+function pads(...actions: Action[]): string {
+  const out: string[] = [];
+  for (const a of actions) {
+    for (const i of PAD_BINDINGS[a]) {
+      const l = padLabel(i, "xbox");
+      out.push(PAD_NAMES[l] ?? (l === "LEFT STICK" ? "Left stick" : l));
+    }
+  }
+  return out.join(" / ");
+}
 
 export const CONTROLS: readonly ControlRow[] = [
-  { action: "Accelerate", keyboard: "W / Up", gamepad: "Right trigger" },
-  { action: "Brake / reverse", keyboard: "S / Down", gamepad: "Left trigger" },
-  { action: "Steer", keyboard: "A D / Left Right", gamepad: "Left stick" },
-  { action: "Drift", keyboard: "Space / Shift", gamepad: "A" },
-  { action: "Primary fire (roof weapon)", keyboard: "E / F / Ctrl", gamepad: "X" },
-  { action: "Secondary fire (rear item)", keyboard: "Q", gamepad: "B / Left bumper" },
-  { action: "Look back (rear camera, aim backward)", keyboard: "C (hold)", gamepad: "Right bumper (hold)" },
-  { action: "Reset to track", keyboard: "R", gamepad: "Y" },
+  { action: "Accelerate", keyboard: keys("throttle"), gamepad: pads("throttle") },
+  { action: "Brake / reverse", keyboard: keys("brake"), gamepad: pads("brake") },
+  { action: "Steer", keyboard: steerKeys(), gamepad: pads("steerLeft") },
+  { action: "Drift", keyboard: keys("drift"), gamepad: pads("drift") },
+  { action: "Primary fire (roof weapon)", keyboard: keys("primary"), gamepad: pads("primary") },
+  { action: "Secondary fire (rear item)", keyboard: keys("secondary"), gamepad: pads("secondary") },
+  {
+    action: "Look back (rear camera, aim backward)",
+    keyboard: `${keys("lookBack")} (hold)`,
+    gamepad: `${pads("lookBack")} (hold)`,
+  },
+  { action: "Reset to track", keyboard: keys("reset"), gamepad: pads("reset") },
   { action: "Pause", keyboard: "Esc", gamepad: "Start" },
 ];
 

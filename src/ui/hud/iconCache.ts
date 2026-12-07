@@ -1,0 +1,41 @@
+// Decodes the HUD item icons (inline SVG strings) once into HTMLImageElements.
+// No top-level DOM access: the headless sim can import this safely.
+import type { ItemId } from "../../types";
+import { ITEM_ICONS, MOUNT_ICONS, type MountKind } from "./icons";
+
+const items = new Map<ItemId, HTMLImageElement>();
+const mounts = new Map<MountKind, HTMLImageElement>();
+
+const toUrl = (svg: string): string => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+
+async function decode(svg: string): Promise<HTMLImageElement> {
+  const img = new Image(128, 128);
+  img.src = toUrl(svg);
+  await img.decode();
+  return img;
+}
+
+/** Decode every icon once. Safe to call repeatedly and without a DOM (resolves immediately). */
+export async function loadHudIcons(): Promise<void> {
+  if (typeof document === "undefined" || typeof Image === "undefined") return;
+  const jobs: Promise<void>[] = [];
+  for (const id of Object.keys(ITEM_ICONS) as ItemId[]) {
+    if (items.has(id)) continue;
+    jobs.push(decode(ITEM_ICONS[id]).then((img) => void items.set(id, img)));
+  }
+  for (const m of Object.keys(MOUNT_ICONS) as MountKind[]) {
+    if (mounts.has(m)) continue;
+    jobs.push(decode(MOUNT_ICONS[m]).then((img) => void mounts.set(m, img)));
+  }
+  await Promise.all(jobs);
+}
+
+/** The decoded icon for an item, or null before loadHudIcons() finished. */
+export function hudIcon(id: ItemId): HTMLImageElement | null {
+  return items.get(id) ?? null;
+}
+
+/** The decoded empty-mount outline, or null before loadHudIcons() finished. */
+export function mountIcon(m: MountKind): HTMLImageElement | null {
+  return mounts.get(m) ?? null;
+}

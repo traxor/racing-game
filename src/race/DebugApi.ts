@@ -1,5 +1,6 @@
 // DebugApi: builds the debug/verification API (contract in src/types.ts) for one RaceSession.
 // The session hands over a DebugHost with the few internals the API needs.
+import { sharedInputDevice } from "../input/InputDevice";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import type { BoostPad } from "../pickups/BoostPad";
@@ -170,6 +171,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       host.setRacerAutopilot(0, on, targetSpeedKmh ?? TUNING.autopilot.targetSpeedKmh),
     teleport: (x, z, heading, speedMs = 0, keepRaceState = false) =>
       teleportCar(0, x, z, heading, speedMs, keepRaceState),
+    setInputDevice: (device, style) => sharedInputDevice().force(device, style),
     track: () => host.track,
     setHealth: (hp) => car(0).setHealth(hp),
     setDamage: (part, pct) => setCarDamage(0, part, pct),

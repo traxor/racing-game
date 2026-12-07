@@ -1,5 +1,6 @@
 // Entry point: create the Babylon engine on #renderCanvas and start the App (which owns the
 // render loop, the app state machine, settings and the window.__game debug wiring).
+import { sharedInputDevice } from "./input/InputDevice";
 import { isBotDifficulty } from "./ai/types";
 import { buildBotRacers } from "./race/botField";
 import "./babylonSideEffects";
@@ -142,6 +143,12 @@ async function main(): Promise<void> {
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
   const params = new URLSearchParams(location.search);
   const settings = loadSettings();
+  // Debug: ?pad=xbox|playstation|generic forces gamepad button prompts, ?pad=kbm forces keyboard prompts.
+  const padParam = params.get("pad");
+  if (padParam === "kbm") sharedInputDevice().force("kbm");
+  else if (padParam === "xbox" || padParam === "playstation" || padParam === "generic") {
+    sharedInputDevice().force("pad", padParam);
+  }
   // Debug: ?off=ssao,motionBlur,bloom,shadows,post switches graphics features off (bisecting).
   const offFlags = (params.get("off") ?? "").split(",").filter(Boolean);
   const forceWebGL = params.get("engine") === "webgl" || settings.renderer === "webgl";

@@ -1,0 +1,77 @@
+// Which device the player used last (keyboard + mouse or gamepad), for the HUD button prompts. The tracker is a pure
+// core; sharedInputDevice() is the one instance every Input feeds (input devices are physical and global).
+
+export type InputDevice = "kbm" | "pad";
+export type PadStyle = "xbox" | "playstation" | "generic";
+
+export function padStyleFromId(id: string): PadStyle {
+  const s = id.toLowerCase();
+  // Xbox first: "Xbox Wireless Controller" also contains "wireless controller".
+  if (["xbox", "045e", "xinput"].some((k) => s.includes(k))) return "xbox";
+  if (["054c", "dualsense", "dualshock", "wireless controller", "playstation"].some((k) => s.includes(k))) {
+    return "playstation";
+  }
+  return "generic";
+}
+
+export interface PadSample {
+  id: string;
+  buttons: readonly number[];
+  axes: readonly number[];
+}
+
+const BUTTON_THRESHOLD = 0.5;
+const TRIGGER_THRESHOLD = 0.3;
+const STICK_THRESHOLD = 0.5;
+
+export class InputDeviceTracker {
+  private dev: InputDevice = "kbm";
+  private style: PadStyle = "generic";
+  private forcedDevice: InputDevice | null = null;
+  private forcedStyle: PadStyle | null = null;
+
+  get device(): InputDevice {
+    return this.forcedDevice ?? this.dev;
+  }
+
+  get padStyle(): PadStyle {
+    return this.forcedStyle ?? this.style;
+  }
+
+  /** A keydown or mousedown (not mouse moves). */
+  noteKey(): void {
+    this.dev = "kbm";
+  }
+
+  /** One gamepad sample per poll; switches to the pad only on a real action (stick drift and light touches don't). */
+  notePadSample(sample: PadSample): void {
+    let active = false;
+    sample.buttons.forEach((v, i) => {
+      if (v > (i === 6 || i === 7 ? TRIGGER_THRESHOLD : BUTTON_THRESHOLD)) active = true;
+    });
+    if (!active) active = sample.axes.some((v) => Math.abs(v) > STICK_THRESHOLD);
+    if (!active) return;
+    this.dev = "pad";
+    this.style = padStyleFromId(sample.id);
+  }
+
+  /** Debug override: force a device (and optionally a pad style); null clears it. */
+  force(device: InputDevice | null, style?: PadStyle): void {
+    this.forcedDevice = device;
+    this.forcedStyle = device === null ? null : (style ?? null);
+  }
+}
+
+let shared: InputDeviceTracker | null = null;
+
+export function sharedInputDevice(): InputDeviceTracker {
+  if (!shared) {
+    shared = new InputDeviceTracker();
+    if (typeof window !== "undefined") {
+      const t = shared;
+      window.addEventListener("keydown", () => t.noteKey());
+      window.addEventListener("mousedown", () => t.noteKey());
+    }
+  }
+  return shared;
+}
