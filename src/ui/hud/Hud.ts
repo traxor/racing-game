@@ -36,6 +36,14 @@ export interface HudState {
   inputDevice: InputDevice;
   padStyle: PadStyle;
   speedKmh: number;
+  /** Gearbox of the view car: gear (-1 R, 0 N, 1..n), RPM and the redline / limiter it is drawn against. */
+  gear: number;
+  rpm: number;
+  redlineRpm: number;
+  limiterRpm: number;
+  /** Increments at every shift (the gear digit flashes) and a shift is in progress. */
+  shiftSeq: number;
+  shifting: boolean;
   /** Player hit points and the maximum (health bar). */
   health: number;
   maxHealth: number;
@@ -117,6 +125,11 @@ const FONT = HUD_FONT;
 const WHITE = "#f4f7fb";
 const DIM = "#8fa0b8";
 const ACCENT = "#ff9a1f"; // boost / highlights
+const TACH_SEGMENTS = 30;
+const TACH_DIM = "rgba(255,255,255,0.16)";
+const TACH_RED = "#ff3b30";
+const TACH_RED_DIM = "rgba(255,59,48,0.28)";
+const SHIFT_FLASH_MS = 220;
 const PANEL_BG = "rgba(8, 12, 20, 0.55)";
 
 /** The "CHECKPOINT +split" flash stays up this long (sim seconds). */
@@ -220,6 +233,14 @@ export class Hud {
   private readonly speedText: TextBlock;
   private readonly boostLabel: TextBlock;
   private readonly speedBarFill: Rectangle;
+  private readonly gearText: TextBlock;
+  private readonly tachSegs: Rectangle[] = [];
+  private lastGear = -99;
+  private lastLit = -1;
+  private lastTachRed = false;
+  private lastShiftSeq = -1;
+  private shiftFlashAt = -1e9;
+  private lastGearHot = false;
   private readonly lapText: TextBlock;
   private readonly posText: TextBlock;
   private readonly posSuffix: TextBlock;
@@ -407,6 +428,23 @@ export class Hud {
     this.speedBarFill.horizontalAlignment = L;
     this.speedBarFill.cornerRadius = 5;
     barTrack.addControl(this.speedBarFill);
+
+    // tachometer: a segmented strip over the speed bar (0 .. limiter, red from the redline) and the gear digit beside the speed
+    const tach = box(400, 14);
+    tach.horizontalAlignment = R;
+    tach.verticalAlignment = BOT;
+    tach.top = "-34px";
+    speedBox.addControl(tach);
+    for (let i = 0; i < TACH_SEGMENTS; i++) {
+      const seg = box(11, 14, TACH_DIM);
+      seg.horizontalAlignment = L;
+      seg.left = `${(i * 400) / TACH_SEGMENTS}px`;
+      tach.addControl(seg);
+      this.tachSegs.push(seg);
+    }
+    // the gear digit sits in the unit column above KM/H (left of the speed is the damage diagram)
+    this.gearText = text("N", 54, { h: R, v: TOP, top: 4, italic: true, weight: "800", width: "110px", height: "60px" });
+    speedBox.addControl(this.gearText);
 
     // ---------------- health (bottom-right, under the speed bar) ----------------
     const healthTrack = box(340, 10, "rgba(255,255,255,0.18)");
@@ -938,6 +976,36 @@ export class Hud {
     adt.addControl(this.fpsText);
   }
 
+  /** Tachometer segments, gear digit and its shift highlight. */
+  private updateGearbox(s: HudState): void {
+    const g = s.gear;
+    if (g !== this.lastGear) {
+      this.lastGear = g;
+      this.gearText.text = g < 0 ? "R" : g === 0 ? "N" : String(g);
+    }
+    if (s.shiftSeq !== this.lastShiftSeq) {
+      if (this.lastShiftSeq >= 0) this.shiftFlashAt = performance.now();
+      this.lastShiftSeq = s.shiftSeq;
+    }
+    const hot = s.shifting || performance.now() - this.shiftFlashAt < SHIFT_FLASH_MS;
+    if (hot !== this.lastGearHot) {
+      this.lastGearHot = hot;
+      this.gearText.color = hot ? ACCENT : g === 0 ? DIM : WHITE;
+    } else if (!hot) this.gearText.color = g === 0 ? DIM : WHITE;
+    const lim = Math.max(1, s.limiterRpm);
+    const lit = Math.max(0, Math.min(TACH_SEGMENTS, Math.round((s.rpm / lim) * TACH_SEGMENTS)));
+    const redFrom = Math.floor((s.redlineRpm / lim) * TACH_SEGMENTS);
+    const flash = lit >= TACH_SEGMENTS && Math.floor(performance.now() / 60) % 2 === 0;
+    if (lit !== this.lastLit || flash !== this.lastTachRed) {
+      this.lastLit = lit;
+      this.lastTachRed = flash;
+      for (let i = 0; i < TACH_SEGMENTS; i++) {
+        const red = i >= redFrom;
+        this.tachSegs[i]!.background = i < lit ? (red ? TACH_RED : flash ? "#ffffff" : WHITE) : red ? TACH_RED_DIM : TACH_DIM;
+      }
+    }
+  }
+
   update(s: HudState): void {
     // speed number + bar
     const speed = Math.max(0, Math.round(s.speedKmh));
@@ -959,6 +1027,7 @@ export class Hud {
       this.speedBarFill.background = s.boosting ? ACCENT : WHITE;
     }
 
+    this.updateGearbox(s);
     this.updateItems(s);
 
     // lap: show the lap being driven (completed + 1), clamped

@@ -109,6 +109,14 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `raceReady`. `assets/Prefetcher.ts` downloads map assets on hover / menu idle (`assets/mapAssets.ts` mirrors the
   material file lists: keep them in step). Offline restart resets the live session. `__game.loadProfile()` /
   `loadProbe()` / `prefetchStats()` measure it.
+- **Audio + gearbox (v6, `docs/PLAN-v6-audio.md`):** every sound and the music is synthesised in code (no sample files). Cars have a cosmetic automatic
+  gearbox (`vehicle/gearbox.ts`: gear, RPM, shifts; never feeds the forces; HUD tach + gear; replicas step it from `CAR_FLAG_THROTTLE`).
+  `src/audio/`: `AudioSystem` (context, buses, volumes, pause duck), `AppAudio` (owned by the App; UI sounds, music director, garage
+  idle engine), `RaceAudio` (per-race view built by `RaceSession` from the injected `AppAudio`: listener, engine voices for the view car
+  + the 3 nearest, tyre / surface / wind / boost / wreck / scrape / gatling loops, impacts, landings, item pickups, projectile motors with
+  Doppler, race-flow cues, ambience emitters, music intensity), `engine/` (real-time engine model in an AudioWorklet per class),
+  `sfx/` (~91 cues), `ambience/`, `music/` (seeded composer, stems by intensity). Menu sounds come from one delegated listener in
+  `ui/menu/MenuUi.ts`. Nothing audio runs in the sim or the server (`RaceSession` loads `RaceAudio` with a dynamic import, only when not headless).
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
@@ -181,6 +189,8 @@ src/
                           sectors), Projectile base, HomingMissile (Seeker / Tail-gunner / Hornet variants), DartRocket, HornetSwarm, flares,
                           gatling + hitscan, ram, Barrier (physics prop), deploy (drop point), blast (shared hit helpers),
                           rollWeights (roll + defensive/offensive shares), MissileVisual (look per kind), locks (single / rear / multi)
+  audio/                  browser only (never imported by the sim / server): AudioSystem, AppAudio, RaceAudio, mixLogic (pure decisions),
+                          Listener, dsp, engine/, sfx/, ambience/, music/, lab/ (`?audiolab`)
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
                           CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks, GunFx (gatling tracers/sparks),
                           NightLights (night maps: headlight spots, effect light pool, fake headlight pools)
@@ -233,6 +243,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 - URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
   `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).
+- `?audiolab` opens the audio lab page (audition engines, cues, ambience, music); `?mute` starts with master volume 0 (not saved); `?off=audio` builds no audio at all. Debug: `__game.audioStats()` (context state, voices, buffers, engine voices, race loops, music).
 - `?off=a,b` turns graphics features off (bisecting): any boolean key (`ssao`, `bloom`, `motionBlur`,
   `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`, `post`), `shadows`, `carLights` (night headlight spots), `aa`, `msaa`, `taa`,
   `reflections`/`probe`, `ssr`, `water`, `scenery` (foliage + grass), `foliage`, `grass`, `textures`, `fsr`.

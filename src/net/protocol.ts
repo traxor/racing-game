@@ -212,6 +212,8 @@ export const CAR_FLAG_AIMBACK = 32;
 export const CAR_FLAG_OVERHEAT = 64;
 /** The car is stuck (undrivable and still for TUNING.car.stuck.seconds): the owner's HUD shows the reset hint. */
 export const CAR_FLAG_STUCK = 128;
+/** The car is on the throttle (additive like CAR_FLAG_STUCK, protocol stays v5): replicas drive their gearbox / engine sound from it. */
+export const CAR_FLAG_THROTTLE = 256;
 
 /** Per racer race progress, every snapshot (what the HUD/minimap need continuously). */
 export interface NetRacerLive {

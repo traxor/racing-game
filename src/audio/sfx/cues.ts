@@ -1,0 +1,218 @@
+// The cue table: id -> recipe + playback character (variants, gain, priority, spatial range, cooldown, instance cap).
+// Pure data and DOM-free (the recipes render in Node too); SfxPlayer turns it into Web Audio.
+//
+// Priority 0..10: when the ~32 voices are full, the lowest priority (then quietest, then oldest) is stolen.
+//   10 warnings, 9 big explosions / wrecks, 8 weapons + UI feedback, 6-7 impacts, 4-5 car sounds, 2-3 loops, 1 ambience.
+// `spatial`: when `opts.position` is given the cue plays through a PannerNode (inverse distance, `ref` .. `max` metres) with a
+// distance lowpass; without a position (own car, UI) it plays flat. `gain` is the cue's mix level at full scale.
+import { BED_SECONDS, birdChatter, birdCoo, birdTrill, birdTweet, birdWhistle, canyonBed, cityDayBed, cityNightBed, distantHorn, emitterCanal, emitterFountain, emitterLake, emitterNeon, forestBed, gull, hawkCry, siren, testBed } from "../ambience/recipes";
+import * as car from "./recipes/car";
+import * as exp from "./recipes/explosions";
+import * as ui from "./recipes/ui";
+import * as wp from "./recipes/weapons";
+
+export type SfxBus = "sfx" | "ui" | "ambience";
+export type Rendered = Float32Array | Float32Array[];
+
+export interface CueDef {
+  render: (seed: number) => Rendered;
+  /** Beds only: renders one channel (the async path yields between channels). */
+  renderChannel?: (seed: number, channel: number) => Float32Array;
+  channels?: number;
+  /** Pre-rendered variants (different seeds); a play picks one at random. */
+  variants: number;
+  gain: number;
+  priority: number;
+  spatial: boolean;
+  /** Metres: full level inside `ref`, inaudible past `max` (the voice is not even started). */
+  ref: number;
+  max: number;
+  /** Minimum seconds between two starts of this cue. */
+  cooldown: number;
+  /** Concurrent instances; past it the oldest instance of the cue is replaced. */
+  maxInstances: number;
+  /** Random playback-rate spread (fraction, +-). */
+  pitchJitter: number;
+  /** Random gain spread (fraction, +-). */
+  gainJitter: number;
+  loop: boolean;
+  bus: SfxBus;
+  /** Too big for the all-cues render budget (long beds); rendered per channel and not part of that check. */
+  heavy: boolean;
+  /** Extra distance lowpass strength (1 = default air absorption, 0 = none, >1 = duller far away). */
+  air: number;
+}
+
+type Opts = Partial<Omit<CueDef, "render">>;
+function cue(render: (seed: number) => Rendered, o: Opts = {}): CueDef {
+  return {
+    render,
+    variants: 1,
+    gain: 1,
+    priority: 5,
+    spatial: true,
+    ref: 8,
+    max: 250,
+    cooldown: 0,
+    maxInstances: 6,
+    pitchJitter: 0.03,
+    gainJitter: 0.08,
+    loop: false,
+    bus: "sfx",
+    heavy: false,
+    air: 1,
+    ...o,
+  };
+}
+const loop = (render: (seed: number) => Rendered, o: Opts = {}): CueDef => cue(render, { loop: true, pitchJitter: 0, gainJitter: 0, priority: 3, maxInstances: 8, ...o });
+const flat = (render: (seed: number) => Rendered, o: Opts = {}): CueDef => cue(render, { spatial: false, bus: "ui", priority: 8, pitchJitter: 0.01, gainJitter: 0.03, maxInstances: 3, ...o });
+const bed = (ch: (seed: number, c: number) => Float32Array, o: Opts = {}): CueDef =>
+  loop((seed) => [ch(seed, 0), ch(seed, 1)], { spatial: false, bus: "ambience", heavy: true, priority: 1, maxInstances: 1, renderChannel: ch, channels: 2, ...o });
+const detail = (render: (seed: number) => Rendered, o: Opts = {}): CueDef => cue(render, { bus: "ambience", priority: 1, maxInstances: 3, ref: 20, max: 450, pitchJitter: 0.05, ...o });
+
+const defs = {
+  // ------------------------------------------------------------ tyres, surfaces, wind
+  tyreSqueal: loop(car.tyreSqueal, { gain: 0.9, ref: 6, max: 140, priority: 4, air: 1.2 }),
+  tyreScrub: loop(car.tyreScrub, { gain: 0.45, ref: 6, max: 120, priority: 3 }),
+  rollAsphalt: loop(car.rollAsphalt, { gain: 0.4, ref: 5, max: 90, priority: 2 }),
+  rollGravel: loop(car.rollGravel, { gain: 0.45, ref: 5, max: 90, priority: 2 }),
+  rollGrass: loop(car.rollGrass, { gain: 0.4, ref: 5, max: 80, priority: 2 }),
+  rollConcrete: loop(car.rollConcrete, { gain: 0.42, ref: 5, max: 90, priority: 2 }),
+  wind: loop(car.wind, { gain: 0.5, ref: 5, max: 60, priority: 2 }),
+  suspensionThump: cue(car.suspensionThump, { variants: 3, gain: 0.7, priority: 4, ref: 6, max: 90, cooldown: 0.08, pitchJitter: 0.08 }),
+  landingLight: cue(car.landingLight, { variants: 2, gain: 0.8, priority: 6, ref: 8, max: 160, cooldown: 0.15 }),
+  landingHeavy: cue(car.landingHeavy, { variants: 2, gain: 0.95, priority: 7, ref: 10, max: 220, cooldown: 0.2 }),
+  // ------------------------------------------------------------ collisions
+  impactSmall: cue(car.impactSmall, { variants: 3, gain: 0.8, priority: 6, ref: 8, max: 200, cooldown: 0.05, maxInstances: 4 }),
+  impactMedium: cue(car.impactMedium, { variants: 3, gain: 0.9, priority: 7, ref: 10, max: 280, cooldown: 0.06, maxInstances: 3 }),
+  impactHeavy: cue(car.impactHeavy, { variants: 2, gain: 1.0, priority: 8, ref: 12, max: 380, cooldown: 0.08, maxInstances: 3 }),
+  metalScrape: loop(car.metalScrape, { gain: 0.5, ref: 7, max: 140, priority: 5 }),
+  glassShatter: cue(car.glassShatter, { variants: 2, gain: 0.8, priority: 6, ref: 8, max: 200, cooldown: 0.1 }),
+  waterSplash: cue(car.waterSplash, { variants: 2, gain: 0.85, priority: 5, ref: 8, max: 200, cooldown: 0.1 }),
+  // ------------------------------------------------------------ boost
+  boostStart: cue(car.boostStart, { gain: 0.85, priority: 6, ref: 8, max: 200, cooldown: 0.2 }),
+  boostBurner: loop(car.boostBurner, { gain: 0.5, ref: 7, max: 160, priority: 4 }),
+  boostPad: cue(car.boostPad, { gain: 0.8, priority: 6, ref: 8, max: 160, cooldown: 0.15 }),
+  // ------------------------------------------------------------ explosions
+  explosionSmall: cue(exp.explosionSmall, { variants: 3, gain: 1.0, priority: 7, ref: 42, max: 320, cooldown: 0.03, maxInstances: 5 }),
+  explosionMedium: cue(exp.explosionMedium, { variants: 2, gain: 1.0, priority: 8, ref: 55, max: 450, cooldown: 0.05, maxInstances: 4 }),
+  explosionBig: cue(exp.explosionBig, { variants: 2, gain: 1.0, priority: 9, ref: 65, max: 600, cooldown: 0.1, maxInstances: 3 }),
+  explosionSmallFar: cue(exp.explosionSmallFar, { variants: 2, gain: 0.8, priority: 5, ref: 60, max: 900, cooldown: 0.05, maxInstances: 3, air: 0 }),
+  explosionMediumFar: cue(exp.explosionMediumFar, { variants: 2, gain: 0.95, priority: 6, ref: 80, max: 1100, cooldown: 0.1, maxInstances: 3, air: 0 }),
+  explosionBigFar: cue(exp.explosionBigFar, { variants: 2, gain: 1.0, priority: 7, ref: 100, max: 1300, cooldown: 0.15, maxInstances: 2, air: 0 }),
+  wreckFire: loop(car.wreckFire, { gain: 0.55, ref: 10, max: 160, priority: 5 }),
+  // ------------------------------------------------------------ damage, respawn
+  respawn: cue(car.respawn, { gain: 0.65, priority: 6, ref: 10, max: 160, cooldown: 0.3 }),
+  puncturePop: cue(car.puncturePop, { variants: 2, gain: 0.85, priority: 7, ref: 8, max: 160, cooldown: 0.1 }),
+  tyreFlap: loop(car.tyreFlap, { gain: 0.6, ref: 6, max: 100, priority: 5 }),
+  // ------------------------------------------------------------ item box
+  boxBreak: cue(wp.boxBreak, { variants: 2, gain: 0.8, priority: 7, ref: 8, max: 160, cooldown: 0.05 }),
+  rollTick: flat(wp.rollTick, { variants: 3, gain: 0.5, priority: 7, maxInstances: 4, pitchJitter: 0 }),
+  revealOffensive: flat(wp.revealOffensive, { gain: 0.75, priority: 8 }),
+  revealDefensive: flat(wp.revealDefensive, { gain: 0.7, priority: 8 }),
+  // ------------------------------------------------------------ rockets and locks
+  missileLaunch: cue(wp.missileLaunch, { variants: 2, gain: 1.0, priority: 8, ref: 16, max: 400, cooldown: 0.05 }),
+  missileMotor: loop(wp.missileMotor, { gain: 0.6, ref: 8, max: 260, priority: 6 }),
+  dartLaunch: cue(wp.dartLaunch, { variants: 3, gain: 1.0, priority: 7, ref: 12, max: 320, cooldown: 0.04, maxInstances: 5 }),
+  hornetLaunch: cue(wp.hornetLaunch, { variants: 2, gain: 1.0, priority: 7, ref: 12, max: 300, cooldown: 0.1 }),
+  lockBeep: flat(wp.lockBeep, { gain: 0.55, priority: 9, maxInstances: 2 }),
+  lockAcquired: flat(wp.lockAcquired, { gain: 0.6, priority: 9, maxInstances: 2 }),
+  missileWarning: flat(wp.missileWarning, { gain: 0.6, priority: 10, maxInstances: 1, loop: true, pitchJitter: 0, gainJitter: 0 }),
+  // ------------------------------------------------------------ gatling
+  gatlingSpinUp: cue(wp.gatlingSpinUp, { gain: 1.0, priority: 7, ref: 12, max: 280, cooldown: 0.05 }),
+  gatlingSpinDown: cue(wp.gatlingSpinDown, { gain: 0.4, priority: 6, ref: 10, max: 260, cooldown: 0.05 }),
+  gatlingFire: loop(wp.gatlingFire, { gain: 1.0, ref: 14, max: 360, priority: 7 }),
+  gatlingOverheat: cue(wp.gatlingOverheat, { gain: 0.6, priority: 7, ref: 8, max: 160, cooldown: 0.3 }),
+  gatlingCooled: cue(wp.gatlingCooled, { variants: 2, gain: 0.55, priority: 7, ref: 6, max: 100, cooldown: 0.2 }),
+  bulletHitCar: cue(wp.bulletHitCar, { variants: 4, gain: 0.6, priority: 5, ref: 6, max: 160, cooldown: 0.03, maxInstances: 6, pitchJitter: 0.1 }),
+  bulletHitDirt: cue(wp.bulletHitDirt, { variants: 3, gain: 0.55, priority: 3, ref: 6, max: 120, cooldown: 0.03, maxInstances: 5, pitchJitter: 0.1 }),
+  bulletHitConcrete: cue(wp.bulletHitConcrete, { variants: 3, gain: 0.6, priority: 3, ref: 6, max: 140, cooldown: 0.03, maxInstances: 5, pitchJitter: 0.1 }),
+  // ------------------------------------------------------------ shields, deployables
+  ramHit: cue(wp.ramHit, { variants: 2, gain: 0.95, priority: 8, ref: 10, max: 260, cooldown: 0.08 }),
+  shieldHit: cue(wp.shieldHit, { variants: 3, gain: 0.8, priority: 7, ref: 8, max: 200, cooldown: 0.05 }),
+  shieldBreak: cue(wp.shieldBreak, { gain: 0.9, priority: 8, ref: 10, max: 260, cooldown: 0.1 }),
+  flareLaunch: cue(wp.flareLaunch, { variants: 2, gain: 0.7, priority: 6, ref: 8, max: 200, cooldown: 0.1 }),
+  flareFizz: loop(wp.flareFizz, { gain: 0.5, ref: 8, max: 160, priority: 4 }),
+  oilSplat: cue(wp.oilSplat, { variants: 2, gain: 0.75, priority: 5, ref: 8, max: 140, cooldown: 0.1 }),
+  spikesDrop: cue(wp.spikesDrop, { variants: 2, gain: 0.75, priority: 5, ref: 8, max: 160, cooldown: 0.1 }),
+  barrierDrop: cue(wp.barrierDrop, { gain: 0.9, priority: 7, ref: 10, max: 240, cooldown: 0.1 }),
+  mineArm: cue(wp.mineArm, { gain: 0.5, priority: 5, ref: 6, max: 90, cooldown: 0.2 }),
+  mineChirp: cue(wp.mineChirp, { gain: 0.6, priority: 8, ref: 6, max: 90, cooldown: 0.2, pitchJitter: 0 }),
+  // ------------------------------------------------------------ race flow
+  countdownBeep: flat(ui.countdownBeep, { gain: 0.65, priority: 10, pitchJitter: 0, gainJitter: 0 }),
+  countdownGo: flat(ui.countdownGo, { gain: 0.75, priority: 10, pitchJitter: 0, gainJitter: 0 }),
+  lapComplete: flat(ui.lapComplete, { gain: 0.6, priority: 9 }),
+  bestLap: flat(ui.bestLap, { gain: 0.65, priority: 9 }),
+  finalLap: flat(ui.finalLap, { gain: 0.65, priority: 10 }),
+  raceFinish: flat(ui.raceFinish, { gain: 0.7, priority: 10 }),
+  placeGained: flat(ui.placeGained, { gain: 0.5, priority: 6 }),
+  placeLost: flat(ui.placeLost, { gain: 0.5, priority: 6 }),
+  wrongWay: flat(ui.wrongWay, { gain: 0.55, priority: 9, maxInstances: 1 }),
+  missedGate: flat(ui.missedGate, { gain: 0.6, priority: 9, maxInstances: 1 }),
+  stuckPing: flat(ui.stuckPing, { gain: 0.5, priority: 8, maxInstances: 1 }),
+  // ------------------------------------------------------------ menu
+  uiHover: flat(ui.uiHover, { variants: 2, gain: 0.5, cooldown: 0.03 }),
+  uiSelect: flat(ui.uiSelect, { gain: 0.6 }),
+  uiBack: flat(ui.uiBack, { gain: 0.6 }),
+  uiTick: flat(ui.uiTick, { variants: 2, gain: 0.45, cooldown: 0.02, maxInstances: 4 }),
+  garageClass: flat(ui.garageClass, { gain: 0.6 }),
+  garagePaint: flat(ui.garagePaint, { variants: 2, gain: 0.5 }),
+  startRace: flat(ui.startRace, { gain: 0.7 }),
+  lobbyJoin: flat(ui.lobbyJoin, { gain: 0.55 }),
+  lobbyReady: flat(ui.lobbyReady, { gain: 0.55 }),
+  // ------------------------------------------------------------ ambience beds (stereo, long) and details
+  bedForest: bed(forestBed, { gain: 0.6 }),
+  bedCanyon: bed(canyonBed, { gain: 0.6 }),
+  bedCityDay: bed(cityDayBed, { gain: 0.6 }),
+  bedCityNight: bed(cityNightBed, { gain: 0.6 }),
+  bedTest: bed(testBed, { gain: 0.5 }),
+  emitterFountain: loop(emitterFountain, { bus: "ambience", gain: 0.55, ref: 6, max: 90, priority: 1 }),
+  emitterCanal: loop(emitterCanal, { bus: "ambience", gain: 0.5, ref: 8, max: 110, priority: 1 }),
+  emitterLake: loop(emitterLake, { bus: "ambience", gain: 0.5, ref: 10, max: 140, priority: 1 }),
+  emitterNeon: loop(emitterNeon, { bus: "ambience", gain: 0.4, ref: 4, max: 50, priority: 1 }),
+  birdTweet: detail(birdTweet, { variants: 3, gain: 0.5, ref: 12, max: 160 }),
+  birdTrill: detail(birdTrill, { variants: 2, gain: 0.45, ref: 12, max: 160 }),
+  birdWhistle: detail(birdWhistle, { variants: 2, gain: 0.5, ref: 14, max: 200 }),
+  birdCoo: detail(birdCoo, { variants: 2, gain: 0.5, ref: 14, max: 200 }),
+  birdChatter: detail(birdChatter, { variants: 2, gain: 0.45, ref: 12, max: 160 }),
+  hawkCry: detail(hawkCry, { gain: 0.55, ref: 40, max: 500 }),
+  gull: detail(gull, { variants: 2, gain: 0.5, ref: 25, max: 300 }),
+  distantHorn: detail(distantHorn, { variants: 2, gain: 0.45, ref: 40, max: 450 }),
+  siren: detail(siren, { gain: 0.45, ref: 60, max: 600 }),
+} satisfies Record<string, CueDef>;
+
+export type SfxCueId = keyof typeof defs;
+export const CUES: Record<SfxCueId, CueDef> = defs;
+export const SFX_CUE_IDS = Object.keys(defs) as SfxCueId[];
+export const BED_LENGTH_S = BED_SECONDS;
+
+/** Deterministic seed for a cue variant (FNV-1a of the id, plus the variant). */
+export function cueSeed(id: string, variant: number): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) + variant * 7919) >>> 0;
+}
+
+/** Renders one variant of a cue as channel arrays (mono cues give one channel). Pure; Node and browser. */
+export function renderCue(id: SfxCueId, variant = 0): Float32Array[] {
+  const out = CUES[id].render(cueSeed(id, variant));
+  return Array.isArray(out) ? out : [out];
+}
+
+/** Like `renderCue` but yields to the event loop between channels of a heavy cue (beds), so the menu keeps animating. */
+export async function renderCueAsync(id: SfxCueId, variant: number, yieldFn: () => Promise<void>): Promise<Float32Array[]> {
+  const def = CUES[id];
+  if (def.renderChannel && def.channels) {
+    const chans: Float32Array[] = [];
+    for (let c = 0; c < def.channels; c++) {
+      await yieldFn();
+      chans.push(def.renderChannel(cueSeed(id, variant), c));
+    }
+    return chans;
+  }
+  await yieldFn();
+  return renderCue(id, variant);
+}

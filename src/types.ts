@@ -157,6 +157,9 @@ export interface CarSnapshot {
   name: string;
   pos: [number, number, number];
   speedKmh: number;
+  /** Gearbox: gear (-1 R, 0 N, 1..n) and engine RPM. */
+  gear: number;
+  rpm: number;
   /** Signed speed along the car's forward axis, m/s. */
   forwardSpeed: number;
   /** Signed speed along the car's right axis, m/s. */

@@ -133,6 +133,12 @@ function wireMenuCover(app: App, backdrop: Backdrop3D): void {
 }
 
 async function main(): Promise<void> {
+  if (new URLSearchParams(location.search).has("audiolab")) {
+    // Dev tool: listen to the procedural audio without the game (src/audio/lab).
+    hideBootSplash();
+    (await import("./audio/lab/audioLab")).runAudioLab();
+    return;
+  }
   armBootSplashFailsafe();
   setBootStatus("Starting renderer");
   // Boot parallelism: the Havok WASM (fetch + compile) and the asset library chunk (glTF loaders) only need the network,
@@ -196,7 +202,18 @@ async function main(): Promise<void> {
     await havok;
   }
   setBootStatus(skipMenu || sandbox ? "Loading race" : "Building scene");
+  // Audio: ?off=audio builds none (everything tolerates its absence), ?mute starts with master 0 (not saved).
+  let audio: import("./audio/AppAudio").AppAudio | undefined;
+  if (!offFlags.includes("audio")) {
+    try {
+      const { AppAudio } = await import("./audio/AppAudio");
+      audio = new AppAudio({ volumes: settings.audio, mute: params.has("mute") });
+    } catch (e) {
+      console.warn("[audio] unavailable", e);
+    }
+  }
   const app = await App.create({
+    audio,
     engine,
     canvas,
     offFlags,

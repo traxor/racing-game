@@ -11,6 +11,8 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Material } from "@babylonjs/core/Materials/material";
 import type { LoadSink } from "../app/LoadProfiler";
+import type { AppAudio } from "../audio/AppAudio";
+import type { RaceAudio, RaceAudioHost } from "../audio/RaceAudio";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { CAR_PROBE_SETTINGS } from "../app/GraphicsConfig";
@@ -83,6 +85,7 @@ import {
   CAR_FLAG_FIRING,
   CAR_FLAG_OVERHEAT,
   CAR_FLAG_STUCK,
+  CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
   encodeLoadout,
   encodeShieldLeft,
@@ -122,6 +125,9 @@ export interface RaceSessionOptions {
   /** Browser: records the load phases (progress bar, long tasks); also makes `create` yield to the browser between the
    *  big phases so the loading screen can paint. Never passed headless (the sim stays synchronous). */
   profiler?: LoadSink;
+  /** Browser: the App's audio. The session builds its per-race audio view (audio/RaceAudio) from it; absent headless,
+   *  in the server and with ?off=audio (every audio call below is optional-chained). Never passed to a headless session. */
+  audio?: AppAudio;
 }
 
 /** The authoritative world state for a network snapshot (src/net/protocol.ts); the server adds ack/race/type. */
@@ -191,6 +197,8 @@ export class RaceSession implements GameContext {
   /** The car camera/HUD/minimap follow: the local racer, else racer 0 in the browser; null headless. */
   viewCar: Car | null = null;
   particles: Particles | null = null;
+  /** Browser only (null headless / without audio): this race's sounds, fed by the same calls as `particles`. */
+  audio: RaceAudio | null = null;
   skidMarks: SkidMarks | null = null;
   time = 0;
 
@@ -282,6 +290,7 @@ export class RaceSession implements GameContext {
   private trackDressing: { dispose(): void } | null = null;
   private ownedAssets: AssetLibrary | null = null;
   private readonly assetsOpt: AssetLibrary | undefined;
+  private readonly audioApp: AppAudio | null;
   /** Only while `init` runs (a later live graphics rebuild must not touch the load phases). */
   private loadProfiler: LoadSink | null = null;
   private boostSmooth = 0;
@@ -293,6 +302,7 @@ export class RaceSession implements GameContext {
     this.graphics = opts.graphics;
     this.map = opts.map;
     this.assetsOpt = opts.assets;
+    this.audioApp = opts.headless ? null : (opts.audio ?? null);
     this.loadProfiler = opts.headless ? null : (opts.profiler ?? null);
     this.replica = opts.replica ?? null;
     if (opts.replica) {
@@ -476,6 +486,11 @@ export class RaceSession implements GameContext {
       this.hud = new Hud(scene, this.hudOptions());
       this.gates = new CheckpointGates(scene, this.track);
       P?.end("hud");
+      if (this.audioApp && !this.disposed) {
+        // loaded on demand: the sim and the server never import the audio code
+        const { RaceAudio: RA } = await import("../audio/RaceAudio");
+        if (!this.disposed) this.audio = new RA(this.audioApp, this.audioHost());
+      }
       await this.paintYield();
       await this.warmUp();
     }
@@ -836,12 +851,14 @@ export class RaceSession implements GameContext {
     if (scale !== 1) e.s = round(scale, 2);
     this.netEvents.push(e);
     this.shakeFor(at, scale);
+    this.audio?.explosion(at, scale);
   }
   gunRound(owner: Car, from: Vector3, to: Vector3, hit: "none" | "ground" | "car", tracer: boolean): void {
     owner.gun.flash = TUNING.weapons.gatling.muzzleLifeS;
     if (hit !== "none" && this.bulletHits.length < MAX_BULLET_HITS) {
       this.bulletHits.push([round(to.x, 2), round(to.y, 2), round(to.z, 2), hit === "car" ? 1 : 0]);
     }
+    if (hit !== "none") this.audio?.bulletImpact(to, hit === "car");
     if (!this.gunFx) return;
     if (tracer) this.gunFx.tracer(from, to);
     if (hit !== "none") this.gunFx.impact(to, hit === "car");
@@ -863,7 +880,7 @@ export class RaceSession implements GameContext {
       this.hazards.spawn({ kind, owner: ownerIdx, x: p.x, y: p.y, z: p.z, yaw: p.yaw });
     }
     this.netEvents.push({ type: "deploy", tick: this.tickCount, car: ownerIdx, k: kind });
-    this.deployFx(kind, p.x, p.y, p.z);
+    this.deployFx(kind, p.x, p.y, p.z, owner);
   }
   /** Puts a barrier block on the road at `pose` (the drop path of a Barrier item; scenarios place them with owner -1). */
   spawnBarrier(pose: { x: number; y: number; z: number; yaw: number }, owner = -1): Barrier {
@@ -874,7 +891,8 @@ export class RaceSession implements GameContext {
     return b;
   }
   /** The puff where a deployable lands (presentation; also played on replicas from the `deploy` event). */
-  private deployFx(kind: DeployKind, x: number, y: number, z: number): void {
+  private deployFx(kind: DeployKind, x: number, y: number, z: number, owner: Car | null = null): void {
+    this.audio?.deploy(owner, kind, { x, y, z });
     const tint: [number, number, number] = kind === "oil" ? [0.05, 0.05, 0.06] : kind === "mine" ? [0.35, 0.33, 0.25] : [0.5, 0.46, 0.4];
     this.particles?.deployPuff(new Vector3(x, y, z), tint);
   }
@@ -893,6 +911,7 @@ export class RaceSession implements GameContext {
   /** The flash on a hit shield, or the debris burst when it breaks / falls off (presentation; also played on replicas from the events). */
   private shieldFx(car: Car, slot: "front" | "rear", broke: boolean): void {
     car.flashShield(slot);
+    this.audio?.shield(car, slot, broke);
     if (!broke || !this.particles) return;
     const dir = slot === "front" ? 1 : -1;
     const out = new Vector3(car.forward.x * dir, 0, car.forward.z * dir);
@@ -908,6 +927,7 @@ export class RaceSession implements GameContext {
     const at = car.position.add(back.scale(car.spec.length * 0.5 + 0.3));
     at.y += 0.5;
     this.particles?.flareBurst(at, back);
+    this.audio?.flare(car);
   }
   /** Camera shake by the distance of an explosion to the view car (`scale`: the weapon's blast size). */
   private shakeFor(at: Vector3, scale = 1): void {
@@ -950,6 +970,7 @@ export class RaceSession implements GameContext {
 
     // 2. rising edges per racer (ignored in the countdown and after the finish, but still tracked, so a
     // button held through GO does not fire on GO)
+    const engineThrottle = inputs.map((inp) => inp.throttle); // the gearbox sees the driver's own throttle (not the grid hold)
     this.controls.forEach((ctl, i) => {
       const car = this.racers[i]!;
       const raw = inputs[i]!;
@@ -969,7 +990,7 @@ export class RaceSession implements GameContext {
     // 3. cars
     for (const car of this.cars) {
       const i = this.racers.indexOf(car);
-      car.update(dt, i >= 0 ? inputs[i]! : NEUTRAL_INPUT);
+      car.update(dt, i >= 0 ? inputs[i]! : NEUTRAL_INPUT, i >= 0 ? engineThrottle[i] : 0);
     }
 
     // 4. pickups, pads, weapons
@@ -1045,6 +1066,7 @@ export class RaceSession implements GameContext {
         this.netEvents.push({ type: "puncture", tick: this.tickCount, car: e.car, wheel: e.wheel });
         const c = car.wheelContact(e.wheel);
         this.particles?.punctureBurst(new Vector3(c.x, c.y + 0.1, c.z));
+        this.audio?.puncture(c);
       } else {
         mineBlast(this, e.x, e.y, e.z, car);
       }
@@ -1292,6 +1314,12 @@ export class RaceSession implements GameContext {
       inputDevice: dev.device,
       padStyle: dev.padStyle,
       speedKmh: view.speedKmh,
+      gear: view.gear,
+      rpm: view.rpm,
+      redlineRpm: view.gearboxSpec.redlineRpm,
+      limiterRpm: view.gearboxSpec.limiterRpm,
+      shiftSeq: view.shiftSeq,
+      shifting: view.shifting,
       health: view.health,
       damage: view.damage,
       maxHealth: view.spec.damage.maxHealth,
@@ -1437,6 +1465,7 @@ export class RaceSession implements GameContext {
       if (car.isBraking) f |= CAR_FLAG_BRAKING;
       if (car.wrecked) f |= CAR_FLAG_WRECKED;
       if (car.stuckHint && !car.wrecked) f |= CAR_FLAG_STUCK;
+      if (car.throttle > 0.05) f |= CAR_FLAG_THROTTLE;
       const gun = car.gun;
       const gatling = car.loadout.roof?.id === "gatling";
       if (gatling && gun.firing && !car.wrecked) f |= CAR_FLAG_FIRING;
@@ -1716,7 +1745,7 @@ export class RaceSession implements GameContext {
         const car = this.racers[e.car];
         if (car) {
           const p = dropPoint(this, car, e.k);
-          this.deployFx(e.k, p.x, p.y, p.z);
+          this.deployFx(e.k, p.x, p.y, p.z, car);
         }
         continue;
       }
@@ -1726,6 +1755,7 @@ export class RaceSession implements GameContext {
           const c = car.wheelContact(e.wheel);
           this.particles.punctureBurst(new Vector3(c.x, c.y + 0.1, c.z));
         }
+        if (car) this.audio?.puncture(car.wheelContact(e.wheel));
         continue;
       }
       if (e.type === "shieldHit" || e.type === "shieldBreak") {
@@ -1734,16 +1764,48 @@ export class RaceSession implements GameContext {
         continue;
       }
       if (e.type === "bulletHit") {
-        if (this.gunFx) for (const h of e.h) this.gunFx.impact(this.tmpHit.set(h[0], h[1], h[2]), h[3] === 1);
+        for (const h of e.h) {
+          this.tmpHit.set(h[0], h[1], h[2]);
+          this.gunFx?.impact(this.tmpHit, h[3] === 1);
+          this.audio?.bulletImpact(this.tmpHit, h[3] === 1);
+        }
         continue;
       }
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
       this.particles?.explosion(at, e.s ?? 1);
+      this.audio?.explosion(at, e.s ?? 1);
       this.shakeFor(at, e.s ?? 1);
     }
   }
 
   // ------------------------------------------------------------------ frame
+
+  /** What the race audio view reads of this session (the projectiles in flight: the weapons offline, the replica's visuals online). */
+  private audioHost(): RaceAudioHost {
+    const replica = !!this.replica;
+    const visuals = this.missileVisuals;
+    const weapons = (): Weapon[] => this.weapons;
+    return {
+      map: this.map,
+      scene: this.scene,
+      racers: this.racers,
+      viewCar: this.viewCar!,
+      replica,
+      boostPads: this.track.boostPadSpots.map((p) => ({ x: p.position.x, z: p.position.z })),
+      waypoints: this.track.waypoints,
+      heightAt: (x, z) => this.track.heightAt(x, z),
+      projectiles(out) {
+        if (replica) {
+          for (const v of visuals.values()) out.push({ key: v, kind: v.kind, x: v.position.x, y: v.position.y, z: v.position.z });
+        } else {
+          for (const w of weapons()) {
+            if (w.done || !(w instanceof Projectile)) continue;
+            out.push({ key: w, kind: w.kind, x: w.position.x, y: w.position.y, z: w.position.z });
+          }
+        }
+      },
+    };
+  }
 
   /** Called by the App's render loop: sim ticks (unless paused), visuals, render. */
   frame(dt: number): void {
@@ -1790,7 +1852,11 @@ export class RaceSession implements GameContext {
     this.post?.update(view?.speedKmh ?? 0, this.chase?.cuts ?? 0);
     if (view) this.gates?.setNext(this.raceManager.nextCheckpoint(view), this.raceManager.missed(view));
     this.gates?.update(this.time);
-    if (view) this.hud?.update(this.hudState());
+    if (view && (this.hud || this.audio)) {
+      const hs = this.hudState();
+      this.hud?.update(hs);
+      this.audio?.update(dt, hs);
+    }
     this.scene.render();
     for (const car of this.cars) car.restorePhysicsPose();
     for (const w of this.weapons) w.restoreNode?.();
@@ -1865,6 +1931,8 @@ export class RaceSession implements GameContext {
     this.carProbe = null;
     this.nightLights?.dispose();
     this.nightLights = null;
+    this.audio?.dispose();
+    this.audio = null;
     this.particles?.dispose();
     this.gunFx?.dispose();
     this.gunFx = null;

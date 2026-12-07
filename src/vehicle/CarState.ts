@@ -2,6 +2,7 @@
 // server snapshots). Plain data (JSON-safe, no Babylon objects), so it can be copied, compared and sent.
 // Lead-owned contract: Car.getState/setState must round-trip every field.
 import type { Loadout } from "../weapons/loadout";
+import type { GearboxState } from "./gearbox";
 
 export type Vec3 = [number, number, number];
 
@@ -73,6 +74,8 @@ export interface CarState {
   hitCount: number;
   /** Stuck-hint timer; absent = fresh. */
   stuck?: StuckState;
+  /** Gearbox (gear, RPM, shift); absent = fresh. */
+  gearbox?: GearboxState;
 }
 
 /** Largest position distance (m) and velocity difference (m/s) between two states: replay divergence. */

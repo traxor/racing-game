@@ -10,6 +10,7 @@ import { runCarScenarios } from "./carScenarios";
 import { runHandlingScenarios } from "./handlingScenarios";
 import { runRampScenarios } from "./rampScenarios";
 import { runStuckScenarios } from "./stuckScenarios";
+import { runGearboxScenarios } from "./gearboxScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runWeaponScenarios } from "./weaponScenarios";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
@@ -59,6 +60,8 @@ export async function runHeadless(opts: {
   results.push(...(await runRampScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Stuck hint and manual reset ("stuck:").
   results.push(...(await runStuckScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
+  // Automatic gearbox on a real car ("gearbox:").
+  results.push(...(await runGearboxScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Weapons: the missile family against parked cars ("weapons:").
   results.push(...(await runWeaponScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // AI bots: a lone bot per class x map and difficulty against the limit autopilot ("ai:").

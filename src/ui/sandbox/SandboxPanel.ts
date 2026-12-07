@@ -500,7 +500,7 @@ export class SandboxPanel {
           ? `  FL ${Math.round(d.fl)} FR ${Math.round(d.fr)} RL ${Math.round(d.rl)} RR ${Math.round(d.rr)} F ${Math.round(d.front)} R ${Math.round(d.rear)} E ${Math.round(d.engine)}`
           : "";
         stats.textContent = s
-          ? `${Math.round(s.health)} hp  ${Math.round(s.speedKmh)} km/h${s.wrecked ? "  wrecked" : ""}${dm}`
+          ? `${Math.round(s.health)} hp  ${Math.round(s.speedKmh)} km/h  gear ${s.gear < 0 ? "R" : s.gear === 0 ? "N" : s.gear} ${Math.round(s.rpm)} rpm${s.wrecked ? "  wrecked" : ""}${dm}`
           : "";
       });
       list.append(li);

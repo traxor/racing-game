@@ -85,6 +85,9 @@ export class MenuUi {
   private lobbyBotDifficulty: BotDifficulty = "medium";
   /** Host: the bot count last asked for, until the lobby echoes it (clicks can outrun the server's reply). */
   private lobbyBotTarget: number | null = null;
+  /** Lobby sounds: the player count and readiness of the last render (-1 outside a lobby). */
+  private lobbyCount = -1;
+  private lobbyEnough = false;
   private mpView: "tiles" | "connect" = "tiles";
   private readonly online = loadOnlinePrefs();
   private connecting = false;
@@ -116,10 +119,55 @@ export class MenuUi {
     document.title = GAME_TITLE.replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => a + b.toLowerCase());
     window.addEventListener("keydown", this.onKeyDown, true);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
+    this.wireSounds();
     app.onStateChange((s) => this.render(s, s.kind === "lobby" && this.screenKey === "lobby"));
     app.onLoadProgress((p) => this.showLoadProgress(p.label, p.fraction));
     this.render(app.state);
     this.rafId = requestAnimationFrame(this.padLoop);
+  }
+
+  /** Menu sounds: one delegated set of listeners on the root (hover, click, slider ticks); the garage and lobby call `sound` directly. */
+  private wireSounds(): void {
+    const audio = this.app.audio;
+    if (!audio) return;
+    let lastHover = 0;
+    let lastTick = 0;
+    const target = (e: Event): HTMLElement | null => (e.target instanceof Element ? e.target.closest<HTMLElement>("button, input[type=range]") : null);
+    this.root.addEventListener("pointerover", (e) => {
+      const el = target(e);
+      const from = (e as PointerEvent).relatedTarget;
+      if (!el || (from instanceof Node && el.contains(from)) || (el as HTMLButtonElement).disabled) return;
+      const now = performance.now();
+      if (now - lastHover < 45) return;
+      lastHover = now;
+      audio.ui("uiHover");
+    });
+    this.root.addEventListener("click", (e) => {
+      const el = target(e);
+      if (!el || el instanceof HTMLInputElement || (el as HTMLButtonElement).disabled) return;
+      const fid = el.dataset.fid ?? "";
+      if (fid.includes("car:") || fid.includes("paint:")) return; // the garage plays its own cues
+      if (fid === "start" || fid === "sb-offline" || fid === "sb-online" || fid.startsWith("sb:")) audio.ui("startRace");
+      else if (fid === "back") audio.ui("uiBack");
+      else audio.ui("uiSelect");
+    });
+    this.root.addEventListener("input", (e) => {
+      if (!(e.target instanceof HTMLInputElement) || e.target.type !== "range") return;
+      const now = performance.now();
+      if (now - lastTick < 40) return;
+      lastTick = now;
+      audio.ui("uiTick");
+    });
+  }
+
+  /** Garage sounds: a class change (with a rev blip of the idling engine) or a paint change. */
+  private garageSound(prevClass: string, classId: string): void {
+    const audio = this.app.audio;
+    if (!audio) return;
+    if (prevClass !== classId) {
+      audio.ui("garageClass");
+      if (this.screenKey === "menu:garage") audio.garage(classId as import("../../vehicle/CarClass").CarClassId);
+    } else audio.ui("garagePaint");
   }
 
   dispose(): void {
@@ -162,12 +210,17 @@ export class MenuUi {
       default:
         screen = null;
     }
+    if (state.kind !== "lobby") this.lobbyCount = -1;
     const key = state.kind + ("screen" in state ? `:${state.screen}` : "");
     this.screenKey = key;
     // garage: the backdrop shows the chosen car on its turntable (idempotent: a repaint or a rebuild per change)
-    if (state.kind === "menu" && state.screen === "garage")
+    if (state.kind === "menu" && state.screen === "garage") {
       this.app.menuBackdrop?.showCar?.(this.app.settings.carClass, this.app.settings.carColor);
-    else this.app.menuBackdrop?.hideCar?.();
+      this.app.audio?.garage(this.app.settings.carClass);
+    } else {
+      this.app.menuBackdrop?.hideCar?.();
+      this.app.audio?.garage(null);
+    }
     const wasVisible = this.visible;
     this.visible = screen !== null;
     this.root.hidden = !this.visible;
@@ -609,6 +662,10 @@ export class MenuUi {
       );
     }
     const enough = lobby.players.length >= MIN_PLAYERS_TO_START;
+    if (this.lobbyCount >= 0 && lobby.players.length > this.lobbyCount) this.app.audio?.ui("lobbyJoin");
+    if (this.lobbyCount >= 0 && enough && !this.lobbyEnough) this.app.audio?.ui("lobbyReady");
+    this.lobbyCount = lobby.players.length;
+    this.lobbyEnough = enough;
     let foot: HTMLElement;
     if (isHost) {
       foot = this.bigButton("Start Race", () => this.app.startOnline(), {
@@ -647,7 +704,10 @@ export class MenuUi {
                 classId: me?.carClass ?? this.app.settings.carClass,
                 color: me?.color ?? this.app.settings.carColor,
                 compact: true,
-                onChange: (classId, color) => this.app.setOnlineCar(classId, color),
+                onChange: (classId, color) => {
+                  this.garageSound(me?.carClass ?? this.app.settings.carClass, classId);
+                  this.app.setOnlineCar(classId, color);
+                },
               }),
             ),
         h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
@@ -797,6 +857,7 @@ export class MenuUi {
         classId: carClass,
         color: carColor,
         onChange: (classId, color) => {
+          this.garageSound(this.app.settings.carClass, classId);
           this.app.updateSettings({ carClass: classId, carColor: color });
           this.rerender();
         },

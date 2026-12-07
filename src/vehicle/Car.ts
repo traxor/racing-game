@@ -26,6 +26,7 @@ import {
   CAR_FLAG_FIRING,
   CAR_FLAG_OVERHEAT,
   CAR_FLAG_STUCK,
+  CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
   decodeLoadout,
 } from "../net/protocol";
@@ -36,9 +37,11 @@ import type { Loadout, MountedItem } from "../weapons/loadout";
 import { isRam, ramSplit } from "../weapons/ram";
 import type { NetCar } from "../net/protocol";
 import { RaycastVehicle } from "./RaycastVehicle";
-import { resolveCarSpec, suspensionFullLength } from "./CarClass";
+import { gearboxSpecOf, resolveCarSpec, suspensionFullLength } from "./CarClass";
 import type { CarClassId, CarSpec } from "./CarClass";
 import type { CarState } from "./CarState";
+import { newGearbox, stepGearbox } from "./gearbox";
+import type { GearboxSpec, GearboxState } from "./gearbox";
 import type { HitKind, HitSpec } from "./Damage";
 import { CarHealth, PART_COUNT, PART_MAX, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
@@ -96,6 +99,11 @@ export function waterDepthAt(waterLevel: number, ground: number, rootY: number, 
   return Math.max(0, waterLevel - Math.max(ground, lowest));
 }
 
+/** Smallest crash size (m/s per tick) that bumps `Car.impactSeq`; the damage threshold is TUNING.damage.impactThreshold (5). */
+const AUDIO_IMPACT_DV = 2.5;
+/** Seconds a contact keeps `Car.inContact` true. */
+const SCRAPE_HOLD_S = 0.15;
+
 export class Car {
   readonly name: string;
   readonly role: "racer" | "dummy";
@@ -137,6 +145,12 @@ export class Car {
 
   /** Resolved class spec: every per-car number (handling, size, damage) comes from here. */
   readonly spec: CarSpec;
+  /** Gearbox numbers of the class (HUD and engine sound read the redline / limiter from here). */
+  readonly gearboxSpec: GearboxSpec;
+  /** Automatic gearbox: a view of the drivetrain (gear, RPM, shifts); never feeds back into the physics. */
+  private readonly gb: GearboxState = newGearbox();
+  /** Throttle of the last tick (online replicas: the server's CAR_FLAG_THROTTLE as 1 / 0). */
+  throttle = 0;
   /** Health state (src/vehicle/Damage.ts). */
   readonly hp: CarHealth;
   /** Where this car respawns by default (dummies; the player respawns at a checkpoint). */
@@ -156,6 +170,14 @@ export class Car {
   /** The car the strongest contact of this tick struck, or null (wall, scenery, ground). */
   private contactCar: Car | null = null;
   private collisionObserver: Observer<IPhysicsCollisionEvent> | null = null;
+  /**
+   * Presentation read-outs for the audio view (never read by the sim): `impactSeq` counts ticks whose crash size
+   * (`impactDv`) reached AUDIO_IMPACT_DV, `lastImpactDv` is the latest such size, `scrapeLeft` the seconds a chassis
+   * contact (wall, scenery, another car) was last felt (refreshed on every contact event).
+   */
+  impactSeq = 0;
+  lastImpactDv = 0;
+  private scrapeLeft = 0;
 
   /** Render-only pose between the previous and current tick (= the tick pose headless / in replica mode). */
   readonly renderPosition = new Vector3();
@@ -196,6 +218,7 @@ export class Car {
     this.spot = opts.spot;
     this.env = opts.env ?? null;
     this.spec = resolveCarSpec(opts.carClass);
+    this.gearboxSpec = gearboxSpecOf(this.spec);
     this.mounts = mountPoints(this.spec);
     this.hp = new CarHealth(this.spec.damage, this.spec.air);
     this.hp.absorb = (angle, hp) => loadoutAbsorb(this.loadout, angle, hp, (slot, broke) => this.pushShieldEvent(slot, broke ? "break" : "hit"));
@@ -305,6 +328,53 @@ export class Car {
   }
   get drifting(): boolean {
     return this.vehicle.drifting;
+  }
+  /** Gear: -1 reverse, 0 neutral, 1..n. */
+  get gear(): number {
+    return this.gb.gear;
+  }
+  get rpm(): number {
+    return this.gb.rpm;
+  }
+  /** Smoothed throttle 0..1 (0 when wrecked). */
+  get engineLoad(): number {
+    return this.gb.load;
+  }
+  /** Increments at the start of every gear shift. */
+  get shiftSeq(): number {
+    return this.gb.shiftSeq;
+  }
+  get shiftDir(): -1 | 0 | 1 {
+    return this.gb.shiftDir;
+  }
+  get shifting(): boolean {
+    return this.gb.shiftLeft > 0;
+  }
+  /** A chassis contact was felt within the last ~0.15 s (audio: metal scrape while it slides along a wall). */
+  get inContact(): boolean {
+    return this.scrapeLeft > 0;
+  }
+  /** Bouncing on the rev limiter. */
+  get onLimiter(): boolean {
+    return this.gb.limiter;
+  }
+  private stepGears(dt: number, throttle: number, brake: number): void {
+    const fwd = this.forwardSpeed;
+    stepGearbox(
+      this.gb,
+      {
+        fwdSpeed: fwd,
+        latSpeed: this.lateralSpeed,
+        throttle,
+        brake,
+        grounded: this.vehicle.wheelsGrounded > 0,
+        drifting: this.vehicle.drifting,
+        wrecked: this.hp.wrecked,
+        reversing: fwd < -0.5 && brake > 0.05,
+      },
+      this.gearboxSpec,
+      dt,
+    );
   }
   /** Per-wheel state (index 0,1 = front, 2,3 = rear; even = left). */
   get wheelStates(): readonly { grounded: boolean; offRoad: boolean }[] {
@@ -430,7 +500,11 @@ export class Car {
     this.hp.skipImpact = Math.max(this.hp.skipImpact, ticks);
   }
 
-  update(dt: number, input: InputState): void {
+  /**
+   * One tick. `engineThrottle` (optional) is what the gearbox sees as the throttle instead of `input.throttle`: the
+   * countdown grid hold feeds the physics both pedals, while the engine should only rev when the driver asks for it.
+   */
+  update(dt: number, input: InputState, engineThrottle?: number): void {
     if (this.hp.wrecked) input = NEUTRAL_INPUT;
     else if (this.waterDepth > 0) {
       // bogged down: the engine fades out with depth, and the water drags the car to a halt
@@ -448,6 +522,8 @@ export class Car {
     this.vehicle.airAssist = this.hp.knockLeft <= 0; // a missile tumble is not levelled out
     this.vehicle.update(dt, input, this.mods, this.oil);
     this.braking = input.brake > 0.05;
+    this.throttle = engineThrottle ?? input.throttle;
+    this.stepGears(dt, this.throttle, input.brake);
     if (this.vehicle.flippedTime > this.spec.flipRecoverTime) this.recoverUpright();
   }
 
@@ -513,8 +589,14 @@ export class Car {
     this.captureRenderTick(false);
     const hp = this.hp;
     const veh = this.vehicle;
+    const dv = impactDv(this.prevVel, this.velocity, this.dvTmp);
+    if (dv >= AUDIO_IMPACT_DV && hp.skipImpact === 0) {
+      this.impactSeq++;
+      this.lastImpactDv = dv;
+    }
+    this.scrapeLeft = this.contactImpulse > 0 ? SCRAPE_HOLD_S : Math.max(0, this.scrapeLeft - dt);
     hp.impact(
-      impactDv(this.prevVel, this.velocity, this.dvTmp),
+      dv,
       () => this.hitFrom(),
       (loss, from) => this.ram(loss, from),
       veh.wheelsGrounded === 0 || veh.wheelsOffRoad > 0,
@@ -602,6 +684,7 @@ export class Car {
     this.slipAngle = slipOf(this.forwardSpeed, this.lateralSpeed);
     this.updateWaterDepth();
     this.braking = (s.f & CAR_FLAG_BRAKING) !== 0;
+    this.throttle = (s.f & CAR_FLAG_THROTTLE) !== 0 ? 1 : 0;
     this.vehicle.boostTimeLeft = s.f & CAR_FLAG_BOOSTING ? 1 : 0;
     this.vehicle.drifting = (s.f & CAR_FLAG_DRIFTING) !== 0;
     this.hp.health = s.hp;
@@ -635,6 +718,7 @@ export class Car {
     if (this.loadout.roof?.id === "gatling") this.loadout.roof.heat = (s.gh ?? 0) / 100;
     else resetGun(g);
     this.vehicle.probe(s.st);
+    this.stepGears(dt, this.throttle, this.braking ? 1 : 0);
     this.syncRenderFields();
   }
 
@@ -813,6 +897,8 @@ export class Car {
     this.body.setLinearVelocity(pose.forward.scale(speedMs));
     this.body.setAngularVelocity(Vector3.Zero());
     this.vehicle.resetState();
+    Object.assign(this.gb, newGearbox());
+    this.throttle = 0;
     this.stuck.reset();
     this.cache();
     this.resetRenderHistory();
@@ -838,6 +924,7 @@ export class Car {
       loadout: cloneLoadout(this.loadout),
       hitCount: this.hitCount,
       stuck: this.stuck.snapshot(),
+      gearbox: { ...this.gb },
     };
   }
 
@@ -861,6 +948,7 @@ export class Car {
     this.loadout = cloneLoadout(s.loadout);
     this.hitCount = s.hitCount;
     this.stuck.restore(s.stuck);
+    Object.assign(this.gb, s.gearbox ?? newGearbox());
     this.cache();
     this.resetRenderHistory();
     this.prevVel.set(s.prevVel[0], s.prevVel[1], s.prevVel[2]);

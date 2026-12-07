@@ -1,6 +1,7 @@
 // App: owns the engine render loop, the AppState machine (pure reducer in appStateMachine.ts),
 // user settings and the window.__game debug wiring. One RaceSession exists at a time.
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import type { AppAudio, AppAudioStats } from "../audio/AppAudio";
 import { formatResults, runScenarios } from "../debug/scenarios";
 import { benchmark, passTimes } from "../debug/benchmark";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
@@ -61,6 +62,8 @@ export interface AppOptions {
   autostart?: boolean;
   /** Boot straight into the debug sandbox (?sandbox, ?sandbox=<name>). */
   sandbox?: SandboxSetup;
+  /** Browser audio (main.ts builds it; absent with ?off=audio and in tools): volumes, menu sounds, music, race sounds. */
+  audio?: AppAudio;
 }
 
 export interface OnlineBoot {
@@ -133,6 +136,8 @@ export type GameWindowApi = Partial<DebugApi> & {
   loadProbe?: (opts?: LoadProbeOptions) => Promise<LoadProbeReport>;
   /** Prefetcher counters: queued / active / done / failed / bytes / paused (src/assets/Prefetcher.ts). */
   prefetchStats?: () => PrefetchStats;
+  /** Audio system counters (context state, voices, buffers, engine voices, music); null with ?off=audio. */
+  audioStats?: () => AppAudioStats | null;
 };
 
 const fallbackStore = memoryStore();
@@ -156,6 +161,8 @@ export class App {
 
   private _state: AppState = { kind: "boot" };
   private _settings: UserSettings;
+  /** Browser audio; null with ?off=audio (every use is optional). */
+  readonly audio: AppAudio | null;
   private readonly frameClock = new FrameClock();
   private _session: RaceSession | null = null;
   /** Phases, progress and long tasks of the latest race load (the loading screen listens via onLoadProgress). */
@@ -196,6 +203,7 @@ export class App {
     this.engine = opts.engine;
     this.canvas = opts.canvas;
     this.offFlags = opts.offFlags ?? [];
+    this.audio = opts.audio ?? null;
     this.racersOpt = opts.racers;
     this.lagOpts = opts.lag;
     this.autodrive = opts.autodrive ?? false;
@@ -414,6 +422,7 @@ export class App {
     } else if (wasMenu) {
       this.prefetcher.pause();
     }
+    this.audio?.onAppState(next);
     console.info("[App] state:", next.kind, "screen" in next ? next.screen : "");
     for (const cb of [...this.listeners]) cb(next);
   }
@@ -486,6 +495,7 @@ export class App {
         // parked dummy cars are test targets: only the sandbox (its Dummies switch) puts them in a race
         dummies: sandboxOpts?.dummies ?? false,
         assets,
+        audio: this.audio ?? undefined,
       });
     } catch (e) {
       if (token === this.raceToken) {
@@ -798,6 +808,7 @@ export class App {
         laps: setup.laps,
         assets,
         replica: net,
+        audio: this.audio ?? undefined,
       });
     } catch (e) {
       if (token === this.raceToken && this._net === net) this.handleDisconnect("Could not load the race.");
@@ -865,6 +876,7 @@ export class App {
   updateSettings(patch: Partial<UserSettings>): void {
     this._settings = { ...this._settings, ...patch, version: DEFAULT_SETTINGS.version };
     saveSettings(this._settings);
+    if ("audio" in patch) this.audio?.setVolumes(this._settings.audio);
     for (const cb of [...this.settingsListeners]) cb(this._settings);
     if ("graphicsPreset" in patch || "graphicsOverrides" in patch) this.scheduleGraphicsApply();
   }
@@ -909,6 +921,10 @@ export class App {
       loadProfile: (): LoadReport => this.loadProfiler.report(),
       loadProbe: (opts?: LoadProbeOptions): Promise<LoadProbeReport> => runLoadProbe(this, opts),
       prefetchStats: (): PrefetchStats => this.prefetcher.stats(),
+      audioStats: (): AppAudioStats | null => {
+        const st = this.audio?.stats() ?? null;
+        return st && this._session?.audio ? Object.assign(st, { race: this._session.audio.stats() }) : st;
+      },
     };
     const api: GameWindowApi = session
       ? Object.assign(session.debug, loadTools, {

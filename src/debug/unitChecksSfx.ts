@@ -1,0 +1,223 @@
+// Unit suites: the procedural effect recipes (finite, non-silent, no clipping, no clicks at the edges, loops seamless,
+// deterministic, render budget), the voice policy, the ambience detail scheduler and the small audio maths.
+import { SAMPLE_RATE, levels, seamJump } from "../audio/dsp";
+import { dopplerRatio } from "../audio/Listener";
+import { volumeToGain } from "../audio/AudioSystem";
+import { emitterFade } from "../audio/ambience/AmbiencePlayer";
+import { DetailScheduler } from "../audio/ambience/detailScheduler";
+import { ambienceThemeForMap, EMITTER_CUE, THEME_BED, THEME_DETAILS } from "../audio/ambience/themes";
+import type { AmbienceTheme } from "../audio/ambience/themes";
+import { CUES, SFX_CUE_IDS, cueSeed, renderCue } from "../audio/sfx/cues";
+import { chooseVoice, distanceCutoff, estimateLoudness } from "../audio/sfx/voicePolicy";
+import type { VoiceInfo } from "../audio/sfx/voicePolicy";
+import { ALL_MAPS } from "../maps";
+import type { UnitSuite } from "./unitChecks";
+import type { UnitRecorder } from "./unitRecorder";
+
+const light = SFX_CUE_IDS.filter((id) => !CUES[id].heavy);
+
+function rmsOf(x: Float32Array, from: number, to: number): number {
+  let s = 0;
+  const a = Math.max(0, Math.round(from));
+  const b = Math.min(x.length, Math.round(to));
+  for (let i = a; i < b; i++) s += x[i]! * x[i]!;
+  return Math.sqrt(s / Math.max(1, b - a));
+}
+
+function recipeChecks(r: UnitRecorder): void {
+  const bad: string[] = [];
+  const clip: string[] = [];
+  const silent: string[] = [];
+  const dc: string[] = [];
+  const edge: string[] = [];
+  const tail: string[] = [];
+  const seam: string[] = [];
+  const long: string[] = [];
+  let variants = 0;
+  const t0 = performance.now();
+  const rendered = new Map<string, Float32Array[]>();
+  for (const id of light) {
+    for (let v = 0; v < CUES[id].variants; v++) {
+      const chans = renderCue(id, v);
+      variants++;
+      if (v === 0) rendered.set(id, chans);
+      for (const x of chans) {
+        const lv = levels(x);
+        if (!lv.finite) bad.push(`${id}#${v}`);
+        if (lv.peak > 0.98) clip.push(`${id}#${v}:${lv.peak.toFixed(2)}`);
+        if (lv.rms < 0.005) silent.push(`${id}#${v}`);
+        let mean = 0;
+        for (let i = 0; i < x.length; i++) mean += x[i]!;
+        mean /= x.length;
+        if (Math.abs(mean) > 0.01) dc.push(`${id}#${v}:${mean.toFixed(3)}`);
+        if (!CUES[id].loop) {
+          if (Math.abs(x[0]!) > 0.02 || Math.abs(x[x.length - 1]!) > 0.02) edge.push(`${id}#${v}`);
+          // the last 40 ms (a quarter of a short cue) must be quiet; spin-up deliberately ends on a sustained whine
+          const nTail = Math.round(Math.min(0.04, (0.25 * x.length) / SAMPLE_RATE) * SAMPLE_RATE);
+          if (id !== "gatlingSpinUp" && rmsOf(x, x.length - nTail, x.length) > 0.03 * lv.peak + 0.002) tail.push(`${id}#${v}`);
+        } else {
+          const sj = seamJump(x);
+          if (sj.seam > Math.max(sj.maxInside, 0.05)) seam.push(`${id}#${v}:${sj.seam.toFixed(3)}>${sj.maxInside.toFixed(3)}`);
+        }
+        if (x.length / SAMPLE_RATE > 8) long.push(id);
+      }
+    }
+  }
+  const ms = performance.now() - t0;
+  r.eq("every effect recipe renders finite audio", bad, []);
+  r.eq("no effect clips (peak <= 0.98)", clip, []);
+  r.eq("no effect is silent", silent, []);
+  r.eq("no effect has a DC offset", dc, []);
+  r.eq("one-shots start and end at zero (no clicks)", edge, []);
+  r.eq("one-shot tails decay to silence", tail, []);
+  r.eq("loops are seamless (seam jump <= in-buffer jump)", seam, []);
+  r.eq("non-heavy cues stay under 8 s", long, []);
+  // the browser renders cues lazily in time slices (SfxPlayer.preload), so this is a total-cost guard, not a frame budget
+  r.ok(`all ${light.length} cues x ${variants} variants render in under 2000 ms`, ms < 2000, `${ms.toFixed(0)} ms`, "< 2000 ms");
+
+  // determinism and variation
+  const again = renderCue("explosionMedium", 0)[0]!;
+  const first = rendered.get("explosionMedium")![0]!;
+  let same = again.length === first.length;
+  for (let i = 0; same && i < first.length; i++) if (again[i] !== first[i]) same = false;
+  r.ok("same seed renders the same samples", same);
+  const other = renderCue("explosionMedium", 1)[0]!;
+  let differs = false;
+  for (let i = 0; i < Math.min(other.length, first.length); i++) if (other[i] !== first[i]) { differs = true; break; }
+  r.ok("variants differ", differs);
+  r.ok("cueSeed differs per id and variant", cueSeed("a", 0) !== cueSeed("b", 0) && cueSeed("a", 0) !== cueSeed("a", 1));
+
+  // shape checks
+  const ex = rendered.get("explosionBig")![0]!;
+  const win = (a: number, b: number): number => rmsOf(ex, Math.round(a * SAMPLE_RATE), Math.round(b * SAMPLE_RATE));
+  r.ok("explosion: loudest in the first 150 ms, then decays", win(0, 0.15) > win(0.5, 0.65) && win(0.5, 0.65) > win(2.0, 2.15), `${win(0, 0.15).toFixed(3)} / ${win(0.5, 0.65).toFixed(3)} / ${win(2, 2.15).toFixed(3)}`);
+  const far = renderCue("explosionBigFar", 0)[0]!;
+  const near = rendered.get("explosionBig")![0]!;
+  const hf = (x: Float32Array): number => {
+    let d = 0, s = 0;
+    for (let i = 1; i < x.length; i++) { d += (x[i]! - x[i - 1]!) ** 2; s += x[i]! ** 2; }
+    return d / Math.max(1e-9, s);
+  };
+  r.ok("distant explosion has less top end than the near one", hf(far) < hf(near) * 0.5, `${hf(far).toFixed(4)} vs ${hf(near).toFixed(4)}`);
+  const g = rendered.get("gatlingSpinUp")![0]!;
+  r.ok("gatling spin-up gets louder (last third > first third)", rmsOf(g, g.length * 0.66, g.length) > rmsOf(g, 0, g.length * 0.33));
+  const wk = rendered.get("missileWarning")![0]!;
+  r.ok("missile warning pulses (four beeps: energy gaps between them)", rmsOf(wk, 0.14 * SAMPLE_RATE, 0.24 * SAMPLE_RATE) < rmsOf(wk, 0, 0.12 * SAMPLE_RATE) * 0.2);
+  const ticks = [renderCue("impactSmall", 0)[0]!, renderCue("impactMedium", 0)[0]!, renderCue("impactHeavy", 0)[0]!];
+  r.ok("impacts get longer with size", ticks[0]!.length < ticks[1]!.length && ticks[1]!.length < ticks[2]!.length);
+
+  // table integrity
+  const issues: string[] = [];
+  for (const id of SFX_CUE_IDS) {
+    const c = CUES[id];
+    if (c.variants < 1 || c.variants > 4) issues.push(`${id}: variants`);
+    if (c.priority < 0 || c.priority > 10) issues.push(`${id}: priority`);
+    if (!(c.ref > 0 && c.max > c.ref)) issues.push(`${id}: distances`);
+    if (!(c.gain > 0 && c.gain <= 1.2)) issues.push(`${id}: gain`);
+    if (c.maxInstances < 1) issues.push(`${id}: instances`);
+    if (!c.spatial && c.bus === "sfx") issues.push(`${id}: flat cue on the sfx bus`);
+  }
+  r.eq("cue table is consistent", issues, []);
+  const pri = (id: keyof typeof CUES): number => CUES[id].priority;
+  r.ok("priorities: warnings > explosions > impacts > tyres > ambience", pri("missileWarning") > pri("explosionBig") && pri("explosionBig") > pri("impactMedium") && pri("impactMedium") > pri("tyreSqueal") && pri("tyreSqueal") > pri("birdTweet"));
+}
+
+function bedChecks(r: UnitRecorder): void {
+  const t0 = performance.now();
+  const chans = renderCue("bedCityNight", 0);
+  const ms = performance.now() - t0;
+  const [l, rr] = [chans[0]!, chans[1]!];
+  r.eq("bed is stereo and 24 s", [chans.length, l.length / SAMPLE_RATE], [2, 24]);
+  const lv = levels(l);
+  r.ok("bed is finite, quiet and not clipping", lv.finite && lv.peak < 0.9 && lv.rms > 0.02, `peak ${lv.peak.toFixed(2)} rms ${lv.rms.toFixed(3)}`);
+  const sj = seamJump(l);
+  r.ok("bed loops seamlessly", sj.seam <= Math.max(sj.maxInside, 0.05), `${sj.seam.toFixed(4)} vs ${sj.maxInside.toFixed(4)}`);
+  let diff = 0;
+  for (let i = 0; i < l.length; i += 97) diff += Math.abs(l[i]! - rr[i]!);
+  r.ok("bed channels are decorrelated (wide)", diff > 1, diff.toFixed(1));
+  // loop balance: first and last 3 s have a similar level (the crossfade has no dip)
+  const a = rmsOf(l, 0, 3 * SAMPLE_RATE);
+  const b = rmsOf(l, l.length - 3 * SAMPLE_RATE, l.length);
+  r.ok("bed level at the seam matches the body", Math.abs(20 * Math.log10(a / b)) < 3, `${(20 * Math.log10(a / b)).toFixed(1)} dB`);
+  r.ok("one bed channel pair renders in under 1.5 s", ms < 1500, `${ms.toFixed(0)} ms`, "< 1500 ms");
+}
+
+function mk(id: number, cue: string, priority: number, startedAt: number, loudness: number, endsAt = Infinity): VoiceInfo {
+  return { id, cue, priority, startedAt, endsAt, loudness };
+}
+
+function policyChecks(r: UnitRecorder): void {
+  const req = (cue: string, priority: number, loudness = 0.5, maxInstances = 4, cooldown = 0) => ({ cue, priority, loudness, maxInstances, cooldown });
+  r.eq("free pool plays without stealing", chooseVoice([mk(1, "a", 5, 0, 0.5)], req("b", 5), 1, -1e9, 4), { action: "play", steal: null, reason: "free" });
+  r.eq("cooldown drops a repeat", chooseVoice([], req("a", 5, 0.5, 4, 0.1), 1.05, 1.0, 4), { action: "drop", reason: "cooldown" });
+  r.eq("cooldown allows after the gap", chooseVoice([], req("a", 5, 0.5, 4, 0.1), 1.2, 1.0, 4), { action: "play", steal: null, reason: "free" });
+  const three = [mk(1, "a", 5, 0, 0.4), mk(2, "a", 5, 0.5, 0.4), mk(3, "a", 5, 1, 0.4)];
+  r.eq("instance cap replaces the oldest instance", chooseVoice(three, req("a", 5, 0.4, 3), 2, -1e9, 8), { action: "play", steal: 1, reason: "instances" });
+  r.eq("instance cap drops a much quieter retrigger", chooseVoice(three, req("a", 5, 0.01, 3), 2, -1e9, 8), { action: "drop", reason: "quiet" });
+  const full = [mk(1, "tyre", 3, 0, 0.3), mk(2, "tyre2", 3, 1, 0.1), mk(3, "expl", 9, 0.5, 0.9), mk(4, "imp", 6, 0.2, 0.2)];
+  r.eq("full pool steals the lowest priority, quietest first", chooseVoice(full, req("new", 7, 0.5), 2, -1e9, 4), { action: "play", steal: 2, reason: "priority" });
+  const same = [mk(1, "x", 3, 0, 0.3), mk(2, "y", 3, 1, 0.3), mk(3, "z", 5, 0, 0.3)];
+  r.eq("equal priority and loudness: the oldest goes", chooseVoice(same, req("new", 3, 0.3), 2, -1e9, 3), { action: "play", steal: 1, reason: "priority" });
+  r.eq("a low-priority request cannot steal a higher one", chooseVoice([mk(1, "w", 8, 0, 0.5), mk(2, "w2", 9, 0, 0.5)], req("new", 4), 2, -1e9, 2), { action: "drop", reason: "priority" });
+  r.eq("equal priority but much quieter request is dropped", chooseVoice([mk(1, "w", 5, 0, 0.9)], req("new", 5, 0.1), 2, -1e9, 1), { action: "drop", reason: "quiet" });
+  r.eq("finished-voice list shrinks the pool (caller filters), a loop never ends", mk(9, "l", 1, 0, 0.1).endsAt, Infinity);
+  r.near("loudness inside the reference distance is the gain", estimateLoudness(0.8, 3, 8), 0.8);
+  r.near("loudness falls as ref / distance", estimateLoudness(1, 40, 8), 0.2);
+  r.ok("distance lowpass falls with distance and has a floor", distanceCutoff(10) > distanceCutoff(100) && distanceCutoff(100) > distanceCutoff(300) && distanceCutoff(5000) === 1100);
+  r.eq("air = 0 disables the distance lowpass", distanceCutoff(500, 0), 20000);
+}
+
+function ambienceChecks(r: UnitRecorder): void {
+  const themes: AmbienceTheme[] = ["forest", "canyon", "cityDay", "cityNight", "test"];
+  for (const t of themes) {
+    r.ok(`theme ${t}: bed cue exists`, THEME_BED[t] in CUES);
+    r.ok(`theme ${t}: detail cues exist`, THEME_DETAILS[t].every((d) => d.cue in CUES && d.minGap > 0 && d.dist[0] < d.dist[1]));
+  }
+  r.ok("emitter cues exist", Object.values(EMITTER_CUE).every((c) => c in CUES));
+  r.eq("every map has a theme (forest, canyon, cityDay, cityNight, test)", ALL_MAPS.map((m) => [m.id, ambienceThemeForMap(m.id)]), [
+    ["test-oval", "test"], ["pinewood-ridge", "forest"], ["sunset-canyon", "canyon"], ["canal-quarter", "cityDay"], ["skyline-loop", "cityNight"], ["city-test", "cityDay"], ["city-test-night", "cityNight"],
+  ].filter(([id]) => ALL_MAPS.some((m) => m.id === id)));
+  r.eq("unknown map falls back to the test bed", ambienceThemeForMap("nope"), "test");
+
+  const run = (seed: number): string[] => {
+    const s = new DetailScheduler(THEME_DETAILS.forest, seed);
+    const ev: string[] = [];
+    for (let i = 0; i < 60 * 60 * 5; i++) {
+      for (const e of s.step(1 / 60)) ev.push(`${(i / 60).toFixed(2)}:${e.spec.cue}:${e.azimuth.toFixed(2)}:${e.distance.toFixed(0)}`);
+    }
+    return ev;
+  };
+  const a = run(5);
+  r.eq("detail scheduler is deterministic per seed", a, run(5));
+  r.ok("detail scheduler differs between seeds", a.join() !== run(6).join());
+  const times = a.map((e) => Number(e.split(":")[0]));
+  const gaps = times.slice(1).map((t, i) => t - times[i]!);
+  r.ok("details never fire closer than the global gap", gaps.every((g) => g >= 1.4), `min ${Math.min(...gaps).toFixed(2)} s`);
+  r.range("forest: a few details a minute over five minutes", a.length, 20, 160);
+  const e = (d: number): number => emitterFade(d, 100);
+  r.ok("emitter fade: 1 near, 0 at range, monotone", e(10) === 1 && e(100) === 0 && e(60) > e(80) && e(80) > e(95));
+}
+
+function mathChecks(r: UnitRecorder): void {
+  r.near("volume 0 is silent", volumeToGain(0), 0);
+  r.near("volume 1 is unity", volumeToGain(1), 1);
+  r.near("volume curve is a square law", volumeToGain(0.5), 0.25);
+  r.near("volume clamps and survives NaN", volumeToGain(NaN) + volumeToGain(7), 1);
+  const o = { x: 0, y: 0, z: 0 };
+  const src = { x: 100, y: 0, z: 0 };
+  r.near("Doppler: nothing moves, ratio 1", dopplerRatio(o, o, src, o), 1);
+  r.ok("Doppler: source approaching raises the pitch", dopplerRatio(o, o, src, { x: -30, y: 0, z: 0 }) > 1.05);
+  r.ok("Doppler: source receding lowers the pitch", dopplerRatio(o, o, src, { x: 30, y: 0, z: 0 }) < 0.95);
+  r.ok("Doppler: listener driving toward the source raises the pitch", dopplerRatio(o, { x: 30, y: 0, z: 0 }, src, o) > 1.05);
+  r.ok("Doppler is clamped", dopplerRatio(o, o, src, { x: -300, y: 0, z: 0 }) <= 1.4 && dopplerRatio(o, o, src, { x: 300, y: 0, z: 0 }) >= 0.7);
+}
+
+export function sfxSuites(): UnitSuite[] {
+  return [
+    { name: "unit: sfx recipes", run: recipeChecks },
+    { name: "unit: sfx ambience bed", run: bedChecks },
+    { name: "unit: sfx voice policy", run: policyChecks },
+    { name: "unit: sfx ambience scheduler and themes", run: ambienceChecks },
+    { name: "unit: sfx audio maths", run: mathChecks },
+  ];
+}

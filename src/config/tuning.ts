@@ -93,6 +93,23 @@ export const TUNING = {
     boostForce: 16000,
     boostMaxSpeedKmh: 250, // [spec] hard-ish cap while boosting
     boostFadeTime: 0.6,
+    // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
+    // boostMaxSpeedKmh at ~1.04 x limiter (a boost bounces on the limiter), maxSpeedKmh at ~80% of the redline.
+    gearbox: {
+      ratios: [4.46, 3.12, 2.26, 1.69, 1.29, 1.00],
+      finalDrive: 3.95,
+      reverseRatio: 3.6,
+      idleRpm: 850,
+      redlineRpm: 7200,
+      limiterRpm: 7400,
+      upshiftRpm: [4900, 6700] as [number, number], // light / full throttle
+      downshiftRpm: 2300,
+      kickdownRpm: 3400,
+      shiftTime: 0.24,
+      downshiftTime: 0.15,
+      minGearTime: 0.45,
+      launchRpm: 3600,
+    },
     // --- handling model details (package B) ---
     anchorY: -0.05, // suspension ray origin height in chassis space
     chassisCenterY: -0.2, // collision box centre in chassis space (close to the CoM so wall hits do not tip the car)
@@ -302,6 +319,23 @@ export const TUNING = {
       offRoad: { gripFactor: 0.75, maxSpeedKmh: 115 },
       boostForce: 20000,
       boostMaxSpeedKmh: 236,
+      // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
+      // boostMaxSpeedKmh at ~1.04 x limiter (a boost bounces on the limiter), maxSpeedKmh at ~80% of the redline.
+      gearbox: {
+        ratios: [3.04, 2.08, 1.51, 1.13, 0.86],
+        finalDrive: 4.57,
+        reverseRatio: 3.4,
+        idleRpm: 700,
+        redlineRpm: 6200,
+        limiterRpm: 6400,
+        upshiftRpm: [4100, 5700] as [number, number], // light / full throttle
+        downshiftRpm: 1900,
+        kickdownRpm: 2800,
+        shiftTime: 0.28,
+        downshiftTime: 0.15,
+        minGearTime: 0.5,
+        launchRpm: 3000,
+      },
       damage: { maxHealth: 112, armor: 0.9, partResist: 0.75 },
     },
     // Wasp: light and agile. Best grip, steering, launch and off-road pace; low top speed and weak boost, soft on
@@ -343,6 +377,23 @@ export const TUNING = {
       offRoad: { gripFactor: 0.82, maxSpeedKmh: 125 },
       boostForce: 13500,
       boostMaxSpeedKmh: 238,
+      // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
+      // boostMaxSpeedKmh at ~1.04 x limiter (a boost bounces on the limiter), maxSpeedKmh at ~80% of the redline.
+      gearbox: {
+        ratios: [4.30, 3.03, 2.21, 1.66, 1.28, 1.00],
+        finalDrive: 4.74,
+        reverseRatio: 3.6,
+        idleRpm: 1000,
+        redlineRpm: 8800,
+        limiterRpm: 9000,
+        upshiftRpm: [5900, 8100] as [number, number], // light / full throttle
+        downshiftRpm: 2900,
+        kickdownRpm: 4200,
+        shiftTime: 0.22,
+        downshiftTime: 0.15,
+        minGearTime: 0.4,
+        launchRpm: 4400,
+      },
       damage: { maxHealth: 84, armor: 0.88, partResist: 1.1 },
     },
     // Lance: fast and fragile. Highest top speed and boost speed, strong downforce, poor off-road; low health,
@@ -383,6 +434,23 @@ export const TUNING = {
       offRoad: { gripFactor: 0.6, maxSpeedKmh: 95 },
       boostForce: 15000,
       boostMaxSpeedKmh: 266,
+      // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
+      // boostMaxSpeedKmh at ~1.04 x limiter (a boost bounces on the limiter), maxSpeedKmh at ~80% of the redline.
+      gearbox: {
+        ratios: [4.67, 3.36, 2.49, 1.89, 1.45, 1.13, 0.88],
+        finalDrive: 5.39,
+        reverseRatio: 3.6,
+        idleRpm: 1100,
+        redlineRpm: 9000,
+        limiterRpm: 9200,
+        upshiftRpm: [6000, 8300] as [number, number], // light / full throttle
+        downshiftRpm: 3200,
+        kickdownRpm: 4400,
+        shiftTime: 0.18,
+        downshiftTime: 0.12,
+        minGearTime: 0.35,
+        launchRpm: 4800,
+      },
       damage: { maxHealth: 103, armor: 1.05, partResist: 1.0 },
     },
   },

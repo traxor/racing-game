@@ -170,7 +170,6 @@ function audioTab(ctx: SettingsCtx): HTMLElement {
   return h(
     "div",
     { class: "group" },
-    h("p", { class: "hint hint--top" }, "Placeholder: there is no audio in the game yet. These levels are stored for later and have no effect."),
     s("master", "Master volume"),
     s("music", "Music"),
     s("effects", "Effects"),

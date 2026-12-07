@@ -76,6 +76,8 @@ function carSnapshot(c: Car): CarSnapshot {
     name: c.name,
     pos: [c.position.x, c.position.y, c.position.z],
     speedKmh: c.speedKmh,
+    gear: c.gear,
+    rpm: c.rpm,
     forwardSpeed: c.forwardSpeed,
     lateralSpeed: c.lateralSpeed,
     heading: c.heading,

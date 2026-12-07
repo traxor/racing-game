@@ -2,6 +2,7 @@
 // TUNING.carClasses overrides some of them (plus its own damage numbers). Gameplay code reads `car.spec`, never TUNING.car.
 import { TUNING } from "../config/tuning";
 import type { Tuning } from "../config/tuning";
+import type { GearboxSpec } from "./gearbox";
 
 export const CAR_CLASSES = ["striker", "bulwark", "wasp", "lance"] as const;
 export type CarClassId = (typeof CAR_CLASSES)[number];
@@ -52,7 +53,9 @@ export function overrideProblems(base: unknown, over: unknown, path = ""): strin
     if (!(k in base)) out.push(`${p}: unknown key`);
     else {
       const b = base[k];
-      const kind = (x: unknown): string => (Array.isArray(x) ? `array${x.length}` : x === null ? "null" : typeof x);
+      // gearbox.ratios: a class has as many gears as it likes
+      const kind = (x: unknown): string =>
+        Array.isArray(x) ? (p === "gearbox.ratios" ? "array" : `array${x.length}`) : x === null ? "null" : typeof x;
       if (kind(b) !== kind(v)) out.push(`${p}: ${kind(v)} instead of ${kind(b)}`);
       else out.push(...overrideProblems(b, v, p));
     }
@@ -92,4 +95,16 @@ export function resolveCarSpec(id: CarClassId = DEFAULT_CAR_CLASS): CarSpec {
 /** Full droop length of the suspension, anchor to wheel centre. */
 export function suspensionFullLength(spec: CarSpec): number {
   return spec.suspensionRest + spec.suspensionTravel;
+}
+
+const gearboxCache = new WeakMap<CarSpec, GearboxSpec>();
+
+/** The gearbox numbers of a class with its wheel radius (one cached instance per resolved spec). */
+export function gearboxSpecOf(spec: CarSpec): GearboxSpec {
+  let g = gearboxCache.get(spec);
+  if (!g) {
+    g = { ...spec.gearbox, wheelRadius: spec.wheelRadius };
+    gearboxCache.set(spec, g);
+  }
+  return g;
 }

@@ -52,6 +52,11 @@ import { loadSuite } from "./unitChecksLoad";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
 import { hudSuites } from "./unitChecksHud";
+import { musicSuites } from "./unitChecksMusic";
+import { sfxSuites } from "./unitChecksSfx";
+import { engineAudioSuites } from "./unitChecksEngineAudio";
+import { gearboxSuites } from "./unitChecksGearbox";
+import { raceAudioSuites } from "./unitChecksRaceAudio";
 import { weaponsSuites } from "./unitChecksWeapons";
 import { UnitRecorder } from "./unitRecorder";
 
@@ -963,6 +968,11 @@ export function unitSuites(): UnitSuite[] {
     ...mapSuites(),
     ...citySuites(),
     ...hudSuites(),
+    ...musicSuites(),
+    ...sfxSuites(),
+    ...engineAudioSuites(),
+    ...gearboxSuites(),
+    ...raceAudioSuites(),
   ];
 }
 
