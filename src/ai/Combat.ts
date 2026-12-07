@@ -32,7 +32,7 @@ import type { TrackLayout } from "../track/TrackLayout";
 import { resolveCarSpec } from "../vehicle/CarClass";
 import type { Car } from "../vehicle/Car";
 import type { CarClassId } from "../vehicle/CarClass";
-import { canAcceptAny } from "../weapons/loadout";
+import { canAcceptAny, canFillAny, emptySlotShare } from "../weapons/loadout";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
 import { cornersOf, delayTicks } from "./HumanModel";
@@ -297,7 +297,12 @@ export class Combat {
     const held = car.loadout.roof !== null; // the Primary fire weapon
     this.intent = held ? "hold" : "none";
     this.fire(car, mem, traffic, held);
-    this.offsets(car, track, mem, traffic, canAcceptAny(car.loadout), aLatBase, dt);
+    // a box is still wanted with a full loadout (it swaps an item), but worth less of a detour; ramps for an air box only while a mount can be filled
+    const share = emptySlotShare(car.loadout);
+    const boxValue = canAcceptAny(car.loadout)
+      ? TUNING.ai.combat.fullLoadoutBoxValue + (1 - TUNING.ai.combat.fullLoadoutBoxValue) * Math.max(share, canFillAny(car.loadout) ? 0.5 : 0)
+      : 0;
+    this.offsets(car, track, mem, traffic, canFillAny(car.loadout), boxValue, aLatBase, dt);
     if (this.weave !== 0 && this.press === 0 && (this.intent as CombatIntent) !== "aim") this.intent = "dodge";
   }
 
@@ -588,6 +593,7 @@ export class Combat {
     mem: ControlMemory,
     traffic: Traffic,
     wantsBox: boolean,
+    boxValue: number,
     aLatBase: number,
     dt: number,
   ): void {
@@ -621,8 +627,8 @@ export class Combat {
       best = frac * (sp.lat - lineHere);
     };
     const wrap = (d: number): number => d - L * Math.round(d / L);
-    if (wantsBox) {
-      const detour = lerp2(C.boxDetourM, aggr);
+    if (boxValue > 0) {
+      const detour = lerp2(C.boxDetourM, aggr) * boxValue;
       for (let i = 0; i < spots.boxes.length; i++) {
         const sp = spots.boxes[i]!;
         // an air box hangs over a ramp: only the ramp reaches it (rampOffset), never a detour from the side

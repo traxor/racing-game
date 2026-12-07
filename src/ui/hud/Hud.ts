@@ -330,6 +330,9 @@ export class Hud {
   private lastFps = -1;
   /** Pickup "pop" per mount: when it ends (performance.now ms; 0 = idle). */
   private readonly popUntil = [0, 0, 0];
+  /** Per mount: the item id shown last (to spot a swap: a box replaced one item with another) and when the SWAPPED tag ends. */
+  private readonly lastItemId: (string | null)[] = [null, null, null];
+  private readonly swapUntil = [0, 0, 0];
 
   constructor(scene: Scene, opts: HudOptions) {
     const adt = AdvancedDynamicTexture.CreateFullscreenUI("hud", true, scene);
@@ -1078,6 +1081,12 @@ export class Hud {
       this.lastSlotKeys[k] = key;
       const has = m !== null;
       this.lastHas[k] = has;
+      const prevId = this.lastItemId[k]!;
+      this.lastItemId[k] = m ? m.id : null;
+      if (m !== null && prevId !== null && prevId !== m.id) {
+        this.swapUntil[k] = performance.now() + 900;
+        this.popUntil[k] = performance.now() + 260;
+      }
       promptsDirty = true;
       const icon = m ? hudIcon(m.id) : mountIcon(mounts[k]!);
       if (k === 0) {
@@ -1165,6 +1174,18 @@ export class Hud {
       const label = s.gunLocked ? "OVERHEAT" : ITEM_NAMES.gatling;
       if (label !== this.slotLabel.text) this.slotLabel.text = label;
     } else this.lastHeatPct = -1;
+
+    // SWAPPED tag: a box replaced the item on this mount; the label says so for a moment, then the slot redraws itself
+    for (let k = 0; k < 3; k++) {
+      if (this.swapUntil[k]! === 0) continue;
+      if (performance.now() >= this.swapUntil[k]!) {
+        this.swapUntil[k] = 0;
+        this.lastSlotKeys[k] = null;
+        continue;
+      }
+      const label = k === 0 ? this.slotLabel : this.miniSlots[k - 1]!.label;
+      if (label.text !== "SWAPPED") label.text = "SWAPPED";
+    }
 
     const flashes = [this.roofFlash, this.miniSlots[0]!.flash, this.miniSlots[1]!.flash];
     for (let k = 0; k < 3; k++) {

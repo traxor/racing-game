@@ -41,7 +41,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Weapons (weapons v3, complete, `docs/WEAPONS.md`):** item boxes (single boxes plus **item rows** of 3-5 across the
   road, about one row every 350-450 m on Pinewood and Canyon, `MapDefinition.itemRows`; one pass through a row gives one
   item, `TUNING.pickup.rowLockout`; all boxes draw as thin instances of one mesh) roll from a 12-item roster weighted by race position
-  (`TUNING.weapons.roll`: the leader rolls ~61% defensive, the last car ~66% offensive; shares in docs/WEAPONS.md). Cars carry
+  (`TUNING.weapons.roll`: the leader rolls ~55% defensive, the last car ~59% offensive; shares in docs/WEAPONS.md; a fresh item seed per race, the last 2 rolls are penalised, and a box can replace a mounted item: `replaceWeight` 0.5). Cars carry
   items on three visible mounts and drive them with **Primary fire** (E/F/Ctrl, pad X: roof), **Secondary fire** (Q, pad B/LB:
   rear) and **Look back** (C, pad RB, held: rear camera, roof weapons aim backward). Roof: **Seeker** (homing), **Darts** (3
   unguided rockets), **Tail-gunner** (always backward, homing), **Hornet** (6 weak homing micro-missiles), **Gatling**
@@ -49,7 +49,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   rear: **Rear guard** (both 60 HP shields over a 120 degree sector, 25 s, refreshed by the same pickup; the plate also
   rams, `weapons/ram.ts`), **Flares** and the deployables **Oil** (slick with a residual `OilyTyres` grip loss),
   **Spikes**, **Barrier** (1200 kg physics prop, `weapons/Barrier.ts`) and **Mine** (`race/GroundHazards.ts`). A full
-  loadout drives through a box. One hit entry point (`Car.applyHit`, shields intercept by sector). The HUD shows the
+  loadout still takes a box and swaps one item. One hit entry point (`Car.applyHit`, shields intercept by sector). The HUD shows the
   three mounts with SVG item icons (`ui/hud/icons/`, decoded once by `iconCache.ts`), charges/HP bars, a button
   prompt per slot plus an AIM BACK strip (`ui/hud/ButtonPrompt.ts`, `itemPrompt.ts`; keycap or Xbox/PlayStation glyph
   from the last-used device, `input/InputDevice.ts`; bindings in one table, `input/bindings.ts`) and a red MISSILE
@@ -61,7 +61,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   **loadout** (roof / front / rear mounts, `weapons/loadout.ts`; `ItemDef` in `pickups/ItemTypes.ts`, meta in
   `TUNING.weapons`): Primary fire (E/F/Ctrl, pad X) drives the roof item, Secondary fire (Q, pad B/LB) the rear item,
   Look back (C, pad RB, held) shows the rear camera and aims roof weapons backward (the missile then launches
-  backward at the nearest car in a rear cone, `weapons/locks.ts`). A full loadout drives through a box. Plan and history of the arsenal: `docs/WEAPONS.md`. Each map defines three parked dummy cars, but
+  backward at the nearest car in a rear cone, `weapons/locks.ts`). A full loadout takes a box and swaps one item. Plan and history of the arsenal: `docs/WEAPONS.md`. Each map defines three parked dummy cars, but
   they are test targets only: normal races (menu, `?map`/`?race`, online) have none; `npm run sim` scenarios (session
   default `dummies: true`) and the sandbox's Dummies switch put them in. Sessions take N racers
   (local / autopilot / AI bot / external per-tick inputs) on a two-wide start grid (order from `gridSeed`).

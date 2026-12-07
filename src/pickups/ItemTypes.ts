@@ -2,7 +2,7 @@
 // routing of the fire buttons to the mounted items.
 // An item mounts in one slot (roof / front / rear, see weapons/loadout.ts) and is driven by a button: Primary fire
 // drives the roof item, Secondary fire the rear item, "none" = passive (bumper shields). Hooks run in the sim.
-import { MOUNT_SLOTS, canAccept, consumeCharge, itemMeta } from "../weapons/loadout";
+import { MOUNT_SLOTS, addItem, consumeCharge, isShield, itemMeta, pickupFactor, pickupMode, replaceItem } from "../weapons/loadout";
 import type { Loadout, MountSlot, MountedItem } from "../weapons/loadout";
 import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
@@ -13,6 +13,7 @@ import { gatlingTick, resetGun } from "../weapons/gatling";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
 import { rollWeight } from "../weapons/rollWeights";
+import { TUNING } from "../config/tuning";
 import { pressTailgunner } from "../weapons/Tailgunner";
 
 /** Which way a press aims: "back" while Look back is held. */
@@ -132,13 +133,25 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   }),
 };
 
-/** The item the box gives `car`, or null when nothing fits (full loadout). Consumes one rng draw when it rolls. */
+/**
+ * The item the box gives `car`, or null when nothing can be given (every item capped). Rolls over the whole roster, so a
+ * full loadout still takes a box: an empty mount or a top-up has full weight, a different item in that mount
+ * TUNING.weapons.replaceWeight, the same item at its cap 0. The last two items the car rolled (`car.recentRolls`) are
+ * penalised (TUNING.weapons.repeatPenalty). Consumes one rng draw when it rolls.
+ */
 export function rollItem(ctx: GameContext, car: Car): ItemId | null {
   const pos = ctx.racePosition(car);
   let total = 0; // racers only: parked dummies take no race position
   for (const c of ctx.cars) if (c.role === "racer") total++;
   const defs = Object.values(ITEMS);
-  const weights = defs.map((d) => (canAccept(car.loadout, d.id) ? Math.max(0, d.weight(pos, total, car.loadout)) : 0));
+  const penalty = TUNING.weapons.repeatPenalty;
+  const weights = defs.map((d) => {
+    const f = pickupFactor(car.loadout, d.id);
+    if (f <= 0) return 0;
+    const recent = car.recentRolls.indexOf(d.id);
+    const rep = recent >= 0 && recent < penalty.length ? penalty[recent]! : 1;
+    return Math.max(0, d.weight(pos, total, car.loadout)) * f * rep;
+  });
   const sum = weights.reduce((a, b) => a + b, 0);
   if (sum <= 0) return null;
   let r = ctx.rng() * sum;
@@ -147,6 +160,28 @@ export function rollItem(ctx: GameContext, car: Car): ItemId | null {
     if (r < 0) return defs[i]!.id;
   }
   return defs[defs.length - 1]!.id;
+}
+
+/**
+ * Gives `car` the item a box rolled: a top-up / empty mount, or a replacement of a different item on that mount (the
+ * displaced item is gone: a gatling stops, a shield falls off as debris). Records the roll in `car.recentRolls`.
+ * false = rejected (the same item at its cap).
+ */
+export function pickUpItem(car: Car, id: ItemId): boolean {
+  const mode = pickupMode(car.loadout, id);
+  if (mode === "none") return false;
+  if (mode === "add") addItem(car.loadout, id);
+  else {
+    const slot = itemMeta(id).slot;
+    const old = replaceItem(car.loadout, id);
+    if (old !== null) {
+      if (old.id === "gatling") resetGun(car.gun);
+      if (slot !== "roof" && isShield(old)) car.expireShield(slot);
+    }
+  }
+  car.recentRolls.unshift(id);
+  if (car.recentRolls.length > TUNING.weapons.repeatPenalty.length) car.recentRolls.length = TUNING.weapons.repeatPenalty.length;
+  return true;
 }
 
 /** Held state of the item buttons on the previous tick (edge detection), kept per racer by the session. */

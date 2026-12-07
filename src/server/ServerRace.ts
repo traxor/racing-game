@@ -60,6 +60,8 @@ export interface ServerRaceOptions {
   players: readonly ServerRacePlayer[];
   /** Seed of the start-grid shuffle (sent in raceStart; the session uses it). */
   gridSeed: number;
+  /** Seed of the item-roll rng (a fresh one per race; netsim replays pass the same). */
+  rngSeed?: number;
   /** Keep a copy of the applied inputs of every tick (netsim replay). */
   recordInputs?: boolean;
   /** Debug server: keep a short per-tick pose history (poseAt) and accept applyDebug. */
@@ -122,6 +124,7 @@ export class ServerRace {
       racers,
       dummies: false,
       gridSeed: opts.gridSeed,
+      rngSeed: opts.rngSeed,
       botTimer: () => performance.now(),
     });
     session.restartRace({ countdown: true });
@@ -153,6 +156,9 @@ export class ServerRace {
     return this.opts.players.filter((p) => p.bot).length;
   }
   /** The seed of this race's start grid (random per race): an offline replay needs it to start the cars in the same slots. */
+  get rngSeed(): number | undefined {
+    return this.opts.rngSeed;
+  }
   get gridSeed(): number {
     return this.opts.gridSeed;
   }

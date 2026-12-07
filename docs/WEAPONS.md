@@ -66,8 +66,8 @@ interface Loadout { roof: MountedItem | null; front: MountedItem | null; rear: M
   `charges`, and lifecycle hooks: `onPress`, `onHold(dt)`, `onRelease`, `tick(dt)` (shields, heat), plus
   `weight(position, total, loadout)` so the roll prefers items for empty slots.
 - **Pickup rule:** the roll is weighted by race position and by which slots are empty. A box gives an item for an
-  empty slot if there is one; the same item as already mounted adds charges (capped); a full loadout
-  drives through without taking the box (as today with a held item). Max three items at once, one per slot.
+  empty slot if there is one; the same item as already mounted adds charges (capped); since v7 a different item in a mount can be
+  replaced (weight x `replaceWeight` 0.5, see "Weapons v7 step 1" below). Max three items at once, one per slot.
 - **Inputs** (`types.ts` `InputState`): `useItem` stays the field name of **Primary fire** (roof weapon; held, so
   the gatling can use the hold); add `useSecondary` = **Secondary fire** (the rear item: drop a hazard, fire flares)
   and `lookBack` (held: rear camera, and aims the roof weapon backward: Seeker launched backward, gatling rear arc).
@@ -236,16 +236,17 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
 6. **Balance and polish (done).**
    - **Roll weights** (`TUNING.weapons.roll`, `rollShares` in `weapons/rollWeights.ts`): defensive = rearguard, flares, oil,
      spikes, barrier, mine, tail-gunner; offensive = missile, hornet, gatling, darts, ramplate. Final weights (leader, last):
-     missile [0.9, 1.6], darts [1, 1], tailgunner [0.9, 0.3], hornet [0.6, 1.5], flares [1.2, 0.7], gatling [0.9, 1.3],
-     ramplate [0.6, 1.1], rearguard [1.4, 0.6], oil [1.0, 0.5], spikes [0.8, 0.4], barrier [0.5, 0.45], mine [0.5, 0.4]
-     (the shields went back up from [0.3, 0.6] / [0.7, 0.3] once the pack checks stopped depending on one seed). Share of
+     missile [1.075, 1.425], darts [1, 1], tailgunner [0.75, 0.45], hornet [0.825, 1.275], flares [1.075, 0.825],
+     gatling [1, 1.2], ramplate [0.725, 0.975], rearguard [1.2, 0.8], oil [0.875, 0.625], spikes [0.7, 0.5],
+     barrier [0.487, 0.463], mine [0.475, 0.425] (v7: every row pulled halfway toward its mean, the older rows were
+     missile [0.9, 1.6], tailgunner [0.9, 0.3], hornet [0.6, 1.5], rearguard [1.4, 0.6], ...; the shields went back up from [0.3, 0.6] / [0.7, 0.3] once the pack checks stopped depending on one seed). Share of
      rolls in an 8-car race (`unit: weapons roll shares` holds the bands):
 
      | Position | Defensive | Offensive |
      |---|---|---|
-     | Leader (1st) | 61.2% | 38.8% |
-     | Mid-pack (4th/5th) | 47.9% | 52.1% |
-     | Last (8th) | 34.0% | 66.0% |
+     | Leader (1st) | 54.6% | 45.4% |
+     | Mid-pack (4th/5th) | 48.0% | 52.0% |
+     | Last (8th) | 41.0% | 59.0% |
 
    - **Oil matters now:** radius 3.5 m (7 m across), `gripMul` 0.1, plus a per-wheel residual (`OilyTyres` in
      `race/GroundHazards.ts`, pure state: a wheel that was in the slick keeps `1 - (1 - gripMul) * level` of its grip, the level
@@ -335,8 +336,19 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
 - **Item boxes only.** Every weapon and addon is a random item from a box on the track; no garage loadout.
 - **Two item buttons:** Primary fire (roof weapon) and Secondary fire (rear item), plus Look back as the aim
   modifier for roof weapons that can fire backward.
-- **Full loadout:** a box gives nothing when all three slots hold items (the box stays up for the next car, as today). Revisit if races
-  feel item-starved.
+- **Full loadout:** (v7) a full loadout takes a box and swaps one item; the box only passes a car when every item is capped.
+
+## Weapons v7 step 1: seeds, repeats, flatter rolls, replacement
+
+- **Seed per race:** `RaceSessionOptions.rngSeed` (default `TUNING.sim.rngSeed`). The browser App passes a fresh seed per race and per
+  in-place restart (`restartInPlace(seed)`), the online server one per race (`ServerRaceOptions.rngSeed`); sim, sandbox scenarios
+  and netsim keep the constant (netsim replays pass the server race's seed).
+- **Repeat avoidance:** `Car.recentRolls` (last 2 rolls, newest first, reset on restart, kept over a respawn); weight x
+  `TUNING.weapons.repeatPenalty` [0.25, 0.6].
+- **Replacement:** `rollItem` rolls over the whole roster: empty mount or top-up weight x 1, a different item in that mount weight x
+  `TUNING.weapons.replaceWeight` (0.5), the same item at its cap 0. `pickUpItem` (`pickups/ItemTypes.ts`) adds or swaps with
+  the pure `replaceItem` (`weapons/loadout.ts`): a replaced gatling is reset, a replaced shield drops as debris (`expireShield`).
+  The HUD tags the mount SWAPPED for 0.9 s. Checks: `unit: weapons replace and repeats`, `fullLoadoutSwapsAtBox`.
 - **Own hazards:** they can hit their owner 1.5 s after the drop.
 
 ## Working notes

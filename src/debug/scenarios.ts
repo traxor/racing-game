@@ -303,14 +303,14 @@ const scenarios: Record<string, Scenario> = {
     const s2 = run(d, T.pickup.respawnTime + 0.3);
     r.equal("box respawned", s2.pickups[0].active, true);
     r.equal("item kept", gained(s2), got);
-    // A car whose mounts are all taken (roof Seeker, front Ram plate, rear Flares) does not consume the box.
+    // A car whose mounts are all taken (roof Seeker, front Ram plate, rear Flares) takes the box too: it swaps an item (weapons v7).
     d.giveItem("missile");
     d.giveItemTo(0, "ramplate");
     d.giveItemTo(0, "flares");
     d.teleport(box.pos[0], box.pos[2] - 20, 0, 25);
     d.setInput({ throttle: 0.3 });
     const s3 = run(d, 1.5);
-    r.equal("box stays active when the loadout is full", s3.pickups[0].active, true);
+    r.equal("box taken by a full loadout", s3.pickups[0].active, false);
   },
 
   // Fire a missile at the dummy ahead: it homes, hits, shoves the dummy, and is cleaned up.
@@ -406,8 +406,8 @@ const scenarios: Record<string, Scenario> = {
     r.equal("no Look back: the car behind was ignored", fwd.dummies[0].hitCount, 0);
   },
 
-  // A car that cannot take anything (all three mounts full) drives through a box: it stays up and the loadout is kept.
-  fullLoadoutSkipsBox(d, r) {
+  // A car with all three mounts full still takes a box: it swaps exactly one item for a different one (weapons v7).
+  fullLoadoutSwapsAtBox(d, r) {
     d.reset();
     const box = d.snapshot().pickups[0];
     d.giveItem("missile");
@@ -416,13 +416,15 @@ const scenarios: Record<string, Scenario> = {
     d.teleport(box.pos[0], box.pos[2] - 20, 0, 25);
     d.setInput({ throttle: 0.3 });
     const s = run(d, 1.5);
-    r.equal("box stays active", s.pickups[0].active, true);
-    r.equal("roof item kept", s.player.loadout.roof?.id ?? null, "missile");
-    r.equal("one charge", s.player.loadout.roof?.charges ?? 0, 1);
-    r.equal("front plate kept", s.player.loadout.front?.id ?? null, "ramplate");
-    r.equal("rear item kept", s.player.loadout.rear?.id ?? null, "flares");
-    r.equal("rear charges kept", s.player.loadout.rear?.charges ?? 0, 2);
-    // an empty car does take it
+    r.equal("box taken by a full loadout", s.pickups[0].active, false);
+    const l = s.player.loadout;
+    const before = { roof: "missile", front: "ramplate", rear: "flares" };
+    const changed = (["roof", "front", "rear"] as const).filter((k) => l[k]?.id !== before[k]);
+    r.equal("exactly one mount swapped", changed.length, 1);
+    r.equal("all three mounts still full", l.roof !== null && l.front !== null && l.rear !== null, true);
+    r.equal("the new item is a different one", changed.length === 1 && l[changed[0]!]!.id !== before[changed[0]!], true);
+    // an empty car takes it as well (after a reset the box is up again)
+    d.reset();
     d.giveItem(null);
     d.teleport(box.pos[0], box.pos[2] - 20, 0, 25);
     d.setInput({ throttle: 0.3 });

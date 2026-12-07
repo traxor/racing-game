@@ -544,22 +544,28 @@ export const TUNING = {
     // (src/weapons/rollWeights.ts). Leaders get more defence (Tail-gunner, Flares), the back of the pack more Seeker/Hornet.
     roll: {
       // Offensive: missile, darts, hornet, gatling, ramplate. Defensive: tailgunner, flares, rearguard, oil, spikes, barrier,
-      // mine. By design (a unit check holds the bands, docs/WEAPONS.md has the table): the leader rolls ~60% defensive, the
-      // last car ~65% offensive, mid-pack a mix.
-      missile: [0.9, 1.6],
+      // mine. By design (a unit check holds the bands, docs/WEAPONS.md has the table): the leader rolls ~55% defensive, the
+      // last car ~59% offensive, mid-pack a mix (v7: every row pulled halfway toward its mean).
+      // Weights are for an empty mount; see repeatPenalty and replaceWeight below.
+      missile: [1.075, 1.425],
       darts: [1, 1],
-      tailgunner: [0.9, 0.3],
-      hornet: [0.6, 1.5],
-      flares: [1.2, 0.7],
-      gatling: [0.9, 1.3],
-      ramplate: [0.6, 1.1], // the back of the pack: it wants to push through
-      rearguard: [1.4, 0.6], // the leader: it has the chasers behind it
+      tailgunner: [0.75, 0.45],
+      hornet: [0.825, 1.275],
+      flares: [1.075, 0.825],
+      gatling: [1, 1.2],
+      ramplate: [0.725, 0.975], // the back of the pack: it wants to push through
+      rearguard: [1.2, 0.8], // the leader: it has the chasers behind it
       // Deployables favour the leaders (they have the chasers behind them)
-      oil: [1.0, 0.5],
-      spikes: [0.8, 0.4],
-      barrier: [0.5, 0.45],
-      mine: [0.5, 0.4],
+      oil: [0.875, 0.625],
+      spikes: [0.7, 0.5],
+      barrier: [0.487, 0.463],
+      mine: [0.475, 0.425],
     },
+    // Repeat avoidance: weight multipliers for the item a car rolled last and the one before it (Car.recentRolls).
+    repeatPenalty: [0.25, 0.6],
+    // A box rolls over the whole roster: an item for a mount that holds a different item is weighted by this on top of
+    // its position weight, and replaces what is mounted (weapons/loadout.ts replaceItem).
+    replaceWeight: 0.5,
     // A shield already mounted takes a box again (refreshed to full hp and life) while its hp is below full or its life
     // is down to this fraction (a fresh, undamaged one counts as a full mount and the car drives through the box).
     shieldRefreshTtlFrac: 0.5,
@@ -886,6 +892,7 @@ export const TUNING = {
       boxRangeM: 220, // m ahead within which an active box or pad is considered (a 6 m move at 1.5 m/s takes 4 s)
       passedM: 4, // m past a box that its offset is kept (the trigger is a few metres long)
       boxDetourM: [2.5, 6.5], // m of lateral move a box is worth, at aggression 0 and 1 (the racing line sits 3-6 m off the middle on the straights, so a smaller limit would never allow a box)
+      fullLoadoutBoxValue: 0, // a box is worth this share of the detour with a full loadout (it swaps an item), up to 1 with every mount empty. 0 (the old rule: no detour, a bot still swaps when the line goes through a box): 0.1 to 0.35 made the pack-race jam and contact checks fail on some map and grid seed, one different seed per value
       boxCurvature: 0.005, // 1/m: a box in a bend tighter than this is skipped
       rowTieM: 4, // m: spots this close along the road are one item row; the box nearest the current aim wins
       padDetourM: [3, 6.5], // m of lateral move a boost pad is worth, at aggression 0 and 1

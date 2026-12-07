@@ -71,8 +71,10 @@ dummy or a wreck. Every shot is a real press (`pressTicks` ticks down, then up),
 | Flares (rear, Secondary) | a homing projectile aimed at the bot (`WorldView.mTarget`, Seekers, Tail-gunner missiles and Hornets alike) is approaching and closer than `flareRangeM` (lerp by `aggression`: easy 30 m, expert 56 m) for the reaction time; one press per `flareCooldownS` |
 
 Bumper shields (Ram plate front, Rear guard rear; phase 4) are passive: no button, no decision. The only AI effect is the
-pickup rule (`canAcceptAny`: a box is worth a detour while any of the three mounts is empty, a worn shield counts as
-refreshable), so a bot with a fresh plate and guard plus a roof item drives through boxes like a full one. Bots ram by
+pickup rule: a box is still wanted with a full loadout (it swaps one item, `TUNING.weapons.replaceWeight`), but the lateral
+detour it is worth is scaled by `fullLoadoutBoxValue` (default 0: a bot with a full loadout takes no detour, though it swaps when its line crosses a box; 0.1 to 0.35 made some pack-race jam or contact check fail, a different map and seed each time) up to 1 as the empty share of the three mounts grows (`emptySlotShare`;
+a worn shield or a top-up counts as half empty). Ramps for an air box stay conditional on a mount that can be filled
+(`canFillAny`: an empty mount, a top-up or a worn shield). Bots ram by
 accident only (the plate absorbs and moves crash damage by itself); there is no ram tactic.
 
 Easy bots are late by construction (small range, 380 ms reaction): they usually press after the missile has passed the point
