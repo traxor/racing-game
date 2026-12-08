@@ -6,8 +6,10 @@
 // mark point to its current contact point (after it moved minSegmentLength). Each quad has its own colour,
 // so a strip running from the road onto the grass changes from rubber to soil. The strip breaks when
 // the wheel stops sliding, leaves the ground, or jumps (teleport). Quads follow the ray contact
-// point and ground normal (lifted a little), so they lie on banked / hilly road. Each segment keeps its
-// birth time (session time, so marks freeze while paused) and fades out via vertex alpha.
+// point and ground normal (lifted a little), so they lie on banked / hilly road. Fading is done on the GPU:
+// each vertex stores (birth time, intensity, kind) in its colour attribute (session time, so marks freeze while
+// paused) and MarkMultiplyPlugin's vertex code turns that into the tint (per kind, uniforms) and the faded alpha
+// from a time uniform. Only the ring slots written in a frame are uploaded (ringRange.ts).
 //
 // Look: a small generated texture atlas (u: left half = tyre on asphalt, right half = rut in soil; v repeats
 // along the strip) times the vertex colour gives a tint, which MULTIPLIES the ground underneath (multiply
@@ -21,6 +23,7 @@ import { Constants } from "@babylonjs/core/Engines/constants";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
 import type { Material } from "@babylonjs/core/Materials/material";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
@@ -30,6 +33,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { TerrainSpec } from "../maps/types";
 import type { Car } from "../vehicle/Car";
+import { ringRanges } from "./ringRange";
 
 interface WheelStrip {
   /** A mark point exists (the strip is open). */
@@ -65,10 +69,45 @@ function newStrip(): WheelStrip {
 
 // ------------------------------------------------------------------ multiply blending
 
-/** Turns the material's (tint, alpha) output into a multiply factor mix(1, tint, alpha) for ALPHA_MULTIPLY
- *  blending (dst * src), so alpha still fades the mark out. Adds no varyings or uniforms. */
+/** Shared with the plugin: the session time the marks fade against. */
+interface MarkState {
+  time: number;
+}
+
+const KIND_RUBBER = 0;
+const KIND_SOIL = 1;
+const KIND_ICE = 2;
+
+const GLSL_VERTEX = `
+{
+  float skAge = skP.x - colorUpdated.r;
+  float skLs = colorUpdated.b > 1.5 ? skP.w : 1.0;
+  float skA = colorUpdated.r < 0.0 ? 0.0 : clamp(1.0 - (skAge - skP.y * skLs) / (skP.z * skLs), 0.0, 1.0);
+  vec3 skTint = colorUpdated.b > 1.5 ? skIce.rgb : (colorUpdated.b > 0.5 ? skSoil.rgb : skRubber.rgb);
+  vColor = vec4(skTint, skA * colorUpdated.g);
+}
+`;
+const WGSL_VERTEX = `
+{
+  let skAge = uniforms.skP.x - colorUpdated.r;
+  let skLs = select(1.0, uniforms.skP.w, colorUpdated.b > 1.5);
+  let skA = select(clamp(1.0 - (skAge - uniforms.skP.y * skLs) / (uniforms.skP.z * skLs), 0.0, 1.0), 0.0, colorUpdated.r < 0.0);
+  var skTint = uniforms.skRubber.rgb;
+  if (colorUpdated.b > 1.5) { skTint = uniforms.skIce.rgb; } else if (colorUpdated.b > 0.5) { skTint = uniforms.skSoil.rgb; }
+  vertexOutputs.vColor = vec4f(skTint, skA * colorUpdated.g);
+}
+`;
+
+/** Two jobs. Vertex: the colour attribute holds (birth, intensity, kind); this computes the vertex colour
+ *  (tint per kind from uniforms, alpha = intensity x fade from the time uniform): no CPU fade and no per-frame
+ *  colour upload. Fragment: turns the (tint, alpha) output into a multiply factor mix(1, tint, alpha) for
+ *  ALPHA_MULTIPLY blending (dst * src), so alpha still fades the mark out. Adds no varyings. */
 class MarkMultiplyPlugin extends MaterialPluginBase {
-  constructor(material: Material) {
+  constructor(
+    material: Material,
+    private readonly state: MarkState,
+    private readonly soil: readonly number[],
+  ) {
     super(material, "MarkMultiply", 220, {});
     this._enable(true);
   }
@@ -81,13 +120,35 @@ class MarkMultiplyPlugin extends MaterialPluginBase {
     return shaderLanguage === ShaderLanguage.GLSL || shaderLanguage === ShaderLanguage.WGSL;
   }
 
+  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string; fragment: string } {
+    return {
+      ubo: [
+        { name: "skP", size: 4, type: "vec4" },
+        { name: "skRubber", size: 4, type: "vec4" },
+        { name: "skSoil", size: 4, type: "vec4" },
+        { name: "skIce", size: 4, type: "vec4" },
+      ],
+      vertex: "uniform vec4 skP;\nuniform vec4 skRubber;\nuniform vec4 skSoil;\nuniform vec4 skIce;",
+      fragment: "",
+    };
+  }
+
+  override bindForSubMesh(uniformBuffer: UniformBuffer): void {
+    const t = TUNING.skidMarks;
+    uniformBuffer.updateFloat4("skP", this.state.time, t.lifeSeconds, t.fadeSeconds, t.ice.lifeScale);
+    uniformBuffer.updateFloat4("skRubber", t.color[0], t.color[1], t.color[2], 0);
+    uniformBuffer.updateFloat4("skSoil", this.soil[0]!, this.soil[1]!, this.soil[2]!, 0);
+    uniformBuffer.updateFloat4("skIce", t.ice.color[0], t.ice.color[1], t.ice.color[2], 0);
+  }
+
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [pointName: string]: string } | null {
+    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+    if (shaderType === "vertex") return { CUSTOM_VERTEX_MAIN_END: wgsl ? WGSL_VERTEX : GLSL_VERTEX };
     if (shaderType !== "fragment") return null;
     return {
-      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR:
-        shaderLanguage === ShaderLanguage.WGSL
-          ? "color = vec4f(mix(vec3f(1.0), color.rgb, clamp(color.a, 0.0, 1.0)), 1.0);"
-          : "color = vec4(mix(vec3(1.0), color.rgb, clamp(color.a, 0.0, 1.0)), 1.0);",
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: wgsl
+        ? "color = vec4f(mix(vec3f(1.0), color.rgb, clamp(color.a, 0.0, 1.0)), 1.0);"
+        : "color = vec4(mix(vec3(1.0), color.rgb, clamp(color.a, 0.0, 1.0)), 1.0);",
     };
   }
 }
@@ -182,20 +243,16 @@ export class SkidMarks {
   private readonly colors: Float32Array;
   private readonly uvs: Float32Array;
   private readonly texture: RawTexture;
-  private readonly birth: Float32Array;
-  private readonly intensity: Float32Array;
-  /** Per segment: multiplier on lifeSeconds / fadeSeconds (ice scratches are short-lived). */
-  private readonly lifeScale: Float32Array;
+  private readonly markState: MarkState = { time: 0 };
+  private readonly ranges = new Int32Array(4);
   private readonly max: number;
   /** Rut colour off the asphalt for this map's terrain. */
   private readonly soil: readonly number[];
   private head = 0;
   /** Wall-clock ms of the previous update() (jump detection), or -1. */
   private lastWall = -1;
-  /** Segments that may still be visible (upper bound; scanned only while > 0). */
-  private live = 0;
-  private colorsDirty = false;
-  private positionsDirty = false;
+  /** Ring head at the start of this frame's update (the slots from here to `head` were written). */
+  private frameStart = 0;
   private disposed = false;
 
   // scratch
@@ -212,18 +269,13 @@ export class SkidMarks {
     this.positions = new Float32Array(this.max * 12);
     this.colors = new Float32Array(this.max * 16);
     this.uvs = new Float32Array(this.max * 8);
-    this.birth = new Float32Array(this.max).fill(-1);
-    this.intensity = new Float32Array(this.max);
-    this.lifeScale = new Float32Array(this.max).fill(1);
     const indices = new Uint32Array(this.max * 6);
     for (let i = 0; i < this.max; i++) {
       const v = i * 4;
       indices.set([v, v + 1, v + 2, v + 2, v + 1, v + 3], i * 6);
     }
     for (let i = 0; i < this.max * 4; i++) {
-      this.colors[i * 4] = t.color[0];
-      this.colors[i * 4 + 1] = t.color[1];
-      this.colors[i * 4 + 2] = t.color[2];
+      this.colors[i * 4] = -1; // birth < 0: not drawn
     }
 
     const mesh = new Mesh("skidMarks", scene);
@@ -261,7 +313,7 @@ export class SkidMarks {
     mat.diffuseTexture = tex;
     mat.useAlphaFromDiffuseTexture = true;
     this.texture = tex;
-    new MarkMultiplyPlugin(mat);
+    new MarkMultiplyPlugin(mat, this.markState, this.soil);
     mat.specularColor = Color3.Black();
     // disableLighting: the output is (emissive + ambient) x texture x vertex colour, so white emissive = unlit
     mat.emissiveColor = Color3.White();
@@ -283,7 +335,8 @@ export class SkidMarks {
   update(now: number): void {
     if (this.disposed) return;
     const t = TUNING.skidMarks;
-    let wrote = false;
+    this.markState.time = now;
+    this.frameStart = this.head;
     // Wall-clock time since the previous update: replica cars move with the server's real time while the session's
     // frame dt is capped, and a slow frame moves a fast car metres, so the jump test must allow for it.
     const wall = performance.now();
@@ -343,31 +396,28 @@ export class SkidMarks {
         const slipFactor = Math.min(1, Math.max(0, (slip - t.lateralSpeed) / (t.fullSlipSpeed - t.lateralSpeed)));
         // ice (the ploughed lane): pale scratches that BRIGHTEN the dark ice (a multiply factor above 1), short-lived
         const minA = onIce ? t.ice.minAlpha : off ? t.offRoad.minAlpha : t.minAlpha;
-        const inten = (minA + (1 - minA) * slipFactor) * (onIce ? t.ice.maxAlpha : off ? t.offRoad.maxAlpha : t.maxAlpha);
-        this.writeSegment(s, inten, now, onIce ? t.ice.color : off ? this.soil : t.color, off && !onIce, len, width, onIce ? t.ice.lifeScale : 1);
-        wrote = true;
+        const inten =
+          (minA + (1 - minA) * slipFactor) * (onIce ? t.ice.maxAlpha : off ? t.offRoad.maxAlpha : t.maxAlpha);
+        this.writeSegment(s, inten, now, onIce ? KIND_ICE : off ? KIND_SOIL : KIND_RUBBER, len, width);
       }
     }
-    this.fade(now, wrote);
+    this.upload();
   }
 
   /** Removes all marks and breaks every strip (race reset). */
   clear(): void {
     if (this.disposed) return;
-    this.birth.fill(-1);
-    this.intensity.fill(0);
     this.positions.fill(0);
-    for (let i = 0; i < this.max * 4; i++) this.colors[i * 4 + 3] = 0;
+    for (let i = 0; i < this.max * 4; i++) this.colors[i * 4] = -1;
     this.head = 0;
-    this.live = 0;
+    this.frameStart = 0;
     for (const strips of this.strips)
       for (const s of strips) {
         this.breakStrip(s);
         s.seenValid = false;
       }
-    this.mesh.updateVerticesData(VertexBuffer.PositionKind, this.positions);
-    this.mesh.updateVerticesData(VertexBuffer.ColorKind, this.colors);
-    this.colorsDirty = false;
+    this.mesh.getVertexBuffer(VertexBuffer.PositionKind)?.updateDirectly(this.positions, 0); // in place: never Geometry.updateVerticesData (marks attributes dirty)
+    this.mesh.getVertexBuffer(VertexBuffer.ColorKind)?.updateDirectly(this.colors, 0);
   }
 
   dispose(): void {
@@ -385,17 +435,9 @@ export class SkidMarks {
   }
 
   /** Writes the quad prevEdge -> (cur +- side) into the ring buffer; uses this.cur / this.side.
-   *  `inten` is the segment's full alpha (before fading), `rgb` its colour, `soil` picks the atlas half. */
-  private writeSegment(
-    s: WheelStrip,
-    inten: number,
-    now: number,
-    rgb: readonly number[],
-    soil: boolean,
-    len: number,
-    width: number,
-    lifeScale = 1,
-  ): void {
+   *  `inten` is the segment's full alpha (before fading), `kind` the tint and atlas half. */
+  private writeSegment(s: WheelStrip, inten: number, now: number, kind: number, len: number, width: number): void {
+    const soil = kind === KIND_SOIL;
     const cur = this.cur;
     const side = this.side;
     if (!s.hasEdge) {
@@ -443,57 +485,29 @@ export class SkidMarks {
     if (s.dist > tile * 1000) s.dist -= tile * 1000; // keep v small (precision); the texture repeats
     const C = this.colors;
     for (let k = 0; k < 4; k++) {
-      C[i * 16 + k * 4] = rgb[0]!;
-      C[i * 16 + k * 4 + 1] = rgb[1]!;
-      C[i * 16 + k * 4 + 2] = rgb[2]!;
+      C[i * 16 + k * 4] = now; // birth
+      C[i * 16 + k * 4 + 1] = inten; // full alpha before fading
+      C[i * 16 + k * 4 + 2] = kind;
+      C[i * 16 + k * 4 + 3] = 1;
     }
-    this.birth[i] = now;
-    this.intensity[i] = inten;
-    this.lifeScale[i] = lifeScale;
-    this.live = this.max; // conservative: scan everything until the next full-fade pass recounts
-    this.positionsDirty = true;
-    this.colorsDirty = true;
   }
 
-  /** Rewrites the vertex alphas from the segments' ages (only while something is alive or just died). */
-  private fade(now: number, force: boolean): void {
-    if (this.live === 0 && !force) return;
-    const t = TUNING.skidMarks;
-    const C = this.colors;
-    let alive = 0;
-    for (let i = 0; i < this.max; i++) {
-      const b = this.birth[i]!;
-      if (b < 0) continue;
-      const age = now - b;
-      const ls = this.lifeScale[i]!;
-      let a: number;
-      if (age <= t.lifeSeconds * ls) a = 1;
-      else a = 1 - (age - t.lifeSeconds * ls) / (t.fadeSeconds * ls);
-      if (a <= 0) {
-        this.birth[i] = -1;
-        a = 0;
-        // collapse the quad so nothing is drawn even with alpha precision issues
-        const o = i * 12;
-        this.positions.fill(0, o, o + 12);
-        this.colorsDirty = true;
-        this.positionsDirty = true;
-      } else alive++;
-      const v = i * 16;
-      const alpha = a * this.intensity[i]!;
-      C[v + 3] = alpha;
-      C[v + 7] = alpha;
-      C[v + 11] = alpha;
-      C[v + 15] = alpha;
-    }
-    this.live = alive;
-    if (this.positionsDirty) {
-      this.mesh.updateVerticesData(VertexBuffer.PositionKind, this.positions, false, false);
-      this.mesh.updateVerticesData(VertexBuffer.UVKind, this.uvs, false, false);
-      this.positionsDirty = false;
-    }
-    if (this.colorsDirty || alive > 0) {
-      this.mesh.updateVerticesData(VertexBuffer.ColorKind, C, false, false);
-      this.colorsDirty = false;
+  /** Uploads only the ring slots written this frame (one range, or two when the ring wrapped). */
+  private upload(): void {
+    const count = (this.head - this.frameStart + this.max) % this.max;
+    const n = ringRanges(this.frameStart, count, this.max, this.ranges);
+    if (n === 0) return;
+    const mesh = this.mesh;
+    const pos = mesh.getVertexBuffer(VertexBuffer.PositionKind);
+    const uv = mesh.getVertexBuffer(VertexBuffer.UVKind);
+    const col = mesh.getVertexBuffer(VertexBuffer.ColorKind);
+    for (let r = 0; r < n; r++) {
+      const a = this.ranges[r * 2]!;
+      const b = a + this.ranges[r * 2 + 1]!;
+      // the data starts at the destination offset (floats): a subarray of the CPU copy
+      pos?.updateDirectly(this.positions.subarray(a * 12, b * 12), a * 12);
+      uv?.updateDirectly(this.uvs.subarray(a * 8, b * 8), a * 8);
+      col?.updateDirectly(this.colors.subarray(a * 16, b * 16), a * 16);
     }
   }
 }

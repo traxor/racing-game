@@ -5,11 +5,18 @@
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import type { ICanvasRenderingContext } from "@babylonjs/core/Engines/ICanvas";
 import type { HudOptions } from "./Hud";
+import { pulseStepOf, redrawDue } from "./redrawThrottle";
 
 const PAD = 14;
 const ACCENT = "#ff9a1f";
 const PICKUP = "#7fd4ff";
 const MOVE_EPS = 0.5;
+/** Dynamic layer (cars, gate ring) redraws at most this often. */
+const REDRAW_MS = 1000 / 30;
+/** The gate ring pulse steps 15 times a second, 15 steps per cycle. */
+const PULSE_MS = 1000 / 15;
+const PULSE_STEPS = 15;
+const NO_HAZARDS: readonly HazardMark[] = [];
 
 /** A road hazard to mark on the map: oil black, spikes grey, barrier white, mine red. */
 export interface HazardMark {
@@ -54,6 +61,13 @@ export class Minimap extends Rectangle {
   private readonly pickupActive: boolean[];
   private readonly carPx: Pt[];
   private readonly carHeading: number[];
+  private readonly tmp: Pt = { x: 0, y: 0 };
+  /** A change is waiting for the next allowed redraw. */
+  private pending = false;
+  private lastRedraw = -1e9;
+  /** The static layer (boundary, road, bridges, tunnels, start line, boost pads), drawn once and re-rendered only if the scale changes. */
+  private staticLayer: HTMLCanvasElement | null = null;
+  private staticScale = 0;
 
   /** Hazard marks (map px) and a cheap signature of them (a redraw only when it changes). */
   private hazardPx: { x: number; y: number; k: HazardMark["k"] }[] = [];
@@ -171,12 +185,20 @@ export class Minimap extends Rectangle {
     return { x: this.ox + (x - this.minX) * this.k, y: this.oy + (this.maxZ - z) * this.k };
   }
 
+  /** Allocation-free toMap into the scratch point. */
+  private toMapTmp(x: number, z: number): Pt {
+    this.tmp.x = this.ox + (x - this.minX) * this.k;
+    this.tmp.y = this.oy + (this.maxZ - z) * this.k;
+    return this.tmp;
+  }
+
   /** Re-read live markers; marks the control dirty only when something visibly changed. */
-  update(nextCheckpoint = 0, missed = false, hazards: readonly HazardMark[] = []): void {
+  update(nextCheckpoint = 0, missed = false, hazards: readonly HazardMark[] = NO_HAZARDS): void {
     let dirty = false;
     // the barrier moves when it is hit: its mark follows to about a pixel
     let sig = hazards.length;
-    for (const h of hazards) sig = (sig * 31 + Math.round(h.x * this.k) * 7 + Math.round(h.z * this.k) * 13 + h.k.length) | 0;
+    for (const h of hazards)
+      sig = (sig * 31 + Math.round(h.x * this.k) * 7 + Math.round(h.z * this.k) * 13 + h.k.length) | 0;
     if (sig !== this.hazardSig) {
       this.hazardSig = sig;
       this.hazardPx = hazards.map((h) => ({ ...this.toMap(h.x, h.z), k: h.k }));
@@ -187,8 +209,9 @@ export class Minimap extends Rectangle {
       this.gateMissed = missed;
       dirty = true;
     }
-    // the pulsing ring of the next gate redraws about 12 times a second
-    const step = Math.floor(performance.now() / 85);
+    // the pulsing ring of the next gate redraws 15 times a second
+    const nowMs = performance.now();
+    const step = pulseStepOf(nowMs, PULSE_MS);
     if (step !== this.pulseStep && this.gatePx.length > 0) {
       this.pulseStep = step;
       dirty = true;
@@ -203,7 +226,7 @@ export class Minimap extends Rectangle {
     }
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i]!.car;
-      const q = this.toMap(car.position.x, car.position.z);
+      const q = this.toMapTmp(car.position.x, car.position.z);
       const prev = this.carPx[i]!;
       const moved = Math.hypot(q.x - prev.x, q.y - prev.y) >= MOVE_EPS;
       // the player arrow also redraws when it turns by about half a pixel at arrow radius
@@ -218,16 +241,49 @@ export class Minimap extends Rectangle {
         dirty = true;
       }
     }
-    if (dirty) this.markAsDirty();
+    if (dirty) this.pending = true;
+    // the dynamic layer redraws at most 30 times a second
+    if (redrawDue(this.pending, nowMs, this.lastRedraw, REDRAW_MS)) {
+      this.pending = false;
+      this.lastRedraw = nowMs;
+      this.markAsDirty();
+    }
+  }
+
+  /** Renders the parts that never change into an offscreen canvas at `scale` x panel units. */
+  private renderStatic(scale: number): void {
+    const px = Math.max(1, Math.round(this.size * scale));
+    let cv = this.staticLayer;
+    if (!cv) {
+      cv = document.createElement("canvas");
+      this.staticLayer = cv;
+    }
+    cv.width = px;
+    cv.height = px;
+    this.staticScale = scale;
+    const context = cv.getContext("2d")!;
+    context.clearRect(0, 0, px, px);
+    context.scale(px / this.size, px / this.size);
+    this.drawStatic(context as unknown as ICanvasRenderingContext);
   }
 
   protected override _localDraw(context: ICanvasRenderingContext): void {
     super._localDraw(context); // panel background + border
     const m = this._currentMeasure;
     const scale = m.width / this.size;
+    if (!this.staticLayer || Math.abs(scale - this.staticScale) > 0.01) this.renderStatic(scale);
+    (context as unknown as CanvasRenderingContext2D).drawImage(this.staticLayer!, m.left, m.top, m.width, m.height);
     context.save();
     context.translate(m.left, m.top);
     context.scale(scale, scale);
+    context.lineJoin = "round";
+    setCap(context, "round");
+    this.drawDynamic(context);
+    context.restore();
+  }
+
+  /** Static layer: boundary, road, bridges, tunnels, start line, boost pads. */
+  private drawStatic(context: ICanvasRenderingContext): void {
     context.lineJoin = "round";
     setCap(context, "round");
 
@@ -286,22 +342,6 @@ export class Minimap extends Rectangle {
     context.setLineDash([]);
     setCap(context, "round");
 
-    // next gate: pulsing ring (red when missed)
-    const gp = this.gatePx[this.nextGate];
-    if (gp) {
-      const ph = (this.pulseStep % 12) / 12;
-      const red = this.gateMissed;
-      context.beginPath();
-      context.arc(gp.x, gp.y, 4 + ph * 6, 0, Math.PI * 2);
-      context.strokeStyle = red ? `rgba(255,70,60,${1 - ph * 0.6})` : `rgba(127,212,255,${1 - ph * 0.7})`;
-      context.lineWidth = 2;
-      context.stroke();
-      context.beginPath();
-      context.arc(gp.x, gp.y, 3, 0, Math.PI * 2);
-      context.fillStyle = red ? "#ff463c" : "#bfe8ff";
-      context.fill();
-    }
-
     // boost pads: orange chevrons along the heading (0 = up, clockwise positive)
     context.strokeStyle = ACCENT;
     context.lineWidth = 2.5;
@@ -315,6 +355,25 @@ export class Minimap extends Rectangle {
       context.lineTo(4, 3);
       context.stroke();
       context.restore();
+    }
+  }
+
+  /** Dynamic layer: gate ring, hazards, pickups, cars. */
+  private drawDynamic(context: ICanvasRenderingContext): void {
+    // next gate: pulsing ring (red when missed)
+    const gp = this.gatePx[this.nextGate];
+    if (gp) {
+      const ph = (this.pulseStep % PULSE_STEPS) / PULSE_STEPS;
+      const red = this.gateMissed;
+      context.beginPath();
+      context.arc(gp.x, gp.y, 4 + ph * 6, 0, Math.PI * 2);
+      context.strokeStyle = red ? `rgba(255,70,60,${1 - ph * 0.6})` : `rgba(127,212,255,${1 - ph * 0.7})`;
+      context.lineWidth = 2;
+      context.stroke();
+      context.beginPath();
+      context.arc(gp.x, gp.y, 3, 0, Math.PI * 2);
+      context.fillStyle = red ? "#ff463c" : "#bfe8ff";
+      context.fill();
     }
 
     // hazards: small marks (oil a black blot, spikes a grey bar, barrier a white block, a mine a red dot)
@@ -378,7 +437,5 @@ export class Minimap extends Rectangle {
       context.stroke();
       context.restore();
     }
-
-    context.restore();
   }
 }

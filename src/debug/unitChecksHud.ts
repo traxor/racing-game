@@ -3,6 +3,8 @@ import { ACTIONS, KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../inpu
 import { InputDeviceTracker, padStyleFromId } from "../input/InputDevice";
 import type { InputDevice, PadStyle } from "../input/InputDevice";
 import { aimBackPrompt, promptFor } from "../ui/hud/itemPrompt";
+import { pulseStepOf, redrawDue } from "../ui/hud/redrawThrottle";
+import { ringRanges } from "../effects/ringRange";
 import { ITEM_IDS } from "../types";
 import { itemMeta, mountItem } from "../weapons/loadout";
 import type { UnitSuite } from "./unitChecks";
@@ -162,10 +164,47 @@ function promptChecks(r: UnitRecorder): void {
   r.eq("empty roof aim back is dimmed", [empty.text, empty.prompt.dim], ["AIM BACK", true]);
 }
 
+function ringChecks(r: UnitRecorder): void {
+  const out = new Int32Array(4);
+  r.eq("ring: nothing written", ringRanges(5, 0, 100, out), 0);
+  r.eq("ring: one range count", ringRanges(10, 3, 100, out), 1);
+  r.eq("ring: one range", [out[0], out[1]], [10, 3]);
+  r.eq("ring: touching the end is one range", [ringRanges(97, 3, 100, out), out[0], out[1]], [1, 97, 3]);
+  r.eq("ring: wrap gives two ranges", [ringRanges(98, 5, 100, out), out[0], out[1], out[2], out[3]], [2, 98, 2, 0, 3]);
+  r.eq("ring: a full ring is one whole range", [ringRanges(40, 100, 100, out), out[0], out[1]], [1, 0, 100]);
+  r.eq("ring: more than a ring is one whole range", [ringRanges(40, 250, 100, out), out[0], out[1]], [1, 0, 100]);
+  // every written slot is covered exactly once
+  let ok = true;
+  for (let start = 0; start < 12; start++)
+    for (let count = 1; count <= 12; count++) {
+      const n = ringRanges(start, count, 12, out);
+      const seen = new Array<number>(12).fill(0);
+      for (let k = 0; k < n; k++) for (let i = 0; i < out[k * 2 + 1]!; i++) seen[out[k * 2]! + i]!++;
+      for (let i = 0; i < 12; i++) {
+        const written = (i - start + 12) % 12 < count ? 1 : 0;
+        if (seen[i] !== written) ok = false;
+      }
+    }
+  r.ok("ring: ranges cover exactly the written slots", ok);
+}
+
+function throttleChecks(r: UnitRecorder): void {
+  r.ok("redraw: nothing pending never draws", !redrawDue(false, 1000, 0, 33));
+  r.ok("redraw: pending but too soon waits", !redrawDue(true, 1010, 1000, 33));
+  r.ok("redraw: pending and due draws", redrawDue(true, 1034, 1000, 33));
+  r.eq(
+    "pulse step at 15 Hz",
+    [pulseStepOf(0, 1000 / 15), pulseStepOf(66, 1000 / 15), pulseStepOf(67, 1000 / 15)],
+    [0, 0, 1],
+  );
+}
+
 export function hudSuites(): UnitSuite[] {
   return [
     { name: "unit: hud binding table", run: bindingChecks },
     { name: "unit: hud input device tracker", run: deviceChecks },
     { name: "unit: hud item prompts", run: promptChecks },
+    { name: "unit: skid mark ring upload ranges", run: ringChecks },
+    { name: "unit: hud redraw throttle", run: throttleChecks },
   ];
 }

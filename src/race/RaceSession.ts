@@ -1523,95 +1523,121 @@ export class RaceSession implements GameContext {
     };
   }
 
+  /** One reused HUD state (the Hud and the audio read it synchronously and keep no reference to it). */
+  private readonly hudBuf = {} as Parameters<Hud["update"]>[0];
+  private readonly hudLastLap = { index: 0, time: 0, completedAt: 0, deltaToBest: null as number | null };
+  private readonly threatBuf: { side: "front" | "left" | "right" | "rear"; distance: number } = { side: "front", distance: 0 };
+
   private hudState(): Parameters<Hud["update"]>[0] {
     const rm = this.raceManager;
     const clock = this.clock;
     const view = this.viewCar!;
     const laps = rm.lapTimes(view);
+    const n = laps.length;
     const finishTime = clock.phase === "finished" ? rm.finishTime(view) : null;
     let lapTime = 0;
     if (clock.phase === "racing") lapTime = clock.raceTime - rm.lapStart(view);
-    else if (clock.phase === "finished") lapTime = laps[laps.length - 1] ?? 0;
-    let lastLap = null;
-    if (laps.length > 0) {
-      const prev = laps.slice(0, -1);
-      lastLap = {
-        index: laps.length,
-        time: laps[laps.length - 1]!,
-        completedAt: rm.lapStart(view),
-        deltaToBest: prev.length ? laps[laps.length - 1]! - Math.min(...prev) : null,
-      };
+    else if (clock.phase === "finished") lapTime = laps[n - 1] ?? 0;
+    // best of all laps, and of all but the last (no slice / spread)
+    let best = Infinity;
+    let bestPrev = Infinity;
+    for (let i = 0; i < n; i++) {
+      const t = laps[i]!;
+      if (t < best) best = t;
+      if (i < n - 1 && t < bestPrev) bestPrev = t;
+    }
+    let lastLap: typeof this.hudLastLap | null = null;
+    if (n > 0) {
+      lastLap = this.hudLastLap;
+      lastLap.index = n;
+      lastLap.time = laps[n - 1]!;
+      lastLap.completedAt = rm.lapStart(view);
+      lastLap.deltaToBest = n > 1 ? laps[n - 1]! - bestPrev : null;
     }
     const dev = sharedInputDevice();
-    return {
-      inputDevice: dev.device,
-      padStyle: dev.padStyle,
-      speedKmh: view.speedKmh,
-      gear: view.gear,
-      rpm: view.rpm,
-      redlineRpm: view.gearboxSpec.redlineRpm,
-      limiterRpm: view.gearboxSpec.limiterRpm,
-      shiftSeq: view.shiftSeq,
-      shifting: view.shifting,
-      health: view.health,
-      damage: view.damage,
-      maxHealth: view.spec.damage.maxHealth,
-      wrecked: view.wrecked,
-      wreckRespawnIn: view.wrecked ? view.hp.wreckLeft : 0,
-      lookBack: this.lookBackHeld,
-      stuckHint: view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view) && view.stuckHint,
-      waterDepth: view.waterDepth,
-      loadout: view.loadout,
-      gunLocked: view.gun.locked,
-      boosting: view.boosting,
-      lap: rm.lap(view),
-      totalLaps: this.totalLaps,
-      position: rm.position(view),
-      totalCars: this.racers.length,
-      fps: this.engine.getFps(),
-      phase: clock.phase,
-      countdown: clock.countdownLeft,
-      raceTime: clock.raceTime,
-      lapTime,
-      bestLap: laps.length ? Math.min(...laps) : null,
-      lastLap,
-      finishTime,
-      nextCheckpoint: rm.nextCheckpoint(view),
-      missedCheckpoint: rm.missed(view),
-      wrongWay: rm.wrongWay(view),
-      checkpoint: rm.lastGateEvent(view),
-      boundaryGlow: this.boundaryGlow(),
-      incoming: this.incomingThreat(view),
-      hazards: this.hazardMarks,
-    };
+    const h = this.hudBuf;
+    h.inputDevice = dev.device;
+    h.padStyle = dev.padStyle;
+    h.speedKmh = view.speedKmh;
+    h.gear = view.gear;
+    h.rpm = view.rpm;
+    h.redlineRpm = view.gearboxSpec.redlineRpm;
+    h.limiterRpm = view.gearboxSpec.limiterRpm;
+    h.shiftSeq = view.shiftSeq;
+    h.shifting = view.shifting;
+    h.health = view.health;
+    h.damage = view.damage;
+    h.maxHealth = view.spec.damage.maxHealth;
+    h.wrecked = view.wrecked;
+    h.wreckRespawnIn = view.wrecked ? view.hp.wreckLeft : 0;
+    h.lookBack = this.lookBackHeld;
+    h.stuckHint = view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view) && view.stuckHint;
+    h.waterDepth = view.waterDepth;
+    h.loadout = view.loadout;
+    h.gunLocked = view.gun.locked;
+    h.boosting = view.boosting;
+    h.lap = rm.lap(view);
+    h.totalLaps = this.totalLaps;
+    h.position = rm.position(view);
+    h.totalCars = this.racers.length;
+    h.fps = this.engine.getFps();
+    h.phase = clock.phase;
+    h.countdown = clock.countdownLeft;
+    h.raceTime = clock.raceTime;
+    h.lapTime = lapTime;
+    h.bestLap = n > 0 ? best : null;
+    h.lastLap = lastLap;
+    h.finishTime = finishTime;
+    h.nextCheckpoint = rm.nextCheckpoint(view);
+    h.missedCheckpoint = rm.missed(view);
+    h.wrongWay = rm.wrongWay(view);
+    h.checkpoint = rm.lastGateEvent(view);
+    h.boundaryGlow = this.boundaryGlow();
+    h.incoming = this.incomingThreat(view);
+    h.hazards = this.hazardMarks;
+    return h;
   }
 
   /**
    * The nearest homing projectile aimed at `view` within TUNING.hud.incomingMissileM, as the side it comes from (offline:
-   * the weapons; online: the replica visuals, which carry the target racer index), or null.
+   * the weapons; online: the replica visuals, which carry the target racer index), or null. Returns a reused object.
    */
   private incomingThreat(view: Car): { side: "front" | "left" | "right" | "rear"; distance: number } | null {
-    const range = TUNING.hud.incomingMissileM;
-    const fx = view.forward.x;
-    const fz = view.forward.z;
-    let best: { x: number; z: number } | null = null;
-    let bestD = range;
-    const consider = (x: number, z: number): void => {
-      const d = Math.hypot(x - view.position.x, z - view.position.z);
-      if (d < bestD) {
-        bestD = d;
-        best = { x, z };
-      }
-    };
+    const px = view.position.x;
+    const pz = view.position.z;
+    let found = false;
+    let bx = 0;
+    let bz = 0;
+    let bestD = TUNING.hud.incomingMissileM;
     if (this.replica) {
       const me = this.racers.indexOf(view);
-      for (const v of this.missileVisuals.values()) if (v.target === me && me >= 0) consider(v.position.x, v.position.z);
+      if (me >= 0)
+        for (const v of this.missileVisuals.values()) {
+          if (v.target !== me) continue;
+          const d = Math.hypot(v.position.x - px, v.position.z - pz);
+          if (d < bestD) {
+            bestD = d;
+            bx = v.position.x;
+            bz = v.position.z;
+            found = true;
+          }
+        }
     } else {
-      for (const w of homingOn(this.weapons, view)) consider(w.position.x, w.position.z);
+      for (const w of homingOn(this.weapons, view)) {
+        const d = Math.hypot(w.position.x - px, w.position.z - pz);
+        if (d < bestD) {
+          bestD = d;
+          bx = w.position.x;
+          bz = w.position.z;
+          found = true;
+        }
+      }
     }
-    if (best === null) return null;
-    const b = best as { x: number; z: number };
-    return { side: incomingSide(view.position.x, view.position.z, fx, fz, b.x, b.z), distance: bestD };
+    if (!found) return null;
+    const t = this.threatBuf;
+    t.side = incomingSide(px, pz, view.forward.x, view.forward.z, bx, bz);
+    t.distance = bestD;
+    return t;
   }
 
   /** 0..1 within BOUNDARY_GLOW_M of the invisible boundary (distance from the road edge = boundary.distance). */

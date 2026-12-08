@@ -10,6 +10,7 @@ export const DIAGRAM_WIDTH = 100;
 export const DIAGRAM_HEIGHT = 176;
 
 const PULSE_MS = 400;
+const PULSE_STEPS = 6; // pulse fade quantised: 400 ms / 6 = 15 redraws a second at most
 const BLINK_HZ = 2;
 const NEUTRAL = "rgba(255,255,255,0.22)";
 const ENGINE_NEUTRAL = "rgba(255,255,255,0.4)";
@@ -564,7 +565,8 @@ export class DamageDiagram {
   private shieldFront: string | null = null;
   private shieldRear: string | null = null;
   private shieldsDirty = false;
-  private shownKey = "";
+  private readonly cur = new Float32Array(DAMAGE_PARTS.length * 3 + 2);
+  private readonly shown = new Float32Array(DAMAGE_PARTS.length * 3 + 2).fill(NaN);
   private repairUntil = 0;
   private repairMs = 1;
 
@@ -595,33 +597,47 @@ export class DamageDiagram {
     }
   }
 
-  /** `damage` is Car.damage (0..100 per part); `now` is wall-clock ms (blink and pulse are UI feedback, not sim). */
+  /** `damage` is Car.damage (0..100 per part); `now` is wall-clock ms (blink and pulse are UI feedback, not sim).
+   *  Change detection is on quantised numbers in reused arrays; strings are built only when something changed. */
   update(damage: readonly number[], wrecked: boolean, now: number): void {
     const blinkOn = Math.floor((now / 1000) * BLINK_HZ * 2) % 2 === 0;
-    const fills: string[] = [];
-    for (let i = 0; i < DAMAGE_PARTS.length; i++) {
+    const n = DAMAGE_PARTS.length;
+    const cur = this.cur;
+    for (let i = 0; i < n; i++) {
       const pct = damage[i] ?? 0;
       if (pct > this.last[i]! + 0.5) this.pulseUntil[i] = now + PULSE_MS;
       this.last[i] = pct;
-
+      const left = this.pulseUntil[i]! - now;
+      // pulse in PULSE_STEPS steps (about 15 redraws a second at most), blink only matters at full damage
+      const pulse = left > 0 ? Math.ceil(Math.min(1, left / PULSE_MS) * PULSE_STEPS) : 0;
+      cur[i * 3] = Math.round(pct * 2) / 2;
+      cur[i * 3 + 1] = pulse;
+      cur[i * 3 + 2] = pulse === 0 && !wrecked && pct >= PART_MAX && !blinkOn ? 1 : 0;
+    }
+    const engineDead = (damage[ENGINE] ?? 0) >= PART_MAX;
+    const repairGlow = Math.round(Math.max(0, Math.min(1, (this.repairUntil - now) / this.repairMs)) * 10) / 10;
+    cur[n * 3] = (wrecked ? 1 : 0) + (engineDead ? 2 : 0);
+    cur[n * 3 + 1] = repairGlow;
+    let changed = this.shieldsDirty;
+    for (let i = 0; i < cur.length && !changed; i++) if (cur[i] !== this.shown[i]) changed = true;
+    if (!changed) return;
+    this.shown.set(cur);
+    this.shieldsDirty = false;
+    const fills: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const pct = cur[i * 3]!;
       let css = i === ENGINE ? ENGINE_NEUTRAL : NEUTRAL;
       const rgb = wrecked ? RED : damageRgb(pct);
       if (rgb) {
         let alpha = 0.92;
         let c = rgb;
-        const left = this.pulseUntil[i]! - now;
-        if (left > 0) c = lerpRgb(rgb, [255, 255, 255], 0.65 * Math.min(1, left / PULSE_MS));
-        else if (!wrecked && pct >= PART_MAX && !blinkOn) alpha = 0.3;
+        const pulse = cur[i * 3 + 1]!;
+        if (pulse > 0) c = lerpRgb(rgb, [255, 255, 255], 0.65 * (pulse / PULSE_STEPS));
+        else if (cur[i * 3 + 2] === 1) alpha = 0.3;
         css = cssRgb(c, alpha);
       }
       fills.push(css);
     }
-    const engineDead = (damage[ENGINE] ?? 0) >= PART_MAX;
-    const repairGlow = Math.round(Math.max(0, Math.min(1, (this.repairUntil - now) / this.repairMs)) * 10) / 10;
-    const key = `${fills.join("|")}#${wrecked ? 1 : 0}${engineDead ? 1 : 0}#${this.shieldFront ?? ""}#${this.shieldRear ?? ""}#${repairGlow}`;
-    if (key === this.shownKey && !this.shieldsDirty) return;
-    this.shownKey = key;
-    this.shieldsDirty = false;
     this.canvas.state = {
       fills,
       wrecked,
