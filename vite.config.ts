@@ -2,6 +2,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import basicSsl from "@vitejs/plugin-basic-ssl";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
 import { isScenarioName, validateScenario } from "./src/sandbox/scenario";
@@ -134,7 +135,8 @@ function envSave(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [sandboxSave(), envSave()],
+  // VITE_LAN=1 (npm run dev:lan): self-signed HTTPS so phones on the LAN get a secure context (AudioWorklet, WebGPU).
+  plugins: [sandboxSave(), envSave(), ...(process.env.VITE_LAN ? [basicSsl()] : [])],
   build: {
     // Babylon (engine + PBR + post-processing + Havok glue) is ~2.7 MB minified even when tree-shaken.
     chunkSizeWarningLimit: 3000,
