@@ -624,7 +624,7 @@ export class Hud {
       box.top = `${top as number}px`;
       box.isHitTestVisible = false;
       adt.addControl(box);
-      const label = text(title as string, 16, { h: L, top: 4, left: 10, color: DIM, width: "100px", height: "22px" });
+      const label = text(title as string, 16, { h: L, top: 4, left: 10, color: DIM, width: `${MINI_W - 14}px`, height: "22px" });
       box.addControl(label);
       const image = img(MINI_ICON);
       image.top = "17px";
@@ -1115,7 +1115,7 @@ export class Hud {
         // a shield shows an HP bar under its name and its seconds left in the label
         const fuel = m !== null && m.id === "boost";
         mini.charges.isVisible = !shield;
-        mini.label.text = shield ? `${title} ${Math.ceil(m!.ttl)}s` : fuel ? `${title} ${(m!.charges / 10).toFixed(1)}s` : title;
+        mini.label.text = shield ? `${title} ${Math.ceil(m!.ttl)}s` : fuel ? `${title} · HOLD ${(m!.charges / 10).toFixed(1)}s` : title;
         const color = m ? ITEM_COLOR[m.id] : ACCENT;
         mini.label.color = has ? color : DIM;
         mini.charges.color = has ? color : DIM;
@@ -1222,7 +1222,8 @@ export class Hud {
   private layoutMini(mini: MiniSlot, pr: Prompt | null, dim: boolean, m: MountedItem | null): void {
     const passive = pr !== null && pr.kind === "passive";
     const shield = m !== null && isShield(m);
-    if (pr) mini.prompt.set(pr, dim);
+    // a mini slot is too narrow for the HOLD tag next to the glyph: the slot's title line says HOLD instead
+    if (pr) mini.prompt.set(pr.hold ? { ...pr, hold: false } : pr, dim);
     mini.prompt.isVisible = pr !== null && !(passive && m === null);
     let iconLeft = 6;
     if (pr && !passive) {
