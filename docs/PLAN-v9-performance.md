@@ -1,0 +1,322 @@
+# Plan v9: consistent performance
+
+Goal: every map runs at about the same frame rate on a given preset, with no stutters during a race. The goal is a
+frame time the player can count on, more than the highest average. Three parts:
+
+1. **Even out the maps.** Give each map a budget and tune the scenery, environment and terrain on each map until it
+   fits that budget.
+2. **Load everything up front.** Every map (Frostline included) fetches all its files and compiles all its shaders
+   before `raceReady`, so the first missile, ice hole or tunnel entry costs nothing extra.
+3. **Remove stutters and steady waste.** Objects built during play, buffers re-uploaded every frame, periodic spikes
+   and per-tick allocations.
+
+Contracts that stay as they are: the sim is deterministic and DOM-free, `npm run sim` stays green, and solid
+placement (`EXPECTED_PLACEMENT`) only changes on purpose.
+
+## 0. Where we are (measured 2026-12-08)
+
+Setup for these numbers:
+- `__game.benchmark(8)` and `passTimes(3)`, WebGPU, the **high** preset (4 cascades, probe every frame, mirror on).
+- 2048x1536 (hardware scaling 0.5), player plus autopilot, no bots.
+- **The Browser pane was hidden**, so fps was throttled: avg fps and the 1% low are not usable here.
+- Draw calls, triangles and the CPU ms per pass compare fairly between maps. Test Oval was loaded with `?map`, the
+  other maps with `app.startRace`.
+
+| Map | Main render CPU (ms) | Draw calls | Triangles | Mirror (ms) | Probe (ms) | Shadow (ms) | Atmo depth (ms) | Load (ms) | Longest load task (ms) | Longest frame task (ms) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Test Oval | 4.6 | 541 | 0.56 M | none | 0.38 | 0.74 | 0.31 | 1949 | 262 | 50 |
+| Sunset Canyon | 6.4 | 631 | 2.89 M | none | 0.45 | 0.78 | 0.51 | 2123 | 155 | 0 |
+| Skyline Loop | 8.0 | 645 | 1.80 M | none | 0.82 | 0.83 | 0.92 | 2094 | 344 | **176** |
+| Frostline Pass | 8.1 | 765 | **6.39 M** | none | 0.96 | **1.40** | 0.56 | **3044** | 367 | 0 |
+| Pinewood Ridge | 12.2 | **853** | 4.58 M | 1.80 | **1.89** | 0.93 | 0.58 | 2861 | 267 | 0 |
+| Canal Quarter | **15.6** | 791 | 2.71 M | **1.98** | 1.73 | 0.98 | 0.88 | 1579 | 180 | 0 |
+
+What this shows:
+- **There is a 3.4x spread in main-render CPU between maps** (4.6 to 15.6 ms). Scenes are draw-call (CPU) bound on
+  WebGPU, so this is the gap to close.
+- **The heaviest maps are the two with a water mirror** (Canal, Pinewood). In both, the mirror and the car probe cost
+  about 3.5 to 4 ms together, and they show 1% lows near 1 fps (throttled, but the other maps did not show this).
+- **Frostline has the most triangles (6.4 M) and the most shadow time.** The cause is 10.5k conifers at high, almost
+  all of them non-solid decoration. It also has the longest load: warm-up 1.7 s, and the ice sheet and tunnel add
+  shader variants.
+- **Skyline had one 176 ms long task during the race frames.** Find it (WP2).
+- **Even the empty oval costs about 540 draws**, a fixed cost every map pays: cars, CSM cascades, probe, motion mask,
+  post. Lowering this floor helps every map at once (WP3).
+
+The scenery survey (`scripts/probes/foliage-counts.ts`, high) shows the causes per map:
+- **Pinewood:** 45.8k grass, 10.7k fern, 8.8k tall grass, 5.5k flowers and 4.8k conifers, in 13 rules.
+- **Frostline:** 10.5k conifers and 1.4k scrub, in 13 rules.
+- **Canyon:** 11k scrub and 12k grass.
+- **Canal and Skyline:** no foliage, but 500k-triangle terrains (resolution 501, though both maps are flat) and about
+  550 buildings each.
+- **Water mirror:** Pinewood (lake) and Canal (canals and harbour) only. Frostline's lake is under ice and has no
+  mirror.
+
+Nothing scales per map today. There are no per-map graphics budgets and no adaptive quality: a map's cost is whatever
+its data adds up to.
+
+### Pre-loading status
+
+The asset side is already correct for Frostline:
+- `mapAssets()` lists its sky (`snow_field_2k.ibl`, which exists), the alpine ground sets (`snow_02`, `cliff_side`),
+  the fir textures and the rock, shrub and dead-tree GLBs.
+- The menu idle sweep (`App.scheduleIdlePrefetch`) walks `MAPS`, which includes `FROSTLINE_PASS`.
+- `checkMapAssets(ALL_MAPS)` covers it in `unit:`.
+
+**What is not pre-loaded is the compile and first-use work for features new with Frostline and the v7 weapons.**
+`RaceSession.warmUp` builds templates only for the 4 missile looks and oil, spikes and mine. It misses:
+- **Ice-hole effects** (`IceHoleFx`: thin-instance pools created at count 0), the `iceBurst` and `splash` particles,
+  and the under-ice water variant of an opened hole.
+- **The tunnel reverb impulse.** `AudioSystem.setTunnelMix` renders the convolver impulse on the main thread the first
+  time a car nears the tunnel: a stutter at the tunnel mouth on every first lap.
+- **Missile trail particles** (`missileFlame`, `missileSmoke`); burst particles for flares, deploy puff, puncture and
+  shield; the gatling tracer and spark pools (count 0 at warm-up); the barrier (3 materials and 9 boxes plus a Havok
+  body built per deploy).
+- **About 60 audio cues that are not in `RaceAudio.PRELOAD`.** They render synchronously at first `play()`:
+  gatling, darts, hornet, oil, spikes, barrier, mine, shield, ram, flare, lock, missile warning, puncture, repair,
+  heavy landing, scrape, wreck fire, far explosions, finish, best lap.
+- **AI shared caches.** Racing line, wall limits, ramp plan, hazard grid and speed profiles are built on the first bot
+  ticks during the countdown, not during loading.
+
+## Targets (acceptance)
+
+Measure with `__game.perfSweep()` (WP0) on a visible pane, uncapped where possible, on the medium and high presets:
+
+- **Spread between maps:** main-render CPU ms and p95 frame time within **±15% of the median map**. The cheapest map
+  (oval) may sit lower. No map's draw calls above **1.2x the median**.
+- **Smoothness:** **no frame long task over 50 ms** after `raceReady`, on any map, in a 60 s race with 7 bots and every
+  item used at least once (scripted). 1% low at least **0.7x avg fps**.
+- **Load:** all six maps load with the longest load task at **≤ 300 ms**. Frostline's warm-up at **≤ 1.2 s**.
+- **No first-use compile:** after warm-up, `engine` shader-compile count and new `AudioBuffer` renders stay at **0**
+  during the race (counted by WP0's hooks).
+
+## Work packages
+
+Order: WP0 first (it is the ruler); then WP1 and WP2 (stutters, independent of each other); then WP3 (lowers the
+floor for everyone); then WP4 (equalise per map against the new floor); WP5 last. WP6 can run any time.
+
+### WP0: Measuring tools and budgets
+
+1. **`__game.perfSweep(opts)`** (browser, `src/debug/perfSweep.ts`): loads each map in `MAPS` with a fixed setup
+   (preset, resolution, 7 medium bots, autopilot player, fixed `gridSeed`). For each map it runs `benchmark` and
+   `passTimes`, plus a scripted "everything" pass that gives the player every item and fires it. It returns one table
+   like section 0 and copies it as markdown.
+2. **First-use counters.** Count during the race (after `raceReady`):
+   - shader compiles: wrap `engine.createEffect` or watch `onEffectCreated` / a pipeline-compile hook;
+   - new materials, meshes and particle systems (`scene.onNew*Observable`);
+   - `SfxPlayer.renderCue` calls;
+   - long tasks (reuse the `LoadProfiler` observer and keep it on through the race in debug).
+
+   Expose them as `__game.perfCounters()`.
+3. **Headless budget check, `budget:` in `npm run sim`.** It needs no GPU. For each map at medium and high
+   `GraphicsConfig`, it measures:
+   - visible scenery instances and visible chunk-groups (draw groups) from 12 fixed camera points along the racing
+     line, with the real visibility rules;
+   - city chunk meshes in view;
+   - terrain triangles;
+   - shadow casters within `casterRange`;
+   - mirror and probe render-list sizes.
+
+   It asserts each against a table in `config/tuning.ts` (`TUNING.perfBudget`). This catches a map that drifts over
+   budget when someone edits its data. Reuse `foliage-counts.ts` and `cityLayout.ts` logic.
+4. Record the baseline table (visible pane) in this doc before any change.
+
+### WP1: Load everything before `raceReady`
+
+1. **Warm-up templates for every effect that can appear in a race** (`RaceSession.warmUp` step 1):
+   - Every particle spec through `Particles`, not only the constructor prewarm list: missile trail
+     (flame and smoke), flare, deploy puff, puncture, shield, ice burst, splash, repair, sparks. Better: one
+     `Particles.warmAll(pos)` that builds each spec once below the world.
+   - Thin-instance pools (`GunFx`, `IceHoleFx`, pickup boxes) at count ≥ 1 during warm-up, then back to 0, so the
+     `THIN_INSTANCES` variant is the compiled one. Confirm the define in Babylon source first.
+   - Barrier visual (`buildBarrierMesh`) and, on Frostline, one ice hole in each phase (crack, open, freezing) with its
+     rim, floes and under-ice water.
+   - Night maps: the effect light pool active once (it is already compiled both ways for the tunnel lights; check it
+     for explosions and muzzle flash).
+2. **Audio.** Prerender every cue the map can play, sliced over the load (`runSliced`): every weapon cue, surface cues
+   for that map's surfaces, the race-flow cues. Build the tunnel convolver and impulse at load on maps with
+   `tunnels`. Create one spare `EngineVoice` per class in the race up front and reuse it (see WP2.6).
+3. **AI caches.** Build the racing line, speed profiles for every class in the race (undamaged), wall limits, ramp plan
+   and hazard grid in a load phase ("Preparing opponents"), not on the first ticks. The sim must give the same results.
+   It only moves the work earlier.
+4. **Manifest drift check.** In the browser, `perfSweep` also records `performance.getEntriesByType("resource")`
+   during each load. Raise the buffer first with `performance.setResourceTimingBufferSize(1000)`. Any `/assets/` URL
+   not in `mapAssets(map)` is reported as a manifest miss. This guards the hand-mirrored list in
+   `assets/mapAssets.ts` when new files are added (snow and ice textures in a later version, for example).
+5. **Frostline load time.** The ice sheet, tunnel and tunnel light map add up to a 3.0 s load. Profile the `track`
+   (384 ms) and `warmup` (1673 ms) phases. Split the tunnel light-map bake into slices like the lamp light map, and
+   cache it in `AssetLibrary` (it is pure data from the map), so the menu backdrop pays for it once.
+6. Acceptance: `perfCounters()` shows 0 compiles, 0 new materials and 0 cue renders in the scripted "everything" race
+   on all maps.
+
+### WP2: Stutter fixes (spikes)
+
+Ordered by likely impact.
+
+1. **Skyline's 176 ms frame task.** Reproduce with the long-task observer on through the race. Likely candidates:
+   - a first-use compile (neon or aviation light, headlight spot variant, wet look);
+   - the water or city caster sawtooth (2.4).
+
+   Fix whatever it turns out to be.
+2. **Projectile and particle pooling.**
+   - `HomingMissile` / `DartRocket` / `MissileVisual`: a pool of missile visuals per kind, with shared materials per
+     kind (created once per scene) and meshes enabled and disabled instead of built and disposed.
+     `MeshBuilder.CreateCylinder` per projectile goes away.
+   - `Particles`: a small pool per spec (explosion, trail, burst). Reset and restart instead of
+     `new GPUParticleSystem` per burst. Precompute the spec objects once (no `Vector3` per call).
+   - Barrier: pooled visual plus a reused Havok body (disable/enable instead of create/dispose).
+   - Online replicas use the same pools.
+3. **AI speed-profile cache.** `ai/SpeedProfile.ts` recomputes the whole profile with a 40-step bisection per corner
+   for every new rounded `aLat`, and the cache grows without limit.
+   - Quantise `aLat` to a few steps (5 grip bands are enough for the bot's job).
+   - Precompute those bands at load (WP1.3).
+   - Use a numeric key instead of the template string built per bot per tick.
+   - Bound the cache.
+
+   Keep it deterministic. The `ai:` and `balance:` suites must stay green; retune if the bands shift pace.
+4. **Spread periodic work over frames instead of bunching it.**
+   - `Scenery` visibility runs over all chunks every 8 frames. Change it to 1/8 of the chunks every frame
+     (round-robin), and spread shadow-caster add and remove over frames (a queue with a per-frame limit).
+     `rebuildFar` uploads only the changed super cell.
+   - Water mirror: the render-list cache is cleared every 600 frames and rebuilt in one frame. Make it incremental:
+     rebuild by chunk as the camera moves.
+   - `CarReflectionProbe.refreshList`: every 0.5 s it scans all of `scene.meshes`. Keep the list of infinite-distance
+     meshes from load and update by chunk events.
+5. **Skid marks.** Upload only the dirty range (`updateVerticesData` with an offset, or a ring buffer with two ranges)
+   instead of the whole 3000-segment colour buffer every frame for 12 s after a slide. Fade in the shader from a
+   per-segment birth time, so the CPU fade loop and colour upload go away.
+6. **Audio during play.** Reuse `EngineVoice` worklet nodes (a pool of 4, reassigned by `pickEngines`) instead of
+   creating an `AudioWorkletNode` when a car enters the nearest three. Pool the one-shot node chains for the
+   most-played cues (impacts, gatling).
+7. **Car probe texture swap.** `CarReflectionProbe` sets `reflectionTexture` (plus intensity, clear coat and
+   roughness) on 3 materials of every other car twice per probe render. This marks them dirty every frame on high.
+   Draw the other cars into the probe with a shared stand-in material or a render-list override instead, so the
+   materials are not touched per frame.
+
+### WP3: Lower the fixed cost for every map
+
+1. **Count the oval's 541 draws by pass**: main, 4 CSM cascades, probe ×6 faces, motion mask, SSAO prepass, depth. The
+   cars are procedural with many sub-meshes (body, glass, lights, wheels, brakes, mounts), drawn in every pass.
+   - Merge each car's static parts per material at build time (`Mesh.MergeMeshes` with `multiMaterial`, or one
+     merged mesh per material). Wheels stay separate.
+   - Give the shadow, probe and motion-mask passes a low-detail car (body box and wheels).
+   - Expect most of the floor to go here.
+2. **Shadows.**
+   - Give far cascades a `refreshRate` (cascade 3 and 4 every 2nd frame; CSM allows per-cascade settings, else freeze
+     and refresh the far cascades on a timer).
+   - Exclude low-relevance casters from far cascades (small rocks, bushes).
+   - Cap shadow-caster count per map in the budget (WP0.3).
+3. **HUD.** The full-screen GUI texture redraws almost every frame: minimap car dots, the gate pulse, tach segments,
+   speed text.
+   - Move the minimap to its own small `AdvancedDynamicTexture`, or draw the car dots as meshes over a static map
+     texture, so the road path is not stroked every redraw.
+   - Set `renderAtIdealSize`, so the GUI rasterises at 1080p, not at 2048x1536.
+   - Run the gate pulse at 15 Hz.
+   - Gate the damage diagram's per-frame string key.
+4. **Babylon flags.** Set `scene.skipPointerMovePicking = true` and `autoClear = false` where the sky covers the frame.
+   `material.freeze()` the static track, terrain, scenery and city materials once warm-up is done; plugin materials
+   with live uniforms (wind, night) stay unfrozen or use `markDirty` on change. Check `blockMaterialDirtyMechanism`
+   during the per-frame updates of many materials.
+5. **Atmosphere depth filter.** `skipLowPlantsInDepth` runs a regex on every active mesh name, every frame. Tag the
+   meshes once at build time (a `Set` or a metadata flag) instead.
+
+### WP4: Even out the maps
+
+Re-measure after WP3, then tune each map's data until it fits the budget. Each map gets a short "cost card" in this
+doc: before and after numbers.
+
+Rules:
+- Change **non-solid** decoration first (no change to colliders, `EXPECTED_PLACEMENT`, AI or physics).
+- Keep each map's look: fewer and larger instances, fewer kinds, shorter distances in the background, never a bare
+  roadside.
+
+Per map (starting points; the numbers come from WP0):
+
+- **Canal Quarter** (most expensive CPU):
+  - Water mirror: shorter `MIRROR_MAX_DISTANCE` on city maps (the canals are narrow), refresh every 3rd frame on high,
+    and a mirror render list without building facades past 150 m. The sky and a fog tint stand in.
+  - Terrain: 501×501 on a flat map. Drop to 251, or build the terrain in tiles so the flat interior is coarse and
+    only the canal banks are fine. Check that `heightAt` and colliders keep the canal edges.
+  - Merged facade meshes per chunk: check the chunk count in view against Skyline. Consider 200 m chunks for the
+    old-town lots.
+- **Pinewood Ridge** (most draws):
+  - Fewer low-plant kinds per chunk. Grass, tall grass, flowers and fern are 4 draw groups per fine chunk.
+    - Merge flowers into the grass mesh as a colour variant.
+    - Lower fern density (10.7k is about 2x what is visible).
+    - Cut the 6000/ha meadow band to about 4000/ha, with larger tufts.
+  - Combine the two conifer rules into one draw group where they overlap.
+  - Mirror: the same distance and refresh limits as Canal. Leave out terrain beyond the lake shore.
+- **Frostline Pass** (most triangles and shadow):
+  - Non-solid conifers: 65/ha and 38/ha bands → about 40/ha and 25/ha, with larger scale.
+  - Switch to far impostors earlier, and keep background firs out of the CSM caster set.
+  - Count the triangles of the tunnel tube, ice sheet and snow-capped tree variant; cut tessellation where it is
+    not seen.
+  - Check the cost of `SnowCoverPlugin` per material.
+- **Skyline Loop:** terrain 501 → as for Canal; check neon and aviation light counts (183 towers each get an
+  aviation light). Then lower the atmosphere depth cost (0.92 ms, the highest; city depth is heavy).
+- **Sunset Canyon / Test Oval:** under budget. Leave them alone, or give the oval a little more scenery so it is not
+  an outlier on the cheap side (optional, not a goal).
+
+If a map still cannot meet the budget after data tuning, add `MapDefinition.perf?: { foliageScale?, grassScale?,
+drawDistanceScale?, mirrorRatioScale? }`. It multiplies the preset values for that map only, in `resolveGraphics`.
+Keep the factors near 1. The `budget:` check passes for each map with its factors applied.
+
+### WP5: Adaptive quality (optional, behind a setting)
+
+For frame-time consistency on weaker machines, add `GraphicsConfig.dynamicResolution` (default on for low and medium).
+It is a governor in `app/RenderScale.ts`:
+- **Input:** the frame time from `FrameClock` (GPU time where WebGPU timestamp queries are available).
+- **Action:** adjust the hardware scaling in small steps (±5%, between `renderScale` and 0.7× it). Step down after
+  0.5 s over budget, step up after 3 s under budget, so it never oscillates. The budget is the display's frame time
+  at vsync.
+- It never touches scenery or anything the sim sees. It is purely visual and needs no `sim` change.
+- HUD readout in `?netstats`-style debug.
+
+### WP6: Per-tick and per-frame allocations (steady GC pressure)
+
+Low impact each, but together they cause GC pauses during long races:
+- `RaceSession.tick`: `controls.map`, `inputs.map`, `[...weapons]`, closures, `{...NEUTRAL_INPUT}`.
+- `RaceManager.update`: `justFinished` and `prev` objects, plus an unhinted `track.nearest` per car per tick. Pass the
+  hint from `Traffic.capture`, which already does a hinted nearest per car, and share the result.
+- `HomingMissile.update` and `blast.ts`: temporaries, the allocating `pe.raycast`, `carOnSegment`.
+- Per frame:
+  - `hudState()`: a 40-field object, plus `slice` and spread-min of laps;
+  - `Hud.updateItems` strings;
+  - `DamageDiagram` key strings;
+  - `offlineHazards` arrays, and the `HazardFx.sync` `Set`;
+  - `Car.applyRenderPose` array literals;
+  - `FrameClock` `[...samples].sort` (keep a sorted ring);
+  - `pollGamepad` spread;
+  - `Vector3.Up()` and friends per car;
+  - `Minimap` `{x, y}` per car.
+- Tunnel and snow maps: `updateTunnel` and `Snowfall.update` do an unhinted `nearest` per car (plus the camera) per
+  frame. Reuse the per-car hint.
+- Audio: per-voice option objects, `new Set` and `vel` objects per projectile in `updateProjectiles`.
+- `GunFx` and `IceHoleFx`: skip `thinInstanceBufferUpdated` when nothing changed.
+
+Check: Chrome performance recording of a 60 s pack race shows no major GC over about 5 ms. A `perf:` sim check
+measures allocations per tick with `process.memoryUsage().heapUsed` deltas, given `--expose-gc` in the sim script.
+
+## Tests
+
+- `npm run sim`:
+  - new `budget:` (WP0.3);
+  - `unit:` for the speed-profile banding and cache bound, the skid-mark ring ranges, the governor step logic (pure)
+    and the `perf` factor resolution in `resolveGraphics`;
+  - the existing `ai:` / `balance:` / `weapons:` / `perf:` suites stay green;
+  - `EXPECTED_PLACEMENT` changes only if a solid rule changes (avoid that).
+- Browser, per WP: `perfSweep()` table before and after, `perfCounters()` = 0 compiles and 0 cue renders after
+  warm-up, a WebGPU fresh load per map with no validation warnings (varyings limit when merging car materials or
+  adding plugin flags), screenshots per map to check the look did not drop.
+- `npm run netsim`: replicas use the same pools.
+
+## Risks
+
+- **Merging car meshes** can break part damage visuals and per-part materials (lights, glass). Keep the parts that
+  change at runtime separate.
+- **`material.freeze`** on plugin materials with live uniforms (wind, night, snow cover, paint flake) will freeze them
+  visibly. Freeze only the static ones, or call `markDirty` on change.
+- **Lower terrain resolution on city maps** may move canal banks and curbs. Compare `heightAt` along the road and
+  quays before and after.
+- **WebGPU's 16-varying limit:** every material change is tested on WebGPU.
+- **Measurements need a visible pane.** Hidden-pane numbers (as in section 0) only rank maps by draws and CPU per pass.
