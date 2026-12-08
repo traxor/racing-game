@@ -283,6 +283,17 @@ Ordered by likely impact.
    - Set `renderAtIdealSize`, so the GUI rasterises at 1080p, not at 2048x1536.
    - Run the gate pulse at 15 Hz.
    - Gate the damage diagram's per-frame string key.
+   - *As built (HUD):* `renderAtIdealSize = true`; the minimap draws its static layer (boundary, road, bridges, tunnels,
+     start line, pads) once into an offscreen canvas and redraws only gate ring, hazards, pickups and cars, at most 30 Hz
+     (`ui/hud/redrawThrottle.ts`), gate pulse 15 Hz, no per-car allocation. Damage diagram: quantised numeric change
+     detection in reused `Float32Array`s (pulse in 6 steps = 15 Hz), strings only on change. `Hud.updateItems`: primitive
+     comparisons, no per-frame arrays/strings. `RaceSession.hudState()` fills one reused object (Hud and audio read it
+     synchronously). Skid marks (WP2.5): see below.
+   - *As built (skid marks):* fade runs on the GPU. The colour attribute holds (birth, intensity, kind); the
+     `MarkMultiplyPlugin` vertex code derives tint (uniforms) and faded alpha from a time uniform. Only the ring slots
+     written in a frame upload (`effects/ringRange.ts`, at most two ranges) through `VertexBuffer.updateDirectly`, which
+     bypasses `Geometry._notifyUpdate`: `mesh.updateVerticesData` marks the material's attributes dirty every call
+     (effect re-prepared every frame). No new varyings.
 4. **Babylon flags.** Set `scene.skipPointerMovePicking = true` and `autoClear = false` where the sky covers the frame.
    `material.freeze()` the static track, terrain, scenery and city materials once warm-up is done; plugin materials
    with live uniforms (wind, night) stay unfrozen or use `markDirty` on change. Check `blockMaterialDirtyMechanism`

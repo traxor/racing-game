@@ -197,12 +197,15 @@ const MINI_W = 150;
 const MINI_H = 76;
 const MINI_ICON = 52;
 
-/** What a slot displays for `m` (also its change-detection key): the item, its charges, shield hit points. */
-function slotText(m: MountedItem | null): string {
-  if (m === null) return "";
-  if (isShield(m)) return `${m.id}|${Math.ceil(m.hp)}|${Math.ceil(m.ttl)}`;
-  if (m.id === "boost") return `${m.id}|${Math.ceil(m.charges)}`; // fuel burns every tick: re-key per 0.1 s
-  return `${m.id} x${m.charges}`;
+const MOUNTS: readonly Mount[] = ["roof", "front", "rear"];
+
+/** The number a slot's display depends on besides the item id (change detection, no strings): shield hit points and
+ *  seconds left, boost fuel (burns every tick: re-keyed per 0.1 s), else the charges. */
+function slotNum(m: MountedItem | null): number {
+  if (m === null) return 0;
+  if (isShield(m)) return Math.ceil(m.hp) * 1000 + Math.ceil(m.ttl);
+  if (m.id === "boost") return Math.ceil(m.charges);
+  return m.charges;
 }
 
 /** The charges badge of a mount ("x3", gatling: rounds), "" for none. */
@@ -246,7 +249,6 @@ export class Hud {
   private lastTachRed = false;
   private lastShiftSeq = -1;
   private shiftFlashAt = -1e9;
-  private lastGearHot = false;
   private readonly lapText: TextBlock;
   private readonly posText: TextBlock;
   private readonly posSuffix: TextBlock;
@@ -262,8 +264,22 @@ export class Hud {
   private readonly aimBox: Rectangle;
   private readonly aimPrompt: ButtonPrompt;
   private readonly aimText: TextBlock;
-  private lastAimKey = "";
-  private lastPromptCtx = "";
+  private lastAimRoofId: string | null = "\0";
+  private lastAimLit = false;
+  private lastAimTail = false;
+  private lastCtxDevice = "";
+  private lastCtxPad = "";
+  private lastCtxLoaded = false;
+  private lastCtxInactive = false;
+  private lastCtxGun = false;
+  /** Per mount: what the slot showed last (id, a number for charges / shield hp / ttl, icons loaded). NaN forces a redraw. */
+  private readonly lastSlotId: (string | null)[] = [null, null, null];
+  private readonly lastSlotNum: number[] = [NaN, NaN, NaN];
+  private readonly lastSlotLoaded: boolean[] = [false, false, false];
+  private readonly mountedBuf: (MountedItem | null)[] = [null, null, null];
+  private popBoxes: Rectangle[] | null = null;
+  private flashBoxes: Rectangle[] | null = null;
+  private lastGearColor = "";
   private readonly lastHas: boolean[] = [false, false, false];
   private readonly stuckParts: { pre: TextBlock; prompt: ButtonPrompt; post: TextBlock; box: Rectangle };
   private lastStuckKey = "";
@@ -332,7 +348,6 @@ export class Hud {
   private lastBarPct = -1;
   private lastBoost: boolean | null = null;
   /** Per mount (roof, front, rear): what the slot shows ("" empty), null before the first update. */
-  private readonly lastSlotKeys: (string | null)[] = [null, null, null];
   private lastLap = "";
   private lastPos = -1;
   private lastTotal = -1;
@@ -347,6 +362,7 @@ export class Hud {
     const adt = AdvancedDynamicTexture.CreateFullscreenUI("hud", true, scene);
     this.adt = adt;
     adt.idealHeight = 1080; // everything below is authored in 1080p pixels and scales with the canvas
+    adt.renderAtIdealSize = true; // rasterise at 1080p whatever the canvas size (the GPU scales the texture)
     if (adt.layer) adt.layer.applyPostProcess = false; // keep the HUD out of bloom/tone mapping
 
     const text = (
@@ -455,7 +471,15 @@ export class Hud {
       this.tachSegs.push(seg);
     }
     // the gear digit sits in the unit column above KM/H (left of the speed is the damage diagram)
-    this.gearText = text("N", 54, { h: R, v: TOP, top: 4, italic: true, weight: "800", width: "110px", height: "60px" });
+    this.gearText = text("N", 54, {
+      h: R,
+      v: TOP,
+      top: 4,
+      italic: true,
+      weight: "800",
+      width: "110px",
+      height: "60px",
+    });
     speedBox.addControl(this.gearText);
 
     // ---------------- health (bottom-right, under the speed bar) ----------------
@@ -492,7 +516,15 @@ export class Hud {
     this.damageDiagram.root.left = "-484px";
     this.damageDiagram.root.top = "-24px";
     adt.addControl(this.damageDiagram.root);
-    this.repairText = text("+REPAIR", 34, { h: R, v: BOT, italic: true, weight: "800", color: "#5dff8a", width: "220px", height: "44px" });
+    this.repairText = text("+REPAIR", 34, {
+      h: R,
+      v: BOT,
+      italic: true,
+      weight: "800",
+      color: "#5dff8a",
+      width: "220px",
+      height: "44px",
+    });
     this.repairText.textHorizontalAlignment = R;
     this.repairText.left = "-464px";
     this.repairText.top = "-208px";
@@ -635,7 +667,14 @@ export class Hud {
       box.top = `${top as number}px`;
       box.isHitTestVisible = false;
       adt.addControl(box);
-      const label = text(title as string, 16, { h: L, top: 4, left: 10, color: DIM, width: `${MINI_W - 14}px`, height: "22px" });
+      const label = text(title as string, 16, {
+        h: L,
+        top: 4,
+        left: 10,
+        color: DIM,
+        width: `${MINI_W - 14}px`,
+        height: "22px",
+      });
       box.addControl(label);
       const image = img(MINI_ICON);
       image.top = "17px";
@@ -1013,10 +1052,11 @@ export class Hud {
       this.lastShiftSeq = s.shiftSeq;
     }
     const hot = s.shifting || performance.now() - this.shiftFlashAt < SHIFT_FLASH_MS;
-    if (hot !== this.lastGearHot) {
-      this.lastGearHot = hot;
-      this.gearText.color = hot ? ACCENT : g === 0 ? DIM : WHITE;
-    } else if (!hot) this.gearText.color = g === 0 ? DIM : WHITE;
+    const gearColor = hot ? ACCENT : g === 0 ? DIM : WHITE;
+    if (gearColor !== this.lastGearColor) {
+      this.lastGearColor = gearColor;
+      this.gearText.color = gearColor;
+    }
     const lim = Math.max(1, s.limiterRpm);
     const lit = Math.max(0, Math.min(TACH_SEGMENTS, Math.round((s.rpm / lim) * TACH_SEGMENTS)));
     const redFrom = Math.floor((s.redlineRpm / lim) * TACH_SEGMENTS);
@@ -1026,7 +1066,8 @@ export class Hud {
       this.lastTachRed = flash;
       for (let i = 0; i < TACH_SEGMENTS; i++) {
         const red = i >= redFrom;
-        this.tachSegs[i]!.background = i < lit ? (red ? TACH_RED : flash ? "#ffffff" : WHITE) : red ? TACH_RED_DIM : TACH_DIM;
+        this.tachSegs[i]!.background =
+          i < lit ? (red ? TACH_RED : flash ? "#ffffff" : WHITE) : red ? TACH_RED_DIM : TACH_DIM;
       }
     }
   }
@@ -1086,21 +1127,37 @@ export class Hud {
 
   /** Item panel: artwork, names, charges, shields, button prompts, aim-back strip, pickup pop and flash. */
   private updateItems(s: HudState): void {
-    const mounted = [s.loadout.roof, s.loadout.front, s.loadout.rear];
-    const popBoxes: Rectangle[] = [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
+    const mounted = this.mountedBuf;
+    mounted[0] = s.loadout.roof;
+    mounted[1] = s.loadout.front;
+    mounted[2] = s.loadout.rear;
+    const popBoxes = (this.popBoxes ??= [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box]);
     const loaded = hudIcon("missile") !== null;
     const inactive = s.wrecked || s.phase !== "racing";
-    const ctx = `${s.inputDevice}|${s.padStyle}|${loaded ? 1 : 0}|${inactive ? 1 : 0}|${s.gunLocked ? 1 : 0}`;
-    let promptsDirty = ctx !== this.lastPromptCtx;
-    this.lastPromptCtx = ctx;
-    const mounts: Mount[] = ["roof", "front", "rear"];
+    const ctxChanged =
+      s.inputDevice !== this.lastCtxDevice ||
+      s.padStyle !== this.lastCtxPad ||
+      loaded !== this.lastCtxLoaded ||
+      inactive !== this.lastCtxInactive ||
+      s.gunLocked !== this.lastCtxGun;
+    let promptsDirty = ctxChanged;
+    if (ctxChanged) {
+      this.lastCtxDevice = s.inputDevice;
+      this.lastCtxPad = s.padStyle;
+      this.lastCtxLoaded = loaded;
+      this.lastCtxInactive = inactive;
+      this.lastCtxGun = s.gunLocked;
+    }
+    const mounts = MOUNTS;
     for (let k = 0; k < 3; k++) {
       const m = mounted[k]!;
-      const key = `${slotText(m)}#${loaded ? 1 : 0}`;
-      const last = this.lastSlotKeys[k];
-      if (key === last) continue;
+      const id = m === null ? null : m.id;
+      const num = slotNum(m);
+      if (id === this.lastSlotId[k] && num === this.lastSlotNum[k] && loaded === this.lastSlotLoaded[k]) continue;
       const had = this.lastHas[k]!;
-      this.lastSlotKeys[k] = key;
+      this.lastSlotId[k] = id;
+      this.lastSlotNum[k] = num;
+      this.lastSlotLoaded[k] = loaded;
       const has = m !== null;
       this.lastHas[k] = has;
       const prevId = this.lastItemId[k]!;
@@ -1133,7 +1190,11 @@ export class Hud {
         // a shield shows an HP bar under its name and its seconds left in the label
         const fuel = m !== null && m.id === "boost";
         mini.charges.isVisible = !shield;
-        mini.label.text = shield ? `${title} ${Math.ceil(m!.ttl)}s` : fuel ? `${title} · HOLD ${(m!.charges / 10).toFixed(1)}s` : title;
+        mini.label.text = shield
+          ? `${title} ${Math.ceil(m!.ttl)}s`
+          : fuel
+            ? `${title} · HOLD ${(m!.charges / 10).toFixed(1)}s`
+            : title;
         const color = m ? ITEM_COLOR[m.id] : ACCENT;
         mini.label.color = has ? color : DIM;
         mini.charges.color = has ? color : DIM;
@@ -1167,11 +1228,14 @@ export class Hud {
 
     // aim-back strip: lit in the item's colour while Look back is held
     const roof = s.loadout.roof;
-    const aim = aimBackPrompt(roof, s.inputDevice, s.padStyle);
     const lit = s.lookBack && roof !== null;
-    const aimKey = `${ctx}|${aim.text}|${lit ? 1 : 0}|${roof?.id ?? ""}`;
-    if (aimKey !== this.lastAimKey) {
-      this.lastAimKey = aimKey;
+    const roofId = roof === null ? null : roof.id;
+    const tail = roofId === "tailgunner";
+    if (ctxChanged || lit !== this.lastAimLit || roofId !== this.lastAimRoofId || tail !== this.lastAimTail) {
+      this.lastAimLit = lit;
+      this.lastAimRoofId = roofId;
+      this.lastAimTail = tail;
+      const aim = aimBackPrompt(roof, s.inputDevice, s.padStyle);
       this.aimPrompt.set(aim.prompt, inactive);
       this.aimText.text = aim.text;
       const textLeft = 6 + this.aimPrompt.contentWidth + 8;
@@ -1208,14 +1272,14 @@ export class Hud {
       if (this.swapUntil[k]! === 0) continue;
       if (performance.now() >= this.swapUntil[k]!) {
         this.swapUntil[k] = 0;
-        this.lastSlotKeys[k] = null;
+        this.lastSlotNum[k] = NaN; // forces the slot to redraw itself
         continue;
       }
       const label = k === 0 ? this.slotLabel : this.miniSlots[k - 1]!.label;
       if (label.text !== "SWAPPED") label.text = "SWAPPED";
     }
 
-    const flashes = [this.roofFlash, this.miniSlots[0]!.flash, this.miniSlots[1]!.flash];
+    const flashes = (this.flashBoxes ??= [this.roofFlash, this.miniSlots[0]!.flash, this.miniSlots[1]!.flash]);
     for (let k = 0; k < 3; k++) {
       if (this.popUntil[k]! === 0) continue;
       const left = this.popUntil[k]! - performance.now();
@@ -1317,7 +1381,7 @@ export class Hud {
     this.healthText.color = flashing ? "#ff8a7a" : DIM;
     this.damageDiagram.update(s.damage, s.wrecked, now);
     const repairLeft = this.repairUntil - now;
-    if ((repairLeft > 0) !== this.repairText.isVisible) this.repairText.isVisible = repairLeft > 0;
+    if (repairLeft > 0 !== this.repairText.isVisible) this.repairText.isVisible = repairLeft > 0;
     if (repairLeft > 0) {
       this.repairText.alpha = Math.min(1, repairLeft / 400);
       this.repairText.top = `${-208 - Math.round((1 - Math.min(1, repairLeft / (TUNING.repair.textS * 1000))) * 14)}px`;
