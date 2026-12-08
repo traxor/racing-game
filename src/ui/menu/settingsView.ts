@@ -2,6 +2,8 @@
 import type { App } from "../../app/App";
 import { GRAPHICS_ENUMS, GRAPHICS_RANGES } from "../../app/GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
+import type { MinimapSetting } from "../../app/AppState";
+import { setMinimapSetting } from "../hud/minimapMode";
 import { CONTROLS, MENU_CONTROLS } from "./controlsData";
 import { h } from "./dom";
 import { effectiveGraphics, isCustom, percent, withOverride } from "./menuLogic";
@@ -159,6 +161,25 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
         },
       }),
       "Limits frames per second. 30 or 60 saves battery and heat on phones",
+    ),
+    row(
+      "Minimap",
+      segmented<MinimapSetting>({
+        fid: "minimap",
+        label: "Minimap",
+        options: [
+          { value: "auto", label: "Auto" },
+          { value: "rotating", label: "Radar" },
+          { value: "fixed", label: "Full map" },
+        ],
+        value: s.minimap,
+        onPick: (v) => {
+          setMinimapSetting(v);
+          app.updateSettings({ minimap: v });
+          ctx.rerender();
+        },
+      }),
+      "Radar: a round map centred on your car that turns with it. Full map: the whole track, north up. Auto: radar on touch screens. Applies live",
     ),
     sl("renderScale", "Render scale", 0.05, "Below 100% renders fewer pixels and upscales with FSR. Biggest single speed-up"),
     sw("dynamicResolution", "Dynamic resolution", "Lowers the render scale (down to 70% of it) while frames miss the display's refresh rate and restores it when there is headroom"),

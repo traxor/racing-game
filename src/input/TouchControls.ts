@@ -12,6 +12,7 @@ import {
   idleInput,
   pointerDown,
   pointerMove,
+  PressLatch,
   pointerUp,
   stickOwner,
   stickToInput,
@@ -57,7 +58,7 @@ export interface SlotView {
   chip?: string | null;
 }
 
-const BUTTONS: readonly TouchControl[] = ["drift", "rear", "roof", "lookBack", "reset", "pause"];
+const BUTTONS: readonly TouchControl[] = ["drift", "rear", "roof", "lookBack", "reset", "resetBtn", "pause"];
 const LABELS: Partial<Record<TouchControl, string>> = {
   drift: "Drift",
   roof: "Roof",
@@ -65,6 +66,8 @@ const LABELS: Partial<Record<TouchControl, string>> = {
   lookBack: "Back",
   reset: "Reset",
 };
+/** Controls that fire InputState.reset (the pulsing RESET pill while stuck, and the small always-on button under PAUSE). */
+const isReset = (c: TouchControl): boolean => c === "reset" || c === "resetBtn";
 
 /** The first-race coach: [class suffix, key, text]. The legend sits on the side away from the buttons. */
 const COACH_LEGEND: readonly (readonly [string, string, string])[] = [
@@ -109,6 +112,7 @@ export class TouchControls {
   onPause: (() => void) | null = null;
   /** Called once when the first-race coach was shown and then hidden (App stores `coachSeen`). */
   onCoachSeen: (() => void) | null = null;
+  private readonly resetLatch = new PressLatch();
   private coaching = false;
   private lastActiveAt = 0;
   private faded = false;
@@ -162,7 +166,7 @@ export class TouchControls {
       const chip = document.createElement("div");
       chip.className = "tc-chip";
       b.append(ring, icon, label, badge, chip);
-      if (c === "reset") b.hidden = true;
+      if (c === "reset" || c === "resetBtn") b.hidden = true;
       this.buttons[c] = b;
       root.appendChild(b);
     }
@@ -231,6 +235,14 @@ export class TouchControls {
     this.layout();
   }
 
+  /** The small round RESET button under PAUSE: shown while the race is running and the view car is not wrecked. */
+  setResetButtonVisible(v: boolean): void {
+    const b = this.buttons.resetBtn!;
+    if (b.hidden === !v) return;
+    b.hidden = !v;
+    if (!v) this.releaseControl("resetBtn");
+  }
+
   setResetVisible(v: boolean): void {
     const b = this.buttons.reset!;
     if (b.hidden === !v) return;
@@ -258,6 +270,8 @@ export class TouchControls {
     const chipText = view.chip ?? "";
     if (chip.textContent !== chipText) chip.textContent = chipText;
     b.classList.toggle("tc-dim", view.dim);
+    b.classList.toggle("tc-has-icon", !!view.iconUrl);
+    b.classList.toggle("tc-warn", view.label === "OVERHEAT");
     if (view.flash) {
       b.classList.remove("tc-flash");
       void b.offsetWidth; // restart the animation
@@ -289,6 +303,7 @@ export class TouchControls {
       o.brake = 0;
       o.steer = 0;
       o.drift = o.useItem = o.useSecondary = o.lookBack = o.reset = false;
+      this.resetLatch.clear();
       return o;
     }
     const a = this.assignment;
@@ -303,7 +318,7 @@ export class TouchControls {
     o.useItem = held(a, "roof");
     o.useSecondary = held(a, "rear");
     o.lookBack = held(a, "lookBack");
-    o.reset = held(a, "reset");
+    o.reset = this.resetLatch.sample(held(a, "reset") || held(a, "resetBtn"));
     return o;
   }
 
@@ -413,6 +428,9 @@ export class TouchControls {
     if (c === "stick") {
       this.thumb = p;
       this.placeStick(this.opts.joystick === "fixed" ? this.defaultOrigin() : p, p);
+    } else if (isReset(c)) {
+      this.resetLatch.press();
+      this.buzz();
     } else if (c === "pause") {
       this.buzz();
       this.onPause?.();

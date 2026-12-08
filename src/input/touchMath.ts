@@ -66,7 +66,7 @@ export function floatingOrigin(origin: Vec2, thumb: Vec2, maxDist: number): Vec2
 
 // ---------------------------------------------------------------- pointer assignment
 
-export type TouchControl = "stick" | "drift" | "roof" | "rear" | "lookBack" | "reset" | "pause";
+export type TouchControl = "stick" | "drift" | "roof" | "rear" | "lookBack" | "reset" | "resetBtn" | "pause";
 /** What a pointer can land on: a control, the stick zone (floating stick) or nothing. */
 export type TouchTarget = TouchControl | "stickZone" | null;
 
@@ -123,4 +123,23 @@ export function held(state: PointerAssignment, control: TouchControl): boolean {
 export function stickOwner(state: PointerAssignment): number | null {
   for (const [id, c] of state) if (c === "stick") return id;
   return null;
+}
+
+/**
+ * A momentary press that must reach the next sample even when the finger lifts before it (a quick tap is shorter than a
+ * sim tick): `press()` latches, `sample(held)` returns held || latched and clears the latch.
+ */
+export class PressLatch {
+  private latched = false;
+  press(): void {
+    this.latched = true;
+  }
+  sample(heldNow: boolean): boolean {
+    const out = heldNow || this.latched;
+    this.latched = false;
+    return out;
+  }
+  clear(): void {
+    this.latched = false;
+  }
 }

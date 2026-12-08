@@ -30,11 +30,16 @@ export const TOUCH = {
   minimapLeft: 176,
   minimapTop: 28,
   minimapScale: 0.62,
-  speedScale: 0.8,
+  /** The rotating radar: 336 HUD units across (the Minimap control is 280 units). */
+  radarScale: 1.2,
+  speedScale: 0.9,
   /** HP bar width in the top bar. */
   healthWidth: 280,
-  damageScale: 0.55,
-  topRightScale: 1.1,
+  /** HP text ("HP 100"): font size in HUD units and its box width (desktop 24 / 70). */
+  healthTextSize: 34,
+  healthTextWidth: 110,
+  damageScale: 0.9,
+  topRightScale: 1.2,
   /** the top-right lap / position block (desktop right margin, width) */
   topRightMargin: 44,
   topRightWidth: 360,
@@ -48,7 +53,7 @@ export interface DesktopRefs {
 }
 
 /** The pose of each moved control in the touch layout, for the given safe area. */
-export function touchPoses(safe: SafeArea, d: DesktopRefs): Record<PoseKey, Pose> {
+export function touchPoses(safe: SafeArea, d: DesktopRefs, radar = true): Record<PoseKey, Pose> {
   const T = TOUCH;
   // right edge of the HP bar, measured from the right screen edge
   const rb = T.topRightMargin + T.topRightWidth * T.topRightScale + T.barGap + safe.right;
@@ -58,7 +63,7 @@ export function touchPoses(safe: SafeArea, d: DesktopRefs): Record<PoseKey, Pose
     speed: {
       h: "center",
       v: "bottom",
-      left: 40,
+      left: 90,
       top: -(40 + safe.bottom - ((1 - T.speedScale) * speedH) / 2),
       scale: T.speedScale,
       cx: 0.5,
@@ -69,10 +74,11 @@ export function touchPoses(safe: SafeArea, d: DesktopRefs): Record<PoseKey, Pose
       h: "right",
       v: "top",
       left: -(rb + T.healthWidth + 8),
-      top: 28 + safe.top,
+      top: 26 + safe.top,
       scale: 1,
       cx: 0.5,
       cy: 0.5,
+      width: T.healthTextWidth,
     },
     damage: { h: "right", v: "top", left: -rb, top: 64 + safe.top, scale: T.damageScale, cx: 1, cy: 0 },
     repair: { h: "right", v: "top", left: -(rb + 62), top: 90 + safe.top, scale: 1, cx: 0.5, cy: 0.5 },
@@ -81,7 +87,7 @@ export function touchPoses(safe: SafeArea, d: DesktopRefs): Record<PoseKey, Pose
       v: "top",
       left: T.minimapLeft + safe.left,
       top: T.minimapTop + safe.top,
-      scale: T.minimapScale,
+      scale: radar ? T.radarScale : T.minimapScale,
       cx: 0,
       cy: 0,
     },

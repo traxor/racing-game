@@ -23,7 +23,8 @@ import { hudIcon, mountIcon } from "./iconCache";
 import { aimBackPrompt, promptFor, resetPrompt } from "./itemPrompt";
 import type { Mount, Prompt } from "./itemPrompt";
 import { Minimap } from "./Minimap";
-import { touchPoses } from "./hudLayout";
+import { TOUCH, touchPoses } from "./hudLayout";
+import { effectiveMinimapMode, minimapSetting } from "./minimapMode";
 import type { Pose, PoseKey } from "./hudLayout";
 import { NO_SAFE_AREA, measureSafeAreaHud } from "./safeArea";
 import type { SafeArea } from "./safeArea";
@@ -299,6 +300,7 @@ export class Hud {
   /** The small FRONT / REAR slots next to the big ROOF slot. */
   private readonly miniSlots: MiniSlot[] = [];
   private readonly minimap: Minimap;
+  private lastMinimapSetting = minimapSetting();
 
   // countdown / banners
   private readonly lamps: Ellipse[] = [];
@@ -1071,8 +1073,13 @@ export class Hud {
     if (safe) this.safe = safe;
     const touch = layout === "touch";
     this.layoutMode = layout;
+    this.lastMinimapSetting = minimapSetting();
+    const mode = effectiveMinimapMode(this.lastMinimapSetting, touch);
+    this.minimap.setMode(mode);
+    this.healthText.fontSize = touch ? TOUCH.healthTextSize : 24;
+    this.healthText.heightInPixels = touch ? Math.ceil(TOUCH.healthTextSize * 1.25) : 30;
     if (touch) {
-      const poses = touchPoses(this.safe, { topRightTop: this.desktopPose.topRight!.top });
+      const poses = touchPoses(this.safe, { topRightTop: this.desktopPose.topRight!.top }, mode === "rotating");
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, poses[k]);
     } else {
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, this.desktopPose[k]!);
@@ -1179,6 +1186,7 @@ export class Hud {
     this.updateHealth(s);
     this.updateRaceFlow(s);
     this.updateWarnings(s);
+    if (minimapSetting() !== this.lastMinimapSetting) this.setLayout(this.layoutMode);
     this.minimap.update(s.nextCheckpoint, s.missedCheckpoint, s.hazards);
 
     const fps = Math.round(s.fps);

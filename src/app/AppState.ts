@@ -110,7 +110,11 @@ export interface UserSettings {
   touch: TouchSettings;
   /** Render frame cap: 0 = uncapped (the cap itself is applied by the performance work package). */
   frameCap: 0 | 30 | 60;
+  /** Minimap style: auto = rotating radar on touch, the full north-up map on desktop. Missing / invalid values fall back (no version bump). */
+  minimap: MinimapSetting;
 }
+
+export type MinimapSetting = "auto" | "rotating" | "fixed";
 
 export interface TouchSettings {
   mode: "auto" | "on" | "off";
@@ -153,4 +157,5 @@ export const DEFAULT_SETTINGS: UserSettings = {
   botDifficulty: "medium",
   touch: { ...DEFAULT_TOUCH_SETTINGS },
   frameCap: 0,
+  minimap: "auto",
 };

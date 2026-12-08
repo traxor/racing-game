@@ -1769,6 +1769,10 @@ export class RaceSession implements GameContext {
     h.lookBack = this.lookBackHeld;
     h.stuckHint = view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view) && view.stuckHint;
     sharedTouchControls()?.setResetVisible(h.stuckHint && !view.wrecked); // touch: the stuck hint is a RESET button
+    // touch: the small RESET button under PAUSE is there for the whole running race (not while wrecked / finished)
+    sharedTouchControls()?.setResetButtonVisible(
+      view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view),
+    );
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
     h.gunLocked = view.gun.locked;

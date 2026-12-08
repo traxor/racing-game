@@ -7,6 +7,11 @@ import type { SlotViewCtx } from "../ui/hud/slotView";
 import { TouchSlotFeeder, frontChip, touchSlotView } from "../ui/hud/touchSlots";
 import type { SlotSink } from "../ui/hud/touchSlots";
 import type { SlotName, SlotView } from "../input/TouchControls";
+import { clampToRim, northOnRim, radarScale, worldToRadar } from "../ui/hud/minimapMath";
+import { effectiveMinimapMode } from "../ui/hud/minimapMode";
+import { sanitizeMinimap } from "../app/Settings";
+import { PressLatch, emptyAssignment, held, pointerDown, pointerMove, pointerUp } from "../input/touchMath";
+import { TUNING } from "../config/tuning";
 import { ITEM_IDS } from "../types";
 import { cloneItem, itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout } from "../weapons/loadout";
@@ -224,7 +229,12 @@ function layoutChecks(r: UnitRecorder): void {
     "minimap is top-left, right of the pause button",
     p.minimap.h === "left" && p.minimap.v === "top" && p.minimap.left >= 170,
   );
-  r.ok("minimap is smaller", p.minimap.scale < 1 && p.minimap.scale > 0.4);
+  r.ok("fixed minimap is smaller", touchPoses(NO_SAFE_AREA, d, false).minimap.scale < 1);
+  const diameter = TUNING.hud.minimapSizePx * p.minimap.scale;
+  r.ok("radar is 300-340 HUD units across", diameter >= 300 && diameter <= 340, String(diameter), "300..340");
+  // the radar stays out of the bottom thumb zone (y >= 45% of 1080) and clear of the pause / reset column
+  r.ok("radar ends above the thumb zone", p.minimap.top + diameter <= 1080 * 0.45, String(p.minimap.top + diameter));
+  r.ok("radar is right of the pause / reset buttons", p.minimap.left >= 170);
   // the top bar: health + damage are at the top, right of centre, left of the lap / position block
   const rbLeft = W + p.health.left - TOUCH.healthWidth; // left edge of the HP bar
   const lapLeft = W - TOUCH.topRightMargin - TOUCH.topRightWidth * TOUCH.topRightScale;
@@ -265,8 +275,92 @@ function safeAreaChecks(r: UnitRecorder): void {
   });
 }
 
+function radarChecks(r: UnitRecorder): void {
+  const o = { x: 0, y: 0 };
+  const px = 140;
+  const py = 160;
+  const k = 0.5;
+  // facing north (heading 0): +Z is up, +X is right
+  worldToRadar(0, 100, 0, k, px, py, o);
+  r.near("north of a north-facing car is up", o.y, py - 50);
+  r.near("... on the pivot column", o.x, px);
+  worldToRadar(100, 0, 0, k, px, py, o);
+  r.near("east is right", o.x, px + 50);
+  // facing east (heading +90 deg): east is up, north is left
+  worldToRadar(100, 0, Math.PI / 2, k, px, py, o);
+  r.near("ahead (east) is up", o.y, py - 50);
+  r.near("ahead stays on the pivot column", o.x, px);
+  worldToRadar(0, 100, Math.PI / 2, k, px, py, o);
+  r.near("north is to the left when facing east", o.x, px - 50);
+  // whatever the heading, a point straight ahead is up at its distance
+  for (const h of [0.3, 1.9, -2.4, 3.1]) {
+    worldToRadar(Math.sin(h) * 80, Math.cos(h) * 80, h, k, px, py, o);
+    r.near(`heading ${h}: 80 m ahead is 40 units up`, py - o.y, 40);
+    r.near(`heading ${h}: and centred`, o.x, px);
+  }
+  // north marker: heading 0 -> top of the rim; facing east -> left
+  const n = { x: 0, y: 0 };
+  northOnRim(0, 100, 100, 50, n);
+  r.near("N at the top (x)", n.x, 100);
+  r.near("N at the top (y)", n.y, 50);
+  northOnRim(Math.PI / 2, 100, 100, 50, n);
+  r.near("N at the left facing east (x)", n.x, 50);
+  r.near("N at the left facing east (y)", n.y, 100);
+  // rim clamping: inside stays, outside lands on the circle along the ray from the pivot
+  const c = { x: 0, y: 0 };
+  r.eq("inside is not clamped", clampToRim(120, 130, 100, 120, 100, 100, 80, c), false);
+  r.eq("... and unchanged", [c.x, c.y], [120, 130]);
+  r.eq("outside is clamped", clampToRim(100, -400, 100, 120, 100, 100, 80, c), true);
+  r.near("clamped point is on the rim", Math.hypot(c.x - 100, c.y - 100), 80);
+  r.near("straight-up ray keeps its column", c.x, 100);
+  r.near("... and hits the top", c.y, 20);
+  clampToRim(500, 300, 100, 120, 100, 100, 80, c);
+  r.near("diagonal clamp is on the rim", Math.hypot(c.x - 100, c.y - 100), 80);
+  const a1 = Math.atan2(300 - 120, 500 - 100);
+  const a2 = Math.atan2(c.y - 120, c.x - 100);
+  r.near("diagonal clamp keeps the direction seen from the pivot", a2, a1, 1e-6);
+  r.eq("a point on the pivot is not clamped", clampToRim(100, 120, 100, 120, 100, 100, 80, c), false);
+  r.near("scale", radarScale(135, 230), 135 / 230);
+  r.ok("pivot below centre keeps the car inside the rim", TUNING.hud.minimap.pivotDown > 0 && TUNING.hud.minimap.pivotDown < 0.5);
+}
+
+function minimapSettingChecks(r: UnitRecorder): void {
+  r.eq("auto on touch is the radar", effectiveMinimapMode("auto", true), "rotating");
+  r.eq("auto on desktop is the full map", effectiveMinimapMode("auto", false), "fixed");
+  r.eq("explicit radar on desktop", effectiveMinimapMode("rotating", false), "rotating");
+  r.eq("explicit full map on touch", effectiveMinimapMode("fixed", true), "fixed");
+  r.eq("parse: valid values", [sanitizeMinimap("rotating"), sanitizeMinimap("fixed"), sanitizeMinimap("auto")], ["rotating", "fixed", "auto"]);
+  r.eq("parse: junk falls back to auto", [sanitizeMinimap(undefined), sanitizeMinimap(3), sanitizeMinimap("x")], ["auto", "auto", "auto"]);
+}
+
+function resetButtonChecks(r: UnitRecorder): void {
+  // a tap shorter than a tick (down and up before the next sample) still reaches one sample
+  const latch = new PressLatch();
+  latch.press();
+  r.eq("quick tap: first sample sees the press", latch.sample(false), true);
+  r.eq("quick tap: only one sample", latch.sample(false), false);
+  latch.press();
+  r.eq("held press stays true", latch.sample(true), true);
+  r.eq("... until released", latch.sample(false), false);
+  latch.press();
+  latch.clear();
+  r.eq("cleared latch is empty", latch.sample(false), false);
+  // the small button is a plain button: held while pressed, and not a slide target
+  let a = pointerDown(emptyAssignment(), 1, "resetBtn");
+  r.ok("a pointer can hold resetBtn", held(a, "resetBtn"));
+  a = pointerMove(a, 1, "roof");
+  r.ok("it does not slide onto the roof button", held(a, "resetBtn") && !held(a, "roof"));
+  let d = pointerDown(emptyAssignment(), 2, "drift");
+  d = pointerMove(d, 2, "resetBtn");
+  r.ok("a drift thumb does not slide onto resetBtn", held(d, "drift") && !held(d, "resetBtn"));
+  r.ok("release lets go", !held(pointerUp(a, 1), "resetBtn"));
+}
+
 export function hudTouchSuites(): UnitSuite[] {
   return [
+    { name: "unit: hud radar maths", run: radarChecks },
+    { name: "unit: hud minimap setting", run: minimapSettingChecks },
+    { name: "unit: touch reset button", run: resetButtonChecks },
     { name: "unit: hud slot view (every item, empty mounts)", run: slotViewChecks },
     { name: "unit: hud touch slot feeder", run: feederChecks },
     { name: "unit: hud touch layout poses", run: layoutChecks },

@@ -1,7 +1,7 @@
 // Settings: load/save UserSettings (localStorage, versioned) and resolve them, plus the debug
 // URL flags, into the GraphicsConfig for a race.
 import { DEFAULT_SETTINGS, DEFAULT_TOUCH_SETTINGS } from "./AppState";
-import type { TouchSettings, UserSettings } from "./AppState";
+import type { MinimapSetting, TouchSettings, UserSettings } from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import { sanitizeBotCount, sanitizeBotDifficulty } from "../race/botField";
@@ -68,6 +68,10 @@ export function sanitizeFrameCap(v: unknown): 0 | 30 | 60 {
   return v === 30 || v === 60 ? v : 0;
 }
 
+export function sanitizeMinimap(v: unknown): MinimapSetting {
+  return v === "rotating" || v === "fixed" ? v : "auto";
+}
+
 /** Parses stored settings; anything invalid (bad JSON, other version, wrong shape) gives the defaults. */
 export function parseSettings(raw: string | null): UserSettings {
   if (!raw) return defaults();
@@ -101,6 +105,7 @@ export function parseSettings(raw: string | null): UserSettings {
     botDifficulty: sanitizeBotDifficulty(data.botDifficulty),
     touch: sanitizeTouch(data.touch),
     frameCap: sanitizeFrameCap(data.frameCap),
+    minimap: sanitizeMinimap(data.minimap),
   };
 }
 

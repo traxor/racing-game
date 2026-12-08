@@ -1349,6 +1349,18 @@ export const TUNING = {
     lapToastSeconds: 2.5, // lap split toast after each completed lap
     minimapSizePx: 280, // 1080p units, bottom-left
     incomingMissileM: 60, // a homing projectile aimed at the player this close raises the MISSILE warning
+    /** Rotating (heading-up, player-centred) minimap, the default on touch (ui/hud/Minimap.ts, minimapMath.ts). */
+    minimap: {
+      rotatingRadiusM: 230, // m: the radar rim shows this far from the car (the pivot is lower, so more road shows ahead)
+      pivotDown: 0.16, // the car sits this fraction of the radar radius below the centre
+      worldTexelsPerM: 0.7, // static world layer resolution (capped by worldMaxPx)
+      worldMaxPx: 1280, // px: longest side of the world layer canvas
+      carDotR: 11, // panel units (the radar panel is 280 units across)
+      playerLen: 21, // panel units from the pivot to the arrow tip
+      gateR: 15, // panel units: the next gate ring (pulses up to +9)
+      pickupR: 7.5,
+      hazardScale: 1.8,
+    },
   },
 
   // Car health / damage (src/vehicle/Damage.ts). Sim time, deterministic.
@@ -1524,9 +1536,9 @@ export const TUNING = {
       edgeMargin: 24, // clear of the left edge (iOS back swipe)
       defaultStickX: 0.16, // idle hint / fixed stick centre (fraction of width, from the stick side)
       defaultStickY: 0.68, // (fraction of height)
-      driftSizeVmin: 22,
-      itemSizeVmin: 17,
-      smallSizeVmin: 11,
+      driftSizeVmin: 24,
+      itemSizeVmin: 20,
+      smallSizeVmin: 12,
       hapticMs: 12,
       coachHideAfterGoS: 1.5, // the first-race coach labels hide this long after GO
       opacityRange: [0.3, 1],
