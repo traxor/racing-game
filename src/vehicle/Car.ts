@@ -1,5 +1,6 @@
 // Car: a drivable car entity (visual mesh + physics body + controller).
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
+import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { HavokPlugin } from "@babylonjs/core/Physics/v2/Plugins/havokPlugin";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
@@ -89,6 +90,11 @@ const CHASSIS_COLLIDE =
   CollisionGroup.PROP;
 
 /** Which Car owns a chassis body (car-to-car contacts, the ram plate). */
+/** Read-only unit axes for rotateByQuaternionToRef (it never writes to its source): no Vector3.Up() allocation per call. */
+const AXIS_RIGHT: Readonly<Vector3> = new Vector3(1, 0, 0);
+const AXIS_UP: Readonly<Vector3> = new Vector3(0, 1, 0);
+const AXIS_FORWARD: Readonly<Vector3> = new Vector3(0, 0, 1);
+
 const CAR_BY_BODY = new WeakMap<PhysicsBody, Car>();
 
 /** The V2 engine's raycast entry point (the barrel's IPhysicsEngine type does not list it). */
@@ -228,6 +234,15 @@ export class Car {
   private renderPoseApplied = false;
   private renderAlpha = 1;
   private readonly hermTmp = [0, 0, 0];
+  private readonly hermIn: [number[], number[], number[], number[]] = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  /** Bound once: handing `() => this.hitFrom()` to the damage model every tick allocated two closures per car. */
+  private readonly hitFromFn = (): { angle: number; below: boolean } => this.hitFrom();
+  private readonly ramFn = (loss: number, from: { angle: number; below: boolean }): number => this.ram(loss, from);
   private readonly tmpV = new Vector3();
   private readonly dvTmp = new Vector3();
   private readonly scene: Scene;
@@ -473,11 +488,11 @@ export class Car {
     this.contactCar = CAR_BY_BODY.get(e.collidedAgainst) ?? null;
     const q = this.root.rotationQuaternion as Quaternion;
     const rel = this.tmpV.copyFrom(e.point).subtractInPlace(this.root.position);
-    const r = Vector3.Right().rotateByQuaternionToRef(q, this.contactLocal);
+    const r = AXIS_RIGHT.rotateByQuaternionToRef(q, this.contactLocal);
     const x = Vector3.Dot(rel, r);
-    const f = Vector3.Forward().rotateByQuaternionToRef(q, this.contactLocal);
+    const f = AXIS_FORWARD.rotateByQuaternionToRef(q, this.contactLocal);
     const z = Vector3.Dot(rel, f);
-    const u = Vector3.Up().rotateByQuaternionToRef(q, this.contactLocal);
+    const u = AXIS_UP.rotateByQuaternionToRef(q, this.contactLocal);
     const y = Vector3.Dot(rel, u);
     this.contactNormalUp = e.normal ? Math.abs(Vector3.Dot(e.normal, u)) : 0;
     this.contactLocal.set(x, y, z);
@@ -641,8 +656,8 @@ export class Car {
     this.scrapeLeft = this.contactImpulse > 0 ? SCRAPE_HOLD_S : Math.max(0, this.scrapeLeft - dt);
     hp.impact(
       dv,
-      () => this.hitFrom(),
-      (loss, from) => this.ram(loss, from),
+      this.hitFromFn,
+      this.ramFn,
       veh.wheelsGrounded === 0 || veh.wheelsOffRoad > 0,
     );
     hp.rampTick(veh.wheelsGrounded, veh.wheelsOnRamp > 0, dt);
@@ -772,9 +787,9 @@ export class Car {
     q.normalize();
     this.root.computeWorldMatrix(true);
     this.position.copyFrom(this.root.position);
-    Vector3.Forward().rotateByQuaternionToRef(q, this.forward);
-    Vector3.Right().rotateByQuaternionToRef(q, this.right);
-    Vector3.Up().rotateByQuaternionToRef(q, this.up);
+    AXIS_FORWARD.rotateByQuaternionToRef(q, this.forward);
+    AXIS_RIGHT.rotateByQuaternionToRef(q, this.right);
+    AXIS_UP.rotateByQuaternionToRef(q, this.up);
     this.velocity.set(s.v[0], s.v[1], s.v[2]);
     this.speedKmh = this.velocity.length() * 3.6;
     this.forwardSpeed = Vector3.Dot(this.velocity, this.forward);
@@ -873,11 +888,24 @@ export class Car {
     const a = Math.min(1, Math.max(0, alpha));
     // Hermite between the two ticks (continuous velocity across ticks, no 60 Hz kinks in curves)
     const hp = this.hermTmp;
+    const [ap, av, bp, bv] = this.hermIn;
+    ap[0] = this.rPrevPos.x;
+    ap[1] = this.rPrevPos.y;
+    ap[2] = this.rPrevPos.z;
+    av[0] = this.rPrevVel.x;
+    av[1] = this.rPrevVel.y;
+    av[2] = this.rPrevVel.z;
+    bp[0] = this.rCurrPos.x;
+    bp[1] = this.rCurrPos.y;
+    bp[2] = this.rCurrPos.z;
+    bv[0] = this.rCurrVel.x;
+    bv[1] = this.rCurrVel.y;
+    bv[2] = this.rCurrVel.z;
     hermite3(
-      [this.rPrevPos.x, this.rPrevPos.y, this.rPrevPos.z],
-      [this.rPrevVel.x, this.rPrevVel.y, this.rPrevVel.z],
-      [this.rCurrPos.x, this.rCurrPos.y, this.rCurrPos.z],
-      [this.rCurrVel.x, this.rCurrVel.y, this.rCurrVel.z],
+      ap,
+      av,
+      bp,
+      bv,
       TUNING.sim.fixedDt,
       a,
       hp,
@@ -887,7 +915,7 @@ export class Car {
     Quaternion.SlerpToRef(this.rPrevRot, this.rCurrRot, a, q);
     this.root.computeWorldMatrix(true);
     this.renderPosition.copyFrom(this.root.position);
-    Vector3.Forward().rotateByQuaternionToRef(q, this.renderForward);
+    AXIS_FORWARD.rotateByQuaternionToRef(q, this.renderForward);
     this.renderHeading = Math.atan2(this.renderForward.x, this.renderForward.z);
     Vector3.LerpToRef(this.rPrevVel, this.rCurrVel, a, this.renderVelocity);
     this.renderSpeedKmh = this.renderVelocity.length() * 3.6;
@@ -926,9 +954,9 @@ export class Car {
   private cache(): void {
     const q = this.root.rotationQuaternion as Quaternion;
     this.position.copyFrom(this.root.position);
-    Vector3.Forward().rotateByQuaternionToRef(q, this.forward);
-    Vector3.Right().rotateByQuaternionToRef(q, this.right);
-    Vector3.Up().rotateByQuaternionToRef(q, this.up);
+    AXIS_FORWARD.rotateByQuaternionToRef(q, this.forward);
+    AXIS_RIGHT.rotateByQuaternionToRef(q, this.right);
+    AXIS_UP.rotateByQuaternionToRef(q, this.up);
     this.body.getLinearVelocityToRef(this.velocity);
     this.speedKmh = this.velocity.length() * 3.6;
     this.forwardSpeed = Vector3.Dot(this.velocity, this.forward);
@@ -1112,6 +1140,7 @@ export class Car {
     this.contactShadow?.dispose();
     this.contactShadow = null;
     this.body.dispose();
+    this.model.setProbeOverride(null, null);
     this.root.dispose(false, true); // children: model root, wheel pivots, meshes
     for (const m of this.materials) m.dispose();
   }
@@ -1120,6 +1149,11 @@ export class Car {
   /** Paint/glass/rim reflection source: a dynamic cube, or null for the environment reflection map. */
   setReflectionTexture(tex: BaseTexture | null): void {
     this.model.setReflectionTexture(tex);
+  }
+
+  /** Probe feedback guard (see CarModel.setProbeOverride). */
+  setProbeOverride(rt: RenderTargetTexture | null, standIn: BaseTexture | null): void {
+    this.model.setProbeOverride(rt, standIn);
   }
 
   /** The static environment as a reflection map (see CarModel.setEnvironmentTexture). */

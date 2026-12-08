@@ -19,12 +19,12 @@
 // The materials keep the scene environment until the cube has rendered once and has its polynomial (no black flash).
 //
 // Feedback loop: the cars in the render list sample this cube themselves, and a texture cannot be read and
-// rendered to in one pass (WebGPU validation error). While the cube renders, the other cars' materials sample a
-// tiny constant-colour cube instead (their reflection of the sky colour in the probe image: second-order, nobody
-// sees the difference) and get the real cube back right after the last face. The stand-in is a cube render
-// target like the probe (same shader defines, so no shader variants flip) and has the same irradiance polynomial.
-// (The scene environment texture is no option: it is in SKYBOX mode, a different shader path, and switching
-// a material between the two leaves stale spherical-harmonics defines behind that overflow WebGPU's varyings.)
+// rendered to in one pass (WebGPU validation error). The other cars' paint / glass / rim meshes are therefore drawn
+// into the cube with stand-in materials (CarModel.setProbeOverride, RenderTargetTexture.setMaterialForRendering) that
+// reflect a tiny constant-colour cube (their reflection of the sky colour in the probe image: second-order, nobody
+// sees the difference). The live materials keep the real cube for good: nothing is written to a material per frame
+// (a texture assignment marks every sub-mesh texture-dirty and re-prepares the effect).
+// The stand-in cube is a render target like the probe and has the same irradiance polynomial.
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -254,13 +254,11 @@ export class CarReflectionProbe {
     this.observers = {
       before: cube.onBeforeRenderObservable.add((face) => {
         if (face === 0) for (const p of this.proxies) p.isVisible = true;
-        if (face === 0 && this.active) this.setOthers(this.standIn);
       }),
       after: cube.onAfterRenderObservable.add((face) => {
         if (face !== 5) return;
         for (const p of this.proxies) p.isVisible = false;
-        if (this.active) this.setOthers(cube);
-        else {
+        if (!this.active) {
           this.rendered = true;
           this.tryActivate();
         }
@@ -318,17 +316,15 @@ export class CarReflectionProbe {
     if (this.active || this.disposed || !this.rendered || !this.hasSh) return;
     this.active = true;
     this.dropCustomTarget(); // from here on the car materials pull the cube into the frame (no double render)
-    for (const c of this.cars) c.setReflectionTexture(this.probe.cubeTexture);
+    const cube = this.probe.cubeTexture;
+    for (const c of this.cars) if (c !== this.view) c.setProbeOverride(cube, this.standIn); // before the cube is sampled
+    for (const c of this.cars) c.setReflectionTexture(cube);
   }
 
   private dropCustomTarget(): void {
     const list = this.scene.customRenderTargets;
     const i = list.indexOf(this.probe.cubeTexture);
     if (i >= 0) list.splice(i, 1);
-  }
-
-  private setOthers(tex: BaseTexture | null): void {
-    for (const c of this.cars) if (c !== this.view) c.setReflectionTexture(tex);
   }
 
   private refreshList(): void {
@@ -387,6 +383,7 @@ export class CarReflectionProbe {
     this.disposed = true;
     const cube = this.probe.cubeTexture;
     this.dropCustomTarget();
+    for (const c of this.cars) c.setProbeOverride(null, null);
     for (const c of this.cars) c.setReflectionTexture(null); // back to the scene environment before the cube goes
     cube.onBeforeRenderObservable.remove(this.observers.before);
     cube.onAfterRenderObservable.remove(this.observers.after);

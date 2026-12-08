@@ -26,6 +26,10 @@ import { DRIFT_ENTERING, DRIFT_EXITING, driftTargetSlip, gripYawRate, isDriftAct
 import type { DriftPhaseState } from "./driftModel";
 import { iceWheelGrip, iceWheelTraction } from "./iceGrip";
 
+/** Read-only unit axes for rotateByQuaternionToRef (it never writes to its source): no Vector3.Up() allocation per call. */
+const AXIS_RIGHT: Readonly<Vector3> = new Vector3(1, 0, 0);
+const AXIS_UP: Readonly<Vector3> = new Vector3(0, 1, 0);
+const AXIS_FORWARD: Readonly<Vector3> = new Vector3(0, 0, 1);
 const DEG = Math.PI / 180;
 
 /** The V2 engine's raycast entry point (the barrel's IPhysicsEngine type does not list it). */
@@ -261,7 +265,7 @@ export class RaycastVehicle {
     const c = this.spec;
     const q = this.chassis.rotationQuaternion as Quaternion;
     const pos = this.chassis.position;
-    Vector3.Up().rotateByQuaternionToRef(q, this.up);
+    AXIS_UP.rotateByQuaternionToRef(q, this.up);
     const L0 = this.fullLength;
     const rayLen = L0 + c.wheelRadius;
     const ray = this.ray;
@@ -337,9 +341,9 @@ export class RaycastVehicle {
     body.getLinearVelocityToRef(this.vel);
     body.getAngularVelocityToRef(this.angVel);
     const vel = this.vel;
-    Vector3.Right().rotateByQuaternionToRef(q, this.right);
-    Vector3.Up().rotateByQuaternionToRef(q, this.up);
-    Vector3.Forward().rotateByQuaternionToRef(q, this.fwd);
+    AXIS_RIGHT.rotateByQuaternionToRef(q, this.right);
+    AXIS_UP.rotateByQuaternionToRef(q, this.up);
+    AXIS_FORWARD.rotateByQuaternionToRef(q, this.fwd);
     this.comLocal.rotateByQuaternionToRef(q, this.com);
     this.com.addInPlace(pos);
 

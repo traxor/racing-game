@@ -10,6 +10,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 import type { Scene } from "@babylonjs/core/scene";
 import type { CarSpec } from "./CarClass";
 import { CarPaintPlugin } from "./CarPaintPlugin";
@@ -66,7 +67,22 @@ export interface CarModel {
    * local vertex position: the reflections then stick to the car and turn with it.
    */
   setEnvironmentTexture(tex: BaseTexture | null): void;
+  /**
+   * Probe feedback guard: while `rt` (the probe cube) renders, this car's paint / glass / rim meshes are drawn with
+   * stand-in materials that reflect `standIn` instead of the cube (a texture cannot be sampled and rendered to in one
+   * pass), through RenderTargetTexture.setMaterialForRendering. The live materials are never touched per frame. Null
+   * removes the overrides and disposes the stand-ins.
+   */
+  setProbeOverride(rt: RenderTargetTexture | null, standIn: BaseTexture | null): void;
 }
+
+/** Assigns only when the value changed (material properties mark sub-meshes dirty and re-prepare the effect). */
+function put<T extends object, K extends keyof T>(o: T, k: K, val: T[K]): void {
+  if (o[k] !== val) o[k] = val;
+}
+
+/** Mesh.metadata flag: the mesh is too small to be worth a shadow-map draw (Environment.addShadowCasters skips it). */
+export const NO_SHADOW_CASTER = { noShadowCaster: true } as const;
 
 export function buildCarModel(
   scene: Scene,
@@ -165,13 +181,14 @@ export function buildCarModel(
   const meshes: Mesh[] = [];
   const sx = c.width / profile.nomWidth;
   const sz = c.length / profile.nomLength;
-  const finishStatic = (m: Mesh | null, mat: PBRMaterial): void => {
+  const finishStatic = (m: Mesh | null, mat: PBRMaterial, small = false): void => {
     if (!m) return;
     // the shell is built for the profile's nominal size; arches and wheels already follow the spec
     if (Math.abs(sx - 1) > 1e-3 || Math.abs(sz - 1) > 1e-3) m.bakeTransformIntoVertices(Matrix.Scaling(sx, 1, sz));
     m.material = mat;
     m.parent = root;
     m.isPickable = false;
+    if (small) m.metadata = NO_SHADOW_CASTER;
     meshes.push(m);
   };
 
@@ -180,12 +197,12 @@ export function buildCarModel(
   const body = buildBody(scene, n, ctx);
   const det = buildDetails(scene, n, ctx);
   finishStatic(merge(`${n}_paintMesh`, [...body.paint, ...det.paint]), paint);
-  finishStatic(merge(`${n}_glassMesh`, [...body.glass, ...det.glass]), glass);
+  finishStatic(merge(`${n}_glassMesh`, [...body.glass, ...det.glass]), glass, true);
   finishStatic(merge(`${n}_trimMesh`, [...body.trim, ...det.trim]), trim);
-  finishStatic(merge(`${n}_metalMesh`, det.metal), metal);
-  finishStatic(merge(`${n}_lensMesh`, det.lens), tailLens);
-  finishStatic(merge(`${n}_headMesh`, det.head), head);
-  finishStatic(merge(`${n}_tailMesh`, det.tail), tail);
+  finishStatic(merge(`${n}_metalMesh`, det.metal), metal, true);
+  finishStatic(merge(`${n}_lensMesh`, det.lens), tailLens, true);
+  finishStatic(merge(`${n}_headMesh`, det.head), head, true);
+  finishStatic(merge(`${n}_tailMesh`, det.tail), tail, true);
 
   // ---------------------------------------------------------------- wheels
   // tyre + rim spin; the brake disc and caliper hang on the steer pivot (they steer but do not spin)
@@ -208,6 +225,7 @@ export function buildCarModel(
       m.material = mat;
       m.parent = node;
       m.isPickable = false;
+      if (mat !== rubber) m.metadata = NO_SHADOW_CASTER; // rim, disc, caliper: hidden inside the tyre / arch
       meshes.push(m);
     }
     nodes.push(pivot, spin);
@@ -236,22 +254,43 @@ export function buildCarModel(
   let probeTex: BaseTexture | null = null;
   let envTex: BaseTexture | null = null;
   let dark = 0;
+  /** Probe stand-ins (see setProbeOverride): copies of the probe materials that the live ones are mirrored into. */
+  let alts: { src: PBRMaterial; alt: PBRMaterial }[] = [];
+  let altRt: RenderTargetTexture | null = null;
+  let altOverridden: Mesh[] = [];
+  const syncAlt = (src: PBRMaterial, a: PBRMaterial): void => {
+    put(a, "metallic", src.metallic);
+    put(a, "roughness", src.roughness);
+    put(a, "environmentIntensity", src.environmentIntensity);
+    put(a, "directIntensity", src.directIntensity);
+    put(a.clearCoat, "isEnabled", src.clearCoat.isEnabled);
+    put(a.clearCoat, "intensity", src.clearCoat.intensity);
+    put(a.clearCoat, "roughness", src.clearCoat.roughness);
+    put(a.clearCoat, "indexOfRefraction", src.clearCoat.indexOfRefraction);
+    put(a.anisotropy, "isEnabled", src.anisotropy.isEnabled);
+    put(a.anisotropy, "intensity", src.anisotropy.intensity);
+  };
+  const syncAlts = (): void => {
+    for (const { src, alt } of alts) syncAlt(src, alt);
+  };
   const applyEnv = (): void => {
     const lit = 1 - TUNNEL_CAR.env * dark;
-    paint.environmentIntensity = v.paintEnvIntensity * envScale * lit * (probe ? v.probePaintEnv : 1);
-    paint.clearCoat.intensity = v.clearCoatIntensity * envScale * lit * (probe ? v.probeClearCoat : 1);
-    paint.clearCoat.indexOfRefraction = probe ? v.probeClearCoatIor : v.clearCoatIor;
-    paint.roughness = probe ? v.probePaintRoughness : v.paintRoughness;
-    glass.environmentIntensity = v.glassEnvIntensity * lit * (probe ? v.probeGlassEnv : 1);
+    put(paint, "environmentIntensity", v.paintEnvIntensity * envScale * lit * (probe ? v.probePaintEnv : 1));
+    put(paint.clearCoat, "intensity", v.clearCoatIntensity * envScale * lit * (probe ? v.probeClearCoat : 1));
+    put(paint.clearCoat, "indexOfRefraction", probe ? v.probeClearCoatIor : v.clearCoatIor);
+    put(paint, "roughness", probe ? v.probePaintRoughness : v.paintRoughness);
+    put(glass, "environmentIntensity", v.glassEnvIntensity * lit * (probe ? v.probeGlassEnv : 1));
+    syncAlts();
   };
   const setTunnelDark = (k: number): void => {
     if (Math.abs(k - dark) < 0.004) return;
     dark = k;
     applyEnv();
     for (const m of materials) {
-      m.directIntensity = 1 - TUNNEL_CAR.direct * dark;
-      if (m !== paint && m !== glass) m.environmentIntensity = 1 - TUNNEL_CAR.env * dark;
+      put(m, "directIntensity", 1 - TUNNEL_CAR.direct * dark);
+      if (m !== paint && m !== glass) put(m, "environmentIntensity", 1 - TUNNEL_CAR.env * dark);
     }
+    syncAlts();
   };
   const setPaintEnvScale = (scale: number): void => {
     envScale = scale;
@@ -285,6 +324,28 @@ export function buildCarModel(
     envTex = tex;
     applyReflections();
   };
+  const setProbeOverride = (rt: RenderTargetTexture | null, standIn: BaseTexture | null): void => {
+    if (altRt) for (const m of altOverridden) if (!m.isDisposed()) altRt.setMaterialForRendering(m, undefined);
+    altOverridden = [];
+    altRt = null;
+    for (const { alt } of alts) alt.dispose();
+    alts = [];
+    if (!rt || !standIn) return;
+    altRt = rt;
+    for (const src of probeMats) {
+      const alt = new PBRMaterial(`${src.name}_probeAlt`, scene);
+      alt.albedoColor = src.albedoColor; // the same Color3: a repaint follows
+      alt.reflectionTexture = standIn;
+      syncAlt(src, alt);
+      alts.push({ src, alt });
+    }
+    for (const m of meshes) {
+      const a = alts.find((x) => x.src === m.material);
+      if (!a) continue;
+      rt.setMaterialForRendering(m, a.alt);
+      altOverridden.push(m);
+    }
+  };
   return {
     meshes,
     nodes,
@@ -300,5 +361,6 @@ export function buildCarModel(
     setTunnelDark,
     setReflectionTexture,
     setEnvironmentTexture,
+    setProbeOverride,
   };
 }
