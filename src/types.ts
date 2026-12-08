@@ -61,6 +61,7 @@ export const CollisionGroup = {
   PROJECTILE: 8, // missiles
   TRIGGER: 16, // pickup boxes, boost pads (trigger shapes)
   PROP: 32, // barriers (dynamic props): collide with cars, ground, walls and other props, never with wheel rays
+  ICE: 64, // ice on a frozen lake (always together with GROUND): a car / prop sinking through a hole drops it from its collide mask
 } as const;
 
 /** A position on the ground plus a facing direction. */

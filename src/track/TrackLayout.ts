@@ -2,7 +2,7 @@
 // Implemented by the generic spline Track (src/track/Track.ts). Everything here is deterministic
 // and DOM-free (used by the headless sim).
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import type { ArcRange, RampSpec, SceneryKind } from "../maps/types";
+import type { ArcRange, RampSpec, RoadSurfaceKind, SceneryKind, SurfaceRange, TunnelSpec } from "../maps/types";
 import type { Spot } from "../types";
 
 export interface NearestResult {
@@ -80,6 +80,10 @@ export interface TrackLayout {
   readonly ramps: readonly RampPose[];
   /** Bridge ranges (lap distance, `to` may wrap past the line): a parapet stands at both road edges there. */
   readonly bridges: readonly ArcRange[];
+  /** Non-asphalt road ranges (MapDefinition.surfaces: the ice lane). */
+  readonly surfaces: readonly SurfaceRange[];
+  /** Road tunnels (MapDefinition.tunnels). */
+  readonly tunnels: readonly TunnelSpec[];
   readonly boostPadSpots: readonly Spot[];
   /** Repair kits: road surface points (MapDefinition.repairKits). */
   readonly repairKitSpots: readonly Vector3[];
@@ -102,6 +106,11 @@ export interface TrackLayout {
   heightAt(x: number, z: number, nearY?: number): number;
   /** Horizontal distance from (x, z) to the nearest road edge; negative = on the road. */
   distanceToRoad(x: number, z: number): number;
+  /** Road surface kind at a lap distance (asphalt unless a MapDefinition.surfaces range covers it). */
+  surfaceAt(distance: number): RoadSurfaceKind;
+  /** 0 outside every tunnel, easing to 1 over TUNING.track.tunnel.portalRamp inside a portal (lighting, audio, camera,
+   *  snow). */
+  inTunnel(distance: number): number;
   /** Spot on the road surface at a placement (distance along the lap + lateral offset). */
   spotAt(distance: number, lateral: number, headingOffset?: number): Spot;
 }

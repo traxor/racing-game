@@ -62,6 +62,8 @@ const SURFACES: Record<TerrainSpec["surface"], { id: TerrainSurfaceId; a: string
   grassland: { id: 2, a: "aerial_grass_rock", b: "aerial_grass_rock", fallback: [0.18, 0.28, 0.1] },
   // paving slabs + worn concrete, shader id 3 (city toolkit, docs/PLAN-v3-maps.md WP4)
   city: { id: 3, a: "concrete_pavers_02", b: "concrete_floor_worn_001", fallback: [0.42, 0.41, 0.4] },
+  // placeholder until the snow / snowy-rock sets and the shader's alpine id land (docs/PLAN-v8-snow.md WP5)
+  alpine: { id: 2, a: "aerial_grass_rock", b: "rocky_terrain_02", fallback: [0.85, 0.87, 0.9] },
 };
 
 export async function dressTrack(

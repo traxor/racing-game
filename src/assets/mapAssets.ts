@@ -23,6 +23,7 @@ const SURFACE_SETS: Record<MapDefinition["terrain"]["surface"], [string, string]
   canyon: ["red_laterite_soil_stones", "rocky_terrain_02"],
   grassland: ["aerial_grass_rock", "aerial_grass_rock"],
   city: ["concrete_pavers_02", "concrete_floor_worn_001"],
+  alpine: ["aerial_grass_rock", "rocky_terrain_02"], // placeholder until the snow sets land (docs/PLAN-v8-snow.md WP5)
 };
 /** CityRender: sets for a map with `city` (asphalt and grass are shared with the track materials). */
 const CITY_SETS = ["red_brick_03", "grey_plaster_02", "asphalt_02", "aerial_grass_rock"];

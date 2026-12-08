@@ -101,6 +101,63 @@ export interface BridgeSpec extends ArcRange {
   flare?: number;
 }
 
+/** Road surface of an arc range (docs/PLAN-v8-snow.md). Default "asphalt". "ice": the ploughed ice lane over a frozen
+ *  lake: low grip and traction, no speed cap (TUNING.car.ice). */
+export type RoadSurfaceKind = "asphalt" | "ice";
+
+export interface SurfaceRange extends ArcRange {
+  kind: RoadSurfaceKind;
+}
+
+/** A road tunnel through the terrain for an arc range (docs/PLAN-v8-snow.md WP3). The terrain is carved along the road
+ *  and a tube (walls + arched ceiling) with a cap of the original ground is built over it. Defaults:
+ *  TUNING.track.tunnel. */
+export interface TunnelSpec extends ArcRange {
+  /** Wall offset beyond the road edge, metres. */
+  wallGap?: number;
+  /** Apex height above the road, metres. */
+  height?: number;
+  /** Metres between ceiling lamps. */
+  lampSpacing?: number;
+  /** Portal look. Default "rock". */
+  portal?: "rock" | "concrete";
+}
+
+/** Weather of a map (render only: never in the sim or on the server). */
+export interface WeatherSpec {
+  /** Falling snow around the camera (effects/Snowfall.ts). `density` 0..1 (x the graphics setting's flake count),
+   *  `wind` in m/s (x, z), `flakeSize` metres. */
+  snow?: { density: number; wind: [number, number]; flakeSize: number };
+}
+
+/** A smooth hill added to the terrain noise: an elliptic gaussian bump (mountains over tunnels). */
+export interface TerrainMound {
+  x: number;
+  z: number;
+  /** Peak height added, metres. */
+  height: number;
+  /** Gaussian sigma along world x and z, metres. */
+  sigmaX: number;
+  sigmaZ: number;
+}
+
+/** A frozen lake (docs/PLAN-v8-snow.md WP2): inside `lake` the terrain is the lake bed, `bedDepth` below waterLevel
+ *  (easing up over `shore` metres to the polygon edge), and an ice sheet at waterLevel covers it (a separate GROUND | ICE
+ *  collider, surface "snow" off the road; the road's ice range is the ploughed lane). Outside the polygon the terrain
+ *  never goes below waterLevel + 0.3, so the only open water on the map is in the ice holes. */
+export interface FrozenLakeSpec {
+  /** Lake outline, world (x, z), closed polygon. */
+  lake: [number, number][];
+  /** Ice thickness, metres (the visible rim of a hole). */
+  thickness: number;
+  /** Water depth under the ice, metres. */
+  bedDepth: number;
+  /** Shore slope width inside the polygon, metres. */
+  shore: number;
+  /** Height of the snow berms beside the ice lane, metres (0 = none). */
+  berm: number;
+}
+
 /** Look of the sky, light and fog. Colours are display (sRGB-ish) triples 0..1. */
 export interface EnvironmentTheme {
   /** Direction the sunlight travels (normalised by the consumer). */
@@ -140,6 +197,8 @@ export interface EnvironmentTheme {
   inscatter?: number;
   /** Night lighting (docs/PLAN-v3-maps.md, WP6b): the sun becomes a weak moon, lamps and windows carry the light. */
   night?: NightTheme;
+  /** Weather (docs/PLAN-v8-snow.md WP5). */
+  weather?: WeatherSpec;
 }
 
 export interface NightTheme {
@@ -224,8 +283,13 @@ export interface TerrainSpec {
   /** Under bridge decks the terrain is never carved below this height (flat city maps: an elevated road's low ends do
    *  not dig a pit into the street). Default: no floor. */
   bridgeFloor?: number;
-  /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. */
-  surface: "forest" | "canyon" | "grassland" | "city";
+  /** Smooth hills added to the noise (a mountain over a tunnel). */
+  mounds?: TerrainMound[];
+  /** The map's lake (terrain below waterLevel) is frozen: see FrozenLakeSpec. */
+  frozen?: FrozenLakeSpec;
+  /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. "alpine": snow and
+   *  rock; off-road is snow (TUNING.car.snow scales the off-road numbers). */
+  surface: "forest" | "canyon" | "grassland" | "city" | "alpine";
 }
 
 export interface BoundarySpec {
@@ -234,6 +298,9 @@ export interface BoundarySpec {
   distance: number;
   /** Collider height, metres. Default 8. */
   height?: number;
+  /** Arc ranges with their own (tighter) distance, e.g. along a tunnel and its portal cuttings, so nobody can drive
+   *  onto the mountain above it. Lap distances, `to` may wrap past the line. */
+  ranges?: { from: number; to: number; distance: number }[];
 }
 
 export interface MapDefinition {
@@ -275,6 +342,10 @@ export interface MapDefinition {
   /** Ranges of arc length (metres) that are bridges: terrain is cut away beneath, the deck gets a
    *  visible structure. Used for the crossover. */
   bridges?: BridgeSpec[];
+  /** Arc ranges of non-asphalt road (the ice lane over a frozen lake). */
+  surfaces?: SurfaceRange[];
+  /** Road tunnels. */
+  tunnels?: TunnelSpec[];
   theme: EnvironmentTheme;
   terrain: TerrainSpec;
   scenery: SceneryRule[];

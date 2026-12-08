@@ -175,7 +175,7 @@ function ambienceChecks(r: UnitRecorder): void {
   }
   r.ok("emitter cues exist", Object.values(EMITTER_CUE).every((c) => c in CUES));
   r.eq("every map has a theme (forest, canyon, cityDay, cityNight, test)", ALL_MAPS.map((m) => [m.id, ambienceThemeForMap(m.id)]), [
-    ["test-oval", "test"], ["pinewood-ridge", "forest"], ["sunset-canyon", "canyon"], ["canal-quarter", "cityDay"], ["skyline-loop", "cityNight"], ["city-test", "cityDay"], ["city-test-night", "cityNight"],
+    ["test-oval", "test"], ["pinewood-ridge", "forest"], ["sunset-canyon", "canyon"], ["canal-quarter", "cityDay"], ["skyline-loop", "cityNight"], ["city-test", "cityDay"], ["city-test-night", "cityNight"], ["frostline-pass", "forest"],
   ].filter(([id]) => ALL_MAPS.some((m) => m.id === id)));
   r.eq("unknown map falls back to the test bed", ambienceThemeForMap("nope"), "test");
 

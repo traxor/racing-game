@@ -35,6 +35,16 @@ export const TUNING = {
       kerbRadius: 120, // m, corners tighter than this get kerbs on the inside
       barrierStep: 4, // frames (~m) per barrier collider box
     },
+    // Road tunnels (MapDefinition.tunnels, docs/PLAN-v8-snow.md WP3). Defaults for TunnelSpec.
+    tunnel: {
+      wallGap: 1.5, // m from the road edge to the tunnel wall
+      wallHeight: 4.2, // m of straight wall before the arch springs
+      height: 6.5, // m, apex above the road
+      lampSpacing: 12, // m between ceiling lamps
+      carveMargin: 6, // m beyond the wall the terrain is carved to the road (about one terrain cell)
+      portalRamp: 18, // m: the dark-interior / boundary ramps over this distance at each portal
+      boundaryGap: 1.0, // m beyond the wall the boundary sits in the tunnel range
+    },
   },
 
   car: {
@@ -177,6 +187,22 @@ export const TUNING = {
     driftExitMaxTime: 1, // s, longest the exit lasts
     flipRecoverTime: 1.2, // s upside down / on the side and nearly still before the car is flipped back
     // stuck hint (src/vehicle/stuckDetector.ts): HUD "press R to reset" only, the game never resets by itself
+    // On the ploughed ice lane (RoadSurfaceKind "ice", docs/PLAN-v8-snow.md WP1), per ice wheel. [spec] per class.
+    ice: {
+      gripFactor: 0.42, // x lateral grip / mu
+      tractionFactor: 0.5, // x drive and brake force (stopping distance roughly 2x)
+      rollingFactor: 0.6, // x rolling resistance (the slide keeps its speed)
+      driftAngleScale: 1.3, // x the powerslide's target angle on full ice
+      driftScrubScale: 0.4, // x the sliding-friction speed loss
+      steerReturnScale: 0.7, // x steering return speed
+      floor: 0.22, // the lowest combined grip multiplier (ice x oil x knocks), so a car stays steerable
+    },
+    // Off-road on alpine maps (terrain.surface "alpine"): deep snow. Multipliers on offRoad. [spec] per class.
+    snow: {
+      speedScale: 0.85, // x offRoad.maxSpeedKmh
+      gripScale: 0.9, // x offRoad.gripFactor
+      wobbleScale: 0.6, // x offRoad.wobble (snow is smoother than a rutted field)
+    },
     stuck: {
       seconds: 5, // s undrivable (see upY / minWheels) and not moving before the hint shows
       moveM: 1.5, // m from where it got stuck: moving further than this restarts the timer
@@ -1271,6 +1297,7 @@ export const TUNING = {
         grassland: [0.85, 0.62, 0.4],
         canyon: [0.72, 0.56, 0.48], // red dirt -> darker, deeper red-brown
         city: [0.7, 0.62, 0.52], // park lawns between the paved blocks
+        alpine: [0.78, 0.8, 0.84], // ruts in snow: grey-blue
       },
     },
   },
@@ -1364,6 +1391,33 @@ export const TUNING = {
       drag: 1.6, // 1/s speed decay per metre of depth (capped at 1 m), engine power fades the same way
       damageDepth: 0.6, // [spec] m: deeper than this the engine floods
       damagePerSecond: 80, // [spec] HP/s while deeper than damageDepth
+    },
+  },
+
+  // Breakable ice on frozen lakes (docs/PLAN-v8-snow.md WP2b). Sim data: race/IceHoles.ts.
+  ice: {
+    holes: {
+      radius: { missile: 3.5, mine: 3.0, rocket: 1.6, hornet: 0 }, // m per blast kind (0 = crack decal only)
+      surfaceReach: 1.2, // m: a blast further above the ice than this does not break it
+      crackS: 0.4, // s of cracking before the hole opens (the ice still holds)
+      freezeMinS: 5, // s, a hole closes in [freezeMinS, freezeMaxS] ...
+      freezeMaxS: 10,
+      freezePerRadius: 2.3, // ... base freeze seconds per metre of radius, plus jitter
+      freezeJitterS: 1, // +- s of seeded jitter
+      sinkMargin: 0.3, // m: a car sinks when its centre is this far inside the current radius
+      sinkWreckS: 1.2, // s after a car is sunk until it is wrecked ("drowned")
+      maxHoles: 12, // open / freezing holes at once (also the shader uniform array size)
+      fastCloseS: 1, // s: the oldest hole closes this fast when a new one exceeds maxHoles
+    },
+  },
+
+  // Weather (render only, effects/Snowfall.ts).
+  weather: {
+    snow: {
+      flakes: { off: 0, low: 6000, high: 16000 }, // flake quads per graphics setting (x WeatherSpec.snow.density)
+      box: 60, // m, side of the flake volume around the camera
+      fallSpeed: 1.4, // m/s
+      streakKmh: 120, // car speed at which flakes are fully stretched into streaks
     },
   },
 

@@ -9,7 +9,8 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
-import type { ArcRange, MapDefinition, TrackPlacement } from "../maps/types";
+import type { ArcRange, MapDefinition, RoadSurfaceKind, SurfaceRange, TrackPlacement, TunnelSpec } from "../maps/types";
+import { surfaceAtDistance, tunnelDepthAt } from "./arcRanges";
 import { makePause, runSliced, runSync, scaled } from "../core/slicing";
 import type { BuildPacing, Sliced } from "../core/slicing";
 import { solidPlacementSliced } from "../scenery/Placement";
@@ -156,6 +157,8 @@ export class Track implements TrackLayout {
   readonly repairKitSpots: Vector3[] = [];
   readonly ramps: RampPose[] = [];
   readonly bridges: ArcRange[];
+  readonly surfaces: SurfaceRange[];
+  readonly tunnels: TunnelSpec[];
   /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
   readonly rampFrames: RampFrame[] = [];
   /** Drawbridge deck gaps (RampSpec.gap, src/track/rampFlight.ts rampGap): no road there (heightAt, road collider). */
@@ -192,6 +195,8 @@ export class Track implements TrackLayout {
     this.waypoints.push(...waypointsOf(sp));
     const bridges = map.bridges ?? [];
     this.bridges = bridges.map((b) => ({ from: b.from, to: b.to }));
+    this.surfaces = (map.surfaces ?? []).map((s) => ({ ...s }));
+    this.tunnels = (map.tunnels ?? []).map((t) => ({ ...t }));
     this.terrain = new Terrain(scene, map.terrain, sp, bridges, hashString(map.id), {
       lite: opts.lite,
       colliders: opts.colliders,
@@ -388,4 +393,13 @@ export class Track implements TrackLayout {
     this.builder.dispose();
     this.terrain.dispose();
   }
+
+  surfaceAt(distance: number): RoadSurfaceKind {
+    return surfaceAtDistance(this.surfaces, distance, this.length);
+  }
+
+  inTunnel(distance: number): number {
+    return tunnelDepthAt(this.tunnels, distance, this.length);
+  }
+
 }

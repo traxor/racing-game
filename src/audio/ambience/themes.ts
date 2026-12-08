@@ -61,6 +61,7 @@ export const MAP_THEMES: Record<string, AmbienceTheme> = {
   "skyline-loop": "cityNight",
   "city-test": "cityDay",
   "city-test-night": "cityNight",
+  "frostline-pass": "forest", // placeholder until the alpine theme lands (docs/PLAN-v8-snow.md WP8)
 };
 
 export function ambienceThemeForMap(mapId: string): AmbienceTheme {

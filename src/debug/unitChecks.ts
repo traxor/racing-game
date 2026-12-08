@@ -48,6 +48,7 @@ import { carClassSuite } from "./unitChecksCars";
 import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { citySuites } from "./unitChecksCity";
+import { snowSuites } from "./unitChecksSnow";
 import { loadSuite } from "./unitChecksLoad";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
@@ -715,6 +716,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "canal-quarter": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "40163b1f" },
     "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
+    "frostline-pass": { n: 501, obstacles: "5bceee71", instances: "47837bb", trackObstacles: "daeb8961" }, // changes with the terrain work of docs/PLAN-v8-snow.md
   };
 
 function fnv(s: string): string {
@@ -967,6 +969,7 @@ export function unitSuites(): UnitSuite[] {
     ...aiRecoverySuites(),
     ...mapSuites(),
     ...citySuites(),
+    ...snowSuites(),
     ...hudSuites(),
     ...musicSuites(),
     ...sfxSuites(),

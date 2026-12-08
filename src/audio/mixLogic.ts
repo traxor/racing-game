@@ -84,7 +84,7 @@ export function tyreLevels(t: TyreInput): { squeal: number; scrub: number } {
 
 export type RollCue = "rollAsphalt" | "rollGravel" | "rollGrass" | "rollConcrete";
 export const ROLL_CUES: readonly RollCue[] = ["rollAsphalt", "rollGravel", "rollGrass", "rollConcrete"];
-export type TerrainSurface = "forest" | "canyon" | "grassland" | "city";
+export type TerrainSurface = "forest" | "canyon" | "grassland" | "city" | "alpine";
 
 /** Levels of the four rolling loops: the road is asphalt, the terrain next to it depends on the map's surface. */
 export function rollLevels(speed: number, groundedShare: number, offRoadShare: number, terrain: TerrainSurface): Record<RollCue, number> {

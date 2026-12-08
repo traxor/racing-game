@@ -21,7 +21,7 @@ import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { markPavedAreas } from "./RoadSurface";
 import { TUNING } from "../config/tuning";
-import type { TerrainSpec } from "../maps/types";
+import type { TerrainMound, TerrainSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
 import { roadSurfaceHeight } from "./TrackSpline";
 import type { RoadHit, TrackSpline } from "./TrackSpline";
@@ -125,6 +125,54 @@ export function hashString(s: string): number {
   return h | 0;
 }
 
+/** Height added by the map's mounds at (x, z): elliptic gaussians. */
+export function moundHeight(mounds: readonly TerrainMound[], x: number, z: number): number {
+  let h = 0;
+  for (const m of mounds) {
+    const dx = (x - m.x) / m.sigmaX;
+    const dz = (z - m.z) / m.sigmaZ;
+    const e = 0.5 * (dx * dx + dz * dz);
+    if (e < 12) h += m.height * Math.exp(-e);
+  }
+  return h;
+}
+
+/** Frozen maps: outside the lake outline the ground stays at least this far above the water level. */
+export const LAKE_DRY_MARGIN = 0.3;
+
+/** Point (x, z) inside a closed polygon (even-odd). */
+export function pointInPolygon(poly: readonly (readonly [number, number])[], x: number, z: number): boolean {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i]!;
+    const [xj, zj] = poly[j]!;
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+  }
+  return c;
+}
+
+/** Distance from (x, z) to the polygon's outline. */
+export function polygonEdgeDistance(poly: readonly (readonly [number, number])[], x: number, z: number): number {
+  let d = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, az] = poly[j]!;
+    const [bx, bz] = poly[i]!;
+    const sx = bx - ax;
+    const sz = bz - az;
+    const l2 = sx * sx + sz * sz;
+    let t = l2 > 1e-12 ? ((x - ax) * sx + (z - az) * sz) / l2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    d = Math.min(d, Math.hypot(x - (ax + sx * t), z - (az + sz * t)));
+  }
+  return d;
+}
+
+/** How far into a frozen lake (x, z) is: 0 outside the outline, easing to 1 at `shore` metres inside it. */
+export function lakeDepthFactor(poly: readonly (readonly [number, number])[], shore: number, x: number, z: number): number {
+  if (!pointInPolygon(poly, x, z)) return 0;
+  return smoothstep(polygonEdgeDistance(poly, x, z) / Math.max(0.01, shore));
+}
+
 /**
  * The terrain heights (row-major, heights[iz * N + ix]) of a map: a pure function of the spec, the road spline, the
  * bridges and the seed. A generator: it yields after each trend row, terrain row and distance-transform row, so a
@@ -149,6 +197,9 @@ export function* terrainHeightsGen(spec: TerrainSpec, spline: TrackSpline, bridg
   const T = TUNING.track.build;
   const channels = spec.channels ?? [];
   const bridgeFloor = spec.bridgeFloor ?? -Infinity;
+  const mounds = spec.mounds ?? [];
+  const frozen = spec.frozen;
+  const waterLevel = spec.waterLevel ?? 0;
 
   // large-scale road elevation trend on a coarse grid (hills follow the road's rise and fall)
   const trendN = Math.max(2, Math.min(96, Math.round(spec.size / 40)));
@@ -211,6 +262,7 @@ export function* terrainHeightsGen(spec: TerrainSpec, spline: TrackSpline, bridg
       const x = -half + ix * cell;
       let h = base;
       if (amp > 0) h += amp * noise.fbm(x / wavelength, z / wavelength) + trendAt(x, z);
+      h += moundHeight(mounds, x, z);
 
       const n = spline.roadHits(x, z, reach, hits);
       let nearestEdge = Infinity;
@@ -255,6 +307,18 @@ export function* terrainHeightsGen(spec: TerrainSpec, spline: TrackSpline, bridg
       }
       if (wSum > 0) h += (wTarget / wSum - h) * wMax;
       for (const c of carve) if (h > c.cap) h -= c.b * (h - c.cap);
+      if (frozen) {
+        // frozen lake: the bed inside the outline (under the road too: the ice lane sits on the ice sheet), and no
+        // open water anywhere else (the road-pulled ground at the shore keeps its height)
+        const inside = lakeDepthFactor(frozen.lake, frozen.shore, x, z);
+        if (inside > 0) {
+          const bed = waterLevel - frozen.bedDepth;
+          if (bed < h) h += (bed - h) * inside;
+        } else {
+          const floor = waterLevel + LAKE_DRY_MARGIN;
+          if (h < floor) h += (floor - h) * (1 - wMax);
+        }
+      }
       // canals: a flat bed `depth` below the ground inside the half-width, a steep bank about one cell wide
       for (const ch of channels) {
         let d = Infinity;
@@ -420,6 +484,7 @@ export class Terrain {
       canyon: new Color3(0.55, 0.32, 0.2),
       grassland: new Color3(0.2, 0.3, 0.17),
       city: new Color3(0.42, 0.41, 0.4),
+      alpine: new Color3(0.85, 0.87, 0.9),
     };
     mat.diffuseColor = palette[this.spec.surface];
     mat.specularColor = new Color3(0.03, 0.03, 0.03);
