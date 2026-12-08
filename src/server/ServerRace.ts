@@ -422,6 +422,7 @@ export class ServerRace {
         cars: world.cars,
         racers: world.racers,
         pickups: world.pickups,
+        repairs: world.repairs,
         projectiles: world.projectiles,
         hazards: world.hazards,
         events: world.events,

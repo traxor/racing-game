@@ -351,6 +351,32 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
   The HUD tags the mount SWAPPED for 0.9 s. Checks: `unit: weapons replace and repeats`, `fullLoadoutSwapsAtBox`.
 - **Own hazards:** they can hit their owner 1.5 s after the drop.
 
+## Weapons v7 step 6: repair kits
+
+Separate from item boxes (`docs/PLAN-v7-weapons-tweaks.md` section 6): single pickups, no mount, no roll.
+
+- **Map data:** `MapDefinition.repairKits?: TrackPlacement[]` (`Track.repairKitSpots`). Oval 1, Pinewood 2, Canyon 2,
+  Canal Quarter 2, Skyline Loop 2 (and the city dev maps 1), by hand, 2-4 m off the racing line, never in an item row, a
+  ramp flight zone or on a boost pad. `unit: repair kit placement`: at least 300 m of track between kits, 25 m from any
+  box, 20 m from any pad, clear of every flight zone, on the road with room.
+- **Effect:** `CarHealth.repairKit()` (pure): HP to the class maximum and every part to 0 (`Car.repairKit()` then refreshes
+  `handlingMods`). Oily tyres, shields, loadout, ramp/knock grace and the stuck timer are untouched. A wrecked car (or one at
+  0 HP, which wrecks next tick) cannot take it, and a car with full HP and no part damage drives through and the kit stays
+  (`needsRepair`).
+- **Pickup:** `pickups/RepairKit.ts`, a trigger volume like `PickupBox` (also takes effect on the next tick when a car is
+  hurt while sitting in it); respawn `TUNING.repair.respawnS` = 45 s. The mesh is procedural (white case, green band and
+  wrench emblem, a green glow column and ground ring, bobbing; one shared material set, brighter on night maps). Headless
+  builds no mesh.
+- **Feedback:** the HUD damage diagram flashes green and "+REPAIR" floats up beside it (`Hud.repairFlash`), `repairKit` cue
+  (`audio/sfx/recipes/car.ts`: ratchet clicks, then a two-note chime), `Particles.repairBurst`.
+- **AI:** `Combat` wants a kit when HP < `kitHpFrac` (50%) or a part >= `kitPartBad` (60%); the detour grows with
+  the damage (`repairNeed`, `kitDetourM`), the race leader only takes one within `kitLeaderDetourM` of its line.
+- **Online:** snapshot `repairs: boolean[]` next to `pickups`, `repair` event (racer index) for the presentation; no version
+  bump of its own (v6 comes with the Boost item).
+- **Checks:** `unit: car classes` (the `repairKit()` maths), `unit: repair kit placement`, `repair:` scenarios (a hurt car
+  comes out at full HP with zero part damage, the kit hides and respawns after 45 s; full HP drives through; a wrecked car
+  cannot take it; hurt inside the volume), `ai: a hurt bot detours to a repair kit`.
+
 ## Working notes
 
 - Work happens on branch `weapons-v3` (not merged, not pushed), one commit per phase: implementation brief to a cheaper

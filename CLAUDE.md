@@ -57,6 +57,12 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   online it is replicated as loadout `ld`, shield seconds `sl`, gatling flags/target/heat, hazard lists and
   `deploy`/`puncture`/`shieldHit`/`shieldBreak`/`bulletHit` events (protocol v5). `npm run sim` checks it (`weapons:`,
   `ai:`, `balance:` with the damage sources per class, `perf:` with every item active), `npm run netsim` the online side.
+- **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (oval 1, the four real maps 2 each, hand
+  placed, off the racing line, never in item rows / flight zones / on pads): single pickups, much sparser than item boxes,
+  that FULLY repair the car (HP to the class max, all part damage 0; `CarHealth.repairKit()`, `pickups/RepairKit.ts`,
+  respawn `TUNING.repair.respawnS` 45 s). A full-HP undamaged or wrecked car drives through. HUD green flash + "+REPAIR",
+  `repairKit` cue, particles; bots detour when hurt (`Combat.repairNeed`); online `repairs[]` snapshot + `repair` event.
+  `npm run sim` checks it (`repair:`, `unit:` maths + placement, `ai:` hurt bot).
 - **Gameplay:** procedural cars of four classes and a homing missile. Items come from item boxes into a per-car
   **loadout** (roof / front / rear mounts, `weapons/loadout.ts`; `ItemDef` in `pickups/ItemTypes.ts`, meta in
   `TUNING.weapons`): Primary fire (E/F/Ctrl, pad X) drives the roof item, Secondary fire (Q, pad B/LB) the rear item,

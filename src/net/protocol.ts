@@ -290,6 +290,8 @@ export type NetEvent =
   | { type: "deploy"; tick: number; car: number; k: "oil" | "spikes" | "barrier" | "mine" }
   /** A spike strip punctured wheel `wheel` (0,1 front; even = left) of car `car`. */
   | { type: "puncture"; tick: number; car: number; wheel: number }
+  /** Racer `car` took a repair kit (full repair: green sparks, cue, HUD flash for the view car). */
+  | { type: "repair"; tick: number; car: number }
   /** A bumper shield absorbed a hit (a short flash on `slot` of racer `car`). */
   | { type: "shieldHit"; tick: number; car: number; slot: "front" | "rear" }
   /** A bumper shield broke (0 hit points) or fell off (its time ran out): debris and a flash. */
@@ -313,6 +315,8 @@ export interface NetSnapshot {
   race?: (RaceCarState | null)[];
   /** Active flag of each pickup box (map order). */
   pickups: boolean[];
+  /** Active flag of each repair kit (MapDefinition.repairKits order). */
+  repairs: boolean[];
   projectiles: NetProjectile[];
   /** Live road hazards (oil, spikes, mines, barriers). */
   hazards: NetHazard[];

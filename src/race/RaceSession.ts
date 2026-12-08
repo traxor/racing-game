@@ -37,6 +37,7 @@ import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
 import { routeItemInput, tickItems } from "../pickups/ItemTypes";
 import { PickupBox, PickupBoxSet } from "../pickups/PickupBox";
+import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
 import { Track } from "../track/Track";
 import { NEUTRAL_INPUT } from "../types";
@@ -223,6 +224,7 @@ export class RaceSession implements GameContext {
   private hazardMarks: { x: number; z: number; k: NetHazard["k"] }[] = [];
   private pickups: PickupBox[] = [];
   private boostPads: BoostPad[] = [];
+  private repairKits: RepairKit[] = [];
   private raceManager!: RaceManager;
   private bodyToCar = new Map<PhysicsBody, Car>();
   private readonly clock = new RaceClock();
@@ -459,8 +461,11 @@ export class RaceSession implements GameContext {
       this.pickups.push(new PickupBox(this, p, boxSet, this.track.pickupHeights[i] ?? 0)),
     );
     for (const s of this.track.boostPadSpots) this.boostPads.push(new BoostPad(this, s));
+    const kitSet = new RepairKitSet(scene, !this.headless);
+    for (const p of this.track.repairKitSpots) this.repairKits.push(new RepairKit(this, p, kitSet, (c) => this.onRepairTaken(c)));
     if (!this.headless && this.map.theme?.night) {
       boxSet.setNight(true);
+      kitSet.setNight(true);
       for (const c of this.cars) c.setNight(true);
       this.buildNightLights(g);
     }
@@ -1001,6 +1006,7 @@ export class RaceSession implements GameContext {
 
     // 4. pickups, pads, weapons
     for (const p of this.pickups) p.update(dt);
+    for (const k of this.repairKits) k.update(dt);
     for (const b of this.boostPads) b.update(dt);
     for (const w of [...this.weapons]) w.update(dt);
     for (const b of this.barriers) b.update(dt);
@@ -1089,6 +1095,22 @@ export class RaceSession implements GameContext {
     return this.weapons.filter((w): w is HomingMissile => w instanceof HomingMissile && !w.done);
   }
 
+  /** A car took a repair kit (sim event): the net event for replicas, then the presentation. */
+  private onRepairTaken(car: Car): void {
+    const idx = this.racers.indexOf(car);
+    if (idx >= 0) this.netEvents.push({ type: "repair", tick: this.tickCount, car: idx });
+    this.repairFx(car);
+  }
+
+  /** Presentation of a repair: green sparks off the car, the cue, and for the view car the HUD flash. No-op headless. */
+  private repairFx(car: Car): void {
+    const at = car.position.clone();
+    at.y += 0.6;
+    this.particles?.repairBurst(at);
+    this.audio?.repair(car);
+    if (car === this.viewCar) this.hud?.repairFlash();
+  }
+
   /** Refills the bots' live view: cars, active pickup boxes and the missiles in flight. */
   private captureWorld(traffic: Traffic): void {
     const w = traffic.world;
@@ -1097,6 +1119,8 @@ export class RaceSession implements GameContext {
     if (w.los === null) w.los = (a, b) => carsSeeEachOther(this, a, b);
     if (w.pickupActive.length !== this.pickups.length) w.pickupActive = new Uint8Array(this.pickups.length);
     for (let i = 0; i < this.pickups.length; i++) w.pickupActive[i] = this.pickups[i]!.active ? 1 : 0;
+    if (w.repairActive.length !== this.repairKits.length) w.repairActive = new Uint8Array(this.repairKits.length);
+    for (let i = 0; i < this.repairKits.length; i++) w.repairActive[i] = this.repairKits[i]!.active ? 1 : 0;
     w.beginMissiles();
     for (const wp of this.weapons) {
       if (wp.done || !(wp instanceof HomingMissile)) continue;
@@ -1564,6 +1588,7 @@ export class RaceSession implements GameContext {
       racers,
       raceStates: this.racers.map((car) => rm.getCarState(car)),
       pickups: this.pickups.map((p) => p.active),
+      repairs: this.repairKits.map((k) => k.active),
       projectiles,
       hazards,
       events,
@@ -1661,6 +1686,7 @@ export class RaceSession implements GameContext {
     }
     this.replicaHazards(blendHazards(br), dt);
     for (const p of this.pickups) p.animate(dt);
+    for (const k of this.repairKits) k.animate(dt);
     for (const b of this.boostPads) b.update(dt);
   }
 
@@ -1741,7 +1767,14 @@ export class RaceSession implements GameContext {
         });
     });
     s.pickups.forEach((active, i) => this.pickups[i]?.setActive(active));
+    // `repairs` is absent from a server that predates repair kits
+    (s.repairs as boolean[] | undefined)?.forEach((active, i) => this.repairKits[i]?.setActive(active));
     for (const e of s.events) {
+      if (e.type === "repair") {
+        const car = this.racers[e.car];
+        if (car) this.repairFx(car);
+        continue;
+      }
       if (e.type === "flare") {
         const car = this.racers[e.car];
         if (car) this.flareBurstAt(car);
@@ -1978,6 +2011,7 @@ export class RaceSession implements GameContext {
       c.restore();
     }
     for (const p of this.pickups) p.reset();
+    for (const k of this.repairKits) k.reset();
     for (const b of this.boostPads) b.reset();
     this.skidMarks?.clear();
     this.traffic?.clear();
@@ -2027,6 +2061,9 @@ export class RaceSession implements GameContext {
       },
       get boostPads() {
         return s.boostPads;
+      },
+      get repairKits() {
+        return s.repairKits;
       },
       time: () => s.time,
       tickCount: () => s.tickCount,

@@ -81,6 +81,8 @@ export interface TrackLayout {
   /** Bridge ranges (lap distance, `to` may wrap past the line): a parapet stands at both road edges there. */
   readonly bridges: readonly ArcRange[];
   readonly boostPadSpots: readonly Spot[];
+  /** Repair kits: road surface points (MapDefinition.repairKits). */
+  readonly repairKitSpots: readonly Vector3[];
   /** Checkpoint gates in driving order; [0] is the start/finish line. */
   readonly checkpoints: readonly Checkpoint[];
   /** Closed boundary contours (x, z), as built into the invisible wall: the outer loop and any

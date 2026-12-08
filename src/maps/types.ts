@@ -261,6 +261,9 @@ export interface MapDefinition {
   /** City maps: buildings, blockades, street props. */
   city?: CitySpec;
   boostPads: TrackPlacement[];
+  /** Repair kits (docs/WEAPONS.md "Repair kits"): single pickups that fully repair a car, much sparser than the item
+   *  boxes; placed by hand a little off the racing line, never in a row, a flight zone or on a pad. */
+  repairKits?: TrackPlacement[];
   /** Concrete barriers on both road edges (bridge parapets are always built). true: the whole lap; a list: only
    *  these arc ranges. Default true. */
   barriers?: boolean | ArcRange[];

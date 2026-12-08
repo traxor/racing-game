@@ -196,6 +196,8 @@ export const SKYLINE_LOOP: MapDefinition = {
     row(segStart("north2") + 100, 4), // the feeder street, before the crossover
   ],
   boostPads: [at(segStart("boulevard") + 40), at(segStart("north2") + 20)],
+  // two repair kits: the start of the spiral approach and the elevated sweeper's far end
+  repairKits: [{ distance: 280, lateral: -2.5 }, { distance: 1850, lateral: 3 }], // lap distances
   // the kicker at the top of the off-ramp: on the right half of the 18 m deck (2-7 m right of the centre line). Out of
   // the right-hand sweeper the racing line keeps left for c1 (also right-handed), so the line passes the kicker with
   // room; on the left half an expert at ~188 km/h drifting a metre off the line hopped it and landed past the grade

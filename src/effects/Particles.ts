@@ -192,6 +192,7 @@ export class Particles {
     const specs: Spec[] = [
       ...this.explosionSpecs().map(([sp]) => sp),
       this.pickupSpec(),
+      this.repairSpec(),
       this.sparkSpec(TMP_UP),
       this.splashSpec(1),
     ];
@@ -1055,6 +1056,37 @@ export class Particles {
 
   pickupBurst(position: Vector3): void {
     this.burst(this.pickupSpec(), position.clone(), 45);
+  }
+
+  /** A repair kit taken: green sparks rising off the car, with a few white glints. */
+  repairBurst(position: Vector3): void {
+    this.burst(this.repairSpec(), position.clone(), 60);
+  }
+
+  private repairSpec(): Spec {
+    return {
+      name: "repairBurst",
+      texture: this.spark,
+      capacity: 80,
+      emitRate: 0,
+      life: [0.5, 1.1],
+      size: [0.14, 0.34],
+      power: [2, 6],
+      additive: true,
+      gravity: new Vector3(0, 2.5, 0),
+      dir1: new Vector3(-0.8, 0.3, -0.8),
+      dir2: new Vector3(0.8, 1.6, 0.8),
+      sphere: [0.8, 1.6],
+      colors: [
+        [0, [0.9, 1, 0.9, 1]],
+        [0.4, [0.25, 1, 0.45, 0.95]],
+        [1, [0.05, 0.5, 0.15, 0]],
+      ],
+      velocityGradient: [
+        [0, 1],
+        [1, 0.25],
+      ],
+    };
   }
 
   private pickupSpec(): Spec {

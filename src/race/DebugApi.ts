@@ -5,6 +5,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import type { BoostPad } from "../pickups/BoostPad";
 import type { PickupBox } from "../pickups/PickupBox";
+import type { RepairKit } from "../pickups/RepairKit";
 import type { TrackLayout } from "../track/TrackLayout";
 import { placementHeight } from "../track/roadLevel";
 import type { BotDebug } from "../ai/types";
@@ -36,6 +37,7 @@ export interface DebugHost {
   readonly engineName: string;
   readonly pickups: readonly PickupBox[];
   readonly boostPads: readonly BoostPad[];
+  readonly repairKits: readonly RepairKit[];
   time(): number;
   tickCount(): number;
   weaponCount(): number;
@@ -127,6 +129,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       dummies: host.cars.filter((c) => c.role === "dummy").map(carSnapshot),
       weapons: host.weaponCount(),
       pickups: host.pickups.map((p) => ({ pos: xyz(p.position), active: p.active })),
+      repairKits: host.repairKits.map((k) => ({ pos: xyz(k.position), active: k.active })),
       boostPads: host.boostPads.map((b) => ({ pos: xyz(b.spot.position), heading: b.spot.heading })),
       lap: host.racerInfo(0).lap,
       progress: n.progress, // 0..1 round the track (DebugSnapshot contract), not cumulative laps

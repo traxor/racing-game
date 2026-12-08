@@ -72,6 +72,8 @@ export class WorldView {
   racers = 0;
   /** Per pickup box (the track's `pickupSpots` order): 1 = there. */
   pickupActive = new Uint8Array(0);
+  /** Per repair kit (the track's `repairKitSpots` order): 1 = there. */
+  repairActive = new Uint8Array(0);
   missileCount = 0;
   readonly mx = new Float64Array(WORLD_MISSILES);
   readonly mz = new Float64Array(WORLD_MISSILES);

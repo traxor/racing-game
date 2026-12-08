@@ -127,6 +127,8 @@ export const SUNSET_CANYON: MapDefinition = {
     row(3170, 4), // straight 18, before the last sweeper
   ],
   boostPads: [lapOf(onSegment(0, 0.8)), lapOf(onSegment(10, 0.12))],
+  // two repair kits, off the line on the wide sweepers (absolute distances, clear of rows, pads and the kicker's zone)
+  repairKits: [{ distance: 1000, lateral: -3.5 }, { distance: 2440, lateral: 5 }],
   // a kicker over a dry wash on the right of the closing straight (WP3), about a third of the road wide: the racing
   // line and a clean lap pass beside it; it lands 60 m before the grid
   ramps: [lapOf<RampSpec>({ distance: onSegment(20, 0.6).distance, lateral: 5.25, width: 7, length: 7, height: 1.2, kind: "kicker", airBox: true })],

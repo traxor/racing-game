@@ -126,6 +126,8 @@ interface DiagramState {
   engineDead: boolean;
   shieldFront: string | null;
   shieldRear: string | null;
+  /** Repair kit flash, 0..1 (green wash over the body). */
+  repairGlow: number;
 }
 
 class DiagramCanvas extends Control {
@@ -135,6 +137,7 @@ class DiagramCanvas extends Control {
     engineDead: false,
     shieldFront: null,
     shieldRear: null,
+    repairGlow: 0,
   };
 
   constructor() {
@@ -182,6 +185,14 @@ class DiagramCanvas extends Control {
     if (st.shieldFront) this.drawShield(c, st.shieldFront, true);
     if (st.shieldRear) this.drawShield(c, st.shieldRear, false);
     if (st.engineDead) this.drawSmoke(c);
+    if (st.repairGlow > 0) {
+      this.bodyPath(c);
+      c.fillStyle = `rgba(70,255,120,${(0.42 * st.repairGlow).toFixed(2)})`;
+      c.fill();
+      c.strokeStyle = `rgba(120,255,160,${(0.4 + 0.6 * st.repairGlow).toFixed(2)})`;
+      c.lineWidth = 3;
+      c.stroke();
+    }
     c.restore();
   }
 
@@ -554,6 +565,14 @@ export class DamageDiagram {
   private shieldRear: string | null = null;
   private shieldsDirty = false;
   private shownKey = "";
+  private repairUntil = 0;
+  private repairMs = 1;
+
+  /** A repair kit was taken: the diagram flashes green for `ms` (wall-clock, UI feedback). */
+  flashRepair(now: number, ms: number): void {
+    this.repairUntil = now + ms;
+    this.repairMs = ms;
+  }
 
   constructor() {
     const root = new Rectangle();
@@ -598,7 +617,8 @@ export class DamageDiagram {
       fills.push(css);
     }
     const engineDead = (damage[ENGINE] ?? 0) >= PART_MAX;
-    const key = `${fills.join("|")}#${wrecked ? 1 : 0}${engineDead ? 1 : 0}#${this.shieldFront ?? ""}#${this.shieldRear ?? ""}`;
+    const repairGlow = Math.round(Math.max(0, Math.min(1, (this.repairUntil - now) / this.repairMs)) * 10) / 10;
+    const key = `${fills.join("|")}#${wrecked ? 1 : 0}${engineDead ? 1 : 0}#${this.shieldFront ?? ""}#${this.shieldRear ?? ""}#${repairGlow}`;
     if (key === this.shownKey && !this.shieldsDirty) return;
     this.shownKey = key;
     this.shieldsDirty = false;
@@ -608,6 +628,7 @@ export class DamageDiagram {
       engineDead,
       shieldFront: this.shieldFront,
       shieldRear: this.shieldRear,
+      repairGlow,
     };
     this.canvas.redraw();
   }

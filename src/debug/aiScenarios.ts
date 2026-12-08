@@ -14,7 +14,7 @@ import type { RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { DamagePart } from "../vehicle/Damage";
-import { runBarrierLap, runFire, runFlareDefense, runItemPack, runLoneItems, runOilAvoid, runRampTake } from "./aiCombatScenarios";
+import { runBarrierLap, runFire, runFlareDefense, runItemPack, runLoneItems, runOilAvoid, runRampTake, runRepairBot } from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
 import { JamTracker } from "./jamTracker";
@@ -889,6 +889,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: a bot gets past barriers and finishes the lap",
   "ai: flares against an incoming Seeker",
   "ai: lone bot takes boxes and pads (test-oval)",
+  "ai: a hurt bot detours to a repair kit",
   "ai: bots that want an item take the air box ramp",
   "ai: pack race (8 bots, every map)",
   "ai: pack race robustness (other grid seeds)",
@@ -1329,6 +1330,20 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       for (let lap = 0; lap < r.laps; lap++)
         rec.range(`${diff}: pad passes in lap ${lap + 1}`, r.padsPerLap[lap] ?? 0, 1, 1e9, 0);
     }
+  });
+  await guard("ai: a hurt bot detours to a repair kit", async (rec) => {
+    // the test oval's kit lies off the racing line; a bot at 25% HP with worn wheels takes it on every difficulty, a bot
+    // with a little damage (70% HP, no part damage: below the 50% / 60-part thresholds) does not move for it
+    for (const diff of ["expert", "hard", "medium", "easy"] as const) {
+      const r = await runRepairBot(ctx, "test-oval", diff, 0.25, 40);
+      table.push(`  repair kit ${diff.padEnd(7)} hurt: taken ${r.taken}, HP after ${f(r.hpAfter, 0)}, kit ${f(r.detourM, 1)} m off the line, passed ${f(r.passM, 1)} m from it`);
+      rec.ok(`${diff}: the kit lies off the racing line`, r.detourM >= 1.5, f(r.detourM, 2), ">= 1.5 m");
+      rec.ok(`${diff}: a hurt bot takes the kit`, r.taken);
+      rec.range(`${diff}: HP after the kit`, r.hpAfter, 90, 1e9, 0);
+    }
+    const mild = await runRepairBot(ctx, "test-oval", "hard", 0.7, 0);
+    table.push(`  repair kit hard    mild: taken ${mild.taken}, passed ${f(mild.passM, 1)} m from it`);
+    rec.ok("a bot with 70% HP and sound parts does not detour (the kit stays)", !mild.taken && mild.passM > 1.5, f(mild.passM, 1), "kit untaken, passed > 1.5 m away");
   });
   await guard("ai: bots that want an item take the air box ramp", async (rec) => {
     // a lone bot with an empty loadout, placed 650 m before the lip of the air box ramp on the racing line; the ramp

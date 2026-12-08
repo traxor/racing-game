@@ -232,6 +232,7 @@ export interface DebugSnapshot {
   /** Live weapons (missiles in flight). */
   weapons: number;
   pickups: { pos: [number, number, number]; active: boolean }[];
+  repairKits: { pos: [number, number, number]; active: boolean }[];
   boostPads: { pos: [number, number, number]; heading: number }[];
   /** Completed laps of the player. */
   lap: number;

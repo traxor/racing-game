@@ -192,6 +192,43 @@ function placementsOnRoad(r: UnitRecorder, map: MapDefinition): void {
   }
 }
 
+/** Weapons v7 repair kits: placed by hand, sparse and off every other pickup. */
+const KIT_MIN_GAP_M = 300;
+const KIT_MIN_BOX_M = 25;
+const KIT_MIN_PAD_M = 20;
+
+function repairKitSpacing(r: UnitRecorder, map: MapDefinition): void {
+  const kits = map.repairKits ?? [];
+  const sp = new TrackSpline(map.controlPoints, map.halfWidth);
+  const L = sp.length;
+  const boxes = allPickupPlacements(map, TUNING.pickup.rowSpacing, gradeAt(sp));
+  const air = (map.ramps ?? []).filter((x) => x.airBox).length;
+  const ground = boxes.slice(0, boxes.length - air); // air boxes hang over ramps: the flight zone check covers them
+  const wrapGap = (a: number, b: number): number => {
+    const d = Math.abs(a - b) % L;
+    return Math.min(d, L - d);
+  };
+  const zones = rampFlightZones(sp, map.ramps ?? []);
+  kits.forEach((k, i) => {
+    const tag = `${map.id} kit ${i} at ${k.distance.toFixed(0)} m`;
+    const hw = sp.frame(k.distance).hw;
+    r.ok(`${tag}: inside the road with room (|${k.lateral}| <= ${hw.toFixed(1)} - ${EDGE_ROOM})`, Math.abs(k.lateral) <= hw - EDGE_ROOM + 1e-6);
+    for (let j = i + 1; j < kits.length; j++) {
+      const g = wrapGap(k.distance, kits[j]!.distance);
+      r.ok(`${tag}: >= ${KIT_MIN_GAP_M} m of track to kit ${j}`, g >= KIT_MIN_GAP_M, `${g.toFixed(0)} m`, `>= ${KIT_MIN_GAP_M}`);
+    }
+    // distance in metres: along the road, and across it (a box on the other side of the road is not "at" the kit)
+    let nearest = Infinity;
+    for (const b of ground) nearest = Math.min(nearest, Math.hypot(wrapGap(k.distance, b.distance), k.lateral - b.lateral));
+    r.ok(`${tag}: >= ${KIT_MIN_BOX_M} m from every item box`, nearest >= KIT_MIN_BOX_M, `${nearest.toFixed(1)} m`, `>= ${KIT_MIN_BOX_M}`);
+    let padNear = Infinity;
+    for (const p of map.boostPads) padNear = Math.min(padNear, wrapGap(k.distance, p.distance));
+    r.ok(`${tag}: >= ${KIT_MIN_PAD_M} m from every boost pad`, padNear >= KIT_MIN_PAD_M, `${padNear.toFixed(1)} m`, `>= ${KIT_MIN_PAD_M}`);
+    const inZone = zones.some(([from, to]) => inRange(k.distance, from, to, L));
+    r.ok(`${tag}: outside every ramp flight zone`, !inZone);
+  });
+}
+
 // ------------------------------------------------------------------ jump ramps (WP3)
 
 const DEG = Math.PI / 180;
@@ -519,6 +556,11 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: map road widths", run: mapRoadWidths },
     { name: "unit: item rows", run: itemRows },
     { name: "unit: map placements on the road", run: (r) => ALL_MAPS.forEach((m) => placementsOnRoad(r, m)) },
+    { name: "unit: repair kit placement", run: (r) => {
+        const counts: Record<string, number> = { "test-oval": 1, "pinewood-ridge": 2, "sunset-canyon": 2, "canal-quarter": 2, "skyline-loop": 2 };
+        for (const [id, n] of Object.entries(counts)) r.eq(`${id}: ${n} repair kit(s)`, ALL_MAPS.find((m) => m.id === id)?.repairKits?.length ?? 0, n);
+        ALL_MAPS.forEach((m) => repairKitSpacing(r, m));
+      } },
     { name: "unit: ramp flight maths", run: rampMaths },
     { name: "unit: ramp deck gaps", run: rampGaps },
     { name: "unit: ramp air box speed bands", run: airBoxBands },
