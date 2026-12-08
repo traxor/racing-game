@@ -8,6 +8,7 @@ import { RaceSession } from "../race/RaceSession";
 import { runAiScenarios } from "./aiScenarios";
 import { runCarScenarios } from "./carScenarios";
 import { runHandlingScenarios } from "./handlingScenarios";
+import { runIceScenarios } from "./iceScenarios";
 import { runRampScenarios } from "./rampScenarios";
 import { runStuckScenarios } from "./stuckScenarios";
 import { runGearboxScenarios } from "./gearboxScenarios";
@@ -57,6 +58,8 @@ export async function runHeadless(opts: {
   results.push(...(await runCarScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Handling: the controllable powerslide and the grip feel per class ("handling:").
   results.push(...(await runHandlingScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
+  // Frozen lake and ice lane of Frostline Pass ("ice:").
+  results.push(...(await runIceScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Ramps: every map ramp launched by every class ("ramps:").
   results.push(...(await runRampScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Stuck hint and manual reset ("stuck:").
