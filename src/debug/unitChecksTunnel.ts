@@ -246,11 +246,11 @@ async function trackChecks(r: UnitRecorder, ctx: { engine: import("@babylonjs/co
           const dr = track.distanceToRoad(p.x, p.z);
           if (dr > 30) continue;
           near++;
-          if (dr < 0.8 || dr > 5) bad++;
+          if (dr < 3 || dr > 6) bad++;
         }
       }
     }
-    r.ok(`boundary: ${near} contour samples beside the tunnel, all within 0.8 .. 5 m of the road edge (${bad} outside)`, near > 20 && bad === 0);
+    r.ok(`boundary: ${near} contour samples beside the tunnel, all within 3 .. 6 m of the road edge (behind the 2.5 m wall) (${bad} outside)`, near > 20 && bad === 0);
     track.dispose();
 
     // maps without tunnels keep plain heights
