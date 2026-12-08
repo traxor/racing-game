@@ -11,6 +11,7 @@ import { runHandlingScenarios } from "./handlingScenarios";
 import { runIceScenarios } from "./iceScenarios";
 import { runRampScenarios } from "./rampScenarios";
 import { runStuckScenarios } from "./stuckScenarios";
+import { runTunnelScenarios } from "./tunnelScenarios";
 import { runGearboxScenarios } from "./gearboxScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
@@ -64,6 +65,8 @@ export async function runHeadless(opts: {
   results.push(...(await runRampScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Stuck hint and manual reset ("stuck:").
   results.push(...(await runStuckScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
+  // Tunnel tube on Frostline Pass: full-speed drive, wall scrapes, rays ("tunnel:").
+  results.push(...(await runTunnelScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Automatic gearbox on a real car ("gearbox:").
   results.push(...(await runGearboxScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Weapons: the missile family against parked cars ("weapons:").

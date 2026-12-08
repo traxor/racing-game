@@ -5,6 +5,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
+import type { TunnelShape } from "../track/Tunnel";
 import type { Car } from "./Car";
 
 function clamp(x: number, lo: number, hi: number): number {
@@ -66,6 +67,10 @@ export class CarCamera {
   target: Car;
   /** true: update() leaves the camera where it is (the sandbox's free-fly camera moves it). */
   frozen = false;
+  /** Maps with tunnels: the chase camera is soft-clamped into the tube while it is inside a tunnel's range, so it never
+   *  clips through a wall or the arch on the curve (RaceSession sets it). The springs keep their own unclamped state. */
+  tunnel: TunnelShape | null = null;
+  private readonly clamped = { x: 0, y: 0, z: 0 };
   /** Incremented on every snap (camera cut): post-processing drops its temporal history. */
   cuts = 0;
   /** Smoothed yaw the camera sits behind (follows the car heading, damped). */
@@ -256,7 +261,14 @@ export class CarCamera {
       ox = (Math.sin(t * 1.3) + Math.sin(t * 2.9 + 1.7)) * 0.5 * a;
       oy = (Math.sin(t * 1.9 + 0.4) + Math.sin(t * 3.7)) * 0.5 * a;
     }
-    this.camera.position.set(this.pos.x + ox, this.pos.y + oy, this.pos.z);
+    if (this.tunnel) {
+      const c = this.clamped;
+      c.x = this.pos.x + ox;
+      c.y = this.pos.y + oy;
+      c.z = this.pos.z;
+      this.tunnel.clampInside(c);
+      this.camera.position.set(c.x, c.y, c.z);
+    } else this.camera.position.set(this.pos.x + ox, this.pos.y + oy, this.pos.z);
     this.camera.setTarget(this.look);
   }
 }

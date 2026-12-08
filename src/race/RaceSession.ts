@@ -40,6 +40,7 @@ import { PickupBox, PickupBoxSet } from "../pickups/PickupBox";
 import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
 import { Track } from "../track/Track";
+import { TunnelShape } from "../track/Tunnel";
 import { NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
 import type { DebugApi, DeployKind, GameContext, InputState, RacerSpec, ResetOptions, Spot } from "../types";
@@ -479,6 +480,7 @@ export class RaceSession implements GameContext {
       this.viewCar = this.racers[this.viewRacer ?? (local >= 0 ? local : 0)] ?? this.racers[0]!;
       if (local >= 0) this.input = new Input();
       this.chase = new CarCamera(scene, this.viewCar, g);
+      if (this.track.tunnels.length > 0) this.chase.tunnel = new TunnelShape(this.track.spline, this.track.tunnels);
       scene.activeCamera = this.chase.camera;
       for (const c of this.cars) this.particles!.attachCar(c);
       if (g.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
@@ -1307,6 +1309,7 @@ export class RaceSession implements GameContext {
     return {
       waypoints: this.track.waypoints,
       bridges: this.map.bridges ?? [],
+      tunnels: this.map.tunnels ?? [],
       waypointStep: this.track.length / this.track.waypoints.length,
       roadHalfWidth: this.track.halfWidth,
       boundary: this.track.boundary,

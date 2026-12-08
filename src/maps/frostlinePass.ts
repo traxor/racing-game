@@ -134,8 +134,10 @@ export const FROSTLINE_PASS: MapDefinition = {
   barriers: [{ from: lap(2790), to: lap(3220) }],
   boundary: {
     distance: 45,
-    // along the tunnel and its portal cuttings the wall is the boundary: nobody reaches the mountain above
-    ranges: [{ from: lap(TUNNEL_FROM - 40), to: lap(TUNNEL_TO + 40), distance: 2.5 }],
+    // along the tunnel and its portal cuttings the wall is the boundary: nobody reaches the mountain above. 4 m: the tube
+    // walls end 2.5 m from the road edge and the simplified boundary contour can wander about a metre inward, so this
+    // keeps the invisible wall behind the visible one (3.5 m is the least that does)
+    ranges: [{ from: lap(TUNNEL_FROM - 40), to: lap(TUNNEL_TO + 40), distance: 4 }],
   },
   // no gate on the ice: a car sunk in a hole respawns on the shore before the lake
   checkpoints: [lap(560), lap(1300), lap(1790), lap(2100), lap(2550), lap(3000)].sort((a, b) => a - b),

@@ -19,10 +19,17 @@ export interface BoundarySource {
   size: number;
   /** Horizontal distance to the nearest road edge, < 0 on the road. */
   distanceToRoad(x: number, z: number): number;
+  /** Tighter distances along arc ranges (BoundarySpec.ranges, e.g. a tunnel): needs `roadArc` and `length`. */
+  ranges?: readonly { from: number; to: number; distance: number }[];
+  /** Lap distance of the nearest road point to (x, z). */
+  roadArc?(x: number, z: number): number;
+  /** Lap length, metres (the ranges wrap). */
+  length?: number;
 }
 
 import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
+import { inArcRange } from "./arcRanges";
 
 export const BOUNDARY_GRID = 4; // m
 const SIMPLIFY_TOLERANCE = 1; // m (Douglas-Peucker)
@@ -31,6 +38,11 @@ const SIMPLIFY_TOLERANCE = 1; // m (Douglas-Peucker)
 export function blockedField(src: BoundarySource, distance: number, x: number, z: number): number {
   const dr = src.distanceToRoad(x, z);
   if (dr <= 0) return -1;
+  if (src.ranges && src.ranges.length > 0 && src.roadArc && src.length && dr < distance) {
+    // inside an arc range the wall is nearer: look the nearest road point's arc up (only where it can matter)
+    const s = src.roadArc(x, z);
+    for (const r of src.ranges) if (inArcRange(s, r, src.length)) distance = Math.min(distance, r.distance);
+  }
   return dr - distance;
 }
 

@@ -107,6 +107,8 @@ export interface HudOptions {
   waypoints: readonly Vector3[];
   /** Arc-length ranges of bridge decks (map.bridges), in metres from the start line. */
   bridges: readonly { from: number; to: number }[];
+  /** Arc-length ranges of tunnels (map.tunnels): drawn as a dashed, darker section of the road. `to` may wrap. */
+  tunnels?: readonly { from: number; to: number }[];
   /** Spacing of `waypoints` along the arc, metres (track.length / waypoints.length). */
   waypointStep: number;
   roadHalfWidth: number;

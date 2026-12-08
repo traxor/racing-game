@@ -3,6 +3,7 @@
 // then filtered by road distance, slope, water and terrain bounds.
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { MapDefinition, SceneryKind, SceneryRule } from "../maps/types";
+import { pointInPolygon } from "../track/Terrain";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
 import { runSliced, runSync, scaled, SliceCancelled } from "../core/slicing";
 import type { BuildPacing, Sliced } from "../core/slicing";
@@ -27,7 +28,10 @@ export interface SceneryInstance {
 }
 
 /** What placement needs from a track (Track provides it before it is a complete TrackLayout). */
-export type PlacementTrack = Pick<TrackLayout, "waypoints" | "halfWidth" | "distanceToRoad" | "heightAt">;
+export type PlacementTrack = Pick<TrackLayout, "waypoints" | "halfWidth" | "distanceToRoad" | "heightAt"> & {
+  /** (x, z) where nothing may be placed (the tunnel corridors: Track.noScenery). */
+  noScenery?: (x: number, z: number) => boolean;
+};
 
 export type PlacementResult = Map<SceneryKind, SceneryInstance[]>;
 
@@ -209,6 +213,7 @@ function* scatter(
   const list: SceneryInstance[] = [];
   const half = map.terrain.size / 2 - 4;
   const water = map.terrain.waterLevel;
+  const lake = map.terrain.frozen?.lake;
   const rnd = makeRng(hashString(map.id) ^ Math.imul(ruleIdx + 1, 0x9e3779b1));
   const maxSlope = rule.slopeRange ? rule.slopeRange[1] : (rule.maxSlope ?? Math.PI / 5);
   const minSlope = rule.slopeRange ? rule.slopeRange[0] : 0;
@@ -247,6 +252,8 @@ function* scatter(
       if (Math.abs(x) > half || Math.abs(z) > half) continue;
       const d = track.distanceToRoad(x, z);
       if (d < Math.max(rule.minRoadDistance, 0.2) || d > maxRoadDistance) continue;
+      if (track.noScenery?.(x, z)) continue;
+      if (lake && pointInPolygon(lake, x, z)) continue; // the lake bed is under the ice
       const y = ground(x, z);
       if (water !== undefined && y < water + 0.4) continue;
       if (rule.heightRange && (y < rule.heightRange[0] || y > rule.heightRange[1])) continue;

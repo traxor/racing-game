@@ -50,6 +50,7 @@ import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitCh
 import { citySuites } from "./unitChecksCity";
 import { snowSuites } from "./unitChecksSnow";
 import { iceSuites } from "./unitChecksIce";
+import { tunnelSuites } from "./unitChecksTunnel";
 import { loadSuite } from "./unitChecksLoad";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
@@ -717,7 +718,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "canal-quarter": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "40163b1f" },
     "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
-    "frostline-pass": { n: 501, obstacles: "5bceee71", instances: "47837bb", trackObstacles: "daeb8961" }, // changes with the terrain work of docs/PLAN-v8-snow.md
+    "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
   };
 
 function fnv(s: string): string {
@@ -972,6 +973,7 @@ export function unitSuites(): UnitSuite[] {
     ...citySuites(),
     ...snowSuites(),
     ...iceSuites(),
+    ...tunnelSuites(),
     ...hudSuites(),
     ...musicSuites(),
     ...sfxSuites(),

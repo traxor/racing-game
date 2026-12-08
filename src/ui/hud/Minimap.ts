@@ -44,6 +44,7 @@ export class Minimap extends Rectangle {
   private gateMissed = false;
   private pulseStep = 0;
   private readonly bridgePaths: Path2D[] = [];
+  private readonly tunnelPaths: Path2D[] = [];
   private readonly roadOuter: number;
   private readonly roadInner: number;
   private readonly startA: Pt;
@@ -123,6 +124,12 @@ export class Minimap extends Rectangle {
       const i0 = Math.floor(b.from / step) - 1;
       const i1 = Math.ceil(b.to / step) + 1;
       this.bridgePaths.push(closed(i0, i1));
+    }
+
+    for (const t of opts.tunnels ?? []) {
+      if (n === 0) break;
+      const to = t.to < t.from ? t.to + n * step : t.to;
+      this.tunnelPaths.push(closed(Math.floor(t.from / step), Math.ceil(to / step)));
     }
 
     for (const loop of opts.boundary) {
@@ -245,6 +252,23 @@ export class Minimap extends Rectangle {
       context.strokeStyle = "#e4eaf2";
       context.lineWidth = this.roadInner;
       context.stroke(b);
+    }
+
+    // tunnels: the road drawn dark with a dashed light centre line (it is under the mountain)
+    for (const t of this.tunnelPaths) {
+      context.strokeStyle = "rgba(10,14,22,1)";
+      context.lineWidth = this.roadOuter;
+      context.stroke(t);
+      context.strokeStyle = "#5a6574";
+      context.lineWidth = this.roadInner;
+      context.stroke(t);
+      setCap(context, "butt");
+      context.setLineDash([3, 3]);
+      context.strokeStyle = "rgba(225,232,242,0.85)";
+      context.lineWidth = Math.max(1.5, this.roadInner * 0.35);
+      context.stroke(t);
+      context.setLineDash([]);
+      setCap(context, "round");
     }
 
     // start/finish line: white tick with dashed dark overlay = chequered
