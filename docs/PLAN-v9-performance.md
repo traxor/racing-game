@@ -147,17 +147,18 @@ floor for everyone); then WP4 (equalise per map against the new floor); WP5 last
   scenery instances and draw groups drawn, city meshes and buildings in range, terrain triangles and shadow casters
   (scenery casters drawn near within `casterRange`, plus buildings in range). No frustum model (every direction counts)
   and no GLB-based placement filter, so these are upper bounds that compare maps with each other. Asserted against
-  `TUNING.perfBudget[preset]`, initially the max over maps x 1.05.
+  `TUNING.perfBudget[preset]`, initially the max over maps x 1.05 (WP4: tightened, plus a per-map table
+  `TUNING.perfBudgetByMap`, each map's own maxima x 1.05, which `budget:` uses where a map has an entry).
 
-  | Preset | Metric | Max over maps | Where |
-  |---|---|---|---|
-  | medium | scenery instances / groups | 8429 / 148 | Pinewood / Frostline |
-  | medium | city meshes / buildings | 109 / 559 | Skyline |
-  | medium | shadow casters | 1315 | Frostline |
-  | high | scenery instances / groups | 19284 / 187 | Pinewood / Frostline |
-  | high | city meshes / buildings | 114 / 586 | Skyline |
-  | high | shadow casters | 1857 | Frostline |
-  | both | terrain triangles | 500000 | Canal, Skyline |
+  | Preset | Metric | Max over maps at WP0 | Where | After WP4 | Where |
+  |---|---|---|---|---|---|
+  | medium | scenery instances / groups | 8429 / 148 | Pinewood / Frostline | 7239 / 148 | Pinewood / Frostline |
+  | medium | city meshes / buildings | 109 / 559 | Skyline | 109 / 559 | Skyline |
+  | medium | shadow casters | 1315 | Frostline | 983 | Frostline |
+  | high | scenery instances / groups | 19284 / 187 | Pinewood / Frostline | 15911 / 186 | Pinewood / Frostline |
+  | high | city meshes / buildings | 114 / 586 | Skyline | 114 / 586 | Skyline |
+  | high | shadow casters | 1857 | Frostline | 1381 | Frostline |
+  | both | terrain triangles | 500000 | Canal, Skyline | 500000 | Canal |
 
 ### WP1: Load everything before `raceReady`
 
@@ -387,6 +388,41 @@ Per map (starting points; the numbers come from WP0):
 If a map still cannot meet the budget after data tuning, add `MapDefinition.perf?: { foliageScale?, grassScale?,
 drawDistanceScale?, mirrorRatioScale? }`. It multiplies the preset values for that map only, in `resolveGraphics`.
 Keep the factors near 1. The `budget:` check passes for each map with its factors applied.
+
+#### Cost cards (WP4 data pass, headless `budget:` numbers; the browser sweep is the lead's)
+
+Max over 12 camera points, upper bounds without a frustum model. Only non-solid decoration and terrain resolution changed;
+`EXPECTED_PLACEMENT`, AI, balance and physics results are unchanged.
+
+| Map | Metric | Medium before | Medium after | High before | High after |
+|---|---|---|---|---|---|
+| Frostline Pass | scenery instances | 7200 | 5259 | 11033 | 8046 |
+| | draw groups | 148 | 148 | 187 | 186 |
+| | shadow casters | 1315 | 983 | 1857 | 1381 |
+| | terrain triangles | 156800 | 156800 | 156800 | 156800 |
+| Pinewood Ridge | scenery instances | 8429 | 7239 | 19284 | 15911 |
+| | draw groups | 140 | 140 | 172 | 172 |
+| | shadow casters | 805 | 805 | 1072 | 1072 |
+| Skyline Loop | terrain triangles | 500000 | 320000 | 500000 | 320000 |
+| | city meshes / buildings | 109 / 559 | 109 / 559 | 114 / 586 | 114 / 586 |
+| Canal Quarter | terrain triangles | 500000 | 500000 | 500000 | 500000 |
+| Sunset Canyon, Test Oval | all | unchanged | | | |
+
+- **Frostline:** the two non-solid conifer bands 65 -> 40 /ha and 38 -> 25 /ha, scale ranges up by about 10% (1.0-2.2,
+  0.8-1.55). Draw groups are per kind x chunk and same-kind rules already share a group, so merging rules gains nothing;
+  trimming pebbles' range changed 1 group, so it was left alone. The caster set is chosen per kind x chunk
+  (`KIND_RULES.shadow`), so a per-rule `castShadow` would need the placement to carry the rule; not done. What is left in
+  the caster count is mostly the solid conifers near the road (30/ha).
+- **Pinewood:** fern 600 -> 350, flowers 1500 -> 1000, meadow 6000 -> 4500 /ha with tufts 15% larger (0.92-1.5).
+  Instances only: the group count stays (chunk x kind) so the real draw count is unchanged; fewer vertices and
+  instances per draw.
+- **Skyline:** terrain 501 -> 401 (`scripts/probes/terrainResolution.ts`: max `heightAt` difference 0.96 cm on and near
+  the road, 0.92 cm over 40k random points; 251 gave 3.2 cm, 334 1.4 cm, 301 1.3 cm, 451 1.0 cm, so none of those
+  qualified). `npm run sim -- skyline` output is identical apart from timings.
+- **Canal:** stays 501: 251 differs by up to 198 cm, 334 by 191 cm, 401 by 142 cm (the canal channels and quays).
+- **Budgets:** `perfBudget` is the new max x 1.05; `perfBudgetByMap` holds each map's own maxima x 1.05.
+- **Look to check in the browser:** Frostline mid-distance forest density from the road (50-260 m band), Pinewood
+  meadow edge and fern clumps under the trees, flower patches.
 
 ### WP5: Adaptive quality (optional, behind a setting)
 

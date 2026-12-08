@@ -162,7 +162,10 @@ function mapSuite(map: MapDefinition): UnitSuite {
         for (const preset of BUDGET_PRESETS) {
           const m = measureMap(map, input, preset);
           measured.set(`${map.id}:${preset}`, m);
-          const budget = TUNING.perfBudget[preset];
+          const byMap = TUNING.perfBudgetByMap[map.id]?.[preset];
+          const budget: BudgetMetrics = byMap
+            ? (Object.fromEntries(METRICS.map((k, i) => [k, byMap[i]!])) as BudgetMetrics)
+            : TUNING.perfBudget[preset];
           for (const k of METRICS)
             r.ok(`${preset} ${k} = ${m[k]} <= ${budget[k]}`, m[k] <= budget[k], String(m[k]), `<= ${budget[k]}`);
         }
