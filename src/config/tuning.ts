@@ -1444,6 +1444,7 @@ export const TUNING = {
       scarS: 45, // s the dark scar of a closed hole stays on the ice (look only)
       scarSlots: 4, // closed holes (the newest) the ice shaders keep drawing as scars
       propSunkM: 0.6, // m: a barrier that fell this far below the ice is removed
+      rimMinDropMs: 1.5, // m/s: a skimming car that bangs onto the far rim this fast downward gets the rim boom
       sunkDropM: 0.4, // m: a car whose root has dropped this far below its resting height on the ice is sunk (it cannot skim out any more)
     },
   },

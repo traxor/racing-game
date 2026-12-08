@@ -22,6 +22,7 @@ export const ICE_HOLE_SCENARIO_NAMES = [
   "ice: hole refrozen holds a car",
   "ice: hole barrier sinks",
   "ice: hole determinism",
+  "perf: ice holes (12 holes, 8 cars on the ice lane)",
   "ai: bots go round an open ice hole",
   "ai: a bot with a mine drops it on the ice lane",
   "weapons:iceMissileOpensHole",
@@ -269,6 +270,37 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
     }
     results.push({ name, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
   };
+
+  // Tick cost with the maximum holes live and a full grid of cars driving over the ice: the hole code must not show up.
+  await withSession(
+    "perf: ice holes (12 holes, 8 cars on the ice lane)",
+    (r, session) => {
+      const d = session.debug;
+      const track = session.track;
+      d.reset();
+      for (let i = 0; i < 8; i++) {
+        const sp = track.spotAt(HOLE_AT - 120 + i * 9, (i % 2 === 0 ? -2.5 : 2.5));
+        d.teleportCar(i, sp.position.x, sp.position.z, sp.heading, 60 / 3.6);
+      }
+      const time = (ticks: number): number => {
+        const t0 = performance.now();
+        for (let i = 0; i < ticks; i++) d.advance(DT);
+        return (performance.now() - t0) / ticks;
+      };
+      time(30);
+      const base = time(120);
+      for (let i = 0; i < 12; i++) {
+        const sp = track.spotAt(HOLE_AT + 30 + i * 12, (i % 3) * 2 - 2);
+        breakAt(session, sp.position.x, sp.position.z, "mine");
+      }
+      r.ok("12 holes are live", session.iceHoles!.list.length >= 12);
+      const withHoles = time(120);
+      log(`  tick cost, 8 cars: ${base.toFixed(3)} ms without holes, ${withHoles.toFixed(3)} ms with 12 holes live`);
+      r.range("tick cost with 12 holes live (ms, whole sim)", withHoles, 0, 16);
+      r.range("extra cost of 12 holes per tick (ms)", withHoles - base, -5, 2);
+    },
+    8,
+  );
 
   // Several bots (one per difficulty, separate runs) with a hole opened on their line 130 m ahead: none may sink, all get past.
   if (want("ai: bots go round an open ice hole")) {

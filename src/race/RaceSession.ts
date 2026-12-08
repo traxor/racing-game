@@ -1013,6 +1013,11 @@ export class RaceSession implements GameContext {
     }
     for (let i = 0; i < this.cars.length; i++) {
       const car = this.cars[i]!;
+      if (car.justRim) {
+        car.justRim = false;
+        this.netEvents.push({ type: "iceRim", tick, car: i });
+        this.audio?.onIceEvent("rim", car.position.x, car.position.y, car.position.z, car === this.viewCar);
+      }
       if (!car.justSunk) continue;
       car.justSunk = false;
       if (car.sunkBy >= 0 && car.sunkBy !== i) this.iceKills[car.sunkBy] = (this.iceKills[car.sunkBy] ?? 0) + 1;

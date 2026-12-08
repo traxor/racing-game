@@ -159,6 +159,8 @@ export class Car {
   sunkBy = -1;
   /** Set on the tick the car sinks; the session drains it into the `sunk` event and the effects. */
   justSunk = false;
+  /** Set for one tick when a skimming car lands hard on a hole's far rim (the session emits the iceRim event and clears it). */
+  justRim = false;
   /** What wrecked the car, for the drowned wreck (null = the usual damage). Cleared on respawn. */
   wreckCause: "drowned" | null = null;
   private holeOwner = -1;
@@ -667,6 +669,7 @@ export class Car {
     this.sunkTime = 0;
     this.sunkBy = -1;
     this.justSunk = false;
+    this.justRim = false;
     this.holeOwner = -1;
   }
 
@@ -691,6 +694,7 @@ export class Car {
         this.holeOwner = hole?.owner ?? -1;
       } else if (next === "none") {
         this.setIceCollide(true);
+        if (this.velocity.y < -H.rimMinDropMs) this.justRim = true; // skimmed out and banged onto the far rim
       } else {
         this.justSunk = true;
         this.sunkTime = 0;
