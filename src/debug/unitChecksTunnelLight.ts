@@ -37,7 +37,7 @@ function mathChecks(r: UnitRecorder): void {
   const lamps = [0, 12, 24, 36, 48, 60];
   const under = tunnelLampLight(36, 0, lamps);
   const between = tunnelLampLight(42, 0, lamps);
-  r.ok(`lamp light: brighter under a fixture (${under.toFixed(2)}) than between two (${between.toFixed(2)}), but the road between stays lit`, under > between * 1.2 && between > 0.4 * under);
+  r.ok(`lamp light: brighter under a fixture (${under.toFixed(2)}) than between two (${between.toFixed(2)}), but the road between stays lit`, under > between * 2.5 && between > 0.1 * under);
   r.ok("lamp light: dimmer towards the wall than under the lamp's line", tunnelLampLight(36, 8, lamps) < tunnelLampLight(36, 0, lamps));
 }
 
@@ -83,7 +83,7 @@ function bakeChecks(r: UnitRecorder): void {
   const G = (s: number): number => at(s).lamp;
   const lampS = lamps[Math.floor(lamps.length / 2)]!;
   r.ok(`G: lamp pool under a fixture (${G(lampS).toFixed(2)}) brighter than between two (${G(lampS + d.lampSpacing / 2).toFixed(2)})`, G(lampS) > G(lampS + d.lampSpacing / 2) * 1.15);
-  r.ok("G: the road between fixtures is lit, not black", G(lampS + d.lampSpacing / 2) > 0.3);
+  r.ok("G: the road between fixtures is dimly lit, not black", G(lampS + d.lampSpacing / 2) > 0.08);
   r.ok("G: no lamp light on the open road", G(t.from - 100) === 0 && G(t.to + 100) === 0);
   r.ok("G: the walls are lit less than the road under the lamp", at(lampS, 8.2).lamp < at(lampS, 0).lamp);
   r.near("G: peak is the lamp peak times the pool sum", G(lampS), tunnelLampLight(lampS, 0, lamps), 0.08);

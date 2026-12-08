@@ -40,6 +40,10 @@ const NL = {
   spotRange: 45,
   spotAngle: (70 * Math.PI) / 180,
   spotExponent: 1.6,
+  /** Tunnel mode: Babylon cuts a spot off hard at its cone angle (the lit value there is cos(angle/2)^exponent), which showed as
+   *  an arch-shaped edge on the tube walls and cliffs. A wide cone with a high exponent leaves ~2% at the edge: no visible edge. */
+  tunnelSpotAngle: (84 * Math.PI) / 180,
+  tunnelSpotExponent: 16,
   spotColor: [1, 0.92, 0.76] as const,
   /** Spot intensity of the view car / of the other cars. */
   spotViewIntensity: 7,
@@ -165,7 +169,7 @@ export class NightLights {
     }
     // headlights
     for (let i = 0; i < carSpots; i++) {
-      const light = new SpotLight(`nightSpot${i}`, new Vector3(0, -100, 0), new Vector3(0, 0, 1), NL.spotAngle, NL.spotExponent, scene);
+      const light = new SpotLight(`nightSpot${i}`, new Vector3(0, -100, 0), new Vector3(0, 0, 1), this.tunnelMode ? NL.tunnelSpotAngle : NL.spotAngle, this.tunnelMode ? NL.tunnelSpotExponent : NL.spotExponent, scene);
       light.diffuse = new Color3(...NL.spotColor);
       light.specular = new Color3(...NL.spotColor);
       light.falloffType = Light.FALLOFF_STANDARD;

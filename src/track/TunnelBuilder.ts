@@ -270,7 +270,7 @@ export class TunnelBuilder {
 
   private wallColor(lift: number): V3 {
     const t = Math.max(0, Math.min(1, (lift - BAND_TOP) / (BAND_FADE - BAND_TOP)));
-    const g = lerp(0.3, lift > 3.5 ? 0.74 : 0.66, t);
+    const g = lerp(0.26, lift > 3.5 ? 0.56 : 0.5, t);
     return [g, g, g * 1.02];
   }
 
@@ -303,9 +303,11 @@ export class TunnelBuilder {
       prev = v;
       sAcc += TUBE_STEP * this.sp.ds;
     }
-    const mesh = this.keep(g.build("tunnelTube", this.scene));
+    // no sun shadows on the inside of the tube: the CSM would project the trees and rocks over the mountain onto the walls
+    const mesh = this.keep(g.build("tunnelTube", this.scene), false);
+    mesh.metadata = { noSunShadow: true };
     this.concrete.push(mesh);
-    this.shadowCasters.push(mesh);
+    // not a shadow caster either: Environment.addShadowCasters would make it a receiver (the cap above it casts the shadow)
   }
 
   /** Emissive lamp fixtures on the ceiling every `lampSpacing` metres, one merged mesh. */
@@ -376,7 +378,8 @@ export class TunnelBuilder {
       side = -side;
     }
     if (g.idx.length === 0) return;
-    const mesh = this.keep(g.build("tunnelNiches", this.scene));
+    const mesh = this.keep(g.build("tunnelNiches", this.scene), false);
+    mesh.metadata = { noSunShadow: true };
     this.concrete.push(mesh);
   }
 

@@ -26,12 +26,12 @@ export const TUNNEL_CUT_SHADE = 0.3;
 /** How much darker the road is in the cutting before a portal (R channel). */
 export const TUNNEL_CUT_SKY = 0.2;
 /** Irradiance directly under a ceiling lamp (HDR units): the texture value is this times the pool profile sum. */
-export const TUNNEL_LAMP_PEAK = 0.85;
+export const TUNNEL_LAMP_PEAK = 0.6;
 /** Warm-white LED colour of the ceiling lamps (the shader multiplies the decoded G by it). */
 export const TUNNEL_LAMP_COLOR: readonly [number, number, number] = [1, 0.92, 0.78];
 /** Pool falloff scale (m) and cut-off radius: a tighter pool than the lamp height gives, so the road shows light and dark. */
-const POOL_FALLOFF = 5;
-const POOL_CUTOFF = 16;
+const POOL_FALLOFF = 3.2;
+const POOL_CUTOFF = 12;
 /** Metres over which the portal face / inside edge eases to full outdoor shade. */
 const SHADE_EDGE = 10;
 /** Lateral offset (m) from the centre line where the outdoor shade starts to fade out sideways. */

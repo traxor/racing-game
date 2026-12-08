@@ -52,7 +52,8 @@ const apply = (m: MeshOrMeshes, material: Material, receiveShadows: boolean): bo
   const meshes = list(m);
   for (const mesh of meshes) {
     mesh.material = material;
-    mesh.receiveShadows = receiveShadows;
+    // meshes that opt out (the tunnel tube: metadata.noSunShadow) never receive the sun's cascaded shadows
+    mesh.receiveShadows = receiveShadows && (mesh.metadata as { noSunShadow?: boolean } | null)?.noSunShadow !== true;
   }
   return meshes.length > 0;
 };

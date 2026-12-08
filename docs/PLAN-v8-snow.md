@@ -408,6 +408,16 @@ x 2^adapted, glare (adapted minus depth) adds bloom; the atmosphere pass thins i
 Snowfall: the vertex shader samples the same map (R and A) and hides flakes below the tube's ceiling; the camera fade is
 only the fallback while the map is missing. `unit:` checks in `debug/unitChecksTunnelLight.ts`.
 
+**As built (WP4 look pass).** The pale discs, rectangles and bands on the cliffs and portal faces were the headlight spot's
+cone edge (Babylon cuts a spot off hard at its angle), not geometry or a seam. Tunnel-mode spots now use angle 84 degrees and
+exponent 16 (about 2% left at the cone edge; night maps keep 70 degrees / 1.6), so no edge shows on the tube, the portals
+or the cuttings. Lamps: `TUNNEL_LAMP_PEAK` 0.85 -> 0.6, pool falloff 5 -> 3.2 m, cut-off 16 -> 12 m (= `lampSpacing`), so under
+a lamp is ~4.5x the light midway between two (unit check: > 2.5x, midway > 0.08); the tube albedo is darker (wall band 0.26,
+walls 0.50, arch 0.56 instead of 0.30 / 0.66 / 0.74). Eye adaptation unchanged (1 stop). The tree-shaped patterns on the walls
+were the sun's CSM shadows of the scenery above the mountain: `Environment.addShadowCasters` marks every caster a receiver, so
+the tube is no longer a caster (the cap above it casts the shadow onto the road) and it and the niches carry
+`metadata.noSunShadow`, which `dressTrack`'s `apply` honours.
+
 ---
 
 ## 5. Snow weather and the alpine look
