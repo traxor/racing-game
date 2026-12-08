@@ -958,6 +958,7 @@ export class App {
     const tc = enableTouchControls();
     if (!tc) return;
     tc.onPause = () => this.pause();
+    tc.onCoachSeen = () => this.setTouchSettings({ coachSeen: true });
     tc.setOptions(this._settings.touch);
     this.onStateChange(() => this.syncTouchVisibility());
     this.syncTouchVisibility();

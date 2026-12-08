@@ -1526,6 +1526,7 @@ export const TUNING = {
       itemSizeVmin: 17,
       smallSizeVmin: 11,
       hapticMs: 12,
+      coachHideAfterGoS: 1.5, // the first-race coach labels hide this long after GO
       opacityRange: [0.3, 1],
     },
   },
