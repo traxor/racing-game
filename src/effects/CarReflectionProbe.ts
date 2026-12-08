@@ -200,6 +200,7 @@ export class CarReflectionProbe {
   private readonly master: AbstractMesh[] = [];
   private readonly faceList: AbstractMesh[] = [];
   private readonly origin = new Vector3();
+  private readonly axis = [0, 0, 0];
   private listTimer = 0;
   private rendered = false;
   private hasSh = false;
@@ -222,7 +223,15 @@ export class CarReflectionProbe {
       return proxy;
     });
     this.scenery = src.scenery;
-    const standIn = new RenderTargetTexture("carProbeStandIn", 4, scene, false, true, Constants.TEXTURETYPE_HALF_FLOAT, true);
+    const standIn = new RenderTargetTexture(
+      "carProbeStandIn",
+      4,
+      scene,
+      false,
+      true,
+      Constants.TEXTURETYPE_HALF_FLOAT,
+      true,
+    );
     standIn.gammaSpace = false;
     standIn.clearColor = new Color4(0.3, 0.38, 0.5, 1);
     standIn.renderList = [];
@@ -324,18 +333,23 @@ export class CarReflectionProbe {
 
   private refreshList(): void {
     this.listTimer = LIST_EVERY;
+    // Built by index and then truncated: the cube's renderList is an observed array, and a push onto an empty list
+    // (or a splice that empties it) makes Babylon mark EVERY scene mesh light-dirty, so every material re-prepared its
+    // effect for every sub-mesh in every pass twice a second. Index writes and `length =` are not observed.
     const list = this.master;
-    list.length = 0;
-    for (const m of this.fixed) list.push(m);
-    for (const m of this.scene.meshes) if (m.infiniteDistance && m.isEnabled()) list.push(m); // the sky
-    for (const c of this.cars) if (c !== this.view) for (const m of c.meshes) list.push(m);
+    let n = 0;
+    for (const m of this.fixed) list[n++] = m;
+    for (const m of this.scene.meshes) if (m.infiniteDistance && m.isEnabled()) list[n++] = m; // the sky
+    for (const c of this.cars) if (c !== this.view) for (const m of c.meshes) list[n++] = m;
     const s = this.scenery;
     if (s) {
       const o = this.origin;
       for (const ch of s.reflectChunks) {
-        if (Math.hypot(ch.x - o.x, ch.z - o.z) - (ch.radius ?? s.chunkRadius) < SCENERY_RANGE) for (const m of ch.meshes) list.push(m);
+        if (Math.hypot(ch.x - o.x, ch.z - o.z) - (ch.radius ?? s.chunkRadius) < SCENERY_RANGE)
+          for (const m of ch.meshes) list[n++] = m;
       }
     }
+    list.length = n;
   }
 
   /** The master list culled against one face's 90 degree frustum (bounding spheres, conservative). */
@@ -355,7 +369,10 @@ export class CarReflectionProbe {
       const dx = c.x - o.x;
       const dy = c.y - o.y;
       const dz = c.z - o.z;
-      const d = [dx, dy, dz];
+      const d = this.axis;
+      d[0] = dx;
+      d[1] = dy;
+      d[2] = dz;
       const t = d[f.a]! * f.s;
       if (t < -r) continue;
       const lim = t + r * SQRT2;
