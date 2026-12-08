@@ -143,8 +143,10 @@ interface Trail {
   handle: { stop(): void };
 }
 
-/** Trail records built ahead (warm-up) per projectile kind's trail scale, so a launch finds one ready. */
-const TRAIL_PREFILL: Record<string, number> = { missile: 4, tailgunner: 3, hornet: 12, dart: 6 };
+/** Trail records built ahead (warm-up) per projectile kind's trail scale, so a launch finds one ready. Sized for a
+ *  pack of 8 in combat (a record is held for the flight + 1.4 s): with half these, every race still built ~40 GPU
+ *  systems mid-race (each one creates its own textures). */
+const TRAIL_PREFILL: Record<string, number> = { missile: 8, tailgunner: 6, hornet: 24, dart: 12 };
 
 const TMP_UP = new Vector3(0, 1, 0);
 const AWAY = new Vector3(0, -500, 0);
@@ -261,7 +263,11 @@ export class Particles {
     const smoke = this.smoke;
     const spark = this.spark;
     const z = Vector3.Zero();
-    for (const [spec, count] of this.explosionSpecs()) this.kExplosion.push({ kind: this.mkKind(spec, 4), count });
+    // 8 per layer: a pack of 8 in combat overlaps more blasts than 4 (each extra system built mid-race makes its own
+    // textures: ~40 per race with 4)
+    // (the smoke lives longest: 12)
+    for (const [spec, count] of this.explosionSpecs())
+      this.kExplosion.push({ kind: this.mkKind(spec, spec.name === "boomSmoke" ? 12 : 8), count });
     this.kPickup = this.mkKind(this.pickupSpec());
     this.kRepair = this.mkKind(this.repairSpec());
     this.kImpact = this.mkKind(this.sparkSpec(TMP_UP), 3);
