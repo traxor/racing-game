@@ -12,6 +12,8 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { Scene } from "@babylonjs/core/scene";
 import type { CarSpec } from "./CarClass";
 
+const BLOB_Y_SCALE = 0.5;
+
 const TEX_SIZE = 64;
 const shared = new WeakMap<Scene, { tex: RawTexture; refs: number }>();
 
@@ -94,6 +96,9 @@ export class ContactShadow {
       scene,
     );
     this.mesh.rotationQuaternion = new Quaternion();
+    // a flat quad: y scale changes nothing visible, and pinning it off 1 keeps the scaling non-uniform from the start,
+    // so the NONUNIFORMSCALING shader variant used while the blob grows is the one the load-time warm-up compiles
+    this.mesh.scaling.set(1, BLOB_Y_SCALE, 1);
     this.mesh.isPickable = false;
     this.mesh.receiveShadows = false;
     this.mesh.alwaysSelectAsActiveMesh = true; // moved every frame; skip bounds upkeep
@@ -182,7 +187,7 @@ export class ContactShadow {
       )
       .addInPlace(this.tmp.copyFrom(nrm).scaleInPlace(s.lift));
     const grow = 1 + 0.35 * (1 - k);
-    this.mesh.scaling.set(grow, 1, grow);
+    this.mesh.scaling.set(grow, BLOB_Y_SCALE, grow);
   }
 
   dispose(): void {
