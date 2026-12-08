@@ -564,7 +564,7 @@ function routingChecks(r: UnitRecorder): void {
 }
 
 function protocolV5Checks(r: UnitRecorder): void {
-  r.eq("protocol version", PROTOCOL_VERSION, 6);
+  r.eq("protocol version", PROTOCOL_VERSION, 7);
   const l = emptyLoadout();
   r.eq("encode: empty", encodeLoadout(l), [null, 0, null, 0, null, 0]);
   addItem(l, "missile");
