@@ -617,10 +617,7 @@ export class Tactics {
     const w = traffic.world;
     const dt = TUNING.sim.fixedDt;
     if (this.counts.decisions % 50 === 0) {
-      this.awareness.prune((id) => {
-        for (let k = 0; k < w.hazardCount; k++) if (w.hId[k] === id) return true;
-        return false;
-      });
+      this.awareness.pruneToLive(w.hId, w.hazardCount);
     }
     if (w.hazardCount === 0) return m0;
     const L = this.lineSpacing * this.lineRef!.n;

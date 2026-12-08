@@ -9,7 +9,7 @@ import type { Car } from "../vehicle/Car";
 import type { CarSpec } from "../vehicle/CarClass";
 import { lineIndexAhead, racingLine } from "./RacingLine";
 import type { RacingLine } from "./RacingLine";
-import { lineSteps, longitudinalModel, speedProfile } from "./SpeedProfile";
+import { ProfileSlot, lineSteps, longitudinalModel, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
 
 const G = Math.abs(TUNING.sim.gravity);
@@ -89,6 +89,8 @@ export interface ControlMemory {
   airSteer: number;
   airThrottle: number;
   hasAir: boolean;
+  /** The bot's own blended speed profile (SpeedProfile.speedProfile): kept across resets, rebuilt when the request changes. */
+  readonly profile: ProfileSlot;
 }
 
 export function newControlMemory(): ControlMemory {
@@ -110,6 +112,7 @@ export function newControlMemory(): ControlMemory {
     airSteer: 0,
     airThrottle: 0,
     hasAir: false,
+    profile: new ProfileSlot(),
   };
 }
 
@@ -322,7 +325,7 @@ export function drive(
     (car.mods.wheelGrip[0] + car.mods.wheelGrip[1] + car.mods.wheelGrip[2] + car.mods.wheelGrip[3]) * 0.25;
   const aLat = aLatBase * mem.gripScale * (1 - C.damagedGripBlend * (1 - dmgGrip));
   mem.aLat = aLat;
-  const prof = speedProfile(line, spec, aLat, mods.fear);
+  const prof = speedProfile(line, spec, aLat, mods.fear, mem.profile);
   const topCap = (spec.maxSpeedKmh / 3.6) * car.mods.topSpeed;
   const onIce = mods.onIce;
   const model = modelOf(spec, onIce); // the brakes the car has now (ice: the class's traction factor)

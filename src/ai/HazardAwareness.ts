@@ -67,4 +67,18 @@ export class HazardAwareness {
     if (this.first.size === 0) return;
     for (const id of this.first.keys()) if (!alive(id)) this.first.delete(id);
   }
+
+  /** `prune` for the world's live hazard ids `ids[0..count)` (no closure per call). */
+  pruneToLive(ids: ArrayLike<number>, count: number): void {
+    if (this.first.size === 0) return;
+    for (const id of this.first.keys()) {
+      let live = false;
+      for (let k = 0; k < count; k++)
+        if (ids[k] === id) {
+          live = true;
+          break;
+        }
+      if (!live) this.first.delete(id);
+    }
+  }
 }

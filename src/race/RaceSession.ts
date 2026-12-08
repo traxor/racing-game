@@ -23,7 +23,7 @@ import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { RaceResult, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { initPhysics, stepPhysics } from "../core/Physics";
-import { LOAD_SLICE_MS, MENU_SLICE_MS, SliceCancelled, Slicer, runSliced, yieldToMain } from "../core/slicing";
+import { LOAD_SLICE_MS, MENU_SLICE_MS, SliceCancelled, Slicer, runSliced, runSync, yieldToMain } from "../core/slicing";
 import type { BuildPacing } from "../core/slicing";
 import { createEnvironment } from "../effects/Environment";
 import { CarReflectionProbe } from "../effects/CarReflectionProbe";
@@ -59,6 +59,7 @@ import type { Weapon } from "../weapons/Weapon";
 import { CheckpointGates } from "./CheckpointGates";
 import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
+import { primeBotCaches } from "../ai/prime";
 import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
 import type { HazardInput } from "../ai/Perception";
 import { GroundHazards } from "./GroundHazards";
@@ -485,6 +486,12 @@ export class RaceSession implements GameContext {
       oil: c.oil,
     }));
     if (this.controls.some((c) => c.bot)) this.traffic = new Traffic(this.cars.length);
+    // bots: build their lazily computed caches now (racing line, speed profiles, hazard grid ...), not on the first ticks
+    const aiBots = this.controls.flatMap((c) => (c.bot ? [c.bot] : []));
+    if (aiBots.length > 0) {
+      if (this.headless) runSync(primeBotCaches(this.track, aiBots));
+      else await runSliced(primeBotCaches(this.track, aiBots), this.pacing("cars")!.slicer, { isCancelled: () => this.disposed });
+    }
     if (this.replica) {
       for (const c of this.cars) {
         c.makeReplicaProxy();
