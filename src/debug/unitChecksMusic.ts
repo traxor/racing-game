@@ -137,10 +137,12 @@ function composerChecks(r: UnitRecorder): void {
 
   // tracks differ
   const race = songs.filter((s) => s.style.kind === "race");
-  r.eq("music: five race tracks with five different tempos", new Set(race.map((s) => s.style.bpm)).size, 5);
-  r.eq("music: five race tracks in five different keys / modes", new Set(race.map((s) => `${s.style.tonic}-${s.style.mode}`)).size, 5);
-  r.eq("music: five different drum feels or bass styles", new Set(race.map((s) => `${s.style.drums}-${s.style.bass}`)).size, 5);
-  r.eq("music: five different hook melodies", new Set(race.map((s) => s.song.events.filter((e) => e.inst === "lead").slice(0, 8).map((e) => e.p - s.style.tonic).join(","))).size, 5);
+  const nRace = RACE_TRACKS.length;
+  r.eq(`music: ${nRace} race tracks`, race.length, nRace);
+  r.eq(`music: ${nRace} race tracks with ${nRace} different tempos`, new Set(race.map((s) => s.style.bpm)).size, nRace);
+  r.eq(`music: ${nRace} race tracks in ${nRace} different keys / modes`, new Set(race.map((s) => `${s.style.tonic}-${s.style.mode}`)).size, nRace);
+  r.eq(`music: ${nRace} different drum feels or bass styles`, new Set(race.map((s) => `${s.style.drums}-${s.style.bass}`)).size, nRace);
+  r.eq(`music: ${nRace} different hook melodies`, new Set(race.map((s) => s.song.events.filter((e) => e.inst === "lead").slice(0, 8).map((e) => e.p - s.style.tonic).join(","))).size, nRace);
   const menu = songs.find((s) => s.id === "menu")!;
   r.ok("music: the menu theme is calmer (slower than every race track) with one stem", menu.song.stems.length === 1 && race.every((s) => s.style.bpm > menu.style.bpm + 20));
 
@@ -148,6 +150,7 @@ function composerChecks(r: UnitRecorder): void {
   r.ok("music: every map (menu and dev) resolves to a race track", ALL_MAPS.every((m) => (RACE_TRACKS as string[]).includes(trackIdForMap(m.id))));
   r.eq("music: the menu maps all have their own track", new Set(MAPS.map((m) => trackIdForMap(m.id))).size, MAPS.length);
   r.eq("music: dev maps follow their sibling (city-test, city-test-night)", [trackIdForMap("city-test"), trackIdForMap("city-test-night")], ["canal-quarter", "skyline-loop"]);
+  r.eq("music: the snow map has its own cold track (frostline-pass)", trackIdForMap("frostline-pass"), "frostline-pass");
 }
 
 function oneShotChecks(r: UnitRecorder): void {

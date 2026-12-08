@@ -10,14 +10,20 @@
 //   one-shots     impacts, landings, water, respawn, boost, item pickups, gatling edges, missile launches (diffs of state)
 //   race flow     countdown, laps, finish, positions, warnings (diffs of the HUD state)
 //   projectiles   a positional missileMotor loop per live projectile with Doppler, the MISSILE warning loop
-// Event hooks called by the session: explosion, bulletImpact, shield, puncture, deploy, flare.
+// Event hooks called by the session: explosion, bulletImpact, shield, puncture, deploy, flare, repair, onIceEvent
+// (breakable ice: crack / open / splash / refreeze / sunk / rim, docs/PLAN-v8-snow.md WP2b).
+//
+// Snow map (WP8): with `host.track` the view of a map with tunnels follows the listener's tunnel depth (reverb send on the
+// engine and sfx buses, wind / ambience / music ducked: `AudioSystem.setTunnelMix`), and a map with an ice lane picks the
+// ice hiss and ice roll for a car on the lane (`TrackLayout.surfaceAt`); alpine off-road wheels roll on snow.
 //
 // Music: AppAudio owns the player; this view feeds it the race intensity (see `intensity()`).
 import type { Scene } from "@babylonjs/core/scene";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Car } from "../vehicle/Car";
-import type { MapDefinition } from "../maps/types";
+import type { MapDefinition, RoadSurfaceKind } from "../maps/types";
+import type { TrackLayout } from "../track/TrackLayout";
 import type { AppAudio } from "./AppAudio";
 import { SfxPlayer } from "./sfx/SfxPlayer";
 import type { LoopHandle } from "./sfx/SfxPlayer";
@@ -38,6 +44,13 @@ import {
   ROLL_CUES,
   chooseEngines,
   clamp01,
+  emptyRollLevels,
+  iceEventPlan,
+  iceLaneTarget,
+  lakeEmitterKind,
+  listenerTunnelDepth,
+  tunnelMix,
+  tyreLoopLevels,
   explosionCue,
   explosionSize,
   impactCue,
@@ -45,10 +58,9 @@ import {
   landingCue,
   revealCue,
   rollLevels,
-  tyreLevels,
   windLevel,
 } from "./mixLogic";
-import type { RollCue, TerrainSurface } from "./mixLogic";
+import type { IceEventKind, RollCue, TerrainSurface } from "./mixLogic";
 
 export interface ProjectileView {
   /** Identity across frames (the weapon object, or the replica's visual). */
@@ -67,6 +79,11 @@ export interface RaceAudioHost {
   readonly replica: boolean;
   /** Spots of the boost pads. */
   readonly boostPads: readonly { x: number; z: number }[];
+  /**
+   * The track's queries (optional): `inTunnel` for the tunnel reverb and `surfaceAt` for the ice-lane tyre sounds. Without
+   * it a snow map sounds like any other (no tunnel reverb, asphalt tyres on the ice lane).
+   */
+  readonly track?: Pick<TrackLayout, "nearest" | "surfaceAt" | "inTunnel" | "length">;
   /** Waypoints of the road (ambience emitters are placed along it). */
   readonly waypoints: readonly { x: number; y: number; z: number }[];
   heightAt(x: number, z: number): number;
@@ -129,6 +146,7 @@ class LoopSlot {
 interface CarLoops {
   squeal: LoopSlot;
   scrub: LoopSlot;
+  iceHiss: LoopSlot;
   roll: Record<RollCue, LoopSlot>;
   wind: LoopSlot | null;
   boost: LoopSlot;
@@ -140,6 +158,9 @@ interface CarLoops {
   rollL: Record<RollCue, number>;
   squealL: number;
   scrubL: number;
+  iceHissL: number;
+  /** 0..1: how much of the car is on the ice lane (smoothed). */
+  iceMix: number;
   windL: number;
 }
 
@@ -159,6 +180,9 @@ interface CarWatch {
   /** Replica crash detection: recent render velocities. */
   vHist: { t: number; x: number; y: number; z: number }[];
   lastCrashAt: number;
+  /** Track queries: waypoint hint and the road surface under the car (only on maps with an ice lane). */
+  hint: number;
+  road: RoadSurfaceKind;
 }
 
 interface EngineEntry {
@@ -187,6 +211,13 @@ export class RaceAudio {
   private readonly viewIndex: number;
   private readonly terrain: TerrainSurface;
   private readonly night: boolean;
+  /** The map has an ice lane / tunnels and the host gave us the track to ask about them. */
+  private readonly iceLane: boolean;
+  private readonly tunnels: boolean;
+  private tunnelDepth = 0;
+  private tunnelWind = 1;
+  private listenerHint = 0;
+  private readonly scratchV = new Vector3();
 
   private readonly listenerPos: Vec3Like = { x: 0, y: 0, z: 0 };
   private readonly listenerVel: Vec3Like = { x: 0, y: 0, z: 0 };
@@ -234,6 +265,8 @@ export class RaceAudio {
     this.viewIndex = this.racers.indexOf(this.view);
     this.terrain = host.map.terrain.surface;
     this.night = !!host.map.theme?.night;
+    this.iceLane = !!host.track && !!host.map.surfaces?.some((r) => r.kind === "ice");
+    this.tunnels = !!host.track && (host.map.tunnels?.length ?? 0) > 0;
     this.warningLoop = new LoopSlot(this.sfx, "missileWarning");
     for (let i = 0; i < this.racers.length; i++) {
       this.loops.push(this.newLoops(i === this.viewIndex));
@@ -242,7 +275,7 @@ export class RaceAudio {
     app.live.raceViews++;
     // render the common cues without blocking the load (a few ms per slice) and load the engine worklet
     void loadEngineWorklet(this.system.context).catch(() => undefined);
-    void this.sfx.preload(PRELOAD, { sliceMs: 5 });
+    void this.sfx.preload(this.terrain === "alpine" ? [...PRELOAD, ...ALPINE_PRELOAD] : PRELOAD, { sliceMs: 5 });
     // the view car's engine exists from the start (silent until the race scene shows)
     this.addEngine(this.viewIndex, false);
     this.startAmbience();
@@ -253,16 +286,19 @@ export class RaceAudio {
     return {
       squeal: new LoopSlot(s, "tyreSqueal"),
       scrub: new LoopSlot(s, "tyreScrub"),
-      roll: { rollAsphalt: new LoopSlot(s, "rollAsphalt"), rollGravel: new LoopSlot(s, "rollGravel"), rollGrass: new LoopSlot(s, "rollGrass"), rollConcrete: new LoopSlot(s, "rollConcrete") },
+      iceHiss: new LoopSlot(s, "iceHiss"),
+      roll: Object.fromEntries(ROLL_CUES.map((c) => [c, new LoopSlot(s, c)])) as Record<RollCue, LoopSlot>,
       wind: isView ? new LoopSlot(s, "wind") : null,
       boost: new LoopSlot(s, "boostBurner"),
       wreck: new LoopSlot(s, "wreckFire"),
       flap: new LoopSlot(s, "tyreFlap"),
       scrape: new LoopSlot(s, "metalScrape"),
       gatling: new LoopSlot(s, "gatlingFire"),
-      rollL: { rollAsphalt: 0, rollGravel: 0, rollGrass: 0, rollConcrete: 0 },
+      rollL: emptyRollLevels(),
       squealL: 0,
       scrubL: 0,
+      iceHissL: 0,
+      iceMix: 0,
       windL: 0,
     };
   }
@@ -283,6 +319,8 @@ export class RaceAudio {
       flat: false,
       vHist: [],
       lastCrashAt: -10,
+      hint: 0,
+      road: "asphalt",
     };
   }
 
@@ -311,7 +349,7 @@ export class RaceAudio {
       }
     }
     const wl = map.terrain.waterLevel;
-    if (wl !== undefined && map.terrain.surface !== "city" && !(map.terrain.channels?.length)) this.lakeEmitters(amb, wl);
+    if (wl !== undefined && map.terrain.surface !== "city" && !(map.terrain.channels?.length)) this.lakeEmitters(amb, wl, lakeEmitterKind(!!map.terrain.frozen));
     if (this.night) {
       const wp = h.waypoints;
       for (let i = 0, n = 0; i < wp.length && n < 6; i += Math.max(1, Math.floor(wp.length / 6)), n++) {
@@ -323,7 +361,7 @@ export class RaceAudio {
   }
 
   /** Water beside the road: probe both sides of every 40th waypoint, keep up to 4 emitters 120 m apart. */
-  private lakeEmitters(amb: AmbiencePlayer, waterLevel: number): void {
+  private lakeEmitters(amb: AmbiencePlayer, waterLevel: number, kind: "lake" | "ice"): void {
     const wp = this.host.waypoints;
     const found: Vec3Like[] = [];
     for (let i = 0; i < wp.length && found.length < 4; i += 6) {
@@ -345,7 +383,7 @@ export class RaceAudio {
         }
       }
     }
-    for (const f of found) amb.addEmitter("lake", f);
+    for (const f of found) amb.addEmitter(kind, f);
   }
 
   // ------------------------------------------------------------------ engines
@@ -401,6 +439,7 @@ export class RaceAudio {
     }
     const cam = this.host.scene.activeCamera;
     this.updateListener(dt, cam);
+    this.updateTunnel(dt);
     if (this.time - this.pickT >= PICK_EVERY_S || this.pickT === 0) {
       this.pickT = this.time;
       this.pickEngines();
@@ -457,6 +496,20 @@ export class RaceAudio {
     }
     // Babylon is left-handed, Web Audio right-handed: flipping `up` makes the panner's right vector the camera's right
     updateListener(this.system.context, this.listenerPos, this.fwd, this.up, this.listenerVel);
+  }
+
+  /** Tunnel depth at the listener (nearest road point) -> reverb send, wind / ambience / music ducks. Only on maps with tunnels. */
+  private updateTunnel(dt: number): void {
+    const track = this.host.track;
+    if (!this.tunnels || !track) return;
+    const lp = this.listenerPos;
+    const near = track.nearest(this.scratchV.set(lp.x, lp.y, lp.z), this.listenerHint);
+    this.listenerHint = near.index;
+    const depth = listenerTunnelDepth(track.inTunnel(near.progress * track.length), near.distance);
+    this.tunnelDepth += (depth - this.tunnelDepth) * (1 - Math.exp(-6 * dt));
+    const m = tunnelMix(this.tunnelDepth < 0.005 ? 0 : this.tunnelDepth);
+    this.tunnelWind = m.wind;
+    this.system.setTunnelMix({ wet: m.wet, ambience: m.ambience, music: m.music });
   }
 
   private updateEngines(): void {
@@ -591,7 +644,17 @@ export class RaceAudio {
     const grounded = car.wheelsGrounded / 4;
     const off = car.wheelsGrounded > 0 ? car.wheelsOffRoad / car.wheelsGrounded : 0;
     const k = 1 - Math.exp(-9 * dt);
-    const tl = tyreLevels({
+    let road: RoadSurfaceKind = "asphalt";
+    if (this.iceLane && this.host.track) {
+      const track = this.host.track;
+      const nr = track.nearest(rp, w.hint);
+      w.hint = nr.index;
+      w.road = track.surfaceAt(nr.progress * track.length);
+      road = w.road;
+    }
+    L.iceMix += (iceLaneTarget(road, off) - L.iceMix) * (1 - Math.exp(-6 * dt));
+    const tl = tyreLoopLevels(
+      {
       speed,
       lateral: car.lateralSpeed,
       forward: car.forwardSpeed,
@@ -600,13 +663,17 @@ export class RaceAudio {
       drifting: car.drifting,
       groundedShare: grounded,
       offRoadShare: off,
-    });
+      },
+      L.iceMix,
+    );
     L.squealL += (tl.squeal - L.squealL) * k;
     L.scrubL += (tl.scrub - L.scrubL) * k;
+    L.iceHissL += (tl.iceHiss - L.iceHissL) * k;
     const mixView = isView ? 0.7 : 1; // the player's tyres sit under the engine
     L.squeal.set(L.squealL * (isView ? 0.95 : 1), dt, p, 0.95 + 0.08 * L.squealL); // a slide's pitch hardly rises
     L.scrub.set(L.scrubL * mixView * 0.8, dt, p);
-    const rl = rollLevels(speed, grounded, off, this.terrain);
+    L.iceHiss.set(L.iceHissL * (isView ? 0.9 : 1), dt, p, 0.95 + 0.1 * L.iceHissL);
+    const rl = rollLevels(speed, grounded, off, this.terrain, road);
     for (const c of ROLL_CUES) {
       L.rollL[c] += (rl[c] - L.rollL[c]) * k;
       L.roll[c].set(L.rollL[c] * (isView ? 0.6 : 1), dt, p, 0.8 + 0.5 * clamp01(speed / 70));
@@ -614,7 +681,7 @@ export class RaceAudio {
     if (L.wind) {
       const wl = windLevel(car.speedKmh, airborne);
       L.windL += (wl - L.windL) * k;
-      L.wind.set(L.windL * 0.8, dt, undefined, 0.8 + 0.5 * clamp01(L.windL));
+      L.wind.set(L.windL * 0.8 * this.tunnelWind, dt, undefined, 0.8 + 0.5 * clamp01(L.windL));
     }
     L.boost.set(car.boosting && !car.wrecked ? (isView ? 0.7 : 1) : 0, dt, p);
     L.wreck.set(car.wrecked ? 1 : 0, dt, p);
@@ -627,13 +694,14 @@ export class RaceAudio {
   private stopLoops(L: CarLoops): void {
     L.squeal.stop(0.2);
     L.scrub.stop(0.2);
+    L.iceHiss.stop(0.2);
     for (const c of ROLL_CUES) L.roll[c].stop(0.2);
     L.boost.stop(0.2);
     L.wreck.stop(0.3);
     L.flap.stop(0.2);
     L.scrape.stop(0.2);
     L.gatling.stop(0.1);
-    L.squealL = L.scrubL = 0;
+    L.squealL = L.scrubL = L.iceHissL = L.iceMix = 0;
     for (const c of ROLL_CUES) L.rollL[c] = 0;
   }
 
@@ -790,6 +858,26 @@ export class RaceAudio {
     this.sfx.play(cue, { position: { x: at.x, y: at.y, z: at.z } });
   }
 
+  /**
+   * Breakable-ice event (the race calls it when a hole changes phase; positional, like every other event hook):
+   *   "crack"    the hole starts to crack (sharp snap, then a rumble that spreads)
+   *   "open"     it breaks open (slab break and water slosh)
+   *   "splash"   something fell in (a car-size splash)
+   *   "refreeze" the hole is freezing over (slow soft crackle, ~5 s)
+   *   "rim"      a car landed hard on an ice rim (deep boom)
+   *   "sunk"     a car went under: `isViewCar` plays the muffled underwater cue flat, for anyone else a splash + bubbles
+   */
+  onIceEvent(kind: IceEventKind, x: number, y: number, z: number, isViewCar = false): void {
+    if (this.disposed) return;
+    const at = { x, y, z };
+    for (const step of iceEventPlan(kind, isViewCar)) {
+      this.sfx.play(step.cue, step.flat ? { gain: step.gain, delay: step.delay } : { position: { ...at }, gain: step.gain, delay: step.delay });
+    }
+    const d = Math.hypot(x - this.listenerPos.x, y - this.listenerPos.y, z - this.listenerPos.z);
+    if (kind === "sunk" && isViewCar) this.system.duckMusic(-6, 1.8);
+    else if ((kind === "open" || kind === "crack") && d < 50) this.system.duckMusic(-3, 0.9);
+  }
+
   flare(car: Car): void {
     if (this.disposed) return;
     this.playAt(car, "flareLaunch");
@@ -875,7 +963,7 @@ export class RaceAudio {
   stats(): { engines: number; loops: number; motors: number } {
     let loops = 0;
     for (const L of this.loops) {
-      for (const s of [L.squeal, L.scrub, L.boost, L.wreck, L.flap, L.scrape, L.gatling, ...(L.wind ? [L.wind] : []), ...ROLL_CUES.map((c) => L.roll[c])]) if (s.running) loops++;
+      for (const s of [L.squeal, L.scrub, L.iceHiss, L.boost, L.wreck, L.flap, L.scrape, L.gatling, ...(L.wind ? [L.wind] : []), ...ROLL_CUES.map((c) => L.roll[c])]) if (s.running) loops++;
     }
     return { engines: this.engines.size + this.dying.length, loops, motors: this.motors.size };
   }
@@ -904,6 +992,7 @@ export class RaceAudio {
     this.flareLoops.length = 0;
     this.ambience?.dispose();
     this.ambience = null;
+    this.system.setTunnelMix({ wet: 0, ambience: 1, music: 1 }); // leave the shared buses as we found them
     this.sfx.dispose();
     this.app.live.raceViews--;
   }
@@ -919,3 +1008,5 @@ const PRELOAD: SfxCueId[] = [
   "revealOffensive", "revealDefensive", "boostStart", "boostBurner", "boostPad", "missileLaunch", "missileMotor",
   "explosionSmall", "explosionMedium", "explosionBig", "bulletHitCar", "bulletHitDirt", "lapComplete", "respawn",
 ];
+/** Extra cues of the snow map. */
+const ALPINE_PRELOAD: SfxCueId[] = ["rollSnow", "rollIce", "iceHiss", "iceCrack", "iceOpen", "iceSplash", "rimBoom"];

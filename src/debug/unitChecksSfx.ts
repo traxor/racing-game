@@ -8,6 +8,7 @@ import { DetailScheduler } from "../audio/ambience/detailScheduler";
 import { ambienceThemeForMap, EMITTER_CUE, THEME_BED, THEME_DETAILS } from "../audio/ambience/themes";
 import type { AmbienceTheme } from "../audio/ambience/themes";
 import { CUES, SFX_CUE_IDS, cueSeed, renderCue } from "../audio/sfx/cues";
+import { tunnelImpulse } from "../audio/tunnelIr";
 import { chooseVoice, distanceCutoff, estimateLoudness } from "../audio/sfx/voicePolicy";
 import type { VoiceInfo } from "../audio/sfx/voicePolicy";
 import { ALL_MAPS } from "../maps";
@@ -122,6 +123,66 @@ function recipeChecks(r: UnitRecorder): void {
   r.ok("priorities: warnings > explosions > impacts > tyres > ambience", pri("missileWarning") > pri("explosionBig") && pri("explosionBig") > pri("impactMedium") && pri("impactMedium") > pri("tyreSqueal") && pri("tyreSqueal") > pri("birdTweet"));
 }
 
+/** Top-end share of a signal: first-difference energy over total energy (a cheap highpass proxy). */
+function brightness(x: Float32Array): number {
+  let d = 0;
+  let e = 0;
+  for (let i = 1; i < x.length; i++) {
+    d += (x[i]! - x[i - 1]!) ** 2;
+    e += x[i]! ** 2;
+  }
+  return d / Math.max(1e-12, e);
+}
+
+function snowChecks(r: UnitRecorder): void {
+  const sec = (x: Float32Array, a: number, b: number): number => rmsOf(x, a * SAMPLE_RATE, b * SAMPLE_RATE);
+  const first = (id: Parameters<typeof renderCue>[0]): Float32Array => renderCue(id, 0)[0]!;
+  // the new cues are in the table and the lab can show them
+  const ids = ["iceCrack", "iceOpen", "iceSplash", "iceBubbles", "iceRefreeze", "rimBoom", "sunk", "iceHiss", "rollIce", "rollSnow", "iceCreak", "iceBoom", "ravenCall", "snowSlide", "emitterIce", "bedAlpine"] as const;
+  r.ok("snow: every ice / snow cue is in the cue table", ids.every((id) => id in CUES));
+  r.ok("snow: sunk is a flat (player) cue, the other ice events are positional", !CUES.sunk.spatial && CUES.iceCrack.spatial && CUES.iceOpen.spatial && CUES.iceSplash.spatial && CUES.rimBoom.spatial);
+  // crack: a sharp start, then a long rumble that spreads (still audible at 2 s, gone at the end), the rumble is low
+  const crack = first("iceCrack");
+  r.ok("iceCrack: loudest in the first 100 ms, a long rumble after (still audible at 1.5-2.0 s)", sec(crack, 0, 0.1) > sec(crack, 0.5, 0.6) && sec(crack, 1.5, 2.0) > 0.01, `${sec(crack, 0, 0.1).toFixed(3)} / ${sec(crack, 0.5, 0.6).toFixed(3)} / ${sec(crack, 1.5, 2).toFixed(3)}`);
+  r.ok("iceCrack: lasts 3.5-5 s", crack.length / SAMPLE_RATE >= 3.5 && crack.length / SAMPLE_RATE <= 5);
+  r.ok("iceCrack: the opening snap is bright, the late rumble dull", brightness(crack.subarray(0, 2400)) > brightness(crack.subarray(Math.round(1.5 * SAMPLE_RATE), Math.round(2.0 * SAMPLE_RATE))) * 4);
+  // open: a break then a slosh that carries on
+  const open = first("iceOpen");
+  r.ok("iceOpen: a loud break, then a slosh that carries on (0.5-1.0 s above the last 0.4 s)", sec(open, 0, 0.12) > sec(open, 0.5, 1.0) && sec(open, 0.5, 1.0) > sec(open, open.length / SAMPLE_RATE - 0.4, open.length / SAMPLE_RATE) * 3);
+  const splash = first("iceSplash");
+  r.ok("iceSplash: a car-size splash is longer and heavier than the water splash", splash.length > renderCue("waterSplash", 0)[0]!.length && brightness(splash) < brightness(renderCue("waterSplash", 0)[0]!) * 1.2);
+  // bubbles thin out
+  const bub = first("iceBubbles");
+  r.ok("iceBubbles: busy early, sparse late", sec(bub, 0.1, 1.0) > sec(bub, 2.2, 3.0), `${sec(bub, 0.1, 1).toFixed(3)} vs ${sec(bub, 2.2, 3).toFixed(3)}`);
+  // refreeze: swells in the middle (a freezing hole is quiet at both ends)
+  const rf = first("iceRefreeze");
+  const rl = rf.length / SAMPLE_RATE;
+  r.ok("iceRefreeze: soft, swells to the middle and fades", sec(rf, rl * 0.4, rl * 0.6) > sec(rf, 0, 0.5) * 1.5 && sec(rf, rl * 0.4, rl * 0.6) > sec(rf, rl - 0.5, rl) * 1.5);
+  // rim boom: low
+  const boom = first("rimBoom");
+  r.ok("rimBoom: a low boom (top-end share far below a crack's)", brightness(boom) < brightness(crack) * 0.2);
+  // sunk: muffled behind water (no top end)
+  const sunk = first("sunk");
+  r.ok("sunk: muffled (far less top end than the splash)", brightness(sunk) < brightness(splash) * 0.25, `${brightness(sunk).toFixed(4)} vs ${brightness(splash).toFixed(4)}`);
+  // tyres: the ice hiss is brighter than the asphalt squeal, snow is duller than ice
+  r.ok("iceHiss: brighter than the asphalt squeal", brightness(first("iceHiss")) > brightness(first("tyreSqueal")) * 1.5);
+  r.ok("rollSnow: duller than rollIce, rollIce brighter than rollAsphalt", brightness(first("rollSnow")) < brightness(first("rollIce")) && brightness(first("rollIce")) > brightness(first("rollAsphalt")));
+  // alpine bed: stereo and quiet; the details exist and are bounded
+  const bed = renderCue("bedAlpine", 0);
+  r.eq("bedAlpine: stereo, 24 s", [bed.length, bed[0]!.length / SAMPLE_RATE], [2, 24]);
+  r.ok("alpine theme: ice creaks, a far call, a snow slide", ["iceCreak", "iceBoom", "ravenCall", "snowSlide"].every((c) => THEME_DETAILS.alpine.some((d) => d.cue === c)));
+  // the tunnel impulse response: stereo, 1.2-2 s, strong early reflections, an RT60 of 1.2-1.8 s, deterministic
+  const ir = tunnelImpulse();
+  const e = (x: Float32Array, a: number, b: number): number => rmsOf(x, a * SAMPLE_RATE, b * SAMPLE_RATE);
+  r.ok("tunnel IR: stereo, 1.2-2 s, finite", ir.length === 2 && ir.every((x) => x.length / SAMPLE_RATE >= 1.2 && x.length / SAMPLE_RATE <= 2 && x.every(Number.isFinite)));
+  const peakEarly = Math.max(...Array.from(ir[0]!.subarray(0, Math.round(0.08 * SAMPLE_RATE))).map(Math.abs));
+  r.ok("tunnel IR: strong early reflections (peak in the first 80 ms >> the tail's level)", peakEarly > 5 * e(ir[0]!, 0.5, 0.8), `${peakEarly.toFixed(2)} vs ${e(ir[0]!, 0.5, 0.8).toFixed(3)}`);
+  const decayDb = 20 * Math.log10(e(ir[0]!, 0.05, 0.15) / e(ir[0]!, 1.0, 1.1));
+  r.range(`tunnel IR: energy falls ${decayDb.toFixed(0)} dB between 0.1 s and 1.05 s (RT60 ~1.5 s: 40 dB a second plus the damping)`, decayDb, 30, 48);
+  r.ok("tunnel IR: the channels differ (wide)", ir[0]!.some((v, i) => v !== ir[1]![i]));
+  r.eq("tunnel IR: deterministic", Array.from(tunnelImpulse()[1]!.subarray(0, 5000)), Array.from(ir[1]!.subarray(0, 5000)));
+}
+
 function bedChecks(r: UnitRecorder): void {
   const t0 = performance.now();
   const chans = renderCue("bedCityNight", 0);
@@ -168,14 +229,14 @@ function policyChecks(r: UnitRecorder): void {
 }
 
 function ambienceChecks(r: UnitRecorder): void {
-  const themes: AmbienceTheme[] = ["forest", "canyon", "cityDay", "cityNight", "test"];
+  const themes: AmbienceTheme[] = ["forest", "canyon", "cityDay", "cityNight", "alpine", "test"];
   for (const t of themes) {
     r.ok(`theme ${t}: bed cue exists`, THEME_BED[t] in CUES);
     r.ok(`theme ${t}: detail cues exist`, THEME_DETAILS[t].every((d) => d.cue in CUES && d.minGap > 0 && d.dist[0] < d.dist[1]));
   }
   r.ok("emitter cues exist", Object.values(EMITTER_CUE).every((c) => c in CUES));
-  r.eq("every map has a theme (forest, canyon, cityDay, cityNight, test)", ALL_MAPS.map((m) => [m.id, ambienceThemeForMap(m.id)]), [
-    ["test-oval", "test"], ["pinewood-ridge", "forest"], ["sunset-canyon", "canyon"], ["canal-quarter", "cityDay"], ["skyline-loop", "cityNight"], ["city-test", "cityDay"], ["city-test-night", "cityNight"], ["frostline-pass", "forest"],
+  r.eq("every map has a theme (forest, canyon, cityDay, cityNight, alpine, test)", ALL_MAPS.map((m) => [m.id, ambienceThemeForMap(m.id)]), [
+    ["test-oval", "test"], ["pinewood-ridge", "forest"], ["sunset-canyon", "canyon"], ["canal-quarter", "cityDay"], ["skyline-loop", "cityNight"], ["city-test", "cityDay"], ["city-test-night", "cityNight"], ["frostline-pass", "alpine"],
   ].filter(([id]) => ALL_MAPS.some((m) => m.id === id)));
   r.eq("unknown map falls back to the test bed", ambienceThemeForMap("nope"), "test");
 
@@ -216,6 +277,7 @@ export function sfxSuites(): UnitSuite[] {
   return [
     { name: "unit: sfx recipes", run: recipeChecks },
     { name: "unit: sfx ambience bed", run: bedChecks },
+    { name: "unit: sfx snow and ice", run: snowChecks },
     { name: "unit: sfx voice policy", run: policyChecks },
     { name: "unit: sfx ambience scheduler and themes", run: ambienceChecks },
     { name: "unit: sfx audio maths", run: mathChecks },

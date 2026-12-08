@@ -1,6 +1,6 @@
 // Unit suite: the pure decisions of the race audio view (audio/mixLogic.ts): engine voice selection with hysteresis,
 // tyre / surface / wind levels, impact and explosion classification.
-import { chooseEngines, explosionCue, impactCue, landingCue, rollLevels, tyreLevels, windLevel } from "../audio/mixLogic";
+import { chooseEngines, explosionCue, iceEventPlan, iceHissLevel, iceLaneTarget, impactCue, lakeEmitterKind, landingCue, listenerTunnelDepth, rollLevels, squealCue, tunnelMix, tyreLevels, tyreLoopLevels, windLevel } from "../audio/mixLogic";
 import type { TyreInput } from "../audio/mixLogic";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -29,6 +29,33 @@ function raceAudio(r: UnitRecorder): void {
   r.ok("surface: forest off-road is grass", rollLevels(30, 1, 1, "forest").rollGrass > 0.5);
   r.ok("surface: canyon off-road is gravel", rollLevels(30, 1, 1, "canyon").rollGravel > 0.5);
   r.ok("surface: city off-road is concrete", rollLevels(30, 1, 1, "city").rollConcrete > 0.5);
+  // snow map: ice lane and snow
+  r.ok("surface: the ice lane rolls on ice, not asphalt", rollLevels(30, 1, 0, "alpine", "ice").rollIce > 0.5 && rollLevels(30, 1, 0, "alpine", "ice").rollAsphalt === 0);
+  r.ok("surface: alpine off-road is snow (not grass)", rollLevels(30, 1, 1, "alpine").rollSnow > 0.5 && rollLevels(30, 1, 1, "alpine").rollGrass === 0);
+  r.ok("surface: an alpine road without an ice range is asphalt", rollLevels(30, 1, 0, "alpine").rollAsphalt > 0.5);
+  r.ok("surface: a car half on the road, half in the snow blends both", rollLevels(30, 1, 0.5, "alpine", "ice").rollIce > 0.1 && rollLevels(30, 1, 0.5, "alpine", "ice").rollSnow > 0.1);
+  r.ok("surface: forest and canyon are unchanged (no ice or snow loops)", rollLevels(30, 1, 1, "forest").rollSnow === 0 && rollLevels(30, 1, 0, "canyon").rollIce === 0);
+  r.eq("tyres: the slide loop on the ice lane is the hiss, elsewhere the squeal", [squealCue("ice", 0), squealCue("ice", 1), squealCue("asphalt", 0)], ["iceHiss", "tyreSqueal", "tyreSqueal"]);
+  r.eq("tyres: only a car mostly on the road counts as on the lane", [iceLaneTarget("ice", 0.25), iceLaneTarget("ice", 0.75), iceLaneTarget("asphalt", 0)], [1, 0, 0]);
+  const slide = tyre({ lateral: 8, drifting: true });
+  const onIce = tyreLoopLevels(slide, 1);
+  const onAsphalt = tyreLoopLevels(slide, 0);
+  r.ok("tyres: a slide on the lane is hiss, no squeal; on asphalt the other way round", onIce.iceHiss > 0.8 && onIce.squeal === 0 && onAsphalt.squeal > 0.8 && onAsphalt.iceHiss === 0);
+  r.ok("tyres: ice hiss starts at a gentle slip the asphalt squeal ignores", iceHissLevel(tyre({ lateral: 2 })) > 0.2 && tyreLevels(tyre({ lateral: 2 })).squeal < 0.01);
+  r.ok("tyres: ice hiss is silent when airborne and light when going straight", iceHissLevel(tyre({ lateral: 8, groundedShare: 0 })) === 0 && iceHissLevel(tyre({})) < 0.25);
+  const mid = tyreLoopLevels(slide, 0.5);
+  r.ok("tyres: the lane crossfade is continuous (half on the lane = both audible)", mid.squeal > 0.2 && mid.iceHiss > 0.2);
+  // tunnels
+  r.ok("tunnel: outside is dry and untouched", tunnelMix(0).wet === 0 && tunnelMix(0).wind === 1 && tunnelMix(0).ambience === 1 && tunnelMix(0).music === 1);
+  const deep = tunnelMix(1);
+  r.ok("tunnel: deep inside the reverb is up, wind and weather duck hard, music a little", deep.wet > 0.4 && deep.wind < 0.5 && deep.ambience < 0.3 && deep.music > 0.7 && deep.music < 0.9);
+  r.ok("tunnel: monotonic in depth", [0, 0.25, 0.5, 0.75, 1].every((d, i, a) => i === 0 || (tunnelMix(d).wet > tunnelMix(a[i - 1]!).wet && tunnelMix(d).ambience < tunnelMix(a[i - 1]!).ambience && tunnelMix(d).wind < tunnelMix(a[i - 1]!).wind)));
+  r.ok("tunnel: out-of-range depth is clamped", tunnelMix(-1).wet === 0 && tunnelMix(5).wet === tunnelMix(1).wet);
+  r.ok("tunnel: a listener on the mountain above the road (far from the centreline) hears no tunnel", listenerTunnelDepth(1, 40) === 0 && listenerTunnelDepth(1, 3) === 1 && listenerTunnelDepth(0, 0) === 0);
+  // ice
+  r.eq("lake emitters: ice creaks on a frozen lake, lapping on open water", [lakeEmitterKind(true), lakeEmitterKind(false)], ["ice", "lake"]);
+  r.eq("ice events: one cue each, positional", (["crack", "open", "splash", "refreeze", "rim"] as const).map((k) => iceEventPlan(k, false).map((s) => `${s.cue}${s.flat ? "!" : ""}`).join("+")), ["iceCrack", "iceOpen", "iceSplash", "iceRefreeze", "rimBoom"]);
+  r.eq("ice events: the view car sinks into a muffled flat cue, a rival is a positional splash", [iceEventPlan("sunk", true).map((s) => `${s.cue}${s.flat ? "!" : ""}`), iceEventPlan("sunk", false).map((s) => `${s.cue}${s.flat ? "!" : ""}`)], [["iceSplash!", "sunk!", "iceBubbles!"], ["iceSplash", "iceBubbles"]]);
   r.ok("wind: grows with speed and in the air", windLevel(200, false) > windLevel(80, false) && windLevel(150, true) > windLevel(150, false));
   // impacts, explosions
   r.eq("impact classes", [impactCue(4), impactCue(8), impactCue(14)], ["impactSmall", "impactMedium", "impactHeavy"]);
