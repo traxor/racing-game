@@ -18,6 +18,8 @@ export const CAR_PROBE_SETTINGS: Record<Exclude<ReflectionQuality, "low">, { siz
 /** low: IBL + depth tint; high: planar mirror reflection (resolution ratio: WATER_REFLECTION_RATIO). */
 export type WaterQuality = "low" | "high";
 export type TextureQuality = "low" | "high";
+/** Snow maps (theme.weather.snow): falling flakes around the camera (effects/Snowfall.ts), counts in TUNING.weather.snow.flakes. */
+export type SnowfallQuality = "off" | "low" | "high";
 
 export interface GraphicsConfig {
   preset: GraphicsPreset;
@@ -48,6 +50,10 @@ export interface GraphicsConfig {
   /** Night maps only (theme.night): real spot lights for the headlights of the cars nearest the camera, 0..4 (the
    *  player car first). The rest show emissive lenses and a fake light pool. See NIGHT_LIGHT_SLOTS. */
   nightCarLights: number;
+  /** Snow maps only: falling snow (flake count per setting; "off" builds nothing). */
+  snowfall: SnowfallQuality;
+  /** Snow maps only: whitens the upward faces of trees, rocks and logs (scenery/SnowCoverPlugin.ts). Live toggle. */
+  snowCover: boolean;
   /** Post-processing pipeline at all (debug ?off=post). */
   post: boolean;
 }
@@ -56,22 +62,22 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
   low: {
     preset: "low", shadows: "low", antiAliasing: "fxaa", ssao: false, reflections: "low", waterQuality: "low",
     bloom: false, motionBlur: false, lightShafts: false, atmosphere: false, gpuParticles: false, skidMarks: false,
-    foliageDensity: 0.35, grassDensity: 0, drawDistance: 0.6, renderScale: 0.7, textureQuality: "low", nightCarLights: 0, post: true,
+    foliageDensity: 0.35, grassDensity: 0, drawDistance: 0.6, renderScale: 0.7, textureQuality: "low", nightCarLights: 0, snowfall: "low", snowCover: false, post: true,
   },
   medium: {
     preset: "medium", shadows: "medium", antiAliasing: "fxaa", ssao: false, reflections: "medium", waterQuality: "low",
     bloom: true, motionBlur: false, lightShafts: false, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 0.7, grassDensity: 0.5, drawDistance: 0.85, renderScale: 1, textureQuality: "high", nightCarLights: 2, post: true,
+    foliageDensity: 0.7, grassDensity: 0.5, drawDistance: 0.85, renderScale: 1, textureQuality: "high", nightCarLights: 2, snowfall: "high", snowCover: true, post: true,
   },
   high: {
     preset: "high", shadows: "high", antiAliasing: "taa", ssao: true, reflections: "medium", waterQuality: "high",
     bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 1, grassDensity: 1, drawDistance: 1, renderScale: 1, textureQuality: "high", nightCarLights: 3, post: true,
+    foliageDensity: 1, grassDensity: 1, drawDistance: 1, renderScale: 1, textureQuality: "high", nightCarLights: 3, snowfall: "high", snowCover: true, post: true,
   },
   ultra: {
     preset: "ultra", shadows: "ultra", antiAliasing: "taa", ssao: true, reflections: "high", waterQuality: "high",
     bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 1.4, grassDensity: 1.4, drawDistance: 1.3, renderScale: 1, textureQuality: "high", nightCarLights: 3, post: true,
+    foliageDensity: 1.4, grassDensity: 1.4, drawDistance: 1.3, renderScale: 1, textureQuality: "high", nightCarLights: 3, snowfall: "high", snowCover: true, post: true,
   },
 };
 
@@ -82,6 +88,7 @@ export const GRAPHICS_ENUMS = {
   reflections: ["low", "medium", "high"],
   waterQuality: ["low", "high"],
   textureQuality: ["low", "high"],
+  snowfall: ["off", "low", "high"],
 } as const satisfies Partial<Record<keyof GraphicsConfig, readonly string[]>>;
 
 /** Ranges of the numeric keys (Settings clamps stored values into them; the menu sliders use them). */
@@ -147,6 +154,7 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
     else if (key === "textureQuality" || key === "textures") out.textureQuality = "low";
     else if (key === "renderScale" || key === "fsr") out.renderScale = 1;
     else if (key === "nightCarLights" || key === "carLights") out.nightCarLights = 0;
+    else if (key === "snow" || key === "snowfall") out.snowfall = "off";
     else if (key in out && typeof (out as unknown as Record<string, unknown>)[key] === "boolean") {
       (out as unknown as Record<string, boolean>)[key] = false;
     }
@@ -158,5 +166,5 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
 export const HEADLESS_GRAPHICS: GraphicsConfig = {
   ...GRAPHICS_PRESETS.low,
   shadows: "off", bloom: false, gpuParticles: false, foliageDensity: 0, grassDensity: 0, post: false,
-  renderScale: 1, skidMarks: false, nightCarLights: 0,
+  renderScale: 1, skidMarks: false, nightCarLights: 0, snowfall: "off", snowCover: false,
 };

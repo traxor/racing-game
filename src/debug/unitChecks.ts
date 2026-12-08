@@ -49,6 +49,7 @@ import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { citySuites } from "./unitChecksCity";
 import { snowSuites } from "./unitChecksSnow";
+import { weatherSuites } from "./unitChecksWeather";
 import { loadSuite } from "./unitChecksLoad";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
@@ -970,6 +971,7 @@ export function unitSuites(): UnitSuite[] {
     ...mapSuites(),
     ...citySuites(),
     ...snowSuites(),
+    ...weatherSuites(),
     ...hudSuites(),
     ...musicSuites(),
     ...sfxSuites(),

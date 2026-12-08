@@ -39,6 +39,7 @@ import { routeItemInput, tickItems } from "../pickups/ItemTypes";
 import { PickupBox, PickupBoxSet } from "../pickups/PickupBox";
 import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
+import type { Snowfall } from "../effects/Snowfall";
 import { Track } from "../track/Track";
 import { NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
@@ -260,6 +261,8 @@ export class RaceSession implements GameContext {
   private gunFx: GunFx | null = null;
   /** Night maps (theme.night), browser only: headlight spots, the effect light pool and the fake light pools. */
   private nightLights: NightLights | null = null;
+  /** Snow maps (theme.weather.snow), browser only: falling snow around the camera (null when the setting is off). */
+  private snowfall: Snowfall | null = null;
   /** Replica: seconds until the next drawn tracer of each firing car (the gun fires 20 rounds a second). */
   private replicaGunClock: number[] = [];
   private nextWeaponId = 1;
@@ -481,6 +484,7 @@ export class RaceSession implements GameContext {
       scene.activeCamera = this.chase.camera;
       for (const c of this.cars) this.particles!.attachCar(c);
       if (g.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
+      this.syncSnowfall(g);
       const casters = [...this.track.shadowCasters];
       for (const c of this.cars) casters.push(...c.meshes);
       this.env!.addShadowCasters(casters);
@@ -661,6 +665,23 @@ export class RaceSession implements GameContext {
     }
   }
 
+  /** Snow maps: creates / retunes / removes the snowfall for the graphics' `snowfall` setting (render only). */
+  private syncSnowfall(g: GraphicsConfig): void {
+    const snow = this.map.theme?.weather?.snow;
+    if (!snow || this.headless || !this.chase) return;
+    if (g.snowfall === "off") {
+      this.snowfall?.dispose();
+      this.snowfall = null;
+    } else if (this.snowfall) this.snowfall.setQuality(g.snowfall);
+    else {
+      // dynamic: the headless sim and the server never load the effect
+      void import("../effects/Snowfall").then(({ Snowfall: S }) => {
+        if (this.disposed || this.snowfall || this.graphics.snowfall === "off") return;
+        this.snowfall = new S(this.scene, snow, this.graphics.snowfall, this.track);
+      });
+    }
+  }
+
   /** Night maps: (re)creates the light pool for the graphics' `nightCarLights` (the old one is disposed first). */
   private buildNightLights(g: GraphicsConfig): void {
     this.nightLights?.dispose();
@@ -799,6 +820,9 @@ export class RaceSession implements GameContext {
     if (changed("gpuParticles")) this.particles?.setGpu(next.gpuParticles);
 
     if (this.nightLights && changed("nightCarLights")) this.buildNightLights(next);
+
+    if (changed("snowfall")) this.syncSnowfall(next);
+    if (changed("snowCover")) this.scenery?.setSnowCover(next.snowCover);
 
     if (changed("skidMarks")) {
       if (next.skidMarks && !this.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
@@ -1883,6 +1907,7 @@ export class RaceSession implements GameContext {
     this.carProbe?.update(dt);
     this.particles?.update(dt);
     this.gunFx?.update(dt);
+    if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
     if (this.nightLights) this.updateNightLights(dt, view);
     for (const car of this.cars) if (car.gun.flash > 0) car.gun.flash = Math.max(0, car.gun.flash - dt);
     this.skidMarks?.update(this.time);
@@ -1971,6 +1996,8 @@ export class RaceSession implements GameContext {
     this.carProbe = null;
     this.nightLights?.dispose();
     this.nightLights = null;
+    this.snowfall?.dispose();
+    this.snowfall = null;
     this.audio?.dispose();
     this.audio = null;
     this.particles?.dispose();
