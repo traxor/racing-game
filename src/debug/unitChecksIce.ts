@@ -8,9 +8,9 @@ import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { TUNING } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
 import { getMap } from "../maps";
-import { bermHeight, buildIceSheet, iceSheetCovers, iceSheetHeight } from "../track/IceSheet";
+import { bermHeight, buildIceSheet, iceMarkerSpots, iceSheetCovers, iceSheetHeight } from "../track/IceSheet";
 import type { IceLaneFrame } from "../track/IceSheet";
-import { iceLaneSegments, MAX_ICE_SEGMENTS } from "../track/iceLane";
+import { iceLaneSegments, MAX_ICE_SEGMENTS, packIceLane } from "../track/iceLane";
 import { isIceBody, isIceSheetBody, markIceSheetBody, markPavedAreas, markRoadBody, markSurfaceBody, surfaceOfHit } from "../track/RoadSurface";
 import { Track } from "../track/Track";
 import { TrackSpline } from "../track/TrackSpline";
@@ -99,6 +99,10 @@ function sheetChecks(r: UnitRecorder): void {
   r.ok("sheet: berm 0 means a completely flat sheet", none.heights.every((h) => h === 0));
   const lifted = buildIceSheet({ lake, thickness: 0.3, bedDepth: 4, shore: 20, berm }, 1.5, frames, 1, num);
   r.near("sheet: heights follow the water level", iceSheetHeight(lifted, 20, 50), 1.5, 1e-9);
+  const spots = iceMarkerSpots(g, frames, 1, 24, T.bermPeak);
+  r.ok("markers: only on the sheet, both sides, spaced along the lane", spots.length > 0 && spots.every((m) => iceSheetCovers(g, m.x, m.z)) && spots.some((m) => m.x > 50) && spots.some((m) => m.x < 50));
+  r.ok("markers: stand on the berm's crest (|dx| = hw + peak) at the sheet height", spots.every((m) => Math.abs(Math.abs(m.x - 50) - (8 + T.bermPeak)) < 1e-9 && Math.abs(m.y - iceSheetHeight(g, m.x, m.z)) < 1e-9));
+  r.range("markers: count for 100 m of lane at 24 m spacing, two sides", spots.length, 8, 12);
 }
 
 function laneSegmentChecks(r: UnitRecorder): void {
@@ -113,6 +117,10 @@ function laneSegmentChecks(r: UnitRecorder): void {
   const total = segs.reduce((a, s) => a + Math.hypot(s.bx - s.ax, s.bz - s.az), 0);
   r.range("ice lane segments: length matches the surface range (m)", total, (ice.to - ice.from) * 0.97, (ice.to - ice.from) * 1.03);
   r.ok("ice lane segments: half-widths are the road's", segs.every((s) => s.hw > 7 && s.hw < 12));
+  const packed = packIceLane(segs);
+  r.eq("packIceLane: first segment is stored as two vec4", Array.from(packed.data.slice(0, 8)), [segs[0]!.ax, segs[0]!.az, segs[0]!.bx, segs[0]!.bz, segs[0]!.hw, segs[0]!.capA, segs[0]!.capB, 0].map(Math.fround));
+  r.ok("packIceLane: padding is zero (hw 0 ends the shader loop)", packed.data[segs.length * 8 + 4] === 0 && packed.data.length === MAX_ICE_SEGMENTS * 8);
+  r.ok("packIceLane: bounds contain every segment end", segs.every((s) => s.ax > packed.bounds[0] && s.ax < packed.bounds[2] && s.bz > packed.bounds[1] && s.bz < packed.bounds[3]));
   r.eq("ice lane segments: none on a map without surfaces", iceLaneSegments(new TrackSpline(getMap("test-oval")!.controlPoints, getMap("test-oval")!.halfWidth), []).length, 0);
 }
 
