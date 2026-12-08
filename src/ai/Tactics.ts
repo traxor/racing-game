@@ -429,7 +429,7 @@ export class Tactics {
       if (def !== null) {
         mode = "defend";
         want = def;
-      } else if (this.itemOffset !== 0) {
+      } else if (this.itemOffset !== 0 && !this.stoodStillAhead(leadI)) {
         // a box or pad (or a dodge): kept inside the road, and still checked against the traffic below
         want = this.itemTarget(track, idx);
       }
@@ -719,6 +719,17 @@ export class Tactics {
   private finalGap(i: number, cand: number): number {
     const dMe = this.lineOffAt(this.sMe + this.rs[i]!) + cand;
     return Math.abs(this.rd[i]! - dMe) - (this.rEL[i]! + this.halfL);
+  }
+
+  /**
+   * `i` (a lead, or -1) is a hard obstacle that has stood still (a barrier, a parked or wrecked car) close ahead: a box or
+   * pad detour beside it is dropped. At a crawl the horizon sees no collision, so a bot whose box lay behind the obstacle
+   * (Frostline Pass: a barrier dropped on an item row) otherwise waited in front of it for the box and the pack queued up.
+   */
+  private stoodStillAhead(i: number): boolean {
+    if (i < 0 || this.rSoft[i] === 1) return false;
+    const C = TUNING.ai.tactics;
+    return this.still[this.rId[i]!]! >= C.pullOutStillS && this.rs[i]! > 0 && this.rs[i]! < 2 * C.pullOutRangeM;
   }
 
   /** The side (+1 right) to pass a stopped car on: the racing line's side, unless the road has no room there. */

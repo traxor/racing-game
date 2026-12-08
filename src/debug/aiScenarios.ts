@@ -27,7 +27,7 @@ import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
 
-const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop"] as const;
+const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass"] as const;
 type MapId = (typeof MAPS)[number];
 /** The dev city map: not in MAPS (no limit-autopilot reference lap, no pace bands); `ai: city-test clean laps` runs it. */
 const CITY_MAP = "city-test";
@@ -40,16 +40,27 @@ const CITY_PREDICTED = [0.9, 1.25] as const;
 /** Clean lap (s) of the limit autopilot per class and map (the table in config/tuning.ts `carClasses`, measured by
  *  `balance: clean laps`). The bot has to be within a few percent of it, and aims to beat it. */
 const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
-  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1, "canal-quarter": 63.05, "skyline-loop": 80.25 },
-  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15, "canal-quarter": 65.25, "skyline-loop": 83.1 },
-  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8, "canal-quarter": 62.6, "skyline-loop": 79.6 },
-  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05, "canal-quarter": 65.3, "skyline-loop": 82.55 },
+  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1, "canal-quarter": 63.05, "skyline-loop": 80.25, "frostline-pass": 68.5 },
+  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15, "canal-quarter": 65.25, "skyline-loop": 83.1, "frostline-pass": 71.2 },
+  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8, "canal-quarter": 62.6, "skyline-loop": 79.6, "frostline-pass": 70.75 },
+  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05, "canal-quarter": 65.3, "skyline-loop": 82.55, "frostline-pass": 67.2 },
 };
+
+// frostline-pass: the reference is the expert bot's own measured lap (not the limit autopilot's, 82-85 s: the autopilot
+// follows the centreline through the two hairpin switchbacks and brakes for the ice lane with fixed numbers), so the pace
+// and band checks guard the bot's ice-aware speed profile: a regression shows as a slower lap.
 
 /** Best lap <= this x the reference, per difficulty. */
 const PACE_LIMIT: Record<BotDifficulty, number> = { expert: 1.02, hard: 1.05, medium: 1.1, easy: 1.2 };
 /** Wheels off the road for at most this share of the ticks of a clean run. */
 const MAX_OFFROAD_SHARE = 0.03;
+/** The same on Frostline Pass (hard and expert): an excursion budget. A bot that slides wide on the ice lane (halfWidth 10.5, the
+ *  line keeps 1.6 m from the edge) puts wheels in the snow for a moment: measured 3.1-3.9% of the ticks of a lap. */
+const MAX_OFFROAD_SHARE_ICE = 0.05;
+const offRoadBudget = (map: RunMap): number => (map === "frostline-pass" ? MAX_OFFROAD_SHARE_ICE : MAX_OFFROAD_SHARE);
+/** Inside a tunnel the car centre may be at most this far beyond the road edge (m): the tube walls stand 2.5 m outside the
+ *  edge and the car is 2 m wide, so 1 m is the line between a scrape-free lap and a wall contact. */
+const TUNNEL_EDGE_M = 1;
 /** The bot's top speed on a lap is at least this share of the profile's top speed (nothing caps it). */
 const MIN_SPEED_SHARE = 0.97;
 const LAPS = 3;
@@ -130,6 +141,8 @@ interface Run {
   resets: number;
   /** Entries into any recovery state but a rejoin (unstuck, wrong way, flipped, wrecked, missed gate, water). */
   hardRecoveries: number;
+  /** Largest distance (m) the car centre was beyond the road edge while in a tunnel (-Infinity on a map without one). */
+  tunnelOutM: number;
 }
 
 /** Hash (FNV-1a over the float bits as text) of a bot's applied input and car pose, tick by tick over `seconds`. */
@@ -236,9 +249,16 @@ async function runBot(
     let flips = 0;
     let steerSide = 0;
     let partial = 0;
+    let tunnelOutM = -Infinity;
+    const hasTunnel = session.track.tunnels.length > 0;
     while (s.phase !== "finished" && s.raceTime < cap) {
       s = d.advance(DT);
       ticks++;
+      if (hasTunnel) {
+        const nr = session.track.nearest(session.racers[0]!.position, bot.control.lineIndex);
+        if (session.track.inTunnel(nr.progress * session.track.length) > 0.5)
+          tunnelOutM = Math.max(tunnelOutM, Math.abs(nr.lateral) - session.track.halfWidthAt(nr.index));
+      }
       const inp = session.appliedInputs[0]!;
       maxSteerRate = Math.max(maxSteerRate, Math.abs(inp.steer - prevSteer) / DT);
       prevSteer = inp.steer;
@@ -290,6 +310,7 @@ async function runBot(
       cornersPlanned: bot.human.cornersPlanned,
       recoveryTicks: bot.recover.machine.recoveryTicks,
       resets: bot.recover.machine.resets,
+      tunnelOutM,
       hardRecoveries: Object.entries(bot.recover.machine.entries).reduce(
         (n, [k, v]) => (k === "racing" || k === "rejoin" ? n : n + v),
         0,
@@ -1034,7 +1055,9 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       rec.range(`${tag}: ticks in a recovery state`, r.recoveryTicks, 0, 0, 0);
       rec.range(`${tag}: resets pressed`, r.resets, 0, 0, 0);
       rec.ok(`${tag}: never wrecked`, !r.wrecked);
-      rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, MAX_OFFROAD_SHARE);
+      rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, offRoadBudget(map));
+      if (r.tunnelOutM > -Infinity)
+        rec.range(`${tag}: furthest the car centre was beyond the road edge inside the tunnel (m)`, r.tunnelOutM, -1e9, TUNNEL_EDGE_M);
     }
   });
   await guard("ai: clean laps (medium and easy)", async (rec) => {
@@ -1053,6 +1076,8 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
           rec.range(`${tag}: entries into unstuck, wrong way, flipped, wrecked, missed gate or water`, r.hardRecoveries, 0, 0, 0);
           rec.ok(`${tag}: laps finished`, bestLap(r) > 0);
           rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, MAX_OFFROAD_SHARE_LOW);
+          if (r.tunnelOutM > -Infinity)
+            rec.range(`${tag}: furthest the car centre was beyond the road edge inside the tunnel (m)`, r.tunnelOutM, -1e9, TUNNEL_EDGE_M);
         }
   });
   await guard("ai: human-likeness (striker)", async (rec) => {

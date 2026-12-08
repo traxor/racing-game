@@ -42,10 +42,12 @@ export interface DriveMods {
    *  road there, and its curvature and heading would pull the car with it). Ignored while `aimActive`. */
   centreActive: boolean;
   centreLat: number;
+  /** The car is on the ploughed ice lane (the line's waypoint under it is ice): set by HumanModel.pre, read by drive and post. */
+  onIce: boolean;
 }
 
 export function newDriveMods(): DriveMods {
-  return { shiftActive: false, shiftM: 0, peakAhead: 0, offsetM: 0, fear: 0, trafficOffsetM: 0, speedCap: Infinity, aimActive: false, aimX: 0, aimZ: 0, centreActive: false, centreLat: 0 };
+  return { shiftActive: false, shiftM: 0, peakAhead: 0, offsetM: 0, fear: 0, trafficOffsetM: 0, speedCap: Infinity, aimActive: false, aimX: 0, aimZ: 0, centreActive: false, centreLat: 0, onIce: false };
 }
 
 const NO_MODS: DriveMods = newDriveMods();
@@ -126,11 +128,13 @@ export function resetControlMemory(m: ControlMemory): void {
 }
 
 const models = new WeakMap<CarSpec, LongitudinalModel>();
-function modelOf(spec: CarSpec): LongitudinalModel {
-  let m = models.get(spec);
+const iceModels = new WeakMap<CarSpec, LongitudinalModel>();
+function modelOf(spec: CarSpec, ice = false): LongitudinalModel {
+  const cache = ice ? iceModels : models;
+  let m = cache.get(spec);
   if (!m) {
-    m = longitudinalModel(spec);
-    models.set(spec, m);
+    m = longitudinalModel(spec, ice);
+    cache.set(spec, m);
   }
   return m;
 }
@@ -320,7 +324,8 @@ export function drive(
   mem.aLat = aLat;
   const prof = speedProfile(line, spec, aLat, mods.fear);
   const topCap = (spec.maxSpeedKmh / 3.6) * car.mods.topSpeed;
-  const model = modelOf(spec);
+  const onIce = mods.onIce;
+  const model = modelOf(spec, onIce); // the brakes the car has now (ice: the class's traction factor)
   const { ds, slope } = lineSteps(line);
 
   let pi = lineIndexAhead(line, idx, Math.max(v * C.previewSeconds, spacing));
@@ -369,7 +374,9 @@ export function drive(
     throttle = 0;
     brake *= 1 - C.trailBraking * Math.abs(steer);
   } else {
-    const cap = Math.max(C.exitMinThrottle, 1 - C.exitThrottle * Math.max(0, Math.abs(steer) - C.exitFree));
+    // on ice the power comes in later and gentler (a spin under power is the usual way to lose the lane)
+    const exitK = C.exitThrottle * (onIce ? TUNING.ai.ice.exitThrottleScale : 1);
+    const cap = Math.max(C.exitMinThrottle, 1 - exitK * Math.max(0, Math.abs(steer) - C.exitFree));
     if (!aim) throttle = Math.min(throttle, Math.max(cap, thrHold)); // a recovery aim has its own speed limit
   }
 
