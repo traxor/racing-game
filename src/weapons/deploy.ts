@@ -49,11 +49,11 @@ export function blastSpecOfMine(): BlastSpec {
 
 /**
  * A mine at (x, y, z) went off under `struck`. Every car in the blast radius, the dropper included (it is just another car
- * once the owner grace is over), gets the splash; `struck` the direct hit.
+ * once the owner grace is over), gets the splash; `struck` the direct hit. `dropper` = the mine owner's car index (credit for an ice hole).
  */
-export function mineBlast(ctx: GameContext, x: number, y: number, z: number, struck: Car): void {
+export function mineBlast(ctx: GameContext, x: number, y: number, z: number, struck: Car, dropper = -1): void {
   const at = new Vector3(x, y + 0.3, z);
   const flying = new Vector3(struck.velocity.x, 0, struck.velocity.z);
   // the "owner" argument of detonate() is the car it never splashes: the struck car (which takes the direct hit anyway)
-  detonate(ctx, struck, at, flying, struck, blastSpecOfMine());
+  detonate(ctx, struck, at, flying, struck, { ...blastSpecOfMine(), ice: "mine", iceOwner: dropper });
 }

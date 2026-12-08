@@ -12,7 +12,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7; // 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -263,6 +263,21 @@ export interface NetHazard {
 
 const isFiniteNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 
+/**
+ * A hole in the ice (docs/PLAN-v8-snow.md WP2b, protocol v7): `[id, x, z, r0, bornTick, freezeS, owner, ff]`. Clients compute the
+ * current radius and phase from the tick (race/IceHoles.ts), so nothing changes per tick on the wire. `r0` 0 = a crack decal
+ * (Hornet); `owner` = car index of the shooter (-1 = nobody); `ff` = the tick the hole cap forced it to close fast, or -1.
+ */
+export type NetHole = [number, number, number, number, number, number, number, number];
+
+/** Is `x` a well-formed NetHole (8 finite numbers, integer id / born / owner / ff, sane ranges)? */
+export function isNetHole(x: unknown): x is NetHole {
+  if (!Array.isArray(x) || x.length !== 8 || !x.every(isFiniteNum)) return false;
+  const [id, , , r0, born, freezeS, owner, ff] = x as number[];
+  if (!Number.isInteger(id) || !Number.isInteger(born) || !Number.isInteger(owner) || !Number.isInteger(ff)) return false;
+  return r0! >= 0 && r0! <= 20 && freezeS! >= 0 && freezeS! <= 60 && owner! >= -1 && owner! < MAX_PLAYERS + 8 && ff! >= -1;
+}
+
 /** Is `x` a well-formed NetHazard (known kind, finite position and yaw, a quaternion only on a barrier)? */
 export function isNetHazard(x: unknown): x is NetHazard {
   if (!x || typeof x !== "object") return false;
@@ -296,6 +311,14 @@ export type NetEvent =
   | { type: "shieldHit"; tick: number; car: number; slot: "front" | "rear" }
   /** A bumper shield broke (0 hit points) or fell off (its time ran out): debris and a flash. */
   | { type: "shieldBreak"; tick: number; car: number; slot: "front" | "rear" }
+  /** Racer-cast blast broke the ice at `at` (a hole of the snapshot's `holes` list, `id`; `r` = its radius, 0 = a crack decal): the crack and its sound. */
+  | { type: "iceCrack"; tick: number; id: number; at: [number, number, number]; r: number }
+  /** The hole `id` opened (its crack phase is over): water, spray and mist. */
+  | { type: "iceOpen"; tick: number; id: number }
+  /** Racer `car` went under the ice (sunk; wrecked 1.2 s later); `by` = racer index whose hole it was (-1 = nobody): the kill credit. */
+  | { type: "sunk"; tick: number; car: number; by: number }
+  /** Racer `car` landed hard on the far rim of an ice hole (the rim boom). */
+  | { type: "iceRim"; tick: number; car: number }
   /** Gatling rounds that struck something since the previous snapshot, batched: [x, y, z, kind] with kind 1 = a car, 0 = ground or scenery. */
   | { type: "bulletHit"; tick: number; h: [number, number, number, 0 | 1][] };
 
@@ -320,6 +343,8 @@ export interface NetSnapshot {
   projectiles: NetProjectile[];
   /** Live road hazards (oil, spikes, mines, barriers). */
   hazards: NetHazard[];
+  /** The holes in the ice (live ones plus recent scars; [] on maps without a frozen lake). Protocol v7. */
+  holes: NetHole[];
   events: NetEvent[];
 }
 

@@ -14,6 +14,7 @@ import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { BotDebug, BotDifficulty } from "./ai/types";
 import type { RaceResult } from "./app/AppState";
 import type { Particles } from "./effects/Particles";
+import type { IceBlastKind } from "./race/IceHoles";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
 import type { CarClassId } from "./vehicle/CarClass";
@@ -129,6 +130,12 @@ export interface GameContext {
   flareAt(car: Car): void;
   /** 1-based race position of a car (slice: by track progress). */
   racePosition(car: Car): number;
+  /**
+   * A blast of `kind` went off at `at` (sim event, from weapons/blast.ts detonate): over ice and within TUNING.ice.holes.surfaceReach
+   * of the surface it breaks the ice (race/IceHoles.ts). `owner` = car index of the shooter (-1 = nobody). A no-op on maps
+   * without ice.
+   */
+  breakIce(at: Vector3, kind: IceBlastKind, owner: number): void;
   /** `owner` drops a rear deployable behind it (sim event): oil, spikes and mine are ground hazards, the barrier a physics block. */
   deploy(owner: Car, kind: DeployKind): void;
 }
@@ -208,6 +215,10 @@ export interface CarSnapshot {
   topSpeedKmh: number;
   /** Water depth at the car (water level - ground height under the car), metres; 0 on dry land. */
   waterDepth: number;
+  /** Breakable ice (frozen-lake maps): the car's chassis ignores ice while "falling" through a hole, "sunk" once under it. */
+  iceState?: "none" | "falling" | "sunk";
+  /** "drowned" while the car is wrecked by a sunk wreck, else null/absent. */
+  wreckCause?: string | null;
   /** The car's class. */
   carClass: CarClassId;
   /** Hit point pool of the class. */

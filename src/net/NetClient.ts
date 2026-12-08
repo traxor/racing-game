@@ -12,6 +12,7 @@ import {
   decode,
   encode,
   isNetHazard,
+  isNetHole,
   toNetInput,
 } from "./protocol";
 import type {
@@ -431,6 +432,7 @@ export class NetClient implements ReplicaSource {
     if (last && s.tick <= last.tick) return;
     // hazards come from our own server; still never trust the shape of a list the replica indexes into
     s.hazards = Array.isArray(s.hazards) ? s.hazards.filter(isNetHazard) : [];
+    s.holes = Array.isArray(s.holes) ? s.holes.filter(isNetHole) : [];
     this.snaps.push(s);
     this.recvTimes.push(now);
     if (this.recvTimes.length > 120) this.recvTimes.splice(0, this.recvTimes.length - 120);

@@ -81,6 +81,7 @@ export class DartRocket extends Projectile {
         spin: T.spin,
         hit: { hp: T.hp, partGain: T.partGain, kind: "rocket" },
         fxScale: T.fxScale,
+        ice: "rocket",
       });
     }
     this.hide();

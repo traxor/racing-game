@@ -4,6 +4,7 @@ import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { HitKind } from "../vehicle/Damage";
+import type { IceBlastKind } from "../race/IceHoles";
 
 const UP = Vector3.Up();
 
@@ -20,6 +21,10 @@ export interface BlastSpec {
   hit?: { hp: number; partGain: number; kind: HitKind };
   /** Explosion size relative to the Seeker's. */
   fxScale: number;
+  /** What this blast does to ice (a hole of TUNING.ice.holes.radius[ice], race/IceHoles.ts); undefined = it never breaks ice. */
+  ice?: IceBlastKind;
+  /** Car index credited with the hole; default the `owner` argument of detonate() (the mine passes its dropper). */
+  iceOwner?: number;
 }
 
 /** The closest non-owner car whose centre passed within `radius` of the segment a..b, or null. */
@@ -76,4 +81,5 @@ export function detonate(ctx: GameContext, owner: Car, at: Vector3, flying: Vect
   }
   ctx.particles?.explosion(at, B.fxScale);
   ctx.explosionAt(at, struck, B.fxScale);
+  if (B.ice) ctx.breakIce(at, B.ice, B.iceOwner ?? ctx.cars.indexOf(owner));
 }

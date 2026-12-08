@@ -1431,12 +1431,18 @@ export const TUNING = {
       crackS: 0.4, // s of cracking before the hole opens (the ice still holds)
       freezeMinS: 5, // s, a hole closes in [freezeMinS, freezeMaxS] ...
       freezeMaxS: 10,
-      freezePerRadius: 2.3, // ... base freeze seconds per metre of radius, plus jitter
+      freezePerRadius: 2.6, // ... base freeze seconds per metre of radius (missile ~9, mine ~8, dart 5 by the clamp), plus jitter
       freezeJitterS: 1, // +- s of seeded jitter
       sinkMargin: 0.3, // m: a car sinks when its centre is this far inside the current radius
       sinkWreckS: 1.2, // s after a car is sunk until it is wrecked ("drowned")
       maxHoles: 12, // open / freezing holes at once (also the shader uniform array size)
       fastCloseS: 1, // s: the oldest hole closes this fast when a new one exceeds maxHoles
+      openHoldFrac: 0.3, // share of freezeS the hole stays at full radius before it starts to freeze over
+      decalRadius: 1.1, // m: size of the crack decal a radius-0 blast (Hornet) leaves (look only)
+      scarS: 45, // s the dark scar of a closed hole stays on the ice (look only)
+      scarSlots: 4, // closed holes (the newest) the ice shaders keep drawing as scars
+      propSunkM: 0.6, // m: a barrier that fell this far below the ice is removed
+      sunkDropM: 0.4, // m: a car whose root has dropped this far below its resting height on the ice is sunk (it cannot skim out any more)
     },
   },
 

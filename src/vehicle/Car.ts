@@ -56,6 +56,8 @@ import { ContactShadow } from "./ContactShadow";
 import { StuckDetector } from "./stuckDetector";
 import { hermite3 } from "../net/Interpolator";
 import { oilSummary } from "../race/GroundHazards";
+import { stepIceSink } from "../race/IceHoles";
+import type { IceSinkState } from "../race/IceHoles";
 
 export interface CarOptions {
   name: string;
@@ -76,6 +78,15 @@ export interface ShieldEvent {
   slot: "front" | "rear";
   kind: "hit" | "break";
 }
+
+/** What the chassis collides with; a car that falls through an ice hole drops ICE from it (setIceCollide). */
+const CHASSIS_COLLIDE =
+  GROUND_QUERY |
+  CollisionGroup.WALL |
+  CollisionGroup.CAR |
+  CollisionGroup.PROJECTILE |
+  CollisionGroup.TRIGGER |
+  CollisionGroup.PROP;
 
 /** Which Car owns a chassis body (car-to-car contacts, the ram plate). */
 const CAR_BY_BODY = new WeakMap<PhysicsBody, Car>();
@@ -140,6 +151,18 @@ export class Car {
   speedKmh = 0;
   /** Water depth under the car centre (water level - ground height), 0 on dry land. */
   waterDepth = 0;
+  /** Breakable ice (docs/PLAN-v8-snow.md WP2b): none / falling through a hole (the chassis ignores ice) / sunk. */
+  iceState: IceSinkState = "none";
+  /** Seconds since the car sank. */
+  sunkTime = 0;
+  /** Car index of the player whose hole the car fell into (-1 = nobody, or no hole yet). */
+  sunkBy = -1;
+  /** Set on the tick the car sinks; the session drains it into the `sunk` event and the effects. */
+  justSunk = false;
+  /** What wrecked the car, for the drowned wreck (null = the usual damage). Cleared on respawn. */
+  wreckCause: "drowned" | null = null;
+  private holeOwner = -1;
+  private chassisShape!: PhysicsShapeBox;
   forwardSpeed = 0;
   lateralSpeed = 0;
   heading = 0;
@@ -244,13 +267,8 @@ export class Car {
     );
     shape.material = { friction: c.chassisFriction, restitution: c.chassisRestitution };
     shape.filterMembershipMask = CollisionGroup.CAR;
-    shape.filterCollideMask =
-      GROUND_QUERY |
-      CollisionGroup.WALL |
-      CollisionGroup.CAR |
-      CollisionGroup.PROJECTILE |
-      CollisionGroup.TRIGGER |
-      CollisionGroup.PROP;
+    shape.filterCollideMask = CHASSIS_COLLIDE;
+    this.chassisShape = shape;
     this.body.shape = shape;
     const m = c.mass;
     // NB: Havok multiplies the inertia given here by the mass, so pass inertia per unit mass.
@@ -271,6 +289,7 @@ export class Car {
     this.buildVisuals(opts.color);
     this.vehicle = new RaycastVehicle(scene, this.body, this.root, this.spec);
     this.vehicle.setSnowSurface(this.env?.surface === "alpine");
+    this.vehicle.iceHoles = this.env?.ice?.query ?? null;
     // chassis contacts: where a crash struck (point + normal of the strongest contact per tick)
     this.body.setCollisionCallbackEnabled(true);
     this.collisionObserver = this.body.getCollisionObservable().add((e) => this.onContact(e));
@@ -497,6 +516,8 @@ export class Car {
 
   /** Full health, not wrecked (respawn, reset). The next impact check is skipped. */
   restore(): void {
+    this.resetIce();
+    this.wreckCause = null;
     this.oil.fill(1);
     this.hp.reset();
     handlingMods(this.hp.parts, this.mods);
@@ -625,12 +646,65 @@ export class Car {
     hp.rampTick(veh.wheelsGrounded, veh.wheelsOnRamp > 0, dt);
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.slideTick(this.vehicle.wheelsGrounded >= 2, dt);
+    if (this.env?.ice) this.stepIce(dt);
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
     this.contactImpulse = 0;
     this.contactCar = null;
     hp.checkWreck();
     this.stuck.update(dt, { x: this.position.x, z: this.position.z, upY: this.up.y, wheelsGrounded: veh.wheelsGrounded });
+  }
+
+  /** The chassis collides with ice (default) or not (falling through a hole). */
+  private setIceCollide(on: boolean): void {
+    this.chassisShape.filterCollideMask = on ? CHASSIS_COLLIDE : CHASSIS_COLLIDE & ~CollisionGroup.ICE;
+  }
+
+  /** Back on the ice for good: a respawn / teleport / restore. */
+  private resetIce(): void {
+    if (this.iceState !== "none") this.setIceCollide(true);
+    this.iceState = "none";
+    this.sunkTime = 0;
+    this.sunkBy = -1;
+    this.justSunk = false;
+    this.holeOwner = -1;
+  }
+
+  /**
+   * Breakable ice, once per tick after the physics step: a car whose centre is inside a hole (current radius less
+   * `sinkMargin`) drops ICE from its chassis mask and falls; if its centre leaves the hole while the chassis is still above
+   * the surface the ice comes back (a fast car skims and bangs onto the far rim); once the root is below the surface it is
+   * sunk: wrecked after `sinkWreckS` whatever its health ("drowned", credited to the hole's owner by the session).
+   */
+  private stepIce(dt: number): void {
+    const ice = this.env!.ice!;
+    const H = TUNING.ice.holes;
+    const p = this.position;
+    if (this.iceState === "none" && !ice.query.active()) return;
+    const hole = this.iceState === "sunk" ? null : ice.holes.holeAt(p.x, p.z, ice.tick(), -H.sinkMargin);
+    const iceY = this.env!.groundHeight(p.x, p.z, p.y);
+    const next = stepIceSink(this.iceState, hole !== null, p.y, iceY + this.restHeight());
+    if (next !== this.iceState) {
+      if (next === "falling") {
+        this.setIceCollide(false);
+        this.body.applyImpulse(this.tmpV.set(0, -1, 0), this.position); // a parked (sleeping) car must wake up and fall
+        this.holeOwner = hole?.owner ?? -1;
+      } else if (next === "none") {
+        this.setIceCollide(true);
+      } else {
+        this.justSunk = true;
+        this.sunkTime = 0;
+        this.sunkBy = this.holeOwner;
+      }
+      this.iceState = next;
+    }
+    if (next === "sunk") {
+      this.sunkTime += dt;
+      if (this.sunkTime >= H.sinkWreckS && !this.hp.wrecked) {
+        this.wreckCause = "drowned";
+        this.hp.health = 0; // checkWreck (end of this postPhysics) wrecks it
+      }
+    }
   }
 
   /**
@@ -828,6 +902,10 @@ export class Car {
 
   private updateWaterDepth(): void {
     const env = this.env;
+    if (this.iceState === "sunk" && env && env.waterLevel !== undefined) {
+      this.waterDepth = Math.max(1, env.waterLevel - (this.position.y - 0.5)); // under the ice: deep enough to bog and flood
+      return;
+    }
     this.waterDepth =
       env && env.waterLevel !== undefined
         ? waterDepthAt(
@@ -924,6 +1002,7 @@ export class Car {
   }
 
   teleport(spot: Spot, speedMs = 0): void {
+    this.resetIce();
     const pose = this.surfacePose(spot);
     this.root.rotationQuaternion = pose.rotation;
     this.root.position.copyFrom(pose.position);

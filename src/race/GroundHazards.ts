@@ -65,7 +65,7 @@ export interface HazardCar {
 
 export type HazardEvent =
   | { type: "puncture"; car: number; wheel: number; hazard: number }
-  | { type: "mine"; car: number; hazard: number; x: number; y: number; z: number };
+  | { type: "mine"; car: number; hazard: number; x: number; y: number; z: number; owner: number };
 
 // ------------------------------------------------------------------ geometry (pure)
 
@@ -259,6 +259,18 @@ export class GroundHazards {
     if (i >= 0) this.list.splice(i, 1);
   }
 
+  /**
+   * Removes every hazard whose centre lies inside the disc (x, z, r) and returns how many went: a new ice hole swallows the
+   * oil, spikes and mines in it (a mine sinks disarmed: no blast, no chain reaction).
+   */
+  removeInDisc(x: number, z: number, r: number): number {
+    let w = 0;
+    const n = this.list.length;
+    for (const h of this.list) if (!pointInDisc(h.x, h.z, x, z, r)) this.list[w++] = h;
+    this.list.length = w;
+    return n - w;
+  }
+
   private readonly slickFlags: boolean[] = [false, false, false, false];
   private readonly oilyTyres = new Map<number, OilyTyres>();
 
@@ -354,7 +366,7 @@ export class GroundHazards {
         if (c.wrecked || !hazardAffects(h, c.index)) continue;
         if (Math.abs(c.y - h.y) > W.mine.heightM) continue;
         if (!pointInDisc(c.x, c.z, h.x, h.z, h.radius)) continue;
-        out.push({ type: "mine", car: c.index, hazard: h.id, x: h.x, y: h.y, z: h.z });
+        out.push({ type: "mine", car: c.index, hazard: h.id, x: h.x, y: h.y, z: h.z, owner: h.owner });
         this.list.splice(i--, 1);
         break;
       }

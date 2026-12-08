@@ -271,6 +271,7 @@ export class HomingMissile extends Projectile {
         spin: T.spin,
         hit: T.hit ?? undefined,
         fxScale: T.fxScale,
+        ice: this.kind === "hornet" ? "hornet" : "missile",
       });
     }
     this.hide();

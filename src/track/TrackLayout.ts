@@ -115,6 +115,8 @@ export interface TrackLayout {
   isOpenWater(x: number, z: number): boolean;
   /** (x, z) is on a frozen lake's ice sheet. */
   onIceSheet(x: number, z: number): boolean;
+  /** (x, z) is on the ploughed ice lane (an ice run of the road ribbon). */
+  onIceLane(x: number, z: number): boolean;
   /** Spot on the road surface at a placement (distance along the lap + lateral offset). */
   spotAt(distance: number, lateral: number, headingOffset?: number): Spot;
 }

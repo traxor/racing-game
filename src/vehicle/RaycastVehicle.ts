@@ -14,9 +14,10 @@ import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { TUNING } from "../config/tuning";
 import { suspensionFullLength } from "./CarClass";
 import type { CarSpec } from "./CarClass";
-import { isIceSheetBody, isRampBody, surfaceOfHit } from "../track/RoadSurface";
+import { isIceBody, isIceSheetBody, isRampBody, surfaceOfHit } from "../track/RoadSurface";
 import type { WheelSurface } from "../track/RoadSurface";
-import { GROUND_QUERY } from "../types";
+import { CollisionGroup, GROUND_QUERY } from "../types";
+import type { IceHoleQuery } from "../race/IceHoles";
 import type { InputState } from "../types";
 import type { VehicleState } from "./CarState";
 import { NEUTRAL_MODS } from "./Damage";
@@ -119,6 +120,8 @@ export class RaycastVehicle {
   private off: CarSpec["offRoad"];
   /** Fraction of the grounded wheels on ice in the last tick (steering return reads it before the rays are cast). */
   private iceFrac = 0;
+  /** The session's ice holes (frozen-lake maps only): wheel rays over an open hole fall through the ice. */
+  iceHoles: IceHoleQuery | null = null;
 
   constructor(scene: Scene, body: PhysicsBody, chassis: TransformNode, spec: CarSpec) {
     this.spec = spec;
@@ -272,8 +275,7 @@ export class RaycastVehicle {
       w.localAnchor.rotateByQuaternionToRef(q, this.from);
       this.from.addInPlace(pos);
       this.to.copyFrom(this.up).scaleInPlace(-rayLen).addInPlace(this.from);
-      ray.reset(this.from, this.to);
-      this.physics.raycastToRef(this.from, this.to, ray, { collideWith: GROUND_QUERY });
+      this.castGround(ray);
       if (!ray.hasHit) {
         w.grounded = false;
         w.offRoad = false;
@@ -297,6 +299,23 @@ export class RaycastVehicle {
     this.wheelsOffRoad = offRoadWheels;
     this.wheelsOnIce = iceWheels;
     this.wheelsOnRamp = rampWheels;
+  }
+
+  /**
+   * The wheel ray from `this.from` to `this.to` against the ground. A hit on an ice body inside an open ice hole
+   * (docs/PLAN-v8-snow.md WP2b) is cast again without ICE: it finds the lake bed out of the suspension's reach and the wheel
+   * loses contact. One cheap flag test when there are no holes.
+   */
+  private castGround(ray: PhysicsRaycastResult): void {
+    ray.reset(this.from, this.to);
+    this.physics.raycastToRef(this.from, this.to, ray, { collideWith: GROUND_QUERY });
+    const holes = this.iceHoles;
+    if (holes === null || !ray.hasHit || !holes.active()) return;
+    const body = ray.body;
+    if (!isIceBody(body) && !isIceSheetBody(body)) return;
+    if (!holes.open(ray.hitPointWorld.x, ray.hitPointWorld.z)) return;
+    ray.reset(this.from, this.to);
+    this.physics.raycastToRef(this.from, this.to, ray, { collideWith: CollisionGroup.GROUND });
   }
 
   private classify(w: WheelState, body: PhysicsBody | undefined, x: number, z: number): void {
@@ -360,8 +379,7 @@ export class RaycastVehicle {
       w.localAnchor.rotateByQuaternionToRef(q, this.from);
       this.from.addInPlace(pos);
       this.to.copyFrom(this.up).scaleInPlace(-rayLen).addInPlace(this.from);
-      ray.reset(this.from, this.to);
-      this.physics.raycastToRef(this.from, this.to, ray, { collideWith: GROUND_QUERY });
+      this.castGround(ray);
       if (!ray.hasHit) {
         w.grounded = false;
         w.offRoad = false;
