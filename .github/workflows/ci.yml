@@ -55,6 +55,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # netsim's stalled-client scenario fills the kernel socket buffers before the server's 1 MB send-buffer cap
+      # trips. Linux autotunes loopback TCP buffers to several MB, so the drop would come long after the 40 s stall;
+      # cap them near macOS's size (where the scenario was measured) so the test measures the server's cap.
+      # Runs on GitHub's throwaway runner only.
+      - if: matrix.suite == 'netsim'
+        run: sudo sysctl -w net.ipv4.tcp_rmem="4096 131072 262144" net.ipv4.tcp_wmem="4096 16384 262144"
       - run: npm run ${{ matrix.suite }}
 
   deploy-server:
