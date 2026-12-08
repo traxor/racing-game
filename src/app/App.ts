@@ -438,7 +438,15 @@ export class App {
 
   private pollGamepad(): void {
     if (typeof navigator === "undefined" || !navigator.getGamepads) return;
-    const pad = [...navigator.getGamepads()].find((g) => g?.connected);
+    let pad: Gamepad | null | undefined;
+    const pads = navigator.getGamepads();
+    for (let i = 0; i < pads.length; i++) {
+      const g = pads[i];
+      if (g?.connected) {
+        pad = g;
+        break;
+      }
+    }
     const down = !!pad?.buttons[GAMEPAD_START]?.pressed;
     if (down && !this.prevGamepadStart) this.togglePause();
     this.prevGamepadStart = down;

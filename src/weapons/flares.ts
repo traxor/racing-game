@@ -18,9 +18,9 @@ export function isHoming(w: Weapon): w is Weapon & HomingLike {
   return typeof (w as Partial<HomingLike>).clearTarget === "function";
 }
 
-/** The homing projectiles in flight whose lock is on `car` (Seeker, Tail-gunner, Hornets). */
-export function homingOn(weapons: readonly Weapon[], car: object): (Weapon & HomingLike)[] {
-  const out: (Weapon & HomingLike)[] = [];
+/** The homing projectiles in flight whose lock is on `car` (Seeker, Tail-gunner, Hornets). Per-frame callers pass a reused `out` (cleared first). */
+export function homingOn(weapons: readonly Weapon[], car: object, out: (Weapon & HomingLike)[] = []): (Weapon & HomingLike)[] {
+  out.length = 0;
   for (const w of weapons) if (isHoming(w) && !w.done && w.targetCar === car) out.push(w);
   return out;
 }

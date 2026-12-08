@@ -92,6 +92,15 @@ export class RaceManager {
   private readonly states = new Map<Car, RaceCarStateInternal>();
   private readonly gates: readonly Checkpoint[];
   private elapsed = 0;
+  /** Race position per car (index into `cars`), recomputed lazily after any progress change: position() is O(1). */
+  private readonly ranks: number[];
+  private readonly carIndex = new Map<Car, number>();
+  private ranksDirty = true;
+  /** Per car: last tick's waypoint index, the hint of the next track.nearest (-1 = none yet). */
+  private readonly navHints: number[];
+  /** Reused by update / crossGates (nothing is kept past a call). */
+  private readonly justFinished: RaceCarStateInternal[] = [];
+  private readonly prevPos = { x: 0, y: 0, z: 0 };
 
   /** `totalLaps`: laps to complete to finish (default: never finishes). */
   constructor(
@@ -100,6 +109,9 @@ export class RaceManager {
     private totalLaps = Infinity,
   ) {
     this.gates = track.checkpoints;
+    this.ranks = cars.map(() => 1);
+    this.navHints = cars.map(() => -1);
+    cars.forEach((c, i) => this.carIndex.set(c, i));
     this.reset();
   }
 
@@ -137,6 +149,7 @@ export class RaceManager {
     s.missed = c.missed;
     s.lap = c.lap;
     s.p = c.p;
+    this.ranksDirty = true;
     s.lapTimes = c.lapTimes.slice();
     s.lapStart = c.lapStart;
     s.finishTime = c.finishTime;
@@ -161,6 +174,7 @@ export class RaceManager {
     const s = this.states.get(car);
     if (!s) return;
     s.p = live.p;
+    this.ranksDirty = true;
     s.next = live.next;
     s.lap = live.lap;
     s.missed = live.missed;
@@ -180,6 +194,8 @@ export class RaceManager {
   reset(): void {
     this.states.clear();
     this.elapsed = 0;
+    this.ranksDirty = true;
+    this.navHints.fill(-1);
     for (const car of this.cars) {
       const s: RaceCarStateInternal = {
         next: 0,
@@ -246,16 +262,23 @@ export class RaceManager {
     s.next = next;
     s.armed = next === 0 && armWrap;
     s.p = this.computeProgress(s, arc);
+    this.ranksDirty = true;
   }
 
   update(dt: number): void {
     this.elapsed += dt;
-    const justFinished: RaceCarStateInternal[] = [];
+    const justFinished = this.justFinished;
+    justFinished.length = 0;
     const L = this.track.length;
-    for (const car of this.cars) {
+    const cars = this.cars;
+    for (let ci = 0; ci < cars.length; ci++) {
+      const car = cars[ci]!;
       const s = this.states.get(car)!;
       const lapBefore = s.lap;
-      const n = this.track.nearest(car.position);
+      const hint = this.navHints[ci]!;
+      let n = this.track.nearest(car.position, hint < 0 ? undefined : hint);
+      if (hint >= 0 && n.distance > 25) n = this.track.nearest(car.position);
+      this.navHints[ci] = n.index;
       this.crossGates(car, s);
       s.px = car.position.x;
       s.py = car.position.y;
@@ -267,10 +290,14 @@ export class RaceManager {
         justFinished.push(s);
       }
     }
+    this.ranksDirty = true;
     // Positions are taken once every car's progress is up to date for this tick.
-    for (const car of this.cars) {
-      const s = this.states.get(car)!;
-      if (justFinished.includes(s)) s.finishPosition = this.position(car);
+    if (justFinished.length > 0) {
+      for (const car of cars) {
+        const s = this.states.get(car)!;
+        if (justFinished.includes(s)) s.finishPosition = this.position(car);
+      }
+      justFinished.length = 0;
     }
   }
 
@@ -278,7 +305,10 @@ export class RaceManager {
     const gates = this.gates;
     const N = gates.length;
     if (N === 0) return;
-    const prev = { x: s.px, y: s.py, z: s.pz };
+    const prev = this.prevPos;
+    prev.x = s.px;
+    prev.y = s.py;
+    prev.z = s.pz;
     const cur = car.position;
     const win = TUNING.race.checkpoints.heightWindow;
     // gates in order starting at `next`, so a tick that crosses several resolves them in sequence
@@ -434,13 +464,26 @@ export class RaceManager {
 
   /** 1-based; ties keep the order of the cars array. */
   position(car: Car): number {
+    const ci = this.carIndex.get(car);
+    if (ci === undefined) return this.computePosition(car);
+    if (this.ranksDirty) {
+      for (let i = 0; i < this.cars.length; i++) this.ranks[i] = this.computePosition(this.cars[i]!);
+      this.ranksDirty = false;
+    }
+    return this.ranks[ci]!;
+  }
+
+  private computePosition(car: Car): number {
     const mine = this.progress(car);
+    const cars = this.cars;
+    const me = cars.indexOf(car);
     let pos = 1;
-    for (const other of this.cars) {
+    for (let k = 0; k < cars.length; k++) {
+      const other = cars[k]!;
       // parked dummies are targets, not competitors: they never take a race position
       if (other === car || other.role === "dummy") continue;
       const o = this.progress(other);
-      if (o > mine || (o === mine && this.cars.indexOf(other) < this.cars.indexOf(car))) pos++;
+      if (o > mine || (o === mine && k < me)) pos++;
     }
     return pos;
   }

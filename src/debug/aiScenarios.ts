@@ -761,6 +761,40 @@ async function packPerf(
   }
 }
 
+/** Heap growth per tick of a pack race with combat on (bots carry a Seeker and a gatling, refilled): bytes per tick over `ticks` ticks after a 120-tick warm-up, gc forced around the sample when the sim runs with --expose-gc (null otherwise). */
+async function packAlloc(ctx: Ctx, map: MapId, ticks: number): Promise<{ bytesPerTick: number; gc: boolean } | null> {
+  const gc = (globalThis as { gc?: () => void }).gc;
+  if (!gc) return null;
+  const session = await packSession(ctx, map);
+  try {
+    const d = session.debug;
+    d.reset({ laps: PACK_LAPS });
+    const bots = session.racers.length;
+    const step = (): void => {
+      for (let i = 0; i < bots; i++) {
+        const car = session.racers[i]!;
+        if (car.loadout.roof === null) d.giveItemTo(i, i % 2 === 0 ? "gatling" : "missile");
+      }
+      d.advance(DT);
+    };
+    for (let t = 0; t < 120; t++) step();
+    gc();
+    const h0 = process.memoryUsage().heapUsed;
+    // allocation is measured as the sum of heap deltas between samples taken without a gc, so it is not hidden by a collection
+    let total = 0;
+    let last = h0;
+    for (let t = 0; t < ticks; t++) {
+      step();
+      const h = process.memoryUsage().heapUsed;
+      if (h > last) total += h - last;
+      last = h;
+    }
+    return { bytesPerTick: total / ticks, gc: true };
+  } finally {
+    session.dispose();
+  }
+}
+
 /** Reaction test numbers. */
 interface Reaction {
   difficulty: BotDifficulty;
@@ -933,6 +967,7 @@ export const AI_SCENARIO_NAMES = [
   "perf: bot cost (8 bots, pinewood-ridge, 20 s)",
   "perf: bot cost with every item kind active (8 bots, pinewood-ridge, 20 s)",
   "perf: bot cost with every item kind active (8 bots, skyline-loop, 20 s)",
+  "perf: heap allocation per tick (8 bots, combat, pinewood-ridge, 600 ticks)",
 ];
 
 const f = (x: number, n = 2): string => x.toFixed(n);
@@ -1541,6 +1576,16 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     );
     rec.range("mean ms per bot per tick with every item (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
     rec.range("whole sim tick, mean ms (budget 16.7 at 60 Hz)", r.tickMs, 0, 16.7, 2);
+  });
+
+  await guard("perf: heap allocation per tick (8 bots, combat, pinewood-ridge, 600 ticks)", async (rec) => {
+    const r = await packAlloc(ctx, "pinewood-ridge", 600);
+    if (!r) {
+      table.push("  heap allocation per tick: skipped (run with node --expose-gc, as scripts/sim.mjs does)");
+      return;
+    }
+    table.push(`  heap allocation (8 bots, combat, pinewood-ridge, 600 ticks): ${f(r.bytesPerTick, 0)} bytes per tick`);
+    rec.range("heap bytes allocated per tick (generous bound 1 MB; Havok bindings and bot speed-profile rebuilds dominate)", r.bytesPerTick, 0, 1048576, 0);
   });
 
   if (table.length > 0 && (verbose || !filter || results.length > 0)) {

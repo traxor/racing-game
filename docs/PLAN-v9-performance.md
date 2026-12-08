@@ -429,6 +429,15 @@ Low impact each, but together they cause GC pauses during long races:
 - Audio: per-voice option objects, `new Set` and `vel` objects per projectile in `updateProjectiles`.
 - `GunFx` and `IceHoleFx`: skip `thinInstanceBufferUpdated` when nothing changed.
 
+*As built (WP6 leftovers):* `RaceSession.tick` reuses `lastInputs` / an engine-throttle buffer, a per-slot `held` input
+object (`racerInput`), one frozen countdown-hold input and a reused weapon snapshot array (same order); `checkFinish` has no
+`map` / `filter`; `homingOn(weapons, car, out?)` takes a reused array. `RaceManager.update` reuses `justFinished` and the
+`prev` position, passes a per-car waypoint hint to `track.nearest` (falls back to the full search past 25 m, like
+`Traffic.capture`) and `position(car)` is O(1) from ranks recomputed lazily after any progress change. `pollGamepad` is a
+plain loop. New `perf: heap allocation per tick` check (`aiScenarios.ts`, 8 bots, combat, 600 ticks; `scripts/sim.mjs` exposes
+`gc`): about 640 KB/tick before, 630 KB/tick after. The rest is Havok wire types (~150 KB/tick), `cornerSpeed` in the bot
+speed profile (~138 KB/tick, src/ai) and Vector3 temporaries in `Car.update`; the bound is 1 MB until those go.
+
 Check: Chrome performance recording of a 60 s pack race shows no major GC over about 5 ms. A `perf:` sim check
 measures allocations per tick with `process.memoryUsage().heapUsed` deltas, given `--expose-gc` in the sim script.
 
