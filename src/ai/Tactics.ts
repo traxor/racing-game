@@ -20,7 +20,7 @@ import type { Corner } from "./RacingLine";
 import { racingLine } from "./RacingLine";
 import type { RacingLine } from "./RacingLine";
 import { longitudinalModel } from "./SpeedProfile";
-import { HZ_BARRIER, WORLD_HAZARDS } from "./Perception";
+import { HZ_BARRIER, HZ_HOLE, WORLD_HAZARDS } from "./Perception";
 import type { Traffic } from "./Perception";
 import { HazardAwareness } from "./HazardAwareness";
 import { rampPlan } from "./Ramps";
@@ -632,8 +632,8 @@ export class Tactics {
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
       if (Math.abs(w.hy[k]! - myY) > C.sameLevelM) continue;
-      if (!this.awareness.knows(w.hId[k]!, w.hOwner[k]!, rel, this.tick, this.skill, this.delay, dt)) continue;
-      const barrier = w.hKind[k] === HZ_BARRIER;
+      if (!this.awareness.knows(w.hId[k]!, w.hOwner[k]!, rel, this.tick, this.skill, this.delay, dt, w.hKind[k] === HZ_HOLE)) continue;
+      const barrier = w.hKind[k] === HZ_BARRIER || w.hKind[k] === HZ_HOLE; // hard obstacles: braked for and passed like a parked car
       const id = count + k;
       this.rId[m] = id;
       this.rs[m] = rel;

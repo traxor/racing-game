@@ -22,6 +22,8 @@ export const ICE_HOLE_SCENARIO_NAMES = [
   "ice: hole refrozen holds a car",
   "ice: hole barrier sinks",
   "ice: hole determinism",
+  "ai: bots go round an open ice hole",
+  "ai: a bot with a mine drops it on the ice lane",
   "weapons:iceMissileOpensHole",
   "weapons:iceDartSmallHole",
   "weapons:iceHornetDecalOnly",
@@ -240,6 +242,124 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
     breakAt(session, spot.position.x, spot.position.z, "missile");
     d.advance(TUNING.ice.holes.crackS + 2.5);
     r.ok("the barrier sank and was removed", session.barrierList.length === 0);
+  });
+
+  /** A lone AI bot of `difficulty` at 100 km/h on the ice lane; `setup(session, car)` runs once, then `step` each tick until it returns true or `maxS`. */
+  const withBot = async (name: string, difficulty: "easy" | "medium" | "hard" | "expert", fn: (r: Rec, session: RaceSession) => void): Promise<void> => {
+    if (!want(name)) return;
+    const r = new Rec();
+    let error: string | undefined;
+    const session = await RaceSession.create({
+      engine: ctx.engine,
+      map,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      racers: [
+        { name: "bot", control: "ai", carClass: "striker", ai: { difficulty } },
+        { name: "chaser", control: "external", carClass: "striker" },
+      ],
+    });
+    try {
+      fn(r, session);
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    } finally {
+      session.dispose();
+    }
+    results.push({ name, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
+  };
+
+  // Several bots (one per difficulty, separate runs) with a hole opened on their line 130 m ahead: none may sink, all get past.
+  if (want("ai: bots go round an open ice hole")) {
+    const r = new Rec();
+    let error: string | undefined;
+    const rows: string[] = [];
+    for (const diff of ["easy", "medium", "hard", "expert"] as const) {
+      const session = await RaceSession.create({
+        engine: ctx.engine,
+        map,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary: ctx.wasmBinary,
+        racers: [{ name: "bot", control: "ai", carClass: "striker", ai: { difficulty: diff } }],
+      });
+      try {
+        const d = session.debug;
+        const track = session.track;
+        const car = session.racers[0]!;
+        d.reset();
+        const start = track.spotAt(HOLE_AT - 260, 0);
+        d.teleport(start.position.x, start.position.z, start.heading, 100 / 3.6);
+        let blasted = false;
+        let hole: { x: number; z: number } | null = null;
+        let sunk = false;
+        let passed = false;
+        let minDist = Infinity;
+        let minSpeed = Infinity;
+        for (let t = 0; t < 45 && !passed; t += DT) {
+          d.advance(DT);
+          if (!blasted && t > 1.5) {
+            // 130 m ahead of the bot on the road (its own line: lateral from its current place)
+            const near = track.nearest(car.position);
+            const sp = track.spotAt((near.progress * track.length + 130) % track.length, near.lateral, 0);
+            breakAt(session, sp.position.x, sp.position.z, "missile");
+            hole = { x: sp.position.x, z: sp.position.z };
+            blasted = true;
+          }
+          if (!hole) continue;
+          sunk ||= car.iceState === "sunk" || car.wrecked;
+          minDist = Math.min(minDist, Math.hypot(car.position.x - hole.x, car.position.z - hole.z));
+          minSpeed = Math.min(minSpeed, car.speedKmh);
+          const near = track.nearest(car.position);
+          const ahead = ((near.progress * track.length - (track.nearest(new Vector3(hole.x, car.position.y, hole.z)).progress * track.length) + track.length * 1.5) % track.length) - track.length / 2;
+          if (ahead > 15) passed = true;
+        }
+        rows.push(`${diff}: ${sunk ? "SUNK" : "ok"} closest ${minDist.toFixed(1)} m min speed ${minSpeed.toFixed(0)} km/h passed ${passed}`);
+        r.ok(`${diff}: the bot did not sink`, !sunk);
+        r.ok(`${diff}: the bot got past the hole`, passed);
+      } catch (e) {
+        error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+      } finally {
+        session.dispose();
+      }
+    }
+    log(`  ${rows.join("\n  ")}`);
+    results.push({ name: "ai: bots go round an open ice hole", ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
+  }
+
+  await withBot("ai: a bot with a mine drops it on the ice lane", "hard", (r, session) => {
+    // a bot holding a mine, a chaser right behind, 150 m before the ice lane: the mine waits for the lane, then goes there
+    const d = session.debug;
+    const track = session.track;
+    const car = session.racers[0]!;
+    const start = track.spotAt(lane.from - 150, 0);
+    d.reset();
+    d.teleport(start.position.x, start.position.z, start.heading, 90 / 3.6);
+    const chase = track.spotAt(lane.from - 150 - 22, 0);
+    d.teleportCar(1, chase.position.x, chase.position.z, chase.heading, 90 / 3.6);
+    d.giveItem("mine");
+    let dropped = -1;
+    let dropAt = 0;
+    for (let t = 0; t < 20 && dropped < 0; t += DT) {
+      d.advance(DT);
+      d.teleportCar(1, ...(() => {
+        // the chaser keeps 22 m behind the bot on its line (no input of its own)
+        const near = track.nearest(car.position);
+        const sp = track.spotAt((near.progress * track.length - 22 + track.length) % track.length, near.lateral, 0);
+        return [sp.position.x, sp.position.z, sp.heading, car.speedKmh / 3.6] as [number, number, number, number];
+      })());
+      const m = session.hazards.list.find((h) => h.kind === "mine");
+      if (m) {
+        dropped = t;
+        dropAt = track.nearest(car.position).progress * track.length;
+      }
+    }
+    log(`  mine dropped after ${dropped.toFixed(2)} s at lap distance ${dropAt.toFixed(0)} (the ice lane starts at ${lane.from})`);
+    r.ok("the bot dropped the mine (a patient bot unloads it)", dropped >= 0);
+    const m = session.hazards.list.find((h) => h.kind === "mine");
+    r.ok("it lies on the ice lane", !!m && isIce(session.track, m.x, m.z));
+    void car;
   });
 
   /** Racer 0 shoots `item` at racer 1 parked on the ice 60 m ahead; runs until the first hole entry appears. */

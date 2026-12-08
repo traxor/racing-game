@@ -56,7 +56,7 @@ import type { Weapon } from "../weapons/Weapon";
 import { CheckpointGates } from "./CheckpointGates";
 import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
-import { HZ_BARRIER, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
+import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
 import type { HazardInput } from "../ai/Perception";
 import { GroundHazards } from "./GroundHazards";
 import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
@@ -1276,6 +1276,25 @@ export class RaceSession implements GameContext {
       hz.vz = 0;
       hz.age = h.age;
       w.addHazard(hz, this.track);
+    }
+    if (this.iceHoles) {
+      // live holes (cracking, open, freezing) are hard obstacles with a safety margin
+      const tick = this.tickCount;
+      for (const h of this.iceHoles.list) {
+        if (!holeLive(h, tick)) continue;
+        hz.id = HOLE_HAZARD_ID + h.id;
+        hz.kind = HZ_HOLE;
+        hz.owner = h.owner;
+        hz.x = h.x;
+        hz.y = this.track.heightAt(h.x, h.z);
+        hz.z = h.z;
+        hz.yaw = 0;
+        hz.halfAlong = hz.halfAcross = h.r0 + TUNING.ai.hazards.holeMarginM;
+        hz.vx = 0;
+        hz.vz = 0;
+        hz.age = holeAge(h, tick);
+        w.addHazard(hz, this.track);
+      }
     }
     const B = TUNING.weapons.barrier;
     for (const b of this.barriers) {

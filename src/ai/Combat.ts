@@ -603,6 +603,24 @@ export class Combat {
     return false;
   }
 
+  /**
+   * Is an ice lane (a frozen map's ploughed road: a blast there makes a hole) ahead within `deployIceWaitM` but the bot not on
+   * it yet? False on the ice itself and on maps without one.
+   */
+  private static iceLaneSoon(track: TrackLayout, idx: number): boolean {
+    const wait = TUNING.ai.combat.deployIceWaitM;
+    const L = track.length;
+    const h = L / racingLine(track).n;
+    const sMe = idx * h;
+    const onIce = (s: number): boolean => {
+      const sp = track.spotAt((((s % L) + L) % L), 0, 0);
+      return track.onIceLane(sp.position.x, sp.position.z);
+    };
+    if (onIce(sMe)) return !onIce(sMe - 12); // the drop point lies a few metres behind the car: wait until it is on the ice too
+    for (let a = 40; a <= wait; a += 40) if (onIce(sMe + a)) return true;
+    return false;
+  }
+
   /** Rear deployables (Secondary): drop one behind a chaser at a sensible place (see the file header). */
   private deployItem(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic): void {
     const rear = car.loadout.rear;
@@ -652,6 +670,9 @@ export class Combat {
     const corner = Combat.nearCorner(track, idx, C.deployCornerM);
     const narrow = track.halfWidthAt(idx) <= C.deployNarrowHalfM;
     const straight = Math.abs(mem.steer) < C.straightSteer && !corner;
+    // a mine dropped on an ice lane also breaks the ice (a hole behind the bot): hold it for an ice lane that starts soon
+    const iceSoon = id === "mine" && Combat.iceLaneSoon(track, mem.lineIndex);
+    if (iceSoon && !unload) return; // patience does not apply: the lane is a few seconds away
     const good = id === "mine" || (id === "barrier" ? straight : corner || narrow);
     const patient = this.deploySeen >= this.patience + this.delay;
     if (!(good || patient || unload)) return;

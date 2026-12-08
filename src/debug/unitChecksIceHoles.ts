@@ -2,6 +2,8 @@
 // fast-forward), the shader packing, the sink rule, the hazards a hole removes and the wire tuple validation. The drive
 // tests live in `ice: hole` (src/debug/iceHoleScenarios.ts) and `weapons:`.
 import { TUNING } from "../config/tuning";
+import { HazardAwareness, hash01 } from "../ai/HazardAwareness";
+import type { BotSkill } from "../ai/types";
 import { isNetHole } from "../net/protocol";
 import {
   freezeSeconds,
@@ -171,6 +173,22 @@ function hazardsInHole(r: UnitRecorder): void {
   r.eq("nothing in the disc, nothing removed", g.removeInDisc(100, 100, 3), 0);
 }
 
+function awareness(r: UnitRecorder): void {
+  const H = TUNING.ai.hazards;
+  const dt = TUNING.sim.fixedDt;
+  const easy = { aggression: 0 } as BotSkill;
+  // find a hazard id an easy bot would miss, then check a conspicuous hole with that id is seen
+  let missed = -1;
+  for (let id = 1; id < 200 && missed < 0; id++) if (hash01(id, 3) < H.missChance[0]!) missed = id;
+  r.ok("found an id the easy bot misses", missed > 0);
+  const a = new HazardAwareness(3);
+  a.knows(missed, -1, 30, 0, easy, 10, dt);
+  r.ok("an ordinary missed hazard is not seen at 30 m", !a.knows(missed, -1, 30, 5000, easy, 10, dt));
+  const b = new HazardAwareness(3);
+  b.knows(missed, -1, 30, 0, easy, 10, dt, true);
+  r.ok("a conspicuous one (a hole) is seen after the reaction time", b.knows(missed, -1, 30, 5000, easy, 10, dt, true));
+}
+
 function wire(r: UnitRecorder): void {
   const ok = [1, 10, -5, 3.5, 120, 9, 2, -1];
   r.ok("NetHole: a well-formed tuple passes", isNetHole(ok));
@@ -186,6 +204,7 @@ export function iceHoleSuites(): UnitSuite[] {
     { name: "unit: ice hole shader packing and looks", run: packing },
     { name: "unit: ice sink rule", run: sinkRule },
     { name: "unit: ice hole removes hazards", run: hazardsInHole },
+    { name: "unit: ice hole awareness (bots see an open hole)", run: awareness },
     { name: "unit: ice hole wire tuple", run: wire },
   ];
 }

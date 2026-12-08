@@ -1017,6 +1017,7 @@ export const TUNING = {
       deployBarrierMinSpeedMs: 10, // m/s: the chaser's speed is taken as at least this for that time
       deployHoldCapS: 20, // s: a bot that is not the leader unloads a deployable at a racer within deployFarM after this long
       deployFarM: 70, // m
+      deployIceWaitM: 200, // m: a bot holding a mine waits for an ice lane that starts within this distance (a mine on ice makes a hole)
     },
     // What a bot has seen lying on the road (ai/HazardAwareness): it avoids the hazards it knows through the Tactics' avoid offset.
     hazards: {
@@ -1025,6 +1026,7 @@ export const TUNING = {
       missChance: [0.35, 0], // chance (a seeded hash of bot and hazard, no RNG) that a bot does not see a hazard before closeNoticeM, at aggression 0 and 1
       closeNoticeM: 8, // m: a hazard that was missed is seen at this distance (too late to steer round)
       passedM: 12, // m: a hazard this far behind is forgotten
+      holeMarginM: 1.5, // m: a live ice hole (cracking, open or freezing) counts as a stopped obstacle this much wider than its radius
     },
     // Jump ramps (src/ai/Ramps.ts, docs/AI.md "Ramps"): the line and the traffic lanes keep clear of a ramp the line does
     // not go over; a bot that wants the air box may take the ramp on purpose.
