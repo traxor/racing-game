@@ -82,14 +82,15 @@ export function installPerfCounters(scene: Scene): PerfCounters {
     })
     .catch(() => undefined);
 
-  // shader compiles: engine.createEffect returns the cached Effect on a hit, so a first sighting of an object is a compile
-  const seen = new WeakSet<object>();
-  for (const e of Object.values(engine._compiledEffects ?? {})) if (e && typeof e === "object") seen.add(e);
+  // shader compiles: a call that adds a key (base name + defines) to the engine's effect cache. Counting first
+  // sightings of Effect objects over-counts: effects released and re-created under the same key, or created during
+  // the warm-up but first requested by a material after raceReady, are not compiles of a new variant.
+  const cacheKeys = (): number => Object.keys(engine._compiledEffects ?? {}).length;
   const origCreate = engine.createEffect;
   engine.createEffect = function (this: unknown, ...a: unknown[]): unknown {
+    const before = cacheKeys();
     const eff = origCreate.apply(engine, a);
-    if (eff && typeof eff === "object" && !seen.has(eff)) {
-      seen.add(eff);
+    if (cacheKeys() > before) {
       compiles++;
       if (compileNames.length < NAME_CAP) {
         const base = a[0] as string | { vertex?: string; fragment?: string } | undefined;
