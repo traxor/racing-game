@@ -10,6 +10,10 @@ import {
   longitudinalModel,
   predictedLapTime,
   speedProfile,
+  GRIP_BAND,
+  FEAR_BAND,
+  ProfileSlot,
+  profileKey,
 } from "../ai/SpeedProfile";
 import { TUNING } from "../config/tuning";
 import { hazardGrid } from "../ai/Hazards";
@@ -305,14 +309,32 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
   for (const cls of CAR_CLASSES) {
     const spec = resolveCarSpec(cls);
     const model = longitudinalModel(spec);
-    const aLat = Math.round(TUNING.ai.classGrip[cls] * factor * 100) / 100; // the profile's own rounding
+    // on a grid point the cached profile is the exact computation, so the physical constraints below hold exactly
+    const aLat = Math.round((TUNING.ai.classGrip[cls] * factor) / GRIP_BAND) * GRIP_BAND;
     const prof = speedProfile(line, spec, aLat);
-    r.same(`${mapId} ${cls}: cached per (line, class, aLat)`, speedProfile(line, spec, aLat + 0.001), prof);
     r.eq(
-      `${mapId} ${cls}: a fresh computation is identical`,
+      `${mapId} ${cls}: on a grid point the profile is the exact computation`,
       Array.from(computeSpeedProfile(line, spec, aLat)),
       Array.from(prof),
     );
+    r.same(`${mapId} ${cls}: the grid profile is cached`, speedProfile(line, spec, aLat), prof);
+    // between grid points: the bilinear blend of the cached profiles, within 1% of a fresh exact computation (and not above
+    // it: the corner speed is concave in the budget, so the chord lies below), the same through a slot and reused by it
+    const aBlend = Math.round((aLat + 0.37) * 100) / 100;
+    const blend = speedProfile(line, spec, aBlend);
+    const slot = new ProfileSlot();
+    const viaSlot = speedProfile(line, spec, aBlend, 0, slot);
+    r.eq(`${mapId} ${cls}: a slot gives the same blend`, Array.from(viaSlot), Array.from(blend));
+    r.same(`${mapId} ${cls}: a slot reuses its array while the request is unchanged`, speedProfile(line, spec, aBlend, 0, slot), viaSlot);
+    const exact = computeSpeedProfile(line, spec, aBlend);
+    let worstDiff = 0;
+    let above = 0;
+    for (let i = 0; i < blend.length; i++) {
+      worstDiff = Math.max(worstDiff, Math.abs(blend[i]! - exact[i]!) / exact[i]!);
+      above = Math.max(above, blend[i]! - exact[i]!);
+    }
+    r.range(`${mapId} ${cls}: blended vs exact profile, worst relative difference`, worstDiff, 0, 0.01);
+    r.range(`${mapId} ${cls}: blended profile above the exact one (m/s)`, above, -Infinity, 0.02);
     let finite = true;
     let top = 0;
     let worstAcc = -Infinity;
@@ -355,6 +377,19 @@ export function aiLineSuites(): UnitSuite[] {
           apexChecks(r, id, track, lineWithoutDummies(track));
           rampChecks(r, id, track);
         });
+      },
+    },
+    {
+      name: "unit: ai profile keys",
+      run: (r: UnitRecorder) => {
+        r.eq("profileKey: equal inside the 0.01 rounding", profileKey(18.101, 0.8004), profileKey(18.1, 0.8));
+        r.ok("profileKey: 0.01 of grip apart is another key", profileKey(18.1, 0.8) !== profileKey(18.11, 0.8));
+        r.ok("profileKey: 0.01 of fear apart is another key", profileKey(18.1, 0.8) !== profileKey(18.1, 0.81));
+        r.eq("profileKey: fear clamps to 0..1", profileKey(18.1, 1.7), profileKey(18.1, 1));
+        const keys = new Set<number>();
+        for (let a = 800; a <= 2400; a += 5) for (let f = 0; f <= 100; f += 5) keys.add(profileKey(a / 100, f / 100));
+        r.eq("profileKey: every (grip, fear) pair has its own key", keys.size, 321 * 21);
+        r.ok("the grids are coarser than the request rounding", GRIP_BAND > 0.01 && FEAR_BAND > 0.01);
       },
     },
     {

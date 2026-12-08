@@ -41,13 +41,15 @@ import type { ControlMemory } from "./Controller";
 import { cornersOf, delayTicks } from "./HumanModel";
 import type { Traffic } from "./Perception";
 import { racingLine } from "./RacingLine";
-import { longitudinalModel, speedProfile } from "./SpeedProfile";
+import { longitudinalModel, profileKey, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
 import { GAP_ABORT_M, GAP_MIN_LIP, rampPlan } from "./Ramps";
 import type { BotRaceView, BotSkill } from "./types";
 
 const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1]! - pair[0]!) * t;
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
+/** A distance along the lap folded into -L/2..L/2. */
+const wrapLap = (d: number, L: number): number => d - L * Math.round(d / L);
 
 /** Where a box or pad sits relative to the racing line (per track). */
 interface Spot {
@@ -166,6 +168,11 @@ export class Combat {
   private itemWant = 0; // box / pad offset (m), the target smoothed
   private weave = 0; // dodge offset (m)
   private padOk: Uint8Array | null = null;
+  // scratch of the nearest wanted box / pad search (`consider`), per tick
+  private pickBest = 0;
+  private pickAhead = 0;
+  private pickLat = 0;
+  private pickLineHere = 0;
   private rampDecided = -1; // the ramp decided on in this approach (-1 none)
   private rampApproaches = 0; // decisions made so far (varies the seeded draw from lap to lap)
   private rampAbs = 0; // absolute lateral target (m from the centreline) while lining up for a ramp
@@ -173,13 +180,16 @@ export class Combat {
   private rampVPlan = 0; // the line speed at the lip when the take was decided (m/s)
   private vLip: Float64Array | null = null; // per ramp: the bot's own line speed at the lip (m/s), cached per track
   private vLipFor: TrackLayout | null = null;
+  private vLipKey = -1; // the profile band the cached vLip / padOk / boostClear were computed for
   private readonly brakeDecel: number;
   private readonly lon: LongitudinalModel;
   private padFor: TrackLayout | null = null;
+  private padKey = -1;
   private boostPress = false; // the Boost item is being burned this tick (Secondary held)
   private boostRush = 0; // ticks left of the burn-regardless window after a respawn / recovery
   private boostClear: Uint8Array | null = null; // per waypoint: 1 = no braking zone within boostClearM ahead
   private boostClearFor: TrackLayout | null = null;
+  private boostKey = -1;
   private delay: number;
   private patience: number;
   private readonly spec;
@@ -201,9 +211,8 @@ export class Combat {
     this.skill = skill;
     this.delay = delayTicks(skill.reactionMs, dt);
     this.patience = Math.round(skill.itemPatienceS / dt);
-    this.padFor = null;
-    this.vLipFor = null;
-    this.boostClearFor = null;
+    // the per-track caches (padOk, vLip, boostClear) are keyed on the profile band of the new skill: still valid when
+    // it is the same one (primed at load), recomputed when not
   }
 
   reset(skill: BotSkill, dt: number): void {
@@ -374,6 +383,9 @@ export class Combat {
     return !t.wrecked && t.role !== "dummy";
   }
 
+  /** `shootable` negated, as a stable function (the gatling's skip predicate: no closure per tick). */
+  private static readonly notShootable = (t: Car): boolean => !Combat.shootable(t);
+
   /** Presses Primary (Look back too when `back`): the item is used on the first tick of the press. */
   private press1(item: string, target: Car | null, traffic: Traffic, back = false): void {
     const idx = target ? traffic.world.cars.indexOf(target) : -1;
@@ -454,10 +466,10 @@ export class Combat {
     const aggr = this.skill.aggression;
     const world = traffic.world;
     const item = car.loadout.roof!;
-    const los = world.los ? (o: Car, t: Car): boolean => world.los!(o, t) : undefined;
+    const los = world.los ?? undefined;
     // while holding, anything the gun reaches counts; to open fire the car must be inside the bot's own range
     const range = this.gunHold ? G.range : Math.min(G.range, lerp2(C.gatlingRangeM, aggr));
-    const target = gatlingTarget(car, world.cars, "front", range, G.coneDeg, los, (t) => !Combat.shootable(t));
+    const target = gatlingTarget(car, world.cars, "front", range, G.coneDeg, los, Combat.notShootable);
     const hot = car.gun.locked || item.heat >= C.gatlingHeatStop;
     if (hot) {
       this.gunHold = false;
@@ -543,9 +555,30 @@ export class Combat {
     }
   }
 
+  /**
+   * One candidate of the nearest wanted box or pad search (scratch in `pick*`). Spots within C.rowTieM along the road are one
+   * row (MapDefinition.itemRows): of those, the box nearest to where the bot already steers wins, so it takes the cheapest
+   * box of a row and keeps that choice instead of flipping sides.
+   */
+  private consider(sp: Spot, ahead: number, detourMax: number): void {
+    const C = TUNING.ai.combat;
+    if (ahead < -C.passedM - sp.half || ahead > C.boxRangeM) return;
+    if (sp.detour > detourMax || !sp.onRoad) return;
+    const lineHere = this.pickLineHere;
+    const lat = Math.abs(sp.lat - lineHere - this.itemTarget);
+    if (ahead > this.pickAhead + C.rowTieM) return;
+    if (ahead > this.pickAhead - C.rowTieM && lat >= this.pickLat) return;
+    this.pickAhead = ahead;
+    this.pickLat = lat;
+    // blended in from the edge of the range to `fullM` before the spot; the offset is then the spot's lateral minus the line's
+    const frac = clamp((C.boxRangeM - ahead) / (C.boxRangeM - C.fullM), 0, 1);
+    this.pickBest = frac * (sp.lat - lineHere);
+  }
+
   /** Per waypoint: 1 = the bot's own speed profile has no big drop (braking zone) within boostClearM ahead. Cached per track and skill. */
   private boostClearMap(track: TrackLayout, aLatBase: number): Uint8Array {
-    if (this.boostClear && this.boostClearFor === track) return this.boostClear;
+    const key = profileKey(aLatBase, this.skill.highSpeedFear);
+    if (this.boostClear && this.boostClearFor === track && this.boostKey === key) return this.boostClear;
     const C = TUNING.ai.combat;
     const line = racingLine(track);
     const prof = speedProfile(line, this.spec, aLatBase, this.skill.highSpeedFear);
@@ -569,6 +602,7 @@ export class Combat {
     }
     this.boostClear = clear;
     this.boostClearFor = track;
+    this.boostKey = key;
     return clear;
   }
 
@@ -706,31 +740,19 @@ export class Combat {
     const lookIdx = (mem.lineIndex + Math.round(clamp(Math.max(car.forwardSpeed, 0) * 0.4, 8, 40) / h)) % line.n;
     const lineHere = line.offset[lookIdx]!;
     // the nearest wanted box or pad ahead
-    let best = 0;
-    let bestAhead = Infinity;
-    let bestLat = Infinity;
+    this.pickBest = 0;
+    this.pickAhead = Infinity;
+    this.pickLat = Infinity;
+    this.pickLineHere = lineHere;
     // Spots within C.rowTieM along the road are one row (MapDefinition.itemRows): of those, the box nearest to where the
     // bot already steers wins, so it takes the cheapest box of a row and keeps that choice instead of flipping sides.
-    const consider = (sp: Spot, ahead: number, detourMax: number): void => {
-      if (ahead < -C.passedM - sp.half || ahead > C.boxRangeM) return;
-      if (sp.detour > detourMax || !sp.onRoad) return;
-      const lat = Math.abs(sp.lat - lineHere - this.itemTarget);
-      if (ahead > bestAhead + C.rowTieM) return;
-      if (ahead > bestAhead - C.rowTieM && lat >= bestLat) return;
-      bestAhead = ahead;
-      bestLat = lat;
-      // blended in from the edge of the range to `fullM` before the spot; the offset is then the spot's lateral minus the line's
-      const frac = clamp((C.boxRangeM - ahead) / (C.boxRangeM - C.fullM), 0, 1);
-      best = frac * (sp.lat - lineHere);
-    };
-    const wrap = (d: number): number => d - L * Math.round(d / L);
     if (boxValue > 0) {
       const detour = lerp2(C.boxDetourM, aggr) * boxValue;
       for (let i = 0; i < spots.boxes.length; i++) {
         const sp = spots.boxes[i]!;
         // an air box hangs over a ramp: only the ramp reaches it (rampOffset), never a detour from the side
         if (world.pickupActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.air >= 0) continue;
-        consider(sp, wrap(sp.s - sMe), detour);
+        this.consider(sp, wrapLap(sp.s - sMe, L), detour);
       }
     }
     // repair kits (docs/AI.md "Repair kits"): wanted when the car is hurt, the detour grows with the damage; the leader only
@@ -742,7 +764,7 @@ export class Combat {
       for (let i = 0; i < spots.kits.length; i++) {
         const sp = spots.kits[i]!;
         if (world.repairActive[i] !== 1 || sp.kappa > C.boxCurvature) continue;
-        consider(sp, wrap(sp.s - sMe), kitDetour);
+        this.consider(sp, wrapLap(sp.s - sMe, L), kitDetour);
       }
     }
     const padOk = this.padsOk(track, spots, aLatBase);
@@ -750,7 +772,7 @@ export class Combat {
     for (let i = 0; i < spots.pads.length; i++) {
       if (padOk[i] !== 1) continue;
       const sp = spots.pads[i]!;
-      consider(sp, wrap(sp.s - sMe), padDetour);
+      this.consider(sp, wrapLap(sp.s - sMe, L), padDetour);
     }
     // The wanted offset steps (another spot becomes the nearest; the line's offset steps from waypoint to waypoint), and
     // a steering that follows steps chatters: so the target is rate limited (lateral m/s, as Tactics does), then smoothed.
@@ -761,7 +783,7 @@ export class Combat {
       // at rampAbs itself; this keeps the Tactics' path checks and the Recovery's off-line test consistent)
       this.itemTarget = this.itemWant = this.rampAbs - line.offset[mem.lineIndex]!;
     } else {
-      this.itemTarget += clamp(best - this.itemTarget, -maxMove, maxMove);
+      this.itemTarget += clamp(this.pickBest - this.itemTarget, -maxMove, maxMove);
       this.itemWant += (this.itemTarget - this.itemWant) * (1 - Math.exp(-dt / C.offsetSmoothS));
     }
 
@@ -810,12 +832,11 @@ export class Combat {
     const L = track.length;
     const h = L / line.n;
     const sMe = mem.lineIndex * h;
-    const wrap = (d: number): number => d - L * Math.round(d / L);
     const v = Math.max(car.forwardSpeed, 0);
     const design = TUNING.ramps.designSpeed;
     for (const r of plan.ramps) {
       if (r.airBox < 0 || r.side === 0) continue; // a ramp the line goes over needs no decision
-      const ahead = wrap(r.lip - sMe);
+      const ahead = wrapLap(r.lip - sMe, L);
       if (this.rampTake === r.index) {
         // held through the flight to the end of the landing zone; the offset then returns to the line at the item rate
         const done = Math.max((spotsOf(track).boxes[r.airBox]?.s ?? r.lip) - r.lip + TUNING.ai.combat.passedM, r.landTo - r.lip);
@@ -906,19 +927,30 @@ export class Combat {
 
   /** The bot's own line speed (its speed profile) at the lip of ramp `k`, cached per track and skill. */
   private lipSpeed(track: TrackLayout, k: number, aLatBase: number): number {
-    if (!this.vLip || this.vLipFor !== track) {
+    const key = profileKey(aLatBase, this.skill.highSpeedFear);
+    if (!this.vLip || this.vLipFor !== track || this.vLipKey !== key) {
       const line = racingLine(track);
       const prof = speedProfile(line, this.spec, aLatBase, this.skill.highSpeedFear);
       const h = track.length / line.n;
       this.vLip = new Float64Array(rampPlan(track).ramps.map((r) => prof[Math.round(r.lip / h) % line.n]!));
       this.vLipFor = track;
+      this.vLipKey = key;
     }
     return this.vLip[k] ?? 0;
   }
 
+  /** Builds the per-track caches the first ticks would (item spots, boost / pad / ramp-lip maps), at load. */
+  prime(track: TrackLayout, aLatBase: number): void {
+    const spots = spotsOf(track);
+    this.boostClearMap(track, aLatBase);
+    this.padsOk(track, spots, aLatBase);
+    this.lipSpeed(track, 0, aLatBase);
+  }
+
   /** Per pad: 1 = worth taking for this bot (no big braking zone just after it, by the bot's own speed profile). */
   private padsOk(track: TrackLayout, spots: ItemSpots, aLatBase: number): Uint8Array {
-    if (this.padOk && this.padFor === track) return this.padOk;
+    const key = profileKey(aLatBase, this.skill.highSpeedFear);
+    if (this.padOk && this.padFor === track && this.padKey === key) return this.padOk;
     const C = TUNING.ai.combat;
     const line = racingLine(track);
     const prof = speedProfile(line, this.spec, aLatBase, this.skill.highSpeedFear);
@@ -942,6 +974,7 @@ export class Combat {
     });
     this.padOk = ok;
     this.padFor = track;
+    this.padKey = key;
     return ok;
   }
 }

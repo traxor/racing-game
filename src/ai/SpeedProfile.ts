@@ -110,28 +110,138 @@ function cornerSpeed(k: number, aLat: number, fear: number, topSpeed: number): n
   return lo;
 }
 
-const profiles = new WeakMap<RacingLine, Map<string, Float64Array>>();
+/** Step (m/s^2) of the cornering-budget grid the cached profiles are computed on (about 2% of a class's grip). */
+export const GRIP_BAND = 1;
+/** Step of the high-speed fear grid. */
+export const FEAR_BAND = 0.1;
+const FEAR_LEVELS = Math.round(1 / FEAR_BAND) + 2;
+
+const round2 = (x: number): number => Math.round(x * 100) / 100;
+
+/** One number naming a profile request (aLat and fear rounded to 0.01): equal keys give the same profile. */
+export const profileKey = (aLat: number, fear: number): number =>
+  Math.round(aLat * 100) * 128 + Math.round(Math.min(1, Math.max(0, fear)) * 100);
+
+interface ClassProfiles {
+  curve: number;
+  onset: number;
+  /** Grid profiles by gridIndex * FEAR_LEVELS + fearIndex (a number, no string key). Bounded by the grid. */
+  readonly grid: Map<number, Float64Array>;
+}
+
+const profiles = new WeakMap<RacingLine, Map<string, ClassProfiles>>();
+
+function classProfiles(line: RacingLine, spec: CarSpec): ClassProfiles {
+  let perLine = profiles.get(line);
+  if (!perLine) {
+    perLine = new Map<string, ClassProfiles>();
+    profiles.set(line, perLine);
+  }
+  let cp = perLine.get(spec.classId);
+  const C = TUNING.ai.control;
+  if (!cp || cp.curve !== C.fearCurve || cp.onset !== C.fearOnset) {
+    cp = { curve: C.fearCurve, onset: C.fearOnset, grid: new Map() };
+    perLine.set(spec.classId, cp);
+  }
+  return cp;
+}
+
+/** The profile at grid point (i, j): grip i * GRIP_BAND, fear j * FEAR_BAND, computed on first use (or primed at load). */
+function gridProfile(line: RacingLine, spec: CarSpec, cp: ClassProfiles, i: number, j: number): Float64Array {
+  const key = i * FEAR_LEVELS + j;
+  let prof = cp.grid.get(key);
+  if (!prof) {
+    prof = computeSpeedProfile(line, spec, i * GRIP_BAND, j * FEAR_BAND);
+    cp.grid.set(key, prof);
+  }
+  return prof;
+}
+
+/**
+ * The grid points a request for cornering budgets `aLo..aHi` and `fear` reads: computes (and caches) them now. Loading
+ * calls this for every bot so the first ticks find them (ai/prime.ts); yields after each profile.
+ */
+export function* primeProfileGrid(
+  line: RacingLine,
+  spec: CarSpec,
+  aLo: number,
+  aHi: number,
+  fear: number,
+): Generator<undefined> {
+  const cp = classProfiles(line, spec);
+  const i0 = Math.floor(round2(aLo) / GRIP_BAND);
+  const i1 = Math.ceil(round2(aHi) / GRIP_BAND);
+  const f = round2(Math.min(1, Math.max(0, fear))) / FEAR_BAND;
+  const j0 = Math.floor(f);
+  const j1 = Math.ceil(f);
+  for (let i = i1; i >= i0; i--) {
+    for (let j = j0; j <= j1; j++) {
+      gridProfile(line, spec, cp, i, j);
+      yield;
+    }
+  }
+}
+
+/** A bot's own blended profile (see speedProfile): reused while the request is unchanged. */
+export class ProfileSlot {
+  line: RacingLine | null = null;
+  spec: CarSpec | null = null;
+  key = -1;
+  data: Float64Array | null = null;
+}
 
 /**
  * Target speed (m/s) at each waypoint of the line for a car of `spec` that corners at `aLat` m/s^2 (already scaled by
- * skill) and loses `fear` of it at top speed (see cornerBudget): cached per (line, class, aLat rounded to 0.01, fear
- * rounded to 0.01).
+ * skill) and loses `fear` of it at top speed (see cornerBudget), both rounded to 0.01. Only the profiles on a coarse grid
+ * (`GRIP_BAND` x `FEAR_BAND`) are ever computed, one per (line, class, grid point), cached and bounded by the grid;
+ * the request is the bilinear blend of the (up to four) surrounding ones, so bots keep their own small grip and fear
+ * differences (the smooth profile varies by well under 0.1% over a band). On a grid point it is the profile itself.
+ * With a `slot` the blend is written into the slot's array and reused until the request changes (no allocation per
+ * tick); without one a fresh array is returned (the callers that cache the result).
  */
-export function speedProfile(line: RacingLine, spec: CarSpec, aLat: number, fear = 0): Float64Array {
-  const a = Math.round(aLat * 100) / 100;
-  const f = Math.round(fear * 100) / 100;
-  const key = `${spec.classId}|${a}|${f}|${TUNING.ai.control.fearCurve}|${TUNING.ai.control.fearOnset}`;
-  let perLine = profiles.get(line);
-  if (!perLine) {
-    perLine = new Map<string, Float64Array>();
-    profiles.set(line, perLine);
+export function speedProfile(
+  line: RacingLine,
+  spec: CarSpec,
+  aLat: number,
+  fear = 0,
+  slot?: ProfileSlot,
+): Float64Array {
+  const a = round2(aLat);
+  const f = round2(Math.min(1, Math.max(0, fear)));
+  const key = profileKey(a, f);
+  if (slot && slot.data && slot.key === key && slot.line === line && slot.spec === spec) return slot.data;
+  const cp = classProfiles(line, spec);
+  const x = a / GRIP_BAND;
+  const y = f / FEAR_BAND;
+  const i = Math.floor(x);
+  const j = Math.floor(y);
+  const t = x - i;
+  const u = y - j;
+  const p00 = gridProfile(line, spec, cp, i, j);
+  let out: Float64Array;
+  if (t === 0 && u === 0) {
+    if (!slot) return p00;
+    out = slot.data && slot.data.length === p00.length ? slot.data : new Float64Array(p00.length);
+    out.set(p00);
+  } else {
+    const n = p00.length;
+    out = slot?.data && slot.data.length === n ? slot.data : new Float64Array(n);
+    const p10 = t > 0 ? gridProfile(line, spec, cp, i + 1, j) : p00;
+    const p01 = u > 0 ? gridProfile(line, spec, cp, i, j + 1) : p00;
+    const p11 = t > 0 && u > 0 ? gridProfile(line, spec, cp, i + 1, j + 1) : p00;
+    for (let k = 0; k < n; k++) {
+      const lo = p00[k]! + t * (p10[k]! - p00[k]!);
+      const hi = p01[k]! + t * (p11[k]! - p01[k]!);
+      out[k] = lo + u * (hi - lo);
+    }
   }
-  let prof = perLine.get(key);
-  if (!prof) {
-    prof = computeSpeedProfile(line, spec, a, f);
-    perLine.set(key, prof);
+  if (slot) {
+    slot.line = line;
+    slot.spec = spec;
+    slot.key = key;
+    slot.data = out;
   }
-  return prof;
+  return out;
 }
 
 /**

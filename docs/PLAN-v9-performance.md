@@ -174,6 +174,20 @@ Ordered by likely impact.
    - Bound the cache.
 
    Keep it deterministic. The `ai:` and `balance:` suites must stay green; retune if the bands shift pace.
+
+   *As built (WP1.3 + WP2.3, `ai/SpeedProfile.ts`, `ai/prime.ts`).* Measured before: a pinewood 8-bot pack race computed 323
+   profiles in 90 s of race (175 ms in total, ~1 ms each, one per new rounded `aLat`), 8 of them (148 ms) on the first tick
+   with the racing line; skyline 256 profiles. Now only a coarse grid is ever computed (`GRIP_BAND` 1 m/s^2 x `FEAR_BAND`
+   0.1, one profile per line, class and grid point; a numeric `Map` key, bounded by the grid) and `speedProfile` returns the
+   bilinear blend of the surrounding grid profiles (within 1% of the exact one, never above it; bots keep their own small
+   grip / fear differences: plain rounding to bands flattened them and flipped the pack-race jam metric). A bot's blend
+   lives in its `ControlMemory.profile` slot (no allocation per tick). Priming: `primeBotCaches(track, bots)` runs in the
+   session's load (the "cars" phase, sliced in the browser, `runSync` headless and on the server, which builds its race
+   through `RaceSession`): racing line, hazard grid, ramp plan, corners, wall limits, the grid profiles under every grip a
+   bot reaches undamaged (table grip down to `gripMin`) and each bot's `Combat.prime` (spots, boost-clear map, pad worth,
+   ramp lip speeds, keyed by the profile request so a skill reset keeps them). Result (measured with a 0.5 m/s^2 grid, the final 1.0 grid computes fewer): 48 grid profiles at load
+   (~30 ms), 10 later (damaged grip only), worst first-race tick 148 -> 12 ms; `perf:` bot cost max per tick 17.7 -> 0.5 ms. Per-tick closures removed in `Combat`
+   (box search) and `Tactics` (hazard prune).
 4. **Spread periodic work over frames instead of bunching it.**
    - `Scenery` visibility runs over all chunks every 8 frames. Change it to 1/8 of the chunks every frame
      (round-robin), and spread shadow-caster add and remove over frames (a queue with a per-frame limit).
