@@ -27,6 +27,9 @@ import type { RampFrame, RampGap } from "./rampFlight";
 import { Ramps } from "./Ramps";
 import { ObstacleColliders } from "./Obstacles";
 import { hashString, Terrain, terrainHeightsGen, terrainSampler } from "./Terrain";
+import { buildIceSheet, iceSheetCovers, iceSheetHeight } from "./IceSheet";
+import type { IceLaneFrame, IceSheetGrid } from "./IceSheet";
+import { IceSheetObjects } from "./IceSheetBuilder";
 import { TrackBuilder } from "./TrackBuilder";
 import type { TrackVisuals } from "./TrackBuilder";
 import type { Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
@@ -176,6 +179,9 @@ export class Track implements TrackLayout {
   private readonly spawnPlacement: TrackPlacement;
   private readonly builder: TrackBuilder;
   private obstacleColliders: ObstacleColliders | null = null;
+  /** Frozen lake (TerrainSpec.frozen): the ice sheet's heights and scene objects; null otherwise. */
+  readonly iceSheet: IceSheetGrid | null;
+  private iceSheetObjects: IceSheetObjects | null = null;
   private readonly rampObjects: Ramps;
   private deferredFill: { scene: Scene; obstacles: SolidObstacle[] } | null = null;
   private readonly hit = newHit();
@@ -217,9 +223,11 @@ export class Track implements TrackLayout {
       boundary: { contours: this.boundary, height: map.boundary.height ?? 8 },
       kerbStyle: map.city ? "curb" : "rumble",
       deferWalls: deferColliders,
+      surfaces: this.surfaces,
     });
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);
+    this.iceSheet = this.buildIceSheet(scene, map, opts);
 
     this.spawnPlacement = map.spawn;
     this.spawn = this.placement(map.spawn);
@@ -353,6 +361,11 @@ export class Track implements TrackLayout {
     const sp = this.spline;
     const n = sp.roadHits(x, z, sp.maxHalfWidth, this.hits);
     let best = this.terrain.terrainHeight(x, z);
+    if (this.iceSheet !== null) {
+      // the lake's ice sheet (flat at the water level, berms beside the ice lane); the shore terrain is the higher surface outside the outline
+      const ice = iceSheetHeight(this.iceSheet, x, z);
+      if (ice > best) best = ice;
+    }
     for (let q = 0; q < n; q++) {
       const h = this.hits[q]!;
       if (Math.abs(h.lateral) > h.hw) continue;
@@ -366,6 +379,18 @@ export class Track implements TrackLayout {
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
     return best;
+  }
+
+  /** Open water at (x, z): below the water level with no ice over it. A frozen lake is not open water (an ice hole is, docs/PLAN-v8-snow.md WP2b). */
+  isOpenWater(x: number, z: number): boolean {
+    const wl = this.terrain.spec.waterLevel;
+    if (wl === undefined || this.terrain.terrainHeight(x, z) >= wl) return false;
+    return !this.onIceSheet(x, z);
+  }
+
+  /** (x, z) is on the frozen lake's ice sheet (inside the lake outline). */
+  onIceSheet(x: number, z: number): boolean {
+    return this.iceSheet !== null && iceSheetCovers(this.iceSheet, x, z);
   }
 
   /** True when the road point (lap distance s, lateral) lies in a drawbridge deck gap (no deck: heightAt skips it). */
@@ -390,8 +415,29 @@ export class Track implements TrackLayout {
     this.obstacleColliders?.dispose();
     this.obstacleColliders = null;
     this.rampObjects.dispose();
+    this.iceSheetObjects?.dispose();
+    this.iceSheetObjects = null;
     this.builder.dispose();
     this.terrain.dispose();
+  }
+
+  /** The frozen lake's ice sheet: heights, and its Havok body / render mesh (sets `visuals.iceSheet`). */
+  private buildIceSheet(scene: Scene, map: MapDefinition, opts: TrackOptions): IceSheetGrid | null {
+    const frozen = map.terrain.frozen;
+    const wl = map.terrain.waterLevel;
+    if (!frozen || wl === undefined) return null;
+    const sp = this.spline;
+    const frames: IceLaneFrame[] = [];
+    for (let i = 0; i < sp.count; i++) {
+      if (surfaceAtDistance(this.surfaces, i * sp.ds, this.length) !== "ice") continue;
+      const f = sp.frame(i * sp.ds);
+      frames.push({ x: f.x, y: f.y, z: f.z, tx: f.tx, tz: f.tz, rx: f.rx, rz: f.rz, hw: f.hw });
+    }
+    const T = TUNING.track.build;
+    const grid = buildIceSheet(frozen, wl, frames, sp.ds, { cell: T.iceSheetCell, bermWidth: T.bermWidth, bermPeak: T.bermPeak });
+    this.iceSheetObjects = new IceSheetObjects(scene, grid, this.terrain.water, { lite: opts.lite, colliders: opts.colliders });
+    this.visuals.iceSheet = this.iceSheetObjects.mesh;
+    return grid;
   }
 
   surfaceAt(distance: number): RoadSurfaceKind {

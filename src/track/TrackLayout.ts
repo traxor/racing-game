@@ -111,6 +111,10 @@ export interface TrackLayout {
   /** 0 outside every tunnel, easing to 1 over TUNING.track.tunnel.portalRamp inside a portal (lighting, audio, camera,
    *  snow). */
   inTunnel(distance: number): number;
+  /** Open water at (x, z): below the water level with no ice over it (a frozen lake is not open water; an ice hole is). */
+  isOpenWater(x: number, z: number): boolean;
+  /** (x, z) is on a frozen lake's ice sheet. */
+  onIceSheet(x: number, z: number): boolean;
   /** Spot on the road surface at a placement (distance along the lap + lateral offset). */
   spotAt(distance: number, lateral: number, headingOffset?: number): Spot;
 }

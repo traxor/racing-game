@@ -33,6 +33,12 @@ export const TUNING = {
       bridgeClearance: 7, // m, terrain is at least this far below a bridge deck (mid-bridge)
       bridgeFlareLength: 30, // m: a flared bridge start (BridgeSpec.flare) closes in to the road edge over this distance
       kerbRadius: 120, // m, corners tighter than this get kerbs on the inside
+      iceFriction: 0.05, // Havok friction of the ice bodies (ice lane runs and the lake sheet): wrecks, barriers and car contacts slide
+      iceSheetCell: 1, // m, collider heightfield cell of the frozen lake's ice sheet
+      iceSheetRenderCell: 2, // m, render mesh cell of the ice sheet
+      bermWidth: 3, // m, snow berm beside the ice lane: from the lane edge to where it meets the sheet
+      bermPeak: 1, // m from the lane edge where the berm peaks
+      iceSheetWaterDrop: 0.08, // m, the water plane renders this far below the ice sheet top (waves must not poke through)
       barrierStep: 4, // frames (~m) per barrier collider box
     },
     // Road tunnels (MapDefinition.tunnels, docs/PLAN-v8-snow.md WP3). Defaults for TunnelSpec.
