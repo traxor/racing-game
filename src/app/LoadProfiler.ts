@@ -11,8 +11,9 @@ export const LOAD_PHASES = [
   { id: "track", label: "Laying the track", weight: 12 },
   { id: "cars", label: "Building cars", weight: 8 },
   { id: "materials", label: "Surfacing the road", weight: 14 },
-  { id: "scenery", label: "Planting scenery", weight: 28 },
+  { id: "scenery", label: "Planting scenery", weight: 25 },
   { id: "hud", label: "Setting up the HUD", weight: 5 },
+  { id: "audio", label: "Mixing sound", weight: 3 },
   { id: "warmup", label: "Compiling shaders", weight: 19 },
 ] as const;
 

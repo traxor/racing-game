@@ -29,6 +29,10 @@ import { SfxPlayer } from "./sfx/SfxPlayer";
 import type { LoopHandle } from "./sfx/SfxPlayer";
 import type { SfxCueId } from "./sfx/cues";
 import { EngineVoice, loadEngineWorklet } from "./engine/EngineVoice";
+import type { EngineVoiceUpdate } from "./engine/EngineVoice";
+import { EnginePool } from "./engine/EnginePool";
+import { raceCueList } from "./sfx/raceCues";
+import { yieldToMain } from "../core/slicing";
 import { engineProfileFor } from "./engine/profiles";
 import { AmbiencePlayer } from "./ambience/AmbiencePlayer";
 import { ambienceThemeForMap } from "./ambience/themes";
@@ -187,8 +191,18 @@ interface CarWatch {
 
 interface EngineEntry {
   voice: EngineVoice;
-  /** Fading out: disposed at `until`. */
+  /** Fading out: released to the pool (or disposed, for the view car's own voice) at `until`. */
   until: number;
+  pooled: boolean;
+}
+
+/** One motor loop per live projectile; `seen` is the frame stamp of the last update that listed it. */
+interface Motor {
+  loop: LoopHandle;
+  x: number;
+  y: number;
+  z: number;
+  seen: number;
 }
 
 const FADE_S = 0.25;
@@ -227,6 +241,38 @@ export class RaceAudio {
 
   private readonly engines = new Map<number, EngineEntry>();
   private readonly dying: EngineEntry[] = [];
+  /** Pre-built spatial voices (see `prepare`): re-profiled per car instead of created when a car enters the nearest three. */
+  private readonly pool: EnginePool;
+  private readonly cands: { id: number; d2: number }[] = [];
+  private readonly running: number[] = [];
+  private readonly engUpdate: EngineVoiceUpdate = {
+    rpm: 0,
+    load: 0,
+    throttle: 0,
+    shifting: false,
+    shiftDir: 0,
+    shiftSeq: 0,
+    onLimiter: false,
+    damage: 0,
+    running: true,
+  };
+  private readonly itemIds: [string | null, string | null, string | null] = [null, null, null];
+  private readonly tyreIn = {
+    speed: 0,
+    lateral: 0,
+    forward: 0,
+    throttle: 0,
+    braking: false,
+    drifting: false,
+    groundedShare: 0,
+    offRoadShare: 0,
+  };
+  private readonly tyreOut = { squeal: 0, scrub: 0, iceHiss: 0 };
+  private readonly rollOut = emptyRollLevels();
+  private readonly projVel = { x: 0, y: 0, z: 0 };
+  private frame = 0;
+  private prepared: { cues: number; rendered: number; renderMs: number; tunnelMs: number; totalMs: number } | null =
+    null;
   private pickT = 0;
   private readonly loops: CarLoops[] = [];
   private readonly watch: CarWatch[] = [];
@@ -235,7 +281,7 @@ export class RaceAudio {
 
   // projectiles
   private readonly projScratch: ProjectileView[] = [];
-  private readonly motors = new Map<object, { loop: LoopHandle; x: number; y: number; z: number }>();
+  private readonly motors = new Map<object, Motor>();
   private readonly warningLoop: LoopSlot;
   private readonly flareLoops: { h: LoopHandle; until: number }[] = [];
 
@@ -260,6 +306,10 @@ export class RaceAudio {
   ) {
     this.system = app.system;
     this.sfx = new SfxPlayer(this.system);
+    this.pool = new EnginePool(
+      (profile) => new EngineVoice(this.system.context, this.system.bus("engine"), profile, { spatial: true }),
+      (d) => (this.app.live.engineVoices += d),
+    );
     this.view = host.viewCar;
     this.racers = host.racers;
     this.viewIndex = this.racers.indexOf(this.view);
@@ -273,12 +323,50 @@ export class RaceAudio {
       this.watch.push(this.newWatch(this.racers[i]!));
     }
     app.live.raceViews++;
-    // render the common cues without blocking the load (a few ms per slice) and load the engine worklet
+    // the engine worklet loads now; the cues, the tunnel impulse and the engine voices are built by `prepare` (awaited by the load)
     void loadEngineWorklet(this.system.context).catch(() => undefined);
-    void this.sfx.preload(this.terrain === "alpine" ? [...PRELOAD, ...ALPINE_PRELOAD] : PRELOAD, { sliceMs: 5 });
     // the view car's engine exists from the start (silent until the race scene shows)
     this.addEngine(this.viewIndex, false);
     this.startAmbience();
+  }
+
+  /**
+   * Builds everything the race can need, sliced over the load (RaceSession awaits it before `raceReady`), so nothing
+   * renders or gets created on the main thread during the race:
+   *   - every cue the map can play (`raceCueList`: all weapons, repair, race flow, the map's surfaces and ice events),
+   *     rendered in ~8 ms slices (cached per AudioContext: later races on the same context cost nothing);
+   *   - the tunnel convolver and its impulse response on maps with tunnels;
+   *   - the spatial engine voices (3 active + 3 spares for the crossfades), parked until a car needs one.
+   * `onProgress` gets 0..1. Logs the CPU spent in one console.info.
+   */
+  async prepare(onProgress?: (fraction: number) => void): Promise<void> {
+    if (this.disposed || this.prepared) return;
+    const t0 = performance.now();
+    const map = this.host.map;
+    const cues = raceCueList({ terrain: this.terrain, frozen: !!map.terrain.frozen, iceLane: this.iceLane });
+    await loadEngineWorklet(this.system.context).catch(() => undefined);
+    if (this.disposed) return;
+    this.pool.warm(
+      MAX_OTHER_ENGINES * 2,
+      engineProfileFor(this.racers.find((c) => c !== this.view)?.spec.classId ?? this.view.spec.classId),
+    );
+    const r = await this.sfx.preload(cues, { sliceMs: PREPARE_SLICE_MS, onProgress: (f) => onProgress?.(f * 0.95) });
+    let tunnelMs = 0;
+    if (this.tunnels && !this.disposed) {
+      await yieldToMain();
+      tunnelMs = this.system.prepareTunnel();
+    }
+    onProgress?.(1);
+    this.prepared = {
+      cues: cues.length,
+      rendered: r.rendered,
+      renderMs: r.ms,
+      tunnelMs,
+      totalMs: performance.now() - t0,
+    };
+    console.info(
+      `[audio] prepared ${cues.length} cues (${r.rendered} buffers rendered, ${r.ms.toFixed(0)} ms CPU)${this.tunnels ? `, tunnel reverb ${tunnelMs.toFixed(0)} ms` : ""}, ${this.pool.size} engine voices, ${this.prepared.totalMs.toFixed(0)} ms wall`,
+    );
   }
 
   private newLoops(isView: boolean): CarLoops {
@@ -332,7 +420,8 @@ export class RaceAudio {
     const h = this.host;
     const map = h.map;
     // emitters from map data: fountains, canal polylines, the lake shore (water beside the road), neon along the street
-    for (const f of map.city?.fountains ?? []) amb.addEmitter("fountain", { x: f.x, y: h.heightAt(f.x, f.z) + 1, z: f.z });
+    for (const f of map.city?.fountains ?? [])
+      amb.addEmitter("fountain", { x: f.x, y: h.heightAt(f.x, f.z) + 1, z: f.z });
     for (const ch of map.terrain.channels ?? []) {
       let carry = 0;
       for (let i = 1; i < ch.points.length; i++) {
@@ -349,7 +438,8 @@ export class RaceAudio {
       }
     }
     const wl = map.terrain.waterLevel;
-    if (wl !== undefined && map.terrain.surface !== "city" && !(map.terrain.channels?.length)) this.lakeEmitters(amb, wl, lakeEmitterKind(!!map.terrain.frozen));
+    if (wl !== undefined && map.terrain.surface !== "city" && !map.terrain.channels?.length)
+      this.lakeEmitters(amb, wl, lakeEmitterKind(!!map.terrain.frozen));
     if (this.night) {
       const wp = h.waypoints;
       for (let i = 0, n = 0; i < wp.length && n < 6; i += Math.max(1, Math.floor(wp.length / 6)), n++) {
@@ -391,10 +481,20 @@ export class RaceAudio {
   private addEngine(idx: number, spatial: boolean): void {
     if (idx < 0 || this.engines.has(idx)) return;
     const car = this.racers[idx]!;
-    const voice = new EngineVoice(this.system.context, this.system.bus("engine"), engineProfileFor(car.spec.classId), { spatial });
+    const voice = new EngineVoice(this.system.context, this.system.bus("engine"), engineProfileFor(car.spec.classId), {
+      spatial,
+    });
     voice.setGain(0);
     this.app.live.engineVoices++;
-    this.engines.set(idx, { voice, until: 0 });
+    this.engines.set(idx, { voice, until: 0, pooled: false });
+  }
+
+  /** A spatial voice for another car, taken from the pool and re-profiled to the car's class (nothing is created). */
+  private addPooledEngine(idx: number): void {
+    if (idx < 0 || this.engines.has(idx)) return;
+    const car = this.racers[idx]!;
+    const voice = this.pool.acquire(engineProfileFor(car.spec.classId));
+    this.engines.set(idx, { voice, until: 0, pooled: true });
   }
 
   private removeEngine(idx: number): void {
@@ -407,19 +507,26 @@ export class RaceAudio {
   }
 
   private pickEngines(): void {
-    const cands: { id: number; d2: number }[] = [];
+    const cands = this.cands;
+    let n = 0;
     for (let i = 0; i < this.racers.length; i++) {
       if (i === this.viewIndex) continue;
       const c = this.racers[i]!;
       const dx = c.renderPosition.x - this.listenerPos.x;
       const dy = c.renderPosition.y - this.listenerPos.y;
       const dz = c.renderPosition.z - this.listenerPos.z;
-      cands.push({ id: i, d2: dx * dx + dy * dy + dz * dz });
+      const e = cands[n] ?? (cands[n] = { id: 0, d2: 0 });
+      e.id = i;
+      e.d2 = dx * dx + dy * dy + dz * dz;
+      n++;
     }
-    const running = [...this.engines.keys()].filter((i) => i !== this.viewIndex);
+    cands.length = n;
+    const running = this.running;
+    running.length = 0;
+    for (const i of this.engines.keys()) if (i !== this.viewIndex) running.push(i);
     const next = chooseEngines(running, cands, MAX_OTHER_ENGINES);
     for (const i of running) if (!next.includes(i)) this.removeEngine(i);
-    for (const i of next) this.addEngine(i, true);
+    for (const i of next) this.addPooledEngine(i);
     this.nearIds.clear();
     for (const i of next) this.nearIds.add(i);
   }
@@ -446,9 +553,13 @@ export class RaceAudio {
     }
     this.updateEngines();
     for (let i = this.dying.length - 1; i >= 0; i--) {
-      if (this.time >= this.dying[i]!.until) {
-        this.dying[i]!.voice.dispose();
-        this.app.live.engineVoices--;
+      const d = this.dying[i]!;
+      if (this.time >= d.until) {
+        if (d.pooled) this.pool.release(d.voice);
+        else {
+          d.voice.dispose();
+          this.app.live.engineVoices--;
+        }
         this.dying.splice(i, 1);
       }
     }
@@ -519,20 +630,25 @@ export class RaceAudio {
       const car = this.racers[idx]!;
       const isView = idx === this.viewIndex;
       const eng = car.damage[6] ?? 0; // DAMAGE_PARTS: fl fr rl rr front rear engine
-      e.voice.update({
-        rpm: car.rpm,
-        load: car.engineLoad,
-        throttle: car.throttle,
-        shifting: car.shifting,
-        shiftDir: car.shiftDir,
-        shiftSeq: car.shiftSeq,
-        onLimiter: car.onLimiter,
-        damage: clamp01(eng / 100),
-        running: !car.wrecked,
-        ...(isView
-          ? {}
-          : { position: car.renderPosition, velocity: car.renderVelocity, listenerPos: lp, listenerVel: lv }),
-      });
+      const u = this.engUpdate;
+      u.rpm = car.rpm;
+      u.load = car.engineLoad;
+      u.throttle = car.throttle;
+      u.shifting = car.shifting;
+      u.shiftDir = car.shiftDir;
+      u.shiftSeq = car.shiftSeq;
+      u.onLimiter = car.onLimiter;
+      u.damage = clamp01(eng / 100);
+      u.running = !car.wrecked;
+      if (isView) {
+        u.position = u.velocity = u.listenerPos = u.listenerVel = undefined;
+      } else {
+        u.position = car.renderPosition;
+        u.velocity = car.renderVelocity;
+        u.listenerPos = lp;
+        u.listenerVel = lv;
+      }
+      e.voice.update(u);
       e.voice.setGain(isView ? 1 : 0.8);
     }
   }
@@ -603,7 +719,10 @@ export class RaceAudio {
     w.waterWet = wet;
 
     // item pickups: a mount that gained an item
-    const ids: [string | null, string | null, string | null] = [car.loadout.roof?.id ?? null, car.loadout.front?.id ?? null, car.loadout.rear?.id ?? null];
+    const ids = this.itemIds;
+    ids[0] = car.loadout.roof?.id ?? null;
+    ids[1] = car.loadout.front?.id ?? null;
+    ids[2] = car.loadout.rear?.id ?? null;
     for (let s = 0; s < 3; s++) {
       const now = ids[s];
       if (now && now !== w.items[s]) this.itemPicked(car, now);
@@ -653,19 +772,16 @@ export class RaceAudio {
       road = w.road;
     }
     L.iceMix += (iceLaneTarget(road, off) - L.iceMix) * (1 - Math.exp(-6 * dt));
-    const tl = tyreLoopLevels(
-      {
-      speed,
-      lateral: car.lateralSpeed,
-      forward: car.forwardSpeed,
-      throttle: car.throttle,
-      braking: car.isBraking,
-      drifting: car.drifting,
-      groundedShare: grounded,
-      offRoadShare: off,
-      },
-      L.iceMix,
-    );
+    const ti = this.tyreIn;
+    ti.speed = speed;
+    ti.lateral = car.lateralSpeed;
+    ti.forward = car.forwardSpeed;
+    ti.throttle = car.throttle;
+    ti.braking = car.isBraking;
+    ti.drifting = car.drifting;
+    ti.groundedShare = grounded;
+    ti.offRoadShare = off;
+    const tl = tyreLoopLevels(ti, L.iceMix, this.tyreOut);
     L.squealL += (tl.squeal - L.squealL) * k;
     L.scrubL += (tl.scrub - L.scrubL) * k;
     L.iceHissL += (tl.iceHiss - L.iceHissL) * k;
@@ -673,7 +789,7 @@ export class RaceAudio {
     L.squeal.set(L.squealL * (isView ? 0.95 : 1), dt, p, 0.95 + 0.08 * L.squealL); // a slide's pitch hardly rises
     L.scrub.set(L.scrubL * mixView * 0.8, dt, p);
     L.iceHiss.set(L.iceHissL * (isView ? 0.9 : 1), dt, p, 0.95 + 0.1 * L.iceHissL);
-    const rl = rollLevels(speed, grounded, off, this.terrain, road);
+    const rl = rollLevels(speed, grounded, off, this.terrain, road, this.rollOut);
     for (const c of ROLL_CUES) {
       L.rollL[c] += (rl[c] - L.rollL[c]) * k;
       L.roll[c].set(L.rollL[c] * (isView ? 0.6 : 1), dt, p, 0.8 + 0.5 * clamp01(speed / 70));
@@ -760,32 +876,38 @@ export class RaceAudio {
     const list = this.projScratch;
     list.length = 0;
     this.host.projectiles(list);
-    const seen = new Set<object>();
+    const frame = ++this.frame;
     const lp = this.listenerPos;
+    const vel = this.projVel;
     for (const p of list) {
-      seen.add(p.key);
       let m = this.motors.get(p.key);
       if (!m) {
         this.projectileLaunched(p);
         if (p.kind === "hornet") {
-          m = { loop: INERT_LOOP, x: p.x, y: p.y, z: p.z }; // a swarm of six: only the launch sound
+          m = { loop: INERT_LOOP, x: p.x, y: p.y, z: p.z, seen: frame }; // a swarm of six: only the launch sound
         } else {
-          const loop = this.sfx.loop("missileMotor", { position: { x: p.x, y: p.y, z: p.z }, gain: p.kind === "dart" ? 0.7 : 1 });
-          m = { loop, x: p.x, y: p.y, z: p.z };
+          const loop = this.sfx.loop("missileMotor", {
+            position: { x: p.x, y: p.y, z: p.z },
+            gain: p.kind === "dart" ? 0.7 : 1,
+          });
+          m = { loop, x: p.x, y: p.y, z: p.z, seen: frame };
         }
         this.motors.set(p.key, m);
       }
       if (dt > 1e-4 && m.loop.active) {
-        const vel = { x: (p.x - m.x) / dt, y: (p.y - m.y) / dt, z: (p.z - m.z) / dt };
+        vel.x = (p.x - m.x) / dt;
+        vel.y = (p.y - m.y) / dt;
+        vel.z = (p.z - m.z) / dt;
         m.loop.setPosition(p);
         m.loop.setRate(dopplerRatio(lp, this.listenerVel, p, vel), 0.06);
       }
       m.x = p.x;
       m.y = p.y;
       m.z = p.z;
+      m.seen = frame;
     }
     for (const [key, m] of this.motors) {
-      if (seen.has(key)) continue;
+      if (m.seen === frame) continue;
       m.loop.stop(0.12);
       this.motors.delete(key);
     }
@@ -854,7 +976,8 @@ export class RaceAudio {
 
   deploy(_owner: Car | null, kind: string, at: Vec3Like): void {
     if (this.disposed) return;
-    const cue: SfxCueId = kind === "oil" ? "oilSplat" : kind === "spikes" ? "spikesDrop" : kind === "barrier" ? "barrierDrop" : "mineArm";
+    const cue: SfxCueId =
+      kind === "oil" ? "oilSplat" : kind === "spikes" ? "spikesDrop" : kind === "barrier" ? "barrierDrop" : "mineArm";
     this.sfx.play(cue, { position: { x: at.x, y: at.y, z: at.z } });
   }
 
@@ -871,7 +994,12 @@ export class RaceAudio {
     if (this.disposed) return;
     const at = { x, y, z };
     for (const step of iceEventPlan(kind, isViewCar)) {
-      this.sfx.play(step.cue, step.flat ? { gain: step.gain, delay: step.delay } : { position: { ...at }, gain: step.gain, delay: step.delay });
+      this.sfx.play(
+        step.cue,
+        step.flat
+          ? { gain: step.gain, delay: step.delay }
+          : { position: { ...at }, gain: step.gain, delay: step.delay },
+      );
     }
     const d = Math.hypot(x - this.listenerPos.x, y - this.listenerPos.y, z - this.listenerPos.z);
     if (kind === "sunk" && isViewCar) this.system.duckMusic(-6, 1.8);
@@ -881,7 +1009,11 @@ export class RaceAudio {
   flare(car: Car): void {
     if (this.disposed) return;
     this.playAt(car, "flareLaunch");
-    const back = { x: car.renderPosition.x - car.renderForward.x * 3, y: car.renderPosition.y + 0.5, z: car.renderPosition.z - car.renderForward.z * 3 };
+    const back = {
+      x: car.renderPosition.x - car.renderForward.x * 3,
+      y: car.renderPosition.y + 0.5,
+      z: car.renderPosition.z - car.renderForward.z * 3,
+    };
     const h = this.sfx.loop("flareFizz", car === this.view ? { gain: 0.8 } : { position: back, gain: 0.8 });
     this.flareLoops.push({ h, until: this.time + 2.2 });
     if (this.flareLoops.length > 4) this.flareLoops.shift()!.h.stop(0.2);
@@ -912,14 +1044,21 @@ export class RaceAudio {
         sfx.play("finalLap");
         this.app.finalLap();
         this.finalLapSent = true;
-      } else sfx.play(f.lastLap && f.lastLap.deltaToBest !== null && f.lastLap.deltaToBest < 0 ? "bestLap" : "lapComplete");
+      } else
+        sfx.play(f.lastLap && f.lastLap.deltaToBest !== null && f.lastLap.deltaToBest < 0 ? "bestLap" : "lapComplete");
     }
     if (f.lap === f.totalLaps - 1 && f.totalLaps > 1 && !this.finalLapSent && this.prevLap >= 0) {
       this.finalLapSent = true;
       this.app.finalLap();
     }
     this.prevLap = f.lap;
-    if (f.phase === "racing" && this.prevPosition > 0 && f.position !== this.prevPosition && t - this.lastPlaceT > 2 && t - this.phaseRacingAt > 3) {
+    if (
+      f.phase === "racing" &&
+      this.prevPosition > 0 &&
+      f.position !== this.prevPosition &&
+      t - this.lastPlaceT > 2 &&
+      t - this.phaseRacingAt > 3
+    ) {
       sfx.play(f.position < this.prevPosition ? "placeGained" : "placeLost");
       this.lastPlaceT = t;
     }
@@ -960,27 +1099,54 @@ export class RaceAudio {
 
   // ------------------------------------------------------------------ stats, teardown
 
-  stats(): { engines: number; loops: number; motors: number } {
+  stats(): {
+    engines: number;
+    loops: number;
+    motors: number;
+    enginePool: { size: number; idle: number; grown: number };
+    prepared: RaceAudio["prepared"];
+  } {
     let loops = 0;
     for (const L of this.loops) {
-      for (const s of [L.squeal, L.scrub, L.iceHiss, L.boost, L.wreck, L.flap, L.scrape, L.gatling, ...(L.wind ? [L.wind] : []), ...ROLL_CUES.map((c) => L.roll[c])]) if (s.running) loops++;
+      for (const s of [
+        L.squeal,
+        L.scrub,
+        L.iceHiss,
+        L.boost,
+        L.wreck,
+        L.flap,
+        L.scrape,
+        L.gatling,
+        ...(L.wind ? [L.wind] : []),
+        ...ROLL_CUES.map((c) => L.roll[c]),
+      ])
+        if (s.running) loops++;
     }
-    return { engines: this.engines.size + this.dying.length, loops, motors: this.motors.size };
+    return {
+      engines: this.engines.size + this.dying.length,
+      loops,
+      motors: this.motors.size,
+      enginePool: { size: this.pool.size, idle: this.pool.idle, grown: this.pool.grown },
+      prepared: this.prepared,
+    };
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     for (const e of this.engines.values()) {
+      if (e.pooled) continue; // the pool disposes its voices
       e.voice.dispose();
       this.app.live.engineVoices--;
     }
     this.engines.clear();
     for (const e of this.dying) {
+      if (e.pooled) continue;
       e.voice.dispose();
       this.app.live.engineVoices--;
     }
     this.dying.length = 0;
+    this.pool.dispose();
     for (const L of this.loops) this.stopLoops(L);
     for (const L of this.loops) {
       L.wind?.stop(0.05);
@@ -999,14 +1165,14 @@ export class RaceAudio {
 }
 
 const AXIS_Z = new Vector3(0, 0, 1);
-const INERT_LOOP: LoopHandle = { setGain() {}, setRate() {}, setPosition() {}, setFilter() {}, stop() {}, active: false };
+const INERT_LOOP: LoopHandle = {
+  setGain() {},
+  setRate() {},
+  setPosition() {},
+  setFilter() {},
+  stop() {},
+  active: false,
+};
 
-/** Cues rendered ahead during the race load (the common ones; the rest render on first use). */
-const PRELOAD: SfxCueId[] = [
-  "tyreSqueal", "tyreScrub", "rollAsphalt", "rollGrass", "rollGravel", "rollConcrete", "wind",
-  "impactSmall", "impactMedium", "impactHeavy", "landingLight", "countdownBeep", "countdownGo", "boxBreak", "rollTick",
-  "revealOffensive", "revealDefensive", "boostStart", "boostBurner", "boostPad", "missileLaunch", "missileMotor",
-  "explosionSmall", "explosionMedium", "explosionBig", "bulletHitCar", "bulletHitDirt", "lapComplete", "respawn",
-];
-/** Extra cues of the snow map. */
-const ALPINE_PRELOAD: SfxCueId[] = ["rollSnow", "rollIce", "iceHiss", "iceCrack", "iceOpen", "iceSplash", "rimBoom"];
+/** CPU budget of one slice while the cues render during the load. */
+const PREPARE_SLICE_MS = 8;

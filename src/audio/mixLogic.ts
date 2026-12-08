@@ -30,7 +30,11 @@ export const SWAP_METRES = 15;
  * voice stays unless a candidate is clearly closer than the farthest running one (SWAP_FACTOR or SWAP_METRES), or the
  * car is out of range. Returns the new set of ids (`running` is not modified).
  */
-export function chooseEngines(running: readonly number[], candidates: readonly EngineCandidate[], max = MAX_OTHER_ENGINES): number[] {
+export function chooseEngines(
+  running: readonly number[],
+  candidates: readonly EngineCandidate[],
+  max = MAX_OTHER_ENGINES,
+): number[] {
   const byId = new Map<number, number>();
   for (const c of candidates) byId.set(c.id, c.d2);
   const maxD2 = ENGINE_MAX_DISTANCE_M * ENGINE_MAX_DISTANCE_M;
@@ -42,7 +46,8 @@ export function chooseEngines(running: readonly number[], candidates: readonly E
       continue;
     }
     let far = 0;
-    for (let i = 1; i < set.length; i++) if ((byId.get(set[i]!) ?? Infinity) > (byId.get(set[far]!) ?? Infinity)) far = i;
+    for (let i = 1; i < set.length; i++)
+      if ((byId.get(set[i]!) ?? Infinity) > (byId.get(set[far]!) ?? Infinity)) far = i;
     const farD = Math.sqrt(byId.get(set[far]!) ?? Infinity);
     const newD = Math.sqrt(c.d2);
     if (newD < farD * SWAP_FACTOR || newD < farD - SWAP_METRES) set[far] = c.id;
@@ -72,33 +77,73 @@ export interface TyreInput {
  * and a launch spinning the wheels; much quieter off the road. Scrub: the lower, gentler tyre noise of cornering.
  */
 export function tyreLevels(t: TyreInput): { squeal: number; scrub: number } {
-  if (t.groundedShare <= 0) return { squeal: 0, scrub: 0 };
+  return tyreLevelsInto(t, { squeal: 0, scrub: 0 });
+}
+
+/** `tyreLevels` writing into `out` (no allocation per call). */
+export function tyreLevelsInto<T extends { squeal: number; scrub: number }>(t: TyreInput, out: T): T {
+  if (t.groundedShare <= 0) {
+    out.squeal = 0;
+    out.scrub = 0;
+    return out;
+  }
   const lat = smooth(2.2, 7.5, Math.abs(t.lateral));
   const drift = t.drifting ? 0.9 * smooth(6, 20, t.speed) : 0;
   const brake = t.braking && t.forward > 12 ? 0.4 * smooth(12, 40, t.forward) : 0;
   const launch = t.throttle > 0.85 && t.forward > 0.5 && t.forward < 9 ? 0.45 * (1 - t.forward / 9) : 0;
   const road = 1 - 0.8 * clamp01(t.offRoadShare);
   const squeal = clamp01(Math.max(lat, drift, brake, launch)) * road * clamp01(t.groundedShare * 1.4);
-  const scrub = smooth(0.8, 4.5, Math.abs(t.lateral)) * (1 - 0.7 * squeal) * clamp01(t.groundedShare * 1.4) * (0.4 + 0.6 * road);
-  return { squeal, scrub };
+  const scrub =
+    smooth(0.8, 4.5, Math.abs(t.lateral)) * (1 - 0.7 * squeal) * clamp01(t.groundedShare * 1.4) * (0.4 + 0.6 * road);
+  out.squeal = squeal;
+  out.scrub = scrub;
+  return out;
 }
 
 export type RollCue = "rollAsphalt" | "rollGravel" | "rollGrass" | "rollConcrete" | "rollIce" | "rollSnow";
-export const ROLL_CUES: readonly RollCue[] = ["rollAsphalt", "rollGravel", "rollGrass", "rollConcrete", "rollIce", "rollSnow"];
+export const ROLL_CUES: readonly RollCue[] = [
+  "rollAsphalt",
+  "rollGravel",
+  "rollGrass",
+  "rollConcrete",
+  "rollIce",
+  "rollSnow",
+];
 export type TerrainSurface = "forest" | "canyon" | "grassland" | "city" | "alpine";
 
-export const emptyRollLevels = (): Record<RollCue, number> => ({ rollAsphalt: 0, rollGravel: 0, rollGrass: 0, rollConcrete: 0, rollIce: 0, rollSnow: 0 });
+export const emptyRollLevels = (): Record<RollCue, number> => ({
+  rollAsphalt: 0,
+  rollGravel: 0,
+  rollGrass: 0,
+  rollConcrete: 0,
+  rollIce: 0,
+  rollSnow: 0,
+});
 
 /**
  * Levels of the rolling loops: the road is asphalt (or the ice lane where the track's surface there is "ice"), the
  * terrain next to it depends on the map's surface (alpine: snow).
  */
-export function rollLevels(speed: number, groundedShare: number, offRoadShare: number, terrain: TerrainSurface, road: RoadSurfaceKind = "asphalt"): Record<RollCue, number> {
-  const out = emptyRollLevels();
+export function rollLevels(
+  speed: number,
+  groundedShare: number,
+  offRoadShare: number,
+  terrain: TerrainSurface,
+  road: RoadSurfaceKind = "asphalt",
+  out: Record<RollCue, number> = emptyRollLevels(),
+): Record<RollCue, number> {
+  out.rollAsphalt = out.rollGravel = out.rollGrass = out.rollConcrete = out.rollIce = out.rollSnow = 0;
   const v = Math.pow(clamp01(speed / 28), 0.7) * clamp01(groundedShare * 1.3);
   const off = clamp01(offRoadShare);
   out[road === "ice" ? "rollIce" : "rollAsphalt"] = v * (1 - off);
-  const cue: RollCue = terrain === "canyon" ? "rollGravel" : terrain === "city" ? "rollConcrete" : terrain === "alpine" ? "rollSnow" : "rollGrass";
+  const cue: RollCue =
+    terrain === "canyon"
+      ? "rollGravel"
+      : terrain === "city"
+        ? "rollConcrete"
+        : terrain === "alpine"
+          ? "rollSnow"
+          : "rollGrass";
   out[cue] += v * off;
   return out;
 }
@@ -131,10 +176,17 @@ export function iceHissLevel(t: TyreInput): number {
  * The slide loops of one car given how much of it is on the ice lane (`iceMix` 0..1, smoothed by the caller): the
  * asphalt squeal and the gravelly scrub give way to the ice hiss.
  */
-export function tyreLoopLevels(t: TyreInput, iceMix: number): { squeal: number; scrub: number; iceHiss: number } {
-  const base = tyreLevels(t);
+export function tyreLoopLevels(
+  t: TyreInput,
+  iceMix: number,
+  out: { squeal: number; scrub: number; iceHiss: number } = { squeal: 0, scrub: 0, iceHiss: 0 },
+): { squeal: number; scrub: number; iceHiss: number } {
+  tyreLevelsInto(t, out);
   const ice = clamp01(iceMix);
-  return { squeal: base.squeal * (1 - ice), scrub: base.scrub * (1 - 0.6 * ice), iceHiss: iceHissLevel(t) * ice };
+  out.squeal *= 1 - ice;
+  out.scrub *= 1 - 0.6 * ice;
+  out.iceHiss = iceHissLevel(t) * ice;
+  return out;
 }
 
 /** Wind level 0..1.4 from speed (km/h), stronger in the air. */
@@ -173,9 +225,12 @@ export const EXPLOSION_FAR_M = 250;
 export function explosionCue(scale: number, distance: number): SfxCueId {
   const far = distance > EXPLOSION_FAR_M;
   switch (explosionSize(scale)) {
-    case "small": return far ? "explosionSmallFar" : "explosionSmall";
-    case "medium": return far ? "explosionMediumFar" : "explosionMedium";
-    case "big": return far ? "explosionBigFar" : "explosionBig";
+    case "small":
+      return far ? "explosionSmallFar" : "explosionSmall";
+    case "medium":
+      return far ? "explosionMediumFar" : "explosionMedium";
+    case "big":
+      return far ? "explosionBigFar" : "explosionBig";
   }
 }
 
@@ -236,14 +291,26 @@ export interface IceStep {
  */
 export function iceEventPlan(kind: IceEventKind, isViewCar: boolean): IceStep[] {
   switch (kind) {
-    case "crack": return [{ cue: "iceCrack", flat: false, gain: 1, delay: 0 }];
-    case "open": return [{ cue: "iceOpen", flat: false, gain: 1, delay: 0 }];
-    case "splash": return [{ cue: "iceSplash", flat: false, gain: 1, delay: 0 }];
-    case "refreeze": return [{ cue: "iceRefreeze", flat: false, gain: 0.9, delay: 0 }];
-    case "rim": return [{ cue: "rimBoom", flat: false, gain: 1, delay: 0 }];
+    case "crack":
+      return [{ cue: "iceCrack", flat: false, gain: 1, delay: 0 }];
+    case "open":
+      return [{ cue: "iceOpen", flat: false, gain: 1, delay: 0 }];
+    case "splash":
+      return [{ cue: "iceSplash", flat: false, gain: 1, delay: 0 }];
+    case "refreeze":
+      return [{ cue: "iceRefreeze", flat: false, gain: 0.9, delay: 0 }];
+    case "rim":
+      return [{ cue: "rimBoom", flat: false, gain: 1, delay: 0 }];
     case "sunk":
       return isViewCar
-        ? [{ cue: "iceSplash", flat: true, gain: 0.7, delay: 0 }, { cue: "sunk", flat: true, gain: 1, delay: 0.1 }, { cue: "iceBubbles", flat: true, gain: 0.35, delay: 0.9 }]
-        : [{ cue: "iceSplash", flat: false, gain: 1, delay: 0 }, { cue: "iceBubbles", flat: false, gain: 0.6, delay: 0.6 }];
+        ? [
+            { cue: "iceSplash", flat: true, gain: 0.7, delay: 0 },
+            { cue: "sunk", flat: true, gain: 1, delay: 0.1 },
+            { cue: "iceBubbles", flat: true, gain: 0.35, delay: 0.9 },
+          ]
+        : [
+            { cue: "iceSplash", flat: false, gain: 1, delay: 0 },
+            { cue: "iceBubbles", flat: false, gain: 0.6, delay: 0.6 },
+          ];
   }
 }

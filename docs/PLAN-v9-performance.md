@@ -243,6 +243,18 @@ Ordered by likely impact.
 6. **Audio during play.** Reuse `EngineVoice` worklet nodes (a pool of 4, reassigned by `pickEngines`) instead of
    creating an `AudioWorkletNode` when a car enters the nearest three. Pool the one-shot node chains for the
    most-played cues (impacts, gatling).
+
+   *As built (audio package, WP1.2 + WP2.6 + audio part of WP6):* `RaceAudio.prepare()` (awaited by `RaceSession` in the
+   new load phase `audio`, "Mixing sound") renders `raceCueList(map)` (`audio/sfx/raceCues.ts`: the registry minus menu
+   cues, ambience cues and beds, filtered by terrain / frozen lake / ice lane) in 8 ms slices through
+   `SfxPlayer.preload`, builds the tunnel convolver and impulse (`AudioSystem.prepareTunnel`, cached) on maps with
+   tunnels and warms 6 spatial engine voices (`engine/EnginePool.ts`: 3 active + 3 spares for the crossfades; a voice is
+   re-profiled with the worklet's `profile` message and parked off the graph when idle; `enginePool.grown` in
+   `__game.audioStats().race` must stay 0). All cue renders are synchronous pure JS (no OfflineAudioContext), about
+   1.2-1.5 s CPU per map on first load, cached per AudioContext for later races. `SfxPlayer` reuses its
+   gain / lowpass / panner chains (free list per bus and spatial kind) and compacts `voices` in place; loops and engine
+   voices skip `setTargetAtTime` when the value moved less than 0.1%; the per-frame allocations in `RaceAudio` are gone.
+   `console.info("[audio] prepared ...")` reports the CPU spent.
 7. **Car probe texture swap.** `CarReflectionProbe` sets `reflectionTexture` (plus intensity, clear coat and
    roughness) on 3 materials of every other car twice per probe render. This marks them dirty every frame on high.
    Draw the other cars into the probe with a shared stand-in material or a render-list override instead, so the

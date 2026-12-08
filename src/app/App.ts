@@ -307,6 +307,7 @@ export class App {
       this.prefetchMap(first, "low");
       for (const m of MAPS) if (m.id !== first) this.prefetchMap(m.id, "low");
       this.prefetcher.enqueue(commonAssets(), "low");
+      this.audio?.startIdlePrerender(first, MAPS); // the race cues of every map, cached for the load's prepare
     }, 2000);
   }
 
