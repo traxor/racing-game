@@ -15,7 +15,7 @@ import type { AppAudio } from "../audio/AppAudio";
 import type { RaceAudio, RaceAudioHost } from "../audio/RaceAudio";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
-import { CAR_PROBE_SETTINGS } from "../app/GraphicsConfig";
+import { CAR_PROBE_SETTINGS, GRAPHICS_RANGES } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { RaceResult, Standing } from "../app/AppState";
@@ -32,6 +32,7 @@ import type { HazardView } from "../effects/HazardFx";
 import { SkidMarks } from "../effects/SkidMarks";
 import { PostProcessing } from "../effects/PostProcessing";
 import { applyRenderScale } from "../effects/RenderScale";
+import { effectiveRenderScale } from "../app/dynamicResolution";
 import { Input } from "../input/Input";
 import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
@@ -2197,6 +2198,25 @@ export class RaceSession implements GameContext {
     const views: HazardView[] = [];
     for (const h of this.hazards.list) views.push({ id: h.id, k: h.kind, x: h.x, y: h.y, z: h.z, yaw: h.yaw, ttl: h.ttl, age: h.age });
     this.hazardFx.sync(views, dt);
+  }
+
+  /**
+   * Dynamic resolution (app/dynamicResolution.ts): apply the governor factor on top of the user's renderScale. With
+   * FSR (post chain, renderScale < 1) the canvas is the native base and renderScale is done by the pipeline, so the
+   * factor scales the canvas itself; otherwise it multiplies renderScale. No-op headless; cheap when unchanged.
+   */
+  setDynamicScale(factor: number): void {
+    if (this.headless) return;
+    const g = this.graphics;
+    const f = g.dynamicResolution ? factor : 1;
+    const fsr = g.post && g.renderScale < 0.999;
+    const rs = GRAPHICS_RANGES.renderScale;
+    applyRenderScale(this.engine, fsr ? f : effectiveRenderScale(g.renderScale, f, rs[0]));
+  }
+
+  /** Whether the live graphics config has the governor on. */
+  get dynamicResolutionEnabled(): boolean {
+    return !this.headless && this.graphics.dynamicResolution;
   }
 
   /** Debug: render one frame immediately, without waiting for requestAnimationFrame. */

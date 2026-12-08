@@ -49,6 +49,7 @@ import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { citySuites } from "./unitChecksCity";
 import { snowSuites } from "./unitChecksSnow";
+import { dynResSuites } from "./unitChecksDynRes";
 import { iceSuites } from "./unitChecksIce";
 import { iceHoleSuites } from "./unitChecksIceHoles";
 import { tunnelSuites } from "./unitChecksTunnel";
@@ -975,6 +976,7 @@ export function unitSuites(): UnitSuite[] {
     ...mapSuites(),
     ...citySuites(),
     ...snowSuites(),
+    ...dynResSuites(),
     ...iceSuites(),
     ...iceHoleSuites(),
     ...tunnelSuites(),

@@ -138,6 +138,7 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     row("Preset", presetRow),
     heading("Display"),
     sl("renderScale", "Render scale", 0.05, "Below 100% renders fewer pixels and upscales with FSR. Biggest single speed-up"),
+    sw("dynamicResolution", "Dynamic resolution", "Lowers the render scale (down to 70% of it) while frames miss the display's refresh rate and restores it when there is headroom"),
     seg("antiAliasing", "Anti-aliasing", { off: "Off", fxaa: "FXAA", msaa: "MSAA", taa: "TAA" }, "TAA: smoothest, slight blur in motion. MSAA: sharp, costly at high resolution"),
     seg("textureQuality", "Texture filtering", {}, "Anisotropic filtering and texture resolution. Rebuilds the world when changed"),
     heading("Lighting"),

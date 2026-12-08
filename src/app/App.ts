@@ -30,6 +30,7 @@ import { SandboxController, normalizeScenario } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { loadSettings, resolveGraphics, saveSettings } from "./Settings";
 import { FrameClock } from "./FrameClock";
+import { DynamicResolution } from "./dynamicResolution";
 import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
@@ -118,6 +119,14 @@ export interface MenuBackdrop {
 /** Gamepad "Start" in the standard mapping. */
 const GAMEPAD_START = 9;
 
+export interface DynResInfo {
+  enabled: boolean;
+  scale: number;
+  budgetMs: number;
+  medianMs: number;
+  lastChange: number | null;
+}
+
 export type GameWindowApi = Partial<DebugApi> & {
   app: App;
   scene?: RaceSession["scene"];
@@ -128,6 +137,8 @@ export type GameWindowApi = Partial<DebugApi> & {
   benchmark?: (seconds?: number) => Promise<BenchmarkResult>;
   /** CPU ms per frame per render pass, autopilot driving (src/debug/benchmark.ts passTimes). */
   passTimes?: (seconds?: number) => Promise<PassTiming[]>;
+  /** Dynamic resolution governor state (app/dynamicResolution.ts). `lastChange`: governor seconds, null = never. */
+  dynRes?: () => DynResInfo;
   /** The online client while connected. */
   net?: NetClient;
   /** The last race load: phases, long tasks, the first frames (src/app/LoadProfiler.ts). */
@@ -164,6 +175,9 @@ export class App {
   /** Browser audio; null with ?off=audio (every use is optional). */
   readonly audio: AppAudio | null;
   private readonly frameClock = new FrameClock();
+  /** Visual-only resolution governor (app/dynamicResolution.ts); fed in frameBody, applied through the session. */
+  private readonly dynRes = new DynamicResolution({ upRatio: 1.05 });
+  private dynResSession: object | null = null;
   private _session: RaceSession | null = null;
   /** Phases, progress and long tasks of the latest race load (the loading screen listens via onLoadProgress). */
   readonly loadProfiler = new LoadProfiler();
@@ -368,6 +382,7 @@ export class App {
     const dt = Math.min(this.frameClock.next(this.engine.getDeltaTime() / 1000), 0.1);
     let drew = false;
     if (this._session) {
+      this.updateDynamicResolution(this._session, dt);
       const sb = this._sandbox;
       sb?.beforeFrame(dt, this._state.kind === "race");
       this._session.frame(dt);
@@ -379,6 +394,22 @@ export class App {
     // Nothing rendered (menu without a ready backdrop, loading): hide the canvas so it can never
     // show the last frame of a previous scene.
     this.setCanvasShown(drew);
+  }
+
+  /** Feed the governor one frame and apply its factor (browser only; a no-op for headless sessions). */
+  private updateDynamicResolution(session: RaceSession, dt: number): void {
+    if (this.dynResSession !== session) {
+      this.dynResSession = session;
+      this.dynRes.reset();
+    }
+    if (!session.dynamicResolutionEnabled) {
+      session.setDynamicScale(1);
+      this.dynRes.reset();
+      return;
+    }
+    const active = this._state.kind === "race" && !(typeof document !== "undefined" && document.hidden);
+    this.dynRes.update(dt, this.frameClock.refreshPeriod, active);
+    session.setDynamicScale(this.dynRes.scale);
   }
 
   private setCanvasShown(shown: boolean): void {
@@ -620,6 +651,7 @@ export class App {
       this.dispatch({ type: "restart" });
       session.restartInPlace(Math.floor(Math.random() * 0x100000000));
       this.frameClock.reset();
+      this.dynRes.reset();
       this.dispatch({ type: "raceReady" });
       return true;
     } catch (e) {
@@ -933,6 +965,13 @@ export class App {
           runScenarios: (filter?: string) => runScenarios(session.debug, filter),
           benchmark: (seconds?: number) => benchmark(session.scene, session.debug, seconds),
           passTimes: (seconds?: number) => passTimes(session.scene, session.debug, seconds),
+          dynRes: (): DynResInfo => ({
+            enabled: session.dynamicResolutionEnabled,
+            scale: this.dynRes.scale,
+            budgetMs: this.frameClock.refreshPeriod * 1000,
+            medianMs: this.dynRes.medianS * 1000,
+            lastChange: this.dynRes.lastChangeT < 0 ? null : this.dynRes.lastChangeT,
+          }),
           formatResults,
           scene: session.scene,
           /** Runs one render frame now (the pane may be hidden and requestAnimationFrame throttled). */
