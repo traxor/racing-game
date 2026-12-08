@@ -49,6 +49,72 @@ export const PAUSE_MUSIC_DB = -6;
 export const PAUSE_LOWPASS_HZ = 800;
 
 export const dbToLin = (db: number): number => Math.pow(10, db / 20);
+
+/** 0.1 s of 8 kHz mono silence as a WAV data URI (the iOS media-session primer below). */
+function silentWavUri(): string {
+  const n = 800;
+  const buf = new Uint8Array(44 + n);
+  const v = new DataView(buf.buffer);
+  const str = (o: number, t: string): void => {
+    for (let i = 0; i < t.length; i++) buf[o + i] = t.charCodeAt(i);
+  };
+  str(0, "RIFF");
+  v.setUint32(4, 36 + n, true);
+  str(8, "WAVEfmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 8000, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true); // 8-bit: 128 = silence
+  str(36, "data");
+  v.setUint32(40, n, true);
+  buf.fill(128, 44);
+  let bin = "";
+  for (const b of buf) bin += String.fromCharCode(b);
+  return `data:audio/wav;base64,${btoa(bin)}`;
+}
+
+let sessionPrimed = false;
+let primer: HTMLAudioElement | null = null;
+
+/**
+ * iOS routes Web Audio through the "ambient" audio session, which the ring / silent switch mutes: on a phone in silent
+ * mode the game is silent. Safari 16.4+ has `navigator.audioSession`; "playback" ignores the switch, like a video. Older
+ * iOS: playing an HTML media element inside the gesture moves the page to the playback category (a looping silent clip).
+ * Called from every unlock gesture until it has worked once.
+ */
+function playbackSession(): void {
+  if (sessionPrimed || typeof navigator === "undefined" || typeof document === "undefined") return;
+  const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+  if (session) {
+    try {
+      session.type = "playback";
+      sessionPrimed = true;
+      return;
+    } catch {
+      // fall through to the media primer
+    }
+  }
+  if (!/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) || navigator.maxTouchPoints === 0) {
+    sessionPrimed = true; // only iOS needs the primer
+    return;
+  }
+  try {
+    primer ??= Object.assign(document.createElement("audio"), { src: silentWavUri(), loop: true });
+    primer.setAttribute("playsinline", "");
+    primer.setAttribute("x-webkit-airplay", "deny");
+    void primer
+      .play()
+      .then(() => {
+        sessionPrimed = true;
+      })
+      .catch(() => undefined);
+  } catch {
+    // no media element support: nothing more to try
+  }
+}
 /** Slider value (0..1) to gain: a square law, which feels linear in loudness. */
 export const volumeToGain = (v: number): number => {
   const c = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
@@ -187,7 +253,12 @@ export class AudioSystem {
   unlock(): Promise<void> {
     const { ctx } = this.ensure();
     this.unlocked = true;
-    if (ctx.state === "suspended" && !this.hiddenSuspended) return ctx.resume().catch(() => undefined);
+    playbackSession();
+    // iOS also reports "interrupted" (calls, Siri, another app's audio, fullscreen changes): resume it like "suspended"
+    const state = ctx.state as string;
+    if ((state === "suspended" || state === "interrupted") && !this.hiddenSuspended) {
+      return ctx.resume().catch(() => undefined);
+    }
     return Promise.resolve();
   }
   private hiddenSuspended = false;
@@ -205,14 +276,16 @@ export class AudioSystem {
       if (poll !== null) clearInterval(poll);
       poll = null;
     };
+    // The listeners stay armed for the page's life: iOS can suspend or interrupt a running context at any time (screen
+    // lock, a call, backgrounding) and only a later gesture may resume it. A gesture while running costs one check.
     const onGesture = (): void => {
-      void this.unlock().then(() => {
-        if (this.ctx?.state === "running") done();
-      });
+      if (this.ctx?.state === "running" && sessionPrimed) return;
+      void this.unlock();
     };
     events.forEach((e) => target.addEventListener(e, onGesture, true));
     if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
       poll = setInterval(() => {
+        if (this.ctx?.state === "running") return;
         const pads = navigator.getGamepads();
         for (const p of pads)
           if (p?.buttons.some((b) => b.pressed)) {
@@ -374,7 +447,8 @@ export class AudioSystem {
         if (ctx.state === "running") void ctx.suspend().catch(() => undefined);
       } else {
         this.hiddenSuspended = false;
-        if (this.unlocked && ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+        const st = ctx.state as string;
+        if (this.unlocked && (st === "suspended" || st === "interrupted")) void ctx.resume().catch(() => undefined);
       }
     };
     document.addEventListener("visibilitychange", onVis);
