@@ -1458,13 +1458,21 @@ export const TUNING = {
     },
   },
 
-  // Weather (render only, effects/Snowfall.ts).
+  // Weather (render only, effects/Snowfall.ts: a full-screen post-process, see snowMath.ts).
   weather: {
     snow: {
-      flakes: { off: 0, low: 6000, high: 16000 }, // flake quads per graphics setting (x WeatherSpec.snow.density)
-      box: 60, // m, side of the flake volume around the camera
+      layers: { off: 0, low: 4, high: 7 }, // depth layers per graphics setting (each a hashed flake grid on a plane facing the camera)
+      zNear: 1.5, // m, view depth where a layer wraps (flakes fade out before it)
+      zFar: 40, // m, view depth a wrapped layer re-enters at (fades in)
+      fadeNear: 2.5, // m, fade-out band at the near end
+      fadeFar: 9, // m, fade-in band at the far end
+      cell: 1.1, // m, flake grid cell size on a layer's plane
+      presence: 0.55, // share of the cells holding a flake at density 1 and the high layer count
       fallSpeed: 1.4, // m/s
+      swayMps: 0.35, // m/s, peak side-to-side gust drift per layer
       streakKmh: 120, // car speed at which flakes are fully stretched into streaks
+      shutterS: 0.05, // s of motion a full-speed streak covers
+      maxStreakCells: 2, // the streak is clipped to this many cells (the shader samples 3 cells along it)
     },
   },
 

@@ -425,7 +425,7 @@ the tube is no longer a caster (the cap above it casts the shadow onto the road)
 Files: new `effects/Snowfall.ts`, new `scenery/SnowCoverPlugin.ts`, `effects/Environment.ts` (theme), `scenery/
 SceneryMaterials.ts`, `scripts/fetch-assets.mjs`, `assets/mapAssets.ts`, `public/assets/{env,textures}`.
 
-- **Snowfall:** one instanced draw. Flake quads in a box around the camera (~60 m), positions wrapped in the vertex
+- **Snowfall (original design, superseded by the overlay below):** one instanced draw. Flake quads in a box around the camera (~60 m), positions wrapped in the vertex
   shader (`fract((seed + wind * t) / box)`), so the CPU does nothing per flake. Billboards that stretch along the
   camera-relative velocity at speed (streaks at 200 km/h are the "impressive" part). Two size layers (near large soft
   flakes, far fine ones). It reads the tunnel light map's R channel to hide flakes under the roof, so it doesn't snow in
@@ -442,6 +442,33 @@ SceneryMaterials.ts`, `scripts/fetch-assets.mjs`, `assets/mapAssets.ts`, `public
   outcrops, low shrubs poking through snow, ice-road marker poles along the berms.
 
 Checks: browser `benchmark()` on Frostline at medium and ultra against Pinewood's numbers; snowfall ≤ 0.3 ms GPU at high.
+
+**As built (snow overlay, replaces the 3D flake quads).** The first version (16000 world-space flake quads, one draw) cost
+too much on the GPU (Frostline, 1600x900, WebGPU, uncapped: 81 fps vs 153 fps with `?off=snowfall`, p95 94 ms vs 17 ms; it also
+ended up in the car reflection probe and shadow passes). `effects/Snowfall.ts` is now ONE full-screen post-process at the end
+of the camera's chain (after tone mapping, SSAO and motion blur, before nothing: the HUD is a GUI layer), so no mesh exists
+for the probe, mirror or shadow maps to draw; RaceSession re-creates it after the post chain is (re)built (`reattach()`).
+- **Layers:** 7 (high) / 4 (low) planes facing the camera at view depth z_i in [1.5, 40] m, each a hashed grid of flakes
+  (1.1 m cells, `cell mod 64` periodic, PCG hash) in the plane's own metres; screen size = size / z. No texture reads except
+  the scene depth (`texelFetch` / `textureLoad`).
+- **Motion (CPU, doubles):** each layer's depth falls by the camera's speed toward it (camera velocity minus the flakes' own
+  fall + wind, along the view axis) and wraps zNear -> zFar with a new seed (wrap counter); alpha fades in over 9 m at the far end
+  and out over 2.5 m at the near end. Per-layer lateral offset accumulates minus the camera's view x/y velocity, plus gravity
+  and wind in view space, a small per-layer sway, minus yaw/pitch rate * z_i, wrapped by the hash period.
+- **Streaks:** capsule from the flake's position one shutter ago, S = shutter * (qdot + q * approach / z) in plane metres
+  (`snowMath.streakVector`), shutter 0.0125 s at rest to 0.05 s at 120 km/h; the shader samples 1 / 2 / 3 cells along the
+  streak (by its length) and takes the best capsule, with a cheap squared-distance reject before any further maths.
+- **Occlusion:** the scene's view-space depth (Atmosphere's DepthRenderer, else Water's own, from `scene._depthRenderer`):
+  a layer's flake is skipped where scene depth < z_i (walls, the car body). With no depth map (low preset) a 1x1 zero
+  texture is bound and nothing is occluded.
+- **Look and tunnel:** tinted by the fog colour, far layers fade into the fog; the whole effect fades by the camera's
+  tunnel depth (`Track.inTunnel`), so none in the tunnel and it returns over the portal ramp. The tunnel light-map roof mask
+  of the old version is gone (the pass does not need `NightLightHub` any more).
+- **Numbers (Frostline, 1600x900, WebGPU, autopilot lap, same machine):** snow on 149 / 148 fps vs 154-156 fps with
+  `?off=snowfall` (about 4% = 0.25 ms/frame; 7 layers first measured 128 fps before the single-hash early-out), vs 81 fps for the
+  3D flakes. `engine=webgl` renders the same. Remaining limitation: flakes are 2D per layer, so the parallax of one
+  flake between layers is by construction (no true 3D motion within a layer slab); the look is a little sparser than the
+  old near flakes.
 
 ---
 

@@ -32,8 +32,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   **Tunnel** through a mountain (`MapDefinition.tunnels`, terrain mounds `TerrainSpec.mounds`, `track/Tunnel.ts` +
   `TunnelBuilder.ts`: carve, tube, cap, portals, per-arc boundary `BoundarySpec.ranges`), lit by a baked light map
   (`track/tunnelLightMap.ts`: sky visibility, lamps, outdoor shade) with eye adaptation at the portals
-  (`effects/eyeAdaptation.ts`) and tunnel reverb. **Snowfall** (`effects/Snowfall.ts`, `snowMath.ts`, instanced, stops
-  under roofs; `theme.weather.snow`, `GraphicsConfig.snowfall`), snow on scenery (`SnowCoverPlugin`,
+  (`effects/eyeAdaptation.ts`) and tunnel reverb. **Snowfall** (`effects/Snowfall.ts`, `snowMath.ts`: a one-pass full-screen
+  snow overlay post-process, 4/7 depth layers of hashed flakes with streaks, depth-occluded, faded in tunnels; no meshes;
+  `theme.weather.snow`, `GraphicsConfig.snowfall`), snow on scenery (`SnowCoverPlugin`,
   `GraphicsConfig.snowCover`), alpine terrain surface and audio (ice/snow tyres, wind, lake creaks). Bots slow for ice
   (`TUNING.ai.ice`). `npm run sim` checks it (`ice:`, `tunnel:` scenarios, ice / tunnel / snow / weather `unit:` suites, `ai:`/`balance:` on Frostline).
 - **Graphics settings:** presets low/medium/high/ultra plus per-key overrides (`app/GraphicsConfig.ts`); changes apply

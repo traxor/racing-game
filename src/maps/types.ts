@@ -125,8 +125,8 @@ export interface TunnelSpec extends ArcRange {
 
 /** Weather of a map (render only: never in the sim or on the server). */
 export interface WeatherSpec {
-  /** Falling snow around the camera (effects/Snowfall.ts). `density` 0..1 (x the graphics setting's flake count),
-   *  `wind` in m/s (x, z), `flakeSize` metres. */
+  /** Falling snow as a screen-space overlay (effects/Snowfall.ts). `density` 0..1 (share of the flake grid cells),
+   *  `wind` in m/s (x, z), `flakeSize` the flake radius in metres. */
   snow?: { density: number; wind: [number, number]; flakeSize: number };
 }
 
