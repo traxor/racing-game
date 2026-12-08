@@ -6,6 +6,7 @@ import type { CarClassId } from "../../vehicle/CarClass";
 import { PAINT_SWATCHES, sameColor } from "../../vehicle/paintSwatches";
 import type { LinearColor } from "../../vehicle/paintSwatches";
 import { h } from "./dom";
+import { TURNTABLE_DRAG_RAD_PER_PX } from "./turntable";
 import { CAR_CLASS_INFO, STAT_KEYS, carClassStats } from "./menuLogic";
 import type { CarStats, StatKey } from "./menuLogic";
 
@@ -18,6 +19,8 @@ export interface GarageOpts {
   fidPrefix?: string;
   /** Only the class list and the paint swatches (online lobby): no stage, no stat panel. */
   compact?: boolean;
+  /** Drag on the stage (the empty middle where the 3D turntable shows): car yaw delta in radians (0 on pointer down). */
+  onDrag?: (deltaRad: number) => void;
 }
 
 const STAT_LABELS: Record<StatKey, string> = {
@@ -127,7 +130,7 @@ export function buildGarage(o: GarageOpts): HTMLElement {
     "div",
     { class: "garage" },
     left,
-    h("div", { class: "garage-stage", "aria-hidden": "true" }),
+    dragStage(o.onDrag),
     h(
       "div",
       { class: "garage-side garage-side--right panel" },
@@ -136,4 +139,32 @@ export function buildGarage(o: GarageOpts): HTMLElement {
       h("ul", { class: "garage-stats" }, ...rows),
     ),
   );
+}
+
+/** The garage stage: an empty area over the 3D turntable that turns the car by horizontal pointer drag. */
+function dragStage(onDrag?: (deltaRad: number) => void): HTMLElement {
+  const stage = h("div", { class: "garage-stage", "aria-hidden": "true" });
+  if (!onDrag) return stage;
+  let id = -1;
+  let lastX = 0;
+  stage.addEventListener("pointerdown", (e) => {
+    id = e.pointerId;
+    lastX = e.clientX;
+    stage.setPointerCapture(id);
+    stage.classList.add("garage-stage--drag");
+    onDrag(0);
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== id) return;
+    onDrag((e.clientX - lastX) * TURNTABLE_DRAG_RAD_PER_PX);
+    lastX = e.clientX;
+  });
+  const end = (e: PointerEvent): void => {
+    if (e.pointerId !== id) return;
+    id = -1;
+    stage.classList.remove("garage-stage--drag");
+  };
+  stage.addEventListener("pointerup", end);
+  stage.addEventListener("pointercancel", end);
+  return stage;
 }
