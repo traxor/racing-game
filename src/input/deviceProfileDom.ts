@@ -1,5 +1,5 @@
 // Browser reader for deviceProfile.ts (matchMedia / navigator / screen). Browser only.
-import { detectTouchProfile } from "./deviceProfile";
+import { detectTouchProfile, prefersWebGLByDefault } from "./deviceProfile";
 import type { TouchProfile } from "./deviceProfile";
 
 export function readTouchProfile(): TouchProfile {
@@ -12,4 +12,9 @@ export function readTouchProfile(): TouchProfile {
     ua: navigator.userAgent ?? "",
     minScreenSide: Math.min(window.screen?.width ?? 1024, window.screen?.height ?? 1024),
   });
+}
+
+export function readAppleMobile(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return prefersWebGLByDefault({ ua: navigator.userAgent ?? "", maxTouchPoints: navigator.maxTouchPoints ?? 0 });
 }

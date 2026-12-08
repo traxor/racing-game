@@ -138,6 +138,8 @@ export default defineConfig({
   // VITE_LAN=1 (npm run dev:lan): self-signed HTTPS so phones on the LAN get a secure context (AudioWorklet, WebGPU).
   plugins: [sandboxSave(), envSave(), ...(process.env.VITE_LAN ? [basicSsl()] : [])],
   build: {
+    // Hashed build output goes to dist/build, apart from the unhashed public/assets files (different cache rules).
+    assetsDir: "build",
     // Babylon (engine + PBR + post-processing + Havok glue) is ~2.7 MB minified even when tree-shaken.
     chunkSizeWarningLimit: 3000,
   },

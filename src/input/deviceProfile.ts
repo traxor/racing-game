@@ -38,3 +38,22 @@ export function resolveTouchMode(setting: TouchMode, urlFlag: string | null, det
   if (setting === "off") return false;
   return detected;
 }
+
+/** iPhone / iPod / iPad (iPadOS reports a Mac UA but has touch points). WebGPU in iOS Safari breaks the renderer. */
+export function prefersWebGLByDefault(c: Pick<DeviceCaps, "ua" | "maxTouchPoints">): boolean {
+  if (/iPhone|iPod|iPad/i.test(c.ua)) return true;
+  return /Macintosh|Mac OS X/i.test(c.ua) && c.maxTouchPoints > 1;
+}
+
+export type RendererChoice = "webgpu" | "webgl";
+
+/** `?engine=webgl|webgpu` wins, then an explicit setting, then "auto" (WebGL on iOS, WebGPU elsewhere when available). */
+export function chooseRenderer(o: {
+  urlEngine: string | null | undefined;
+  setting: "auto" | "webgpu" | "webgl";
+  appleMobile: boolean;
+}): RendererChoice {
+  if (o.urlEngine === "webgl" || o.urlEngine === "webgpu") return o.urlEngine;
+  if (o.setting === "webgl" || o.setting === "webgpu") return o.setting;
+  return o.appleMobile ? "webgl" : "webgpu";
+}

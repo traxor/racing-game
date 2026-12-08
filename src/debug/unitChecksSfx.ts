@@ -14,6 +14,7 @@ import type { VoiceInfo } from "../audio/sfx/voicePolicy";
 import { ALL_MAPS } from "../maps";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
+import { timeBudget } from "./timeBudget";
 
 const light = SFX_CUE_IDS.filter((id) => !CUES[id].heavy);
 
@@ -74,7 +75,7 @@ function recipeChecks(r: UnitRecorder): void {
   r.eq("loops are seamless (seam jump <= in-buffer jump)", seam, []);
   r.eq("non-heavy cues stay under 8 s", long, []);
   // the browser renders cues lazily in time slices (SfxPlayer.preload), so this is a total-cost guard, not a frame budget
-  r.ok(`all ${light.length} cues x ${variants} variants render in under 2000 ms`, ms < 2000, `${ms.toFixed(0)} ms`, "< 2000 ms");
+  r.ok(`all ${light.length} cues x ${variants} variants render in under ${timeBudget(2000)} ms`, ms < timeBudget(2000), `${ms.toFixed(0)} ms`, `< ${timeBudget(2000)} ms`);
 
   // determinism and variation
   const again = renderCue("explosionMedium", 0)[0]!;
@@ -200,7 +201,7 @@ function bedChecks(r: UnitRecorder): void {
   const a = rmsOf(l, 0, 3 * SAMPLE_RATE);
   const b = rmsOf(l, l.length - 3 * SAMPLE_RATE, l.length);
   r.ok("bed level at the seam matches the body", Math.abs(20 * Math.log10(a / b)) < 3, `${(20 * Math.log10(a / b)).toFixed(1)} dB`);
-  r.ok("one bed channel pair renders in under 1.5 s", ms < 1500, `${ms.toFixed(0)} ms`, "< 1500 ms");
+  r.ok(`one bed channel pair renders in under ${timeBudget(1500)} ms`, ms < timeBudget(1500), `${ms.toFixed(0)} ms`, `< ${timeBudget(1500)} ms`);
 }
 
 function mk(id: number, cue: string, priority: number, startedAt: number, loudness: number, endsAt = Infinity): VoiceInfo {

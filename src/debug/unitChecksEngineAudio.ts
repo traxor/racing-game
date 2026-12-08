@@ -10,6 +10,7 @@ import type { EngineProfile } from "../audio/engine/profiles";
 import { CAR_CLASSES } from "../vehicle/CarClass";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
+import { timeBudget } from "./timeBudget";
 
 const SR = SAMPLE_RATE;
 
@@ -130,7 +131,7 @@ function synthChecks(r: UnitRecorder): void {
     const t0 = performance.now();
     for (let i = 0; i < SR; i += 128) cm.renderStereo(L, R, 0, 128);
     const ms = performance.now() - t0;
-    r.ok(`${id} renders 1 s of stereo audio in < 60 ms`, ms < 60, `${ms.toFixed(1)} ms`);
+    r.ok(`${id} renders 1 s of stereo audio in < ${timeBudget(60)} ms`, ms < timeBudget(60), `${ms.toFixed(1)} ms`);
   }
   // a turbo class lifting off at high spool blows off on its own
   const wasp = ENGINE_PROFILES.wasp;

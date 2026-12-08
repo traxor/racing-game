@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
-import { MAX_CLIENT_MESSAGE_BYTES } from "../net/protocol";
+import { MAX_CLIENT_MESSAGE_BYTES, PROTOCOL_VERSION } from "../net/protocol";
+import { isOriginAllowed } from "./origin";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -35,6 +36,9 @@ export interface WsServer {
   readonly port: number;
   close(): Promise<void>;
 }
+
+/** Default cap on open sockets: 8 players + up to 7 server bots + spectators/lobby clients, with headroom. */
+export const DEFAULT_MAX_CONNECTIONS = 32;
 
 let nextConnId = 1;
 
@@ -251,13 +255,36 @@ export function startWsServer(opts: {
   port: number;
   host: string;
   onConnection: (conn: WsConnection) => void;
+  /** Parsed ALLOWED_ORIGINS (server/origin.ts); null/absent = any Origin. A request without an Origin header (netbot,
+   *  netsim, server-side bot seats) is always allowed. */
+  allowedOrigins?: string[] | null;
+  /** Open WebSocket cap (default DEFAULT_MAX_CONNECTIONS); further upgrades get 503. Server-side bot seats connect
+   *  through this listener too, so keep it well above MAX_PLAYERS. */
+  maxConnections?: number;
 }): Promise<WsServer> {
-  const http: Server = createServer((_req, res) => {
+  const allowed = opts.allowedOrigins ?? null;
+  const maxConnections = opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
+  const http: Server = createServer((req, res) => {
+    if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/healthz") {
+      const body = JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION });
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+      res.end(body);
+      return;
+    }
     res.writeHead(426, { "Content-Type": "text/plain", Connection: "close", Upgrade: "websocket" });
     res.end("racing-game server: connect with a WebSocket\n");
   });
   const sockets = new Set<Duplex>();
   http.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
+    const origin = req.headers.origin;
+    if (allowed !== null && typeof origin === "string" && !isOriginAllowed(origin, allowed)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    if (sockets.size >= maxConnections) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
     const key = req.headers["sec-websocket-key"];
     const version = req.headers["sec-websocket-version"];
     if (typeof key !== "string" || version !== "13" || (req.headers.upgrade ?? "").toLowerCase() !== "websocket") {

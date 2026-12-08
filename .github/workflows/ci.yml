@@ -1,0 +1,132 @@
+# Every push and pull request: quick checks (typecheck, lint, unit suites, build). Pull requests (not drafts) also run the
+# full `npm run sim` and `npm run netsim` (about 7 + 11 min on an M-series Mac, single-threaded, so they run as two
+# parallel jobs). On main, after the quick checks, it deploys the server (Fly.io) and then the client (Cloudflare Pages);
+# the full suites already ran on the pull request. Pull requests from this repository get a Pages preview deploy.
+# Docs-only changes skip it all. One-time setup: docs/DEPLOY.md.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["**.md", "docs/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Also run the full sim and netsim"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run sim -- unit
+      - run: npx vite build
+
+  full-suite:
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name == 'workflow_dispatch' && inputs.full)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [sim, netsim]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # netsim's stalled-client scenario fills the kernel socket buffers before the server's 1 MB send-buffer cap
+      # trips. Linux autotunes loopback TCP buffers to several MB, so the drop would come long after the 40 s stall;
+      # cap them near macOS's size (where the scenario was measured) so the test measures the server's cap.
+      # Runs on GitHub's throwaway runner only.
+      - if: matrix.suite == 'netsim'
+        run: sudo sysctl -w net.ipv4.tcp_rmem="4096 131072 262144" net.ipv4.tcp_wmem="4096 16384 262144"
+      - run: npm run ${{ matrix.suite }}
+
+  deploy-server:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --remote-only --ha=false
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+  # Runs after the server: when the protocol version changes, the new server is live before the new client.
+  deploy-client:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: deploy-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-production-client
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+        env:
+          VITE_GAME_SERVER: ${{ vars.VITE_GAME_SERVER }}
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT }} --branch=main --commit-hash=${{ github.sha }}
+
+  # Preview deploy at https://<branch>.<project>.pages.dev, talking to the production server (works while the
+  # protocol version is unchanged). Skipped for pull requests from forks, which get no secrets.
+  preview-client:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+        env:
+          VITE_GAME_SERVER: ${{ vars.VITE_GAME_SERVER }}
+      # the branch name goes through env and is reduced to [a-z0-9-] before it reaches a command line
+      - id: branch
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: echo "name=$(printf '%s' "$HEAD_REF" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | cut -c1-28)" >> "$GITHUB_OUTPUT"
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT }} --branch=${{ steps.branch.outputs.name }} --commit-dirty=true

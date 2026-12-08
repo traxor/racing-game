@@ -1,8 +1,8 @@
 // Entry point: create the Babylon engine on #renderCanvas and start the App (which owns the
 // render loop, the app state machine, settings and the window.__game debug wiring).
 import { sharedInputDevice } from "./input/InputDevice";
-import { resolveTouchMode } from "./input/deviceProfile";
-import { readTouchProfile } from "./input/deviceProfileDom";
+import { chooseRenderer, resolveTouchMode } from "./input/deviceProfile";
+import { readAppleMobile, readTouchProfile } from "./input/deviceProfileDom";
 import { isBotDifficulty } from "./ai/types";
 import { buildBotRacers } from "./race/botField";
 import "./babylonSideEffects";
@@ -17,7 +17,7 @@ import { Backdrop3D } from "./ui/menu/Backdrop3D";
 import { MenuUi } from "./ui/menu/MenuUi";
 import { TUNING } from "./config/tuning";
 import { DEFAULT_MAP_ID, getMap } from "./maps";
-import { DEFAULT_PORT } from "./net/protocol";
+import { browserDefaultServerUrl } from "./net/defaultServerUrl";
 import { SandboxPanel } from "./ui/sandbox/SandboxPanel";
 import { newScenario } from "./app/SandboxController";
 import type { SandboxSetup } from "./app/AppState";
@@ -58,8 +58,7 @@ function showNetStats(app: App): void {
 }
 
 function sandboxSetup(params: URLSearchParams, server: string | null): SandboxSetup {
-  const secure = location.protocol === "https:";
-  const serverUrl = server ?? `${secure ? "wss" : "ws"}://${location.hostname || "localhost"}:${DEFAULT_PORT}`;
+  const serverUrl = server ?? browserDefaultServerUrl();
   const name = params.get("sandbox") ?? "";
   if (name) {
     const found = findScenario(name);
@@ -71,8 +70,8 @@ function sandboxSetup(params: URLSearchParams, server: string | null): SandboxSe
   return { def: newScenario(params.has("online") ? "online" : "offline", map.id), serverUrl };
 }
 
-async function createEngine(canvas: HTMLCanvasElement, forceWebGL: boolean): Promise<AbstractEngine> {
-  if (TUNING.graphics.preferWebGPU && !forceWebGL && "gpu" in navigator) {
+async function createEngine(canvas: HTMLCanvasElement, renderer: "webgpu" | "webgl"): Promise<AbstractEngine> {
+  if (TUNING.graphics.preferWebGPU && renderer === "webgpu" && "gpu" in navigator) {
     try {
       if (await WebGPUEngine.IsSupportedAsync) {
         const gpu = new WebGPUEngine(canvas, { antialias: true, adaptToDeviceRatio: true });
@@ -200,8 +199,12 @@ async function main(): Promise<void> {
   }
   // Debug: ?off=ssao,motionBlur,bloom,shadows,post switches graphics features off (bisecting).
   const offFlags = (params.get("off") ?? "").split(",").filter(Boolean);
-  const forceWebGL = params.get("engine") === "webgl" || settings.renderer === "webgl";
-  const engine = await createEngine(canvas, forceWebGL);
+  const renderer = chooseRenderer({
+    urlEngine: params.get("engine"),
+    setting: settings.renderer,
+    appleMobile: readAppleMobile(),
+  });
+  const engine = await createEngine(canvas, renderer);
   if (touch && profile.formFactor !== "desktop") {
     // Cap the device pixel ratio on phones / tablets. This is the engine's base level: RenderScale.applyRenderScale
     // (renderScale, dynamic resolution, FSR) scales relative to it, and resize() keeps the level.

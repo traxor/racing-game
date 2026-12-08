@@ -120,6 +120,11 @@ export interface RaceSessionOptions {
   /** Default map.defaultLaps. */
   laps?: number;
   headless?: boolean;
+  /** Headless only, opt-in (the online server passes it; the sim and scenarios never do, so they stay synchronous):
+   *  build the race time-sliced, yielding to the event loop about every `yieldMs` ms (track prep, colliders, cars,
+   *  bot caches), so a slow host keeps answering pings during the build. Same generators in the same order as the
+   *  synchronous build, so the result is identical. */
+  yieldMs?: number;
   wasmBinary?: ArrayBuffer;
   /** Browser: shared asset cache across races (created per session when absent). */
   assets?: AssetLibrary;
@@ -227,6 +232,7 @@ export class RaceSession implements GameContext {
 
   private readonly engine: AbstractEngine;
   private readonly headless: boolean;
+  private readonly yieldMs: number;
   private graphics: GraphicsConfig;
   private readonly sim: SimLoop;
   private tickCount = 0;
@@ -352,6 +358,7 @@ export class RaceSession implements GameContext {
     this.rngSeed = opts.rngSeed ?? TUNING.sim.rngSeed;
     this.rngFn = mulberry32(this.rngSeed);
     this.headless = !!opts.headless;
+    this.yieldMs = opts.headless && opts.yieldMs && opts.yieldMs > 0 ? opts.yieldMs : 0;
     this.graphics = opts.graphics;
     this.map = opts.map;
     this.assetsOpt = opts.assets;
@@ -421,8 +428,10 @@ export class RaceSession implements GameContext {
 
     // Headless skips render-only track meshes; the physics (colliders) is identical.
     P?.begin("track");
-    if (this.headless) this.track = new Track(scene, this.map, { lite: true, dummies: this.withDummies });
-    else {
+    if (this.headless) {
+      const opts = { lite: true, dummies: this.withDummies };
+      this.track = this.yieldMs > 0 ? await Track.createAsync(scene, this.map, opts, this.pacing("track")) : new Track(scene, this.map, opts);
+    } else {
       // browser: the heavy pure part of the track is time-sliced and its terrain heights are shared with the menu
       // backdrop's track of the same map (AssetLibrary memo)
       const assets = await this.libraryForLoad();
@@ -448,6 +457,7 @@ export class RaceSession implements GameContext {
     // browser: one car per task (each is ~20 ms of mesh + body building), so the progress bar keeps painting
     for (let i = 0; i < this.specs.length; i++) {
       const spec = this.specs[i]!;
+      if (this.yieldMs > 0 && i > 0) await yieldToMain();
       if (!this.headless && i > 0) {
         await yieldToMain();
         P?.within("cars", i / this.specs.length);
@@ -492,7 +502,8 @@ export class RaceSession implements GameContext {
     // bots: build their lazily computed caches now (racing line, speed profiles, hazard grid ...), not on the first ticks
     const aiBots = this.controls.flatMap((c) => (c.bot ? [c.bot] : []));
     if (aiBots.length > 0) {
-      if (this.headless) runSync(primeBotCaches(this.track, aiBots));
+      // headless runs synchronously unless the server asked for a sliced build (yieldMs)
+      if (this.headless && this.yieldMs <= 0) runSync(primeBotCaches(this.track, aiBots));
       else await runSliced(primeBotCaches(this.track, aiBots), this.pacing("cars")!.slicer, { isCancelled: () => this.disposed });
     }
     if (this.replica) {
@@ -598,10 +609,10 @@ export class RaceSession implements GameContext {
   /** Time-slicing for a browser build step: a big budget on the loading screen (a profiler is attached: progress moves
    *  the `phase` bar), a small one for a live rebuild (pause menu: frames keep running). Undefined headless. */
   private pacing(phase: string): BuildPacing | undefined {
-    if (this.headless) return undefined;
+    if (this.headless && this.yieldMs <= 0) return undefined;
     const P = this.loadProfiler;
     return {
-      slicer: new Slicer(P ? LOAD_SLICE_MS : MENU_SLICE_MS),
+      slicer: new Slicer(this.headless ? this.yieldMs : P ? LOAD_SLICE_MS : MENU_SLICE_MS),
       isCancelled: () => this.disposed,
       onProgress: P ? (f) => P.within(phase, f) : undefined,
     };

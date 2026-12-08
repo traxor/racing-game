@@ -5,7 +5,9 @@ import type { AppState, MenuScreen, RaceResult, RaceSetup } from "../../app/AppS
 import { BOT_DIFFICULTIES } from "../../ai/types";
 import { MAX_BOTS } from "../../race/botField";
 import type { BotDifficulty } from "../../ai/types";
-import { DEFAULT_PORT, MAX_PLAYERS, MIN_PLAYERS_TO_START } from "../../net/protocol";
+import { browserDefaultServerUrl, pickServerUrl } from "../../net/defaultServerUrl";
+import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from "../../net/protocol";
+import { SLOW_CONNECT_HINT_MS } from "../../net/NetClient";
 import type { LobbyInfo } from "../../net/protocol";
 import { MAPS, getMap } from "../../maps";
 import type { MapDefinition } from "../../maps/types";
@@ -47,22 +49,23 @@ interface OnlinePrefs {
 }
 
 function loadOnlinePrefs(): OnlinePrefs {
-  const secure = typeof location !== "undefined" && location.protocol === "https:";
-  const host = typeof location !== "undefined" && location.hostname ? location.hostname : "localhost";
+  const fallback = browserDefaultServerUrl();
+  let saved: string | undefined;
   const prefs: OnlinePrefs = {
     name: `Driver${100 + Math.floor(Math.random() * 900)}`,
-    url: `${secure ? "wss" : "ws"}://${host}:${DEFAULT_PORT}`,
+    url: fallback,
   };
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(ONLINE_STORAGE_KEY) ?? "null");
     if (raw && typeof raw === "object") {
       const r = raw as Partial<OnlinePrefs>;
       if (typeof r.name === "string" && r.name.trim()) prefs.name = r.name.slice(0, MAX_NAME);
-      if (typeof r.url === "string" && r.url.trim()) prefs.url = r.url;
+      if (typeof r.url === "string" && r.url.trim()) saved = r.url;
     }
   } catch {
     /* storage unavailable or corrupt */
   }
+  prefs.url = pickServerUrl(saved, fallback, typeof location !== "undefined" ? location.hostname : "");
   return prefs;
 }
 
@@ -91,6 +94,9 @@ export class MenuUi {
   private mpView: "tiles" | "connect" = "tiles";
   private readonly online = loadOnlinePrefs();
   private connecting = false;
+  /** The pending connect has taken longer than SLOW_CONNECT_HINT_MS (a stopped server is waking up). */
+  private connectSlow = false;
+  private connectSlowTimer: ReturnType<typeof setTimeout> | null = null;
   private connectError = "";
   private visible = false;
   private shownAt = 0;
@@ -114,7 +120,7 @@ export class MenuUi {
     this.initialRenderer = app.settings.renderer;
     this.initialTouchMode = app.settings.touch.mode;
     this.sbMap = app.selectedMapId;
-    this.sbUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname || "localhost"}:${DEFAULT_PORT}`;
+    this.sbUrl = browserDefaultServerUrl();
     const lastMap = getMap(app.selectedMapId);
     this.spLaps =
       lastMap && lastMap.id === app.settings.lastMapId ? app.settings.lastLaps : (lastMap?.defaultLaps ?? 3);
@@ -542,15 +548,26 @@ export class MenuUi {
       if (!/^wss?:\/\/\S+$/i.test(url)) return this.failConnect("The server address must start with ws:// or wss://.");
       saveOnlinePrefs(this.online);
       this.connecting = true;
+      this.connectSlow = false;
       this.connectError = "";
+      this.connectSlowTimer = setTimeout(() => {
+        this.connectSlowTimer = null;
+        if (!this.connecting) return;
+        this.connectSlow = true;
+        this.rerender();
+      }, SLOW_CONNECT_HINT_MS);
       this.rerender();
+      const settled = (): void => {
+        this.connecting = false;
+        this.connectSlow = false;
+        if (this.connectSlowTimer) clearTimeout(this.connectSlowTimer);
+        this.connectSlowTimer = null;
+      };
       this.app
         .connectOnline(url, name)
-        .then(() => {
-          this.connecting = false;
-        })
+        .then(settled)
         .catch((e: unknown) => {
-          this.connecting = false;
+          settled();
           this.failConnect(e instanceof Error && e.message ? e.message : "Could not connect to the server.");
         });
     };
@@ -591,6 +608,9 @@ export class MenuUi {
           ),
         ),
         this.connectError ? h("p", { class: "notice", role: "alert" }, this.connectError) : null,
+        this.connecting && this.connectSlow
+          ? h("p", { class: "notice notice--info", role: "status" }, "Waking up the server… this can take up to 30 seconds after a quiet spell.")
+          : null,
         h("div", { class: "row-actions row-actions--end" }, connect),
       ),
     );

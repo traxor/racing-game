@@ -20,12 +20,13 @@ import { runOnlineScenario } from "../sandbox/OnlineTarget";
 import { scenarioLibrary } from "../sandbox/library";
 import { startServer } from "../server/main";
 import type { RunningServer } from "../server/main";
-import type { ServerRace } from "../server/ServerRace";
+import { ServerRace } from "../server/ServerRace";
 import type { RacerSpec } from "../types";
 import { CAR_CLASSES, isCarClassId, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { stateDivergence } from "../vehicle/CarState";
 import type { CarState } from "../vehicle/CarState";
+import { timeBudget } from "./timeBudget";
 
 export interface NetEnv {
   wasmBinary: ArrayBuffer;
@@ -1231,6 +1232,56 @@ const iceHoles: ScenarioFn = async (env, c) => {
   });
 };
 
+/** The event loop stays responsive while the server builds a race (a slow host must still answer pings): the largest
+ *  gap between 10 ms timer callbacks during ServerRace.create, sliced vs the old synchronous build. */
+const buildResponsive: ScenarioFn = async (env, c) => {
+  // ~130 ms of the sliced build is one unsliced step (ai/RacingLine computeRacingLine, a plain function): the bar
+  // sits above it with headroom for a loaded machine; the synchronous build blocks for 500-700 ms
+  const BAR_MS = timeBudget(250);
+  for (const mapId of ["pinewood-ridge", "frostline-pass"]) {
+    const gaps: Record<string, number> = {};
+    for (const [label, buildYieldMs] of [["sync", 0], ["sliced", undefined]] as const) {
+      if (label === "sync" && !env.verbose) continue; // the "before" number is only measured with -v
+      const engine = new NullEngine();
+      let last = performance.now();
+      let maxGap = 0;
+      const timer = setInterval(() => {
+        const t = performance.now();
+        maxGap = Math.max(maxGap, t - last);
+        last = t;
+      }, 10);
+      await sleep(50);
+      maxGap = 0;
+      last = performance.now();
+      const players = [
+        { id: 1, name: "A", carClass: "striker" as CarClassId, color: [0.8, 0.1, 0.1] as [number, number, number] },
+        { id: 2, name: "B", carClass: "wasp" as CarClassId, color: [0.1, 0.1, 0.8] as [number, number, number] },
+        { id: 3, name: "Bot1", carClass: "lance" as CarClassId, color: [0.1, 0.8, 0.1] as [number, number, number], bot: "medium" as const },
+        { id: 4, name: "Bot2", carClass: "bulwark" as CarClassId, color: [0.8, 0.8, 0.1] as [number, number, number], bot: "medium" as const },
+      ];
+      const t0 = performance.now();
+      const race = await ServerRace.create({
+        engine,
+        wasmBinary: env.wasmBinary,
+        mapId,
+        laps: 1,
+        players,
+        gridSeed: 1,
+        buildYieldMs,
+        onEnd: () => {},
+      });
+      const buildMs = performance.now() - t0;
+      maxGap = Math.max(maxGap, performance.now() - last); // a block still running at the end
+      clearInterval(timer);
+      gaps[label] = maxGap;
+      if (env.verbose) console.log(`    [buildResponsive] ${mapId} ${label}: build ${buildMs.toFixed(0)} ms, max loop gap ${maxGap.toFixed(0)} ms`);
+      race.stop(true);
+      engine.dispose();
+    }
+    c.check(`${mapId}: loop gap during the build < ${BAR_MS} ms`, gaps.sliced! < BAR_MS, `${gaps.sliced!.toFixed(0)} ms`);
+  }
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   authoritativeReplay,
   lossyLink,
@@ -1242,6 +1293,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   botSeats,
   botRace,
   iceHoles,
+  buildResponsive,
 };
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */

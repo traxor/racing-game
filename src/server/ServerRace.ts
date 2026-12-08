@@ -35,6 +35,9 @@ const POSE_HISTORY_TICKS = 600;
 /** A tick that starts this much later than the previous one counts as a gap (ms): 4 ticks. */
 const TICK_GAP_MS = 4 * TICK_MS;
 
+/** The race build yields to the event loop about every this many ms (RaceSession `yieldMs`). */
+export const BUILD_YIELD_MS = 25;
+
 /** A client whose socket buffer grows past this is not keeping up and gets dropped. */
 export const MAX_BUFFERED_BYTES = 1 << 20;
 
@@ -71,6 +74,8 @@ export interface ServerRaceOptions {
   /** Called after every sim tick with the tick number that just ran and performance.now(). */
   onTick?(tick: number, nowMs: number): void;
   log?(msg: string): void;
+  /** Race build slice length in ms (default BUILD_YIELD_MS); 0 builds synchronously (measurements only). */
+  buildYieldMs?: number;
 }
 
 export interface InputStats {
@@ -114,11 +119,14 @@ export class ServerRace {
       color: p.color,
       carClass: p.carClass,
     }));
+    const t0 = performance.now();
     const session = await RaceSession.create({
       engine: opts.engine,
       map,
       graphics: HEADLESS_GRAPHICS,
       headless: true,
+      // build time-sliced: a slow host (Raspberry Pi, a cold Fly machine) must keep answering pings meanwhile
+      yieldMs: opts.buildYieldMs ?? BUILD_YIELD_MS,
       wasmBinary: opts.wasmBinary,
       laps: opts.laps,
       racers,
@@ -128,6 +136,7 @@ export class ServerRace {
       botTimer: () => performance.now(),
     });
     session.restartRace({ countdown: true });
+    opts.log?.(`race built in ${Math.round(performance.now() - t0)} ms (${opts.mapId})`);
     return new ServerRace(opts, session, racers);
   }
 
