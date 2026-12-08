@@ -163,12 +163,12 @@ export const PINEWOOD_RIDGE: MapDefinition = {
     { kind: "grass", density: 45, minRoadDistance: 2.5, maxRoadDistance: 40, scale: [0.8, 1.3] },
     // Rules above are the solid / original set (their indices seed the placement): add new layers below only.
     // Densities are per hectare (100 m x 100 m). Dense meadow band along the road edge and the run-off.
-    { kind: "grass", density: 6000, minRoadDistance: 1.5, maxRoadDistance: 18, scale: [0.8, 1.3], roadFalloff: [[0, 1], [10, 0.85], [18, 0.25]], maxSlope: Math.PI / 4 },
+    { kind: "grass", density: 4500, minRoadDistance: 1.5, maxRoadDistance: 18, scale: [0.92, 1.5], roadFalloff: [[0, 1], [10, 0.85], [18, 0.25]], maxSlope: Math.PI / 4 },
     { kind: "grassTall", density: 1200, minRoadDistance: 3.5, maxRoadDistance: 34, scale: [0.8, 1.4], cluster: { scale: 14, threshold: 0.45 }, roadFalloff: [[0, 0.6], [12, 1], [34, 0.25]], maxSlope: Math.PI / 5 },
     // Flowers in meadows: flat low ground only.
-    { kind: "flowers", density: 1500, minRoadDistance: 3, maxRoadDistance: 60, scale: [0.8, 1.3], heightRange: [-12, 7], slopeRange: [0, 0.12], cluster: { scale: 22, threshold: 0.55 } },
+    { kind: "flowers", density: 1000, minRoadDistance: 3, maxRoadDistance: 60, scale: [0.8, 1.3], heightRange: [-12, 7], slopeRange: [0, 0.12], cluster: { scale: 22, threshold: 0.55 } },
     // Ferns in clumps under the trees.
-    { kind: "fern", density: 600, minRoadDistance: 5, maxRoadDistance: 75, scale: [0.8, 1.5], slopeRange: [0, 0.45], cluster: { scale: 18, threshold: 0.52 } },
+    { kind: "fern", density: 350, minRoadDistance: 5, maxRoadDistance: 75, scale: [0.8, 1.5], slopeRange: [0, 0.45], cluster: { scale: 18, threshold: 0.52 } },
     // Pebbles on slopes.
     { kind: "pebbles", density: 250, minRoadDistance: 3, maxRoadDistance: 90, scale: [0.1, 0.28], slopeRange: [0.2, 0.9], cluster: { scale: 9, threshold: 0.45 } },
     // Beyond the boundary (45 m): birches by the lake, boulders, a denser tree line, a few broadleaves. Never solid.

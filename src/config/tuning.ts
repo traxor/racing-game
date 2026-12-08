@@ -1511,10 +1511,21 @@ export const TUNING = {
 
   /** Headless render-cost budgets per preset (max over maps, the `budget:` suite in `npm run sim`, src/debug/budgetChecks.ts). */
   perfBudget: {
-    // initial values: the max over the six maps at WP0 time x 1.05; tightened per map later
-    medium: { sceneryInstances: 8851, sceneryGroups: 156, cityMeshes: 115, cityBuildings: 587, terrainTriangles: 525000, shadowCasters: 1382 },
-    high: { sceneryInstances: 20249, sceneryGroups: 197, cityMeshes: 120, cityBuildings: 616, terrainTriangles: 525000, shadowCasters: 1950 },
+    // WP4: the max over the six maps x 1.05 after the data tuning (the per-map table below is tighter)
+    medium: { sceneryInstances: 7601, sceneryGroups: 156, cityMeshes: 115, cityBuildings: 587, terrainTriangles: 525000, shadowCasters: 1032 },
+    high: { sceneryInstances: 16707, sceneryGroups: 196, cityMeshes: 120, cityBuildings: 616, terrainTriangles: 525000, shadowCasters: 1450 },
   },
+
+  /** Per-map budgets (WP4): each map's measured maxima x 1.05, checked in place of `perfBudget` where a map has an entry
+   *  (src/debug/budgetChecks.ts). Metric order: instances, groups, city meshes, buildings, terrain triangles, casters. */
+  perfBudgetByMap: {
+    "test-oval": { medium: [4278, 60, 0, 0, 3, 68], high: [10108, 70, 0, 0, 3, 125] },
+    "pinewood-ridge": { medium: [7601, 147, 0, 0, 189000, 846], high: [16707, 181, 0, 0, 189000, 1126] },
+    "sunset-canyon": { medium: [1699, 110, 0, 0, 215040, 72], high: [3480, 137, 0, 0, 215040, 113] },
+    "canal-quarter": { medium: [0, 0, 88, 577, 525000, 125], high: [0, 0, 88, 577, 525000, 134] },
+    "skyline-loop": { medium: [0, 0, 115, 587, 336000, 68], high: [0, 0, 120, 616, 336000, 79] },
+    "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
+  } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
 };
 
 export type PerfBudgetMetric = keyof (typeof TUNING)["perfBudget"]["high"];

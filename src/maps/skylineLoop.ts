@@ -260,7 +260,7 @@ export const SKYLINE_LOOP: MapDefinition = {
   },
   terrain: {
     size: 1000,
-    resolution: 501,
+    resolution: 401,
     hillAmplitude: 0,
     hillWavelength: 100,
     flatMargin: 0,
