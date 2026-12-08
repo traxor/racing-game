@@ -158,15 +158,16 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   (`input/deviceProfile.ts`; `?touch=1|0`, Settings > Controls > Touch controls Auto/On/Off) and get `html[data-touch]`,
   a DOM touch overlay (`input/TouchControls.ts`, pure maths + pointer reducer in `input/touchMath.ts`, numbers in
   `TUNING.input.touch`): a floating joystick (steer + "touch to go", pull down brakes), hold buttons DRIFT, ROOF / REAR
-  item (tap or hold; REAR reads BOOST with a fuel ring), LOOK BACK, pause, and RESET while stuck, plus a first-race
-  coach. `Input.poll()` merges it like a pad; `InputDevice` has `"touch"`. The HUD has a touch layout (`ui/hud/hudLayout.ts`,
+  item (tap or hold; REAR reads BOOST with a fuel ring), LOOK BACK, pause, an always-on RESET under pause (plus a big RESET while stuck), plus a first-race
+  coach. iOS audio: `AudioSystem` sets `navigator.audioSession.type = "playback"` (silent switch) with a silent media
+  primer fallback and resumes `interrupted` contexts on any later gesture. `Input.poll()` merges it like a pad; `InputDevice` has `"touch"`. The HUD has a touch layout (`ui/hud/hudLayout.ts`,
   `Hud.setLayout`, safe-area insets; item slots drawn by the overlay from the shared pure `ui/hud/slotView.ts`). The menu
   has touch / phone CSS (`html[data-touch="1"]`, `@media (hover: hover)` for hover rules), garage drag-rotate and touch
   settings (`UserSettings.touch`, `frameCap`). Phones start on `low` + 30 fps cap, tablets `medium`
   (`app/mobilePerf.ts`), DPR capped (`TUNING.graphics.touchDprCap`), fewer engine voices; portrait shows a rotate overlay
   and pauses, page hide pauses; `app/immersive.ts` requests fullscreen + landscape lock; `public/manifest.webmanifest`.
   `npm run dev:lan` serves https on the LAN (port 5443) for phone testing.
-- **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
+- **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
 `docs/PLAN-v4-loading.md` (loading: slicing, caches, prefetch, warm-up, measured numbers) and
