@@ -650,7 +650,8 @@ export function createWater(
       mirror.renderSprites = false;
       mirror.noPrePassRenderer = true;
       mirror.refreshRate = MIRROR_REFRESH[graphics.preset];
-      disposers.push(setupMirrorList(scene, mirror, waterMeshes, reflectable, terrainMeshes, waterLevel, wet));
+      const warm: { list: AbstractMesh[] | null } = { list: null };
+      disposers.push(setupMirrorList(scene, mirror, waterMeshes, reflectable, terrainMeshes, waterLevel, wet, warm));
       // visibility gate: evaluated once per frame (the material hook can run per submesh); a fresh frame
       // after the lake was out of view restarts the refresh counter so the texture is never stale
       const m = mirror;
@@ -659,6 +660,7 @@ export function createWater(
       let wanted = true;
       let wasWanted = true;
       mirrorWanted = (): boolean => {
+        if (warm.list) return true; // warm-up: drawn whether the lake is in view or not
         const f = scene.getFrameId();
         if (f === frame) return wanted;
         frame = f;
@@ -713,6 +715,21 @@ export function createWater(
   };
 }
 
+/** Shader warm-up of the planar mirror (RaceSession.warmUp): its pass has its own variants (MIRRORED) for every
+ *  material it draws, and drawing the whole list in the first render compiled them all in one task (Pinewood: 15
+ *  compiles, ~0.3 s). begin() .. next(n) .. end() draws one mesh per variant, n per render, mirror forced on. */
+export interface MirrorWarm {
+  begin(): void;
+  /** The next n meshes become the mirror's list (false when used up). */
+  next(n: number): boolean;
+  end(): void;
+}
+const mirrorWarms = new WeakMap<Scene, MirrorWarm>();
+/** The scene's water mirror warm-up, if it has a mirror. */
+export function waterMirrorWarm(scene: Scene): MirrorWarm | null {
+  return mirrorWarms.get(scene) ?? null;
+}
+
 /** The mirror renders only: the sky, the track visuals, cars and the scenery chunks near the lake (no grass or
  *  other small stuff). The render list is maintained incrementally (see below), not rebuilt per render. */
 function setupMirrorList(
@@ -723,6 +740,7 @@ function setupMirrorList(
   terrainMeshes: readonly AbstractMesh[],
   waterLevel: number,
   wet: WetMap,
+  warm: { list: AbstractMesh[] | null },
 ): () => void {
   // The mirror pass cannot use a clip plane: it adds a varying to every material, and PBR + CSM / the car paint
   // are at WebGPU's 16 inter-stage limit (the whole frame goes black). So the mirror pass runs without clipping,
@@ -815,7 +833,73 @@ function setupMirrorList(
   // handed to the pass through getCustomRenderList (and there is no renderListPredicate, which empties and refills it per render).
   const sentinel = waterMeshes[0] ?? scene.meshes[0];
   if (sentinel) mirror.renderList = [sentinel];
-  mirror.getCustomRenderList = () => list;
+  mirror.getCustomRenderList = () => warm.list ?? list;
+  // warm-up: one mesh per shader variant of the current list, the nearest to the camera (a far chunk has no LOD there)
+  let warmAll: AbstractMesh[] = [];
+  let warmAt = 0;
+  let warmRefresh = 1;
+  let warmCustom = false;
+  const warmEnabled: AbstractMesh[] = [];
+  const unwarm = (): void => {
+    for (const m of warmEnabled) if (!m.isDisposed()) m.setEnabled(false);
+    warmEnabled.length = 0;
+  };
+  mirrorWarms.set(scene, {
+    begin: () => {
+      if (warm.list) return;
+      const best = new Map<string, { m: AbstractMesh; d: number }>();
+      const cam = scene.activeCamera?.globalPosition;
+      for (const m of list) {
+        const mat = m.material;
+        if (!mat || m.isDisposed()) continue;
+        const kinds = m instanceof Mesh ? m.getVerticesDataKinds().join(",") : "";
+        const key = `${mat.uniqueId}:${m.hasThinInstances ? 1 : 0}:${m.hasInstances ? 1 : 0}:${m.useVertexColors ? 1 : 0}${m.hasVertexAlpha ? 1 : 0}:${m.lightSources.length}:${kinds}`;
+        const c = m.getBoundingInfo().boundingSphere.centerWorld;
+        const d = m.infiniteDistance || !cam ? 0 : Math.hypot(c.x - cam.x, c.z - cam.z);
+        const prev = best.get(key);
+        if (!prev || d < prev.d) best.set(key, { m, d });
+      }
+      warmAll = [...best.values()].map((b) => b.m);
+      warmAt = 0;
+      warm.list = [];
+      warmRefresh = mirror.refreshRate;
+      mirror.refreshRate = 1;
+      // the scene renders a material's targets only for active meshes: the lake may be out of view at the grid
+      if (!scene.customRenderTargets.includes(mirror)) {
+        scene.customRenderTargets.push(mirror);
+        warmCustom = true;
+      }
+    },
+    next: (n: number): boolean => {
+      const wl = warm.list;
+      if (!wl || warmAt >= warmAll.length) return false;
+      unwarm();
+      let k = 0;
+      for (; k < n && warmAt < warmAll.length; k++) {
+        const m = warmAll[warmAt++]!;
+        wl[k] = m;
+        if (!m.isEnabled()) {
+          m.setEnabled(true);
+          warmEnabled.push(m);
+        }
+      }
+      wl.length = k;
+      return true;
+    },
+    end: () => {
+      if (!warm.list) return;
+      unwarm();
+      warm.list = null;
+      warmAll = [];
+      mirror.refreshRate = warmRefresh;
+      mirror.resetRefreshCounter();
+      if (warmCustom) {
+        const i = scene.customRenderTargets.indexOf(mirror);
+        if (i >= 0) scene.customRenderTargets.splice(i, 1);
+        warmCustom = false;
+      }
+    },
+  });
   const added = scene.onNewMeshAddedObservable.add(track);
   const removed = scene.onMeshRemovedObservable.add(untrack);
   let cursor = 0;
@@ -830,6 +914,8 @@ function setupMirrorList(
     }
   });
   return () => {
+    mirrorWarms.get(scene)?.end();
+    mirrorWarms.delete(scene);
     scene.onBeforeRenderObservable.remove(obs);
     scene.onNewMeshAddedObservable.remove(added);
     scene.onMeshRemovedObservable.remove(removed);

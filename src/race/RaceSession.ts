@@ -42,6 +42,7 @@ import { routeItemInput, tickItems } from "../pickups/ItemTypes";
 import { PickupBox, PickupBoxSet } from "../pickups/PickupBox";
 import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
+import { waterMirrorWarm } from "../scenery/Water";
 import type { Snowfall } from "../effects/Snowfall";
 import { Track } from "../track/Track";
 import { TunnelShape } from "../track/Tunnel";
@@ -815,13 +816,20 @@ export class RaceSession implements GameContext {
         }
       }
       try {
-        // the probe's variants in small batches, one render each (a render compiles its new shaders in one task)
-        while (this.carProbe?.nextWarmBatch(3)) {
+        // the probe's and the water mirror's variants in small batches, one render each (a render compiles its new
+        // shaders in one task)
+        const mirrorWarm = waterMirrorWarm(scene);
+        mirrorWarm?.begin();
+        for (;;) {
+          const probeMore = this.carProbe?.nextWarmBatch(3) ?? false;
+          const mirrorMore = mirrorWarm?.next(3) ?? false;
+          if (!probeMore && !mirrorMore) break;
           this.nightLights?.flushMaterials();
           scene.render();
           await pause(16);
           if (this.disposed) return;
         }
+        mirrorWarm?.end();
         this.carProbe?.endWarm();
         for (let i = 0; i < 4; i++) {
           this.nightLights?.flushMaterials(); // the probe's stand-in materials appear at its activation (first render)
@@ -832,6 +840,7 @@ export class RaceSession implements GameContext {
         }
       } finally {
         this.carProbe?.endWarm();
+        waterMirrorWarm(scene)?.end();
         for (const b of blobs) if (!b.isDisposed()) b.setEnabled(false);
       }
     } catch (e) {

@@ -332,13 +332,7 @@ export class CarReflectionProbe {
     for (const c of this.cars) if (c !== this.view) for (const m of c.meshes) add(m);
     if (this.scenery) for (const ch of this.scenery.reflectChunks) for (const m of ch.meshes) add(m);
     const list: AbstractMesh[] = [];
-    for (const { m } of best.values()) {
-      list.push(m);
-      if (!m.isEnabled()) {
-        m.setEnabled(true);
-        this.warmEnabled.push(m);
-      }
-    }
+    for (const { m } of best.values()) list.push(m);
     this.warmAll = list;
     this.warmAt = 0;
     this.warmList = [];
@@ -354,8 +348,18 @@ export class CarReflectionProbe {
   nextWarmBatch(n: number): boolean {
     if (!this.warmList || this.warmAt >= this.warmAll.length) return false;
     const list = this.warmList;
+    // far meshes are enabled for their own batch only: enabled all at once, every one of them met the main, shadow
+    // and other passes in the first render (24 compiles, a 0.5 s task)
+    this.disableWarmed();
     let k = 0;
-    for (; k < n && this.warmAt < this.warmAll.length; k++) list[k] = this.warmAll[this.warmAt++]!;
+    for (; k < n && this.warmAt < this.warmAll.length; k++) {
+      const m = this.warmAll[this.warmAt++]!;
+      list[k] = m;
+      if (!m.isEnabled()) {
+        m.setEnabled(true);
+        this.warmEnabled.push(m);
+      }
+    }
     list.length = k;
     return true;
   }
@@ -364,10 +368,14 @@ export class CarReflectionProbe {
     if (!this.warmList) return;
     this.warmList = null;
     this.warmAll = [];
-    for (const m of this.warmEnabled) if (!m.isDisposed()) m.setEnabled(false);
-    this.warmEnabled.length = 0;
+    this.disableWarmed();
     this.probe.cubeTexture.refreshRate = this.warmRefresh;
     this.listTimer = 0;
+  }
+
+  private disableWarmed(): void {
+    for (const m of this.warmEnabled) if (!m.isDisposed()) m.setEnabled(false);
+    this.warmEnabled.length = 0;
   }
 
   /** Number of meshes currently in the (unculled) render list. */
