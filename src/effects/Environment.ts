@@ -395,6 +395,12 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       csm.usePercentageCloserFiltering = true;
       csm.filteringQuality = FILTERING[quality.filtering];
       csm.darkness = 0.15;
+      // Babylon's CSM renders one layered map: no per-cascade refresh, and freezing the casters' bounding info would
+      // need map-wide bounds (a deeper light-space range, softer depth precision). Low only: every other frame.
+      if (q === "low") {
+        const map = csm.getShadowMap();
+        if (map) map.refreshRate = 2;
+      }
       return csm;
     } catch (e) {
       console.warn("[Environment] CascadedShadowGenerator unavailable, using ShadowGenerator", e);
@@ -578,7 +584,8 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       casterMeshes.push(...meshes);
       if (!shadows) return;
       for (const m of meshes) {
-        shadows.addShadowCaster(m, true);
+        // small car parts (rim, disc, caliper, glass, lights) are flagged out: they sit inside the body's shadow
+        if (!(m.metadata as { noShadowCaster?: boolean } | null)?.noShadowCaster) shadows.addShadowCaster(m, true);
         m.receiveShadows = true; // cars/walls also receive; ground must be set by Track
       }
     },
@@ -590,6 +597,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       if (!shadows) return;
       for (const m of casterMeshes) {
         if (m.isDisposed()) continue;
+        if ((m.metadata as { noShadowCaster?: boolean } | null)?.noShadowCaster) continue;
         shadows.addShadowCaster(m, true);
       }
     },

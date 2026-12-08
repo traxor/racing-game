@@ -373,6 +373,11 @@ export class RaceSession implements GameContext {
     this.laps = opts.replica?.laps ?? opts.laps ?? opts.map.defaultLaps;
     this.totalLaps = this.laps;
     this.scene = new Scene(opts.engine);
+    // nothing in a race picks meshes (the sandbox uses its own pointer maths): no per-event ray casts against the scene
+    this.scene.skipPointerMovePicking = true;
+    this.scene.skipPointerDownPicking = true;
+    this.scene.skipPointerUpPicking = true;
+    this.scene.constantlyUpdateMeshUnderPointer = false;
     this.sim = new SimLoop(() => this.tick());
     this.debug = createDebugApi(this.makeDebugHost());
   }

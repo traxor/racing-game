@@ -248,6 +248,11 @@ Ordered by likely impact.
    Draw the other cars into the probe with a shared stand-in material or a render-list override instead, so the
    materials are not touched per frame.
 
+   *As built:* `CarModel.setProbeOverride(rt, standIn)` builds one plain PBR stand-in per probe material (paint, glass, rim:
+   same colour reference, metallic / roughness / clear coat / intensity mirrored, no flake plugin, reflects the 4 px
+   cube) and registers it with `cube.setMaterialForRendering(mesh, alt)` for every other car's meshes at activation.
+   The live materials keep `reflectionTexture = cube` for good; `applyEnv` / `setTunnelDark` only assign changed values.
+
 ### WP3: Lower the fixed cost for every map
 
 1. **Count the oval's 541 draws by pass**: main, 4 CSM cascades, probe ×6 faces, motion mask, SSAO prepass, depth. The
@@ -256,11 +261,21 @@ Ordered by likely impact.
      merged mesh per material). Wheels stay separate.
    - Give the shadow, probe and motion-mask passes a low-detail car (body box and wheels).
    - Expect most of the floor to go here.
+
+   *As built (3.1):* the body was already one merged mesh per material (7 static meshes) plus 4 x 4 wheel meshes = 23
+   draws per car for every class, before and after. Nothing else is rigidly attached and static (tyre / rim / disc /
+   caliper move with suspension and steer; the mounts are disabled nodes). The saving is in the shadow pass: rim, disc,
+   caliper, glass, lights and exhaust meshes carry `metadata.noShadowCaster` and `Environment.addShadowCasters` skips
+   them, so each CSM cascade draws 6 meshes per car (paint, trim, 4 tyres) instead of 23.
 2. **Shadows.**
    - Give far cascades a `refreshRate` (cascade 3 and 4 every 2nd frame; CSM allows per-cascade settings, else freeze
      and refresh the far cascades on a timer).
    - Exclude low-relevance casters from far cascades (small rocks, bushes).
    - Cap shadow-caster count per map in the budget (WP0.3).
+
+   *As built (3.2):* Babylon 9's CSM renders one layered map, so there is no per-cascade refresh, and freezing the casters'
+   bounding info would need map-wide bounds (deeper light-space range, softer depth precision), so neither is done.
+   Only the low preset sets the shadow map `refreshRate = 2`; the small car parts are dropped as casters (see 3.1).
 3. **HUD.** The full-screen GUI texture redraws almost every frame: minimap car dots, the gate pulse, tach segments,
    speed text.
    - Move the minimap to its own small `AdvancedDynamicTexture`, or draw the car dots as meshes over a static map
@@ -272,6 +287,9 @@ Ordered by likely impact.
    `material.freeze()` the static track, terrain, scenery and city materials once warm-up is done; plugin materials
    with live uniforms (wind, night) stay unfrozen or use `markDirty` on change. Check `blockMaterialDirtyMechanism`
    during the per-frame updates of many materials.
+
+   *As built (3.4, part):* the race scene sets `skipPointerMovePicking`, `skipPointerDownPicking`, `skipPointerUpPicking`
+   and `constantlyUpdateMeshUnderPointer = false` (nothing picks). `autoClear` and `material.freeze()` are not done here.
 5. **Atmosphere depth filter.** `skipLowPlantsInDepth` runs a regex on every active mesh name, every frame. Tag the
    meshes once at build time (a `Set` or a metadata flag) instead.
    **As built:** `skipLowPlantsInDepth` caches the regex result per mesh in a `WeakMap` (first sight only).
