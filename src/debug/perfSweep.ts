@@ -136,7 +136,7 @@ export async function perfSweep(app: App, opts: PerfSweepOptions = {}): Promise<
       mapId: id,
       benchmark: bench,
       passes,
-      mainRenderMs: r1(passes.find((p) => p.name === "frame")?.msPerFrame ?? 0),
+      mainRenderMs: r1(passes.find((p) => p.name.startsWith("frame"))?.msPerFrame ?? 0),
       mirrorMs: mirror > 0 ? r1(mirror) : null,
       probeMs: r1(sumPasses(passes, /probe/i)),
       shadowMs: r1(sumPasses(passes, /shadow/i)),
