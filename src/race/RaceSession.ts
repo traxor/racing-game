@@ -143,6 +143,9 @@ export interface RaceSessionOptions {
   audio?: AppAudio;
 }
 
+/** Every racer's input during the countdown: both pedals (the vehicle's hold state). Shared, never mutated. */
+const COUNTDOWN_HOLD_INPUT: Readonly<InputState> = Object.freeze({ ...NEUTRAL_INPUT, throttle: 1, brake: 1 });
+
 /** The authoritative world state for a network snapshot (src/net/protocol.ts); the server adds ack/race/type. */
 export type NetWorld = Omit<NetSnapshot, "type" | "ack" | "race"> & { raceStates: RaceCarState[] };
 
@@ -165,6 +168,8 @@ interface RacerSlot {
   retired: boolean;
   /** control "ai" only: this racer's bot brain. */
   bot: BotDriver | null;
+  /** The input the tick runs with (racerInput fills it every tick). */
+  readonly held: InputState;
 }
 
 /** The HUD edge glow starts this far from the boundary, metres. */
@@ -296,6 +301,9 @@ export class RaceSession implements GameContext {
   private replicaGunClock: number[] = [];
   private nextWeaponId = 1;
   private lastInputs: InputState[] = [];
+  private readonly engineThrottleBuf: number[] = [];
+  private readonly weaponSnap: Weapon[] = [];
+  private readonly homingBuf: ReturnType<typeof homingOn> = [];
   private disposed = false;
   /** Live graphics: the config waiting to be applied, and the running apply loop (see applyGraphics). */
   private pendingGraphics: GraphicsConfig | null = null;
@@ -365,6 +373,7 @@ export class RaceSession implements GameContext {
       pulseUse: false,
       pulseSecondary: false,
       retired: false,
+      held: { ...NEUTRAL_INPUT },
       bot:
         spec.control === "ai"
           ? new BotDriver(i, spec.ai?.difficulty ?? "medium", spec.carClass ?? DEFAULT_CAR_CLASS)
@@ -1220,8 +1229,12 @@ export class RaceSession implements GameContext {
       if (this.botTimer) this.botMsTotal += this.botTimer() - t0;
     }
     const phase = this.clock.phase;
-    const inputs = this.controls.map((ctl, i) => this.racerInput(ctl, i));
-    this.lastInputs = inputs;
+    const controls = this.controls;
+    const inputs = this.lastInputs; // reused every tick (exposed read-only as appliedInputs)
+    const engineThrottle = this.engineThrottleBuf;
+    inputs.length = controls.length;
+    engineThrottle.length = controls.length;
+    for (let i = 0; i < controls.length; i++) inputs[i] = this.racerInput(controls[i]!, i);
     if (this.viewCar) {
       const vi = this.racers.indexOf(this.viewCar);
       this.lookBackHeld = vi >= 0 && inputs[vi]!.lookBack; // the view car's Look back drives the rear camera
@@ -1229,8 +1242,9 @@ export class RaceSession implements GameContext {
 
     // 2. rising edges per racer (ignored in the countdown and after the finish, but still tracked, so a
     // button held through GO does not fire on GO)
-    const engineThrottle = inputs.map((inp) => inp.throttle); // the gearbox sees the driver's own throttle (not the grid hold)
-    this.controls.forEach((ctl, i) => {
+    for (let i = 0; i < inputs.length; i++) engineThrottle[i] = inputs[i]!.throttle; // the gearbox sees the driver's own throttle (not the grid hold)
+    for (let i = 0; i < controls.length; i++) {
+      const ctl = controls[i]!;
       const car = this.racers[i]!;
       const raw = inputs[i]!;
       if (phase === "racing" && !car.wrecked) {
@@ -1243,8 +1257,8 @@ export class RaceSession implements GameContext {
       ctl.prevSecondary = raw.useSecondary;
       ctl.prevReset = raw.reset;
       // Both pedals = the vehicle's "hold" state; brake alone would reverse once the car is at rest.
-      if (phase === "countdown") inputs[i] = { ...NEUTRAL_INPUT, throttle: 1, brake: 1 };
-    });
+      if (phase === "countdown") inputs[i] = COUNTDOWN_HOLD_INPUT;
+    }
 
     // 3. cars
     for (const car of this.cars) {
@@ -1256,9 +1270,21 @@ export class RaceSession implements GameContext {
     for (const p of this.pickups) p.update(dt);
     for (const k of this.repairKits) k.update(dt);
     for (const b of this.boostPads) b.update(dt);
-    for (const w of [...this.weapons]) w.update(dt);
+    // update a snapshot of the list: a weapon may spawn another (not updated this tick)
+    const snap = this.weaponSnap;
+    const live = this.weapons;
+    snap.length = live.length;
+    for (let i = 0; i < live.length; i++) snap[i] = live[i]!;
+    for (let i = 0; i < snap.length; i++) snap[i]!.update(dt);
+    snap.length = 0;
     for (const b of this.barriers) b.update(dt);
-    if (this.weapons.some((w) => w.done)) {
+    let anyDone = false;
+    for (let i = 0; i < live.length; i++)
+      if (live[i]!.done) {
+        anyDone = true;
+        break;
+      }
+    if (anyDone) {
       const alive: Weapon[] = [];
       for (const w of this.weapons) {
         if (w.done) w.dispose();
@@ -1439,7 +1465,16 @@ export class RaceSession implements GameContext {
   private racerInput(ctl: RacerSlot, i: number): InputState {
     const raw = this.driverInput(ctl, i);
     if (ctl.retired) return raw;
-    const held: InputState = { ...raw, ...ctl.inputOverride };
+    const held = ctl.held; // this slot's reused copy: the driver's input with the debug override on top
+    held.throttle = raw.throttle;
+    held.brake = raw.brake;
+    held.steer = raw.steer;
+    held.drift = raw.drift;
+    held.useItem = raw.useItem;
+    held.useSecondary = raw.useSecondary;
+    held.lookBack = raw.lookBack;
+    held.reset = raw.reset;
+    if (ctl.inputOverride) Object.assign(held, ctl.inputOverride);
     if (ctl.pulseUse) {
       // a rising edge needs the button up on the previous tick: if it was down, release it this tick, press the next
       held.useItem = !ctl.prevUse;
@@ -1455,14 +1490,14 @@ export class RaceSession implements GameContext {
   private driverInput(ctl: RacerSlot, i: number): InputState {
     const car = this.racers[i]!;
     const queued = ctl.queue.take(this.tickCount); // always consumed, so queued ticks do not pile up
-    if (ctl.retired) return { ...NEUTRAL_INPUT };
+    if (ctl.retired) return NEUTRAL_INPUT;
     if (ctl.autopilotOverride !== null) return autopilotInput(car, this.track, ctl.autopilotOverride);
     if (i === 0 && this.inputOverride) return { ...NEUTRAL_INPUT, ...this.inputOverride };
     if (this.raceManager.finishTime(car) !== null)
       return autopilotInput(car, this.track, TUNING.autopilot.targetSpeedKmh * TUNING.race.coolDownSpeedFactor);
     switch (ctl.spec.control) {
       case "local":
-        return this.input ? this.input.poll() : { ...NEUTRAL_INPUT };
+        return this.input ? this.input.poll() : NEUTRAL_INPUT;
       case "autopilot":
         return autopilotInput(
           car,
@@ -1494,14 +1529,18 @@ export class RaceSession implements GameContext {
   private checkFinish(): void {
     const clock = this.clock;
     if (clock.phase === "racing") {
-      const nonBots = this.controls
-        .map((c, i) => (c.spec.control === "autopilot" || c.spec.control === "ai" ? -1 : i))
-        .filter((i) => i >= 0);
-      let humans = nonBots.filter((i) => !this.controls[i]!.retired);
-      if (nonBots.length === 0) humans = this.racers.map((_, i) => i);
+      // humans = the local / external racers that have not left; with none at all, every racer
+      const controls = this.controls;
+      let nonBots = 0;
+      for (let i = 0; i < controls.length; i++) {
+        const c = controls[i]!;
+        if (c.spec.control !== "autopilot" && c.spec.control !== "ai") nonBots++;
+      }
       let last = 0;
       let all = true;
-      for (const i of humans) {
+      for (let i = 0; i < controls.length; i++) {
+        const c = controls[i]!;
+        if (nonBots > 0 && (c.spec.control === "autopilot" || c.spec.control === "ai" || c.retired)) continue;
         const t = this.raceManager.finishTime(this.racers[i]!);
         if (t === null) all = false;
         else last = Math.max(last, t);
@@ -1689,7 +1728,7 @@ export class RaceSession implements GameContext {
           }
         }
     } else {
-      for (const w of homingOn(this.weapons, view)) {
+      for (const w of homingOn(this.weapons, view, this.homingBuf)) {
         const d = Math.hypot(w.position.x - px, w.position.z - pz);
         if (d < bestD) {
           bestD = d;

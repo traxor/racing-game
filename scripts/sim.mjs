@@ -3,6 +3,14 @@
 // against the real Game with a NullEngine and Havok WASM. Exit code 0 = all scenarios pass.
 import { readFileSync } from "node:fs";
 import { createServer } from "vite";
+import v8 from "node:v8";
+import vm from "node:vm";
+
+// --expose-gc without re-spawning node: the perf: allocation check forces a collection through globalThis.gc
+if (typeof globalThis.gc !== "function") {
+  v8.setFlagsFromString("--expose-gc");
+  globalThis.gc = vm.runInNewContext("gc");
+}
 
 const args = process.argv.slice(2);
 const verbose = args.includes("-v");
