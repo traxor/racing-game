@@ -325,7 +325,7 @@ export async function createSceneryMaterials(scene: Scene, assets: AssetLibrary,
   const cactus = pbr(scene, "cactusMat", [0.18, 0.34, 0.14], 0.65);
   cactus.backFaceCulling = true;
 
-  const tint: Record<MapDefinition["terrain"]["surface"], [number, number, number]> = { forest: [0.92, 1, 0.82], canyon: [1.2, 1, 0.74], grassland: [1, 1.02, 0.85], city: [1, 1.02, 0.85], alpine: [0.95, 0.98, 0.95] };
+  const tint: Record<MapDefinition["terrain"]["surface"], [number, number, number]> = { forest: [0.92, 1, 0.82], canyon: [1.2, 1, 0.74], grassland: [1, 1.02, 0.85], city: [1, 1.02, 0.85], alpine: [1.32, 1.28, 1.1] }; // alpine: frosted, pale straw tufts
   const plants = pbr(scene, "plantsMat", tint[options.surface], 0.95);
   const pt = RawTexture.CreateRGBATexture(plantPixels, plantCell * 4, plantCell * 2, scene, true, true, Texture.TRILINEAR_SAMPLINGMODE);
   pt.hasAlpha = true;
@@ -343,6 +343,22 @@ export async function createSceneryMaterials(scene: Scene, assets: AssetLibrary,
   rockFallback.backFaceCulling = true;
   const bushFallback = pbr(scene, "bushFallbackMat", [0.12, 0.28, 0.1], 0.9);
   bushFallback.backFaceCulling = true;
+
+  if (options.surface === "alpine") {
+    // winter palette: cold dark-green needles, bare-ish brown-grey broadleaf and birch crowns, grey bark
+    const wintry = (m: PBRMaterial, c: [number, number, number]): void => {
+      m.albedoColor = new Color3(...c);
+    };
+    wintry(conifer, [0.55, 0.7, 0.66]);
+    wintry(coniferFar, [0.4, 0.5, 0.48]);
+    wintry(broadleaf, [0.85, 0.74, 0.62]);
+    wintry(broadleafFar, [0.7, 0.64, 0.56]);
+    wintry(birch, [0.85, 0.78, 0.68]);
+    wintry(birchFar, [0.72, 0.68, 0.6]);
+    wintry(deadTree, [0.62, 0.6, 0.6]);
+    wintry(rockFallback, [0.46, 0.47, 0.5]);
+    wintry(bushFallback, [0.3, 0.36, 0.3]);
+  }
 
   return { conifer, broadleaf, deadTree, coniferFar, broadleafFar, cactus, birch, birchFar, plants, rockFallback, bushFallback, atlasMissing: !atlas };
 }

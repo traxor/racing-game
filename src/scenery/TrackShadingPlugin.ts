@@ -32,7 +32,7 @@ import { GLSL_ICE_LANE, GLSL_SHEET, ICE_DEFS_GLSL, ICE_DEFS_WGSL, ICE_ROUGHNESS,
 import type { NightLightHub } from "./NightLightMap";
 import type { TaperMark } from "../track/taperMarks";
 
-export type TerrainSurfaceId = 0 | 1 | 2 | 3; // forest, canyon, grassland, city (paving slabs + worn concrete)
+export type TerrainSurfaceId = 0 | 1 | 2 | 3 | 4; // forest, canyon, grassland, city (paving slabs + worn concrete), alpine (snow + cliff rock)
 export interface TerrainLayerTextures {
   diffuse: BaseTexture;
   normal: BaseTexture;
@@ -61,6 +61,7 @@ const CONSTS = (lang: "glsl" | "wgsl"): string => {
     { tileA: 10, tileB: 13, lo: 0.7, hi: 0.9, patch: 0.5, tint: [1.0, 0.95, 0.9] }, // canyon
     { tileA: 9, tileB: 6.5, lo: 0.78, hi: 0.92, patch: 0.62, tint: [0.85, 0.8, 0.7] }, // grassland
     { tileA: 3.2, tileB: 7.5, lo: 0.78, hi: 0.92, patch: 0.55, tint: [0.9, 0.9, 0.9] }, // city: paving slabs / worn concrete
+    { tileA: 7, tileB: 14, lo: 0.6, hi: 0.8, patch: 0.74, tint: [0.82, 0.84, 0.88] }, // alpine: powdery snow, rock only on steep slopes
   ];
   const decl = (name: string, v: string, type: string): string => (lang === "glsl" ? `const ${type} ${name} = ${v};` : `const ${name}: ${type === "float" ? "f32" : "vec3f"} = ${v};`);
   const vec3 = (t: number[]): string => (lang === "glsl" ? `vec3(${f(t[0]!)},${f(t[1]!)},${f(t[2]!)})` : `vec3f(${f(t[0]!)},${f(t[1]!)},${f(t[2]!)})`);

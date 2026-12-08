@@ -16,6 +16,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { OccluderFadePlugin, OccluderFadeState } from "./OccluderFadePlugin";
 import { FoliageWindPlugin, FoliageWindState } from "./FoliageWindPlugin";
+import { SnowCoverPlugin, SnowCoverState } from "./SnowCoverPlugin";
 import type { FoliageOptions } from "./FoliageWindPlugin";
 import type { Material } from "@babylonjs/core/Materials/material";
 import type { Observer } from "@babylonjs/core/Misc/observable";
@@ -153,6 +154,8 @@ export interface Scenery {
   readonly chunkRadius: number;
   /** City maps: 0 = day .. 1 = night (lit windows, lamp lenses). A no-op elsewhere. */
   setNight(level: number): void;
+  /** Alpine maps: live toggle of the snow on trees, rocks and logs (GraphicsConfig.snowCover). A no-op elsewhere. */
+  setSnowCover(on: boolean): void;
   stats(): SceneryStats;
   dispose(): void;
 }
@@ -251,6 +254,7 @@ export async function buildScenery(
     },
     setCameraFade: (focus, camera) => veg.setCameraFade(focus, camera),
     setNight: (level) => city.setNight(level),
+    setSnowCover: (on) => veg.setSnowCover(on),
     stats: () => {
       const v = veg.stats();
       return { ...v, chunks: v.chunks + cityStats.chunks, meshes: v.meshes + cityStats.meshes, fullDetailTriangles: v.fullDetailTriangles + cityStats.triangles };
@@ -313,6 +317,7 @@ async function buildVegetation(
     setShadowGenerator: () => undefined,
     setCameraFade: () => undefined,
     setNight: () => undefined,
+    setSnowCover: () => undefined,
     stats: () => stat,
     dispose: () => undefined,
   };
@@ -450,6 +455,18 @@ async function buildVegetation(
       console.warn("[Scenery] foliage plugin unavailable:", e);
     }
   };
+  // Snow cover (alpine maps): every tree / rock / log / bush material whitens on its upward faces; the grass atlas does not.
+  const snowState = new SnowCoverState(graphics.snowCover ? 1 : 0);
+  if (map.terrain.surface === "alpine") {
+    for (const m of sceneryMats) {
+      if (m === mats.plants || m === mats.cactus || m.pluginManager?.getPlugin("SnowCover")) continue;
+      try {
+        new SnowCoverPlugin(m, snowState, { strength: 0.9, threshold: 0.22 });
+      } catch (e) {
+        console.warn("[Scenery] snow cover plugin unavailable:", e);
+      }
+    }
+  }
   if (templates.has("conifer")) plugin(mats.conifer, { wind: { strength: 0.0007, speed: 0.9 }, jitter: 0.3 });
   if (templates.has("broadleaf")) plugin(mats.broadleaf, { wind: { strength: 0.0011, speed: 1.1 }, jitter: 0.35 });
   if (templates.has("birch")) plugin(mats.birch, { wind: { strength: 0.0013, speed: 1.2 }, jitter: 0.25 });
@@ -758,6 +775,9 @@ async function buildVegetation(
       fade.b[3] = 1;
     },
     setNight: () => undefined,
+    setSnowCover: (on) => {
+      snowState.amount = on ? 1 : 0;
+    },
     stats: () => stat,
     dispose(): void {
       if (disposed) return;

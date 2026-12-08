@@ -1,6 +1,7 @@
 // TrackMaterials: assigns PBR materials to the generic Track's visual meshes (browser only).
 // Expected mesh shapes (see docs/PLAN-v2.md, package A): road UV u across 0..1, v = arc length / 8 m;
 // terrain UVs are not needed (the terrain shader projects in world space); kerbs use v = arc length / 8 m.
+import { SnowCoverPlugin, SnowCoverState } from "./SnowCoverPlugin";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
@@ -69,8 +70,8 @@ const SURFACES: Record<TerrainSpec["surface"], { id: TerrainSurfaceId; a: string
   grassland: { id: 2, a: "aerial_grass_rock", b: "aerial_grass_rock", fallback: [0.18, 0.28, 0.1] },
   // paving slabs + worn concrete, shader id 3 (city toolkit, docs/PLAN-v3-maps.md WP4)
   city: { id: 3, a: "concrete_pavers_02", b: "concrete_floor_worn_001", fallback: [0.42, 0.41, 0.4] },
-  // placeholder until the snow / snowy-rock sets and the shader's alpine id land (docs/PLAN-v8-snow.md WP5)
-  alpine: { id: 2, a: "aerial_grass_rock", b: "rocky_terrain_02", fallback: [0.85, 0.87, 0.9] },
+  // powdery snow on flat ground, a grey cliff face on the steep slopes, shader id 4 (docs/PLAN-v8-snow.md WP5)
+  alpine: { id: 4, a: "snow_02", b: "cliff_side", fallback: [0.85, 0.87, 0.9] },
 };
 
 export async function dressTrack(
@@ -153,6 +154,8 @@ export async function dressTrack(
   if (list(visuals.barriers).length) {
     const m = pbr("barrierMat", [0.55, 0.55, 0.53], 0.88);
     lamps(new TrackShadingPlugin(m, "variation"));
+    // alpine maps: snow settles on the barrier tops (rebuilt with the dressing when the snowCover setting changes)
+    if (map.terrain.surface === "alpine") new SnowCoverPlugin(m, new SnowCoverState(graphics.snowCover ? 1 : 0), { threshold: 0.12 });
     apply(visuals.barriers, m, true);
   }
   if (list(visuals.bridges).length) {

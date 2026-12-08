@@ -24,6 +24,9 @@ const ASSETS = [
   { id: "red_laterite_soil_stones", kind: "texture", dir: "textures/red_laterite_soil_stones" },
   { id: "rocky_terrain_02", kind: "texture", dir: "textures/rocky_terrain_02" },
   { id: "asphalt_02", kind: "texture", dir: "textures/asphalt_02" },
+  // alpine (Frostline Pass, docs/PLAN-v8-snow.md WP5): powdery snow for flat ground, a grey cliff face for the steep slopes
+  { id: "snow_02", kind: "texture", dir: "textures/snow_02" },
+  { id: "cliff_side", kind: "texture", dir: "textures/cliff_side" },
   // city toolkit: paving slabs + worn concrete (sidewalks / plazas), facade walls (docs/PLAN-v3-maps.md WP4)
   { id: "concrete_pavers_02", kind: "texture", dir: "textures/concrete_pavers_02" },
   { id: "concrete_floor_worn_001", kind: "texture", dir: "textures/concrete_floor_worn_001" },
@@ -34,6 +37,7 @@ const ASSETS = [
   { id: "qwantani_dusk_2_puresky", kind: "hdri", res: "2k", dir: "env" },
   { id: "hilly_terrain_01_puresky", kind: "hdri", res: "2k", dir: "env" }, // Canal Quarter golden hour
   { id: "kloppenheim_07_puresky", kind: "hdri", res: "2k", dir: "env" }, // night (WP6b)
+  { id: "snow_field", kind: "hdri", res: "2k", dir: "env" }, // Frostline Pass: soft overcast snow morning
 ];
 
 async function exists(p) {
