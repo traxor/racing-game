@@ -13,9 +13,12 @@
 //   audio.bus("music" | "engine" | "sfx" | "ambience" | "ui")  // AudioNode to connect sources to
 //   audio.setPaused(true)                        // effects + ambience -12 dB and a lowpass sweep to 800 Hz; music -6 dB
 //   audio.duckMusic(-9, 1.2)                     // dip the music by 9 dB, then recover over 1.2 s (countdown, explosions)
+//   audio.setTunnelMix({ wet, ambience, music })  // tunnel: reverb send level (engine + sfx buses feed a tube impulse response),
+//                                                //   ambience bus and music level factors (1 = untouched); ramped, convolver built lazily
 //   audio.suspendWhenHidden()                    // suspend the context while the tab is hidden; returns a disposer
 //   audio.context / audio.running / audio.stats() / audio.dispose()
 import type { Vec3Like } from "./Listener";
+import { tunnelImpulse } from "./tunnelIr";
 
 /** The generated music is mastered hot (about -13 LUFS): sit it under the game's effects at the same slider value. */
 const MUSIC_TRIM = 0.5; // -6 dB
@@ -58,6 +61,7 @@ export class AudioSystem {
     master: GainNode;
     limiter: DynamicsCompressorNode;
     musicDuck: GainNode;
+    musicTunnel: GainNode;
     musicLevel: GainNode;
     effectsPause: GainNode;
     effectsLp: BiquadFilterNode;
@@ -67,7 +71,14 @@ export class AudioSystem {
     sfx: GainNode;
     ambience: GainNode;
     ui: GainNode;
+    reverbSend: GainNode;
+    reverbWet: GainNode;
   } | null = null;
+  /** The tunnel convolver (built the first time the wet level rises) and the last mix applied. */
+  private convolver: ConvolverNode | null = null;
+  private convolverOn = false;
+  private convolverTimer: ReturnType<typeof setTimeout> | null = null;
+  private tunnelMix = { wet: 0, ambience: 1, music: 1 };
   private volumes: Volumes = { master: 1, music: 0.7, effects: 1 };
   private paused = false;
   private duckTimer: ReturnType<typeof setTimeout> | null = null;
@@ -104,6 +115,7 @@ export class AudioSystem {
     limiter.release.value = 0.2;
     const master = g();
     const musicDuck = g();
+    const musicTunnel = g();
     const musicLevel = g();
     const effectsPause = g();
     const effectsLp = ctx.createBiquadFilter();
@@ -116,15 +128,22 @@ export class AudioSystem {
     const sfx = g();
     const ambience = g();
     const ui = g();
-    musicDuck.connect(musicLevel).connect(master);
+    const reverbSend = g();
+    const reverbWet = g();
+    reverbWet.gain.value = 0;
+    musicDuck.connect(musicTunnel).connect(musicLevel).connect(master);
     engine.connect(effectsPause);
     sfx.connect(effectsPause);
+    // tunnel reverb: the engine and sfx buses also feed the send; the convolver between send and wet is connected on demand
+    engine.connect(reverbSend);
+    sfx.connect(reverbSend);
+    reverbWet.connect(effectsPause);
     ambience.connect(effectsPause);
     effectsPause.connect(effectsLp).connect(effectsLevel).connect(master);
     ui.connect(uiLevel).connect(master);
     master.connect(limiter).connect(this.opts.destination ?? ctx.destination);
     this.ctx = ctx;
-    this.nodes = { master, limiter, musicDuck, musicLevel, effectsPause, effectsLp, effectsLevel, uiLevel, engine, sfx, ambience, ui };
+    this.nodes = { master, limiter, musicDuck, musicTunnel, musicLevel, effectsPause, effectsLp, effectsLevel, uiLevel, engine, sfx, ambience, ui, reverbSend, reverbWet };
     this.applyVolumes(true);
     this.applyPause(true);
     return { ctx, n: this.nodes };
@@ -236,6 +255,51 @@ export class AudioSystem {
     }, Math.max(0, seconds * 1000 * 0.35));
   }
 
+  /**
+   * Tunnel mix (RaceAudio sets it every frame from the listener's tunnel depth; see mixLogic `tunnelMix`): `wet` is the
+   * gain of the reverb return (0 = no reverb, the convolver is disconnected), `ambience` and `music` scale those buses
+   * (1 = untouched). Ramped, and a no-op while nothing changed.
+   */
+  setTunnelMix(m: { wet: number; ambience: number; music: number }): void {
+    const n = this.nodes;
+    const ctx = this.ctx;
+    const prev = this.tunnelMix;
+    if (Math.abs(m.wet - prev.wet) < 0.004 && Math.abs(m.ambience - prev.ambience) < 0.004 && Math.abs(m.music - prev.music) < 0.004) return;
+    this.tunnelMix = { ...m };
+    if (!n || !ctx) return;
+    if (m.wet > 0.01 && !this.convolverOn) {
+      if (!this.convolver) {
+        const sr = ctx.sampleRate;
+        const ir = tunnelImpulse(sr);
+        const buf = ctx.createBuffer(2, ir[0]!.length, sr);
+        buf.getChannelData(0).set(ir[0]!);
+        buf.getChannelData(1).set(ir[1]!);
+        this.convolver = ctx.createConvolver();
+        this.convolver.buffer = buf;
+        this.convolver.connect(n.reverbWet);
+      }
+      n.reverbSend.connect(this.convolver);
+      this.convolverOn = true;
+    }
+    n.reverbWet.gain.setTargetAtTime(m.wet, ctx.currentTime, 0.1);
+    n.ambience.gain.setTargetAtTime(m.ambience, ctx.currentTime, 0.12);
+    n.musicTunnel.gain.setTargetAtTime(m.music, ctx.currentTime, 0.15);
+    if (m.wet < 0.002 && this.convolverOn && this.convolver && !this.convolverTimer) {
+      // the return fades out first; then stop feeding the convolver (it would run on silence)
+      this.convolverTimer = setTimeout(() => {
+        this.convolverTimer = null;
+        const conv = this.convolver;
+        if (!conv || !this.nodes || this.tunnelMix.wet >= 0.002) return;
+        this.convolverOn = false;
+        try {
+          this.nodes.reverbSend.disconnect(conv);
+        } catch {
+          /* not connected */
+        }
+      }, 1500);
+    }
+  }
+
   /** Suspends the context while the tab is hidden and resumes it when visible again (only after an unlock). Returns a disposer. */
   suspendWhenHidden(): () => void {
     const onVis = (): void => {
@@ -267,6 +331,11 @@ export class AudioSystem {
     if (this.ctx && !this.opts.context) void this.ctx.close().catch(() => undefined);
     this.ctx = null;
     this.nodes = null;
+    if (this.convolverTimer) clearTimeout(this.convolverTimer);
+    this.convolverTimer = null;
+    this.convolver = null;
+    this.convolverOn = false;
+    this.tunnelMix = { wet: 0, ambience: 1, music: 1 };
     this.counters.voices = 0;
     this.counters.buffers = 0;
   }

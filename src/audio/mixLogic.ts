@@ -1,5 +1,6 @@
 // Pure decisions of the per-race audio view (RaceAudio): which cars get an engine voice, how loud the tyres and the wind
 // are, which rolling surface plays, how an impact is classified. DOM-free and Babylon-free (unit-tested in Node).
+import type { RoadSurfaceKind } from "../maps/types";
 import type { SfxCueId } from "./sfx/cues";
 
 export const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -82,19 +83,58 @@ export function tyreLevels(t: TyreInput): { squeal: number; scrub: number } {
   return { squeal, scrub };
 }
 
-export type RollCue = "rollAsphalt" | "rollGravel" | "rollGrass" | "rollConcrete";
-export const ROLL_CUES: readonly RollCue[] = ["rollAsphalt", "rollGravel", "rollGrass", "rollConcrete"];
+export type RollCue = "rollAsphalt" | "rollGravel" | "rollGrass" | "rollConcrete" | "rollIce" | "rollSnow";
+export const ROLL_CUES: readonly RollCue[] = ["rollAsphalt", "rollGravel", "rollGrass", "rollConcrete", "rollIce", "rollSnow"];
 export type TerrainSurface = "forest" | "canyon" | "grassland" | "city" | "alpine";
 
-/** Levels of the four rolling loops: the road is asphalt, the terrain next to it depends on the map's surface. */
-export function rollLevels(speed: number, groundedShare: number, offRoadShare: number, terrain: TerrainSurface): Record<RollCue, number> {
-  const out: Record<RollCue, number> = { rollAsphalt: 0, rollGravel: 0, rollGrass: 0, rollConcrete: 0 };
+export const emptyRollLevels = (): Record<RollCue, number> => ({ rollAsphalt: 0, rollGravel: 0, rollGrass: 0, rollConcrete: 0, rollIce: 0, rollSnow: 0 });
+
+/**
+ * Levels of the rolling loops: the road is asphalt (or the ice lane where the track's surface there is "ice"), the
+ * terrain next to it depends on the map's surface (alpine: snow).
+ */
+export function rollLevels(speed: number, groundedShare: number, offRoadShare: number, terrain: TerrainSurface, road: RoadSurfaceKind = "asphalt"): Record<RollCue, number> {
+  const out = emptyRollLevels();
   const v = Math.pow(clamp01(speed / 28), 0.7) * clamp01(groundedShare * 1.3);
   const off = clamp01(offRoadShare);
-  out.rollAsphalt = v * (1 - off);
-  const cue: RollCue = terrain === "canyon" ? "rollGravel" : terrain === "city" ? "rollConcrete" : "rollGrass";
+  out[road === "ice" ? "rollIce" : "rollAsphalt"] = v * (1 - off);
+  const cue: RollCue = terrain === "canyon" ? "rollGravel" : terrain === "city" ? "rollConcrete" : terrain === "alpine" ? "rollSnow" : "rollGrass";
   out[cue] += v * off;
   return out;
+}
+
+/** 1 when a car's tyres are on the ice lane (the road there is ice and most wheels are on the road), else 0. */
+export function iceLaneTarget(road: RoadSurfaceKind, offRoadShare: number): number {
+  return road === "ice" && offRoadShare < 0.5 ? 1 : 0;
+}
+
+/** Which slide loop plays: the asphalt squeal, or the ice hiss on the ice lane. */
+export function squealCue(road: RoadSurfaceKind, offRoadShare: number): "tyreSqueal" | "iceHiss" {
+  return iceLaneTarget(road, offRoadShare) > 0 ? "iceHiss" : "tyreSqueal";
+}
+
+/**
+ * Ice hiss level 0..1: a hiss-and-crackle that starts at much lower slip than the asphalt squeal (ice never grips, so a
+ * little sideways speed already skates), a light skate hiss with speed, braking and wheelspin.
+ */
+export function iceHissLevel(t: TyreInput): number {
+  if (t.groundedShare <= 0) return 0;
+  const lat = 0.95 * smooth(0.8, 6, Math.abs(t.lateral));
+  const drift = t.drifting ? 0.8 * smooth(6, 20, t.speed) : 0;
+  const brake = t.braking && t.forward > 8 ? 0.5 * smooth(8, 35, t.forward) : 0;
+  const spin = t.throttle > 0.7 && t.forward > 0.5 && t.forward < 12 ? 0.4 * (1 - t.forward / 12) : 0;
+  const skate = 0.16 * smooth(8, 40, t.speed);
+  return clamp01(Math.max(lat, drift, brake, spin) + skate) * clamp01(t.groundedShare * 1.4);
+}
+
+/**
+ * The slide loops of one car given how much of it is on the ice lane (`iceMix` 0..1, smoothed by the caller): the
+ * asphalt squeal and the gravelly scrub give way to the ice hiss.
+ */
+export function tyreLoopLevels(t: TyreInput, iceMix: number): { squeal: number; scrub: number; iceHiss: number } {
+  const base = tyreLevels(t);
+  const ice = clamp01(iceMix);
+  return { squeal: base.squeal * (1 - ice), scrub: base.scrub * (1 - 0.6 * ice), iceHiss: iceHissLevel(t) * ice };
 }
 
 /** Wind level 0..1.4 from speed (km/h), stronger in the air. */
@@ -149,3 +189,61 @@ export function revealCue(itemId: string, defensive: readonly string[]): "reveal
 /** Loop slot decision: a continuous sound exists while its level is audible and ends after `QUIET_S` below the floor. */
 export const LOOP_FLOOR = 0.012;
 export const LOOP_QUIET_S = 0.35;
+
+// ------------------------------------------------------------------ tunnels
+
+/** Listener's tunnel depth 0..1: `TrackLayout.inTunnel` at the nearest road point, 0 when the listener is away from the road. */
+export function listenerTunnelDepth(inTunnel: number, centreDistance: number): number {
+  return clamp01(inTunnel) * (1 - smooth(8, 18, centreDistance));
+}
+
+export const TUNNEL_WET_MAX = 0.6;
+export interface TunnelMix {
+  /** Gain of the reverb return (the engine and sfx buses feed the send at unity). */
+  wet: number;
+  /** Wind loop level factor. */
+  wind: number;
+  /** Ambience bus factor (the snowfall bed and details: the tube shuts the weather out). */
+  ambience: number;
+  /** Music level factor (a little down). */
+  music: number;
+}
+/** Reverb and ducking by tunnel depth: dry outside, a concrete tube inside; wind and weather duck, music a little. */
+export function tunnelMix(depth: number): TunnelMix {
+  const d = smooth(0, 1, depth);
+  return { wet: TUNNEL_WET_MAX * d, wind: 1 - 0.65 * d, ambience: 1 - 0.8 * d, music: 1 - 0.2 * d };
+}
+
+// ------------------------------------------------------------------ ice
+
+/** Emitter for water beside the road: lapping on open water, creaking and booming ice on a frozen lake. */
+export function lakeEmitterKind(frozen: boolean): "lake" | "ice" {
+  return frozen ? "ice" : "lake";
+}
+
+export type IceEventKind = "crack" | "open" | "splash" | "refreeze" | "sunk" | "rim";
+export interface IceStep {
+  cue: SfxCueId;
+  /** Plays flat (no position): only for the view car's own sinking. */
+  flat: boolean;
+  gain: number;
+  delay: number;
+}
+/**
+ * The cues of an ice event (RaceAudio.onIceEvent): crack = the hole starts to crack, open = it breaks open, splash =
+ * something fell in, refreeze = the hole is freezing over, rim = a car landed hard on an ice rim, sunk = a car went under
+ * (the view car hears the muffled underwater cue, everybody else a splash).
+ */
+export function iceEventPlan(kind: IceEventKind, isViewCar: boolean): IceStep[] {
+  switch (kind) {
+    case "crack": return [{ cue: "iceCrack", flat: false, gain: 1, delay: 0 }];
+    case "open": return [{ cue: "iceOpen", flat: false, gain: 1, delay: 0 }];
+    case "splash": return [{ cue: "iceSplash", flat: false, gain: 1, delay: 0 }];
+    case "refreeze": return [{ cue: "iceRefreeze", flat: false, gain: 0.9, delay: 0 }];
+    case "rim": return [{ cue: "rimBoom", flat: false, gain: 1, delay: 0 }];
+    case "sunk":
+      return isViewCar
+        ? [{ cue: "iceSplash", flat: true, gain: 0.7, delay: 0 }, { cue: "sunk", flat: true, gain: 1, delay: 0.1 }, { cue: "iceBubbles", flat: true, gain: 0.35, delay: 0.9 }]
+        : [{ cue: "iceSplash", flat: false, gain: 1, delay: 0 }, { cue: "iceBubbles", flat: false, gain: 0.6, delay: 0.6 }];
+  }
+}
