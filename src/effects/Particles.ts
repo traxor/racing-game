@@ -70,6 +70,8 @@ interface Spec {
 interface Kind {
   spec: Spec;
   free: OneShot[];
+  /** Systems warm-up builds ahead (concurrent bursts of the kind within its hold time, about life + 0.6 s). */
+  prefill: number;
 }
 
 /** A pooled burst system. The record is reused together with its system: no allocation per burst. */
@@ -142,7 +144,7 @@ interface Trail {
 }
 
 /** Trail records built ahead (warm-up) per projectile kind's trail scale, so a launch finds one ready. */
-const TRAIL_PREFILL: Record<string, number> = { missile: 2, tailgunner: 1, hornet: 6, dart: 3 };
+const TRAIL_PREFILL: Record<string, number> = { missile: 4, tailgunner: 3, hornet: 12, dart: 6 };
 
 const TMP_UP = new Vector3(0, 1, 0);
 const AWAY = new Vector3(0, -500, 0);
@@ -259,11 +261,11 @@ export class Particles {
     const smoke = this.smoke;
     const spark = this.spark;
     const z = Vector3.Zero();
-    for (const [spec, count] of this.explosionSpecs()) this.kExplosion.push({ kind: this.mkKind(spec), count });
+    for (const [spec, count] of this.explosionSpecs()) this.kExplosion.push({ kind: this.mkKind(spec, 4), count });
     this.kPickup = this.mkKind(this.pickupSpec());
     this.kRepair = this.mkKind(this.repairSpec());
-    this.kImpact = this.mkKind(this.sparkSpec(TMP_UP));
-    this.kSplash = this.mkKind(this.splashSpec(1));
+    this.kImpact = this.mkKind(this.sparkSpec(TMP_UP), 3);
+    this.kSplash = this.mkKind(this.splashSpec(1), 3);
     this.kFlareSparks = this.mkKind({
       name: "flareSparks",
       texture: spark,
@@ -428,13 +430,15 @@ export class Particles {
         [1, 1.8],
       ],
     });
+    this.kPunctureSparks.prefill = 4; // up to four wheels at once
+    this.kPunctureHiss.prefill = 4;
     // deploy puffs: one kind per tint (the colour gradient is baked into a system); RaceSession's tints
     for (const t of DEPLOY_TINTS) this.puffKind(t[0], t[1], t[2]);
     for (const look of Object.values(PROJECTILE_LOOKS)) this.trailKind(look.trail);
   }
 
-  private mkKind(spec: Spec): Kind {
-    const kind: Kind = { spec, free: [] };
+  private mkKind(spec: Spec, prefill = 2): Kind {
+    const kind: Kind = { spec, free: [], prefill };
     this.kinds.push(kind);
     return kind;
   }
@@ -461,6 +465,7 @@ export class Particles {
           [1, [r, g, b, 0]],
         ],
       });
+      kind.prefill = 3;
       this.puffKinds.set(key, kind);
     }
     return kind;
@@ -472,6 +477,7 @@ export class Particles {
     const sz = 0.4 + 0.6 * scale;
     const flame: Kind = {
       free: [],
+      prefill: 0,
       spec: {
         name: "missileFlame",
         texture: this.blob,
@@ -496,6 +502,7 @@ export class Particles {
     };
     const smoke: Kind = {
       free: [],
+      prefill: 0,
       spec: {
         name: "missileSmoke",
         texture: this.smoke,
@@ -599,6 +606,23 @@ export class Particles {
       this.warmShots.push(o);
     }
     for (const tk of this.trailKinds) this.warmTrail(tk, pos);
+  }
+
+  /** Warm-up, after `warmAll`: builds the extra systems of every burst kind (Kind.prefill) and starts them too. */
+  prefillShots(pos: Vector3): void {
+    for (const kind of this.kinds) {
+      let have = kind.free.length;
+      for (const o of this.warmShots) if (o.kind === kind) have++;
+      for (let i = have; i < kind.prefill; i++) {
+        const o = this.take(kind);
+        o.at.copyFrom(pos);
+        const ps = o.ps;
+        if (ps instanceof ParticleSystem) ps.manualEmitCount = 1;
+        else ps.emitRate = 600;
+        ps.start();
+        this.warmShots.push(o);
+      }
+    }
   }
 
   /** Warm-up, after `warmAll`: builds the extra trail records a volley uses (see TRAIL_PREFILL) and starts them too. */
@@ -1552,7 +1576,7 @@ export class Particles {
     if (t.stopped) return;
     t.stopped = true;
     for (const s of t.systems) s.stop();
-    t.disposeAt = this.time + 3.5; // longest particle life is ~1.2 s; generous margin
+    t.disposeAt = this.time + 1.4; // longest particle life is ~1.2 s
   }
 
   /** Builds a system (GPU if enabled/supported, else CPU) from a spec. Not started. */

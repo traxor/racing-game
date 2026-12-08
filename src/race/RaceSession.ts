@@ -653,10 +653,14 @@ export class RaceSession implements GameContext {
       if (this.particles) {
         await yieldToMain();
         if (this.disposed) return;
+        this.particles.prefillShots(far);
+        await yieldToMain();
+        if (this.disposed) return;
         this.particles.prefillTrails(far);
       }
       if (this.hazardFx) {
         const fx = this.hazardFx;
+        fx.prefill(); // shared materials, textures and parked oil / spike / mine visuals: the fake hazards below return to these
         const kinds = ["oil", "spikes", "mine"] as const;
         fx.sync(
           kinds.map((k, i) => ({ id: -1 - i, k, x: far.x + i * 4, y: far.y, z: far.z, yaw: 0, ttl: 10, age: 0 })),
