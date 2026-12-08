@@ -123,7 +123,9 @@ the lead is gone, so a barrier that despawns leaves no stale crawl speed. A barr
 pass is given up when a later-noticed neighbour blocks the chosen side). A bot that hits a barrier it missed recovers by
 the existing `Recovery` (unstuck / rejoin). Known limit: three barriers side by side across half the road with the middle
 one missed make a hard bot stop, creep and recover for about 80 s (the lap is still finished); a realistic single or
-double drop costs nothing.
+double drop costs nothing. Also: in a narrow city street (Skyline Loop) a single barrier can collect a pile of 3-4 bots that
+back out one by one (`unstuck`) in 6-9 s, close to the pack race's 8 s jam limit; which grid seed shows it moves with the item
+sequence (weapons v7: the Skyline and Canal repair kit spots were nudged so the checked seeds stay under the limit).
 
 Boost (rear item, hold Secondary): `Combat.boostItem` burns while the bot's own speed profile shows no big drop (the pad rule,
 `padBrakeDropMs` over `padBrakeLookM`) within `TUNING.ai.combat.boostClearM` (120 m) ahead and the car is below `boostCapFrac`

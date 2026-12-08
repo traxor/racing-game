@@ -1,4 +1,4 @@
-# Plan v7: weapons tweaks
+# Plan v7: weapons tweaks (done)
 
 Six changes, ordered so each one lands with `npm run sim` green before the next starts. All numbers go in
 `config/tuning.ts`. The values given here are starting points, to be tuned in play.
