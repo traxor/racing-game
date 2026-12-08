@@ -283,7 +283,7 @@ export class RaceSession implements GameContext {
   private tunnelLights = false;
   /** Eye adaptation to the camera's tunnel depth (effects/eyeAdaptation.ts). */
   private readonly eye = newEye();
-  /** Snow maps (theme.weather.snow), browser only: falling snow around the camera (null when the setting is off). */
+  /** Snow maps (theme.weather.snow), browser only: the snow overlay post-process (null when the setting is off). */
   private snowfall: Snowfall | null = null;
   /** Replica: seconds until the next drawn tracer of each firing car (the gun fires 20 rounds a second). */
   private replicaGunClock: number[] = [];
@@ -532,6 +532,7 @@ export class RaceSession implements GameContext {
       this.syncCarProbe();
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
+      this.snowfall?.reattach(); // the snow pass goes last in the camera's chain
       await loadHudIcons();
       this.hud = new Hud(scene, this.hudOptions());
       this.gates = new CheckpointGates(scene, this.track);
@@ -732,10 +733,10 @@ export class RaceSession implements GameContext {
     } else if (this.snowfall) this.snowfall.setQuality(g.snowfall);
     else {
       // dynamic: the headless sim and the server never load the effect
-      void Promise.all([import("../effects/Snowfall"), import("../scenery/NightLightMap")]).then(([{ Snowfall: S }, { nightLightHub }]) => {
-        if (this.disposed || this.snowfall || this.graphics.snowfall === "off") return;
-        // the hub carries the tunnel light map (the roof mask) or a placeholder with the mask off
-        this.snowfall = new S(this.scene, snow, this.graphics.snowfall, this.track, nightLightHub(this.scene));
+      void import("../effects/Snowfall").then(({ Snowfall: S }) => {
+        if (this.disposed || this.snowfall || this.graphics.snowfall === "off" || !this.chase) return;
+        // a post-process on the view camera, created after the post chain so it is the last stage (reattach() if not)
+        this.snowfall = new S(this.scene, snow, this.graphics.snowfall, this.track, this.chase.camera);
       });
     }
   }
@@ -922,10 +923,13 @@ export class RaceSession implements GameContext {
     if (next.lightShafts) postKeys.push("drawDistance"); // the sun disc sits inside the far plane
     if (chase && changed(...postKeys)) {
       applyRenderScale(this.engine, next.renderScale);
+      this.snowfall?.dispose(); // its pass must follow the new chain: rebuilt below
       this.post?.dispose();
       this.post = null;
       if (next.post) this.post = new PostProcessing(scene, chase.camera, next, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
+      this.snowfall = null;
+      this.syncSnowfall(next);
     }
 
     if (dressing || sceneryParts) {

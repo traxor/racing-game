@@ -18,7 +18,7 @@ export const CAR_PROBE_SETTINGS: Record<Exclude<ReflectionQuality, "low">, { siz
 /** low: IBL + depth tint; high: planar mirror reflection (resolution ratio: WATER_REFLECTION_RATIO). */
 export type WaterQuality = "low" | "high";
 export type TextureQuality = "low" | "high";
-/** Snow maps (theme.weather.snow): falling flakes around the camera (effects/Snowfall.ts), counts in TUNING.weather.snow.flakes. */
+/** Snow maps (theme.weather.snow): screen-space snow overlay (effects/Snowfall.ts), layer counts in TUNING.weather.snow.layers. */
 export type SnowfallQuality = "off" | "low" | "high";
 
 export interface GraphicsConfig {
@@ -50,7 +50,7 @@ export interface GraphicsConfig {
   /** Night maps only (theme.night): real spot lights for the headlights of the cars nearest the camera, 0..4 (the
    *  player car first). The rest show emissive lenses and a fake light pool. See NIGHT_LIGHT_SLOTS. */
   nightCarLights: number;
-  /** Snow maps only: falling snow (flake count per setting; "off" builds nothing). */
+  /** Snow maps only: the snow overlay (depth layers per setting; "off" builds no pass). */
   snowfall: SnowfallQuality;
   /** Snow maps only: whitens the upward faces of trees, rocks and logs (scenery/SnowCoverPlugin.ts). Live toggle. */
   snowCover: boolean;

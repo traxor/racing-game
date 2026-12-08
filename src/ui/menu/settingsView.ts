@@ -153,7 +153,7 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     sw("motionBlur", "Motion blur"),
     sw("gpuParticles", "GPU particles", "Off: fewer CPU particles for smoke, sparks and splashes"),
     sw("skidMarks", "Skid marks"),
-    seg("snowfall", "Snowfall", { off: "Off", low: "Light", high: "Full" }, "Snow maps: falling snow around the camera, streaking at speed. Low-cost, a single draw call"),
+    seg("snowfall", "Snowfall", { off: "Off", low: "Light", high: "Full" }, "Snow maps: a snow overlay that falls, streams past at speed and sweeps with the camera. One cheap full-screen pass"),
     sw("snowCover", "Snow on trees and rocks", "Snow maps: whitens the upward faces of trees, rocks and logs"),
     heading("World"),
     sl("foliageDensity", "Foliage density", 0.05, "Trees, bushes and rocks you can't hit (obstacles are always there)"),
