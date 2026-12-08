@@ -55,14 +55,23 @@ export const NEUTRAL_INPUT: Readonly<InputState> = Object.freeze({
 
 /** Havok collision filter bits (shape.filterMembershipMask / filterCollideMask). */
 export const CollisionGroup = {
-  GROUND: 1, // drivable surface. Wheel rays collide ONLY with this.
+  GROUND: 1, // drivable surface (terrain, road). Wheel rays collide with GROUND | ICE (GROUND_QUERY).
   WALL: 2, // track barriers
   CAR: 4, // car chassis
   PROJECTILE: 8, // missiles
   TRIGGER: 16, // pickup boxes, boost pads (trigger shapes)
   PROP: 32, // barriers (dynamic props): collide with cars, ground, walls and other props, never with wheel rays
-  ICE: 64, // ice on a frozen lake (always together with GROUND): a car / prop sinking through a hole drops it from its collide mask
+  /**
+   * Ice (the ploughed ice lane and the lake's ice sheet, docs/PLAN-v8-snow.md): ICE ONLY, never together with GROUND, so
+   * a car / prop that sinks through a hole can drop ICE from its collide mask and fall. Everything that should stand on
+   * ice includes ICE in its collide mask (cars, barriers, projectiles) and every ground query (wheel rays, hitscan,
+   * drop-point rays) asks for `GROUND_QUERY` = GROUND | ICE.
+   */
+  ICE: 64,
 } as const;
+
+/** Mask of every walkable surface for ground queries: the terrain and road (GROUND) and ice. */
+export const GROUND_QUERY = CollisionGroup.GROUND | CollisionGroup.ICE;
 
 /** A position on the ground plus a facing direction. */
 export interface Spot {

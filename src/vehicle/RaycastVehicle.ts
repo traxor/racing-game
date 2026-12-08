@@ -14,8 +14,9 @@ import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { TUNING } from "../config/tuning";
 import { suspensionFullLength } from "./CarClass";
 import type { CarSpec } from "./CarClass";
-import { isRampBody, isRoadHit } from "../track/RoadSurface";
-import { CollisionGroup } from "../types";
+import { isIceSheetBody, isRampBody, surfaceOfHit } from "../track/RoadSurface";
+import type { WheelSurface } from "../track/RoadSurface";
+import { GROUND_QUERY } from "../types";
 import type { InputState } from "../types";
 import type { VehicleState } from "./CarState";
 import { NEUTRAL_MODS } from "./Damage";
@@ -32,8 +33,12 @@ interface RaycastEngine {
 
 export interface WheelState {
   grounded: boolean;
-  /** The wheel ray hit the terrain instead of the road (only meaningful while grounded). */
+  /** The wheel ray hit the terrain instead of the road (only meaningful while grounded). Ice-lane wheels are not off-road. */
   offRoad: boolean;
+  /** What the wheel stands on (only meaningful while grounded): asphalt, the ploughed ice lane, or off-road (snow / grass). */
+  surface: WheelSurface;
+  /** Off-road on the lake's ice sheet (snow over ice: skid marks and audio look at it; handling is plain snow). */
+  iceSheet: boolean;
   /** 0 (fully extended) .. 1 (fully compressed over the travel range). */
   compression: number;
   steerAngle: number;
@@ -54,6 +59,8 @@ export class RaycastVehicle {
   wheelsGrounded = 0;
   /** Grounded wheels on the terrain (not the road). */
   wheelsOffRoad = 0;
+  /** Grounded wheels on the ploughed ice lane (docs/PLAN-v8-snow.md WP1). */
+  wheelsOnIce = 0;
   drifting = false;
   /** Grounded wheels whose ray hit a ramp (ramps are road too). */
   wheelsOnRamp = 0;
@@ -107,9 +114,14 @@ export class RaycastVehicle {
   private readonly loads = [0, 0, 0, 0];
   private readonly comLocal: Vector3;
   private readonly spec: CarSpec;
+  /** The off-road numbers in force: the class's, or its snow version on alpine maps (setSnowSurface). */
+  private off: CarSpec["offRoad"];
+  /** Fraction of the grounded wheels on ice in the last tick (steering return reads it before the rays are cast). */
+  private iceFrac = 0;
 
   constructor(scene: Scene, body: PhysicsBody, chassis: TransformNode, spec: CarSpec) {
     this.spec = spec;
+    this.off = spec.offRoad;
     this.comLocal = new Vector3(0, spec.centerOfMassY, 0);
     this.physics = scene.getPhysicsEngine() as unknown as RaycastEngine;
     this.body = body;
@@ -125,6 +137,8 @@ export class RaycastVehicle {
       this.wheels.push({
         grounded: false,
         offRoad: false,
+        surface: "asphalt",
+        iceSheet: false,
         compression: 0,
         steerAngle: 0,
         spin: 0,
@@ -162,6 +176,13 @@ export class RaycastVehicle {
     return suspensionFullLength(this.spec);
   }
 
+  /** Alpine maps (terrain.surface "alpine"): off-road is deep snow, the class's offRoad numbers x TUNING.car.snow (per class). */
+  setSnowSurface(on: boolean): void {
+    const o = this.spec.offRoad;
+    const sn = this.spec.snow;
+    this.off = on ? { ...o, maxSpeedKmh: o.maxSpeedKmh * sn.speedScale, gripFactor: o.gripFactor * sn.gripScale, wobble: o.wobble * sn.wobbleScale } : o;
+  }
+
   resetState(): void {
     this.boostTimeLeft = 0;
     this.flippedTime = 0;
@@ -171,12 +192,16 @@ export class RaycastVehicle {
     this.drifting = false;
     this.wheelsGrounded = 0;
     this.wheelsOffRoad = 0;
+    this.wheelsOnIce = 0;
+    this.iceFrac = 0;
     this.wheelsOnRamp = 0;
     this.airUp.set(0, 1, 0);
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
       w.grounded = false;
       w.offRoad = false;
+      w.surface = "asphalt";
+      w.iceSheet = false;
       w.steerAngle = 0;
       w.compression = 0;
       this.prevLen[i] = 0;
@@ -238,6 +263,7 @@ export class RaycastVehicle {
     const ray = this.ray;
     let grounded = 0;
     let offRoadWheels = 0;
+    let iceWheels = 0;
     let rampWheels = 0;
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i]!;
@@ -246,17 +272,20 @@ export class RaycastVehicle {
       this.from.addInPlace(pos);
       this.to.copyFrom(this.up).scaleInPlace(-rayLen).addInPlace(this.from);
       ray.reset(this.from, this.to);
-      this.physics.raycastToRef(this.from, this.to, ray, { collideWith: CollisionGroup.GROUND });
+      this.physics.raycastToRef(this.from, this.to, ray, { collideWith: GROUND_QUERY });
       if (!ray.hasHit) {
         w.grounded = false;
         w.offRoad = false;
+        w.surface = "asphalt";
+        w.iceSheet = false;
         w.compression = 0;
         continue;
       }
       const len = clamp(ray.hitDistance - c.wheelRadius, 0.02, L0);
       w.grounded = true;
-      w.offRoad = !isRoadHit(ray.body, ray.hitPointWorld.x, ray.hitPointWorld.z);
+      this.classify(w, ray.body, ray.hitPointWorld.x, ray.hitPointWorld.z);
       if (w.offRoad) offRoadWheels++;
+      else if (w.surface === "ice") iceWheels++;
       if (isRampBody(ray.body)) rampWheels++;
       w.compression = clamp((L0 - len) / (2 * c.suspensionTravel), 0, 1);
       this.normals[i]!.copyFrom(ray.hitNormalWorld);
@@ -265,7 +294,15 @@ export class RaycastVehicle {
     }
     this.wheelsGrounded = grounded;
     this.wheelsOffRoad = offRoadWheels;
+    this.wheelsOnIce = iceWheels;
     this.wheelsOnRamp = rampWheels;
+  }
+
+  private classify(w: WheelState, body: PhysicsBody | undefined, x: number, z: number): void {
+    const surface = surfaceOfHit(body, x, z);
+    w.surface = surface;
+    w.offRoad = surface === "offroad";
+    w.iceSheet = w.offRoad && isIceSheetBody(body);
   }
 
   /**
@@ -304,7 +341,8 @@ export class RaycastVehicle {
     const targetSteer = (clamp(input.steer, -1, 1) + mods.steerBias + dmgWobble) * maxAngle;
     // turning in follows steerSpeed; returning toward centre (smaller magnitude or a sign change) is quicker
     const returning = Math.abs(targetSteer) < Math.abs(this.steer) || targetSteer * this.steer < 0;
-    const steerRate = returning ? Math.max(c.steerReturnSpeed, c.steerSpeed) : c.steerSpeed;
+    const iceSteerReturn = 1 + (c.ice.steerReturnScale - 1) * this.iceFrac;
+    const steerRate = returning ? Math.max(c.steerReturnSpeed * iceSteerReturn, c.steerSpeed) : c.steerSpeed;
     this.steer += (targetSteer - this.steer) * (1 - Math.exp(-steerRate * mods.steerSpeed * dt));
 
     // ------------------------------------------------ suspension rays
@@ -313,6 +351,7 @@ export class RaycastVehicle {
     const ray = this.ray;
     let grounded = 0;
     let offRoadWheels = 0;
+    let iceWheels = 0;
     let rampWheels = 0;
     let totalLoad = 0;
     for (let i = 0; i < 4; i++) {
@@ -321,10 +360,12 @@ export class RaycastVehicle {
       this.from.addInPlace(pos);
       this.to.copyFrom(this.up).scaleInPlace(-rayLen).addInPlace(this.from);
       ray.reset(this.from, this.to);
-      this.physics.raycastToRef(this.from, this.to, ray, { collideWith: CollisionGroup.GROUND });
+      this.physics.raycastToRef(this.from, this.to, ray, { collideWith: GROUND_QUERY });
       if (!ray.hasHit) {
         w.grounded = false;
         w.offRoad = false;
+        w.surface = "asphalt";
+        w.iceSheet = false;
         w.compression = 0;
         this.loads[i] = 0;
         this.prevLen[i] = L0;
@@ -338,8 +379,9 @@ export class RaycastVehicle {
       let load = c.springStiffness * x + c.springDamping * rate;
       if (load < 0) load = 0;
       w.grounded = true;
-      w.offRoad = !isRoadHit(ray.body, ray.hitPointWorld.x, ray.hitPointWorld.z);
+      this.classify(w, ray.body, ray.hitPointWorld.x, ray.hitPointWorld.z);
       if (w.offRoad) offRoadWheels++;
+      else if (w.surface === "ice") iceWheels++;
       if (isRampBody(ray.body)) rampWheels++;
       w.compression = clamp(x / (2 * c.suspensionTravel), 0, 1);
       this.normals[i].copyFrom(ray.hitNormalWorld);
@@ -353,7 +395,9 @@ export class RaycastVehicle {
     }
     this.wheelsGrounded = grounded;
     this.wheelsOffRoad = offRoadWheels;
+    this.wheelsOnIce = iceWheels;
     this.wheelsOnRamp = rampWheels;
+    this.iceFrac = grounded > 0 ? iceWheels / grounded : 0;
     if (this.up.y < 0.35 && speed < 4) this.flippedTime += dt;
     else this.flippedTime = 0;
 
@@ -395,8 +439,14 @@ export class RaycastVehicle {
     const fwdSpeed = Vector3.Dot(vel, gf);
 
     // ------------------------------------------------ drift state (phase machine, see driftModel.ts)
-    const off = c.offRoad;
+    const off = this.off;
     const offFrac = grounded > 0 ? offRoadWheels / grounded : 0;
+    // ice (ploughed lane): the powerslide's angle, scrub and path force are blended by the share of grounded wheels on ice
+    const ICE = c.ice;
+    const iceFrac = this.iceFrac;
+    const iceAngle = 1 + (ICE.driftAngleScale - 1) * iceFrac;
+    const iceScrub = 1 + (ICE.driftScrubScale - 1) * iceFrac;
+    const iceGrip = 1 + (ICE.gripFactor - 1) * iceFrac;
     const dp = this.dp;
     Vector3.CrossToRef(this.n, gf, this.rg); // right axis on the ground plane
     const latSpeed = Vector3.Dot(vel, this.rg);
@@ -404,11 +454,11 @@ export class RaycastVehicle {
     const sideNow = dp.side !== 0 ? dp.side : input.steer >= 0 ? 1 : -1;
     const oilOff = this.oilLevel > TUNING.weapons.oil.driftCapOff; // an oily car spins: no powerslide caps, no new drift
     const stepIn = { drift: input.drift && !oilOff, steer: input.steer, throttle, brake, speedKmh: speed * 3.6, grounded, beta, targetBeta: 0, yawErr: 0, dt };
-    stepIn.targetBeta = driftTargetSlip(input.steer * sideNow, throttle, offFrac, c, mods);
+    stepIn.targetBeta = driftTargetSlip(input.steer * sideNow, throttle, offFrac, c, mods) * iceAngle;
     // the yaw rate the gripping front tyres would produce for the current wheel angle (world sign: + = right); the exit
     // ends when the measured yaw rate has settled onto it
     const yawW = Vector3.Dot(this.angVel, this.up);
-    const gripOffNow = 1 + (off.gripFactor - 1) * offFrac;
+    const gripOffNow = (1 + (off.gripFactor - 1) * offFrac) * iceGrip;
     const vGround = Math.hypot(fwdSpeed, latSpeed);
     const aLatMax = 0.5 * (c.frontMu + c.rearMu) * gripOffNow * mods.rearMu * (this.gravity + (c.downforce * vGround * vGround) / c.mass);
     const gripYawW = gripYawRate(this.steer, vGround, 2 * c.wheelBaseHalf, aLatMax);
@@ -423,7 +473,7 @@ export class RaycastVehicle {
 
     // ------------------------------------------------ longitudinal command
     const dragN = c.airDrag * speed * speed;
-    const rollN = c.rollingResistance * totalLoad;
+    const rollN = c.rollingResistance * totalLoad * (1 + (ICE.rollingFactor - 1) * iceFrac);
     // off the asphalt: the speed limit blends towards the off-road limit by the fraction of grounded wheels off-road
     const offLimit = (off.maxSpeedKmh / 3.6) * mods.topSpeed * (boosting ? boostMax / topSpeed : 1);
     const baseLimit = boosting ? boostMax : topSpeed;
@@ -514,8 +564,15 @@ export class RaycastVehicle {
         grip *= mods.rearGrip;
         mu *= mods.rearMu;
       }
-      grip *= mods.wheelGrip[i] * gripMul[i]! * this.knockGrip;
-      mu *= mods.wheelGrip[i] * gripMul[i]! * this.knockGrip;
+      if (w.surface === "ice") {
+        // ice x oil x knock slide multiply, then clamp at the floor: oil on ice is very bad but still steerable
+        const gm = Math.max(ICE.floor, ICE.gripFactor * gripMul[i]! * this.knockGrip);
+        grip *= mods.wheelGrip[i] * gm;
+        mu *= mods.wheelGrip[i] * gm;
+      } else {
+        grip *= mods.wheelGrip[i] * gripMul[i]! * this.knockGrip;
+        mu *= mods.wheelGrip[i] * gripMul[i]! * this.knockGrip;
+      }
       if (w.offRoad) {
         grip *= off.gripFactor;
         mu *= off.gripFactor;
@@ -542,10 +599,10 @@ export class RaycastVehicle {
         fLong = driveTotal * share;
       }
       // a wheel in oil also loses its drive / brake bite (this is what yaws a car that drives through a one-sided slick)
-      if (!neutral) fLong *= gripMul[i]!;
+      if (!neutral) fLong *= w.surface === "ice" ? Math.max(ICE.floor, ICE.tractionFactor * gripMul[i]!) : gripMul[i]!;
       // rolling resistance
       if (!neutral) {
-        const rr = c.rollingResistance * N;
+        const rr = c.rollingResistance * N * (w.surface === "ice" ? ICE.rollingFactor : 1);
         fLong -= clamp(vLong * wheelMass / dt, -rr, rr);
       }
       // a damaged wheel drags (the car pulls toward it)
@@ -588,7 +645,7 @@ export class RaycastVehicle {
         const sinB = Math.sin(beta);
         const exiting = dp.phase === DRIFT_EXITING;
         const betaIn = beta * side; // + = nose inside the drift's side
-        const gripOff = 1 + (off.gripFactor - 1) * offFrac;
+        const gripOff = (1 + (off.gripFactor - 1) * offFrac) * iceGrip;
         const mu = 0.5 * (c.frontMu + c.rearMu);
         // path force: the sideways pull that turns the velocity, at the centre of mass
         const ramp = clamp(betaIn / (c.driftTurnRampDeg * DEG), 0, 1);
@@ -609,11 +666,11 @@ export class RaycastVehicle {
           const alignShare = c.driftExitAlign + (1 - c.driftExitAlign) * steerInto;
           extraTurn = clamp(k * alignShare * beta, -c.driftExitMaxTurn, c.driftExitMaxTurn);
         } else {
-          const target = driftTargetSlip(input.steer * side, throttle, offFrac, c, mods);
+          const target = driftTargetSlip(input.steer * side, throttle, offFrac, c, mods) * iceAngle;
           const flick = dp.flickTimer / c.driftFlickWindow;
           const entering = dp.phase === DRIFT_ENTERING;
           let k = c.driftYawK * mods.steerSpeed * (entering ? c.driftEnterBoost + c.driftFlickBoost * flick : 1);
-          if (betaIn > c.driftSlipCap * DEG) k *= 2; // stiff restoring term beyond the cap
+          if (betaIn > c.driftSlipCap * iceAngle * DEG) k *= 2; // stiff restoring term beyond the cap
           // the slip angle opens slowly (driftSlipRate, a flick opens it faster) and closes at driftSlipReturnRate, so
           // holding the steer keeps the car rotating instead of snapping to its angle
           const openRate = c.driftSlipRate * mods.steerSpeed * (1 + c.driftFlickBoost * flick);
@@ -632,7 +689,7 @@ export class RaycastVehicle {
         vg.scaleInPlace(1 / vSpeed); // planar velocity direction
         Vector3.CrossToRef(this.n, vg, this.rg); // the velocity's right
         // sliding friction: the tyres scrub sideways in proportion to how far the travel direction is from the nose
-        const scrub = (c.driftSlideFriction + off.driftScrub * offFrac) * this.gravity * Math.abs(sinB) * blend;
+        const scrub = (c.driftSlideFriction * iceScrub + off.driftScrub * offFrac) * this.gravity * Math.abs(sinB) * blend;
         let along = -scrub;
         const across = side * aPath;
         // exit alignment: rotate the velocity toward the heading, keeping its magnitude (as an impulse)

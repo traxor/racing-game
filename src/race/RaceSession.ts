@@ -384,6 +384,7 @@ export class RaceSession implements GameContext {
     if (!this.headless) this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
     const env: CarEnvironment = {
       waterLevel: this.map.terrain.waterLevel,
+      surface: this.map.terrain.surface,
       groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
     };
     // browser: one car per task (each is ~20 ms of mesh + body building), so the progress bar keeps painting

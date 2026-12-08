@@ -10,7 +10,7 @@ import { PhysicsShapeBox } from "@babylonjs/core/Physics/v2/physicsShape";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
-import { CollisionGroup } from "../types";
+import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { TrackLayout } from "../track/TrackLayout";
 
 export interface BarrierPose {
@@ -62,7 +62,7 @@ export class Barrier {
     const shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), new Vector3(B.length, B.height, B.depth), scene);
     shape.material = { friction: B.friction, restitution: B.restitution };
     shape.filterMembershipMask = CollisionGroup.PROP;
-    shape.filterCollideMask = CollisionGroup.GROUND | CollisionGroup.WALL | CollisionGroup.CAR | CollisionGroup.PROP;
+    shape.filterCollideMask = GROUND_QUERY | CollisionGroup.WALL | CollisionGroup.CAR | CollisionGroup.PROP;
     this.body.shape = shape;
     // NB: Havok multiplies the inertia given here by the mass: pass inertia per unit mass (a solid box)
     this.body.setMassProperties({

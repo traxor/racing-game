@@ -2,11 +2,37 @@
 // that hit anything else in the GROUND group (the terrain) are "off-road". The track registers its road
 // body here; a WeakSet means disposed bodies drop out on their own.
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
+import type { RoadSurfaceKind } from "../maps/types";
+
+/** What a wheel ray hit: asphalt, the ploughed ice lane, or off-road (terrain, snow, the lake's ice sheet). */
+export type WheelSurface = "asphalt" | "ice" | "offroad";
 
 const roadBodies = new WeakSet<object>();
+const iceBodies = new WeakSet<object>();
+const iceSheetBodies = new WeakSet<object>();
 
 export function markRoadBody(body: PhysicsBody): void {
   roadBodies.add(body);
+}
+
+/** A road ribbon run of surface `kind` (docs/PLAN-v8-snow.md WP1): asphalt = markRoadBody, ice = the ploughed ice lane. */
+export function markSurfaceBody(body: PhysicsBody, kind: RoadSurfaceKind): void {
+  if (kind === "ice") iceBodies.add(body);
+  else roadBodies.add(body);
+}
+
+/** The lake's ice sheet (src/track/IceSheet.ts): snow over ice, off-road for the wheels, but skid marks and audio know it is ice. */
+export function markIceSheetBody(body: PhysicsBody): void {
+  iceSheetBodies.add(body);
+}
+
+export function isIceSheetBody(body: PhysicsBody | undefined): boolean {
+  return body !== undefined && iceSheetBodies.has(body);
+}
+
+/** The ploughed ice lane (an ice run of the road ribbon). */
+export function isIceBody(body: PhysicsBody | undefined): boolean {
+  return body !== undefined && iceBodies.has(body);
 }
 
 export function isRoadBody(body: PhysicsBody | undefined): boolean {
@@ -35,10 +61,21 @@ export function markPavedAreas(body: PhysicsBody, rects: readonly PavedRect[], h
 
 const inside = (r: PavedRect, x: number, z: number): boolean => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
 
-/** A wheel ray hit at (x, z) on `body` is asphalt: the road ribbon, or a paved area of the terrain (minus its holes). */
+/** The surface under a wheel ray hit at (x, z) on `body`. O(1): WeakSet lookups, then the paved rects of the terrain. */
+export function surfaceOfHit(body: PhysicsBody | undefined, x: number, z: number): WheelSurface {
+  if (body === undefined) return "offroad";
+  if (roadBodies.has(body)) return "asphalt";
+  if (iceBodies.has(body)) return "ice";
+  return pavedHit(body, x, z) ? "asphalt" : "offroad";
+}
+
+/** A wheel ray hit at (x, z) on `body` is road (asphalt or the ice lane), not off-road. */
 export function isRoadHit(body: PhysicsBody | undefined, x: number, z: number): boolean {
-  if (body === undefined) return false;
-  if (roadBodies.has(body)) return true;
+  return surfaceOfHit(body, x, z) !== "offroad";
+}
+
+/** (x, z) is in a paved area of the terrain body (minus its holes). */
+function pavedHit(body: PhysicsBody, x: number, z: number): boolean {
   const paved = pavedAreas.get(body);
   if (!paved) return false;
   let hit = false;
