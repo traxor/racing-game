@@ -18,8 +18,8 @@
   "checks": [
     { "name": "wasp unhurt before the crash", "at": 0.05, "path": "racers.1.health", "op": "==", "value": 84 },
     { "name": "bulwark unhurt before the crash", "at": 0.05, "path": "racers.0.health", "op": "==", "value": 112 },
-    { "name": "the wasp lost 28..56 HP", "at": 2.5, "path": "racers.1.health", "op": "between", "value": [20, 48] },
-    { "name": "the bulwark lost 10..30 HP, under the wasp (loss about 41)", "at": 2.5, "path": "racers.0.health", "op": "between", "value": [90, 110] },
+    { "name": "the wasp lost 10..30 HP (crash damage v7: about 19)", "at": 2.5, "path": "racers.1.health", "op": "between", "value": [54, 74] },
+    { "name": "the bulwark lost 2..15 HP, under the wasp (about 7)", "at": 2.5, "path": "racers.0.health", "op": "between", "value": [97, 110] },
     { "name": "nobody wrecked", "at": 2.5, "path": "racers.1.wrecked", "op": "==", "value": false }
   ]
 }

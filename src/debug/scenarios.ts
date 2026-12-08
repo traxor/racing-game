@@ -507,8 +507,39 @@ const scenarios: Record<string, Scenario> = {
     d.setInput({ throttle: 1 });
     let minHealth = T.damage.maxHealth;
     const s = run(d, 6, (x) => (minHealth = Math.min(minHealth, x.player.health)), DT);
-    r.range("health after hitting the wall at ~100 km/h", minHealth, 5, 60);
+    // crash damage v7: a hit like this costs a fair chunk but nowhere near a wreck (TUNING.damage.crash)
+    r.range("health after hitting the wall at ~100 km/h", minHealth, 55, 92);
     r.equal("survived (not wrecked)", s.player.wrecked, false);
+    // the same wall at top speed, head-on: a hard crash costs at most crash.maxHp from full health ...
+    const wallX = R + T.track.halfWidth + getMap(DEFAULT_SCENARIO_MAP)!.boundary.distance;
+    const hardHit = (startHp: number): { wrecked: boolean; health: number } => {
+      d.reset();
+      d.teleport(wallX - 14, -80, Math.PI / 2, 190 / 3.6);
+      d.setHealth(startHp);
+      let wrecked = false;
+      let low = startHp;
+      run(d, 2, (x) => {
+        wrecked ||= x.player.wrecked;
+        low = Math.min(low, x.player.health);
+      }, DT);
+      return { wrecked, health: low };
+    };
+    const fromFull = hardHit(T.damage.maxHealth);
+    r.equal("a head-on crash at 190 km/h from full health is not a wreck", fromFull.wrecked, false);
+    r.range("... and costs at most crash.maxHp", T.damage.maxHealth - fromFull.health, 20, T.damage.crash.maxHp + 0.01);
+    r.equal("... from 30 HP it wrecks", hardHit(30).wrecked, true);
+    // ... while a medium hit at low health stops at the soft floor
+    d.reset();
+    d.teleport(wallX - 14, -80, Math.PI / 2, 100 / 3.6);
+    d.setHealth(25);
+    let soft = 25;
+    let softWreck = false;
+    run(d, 2, (x) => {
+      softWreck ||= x.player.wrecked;
+      soft = Math.min(soft, x.player.health);
+    }, DT);
+    r.equal("a 100 km/h hit at 25 HP is not a wreck", softWreck, false);
+    r.range("... health stops at the soft floor", soft, T.damage.crash.softFloorHp - 0.01, 25);
     d.reset();
     d.setInput({ throttle: 1, steer: 0.3 });
     let lowest = T.damage.maxHealth;
@@ -1679,7 +1710,7 @@ const damageScenarios: Record<string, Scenario> = {
     d.reset();
     d.advance(0.5);
     const target = d.snapshot().dummies[0]!;
-    d.teleport(target.pos[0] + 1.5, target.pos[2] - 45, 0, 70 / 3.6);
+    d.teleport(target.pos[0] + 1.5, target.pos[2] - 45, 0, 110 / 3.6); // crash damage v7: 70 km/h is now nearly free
     d.setInput({ throttle: 0.15 });
     let s = d.snapshot();
     let minHealth = T.damage.maxHealth;
@@ -1690,13 +1721,13 @@ const damageScenarios: Record<string, Scenario> = {
     d.setInput(null);
     const p = s.player.damage;
     const dm = s.dummies[0]!.damage;
-    r.range("player fl", p.fl, 4, 100);
-    r.range("player front", p.front, 4, 100);
+    r.range("player fl", p.fl, 0.8, 100); // a light glancing hit since crash damage v7: the check is where it lands
+    r.range("player front", p.front, 0.8, 100);
     r.range("player rr", p.rr, 0, 3);
     r.range("player rear", p.rear, 0, 3);
-    r.range("player health lost (HP)", T.damage.maxHealth - minHealth, 5, 60);
+    r.range("player health lost (HP)", T.damage.maxHealth - minHealth, 1, 40);
     r.equal("not wrecked", s.player.wrecked, false);
-    r.range("dummy struck side (rr + rear)", dm.rr + dm.rear, 5, 400);
+    r.range("dummy struck side (rr + rear)", dm.rr + dm.rear, 2, 400);
     r.range("dummy untouched side (fl + front + fr)", dm.fl + dm.front + dm.fr, 0, 3);
   },
 

@@ -51,6 +51,9 @@ export interface HealthState {
   rampTouch?: boolean;
   rampAir?: boolean;
   rampGraceLeft?: number;
+  /** Crash budget window (TUNING.damage.crash): hit points already taken in the current window, ticks left in it. */
+  crashHp?: number;
+  crashTicks?: number;
   /** Damage per part (src/vehicle/Damage.ts DAMAGE_PARTS order), 0..100. */
   parts: number[];
 }

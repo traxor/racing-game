@@ -44,6 +44,18 @@ export function impactDamage(dv: number): number {
   return dv > D.impactThreshold ? (dv - D.impactThreshold) * D.impactScale : 0;
 }
 
+/**
+ * The crash limits (TUNING.damage.crash), pure: of a crash tick worth `hp` (before armour) at size `dv`, how much the car
+ * takes. `spent` = hit points already taken in the current crash window (one budget of crash.maxHp); a crash below
+ * crash.hardDv cannot take `health` below crash.softFloorHp (with `armor`, so the floor holds after armour).
+ */
+export function crashLimit(hp: number, dv: number, health: number, armor: number, spent: number): number {
+  const C = TUNING.damage.crash;
+  let out = Math.min(hp, Math.max(0, C.maxHp - spent));
+  if (dv < C.hardDv) out = Math.min(out, Math.max(0, (health - C.softFloorHp) / Math.max(1e-6, armor)));
+  return Math.max(0, out);
+}
+
 /** The ramp landing grace's state (CarHealth carries these fields; HealthState saves them). */
 export interface RampGraceState {
   /** The last tick with a wheel grounded had one on a ramp. */
@@ -282,6 +294,9 @@ export class CarHealth implements RampGraceState {
   rampAir = false;
   rampGraceLeft = 0;
   private readonly grace: RampGraceSpec;
+  /** Crash budget window (crashLimit): hit points taken in the current window, and ticks left in it. */
+  crashHp = 0;
+  crashTicks = 0;
   /** Largest single-tick dv seen since the last reset (diagnostics). */
   peakDv = 0;
   /** Damage per part (DAMAGE_PARTS order), 0..PART_MAX. */
@@ -310,6 +325,8 @@ export class CarHealth implements RampGraceState {
       rampTouch: this.rampTouch,
       rampAir: this.rampAir,
       rampGraceLeft: this.rampGraceLeft,
+      crashHp: this.crashHp,
+      crashTicks: this.crashTicks,
       parts: [...this.parts],
     };
   }
@@ -327,6 +344,8 @@ export class CarHealth implements RampGraceState {
     this.rampTouch = s.rampTouch ?? false;
     this.rampAir = s.rampAir ?? false;
     this.rampGraceLeft = s.rampGraceLeft ?? 0;
+    this.crashHp = s.crashHp ?? 0;
+    this.crashTicks = s.crashTicks ?? 0;
     for (let i = 0; i < PART_COUNT; i++) this.parts[i] = s.parts?.[i] ?? 0;
   }
 
@@ -338,6 +357,9 @@ export class CarHealth implements RampGraceState {
     this.knockLeft = 0;
     this.knockCalm = 0;
     this.slideLeft = 0;
+    this.crashHp = 0;
+    this.crashTicks = 0;
+    this.peakDv = 0;
     this.clearRampGrace();
     this.repairAll();
   }
@@ -424,6 +446,7 @@ export class CarHealth implements RampGraceState {
     redirect?: (hp: number, from: { angle: number; below: boolean }) => number,
     landingOffRoad = false,
   ): void {
+    if (this.crashTicks > 0 && --this.crashTicks === 0) this.crashHp = 0; // the crash window is over: a fresh budget
     if (this.skipImpact > 0) {
       this.skipImpact--;
       return;
@@ -436,7 +459,16 @@ export class CarHealth implements RampGraceState {
     if (this.knockLeft > 0) hp *= TUNING.damage.knock.crashFactor;
     const from = hitFrom ? hitFrom() : { angle: 0, below: false };
     if (redirect) hp = redirect(hp, from);
+    // crash limits: one budget per crash window, and a soft crash never takes the car to a wreck (TUNING.damage.crash)
+    const C = TUNING.damage.crash;
+    if (this.crashTicks <= 0) this.crashTicks = Math.max(1, Math.round(C.windowS / TUNING.sim.fixedDt));
+    hp = crashLimit(hp, dv, this.health, this.armor, this.crashHp);
+    if (hp <= 0) return;
+    this.crashHp += hp;
+    const engineBefore = this.parts[PART_ENGINE]!;
     this.applyHit({ hp, fromAngleDeg: from.angle, kind: "crash", partGain: TUNING.damage.parts.hitGain, below: from.below });
+    if (dv < C.hardDv && this.parts[PART_ENGINE]! > C.softEngineMax)
+      this.parts[PART_ENGINE] = Math.max(engineBefore, C.softEngineMax);
   }
 
   /** A missile hit starts the crash-damage grace (see TUNING.damage.knock). */

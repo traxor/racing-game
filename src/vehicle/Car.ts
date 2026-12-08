@@ -648,7 +648,7 @@ export class Car {
     const dz = other.position.z - this.position.z;
     const len = Math.hypot(dx, dz) || 1;
     const push = new Vector3((dx / len) * R.impulse * (1 - R.upFraction), R.impulse * R.upFraction, (dz / len) * R.impulse * (1 - R.upFraction));
-    other.applyHit({ hp: moved, fromAngleDeg: angle, kind: "crash", partGain: TUNING.damage.parts.hitGain, impulse: push, point: other.position });
+    other.applyHit({ hp: moved * R.damageMul, fromAngleDeg: angle, kind: "crash", partGain: TUNING.damage.parts.hitGain, impulse: push, point: other.position });
     return keep;
   }
 

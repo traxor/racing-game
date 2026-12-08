@@ -16,7 +16,7 @@ import type { DriftPhaseState, DriftStepInput } from "../vehicle/driftModel";
 import { StuckDetector } from "../vehicle/stuckDetector";
 import type { StuckState } from "../vehicle/CarState";
 import { TUNING } from "../config/tuning";
-import { CarHealth, impactDamage, rampGraceActive, rampGraceHp, stepRampGrace } from "../vehicle/Damage";
+import { CarHealth, PART_ENGINE, crashLimit, impactDamage, rampGraceActive, rampGraceHp, stepRampGrace } from "../vehicle/Damage";
 import type { RampGraceState } from "../vehicle/Damage";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -319,6 +319,40 @@ function rampGrace(r: UnitRecorder): void {
 }
 
 /** Stuck hint (vehicle/stuckDetector.ts): n ticks of `sample`. */
+/** Crash limits (TUNING.damage.crash): one budget per crash window, a soft crash never wrecks, a hard one only at low HP. */
+function crashLimits(r: UnitRecorder): void {
+  const C = TUNING.damage.crash;
+  const soft = C.hardDv - 1;
+  const hard = C.hardDv + 5;
+  r.near("crashLimit: a small crash is untouched", crashLimit(10, soft, 100, 1, 0), 10);
+  r.near("crashLimit: one crash is capped at maxHp", crashLimit(200, hard, 100, 1, 0), C.maxHp);
+  r.near("crashLimit: what is left of the window budget", crashLimit(40, hard, 100, 1, C.maxHp - 15), 15);
+  r.near("crashLimit: a spent window takes nothing", crashLimit(40, hard, 100, 1, C.maxHp), 0);
+  r.near("crashLimit: a soft crash stops at the floor", crashLimit(40, soft, 30, 1, 0), 30 - C.softFloorHp);
+  r.near("crashLimit: the floor holds after armour", crashLimit(40, soft, 30, 0.5, 0), (30 - C.softFloorHp) / 0.5);
+  r.near("crashLimit: below the floor a soft crash costs nothing", crashLimit(40, soft, C.softFloorHp - 5, 1, 0), 0);
+  r.near("crashLimit: a hard crash ignores the floor", crashLimit(40, hard, 30, 1, 0), 40);
+
+  // CarHealth: a hard crash from full health never wrecks; scraping at low health never wrecks; a hard crash at low health does
+  const dvFor = (hp: number): number => TUNING.damage.impactThreshold + hp / TUNING.damage.impactScale;
+  const full = new CarHealth();
+  full.impact(dvFor(500));
+  r.ok("CarHealth: the hardest crash from full health is not a wreck", !full.checkWreck() && full.health > 0);
+  r.near("CarHealth: ... and costs maxHp", full.health, 100 - C.maxHp);
+  full.impact(dvFor(500)); // the same crash window: the budget is spent
+  r.near("CarHealth: a second tick of the same crash costs nothing more", full.health, 100 - C.maxHp);
+  for (let i = 0; i < Math.round(C.windowS / TUNING.sim.fixedDt) + 1; i++) full.impact(0);
+  full.impact(dvFor(500));
+  r.ok("CarHealth: a new hard crash after the window, at low health, wrecks", full.checkWreck());
+
+  const scrape = new CarHealth();
+  scrape.setState({ ...scrape.getState(), health: 25 });
+  for (let i = 0; i < 600; i++) scrape.impact(Math.min(C.hardDv - 0.5, dvFor(8)), () => ({ angle: 0, below: false }));
+  r.ok("CarHealth: ten seconds of soft crashes at low health never wreck", !scrape.checkWreck());
+  r.near("CarHealth: ... health stops at the soft floor", scrape.health, C.softFloorHp);
+  r.ok("CarHealth: ... the engine stops at softEngineMax", scrape.parts[PART_ENGINE]! <= C.softEngineMax + 1e-9);
+}
+
 function stuckRun(d: StuckDetector, seconds: number, sample: { x: number; z: number; upY: number; wheelsGrounded: number } | ((t: number) => { x: number; z: number; upY: number; wheelsGrounded: number })): void {
   const n = Math.round(seconds / DT);
   for (let k = 0; k < n; k++) d.update(DT, typeof sample === "function" ? sample(k * DT) : sample);
@@ -390,6 +424,7 @@ export function handlingSuite(): UnitSuite {
       loadSensitivity(r);
       rampGrace(r);
       stuckHint(r);
+      crashLimits(r);
     },
   };
 }

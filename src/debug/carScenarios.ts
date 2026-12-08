@@ -56,7 +56,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     braking: [18.5, 20.7],
     boosted: [243, 255],
     offRoad: [105, 115],
-    wall80: [34, 47],
+    wall80: [11, 16.5], // crash damage v7: 13.4 (was ~40; TUNING.damage.crash)
     knockUp: [0.5, 1.1], // weapons v7: 0.76 (was 1.42; the blast shoves more than it lifts)
     topSpeed: [188, 192],
   },
@@ -66,7 +66,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     braking: [18, 20.4],
     boosted: [229, 241],
     offRoad: [110, 120],
-    wall80: [48, 66],
+    wall80: [23.5, 32], // 27.7
     knockUp: [0.3, 0.7], // 0.49 (was 1.07)
     topSpeed: [178, 182],
   },
@@ -76,7 +76,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     braking: [17.3, 19.5],
     boosted: [231, 243],
     offRoad: [120, 130],
-    wall80: [49, 66],
+    wall80: [24, 33], // 28.5
     knockUp: [0.8, 1.6], // 1.20 (was 2.10)
     topSpeed: [178, 182],
   },
@@ -86,7 +86,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     braking: [17.7, 19.9],
     boosted: [259, 272],
     offRoad: [90, 100],
-    wall80: [65, 75.5],
+    wall80: [29, 39.5], // 34.3
     knockUp: [0.6, 1.2], // 0.90 (was 1.55)
     topSpeed: [204, 208],
   },
@@ -431,7 +431,7 @@ export function damageSources(): DamageSource[] {
     mine: raw(W.mine.hp, W.mine.partGain),
     spikes: { hp: 2 * W.spikes.hpPerWheel, partPoints: 2 * W.spikes.wheelDamage },
     barrier: raw(impactDamage(BARRIER_DV), crash),
-    ramplate: raw(W.ram.damageShare * impactDamage(RAM_DV), crash),
+    ramplate: raw(W.ram.damageShare * W.ram.damageMul * impactDamage(RAM_DV), crash),
   };
   return DAMAGING_ITEMS.map((id) => ({ id, share: share[id]!, ...out[id]! }));
 }
@@ -743,7 +743,10 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
 
   await guard("cars: bulwark T-bone wasp", (r) => {
     r.range("bulwark takes some damage (HP)", tb.bulwarkLoss, 0.5, 99);
-    r.range("wasp HP loss <= 2.5 x bulwark's", tb.waspLoss / Math.max(tb.bulwarkLoss, 1e-9), 0, 2.5);
+    // crash damage v7: a 100 km/h T-bone is now a light hit, close to the damage threshold for the heavy car (2.3 HP vs
+    // the wasp's 11), so the ratio is wider than it was (2.5 when both took big hits); the wasp still pays more
+    r.range("wasp HP loss <= 6 x bulwark's", tb.waspLoss / Math.max(tb.bulwarkLoss, 1e-9), 0, 6);
+    r.range("wasp loses more than the bulwark", tb.waspLoss - tb.bulwarkLoss, 0, 85);
     r.range("wasp takes a real hit (HP)", tb.waspLoss, 3, 85);
     r.range("bulwark part damage", tb.bulwarkParts, 0.1, 999);
     r.range("wasp part damage", tb.waspParts, 0.1, 999);

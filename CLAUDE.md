@@ -92,7 +92,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Open run-off:** no track walls; grass is drivable but slower, trees/rocks are solid, an invisible boundary wall
   surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
 - **Damage:** HP pool (crashes, missiles, deep water) plus per-part damage (4 wheels, front, rear, engine:
-  `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. 0 HP or a destroyed engine wrecks the car;
+  `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. Crashes are gentle (`TUNING.damage.crash`, `crashLimit`):
+  bumps and scrapes cost little, one crash costs at most 55 HP (one budget per 0.4 s window), and only a hard crash (dv >= 20 m/s
+  per tick, ~110 km/h head-on) can take a car below 15 HP or destroy the engine, so a crash wrecks only a car that was already low. 0 HP or a destroyed engine wrecks the car;
   it respawns repaired at the last checkpoint after 2.5 s. A flipped car is turned back in place after 1.2 s; one that
   stays undrivable and still for 5 s (wedged, beached, wheels in the air) gets a "STUCK? Press R / Y to reset" HUD hint
   (`vehicle/stuckDetector.ts`, `TUNING.car.stuck`; online: `CAR_FLAG_STUCK`, additive). The game never

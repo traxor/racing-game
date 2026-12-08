@@ -592,6 +592,9 @@ export const TUNING = {
     // along the line between them (the plate then absorbs what is left of the rammer's share). Walls and scenery: no ram.
     ram: {
       damageShare: 0.7,
+      // x the moved share: crash damage per m/s was cut (damage.impactScale 4 -> 2.2, threshold 5 -> 7), the ram is a weapon
+      // and keeps about its old punch (at a 14 m/s crash: 0.7 x 15.4 x 2.3 = 25 HP, was 25). Ram damage skips the crash limits.
+      damageMul: 2.3,
       impulse: 3500,
       upFraction: 0.1, // share of the shove directed upward
     },
@@ -1284,8 +1287,20 @@ export const TUNING = {
     maxHealth: 100, // [spec]
     // Impacts: the chassis velocity change in one tick beyond what driving can do (braking is ~0.3 m/s per
     // tick) is a crash. damage = (dv - impactThreshold) * impactScale.
-    impactThreshold: 5, // [spec] m/s per tick
-    impactScale: 4, // [spec] HP per m/s above the threshold
+    impactThreshold: 7, // m/s per tick (was 5: bumps and scrapes up to ~60 km/h head-on now cost nothing)
+    impactScale: 2.2, // HP per m/s above the threshold (was 4)
+    // Crash limits (CarHealth.impact, crashLimit): one crash never wrecks a healthy car, and only a hard crash wrecks at all.
+    //  - every crash tick inside a `windowS` stretch (a crash spread over a few ticks, a grind along a wall) shares one
+    //    budget of `maxHp` hit points (before armour);
+    //  - a crash smaller than `hardDv` (m/s per tick; ~110 km/h head-on into a wall) cannot take health below `softFloorHp`
+    //    or the engine part above `softEngineMax`: scraping and bumping can hurt but never wreck.
+    crash: {
+      maxHp: 55,
+      windowS: 0.4,
+      hardDv: 20,
+      softFloorHp: 15,
+      softEngineMax: 85,
+    },
     missileDamage: 35, // [spec] per direct hit / blast
     // Tumble after a missile hit is not a second crash: until the car has sat settled (4 wheels grounded and upright)
     // for settleSeconds, or maxSeconds have passed, impact damage and its part damage are x crashFactor.
