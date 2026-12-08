@@ -57,8 +57,12 @@ fly auth signup            # or: fly auth login. Pay as you go needs a card on t
 1. Create the project, with `main` as the production branch:
    ```bash
    npx wrangler login
-   npx wrangler pages project create racing-game --production-branch main
+   npx wrangler pages project create racing-game --production-branch main --force
    ```
+   `--force` matters with Wrangler 4.17x+: without it, Wrangler hands the project to Cloudflare Workers instead (and
+   rewrites package.json / vite.config.ts in the folder you run it from). Run it outside the repo. Cloudflare may add a
+   suffix to the subdomain when the name is taken: this project is `https://racing-game-eft.pages.dev`, and
+   `ALLOWED_ORIGINS` in `fly.toml` must name the real one.
 2. Create an API token in Cloudflare: My Profile -> API Tokens -> Create Token -> Custom token. Give it one permission,
    **Account / Cloudflare Pages / Edit**, scoped to your account.
 3. Find your **Account ID**: Cloudflare dashboard -> Workers & Pages -> right-hand sidebar (or `npx wrangler whoami`).
