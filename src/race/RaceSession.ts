@@ -10,6 +10,7 @@ import { gridOrder } from "./grid";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import type { Effect } from "@babylonjs/core/Materials/effect";
 import type { Material } from "@babylonjs/core/Materials/material";
 import type { LoadSink } from "../app/LoadProfiler";
 import type { AppAudio } from "../audio/AppAudio";
@@ -614,6 +615,29 @@ export class RaceSession implements GameContext {
    * are removed again. Nothing keeps its warm-up state: no sim tick runs, the clock, cars and camera are untouched.
    * Failures are logged and never fatal; a superseded load (`dispose`) stops at the next step.
    */
+  /** Tracks the effects created since the last settle() (new keys of the engine's effect cache); settle() waits until
+   *  they have compiled (1 s cap each), so their compiles run in tasks of their own. */
+  private effectSettler(pause: (ms: number) => Promise<void>): { pending(): number; settle(): Promise<void> } {
+    const cache = (): Record<string, Effect> =>
+      (this.engine as unknown as { _compiledEffects?: Record<string, Effect> })._compiledEffects ?? {};
+    let known = new Set(Object.keys(cache()));
+    return {
+      pending: () => Object.keys(cache()).length - known.size,
+      settle: async () => {
+        const all = cache();
+        const fresh: Effect[] = [];
+        for (const key of Object.keys(all)) if (!known.has(key)) fresh.push(all[key]!);
+        known = new Set(Object.keys(all));
+        await yieldToMain();
+        for (const eff of fresh) {
+          if (eff.isReady()) continue;
+          await Promise.race([eff.whenCompiledAsync(), pause(1000)]);
+          await yieldToMain();
+        }
+      },
+    };
+  }
+
   private async warmUp(): Promise<void> {
     const P = this.loadProfiler;
     const scene = this.scene;
@@ -669,6 +693,10 @@ export class RaceSession implements GameContext {
 
       // every material built since NightLights must take its full light count before anything compiles
       this.nightLights?.flushMaterials();
+      // the prepass (SSAO's geometry buffer) and image processing by post-process switch on at the first
+      // scene.isReady()/render: before that every material compiles without PREPASS / with image processing in the
+      // shader, the wrong variants, and the right ones then all compile in one task (0.5 s on Frostline)
+      scene.prePassRenderer?.update();
 
       // (2) every distinct material against the first mesh that uses it
       // Each start compiles its shaders synchronously (WebGPU: GLSL -> SPIR-V on the main thread), so the starts are
@@ -699,7 +727,11 @@ export class RaceSession implements GameContext {
       P?.within("warmup", 0.45);
 
       // (3) per-mesh readiness (effects incl. shadow / depth variants), spread over tasks; then whatever the scene
-      // still waits for (textures)
+      // still waits for (textures). isReady() only creates an effect: its shader processing and compile run later in
+      // async continuations, and every effect created in one slice compiles in the same task (a 0.5 s stall on
+      // Frostline). So a slice ends after a few new effects, and the next starts once they have compiled.
+      const EFFECTS_PER_SLICE = 2;
+      const effects = this.effectSettler(pause);
       let sliceStart = performance.now();
       const meshes = scene.meshes.slice();
       for (let k = 0; k < meshes.length; k++) {
@@ -708,13 +740,14 @@ export class RaceSession implements GameContext {
         } catch {
           /* checked again by whenReadyAsync */
         }
-        if (performance.now() - sliceStart > 30) {
-          await yieldToMain();
+        if (performance.now() - sliceStart > 30 || effects.pending() >= EFFECTS_PER_SLICE) {
+          await effects.settle();
           if (this.disposed) return;
           P?.within("warmup", 0.45 + (0.1 * (k + 1)) / meshes.length);
           sliceStart = performance.now();
         }
       }
+      await effects.settle();
       await Promise.race([scene.whenReadyAsync(), pause(4000)]); // never hang the load on a scene that is not "ready"
       if (this.disposed) return;
       P?.within("warmup", 0.55);
@@ -725,25 +758,22 @@ export class RaceSession implements GameContext {
         this.nightLights.setActive(false);
         for (const c of this.cars) c.setNight(false);
         sliceStart = performance.now();
-        // only the light list differs from pass (3): one mesh per (material, mesh kind) is enough, the rest hit the same effect
-        const variants = new Set<string>();
+        // every mesh (a dedupe by material and mesh kind missed variants: compiles after raceReady); the effects of
+        // pass (3) are cache hits, so this costs ~0.4 ms per mesh
         for (let k = 0; k < meshes.length; k++) {
           const m = meshes[k]!;
-          const kinds = m instanceof Mesh ? m.getVerticesDataKinds().join(",") : "";
-          const key = `${m.material?.uniqueId ?? 0}|${m.subMeshes?.length ?? 0}|${m.receiveShadows ? 1 : 0}${m.hasThinInstances ? 1 : 0}${m.useVertexColors ? 1 : 0}${m.hasVertexAlpha ? 1 : 0}${m.skeleton ? 1 : 0}${m.morphTargetManager ? 1 : 0}|${kinds}`;
-          if (variants.has(key)) continue;
-          variants.add(key);
           try {
             m.isReady(true);
           } catch {
             /* checked again by whenReadyAsync */
           }
-          if (performance.now() - sliceStart > 30) {
-            await yieldToMain();
+          if (performance.now() - sliceStart > 30 || effects.pending() >= EFFECTS_PER_SLICE) {
+            await effects.settle();
             if (this.disposed) return;
             sliceStart = performance.now();
           }
         }
+        await effects.settle();
         await Promise.race([scene.whenReadyAsync(), pause(4000)]);
         if (this.disposed) return;
       }
@@ -752,7 +782,25 @@ export class RaceSession implements GameContext {
       // everything it can ever reflect meanwhile (its pass has its own shader variants)
       this.chase?.snap();
       this.carProbe?.beginWarm();
+      // the contact-shadow blobs switch on at the first race frame (ContactShadow.update): on for these renders, so
+      // the main pass and the motion mask (its own blob material) compile their variants now
+      const blobs: Mesh[] = [];
+      for (const c of this.cars) {
+        const b = c.contactShadowMesh;
+        if (b && !b.isDisposed() && !b.isEnabled()) {
+          b.setEnabled(true);
+          blobs.push(b);
+        }
+      }
       try {
+        // the probe's variants in small batches, one render each (a render compiles its new shaders in one task)
+        while (this.carProbe?.nextWarmBatch(3)) {
+          this.nightLights?.flushMaterials();
+          scene.render();
+          await pause(16);
+          if (this.disposed) return;
+        }
+        this.carProbe?.endWarm();
         for (let i = 0; i < 4; i++) {
           this.nightLights?.flushMaterials(); // the probe's stand-in materials appear at its activation (first render)
           scene.render();
@@ -762,6 +810,7 @@ export class RaceSession implements GameContext {
         }
       } finally {
         this.carProbe?.endWarm();
+        for (const b of blobs) if (!b.isDisposed()) b.setEnabled(false);
       }
     } catch (e) {
       console.error("[RaceSession] shader warm-up failed; continuing", e);

@@ -203,6 +203,8 @@ export class CarReflectionProbe {
   private readonly axis = [0, 0, 0];
   /** Warm-up mode (beginWarm .. endWarm): every face renders this list instead of the culled one. */
   private warmList: AbstractMesh[] | null = null;
+  private warmAll: AbstractMesh[] = [];
+  private warmAt = 0;
   private readonly warmEnabled: AbstractMesh[] = [];
   private warmRefresh = 1;
   private listTimer = 0;
@@ -309,33 +311,59 @@ export class CarReflectionProbe {
    */
   beginWarm(): void {
     if (this.disposed || this.warmList) return;
-    const seen = new Set<string>();
-    const list: AbstractMesh[] = [];
+    // one mesh per shader variant: the nearest to the probe, since a far scenery chunk has no LOD at the probe's
+    // distance (Babylon's LOD pick skips it: nothing compiles)
+    const best = new Map<string, { m: AbstractMesh; d: number }>();
+    const o = this.view.renderPosition;
     const add = (m: AbstractMesh): void => {
       const mat = m.material;
       if (!mat || m.isDisposed()) return;
-      const key = `${mat.uniqueId}:${m.hasThinInstances ? 1 : 0}:${m.hasInstances ? 1 : 0}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      list.push(m);
-      if (!m.isEnabled()) {
-        m.setEnabled(true);
-        this.warmEnabled.push(m);
-      }
+      // everything that changes the shader variant for one material: instancing, vertex streams, scaling, lights
+      const kinds = m instanceof Mesh ? m.getVerticesDataKinds().join(",") : "";
+      m.computeWorldMatrix(true);
+      const key = `${mat.uniqueId}:${m.hasThinInstances ? 1 : 0}:${m.hasInstances ? 1 : 0}:${m.nonUniformScaling ? 1 : 0}:${m.useVertexColors ? 1 : 0}${m.hasVertexAlpha ? 1 : 0}:${m.lightSources.length}:${kinds}`;
+      const c = m.getBoundingInfo().boundingSphere.centerWorld;
+      const d = m.infiniteDistance ? 0 : Math.hypot(c.x - o.x, c.z - o.z);
+      const prev = best.get(key);
+      if (!prev || d < prev.d) best.set(key, { m, d });
     };
     for (const m of this.fixed) add(m);
     for (const m of this.scene.meshes) if (m.infiniteDistance) add(m);
     for (const c of this.cars) if (c !== this.view) for (const m of c.meshes) add(m);
     if (this.scenery) for (const ch of this.scenery.reflectChunks) for (const m of ch.meshes) add(m);
-    this.warmList = list;
+    const list: AbstractMesh[] = [];
+    for (const { m } of best.values()) {
+      list.push(m);
+      if (!m.isEnabled()) {
+        m.setEnabled(true);
+        this.warmEnabled.push(m);
+      }
+    }
+    this.warmAll = list;
+    this.warmAt = 0;
+    this.warmList = [];
     const cube = this.probe.cubeTexture;
     this.warmRefresh = cube.refreshRate;
     cube.refreshRate = 1;
   }
 
+  /**
+   * Next warm-up batch: the following `n` meshes of the warm list become the faces' list. Each render compiles its
+   * batch on the main thread, so small batches keep the load's tasks short. False when the list is used up.
+   */
+  nextWarmBatch(n: number): boolean {
+    if (!this.warmList || this.warmAt >= this.warmAll.length) return false;
+    const list = this.warmList;
+    let k = 0;
+    for (; k < n && this.warmAt < this.warmAll.length; k++) list[k] = this.warmAll[this.warmAt++]!;
+    list.length = k;
+    return true;
+  }
+
   endWarm(): void {
     if (!this.warmList) return;
     this.warmList = null;
+    this.warmAll = [];
     for (const m of this.warmEnabled) if (!m.isDisposed()) m.setEnabled(false);
     this.warmEnabled.length = 0;
     this.probe.cubeTexture.refreshRate = this.warmRefresh;
