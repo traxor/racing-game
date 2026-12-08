@@ -1,7 +1,7 @@
 // Settings: load/save UserSettings (localStorage, versioned) and resolve them, plus the debug
 // URL flags, into the GraphicsConfig for a race.
-import { DEFAULT_SETTINGS } from "./AppState";
-import type { UserSettings } from "./AppState";
+import { DEFAULT_SETTINGS, DEFAULT_TOUCH_SETTINGS } from "./AppState";
+import type { MinimapSetting, TouchSettings, UserSettings } from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import { sanitizeBotCount, sanitizeBotDifficulty } from "../race/botField";
@@ -42,6 +42,36 @@ function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | nu
   return out as UserSettings["graphicsOverrides"];
 }
 
+const inRange = (v: unknown, lo: number, hi: number, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+
+/** Touch settings: every field falls back on its own (a missing or invalid value never discards the rest). */
+export function sanitizeTouch(raw: unknown): TouchSettings {
+  const D = DEFAULT_TOUCH_SETTINGS;
+  const o = isObject(raw) ? raw : {};
+  const oneOf = <T extends string>(v: unknown, all: readonly T[], d: T): T => (all.includes(v as T) ? (v as T) : d);
+  const bool = (v: unknown, d: boolean): boolean => (typeof v === "boolean" ? v : d);
+  return {
+    mode: oneOf(o.mode, ["auto", "on", "off"], D.mode),
+    autoAccelerate: bool(o.autoAccelerate, D.autoAccelerate),
+    sensitivity: inRange(o.sensitivity, 0.5, 1.5, D.sensitivity),
+    joystick: oneOf(o.joystick, ["floating", "fixed"], D.joystick),
+    buttonSize: oneOf(o.buttonSize, ["s", "m", "l"], D.buttonSize),
+    opacity: inRange(o.opacity, 0.3, 1, D.opacity),
+    leftHanded: bool(o.leftHanded, D.leftHanded),
+    haptics: bool(o.haptics, D.haptics),
+    coachSeen: bool(o.coachSeen, D.coachSeen),
+  };
+}
+
+export function sanitizeFrameCap(v: unknown): 0 | 30 | 60 {
+  return v === 30 || v === 60 ? v : 0;
+}
+
+export function sanitizeMinimap(v: unknown): MinimapSetting {
+  return v === "rotating" || v === "fixed" ? v : "auto";
+}
+
 /** Parses stored settings; anything invalid (bad JSON, other version, wrong shape) gives the defaults. */
 export function parseSettings(raw: string | null): UserSettings {
   if (!raw) return defaults();
@@ -73,6 +103,9 @@ export function parseSettings(raw: string | null): UserSettings {
     carColor: parseLinearColor(data.carColor) ?? [...DEFAULT_CAR_COLOR],
     botCount: sanitizeBotCount(data.botCount),
     botDifficulty: sanitizeBotDifficulty(data.botDifficulty),
+    touch: sanitizeTouch(data.touch),
+    frameCap: sanitizeFrameCap(data.frameCap),
+    minimap: sanitizeMinimap(data.minimap),
   };
 }
 
@@ -89,6 +122,15 @@ export function loadSettings(): UserSettings {
     return parseSettings(storage()?.getItem(SETTINGS_STORAGE_KEY) ?? null);
   } catch {
     return defaults();
+  }
+}
+
+/** True when settings were stored before (the first run has none: main.ts then applies firstRunDefaults). */
+export function hasSavedSettings(): boolean {
+  try {
+    return (storage()?.getItem(SETTINGS_STORAGE_KEY) ?? null) !== null;
+  } catch {
+    return false;
   }
 }
 

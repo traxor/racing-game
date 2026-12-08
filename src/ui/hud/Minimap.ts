@@ -1,4 +1,6 @@
-// Minimap: a static, north-up track map drawn by a custom GUI control (world +X right, +Z up).
+// Minimap: a track map drawn by a custom GUI control (world +X right, +Z up). Two modes: "fixed" (the whole track, north-up,
+// the desktop default) and "rotating" (a round radar centred on the player, heading-up, the touch default: the map rotates
+// around the car; markers are bigger and clamp to the rim as chevrons when out of range).
 // The panel is a Rectangle (background / rounded border come from Rectangle._localDraw); on top of
 // that we draw the cached road Path2D, start line, bridges, boost pads, pickups and car markers in
 // "panel units" (1080p px), scaled by the control's measured size so it follows the HUD scale.
@@ -6,6 +8,12 @@ import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import type { ICanvasRenderingContext } from "@babylonjs/core/Engines/ICanvas";
 import type { HudOptions } from "./Hud";
 import { pulseStepOf, redrawDue } from "./redrawThrottle";
+import { TUNING } from "../../config/tuning";
+import { clampToRim, northOnRim, radarScale, worldToRadar } from "./minimapMath";
+import type { RadarPt } from "./minimapMath";
+
+export type MinimapMode = "fixed" | "rotating";
+const R = TUNING.hud.minimap;
 
 const PAD = 14;
 const ACCENT = "#ff9a1f";
@@ -37,6 +45,20 @@ interface Pt {
   y: number;
 }
 
+/** The static drawing of one map layout (the fixed full map, or the world layer of the radar). `u` scales the constants. */
+interface Geom {
+  boundary: Path2D | null;
+  road: Path2D;
+  bridges: Path2D[];
+  tunnels: Path2D[];
+  outer: number;
+  inner: number;
+  startA: Pt;
+  startB: Pt;
+  pads: { x: number; y: number; heading: number }[];
+  u: number;
+}
+
 function setCap(context: ICanvasRenderingContext, cap: "round" | "butt"): void {
   (context as unknown as CanvasRenderingContext2D).lineCap = cap;
 }
@@ -44,22 +66,17 @@ function setCap(context: ICanvasRenderingContext, cap: "round" | "butt"): void {
 export class Minimap extends Rectangle {
   private readonly size: number;
   private readonly opts: HudOptions;
-  private readonly road: Path2D;
-  private readonly boundaryPath = new Path2D();
+  private readonly fixedGeom: Geom;
+  private readonly worldGeom: Geom;
   private readonly gatePx: Pt[];
   private nextGate = 0;
   private gateMissed = false;
   private pulseStep = 0;
-  private readonly bridgePaths: Path2D[] = [];
-  private readonly tunnelPaths: Path2D[] = [];
-  private readonly roadOuter: number;
-  private readonly roadInner: number;
-  private readonly startA: Pt;
-  private readonly startB: Pt;
-  private readonly padPts: { x: number; y: number; heading: number }[] = [];
   private readonly pickupPx: Pt[];
   private readonly pickupActive: boolean[];
   private readonly carPx: Pt[];
+  private readonly carWx: number[];
+  private readonly carWz: number[];
   private readonly carHeading: number[];
   private readonly tmp: Pt = { x: 0, y: 0 };
   /** A change is waiting for the next allowed redraw. */
@@ -69,8 +86,8 @@ export class Minimap extends Rectangle {
   private staticLayer: HTMLCanvasElement | null = null;
   private staticScale = 0;
 
-  /** Hazard marks (map px) and a cheap signature of them (a redraw only when it changes). */
-  private hazardPx: { x: number; y: number; k: HazardMark["k"] }[] = [];
+  /** Hazard marks (map px + world) and a cheap signature of them (a redraw only when it changes). */
+  private hazardPx: { x: number; y: number; wx: number; wz: number; k: HazardMark["k"] }[] = [];
   private hazardSig = 0;
 
   private k = 1;
@@ -78,6 +95,26 @@ export class Minimap extends Rectangle {
   private maxZ = 0;
   private ox = 0;
   private oy = 0;
+
+  // ---- rotating mode
+  private rotating = false;
+  /** World layer canvas (built at construction): world (x, z) -> texel ((x - wMinX + wPad) * tpm, (wMaxZ + wPad - z) * tpm). */
+  private readonly worldLayer: HTMLCanvasElement | null = null;
+  private wMinX = 0;
+  private wMaxZ = 0;
+  private wPad = 0;
+  private tpm = 1;
+  /** Radar units per metre, rim radius, pivot (all in panel units). */
+  private readonly kR: number;
+  private readonly rimR: number;
+  private readonly pivotX: number;
+  private readonly pivotY: number;
+  private focusIdx = 0;
+  private focusX = 0;
+  private focusZ = 0;
+  private focusH = 0;
+  private readonly rp: RadarPt = { x: 0, y: 0 };
+  private readonly rp2: RadarPt = { x: 0, y: 0 };
 
   constructor(size: number, opts: HudOptions) {
     super("minimap");
@@ -115,9 +152,61 @@ export class Minimap extends Rectangle {
     this.ox = PAD + (inner - spanX * this.k) / 2;
     this.oy = PAD + (inner - spanZ * this.k) / 2;
 
-    const n = wp.length;
-    const pts: Pt[] = wp.map((p) => this.toMap(p.x, p.z));
+    const mapWidth = opts.roadHalfWidth * 2 * this.k;
+    const fixedInner = Math.min(Math.max(mapWidth, 5), 9);
+    this.fixedGeom = this.buildGeom((x, z) => this.toMap(x, z), fixedInner, fixedInner + 4, 1, true);
+    this.gatePx = opts.checkpoints.map((g) => this.toMap(g.x, g.z));
 
+    // radar: the world layer is drawn at tpm texels per metre; its constants are in panel units x u (texels per unit)
+    this.rimR = size / 2 - 5;
+    this.kR = radarScale(this.rimR, R.rotatingRadiusM);
+    this.pivotX = size / 2;
+    this.pivotY = size / 2 + R.pivotDown * this.rimR;
+    const extent = Math.max(spanX, spanZ);
+    this.wPad = 40;
+    this.tpm = Math.min(R.worldTexelsPerM, R.worldMaxPx / (extent + this.wPad * 2));
+    this.wMinX = minX - this.wPad;
+    this.wMaxZ = maxZ + this.wPad;
+    const u = this.tpm / this.kR;
+    const radarInner = Math.min(Math.max(opts.roadHalfWidth * 2 * this.kR, 10), 16);
+    this.worldGeom = this.buildGeom(
+      (x, z) => ({ x: (x - this.wMinX) * this.tpm, y: (this.wMaxZ - z) * this.tpm }),
+      radarInner * u,
+      (radarInner + 6) * u,
+      u,
+      false,
+    );
+    if (typeof document !== "undefined") {
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.ceil((spanX + this.wPad * 2) * this.tpm));
+      cv.height = Math.max(1, Math.ceil((spanZ + this.wPad * 2) * this.tpm));
+      const c = cv.getContext("2d");
+      if (c) {
+        c.clearRect(0, 0, cv.width, cv.height);
+        this.drawStatic(c as unknown as ICanvasRenderingContext, this.worldGeom);
+        this.worldLayer = cv;
+      }
+    }
+
+    this.pickupPx = opts.pickups.map((p) => this.toMap(p.position.x, p.position.z));
+    this.pickupActive = opts.pickups.map((p) => p.active);
+    this.carPx = opts.cars.map((c) => this.toMap(c.car.position.x, c.car.position.z));
+    this.carWx = opts.cars.map((c) => c.car.position.x);
+    this.carWz = opts.cars.map((c) => c.car.position.z);
+    this.carHeading = opts.cars.map((c) => c.car.heading);
+    const pi = opts.cars.findIndex((c) => c.isPlayer);
+    this.focusIdx = Math.max(pi, 0);
+    this.focusX = this.carWx[this.focusIdx] ?? 0;
+    this.focusZ = this.carWz[this.focusIdx] ?? 0;
+    this.focusH = this.carHeading[this.focusIdx] ?? 0;
+  }
+
+  /** Builds the static geometry through `map` (world x, z -> layer point). */
+  private buildGeom(map: (x: number, z: number) => Pt, inner: number, outer: number, u: number, withBoundary: boolean): Geom {
+    const opts = this.opts;
+    const wp = opts.waypoints;
+    const n = wp.length;
+    const pts: Pt[] = wp.map((p) => map(p.x, p.z));
     const closed = (from: number, to: number): Path2D => {
       const path = new Path2D();
       for (let i = from; i <= to; i++) {
@@ -127,39 +216,35 @@ export class Minimap extends Rectangle {
       }
       return path;
     };
-    this.road = new Path2D();
+    let road = new Path2D();
     if (n > 0) {
-      this.road = closed(0, n);
-      this.road.closePath();
+      road = closed(0, n);
+      road.closePath();
     }
     const step = Math.max(opts.waypointStep, 1e-3);
+    const bridges: Path2D[] = [];
     for (const b of opts.bridges) {
       if (n === 0) break;
-      const i0 = Math.floor(b.from / step) - 1;
-      const i1 = Math.ceil(b.to / step) + 1;
-      this.bridgePaths.push(closed(i0, i1));
+      bridges.push(closed(Math.floor(b.from / step) - 1, Math.ceil(b.to / step) + 1));
     }
-
+    const tunnels: Path2D[] = [];
     for (const t of opts.tunnels ?? []) {
       if (n === 0) break;
       const to = t.to < t.from ? t.to + n * step : t.to;
-      this.tunnelPaths.push(closed(Math.floor(t.from / step), Math.ceil(to / step)));
+      tunnels.push(closed(Math.floor(t.from / step), Math.ceil(to / step)));
     }
-
-    for (const loop of opts.boundary) {
-      loop.forEach((q, i) => {
-        const m = this.toMap(q.x, q.z);
-        if (i === 0) this.boundaryPath.moveTo(m.x, m.y);
-        else this.boundaryPath.lineTo(m.x, m.y);
-      });
-      if (loop.length > 0) this.boundaryPath.closePath();
+    let boundary: Path2D | null = null;
+    if (withBoundary) {
+      boundary = new Path2D();
+      for (const loop of opts.boundary) {
+        loop.forEach((q, i) => {
+          const m = map(q.x, q.z);
+          if (i === 0) boundary!.moveTo(m.x, m.y);
+          else boundary!.lineTo(m.x, m.y);
+        });
+        if (loop.length > 0) boundary.closePath();
+      }
     }
-    this.gatePx = opts.checkpoints.map((g) => this.toMap(g.x, g.z));
-
-    const mapWidth = opts.roadHalfWidth * 2 * this.k;
-    this.roadInner = Math.min(Math.max(mapWidth, 5), 9);
-    this.roadOuter = this.roadInner + 4;
-
     const p0 = pts[0] ?? { x: 0, y: 0 };
     const p1 = pts[1] ?? { x: p0.x + 1, y: p0.y };
     let dx = p1.x - p0.x;
@@ -167,41 +252,58 @@ export class Minimap extends Rectangle {
     const len = Math.hypot(dx, dy) || 1;
     dx /= len;
     dy /= len;
-    const half = this.roadOuter / 2 + 1;
-    this.startA = { x: p0.x - dy * half, y: p0.y + dx * half };
-    this.startB = { x: p0.x + dy * half, y: p0.y - dx * half };
-
-    for (const s of opts.boostPads) {
-      const q = this.toMap(s.position.x, s.position.z);
-      this.padPts.push({ x: q.x, y: q.y, heading: s.heading });
+    const half = outer / 2 + 1 * u;
+    const pads: Geom["pads"] = [];
+    for (const sp of opts.boostPads) {
+      const q = map(sp.position.x, sp.position.z);
+      pads.push({ x: q.x, y: q.y, heading: sp.heading });
     }
-    this.pickupPx = opts.pickups.map((p) => this.toMap(p.position.x, p.position.z));
-    this.pickupActive = opts.pickups.map((p) => p.active);
-    this.carPx = opts.cars.map((c) => this.toMap(c.car.position.x, c.car.position.z));
-    this.carHeading = opts.cars.map((c) => c.car.heading);
+    return {
+      boundary,
+      road,
+      bridges,
+      tunnels,
+      outer,
+      inner,
+      startA: { x: p0.x - dy * half, y: p0.y + dx * half },
+      startB: { x: p0.x + dy * half, y: p0.y - dx * half },
+      pads,
+      u,
+    };
+  }
+
+  /** Switches between the full north-up map and the rotating radar. */
+  setMode(mode: MinimapMode): void {
+    const rot = mode === "rotating" && this.worldLayer !== null;
+    if (rot === this.rotating) return;
+    this.rotating = rot;
+    this.cornerRadius = rot ? this.size / 2 : 20;
+    this.thickness = rot ? 5 : 3;
+    this.color = rot ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.75)";
+    this.background = rot ? "rgba(8, 12, 20, 0.72)" : "rgba(8, 12, 20, 0.55)";
+    this.pending = true;
+    this.lastRedraw = -1e9;
+  }
+
+  get mode(): MinimapMode {
+    return this.rotating ? "rotating" : "fixed";
   }
 
   private toMap(x: number, z: number): Pt {
     return { x: this.ox + (x - this.minX) * this.k, y: this.oy + (this.maxZ - z) * this.k };
   }
 
-  /** Allocation-free toMap into the scratch point. */
-  private toMapTmp(x: number, z: number): Pt {
-    this.tmp.x = this.ox + (x - this.minX) * this.k;
-    this.tmp.y = this.oy + (this.maxZ - z) * this.k;
-    return this.tmp;
-  }
-
   /** Re-read live markers; marks the control dirty only when something visibly changed. */
   update(nextCheckpoint = 0, missed = false, hazards: readonly HazardMark[] = NO_HAZARDS): void {
     let dirty = false;
+    const rot = this.rotating;
     // the barrier moves when it is hit: its mark follows to about a pixel
     let sig = hazards.length;
     for (const h of hazards)
       sig = (sig * 31 + Math.round(h.x * this.k) * 7 + Math.round(h.z * this.k) * 13 + h.k.length) | 0;
     if (sig !== this.hazardSig) {
       this.hazardSig = sig;
-      this.hazardPx = hazards.map((h) => ({ ...this.toMap(h.x, h.z), k: h.k }));
+      this.hazardPx = hazards.map((h) => ({ ...this.toMap(h.x, h.z), wx: h.x, wz: h.z, k: h.k }));
       dirty = true;
     }
     if (nextCheckpoint !== this.nextGate || missed !== this.gateMissed) {
@@ -224,14 +326,20 @@ export class Minimap extends Rectangle {
         dirty = true;
       }
     }
+    // a car counts as moved after about a pixel on the full map, or 0.4 m on the radar
+    const epsM = rot ? 0.4 : MOVE_EPS / this.k;
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i]!.car;
-      const q = this.toMapTmp(car.position.x, car.position.z);
-      const prev = this.carPx[i]!;
-      const moved = Math.hypot(q.x - prev.x, q.y - prev.y) >= MOVE_EPS;
-      // the player arrow also redraws when it turns by about half a pixel at arrow radius
-      const turned = cars[i]!.isPlayer && Math.abs(car.heading - this.carHeading[i]!) >= 0.04;
+      const wx = car.position.x;
+      const wz = car.position.z;
+      const moved = Math.hypot(wx - this.carWx[i]!, wz - this.carWz[i]!) >= epsM;
+      // the player arrow also redraws when it turns by about half a pixel at arrow radius (the radar rotates: finer)
+      const turned = (cars[i]!.isPlayer || (rot && i === this.focusIdx)) && Math.abs(car.heading - this.carHeading[i]!) >= (rot ? 0.008 : 0.04);
       if (moved) {
+        this.carWx[i] = wx;
+        this.carWz[i] = wz;
+        const q = this.toMapTmp(wx, wz);
+        const prev = this.carPx[i]!;
         prev.x = q.x;
         prev.y = q.y;
         dirty = true;
@@ -250,6 +358,13 @@ export class Minimap extends Rectangle {
     }
   }
 
+  /** Allocation-free toMap into the scratch point. */
+  private toMapTmp(x: number, z: number): Pt {
+    this.tmp.x = this.ox + (x - this.minX) * this.k;
+    this.tmp.y = this.oy + (this.maxZ - z) * this.k;
+    return this.tmp;
+  }
+
   /** Renders the parts that never change into an offscreen canvas at `scale` x panel units. */
   private renderStatic(scale: number): void {
     const px = Math.max(1, Math.round(this.size * scale));
@@ -264,13 +379,17 @@ export class Minimap extends Rectangle {
     const context = cv.getContext("2d")!;
     context.clearRect(0, 0, px, px);
     context.scale(px / this.size, px / this.size);
-    this.drawStatic(context as unknown as ICanvasRenderingContext);
+    this.drawStatic(context as unknown as ICanvasRenderingContext, this.fixedGeom);
   }
 
   protected override _localDraw(context: ICanvasRenderingContext): void {
     super._localDraw(context); // panel background + border
     const m = this._currentMeasure;
     const scale = m.width / this.size;
+    if (this.rotating) {
+      this.drawRadar(context as unknown as CanvasRenderingContext2D, m.left, m.top, scale);
+      return;
+    }
     if (!this.staticLayer || Math.abs(scale - this.staticScale) > 0.01) this.renderStatic(scale);
     (context as unknown as CanvasRenderingContext2D).drawImage(this.staticLayer!, m.left, m.top, m.width, m.height);
     context.save();
@@ -283,45 +402,48 @@ export class Minimap extends Rectangle {
   }
 
   /** Static layer: boundary, road, bridges, tunnels, start line, boost pads. */
-  private drawStatic(context: ICanvasRenderingContext): void {
+  private drawStatic(context: ICanvasRenderingContext, g: Geom): void {
+    const u = g.u;
     context.lineJoin = "round";
     setCap(context, "round");
 
     // boundary: thin outline of the invisible wall
-    context.strokeStyle = "rgba(255,110,80,0.45)";
-    context.lineWidth = 1.25;
-    context.stroke(this.boundaryPath);
+    if (g.boundary) {
+      context.strokeStyle = "rgba(255,110,80,0.45)";
+      context.lineWidth = 1.25;
+      context.stroke(g.boundary);
+    }
 
     // road: dark outline, then lighter inner stroke
     context.strokeStyle = "rgba(10,14,22,0.95)";
-    context.lineWidth = this.roadOuter;
-    context.stroke(this.road);
+    context.lineWidth = g.outer;
+    context.stroke(g.road);
     context.strokeStyle = "#b9c3d1";
-    context.lineWidth = this.roadInner;
-    context.stroke(this.road);
+    context.lineWidth = g.inner;
+    context.stroke(g.road);
 
     // bridges: redrawn last with an extra dark outline so the crossing reads as over/under
-    for (const b of this.bridgePaths) {
+    for (const b of g.bridges) {
       context.strokeStyle = "rgba(10,14,22,1)";
-      context.lineWidth = this.roadOuter + 3;
+      context.lineWidth = g.outer + 3 * u;
       context.stroke(b);
       context.strokeStyle = "#e4eaf2";
-      context.lineWidth = this.roadInner;
+      context.lineWidth = g.inner;
       context.stroke(b);
     }
 
     // tunnels: the road drawn dark with a dashed light centre line (it is under the mountain)
-    for (const t of this.tunnelPaths) {
+    for (const t of g.tunnels) {
       context.strokeStyle = "rgba(10,14,22,1)";
-      context.lineWidth = this.roadOuter;
+      context.lineWidth = g.outer;
       context.stroke(t);
       context.strokeStyle = "#5a6574";
-      context.lineWidth = this.roadInner;
+      context.lineWidth = g.inner;
       context.stroke(t);
       setCap(context, "butt");
-      context.setLineDash([3, 3]);
+      context.setLineDash([3 * u, 3 * u]);
       context.strokeStyle = "rgba(225,232,242,0.85)";
-      context.lineWidth = Math.max(1.5, this.roadInner * 0.35);
+      context.lineWidth = Math.max(1.5 * u, g.inner * 0.35);
       context.stroke(t);
       context.setLineDash([]);
       setCap(context, "round");
@@ -330,32 +452,209 @@ export class Minimap extends Rectangle {
     // start/finish line: white tick with dashed dark overlay = chequered
     setCap(context, "butt");
     context.beginPath();
-    context.moveTo(this.startA.x, this.startA.y);
-    context.lineTo(this.startB.x, this.startB.y);
+    context.moveTo(g.startA.x, g.startA.y);
+    context.lineTo(g.startB.x, g.startB.y);
     context.strokeStyle = "#ffffff";
-    context.lineWidth = 4;
+    context.lineWidth = 4 * u;
     context.stroke();
-    context.setLineDash([2, 2]);
+    context.setLineDash([2 * u, 2 * u]);
     context.strokeStyle = "#10141c";
-    context.lineWidth = 2;
+    context.lineWidth = 2 * u;
     context.stroke();
     context.setLineDash([]);
     setCap(context, "round");
 
     // boost pads: orange chevrons along the heading (0 = up, clockwise positive)
     context.strokeStyle = ACCENT;
-    context.lineWidth = 2.5;
-    for (const p of this.padPts) {
+    context.lineWidth = 2.5 * u * (u > 1 ? 1.4 : 1);
+    const cs = u > 1 ? 1.6 : 1;
+    for (const p of g.pads) {
       context.save();
       context.translate(p.x, p.y);
       context.rotate(p.heading);
       context.beginPath();
-      context.moveTo(-4, 3);
-      context.lineTo(0, -2);
-      context.lineTo(4, 3);
+      context.moveTo(-4 * u * cs, 3 * u * cs);
+      context.lineTo(0, -2 * u * cs);
+      context.lineTo(4 * u * cs, 3 * u * cs);
       context.stroke();
       context.restore();
     }
+  }
+
+  /** Rotating radar: the world layer rotated about the player, then the big markers in radar space. */
+  private drawRadar(c: CanvasRenderingContext2D, left: number, top: number, scale: number): void {
+    const cars = this.opts.cars;
+    const fc = cars[this.focusIdx]?.car;
+    if (fc) {
+      this.focusX = fc.position.x;
+      this.focusZ = fc.position.z;
+      this.focusH = fc.heading;
+    }
+    const kR = this.kR;
+    const half = this.size / 2;
+    const px = this.pivotX;
+    const py = this.pivotY;
+    const h = this.focusH;
+    c.save();
+    c.translate(left, top);
+    c.scale(scale, scale);
+    c.beginPath();
+    c.arc(half, half, this.rimR - 1, 0, Math.PI * 2);
+    c.clip();
+
+    // world layer: pivot, rotate so the heading is up, then shift the player to the origin
+    const layer = this.worldLayer!;
+    c.save();
+    c.translate(px, py);
+    c.rotate(-h);
+    c.translate(-this.focusX * kR, this.focusZ * kR);
+    c.imageSmoothingEnabled = true;
+    c.drawImage(layer, this.wMinX * kR, -this.wMaxZ * kR, (layer.width / this.tpm) * kR, (layer.height / this.tpm) * kR);
+    c.restore();
+
+    c.lineJoin = "round";
+    c.lineCap = "round";
+    const rp = this.rp;
+    const markR = this.rimR - 20;
+
+    // hazards
+    const hs = R.hazardScale;
+    for (const hz of this.hazardPx) {
+      worldToRadar(hz.wx - this.focusX, hz.wz - this.focusZ, h, kR, px, py, rp);
+      if (Math.hypot(rp.x - half, rp.y - half) > this.rimR - 4) continue;
+      c.fillStyle = HAZARD_COLORS[hz.k];
+      c.strokeStyle = hz.k === "oil" ? "rgba(255,255,255,0.7)" : "rgba(10,14,22,0.95)";
+      c.lineWidth = 2;
+      c.beginPath();
+      if (hz.k === "spikes") c.rect(rp.x - 4 * hs, rp.y - 1.5 * hs, 8 * hs, 3 * hs);
+      else if (hz.k === "barrier") c.rect(rp.x - 3 * hs, rp.y - 2 * hs, 6 * hs, 4 * hs);
+      else c.arc(rp.x, rp.y, (hz.k === "oil" ? 4 : 2.8) * hs, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+    }
+
+    // pickups: diamonds
+    const pr = R.pickupR;
+    c.fillStyle = PICKUP;
+    c.strokeStyle = "rgba(10,14,22,0.95)";
+    c.lineWidth = 2.5;
+    const pickups = this.opts.pickups;
+    for (let i = 0; i < pickups.length; i++) {
+      if (!this.pickupActive[i]) continue;
+      const p = pickups[i]!.position;
+      worldToRadar(p.x - this.focusX, p.z - this.focusZ, h, kR, px, py, rp);
+      if (Math.hypot(rp.x - half, rp.y - half) > this.rimR - pr) continue;
+      c.beginPath();
+      c.moveTo(rp.x, rp.y - pr * 1.25);
+      c.lineTo(rp.x + pr, rp.y);
+      c.lineTo(rp.x, rp.y + pr * 1.25);
+      c.lineTo(rp.x - pr, rp.y);
+      c.closePath();
+      c.fill();
+      c.stroke();
+    }
+
+    // next gate: a bold pulsing ring, or a chevron on the rim pointing to it
+    const gate = this.opts.checkpoints[this.nextGate];
+    if (gate) {
+      const red = this.gateMissed;
+      const ph = (this.pulseStep % PULSE_STEPS) / PULSE_STEPS;
+      worldToRadar(gate.x - this.focusX, gate.z - this.focusZ, h, kR, px, py, rp);
+      const clamped = clampToRim(rp.x, rp.y, px, py, half, half, markR, this.rp2);
+      const fill = red ? "#ff463c" : "#7fd4ff";
+      if (!clamped) {
+        c.beginPath();
+        c.arc(rp.x, rp.y, R.gateR + ph * 9, 0, Math.PI * 2);
+        c.strokeStyle = red ? `rgba(255,70,60,${1 - ph * 0.7})` : `rgba(127,212,255,${1 - ph * 0.7})`;
+        c.lineWidth = 3;
+        c.stroke();
+        c.beginPath();
+        c.arc(rp.x, rp.y, R.gateR, 0, Math.PI * 2);
+        c.strokeStyle = "rgba(10,14,22,0.95)";
+        c.lineWidth = 9;
+        c.stroke();
+        c.strokeStyle = fill;
+        c.lineWidth = 5;
+        c.stroke();
+      } else {
+        this.chevron(c, this.rp2.x, this.rp2.y, Math.atan2(this.rp2.y - py, this.rp2.x - px), 17, fill, 5);
+      }
+    }
+
+    // other cars: dots with a dark outline, chevrons on the rim when out of range
+    for (let i = 0; i < cars.length; i++) {
+      if (cars[i]!.isPlayer || i === this.focusIdx) continue;
+      const cp = cars[i]!.car.position;
+      worldToRadar(cp.x - this.focusX, cp.z - this.focusZ, h, kR, px, py, rp);
+      const clamped = clampToRim(rp.x, rp.y, px, py, half, half, markR - 2, this.rp2);
+      if (clamped) {
+        this.chevron(c, this.rp2.x, this.rp2.y, Math.atan2(this.rp2.y - py, this.rp2.x - px), 11, cars[i]!.color, 3.5);
+        continue;
+      }
+      c.beginPath();
+      c.arc(rp.x, rp.y, R.carDotR, 0, Math.PI * 2);
+      c.fillStyle = cars[i]!.color;
+      c.fill();
+      c.strokeStyle = "rgba(10,14,22,0.95)";
+      c.lineWidth = 4;
+      c.stroke();
+    }
+
+    // the player: a fixed arrow at the pivot, always pointing up
+    const L = R.playerLen;
+    c.beginPath();
+    c.moveTo(px, py - L);
+    c.lineTo(px + L * 0.72, py + L * 0.76);
+    c.lineTo(px, py + L * 0.42);
+    c.lineTo(px - L * 0.72, py + L * 0.76);
+    c.closePath();
+    c.fillStyle = cars[this.focusIdx]?.color ?? "#ffffff";
+    c.strokeStyle = "rgba(10,14,22,0.95)";
+    c.lineWidth = 8;
+    c.stroke();
+    c.fill();
+    c.strokeStyle = "#ffffff";
+    c.lineWidth = 3;
+    c.stroke();
+    c.restore();
+
+    // north marker on the rim (outside the clip so the whole badge shows)
+    c.save();
+    c.translate(left, top);
+    c.scale(scale, scale);
+    northOnRim(h, half, half, this.rimR - 15, this.rp2);
+    c.beginPath();
+    c.arc(this.rp2.x, this.rp2.y, 14, 0, Math.PI * 2);
+    c.fillStyle = "rgba(8,12,20,0.9)";
+    c.fill();
+    c.strokeStyle = "rgba(255,255,255,0.9)";
+    c.lineWidth = 2;
+    c.stroke();
+    c.fillStyle = "#ff5a4a";
+    c.font = '800 19px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText("N", this.rp2.x, this.rp2.y + 1);
+    c.restore();
+  }
+
+  /** A chevron of "radius" r at (x, y), pointing along `angle` (radians, canvas: 0 = right). */
+  private chevron(c: CanvasRenderingContext2D, x: number, y: number, angle: number, r: number, fill: string, outline: number): void {
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.beginPath();
+    c.moveTo(r, 0);
+    c.lineTo(-r * 0.7, r * 0.85);
+    c.lineTo(-r * 0.25, 0);
+    c.lineTo(-r * 0.7, -r * 0.85);
+    c.closePath();
+    c.fillStyle = fill;
+    c.strokeStyle = "rgba(10,14,22,0.95)";
+    c.lineWidth = outline;
+    c.stroke();
+    c.fill();
+    c.restore();
   }
 
   /** Dynamic layer: gate ring, hazards, pickups, cars. */

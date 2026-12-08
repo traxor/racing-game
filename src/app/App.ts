@@ -34,6 +34,7 @@ import { SandboxController, normalizeScenario } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { loadSettings, resolveGraphics, saveSettings } from "./Settings";
 import { FrameClock } from "./FrameClock";
+import { FrameLimiter } from "./mobilePerf";
 import { DynamicResolution } from "./dynamicResolution";
 import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
@@ -41,6 +42,9 @@ import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
 import { memoryStore, submitResult } from "./Records";
 import type { KeyValueStore } from "./Records";
+import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
+import { sharedInputDevice } from "../input/InputDevice";
+import type { TouchSettings } from "./AppState";
 
 export interface AppOptions {
   engine: AbstractEngine;
@@ -67,6 +71,8 @@ export interface AppOptions {
   autostart?: boolean;
   /** Boot straight into the debug sandbox (?sandbox, ?sandbox=<name>). */
   sandbox?: SandboxSetup;
+  /** Resolved touch mode (main.ts: ?touch flag, then settings.touch.mode, then detection). Not a global. */
+  touch?: boolean;
   /** Browser audio (main.ts builds it; absent with ?off=audio and in tools): volumes, menu sounds, music, race sounds. */
   audio?: AppAudio;
 }
@@ -184,6 +190,7 @@ export class App {
   /** Browser audio; null with ?off=audio (every use is optional). */
   readonly audio: AppAudio | null;
   private readonly frameClock = new FrameClock();
+  private readonly frameLimiter = new FrameLimiter();
   /** Visual-only resolution governor (app/dynamicResolution.ts); fed in frameBody, applied through the session. */
   private readonly dynRes = new DynamicResolution({ upRatio: 1.05 });
   private dynResSession: object | null = null;
@@ -223,6 +230,16 @@ export class App {
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.code === "Escape" && !e.repeat) this.togglePause();
   };
+  /** Touch mode resolved at boot (see AppOptions.touch); the overlay exists only when true. */
+  private readonly _touchMode: boolean;
+  private portraitQuery: MediaQueryList | null = null;
+  /** Pauses a running race when the page is hidden; never resumes by itself. */
+  private readonly onVisibility = (): void => {
+    if (typeof document !== "undefined" && document.hidden) this.pause();
+  };
+  private readonly onOrientation = (): void => {
+    if (this.portraitQuery?.matches) this.pause();
+  };
 
   private constructor(opts: AppOptions) {
     this.engine = opts.engine;
@@ -234,6 +251,7 @@ export class App {
     this.autodrive = opts.autodrive ?? false;
     this.autostart = opts.autostart ?? false;
     this._settings = opts.settings ?? loadSettings();
+    this._touchMode = opts.touch ?? false;
     this._selectedMapId = (getMap(this._settings.lastMapId) ?? getMap(DEFAULT_MAP_ID)!).id;
   }
 
@@ -242,6 +260,10 @@ export class App {
   }
   get settings(): UserSettings {
     return this._settings;
+  }
+  /** True when touch controls are on (decided once at boot; the HUD / menu layouts read this). */
+  get touchMode(): boolean {
+    return this._touchMode;
   }
   /** "webgpu" or "webgl2" (debug readouts). */
   get engineName(): string {
@@ -345,6 +367,7 @@ export class App {
 
   private async boot(opts: AppOptions): Promise<void> {
     window.addEventListener("keydown", this.onKeyDown);
+    this.setupTouch();
     this.engine.runRenderLoop(() => this.frame());
     this.wireWindow();
     if (opts.sandbox) {
@@ -390,8 +413,12 @@ export class App {
 
   private frameBody(): void {
     this.pollGamepad();
+    this.syncTouchVisibility();
     this._net?.update();
-    const dt = Math.min(this.frameClock.next(this.engine.getDeltaTime() / 1000), 0.1);
+    // Frame cap (render only): a skipped frame renders nothing; the next one gets the real time since the last render,
+    // so the fixed-tick sim still advances by real time. Reads the setting each frame, so changes apply live.
+    if (!this.frameLimiter.shouldRender(this.engine.getDeltaTime() / 1000, this._settings.frameCap)) return;
+    const dt = Math.min(this.frameClock.next(this.frameLimiter.elapsed), 0.1);
     let drew = false;
     if (this._session) {
       this.updateDynamicResolution(this._session, dt);
@@ -922,6 +949,43 @@ export class App {
     this.netInput?.dispose();
     this.netInput = null;
     this.wireWindow();
+  }
+
+  /** Pause on page hide (every device) and, in touch mode, on a portrait orientation. */
+  private setupTouch(): void {
+    if (typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", this.onVisibility);
+    if (!this._touchMode) return;
+    if (typeof window.matchMedia === "function") {
+      this.portraitQuery = window.matchMedia("(orientation: portrait)");
+      this.portraitQuery.addEventListener("change", this.onOrientation);
+    }
+    const tc = enableTouchControls();
+    if (!tc) return;
+    tc.onPause = () => this.pause();
+    tc.onCoachSeen = () => this.setTouchSettings({ coachSeen: true });
+    tc.setOptions(this._settings.touch);
+    this.onStateChange(() => this.syncTouchVisibility());
+    this.syncTouchVisibility();
+  }
+
+  /** The overlay shows only in a race, in touch mode, while the last device used is not a gamepad. */
+  private syncTouchVisibility(): void {
+    const tc = sharedTouchControls();
+    if (!tc) return;
+    tc.setVisible(this._state.kind === "race" && sharedInputDevice().device !== "pad");
+  }
+
+  /** Updates the touch settings (stored, pushed live into the overlay). */
+  setTouchSettings(patch: Partial<TouchSettings>): void {
+    const touch: TouchSettings = { ...this._settings.touch, ...patch };
+    this.updateSettings({ touch });
+    sharedTouchControls()?.setOptions(touch);
+  }
+
+  /** Stores the render frame cap (0 = uncapped); the frame loop reads it every frame (live). */
+  setFrameCap(frameCap: 0 | 30 | 60): void {
+    this.updateSettings({ frameCap });
   }
 
   onSettingsChange(cb: (s: UserSettings) => void): () => void {

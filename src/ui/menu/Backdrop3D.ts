@@ -38,6 +38,7 @@ import { cameraFar } from "../../vehicle/CarCamera";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { buildShowroomCar } from "../../vehicle/Showroom";
 import type { ShowroomCar } from "../../vehicle/Showroom";
+import { TurntableSpin } from "./turntable";
 
 /** Map switch fade: out (old map) and in (new map), ms. */
 const FADE_OUT_MS = 160;
@@ -139,7 +140,7 @@ class BackdropScene {
   private car: ShowroomCar | null = null;
   private carWanted = false;
   private carMix = 0;
-  private spin = 0;
+  private readonly spin = new TurntableSpin();
   private readonly carPos = new Vector3();
   private readonly carLook = new Vector3();
   private readonly pos = new Vector3();
@@ -325,6 +326,11 @@ class BackdropScene {
   }
 
   /** Back to the flyover (the car is removed once the camera has left it). */
+  /** Garage drag-to-rotate: turns the car by `deltaRad` and pauses the auto-spin for a moment. */
+  dragYaw(deltaRad: number): void {
+    this.spin.drag(deltaRad);
+  }
+
   clearCar(): void {
     this.carWanted = false;
   }
@@ -372,9 +378,9 @@ class BackdropScene {
     const h = spot.heading;
     const fx = Math.sin(h);
     const fz = Math.cos(h);
-    this.spin += TURNTABLE_SPIN * dt;
+    this.spin.advance(dt, TURNTABLE_SPIN);
     car.root.position.copyFrom(spot.position);
-    car.root.rotation.y = h + this.spin;
+    car.root.rotation.y = h + this.spin.yaw;
     car.update();
     // Framed for 16:9 with the menu panels at the sides; narrower windows back the camera off so the car stays clear
     // of the panels (the vertical fov is fixed, so the visible width shrinks with the aspect ratio).
@@ -616,6 +622,10 @@ export class Backdrop3D implements MenuBackdrop {
   showCar(classId: CarClassId, color: readonly [number, number, number]): void {
     this.carReq = { classId, color };
     this.current?.setCar(classId, color);
+  }
+
+  dragYaw(deltaRad: number): void {
+    this.current?.dragYaw(deltaRad);
   }
 
   hideCar(): void {

@@ -15,6 +15,7 @@ import type { PlayOpts } from "./sfx/SfxPlayer";
 import type { SfxCueId } from "./sfx/cues";
 import { SLOW_CUES, raceCueList, raceCueMapOf } from "./sfx/raceCues";
 import type { MapDefinition } from "../maps/types";
+import { MAX_OTHER_ENGINES } from "./mixLogic";
 import { EngineVoice, loadEngineWorklet } from "./engine/EngineVoice";
 import { engineProfileFor } from "./engine/profiles";
 import { MusicPlayer } from "./music/MusicPlayer";
@@ -70,8 +71,12 @@ export class AppAudio {
   private lastInput = 0;
   private idleListening = false;
 
-  constructor(opts: { volumes: Volumes; mute?: boolean }) {
+  /** Touch devices: the race view runs the view car plus 2 other engines instead of 3 (RaceAudio reads this). */
+  readonly maxOtherEngines: number;
+
+  constructor(opts: { volumes: Volumes; mute?: boolean; lowPower?: boolean }) {
     this.muted = !!opts.mute;
+    this.maxOtherEngines = opts.lowPower ? 2 : MAX_OTHER_ENGINES;
     this.system = new AudioSystem();
     this.offs.push(this.system.installUnlock(window), this.system.suspendWhenHidden());
     this.setVolumes(opts.volumes);

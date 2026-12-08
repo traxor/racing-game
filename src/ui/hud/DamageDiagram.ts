@@ -4,6 +4,7 @@
 import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { DAMAGE_PARTS, PART_MAX } from "../../vehicle/Damage";
+import { shieldCss } from "./slotView";
 
 /** The car drawing's size in GUI px. */
 export const DIAGRAM_WIDTH = 100;
@@ -113,12 +114,6 @@ function cssRgb(c: readonly number[], alpha: number): string {
   return `rgba(${Math.round(c[0]!)},${Math.round(c[1]!)},${Math.round(c[2]!)},${alpha})`;
 }
 
-/** Outline colour of a bumper shield at `frac` of its hit points: cyan, yellow below half, red below a quarter. */
-export function shieldCss(frac: number): string {
-  const f = Math.max(0, Math.min(1, frac));
-  const c = f > 0.5 ? [90, 208, 255] : f > 0.25 ? [255, 210, 58] : [255, 59, 48];
-  return `rgba(${c[0]},${c[1]},${c[2]},0.95)`;
-}
 
 /** Everything the canvas control draws; set by DamageDiagram.update(). */
 interface DiagramState {

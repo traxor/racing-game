@@ -154,7 +154,20 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   empty observed `renderList` marks every mesh light-dirty). There is an optional dynamic resolution
   (`GraphicsConfig.dynamicResolution`). Debug: `__game.perfCounters()` (compiles, new materials / meshes / textures,
   long tasks, light-dirty marks, dirty prepares after ready) and `__game.perfSweep({maps, seconds, bots, weapons})`.
-- **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
+- **Mobile (v10, `docs/PLAN-v10-mobile.md`):** touch devices (landscape) are detected by capability
+  (`input/deviceProfile.ts`; `?touch=1|0`, Settings > Controls > Touch controls Auto/On/Off) and get `html[data-touch]`,
+  a DOM touch overlay (`input/TouchControls.ts`, pure maths + pointer reducer in `input/touchMath.ts`, numbers in
+  `TUNING.input.touch`): a floating joystick (steer + "touch to go", pull down brakes), hold buttons DRIFT, ROOF / REAR
+  item (tap or hold; REAR reads BOOST with a fuel ring), LOOK BACK, pause, an always-on RESET under pause (plus a big RESET while stuck), plus a first-race
+  coach. iOS audio: `AudioSystem` sets `navigator.audioSession.type = "playback"` (silent switch) with a silent media
+  primer fallback and resumes `interrupted` contexts on any later gesture. `Input.poll()` merges it like a pad; `InputDevice` has `"touch"`. The HUD has a touch layout (`ui/hud/hudLayout.ts`,
+  `Hud.setLayout`, safe-area insets; item slots drawn by the overlay from the shared pure `ui/hud/slotView.ts`). The menu
+  has touch / phone CSS (`html[data-touch="1"]`, `@media (hover: hover)` for hover rules), garage drag-rotate and touch
+  settings (`UserSettings.touch`, `frameCap`). Phones start on `low` + 30 fps cap, tablets `medium`
+  (`app/mobilePerf.ts`), DPR capped (`TUNING.graphics.touchDprCap`), fewer engine voices; portrait shows a rotate overlay
+  and pauses, page hide pauses; `app/immersive.ts` requests fullscreen + landscape lock; `public/manifest.webmanifest`.
+  `npm run dev:lan` serves https on the LAN (port 5443) for phone testing.
+- **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
 `docs/PLAN-v4-loading.md` (loading: slicing, caches, prefetch, warm-up, measured numbers) and
@@ -169,6 +182,7 @@ WP7 integration pass with its measured numbers).
 
 ## Commands
 - `npm run dev` — dev server
+- `npm run dev:lan` — https dev server on the LAN (port 5443, self-signed) for testing on phones
 - `npm run typecheck` — type check only
 - `npm run build` — type check + production build
 - `npm run preview` — serve the production build
@@ -279,9 +293,10 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 - In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all; `teleport(x, z, heading)` lands on the road level running along `heading`, so under Skyline's expressway it is the street) plus
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
   stats; needs a visible pane), `passTimes(seconds?)` (CPU ms per frame per render pass: depth, shadow, mirror, probe), `renderNow()`, `scene` and `app`.
-- URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`
+- URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?touch=1|0` (force touch controls on / off; default: detection, then Settings),
+  `?racers=N`
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
-  `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).
+  `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm|touch` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).
 - `?audiolab` opens the audio lab page (audition engines, cues, ambience, music); `?mute` starts with master volume 0 (not saved); `?off=audio` builds no audio at all. Debug: `__game.audioStats()` (context state, voices, buffers, engine voices, race loops, music).
 - `?off=a,b` turns graphics features off (bisecting): any boolean key (`ssao`, `bloom`, `motionBlur`,
   `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`, `post`), `shadows`, `carLights` (night headlight spots), `aa`, `msaa`, `taa`,

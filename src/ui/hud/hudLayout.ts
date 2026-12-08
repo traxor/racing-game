@@ -1,0 +1,104 @@
+// Touch layout of the HUD (pure data, HUD units = 1080p pixels; a landscape phone is about 2340 x 1080 units).
+// Zones the layout keeps free of anything informational: the bottom-left 45% x bottom 55% (stick + drift + items) and the
+// bottom-right 35% x bottom 70% (item buttons). The lower centre is the one calm place, so speed / gear / tach live there.
+import type { SafeArea } from "./safeArea";
+
+export type HAlign = "left" | "center" | "right";
+export type VAlign = "top" | "center" | "bottom";
+
+/** Where one control sits and how it is scaled (the part of its state a layout changes). */
+export interface Pose {
+  h: HAlign;
+  v: VAlign;
+  left: number;
+  top: number;
+  scale: number;
+  /** transform centre (0..1) the scale is about */
+  cx: number;
+  cy: number;
+  /** only the controls that resize (the HP bar) */
+  width?: number;
+}
+
+export type PoseKey = "speed" | "health" | "healthText" | "damage" | "repair" | "minimap" | "topRight";
+
+/** Controls that are hidden in the touch layout (the overlay buttons replace them). */
+export const TOUCH_HIDDEN = ["slot", "aim", "miniFront", "miniRear", "fps"] as const;
+
+export const TOUCH = {
+  /** The pause button sits at ~16 css px + safe area with a ~44 css px diameter (about 44..163 HUD units at 390 px tall). */
+  minimapLeft: 176,
+  minimapTop: 28,
+  minimapScale: 0.62,
+  /** The rotating radar: 336 HUD units across (the Minimap control is 280 units). */
+  radarScale: 1.2,
+  speedScale: 0.9,
+  /** HP bar width in the top bar. */
+  healthWidth: 280,
+  /** HP text ("HP 100"): font size in HUD units and its box width (desktop 24 / 70). */
+  healthTextSize: 34,
+  healthTextWidth: 110,
+  damageScale: 0.9,
+  topRightScale: 1.2,
+  /** the top-right lap / position block (desktop right margin, width) */
+  topRightMargin: 44,
+  topRightWidth: 360,
+  /** gap between the HP bar and the lap / position block */
+  barGap: 30,
+};
+
+/** Desktop numbers the touch poses derive from. */
+export interface DesktopRefs {
+  topRightTop: number;
+}
+
+/** The pose of each moved control in the touch layout, for the given safe area. */
+export function touchPoses(safe: SafeArea, d: DesktopRefs, radar = true): Record<PoseKey, Pose> {
+  const T = TOUCH;
+  // right edge of the HP bar, measured from the right screen edge
+  const rb = T.topRightMargin + T.topRightWidth * T.topRightScale + T.barGap + safe.right;
+  const speedH = 220;
+  return {
+    // lower centre, a little right of centre so the bar clears the stick zone (x < 45%)
+    speed: {
+      h: "center",
+      v: "bottom",
+      left: 90,
+      top: -(40 + safe.bottom - ((1 - T.speedScale) * speedH) / 2),
+      scale: T.speedScale,
+      cx: 0.5,
+      cy: 0.5,
+    },
+    health: { h: "right", v: "top", left: -rb, top: 40 + safe.top, scale: 1, cx: 0.5, cy: 0.5, width: T.healthWidth },
+    healthText: {
+      h: "right",
+      v: "top",
+      left: -(rb + T.healthWidth + 8),
+      top: 26 + safe.top,
+      scale: 1,
+      cx: 0.5,
+      cy: 0.5,
+      width: T.healthTextWidth,
+    },
+    damage: { h: "right", v: "top", left: -rb, top: 64 + safe.top, scale: T.damageScale, cx: 1, cy: 0 },
+    repair: { h: "right", v: "top", left: -(rb + 62), top: 90 + safe.top, scale: 1, cx: 0.5, cy: 0.5 },
+    minimap: {
+      h: "left",
+      v: "top",
+      left: T.minimapLeft + safe.left,
+      top: T.minimapTop + safe.top,
+      scale: radar ? T.radarScale : T.minimapScale,
+      cx: 0,
+      cy: 0,
+    },
+    topRight: {
+      h: "right",
+      v: "top",
+      left: -(T.topRightMargin + safe.right),
+      top: d.topRightTop + safe.top,
+      scale: T.topRightScale,
+      cx: 1,
+      cy: 0,
+    },
+  };
+}

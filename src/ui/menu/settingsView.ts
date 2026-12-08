@@ -2,6 +2,8 @@
 import type { App } from "../../app/App";
 import { GRAPHICS_ENUMS, GRAPHICS_RANGES } from "../../app/GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
+import type { MinimapSetting } from "../../app/AppState";
+import { setMinimapSetting } from "../hud/minimapMode";
 import { CONTROLS, MENU_CONTROLS } from "./controlsData";
 import { h } from "./dom";
 import { effectiveGraphics, isCustom, percent, withOverride } from "./menuLogic";
@@ -17,7 +19,12 @@ export interface SettingsCtx {
   inRace: boolean;
   /** Renderer setting at page load, to tell when a reload is needed. */
   initialRenderer: string;
+  /** Touch mode setting at page load (it is resolved at boot: a change needs a reload). */
+  initialTouchMode: string;
 }
+
+/** Keyboard + gamepad tables are folded away on touch devices until asked for. */
+let keyboardOpen = false;
 
 const PRESETS: GraphicsPreset[] = ["low", "medium", "high", "ultra"];
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -35,7 +42,7 @@ export function buildSettings(ctx: SettingsCtx): HTMLElement {
     b.addEventListener("click", () => ctx.setTab(id));
     tablist.append(b);
   }
-  const body = ctx.tab === "graphics" ? graphicsTab(ctx) : ctx.tab === "audio" ? audioTab(ctx) : controlsTab();
+  const body = ctx.tab === "graphics" ? graphicsTab(ctx) : ctx.tab === "audio" ? audioTab(ctx) : controlsTab(ctx);
   return h("div", { class: "panel panel--scroll settings" }, tablist, h("div", { class: "tab-body", role: "tabpanel" }, body));
 }
 
@@ -137,6 +144,43 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
         : "Changes apply to the next race you start."),
     row("Preset", presetRow),
     heading("Display"),
+    row(
+      "Frame cap",
+      segmented<number>({
+        fid: "frameCap",
+        label: "Frame cap",
+        options: [
+          { value: 0, label: "Off" },
+          { value: 30, label: "30" },
+          { value: 60, label: "60" },
+        ],
+        value: s.frameCap,
+        onPick: (v) => {
+          app.setFrameCap(v as 0 | 30 | 60);
+          ctx.rerender();
+        },
+      }),
+      "Limits frames per second. 30 or 60 saves battery and heat on phones",
+    ),
+    row(
+      "Minimap",
+      segmented<MinimapSetting>({
+        fid: "minimap",
+        label: "Minimap",
+        options: [
+          { value: "auto", label: "Auto" },
+          { value: "rotating", label: "Radar" },
+          { value: "fixed", label: "Full map" },
+        ],
+        value: s.minimap,
+        onPick: (v) => {
+          setMinimapSetting(v);
+          app.updateSettings({ minimap: v });
+          ctx.rerender();
+        },
+      }),
+      "Radar: a round map centred on your car that turns with it. Full map: the whole track, north up. Auto: radar on touch screens. Applies live",
+    ),
     sl("renderScale", "Render scale", 0.05, "Below 100% renders fewer pixels and upscales with FSR. Biggest single speed-up"),
     sw("dynamicResolution", "Dynamic resolution", "Lowers the render scale (down to 70% of it) while frames miss the display's refresh rate and restores it when there is headroom"),
     seg("antiAliasing", "Anti-aliasing", { off: "Off", fxaa: "FXAA", msaa: "MSAA", taa: "TAA" }, "TAA: smoothest, slight blur in motion. MSAA: sharp, costly at high resolution"),
@@ -179,7 +223,7 @@ function audioTab(ctx: SettingsCtx): HTMLElement {
   );
 }
 
-function controlsTab(): HTMLElement {
+function controlsTab(ctx: SettingsCtx): HTMLElement {
   const table = (title: string, rows: readonly { action: string; keyboard: string; gamepad: string }[]): HTMLElement =>
     h(
       "table",
@@ -188,5 +232,115 @@ function controlsTab(): HTMLElement {
       h("thead", {}, h("tr", {}, h("th", {}, "Action"), h("th", {}, "Keyboard"), h("th", {}, "Gamepad"))),
       h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, r.action), h("td", {}, h("kbd", {}, r.keyboard)), h("td", {}, h("kbd", {}, r.gamepad))))),
     );
-  return h("div", { class: "group" }, table("Driving", CONTROLS), table("Menus", MENU_CONTROLS));
+  const tables = [table("Driving", CONTROLS), table("Menus", MENU_CONTROLS)];
+  if (!ctx.app.touchMode) return h("div", { class: "group" }, touchModeRow(ctx), h("div", { class: "sep" }), ...tables);
+  const toggleKb = h("button", { class: "btn btn--ghost kb-toggle", type: "button", "aria-expanded": String(keyboardOpen), "data-fid": "kbToggle" }, `${keyboardOpen ? "Hide" : "Show"} keyboard & gamepad controls`);
+  toggleKb.addEventListener("click", () => {
+    keyboardOpen = !keyboardOpen;
+    ctx.rerender();
+  });
+  return h("div", { class: "group" }, touchSection(ctx), h("div", { class: "sep" }), toggleKb, ...(keyboardOpen ? tables : []));
+}
+
+function touchModeRow(ctx: SettingsCtx): HTMLElement {
+  const { app } = ctx;
+  const mode = app.settings.touch.mode;
+  const seg = segmented<"auto" | "on" | "off">({
+    fid: "touchMode",
+    label: "Touch controls",
+    options: [
+      { value: "auto", label: "Auto" },
+      { value: "on", label: "On" },
+      { value: "off", label: "Off" },
+    ],
+    value: mode,
+    onPick: (m) => {
+      app.setTouchSettings({ mode: m });
+      ctx.rerender();
+    },
+  });
+  const needsReload = mode !== ctx.initialTouchMode;
+  const reload = h("button", { class: "btn btn--primary", type: "button", "data-fid": "touchReload", disabled: !needsReload }, "Reload");
+  reload.addEventListener("click", () => location.reload());
+  return row("Touch controls", h("div", { class: "inline" }, seg, reload), "Auto turns them on for touch screens. Applies after reload");
+}
+
+/** Schematic of the on-screen layout, mirrored for left-handed play. */
+function touchMap(t: { leftHanded: boolean }): HTMLElement {
+  const box = (cls: string, text: string): HTMLElement => h("span", { class: `touch-map-item touch-map-${cls}` }, text);
+  return h(
+    "div",
+    { class: `touch-map${t.leftHanded ? " touch-map--lefty" : ""}`, role: "img", "aria-label": "Touch layout: steering stick on the left, drift, roof, rear and look back buttons on the right, pause at the top left" },
+    box("pause", "II"),
+    box("stick", "STEER"),
+    box("roof", "ROOF"),
+    box("rear", "REAR"),
+    box("look", "LOOK BACK"),
+    box("drift", "DRIFT"),
+  );
+}
+
+function touchSection(ctx: SettingsCtx): HTMLElement {
+  const { app } = ctx;
+  const t = app.settings.touch;
+  const set = (patch: Partial<typeof t>, rerender = true): void => {
+    app.setTouchSettings(patch);
+    if (rerender) ctx.rerender();
+  };
+  const tog = (key: "autoAccelerate" | "leftHanded" | "haptics", label: string, note?: string): HTMLElement =>
+    row(label, toggle(`t:${key}`, label, t[key], (v) => set({ [key]: v })), note);
+  return h(
+    "div",
+    { class: "touch-section" },
+    h("h3", { class: "opt-group" }, "Touch"),
+    touchMap(t),
+    touchModeRow(ctx),
+    tog("autoAccelerate", "Auto-accelerate", "The car accelerates by itself while you race"),
+    row(
+      "Steering sensitivity",
+      slider({ fid: "t:sensitivity", label: "Steering sensitivity", min: 0.5, max: 1.5, step: 0.05, value: t.sensitivity, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => set({ sensitivity: v }, false) }),
+    ),
+    row(
+      "Joystick",
+      segmented<"floating" | "fixed">({
+        fid: "t:joystick",
+        label: "Joystick",
+        options: [
+          { value: "floating", label: "Floating" },
+          { value: "fixed", label: "Fixed" },
+        ],
+        value: t.joystick,
+        onPick: (v) => set({ joystick: v }),
+      }),
+      "Floating: appears where you touch",
+    ),
+    row(
+      "Button size",
+      segmented<"s" | "m" | "l">({
+        fid: "t:buttonSize",
+        label: "Button size",
+        options: [
+          { value: "s", label: "S" },
+          { value: "m", label: "M" },
+          { value: "l", label: "L" },
+        ],
+        value: t.buttonSize,
+        onPick: (v) => set({ buttonSize: v }),
+      }),
+    ),
+    row(
+      "Control opacity",
+      slider({ fid: "t:opacity", label: "Control opacity", min: 0.3, max: 1, step: 0.05, value: t.opacity, format: percent, onInput: (v) => set({ opacity: v }, false) }),
+    ),
+    tog("leftHanded", "Left-handed", "Swaps the stick and the buttons"),
+    tog("haptics", "Haptics", "Vibration on button presses and hits. Android only"),
+    row(
+      "Tutorial",
+      (() => {
+        const b = h("button", { class: `btn${t.coachSeen ? "" : " btn--ghost"}`, type: "button", "data-fid": "t:coach", disabled: !t.coachSeen }, t.coachSeen ? "Show controls tutorial again" : "Shows on your next race");
+        b.addEventListener("click", () => set({ coachSeen: false }));
+        return b;
+      })(),
+    ),
+  );
 }

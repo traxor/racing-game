@@ -69,7 +69,8 @@
 .big-btn-label { font-size: 1.35em; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
 .big-btn-sub { font-size: 0.8em; color: var(--ink-dim); }
 .big-btn--primary { border-left-color: var(--accent); background: linear-gradient(90deg, rgba(255, 90, 43, 0.28), var(--glass) 70%); }
-.big-btn:hover, .big-btn:focus-visible { background: linear-gradient(90deg, rgba(255, 90, 43, 0.5), rgba(255, 178, 36, 0.12)); border-color: var(--accent2); border-left-color: var(--accent2); transform: skewX(-6deg) translateX(0.5em); }
+.big-btn:focus-visible { background: linear-gradient(90deg, rgba(255, 90, 43, 0.5), rgba(255, 178, 36, 0.12)); border-color: var(--accent2); border-left-color: var(--accent2); transform: skewX(-6deg) translateX(0.5em); }
+@media (hover: hover) { .big-btn:hover { background: linear-gradient(90deg, rgba(255, 90, 43, 0.5), rgba(255, 178, 36, 0.12)); border-color: var(--accent2); border-left-color: var(--accent2); transform: skewX(-6deg) translateX(0.5em); } }
 
 /* generic buttons */
 .btn {
@@ -77,9 +78,9 @@
   padding: 0.55em 1.2em; border-radius: 0.35em; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.07);
   transition: background 0.12s, border-color 0.12s;
 }
-.btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+@media (hover: hover) { .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); } }
 .btn--primary { background: linear-gradient(95deg, var(--accent), #ff7a1a); border-color: transparent; color: #fff; }
-.btn--primary:hover:not(:disabled) { background: linear-gradient(95deg, #ff6c40, #ff8d33); }
+@media (hover: hover) { .btn--primary:hover:not(:disabled) { background: linear-gradient(95deg, #ff6c40, #ff8d33); } }
 .btn--ghost { background: transparent; }
 .btn:disabled { opacity: 0.4; cursor: default; }
 
@@ -114,7 +115,7 @@
   appearance: none; display: flex; flex-direction: column; padding: 0; overflow: hidden; text-align: left; font: inherit; color: inherit; cursor: pointer;
   background: rgba(8, 13, 22, 0.7); border: 2px solid var(--line); border-radius: 0.5em; transition: border-color 0.12s, transform 0.12s;
 }
-.card:hover { border-color: rgba(255, 255, 255, 0.35); }
+@media (hover: hover) { .card:hover { border-color: rgba(255, 255, 255, 0.35); } }
 .card--selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0.5em 2em rgba(255, 90, 43, 0.2); }
 .card-thumb { width: 100%; aspect-ratio: 16 / 9; display: block; background: #0a0f18; }
 .card-body { display: flex; flex-direction: column; gap: 0.35em; padding: 0.8em 1em 1em; }
@@ -150,9 +151,9 @@
 /* segmented */
 .seg { display: inline-flex; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); border-radius: 0.4em; padding: 0.15em; gap: 0.15em; flex-wrap: wrap; }
 .seg-btn { appearance: none; border: 0; background: transparent; color: var(--ink-dim); font: inherit; font-weight: 700; padding: 0.4em 0.95em; border-radius: 0.3em; cursor: pointer; min-width: 2.6em; }
-.seg-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+@media (hover: hover) { .seg-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); } }
 .seg-btn--on { color: #fff; background: linear-gradient(95deg, var(--accent), #ff7a1a); }
-.seg-btn--on:hover { background: linear-gradient(95deg, var(--accent), #ff7a1a); }
+@media (hover: hover) { .seg-btn--on:hover { background: linear-gradient(95deg, var(--accent), #ff7a1a); } }
 
 /* switch */
 .switch { appearance: none; position: relative; width: 3em; height: 1.6em; border-radius: 99em; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.4); cursor: pointer; padding: 0; transition: background 0.15s; }
@@ -171,7 +172,7 @@
 /* tabs */
 .tabs { display: flex; gap: 0.3em; border-bottom: 1px solid var(--line); margin-bottom: 1em; }
 .tab { appearance: none; background: transparent; border: 0; border-bottom: 0.2em solid transparent; color: var(--ink-dim); font: inherit; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; padding: 0.6em 1.2em; cursor: pointer; }
-.tab:hover { color: var(--ink); }
+@media (hover: hover) { .tab:hover { color: var(--ink); } }
 .tab--on { color: var(--ink); border-bottom-color: var(--accent); }
 
 /* controls table */
@@ -237,7 +238,8 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 
 /* multiplayer */
 .tile--active { opacity: 1; cursor: pointer; border-style: solid; border-color: var(--accent); background: linear-gradient(135deg, rgba(255, 90, 43, 0.22), rgba(8, 13, 22, 0.6)); }
-.tile--active:hover, .tile--active:focus-visible { border-color: var(--accent2); }
+.tile--active:focus-visible { border-color: var(--accent2); }
+@media (hover: hover) { .tile--active:hover { border-color: var(--accent2); } }
 .text-input { font: inherit; color: var(--ink); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: 0.35em; padding: 0.5em 0.8em; width: min(14em, 100%); user-select: text; }
 .text-input--wide { width: min(24em, 100%); }
 .text-input:focus { border-color: var(--cyan); }
@@ -250,7 +252,7 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .player-name { font-weight: 700; }
 .stepper { display: inline-flex; align-items: center; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); border-radius: 0.4em; padding: 0.15em; gap: 0.15em; }
 .step-btn { appearance: none; border: 0; background: transparent; color: var(--ink); font: inherit; font-weight: 800; width: 2.2em; padding: 0.4em 0; border-radius: 0.3em; cursor: pointer; }
-.step-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+@media (hover: hover) { .step-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); } }
 .step-btn:disabled { color: var(--ink-dim); opacity: 0.4; cursor: default; }
 .step-out { min-width: 2.2em; text-align: center; font-weight: 800; }
 .player-dot { width: 0.9em; height: 0.9em; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.5); flex: none; }
@@ -266,8 +268,8 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .badge--you { color: var(--cyan); }
 .cards--single { grid-template-columns: minmax(15em, 22em); }
 .card:disabled { cursor: default; }
-.card:disabled:hover { border-color: var(--line); }
-.card--selected:disabled:hover { border-color: var(--accent); }
+@media (hover: hover) { .card:disabled:hover { border-color: var(--line); } }
+@media (hover: hover) { .card--selected:disabled:hover { border-color: var(--accent); } }
 .screen-foot--split { justify-content: space-between; align-items: center; gap: 1em; }
 .hint--foot { margin: 0; }
 
@@ -290,14 +292,14 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
   appearance: none; display: flex; flex-direction: column; gap: 0.15em; text-align: left; font: inherit; color: inherit; cursor: pointer;
   padding: 0.7em 1em; background: rgba(8, 13, 22, 0.7); border: 2px solid var(--line); border-radius: 0.5em; transition: border-color 0.12s;
 }
-.garage-car:hover { border-color: rgba(255, 255, 255, 0.35); }
+@media (hover: hover) { .garage-car:hover { border-color: rgba(255, 255, 255, 0.35); } }
 .garage-car--on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0.5em 2em rgba(255, 90, 43, 0.2); }
 .garage-car-name { font-weight: 800; font-size: 1.1em; letter-spacing: 0.03em; }
 .garage-car-role { color: var(--ink-dim); font-size: 0.85em; }
 .garage-paint-label { margin-top: 1.4em; }
 .garage-swatches { display: flex; flex-wrap: wrap; gap: 0.6em; }
 .garage-swatch { appearance: none; width: 2.2em; height: 2.2em; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); cursor: pointer; padding: 0; }
-.garage-swatch:hover { border-color: rgba(255, 255, 255, 0.7); }
+@media (hover: hover) { .garage-swatch:hover { border-color: rgba(255, 255, 255, 0.7); } }
 .garage-swatch--on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
 .garage-title { font-size: 1.6em; font-weight: 900; font-style: italic; letter-spacing: 0.06em; text-transform: uppercase; }
 .garage-role { color: var(--cyan); font-size: 0.8em; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 1em; }
@@ -314,4 +316,151 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 @media (max-width: 700px) {
   .garage { grid-template-columns: 1fr 1fr; }
   .garage-stage { display: none; }
+}
+
+
+/* ============================================================================================================
+   Touch and small landscape screens (plan v10 WP3). Touch targets are 44 px, pressed states replace hover,
+   panels scroll inside the safe area. Phones (data-form-factor="phone") get a compact landscape layout.
+   ============================================================================================================ */
+.menu-root { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overscroll-behavior: contain; -webkit-tap-highlight-color: transparent; }
+.garage-stage { touch-action: none; }
+.touch-map, .kb-toggle { display: none; }
+
+/* pressed state (touch has no hover) */
+html[data-touch="1"] .big-btn:active { background: linear-gradient(90deg, rgba(255, 90, 43, 0.5), rgba(255, 178, 36, 0.12)); border-color: var(--accent2); transform: skewX(-6deg) scale(0.985); }
+html[data-touch="1"] .btn:active:not(:disabled) { background: rgba(255, 255, 255, 0.2); }
+html[data-touch="1"] .btn--primary:active:not(:disabled) { background: linear-gradient(95deg, #ff6c40, #ff8d33); }
+html[data-touch="1"] .card:active:not(:disabled), html[data-touch="1"] .garage-car:active, html[data-touch="1"] .tile--active:active { border-color: rgba(255, 255, 255, 0.5); }
+html[data-touch="1"] .seg-btn:active, html[data-touch="1"] .tab:active, html[data-touch="1"] .step-btn:active:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+html[data-touch="1"] .seg-btn--on:active { background: linear-gradient(95deg, var(--accent), #ff7a1a); }
+
+/* 44 px targets */
+html[data-touch="1"] .btn { min-height: 44px; padding-block: 0.4em; }
+html[data-touch="1"] .big-btn { min-height: 44px; }
+html[data-touch="1"] .seg-btn { min-height: 40px; min-width: 44px; padding-inline: 1.1em; display: inline-flex; align-items: center; justify-content: center; }
+html[data-touch="1"] .seg { padding: 0.2em; }
+html[data-touch="1"] .tab { min-height: 44px; }
+html[data-touch="1"] .step-btn { min-width: 44px; min-height: 40px; }
+html[data-touch="1"] .card, html[data-touch="1"] .garage-car { min-height: 44px; }
+html[data-touch="1"] .garage-swatch { width: 44px; height: 44px; }
+html[data-touch="1"] .garage-swatches { gap: 0.7em; }
+html[data-touch="1"] .text-input { min-height: 44px; font-size: max(16px, 1em); } /* 16 px: iOS does not zoom the page on focus */
+html[data-touch="1"] .switch { width: 3.4em; height: 2em; min-height: 32px; }
+html[data-touch="1"] .switch::after { content: ""; position: absolute; inset: -8px -4px; } /* hit area */
+html[data-touch="1"] .switch-knob { width: 1.4em; height: 1.4em; top: 50%; margin-top: -0.7em; }
+html[data-touch="1"] .switch--on .switch-knob { transform: translateX(1.5em); }
+html[data-touch="1"] .slider { height: 0.6em; margin: 1.1em 0; touch-action: pan-y; }
+html[data-touch="1"] .slider::-webkit-slider-thumb { width: 2.4em; height: 2.4em; border-width: 0.3em; }
+html[data-touch="1"] .slider::-moz-range-thumb { width: 2em; height: 2em; border-width: 0.3em; }
+html[data-touch="1"] .opt-row { min-height: 44px; }
+.garage-stage--drag { cursor: grabbing; }
+
+/* settings: touch section and schematic */
+html[data-touch="1"] .kb-toggle { display: inline-flex; align-items: center; margin-bottom: 1em; }
+html[data-touch="1"] .touch-map {
+  display: block; position: relative; height: 10em; width: min(26em, 100%); margin: 0.4em 0 1.2em;
+  border: 1px solid var(--line); border-radius: 0.7em; background: rgba(0, 0, 0, 0.3);
+}
+.touch-map-item {
+  position: absolute; display: flex; align-items: center; justify-content: center; text-align: center; box-sizing: border-box;
+  font-size: 0.62em; font-weight: 800; letter-spacing: 0.06em; color: var(--ink); line-height: 1.1;
+  border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.08);
+}
+.touch-map-pause { left: 3%; top: 8%; width: 3.2em; height: 3.2em; border-radius: 0.5em; }
+.touch-map-stick { left: 9%; bottom: 8%; width: 7em; height: 7em; border-radius: 50%; border-style: dashed; }
+.touch-map-drift { right: 6%; bottom: 10%; width: 7em; height: 7em; border-radius: 50%; background: rgba(255, 90, 43, 0.35); border-color: var(--accent); }
+.touch-map-roof { right: 8%; top: 8%; width: 5.4em; height: 3.2em; border-radius: 99em; }
+.touch-map-rear { right: 31%; top: 22%; width: 5.4em; height: 3.2em; border-radius: 99em; }
+.touch-map-look { right: 29%; bottom: 10%; width: 5.4em; height: 3.8em; border-radius: 0.8em; }
+.touch-map--lefty { transform: scaleX(-1); }
+.touch-map--lefty .touch-map-item { transform: scaleX(-1); }
+.touch-map--lefty .touch-map-pause { left: auto; right: 3%; }
+
+/* phones: compact landscape layout (tablets keep the desktop layout with the touch sizes above) */
+html[data-form-factor="phone"] .menu-root { font-size: clamp(12px, 3.1vh, 15px); padding: 0; }
+html[data-form-factor="phone"] .screen { padding: max(0.6em, env(safe-area-inset-top)) max(1.4em, env(safe-area-inset-right)) max(0.5em, env(safe-area-inset-bottom)) max(1.4em, env(safe-area-inset-left)); }
+html[data-form-factor="phone"] .screen--main { padding-inline: max(2.5em, env(safe-area-inset-left)) max(2.5em, env(safe-area-inset-right)); gap: 1.5em; flex-direction: row; align-items: center; }
+html[data-form-factor="phone"] .wordmark { font-size: clamp(2em, 13vh, 3.6em); }
+html[data-form-factor="phone"] .tagline { margin-top: 0.6em; font-size: 0.7em; letter-spacing: 0.12em; }
+html[data-form-factor="phone"] .build-label { display: none; }
+html[data-form-factor="phone"] .main-nav, html[data-form-factor="phone"] .stack { width: min(21em, 50vw); gap: 0.5em; }
+html[data-form-factor="phone"] .big-btn { padding: 0.5em 1.1em; justify-content: center; }
+html[data-form-factor="phone"] .big-btn-label { font-size: 1.15em; }
+html[data-form-factor="phone"] .big-btn-sub { font-size: 0.72em; }
+html[data-form-factor="phone"] .screen-head { margin-bottom: 0.5em; gap: 0.8em; }
+html[data-form-factor="phone"] .screen-title { font-size: 1.4em; }
+html[data-form-factor="phone"] .screen--panel { max-width: none; }
+html[data-form-factor="phone"] .panel { padding: 0.8em 1em; border-radius: 0.5em; }
+html[data-form-factor="phone"] .screen-foot { padding-top: 0.5em; }
+html[data-form-factor="phone"] .start-btn { width: min(17em, 60%); }
+html[data-form-factor="phone"] .start-btn .big-btn-sub { display: none; }
+html[data-form-factor="phone"] .dialog-title { font-size: 1.4em; margin-bottom: 0.6em; }
+html[data-form-factor="phone"] .section-label { margin-bottom: 0.4em; }
+html[data-form-factor="phone"] .opt-label { flex-basis: 40%; }
+html[data-form-factor="phone"] .opt-row { gap: 1em; padding: 0.3em 0; }
+html[data-form-factor="phone"] .slider-wrap { width: min(18em, 55%); }
+html[data-form-factor="phone"] .tiles { grid-template-columns: 1fr 1fr; }
+html[data-form-factor="phone"] .tile { padding: 1em; }
+
+/* map cards: one swipeable row with snap points */
+html[data-form-factor="phone"] .cards { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; gap: 0.8em; margin: 0 0 0.8em;
+  padding: 0.2em 0.2em 0.6em; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+html[data-form-factor="phone"] .cards::-webkit-scrollbar { display: none; }
+html[data-form-factor="phone"] .cards > .card { flex: 0 0 min(15em, 52vw); scroll-snap-align: center; }
+html[data-form-factor="phone"] .cards--single > .card { flex-basis: min(16em, 60vw); }
+html[data-form-factor="phone"] .card-body { padding: 0.5em 0.8em 0.7em; }
+html[data-form-factor="phone"] .card-blurb { display: none; }
+
+/* garage: car list and paint left, stats right, the car shows (and turns by drag) in the middle */
+html[data-form-factor="phone"] .garage { grid-template-columns: minmax(11em, 14em) 1fr minmax(11em, 14em); gap: 0.6em; }
+html[data-form-factor="phone"] .garage-side { padding: 0.6em 0.8em; }
+html[data-form-factor="phone"] .garage-stage { align-self: stretch; }
+html[data-form-factor="phone"] .garage-cars { gap: 0.4em; }
+html[data-form-factor="phone"] .garage-car { padding: 0.35em 0.8em; justify-content: center; }
+html[data-form-factor="phone"] .garage-car-role { display: none; }
+html[data-form-factor="phone"] .garage-paint-label { margin-top: 0.8em; }
+html[data-form-factor="phone"] .garage-swatch { width: 40px; height: 40px; }
+html[data-form-factor="phone"] .garage-title { font-size: 1.2em; }
+html[data-form-factor="phone"] .garage-role { margin-bottom: 0.5em; }
+html[data-form-factor="phone"] .garage-stats { gap: 0.5em; }
+html[data-form-factor="phone"] .garage-stat-raw { display: none; }
+html[data-form-factor="phone"] .screen--garage .screen-foot { position: absolute; left: 50%; bottom: max(0.5em, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 0; width: min(14em, 28vw); }
+html[data-form-factor="phone"] .screen--garage .start-btn { width: 100%; padding-inline: 0.6em; }
+html[data-form-factor="phone"] .screen--garage .start-btn .big-btn-label { font-size: 1em; }
+html[data-form-factor="phone"] .garage--compact .garage-cars { flex-direction: row; }
+
+/* lobby */
+html[data-form-factor="phone"] .player { padding: 0.35em 0.8em; }
+
+/* results: summary and buttons left, standings scroll right */
+html[data-form-factor="phone"] .panel--results { width: min(62em, 100%); max-height: 100%; overflow: hidden; display: grid; grid-template-columns: minmax(14em, 0.8fr) 1.4fr; grid-template-rows: auto 1fr auto; column-gap: 1.2em; }
+html[data-form-factor="phone"] .panel--results > .dialog-title { grid-column: 1; grid-row: 1; text-align: left; margin-bottom: 0.3em; }
+html[data-form-factor="phone"] .panel--results > .result-hero { grid-column: 1; grid-row: 2; flex-direction: column; align-items: flex-start; gap: 0.3em; align-self: start; margin-bottom: 0; }
+html[data-form-factor="phone"] .result-pos { font-size: 3em; }
+html[data-form-factor="phone"] .result-time-value { font-size: 1.5em; }
+html[data-form-factor="phone"] .panel--results > .results-tables { grid-column: 2; grid-row: 1 / span 3; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
+html[data-form-factor="phone"] .panel--results > .row-actions { grid-column: 1; grid-row: 3; flex-direction: column; align-items: stretch; gap: 0.5em; }
+html[data-form-factor="phone"] .standings td, html[data-form-factor="phone"] .laps td { padding: 0.35em 0.5em; }
+html[data-form-factor="phone"] .standings, html[data-form-factor="phone"] .laps { margin-bottom: 0.6em; }
+
+/* pause: buttons in a 2 x 2 grid so the dialog stays within the screen height */
+html[data-form-factor="phone"] .panel--narrow { width: min(34em, 94vw); }
+html[data-form-factor="phone"] .panel--narrow .stack { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 0.5em; }
+html[data-form-factor="phone"] .panel--narrow .stack .big-btn-sub { display: none; }
+
+/* loading */
+html[data-form-factor="phone"] .loading-map { font-size: 1.6em; }
+html[data-form-factor="phone"] .load-hint { margin-top: 1em; font-size: 0.85em; }
+
+/* settings */
+html[data-form-factor="phone"] .tabs { margin-bottom: 0.6em; }
+html[data-form-factor="phone"] .tab { padding: 0.3em 1em; }
+html[data-form-factor="phone"] .controls { margin-bottom: 1em; }
+html[data-form-factor="phone"] .hint--top { margin-bottom: 0.6em; }
+html[data-form-factor="phone"] .touch-map { height: 8.5em; }
+
+/* any very short screen (a phone with the browser bars shown): dialogs scroll inside the safe area */
+@media (max-height: 430px) {
+  .panel--scroll, .panel--results, .panel--narrow { max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1em); }
 }

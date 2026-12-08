@@ -44,7 +44,6 @@ import {
   SHATTER_DV,
   LOOP_FLOOR,
   LOOP_QUIET_S,
-  MAX_OTHER_ENGINES,
   ROLL_CUES,
   chooseEngines,
   clamp01,
@@ -347,7 +346,7 @@ export class RaceAudio {
     await loadEngineWorklet(this.system.context).catch(() => undefined);
     if (this.disposed) return;
     this.pool.warm(
-      MAX_OTHER_ENGINES * 2,
+      this.app.maxOtherEngines * 2,
       engineProfileFor(this.racers.find((c) => c !== this.view)?.spec.classId ?? this.view.spec.classId),
     );
     const r = await this.sfx.preload(cues, { sliceMs: PREPARE_SLICE_MS, onProgress: (f) => onProgress?.(f * 0.95) });
@@ -524,7 +523,7 @@ export class RaceAudio {
     const running = this.running;
     running.length = 0;
     for (const i of this.engines.keys()) if (i !== this.viewIndex) running.push(i);
-    const next = chooseEngines(running, cands, MAX_OTHER_ENGINES);
+    const next = chooseEngines(running, cands, this.app.maxOtherEngines);
     for (const i of running) if (!next.includes(i)) this.removeEngine(i);
     for (const i of next) this.addPooledEngine(i);
     this.nearIds.clear();

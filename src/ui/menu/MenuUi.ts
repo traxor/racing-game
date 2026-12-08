@@ -28,7 +28,7 @@ import {
 } from "./menuLogic";
 import type { Dir, PadAction } from "./menuLogic";
 import { drawTrackPreview } from "./preview";
-import { LOAD_HINTS, hintAt } from "./loadHints";
+import { hintAt, hintsFor } from "./loadHints";
 import { buildGarage, linearToCss } from "./garageView";
 import { segmented, stepper } from "./widgets";
 import "./menu.css";
@@ -100,6 +100,7 @@ export class MenuUi {
   private hintTimer: ReturnType<typeof setInterval> | null = null;
   private hintIndex = 0;
   private readonly initialRenderer: string;
+  private readonly initialTouchMode: string;
   private sbMap: string;
   private sbUrl = "";
 
@@ -111,6 +112,7 @@ export class MenuUi {
     this.root.hidden = true;
     parent.append(this.root);
     this.initialRenderer = app.settings.renderer;
+    this.initialTouchMode = app.settings.touch.mode;
     this.sbMap = app.selectedMapId;
     this.sbUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname || "localhost"}:${DEFAULT_PORT}`;
     const lastMap = getMap(app.selectedMapId);
@@ -118,6 +120,7 @@ export class MenuUi {
       lastMap && lastMap.id === app.settings.lastMapId ? app.settings.lastLaps : (lastMap?.defaultLaps ?? 3);
     document.title = GAME_TITLE.replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => a + b.toLowerCase());
     window.addEventListener("keydown", this.onKeyDown, true);
+    this.root.addEventListener("focusin", this.onFocusIn);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
     this.wireSounds();
     app.onStateChange((s) => this.render(s, s.kind === "lobby" && this.screenKey === "lobby"));
@@ -173,6 +176,7 @@ export class MenuUi {
   dispose(): void {
     this.stopLoadingUi();
     window.removeEventListener("keydown", this.onKeyDown, true);
+    this.root.removeEventListener("focusin", this.onFocusIn);
     cancelAnimationFrame(this.rafId);
     this.root.remove();
   }
@@ -186,6 +190,8 @@ export class MenuUi {
   private render(state: AppState, keepFocus = false): void {
     const prevKey = this.screenKey;
     const focusId = keepFocus ? (document.activeElement as HTMLElement | null)?.dataset?.fid : undefined;
+    // a rerender on the same screen keeps the scroll positions (settings list, swipeable map row)
+    const scrolls = keepFocus ? this.readScrolls() : null;
     this.stopLoadingUi();
     let screen: HTMLElement | null;
     switch (state.kind) {
@@ -241,8 +247,45 @@ export class MenuUi {
       (focusId && this.root.querySelector<HTMLElement>(`[data-fid="${CSS.escape(focusId)}"]`)) ||
       (key !== prevKey || !keepFocus ? this.root.querySelector<HTMLElement>("[data-autofocus]") : null) ||
       this.root.querySelector<HTMLElement>(FOCUSABLE);
-    target?.focus({ preventScroll: false });
+    target?.focus({ preventScroll: scrolls !== null });
+    if (scrolls && key === prevKey) this.writeScrolls(scrolls);
+    else this.centerSelectedCard();
   }
+
+  private static readonly SCROLL_SELECTORS = [".panel--scroll", ".cards", ".garage-side", ".results-tables"];
+
+  private readScrolls(): { sel: string; i: number; top: number; left: number }[] {
+    const out: { sel: string; i: number; top: number; left: number }[] = [];
+    for (const sel of MenuUi.SCROLL_SELECTORS)
+      this.root.querySelectorAll<HTMLElement>(sel).forEach((el, i) => out.push({ sel, i, top: el.scrollTop, left: el.scrollLeft }));
+    return out;
+  }
+
+  private writeScrolls(list: { sel: string; i: number; top: number; left: number }[]): void {
+    for (const e of list) {
+      const el = this.root.querySelectorAll<HTMLElement>(e.sel)[e.i];
+      if (el) {
+        el.scrollTop = e.top;
+        el.scrollLeft = e.left;
+      }
+    }
+  }
+
+  /** The swipeable map row opens on the selected map. */
+  private centerSelectedCard(): void {
+    for (const row of this.root.querySelectorAll<HTMLElement>(".cards")) {
+      const sel = row.querySelector<HTMLElement>(".card--selected");
+      if (sel && row.scrollWidth > row.clientWidth) row.scrollLeft = sel.offsetLeft - (row.clientWidth - sel.offsetWidth) / 2;
+    }
+  }
+
+  /** On touch the on-screen keyboard covers the lower half: bring a focused text field to the middle of the panel. */
+  private readonly onFocusIn = (e: FocusEvent): void => {
+    const t = e.target;
+    if (!(t instanceof HTMLInputElement) || (t.type !== "text" && t.type !== "number")) return;
+    if (!this.app.touchMode) return;
+    for (const ms of [50, 350]) setTimeout(() => t.isConnected && t.scrollIntoView({ block: "center", behavior: "smooth" }), ms);
+  };
 
   private menuScreen(screen: MenuScreen, notice?: string): HTMLElement {
     switch (screen) {
@@ -334,7 +377,8 @@ export class MenuUi {
           { sub: "Split-screen and online" },
         ),
         this.bigButton("Settings", () => this.app.showMenu("settings"), { sub: "Graphics, audio, controls" }),
-        this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), { sub: "Build, watch and save test scenarios" }),
+        // the sandbox is a desktop dev tool
+        this.app.touchMode ? null : this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), { sub: "Build, watch and save test scenarios" }),
       ),
       h("div", { class: "build-label" }, BUILD_LABEL),
     );
@@ -856,6 +900,7 @@ export class MenuUi {
       buildGarage({
         classId: carClass,
         color: carColor,
+        onDrag: (rad) => (this.app.menuBackdrop as { dragYaw?(rad: number): void } | null)?.dragYaw?.(rad),
         onChange: (classId, color) => {
           this.garageSound(this.app.settings.carClass, classId);
           this.app.updateSettings({ carClass: classId, carColor: color });
@@ -891,6 +936,7 @@ export class MenuUi {
         rerender: () => this.rerender(),
         inRace,
         initialRenderer: this.initialRenderer,
+        initialTouchMode: this.initialTouchMode,
       }),
     );
   }
@@ -980,6 +1026,9 @@ export class MenuUi {
           badges.length ? h("div", { class: "result-badges" }, ...badges) : "",
         ),
         h(
+          "div",
+          { class: "results-tables" },
+        h(
           "table",
           { class: "standings" },
           h(
@@ -999,6 +1048,7 @@ export class MenuUi {
         ),
         lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
         lapRows.length ? h("table", { class: "laps" }, h("tbody", {}, ...lapRows)) : null,
+        ),
         h(
           "div",
           { class: "row-actions" },
@@ -1024,8 +1074,9 @@ export class MenuUi {
     const hint = h("div", { class: "load-hint" });
     this.loadRefs = { fill, bar, label, hint };
     this.showLoadProgress(p.label, p.fraction);
-    this.hintIndex = Math.floor(Math.random() * LOAD_HINTS.length);
-    hint.textContent = hintAt(this.hintIndex);
+    const hints = hintsFor(this.app.touchMode);
+    this.hintIndex = Math.floor(Math.random() * hints.length);
+    hint.textContent = hintAt(this.hintIndex, hints);
     this.hintTimer = setInterval(() => {
       const refs = this.loadRefs;
       if (!refs) return;
@@ -1033,7 +1084,7 @@ export class MenuUi {
       refs.hint.classList.add("load-hint--out");
       setTimeout(() => {
         if (this.loadRefs !== refs) return;
-        refs.hint.textContent = hintAt(this.hintIndex);
+        refs.hint.textContent = hintAt(this.hintIndex, hints);
         refs.hint.classList.remove("load-hint--out");
       }, 250);
     }, 4500);

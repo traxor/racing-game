@@ -4,6 +4,7 @@ import type { InputState } from "../types";
 import { KEY_BINDINGS, PAD_BINDINGS } from "./bindings";
 import type { Action, PadInput } from "./bindings";
 import { sharedInputDevice } from "./InputDevice";
+import { sharedTouchControls } from "./TouchControls";
 
 // Bindings live in ./bindings.ts (standard gamepad mapping). The steering stick is axis 0 with the deadzone below.
 
@@ -74,6 +75,18 @@ export class Input {
         lookBack = lookBack || held("lookBack");
         reset = reset || held("reset");
       }
+    }
+    const touch = sharedTouchControls()?.sample();
+    if (touch) {
+      throttle = Math.max(throttle, touch.throttle ?? 0);
+      brake = Math.max(brake, touch.brake ?? 0);
+      const ts = touch.steer ?? 0;
+      if (Math.abs(ts) > Math.abs(steer)) steer = ts;
+      drift = drift || !!touch.drift;
+      useItem = useItem || !!touch.useItem;
+      useSecondary = useSecondary || !!touch.useSecondary;
+      lookBack = lookBack || !!touch.lookBack;
+      reset = reset || !!touch.reset;
     }
     return {
       throttle,

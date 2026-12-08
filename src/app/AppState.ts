@@ -106,7 +106,42 @@ export interface UserSettings {
   /** Single player: AI opponents (0..7) and their difficulty. Missing / invalid values fall back individually. */
   botCount: number;
   botDifficulty: BotDifficulty;
+  /** Touch controls (input/TouchControls.ts). Missing / invalid fields fall back individually (no version bump). */
+  touch: TouchSettings;
+  /** Render frame cap: 0 = uncapped (the cap itself is applied by the performance work package). */
+  frameCap: 0 | 30 | 60;
+  /** Minimap style: auto = rotating radar on touch, the full north-up map on desktop. Missing / invalid values fall back (no version bump). */
+  minimap: MinimapSetting;
 }
+
+export type MinimapSetting = "auto" | "rotating" | "fixed";
+
+export interface TouchSettings {
+  mode: "auto" | "on" | "off";
+  autoAccelerate: boolean;
+  /** steering multiplier, 0.5..1.5 */
+  sensitivity: number;
+  joystick: "floating" | "fixed";
+  buttonSize: "s" | "m" | "l";
+  /** 0.3..1 */
+  opacity: number;
+  leftHanded: boolean;
+  haptics: boolean;
+  /** The first-race coach labels were shown. */
+  coachSeen: boolean;
+}
+
+export const DEFAULT_TOUCH_SETTINGS: TouchSettings = {
+  mode: "auto",
+  autoAccelerate: false,
+  sensitivity: 1,
+  joystick: "floating",
+  buttonSize: "m",
+  opacity: 0.8,
+  leftHanded: false,
+  haptics: true,
+  coachSeen: false,
+};
 
 export const DEFAULT_SETTINGS: UserSettings = {
   version: 2,
@@ -120,4 +155,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   carColor: [...DEFAULT_CAR_COLOR],
   botCount: 5,
   botDifficulty: "medium",
+  touch: { ...DEFAULT_TOUCH_SETTINGS },
+  frameCap: 0,
+  minimap: "auto",
 };

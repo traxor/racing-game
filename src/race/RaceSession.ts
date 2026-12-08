@@ -36,6 +36,7 @@ import { PostProcessing } from "../effects/PostProcessing";
 import { applyRenderScale } from "../effects/RenderScale";
 import { effectiveRenderScale } from "../app/dynamicResolution";
 import { Input } from "../input/Input";
+import { sharedTouchControls } from "../input/TouchControls";
 import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
 import { routeItemInput, tickItems } from "../pickups/ItemTypes";
@@ -51,6 +52,7 @@ import { DEFAULT_RACERS } from "../types";
 import type { DebugApi, DeployKind, GameContext, InputState, RacerSpec, ResetOptions, Spot } from "../types";
 import { Hud } from "../ui/hud/Hud";
 import { loadHudIcons } from "../ui/hud/iconCache";
+import { TouchSlotFeeder } from "../ui/hud/touchSlots";
 import type { HudOptions } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
 import type { ShieldEvent } from "../vehicle/Car";
@@ -1679,9 +1681,27 @@ export class RaceSession implements GameContext {
     };
   }
 
+  /**
+   * Touch overlay: the HUD layout follows the last-used device (touch layout unless a pad is in use), the ROOF / REAR
+   * buttons show the loadout, and the first-race coach shows during the countdown. Only changed values reach the DOM.
+   */
+  private syncTouchHud(hs: Parameters<Hud["update"]>[0]): void {
+    const tc = sharedTouchControls();
+    if (!tc || !this.hud) return;
+    const want = hs.inputDevice === "pad" ? "desktop" : "touch";
+    if (this.hud.layout !== want) this.hud.setLayout(want);
+    if (want !== "touch") return;
+    this.touchSlots.update(tc, hs, performance.now());
+    const early = hs.phase === "countdown" || (hs.phase === "racing" && hs.raceTime < TUNING.input.touch.coachHideAfterGoS);
+    tc.showCoach(early && tc.coachDue);
+  }
+
+  private readonly touchSlots = new TouchSlotFeeder();
+
   private hudOptions(): HudOptions {
     const css = (c: Color3): string => c.toGammaSpace().toHexString();
     return {
+      layout: sharedTouchControls() && sharedInputDevice().device !== "pad" ? "touch" : "desktop",
       waypoints: this.track.waypoints,
       bridges: this.map.bridges ?? [],
       tunnels: this.map.tunnels ?? [],
@@ -1748,6 +1768,11 @@ export class RaceSession implements GameContext {
     h.wreckRespawnIn = view.wrecked ? view.hp.wreckLeft : 0;
     h.lookBack = this.lookBackHeld;
     h.stuckHint = view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view) && view.stuckHint;
+    sharedTouchControls()?.setResetVisible(h.stuckHint && !view.wrecked); // touch: the stuck hint is a RESET button
+    // touch: the small RESET button under PAUSE is there for the whole running race (not while wrecked / finished)
+    sharedTouchControls()?.setResetButtonVisible(
+      view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view),
+    );
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
     h.gunLocked = view.gun.locked;
@@ -2335,6 +2360,7 @@ export class RaceSession implements GameContext {
     if (view && (this.hud || this.audio)) {
       const hs = this.hudState();
       this.hud?.update(hs);
+      this.syncTouchHud(hs);
       this.audio?.update(dt, hs);
     }
     this.scene.render();
