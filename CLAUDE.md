@@ -7,7 +7,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 **Status:** vertical slice done, plus v2:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby, graphics/audio/controls settings, pause and results.
-- **Six maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
+- **Five maps** in the menu (plus the flat test oval, a dev map since v13: debug mode only); Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
   Canal Quarter (city, golden hour: squared corners, old-town alleys, a fountain loop, a plaza chicane, the harbour
   sweeper and a drawbridge jump over a canal: `maps/canalQuarter.ts`, a kicker with a deck gap, `RampSpec.gap`);
   Skyline Loop (city at night, hard: `maps/skylineLoop.ts`, a cloverleaf figure eight: a banked 270 degree spiral climbs
@@ -175,6 +175,19 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   and `MAX_CONNECTIONS`, answers `GET /healthz`, and builds each race time-sliced (`RaceSessionOptions.yieldMs`, headless
   opt-in, `ServerRace` sets 25 ms) so a slow or cold host keeps answering pings. Hashed build output lives in `dist/build/`
   (`public/_headers`: immutable), unhashed `public/assets/` under `/assets/`. Raspberry Pi notes: `docs/PLAN-v11-deploy.md`.
+- **Debug mode (v13, `docs/PLAN-v13-release-polish.md`, `app/debugMode.ts`):** one switch for every dev tool. On in a dev build,
+  off in a production build; `?debug` / `?debug=1` turns it on in any build and is remembered (`localStorage rg.debug`),
+  `?debug=0` turns it off (in a dev build: the player view). `main.ts` resolves it once, `App` gets `AppOptions.debug`
+  (`app.debug`). It unlocks: the Sandbox (menu button, panel, scenario library: loaded with dynamic imports only then),
+  the dev maps (`DEV_MAPS`: test oval, city test maps; listed after the five with a DEV badge, `menuMaps(debug)`,
+  `isDevMap`), `window.__game` and the `debug/*` tools, the debug URL flags (`DEBUG_URL_FLAGS`: `sandbox`, `racers`,
+  `ai`, `off`, `pad`, `gpufault`, `lag`, `jitter`, `loss`, `autodrive`, `autostart`, `netstats`, `audiolab`; without debug
+  they are ignored with one console note), the FPS readout (else Settings > Graphics > Show FPS) and routine console
+  info (`app/devLog.ts`). The default map is Pinewood Ridge (`DEFAULT_MAP_ID`). The server accepts dev maps in the lobby
+  only with `--debug` (`GameServerOptions.devMaps`; netsim rigs turn it on).
+- **Version (v13 WP6):** semver in `package.json`, injected at build time (`scripts/buildInfo.mjs` -> Vite / server
+  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v0.12.0` to players and
+  `v0.12.0+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
@@ -227,7 +240,7 @@ src/
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
-                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, frostlinePass, cityTest (dev map `?map=city-test`),
+                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, frostlinePass, cityTest (dev map `?map=city-test`), testOval (dev map since v13),
                           cityTestNight (dev map `?map=city-test-night`), index (registry:
                           MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or
@@ -295,15 +308,18 @@ public/assets/            CC0 textures, HDRs, models (from Poly Haven), simplifi
 Make that loop feel good before adding more cars, tracks, weapons, AI opponents or multiplayer.
 
 ## Working rules
+- Every PR bumps `package.json` `version` (`npm version patch|minor --no-git-tag-version`): **patch** for fixes and
+  tuning, **minor** for a feature or any player-visible change (map, mechanic, mode, setting, menu entry); major stays
+  0 until the game is declared released (1.0.0 is a deliberate decision).
 - Gameplay changes must keep `npm run sim` green (`src/debug/scenarios.ts`); add a scenario for
   new mechanics, and a `unit:` check for new pure logic (parsing, validation, maths). The sim runs in fixed ticks and
   must stay deterministic and DOM-free. Changing scenery placement on purpose means updating `EXPECTED_PLACEMENT`.
 - Gameplay code is DOM-free; the menu is a view over `App`. Graphics flags are a `GraphicsConfig`
   passed into each scene (preset + user overrides + URL flags), never a global.
-- In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all; `teleport(x, z, heading)` lands on the road level running along `heading`, so under Skyline's expressway it is the street) plus
+- In the browser (debug mode only), `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all; `teleport(x, z, heading)` lands on the road level running along `heading`, so under Skyline's expressway it is the street) plus
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
   stats; needs a visible pane), `passTimes(seconds?)` (CPU ms per frame per render pass: depth, shadow, mirror, probe), `renderNow()`, `scene` and `app`.
-- URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl|webgpu` (forces the renderer; Settings "Auto" means WebGL on iPhone / iPad, whose WebGPU breaks the renderer, WebGPU elsewhere), `?touch=1|0` (force touch controls on / off; default: detection, then Settings),
+- URL flags (debug-only ones listed under Debug mode above; a dev map id in `?map` also needs `?debug`): `?debug[=0]`, `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl|webgpu` (forces the renderer; Settings "Auto" means WebGL on iPhone / iPad, whose WebGPU breaks the renderer, WebGPU elsewhere), `?touch=1|0` (force touch controls on / off; default: detection, then Settings),
   `?racers=N`
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
   `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm|touch` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).

@@ -7,6 +7,9 @@ import { pulseStepOf, redrawDue } from "../ui/hud/redrawThrottle";
 import { ringRanges } from "../effects/ringRange";
 import { ITEM_IDS } from "../types";
 import { itemMeta, mountItem } from "../weapons/loadout";
+import { fpsVisible, setFpsForced, setShowFps, showFps } from "../ui/hud/fpsMode";
+import { parseSettings, sanitizeMinimap } from "../app/Settings";
+import { DEFAULT_SETTINGS } from "../app/AppState";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -199,6 +202,25 @@ function throttleChecks(r: UnitRecorder): void {
   );
 }
 
+function fpsChecks(r: UnitRecorder): void {
+  r.ok("fps: default is off", !DEFAULT_SETTINGS.showFps);
+  const old = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)) as Record<string, unknown>;
+  delete old.showFps;
+  r.ok("fps: an old save without showFps loads false", !parseSettings(JSON.stringify(old)).showFps);
+  r.ok("fps: a junk value loads false", !parseSettings(JSON.stringify({ ...old, showFps: "yes" })).showFps);
+  r.ok("fps: true round-trips", parseSettings(JSON.stringify({ ...old, showFps: true })).showFps);
+  r.ok("fps: minimap sanitizer untouched", sanitizeMinimap("x") === "auto");
+  setFpsForced(false);
+  setShowFps(false);
+  r.ok("fps: hidden by default", !fpsVisible());
+  setShowFps(true);
+  r.ok("fps: setting shows it", fpsVisible() && showFps());
+  setShowFps(false);
+  setFpsForced(true);
+  r.ok("fps: debug forces it on", fpsVisible() && !showFps());
+  setFpsForced(false);
+}
+
 export function hudSuites(): UnitSuite[] {
   return [
     { name: "unit: hud binding table", run: bindingChecks },
@@ -206,5 +228,6 @@ export function hudSuites(): UnitSuite[] {
     { name: "unit: hud item prompts", run: promptChecks },
     { name: "unit: skid mark ring upload ranges", run: ringChecks },
     { name: "unit: hud redraw throttle", run: throttleChecks },
+    { name: "unit: hud fps readout setting", run: fpsChecks },
   ];
 }

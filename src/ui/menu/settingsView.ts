@@ -4,6 +4,7 @@ import { GRAPHICS_ENUMS, GRAPHICS_RANGES } from "../../app/GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
 import type { MinimapSetting } from "../../app/AppState";
 import { setMinimapSetting } from "../hud/minimapMode";
+import { setShowFps } from "../hud/fpsMode";
 import { CONTROLS, MENU_CONTROLS } from "./controlsData";
 import { h } from "./dom";
 import { gpuQuirks } from "../../app/Settings";
@@ -231,6 +232,14 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     sl("foliageDensity", "Foliage density", 0.05, "Trees, bushes and rocks you can't hit (obstacles are always there)"),
     sl("grassDensity", "Grass density", 0.05, "Grass, flowers and ferns near the road. 0% turns grass off"),
     sl("drawDistance", "Draw distance", 0.05, "How far away scenery is drawn and when trees switch to low detail"),
+    row(
+      "Show FPS",
+      toggle("showFps", "Show FPS", s.showFps, (v) => {
+        setShowFps(v);
+        app.updateSettings({ showFps: v });
+      }),
+      "Frames per second in the top-left corner of the race. Applies live",
+    ),
     h("div", { class: "sep" }),
     row(
       "Renderer",

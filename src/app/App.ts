@@ -27,7 +27,7 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_SETTINGS } from "./AppState";
 import type { AppState, MenuScreen, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
 import { isOnlineSetup, transition } from "./appStateMachine";
-import { SandboxController, normalizeScenario } from "./SandboxController";
+import type { SandboxController } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { getGpuProfile, loadSettings, resolveGraphics, saveSettings } from "./Settings";
 import { gpuDeviceLost, gpuErrorCount, gpuErrorMessages } from "./gpuHealth";
@@ -47,6 +47,7 @@ import type { KeyValueStore } from "./Records";
 import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
 import { sharedInputDevice } from "../input/InputDevice";
 import type { TouchSettings } from "./AppState";
+import { devLog } from "./devLog";
 
 /** The dev modules, loaded with a dynamic import() only in debug mode (they stay out of the player's bundle). */
 interface DebugModules {
@@ -237,6 +238,8 @@ export class App {
   private backdrop: MenuBackdrop | null = null;
   private _net: NetClient | null = null;
   private _sandbox: SandboxController | null = null;
+  /** The sandbox module, loaded on the first sandbox race (debug mode only): it stays out of the player's bundle. */
+  private sandboxMod: typeof import("./SandboxController") | null = null;
   /** Online sandbox: the scenario being played, its lag-simulating transport and the target driving the server. */
   private sandboxOnline: SandboxSetup | null = null;
   private sandboxLag: LagTransport | null = null;
@@ -540,7 +543,7 @@ export class App {
       this.prefetcher.pause();
     }
     this.audio?.onAppState(next);
-    console.info("[App] state:", next.kind, "screen" in next ? next.screen : "");
+    devLog("[App] state:", next.kind, "screen" in next ? next.screen : "");
     for (const cb of [...this.listeners]) cb(next);
   }
 
@@ -589,7 +592,7 @@ export class App {
     let offlineMod: typeof import("../sandbox/OfflineTarget") | null = null;
     try {
       if (sandbox) {
-        offlineMod = await import("../sandbox/OfflineTarget");
+        [offlineMod, this.sandboxMod] = await Promise.all([import("../sandbox/OfflineTarget"), import("./SandboxController")]);
         sandboxOpts = offlineMod.offlineSessionOptions(sandbox.def);
       }
       const racers = sandboxOpts?.racers ?? this.racersFor(setup) ?? DEFAULT_RACERS;
@@ -642,8 +645,8 @@ export class App {
       }
       this.dispatch({ type: "finish", result });
     });
-    if (sandbox && offlineMod) {
-      this._sandbox = new SandboxController({
+    if (sandbox && offlineMod && this.sandboxMod) {
+      this._sandbox = new this.sandboxMod.SandboxController({
         app: this,
         session,
         setup: sandbox,
@@ -674,7 +677,7 @@ export class App {
     await this.settleFrames(session, 4); // real renders with gaps first: the first frames can still be waiting on pipelines
     let sample = await session.checkFrame();
     if (!sample) return;
-    console.info("[gpu] first race frame", profile.api, { mean: +sample.mean.toFixed(3), stddev: +sample.stddev.toFixed(3), washShare: +sample.washShare.toFixed(2), broken: sample.broken });
+    devLog("[gpu] first race frame", profile.api, { mean: +sample.mean.toFixed(3), stddev: +sample.stddev.toFixed(3), washShare: +sample.washShare.toFixed(2), broken: sample.broken });
     if (profile.api !== "webgpu") {
       if (sample.broken) console.warn("[gpu] the first race frame looks broken (WebGL: not acting)", sample);
       return;
@@ -936,8 +939,9 @@ export class App {
   /** Online sandbox: connects to a `--debug` server, builds the lobby from the scenario and starts the race. The race
    *  start event then creates the session (beginOnlineRace), which creates the controller. */
   private async startSandboxOnline(setup: SandboxSetup, token: number): Promise<void> {
-    const { BrowserOnlineTarget } = await import("../sandbox/BrowserOnlineTarget");
-    const def = normalizeScenario(setup.def);
+    const [{ BrowserOnlineTarget }, sandboxMod] = await Promise.all([import("../sandbox/BrowserOnlineTarget"), import("./SandboxController")]);
+    this.sandboxMod = sandboxMod;
+    const def = sandboxMod.normalizeScenario(setup.def);
     setup = { ...setup, def };
     await this.connectOnline(setup.serverUrl, "Viewer", setup);
     const net = this._net;
@@ -1032,8 +1036,8 @@ export class App {
     }
     this._session = session;
     this.frameClock.reset();
-    if (sb && this.sandboxTarget) {
-      this._sandbox = new SandboxController({
+    if (sb && this.sandboxTarget && this.sandboxMod) {
+      this._sandbox = new this.sandboxMod.SandboxController({
         app: this,
         session,
         setup: sb,

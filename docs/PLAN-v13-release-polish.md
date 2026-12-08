@@ -4,7 +4,14 @@
 no "coming soon" placeholders. Everything we use to build and test the game (sandbox, test oval, dev maps, `__game`,
 debug URL flags, FPS readout, sim tooling) keeps working, but only in **debug mode**.
 
-**Status:** plan, not started. Decided 2026-12-09: build-generated semver label (WP6), split-screen tile removed (WP3.4).
+**Status (2026-12-09): done, shipped as 0.12.0.** Decided: build-generated semver label (WP6), split-screen tile removed
+(WP3.4), `?debug` needs nothing more than the flag. Verified on a production build (`npm run preview`): without debug no
+Sandbox, no dev maps (five cards, Pinewood selected, an old `lastMapId: "test-oval"` opens on Pinewood), no `__game`,
+debug flags ignored with a console note, no FPS until Settings > Graphics > Show FPS (live), label `v0.12.0`; with
+`?debug` all of it back (dev maps last with a DEV badge, sandbox race, `?map=test-oval`), label
+`v0.12.0+<commit> · production · DEBUG`, remembered across reloads, `?debug=0` clears it. Sandbox code, the scenario
+library and the `debug/*` tools are separate chunks now (main chunk 3,664 kB). Deviation: `fpsText` follows the
+store and the desktop layout instead of `hideInTouch`.
 
 ---
 

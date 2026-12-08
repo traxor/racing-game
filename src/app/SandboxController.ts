@@ -26,6 +26,7 @@ import type {
 } from "../sandbox/scenario";
 import type { App } from "./App";
 import type { SandboxSetup } from "./AppState";
+import { devLog } from "./devLog";
 
 /** Scenarios saved from this page (the library module does not hot-update while a sandbox is open): file -> scenario. */
 export const savedThisSession = new Map<string, ScenarioDef>();
@@ -273,7 +274,7 @@ export class SandboxController {
   }
 
   say(msg: string): void {
-    console.info("[sandbox]", msg);
+    devLog("[sandbox]", msg);
     this.log.push(msg);
     if (this.log.length > 50) this.log.shift();
     this.emit();

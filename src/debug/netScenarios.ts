@@ -1136,7 +1136,7 @@ const botRace: ScenarioFn = async (env, c) => {
     c.check(
       "all 7 bots finish 2 laps",
       botIdx.length === 7 && online.every((t) => t.finishTime !== null && t.lapTimes.length === 2),
-      online.map((t) => fmt(t.finishTime ?? NaN)).join(", "),
+      online.map((t) => `${fmt(t.finishTime ?? NaN)} (${t.lapTimes.length} laps)`).join(", "),
     );
     const skipped = race.tickGaps + race.scheduleShifts;
     c.range("server skipped ticks (gaps + schedule shifts)", skipped, 0, 2);

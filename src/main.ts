@@ -22,6 +22,8 @@ import { MenuUi } from "./ui/menu/MenuUi";
 import { TUNING } from "./config/tuning";
 import { DEFAULT_MAP_ID, getMap, isDevMap } from "./maps";
 import { publicParams, readDebugMode } from "./app/debugMode";
+import { devLog, setDevLog } from "./app/devLog";
+import { setFpsForced } from "./ui/hud/fpsMode";
 import { browserDefaultServerUrl } from "./net/defaultServerUrl";
 import type { SandboxSetup } from "./app/AppState";
 import type { RacerSpec } from "./types";
@@ -176,6 +178,8 @@ function installTouchGuards(canvas: HTMLCanvasElement): void {
 async function main(): Promise<void> {
   // Debug mode first: it decides which URL flags count (app/debugMode.ts).
   const debug = readDebugMode(import.meta.env.DEV);
+  setDevLog(debug);
+  setFpsForced(debug);
   const params = publicParams(new URLSearchParams(location.search), debug);
   if (params.has("audiolab")) {
     // Dev tool: listen to the procedural audio without the game (src/audio/lab).
@@ -235,7 +239,7 @@ async function main(): Promise<void> {
     ? (adapterProfile ?? (await readWebGpuProfile(gpuFlag)))
     : readWebGlProfile(engine as unknown as Parameters<typeof readWebGlProfile>[0], gpuFlag);
   setGpuProfile(gpuProfile);
-  console.info("[gpu]", gpuProfile ? JSON.stringify(gpuProfile) : "no profile", `renderer=${renderer}`);
+  devLog("[gpu]", gpuProfile ? JSON.stringify(gpuProfile) : "no profile", `renderer=${renderer}`);
   if (params.get("gpufault") === "white") setDebugFault("white");
   if (touch && profile.formFactor !== "desktop") {
     // Cap the device pixel ratio on phones / tablets. This is the engine's base level: RenderScale.applyRenderScale

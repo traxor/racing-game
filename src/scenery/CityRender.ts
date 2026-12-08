@@ -76,6 +76,7 @@ import type { SceneryMaterials } from "./SceneryMaterials";
 import { TrackShadingPlugin } from "./TrackShadingPlugin";
 import type { TerrainLayerTextures } from "./TrackShadingPlugin";
 import type { ReflectChunk } from "./Scenery";
+import { devLog } from "../app/devLog";
 
 const CHUNK = 100;
 const UPDATE_EVERY = 8; // frames
@@ -347,7 +348,7 @@ export async function buildCity(
     const t1 = performance.now();
     if (lm) {
       hub.setMap(lm, scene);
-      console.info(
+      devLog(
         `[CityRender] night lamp light map: ${lm.lamps} lamps, ${lm.width}x${lm.height} texels at ${lm.texel} m (${((lm.width * lm.height * 4) / 1048576).toFixed(1)} MB), bake ${(t1 - t0).toFixed(0)} ms (cached after the first build), texture ${(performance.now() - t1).toFixed(0)} ms`,
       );
     }
@@ -1183,7 +1184,7 @@ export async function buildCity(
   // night maps start at night (the menu backdrop and races both build through here); day maps keep the 0 default
   if (nightTheme) api.setNight(1);
   if (neonCount > 0)
-    console.info(
+    devLog(
       `[CityRender] night: ${neonCount} neon signs, ${aviationBuckets.reduce((a, m) => a + [...m.values()].reduce((q, v) => q + v.length, 0), 0)} aviation lights`,
     );
   return api;

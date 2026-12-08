@@ -6,6 +6,7 @@
 // draw it in the "after camera post-process" stage instead (LayerSceneComponent registers
 // _drawCameraForegroundWithoutPostProcessing there). The lead should verify this visually: the HUD
 // should be crisp, with true white text and no bloom halo or vignette darkening.
+import { fpsVisible } from "./fpsMode";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import { Scene } from "@babylonjs/core/scene";
 import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
@@ -363,6 +364,7 @@ export class Hud {
   private lastPos = -1;
   private lastTotal = -1;
   private lastFps = -1;
+  private fpsShown = false;
   /** Pickup "pop" per mount: when it ends (performance.now ms; 0 = idle). */
   private readonly popUntil = [0, 0, 0];
   /** Per mount: the item id shown last (to spot a swap: a box replaced one item with another) and when the SWAPPED tag ends. */
@@ -1044,6 +1046,7 @@ export class Hud {
       height: "26px",
       weight: "600",
     });
+    this.fpsText.isVisible = false;
     adt.addControl(this.fpsText);
 
     // ---------------- layouts: capture the desktop pose, apply the requested one ----------------
@@ -1052,7 +1055,7 @@ export class Hud {
     this.poseCtl.repair = this.repairText;
     this.poseCtl.minimap = this.minimap;
     for (const k of Object.keys(this.poseCtl) as PoseKey[]) this.desktopPose[k] = capturePose(this.poseCtl[k]!);
-    this.hideInTouch = [this.slot, this.aimBox, this.miniSlots[0]!.box, this.miniSlots[1]!.box, this.fpsText];
+    this.hideInTouch = [this.slot, this.aimBox, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
     this.safe = opts.safeArea ?? measureSafeAreaHud();
     this.fixedSafe = opts.safeArea !== undefined;
     if (typeof window !== "undefined") window.addEventListener("resize", this.onResize);
@@ -1189,8 +1192,14 @@ export class Hud {
     if (minimapSetting() !== this.lastMinimapSetting) this.setLayout(this.layoutMode);
     this.minimap.update(s.nextCheckpoint, s.missedCheckpoint, s.hazards);
 
+    const fpsOn = fpsVisible() && this.layoutMode === "desktop";
+    if (fpsOn !== this.fpsShown) {
+      this.fpsShown = fpsOn;
+      this.fpsText.isVisible = fpsOn;
+      this.lastFps = -1;
+    }
     const fps = Math.round(s.fps);
-    if (fps !== this.lastFps) {
+    if (fpsOn && fps !== this.lastFps) {
       this.lastFps = fps;
       this.fpsText.text = `${fps} FPS`;
     }
