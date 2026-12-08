@@ -1300,6 +1300,15 @@ export const TUNING = {
     // Off the asphalt (grass, dirt): churned-up soil instead of rubber. Soft ground: all four wheels dig in
     // from the slide threshold on, and the ruts are wider.
     textureLength: 6, // the mark texture repeats every this x the mark width along the strip
+    // On the ploughed ice lane: pale scratches. The colour is a multiply factor ABOVE 1 (the ice is dark: a scratch
+    // brightens it), the strip is narrow and the marks last a quarter as long as rubber.
+    ice: {
+      color: [3.4, 3.7, 4.0],
+      widthScale: 0.55,
+      minAlpha: 0.55,
+      maxAlpha: 0.9,
+      lifeScale: 0.25,
+    },
     offRoad: {
       frontLateralSpeed: 2.5,
       widthScale: 1.4,
@@ -1312,7 +1321,7 @@ export const TUNING = {
         grassland: [0.85, 0.62, 0.4],
         canyon: [0.72, 0.56, 0.48], // red dirt -> darker, deeper red-brown
         city: [0.7, 0.62, 0.52], // park lawns between the paved blocks
-        alpine: [0.78, 0.8, 0.84], // ruts in snow: grey-blue
+        alpine: [0.56, 0.59, 0.66], // ruts in snow: deep grey-blue (the snow is bright, so this reads as a dark rut)
       },
     },
   },

@@ -361,7 +361,7 @@ export class RaceSession implements GameContext {
     if (!this.headless) {
       applyRenderScale(this.engine, g.renderScale);
       this.env = createEnvironment(scene, g, this.map.theme);
-      this.particles = new Particles(scene, g);
+      this.particles = new Particles(scene, g, { snow: this.map.terrain.surface === "alpine" });
       this.gunFx = new GunFx(scene);
     }
     P?.end("environment");
