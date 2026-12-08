@@ -33,6 +33,7 @@ import { ANISOTROPY, SHADOW_SETTINGS } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import { makePause } from "../core/slicing";
+import { cameraJumped, CASTER_OPS_PER_FRAME, JUMP_LIMIT, sliceRange } from "./roundRobin";
 import type { BuildPacing } from "../core/slicing";
 import type { MapDefinition } from "../maps/types";
 import type { CityBlockade, CityLayout, CityProp } from "../track/City";
@@ -130,6 +131,8 @@ interface Item {
   visible: number;
   shadow: boolean;
   shadowOn: boolean;
+  shadowWant?: boolean;
+  shadowQueued?: boolean;
   /** Fade the mesh out between `visible - fade` and `visible` (night glow halos). */
   fade?: number;
   fadeValue?: number;
@@ -165,7 +168,18 @@ export async function buildCity(
     stats: () => ({ meshes: 0, chunks: 0, triangles: 0 }),
     dispose: () => undefined,
   };
-  if (!layout || (layout.buildings.length + layout.blockades.length + layout.streets.length + layout.props.length + layout.parks.length + layout.fountains.length === 0 && channels.length === 0)) return noop;
+  if (
+    !layout ||
+    (layout.buildings.length +
+      layout.blockades.length +
+      layout.streets.length +
+      layout.props.length +
+      layout.parks.length +
+      layout.fountains.length ===
+      0 &&
+      channels.length === 0)
+  )
+    return noop;
 
   const ground = terrainHeight ?? ((x: number, z: number): number => track.heightAt(x, z));
   const dd = graphics.drawDistance;
@@ -249,13 +263,27 @@ export async function buildCity(
   await pause();
   let idTexture: RawTexture | null = null;
   if (raster) {
-    idTexture = RawTexture.CreateRGBATexture(raster.data, raster.width, raster.height, scene, false, false, Texture.NEAREST_SAMPLINGMODE);
+    idTexture = RawTexture.CreateRGBATexture(
+      raster.data,
+      raster.width,
+      raster.height,
+      scene,
+      false,
+      false,
+      Texture.NEAREST_SAMPLINGMODE,
+    );
     idTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
     idTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
     idTexture.name = "cityBuildingIds";
   }
   const facadePlugins: CityFacadePlugin[] = [];
-  const facadeMat = (name: string, set: string, tile: number, opts: { tint: number; palette?: boolean; meanLum?: number }, rough: number): PBRMaterial => {
+  const facadeMat = (
+    name: string,
+    set: string,
+    tile: number,
+    opts: { tint: number; palette?: boolean; meanLum?: number },
+    rough: number,
+  ): PBRMaterial => {
     const m = pbr(name, [1, 1, 1], rough);
     m.environmentIntensity = 0.9;
     const t = triple(set);
@@ -333,7 +361,10 @@ export async function buildCity(
   const treeKinds = layout.props.some((p) => p.kind === "parkTree" || p.kind === "treePit");
   if (treeKinds) {
     try {
-      sceneryMats = await createSceneryMaterials(scene, assets, { surface: map.terrain.surface, textureQuality: graphics.textureQuality });
+      sceneryMats = await createSceneryMaterials(scene, assets, {
+        surface: map.terrain.surface,
+        textureQuality: graphics.textureQuality,
+      });
     } catch (e) {
       console.warn("[CityRender] tree materials unavailable; no trees", e);
     }
@@ -374,7 +405,13 @@ export async function buildCity(
   };
 
   /** Static merged mesh (frozen). */
-  const addMerged = (name: string, s: Soup, material: Material, visible: number, o: { shadow?: boolean; colors?: boolean; receive?: boolean }): Mesh | null => {
+  const addMerged = (
+    name: string,
+    s: Soup,
+    material: Material,
+    visible: number,
+    o: { shadow?: boolean; colors?: boolean; receive?: boolean },
+  ): Mesh | null => {
     if (s.triangles === 0) return null;
     const m = soupMesh(name, s, material, o.colors ?? false);
     m.receiveShadows = o.receive ?? true;
@@ -383,7 +420,13 @@ export async function buildCity(
   };
 
   /** Thin-instanced copies of `template` (disabled source mesh). */
-  const addInstanced = (name: string, template: Mesh, insts: readonly Inst[], visible: number, shadow: boolean): Mesh | null => {
+  const addInstanced = (
+    name: string,
+    template: Mesh,
+    insts: readonly Inst[],
+    visible: number,
+    shadow: boolean,
+  ): Mesh | null => {
     if (insts.length === 0) return null;
     const m = template.clone(name);
     // a clone shares the template's Geometry, and thin-instance buffers live on the geometry: without this every
@@ -452,7 +495,12 @@ export async function buildCity(
     }
   }
 
-  const nightMats = { glow: [] as StandardMaterial[], signals: [] as PBRMaterial[], neon: [] as PBRMaterial[], aviation: [] as PBRMaterial[] };
+  const nightMats = {
+    glow: [] as StandardMaterial[],
+    signals: [] as PBRMaterial[],
+    neon: [] as PBRMaterial[],
+    aviation: [] as PBRMaterial[],
+  };
   const emissivePbr = (name: string, c: readonly number[]): PBRMaterial => {
     const m = pbr(name, [0, 0, 0], 0.6);
     m.emissiveColor = new Color3(c[0]!, c[1]!, c[2]!);
@@ -475,7 +523,10 @@ export async function buildCity(
     const grid = map.city.grid;
     const gc = Math.cos(grid.angle);
     const gs = Math.sin(grid.angle);
-    const toGrid = (x: number, z: number): [number, number] => [(x - grid.originX) * gc - (z - grid.originZ) * gs, (x - grid.originX) * gs + (z - grid.originZ) * gc];
+    const toGrid = (x: number, z: number): [number, number] => [
+      (x - grid.originX) * gc - (z - grid.originZ) * gs,
+      (x - grid.originX) * gs + (z - grid.originZ) * gc,
+    ];
     const toLine = (a: number): number => {
       const m = ((a % grid.cell) + grid.cell) % grid.cell;
       return Math.min(m, grid.cell - m);
@@ -486,7 +537,15 @@ export async function buildCity(
     for (const b of layout.buildings) {
       await neonTick();
       if (b.height >= 45) {
-        push(aviationBuckets[Math.floor(hashB(b.seed, 61) * 3) % 3]!, chunkId(b.x, b.z), { x: b.x, y: b.y + b.height, z: b.z, yaw: 0, sx: 1, sy: 1, sz: 1 });
+        push(aviationBuckets[Math.floor(hashB(b.seed, 61) * 3) % 3]!, chunkId(b.x, b.z), {
+          x: b.x,
+          y: b.y + b.height,
+          z: b.z,
+          yaw: 0,
+          sx: 1,
+          sy: 1,
+          sz: 1,
+        });
       }
       const gf = GROUND_FLOOR[b.style] ?? 99;
       if (gf > 50 || hashB(b.seed, 41) > 0.6) continue;
@@ -582,7 +641,15 @@ export async function buildCity(
       const v = Math.floor(hash01(p.seed, 1) * 3) % 3;
       const r = hash01(p.seed, 2);
       const s = p.kind === "treePit" ? 0.55 + 0.25 * r : 0.85 + 0.5 * r;
-      push(treeBuckets[v]!, id, { x: p.x, y: p.y - 0.03, z: p.z, yaw: hash01(p.seed, 3) * Math.PI * 2, sx: s, sy: s, sz: s });
+      push(treeBuckets[v]!, id, {
+        x: p.x,
+        y: p.y - 0.03,
+        z: p.z,
+        yaw: hash01(p.seed, 3) * Math.PI * 2,
+        sx: s,
+        sy: s,
+        sz: s,
+      });
       if (p.kind === "treePit") {
         let m = propBuckets.get("treePit");
         if (!m) propBuckets.set("treePit", (m = new Map<string, Inst[]>()));
@@ -601,7 +668,15 @@ export async function buildCity(
     } else if (p.kind === "trafficLight" && hub) {
       // static lit signal colour per light, seeded: 45% red, 40% green, 15% amber
       const r = hash01(p.seed, 7);
-      push(signalBuckets[r < 0.45 ? 0 : r < 0.85 ? 2 : 1]!, id, { x: p.x, y: p.y, z: p.z, yaw: p.heading, sx: 1, sy: 1, sz: 1 });
+      push(signalBuckets[r < 0.45 ? 0 : r < 0.85 ? 2 : 1]!, id, {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        yaw: p.heading,
+        sx: 1,
+        sy: 1,
+        sz: 1,
+      });
     }
   }
   const propTemplates: Record<string, { soup: () => Soup; visible: number }> = {
@@ -730,7 +805,9 @@ export async function buildCity(
     fence: template("cityFence", fenceTemplate(2.5), propMat),
     railing: template("cityRailing", railingTemplate(2), propMat),
   };
-  const truckTemplates = Array.from({ length: TRUCK_VARIANTS }, (_, v) => template(`cityTruck${v}`, truckTemplate(v), propMat));
+  const truckTemplates = Array.from({ length: TRUCK_VARIANTS }, (_, v) =>
+    template(`cityTruck${v}`, truckTemplate(v), propMat),
+  );
   const runBuckets = new Map<string, Map<string, Inst[]>>();
   const truckBuckets = Array.from({ length: TRUCK_VARIANTS }, () => bucket<Inst>());
   const runPush = (part: string, x: number, z: number, yaw: number, sz: number): void => {
@@ -769,7 +846,15 @@ export async function buildCity(
         const ux = (b.x1 - b.x0) / (len || 1);
         const uz = (b.z1 - b.z0) / (len || 1);
         const flip = (b.seed & 2) === 2 ? Math.PI : 0;
-        push(truckBuckets[b.seed % TRUCK_VARIANTS]!, chunkId(mx, mz), { x: mx, y: ground(mx, mz) - 0.02, z: mz, yaw: yawOf(ux, uz) + flip, sx: 1, sy: 1, sz: 1 });
+        push(truckBuckets[b.seed % TRUCK_VARIANTS]!, chunkId(mx, mz), {
+          x: mx,
+          y: ground(mx, mz) - 0.02,
+          z: mz,
+          yaw: yawOf(ux, uz) + flip,
+          sx: 1,
+          sy: 1,
+          sz: 1,
+        });
         // jersey barriers close the rest of the street on both sides of the truck
         const rest = (len - TRUCK_LENGTH) / 2;
         if (rest > 0.8) {
@@ -792,7 +877,8 @@ export async function buildCity(
     for (const [id, insts] of per) addInstanced(`city_${part}_${id}`, t, insts, VISIBLE.blockade, false);
   }
   truckBuckets.forEach((per, v) => {
-    for (const [id, insts] of per) addInstanced(`city_truck${v}_${id}`, truckTemplates[v]!, insts, VISIBLE.truck, false);
+    for (const [id, insts] of per)
+      addInstanced(`city_truck${v}_${id}`, truckTemplates[v]!, insts, VISIBLE.truck, false);
   });
 
   // ---------------------------------------------------------------- side-street stubs (asphalt + centre dashes)
@@ -817,7 +903,13 @@ export async function buildCity(
     for (let r = 0; r < rows; r++) {
       const v0 = -st.halfLength + (st.halfLength * 2 * r) / rows;
       const v1 = -st.halfLength + (st.halfLength * 2 * (r + 1)) / rows;
-      g.asphalt.quad(pt(-st.halfWidth, v0, 0.04), pt(-st.halfWidth, v1, 0.04), pt(st.halfWidth, v1, 0.04), pt(st.halfWidth, v0, 0.04), UP);
+      g.asphalt.quad(
+        pt(-st.halfWidth, v0, 0.04),
+        pt(-st.halfWidth, v1, 0.04),
+        pt(st.halfWidth, v1, 0.04),
+        pt(st.halfWidth, v0, 0.04),
+        UP,
+      );
     }
     // dashed centre line: 3 m dashes every 8 m, kept 3 m clear of both ends
     for (let v = -st.halfLength + 3; v + 3 <= st.halfLength - 3; v += 8) {
@@ -841,7 +933,8 @@ export async function buildCity(
       const z = minZ + ((maxZ - minZ) * iz) / nz;
       return [x, ground(x, z) + 0.07, z];
     };
-    for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) s.quad(at(ix, iz), at(ix, iz + 1), at(ix + 1, iz + 1), at(ix + 1, iz), UP);
+    for (let iz = 0; iz < nz; iz++)
+      for (let ix = 0; ix < nx; ix++) s.quad(at(ix, iz), at(ix, iz + 1), at(ix + 1, iz + 1), at(ix + 1, iz), UP);
     addMerged(`cityPark_${i}`, s, parkMat, VISIBLE.park, {});
   });
 
@@ -892,8 +985,22 @@ export async function buildCity(
           const cx1 = x1 + out[0] * reach;
           const cz1 = z1 + out[2] * reach;
           const lf = 0.05;
-          s.quad([x0 - out[0] * lf, g0 + 0.16, z0 - out[2] * lf], [x1 - out[0] * lf, g1 + 0.16, z1 - out[2] * lf], [cx1, g1 + 0.16, cz1], [cx0, g0 + 0.16, cz0], UP, [1.1, 1.1, 1.05]);
-          s.quad([x0 - out[0] * lf, g0 + 0.02, z0 - out[2] * lf], [x1 - out[0] * lf, g1 + 0.02, z1 - out[2] * lf], [x1 - out[0] * lf, g1 + 0.16, z1 - out[2] * lf], [x0 - out[0] * lf, g0 + 0.16, z0 - out[2] * lf], facing, [1.1, 1.1, 1.05]);
+          s.quad(
+            [x0 - out[0] * lf, g0 + 0.16, z0 - out[2] * lf],
+            [x1 - out[0] * lf, g1 + 0.16, z1 - out[2] * lf],
+            [cx1, g1 + 0.16, cz1],
+            [cx0, g0 + 0.16, cz0],
+            UP,
+            [1.1, 1.1, 1.05],
+          );
+          s.quad(
+            [x0 - out[0] * lf, g0 + 0.02, z0 - out[2] * lf],
+            [x1 - out[0] * lf, g1 + 0.02, z1 - out[2] * lf],
+            [x1 - out[0] * lf, g1 + 0.16, z1 - out[2] * lf],
+            [x0 - out[0] * lf, g0 + 0.16, z0 - out[2] * lf],
+            facing,
+            [1.1, 1.1, 1.05],
+          );
         }
       }
     }
@@ -925,17 +1032,50 @@ export async function buildCity(
   let shadowGen: ShadowGenerator | null = null;
   let shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
   const camPos = new Vector3();
-  const setCaster = (it: Item, on: boolean): void => {
+  // casters go through a queue with a per-frame limit; visibility is a round-robin slice per frame (docs/PLAN-v9-performance.md WP2.4)
+  const casterQueue: Item[] = [];
+  let casterHead = 0;
+  const applyCaster = (it: Item, on: boolean): void => {
     if (!shadowGen || it.shadowOn === on || !it.shadow) return;
     it.shadowOn = on;
     if (on) shadowGen.addShadowCaster(it.mesh, false);
     else shadowGen.removeShadowCaster(it.mesh, false);
   };
-  const update = (): void => {
-    const cam = scene.activeCamera;
-    if (!cam) return;
-    camPos.copyFrom(cam.globalPosition);
+  const wantCaster = (it: Item, on: boolean): void => {
+    if (!shadowGen || !it.shadow) return;
+    it.shadowWant = on;
+    if (it.shadowOn !== on && !it.shadowQueued) {
+      it.shadowQueued = true;
+      casterQueue.push(it);
+    }
+  };
+  const drainCasters = (): void => {
+    let ops = 0;
+    while (casterHead < casterQueue.length && ops < CASTER_OPS_PER_FRAME) {
+      const it = casterQueue[casterHead++]!;
+      it.shadowQueued = false;
+      if ((it.shadowWant ?? false) !== it.shadowOn) {
+        applyCaster(it, it.shadowWant ?? false);
+        ops++;
+      }
+    }
+    if (casterHead >= casterQueue.length) {
+      casterQueue.length = 0;
+      casterHead = 0;
+    }
+  };
+  const clearCasters = (): void => {
+    for (const it of casterQueue) it.shadowQueued = false;
+    casterQueue.length = 0;
+    casterHead = 0;
     for (const it of items) {
+      applyCaster(it, false);
+      it.shadowWant = false;
+    }
+  };
+  const updateRange = (start: number, end: number): void => {
+    for (let i = start; i < end; i++) {
+      const it = items[i]!;
       const d = Math.hypot(it.x - camPos.x, it.z - camPos.z) - it.radius;
       const on = d < it.visible;
       if (it.mesh.isEnabled() !== on) it.mesh.setEnabled(on);
@@ -947,12 +1087,21 @@ export async function buildCity(
         }
       }
       if (shadowGen && it.shadow) {
-        if (on && d < shadowRange) setCaster(it, true);
-        else if (!on || d > shadowRange + 40) setCaster(it, false);
+        if (on && d < shadowRange) wantCaster(it, true);
+        else if (!on || d > shadowRange + 40) wantCaster(it, false);
       }
     }
   };
+  const update = (): void => {
+    const cam = scene.activeCamera;
+    if (!cam) return;
+    camPos.copyFrom(cam.globalPosition);
+    updateRange(0, items.length);
+    drainCasters();
+  };
   let frame = 0;
+  let lastX = Number.NaN;
+  let lastZ = Number.NaN;
   observer = scene.onBeforeRenderObservable.add(() => {
     windState.time += Math.min(scene.getEngine().getDeltaTime(), 100) / 1000;
     if (hub) {
@@ -963,14 +1112,25 @@ export async function buildCity(
         m.emissiveIntensity = (on ? 7 : 0.15) * hub.level;
       });
     }
-    if (frame++ % UPDATE_EVERY === 0) update();
+    const cam = scene.activeCamera;
+    if (!cam) return;
+    camPos.copyFrom(cam.globalPosition);
+    if (Number.isNaN(lastX) || cameraJumped(lastX, lastZ, camPos.x, camPos.z, JUMP_LIMIT)) updateRange(0, items.length);
+    else {
+      const r = sliceRange(items.length, frame, UPDATE_EVERY);
+      updateRange(r.start, r.end);
+    }
+    frame++;
+    lastX = camPos.x;
+    lastZ = camPos.z;
+    drainCasters();
   });
   update();
 
   const api: CityRender = {
     reflectChunks,
     setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
-      if (shadowGen) for (const it of items) setCaster(it, false);
+      clearCasters();
       shadowGen = sg;
       if (casterRange !== undefined) shadowRange = casterRange;
       update();
@@ -991,7 +1151,7 @@ export async function buildCity(
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      if (shadowGen) for (const it of items) setCaster(it, false);
+      clearCasters();
       shadowGen = null;
       if (observer) scene.onBeforeRenderObservable.remove(observer);
       for (const m of owned) m.dispose(false, false);
@@ -1012,6 +1172,9 @@ export async function buildCity(
   };
   // night maps start at night (the menu backdrop and races both build through here); day maps keep the 0 default
   if (nightTheme) api.setNight(1);
-  if (neonCount > 0) console.info(`[CityRender] night: ${neonCount} neon signs, ${aviationBuckets.reduce((a, m) => a + [...m.values()].reduce((q, v) => q + v.length, 0), 0)} aviation lights`);
+  if (neonCount > 0)
+    console.info(
+      `[CityRender] night: ${neonCount} neon signs, ${aviationBuckets.reduce((a, m) => a + [...m.values()].reduce((q, v) => q + v.length, 0), 0)} aviation lights`,
+    );
   return api;
 }

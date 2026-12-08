@@ -8,6 +8,7 @@ import { initPhysics } from "../core/Physics";
 import { runSliced, runSync, scaled, SliceCancelled, Slicer, ticker } from "../core/slicing";
 import type { BuildPacing, Sliced } from "../core/slicing";
 import { getMap } from "../maps";
+import { cameraJumped, sliceRange } from "../scenery/roundRobin";
 import { cachedPlacement, placeScenery, placeSceneryGen, placementKey } from "../scenery/Placement";
 import type { PlacementMemo, PlacementResult } from "../scenery/Placement";
 import { computeBoundary, computeBoundaryGen } from "../track/Boundary";
@@ -31,7 +32,8 @@ function placementHash(p: PlacementResult): string {
   const parts: string[] = [];
   for (const [kind, list] of p) {
     parts.push(`${kind}:${list.length}`);
-    for (const i of list) parts.push([i.x, i.y, i.z, i.yaw, i.scale, i.tiltX, i.tiltZ, i.r, i.g, i.b].map(f6).join(",") + `,${i.variant}`);
+    for (const i of list)
+      parts.push([i.x, i.y, i.z, i.yaw, i.scale, i.tiltX, i.tiltZ, i.r, i.g, i.b].map(f6).join(",") + `,${i.variant}`);
   }
   return fnv(parts.join("|"));
 }
@@ -63,7 +65,10 @@ async function coreChecks(r: UnitRecorder): Promise<void> {
   const res = await runSliced(counting(10), slicer, { onProgress: (f) => seen.push(f) });
   r.eq("runSliced returns the same result", res, 45);
   r.ok("a zero budget yields at every step", slicer.yields >= 9, String(slicer.yields), ">= 9");
-  r.ok("progress is forwarded and never goes down", seen.length > 0 && seen.every((v, i) => i === 0 || v >= seen[i - 1]!));
+  r.ok(
+    "progress is forwarded and never goes down",
+    seen.length > 0 && seen.every((v, i) => i === 0 || v >= seen[i - 1]!),
+  );
   const big = new Slicer(1e9);
   await runSliced(counting(1000), big);
   r.eq("a huge budget never yields", big.yields, 0);
@@ -74,7 +79,11 @@ async function coreChecks(r: UnitRecorder): Promise<void> {
     return yield* scaled(counting(4), 0.5, 1);
   })();
   for (let s = outer.next(); !s.done; s = outer.next()) if (s.value !== undefined) nested.push(s.value);
-  r.ok("scaled maps progress into the outer range", nested.every((v) => v >= 0.5 && v <= 1), nested.join(","));
+  r.ok(
+    "scaled maps progress into the outer range",
+    nested.every((v) => v >= 0.5 && v <= 1),
+    nested.join(","),
+  );
 
   // cancellation: stops at the next step and closes the generator (its finally runs)
   let closed = false;
@@ -147,7 +156,10 @@ async function placementChecks(r: UnitRecorder, ctx: UnitContext): Promise<void>
     r.same("cached placement: the second call returns the same result", second, first);
     r.eq("cached placement = sync placement (hash)", placementHash(first), placementHash(sync));
     const other = await cachedPlacement(memo, track, map, { ...g, foliageDensity: 0.5, grassDensity: 0.25 });
-    r.ok("cached placement: another density is another entry", other !== first && placementHash(other) === placementHash(sparse));
+    r.ok(
+      "cached placement: another density is another entry",
+      other !== first && placementHash(other) === placementHash(sparse),
+    );
 
     store.clear();
     // owner A is cancelled mid-way while B waits for the same key: B must still get the full result
@@ -158,7 +170,11 @@ async function placementChecks(r: UnitRecorder, ctx: UnitContext): Promise<void>
     const b = cachedPlacement(memo, track, map, g, undefined, pace());
     r.eq("a cancelled owner reports SliceCancelled", await a, "cancelled");
     r.eq("a waiting build restarts after the owner was cancelled (hash)", placementHash(await b), placementHash(sync));
-    r.eq("the cache holds the restarted result", placementHash(await cachedPlacement(memo, track, map, g)), placementHash(sync));
+    r.eq(
+      "the cache holds the restarted result",
+      placementHash(await cachedPlacement(memo, track, map, g)),
+      placementHash(sync),
+    );
     track.dispose();
   } finally {
     scene.dispose();
@@ -186,8 +202,15 @@ async function trackDataChecks(r: UnitRecorder, ctx: UnitContext): Promise<void>
       await initPhysics(scene, ctx.wasmBinary);
       const spline = new TrackSpline(map.controlPoints, map.halfWidth);
       const heights = runSync(terrainHeightsGen(map.terrain, spline, map.bridges ?? [], hashString(map.id)));
-      const own = new Terrain(scene, map.terrain, spline, map.bridges ?? [], hashString(map.id), { lite: true, colliders: false });
-      const given = new Terrain(scene, map.terrain, spline, map.bridges ?? [], hashString(map.id), { lite: true, colliders: false, heights });
+      const own = new Terrain(scene, map.terrain, spline, map.bridges ?? [], hashString(map.id), {
+        lite: true,
+        colliders: false,
+      });
+      const given = new Terrain(scene, map.terrain, spline, map.bridges ?? [], hashString(map.id), {
+        lite: true,
+        colliders: false,
+        heights,
+      });
       r.eq("Terrain: given heights = generated heights", heightsHash(given.heights), heightsHash(own.heights));
       r.same("Terrain: given heights are used as is (no copy)", given.heights, heights);
       r.near("Terrain: terrainHeight reads them", given.terrainHeight(10, 20), own.terrainHeight(10, 20), 0);
@@ -206,7 +229,10 @@ async function trackDataChecks(r: UnitRecorder, ctx: UnitContext): Promise<void>
       const src = { size: map.terrain.size, distanceToRoad: (x: number, z: number) => track.distanceToRoad(x, z) };
       const bSync = computeBoundary(src, map.boundary.distance);
       const bSliced = await runSliced(computeBoundaryGen(src, map.boundary.distance), everyStep());
-      r.ok("canal-quarter boundary: sliced = sync", JSON.stringify(bSliced) === JSON.stringify(bSync) && bSync.length > 0);
+      r.ok(
+        "canal-quarter boundary: sliced = sync",
+        JSON.stringify(bSliced) === JSON.stringify(bSync) && bSync.length > 0,
+      );
       const q: CityQueries = {
         distanceToRoad: (x, z) => track.distanceToRoad(x, z),
         groundHeight: (x, z) => track.terrain.terrainHeight(x, z),
@@ -222,7 +248,10 @@ async function trackDataChecks(r: UnitRecorder, ctx: UnitContext): Promise<void>
       const cSync = buildCityLayout(map, q);
       const slicer = everyStep();
       const cSliced = await runSliced(buildCityLayoutGen(map, q), slicer);
-      r.ok("canal-quarter city layout: sliced = sync", JSON.stringify(cSliced) === JSON.stringify(cSync) && cSync.buildings.length > 0);
+      r.ok(
+        "canal-quarter city layout: sliced = sync",
+        JSON.stringify(cSliced) === JSON.stringify(cSync) && cSync.buildings.length > 0,
+      );
       r.ok("canal-quarter city layout: many safe points", slicer.yields > 20, String(slicer.yields), "> 20");
       track.dispose();
     } finally {
@@ -245,22 +274,48 @@ async function createAsyncChecks(r: UnitRecorder, ctx: UnitContext): Promise<voi
       const slicer = everyStep();
       const async1 = await Track.createAsync(sceneB, map, { lite: true, dataCache: cache }, { slicer });
       r.ok(`${id}: createAsync yields while building`, slicer.yields > 50, String(slicer.yields), "> 50");
-      r.eq(`${id}: createAsync heights = sync heights`, heightsHash(async1.terrain.heights), heightsHash(sync.terrain.heights));
-      r.ok(`${id}: createAsync obstacles = sync obstacles`, JSON.stringify(async1.obstacles) === JSON.stringify(sync.obstacles));
-      r.ok(`${id}: createAsync boundary = sync boundary`, JSON.stringify(async1.boundary) === JSON.stringify(sync.boundary));
+      r.eq(
+        `${id}: createAsync heights = sync heights`,
+        heightsHash(async1.terrain.heights),
+        heightsHash(sync.terrain.heights),
+      );
+      r.ok(
+        `${id}: createAsync obstacles = sync obstacles`,
+        JSON.stringify(async1.obstacles) === JSON.stringify(sync.obstacles),
+      );
+      r.ok(
+        `${id}: createAsync boundary = sync boundary`,
+        JSON.stringify(async1.boundary) === JSON.stringify(sync.boundary),
+      );
       r.ok(`${id}: createAsync city = sync city`, JSON.stringify(async1.city) === JSON.stringify(sync.city));
       r.eq(`${id}: createAsync waypoints = sync waypoints`, async1.waypoints.length, sync.waypoints.length);
       let worst = 0;
       for (let i = 0; i < 200; i++) {
         const x = Math.sin(i * 1.7) * map.terrain.size * 0.4;
         const z = Math.cos(i * 2.3) * map.terrain.size * 0.4;
-        worst = Math.max(worst, Math.abs(async1.heightAt(x, z) - sync.heightAt(x, z)), Math.abs(async1.distanceToRoad(x, z) - sync.distanceToRoad(x, z)));
+        worst = Math.max(
+          worst,
+          Math.abs(async1.heightAt(x, z) - sync.heightAt(x, z)),
+          Math.abs(async1.distanceToRoad(x, z) - sync.distanceToRoad(x, z)),
+        );
       }
       r.eq(`${id}: createAsync heightAt / distanceToRoad = sync (200 samples)`, worst, 0);
-      const wallsOf = (t: Track): number => (t as unknown as { builder: { wallChildren: unknown[] } }).builder.wallChildren.length;
-      const obstaclesOf = (t: Track): number => (t as unknown as { obstacleColliders: { count: number } | null }).obstacleColliders?.count ?? -1;
-      r.ok(`${id}: createAsync has the boundary wall boxes`, wallsOf(sync) > 0 && wallsOf(async1) === wallsOf(sync), `${wallsOf(async1)}`, `${wallsOf(sync)}`);
-      r.ok(`${id}: createAsync has the obstacle shapes`, obstaclesOf(sync) > 0 && obstaclesOf(async1) === obstaclesOf(sync), `${obstaclesOf(async1)}`, `${obstaclesOf(sync)}`);
+      const wallsOf = (t: Track): number =>
+        (t as unknown as { builder: { wallChildren: unknown[] } }).builder.wallChildren.length;
+      const obstaclesOf = (t: Track): number =>
+        (t as unknown as { obstacleColliders: { count: number } | null }).obstacleColliders?.count ?? -1;
+      r.ok(
+        `${id}: createAsync has the boundary wall boxes`,
+        wallsOf(sync) > 0 && wallsOf(async1) === wallsOf(sync),
+        `${wallsOf(async1)}`,
+        `${wallsOf(sync)}`,
+      );
+      r.ok(
+        `${id}: createAsync has the obstacle shapes`,
+        obstaclesOf(sync) > 0 && obstaclesOf(async1) === obstaclesOf(sync),
+        `${obstaclesOf(async1)}`,
+        `${obstaclesOf(sync)}`,
+      );
       // the data cache: a second Track of the map reuses the cached heights as they are
       r.ok(`${id}: dataCache holds the terrain heights`, cache.size === 1);
       const async2 = await Track.createAsync(sceneB, map, { lite: true, dataCache: cache }, { slicer: everyStep() });
@@ -271,18 +326,32 @@ async function createAsyncChecks(r: UnitRecorder, ctx: UnitContext): Promise<voi
 
       // superseded half way (in the pure part, and at the very end while the Havok shapes are added): SliceCancelled
       let calls = 0;
-      const counted = await Track.createAsync(sceneB, map, { lite: true }, { slicer: everyStep(), isCancelled: () => (++calls, false) });
+      const counted = await Track.createAsync(
+        sceneB,
+        map,
+        { lite: true },
+        { slicer: everyStep(), isCancelled: () => (++calls, false) },
+      );
       counted.dispose();
       for (const at of [40, calls - 3]) {
         let n = 0;
         let outcome = "built";
         try {
-          const t = await Track.createAsync(sceneB, map, { lite: true }, { slicer: everyStep(), isCancelled: () => ++n > at });
+          const t = await Track.createAsync(
+            sceneB,
+            map,
+            { lite: true },
+            { slicer: everyStep(), isCancelled: () => ++n > at },
+          );
           t.dispose();
         } catch (e) {
           outcome = e instanceof SliceCancelled ? "cancelled" : String(e);
         }
-        r.eq(`${id}: createAsync stops with SliceCancelled when superseded (after ${at} of ${calls} steps)`, outcome, "cancelled");
+        r.eq(
+          `${id}: createAsync stops with SliceCancelled when superseded (after ${at} of ${calls} steps)`,
+          outcome,
+          "cancelled",
+        );
       }
     } finally {
       sceneA.dispose();
@@ -294,7 +363,42 @@ async function createAsyncChecks(r: UnitRecorder, ctx: UnitContext): Promise<voi
   const a = runSync(prepareTrack(map));
   const b = await runSliced(prepareTrack(map), everyStep());
   r.eq("prepareTrack: sliced = sync heights", heightsHash(b.heights), heightsHash(a.heights));
-  r.ok("prepareTrack: sliced = sync solid placement", JSON.stringify(b.solid.obstacles) === JSON.stringify(a.solid.obstacles));
+  r.ok(
+    "prepareTrack: sliced = sync solid placement",
+    JSON.stringify(b.solid.obstacles) === JSON.stringify(a.solid.obstacles),
+  );
+}
+
+function roundRobinChecks(r: UnitRecorder): void {
+  for (const [n, every] of [
+    [0, 8],
+    [5, 8],
+    [8, 8],
+    [1000, 8],
+    [1237, 8],
+  ] as const) {
+    const seen = new Array<number>(n).fill(0);
+    let maxSlice = 0;
+    for (let p = 0; p < every; p++) {
+      const { start, end } = sliceRange(n, p, every);
+      maxSlice = Math.max(maxSlice, end - start);
+      for (let i = start; i < end; i++) seen[i]!++;
+    }
+    r.ok(
+      `round robin n=${n}: every item exactly once per cycle`,
+      seen.every((c) => c === 1),
+      seen.filter((c) => c !== 1).length + " off",
+    );
+    r.ok(
+      `round robin n=${n}: slice <= ceil(n/every)`,
+      maxSlice <= Math.ceil(n / every),
+      String(maxSlice),
+      `<= ${Math.ceil(n / every)}`,
+    );
+  }
+  r.eq("round robin wraps the phase", sliceRange(100, 9, 8), sliceRange(100, 1, 8));
+  r.ok("camera jump: a normal frame is no jump", !cameraJumped(0, 0, 1.2, 0.5, 40));
+  r.ok("camera jump: a teleport is", cameraJumped(0, 0, 300, -400, 40));
 }
 
 export function slicingSuites(): UnitSuite[] {
@@ -303,5 +407,6 @@ export function slicingSuites(): UnitSuite[] {
     { name: "unit: time slicing placement and cache", run: placementChecks },
     { name: "unit: time slicing track data", run: trackDataChecks },
     { name: "unit: time slicing Track.createAsync", run: createAsyncChecks },
+    { name: "unit: scenery round-robin visibility schedule", run: roundRobinChecks },
   ];
 }
