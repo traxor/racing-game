@@ -148,6 +148,7 @@ const ITEM_NAMES: Record<ItemId, string> = {
   spikes: "SPIKES",
   barrier: "BARRIER",
   mine: "MINE",
+  boost: "BOOST",
 };
 /** Border / accent colour of each item. */
 const ITEM_COLOR: Record<ItemId, string> = {
@@ -163,6 +164,7 @@ const ITEM_COLOR: Record<ItemId, string> = {
   spikes: "#b8bcc4",
   barrier: "#f2f2ee",
   mine: "#ff4a3a",
+  boost: "#4ad8ff",
 };
 const EMPTY_BORDER = "rgba(255,255,255,0.75)";
 
@@ -197,6 +199,7 @@ const MINI_ICON = 52;
 function slotText(m: MountedItem | null): string {
   if (m === null) return "";
   if (isShield(m)) return `${m.id}|${Math.ceil(m.hp)}|${Math.ceil(m.ttl)}`;
+  if (m.id === "boost") return `${m.id}|${Math.ceil(m.charges)}`; // fuel burns every tick: re-key per 0.1 s
   return `${m.id} x${m.charges}`;
 }
 
@@ -204,6 +207,7 @@ function slotText(m: MountedItem | null): string {
 function chargesText(m: MountedItem | null): string {
   if (m === null || isShield(m)) return "";
   if (m.id === "gatling") return String(m.charges);
+  if (m.id === "boost") return ""; // fuel shows as a bar
   return m.charges > 1 ? `x${m.charges}` : "";
 }
 
@@ -1109,13 +1113,19 @@ export class Hud {
         mini.name.text = has ? ITEM_NAMES[m!.id] : "";
         mini.charges.text = chargesText(m);
         // a shield shows an HP bar under its name and its seconds left in the label
+        const fuel = m !== null && m.id === "boost";
         mini.charges.isVisible = !shield;
-        mini.label.text = shield ? `${title} ${Math.ceil(m!.ttl)}s` : title;
+        mini.label.text = shield ? `${title} ${Math.ceil(m!.ttl)}s` : fuel ? `${title} ${(m!.charges / 10).toFixed(1)}s` : title;
         const color = m ? ITEM_COLOR[m.id] : ACCENT;
         mini.label.color = has ? color : DIM;
         mini.charges.color = has ? color : DIM;
         mini.box.color = has ? color : "rgba(255,255,255,0.55)";
-        mini.track.isVisible = shield;
+        mini.track.isVisible = shield || fuel;
+        if (fuel) {
+          const frac = Math.max(0, Math.min(1, m!.charges / itemMeta("boost").maxCharges));
+          mini.fill.width = `${Math.round(frac * mini.barW)}px`;
+          mini.fill.background = ITEM_COLOR.boost;
+        }
         if (shield) {
           const frac = Math.max(0, Math.min(1, m!.hp / itemMeta(m!.id).shield!.hp));
           mini.fill.width = `${Math.round(frac * mini.barW)}px`;

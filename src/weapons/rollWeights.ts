@@ -16,6 +16,9 @@ export const DEFENSIVE_ITEMS: readonly ItemId[] = ["rearguard", "flares", "oil",
 /** Items that attack or push (homing/unguided rockets, the swarm, the gatling, the ram plate). */
 export const OFFENSIVE_ITEMS: readonly ItemId[] = ["missile", "darts", "hornet", "gatling", "ramplate"];
 
+/** Items that are neither (the Boost: fuel to burn when the driver wants it). Not in either share. */
+export const UTILITY_ITEMS: readonly ItemId[] = ["boost"];
+
 /** The share of rolls (an empty loadout, `total` racers) that are defensive / offensive for a car in `position`. */
 export function rollShares(position: number, total: number): { defensive: number; offensive: number } {
   let d = 0;

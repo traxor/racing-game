@@ -123,8 +123,8 @@ function promptChecks(r: UnitRecorder): void {
         const padL = button === "primary" ? PAD_PRIMARY[style] : PAD_SECONDARY[style];
         const want =
           device === "kbm"
-            ? { kind: "key", label: key, hold: id === "gatling", dim: false }
-            : { kind: "pad", label: padL, padStyle: style, hold: id === "gatling", dim: false };
+            ? { kind: "key", label: key, hold: id === "gatling" || id === "boost", dim: false }
+            : { kind: "pad", label: padL, padStyle: style, hold: id === "gatling" || id === "boost", dim: false };
         r.eq(`${name} prompt`, p, want);
       }
     }

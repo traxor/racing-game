@@ -127,9 +127,9 @@ Generalise the missile-only logic into one evaluator per item, all pure and shar
   offset, so bots steer around slicks and strips they have seen; easy bots see them later.
 - **Pickup detours:** a box is worth more when the bot has empty slots.
 
-## 5. Online (protocol v5)
+## 5. Online (protocol v6 since the Boost item; v5 added the loadout)
 
-- `PROTOCOL_VERSION = 5`; `InputState` gains `useSecondary`, `lookBack` (validate in `server/validate.ts`).
+- `PROTOCOL_VERSION = 6`; `InputState` gains `useSecondary`, `lookBack` (validate in `server/validate.ts`).
 - `NetCar.item` → `ld: [roofId|null, roofCharges, frontId|null, frontHp, rearId|null, rearCharges]` (compact array,
   `net/protocol.ts` `NetLoadout`; heat is added with the gatling). Implemented in phase 1; `NetMissile` is now
   `NetProjectile { id, k, p, q }` (`snapshot.projectiles`).
@@ -239,7 +239,7 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
      missile [1.075, 1.425], darts [1, 1], tailgunner [0.75, 0.45], hornet [0.825, 1.275], flares [1.075, 0.825],
      gatling [1, 1.2], ramplate [0.725, 0.975], rearguard [1.2, 0.8], oil [0.875, 0.625], spikes [0.7, 0.5],
      barrier [0.487, 0.463], mine [0.475, 0.425] (v7: every row pulled halfway toward its mean, the older rows were
-     missile [0.9, 1.6], tailgunner [0.9, 0.3], hornet [0.6, 1.5], rearguard [1.4, 0.6], ...; the shields went back up from [0.3, 0.6] / [0.7, 0.3] once the pack checks stopped depending on one seed). Share of
+     missile [0.9, 1.6], tailgunner [0.9, 0.3], hornet [0.6, 1.5], rearguard [1.4, 0.6], ...; the shields went back up from [0.3, 0.6] / [0.7, 0.3] once the pack checks stopped depending on one seed). v7 adds the **Boost** [0.6, 1.0] as a third, utility group (`UTILITY_ITEMS`), outside both shares. Share of
      rolls in an 8-car race (`unit: weapons roll shares` holds the bands):
 
      | Position | Defensive | Offensive |
@@ -378,3 +378,14 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
   torque `steer x spinGain (14 rad/s^2) x speedFactor x oilyLevel` (`RaycastVehicle`; `spinResidual` 0.5 after leaving the
   slick; reversing flips it). While the mean oily level is above `driftCapOff` 0.5 the powerslide model is off. Through a slick at
   120 km/h with 0.25 steer the car turns 143 deg in 2 s (37 deg before); with no steer it holds its line.
+
+## v7: Boost (rear item)
+
+`boost`: rear mount, Secondary fire, **hold to burn, release to save**. Meta `{ slot: "rear", button: "secondary", charges: 30,
+maxCharges: 45 }`: charges are fuel in 0.1 s units (3 s per pickup, 4.5 s at most). `weapons/boostItem.ts`: while the button is
+held (press and hold both) the car's `boostTimeLeft` is kept at its full-force plateau (`spec.boostFadeTime`), so the force and
+the speed cap are the pad's (`spec.boostForce`, `boostMaxSpeedKmh`, engine damage as today), and fuel goes down by `dt`
+(`item.charges` is a float; the slot clears at 0). On release the boost runs on for `TUNING.weapons.boost.holdTail` (0.15 s) only. A
+replaced Boost (a box rolled another rear item) simply stops. Roll row `boost: [0.6, 1.0]` (catch-up item), group `UTILITY_ITEMS`.
+HUD: icon, fuel bar on the rear mount, seconds left in its label, prompt "HOLD". Online: fuel travels in `ld` (rounded up), protocol v6.
+Checks: `unit: boost item fuel`, `weapons:boostHoldAndSave`, `ai:` boost burst in a pack race.

@@ -40,7 +40,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   racer in sandbox scenarios.
 - **Weapons (weapons v3, complete, `docs/WEAPONS.md`):** item boxes (single boxes plus **item rows** of 3-5 across the
   road, about one row every 350-450 m on Pinewood and Canyon, `MapDefinition.itemRows`; one pass through a row gives one
-  item, `TUNING.pickup.rowLockout`; all boxes draw as thin instances of one mesh) roll from a 12-item roster weighted by race position
+  item, `TUNING.pickup.rowLockout`; all boxes draw as thin instances of one mesh) roll from a 13-item roster weighted by race position
   (`TUNING.weapons.roll`: the leader rolls ~55% defensive, the last car ~59% offensive; shares in docs/WEAPONS.md; a fresh item seed per race, the last 2 rolls are penalised, and a box can replace a mounted item: `replaceWeight` 0.5). Cars carry
   items on three visible mounts and drive them with **Primary fire** (E/F/Ctrl, pad X: roof), **Secondary fire** (Q, pad B/LB:
   rear) and **Look back** (C, pad RB, held: rear camera, roof weapons aim backward). Roof: **Seeker** (homing), **Darts** (3
@@ -48,14 +48,15 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   (hold: auto-aim turret, 20 hitscan rounds/s, heat/overheat; `weapons/gatling.ts`, `hitscan.ts`). Front: **Ram plate**;
   rear: **Rear guard** (both 60 HP shields over a 120 degree sector, 25 s, refreshed by the same pickup; the plate also
   rams, `weapons/ram.ts`), **Flares** and the deployables **Oil** (slick with a residual `OilyTyres` grip loss),
-  **Spikes**, **Barrier** (1200 kg physics prop, `weapons/Barrier.ts`) and **Mine** (`race/GroundHazards.ts`). A full
+  **Spikes**, **Barrier** (1200 kg physics prop, `weapons/Barrier.ts`) and **Mine** (`race/GroundHazards.ts`), and the **Boost**
+  (v7: hold Secondary to burn 3 s of fuel at the pad's force, release to save the rest; `weapons/boostItem.ts`). A full
   loadout still takes a box and swaps one item. One hit entry point (`Car.applyHit`, shields intercept by sector). The HUD shows the
   three mounts with SVG item icons (`ui/hud/icons/`, decoded once by `iconCache.ts`), charges/HP bars, a button
   prompt per slot plus an AIM BACK strip (`ui/hud/ButtonPrompt.ts`, `itemPrompt.ts`; keycap or Xbox/PlayStation glyph
   from the last-used device, `input/InputDevice.ts`; bindings in one table, `input/bindings.ts`) and a red MISSILE
   warning with the side. Bots use and avoid everything (`docs/AI.md`);
   online it is replicated as loadout `ld`, shield seconds `sl`, gatling flags/target/heat, hazard lists and
-  `deploy`/`puncture`/`shieldHit`/`shieldBreak`/`bulletHit` events (protocol v5). `npm run sim` checks it (`weapons:`,
+  `deploy`/`puncture`/`shieldHit`/`shieldBreak`/`bulletHit` events (protocol v6: the Boost id). `npm run sim` checks it (`weapons:`,
   `ai:`, `balance:` with the damage sources per class, `perf:` with every item active), `npm run netsim` the online side.
 - **Gameplay:** procedural cars of four classes and a homing missile. Items come from item boxes into a per-car
   **loadout** (roof / front / rear mounts, `weapons/loadout.ts`; `ItemDef` in `pickups/ItemTypes.ts`, meta in
@@ -88,7 +89,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. 0 HP or a destroyed engine wrecks the car;
   it respawns repaired at the last checkpoint after 2.5 s. A flipped car is turned back in place after 1.2 s; one that
   stays undrivable and still for 5 s (wedged, beached, wheels in the air) gets a "STUCK? Press R / Y to reset" HUD hint
-  (`vehicle/stuckDetector.ts`, `TUNING.car.stuck`; online: `CAR_FLAG_STUCK`, additive, protocol stays v5). The game never
+  (`vehicle/stuckDetector.ts`, `TUNING.car.stuck`; online: `CAR_FLAG_STUCK`, additive). The game never
   resets the player by itself; R / pad Y resets to the last checkpoint at any time. `npm run sim` checks it (`stuck:`).
 - **Handling (`docs/HANDLING.md`):** a controllable powerslide (`vehicle/driftModel.ts`): holding the steer keeps the
   nose rotating at a capped rate up to a per-class angle while the path keeps its momentum; sliding friction costs

@@ -36,7 +36,7 @@ import { resolveCarSpec } from "../vehicle/CarClass";
 import { mountPoints } from "../vehicle/carBody/profiles";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
 import { isRam, ramSplit } from "../weapons/ram";
-import { DEFENSIVE_ITEMS, OFFENSIVE_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
+import { DEFENSIVE_ITEMS, OFFENSIVE_ITEMS, UTILITY_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
 import { GroundHazards, OilyTyres, hazardAffects, oilLevelOf, oilSummary, oilRadiusAt, pointInDisc, pointInRect, segmentHitsDisc, segmentHitsRect } from "../race/GroundHazards";
 import type { HazardCar, HazardEvent } from "../race/GroundHazards";
 import { blendHazards } from "../net/Interpolator";
@@ -330,6 +330,7 @@ function rollChecks(r: UnitRecorder): void {
       ["rear", "secondary", 1, 1], // spikes
       ["rear", "secondary", 1, 1], // barrier
       ["rear", "secondary", 1, 1], // mine
+      ["rear", "secondary", 30, 45], // boost: fuel in 0.1 s
     ],
   );
   r.eq("every item id has a def and a roll row", ITEM_IDS.every((id) => ITEMS[id].id === id && TUNING.weapons.roll[id] !== undefined), true);
@@ -351,7 +352,7 @@ function rollChecks(r: UnitRecorder): void {
   r.ok("weights: totals are the sums of the table rows", Math.abs(sum(1) - expectSum(1)) < 1e-9 && Math.abs(sum(N) - expectSum(N)) < 1e-9);
 
   // by design: every item is in exactly one of the two groups, and the shares by position keep their bands (docs/WEAPONS.md table)
-  r.eq("weights: defensive + offensive groups are the whole roster, disjoint", [...DEFENSIVE_ITEMS, ...OFFENSIVE_ITEMS].sort(), [...ITEM_IDS].sort());
+  r.eq("weights: defensive + offensive + utility groups are the whole roster, disjoint", [...DEFENSIVE_ITEMS, ...OFFENSIVE_ITEMS, ...UTILITY_ITEMS].sort(), [...ITEM_IDS].sort());
   const lead = rollShares(1, N);
   const last = rollShares(N, N);
   const mid = (rollShares(4, N).defensive + rollShares(5, N).defensive) / 2;
@@ -483,6 +484,36 @@ function replaceChecks(r: UnitRecorder): void {
   r.ok("seeded variety: the same seed repeats a sequence, another seed does not", seq(5) === seq(5) && seq(5) !== seq(6));
 }
 
+function boostChecks(r: UnitRecorder): void {
+  const input = (o: Partial<InputState>): InputState => ({ ...NEUTRAL_INPUT, ...o });
+  const dt = TUNING.sim.fixedDt;
+  const fade = 0.6;
+  const car = { ...fakeCar(emptyLoadout()), vehicle: { boostTimeLeft: 0 }, spec: { boostFadeTime: fade } } as unknown as Car;
+  const ctx = fakeCtx([car], []);
+  const edges = { primary: false, secondary: false };
+  const M = TUNING.weapons.items.boost;
+  r.eq("boost meta: rear, Secondary, 3 s a pickup, 4.5 s cap", [M.slot, M.button, M.charges, M.maxCharges], ["rear", "secondary", 30, 45]);
+  r.ok("boost has a roll row and sits in the utility group", TUNING.weapons.roll.boost !== undefined && UTILITY_ITEMS.includes("boost"));
+  addItem(car.loadout, "boost");
+  addItem(car.loadout, "boost");
+  r.eq("two pickups add up to the cap", car.loadout.rear?.charges, 45);
+  car.loadout.rear!.charges = 30;
+  const ticks = Math.round(1 / dt);
+  for (let i = 0; i < ticks; i++) routeItemInput(ctx, car, edges, input({ useSecondary: true }), dt);
+  r.ok("holding 1 s burns 10 fuel (1 s)", Math.abs(car.loadout.rear!.charges - 20) < 0.01, car.loadout.rear!.charges.toFixed(3), "20");
+  r.eq("while held the boost is at the full-force plateau", car.vehicle.boostTimeLeft, fade);
+  routeItemInput(ctx, car, edges, input({}), dt);
+  r.eq("release: the boost runs on for holdTail only", car.vehicle.boostTimeLeft, TUNING.weapons.boost.holdTail);
+  const kept = car.loadout.rear!.charges;
+  for (let i = 0; i < 30; i++) routeItemInput(ctx, car, edges, input({}), dt);
+  r.eq("released: the fuel is kept", car.loadout.rear?.charges, kept);
+  const wire = encodeLoadout(car.loadout);
+  r.ok("fuel travels as a rounded-up integer", Number.isInteger(wire[5]) && wire[5] === Math.ceil(kept) && isNetLoadout(wire));
+  car.loadout.rear!.charges = 0.5;
+  for (let i = 0; i < 20; i++) routeItemInput(ctx, car, edges, input({ useSecondary: true }), dt);
+  r.eq("empty: the slot clears", car.loadout.rear, null);
+}
+
 function routingChecks(r: UnitRecorder): void {
   const input = (o: Partial<InputState>): InputState => ({ ...NEUTRAL_INPUT, ...o });
   const spawned: unknown[] = [];
@@ -533,7 +564,7 @@ function routingChecks(r: UnitRecorder): void {
 }
 
 function protocolV5Checks(r: UnitRecorder): void {
-  r.eq("protocol version", PROTOCOL_VERSION, 5);
+  r.eq("protocol version", PROTOCOL_VERSION, 6);
   const l = emptyLoadout();
   r.eq("encode: empty", encodeLoadout(l), [null, 0, null, 0, null, 0]);
   addItem(l, "missile");
@@ -1119,7 +1150,8 @@ export function weaponsSuites(): UnitSuite[] {
     { name: "unit: weapons item roll", run: rollChecks },
     { name: "unit: weapons replace and repeats", run: replaceChecks },
     { name: "unit: weapons button routing", run: routingChecks },
-    { name: "unit: weapons protocol v5", run: protocolV5Checks },
+    { name: "unit: weapons protocol v6", run: protocolV5Checks },
+    { name: "unit: boost item fuel", run: boostChecks },
     { name: "unit: weapons multiLock, swarm fan and round robin", run: multiLockChecks },
     { name: "unit: weapons flares and incoming warning", run: flareChecks },
     { name: "unit: weapons protocol missile family", run: weaponProtocolChecks },

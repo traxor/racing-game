@@ -115,6 +115,11 @@ the existing `Recovery` (unstuck / rejoin). Known limit: three barriers side by 
 one missed make a hard bot stop, creep and recover for about 80 s (the lap is still finished); a realistic single or
 double drop costs nothing.
 
+Boost (rear item, hold Secondary): `Combat.boostItem` burns while the bot's own speed profile shows no big drop (the pad rule,
+`padBrakeDropMs` over `padBrakeLookM`) within `TUNING.ai.combat.boostClearM` (120 m) ahead and the car is below `boostCapFrac`
+(0.97) of its boost cap; it lets go before a braking zone (the fuel is kept). For `boostRushS` (3 s) after a respawn or recovery
+(`forget()`) it burns whatever the road ahead. No RNG. Check: `ai: bots burn the Boost on the straights`.
+
 Checks: `ai: bots drop the rear deployables` (8 hard bots refilled with each: drops > 0), `bots steer round a known slick`
 (expert and hard: wheels never in the oil, centre at least 3.5 m from the slick, no spin; easy is reported: it drives
 through), `a bot gets past barriers and finishes the lap` (a row of three on the racing line, hard and easy finish).

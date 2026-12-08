@@ -1,6 +1,7 @@
 // Hand-authored HUD item artwork (inline SVG strings, 128x128). See docs/PLAN-v5-inventory-hud.md, WP4.
 import type { ItemId } from "../../../types";
 import { BARRIER_SVG } from "./barrier";
+import { BOOST_SVG } from "./boost";
 import { DARTS_SVG } from "./darts";
 import { FLARES_SVG } from "./flares";
 import { GATLING_SVG } from "./gatling";
@@ -28,6 +29,7 @@ export const ITEM_ICONS: Record<ItemId, string> = {
   spikes: SPIKES_SVG,
   barrier: BARRIER_SVG,
   mine: MINE_SVG,
+  boost: BOOST_SVG,
 };
 
 const wrap = (body: string): string =>

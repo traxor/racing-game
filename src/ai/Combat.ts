@@ -25,6 +25,9 @@
 //     line (deployRangeM by aggression, deployLineM). Oil and spikes wait for a braking zone (a corner turn-in ahead, or a
 //     narrow road), the barrier for a straight, the mine goes at once; after the item patience any of them goes anyway.
 //     The leader keeps them for a chaser; a bot further back also unloads one at a racer behind it after deployHoldCapS.
+//   * Boost (rear item, hold Secondary: weapons/boostItem.ts): burns while the speed profile has no braking zone within
+//     boostClearM ahead and the car is below boostCapFrac of its boost cap; lets go before a braking zone (the fuel is kept);
+//     burns regardless of the road for boostRushS after a respawn or recovery.
 //   * Dodge: a missile homing on the bot, close and approaching, is answered by a late small sideways move (hard and
 //     expert only); the throttle is never touched, because nothing else in the driving reacts to a missile.
 import { TUNING } from "../config/tuning";
@@ -157,6 +160,10 @@ export class Combat {
   private readonly brakeDecel: number;
   private readonly lon: LongitudinalModel;
   private padFor: TrackLayout | null = null;
+  private boostPress = false; // the Boost item is being burned this tick (Secondary held)
+  private boostRush = 0; // ticks left of the burn-regardless window after a respawn / recovery
+  private boostClear: Uint8Array | null = null; // per waypoint: 1 = no braking zone within boostClearM ahead
+  private boostClearFor: TrackLayout | null = null;
   private delay: number;
   private patience: number;
   private readonly spec;
@@ -180,6 +187,7 @@ export class Combat {
     this.patience = Math.round(skill.itemPatienceS / dt);
     this.padFor = null;
     this.vLipFor = null;
+    this.boostClearFor = null;
   }
 
   reset(skill: BotSkill, dt: number): void {
@@ -200,6 +208,8 @@ export class Combat {
     this.press = 0;
     this.pressBack = false;
     this.flarePress = 0;
+    this.boostPress = false;
+    this.boostRush = Math.round(TUNING.ai.combat.boostRushS / TUNING.sim.fixedDt); // burn right after a respawn / recovery
     this.flareCool = 0;
     this.flareSeen = 0;
     this.deploySeen = 0;
@@ -240,7 +250,7 @@ export class Combat {
 
   /** Whether the Secondary fire button (flares) is down this tick. */
   get pressingSecondary(): boolean {
-    return this.flarePress > 0;
+    return this.flarePress > 0 || this.boostPress;
   }
 
   /** The offset (m from the line) the bot would like for an item, 0 = none. The Tactics apply it when nothing else is on. */
@@ -262,6 +272,7 @@ export class Combat {
     this.press = 0;
     this.pressBack = false;
     this.flarePress = 0;
+    this.boostPress = false;
     this.flareSeen = 0;
     this.deploySeen = 0;
     this.rearTicks = 0;
@@ -287,6 +298,7 @@ export class Combat {
     }
     this.flares(car, traffic);
     this.deployItem(car, track, mem, traffic);
+    this.boostItem(car, track, mem, aLatBase);
     if (this.press > 0) {
       // the button is down: count it out (the item is already gone on the first tick)
       this.press--;
@@ -513,6 +525,54 @@ export class Combat {
       this.flareSeen = 0;
       this.counts.flares++;
     }
+  }
+
+  /** Per waypoint: 1 = the bot's own speed profile has no big drop (braking zone) within boostClearM ahead. Cached per track and skill. */
+  private boostClearMap(track: TrackLayout, aLatBase: number): Uint8Array {
+    if (this.boostClear && this.boostClearFor === track) return this.boostClear;
+    const C = TUNING.ai.combat;
+    const line = racingLine(track);
+    const prof = speedProfile(line, this.spec, aLatBase, this.skill.highSpeedFear);
+    const n = line.n;
+    const h = track.length / n;
+    const look = Math.max(1, Math.round(C.padBrakeLookM / h));
+    // brake[i] = 1 where a big drop of the profile begins; clear[i] = no such point within the search window ahead
+    const brake = new Uint8Array(n);
+    for (let i = 0; i < n; i++) brake[i] = prof[i]! - prof[(i + look) % n]! > C.padBrakeDropMs ? 1 : 0;
+    const clear = new Uint8Array(n);
+    const ahead = Math.min(n, Math.round(C.boostClearM / h));
+    for (let i = 0; i < n; i++) {
+      let ok = 1;
+      for (let k = 0; k < ahead; k++) {
+        if (brake[(i + k) % n]) {
+          ok = 0;
+          break;
+        }
+      }
+      clear[i] = ok;
+    }
+    this.boostClear = clear;
+    this.boostClearFor = track;
+    return clear;
+  }
+
+  /**
+   * Boost (rear item, hold Secondary): burn while the road ahead has no braking zone within boostClearM and the car is
+   * below its boost cap; let go before a braking zone (the fuel is kept). Right after a respawn or recovery it burns
+   * regardless of the road ahead (boostRushS), still below the cap. Deterministic: no RNG.
+   */
+  private boostItem(car: Car, track: TrackLayout, mem: ControlMemory, aLatBase: number): void {
+    const rear = car.loadout.rear;
+    if (rear === null || rear.id !== "boost" || rear.charges <= 0) {
+      this.boostPress = false;
+      return;
+    }
+    if (this.boostRush > 0) this.boostRush--;
+    const cap = (this.spec.boostMaxSpeedKmh / 3.6) * TUNING.ai.combat.boostCapFrac;
+    const clear = this.boostClearMap(track, aLatBase)[mem.lineIndex] === 1;
+    const want = (clear || this.boostRush > 0) && car.forwardSpeed < cap;
+    if (want && !this.boostPress) this.counts.byItem.boost = (this.counts.byItem.boost ?? 0) + 1;
+    this.boostPress = want;
   }
 
   /** Is waypoint `idx` in a corner, or does one turn in within `ahead` m? (A braking zone for the bot's purposes.) */
