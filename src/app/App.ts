@@ -34,6 +34,7 @@ import { SandboxController, normalizeScenario } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { loadSettings, resolveGraphics, saveSettings } from "./Settings";
 import { FrameClock } from "./FrameClock";
+import { FrameLimiter } from "./mobilePerf";
 import { DynamicResolution } from "./dynamicResolution";
 import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
@@ -189,6 +190,7 @@ export class App {
   /** Browser audio; null with ?off=audio (every use is optional). */
   readonly audio: AppAudio | null;
   private readonly frameClock = new FrameClock();
+  private readonly frameLimiter = new FrameLimiter();
   /** Visual-only resolution governor (app/dynamicResolution.ts); fed in frameBody, applied through the session. */
   private readonly dynRes = new DynamicResolution({ upRatio: 1.05 });
   private dynResSession: object | null = null;
@@ -413,7 +415,10 @@ export class App {
     this.pollGamepad();
     this.syncTouchVisibility();
     this._net?.update();
-    const dt = Math.min(this.frameClock.next(this.engine.getDeltaTime() / 1000), 0.1);
+    // Frame cap (render only): a skipped frame renders nothing; the next one gets the real time since the last render,
+    // so the fixed-tick sim still advances by real time. Reads the setting each frame, so changes apply live.
+    if (!this.frameLimiter.shouldRender(this.engine.getDeltaTime() / 1000, this._settings.frameCap)) return;
+    const dt = Math.min(this.frameClock.next(this.frameLimiter.elapsed), 0.1);
     let drew = false;
     if (this._session) {
       this.updateDynamicResolution(this._session, dt);
@@ -977,7 +982,7 @@ export class App {
     sharedTouchControls()?.setOptions(touch);
   }
 
-  /** Stores the render frame cap (0 = uncapped); the frame loop applies it in the performance work package. */
+  /** Stores the render frame cap (0 = uncapped); the frame loop reads it every frame (live). */
   setFrameCap(frameCap: 0 | 30 | 60): void {
     this.updateSettings({ frameCap });
   }

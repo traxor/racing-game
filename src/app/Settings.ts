@@ -120,6 +120,15 @@ export function loadSettings(): UserSettings {
   }
 }
 
+/** True when settings were stored before (the first run has none: main.ts then applies firstRunDefaults). */
+export function hasSavedSettings(): boolean {
+  try {
+    return (storage()?.getItem(SETTINGS_STORAGE_KEY) ?? null) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function saveSettings(settings: UserSettings): void {
   try {
     storage()?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));

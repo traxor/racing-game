@@ -1229,6 +1229,8 @@ export const TUNING = {
   // app/GraphicsConfig.ts presets.
   graphics: {
     preferWebGPU: true,
+    // Touch devices: the effective device pixel ratio never exceeds this (hardware scaling base, app/mobilePerf.ts).
+    touchDprCap: { phone: 1.5, tablet: 2 },
     bloomThreshold: 1.2, // linear HDR before the (PBR neutral) tonemapper: sun glints and brake lights, not the sky
     bloomWeight: 0.35,
     depthOfField: false,

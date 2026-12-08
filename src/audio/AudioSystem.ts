@@ -198,7 +198,7 @@ export class AudioSystem {
    * Removes itself after the first successful unlock. Returns a disposer.
    */
   installUnlock(target: EventTarget): () => void {
-    const events = ["pointerdown", "keydown", "touchend", "mousedown"];
+    const events = ["pointerdown", "keydown", "touchend", "click", "mousedown"]; // iOS Safari only unlocks on touchend / click
     let poll: ReturnType<typeof setInterval> | null = null;
     const done = (): void => {
       events.forEach((e) => target.removeEventListener(e, onGesture, true));

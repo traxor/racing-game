@@ -1,0 +1,51 @@
+// Mobile performance defaults (plan v10 WP4), all pure: first-run settings by form factor, the device pixel ratio cap
+// on touch devices, and the render frame limiter. DOM-free so the unit suites cover them.
+import type { UserSettings } from "./AppState";
+import type { FormFactor } from "../input/deviceProfile";
+
+/** What a first run (no saved settings) changes from DEFAULT_SETTINGS. Desktop: nothing. */
+export function firstRunDefaults(formFactor: FormFactor): Partial<Pick<UserSettings, "graphicsPreset" | "frameCap">> {
+  if (formFactor === "phone") return { graphicsPreset: "low", frameCap: 30 };
+  if (formFactor === "tablet") return { graphicsPreset: "medium" };
+  return {};
+}
+
+/**
+ * Hardware scaling level that caps the effective device pixel ratio at `cap` (`adaptToDeviceRatio` starts the engine
+ * at 1 / dpr). Returns `currentLevel` unchanged when the screen is already at or under the cap, or on bad input.
+ * RenderScale.applyRenderScale takes the engine's level at its first call as the base, so the cap composes with
+ * renderScale / dynamic resolution / FSR.
+ */
+export function dprCappedLevel(dpr: number, cap: number, currentLevel: number): number {
+  if (!(dpr > 0) || !(cap > 0) || !(currentLevel > 0)) return currentLevel;
+  return dpr > cap ? 1 / cap : currentLevel;
+}
+
+/** Share of the cap interval a frame may come early (vsync jitter, and displays whose period does not divide it). */
+export const FRAME_CAP_TOLERANCE = 0.15;
+
+/**
+ * Render frame limiter. Feed it every engine frame's raw time (seconds); it says whether to render this frame.
+ * Skipped frames' time is carried over: `elapsed` (valid after a `true`) is the real time since the last rendered
+ * frame, which the caller passes on as the frame dt, so the fixed sim tick still advances by real time.
+ */
+export class FrameLimiter {
+  private acc = 0;
+  /** Real seconds since the last rendered frame, as of the last `shouldRender` call. */
+  elapsed = 0;
+
+  shouldRender(rawDt: number, capHz: number): boolean {
+    this.acc += Math.max(rawDt, 0);
+    if (capHz <= 0 || this.acc >= (1 / capHz) * (1 - FRAME_CAP_TOLERANCE)) {
+      this.elapsed = this.acc;
+      this.acc = 0;
+      return true;
+    }
+    return false;
+  }
+
+  reset(): void {
+    this.acc = 0;
+    this.elapsed = 0;
+  }
+}

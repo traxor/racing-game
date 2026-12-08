@@ -61,6 +61,7 @@ import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
 import { hudSuites } from "./unitChecksHud";
 import { touchSuites } from "./unitChecksTouch";
+import { mobilePerfSuites } from "./unitChecksMobilePerf";
 import { musicSuites } from "./unitChecksMusic";
 import { sfxSuites } from "./unitChecksSfx";
 import { engineAudioSuites } from "./unitChecksEngineAudio";
@@ -986,6 +987,7 @@ export function unitSuites(): UnitSuite[] {
     ...weatherSuites(),
     ...hudSuites(),
     ...touchSuites(),
+    ...mobilePerfSuites(),
     ...musicSuites(),
     ...sfxSuites(),
     ...engineAudioSuites(),

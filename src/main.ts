@@ -10,7 +10,9 @@ import { Engine } from "@babylonjs/core/Engines/engine";
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { App } from "./app/App";
-import { loadSettings, resolveGraphics } from "./app/Settings";
+import { hasSavedSettings, loadSettings, resolveGraphics, saveSettings } from "./app/Settings";
+import { dprCappedLevel, firstRunDefaults } from "./app/mobilePerf";
+import { installImmersive } from "./app/immersive";
 import { Backdrop3D } from "./ui/menu/Backdrop3D";
 import { MenuUi } from "./ui/menu/MenuUi";
 import { TUNING } from "./config/tuning";
@@ -170,13 +172,25 @@ async function main(): Promise<void> {
   void import("./assets/AssetLibrary").catch(() => undefined);
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
   const params = new URLSearchParams(location.search);
-  const settings = loadSettings();
+  let settings = loadSettings();
+  const firstRun = !hasSavedSettings();
   // Touch mode: ?touch=1|0, then Settings > Touch controls, then detection. Resolved once; the App gets it as an option.
   const profile = readTouchProfile();
   const touch = resolveTouchMode(settings.touch.mode, params.get("touch"), profile.touch);
   document.documentElement.dataset.touch = touch ? "1" : "0";
   document.documentElement.dataset.formFactor = profile.formFactor;
-  if (touch) installTouchGuards(canvas);
+  if (touch) {
+    installTouchGuards(canvas);
+    installImmersive(); // fullscreen + landscape lock from the first tap (Android Chrome; a no-op elsewhere)
+  }
+  if (firstRun) {
+    // First run: phones start on low / 30 fps, tablets on medium; stored, so the user's later changes stick.
+    const defaults = firstRunDefaults(profile.formFactor);
+    if (Object.keys(defaults).length > 0) {
+      settings = { ...settings, ...defaults };
+      saveSettings(settings);
+    }
+  }
   // Debug: ?pad=xbox|playstation|generic forces gamepad button prompts, ?pad=kbm forces keyboard prompts.
   const padParam = params.get("pad");
   if (padParam === "kbm") sharedInputDevice().force("kbm");
@@ -188,6 +202,13 @@ async function main(): Promise<void> {
   const offFlags = (params.get("off") ?? "").split(",").filter(Boolean);
   const forceWebGL = params.get("engine") === "webgl" || settings.renderer === "webgl";
   const engine = await createEngine(canvas, forceWebGL);
+  if (touch && profile.formFactor !== "desktop") {
+    // Cap the device pixel ratio on phones / tablets. This is the engine's base level: RenderScale.applyRenderScale
+    // (renderScale, dynamic resolution, FSR) scales relative to it, and resize() keeps the level.
+    const cap = TUNING.graphics.touchDprCap[profile.formFactor];
+    const level = dprCappedLevel(window.devicePixelRatio || 1, cap, engine.getHardwareScalingLevel());
+    if (level !== engine.getHardwareScalingLevel()) engine.setHardwareScalingLevel(level);
+  }
   window.addEventListener("resize", () => engine.resize());
   window.visualViewport?.addEventListener("resize", () => engine.resize()); // iOS toolbars show / hide
   if (import.meta.env.DEV) {
@@ -237,7 +258,7 @@ async function main(): Promise<void> {
   if (!offFlags.includes("audio")) {
     try {
       const { AppAudio } = await import("./audio/AppAudio");
-      audio = new AppAudio({ volumes: settings.audio, mute: params.has("mute") });
+      audio = new AppAudio({ volumes: settings.audio, mute: params.has("mute"), lowPower: touch });
     } catch (e) {
       console.warn("[audio] unavailable", e);
     }
