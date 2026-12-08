@@ -132,6 +132,8 @@ const HDR_LOOKS: Record<string, { lon: number; lat: number; envIntensity: number
   "hilly_terrain_01_puresky_2k.hdr": { lon: 35.95, lat: 11.43, envIntensity: 0.6, paintEnv: 0.55 },
   // night (WP6b): overcast with urban sky glow; the brightest pixel (a star / lamp glint) is only a reference azimuth
   "kloppenheim_07_puresky_2k.hdr": { lon: 35.77, lat: 38.23, envIntensity: 0.15, paintEnv: 0.8 },
+  // Frostline Pass (WP5): a soft overcast snow morning; the "sun" is a muted glow behind the cloud (peak 3.9, no disc)
+  "snow_field_2k.hdr": { lon: 43.05, lat: 16.82, envIntensity: 0.7, paintEnv: 0.8 },
 };
 const DEFAULT_HDR_LOOK = { envIntensity: 0.6, paintEnv: 0.7 };
 

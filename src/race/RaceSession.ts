@@ -833,7 +833,7 @@ export class RaceSession implements GameContext {
     }
 
     // track materials + water: texture quality, water quality (and the preset, which sizes the mirror)
-    const dressing = changed("textureQuality", "waterQuality", "preset");
+    const dressing = changed("textureQuality", "waterQuality", "preset") || (changed("snowCover") && this.map.terrain.surface === "alpine");
     // scenery: its density, draw distance and atlas resolution
     const sceneryParts = changed("foliageDensity", "grassDensity", "drawDistance", "textureQuality");
     // the post chain is built after the world so it sees the final camera far plane, but is swapped first

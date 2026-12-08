@@ -140,7 +140,7 @@ export const FROSTLINE_PASS: MapDefinition = {
   // no gate on the ice: a car sunk in a hole respawns on the shore before the lake
   checkpoints: [lap(560), lap(1300), lap(1790), lap(2100), lap(2550), lap(3000)].sort((a, b) => a - b),
   theme: {
-    sunDirection: [-0.35, -0.8, 0.48], // a soft, high sun behind the overcast
+    sunDirection: [-0.523, -0.643, -0.56], // azimuth of the snow_field HDR's glow (43 deg), raised to 40 deg: soft shadows under the overcast
     sunColor: [0.95, 0.97, 1.0],
     sunIntensity: 1.1,
     skyZenith: [0.6, 0.65, 0.72],
@@ -154,8 +154,8 @@ export const FROSTLINE_PASS: MapDefinition = {
     heightFogDensity: 0.002, // snow haze in the valley
     heightFogFalloff: 0.03,
     inscatter: 0.15,
-    envFile: "/assets/env/kloppenheim_07_puresky_2k.hdr", // placeholder until the snowy sky lands (WP5)
-    weather: { snow: { density: 1, wind: [1.6, -0.9], flakeSize: 0.022 } },
+    envFile: "/assets/env/snow_field_2k.hdr",
+    weather: { snow: { density: 1, wind: [1.6, -0.9], flakeSize: 0.032 } },
   },
   terrain: {
     size: 1400,
@@ -190,10 +190,16 @@ export const FROSTLINE_PASS: MapDefinition = {
     { kind: "deadTree", density: 2, minRoadDistance: 6, maxRoadDistance: 120, scale: [0.8, 1.3] },
     { kind: "bush", density: 4, minRoadDistance: 4, maxRoadDistance: 80, scale: [0.6, 1.1] },
     // Rules above are the solid set (their indices seed the placement): add new layers below only.
-    { kind: "grassTall", density: 300, minRoadDistance: 3.5, maxRoadDistance: 30, scale: [0.6, 1.0], cluster: { scale: 14, threshold: 0.6 } },
-    { kind: "pebbles", density: 200, minRoadDistance: 3, maxRoadDistance: 90, scale: [0.1, 0.28], slopeRange: [0.25, 0.9], cluster: { scale: 9, threshold: 0.45 } },
-    { kind: "birch", density: 6, minRoadDistance: 50, maxRoadDistance: 220, scale: [0.9, 1.4], heightRange: [0.3, 12], cluster: { scale: 30, threshold: 0.4 } },
-    { kind: "boulder", density: 1, minRoadDistance: 50, maxRoadDistance: 180, scale: [1.8, 4.5], slopeRange: [0, 0.9], cluster: { scale: 40, threshold: 0.5 } },
-    { kind: "conifer", solid: false, density: 45, minRoadDistance: 50, maxRoadDistance: 260, scale: [0.9, 2.0] },
+    // Alpine biome: dry tufts and scrub poking through the snow (no flowers or ferns), pebbles on the slopes, birches
+    // in clumps low down, boulders and rock outcrops, then dense snowy conifers in depth.
+    { kind: "grassTall", density: 150, minRoadDistance: 3.5, maxRoadDistance: 30, scale: [0.5, 0.9], cluster: { scale: 14, threshold: 0.62 } },
+    { kind: "pebbles", density: 110, minRoadDistance: 3, maxRoadDistance: 90, scale: [0.1, 0.28], slopeRange: [0.25, 0.9], cluster: { scale: 9, threshold: 0.45 } },
+    { kind: "birch", density: 8, minRoadDistance: 50, maxRoadDistance: 220, scale: [0.9, 1.4], heightRange: [0.3, 12], cluster: { scale: 30, threshold: 0.4 } },
+    { kind: "boulder", density: 1.6, minRoadDistance: 50, maxRoadDistance: 180, scale: [1.8, 4.8], slopeRange: [0, 0.9], cluster: { scale: 40, threshold: 0.5 } },
+    { kind: "conifer", solid: false, density: 65, minRoadDistance: 50, maxRoadDistance: 260, scale: [0.9, 2.0] },
+    { kind: "scrub", density: 120, minRoadDistance: 4, maxRoadDistance: 70, scale: [0.6, 1.0], cluster: { scale: 18, threshold: 0.55 } },
+    { kind: "conifer", solid: false, density: 38, minRoadDistance: 12, maxRoadDistance: 120, scale: [0.7, 1.4], cluster: { scale: 26, threshold: 0.45 } },
+    { kind: "rock", solid: false, density: 2.4, minRoadDistance: 8, maxRoadDistance: 200, scale: [0.8, 2.6], slopeRange: [0.2, 1.0], cluster: { scale: 34, threshold: 0.5 } },
+    { kind: "deadTree", solid: false, density: 1.4, minRoadDistance: 10, maxRoadDistance: 200, scale: [0.8, 1.3], cluster: { scale: 40, threshold: 0.55 } },
   ],
 };

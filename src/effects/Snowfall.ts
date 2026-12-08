@@ -85,7 +85,7 @@ void main() {
   float fade = smoothstep(0.0, 0.1, edge) * (1.0 - smoothstep(0.34 * box, 0.5 * box, length(rel.xz))) * smoothstep(0.3, 1.6, vcA.z);
   float dist = length(rel);
   float fog = 1.0 - exp(-dist * dist * uE.w * uE.w);
-  float a = mix(0.8, 0.5, near) * (0.55 + 0.45 * r) * min(1.0, w / halfMin) / (1.0 + 0.35 * max(L - 1.0, 0.0));
+  float a = mix(1.0, 0.7, near) * (0.55 + 0.45 * r) * min(1.0, w / halfMin) / (1.0 + 0.35 * max(L - 1.0, 0.0));
   vCol = vec4(mix(uF.xyz, uE.xyz, fog * 0.85), a * fade * uC.w * (1.0 - 0.7 * fog));
 }
 `;
@@ -160,7 +160,7 @@ fn main(input: VertexInputs) -> FragmentInputs {
   let fade = smoothstep(0.0, 0.1, edge) * (1.0 - smoothstep(0.34 * box, 0.5 * box, length(rel.xz))) * smoothstep(0.3, 1.6, vcA.z);
   let dist = length(rel);
   let fog = 1.0 - exp(-dist * dist * uniforms.uE.w * uniforms.uE.w);
-  let a = mix(0.8, 0.5, near) * (0.55 + 0.45 * r) * min(1.0, w / halfMin) / (1.0 + 0.35 * max(L - 1.0, 0.0));
+  let a = mix(1.0, 0.7, near) * (0.55 + 0.45 * r) * min(1.0, w / halfMin) / (1.0 + 0.35 * max(L - 1.0, 0.0));
   vertexOutputs.vCol = vec4f(mix(uniforms.uF.xyz, uniforms.uE.xyz, fog * 0.85), a * fade * uniforms.uC.w * (1.0 - 0.7 * fog));
 }
 `;
@@ -324,7 +324,7 @@ export class Snowfall {
     const t = this.time;
     const fog = this.scene.fogColor;
     mat.setVector3("drift", this.drift.set(wrapUnits(wx * t - pos.x, box), wrapUnits(-S.fallSpeed * t - pos.y, box), wrapUnits(wz * t - pos.z, box)));
-    mat.setVector4("uA", this.uA.set(box, this.snow.flakeSize, this.snow.flakeSize * 2.6, t % 1000));
+    mat.setVector4("uA", this.uA.set(box, this.snow.flakeSize, this.snow.flakeSize * 3.0, t % 1000));
     mat.setVector4("uB", this.uB.set(wx, -S.fallSpeed, wz, SHUTTER_S * (0.25 + 0.75 * streakStretch(this.camVel.length()))));
     mat.setVector4("uC", this.uC.set(this.camVel.x, this.camVel.y, this.camVel.z, this.fade));
     mat.setVector4("uD", this.uD.set(this.scene.getEngine().getRenderHeight(), 0, 0, 0));

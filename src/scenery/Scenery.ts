@@ -461,7 +461,7 @@ async function buildVegetation(
     for (const m of sceneryMats) {
       if (m === mats.plants || m === mats.cactus || m.pluginManager?.getPlugin("SnowCover")) continue;
       try {
-        new SnowCoverPlugin(m, snowState, { strength: m.name === "rockFallbackMat" || /rock/i.test(m.name) ? 0.9 : 1 });
+        new SnowCoverPlugin(m, snowState, { strength: 0.9, threshold: 0.22 });
       } catch (e) {
         console.warn("[Scenery] snow cover plugin unavailable:", e);
       }
