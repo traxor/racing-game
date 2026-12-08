@@ -68,20 +68,43 @@ function mat(scene: Scene, name: string, color: [number, number, number], emissi
   return m;
 }
 
-/** The barrier block (a jersey-profile concrete barrier with warning bands) as children of `parent`, centred on it. Returns a disposer. */
-export function buildBarrierMesh(scene: Scene, parent: TransformNode): { dispose(): void } {
+interface BarrierPool {
+  mats: StandardMaterial[];
+  /** Parked visuals: a holder node with the nine boxes under it. */
+  free: TransformNode[];
+}
+
+/** Per scene: the barrier materials (shared) and the parked barrier visuals (reused by Barrier and by HazardFx). Both go with the scene. */
+const BARRIER_POOLS = new WeakMap<Scene, BarrierPool>();
+
+function barrierPool(scene: Scene): BarrierPool {
+  let pool = BARRIER_POOLS.get(scene);
+  if (!pool) {
+    pool = {
+      mats: [
+        mat(scene, "barrierConcrete", [0.52, 0.52, 0.5]),
+        mat(scene, "barrierOrange", [0.85, 0.28, 0.04], [0.12, 0.03, 0]),
+        mat(scene, "barrierWhite", [0.85, 0.85, 0.82], [0.1, 0.1, 0.09]),
+      ],
+      free: [],
+    };
+    BARRIER_POOLS.set(scene, pool);
+    scene.onDisposeObservable.addOnce(() => BARRIER_POOLS.delete(scene));
+  }
+  return pool;
+}
+
+/** One barrier visual (a jersey-profile concrete block with warning bands) under a new holder node, centred on it, parked (disabled). */
+function buildBarrierHolder(scene: Scene, pool: BarrierPool): TransformNode {
   const B = TUNING.weapons.barrier;
-  const concrete = mat(scene, "barrierConcrete", [0.52, 0.52, 0.5]);
-  const orange = mat(scene, "barrierOrange", [0.85, 0.28, 0.04], [0.12, 0.03, 0]);
-  const white = mat(scene, "barrierWhite", [0.85, 0.85, 0.82], [0.1, 0.1, 0.09]);
-  const meshes: Mesh[] = [];
+  const [concrete, orange, white] = pool.mats as [StandardMaterial, StandardMaterial, StandardMaterial];
+  const holder = new TransformNode("barrierVisual", scene);
   const add = (name: string, w: number, h: number, d: number, y: number, m: StandardMaterial, x = 0): void => {
     const b = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
-    b.parent = parent;
+    b.parent = holder;
     b.position.set(x, y, 0);
     b.material = m;
     b.isPickable = false;
-    meshes.push(b);
   };
   const L = B.length;
   const H = B.height;
@@ -97,12 +120,32 @@ export function buildBarrierMesh(scene: Scene, parent: TransformNode): { dispose
     const x = -L / 2 + w * (i + 0.5);
     add(`barrierBand${i}`, w * 0.98, H * 0.12, D * 0.52, H * 0.4, i % 2 === 0 ? orange : white, x);
   }
+  holder.setEnabled(false);
+  return holder;
+}
+
+/** Warm-up: builds `n` parked barrier visuals (and the shared materials) so a drop during a race builds nothing. */
+export function prefillBarrierPool(scene: Scene, n = 2): void {
+  const pool = barrierPool(scene);
+  while (pool.free.length < n) pool.free.push(buildBarrierHolder(scene, pool));
+}
+
+/** The barrier block as children of `parent`, centred on it (a parked visual of the scene's pool, or a new one). The returned
+ *  disposer parks it again. */
+export function buildBarrierMesh(scene: Scene, parent: TransformNode): { dispose(): void } {
+  const pool = barrierPool(scene);
+  const holder = pool.free.pop() ?? buildBarrierHolder(scene, pool);
+  holder.parent = parent;
+  holder.position.set(0, 0, 0);
+  holder.setEnabled(true);
+  let live = true;
   return {
     dispose(): void {
-      for (const m of meshes) m.dispose();
-      concrete.dispose();
-      orange.dispose();
-      white.dispose();
+      if (!live) return;
+      live = false;
+      holder.setEnabled(false);
+      holder.parent = null;
+      pool.free.push(holder);
     },
   };
 }
@@ -119,6 +162,8 @@ const OIL_SEGS = 28;
 
 export class HazardFx {
   private readonly visuals = new Map<number, Visual>();
+  /** Scratch of sync(): the ids shown this frame. */
+  private readonly seen = new Set<number>();
   private time = 0;
   private mats: SharedMats | null = null;
   private chevronTex: DynamicTexture | null = null;
@@ -137,7 +182,8 @@ export class HazardFx {
   sync(views: readonly HazardView[], dt: number): void {
     this.time += dt;
     this.pulse();
-    const seen = new Set<number>();
+    const seen = this.seen;
+    seen.clear();
     for (const v of views) {
       seen.add(v.id);
       let vis = this.visuals.get(v.id);

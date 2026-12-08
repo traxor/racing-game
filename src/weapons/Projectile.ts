@@ -1,10 +1,11 @@
 // Projectile: the kinematic part shared by every projectile weapon (Seeker now; darts, hornets, tail-gunner later):
 // position/direction, the previous pose for render interpolation, age, the network pose and the visual node.
 // Subclasses steer in update() (calling beginStep first), decide hits, and set `done`.
-import type { Mesh } from "@babylonjs/core/Meshes/mesh";
-import type { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { Scene } from "@babylonjs/core/scene";
+import { releaseMissileMeshes } from "./MissileVisual";
+import type { MissileMeshes } from "./MissileVisual";
 import type { Weapon } from "./Weapon";
 
 export abstract class Projectile implements Weapon {
@@ -17,19 +18,19 @@ export abstract class Projectile implements Weapon {
   protected readonly prevPos = new Vector3();
   protected readonly prevDir = new Vector3();
   protected node!: TransformNode;
-  protected readonly meshes: Mesh[] = [];
-  protected readonly mats: StandardMaterial[] = [];
+  private visual: MissileMeshes | null = null;
+  private visualScene: Scene | null = null;
   private readonly tmpPos = new Vector3();
   private readonly tmpDir = new Vector3();
   private disposed = false;
 
   abstract update(dt: number): void;
 
-  /** Hooks the visual built by the subclass (node, its meshes and materials, disposed with the projectile). */
-  protected attachVisual(built: { node: TransformNode; meshes: Mesh[]; mats: StandardMaterial[] }): void {
+  /** Hooks the pooled visual (acquireMissileMeshes) the subclass took: it goes back to the scene's pool with the projectile. */
+  protected attachVisual(scene: Scene, built: MissileMeshes): void {
     this.node = built.node;
-    this.meshes.push(...built.meshes);
-    this.mats.push(...built.mats);
+    this.visual = built;
+    this.visualScene = scene;
   }
 
   /** Start of a step: advances the age and remembers the pose the render interpolates from. */
@@ -88,9 +89,8 @@ export abstract class Projectile implements Weapon {
     if (this.disposed) return;
     this.disposed = true;
     this.stopEffects();
-    for (const m of this.meshes) m.dispose();
-    for (const m of this.mats) m.dispose();
-    this.node.dispose();
+    if (this.visual && this.visualScene) releaseMissileMeshes(this.visualScene, this.visual);
+    this.visual = null;
     this.done = true;
   }
 }

@@ -42,6 +42,11 @@ export class IceHoleFx {
   private readonly s = new Vector3();
   private readonly p = new Vector3();
   private time = 0;
+  /** The shader data holds no holes (it was packed from an empty list): packing again would write the same zeros. */
+  private packedEmpty = false;
+  /** Rim / chunk instances uploaded last frame (a pool that was empty and is empty needs no upload). */
+  private lastRims = 0;
+  private lastChunks = 0;
   /** Ice surface height per hole id (cached: the surface under a hole does not change). */
   private readonly surfaceY = new Map<number, number>();
 
@@ -71,6 +76,7 @@ export class IceHoleFx {
     this.rim.alwaysSelectAsActiveMesh = true;
     this.rim.thinInstanceSetBuffer("matrix", this.rimBuf, 16, false);
     this.rim.thinInstanceCount = 0;
+    this.rim.isVisible = false; // no thin instance: Babylon would draw the base cylinder once at the origin
 
     this.chunks = MeshBuilder.CreateBox("iceHoleChunks", { width: 1, height: 0.14, depth: 1 }, scene);
     this.chunks.material = chunkMat;
@@ -78,6 +84,7 @@ export class IceHoleFx {
     this.chunks.alwaysSelectAsActiveMesh = true;
     this.chunks.thinInstanceSetBuffer("matrix", this.chunkBuf, 16, false);
     this.chunks.thinInstanceCount = 0;
+    this.chunks.isVisible = false;
   }
 
   private yAt(h: IceHole): number {
@@ -93,7 +100,10 @@ export class IceHoleFx {
   /** Every frame: packs the shader data and updates the rims and chunks. `tick` may be fractional; `cam` = the camera position (distance cull). */
   sync(list: readonly IceHole[], tick: number, dt: number, cam: Vector3 | null): void {
     this.time += dt;
-    packIceHoles(list, tick, this.data);
+    if (list.length > 0 || !this.packedEmpty) {
+      packIceHoles(list, tick, this.data);
+      this.packedEmpty = list.length === 0;
+    }
     let rims = 0;
     let chunks = 0;
     for (const h of list) {
@@ -132,10 +142,48 @@ export class IceHoleFx {
         }
       }
     }
-    this.rim.thinInstanceCount = rims;
-    this.rim.thinInstanceBufferUpdated("matrix");
-    this.chunks.thinInstanceCount = chunks;
-    this.chunks.thinInstanceBufferUpdated("matrix");
+    if (rims > 0 || this.lastRims > 0) {
+      this.lastRims = rims;
+      this.rim.thinInstanceCount = rims;
+      this.rim.isVisible = rims > 0;
+      this.rim.thinInstanceBufferUpdated("matrix");
+    }
+    if (chunks > 0 || this.lastChunks > 0) {
+      this.lastChunks = chunks;
+      this.chunks.thinInstanceCount = chunks;
+      this.chunks.isVisible = chunks > 0;
+      this.chunks.thinInstanceBufferUpdated("matrix");
+    }
+  }
+
+  /**
+   * Warm-up: shows one hole in each visual phase (cracking, open, freezing) far outside the map, so the rim and floe
+   * meshes compile their THIN_INSTANCES variants (the count must be above 0) and the hole shader data is exercised.
+   * Call `endWarm()` afterwards. `tick` is any tick number (the fake holes are born relative to it).
+   */
+  warm(tick: number): void {
+    const H = TUNING.ice.holes;
+    const dt = TUNING.sim.fixedDt;
+    const fake = (id: number, ageS: number): IceHole => ({
+      id,
+      x: 9000 + id * 40,
+      z: 9000,
+      r0: 3,
+      born: tick - ageS / dt,
+      freezeS: 8,
+      owner: -1,
+      ff: -1,
+    });
+    const hold = H.openHoldFrac * 8;
+    const holes = [fake(-1, H.crackS * 0.5), fake(-2, H.crackS + hold * 0.5), fake(-3, H.crackS + hold + 1)];
+    for (const h of holes) this.surfaceY.set(h.id, this.waterY + 0.2); // a fixed height: nothing to look up out there
+    this.sync(holes, tick, 0, null);
+  }
+
+  /** Warm-up over: no holes, no instances. */
+  endWarm(): void {
+    this.sync([], 0, 0, null);
+    for (const id of [-1, -2, -3]) this.surfaceY.delete(id);
   }
 
   /** A hole opened: ice shards and mist. */

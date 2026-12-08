@@ -7,8 +7,12 @@ import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import { carOnSegment, detonate, segmentHitsWorld } from "./blast";
-import { buildMissileMeshes, projectileLook } from "./MissileVisual";
+import { acquireMissileMeshes, projectileLook } from "./MissileVisual";
 import { Projectile } from "./Projectile";
+
+// scratch vectors of update() (it never re-enters)
+const FROM = new Vector3();
+const SCALED = new Vector3();
 
 export class DartRocket extends Projectile {
   readonly kind = "dart";
@@ -28,8 +32,8 @@ export class DartRocket extends Projectile {
     this.dir.copyFrom(f);
     this.pos.copyFrom(owner.position).addInPlace(f.scale(T.spawnAhead));
     this.pos.y = owner.position.y + T.spawnUp;
-    const built = buildMissileMeshes(ctx.scene, this.kind);
-    this.attachVisual(built);
+    const built = acquireMissileMeshes(ctx.scene, this.kind);
+    this.attachVisual(ctx.scene, built);
     this.prevPos.copyFrom(this.pos);
     this.prevDir.copyFrom(this.dir);
     this.syncNode();
@@ -50,8 +54,8 @@ export class DartRocket extends Projectile {
     const hl = Math.hypot(this.dir.x, this.dir.z) || 1;
     this.dir.set(this.dir.x / hl, dy, this.dir.z / hl).normalize();
 
-    const from = this.pos.clone();
-    this.pos.addInPlace(this.dir.scale(T.speed * dt));
+    const from = FROM.copyFrom(this.pos);
+    this.pos.addInPlace(SCALED.copyFrom(this.dir).scaleInPlace(T.speed * dt));
     this.syncNode();
 
     const hit = carOnSegment(this.ctx.cars, this.owner, from, this.pos, T.fuseRadius);
