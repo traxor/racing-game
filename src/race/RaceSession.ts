@@ -748,6 +748,7 @@ export class RaceSession implements GameContext {
       let sliceStart = performance.now();
       const meshes = scene.meshes.slice();
       for (let k = 0; k < meshes.length; k++) {
+        this.nightLights?.flushMaterials(); // a material built since (lazily, by a pool) takes the full light count
         try {
           meshes[k]!.isReady(true);
         } catch {
@@ -775,6 +776,7 @@ export class RaceSession implements GameContext {
         // pass (3) are cache hits, so this costs ~0.4 ms per mesh
         for (let k = 0; k < meshes.length; k++) {
           const m = meshes[k]!;
+          this.nightLights?.flushMaterials();
           try {
             m.isReady(true);
           } catch {

@@ -172,7 +172,9 @@ export function installPerfCounters(scene: Scene): PerfCounters {
   const obsTex = scene.onNewTextureAddedObservable.add(() => {
     textures++;
   });
-  let lastPs = scene.particleSystems.length;
+  // pooled systems leave and rejoin scene.particleSystems: count objects never seen, not the list growing (a pooled
+  // system parked at reset still counts once at its first use; new textures / meshes say whether anything was built)
+  let seenPs = new WeakSet<object>(scene.particleSystems);
   let last = -1;
   const obsFrame = scene.onAfterRenderObservable.add(() => {
     const now = performance.now();
@@ -185,9 +187,11 @@ export function installPerfCounters(scene: Scene): PerfCounters {
       if (dt > 100) over100++;
     }
     last = now;
-    const n = scene.particleSystems.length;
-    if (n > lastPs) particles += n - lastPs;
-    lastPs = n;
+    for (const ps of scene.particleSystems) {
+      if (seenPs.has(ps)) continue;
+      seenPs.add(ps);
+      particles++;
+    }
   });
 
   let lt: PerformanceObserver | null = null;
@@ -230,7 +234,7 @@ export function installPerfCounters(scene: Scene): PerfCounters {
     dirtyPrep = 0;
     dirtyBy = new Map();
     last = -1;
-    lastPs = scene.particleSystems.length;
+    seenPs = new WeakSet<object>(scene.particleSystems);
   };
 
   return {
