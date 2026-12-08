@@ -32,6 +32,7 @@ const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
   "sunset-canyon": { striker: 71.1, bulwark: 74.15, wasp: 73.8, lance: 71.05 },
   "canal-quarter": { striker: 63.05, bulwark: 65.25, wasp: 62.6, lance: 65.3 },
   "skyline-loop": { striker: 80.25, bulwark: 83.1, wasp: 79.6, lance: 82.55 },
+  "frostline-pass": { striker: 81.8, bulwark: 84.85, wasp: 81.7, lance: 84.65 },
 };
 
 async function withTracks(ctx: UnitContext, fn: (mapId: string, track: Track) => void): Promise<void> {

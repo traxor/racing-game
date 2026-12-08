@@ -24,6 +24,10 @@ export interface RacingLine {
   readonly n: number;
   /** The track's jump ramps (ai/Ramps): the line passes beside each one (side != 0) or goes over it (side 0). */
   readonly ramps: readonly LineRamp[];
+  /** 1 where the waypoint's road is the ploughed ice lane (`TrackLayout.surfaceAt`), else 0. */
+  readonly ice: Uint8Array;
+  /** True when any waypoint is ice (cheap check: dry maps skip every ice branch). */
+  readonly hasIce: boolean;
 }
 
 const lines = new WeakMap<TrackLayout, RacingLine>();
@@ -426,7 +430,15 @@ export function computeRacingLine(track: TrackLayout): RacingLine {
   const s = new Float64Array(n);
   for (let i = 1; i < n; i++) s[i] = s[i - 1]! + Math.hypot(x[i]! - x[i - 1]!, z[i]! - z[i - 1]!);
   const length = s[n - 1]! + Math.hypot(x[0]! - x[n - 1]!, z[0]! - z[n - 1]!);
-  return { offset: o, x, y, z, kappa, s, length, n, ramps: plan.ramps };
+  const ice = new Uint8Array(n);
+  let hasIce = false;
+  for (let i = 0; i < n; i++) {
+    if (track.surfaceAt((i * track.length) / n) === "ice") {
+      ice[i] = 1;
+      hasIce = true;
+    }
+  }
+  return { offset: o, x, y, z, kappa, s, length, n, ramps: plan.ramps, ice, hasIce };
 }
 
 /** Index `metres` (along the line, wrapping) ahead of `index`; at least one waypoint ahead. */

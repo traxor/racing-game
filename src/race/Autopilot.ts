@@ -17,19 +17,43 @@ function clamp(x: number, lo: number, hi: number): number {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-const profiles = new WeakMap<TrackLayout, Map<number, Float64Array>>();
+const profiles = new WeakMap<TrackLayout, Map<string, Float64Array>>();
+
+/** The ice lane's grip and traction multipliers of a car (CarSpec.ice): the autopilot corners and brakes on the lane with them. */
+interface IceFactors {
+  readonly gripFactor: number;
+  readonly tractionFactor: number;
+}
+/** True when any lap distance of the track is the ploughed ice lane (cached). */
+const hasIceCache = new WeakMap<TrackLayout, boolean>();
+function trackHasIce(track: TrackLayout): boolean {
+  let h = hasIceCache.get(track);
+  if (h === undefined) {
+    h = false;
+    const n = track.waypoints.length;
+    for (let i = 0; i < n && !h; i++) h = track.surfaceAt((i * track.length) / n) === "ice";
+    hasIceCache.set(track, h);
+  }
+  return h;
+}
 
 /**
  * Max safe speed (m/s) at each waypoint from the local corner radius (`lateralAccel` m/s^2, default
  * TUNING.autopilot.lateralAccel), with braking distances folded in. Cached per (track, lateralAccel).
  */
-function speedProfile(track: TrackLayout, lateralAccel: number = TUNING.autopilot.lateralAccel): Float64Array {
+function speedProfile(
+  track: TrackLayout,
+  lateralAccel: number = TUNING.autopilot.lateralAccel,
+  ice: IceFactors | null = null,
+): Float64Array {
   let perTrack = profiles.get(track);
   if (!perTrack) {
-    perTrack = new Map<number, Float64Array>();
+    perTrack = new Map<string, Float64Array>();
     profiles.set(track, perTrack);
   }
-  let prof = perTrack.get(lateralAccel);
+  const iceOn = ice !== null && trackHasIce(track);
+  const key = iceOn ? `${lateralAccel}|${ice!.gripFactor}|${ice!.tractionFactor}` : String(lateralAccel);
+  let prof = perTrack.get(key);
   if (prof) return prof;
   const ap = TUNING.autopilot;
   const wps = track.waypoints;
@@ -49,16 +73,18 @@ function speedProfile(track: TrackLayout, lateralAccel: number = TUNING.autopilo
     const cross = Math.abs(abx * bcz - abz * bcx);
     const denom = Math.hypot(abx, abz) * Math.hypot(bcx, bcz) * Math.hypot(c.x - a.x, c.z - a.z);
     const curvature = denom > 1e-9 ? (2 * cross) / denom : 0;
-    prof[i] = curvature > 1e-4 ? Math.sqrt(lateralAccel / curvature) : 1e3;
+    const grip = iceOn && track.surfaceAt(i * spacing) === "ice" ? ice!.gripFactor : 1;
+    prof[i] = curvature > 1e-4 ? Math.sqrt((lateralAccel * grip) / curvature) : 1e3;
   }
   // braking: v_i <= sqrt(v_{i+1}^2 + 2 * decel * spacing); two laps round the loop settle the wrap
   for (let pass = 0; pass < 2; pass++) {
     for (let i = n - 1; i >= 0; i--) {
       const next = prof[(i + 1) % n]!;
-      prof[i] = Math.min(prof[i]!, Math.sqrt(next * next + 2 * ap.brakeDecel * spacing));
+      const decel = iceOn && track.surfaceAt(i * spacing) === "ice" ? ap.brakeDecel * ice!.tractionFactor : ap.brakeDecel;
+      prof[i] = Math.min(prof[i]!, Math.sqrt(next * next + 2 * decel * spacing));
     }
   }
-  perTrack.set(lateralAccel, prof);
+  perTrack.set(key, prof);
   return prof;
 }
 
@@ -93,7 +119,7 @@ export function autopilotInput(
   const steer = clamp(err * ap.steerGain, -1, 1);
 
   // slow down for corners: the speed profile already includes the braking distance
-  const targetSpeed = Math.min(targetSpeedKmh, speedProfile(track, lateralAccel)[n.index]! * 3.6);
+  const targetSpeed = Math.min(targetSpeedKmh, speedProfile(track, lateralAccel, "spec" in car ? car.spec.ice : null)[n.index]! * 3.6);
   const speed = car.speedKmh;
   let throttle = 0;
   let brake = 0;

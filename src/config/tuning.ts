@@ -888,6 +888,14 @@ export const TUNING = {
       // --- damage
       damagedGripBlend: 1, // 0..1: how much of the mean wheel grip loss lowers the profile's cornering limit
     },
+    // On the ploughed ice lane (docs/AI.md "Ice and tunnels"). The speed profile reads the class's own ice factors
+    // (spec.ice), so these only shape the hands: gentler and a little more error prone than on asphalt.
+    ice: {
+      steerRateScale: 0.75, // x the skill's steering rate limit while on ice
+      exitThrottleScale: 1.6, // x control.exitThrottle (the throttle cap while steering) on ice
+      brakeJitterScale: 1.6, // x the braking point error (jitter, mistake sizes) of corners that start on or just after ice
+      mistakeRateScale: 1.5, // x the mistake chance of such corners
+    },
     // Human model (src/ai/HumanModel.ts): shared parameters; the per-level numbers are in `difficulty`.
     human: {
       cornerMinTurningDeg: 45, // corners with at least this much turning get a per-corner plan (jitter, errors, mistakes)

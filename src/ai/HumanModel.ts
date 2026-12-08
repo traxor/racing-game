@@ -91,9 +91,12 @@ export interface CornerPlan {
 }
 
 /** Rolls one corner's plan: always 6 draws. A pure function of the rng state and the skill. */
-export function rollCorner(rng: () => number, skill: BotSkill): CornerPlan {
+export function rollCorner(rng: () => number, skill: BotSkill, ice = false): CornerPlan {
   const H = TUNING.ai.human;
-  const jitter = (rng() * 2 - 1) * skill.brakeJitterM;
+  const I = TUNING.ai.ice;
+  const jScale = ice ? I.brakeJitterScale : 1;
+  const mistakeRate = Math.min(1, skill.mistakeRate * (ice ? I.mistakeRateScale : 1));
+  const jitter = (rng() * 2 - 1) * skill.brakeJitterM * jScale;
   const entry = (rng() * 2 - 1) * skill.lineErrorM;
   const roll = rng();
   const pick = rng();
@@ -101,10 +104,10 @@ export function rollCorner(rng: () => number, skill: BotSkill): CornerPlan {
   rng(); // spare draw: leaves room for one more per-corner decision without changing every later stream
   let mistake: MistakeKind = "none";
   let mag = 0;
-  if (roll < skill.mistakeRate) {
+  if (roll < mistakeRate) {
     if (pick < 1 / 3) {
       mistake = "lateBrake";
-      mag = H.lateBrakeM[0]! + size * (H.lateBrakeM[1]! - H.lateBrakeM[0]!);
+      mag = (H.lateBrakeM[0]! + size * (H.lateBrakeM[1]! - H.lateBrakeM[0]!)) * jScale;
     } else if (pick < 2 / 3) {
       mistake = "wideExit";
       mag = H.wideExitM[0]! + size * (H.wideExitM[1]! - H.wideExitM[0]!);
@@ -279,6 +282,7 @@ export class HumanModel {
     const idx = mem.lineIndex;
     const corners = cornersOf(track);
     const mods = this.mods;
+    mods.onIce = line.hasIce && line.ice[idx] === 1;
 
     // the corner ahead (or being driven): the smallest distance to its end
     let best = -1;
@@ -292,7 +296,14 @@ export class HumanModel {
     }
     if (best !== this.corner) {
       this.corner = best;
-      this.plan = best >= 0 ? rollCorner(this.rng, this.skill) : null;
+      let iceCorner = false;
+      if (best >= 0 && line.hasIce) {
+        // the corner's braking zone, turn-in and exit: any ice waypoint from approachM before it to its end
+        const cr = corners[best]!;
+        const span = (cr.end - cr.start + n) % n + Math.round(H.approachM / spacing);
+        for (let k = 0; k <= span && !iceCorner; k++) iceCorner = line.ice[(((cr.end - k) % n) + n) % n] === 1;
+      }
+      this.plan = best >= 0 ? rollCorner(this.rng, this.skill, iceCorner) : null;
       this.cornersPlanned++;
       this.liftLeft = 0;
       this.liftDone = false;
@@ -365,7 +376,7 @@ export class HumanModel {
     const lead = (TUNING.ai.human.lagLead * tauS * (ideal.steer - this.prevIdealSteer)) / dt;
     this.prevIdealSteer = ideal.steer;
     this.steerLag += (clamp(ideal.steer + lead + noise, -1, 1) - this.steerLag) * lagAlpha(tauS, dt);
-    const steer = rateLimit(this.steerRL, this.steerLag, sk.steerRateLimit, dt);
+    const steer = rateLimit(this.steerRL, this.steerLag, sk.steerRateLimit * (this.mods.onIce ? TUNING.ai.ice.steerRateScale : 1), dt);
     this.maxSteerRate = Math.max(this.maxSteerRate, Math.abs(steer - this.steerRL) / dt);
     this.steerRL = steer;
     out.steer = steer;

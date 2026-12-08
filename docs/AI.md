@@ -193,6 +193,24 @@ an empty loadout 650 m before the lip, the decision forced: expert/hard/medium a
 the design speed, collect the box, no damage, no recovery; easy is reported; without the decision the bot passes on
 the ground and leaves the box). The `ramps:` suite (`debug/rampScenarios.ts`) covers the flights themselves.
 
+## Ice and tunnels (Frostline Pass, docs/PLAN-v8-snow.md WP7)
+
+- **Speed profile.** `RacingLine.ice` marks the waypoints on the ploughed ice lane (`TrackLayout.surfaceAt`), `hasIce` short-circuits
+  dry maps (their profiles are bit-identical). On those waypoints `SpeedProfile` uses the class's own ice numbers from the
+  resolved spec (`spec.ice`, so `TUNING.car.ice` / `TUNING.carClasses.<id>.ice` stay the one place to tune): the cornering budget
+  x `gripFactor`, drive and brake force x `tractionFactor`, rolling x `rollingFactor` (`longitudinalModel(spec, true)`). The backward
+  pass therefore brakes earlier for the ice S. `Controller` uses the ice brake model while the car's waypoint is ice.
+- **Hands.** `TUNING.ai.ice`: the steering rate limit x `steerRateScale`, the exit throttle cap tightened (`exitThrottleScale`), and
+  corners whose braking zone, turn-in or exit touch the lane roll bigger braking-point errors and more mistakes (`brakeJitterScale`,
+  `mistakeRateScale`; same number of RNG draws), so a bot sometimes runs wide onto the snow and recovers.
+- **Recovery.** Wheels on the lane are road (`Car.wheelsOffRoad` does not count them): no rejoin trigger. Snow off the lane is off-road
+  as usual (the lake sheet is deep snow, slower).
+- **Tunnel.** The tube walls end 2.5 m outside the road edge, and the traffic tactics, human-model errors and mistakes keep the car
+  centre inside the road edge, so nothing pushes a bot into the wall; `ai: clean laps` checks the car never goes further than
+  `TUNNEL_EDGE_M` beyond the edge inside the tunnel, and the pack race counts jams there like anywhere else.
+- **Limit autopilot** (`race/Autopilot.ts`, the `balance:` laps) reads the same `car.spec.ice` for its corner speeds and brake
+  decel on the lane (only on maps with ice).
+
 ## Checks
 
 | Suite (`npm run sim -- <filter>`) | Guards |

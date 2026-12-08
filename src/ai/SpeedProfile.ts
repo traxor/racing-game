@@ -20,25 +20,33 @@ export interface LongitudinalModel {
   readonly topSpeed: number;
 }
 
-/** The car's longitudinal behaviour (undamaged, on asphalt, no boost). */
-export function longitudinalModel(spec: CarSpec): LongitudinalModel {
+/**
+ * The car's longitudinal behaviour (undamaged, no boost): on asphalt, or with `ice` on the ploughed ice lane, where the
+ * drive and brake force are scaled by the class's `spec.ice.tractionFactor` and the rolling resistance by `rollingFactor`
+ * (the same numbers RaycastVehicle applies per wheel, so tuning stays in `TUNING.car.ice` / `TUNING.carClasses`).
+ */
+export function longitudinalModel(spec: CarSpec, ice = false): LongitudinalModel {
   const m = spec.mass;
   const topSpeed = spec.maxSpeedKmh / 3.6;
-  const resist = (v: number): number =>
-    spec.airDrag * v * v + spec.rollingResistance * (m * G + spec.downforce * v * v);
+  const tr = ice ? spec.ice.tractionFactor : 1;
+  const rr = spec.rollingResistance * (ice ? spec.ice.rollingFactor : 1);
+  const resist = (v: number): number => spec.airDrag * v * v + rr * (m * G + spec.downforce * v * v);
   return {
     topSpeed,
-    brakeDecel: spec.brakeForce / m,
+    brakeDecel: (spec.brakeForce * tr) / m,
     accel(v, slope) {
       const f = resist(v);
-      const drive = Math.min(spec.engineForce, Math.max(0, f + m * spec.limiterGain * (topSpeed - v)));
+      const drive = Math.min(spec.engineForce, Math.max(0, f + m * spec.limiterGain * (topSpeed - v))) * tr;
       return (drive - f) / m - G * slope;
     },
     brake(v, slope) {
-      return (spec.brakeForce + resist(v)) / m + G * slope;
+      return (spec.brakeForce * tr + resist(v)) / m + G * slope;
     },
   };
 }
+
+/** The lateral grip scale of the ice lane for the class (`spec.ice.gripFactor`: mu and lateral grip together). */
+export const iceGripScale = (spec: CarSpec): number => spec.ice.gripFactor;
 
 interface Steps {
   /** Distance travelled from waypoint i to i+1 (m, along the slope). */
@@ -150,7 +158,10 @@ export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: numbe
     kappa = new Float64Array(line.kappa);
     for (const z of zones) for (let i = 0; i < n; i++) if (inZone(i, z)) kappa[i] = 0;
   }
-  const v = profilePasses(line, model, kappa, aLat, fear, pinned, null);
+  const ice: IceCtx | null = line.hasIce
+    ? { mask: line.ice, model: longitudinalModel(spec, true), grip: iceGripScale(spec) }
+    : null;
+  const v = profilePasses(line, model, kappa, aLat, fear, pinned, null, ice);
   if (zones.length === 0) return v;
   // pin each zone to one speed: what the free profile reaches there, within [lineMinSpeed, lineMaxSpeed] x design
   const R = TUNING.ai.ramps;
@@ -166,7 +177,14 @@ export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: numbe
         target[i] = t;
       }
   }
-  return profilePasses(line, model, kappa, aLat, fear, pinned, target);
+  return profilePasses(line, model, kappa, aLat, fear, pinned, target, ice);
+}
+
+/** The ice lane as the passes see it: the waypoints on it, the class's ice longitudinal model and its grip scale. */
+interface IceCtx {
+  readonly mask: Uint8Array;
+  readonly model: LongitudinalModel;
+  readonly grip: number;
 }
 
 /** The corner limit, then alternating forward and backward passes; `pinned` points keep `target` and are not lowered. */
@@ -178,12 +196,16 @@ function profilePasses(
   fear: number,
   pinned: Uint8Array,
   target: Float64Array | null,
+  ice: IceCtx | null,
 ): Float64Array {
   const n = line.n;
   const { ds, slope } = lineSteps(line);
   const v = new Float64Array(n);
+  // on the ice lane the cornering budget and the brakes/drive are the class's ice versions
+  const gripAt = (i: number): number => (ice && ice.mask[i] ? ice.grip : 1);
+  const modelAt = (i: number): LongitudinalModel => (ice && ice.mask[i] ? ice.model : model);
   for (let i = 0; i < n; i++) {
-    v[i] = target && pinned[i] ? target[i]! : cornerSpeed(Math.abs(kappa[i]!), aLat, fear, model.topSpeed);
+    v[i] = target && pinned[i] ? target[i]! : cornerSpeed(Math.abs(kappa[i]!), aLat * gripAt(i), fear, model.topSpeed);
   }
   // alternate the passes (two laps each settle the wrap) until nothing moves: lowering a value in the backward pass
   // can break an acceleration pair on a steep climb, and the forward pass then restores it
@@ -193,7 +215,7 @@ function profilePasses(
       const p = i % n;
       const q = (p + 1) % n;
       if (pinned[q]) continue;
-      const a = model.accel(v[p]!, slope[p]!);
+      const a = modelAt(p).accel(v[p]!, slope[p]!);
       const lim = Math.sqrt(Math.max(0, v[p]! * v[p]! + 2 * a * ds[p]!));
       if (lim < v[q]!) {
         moved = Math.max(moved, v[q]! - lim);
@@ -204,11 +226,12 @@ function profilePasses(
       const p = i % n;
       const q = (p + 1) % n;
       if (pinned[p]) continue;
+      // the segment p..q is braked over on the surface of p (the car brakes before it reaches q)
       const b = brakeAvailable(
-        model.brake(v[q]!, slope[p]!),
+        modelAt(p).brake(v[q]!, slope[p]!),
         v[q]!,
         kappa[q]!,
-        cornerBudget(aLat, fear, v[q]!, model.topSpeed),
+        cornerBudget(aLat * gripAt(p), fear, v[q]!, model.topSpeed),
       );
       const lim = Math.sqrt(v[q]! * v[q]! + 2 * b * ds[p]!);
       if (lim < v[p]!) {
