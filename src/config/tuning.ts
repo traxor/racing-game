@@ -1507,6 +1507,27 @@ export const TUNING = {
 
   input: {
     gamepadDeadzone: 0.15, // left-stick X below this is ignored, the rest rescaled to 0..1
+    /** Touch controls (input/touchMath.ts, input/TouchControls.ts). Sizes are css px unless noted. */
+    touch: {
+      stickRadius: 70, // thumb travel for full deflection
+      deadzone: 0.08, // fraction of the radius ignored on X
+      steerCurve: 1.6, // exponent applied to the rescaled X (>= 1: finer around the centre)
+      brakeThreshold: 0.45, // pulling down past this fraction of the radius stops the throttle and starts braking
+      brakeFull: 0.9, // full brake at this fraction of the radius
+      maxDriftFromCentre: 1.0, // floating stick: the origin follows the thumb past this many radii
+      sensitivityRange: [0.5, 1.5], // steering multiplier
+      buttonScale: { s: 0.85, m: 1, l: 1.2 },
+      stickZoneWidth: 0.42, // left zone as a fraction of the width
+      stickZoneTopBand: 0.18, // top fraction of the height left free of the stick zone
+      edgeMargin: 24, // clear of the left edge (iOS back swipe)
+      defaultStickX: 0.16, // idle hint / fixed stick centre (fraction of width, from the stick side)
+      defaultStickY: 0.68, // (fraction of height)
+      driftSizeVmin: 22,
+      itemSizeVmin: 17,
+      smallSizeVmin: 11,
+      hapticMs: 12,
+      opacityRange: [0.3, 1],
+    },
   },
 
   /** Headless render-cost budgets per preset (max over maps, the `budget:` suite in `npm run sim`, src/debug/budgetChecks.ts). */

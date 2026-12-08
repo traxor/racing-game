@@ -279,9 +279,10 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 - In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all; `teleport(x, z, heading)` lands on the road level running along `heading`, so under Skyline's expressway it is the street) plus
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
   stats; needs a visible pane), `passTimes(seconds?)` (CPU ms per frame per render pass: depth, shadow, mirror, probe), `renderNow()`, `scene` and `app`.
-- URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?racers=N`
+- URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?touch=1|0` (force touch controls on / off; default: detection, then Settings),
+  `?racers=N`
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
-  `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).
+  `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm|touch` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).
 - `?audiolab` opens the audio lab page (audition engines, cues, ambience, music); `?mute` starts with master volume 0 (not saved); `?off=audio` builds no audio at all. Debug: `__game.audioStats()` (context state, voices, buffers, engine voices, race loops, music).
 - `?off=a,b` turns graphics features off (bisecting): any boolean key (`ssao`, `bloom`, `motionBlur`,
   `lightShafts`, `atmosphere`, `gpuParticles`, `skidMarks`, `post`), `shadows`, `carLights` (night headlight spots), `aa`, `msaa`, `taa`,

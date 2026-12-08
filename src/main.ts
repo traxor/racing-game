@@ -1,6 +1,8 @@
 // Entry point: create the Babylon engine on #renderCanvas and start the App (which owns the
 // render loop, the app state machine, settings and the window.__game debug wiring).
 import { sharedInputDevice } from "./input/InputDevice";
+import { resolveTouchMode } from "./input/deviceProfile";
+import { readTouchProfile } from "./input/deviceProfileDom";
 import { isBotDifficulty } from "./ai/types";
 import { buildBotRacers } from "./race/botField";
 import "./babylonSideEffects";
@@ -132,6 +134,26 @@ function wireMenuCover(app: App, backdrop: Backdrop3D): void {
   });
 }
 
+/** Browser gestures that fight a touch game: iOS pinch (gesturestart) and double-tap zoom on the canvas / overlay. */
+function installTouchGuards(canvas: HTMLCanvasElement): void {
+  const onGame = (t: EventTarget | null): boolean =>
+    t === canvas || (t instanceof Element && t.closest("#touch-controls") !== null);
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+  document.addEventListener("dblclick", (e) => {
+    if (onGame(e.target)) e.preventDefault();
+  });
+  let lastTap = 0;
+  document.addEventListener(
+    "touchend",
+    (e) => {
+      const now = e.timeStamp;
+      if (onGame(e.target) && now - lastTap < 350) e.preventDefault();
+      lastTap = now;
+    },
+    { passive: false },
+  );
+}
+
 async function main(): Promise<void> {
   if (new URLSearchParams(location.search).has("audiolab")) {
     // Dev tool: listen to the procedural audio without the game (src/audio/lab).
@@ -149,9 +171,16 @@ async function main(): Promise<void> {
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
   const params = new URLSearchParams(location.search);
   const settings = loadSettings();
+  // Touch mode: ?touch=1|0, then Settings > Touch controls, then detection. Resolved once; the App gets it as an option.
+  const profile = readTouchProfile();
+  const touch = resolveTouchMode(settings.touch.mode, params.get("touch"), profile.touch);
+  document.documentElement.dataset.touch = touch ? "1" : "0";
+  document.documentElement.dataset.formFactor = profile.formFactor;
+  if (touch) installTouchGuards(canvas);
   // Debug: ?pad=xbox|playstation|generic forces gamepad button prompts, ?pad=kbm forces keyboard prompts.
   const padParam = params.get("pad");
   if (padParam === "kbm") sharedInputDevice().force("kbm");
+  else if (padParam === "touch") sharedInputDevice().force("touch");
   else if (padParam === "xbox" || padParam === "playstation" || padParam === "generic") {
     sharedInputDevice().force("pad", padParam);
   }
@@ -160,6 +189,7 @@ async function main(): Promise<void> {
   const forceWebGL = params.get("engine") === "webgl" || settings.renderer === "webgl";
   const engine = await createEngine(canvas, forceWebGL);
   window.addEventListener("resize", () => engine.resize());
+  window.visualViewport?.addEventListener("resize", () => engine.resize()); // iOS toolbars show / hide
   if (import.meta.env.DEV) {
     // Dev tool: bakes every map sky HDR to a prefiltered .env in public/assets/env (see debug/bakeSkies.ts).
     (window as unknown as { __bakeSkies?: () => Promise<unknown> }).__bakeSkies = async () =>
@@ -218,6 +248,7 @@ async function main(): Promise<void> {
     canvas,
     offFlags,
     settings,
+    touch,
     initialMapId: params.get("map") ?? undefined,
     initialCarClass: params.get("car") ?? undefined,
     skipMenu,

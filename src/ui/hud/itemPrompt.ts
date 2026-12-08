@@ -19,6 +19,8 @@ export interface Prompt {
 const PASSIVE: Prompt = { kind: "passive", label: "", hold: false, dim: false };
 
 function actionPrompt(action: Action, device: InputDevice, padStyle: PadStyle, hold: boolean, dim: boolean): Prompt {
+  // touch has no keycaps: the overlay buttons are the prompts (WP2 lays them out); a passive prompt draws nothing useful
+  if (device === "touch") return { ...PASSIVE, dim };
   if (device === "kbm") return { kind: "key", label: keyLabel(KEY_BINDINGS[action][0]!), hold, dim };
   return { kind: "pad", label: padLabel(PAD_BINDINGS[action][0]!, padStyle), padStyle, hold, dim };
 }
@@ -29,6 +31,7 @@ export function promptFor(
   device: InputDevice,
   padStyle: PadStyle,
 ): Prompt | null {
+  if (device === "touch") return null;
   if (item === null) {
     if (mount === "front") return { ...PASSIVE, dim: true };
     return actionPrompt(mount === "roof" ? "primary" : "secondary", device, padStyle, false, true);

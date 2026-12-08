@@ -1,7 +1,7 @@
 // Which device the player used last (keyboard + mouse or gamepad), for the HUD button prompts. The tracker is a pure
 // core; sharedInputDevice() is the one instance every Input feeds (input devices are physical and global).
 
-export type InputDevice = "kbm" | "pad";
+export type InputDevice = "kbm" | "pad" | "touch";
 export type PadStyle = "xbox" | "playstation" | "generic";
 
 export function padStyleFromId(id: string): PadStyle {
@@ -23,12 +23,15 @@ export interface PadSample {
 const BUTTON_THRESHOLD = 0.5;
 const TRIGGER_THRESHOLD = 0.3;
 const STICK_THRESHOLD = 0.5;
+/** A mousedown this soon after a touch is the browser's synthetic one. */
+export const TOUCH_MOUSE_IGNORE_MS = 800;
 
 export class InputDeviceTracker {
   private dev: InputDevice = "kbm";
   private style: PadStyle = "generic";
   private forcedDevice: InputDevice | null = null;
   private forcedStyle: PadStyle | null = null;
+  private lastTouchAt = -Infinity;
 
   get device(): InputDevice {
     return this.forcedDevice ?? this.dev;
@@ -41,6 +44,18 @@ export class InputDeviceTracker {
   /** A keydown or mousedown (not mouse moves). */
   noteKey(): void {
     this.dev = "kbm";
+  }
+
+  /** A mouse press: browsers emit a synthetic mousedown after a touch, which must not flip back to kbm. */
+  noteMouse(now: number = performance.now()): void {
+    if (now - this.lastTouchAt < TOUCH_MOUSE_IGNORE_MS) return;
+    this.dev = "kbm";
+  }
+
+  /** A touch pointer went down. */
+  noteTouch(now: number = performance.now()): void {
+    this.lastTouchAt = now;
+    this.dev = "touch";
   }
 
   /** One gamepad sample per poll; switches to the pad only on a real action (stick drift and light touches don't). */
@@ -70,7 +85,7 @@ export function sharedInputDevice(): InputDeviceTracker {
     if (typeof window !== "undefined") {
       const t = shared;
       window.addEventListener("keydown", () => t.noteKey());
-      window.addEventListener("mousedown", () => t.noteKey());
+      window.addEventListener("mousedown", () => t.noteMouse());
     }
   }
   return shared;

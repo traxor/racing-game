@@ -36,6 +36,7 @@ import { PostProcessing } from "../effects/PostProcessing";
 import { applyRenderScale } from "../effects/RenderScale";
 import { effectiveRenderScale } from "../app/dynamicResolution";
 import { Input } from "../input/Input";
+import { sharedTouchControls } from "../input/TouchControls";
 import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
 import { routeItemInput, tickItems } from "../pickups/ItemTypes";
@@ -1748,6 +1749,7 @@ export class RaceSession implements GameContext {
     h.wreckRespawnIn = view.wrecked ? view.hp.wreckLeft : 0;
     h.lookBack = this.lookBackHeld;
     h.stuckHint = view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view) && view.stuckHint;
+    sharedTouchControls()?.setResetVisible(h.stuckHint && !view.wrecked); // touch: the stuck hint is a RESET button
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
     h.gunLocked = view.gun.locked;

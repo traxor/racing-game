@@ -1,0 +1,55 @@
+// Styles of the touch overlay (injected once by TouchControls; kept as a string so the module stays importable from Node).
+// Layout numbers that can be tuned live in TUNING.input.touch and arrive as custom properties on #touch-controls.
+export const TOUCH_CONTROLS_CSS = `
+#touch-controls {
+  position: fixed; inset: 0; z-index: 5; pointer-events: none; touch-action: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  font: 800 clamp(10px, 2.2vmin, 16px) / 1.1 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  color: #eef3fb; letter-spacing: 0.06em; text-transform: uppercase;
+  --tc-opacity: 0.8; --tc-scale: 1;
+  --tc-safe-l: env(safe-area-inset-left, 0px); --tc-safe-r: env(safe-area-inset-right, 0px);
+  --tc-safe-t: env(safe-area-inset-top, 0px); --tc-safe-b: env(safe-area-inset-bottom, 0px);
+  --tc-gap: 2vmin;
+  --tc-d: calc(var(--tc-drift-vmin) * 1vmin * var(--tc-scale));
+  --tc-i: calc(var(--tc-item-vmin) * 1vmin * var(--tc-scale));
+  --tc-s: calc(var(--tc-small-vmin) * 1vmin * var(--tc-scale));
+}
+#touch-controls[hidden] { display: none; }
+#touch-controls * { touch-action: none; box-sizing: border-box; }
+.tc-stick-zone { position: absolute; pointer-events: auto; left: calc(var(--tc-edge) + var(--tc-safe-l)); width: calc(var(--tc-zone-w) * 100%); top: calc(var(--tc-top-band) * 100%); bottom: 0; }
+.tc-lh .tc-stick-zone { left: auto; right: calc(var(--tc-edge) + var(--tc-safe-r)); }
+.tc-stick { position: absolute; left: 0; top: 0; width: calc(var(--tc-radius) * 2px); height: calc(var(--tc-radius) * 2px); margin: calc(var(--tc-radius) * -1px) 0 0 calc(var(--tc-radius) * -1px);
+  border-radius: 50%; border: 2px solid rgba(238, 243, 251, 0.55); background: rgba(16, 24, 38, 0.35); opacity: var(--tc-opacity); will-change: transform; transition: opacity 120ms; }
+.tc-stick.tc-idle { opacity: calc(var(--tc-opacity) * 0.45); }
+.tc-knob { position: absolute; left: 50%; top: 50%; width: 46%; height: 46%; margin: -23% 0 0 -23%; border-radius: 50%;
+  background: rgba(238, 243, 251, 0.55); border: 2px solid rgba(255, 255, 255, 0.8); will-change: transform; }
+.tc-btn { position: absolute; pointer-events: auto; display: flex; align-items: center; justify-content: center; flex-direction: column;
+  width: var(--tc-size); height: var(--tc-size); border-radius: 50%; right: calc(var(--tc-x) + var(--tc-safe-r)); bottom: calc(var(--tc-y) + var(--tc-safe-b));
+  background: rgba(16, 24, 38, 0.55); border: 2px solid rgba(238, 243, 251, 0.5); opacity: var(--tc-opacity);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); transition: background 80ms, border-color 80ms, transform 80ms; }
+.tc-lh .tc-btn { right: auto; left: calc(var(--tc-x) + var(--tc-safe-l)); }
+.tc-btn.tc-on { background: rgba(255, 178, 36, 0.4); border-color: #ffb224; transform: scale(1.06); opacity: 1; }
+.tc-btn.tc-dim { opacity: calc(var(--tc-opacity) * 0.5); }
+.tc-btn.tc-flash { animation: tc-flash 260ms ease-out; }
+@keyframes tc-flash { 0% { transform: scale(1.18); border-color: #fff; } 100% { transform: scale(1); } }
+.tc-drift { --tc-size: var(--tc-d); --tc-x: var(--tc-gap); --tc-y: var(--tc-gap); }
+.tc-rear { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d)); --tc-y: var(--tc-gap); }
+.tc-roof { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) + var(--tc-d) * 0.2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
+.tc-lookBack { --tc-size: var(--tc-s); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d) * 0.2 + var(--tc-i)); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) + var(--tc-i) * 0.3); }
+.tc-reset { --tc-size: var(--tc-s); right: auto; left: 50%; bottom: auto; top: 58%; margin-left: calc(var(--tc-s) / -2); border-color: #ff5a2b; }
+.tc-lh .tc-reset { left: 50%; right: auto; }
+.tc-pause { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) + var(--tc-safe-l)); bottom: auto; top: calc(var(--tc-gap) + var(--tc-safe-t)); }
+.tc-lh .tc-pause { left: calc(var(--tc-gap) + var(--tc-safe-l)); }
+.tc-btn[hidden] { display: none; }
+.tc-icon { width: 52%; height: 52%; background-size: contain; background-repeat: no-repeat; background-position: center; pointer-events: none; }
+.tc-icon:empty { }
+.tc-label { pointer-events: none; font-size: 0.85em; text-align: center; }
+.tc-drift .tc-label { font-size: 1.05em; }
+.tc-badge { position: absolute; right: 2%; top: 2%; min-width: 1.6em; padding: 0 0.3em; border-radius: 1em; background: #ffb224; color: #070b12; text-align: center; pointer-events: none; }
+.tc-badge:empty { display: none; }
+.tc-ring { position: absolute; inset: -4px; border-radius: 50%; pointer-events: none; display: none;
+  background: conic-gradient(var(--tc-ring-color, #ffb224) calc(var(--tc-ring, 0) * 360deg), rgba(255,255,255,0.12) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); }
+.tc-ring.tc-ring-on { display: block; }
+.tc-pause .tc-label { font-size: 1.3em; letter-spacing: 0; }
+`;

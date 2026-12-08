@@ -41,6 +41,9 @@ import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
 import { memoryStore, submitResult } from "./Records";
 import type { KeyValueStore } from "./Records";
+import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
+import { sharedInputDevice } from "../input/InputDevice";
+import type { TouchSettings } from "./AppState";
 
 export interface AppOptions {
   engine: AbstractEngine;
@@ -67,6 +70,8 @@ export interface AppOptions {
   autostart?: boolean;
   /** Boot straight into the debug sandbox (?sandbox, ?sandbox=<name>). */
   sandbox?: SandboxSetup;
+  /** Resolved touch mode (main.ts: ?touch flag, then settings.touch.mode, then detection). Not a global. */
+  touch?: boolean;
   /** Browser audio (main.ts builds it; absent with ?off=audio and in tools): volumes, menu sounds, music, race sounds. */
   audio?: AppAudio;
 }
@@ -223,6 +228,16 @@ export class App {
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.code === "Escape" && !e.repeat) this.togglePause();
   };
+  /** Touch mode resolved at boot (see AppOptions.touch); the overlay exists only when true. */
+  private readonly _touchMode: boolean;
+  private portraitQuery: MediaQueryList | null = null;
+  /** Pauses a running race when the page is hidden; never resumes by itself. */
+  private readonly onVisibility = (): void => {
+    if (typeof document !== "undefined" && document.hidden) this.pause();
+  };
+  private readonly onOrientation = (): void => {
+    if (this.portraitQuery?.matches) this.pause();
+  };
 
   private constructor(opts: AppOptions) {
     this.engine = opts.engine;
@@ -234,6 +249,7 @@ export class App {
     this.autodrive = opts.autodrive ?? false;
     this.autostart = opts.autostart ?? false;
     this._settings = opts.settings ?? loadSettings();
+    this._touchMode = opts.touch ?? false;
     this._selectedMapId = (getMap(this._settings.lastMapId) ?? getMap(DEFAULT_MAP_ID)!).id;
   }
 
@@ -242,6 +258,10 @@ export class App {
   }
   get settings(): UserSettings {
     return this._settings;
+  }
+  /** True when touch controls are on (decided once at boot; the HUD / menu layouts read this). */
+  get touchMode(): boolean {
+    return this._touchMode;
   }
   /** "webgpu" or "webgl2" (debug readouts). */
   get engineName(): string {
@@ -345,6 +365,7 @@ export class App {
 
   private async boot(opts: AppOptions): Promise<void> {
     window.addEventListener("keydown", this.onKeyDown);
+    this.setupTouch();
     this.engine.runRenderLoop(() => this.frame());
     this.wireWindow();
     if (opts.sandbox) {
@@ -390,6 +411,7 @@ export class App {
 
   private frameBody(): void {
     this.pollGamepad();
+    this.syncTouchVisibility();
     this._net?.update();
     const dt = Math.min(this.frameClock.next(this.engine.getDeltaTime() / 1000), 0.1);
     let drew = false;
@@ -922,6 +944,42 @@ export class App {
     this.netInput?.dispose();
     this.netInput = null;
     this.wireWindow();
+  }
+
+  /** Pause on page hide (every device) and, in touch mode, on a portrait orientation. */
+  private setupTouch(): void {
+    if (typeof document === "undefined") return;
+    document.addEventListener("visibilitychange", this.onVisibility);
+    if (!this._touchMode) return;
+    if (typeof window.matchMedia === "function") {
+      this.portraitQuery = window.matchMedia("(orientation: portrait)");
+      this.portraitQuery.addEventListener("change", this.onOrientation);
+    }
+    const tc = enableTouchControls();
+    if (!tc) return;
+    tc.onPause = () => this.pause();
+    tc.setOptions(this._settings.touch);
+    this.onStateChange(() => this.syncTouchVisibility());
+    this.syncTouchVisibility();
+  }
+
+  /** The overlay shows only in a race, in touch mode, while the last device used is not a gamepad. */
+  private syncTouchVisibility(): void {
+    const tc = sharedTouchControls();
+    if (!tc) return;
+    tc.setVisible(this._state.kind === "race" && sharedInputDevice().device !== "pad");
+  }
+
+  /** Updates the touch settings (stored, pushed live into the overlay). */
+  setTouchSettings(patch: Partial<TouchSettings>): void {
+    const touch: TouchSettings = { ...this._settings.touch, ...patch };
+    this.updateSettings({ touch });
+    sharedTouchControls()?.setOptions(touch);
+  }
+
+  /** Stores the render frame cap (0 = uncapped); the frame loop applies it in the performance work package. */
+  setFrameCap(frameCap: 0 | 30 | 60): void {
+    this.updateSettings({ frameCap });
   }
 
   onSettingsChange(cb: (s: UserSettings) => void): () => void {
