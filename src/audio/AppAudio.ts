@@ -13,6 +13,8 @@ import type { AudioStats, Volumes } from "./AudioSystem";
 import { SfxPlayer } from "./sfx/SfxPlayer";
 import type { PlayOpts } from "./sfx/SfxPlayer";
 import type { SfxCueId } from "./sfx/cues";
+import { SLOW_CUES, raceCueList, raceCueMapOf } from "./sfx/raceCues";
+import type { MapDefinition } from "../maps/types";
 import { EngineVoice, loadEngineWorklet } from "./engine/EngineVoice";
 import { engineProfileFor } from "./engine/profiles";
 import { MusicPlayer } from "./music/MusicPlayer";
@@ -61,6 +63,13 @@ export class AppAudio {
   private garageBlipUntil = 0;
   private readonly offs: (() => void)[] = [];
 
+  // menu-idle prerender of the race cues (see `startIdlePrerender`)
+  private idleToken = 0;
+  private idleRunning = false;
+  private idleSince = 0;
+  private lastInput = 0;
+  private idleListening = false;
+
   constructor(opts: { volumes: Volumes; mute?: boolean }) {
     this.muted = !!opts.mute;
     this.system = new AudioSystem();
@@ -68,7 +77,9 @@ export class AppAudio {
     this.setVolumes(opts.volumes);
     this.uiPlayer = new SfxPlayer(this.system);
     this.timer = setInterval(() => this.syncMusic(), 400);
-    void this.uiPlayer.preload(["uiHover", "uiSelect", "uiBack", "uiTick", "garageClass", "garagePaint", "startRace"], { sliceMs: 4 });
+    void this.uiPlayer.preload(["uiHover", "uiSelect", "uiBack", "uiTick", "garageClass", "garagePaint", "startRace"], {
+      sliceMs: 4,
+    });
   }
 
   /** Master / music / effects levels from the settings (`?mute` keeps master at 0 without touching the saved value). */
@@ -90,6 +101,7 @@ export class AppAudio {
 
   onAppState(s: AppState): void {
     this.system.setPaused(s.kind === "paused");
+    if (s.kind !== "menu" && s.kind !== "lobby") this.idleToken++; // a load or race owns the main thread: the idle render stops
     switch (s.kind) {
       case "menu":
       case "lobby":
@@ -214,6 +226,68 @@ export class AppAudio {
     }
   }
 
+  // ------------------------------------------------------------------ menu-idle cue prerender
+
+  /**
+   * Renders the race cues of every map while the menu sits idle (App calls it ~2 s after entering the menu or lobby): the
+   * first map's list first, then the others'. Cached per AudioContext, so `RaceAudio.prepare` finds them done and only
+   * renders what is missing. Slices of ~8 ms with a gap (the backdrop keeps animating). Cues over ~30 ms (`SLOW_CUES`)
+   * come last and only once the menu has been open for 5 s and the user has not touched it for 1 s. Stops at the next
+   * check when a load starts (`onAppState`); calling it again resumes (finished cues are skipped).
+   */
+  startIdlePrerender(firstMapId: string, maps: readonly MapDefinition[]): void {
+    if (this.idleRunning) return;
+    this.idleRunning = true;
+    this.idleSince = performance.now();
+    this.lastInput = this.idleSince;
+    if (!this.idleListening && typeof window !== "undefined") {
+      this.idleListening = true;
+      const mark = (): void => {
+        this.lastInput = performance.now();
+      };
+      const evs = ["pointermove", "pointerdown", "keydown", "wheel"];
+      for (const e of evs) window.addEventListener(e, mark, { passive: true });
+      this.offs.push(() => evs.forEach((e) => window.removeEventListener(e, mark)));
+    }
+    const token = ++this.idleToken;
+    const stop = (): boolean => this.idleToken !== token;
+    const ordered = [...maps].sort((a, b) => (a.id === firstMapId ? -1 : b.id === firstMapId ? 1 : 0));
+    const fast: SfxCueId[] = [];
+    const slow: SfxCueId[] = [];
+    const seen = new Set<SfxCueId>();
+    for (const m of ordered) {
+      for (const id of raceCueList(raceCueMapOf(m))) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        (SLOW_CUES.has(id) ? slow : fast).push(id);
+      }
+    }
+    void (async () => {
+      try {
+        await this.uiPlayer.preload(fast, { sliceMs: 8, gapMs: 8, shouldStop: stop });
+        // the slow ones: wait for a quiet menu
+        while (!stop() && slow.length > 0) {
+          const t = performance.now();
+          if (t - this.idleSince >= 5000 && t - this.lastInput >= 1000) {
+            let interrupted = false;
+            await this.uiPlayer.preload(slow, {
+              sliceMs: 8,
+              gapMs: 8,
+              shouldStop: () => {
+                if (!stop() && performance.now() - this.lastInput < 1000) interrupted = true;
+                return stop() || interrupted;
+              },
+            });
+            if (!interrupted) break; // all rendered (or stopped by a load)
+          }
+          await new Promise<void>((r) => setTimeout(r, 500));
+        }
+      } finally {
+        this.idleRunning = false;
+      }
+    })();
+  }
+
   // ------------------------------------------------------------------ garage engine
 
   /** Starts (or retargets) the garage's idling engine of `classId`, with a rev blip on a change; null stops it. */
@@ -241,7 +315,17 @@ export class AppAudio {
       const blip = now < this.garageBlipUntil;
       const target = blip ? gb.idleRpm + (gb.redlineRpm - gb.idleRpm) * 0.5 : gb.idleRpm;
       this.garageRpm += (target - this.garageRpm) * (1 - Math.exp(-(blip ? 9 : 5) * dt));
-      voice.update({ rpm: this.garageRpm, load: blip ? 0.8 : 0.05, throttle: blip ? 0.8 : 0, shifting: false, shiftDir: 0, shiftSeq: 0, onLimiter: false, damage: 0, running: true });
+      voice.update({
+        rpm: this.garageRpm,
+        load: blip ? 0.8 : 0.05,
+        throttle: blip ? 0.8 : 0,
+        shifting: false,
+        shiftDir: 0,
+        shiftSeq: 0,
+        onLimiter: false,
+        damage: 0,
+        running: true,
+      });
     }, 33);
   }
 
@@ -268,13 +352,18 @@ export class AppAudio {
       engineVoices: this.live.engineVoices,
       raceViews: this.live.raceViews,
       muted: this.muted,
-      music: { playing: this.musicPlayer?.playing ?? null, cachedMB: Math.round(((this.musicPlayer?.cachedBytes() ?? 0) / 1048576) * 10) / 10, want: this.want },
+      music: {
+        playing: this.musicPlayer?.playing ?? null,
+        cachedMB: Math.round(((this.musicPlayer?.cachedBytes() ?? 0) / 1048576) * 10) / 10,
+        want: this.want,
+      },
     };
   }
 
   dispose(): void {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+    this.idleToken++;
     this.stopGarage();
     this.abort?.abort();
     this.musicPlayer?.dispose();

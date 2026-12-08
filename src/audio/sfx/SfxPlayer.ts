@@ -119,7 +119,15 @@ export class SfxPlayer {
    */
   async preload(
     ids?: readonly SfxCueId[],
-    opts: { sliceMs?: number; includeHeavy?: boolean; onProgress?: (fraction: number) => void } = {},
+    opts: {
+      sliceMs?: number;
+      includeHeavy?: boolean;
+      onProgress?: (fraction: number) => void;
+      /** Checked before every buffer: true ends the preload early (the menu's idle render pauses when a load starts). */
+      shouldStop?: () => boolean;
+      /** Pause between slices in ms instead of a bare yield (idle rendering leaves the frames room). */
+      gapMs?: number;
+    } = {},
   ): Promise<{ rendered: number; ms: number }> {
     const ctx = this.system.context;
     const cache = cacheFor(ctx);
@@ -137,9 +145,15 @@ export class SfxPlayer {
         done++;
         const key = `${id}#${v}`;
         if (cache.has(key) || this.disposed) continue;
+        if (opts.shouldStop?.()) return { rendered, ms };
         if (performance.now() - t0 > sliceMs) {
-          await yieldToMain();
+          if (opts.gapMs) await new Promise<void>((r) => setTimeout(r, opts.gapMs));
+          else await yieldToMain();
           t0 = performance.now();
+          if (cache.has(key) || this.disposed || opts.shouldStop?.()) {
+            if (cache.has(key)) continue; // another preload rendered it meanwhile
+            return { rendered, ms };
+          }
         }
         const r0 = performance.now();
         const chans = CUES[id].heavy ? await renderCueAsync(id, v, yieldFn) : renderCue(id, v);

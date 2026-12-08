@@ -46,6 +46,36 @@ const TERRAIN_ROLL: Record<RaceCueMap["terrain"], SfxCueId> = {
 };
 const ALL_ROLLS: readonly SfxCueId[] = ["rollGrass", "rollGravel", "rollConcrete", "rollSnow"];
 
+/** The map facts `raceCueList` needs (RaceAudio asks the same of the live map; AppAudio's idle render of every menu map). */
+export function raceCueMapOf(map: {
+  terrain: { surface: RaceCueMap["terrain"]; frozen?: unknown };
+  surfaces?: readonly { kind: string }[];
+}): RaceCueMap {
+  return {
+    terrain: map.terrain.surface,
+    frozen: !!map.terrain.frozen,
+    iceLane: !!map.surfaces?.some((r) => r.kind === "ice"),
+  };
+}
+
+/**
+ * Cues that cost over ~30 ms per variant to render (measured in Node: explosions, the squeal, ice cracks, the finish
+ * fanfare). The idle render leaves them to the end, until the user has stopped touching the menu.
+ */
+export const SLOW_CUES: ReadonlySet<SfxCueId> = new Set<SfxCueId>([
+  "tyreSqueal",
+  "iceCrack",
+  "iceRefreeze",
+  "sunk",
+  "raceFinish",
+  "explosionSmall",
+  "explosionMedium",
+  "explosionBig",
+  "explosionSmallFar",
+  "explosionMediumFar",
+  "explosionBigFar",
+]);
+
 export function raceCueList(m: RaceCueMap): SfxCueId[] {
   const out: SfxCueId[] = [];
   for (const id of Object.keys(CUES) as SfxCueId[]) {
