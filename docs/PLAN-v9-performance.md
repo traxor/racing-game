@@ -328,6 +328,14 @@ It is a governor in `app/RenderScale.ts`:
 - It never touches scenery or anything the sim sees. It is purely visual and needs no `sim` change.
 - HUD readout in `?netstats`-style debug.
 
+**As built:** pure governor `app/dynamicResolution.ts` (median of 30 frames, down at >= 1.15x vsync interval at most
+every 0.5 s, up after 3 s of headroom, 3 s block after a step down, 2 s warm-up, paused/hidden frames ignored), fed by
+`App.frameBody` with the `FrameClock` period as the budget. Presented frames can never be shorter than the vsync
+interval, so the app sets `upRatio` 1.05 ("holding vsync" counts as headroom) and a failed step up doubles the next
+wait (3 s up to 24 s). Applied by `RaceSession.setDynamicScale` through `applyRenderScale` (with FSR the factor scales
+the canvas under the FSR pipeline). `?off=dynres`; `__game.dynRes()`; no HUD readout. `FrameClock` now keeps a sorted
+window (no per-frame allocation).
+
 ### WP6: Per-tick and per-frame allocations (steady GC pressure)
 
 Low impact each, but together they cause GC pauses during long races:

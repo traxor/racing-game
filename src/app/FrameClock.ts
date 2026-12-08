@@ -15,21 +15,25 @@ const MIN_DT = 0.004;
 const MAX_DT = 0.05;
 
 export class FrameClock {
-  private samples: number[] = [];
+  // Window of the last WINDOW samples: `ring` in arrival order (to know which one leaves), `sorted` ascending
+  // (maintained by insertion / removal, so no per-frame allocation or sort).
+  private readonly ring = new Float64Array(WINDOW);
+  private readonly sorted = new Float64Array(WINDOW);
+  private count = 0;
+  private head = 0;
   private debt = 0;
   private period = 0;
 
   /** Smoothed frame time in seconds for a raw frame time in seconds. Always > 0. */
   next(rawDt: number): number {
     if (rawDt >= MIN_DT && rawDt <= MAX_DT) {
-      this.samples.push(rawDt);
-      if (this.samples.length > WINDOW) this.samples.shift();
+      this.addSample(rawDt);
     }
-    if (this.samples.length < MIN_SAMPLES) return Math.max(rawDt, 1e-6);
-    const sorted = [...this.samples].sort((a, b) => a - b);
-    const low = sorted[Math.floor(sorted.length * 0.1)]!;
+    if (this.count < MIN_SAMPLES) return Math.max(rawDt, 1e-6);
+    const sorted = this.sorted;
+    const low = sorted[Math.floor(this.count * 0.1)]!;
     let n = 0;
-    while (n < sorted.length && sorted[n]! < low * 1.5) n++;
+    while (n < this.count && sorted[n]! < low * 1.5) n++;
     const median = sorted[n >> 1]!; // median of the low cluster = one refresh interval
     // Low-pass the estimate so its own sampling noise does not leak into the output.
     this.period =
@@ -56,8 +60,40 @@ export class FrameClock {
     return Math.max(out, 1e-6);
   }
 
+  /** The estimated display refresh interval in seconds (0 until enough samples). */
+  get refreshPeriod(): number {
+    return this.period;
+  }
+
+  private addSample(v: number): void {
+    const sorted = this.sorted;
+    if (this.count === WINDOW) {
+      // drop the oldest sample from the sorted copy
+      const old = this.ring[this.head]!;
+      let lo = 0;
+      let hi = this.count - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (sorted[mid]! < old) lo = mid + 1;
+        else hi = mid;
+      }
+      sorted.copyWithin(lo, lo + 1, this.count);
+      this.count--;
+    }
+    this.ring[this.head] = v;
+    this.head = (this.head + 1) % WINDOW;
+    let i = this.count;
+    while (i > 0 && sorted[i - 1]! > v) {
+      sorted[i] = sorted[i - 1]!;
+      i--;
+    }
+    sorted[i] = v;
+    this.count++;
+  }
+
   reset(): void {
-    this.samples.length = 0;
+    this.count = 0;
+    this.head = 0;
     this.debt = 0;
     this.period = 0;
   }

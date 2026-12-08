@@ -45,6 +45,9 @@ export interface GraphicsConfig {
   drawDistance: number;
   /** Hardware scaling: 1 = native, 0.5 = half resolution (upscaled with FSR1 below 1). */
   renderScale: number;
+  /** Dynamic resolution: a governor lowers the render scale (down to 0.7x of it) while frames miss vsync and
+   *  restores it with headroom (app/dynamicResolution.ts). Live toggle, purely visual. */
+  dynamicResolution: boolean;
   /** Texture filtering (anisotropy) and generated atlas resolution. */
   textureQuality: TextureQuality;
   /** Night maps only (theme.night): real spot lights for the headlights of the cars nearest the camera, 0..4 (the
@@ -62,22 +65,22 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
   low: {
     preset: "low", shadows: "low", antiAliasing: "fxaa", ssao: false, reflections: "low", waterQuality: "low",
     bloom: false, motionBlur: false, lightShafts: false, atmosphere: false, gpuParticles: false, skidMarks: false,
-    foliageDensity: 0.35, grassDensity: 0, drawDistance: 0.6, renderScale: 0.7, textureQuality: "low", nightCarLights: 0, snowfall: "low", snowCover: false, post: true,
+    foliageDensity: 0.35, grassDensity: 0, drawDistance: 0.6, renderScale: 0.7, dynamicResolution: true, textureQuality: "low", nightCarLights: 0, snowfall: "low", snowCover: false, post: true,
   },
   medium: {
     preset: "medium", shadows: "medium", antiAliasing: "fxaa", ssao: false, reflections: "medium", waterQuality: "low",
     bloom: true, motionBlur: false, lightShafts: false, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 0.7, grassDensity: 0.5, drawDistance: 0.85, renderScale: 1, textureQuality: "high", nightCarLights: 2, snowfall: "high", snowCover: true, post: true,
+    foliageDensity: 0.7, grassDensity: 0.5, drawDistance: 0.85, renderScale: 1, dynamicResolution: true, textureQuality: "high", nightCarLights: 2, snowfall: "high", snowCover: true, post: true,
   },
   high: {
     preset: "high", shadows: "high", antiAliasing: "taa", ssao: true, reflections: "medium", waterQuality: "high",
     bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 1, grassDensity: 1, drawDistance: 1, renderScale: 1, textureQuality: "high", nightCarLights: 3, snowfall: "high", snowCover: true, post: true,
+    foliageDensity: 1, grassDensity: 1, drawDistance: 1, renderScale: 1, dynamicResolution: false, textureQuality: "high", nightCarLights: 3, snowfall: "high", snowCover: true, post: true,
   },
   ultra: {
     preset: "ultra", shadows: "ultra", antiAliasing: "taa", ssao: true, reflections: "high", waterQuality: "high",
     bloom: true, motionBlur: true, lightShafts: true, atmosphere: true, gpuParticles: true, skidMarks: true,
-    foliageDensity: 1.4, grassDensity: 1.4, drawDistance: 1.3, renderScale: 1, textureQuality: "high", nightCarLights: 3, snowfall: "high", snowCover: true, post: true,
+    foliageDensity: 1.4, grassDensity: 1.4, drawDistance: 1.3, renderScale: 1, dynamicResolution: false, textureQuality: "high", nightCarLights: 3, snowfall: "high", snowCover: true, post: true,
   },
 };
 
@@ -154,6 +157,7 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
     else if (key === "textureQuality" || key === "textures") out.textureQuality = "low";
     else if (key === "renderScale" || key === "fsr") out.renderScale = 1;
     else if (key === "nightCarLights" || key === "carLights") out.nightCarLights = 0;
+    else if (key === "dynres") out.dynamicResolution = false;
     else if (key === "snow" || key === "snowfall") out.snowfall = "off";
     else if (key in out && typeof (out as unknown as Record<string, unknown>)[key] === "boolean") {
       (out as unknown as Record<string, boolean>)[key] = false;

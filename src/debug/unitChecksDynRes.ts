@@ -1,0 +1,117 @@
+// Unit checks for the dynamic resolution governor (app/dynamicResolution.ts) and the FrameClock median.
+import { DynamicResolution, effectiveRenderScale } from "../app/dynamicResolution";
+import { FrameClock } from "../app/FrameClock";
+import type { UnitSuite } from "./unitChecks";
+import type { UnitRecorder } from "./unitRecorder";
+
+const B = 1 / 60;
+
+function feed(g: DynamicResolution, frameS: number, seconds: number, budget = B): void {
+  const n = Math.round(seconds / frameS);
+  for (let i = 0; i < n; i++) g.update(frameS, budget);
+}
+
+function governorChecks(r: UnitRecorder): void {
+  // sustained load: steps down every >= 0.5 s once the window refills, never below minScale
+  const g = new DynamicResolution();
+  feed(g, B, 1.9);
+  r.eq("warm-up: nothing in the first 2 s", g.scale, 1);
+  feed(g, B * 1.5, 2.2);
+  r.ok("sustained load steps down", g.scale < 1, String(g.scale), "< 1");
+  feed(g, B * 1.5, 30);
+  r.near("clamped at minScale", g.scale, 0.7, 1e-9);
+  r.near("effective scale never below the floor", effectiveRenderScale(0.6, g.scale, 0.5), 0.5, 1e-9);
+  r.near("effective scale = renderScale x factor", effectiveRenderScale(1, 0.85, 0.5), 0.85, 1e-9);
+
+  // step spacing: at most one step per 0.5 s of governor time
+  const h = new DynamicResolution();
+  feed(h, B, 2);
+  const t0 = h.time;
+  let steps = 0;
+  let prev = h.scale;
+  for (let i = 0; i < 300; i++) {
+    h.update(B * 1.5, B);
+    if (h.scale !== prev) steps++;
+    prev = h.scale;
+  }
+  const maxSteps = Math.ceil((h.time - t0) / 0.5);
+  r.ok("steps are rate limited (<= 1 per 0.5 s)", steps <= maxSteps, String(steps), `<= ${maxSteps}`);
+
+  // a single spike (or a few) does not move the median
+  const s = new DynamicResolution();
+  feed(s, B, 3);
+  for (let i = 0; i < 200; i++) s.update(i % 20 === 0 ? 0.05 : B, B);
+  r.eq("isolated spikes: no step", s.scale, 1);
+
+  // step up after 3 s of headroom, not before
+  const u = new DynamicResolution();
+  feed(u, B, 2);
+  feed(u, B * 1.5, 1.5);
+  const low = u.scale;
+  r.ok("down first", low < 1);
+  feed(u, B * 0.7, 2.5);
+  r.eq("2.5 s of headroom: still down", u.scale, low);
+  feed(u, B * 0.7, 1.5);
+  r.ok("3+ s of headroom: stepped up", u.scale > low, String(u.scale), `> ${low}`);
+
+  // hysteresis: right after a step down, headroom cannot raise it inside the 3 s block
+  const v = new DynamicResolution({ upAfterS: 0.1 });
+  feed(v, B, 2);
+  feed(v, B * 1.5, 1.2);
+  const afterDown = v.scale;
+  feed(v, B * 0.7, 1.0);
+  r.ok(
+    "block after a step down: headroom does not step up inside 3 s",
+    v.scale <= afterDown,
+    String(v.scale),
+    `<= ${afterDown}`,
+  );
+
+  // vsync-probe mode (upRatio 1.05): holding the interval steps up
+  const p = new DynamicResolution({ upRatio: 1.05 });
+  feed(p, B, 2);
+  feed(p, B * 1.5, 1.5);
+  const pl = p.scale;
+  feed(p, B, 3.6);
+  r.ok("probe: frames at the vsync interval step up", p.scale > pl, String(p.scale), `> ${pl}`);
+
+  // paused / hidden frames are ignored
+  const q = new DynamicResolution();
+  for (let i = 0; i < 1000; i++) q.update(B * 3, B, false);
+  r.eq("inactive frames ignored", q.scale, 1);
+  r.eq("inactive frames add no time", q.time, 0);
+}
+
+function frameClockChecks(r: UnitRecorder): void {
+  // the sorted-ring median must equal the old copy-and-sort one
+  const clock = new FrameClock();
+  const ref: number[] = [];
+  let seed = 12345;
+  const rnd = (): number => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  let period = 0;
+  let ok = true;
+  for (let i = 0; i < 600; i++) {
+    const k = rnd() < 0.2 ? 2 : 1;
+    const raw = 0.01 * k + (rnd() - 0.5) * 0.001;
+    clock.next(raw);
+    ref.push(raw);
+    if (ref.length > 60) ref.shift();
+    if (ref.length >= 5) {
+      const sorted = [...ref].sort((a, b) => a - b);
+      const low = sorted[Math.floor(sorted.length * 0.1)]!;
+      let n = 0;
+      while (n < sorted.length && sorted[n]! < low * 1.5) n++;
+      const median = sorted[n >> 1]!;
+      period = period === 0 || Math.abs(median - period) > 0.2 * period ? median : period + (median - period) * 0.01;
+      if (Math.abs(clock.refreshPeriod - period) > 1e-12) ok = false;
+    }
+  }
+  r.ok("FrameClock: sorted-ring median matches copy-and-sort", ok);
+}
+
+export function dynResSuites(): UnitSuite[] {
+  return [
+    { name: "unit: dynamic resolution governor", run: governorChecks },
+    { name: "unit: FrameClock sorted median", run: frameClockChecks },
+  ];
+}
