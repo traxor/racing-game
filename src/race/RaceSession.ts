@@ -1830,6 +1830,7 @@ export class RaceSession implements GameContext {
       racers: this.racers,
       viewCar: this.viewCar!,
       replica,
+      track: this.track,
       boostPads: this.track.boostPadSpots.map((p) => ({ x: p.position.x, z: p.position.z })),
       waypoints: this.track.waypoints,
       heightAt: (x, z) => this.track.heightAt(x, z),
