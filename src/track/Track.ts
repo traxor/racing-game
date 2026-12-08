@@ -471,6 +471,19 @@ export class Track implements TrackLayout {
     return this.iceSheet !== null && iceSheetCovers(this.iceSheet, x, z);
   }
 
+  /** (x, z) is on the ploughed ice lane (within the half-width of a road frame whose lap distance is in an "ice" surface range). */
+  onIceLane(x: number, z: number): boolean {
+    if (this.surfaces.length === 0) return false;
+    const sp = this.spline;
+    const n = sp.roadHits(x, z, sp.maxHalfWidth, this.hits);
+    for (let q = 0; q < n; q++) {
+      const h = this.hits[q]!;
+      if (Math.abs(h.lateral) > h.hw) continue;
+      if (surfaceAtDistance(this.surfaces, h.s, this.length) === "ice") return true;
+    }
+    return false;
+  }
+
   /** True when the road point (lap distance s, lateral) lies in a drawbridge deck gap (no deck: heightAt skips it). */
   inGap(s: number, lateral: number): boolean {
     for (const g of this.rampGaps) if (inRampGap(g, s, lateral, this.length)) return true;

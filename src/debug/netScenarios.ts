@@ -5,6 +5,7 @@
 import "../babylonSideEffects";
 import { BOT_DIFFICULTIES, isBotDifficulty } from "../ai/types";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
 import { MAX_PLAYERS, PROTOCOL_VERSION } from "../net/protocol";
@@ -1187,6 +1188,49 @@ const botRace: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ breakable ice (protocol v7)
+
+/** A missile hole on Frostline Pass's ice lane under a parked car: holes ride in every snapshot (both clients see the same
+ *  tuple, so a late reader sees it too), iceCrack / iceOpen / sunk events arrive (sunk credits the hole's owner), the car is
+ *  wrecked and the hole freezes shut, the hole count drops back to scars. The race runs on the real server. */
+const iceHoles: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    await startRace(a, [a, b], "frostline-pass", 1);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 0.5, 15000, "racing");
+    const session = rig.server.game.currentRace!.session;
+    const map = getMap("frostline-pass")!;
+    const lane = map.surfaces!.find((s) => s.kind === "ice")!;
+    const spot = session.track.spotAt(lane.from + 340, 0);
+    c.check("no holes before the blast", a.lastSnap!.holes.length === 0, `${a.lastSnap!.holes.length}`);
+    session.debug.teleportCar(0, spot.position.x, spot.position.z, spot.heading, 0);
+    await sleep(300);
+    const y = session.track.heightAt(spot.position.x, spot.position.z);
+    session.breakIce(new Vector3(spot.position.x, y + 0.3, spot.position.z), "missile", 1);
+    await sleep(250);
+    const server = session.iceHoles!.list;
+    c.check("the server made one hole", server.length === 1, `${server.length}`);
+    await until(() => a.lastSnap!.holes.length === 1 && b.lastSnap!.holes.length === 1, 3000, "hole in the snapshots");
+    const want = server[0]!;
+    const same = (h: number[] | undefined): boolean =>
+      !!h && h[0] === want.id && h[1] === want.x && h[2] === want.z && h[3] === want.r0 && h[4] === want.born && h[5] === want.freezeS && h[6] === want.owner && h[7] === want.ff;
+    c.check("both clients carry the server's tuple (id x z r0 born freezeS owner ff)", same(a.lastSnap!.holes[0]) && same(b.lastSnap!.holes[0]), JSON.stringify(a.lastSnap!.holes[0]));
+    await until(() => a.iceEvents.some((e) => e.type === "sunk"), 5000, "sunk event");
+    const types = a.iceEvents.map((e) => e.type);
+    c.check("iceCrack, iceOpen and sunk events arrived, in order", types.indexOf("iceCrack") >= 0 && types.indexOf("iceCrack") < types.indexOf("iceOpen") && types.indexOf("iceOpen") < types.indexOf("sunk"), types.join(","));
+    const sunk = a.iceEvents.find((e) => e.type === "sunk");
+    c.check("the sunk event names the car and credits the hole owner (Bob = racer 1)", !!sunk && sunk.type === "sunk" && sunk.car === 0 && sunk.by === 1, JSON.stringify(sunk));
+    await until(() => (a.lastSnap!.cars[0]!.f & 8) !== 0, 4000, "wrecked flag");
+    c.check("the sunk car is wrecked on the clients", (a.lastSnap!.cars[0]!.f & 8) !== 0, `flags ${a.lastSnap!.cars[0]!.f}`);
+    c.check("... drowned, on the server", session.racers[0]!.wreckCause === "drowned", `${session.racers[0]!.wreckCause}`);
+    c.range("freeze time of the hole (s)", want.freezeS, 5, 10);
+    // the hole stays in the snapshots while live and scars after (bounded)
+    c.check("the snapshot hole list stays bounded", a.lastSnap!.holes.length <= 16, `${a.lastSnap!.holes.length}`);
+    rig.server.game.abortRace();
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   authoritativeReplay,
   lossyLink,
@@ -1197,6 +1241,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   mixedClasses,
   botSeats,
   botRace,
+  iceHoles,
 };
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */

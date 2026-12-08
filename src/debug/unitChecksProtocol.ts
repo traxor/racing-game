@@ -1288,10 +1288,11 @@ function snap(tick: number, cars: NetCar[], clock: Partial<NetSnapshot["clock"]>
     repairs: [],
     projectiles: [],
     hazards: [],
+    holes: [],
     events: [],
   };
 }
-const out = (): NetCar => car(0);
+const out =(): NetCar => car(0);
 
 export function interpolatorSuite(r: UnitRecorder): void {
   const s0 = snap(10, [car(0)]);

@@ -4,6 +4,7 @@
 // zones they struck; the parts drive the handling (handlingMods) and the HUD diagram. A destroyed engine also wrecks.
 import { TUNING } from "../config/tuning";
 import type { HealthState } from "./CarState";
+import type { IceHoleQuery, IceHoles } from "../race/IceHoles";
 
 /** What a car needs from the world: the map's water level and the ground height under a point. */
 export interface CarEnvironment {
@@ -13,6 +14,14 @@ export interface CarEnvironment {
   surface?: string;
   /** Ground height at (x, z). `nearY` picks the surface nearest to that height on a crossover. */
   groundHeight(x: number, z: number, nearY?: number): number;
+  /** Frozen-lake maps: the session's ice holes (docs/PLAN-v8-snow.md WP2b). Absent: nothing here ever breaks. */
+  ice?: {
+    holes: IceHoles;
+    /** The sim tick the car is in (fractional on a replica). */
+    tick(): number;
+    /** The wheel rays' view of the holes. */
+    query: IceHoleQuery;
+  };
 }
 
 /**

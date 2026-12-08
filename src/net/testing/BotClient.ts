@@ -9,7 +9,7 @@ import type { LinkSpec, NetProbe } from "../../sandbox/scenario";
 import type { InputState } from "../../types";
 import { bracketSnapshots, blendCar } from "../Interpolator";
 import { CAR_FLAG_FIRING, INPUT_REDUNDANCY, PROTOCOL_VERSION, SNAPSHOT_EVERY, TICK_RATE, encode } from "../protocol";
-import type { ClientMessage, ErrorCode, NetCar, NetRacer, NetSnapshot, ServerMessage } from "../protocol";
+import type { ClientMessage, ErrorCode, NetCar, NetEvent, NetRacer, NetSnapshot, ServerMessage } from "../protocol";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { InterpDelay } from "../InterpDelay";
 import { BotAutopilot } from "./BotAutopilot";
@@ -67,6 +67,8 @@ export class BotClient {
   explosions = 0;
   /** Events received by type (bulletHit: rounds). */
   readonly eventCounts: Record<string, number> = {};
+  /** The ice events (iceCrack, iceOpen, sunk, iceRim) received, in order, with their payload (netsim checks). */
+  readonly iceEvents: NetEvent[] = [];
   private readonly barrierStart = new Map<number, [number, number]>();
   private barrierMove = 0;
   /** Called for every parsed server message (after the built-in handling). */
@@ -367,6 +369,7 @@ export class BotClient {
         this.lastSnap = m;
         for (const e of m.events) {
           if (e.type === "explosion") this.explosions++;
+          if (e.type === "iceCrack" || e.type === "iceOpen" || e.type === "sunk" || e.type === "iceRim") this.iceEvents.push(e);
           this.eventCounts[e.type] = (this.eventCounts[e.type] ?? 0) + (e.type === "bulletHit" ? e.h.length : 1);
         }
         for (const h of m.hazards) {

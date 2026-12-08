@@ -1126,6 +1126,61 @@ export class Particles {
       };
   }
 
+  /** The ice breaking open (docs/PLAN-v8-snow.md WP2b): pale ice shards thrown up and a low puff of mist over a hole of `radius`. */
+  iceBurst(position: Vector3, radius: number): void {
+    const p = position.clone();
+    p.y += 0.15;
+    const r = Math.max(0.5, radius);
+    this.burst(
+      {
+        name: "iceShards",
+        texture: this.spark,
+        capacity: 60,
+        emitRate: 0,
+        life: [0.5, 1.1],
+        size: [0.1, 0.28],
+        power: [3, 7 + r],
+        additive: false,
+        gravity: new Vector3(0, -9, 0),
+        dir1: new Vector3(-1, 1.2, -1),
+        dir2: new Vector3(1, 2.6, 1),
+        box: [new Vector3(-r * 0.6, 0, -r * 0.6), new Vector3(r * 0.6, 0.1, r * 0.6)],
+        colors: [
+          [0, [0.8, 0.92, 1, 1]],
+          [1, [0.7, 0.85, 0.95, 0]],
+        ],
+      },
+      p,
+      Math.round(24 + 6 * r),
+    );
+    this.burst(
+      {
+        name: "iceMist",
+        texture: this.smoke,
+        capacity: 30,
+        emitRate: 0,
+        life: [1.2, 2.2],
+        size: [1.2, 2.4],
+        power: [0.6, 1.8],
+        additive: false,
+        gravity: new Vector3(0, 0.15, 0),
+        dir1: new Vector3(-1, 0.1, -1),
+        dir2: new Vector3(1, 0.5, 1),
+        box: [new Vector3(-r * 0.7, 0, -r * 0.7), new Vector3(r * 0.7, 0.2, r * 0.7)],
+        colors: [
+          [0, [0.82, 0.9, 0.96, 0.5]],
+          [1, [0.82, 0.9, 0.96, 0]],
+        ],
+        sizeGradient: [
+          [0, 0.7],
+          [1, 1.8],
+        ],
+      },
+      p,
+      Math.round(10 + 3 * r),
+    );
+  }
+
   /** Water spray at the surface point `position` (`power` ~ 1 for a car at 90 km/h). */
   splash(position: Vector3, power: number, count: number): void {
     this.burst(this.splashSpec(power), position.clone(), count);

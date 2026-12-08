@@ -306,6 +306,31 @@ Files: new `race/IceHoles.ts` (pure sim data, like `GroundHazards`), `weapons/bl
   open holes.
 - `perf:` 12 holes open with 8 cars on the lake stays inside the tick budget.
 
+### Status: done (WP2b)
+
+Code: `race/IceHoles.ts` (data, `holeRadius(h, tick)`, `stepIceSink`, `packIceHoles`), `RaceSession.breakIce` (called from
+`blast.detonate`), `Car.stepIce` (chassis ICE mask), `RaycastVehicle.castGround` (re-cast over a hole), `Barrier.sink`,
+`effects/IceHoleFx.ts`, shader holes in `TrackShadingPlugin` (uniform `trackHoles`, no varyings), `CarCamera.updateSunk`,
+protocol v7 (`holes` tuples, events `iceCrack` / `iceOpen` / `sunk` / `iceRim`). Checks: `unit:` ice hole suites
+(`unitChecksIceHoles.ts`), `ice: hole ...`, `weapons:ice...`, `ai:` hole and mine scenarios (all in
+`debug/iceHoleScenarios.ts`), `netsim iceHoles`, `perf: ice holes`.
+
+Measured: a parked car on a fresh missile hole is wrecked 1.6 s after the blast (crack 0.4 s + sink + `sinkWreckS`
+1.2 s); the skim threshold is about 65 km/h (`sunkDropM` 0.4 m below rest height; slower cars sink, faster skim);
+a car hit from behind at 100 km/h clears the hole's rim before it opens; 12 holes + 8 cars cost no measurable tick time
+(0.28 vs 0.30 ms). Freeze time: base 2.6 s per metre of radius, +- 1 s jitter, clamped to [5, 10] s; the hole holds
+full radius for the first 30 % of it, then closes as (1 - u)^2.
+
+AI: live holes are soft hazards like a slick (footprint r0 + 2.5 m, `HZ_HOLE`, never "missed"): bots take an early
+lateral offset and keep their speed (all difficulties pass a hole 130 m ahead at 104-106 km/h, hard/expert at 7+ m from
+its centre; in the ice S with the hole on the racing line hard/expert pass at 3.9-5 m); easy sees it late and may
+clip the rim. (A first version treated holes as hard obstacles like barriers; the follow cap then braked bots to 5 km/h
+because the lane change rate is slow once the bot is close.) A bot holding a mine waits
+for an ice lane that starts within 200 m (`deployIceWaitM`) and drops it a few metres inside it.
+
+Notes: the rim boom (`iceRim`) fires when a skimming car lands on the far rim at >= 1.5 m/s downward.
+The boost pad at lap distance lane.from + 340 hides a hole placed there (look only).
+
 ---
 
 ## 3. Tunnel geometry

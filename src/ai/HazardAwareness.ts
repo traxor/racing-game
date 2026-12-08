@@ -32,7 +32,16 @@ export class HazardAwareness {
    * Does the bot know the hazard `id` (dropped by `owner`) lying `ahead` m in front of it (negative = behind), at tick
    * `tick`? `delayTicks` = the bot's reaction time in ticks.
    */
-  knows(id: number, owner: number, ahead: number, tick: number, skill: BotSkill, delayTicks: number, dt: number): boolean {
+  knows(
+    id: number,
+    owner: number,
+    ahead: number,
+    tick: number,
+    skill: BotSkill,
+    delayTicks: number,
+    dt: number,
+    conspicuous = false,
+  ): boolean {
     const H = TUNING.ai.hazards;
     if (owner === this.selfIndex) return ahead > -H.passedM;
     if (ahead < -H.passedM) {
@@ -48,7 +57,8 @@ export class HazardAwareness {
       this.first.set(id, t0);
     }
     // a missed hazard is only noticed when it is nearly under the car
-    if (hash01(id, this.selfIndex) < lerp2(H.missChance, aggr)) return ahead <= H.closeNoticeM;
+    // (a conspicuous hazard, an open hole in the ice with its spray, is never missed: only seen late by an easy bot)
+    if (!conspicuous && hash01(id, this.selfIndex) < lerp2(H.missChance, aggr)) return ahead <= H.closeNoticeM;
     return tick - t0 >= delayTicks + Math.round(lerp2(H.extraDelayS, aggr) / dt);
   }
 

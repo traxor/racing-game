@@ -101,6 +101,8 @@ function carSnapshot(c: Car): CarSnapshot {
     damage: partsRecord(c.damage),
     topSpeedKmh: c.topSpeedKmh,
     waterDepth: c.waterDepth,
+    iceState: c.iceState,
+    wreckCause: c.wreckCause,
     carClass: c.spec.classId,
     maxHealth: c.spec.damage.maxHealth,
     effectiveHp: Math.round((c.spec.damage.maxHealth / c.spec.damage.armor) * 10) / 10,

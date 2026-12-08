@@ -42,6 +42,9 @@ export class Barrier {
   private readonly currRot = new Quaternion();
   private renderApplied = false;
   private visual: { dispose(): void } | null = null;
+  private readonly shape: PhysicsShapeBox;
+  /** Over an ice hole: it no longer collides with ICE, falls through the water and is removed once under the ice. */
+  sinking = false;
 
   constructor(
     scene: Scene,
@@ -64,6 +67,7 @@ export class Barrier {
     shape.filterMembershipMask = CollisionGroup.PROP;
     shape.filterCollideMask = GROUND_QUERY | CollisionGroup.WALL | CollisionGroup.CAR | CollisionGroup.PROP;
     this.body.shape = shape;
+    this.shape = shape;
     // NB: Havok multiplies the inertia given here by the mass: pass inertia per unit mass (a solid box)
     this.body.setMassProperties({
       mass: B.mass,
@@ -97,6 +101,16 @@ export class Barrier {
     this.currRot.copyFrom(q);
   }
 
+  /** An ice hole opened under the block (docs/PLAN-v8-snow.md WP2b): it stops colliding with ice and sinks. */
+  sink(): void {
+    if (this.sinking || this.done) return;
+    this.sinking = true;
+    this.shape.filterCollideMask = (GROUND_QUERY & ~CollisionGroup.ICE) | CollisionGroup.WALL | CollisionGroup.CAR | CollisionGroup.PROP;
+    // a resting block is asleep and neither a mask change nor an impulse wakes it: re-setting the motion type does
+    this.body.setMotionType(PhysicsMotionType.ANIMATED);
+    this.body.setMotionType(PhysicsMotionType.DYNAMIC);
+  }
+
   /** Before the physics step: ages the barrier. */
   update(dt: number): void {
     if (this.done) return;
@@ -113,6 +127,7 @@ export class Barrier {
     const B = TUNING.weapons.barrier;
     const p = this.position;
     const ground = this.track.heightAt(p.x, p.z, p.y);
+    if (this.sinking && p.y < ground - TUNING.ice.holes.propSunkM) this.done = true;
     if (this.ttl <= 0 || p.y < ground - B.minBelowGroundM || this.track.distanceToRoad(p.x, p.z) > B.maxOffRoadM || !Number.isFinite(p.y)) {
       this.done = true;
     }

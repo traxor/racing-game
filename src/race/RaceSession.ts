@@ -56,9 +56,12 @@ import type { Weapon } from "../weapons/Weapon";
 import { CheckpointGates } from "./CheckpointGates";
 import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
-import { HZ_BARRIER, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
+import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
 import type { HazardInput } from "../ai/Perception";
 import { GroundHazards } from "./GroundHazards";
+import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
+import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
+import { IceHoleFx } from "../effects/IceHoleFx";
 import type { HazardCar, HazardEvent } from "./GroundHazards";
 import { Barrier } from "../weapons/Barrier";
 import { dropPoint, mineBlast } from "../weapons/deploy";
@@ -72,7 +75,7 @@ import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
 import type { RaceCarState } from "./RaceManager";
-import type { NetCar, NetEvent, NetHazard, NetProjectile, NetSnapshot } from "../net/protocol";
+import type { NetCar, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource } from "../net/replica";
 import { TELEPORT_DISTANCE, blendCar, blendClock, blendHazards, blendProjectiles, bracketSnapshots } from "../net/Interpolator";
 import { homingOn, incomingSide, isHoming } from "../weapons/flares";
@@ -221,6 +224,18 @@ export class RaceSession implements GameContext {
   /** Rear deployables on the road: oil, spikes and mines as pure data; barriers as physics bodies (see race/GroundHazards.ts). */
   readonly hazards = new GroundHazards();
   private barriers: Barrier[] = [];
+  /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
+  readonly iceHoles: IceHoles | null;
+  /** Holes whose `iceOpen` event is still to come (offline / server). */
+  private iceOpening: IceHole[] = [];
+  /** Last seen phase per hole id: the "refreeze" cue fires once when a hole starts to freeze (offline and replica). */
+  private icePhases = new Map<number, IceHolePhase>();
+  /** Replica: the tick (fractional) the holes are displayed at. */
+  private iceDisplayTick = 0;
+  /** Cars sunk by each player's holes (index = car index), a kill-credit counter for the stats. */
+  readonly iceKills: number[] = [];
+  /** Browser: the ice holes' look (rims, chunks, spray, the shader data). */
+  private iceFx: IceHoleFx | null = null;
   private hazardCars: HazardCar[] = [];
   private readonly hazardEvents: HazardEvent[] = [];
   private hazardFx: HazardFx | null = null;
@@ -323,6 +338,7 @@ export class RaceSession implements GameContext {
     this.audioApp = opts.headless ? null : (opts.audio ?? null);
     this.loadProfiler = opts.headless ? null : (opts.profiler ?? null);
     this.replica = opts.replica ?? null;
+    this.iceHoles = opts.map.terrain.frozen ? new IceHoles(() => this.rngFn()) : null;
     if (opts.replica) {
       this.specs = [...opts.replica.racers]
         .sort((a, b) => a.index - b.index)
@@ -391,12 +407,18 @@ export class RaceSession implements GameContext {
     P?.end("track");
     await this.paintYield();
     P?.begin("cars");
+    if (!this.headless && this.iceHoles) this.iceFx = new IceHoleFx(scene, track, this.particles, this.map.terrain.frozen?.thickness ?? 0.3);
     if (!this.headless) this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
     const env: CarEnvironment = {
       waterLevel: this.map.terrain.waterLevel,
       surface: this.map.terrain.surface,
       groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
     };
+    const holes = this.iceHoles;
+    if (holes) {
+      const now = (): number => (this.replica ? this.iceDisplayTick : this.tickCount);
+      env.ice = { holes, tick: now, query: { active: () => holes.anyLive(now()), open: (x, z) => holes.inOpenHole(x, z, now()) } };
+    }
     // browser: one car per task (each is ~20 ms of mesh + body building), so the progress bar keeps painting
     for (let i = 0; i < this.specs.length; i++) {
       const spec = this.specs[i]!;
@@ -492,6 +514,7 @@ export class RaceSession implements GameContext {
       this.viewCar = this.racers[this.viewRacer ?? (local >= 0 ? local : 0)] ?? this.racers[0]!;
       if (local >= 0) this.input = new Input();
       this.chase = new CarCamera(scene, this.viewCar, g);
+      if (this.iceHoles) this.chase.groundAt = (x, z, y) => track.heightAt(x, z, y);
       if (this.track.tunnels.length > 0) this.chase.tunnel = new TunnelShape(this.track.spline, this.track.tunnels);
       scene.activeCamera = this.chase.camera;
       for (const c of this.cars) this.particles!.attachCar(c);
@@ -963,6 +986,91 @@ export class RaceSession implements GameContext {
     this.netEvents.push({ type: "deploy", tick: this.tickCount, car: ownerIdx, k: kind });
     this.deployFx(kind, p.x, p.y, p.z, owner);
   }
+  breakIce(at: Vector3, kind: IceBlastKind, owner: number): void {
+    const holes = this.iceHoles;
+    if (!holes) return;
+    const H = TUNING.ice.holes;
+    if (at.y - this.track.heightAt(at.x, at.z, at.y) > H.surfaceReach || !isIce(this.track, at.x, at.z)) return;
+    const hole = holes.spawn(at.x, at.z, kind, owner, this.tickCount);
+    if (hole.r0 > 0) {
+      this.hazards.removeInDisc(hole.x, hole.z, hole.r0);
+      this.iceOpening.push(hole);
+    }
+    const y = this.track.heightAt(at.x, at.z, at.y);
+    this.netEvents.push({ type: "iceCrack", tick: this.tickCount, id: hole.id, at: [round(at.x, 2), round(y, 2), round(at.z, 2)], r: hole.r0 });
+    this.iceCrackFx(hole.x, y, hole.z, hole.r0);
+  }
+  /** The crack of a new hole (presentation; also played on replicas from the `iceCrack` event). */
+  private iceCrackFx(x: number, y: number, z: number, r: number): void {
+    if (r > 0) this.audio?.onIceEvent("crack", x, y, z);
+  }
+  /** A hole opened: water, spray and mist (presentation; replicas play it from the `iceOpen` event). */
+  private iceOpenFx(h: IceHole): void {
+    const y = this.track.heightAt(h.x, h.z);
+    this.audio?.onIceEvent("open", h.x, y, h.z);
+    this.iceFx?.openBurst(h.x, y, h.z, h.r0);
+  }
+  /** A car went under the ice (presentation; replicas play it from the `sunk` event). */
+  private sunkFx(car: Car): void {
+    if (this.replica) car.iceState = "sunk"; // the replica's camera and water look follow it (the sim sets it itself)
+    const p = car.position;
+    const y = this.track.heightAt(p.x, p.z, p.y);
+    this.audio?.onIceEvent("sunk", p.x, y, p.z, car === this.viewCar);
+    if (car !== this.viewCar) this.audio?.onIceEvent("splash", p.x, y, p.z);
+    this.iceFx?.splash(p.x, y, p.z);
+  }
+  /** "refreeze" once per hole when it starts to freeze: scans the phases (offline: after each tick; replica: per snapshot). */
+  private scanIcePhases(tick: number): void {
+    const holes = this.iceHoles;
+    if (!holes) return;
+    for (const h of holes.list) {
+      if (h.r0 <= 0) continue;
+      const ph = holePhase(h, tick);
+      const was = this.icePhases.get(h.id);
+      if (was === ph) continue;
+      this.icePhases.set(h.id, ph);
+      if (ph === "freezing" && was !== undefined) this.audio?.onIceEvent("refreeze", h.x, this.track.heightAt(h.x, h.z), h.z);
+    }
+    if (this.icePhases.size > 64) {
+      const ids = new Set(holes.list.map((h) => h.id));
+      for (const id of this.icePhases.keys()) if (!ids.has(id)) this.icePhases.delete(id);
+    }
+  }
+  /** Ice after the physics step: the `iceOpen` events, sunk cars (events, kill credit), sinking props, the hole list's upkeep. */
+  private stepIce(): void {
+    const holes = this.iceHoles;
+    if (!holes) return;
+    const tick = this.tickCount;
+    const H = TUNING.ice.holes;
+    if (this.iceOpening.length > 0) {
+      let w = 0;
+      for (const h of this.iceOpening) {
+        if (holeAge(h, tick) >= H.crackS) {
+          if (holeLive(h, tick)) {
+            this.netEvents.push({ type: "iceOpen", tick, id: h.id });
+            this.iceOpenFx(h);
+          }
+        } else this.iceOpening[w++] = h;
+      }
+      this.iceOpening.length = w;
+    }
+    for (let i = 0; i < this.cars.length; i++) {
+      const car = this.cars[i]!;
+      if (car.justRim) {
+        car.justRim = false;
+        this.netEvents.push({ type: "iceRim", tick, car: i });
+        this.audio?.onIceEvent("rim", car.position.x, car.position.y, car.position.z, car === this.viewCar);
+      }
+      if (!car.justSunk) continue;
+      car.justSunk = false;
+      if (car.sunkBy >= 0 && car.sunkBy !== i) this.iceKills[car.sunkBy] = (this.iceKills[car.sunkBy] ?? 0) + 1;
+      this.netEvents.push({ type: "sunk", tick, car: i, by: car.sunkBy });
+      this.sunkFx(car);
+    }
+    for (const b of this.barriers) if (!b.sinking && holes.inOpenHole(b.position.x, b.position.z, tick)) b.sink();
+    holes.prune(tick);
+    this.scanIcePhases(tick);
+  }
   /** Puts a barrier block on the road at `pose` (the drop path of a Barrier item; scenarios place them with owner -1). */
   spawnBarrier(pose: { x: number; y: number; z: number; yaw: number }, owner = -1): Barrier {
     const mesh = this.headless ? undefined : buildBarrierMesh;
@@ -1095,6 +1203,7 @@ export class RaceSession implements GameContext {
     // 6. post
     for (const car of this.cars) car.postPhysics(dt);
     this.stepHazards(dt);
+    this.stepIce();
     this.drainShields();
     for (const car of this.cars) if (car.wreckOver(dt)) this.respawnWrecked(car);
     this.clock.advance(dt);
@@ -1150,7 +1259,7 @@ export class RaceSession implements GameContext {
         this.particles?.punctureBurst(new Vector3(c.x, c.y + 0.1, c.z));
         this.audio?.puncture(c);
       } else {
-        mineBlast(this, e.x, e.y, e.z, car);
+        mineBlast(this, e.x, e.y, e.z, car, e.owner);
       }
     }
   }
@@ -1215,6 +1324,25 @@ export class RaceSession implements GameContext {
       hz.vz = 0;
       hz.age = h.age;
       w.addHazard(hz, this.track);
+    }
+    if (this.iceHoles) {
+      // live holes (cracking, open, freezing) are hard obstacles with a safety margin
+      const tick = this.tickCount;
+      for (const h of this.iceHoles.list) {
+        if (!holeLive(h, tick)) continue;
+        hz.id = HOLE_HAZARD_ID + h.id;
+        hz.kind = HZ_HOLE;
+        hz.owner = h.owner;
+        hz.x = h.x;
+        hz.y = this.track.heightAt(h.x, h.z);
+        hz.z = h.z;
+        hz.yaw = 0;
+        hz.halfAlong = hz.halfAcross = h.r0 + TUNING.ai.hazards.holeMarginM;
+        hz.vx = 0;
+        hz.vz = 0;
+        hz.age = holeAge(h, tick);
+        w.addHazard(hz, this.track);
+      }
     }
     const B = TUNING.weapons.barrier;
     for (const b of this.barriers) {
@@ -1642,6 +1770,8 @@ export class RaceSession implements GameContext {
         q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)],
       });
     }
+    const holeList: NetHole[] = [];
+    if (this.iceHoles) for (const h of this.iceHoles.list) holeList.push([h.id, h.x, h.z, h.r0, h.born, h.freezeS, h.owner, h.ff]);
     if (this.bulletHits.length > 0) {
       this.netEvents.push({ type: "bulletHit", tick: this.tickCount, h: this.bulletHits });
       this.bulletHits = [];
@@ -1662,6 +1792,7 @@ export class RaceSession implements GameContext {
       repairs: this.repairKits.map((k) => k.active),
       projectiles,
       hazards,
+      holes: holeList,
       events,
     };
   }
@@ -1707,6 +1838,7 @@ export class RaceSession implements GameContext {
       this.processSnapshot(s);
       this.lastProcessedTick = s.tick;
     }
+    this.iceDisplayTick = renderTick;
     const br = bracketSnapshots(snaps, renderTick);
     if (!br) return;
 
@@ -1756,6 +1888,7 @@ export class RaceSession implements GameContext {
       this.missileVisuals.delete(id);
     }
     this.replicaHazards(blendHazards(br), dt);
+    this.scanIcePhases(this.iceDisplayTick);
     for (const p of this.pickups) p.animate(dt);
     for (const k of this.repairKits) k.animate(dt);
     for (const b of this.boostPads) b.update(dt);
@@ -1837,6 +1970,11 @@ export class RaceSession implements GameContext {
           finishTime: l.finishTime,
         });
     });
+    if (this.iceHoles) {
+      // `holes` is absent from a server that predates ice holes (protocol v7)
+      const list = (s.holes as NetHole[] | undefined) ?? [];
+      this.iceHoles.setAll(list.map(([id, x, z, r0, born, freezeS, owner, ff]) => ({ id, x, z, r0, born, freezeS, owner, ff })));
+    }
     s.pickups.forEach((active, i) => this.pickups[i]?.setActive(active));
     // `repairs` is absent from a server that predates repair kits
     (s.repairs as boolean[] | undefined)?.forEach((active, i) => this.repairKits[i]?.setActive(active));
@@ -1866,6 +2004,25 @@ export class RaceSession implements GameContext {
           this.particles.punctureBurst(new Vector3(c.x, c.y + 0.1, c.z));
         }
         if (car) this.audio?.puncture(car.wheelContact(e.wheel));
+        continue;
+      }
+      if (e.type === "iceCrack") {
+        this.iceCrackFx(e.at[0], e.at[1], e.at[2], e.r);
+        continue;
+      }
+      if (e.type === "iceOpen") {
+        const h = this.iceHoles?.list.find((x) => x.id === e.id);
+        if (h) this.iceOpenFx(h);
+        continue;
+      }
+      if (e.type === "sunk") {
+        const car = this.cars[e.car];
+        if (car) this.sunkFx(car);
+        continue;
+      }
+      if (e.type === "iceRim") {
+        const car = this.cars[e.car];
+        if (car) this.audio?.onIceEvent("rim", car.position.x, car.position.y, car.position.z);
         continue;
       }
       if (e.type === "shieldHit" || e.type === "shieldBreak") {
@@ -1935,6 +2092,10 @@ export class RaceSession implements GameContext {
       for (const b of this.barriers) b.applyRenderPose(alpha);
     }
     if (!this.replica) this.offlineHazards(dt);
+    if (this.iceFx && this.iceHoles) {
+      const t = this.replica ? this.iceDisplayTick : this.tickCount + (this.paused ? 0 : this.sim.alpha);
+      this.iceFx.sync(this.iceHoles.list, t, dt, this.chase?.camera.position ?? null);
+    }
 
     for (const car of this.cars) car.updateVisuals(dt);
     if (!this.cameraSnapped && !this.replica) {
@@ -2087,6 +2248,8 @@ export class RaceSession implements GameContext {
     this.barriers = [];
     this.hazardFx?.dispose();
     this.hazardFx = null;
+    this.iceFx?.dispose();
+    this.iceFx = null;
     this.skidMarks?.dispose();
     this.scenery?.dispose();
     this.trackDressing?.dispose();
@@ -2105,6 +2268,10 @@ export class RaceSession implements GameContext {
     for (const b of this.barriers) b.dispose();
     this.barriers = [];
     this.hazards.clear();
+    this.iceHoles?.clear();
+    this.iceOpening = [];
+    this.icePhases.clear();
+    this.iceKills.fill(0);
     this.traffic?.world.clearHazards();
     this.netEvents = [];
     if (this.withDummies)

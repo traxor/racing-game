@@ -425,6 +425,7 @@ export class ServerRace {
         repairs: world.repairs,
         projectiles: world.projectiles,
         hazards: world.hazards,
+        holes: world.holes,
         events: world.events,
       };
       if (hasRace) snap.race = race;

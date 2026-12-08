@@ -50,6 +50,7 @@ import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitCh
 import { citySuites } from "./unitChecksCity";
 import { snowSuites } from "./unitChecksSnow";
 import { iceSuites } from "./unitChecksIce";
+import { iceHoleSuites } from "./unitChecksIceHoles";
 import { tunnelSuites } from "./unitChecksTunnel";
 import { tunnelLightSuites } from "./unitChecksTunnelLight";
 import { weatherSuites } from "./unitChecksWeather";
@@ -975,6 +976,7 @@ export function unitSuites(): UnitSuite[] {
     ...citySuites(),
     ...snowSuites(),
     ...iceSuites(),
+    ...iceHoleSuites(),
     ...tunnelSuites(),
     ...tunnelLightSuites(),
     ...weatherSuites(),

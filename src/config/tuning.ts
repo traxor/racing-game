@@ -1017,6 +1017,7 @@ export const TUNING = {
       deployBarrierMinSpeedMs: 10, // m/s: the chaser's speed is taken as at least this for that time
       deployHoldCapS: 20, // s: a bot that is not the leader unloads a deployable at a racer within deployFarM after this long
       deployFarM: 70, // m
+      deployIceWaitM: 200, // m: a bot holding a mine waits for an ice lane that starts within this distance (a mine on ice makes a hole)
     },
     // What a bot has seen lying on the road (ai/HazardAwareness): it avoids the hazards it knows through the Tactics' avoid offset.
     hazards: {
@@ -1025,6 +1026,7 @@ export const TUNING = {
       missChance: [0.35, 0], // chance (a seeded hash of bot and hazard, no RNG) that a bot does not see a hazard before closeNoticeM, at aggression 0 and 1
       closeNoticeM: 8, // m: a hazard that was missed is seen at this distance (too late to steer round)
       passedM: 12, // m: a hazard this far behind is forgotten
+      holeMarginM: 2.5, // m: a live ice hole (cracking, open or freezing) is steered round with this much room beyond its radius
     },
     // Jump ramps (src/ai/Ramps.ts, docs/AI.md "Ramps"): the line and the traffic lanes keep clear of a ramp the line does
     // not go over; a bot that wants the air box may take the ramp on purpose.
@@ -1432,12 +1434,19 @@ export const TUNING = {
       crackS: 0.4, // s of cracking before the hole opens (the ice still holds)
       freezeMinS: 5, // s, a hole closes in [freezeMinS, freezeMaxS] ...
       freezeMaxS: 10,
-      freezePerRadius: 2.3, // ... base freeze seconds per metre of radius, plus jitter
+      freezePerRadius: 2.6, // ... base freeze seconds per metre of radius (missile ~9, mine ~8, dart 5 by the clamp), plus jitter
       freezeJitterS: 1, // +- s of seeded jitter
       sinkMargin: 0.3, // m: a car sinks when its centre is this far inside the current radius
       sinkWreckS: 1.2, // s after a car is sunk until it is wrecked ("drowned")
       maxHoles: 12, // open / freezing holes at once (also the shader uniform array size)
       fastCloseS: 1, // s: the oldest hole closes this fast when a new one exceeds maxHoles
+      openHoldFrac: 0.3, // share of freezeS the hole stays at full radius before it starts to freeze over
+      decalRadius: 1.1, // m: size of the crack decal a radius-0 blast (Hornet) leaves (look only)
+      scarS: 45, // s the dark scar of a closed hole stays on the ice (look only)
+      scarSlots: 4, // closed holes (the newest) the ice shaders keep drawing as scars
+      propSunkM: 0.6, // m: a barrier that fell this far below the ice is removed
+      rimMinDropMs: 1.5, // m/s: a skimming car that bangs onto the far rim this fast downward gets the rim boom
+      sunkDropM: 0.4, // m: a car whose root has dropped this far below its resting height on the ice is sunk (it cannot skim out any more)
     },
   },
 

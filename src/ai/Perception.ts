@@ -197,6 +197,9 @@ export const HZ_OIL = 0;
 export const HZ_SPIKES = 1;
 export const HZ_MINE = 2;
 export const HZ_BARRIER = 3;
+/** A live hole in the ice (race/IceHoles.ts): deadly, so a hard obstacle like a barrier. Ids are offset (HOLE_HAZARD_ID) so they never meet a hazard id. */
+export const HZ_HOLE = 4;
+export const HOLE_HAZARD_ID = 1_000_000;
 
 /** One hazard as the session hands it to `WorldView.addHazard` (world frame; the footprint is a rectangle in its own frame). */
 export interface HazardInput {

@@ -9,6 +9,7 @@ import { runAiScenarios } from "./aiScenarios";
 import { runCarScenarios } from "./carScenarios";
 import { runHandlingScenarios } from "./handlingScenarios";
 import { runIceScenarios } from "./iceScenarios";
+import { runIceHoleScenarios } from "./iceHoleScenarios";
 import { runRampScenarios } from "./rampScenarios";
 import { runStuckScenarios } from "./stuckScenarios";
 import { runTunnelScenarios } from "./tunnelScenarios";
@@ -61,6 +62,8 @@ export async function runHeadless(opts: {
   results.push(...(await runHandlingScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Frozen lake and ice lane of Frostline Pass ("ice:").
   results.push(...(await runIceScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
+  // Breakable ice: holes on the lane ("ice: hole").
+  results.push(...(await runIceHoleScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Ramps: every map ramp launched by every class ("ramps:").
   results.push(...(await runRampScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Stuck hint and manual reset ("stuck:").
