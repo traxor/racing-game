@@ -121,6 +121,44 @@ floor for everyone); then WP4 (equalise per map against the new floor); WP5 last
    budget when someone edits its data. Reuse `foliage-counts.ts` and `cityLayout.ts` logic.
 4. Record the baseline table (visible pane) in this doc before any change.
 
+**As built (WP0):**
+- `src/debug/perfCounters.ts`: `installPerfCounters(scene)` returns `{ reset, read, dispose }`. App starts it at
+  `raceReady` (offline and online) and drops it with the session. `__game.perfCounters()` reads (null before a race is
+  ready), `__game.perfCounters("reset")` restarts. It counts shader compiles (Babylon 9 has no engine effect observable,
+  so it wraps `engine.createEffect` and counts first sightings of an Effect; first 20 names kept), new materials / meshes
+  / textures (`scene.onNew*AddedObservable`), new particle systems (count diff per frame), audio cue renders
+  (`sfxStats.renders` in `SfxPlayer.buffer()`), long tasks (count, max, 10 longest with timestamps) and frame times
+  (worst, over 33 / 50 / 100 ms), `lightDirtyMarks` (wraps the prototype owning
+  `_markSubMeshesAsLightDirty`, restored on dispose) and `dirtyPrepares` (wraps every material prototype owning
+  `isReadyForSubMesh`, counts calls with `materialDefines._isDirty`, top 10 by material name + `_are*Dirty` flags),
+  both also per second (`lightDirtyPerSec`, `dirtyPreparesPerSec`; sweep columns "light-dirty/s" and
+  "dirty prepares/s"; target about 0 in steady driving). It sits on the App-level `GameWindowApi` like `loadProfile`, not on `DebugApi`.
+- `src/debug/perfSweep.ts`: `await __game.perfSweep({ maps?, seconds = 15, bots = 7, weapons = false })` on a visible
+  pane. Per map: `startRace` (3 laps, medium bots), wait for race + counters, `loadProfile`, reset counters,
+  `benchmark`, `passTimes(3)`, counters; with `weapons` it also gives the player every item and fires it, then reads the
+  counters again. It compares the `/assets/` URLs in the resource timings with `mapAssets` (misses = fetched but not in
+  the manifest; files already fetched before the load, e.g. by the idle prefetch, leave no entry, so run it after a
+  hard reload for a cold view). Returns `{ rows, markdown }` and logs the markdown with `console.info`. Pass groups are
+  summed by name: mirror = mirror|reflection|water, probe, shadow, atmo depth = depth maps.
+- `src/debug/budgetChecks.ts`: `budget: <map>` suites (registered in `unitChecks.ts`, so `npm run sim -- budget -v`
+  prints every number) and `unit: budget helpers`. Per map at medium and high it takes 12 camera points along the track
+  centre line and counts, with the real distance rules (`sceneryGroups` / `scenerySample`, additive exports at the end
+  of `Scenery.ts`; city chunks mirror `CityRender`'s 100 m cells and 800 m building range), the maximum over the points of:
+  scenery instances and draw groups drawn, city meshes and buildings in range, terrain triangles and shadow casters
+  (scenery casters drawn near within `casterRange`, plus buildings in range). No frustum model (every direction counts)
+  and no GLB-based placement filter, so these are upper bounds that compare maps with each other. Asserted against
+  `TUNING.perfBudget[preset]`, initially the max over maps x 1.05.
+
+  | Preset | Metric | Max over maps | Where |
+  |---|---|---|---|
+  | medium | scenery instances / groups | 8429 / 148 | Pinewood / Frostline |
+  | medium | city meshes / buildings | 109 / 559 | Skyline |
+  | medium | shadow casters | 1315 | Frostline |
+  | high | scenery instances / groups | 19284 / 187 | Pinewood / Frostline |
+  | high | city meshes / buildings | 114 / 586 | Skyline |
+  | high | shadow casters | 1857 | Frostline |
+  | both | terrain triangles | 500000 | Canal, Skyline |
+
 ### WP1: Load everything before `raceReady`
 
 1. **Warm-up templates for every effect that can appear in a race** (`RaceSession.warmUp` step 1):

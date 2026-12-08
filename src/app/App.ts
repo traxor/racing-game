@@ -4,6 +4,10 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { AppAudio, AppAudioStats } from "../audio/AppAudio";
 import { formatResults, runScenarios } from "../debug/scenarios";
 import { benchmark, passTimes } from "../debug/benchmark";
+import { installPerfCounters } from "../debug/perfCounters";
+import type { PerfCounterReport, PerfCounters } from "../debug/perfCounters";
+import { perfSweep } from "../debug/perfSweep";
+import type { PerfSweepOptions, PerfSweepResult } from "../debug/perfSweep";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
 import { DEFAULT_MAP_ID, MAPS, getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
@@ -138,6 +142,11 @@ export type GameWindowApi = Partial<DebugApi> & {
   prefetchStats?: () => PrefetchStats;
   /** Audio system counters (context state, voices, buffers, engine voices, music); null with ?off=audio. */
   audioStats?: () => AppAudioStats | null;
+  /** First-use counters since raceReady (shader compiles, new materials, cue renders, long tasks, frame outliers);
+   *  "reset" restarts them. null before a race is ready (src/debug/perfCounters.ts). */
+  perfCounters?: (action?: "reset") => PerfCounterReport | null;
+  /** Loads every map in turn and measures it: a table like docs/PLAN-v9-performance.md section 0 (src/debug/perfSweep.ts). */
+  perfSweep?: (opts?: PerfSweepOptions) => Promise<PerfSweepResult>;
 };
 
 const fallbackStore = memoryStore();
@@ -165,6 +174,8 @@ export class App {
   readonly audio: AppAudio | null;
   private readonly frameClock = new FrameClock();
   private _session: RaceSession | null = null;
+  /** Debug first-use counters of the current race, started at raceReady (window.__game.perfCounters). */
+  private perfCountersHook: PerfCounters | null = null;
   /** Phases, progress and long tasks of the latest race load (the loading screen listens via onLoadProgress). */
   readonly loadProfiler = new LoadProfiler();
   private readonly engine: AbstractEngine;
@@ -531,6 +542,7 @@ export class App {
     }
     this.wireWindow();
     this.dispatch({ type: "raceReady" });
+    this.startPerfCounters(session);
     void this.loadProfiler.finish(); // the next frames are recorded as the first race frames
   }
 
@@ -852,6 +864,7 @@ export class App {
       this.dispatch({ type: "raceReady" });
       net.ready();
     }
+    this.startPerfCounters(session);
     void this.loadProfiler.finish();
   }
 
@@ -905,7 +918,15 @@ export class App {
 
   // ------------------------------------------------------------------ session / debug
 
+  /** Debug: (re)starts the first-use counters on the session that just became ready. */
+  private startPerfCounters(session: RaceSession): void {
+    this.perfCountersHook?.dispose();
+    this.perfCountersHook = typeof window === "undefined" ? null : installPerfCounters(session.scene);
+  }
+
   private disposeSession(): void {
+    this.perfCountersHook?.dispose();
+    this.perfCountersHook = null;
     this.cancelGraphicsApply();
     this._sandbox?.dispose();
     this._sandbox = null;
@@ -923,6 +944,13 @@ export class App {
       loadProfile: (): LoadReport => this.loadProfiler.report(),
       loadProbe: (opts?: LoadProbeOptions): Promise<LoadProbeReport> => runLoadProbe(this, opts),
       prefetchStats: (): PrefetchStats => this.prefetcher.stats(),
+      perfCounters: (action?: "reset"): PerfCounterReport | null => {
+        const c = this.perfCountersHook;
+        if (!c) return null;
+        if (action === "reset") c.reset();
+        return c.read();
+      },
+      perfSweep: (opts?: PerfSweepOptions): Promise<PerfSweepResult> => perfSweep(this, opts),
       audioStats: (): AppAudioStats | null => {
         const st = this.audio?.stats() ?? null;
         return st && this._session?.audio ? Object.assign(st, { race: this._session.audio.stats() }) : st;

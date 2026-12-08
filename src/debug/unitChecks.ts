@@ -47,6 +47,7 @@ import { botFieldSuite, lockSuite } from "./unitChecksBots";
 import { carClassSuite } from "./unitChecksCars";
 import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
+import { budgetSuites } from "./budgetChecks";
 import { citySuites } from "./unitChecksCity";
 import { snowSuites } from "./unitChecksSnow";
 import { iceSuites } from "./unitChecksIce";
@@ -986,6 +987,7 @@ export function unitSuites(): UnitSuite[] {
     ...engineAudioSuites(),
     ...gearboxSuites(),
     ...raceAudioSuites(),
+    ...budgetSuites(),
   ];
 }
 
