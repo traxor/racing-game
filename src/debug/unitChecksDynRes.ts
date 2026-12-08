@@ -1,6 +1,9 @@
 // Unit checks for the dynamic resolution governor (app/dynamicResolution.ts) and the FrameClock median.
 import { DynamicResolution, effectiveRenderScale } from "../app/dynamicResolution";
 import { FrameClock } from "../app/FrameClock";
+import { RCAS_PATCH_COUNT, patchRcasSource } from "../effects/rcasPatch";
+import { fsr1SharpenPixelShader } from "@babylonjs/core/Shaders/fsr1Sharpen.fragment";
+import { fsr1SharpenPixelShaderWGSL } from "@babylonjs/core/ShadersWGSL/fsr1Sharpen.fragment";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -109,9 +112,32 @@ function frameClockChecks(r: UnitRecorder): void {
   r.ok("FrameClock: sorted-ring median matches copy-and-sort", ok);
 }
 
+function rcasPatchChecks(r: UnitRecorder): void {
+  // Babylon's own sources: every denominator is found (a Babylon update that changes the shader shows up here)
+  for (const [sh, wgsl] of [
+    [fsr1SharpenPixelShader, false],
+    [fsr1SharpenPixelShaderWGSL, true],
+  ] as const) {
+    const lang = wgsl ? "WGSL" : "GLSL";
+    const p = patchRcasSource(sh.shader, wgsl);
+    r.eq(`${lang}: all RCAS denominators patched`, p.replaced, RCAS_PATCH_COUNT);
+    r.ok(`${lang}: no unguarded 1/(4*mx4) left`, !/1\.0\/\((f32\(4\.0\)|4\.0)\*mx4/.test(p.source));
+    r.ok(`${lang}: no unguarded 1/(4*mn4-4) left`, !/1\.0\/\((f32\(4\.0\)|4\.0)\*mn4/.test(p.source));
+    r.eq(`${lang}: patching twice changes nothing`, patchRcasSource(p.source, wgsl).replaced, 0);
+  }
+  // the maths the patch protects: a black channel (mx4 = 0) and a channel at exactly 1 (mn4 = 1)
+  const hitMin = (mn4: number, e: number, mx4: number): number => Math.min(mn4, e) * (1 / Math.max(4 * mx4, 1e-4));
+  const hitMax = (mn4: number, e: number, mx4: number): number =>
+    (1 - Math.max(mx4, e)) * (1 / Math.min(4 * mn4 - 4, -1e-4));
+  r.ok("black neighbourhood: hitMin finite", Number.isFinite(hitMin(0, 0, 0)));
+  r.ok("neighbourhood at 1.0: hitMax finite", Number.isFinite(hitMax(1, 1, 1)));
+  r.ok("HDR neighbourhood: hitMax >= 0 (no sharpening)", hitMax(2, 3, 4) >= 0);
+}
+
 export function dynResSuites(): UnitSuite[] {
   return [
     { name: "unit: dynamic resolution governor", run: governorChecks },
     { name: "unit: FrameClock sorted median", run: frameClockChecks },
+    { name: "unit: FSR sharpen NaN patch", run: rcasPatchChecks },
   ];
 }

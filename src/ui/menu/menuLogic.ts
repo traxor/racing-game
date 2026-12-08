@@ -123,9 +123,12 @@ export function withOverride<K extends OverrideKey>(
   overrides: UserSettings["graphicsOverrides"],
   key: K,
   value: GraphicsConfig[K],
+  quirk: Partial<GraphicsConfig> = {},
 ): UserSettings["graphicsOverrides"] {
   const next = { ...overrides } as Record<string, unknown>;
-  const same = isSame(GRAPHICS_PRESETS[preset][key], value);
+  // an override equal to the base (preset, then the GPU quirk) is no override; one that differs from a quirk is kept
+  // even when it equals the preset: the user's explicit choice beats the quirk
+  const same = isSame(quirk[key] ?? GRAPHICS_PRESETS[preset][key], value);
   if (same) delete next[key];
   else next[key] = value;
   return next as UserSettings["graphicsOverrides"];
@@ -144,8 +147,9 @@ export function isCustom(settings: Pick<UserSettings, "graphicsPreset" | "graphi
 /** Preset merged with overrides (what the controls display). */
 export function effectiveGraphics(
   settings: Pick<UserSettings, "graphicsPreset" | "graphicsOverrides">,
+  quirk: Partial<GraphicsConfig> = {},
 ): GraphicsConfig {
-  return { ...GRAPHICS_PRESETS[settings.graphicsPreset], ...settings.graphicsOverrides };
+  return { ...GRAPHICS_PRESETS[settings.graphicsPreset], ...quirk, ...settings.graphicsOverrides };
 }
 
 // ---------------------------------------------------------------- spatial focus navigation

@@ -79,15 +79,17 @@ export function emptyAssignment(): PointerAssignment {
   return new Map();
 }
 
-/** A pointer went down on `target`. A stick zone / stick press takes the stick when it is free, else it is ignored. */
+/**
+ * A pointer went down on `target`. A new press always wins: a second owner of the stick or of a button, or a repeated
+ * pointerId, means the earlier entry is stale (its pointerup was lost: iOS system gestures, lost capture), and
+ * keeping it would leave the control stuck for good. Entries of other controls are untouched.
+ */
 export function pointerDown(state: PointerAssignment, id: number, target: TouchTarget): PointerAssignment {
-  if (state.has(id) || target === null) return state;
-  let control: TouchControl;
-  if (target === "stickZone" || target === "stick") {
-    if (held(state, "stick")) return state;
-    control = "stick";
-  } else control = target;
+  if (target === null) return state;
+  const control: TouchControl = target === "stickZone" ? "stick" : target;
   const next = new Map(state);
+  next.delete(id);
+  for (const [other, c] of state) if (c === control) next.delete(other);
   next.set(id, control);
   return next;
 }
@@ -110,6 +112,47 @@ export function pointerUp(state: PointerAssignment, id: number): PointerAssignme
   const next = new Map(state);
   next.delete(id);
   return next;
+}
+
+/**
+ * Compares the tracked pointers with the touches the platform says are still down (TouchEvent.touches positions; the
+ * ids of the two APIs do not match in WebKit, so it is by position). When more pointers are assigned than touches are
+ * active, drops the pointers whose last position is not within `radius` of an unmatched active touch (greedy nearest
+ * matching, one pointer per touch). Never adds a pointer.
+ */
+export function reconcile(
+  state: PointerAssignment,
+  positions: ReadonlyMap<number, Vec2>,
+  activeTouches: readonly Vec2[],
+  radius: number,
+): PointerAssignment {
+  if (state.size === 0) return state;
+  if (activeTouches.length === 0) return emptyAssignment();
+  if (state.size <= activeTouches.length) return state;
+  const pairs: { id: number; t: number; d: number }[] = [];
+  for (const id of state.keys()) {
+    const p = positions.get(id);
+    if (!p) continue;
+    for (let t = 0; t < activeTouches.length; t++) {
+      const d = Math.hypot(p.x - activeTouches[t]!.x, p.y - activeTouches[t]!.y);
+      if (d <= radius) pairs.push({ id, t, d });
+    }
+  }
+  pairs.sort((a, b) => a.d - b.d);
+  const keep = new Set<number>();
+  const used = new Set<number>();
+  for (const m of pairs) {
+    if (keep.has(m.id) || used.has(m.t)) continue;
+    keep.add(m.id);
+    used.add(m.t);
+  }
+  let next: Map<number, TouchControl> | null = null;
+  for (const id of state.keys()) {
+    if (keep.has(id)) continue;
+    next ??= new Map(state);
+    next.delete(id);
+  }
+  return next ?? state;
 }
 
 /** blur / hidden: release everything */

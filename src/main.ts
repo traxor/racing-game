@@ -10,7 +10,11 @@ import { Engine } from "@babylonjs/core/Engines/engine";
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { App } from "./app/App";
-import { hasSavedSettings, loadSettings, resolveGraphics, saveSettings } from "./app/Settings";
+import { hasSavedSettings, loadSettings, resolveGraphics, saveSettings, setGpuProfile } from "./app/Settings";
+import { GPU_QUIRK_RULES, resolveQuirks } from "./app/gpuQuirks";
+import type { GpuProfile } from "./app/gpuQuirks";
+import { readWebGlProfile, readWebGpuProfile } from "./app/gpuProfile";
+import { noteGpuError, noteGpuLost, setDebugFault } from "./app/gpuHealth";
 import { dprCappedLevel, firstRunDefaults } from "./app/mobilePerf";
 import { installImmersive } from "./app/immersive";
 import { Backdrop3D } from "./ui/menu/Backdrop3D";
@@ -70,12 +74,24 @@ function sandboxSetup(params: URLSearchParams, server: string | null): SandboxSe
   return { def: newScenario(params.has("online") ? "online" : "offline", map.id), serverUrl };
 }
 
+/** Counts the device's uncaptured errors and its loss (app/gpuHealth.ts). addEventListener keeps Babylon's own handler. */
+function watchWebGpuDevice(engine: WebGPUEngine): void {
+  const device = (engine as unknown as { _device?: EventTarget & { lost?: Promise<{ message?: string; reason?: string }> } })._device;
+  if (!device) return;
+  device.addEventListener("uncapturederror", (e) => {
+    const err = (e as unknown as { error?: { message?: string } }).error;
+    noteGpuError(err?.message ?? "uncaptured WebGPU error");
+  });
+  void device.lost?.then((info) => noteGpuLost(info.message ?? info.reason ?? "unknown"));
+}
+
 async function createEngine(canvas: HTMLCanvasElement, renderer: "webgpu" | "webgl"): Promise<AbstractEngine> {
   if (TUNING.graphics.preferWebGPU && renderer === "webgpu" && "gpu" in navigator) {
     try {
       if (await WebGPUEngine.IsSupportedAsync) {
         const gpu = new WebGPUEngine(canvas, { antialias: true, adaptToDeviceRatio: true });
         await gpu.initAsync();
+        watchWebGpuDevice(gpu);
         return gpu;
       }
     } catch (e) {
@@ -143,12 +159,14 @@ function installTouchGuards(canvas: HTMLCanvasElement): void {
   document.addEventListener("dblclick", (e) => {
     if (onGame(e.target)) e.preventDefault();
   });
+  // The double-tap guard is for the canvas only: #touch-controls already has touch-action: none, and a preventDefault
+  // on its touchend could swallow the pointerup of a quick second tap.
   let lastTap = 0;
   document.addEventListener(
     "touchend",
     (e) => {
       const now = e.timeStamp;
-      if (onGame(e.target) && now - lastTap < 350) e.preventDefault();
+      if (e.target === canvas && now - lastTap < 350) e.preventDefault();
       lastTap = now;
     },
     { passive: false },
@@ -199,12 +217,24 @@ async function main(): Promise<void> {
   }
   // Debug: ?off=ssao,motionBlur,bloom,shadows,post switches graphics features off (bisecting).
   const offFlags = (params.get("off") ?? "").split(",").filter(Boolean);
-  const renderer = chooseRenderer({
-    urlEngine: params.get("engine"),
-    setting: settings.renderer,
-    appleMobile: readAppleMobile(),
-  });
+  // GPU profile (app/gpuQuirks.ts): the WebGPU adapter is read before the engine so a learned "WebGPU is broken on this
+  // GPU" workaround can still pick WebGL for the "auto" renderer.
+  const gpuFlag = params.get("gpu");
+  const rendererInput = { urlEngine: params.get("engine"), setting: settings.renderer, appleMobile: readAppleMobile() };
+  let renderer = chooseRenderer(rendererInput);
+  let adapterProfile: GpuProfile | null = null;
+  if (renderer === "webgpu" && TUNING.graphics.preferWebGPU && "gpu" in navigator) {
+    adapterProfile = await readWebGpuProfile(gpuFlag);
+    const learnedWebgl = resolveQuirks(adapterProfile, GPU_QUIRK_RULES, settings.gpuWorkarounds).webgl;
+    if (learnedWebgl) renderer = chooseRenderer({ ...rendererInput, learnedWebgl });
+  }
   const engine = await createEngine(canvas, renderer);
+  const gpuProfile: GpuProfile | null = engine.isWebGPU
+    ? (adapterProfile ?? (await readWebGpuProfile(gpuFlag)))
+    : readWebGlProfile(engine as unknown as Parameters<typeof readWebGlProfile>[0], gpuFlag);
+  setGpuProfile(gpuProfile);
+  console.info("[gpu]", gpuProfile ? JSON.stringify(gpuProfile) : "no profile", `renderer=${renderer}`);
+  if (params.get("gpufault") === "white") setDebugFault("white");
   if (touch && profile.formFactor !== "desktop") {
     // Cap the device pixel ratio on phones / tablets. This is the engine's base level: RenderScale.applyRenderScale
     // (renderScale, dynamic resolution, FSR) scales relative to it, and resize() keeps the level.

@@ -1542,6 +1542,7 @@ export const TUNING = {
       hapticMs: 12,
       coachHideAfterGoS: 1.5, // the first-race coach labels hide this long after GO
       opacityRange: [0.3, 1],
+      reconcileRadius: 120, // css px: a tracked pointer further than this from every live touch is stale (lost pointerup) and is dropped
     },
   },
 

@@ -6,6 +6,7 @@ import type { MinimapSetting } from "../../app/AppState";
 import { setMinimapSetting } from "../hud/minimapMode";
 import { CONTROLS, MENU_CONTROLS } from "./controlsData";
 import { h } from "./dom";
+import { gpuQuirks } from "../../app/Settings";
 import { effectiveGraphics, isCustom, percent, withOverride } from "./menuLogic";
 import { segmented, slider, toggle } from "./widgets";
 
@@ -46,22 +47,41 @@ export function buildSettings(ctx: SettingsCtx): HTMLElement {
   return h("div", { class: "panel panel--scroll settings" }, tablist, h("div", { class: "tab-body", role: "tabpanel" }, body));
 }
 
-const row = (label: string, control: Node, note?: string): HTMLElement =>
-  h("div", { class: "opt-row" }, h("div", { class: "opt-label" }, label, note ? h("small", { class: "opt-note" }, note) : null), control);
+const row = (label: string, control: Node, note?: string, quirk?: { text: string; reason: string }): HTMLElement =>
+  h(
+    "div",
+    { class: "opt-row" },
+    h(
+      "div",
+      { class: "opt-label" },
+      label,
+      quirk ? h("small", { class: "opt-quirk", title: quirk.reason }, quirk.text) : null,
+      note ? h("small", { class: "opt-note" }, note) : null,
+    ),
+    control,
+  );
 
 function graphicsTab(ctx: SettingsCtx): HTMLElement {
   const { app } = ctx;
   const s = app.settings;
   const custom = isCustom(s);
-  const g = effectiveGraphics(s);
+  // GPU quirks (app/gpuQuirks.ts): options this GPU cannot run are preset to off; the user's own choice still wins
+  const quirks = gpuQuirks(s);
+  const g = effectiveGraphics(s, quirks.overrides);
   type Key = Exclude<keyof GraphicsConfig, "preset" | "post">;
+  const quirkTag = (key: Key): { text: string; reason: string } | undefined => {
+    const reason = quirks.reasons[key];
+    if (reason === undefined || key in s.graphicsOverrides) return undefined;
+    const v = g[key];
+    return { text: v === false || v === 0 || v === "off" ? "Off on this GPU" : "Limited on this GPU", reason };
+  };
   const set = <K extends Key>(key: K, value: GraphicsConfig[K]): void => {
     const cur = app.settings;
-    app.updateSettings({ graphicsOverrides: withOverride(cur.graphicsPreset, cur.graphicsOverrides, key, value) });
+    app.updateSettings({ graphicsOverrides: withOverride(cur.graphicsPreset, cur.graphicsOverrides, key, value, quirks.overrides) });
     ctx.rerender();
   };
   type BoolKey = { [K in Key]: GraphicsConfig[K] extends boolean ? K : never }[Key];
-  const sw = (key: BoolKey, label: string, note?: string): HTMLElement => row(label, toggle(`g:${key}`, label, g[key], (v) => set(key, v)), note);
+  const sw = (key: BoolKey, label: string, note?: string): HTMLElement => row(label, toggle(`g:${key}`, label, g[key], (v) => set(key, v)), note, quirkTag(key));
   type EnumKey = keyof typeof GRAPHICS_ENUMS;
   const seg = <K extends EnumKey>(key: K, label: string, names: Partial<Record<string, string>>, note?: string): HTMLElement =>
     row(
@@ -74,6 +94,7 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
         onPick: (v) => set(key, v as GraphicsConfig[K]),
       }),
       note,
+      quirkTag(key),
     );
   type NumKey = keyof typeof GRAPHICS_RANGES;
   const sl = (key: NumKey, label: string, step: number, note?: string, format: (v: number) => string = percent): HTMLElement => {
@@ -88,10 +109,11 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
         step,
         value: g[key],
         format,
-        onInput: (v) => app.updateSettings({ graphicsOverrides: withOverride(app.settings.graphicsPreset, app.settings.graphicsOverrides, key, v) }),
+        onInput: (v) => app.updateSettings({ graphicsOverrides: withOverride(app.settings.graphicsPreset, app.settings.graphicsOverrides, key, v, quirks.overrides) }),
         onCommit: ctx.rerender,
       }),
       note,
+      quirkTag(key),
     );
   };
   const heading = (t: string): HTMLElement => h("h3", { class: "opt-group" }, t);
@@ -131,6 +153,11 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       app.updateSettings({ renderer: r });
       ctx.rerender();
     },
+  });
+  const resetGpu = h("button", { class: "btn btn--ghost", type: "button", "data-fid": "resetGpu" }, "Reset GPU workarounds");
+  resetGpu.addEventListener("click", () => {
+    app.resetGpuWorkarounds();
+    ctx.rerender();
   });
   const needsReload = s.renderer !== ctx.initialRenderer;
   const reload = h("button", { class: "btn btn--primary", type: "button", "data-fid": "reload", disabled: !needsReload }, "Reload");
@@ -205,7 +232,12 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     sl("grassDensity", "Grass density", 0.05, "Grass, flowers and ferns near the road. 0% turns grass off"),
     sl("drawDistance", "Draw distance", 0.05, "How far away scenery is drawn and when trees switch to low detail"),
     h("div", { class: "sep" }),
-    row("Renderer", h("div", { class: "inline" }, renderer, reload), "Applies after reload"),
+    row(
+      "Renderer",
+      h("div", { class: "inline" }, renderer, reload),
+      s.gpuWorkarounds.some((w) => w.webgl) && s.renderer === "auto" ? "Auto uses WebGL: WebGPU failed on this device. Applies after reload" : "Applies after reload",
+    ),
+    s.gpuWorkarounds.length > 0 ? row("GPU workarounds", resetGpu, "Options turned off after a broken image on this GPU. Clears them; they return if the problem does") : null,
   );
 }
 

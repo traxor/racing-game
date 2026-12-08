@@ -52,8 +52,10 @@ export function chooseRenderer(o: {
   urlEngine: string | null | undefined;
   setting: "auto" | "webgpu" | "webgl";
   appleMobile: boolean;
+  /** A learned GPU workaround says WebGPU is broken on this device (app/gpuQuirks.ts): "auto" then picks WebGL. */
+  learnedWebgl?: boolean;
 }): RendererChoice {
   if (o.urlEngine === "webgl" || o.urlEngine === "webgpu") return o.urlEngine;
   if (o.setting === "webgl" || o.setting === "webgpu") return o.setting;
-  return o.appleMobile ? "webgl" : "webgpu";
+  return o.appleMobile || o.learnedWebgl ? "webgl" : "webgpu";
 }
