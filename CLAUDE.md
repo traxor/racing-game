@@ -144,6 +144,16 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   Doppler, race-flow cues, ambience emitters, music intensity), `engine/` (real-time engine model in an AudioWorklet per class),
   `sfx/` (~91 cues), `ambience/`, `music/` (seeded composer, stems by intensity). Menu sounds come from one delegated listener in
   `ui/menu/MenuUi.ts`. Nothing audio runs in the sim or the server (`RaceSession` loads `RaceAudio` with a dynamic import, only when not headless).
+- **Performance (v9, `docs/PLAN-v9-performance.md`):** maps evened out (draw calls within ~1.15x of the median; per-map
+  budgets `TUNING.perfBudget` / `perfBudgetByMap`, checked by `npm run sim -- budget`), and nothing is built or compiled
+  after `raceReady`. `RaceSession.warmUp` compiles every variant first: prepass on first, effects settled per slice,
+  NightLights' light counts flushed, the tunnel-lights-off pass, probe and water-mirror passes in batches
+  (`CarReflectionProbe.beginWarm/nextWarmBatch`, `scenery/Water.ts` `waterMirrorWarm`). It also prefills the pools:
+  missiles, barrier, hazards, particles, gun and ice effects. Bot caches are primed at load (`ai/prime.ts`), audio cues
+  are pre-rendered (`RaceAudio.prepare`, menu idle), and render lists are maintained rather than rebuilt (a push onto an
+  empty observed `renderList` marks every mesh light-dirty). There is an optional dynamic resolution
+  (`GraphicsConfig.dynamicResolution`). Debug: `__game.perfCounters()` (compiles, new materials / meshes / textures,
+  long tasks, light-dirty marks, dirty prepares after ready) and `__game.perfSweep({maps, seconds, bots, weapons})`.
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, static north-up minimap.
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),

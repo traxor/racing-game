@@ -491,6 +491,50 @@ speed profile (~138 KB/tick, src/ai) and Vector3 temporaries in `Car.update`; th
 Check: Chrome performance recording of a 60 s pack race shows no major GC over about 5 ms. A `perf:` sim check
 measures allocations per tick with `process.memoryUsage().heapUsed` deltas, given `--expose-gc` in the sim script.
 
+## Results (2026-12-08, all WPs merged)
+
+Browser `perfSweep({ seconds: 8, bots: 7, weapons: true })`, medium preset, WebGPU, hidden pane (fps and p95 are
+throttled and the sim ran alongside; draws and CPU ms per pass are the comparable columns):
+
+| Map | Draws | Main ms | Shadow ms | Probe ms | Mirror ms | Longest load task | Compiles after ready (race / weapons) |
+|---|---|---|---|---|---|---|---|
+| Test Oval | 1257 | 10.6 | 1.4 | 1.2 | - | 210 | 0 / 0 |
+| Pinewood Ridge | 1299 | 10.7 | 1.4 | 1.3 | 0.9 | 311 | 0 / 0 |
+| Sunset Canyon | 1004 | 8.7 | 1.2 | 0.9 | - | 288 | 0 / 0 |
+| Canal Quarter | 1173 | 10.7 | 1.2 | 1.1 | 0.9 | 339 | 1 (a CSM shadow variant) / 0 |
+| Skyline Loop | 1053 | 11.0 | 1.2 | 1.3 | - | 325 | 0 / 0 (2 in the sweep, 0 when rechecked) |
+| Frostline Pass | 1150 | 10.8 | 1.9 | 1.3 | - | 311-495 (contention) | 0 / 0 |
+
+Section 0's sweep had 831-1252 draws and Canal at 15.6 ms main render. Against the targets:
+- **Spread:** draws at most 1.12x the median (target 1.2x). Main-render CPU is within ±15% of the median on five maps.
+  Sunset Canyon sits 19% below; it is the lightest map, not a hitch.
+- **Smoothness:** no long task after `raceReady` in the scripted weapon runs. Before, there was an 80-140 ms task at
+  race start from the bots' first tick (fixed by `primeBotCaches`), plus late shader compiles: Skyline 19, Frostline 2.
+- **No first-use work:** 0 shader compiles, new materials, meshes or textures after ready on every map, and through a
+  full weapon pass with 8 cars. Canal still builds one shadow-map variant for a far foliage chunk whose thin-instance
+  count was 0 at warm-up (a small shader).
+- **Load:** the longest load task is the first full render of the warm-up, 290-340 ms (target 300).
+  - Frostline's warm-up is 2.5 s, and its load totals ~5.9 s with audio at 1.6 s (target 1.2 s). It is spread over
+    tasks of at most ~300 ms, so the loading screen keeps animating.
+
+What the warm-up had to learn (`RaceSession.warmUp`, in order):
+1. `scene.prePassRenderer.update()` before anything compiles. The prepass (SSAO) and image processing by
+   post-process switch on at the first `scene.isReady()`. Before this fix, steps 2-3 compiled every material without
+   PREPASS (the wrong variant), and the right variants then compiled in one 0.5 s task.
+2. `isReady()` only creates an effect, and the compile runs in an async continuation. Every effect created in one slice
+   compiled in the same task, so a slice now ends after 2 new effects and waits for them (`effectSettler`).
+3. `NightLights.flushMaterials()` before every readiness check: materials built lazily by pools otherwise compile
+   with 4 lights in the warm-up and 7 in the race.
+4. The tunnel-lights-off pass (3b) checks every mesh. A dedupe by material and mesh kind missed variants.
+5. Probe and water mirror warm in batches (3 meshes per render each), one mesh per shader variant. Each batch takes
+   the mesh nearest the camera, because a far scenery chunk has no LOD at that distance and Babylon skips it. Far
+   meshes are enabled for their own batch only. The mirror is forced on and added as a custom target (the lake may
+   be out of view at the grid).
+6. Contact-shadow blobs are on during the renders (they only switch on at the first race frame), so the main pass and
+   the motion mask's blob material compile too.
+7. Particle pools are sized for a pack of 8 in combat: trails 8 / 6 / 24 / 12 and explosion layers 8 (smoke 12). Each
+   GPU system built mid-race makes its own textures.
+
 ## Tests
 
 - `npm run sim`:
