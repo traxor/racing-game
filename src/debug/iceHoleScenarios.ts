@@ -22,6 +22,12 @@ export const ICE_HOLE_SCENARIO_NAMES = [
   "ice: hole refrozen holds a car",
   "ice: hole barrier sinks",
   "ice: hole determinism",
+  "weapons:iceMissileOpensHole",
+  "weapons:iceDartSmallHole",
+  "weapons:iceHornetDecalOnly",
+  "weapons:iceMineHole",
+  "weapons:iceNoHoleOnShore",
+  "weapons:iceNoHoleHighBlast",
 ];
 
 interface Ctx {
@@ -234,6 +240,91 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
     breakAt(session, spot.position.x, spot.position.z, "missile");
     d.advance(TUNING.ice.holes.crackS + 2.5);
     r.ok("the barrier sank and was removed", session.barrierList.length === 0);
+  });
+
+  /** Racer 0 shoots `item` at racer 1 parked on the ice 60 m ahead; runs until the first hole entry appears. */
+  const shoot = (r: Rec, session: RaceSession, item: "missile" | "darts" | "hornet"): void => {
+    const d = session.debug;
+    const track = session.track;
+    const a = track.spotAt(HOLE_AT - 60, 0);
+    const b = track.spotAt(HOLE_AT, 0);
+    d.reset();
+    d.teleportCar(0, a.position.x, a.position.z, a.heading, 0);
+    d.teleportCar(1, b.position.x, b.position.z, b.heading, 0);
+    d.advance(0.5);
+    d.giveItemTo(0, item);
+    d.pressUseItem(0, "primary");
+    d.advance(3 * DT);
+    let impact = -1;
+    for (let t = 0; t < 4 && impact < 0; t += DT) {
+      d.advance(DT);
+      if (session.iceHoles!.list.length > 0) impact = t;
+    }
+    log(`  ${item}: first hole entry after ${impact.toFixed(2)} s, ${session.iceHoles!.list.length} entries`);
+    r.ok(`${item}: the blast broke (or cracked) the ice`, impact >= 0);
+  };
+
+  await withSession("weapons:iceMissileOpensHole", (r, session) => {
+    shoot(r, session, "missile");
+    const h = session.iceHoles!.list[0]!;
+    r.ok("missile hole radius 3.5", h.r0 === TUNING.ice.holes.radius.missile);
+    session.debug.advance(TUNING.ice.holes.crackS + 0.1);
+    r.ok("the hole is open 0.4 s later", holeRadius(h, session.currentTick) > 3);
+  }, 2);
+
+  await withSession("weapons:iceDartSmallHole", (r, session) => {
+    shoot(r, session, "darts");
+    const h = session.iceHoles!.list[0]!;
+    r.ok("dart hole radius 1.6", h.r0 === TUNING.ice.holes.radius.rocket);
+  }, 2);
+
+  await withSession("weapons:iceHornetDecalOnly", (r, session) => {
+    shoot(r, session, "hornet");
+    const list = session.iceHoles!.list;
+    r.ok("hornets leave crack decals only, never a live hole", list.length > 0 && list.every((h) => h.r0 === 0));
+    session.debug.advance(1);
+    r.ok("no open water anywhere on the lane", !list.some((h) => session.iceHoles!.inOpenHole(h.x, h.z, session.currentTick)));
+  }, 2);
+
+  await withSession("weapons:iceMineHole", (r, session) => {
+    const d = session.debug;
+    const spot = session.track.spotAt(HOLE_AT, 0);
+    d.reset();
+    d.teleportCar(0, spot.position.x, spot.position.z, spot.heading, 0);
+    d.advance(0.3);
+    d.giveItemTo(0, "mine");
+    d.pressUseItem(0, "secondary");
+    d.advance(0.3);
+    const mine = session.hazards.list.find((h) => h.kind === "mine");
+    r.ok("a mine lies on the ice", !!mine);
+    if (!mine) return;
+    breakAt(session, mine.x, mine.z, "mine", 0);
+    r.ok("breaking the ice under a mine removes it (sunk, disarmed)", !session.hazards.list.some((h) => h.kind === "mine"));
+    r.ok("mine hole radius 3", session.iceHoles!.list[0]!.r0 === TUNING.ice.holes.radius.mine);
+  });
+
+  await withSession("weapons:iceNoHoleOnShore", (r, session) => {
+    const track = session.track;
+    const spot = track.spotAt(HOLE_AT, 0);
+    // plain (snowy) road before the ice lane starts
+    let before = lane.from - 20;
+    let shore = track.spotAt(before, 0);
+    for (; isIce(track, shore.position.x, shore.position.z) && before > lane.from - 400; before -= 20) shore = track.spotAt(before, 0);
+    r.ok("found a spot off the ice", !isIce(track, shore.position.x, shore.position.z), `lap distance ${before}`);
+    breakAt(session, shore.position.x, shore.position.z, "missile");
+    r.ok("a blast off the ice makes no hole", session.iceHoles!.list.length === 0);
+    breakAt(session, spot.position.x, spot.position.z, "missile");
+    r.ok("the same blast on the lane does", session.iceHoles!.list.length === 1);
+  });
+
+  await withSession("weapons:iceNoHoleHighBlast", (r, session) => {
+    const track = session.track;
+    const spot = track.spotAt(HOLE_AT, 0);
+    const y = track.heightAt(spot.position.x, spot.position.z);
+    session.breakIce(new Vector3(spot.position.x, y + 3, spot.position.z), "missile", -1);
+    r.ok("a blast 3 m above the ice makes no hole", session.iceHoles!.list.length === 0);
+    session.breakIce(new Vector3(spot.position.x, y + TUNING.ice.holes.surfaceReach - 0.1, spot.position.z), "missile", -1);
+    r.ok("a blast within reach does", session.iceHoles!.list.length === 1);
   });
 
   if (want("ice: hole determinism")) {
