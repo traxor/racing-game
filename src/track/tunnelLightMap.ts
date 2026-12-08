@@ -13,6 +13,8 @@
 // The map covers the tunnels' lap range, their cuttings and the cap's width; outside it the sampler clamps to the
 // border (R = B = 1, G = 0).
 import { TUNING } from "../config/tuning";
+import { runSync } from "../core/slicing";
+import type { Sliced } from "../core/slicing";
 import type { TunnelSpec } from "../maps/types";
 import { lapOffset, rangeSpan, tunnelDepthAt } from "./arcRanges";
 import type { TrackSpline } from "./TrackSpline";
@@ -127,6 +129,12 @@ interface Sample {
 
 /** Rasterises the tunnels of a spline; null when there are none. */
 export function bakeTunnelLightMap(spline: TrackSpline, tunnels: readonly TunnelSpec[], opts: TunnelLightMapOptions = {}): TunnelLightMap | null {
+  return runSync(bakeTunnelLightMapGen(spline, tunnels, opts));
+}
+
+/** The bake as a resumable computation (core/slicing.ts): yields every few dozen samples (sample collection, then
+ *  rasterising), so the browser load keeps the main thread free. The same map as `bakeTunnelLightMap`. */
+export function* bakeTunnelLightMapGen(spline: TrackSpline, tunnels: readonly TunnelSpec[], opts: TunnelLightMapOptions = {}): Sliced<TunnelLightMap | null> {
   if (tunnels.length === 0) return null;
   const L = spline.length;
   const T = TUNING.track.tunnel;
@@ -178,6 +186,7 @@ export function bakeTunnelLightMap(spline: TrackSpline, tunnels: readonly Tunnel
       }
       minY = Math.min(minY, f.y);
       maxY = Math.max(maxY, f.y);
+      if (samples.length % 128 === 0) yield 0.3 * ((k + (o + lead) / (span + 2 * lead)) / tunnels.length);
     }
   }
   if (samples.length === 0) return null;
@@ -194,7 +203,9 @@ export function bakeTunnelLightMap(spline: TrackSpline, tunnels: readonly Tunnel
   }
   const lampEnc = (v: number): number => Math.round(Math.sqrt(Math.min(1, v / LAMP_MAP_RANGE)) * 255);
   const sub = texel * 0.5;
+  let done = 0;
   for (const sm of samples) {
+    if (++done % 48 === 0) yield 0.3 + 0.7 * (done / samples.length);
     const r = Math.round(sm.sky * 255);
     const a = Math.round(Math.min(1, Math.max(0, (sm.y - heightMin) / heightRange)) * 255);
     for (let l = -sm.ext; l <= sm.ext; l += sub) {
@@ -248,6 +259,17 @@ export function tunnelLightMapFor(mapId: string, spline: TrackSpline, tunnels: r
   const key = `${mapId}|${opts.texel ?? 0.5}|${opts.maxSize ?? 2048}`;
   if (cache.has(key)) return cache.get(key)!;
   const baked = bakeTunnelLightMap(spline, tunnels, opts);
+  cache.set(key, baked);
+  return baked;
+}
+
+/** `tunnelLightMapFor` as a resumable computation: a cache hit returns at once (the cache is shared with the sync form);
+ *  a miss bakes in slices and stores the result. */
+export function* tunnelLightMapForGen(mapId: string, spline: TrackSpline, tunnels: readonly TunnelSpec[], opts: TunnelLightMapOptions = {}): Sliced<TunnelLightMap | null> {
+  if (tunnels.length === 0) return null;
+  const key = `${mapId}|${opts.texel ?? 0.5}|${opts.maxSize ?? 2048}`;
+  if (cache.has(key)) return cache.get(key)!;
+  const baked = yield* bakeTunnelLightMapGen(spline, tunnels, opts);
   cache.set(key, baked);
   return baked;
 }

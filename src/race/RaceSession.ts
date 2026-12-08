@@ -21,7 +21,7 @@ import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { RaceResult, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { initPhysics, stepPhysics } from "../core/Physics";
-import { LOAD_SLICE_MS, MENU_SLICE_MS, SliceCancelled, Slicer, yieldToMain } from "../core/slicing";
+import { LOAD_SLICE_MS, MENU_SLICE_MS, SliceCancelled, Slicer, runSliced, yieldToMain } from "../core/slicing";
 import type { BuildPacing } from "../core/slicing";
 import { createEnvironment } from "../effects/Environment";
 import { CarReflectionProbe } from "../effects/CarReflectionProbe";
@@ -82,7 +82,7 @@ import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { Projectile } from "../weapons/Projectile";
 import { NightLights } from "../effects/NightLights";
-import { nearTunnel, tunnelLightMapFor } from "../track/tunnelLightMap";
+import { nearTunnel, tunnelLightMapForGen } from "../track/tunnelLightMap";
 import { newEye, stepEye } from "../effects/eyeAdaptation";
 import { MissileVisual, buildMissileMeshes } from "../weapons/MissileVisual";
 import {
@@ -281,6 +281,9 @@ export class RaceSession implements GameContext {
   private nightLights: NightLights | null = null;
   /** Day maps with tunnels, browser only: the headlights are the same pool in "tunnel mode" (enabled only near a tunnel). */
   private tunnelLights = false;
+  /** `updateTunnel`'s per-car and camera `track.nearest` hints (waypoint indices). */
+  private readonly tunnelHints: (number | undefined)[] = [];
+  private tunnelCamHint: number | undefined;
   /** Eye adaptation to the camera's tunnel depth (effects/eyeAdaptation.ts). */
   private readonly eye = newEye();
   /** Snow maps (theme.weather.snow), browser only: the snow overlay post-process (null when the setting is off). */
@@ -685,9 +688,16 @@ export class RaceSession implements GameContext {
         this.nightLights.setActive(false);
         for (const c of this.cars) c.setNight(false);
         sliceStart = performance.now();
+        // only the light list differs from pass (3): one mesh per (material, mesh kind) is enough, the rest hit the same effect
+        const variants = new Set<string>();
         for (let k = 0; k < meshes.length; k++) {
+          const m = meshes[k]!;
+          const kinds = m instanceof Mesh ? m.getVerticesDataKinds().join(",") : "";
+          const key = `${m.material?.uniqueId ?? 0}|${m.subMeshes?.length ?? 0}|${m.receiveShadows ? 1 : 0}${m.hasThinInstances ? 1 : 0}${m.useVertexColors ? 1 : 0}${m.hasVertexAlpha ? 1 : 0}${m.skeleton ? 1 : 0}${m.morphTargetManager ? 1 : 0}|${kinds}`;
+          if (variants.has(key)) continue;
+          variants.add(key);
           try {
-            meshes[k]!.isReady(true);
+            m.isReady(true);
           } catch {
             /* checked again by whenReadyAsync */
           }
@@ -780,7 +790,12 @@ export class RaceSession implements GameContext {
         P?.begin("materials");
         assets.beginTextureEpoch(scene);
         // day maps with tunnels: the baked light map the ground materials sample (cached per map)
-        const tunnelLight = !this.map.theme?.night && this.track.tunnels.length > 0 ? tunnelLightMapFor(this.map.id, this.track.spline, this.track.tunnels) : null;
+        // (a slice-by-slice bake; a repeat of the map is a cache hit)
+        const lightPacing = this.pacing("materials");
+        const tunnelLight =
+          !this.map.theme?.night && this.track.tunnels.length > 0 && lightPacing
+            ? await runSliced(tunnelLightMapForGen(this.map.id, this.track.spline, this.track.tunnels), lightPacing.slicer, { isCancelled: lightPacing.isCancelled })
+            : null;
         const dressing = await dressTrack(scene, { ...this.track.visuals, tunnelLight }, this.map, g, assets);
         P?.end("materials");
         await this.paintYield();
@@ -2146,8 +2161,11 @@ export class RaceSession implements GameContext {
     const track = this.track;
     const L = track.length;
     let viewS = -1;
-    for (const car of this.cars) {
-      const n = track.nearest(car.renderPosition);
+    for (let ci = 0; ci < this.cars.length; ci++) {
+      const car = this.cars[ci]!;
+      // last frame's waypoint is the search hint (Track.nearest falls back to the full search when it is stale)
+      const n = track.nearest(car.renderPosition, this.tunnelHints[ci]);
+      this.tunnelHints[ci] = n.index;
       const s = n.progress * L;
       const near = n.distance < 25;
       car.setTunnelDark(near ? track.inTunnel(s) : 0);
@@ -2165,7 +2183,8 @@ export class RaceSession implements GameContext {
     const cam = this.chase?.camera.position;
     let depth = 0;
     if (cam) {
-      const n = track.nearest(cam);
+      const n = track.nearest(cam, this.tunnelCamHint);
+      this.tunnelCamHint = n.index;
       if (n.distance < 25) depth = track.inTunnel(n.progress * L);
     }
     stepEye(this.eye, depth, dt);

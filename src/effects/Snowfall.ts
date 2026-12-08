@@ -43,7 +43,6 @@ import {
   layerPhase0,
   presence,
   streakStretch,
-  toView,
   tunnelFade,
   wrapPeriod,
 } from "./snowMath";
@@ -242,6 +241,8 @@ export class Snowfall {
   private yawRate = 0;
   private pitchRate = 0;
   private hasLast = false;
+  /** Hint for the camera's `track.nearest` (waypoint index). */
+  private nearHint: number | undefined;
   private readonly right = new Vector3();
   private readonly up = new Vector3();
   private readonly fwd = new Vector3();
@@ -371,21 +372,26 @@ export class Snowfall {
     }
     // tunnel: no snow under the roof (the camera's nearest road point; only when it is near the road at all)
     let depth = 0;
-    const near = this.track.nearest(pos);
+    const near = this.track.nearest(pos, this.nearHint);
+    this.nearHint = near.index;
     if (near.distance < 25) depth = this.track.inTunnel(near.progress * this.track.length);
     this.fade += (tunnelFade(depth) - this.fade) * (1 - Math.exp(-dt * 6));
 
     // the flakes' velocity relative to the camera, in view axes (x right, y up, z forward)
     const [wx, wz] = this.snow.wind;
-    const rel = toView(
-      [wx - this.camVel.x, -S.fallSpeed - this.camVel.y, wz - this.camVel.z],
-      [this.right.x, this.right.y, this.right.z],
-      [this.up.x, this.up.y, this.up.z],
-      [this.fwd.x, this.fwd.y, this.fwd.z],
-    );
-    this.approach = -rel[2];
-    this.ax = rel[0];
-    this.ay = rel[1];
+    const vx = wx - this.camVel.x;
+    const vy = -S.fallSpeed - this.camVel.y;
+    const vz = wz - this.camVel.z;
+    const r = this.right;
+    const u = this.up;
+    const f = this.fwd;
+    // the flake velocity in view axes (what `toView` gives, without its arrays)
+    const rel0 = vx * r.x + vy * r.y + vz * r.z;
+    const rel1 = vx * u.x + vy * u.y + vz * u.z;
+    const rel2 = vx * f.x + vy * f.y + vz * f.z;
+    this.approach = -rel2;
+    this.ax = rel0;
+    this.ay = rel1;
     this.bx = -this.yawRate;
     this.by = -this.pitchRate;
     this.shutter = S.shutterS * (0.25 + 0.75 * streakStretch(this.camVel.length()));

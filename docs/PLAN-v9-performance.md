@@ -146,6 +146,15 @@ floor for everyone); then WP4 (equalise per map against the new floor); WP5 last
 5. **Frostline load time.** The ice sheet, tunnel and tunnel light map add up to a 3.0 s load. Profile the `track`
    (384 ms) and `warmup` (1673 ms) phases. Split the tunnel light-map bake into slices like the lamp light map, and
    cache it in `AssetLibrary` (it is pure data from the map), so the menu backdrop pays for it once.
+   *As built (item 5):* headless Frostline steps are small: `prepareTrack` 340 ms cold (already sliced, 35 ms warm via
+   the data cache), Track ctor 30-60 ms (terrain 5-25, ice sheet 4-18, tunnel 3-16 with colliders), light-map bake
+   28 ms; none is a long task, so only the bake got slices (`bakeTunnelLightMapGen`, `tunnelLightMapForGen`, same
+   module cache keyed by map id and resolution; the sync forms run the generator, a unit check proves bit-identity).
+   The race bakes it sliced inside `buildScenery`; the menu backdrop does not use it (it builds no tunnel light), so
+   the cache pays on a restart of the map. Most of the 1.7 s warm-up is shader compiles, not a headless cost: step 3b
+   now calls `isReady` once per (material, mesh kind) instead of for every mesh (only the light list differs from
+   step 3). `updateTunnel` and `Snowfall.update` pass per-car / camera `nearest` hints and `Snowfall` no longer
+   builds `toView` arrays. Measure the warm-up in the browser to confirm.
 6. Acceptance: `perfCounters()` shows 0 compiles, 0 new materials and 0 cue renders in the scripted "everything" race
    on all maps.
 
