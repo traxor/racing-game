@@ -1,14 +1,15 @@
 // Ambience themes and which map uses which.
 import type { SfxCueId } from "../sfx/cues";
 
-export type AmbienceTheme = "forest" | "canyon" | "cityDay" | "cityNight" | "test";
-export type EmitterKind = "fountain" | "canal" | "lake" | "neon";
+export type AmbienceTheme = "forest" | "canyon" | "cityDay" | "cityNight" | "alpine" | "test";
+export type EmitterKind = "fountain" | "canal" | "lake" | "ice" | "neon";
 
 export const THEME_BED: Record<AmbienceTheme, SfxCueId> = {
   forest: "bedForest",
   canyon: "bedCanyon",
   cityDay: "bedCityDay",
   cityNight: "bedCityNight",
+  alpine: "bedAlpine",
   test: "bedTest",
 };
 
@@ -16,11 +17,12 @@ export const EMITTER_CUE: Record<EmitterKind, SfxCueId> = {
   fountain: "emitterFountain",
   canal: "emitterCanal",
   lake: "emitterLake",
+  ice: "emitterIce",
   neon: "emitterNeon",
 };
 
 /** Emitter audible range in metres (it fades to nothing at this distance; the loop is paused beyond it). */
-export const EMITTER_RANGE: Record<EmitterKind, number> = { fountain: 90, canal: 110, lake: 140, neon: 50 };
+export const EMITTER_RANGE: Record<EmitterKind, number> = { fountain: 90, canal: 110, lake: 140, ice: 140, neon: 50 };
 
 /** A random detail: mean seconds between occurrences, minimum gap, where it appears around the listener. */
 export interface DetailSpec {
@@ -49,6 +51,12 @@ export const THEME_DETAILS: Record<AmbienceTheme, DetailSpec[]> = {
     { cue: "siren", meanInterval: 80, minGap: 40, dist: [250, 380], height: [0, 8] },
     { cue: "distantHorn", meanInterval: 60, minGap: 25, dist: [150, 300], height: [0, 6] },
   ],
+  alpine: [
+    { cue: "iceCreak", meanInterval: 26, minGap: 10, dist: [120, 300], height: [-2, 3] },
+    { cue: "iceBoom", meanInterval: 75, minGap: 30, dist: [200, 420], height: [0, 4] },
+    { cue: "ravenCall", meanInterval: 55, minGap: 22, dist: [150, 330], height: [15, 60] },
+    { cue: "snowSlide", meanInterval: 40, minGap: 16, dist: [35, 95], height: [3, 12] },
+  ],
   test: [],
 };
 
@@ -61,7 +69,7 @@ export const MAP_THEMES: Record<string, AmbienceTheme> = {
   "skyline-loop": "cityNight",
   "city-test": "cityDay",
   "city-test-night": "cityNight",
-  "frostline-pass": "forest", // placeholder until the alpine theme lands (docs/PLAN-v8-snow.md WP8)
+  "frostline-pass": "alpine",
 };
 
 export function ambienceThemeForMap(mapId: string): AmbienceTheme {

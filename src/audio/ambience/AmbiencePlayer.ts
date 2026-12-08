@@ -2,13 +2,13 @@
 //
 //   const amb = new AmbiencePlayer(audioSystem, ambienceThemeForMap(mapId));
 //   await amb.start();                     // renders the bed (yielding between channels) and starts it; resolves when playing
-//   amb.addEmitter("fountain", position);  // positional loop (fountain | canal | lake | neon); returns { remove() }
+//   amb.addEmitter("fountain", position);  // positional loop (fountain | canal | lake | ice | neon); returns { remove() }
 //   amb.update(listenerPos, dt);           // every frame: schedules details, fades emitters by distance
 //   amb.setLevel(0.8);                     // optional extra scale (e.g. quieter while paused or underwater)
 //   amb.dispose();                         // fades out and releases everything
 //
 // Themes (see `themes.ts` MAP_THEMES): forest = pinewood-ridge, canyon = sunset-canyon, cityDay = canal-quarter and city-test,
-// cityNight = skyline-loop and city-test-night, test = test-oval. Everything plays on the "ambience" bus.
+// cityNight = skyline-loop and city-test-night, alpine = frostline-pass, test = test-oval. Everything plays on the "ambience" bus.
 import type { AudioSystem } from "../AudioSystem";
 import type { Vec3Like } from "../Listener";
 import { SfxPlayer } from "../sfx/SfxPlayer";

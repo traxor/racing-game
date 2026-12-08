@@ -6,6 +6,7 @@ import { updateListener } from "../Listener";
 import { AmbiencePlayer } from "../ambience/AmbiencePlayer";
 import type { AmbienceTheme, EmitterKind } from "../ambience/themes";
 import { registerLabSection, labButton, labEl, labSlider } from "../lab/labSections";
+import { tunnelMix } from "../mixLogic";
 import { CUES, SFX_CUE_IDS } from "./cues";
 import type { SfxCueId } from "./cues";
 import { SfxPlayer } from "./SfxPlayer";
@@ -13,6 +14,7 @@ import type { LoopHandle } from "./SfxPlayer";
 
 const GROUPS: [string, SfxCueId[]][] = [
   ["Car and world", ["suspensionThump", "landingLight", "landingHeavy", "impactSmall", "impactMedium", "impactHeavy", "windowCrack", "glassShatter", "waterSplash", "boostStart", "boostPad", "respawn", "puncturePop", "repairKit"]],
+  ["Snow and ice", ["iceCrack", "iceOpen", "iceSplash", "iceBubbles", "iceRefreeze", "rimBoom", "sunk", "iceCreak", "iceBoom", "ravenCall", "snowSlide"]],
   ["Explosions", ["explosionSmall", "explosionMedium", "explosionBig", "explosionSmallFar", "explosionMediumFar", "explosionBigFar"]],
   ["Weapons", ["boxBreak", "rollTick", "revealOffensive", "revealDefensive", "missileLaunch", "dartLaunch", "hornetLaunch", "lockBeep", "lockAcquired", "gatlingSpinUp", "gatlingSpinDown", "gatlingOverheat", "gatlingCooled", "bulletHitCar", "bulletHitDirt", "bulletHitConcrete", "ramHit", "shieldHit", "shieldBreak", "flareLaunch", "oilSplat", "spikesDrop", "barrierDrop", "mineArm", "mineChirp"]],
   ["Race flow", ["countdownBeep", "countdownGo", "lapComplete", "bestLap", "finalLap", "raceFinish", "placeGained", "placeLost", "wrongWay", "missedGate", "stuckPing"]],
@@ -80,6 +82,16 @@ registerLabSection("Effects", (root, ctx, out) => {
   labSlider(root, "loop gain", 0, 1.2, 1, 0.01, (v) => running.forEach((h) => h.setGain(v)));
   labSlider(root, "muffle Hz", 300, 20000, 20000, 100, (v) => running.forEach((h) => h.setFilter(v)));
 
+  root.append(labEl("h3", { textContent: "Tunnel reverb" }));
+  const tunnelNote = labEl("div", { textContent: "0 = open air, 1 = deep inside a tunnel: reverb send on the engine and sfx buses, ambience and music duck (start a loop or press a cue to hear it)" });
+  tunnelNote.style.cssText = "opacity:.6;font-size:12px;margin-bottom:4px";
+  root.append(tunnelNote);
+  labSlider(root, "tunnel depth", 0, 1, 0, 0.01, (v) => {
+    const m = tunnelMix(v);
+    system.setTunnelMix({ wet: m.wet, ambience: m.ambience, music: m.music });
+    running.get("wind")?.setGain(m.wind);
+  });
+
   root.append(labEl("h3", { textContent: "Driving simulation" }));
   let drive: { wind: LoopHandle; roll: LoopHandle; squeal: LoopHandle } | null = null;
   let speed = 0;
@@ -105,7 +117,7 @@ registerLabSection("Effects", (root, ctx, out) => {
   root.append(labEl("h3", { textContent: "Ambience" }));
   let amb: AmbiencePlayer | null = null;
   let ticker: ReturnType<typeof setInterval> | null = null;
-  const themes: AmbienceTheme[] = ["forest", "canyon", "cityDay", "cityNight", "test"];
+  const themes: AmbienceTheme[] = ["forest", "canyon", "cityDay", "cityNight", "alpine", "test"];
   const sel = labEl("select");
   for (const t of themes) sel.append(labEl("option", { value: t, textContent: t }));
   const stop = (): void => {
@@ -121,7 +133,7 @@ registerLabSection("Effects", (root, ctx, out) => {
     void amb.start().then(() => (status.textContent = `ambience ${sel.value} playing`));
     ticker = setInterval(() => amb?.update({ x: 0, y: 1, z: 0 }, 0.5), 500);
   }), labButton("stop ambience", stop));
-  const kinds: EmitterKind[] = ["fountain", "canal", "lake", "neon"];
+  const kinds: EmitterKind[] = ["fountain", "canal", "lake", "ice", "neon"];
   for (const k of kinds) root.append(labButton(`+ ${k} emitter (${k === "neon" ? "20" : "40"} m)`, () => amb?.addEmitter(k, { x: Math.sin(state.azimuth) * (k === "neon" ? 20 : 40), y: 1, z: Math.cos(state.azimuth) * (k === "neon" ? 20 : 40) })));
   root.append(status);
   root.append(labButton("preload all (timed)", () => {

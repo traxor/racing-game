@@ -5,9 +5,10 @@
 //   10 warnings, 9 big explosions / wrecks, 8 weapons + UI feedback, 6-7 impacts, 4-5 car sounds, 2-3 loops, 1 ambience.
 // `spatial`: when `opts.position` is given the cue plays through a PannerNode (inverse distance, `ref` .. `max` metres) with a
 // distance lowpass; without a position (own car, UI) it plays flat. `gain` is the cue's mix level at full scale.
-import { BED_SECONDS, birdChatter, birdCoo, birdTrill, birdTweet, birdWhistle, canyonBed, cityDayBed, cityNightBed, distantHorn, emitterCanal, emitterFountain, emitterLake, emitterNeon, forestBed, gull, hawkCry, siren, testBed } from "../ambience/recipes";
+import { BED_SECONDS, alpineBed, birdChatter, birdCoo, birdTrill, birdTweet, birdWhistle, canyonBed, cityDayBed, cityNightBed, distantHorn, emitterCanal, emitterFountain, emitterIce, emitterLake, emitterNeon, forestBed, gull, hawkCry, iceBoom, iceCreak, ravenCall, siren, snowSlide, testBed } from "../ambience/recipes";
 import * as car from "./recipes/car";
 import * as exp from "./recipes/explosions";
+import * as ice from "./recipes/ice";
 import * as ui from "./recipes/ui";
 import * as wp from "./recipes/weapons";
 
@@ -78,6 +79,9 @@ const defs = {
   rollGravel: loop(car.rollGravel, { gain: 0.45, ref: 5, max: 90, priority: 2 }),
   rollGrass: loop(car.rollGrass, { gain: 0.4, ref: 5, max: 80, priority: 2 }),
   rollConcrete: loop(car.rollConcrete, { gain: 0.42, ref: 5, max: 90, priority: 2 }),
+  rollIce: loop(ice.rollIce, { gain: 0.4, ref: 5, max: 90, priority: 2 }),
+  rollSnow: loop(ice.rollSnow, { gain: 0.5, ref: 5, max: 80, priority: 2 }),
+  iceHiss: loop(ice.iceHiss, { gain: 0.8, ref: 6, max: 140, priority: 4, air: 1.2 }),
   wind: loop(car.wind, { gain: 0.5, ref: 5, max: 60, priority: 2 }),
   suspensionThump: cue(car.suspensionThump, { variants: 3, gain: 0.7, priority: 4, ref: 6, max: 90, cooldown: 0.08, pitchJitter: 0.08 }),
   landingLight: cue(car.landingLight, { variants: 2, gain: 0.8, priority: 6, ref: 8, max: 160, cooldown: 0.15 }),
@@ -90,6 +94,14 @@ const defs = {
   windowCrack: cue(car.windowCrack, { variants: 3, gain: 1.0, priority: 6, ref: 10, max: 160, cooldown: 0.15 }),
   glassShatter: cue(car.glassShatter, { variants: 2, gain: 0.9, priority: 6, ref: 8, max: 200, cooldown: 0.1 }),
   waterSplash: cue(car.waterSplash, { variants: 2, gain: 0.85, priority: 5, ref: 8, max: 200, cooldown: 0.1 }),
+  // ------------------------------------------------------------ breakable ice (docs/PLAN-v8-snow.md WP2b / WP8)
+  iceCrack: cue(ice.iceCrack, { variants: 2, gain: 0.95, priority: 8, ref: 30, max: 500, cooldown: 0.1, maxInstances: 3, pitchJitter: 0.05 }),
+  iceOpen: cue(ice.iceOpen, { variants: 2, gain: 0.95, priority: 8, ref: 24, max: 420, cooldown: 0.1, maxInstances: 3 }),
+  iceSplash: cue(ice.iceSplash, { variants: 2, gain: 0.95, priority: 8, ref: 18, max: 320, cooldown: 0.08, maxInstances: 3 }),
+  iceBubbles: cue(ice.iceBubbles, { variants: 2, gain: 0.6, priority: 4, ref: 8, max: 120, cooldown: 0.2, maxInstances: 3 }),
+  iceRefreeze: cue(ice.iceRefreeze, { variants: 2, gain: 0.6, priority: 3, ref: 8, max: 110, cooldown: 0.2, maxInstances: 3 }),
+  rimBoom: cue(ice.rimBoom, { variants: 2, gain: 0.95, priority: 7, ref: 20, max: 300, cooldown: 0.15, maxInstances: 3 }),
+  sunk: flat(ice.sunk, { gain: 0.85, priority: 9, maxInstances: 1 }),
   // ------------------------------------------------------------ boost
   boostStart: cue(car.boostStart, { gain: 0.85, priority: 6, ref: 8, max: 200, cooldown: 0.2 }),
   boostBurner: loop(car.boostBurner, { gain: 0.5, ref: 7, max: 160, priority: 4 }),
@@ -167,10 +179,12 @@ const defs = {
   bedCanyon: bed(canyonBed, { gain: 0.6 }),
   bedCityDay: bed(cityDayBed, { gain: 0.6 }),
   bedCityNight: bed(cityNightBed, { gain: 0.6 }),
+  bedAlpine: bed(alpineBed, { gain: 0.6 }),
   bedTest: bed(testBed, { gain: 0.5 }),
   emitterFountain: loop(emitterFountain, { bus: "ambience", gain: 0.55, ref: 6, max: 90, priority: 1 }),
   emitterCanal: loop(emitterCanal, { bus: "ambience", gain: 0.5, ref: 8, max: 110, priority: 1 }),
   emitterLake: loop(emitterLake, { bus: "ambience", gain: 0.5, ref: 10, max: 140, priority: 1 }),
+  emitterIce: loop(emitterIce, { bus: "ambience", gain: 0.5, ref: 10, max: 140, priority: 1 }),
   emitterNeon: loop(emitterNeon, { bus: "ambience", gain: 0.4, ref: 4, max: 50, priority: 1 }),
   birdTweet: detail(birdTweet, { variants: 3, gain: 0.5, ref: 12, max: 160 }),
   birdTrill: detail(birdTrill, { variants: 2, gain: 0.45, ref: 12, max: 160 }),
@@ -179,6 +193,10 @@ const defs = {
   birdChatter: detail(birdChatter, { variants: 2, gain: 0.45, ref: 12, max: 160 }),
   hawkCry: detail(hawkCry, { gain: 0.55, ref: 40, max: 500 }),
   gull: detail(gull, { variants: 2, gain: 0.5, ref: 25, max: 300 }),
+  iceCreak: detail(iceCreak, { variants: 3, gain: 0.5, ref: 30, max: 420 }),
+  iceBoom: detail(iceBoom, { variants: 2, gain: 0.6, ref: 60, max: 600 }),
+  ravenCall: detail(ravenCall, { variants: 3, gain: 0.5, ref: 40, max: 450 }),
+  snowSlide: detail(snowSlide, { variants: 2, gain: 0.5, ref: 14, max: 200 }),
   distantHorn: detail(distantHorn, { variants: 2, gain: 0.45, ref: 40, max: 450 }),
   siren: detail(siren, { gain: 0.45, ref: 60, max: 600 }),
 } satisfies Record<string, CueDef>;

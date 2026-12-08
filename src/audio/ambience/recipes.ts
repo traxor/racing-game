@@ -1,7 +1,7 @@
 // Ambience recipes: long seamless stereo beds (one channel per call, so the browser can yield between channels),
 // short positional emitter loops and the sparse "details" (birds, hawk, gull, horn, siren). Pure and deterministic.
 import { rng } from "../dsp";
-import { SR, TAU, brownNoise, env, filt, finish, harmonics, impulses, loopTone, makeLoop, noiseLoop, pinkNoise, pk, reverb, rmsTo, seconds, sum, wander, whiteNoise } from "../sfx/recipes/kit";
+import { SR, TAU, attDecay, brownNoise, env, expSweep, filt, finish, harmonics, impulses, loopTone, makeLoop, noiseLoop, osc, pinkNoise, pk, reverb, rmsTo, seconds, sum, wander, whiteNoise } from "../sfx/recipes/kit";
 
 export const BED_SECONDS = 24;
 const BED_XFADE = 3;
@@ -328,4 +328,131 @@ export function siren(seed: number): Float32Array {
   env(x, (t) => Math.min(1, t / 1.0) * Math.min(1, (6 - t) / 1.6));
   const lp = filt(x, "lowpass", 2400, 0.7);
   return finish(reverb(lp, 0.4, 1.6, 2500), 0.6, 0.4, 100);
+}
+
+// ---------------------------------------------------------------- alpine (Frostline Pass)
+
+/** Alpine pass: slow deep wind gusts with a thin whistle at their peaks, a muffled snowfall hush and a low rumble. */
+export function alpineBed(seed: number, ch: number): Float32Array {
+  const s = seed + ch * 1013;
+  return bedChannel((n) => {
+    const wind = mulInPlace(filt(pinkNoise(n, s), "bandpass", (t) => 300 + 180 * Math.sin(t * 0.29) + 90 * Math.sin(t * 0.83 + 2), 0.55, 0, 128), gusts(n, s + 1, 0.12, 0.12, 1.5));
+    const howl = mulInPlace(filt(whiteNoise(n, s + 2), "bandpass", (t) => 820 + 210 * Math.sin(t * 0.47) + 90 * Math.sin(t * 1.3), 11, 0, 128), gusts(n, s + 3, 0.15, 0.0, 3.2));
+    // snowfall: a soft, muffled hush plus the odd flake tick, both lowpassed
+    const hush = mulInPlace(filt(filt(whiteNoise(n, s + 4), "lowpass", 2600, 0.6), "highpass", 900, 0.5), gusts(n, s + 5, 0.4, 0.6, 1));
+    const flakes = filt(filt(impulses(n, s + 6, 90, 2.5), "bandpass", 3200, 1.1), "lowpass", 3500);
+    const low = filt(brownNoise(n, s + 7), "lowpass", 110);
+    return sum(n, [rmsTo(wind, 1), 1], [rmsTo(howl, 1), 0.16], [rmsTo(hush, 1), 0.22], [rmsTo(flakes, 1), 0.05], [rmsTo(low, 1), 0.5]);
+  }, null, 0.1);
+}
+
+/** A glide with a rough, creaking amplitude: ice groaning under its own weight. */
+function addCreak(buf: Float32Array, r: () => number, t0: number, dur: number, f0: number, f1: number, amp: number): void {
+  const m = seconds(dur);
+  const o = Math.round(t0 * SR);
+  const rough = wander(m, Math.floor(r() * 1e9), 55);
+  let ph = 0;
+  for (let i = 0; i < m && o + i < buf.length; i++) {
+    const u = i / m;
+    const f = (f0 + (f1 - f0) * Math.pow(u, 0.7)) * (1 + 0.04 * Math.sin(TAU * 17 * (i / SR)));
+    ph += (TAU * f) / SR;
+    const e = Math.pow(Math.sin(Math.PI * u), 0.9) * (0.35 + 0.65 * rough[i]!);
+    buf[o + i]! += (Math.sin(ph) + 0.45 * Math.sin(2 * ph + 0.4) + 0.2 * Math.sin(3 * ph)) * e * amp;
+  }
+}
+
+/** Frozen lake emitter: wind skimming the ice with slow creaks and the odd deep boom (a loop, events crossfaded over the seam). */
+export function emitterIce(seed: number): Float32Array {
+  const r = rng(seed);
+  return noiseLoop(
+    (n) => {
+      const skim = mulInPlace(filt(pinkNoise(n, seed), "bandpass", 700, 0.6, 0, 64), gusts(n, seed + 1, 0.3, 0.2, 1.4));
+      const ev = new Float32Array(n);
+      for (let t = 0.8; t < n / SR - 1.5; t += 1.5 + r() * 2.6) {
+        if (r() < 0.22) {
+          const m = seconds(1.4);
+          const o = Math.round(t * SR);
+          for (let i = 0; i < m && o + i < n; i++) ev[o + i]! += Math.sin(TAU * (58 - 18 * (i / m)) * (i / SR)) * Math.exp(-i / (m * 0.3)) * 0.9;
+        } else {
+          const f0 = 160 + r() * 520;
+          addCreak(ev, r, t, 0.35 + r() * 0.8, f0, f0 * (0.35 + r() * 0.35), 0.5 + r() * 0.5);
+        }
+      }
+      return sum(n, [rmsTo(skim, 1), 0.4], [rmsTo(ev, 1), 1]);
+    },
+    7.5,
+    0.8,
+    0.5,
+  );
+}
+
+/** Far creaks from the frozen lake: two or three groaning glides, low-passed by distance, in open air. */
+export function iceCreak(seed: number): Float32Array {
+  const r = rng(seed);
+  const n = seconds(3.2);
+  const out = new Float32Array(n);
+  const count = 2 + Math.floor(r() * 2);
+  let t = 0.1;
+  for (let k = 0; k < count; k++) {
+    const f0 = 190 + r() * 420;
+    addCreak(out, r, t, 0.5 + r() * 0.7, f0, f0 * (0.3 + r() * 0.3), 1 - k * 0.15);
+    t += 0.5 + r() * 0.5;
+  }
+  const lp = filt(out, "lowpass", 1700, 0.7);
+  return finish(reverb(lp, 0.45, 1.8, 2200), 0.65, 0.5, 80);
+}
+
+/** A deep boom rolling across the frozen lake: a falling sub tone, a dull crack and a rumble, with a long open tail. */
+export function iceBoom(seed: number): Float32Array {
+  const n = seconds(4.2);
+  const sub = env(osc(n, expSweep(74, 31, 1.4)), attDecay(0.03, 0.7));
+  const crack = env(filt(whiteNoise(n, seed), "lowpass", 700, 0.8), attDecay(0.002, 0.04));
+  const rumble = env(filt(brownNoise(n, seed + 1), "lowpass", 180), attDecay(0.05, 0.9));
+  const dry = sum(n, [sub, 0.9], [pk(crack, 1), 0.35], [pk(rumble, 1), 0.6]);
+  return finish(reverb(dry, 0.5, 2.4, 1800), 0.7, 0.8, 22);
+}
+
+/** A raven-like call far off: two or three harsh, buzzy "kraa" with a falling pitch, rough amplitude and a long open tail (original voicing, not a recording). */
+export function ravenCall(seed: number): Float32Array {
+  const r = rng(seed);
+  const n = seconds(2.6);
+  const out = new Float32Array(n);
+  const calls = 2 + Math.floor(r() * 2);
+  const base = 480 + r() * 90;
+  let t = 0.08;
+  for (let k = 0; k < calls; k++) {
+    const dur = 0.26 + r() * 0.1;
+    const m = seconds(dur);
+    const o = Math.round(t * SR);
+    const jit = wander(m, seed + k * 31, 30);
+    const x = harmonics(m, (tt) => (base * (1.12 - 0.3 * (tt / dur)) * (1 + 0.03 * (jit[Math.min(m - 1, Math.floor(tt * SR))]! - 0.5))), [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.42, 0.34, 0.27, 0.2]);
+    for (let i = 0; i < m && o + i < n; i++) {
+      const u = i / m;
+      const am = 0.55 + 0.45 * Math.sin(TAU * 68 * (i / SR));
+      out[o + i]! += x[i]! * am * Math.min(1, u / 0.06) * Math.pow(1 - u, 0.5);
+    }
+    t += dur + 0.14 + r() * 0.1;
+  }
+  const voiced = filt(filt(out, "peak", 1100, 1.2, 7), "lowpass", 2600, 0.7);
+  return finish(reverb(voiced, 0.5, 2.0, 2500), 0.7, 0.5, 200);
+}
+
+/** Snow sliding off a branch: a soft "fwump", a hiss of falling powder, a few small lumps landing. */
+export function snowSlide(seed: number): Float32Array {
+  const r = rng(seed);
+  const dur = 2.6;
+  const n = seconds(dur);
+  const fwump = env(filt(pinkNoise(n, seed), "lowpass", 520, 0.7), (t) => Math.min(1, t / 0.25) * Math.exp(-t * 1.7));
+  const powder = env(filt(filt(whiteNoise(n, seed + 1), "bandpass", 3500, 0.5), "lowpass", 5000), (t) => (t > 0.1 ? Math.min(1, (t - 0.1) / 0.3) * Math.exp(-(t - 0.1) * 2.2) : 0));
+  const grains = env(filt(impulses(n, seed + 2, (t) => 400 * Math.exp(-t * 1.4), 2), "bandpass", 2000, 0.8), (t) => (t > 0.15 ? 1 : 0));
+  const lumps = new Float32Array(n);
+  for (let k = 0; k < 3; k++) {
+    const t0 = 0.8 + k * 0.28 + r() * 0.2;
+    const m = seconds(0.14);
+    const o = Math.round(t0 * SR);
+    for (let i = 0; i < m && o + i < n; i++) lumps[o + i]! += Math.sin(TAU * (90 - 25 * (i / m)) * (i / SR)) * Math.exp(-i / (m * 0.3)) * (0.5 + 0.5 * r());
+  }
+  const mix = sum(n, [pk(fwump, 1), 0.8], [pk(powder, 1), 0.35], [pk(grains, 1), 0.3], [lumps, 0.5]);
+  env(mix, (t) => Math.min(1, (dur - t) / 0.6));
+  return finish(mix, 0.7, 0.5, 40);
 }
