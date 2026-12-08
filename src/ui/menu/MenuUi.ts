@@ -387,6 +387,7 @@ export class MenuUi {
         this.app.touchMode ? null : this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), { sub: "Build, watch and save test scenarios" }),
       ),
       h("div", { class: "build-label" }, BUILD_LABEL),
+      h("div", { class: "credit-label" }, "Made with ❤️ by traxor using Claude"),
     );
   }
 
