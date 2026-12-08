@@ -3,7 +3,7 @@
 // explodes on scenery and terrain, harmless when its life runs out.
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
-import { CollisionGroup } from "../types";
+import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import { carOnSegment, detonate, segmentHitsWorld } from "./blast";
@@ -61,7 +61,7 @@ export class DartRocket extends Projectile {
     }
     if (this.age >= T.armTime) {
       const groundNow = this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y);
-      if (segmentHitsWorld(this.ctx, from, this.pos, CollisionGroup.WALL | CollisionGroup.GROUND) || this.pos.y < groundNow + 0.05) {
+      if (segmentHitsWorld(this.ctx, from, this.pos, CollisionGroup.WALL | GROUND_QUERY) || this.pos.y < groundNow + 0.05) {
         this.explode(null);
         return;
       }

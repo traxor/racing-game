@@ -33,6 +33,13 @@ export const TUNING = {
       bridgeClearance: 7, // m, terrain is at least this far below a bridge deck (mid-bridge)
       bridgeFlareLength: 30, // m: a flared bridge start (BridgeSpec.flare) closes in to the road edge over this distance
       kerbRadius: 120, // m, corners tighter than this get kerbs on the inside
+      iceFriction: 0.05, // Havok friction of the ice bodies (ice lane runs and the lake sheet): wrecks, barriers and car contacts slide
+      iceSheetCell: 1, // m, collider heightfield cell of the frozen lake's ice sheet
+      iceSheetRenderCell: 2, // m, render mesh cell of the ice sheet
+      bermWidth: 3, // m, snow berm beside the ice lane: from the lane edge to where it meets the sheet
+      bermPeak: 1, // m from the lane edge where the berm peaks
+      iceMarkerSpacing: 24, // m between the marker poles along the ice lane's berms (both sides)
+      iceSheetWaterDrop: 0.08, // m, the water plane renders this far below the ice sheet top (waves must not poke through)
       barrierStep: 4, // frames (~m) per barrier collider box
     },
     // Road tunnels (MapDefinition.tunnels, docs/PLAN-v8-snow.md WP3). Defaults for TunnelSpec.
@@ -192,7 +199,7 @@ export const TUNING = {
       gripFactor: 0.42, // x lateral grip / mu
       tractionFactor: 0.5, // x drive and brake force (stopping distance roughly 2x)
       rollingFactor: 0.6, // x rolling resistance (the slide keeps its speed)
-      driftAngleScale: 1.3, // x the powerslide's target angle on full ice
+      driftAngleScale: 1.15, // x the powerslide's target angle on full ice (a wide, sideways slide, never near driftSpinBeta)
       driftScrubScale: 0.4, // x the sliding-friction speed loss
       steerReturnScale: 0.7, // x steering return speed
       floor: 0.22, // the lowest combined grip multiplier (ice x oil x knocks), so a car stays steerable
@@ -343,6 +350,8 @@ export const TUNING = {
       driftSlideFriction: 0.55,
       driftEngineCut: 0.25,
       offRoad: { gripFactor: 0.75, maxSpeedKmh: 115 },
+      // ice: stable and heavy (a little more grip), but the long brake: the lowest traction; small drift angles open up the most
+      ice: { gripFactor: 0.44, tractionFactor: 0.44, driftAngleScale: 1.25 },
       boostForce: 20000,
       boostMaxSpeedKmh: 236,
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
@@ -401,6 +410,9 @@ export const TUNING = {
       driftSlideFriction: 0.6,
       driftEngineCut: 0.25,
       offRoad: { gripFactor: 0.82, maxSpeedKmh: 125 },
+      // ice (and snow): the light off-road car copes best: most grip and traction; its drift angles are already big
+      ice: { gripFactor: 0.47, tractionFactor: 0.54, driftAngleScale: 1.08 },
+      snow: { speedScale: 0.9, gripScale: 0.95 },
       boostForce: 13500,
       boostMaxSpeedKmh: 238,
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
@@ -458,6 +470,9 @@ export const TUNING = {
       driftSlideFriction: 0.8,
       driftEngineCut: 0.35,
       offRoad: { gripFactor: 0.6, maxSpeedKmh: 95 },
+      // ice (and snow): the worst; its downforce still helps at speed (it is in the lateral g limit already)
+      ice: { gripFactor: 0.38, tractionFactor: 0.47 },
+      snow: { gripScale: 0.85 },
       boostForce: 15000,
       boostMaxSpeedKmh: 266,
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
@@ -1285,6 +1300,15 @@ export const TUNING = {
     // Off the asphalt (grass, dirt): churned-up soil instead of rubber. Soft ground: all four wheels dig in
     // from the slide threshold on, and the ruts are wider.
     textureLength: 6, // the mark texture repeats every this x the mark width along the strip
+    // On the ploughed ice lane: pale scratches. The colour is a multiply factor ABOVE 1 (the ice is dark: a scratch
+    // brightens it), the strip is narrow and the marks last a quarter as long as rubber.
+    ice: {
+      color: [3.4, 3.7, 4.0],
+      widthScale: 0.55,
+      minAlpha: 0.55,
+      maxAlpha: 0.9,
+      lifeScale: 0.25,
+    },
     offRoad: {
       frontLateralSpeed: 2.5,
       widthScale: 1.4,
@@ -1297,7 +1321,7 @@ export const TUNING = {
         grassland: [0.85, 0.62, 0.4],
         canyon: [0.72, 0.56, 0.48], // red dirt -> darker, deeper red-brown
         city: [0.7, 0.62, 0.52], // park lawns between the paved blocks
-        alpine: [0.78, 0.8, 0.84], // ruts in snow: grey-blue
+        alpine: [0.56, 0.59, 0.66], // ruts in snow: deep grey-blue (the snow is bright, so this reads as a dark rut)
       },
     },
   },

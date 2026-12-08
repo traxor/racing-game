@@ -807,7 +807,7 @@ export class Recovery {
       const x = px + sx * d;
       const z = pz + cz * d;
       if (grid.clearance(x, z, need + 1) < need) return d - C.probeStepM;
-      if (wl !== undefined && track.heightAt(x, z, car.position.y) < wl + C.waterMarginM) return d - C.probeStepM;
+      if (wl !== undefined && track.heightAt(x, z, car.position.y) < wl + C.waterMarginM && !track.onIceSheet(x, z)) return d - C.probeStepM;
     }
     return len;
   }

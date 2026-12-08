@@ -20,7 +20,11 @@ import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { CollisionGroup } from "../types";
 import type { BoundaryContour } from "./Boundary";
-import { markRoadBody } from "./RoadSurface";
+import type { SurfaceRange } from "../maps/types";
+import { iceLaneSegments } from "./iceLane";
+import type { IceLaneSegment } from "./iceLane";
+import { markRoadBody, markSurfaceBody } from "./RoadSurface";
+import { surfaceAtDistance } from "./arcRanges";
 import type { Terrain } from "./Terrain";
 import { inGapAlong } from "./rampFlight";
 import type { RampGap } from "./rampFlight";
@@ -45,6 +49,10 @@ export interface TrackVisuals {
   tapers: TaperMark[];
   /** Jump ramp tops (src/track/Ramps.ts, filled by Track; empty headless): drawn with the road material. */
   ramps: Mesh[];
+  /** A frozen lake's ice sheet (src/track/IceSheetBuilder.ts, filled by Track; null elsewhere and headless). */
+  iceSheet: Mesh | null;
+  /** The ice lane as world-xz segments for the road shader's ice look (empty without ice ranges and headless). */
+  iceLane: IceLaneSegment[];
 }
 
 export interface BuilderOptions {
@@ -64,6 +72,9 @@ export interface BuilderOptions {
   /** Leave the boundary wall (the many Havok boxes) and the wall body's final assignment to the caller: `completeWalls()`
    *  is a resumable computation (core/slicing.ts) that adds them, in the same order as without this option. */
   deferWalls?: boolean;
+  /** Non-asphalt road ranges (MapDefinition.surfaces): the road ribbon's collider is one Havok body per surface run
+   *  (an ice run is in the ICE group and marked as ice for the wheels); the render mesh stays one mesh. */
+  surfaces?: readonly SurfaceRange[];
 }
 
 /** Drawbridge divider wall along a gap's inner edge: height above the road (a jumping car clears it, a car on the
@@ -226,6 +237,8 @@ export class TrackBuilder {
       water: terrain.water,
       tapers: opts.lite ? [] : findTaperMarks(sp),
       ramps: [],
+      iceSheet: null,
+      iceLane: opts.lite || !opts.surfaces?.length ? [] : iceLaneSegments(sp, opts.surfaces),
     };
     this.buildBarriers(barriers);
     this.buildBridgeDecks();
@@ -323,6 +336,29 @@ export class TrackBuilder {
     return out;
   }
 
+  /** Splits frame runs [a, b] at the ice lane: the lane has no edge lines (docs/PLAN-v8-snow.md WP2). */
+  private withoutIce(runs: [number, number][]): [number, number][] {
+    const surfaces = this.opts.surfaces;
+    if (!surfaces?.length) return runs;
+    const sp = this.sp;
+    const ice = (k: number): boolean => surfaceAtDistance(surfaces, (k + 0.5) * sp.ds, sp.length) === "ice";
+    const out: [number, number][] = [];
+    for (const [a, b] of runs) {
+      let s = a;
+      while (s < b) {
+        if (ice(s)) {
+          s++;
+          continue;
+        }
+        let e = s + 1;
+        while (e < b && !ice(e)) e++;
+        out.push([s, e]);
+        s = e;
+      }
+    }
+    return out;
+  }
+
   private upOf(i: number): V3 {
     const k = this.sp.wrap(i);
     return [this.sp.ux[k]!, this.sp.uy[k]!, this.sp.uz[k]!];
@@ -344,6 +380,10 @@ export class TrackBuilder {
     const road = this.track(md.build("road", this.scene));
     road.material = this.mat("asphalt", new Color3(0.3, 0.3, 0.32));
     if (this.opts.colliders === false) return road;
+    if ((this.opts.surfaces?.length ?? 0) > 0) {
+      this.buildSurfaceColliders(left, right);
+      return road;
+    }
     const agg = new PhysicsAggregate(
       road,
       PhysicsShapeType.MESH,
@@ -357,6 +397,42 @@ export class TrackBuilder {
     return road;
   }
 
+  /**
+   * The road collider split by surface: consecutive segments (frame k to k+1, classified at their midpoint) of one
+   * surface form a run, built from the same frame rows as the render ribbon (shared vertices at the seams, so no lip).
+   * Invisible meshes carry the shapes; ice runs get the ICE group only (a car can fall through it later) and a
+   * slippery Havok material so wrecks, barriers and car-car contacts slide.
+   */
+  private buildSurfaceColliders(left: V3[], right: V3[]): void {
+    const sp = this.sp;
+    const K = this.K;
+    const surfaces = this.opts.surfaces ?? [];
+    const kindOf = (k: number) => surfaceAtDistance(surfaces, (k + 0.5) * sp.ds, sp.length);
+    let a = 0;
+    let n = 0;
+    while (a < K) {
+      const kind = kindOf(a);
+      let b = a + 1;
+      while (b < K && kindOf(b) === kind) b++;
+      const md = new MeshData();
+      md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [side, ((a + k) * sp.ds) / ASPHALT_V_METRES]);
+      const mesh = this.track(md.build(`roadCollider${n++}`, this.scene), false);
+      mesh.isVisible = false;
+      const ice = kind === "ice";
+      const agg = new PhysicsAggregate(
+        mesh,
+        PhysicsShapeType.MESH,
+        { mass: 0, friction: ice ? TUNING.track.build.iceFriction : 0.8, restitution: 0 },
+        this.scene,
+      );
+      agg.shape.filterMembershipMask = ice ? CollisionGroup.ICE : CollisionGroup.GROUND;
+      agg.shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
+      markSurfaceBody(agg.body, kind);
+      this.aggregates.push(agg);
+      a = b;
+    }
+  }
+
   // ------------------------------------------------------------------ lines
 
   private buildLines(): void {
@@ -365,7 +441,7 @@ export class TrackBuilder {
     for (const side of [-1, 1]) {
       const md = new MeshData();
       // no edge line over a drawbridge gap on this side (no deck there)
-      for (const [i0, i1] of this.uncutRuns(side)) {
+      for (const [i0, i1] of this.withoutIce(this.uncutRuns(side))) {
         const a = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.9), 0.025);
         const b = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.55), 0.025);
         md.strip(a, b, this.upOf(i0), (k, s) => [s, ((i0 + k) * sp.ds) / ASPHALT_V_METRES]);

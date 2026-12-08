@@ -9,7 +9,7 @@
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
 import { TUNING } from "../config/tuning";
-import { CollisionGroup } from "../types";
+import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import { rayObb, spreadDir } from "./hitscan";
@@ -152,7 +152,7 @@ function worldBlock(ctx: GameContext, a: Vector3, b: Vector3, at: Vector3): numb
   const pe = ctx.scene.getPhysicsEngine() as unknown as RayEngine | null;
   if (!pe || typeof pe.raycastToRef !== "function") return -1;
   ray.reset(a, b);
-  pe.raycastToRef(a, b, ray, { collideWith: CollisionGroup.WALL | CollisionGroup.GROUND });
+  pe.raycastToRef(a, b, ray, { collideWith: CollisionGroup.WALL | GROUND_QUERY });
   if (!ray.hasHit) return -1;
   at.copyFrom(ray.hitPointWorld);
   return Vector3.Distance(a, at);

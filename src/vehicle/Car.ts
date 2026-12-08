@@ -15,7 +15,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
-import { CollisionGroup } from "../types";
+import { CollisionGroup, GROUND_QUERY } from "../types";
 import { NEUTRAL_INPUT } from "../types";
 import type { InputState, ItemId, Spot } from "../types";
 import {
@@ -45,6 +45,7 @@ import type { GearboxSpec, GearboxState } from "./gearbox";
 import type { HitKind, HitSpec } from "./Damage";
 import { CarHealth, PART_COUNT, PART_MAX, blastSpinShare, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
+import type { WheelSurface } from "../track/RoadSurface";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import { buildCarModel } from "./CarModel";
@@ -244,7 +245,7 @@ export class Car {
     shape.material = { friction: c.chassisFriction, restitution: c.chassisRestitution };
     shape.filterMembershipMask = CollisionGroup.CAR;
     shape.filterCollideMask =
-      CollisionGroup.GROUND |
+      GROUND_QUERY |
       CollisionGroup.WALL |
       CollisionGroup.CAR |
       CollisionGroup.PROJECTILE |
@@ -269,6 +270,7 @@ export class Car {
 
     this.buildVisuals(opts.color);
     this.vehicle = new RaycastVehicle(scene, this.body, this.root, this.spec);
+    this.vehicle.setSnowSurface(this.env?.surface === "alpine");
     // chassis contacts: where a crash struck (point + normal of the strongest contact per tick)
     this.body.setCollisionCallbackEnabled(true);
     this.collisionObserver = this.body.getCollisionObservable().add((e) => this.onContact(e));
@@ -314,6 +316,10 @@ export class Car {
   /** Grounded wheels that are on the terrain rather than the road. */
   get wheelsOffRoad(): number {
     return this.vehicle.wheelsOffRoad;
+  }
+  /** Grounded wheels on the ploughed ice lane. */
+  get wheelsOnIce(): number {
+    return this.vehicle.wheelsOnIce;
   }
   /** Two or more wheels off the asphalt. */
   get offRoad(): boolean {
@@ -381,7 +387,7 @@ export class Car {
     );
   }
   /** Per-wheel state (index 0,1 = front, 2,3 = rear; even = left). */
-  get wheelStates(): readonly { grounded: boolean; offRoad: boolean }[] {
+  get wheelStates(): readonly { grounded: boolean; offRoad: boolean; surface: WheelSurface; iceSheet: boolean }[] {
     return this.vehicle.wheels;
   }
   /** World ground contact point of wheel i (read-only; valid while that wheel is grounded). */
@@ -585,7 +591,7 @@ export class Car {
       const from = new Vector3(x, spot.position.y + 2.5, z);
       const to = new Vector3(x, spot.position.y - 4, z);
       ray.reset(from, to);
-      engine.raycastToRef(from, to, ray, { collideWith: CollisionGroup.GROUND });
+      engine.raycastToRef(from, to, ray, { collideWith: GROUND_QUERY });
       if (!ray.hasHit) return level;
       pts.push(ray.hitPointWorld.clone());
     }

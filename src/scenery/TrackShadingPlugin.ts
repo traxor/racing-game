@@ -26,6 +26,9 @@ import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines"
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import { MAX_TAPER_MARKS, packTaperMarks } from "../track/taperMarks";
 import { LAMP_MAP_RANGE } from "../track/lampLightMap";
+import { MAX_ICE_SEGMENTS, packIceLane } from "../track/iceLane";
+import type { IceLaneSegment } from "../track/iceLane";
+import { GLSL_ICE_LANE, GLSL_SHEET, ICE_DEFS_GLSL, ICE_DEFS_WGSL, ICE_ROUGHNESS, ICE_SAVE_GLSL, ICE_SAVE_WGSL, WGSL_ICE_LANE, WGSL_SHEET } from "./IceLookShaders";
 import type { NightLightHub } from "./NightLightMap";
 import type { TaperMark } from "../track/taperMarks";
 
@@ -340,8 +343,9 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   private chevrons: Float32Array | null = null;
   private hub: NightLightHub | null = null;
   private wetOn = false;
+  private ice: { data: Float32Array; bounds: [number, number, number, number] } | null = null;
 
-  constructor(material: Material, readonly mode: "terrain" | "variation" | "road" | "lit") {
+  constructor(material: Material, readonly mode: "terrain" | "variation" | "road" | "lit" | "sheet") {
     super(material, "TrackShading", 200, {
       TRACK_TERRAIN: false,
       TRACK_VARIATION: false,
@@ -349,6 +353,8 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       TRACK_CHEVRONS: false,
       TRACK_LAMPS: false,
       TRACK_WET: false,
+      TRACK_ICE: false,
+      TRACK_SHEET: false,
       TERRAIN_SURFACE: 0,
     });
     this._enable(true);
@@ -357,6 +363,12 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   /** Road mode: chevron markings over these width tapers (none: the shader skips the loop). */
   setTaperMarks(marks: readonly TaperMark[]): void {
     this.chevrons = marks.length ? packTaperMarks(marks) : null;
+    this.markAllDefinesAsDirty();
+  }
+
+  /** Road mode: the road over these lane segments (src/track/iceLane.ts) is drawn as clear ice (scenery/IceLookShaders.ts). */
+  setIceLane(segs: readonly IceLaneSegment[]): void {
+    this.ice = segs.length ? packIceLane(segs) : null;
     this.markAllDefinesAsDirty();
   }
 
@@ -393,6 +405,8 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     d.TRACK_VARIATION = this.mode === "variation";
     d.TRACK_ROAD = this.mode === "road";
     d.TRACK_CHEVRONS = this.mode === "road" && this.chevrons !== null;
+    d.TRACK_ICE = this.mode === "road" && this.ice !== null;
+    d.TRACK_SHEET = this.mode === "sheet";
     d.TERRAIN_SURFACE = this.surface;
     d.TRACK_LAMPS = this.hub !== null;
     d.TRACK_WET = this.hub !== null && this.wetOn && (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
@@ -405,6 +419,10 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       ubo.push({ name: "trackChev", size: 4, type: "vec4", arraySize: MAX_TAPER_MARKS * 3 });
       fragment += `#ifdef TRACK_CHEVRONS\nuniform vec4 trackChev[${MAX_TAPER_MARKS * 3}];\n#endif\n`;
     }
+    if (this.mode === "road" && this.ice) {
+      ubo.push({ name: "trackIce", size: 4, type: "vec4", arraySize: MAX_ICE_SEGMENTS * 2 }, { name: "trackIceB", size: 4, type: "vec4" });
+      fragment += `#ifdef TRACK_ICE\nuniform vec4 trackIce[${MAX_ICE_SEGMENTS * 2}];\nuniform vec4 trackIceB;\n#endif\n`;
+    }
     if (this.hub) {
       ubo.push({ name: "trackLampA", size: 4, type: "vec4" }, { name: "trackLampB", size: 4, type: "vec4" });
       fragment += "#ifdef TRACK_LAMPS\nuniform vec4 trackLampA;\nuniform vec4 trackLampB;\n#endif\n";
@@ -413,7 +431,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   }
 
   private all(): BaseTexture[] {
-    if (this.mode === "variation" || this.mode === "lit") return this.hub ? [this.hub.texture] : [];
+    if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet") return this.hub ? [this.hub.texture] : [];
     const lamp = this.hub ? [this.hub.texture] : [];
     return [...this.allLayers(), ...lamp];
   }
@@ -424,7 +442,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   }
 
   override isReadyForSubMesh(): boolean {
-    return this.mode === "variation" || this.mode === "lit" || (this.layers !== null && this.all().every((t) => t.isReady()));
+    return this.mode === "variation" || this.mode === "lit" || this.mode === "sheet" || (this.layers !== null && this.all().every((t) => t.isReady()));
   }
 
   override hasTexture(texture: BaseTexture): boolean {
@@ -449,8 +467,12 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       // lamp gain: painted lines and stub paint (white, high albedo) get less, or they glare and bloom under every lamp
       uniformBuffer.updateFloat4("trackLampB", hub.level, this.mode === "lit" ? 0.55 : 1, this.wetOn ? hub.level : 0, 0);
     }
-    if (this.mode === "variation" || this.mode === "lit" || !this.layers) return;
+    if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet" || !this.layers) return;
     if (this.mode === "road" && this.chevrons) uniformBuffer.updateFloatArray("trackChev", this.chevrons);
+    if (this.mode === "road" && this.ice) {
+      uniformBuffer.updateFloatArray("trackIce", this.ice.data);
+      uniformBuffer.updateFloat4("trackIceB", ...this.ice.bounds);
+    }
     this.allLayers().forEach((tex, i) => uniformBuffer.setTexture(SAMPLERS[i]!, tex));
   }
 
@@ -475,6 +497,15 @@ export class TrackShadingPlugin extends MaterialPluginBase {
           }
         : { CUSTOM_FRAGMENT_DEFINITIONS: extra.defs ?? "", CUSTOM_FRAGMENT_UPDATE_ALPHA: extra.alpha ?? "" };
     const wetA = lit ? `\n${wetAlbedo}` : "";
+    const iceDefs = wgsl ? ICE_DEFS_WGSL : ICE_DEFS_GLSL;
+    // the ice looks (lane and sheet) override the roughness whatever the night setup is
+    const withIceRough = (code: { [pointName: string]: string }): { [pointName: string]: string } => {
+      code.CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS = `${code.CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS ?? ""}\n${ICE_ROUGHNESS}`;
+      return code;
+    };
+    if (this.mode === "sheet") {
+      return withIceRough(night({ defs: `${noise}\n${iceDefs}`, alpha: wgsl ? WGSL_SHEET : GLSL_SHEET }));
+    }
     if (this.mode === "lit") return lit ? night({}) : null;
     if (this.mode === "variation") {
       return night({
@@ -485,10 +516,12 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     if (this.mode === "road") {
       const names = SAMPLERS.slice(0, 3);
       const decl = wgsl ? names.map((n) => `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;`).join("\n") : names.map((n) => `uniform sampler2D ${n};`).join("\n");
-      return night({
-        defs: `#ifdef TRACK_ROAD\n${decl}\n${noise}\n#endif`,
-        alpha: `#ifdef TRACK_ROAD\n${wgsl ? WGSL_ROAD : GLSL_ROAD}\n${wgsl ? WGSL_CHEVRONS : GLSL_CHEVRONS}${wetA}\n#endif`,
+      const iceOn = this.ice !== null;
+      const road = night({
+        defs: `#ifdef TRACK_ROAD\n${decl}\n${noise}\n#endif${iceOn ? `\n${iceDefs}` : ""}`,
+        alpha: `#ifdef TRACK_ROAD\n${iceOn ? (wgsl ? ICE_SAVE_WGSL : ICE_SAVE_GLSL) : ""}\n${wgsl ? WGSL_ROAD : GLSL_ROAD}\n${wgsl ? WGSL_CHEVRONS : GLSL_CHEVRONS}${iceOn ? `\n${wgsl ? WGSL_ICE_LANE : GLSL_ICE_LANE}` : ""}${wetA}\n#endif`,
       });
+      return iceOn ? withIceRough(road) : road;
     }
     const samplerDecl = wgsl
       ? SAMPLERS.map((n) => `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;`).join("\n")

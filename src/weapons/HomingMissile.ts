@@ -1,7 +1,7 @@
 // HomingMissile: first weapon. Kinematic (deterministic) homing flight, proximity fuse, physics impulse.
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
-import { CollisionGroup } from "../types";
+import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { HitKind } from "../vehicle/Damage";
@@ -255,7 +255,7 @@ export class HomingMissile extends Projectile {
   }
 
   private hitsWall(a: Vector3, b: Vector3): boolean {
-    const mask = this.V.followGround ? CollisionGroup.WALL | CollisionGroup.GROUND : CollisionGroup.WALL;
+    const mask = this.V.followGround ? CollisionGroup.WALL | GROUND_QUERY : CollisionGroup.WALL;
     return segmentHitsWorld(this.ctx, a, b, mask);
   }
 

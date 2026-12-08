@@ -142,8 +142,12 @@ export class Particles {
   private static readonly LIGHT_LIFE = 0.7;
   private static readonly LIGHT_PEAK = 9;
 
-  constructor(scene: Scene, graphics: GraphicsConfig) {
+  /** Alpine maps: the off-road wheels throw white snow (lighter, slower, brighter) instead of brown dust. */
+  private readonly snow: boolean;
+
+  constructor(scene: Scene, graphics: GraphicsConfig, opts: { snow?: boolean } = {}) {
     this.scene = scene;
+    this.snow = opts.snow === true;
     this.useGpu = graphics.gpuParticles && GPUParticleSystem.IsSupported;
     if (this.useGpu && scene.getEngine().isWebGPU) this.guardMultiRender();
     this.blob = this.makeBlobTexture("pBlob", false);
@@ -406,6 +410,7 @@ export class Particles {
     }
 
     const dust: Tracked[] = [];
+    const snow = this.snow;
     for (const sx of [-c.trackHalf, c.trackHalf]) {
       const m = mk("dust", sx, 0.1 - car.rideHeight, -c.wheelBaseHalf);
       const ps = this.build(
@@ -416,17 +421,23 @@ export class Particles {
           emitRate: 60,
           life: [0.9, 1.6],
           size: [0.5, 0.8],
-          power: [0.4, 1.4],
+          power: snow ? [0.3, 1.1] : [0.4, 1.4],
           additive: false,
-          gravity: new Vector3(0, 0.1, 0),
+          gravity: new Vector3(0, snow ? -0.15 : 0.1, 0),
           dir1: new Vector3(sx < 0 ? -0.8 : 0.1, 0.05, -0.5),
           dir2: new Vector3(sx < 0 ? -0.1 : 0.8, 0.3, 0.1),
           box: [new Vector3(-0.1, 0, -0.2), new Vector3(0.1, 0.05, 0.2)],
-          colors: [
-            [0, [0.62, 0.5, 0.36, 0]],
-            [0.12, [0.62, 0.5, 0.36, 0.2]],
-            [1, [0.55, 0.45, 0.33, 0]],
-          ],
+          colors: snow
+            ? [
+                [0, [0.9, 0.93, 0.98, 0]],
+                [0.12, [0.92, 0.95, 1, 0.34]],
+                [1, [0.85, 0.89, 0.96, 0]],
+              ]
+            : [
+                [0, [0.62, 0.5, 0.36, 0]],
+                [0.12, [0.62, 0.5, 0.36, 0.2]],
+                [1, [0.55, 0.45, 0.33, 0]],
+              ],
           sizeGradient: [
             [0, 1],
             [1, 5],

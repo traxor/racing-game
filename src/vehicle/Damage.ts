@@ -9,6 +9,8 @@ import type { HealthState } from "./CarState";
 export interface CarEnvironment {
   /** Water surface height, undefined on maps without water. */
   waterLevel?: number;
+  /** The map's terrain surface: "alpine" makes off-road deep snow (TUNING.car.snow). */
+  surface?: string;
   /** Ground height at (x, z). `nearY` picks the surface nearest to that height on a crossover. */
   groundHeight(x: number, z: number, nearY?: number): number;
 }

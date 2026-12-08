@@ -184,6 +184,8 @@ export class SkidMarks {
   private readonly texture: RawTexture;
   private readonly birth: Float32Array;
   private readonly intensity: Float32Array;
+  /** Per segment: multiplier on lifeSeconds / fadeSeconds (ice scratches are short-lived). */
+  private readonly lifeScale: Float32Array;
   private readonly max: number;
   /** Rut colour off the asphalt for this map's terrain. */
   private readonly soil: readonly number[];
@@ -212,6 +214,7 @@ export class SkidMarks {
     this.uvs = new Float32Array(this.max * 8);
     this.birth = new Float32Array(this.max).fill(-1);
     this.intensity = new Float32Array(this.max);
+    this.lifeScale = new Float32Array(this.max).fill(1);
     const indices = new Uint32Array(this.max * 6);
     for (let i = 0; i < this.max; i++) {
       const v = i * 4;
@@ -299,6 +302,7 @@ export class SkidMarks {
         const w = states[wi]!;
         const front = wi < FRONT_WHEELS;
         const off = w.offRoad;
+        const onIce = w.surface === "ice";
         // hysteresis: a strip that is already open keeps going down to `keep` x the threshold, so a slip
         // hovering around the threshold gives one continuous mark instead of dashes
         const k = s.active ? t.keep : 1;
@@ -334,12 +338,13 @@ export class SkidMarks {
         Vector3.CrossToRef(n, this.d, this.side);
         const sl = this.side.length();
         if (sl < 1e-6) continue;
-        const width = off ? t.width * t.offRoad.widthScale : t.width;
+        const width = onIce ? t.width * t.ice.widthScale : off ? t.width * t.offRoad.widthScale : t.width;
         this.side.scaleInPlace((width * 0.5) / sl);
         const slipFactor = Math.min(1, Math.max(0, (slip - t.lateralSpeed) / (t.fullSlipSpeed - t.lateralSpeed)));
-        const minA = off ? t.offRoad.minAlpha : t.minAlpha;
-        const inten = (minA + (1 - minA) * slipFactor) * (off ? t.offRoad.maxAlpha : t.maxAlpha);
-        this.writeSegment(s, inten, now, off ? this.soil : t.color, off, len, width);
+        // ice (the ploughed lane): pale scratches that BRIGHTEN the dark ice (a multiply factor above 1), short-lived
+        const minA = onIce ? t.ice.minAlpha : off ? t.offRoad.minAlpha : t.minAlpha;
+        const inten = (minA + (1 - minA) * slipFactor) * (onIce ? t.ice.maxAlpha : off ? t.offRoad.maxAlpha : t.maxAlpha);
+        this.writeSegment(s, inten, now, onIce ? t.ice.color : off ? this.soil : t.color, off && !onIce, len, width, onIce ? t.ice.lifeScale : 1);
         wrote = true;
       }
     }
@@ -389,6 +394,7 @@ export class SkidMarks {
     soil: boolean,
     len: number,
     width: number,
+    lifeScale = 1,
   ): void {
     const cur = this.cur;
     const side = this.side;
@@ -443,6 +449,7 @@ export class SkidMarks {
     }
     this.birth[i] = now;
     this.intensity[i] = inten;
+    this.lifeScale[i] = lifeScale;
     this.live = this.max; // conservative: scan everything until the next full-fade pass recounts
     this.positionsDirty = true;
     this.colorsDirty = true;
@@ -458,9 +465,10 @@ export class SkidMarks {
       const b = this.birth[i]!;
       if (b < 0) continue;
       const age = now - b;
+      const ls = this.lifeScale[i]!;
       let a: number;
-      if (age <= t.lifeSeconds) a = 1;
-      else a = 1 - (age - t.lifeSeconds) / t.fadeSeconds;
+      if (age <= t.lifeSeconds * ls) a = 1;
+      else a = 1 - (age - t.lifeSeconds * ls) / (t.fadeSeconds * ls);
       if (a <= 0) {
         this.birth[i] = -1;
         a = 0;

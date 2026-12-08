@@ -121,6 +121,47 @@ Bots never press drift (`src/ai/Controller.ts`), so the `ai:` and `balance:` num
 - **Manual reset, any time:** R / pad Y (`InputState.reset`, rising edge) teleports to the last passed checkpoint. The
   game never does it by itself. Bots use the same button (`ai/Recovery.ts`).
 
+## Ice
+
+Frostline Pass (`docs/PLAN-v8-snow.md`) has ploughed ice lanes (`MapDefinition.surfaces`, kind `ice`) and a frozen lake
+(`TerrainSpec.frozen`). Each wheel knows its surface (`RaycastVehicle`: `WheelState.surface`, from `surfaceOfHit` over
+`markSurfaceBody` WeakSets; ice bodies are in the ICE collision group only, every ground ray and car mask uses
+`GROUND_QUERY = GROUND | ICE`). The lake's sheet counts as snow for the surface kind but is flagged `isIceSheetBody`
+(its ice-only look is the plain white sheet; only the ploughed lane is grippy-slick ice).
+
+Numbers (`TUNING.car.ice`, per-class overrides in `TUNING.carClasses.<id>.ice`, all asphalt = 1):
+
+| | gripFactor | tractionFactor | driftAngleScale |
+|---|---|---|---|
+| default / Striker | 0.42 | 0.5 | 1.15 |
+| Bulwark | 0.44 | 0.44 | 1.25 |
+| Wasp | 0.47 | 0.54 | 1.08 |
+| Lance | 0.38 | 0.47 | 1.15 |
+
+Shared: `rollingFactor` 0.6, `driftScrubScale` 0.4, `steerReturnScale` 0.7, `floor` 0.22 (lowest combined ice x oil x knock
+grip, `vehicle/iceGrip.ts`). Lateral grip and mu scale by `gripFactor`, drive and brake force by `tractionFactor`, rolling by
+`rollingFactor`; drift angle, scrub and steering return blend by the fraction of grounded wheels on ice, so half on ice is
+half the effect. Asphalt and grass expressions multiply by exactly 1 (every `handling:` scenario is unchanged).
+
+Snow profile (alpine maps, off-road): `TUNING.car.snow` speed x0.85, grip x0.9, wobble x0.6 (Wasp 0.9 / 0.95, Lance grip 0.85).
+
+Measured (`npm run sim -- ice -v`, test slab = a 103 x 300 m ICE box 3 cm over the oval infield):
+
+| class | brake 100 to 0, ice / asphalt | lateral g at 60 km/h full lock, ice / asphalt | held slide |
+|---|---|---|---|
+| Striker | 1.99x (40.7 m vs 20.4 m) | 0.97 / 2.19 (x0.44) | beta 58 deg |
+| Bulwark | 2.26x | 0.93 / 2.16 (x0.43) | beta 55 deg |
+| Wasp | 1.85x | 1.10 / 2.32 (x0.47) | beta 58 deg |
+| Lance | 2.12x | 0.77 / 1.93 (x0.40) | beta 54 deg |
+
+A held slide keeps its angle within 1 degree of spread at about 0.8 of the entry speed; straight throttle on ice has no yaw.
+Checks (`handling: <class> ice`): I1 braking ratio 1.8 to 2.4, I2 lateral g 0.6 to 1.3 and ratio 0.3 to 0.6, I3 slide angle and
+speed kept, I4 straight line, I5 oil on ice.
+
+Skid marks (`TUNING.skidMarks.ice`): on ice the strips are narrow (x0.55), pale (multiply colour above 1, so the dark ice
+brightens), short-lived (x0.25); in snow (`offRoad.color.alpine`) they are deep grey-blue ruts. Alpine off-road wheels throw
+white snow spray instead of dust (`Particles`, `snow` option).
+
 ## Checks and tools
 
 - **`npm run sim -- handling -v`** (`src/debug/handlingScenarios.ts`, lead-owned) runs per class:
