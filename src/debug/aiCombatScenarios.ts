@@ -128,6 +128,83 @@ export async function runFire(ctx: Ctx, difficulty: BotDifficulty, mode: FireMod
   }
 }
 
+export interface RepairBotResult {
+  map: string;
+  /** The repair kit was taken by the bot, and the HP it had when it passed the kit's distance. */
+  taken: boolean;
+  hpAfter: number;
+  /** The racing line's lateral offset from the kit (m): how far off the line the kit lies (the detour asked). */
+  detourM: number;
+  /** Lateral distance (m) of the bot from the kit when it passed. */
+  passM: number;
+  seconds: number;
+}
+
+/**
+ * A lone bot placed `startM` before the map's first repair kit on the racing line, at speed, with `hpFrac` of its HP and
+ * `part` percent damage on every wheel: does it take the kit? Runs until it has passed the kit (or 30 s).
+ */
+export async function runRepairBot(
+  ctx: Ctx,
+  map: string,
+  difficulty: BotDifficulty,
+  hpFrac: number,
+  part: number,
+  startM = 300,
+): Promise<RepairBotResult> {
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap(map)!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers: [{ name: "hurt", control: "ai", carClass: "striker", ai: { difficulty } }],
+  });
+  try {
+    const d = session.debug;
+    const track = session.track;
+    const L = track.length;
+    const line = racingLine(track);
+    d.reset({ laps: 3 });
+    const kit = getMap(map)!.repairKits![0]!;
+    const car = session.racers[0]!;
+    const n = line.n;
+    const startArc = (((kit.distance - startM) % L) + L) % L;
+    const i0 = Math.round(startArc / (L / n)) % n;
+    const spot = track.spotAt(startArc, line.offset[i0]!, 0);
+    d.teleportCar(0, spot.position.x, spot.position.z, spot.heading, 25);
+    // a full loadout: no item box is wanted, so the kit is the only thing the bot might leave its line for
+    d.giveItemTo(0, "darts");
+    d.giveItemTo(0, "ramplate");
+    d.giveItemTo(0, "oil");
+    d.setCarHealth(0, car.spec.damage.maxHealth * hpFrac);
+    if (part > 0) for (const w of ["fl", "fr", "rl", "rr"] as const) d.setCarDamage(0, w, part);
+    const near0 = track.nearest(track.repairKitSpots[0]!);
+    const detourM = Math.abs(near0.lateral - line.offset[near0.index]!);
+    let passM = NaN;
+    let hint = -1;
+    let prevAhead = startM;
+    let t = 0;
+    for (; t < 30 / DT; t++) {
+      d.advance(DT);
+      const near = track.nearest(car.position, hint < 0 ? undefined : hint);
+      hint = near.index;
+      let ahead = kit.distance - near.progress * L;
+      ahead -= L * Math.round(ahead / L);
+      if (prevAhead > 0 && ahead <= 0) {
+        passM = Math.abs(near.lateral - kit.lateral);
+        break;
+      }
+      prevAhead = ahead;
+    }
+    d.advance(0.3);
+    const s = d.snapshot();
+    return { map, taken: !s.repairKits[0]!.active, hpAfter: s.racers[0]!.health, detourM, passM, seconds: t * DT };
+  } finally {
+    session.dispose();
+  }
+}
+
 export interface LoneItemsResult {
   map: string;
   laps: number;

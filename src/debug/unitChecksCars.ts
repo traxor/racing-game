@@ -154,6 +154,51 @@ function balanceMath(r: UnitRecorder): void {
   r.eq("rankLowToHigh", rankLowToHigh({ x: 3, y: 1, z: 2 }), ["y", "z", "x"]);
 }
 
+/** CarHealth.repairKit (weapons v7): a full repair for every class; a wrecked or undamaged car cannot take one. */
+function repairKitMaths(r: UnitRecorder): void {
+  for (const id of CAR_CLASSES) {
+    const spec = resolveCarSpec(id);
+    const h = new CarHealth(spec.damage);
+    r.ok(`${id}: a fresh car needs no repair`, !h.needsRepair);
+    r.eq(`${id}: a fresh car cannot take a kit`, h.repairKit(), false);
+    h.hit(30, 20, false, 1);
+    h.setPart(3, 80);
+    r.ok(`${id}: hurt, so it needs repair`, h.needsRepair);
+    r.eq(`${id}: the kit is taken`, h.repairKit(), true);
+    r.eq(`${id}: full HP to the class maximum`, h.health, spec.damage.maxHealth);
+    r.eq(`${id}: every part at 0`, h.parts.every((p) => p === 0), true);
+    r.ok(`${id}: not wrecked`, !h.wrecked);
+    r.eq(`${id}: used up (nothing left to repair)`, h.repairKit(), false);
+    // parts alone are enough
+    h.setPart(6, 15);
+    r.eq(`${id}: part damage alone takes a kit`, h.repairKit(), true);
+    // HP alone
+    h.health = spec.damage.maxHealth - 1;
+    r.eq(`${id}: HP loss alone takes a kit`, h.repairKit(), true);
+    r.eq(`${id}: ... to full`, h.health, spec.damage.maxHealth);
+  }
+  // wrecked / out of HP: no kit, nothing changes
+  const w = new CarHealth();
+  w.health = 0;
+  w.setPart(0, 50);
+  r.eq("0 HP (wrecks next tick): no kit", w.repairKit(), false);
+  r.eq("... and the HP stays 0", w.health, 0);
+  w.health = 20;
+  w.wrecked = true;
+  r.eq("wrecked: no kit", w.repairKit(), false);
+  r.eq("... and the parts stay damaged", w.parts[0], 50);
+  // the rest of reset() is untouched: the ramp grace, knock timers and wreck state
+  const k = new CarHealth();
+  k.health = 40;
+  k.knockLeft = 1.5;
+  k.rampGraceLeft = 0.5;
+  k.skipImpact = 3;
+  k.repairKit();
+  r.eq("knock grace untouched", k.knockLeft, 1.5);
+  r.eq("ramp grace untouched", k.rampGraceLeft, 0.5);
+  r.eq("skipImpact untouched", k.skipImpact, 3);
+}
+
 export function carClassSuite(): UnitSuite {
   return {
     name: "unit: car classes",
@@ -161,6 +206,7 @@ export function carClassSuite(): UnitSuite {
       carClasses(r);
       carHealth(r);
       knockSlide(r);
+      repairKitMaths(r);
       balanceMath(r);
     },
   };

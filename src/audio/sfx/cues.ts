@@ -104,6 +104,7 @@ const defs = {
   wreckFire: loop(car.wreckFire, { gain: 0.55, ref: 10, max: 160, priority: 5 }),
   // ------------------------------------------------------------ damage, respawn
   respawn: cue(car.respawn, { gain: 0.65, priority: 6, ref: 10, max: 160, cooldown: 0.3 }),
+  repairKit: cue(car.repairKit, { gain: 0.85, priority: 7, ref: 9, max: 180, cooldown: 0.3 }),
   puncturePop: cue(car.puncturePop, { variants: 2, gain: 0.85, priority: 7, ref: 8, max: 160, cooldown: 0.1 }),
   tyreFlap: loop(car.tyreFlap, { gain: 0.6, ref: 6, max: 100, priority: 5 }),
   // ------------------------------------------------------------ item box

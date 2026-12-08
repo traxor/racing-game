@@ -72,6 +72,8 @@ interface Spot {
 interface ItemSpots {
   boxes: Spot[];
   pads: Spot[];
+  /** Repair kits (track.repairKitSpots order). */
+  kits: Spot[];
 }
 
 const spotCache = new WeakMap<TrackLayout, ItemSpots>();
@@ -104,9 +106,23 @@ function spotsOf(track: TrackLayout): ItemSpots {
   c = {
     boxes: track.pickupSpots.map((p, k) => make(p, 0, airOf.get(k) ?? -1)),
     pads: track.boostPadSpots.map((p) => make(p.position, TUNING.boostPad.length / 2)),
+    kits: track.repairKitSpots.map((p) => make(p, 0)),
   };
   spotCache.set(track, c);
   return c;
+}
+
+/**
+ * How much the car wants a repair kit, 0..1 (0 = not at all): HP under `kitHpFrac` of the class maximum or a part damaged
+ * `kitPartBad` percent or more; then the larger of the two damage shares (HP lost, worst part).
+ */
+export function repairNeed(car: Car): number {
+  const C = TUNING.ai.combat;
+  const hpLost = 1 - car.health / car.spec.damage.maxHealth;
+  let worst = 0;
+  for (const d of car.damage) if (d > worst) worst = d;
+  if (1 - hpLost >= C.kitHpFrac && worst < C.kitPartBad) return 0;
+  return clamp(Math.max(hpLost, worst / 100), 0.2, 1);
 }
 
 export type CombatIntent = "none" | "hold" | "aim" | "fire" | "dodge";
@@ -694,6 +710,18 @@ export class Combat {
         // an air box hangs over a ramp: only the ramp reaches it (rampOffset), never a detour from the side
         if (world.pickupActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.air >= 0) continue;
         consider(sp, wrap(sp.s - sMe), detour);
+      }
+    }
+    // repair kits (docs/AI.md "Repair kits"): wanted when the car is hurt, the detour grows with the damage; the leader only
+    // takes one that lies close to its line
+    const need = repairNeed(car);
+    if (need > 0 && spots.kits.length > 0) {
+      let kitDetour = lerp2(C.kitDetourM, aggr) * need;
+      if (traffic.frameAt(0)?.racePos[this.selfIndex] === 1) kitDetour = Math.min(kitDetour, C.kitLeaderDetourM);
+      for (let i = 0; i < spots.kits.length; i++) {
+        const sp = spots.kits[i]!;
+        if (world.repairActive[i] !== 1 || sp.kappa > C.boxCurvature) continue;
+        consider(sp, wrap(sp.s - sMe), kitDetour);
       }
     }
     const padOk = this.padsOk(track, spots, aLatBase);

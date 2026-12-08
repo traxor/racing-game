@@ -47,6 +47,7 @@ function emptyProbe(mapId: string): ScenarioProbe {
     dummies: [],
     weapons: 0,
     pickups: [],
+    repairKits: [],
     boostPads: [],
     lap: 0,
     progress: 0,

@@ -353,6 +353,22 @@ export class CarHealth implements RampGraceState {
     this.parts.fill(0);
   }
 
+  /** HP below the class maximum or any part damaged: a repair kit would change something. */
+  get needsRepair(): boolean {
+    return this.health < this.maxHealth || this.parts.some((p) => p > 0);
+  }
+
+  /**
+   * A repair kit (weapons v7): full HP and every part at 0. Nothing else of reset() (wreck state, grace timers, ramp
+   * state). A wrecked car cannot take one and a car with nothing to repair does not use it up: both return false.
+   */
+  repairKit(): boolean {
+    if (this.wrecked || this.health <= 0 || !this.needsRepair) return false; // 0 HP wrecks on the next tick: too late for a kit
+    this.health = this.maxHealth;
+    this.repairAll();
+    return true;
+  }
+
   /** Sets one part's damage (clamped to 0..PART_MAX). */
   setPart(i: number, pct: number): void {
     if (i < 0 || i >= PART_COUNT) return;

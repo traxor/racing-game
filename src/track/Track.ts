@@ -152,6 +152,8 @@ export class Track implements TrackLayout {
   /** Per pickupSpots entry: metres above the road surface (TrackPlacement.height; > 0 = air box). */
   readonly pickupHeights: number[] = [];
   readonly boostPadSpots: Spot[] = [];
+  /** Repair kits (MapDefinition.repairKits), road surface points. */
+  readonly repairKitSpots: Vector3[] = [];
   readonly ramps: RampPose[] = [];
   readonly bridges: ArcRange[];
   /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
@@ -235,6 +237,7 @@ export class Track implements TrackLayout {
     this.visuals.ramps.push(...this.rampObjects.tops);
     this.shadowCasters.push(...this.rampObjects.shadowCasters);
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));
+    for (const p of map.repairKits ?? []) this.repairKitSpots.push(this.placement(p).position);
     this.checkpoints = generateCheckpoints(sp, map);
     // solid trees and rocks: pure placement (identical headless and in the browser), one static compound
     // a copy: the solid placement is memoised per map, and the city buildings are appended below

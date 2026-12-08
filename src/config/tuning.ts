@@ -490,6 +490,16 @@ export const TUNING = {
     rowLockout: 0.8, // s after a pickup in which the same car takes no other box (one item per pass through a row)
   },
 
+  /** Repair kits (MapDefinition.repairKits, pickups/RepairKit.ts): a full repair, sparse, one at a time. */
+  repair: {
+    respawnS: 45, // s until a taken kit is back (item boxes: 4 s)
+    triggerSize: 2.2, // m, side of the pickup trigger volume
+    hoverHeight: 0.55, // m the case floats above the road
+    spinSpeed: 1.4, // rad/s turn of the case
+    flashS: 0.8, // s the HUD damage diagram flashes green
+    textS: 1.4, // s the "+REPAIR" text stays up
+  },
+
   /** Jump ramps (MapDefinition.ramps, docs/PLAN-v3-maps.md WP3). */
   ramps: {
     designSpeed: 110 / 3.6, // m/s: air boxes sit at the flight apex for this take-off speed
@@ -916,6 +926,10 @@ export const TUNING = {
       fullLoadoutBoxValue: 0, // a box is worth this share of the detour with a full loadout (it swaps an item), up to 1 with every mount empty. 0 (the old rule: no detour, a bot still swaps when the line goes through a box): 0.1 to 0.35 made the pack-race jam and contact checks fail on some map and grid seed, one different seed per value
       boxCurvature: 0.005, // 1/m: a box in a bend tighter than this is skipped
       rowTieM: 4, // m: spots this close along the road are one item row; the box nearest the current aim wins
+      kitHpFrac: 0.5, // a bot wants a repair kit below this share of its class maximum HP ...
+      kitPartBad: 60, // ... or with a part damaged this many percent
+      kitDetourM: [4, 9], // m of lateral move a kit is worth at the greatest need, at aggression 0 and 1 (scaled by the need)
+      kitLeaderDetourM: 3, // m: the race leader only takes a kit this close to its line
       padDetourM: [3, 6.5], // m of lateral move a boost pad is worth, at aggression 0 and 1
       padRoadMarginM: 1.2, // m: the pad's centre must be this far inside the road edge
       padBrakeSkipM: 80, // m: a pad this close before a big braking zone is skipped (the boost would overshoot it)

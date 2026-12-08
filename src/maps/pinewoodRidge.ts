@@ -114,6 +114,8 @@ export const PINEWOOD_RIDGE: MapDefinition = {
     row(1422, 4, 2.8), // under the bridge, before the lakeside sweep
   ],
   boostPads: [at(2120), at(330)],
+  // two repair kits, 1.5 km apart, off the racing line: after the first left-hander and on the run into the bridge
+  repairKits: [{ distance: 900, lateral: -3 }, { distance: 2400, lateral: 3 }], // lap distances
   // jump ramps (docs/PLAN-v3-maps.md WP3): a kicker on the left of the downhill straight before the crossover underpass
   // (lip at s 1215, landing well before the underpass at 1346; off the line, which stays right for the left sweep at
   // 1428) with an air box; a table on the right of the long west straight. No ramp in the first ~400 m: the lap-1 pack.

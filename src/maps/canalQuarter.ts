@@ -164,6 +164,8 @@ export const CANAL_QUARTER: MapDefinition = {
     row(segStart("south") + 350, 4), // harbour front, before the fountain loop
   ],
   boostPads: [at(segStart("west") + 15), at(segStart("south") + 60)],
+  // two repair kits: the old-town west run after the fountain loop, and the north avenue stretch
+  repairKits: [{ distance: 640, lateral: -3 }, { distance: 1500, lateral: 3 }], // lap distances
   // the drawbridge: the harbour-side half of the quay is a raised bascule leaf (a kicker 7 m wide from 2 m left of the centre line, 1.4 m lip) with no
   // deck over the canal behind it; the other half is a normal bridge. A half-road leaf (not the WP3 full-width rule):
   // the jump is optional, and a slow car on a full-width leaf would always end in the canal.

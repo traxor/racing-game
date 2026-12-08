@@ -313,6 +313,9 @@ export class Hud {
   private readonly hitFlash: Rectangle;
   private readonly damageDiagram: DamageDiagram;
   private readonly wreckBox: Rectangle;
+  /** "+REPAIR" above the damage diagram (a repair kit was taken). */
+  private readonly repairText: TextBlock;
+  private repairUntil = 0;
   private readonly wreckSub: TextBlock;
   private readonly stuckBox: Rectangle;
   private readonly waterBox: Rectangle;
@@ -487,6 +490,12 @@ export class Hud {
     this.damageDiagram.root.left = "-484px";
     this.damageDiagram.root.top = "-24px";
     adt.addControl(this.damageDiagram.root);
+    this.repairText = text("+REPAIR", 34, { h: R, v: BOT, italic: true, weight: "800", color: "#5dff8a", width: "220px", height: "44px" });
+    this.repairText.textHorizontalAlignment = R;
+    this.repairText.left = "-464px";
+    this.repairText.top = "-208px";
+    this.repairText.isVisible = false;
+    adt.addControl(this.repairText);
 
     // ---------------- item slot (top-left) ----------------
     const slot = new Rectangle();
@@ -983,6 +992,13 @@ export class Hud {
     adt.addControl(this.fpsText);
   }
 
+  /** A repair kit was taken by the view car: the damage diagram flashes green and "+REPAIR" floats up beside it. */
+  repairFlash(): void {
+    const now = performance.now();
+    this.damageDiagram.flashRepair(now, TUNING.repair.flashS * 1000);
+    this.repairUntil = now + TUNING.repair.textS * 1000;
+  }
+
   /** Tachometer segments, gear digit and its shift highlight. */
   private updateGearbox(s: HudState): void {
     const g = s.gear;
@@ -1298,6 +1314,12 @@ export class Hud {
     if (flashing) this.hitFlash.alpha = 0.45 * Math.min(1, left / 450);
     this.healthText.color = flashing ? "#ff8a7a" : DIM;
     this.damageDiagram.update(s.damage, s.wrecked, now);
+    const repairLeft = this.repairUntil - now;
+    if ((repairLeft > 0) !== this.repairText.isVisible) this.repairText.isVisible = repairLeft > 0;
+    if (repairLeft > 0) {
+      this.repairText.alpha = Math.min(1, repairLeft / 400);
+      this.repairText.top = `${-208 - Math.round((1 - Math.min(1, repairLeft / (TUNING.repair.textS * 1000))) * 14)}px`;
+    }
     this.damageDiagram.setShields(shieldFrac(s.loadout.front), shieldFrac(s.loadout.rear));
 
     // wrecked banner + respawn countdown

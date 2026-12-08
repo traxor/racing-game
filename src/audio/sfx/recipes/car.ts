@@ -2,7 +2,7 @@
 // wreck fire, respawn, puncture. Each returns mono audio; one-shots are layered transient + body + tail, loops are
 // seamless (circular mixing for event-built ones, `loopTone` / `noiseLoop` for the rest).
 import { rng } from "../../dsp";
-import { SR, attDecay, blank, brownNoise, click, drive, env, expSweep, filt, finish, harmonics, impulses, loopFinish, loopTone, mixCircular, noiseLoop, osc, pinkNoise, pk, reverb, ring, seconds, sum, wander, whiteNoise } from "./kit";
+import { SR, attDecay, bell, blank, brownNoise, click, drive, env, expSweep, filt, finish, harmonics, impulses, loopFinish, loopTone, mixCircular, noiseLoop, osc, pinkNoise, pk, reverb, ring, seconds, sum, wander, whiteNoise } from "./kit";
 import type { Mode } from "./kit";
 
 /** Inharmonic metal partials for a base frequency (panel / chassis), with a decay scale. */
@@ -356,6 +356,23 @@ export function respawn(seed: number): Float32Array {
   for (let i = 0; i < n; i++) ping[i] = b[i]!;
   const pad = sum(n, [swell, 0.8], [shimmer, 0.25], [ping, 0.45, 0.8]);
   return finish(reverb(pad, 0.25, 0.8, 6000), 0.85);
+}
+
+/** Repair kit: a quick ratchet of wrench clicks climbing in pitch, then a bright two-note chime (a fifth apart). */
+export function repairKit(seed: number): Float32Array {
+  const n = seconds(1.2);
+  const out = new Float32Array(n);
+  const clicks = 6;
+  for (let k = 0; k < clicks; k++) {
+    const at = (0.01 + k * 0.048) * SR;
+    const tick = click(seed + k, 0.04, 0.007, "bandpass", 2400 + k * 330, 2.2);
+    const body = env(osc(seconds(0.04), () => 1250 + k * 110), attDecay(0.0004, 0.008));
+    mixCircular(out, tick, at, 0.9);
+    mixCircular(out, body, at, 0.25);
+  }
+  mixCircular(out, bell(0.9, 1046.5, { amp: 0.5, decay: 0.28 }), 0.3 * SR);
+  mixCircular(out, bell(0.8, 1568, { amp: 0.42, decay: 0.3 }), 0.4 * SR);
+  return finish(reverb(out, 0.18, 0.7, 7000), 0.85);
 }
 
 /** Puncture: pop, a hiss of escaping air and a dull thud. */

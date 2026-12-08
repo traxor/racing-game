@@ -82,6 +82,16 @@ where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg
 `hornetMinTargets`, `flareRangeM`, `flareCooldownS`, `gatlingStartDelayS`, `gatlingKeepS`, `gatlingRangeM`, `gatlingHeatStop`) and the difficulty rows (`reactionMs`, `aggression`, `itemPatienceS`).
 `Combat.counts.byItem` (presses per item), `counts.backward` and `counts.flares` are what the `ai:` scenarios read.
 
+## Repair kits (`Combat.repairNeed`, weapons v7 step 6)
+
+A repair kit (`MapDefinition.repairKits`) fully repairs the car that takes it. `repairNeed(car)` is 0 while HP is at least
+`kitHpFrac` (50%) of the class maximum and no part is damaged `kitPartBad` (60) percent; below that it is the larger of the
+HP lost and the worst part (at least 0.2). The kit joins the box and pad candidates of `Combat.offsets`: an active kit
+(`WorldView.repairActive`) within `boxRangeM` ahead, in no tight bend, becomes a wanted offset when its distance from the
+line is within `lerp(kitDetourM, aggression) * need`; the race leader (`racePos` 1) only when that is within
+`kitLeaderDetourM`. A bot with a little damage does not move for it (it still repairs if its line crosses the kit). The item
+box pull is separate (a full loadout wants no box, so only the kit pulls then). Check: `ai: a hurt bot detours to a repair kit`.
+
 ## Deployables (`Combat`, `HazardAwareness`, `Tactics`; weapons v3 phase 5)
 
 Rear items on Secondary fire: oil, spikes, barrier, mine (they share the rear slot with Flares and the Rear guard).

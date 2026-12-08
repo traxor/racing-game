@@ -773,6 +773,12 @@ export class RaceAudio {
     this.playAt(car, cue);
   }
 
+  /** A repair kit was taken by `car` (spatial, so a rival's repair is heard nearby). */
+  repair(car: Car): void {
+    if (this.disposed) return;
+    this.playAt(car, "repairKit");
+  }
+
   puncture(at: Vec3Like): void {
     if (this.disposed) return;
     this.sfx.play("puncturePop", { position: { x: at.x, y: at.y, z: at.z } });

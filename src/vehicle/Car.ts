@@ -477,6 +477,13 @@ export class Car {
     return { angle: hitAngle(lx, lz), below: -ly / len > P.belowNormalY };
   }
 
+  /** A repair kit: full HP, no part damage (CarHealth.repairKit); handling follows. False = not taken (wrecked, nothing to repair). */
+  repairKit(): boolean {
+    if (!this.hp.repairKit()) return false;
+    handlingMods(this.hp.parts, this.mods);
+    return true;
+  }
+
   /** Sets the health (0 wrecks the car on the next tick). */
   setHealth(hp: number): void {
     this.hp.health = Math.max(0, Math.min(this.spec.damage.maxHealth, hp));

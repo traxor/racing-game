@@ -71,6 +71,7 @@ export const CITY_TEST: MapDefinition = {
   pickups: [at(600), at(300, -2)],
   itemRows: [{ distance: lap(1450), count: 3 }],
   boostPads: [at(1340)],
+  repairKits: [{ distance: 1000, lateral: 2 }], // lap distance
   bridges: [{ from: lap(CANAL_S - 13), to: lap(CANAL_S + 13) }],
   barriers: false,
   boundary: { distance: 5 },
