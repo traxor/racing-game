@@ -117,6 +117,7 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:hazardsExpire",
   "weapons:boostHoldAndSave",
   "weapons:determinismAll",
+  "weapons:noGrowth",
 ];
 
 const D = TUNING.weapons;
@@ -951,6 +952,51 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     const b = await once();
     r.ok("two runs end in the same state", a === b, a === b ? "same" : "different", "same");
     r.ok("something happened (a hit or a change of loadout)", /,[1-9]\d*,/.test(a) || a.includes("-1"));
+  });
+
+  // Pools: every item used once from a warm scene, then again: the second round builds no mesh, material, texture,
+  // particle system or node (round one may fill the pools: missile visuals; the browser-only pools are warmed by RaceSession.warmUp).
+  await run("weapons:noGrowth", async (r) => {
+    await withScene(ctx, 6, ({ d, place, session }) => {
+      place(5, -60, 3, "fwd", 14);
+      place(0, 0, -6);
+      place(1, 20, 5);
+      place(2, 45, -3);
+      place(3, 70, 6);
+      place(4, -30, 0);
+      d.advance(0.5);
+      const scene = session.scene;
+      const counts = (): number[] => [scene.meshes.length, scene.materials.length, scene.textures.length, scene.particleSystems.length, scene.transformNodes.length];
+      const round = (): void => {
+        d.giveItemTo(4, "gatling");
+        d.setRacerInput(4, { useItem: true });
+        d.giveItemTo(0, "missile");
+        d.giveItemTo(1, "tailgunner");
+        d.giveItemTo(2, "darts");
+        d.giveItemTo(3, "hornet");
+        d.giveItemTo(2, "flares");
+        d.giveItemTo(1, "ramplate");
+        d.giveItemTo(3, "ramplate");
+        d.giveItemTo(0, "rearguard");
+        d.giveItemTo(1, "oil");
+        d.giveItemTo(3, "barrier");
+        d.giveItemTo(4, "spikes");
+        d.giveItemTo(5, "mine");
+        for (const i of [0, 1, 2, 3]) d.pressUseItem(i, "primary");
+        for (const i of [1, 2, 3, 4, 5]) d.pressUseItem(i, "secondary");
+        d.advance(0.4);
+        for (const i of [0, 1, 3]) d.pressUseItem(i, "primary");
+        d.advance(D.mine.ttl + 1); // every hazard and barrier has expired (a live barrier owns a node)
+      };
+      round();
+      const first = counts();
+      round();
+      const second = counts();
+      r.ok("the first round built something to pool (missile visuals)", first[0]! > 0);
+      for (const [i, name] of ["meshes", "materials", "textures", "particle systems", "transform nodes"].entries()) {
+        r.equal(`no new ${name} in the second round`, second[i], first[i]);
+      }
+    });
   });
 
   return results;

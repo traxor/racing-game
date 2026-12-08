@@ -42,6 +42,8 @@ interface SharedMats {
   lamp: StandardMaterial;
   ringArming: StandardMaterial;
   ringArmed: StandardMaterial;
+  /** The oil slick (shared: every slick fades through its mesh's `visibility`). */
+  oil: StandardMaterial;
 }
 
 interface Visual {
@@ -49,6 +51,19 @@ interface Visual {
   dispose(): void;
   update(v: HazardView, time: number): void;
 }
+
+/** A pooled ground-hazard visual: built once, parked (disabled) in its kind's free list, bound to a hazard on use. */
+interface Slot extends Visual {
+  /** Called once when it is taken for hazard `v` (the oil slick lays itself over the terrain there). */
+  bind(v: HazardView): void;
+  /** Frees every resource (the pool is dropped with the HazardFx). */
+  destroy(): void;
+}
+
+type SlotKind = "oil" | "spikes" | "mine";
+
+/** Slots built ahead per kind (HazardFx.prefill): a normal race never builds one. */
+const SLOT_PREFILL = 4;
 
 /** Night maps: hazard materials built in these scenes carry a faint self-lit share (a reflector look) so they read on
  *  a dark road. Registered by the scene's HazardFx (per scene, so the menu or the next race never inherits it). */
@@ -165,6 +180,8 @@ export class HazardFx {
   /** Scratch of sync(): the ids shown this frame. */
   private readonly seen = new Set<number>();
   private time = 0;
+  private readonly free: Record<SlotKind, Slot[]> = { oil: [], spikes: [], mine: [] };
+  private readonly allSlots: Slot[] = [];
   private mats: SharedMats | null = null;
   private chevronTex: DynamicTexture | null = null;
   private chevronGlowTex: DynamicTexture | null = null;
@@ -204,9 +221,12 @@ export class HazardFx {
     NIGHT_SCENES.delete(this.scene);
     for (const vis of this.visuals.values()) vis.dispose();
     this.visuals.clear();
+    for (const slot of this.allSlots) slot.destroy();
+    this.allSlots.length = 0;
+    for (const k of ["oil", "spikes", "mine"] as const) this.free[k].length = 0;
     if (this.mats) {
-      const { base, steel, strip, mineBody, mineDark, lamp, ringArming, ringArmed } = this.mats;
-      for (const m of [base, steel, strip, mineBody, mineDark, lamp, ringArming, ringArmed]) m.dispose();
+      const { base, steel, strip, mineBody, mineDark, lamp, ringArming, ringArmed, oil } = this.mats;
+      for (const m of [base, steel, strip, mineBody, mineDark, lamp, ringArming, ringArmed, oil]) m.dispose();
     }
     this.mats = null;
     this.chevronTex?.dispose();
@@ -220,36 +240,53 @@ export class HazardFx {
   private build(v: HazardView): Visual {
     switch (v.k) {
       case "oil":
-        return this.buildOil(v);
+        return this.takeSlot("oil", v);
       case "spikes":
-        return this.buildSpikes();
+        return this.takeSlot("spikes", v);
       case "mine":
-        return this.buildMine(v);
+        return this.takeSlot("mine", v);
       default:
         return this.buildBarrier();
     }
   }
 
-  private buildOil(v: HazardView): Visual {
-    const scene = this.scene;
+  /** Warm-up: builds the shared materials, the textures and `SLOT_PREFILL` parked visuals of every kind (nothing is built when a hazard appears). */
+  prefill(): void {
+    this.shared();
+    for (const k of ["oil", "spikes", "mine"] as const) {
+      while (this.free[k].length < SLOT_PREFILL) this.free[k].push(this.makeSlot(k));
+    }
+  }
+
+  private makeSlot(kind: SlotKind): Slot {
+    const slot = kind === "oil" ? this.buildOil() : kind === "spikes" ? this.buildSpikes() : this.buildMine();
+    slot.node.setEnabled(false);
+    this.allSlots.push(slot);
+    return slot;
+  }
+
+  /** A parked slot of `kind` (or a new one) bound to hazard `v` and shown. */
+  private takeSlot(kind: SlotKind, v: HazardView): Visual {
+    const slot = this.free[kind].pop() ?? this.makeSlot(kind);
+    slot.bind(v);
+    slot.node.setEnabled(true);
+    return slot;
+  }
+
+  /** Writes the oil slick's vertex positions (relative to its centre, draped over the terrain at (v.x, v.z)). */
+  private oilPositions(out: Float32Array, v: HazardView): void {
     const R = TUNING.weapons.oil.radius;
-    const node = new TransformNode("oilSlick", scene);
-    const mesh = new Mesh("oilDecal", scene);
-    mesh.parent = node;
-    mesh.isPickable = false;
-    // vertices relative to the centre: ring 0 = the centre, then OIL_RINGS rings of OIL_SEGS points on a blobby outline
-    const pos: number[] = [];
-    const col: number[] = [];
-    const idx: number[] = [];
     const lift = 0.035;
     const y0 = v.y;
+    let n = 0;
     const point = (r: number, a: number): void => {
       const wx = v.x + Math.cos(a) * r;
       const wz = v.z + Math.sin(a) * r;
-      pos.push(wx - v.x, this.heightAt(wx, wz, v.y) - y0 + lift, wz - v.z);
+      out[n++] = wx - v.x;
+      out[n++] = this.heightAt(wx, wz, v.y) - y0 + lift;
+      out[n++] = wz - v.z;
     };
     point(0, 0);
-    col.push(0.02, 0.02, 0.03, 0.96);
     const seed = v.id * 17;
     for (let ring = 1; ring <= OIL_RINGS; ring++) {
       const f = ring / OIL_RINGS;
@@ -257,6 +294,26 @@ export class HazardFx {
         const a = (s / OIL_SEGS) * Math.PI * 2;
         const wob = 1 + 0.1 * Math.sin(3 * a + hash(seed) * 6.28) + 0.06 * Math.sin(5 * a + hash(seed + 1) * 6.28) + 0.03 * Math.sin(9 * a + hash(seed + 2) * 6.28);
         point(R * f * (f > 0.5 ? wob : 1), a);
+      }
+    }
+  }
+
+  private buildOil(): Slot {
+    const scene = this.scene;
+    const node = new TransformNode("oilSlick", scene);
+    const mesh = new Mesh("oilDecal", scene);
+    mesh.parent = node;
+    mesh.isPickable = false;
+    // vertices relative to the centre: ring 0 = the centre, then OIL_RINGS rings of OIL_SEGS points on a blobby outline
+    // (the positions are rewritten for every slick; indices and colours never change)
+    const verts = 1 + OIL_RINGS * OIL_SEGS;
+    const pos = new Float32Array(verts * 3);
+    this.oilPositions(pos, { id: 0, k: "oil", x: 0, y: 0, z: 0, yaw: 0, ttl: 0, age: 0 });
+    const col: number[] = [];
+    const idx: number[] = [];
+    col.push(0.02, 0.02, 0.03, 0.96);
+    for (let ring = 1; ring <= OIL_RINGS; ring++) {
+      for (let s = 0; s < OIL_SEGS; s++) {
         // opaque core, a soft rim
         const alpha = ring === OIL_RINGS ? 0 : ring === OIL_RINGS - 1 ? 0.55 : 0.96;
         col.push(0.02, 0.02, 0.03, alpha);
@@ -272,7 +329,7 @@ export class HazardFx {
       }
     }
     const nor: number[] = [];
-    for (let i = 0; i < pos.length / 3; i++) nor.push(0, 1, 0);
+    for (let i = 0; i < verts; i++) nor.push(0, 1, 0);
     const vd = new VertexData();
     vd.positions = pos;
     vd.indices = idx;
@@ -280,41 +337,33 @@ export class HazardFx {
     vd.colors = col;
     vd.applyToMesh(mesh, true);
     mesh.hasVertexAlpha = true;
-    const m = new StandardMaterial("oilMat", scene);
-    m.diffuseColor = new Color3(0.03, 0.03, 0.04);
-    m.specularColor = new Color3(0.9, 0.92, 1);
-    m.specularPower = 90;
-    // a sheen of the sky at grazing angles (fresnel), so the slick reads as wet oil, not as a shadow
-    if (scene.environmentTexture) {
-      m.reflectionTexture = scene.environmentTexture;
-      m.reflectionFresnelParameters = new FresnelParameters({
-        bias: 0.02,
-        power: 4,
-        leftColor: new Color3(0.3, 0.27, 0.32),
-        rightColor: new Color3(0.01, 0.01, 0.012),
-      });
-    }
-    if (NIGHT_SCENES.has(scene)) m.emissiveColor = new Color3(0.02, 0.028, 0.045); // a faint sheen so the slick reads on a dark road
-    m.alpha = 1;
-    m.zOffset = -3;
-    m.backFaceCulling = false;
-    mesh.material = m;
-    node.position.set(v.x, v.y, v.z);
+    mesh.material = this.shared().oil;
     const O = TUNING.weapons.oil;
-    return {
+    const slot: Slot = {
       node,
+      bind: (v: HazardView): void => {
+        this.oilPositions(pos, v);
+        mesh.updateVerticesData("position", pos, true);
+        node.position.set(v.x, v.y, v.z);
+      },
       update(h: HazardView): void {
         node.position.set(h.x, h.y, h.z);
         const spread = Math.min(1, Math.max(0.02, h.age / O.spreadS));
         mesh.scaling.set(spread, 1, spread);
-        m.alpha = Math.max(0, Math.min(1, h.ttl / O.fadeS));
+        mesh.visibility = Math.max(0, Math.min(1, h.ttl / O.fadeS));
       },
-      dispose(): void {
+      dispose: (): void => this.release("oil", slot),
+      destroy(): void {
         mesh.dispose();
-        m.dispose();
         node.dispose();
       },
     };
+    return slot;
+  }
+
+  private release(kind: SlotKind, slot: Slot): void {
+    slot.node.setEnabled(false);
+    this.free[kind].push(slot);
   }
 
   /** Chevron texture for the spike base (hazard yellow with black stripes), built once per scene. */
@@ -417,7 +466,25 @@ export class HazardFx {
       m.zOffset = -4;
       return m;
     };
-    this.mats = { base, steel, strip, mineBody, mineDark, lamp, ringArming: mkRing("mineRingArming"), ringArmed: mkRing("mineRingArmed") };
+    const oil = new StandardMaterial("oilMat", scene);
+    oil.diffuseColor = new Color3(0.03, 0.03, 0.04);
+    oil.specularColor = new Color3(0.9, 0.92, 1);
+    oil.specularPower = 90;
+    // a sheen of the sky at grazing angles (fresnel), so the slick reads as wet oil, not as a shadow
+    if (scene.environmentTexture) {
+      oil.reflectionTexture = scene.environmentTexture;
+      oil.reflectionFresnelParameters = new FresnelParameters({
+        bias: 0.02,
+        power: 4,
+        leftColor: new Color3(0.3, 0.27, 0.32),
+        rightColor: new Color3(0.01, 0.01, 0.012),
+      });
+    }
+    if (night) oil.emissiveColor = new Color3(0.02, 0.028, 0.045); // a faint sheen so the slick reads on a dark road
+    oil.alpha = 1;
+    oil.zOffset = -3;
+    oil.backFaceCulling = false;
+    this.mats = { base, steel, strip, mineBody, mineDark, lamp, ringArming: mkRing("mineRingArming"), ringArmed: mkRing("mineRingArmed"), oil };
     this.mats.ringArming.emissiveColor = new Color3(0.9, 0.55, 0.1);
     this.mats.ringArming.alpha = 0.3;
     return this.mats;
@@ -435,7 +502,7 @@ export class HazardFx {
     m.ringArmed.alpha = 0.45 + 0.4 * r;
   }
 
-  private buildSpikes(): Visual {
+  private buildSpikes(): Slot {
     const scene = this.scene;
     const S = TUNING.weapons.spikes;
     const m = this.shared();
@@ -474,22 +541,27 @@ export class HazardFx {
       st.isPickable = false;
       strips.push(st);
     }
-    return {
+    const q = new Quaternion();
+    node.rotationQuaternion = q;
+    const slot: Slot = {
       node,
+      bind(): void {},
       update(h: HazardView): void {
         node.position.set(h.x, h.y, h.z);
-        node.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), h.yaw);
+        Quaternion.RotationAxisToRef(Vector3.UpReadOnly, h.yaw, q);
       },
-      dispose(): void {
+      dispose: (): void => this.release("spikes", slot),
+      destroy(): void {
         bar.dispose();
         merged.dispose();
         for (const st of strips) st.dispose();
         node.dispose();
       },
     };
+    return slot;
   }
 
-  private buildMine(v: HazardView): Visual {
+  private buildMine(): Slot {
     const scene = this.scene;
     const M = TUNING.weapons.mine;
     const m = this.shared();
@@ -515,9 +587,9 @@ export class HazardFx {
     zone.position.y = 0.04;
     zone.material = m.ringArming;
     zone.isPickable = false;
-    node.position.set(v.x, v.y, v.z);
-    return {
+    const slot: Slot = {
       node,
+      bind(): void {},
       update(h: HazardView, time: number): void {
         node.position.set(h.x, h.y, h.z);
         const armed = h.age >= M.armS;
@@ -525,7 +597,8 @@ export class HazardFx {
         lamp.isVisible = Math.floor(time / period) % 2 === 0;
         zone.material = armed ? m.ringArmed : m.ringArming;
       },
-      dispose(): void {
+      dispose: (): void => this.release("mine", slot),
+      destroy(): void {
         disc.dispose();
         lamp.dispose();
         ring.dispose();
@@ -533,6 +606,7 @@ export class HazardFx {
         node.dispose();
       },
     };
+    return slot;
   }
 
   private buildBarrier(): Visual {
