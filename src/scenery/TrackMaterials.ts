@@ -31,6 +31,8 @@ export interface TrackVisuals {
   /** Jump ramp tops (src/track/Ramps.ts): asphalt like the road. */
   ramps?: MeshOrMeshes;
   terrain?: MeshOrMeshes;
+  /** Tunnel caps and rock portal faces (src/track/TunnelBuilder.ts): the terrain's material, so the cap blends in. */
+  tunnelRock?: MeshOrMeshes;
   water?: MeshOrMeshes;
   /** Width tapers that get chevron markings on the road (src/track/taperMarks.ts). */
   tapers?: readonly TaperMark[];
@@ -168,6 +170,7 @@ export async function dressTrack(
     }
     m.environmentIntensity = 0.9;
     apply(visuals.terrain, m, true);
+    apply(visuals.tunnelRock, m, true);
   }
 
   // ---------------------------------------------------------------- water

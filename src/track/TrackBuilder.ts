@@ -45,6 +45,9 @@ export interface TrackVisuals {
   tapers: TaperMark[];
   /** Jump ramp tops (src/track/Ramps.ts, filled by Track; empty headless): drawn with the road material. */
   ramps: Mesh[];
+  /** Tunnel caps and rock portal faces (src/track/TunnelBuilder.ts, filled by Track): drawn with the terrain material.
+   *  The tube and concrete portals are in `barriers`. */
+  tunnelRock: Mesh[];
 }
 
 export interface BuilderOptions {
@@ -226,6 +229,7 @@ export class TrackBuilder {
       water: terrain.water,
       tapers: opts.lite ? [] : findTaperMarks(sp),
       ramps: [],
+      tunnelRock: [],
     };
     this.buildBarriers(barriers);
     this.buildBridgeDecks();

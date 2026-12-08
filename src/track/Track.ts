@@ -26,8 +26,10 @@ import { inRampGap, rampFrameOf, rampGap, rampTopHeight } from "./rampFlight";
 import type { RampFrame, RampGap } from "./rampFlight";
 import { Ramps } from "./Ramps";
 import { ObstacleColliders } from "./Obstacles";
-import { hashString, Terrain, terrainHeightsGen, terrainSampler } from "./Terrain";
+import { hashString, Terrain, terrainHeightsGen, terrainSampler, tunnelGround } from "./Terrain";
 import { TrackBuilder } from "./TrackBuilder";
+import { TunnelBuilder } from "./TunnelBuilder";
+import { capHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import type { TrackVisuals } from "./TrackBuilder";
 import type { Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
 import { newHit, roadSurfaceHeight, TrackSpline, WAYPOINT_STEP } from "./TrackSpline";
@@ -77,10 +79,62 @@ function splineDistanceToRoad(sp: TrackSpline, hits: RoadHit[], hit: RoadHit, x:
   return h.dist - h.hw;
 }
 
+/** Lap distance of the road point nearest to (x, z) (by distance to the road edge, like splineDistanceToRoad). */
+function splineRoadArc(sp: TrackSpline, hits: RoadHit[], hit: RoadHit, x: number, z: number): number {
+  const n = sp.roadHits(x, z, sp.maxHalfWidth + 24, hits);
+  if (n > 0) {
+    let best = Infinity;
+    let arc = 0;
+    for (let q = 0; q < n; q++) {
+      const h = hits[q]!;
+      if (h.dist - h.hw < best) {
+        best = h.dist - h.hw;
+        arc = h.s;
+      }
+    }
+    return arc;
+  }
+  const { i } = sp.nearestFrame3D(x, 0, z, undefined, 0, true);
+  return sp.project(x, z, i, hit).s;
+}
+
 function waypointsOf(sp: TrackSpline): Vector3[] {
   const out: Vector3[] = [];
   for (let i = 0; i < sp.count; i += WAYPOINT_STEP) out.push(new Vector3(sp.px[i]!, sp.py[i]!, sp.pz[i]!));
   return out;
+}
+
+/** Scenery exclusion around the tunnels (Placement `noScenery`): inside a tunnel zone (the range and its cuttings) within
+ *  the cap's half-width plus a 2 m margin of the centre line nothing grows (the trench floor and the cap are no place for
+ *  trees). Undefined for a map without tunnels. */
+export function tunnelExclusion(sp: TrackSpline, tunnels: readonly TunnelSpec[], cell: number): ((x: number, z: number) => boolean) | undefined {
+  if (tunnels.length === 0) return undefined;
+  const dims = tunnels.map(tunnelDims);
+  const hits: RoadHit[] = [];
+  // bounding box of every frame in a zone, grown by the widest reach: most scenery candidates are rejected by it
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (let i = 0; i < sp.count; i++) {
+    if (tunnelZone(tunnels, i * sp.ds, sp.length).w <= 0) continue;
+    x0 = Math.min(x0, sp.px[i]!);
+    x1 = Math.max(x1, sp.px[i]!);
+    z0 = Math.min(z0, sp.pz[i]!);
+    z1 = Math.max(z1, sp.pz[i]!);
+  }
+  const reach = sp.maxHalfWidth + 8 + 2.5 * cell + 6 + 2;
+  return (x, z) => {
+    if (x < x0 - reach || x > x1 + reach || z < z0 - reach || z > z1 + reach) return false;
+    const n = sp.roadHits(x, z, sp.maxHalfWidth + 40, hits);
+    for (let q = 0; q < n; q++) {
+      const h = hits[q]!;
+      const zone = tunnelZone(tunnels, h.s, sp.length);
+      if (zone.w <= 0) continue;
+      if (Math.abs(h.lateral) <= capHalfWidth(h.hw, dims[zone.index]!, cell) + 2) return true;
+    }
+    return false;
+  };
 }
 
 /** The pure, expensive part of a Track (no scene): everything a `Track` is built on. */
@@ -106,15 +160,24 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   const heightsKey = `terrainHeights:${map.id}`;
   let heights = opts.dataCache?.get(heightsKey) as Float32Array | undefined;
   if (!heights) {
-    heights = yield* scaled(terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id)), 0.02, 0.3);
+    heights = yield* scaled(terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id), map.tunnels), 0.02, 0.3);
     opts.dataCache?.set(heightsKey, heights);
   }
   const ground = terrainSampler(map.terrain, heights);
   const hits: RoadHit[] = [];
   const hit = newHit();
   const distanceToRoad = (x: number, z: number): number => splineDistanceToRoad(spline, hits, hit, x, z);
-  const boundary = yield* scaled(cachedBoundary(map.id, { size: map.terrain.size, distanceToRoad }, map.boundary.distance), 0.3, 0.45);
-  const pt: PlacementTrack = { waypoints: waypointsOf(spline), halfWidth: map.halfWidth, distanceToRoad, heightAt: ground };
+  const roadArc = (x: number, z: number): number => splineRoadArc(spline, hits, hit, x, z);
+  const boundarySrc: BoundarySource = { size: map.terrain.size, distanceToRoad, ranges: map.boundary.ranges, roadArc, length: spline.length };
+  const boundary = yield* scaled(cachedBoundary(map.id, boundarySrc, map.boundary.distance), 0.3, 0.45);
+  const cell = map.terrain.size / (Math.max(2, Math.round(map.terrain.resolution)) - 1);
+  const pt: PlacementTrack = {
+    waypoints: waypointsOf(spline),
+    halfWidth: map.halfWidth,
+    distanceToRoad,
+    heightAt: ground,
+    noScenery: tunnelExclusion(spline, map.tunnels ?? [], cell),
+  };
   const solid = yield* scaled(solidPlacementSliced(pt, map, ground), 0.45, 0.8);
   let city: CityLayout | null = null;
   if (map.city) {
@@ -172,9 +235,12 @@ export class Track implements TrackLayout {
   readonly obstacles: SolidObstacle[];
   /** City maps (MapDefinition.city): buildings, blockades, side streets and props (src/track/City.ts); else null. */
   readonly city: CityLayout | null;
+  /** Scenery exclusion around the tunnels (Placement `noScenery`); undefined for a map without tunnels. */
+  readonly noScenery: ((x: number, z: number) => boolean) | undefined;
 
   private readonly spawnPlacement: TrackPlacement;
   private readonly builder: TrackBuilder;
+  private readonly tunnelBuilder: TunnelBuilder | null = null;
   private obstacleColliders: ObstacleColliders | null = null;
   private readonly rampObjects: Ramps;
   private deferredFill: { scene: Scene; obstacles: SolidObstacle[] } | null = null;
@@ -201,6 +267,7 @@ export class Track implements TrackLayout {
       lite: opts.lite,
       colliders: opts.colliders,
       heights: pre.heights,
+      tunnels: map.tunnels,
       parks: (map.city?.open ?? [])
         .filter((o) => o.kind === "park")
         .map((o) => ({ minX: o.rect[0], minZ: o.rect[1], maxX: o.rect[2], maxZ: o.rect[3] })),
@@ -220,6 +287,17 @@ export class Track implements TrackLayout {
     });
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);
+    this.noScenery = tunnelExclusion(sp, this.tunnels, this.terrain.cell);
+    const capGround = tunnelGround(map.terrain, pre.heights);
+    if (this.tunnels.length > 0 && capGround) {
+      this.tunnelBuilder = new TunnelBuilder(scene, sp, this.tunnels, this.terrain, capGround, {
+        lite: opts.lite,
+        colliders: opts.colliders,
+      });
+      this.visuals.barriers.push(...this.tunnelBuilder.concrete);
+      this.visuals.tunnelRock.push(...this.tunnelBuilder.rock);
+      this.shadowCasters.push(...this.tunnelBuilder.shadowCasters);
+    }
 
     this.spawnPlacement = map.spawn;
     this.spawn = this.placement(map.spawn);
@@ -390,6 +468,7 @@ export class Track implements TrackLayout {
     this.obstacleColliders?.dispose();
     this.obstacleColliders = null;
     this.rampObjects.dispose();
+    this.tunnelBuilder?.dispose();
     this.builder.dispose();
     this.terrain.dispose();
   }

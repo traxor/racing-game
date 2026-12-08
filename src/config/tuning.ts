@@ -44,6 +44,11 @@ export const TUNING = {
       carveMargin: 6, // m beyond the wall the terrain is carved to the road (about one terrain cell)
       portalRamp: 18, // m: the dark-interior / boundary ramps over this distance at each portal
       boundaryGap: 1.0, // m beyond the wall the boundary sits in the tunnel range
+      wallThickness: 1.0, // m: wall collider thickness (the carve corridor starts behind it)
+      shellThickness: 0.8, // m of rock/concrete over the arch (the cap never dips below it plus capCover)
+      capCover: 1.5, // m: minimum ground over the arch (the cap is raised to this where the terrain is lower)
+      cuttingLength: 40, // m before and after each portal where the mountain eases back to the ordinary terrain
+      cameraMargin: 0.5, // m: the chase camera stays this far inside the walls and below the arch
     },
   },
 

@@ -21,10 +21,11 @@ import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { markPavedAreas } from "./RoadSurface";
 import { TUNING } from "../config/tuning";
-import type { TerrainMound, TerrainSpec } from "../maps/types";
+import type { TerrainMound, TerrainSpec, TunnelSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
 import { roadSurfaceHeight } from "./TrackSpline";
 import type { RoadHit, TrackSpline } from "./TrackSpline";
+import { corridorHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 
 export interface BridgeRange {
   from: number;
@@ -41,6 +42,8 @@ export interface TerrainOptions {
   /** Heights already computed by `terrainHeightsGen` for this spec / spline / seed (a pure function of them): skips
    *  the generation. Read-only: it may be shared between Terrains (a cached result). */
   heights?: Float32Array;
+  /** The map's tunnels (MapDefinition.tunnels), for the heights this Terrain generates itself (ignored with `heights`). */
+  tunnels?: readonly TunnelSpec[];
 }
 
 /** Terrain height at (x, z) from a heights grid (resolution N, side `size`, `half` = size / 2, `cell` = size / (N - 1)):
@@ -177,12 +180,25 @@ export function lakeDepthFactor(poly: readonly (readonly [number, number])[], sh
  * The terrain heights (row-major, heights[iz * N + ix]) of a map: a pure function of the spec, the road spline, the
  * bridges and the seed. A generator: it yields after each trend row, terrain row and distance-transform row, so a
  * browser build can time-slice it (core/slicing.ts); `runSync` gives the same Float32Array.
+ *
+ * Tunnels (docs/PLAN-v8-snow.md WP3): inside a tunnel's range (and over a cutting length outside each portal, easing
+ * out) the road pull is replaced by a trench: the ground within `corridorHalfWidth` of the centre line is the road
+ * surface (just below it), rising within one cell to the uncarved ground (noise + trend + mounds, no road pull). For a
+ * map with tunnels the array is twice as long: the second N*N floats are that uncarved ground (`tunnelGround`), which
+ * the cap mesh copies. Maps without tunnels get the plain N*N array, bit for bit as before.
  */
-export function* terrainHeightsGen(spec: TerrainSpec, spline: TrackSpline, bridges: readonly BridgeRange[], seed: number): Sliced<Float32Array> {
+export function* terrainHeightsGen(
+  spec: TerrainSpec,
+  spline: TrackSpline,
+  bridges: readonly BridgeRange[],
+  seed: number,
+  tunnels: readonly TunnelSpec[] = [],
+): Sliced<Float32Array> {
   const N = Math.max(2, Math.round(spec.resolution));
   const half = spec.size / 2;
   const cell = spec.size / (N - 1);
-  const heights = new Float32Array(N * N);
+  const tunnelDimsList = tunnels.map(tunnelDims);
+  const heights = new Float32Array(tunnels.length > 0 ? 2 * N * N : N * N);
   const noise = new ValueNoise(seed);
 
   const base = spec.baseHeight ?? 0;
@@ -263,6 +279,8 @@ export function* terrainHeightsGen(spec: TerrainSpec, spline: TrackSpline, bridg
       let h = base;
       if (amp > 0) h += amp * noise.fbm(x / wavelength, z / wavelength) + trendAt(x, z);
       h += moundHeight(mounds, x, z);
+      const uncarved = h;
+      if (tunnels.length > 0) heights[N * N + iz * N + ix] = h;
 
       const n = spline.roadHits(x, z, reach, hits);
       let nearestEdge = Infinity;
@@ -307,6 +325,27 @@ export function* terrainHeightsGen(spec: TerrainSpec, spline: TrackSpline, bridg
       }
       if (wSum > 0) h += (wTarget / wSum - h) * wMax;
       for (const c of carve) if (h > c.cap) h -= c.b * (h - c.cap);
+      if (tunnels.length > 0) {
+        // tunnel trench: the pass whose arc is deepest in a tunnel zone decides
+        let zw = 0;
+        let zq = -1;
+        let zi = 0;
+        for (let q = 0; q < n; q++) {
+          const z = tunnelZone(tunnels, hits[q]!.s, spline.length);
+          if (z.w > zw) {
+            zw = z.w;
+            zq = q;
+            zi = z.index;
+          }
+        }
+        if (zq >= 0) {
+          const hit = hits[zq]!;
+          const lat = Math.abs(hit.lateral);
+          const road = roadSurfaceHeight(hit, Math.max(-hit.hw, Math.min(hit.hw, hit.lateral))) - TERRAIN_BELOW_ROAD;
+          const k = smoothstep((lat - corridorHalfWidth(hit.hw, tunnelDimsList[zi]!)) / cell);
+          h += (road + (uncarved - road) * k - h) * zw;
+        }
+      }
       if (frozen) {
         // frozen lake: the bed inside the outline (under the road too: the ice lane sits on the ice sheet), and no
         // open water anywhere else (the road-pulled ground at the shore keeps its height)
@@ -379,6 +418,17 @@ export function* terrainHeightsGen(spec: TerrainSpec, spline: TrackSpline, bridg
   return heights;
 }
 
+/** The uncarved ground of a map with tunnels (the tail of its heights array, see `terrainHeightsGen`) as a
+ *  `(x, z) => height` over the same grid and triangulation as the terrain mesh; null for a map without tunnels. */
+export function tunnelGround(spec: TerrainSpec, heights: Float32Array): ((x: number, z: number) => number) | null {
+  const N = Math.max(2, Math.round(spec.resolution));
+  if (heights.length < 2 * N * N) return null;
+  const tail = heights.subarray(N * N, 2 * N * N);
+  const half = spec.size / 2;
+  const cell = spec.size / (N - 1);
+  return (x, z) => sampleTerrainHeights(tail, N, half, cell, x, z);
+}
+
 export class Terrain {
   readonly spec: TerrainSpec;
   readonly size: number;
@@ -410,7 +460,7 @@ export class Terrain {
     this.half = spec.size / 2;
     this.cell = spec.size / (this.resolution - 1);
     this.parks = opts.parks ?? [];
-    this.heights = opts.heights ?? runSync(terrainHeightsGen(spec, spline, bridges, seed));
+    this.heights = opts.heights ?? runSync(terrainHeightsGen(spec, spline, bridges, seed, opts.tunnels));
     if (opts.colliders !== false) this.buildCollider();
     if (!opts.lite) {
       this.buildMesh();
