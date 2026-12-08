@@ -4,6 +4,7 @@
 // frames), ping/pong, the close handshake and size limits. Server frames are unmasked text frames.
 // Node only; GameServer talks to the WsConnection interface and never to sockets.
 import { createHash } from "node:crypto";
+import { BUILD_INFO } from "../buildInfo";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
@@ -266,7 +267,7 @@ export function startWsServer(opts: {
   const maxConnections = opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
   const http: Server = createServer((req, res) => {
     if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/healthz") {
-      const body = JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION });
+      const body = JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION, version: BUILD_INFO.version, commit: BUILD_INFO.commit });
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
       res.end(body);
       return;

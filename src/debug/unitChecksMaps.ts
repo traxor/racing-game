@@ -6,7 +6,8 @@ import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResu
 import { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
-import { ALL_MAPS, ROAD_SPECS } from "../maps";
+import { resolveDebugMode } from "../app/debugMode";
+import { ALL_MAPS, DEFAULT_MAP_ID, DEV_MAPS, MAPS, ROAD_SPECS, isDevMap, menuMaps } from "../maps";
 import { buildRoad, halfWidthAt, roadLength, WIDTH_TAPER, widthProblems } from "../maps/roadDsl";
 import type { RoadSpec } from "../maps/roadDsl";
 import type { MapDefinition, RampSpec } from "../maps/types";
@@ -549,8 +550,33 @@ async function crossoverPlacement(r: UnitRecorder, ctx: UnitContext): Promise<vo
   }
 }
 
+function debugModeChecks(r: UnitRecorder): void {
+  const d = (devBuild: boolean, urlFlag: string | null, stored: string | null) => resolveDebugMode({ devBuild, urlFlag, stored });
+  r.eq("debug: production default off", d(false, null, null), { debug: false, store: null });
+  r.eq("debug: dev build default on", d(true, null, null), { debug: true, store: null });
+  r.eq("debug: bare ?debug is on and remembered", d(false, "", null), { debug: true, store: "set" });
+  r.eq("debug: ?debug=1 is on and remembered", d(false, "1", null), { debug: true, store: "set" });
+  r.eq("debug: ?debug=0 is off and clears", d(false, "0", "1"), { debug: false, store: "clear" });
+  r.eq("debug: ?debug=0 in a dev build previews the player view", d(true, "0", null), { debug: false, store: "clear" });
+  r.eq("debug: stored value turns it on", d(false, null, "1"), { debug: true, store: null });
+  r.eq("debug: unknown stored value is ignored", d(false, null, "x"), { debug: false, store: null });
+  r.eq("debug: flag beats stored", d(false, "0", "1").debug, false);
+}
+
+function menuMapChecks(r: UnitRecorder): void {
+  r.eq("menuMaps: players get the five real maps", menuMaps(false).map((m) => m.id), MAPS.map((m) => m.id));
+  r.eq("menuMaps: five real maps", MAPS.length, 5);
+  r.eq("menuMaps: debug adds the dev maps after them", menuMaps(true).map((m) => m.id), [...MAPS, ...DEV_MAPS].map((m) => m.id));
+  r.eq("menuMaps: the test oval is the first dev map", DEV_MAPS[0]?.id, "test-oval");
+  r.ok("isDevMap: oval and city maps", isDevMap("test-oval") && isDevMap("city-test") && isDevMap("city-test-night"));
+  r.ok("isDevMap: real maps and unknown ids are not", !MAPS.some((m) => isDevMap(m.id)) && !isDevMap("nope"));
+  r.eq("default map is Pinewood Ridge, a menu map", [DEFAULT_MAP_ID, MAPS.some((m) => m.id === DEFAULT_MAP_ID)], ["pinewood-ridge", true]);
+}
+
 export function mapSuites(): UnitSuite[] {
   return [
+    { name: "unit: debug mode resolver", run: debugModeChecks },
+    { name: "unit: menu maps and dev maps", run: menuMapChecks },
     { name: "unit: road DSL widths", run: roadDslWidths },
     { name: "unit: taper marks", run: taperMarks },
     { name: "unit: map road widths", run: mapRoadWidths },

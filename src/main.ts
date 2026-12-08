@@ -20,12 +20,10 @@ import { installImmersive } from "./app/immersive";
 import { Backdrop3D } from "./ui/menu/Backdrop3D";
 import { MenuUi } from "./ui/menu/MenuUi";
 import { TUNING } from "./config/tuning";
-import { DEFAULT_MAP_ID, getMap } from "./maps";
+import { DEFAULT_MAP_ID, getMap, isDevMap } from "./maps";
+import { publicParams, readDebugMode } from "./app/debugMode";
 import { browserDefaultServerUrl } from "./net/defaultServerUrl";
-import { SandboxPanel } from "./ui/sandbox/SandboxPanel";
-import { newScenario } from "./app/SandboxController";
 import type { SandboxSetup } from "./app/AppState";
-import { findScenario } from "./sandbox/library";
 import type { RacerSpec } from "./types";
 import {
   armBootSplashFailsafe,
@@ -61,7 +59,9 @@ function showNetStats(app: App): void {
   }, 250);
 }
 
-function sandboxSetup(params: URLSearchParams, server: string | null): SandboxSetup {
+/** Debug mode only: the sandbox code and the scenario library are loaded here, never in the player's bundle. */
+async function sandboxSetup(params: URLSearchParams, server: string | null): Promise<SandboxSetup> {
+  const [{ newScenario }, { findScenario }] = await Promise.all([import("./app/SandboxController"), import("./sandbox/library")]);
   const serverUrl = server ?? browserDefaultServerUrl();
   const name = params.get("sandbox") ?? "";
   if (name) {
@@ -174,7 +174,10 @@ function installTouchGuards(canvas: HTMLCanvasElement): void {
 }
 
 async function main(): Promise<void> {
-  if (new URLSearchParams(location.search).has("audiolab")) {
+  // Debug mode first: it decides which URL flags count (app/debugMode.ts).
+  const debug = readDebugMode(import.meta.env.DEV);
+  const params = publicParams(new URLSearchParams(location.search), debug);
+  if (params.has("audiolab")) {
     // Dev tool: listen to the procedural audio without the game (src/audio/lab).
     hideBootSplash();
     (await import("./audio/lab/audioLab")).runAudioLab();
@@ -188,7 +191,6 @@ async function main(): Promise<void> {
   const havok = import("./core/Physics").then((m) => m.warmHavok()).catch((e: unknown) => console.warn("[boot] physics preload failed", e));
   void import("./assets/AssetLibrary").catch(() => undefined);
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
-  const params = new URLSearchParams(location.search);
   let settings = loadSettings();
   const firstRun = !hasSavedSettings();
   // Touch mode: ?touch=1|0, then Settings > Touch controls, then detection. Resolved once; the App gets it as an option.
@@ -250,7 +252,13 @@ async function main(): Promise<void> {
       (await import("./debug/bakeSkies")).bakeSkies(engine);
   }
   // ?race and/or ?map=<id> skip the menu and boot straight into a race (verification, sim tooling).
-  const skipMenu = params.has("race") || params.has("map");
+  // A dev map id (test oval, city test maps) needs debug; without it ?map counts as absent and the menu opens.
+  let mapParam = params.get("map");
+  if (mapParam !== null && !debug && isDevMap(mapParam)) {
+    console.info("[debug] ?map=" + mapParam + " ignored: add ?debug");
+    mapParam = null;
+  }
+  const skipMenu = params.has("race") || mapParam !== null;
   // ?racers=N (debug): you plus N-1 autopilot bots on the grid, each a little slower than the last.
   // ?racers=N&ai=<easy|medium|hard|expert> makes them AI bots of that difficulty instead.
   const nRacers = Math.min(8, Math.max(1, Math.floor(Number(params.get("racers")) || 1)));
@@ -279,7 +287,7 @@ async function main(): Promise<void> {
       : undefined;
   // ?sandbox opens a new offline sandbox (?map=<id>, ?sandbox&online for an online one); ?sandbox=<name> plays that saved
   // scenario (scenarios/**/<name>.json). ?server=ws://host:port overrides the online sandbox's debug server.
-  const sandbox = params.has("sandbox") ? sandboxSetup(params, server) : undefined;
+  const sandbox = params.has("sandbox") ? await sandboxSetup(params, server) : undefined;
   if (skipMenu || sandbox) {
     // these boots start a race right away: it needs physics before anything else
     setBootStatus("Loading physics");
@@ -303,7 +311,8 @@ async function main(): Promise<void> {
     offFlags,
     settings,
     touch,
-    initialMapId: params.get("map") ?? undefined,
+    debug,
+    initialMapId: mapParam ?? undefined,
     initialCarClass: params.get("car") ?? undefined,
     skipMenu,
     racers,
@@ -328,7 +337,10 @@ async function main(): Promise<void> {
   app.onSettingsChange(() => backdrop.settingsChanged());
   app.setMenuBackdrop(backdrop);
   new MenuUi(app, document.body);
-  new SandboxPanel(app, document.body);
+  if (debug) {
+    const { SandboxPanel } = await import("./ui/sandbox/SandboxPanel");
+    new SandboxPanel(app, document.body);
+  }
   wireMenuCover(app, backdrop);
 }
 

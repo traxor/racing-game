@@ -28,6 +28,8 @@ export async function startServer(opts: {
   onTick?: GameServerOptions["onTick"];
   /** Enable the debug channel (loopback peers only unless `trust` says otherwise). */
   debug?: boolean;
+  /** Allow dev maps in the lobby (default: same as `debug`). */
+  devMaps?: boolean;
   trust?: GameServerOptions["trust"];
 }): Promise<RunningServer> {
   const engine = new NullEngine();
@@ -41,6 +43,7 @@ export async function startServer(opts: {
     onRaceEnd: opts.onRaceEnd,
     onTick: opts.onTick,
     debug: opts.debug,
+    devMaps: opts.devMaps,
     trust: opts.trust,
     botUrl: () => `ws://127.0.0.1:${boundPort}`,
   });

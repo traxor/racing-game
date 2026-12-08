@@ -137,7 +137,7 @@ export async function runLoadProbe(app: App, opts: LoadProbeOptions = {}): Promi
   const notes: string[] = [];
   const timeout = opts.backdropTimeoutMs ?? 8000;
   const menuMaps = opts.menuMaps ?? MAPS.map((m) => m.id);
-  const raceMaps = opts.raceMaps ?? MAPS.slice(1, 4).map((m) => m.id);
+  const raceMaps = opts.raceMaps ?? MAPS.slice(0, 3).map((m) => m.id);
   const bots = opts.bots ?? 5;
   const report: LoadProbeReport = {
     engine: app.engineName,

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
+import { buildDefines } from "./scripts/buildInfo.mjs";
 import { isScenarioName, validateScenario } from "./src/sandbox/scenario";
 
 const MAX_BODY = 256 * 1024;
@@ -134,7 +135,8 @@ function envSave(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
+  define: buildDefines({ production: command === "build" || mode === "production" }),
   // VITE_LAN=1 (npm run dev:lan): self-signed HTTPS so phones on the LAN get a secure context (AudioWorklet, WebGPU).
   plugins: [sandboxSave(), envSave(), ...(process.env.VITE_LAN ? [basicSsl()] : [])],
   build: {
@@ -147,4 +149,4 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["@babylonjs/havok"],
   },
-});
+}));

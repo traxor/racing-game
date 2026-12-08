@@ -10,7 +10,7 @@ import { TEST_OVAL } from "./testOval";
 import type { RoadSpec } from "./roadDsl";
 import type { MapDefinition } from "./types";
 
-export const MAPS: readonly MapDefinition[] = [TEST_OVAL, PINEWOOD_RIDGE, SUNSET_CANYON, CANAL_QUARTER, SKYLINE_LOOP, FROSTLINE_PASS];
+export const MAPS: readonly MapDefinition[] = [PINEWOOD_RIDGE, SUNSET_CANYON, CANAL_QUARTER, SKYLINE_LOOP, FROSTLINE_PASS];
 
 /** Road DSL specs of the maps built with roadDsl, by map id (unit: checks run widthProblems on each). */
 export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
@@ -21,13 +21,23 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [FROSTLINE_PASS.id]: FROSTLINE_ROAD_SPEC,
 };
 
-/** Development maps: loadable (`?map=<id>`, tests, sandbox files) but not listed in the menus. */
-export const DEV_MAPS: readonly MapDefinition[] = [CITY_TEST, CITY_TEST_NIGHT];
+/** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
+export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT];
 
 /** Every registered map, menu and dev. Lookups by id search this; menus list MAPS only. */
 export const ALL_MAPS: readonly MapDefinition[] = [...MAPS, ...DEV_MAPS];
 
-export const DEFAULT_MAP_ID = TEST_OVAL.id;
+export const DEFAULT_MAP_ID = PINEWOOD_RIDGE.id;
+
+/** The maps a menu lists: the five real tracks, plus the dev maps (after them) in debug mode. */
+export function menuMaps(debug: boolean): readonly MapDefinition[] {
+  return debug ? ALL_MAPS : MAPS;
+}
+
+/** True for a dev map id (test oval, city test maps): playable only in debug mode. */
+export function isDevMap(id: string): boolean {
+  return DEV_MAPS.some((m) => m.id === id);
+}
 
 export function getMap(id: string): MapDefinition | undefined {
   return ALL_MAPS.find((m) => m.id === id);
