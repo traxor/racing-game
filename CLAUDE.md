@@ -7,18 +7,35 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 **Status:** vertical slice done, plus v2:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby, graphics/audio/controls settings, pause and results.
-- **Five maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
+- **Six maps:** a flat test oval; Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
   Canal Quarter (city, golden hour: squared corners, old-town alleys, a fountain loop, a plaza chicane, the harbour
   sweeper and a drawbridge jump over a canal: `maps/canalQuarter.ts`, a kicker with a deck gap, `RampSpec.gap`);
   Skyline Loop (city at night, hard: `maps/skylineLoop.ts`, a cloverleaf figure eight: a banked 270 degree spiral climbs
   to an 11 m expressway that crosses over its own feeder street, an elevated sweeper, a kicker at the top of the
   off-ramp, a diagonal avenue and a four-corner zig-zag between towers; elevated decks get parapet lamps, flared
-  parapet starts `BridgeSpec.flare`, `TerrainSpec.bridgeFloor`, `CitySpec.reach`).
+  parapet starts `BridgeSpec.flare`, `TerrainSpec.bridgeFloor`, `CitySpec.reach`);
+  Frostline Pass (snow, `maps/frostlinePass.ts`, `docs/PLAN-v8-snow.md`): see the snow map entry below.
   The two DSL maps vary their road width (`RoadSpec.widths`: narrow bridge, crest and gorge, wide start, hairpin and
   sweepers) with chevron hatching over each taper (`track/taperMarks.ts`, road shader).
 - **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs
   in per-map foliage biomes (wind, camera fade), lake water shader, atmosphere (aerial perspective), dynamic car
   reflection probe, metallic-flake car paint, fading skid marks (rubber on asphalt, soil ruts on grass/dirt).
+- **Snow map (v8, `docs/PLAN-v8-snow.md`):** Frostline Pass, an alpine valley in falling snow. **Ice lane** across a
+  frozen lake: `MapDefinition.surfaces` (arc ranges, `track/arcRanges.ts`, `track.surfaceAt`), per-wheel surface ice
+  with its own grip / traction / drift numbers (`TUNING.car.ice`, per-class overrides, `vehicle/iceGrip.ts`), an
+  ice look (`track/iceLane.ts`, `scenery/IceLookShaders.ts`). The lake is a real ice sheet over water
+  (`TerrainSpec.frozen`, `track/IceSheet.ts` + `IceSheetBuilder.ts`; Havok group `CollisionGroup.ICE`, rays and props use
+  `GROUND_QUERY`). **Breakable ice:** missiles, mines and rockets punch holes (`race/IceHoles.ts`, pure, phases crack ->
+  open -> freezing over 5-10 s -> closed; `TUNING.ice.holes`); a car over an open hole drops `ICE` from its collide mask,
+  sinks and is wrecked ("drowned"); bots steer round holes (soft hazard); online: protocol v7 `holes` snapshot + events;
+  `effects/IceHoleFx.ts` (rims, floes, splash), dark under-ice water (`createWater(..., underIce)`: no mirror, no depth).
+  **Tunnel** through a mountain (`MapDefinition.tunnels`, terrain mounds `TerrainSpec.mounds`, `track/Tunnel.ts` +
+  `TunnelBuilder.ts`: carve, tube, cap, portals, per-arc boundary `BoundarySpec.ranges`), lit by a baked light map
+  (`track/tunnelLightMap.ts`: sky visibility, lamps, outdoor shade) with eye adaptation at the portals
+  (`effects/eyeAdaptation.ts`) and tunnel reverb. **Snowfall** (`effects/Snowfall.ts`, `snowMath.ts`, instanced, stops
+  under roofs; `theme.weather.snow`, `GraphicsConfig.snowfall`), snow on scenery (`SnowCoverPlugin`,
+  `GraphicsConfig.snowCover`), alpine terrain surface and audio (ice/snow tyres, wind, lake creaks). Bots slow for ice
+  (`TUNING.ai.ice`). `npm run sim` checks it (`ice:`, `tunnel:` scenarios, ice / tunnel / snow / weather `unit:` suites, `ai:`/`balance:` on Frostline).
 - **Graphics settings:** presets low/medium/high/ultra plus per-key overrides (`app/GraphicsConfig.ts`); changes apply
   live in a running race (pause/sandbox too), only the renderer choice needs a reload.
 - **City toolkit (`track/City.ts`, `scenery/CityRender.ts`):** maps with `city` get seeded buildings on the street grid
@@ -175,7 +192,7 @@ src/
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
-                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, cityTest (dev map `?map=city-test`),
+                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, frostlinePass, cityTest (dev map `?map=city-test`),
                           cityTestNight (dev map `?map=city-test-night`), index (registry:
                           MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or
@@ -184,6 +201,8 @@ src/
                           road level a car placed by x/z/heading belongs on at a crossover: debug teleport), Terrain (heightfield, canal channels), RoadSurface (paved
                           areas with holes), Boundary, Checkpoints, Obstacles, City (city maps: buildings as box
                           obstacles, blockades where the boundary cuts a side street, street stubs, props; pure)
+                          arcRanges (surface / tunnel arc ranges), iceLane, IceSheet + IceSheetBuilder (frozen lake),
+                          Tunnel + TunnelBuilder, tunnelLightMap (baked tunnel light, pure)
   scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
                           MeshData), SceneryMaterials, TrackMaterials + TrackShadingPlugin (road/terrain/water PBR),
                           Water, FoliageWindPlugin, OccluderFadePlugin, CityRender + CityGeometry + CityFacadePlugin

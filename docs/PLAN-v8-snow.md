@@ -472,6 +472,17 @@ Files: `ai/SpeedProfile.ts`, `ai/Controller.ts`, `ai/HumanModel.ts`, `ai/Recover
 Checks (`ai:`): pace per class on Frostline in the difficulty bands, clean laps (no wall contacts in the tunnel, ice
 excursions within a budget), an 8-bot pack race with jams of 3+ counted in the tunnel, determinism.
 
+**As built (WP7).** The racing line carries a per-waypoint `ice` mask; `SpeedProfile` scales the cornering budget by
+`spec.ice.gripFactor` and drive / brake / rolling by the traction and rolling factors on ice waypoints (dry maps are
+unchanged). `Controller` brakes with the ice model and caps exit throttle; `HumanModel` slows the steering rate and rolls
+bigger braking errors and more mistakes for corners that touch ice (`TUNING.ai.ice`). `Recovery` needed nothing.
+The limit autopilot reads the ice numbers too (without that wasp slid off the lane and the balance spread was 5.4%).
+`Tactics` drops an item-box detour when the lead is a stood-still hard obstacle within 30 m (an 8-bot pack jam of 10 s
+behind a dropped barrier). Measured: autopilot clean laps striker 81.8 s, bulwark 84.85, wasp 81.7, lance 84.65
+(spread 3.9%); expert bots 68.5 / 71.2 / 70.75 / 67.2 s; striker hard 71, medium 74, easy 78. Hard / expert bots have
+wheels off the road for 3.1-3.9% of ticks (budget 5% on Frostline, from the ice-lane edge); in the tunnel the car centre
+never goes more than 1 m beyond the road edge. Longest pack jam on Frostline 0.8 s.
+
 ---
 
 ## 8. Audio
@@ -499,6 +510,12 @@ Files: `audio/RaceAudio.ts`, `audio/AudioSystem.ts`, `audio/sfx/`, `audio/ambien
   lake, screenshots: start in snowfall, the ice S, the tunnel entry, middle and exit flash, the cliff descent.
 - Docs: this file updated with the measured numbers, `docs/HANDLING.md` (ice), `docs/AI.md` (ice/tunnel), CLAUDE.md
   status and layout.
+
+**As built (WP9).** Frostline Pass is in `MAPS` (menu, online lobby, backdrop flyover). The water under the frozen lake is
+built with `createWater(..., underIce = true)`: no planar mirror and no scene depth (the depth pass draws the ice
+without its hole cut-outs, so through a hole the water read zero thickness and turned into white shoreline foam), a
+near-black body; it renders `iceSheetWaterDrop` 0.3 m (the ice thickness) under the sheet, and the hole floes float on
+it. Checked in the browser on WebGPU and WebGL (holes open, freeze over, a car sinks and is wrecked "drowned").
 
 ---
 

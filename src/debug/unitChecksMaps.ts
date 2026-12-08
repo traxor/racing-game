@@ -557,7 +557,7 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: item rows", run: itemRows },
     { name: "unit: map placements on the road", run: (r) => ALL_MAPS.forEach((m) => placementsOnRoad(r, m)) },
     { name: "unit: repair kit placement", run: (r) => {
-        const counts: Record<string, number> = { "test-oval": 1, "pinewood-ridge": 2, "sunset-canyon": 2, "canal-quarter": 2, "skyline-loop": 2 };
+        const counts: Record<string, number> = { "test-oval": 1, "pinewood-ridge": 2, "sunset-canyon": 2, "canal-quarter": 2, "skyline-loop": 2, "frostline-pass": 2 };
         for (const [id, n] of Object.entries(counts)) r.eq(`${id}: ${n} repair kit(s)`, ALL_MAPS.find((m) => m.id === id)?.repairKits?.length ?? 0, n);
         ALL_MAPS.forEach((m) => repairKitSpacing(r, m));
       } },

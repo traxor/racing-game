@@ -10,7 +10,7 @@ import { TEST_OVAL } from "./testOval";
 import type { RoadSpec } from "./roadDsl";
 import type { MapDefinition } from "./types";
 
-export const MAPS: readonly MapDefinition[] = [TEST_OVAL, PINEWOOD_RIDGE, SUNSET_CANYON, CANAL_QUARTER, SKYLINE_LOOP];
+export const MAPS: readonly MapDefinition[] = [TEST_OVAL, PINEWOOD_RIDGE, SUNSET_CANYON, CANAL_QUARTER, SKYLINE_LOOP, FROSTLINE_PASS];
 
 /** Road DSL specs of the maps built with roadDsl, by map id (unit: checks run widthProblems on each). */
 export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
@@ -22,7 +22,7 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
 };
 
 /** Development maps: loadable (`?map=<id>`, tests, sandbox files) but not listed in the menus. */
-export const DEV_MAPS: readonly MapDefinition[] = [CITY_TEST, CITY_TEST_NIGHT, FROSTLINE_PASS]; // frostline-pass: moves to MAPS when docs/PLAN-v8-snow.md is done
+export const DEV_MAPS: readonly MapDefinition[] = [CITY_TEST, CITY_TEST_NIGHT];
 
 /** Every registered map, menu and dev. Lookups by id search this; menus list MAPS only. */
 export const ALL_MAPS: readonly MapDefinition[] = [...MAPS, ...DEV_MAPS];
