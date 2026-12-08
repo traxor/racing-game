@@ -366,6 +366,23 @@ day maps with tunnels too), `scenery/TrackShadingPlugin.ts`, terrain/tube/cap ma
 Checks: browser only (WebGPU first): read the first validation warnings on a fresh load, `passTimes()` in the tunnel,
 screenshots at the entry, middle and exit. `unit:` for the light map values (falloff, lamp spacing).
 
+**As built (WP4).** `track/tunnelLightMap.ts` is a sibling of `lampLightMap.ts` (pure, cached per map id): one RGBA8 map in
+world xz over the tunnel range, its cuttings and the cap's width, 0.5 m texels. R = sky visibility of the road and tube
+(1 outside, 0.8 in the cuttings, 0.1 past the portal ramp), G = ceiling lamp pools (sqrt encoded; the fixtures come from
+`tunnelLampFrames`, shared with `TunnelBuilder`), B = outdoor shade for the terrain, cap and rock portals (they are seen
+from outside, so R would darken the mountain top), A = road height (the snowfall roof mask). `NightLightHub` carries it
+(`setTunnelMap`, `tunnelReady`). `TrackShadingPlugin.attachTunnel` (define `TRACK_TUNNEL`, one more define for the terrain
+mode) scales the IBL irradiance / radiance and the ambient by R (B for terrain) and adds G. The scene's hemispheric fill
+is a light, so it cannot be scaled per pixel: `dressTrack` excludes the track meshes from the `fill` light and the shader
+emulates it (`trackFillA/B`, the same `mix(ground, sky, n.y * 0.5 + 0.5)`) times R. No new varyings; WebGPU loads clean.
+Cars: `Car.setTunnelDark` (env intensities and `directIntensity`, per frame from `track.inTunnel` at the car). Headlights:
+`NightLights` with `{ tunnel: true }`: the same pool, but its lights are ENABLED only while the view car is within 80 m of
+a tunnel (off beyond 110 m); a disabled light costs nothing in any shader, and the warm-up compiles both variants. Exposure:
+`effects/eyeAdaptation.ts` (pure): the adapted darkness follows the camera's tunnel depth (tau 0.2 s in, 0.4 s out), exposure
+x 2^adapted, glare (adapted minus depth) adds bloom; the atmosphere pass thins its haze indoors (`indoorClear`).
+Snowfall: the vertex shader samples the same map (R and A) and hides flakes below the tube's ceiling; the camera fade is
+only the fallback while the map is missing. `unit:` checks in `debug/unitChecksTunnelLight.ts`.
+
 ---
 
 ## 5. Snow weather and the alpine look

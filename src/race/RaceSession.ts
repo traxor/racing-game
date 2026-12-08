@@ -79,6 +79,8 @@ import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { Projectile } from "../weapons/Projectile";
 import { NightLights } from "../effects/NightLights";
+import { nearTunnel, tunnelLightMapFor } from "../track/tunnelLightMap";
+import { newEye, stepEye } from "../effects/eyeAdaptation";
 import { MissileVisual, buildMissileMeshes } from "../weapons/MissileVisual";
 import {
   CAR_FLAG_AIMBACK,
@@ -262,6 +264,10 @@ export class RaceSession implements GameContext {
   private gunFx: GunFx | null = null;
   /** Night maps (theme.night), browser only: headlight spots, the effect light pool and the fake light pools. */
   private nightLights: NightLights | null = null;
+  /** Day maps with tunnels, browser only: the headlights are the same pool in "tunnel mode" (enabled only near a tunnel). */
+  private tunnelLights = false;
+  /** Eye adaptation to the camera's tunnel depth (effects/eyeAdaptation.ts). */
+  private readonly eye = newEye();
   /** Snow maps (theme.weather.snow), browser only: falling snow around the camera (null when the setting is off). */
   private snowfall: Snowfall | null = null;
   /** Replica: seconds until the next drawn tracer of each firing car (the gun fires 20 rounds a second). */
@@ -473,6 +479,9 @@ export class RaceSession implements GameContext {
       kitSet.setNight(true);
       for (const c of this.cars) c.setNight(true);
       this.buildNightLights(g);
+    } else if (!this.headless && this.track.tunnels.length > 0) {
+      this.tunnelLights = true;
+      this.buildNightLights(g, true);
     }
     this.raceManager = new RaceManager(this.track, this.cars, this.laps);
     // same state as reset({ countdown: !headless })
@@ -646,6 +655,28 @@ export class RaceSession implements GameContext {
       if (this.disposed) return;
       P?.within("warmup", 0.55);
 
+      // (3b) tunnel headlights: steps (2) and (3) compiled every material with the lights ON; now the variant with them
+      // OFF (what the whole map but the surroundings of the tunnels runs), so toggling later is a switch, not a compile
+      if (this.nightLights && this.tunnelLights) {
+        this.nightLights.setActive(false);
+        for (const c of this.cars) c.setNight(false);
+        sliceStart = performance.now();
+        for (let k = 0; k < meshes.length; k++) {
+          try {
+            meshes[k]!.isReady(true);
+          } catch {
+            /* checked again by whenReadyAsync */
+          }
+          if (performance.now() - sliceStart > 30) {
+            await yieldToMain();
+            if (this.disposed) return;
+            sliceStart = performance.now();
+          }
+        }
+        await Promise.race([scene.whenReadyAsync(), pause(4000)]);
+        if (this.disposed) return;
+      }
+
       // (4) real renders from the chase camera, real gaps between them
       this.chase?.snap();
       for (let i = 0; i < 3; i++) {
@@ -678,17 +709,27 @@ export class RaceSession implements GameContext {
     } else if (this.snowfall) this.snowfall.setQuality(g.snowfall);
     else {
       // dynamic: the headless sim and the server never load the effect
-      void import("../effects/Snowfall").then(({ Snowfall: S }) => {
+      void Promise.all([import("../effects/Snowfall"), import("../scenery/NightLightMap")]).then(([{ Snowfall: S }, { nightLightHub }]) => {
         if (this.disposed || this.snowfall || this.graphics.snowfall === "off") return;
-        this.snowfall = new S(this.scene, snow, this.graphics.snowfall, this.track);
+        // the hub carries the tunnel light map (the roof mask) or a placeholder with the mask off
+        this.snowfall = new S(this.scene, snow, this.graphics.snowfall, this.track, nightLightHub(this.scene));
       });
     }
   }
 
   /** Night maps: (re)creates the light pool for the graphics' `nightCarLights` (the old one is disposed first). */
-  private buildNightLights(g: GraphicsConfig): void {
+  private buildNightLights(g: GraphicsConfig, initial = false): void {
     this.nightLights?.dispose();
+    this.nightLights = null;
     const track = this.track;
+    if (this.tunnelLights) {
+      // tunnel mode: no spots at all on the low preset; otherwise built enabled at load (the warm-up compiles both
+      // variants and switches them off) and disabled on a live rebuild until the view car is near a tunnel
+      for (const c of this.cars) c.setNight(false);
+      if (g.nightCarLights <= 0) return;
+      this.nightLights = new NightLights(this.scene, g, this.particles, this.racers, (x, z, nearY) => track.heightAt(x, z, nearY), { tunnel: true, active: initial });
+      return;
+    }
     this.nightLights = new NightLights(this.scene, g, this.particles, this.racers, (x, z, nearY) => track.heightAt(x, z, nearY));
   }
 
@@ -714,7 +755,9 @@ export class RaceSession implements GameContext {
       if (parts.dressing) {
         P?.begin("materials");
         assets.beginTextureEpoch(scene);
-        const dressing = await dressTrack(scene, this.track.visuals, this.map, g, assets);
+        // day maps with tunnels: the baked light map the ground materials sample (cached per map)
+        const tunnelLight = !this.map.theme?.night && this.track.tunnels.length > 0 ? tunnelLightMapFor(this.map.id, this.track.spline, this.track.tunnels) : null;
+        const dressing = await dressTrack(scene, { ...this.track.visuals, tunnelLight }, this.map, g, assets);
         P?.end("materials");
         await this.paintYield();
         if (this.disposed) {
@@ -822,7 +865,7 @@ export class RaceSession implements GameContext {
 
     if (changed("gpuParticles")) this.particles?.setGpu(next.gpuParticles);
 
-    if (this.nightLights && changed("nightCarLights")) this.buildNightLights(next);
+    if ((this.nightLights || this.tunnelLights) && changed("nightCarLights")) this.buildNightLights(next);
 
     if (changed("snowfall")) this.syncSnowfall(next);
     if (changed("snowCover")) this.scenery?.setSnowCover(next.snowCover);
@@ -1913,6 +1956,7 @@ export class RaceSession implements GameContext {
     this.particles?.update(dt);
     this.gunFx?.update(dt);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
+    if (this.tunnelLights) this.updateTunnel(dt, view);
     if (this.nightLights) this.updateNightLights(dt, view);
     for (const car of this.cars) if (car.gun.flash > 0) car.gun.flash = Math.max(0, car.gun.flash - dt);
     this.skidMarks?.update(this.time);
@@ -1930,6 +1974,37 @@ export class RaceSession implements GameContext {
     for (const car of this.cars) car.restorePhysicsPose();
     for (const w of this.weapons) w.restoreNode?.();
     for (const b of this.barriers) b.restorePhysicsPose();
+  }
+
+  /** Day maps with tunnels (browser): cars go dark inside, the headlights run only near a tunnel, the eye adapts. */
+  private updateTunnel(dt: number, view: Car | null): void {
+    const track = this.track;
+    const L = track.length;
+    let viewS = -1;
+    for (const car of this.cars) {
+      const n = track.nearest(car.renderPosition);
+      const s = n.progress * L;
+      const near = n.distance < 25;
+      car.setTunnelDark(near ? track.inTunnel(s) : 0);
+      if (car === view && n.distance < 60) viewS = s;
+    }
+    const lights = this.nightLights;
+    if (lights) {
+      // hysteresis: on within 80 m of a portal (or inside), off beyond 110 m
+      const on = viewS >= 0 && nearTunnel(track.tunnels, viewS, L, lights.isActive ? 110 : 80);
+      if (on !== lights.isActive) {
+        lights.setActive(on);
+        for (const c of this.cars) c.setNight(on);
+      }
+    }
+    const cam = this.chase?.camera.position;
+    let depth = 0;
+    if (cam) {
+      const n = track.nearest(cam);
+      if (n.distance < 25) depth = track.inTunnel(n.progress * L);
+    }
+    stepEye(this.eye, depth, dt);
+    this.post?.setEye(this.eye, depth);
   }
 
   /** Night maps: feeds the projectiles in flight (sim or replica) to the light pool, then moves and fades the lights. */

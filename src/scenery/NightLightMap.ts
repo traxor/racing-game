@@ -8,6 +8,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { Scene } from "@babylonjs/core/scene";
 import type { LampLightMap } from "../track/lampLightMap";
+import type { TunnelLightMap } from "../track/tunnelLightMap";
 
 export interface NightLightFrame {
   /** World xz of texel (0, 0)'s corner. */
@@ -24,6 +25,15 @@ export class NightLightHub {
   readonly frame: NightLightFrame = { originX: 0, originZ: 0, invWidth: 1, invHeight: 1 };
   /** 0 = day .. 1 = night; scales the lamp pools and the lit windows. */
   level = 0;
+  /** A day map's tunnel light map is installed (src/track/tunnelLightMap.ts: R sky, G lamp, B outdoor shade, A road height). */
+  tunnelReady = false;
+  /** The tunnel map's road-height decode: y = heightMin + A * heightRange. */
+  heightMin = 0;
+  heightRange = 1;
+  /** The scene's hemispheric fill (colour times intensity): tunnel track materials emulate it in the shader, scaled by the
+   *  sky visibility, instead of receiving it as a light. */
+  readonly fillSky: [number, number, number] = [0, 0, 0];
+  readonly fillGround: [number, number, number] = [0, 0, 0];
   private readonly placeholder: RawTexture;
   private owned: RawTexture | null = null;
 
@@ -33,8 +43,16 @@ export class NightLightHub {
     this.texture = this.placeholder;
   }
 
+  /** Installs a baked tunnel map (a day map with tunnels; the same texture path as the night lamp map). */
+  setTunnelMap(m: TunnelLightMap, scene: Scene): void {
+    this.setMap(m, scene);
+    this.tunnelReady = true;
+    this.heightMin = m.heightMin;
+    this.heightRange = m.heightRange;
+  }
+
   /** Installs a baked map (the hub takes ownership of the texture it creates). */
-  setMap(m: LampLightMap, scene: Scene): void {
+  setMap(m: Pick<LampLightMap, "data" | "width" | "height" | "originX" | "originZ" | "texel">, scene: Scene): void {
     this.clear();
     const t = RawTexture.CreateRGBATexture(m.data, m.width, m.height, scene, false, false, Texture.BILINEAR_SAMPLINGMODE);
     t.wrapU = Texture.CLAMP_ADDRESSMODE;
@@ -50,6 +68,7 @@ export class NightLightHub {
 
   /** Back to the black placeholder (the city scenery was disposed). */
   clear(): void {
+    this.tunnelReady = false;
     this.texture = this.placeholder;
     this.owned?.dispose();
     this.owned = null;

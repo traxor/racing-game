@@ -24,7 +24,7 @@ import type { TunnelSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
 import type { Terrain } from "./Terrain";
 import type { TrackSpline } from "./TrackSpline";
-import { capHalfWidth, tunnelDims, tunnelFrameRange, tunnelHalfWidth, tunnelProfile, archHeight } from "./Tunnel";
+import { capHalfWidth, tunnelDims, tunnelFrameRange, tunnelLampFrames, tunnelHalfWidth, tunnelProfile, archHeight } from "./Tunnel";
 import type { ProfilePoint, TunnelDims } from "./Tunnel";
 
 type V3 = [number, number, number];
@@ -149,7 +149,7 @@ export class TunnelBuilder {
       if (opts.colliders !== false) this.buildColliders(i0, i1, dims);
       if (!opts.lite) {
         this.buildTube(i0, i1, dims);
-        this.buildLamps(i0, i1, dims);
+        this.buildLamps(sp, t, dims);
         this.buildNiches(i0, i1, dims);
         this.buildCap(i0, i1, dims);
       }
@@ -309,11 +309,9 @@ export class TunnelBuilder {
   }
 
   /** Emissive lamp fixtures on the ceiling every `lampSpacing` metres, one merged mesh. */
-  private buildLamps(i0: number, i1: number, d: TunnelDims): void {
-    const sp = this.sp;
+  private buildLamps(sp: TrackSpline, t: TunnelSpec, d: TunnelDims): void {
     const g = new Geo();
-    const step = Math.max(1, Math.round(d.lampSpacing / sp.ds));
-    for (let i = i0 + Math.round(step / 2); i < i1 - 2; i += step) {
+    for (const i of tunnelLampFrames(sp, t, d)) {
       const W = tunnelHalfWidth(sp.hw[sp.wrap(i)]!, d);
       const y = archHeight(0, W, d) - 0.05;
       this.fixture(g, i, 0, y, 0.55, 1.8);

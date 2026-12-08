@@ -38,6 +38,8 @@ import { Atmosphere } from "./Atmosphere";
 import { CAR_MOTION_BLUR_NAME, CarMotionMask } from "./CarMotionMask";
 import type { MaskCar } from "./CarMotionMask";
 import { DEFAULT_THEME } from "./Environment";
+import { eyeExposureScale, eyeGlare } from "./eyeAdaptation";
+import type { EyeState } from "./eyeAdaptation";
 import { applyRenderScale } from "./RenderScale";
 
 /** MSAA sample count when graphics.antiAliasing is "msaa". */
@@ -65,6 +67,9 @@ export class PostProcessing {
   private fsr: FSR1RenderingPipeline | null = null;
   private boost = -1;
   private baseBloomWeight = 0;
+  private baseExposure = 1;
+  private glareBloom = 0;
+  private eyeScale = 1;
   private lastCut = -1;
   private readonly lastCamPos = new Vector3();
   private hasLastPos = false;
@@ -273,6 +278,7 @@ export class PostProcessing {
     ip.toneMappingEnabled = true;
     ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_KHR_PBR_NEUTRAL;
     ip.exposure = theme.exposure ?? (night ? night.exposure : g.exposure);
+    this.baseExposure = ip.exposure;
     ip.contrast = theme.contrast ?? g.contrast;
     const saturation = theme.saturation ?? g.saturation;
     if (Math.abs(saturation - 1) > 0.001) {
@@ -350,8 +356,31 @@ export class PostProcessing {
     this.boost = a;
     const g = TUNING.graphics;
     this.pipeline.chromaticAberration.aberrationAmount = g.boostChromatic * a;
-    if (this.graphics.bloom) this.pipeline.bloomWeight = this.baseBloomWeight + g.boostBloomAdd * a;
+    this.applyBloom();
     if (this.motionBlur) this.motionBlur.motionStrength = g.motionBlurStrength + g.motionBlurBoostAdd * a;
+  }
+
+  private applyBloom(): void {
+    if (this.graphics.bloom) this.pipeline.bloomWeight = this.baseBloomWeight + TUNING.graphics.boostBloomAdd * Math.max(0, this.boost) + this.glareBloom;
+  }
+
+  /**
+   * Tunnels: eye adaptation (effects/eyeAdaptation.ts). The exposure rises with the adapted darkness, and the glare of
+   * leaving the dark (adapted minus the actual depth) adds bloom. Uniform changes only; call once per frame.
+   */
+  setEye(eye: EyeState, depth: number): void {
+    this.atmosphere?.setIndoor(depth);
+    if (!this.atmosphere) this.scene.fogDensity = this.theme.fogDensity * (1 - TUNING.graphics.atmosphere.indoorClear * Math.max(0, Math.min(1, depth)));
+    const scale = eyeExposureScale(eye);
+    const glare = eyeGlare(eye, depth);
+    if (Math.abs(scale - this.eyeScale) > 1e-4) {
+      this.eyeScale = scale;
+      this.pipeline.imageProcessing.exposure = this.baseExposure * scale;
+    }
+    if (Math.abs(glare - this.glareBloom) > 1e-3) {
+      this.glareBloom = glare;
+      this.applyBloom();
+    }
   }
 
   /**

@@ -10,6 +10,11 @@
 //     Every car also gets a fake light pool on the road in front of it (additive ground quad), weaker where a real
 //     spot already lights the road.
 //   * `maxSimultaneousLights` of every material in the scene is raised to the real light count (default 4).
+//   * Tunnel mode (WP4, `opts.tunnel`): a DAY map with tunnels builds the same pool, but its own lights are only ENABLED
+//     while the caller says so (`setActive`: the view car is within ~80 m of a tunnel). A disabled light costs nothing in
+//     any shader (the material light lists skip it), so the open road and the other day maps pay nothing; toggling
+//     switches between two compiled shader variants (RaceSession's warm-up compiles both). Inactive: no sink on
+//     Particles' explosion light, no spots, no pools, update() returns at once.
 // Render only: the sim never reads any of this. update() allocates nothing per frame.
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { Light } from "@babylonjs/core/Lights/light";
@@ -100,6 +105,9 @@ export class NightLights {
   private poolTex: DynamicTexture | null = null;
   private readonly total: number;
   private disposed = false;
+  private readonly tunnelMode: boolean;
+  private active = true;
+  private readonly sink = (p: Vector3, scale: number): void => this.explosion(p, scale);
 
   private readonly materialObserver: Observer<Material>;
   private readonly pendingMaterials: Material[] = [];
@@ -124,7 +132,9 @@ export class NightLights {
     particles: Particles | null,
     racers: readonly Car[],
     heightAt: (x: number, z: number, nearY?: number) => number,
+    opts: { tunnel?: boolean; active?: boolean } = {},
   ) {
+    this.tunnelMode = opts.tunnel === true;
     this.scene = scene;
     this.particles = particles;
     this.racers = racers;
@@ -141,7 +151,7 @@ export class NightLights {
     const effectCount = carSpots === 0 ? 1 : Math.min(4, Math.max(1, NIGHT_LIGHT_SLOTS - carSpots));
 
     // effect pool: Particles' explosionLight first, then new point lights
-    const first = particles?.setFlashSink((p, scale) => this.explosion(p, scale)) ?? null;
+    const first = particles?.setFlashSink(this.sink) ?? null;
     for (let i = 0; i < effectCount; i++) {
       let light = i === 0 ? first : null;
       if (!light) {
@@ -174,6 +184,34 @@ export class NightLights {
     this.materialObserver = scene.onNewMaterialAddedObservable.add((m) => {
       this.pendingMaterials.push(m);
     });
+    if (this.tunnelMode && opts.active === false) this.setActive(false);
+  }
+
+  /** Tunnel mode: switches the lights on / off (see the header). A no-op in night mode, where the lights always run. */
+  setActive(on: boolean): void {
+    if (!this.tunnelMode || this.disposed || this.active === on) return;
+    this.active = on;
+    for (const l of this.ownLights) l.setEnabled(on);
+    if (on) this.particles?.setFlashSink(this.sink);
+    else {
+      this.particles?.setFlashSink(null);
+      for (const e of this.effects) {
+        e.light.intensity = 0;
+        e.age = 99;
+        e.owner = -1;
+      }
+      for (const sp of this.spots) {
+        sp.light.intensity = 0;
+        sp.car = -1;
+        sp.level = 0;
+      }
+      for (const m of this.pools) m.isVisible = false;
+      this.projCount = 0;
+    }
+  }
+
+  get isActive(): boolean {
+    return this.active;
   }
 
   private raiseLights(m: Material): void {
@@ -329,6 +367,10 @@ export class NightLights {
     if (pend.length > 0) {
       for (const m of pend) this.raiseLights(m);
       pend.length = 0;
+    }
+    if (!this.active) {
+      this.projCount = 0;
+      return;
     }
     const cam = this.scene.activeCamera?.position;
     if (!cam) {

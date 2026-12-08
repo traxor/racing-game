@@ -127,6 +127,16 @@ export function tunnelZone(tunnels: readonly TunnelSpec[], s: number, length: nu
   return { w, index };
 }
 
+/** Frame indices (unwrapped) of the ceiling lamp fixtures of tunnel `t`: one every `lampSpacing` metres, the first half a
+ *  spacing in from the start (TunnelBuilder places the fixtures here; the tunnel light map bakes a pool under each). */
+export function tunnelLampFrames(spline: TrackSpline, t: TunnelSpec, d: TunnelDims): number[] {
+  const { i0, i1 } = tunnelFrameRange(spline, t);
+  const step = Math.max(1, Math.round(d.lampSpacing / spline.ds));
+  const out: number[] = [];
+  for (let i = i0 + Math.round(step / 2); i < i1 - 2; i += step) out.push(i);
+  return out;
+}
+
 /** The frame indices (unwrapped; wrap with spline.wrap) the tube covers: the first frame at or after `from` to the last
  *  at or before `to`. */
 export function tunnelFrameRange(spline: TrackSpline, t: TunnelSpec): { i0: number; i1: number } {

@@ -17,6 +17,12 @@
 // lamp gain, wet strength). TRACK_WET (road, and the city surface): darker, glossier asphalt with mirror-like puddles
 // (a noise mask kept in tPud) so SSR / the car probe / IBL show the lamps and neon. Day materials never get either define,
 // the sampler or the uniforms.
+// Tunnel (WP4, only when `attachTunnel` was called: a day map with tunnels): TRACK_TUNNEL samples the same texture slot
+// (tLamp, trackLampA = map frame) with the tunnel light map (src/track/tunnelLightMap.ts): the IBL (irradiance + radiance)
+// and the ambient are scaled by the sky visibility (R; terrain mode uses B, the outdoor shade, because the cap and the
+// rock portals are seen from outside), the hemispheric fill is emulated here (trackFillA / trackFillB; dressTrack excludes
+// the track meshes from the scene's fill light) so it can be scaled the same way without touching the headlights, and the
+// ceiling lamps (G) add irradiance. Night materials and plain day materials never get the define, sampler or uniforms.
 // Roughness and metalness stay the material's constants (ARM's red channel gives AO, folded into albedo).
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
@@ -26,6 +32,7 @@ import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines"
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import { MAX_TAPER_MARKS, packTaperMarks } from "../track/taperMarks";
 import { LAMP_MAP_RANGE } from "../track/lampLightMap";
+import { TUNNEL_LAMP_COLOR } from "../track/tunnelLightMap";
 import { MAX_ICE_SEGMENTS, packIceLane } from "../track/iceLane";
 import type { IceLaneSegment } from "../track/iceLane";
 import { GLSL_ICE_LANE, GLSL_SHEET, ICE_DEFS_GLSL, ICE_DEFS_WGSL, ICE_ROUGHNESS, ICE_SAVE_GLSL, ICE_SAVE_WGSL, WGSL_ICE_LANE, WGSL_SHEET } from "./IceLookShaders";
@@ -276,13 +283,13 @@ const WGSL_CHEVRONS = `
 
 // night lamp pools: the map stores sqrt(value / LAMP_MAP_RANGE); see src/track/lampLightMap.ts
 const GLSL_LAMP_DEFS = `
-#ifdef TRACK_LAMPS
+#if defined(TRACK_LAMPS) || defined(TRACK_TUNNEL)
 uniform sampler2D tLamp;
 float tPud;
 #endif
 `;
 const WGSL_LAMP_DEFS = `
-#ifdef TRACK_LAMPS
+#if defined(TRACK_LAMPS) || defined(TRACK_TUNNEL)
 var tLampSampler: sampler;
 var tLamp: texture_2d<f32>;
 var<private> tPud: f32 = 0.0;
@@ -310,6 +317,51 @@ const WGSL_LAMP_LIGHT = `
   finalEmissive = finalEmissive + surfaceAlbedo * tl * tlUp;
 #ifdef TRACK_WET
   finalEmissive = finalEmissive + tl * (0.005 + 0.06 * tPud) * uniforms.trackLampB.z * tlUp;
+#endif
+}
+#endif
+`;
+const TUNNEL_RGB = TUNNEL_LAMP_COLOR.map((c) => c.toFixed(3)).join(",");
+const GLSL_TUNNEL_LIGHT = `
+#ifdef TRACK_TUNNEL
+{
+  vec4 tuS = texture2D(tLamp, (vPositionW.xz - trackLampA.xy) * trackLampA.zw);
+#ifdef TRACK_TUNNEL_TERRAIN
+  float tuSky = tuS.b;
+#else
+  float tuSky = tuS.r;
+#endif
+#ifdef REFLECTION
+  finalIrradiance *= tuSky;
+  finalRadianceScaled *= tuSky;
+#endif
+  finalAmbient *= tuSky;
+  finalEmissive += surfaceAlbedo * mix(trackFillB.rgb, trackFillA.rgb, clamp(normalW.y * 0.5 + 0.5, 0.0, 1.0)) * tuSky;
+#ifndef TRACK_TUNNEL_TERRAIN
+  float tuL = tuS.g * tuS.g * ${LAMP_MAP_RANGE.toFixed(1)} * trackLampB.y;
+  finalEmissive += surfaceAlbedo * vec3(${TUNNEL_RGB}) * tuL * (0.55 + 0.45 * clamp(normalW.y, 0.0, 1.0));
+#endif
+}
+#endif
+`;
+const WGSL_TUNNEL_LIGHT = `
+#ifdef TRACK_TUNNEL
+{
+  let tuS = textureSampleLevel(tLamp, tLampSampler, (fragmentInputs.vPositionW.xz - uniforms.trackLampA.xy) * uniforms.trackLampA.zw, 0.0);
+#ifdef TRACK_TUNNEL_TERRAIN
+  let tuSky = tuS.b;
+#else
+  let tuSky = tuS.r;
+#endif
+#ifdef REFLECTION
+  finalIrradiance = finalIrradiance * tuSky;
+  finalRadianceScaled = finalRadianceScaled * tuSky;
+#endif
+  finalAmbient = finalAmbient * tuSky;
+  finalEmissive = finalEmissive + surfaceAlbedo * mix(uniforms.trackFillB.rgb, uniforms.trackFillA.rgb, clamp(normalW.y * 0.5 + 0.5, 0.0, 1.0)) * tuSky;
+#ifndef TRACK_TUNNEL_TERRAIN
+  let tuL = tuS.g * tuS.g * ${LAMP_MAP_RANGE.toFixed(1)} * uniforms.trackLampB.y;
+  finalEmissive = finalEmissive + surfaceAlbedo * vec3f(${TUNNEL_RGB}) * tuL * (0.55 + 0.45 * clamp(normalW.y, 0.0, 1.0));
 #endif
 }
 #endif
@@ -344,6 +396,9 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   private chevrons: Float32Array | null = null;
   private hub: NightLightHub | null = null;
   private wetOn = false;
+  private tunnel = false;
+  /** The material this plugin belongs to. */
+  readonly owner: Material;
   private ice: { data: Float32Array; bounds: [number, number, number, number] } | null = null;
 
   constructor(material: Material, readonly mode: "terrain" | "variation" | "road" | "lit" | "sheet") {
@@ -354,10 +409,13 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       TRACK_CHEVRONS: false,
       TRACK_LAMPS: false,
       TRACK_WET: false,
+      TRACK_TUNNEL: false,
+      TRACK_TUNNEL_TERRAIN: false,
       TRACK_ICE: false,
       TRACK_SHEET: false,
       TERRAIN_SURFACE: 0,
     });
+    this.owner = material;
     this._enable(true);
   }
 
@@ -378,6 +436,13 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   attachNight(hub: NightLightHub, wet = false): void {
     this.hub = hub;
     this.wetOn = wet;
+    this.markAllDefinesAsDirty();
+  }
+
+  /** Day map with tunnels: sample the hub's tunnel light map (see the header). Call before the material first renders. */
+  attachTunnel(hub: NightLightHub): void {
+    this.hub = hub;
+    this.tunnel = true;
     this.markAllDefinesAsDirty();
   }
 
@@ -409,8 +474,10 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     d.TRACK_ICE = this.mode === "road" && this.ice !== null;
     d.TRACK_SHEET = this.mode === "sheet";
     d.TERRAIN_SURFACE = this.surface;
-    d.TRACK_LAMPS = this.hub !== null;
-    d.TRACK_WET = this.hub !== null && this.wetOn && (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
+    d.TRACK_LAMPS = this.hub !== null && !this.tunnel;
+    d.TRACK_TUNNEL = this.hub !== null && this.tunnel;
+    d.TRACK_TUNNEL_TERRAIN = this.hub !== null && this.tunnel && this.mode === "terrain";
+    d.TRACK_WET = this.hub !== null && !this.tunnel && this.wetOn && (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize?: number }[]; fragment: string } {
@@ -426,7 +493,11 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     }
     if (this.hub) {
       ubo.push({ name: "trackLampA", size: 4, type: "vec4" }, { name: "trackLampB", size: 4, type: "vec4" });
-      fragment += "#ifdef TRACK_LAMPS\nuniform vec4 trackLampA;\nuniform vec4 trackLampB;\n#endif\n";
+      fragment += "#if defined(TRACK_LAMPS) || defined(TRACK_TUNNEL)\nuniform vec4 trackLampA;\nuniform vec4 trackLampB;\n#endif\n";
+      if (this.tunnel) {
+        ubo.push({ name: "trackFillA", size: 4, type: "vec4" }, { name: "trackFillB", size: 4, type: "vec4" });
+        fragment += "#ifdef TRACK_TUNNEL\nuniform vec4 trackFillA;\nuniform vec4 trackFillB;\n#endif\n";
+      }
     }
     return { ubo, fragment: fragment.replace(/\n$/, "") };
   }
@@ -467,6 +538,10 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       uniformBuffer.updateFloat4("trackLampA", hub.frame.originX, hub.frame.originZ, hub.frame.invWidth, hub.frame.invHeight);
       // lamp gain: painted lines and stub paint (white, high albedo) get less, or they glare and bloom under every lamp
       uniformBuffer.updateFloat4("trackLampB", hub.level, this.mode === "lit" ? 0.55 : 1, this.wetOn ? hub.level : 0, 0);
+      if (this.tunnel) {
+        uniformBuffer.updateFloat4("trackFillA", ...hub.fillSky, 0);
+        uniformBuffer.updateFloat4("trackFillB", ...hub.fillGround, 0);
+      }
     }
     if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet" || !this.layers) return;
     if (this.mode === "road" && this.chevrons) uniformBuffer.updateFloatArray("trackChev", this.chevrons);
@@ -485,6 +560,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     const lampDefs = wgsl ? WGSL_LAMP_DEFS : GLSL_LAMP_DEFS;
     const lampLight = wgsl ? WGSL_LAMP_LIGHT : GLSL_LAMP_LIGHT;
     const wetAlbedo = wgsl ? WGSL_WET_ALBEDO : GLSL_WET_ALBEDO;
+    const tunnelLight = wgsl ? WGSL_TUNNEL_LIGHT : GLSL_TUNNEL_LIGHT;
     const wetRough = WET_ROUGHNESS.replace("LAMPB_Z", wgsl ? "uniforms.trackLampB.z" : "trackLampB.z");
     // the lamp / wet parts (all behind TRACK_LAMPS / TRACK_WET, which day materials never define)
     const lit = this.hub !== null;
@@ -494,7 +570,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
             CUSTOM_FRAGMENT_DEFINITIONS: `${extra.defs ?? ""}\n${lampDefs}`,
             CUSTOM_FRAGMENT_UPDATE_ALPHA: extra.alpha ?? "",
             CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: wetRough,
-            CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: lampLight,
+            CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: this.tunnel ? tunnelLight : lampLight,
           }
         : { CUSTOM_FRAGMENT_DEFINITIONS: extra.defs ?? "", CUSTOM_FRAGMENT_UPDATE_ALPHA: extra.alpha ?? "" };
     const wetA = lit ? `\n${wetAlbedo}` : "";

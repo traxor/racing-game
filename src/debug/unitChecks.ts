@@ -51,6 +51,7 @@ import { citySuites } from "./unitChecksCity";
 import { snowSuites } from "./unitChecksSnow";
 import { iceSuites } from "./unitChecksIce";
 import { tunnelSuites } from "./unitChecksTunnel";
+import { tunnelLightSuites } from "./unitChecksTunnelLight";
 import { weatherSuites } from "./unitChecksWeather";
 import { loadSuite } from "./unitChecksLoad";
 import { slicingSuites } from "./unitChecksSlicing";
@@ -975,6 +976,7 @@ export function unitSuites(): UnitSuite[] {
     ...snowSuites(),
     ...iceSuites(),
     ...tunnelSuites(),
+    ...tunnelLightSuites(),
     ...weatherSuites(),
     ...hudSuites(),
     ...musicSuites(),

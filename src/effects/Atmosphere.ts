@@ -155,6 +155,13 @@ export class Atmosphere {
   private readonly fwd = new Vector3();
   private readonly right = new Vector3();
   private readonly up = new Vector3();
+  /** 0..1: the camera is under a roof (tunnel): the haze thins out, there is no air to scatter the sky's light. */
+  private indoor = 0;
+
+  /** Tunnels: thins the distance and height fog and the in-scattering by the camera's tunnel depth. */
+  setIndoor(k: number): void {
+    this.indoor = k < 0 ? 0 : k > 1 ? 1 : k;
+  }
 
   constructor(
     scene: Scene,
@@ -211,8 +218,9 @@ export class Atmosphere {
       effect.setColor3("fogColor", fogColor);
       effect.setColor3("sunColor", sunColor);
       effect.setVector3("sunToward", sunToward);
-      effect.setFloat4("p0", p0[0], p0[1], p0[2], p0[3]);
-      effect.setFloat4("p1", p1[0], p1[1], p1[2], p1[3]);
+      const clear = 1 - TUNING.graphics.atmosphere.indoorClear * this.indoor;
+      effect.setFloat4("p0", p0[0], p0[1] * clear, p0[2] * clear, p0[3]);
+      effect.setFloat4("p1", p1[0], p1[1] * clear, p1[2] * clear, p1[3]);
       effect.setTexture("depthSampler", this.depth.getDepthMap());
     });
   }

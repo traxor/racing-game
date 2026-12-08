@@ -10,7 +10,10 @@
 //  - two layers: far fine flakes and a few near large soft ones; apparent width is floored at ~1.4 px and the alpha
 //    reduced by the same ratio so distant flakes shimmer instead of aliasing.
 //  - depth-tested against the scene, no depth write, no shadows, fogged by hand (scene fog colour / density), tinted
-//    by the fog colour. A tunnel (Track.inTunnel at the camera's nearest road point) fades the whole effect out.
+//    by the fog colour. A tunnel roof mask: on a map with tunnels the vertex shader samples the day light map (R sky
+//    visibility, A road height, src/track/tunnelLightMap.ts) at each flake's world position and hides the flakes below the
+//    tube's ceiling, so snow stops at the portals and still falls over the mountain and outside the mouth. Until that map
+//    exists (or without it) the fallback is the whole effect fading out by the camera's tunnel depth (Track.inTunnel).
 // GLSL + WGSL ShaderMaterial: the only varyings are one vec4, one vec2 and two floats; no scene lights are bound.
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
@@ -26,6 +29,7 @@ import { TUNING } from "../config/tuning";
 import type { WeatherSpec } from "../maps/types";
 import { makeRng } from "../scenery/MeshData";
 import type { TrackLayout } from "../track/TrackLayout";
+import type { NightLightHub } from "../scenery/NightLightMap";
 import { NEAR_LAYER_SHARE, flakeCount, streakStretch, tunnelFade, wrapUnits } from "./snowMath";
 
 const NAME = "snowfall";
@@ -42,6 +46,8 @@ uniform mat4 view;
 uniform mat4 projection;
 uniform vec4 uA; uniform vec4 uB; uniform vec4 uC; uniform vec4 uD; uniform vec4 uE; uniform vec4 uF;
 uniform vec3 drift;
+uniform vec4 uG; uniform vec4 uH; uniform vec4 uI;
+uniform sampler2D tLight;
 varying vec4 vCol;
 varying vec2 vSeg;
 varying float vL;
@@ -82,7 +88,11 @@ void main() {
   vSoft = near;
   float edge = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y));
   edge = min(edge, min(u.z, 1.0 - u.z));
-  float fade = smoothstep(0.0, 0.1, edge) * (1.0 - smoothstep(0.34 * box, 0.5 * box, length(rel.xz))) * smoothstep(0.3, 1.6, vcA.z);
+  vec3 wpos = uG.xyz + rel;
+  vec4 tl = texture2D(tLight, (wpos.xz - uH.xy) * uH.zw);
+  float under = 1.0 - smoothstep(uI.x + tl.a * uI.y + 7.0, uI.x + tl.a * uI.y + 8.5, wpos.y);
+  float roof = mix(1.0, smoothstep(0.3, 0.8, tl.r), under * uG.w);
+  float fade = smoothstep(0.0, 0.1, edge) * (1.0 - smoothstep(0.34 * box, 0.5 * box, length(rel.xz))) * smoothstep(0.3, 1.6, vcA.z) * roof;
   float dist = length(rel);
   float fog = 1.0 - exp(-dist * dist * uE.w * uE.w);
   float a = mix(1.0, 0.7, near) * (0.55 + 0.45 * r) * min(1.0, w / halfMin) / (1.0 + 0.35 * max(L - 1.0, 0.0));
@@ -116,6 +126,11 @@ uniform uD: vec4f;
 uniform uE: vec4f;
 uniform uF: vec4f;
 uniform drift: vec3f;
+uniform uG: vec4f;
+uniform uH: vec4f;
+uniform uI: vec4f;
+var tLightSampler: sampler;
+var tLight: texture_2d<f32>;
 varying vCol: vec4f;
 varying vSeg: vec2f;
 varying vL: f32;
@@ -157,7 +172,12 @@ fn main(input: VertexInputs) -> FragmentInputs {
   vertexOutputs.vSoft = near;
   var edge = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y));
   edge = min(edge, min(u.z, 1.0 - u.z));
-  let fade = smoothstep(0.0, 0.1, edge) * (1.0 - smoothstep(0.34 * box, 0.5 * box, length(rel.xz))) * smoothstep(0.3, 1.6, vcA.z);
+  let wpos = uniforms.uG.xyz + rel;
+  let tl = textureSampleLevel(tLight, tLightSampler, (wpos.xz - uniforms.uH.xy) * uniforms.uH.zw, 0.0);
+  let roofY = uniforms.uI.x + tl.a * uniforms.uI.y;
+  let under = 1.0 - smoothstep(roofY + 7.0, roofY + 8.5, wpos.y);
+  let roof = mix(1.0, smoothstep(0.3, 0.8, tl.r), under * uniforms.uG.w);
+  let fade = smoothstep(0.0, 0.1, edge) * (1.0 - smoothstep(0.34 * box, 0.5 * box, length(rel.xz))) * smoothstep(0.3, 1.6, vcA.z) * roof;
   let dist = length(rel);
   let fog = 1.0 - exp(-dist * dist * uniforms.uE.w * uniforms.uE.w);
   let a = mix(1.0, 0.7, near) * (0.55 + 0.45 * r) * min(1.0, w / halfMin) / (1.0 + 0.35 * max(L - 1.0, 0.0));
@@ -203,12 +223,16 @@ export class Snowfall {
   private readonly uD = new Vector4();
   private readonly uE = new Vector4();
   private readonly uF = new Vector4();
+  private readonly uG = new Vector4();
+  private readonly uH = new Vector4();
+  private readonly uI = new Vector4();
 
   constructor(
     private readonly scene: Scene,
     private readonly snow: Snow,
     quality: SnowfallQuality,
     private readonly track: TrackLayout & { readonly length: number },
+    private readonly lightHub: NightLightHub,
   ) {
     this.quality = quality;
     this.build();
@@ -240,7 +264,8 @@ export class Snowfall {
         { vertex: NAME, fragment: NAME },
         {
           attributes: ["position", "uv", "uv2"],
-          uniforms: ["view", "projection", "uA", "uB", "uC", "uD", "uE", "uF", "drift"],
+          uniforms: ["view", "projection", "uA", "uB", "uC", "uD", "uE", "uF", "uG", "uH", "uI", "drift"],
+          samplers: ["tLight"],
           needAlphaBlending: true,
           shaderLanguage: scene.getEngine().isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
         },
@@ -249,6 +274,7 @@ export class Snowfall {
       m.alphaMode = Engine.ALPHA_COMBINE;
       m.disableDepthWrite = true;
       m.fogEnabled = false;
+      m.setTexture("tLight", this.lightHub.texture); // bound before the first draw (the warm-up renders before update())
       this.mat = m;
     }
     const rnd = makeRng(8118);
@@ -312,9 +338,13 @@ export class Snowfall {
       this.hasLast = true;
     }
     // tunnel: no snow under the roof (the camera's nearest road point; only when it is near the road at all)
+    const hub = this.lightHub;
+    const masked = hub.tunnelReady;
     let depth = 0;
-    const near = this.track.nearest(pos);
-    if (near.distance < 25) depth = this.track.inTunnel(near.progress * this.track.length);
+    if (!masked) {
+      const near = this.track.nearest(pos);
+      if (near.distance < 25) depth = this.track.inTunnel(near.progress * this.track.length);
+    }
     this.fade += (tunnelFade(depth) - this.fade) * (1 - Math.exp(-dt * 6));
     mesh.setEnabled(this.fade > 0.01);
     if (this.fade <= 0.01) return;
@@ -330,6 +360,11 @@ export class Snowfall {
     mat.setVector4("uD", this.uD.set(this.scene.getEngine().getRenderHeight(), 0, 0, 0));
     mat.setVector4("uE", this.uE.set(fog.r, fog.g, fog.b, this.scene.fogDensity));
     mat.setVector4("uF", this.uF.set(0.55 + 0.45 * fog.r, 0.57 + 0.43 * fog.g, 0.6 + 0.4 * fog.b, 0));
+    // the roof mask's light map (a 1x1 placeholder with the mask switched off until a tunnel map is installed)
+    mat.setTexture("tLight", hub.texture);
+    mat.setVector4("uG", this.uG.set(pos.x, pos.y, pos.z, masked ? 1 : 0));
+    mat.setVector4("uH", this.uH.set(hub.frame.originX, hub.frame.originZ, hub.frame.invWidth, hub.frame.invHeight));
+    mat.setVector4("uI", this.uI.set(hub.heightMin, hub.heightRange, 0, 0));
   }
 
   dispose(): void {

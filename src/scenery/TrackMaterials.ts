@@ -14,6 +14,7 @@ import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, TerrainSpec } from "../maps/types";
 import type { IceLaneSegment } from "../track/iceLane";
 import type { TaperMark } from "../track/taperMarks";
+import type { TunnelLightMap } from "../track/tunnelLightMap";
 import { nightLightHub } from "./NightLightMap";
 import { TrackShadingPlugin } from "./TrackShadingPlugin";
 import { createWater } from "./Water";
@@ -40,6 +41,8 @@ export interface TrackVisuals {
   tapers?: readonly TaperMark[];
   /** A frozen lake's ice sheet (src/track/IceSheetBuilder.ts): snow over ice. */
   iceSheet?: MeshOrMeshes;
+  /** Day maps with tunnels: the baked tunnel light map (src/track/tunnelLightMap.ts). The ground materials sample it. */
+  tunnelLight?: TunnelLightMap | null;
   /** The ploughed ice lane as world-xz segments (src/track/iceLane.ts): the road shader draws clear ice over them. */
   iceLane?: readonly IceLaneSegment[];
 }
@@ -90,10 +93,26 @@ export async function dressTrack(
   const night = map.theme?.night ? nightLightHub(scene) : null;
   if (night) night.level = 1;
   const wet = night !== null && graphics.reflections !== "low";
+  // day maps with tunnels: the same hub carries the tunnel light map (sky visibility, ceiling lamps); the track meshes
+  // then leave the scene's hemispheric fill to the shader, which scales it inside the tunnel (TrackShadingPlugin header)
+  const tunnelHub = !night && visuals.tunnelLight ? nightLightHub(scene) : null;
+  const fillLight = tunnelHub ? scene.getLightByName("fill") : null;
+  if (tunnelHub && visuals.tunnelLight && !tunnelHub.tunnelReady) tunnelHub.setTunnelMap(visuals.tunnelLight, scene);
+  if (tunnelHub && fillLight) {
+    const f = fillLight as unknown as { diffuse: Color3; groundColor: Color3; intensity: number };
+    tunnelHub.fillSky.splice(0, 3, f.diffuse.r * f.intensity, f.diffuse.g * f.intensity, f.diffuse.b * f.intensity);
+    tunnelHub.fillGround.splice(0, 3, f.groundColor.r * f.intensity, f.groundColor.g * f.intensity, f.groundColor.b * f.intensity);
+  }
+  const tunnelMats = new Set<Material>();
   const lamps = <P extends TrackShadingPlugin>(p: P, wetLook = false): P => {
     if (night) p.attachNight(night, wetLook && wet);
+    else if (tunnelHub && fillLight) {
+      p.attachTunnel(tunnelHub);
+      tunnelMats.add(p.owner);
+    }
     return p;
   };
+  const fillExcluded: AbstractMesh[] = [];
 
   const want = [...Object.values(set("asphalt_02")), ...Object.values(set(surface.a)), ...Object.values(set(surface.b))];
   const missing = await assets.preload(want);
@@ -188,6 +207,14 @@ export async function dressTrack(
     lamps(new TrackShadingPlugin(m, "sheet"));
     m.environmentIntensity = 0.9;
     apply(visuals.iceSheet, m, true);
+  }
+
+  // the meshes whose material takes the fill from the shader no longer receive the scene's fill light
+  if (fillLight && tunnelMats.size > 0) {
+    const all = [visuals.road, visuals.lines, visuals.kerbs, visuals.barriers, visuals.bridges, visuals.pads, visuals.ramps, visuals.terrain, visuals.tunnelRock, visuals.iceSheet].flatMap(list);
+    for (const m of all) if (m.material && tunnelMats.has(m.material)) fillExcluded.push(m);
+    // (a rebuilt dressing finds them listed already; the list dies with the light)
+    fillLight.excludedMeshes = [...fillLight.excludedMeshes, ...fillExcluded.filter((m) => !fillLight.excludedMeshes.includes(m))];
   }
 
   // ---------------------------------------------------------------- water

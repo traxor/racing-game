@@ -1048,6 +1048,11 @@ export class Car {
     this.model.setNight(on);
   }
 
+  /** Tunnel maps: 0 = daylight .. 1 = deep inside a tunnel; the car's reflections and direct light drop (CarModel). */
+  setTunnelDark(k: number): void {
+    this.model.setTunnelDark(k);
+  }
+
   /** Per-map paint look: scales the HDR reflection on the body paint. */
   setPaintEnvScale(scale: number): void {
     this.model.setPaintEnvScale(scale);

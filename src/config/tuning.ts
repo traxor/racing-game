@@ -1255,6 +1255,7 @@ export const TUNING = {
       heightFogBase: 0, // world y
       inscatter: 0.5,
       skyHaze: 0.75, // sky pixels: haze tint toward the horizon, 0 = untouched
+      indoorClear: 0.9, // tunnels: fraction of the haze removed at full tunnel depth (atmosphere pass; scene fog without it)
       residualFog: 0.12, // scene fog density multiplier while the atmosphere pass is on
       maxFog: 0.7, // max fraction of the fog colour
       fogBrightness: 0.72, // fog colour scale: keeps fogged far trees from glowing brighter than the HDR horizon

@@ -23,6 +23,10 @@ import { carProfile, mountPoints } from "./carBody/profiles";
 import type { ItemId } from "../types";
 import { wheelGeometry } from "./carBody/wheel";
 
+/** Cars inside a tunnel (render only): how far the env reflections (all materials) and the direct lights (sun, fill) drop
+ *  at full tunnel depth. The headlights and the dynamic reflection probe still light the car. */
+const TUNNEL_CAR = { env: 0.88, direct: 0.6 } as const;
+
 export { exhaustAnchor } from "./carBody/profiles";
 
 export interface WheelParts {
@@ -51,6 +55,8 @@ export interface CarModel {
   setNight(on: boolean): void;
   /** Multiplies the paint's HDR reflection strength (per-map look, see Environment.paintEnvScale). */
   setPaintEnvScale(scale: number): void;
+  /** Tunnel maps: 0 = in daylight .. 1 = deep inside a tunnel (env reflections and direct light drop, see TUNNEL_CAR). */
+  setTunnelDark(k: number): void;
   /** Reflection source of the paint, glass and rims: a dynamic cube (CarReflectionProbe), or null for the
    *  environment texture below. */
   setReflectionTexture(tex: BaseTexture | null): void;
@@ -229,12 +235,23 @@ export function buildCarModel(
   let probe = false;
   let probeTex: BaseTexture | null = null;
   let envTex: BaseTexture | null = null;
+  let dark = 0;
   const applyEnv = (): void => {
-    paint.environmentIntensity = v.paintEnvIntensity * envScale * (probe ? v.probePaintEnv : 1);
-    paint.clearCoat.intensity = v.clearCoatIntensity * envScale * (probe ? v.probeClearCoat : 1);
+    const lit = 1 - TUNNEL_CAR.env * dark;
+    paint.environmentIntensity = v.paintEnvIntensity * envScale * lit * (probe ? v.probePaintEnv : 1);
+    paint.clearCoat.intensity = v.clearCoatIntensity * envScale * lit * (probe ? v.probeClearCoat : 1);
     paint.clearCoat.indexOfRefraction = probe ? v.probeClearCoatIor : v.clearCoatIor;
     paint.roughness = probe ? v.probePaintRoughness : v.paintRoughness;
-    glass.environmentIntensity = v.glassEnvIntensity * (probe ? v.probeGlassEnv : 1);
+    glass.environmentIntensity = v.glassEnvIntensity * lit * (probe ? v.probeGlassEnv : 1);
+  };
+  const setTunnelDark = (k: number): void => {
+    if (Math.abs(k - dark) < 0.004) return;
+    dark = k;
+    applyEnv();
+    for (const m of materials) {
+      m.directIntensity = 1 - TUNNEL_CAR.direct * dark;
+      if (m !== paint && m !== glass) m.environmentIntensity = 1 - TUNNEL_CAR.env * dark;
+    }
   };
   const setPaintEnvScale = (scale: number): void => {
     envScale = scale;
@@ -280,6 +297,7 @@ export function buildCarModel(
     setBraking,
     setNight,
     setPaintEnvScale,
+    setTunnelDark,
     setReflectionTexture,
     setEnvironmentTexture,
   };
