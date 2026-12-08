@@ -8,6 +8,7 @@ import { TrackSpline } from "../track/TrackSpline";
 import { tunnelDims, tunnelFrameRange } from "../track/Tunnel";
 import {
   bakeTunnelLightMap,
+  tunnelLightMapForGen,
   nearTunnel,
   sampleTunnelLightMap,
   tunnelLampDistances,
@@ -20,6 +21,7 @@ import {
   TUNNEL_SKY_MIN,
 } from "../track/tunnelLightMap";
 import { tunnelDepthAt } from "../track/arcRanges";
+import { runSync } from "../core/slicing";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -63,6 +65,13 @@ function bakeChecks(r: UnitRecorder): void {
   r.eq("bake: none for no tunnels", bakeTunnelLightMap(sp, []), null);
   r.eq("bake: cache returns none without tunnels", tunnelLightMapFor("test-oval", sp, []), null);
   r.same("bake: cached per map id", tunnelLightMapFor("unit-frostline", sp, tunnels), tunnelLightMapFor("unit-frostline", sp, tunnels));
+
+  // the sliced bake and the cache give exactly a fresh bake
+  const fresh = bakeTunnelLightMap(sp, tunnels)!;
+  const viaGen = runSync(tunnelLightMapForGen("unit-frostline-gen", sp, tunnels))!;
+  r.ok("bake: the sliced bake equals a fresh bake", viaGen.width === fresh.width && viaGen.height === fresh.height && viaGen.originX === fresh.originX && viaGen.lamps === fresh.lamps && viaGen.data.every((v, i) => v === fresh.data[i]));
+  r.same("bake: the sliced form fills the shared cache", runSync(tunnelLightMapForGen("unit-frostline-gen", sp, tunnels)), tunnelLightMapFor("unit-frostline-gen", sp, tunnels));
+  r.ok("bake: the cached map equals a fresh bake", fresh.data.every((v, i) => v === m.data[i]));
 
   const at = (s: number, lateral = 0): ReturnType<typeof sampleTunnelLightMap> => {
     const f = sp.frame(s);
