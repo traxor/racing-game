@@ -64,9 +64,22 @@ function workletBackend(ctx: AudioContext, profile: EngineProfile, seed: number,
     outputChannelCount: [spatial ? 1 : 2],
     processorOptions: { profile, seed },
   });
+  const params = {
+    rpm: node.parameters.get("rpm")!,
+    load: node.parameters.get("load")!,
+    throttle: node.parameters.get("throttle")!,
+    timeScale: node.parameters.get("timeScale")!,
+  };
+  const last = { rpm: Number.NaN, load: Number.NaN, throttle: Number.NaN, timeScale: Number.NaN };
   return {
     node,
-    setParam: (name, value) => node.parameters.get(name)!.setTargetAtTime(value, ctx.currentTime, 0.012),
+    setParam: (name, value) => {
+      // a k-rate target that has not moved meaningfully needs no new automation event
+      const old = last[name];
+      if (Math.abs(value - old) <= 1e-3 * Math.max(Math.abs(old), 1e-3)) return;
+      last[name] = value;
+      params[name].setTargetAtTime(value, ctx.currentTime, 0.012);
+    },
     post: (msg) => node.port.postMessage(msg),
     dispose: () => {
       node.port.postMessage({ t: "dispose" } satisfies EngineWorkletMessage);
@@ -76,7 +89,7 @@ function workletBackend(ctx: AudioContext, profile: EngineProfile, seed: number,
 }
 
 function scriptBackend(ctx: AudioContext, profile: EngineProfile, seed: number, spatial: boolean): Backend {
-  const model = new EngineModel(profile, ctx.sampleRate, seed);
+  let model = new EngineModel(profile, ctx.sampleRate, seed);
   const node = ctx.createScriptProcessor(2048, 0, spatial ? 1 : 2);
   const p = { rpm: profile.idleRpm, load: 0.3, throttle: 0, timeScale: 1 };
   node.onaudioprocess = (e): void => {
@@ -92,7 +105,8 @@ function scriptBackend(ctx: AudioContext, profile: EngineProfile, seed: number, 
       p[name] = value;
     },
     post: (msg) => {
-      if (msg.t === "state") model.setParams(msg);
+      if (msg.t === "profile") model = new EngineModel(msg.profile, ctx.sampleRate, msg.seed);
+      else if (msg.t === "state") model.setParams(msg);
       else if (msg.t === "event") model.trigger(msg.kind, msg.intensity);
     },
     dispose: () => {
@@ -109,7 +123,12 @@ export class EngineVoice {
   private readonly absorb: BiquadFilterNode | null;
   private backend: Backend | null = null;
   private disposed = false;
-  private readonly seed = ++voiceCounter * 7919 + 13;
+  private seed = ++voiceCounter * 7919 + 13;
+  private readonly destination: AudioNode;
+  private parked = false;
+  private lastGain = Number.NaN;
+  private lastPos = { x: Number.NaN, y: Number.NaN, z: Number.NaN };
+  private lastCut = Number.NaN;
 
   private lastSeq = Number.NaN;
   private cutUntil = 0;
@@ -120,7 +139,7 @@ export class EngineVoice {
   constructor(
     private readonly ctx: AudioContext,
     destination: AudioNode,
-    private readonly profile: EngineProfile,
+    private profile: EngineProfile,
     private readonly opts: { spatial: boolean },
   ) {
     this.pre = ctx.createGain();
@@ -142,6 +161,7 @@ export class EngineVoice {
       this.panner = null;
       this.pre.connect(this.out);
     }
+    this.destination = destination;
     this.out.connect(destination);
     void this.start();
   }
@@ -168,7 +188,47 @@ export class EngineVoice {
   }
 
   setGain(g: number): void {
-    this.out.gain.setTargetAtTime(Math.max(0, g), this.ctx.currentTime, 0.03);
+    const v = Math.max(0, g);
+    if (Math.abs(v - this.lastGain) <= 1e-3 * Math.max(Math.abs(this.lastGain), 1e-3)) return;
+    this.lastGain = v;
+    this.out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);
+  }
+
+  /**
+   * Pool support: takes the voice off the graph (no processing, no output) after its fade-out. The backend and the
+   * nodes stay alive, so `reassign` brings it back without creating anything.
+   */
+  park(): void {
+    if (this.parked || this.disposed) return;
+    this.parked = true;
+    this.out.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.out.gain.setValueAtTime(0, this.ctx.currentTime);
+    this.lastGain = 0;
+    try {
+      this.out.disconnect(this.destination);
+    } catch {
+      /* not connected */
+    }
+  }
+
+  /** Pool support: a parked (or active) voice becomes the engine of another car class, silent until `setGain`. */
+  reassign(profile: EngineProfile): void {
+    if (this.disposed) return;
+    if (this.parked) {
+      this.out.connect(this.destination);
+      this.parked = false;
+    }
+    if (profile !== this.profile) {
+      this.profile = profile;
+      this.seed = ++voiceCounter * 7919 + 13;
+      this.backend?.post({ t: "profile", profile, seed: this.seed }); // not started yet: start() reads this.profile
+    }
+    this.lastSeq = Number.NaN;
+    this.cutUntil = 0;
+    this.prevCut = false;
+    this.upshiftCut = false;
+    this.sent = { cut: false, limiter: false, damage: -1, running: true }; // the fresh model knows none of it
+    this.lastPos.x = Number.NaN;
   }
 
   /** One-shot engine events (the model synthesizes them): afterfire pops, a clunk, a blow-off, the starter. */
@@ -230,18 +290,28 @@ export class EngineVoice {
     if (this.panner && p.position) {
       const pos = p.position;
       const T = 0.02;
-      if (this.panner.positionX) {
-        this.panner.positionX.setTargetAtTime(pos.x, now, T);
-        this.panner.positionY.setTargetAtTime(pos.y, now, T);
-        this.panner.positionZ.setTargetAtTime(pos.z, now, T);
-      } else this.panner.setPosition(pos.x, pos.y, pos.z);
+      const lp = this.lastPos;
+      if (pos.x !== lp.x || pos.y !== lp.y || pos.z !== lp.z) {
+        lp.x = pos.x;
+        lp.y = pos.y;
+        lp.z = pos.z;
+        if (this.panner.positionX) {
+          this.panner.positionX.setTargetAtTime(pos.x, now, T);
+          this.panner.positionY.setTargetAtTime(pos.y, now, T);
+          this.panner.positionZ.setTargetAtTime(pos.z, now, T);
+        } else this.panner.setPosition(pos.x, pos.y, pos.z);
+      }
       if (p.listenerPos) {
         const dx = pos.x - p.listenerPos.x;
         const dy = pos.y - p.listenerPos.y;
         const dz = pos.z - p.listenerPos.z;
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
         // air absorption: highs fade with distance
-        this.absorb!.frequency.setTargetAtTime(clamp(17000 / (1 + d / 45), 2200, 17000), now, 0.05);
+        const cut = clamp(17000 / (1 + d / 45), 2200, 17000);
+        if (Math.abs(cut - this.lastCut) > 1e-3 * cut || Number.isNaN(this.lastCut)) {
+          this.lastCut = cut;
+          this.absorb!.frequency.setTargetAtTime(cut, now, 0.05);
+        }
         if (p.velocity) ts = dopplerRatio(pos, p.velocity, p.listenerPos, p.listenerVel ?? { x: 0, y: 0, z: 0 });
       }
     }

@@ -103,7 +103,8 @@ export class AudioSystem {
 
   private ensure(): { ctx: AudioContext; n: NonNullable<AudioSystem["nodes"]> } {
     if (this.ctx && this.nodes) return { ctx: this.ctx, n: this.nodes };
-    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const Ctor =
+      window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     // 48 kHz so the pre-rendered buffers (dsp.ts SAMPLE_RATE) need no resampling
     const ctx = this.opts.context ?? new Ctor({ latencyHint: "interactive", sampleRate: 48000 });
     const g = (): GainNode => ctx.createGain();
@@ -143,7 +144,23 @@ export class AudioSystem {
     ui.connect(uiLevel).connect(master);
     master.connect(limiter).connect(this.opts.destination ?? ctx.destination);
     this.ctx = ctx;
-    this.nodes = { master, limiter, musicDuck, musicTunnel, musicLevel, effectsPause, effectsLp, effectsLevel, uiLevel, engine, sfx, ambience, ui, reverbSend, reverbWet };
+    this.nodes = {
+      master,
+      limiter,
+      musicDuck,
+      musicTunnel,
+      musicLevel,
+      effectsPause,
+      effectsLp,
+      effectsLevel,
+      uiLevel,
+      engine,
+      sfx,
+      ambience,
+      ui,
+      reverbSend,
+      reverbWet,
+    };
     this.applyVolumes(true);
     this.applyPause(true);
     return { ctx, n: this.nodes };
@@ -153,11 +170,16 @@ export class AudioSystem {
   bus(name: BusName): AudioNode {
     const { n } = this.ensure();
     switch (name) {
-      case "music": return n.musicDuck;
-      case "engine": return n.engine;
-      case "sfx": return n.sfx;
-      case "ambience": return n.ambience;
-      case "ui": return n.ui;
+      case "music":
+        return n.musicDuck;
+      case "engine":
+        return n.engine;
+      case "sfx":
+        return n.sfx;
+      case "ambience":
+        return n.ambience;
+      case "ui":
+        return n.ui;
     }
   }
 
@@ -192,7 +214,11 @@ export class AudioSystem {
     if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
       poll = setInterval(() => {
         const pads = navigator.getGamepads();
-        for (const p of pads) if (p?.buttons.some((b) => b.pressed)) { onGesture(); return; }
+        for (const p of pads)
+          if (p?.buttons.some((b) => b.pressed)) {
+            onGesture();
+            return;
+          }
       }, 250);
     }
     this.disposers.push(done);
@@ -236,7 +262,11 @@ export class AudioSystem {
     const tc = immediate ? 0.001 : PAUSE_FADE / 3;
     n.effectsPause.gain.setTargetAtTime(this.paused ? dbToLin(PAUSE_EFFECTS_DB) : 1, ctx.currentTime, tc);
     n.effectsLp.frequency.cancelScheduledValues(ctx.currentTime);
-    n.effectsLp.frequency.setTargetAtTime(this.paused ? PAUSE_LOWPASS_HZ : 22000, ctx.currentTime, immediate ? 0.001 : PAUSE_FADE / 2);
+    n.effectsLp.frequency.setTargetAtTime(
+      this.paused ? PAUSE_LOWPASS_HZ : 22000,
+      ctx.currentTime,
+      immediate ? 0.001 : PAUSE_FADE / 2,
+    );
     if (!this.duckTimer) n.musicDuck.gain.setTargetAtTime(this.pauseMusicFactor(), ctx.currentTime, tc);
   }
 
@@ -249,10 +279,18 @@ export class AudioSystem {
     n.musicDuck.gain.cancelScheduledValues(ctx.currentTime);
     n.musicDuck.gain.setTargetAtTime(target, ctx.currentTime, 0.03);
     if (this.duckTimer) clearTimeout(this.duckTimer);
-    this.duckTimer = setTimeout(() => {
-      this.duckTimer = null;
-      if (this.ctx && this.nodes) this.nodes.musicDuck.gain.setTargetAtTime(this.pauseMusicFactor(), this.ctx.currentTime, Math.max(0.05, seconds / 3));
-    }, Math.max(0, seconds * 1000 * 0.35));
+    this.duckTimer = setTimeout(
+      () => {
+        this.duckTimer = null;
+        if (this.ctx && this.nodes)
+          this.nodes.musicDuck.gain.setTargetAtTime(
+            this.pauseMusicFactor(),
+            this.ctx.currentTime,
+            Math.max(0.05, seconds / 3),
+          );
+      },
+      Math.max(0, seconds * 1000 * 0.35),
+    );
   }
 
   /**
@@ -264,22 +302,20 @@ export class AudioSystem {
     const n = this.nodes;
     const ctx = this.ctx;
     const prev = this.tunnelMix;
-    if (Math.abs(m.wet - prev.wet) < 0.004 && Math.abs(m.ambience - prev.ambience) < 0.004 && Math.abs(m.music - prev.music) < 0.004) return;
+    if (
+      Math.abs(m.wet - prev.wet) < 0.004 &&
+      Math.abs(m.ambience - prev.ambience) < 0.004 &&
+      Math.abs(m.music - prev.music) < 0.004
+    )
+      return;
     this.tunnelMix = { ...m };
     if (!n || !ctx) return;
     if (m.wet > 0.01 && !this.convolverOn) {
-      if (!this.convolver) {
-        const sr = ctx.sampleRate;
-        const ir = tunnelImpulse(sr);
-        const buf = ctx.createBuffer(2, ir[0]!.length, sr);
-        buf.getChannelData(0).set(ir[0]!);
-        buf.getChannelData(1).set(ir[1]!);
-        this.convolver = ctx.createConvolver();
-        this.convolver.buffer = buf;
-        this.convolver.connect(n.reverbWet);
+      const conv = this.ensureConvolver();
+      if (conv) {
+        n.reverbSend.connect(conv);
+        this.convolverOn = true;
       }
-      n.reverbSend.connect(this.convolver);
-      this.convolverOn = true;
     }
     n.reverbWet.gain.setTargetAtTime(m.wet, ctx.currentTime, 0.1);
     n.ambience.gain.setTargetAtTime(m.ambience, ctx.currentTime, 0.12);
@@ -298,6 +334,34 @@ export class AudioSystem {
         }
       }, 1500);
     }
+  }
+
+  /**
+   * Builds the tunnel convolver and its impulse response now (not connected until the wet level rises), so the first
+   * approach to a tunnel mouth does not render it on the main thread. Cached for the life of this AudioSystem.
+   * Returns the CPU ms spent (0 when it already existed).
+   */
+  prepareTunnel(): number {
+    const t0 = performance.now();
+    const had = this.convolver !== null;
+    this.ensureConvolver();
+    return had ? 0 : performance.now() - t0;
+  }
+
+  private ensureConvolver(): ConvolverNode | null {
+    if (this.convolver) return this.convolver;
+    const n = this.nodes ?? this.ensure().n;
+    const ctx = this.ctx!;
+    const sr = ctx.sampleRate;
+    const ir = tunnelImpulse(sr);
+    const buf = ctx.createBuffer(2, ir[0]!.length, sr);
+    buf.getChannelData(0).set(ir[0]!);
+    buf.getChannelData(1).set(ir[1]!);
+    const conv = ctx.createConvolver();
+    conv.buffer = buf;
+    conv.connect(n.reverbWet);
+    this.convolver = conv;
+    return conv;
   }
 
   /** Suspends the context while the tab is hidden and resumes it when visible again (only after an unlock). Returns a disposer. */
@@ -320,7 +384,15 @@ export class AudioSystem {
   }
 
   stats(): AudioStats {
-    return { state: this.ctx?.state ?? "none", voices: this.counters.voices, buffers: this.counters.buffers, stolen: this.counters.stolen, dropped: this.counters.dropped, volumes: { ...this.volumes }, paused: this.paused };
+    return {
+      state: this.ctx?.state ?? "none",
+      voices: this.counters.voices,
+      buffers: this.counters.buffers,
+      stolen: this.counters.stolen,
+      dropped: this.counters.dropped,
+      volumes: { ...this.volumes },
+      paused: this.paused,
+    };
   }
 
   /** Closes the context and removes every listener. */

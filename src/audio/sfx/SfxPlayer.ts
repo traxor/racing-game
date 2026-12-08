@@ -21,6 +21,7 @@ import { SAMPLE_RATE, toAudioBuffer } from "../dsp";
 import { listenerState } from "../Listener";
 import type { Vec3Like } from "../Listener";
 import type { AudioSystem } from "../AudioSystem";
+import { yieldToMain } from "../../core/slicing";
 import { CUES, renderCue, renderCueAsync } from "./cues";
 import type { CueDef, SfxCueId } from "./cues";
 import { chooseVoice, distanceCutoff, estimateLoudness } from "./voicePolicy";
@@ -63,10 +64,24 @@ const cacheFor = (ctx: BaseAudioContext): Map<string, AudioBuffer> => {
   return m;
 };
 
+interface Chain {
+  gain: GainNode;
+  filter: BiquadFilterNode;
+  panner: PannerNode | null;
+  key: string;
+}
+/** Idle node chains kept per (bus, spatial) kind. */
+const MAX_FREE_CHAINS = 12;
+
+/** True when `a` is within 0.1% of `b` (relative): no new automation event needed. */
+const same = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-3 * Math.max(Math.abs(a), Math.abs(b), 1e-3);
+
 const INERT: LoopHandle = { setGain() {}, setRate() {}, setPosition() {}, setFilter() {}, stop() {}, active: false };
 
 export class SfxPlayer {
   private voices: Voice[] = [];
+  private readonly chains = new Map<string, Chain[]>();
+  private chainCount = 0;
   private nextId = 1;
   private lastStart = new Map<string, number>();
   private disposed = false;
@@ -97,27 +112,46 @@ export class SfxPlayer {
     return b;
   }
 
-  /** Renders (and caches) all variants of the given cues (all non-heavy cues without the argument), `sliceMs` of CPU at a time. */
-  async preload(ids?: readonly SfxCueId[], opts: { sliceMs?: number; includeHeavy?: boolean } = {}): Promise<void> {
+  /**
+   * Renders (and caches) all variants of the given cues (all non-heavy cues without the argument), `sliceMs` of CPU at a
+   * time, yielding to the browser between slices. Resolves with the number of buffers rendered and the CPU ms they took
+   * (cached ones cost nothing). `onProgress` gets 0..1 after every buffer.
+   */
+  async preload(
+    ids?: readonly SfxCueId[],
+    opts: { sliceMs?: number; includeHeavy?: boolean; onProgress?: (fraction: number) => void } = {},
+  ): Promise<{ rendered: number; ms: number }> {
     const ctx = this.system.context;
     const cache = cacheFor(ctx);
     const sliceMs = opts.sliceMs ?? 6;
     const list = (ids ?? (Object.keys(CUES) as SfxCueId[])).filter((id) => opts.includeHeavy || ids || !CUES[id].heavy);
+    let total = 0;
+    for (const id of list) total += CUES[id].variants;
+    let done = 0;
+    let rendered = 0;
+    let ms = 0;
     let t0 = performance.now();
     const yieldFn = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
     for (const id of list) {
       for (let v = 0; v < CUES[id].variants; v++) {
+        done++;
         const key = `${id}#${v}`;
         if (cache.has(key) || this.disposed) continue;
         if (performance.now() - t0 > sliceMs) {
-          await yieldFn();
+          await yieldToMain();
           t0 = performance.now();
         }
+        const r0 = performance.now();
         const chans = CUES[id].heavy ? await renderCueAsync(id, v, yieldFn) : renderCue(id, v);
         cache.set(key, toAudioBuffer(ctx, chans, SAMPLE_RATE));
+        ms += performance.now() - r0;
+        rendered++;
         this.system.counters.buffers = cache.size;
+        opts.onProgress?.(done / total);
       }
     }
+    opts.onProgress?.(1);
+    return { rendered, ms };
   }
 
   // ------------------------------------------------------------ voices
@@ -127,15 +161,35 @@ export class SfxPlayer {
     return Math.hypot(p.x - l.x, p.y - l.y, p.z - l.z);
   }
 
-  private info(id: SfxCueId, def: CueDef, gain: number, startedAt: number, endsAt: number, dist: number): Omit<Voice, "stop"> {
-    return { id: this.nextId++, cue: id, priority: def.priority, startedAt, endsAt, loudness: estimateLoudness(gain * def.gain, dist, def.ref) };
+  private info(
+    id: SfxCueId,
+    def: CueDef,
+    gain: number,
+    startedAt: number,
+    endsAt: number,
+    dist: number,
+  ): Omit<Voice, "stop"> {
+    return {
+      id: this.nextId++,
+      cue: id,
+      priority: def.priority,
+      startedAt,
+      endsAt,
+      loudness: estimateLoudness(gain * def.gain, dist, def.ref),
+    };
   }
 
   /** Applies the policy. Returns false when the request is dropped; steals (stops) the chosen victim. */
   private admit(id: SfxCueId, def: CueDef, loudness: number, now: number): boolean {
-    this.voices = this.voices.filter((v) => v.endsAt > now);
+    this.compact(now);
     this.syncCount();
-    const d = chooseVoice(this.voices, { cue: id, priority: def.priority, loudness, maxInstances: def.maxInstances, cooldown: def.cooldown }, now, this.lastStart.get(id) ?? -1e9, this.maxVoices);
+    const d = chooseVoice(
+      this.voices,
+      { cue: id, priority: def.priority, loudness, maxInstances: def.maxInstances, cooldown: def.cooldown },
+      now,
+      this.lastStart.get(id) ?? -1e9,
+      this.maxVoices,
+    );
     if (d.action === "drop") {
       this.system.counters.dropped++;
       return false;
@@ -144,7 +198,7 @@ export class SfxPlayer {
       const v = this.voices.find((x) => x.id === d.steal);
       if (v) {
         v.stop(0.02);
-        this.voices = this.voices.filter((x) => x !== v);
+        this.removeVoice(v);
         this.system.counters.stolen++;
       }
     }
@@ -152,43 +206,82 @@ export class SfxPlayer {
     return true;
   }
 
-  /** The node chain for one voice: source -> gain -> [lowpass] -> [panner] -> bus. */
+  /** Drops finished voices in place (no new array per play). */
+  private compact(now: number): void {
+    const vs = this.voices;
+    let n = 0;
+    for (let i = 0; i < vs.length; i++) {
+      const v = vs[i]!;
+      if (v.endsAt > now) vs[n++] = v;
+    }
+    vs.length = n;
+  }
+
+  private removeVoice(v: Voice): void {
+    const i = this.voices.indexOf(v);
+    if (i >= 0) this.voices.splice(i, 1);
+  }
+
+  /**
+   * The node chain for one voice: source -> gain -> lowpass -> [panner] -> bus. The gain / lowpass / panner part is kept
+   * in a free list per (bus, spatial) and reused (sources are one-use, so each voice gets a fresh BufferSource).
+   */
   private build(def: CueDef, buffer: AudioBuffer, position: Vec3Like | undefined, loop: boolean) {
     const ctx = this.system.context;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.loop = loop;
-    const gain = ctx.createGain();
-    src.connect(gain);
-    let tail: AudioNode = gain;
-    const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.Q.value = 0.5;
+    const withPanner = !!position && def.spatial;
+    const key = withPanner ? `${def.bus}|p` : `${def.bus}|f`;
+    let free = this.chains.get(key);
+    if (!free) this.chains.set(key, (free = []));
+    let chain = free.pop();
+    if (!chain) {
+      const gain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.Q.value = 0.5;
+      gain.connect(filter);
+      let tail: AudioNode = filter;
+      let panner: PannerNode | null = null;
+      if (withPanner) {
+        panner = ctx.createPanner();
+        panner.panningModel = "equalpower";
+        panner.distanceModel = "inverse";
+        panner.rolloffFactor = 1;
+        filter.connect(panner);
+        tail = panner;
+      }
+      tail.connect(this.system.bus(def.bus));
+      chain = { gain, filter, panner, key };
+      this.chainCount++;
+    }
+    const { gain, filter, panner } = chain;
     filter.frequency.value = 20000;
-    tail.connect(filter);
-    tail = filter;
-    let panner: PannerNode | null = null;
-    if (position && def.spatial) {
-      panner = ctx.createPanner();
-      panner.panningModel = "equalpower";
-      panner.distanceModel = "inverse";
+    if (panner) {
       panner.refDistance = def.ref;
       panner.maxDistance = def.max;
-      panner.rolloffFactor = 1;
-      this.setPannerPosition(panner, position);
-      tail.connect(panner);
-      tail = panner;
+      this.setPannerPosition(panner, position!);
     }
-    tail.connect(this.system.bus(def.bus));
+    src.connect(gain);
+    const c = chain;
     const dispose = (): void => {
       try {
         src.disconnect();
-        gain.disconnect();
-        filter.disconnect();
-        panner?.disconnect();
       } catch {
         /* already disconnected */
       }
+      // back to the free list, silent and with no automation left
+      gain.gain.cancelScheduledValues(0);
+      gain.gain.value = 0;
+      filter.frequency.cancelScheduledValues(0);
+      const list = this.chains.get(c.key)!;
+      if (this.disposed || list.length >= MAX_FREE_CHAINS) {
+        gain.disconnect();
+        filter.disconnect();
+        panner?.disconnect();
+        this.chainCount--;
+      } else list.push(c);
     };
     return { src, gain, filter, panner, dispose };
   }
@@ -250,7 +343,7 @@ export class SfxPlayer {
     this.syncCount();
     nodes.src.onended = () => {
       nodes.dispose();
-      this.voices = this.voices.filter((v) => v !== voice);
+      this.removeVoice(voice);
       this.syncCount();
     };
     nodes.src.start(start);
@@ -278,6 +371,9 @@ export class SfxPlayer {
     let gainNow = g0;
     let muffle = 20000;
     let posNow: Vec3Like | undefined = opts.position;
+    let gainSent = g0 * def.gain;
+    let rateSent = opts.rate ?? 1;
+    let cutSent = spatial ? distanceCutoff(dist, def.air) : 20000;
     const voice: Voice = {
       ...this.info(id, def, g0, now, Infinity, dist),
       stop: (fade) => release(fade),
@@ -293,7 +389,7 @@ export class SfxPlayer {
       } catch {
         /* already stopped */
       }
-      this.voices = this.voices.filter((v) => v !== voice);
+      this.removeVoice(voice);
       this.syncCount();
     };
     nodes.src.onended = () => nodes.dispose();
@@ -303,8 +399,10 @@ export class SfxPlayer {
     const refresh = (): void => {
       const d = posNow && spatial ? this.distanceTo(posNow) : 0;
       voice.loudness = estimateLoudness(gainNow * def.gain, d, def.ref);
-      if (spatial) nodes.filter.frequency.setTargetAtTime(Math.min(muffle, distanceCutoff(d, def.air)), ctx.currentTime, 0.05);
-      else nodes.filter.frequency.setTargetAtTime(muffle, ctx.currentTime, 0.05);
+      const cut = spatial ? Math.min(muffle, distanceCutoff(d, def.air)) : muffle;
+      if (same(cut, cutSent)) return;
+      cutSent = cut;
+      nodes.filter.frequency.setTargetAtTime(cut, ctx.currentTime, 0.05);
     };
     return {
       get active() {
@@ -313,12 +411,19 @@ export class SfxPlayer {
       setGain: (g, rampS = 0.05) => {
         if (!active) return;
         gainNow = g;
-        nodes.gain.gain.setTargetAtTime(g * def.gain, ctx.currentTime, Math.max(0.003, rampS / 3));
+        const target = g * def.gain;
+        if (!same(target, gainSent)) {
+          gainSent = target;
+          nodes.gain.gain.setTargetAtTime(target, ctx.currentTime, Math.max(0.003, rampS / 3));
+        }
         voice.loudness = estimateLoudness(g * def.gain, posNow && spatial ? this.distanceTo(posNow) : 0, def.ref);
       },
       setRate: (r, rampS = 0.05) => {
         if (!active) return;
-        nodes.src.playbackRate.setTargetAtTime(Math.max(0.05, r), ctx.currentTime, Math.max(0.003, rampS / 3));
+        const target = Math.max(0.05, r);
+        if (same(target, rateSent)) return;
+        rateSent = target;
+        nodes.src.playbackRate.setTargetAtTime(target, ctx.currentTime, Math.max(0.003, rampS / 3));
       },
       setPosition: (p) => {
         if (!active || !nodes.panner) return;
@@ -339,7 +444,9 @@ export class SfxPlayer {
 
   stats(): { voices: number; buffers: number } {
     const now = this.system.running ? this.system.context.currentTime : 0;
-    return { voices: this.voices.filter((v) => v.endsAt > now).length, buffers: this.system.counters.buffers };
+    let live = 0;
+    for (const v of this.voices) if (v.endsAt > now) live++;
+    return { voices: live, buffers: this.system.counters.buffers };
   }
 
   /** Stops every voice (the race ends) but keeps the player usable. */
@@ -352,5 +459,13 @@ export class SfxPlayer {
   dispose(): void {
     this.stopAll(0.02);
     this.disposed = true;
+    for (const list of this.chains.values()) {
+      for (const c of list) {
+        c.gain.disconnect();
+        c.filter.disconnect();
+        c.panner?.disconnect();
+      }
+      list.length = 0;
+    }
   }
 }

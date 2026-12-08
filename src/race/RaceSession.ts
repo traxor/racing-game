@@ -540,7 +540,12 @@ export class RaceSession implements GameContext {
       if (this.audioApp && !this.disposed) {
         // loaded on demand: the sim and the server never import the audio code
         const { RaceAudio: RA } = await import("../audio/RaceAudio");
-        if (!this.disposed) this.audio = new RA(this.audioApp, this.audioHost());
+        if (!this.disposed) {
+          this.audio = new RA(this.audioApp, this.audioHost());
+          P?.begin("audio");
+          await this.audio.prepare((f) => P?.within("audio", f));
+          P?.end("audio");
+        }
       }
       await this.paintYield();
       await this.warmUp();
