@@ -633,7 +633,8 @@ export class Tactics {
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
       if (Math.abs(w.hy[k]! - myY) > C.sameLevelM) continue;
       if (!this.awareness.knows(w.hId[k]!, w.hOwner[k]!, rel, this.tick, this.skill, this.delay, dt, w.hKind[k] === HZ_HOLE)) continue;
-      const barrier = w.hKind[k] === HZ_BARRIER || w.hKind[k] === HZ_HOLE; // hard obstacles: braked for and passed like a parked car
+      // a hole is steered round like a slick (soft: an early lateral offset, no follow cap); only a barrier is braked for
+      const barrier = w.hKind[k] === HZ_BARRIER;
       const id = count + k;
       this.rId[m] = id;
       this.rs[m] = rel;

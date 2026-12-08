@@ -6,6 +6,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import { racingLine } from "../ai/RacingLine";
 import { holeRadius, isIce } from "../race/IceHoles";
 import type { IceBlastKind } from "../race/IceHoles";
 import { RaceSession } from "../race/RaceSession";
@@ -307,7 +308,9 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
     const r = new Rec();
     let error: string | undefined;
     const rows: string[] = [];
+    for (const mode of ["straight", "S"] as const)
     for (const diff of ["easy", "medium", "hard", "expert"] as const) {
+      const tag = `${mode} ${diff}`;
       const session = await RaceSession.create({
         engine: ctx.engine,
         map,
@@ -321,7 +324,9 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
         const track = session.track;
         const car = session.racers[0]!;
         d.reset();
-        const start = track.spotAt(HOLE_AT - 260, 0);
+        // "straight": the hole opens 130 m ahead of the bot at its own lateral place; "S": centred on the racing line in the ice S
+        const holeLap = mode === "S" ? lane.from + 470 : HOLE_AT;
+        const start = track.spotAt(holeLap - 260, 0);
         d.teleport(start.position.x, start.position.z, start.heading, 100 / 3.6);
         let blasted = false;
         let hole: { x: number; z: number } | null = null;
@@ -329,12 +334,19 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
         let passed = false;
         let minDist = Infinity;
         let minSpeed = Infinity;
+        let tBlast = 0;
+        let tPass = -1;
+        const line = racingLine(track);
         for (let t = 0; t < 45 && !passed; t += DT) {
           d.advance(DT);
           if (!blasted && t > 1.5) {
-            // 130 m ahead of the bot on the road (its own line: lateral from its current place)
             const near = track.nearest(car.position);
-            const sp = track.spotAt((near.progress * track.length + 130) % track.length, near.lateral, 0);
+            let sp;
+            if (mode === "S") {
+              const idx = Math.round(((holeLap % track.length) / track.length) * line.n) % line.n;
+              sp = track.spotAt(holeLap, line.offset[idx]!, 0);
+            } else sp = track.spotAt((near.progress * track.length + 130) % track.length, near.lateral, 0);
+            tBlast = t;
             breakAt(session, sp.position.x, sp.position.z, "missile");
             hole = { x: sp.position.x, z: sp.position.z };
             blasted = true;
@@ -343,13 +355,24 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
           sunk ||= car.iceState === "sunk" || car.wrecked;
           minDist = Math.min(minDist, Math.hypot(car.position.x - hole.x, car.position.z - hole.z));
           minSpeed = Math.min(minSpeed, car.speedKmh);
+          if (Math.round(t / DT) % 15 === 0) {
+            const nr = track.nearest(car.position);
+            const b = session.botOf(0)!;
+            log(`    ${tag} t=${t.toFixed(2)} v=${car.speedKmh.toFixed(0)} d=${nr.lateral.toFixed(1)} dist=${Math.hypot(car.position.x - hole.x, car.position.z - hole.z).toFixed(1)} tactic=${b.tactic.name}`);
+          }
           const near = track.nearest(car.position);
           const ahead = ((near.progress * track.length - (track.nearest(new Vector3(hole.x, car.position.y, hole.z)).progress * track.length) + track.length * 1.5) % track.length) - track.length / 2;
-          if (ahead > 15) passed = true;
+          if (ahead > 15) {
+            passed = true;
+            tPass = t - tBlast;
+          }
         }
-        rows.push(`${diff}: ${sunk ? "SUNK" : "ok"} closest ${minDist.toFixed(1)} m min speed ${minSpeed.toFixed(0)} km/h passed ${passed}`);
-        r.ok(`${diff}: the bot did not sink`, !sunk);
-        r.ok(`${diff}: the bot got past the hole`, passed);
+        rows.push(`${tag}: ${sunk ? "SUNK" : "ok"} closest ${minDist.toFixed(1)} m min speed ${minSpeed.toFixed(0)} km/h passed ${passed} after ${tPass.toFixed(1)} s`);
+        r.ok(`${tag}: the hole exists`, blasted && session.iceHoles!.list.length === 1);
+        if (diff !== "easy") r.ok(`${tag}: the bot did not sink`, !sunk);
+        r.ok(`${tag}: the bot got past the hole within ${mode === "S" ? 14 : 8} s of its opening`, passed && tPass <= (mode === "S" ? 14 : 8), tPass.toFixed(1));
+        if (diff === "hard" || diff === "expert") r.ok(`${tag}: it passed outside the rim (centre distance, m)`, minDist >= (mode === "S" ? 3.6 : 5), minDist.toFixed(1));
+        if (mode === "straight") r.ok(`${tag}: it never dropped below 50 km/h`, minSpeed >= 50, minSpeed.toFixed(0));
       } catch (e) {
         error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
       } finally {

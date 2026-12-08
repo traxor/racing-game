@@ -321,8 +321,11 @@ a car hit from behind at 100 km/h clears the hole's rim before it opens; 12 hole
 (0.28 vs 0.30 ms). Freeze time: base 2.6 s per metre of radius, +- 1 s jitter, clamped to [5, 10] s; the hole holds
 full radius for the first 30 % of it, then closes as (1 - u)^2.
 
-AI: live holes are hard obstacles (footprint r0 + 1.5 m, `HZ_HOLE`, never "missed"): hard and expert bots stop short
-and wait for the freeze, medium slows to ~70 km/h, easy sees it late and may skim or fall in. A bot holding a mine waits
+AI: live holes are soft hazards like a slick (footprint r0 + 2.5 m, `HZ_HOLE`, never "missed"): bots take an early
+lateral offset and keep their speed (all difficulties pass a hole 130 m ahead at 104-106 km/h, hard/expert at 7+ m from
+its centre; in the ice S with the hole on the racing line hard/expert pass at 3.9-5 m); easy sees it late and may
+clip the rim. (A first version treated holes as hard obstacles like barriers; the follow cap then braked bots to 5 km/h
+because the lane change rate is slow once the bot is close.) A bot holding a mine waits
 for an ice lane that starts within 200 m (`deployIceWaitM`) and drops it a few metres inside it.
 
 Notes: the rim boom (`iceRim`) fires when a skimming car lands on the far rim at >= 1.5 m/s downward.
