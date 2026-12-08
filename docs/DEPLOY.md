@@ -1,0 +1,115 @@
+# Deploying: Cloudflare Pages (client) + Fly.io (multiplayer server)
+
+```
+ browser ──https──> Cloudflare Pages   dist/: JS, wasm, textures, skies. Static, cached at the edge, free.
+    └──wss──> Fly.io  racing-game-server.fly.dev  ->  node scripts/server.mjs (Dockerfile, fly.toml)
+                     one machine; stops when nobody is connected, starts on the next connection
+                     (cold start ~4-5 s until the socket opens; the client waits up to 30 s and says "Waking up the server")
+```
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+- **Every push and PR:** quick checks: typecheck, lint, `npm run sim -- unit` and a build. That's a few minutes.
+- **PRs that aren't drafts:** also the full `npm run sim` and `npm run netsim`, as two parallel jobs. They take about 7 and
+  11 minutes on an M-series Mac, and longer on GitHub's runners. Run them by hand from the Actions tab: "Run workflow"
+  with "full" ticked.
+- **On `main`, after the quick checks:** deploys the server to Fly, then the client to Pages. The server goes first, so on
+  a protocol change the new server is live before the new client. The full suites already ran on the PR, so merge
+  through PRs rather than pushing to `main` directly.
+- **PRs from this repository:** a Pages preview at `https://<branch>.<project>.pages.dev`. It talks to the production
+  server, so it works as long as the PR doesn't change `PROTOCOL_VERSION`.
+- **Docs-only changes** (`*.md`, `docs/`) skip CI.
+
+Actions minutes: a private repo gets 2,000 free minutes a month on the Free plan; a public repo is unlimited. A PR
+push costs roughly 30-50 minutes of runner time (full suites, quick check, preview), a push to `main` about 10.
+
+The one-time setup is below. Replace `racing-game-server` (Fly app) and `racing-game` (Pages project) with your own
+names: both are global, so the obvious ones may be taken.
+
+## 1. Fly.io: the server
+
+```bash
+brew install flyctl
+fly auth signup            # or: fly auth login. Pay as you go needs a card on the account.
+```
+
+1. In `fly.toml`, set `app` to your app name and `primary_region` to the region nearest your players
+   (`fly platform regions`). Set `ALLOWED_ORIGINS` to your Pages names (step 2): the production site and
+   `https://*.<project>.pages.dev` for previews, plus any custom domain.
+2. Create the app and deploy it once by hand:
+   ```bash
+   fly apps create racing-game-server
+   fly deploy --ha=false
+   ```
+   `--ha=false` matters: Fly would otherwise start two machines, and two servers mean two separate lobbies.
+3. Check it's up:
+   ```bash
+   curl https://racing-game-server.fly.dev/healthz       # {"ok":true,"protocol":7}
+   fly logs                                             # "racing-game server listening ..."
+   ```
+4. Create a deploy token for CI:
+   ```bash
+   fly tokens create deploy -x 8760h                    # copy the output, starting with "FlyV1 ..."
+   ```
+
+## 2. Cloudflare Pages: the client
+
+1. Create the project, with `main` as the production branch:
+   ```bash
+   npx wrangler login
+   npx wrangler pages project create racing-game --production-branch main
+   ```
+2. Create an API token in Cloudflare: My Profile -> API Tokens -> Create Token -> Custom token. Give it one permission,
+   **Account / Cloudflare Pages / Edit**, scoped to your account.
+3. Find your **Account ID**: Cloudflare dashboard -> Workers & Pages -> right-hand sidebar (or `npx wrangler whoami`).
+
+To try a deploy by hand before CI exists:
+
+```bash
+VITE_GAME_SERVER=wss://racing-game-server.fly.dev npm run build
+npx wrangler pages deploy dist --project-name racing-game --branch main
+```
+
+## 3. GitHub: secrets and variables
+
+Set these with the `gh` CLI from the repo folder, or under Settings -> Secrets and variables -> Actions. Each
+`gh secret set` asks you to paste the value, so it never lands in your shell history.
+
+```bash
+gh secret set FLY_API_TOKEN              # from step 1.4
+gh secret set CLOUDFLARE_API_TOKEN       # from step 2.2
+gh secret set CLOUDFLARE_ACCOUNT_ID      # from step 2.3
+gh variable set VITE_GAME_SERVER --body "wss://racing-game-server.fly.dev"
+gh variable set CF_PAGES_PROJECT --body "racing-game"
+```
+
+Push to `main` (or run the workflow from the Actions tab: "Run workflow") and watch it under Actions.
+
+## 4. Optional: custom domains
+
+- **Client:** Pages project -> Custom domains -> add `play.example.com`. Cloudflare creates the DNS record if the domain
+  is on Cloudflare. Add `https://play.example.com` to `ALLOWED_ORIGINS` in `fly.toml`.
+- **Server:** `fly certs add race.example.com`, then create the DNS record Fly prints (a CNAME to
+  `racing-game-server.fly.dev`). If the domain is on Cloudflare, set that record to **DNS only** (grey cloud) so Fly
+  can issue the certificate. Set `gh variable set VITE_GAME_SERVER --body "wss://race.example.com"` and push.
+
+## Day to day
+
+| What | How |
+|---|---|
+| Server logs | `fly logs` |
+| Is it running / stopped | `fly status` (a stopped machine is normal when nobody plays) |
+| Server too slow ("not keeping up" in the log) | `fly scale vm performance-1x` (costs more), or move `primary_region` |
+| Out of memory | `fly scale memory 2048` |
+| Roll back the server | `fly releases`, then `fly deploy --image <previous image> --ha=false` |
+| Roll back the client | Pages project -> Deployments -> an older one -> "Rollback to this deployment" |
+| Costs | Fly dashboard -> Billing. A stopped machine costs almost nothing; you pay while players are connected. |
+
+Server settings live in `fly.toml` `[env]` (`ALLOWED_ORIGINS`, `MAX_CONNECTIONS`) and are read by
+`scripts/server.mjs`. Never add `--debug` to the deployed server: the debug channel trusts loopback peers, and behind a
+proxy that check means nothing.
+
+## The Raspberry Pi route
+
+Everything in `docs/PLAN-v11-deploy.md` (Caddy on the LAN, Cloudflare Tunnel) still works. Point `VITE_GAME_SERVER` at
+the Pi's `wss://` address instead of Fly.

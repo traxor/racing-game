@@ -1,0 +1,37 @@
+# Fly.io config for the multiplayer server (Dockerfile). One machine only: the lobby and the race live in memory.
+# Deploy: fly deploy --ha=false   (CI does this on every push to main: .github/workflows/ci.yml). Setup: docs/DEPLOY.md.
+
+app = "racing-game-server"   # app names are global on Fly: change it to yours
+primary_region = "arn"       # Stockholm: the nearest region to you (fly platform regions)
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  # Pages sites allowed to connect (the production site plus its preview deploys). Add a custom domain here too.
+  ALLOWED_ORIGINS = "https://racing-game.pages.dev,https://*.racing-game.pages.dev"
+  MAX_CONNECTIONS = "32"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Pay as you go: the machine stops when nobody is connected and starts on the next connection (a cold start
+  # takes a few seconds; the first race after it builds while the server keeps answering pings).
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 24
+    hard_limit = 32
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"     # if the server log shows "not keeping up", try performance-1x
+  memory = "1gb"

@@ -245,6 +245,7 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .text-input:focus { border-color: var(--cyan); }
 .text-input:disabled { opacity: 0.6; }
 .notice { margin: 1em 0 0; padding: 0.6em 1em; border-left: 0.25em solid #ff5470; background: rgba(255, 84, 112, 0.12); border-radius: 0.3em; max-width: 30em; }
+.notice--info { border-left-color: #ffb347; background: rgba(255, 179, 71, 0.12); }
 .row-actions--end { justify-content: flex-end; margin-top: 1.2em; }
 .players { list-style: none; margin: 0 0 1.4em; padding: 0; display: flex; flex-direction: column; gap: 0.3em; }
 .player { display: flex; align-items: center; gap: 0.7em; padding: 0.55em 1em; background: rgba(8, 13, 22, 0.55); border: 1px solid var(--line); border-radius: 0.4em; }

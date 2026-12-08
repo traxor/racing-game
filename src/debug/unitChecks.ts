@@ -70,6 +70,8 @@ import { engineAudioSuites } from "./unitChecksEngineAudio";
 import { gearboxSuites } from "./unitChecksGearbox";
 import { raceAudioSuites } from "./unitChecksRaceAudio";
 import { weaponsSuites } from "./unitChecksWeapons";
+import { serverSuites } from "./unitChecksServer";
+import { deploySuites } from "./unitChecksDeploy";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -957,6 +959,8 @@ function garageSuite(r: UnitRecorder): void {
 export function unitSuites(): UnitSuite[] {
   return [
     { name: "unit: app state machine", run: appStateMachine },
+    ...serverSuites(),
+    ...deploySuites(),
     { name: "unit: graphics presets and off flags", run: graphicsPresets },
     { name: "unit: settings parsing", run: settingsSuite },
     { name: "unit: menu logic", run: menuLogic },

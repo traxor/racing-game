@@ -70,7 +70,11 @@ export interface NetClientOptions {
 const FATAL: ReadonlySet<ErrorCode> = new Set<ErrorCode>(["version", "full", "kicked"]);
 const PING_INTERVAL_MS = 500;
 const TIMEOUT_MS = 6000;
-const CONNECT_TIMEOUT_MS = 8000;
+/** Until the server's welcome. Long because a stopped Fly.io machine is woken by the first connection (fly.toml
+ *  auto_start_machines) and the connection waits while it boots; a refused or unreachable host still fails at once. */
+export const CONNECT_TIMEOUT_MS = 30000;
+/** A connect still pending after this long is probably waking a stopped server: the menu says so. */
+export const SLOW_CONNECT_HINT_MS = 3000;
 const SNAPSHOT_KEEP_TICKS = 120;
 /** Offset errors above this many ticks are jumped, below are slewed. */
 const JUMP_TICKS = 8;

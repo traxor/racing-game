@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.github
+.claude
+public
+docs
+*.log
+.DS_Store
+Dockerfile
+fly.toml
+dist-server

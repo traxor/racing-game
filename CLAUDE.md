@@ -167,6 +167,14 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   (`app/mobilePerf.ts`), DPR capped (`TUNING.graphics.touchDprCap`), fewer engine voices; portrait shows a rotate overlay
   and pauses, page hide pauses; `app/immersive.ts` requests fullscreen + landscape lock; `public/manifest.webmanifest`.
   `npm run dev:lan` serves https on the LAN (port 5443) for phone testing.
+- **Deployment (`docs/DEPLOY.md`):** the static client on Cloudflare Pages, the multiplayer server on Fly.io (`Dockerfile`,
+  `fly.toml`: one machine, auto stop/start), both deployed by `.github/workflows/ci.yml` on push to `main` after the checks
+  (server first, then client; PRs get a Pages preview). The client's default server is `VITE_GAME_SERVER` at build time
+  (`net/defaultServerUrl.ts`; else `ws(s)://<page host>:8787`; a saved loopback URL is ignored on a non-loopback page).
+  The server takes `HOST`, `PORT`, `ALLOWED_ORIGINS` (Origin allowlist, `server/origin.ts`, `https://*.x.pages.dev` wildcard)
+  and `MAX_CONNECTIONS`, answers `GET /healthz`, and builds each race time-sliced (`RaceSessionOptions.yieldMs`, headless
+  opt-in, `ServerRace` sets 25 ms) so a slow or cold host keeps answering pings. Hashed build output lives in `dist/build/`
+  (`public/_headers`: immutable), unhashed `public/assets/` under `/assets/`. Raspberry Pi notes: `docs/PLAN-v11-deploy.md`.
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
@@ -188,7 +196,9 @@ WP7 integration pass with its measured numbers).
 - `npm run preview` — serve the production build
 - `npm run sim` — headless (Node, NullEngine + Havok): `unit:` pure-logic suites (`src/debug/unitChecks*.ts`), map
   scenarios, `smoothness:` checks, `scenarios/offline/*.json`, then a leak/lifecycle check (skipped when filtered); `-- <name>` filters, `-- -v` verbose
-- `npm run server` — multiplayer server (ws://localhost:8787; `-- --debug` enables the sandbox debug channel for
+- `npm run build:server` — bundles the server into `dist-server/server.mjs` (+ Havok wasm; what the Docker image runs:
+  `node dist-server/server.mjs`, cold start ~0.3 s instead of a Vite SSR load)
+- `npm run server` — multiplayer server from source via Vite SSR (`src/server/cli.ts`; ws://localhost:8787; env `HOST`, `PORT`, `ALLOWED_ORIGINS`, `MAX_CONNECTIONS`; `-- --debug` enables the sandbox debug channel for
   loopback clients); `npm run netsim` — headless network acceptance run plus `scenarios/online/*.json`;
   `npm run netbot [-- <url> [name] [speedKmh] [class] [--ai <difficulty>]]` — autopilot bot (`--ai`: the racing-line
   AI bot) that joins a running server's lobby (default ws://localhost:8787, name Bot) and drives every race the host starts
@@ -293,7 +303,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 - In the browser, `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all; `teleport(x, z, heading)` lands on the road level running along `heading`, so under Skyline's expressway it is the street) plus
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
   stats; needs a visible pane), `passTimes(seconds?)` (CPU ms per frame per render pass: depth, shadow, mirror, probe), `renderNow()`, `scene` and `app`.
-- URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl`, `?touch=1|0` (force touch controls on / off; default: detection, then Settings),
+- URL flags: `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl|webgpu` (forces the renderer; Settings "Auto" means WebGL on iPhone / iPad, whose WebGPU breaks the renderer, WebGPU elsewhere), `?touch=1|0` (force touch controls on / off; default: detection, then Settings),
   `?racers=N`
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
   `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm|touch` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).
