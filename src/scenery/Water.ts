@@ -341,7 +341,8 @@ class WaterPlugin extends MaterialPluginBase {
 
   override fillRenderTargetTextures(renderTargets: SmartArray<RenderTargetTexture>): void {
     // runs once per frame during the active-mesh pass (current frustum); not listed = not rendered this frame
-    if (this.inputs.mirror && (!this.inputs.mirrorWanted || this.inputs.mirrorWanted())) renderTargets.push(this.inputs.mirror);
+    if (this.inputs.mirror && (!this.inputs.mirrorWanted || this.inputs.mirrorWanted()))
+      renderTargets.push(this.inputs.mirror);
   }
 
   override getSamplers(samplers: string[]): void {
@@ -450,7 +451,10 @@ export class WetMap {
   }
 
   /** `xz`: flat x,z pairs of water vertices. */
-  constructor(xz: ArrayLike<number>, readonly cell = WET_CELL) {
+  constructor(
+    xz: ArrayLike<number>,
+    readonly cell = WET_CELL,
+  ) {
     const cells: [number, number][] = [];
     for (let i = 0; i + 1 < xz.length; i += 2) {
       const ix = Math.floor(xz[i]! / cell);
@@ -620,9 +624,12 @@ export function createWater(
   // Under ice: none. The depth pass draws the ice sheet / lane without their hole cut-outs, so through a hole the
   // water would read zero thickness and turn into shoreline foam (white). Without depth it is deep and opaque.
   let matRef: PBRMaterial | null = null;
-  const depthSrc = camera && !underIce
-    ? createDepthSource(scene, camera, graphics.atmosphere, () => matRef?.markAsDirty(Constants.MATERIAL_MiscDirtyFlag))
-    : null;
+  const depthSrc =
+    camera && !underIce
+      ? createDepthSource(scene, camera, graphics.atmosphere, () =>
+          matRef?.markAsDirty(Constants.MATERIAL_MiscDirtyFlag),
+        )
+      : null;
   if (depthSrc) {
     depthSrc.update();
     disposers.push(() => depthSrc.dispose());
@@ -707,8 +714,7 @@ export function createWater(
 }
 
 /** The mirror renders only: the sky, the track visuals, cars and the scenery chunks near the lake (no grass or
- *  other small stuff). Decided per mesh through a cache that is dropped every second, so meshes created later
- *  (cars, scenery chunks) are picked up without a per-frame scan. */
+ *  other small stuff). The render list is maintained incrementally (see below), not rebuilt per render. */
 function setupMirrorList(
   scene: Scene,
   mirror: MirrorTexture,
@@ -741,42 +747,100 @@ function setupMirrorList(
     for (let i = 0; i < 5 && p; i++, p = p.parent) if (p.name.endsWith("_model")) return true;
     return false;
   };
-  // Static part of the decision (does this mesh belong near the lake), cached; enabled / visible are checked live
-  // so the scenery LOD switch (setEnabled) takes effect at once.
-  const decideStatic = (m: AbstractMesh): boolean => {
+  // Incremental render list (docs/PLAN-v9-performance.md WP3.5): the mirror pass gets a maintained array (getCustomRenderList), not a
+  // predicate over every scene mesh at each render. A mesh is decided when it is added to the scene, and every mesh is
+  // decided again round-robin over about 2 s (cars get their model parent late, far impostor meshes change their
+  // instance count). Enabled / visible stay live: the render pass itself skips disabled meshes.
+  const list: AbstractMesh[] = [];
+  const listIndex = new Map<AbstractMesh, number>();
+  const known: AbstractMesh[] = [];
+  const knownIndex = new Map<AbstractMesh, number>();
+  const nameFlags = new WeakMap<AbstractMesh, number>(); // bit 0: skip reflect, 1: far, 2: tree kind (name never changes)
+  const setMember = (m: AbstractMesh, want: boolean): void => {
+    const at = listIndex.get(m);
+    if (want) {
+      if (at === undefined) {
+        listIndex.set(m, list.length);
+        list.push(m);
+      }
+    } else if (at !== undefined) {
+      const last = list.pop()!;
+      if (last !== m) {
+        list[at] = last;
+        listIndex.set(last, at);
+      }
+      listIndex.delete(m);
+    }
+  };
+  const decide = (m: AbstractMesh): boolean => {
+    if (proxySet.has(m)) return true; // invisible except during the mirror pass
+    if (water.has(m)) return false;
     if (m.infiniteDistance || fixed.has(m)) return true;
     if (isCarPart(m)) return true;
-    if (((m as Mesh).thinInstanceCount ?? 0) > 0 && !SKIP_REFLECT.test(m.name)) {
-      if (wet.empty) return false;
+    if (((m as Mesh).thinInstanceCount ?? 0) > 0) {
+      let f = nameFlags.get(m);
+      if (f === undefined) {
+        f = (SKIP_REFLECT.test(m.name) ? 1 : 0) | (/_far/.test(m.name) ? 2 : 0) | (TREE_KIND.test(m.name) ? 4 : 0);
+        nameFlags.set(m, f);
+      }
+      if (f & 1 || wet.empty) return false;
       const bs = m.getBoundingInfo().boundingSphere;
       const c = bs.centerWorld;
-      const far = /_far/.test(m.name);
-      const range = far ? REFLECT_FAR_RANGE : TREE_KIND.test(m.name) ? REFLECT_NEAR_TREE_RANGE : REFLECT_NEAR_SMALL_RANGE;
+      const range = f & 2 ? REFLECT_FAR_RANGE : f & 4 ? REFLECT_NEAR_TREE_RANGE : REFLECT_NEAR_SMALL_RANGE;
       return wet.within(c.x, c.z, range + bs.radiusWorld);
     }
     return false;
   };
-  const cache = new Map<number, boolean>();
-  mirror.renderListPredicate = (m): boolean => {
-    if (proxySet.has(m)) return true; // invisible except during the mirror pass
-    if (water.has(m) || !m.isEnabled() || !m.isVisible) return false;
-    let v = cache.get(m.uniqueId);
-    if (v === undefined) {
-      v = decideStatic(m);
-      cache.set(m.uniqueId, v);
-    }
-    return v;
+  const track = (m: AbstractMesh): void => {
+    if (knownIndex.has(m) || water.has(m)) return;
+    knownIndex.set(m, known.length);
+    known.push(m);
+    setMember(m, decide(m));
   };
-  let frames = 0;
+  const untrack = (m: AbstractMesh): void => {
+    setMember(m, false);
+    const at = knownIndex.get(m);
+    if (at === undefined) return;
+    const last = known.pop()!;
+    if (last !== m) {
+      known[at] = last;
+      knownIndex.set(last, at);
+    }
+    knownIndex.delete(m);
+  };
+  for (const m of scene.meshes) track(m);
+  for (const p of proxies) track(p);
+  // `renderList` itself is an observed array: Babylon marks every scene mesh light-dirty (all materials re-prepare) when it goes
+  // empty -> non-empty. So it is set once to a fixed one-element array and never touched; the maintained plain `list` is
+  // handed to the pass through getCustomRenderList (and there is no renderListPredicate, which empties and refills it per render).
+  const sentinel = waterMeshes[0] ?? scene.meshes[0];
+  if (sentinel) mirror.renderList = [sentinel];
+  mirror.getCustomRenderList = () => list;
+  const added = scene.onNewMeshAddedObservable.add(track);
+  const removed = scene.onMeshRemovedObservable.add(untrack);
+  let cursor = 0;
   const obs = scene.onBeforeRenderObservable.add(() => {
-    if (++frames % 600 === 0) cache.clear();
+    const n = known.length;
+    if (n === 0) return;
+    const budget = Math.min(n, Math.max(16, Math.ceil(n / 120)));
+    for (let i = 0; i < budget; i++) {
+      if (cursor >= known.length) cursor = 0;
+      const m = known[cursor++]!;
+      setMember(m, decide(m));
+    }
   });
   return () => {
     scene.onBeforeRenderObservable.remove(obs);
+    scene.onNewMeshAddedObservable.remove(added);
+    scene.onMeshRemovedObservable.remove(removed);
     mirror.onBeforeRenderObservable.remove(before);
     mirror.onAfterRenderObservable.remove(after);
+    mirror.getCustomRenderList = null;
     for (const p of proxies) p.dispose();
-    cache.clear();
+    list.length = 0;
+    listIndex.clear();
+    known.length = 0;
+    knownIndex.clear();
   };
 }
 
@@ -809,7 +873,8 @@ function buildMirrorTerrain(scene: Scene, terrain: AbstractMesh, level: number, 
     const b = idx[i + 1]!;
     const c = idx[i + 2]!;
     if (pos[a * 3 + 1]! < level && pos[b * 3 + 1]! < level && pos[c * 3 + 1]! < level) continue;
-    if (!near((pos[a * 3]! + pos[b * 3]! + pos[c * 3]!) / 3, (pos[a * 3 + 2]! + pos[b * 3 + 2]! + pos[c * 3 + 2]!) / 3)) continue;
+    if (!near((pos[a * 3]! + pos[b * 3]! + pos[c * 3]!) / 3, (pos[a * 3 + 2]! + pos[b * 3 + 2]! + pos[c * 3 + 2]!) / 3))
+      continue;
     keep.push(a, b, c);
   }
   if (keep.length === 0) return null;

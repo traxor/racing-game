@@ -137,12 +137,19 @@ const DEPTH_SKIP = /^(grass|flowers|fern|scrub|pebbles)/;
  */
 export function skipLowPlantsInDepth(map: RenderTargetTexture): void {
   const out: AbstractMesh[] = [];
+  // decided once per mesh (names never change): a map lookup per active mesh instead of a regex test
+  const skip = new WeakMap<object, boolean>();
   map.getCustomRenderList = (_layer, list, length) => {
     out.length = 0;
     if (!list) return null;
     for (let i = 0; i < length; i++) {
       const m = list[i]!;
-      if (!DEPTH_SKIP.test(m.name)) out.push(m as AbstractMesh);
+      let sk = skip.get(m);
+      if (sk === undefined) {
+        sk = DEPTH_SKIP.test(m.name);
+        skip.set(m, sk);
+      }
+      if (!sk) out.push(m as AbstractMesh);
     }
     return out;
   };
@@ -179,13 +186,26 @@ export class Atmosphere {
       theme.heightFogDensity ?? t.heightFogDensity,
       theme.heightFogFalloff ?? t.heightFogFalloff,
     ] as const;
-    const p1 = [theme.heightFogBase ?? t.heightFogBase, theme.night ? 0 : (theme.inscatter ?? t.inscatter), t.skyHaze, t.maxFog] as const;
+    const p1 = [
+      theme.heightFogBase ?? t.heightFogBase,
+      theme.night ? 0 : (theme.inscatter ?? t.inscatter),
+      t.skyHaze,
+      t.maxFog,
+    ] as const;
 
     // View-space z of the opaque scene; the renderer skips infinite-distance meshes (sky) and meshes
     // without depth write, which read as 0. It is registered under its own key, not through
     // enableDepthRenderer: the pipeline's depth of field (backdrop) calls that for the same camera and
     // expects a normalised depth.
-    this.depth = new DepthRenderer(scene, Constants.TEXTURETYPE_HALF_FLOAT, camera, false, Texture.NEAREST_SAMPLINGMODE, true, "atmosphereDepth");
+    this.depth = new DepthRenderer(
+      scene,
+      Constants.TEXTURETYPE_HALF_FLOAT,
+      camera,
+      false,
+      Texture.NEAREST_SAMPLINGMODE,
+      true,
+      "atmosphereDepth",
+    );
     skipLowPlantsInDepth(this.depth.getDepthMap());
     this.depth.useOnlyInActiveCamera = false; // rendered every frame, from the camera set on the depth map
     this.depthKey = `atmosphere_${camera.uniqueId}`;
@@ -228,6 +248,5 @@ export class Atmosphere {
   dispose(): void {
     this.postProcess.dispose(this.camera);
     this.depth.dispose(); // also removes it from scene._depthRenderer and disposes the map
-
   }
 }

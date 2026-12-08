@@ -34,6 +34,7 @@ import { makePause, SliceCancelled, subPacing } from "../core/slicing";
 import type { BuildPacing } from "../core/slicing";
 import { cachedPlacement, GRASS_KINDS, solidPlacement, VARIANTS } from "./Placement";
 import type { SceneryInstance } from "./Placement";
+import { cameraJumped, CASTER_OPS_PER_FRAME, JUMP_LIMIT, sliceRange } from "./roundRobin";
 import { createSceneryMaterials } from "./SceneryMaterials";
 import type { SceneryMaterials } from "./SceneryMaterials";
 import {
@@ -169,7 +170,15 @@ export interface ReflectChunk {
 }
 
 /** Kinds worth reflecting in the cars: tall, solid silhouettes (no grass, plants, bushes, pebbles). */
-const REFLECT_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["conifer", "broadleaf", "birch", "deadTree", "rock", "boulder", "cactus"]);
+const REFLECT_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>([
+  "conifer",
+  "broadleaf",
+  "birch",
+  "deadTree",
+  "rock",
+  "boulder",
+  "cactus",
+]);
 
 interface Template {
   meshes: Mesh[];
@@ -187,6 +196,8 @@ interface FarSuper {
   meshes: Mesh[];
   master: Float32Array;
   work: Float32Array[];
+  /** Per-group views of `master` (made once: no subarray allocation in the rebuild). */
+  views: Float32Array[];
   groups: Group[];
   offsets: number[];
   counts: number[];
@@ -200,7 +211,13 @@ interface Group {
   kind: SceneryKind;
   nearTris: number;
   farTris: number;
+  /** Registered with the shadow generator right now. */
   shadowOn: boolean;
+  /** What the last visibility decision wants (applied through the caster queue). */
+  shadowWant: boolean;
+  shadowQueued: boolean;
+  /** Triangles this group contributed to the queued-triangle stat at its last visit. */
+  queuedTris: number;
 }
 
 interface Chunk {
@@ -229,12 +246,28 @@ export async function buildScenery(
 ): Promise<Scenery> {
   const layout = (track as { city?: CityLayout | null }).city ?? null;
   // city maps: the city is nearly all of the work (their vegetation rules place nothing)
-  const veg = await buildVegetation(scene, track, map, graphics, assets, terrainHeight, subPacing(pacing, 0, layout ? 0.15 : 1));
+  const veg = await buildVegetation(
+    scene,
+    track,
+    map,
+    graphics,
+    assets,
+    terrainHeight,
+    subPacing(pacing, 0, layout ? 0.15 : 1),
+  );
   if (!layout || scene.isDisposed) return veg;
   let city: CityRender;
   try {
     const { buildCity } = await import("./CityRender");
-    city = await buildCity(scene, track as TrackLayout & { city: CityLayout }, map, graphics, assets, terrainHeight, subPacing(pacing, 0.15, 1));
+    city = await buildCity(
+      scene,
+      track as TrackLayout & { city: CityLayout },
+      map,
+      graphics,
+      assets,
+      terrainHeight,
+      subPacing(pacing, 0.15, 1),
+    );
   } catch (e) {
     if (e instanceof SliceCancelled) {
       veg.dispose();
@@ -257,7 +290,12 @@ export async function buildScenery(
     setSnowCover: (on) => veg.setSnowCover(on),
     stats: () => {
       const v = veg.stats();
-      return { ...v, chunks: v.chunks + cityStats.chunks, meshes: v.meshes + cityStats.meshes, fullDetailTriangles: v.fullDetailTriangles + cityStats.triangles };
+      return {
+        ...v,
+        chunks: v.chunks + cityStats.chunks,
+        meshes: v.meshes + cityStats.meshes,
+        fullDetailTriangles: v.fullDetailTriangles + cityStats.triangles,
+      };
     },
     dispose(): void {
       city.dispose();
@@ -305,7 +343,15 @@ async function buildVegetation(
     }
     matsRef = null;
   };
-  const stat: SceneryStats = { instances: 0, instancesByKind: {}, trianglesByKind: {}, chunks: 0, meshes: 0, fullDetailTriangles: 0, queuedTriangles: 0 };
+  const stat: SceneryStats = {
+    instances: 0,
+    instancesByKind: {},
+    trianglesByKind: {},
+    chunks: 0,
+    meshes: 0,
+    fullDetailTriangles: 0,
+    queuedTriangles: 0,
+  };
   let disposed = false;
   let shadowGen: ShadowGenerator | null = null;
   let observer: Observer<Scene> | null = null;
@@ -323,7 +369,10 @@ async function buildVegetation(
   };
   if (placed.size === 0) return empty;
 
-  const mats = await createSceneryMaterials(scene, assets, { surface: map.terrain.surface, textureQuality: graphics.textureQuality });
+  const mats = await createSceneryMaterials(scene, assets, {
+    surface: map.terrain.surface,
+    textureQuality: graphics.textureQuality,
+  });
   matsRef = mats;
   const [rockModel, bushModel, deadModel] = await Promise.all([
     placed.has("rock") || placed.has("boulder") ? assets.loadModel(scene, "rock_09") : null,
@@ -350,7 +399,8 @@ async function buildVegetation(
     const w = model.max.x - model.min.x;
     const d = model.max.z - model.min.z;
     const len = BASE_LENGTH[kind];
-    const norm = len !== undefined ? len / Math.max(w, d, 0.01) : (BASE_HEIGHT[kind] ?? 1) / Math.max(model.height, 0.01);
+    const norm =
+      len !== undefined ? len / Math.max(w, d, 0.01) : (BASE_HEIGHT[kind] ?? 1) / Math.max(model.height, 0.01);
     return { meshes: model.meshes, norm, ex: (w / 2) * norm, ez: (d / 2) * norm, height: model.height * norm };
   };
   const proc = (kind: SceneryKind, meshes: Mesh[], norm = 1, height = 1): Template => {
@@ -360,22 +410,33 @@ async function buildVegetation(
   const templates = new Map<SceneryKind, Template[]>();
   const far = new Map<SceneryKind, Template>();
   const need = (k: SceneryKind): boolean => placed.has(k);
-  const variantsOf = (k: SceneryKind, make: (v: number) => Template): Template[] => Array.from({ length: VARIANTS[k] }, (_, v) => make(v));
+  const variantsOf = (k: SceneryKind, make: (v: number) => Template): Template[] =>
+    Array.from({ length: VARIANTS[k] }, (_, v) => make(v));
 
   if (need("conifer")) {
     templates.set(
       "conifer",
-      variantsOf("conifer", (v) => proc("conifer", [fromData(`conifer${v}`, buildConifer(v + 1, CONIFER_SHAPES[v]).data, mats.conifer)], 1, 12)),
+      variantsOf("conifer", (v) =>
+        proc("conifer", [fromData(`conifer${v}`, buildConifer(v + 1, CONIFER_SHAPES[v]).data, mats.conifer)], 1, 12),
+      ),
     );
-    far.set("conifer", proc("conifer", [fromData("coniferFar", buildConiferImpostor(12.5, 2.9), mats.coniferFar)], 1, 12));
+    far.set(
+      "conifer",
+      proc("conifer", [fromData("coniferFar", buildConiferImpostor(12.5, 2.9), mats.coniferFar)], 1, 12),
+    );
   }
   await pause();
   if (need("broadleaf")) {
     templates.set(
       "broadleaf",
-      variantsOf("broadleaf", (v) => proc("broadleaf", [fromData(`broadleaf${v}`, buildBroadleaf(v + 11).data, mats.broadleaf)], 1, 9)),
+      variantsOf("broadleaf", (v) =>
+        proc("broadleaf", [fromData(`broadleaf${v}`, buildBroadleaf(v + 11).data, mats.broadleaf)], 1, 9),
+      ),
     );
-    far.set("broadleaf", proc("broadleaf", [fromData("broadleafFar", buildBroadleafImpostor(9, 3.2), mats.broadleafFar)], 1, 9));
+    far.set(
+      "broadleaf",
+      proc("broadleaf", [fromData("broadleafFar", buildBroadleafImpostor(9, 3.2), mats.broadleafFar)], 1, 9),
+    );
   }
   await pause();
   if (need("birch")) {
@@ -393,36 +454,63 @@ async function buildVegetation(
     );
   }
   await pause();
-  if (need("grass")) templates.set("grass", [proc("grass", [fromData("grassShort", buildTuft(PLANT_CELL.grassShort, 0.8, 0.5, 3), mats.plants)], 1, 0.5)]);
-  if (need("grassTall")) templates.set("grassTall", [proc("grassTall", [fromData("grassTall", buildTuft(PLANT_CELL.grassTall, 0.9, 1.0, 3), mats.plants)], 1, 1)]);
-  if (need("flowers")) templates.set("flowers", [proc("flowers", [fromData("flowers", buildTuft(PLANT_CELL.flowers, 0.8, 0.62, 3), mats.plants)], 1, 0.6)]);
-  if (need("scrub")) templates.set("scrub", [proc("scrub", [fromData("scrub", buildTuft(PLANT_CELL.scrub, 1.1, 0.85, 4), mats.plants)], 1, 0.85)]);
+  if (need("grass"))
+    templates.set("grass", [
+      proc("grass", [fromData("grassShort", buildTuft(PLANT_CELL.grassShort, 0.8, 0.5, 3), mats.plants)], 1, 0.5),
+    ]);
+  if (need("grassTall"))
+    templates.set("grassTall", [
+      proc("grassTall", [fromData("grassTall", buildTuft(PLANT_CELL.grassTall, 0.9, 1.0, 3), mats.plants)], 1, 1),
+    ]);
+  if (need("flowers"))
+    templates.set("flowers", [
+      proc("flowers", [fromData("flowers", buildTuft(PLANT_CELL.flowers, 0.8, 0.62, 3), mats.plants)], 1, 0.6),
+    ]);
+  if (need("scrub"))
+    templates.set("scrub", [
+      proc("scrub", [fromData("scrub", buildTuft(PLANT_CELL.scrub, 1.1, 0.85, 4), mats.plants)], 1, 0.85),
+    ]);
   if (need("fern")) templates.set("fern", [proc("fern", [fromData("fern", buildFern(7), mats.plants)], 1, 0.6)]);
   await pause();
   // Pebbles are tiny and many: a ~100 triangle lumpy stone, not the 2000 triangle rock model.
-  if (need("pebbles")) templates.set("pebbles", [proc("pebbles", [fromData("pebble", buildLumpy(7, 0.6, 0.5, 0.9), mats.rockFallback)], 1.1, 1)]);
+  if (need("pebbles"))
+    templates.set("pebbles", [
+      proc("pebbles", [fromData("pebble", buildLumpy(7, 0.6, 0.5, 0.9), mats.rockFallback)], 1.1, 1),
+    ]);
   for (const kind of ["rock", "boulder"] as const) {
     if (!need(kind)) continue;
     const t = modelTemplate(rockModel, kind);
-    templates.set(kind, t ? [t] : [proc(kind, [fromData(`${kind}Fallback`, buildLumpy(3, 0.7, 0.45, 0.9), mats.rockFallback)], 1.1, 1)]);
+    templates.set(
+      kind,
+      t ? [t] : [proc(kind, [fromData(`${kind}Fallback`, buildLumpy(3, 0.7, 0.45, 0.9), mats.rockFallback)], 1.1, 1)],
+    );
   }
   if (need("bush")) {
     const t = modelTemplate(bushModel, "bush");
-    templates.set("bush", t ? [t] : [proc("bush", [fromData("bushFallback", buildLumpy(5, 0.8, 0.5, 1), mats.bushFallback)], 0.7, 1)]);
+    templates.set(
+      "bush",
+      t ? [t] : [proc("bush", [fromData("bushFallback", buildLumpy(5, 0.8, 0.5, 1), mats.bushFallback)], 0.7, 1)],
+    );
   }
   if (need("deadTree")) {
     const t = modelTemplate(deadModel, "deadTree");
     templates.set(
       "deadTree",
-      t ? [t] : variantsOf("deadTree", (v) => proc("deadTree", [fromData(`deadTree${v}`, buildDeadTreeProcedural(v + 1).data, mats.deadTree)], 1, 6)),
+      t
+        ? [t]
+        : variantsOf("deadTree", (v) =>
+            proc("deadTree", [fromData(`deadTree${v}`, buildDeadTreeProcedural(v + 1).data, mats.deadTree)], 1, 6),
+          ),
     );
   }
   // WebGPU allows 16 inter-stage varyings: PBR + CSM + prepass (SSAO/motion blur) + instance colours
   // + double-sided front_facing is one over. Computing irradiance per fragment frees one varying.
   const sceneryMats = new Set<Material>();
-  for (const list of [...templates.values(), ...far.values()].flat()) for (const m of list.meshes) if (m.material) sceneryMats.add(m.material);
+  for (const list of [...templates.values(), ...far.values()].flat())
+    for (const m of list.meshes) if (m.material) sceneryMats.add(m.material);
   sceneryMats.forEach((m) => {
-    if ("forceIrradianceInFragment" in m) (m as { forceIrradianceInFragment: boolean }).forceIrradianceInFragment = true;
+    if ("forceIrradianceInFragment" in m)
+      (m as { forceIrradianceInFragment: boolean }).forceIrradianceInFragment = true;
     // glTF materials are double-sided with two-sided lighting, which adds a front_facing input: with the water
     // mirror's clip plane that is the 17th fragment input on WebGPU (limit 16). Lit the same from both sides.
     if ("twoSidedLighting" in m) (m as { twoSidedLighting: boolean }).twoSidedLighting = false;
@@ -430,7 +518,9 @@ async function buildVegetation(
   // Closed models (rocks, boulders, the fallen trunk): cull back faces. Double-sided without two-sided
   // lighting would light their inner faces with flipped normals (bright rims on the silhouettes).
   for (const kind of ["rock", "boulder", "deadTree"] as const) {
-    for (const t of templates.get(kind) ?? []) for (const m of t.meshes) if (m.material && m.material.name !== "rockFallbackMat") m.material.backFaceCulling = true;
+    for (const t of templates.get(kind) ?? [])
+      for (const m of t.meshes)
+        if (m.material && m.material.name !== "rockFallbackMat") m.material.backFaceCulling = true;
   }
   // Camera-only fade of everything tall enough to block the view (not grass tufts).
   const fade = new OccluderFadeState();
@@ -474,8 +564,13 @@ async function buildVegetation(
   if (far.has("broadleaf")) plugin(mats.broadleafFar, { jitter: 0.35 });
   if (far.has("birch")) plugin(mats.birchFar, { jitter: 0.25 });
   if ([...templates.keys()].some((k) => LOW_PLANTS.has(k)))
-    plugin(mats.plants, { wind: { strength: 0.07, speed: 2.2 }, fade: { start: grassVisible * 0.55, end: grassVisible * 0.97 }, jitter: 0.3 });
-  if (templates.has("bush") && bushModel) for (const m of bushModel.meshes) plugin(m.material, { wind: { strength: 0.02, speed: 1.8 } });
+    plugin(mats.plants, {
+      wind: { strength: 0.07, speed: 2.2 },
+      fade: { start: grassVisible * 0.55, end: grassVisible * 0.97 },
+      jitter: 0.3,
+    });
+  if (templates.has("bush") && bushModel)
+    for (const m of bushModel.meshes) plugin(m.material, { wind: { strength: 0.02, speed: 1.8 } });
   const triOf = (m: Mesh): number => m.getTotalIndices() / 3;
 
   // ---------------------------------------------------------------- bucket instances into chunks
@@ -520,7 +615,12 @@ async function buildVegetation(
         progress(0.45 + 0.25 * (li / list.length) * (done / total));
       }
       const inst = list[li]!;
-      if (BULKY.has(kind) && !solidSet.has(inst) && track.distanceToRoad(inst.x, inst.z) < Math.max(tp.ex, tp.ez) * inst.scale * 0.7) continue; // would overlap the road
+      if (
+        BULKY.has(kind) &&
+        !solidSet.has(inst) &&
+        track.distanceToRoad(inst.x, inst.z) < Math.max(tp.ex, tp.ez) * inst.scale * 0.7
+      )
+        continue; // would overlap the road
       // the placement is shared (cached) and read-only: seat a copy
       kept.push(settle({ ...inst }, kind, templates.get(kind)![Math.min(inst.variant, nVar - 1)]!));
     }
@@ -562,7 +662,14 @@ async function buildVegetation(
     tmp.copyToArray(arr, o);
   };
 
-  const makeInstanced = (src: Mesh, name: string, insts: SceneryInstance[], norm: number, colours: boolean, keep?: { mats?: Float32Array }): Mesh => {
+  const makeInstanced = (
+    src: Mesh,
+    name: string,
+    insts: SceneryInstance[],
+    norm: number,
+    colours: boolean,
+    keep?: { mats?: Float32Array },
+  ): Mesh => {
     const m = src.clone(name);
     // Thin-instance colours are registered as a vertex buffer on the (shared) Geometry, so every
     // instanced mesh needs its own copy or they overwrite each other's instance buffers.
@@ -598,7 +705,10 @@ async function buildVegetation(
 
   const sortedBuckets = [...buckets.values()].sort((a, b) => a.size - b.size || a.cx - b.cx || a.cz - b.cz);
   // far impostors per (super cell, kind): sub-chunk groups and their instances, in chunk order
-  const farBuild = new Map<string, { kind: SceneryKind; sx: number; sz: number; entries: { g: Group; insts: SceneryInstance[] }[] }>();
+  const farBuild = new Map<
+    string,
+    { kind: SceneryKind; sx: number; sz: number; entries: { g: Group; insts: SceneryInstance[] }[] }
+  >();
   let bucketNo = 0;
   for (const b of sortedBuckets) {
     await pause();
@@ -614,7 +724,18 @@ async function buildVegetation(
     for (const [kind, per] of b.kinds) {
       const tpl = templates.get(kind)!;
       const rule = KIND_RULES[kind];
-      const g: Group = { near: [], far: null, farOn: false, kind, nearTris: 0, farTris: 0, shadowOn: false };
+      const g: Group = {
+        near: [],
+        far: null,
+        farOn: false,
+        kind,
+        nearTris: 0,
+        farTris: 0,
+        shadowOn: false,
+        shadowWant: false,
+        shadowQueued: false,
+        queuedTris: 0,
+      };
       const all: SceneryInstance[] = [];
       per.forEach((insts, v) => {
         if (insts.length === 0) return;
@@ -658,7 +779,16 @@ async function buildVegetation(
       counts.push(e.insts.length);
       all.push(...e.insts);
     }
-    const sup: FarSuper = { meshes: [], master: new Float32Array(0), work: [], groups: fb.entries.map((e) => e.g), offsets, counts, dirty: false };
+    const sup: FarSuper = {
+      meshes: [],
+      master: new Float32Array(0),
+      work: [],
+      views: [],
+      groups: fb.entries.map((e) => e.g),
+      offsets,
+      counts,
+      dirty: false,
+    };
     farT.meshes.forEach((src, mi) => {
       const keep: { mats?: Float32Array } = {};
       const m = makeInstanced(src, `${fb.kind}_far_${fb.sx}_${fb.sz}_${mi}`, all, farT.norm, false, keep);
@@ -668,6 +798,9 @@ async function buildVegetation(
       if (mi === 0) sup.master = new Float32Array(keep.mats!);
       sup.work.push(keep.mats!);
     });
+    sup.views = sup.groups.map((_, i) =>
+      sup.master.subarray(sup.offsets[i]! * 16, (sup.offsets[i]! + sup.counts[i]!) * 16),
+    );
     for (const g of sup.groups) g.far = sup;
   }
   const rebuildFar = (sup: FarSuper): void => {
@@ -675,9 +808,8 @@ async function buildVegetation(
     let n = 0;
     sup.groups.forEach((g, i) => {
       if (!g.farOn) return;
-      const o = sup.offsets[i]! * 16;
-      const len = sup.counts[i]! * 16;
-      for (const w of sup.work) w.set(sup.master.subarray(o, o + len), n * 16);
+      const view = sup.views[i]!;
+      for (const w of sup.work) w.set(view, n * 16);
       n += sup.counts[i]!;
     });
     for (const m of sup.meshes) {
@@ -695,26 +827,65 @@ async function buildVegetation(
   }
 
   // ---------------------------------------------------------------- per-frame LOD / visibility / shadows
-  const setCaster = (g: Group, on: boolean): void => {
-    if (!shadowGen || g.shadowOn === on || !KIND_RULES[g.kind].shadow) return;
+  // Shadow casters are added / removed through a queue with a per-frame limit (each op touches every near mesh of a
+  // group and rebuilds the shadow map's render list), so a fast camera does not make one frame pay for dozens.
+  const casterQueue: Group[] = [];
+  const applyCaster = (g: Group, on: boolean): void => {
+    if (!shadowGen || g.shadowOn === on) return;
     g.shadowOn = on;
     for (const m of g.near) {
       if (on) shadowGen.addShadowCaster(m, false);
       else shadowGen.removeShadowCaster(m, false);
     }
   };
+  const wantCaster = (g: Group, on: boolean): void => {
+    if (!shadowGen || !KIND_RULES[g.kind].shadow) return;
+    g.shadowWant = on;
+    if (g.shadowOn !== on && !g.shadowQueued) {
+      g.shadowQueued = true;
+      casterQueue.push(g);
+    }
+  };
+  let casterHead = 0;
+  const drainCasters = (): void => {
+    let ops = 0;
+    while (casterHead < casterQueue.length && ops < CASTER_OPS_PER_FRAME) {
+      const g = casterQueue[casterHead++]!;
+      g.shadowQueued = false;
+      if (g.shadowWant !== g.shadowOn) {
+        applyCaster(g, g.shadowWant);
+        ops++;
+      }
+    }
+    if (casterHead >= casterQueue.length) {
+      casterQueue.length = 0;
+      casterHead = 0;
+    }
+  };
+  /** Immediate removal of everything (shadow generator swapped / disposed). */
+  const clearCasters = (): void => {
+    for (const g of casterQueue) g.shadowQueued = false;
+    casterQueue.length = 0;
+    casterHead = 0;
+    for (const c of chunks) {
+      for (const g of c.groups) {
+        applyCaster(g, false);
+        g.shadowWant = false;
+      }
+    }
+  };
 
   let shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
   const lodFar = LOD_FAR * dd;
-  const visibleOf = (kind: SceneryKind): number => (LOW_PLANTS.has(kind) ? grassVisible : KIND_RULES[kind].visible * dd);
+  const visibleOf = (kind: SceneryKind): number =>
+    LOW_PLANTS.has(kind) ? grassVisible : KIND_RULES[kind].visible * dd;
   const camPos = new Vector3();
   const dirtyFar: FarSuper[] = [];
-  const update = (): void => {
-    const cam = scene.activeCamera;
-    if (!cam) return;
-    camPos.copyFrom(cam.globalPosition);
-    let queued = 0;
-    for (const c of chunks) {
+  let queuedTotal = 0;
+  /** Visibility pass over chunks [start, end): the same decisions as ever, a slice per frame. */
+  const updateRange = (start: number, end: number): void => {
+    for (let ci = start; ci < end; ci++) {
+      const c = chunks[ci]!;
       const d = Math.hypot(c.x - camPos.x, c.z - camPos.z);
       for (const g of c.groups) {
         const rule = KIND_RULES[g.kind];
@@ -729,25 +900,48 @@ async function buildVegetation(
           g.far.dirty = true;
           dirtyFar.push(g.far);
         }
-        if (nearOn) queued += g.nearTris;
-        else if (farOn) queued += g.farTris;
+        const q = nearOn ? g.nearTris : farOn ? g.farTris : 0;
+        queuedTotal += q - g.queuedTris;
+        g.queuedTris = q;
         if (shadowGen && rule.shadow) {
           const want = nearOn && d - c.r < shadowRange;
           // hysteresis: stay registered until clearly out of range
-          if (want) setCaster(g, true);
-          else if (!nearOn || d - c.r > shadowRange + 40) setCaster(g, false);
+          if (want) wantCaster(g, true);
+          else if (!nearOn || d - c.r > shadowRange + 40) wantCaster(g, false);
         }
       }
     }
     for (const sup of dirtyFar) if (sup.dirty) rebuildFar(sup);
     dirtyFar.length = 0;
-    stat.queuedTriangles = queued;
+    stat.queuedTriangles = queuedTotal;
+  };
+  const update = (): void => {
+    const cam = scene.activeCamera;
+    if (!cam) return;
+    camPos.copyFrom(cam.globalPosition);
+    updateRange(0, chunks.length);
+    drainCasters();
   };
 
   let frame = 0;
+  let lastX = Number.NaN;
+  let lastZ = Number.NaN;
   observer = scene.onBeforeRenderObservable.add(() => {
     windState.time += Math.min(scene.getEngine().getDeltaTime(), 100) / 1000;
-    if (frame++ % UPDATE_EVERY === 0) update();
+    const cam = scene.activeCamera;
+    if (!cam) return;
+    camPos.copyFrom(cam.globalPosition);
+    // a teleport / reset / camera cut does a full pass at once; otherwise 1/UPDATE_EVERY of the chunks per frame
+    if (Number.isNaN(lastX) || cameraJumped(lastX, lastZ, camPos.x, camPos.z, JUMP_LIMIT))
+      updateRange(0, chunks.length);
+    else {
+      const r = sliceRange(chunks.length, frame, UPDATE_EVERY);
+      updateRange(r.start, r.end);
+    }
+    frame++;
+    lastX = camPos.x;
+    lastZ = camPos.z;
+    drainCasters();
   });
   update();
 
@@ -756,7 +950,7 @@ async function buildVegetation(
     reflectChunks,
     chunkRadius: CHUNK_RADIUS,
     setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
-      if (shadowGen) for (const c of chunks) for (const g of c.groups) setCaster(g, false);
+      clearCasters();
       shadowGen = sg;
       if (casterRange !== undefined) shadowRange = casterRange;
       update();
@@ -782,7 +976,7 @@ async function buildVegetation(
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      if (shadowGen) for (const c of chunks) for (const g of c.groups) setCaster(g, false);
+      clearCasters();
       shadowGen = null;
       if (observer) scene.onBeforeRenderObservable.remove(observer);
       for (const m of owned) m.dispose(false, false);

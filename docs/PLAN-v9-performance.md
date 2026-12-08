@@ -229,6 +229,14 @@ Ordered by likely impact.
      rebuild by chunk as the camera moves.
    - `CarReflectionProbe.refreshList`: every 0.5 s it scans all of `scene.meshes`. Keep the list of infinite-distance
      meshes from load and update by chunk events.
+   **As built (WP2.4):** `Scenery` and `CityRender` visit 1/8 of their chunks / items per frame (`scenery/roundRobin.ts`:
+   `sliceRange`, every item once per cycle; a camera move above 40 m in a frame, a teleport, does a full pass at once).
+   Shadow caster add/remove goes through a queue (8 ops per frame, the hysteresis kept); the queued-triangle stat is kept
+   incrementally; `rebuildFar` copies through per-group views made once (no subarray per call) and only for cells whose
+   far set changed. Water mirror (WP3.5 too): `mirror.renderList` is a maintained array (decided when a mesh is added,
+   re-decided round-robin over about 2 s, removed on dispose) instead of a predicate over every scene mesh and a
+   cache cleared every 600 frames. `unit:` "scenery round-robin visibility schedule".
+
 5. **Skid marks.** Upload only the dirty range (`updateVerticesData` with an offset, or a ring buffer with two ranges)
    instead of the whole 3000-segment colour buffer every frame for 12 s after a slide. Fade in the shader from a
    per-segment birth time, so the CPU fade loop and colour upload go away.
@@ -266,6 +274,7 @@ Ordered by likely impact.
    during the per-frame updates of many materials.
 5. **Atmosphere depth filter.** `skipLowPlantsInDepth` runs a regex on every active mesh name, every frame. Tag the
    meshes once at build time (a `Set` or a metadata flag) instead.
+   **As built:** `skipLowPlantsInDepth` caches the regex result per mesh in a `WeakMap` (first sight only).
 
 ### WP4: Even out the maps
 
