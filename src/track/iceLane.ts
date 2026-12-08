@@ -63,3 +63,24 @@ export function iceLaneSegments(src: IceLaneSource, surfaces: readonly SurfaceRa
   }
   return out;
 }
+
+/** The shader's uniform data: per segment two vec4 (ax, az, bx, bz) and (hw, capA, capB, 0), zero-padded (hw 0 ends the
+ *  loop), and the lane's padded world bounds (minX, minZ, maxX, maxZ) that gate the loop. */
+export function packIceLane(segs: readonly IceLaneSegment[]): { data: Float32Array; bounds: [number, number, number, number] } {
+  const data = new Float32Array(MAX_ICE_SEGMENTS * 8);
+  let minX = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxZ = -Infinity;
+  let maxHw = 0;
+  segs.slice(0, MAX_ICE_SEGMENTS).forEach((s, i) => {
+    data.set([s.ax, s.az, s.bx, s.bz, s.hw, s.capA, s.capB, 0], i * 8);
+    minX = Math.min(minX, s.ax, s.bx);
+    maxX = Math.max(maxX, s.ax, s.bx);
+    minZ = Math.min(minZ, s.az, s.bz);
+    maxZ = Math.max(maxZ, s.az, s.bz);
+    maxHw = Math.max(maxHw, s.hw);
+  });
+  const pad = maxHw + 2;
+  return { data, bounds: [minX - pad, minZ - pad, maxX + pad, maxZ + pad] };
+}

@@ -11,6 +11,7 @@ import { ANISOTROPY } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, TerrainSpec } from "../maps/types";
+import type { IceLaneSegment } from "../track/iceLane";
 import type { TaperMark } from "../track/taperMarks";
 import { nightLightHub } from "./NightLightMap";
 import { TrackShadingPlugin } from "./TrackShadingPlugin";
@@ -34,6 +35,10 @@ export interface TrackVisuals {
   water?: MeshOrMeshes;
   /** Width tapers that get chevron markings on the road (src/track/taperMarks.ts). */
   tapers?: readonly TaperMark[];
+  /** A frozen lake's ice sheet (src/track/IceSheetBuilder.ts): snow over ice. */
+  iceSheet?: MeshOrMeshes;
+  /** The ploughed ice lane as world-xz segments (src/track/iceLane.ts): the road shader draws clear ice over them. */
+  iceLane?: readonly IceLaneSegment[];
 }
 
 const list = (m: MeshOrMeshes): AbstractMesh[] => (!m ? [] : Array.isArray(m) ? [...(m as readonly AbstractMesh[])] : [m as AbstractMesh]);
@@ -115,6 +120,7 @@ export async function dressTrack(
       const plugin = lamps(new TrackShadingPlugin(m, "road"), true);
       plugin.setRoad({ diffuse: d, normal: n, arm: a });
       plugin.setTaperMarks(visuals.tapers ?? []);
+      plugin.setIceLane(visuals.iceLane ?? []);
       m.roughness = 0.88;
     } else {
       m.albedoColor = new Color3(0.07, 0.07, 0.075);
@@ -168,6 +174,14 @@ export async function dressTrack(
     }
     m.environmentIntensity = 0.9;
     apply(visuals.terrain, m, true);
+  }
+
+  // ---------------------------------------------------------------- frozen lake: wind-packed snow with scoured ice patches
+  if (list(visuals.iceSheet).length) {
+    const m = pbr("iceSheetMat", [0.84, 0.87, 0.92], 0.8);
+    lamps(new TrackShadingPlugin(m, "sheet"));
+    m.environmentIntensity = 0.9;
+    apply(visuals.iceSheet, m, true);
   }
 
   // ---------------------------------------------------------------- water

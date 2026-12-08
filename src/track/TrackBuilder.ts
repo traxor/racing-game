@@ -336,6 +336,29 @@ export class TrackBuilder {
     return out;
   }
 
+  /** Splits frame runs [a, b] at the ice lane: the lane has no edge lines (docs/PLAN-v8-snow.md WP2). */
+  private withoutIce(runs: [number, number][]): [number, number][] {
+    const surfaces = this.opts.surfaces;
+    if (!surfaces?.length) return runs;
+    const sp = this.sp;
+    const ice = (k: number): boolean => surfaceAtDistance(surfaces, (k + 0.5) * sp.ds, sp.length) === "ice";
+    const out: [number, number][] = [];
+    for (const [a, b] of runs) {
+      let s = a;
+      while (s < b) {
+        if (ice(s)) {
+          s++;
+          continue;
+        }
+        let e = s + 1;
+        while (e < b && !ice(e)) e++;
+        out.push([s, e]);
+        s = e;
+      }
+    }
+    return out;
+  }
+
   private upOf(i: number): V3 {
     const k = this.sp.wrap(i);
     return [this.sp.ux[k]!, this.sp.uy[k]!, this.sp.uz[k]!];
@@ -418,7 +441,7 @@ export class TrackBuilder {
     for (const side of [-1, 1]) {
       const md = new MeshData();
       // no edge line over a drawbridge gap on this side (no deck there)
-      for (const [i0, i1] of this.uncutRuns(side)) {
+      for (const [i0, i1] of this.withoutIce(this.uncutRuns(side))) {
         const a = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.9), 0.025);
         const b = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.55), 0.025);
         md.strip(a, b, this.upOf(i0), (k, s) => [s, ((i0 + k) * sp.ds) / ASPHALT_V_METRES]);

@@ -2,7 +2,9 @@
 // in the ICE group only (not GROUND, so a car can later fall through a hole, docs/PLAN-v8-snow.md WP2b), marked as
 // off-road snow for the wheels (`markIceSheetBody`), and a render mesh over the lake outline. The water plane keeps
 // rendering under the sheet and is nudged down a few cm so its waves never poke through.
+import { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { PhysicsShapeHeightField } from "@babylonjs/core/Physics/v2/physicsShape";
@@ -26,18 +28,53 @@ export class IceSheetObjects {
   private material: StandardMaterial | null = null;
   private readonly water: Mesh | null;
   private readonly waterY0: number;
+  private readonly markerMeshes: Mesh[] = [];
+  private readonly markerMaterials: StandardMaterial[] = [];
 
   constructor(
     private readonly scene: Scene,
     grid: IceSheetGrid,
     water: Mesh | null,
-    opts: { lite?: boolean; colliders?: boolean },
+    opts: { lite?: boolean; colliders?: boolean; markers?: readonly { x: number; y: number; z: number }[] },
   ) {
     this.water = water;
     this.waterY0 = water ? water.position.y : 0;
     if (water) water.position.y = this.waterY0 - TUNING.track.build.iceSheetWaterDrop;
     if (opts.colliders !== false) this.buildCollider(grid);
     if (!opts.lite) this.buildMesh(grid);
+    if (!opts.lite && opts.markers?.length) this.buildMarkers(opts.markers);
+  }
+
+  /** Marker poles along the berms: thin instances of one pole and one reflector band (decorative: no collider). */
+  private buildMarkers(spots: readonly { x: number; y: number; z: number }[]): void {
+    const H = 1.7;
+    const pole = MeshBuilder.CreateCylinder("iceMarkerPole", { height: H, diameter: 0.09, tessellation: 6 }, this.scene);
+    const band = MeshBuilder.CreateCylinder("iceMarkerBand", { height: 0.22, diameter: 0.11, tessellation: 6 }, this.scene);
+    const poleMat = new StandardMaterial("iceMarkerPoleMat", this.scene);
+    poleMat.diffuseColor = new Color3(0.8, 0.28, 0.08);
+    poleMat.specularColor = new Color3(0.05, 0.05, 0.05);
+    const bandMat = new StandardMaterial("iceMarkerBandMat", this.scene);
+    bandMat.diffuseColor = new Color3(0.9, 0.92, 0.95);
+    bandMat.emissiveColor = new Color3(0.35, 0.36, 0.4);
+    pole.material = poleMat;
+    band.material = bandMat;
+    const polesBuf = new Float32Array(spots.length * 16);
+    const bandsBuf = new Float32Array(spots.length * 16);
+    const m = new Matrix();
+    spots.forEach((s, i) => {
+      Matrix.TranslationToRef(s.x, s.y + H / 2 - 0.05, s.z, m);
+      m.copyToArray(polesBuf, i * 16);
+      Matrix.TranslationToRef(s.x, s.y + H - 0.3, s.z, m);
+      m.copyToArray(bandsBuf, i * 16);
+    });
+    pole.thinInstanceSetBuffer("matrix", polesBuf, 16, true);
+    band.thinInstanceSetBuffer("matrix", bandsBuf, 16, true);
+    for (const mesh of [pole, band]) {
+      mesh.isPickable = false;
+      mesh.alwaysSelectAsActiveMesh = true;
+      this.markerMeshes.push(mesh);
+    }
+    this.markerMaterials.push(poleMat, bandMat);
   }
 
   private buildCollider(g: IceSheetGrid): void {
@@ -131,6 +168,10 @@ export class IceSheetObjects {
     this.node?.dispose();
     this.mesh?.dispose();
     this.material?.dispose();
+    for (const m of this.markerMeshes) m.dispose();
+    for (const m of this.markerMaterials) m.dispose();
+    this.markerMeshes.length = 0;
+    this.markerMaterials.length = 0;
     this.body = null;
     this.shape = null;
     this.node = null;

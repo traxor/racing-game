@@ -27,7 +27,7 @@ import type { RampFrame, RampGap } from "./rampFlight";
 import { Ramps } from "./Ramps";
 import { ObstacleColliders } from "./Obstacles";
 import { hashString, Terrain, terrainHeightsGen, terrainSampler } from "./Terrain";
-import { buildIceSheet, iceSheetCovers, iceSheetHeight } from "./IceSheet";
+import { buildIceSheet, iceMarkerSpots, iceSheetCovers, iceSheetHeight } from "./IceSheet";
 import type { IceLaneFrame, IceSheetGrid } from "./IceSheet";
 import { IceSheetObjects } from "./IceSheetBuilder";
 import { TrackBuilder } from "./TrackBuilder";
@@ -435,7 +435,8 @@ export class Track implements TrackLayout {
     }
     const T = TUNING.track.build;
     const grid = buildIceSheet(frozen, wl, frames, sp.ds, { cell: T.iceSheetCell, bermWidth: T.bermWidth, bermPeak: T.bermPeak });
-    this.iceSheetObjects = new IceSheetObjects(scene, grid, this.terrain.water, { lite: opts.lite, colliders: opts.colliders });
+    const markers = opts.lite ? [] : iceMarkerSpots(grid, frames, sp.ds, T.iceMarkerSpacing, T.bermPeak);
+    this.iceSheetObjects = new IceSheetObjects(scene, grid, this.terrain.water, { lite: opts.lite, colliders: opts.colliders, markers });
     this.visuals.iceSheet = this.iceSheetObjects.mesh;
     return grid;
   }

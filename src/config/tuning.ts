@@ -38,6 +38,7 @@ export const TUNING = {
       iceSheetRenderCell: 2, // m, render mesh cell of the ice sheet
       bermWidth: 3, // m, snow berm beside the ice lane: from the lane edge to where it meets the sheet
       bermPeak: 1, // m from the lane edge where the berm peaks
+      iceMarkerSpacing: 24, // m between the marker poles along the ice lane's berms (both sides)
       iceSheetWaterDrop: 0.08, // m, the water plane renders this far below the ice sheet top (waves must not poke through)
       barrierStep: 4, // frames (~m) per barrier collider box
     },

@@ -139,3 +139,21 @@ export function iceSheetHeight(g: IceSheetGrid, x: number, z: number): number {
 export function iceSheetCovers(g: IceSheetGrid, x: number, z: number): boolean {
   return pointInPolygon(g.lake, x, z);
 }
+
+/** Where the marker poles stand (decorative, not solid): every `spacing` metres along the lane on both sides, on the
+ *  berm's crest, only where the pole is on the ice sheet. Frames `ds` metres apart. */
+export function iceMarkerSpots(g: IceSheetGrid, frames: readonly IceLaneFrame[], ds: number, spacing: number, offset: number): { x: number; y: number; z: number }[] {
+  const out: { x: number; y: number; z: number }[] = [];
+  const every = Math.max(1, Math.round(spacing / ds));
+  for (let i = 0; i < frames.length; i += every) {
+    const f = frames[i]!;
+    const hr = Math.hypot(f.rx, f.rz) || 1;
+    for (const side of [-1, 1]) {
+      const x = f.x + (f.rx / hr) * side * (f.hw + offset);
+      const z = f.z + (f.rz / hr) * side * (f.hw + offset);
+      if (!pointInPolygon(g.lake, x, z)) continue;
+      out.push({ x, y: iceSheetHeight(g, x, z), z });
+    }
+  }
+  return out;
+}
