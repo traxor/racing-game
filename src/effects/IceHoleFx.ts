@@ -49,7 +49,8 @@ export class IceHoleFx {
     scene: Scene,
     private readonly track: TrackLayout,
     private readonly particles: Particles | null,
-    private readonly thickness: number,
+    /** Height of the rendered water plane under the ice (water level - TUNING.track.build.iceSheetWaterDrop). */
+    private readonly waterY: number,
   ) {
     this.data = iceHoleUniforms(scene);
     const rimMat = new StandardMaterial("iceRim", scene);
@@ -104,7 +105,8 @@ export class IceHoleFx {
       if (r < 0.08) continue;
       const y = this.yAt(h);
       if (rims < ICE_HOLE_SLOTS) {
-        const th = this.thickness;
+        // the rim (the broken edge's side) reaches from the ice surface down into the water
+        const th = Math.max(0.1, y - this.waterY + 0.04);
         this.s.set(r * 0.998, th, r * 0.998);
         this.p.set(h.x, y - th / 2 + 0.005, h.z);
         Matrix.ComposeToRef(this.s, this.qId, this.p, this.m);
@@ -123,7 +125,7 @@ export class IceHoleFx {
           const bob = 0.03 * Math.sin(this.time * 1.7 + hash(i, h.id) * 6.28);
           this.s.set(size, 1, size * (0.7 + 0.5 * hash(i + 2, h.id)));
           Quaternion.RotationAxisToRef(UP, hash(h.id, i + 9) * 6.28 + this.time * 0.2 * (hash(i, h.id) - 0.5), this.q);
-          this.p.set(h.x + Math.cos(a) * rad, y - 0.07 + bob, h.z + Math.sin(a) * rad);
+          this.p.set(h.x + Math.cos(a) * rad, this.waterY + 0.02 + bob, h.z + Math.sin(a) * rad); // floes float, half under
           Matrix.ComposeToRef(this.s, this.q, this.p, this.m);
           this.m.copyToArray(this.chunkBuf, chunks * 16);
           chunks++;

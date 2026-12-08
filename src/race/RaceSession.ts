@@ -407,7 +407,7 @@ export class RaceSession implements GameContext {
     P?.end("track");
     await this.paintYield();
     P?.begin("cars");
-    if (!this.headless && this.iceHoles) this.iceFx = new IceHoleFx(scene, track, this.particles, this.map.terrain.frozen?.thickness ?? 0.3);
+    if (!this.headless && this.iceHoles) this.iceFx = new IceHoleFx(scene, track, this.particles, (this.map.terrain.waterLevel ?? 0) - TUNING.track.build.iceSheetWaterDrop);
     if (!this.headless) this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
     const env: CarEnvironment = {
       waterLevel: this.map.terrain.waterLevel,

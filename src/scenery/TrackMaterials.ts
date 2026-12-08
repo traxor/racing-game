@@ -223,7 +223,9 @@ export async function dressTrack(
     try {
       const reflectable = [visuals.road, visuals.lines, visuals.kerbs, visuals.barriers, visuals.bridges, visuals.pads, visuals.ramps].flatMap(list);
       const level = map.terrain.waterLevel ?? waterMeshes[0]!.position.y;
-      water = createWater(scene, waterMeshes, reflectable, list(visuals.terrain), level, graphics, scene.activeCamera);
+      // frozen lake: the water only shows through ice holes; a mirror would reflect the ice sheet just above it (white)
+      // and costs a pass for nothing, so frozen maps get the mirror-free, darker under-ice water
+      water = createWater(scene, waterMeshes, reflectable, list(visuals.terrain), level, graphics, scene.activeCamera, !!map.terrain.frozen);
     } catch (e) {
       console.warn("[TrackMaterials] water shader failed; placeholder water kept", e);
     }

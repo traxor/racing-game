@@ -599,6 +599,8 @@ export function createWater(
   waterLevel: number,
   graphics: GraphicsConfig,
   camera: Camera | null,
+  /** Under a frozen lake's ice (seen only through holes): no mirror, a near-black body, little sky reflection. */
+  underIce = false,
 ): Water {
   const engine = scene.getEngine();
   const anisotropy = graphics.preset === "low" ? 4 : 8;
@@ -615,8 +617,10 @@ export function createWater(
   const wet = new WetMap(waterVertexXZ(waterMeshes));
 
   // ---- scene depth for the thickness-based colour (Atmosphere's when on, see createDepthSource)
+  // Under ice: none. The depth pass draws the ice sheet / lane without their hole cut-outs, so through a hole the
+  // water would read zero thickness and turn into shoreline foam (white). Without depth it is deep and opaque.
   let matRef: PBRMaterial | null = null;
-  const depthSrc = camera
+  const depthSrc = camera && !underIce
     ? createDepthSource(scene, camera, graphics.atmosphere, () => matRef?.markAsDirty(Constants.MATERIAL_MiscDirtyFlag))
     : null;
   if (depthSrc) {
@@ -627,7 +631,7 @@ export function createWater(
   // ---- planar reflection (waterQuality high)
   let mirror: MirrorTexture | null = null;
   let mirrorWanted: (() => boolean) | null = null;
-  if (graphics.waterQuality === "high") {
+  if (graphics.waterQuality === "high" && !underIce) {
     try {
       const type = engine.getCaps().textureHalfFloatRender
         ? Constants.TEXTURETYPE_HALF_FLOAT
@@ -669,13 +673,13 @@ export function createWater(
 
   // ---- material
   const mat = new PBRMaterial("waterMat", scene);
-  mat.albedoColor = new Color3(0.01, 0.045, 0.06);
+  mat.albedoColor = underIce ? new Color3(0.004, 0.018, 0.026) : new Color3(0.01, 0.045, 0.06);
   mat.metallic = 0;
   mat.roughness = 0.03;
   mat.alpha = 1;
   mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   mat.backFaceCulling = false;
-  mat.environmentIntensity = mirror ? 0.5 : 1.2;
+  mat.environmentIntensity = underIce ? 0.35 : mirror ? 0.5 : 1.2;
   const plugin = new WaterPlugin(mat, { normal, mirror, getDepth: () => depthSrc?.get() ?? null, mirrorWanted }, scene);
   matRef = mat;
   disposers.push(() => (matRef = null));
