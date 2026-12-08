@@ -201,6 +201,10 @@ export class CarReflectionProbe {
   private readonly faceList: AbstractMesh[] = [];
   private readonly origin = new Vector3();
   private readonly axis = [0, 0, 0];
+  /** Warm-up mode (beginWarm .. endWarm): every face renders this list instead of the culled one. */
+  private warmList: AbstractMesh[] | null = null;
+  private readonly warmEnabled: AbstractMesh[] = [];
+  private warmRefresh = 1;
   private listTimer = 0;
   private rendered = false;
   private hasSh = false;
@@ -296,6 +300,48 @@ export class CarReflectionProbe {
     if (this.listTimer <= 0) this.refreshList();
   }
 
+  /**
+   * Shader warm-up (RaceSession.warmUp, before the real renders): until endWarm(), every cube face renders one mesh
+   * per distinct material of everything the probe can ever draw (fixed meshes, sky, the other cars, every scenery
+   * chunk, far ones temporarily enabled), and the cube refreshes every frame. The probe pass has its own shader
+   * variants (no prepass), so without this each material compiled the first time the probe met it mid-race
+   * (Skyline: ~20 PBR compiles, a 300 ms task, half a second into the race).
+   */
+  beginWarm(): void {
+    if (this.disposed || this.warmList) return;
+    const seen = new Set<string>();
+    const list: AbstractMesh[] = [];
+    const add = (m: AbstractMesh): void => {
+      const mat = m.material;
+      if (!mat || m.isDisposed()) return;
+      const key = `${mat.uniqueId}:${m.hasThinInstances ? 1 : 0}:${m.hasInstances ? 1 : 0}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(m);
+      if (!m.isEnabled()) {
+        m.setEnabled(true);
+        this.warmEnabled.push(m);
+      }
+    };
+    for (const m of this.fixed) add(m);
+    for (const m of this.scene.meshes) if (m.infiniteDistance) add(m);
+    for (const c of this.cars) if (c !== this.view) for (const m of c.meshes) add(m);
+    if (this.scenery) for (const ch of this.scenery.reflectChunks) for (const m of ch.meshes) add(m);
+    this.warmList = list;
+    const cube = this.probe.cubeTexture;
+    this.warmRefresh = cube.refreshRate;
+    cube.refreshRate = 1;
+  }
+
+  endWarm(): void {
+    if (!this.warmList) return;
+    this.warmList = null;
+    for (const m of this.warmEnabled) if (!m.isDisposed()) m.setEnabled(false);
+    this.warmEnabled.length = 0;
+    this.probe.cubeTexture.refreshRate = this.warmRefresh;
+    this.listTimer = 0;
+  }
+
   /** Number of meshes currently in the (unculled) render list. */
   get listSize(): number {
     return this.master.length;
@@ -350,6 +396,7 @@ export class CarReflectionProbe {
 
   /** The master list culled against one face's 90 degree frustum (bounding spheres, conservative). */
   private cullFace(face: number): AbstractMesh[] {
+    if (this.warmList) return this.warmList;
     const out = this.faceList;
     out.length = 0;
     const f = FACES[face]!;
@@ -380,6 +427,7 @@ export class CarReflectionProbe {
 
   dispose(): void {
     if (this.disposed) return;
+    this.endWarm();
     this.disposed = true;
     const cube = this.probe.cubeTexture;
     this.dropCustomTarget();

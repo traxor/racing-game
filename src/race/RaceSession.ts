@@ -667,6 +667,9 @@ export class RaceSession implements GameContext {
       if (this.disposed) return;
       P?.within("warmup", 0.1);
 
+      // every material built since NightLights must take its full light count before anything compiles
+      this.nightLights?.flushMaterials();
+
       // (2) every distinct material against the first mesh that uses it
       // Each start compiles its shaders synchronously (WebGPU: GLSL -> SPIR-V on the main thread), so the starts are
       // spread over tasks (~30 ms each) while the async rest of every job overlaps.
@@ -745,13 +748,20 @@ export class RaceSession implements GameContext {
         if (this.disposed) return;
       }
 
-      // (4) real renders from the chase camera, real gaps between them
+      // (4) real renders from the chase camera, real gaps between them; the car probe draws one mesh per material of
+      // everything it can ever reflect meanwhile (its pass has its own shader variants)
       this.chase?.snap();
-      for (let i = 0; i < 3; i++) {
-        scene.render();
-        await pause(16);
-        if (this.disposed) return;
-        P?.within("warmup", 0.7 + 0.1 * (i + 1));
+      this.carProbe?.beginWarm();
+      try {
+        for (let i = 0; i < 4; i++) {
+          this.nightLights?.flushMaterials(); // the probe's stand-in materials appear at its activation (first render)
+          scene.render();
+          await pause(16);
+          if (this.disposed) return;
+          P?.within("warmup", 0.7 + 0.07 * (i + 1));
+        }
+      } finally {
+        this.carProbe?.endWarm();
       }
     } catch (e) {
       console.error("[RaceSession] shader warm-up failed; continuing", e);

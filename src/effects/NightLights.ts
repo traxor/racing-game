@@ -218,6 +218,18 @@ export class NightLights {
     return this.active;
   }
 
+  /**
+   * Raises the light limit of the materials created since the last call. update() does it every frame; the shader
+   * warm-up calls it first, or every material built after this (track, scenery, city, car probe stand-ins) compiles
+   * with 4 lights at load and again with all of them in the first race frames (Skyline: ~20 PBR compiles mid-race).
+   */
+  flushMaterials(): void {
+    const pend = this.pendingMaterials;
+    if (pend.length === 0) return;
+    for (const m of pend) this.raiseLights(m);
+    pend.length = 0;
+  }
+
   private raiseLights(m: Material): void {
     const mm = m as Material & { maxSimultaneousLights?: number };
     if (typeof mm.maxSimultaneousLights === "number" && mm.maxSimultaneousLights < this.total) mm.maxSimultaneousLights = this.total;
@@ -367,11 +379,7 @@ export class NightLights {
   /** After the cars' render poses are applied (and before scene.render()): moves and fades every light. */
   update(dt: number, viewCar: Car | null): void {
     if (this.disposed) return;
-    const pend = this.pendingMaterials;
-    if (pend.length > 0) {
-      for (const m of pend) this.raiseLights(m);
-      pend.length = 0;
-    }
+    this.flushMaterials();
     if (!this.active) {
       this.projCount = 0;
       return;
