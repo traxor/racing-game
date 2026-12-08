@@ -9,6 +9,7 @@ import { mulberry32 } from "../core/rng";
 import { gridOrder } from "./grid";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Material } from "@babylonjs/core/Materials/material";
 import type { LoadSink } from "../app/LoadProfiler";
 import type { AppAudio } from "../audio/AppAudio";
@@ -27,7 +28,7 @@ import { createEnvironment } from "../effects/Environment";
 import { CarReflectionProbe } from "../effects/CarReflectionProbe";
 import type { Environment } from "../effects/Environment";
 import { Particles } from "../effects/Particles";
-import { HazardFx, buildBarrierMesh } from "../effects/HazardFx";
+import { HazardFx, buildBarrierMesh, prefillBarrierPool } from "../effects/HazardFx";
 import type { HazardView } from "../effects/HazardFx";
 import { SkidMarks } from "../effects/SkidMarks";
 import { PostProcessing } from "../effects/PostProcessing";
@@ -84,7 +85,7 @@ import { Projectile } from "../weapons/Projectile";
 import { NightLights } from "../effects/NightLights";
 import { nearTunnel, tunnelLightMapFor } from "../track/tunnelLightMap";
 import { newEye, stepEye } from "../effects/eyeAdaptation";
-import { MissileVisual, buildMissileMeshes } from "../weapons/MissileVisual";
+import { MissileVisual, acquireMissileMeshes, prefillMissilePool, releaseMissileMeshes } from "../weapons/MissileVisual";
 import {
   CAR_FLAG_AIMBACK,
   CAR_FLAG_BOOSTING,
@@ -241,6 +242,8 @@ export class RaceSession implements GameContext {
   private hazardFx: HazardFx | null = null;
   /** Browser: the hazards the minimap draws (offline: the live ones; replica: the displayed snapshot's). */
   private hazardMarks: { x: number; z: number; k: NetHazard["k"] }[] = [];
+  /** offlineHazards: the views handed to HazardFx, reused every frame. */
+  private readonly hazardViews: HazardView[] = [];
   private pickups: PickupBox[] = [];
   private boostPads: BoostPad[] = [];
   private repairKits: RepairKit[] = [];
@@ -607,16 +610,36 @@ export class RaceSession implements GameContext {
       // (1) effect templates, far below the world
       const NEAR = this.track.gridSpot(0, Math.max(1, this.specs.length));
       const far = new Vector3(NEAR.position.x, NEAR.position.y - 400, NEAR.position.z);
+      // pooled visuals (missiles, the barrier): the pools are filled now and one of each kind is shown far below for the
+      // compile; the templates go back to the pools afterwards, nothing is disposed (nor built later in a race)
+      prefillMissilePool(scene);
+      prefillBarrierPool(scene);
       for (const kind of ["missile", "tailgunner", "hornet", "dart"] as const) {
-        const m = buildMissileMeshes(scene, kind);
+        const m = acquireMissileMeshes(scene, kind);
         m.node.position.copyFrom(far);
+        temps.push({ dispose: () => releaseMissileMeshes(scene, m) });
+      }
+      {
+        const holder = new TransformNode("warmBarrier", scene);
+        holder.position.copyFrom(far);
+        const visual = buildBarrierMesh(scene, holder);
         temps.push({
           dispose: () => {
-            for (const mesh of m.meshes) mesh.dispose();
-            for (const mat of m.mats) mat.dispose();
-            m.node.dispose();
+            visual.dispose();
+            holder.dispose();
           },
         });
+      }
+      // particles: one system of every pooled spec (the very ones the race reuses), the thin-instance pools with one
+      // instance (THIN_INSTANCES is a shader define that exists only while the instance count is above 0), and on a frozen
+      // map one hole in each visual phase; endWarm() (in `finally`) puts all of it back
+      if (this.particles) this.particles.warmAll(far);
+      this.gunFx?.warm(far);
+      this.iceFx?.warm(this.tickCount);
+      if (this.particles) {
+        await yieldToMain();
+        if (this.disposed) return;
+        this.particles.prefillTrails(far);
       }
       if (this.hazardFx) {
         const fx = this.hazardFx;
@@ -718,6 +741,13 @@ export class RaceSession implements GameContext {
         } catch {
           /* disposed with the scene */
         }
+      }
+      try {
+        this.particles?.endWarm();
+        this.gunFx?.endWarm();
+        this.iceFx?.endWarm();
+      } catch {
+        /* disposed with the scene */
       }
       P?.end("warmup");
     }
@@ -2189,13 +2219,46 @@ export class RaceSession implements GameContext {
 
   /** Offline: the ground hazards' visuals (a barrier carries its own mesh) and the minimap marks. */
   private offlineHazards(dt: number): void {
+    // the records are reused frame to frame (the lists change rarely): nothing is allocated in steady state
     const marks = this.hazardMarks;
-    marks.length = 0;
-    for (const h of this.hazards.list) marks.push({ x: h.x, z: h.z, k: h.kind });
-    for (const b of this.barriers) marks.push({ x: b.position.x, z: b.position.z, k: "barrier" });
+    let n = 0;
+    for (const h of this.hazards.list) {
+      const m = marks[n];
+      if (m) {
+        m.x = h.x;
+        m.z = h.z;
+        m.k = h.kind;
+      } else marks.push({ x: h.x, z: h.z, k: h.kind });
+      n++;
+    }
+    for (const b of this.barriers) {
+      const m = marks[n];
+      if (m) {
+        m.x = b.position.x;
+        m.z = b.position.z;
+        m.k = "barrier";
+      } else marks.push({ x: b.position.x, z: b.position.z, k: "barrier" });
+      n++;
+    }
+    marks.length = n;
     if (!this.hazardFx) return;
-    const views: HazardView[] = [];
-    for (const h of this.hazards.list) views.push({ id: h.id, k: h.kind, x: h.x, y: h.y, z: h.z, yaw: h.yaw, ttl: h.ttl, age: h.age });
+    const views = this.hazardViews;
+    let v = 0;
+    for (const h of this.hazards.list) {
+      const w = views[v];
+      if (w) {
+        w.id = h.id;
+        w.k = h.kind;
+        w.x = h.x;
+        w.y = h.y;
+        w.z = h.z;
+        w.yaw = h.yaw;
+        w.ttl = h.ttl;
+        w.age = h.age;
+      } else views.push({ id: h.id, k: h.kind, x: h.x, y: h.y, z: h.z, yaw: h.yaw, ttl: h.ttl, age: h.age });
+      v++;
+    }
+    views.length = v;
     this.hazardFx.sync(views, dt);
   }
 

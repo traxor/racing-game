@@ -22,6 +22,8 @@ class Pool {
   readonly mesh: Mesh;
   private readonly mats: Float32Array;
   private count = 0;
+  /** Entries uploaded last time: an empty pool that was empty before needs no upload. */
+  private lastCount = 0;
 
   constructor(
     scene: Scene,
@@ -37,6 +39,8 @@ class Pool {
     this.mesh.alwaysSelectAsActiveMesh = true; // thin-instance bounds are the base box only
     this.mesh.thinInstanceSetBuffer("matrix", this.mats, 16, false);
     this.mesh.thinInstanceCount = 0;
+    // with no thin instance Babylon would draw the base box once at the origin: show the mesh only while it has entries
+    this.mesh.isVisible = false;
   }
 
   begin(): void {
@@ -95,8 +99,19 @@ class Pool {
   }
 
   end(): void {
-    this.mesh.thinInstanceCount = this.count;
+    const n = this.count;
+    if (n === 0 && this.lastCount === 0) return; // nothing was drawn and nothing is: no upload
+    this.lastCount = n;
+    this.mesh.thinInstanceCount = n;
+    this.mesh.isVisible = n > 0;
     this.mesh.thinInstanceBufferUpdated("matrix");
+  }
+
+  /** Warm-up: one entry parked at `at`, so the mesh's material compiles its THIN_INSTANCES variant (it depends on the instance count being above 0). */
+  warm(at: Vector3): void {
+    this.begin();
+    this.push(at.x, at.y, at.z, 1);
+    this.end();
   }
 }
 
@@ -146,6 +161,21 @@ export class GunFx {
     this.tracerPool = new Pool(scene, "gunTracers", TRACERS, { w: 0.1, h: 0.1, d: 1 }, mk("gunTracerMat", new Color3(2.2, 1.5, 0.5)));
     this.sparkPool = new Pool(scene, "gunSparks", SPARKS, { w: 0.12, h: 0.12, d: 0.12 }, mk("gunSparkMat", new Color3(1.8, 1.2, 0.5)));
     this.dustPool = new Pool(scene, "gunDust", DUST, { w: 0.5, h: 0.5, d: 0.5 }, mk("gunDustMat", new Color3(0.55, 0.5, 0.42), 0.4));
+  }
+
+  /** Warm-up: parks one instance of every pool far below the world (the thin-instance shader variants compile with a count above 0). */
+  warm(at: Vector3): void {
+    this.tracerPool.warm(at);
+    this.sparkPool.warm(at);
+    this.dustPool.warm(at);
+  }
+
+  /** Warm-up over: the pools are empty again (and hidden). */
+  endWarm(): void {
+    for (const p of [this.tracerPool, this.sparkPool, this.dustPool]) {
+      p.begin();
+      p.end();
+    }
   }
 
   /** Cheap deterministic-free jitter (presentation only; never touches the sim RNG). */

@@ -27,46 +27,122 @@ export function projectileLook(kind: string): (typeof PROJECTILE_LOOKS)[Projecti
 export interface MissileMeshes {
   node: TransformNode;
   meshes: Mesh[];
-  mats: StandardMaterial[];
   /** The glowing nozzle: the particle trail attaches here. */
   exhaust: Mesh;
+  /** Pool bookkeeping (see acquireMissileMeshes). */
+  readonly kind: ProjectileKind;
+  readonly quat: Quaternion;
 }
 
-/** Builds the missile meshes under a fresh TransformNode (not yet positioned), sized and tinted for `kind`. */
-export function buildMissileMeshes(scene: Scene, kind: string = "missile"): MissileMeshes {
-  const look = projectileLook(kind);
+interface KindPool {
+  body: StandardMaterial;
+  glow: StandardMaterial;
+  free: MissileMeshes[];
+}
+
+/** Per scene and kind: the shared materials and the parked visuals. Nothing is built or disposed during a race once a visual
+ *  of the kind exists (warm-up fills it, see prefillMissilePool); everything goes with the scene. */
+const POOLS = new WeakMap<Scene, Map<ProjectileKind, KindPool>>();
+
+/** How many visuals of each kind warm-up builds ahead. */
+const PREFILL: Record<ProjectileKind, number> = { missile: 4, tailgunner: 2, hornet: 8, dart: 6 };
+
+function normKind(kind: string): ProjectileKind {
+  return kind in PROJECTILE_LOOKS ? (kind as ProjectileKind) : "missile";
+}
+
+function kindPool(scene: Scene, kind: ProjectileKind): KindPool {
+  let pools = POOLS.get(scene);
+  if (!pools) {
+    pools = new Map();
+    POOLS.set(scene, pools);
+    scene.onDisposeObservable.addOnce(() => POOLS.delete(scene));
+  }
+  let pool = pools.get(kind);
+  if (!pool) {
+    const look = PROJECTILE_LOOKS[kind];
+    const body = new StandardMaterial("missileBody", scene);
+    body.diffuseColor = new Color3(...look.body);
+    body.specularColor = new Color3(0.4, 0.4, 0.4);
+    const glow = new StandardMaterial("missileGlow", scene);
+    glow.diffuseColor = Color3.Black();
+    glow.emissiveColor = new Color3(...look.glow);
+    pool = { body, glow, free: [] };
+    pools.set(kind, pool);
+  }
+  return pool;
+}
+
+/** Builds the missile meshes under a fresh TransformNode (not yet positioned), sized for `kind`, with the kind's shared materials. */
+function buildMissileMeshes(scene: Scene, kind: ProjectileKind, pool: KindPool): MissileMeshes {
+  const look = PROJECTILE_LOOKS[kind];
   const node = new TransformNode("missile", scene);
   node.scaling.setAll(look.scale);
-  const body = new StandardMaterial("missileBody", scene);
-  body.diffuseColor = new Color3(...look.body);
-  body.specularColor = new Color3(0.4, 0.4, 0.4);
-  const glow = new StandardMaterial("missileGlow", scene);
-  glow.diffuseColor = Color3.Black();
-  glow.emissiveColor = new Color3(...look.glow);
-
   const tube = MeshBuilder.CreateCylinder("missileTube", { height: 1.5, diameter: 0.28, tessellation: 12 }, scene);
   tube.rotation.x = Math.PI / 2;
-  tube.material = body;
+  tube.material = pool.body;
   const nose = MeshBuilder.CreateCylinder("missileNose", { height: 0.5, diameterTop: 0, diameterBottom: 0.28, tessellation: 12 }, scene);
   nose.rotation.x = Math.PI / 2;
   nose.position.z = 1.0;
-  nose.material = body;
+  nose.material = pool.body;
   const exhaust = MeshBuilder.CreateCylinder("missileExhaust", { height: 0.25, diameterTop: 0.1, diameterBottom: 0.24, tessellation: 10 }, scene);
   exhaust.rotation.x = -Math.PI / 2;
   exhaust.position.z = -0.85;
-  exhaust.material = glow;
+  exhaust.material = pool.glow;
   const meshes = [tube, nose, exhaust];
   for (const m of meshes) {
     m.parent = node;
     m.isPickable = false;
   }
-  return { node, meshes, mats: [body, glow], exhaust };
+  return { node, meshes, exhaust, kind, quat: new Quaternion() };
+}
+
+/**
+ * A missile visual of `kind` (unknown kinds look like the Seeker): a parked one from the scene's pool, or a new one.
+ * Enabled, with its rotation reset: `quaternion` true for visuals posed by a quaternion (replicas), false for the
+ * sim's yaw / pitch posing. Give it back with releaseMissileMeshes.
+ */
+export function acquireMissileMeshes(scene: Scene, kind: string = "missile", quaternion = false): MissileMeshes {
+  const k = normKind(kind);
+  const pool = kindPool(scene, k);
+  const m = pool.free.pop() ?? buildMissileMeshes(scene, k, pool);
+  const n = m.node;
+  if (quaternion) {
+    m.quat.set(0, 0, 0, 1);
+    n.rotationQuaternion = m.quat;
+  } else {
+    n.rotationQuaternion = null;
+  }
+  n.rotation.set(0, 0, 0);
+  n.setEnabled(true);
+  return m;
+}
+
+/** Parks a visual in its scene's pool (disabled). */
+export function releaseMissileMeshes(scene: Scene, m: MissileMeshes): void {
+  m.node.setEnabled(false);
+  kindPool(scene, m.kind).free.push(m);
+}
+
+/** Warm-up: builds the parked visuals (and the shared materials) of every kind ahead, so launches during a race build nothing. */
+export function prefillMissilePool(scene: Scene): void {
+  for (const kind of Object.keys(PREFILL) as ProjectileKind[]) {
+    const pool = kindPool(scene, kind);
+    while (pool.free.length < PREFILL[kind]) {
+      const m = buildMissileMeshes(scene, kind, pool);
+      m.node.setEnabled(false);
+      pool.free.push(m);
+    }
+  }
 }
 
 /** A missile shown from snapshot poses only (no flight, no hits). */
 export class MissileVisual {
   private readonly parts: MissileMeshes;
+  private readonly scene: Scene;
   private trail: { stop(): void } | null;
+  /** Until the trail has started (first pose). */
+  private particles: Particles | null;
   private disposed = false;
 
   /** Where it was last shown (the incoming-missile warning reads it) and whom it homes on (racer index, -1 = nobody). */
@@ -77,9 +153,10 @@ export class MissileVisual {
 
   constructor(scene: Scene, particles: Particles | null, kind: string = "missile") {
     this.kind = kind;
-    this.parts = buildMissileMeshes(scene, kind);
-    this.parts.node.rotationQuaternion = new Quaternion();
-    this.trail = particles?.missileTrail(this.parts.exhaust, projectileLook(kind).trail) ?? null;
+    this.scene = scene;
+    this.parts = acquireMissileMeshes(scene, kind, true);
+    this.particles = particles;
+    this.trail = null; // started by the first setPose: the trail reads the nozzle's world position, which a pooled visual only has once posed
   }
 
   setPose(p: readonly [number, number, number], q: readonly [number, number, number, number]): void {
@@ -89,6 +166,10 @@ export class MissileVisual {
     this.position.z = p[2];
     n.position.set(p[0], p[1], p[2]);
     n.rotationQuaternion!.set(q[0], q[1], q[2], q[3]);
+    if (this.particles) {
+      this.trail = this.particles.missileTrail(this.parts.exhaust, projectileLook(this.kind).trail);
+      this.particles = null;
+    }
   }
 
   dispose(): void {
@@ -96,8 +177,8 @@ export class MissileVisual {
     this.disposed = true;
     this.trail?.stop();
     this.trail = null;
-    for (const m of this.parts.meshes) m.dispose();
-    for (const m of this.parts.mats) m.dispose();
-    this.parts.node.dispose();
+    this.particles = null;
+    releaseMissileMeshes(this.scene, this.parts);
   }
 }
+

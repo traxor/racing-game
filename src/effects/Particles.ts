@@ -22,6 +22,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Color4 } from "@babylonjs/core/Maths/math.color";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { GPUParticleSystem } from "@babylonjs/core/Particles/gpuParticleSystem";
+import type { BoxParticleEmitter } from "@babylonjs/core/Particles/EmitterTypes/boxParticleEmitter";
 import type { IParticleSystem } from "@babylonjs/core/Particles/IParticleSystem";
 import { Light } from "@babylonjs/core/Lights/light";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -36,6 +37,7 @@ import { TUNING } from "../config/tuning";
 import { exhaustAnchor } from "../vehicle/carBody/profiles";
 import { PART_ENGINE } from "../vehicle/Damage";
 import type { Car } from "../vehicle/Car";
+import { PROJECTILE_LOOKS } from "../weapons/MissileVisual";
 
 type GradientStop = [t: number, color: [number, number, number, number]];
 
@@ -64,8 +66,20 @@ interface Spec {
   local?: boolean;
 }
 
+/** A pooled one-shot kind: one spec, built into systems that are reused (finished systems are parked out of the scene). */
+interface Kind {
+  spec: Spec;
+  free: OneShot[];
+}
+
+/** A pooled burst system. The record is reused together with its system: no allocation per burst. */
 interface OneShot {
-  systems: IParticleSystem[];
+  kind: Kind;
+  ps: IParticleSystem;
+  /** The system's emitter (a Vector3 owned by this record, moved on every use). */
+  at: Vector3;
+  /** The box emitter (it owns copies of the spec vectors; direction and extents are set per use); null for sphere emitters. */
+  box: BoxParticleEmitter | null;
   /** Seconds to keep emitting once ready. */
   emitFor: number;
   /** Seconds the last particle lives after emission stops. */
@@ -75,8 +89,6 @@ interface OneShot {
   stopAt: number;
   disposeAt: number;
   stopped: boolean;
-  /** Prewarm systems emit nothing; they only exist to compile shaders. */
-  prewarm?: boolean;
 }
 
 interface Tracked {
@@ -106,17 +118,41 @@ interface CarFx {
   sprayAt: number;
 }
 
+/** Missile trail systems of one scale (their capacity depends on it); finished trails are parked here. */
+interface TrailKind {
+  scale: number;
+  flame: Kind;
+  smoke: Kind;
+  free: Trail[];
+}
+
 interface Trail {
+  kind: TrailKind;
   systems: IParticleSystem[];
-  emitter: AbstractMesh;
+  /** Emit rate of each system while the trail is live (parked and warm-up trails emit nothing). */
+  rates: number[];
+  emitter: AbstractMesh | null;
   /** Our own emitter that follows `emitter`. Babylon disposes (WITH textures) every particle
    *  system whose emitter mesh is disposed, which would destroy our shared textures. */
   proxy: Mesh;
   stopped: boolean;
   disposeAt: number;
+  /** The handle given to the owner (one per record). */
+  handle: { stop(): void };
 }
 
+/** Trail records built ahead (warm-up) per projectile kind's trail scale, so a launch finds one ready. */
+const TRAIL_PREFILL: Record<string, number> = { missile: 2, tailgunner: 1, hornet: 6, dart: 3 };
+
 const TMP_UP = new Vector3(0, 1, 0);
+const AWAY = new Vector3(0, -500, 0);
+/** The deploy puff tints RaceSession passes (oil, mine, the rest): their kinds are built up front. */
+const DEPLOY_TINTS: [number, number, number][] = [
+  [0.05, 0.05, 0.06],
+  [0.35, 0.33, 0.25],
+  [0.5, 0.46, 0.4],
+];
+const DEFAULT_TINT: [number, number, number] = [0.5, 0.45, 0.4];
 
 export class Particles {
   private readonly scene: Scene;
@@ -130,8 +166,34 @@ export class Particles {
   private readonly spark: Texture;
 
   private readonly cars: CarFx[] = [];
+  /** Bursts and trails in flight (their records return to the pools when they finish). */
   private readonly oneShots: OneShot[] = [];
   private readonly trails: Trail[] = [];
+
+  // pools: see initKinds
+  private readonly kinds: Kind[] = [];
+  private readonly trailKinds: TrailKind[] = [];
+  private readonly puffKinds = new Map<number, Kind>();
+  private readonly kExplosion: { kind: Kind; count: number }[] = [];
+  private kPickup!: Kind;
+  private kRepair!: Kind;
+  private kImpact!: Kind;
+  private kSplash!: Kind;
+  private kFlareSparks!: Kind;
+  private kFlareGlow!: Kind;
+  private kPunctureSparks!: Kind;
+  private kPunctureHiss!: Kind;
+  private kShieldChips!: Kind;
+  private kShieldSparks!: Kind;
+  private kShieldFlash!: Kind;
+  private kIceShards!: Kind;
+  private kIceMist!: Kind;
+  private readonly warmShots: OneShot[] = [];
+  private readonly warmTrails: Trail[] = [];
+  /** this.time at which a warm-up started by setGpu parks its systems (-1: none pending). */
+  private warmEndAt = -1;
+  private readonly tmpV = new Vector3();
+  private readonly tmpP = new Vector3();
 
   private multiRenderObserver: Observer<Scene> | null = null;
 
@@ -163,7 +225,7 @@ export class Particles {
     this.light.range = 42;
     this.light.intensity = 0;
 
-    this.prewarm();
+    this.initKinds();
   }
 
   /**
@@ -188,24 +250,425 @@ export class Particles {
   }
 
   /**
-   * Shader effects compile on first use, which takes several frames (longer on WebGPU), so the
-   * first explosion / flame would otherwise appear late or not at all. Build every one-shot preset
-   * once, far below the world, and let it compile; it disposes itself shortly after.
+   * Builds the one-shot kinds (the pooled specs; no system yet) once. Every burst afterwards takes a system of its kind
+   * from the pool (building one only when the pool is empty) and sets just the per-use numbers, so nothing is built or
+   * disposed per call. Shader effects compile on a system's first render: `warmAll` starts one of each kind at load.
    */
-  private prewarm(): void {
-    const specs: Spec[] = [
-      ...this.explosionSpecs().map(([sp]) => sp),
-      this.pickupSpec(),
-      this.repairSpec(),
-      this.sparkSpec(TMP_UP),
-      this.splashSpec(1),
-    ];
-    const away = new Vector3(0, -500, 0);
-    for (const spec of specs) {
-      const ps = this.build({ ...spec, emitRate: 0 }, away.clone());
-      ps.start();
-      this.oneShots.push({ systems: [ps], emitFor: 0.1, life: 0, born: this.time, stopAt: -1, disposeAt: 0, stopped: false, prewarm: true });
+  private initKinds(): void {
+    const blob = this.blob;
+    const smoke = this.smoke;
+    const spark = this.spark;
+    const z = Vector3.Zero();
+    for (const [spec, count] of this.explosionSpecs()) this.kExplosion.push({ kind: this.mkKind(spec), count });
+    this.kPickup = this.mkKind(this.pickupSpec());
+    this.kRepair = this.mkKind(this.repairSpec());
+    this.kImpact = this.mkKind(this.sparkSpec(TMP_UP));
+    this.kSplash = this.mkKind(this.splashSpec(1));
+    this.kFlareSparks = this.mkKind({
+      name: "flareSparks",
+      texture: spark,
+      capacity: 80,
+      emitRate: 0,
+      life: [0.6, 1.2],
+      size: [0.25, 0.55],
+      power: [5, 13],
+      additive: true,
+      gravity: new Vector3(0, -2.5, 0),
+      dir1: z,
+      dir2: z,
+      colors: [
+        [0, [1, 1, 0.9, 1]],
+        [0.35, [1, 0.8, 0.35, 1]],
+        [1, [1, 0.35, 0.05, 0]],
+      ],
+      velocityGradient: [
+        [0, 1],
+        [1, 0.25],
+      ],
+    });
+    this.kFlareGlow = this.mkKind({
+      name: "flareGlow",
+      texture: blob,
+      capacity: 12,
+      emitRate: 0,
+      life: [0.25, 0.5],
+      size: [1.6, 2.6],
+      power: [0.5, 2],
+      additive: true,
+      dir1: z,
+      dir2: z,
+      colors: [
+        [0, [1, 0.95, 0.8, 0.9]],
+        [1, [1, 0.5, 0.15, 0]],
+      ],
+    });
+    this.kPunctureSparks = this.mkKind({
+      name: "punctureSparks",
+      texture: spark,
+      capacity: 24,
+      emitRate: 0,
+      life: [0.25, 0.6],
+      size: [0.1, 0.25],
+      power: [3, 8],
+      additive: true,
+      gravity: new Vector3(0, -8, 0),
+      dir1: new Vector3(-1, 0.5, -1),
+      dir2: new Vector3(1, 1.4, 1),
+      colors: [
+        [0, [1, 0.9, 0.6, 1]],
+        [0.5, [1, 0.55, 0.15, 1]],
+        [1, [0.4, 0.1, 0.02, 0]],
+      ],
+    });
+    this.kPunctureHiss = this.mkKind({
+      name: "punctureHiss",
+      texture: smoke,
+      capacity: 16,
+      emitRate: 0,
+      life: [0.4, 0.9],
+      size: [0.3, 0.8],
+      power: [0.5, 2],
+      additive: false,
+      dir1: new Vector3(-0.6, 0.3, -0.6),
+      dir2: new Vector3(0.6, 0.9, 0.6),
+      colors: [
+        [0, [0.12, 0.12, 0.12, 0.7]],
+        [1, [0.2, 0.2, 0.2, 0]],
+      ],
+    });
+    this.kShieldChips = this.mkKind({
+      name: "shieldChips",
+      texture: spark,
+      capacity: 40,
+      emitRate: 0,
+      life: [0.5, 1.1],
+      size: [0.12, 0.3],
+      power: [3, 9],
+      additive: false,
+      gravity: new Vector3(0, -9, 0),
+      dir1: z,
+      dir2: z,
+      colors: [
+        [0, [0.75, 0.78, 0.82, 1]],
+        [0.7, [0.3, 0.32, 0.35, 1]],
+        [1, [0.15, 0.15, 0.16, 0]],
+      ],
+    });
+    this.kShieldSparks = this.mkKind({
+      name: "shieldSparks",
+      texture: spark,
+      capacity: 40,
+      emitRate: 0,
+      life: [0.3, 0.7],
+      size: [0.15, 0.35],
+      power: [5, 12],
+      additive: true,
+      gravity: new Vector3(0, -3, 0),
+      dir1: z,
+      dir2: z,
+      colors: [
+        [0, [0.8, 1, 1, 1]],
+        [0.4, [0.4, 0.8, 1, 1]],
+        [1, [0.1, 0.4, 1, 0]],
+      ],
+    });
+    this.kShieldFlash = this.mkKind({
+      name: "shieldFlash",
+      texture: blob,
+      capacity: 8,
+      emitRate: 0,
+      life: [0.12, 0.25],
+      size: [1.2, 2],
+      power: [0.2, 1],
+      additive: true,
+      dir1: z,
+      dir2: z,
+      colors: [
+        [0, [0.7, 0.95, 1, 0.9]],
+        [1, [0.2, 0.5, 1, 0]],
+      ],
+    });
+    this.kIceShards = this.mkKind({
+      name: "iceShards",
+      texture: spark,
+      capacity: 60,
+      emitRate: 0,
+      life: [0.5, 1.1],
+      size: [0.1, 0.28],
+      power: [3, 8],
+      additive: false,
+      gravity: new Vector3(0, -9, 0),
+      dir1: new Vector3(-1, 1.2, -1),
+      dir2: new Vector3(1, 2.6, 1),
+      box: [new Vector3(-0.6, 0, -0.6), new Vector3(0.6, 0.1, 0.6)],
+      colors: [
+        [0, [0.8, 0.92, 1, 1]],
+        [1, [0.7, 0.85, 0.95, 0]],
+      ],
+    });
+    this.kIceMist = this.mkKind({
+      name: "iceMist",
+      texture: smoke,
+      capacity: 30,
+      emitRate: 0,
+      life: [1.2, 2.2],
+      size: [1.2, 2.4],
+      power: [0.6, 1.8],
+      additive: false,
+      gravity: new Vector3(0, 0.15, 0),
+      dir1: new Vector3(-1, 0.1, -1),
+      dir2: new Vector3(1, 0.5, 1),
+      box: [new Vector3(-0.7, 0, -0.7), new Vector3(0.7, 0.2, 0.7)],
+      colors: [
+        [0, [0.82, 0.9, 0.96, 0.5]],
+        [1, [0.82, 0.9, 0.96, 0]],
+      ],
+      sizeGradient: [
+        [0, 0.7],
+        [1, 1.8],
+      ],
+    });
+    // deploy puffs: one kind per tint (the colour gradient is baked into a system); RaceSession's tints
+    for (const t of DEPLOY_TINTS) this.puffKind(t[0], t[1], t[2]);
+    for (const look of Object.values(PROJECTILE_LOOKS)) this.trailKind(look.trail);
+  }
+
+  private mkKind(spec: Spec): Kind {
+    const kind: Kind = { spec, free: [] };
+    this.kinds.push(kind);
+    return kind;
+  }
+
+  /** The deploy-puff kind for a tint (linear rgb), made on first use. */
+  private puffKind(r: number, g: number, b: number): Kind {
+    const key = ((r * 255) | 0) * 65536 + ((g * 255) | 0) * 256 + ((b * 255) | 0);
+    let kind = this.puffKinds.get(key);
+    if (!kind) {
+      kind = this.mkKind({
+        name: "deployPuff",
+        texture: this.smoke,
+        capacity: 30,
+        emitRate: 0,
+        life: [0.5, 1.0],
+        size: [0.5, 1.2],
+        power: [1.5, 4],
+        additive: false,
+        gravity: new Vector3(0, 0.4, 0),
+        dir1: new Vector3(-1, 0.2, -1),
+        dir2: new Vector3(1, 0.7, 1),
+        colors: [
+          [0, [r, g, b, 0.6]],
+          [1, [r, g, b, 0]],
+        ],
+      });
+      this.puffKinds.set(key, kind);
     }
+    return kind;
+  }
+
+  /** The trail kind (flame + smoke specs) of a trail scale, made on first use. */
+  private trailKind(scale: number): TrailKind {
+    for (const k of this.trailKinds) if (k.scale === scale) return k;
+    const sz = 0.4 + 0.6 * scale;
+    const flame: Kind = {
+      free: [],
+      spec: {
+        name: "missileFlame",
+        texture: this.blob,
+        capacity: Math.max(16, Math.round(120 * scale)),
+        emitRate: 220 * scale,
+        life: [0.08, 0.16],
+        size: [0.5 * sz, 0.75 * sz],
+        power: [0.2, 1],
+        additive: true,
+        dir1: new Vector3(-0.1, -0.1, -0.1),
+        dir2: new Vector3(0.1, 0.1, 0.1),
+        colors: [
+          [0, [1, 0.95, 0.75, 1]],
+          [0.5, [1, 0.5, 0.12, 0.8]],
+          [1, [0.6, 0.1, 0.02, 0]],
+        ],
+        sizeGradient: [
+          [0, 1],
+          [1, 0.2],
+        ],
+      },
+    };
+    const smoke: Kind = {
+      free: [],
+      spec: {
+        name: "missileSmoke",
+        texture: this.smoke,
+        capacity: Math.max(24, Math.round(280 * scale)),
+        emitRate: 160 * scale,
+        life: [0.7, 1.2],
+        size: [0.35 * sz, 0.55 * sz],
+        power: [0.2, 0.9],
+        additive: false,
+        gravity: new Vector3(0, 0.5, 0),
+        dir1: new Vector3(-0.3, -0.1, -0.3),
+        dir2: new Vector3(0.3, 0.4, 0.3),
+        colors: [
+          [0, [0.85, 0.85, 0.85, 0.0]],
+          [0.1, [0.8, 0.8, 0.8, 0.4]],
+          [1, [0.6, 0.6, 0.62, 0]],
+        ],
+        sizeGradient: [
+          [0, 0.7],
+          [1, 3],
+        ],
+        angularSpeed: [-1, 1],
+        initialRotation: [0, 6.28],
+      },
+    };
+    const kind: TrailKind = { scale, flame, smoke, free: [] };
+    this.trailKinds.push(kind);
+    return kind;
+  }
+
+  // ------------------------------------------------------------------ pooling
+
+  /** A system of `kind` ready for one burst: from the pool (put back into the scene) or newly built. Not started. */
+  private take(kind: Kind): OneShot {
+    const o = kind.free.pop();
+    if (o) {
+      this.scene.addParticleSystem(o.ps);
+      const spec = kind.spec;
+      o.ps.minSize = spec.size[0];
+      o.ps.maxSize = spec.size[1];
+      o.ps.minEmitPower = spec.power[0];
+      o.ps.maxEmitPower = spec.power[1];
+      return o;
+    }
+    const at = new Vector3(0, -500, 0);
+    const ps = this.build({ ...kind.spec, emitRate: 0 }, at);
+    const box = kind.spec.sphere ? null : (ps.particleEmitterType as BoxParticleEmitter);
+    return { kind, ps, at, box, emitFor: 0, life: kind.spec.life[1], born: 0, stopAt: -1, disposeAt: 0, stopped: true };
+  }
+
+  /** Starts a burst of `count` particles from the taken system (its `at` and per-use numbers are already set). */
+  private fire(o: OneShot, count: number): void {
+    const ps = o.ps;
+    if (ps instanceof ParticleSystem) {
+      ps.manualEmitCount = count; // all at once
+      o.emitFor = 0.05;
+    } else {
+      o.emitFor = 0.08; // GPU: emit at count / emitFor per second for a short window
+      ps.emitRate = count / o.emitFor;
+    }
+    ps.start();
+    o.life = o.kind.spec.life[1];
+    o.born = this.time;
+    o.stopAt = -1;
+    o.disposeAt = 0;
+    o.stopped = false;
+    this.oneShots.push(o);
+  }
+
+  /** Takes a finished (stopped, every particle dead) burst system out of the scene and back into its pool. */
+  private park(o: OneShot): void {
+    const ps = o.ps;
+    ps.stop();
+    ps.emitRate = 0;
+    if (ps instanceof ParticleSystem) ps.manualEmitCount = -1;
+    this.scene.removeParticleSystem(ps);
+    o.kind.free.push(o);
+  }
+
+  /** The scratch point `position` + (0, dy, 0): callers' vectors are never kept. */
+  private scratchAt(position: Vector3, dy = 0): Vector3 {
+    return this.tmpP.copyFrom(position).addInPlaceFromFloats(0, dy, 0);
+  }
+
+  // ------------------------------------------------------------------ warm-up
+
+  /**
+   * Warm-up (RaceSession.warmUp, browser): starts one system of every pooled spec (each burst kind and each trail scale)
+   * at `pos`, far below the world, emitting a few particles so the update and render shaders (and WebGPU pipelines)
+   * compile now. They are the very systems the race reuses: `endWarm()` parks them in their pools. Builds synchronously
+   * (about 25 systems): `prefillTrails` adds the extra trail records after a yield.
+   */
+  warmAll(pos: Vector3): void {
+    for (const kind of this.kinds) {
+      const o = this.take(kind);
+      o.at.copyFrom(pos);
+      const ps = o.ps;
+      if (ps instanceof ParticleSystem) ps.manualEmitCount = 1;
+      else ps.emitRate = 600;
+      ps.start();
+      this.warmShots.push(o);
+    }
+    for (const tk of this.trailKinds) this.warmTrail(tk, pos);
+  }
+
+  /** Warm-up, after `warmAll`: builds the extra trail records a volley uses (see TRAIL_PREFILL) and starts them too. */
+  prefillTrails(pos: Vector3): void {
+    for (const kind of Object.keys(TRAIL_PREFILL)) {
+      const tk = this.trailKind(PROJECTILE_LOOKS[kind as keyof typeof PROJECTILE_LOOKS].trail);
+      let have = tk.free.length;
+      for (const t of this.warmTrails) if (t.kind === tk) have++;
+      for (let i = have; i < TRAIL_PREFILL[kind]!; i++) this.warmTrail(tk, pos);
+    }
+  }
+
+  private warmTrail(tk: TrailKind, pos: Vector3): void {
+    const t = this.takeTrail(tk);
+    t.proxy.position.copyFrom(pos);
+    t.proxy.computeWorldMatrix(true);
+    for (const s of t.systems) {
+      if (s instanceof ParticleSystem) s.manualEmitCount = 1;
+      else s.emitRate = 600;
+      s.start();
+    }
+    this.warmTrails.push(t);
+  }
+
+  /** Warm-up over: stops the warm-up systems and parks them in their pools (their few particles are far below the world). */
+  endWarm(): void {
+    for (const o of this.warmShots) this.park(o);
+    this.warmShots.length = 0;
+    for (const t of this.warmTrails) this.parkTrail(t);
+    this.warmTrails.length = 0;
+    this.warmEndAt = -1;
+  }
+
+  private takeTrail(tk: TrailKind): Trail {
+    const t = tk.free.pop();
+    if (t) {
+      for (const s of t.systems) this.scene.addParticleSystem(s);
+      t.stopped = false;
+      return t;
+    }
+    const proxy = new Mesh("missileTrailEmitter", this.scene);
+    proxy.isPickable = false;
+    const trail: Trail = {
+      kind: tk,
+      systems: [this.build(tk.flame.spec, proxy), this.build(tk.smoke.spec, proxy)],
+      rates: [tk.flame.spec.emitRate, tk.smoke.spec.emitRate],
+      emitter: null,
+      proxy,
+      stopped: false,
+      disposeAt: 0,
+      handle: { stop: () => this.stopTrail(trail) },
+    };
+    return trail;
+  }
+
+  private parkTrail(t: Trail): void {
+    for (const s of t.systems) {
+      s.stop();
+      s.emitRate = 0;
+      if (s instanceof ParticleSystem) s.manualEmitCount = -1;
+      this.scene.removeParticleSystem(s);
+    }
+    t.emitter = null;
+    t.stopped = true;
+    t.kind.free.push(t);
+  }
+
+  private disposeTrail(t: Trail): void {
+    for (const s of t.systems) s.dispose(false);
+    t.proxy.dispose();
   }
 
   // ------------------------------------------------------------------ public API
@@ -228,13 +691,25 @@ export class Particles {
     for (const fx of this.cars) {
       for (const t of [fx.exhaust, ...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam]) this.rebuild(t);
     }
-    for (const o of this.oneShots) for (const sys of o.systems) sys.dispose(false);
+    // pooled systems are of the old kind: drop them all (the pools refill lazily and by the warm-up below)
+    for (const o of this.oneShots) o.ps.dispose(false);
     this.oneShots.length = 0;
+    for (const o of this.warmShots) o.ps.dispose(false);
+    this.warmShots.length = 0;
+    for (const t of this.warmTrails) this.disposeTrail(t);
+    this.warmTrails.length = 0;
+    for (const k of this.kinds) {
+      for (const o of k.free) o.ps.dispose(false);
+      k.free.length = 0;
+    }
+    for (const tk of this.trailKinds) {
+      for (const t of tk.free) this.disposeTrail(t);
+      tk.free.length = 0;
+    }
     for (let i = this.trails.length - 1; i >= 0; i--) {
       const t = this.trails[i]!;
       if (t.stopped) {
-        for (const sys of t.systems) sys.dispose(false);
-        t.proxy.dispose();
+        this.disposeTrail(t);
         this.trails.splice(i, 1);
         continue;
       }
@@ -250,7 +725,9 @@ export class Particles {
         t.systems.push(ps);
       }
     }
-    this.prewarm();
+    // compile the new kind now (live settings change): started at once, parked a second later by update()
+    this.warmAll(AWAY);
+    this.warmEndAt = this.time + 1;
   }
 
   /** Replaces a tracked system by an equivalent one of the current kind (same spec, emitter, rate; started). */
@@ -615,10 +1092,10 @@ export class Particles {
       if (level !== undefined) {
         const ms = car.renderSpeedKmh / 3.6;
         if (inWater && !fx.wasInWater && ms > 6) {
-          this.splash(new Vector3(car.renderPosition.x, level, car.renderPosition.z), Math.min(ms / 25, 1.4), 40);
+          this.splash(this.tmpV.set(car.renderPosition.x, level, car.renderPosition.z), Math.min(ms / 25, 1.4), 40);
           fx.sprayAt = this.time;
         } else if (inWater && ms > 5 && this.time - fx.sprayAt > 0.12) {
-          this.splash(new Vector3(car.renderPosition.x, level, car.renderPosition.z), Math.min(ms / 40, 1), 8);
+          this.splash(this.tmpV.set(car.renderPosition.x, level, car.renderPosition.z), Math.min(ms / 40, 1), 8);
           fx.sprayAt = this.time;
         }
       }
@@ -634,13 +1111,15 @@ export class Particles {
       if (this.lightAge >= Particles.LIGHT_LIFE) this.light.intensity = 0;
     }
 
-    // one-shot cleanup
+    if (this.warmEndAt >= 0 && this.time >= this.warmEndAt) this.endWarm();
+
+    // one-shot cleanup: finished systems go back to their pools
     for (let i = this.oneShots.length - 1; i >= 0; i--) {
-      const o = this.oneShots[i];
+      const o = this.oneShots[i]!;
       // Do not start the emission clock until the effect has compiled: a stopped CPU system never
       // flushes manualEmitCount, and a GPU one would burn its emit window invisibly.
       if (o.stopAt < 0) {
-        if (o.systems.every((x) => x.isReady())) {
+        if (o.ps.isReady()) {
           o.stopAt = this.time + o.emitFor;
           o.disposeAt = o.stopAt + o.life + 0.5;
         } else if (this.time - o.born > 8) {
@@ -648,28 +1127,28 @@ export class Particles {
         } else continue;
       }
       if (!o.stopped && this.time >= o.stopAt) {
-        for (const s of o.systems) s.stop();
+        o.ps.stop();
         o.stopped = true;
       }
       if (this.time >= o.disposeAt) {
-        for (const s of o.systems) s.dispose(false);
+        this.park(o);
         this.oneShots.splice(i, 1);
       }
     }
 
-    // missile trails: stop if the emitter mesh is gone, dispose a bit after stopping
+    // missile trails: stop if the emitter is gone (disposed or its visual parked), park a bit after stopping
     for (let i = this.trails.length - 1; i >= 0; i--) {
-      const t = this.trails[i];
+      const t = this.trails[i]!;
       if (!t.stopped) {
-        if (t.emitter.isDisposed()) this.stopTrail(t);
+        const e = t.emitter!;
+        if (e.isDisposed() || !e.isEnabled()) this.stopTrail(t);
         else {
-          t.proxy.position.copyFrom(t.emitter.getAbsolutePosition());
+          t.proxy.position.copyFrom(e.getAbsolutePosition());
           t.proxy.computeWorldMatrix(true);
         }
       }
       if (t.stopped && this.time >= t.disposeAt) {
-        for (const s of t.systems) s.dispose(false);
-        t.proxy.dispose();
+        this.parkTrail(t);
         this.trails.splice(i, 1);
       }
     }
@@ -677,8 +1156,7 @@ export class Particles {
 
   /** An explosion; `scale` 1 = the Seeker's, smaller for darts and hornets (fewer, smaller, slower particles; weaker light). */
   explosion(position: Vector3, scale = 1): void {
-    const p = position.clone();
-    p.y += 0.4;
+    const p = this.scratchAt(position, 0.4);
 
     if (this.flashSink) {
       this.flashSink(p, scale);
@@ -689,146 +1167,53 @@ export class Particles {
       this.light.intensity = Particles.LIGHT_PEAK * Math.min(1, Math.max(0.15, scale));
     }
 
-    for (const [spec, count] of this.explosionSpecs()) {
-      if (scale >= 0.999) {
-        this.burst(spec, p, count);
-        continue;
+    const full = scale >= 0.999;
+    const size = 0.35 + 0.65 * scale;
+    const power = 0.45 + 0.55 * scale;
+    for (const e of this.kExplosion) {
+      const o = this.take(e.kind);
+      o.at.copyFrom(p);
+      if (!full) {
+        const sp = e.kind.spec;
+        o.ps.minSize = sp.size[0] * size;
+        o.ps.maxSize = sp.size[1] * size;
+        o.ps.minEmitPower = sp.power[0] * power;
+        o.ps.maxEmitPower = sp.power[1] * power;
       }
-      const size = 0.35 + 0.65 * scale;
-      const power = 0.45 + 0.55 * scale;
-      this.burst(
-        { ...spec, size: [spec.size[0] * size, spec.size[1] * size], power: [spec.power[0] * power, spec.power[1] * power] },
-        p,
-        Math.max(3, Math.round(count * scale)),
-      );
+      this.fire(o, full ? e.count : Math.max(3, Math.round(e.count * scale)));
     }
   }
 
   /** The flare burst behind a car: bright sparks thrown backward (`back` = unit direction away from the car's nose) and a short glow. */
   flareBurst(position: Vector3, back: Vector3): void {
-    const p = position.clone();
-    const dir1 = new Vector3(back.x * 1 - 0.5, 0.1, back.z * 1 - 0.5);
-    const dir2 = new Vector3(back.x * 1 + 0.5, 0.9, back.z * 1 + 0.5);
-    this.burst(
-      {
-        name: "flareSparks",
-        texture: this.spark,
-        capacity: 80,
-        emitRate: 0,
-        life: [0.6, 1.2],
-        size: [0.25, 0.55],
-        power: [5, 13],
-        additive: true,
-        gravity: new Vector3(0, -2.5, 0),
-        dir1,
-        dir2,
-        colors: [
-          [0, [1, 1, 0.9, 1]],
-          [0.35, [1, 0.8, 0.35, 1]],
-          [1, [1, 0.35, 0.05, 0]],
-        ],
-        velocityGradient: [
-          [0, 1],
-          [1, 0.25],
-        ],
-      },
-      p,
-      60,
-    );
-    this.burst(
-      {
-        name: "flareGlow",
-        texture: this.blob,
-        capacity: 12,
-        emitRate: 0,
-        life: [0.25, 0.5],
-        size: [1.6, 2.6],
-        power: [0.5, 2],
-        additive: true,
-        dir1,
-        dir2,
-        colors: [
-          [0, [1, 0.95, 0.8, 0.9]],
-          [1, [1, 0.5, 0.15, 0]],
-        ],
-      },
-      p,
-      6,
-    );
+    const sparks = this.take(this.kFlareSparks);
+    sparks.at.copyFrom(position);
+    sparks.box!.direction1.set(back.x * 1 - 0.5, 0.1, back.z * 1 - 0.5);
+    sparks.box!.direction2.set(back.x * 1 + 0.5, 0.9, back.z * 1 + 0.5);
+    this.fire(sparks, 60);
+    const glow = this.take(this.kFlareGlow);
+    glow.at.copyFrom(position);
+    glow.box!.direction1.copyFrom(sparks.box!.direction1);
+    glow.box!.direction2.copyFrom(sparks.box!.direction2);
+    this.fire(glow, 6);
   }
 
   /** A short dust puff where a deployable (oil, spikes, barrier, mine) lands; `tint` = the puff colour (linear rgb). */
-  deployPuff(position: Vector3, tint: [number, number, number] = [0.5, 0.45, 0.4]): void {
-    const p = position.clone();
-    p.y += 0.2;
-    this.burst(
-      {
-        name: "deployPuff",
-        texture: this.smoke,
-        capacity: 30,
-        emitRate: 0,
-        life: [0.5, 1.0],
-        size: [0.5, 1.2],
-        power: [1.5, 4],
-        additive: false,
-        gravity: new Vector3(0, 0.4, 0),
-        dir1: new Vector3(-1, 0.2, -1),
-        dir2: new Vector3(1, 0.7, 1),
-        colors: [
-          [0, [tint[0], tint[1], tint[2], 0.6]],
-          [1, [tint[0], tint[1], tint[2], 0]],
-        ],
-      },
-      p,
-      14,
-    );
+  deployPuff(position: Vector3, tint: [number, number, number] = DEFAULT_TINT): void {
+    const o = this.take(this.puffKind(tint[0], tint[1], tint[2]));
+    o.at.copyFrom(position);
+    o.at.y += 0.2;
+    this.fire(o, 14);
   }
 
   /** Sparks and a little rubber where a wheel hits a spike strip. */
   punctureBurst(position: Vector3): void {
-    const p = position.clone();
-    this.burst(
-      {
-        name: "punctureSparks",
-        texture: this.spark,
-        capacity: 24,
-        emitRate: 0,
-        life: [0.25, 0.6],
-        size: [0.1, 0.25],
-        power: [3, 8],
-        additive: true,
-        gravity: new Vector3(0, -8, 0),
-        dir1: new Vector3(-1, 0.5, -1),
-        dir2: new Vector3(1, 1.4, 1),
-        colors: [
-          [0, [1, 0.9, 0.6, 1]],
-          [0.5, [1, 0.55, 0.15, 1]],
-          [1, [0.4, 0.1, 0.02, 0]],
-        ],
-      },
-      p,
-      16,
-    );
-    this.burst(
-      {
-        name: "punctureHiss",
-        texture: this.smoke,
-        capacity: 16,
-        emitRate: 0,
-        life: [0.4, 0.9],
-        size: [0.3, 0.8],
-        power: [0.5, 2],
-        additive: false,
-        dir1: new Vector3(-0.6, 0.3, -0.6),
-        dir2: new Vector3(0.6, 0.9, 0.6),
-        colors: [
-          [0, [0.12, 0.12, 0.12, 0.7]],
-          [1, [0.2, 0.2, 0.2, 0]],
-        ],
-      },
-      p,
-      8,
-    );
+    const sparks = this.take(this.kPunctureSparks);
+    sparks.at.copyFrom(position);
+    this.fire(sparks, 16);
+    const hiss = this.take(this.kPunctureHiss);
+    hiss.at.copyFrom(position);
+    this.fire(hiss, 8);
   }
 
   /**
@@ -836,73 +1221,21 @@ export class Particles {
    * car, flat), cold sparks and a short cyan flash at the mount.
    */
   shieldBurst(position: Vector3, out: Vector3): void {
-    const p = position.clone();
-    const dir1 = new Vector3(out.x * 1 - 0.6, 0.2, out.z * 1 - 0.6);
-    const dir2 = new Vector3(out.x * 1 + 0.6, 1.1, out.z * 1 + 0.6);
-    this.burst(
-      {
-        name: "shieldChips",
-        texture: this.spark,
-        capacity: 40,
-        emitRate: 0,
-        life: [0.5, 1.1],
-        size: [0.12, 0.3],
-        power: [3, 9],
-        additive: false,
-        gravity: new Vector3(0, -9, 0),
-        dir1,
-        dir2,
-        colors: [
-          [0, [0.75, 0.78, 0.82, 1]],
-          [0.7, [0.3, 0.32, 0.35, 1]],
-          [1, [0.15, 0.15, 0.16, 0]],
-        ],
-      },
-      p,
-      22,
-    );
-    this.burst(
-      {
-        name: "shieldSparks",
-        texture: this.spark,
-        capacity: 40,
-        emitRate: 0,
-        life: [0.3, 0.7],
-        size: [0.15, 0.35],
-        power: [5, 12],
-        additive: true,
-        gravity: new Vector3(0, -3, 0),
-        dir1,
-        dir2,
-        colors: [
-          [0, [0.8, 1, 1, 1]],
-          [0.4, [0.4, 0.8, 1, 1]],
-          [1, [0.1, 0.4, 1, 0]],
-        ],
-      },
-      p,
-      18,
-    );
-    this.burst(
-      {
-        name: "shieldFlash",
-        texture: this.blob,
-        capacity: 8,
-        emitRate: 0,
-        life: [0.12, 0.25],
-        size: [1.2, 2],
-        power: [0.2, 1],
-        additive: true,
-        dir1,
-        dir2,
-        colors: [
-          [0, [0.7, 0.95, 1, 0.9]],
-          [1, [0.2, 0.5, 1, 0]],
-        ],
-      },
-      p,
-      4,
-    );
+    const chips = this.take(this.kShieldChips);
+    chips.at.copyFrom(position);
+    chips.box!.direction1.set(out.x * 1 - 0.6, 0.2, out.z * 1 - 0.6);
+    chips.box!.direction2.set(out.x * 1 + 0.6, 1.1, out.z * 1 + 0.6);
+    this.fire(chips, 22);
+    const sparks = this.take(this.kShieldSparks);
+    sparks.at.copyFrom(position);
+    sparks.box!.direction1.copyFrom(chips.box!.direction1);
+    sparks.box!.direction2.copyFrom(chips.box!.direction2);
+    this.fire(sparks, 18);
+    const flash = this.take(this.kShieldFlash);
+    flash.at.copyFrom(position);
+    flash.box!.direction1.copyFrom(chips.box!.direction1);
+    flash.box!.direction2.copyFrom(chips.box!.direction2);
+    this.fire(flash, 4);
   }
 
   private explosionSpecs(): [Spec, number][] {
@@ -1007,71 +1340,32 @@ export class Particles {
 
   /** A rocket trail on `emitter`; `scale` 1 = the Seeker's, less for darts and hornets (thinner, fewer particles). */
   missileTrail(emitter: AbstractMesh, scale = 1): { stop(): void } {
-    const proxy = new Mesh("missileTrailEmitter", this.scene);
-    proxy.isPickable = false;
-    proxy.position.copyFrom(emitter.getAbsolutePosition());
-    proxy.computeWorldMatrix(true);
-    const flameSpec: Spec = {
-        name: "missileFlame",
-        texture: this.blob,
-        capacity: Math.max(16, Math.round(120 * scale)),
-        emitRate: 220 * scale,
-        life: [0.08, 0.16],
-        size: [0.5 * (0.4 + 0.6 * scale), 0.75 * (0.4 + 0.6 * scale)],
-        power: [0.2, 1],
-        additive: true,
-        dir1: new Vector3(-0.1, -0.1, -0.1),
-        dir2: new Vector3(0.1, 0.1, 0.1),
-        colors: [
-          [0, [1, 0.95, 0.75, 1]],
-          [0.5, [1, 0.5, 0.12, 0.8]],
-          [1, [0.6, 0.1, 0.02, 0]],
-        ],
-        sizeGradient: [
-          [0, 1],
-          [1, 0.2],
-        ],
-    };
-    const smokeSpec: Spec = {
-        name: "missileSmoke",
-        texture: this.smoke,
-        capacity: Math.max(24, Math.round(280 * scale)),
-        emitRate: 160 * scale,
-        life: [0.7, 1.2],
-        size: [0.35 * (0.4 + 0.6 * scale), 0.55 * (0.4 + 0.6 * scale)],
-        power: [0.2, 0.9],
-        additive: false,
-        gravity: new Vector3(0, 0.5, 0),
-        dir1: new Vector3(-0.3, -0.1, -0.3),
-        dir2: new Vector3(0.3, 0.4, 0.3),
-        colors: [
-          [0, [0.85, 0.85, 0.85, 0.0]],
-          [0.1, [0.8, 0.8, 0.8, 0.4]],
-          [1, [0.6, 0.6, 0.62, 0]],
-        ],
-        sizeGradient: [
-          [0, 0.7],
-          [1, 3],
-        ],
-        angularSpeed: [-1, 1],
-        initialRotation: [0, 6.28],
-    };
-    const flame = this.build(flameSpec, proxy);
-    const smoke = this.build(smokeSpec, proxy);
-    flame.start();
-    smoke.start();
-    const trail: Trail = { systems: [flame, smoke], emitter, proxy, stopped: false, disposeAt: 0 };
-    this.trails.push(trail);
-    return { stop: () => this.stopTrail(trail) };
+    const t = this.takeTrail(this.trailKind(scale));
+    t.emitter = emitter;
+    // the emitter may have just been placed (a pooled visual): bring its world matrix up to date before reading it
+    emitter.computeWorldMatrix(true);
+    t.proxy.position.copyFrom(emitter.getAbsolutePosition());
+    t.proxy.computeWorldMatrix(true);
+    for (let i = 0; i < t.systems.length; i++) {
+      const s = t.systems[i]!;
+      s.emitRate = t.rates[i]!;
+      s.start();
+    }
+    this.trails.push(t);
+    return t.handle;
   }
 
   pickupBurst(position: Vector3): void {
-    this.burst(this.pickupSpec(), position.clone(), 45);
+    const o = this.take(this.kPickup);
+    o.at.copyFrom(position);
+    this.fire(o, 45);
   }
 
   /** A repair kit taken: green sparks rising off the car, with a few white glints. */
   repairBurst(position: Vector3): void {
-    this.burst(this.repairSpec(), position.clone(), 60);
+    const o = this.take(this.kRepair);
+    o.at.copyFrom(position);
+    this.fire(o, 60);
   }
 
   private repairSpec(): Spec {
@@ -1128,62 +1422,28 @@ export class Particles {
 
   /** The ice breaking open (docs/PLAN-v8-snow.md WP2b): pale ice shards thrown up and a low puff of mist over a hole of `radius`. */
   iceBurst(position: Vector3, radius: number): void {
-    const p = position.clone();
-    p.y += 0.15;
     const r = Math.max(0.5, radius);
-    this.burst(
-      {
-        name: "iceShards",
-        texture: this.spark,
-        capacity: 60,
-        emitRate: 0,
-        life: [0.5, 1.1],
-        size: [0.1, 0.28],
-        power: [3, 7 + r],
-        additive: false,
-        gravity: new Vector3(0, -9, 0),
-        dir1: new Vector3(-1, 1.2, -1),
-        dir2: new Vector3(1, 2.6, 1),
-        box: [new Vector3(-r * 0.6, 0, -r * 0.6), new Vector3(r * 0.6, 0.1, r * 0.6)],
-        colors: [
-          [0, [0.8, 0.92, 1, 1]],
-          [1, [0.7, 0.85, 0.95, 0]],
-        ],
-      },
-      p,
-      Math.round(24 + 6 * r),
-    );
-    this.burst(
-      {
-        name: "iceMist",
-        texture: this.smoke,
-        capacity: 30,
-        emitRate: 0,
-        life: [1.2, 2.2],
-        size: [1.2, 2.4],
-        power: [0.6, 1.8],
-        additive: false,
-        gravity: new Vector3(0, 0.15, 0),
-        dir1: new Vector3(-1, 0.1, -1),
-        dir2: new Vector3(1, 0.5, 1),
-        box: [new Vector3(-r * 0.7, 0, -r * 0.7), new Vector3(r * 0.7, 0.2, r * 0.7)],
-        colors: [
-          [0, [0.82, 0.9, 0.96, 0.5]],
-          [1, [0.82, 0.9, 0.96, 0]],
-        ],
-        sizeGradient: [
-          [0, 0.7],
-          [1, 1.8],
-        ],
-      },
-      p,
-      Math.round(10 + 3 * r),
-    );
+    const shards = this.take(this.kIceShards);
+    shards.at.copyFrom(position);
+    shards.at.y += 0.15;
+    shards.ps.maxEmitPower = 7 + r;
+    shards.box!.minEmitBox.set(-r * 0.6, 0, -r * 0.6);
+    shards.box!.maxEmitBox.set(r * 0.6, 0.1, r * 0.6);
+    this.fire(shards, Math.round(24 + 6 * r));
+    const mist = this.take(this.kIceMist);
+    mist.at.copyFrom(shards.at);
+    mist.box!.minEmitBox.set(-r * 0.7, 0, -r * 0.7);
+    mist.box!.maxEmitBox.set(r * 0.7, 0.2, r * 0.7);
+    this.fire(mist, Math.round(10 + 3 * r));
   }
 
   /** Water spray at the surface point `position` (`power` ~ 1 for a car at 90 km/h). */
   splash(position: Vector3, power: number, count: number): void {
-    this.burst(this.splashSpec(power), position.clone(), count);
+    const o = this.take(this.kSplash);
+    o.at.copyFrom(position);
+    o.ps.minEmitPower = 2 + 3 * power;
+    o.ps.maxEmitPower = 4 + 6 * power;
+    this.fire(o, count);
   }
 
   private splashSpec(power: number): Spec {
@@ -1213,7 +1473,21 @@ export class Particles {
   }
 
   sparks(position: Vector3, normal: Vector3): void {
-    this.burst(this.sparkSpec(normal), position.clone(), 28);
+    const o = this.take(this.kImpact);
+    o.at.copyFrom(position);
+    const len2 = normal.lengthSquared();
+    let nx = 0;
+    let ny = 1;
+    let nz = 0;
+    if (len2 > 1e-6) {
+      const len = Math.sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+      nx = normal.x / len;
+      ny = normal.y / len;
+      nz = normal.z / len;
+    }
+    o.box!.direction1.set(nx - 0.5, ny - 0.2, nz - 0.5);
+    o.box!.direction2.set(nx + 0.5, ny + 0.7, nz + 0.5);
+    this.fire(o, 28);
   }
 
   private sparkSpec(normal: Vector3): Spec {
@@ -1250,13 +1524,22 @@ export class Particles {
       }
     }
     this.cars.length = 0;
-    for (const o of this.oneShots) for (const s of o.systems) s.dispose(false);
+    for (const o of this.oneShots) o.ps.dispose(false);
     this.oneShots.length = 0;
-    for (const t of this.trails) {
-      for (const s of t.systems) s.dispose(false);
-      t.proxy.dispose();
+    for (const o of this.warmShots) o.ps.dispose(false);
+    this.warmShots.length = 0;
+    for (const k of this.kinds) {
+      for (const o of k.free) o.ps.dispose(false);
+      k.free.length = 0;
     }
+    for (const t of this.trails) this.disposeTrail(t);
     this.trails.length = 0;
+    for (const t of this.warmTrails) this.disposeTrail(t);
+    this.warmTrails.length = 0;
+    for (const tk of this.trailKinds) {
+      for (const t of tk.free) this.disposeTrail(t);
+      tk.free.length = 0;
+    }
     this.light.dispose();
     this.blob.dispose();
     this.smoke.dispose();
@@ -1270,30 +1553,6 @@ export class Particles {
     t.stopped = true;
     for (const s of t.systems) s.stop();
     t.disposeAt = this.time + 3.5; // longest particle life is ~1.2 s; generous margin
-  }
-
-  /** One-shot: emits `count` particles at `position`, then stops and disposes itself. */
-  private burst(spec: Spec, position: Vector3, count: number): void {
-    const ps = this.build(spec, position);
-    const isCpu = !this.useGpu || ps instanceof ParticleSystem;
-    let emitFor: number;
-    if (isCpu && ps instanceof ParticleSystem) {
-      ps.manualEmitCount = count; // all at once
-      emitFor = 0.05;
-    } else {
-      emitFor = 0.08; // GPU: emit at count / emitFor per second for a short window
-      ps.emitRate = count / emitFor;
-    }
-    ps.start();
-    this.oneShots.push({
-      systems: [ps],
-      emitFor,
-      life: spec.life[1],
-      born: this.time,
-      stopAt: -1,
-      disposeAt: 0,
-      stopped: false,
-    });
   }
 
   /** Builds a system (GPU if enabled/supported, else CPU) from a spec. Not started. */
@@ -1336,8 +1595,9 @@ export class Particles {
       const e = ps.createSphereEmitter(spec.sphere[0], spec.sphere[1]);
       e.directionRandomizer = 0.3;
     } else {
+      // the emitter keeps these vectors by reference: give it its own copies (pooled systems set them per use)
       const [minBox, maxBox] = spec.box ?? [Vector3.Zero(), Vector3.Zero()];
-      ps.createBoxEmitter(spec.dir1, spec.dir2, minBox, maxBox);
+      ps.createBoxEmitter(spec.dir1.clone(), spec.dir2.clone(), minBox.clone(), maxBox.clone());
     }
 
     for (const [t, c] of spec.colors) ps.addColorGradient(t, new Color4(c[0], c[1], c[2], c[3]));

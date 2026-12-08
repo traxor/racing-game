@@ -7,7 +7,7 @@ import type { Car } from "../vehicle/Car";
 import type { HitKind } from "../vehicle/Damage";
 import { carOnSegment, detonate, segmentHitsWorld } from "./blast";
 import { missileLockTarget, rearLockTarget } from "./locks";
-import { buildMissileMeshes, projectileLook } from "./MissileVisual";
+import { acquireMissileMeshes, projectileLook } from "./MissileVisual";
 import type { ProjectileKind } from "./MissileVisual";
 import { Projectile } from "./Projectile";
 
@@ -109,6 +109,12 @@ export function hornetVariant(yawOffset: number): HomingVariant {
   };
 }
 
+// scratch vectors of update() (it never re-enters)
+const DESIRED = new Vector3();
+const TO = new Vector3();
+const SCALED = new Vector3();
+const FROM = new Vector3();
+
 export class HomingMissile extends Projectile {
   readonly kind: string;
   private trail: { stop(): void } | null = null;
@@ -148,8 +154,8 @@ export class HomingMissile extends Projectile {
     this.pos.copyFrom(owner.position).addInPlace(f.scale(T.spawnAhead));
     this.pos.y = owner.position.y + T.spawnUp;
 
-    const built = buildMissileMeshes(scene, this.kind);
-    this.attachVisual(built);
+    const built = acquireMissileMeshes(scene, this.kind);
+    this.attachVisual(scene, built);
     const exhaust = built.exhaust;
     this.prevPos.copyFrom(this.pos);
     this.prevDir.copyFrom(this.dir);
@@ -195,11 +201,11 @@ export class HomingMissile extends Projectile {
     const ground = T.followGround ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0;
 
     // --- steering: toward the target (with lead), or straight; hold a cruise altitude.
-    const desired = new Vector3();
+    const desired = DESIRED.set(0, 0, 0);
     if (this.target) {
-      const to = this.target.position.subtract(this.pos);
+      const to = TO.copyFrom(this.target.position).subtractInPlace(this.pos);
       const tImpact = to.length() / T.speed;
-      to.addInPlace(this.target.velocity.scale(tImpact * T.leadFactor));
+      to.addInPlace(SCALED.copyFrom(this.target.velocity).scaleInPlace(tImpact * T.leadFactor));
       to.y = this.target.position.y - this.pos.y; // aim at the car body, not above it
       desired.copyFrom(to);
     } else {
@@ -219,7 +225,7 @@ export class HomingMissile extends Projectile {
       const s = Math.sin(angle);
       const a = Math.sin((1 - k) * angle) / s;
       const b = Math.sin(k * angle) / s;
-      this.dir.scaleInPlace(a).addInPlace(desired.scale(b));
+      this.dir.scaleInPlace(a).addInPlace(SCALED.copyFrom(desired).scaleInPlace(b));
       this.dir.normalize();
     }
     // never dive into the ground / climb away
@@ -228,8 +234,8 @@ export class HomingMissile extends Projectile {
       this.dir.normalize();
     }
 
-    const from = this.pos.clone();
-    this.pos.addInPlace(this.dir.scale(T.speed * dt));
+    const from = FROM.copyFrom(this.pos);
+    this.pos.addInPlace(SCALED.copyFrom(this.dir).scaleInPlace(T.speed * dt));
     this.syncNode();
 
     // --- collisions (armed after armTime)

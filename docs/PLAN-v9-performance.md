@@ -133,6 +133,20 @@ floor for everyone); then WP4 (equalise per map against the new floor); WP5 last
      rim, floes and under-ice water.
    - Night maps: the effect light pool active once (it is already compiled both ways for the tunnel lights; check it
      for explosions and muzzle flash).
+   **As built (effects warm-up, step 1):** `warmUp` fills the missile (`prefillMissilePool`: 4 / 2 / 8 / 6 for
+   missile / tail-gunner / hornet / dart) and barrier (`prefillBarrierPool`) pools, shows one of each far below and
+   releases them to the pools afterwards (nothing disposed). `Particles.warmAll(far)` starts one system of every pooled
+   spec (explosion layers, pickup, repair, impact sparks, splash, flare, puncture, shield, ice, the 3 deploy-puff tints
+   and the trail flame and smoke of each of the 4 trail scales) emitting a few particles, so update and render shaders
+   (and WebGPU pipelines) compile; `prefillTrails(far)` (after a yield) builds the extra trail records (2 / 1 / 6 / 3);
+   `Particles.endWarm()` parks them all in their pools. `GunFx.warm` parks one instance in each pool, and
+   `IceHoleFx.warm` shows a cracking, an open and a freezing hole far outside the map (rim and floe meshes at count
+   above 0); `endWarm()` of both in `warmUp`'s `finally`. Babylon source: `THIN_INSTANCES` is a per-frame define
+   (`PrepareDefinesForFrameBoundValues(..., mesh.hasThinInstances)`), and `hasThinInstances` is `thinInstanceCount > 0`:
+   a pool at count 0 compiles only the non-thin variant, which is why the count has to be raised during warm-up. Pickup
+   boxes add their instances at construction (count above 0 on every map with boxes): nothing to do there. A thin-instance
+   mesh at count 0 is drawn once as a plain mesh at the origin, so `GunFx` and `IceHoleFx` now hide their meshes while
+   empty (`isVisible`) and skip the matrix upload while empty.
 2. **Audio.** Prerender every cue the map can play, sliced over the load (`runSliced`): every weapon cue, surface cues
    for that map's surfaces, the race-flow cues. Build the tunnel convolver and impulse at load on maps with
    `tunnels`. Create one spare `EngineVoice` per class in the race up front and reuse it (see WP2.6).
@@ -166,6 +180,22 @@ Ordered by likely impact.
      `new GPUParticleSystem` per burst. Precompute the spec objects once (no `Vector3` per call).
    - Barrier: pooled visual plus a reused Havok body (disable/enable instead of create/dispose).
    - Online replicas use the same pools.
+
+   **As built (pooling):**
+   - `MissileVisual.ts`: per scene and kind, shared `missileBody` / `missileGlow` materials and a free list of visuals
+     (`acquireMissileMeshes` / `releaseMissileMeshes`; `Projectile.dispose` and `MissileVisual.dispose` release). A
+     replica visual starts its trail on the first `setPose` (a pooled nozzle only has a world position once posed).
+   - `Particles.ts`: every one-shot is a `Kind` (precomputed spec, free list). A burst takes a system (back into the scene
+     with `addParticleSystem`), moves its own emitter `Vector3`, sets the per-use numbers on the system or on its box
+     emitter (direction, extents, size and power for scaled explosions, splash power), starts, and `park`s it (stop,
+     `removeParticleSystem`, so an idle pooled system costs no update or draw) after life + 0.5 s. Trails are pooled
+     per scale as records (flame + smoke + proxy emitter + stable handle). `reset()` is not used: it releases the GPU
+     buffers, and a finished system has no live particle left. `setGpu` drops every pool and warms again.
+   - Barrier: the visual only is pooled (shared materials, nine boxes under a holder node). The Havok body is still
+     created and disposed per barrier: reusing a body would change Havok's body order and could change the sim.
+   - `HazardFx.sync` reuses its id set; `GunFx` / `IceHoleFx` skip uploads and packing while empty; `offlineHazards`
+     reuses its mark and view records; `HomingMissile.update`, `DartRocket.update` and `blast.ts` use scratch vectors and a
+     reused `PhysicsRaycastResult` (`raycastToRef`), with the same arithmetic in the same order.
 3. **AI speed-profile cache.** `ai/SpeedProfile.ts` recomputes the whole profile with a 40-step bisection per corner
    for every new rounded `aLat`, and the cache grows without limit.
    - Quantise `aLat` to a few steps (5 grip bands are enough for the bot's job).

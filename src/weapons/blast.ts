@@ -1,5 +1,7 @@
 // Shared explosion and proximity helpers of the projectile weapons (Seeker, Tail-gunner, Hornet, Darts).
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { PhysicsEngine } from "@babylonjs/core/Physics/v2/physicsEngine";
+import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
 import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
@@ -27,17 +29,29 @@ export interface BlastSpec {
   iceOwner?: number;
 }
 
+// scratch of carOnSegment / segmentHitsWorld / detonate (none of them re-enters)
+const AB = new Vector3();
+const AP = new Vector3();
+const CLOSEST = new Vector3();
+const AWAY = new Vector3();
+const DIR_I = new Vector3();
+const IMPULSE = new Vector3();
+const UP_SCALED = new Vector3();
+const RAY = new PhysicsRaycastResult();
+const RAY_QUERY = { collideWith: 0 };
+
 /** The closest non-owner car whose centre passed within `radius` of the segment a..b, or null. */
 export function carOnSegment(cars: readonly Car[], owner: Car, a: Vector3, b: Vector3, radius: number): Car | null {
-  const ab = b.subtract(a);
+  const ab = b.subtractToRef(a, AB);
   const len2 = ab.lengthSquared() || 1e-9;
   let best: Car | null = null;
   let bestD = Infinity;
   for (const car of cars) {
     if (car === owner) continue;
-    const ap = car.position.subtract(a);
+    const ap = car.position.subtractToRef(a, AP);
     const t = Math.max(0, Math.min(1, Vector3.Dot(ap, ab) / len2));
-    const d = Vector3.Distance(a.add(ab.scale(t)), car.position);
+    ab.scaleToRef(t, CLOSEST).addInPlace(a); // a.add(ab.scale(t)) in the same order
+    const d = Vector3.Distance(CLOSEST, car.position);
     if (d <= radius && d < bestD) {
       bestD = d;
       best = car;
@@ -50,7 +64,9 @@ export function carOnSegment(cars: readonly Car[], owner: Car, a: Vector3, b: Ve
 export function segmentHitsWorld(ctx: GameContext, a: Vector3, b: Vector3, mask: number = CollisionGroup.WALL): boolean {
   const pe = ctx.scene.getPhysicsEngine();
   if (!pe) return false;
-  return pe.raycast(a, b, { collideWith: mask }).hasHit;
+  RAY_QUERY.collideWith = mask;
+  (pe as PhysicsEngine).raycastToRef(a, b, RAY, RAY_QUERY); // the v2 engine; the non-allocating overload
+  return RAY.hasHit;
 }
 
 /**
@@ -62,19 +78,19 @@ export function segmentHitsWorld(ctx: GameContext, a: Vector3, b: Vector3, mask:
 export function detonate(ctx: GameContext, owner: Car, at: Vector3, flying: Vector3, struck: Car | null, B: BlastSpec): void {
   for (const car of ctx.cars) {
     if (car === owner && car !== struck) continue;
-    const away = new Vector3(car.position.x - at.x, 0, car.position.z - at.z);
+    const away = AWAY.set(car.position.x - at.x, 0, car.position.z - at.z);
     if (away.lengthSquared() < 1e-4) away.set(flying.x, 0, flying.z);
     if (away.lengthSquared() < 1e-6) away.set(0, 0, 1);
     away.normalize();
     const up = B.upFraction;
-    const dirI = away.scale(Math.sqrt(1 - up * up)).addInPlace(UP.scale(up));
+    const dirI = DIR_I.copyFrom(away).scaleInPlace(Math.sqrt(1 - up * up)).addInPlace(UP_SCALED.copyFrom(UP).scaleInPlace(up));
     if (car === struck) {
-      car.onHit(dirI.scale(B.impulse), at, B.hit, B.spin ?? 0);
+      car.onHit(dirI.scale(B.impulse), at, B.hit, B.spin ?? 0); // one per explosion; the hit may keep the vector
     } else {
       const d = Vector3.Distance(car.position, at);
       if (d < B.radius) {
         const f = (1 - d / B.radius) * B.splashFactor;
-        car.body.applyImpulse(dirI.scale(B.impulse * f), car.position);
+        car.body.applyImpulse(IMPULSE.copyFrom(dirI).scaleInPlace(B.impulse * f), car.position);
         car.ignoreImpact(2); // the shove is not a crash
       }
     }
