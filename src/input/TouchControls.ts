@@ -27,6 +27,8 @@ export interface TouchOptions {
   opacity: number;
   leftHanded: boolean;
   haptics: boolean;
+  /** The first-race coach labels were shown (stored in settings). */
+  coachSeen: boolean;
 }
 
 export const DEFAULT_TOUCH_OPTIONS: TouchOptions = {
@@ -37,6 +39,7 @@ export const DEFAULT_TOUCH_OPTIONS: TouchOptions = {
   opacity: 0.8,
   leftHanded: false,
   haptics: true,
+  coachSeen: false,
 };
 
 export type SlotName = "roof" | "rear";
@@ -50,6 +53,8 @@ export interface SlotView {
   ringColor?: string;
   dim: boolean;
   flash?: boolean;
+  /** Small chip on the button corner (the front mount's passive item on the ROOF button); null / absent hides it. */
+  chip?: string | null;
 }
 
 const BUTTONS: readonly TouchControl[] = ["drift", "rear", "roof", "lookBack", "reset", "pause"];
@@ -59,8 +64,18 @@ const LABELS: Partial<Record<TouchControl, string>> = {
   rear: "Rear",
   lookBack: "Back",
   reset: "Reset",
-  pause: "II",
 };
+
+/** The first-race coach: [class suffix, key, text]. The legend sits on the side away from the buttons. */
+const COACH_LEGEND: readonly (readonly [string, string, string])[] = [
+  ["drift", "DRIFT", "HOLD: POWERSLIDE"],
+  ["roof", "ROOF", "TAP / HOLD: USE ITEM"],
+  ["rear", "REAR", "TAP / HOLD: USE ITEM"],
+  ["back", "BACK", "HOLD: LOOK BACK"],
+];
+
+/** No pointer for this long: the controls fade to half their opacity until the next touch. */
+const IDLE_FADE_MS = 3000;
 
 const T = TUNING.input.touch;
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
@@ -92,6 +107,11 @@ export class TouchControls {
   };
   /** Called when the pause button is pressed. */
   onPause: (() => void) | null = null;
+  /** Called once when the first-race coach was shown and then hidden (App stores `coachSeen`). */
+  onCoachSeen: (() => void) | null = null;
+  private coaching = false;
+  private lastActiveAt = 0;
+  private faded = false;
 
   private readonly onResize = (): void => this.layout();
   private readonly onBlur = (): void => this.releaseAll();
@@ -139,11 +159,31 @@ export class TouchControls {
       label.textContent = LABELS[c] ?? "";
       const badge = document.createElement("div");
       badge.className = "tc-badge";
-      b.append(ring, icon, label, badge);
+      const chip = document.createElement("div");
+      chip.className = "tc-chip";
+      b.append(ring, icon, label, badge, chip);
       if (c === "reset") b.hidden = true;
       this.buttons[c] = b;
       root.appendChild(b);
     }
+
+    const coach = document.createElement("div");
+    coach.className = "tc-coach";
+    const steer = document.createElement("div");
+    steer.className = "tc-coach-steer";
+    steer.innerHTML = '<div class="tc-coach-arrow"></div><div>STEER + GO</div>';
+    coach.appendChild(steer);
+    const legend = document.createElement("div");
+    legend.className = "tc-coach-legend";
+    for (const [, key, text] of COACH_LEGEND) {
+      const row = document.createElement("div");
+      const k = document.createElement("b");
+      k.textContent = key;
+      row.append(k, document.createTextNode(` ${text}`));
+      legend.appendChild(row);
+    }
+    coach.appendChild(legend);
+    root.appendChild(coach);
 
     root.addEventListener("pointerdown", (e) => this.handleDown(e));
     root.addEventListener("pointermove", (e) => this.handleMove(e));
@@ -163,8 +203,20 @@ export class TouchControls {
     if (v === this.visible) return;
     this.visible = v;
     this.root.hidden = !v;
-    if (v) this.layout();
-    else this.releaseAll();
+    if (v) {
+      this.lastActiveAt = performance.now();
+      this.layout();
+    } else {
+      this.releaseAll();
+      this.showCoachSilently();
+    }
+  }
+
+  /** Hidden while the coach shows (leaving the race): clear it without counting it as seen. */
+  private showCoachSilently(): void {
+    if (!this.coaching) return;
+    this.coaching = false;
+    this.root.classList.remove("tc-coaching");
   }
 
   get isVisible(): boolean {
@@ -202,11 +254,30 @@ export class TouchControls {
       ring.style.setProperty("--tc-ring", String(clamp(view.ring, 0, 1)));
       ring.style.setProperty("--tc-ring-color", view.ringColor ?? "#ffb224");
     }
+    const chip = b.querySelector<HTMLElement>(".tc-chip")!;
+    const chipText = view.chip ?? "";
+    if (chip.textContent !== chipText) chip.textContent = chipText;
     b.classList.toggle("tc-dim", view.dim);
     if (view.flash) {
       b.classList.remove("tc-flash");
       void b.offsetWidth; // restart the animation
       b.classList.add("tc-flash");
+    }
+  }
+
+  /** The first-race coach should show: the overlay is visible and the coach was not seen yet. */
+  get coachDue(): boolean {
+    return this.visible && !this.opts.coachSeen;
+  }
+
+  /** Shows / hides the translucent coach labels over the zones. Hiding after showing reports `onCoachSeen` once. */
+  showCoach(on: boolean): void {
+    if (on === this.coaching) return;
+    this.coaching = on;
+    this.root.classList.toggle("tc-coaching", on);
+    if (!on) {
+      this.opts.coachSeen = true;
+      this.onCoachSeen?.();
     }
   }
 
@@ -221,6 +292,7 @@ export class TouchControls {
       return o;
     }
     const a = this.assignment;
+    this.tickIdleFade(a.size > 0);
     const s = held(a, "stick")
       ? stickToInput(this.thumb.x - this.origin.x, this.thumb.y - this.origin.y, this.stickConfig())
       : idleInput(this.opts.autoAccelerate);
@@ -243,6 +315,17 @@ export class TouchControls {
   }
 
   // ------------------------------------------------------------------ internals
+
+  /** Cheap per-tick check: fade after IDLE_FADE_MS without a pointer, restore at the next one (one class toggle). */
+  private tickIdleFade(active: boolean): void {
+    const now = performance.now();
+    if (active) this.lastActiveAt = now;
+    const want = !active && now - this.lastActiveAt > IDLE_FADE_MS && !this.coaching;
+    if (want !== this.faded) {
+      this.faded = want;
+      this.root.classList.toggle("tc-idle-fade", want);
+    }
+  }
 
   private stickConfig(): StickConfig {
     return {
@@ -310,6 +393,11 @@ export class TouchControls {
   private handleDown(e: PointerEvent): void {
     if (!this.visible) return;
     e.preventDefault();
+    this.lastActiveAt = performance.now();
+    if (this.faded) {
+      this.faded = false;
+      this.root.classList.remove("tc-idle-fade");
+    }
     if (e.pointerType !== "mouse") sharedInputDevice().noteTouch();
     const p = { x: e.clientX, y: e.clientY };
     const before = this.assignment;

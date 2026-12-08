@@ -60,6 +60,7 @@ import { loadSuite } from "./unitChecksLoad";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
 import { hudSuites } from "./unitChecksHud";
+import { hudTouchSuites } from "./unitChecksHudTouch";
 import { touchSuites } from "./unitChecksTouch";
 import { mobilePerfSuites } from "./unitChecksMobilePerf";
 import { musicSuites } from "./unitChecksMusic";
@@ -986,6 +987,7 @@ export function unitSuites(): UnitSuite[] {
     ...tunnelLightSuites(),
     ...weatherSuites(),
     ...hudSuites(),
+    ...hudTouchSuites(),
     ...touchSuites(),
     ...mobilePerfSuites(),
     ...musicSuites(),

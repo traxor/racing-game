@@ -16,17 +16,23 @@ import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
 import { formatTime } from "../menu/menuLogic";
-import { DamageDiagram, shieldCss } from "./DamageDiagram";
+import { DamageDiagram } from "./DamageDiagram";
 import { ButtonPrompt, measureText } from "./ButtonPrompt";
 import { HUD_FONT } from "./hudFont";
 import { hudIcon, mountIcon } from "./iconCache";
 import { aimBackPrompt, promptFor, resetPrompt } from "./itemPrompt";
 import type { Mount, Prompt } from "./itemPrompt";
 import { Minimap } from "./Minimap";
+import { touchPoses } from "./hudLayout";
+import type { Pose, PoseKey } from "./hudLayout";
+import { NO_SAFE_AREA, measureSafeAreaHud } from "./safeArea";
+import type { SafeArea } from "./safeArea";
+import { ITEM_COLOR, ITEM_NAMES, heatColor, shieldFrac, slotNum, slotView } from "./slotView";
+import type { SlotViewCtx } from "./slotView";
 import type { HazardMark } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Checkpoint } from "../../track/TrackLayout";
-import type { ItemId, RacePhase, Spot } from "../../types";
+import type { RacePhase, Spot } from "../../types";
 import { isShield, itemMeta } from "../../weapons/loadout";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
@@ -102,7 +108,13 @@ export interface HudState {
 }
 
 /** Static data for the minimap, given once at construction. Markers are read live every update. */
+export type HudLayout = "desktop" | "touch";
+
 export interface HudOptions {
+  /** "touch" keeps the thumb zones clear and leaves the item panel to the touch overlay (default "desktop"). */
+  layout?: HudLayout;
+  /** Safe-area insets in HUD units; measured from env(safe-area-inset-*) (and re-measured on resize) when omitted. */
+  safeArea?: SafeArea;
   /** Centreline, x/z used (world +X right, +Z up on the map; north-up, never rotates). */
   waypoints: readonly Vector3[];
   /** Arc-length ranges of bridge decks (map.bridges), in metres from the start line. */
@@ -123,6 +135,45 @@ export interface HudOptions {
   cars: readonly { readonly car: Car; readonly color: string; readonly isPlayer: boolean }[];
 }
 
+const H_ALIGN = {
+  left: Control.HORIZONTAL_ALIGNMENT_LEFT,
+  center: Control.HORIZONTAL_ALIGNMENT_CENTER,
+  right: Control.HORIZONTAL_ALIGNMENT_RIGHT,
+} as const;
+const V_ALIGN = {
+  top: Control.VERTICAL_ALIGNMENT_TOP,
+  center: Control.VERTICAL_ALIGNMENT_CENTER,
+  bottom: Control.VERTICAL_ALIGNMENT_BOTTOM,
+} as const;
+
+/** The pose of a control as built (the desktop layout). */
+function capturePose(c: Control): Pose {
+  const h = c.horizontalAlignment;
+  const v = c.verticalAlignment;
+  return {
+    h: h === H_ALIGN.right ? "right" : h === H_ALIGN.center ? "center" : "left",
+    v: v === V_ALIGN.bottom ? "bottom" : v === V_ALIGN.center ? "center" : "top",
+    left: c.leftInPixels,
+    top: c.topInPixels,
+    scale: c.scaleX,
+    cx: c.transformCenterX,
+    cy: c.transformCenterY,
+    width: c.widthInPixels,
+  };
+}
+
+function applyPose(c: Control, p: Pose): void {
+  c.horizontalAlignment = H_ALIGN[p.h];
+  c.verticalAlignment = V_ALIGN[p.v];
+  c.leftInPixels = p.left;
+  c.topInPixels = p.top;
+  c.scaleX = p.scale;
+  c.scaleY = p.scale;
+  c.transformCenterX = p.cx;
+  c.transformCenterY = p.cy;
+  if (p.width !== undefined) c.widthInPixels = p.width;
+}
+
 const FONT = HUD_FONT;
 const WHITE = "#f4f7fb";
 const DIM = "#8fa0b8";
@@ -136,39 +187,6 @@ const PANEL_BG = "rgba(8, 12, 20, 0.55)";
 
 /** The "CHECKPOINT +split" flash stays up this long (sim seconds). */
 const CP_FLASH_SECONDS = 2;
-
-const ITEM_NAMES: Record<ItemId, string> = {
-  missile: "SEEKER",
-  darts: "DARTS",
-  tailgunner: "TAIL-GUN",
-  hornet: "HORNET",
-  flares: "FLARES",
-  gatling: "GATLING",
-  ramplate: "RAM PLATE",
-  rearguard: "REAR GUARD",
-  oil: "OIL",
-  spikes: "SPIKES",
-  barrier: "BARRIER",
-  mine: "MINE",
-  boost: "BOOST",
-};
-/** Border / accent colour of each item. */
-const ITEM_COLOR: Record<ItemId, string> = {
-  missile: "#ff6a2b",
-  darts: "#ffd24a",
-  tailgunner: "#5ad0ff",
-  hornet: "#ffc83a",
-  flares: "#fff0b0",
-  gatling: "#ff9a3a",
-  ramplate: "#c8ced6",
-  rearguard: "#9fb4c8",
-  oil: "#8a8fa0",
-  spikes: "#b8bcc4",
-  barrier: "#f2f2ee",
-  mine: "#ff4a3a",
-  boost: "#4ad8ff",
-};
-const EMPTY_BORDER = "rgba(255,255,255,0.75)";
 
 function hexAlpha(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);
@@ -198,28 +216,6 @@ const MINI_H = 76;
 const MINI_ICON = 52;
 
 const MOUNTS: readonly Mount[] = ["roof", "front", "rear"];
-
-/** The number a slot's display depends on besides the item id (change detection, no strings): shield hit points and
- *  seconds left, boost fuel (burns every tick: re-keyed per 0.1 s), else the charges. */
-function slotNum(m: MountedItem | null): number {
-  if (m === null) return 0;
-  if (isShield(m)) return Math.ceil(m.hp) * 1000 + Math.ceil(m.ttl);
-  if (m.id === "boost") return Math.ceil(m.charges);
-  return m.charges;
-}
-
-/** The charges badge of a mount ("x3", gatling: rounds), "" for none. */
-function chargesText(m: MountedItem | null): string {
-  if (m === null || isShield(m)) return "";
-  if (m.id === "gatling") return String(m.charges);
-  if (m.id === "boost") return ""; // fuel shows as a bar
-  return m.charges > 1 ? `x${m.charges}` : "";
-}
-
-/** A mounted shield's hit points as a fraction of full, or null (nothing / not a shield). */
-function shieldFrac(m: MountedItem | null): number | null {
-  return m !== null && isShield(m) ? m.hp / itemMeta(m.id).shield!.hp : null;
-}
 
 function ordinal(n: number): string {
   const v = n % 100;
@@ -277,6 +273,19 @@ export class Hud {
   private readonly lastSlotNum: number[] = [NaN, NaN, NaN];
   private readonly lastSlotLoaded: boolean[] = [false, false, false];
   private readonly mountedBuf: (MountedItem | null)[] = [null, null, null];
+  private readonly poseCtl: Partial<Record<PoseKey, Control>> = {};
+  private readonly desktopPose: Partial<Record<PoseKey, Pose>> = {};
+  private hideInTouch: Control[] = [];
+  private layoutMode: HudLayout = "desktop";
+  private safe: SafeArea = NO_SAFE_AREA;
+  private fixedSafe = false;
+  private readonly svCtx: SlotViewCtx = {
+    device: "kbm",
+    padStyle: "generic",
+    inactive: false,
+    gunLocked: false,
+    flashOn: false,
+  };
   private popBoxes: Rectangle[] | null = null;
   private flashBoxes: Rectangle[] | null = null;
   private lastGearColor = "";
@@ -424,6 +433,7 @@ export class Hud {
     speedBox.left = "-44px";
     speedBox.top = "-40px";
     adt.addControl(speedBox);
+    this.poseCtl.speed = speedBox;
 
     this.speedText = text("0", 150, { h: R, top: 0, italic: true, weight: "800", width: "300px", height: "160px" });
     this.speedText.left = "-110px"; // leave room for the unit label
@@ -490,6 +500,7 @@ export class Hud {
     healthTrack.top = "-24px";
     healthTrack.cornerRadius = 5;
     adt.addControl(healthTrack);
+    this.poseCtl.health = healthTrack;
     this.healthFill = box(0, 10, "#4ade80");
     this.healthFill.width = "100%";
     this.healthFill.horizontalAlignment = L;
@@ -723,6 +734,7 @@ export class Hud {
     topRight.left = "-44px";
     topRight.top = "30px";
     adt.addControl(topRight);
+    this.poseCtl.topRight = topRight;
 
     this.lapText = text("LAP 1/3", 46, { h: R, top: 0, italic: true, width: "320px", height: "56px" });
     topRight.addControl(this.lapText);
@@ -1031,7 +1043,58 @@ export class Hud {
       weight: "600",
     });
     adt.addControl(this.fpsText);
+
+    // ---------------- layouts: capture the desktop pose, apply the requested one ----------------
+    this.poseCtl.healthText = this.healthText;
+    this.poseCtl.damage = this.damageDiagram.root;
+    this.poseCtl.repair = this.repairText;
+    this.poseCtl.minimap = this.minimap;
+    for (const k of Object.keys(this.poseCtl) as PoseKey[]) this.desktopPose[k] = capturePose(this.poseCtl[k]!);
+    this.hideInTouch = [this.slot, this.aimBox, this.miniSlots[0]!.box, this.miniSlots[1]!.box, this.fpsText];
+    this.safe = opts.safeArea ?? measureSafeAreaHud();
+    this.fixedSafe = opts.safeArea !== undefined;
+    if (typeof window !== "undefined") window.addEventListener("resize", this.onResize);
+    this.setLayout(opts.layout ?? "desktop", this.safe);
   }
+
+  /** Current layout. */
+  get layout(): HudLayout {
+    return this.layoutMode;
+  }
+
+  /**
+   * Switches between the desktop and the touch layout by moving the controls that exist (nothing is built here). `safe` is
+   * the safe-area inset in HUD units (omit to keep the last one). The touch layout hides the item panel (the overlay
+   * buttons show the items), the stuck text (the overlay shows RESET) and the FPS text.
+   */
+  setLayout(layout: HudLayout, safe?: SafeArea): void {
+    if (safe) this.safe = safe;
+    const touch = layout === "touch";
+    this.layoutMode = layout;
+    if (touch) {
+      const poses = touchPoses(this.safe, { topRightTop: this.desktopPose.topRight!.top });
+      for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, poses[k]);
+    } else {
+      for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, this.desktopPose[k]!);
+    }
+    for (const c of this.hideInTouch) c.isVisible = !touch;
+    if (touch) this.stuckBox.isVisible = false;
+    else {
+      // the item panel was not updated while hidden: redraw every slot and prompt
+      this.lastSlotNum.fill(NaN);
+      this.lastCtxDevice = "";
+      this.lastStuckKey = "";
+      this.lastAimRoofId = "\0";
+    }
+  }
+
+  private readonly onResize = (): void => {
+    if (this.fixedSafe) return;
+    const next = measureSafeAreaHud();
+    const p = this.safe;
+    if (next.left === p.left && next.right === p.right && next.top === p.top && next.bottom === p.bottom) return;
+    this.setLayout(this.layoutMode, next);
+  };
 
   /** A repair kit was taken by the view car: the damage diagram flashes green and "+REPAIR" floats up beside it. */
   repairFlash(): void {
@@ -1094,7 +1157,7 @@ export class Hud {
     }
 
     this.updateGearbox(s);
-    this.updateItems(s);
+    if (this.layoutMode === "desktop") this.updateItems(s);
 
     // lap: show the lap being driven (completed + 1), clamped
     const lapStr = `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;
@@ -1140,6 +1203,11 @@ export class Hud {
       loaded !== this.lastCtxLoaded ||
       inactive !== this.lastCtxInactive ||
       s.gunLocked !== this.lastCtxGun;
+    const ctx = this.svCtx;
+    ctx.device = s.inputDevice;
+    ctx.padStyle = s.padStyle;
+    ctx.inactive = inactive;
+    ctx.gunLocked = s.gunLocked;
     let promptsDirty = ctxChanged;
     if (ctxChanged) {
       this.lastCtxDevice = s.inputDevice;
@@ -1167,14 +1235,15 @@ export class Hud {
         this.popUntil[k] = performance.now() + 260;
       }
       promptsDirty = true;
+      const v = slotView(mounts[k]!, m, this.svCtx);
       const icon = m ? hudIcon(m.id) : mountIcon(mounts[k]!);
       if (k === 0) {
         if (icon) this.roofImage.domImage = icon;
         this.roofImage.isVisible = icon !== null;
-        this.slotLabel.text = has ? ITEM_NAMES[m!.id] : "ROOF";
+        this.slotLabel.text = v.title;
         this.slotLabel.color = has ? WHITE : DIM;
-        this.slot.color = m ? ITEM_COLOR[m.id] : EMPTY_BORDER;
-        const badge = chargesText(m);
+        this.slot.color = v.color;
+        const badge = v.badge;
         this.roofBadge.text = badge;
         this.roofBadgeBox.isVisible = badge !== "";
         this.roofBadgeBox.width = `${Math.ceil(measureText(badge, `700 22px ${FONT}`)) + 18}px`;
@@ -1182,33 +1251,21 @@ export class Hud {
       } else {
         const mini = this.miniSlots[k - 1]!;
         const shield = m !== null && isShield(m);
-        const title = k === 1 ? "FRONT" : "REAR";
         if (icon) mini.image.domImage = icon;
         mini.image.isVisible = icon !== null;
-        mini.name.text = has ? ITEM_NAMES[m!.id] : "";
-        mini.charges.text = chargesText(m);
+        mini.name.text = v.name;
+        mini.charges.text = v.badge;
         // a shield shows an HP bar under its name and its seconds left in the label
-        const fuel = m !== null && m.id === "boost";
         mini.charges.isVisible = !shield;
-        mini.label.text = shield
-          ? `${title} ${Math.ceil(m!.ttl)}s`
-          : fuel
-            ? `${title} · HOLD ${(m!.charges / 10).toFixed(1)}s`
-            : title;
-        const color = m ? ITEM_COLOR[m.id] : ACCENT;
+        mini.label.text = v.title;
+        const color = m ? v.color : ACCENT;
         mini.label.color = has ? color : DIM;
         mini.charges.color = has ? color : DIM;
-        mini.box.color = has ? color : "rgba(255,255,255,0.55)";
-        mini.track.isVisible = shield || fuel;
-        if (fuel) {
-          const frac = Math.max(0, Math.min(1, m!.charges / itemMeta("boost").maxCharges));
-          mini.fill.width = `${Math.round(frac * mini.barW)}px`;
-          mini.fill.background = ITEM_COLOR.boost;
-        }
-        if (shield) {
-          const frac = Math.max(0, Math.min(1, m!.hp / itemMeta(m!.id).shield!.hp));
-          mini.fill.width = `${Math.round(frac * mini.barW)}px`;
-          mini.fill.background = shieldCss(frac);
+        mini.box.color = v.color;
+        mini.track.isVisible = v.bar !== null;
+        if (v.bar !== null) {
+          mini.fill.width = `${Math.round(v.bar.fraction * mini.barW)}px`;
+          mini.fill.background = v.bar.color;
         }
       }
       if (has && !had) this.popUntil[k] = performance.now() + 260; // little "pop" when an item is picked up
@@ -1262,7 +1319,7 @@ export class Hud {
         this.heatFill.width = `${Math.round(pct * 0.8)}px`;
       }
       const flashOn = s.gunLocked && Math.floor(performance.now() / 150) % 2 === 0;
-      this.heatFill.background = s.gunLocked ? (flashOn ? "#ff2b1f" : "#7a1510") : pct > 70 ? "#ff6a2b" : "#ffb347";
+      this.heatFill.background = heatColor(pct, s.gunLocked, flashOn);
       const label = s.gunLocked ? "OVERHEAT" : ITEM_NAMES.gatling;
       if (label !== this.slotLabel.text) this.slotLabel.text = label;
     } else this.lastHeatPct = -1;
@@ -1398,7 +1455,7 @@ export class Hud {
       }
     }
 
-    const stuckShown = s.stuckHint && !s.wrecked;
+    const stuckShown = s.stuckHint && !s.wrecked && this.layoutMode === "desktop";
     if (stuckShown !== this.stuckBox.isVisible) this.stuckBox.isVisible = stuckShown;
     if (stuckShown) this.layoutStuck(s);
 
@@ -1573,6 +1630,7 @@ export class Hud {
   }
 
   dispose(): void {
+    if (typeof window !== "undefined") window.removeEventListener("resize", this.onResize);
     this.adt.dispose();
   }
 }

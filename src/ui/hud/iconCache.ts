@@ -39,3 +39,20 @@ export function hudIcon(id: ItemId): HTMLImageElement | null {
 export function mountIcon(m: MountKind): HTMLImageElement | null {
   return mounts.get(m) ?? null;
 }
+
+const itemUrls = new Map<ItemId, string>();
+const mountUrls = new Map<MountKind, string>();
+
+/** The icon of an item as a data URL (CSS `url(...)`, e.g. the touch overlay buttons). Cached; no DOM needed. */
+export function itemIconUrl(id: ItemId): string {
+  let u = itemUrls.get(id);
+  if (u === undefined) itemUrls.set(id, (u = toUrl(ITEM_ICONS[id])));
+  return u;
+}
+
+/** The empty-mount outline as a data URL. */
+export function mountIconUrl(m: MountKind): string {
+  let u = mountUrls.get(m);
+  if (u === undefined) mountUrls.set(m, (u = toUrl(MOUNT_ICONS[m])));
+  return u;
+}
