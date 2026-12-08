@@ -1,6 +1,6 @@
 # Plan v10: mobile (touch, landscape)
 
-Status: **proposed**. Scope: phones and tablets played in landscape. When the game detects a touch device it switches
+Status: **done** (WP0-WP4, WP5 polish items in the overlay; real-device tuning pending). Scope: phones and tablets played in landscape. When the game detects a touch device it switches
 to touch controls (a floating joystick for steering and pedals, hold buttons for powerslide and look back, and the item
 slots as tap buttons), a touch HUD layout that keeps the thumb zones clear, and a touch-friendly menu. Nothing here
 changes the sim, the protocol or the `npm run sim` results. Touch is one more source for the same `InputState`.
