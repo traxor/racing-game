@@ -28,6 +28,9 @@ import type { VoiceInfo } from "./voicePolicy";
 
 export const MAX_VOICES = 32;
 
+/** Debug counter (src/debug/perfCounters.ts): cues rendered synchronously on first play(), not preloaded. */
+export const sfxStats = { renders: 0 };
+
 export interface PlayOpts {
   position?: Vec3Like;
   gain?: number;
@@ -90,6 +93,7 @@ export class SfxPlayer {
     const key = `${id}#${variant}`;
     let b = cache.get(key);
     if (!b) {
+      sfxStats.renders++;
       b = toAudioBuffer(ctx, renderCue(id, variant), SAMPLE_RATE);
       cache.set(key, b);
       this.system.counters.buffers = cache.size;

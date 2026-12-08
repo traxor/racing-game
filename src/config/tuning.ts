@@ -1508,6 +1508,15 @@ export const TUNING = {
   input: {
     gamepadDeadzone: 0.15, // left-stick X below this is ignored, the rest rescaled to 0..1
   },
+
+  /** Headless render-cost budgets per preset (max over maps, the `budget:` suite in `npm run sim`, src/debug/budgetChecks.ts). */
+  perfBudget: {
+    // initial values: the max over the six maps at WP0 time x 1.05; tightened per map later
+    medium: { sceneryInstances: 8851, sceneryGroups: 156, cityMeshes: 115, cityBuildings: 587, terrainTriangles: 525000, shadowCasters: 1382 },
+    high: { sceneryInstances: 20249, sceneryGroups: 197, cityMeshes: 120, cityBuildings: 616, terrainTriangles: 525000, shadowCasters: 1950 },
+  },
 };
+
+export type PerfBudgetMetric = keyof (typeof TUNING)["perfBudget"]["high"];
 
 export type Tuning = typeof TUNING;

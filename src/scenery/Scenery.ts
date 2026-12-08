@@ -795,4 +795,76 @@ async function buildVegetation(
   };
 }
 
+// ------------------------------------------------------------------ headless visibility model (budget: checks)
+// Pure: the same chunking and visibility rules as buildScenery / update() above, over a placement, with no meshes.
+
+/** One chunk x kind draw group of a placement (what buildScenery makes one group of). */
+export interface SceneryGroupInfo {
+  kind: SceneryKind;
+  /** Chunk centre and radius (m). */
+  x: number;
+  z: number;
+  r: number;
+  instances: number;
+}
+
+/** Buckets a placement into chunk x kind groups (tree kinds in TREE_CHUNK cells, the rest in CHUNK cells). */
+export function sceneryGroups(
+  placed: ReadonlyMap<SceneryKind, readonly { x: number; z: number }[]>,
+): SceneryGroupInfo[] {
+  const groups = new Map<string, SceneryGroupInfo>();
+  for (const [kind, list] of placed) {
+    const size = TREE_KINDS.has(kind) ? TREE_CHUNK : CHUNK;
+    for (const inst of list) {
+      const cx = Math.floor(inst.x / size);
+      const cz = Math.floor(inst.z / size);
+      const id = `${kind}:${size}:${cx},${cz}`;
+      let g = groups.get(id);
+      if (!g) {
+        g = { kind, x: (cx + 0.5) * size, z: (cz + 0.5) * size, r: size * 0.71, instances: 0 };
+        groups.set(id, g);
+      }
+      g.instances++;
+    }
+  }
+  return [...groups.values()];
+}
+
+/** What one camera position sees: instances and draw groups drawn, and shadow casters registered. */
+export interface SceneryView {
+  instances: number;
+  groups: number;
+  casterInstances: number;
+  casterGroups: number;
+}
+
+/** The distance rules of update(): visible (near or far impostor) by kind distance x drawDistance, casters when drawn
+ *  near and within the shadow caster range. Frustum culling is not modelled (every direction counts). */
+export function scenerySample(
+  groups: readonly SceneryGroupInfo[],
+  camX: number,
+  camZ: number,
+  graphics: Pick<GraphicsConfig, "drawDistance" | "grassDensity" | "shadows">,
+): SceneryView {
+  const dd = graphics.drawDistance;
+  const grassVisible = GRASS_VISIBLE * dd * Math.min(1.15, 0.7 + 0.3 * graphics.grassDensity);
+  const lodFar = LOD_FAR * dd;
+  const shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
+  const v: SceneryView = { instances: 0, groups: 0, casterInstances: 0, casterGroups: 0 };
+  for (const g of groups) {
+    const d = Math.hypot(g.x - camX, g.z - camZ);
+    const visibleDist = LOW_PLANTS.has(g.kind) ? grassVisible : KIND_RULES[g.kind].visible * dd;
+    if (!(d - g.r < visibleDist)) continue;
+    v.instances += g.instances;
+    v.groups++;
+    const hasFar = TREE_KINDS.has(g.kind);
+    const useFar = hasFar && (g.r > CHUNK_RADIUS ? d - g.r > lodFar - FAR_BIAS : d > lodFar);
+    if (graphics.shadows !== "off" && KIND_RULES[g.kind].shadow && !useFar && d - g.r < shadowRange) {
+      v.casterInstances += g.instances;
+      v.casterGroups++;
+    }
+  }
+  return v;
+}
+
 export type { SceneryMaterials };
