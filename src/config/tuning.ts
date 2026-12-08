@@ -1526,8 +1526,10 @@ export const TUNING = {
       stickRadius: 70, // thumb travel for full deflection
       deadzone: 0.08, // fraction of the radius ignored on X
       steerCurve: 1.6, // exponent applied to the rescaled X (>= 1: finer around the centre)
-      brakeThreshold: 0.45, // pulling down past this fraction of the radius stops the throttle and starts braking
-      brakeFull: 0.9, // full brake at this fraction of the radius
+      gearSelect: 0.35, // the first move past this fraction of the radius after touch-down latches forward or reverse
+      reverseConeDeg: 50, // first pick: within this many degrees of straight down is reverse, anything else forward
+      gearFlip: 0.9, // a latched gear flips only at this fraction of the radius (a full pull / push)...
+      flipConeDeg: 30, // ...and within this many degrees of straight down (-> reverse) or straight up (-> forward)
       maxDriftFromCentre: 1.0, // floating stick: the origin follows the thumb past this many radii
       sensitivityRange: [0.5, 1.5], // steering multiplier
       buttonScale: { s: 0.85, m: 1, l: 1.2 },

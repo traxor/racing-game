@@ -1,4 +1,5 @@
-// Touch control maths (pure, DOM-free): the floating stick -> steer / pedals, the floating origin and the pointer
+// Touch control maths (pure, DOM-free): the floating stick -> steer and a latched gear (pending / forward / reverse,
+// which sets the pedals: forward = throttle, reverse = brake-then-reverse), the floating origin and the pointer
 // assignment reducer (which pointerId owns the stick and each button, with slide-on / slide-off between buttons).
 
 export interface StickConfig {
@@ -8,10 +9,14 @@ export interface StickConfig {
   deadzone: number;
   /** exponent >= 1 on the rescaled X */
   steerCurve: number;
-  /** fraction of the radius pulled down before the throttle stops and the brake starts */
-  brakeThreshold: number;
-  /** fraction of the radius at which the brake is full */
-  brakeFull: number;
+  /** fraction of the radius the thumb must travel from the origin to pick the first gear after touch-down */
+  gearSelect: number;
+  /** half-angle (degrees) around straight down within which the first pick is reverse (otherwise forward) */
+  reverseConeDeg: number;
+  /** fraction of the radius the thumb must reach to flip an already latched gear */
+  gearFlip: number;
+  /** half-angle (degrees) around straight down (to reverse) or straight up (to forward) within which a flip counts */
+  flipConeDeg: number;
   autoAccelerate: boolean;
   /** steering multiplier, 0.5..1.5 */
   sensitivity: number;
@@ -25,11 +30,35 @@ export interface StickOutput {
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-/** dx, dy: thumb offset from the stick origin in css px (dy positive = down). "Touch to go": a thumb on the stick
- *  throttles unless it is pulled down past the brake threshold. */
-export function stickToInput(dx: number, dy: number, cfg: StickConfig): StickOutput {
+/** Gear latch of one stick touch: "pending" until the thumb first travels `gearSelect`, then forward or reverse until
+ *  release; a full pull down / full push up flips it. */
+export type StickGear = "pending" | "forward" | "reverse";
+
+/** Thumb direction as an angle in degrees from straight down (0 = down, 180 = up) and its capped distance. */
+function polar(dx: number, dy: number, cfg: StickConfig): { r: number; fromDown: number } {
   const nx = clamp(dx / cfg.radius, -1, 1);
   const ny = clamp(dy / cfg.radius, -1, 1);
+  const r = Math.min(1, Math.hypot(nx, ny));
+  return { r, fromDown: (Math.atan2(Math.abs(nx), ny) * 180) / Math.PI };
+}
+
+/** dx, dy: thumb offset from the stick origin in css px (dy positive = down). */
+export function nextGear(gear: StickGear, dx: number, dy: number, cfg: StickConfig): StickGear {
+  const { r, fromDown } = polar(dx, dy, cfg);
+  if (gear === "pending") {
+    if (r < cfg.gearSelect) return "pending";
+    return fromDown <= cfg.reverseConeDeg ? "reverse" : "forward";
+  }
+  if (r < cfg.gearFlip) return gear;
+  if (gear === "forward") return fromDown <= cfg.flipConeDeg ? "reverse" : gear;
+  return 180 - fromDown <= cfg.flipConeDeg ? "forward" : gear;
+}
+
+/** dx, dy: thumb offset from the stick origin in css px. X is the steer; the pedals follow the latched gear (Y does not
+ *  modulate them): "touch to go" throttles, reverse brakes (which reverses once the car has stopped). */
+export function stickToInput(dx: number, dy: number, gear: StickGear, cfg: StickConfig): StickOutput {
+  void dy;
+  const nx = clamp(dx / cfg.radius, -1, 1);
   const ax = Math.abs(nx);
   let steer = 0;
   if (ax > cfg.deadzone) {
@@ -37,10 +66,7 @@ export function stickToInput(dx: number, dy: number, cfg: StickConfig): StickOut
     steer = Math.sign(nx) * Math.pow(rescaled, Math.max(1, cfg.steerCurve));
   }
   steer = clamp(steer * cfg.sensitivity, -1, 1);
-  if (ny > cfg.brakeThreshold) {
-    const span = Math.max(1e-6, cfg.brakeFull - cfg.brakeThreshold);
-    return { steer, throttle: 0, brake: clamp((ny - cfg.brakeThreshold) / span, 0, 1) };
-  }
+  if (gear === "reverse") return { steer, throttle: 0, brake: 1 };
   return { steer, throttle: 1, brake: 0 };
 }
 

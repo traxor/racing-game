@@ -15,11 +15,12 @@ import {
   PressLatch,
   pointerUp,
   reconcile,
+  nextGear,
   stickOwner,
   stickToInput,
 } from "./touchMath";
 import { TouchDebug } from "./touchDebug";
-import type { PointerAssignment, StickConfig, TouchControl, TouchTarget, Vec2 } from "./touchMath";
+import type { PointerAssignment, StickConfig, StickGear, TouchControl, TouchTarget, Vec2 } from "./touchMath";
 
 export interface TouchOptions {
   autoAccelerate: boolean;
@@ -91,6 +92,8 @@ export class TouchControls {
   readonly buttons: Record<string, HTMLDivElement> = {};
   private readonly zone: HTMLDivElement;
   private readonly stickEl: HTMLDivElement;
+  /** Gear latch of the current stick touch (pending until the first pull; reset whenever the stick loses its owner). */
+  private gear: StickGear = "pending";
   private readonly knob: HTMLDivElement;
   private opts: TouchOptions = { ...DEFAULT_TOUCH_OPTIONS };
   private visible = false;
@@ -206,7 +209,7 @@ export class TouchControls {
     coach.className = "tc-coach";
     const steer = document.createElement("div");
     steer.className = "tc-coach-steer";
-    steer.innerHTML = '<div class="tc-coach-arrow"></div><div>STEER + GO</div>';
+    steer.innerHTML = '<div class="tc-coach-arrow"></div><div>STEER + GO · PULL DOWN: REVERSE</div>';
     coach.appendChild(steer);
     const legend = document.createElement("div");
     legend.className = "tc-coach-legend";
@@ -346,12 +349,13 @@ export class TouchControls {
       o.steer = 0;
       o.drift = o.useItem = o.useSecondary = o.lookBack = o.reset = false;
       this.resetLatch.clear();
+      this.setGear("pending");
       return o;
     }
     const a = this.assignment;
     this.tickIdleFade(a.size > 0);
     const s = held(a, "stick")
-      ? stickToInput(this.thumb.x - this.origin.x, this.thumb.y - this.origin.y, this.stickConfig())
+      ? stickToInput(this.thumb.x - this.origin.x, this.thumb.y - this.origin.y, this.gear, this.stickConfig())
       : idleInput(this.opts.autoAccelerate);
     o.throttle = s.throttle;
     o.brake = s.brake;
@@ -398,8 +402,10 @@ export class TouchControls {
       radius: T.stickRadius,
       deadzone: T.deadzone,
       steerCurve: T.steerCurve,
-      brakeThreshold: T.brakeThreshold,
-      brakeFull: T.brakeFull,
+      gearSelect: T.gearSelect,
+      reverseConeDeg: T.reverseConeDeg,
+      gearFlip: T.gearFlip,
+      flipConeDeg: T.flipConeDeg,
       autoAccelerate: this.opts.autoAccelerate,
       sensitivity: this.opts.sensitivity,
     };
@@ -426,6 +432,7 @@ export class TouchControls {
 
   private placeStick(origin: Vec2, thumb: Vec2 | null): void {
     this.origin = origin;
+    if (thumb === null) this.setGear("pending"); // every path that leaves the stick without an owner ends here
     this.stickEl.style.transform = `translate(${origin.x}px, ${origin.y}px)`;
     let kx = 0;
     let ky = 0;
@@ -439,6 +446,12 @@ export class TouchControls {
     }
     this.knob.style.transform = `translate(${kx}px, ${ky}px)`;
     this.stickEl.classList.toggle("tc-idle", thumb === null && this.opts.joystick === "floating");
+  }
+
+  private setGear(g: StickGear): void {
+    if (g === this.gear) return;
+    this.gear = g;
+    this.stickEl.classList.toggle("tc-reverse", g === "reverse");
   }
 
   /** What is under (x, y): a button, the stick zone or nothing. */
@@ -481,7 +494,10 @@ export class TouchControls {
     const c = this.assignment.get(e.pointerId)!;
     if (c === "stick") {
       this.thumb = p;
-      this.placeStick(this.opts.joystick === "fixed" ? this.defaultOrigin() : p, p);
+      this.setGear("pending");
+      const o = this.opts.joystick === "fixed" ? this.defaultOrigin() : p;
+      this.placeStick(o, p);
+      this.setGear(nextGear(this.gear, p.x - o.x, p.y - o.y, this.stickConfig()));
     } else if (isReset(c)) {
       this.resetLatch.press();
       this.buzz();
@@ -506,6 +522,11 @@ export class TouchControls {
           ? floatingOrigin(this.origin, p, T.maxDriftFromCentre * T.stickRadius)
           : this.origin;
       this.placeStick(origin, p);
+      const g = nextGear(this.gear, p.x - origin.x, p.y - origin.y, this.stickConfig());
+      if (g !== this.gear) {
+        if (this.gear !== "pending") this.buzz();
+        this.setGear(g);
+      }
       return;
     }
     const before = this.assignment;

@@ -15,9 +15,10 @@ import {
   pointerUp,
   reconcile,
   stickOwner,
+  nextGear,
   stickToInput,
 } from "../input/touchMath";
-import type { StickConfig } from "../input/touchMath";
+import type { StickConfig, StickGear } from "../input/touchMath";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -118,54 +119,82 @@ const CFG: StickConfig = {
   radius: 70,
   deadzone: 0.08,
   steerCurve: 1.6,
-  brakeThreshold: 0.45,
-  brakeFull: 0.9,
+  gearSelect: 0.35,
+  reverseConeDeg: 50,
+  gearFlip: 0.9,
+  flipConeDeg: 30,
   autoAccelerate: false,
   sensitivity: 1,
 };
 
 function stickChecks(r: UnitRecorder): void {
-  r.eq("stick: centre goes, no steer", stickToInput(0, 0, CFG), { steer: 0, throttle: 1, brake: 0 });
-  r.eq("stick: inside the deadzone is straight", stickToInput(0.08 * 70 - 0.01, 0, CFG).steer, 0);
-  r.ok("stick: just past the deadzone steers a little", stickToInput(0.09 * 70, 0, CFG).steer > 0);
-  r.range("stick: just past the deadzone is small", stickToInput(0.09 * 70, 0, CFG).steer, 0, 0.01);
-  const full = stickToInput(70, 0, CFG);
+  r.eq("stick: centre goes, no steer", stickToInput(0, 0, "pending", CFG), { steer: 0, throttle: 1, brake: 0 });
+  r.eq("stick: inside the deadzone is straight", stickToInput(0.08 * 70 - 0.01, 0, "forward", CFG).steer, 0);
+  r.ok("stick: just past the deadzone steers a little", stickToInput(0.09 * 70, 0, "forward", CFG).steer > 0);
+  r.range("stick: just past the deadzone is small", stickToInput(0.09 * 70, 0, "forward", CFG).steer, 0, 0.01);
+  const full = stickToInput(70, 0, "forward", CFG);
   r.eq("stick: full right lock still throttles", [full.steer, full.throttle, full.brake], [1, 1, 0]);
-  r.eq("stick: full left lock", stickToInput(-70, 0, CFG).steer, -1);
-  r.eq("stick: far past the radius is clamped", stickToInput(700, 0, CFG).steer, 1);
-  r.eq("stick: pull down just under the threshold keeps throttle", stickToInput(0, 0.44 * 70, CFG).throttle, 1);
-  const b0 = stickToInput(0, 0.45 * 70 + 0.01, CFG);
-  r.eq("stick: past the threshold cuts throttle", b0.throttle, 0);
-  r.range("stick: brake starts at zero", b0.brake, 0, 0.01);
-  r.near("stick: brake is half way between threshold and full", stickToInput(0, 0.675 * 70, CFG).brake, 0.5, 1e-9);
-  r.eq("stick: brake full", stickToInput(0, 0.9 * 70, CFG).brake, 1);
-  r.eq("stick: brake clamped", stickToInput(0, 500, CFG).brake, 1);
-  r.eq("stick: pushing up does not brake", stickToInput(0, -70, CFG), { steer: 0, throttle: 1, brake: 0 });
+  r.eq("stick: full left lock", stickToInput(-70, 0, "forward", CFG).steer, -1);
+  r.eq("stick: far past the radius is clamped", stickToInput(700, 0, "forward", CFG).steer, 1);
+  r.eq("stick: forward ignores Y", stickToInput(0, 70, "forward", CFG), { steer: 0, throttle: 1, brake: 0 });
+  r.eq("stick: reverse ignores Y", stickToInput(70, 0, "reverse", CFG), { steer: 1, throttle: 0, brake: 1 });
+  r.eq("stick: reverse at the centre still brakes", stickToInput(0, 0, "reverse", CFG), {
+    steer: 0,
+    throttle: 0,
+    brake: 1,
+  });
+
+  const R = 70;
+  const deg = (d: number, k: number): [number, number] => [
+    Math.sin((d * Math.PI) / 180) * k * R,
+    Math.cos((d * Math.PI) / 180) * k * R,
+  ]; // d degrees from straight down, k of the radius
+  const g = (gear: StickGear, d: number, k: number): StickGear => nextGear(gear, ...deg(d, k), CFG);
+  r.eq("gear: pending with jitter stays pending", nextGear("pending", 5, 5, CFG), "pending");
+  r.eq("gear: pending just under gearSelect stays pending", g("pending", 0, 0.34), "pending");
+  r.eq("gear: pending throttles", stickToInput(5, 5, "pending", CFG).throttle, 1);
+  r.eq("gear: pending + down -> reverse", g("pending", 0, 0.5), "reverse");
+  r.eq("gear: pending + up -> forward", g("pending", 180, 0.5), "forward");
+  r.eq("gear: pending + sideways -> forward", g("pending", 90, 0.5), "forward");
+  r.eq("gear: pending + down-diagonal 40 deg -> reverse", g("pending", 40, 0.5), "reverse");
+  r.eq("gear: pending + down-diagonal 60 deg -> forward", g("pending", 60, 0.5), "forward");
+  r.eq("gear: forward + full pull down -> reverse", g("forward", 0, 1), "reverse");
+  r.eq("gear: forward + pull to 0.8 stays forward", g("forward", 0, 0.8), "forward");
+  r.eq("gear: forward + full pull at 45 deg stays forward", g("forward", 45, 1), "forward");
+  r.eq("gear: forward + full push up stays forward", g("forward", 180, 1), "forward");
+  r.eq("gear: reverse + full push up -> forward", g("reverse", 180, 1), "forward");
+  r.eq("gear: reverse + back to centre stays reverse", nextGear("reverse", 0, 0, CFG), "reverse");
+  r.eq("gear: reverse + full pull down stays reverse", g("reverse", 0, 1), "reverse");
+  r.eq("gear: reverse + up to 0.8 stays reverse", g("reverse", 180, 0.8), "reverse");
   let mono = true;
   let prev = 0;
   for (let i = 0; i <= 70; i++) {
-    const s = stickToInput(i, 0, CFG).steer;
+    const s = stickToInput(i, 0, "forward", CFG).steer;
     if (s < prev - 1e-12) mono = false;
     prev = s;
   }
   r.ok("stick: steer is monotonic in x", mono);
   const half = 0.5 * 70;
-  r.ok("stick: the curve is gentler than linear in the middle", stickToInput(half, 0, CFG).steer < 0.5);
+  r.ok("stick: the curve is gentler than linear in the middle", stickToInput(half, 0, "forward", CFG).steer < 0.5);
   r.near(
     "stick: a curve of 1 is linear after the deadzone",
-    stickToInput(half, 0, { ...CFG, steerCurve: 1 }).steer,
+    stickToInput(half, 0, "forward", { ...CFG, steerCurve: 1 }).steer,
     (0.5 - 0.08) / 0.92,
     1e-9,
   );
   r.ok(
     "stick: sensitivity 1.5 steers more",
-    stickToInput(half, 0, { ...CFG, sensitivity: 1.5 }).steer > stickToInput(half, 0, CFG).steer,
+    stickToInput(half, 0, "forward", { ...CFG, sensitivity: 1.5 }).steer > stickToInput(half, 0, "forward", CFG).steer,
   );
   r.ok(
     "stick: sensitivity 0.5 steers less",
-    stickToInput(half, 0, { ...CFG, sensitivity: 0.5 }).steer < stickToInput(half, 0, CFG).steer,
+    stickToInput(half, 0, "forward", { ...CFG, sensitivity: 0.5 }).steer < stickToInput(half, 0, "forward", CFG).steer,
   );
-  r.eq("stick: sensitivity never exceeds full lock", stickToInput(70, 0, { ...CFG, sensitivity: 1.5 }).steer, 1);
+  r.eq(
+    "stick: sensitivity never exceeds full lock",
+    stickToInput(70, 0, "forward", { ...CFG, sensitivity: 1.5 }).steer,
+    1,
+  );
   r.eq("idle: no thumb coasts", idleInput(false), { steer: 0, throttle: 0, brake: 0 });
   r.eq("idle: auto-accelerate keeps the throttle on", idleInput(true), { steer: 0, throttle: 1, brake: 0 });
 
