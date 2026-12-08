@@ -83,6 +83,7 @@ export const ITEM_IDS = [
   "spikes",
   "barrier",
   "mine",
+  "boost",
 ] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 

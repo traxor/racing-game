@@ -113,6 +113,7 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:barrierDespawns",
   "weapons:mineTriggers",
   "weapons:hazardsExpire",
+  "weapons:boostHoldAndSave",
   "weapons:determinismAll",
 ];
 
@@ -340,6 +341,29 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       // released: the barrels spin down, nothing more is fired
       d.advance(1);
       r.equal("no more rounds after the release", D.items.gatling.charges - (session.racers[0]!.loadout.roof?.charges ?? 0), fired);
+    });
+  });
+
+  // Boost: hold Secondary for 1 s: 1 s of fuel gone (3 s given), the speed passes the class top speed, the release keeps the rest.
+  await run("weapons:boostHoldAndSave", async (r) => {
+    await withScene(ctx, 1, ({ d, place, session }) => {
+      const maxKmh = TUNING.car.maxSpeedKmh; // the Striker: the test car is a striker
+      place(0, 0, 0, "fwd", maxKmh / 3.6);
+      d.giveItemTo(0, "boost");
+      const fuel = (): number => session.racers[0]!.loadout.rear?.charges ?? 0;
+      r.equal("a pickup is 3 s of fuel", fuel(), D.items.boost.charges);
+      d.setRacerInput(0, { throttle: 1, useSecondary: true });
+      d.advance(1);
+      r.range("holding 1 s leaves about 2 s of fuel (units of 0.1 s)", fuel(), 19, 21);
+      r.ok("the speed passes the class top speed", d.snapshot().racers[0]!.speedKmh > maxKmh + 5, d.snapshot().racers[0]!.speedKmh.toFixed(1), `> ${maxKmh + 5}`);
+      d.setRacerInput(0, { throttle: 1 });
+      const kept = fuel();
+      d.advance(1);
+      r.equal("released: the fuel is kept", fuel(), kept);
+      r.equal("the item is still mounted", d.snapshot().racers[0]!.loadout.rear?.id, "boost");
+      d.setRacerInput(0, { throttle: 1, useSecondary: true });
+      d.advance(2.5);
+      r.equal("burned out: the slot clears", d.snapshot().racers[0]!.loadout.rear, null);
     });
   });
 

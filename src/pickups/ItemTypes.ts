@@ -6,6 +6,7 @@ import { MOUNT_SLOTS, addItem, consumeCharge, isShield, itemMeta, pickupFactor, 
 import type { Loadout, MountSlot, MountedItem } from "../weapons/loadout";
 import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
+import { burnBoost, releaseBoost } from "../weapons/boostItem";
 import { pressDarts } from "../weapons/Darts";
 import { pressDeploy } from "../weapons/deploy";
 import { pressFlares } from "../weapons/flares";
@@ -100,6 +101,19 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   mine: def("mine", "Proximity mine", "#ff4a3a", {
     weight: (pos, total) => rollWeight("mine", pos, total),
     onPress: (ctx, owner) => pressDeploy(ctx, owner, "mine"),
+  }),
+  // Boost: rear mount, hold Secondary to burn fuel (charges, 0.1 s units), release to save the rest (weapons/boostItem.ts).
+  // The press burns the first tick itself and returns false, so the router never consumes a charge.
+  boost: def("boost", "Boost", "#4ad8ff", {
+    weight: (pos, total) => rollWeight("boost", pos, total),
+    onPress(_ctx, owner, item) {
+      burnBoost(owner, item, TUNING.sim.fixedDt);
+      return false;
+    },
+    onHold(_ctx, owner, item, dt) {
+      burnBoost(owner, item, dt);
+    },
+    onRelease: (_ctx, owner) => releaseBoost(owner),
   }),
   // Gatling cannon: hold Primary; the trigger, aim and rounds all run in `tick` (weapons/gatling.ts), the press and the
   // hold only say "the button is down this tick". It uses no charge on the press: charges are rounds.

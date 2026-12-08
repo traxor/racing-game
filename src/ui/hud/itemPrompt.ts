@@ -35,7 +35,7 @@ export function promptFor(
   }
   const button = itemMeta(item.id).button;
   if (button === "none") return { ...PASSIVE };
-  return actionPrompt(button, device, padStyle, item.id === "gatling", false);
+  return actionPrompt(button, device, padStyle, item.id === "gatling" || item.id === "boost", false);
 }
 
 export function aimBackPrompt(

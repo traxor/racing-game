@@ -537,6 +537,8 @@ export const TUNING = {
       spikes: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name SPIKES
       barrier: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name BARRIER
       mine: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name MINE
+      // Boost (hold Secondary to burn, release to save): charges = fuel in 0.1 s units (3 s a pickup, 4.5 s at most)
+      boost: { slot: "rear", button: "secondary", charges: 30, maxCharges: 45 }, // HUD name BOOST
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -560,7 +562,12 @@ export const TUNING = {
       spikes: [0.7, 0.5],
       barrier: [0.487, 0.463],
       mine: [0.475, 0.425],
+      // Utility (neither attack nor defence): the catch-up item, a little more often for the back of the pack
+      boost: [0.6, 1.0],
     },
+    // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
+    // burns fuel; `holdTail` is the boost seconds left after the release (so a tap does not stutter).
+    boost: { holdTail: 0.15 },
     // Repeat avoidance: weight multipliers for the item a car rolled last and the one before it (Car.recentRolls).
     repeatPenalty: [0.25, 0.6],
     // A box rolls over the whole roster: an item for a mount that holds a different item is weighted by this on top of
@@ -915,6 +922,9 @@ export const TUNING = {
       rearSeekerRangeM: 45, // m: a Seeker is fired backward (Look back held) at a rear lock this close, with no lock ahead
       hornetMinTargets: 2, // cars locked at once that make the swarm worth firing (one car: after itemPatienceS)
       flareRangeM: [20, 60], // m: a homing projectile aimed at the bot this close is answered with flares, at aggression 0 and 1 (easy is late, expert early)
+      boostClearM: 120, // m: the Boost burns while the bot's speed profile shows no braking zone this far ahead
+      boostCapFrac: 0.97, // the Boost is let go at this share of the class's boost speed cap
+      boostRushS: 3, // s after a respawn / recovery the Boost burns whatever the road ahead
       flareCooldownS: 1, // s between two flare presses
       gatlingStartDelayS: [0.5, 0.15], // s a target must stay in the cone before the bot holds Primary, at aggression 0 and 1 (easy starts late)
       gatlingKeepS: [0.2, 1], // s the bot keeps holding after the target left the cone, at aggression 0 and 1 (easy stops early)

@@ -12,7 +12,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -160,7 +160,7 @@ export function encodeLoadout(l: Loadout): NetLoadout {
     l.front ? l.front.id : null,
     l.front ? Math.ceil(l.front.hp) : 0,
     l.rear ? l.rear.id : null,
-    l.rear ? (itemMeta(l.rear.id).shield ? Math.ceil(l.rear.hp) : l.rear.charges) : 0,
+    l.rear ? (itemMeta(l.rear.id).shield ? Math.ceil(l.rear.hp) : Math.ceil(l.rear.charges)) : 0, // Boost fuel is fractional
   ];
 }
 
@@ -212,7 +212,7 @@ export const CAR_FLAG_AIMBACK = 32;
 export const CAR_FLAG_OVERHEAT = 64;
 /** The car is stuck (undrivable and still for TUNING.car.stuck.seconds): the owner's HUD shows the reset hint. */
 export const CAR_FLAG_STUCK = 128;
-/** The car is on the throttle (additive like CAR_FLAG_STUCK, protocol stays v5): replicas drive their gearbox / engine sound from it. */
+/** The car is on the throttle (additive like CAR_FLAG_STUCK, protocol v6): replicas drive their gearbox / engine sound from it. */
 export const CAR_FLAG_THROTTLE = 256;
 
 /** Per racer race progress, every snapshot (what the HUD/minimap need continuously). */

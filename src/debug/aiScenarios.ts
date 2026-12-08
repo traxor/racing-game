@@ -1278,6 +1278,11 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       rec.range(`${item}: the bots dropped it (drops in ${r.seconds} s)`, r.used, 1, 1e9, 0);
     }
   });
+  await guard("ai: bots burn the Boost on the straights (pack race)", async (rec) => {
+    const r = await runItemPack(ctx, "boost", 60);
+    table.push(`  boost 8 hard bots, ${r.seconds} s: bursts started ${r.used}  direct hits ${r.hits}`);
+    rec.range(`boost: the bots used it (bursts in ${r.seconds} s, within a lap)`, r.used, 1, 1e9, 0);
+  });
   await guard("ai: bots steer round a known slick (hard and expert)", async (rec) => {
     for (const diff of ["expert", "hard", "easy"] as const) {
       const r = await runOilAvoid(ctx, diff);
