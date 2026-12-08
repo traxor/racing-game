@@ -505,6 +505,7 @@ export class RaceSession implements GameContext {
       this.viewCar = this.racers[this.viewRacer ?? (local >= 0 ? local : 0)] ?? this.racers[0]!;
       if (local >= 0) this.input = new Input();
       this.chase = new CarCamera(scene, this.viewCar, g);
+      if (this.iceHoles) this.chase.groundAt = (x, z, y) => track.heightAt(x, z, y);
       if (this.track.tunnels.length > 0) this.chase.tunnel = new TunnelShape(this.track.spline, this.track.tunnels);
       scene.activeCamera = this.chase.camera;
       for (const c of this.cars) this.particles!.attachCar(c);
@@ -968,6 +969,7 @@ export class RaceSession implements GameContext {
   }
   /** A car went under the ice (presentation; replicas play it from the `sunk` event). */
   private sunkFx(car: Car): void {
+    if (this.replica) car.iceState = "sunk"; // the replica's camera and water look follow it (the sim sets it itself)
     const p = car.position;
     const y = this.track.heightAt(p.x, p.z, p.y);
     this.audio?.onIceEvent("sunk", p.x, y, p.z, car === this.viewCar);

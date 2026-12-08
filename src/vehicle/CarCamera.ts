@@ -95,6 +95,10 @@ export class CarCamera {
   private lookBack = false;
   /** 0..1, smoothed `drifting` flag: blends the drift lean and FOV in and out (never a step). */
   private driftBlend = 0;
+  /** Breakable ice: where the camera holds while the target is sunk (above the ice surface, looking down into the hole). */
+  private sunkHold: Vector3 | null = null;
+  /** Ground height query (ice surface for the sunk hold); set by the session on frozen-lake maps. */
+  groundAt: ((x: number, z: number, nearY: number) => number) | null = null;
 
   constructor(scene: Scene, target: Car, graphics?: GraphicsConfig) {
     this.target = target;
@@ -180,6 +184,12 @@ export class CarCamera {
     p.subtractToRef(this.lastCarPos, this.carVel).scaleInPlace(1 / dt);
     this.lastCarPos.copyFrom(p);
 
+    if (t.iceState === "sunk") {
+      this.updateSunk(dt);
+      return;
+    }
+    this.sunkHold = null;
+
     if (this.lookBack) {
       // Rear view: straight to the ideal pose every frame (the springs follow so releasing the button is clean).
       this.yaw = t.renderHeading + Math.PI;
@@ -246,6 +256,33 @@ export class CarCamera {
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-4 * dt));
     this.camera.fov = this.fov;
 
+    this.shakeTime += dt;
+    this.shakeAmount = Math.max(0, this.shakeAmount - c.shakeDecay * dt);
+    this.apply();
+  }
+
+  /**
+   * The target went under the ice: the camera stops at the surface (it never follows the car under water) and looks down at
+   * the car through the hole.
+   */
+  private updateSunk(dt: number): void {
+    const c = TUNING.camera;
+    const p = this.target.renderPosition;
+    if (!this.sunkHold) {
+      const hold = this.pos.clone();
+      const surface = this.groundAt ? this.groundAt(p.x, p.z, p.y + 1) : hold.y - 1;
+      hold.y = Math.max(hold.y, surface + 0.9);
+      this.sunkHold = hold;
+    }
+    const h = this.sunkHold;
+    const id = [h.x, h.y, h.z];
+    const li = [p.x, p.y, p.z];
+    for (let i = 0; i < 3; i++) {
+      this.sp[i]!.step(id[i]!, 0, c.positionOmega * 0.6, dt);
+      this.sl[i]!.step(li[i]!, 0, c.lookOmega, dt);
+    }
+    this.pos.set(this.sp[0]!.x, this.sp[1]!.x, this.sp[2]!.x);
+    this.look.set(this.sl[0]!.x, this.sl[1]!.x, this.sl[2]!.x);
     this.shakeTime += dt;
     this.shakeAmount = Math.max(0, this.shakeAmount - c.shakeDecay * dt);
     this.apply();

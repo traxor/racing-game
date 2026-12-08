@@ -788,6 +788,7 @@ export class Car {
     handlingMods(this.hp.parts, this.mods);
     this.netStuck = (s.f & CAR_FLAG_STUCK) !== 0;
     const wrecked = (s.f & CAR_FLAG_WRECKED) !== 0;
+    if (this.hp.wrecked && !wrecked) this.iceState = "none"; // replica: a sunk car respawned (the `sunk` event sets "sunk")
     if (wrecked) this.hp.wreckLeft = this.hp.wrecked ? Math.max(0, this.hp.wreckLeft - dt) : TUNING.damage.wreckSeconds;
     else this.hp.wreckLeft = 0;
     this.hp.wrecked = wrecked;

@@ -28,7 +28,8 @@ import { MAX_TAPER_MARKS, packTaperMarks } from "../track/taperMarks";
 import { LAMP_MAP_RANGE } from "../track/lampLightMap";
 import { MAX_ICE_SEGMENTS, packIceLane } from "../track/iceLane";
 import type { IceLaneSegment } from "../track/iceLane";
-import { GLSL_ICE_LANE, GLSL_SHEET, ICE_DEFS_GLSL, ICE_DEFS_WGSL, ICE_ROUGHNESS, ICE_SAVE_GLSL, ICE_SAVE_WGSL, WGSL_ICE_LANE, WGSL_SHEET } from "./IceLookShaders";
+import { GLSL_HOLES, GLSL_ICE_LANE, GLSL_SHEET, HOLES_SLOTS, ICE_DEFS_GLSL, ICE_DEFS_WGSL, ICE_ROUGHNESS, ICE_SAVE_GLSL, ICE_SAVE_WGSL, WGSL_HOLES, WGSL_ICE_LANE, WGSL_SHEET } from "./IceLookShaders";
+import { boundIceHoleUniforms } from "./IceHoleData";
 import type { NightLightHub } from "./NightLightMap";
 import type { TaperMark } from "../track/taperMarks";
 
@@ -356,9 +357,15 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       TRACK_WET: false,
       TRACK_ICE: false,
       TRACK_SHEET: false,
+      TRACK_HOLES: false,
       TERRAIN_SURFACE: 0,
     });
     this._enable(true);
+  }
+
+  /** The ice looks (the lane in road mode, the lake sheet) draw the scene's ice holes (scenery/IceHoleData.ts). */
+  private wantsHoles(): boolean {
+    return (this.mode === "road" && this.ice !== null) || this.mode === "sheet";
   }
 
   /** Road mode: chevron markings over these width tapers (none: the shader skips the loop). */
@@ -408,6 +415,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     d.TRACK_CHEVRONS = this.mode === "road" && this.chevrons !== null;
     d.TRACK_ICE = this.mode === "road" && this.ice !== null;
     d.TRACK_SHEET = this.mode === "sheet";
+    d.TRACK_HOLES = this.wantsHoles();
     d.TERRAIN_SURFACE = this.surface;
     d.TRACK_LAMPS = this.hub !== null;
     d.TRACK_WET = this.hub !== null && this.wetOn && (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
@@ -423,6 +431,10 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     if (this.mode === "road" && this.ice) {
       ubo.push({ name: "trackIce", size: 4, type: "vec4", arraySize: MAX_ICE_SEGMENTS * 2 }, { name: "trackIceB", size: 4, type: "vec4" });
       fragment += `#ifdef TRACK_ICE\nuniform vec4 trackIce[${MAX_ICE_SEGMENTS * 2}];\nuniform vec4 trackIceB;\n#endif\n`;
+    }
+    if (this.wantsHoles()) {
+      ubo.push({ name: "trackHoles", size: 4, type: "vec4", arraySize: HOLES_SLOTS * 2 });
+      fragment += `#ifdef TRACK_HOLES\nuniform vec4 trackHoles[${HOLES_SLOTS * 2}];\n#endif\n`;
     }
     if (this.hub) {
       ubo.push({ name: "trackLampA", size: 4, type: "vec4" }, { name: "trackLampB", size: 4, type: "vec4" });
@@ -468,6 +480,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       // lamp gain: painted lines and stub paint (white, high albedo) get less, or they glare and bloom under every lamp
       uniformBuffer.updateFloat4("trackLampB", hub.level, this.mode === "lit" ? 0.55 : 1, this.wetOn ? hub.level : 0, 0);
     }
+    if (this.wantsHoles()) uniformBuffer.updateFloatArray("trackHoles", boundIceHoleUniforms(this._material.getScene()));
     if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet" || !this.layers) return;
     if (this.mode === "road" && this.chevrons) uniformBuffer.updateFloatArray("trackChev", this.chevrons);
     if (this.mode === "road" && this.ice) {
@@ -505,7 +518,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       return code;
     };
     if (this.mode === "sheet") {
-      return withIceRough(night({ defs: `${noise}\n${iceDefs}`, alpha: wgsl ? WGSL_SHEET : GLSL_SHEET }));
+      return withIceRough(night({ defs: `${noise}\n${iceDefs}`, alpha: `${wgsl ? WGSL_SHEET : GLSL_SHEET}\n${wgsl ? WGSL_HOLES : GLSL_HOLES}` }));
     }
     if (this.mode === "lit") return lit ? night({}) : null;
     if (this.mode === "variation") {
@@ -520,7 +533,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       const iceOn = this.ice !== null;
       const road = night({
         defs: `#ifdef TRACK_ROAD\n${decl}\n${noise}\n#endif${iceOn ? `\n${iceDefs}` : ""}`,
-        alpha: `#ifdef TRACK_ROAD\n${iceOn ? (wgsl ? ICE_SAVE_WGSL : ICE_SAVE_GLSL) : ""}\n${wgsl ? WGSL_ROAD : GLSL_ROAD}\n${wgsl ? WGSL_CHEVRONS : GLSL_CHEVRONS}${iceOn ? `\n${wgsl ? WGSL_ICE_LANE : GLSL_ICE_LANE}` : ""}${wetA}\n#endif`,
+        alpha: `#ifdef TRACK_ROAD\n${iceOn ? (wgsl ? ICE_SAVE_WGSL : ICE_SAVE_GLSL) : ""}\n${wgsl ? WGSL_ROAD : GLSL_ROAD}\n${wgsl ? WGSL_CHEVRONS : GLSL_CHEVRONS}${iceOn ? `\n${wgsl ? WGSL_ICE_LANE : GLSL_ICE_LANE}\n${wgsl ? WGSL_HOLES : GLSL_HOLES}` : ""}${wetA}\n#endif`,
       });
       return iceOn ? withIceRough(road) : road;
     }

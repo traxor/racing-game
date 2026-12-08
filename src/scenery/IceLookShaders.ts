@@ -175,3 +175,121 @@ export const WGSL_SHEET = `
 }
 #endif
 `;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ice holes (docs/PLAN-v8-snow.md WP2b): both ice looks (lane and sheet) end with this loop over the scene's packed hole
+// array (race/IceHoles.ts packIceHoles; trackHoles[2i] = (x, z, radius, phase), trackHoles[2i+1] = (r0, seed, 0, 0)).
+// phase 0..1: the crack (radial cracks and a ring crack growing to `radius` = the full size); 1: open; 1..2: freezing
+// (radius shrinks, the freshly frozen ring between radius and r0 is new dark ice); 2..3: a scar fading out. Inside an open
+// hole the fragment is discarded (the water plane under the sheet shows). No varyings: world xz only.
+export const HOLES_SLOTS = 16;
+
+export const GLSL_HOLES = `
+#ifdef TRACK_HOLES
+{
+  vec2 hxz = vPositionW.xz;
+  for (int hi = 0; hi < ${HOLES_SLOTS}; hi++) {
+    vec4 hA = trackHoles[hi*2];
+    if (hA.z <= 0.0) { continue; }
+    vec4 hB = trackHoles[hi*2+1];
+    vec2 hd = hxz - hA.xy;
+    float hr = length(hd);
+    if (hr > hB.x * 2.4 + 2.0) { continue; }
+    float ph = hA.w;
+    float R = hA.z;
+    float ha = atan(hd.y, hd.x);
+    if (ph < 1.0) {
+      float reach = R * (1.25 * ph + 0.05);
+      float rays = abs(sin(ha * 4.5 + tNoise(vec2(ha * 3.0 + hB.y * 20.0, hr * 0.7)) * 1.8 + hB.y * 40.0));
+      float line = 1.0 - smoothstep(0.0, 0.03 + 0.012 * hr, hr * rays / 4.5);
+      float taper = clamp(1.0 - hr / max(reach, 0.01), 0.0, 1.0);
+      float ringC = 1.0 - smoothstep(0.0, 0.05, abs(hr - reach * 0.7));
+      float crk = max(line * smoothstep(0.0, 0.25, taper), ringC * step(hr, reach) * 0.7);
+      float shat = (1.0 - smoothstep(reach * 0.3, reach, hr)) * ph;
+      surfaceAlbedo = mix(surfaceAlbedo * (1.0 - 0.18 * shat), vec3(0.78, 0.88, 0.95), crk * 0.85);
+      tIce = 1.0;
+      tIceR = mix(tIceR, 0.1, crk);
+    } else if (ph < 2.0) {
+      if (hr < R) { discard; }
+      float r0 = hB.x;
+      float fr = ph - 1.0;
+      float inNew = step(hr, r0) * step(R, hr);
+      vec3 nice = mix(vec3(0.012, 0.03, 0.045), vec3(0.05, 0.09, 0.12), tNoise(hxz * 2.0));
+      float front = 1.0 - smoothstep(0.0, 0.25, hr - R);
+      nice = mix(nice, vec3(0.5, 0.64, 0.74), front * 0.5 * inNew);
+      surfaceAlbedo = mix(surfaceAlbedo, nice, inNew * 0.95);
+      tIce = max(tIce, inNew);
+      tIceR = mix(tIceR, 0.07, inNew);
+      float sl = (1.0 - smoothstep(r0, r0 + 0.9 + 0.5 * tNoise(vec2(ha * 2.0 + hB.y * 9.0, 1.0)), hr)) * step(r0, hr) * (1.0 - 0.6 * fr);
+      vec3 slushC = vec3(0.5, 0.58, 0.65) * (0.8 + 0.3 * tNoise(hxz * 5.0));
+      surfaceAlbedo = mix(surfaceAlbedo, slushC, sl * 0.85);
+      tIce = max(tIce, sl);
+      tIceR = mix(tIceR, 0.6, sl);
+    } else if (ph < 3.0) {
+      float f = 1.0 - (ph - 2.0);
+      float edge = R + 0.5 * tNoise(vec2(ha * 2.0 + hB.y * 9.0, 3.0));
+      float sc = (1.0 - smoothstep(edge - 0.6, edge, hr)) * f;
+      vec3 scarC = vec3(0.035, 0.06, 0.085) * (0.8 + 0.4 * tNoise(hxz * 1.3));
+      surfaceAlbedo = mix(surfaceAlbedo, scarC, sc * 0.8);
+      tIce = max(tIce, sc);
+      tIceR = mix(tIceR, 0.12, sc);
+    }
+  }
+}
+#endif
+`;
+
+export const WGSL_HOLES = `
+#ifdef TRACK_HOLES
+{
+  let hxz = input.vPositionW.xz;
+  for (var hi = 0; hi < ${HOLES_SLOTS}; hi++) {
+    let hA = uniforms.trackHoles[hi*2];
+    if (hA.z <= 0.0) { continue; }
+    let hB = uniforms.trackHoles[hi*2+1];
+    let hd = hxz - hA.xy;
+    let hr = length(hd);
+    if (hr > hB.x * 2.4 + 2.0) { continue; }
+    let ph = hA.w;
+    let R = hA.z;
+    let ha = atan2(hd.y, hd.x);
+    if (ph < 1.0) {
+      let reach = R * (1.25 * ph + 0.05);
+      let rays = abs(sin(ha * 4.5 + tNoise(vec2f(ha * 3.0 + hB.y * 20.0, hr * 0.7)) * 1.8 + hB.y * 40.0));
+      let line = 1.0 - smoothstep(0.0, 0.03 + 0.012 * hr, hr * rays / 4.5);
+      let taper = clamp(1.0 - hr / max(reach, 0.01), 0.0, 1.0);
+      let ringC = 1.0 - smoothstep(0.0, 0.05, abs(hr - reach * 0.7));
+      let crk = max(line * smoothstep(0.0, 0.25, taper), ringC * step(hr, reach) * 0.7);
+      let shat = (1.0 - smoothstep(reach * 0.3, reach, hr)) * ph;
+      surfaceAlbedo = mix(surfaceAlbedo * (1.0 - 0.18 * shat), vec3f(0.78, 0.88, 0.95), crk * 0.85);
+      tIce = 1.0;
+      tIceR = mix(tIceR, 0.1, crk);
+    } else if (ph < 2.0) {
+      if (hr < R) { discard; }
+      let r0 = hB.x;
+      let fr = ph - 1.0;
+      let inNew = step(hr, r0) * step(R, hr);
+      var nice = mix(vec3f(0.012, 0.03, 0.045), vec3f(0.05, 0.09, 0.12), tNoise(hxz * 2.0));
+      let front = 1.0 - smoothstep(0.0, 0.25, hr - R);
+      nice = mix(nice, vec3f(0.5, 0.64, 0.74), front * 0.5 * inNew);
+      surfaceAlbedo = mix(surfaceAlbedo, nice, inNew * 0.95);
+      tIce = max(tIce, inNew);
+      tIceR = mix(tIceR, 0.07, inNew);
+      let sl = (1.0 - smoothstep(r0, r0 + 0.9 + 0.5 * tNoise(vec2f(ha * 2.0 + hB.y * 9.0, 1.0)), hr)) * step(r0, hr) * (1.0 - 0.6 * fr);
+      let slushC = vec3f(0.5, 0.58, 0.65) * (0.8 + 0.3 * tNoise(hxz * 5.0));
+      surfaceAlbedo = mix(surfaceAlbedo, slushC, sl * 0.85);
+      tIce = max(tIce, sl);
+      tIceR = mix(tIceR, 0.6, sl);
+    } else if (ph < 3.0) {
+      let f = 1.0 - (ph - 2.0);
+      let edge = R + 0.5 * tNoise(vec2f(ha * 2.0 + hB.y * 9.0, 3.0));
+      let sc = (1.0 - smoothstep(edge - 0.6, edge, hr)) * f;
+      let scarC = vec3f(0.035, 0.06, 0.085) * (0.8 + 0.4 * tNoise(hxz * 1.3));
+      surfaceAlbedo = mix(surfaceAlbedo, scarC, sc * 0.8);
+      tIce = max(tIce, sc);
+      tIceR = mix(tIceR, 0.12, sc);
+    }
+  }
+}
+#endif
+`;
