@@ -53,8 +53,11 @@ changes the sim, the protocol or the `npm run sim` results. Touch is one more so
   To avoid writing the slot logic twice, the per-slot view (icon id, charges text, bar fraction, dim, swap / pop
   flash) moves out of `Hud.updateItems` into a pure `ui/hud/slotView.ts` that both read.
 - **Joystick = steer + pedals ("touch to go").** The stick is floating: it appears where the left thumb lands in the
-  left zone. X is steer (deadzone, response curve). While the thumb is on the stick the car accelerates. Pulling down
-  past a threshold brakes (and reverses once stopped, like `brake` today), proportional to how far. Lifting the thumb
+  left zone. X is steer (deadzone, response curve). While the thumb is on the stick the car accelerates. A **gear latch**
+  keeps steering and reversing apart: the first move past `gearSelect` picks a gear that holds until release (down,
+  within `reverseConeDeg` of straight down = reverse, anything else = forward); a full pull down flips forward to
+  reverse and a full push up flips back (`gearFlip`, `flipConeDeg`). Reverse is brake = 1, which brakes while moving
+  forward and then reverses, so braking is a full pull down; steering works in either gear. Lifting the thumb
   coasts. This way full lock still accelerates, which a plain "Y = throttle" stick can't do. A setting
   **Auto-accelerate** (default off) keeps the throttle on even with the thumb lifted.
 - **Detection** is a pure function over capabilities, not the user agent alone: `(pointer: coarse)` and
@@ -124,8 +127,8 @@ changes the sim, the protocol or the `npm run sim` results. Touch is one more so
 
 ### WP1: Touch input core
 
-- `src/input/touchMath.ts` (pure): `stickToInput(dx, dy, radius, cfg)` -> `{ steer, throttle, brake }` (deadzone,
-  curve, brake threshold, auto-accelerate), and a small pointer-assignment reducer: which `pointerId` owns the stick and
+- `src/input/touchMath.ts` (pure): `stickToInput(dx, dy, gear, cfg)` and `nextGear(gear, dx, dy, cfg)` -> `{ steer, throttle, brake }` (deadzone,
+  curve, gear latch, auto-accelerate), and a small pointer-assignment reducer: which `pointerId` owns the stick and
   which owns each button, plus slide-on / slide-off between DRIFT and REAR, and release on `pointercancel` / blur.
 - `src/input/TouchControls.ts` (DOM): builds the overlay, routes pointer events through the reducer, and exposes
   `sample(): Partial<InputState>` plus `setLayout(opts)`. `sharedTouchControls()` returns the one instance, like
@@ -134,10 +137,10 @@ changes the sim, the protocol or the `npm run sim` results. Touch is one more so
 - `Input.poll()` merges the touch sample like a pad: max throttle and brake, the larger |steer|, OR for the held
   buttons. Both owners (`RaceSession`, `App` online) get touch for free.
 - `InputDevice`: add `"touch"` and `noteTouch()`. `?pad=touch` and `__game.setInputDevice("touch")` force it.
-- `TUNING.input.touch`: `stickRadius`, `deadzone`, `steerCurve`, `brakeThreshold`, `brakeFull`, `maxDriftFromCentre`
+- `TUNING.input.touch`: `stickRadius`, `deadzone`, `steerCurve`, `gearSelect`, `reverseConeDeg`, `gearFlip`, `flipConeDeg`, `maxDriftFromCentre`
   (the floating origin follows the thumb past this), button sizes per S / M / L.
-- `unit:` checks: the stick mapping (centre, deadzone edge, full lock still throttles, pull-down brakes, curve is
-  monotonic, values clamped) and the reducer (two thumbs, slide from DRIFT onto REAR, cancel releases, a third finger
+- `unit:` checks: the stick mapping (centre, deadzone edge, full lock still throttles, the gear latch picks / flips / holds, reverse
+  brakes whatever Y is, curve is monotonic, values clamped) and the reducer (two thumbs, slide from DRIFT onto REAR, cancel releases, a third finger
   is ignored).
 
 ### WP2: Touch HUD layout and item buttons

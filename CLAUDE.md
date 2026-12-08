@@ -157,7 +157,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Mobile (v10, `docs/PLAN-v10-mobile.md`):** touch devices (landscape) are detected by capability
   (`input/deviceProfile.ts`; `?touch=1|0`, Settings > Controls > Touch controls Auto/On/Off) and get `html[data-touch]`,
   a DOM touch overlay (`input/TouchControls.ts`, pure maths + pointer reducer in `input/touchMath.ts`, numbers in
-  `TUNING.input.touch`): a floating joystick (steer + "touch to go", pull down brakes), hold buttons DRIFT, ROOF / REAR
+  `TUNING.input.touch`): a floating joystick (steer + "touch to go"; the first pull down latches reverse until release, a full pull / push flips direction), hold buttons DRIFT, ROOF / REAR
   item (tap or hold; REAR reads BOOST with a fuel ring), LOOK BACK, pause, an always-on RESET under pause (plus a big RESET while stuck), plus a first-race
   coach. iOS audio: `AudioSystem` sets `navigator.audioSession.type = "playback"` (silent switch) with a silent media
   primer fallback and resumes `interrupted` contexts on any later gesture. `Input.poll()` merges it like a pad; `InputDevice` has `"touch"`. The HUD has a touch layout (`ui/hud/hudLayout.ts`,

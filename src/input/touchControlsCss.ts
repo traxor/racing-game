@@ -23,6 +23,8 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-stick.tc-idle { opacity: calc(var(--tc-opacity) * 0.45); }
 .tc-knob { position: absolute; left: 50%; top: 50%; width: 46%; height: 46%; margin: -23% 0 0 -23%; border-radius: 50%;
   background: rgba(238, 243, 251, 0.55); border: 2px solid rgba(255, 255, 255, 0.8); will-change: transform; }
+.tc-stick.tc-reverse .tc-knob { background: rgba(255, 96, 84, 0.6); border-color: rgba(255, 170, 160, 0.9); }
+.tc-stick.tc-reverse .tc-knob::after { content: "R"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 16px/1 system-ui, sans-serif; color: #fff; }
 .tc-btn { position: absolute; pointer-events: auto; display: flex; align-items: center; justify-content: center; flex-direction: column;
   width: var(--tc-size); height: var(--tc-size); border-radius: 50%; right: calc(var(--tc-x) + var(--tc-safe-r)); bottom: calc(var(--tc-y) + var(--tc-safe-b));
   background: rgba(16, 24, 38, 0.55); border: 2px solid rgba(238, 243, 251, 0.5); opacity: var(--tc-opacity);
