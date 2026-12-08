@@ -34,6 +34,9 @@ import type { HazardView } from "../effects/HazardFx";
 import { SkidMarks } from "../effects/SkidMarks";
 import { PostProcessing } from "../effects/PostProcessing";
 import { applyRenderScale } from "../effects/RenderScale";
+import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
+import { classifyFrame, downsampleRgba } from "../effects/frameSanity";
+import type { FrameSanity } from "../effects/frameSanity";
 import { effectiveRenderScale } from "../app/dynamicResolution";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
@@ -874,6 +877,51 @@ export class RaceSession implements GameContext {
         /* disposed with the scene */
       }
       P?.end("warmup");
+    }
+  }
+
+  /**
+   * Browser only: renders one frame and reads a small copy of what reached the screen, then classifies it
+   * (effects/frameSanity.ts): is the race showing the white / yellowish wash of a broken renderer? null headless,
+   * disposed or when the pixels cannot be read.
+   * WebGPU: `engine.readPixels` copies the swap chain texture (usage CopySrc) right after the frame was recorded, before
+   * `endFrame` submits it (a canvas `drawImage` reads back blank until the browser has presented a first frame, which a
+   * race load has not). The copy is submitted synchronously here; only the buffer mapping is awaited. WebGL: the engine
+   * canvas is drawn into a tiny 2D canvas in the same task as the render (preserveDrawingBuffer is off).
+   */
+  async checkFrame(): Promise<FrameSanity | null> {
+    const canvas = this.engine.getRenderingCanvas();
+    if (this.headless || this.disposed || !canvas || typeof document === "undefined") return null;
+    try {
+      this.nightLights?.flushMaterials();
+      const W = 32;
+      const H = 18;
+      this.engine.beginFrame();
+      this.scene.render();
+      if (this.engine.isWebGPU) {
+        const e = this.engine as WebGPUEngine;
+        const w = e.getRenderWidth();
+        const h = e.getRenderHeight();
+        const pending = e.readPixels(0, 0, w, h);
+        e.endFrame();
+        const px = (await pending) as Uint8Array;
+        const bgra = (e as unknown as { _options?: { swapChainFormat?: string } })._options?.swapChainFormat?.startsWith("bgra") ?? false;
+        if (px.length < w * h * 4) return null;
+        const small = downsampleRgba(px, w, h, W, H, bgra);
+        return classifyFrame(small, W, H);
+      }
+      this.engine.endFrame();
+      const probe = document.createElement("canvas");
+      probe.width = W;
+      probe.height = H;
+      const ctx = probe.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(canvas, 0, 0, W, H);
+      const data = ctx.getImageData(0, 0, W, H).data;
+      return classifyFrame(data, W, H);
+    } catch (e) {
+      console.warn("[RaceSession] frame check unavailable", e);
+      return null;
     }
   }
 

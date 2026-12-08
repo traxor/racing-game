@@ -14,9 +14,11 @@ import {
   pointerMove,
   PressLatch,
   pointerUp,
+  reconcile,
   stickOwner,
   stickToInput,
 } from "./touchMath";
+import { TouchDebug } from "./touchDebug";
 import type { PointerAssignment, StickConfig, TouchControl, TouchTarget, Vec2 } from "./touchMath";
 
 export interface TouchOptions {
@@ -118,7 +120,36 @@ export class TouchControls {
   private faded = false;
 
   private readonly onResize = (): void => this.layout();
-  private readonly onBlur = (): void => this.releaseAll();
+  private readonly onBlur = (): void => {
+    this.dbg?.note("blur");
+    this.releaseAll();
+  };
+  private readonly onHidden = (): void => {
+    this.dbg?.note(document.hidden ? "visibilitychange hidden" : "visibilitychange visible");
+    if (document.hidden) this.releaseAll();
+  };
+  private readonly onPageHide = (): void => {
+    this.dbg?.note("pagehide");
+    this.releaseAll();
+  };
+  /** A release that lands anywhere (capture phase on window): the root never sees it when capture is lost. */
+  private readonly onWindowUp = (e: PointerEvent): void => {
+    this.dbg?.pointer(e);
+    this.handleUp(e);
+  };
+  private readonly onLostCapture = (e: PointerEvent): void => {
+    this.dbg?.pointer(e);
+    this.handleUp(e);
+  };
+  private readonly onTouchStart = (e: TouchEvent): void => this.dbg?.touch(e);
+  private readonly onTouchEnd = (e: TouchEvent): void => {
+    this.dbg?.touch(e);
+    const active: Vec2[] = [];
+    for (let i = 0; i < e.touches.length; i++) active.push({ x: e.touches[i]!.clientX, y: e.touches[i]!.clientY });
+    this.applyAssignment(reconcile(this.assignment, this.pos, active, T.reconcileRadius));
+  };
+  private readonly dbg: TouchDebug | null =
+    typeof location !== "undefined" && new URLSearchParams(location.search).has("touchdebug") ? new TouchDebug() : null;
 
   constructor() {
     if (!document.getElementById("touch-controls-css")) {
@@ -193,8 +224,19 @@ export class TouchControls {
     root.addEventListener("pointermove", (e) => this.handleMove(e));
     root.addEventListener("pointerup", (e) => this.handleUp(e));
     root.addEventListener("pointercancel", (e) => this.handleUp(e));
+    root.addEventListener("lostpointercapture", this.onLostCapture);
     root.addEventListener("contextmenu", (e) => e.preventDefault());
+    // handleUp is idempotent for unknown ids, so the root and window copies of one event are harmless.
+    window.addEventListener("pointerup", this.onWindowUp, true);
+    window.addEventListener("pointercancel", this.onWindowUp, true);
     window.addEventListener("blur", this.onBlur);
+    window.addEventListener("pagehide", this.onPageHide);
+    document.addEventListener("visibilitychange", this.onHidden);
+    // The TouchEvent list is the ground truth iOS keeps even when a pointerup is lost.
+    const passive = { passive: true, capture: true } as const;
+    document.addEventListener("touchstart", this.onTouchStart, passive);
+    document.addEventListener("touchend", this.onTouchEnd, passive);
+    document.addEventListener("touchcancel", this.onTouchEnd, passive);
     window.addEventListener("resize", this.onResize);
     document.body.appendChild(root);
     this.applyOptions();
@@ -325,6 +367,15 @@ export class TouchControls {
   dispose(): void {
     window.removeEventListener("blur", this.onBlur);
     window.removeEventListener("resize", this.onResize);
+    window.removeEventListener("pointerup", this.onWindowUp, true);
+    window.removeEventListener("pointercancel", this.onWindowUp, true);
+    window.removeEventListener("pagehide", this.onPageHide);
+    document.removeEventListener("visibilitychange", this.onHidden);
+    document.removeEventListener("touchstart", this.onTouchStart, true);
+    document.removeEventListener("touchend", this.onTouchEnd, true);
+    document.removeEventListener("touchcancel", this.onTouchEnd, true);
+    this.root.removeEventListener("lostpointercapture", this.onLostCapture);
+    this.dbg?.dispose();
     this.root.remove();
     if (shared === this) shared = null;
   }
@@ -406,6 +457,7 @@ export class TouchControls {
   }
 
   private handleDown(e: PointerEvent): void {
+    this.dbg?.pointer(e);
     if (!this.visible) return;
     e.preventDefault();
     this.lastActiveAt = performance.now();
@@ -418,6 +470,8 @@ export class TouchControls {
     const before = this.assignment;
     this.assignment = pointerDown(before, e.pointerId, this.targetAt(p.x, p.y));
     if (this.assignment === before) return;
+    // Entries pointerDown dropped (a stale owner taken over) lose their position too.
+    for (const id of before.keys()) if (!this.assignment.has(id)) this.pos.delete(id);
     this.pos.set(e.pointerId, p);
     try {
       (e.target as Element).setPointerCapture(e.pointerId);
@@ -439,6 +493,7 @@ export class TouchControls {
   }
 
   private handleMove(e: PointerEvent): void {
+    this.dbg?.pointer(e);
     if (!this.visible || !this.assignment.has(e.pointerId)) return;
     e.preventDefault();
     const p = { x: e.clientX, y: e.clientY };
@@ -470,6 +525,14 @@ export class TouchControls {
     this.refreshVisual();
   }
 
+  /** Applies a reduced assignment (reconcile): forgets dropped pointers and re-places the stick if it lost its owner. */
+  private applyAssignment(next: PointerAssignment): void {
+    if (next === this.assignment) return;
+    this.assignment = next;
+    for (const id of [...this.pos.keys()]) if (!next.has(id)) this.pos.delete(id);
+    this.afterRelease();
+  }
+
   private releaseControl(c: TouchControl): void {
     let a = this.assignment;
     for (const [id, ctl] of this.assignment) if (ctl === c) a = pointerUp(a, id);
@@ -493,6 +556,7 @@ export class TouchControls {
   }
 
   private refreshVisual(): void {
+    if (this.dbg) this.dbg.setStatus([...this.assignment].map(([id, c]) => `${id}:${c}`).join(" "));
     const now = new Set<TouchControl>();
     for (const c of BUTTONS) if (held(this.assignment, c)) now.add(c);
     for (const c of BUTTONS) {

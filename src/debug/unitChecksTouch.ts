@@ -13,6 +13,7 @@ import {
   pointerDown,
   pointerMove,
   pointerUp,
+  reconcile,
   stickOwner,
   stickToInput,
 } from "../input/touchMath";
@@ -178,6 +179,42 @@ function stickChecks(r: UnitRecorder): void {
   r.eq("origin: thumb on the origin", floatingOrigin({ x: 5, y: 5 }, { x: 5, y: 5 }, 70), { x: 5, y: 5 });
 }
 
+function reconcileChecks(r: UnitRecorder): void {
+  let s = pointerDown(emptyAssignment(), 1, "stickZone");
+  s = pointerDown(s, 2, "drift");
+  const pos = new Map([
+    [1, { x: 100, y: 300 }],
+    [2, { x: 700, y: 300 }],
+  ]);
+  r.eq("reconcile: no active touches -> empty", reconcile(s, pos, [], 120).size, 0);
+  r.same(
+    "reconcile: same count -> unchanged",
+    reconcile(
+      s,
+      pos,
+      [
+        { x: 900, y: 10 },
+        { x: 5, y: 5 },
+      ],
+      120,
+    ),
+    s,
+  );
+  const far = reconcile(s, pos, [{ x: 705, y: 310 }], 120);
+  r.ok("reconcile: far pointer dropped, near one kept", !far.has(1) && far.get(2) === "drift");
+  const near = reconcile(s, pos, [{ x: 110, y: 290 }], 120);
+  r.ok("reconcile: stick pointer near its touch kept", near.get(1) === "stick" && !near.has(2));
+  const none = reconcile(s, pos, [{ x: 400, y: 100 }], 120);
+  r.eq("reconcile: nothing near -> all dropped", none.size, 0);
+  const twin = pointerDown(pointerDown(emptyAssignment(), 1, "drift"), 2, "rear");
+  const tpos = new Map([
+    [1, { x: 100, y: 100 }],
+    [2, { x: 110, y: 100 }],
+  ]);
+  r.eq("reconcile: a touch matches one pointer only", reconcile(twin, tpos, [{ x: 105, y: 100 }], 120).size, 1);
+  r.ok("reconcile: never adds", reconcile(emptyAssignment(), pos, [{ x: 1, y: 1 }], 120).size === 0);
+}
+
 function reducerChecks(r: UnitRecorder): void {
   let s = emptyAssignment();
   s = pointerDown(s, 1, "stickZone");
@@ -185,9 +222,21 @@ function reducerChecks(r: UnitRecorder): void {
   r.ok("two thumbs: stick and drift held", held(s, "stick") && held(s, "drift"));
   r.eq("two thumbs: stick owner", stickOwner(s), 1);
   const s2 = pointerDown(s, 3, "stickZone");
-  r.same("second stick pointer is ignored", s2, s);
+  r.eq("stale stick takeover: new pointer owns the stick", stickOwner(s2), 3);
+  r.ok(
+    "stale stick takeover: old owner dropped, drift untouched",
+    !s2.has(1) && s2.get(2) === "drift" && s2.size === 2,
+  );
   r.same("down on nothing is ignored", pointerDown(s, 4, null), s);
-  r.same("a pointer already tracked cannot go down again", pointerDown(s, 2, "roof"), s);
+  const s3 = pointerDown(s, 2, "roof");
+  r.ok(
+    "id reuse replaces the old entry",
+    s3.get(2) === "roof" && !held(s3, "drift") && held(s3, "stick") && s3.size === 2,
+  );
+  const s4 = pointerDown(s, 1, "stick");
+  r.ok("same id back on the stick keeps one stick entry", stickOwner(s4) === 1 && s4.size === 2);
+  const s5 = pointerDown(s, 5, "drift");
+  r.ok("button takeover: new pointer holds it, old dropped", s5.get(5) === "drift" && !s5.has(2) && held(s5, "stick"));
 
   s = pointerMove(s, 2, "rear");
   r.ok("slide drift -> rear", held(s, "rear") && !held(s, "drift"));
@@ -315,6 +364,7 @@ export function touchSuites(): UnitSuite[] {
     { name: "unit: touch device profile", run: profileChecks },
     { name: "unit: touch stick maths", run: stickChecks },
     { name: "unit: touch pointer assignment", run: reducerChecks },
+    { name: "unit: touch reconcile", run: reconcileChecks },
     { name: "unit: touch settings parsing", run: settingsChecks },
   ];
 }

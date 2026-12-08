@@ -51,6 +51,7 @@ import { budgetSuites } from "./budgetChecks";
 import { citySuites } from "./unitChecksCity";
 import { snowSuites } from "./unitChecksSnow";
 import { dynResSuites } from "./unitChecksDynRes";
+import { gpuSuites } from "./unitChecksGpu";
 import { iceSuites } from "./unitChecksIce";
 import { iceHoleSuites } from "./unitChecksIceHoles";
 import { tunnelSuites } from "./unitChecksTunnel";
@@ -986,6 +987,7 @@ export function unitSuites(): UnitSuite[] {
     ...citySuites(),
     ...snowSuites(),
     ...dynResSuites(),
+    ...gpuSuites(),
     ...iceSuites(),
     ...iceHoleSuites(),
     ...tunnelSuites(),

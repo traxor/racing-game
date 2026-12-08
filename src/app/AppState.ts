@@ -4,6 +4,7 @@ import type { BotDifficulty } from "../ai/types";
 import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
+import type { GpuWorkaround } from "./gpuQuirks";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
@@ -112,6 +113,9 @@ export interface UserSettings {
   frameCap: 0 | 30 | 60;
   /** Minimap style: auto = rotating radar on touch, the full north-up map on desktop. Missing / invalid values fall back (no version bump). */
   minimap: MinimapSetting;
+  /** Learned per-GPU graphics workarounds (app/gpuQuirks.ts, written by the broken-frame fallback). Missing / malformed
+   *  entries are dropped individually (no version bump). */
+  gpuWorkarounds: GpuWorkaround[];
 }
 
 export type MinimapSetting = "auto" | "rotating" | "fixed";
@@ -158,4 +162,5 @@ export const DEFAULT_SETTINGS: UserSettings = {
   touch: { ...DEFAULT_TOUCH_SETTINGS },
   frameCap: 0,
   minimap: "auto",
+  gpuWorkarounds: [],
 };

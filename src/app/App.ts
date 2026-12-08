@@ -32,7 +32,12 @@ import type { AppState, MenuScreen, RaceSetup, SandboxSetup, UserSettings } from
 import { isOnlineSetup, transition } from "./appStateMachine";
 import { SandboxController, normalizeScenario } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
-import { loadSettings, resolveGraphics, saveSettings } from "./Settings";
+import { getGpuProfile, loadSettings, resolveGraphics, saveSettings } from "./Settings";
+import { gpuDeviceLost, gpuErrorCount, gpuErrorMessages } from "./gpuHealth";
+import { gpuKey, withWorkaround } from "./gpuQuirks";
+import type { GpuProfile } from "./gpuQuirks";
+import { nextFallback } from "./gpuFallback";
+import { showGpuNotice } from "./gpuNotice";
 import { FrameClock } from "./FrameClock";
 import { FrameLimiter } from "./mobilePerf";
 import { DynamicResolution } from "./dynamicResolution";
@@ -164,6 +169,8 @@ export type GameWindowApi = Partial<DebugApi> & {
   perfCounters?: (action?: "reset") => PerfCounterReport | null;
   /** Loads every map in turn and measures it: a table like docs/PLAN-v9-performance.md section 0 (src/debug/perfSweep.ts). */
   perfSweep?: (opts?: PerfSweepOptions) => Promise<PerfSweepResult>;
+  /** The GPU profile this page runs on (app/gpuQuirks.ts; `?gpu=<vendor>/<architecture>` overrides vendor / architecture). */
+  gpuInfo?: () => GpuProfile | null;
 };
 
 const fallbackStore = memoryStore();
@@ -195,6 +202,10 @@ export class App {
   private readonly dynRes = new DynamicResolution({ upRatio: 1.05 });
   private dynResSession: object | null = null;
   private _session: RaceSession | null = null;
+  /** WebGPU error count when the current race load began (errors during the load count as a broken start). */
+  private gpuErrBase = 0;
+  /** The broken-frame fallback ran in this page load: it never runs twice (a false positive cannot loop). */
+  private gpuFallbackUsed = false;
   /** Debug first-use counters of the current race, started at raceReady (window.__game.perfCounters). */
   private perfCountersHook: PerfCounters | null = null;
   /** Phases, progress and long tasks of the latest race load (the loading screen listens via onLoadProgress). */
@@ -520,6 +531,7 @@ export class App {
 
   async startRace(setup: RaceSetup): Promise<void> {
     const token = ++this.raceToken;
+    this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
     if (getMap(setup.mapId)) this._selectedMapId = setup.mapId;
     const sandbox = setup.mode === "sandbox" ? setup.sandbox : undefined;
@@ -588,6 +600,11 @@ export class App {
       session.dispose(); // superseded while loading
       return;
     }
+    await this.verifyFrame(session, token);
+    if (token !== this.raceToken) {
+      session.dispose();
+      return;
+    }
     this._session = session;
     this.frameClock.reset();
     session.onFinished.add((result) => {
@@ -611,6 +628,85 @@ export class App {
     this.dispatch({ type: "raceReady" });
     this.startPerfCounters(session);
     void this.loadProfiler.finish(); // the next frames are recorded as the first race frames
+  }
+
+  /**
+   * Broken-frame safety net (docs/PLAN-v12-bugfixes.md WP2.2), run behind the loading screen once the session is built
+   * and warmed up, before raceReady. Renders one frame, reads it back tiny (RaceSession.checkFrame) and, on WebGPU only,
+   * walks the stepped fallback while it is a white wash (or the device was lost). Uncaptured WebGPU errors are only logged:
+   * Babylon raises a benign "destroyed texture used in a submit" when the menu backdrop is torn down, so they cannot
+   * be a trigger on their own (a false positive would switch off FSR and post for good):
+   * 1. render scale 1 + no dynamic resolution (FSR off), 2. post-processing off, each learned for this GPU key
+   * (settings.gpuWorkarounds), re-applied live and re-checked; 3. renderer: "auto" learns `webgl`, shows a notice and
+   * reloads with ?engine=webgl, an explicit WebGPU choice gets a notice with a "Use WebGL" button. One pass per page load.
+   */
+  private async verifyFrame(session: RaceSession, token: number): Promise<void> {
+    const profile = getGpuProfile();
+    if (!profile || typeof document === "undefined" || this.offFlags.includes("gpucheck")) return; // ?off=gpucheck: bisecting
+    await this.settleFrames(session, 4); // real renders with gaps first: the first frames can still be waiting on pipelines
+    let sample = await session.checkFrame();
+    if (!sample) return;
+    console.info("[gpu] first race frame", profile.api, { mean: +sample.mean.toFixed(3), stddev: +sample.stddev.toFixed(3), washShare: +sample.washShare.toFixed(2), broken: sample.broken });
+    if (profile.api !== "webgpu") {
+      if (sample.broken) console.warn("[gpu] the first race frame looks broken (WebGL: not acting)", sample);
+      return;
+    }
+    if (this.gpuFallbackUsed) {
+      if (sample.broken) console.warn("[gpu] the first race frame still looks broken (fallback already used)", sample);
+      return;
+    }
+    const key = gpuKey(profile);
+    let steps = 0;
+    for (;;) {
+      const lost = gpuDeviceLost();
+      const frameBroken = sample.broken;
+      const action = nextFallback(steps, frameBroken || lost, resolveGraphics(this._settings, this.offFlags), this._settings.renderer);
+      if (action.kind === "ok") break;
+      this.gpuFallbackUsed = true;
+      console.warn("[gpu] broken start", { step: steps, sample, lost, errors: gpuErrorCount() - this.gpuErrBase, messages: gpuErrorMessages() });
+      if (action.kind === "apply") {
+        steps = action.step;
+        this.updateSettings({ gpuWorkarounds: withWorkaround(this._settings.gpuWorkarounds, key, action.overrides, action.reason) });
+        await session.applyGraphics(resolveGraphics(this._settings, this.offFlags));
+        // real gaps between renders: the rebuilt chain compiles its pipelines asynchronously
+        await this.settleFrames(session, 5);
+        if (token !== this.raceToken) return;
+        const next = await session.checkFrame();
+        if (!next) break;
+        sample = next;
+        continue;
+      }
+      if (action.kind === "switchWebgl") {
+        this.updateSettings({ gpuWorkarounds: withWorkaround(this._settings.gpuWorkarounds, key, {}, "WebGPU rendered a broken frame on this GPU", true) });
+        showGpuNotice("Switched to WebGL for this device");
+        const url = new URL(location.href);
+        url.searchParams.set("engine", "webgl");
+        setTimeout(() => location.replace(url.toString()), 1500);
+      } else {
+        showGpuNotice("WebGPU renders a broken image on this device.", {
+          label: "Use WebGL",
+          onClick: () => {
+            this.updateSettings({ renderer: "webgl" });
+            location.reload();
+          },
+        });
+      }
+      break;
+    }
+  }
+
+  /** Renders `n` frames with real gaps between them (a rebuilt chain compiles its pipelines asynchronously). */
+  private async settleFrames(session: RaceSession, n: number): Promise<void> {
+    for (let i = 0; i < n; i++) {
+      await session.checkFrame();
+      await new Promise<void>((r) => setTimeout(r, 16));
+    }
+  }
+
+  /** Clears the learned GPU workarounds (Settings > Reset GPU workarounds); they are re-learned if the problem returns. */
+  resetGpuWorkarounds(): void {
+    this.updateSettings({ gpuWorkarounds: [] });
+    if (this._session) this.scheduleGraphicsApply();
   }
 
   /** The profiler handle of the load with this token: calls from a superseded load (its session still builds until
@@ -862,6 +958,7 @@ export class App {
   private async beginOnlineRace(net: NetClient): Promise<void> {
     if (this._net !== net) return;
     const token = ++this.raceToken;
+    this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
     const sb = this.sandboxOnline;
     const setup: RaceSetup = sb
@@ -896,6 +993,11 @@ export class App {
       if (token === this.raceToken && this._net === net) this.handleDisconnect("Could not load the race.");
       throw e;
     }
+    if (token !== this.raceToken || this._net !== net) {
+      session.dispose();
+      return;
+    }
+    await this.verifyFrame(session, token);
     if (token !== this.raceToken || this._net !== net) {
       session.dispose();
       return;
@@ -1056,6 +1158,7 @@ export class App {
         return c.read();
       },
       perfSweep: (opts?: PerfSweepOptions): Promise<PerfSweepResult> => perfSweep(this, opts),
+      gpuInfo: (): GpuProfile | null => getGpuProfile(),
       audioStats: (): AppAudioStats | null => {
         const st = this.audio?.stats() ?? null;
         return st && this._session?.audio ? Object.assign(st, { race: this._session.audio.stats() }) : st;

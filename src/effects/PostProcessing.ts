@@ -41,10 +41,34 @@ import { DEFAULT_THEME } from "./Environment";
 import { eyeExposureScale, eyeGlare } from "./eyeAdaptation";
 import type { EyeState } from "./eyeAdaptation";
 import { applyRenderScale } from "./RenderScale";
+import { debugFault } from "../app/gpuHealth";
+import { RCAS_PATCH_COUNT, patchRcasSource } from "./rcasPatch";
+import { fsr1SharpenPixelShader } from "@babylonjs/core/Shaders/fsr1Sharpen.fragment";
+import { fsr1SharpenPixelShaderWGSL } from "@babylonjs/core/ShadersWGSL/fsr1Sharpen.fragment";
+import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
 
 /** MSAA sample count when graphics.antiAliasing is "msaa". */
 const MSAA_SAMPLES = 4;
 const HDR = Constants.TEXTURETYPE_HALF_FLOAT;
+
+let rcasPatched = false;
+/** Replaces Babylon's FSR1 sharpen shader (both languages) with the NaN-safe version (effects/rcasPatch.ts), once.
+ *  Babylon's lazy shader import only registers a source that is not in the store yet, so ours stays. */
+function installSafeRcas(): void {
+  if (rcasPatched) return;
+  rcasPatched = true;
+  for (const [sh, wgsl] of [
+    [fsr1SharpenPixelShader, false],
+    [fsr1SharpenPixelShaderWGSL, true],
+  ] as const) {
+    const { source, replaced } = patchRcasSource(sh.shader, wgsl);
+    if (replaced !== RCAS_PATCH_COUNT) {
+      console.warn(`[PostProcessing] FSR sharpen patch matched ${replaced}/${RCAS_PATCH_COUNT} (${wgsl ? "WGSL" : "GLSL"})`);
+      continue;
+    }
+    (wgsl ? ShaderStore.ShadersStoreWGSL : ShaderStore.ShadersStore)[sh.name] = source;
+  }
+}
 
 export interface PostProcessingOptions {
   /** Menu backdrop: depth of field behind the menu, none of the expensive temporal / screen-space stages. */
@@ -109,6 +133,7 @@ export class PostProcessing {
     // ---- 1. FSR1: the scene renders at 1/scaleFactor of the screen, the upscale + sharpen come first ----
     if (graphics.renderScale < 0.999 && !backdrop) {
       try {
+        installSafeRcas();
         const fsr = new FSR1RenderingPipeline("fsr1", scene, [camera]);
         if (fsr.isSupported) {
           fsr.sharpnessStops = 0.35;
@@ -278,6 +303,7 @@ export class PostProcessing {
     ip.toneMappingEnabled = true;
     ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_KHR_PBR_NEUTRAL;
     ip.exposure = theme.exposure ?? (night ? night.exposure : g.exposure);
+    if (debugFault() === "white" && graphics.renderScale < 0.999 && !backdrop) ip.exposure *= 1e4; // ?gpufault=white (app/gpuHealth.ts)
     this.baseExposure = ip.exposure;
     ip.contrast = theme.contrast ?? g.contrast;
     const saturation = theme.saturation ?? g.saturation;

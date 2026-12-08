@@ -4,6 +4,8 @@ import { DEFAULT_SETTINGS, DEFAULT_TOUCH_SETTINGS } from "./AppState";
 import type { MinimapSetting, TouchSettings, UserSettings } from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
+import { GPU_QUIRK_RULES, MAX_WORKAROUNDS, NO_QUIRKS, resolveQuirks } from "./gpuQuirks";
+import type { GpuProfile, GpuWorkaround, ResolvedQuirks } from "./gpuQuirks";
 import { sanitizeBotCount, sanitizeBotDifficulty } from "../race/botField";
 import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR, parseLinearColor } from "../vehicle/paintSwatches";
@@ -23,11 +25,14 @@ const OVERRIDE_KEYS = Object.keys(GRAPHICS_PRESETS.high).filter((k) => k !== "pr
 const ENUMS: Record<string, readonly string[]> = GRAPHICS_ENUMS;
 const RANGES: Record<string, readonly [number, number]> = GRAPHICS_RANGES;
 
-function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | null {
+/** Keys a learned workaround may set: the user-overridable ones plus `post`. */
+const QUIRK_KEYS = [...OVERRIDE_KEYS, "post"];
+
+function sanitizeKeys(raw: unknown, keys: readonly string[]): Record<string, unknown> | null {
   if (!isObject(raw)) return null;
   const out: Record<string, unknown> = {};
   const sample = GRAPHICS_PRESETS.high as unknown as Record<string, unknown>;
-  for (const key of OVERRIDE_KEYS) {
+  for (const key of keys) {
     if (!(key in raw)) continue;
     const v = raw[key];
     const expected = sample[key];
@@ -39,7 +44,28 @@ function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | nu
     } else if (key in ENUMS && typeof v === "string" && ENUMS[key]!.includes(v)) out[key] = v;
     // anything else (wrong type, unknown value) is dropped
   }
-  return out as UserSettings["graphicsOverrides"];
+  return out;
+}
+
+function sanitizeOverrides(raw: unknown): UserSettings["graphicsOverrides"] | null {
+  return sanitizeKeys(raw, OVERRIDE_KEYS) as UserSettings["graphicsOverrides"] | null;
+}
+
+/** Learned GPU workarounds: malformed entries are dropped, overrides keep only known keys with valid values, capped. */
+export function sanitizeWorkarounds(raw: unknown): GpuWorkaround[] {
+  if (!Array.isArray(raw)) return [];
+  const out: GpuWorkaround[] = [];
+  for (const e of raw) {
+    if (!isObject(e) || typeof e.key !== "string" || e.key === "" || e.key.length > 200) continue;
+    const overrides = sanitizeKeys(e.overrides, QUIRK_KEYS) as GpuWorkaround["overrides"] | null;
+    if (!overrides) continue;
+    const reason = typeof e.reason === "string" ? e.reason.slice(0, 200) : "";
+    const webgl = e.webgl === true;
+    if (Object.keys(overrides).length === 0 && !webgl) continue;
+    if (out.some((w) => w.key === e.key)) continue;
+    out.push({ key: e.key, overrides, reason, ...(webgl ? { webgl: true } : {}) });
+  }
+  return out.slice(-MAX_WORKAROUNDS);
 }
 
 const inRange = (v: unknown, lo: number, hi: number, fallback: number): number =>
@@ -106,6 +132,7 @@ export function parseSettings(raw: string | null): UserSettings {
     touch: sanitizeTouch(data.touch),
     frameCap: sanitizeFrameCap(data.frameCap),
     minimap: sanitizeMinimap(data.minimap),
+    gpuWorkarounds: sanitizeWorkarounds(data.gpuWorkarounds),
   };
 }
 
@@ -142,8 +169,21 @@ export function saveSettings(settings: UserSettings): void {
   }
 }
 
-/** preset, then the user's per-key overrides, then the debug ?off= flags. */
+let gpuProfile: GpuProfile | null = null;
+
+/** The GPU this page runs on, set once at startup by the app layer (main.ts). No profile (the sim, the server) = no quirks. */
+export function setGpuProfile(p: GpuProfile | null): void {
+  gpuProfile = p;
+}
+export const getGpuProfile = (): GpuProfile | null => gpuProfile;
+
+/** Static rules plus this GPU's learned workarounds (settings.gpuWorkarounds). */
+export function gpuQuirks(settings: Pick<UserSettings, "gpuWorkarounds">): ResolvedQuirks {
+  return gpuProfile ? resolveQuirks(gpuProfile, GPU_QUIRK_RULES, settings.gpuWorkarounds) : NO_QUIRKS;
+}
+
+/** preset, then the GPU quirks, then the user's per-key overrides (an explicit choice beats a quirk), then the debug ?off= flags. */
 export function resolveGraphics(settings: UserSettings, offFlags: readonly string[] = []): GraphicsConfig {
   const preset = GRAPHICS_PRESETS[settings.graphicsPreset] ?? GRAPHICS_PRESETS.high;
-  return applyOffFlags({ ...preset, ...settings.graphicsOverrides }, offFlags);
+  return applyOffFlags({ ...preset, ...gpuQuirks(settings).overrides, ...settings.graphicsOverrides }, offFlags);
 }

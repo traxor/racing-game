@@ -142,6 +142,7 @@
 .opt-row--disabled { opacity: 0.55; }
 .opt-row--right { justify-content: flex-end; border: 0; padding-top: 0; }
 .opt-label { font-weight: 600; flex: 0 0 38%; }
+.opt-quirk { display: block; width: fit-content; margin: 0.15em 0; padding: 0.05em 0.5em; color: #ffb347; border: 1px solid rgba(255, 179, 71, 0.5); border-radius: 0.3em; font-weight: 600; font-size: 0.75em; cursor: help; }
 .opt-note { display: block; color: var(--ink-dim); font-weight: 400; font-size: 0.8em; }
 .opt-value { color: var(--ink-dim); display: flex; align-items: center; }
 .sep { height: 0.6em; }
