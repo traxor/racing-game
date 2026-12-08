@@ -23,6 +23,7 @@ import { NEUTRAL_MODS } from "./Damage";
 import type { DamageMods } from "./Damage";
 import { DRIFT_ENTERING, DRIFT_EXITING, driftTargetSlip, gripYawRate, isDriftActive, newDriftPhaseState, stepDriftPhase, tyreLoadFactor } from "./driftModel";
 import type { DriftPhaseState } from "./driftModel";
+import { iceWheelGrip, iceWheelTraction } from "./iceGrip";
 
 const DEG = Math.PI / 180;
 
@@ -566,7 +567,7 @@ export class RaycastVehicle {
       }
       if (w.surface === "ice") {
         // ice x oil x knock slide multiply, then clamp at the floor: oil on ice is very bad but still steerable
-        const gm = Math.max(ICE.floor, ICE.gripFactor * gripMul[i]! * this.knockGrip);
+        const gm = iceWheelGrip(ICE, gripMul[i]!, this.knockGrip);
         grip *= mods.wheelGrip[i] * gm;
         mu *= mods.wheelGrip[i] * gm;
       } else {
@@ -599,7 +600,7 @@ export class RaycastVehicle {
         fLong = driveTotal * share;
       }
       // a wheel in oil also loses its drive / brake bite (this is what yaws a car that drives through a one-sided slick)
-      if (!neutral) fLong *= w.surface === "ice" ? Math.max(ICE.floor, ICE.tractionFactor * gripMul[i]!) : gripMul[i]!;
+      if (!neutral) fLong *= w.surface === "ice" ? iceWheelTraction(ICE, gripMul[i]!) : gripMul[i]!;
       // rolling resistance
       if (!neutral) {
         const rr = c.rollingResistance * N * (w.surface === "ice" ? ICE.rollingFactor : 1);

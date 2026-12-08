@@ -6,7 +6,14 @@
 // the right has beta > 0 and yaw rate > 0. "side" = the drift's side (+1 right, -1 left); beta * side > 0 = nose inside.
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
+import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
+import { PhysicsShapeBox } from "@babylonjs/core/Physics/v2/physicsShape";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import type { Scene } from "@babylonjs/core/scene";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { markSurfaceBody } from "../track/RoadSurface";
+import { CollisionGroup } from "../types";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
@@ -151,7 +158,43 @@ export const HANDLING_SCENARIO_NAMES = CAR_CLASSES.flatMap((c) => [
   `handling: ${c} drift damage, grass and boost`,
   `handling: ${c} grip feel`,
   `handling: ${c} air control`,
+  `handling: ${c} ice`,
 ]);
+
+/** A flat slab of ice (an ICE-group body marked as the ice surface) over the test oval's infield, 3 cm above the ground:
+ *  the handling checks need open ice, and the road's ice lane is a 20 m ribbon. Returns the remover. */
+function addIceSlab(scene: Scene): () => void {
+  const top = 0.03;
+  const node = new TransformNode("testIceSlab", scene);
+  node.position.set(0, top - 0.5, 0);
+  const body = new PhysicsBody(node, PhysicsMotionType.STATIC, false, scene);
+  const shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), new Vector3(103, 1, 300), scene);
+  shape.material = { friction: T.track.build.iceFriction, restitution: 0 };
+  shape.filterMembershipMask = CollisionGroup.ICE;
+  shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
+  body.shape = shape;
+  markSurfaceBody(body, "ice");
+  return () => {
+    body.dispose();
+    shape.dispose();
+    node.dispose();
+  };
+}
+
+/** Distance (m) a car braking at full pedal covers from `kmh` until it is below 2 km/h (straight, from the start of `drive`). */
+function brakeDistance(xs: Sample[]): number {
+  let dist = 0;
+  let prev = xs[0]!.t;
+  for (const s of xs) {
+    if (s.kmh < 2) break;
+    dist += (s.kmh / 3.6) * (s.t - prev);
+    prev = s.t;
+  }
+  return dist;
+}
+
+/** Mean lateral acceleration (in g) over a window: speed x yaw rate. */
+const lateralG = (xs: Sample[]): number => mean(xs.map((s) => Math.abs(s.yaw) * (s.kmh / 3.6))) / 9.81;
 
 /** One airborne run: pose and speed at the start, then per tick until `secs`. Angles in degrees. */
 interface AirRun {
@@ -573,6 +616,60 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
       // A4: determinism
       const again = airRun(d, 4, -15, 10, 20, 0, {}, 2.5);
       r.range("A4: same drop twice, touchdown pitch difference (deg)", Math.abs(again.pitchTd - drop.pitchTd), 0, 1e-6);
+    });
+
+    // I1-I6 ice (TUNING.car.ice): braking, steady cornering, the powerslide, straight-line throttle and oil on open ice
+    guard(`handling: ${cls} ice`, (r) => {
+      const spec = resolveCarSpec(cls);
+      const BRAKE: Partial<InputState> = { throttle: 0, brake: 1, steer: 0 };
+      const GRIP_TURN: Partial<InputState> = { throttle: 1, steer: 1 };
+      // the asphalt references first (the slab is added afterwards, and removed again at the end)
+      const aBrake = brakeDistance(drive(d, rightStart(100), [{ t: 0, input: BRAKE }], 4));
+      const aTurn = lateralG(within(drive(d, rightStart(60), [{ t: 0, input: GRIP_TURN }], 2.5), 1.5, 2.5));
+      const removeSlab = addIceSlab(session.scene);
+      try {
+        const iBrakeRun = drive(d, rightStart(100), [{ t: 0, input: BRAKE }], 8);
+        const iBrake = brakeDistance(iBrakeRun);
+        const turnRun = drive(d, rightStart(60), [{ t: 0, input: GRIP_TURN }], 2.5);
+        const iTurn = lateralG(within(turnRun, 1.5, 2.5));
+        log(`  ${cls} ice: brake 100->0 ${iBrake.toFixed(1)} m vs asphalt ${aBrake.toFixed(1)} m (x${(iBrake / aBrake).toFixed(2)}); lateral g ${iTurn.toFixed(2)} vs ${aTurn.toFixed(2)} (x${(iTurn / aTurn).toFixed(2)})`);
+        r.ok("I0: the slab is ice under all four wheels", iBrakeRun.every((s) => s.offRoadWheels === 0) && drive(d, rightStart(60), [], 0.3).length > 0);
+        r.range("I1: braking distance 100 -> 0 km/h, ice / asphalt", iBrake / aBrake, 1.8, 2.4);
+        r.range("I2: steady cornering lateral g on ice (full lock, 60 km/h)", iTurn, 0.6, 1.3);
+        r.range("I2: lateral g, ice / asphalt", iTurn / aTurn, 0.3, 0.6);
+        // I3 the powerslide on ice: holds its angle, keeps its speed
+        const slide = drive(d, rightStart(100), [{ t: 0, input: FULL }], 4.5);
+        const hold = within(slide, 3, 4.5);
+        const bHold = hold.map((s) => deg(s.beta));
+        log(
+          `  ${cls} ice slide: beta@1 ${deg(at(slide, 1).beta).toFixed(1)} @2 ${deg(at(slide, 2).beta).toFixed(1)} @4.5 ${deg(at(slide, 4.5).beta).toFixed(1)} ` +
+            `range ${(maxOf(bHold) - minOf(bHold)).toFixed(1)} max ${maxOf(slide.map((s) => Math.abs(deg(s.beta)))).toFixed(1)} v ${at(slide, 0.5).kmh.toFixed(0)} -> ${at(slide, 4.5).kmh.toFixed(0)} ` +
+            `min upY ${minOf(slide.map((s) => s.upY)).toFixed(2)}`,
+        );
+        r.ok("I3: drifting on ice", hold.some((s) => s.drifting));
+        r.range("I3: beta spread while holding, 3 -> 4.5 s (deg)", maxOf(bHold) - minOf(bHold), 0, 8);
+        r.range("I3: beta while holding (deg)", mean(bHold), 15, SLIP_CAP_DEG * spec.ice.driftAngleScale);
+        r.range("I3: min upY", minOf(slide.map((s) => s.upY)), 0.9, 1);
+        r.range("I3: speed kept, 4.5 s / 0.5 s", at(slide, 4.5).kmh / Math.max(at(slide, 0.5).kmh, 1), 0.65, 1.05);
+        // I4 full throttle straight: no spin, no yaw
+        const straight = drive(d, rightStart(40), [{ t: 0, input: { throttle: 1, steer: 0 } }], 5);
+        log(`  ${cls} ice straight: max |yaw| ${maxOf(straight.map((s) => Math.abs(s.yaw))).toFixed(3)} rad/s, max |beta| ${maxOf(straight.map((s) => Math.abs(deg(s.beta)))).toFixed(2)} deg, v ${straight[straight.length - 1]!.kmh.toFixed(0)}`);
+        r.range("I4: max |yaw rate| under full throttle (rad/s)", maxOf(straight.map((s) => Math.abs(s.yaw))), 0, 0.05);
+        r.range("I4: max |beta| under full throttle (deg)", maxOf(straight.map((s) => Math.abs(deg(s.beta)))), 0, 1);
+        // I5 oil on ice: stays above the floor (steerable, still brakes)
+        const oilRun = (steer: number): Sample[] => {
+          d.reset();
+          session.hazards.spawn({ kind: "oil", owner: -1, x: -40, y: 0.03, z: -85, yaw: 0 });
+          return drive(d, rightStart(80), [{ t: 0, input: { throttle: 0, brake: 0, steer } }, { t: 1.5, input: { brake: 1 } }], 5);
+        };
+        const oil = oilRun(0);
+        log(`  ${cls} ice oil: v ${at(oil, 1.5).kmh.toFixed(0)} -> ${at(oil, 4).kmh.toFixed(0)} max |beta| ${maxOf(oil.map((s) => Math.abs(deg(s.beta)))).toFixed(1)}`);
+        r.range("I5: oil on ice, max |beta| coasting through (deg)", maxOf(within(oil, 0, 1.5).map((s) => Math.abs(deg(s.beta)))), 0, 60);
+        r.range("I5: oil on ice, speed lost under the brake, 1.5 -> 4 s (km/h)", at(oil, 1.5).kmh - at(oil, 4).kmh, 5, 200);
+        r.range("I6: min upY on ice", minOf(turnRun.map((s) => s.upY)), 0.9, 1);
+      } finally {
+        removeSlab();
+      }
     });
 
     session.dispose();

@@ -198,7 +198,7 @@ export const TUNING = {
       gripFactor: 0.42, // x lateral grip / mu
       tractionFactor: 0.5, // x drive and brake force (stopping distance roughly 2x)
       rollingFactor: 0.6, // x rolling resistance (the slide keeps its speed)
-      driftAngleScale: 1.3, // x the powerslide's target angle on full ice
+      driftAngleScale: 1.15, // x the powerslide's target angle on full ice (a wide, sideways slide, never near driftSpinBeta)
       driftScrubScale: 0.4, // x the sliding-friction speed loss
       steerReturnScale: 0.7, // x steering return speed
       floor: 0.22, // the lowest combined grip multiplier (ice x oil x knocks), so a car stays steerable
@@ -349,6 +349,8 @@ export const TUNING = {
       driftSlideFriction: 0.55,
       driftEngineCut: 0.25,
       offRoad: { gripFactor: 0.75, maxSpeedKmh: 115 },
+      // ice: stable and heavy (a little more grip), but the long brake: the lowest traction; small drift angles open up the most
+      ice: { gripFactor: 0.44, tractionFactor: 0.44, driftAngleScale: 1.25 },
       boostForce: 20000,
       boostMaxSpeedKmh: 236,
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
@@ -407,6 +409,9 @@ export const TUNING = {
       driftSlideFriction: 0.6,
       driftEngineCut: 0.25,
       offRoad: { gripFactor: 0.82, maxSpeedKmh: 125 },
+      // ice (and snow): the light off-road car copes best: most grip and traction; its drift angles are already big
+      ice: { gripFactor: 0.47, tractionFactor: 0.54, driftAngleScale: 1.08 },
+      snow: { speedScale: 0.9, gripScale: 0.95 },
       boostForce: 13500,
       boostMaxSpeedKmh: 238,
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
@@ -464,6 +469,9 @@ export const TUNING = {
       driftSlideFriction: 0.8,
       driftEngineCut: 0.35,
       offRoad: { gripFactor: 0.6, maxSpeedKmh: 95 },
+      // ice (and snow): the worst; its downforce still helps at speed (it is in the lateral g limit already)
+      ice: { gripFactor: 0.38, tractionFactor: 0.47 },
+      snow: { gripScale: 0.85 },
       boostForce: 15000,
       boostMaxSpeedKmh: 266,
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
