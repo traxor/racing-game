@@ -606,6 +606,10 @@ export async function buildCity(
       owned.push(lightT);
       aviationBuckets.forEach((per, ph) => {
         const mat = emissivePbr(`cityAviation${ph}Mat`, [1, 0.04, 0.02]);
+        // the blink scales emissiveColor IN PLACE (see the frame observer): the emissiveIntensity / emissiveColor setters
+        // flag the material's textures dirty and its effect is re-prepared; a uniform written through the object is not.
+        mat.emissiveIntensity = 1;
+        mat.emissiveColor.set(0, 0, 0);
         nightMats.aviation.push(mat);
         for (const [id, insts] of per) {
           addInstanced(`city_aviationMast${ph}_${id}`, mastT, insts, VISIBLE.aviation, false);
@@ -1099,6 +1103,8 @@ export async function buildCity(
     updateRange(0, items.length);
     drainCasters();
   };
+  const aviationK: number[] = [];
+  const AVIATION_RGB = [1, 0.04, 0.02] as const;
   let frame = 0;
   let lastX = Number.NaN;
   let lastZ = Number.NaN;
@@ -1107,10 +1113,14 @@ export async function buildCity(
     if (hub) {
       for (const p of facadePlugins) p.time = windState.time;
       // aviation lights: about 1 Hz, on for 0.35 s, three phases
-      nightMats.aviation.forEach((m, ph) => {
+      for (let ph = 0; ph < nightMats.aviation.length; ph++) {
         const on = (windState.time + ph / 3) % 1.05 < 0.35;
-        m.emissiveIntensity = (on ? 7 : 0.15) * hub.level;
-      });
+        const k = (on ? 7 : 0.15) * hub.level;
+        if (k !== aviationK[ph]) {
+          aviationK[ph] = k;
+          nightMats.aviation[ph]!.emissiveColor.set(AVIATION_RGB[0] * k, AVIATION_RGB[1] * k, AVIATION_RGB[2] * k);
+        }
+      }
     }
     const cam = scene.activeCamera;
     if (!cam) return;

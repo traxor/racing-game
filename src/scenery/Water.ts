@@ -747,7 +747,7 @@ function setupMirrorList(
     for (let i = 0; i < 5 && p; i++, p = p.parent) if (p.name.endsWith("_model")) return true;
     return false;
   };
-  // Incremental render list (docs/PLAN-v9-performance.md WP3.5): the mirror's `renderList` is a maintained array, not a
+  // Incremental render list (docs/PLAN-v9-performance.md WP3.5): the mirror pass gets a maintained array (getCustomRenderList), not a
   // predicate over every scene mesh at each render. A mesh is decided when it is added to the scene, and every mesh is
   // decided again round-robin over about 2 s (cars get their model parent late, far impostor meshes change their
   // instance count). Enabled / visible stay live: the render pass itself skips disabled meshes.
@@ -810,7 +810,12 @@ function setupMirrorList(
   };
   for (const m of scene.meshes) track(m);
   for (const p of proxies) track(p);
-  mirror.renderList = list;
+  // `renderList` itself is an observed array: Babylon marks every scene mesh light-dirty (all materials re-prepare) when it goes
+  // empty -> non-empty. So it is set once to a fixed one-element array and never touched; the maintained plain `list` is
+  // handed to the pass through getCustomRenderList (and there is no renderListPredicate, which empties and refills it per render).
+  const sentinel = waterMeshes[0] ?? scene.meshes[0];
+  if (sentinel) mirror.renderList = [sentinel];
+  mirror.getCustomRenderList = () => list;
   const added = scene.onNewMeshAddedObservable.add(track);
   const removed = scene.onMeshRemovedObservable.add(untrack);
   let cursor = 0;
@@ -830,6 +835,7 @@ function setupMirrorList(
     scene.onMeshRemovedObservable.remove(removed);
     mirror.onBeforeRenderObservable.remove(before);
     mirror.onAfterRenderObservable.remove(after);
+    mirror.getCustomRenderList = null;
     for (const p of proxies) p.dispose();
     list.length = 0;
     listIndex.clear();
