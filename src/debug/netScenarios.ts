@@ -26,6 +26,7 @@ import { CAR_CLASSES, isCarClassId, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { stateDivergence } from "../vehicle/CarState";
 import type { CarState } from "../vehicle/CarState";
+import { timeBudget } from "./timeBudget";
 
 export interface NetEnv {
   wasmBinary: ArrayBuffer;
@@ -1236,7 +1237,7 @@ const iceHoles: ScenarioFn = async (env, c) => {
 const buildResponsive: ScenarioFn = async (env, c) => {
   // ~130 ms of the sliced build is one unsliced step (ai/RacingLine computeRacingLine, a plain function): the bar
   // sits above it with headroom for a loaded machine; the synchronous build blocks for 500-700 ms
-  const BAR_MS = 250;
+  const BAR_MS = timeBudget(250);
   for (const mapId of ["pinewood-ridge", "frostline-pass"]) {
     const gaps: Record<string, number> = {};
     for (const [label, buildYieldMs] of [["sync", 0], ["sliced", undefined]] as const) {
