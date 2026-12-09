@@ -4,9 +4,10 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** vertical slice done, plus v2:
+**Status:** the vertical slice and the plans since (v2 to v17, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
-  preview), online lobby, graphics/audio/controls settings, pause and results.
+  preview), online lobby, graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
+  `MapDefinition.credit` shows in the map selection and the lobby. The loading screen has Cancel (also Escape / Back).
 - **Six maps** in the menu (plus the flat test oval, a dev map since v13: debug mode only); Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
   Canal Quarter (city, golden hour: squared corners, old-town alleys, a fountain loop, a plaza chicane, the harbour
   sweeper and a drawbridge jump over a canal: `maps/canalQuarter.ts`, a kicker with a deck gap, `RampSpec.gap`);
@@ -16,13 +17,14 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   parapet starts `BridgeSpec.flare`, `TerrainSpec.bridgeFloor`, `CitySpec.reach`);
   Frostline Pass (snow, `maps/frostlinePass.ts`, `docs/PLAN-v8-snow.md`): see the snow map entry below;
   Stockholm (v17, `maps/stockholm.ts`, `docs/PLAN-v17-stockholm.md`): the real city centre from OpenStreetMap at 0.55 scale
-  (`scripts/stockholm-osm.mjs fetch|build` -> generated `maps/stockholmData.ts`, ODbL): Stadshuset, Kungsbron, Vasagatan,
+  (`scripts/stockholm-osm.mjs fetch|build` -> generated `maps/stockholmData.ts`, ODbL, `credit` "Map data © OpenStreetMap
+  contributors"): Stadshuset, Kungsbron, Vasagatan,
   Drottninggatan, through Riksdagshuset, round Gamla Stan (Skeppsbron, Munkbron, Riddarhuset) and back over Vasabron past
   Rosenbad. Route = filleted polyline (`roadDsl` `filletPolyline`), bridges found where it crosses water, coastline land
   mask (`TerrainSpec.land`, quay walls), real building footprints (`CitySpec.footprints`) and modelled landmarks
   (`CitySpec.landmarks`, `track/landmarks.ts` colliders, `scenery/Landmarks.ts` + `LandmarkModels.ts` visuals).
-  The two DSL maps vary their road width (`RoadSpec.widths`: narrow bridge, crest and gorge, wide start, hairpin and
-  sweepers) with chevron hatching over each taper (`track/taperMarks.ts`, road shader).
+  All six menu maps vary their road width (`RoadSpec.widths`; Pinewood and Canyon: narrow bridge, crest and gorge, wide
+  start, hairpin and sweepers) with chevron hatching over each taper (`track/taperMarks.ts`, road shader).
 - **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs
   in per-map foliage biomes (wind, camera fade), lake water shader, atmosphere (aerial perspective), dynamic car
   reflection probe, metallic-flake car paint, fading skid marks (rubber on asphalt, soil ruts on grass/dirt).
@@ -82,17 +84,14 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   online it is replicated as loadout `ld`, shield seconds `sl`, gatling flags/target/heat, hazard lists and
   `deploy`/`puncture`/`shieldHit`/`shieldBreak`/`bulletHit` events (protocol v6: the Boost id). `npm run sim` checks it (`weapons:`,
   `ai:`, `balance:` with the damage sources per class, `perf:` with every item active), `npm run netsim` the online side.
-- **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (oval 1, the four real maps 2 each, hand
-  placed, off the racing line, never in item rows / flight zones / on pads): single pickups, much sparser than item boxes,
+- **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (the six menu maps 2 each, the dev and
+  tutorial maps 1, hand placed, off the racing line, never in item rows / flight zones / on pads): single pickups, much sparser than item boxes,
   that FULLY repair the car (HP to the class max, all part damage 0; `CarHealth.repairKit()`, `pickups/RepairKit.ts`,
   respawn `TUNING.repair.respawnS` 45 s). A full-HP undamaged or wrecked car drives through. HUD green flash + "+REPAIR",
   `repairKit` cue, particles; bots detour when hurt (`Combat.repairNeed`); online `repairs[]` snapshot + `repair` event.
   `npm run sim` checks it (`repair:`, `unit:` maths + placement, `ai:` hurt bot).
-- **Gameplay:** procedural cars of four classes and a homing missile. Items come from item boxes into a per-car
-  **loadout** (roof / front / rear mounts, `weapons/loadout.ts`; `ItemDef` in `pickups/ItemTypes.ts`, meta in
-  `TUNING.weapons`): Primary fire (E/F/Ctrl, pad X) drives the roof item, Secondary fire (Q, pad B/LB) the rear item,
-  Look back (C, pad RB, held) shows the rear camera and aims roof weapons backward (the missile then launches
-  backward at the nearest car in a rear cone, `weapons/locks.ts`). A full loadout takes a box and swaps one item. Plan and history of the arsenal: `docs/WEAPONS.md`. Each map defines three parked dummy cars, but
+- **Gameplay:** the loadout is `weapons/loadout.ts` (`ItemDef` in `pickups/ItemTypes.ts`, meta in `TUNING.weapons`); a
+  Seeker fired with Look back launches backward at the nearest car in a rear cone (`weapons/locks.ts`). Each map defines three parked dummy cars, but
   they are test targets only: normal races (menu, `?map`/`?race`, online) have none; `npm run sim` scenarios (session
   default `dummies: true`) and the sandbox's Dummies switch put them in. Sessions take N racers
   (local / autopilot / AI bot / external per-tick inputs) on a two-wide start grid (order from `gridSeed`).
@@ -138,7 +137,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `runSliced` in the browser with `MENU_SLICE_MS` / `LOAD_SLICE_MS`), so the menu backdrop keeps animating and the loading
   screen shows real progress (`app/LoadProfiler.ts` phases). Scenery placement and terrain heights are cached in the shared
   `AssetLibrary` (backdrop -> race reuse). Skies load pre-baked `public/assets/env/*.ibl` (Babylon .env bytes; rebake with
-  `window.__bakeSkies()` on `?engine=webgl` after changing an HDR), HDR as fallback. A shader warm-up runs before
+  `window.__bakeSkies()` on `?engine=webgl` after changing an HDR), HDR as fallback (a production build ships no `.hdr`: there the fallback is the procedural sky). A shader warm-up runs before
   `raceReady`. `assets/Prefetcher.ts` downloads map assets on hover / menu idle (`assets/mapAssets.ts` mirrors the
   material file lists: keep them in step). Offline restart resets the live session. `__game.loadProfile()` /
   `loadProbe()` / `prefetchStats()` measure it.
@@ -148,7 +147,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   idle engine), `RaceAudio` (per-race view built by `RaceSession` from the injected `AppAudio`: listener, engine voices for the view car
   + the 3 nearest, tyre / surface / wind / boost / wreck / scrape / gatling loops, impacts, landings, item pickups, projectile motors with
   Doppler, race-flow cues, ambience emitters, music intensity), `engine/` (real-time engine model in an AudioWorklet per class),
-  `sfx/` (~91 cues), `ambience/`, `music/` (seeded composer, stems by intensity). Menu sounds come from one delegated listener in
+  `sfx/` (over 100 cues, `sfx/cues.ts`), `ambience/`, `music/` (seeded composer, stems by intensity). Menu sounds come from one delegated listener in
   `ui/menu/MenuUi.ts`. Nothing audio runs in the sim or the server (`RaceSession` loads `RaceAudio` with a dynamic import, only when not headless).
 - **Performance (v9, `docs/PLAN-v9-performance.md`):** maps evened out (draw calls within ~1.15x of the median; per-map
   budgets `TUNING.perfBudget` / `perfBudgetByMap`, checked by `npm run sim -- budget`), and nothing is built or compiled
@@ -178,7 +177,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `npm run dev:lan` serves https on the LAN (port 5443) for phone testing.
 - **Deployment (`docs/DEPLOY.md`):** the static client on Cloudflare Pages, the multiplayer server on Fly.io (`Dockerfile`,
   `fly.toml`: one machine, auto stop/start), both deployed by `.github/workflows/ci.yml` on push to `main` after the checks
-  (server first, then client; PRs get a Pages preview). The client's default server is `VITE_GAME_SERVER` at build time
+  and the full sim and netsim (server first, then client; PRs get a Pages preview). The client's default server is `VITE_GAME_SERVER` at build time
   (`net/defaultServerUrl.ts`; else `ws(s)://<page host>:8787`; a saved loopback URL is ignored on a non-loopback page).
   The server takes `HOST`, `PORT`, `ALLOWED_ORIGINS` (Origin allowlist, `server/origin.ts`, `https://*.x.pages.dev` wildcard)
   and `MAX_CONNECTIONS`, answers `GET /healthz`, and builds each race time-sliced (`RaceSessionOptions.yieldMs`, headless
@@ -188,15 +187,15 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   off in a production build; `?debug` / `?debug=1` turns it on in any build and is remembered (`localStorage rg.debug`),
   `?debug=0` turns it off (in a dev build: the player view). `main.ts` resolves it once, `App` gets `AppOptions.debug`
   (`app.debug`). It unlocks: the Sandbox (menu button, panel, scenario library: loaded with dynamic imports only then),
-  the dev maps (`DEV_MAPS`: test oval, city test maps; listed after the five with a DEV badge, `menuMaps(debug)`,
+  the dev maps (`DEV_MAPS`: test oval, city test maps; listed after the six with a DEV badge, `menuMaps(debug)`,
   `isDevMap`), `window.__game` and the `debug/*` tools, the debug URL flags (`DEBUG_URL_FLAGS`: `sandbox`, `racers`,
   `ai`, `off`, `pad`, `gpufault`, `lag`, `jitter`, `loss`, `autodrive`, `autostart`, `netstats`, `audiolab`; without debug
   they are ignored with one console note), the FPS readout (else Settings > Graphics > Show FPS) and routine console
   info (`app/devLog.ts`). The default map is Pinewood Ridge (`DEFAULT_MAP_ID`). The server accepts dev maps in the lobby
   only with `--debug` (`GameServerOptions.devMaps`; netsim rigs turn it on).
 - **Version (v13 WP6):** semver in `package.json`, injected at build time (`scripts/buildInfo.mjs` -> Vite / server
-  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v0.15.0` to players and
-  `v0.15.0+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
+  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v<version>` to players and
+  `v<version>+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
 - **Nametags, damage numbers, stats, Tab scoreboard (v15, `docs/PLAN-v15-nametags-damage-numbers.md`):** every health loss
   is recorded with its source and item (`HitSpec.source/item`, pooled `DamageEvent`s in `CarHealth`, drained by
   `RaceSession.drainDamage()`; who is credited: `docs/WEAPONS.md`) into a per-race `DamageLedger` (`race/DamageLedger.ts`:
@@ -229,7 +228,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
 `docs/PLAN-v4-loading.md` (loading: slicing, caches, prefetch, warm-up, measured numbers) and
 `docs/PLAN-v3-maps.md` (done: road widths, item rows, ramps, city toolkit, Canal Quarter, night lighting, Skyline Loop and the
-WP7 integration pass with its measured numbers).
+WP7 integration pass with its measured numbers); `docs/HANDLING.md`, `docs/AI.md`, `docs/WEAPONS.md` and `docs/DEPLOY.md`.
 
 ## Stack
 - **Babylon.js 9** (`@babylonjs/core`, `gui`, `loaders`), ES module imports
@@ -244,7 +243,7 @@ WP7 integration pass with its measured numbers).
 - `npm run build` — type check + production build
 - `npm run preview` — serve the production build
 - `npm run sim` — headless (Node, NullEngine + Havok): `unit:` pure-logic suites (`src/debug/unitChecks*.ts`), map
-  scenarios, `smoothness:` checks, `scenarios/offline/*.json`, then a leak/lifecycle check (skipped when filtered); `-- <name>` filters, `-- -v` verbose
+  scenarios, `smoothness:` checks, `scenarios/offline/*.json`, then a leak/lifecycle check (Havok bodies and shapes; skipped when filtered); `-- <name>` filters, `-- -v` verbose
 - `npm run build:server` — bundles the server into `dist-server/server.mjs` (+ Havok wasm; what the Docker image runs:
   `node dist-server/server.mjs`, cold start ~0.3 s instead of a Vite SSR load)
 - `npm run server` — multiplayer server from source via Vite SSR (`src/server/cli.ts`; ws://localhost:8787; env `HOST`, `PORT`, `ALLOWED_ORIGINS`, `MAX_CONNECTIONS`; `-- --debug` enables the sandbox debug channel for
@@ -253,7 +252,7 @@ WP7 integration pass with its measured numbers).
   AI bot) that joins a running server's lobby (default ws://localhost:8787, name Bot) and drives every race the host starts
 - `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier
 - `node scripts/fetch-assets.mjs` — re-download the CC0 assets (sources listed there; HDRs get peak-clamped)
-- `node scripts/simplify-models.mjs` — rebuild the game-ready GLBs from `public/assets/models/src/`
+- `node scripts/simplify-models.mjs` — rebuild the game-ready GLBs from `assets-src/models/`
 
 ## Layout
 ```
@@ -274,11 +273,11 @@ src/
                           HumanModel (lag, noise, corner plans, mistakes), Perception (delayed traffic frames),
                           Tactics (follow/overtake/defend/avoid), HazardAwareness (what a bot has seen on the road), Recovery (state machine), Hazards (scenery/boundary
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
-  core/Physics.ts         Havok WASM (cached), physics stepping
+  core/                   Physics (Havok WASM, cached; physics stepping), rng (seeded RNG), slicing (generator time slicing)
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
-                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, frostlinePass, stockholm (+ generated stockholmData), cityTest (dev map `?map=city-test`), testOval (dev map since v13),
-                          cityTestNight (dev map `?map=city-test-night`), index (registry:
-                          MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
+                          pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, frostlinePass, stockholm (+ generated stockholmData), testOval (dev map since v13), cityTest (dev map `?map=city-test`),
+                          cityTestNight (dev map `?map=city-test-night`), trainingGrounds (tutorial), index (registry:
+                          MAPS in the menu, DEV_MAPS, TUTORIAL_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or
                           city curbs, bridges, colliders), Ramps (jump ramp colliders + visuals), rampFlight (pure flight
                           maths, air boxes, landing/flight zones), lampLightMap (night lamp pools, pure), taperMarks (width tapers for the road chevrons), roadLevel (which
@@ -286,12 +285,13 @@ src/
                           areas with holes), Boundary, Checkpoints, Obstacles, City (city maps: buildings as box
                           obstacles, blockades where the boundary cuts a side street, street stubs, props; pure)
                           arcRanges (surface / tunnel arc ranges), iceLane, IceSheet + IceSheetBuilder (frozen lake),
-                          Tunnel + TunnelBuilder, tunnelLightMap (baked tunnel light, pure)
+                          Tunnel + TunnelBuilder, tunnelLightMap (baked tunnel light, pure), landmarks (landmark colliders)
   scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
                           MeshData), SceneryMaterials, TrackMaterials + TrackShadingPlugin (road/terrain/water PBR),
                           Water, FoliageWindPlugin, OccluderFadePlugin, CityRender + CityGeometry + CityFacadePlugin
                           (city buildings per chunk with a world-space window grid and night emissive, props, blockades,
-                          neon / aviation lights), NightLightMap (lamp light-map texture shared per scene)
+                          neon / aviation lights), NightLightMap (lamp light-map texture shared per scene), Landmarks +
+                          LandmarkModels (modelled landmark visuals)
   assets/AssetLibrary.ts  GLB/texture loading + cache shared across scenes
   vehicle/                Car, CarClass (class ids, CarSpec), RaycastVehicle, driftModel (powerslide logic), CarCamera, CarModel (assembly + materials),
                           carBody/ (per-class profiles + mountPoints, body shell, wheels, details, mounts = roof launcher/gatling meshes), Showroom (physics-free preview
@@ -318,10 +318,11 @@ src/
                           smoothness, lifecycle (leak checks), netScenarios, benchmark, aiScenarios/aiCombatScenarios/aiRecoveryScenarios (ai:, perf:)
   sandbox/                scenario file contract, ScenarioRunner, offline/online targets, library (scenarios/*.json)
 scenarios/{offline,online}/  saved sandbox scenarios (JSON), run by sim / netsim
-scripts/                  sim, netsim, server, netbot, replica-probe, run-ts, clamp-hdr, hdr-sun, fetch-assets,
-                          simplify-models (.mjs); probes/*.ts are manual module tools (node scripts/run-ts.mjs <file>;
+scripts/                  sim, netsim, server, build-server, buildInfo, netbot, replica-probe, run-ts, clamp-hdr, hdr-sun,
+                          fetch-assets, simplify-models, stockholm-osm (.mjs); probes/*.ts are manual module tools (node scripts/run-ts.mjs <file>;
                           AI ones: racingLine, aiTrace, aiPack)
-public/assets/            CC0 textures, HDRs, models (from Poly Haven), simplified GLBs
+public/assets/            CC0 textures, HDRs, simplified GLBs (from Poly Haven)
+assets-src/models/        source models for simplify-models (not shipped)
 ```
 
 ## Design decisions
@@ -337,13 +338,7 @@ public/assets/            CC0 textures, HDRs, models (from Poly Haven), simplifi
   car brands/logos. Genre and mechanics are fine; the content must be our own.
 
 ## First milestone (vertical slice)
-1. Scene with lighting, HDR environment and post-processing
-2. One drivable car on a flat test track loop with the chase camera
-3. One boost pad and one item box
-4. One weapon (homing missile) against a few static/dummy cars
-5. Minimal HUD (speed, item slot)
-
-Make that loop feel good before adding more cars, tracks, weapons, AI opponents or multiplayer.
+Done (`docs/PLAN.md`).
 
 ## Working rules
 - Every PR bumps `package.json` `version` (`npm version patch|minor --no-git-tag-version`): **patch** for fixes and
@@ -386,7 +381,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 - Environment: each map's theme names an HDR sky (`public/assets/env/*.hdr`) used as skybox and
   IBL, with the sun light aligned to the sun in the image (`scripts/hdr-sun.mjs` measures it).
   The procedural sky is the fallback when no HDR is set.
-- Cars are procedural (`vehicle/CarModel.ts` + `vehicle/carBody/`) until GLBs are added; a GLB model must keep the
+- Cars are procedural by design (`vehicle/CarModel.ts` + `vehicle/carBody/`); a GLB model, if ever added, must keep the
   `CarModel` contract and take its dimensions from the class's `CarSpec`, so visuals match the physics.
 - A new class is data: an entry in `CAR_CLASSES`, `TUNING.carClasses` and a `carBody` profile; then `npm run sim --
   balance` must still pass (it tunes nothing by itself: adjust the numbers until it does).

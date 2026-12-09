@@ -8,9 +8,10 @@ Built with **Babylon.js 9** (WebGPU, WebGL 2 fallback), **Havok** physics, **Typ
 
 ## Features
 
-- **Six maps:** a flat test oval, Pinewood Ridge (hills, banked hairpin, bridge, lake), Sunset Canyon, Canal Quarter
-  (a city at golden hour with a drawbridge jump), Skyline Loop (a city at night with a spiral climb onto an expressway)
-  and Frostline Pass (falling snow, a tunnel and a frozen lake whose ice breaks under explosions).
+- **Six maps:** Pinewood Ridge (hills, banked hairpin, bridge, lake), Sunset Canyon, Canal Quarter
+  (a city at golden hour with a drawbridge jump), Skyline Loop (a city at night with a spiral climb onto an expressway),
+  Frostline Pass (falling snow, a tunnel and a frozen lake whose ice breaks under explosions) and Stockholm (the real
+  city centre from OpenStreetMap data). A flat test oval and city test maps are dev maps (debug mode only).
 - **Four car classes:** Striker (all-rounder), Bulwark (heavy, armoured), Wasp (light, agile) and Lance (fast,
   fragile). Each has its own handling, procedural body and paint.
 - **13 items on three mounts (roof, front, rear):** homing missiles, rockets, a gatling turret, a ram plate, shields,
@@ -20,6 +21,8 @@ Built with **Babylon.js 9** (WebGPU, WebGL 2 fallback), **Havok** physics, **Typ
 - **AI opponents:** racing-line bots with four difficulties that overtake, defend, pick up and use items, and recover
   from crashes.
 - **Online multiplayer:** an authoritative Node server, a lobby and server-side bots.
+- **Tutorial:** a guided first run on its own training map that teaches driving, handling and every item.
+- **Touch controls:** phones and tablets in landscape get an on-screen joystick or pedals, item buttons and a touch HUD.
 - **Audio:** every sound and the music is synthesised in code. That includes a real-time engine model per car class.
 - **Graphics settings:** low / medium / high / ultra presets with per-feature overrides that apply live, and optional
   dynamic resolution.
@@ -64,11 +67,16 @@ racing-line AI).
 
 ### Useful URL flags
 
-- `?map=<id>` or `?race` boots straight into a race. The ids are `test-oval`, `pinewood-ridge`, `sunset-canyon`,
-  `canal-quarter`, `skyline-loop` and `frostline-pass`.
+- `?map=<id>` or `?race` boots straight into a race. The ids are `pinewood-ridge`, `sunset-canyon`, `canal-quarter`,
+  `skyline-loop`, `frostline-pass` and `stockholm`; the dev maps `test-oval`, `city-test` and `city-test-night` need
+  debug mode.
+- `?tutorial` boots straight into the tutorial.
+- `?debug` turns the dev tools on in a production build (`npm run dev` has them on; `?debug=0` turns them off).
+  `?racers`, `?sandbox` and `?off` below need it.
 - `?car=<class>` picks the car class.
 - `?racers=N&ai=easy|medium|hard|expert` sets the number of AI opponents and their difficulty.
 - `?engine=webgl` forces WebGL 2.
+- `?touch=1` / `?touch=0` forces the touch controls on / off.
 - `?sandbox` opens the debug sandbox.
 - `?mute` starts muted.
 - `?off=bloom,ssao,...` turns graphics features off.

@@ -117,7 +117,7 @@ Bots never press drift (`src/ai/Controller.ts`), so the `ai:` and `balance:` num
   (up.y < 0.5 or fewer than 3 wheels grounded) without moving more than 1.5 m. After 5 s the HUD shows "STUCK? Press R / Y
   to reset". Being drivable for 0.5 s in a row clears the timer (a bounce does not); a teleport or respawn resets it,
   the in-place flip-back does not. Numbers: `TUNING.car.stuck`. Online the server's detector sets `CAR_FLAG_STUCK` and
-  the client shows the hint from the flag (additive, protocol stays v5).
+  the client shows the hint from the flag (additive, no protocol version bump).
 - **Manual reset, any time:** R / pad Y (`InputState.reset`, rising edge) teleports to the last passed checkpoint. The
   game never does it by itself. Bots use the same button (`ai/Recovery.ts`).
 

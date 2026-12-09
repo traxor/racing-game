@@ -67,7 +67,7 @@ dummy or a wreck. Every shot is a real press (`pressTicks` ticks down, then up),
 | Darts | a car on the nose line: within `dartConeDeg` of the heading and `dartRangeM`; one shot per `weapons.darts.cooldown`, the next shot needs no new reaction while the car stays on the nose |
 | Tail-gunner | the rear lock finds a car within `tailRangeM` behind (reaction time only) |
 | Hornet | `hornetLockTargets` finds >= `hornetMinTargets` cars at once, or one car after `itemPatienceS` |
-| Gatling (hold Primary) | `gatlingTarget` (the turret's own pick: nearest car in the 25 degree cone ahead, with line of sight through the session's `WorldView.los`, the same physics ray the weapon uses) inside `gatlingRangeM` (lerp by `aggression`: easy 45 m, expert 85 m, once firing the gun's 90 m). The target must stay in the cone for max(reaction, `gatlingStartDelayS`: easy 0.5 s, expert 0.15 s); the bot then holds Primary and keeps holding `gatlingKeepS` after the target left (easy 0.2 s, expert 1 s, so easy bots stop early). It lets go at `gatlingHeatStop` heat (or the lock) and starts again once heat <= 0.7. Never at dummies or wrecks. It never uses Look back. `counts.gunTicks` = ticks held |
+| Gatling (hold Primary) | `gatlingTarget` (the turret's own pick: nearest car in the 25 degree cone ahead, with line of sight through the session's `WorldView.los`, the same physics ray the weapon uses) inside `gatlingRangeM` (lerp by `aggression`: easy 55 m, expert 81 m, once firing the gun's 90 m). The target must stay in the cone for max(reaction, `gatlingStartDelayS`: easy 0.41 s, expert 0.19 s); the bot then holds Primary and keeps holding `gatlingKeepS` after the target left (easy 0.4 s, expert 0.92 s, so easy bots stop early). It lets go at `gatlingHeatStop` heat (or the lock) and starts again once heat <= 0.7. Never at dummies or wrecks. It never uses Look back. `counts.gunTicks` = ticks held |
 | Flares (rear, Secondary) | a homing projectile aimed at the bot (`WorldView.mTarget`, Seekers, Tail-gunner missiles and Hornets alike) is approaching and closer than `flareRangeM` (lerp by `aggression`: easy 30 m, expert 56 m) for the reaction time; one press per `flareCooldownS` |
 
 Bumper shields (Ram plate front, Rear guard rear; phase 4) are passive: no button, no decision. The only AI effect is the
@@ -97,7 +97,7 @@ box pull is separate (a full loadout wants no box, so only the kit pulls then). 
 Rear items on Secondary fire: oil, spikes, barrier, mine (they share the rear slot with Flares and the Rear guard).
 
 **Dropping** (`Combat.deployItem`, reaction time first): a racer (not a dummy or a wreck) is behind the bot within
-`deployRangeM` (lerp by `aggression`: easy 18 m, expert 30 m; at least `deployMinM`) with a lateral offset from it of at
+`deployRangeM` (lerp by `aggression`: easy 21 m, expert 29 m; at least `deployMinM`) with a lateral offset from it of at
 most `deployLineM` ("a similar line"). Where: oil and spikes want a braking zone (inside a corner or a turn-in within
 `deployCornerM` ahead) or a narrow road (`deployNarrowHalfM`); the barrier wants a straight (|steer| < `straightSteer`, no
 corner near); the mine goes at once. After `itemPatienceS` plus the reaction time any of them goes anyway. The leader keeps the
@@ -109,12 +109,12 @@ flares); `counts.deployed` and `counts.byItem[id]` count the drops.
 
 **Avoiding** (`HazardAwareness`, `WorldView` hazard arrays, `Tactics.addHazards`): the session fills the world view with
 every live hazard in track coordinates (a barrier every tick, as it moves; static ones once by id). A bot does not know
-a hazard at once: it must have been inside the see range (`TUNING.ai.hazards.seeRangeM`, lerp by aggression: easy 40 m,
-expert 130 m) for the reaction time plus an extra delay (`extraDelayS`: easy 0.5 s, expert 0), and some are missed outright
-until `closeNoticeM` (8 m: too late to steer round) with a chance `missChance` (easy 35%, expert 0) decided by a seeded
+a hazard at once: it must have been inside the see range (`TUNING.ai.hazards.seeRangeM`, lerp by aggression: easy 62 m,
+expert 121 m) for the reaction time plus an extra delay (`extraDelayS`: easy 0.38 s, expert 0.05 s), and some are missed outright
+until `closeNoticeM` (8 m: too late to steer round) with a chance `missChance` (easy 26%, expert 3.5%) decided by a seeded
 hash of bot index and hazard id (no RNG, same outcome every run). A bot knows its own drops. Known hazards enter the
-Tactics scratch as stopped virtual cars (id `count + k`, the footprint of the hazard as extents: oil radius 3.5 m, mine
-2.5 m, spikes 0.3 x 2.5 m, barrier 2.5 x 0.8 m by its yaw to the road), so the existing path check (`evalSep`) and avoid
+Tactics scratch as stopped virtual cars (id `count + k`, the footprint of the hazard as half extents along x across: oil radius 3.5 m, mine
+2.5 m, spikes 0.3 x 2.5 m, barrier 0.4 x 1.25 m by its yaw to the road), so the existing path check (`evalSep`) and avoid
 search steer round them with no new logic. Oil, spikes and mines are "soft": never a follow lead, never an emergency, never a
 stopped car for the pull-out logic (the bot steers round and otherwise drives on, even through one if the road has no
 room). A bot standing inside a soft hazard (a slick dropped under it) is not in an emergency: `Tactics` tracks the hard
