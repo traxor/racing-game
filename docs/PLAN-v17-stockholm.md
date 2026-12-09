@@ -1,5 +1,7 @@
 # v17: Stockholm (a real city map)
 
+Status: done (v0.16.0, 2026-12-09).
+
 Goal: a sixth menu map that is recognisably **central Stockholm**: the real street layout, real coastlines and real
 building footprints, scaled down so a lap plays like the other maps, with the important buildings modelled by hand.
 
@@ -9,7 +11,7 @@ Driven clockwise overall, every waypoint a real street centreline from OpenStree
 
 1. Start on **Hantverkargatan** in front of **Stadshuset** (City Hall), west; right up **Serafimergränd** and
    **Kungsbro strand** along Klara sjö.
-2. Right over **Kungsbron** (a 3.5 m hump over the canal and the rail yard) into Norrmalm, right down **Vasagatan** past
+2. Right over **Kungsbron** (over the canal and the rail yard; only the small bridge hump, the first 3.5 m one was removed: see Balance) into Norrmalm, right down **Vasagatan** past
    **Vasaplan** and **Centralstationen**, left along **Klarabergsgatan** past **Klara kyrka**.
 3. Right down **Drottninggatan**, the long straight to the water, over **Riksbron**, *through* **Riksdagshuset** on
    Riksgatan (under the arch) and over **Stallbron** into Gamla Stan.
@@ -95,7 +97,7 @@ parapet.
 
 ### Render cost
 
-Headless budget (`budget: stockholm`, medium / high): 0 scenery instances, 47 city meshes, 337 buildings (footprints +
+Headless budget (`budget: stockholm`, medium / high): 0 scenery instances, 48 city meshes (47 when the budget row was set), 337 buildings (footprints +
 landmark boxes), 500k terrain triangles (1000 m at 501 vertices), 108 / 118 shadow casters. Budget row = x 1.05.
 
 Browser, WebGPU, 7 medium bots, `__game.perfSweep` (2026-12-09; the pane was hidden, so frame rates were throttled and

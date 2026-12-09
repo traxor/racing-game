@@ -35,7 +35,7 @@ function wp(name: string): number {
 /** Corner fillet radius per waypoint (index = waypoint). Tight city corners at the junctions, wide sweeps along the
  *  quays. Waypoints not listed: 120 m (gentle kinks of the real street lines). A radius bigger than its legs allow is shrunk
  *  to fit (STOCKHOLM_FILLET_WARNINGS). Balance: the Lance needs long fast runs, so the quays and Munkbroleden sweep as wide as
- *  they fit, and four boost pads sit at the exits of the slow corners onto the long runs. */
+ *  they fit, and five boost pads sit at the exits of the slow corners onto the long runs. */
 const RADII: Record<number, number> = {
   [wp("Serafimergränd S")]: 28,
   [wp("Kungsbro strand")]: 60,

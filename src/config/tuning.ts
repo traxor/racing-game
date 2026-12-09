@@ -198,7 +198,6 @@ export const TUNING = {
     driftExitMinTime: 0.15, // s: ... after at least this long
     driftExitMaxTime: 1, // s, longest the exit lasts
     flipRecoverTime: 1.2, // s upside down / on the side and nearly still before the car is flipped back
-    // stuck hint (src/vehicle/stuckDetector.ts): HUD "press R to reset" only, the game never resets by itself
     // On the ploughed ice lane (RoadSurfaceKind "ice", docs/PLAN-v8-snow.md WP1), per ice wheel. [spec] per class.
     ice: {
       gripFactor: 0.42, // x lateral grip / mu
@@ -215,6 +214,7 @@ export const TUNING = {
       gripScale: 0.9, // x offRoad.gripFactor
       wobbleScale: 0.6, // x offRoad.wobble (snow is smoother than a rutted field)
     },
+    // stuck hint (src/vehicle/stuckDetector.ts): HUD "press R to reset" only, the game never resets by itself
     stuck: {
       seconds: 5, // s undrivable (see upY / minWheels) and not moving before the hint shows
       moveM: 1.5, // m from where it got stuck: moving further than this restarts the timer

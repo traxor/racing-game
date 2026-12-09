@@ -2,7 +2,7 @@
 
 ```
  browser ──https──> Cloudflare Pages   dist/: JS, wasm, textures, skies. Static, cached at the edge, free.
-    └──wss──> Fly.io  racing-game-server.fly.dev  ->  node scripts/server.mjs (Dockerfile, fly.toml)
+    └──wss──> Fly.io  racing-game-server.fly.dev  ->  node dist-server/server.mjs (Dockerfile, fly.toml)
                      one machine; stops when nobody is connected, starts on the next connection
                      (cold start ~4-5 s until the socket opens; the client waits up to 30 s and says "Waking up the server")
 ```
@@ -10,18 +10,17 @@
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - **Every push and PR:** quick checks: typecheck, lint, `npm run sim -- unit` and a build. That's a few minutes.
-- **PRs that aren't drafts:** also the full `npm run sim` and `npm run netsim`, as two parallel jobs. They take about 7 and
-  11 minutes on an M-series Mac, and longer on GitHub's runners. Run them by hand from the Actions tab: "Run workflow"
-  with "full" ticked.
-- **On `main`, after the quick checks:** deploys the server to Fly, then the client to Pages. The server goes first, so on
-  a protocol change the new server is live before the new client. The full suites already ran on the PR, so merge
-  through PRs rather than pushing to `main` directly.
+- **PRs that aren't drafts, and pushes to `main`:** also the full `npm run sim` and `npm run netsim`, as two parallel
+  jobs. They take about 7 and 11 minutes on an M-series Mac, and longer on GitHub's runners. Run them by hand from the
+  Actions tab: "Run workflow" with "full" ticked.
+- **On `main`, after the quick checks and the full suites:** deploys the server to Fly, then the client to Pages. The
+  server goes first, so on a protocol change the new server is live before the new client.
 - **PRs from this repository:** a Pages preview at `https://<branch>.<project>.pages.dev`. It talks to the production
   server, so it works as long as the PR doesn't change `PROTOCOL_VERSION`.
 - **Docs-only changes** (`*.md`, `docs/`) skip CI.
 
 Actions minutes: a private repo gets 2,000 free minutes a month on the Free plan; a public repo is unlimited. A PR
-push costs roughly 30-50 minutes of runner time (full suites, quick check, preview), a push to `main` about 10.
+push costs roughly 30-50 minutes of runner time (full suites, quick check, preview), a push to `main` about the same (full suites, quick check, deploys).
 
 The one-time setup is below. Replace `racing-game-server` (Fly app) and `racing-game` (Pages project) with your own
 names: both are global, so the obvious ones may be taken.
@@ -44,7 +43,7 @@ fly auth signup            # or: fly auth login. Pay as you go needs a card on t
    `--ha=false` matters: Fly would otherwise start two machines, and two servers mean two separate lobbies.
 3. Check it's up:
    ```bash
-   curl https://racing-game-server.fly.dev/healthz       # {"ok":true,"protocol":7,"version":"0.12.0","commit":"<sha>"}
+   curl https://racing-game-server.fly.dev/healthz       # {"ok":true,"protocol":<n>,"version":"<version>","commit":"<sha>"}
    fly logs                                             # "racing-game server listening ..."
    ```
 4. Create a deploy token for CI:
@@ -110,7 +109,7 @@ Push to `main` (or run the workflow from the Actions tab: "Run workflow") and wa
 | Costs | Fly dashboard -> Billing. A stopped machine costs almost nothing; you pay while players are connected. |
 
 Server settings live in `fly.toml` `[env]` (`ALLOWED_ORIGINS`, `MAX_CONNECTIONS`) and are read by
-`scripts/server.mjs`. Never add `--debug` to the deployed server: the debug channel trusts loopback peers, and behind a
+`src/server/cli.ts` (bundled into `dist-server/server.mjs`). Never add `--debug` to the deployed server: the debug channel trusts loopback peers, and behind a
 proxy that check means nothing.
 
 ## The Raspberry Pi route
@@ -123,4 +122,4 @@ the Pi's `wss://` address instead of Fly.
 The production client hides every dev tool (sandbox, test oval and dev maps, `window.__game`, debug URL flags, FPS
 readout). Add `?debug` to the URL to turn them on; the browser remembers it until `?debug=0`. The menu's build label
 then reads `v<version>+<commit> · production · DEBUG`. Dev maps online also need a server started with `--debug`
-(the Fly server is not), so on the deployed server the lobby only offers the five menu maps.
+(the Fly server is not), so on the deployed server the lobby only offers the six menu maps.
