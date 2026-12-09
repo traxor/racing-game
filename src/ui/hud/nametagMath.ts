@@ -55,13 +55,35 @@ function distSq(p: Vec3, c: Vec3): number {
   return dx * dx + dy * dy + dz * dz;
 }
 
+/** The distance-to-opacity numbers of a tag (TUNING.hud.nametags). */
+export interface TagAlphaConfig {
+  /** m: no tag beyond this. */
+  range: number;
+  /** m: the last stretch before `range` over which the tag fades out completely. */
+  fade: number;
+  /** m: at or inside this distance the tag has `nearAlpha`. */
+  nearM: number;
+  /** Opacity of a close tag. */
+  nearAlpha: number;
+  /** Opacity at `range - fade`: far tags are faint, so the road and obstacles show through them. */
+  farAlpha: number;
+  /** A wrecked car's tag is multiplied by this. */
+  wreckedAlpha: number;
+}
+
 /**
- * Opacity of a tag: 1 up to `range - fade`, linear to 0 at `range`, times `visible` (0..1, the occlusion fade: 1 = clear
+ * Opacity of a tag: `nearAlpha` up to `nearM`, falling linearly to `farAlpha` at `range - fade` (the further the car,
+ * the more you see through its tag), then linear to 0 at `range`; times `visible` (0..1, the occlusion fade: 1 = clear
  * line of sight) and `wreckedAlpha` for a wrecked car.
  */
-export function tagAlpha(dist: number, range: number, fade: number, visible: number, wrecked: boolean, wreckedAlpha = 0.4): number {
-  const d = fade <= 0 ? (dist < range ? 1 : 0) : clamp01((range - dist) / fade);
-  return d * clamp01(visible) * (wrecked ? wreckedAlpha : 1);
+export function tagAlpha(dist: number, c: TagAlphaConfig, visible: number, wrecked: boolean): number {
+  const fadeStart = c.range - Math.max(0, c.fade);
+  let a: number;
+  if (dist >= c.range) a = 0;
+  else if (dist > fadeStart) a = c.farAlpha * clamp01((c.range - dist) / c.fade);
+  else if (dist <= c.nearM || fadeStart <= c.nearM) a = dist <= c.nearM ? c.nearAlpha : c.farAlpha;
+  else a = c.nearAlpha + (c.farAlpha - c.nearAlpha) * clamp01((dist - c.nearM) / (fadeStart - c.nearM));
+  return a * clamp01(visible) * (wrecked ? c.wreckedAlpha : 1);
 }
 
 /** Tag size: 1 at `near` or closer, shrinking linearly to `minScale` at `far` and beyond. */

@@ -1364,10 +1364,12 @@ export const TUNING = {
     /** Nametags over other cars (ui/hud/Nametags.ts, nametagMath.ts): position + name, no health. */
     nametags: {
       range: 70, // m: no tag beyond this
-      fade: 15, // m: fully visible inside range - fade, fading out up to range
+      fade: 15, // m: the last stretch before range over which the tag fades out completely
+      nearAlpha: 0.95, // opacity of a close tag (at or inside nearM)
+      farAlpha: 0.3, // opacity at range - fade: the further the car, the more the road and obstacles show through its tag
       maxTags: 6, // nearest first
       minScale: 0.6, // tags shrink with distance down to this scale
-      nearM: 8, // m: full size at or inside this distance
+      nearM: 8, // m: full size and nearAlpha at or inside this distance
       lift: 0.6, // m above the car's roof
       occlusionFadeS: 0.15, // s: fade time when the line of sight to the car opens or closes
       touchScale: 0.85, // touch layout font scale

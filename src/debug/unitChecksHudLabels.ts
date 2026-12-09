@@ -32,16 +32,23 @@ function selectChecks(r: UnitRecorder): void {
 function fadeChecks(r: UnitRecorder): void {
   const N = TUNING.hud.nametags;
   r.eq("defaults", [N.range, N.fade, N.maxTags], [70, 15, 6]);
-  r.eq("full inside range - fade", tagAlpha(55, 70, 15, 1, false), 1);
-  r.eq("full when close", tagAlpha(3, 70, 15, 1, false), 1);
-  r.near("half way through the fade", tagAlpha(62.5, 70, 15, 1, false), 0.5, 1e-9);
-  r.eq("zero at the range", tagAlpha(70, 70, 15, 1, false), 0);
-  r.eq("zero beyond", tagAlpha(90, 70, 15, 1, false), 0);
-  r.near("occlusion multiplies", tagAlpha(10, 70, 15, 0.25, false), 0.25, 1e-9);
-  r.near("wrecked dims to 40%", tagAlpha(10, 70, 15, 1, true), 0.4, 1e-9);
-  r.near("wrecked, occluded and fading multiply", tagAlpha(62.5, 70, 15, 0.5, true), 0.5 * 0.5 * 0.4, 1e-9);
-  r.eq("visible is clamped", tagAlpha(10, 70, 15, 3, false), 1);
-  r.eq("fade 0 is a hard edge", [tagAlpha(69, 70, 0, 1, false), tagAlpha(70, 70, 0, 1, false)], [1, 0]);
+  const C = { range: 70, fade: 15, nearM: 8, nearAlpha: 1, farAlpha: 0.3, wreckedAlpha: 0.4 };
+  r.eq("near alpha when close", tagAlpha(3, C, 1, false), 1);
+  r.eq("near alpha at nearM", tagAlpha(8, C, 1, false), 1);
+  r.near("far alpha at range - fade", tagAlpha(55, C, 1, false), 0.3, 1e-9);
+  r.near("half way between nearM and range - fade", tagAlpha(31.5, C, 1, false), 0.65, 1e-9);
+  const ramp = [10, 20, 30, 40, 50, 54].map((d) => tagAlpha(d, C, 1, false));
+  r.eq("more transparent the further away", ramp.every((a, i) => i === 0 || a < ramp[i - 1]!), true);
+  r.near("half way through the edge fade", tagAlpha(62.5, C, 1, false), 0.15, 1e-9);
+  r.eq("zero at the range", tagAlpha(70, C, 1, false), 0);
+  r.eq("zero beyond", tagAlpha(90, C, 1, false), 0);
+  r.near("occlusion multiplies", tagAlpha(5, C, 0.25, false), 0.25, 1e-9);
+  r.near("wrecked dims to 40%", tagAlpha(5, C, 1, true), 0.4, 1e-9);
+  r.near("wrecked, occluded and fading multiply", tagAlpha(62.5, C, 0.5, true), 0.15 * 0.5 * 0.4, 1e-9);
+  r.eq("visible is clamped", tagAlpha(5, C, 3, false), 1);
+  r.near("fade 0 is a hard edge", tagAlpha(69.9, { ...C, fade: 0 }, 1, false), 1 + (0.3 - 1) * (61.9 / 62), 1e-9);
+  r.eq("fade 0: zero at the range", tagAlpha(70, { ...C, fade: 0 }, 1, false), 0);
+  r.eq("tuned near/far alphas", [N.nearAlpha, N.farAlpha], [0.95, 0.3]);
   // the 0.15 s occlusion fade
   let v = 1;
   for (let i = 0; i < 5; i++) v = stepFade(v, 0, 1 / 60, 0.15);

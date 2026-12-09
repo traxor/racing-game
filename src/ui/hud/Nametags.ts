@@ -191,7 +191,7 @@ export class Nametags {
       const dz = p.z - camPos.z;
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       this.vis[s.car] = stepFade(this.vis[s.car]!, this.clear[s.car]!, dt, N.occlusionFadeS);
-      const alpha = tagAlpha(dist, N.range, N.fade, this.vis[s.car]!, car.wrecked, N.wreckedAlpha);
+      const alpha = tagAlpha(dist, N, this.vis[s.car]!, car.wrecked);
       projectAnchor(p.x, p.y + car.spec.height + N.lift, p.z, this.viewProj.m, W, H, this.proj);
       if (alpha <= 0.01 || this.proj.behind || this.proj.x < -200 || this.proj.x > W + 200 || this.proj.y < -100 || this.proj.y > H + 100) {
         s.box.isVisible = false;
