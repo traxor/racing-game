@@ -33,7 +33,7 @@
     linear-gradient(180deg, var(--bg1), var(--bg0));
 }
 .menu-root--backdrop.menu-root--menu, .menu-root--backdrop.menu-root--lobby { background: linear-gradient(90deg, rgba(7, 11, 18, 0.72), rgba(7, 11, 18, 0.1) 70%); }
-.menu-root--paused, .menu-root--results {
+.menu-root--paused, .menu-root--results, .menu-root--tutorialDone {
   background: rgba(5, 8, 14, 0.55);
   -webkit-backdrop-filter: blur(0.5em) saturate(0.8);
   backdrop-filter: blur(0.5em) saturate(0.8);
@@ -192,6 +192,24 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .tile .badge { margin: 0.4em 0 0; }
 .tile-title { font-size: 1.3em; font-weight: 800; }
 .tile-text { color: var(--ink-dim); }
+
+/* tutorial: the Single Player card and the completion screen */
+.tut-card { display: flex; align-items: center; justify-content: space-between; gap: 1em; flex-wrap: wrap; margin-bottom: 1.2em; padding: 0.8em 1em; border: 1px solid var(--line); border-left: 0.25em solid var(--accent); border-radius: 0.6em; background: rgba(255, 90, 43, 0.1); }
+.tut-card-text { font-size: 1.05em; }
+.tut-card-actions { display: flex; gap: 0.6em; }
+.panel--tutdone { width: min(30em, 92vw); }
+.tut-chapters { list-style: none; margin: 0 0 1.2em; padding: 0; }
+.tut-chapter { display: flex; align-items: center; gap: 0.8em; padding: 0.55em 0.4em; border-bottom: 1px solid rgba(255, 255, 255, 0.07); font-weight: 700; }
+.tut-mark { width: 1.6em; height: 1.6em; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 0.95em; background: rgba(255, 255, 255, 0.08); color: var(--ink-dim); }
+.tut-chapter--done .tut-mark { background: rgba(91, 226, 139, 0.18); color: var(--ok); }
+.tut-chapter--partial { color: var(--ink-dim); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+html[data-form-factor="phone"] .panel--tutdone { width: min(40em, 100%); max-height: 100%; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.2em; align-items: start; }
+html[data-form-factor="phone"] .panel--tutdone > .dialog-title { grid-column: 1 / span 2; margin-bottom: 0.4em; }
+html[data-form-factor="phone"] .panel--tutdone > .tut-chapters { grid-column: 1; margin: 0; }
+html[data-form-factor="phone"] .panel--tutdone > .tut-done-actions { grid-column: 2; width: 100%; }
+html[data-form-factor="phone"] .tut-card { padding: 0.5em 0.7em; margin-bottom: 0.8em; }
+html[data-form-factor="phone"] .panel--tutdone .big-btn-sub { display: none; }
 
 /* results */
 .result-hero { display: flex; align-items: center; justify-content: center; gap: 2em; margin-bottom: 1em; }

@@ -25,7 +25,7 @@ import type {
   Spot,
 } from "../types";
 import type { Car } from "../vehicle/Car";
-import { cloneLoadout, emptyLoadout, itemMeta, mountItem } from "../weapons/loadout";
+import { cloneLoadout } from "../weapons/loadout";
 import { partIndex, partsRecord } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
 
@@ -39,6 +39,8 @@ export interface DebugHost {
   damageNumberTest(spec: DamageNumberTestSpec): void;
   /** Racer cars in grid order (a prefix of `cars`). */
   readonly racers: readonly Car[];
+  /** Mounts a fresh `item` on a car in its slot (replacing what was there), with the pickup cue; null clears the whole loadout. */
+  grantItem(car: Car, item: ItemId | null): void;
   readonly headless: boolean;
   readonly engineName: string;
   readonly pickups: readonly PickupBox[];
@@ -113,12 +115,6 @@ function carSnapshot(c: Car): CarSnapshot {
     maxHealth: c.spec.damage.maxHealth,
     effectiveHp: Math.round((c.spec.damage.maxHealth / c.spec.damage.armor) * 10) / 10,
   };
-}
-
-/** Debug: mounts a fresh `item` in its slot (replacing what was there); null clears the whole loadout. */
-function giveItem(c: Car, item: ItemId | null): void {
-  if (item === null) c.loadout = emptyLoadout();
-  else c.loadout[itemMeta(item).slot] = mountItem(item);
 }
 
 const xyz = (v: Vector3): [number, number, number] => [v.x, v.y, v.z];
@@ -223,7 +219,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       dirI.y += M.upFraction;
       c.onHit(dirI.scale(M.explosionImpulse), at, undefined, M.spin);
     },
-    giveItemTo: (i, item: ItemId | null) => giveItem(car(i), item),
+    giveItemTo: (i, item: ItemId | null) => host.grantItem(car(i), item),
     damageNumberTest: (spec) => host.damageNumberTest(spec),
     renderPoseCycle: (alpha) => {
       for (const c of host.cars) {
@@ -233,7 +229,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     },
     carState: (i) => car(i).getState(),
     setCarState: (i, state) => car(i).setState(state),
-    giveItem: (item: ItemId | null) => giveItem(car(0), item),
+    giveItem: (item: ItemId | null) => host.grantItem(car(0), item),
     setRealtime: (on) => host.setRealtime(on),
     reset: (opts) => host.reset(opts),
     raceResult: () => host.result(),

@@ -1,0 +1,73 @@
+// The tutorial's runtime contract between the sim side (TutorialDirector, owned by RaceSession) and its viewers (the
+// DOM TutorialOverlay, the App's pause menu). Pure types.
+import type { Action } from "../input/bindings";
+import type { TutorialStep } from "./script";
+
+export type TutorialPhase =
+  /** The current step waits for its zone (or, freeze steps with `freezeOn`, for the event). */
+  | "waiting"
+  /** The world is slowing down toward a freeze (`freeze` rises 0 -> 1). */
+  | "easingOut"
+  /** Frozen: the card is up; the sim does not tick. */
+  | "frozen"
+  /** The gate was pressed: the world speeds up again (`freeze` falls 1 -> 0). */
+  | "easingIn"
+  /** The step's objective is running (or a hint is showing). */
+  | "active"
+  /** "Let's try that again": the fade and teleport of a retry. */
+  | "retrying"
+  /** Every step done (the finish line was crossed) or the tutorial was skipped. */
+  | "finished";
+
+export interface TutorialObjectiveView {
+  /** Current value toward the target (km/h, seconds, hits...). For "fail if exceeded" objectives (stayOnRoad) this is
+   *  the seconds used so far and `target` the allowance. */
+  progress: number;
+  target: number;
+  done: boolean;
+  /** Seconds since the step started (for timeouts). */
+  elapsed: number;
+}
+
+export interface TutorialNotice {
+  /** retry: "Let's try that again"; passAnyway: the step passed after its last failure; done: objective complete. */
+  kind: "retry" | "passAnyway" | "done";
+  stepId: string;
+  /** Seconds since the notice started. */
+  age: number;
+}
+
+export interface TutorialView {
+  /** The current step (null once finished). */
+  step: TutorialStep | null;
+  stepIndex: number;
+  stepCount: number;
+  phase: TutorialPhase;
+  /** 0..1: how frozen the world is (time scale = 1 - freeze). The overlay dims by it. */
+  freeze: number;
+  /** Frozen and the card has been up for `minCardS`: a gate press counts now. */
+  accepting: boolean;
+  /** Gate actions currently held in the frozen input sample (pressed feedback on the card). */
+  gateHeld: readonly Action[];
+  objective: TutorialObjectiveView | null;
+  /** The latest hint toast (null when none is showing). */
+  hint: { stepId: string; age: number } | null;
+  notice: TutorialNotice | null;
+  /** Failures of the current step so far. */
+  failures: number;
+  /** Ids of the steps completed (not skipped, not passed-anyway). */
+  completed: readonly string[];
+  finished: boolean;
+}
+
+/** What RaceSession exposes as `session.tutorial` in a tutorial race (null otherwise). */
+export interface TutorialControl {
+  /** Live view; read it every frame (the object may be reused, do not keep references to its parts). */
+  readonly view: TutorialView;
+  /** Confirm gate: Enter key or a tap on the card (the overlay calls this). Ignored unless a confirm card is accepting. */
+  confirm(): void;
+  /** Pause menu "Skip this step": the current step counts as passed; a frozen card unfreezes. */
+  skipStep(): void;
+  /** Pause menu "Skip tutorial": marks the tutorial finished (the App then quits to the menu). */
+  skipAll(): void;
+}

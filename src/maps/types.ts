@@ -303,6 +303,13 @@ export interface BoundarySpec {
   ranges?: { from: number; to: number; distance: number }[];
 }
 
+/** A named point on the lap (the tutorial script refers to zones by id, never by raw distance). */
+export interface TutorialZone {
+  id: string;
+  /** Lap distance from the start line, metres. */
+  distance: number;
+}
+
 export interface MapDefinition {
   id: string;
   name: string;
@@ -346,6 +353,8 @@ export interface MapDefinition {
   surfaces?: SurfaceRange[];
   /** Road tunnels. */
   tunnels?: TunnelSpec[];
+  /** Tutorial map only: the named zones the tutorial script (src/tutorial/script.ts) triggers on, ascending. */
+  tutorialZones?: TutorialZone[];
   theme: EnvironmentTheme;
   terrain: TerrainSpec;
   scenery: SceneryRule[];

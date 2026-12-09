@@ -139,6 +139,8 @@ export interface GameContext {
   breakIce(at: Vector3, kind: IceBlastKind, owner: number): void;
   /** `owner` drops a rear deployable behind it (sim event): oil, spikes and mine are ground hazards, the barrier a physics block. */
   deploy(owner: Car, kind: DeployKind): void;
+  /** Tutorial only: the item a box gives `car` instead of rolling (null / absent = a normal roll; item rows still give one item per pass). */
+  itemRollOverride?: ((car: Car) => ItemId | null) | null;
 }
 
 /** The rear deployables (the item ids whose press drops something on the road). */
@@ -165,6 +167,8 @@ export interface RacerSpec {
   carClass?: CarClassId;
   /** ai only: the bot's difficulty. Default "medium". */
   ai?: { difficulty: BotDifficulty };
+  /** Drives through item boxes and repair kits without taking them (the tutorial's Rookie; always set for it there). */
+  noPickups?: boolean;
 }
 
 /** Default when RaceSessionOptions.racers is omitted: today's single player. */

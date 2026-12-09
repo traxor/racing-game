@@ -303,13 +303,21 @@ function controlsTab(ctx: SettingsCtx): HTMLElement {
       h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, r.action), h("td", {}, h("kbd", {}, r.keyboard)), h("td", {}, h("kbd", {}, r.gamepad))))),
     );
   const tables = [table("Driving", CONTROLS), table("Menus", MENU_CONTROLS)];
-  if (!ctx.app.touchMode) return h("div", { class: "group" }, touchModeRow(ctx), h("div", { class: "sep" }), ...tables);
+  const playTutorial = ctx.inRace ? null : tutorialRow(ctx);
+  if (!ctx.app.touchMode) return h("div", { class: "group" }, touchModeRow(ctx), playTutorial, h("div", { class: "sep" }), ...tables);
   const toggleKb = h("button", { class: "btn btn--ghost kb-toggle", type: "button", "aria-expanded": String(keyboardOpen), "data-fid": "kbToggle" }, `${keyboardOpen ? "Hide" : "Show"} keyboard & gamepad controls`);
   toggleKb.addEventListener("click", () => {
     keyboardOpen = !keyboardOpen;
     ctx.rerender();
   });
-  return h("div", { class: "group" }, touchSection(ctx), h("div", { class: "sep" }), toggleKb, ...(keyboardOpen ? tables : []));
+  return h("div", { class: "group" }, touchSection(ctx), playTutorial, h("div", { class: "sep" }), toggleKb, ...(keyboardOpen ? tables : []));
+}
+
+/** Settings > Controls: starts the tutorial (not offered from the in-race settings). */
+function tutorialRow(ctx: SettingsCtx): HTMLElement {
+  const b = h("button", { class: "btn", type: "button", "data-fid": "tutorial-play" }, "Play tutorial");
+  b.addEventListener("click", () => void ctx.app.startTutorial().catch((e) => console.error("[settings] tutorial failed to start", e)));
+  return row("Tutorial", b, "Learn to drive and fight on the Training Grounds");
 }
 
 function touchModeRow(ctx: SettingsCtx): HTMLElement {

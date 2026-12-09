@@ -20,8 +20,9 @@ export interface SandboxSetup {
 export interface RaceSetup {
   mapId: string;
   laps: number;
-  /** "sandbox": debug sandbox (never shows the results screen; `sandbox` is set). */
-  mode: "singlePlayer" | "multiplayer" | "sandbox";
+  /** "sandbox": debug sandbox (never shows the results screen; `sandbox` is set). "tutorial": the tutorial on the
+   *  Training Grounds map (docs/PLAN-v16-tutorial.md): offline, no records, ends on the `tutorialDone` screen. */
+  mode: "singlePlayer" | "multiplayer" | "sandbox" | "tutorial";
   sandbox?: SandboxSetup;
   /** Single player: the player's car class and linear paint colour (default striker / the default swatch). */
   carClass?: CarClassId;
@@ -39,7 +40,9 @@ export type AppState =
   | { kind: "loading"; setup: RaceSetup }
   | { kind: "race"; setup: RaceSetup }
   | { kind: "paused"; setup: RaceSetup; screen: "pause" | "settings" }
-  | { kind: "results"; setup: RaceSetup; result: RaceResult };
+  | { kind: "results"; setup: RaceSetup; result: RaceResult }
+  /** The tutorial was finished (crossed the line): the completion screen. `completed`: step ids done (not skipped). */
+  | { kind: "tutorialDone"; setup: RaceSetup; completed: readonly string[] };
 
 export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox" | "garage";
 
@@ -134,6 +137,8 @@ export interface UserSettings {
   nametags: boolean;
   /** Floating damage numbers: all (dealt and taken), only the ones you deal, or off. Missing / invalid values fall back to "all". */
   damageNumbers: DamageNumbersSetting;
+  /** The tutorial was finished or skipped once (the Single Player "New here?" card stops showing). Missing: false. */
+  tutorialDone: boolean;
   /** Learned per-GPU graphics workarounds (app/gpuQuirks.ts, written by the broken-frame fallback). Missing / malformed
    *  entries are dropped individually (no version bump). */
   gpuWorkarounds: GpuWorkaround[];
@@ -191,5 +196,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   showFps: false,
   nametags: true,
   damageNumbers: "all",
+  tutorialDone: false,
   gpuWorkarounds: [],
 };

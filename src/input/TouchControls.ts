@@ -83,7 +83,17 @@ export interface SlotView {
   chip?: string | null;
 }
 
-const BUTTONS: readonly TouchControl[] = ["pedal", "drift", "rear", "roof", "lookBack", "reset", "resetBtn", "pause", "scoreboard"];
+const BUTTONS: readonly TouchControl[] = [
+  "pedal",
+  "drift",
+  "rear",
+  "roof",
+  "lookBack",
+  "reset",
+  "resetBtn",
+  "pause",
+  "scoreboard",
+];
 const LABELS: Partial<Record<TouchControl, string>> = {
   pedal: "Brake",
   drift: "Drift",
@@ -131,6 +141,7 @@ export class TouchControls {
   private readonly legendEl: HTMLDivElement;
   private readonly coachSteerText: HTMLDivElement;
   private legendKey = "";
+  private spotEls: HTMLElement[] = [];
   private readonly knob: HTMLDivElement;
   private opts: TouchOptions = { ...DEFAULT_TOUCH_OPTIONS };
   private visible = false;
@@ -445,7 +456,36 @@ export class TouchControls {
     return o;
   }
 
+  /** Tutorial spotlight on one control (see `spotlightAll`); returns its viewport rect (CSS px) or null when it is not shown. */
+  spotlight(control: string | null): DOMRect | null {
+    return this.spotlightAll(control === null ? [] : [control])[0] ?? null;
+  }
+
+  /**
+   * Tutorial spotlight: marks these controls ("stick" = the steering stick, else a `buttons` key such as "roof", "rear",
+   * "lookBack", "drift", "pedal", "resetBtn", "scoreboard") with `tc-spot` (a pulse ring; the stick also gets the coach's
+   * thumb animation) and clears the mark from the previous ones; [] clears. The tutorial dim layer sits above this
+   * overlay (this root is its own stacking context), so it cuts a hole around the returned rects instead of raising them.
+   * Returns the viewport rects (CSS px) of the controls that are shown, in order; hidden or unknown ones are skipped.
+   * Cheap to call every frame (classes change only when the set does).
+   */
+  spotlightAll(controls: readonly string[]): DOMRect[] {
+    const els: HTMLElement[] = [];
+    if (!this.root.hidden) {
+      for (const c of controls) {
+        const el = c === "stick" ? this.stickEl : this.buttons[c];
+        if (el && !el.hidden && !els.includes(el)) els.push(el);
+      }
+    }
+    for (const old of this.spotEls) if (!els.includes(old)) old.classList.remove("tc-spot");
+    for (const el of els) if (!this.spotEls.includes(el)) el.classList.add("tc-spot");
+    this.spotEls = els;
+    this.root.classList.toggle("tc-spot-stick", els.includes(this.stickEl));
+    return els.map((el) => el.getBoundingClientRect());
+  }
+
   dispose(): void {
+    this.spotlightAll([]);
     window.removeEventListener("blur", this.onBlur);
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("pointerup", this.onWindowUp, true);

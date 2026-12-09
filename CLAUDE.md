@@ -189,8 +189,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   info (`app/devLog.ts`). The default map is Pinewood Ridge (`DEFAULT_MAP_ID`). The server accepts dev maps in the lobby
   only with `--debug` (`GameServerOptions.devMaps`; netsim rigs turn it on).
 - **Version (v13 WP6):** semver in `package.json`, injected at build time (`scripts/buildInfo.mjs` -> Vite / server
-  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v0.14.0` to players and
-  `v0.14.0+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
+  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v0.15.0` to players and
+  `v0.15.0+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
 - **Nametags, damage numbers, stats, Tab scoreboard (v15, `docs/PLAN-v15-nametags-damage-numbers.md`):** every health loss
   is recorded with its source and item (`HitSpec.source/item`, pooled `DamageEvent`s in `CarHealth`, drained by
   `RaceSession.drainDamage()`; who is credited: `docs/WEAPONS.md`) into a per-race `DamageLedger` (`race/DamageLedger.ts`:
@@ -205,6 +205,19 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   and `lat` once a second, server-measured latency (`sping` / `spong`, `server/pingTracker.ts`; -1 bot, -2 left, -3 stale),
   lobby ping. `npm run sim` checks it (`unit:` damage / HUD label / scoreboard suites, `weapons:` attribution and
   `damageCompleteness`), `npm run netsim` (`damageNet`, `latencyNet`).
+- **Tutorial (v16, `docs/PLAN-v16-tutorial.md`):** Main menu > Tutorial (also a one-time "New here?" card on Single Player,
+  Settings > Controls > Play tutorial, `?tutorial`). An offline `RaceSetup.mode "tutorial"` on the hidden map Training Grounds
+  (`maps/trainingGrounds.ts`: in `ALL_MAPS` via `TUTORIAL_MAPS`, in neither menu list; `MapDefinition.tutorialZones`). The 30 steps
+  live in `src/tutorial/script.ts` as data. They teach driving, handling, all 13 items on parked dummies, and survival. Rear items
+  are used on the Rookie, an unarmed sparring car (racer 1, `RacerSpec.noPickups`, `tutorial/rookieDriver.ts`) that follows the
+  player's own path.
+  `tutorial/TutorialDirector.ts` runs in the sim tick. A freeze (`RaceSession.setFrozen`, separate from pause; eased time scale
+  in the browser) holds the card until the player presses the gate control. Gates count only presses that start during the
+  freeze, and the press carries into the first tick. Objectives can retry, then pass anyway. `session.itemRollOverride` and
+  `grantItem` hand out the scripted items. The DOM `ui/hud/TutorialOverlay.ts` (text from `tutorial/tutorialText.ts`, glyphs
+  from `ui/hud/promptGlyph.ts`, shared with `ButtonPrompt`) spotlights the touch control (`TouchControls.spotlight`) or the HUD
+  part (`Hud.screenRect`). `Hud.setTutorial` hides position, laps, timer, GO and checkpoint splits. The run ends on the
+  `tutorialDone` screen; `UserSettings.tutorialDone`. `npm run sim` checks it (`unit: tutorial ...`, `tutorial:` scenarios).
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
@@ -291,6 +304,8 @@ src/
   ui/menu/                DOM menu screens, settings view, garageView (class/paint picker), Backdrop3D (menu flyover
                           scene + garage turntable)
   ui/sandbox/             sandbox panel (DOM view over app/SandboxController)
+  tutorial/               the tutorial: script (curriculum data), TutorialDirector (sim side), gates / objectives / zones /
+                          rookieDriver / scriptCheck (pure), tutorialText (card words per device), types (view contract)
   input/Input.ts          keyboard + gamepad mapping
   config/tuning.ts        handling/gameplay numbers (map layouts live in maps/)
   debug/                  scenarios (+ headless runner), carScenarios (cars:/balance:), handlingScenarios (handling:), rampScenarios (ramps:), balanceMath (damage-source cost model), jamTracker (pack-race jam metric), unitChecks*, weaponScenarios (weapons:),
@@ -336,7 +351,7 @@ Make that loop feel good before adding more cars, tracks, weapons, AI opponents 
 - In the browser (debug mode only), `window.__game` is the current race's debug API (`src/types.ts` `DebugApi`; `snapshot()` carries `heldItem` = the roof item and the full `loadout`; `giveItem`/`giveItemTo` fill the item's mount, null clears all; `teleport(x, z, heading)` lands on the road level running along `heading`, so under Skyline's expressway it is the street) plus
   `runScenarios(filter?)` (scenarios of the current map), `benchmark(seconds?)` (autopilot lap, real frame
   stats; needs a visible pane), `passTimes(seconds?)` (CPU ms per frame per render pass: depth, shadow, mirror, probe), `renderNow()`, `scene` and `app`.
-- URL flags (debug-only ones listed under Debug mode above; a dev map id in `?map` also needs `?debug`): `?debug[=0]`, `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl|webgpu` (forces the renderer; Settings "Auto" means WebGL on iPhone / iPad, whose WebGPU breaks the renderer, WebGPU elsewhere), `?touch=1|0` (force touch controls on / off; default: detection, then Settings),
+- URL flags (debug-only ones listed under Debug mode above; a dev map id in `?map` also needs `?debug`): `?debug[=0]`, `?tutorial` boots straight into the tutorial, `?map=<id>` or `?race` boot straight into a race (skips the menu; `?car=<class>` picks the player's car class there, unknown ids ignored), `?engine=webgl|webgpu` (forces the renderer; Settings "Auto" means WebGL on iPhone / iPad, whose WebGPU breaks the renderer, WebGPU elsewhere), `?touch=1|0` (force touch controls on / off; default: detection, then Settings),
   `?racers=N`
   (autopilot bots; `&ai=easy|medium|hard|expert` makes them AI bots), `?sandbox[=name]` (+ `&online`), online: `?server=ws://host:8787`, `?name=`, `?autodrive`, `?autostart`,
   `?lag=&jitter=&loss=`, `?netstats`; `?pad=xbox|playstation|generic|kbm|touch` forces the HUD button-prompt device (`__game.setInputDevice(device|null, style?)` does the same at runtime; bindings live in `input/bindings.ts`, the last-used device in `input/InputDevice.ts`).

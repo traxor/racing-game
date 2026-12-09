@@ -266,7 +266,8 @@ async function main(): Promise<void> {
     console.info("[debug] ?map=" + mapParam + " ignored: add ?debug");
     mapParam = null;
   }
-  const skipMenu = params.has("race") || mapParam !== null;
+  const tutorial = params.has("tutorial") && !params.has("sandbox") && !params.has("server");
+  const skipMenu = params.has("race") || mapParam !== null || tutorial;
   // ?racers=N (debug): you plus N-1 autopilot bots on the grid, each a little slower than the last.
   // ?racers=N&ai=<easy|medium|hard|expert> makes them AI bots of that difficulty instead.
   const nRacers = Math.min(8, Math.max(1, Math.floor(Number(params.get("racers")) || 1)));
@@ -323,6 +324,7 @@ async function main(): Promise<void> {
     initialMapId: mapParam ?? undefined,
     initialCarClass: params.get("car") ?? undefined,
     skipMenu,
+    tutorial,
     racers,
     sandbox,
     online:

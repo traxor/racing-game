@@ -101,6 +101,12 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-resetBtn { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) + var(--tc-safe-l)); bottom: auto; top: calc(var(--tc-gap) * 1.7 + var(--tc-safe-t) + var(--tc-s)); }
 .tc-resetBtn::before { content: "\\21BA"; font-size: calc(var(--tc-s) * 0.62); line-height: 1; font-weight: 700; margin-top: -4%; }
 .tc-pause::before { content: ""; width: 34%; height: 40%; background: linear-gradient(90deg, #eef3fb 0 34%, transparent 34% 66%, #eef3fb 66%); border-radius: 1px; }
+/* tutorial spotlight (TouchControls.spotlightAll): a pulse ring on the spotlit controls; the stick shows the coach's thumb */
+.tc-spot { z-index: 2; border-color: #fff !important; animation: tc-spot-pulse 1000ms ease-in-out infinite; }
+@keyframes tc-spot-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.75); } 50% { box-shadow: 0 0 0 12px rgba(255, 255, 255, 0); } }
+.tc-spot-stick .tc-coach { display: block; }
+.tc-spot-stick .tc-coach-legend, .tc-spot-stick .tc-coach-steer > div:last-child { display: none; }
+.tc-spot-stick .tc-coach-steer { top: var(--tc-oy, 68%); transform: translate(-50%, -50%); width: auto; }
 .tc-coach { position: absolute; inset: 0; pointer-events: none; display: none; }
 .tc-coaching .tc-coach { display: block; }
 .tc-coaching .tc-btn:not(.tc-pause):not(.tc-scoreboard):not(.tc-reset):not(.tc-resetBtn) { animation: tc-coach-pulse 1100ms ease-in-out infinite; border-color: #fff; }

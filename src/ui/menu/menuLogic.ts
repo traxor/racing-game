@@ -346,3 +346,22 @@ export const CAR_CLASS_INFO: Record<CarClassId, { name: string; tagline: string 
   wasp: { name: "Wasp", tagline: "Light & agile" },
   lance: { name: "Lance", tagline: "Fast & fragile" },
 };
+
+// ---------------------------------------------------------------- tutorial completion screen
+
+export type ChapterMark = "done" | "partial";
+
+/** The completion screen's mark per chapter: a tick when every step of the chapter is in `completed`, else a dot (some
+ *  steps were passed anyway or skipped). `steps` is the script (chapter + id per step). */
+export function chapterMarks(
+  steps: readonly { id: string; chapter: number }[],
+  completed: readonly string[],
+): Map<number, ChapterMark> {
+  const done = new Set(completed);
+  const marks = new Map<number, ChapterMark>();
+  for (const s of steps) {
+    const prev = marks.get(s.chapter) ?? "done";
+    marks.set(s.chapter, prev === "done" && done.has(s.id) ? "done" : "partial");
+  }
+  return marks;
+}

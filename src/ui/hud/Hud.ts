@@ -6,6 +6,7 @@
 // draw it in the "after camera post-process" stage instead (LayerSceneComponent registers
 // _drawCameraForegroundWithoutPostProcessing there). The lead should verify this visually: the HUD
 // should be crisp, with true white text and no bloom halo or vignette darkening.
+import type { HudSpot } from "../../tutorial/script";
 import { fpsVisible } from "./fpsMode";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import { Scene } from "@babylonjs/core/scene";
@@ -267,6 +268,7 @@ export class Hud {
   private readonly damageNumbers: DamageNumbers;
   /** The Tab scoreboard is open (nametags and damage numbers are hidden meanwhile). */
   private scoreboardOpen = false;
+  private tutorial = false;
   private lastTagMs = 0;
   private readonly slot: Rectangle;
   private readonly slotLabel: TextBlock;
@@ -1546,7 +1548,7 @@ export class Hud {
     // checkpoint flash
     const ev = s.checkpoint;
     const age = ev ? s.raceTime - ev.time : Infinity;
-    if (racing && ev && ev.index !== 0 && age >= 0 && age < CP_FLASH_SECONDS) {
+    if (racing && !this.tutorial && ev && ev.index !== 0 && age >= 0 && age < CP_FLASH_SECONDS) {
       if (ev.serial !== this.lastCpSerial) {
         this.lastCpSerial = ev.serial;
         this.cpText.text = `CHECKPOINT  ${formatTime(ev.time)}`;
@@ -1593,7 +1595,8 @@ export class Hud {
 
   private updateRaceFlow(s: HudState): void {
     const countdown = s.phase === "countdown";
-    const go = s.phase === "racing" && s.raceTime < TUNING.race.goBannerSeconds;
+    // the tutorial has no start: no GO banner / lamps
+    const go = !this.tutorial && s.phase === "racing" && s.raceTime < TUNING.race.goBannerSeconds;
 
     // countdown number + lamps
     const n = countdown ? Math.max(1, Math.ceil(s.countdown)) : 0;
@@ -1654,7 +1657,7 @@ export class Hud {
     const age = ll ? s.raceTime - ll.completedAt : Infinity;
     const showToast =
       ll !== null && s.phase !== "finished" && age >= 0 && age < TUNING.hud.lapToastSeconds && s.lap < s.totalLaps;
-    if (showToast && ll) {
+    if (showToast && ll && !this.tutorial) {
       const key = `${ll.index}|${ll.time}|${ll.deltaToBest}`;
       if (key !== this.lastToastKey) {
         this.lastToastKey = key;
@@ -1685,6 +1688,63 @@ export class Hud {
       this.finishBox.isVisible = false;
       this.lastFinishKey = "";
     }
+  }
+
+  /** Tutorial mode: hides the position, lap counter, race timer and lap toast (speed, items, damage, minimap stay);
+   *  nametags show the name only. */
+  setTutorial(on: boolean): void {
+    if (on === this.tutorial) return;
+    this.tutorial = on;
+    const topRight = this.poseCtl.topRight;
+    if (topRight) topRight.isVisible = !on;
+    this.timerText.isVisible = !on;
+    this.subTimerText.isVisible = !on;
+    if (on) this.toast.isVisible = false;
+    this.nametags?.setShowPosition(!on);
+  }
+
+  /**
+   * Screen rectangle (CSS px, viewport coordinates) of a HUD part for the tutorial spotlight; null when it is not shown.
+   * "slots": the three item mounts (desktop layout only: on touch the overlay's buttons are the slots, null here);
+   * "damage": the damage diagram; "minimap"; "scoreboard": no HUD element (null; touch spotlights its list button).
+   * GUI controls are measured in texture pixels (renderAtIdealSize), mapped onto the canvas's client rect, with the
+   * control's own scale applied (the touch layout scales the diagram and the minimap).
+   */
+  screenRect(part: HudSpot): { x: number; y: number; w: number; h: number } | null {
+    let controls: Control[];
+    if (part === "slots") {
+      if (this.layoutMode === "touch") return null;
+      controls = [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
+    } else if (part === "damage") controls = [this.damageDiagram.root];
+    else if (part === "minimap") controls = [this.minimap];
+    else return null;
+    const canvas = this.adt.getScene()?.getEngine().getRenderingCanvas();
+    const size = this.adt.getSize();
+    if (!canvas || size.width <= 0 || size.height <= 0) return null;
+    const cr = canvas.getBoundingClientRect();
+    const kx = cr.width / size.width;
+    const ky = cr.height / size.height;
+    let l = Infinity;
+    let t = Infinity;
+    let r = -Infinity;
+    let b = -Infinity;
+    for (const c of controls) {
+      if (!c.isVisible) continue;
+      const m = c._currentMeasure;
+      if (!m || m.width <= 0 || m.height <= 0) continue;
+      const cx = m.left + m.width * c.transformCenterX;
+      const cy = m.top + m.height * c.transformCenterY;
+      const x0 = cx + (m.left - cx) * c.scaleX;
+      const x1 = cx + (m.left + m.width - cx) * c.scaleX;
+      const y0 = cy + (m.top - cy) * c.scaleY;
+      const y1 = cy + (m.top + m.height - cy) * c.scaleY;
+      l = Math.min(l, x0, x1);
+      r = Math.max(r, x0, x1);
+      t = Math.min(t, y0, y1);
+      b = Math.max(b, y0, y1);
+    }
+    if (!Number.isFinite(l)) return null;
+    return { x: cr.left + l * kx, y: cr.top + t * ky, w: (r - l) * kx, h: (b - t) * ky };
   }
 
   dispose(): void {

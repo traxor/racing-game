@@ -13,7 +13,8 @@ export type AppEvent =
   | { type: "resume" }
   | { type: "openPauseSettings" }
   | { type: "closePauseSettings" }
-  | { type: "finish"; result: RaceResult }
+  /** `completed`: a tutorial race's finished step ids (RaceSession.tutorial.view.completed); ignored by other modes. */
+  | { type: "finish"; result: RaceResult; completed?: readonly string[] }
   | { type: "restart" }
   | { type: "quit" }
   /** Online: the server sent lobby state (first one after connecting, or any change). */
@@ -61,6 +62,8 @@ export function transition(state: AppState, event: AppEvent): AppState {
       return state.kind === "paused" && state.screen === "settings" ? { ...state, screen: "pause" } : state;
     case "finish":
       if ("setup" in state && state.setup.mode === "sandbox") return state; // the sandbox panel shows the runner's results
+      if (state.kind === "race" && state.setup.mode === "tutorial")
+        return { kind: "tutorialDone", setup: state.setup, completed: event.completed ?? [] };
       if (state.kind === "race" || (state.kind === "paused" && state.setup.mode === "multiplayer"))
         return { kind: "results", setup: state.setup, result: event.result };
       return state;
@@ -71,13 +74,16 @@ export function transition(state: AppState, event: AppEvent): AppState {
     case "quit":
       return setupOf(state) || state.kind === "lobby" ? { kind: "menu", screen: "main" } : state;
     case "lobbyUpdate":
-      if (state.kind === "menu" || state.kind === "lobby") return { kind: "lobby", lobby: event.lobby, playerId: event.playerId };
+      if (state.kind === "menu" || state.kind === "lobby")
+        return { kind: "lobby", lobby: event.lobby, playerId: event.playerId };
       // The server is back in the lobby phase while we are still in a race (it was aborted): follow it. Results stay up.
       if (isOnline(state) && state.kind !== "results" && event.lobby.phase === "lobby")
         return { kind: "lobby", lobby: event.lobby, playerId: event.playerId };
       return state;
     case "backToLobby":
-      return state.kind === "results" && isOnline(state) ? { kind: "lobby", lobby: event.lobby, playerId: event.playerId } : state;
+      return state.kind === "results" && isOnline(state)
+        ? { kind: "lobby", lobby: event.lobby, playerId: event.playerId }
+        : state;
     case "lobbyError":
       return state.kind === "lobby" ? { ...state, error: event.message } : state;
     case "disconnected":

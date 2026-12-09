@@ -60,6 +60,8 @@ export class Nametags {
   private readonly scene: Scene;
   private scale = 1;
   private shown = true;
+  /** Tutorial mode: the tag shows the name only (there is no race position to show). */
+  private showPosition = true;
 
   private readonly selected: number[] = [];
   private readonly positions: Vector3[];
@@ -124,6 +126,13 @@ export class Nametags {
   /** Font scale of the layout (the touch layout is a little smaller). */
   setScale(s: number): void {
     this.scale = s;
+  }
+
+  /** `false`: tags show the name without a position (tutorial). */
+  setShowPosition(show: boolean): void {
+    if (show === this.showPosition) return;
+    this.showPosition = show;
+    for (const s of this.slots) s.key = ""; // rewrite the text on the next update
   }
 
   /** Hides every tag (setting off, HUD hidden). */
@@ -233,7 +242,9 @@ export class Nametags {
 
   private setText(s: Slot, tc: TagCar, car: Car): void {
     const done = this.info.finished(car);
-    const key = `${done ? FINISH_GLYPH : `P${this.info.position(car)}`}  ${car.name}`;
+    const key = this.showPosition
+      ? `${done ? FINISH_GLYPH : `P${this.info.position(car)}`}  ${car.name}`
+      : car.name;
     if (key !== s.key) {
       s.key = key;
       s.text.text = key;

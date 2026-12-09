@@ -136,9 +136,10 @@ export class PickupBox {
   }
 
   private tryCollect(car: Car): void {
-    if (!this._active || this.boxes.locked(car, this.ctx.time)) return;
+    if (!this._active || car.noPickups || this.boxes.locked(car, this.ctx.time)) return;
     // a car with every item capped drives through (the box stays up for the next car); otherwise a full loadout swaps an item
-    const item = rollItem(this.ctx, car);
+    // (the tutorial scripts the item of the local car: itemRollOverride, null = a normal roll)
+    const item = this.ctx.itemRollOverride?.(car) ?? rollItem(this.ctx, car);
     if (item === null || !pickUpItem(car, item)) return;
     this._active = false;
     this.boxes.lock(car, this.ctx.time);

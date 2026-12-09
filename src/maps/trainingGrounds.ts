@@ -1,0 +1,360 @@
+// Training Grounds: the tutorial's map (docs/PLAN-v16-tutorial.md, src/tutorial/script.ts). A hidden map: in ALL_MAPS (so
+// getMap and the caches find it) but in neither MAPS nor DEV_MAPS. Flat day grassland, light scenery, one lap, five
+// chapters one after the other, separated by plain links so no freeze lands in a corner:
+//   1 driving      start straight, S-bends, a braking straight into a hairpin
+//   2 handling     a long straight, one 180 degree sweeper, a boost pad, a kicker with an air box
+//   3 roof weapons a wide gently bending range with parked dummies (the targets) and an item row before each weapon
+//   4 rear items   the Rookie follows; drops, flares, rear guard, a ram dummy, a long boost straight
+//   5 survival     damage, the repair kit, reset, the scoreboard, the finish
+// Everything is placed from the zone distances below (lap metres from the start line), so moving a zone moves its
+// props. The script names the zones by id (TUTORIAL_ZONE_IDS); `tutorialZones` lists them in that order, ascending.
+import { buildRoad, closureError, roadLength } from "./roadDsl";
+import type { RoadSegment, RoadSpec, WidthSection } from "./roadDsl";
+import type { ItemRow, MapDefinition, RampSpec, TrackPlacement, TutorialZone } from "./types";
+
+const DEG = Math.PI / 180;
+const arc = (turn: number, radius: number): number => Math.abs(turn) * DEG * radius;
+const TUTORIAL_MAP_ID = "training-grounds"; // = TUTORIAL_MAP_ID in ./index (not imported: index imports this file)
+
+// ------------------------------------------------------------------ zones (lap distance from the start line, m)
+// chapter 1: driving. S-bends (radius 140), a braking straight, a hairpin (radius 26)
+const BENDS_IN = 275; // >= 250 m of start straight (the spawn is 5 m behind the line)
+const BEND_R = 140;
+const BENDS_OUT = BENDS_IN + arc(30, BEND_R) + arc(60, BEND_R) + arc(30, BEND_R);
+const HAIRPIN_R = 26;
+const HAIRPIN_IN = 760;
+const BRAKE_BOARD = HAIRPIN_IN - 130;
+const HAIRPIN_OUT = HAIRPIN_IN + arc(180, HAIRPIN_R);
+const GRASS_HINT = HAIRPIN_OUT + 60;
+// chapter 2: handling. A 180 degree sweeper (radius 70), the pad just after it, a kicker on the straight after
+const SWEEPER_R = 70;
+const SWEEPER_IN = 1110; // 268 m of straight after the hairpin
+const SWEEPER_OUT = SWEEPER_IN + arc(180, SWEEPER_R);
+const SWEEPER_MID = SWEEPER_IN + arc(180, SWEEPER_R) / 2;
+const BOOST_PAD_AT = SWEEPER_OUT + 70; // the pad
+const BOOST_PAD = BOOST_PAD_AT - 40; // zone: 40 m before the pad
+const RAMP_LIP = BOOST_PAD_AT + 140; // the kicker's lip
+const RAMP_IN = RAMP_LIP - 70;
+// chapter 3: roof weapons. An item row ~70 m before each weapon zone, dummies ahead of it
+const ITEMS_CARD = 1780;
+const ROW_ITEMS = ITEMS_CARD - 50;
+const SEEKER_AIM = ITEMS_CARD + 90;
+const SEEKER_OUT = SEEKER_AIM + 170;
+const DARTS_AIM = SEEKER_OUT + 130;
+const ROW_DARTS = DARTS_AIM - 70;
+const DARTS_OUT = DARTS_AIM + 160;
+const HORNET_AIM = DARTS_OUT + 130;
+const ROW_HORNET = HORNET_AIM - 70;
+const HORNET_OUT = HORNET_AIM + 180;
+const GATLING_AIM = HORNET_OUT + 130;
+const ROW_GATLING = GATLING_AIM - 70;
+const GATLING_OUT = GATLING_AIM + 170;
+const LOOKBACK_AIM = GATLING_OUT + 150;
+const ROW_LOOKBACK = LOOKBACK_AIM - 110;
+const LOOKBACK_DUMMIES = LOOKBACK_AIM - 40; // the pair the player has just passed
+const LOOKBACK_OUT = LOOKBACK_AIM + 150;
+const TAIL_AIM = LOOKBACK_OUT + 150;
+const ROW_TAIL = TAIL_AIM - 110;
+const TAIL_DUMMIES = TAIL_AIM - 40;
+const TAIL_OUT = TAIL_AIM + 150;
+// the link between chapters 3 and 4: a U-turn (radius U1_R) back south
+const U1_R = 120;
+const U1_IN = TAIL_OUT + 130;
+const U1_OUT = U1_IN + arc(180, U1_R);
+// chapter 4: rear items. The Rookie follows; no dummy except the ram one
+const ROOKIE_INTRO = U1_OUT + 80;
+const OIL_DROP = ROOKIE_INTRO + 120;
+const SPIKES_DROP = OIL_DROP + 240;
+const MINE_DROP = SPIKES_DROP + 240;
+const BARRIER_DROP = MINE_DROP + 240; // each drop has >= 240 m of road after it
+const FLARES_ZONE = BARRIER_DROP + 250; // start of a 370 m straight
+const GUARD_ZONE = FLARES_ZONE + 370; // start of a 340+ m straight
+const RAM_ZONE = GUARD_ZONE + 340; // its dummy (80 m ahead) lies more than 400 m after the guard zone
+const RAM_OUT = RAM_ZONE + 150;
+const BOOST_ZONE = RAM_OUT + 140; // start of a 400+ m straight
+const BOOST_OUT = BOOST_ZONE + 250;
+// chapter 5: survival
+const DAMAGE_ZONE = BOOST_OUT + 170;
+const REPAIR_IN = DAMAGE_ZONE + 120;
+const REPAIR_KIT = REPAIR_IN + 80;
+const REPAIR_OUT = REPAIR_IN + 150;
+const RESET_ZONE = REPAIR_OUT + 100;
+const SCORE_ZONE = RESET_ZONE + 100;
+const U2_IN = SCORE_ZONE + 120; // the link back to the start straight: a U-turn whose radius closes the loop
+
+/** The zones in the order of TUTORIAL_ZONE_IDS (src/tutorial/script.ts), ascending. */
+export const TRAINING_ZONES: TutorialZone[] = [
+  { id: "bendsIn", distance: BENDS_IN },
+  { id: "bendsOut", distance: BENDS_OUT },
+  { id: "brakeBoard", distance: BRAKE_BOARD },
+  { id: "hairpinIn", distance: HAIRPIN_IN },
+  { id: "hairpinOut", distance: HAIRPIN_OUT },
+  { id: "grassHint", distance: GRASS_HINT },
+  { id: "sweeperIn", distance: SWEEPER_IN },
+  { id: "sweeperMid", distance: SWEEPER_MID },
+  { id: "sweeperOut", distance: SWEEPER_OUT },
+  { id: "boostPad", distance: BOOST_PAD },
+  { id: "rampIn", distance: RAMP_IN },
+  { id: "itemsCard", distance: ITEMS_CARD },
+  { id: "seekerAim", distance: SEEKER_AIM },
+  { id: "seekerOut", distance: SEEKER_OUT },
+  { id: "dartsAim", distance: DARTS_AIM },
+  { id: "dartsOut", distance: DARTS_OUT },
+  { id: "hornetAim", distance: HORNET_AIM },
+  { id: "hornetOut", distance: HORNET_OUT },
+  { id: "gatlingAim", distance: GATLING_AIM },
+  { id: "gatlingOut", distance: GATLING_OUT },
+  { id: "lookBackAim", distance: LOOKBACK_AIM },
+  { id: "lookBackOut", distance: LOOKBACK_OUT },
+  { id: "tailAim", distance: TAIL_AIM },
+  { id: "tailOut", distance: TAIL_OUT },
+  { id: "rookieIntro", distance: ROOKIE_INTRO },
+  { id: "oilDrop", distance: OIL_DROP },
+  { id: "spikesDrop", distance: SPIKES_DROP },
+  { id: "mineDrop", distance: MINE_DROP },
+  { id: "barrierDrop", distance: BARRIER_DROP },
+  { id: "flaresZone", distance: FLARES_ZONE },
+  { id: "guardZone", distance: GUARD_ZONE },
+  { id: "ramZone", distance: RAM_ZONE },
+  { id: "ramOut", distance: RAM_OUT },
+  { id: "boostZone", distance: BOOST_ZONE },
+  { id: "boostOut", distance: BOOST_OUT },
+  { id: "damageZone", distance: DAMAGE_ZONE },
+  { id: "repairIn", distance: REPAIR_IN },
+  { id: "repairOut", distance: REPAIR_OUT },
+  { id: "resetZone", distance: RESET_ZONE },
+  { id: "scoreZone", distance: SCORE_ZONE },
+];
+
+// ------------------------------------------------------------------ road
+/** Curves by lap distance (turn degrees, + = right); straights fill the gaps. Net turn of the lap: -360 (counter-clockwise). */
+const CURVES: { at: number; turn: number; radius: number }[] = [
+  // chapter 1: S-bends west (away from the hairpin's return leg), the hairpin east
+  { at: BENDS_IN, turn: -30, radius: BEND_R },
+  { at: BENDS_IN + arc(30, BEND_R), turn: 60, radius: BEND_R },
+  { at: BENDS_IN + arc(30, BEND_R) + arc(60, BEND_R), turn: -30, radius: BEND_R },
+  { at: HAIRPIN_IN, turn: 180, radius: HAIRPIN_R },
+  // chapter 2: the sweeper turns east, away from the start area, and leaves north
+  { at: SWEEPER_IN, turn: -180, radius: SWEEPER_R },
+  // chapter 3: gentle bends in the gaps between the weapon zones (net zero)
+  { at: SEEKER_OUT + 10, turn: 8, radius: 500 },
+  { at: DARTS_OUT + 10, turn: -8, radius: 500 },
+  { at: HORNET_OUT + 10, turn: 8, radius: 500 },
+  { at: GATLING_OUT + 10, turn: -8, radius: 500 },
+  // link: U-turn back south
+  { at: U1_IN, turn: -180, radius: U1_R },
+  // chapter 4: a wide, very gentle S on the Rookie's straight (net zero)
+  { at: OIL_DROP + 30, turn: 12, radius: 800 },
+  { at: MINE_DROP + 30, turn: -12, radius: 800 },
+];
+
+/** Segments of the road for a final U-turn of radius `r2` and a closing straight `lfin`. */
+function segments(r2: number, lfin: number): RoadSegment[] {
+  const out: RoadSegment[] = [];
+  let cur = 0;
+  for (const c of [...CURVES, { at: U2_IN, turn: -180, radius: r2 }]) {
+    out.push({ straight: c.at - cur }, { turn: c.turn, radius: c.radius });
+    cur = c.at + arc(c.turn, c.radius);
+  }
+  out.push({ straight: lfin });
+  return out;
+}
+
+/** Newton on the end pose: the last U-turn's radius and the closing straight bring the road back to the start line. */
+function solveClosure(): { r2: number; lfin: number } {
+  let r2 = 54;
+  let lfin = 350;
+  const err = (a: number, b: number): [number, number] => {
+    const e = closureError({ segments: segments(a, b) });
+    return [e.dx, e.dz];
+  };
+  for (let i = 0; i < 40; i++) {
+    const e = err(r2, lfin);
+    const d = 0.01;
+    const er = err(r2 + d, lfin);
+    const el = err(r2, lfin + d);
+    const j00 = (er[0] - e[0]) / d;
+    const j01 = (el[0] - e[0]) / d;
+    const j10 = (er[1] - e[1]) / d;
+    const j11 = (el[1] - e[1]) / d;
+    const det = j00 * j11 - j01 * j10;
+    r2 -= (j11 * e[0] - j01 * e[1]) / det;
+    lfin -= (-j10 * e[0] + j00 * e[1]) / det;
+  }
+  return { r2, lfin };
+}
+const CLOSE = solveClosure();
+const SEGMENTS = segments(CLOSE.r2, CLOSE.lfin);
+const LENGTH = roadLength(SEGMENTS);
+
+// Road widths: 14 m (half 7) by default; a wider hairpin and the 15 m weapon range.
+const widths: WidthSection[] = [
+  { from: HAIRPIN_IN - 15, to: HAIRPIN_OUT + 15, ramp: 12, halfWidth: 8.5 },
+  { from: ITEMS_CARD - 130, to: TAIL_OUT + 100, ramp: 20, halfWidth: 7.5 },
+];
+
+/** The road as DSL data (exported for the unit: checks: closure, width tapers). The origin is placed so the lap's
+ *  bounding box is centred on the (flat, 3.6 km) terrain. */
+export const TRAINING_GROUNDS_ROAD_SPEC: RoadSpec = {
+  x: -62,
+  z: -1264,
+  heading: 0,
+  segments: SEGMENTS,
+  startAt: 0,
+  halfWidth: 7,
+  widths,
+};
+
+// ------------------------------------------------------------------ props
+const at = (distance: number, lateral = 0): TrackPlacement => ({ distance, lateral });
+const row = (distance: number, count = 3): ItemRow => ({ distance, count });
+
+const ITEM_ROWS: ItemRow[] = [
+  row(ROW_ITEMS),
+  row(ROW_DARTS),
+  row(ROW_HORNET),
+  row(ROW_GATLING),
+  row(ROW_LOOKBACK),
+  row(ROW_TAIL),
+  // chapter 4: 70 m before each drop / zone
+  row(OIL_DROP - 70),
+  row(SPIKES_DROP - 70),
+  row(MINE_DROP - 70),
+  row(BARRIER_DROP - 70),
+  row(FLARES_ZONE - 70),
+  row(GUARD_ZONE - 70),
+  row(RAM_ZONE - 70),
+  row(BOOST_ZONE - 70),
+];
+
+/** The parked dummies (the weapon targets), at the distances the script's aim zones expect. */
+const DUMMIES: TrackPlacement[] = [
+  at(SEEKER_AIM + 90, 3), // Seeker: one
+  at(DARTS_AIM + 80, -3), // Darts: two side by side
+  at(DARTS_AIM + 80, 3),
+  at(HORNET_AIM + 70, -4), // Hornet: three spread
+  at(HORNET_AIM + 90, 4),
+  at(HORNET_AIM + 110, 0),
+  at(GATLING_AIM + 50, 2), // Gatling: two
+  at(GATLING_AIM + 90, -2),
+  at(LOOKBACK_DUMMIES, -5), // Look back: a pair at the road sides, passed before the zone
+  at(LOOKBACK_DUMMIES, 5),
+  at(TAIL_DUMMIES, -5), // Tail-gunner: the same
+  at(TAIL_DUMMIES, 5),
+  at(RAM_ZONE + 80, 0), // Ram plate: one in the middle of the lane
+];
+
+const RAMPS: RampSpec[] = [
+  // a kicker in the middle of the road (6 of 14 m: the sides stay free) with an air box at the apex
+  { distance: RAMP_LIP, lateral: 0, width: 6, length: 7, height: 1.2, kind: "kicker", airBox: true },
+];
+
+/** A gate near the start of every chapter (reset lands in the right one) and one about every 800 m between. */
+const CHECKPOINTS: number[] = [
+  BENDS_IN - 20,
+  SWEEPER_IN - 250,
+  ITEMS_CARD - 100,
+  DARTS_OUT + 40,
+  GATLING_OUT + 5,
+  U1_IN + arc(180, U1_R) / 2,
+  ROOKIE_INTRO - 10,
+  BARRIER_DROP + 100,
+  GUARD_ZONE - 100,
+  RAM_OUT + 20,
+  DAMAGE_ZONE - 10,
+];
+
+export const TRAINING_GROUNDS: MapDefinition = {
+  id: TUTORIAL_MAP_ID,
+  name: "Training Grounds",
+  blurb: "A wide, forgiving test track that teaches every control, weapon and item in turn.",
+  difficulty: "easy",
+  defaultLaps: 1,
+  halfWidth: 7,
+  controlPoints: buildRoad(TRAINING_GROUNDS_ROAD_SPEC),
+  spawn: { distance: LENGTH - 5, lateral: 0 },
+  dummies: DUMMIES,
+  pickups: [],
+  itemRows: ITEM_ROWS,
+  ramps: RAMPS,
+  boostPads: [at(BOOST_PAD_AT)],
+  repairKits: [at(REPAIR_KIT, 3)],
+  barriers: false,
+  boundary: { distance: 40 },
+  checkpoints: CHECKPOINTS,
+  tutorialZones: TRAINING_ZONES,
+  theme: {
+    sunDirection: [-0.55, -0.4, -0.73],
+    sunColor: [1.0, 0.8, 0.58],
+    sunIntensity: 2.0,
+    skyZenith: [0.38, 0.56, 0.82],
+    skyHorizon: [0.66, 0.78, 0.92],
+    haze: [0.93, 0.8, 0.68],
+    fogDensity: 0.0013,
+    fillIntensity: 0.55,
+    saturation: 1.1,
+    contrast: 1.12,
+    envFile: "/assets/env/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
+  },
+  // Flat ground (resolution 2 is a single plane, like the test oval), just below the road surface.
+  terrain: {
+    size: 3600,
+    resolution: 2,
+    hillAmplitude: 0,
+    hillWavelength: 100,
+    flatMargin: 0,
+    blendWidth: 1,
+    baseHeight: -0.06,
+    surface: "grassland",
+  },
+  // Light grassland dressing. The boundary is 40 m: grass, flowers and bushes inside it, trees and rocks only well
+  // away from the road (the solid ones stand at least 18 m from the road edge).
+  scenery: [
+    {
+      kind: "grass",
+      density: 900,
+      minRoadDistance: 2.5,
+      maxRoadDistance: 45,
+      scale: [0.8, 1.3],
+      roadFalloff: [
+        [0, 1],
+        [25, 0.7],
+        [45, 0.35],
+      ],
+    },
+    {
+      kind: "grassTall",
+      density: 120,
+      minRoadDistance: 6,
+      maxRoadDistance: 50,
+      scale: [0.8, 1.4],
+      cluster: { scale: 20, threshold: 0.5 },
+    },
+    {
+      kind: "flowers",
+      density: 200,
+      minRoadDistance: 4,
+      maxRoadDistance: 50,
+      scale: [0.8, 1.3],
+      cluster: { scale: 16, threshold: 0.55 },
+    },
+    { kind: "bush", density: 3, minRoadDistance: 10, maxRoadDistance: 120, scale: [0.8, 1.3] },
+    { kind: "rock", density: 1.2, minRoadDistance: 18, maxRoadDistance: 120, scale: [0.8, 2], maxSlope: Math.PI / 2.4 },
+    {
+      kind: "conifer",
+      density: 3,
+      minRoadDistance: 20,
+      maxRoadDistance: 170,
+      scale: [0.9, 1.6],
+      cluster: { scale: 40, threshold: 0.4 },
+    },
+    {
+      kind: "broadleaf",
+      density: 2,
+      minRoadDistance: 20,
+      maxRoadDistance: 170,
+      scale: [0.9, 1.4],
+      cluster: { scale: 45, threshold: 0.45 },
+    },
+  ],
+};
