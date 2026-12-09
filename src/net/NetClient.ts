@@ -27,6 +27,7 @@ import type {
 } from "./protocol";
 import type { DebugCommand } from "../sandbox/scenario";
 import { InterpDelay } from "./InterpDelay";
+import { sanitizeLobby, sanitizeRaceResult } from "./lobbyInfo";
 import type { ReplicaSource } from "./replica";
 import { INTERP_DELAY_TICKS } from "./replica";
 import { RttFilter } from "./RttFilter";
@@ -364,15 +365,10 @@ export class NetClient implements ReplicaSource {
         break;
       }
       case "lobby": {
-        const lobby = msg as unknown as LobbyInfo;
-        if (!Array.isArray(lobby.players)) return;
-        this._lobby = {
-          players: lobby.players,
-          hostId: lobby.hostId,
-          mapId: lobby.mapId,
-          laps: lobby.laps,
-          phase: lobby.phase,
-        };
+        // the menu indexes the rows (class names, paint): any server may be on the other end, so never trust the shape
+        const lobby = sanitizeLobby(msg);
+        if (!lobby) return;
+        this._lobby = lobby;
         if (lobby.phase === "lobby") this._racing = false;
         const settle = this.connectSettle;
         if (settle) {
@@ -389,11 +385,14 @@ export class NetClient implements ReplicaSource {
       case "snapshot":
         this.onSnapshot(msg as unknown as NetSnapshot, now);
         break;
-      case "result":
+      case "result": {
+        const result = sanitizeRaceResult(msg["result"]);
+        if (!result) return;
         this._racing = false;
-        this._result = msg["result"] as RaceResult;
-        this.emit("result", this._result);
+        this._result = result;
+        this.emit("result", result);
         break;
+      }
       case "debugResult": {
         const id = msg["id"];
         const p = typeof id === "number" ? this.debugPending.get(id) : undefined;

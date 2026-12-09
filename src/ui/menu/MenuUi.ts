@@ -10,7 +10,7 @@ import { browserDefaultServerUrl, pickServerUrl } from "../../net/defaultServerU
 import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from "../../net/protocol";
 import { SLOW_CONNECT_HINT_MS } from "../../net/NetClient";
 import type { LobbyInfo } from "../../net/protocol";
-import { DEFAULT_MAP_ID, MAPS, getMap, isDevMap, menuMaps } from "../../maps";
+import { DEFAULT_MAP_ID, getMap, isDevMap, menuMaps } from "../../maps";
 import { BUILD_INFO, formatBuildLabel } from "../../buildInfo";
 import type { MapDefinition } from "../../maps/types";
 import { isOnlineSetup } from "../../app/appStateMachine";
@@ -120,6 +120,8 @@ export class MenuUi {
   private readonly initialTouchMode: string;
   private sbMap: string;
   private sbUrl = "";
+  /** The main menu's Credits panel is open (a view-local panel over the main screen, not an App state). */
+  private creditsOpen = false;
 
   constructor(
     private readonly app: App,
@@ -140,7 +142,10 @@ export class MenuUi {
     this.root.addEventListener("focusin", this.onFocusIn);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
     this.wireSounds();
-    app.onStateChange((s) => this.render(s, s.kind === "lobby" && this.screenKey === "lobby"));
+    app.onStateChange((s) => {
+      this.creditsOpen = false; // a state change (a disconnect notice, a race booting) replaces the credits panel
+      this.render(s, s.kind === "lobby" && this.screenKey === "lobby");
+    });
     app.onLoadProgress((p) => this.showLoadProgress(p.label, p.fraction));
     this.render(app.state);
     this.rafId = requestAnimationFrame(this.padLoop);
@@ -176,7 +181,7 @@ export class MenuUi {
         fid.startsWith("sb:")
       )
         audio.ui("startRace");
-      else if (fid === "back") audio.ui("uiBack");
+      else if (fid === "back" || fid === "cancel-load") audio.ui("uiBack");
       else audio.ui("uiSelect");
     });
     this.root.addEventListener("input", (e) => {
@@ -332,7 +337,7 @@ export class MenuUi {
       case "garage":
         return this.garageScreen();
       default:
-        return this.mainScreen(notice);
+        return this.creditsOpen ? this.creditsScreen() : this.mainScreen(notice);
     }
   }
 
@@ -396,7 +401,7 @@ export class MenuUi {
         "nav",
         { class: "main-nav", "aria-label": "Main menu" },
         this.bigButton("Single Player", () => this.app.showMenu("singlePlayer"), {
-          sub: MAPS.length === 5 ? "Race the field on five tracks" : "Race the field",
+          sub: "Race the field",
           primary: true,
           autofocus: true,
         }),
@@ -427,7 +432,52 @@ export class MenuUi {
             part === "DEBUG" ? h("span", { class: "build-label-debug" }, part) : part,
           ]),
       ),
-      h("div", { class: "credit-label" }, "Made with ❤️ by traxor using Claude"),
+      h(
+        "div",
+        { class: "credit-label" },
+        "Made with ❤️ by traxor using Claude",
+        h("span", { "aria-hidden": "true" }, " · "),
+        this.creditsLink(),
+      ),
+    );
+  }
+
+  /** The main menu footer's "Credits" link: opens the credits panel (focusable like every menu button). */
+  private creditsLink(): HTMLButtonElement {
+    const b = h("button", { class: "credits-link", type: "button", "data-fid": "credits" }, "Credits");
+    b.addEventListener("click", () => {
+      this.creditsOpen = true;
+      this.render(this.app.state); // a new view: its Back button takes the focus
+    });
+    return b;
+  }
+
+  private closeCredits(): void {
+    this.creditsOpen = false;
+    this.render(this.app.state);
+    this.root.querySelector<HTMLElement>('[data-fid="credits"]')?.focus();
+  }
+
+  /** Attribution the assets need: each menu map's own credit (MapDefinition.credit) and the CC0 asset source. */
+  private creditsScreen(): HTMLElement {
+    const lines = [
+      ...menuMaps(this.app.debug)
+        .filter((m) => m.credit)
+        .map((m) => `${m.name}: ${m.credit}`),
+      "Textures, skies and models: Poly Haven (CC0)",
+    ];
+    const back = this.button("‹ Back", () => this.closeCredits(), "btn--primary", "back");
+    back.dataset.autofocus = "";
+    return h(
+      "main",
+      { class: "screen screen--center" },
+      h(
+        "div",
+        { class: "panel panel--narrow", role: "dialog", "aria-modal": "true", "aria-labelledby": "credits-title" },
+        h("h2", { class: "dialog-title", id: "credits-title" }, "Credits"),
+        h("ul", { class: "credits-list" }, ...lines.map((line) => h("li", {}, line))),
+        h("div", { class: "row-actions" }, back),
+      ),
     );
   }
 
@@ -441,6 +491,11 @@ export class MenuUi {
     b.addEventListener("pointerenter", warm);
     b.addEventListener("focus", warm);
     return b;
+  }
+
+  /** Pause / results / tutorial-done "Restart": a failed load already returned to the main menu (loadFailed). */
+  private restart(): void {
+    this.app.restart().catch((e) => console.error("[menu] restart failed", e));
   }
 
   private startTutorial(): void {
@@ -982,6 +1037,8 @@ export class MenuUi {
         ),
         h("span", { class: "card-blurb" }, map.blurb),
         h("span", { class: "card-meta" }, `≈ ${formatLength(trackLength(map.controlPoints))} per lap`),
+        // the attribution the map's data needs (ODbL for OpenStreetMap): stays visible on every layout
+        map.credit ? h("span", { class: "card-credit" }, map.credit) : null,
       ),
     );
     const warm = (): void => this.app.prefetchMap(map.id);
@@ -1082,7 +1139,7 @@ export class MenuUi {
             : null,
           online && this.app.state.kind === "paused" && this.app.state.setup.mode !== "sandbox"
             ? null
-            : this.bigButton("Restart", () => void this.app.restart()),
+            : this.bigButton("Restart", () => this.restart()),
           this.bigButton("Settings", () => this.app.openPauseSettings()),
           this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
         ),
@@ -1204,7 +1261,7 @@ export class MenuUi {
           { class: "row-actions" },
           online
             ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby")
-            : this.button("Restart", () => void this.app.restart(), "btn--primary", "restart"),
+            : this.button("Restart", () => this.restart(), "btn--primary", "restart"),
           this.button(online ? "Leave" : "Back to Menu", () => this.app.quitToMenu(), "", "menu"),
         ),
       ),
@@ -1248,7 +1305,7 @@ export class MenuUi {
             autofocus: true,
             fid: "tutorial-race",
           }),
-          this.bigButton("Replay tutorial", () => void this.app.restart(), { fid: "tutorial-replay" }),
+          this.bigButton("Replay tutorial", () => this.restart(), { fid: "tutorial-replay" }),
           this.bigButton("Main menu", () => this.app.quitToMenu(), { fid: "menu" }),
         ),
       ),
@@ -1288,13 +1345,20 @@ export class MenuUi {
         refs.hint.classList.remove("load-hint--out");
       }, 250);
     }, 4500);
+    // Cancel (also Escape / pad Back): back to the main menu; online it leaves the server (App.cancelLoading)
+    const cancel = this.button("Cancel", () => this.app.cancelLoading(), "btn--ghost load-cancel", "cancel-load");
     return h(
       "main",
-      { class: "screen screen--center", role: "status", "aria-live": "polite" },
-      h("div", { class: "loading-map" }, map?.name ?? setup.mapId),
-      bar,
-      label,
-      hint,
+      { class: "screen screen--center" },
+      h(
+        "div",
+        { class: "loading-status", role: "status", "aria-live": "polite" },
+        h("div", { class: "loading-map" }, map?.name ?? setup.mapId),
+        bar,
+        label,
+        hint,
+      ),
+      cancel,
     );
   }
 
@@ -1319,6 +1383,8 @@ export class MenuUi {
   private back(): void {
     const s = this.app.state;
     if (s.kind === "lobby") this.app.leaveOnline();
+    else if (s.kind === "loading") this.app.cancelLoading();
+    else if (s.kind === "menu" && s.screen === "main" && this.creditsOpen) this.closeCredits();
     else if (s.kind === "menu" && s.screen === "multiplayer" && this.connecting) return;
     else if (s.kind === "menu" && s.screen === "garage") this.app.showMenu("singlePlayer");
     else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
@@ -1356,6 +1422,12 @@ export class MenuUi {
       e.preventDefault();
       e.stopPropagation();
       if (!e.repeat) this.back();
+      return;
+    }
+    // the Enter that started a race lands focus on the loading screen's Cancel: a held key's repeats must not press it
+    if (e.repeat && (e.key === "Enter" || e.code === "Space") && this.app.state.kind === "loading") {
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
     const dir = ARROWS[e.key];

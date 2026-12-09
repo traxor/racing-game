@@ -82,6 +82,7 @@ import { landmarkSuites } from "./unitChecksLandmarks";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
+import { lobbySuites } from "./unitChecksLobby";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -972,6 +973,7 @@ export function unitSuites(): UnitSuite[] {
   return [
     { name: "unit: app state machine", run: appStateMachine },
     ...serverSuites(),
+    ...lobbySuites(),
     ...scoreboardSuites(),
     ...tutorialSuites(),
     ...tutorialTextSuites(),

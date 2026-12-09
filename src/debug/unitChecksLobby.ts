@@ -1,0 +1,207 @@
+// Unit suites: the client-side sanitisers of the server's lobby and result messages (src/net/lobbyInfo.ts). Pure logic.
+import type { RaceResult } from "../app/AppState";
+import { LOBBY_DEFAULT_COLOR, sanitizeLobby, sanitizeRaceResult } from "../net/lobbyInfo";
+import type { LobbyInfo } from "../net/protocol";
+import { CAR_CLASS_INFO } from "../ui/menu/menuLogic";
+import type { UnitSuite } from "./unitChecks";
+import type { UnitRecorder } from "./unitRecorder";
+
+/** A lobby as GameServer.lobbyInfo() builds it (same key order): a human with a ping, a waiting human, a bot. */
+function goodLobby(): LobbyInfo {
+  return {
+    players: [
+      { id: 1, name: "Mara", inRace: true, carClass: "wasp", color: [0.6, 0.05, 0.02], rttMs: 38 },
+      { id: 2, name: "Dex", inRace: false, carClass: "bulwark", color: [0.01, 0.2, 0.9] },
+      { id: 3, name: "Kite", inRace: true, carClass: "lance", color: [0.3, 0.3, 0.3], bot: "hard" },
+    ],
+    hostId: 1,
+    mapId: "pinewood-ridge",
+    laps: 3,
+    phase: "race",
+  };
+}
+
+const withRow = (row: unknown): unknown => ({ ...goodLobby(), players: [row] });
+
+function lobbyChecks(r: UnitRecorder): void {
+  const good = goodLobby();
+  r.eq("well-formed lobby comes out unchanged", sanitizeLobby(good), good);
+  r.eq("the wire message (type field) gives the same lobby", sanitizeLobby({ type: "lobby", ...good }), good);
+  r.eq("no player list -> null", sanitizeLobby({ ...good, players: undefined }), null);
+  r.eq("players not an array -> null", sanitizeLobby({ ...good, players: { 0: good.players[0] } }), null);
+  r.eq("not an object -> null", [sanitizeLobby(null), sanitizeLobby("lobby"), sanitizeLobby(7)], [null, null, null]);
+
+  const rows = sanitizeLobby({ ...good, players: [null, 5, "x", [1], good.players[0]] });
+  r.eq(
+    "non-object rows dropped",
+    rows?.players.map((p) => p.id),
+    [1],
+  );
+  const noId = sanitizeLobby({
+    ...good,
+    players: [
+      { ...good.players[0], id: "1" },
+      { ...good.players[1], id: NaN },
+    ],
+  });
+  r.eq("rows without a numeric id dropped", noId?.players.length, 0);
+
+  const cls = sanitizeLobby(withRow({ ...good.players[0], carClass: "x" }))!.players[0]!;
+  r.eq("unknown car class -> default class", cls.carClass, "striker");
+  r.ok("the menu can name the coerced class", typeof CAR_CLASS_INFO[cls.carClass].name === "string");
+  r.eq(
+    "missing car class -> default class",
+    sanitizeLobby(withRow({ id: 4, name: "A", inRace: true, color: [0.5, 0.5, 0.5] }))!.players[0]!.carClass,
+    "striker",
+  );
+
+  const grey = [...LOBBY_DEFAULT_COLOR];
+  const colorOf = (c: unknown): unknown => sanitizeLobby(withRow({ ...good.players[0], color: c }))!.players[0]!.color;
+  r.eq("missing colour -> grey", colorOf(undefined), grey);
+  r.eq("two channels -> grey", colorOf([0.1, 0.2]), grey);
+  r.eq("non-number channel -> grey", colorOf([0.1, "a", 0.3]), grey);
+  r.eq("NaN channel -> grey", colorOf([0.1, NaN, 0.3]), grey);
+  r.eq("colour string -> grey", colorOf("#ff0000"), grey);
+  r.eq("out-of-range channels clamped to 0..1", colorOf([-1, 0.5, 7]), [0, 0.5, 1]);
+
+  const nameOf = (n: unknown): unknown => sanitizeLobby(withRow({ ...good.players[0], name: n }))!.players[0]!.name;
+  r.eq("long name cut to 16 characters", nameOf("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), "ABCDEFGHIJKLMNOP");
+  r.eq("name cut by characters, not UTF-16 units", nameOf("\u{1F600}".repeat(20)), "\u{1F600}".repeat(16));
+  r.eq("numeric name stringified", nameOf(42), "42");
+  r.eq("object name -> Player", nameOf({ evil: true }), "Player");
+  r.eq("missing name -> Player", nameOf(undefined), "Player");
+
+  const rowOf = (over: object) => sanitizeLobby(withRow({ ...good.players[0], ...over }))!.players[0]!;
+  r.eq("non-boolean inRace -> true", rowOf({ inRace: "no" }).inRace, true);
+  r.eq("unknown bot difficulty left out", "bot" in rowOf({ bot: "godlike" }), false);
+  r.eq("known bot difficulty kept", rowOf({ bot: "easy" }).bot, "easy");
+  r.eq("string ping left out", "rttMs" in rowOf({ rttMs: "38" }), false);
+  r.eq("negative ping left out", "rttMs" in rowOf({ rttMs: -5 }), false);
+  r.eq("infinite ping left out", "rttMs" in rowOf({ rttMs: Infinity }), false);
+
+  const top = (over: object): LobbyInfo => sanitizeLobby({ ...good, ...over })!;
+  r.eq("non-number hostId -> -1 (nobody)", top({ hostId: "1" }).hostId, -1);
+  r.eq("non-string mapId -> empty", top({ mapId: 3 }).mapId, "");
+  r.eq("bad laps -> 3", [top({ laps: "5" }).laps, top({ laps: 0 }).laps, top({ laps: NaN }).laps], [3, 3, 3]);
+  r.eq("unknown phase -> lobby", top({ phase: "over" }).phase, "lobby");
+  r.eq("phase race kept", top({ phase: "race" }).phase, "race");
+  const many = top({ players: Array.from({ length: 500 }, (_, i) => ({ ...good.players[1], id: i })) });
+  r.range("a huge player list is bounded", many.players.length, 1, 64);
+}
+
+/** A result as RaceSession.resultFor builds it for an online racer (no record: App adds that offline only). */
+function goodResult(): RaceResult {
+  return {
+    mapId: "pinewood-ridge",
+    laps: 2,
+    totalTime: 141.25,
+    lapTimes: [71.5, 69.75],
+    bestLap: 69.75,
+    position: 2,
+    standings: [
+      {
+        name: "Mara",
+        isPlayer: false,
+        position: 1,
+        finished: true,
+        totalTime: 139.5,
+        bestLap: 68.9,
+        lapsCompleted: 2,
+        gap: "",
+        stats: { dealt: 120, wrecks: 1, taken: 40, hits: 6 },
+      },
+      {
+        name: "You",
+        isPlayer: true,
+        position: 2,
+        finished: true,
+        totalTime: 141.25,
+        bestLap: 69.75,
+        lapsCompleted: 2,
+        gap: "+1.750",
+        stats: { dealt: 30, wrecks: 0, taken: 120, hits: 2 },
+      },
+      {
+        name: "Dex",
+        isPlayer: false,
+        position: 3,
+        finished: false,
+        totalTime: null,
+        bestLap: null,
+        lapsCompleted: 1,
+        gap: "DNF",
+      },
+    ],
+    carClass: "wasp",
+    myStats: {
+      dealt: 30,
+      blocked: 5,
+      hits: 2,
+      wrecks: 0,
+      taken: 120,
+      selfDamage: 0,
+      wrecked: 1,
+      byWeapon: { missile: 30 },
+    },
+    mostDamage: 0,
+  };
+}
+
+function resultChecks(r: UnitRecorder): void {
+  const good = goodResult();
+  r.eq("well-formed result comes out unchanged", sanitizeRaceResult(good), good);
+  const withRecord: RaceResult = {
+    ...good,
+    record: {
+      previousBest: 150,
+      previousBestLap: 70,
+      previousBestClass: "lance",
+      isNewRecord: true,
+      isNewBestLap: false,
+    },
+  };
+  r.eq("a well-formed record is kept unchanged", sanitizeRaceResult(withRecord), withRecord);
+  r.eq("not an object -> null", [sanitizeRaceResult(null), sanitizeRaceResult([good])], [null, null]);
+
+  const res = (over: object): RaceResult => sanitizeRaceResult({ ...good, ...over })!;
+  r.eq("unknown car class left out", "carClass" in res({ carClass: "x" }), false);
+  r.eq(
+    "bad record class -> null",
+    res({ record: { ...withRecord.record, previousBestClass: "x" } }).record?.previousBestClass,
+    null,
+  );
+  r.eq("record not an object left out", "record" in res({ record: "yes" }), false);
+  r.eq("missing standings -> empty list", res({ standings: undefined }).standings, []);
+  r.eq("non-object standings rows dropped", res({ standings: [null, 3, good.standings[0]] }).standings.length, 1);
+  const row = res({ standings: [{ name: { x: 1 }, position: "1", totalTime: "fast", gap: 5, stats: { dealt: "a" } }] })
+    .standings[0]!;
+  r.eq(
+    "bad standings row fields fall back",
+    [row.name, row.position, row.totalTime, row.bestLap, row.gap, row.finished, row.lapsCompleted],
+    ["Driver", 1, null, null, "5", false, 0],
+  );
+  r.eq("malformed row stats left out", "stats" in row, false);
+  r.eq("lapTimes not an array -> empty", res({ lapTimes: "71.5" }).lapTimes, []);
+  r.eq("non-number lap times dropped", res({ lapTimes: [71.5, "x", null, 69] }).lapTimes, [71.5, 69]);
+  r.eq(
+    "bad numbers fall back",
+    [res({ totalTime: "x" }).totalTime, res({ position: null }).position, res({ laps: {} }).laps],
+    [0, 1, 0],
+  );
+  r.eq("non-string mapId -> empty", res({ mapId: 1 }).mapId, "");
+  r.eq("malformed myStats left out", "myStats" in res({ myStats: { dealt: 1 } }), false);
+  r.eq(
+    "byWeapon with a non-number left out",
+    "myStats" in res({ myStats: { ...good.myStats, byWeapon: { missile: "x" } } }),
+    false,
+  );
+  r.eq("mostDamage out of range left out", "mostDamage" in res({ mostDamage: 7 }), false);
+  r.eq("fractional mostDamage left out", "mostDamage" in res({ mostDamage: 0.5 }), false);
+}
+
+export function lobbySuites(): UnitSuite[] {
+  return [
+    { name: "unit: lobby sanitiser", run: lobbyChecks },
+    { name: "unit: race result sanitiser", run: resultChecks },
+  ];
+}

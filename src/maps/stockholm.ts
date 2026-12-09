@@ -281,6 +281,7 @@ export const STOCKHOLM: MapDefinition = {
   name: "Stockholm",
   blurb:
     "From Stadshuset to Vasaplan, down Drottninggatan, through the Riksdag and round Gamla Stan's quays under the Royal Palace, then back over Vasabron. Real streets at 0.55 scale.",
+  credit: "Map data © OpenStreetMap contributors",
   difficulty: "medium",
   defaultLaps: 3,
   halfWidth: 7.5,
