@@ -2,6 +2,7 @@
 // Pure and deterministic (fixed iteration count, no RNG, no `nearest`): the same TrackLayout always gives the same
 // line, and it is cached per layout. Conventions as everywhere: Babylon is left-handed, Y up, heading = atan2(dx, dz),
 // lateral + = right of the driving direction, so the road normal at a point with tangent heading h is (cos h, -sin h).
+import { inArcRange } from "../track/arcRanges";
 import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
 import { rampPlan, wpIndex } from "./Ramps";
@@ -196,8 +197,10 @@ export interface Corner {
   peak: number;
   /** +1 = right turn (the inside is the right, + offsets), -1 = left. */
   side: 1 | -1;
-  /** Total turning (radians). */
+  /** Total turning (radians, the sum of |kappa|: an S counts both of its bends). */
   turning: number;
+  /** Net signed turning (radians, + = right): well below `turning` when the run reverses direction (an S-bend). */
+  netTurning: number;
   /** The largest |kappa| in the run (1/m). */
   peakKappa: number;
 }
@@ -249,7 +252,7 @@ export function findCorners(track: TrackLayout, minTurningDeg: number): Corner[]
     const plateau: number[] = [];
     for (let j = start; j <= last; j++) if (Math.abs(kappa[j % n]!) >= 0.95 * max) plateau.push(j);
     const peak = plateau[Math.floor(plateau.length / 2)]!;
-    out.push({ start: start % n, end: last % n, peak: peak % n, side: signed > 0 ? 1 : -1, turning, peakKappa: max });
+    out.push({ start: start % n, end: last % n, peak: peak % n, side: signed > 0 ? 1 : -1, turning, netTurning: signed * h, peakKappa: max });
   }
   return out;
 }
@@ -277,7 +280,10 @@ export function computeRacingLine(track: TrackLayout): RacingLine {
     const len = Math.hypot(tx, tz) || 1;
     nx[i] = tz / len; // right of forward (tx, tz) in this left-handed frame
     nz[i] = -tx / len;
-    lim[i] = Math.max(0, track.halfWidthAt(i) - cfg.margin);
+    // a bridge with a lineMargin (a corner runs straight onto it): more room from its parapets
+    let extra = 0;
+    for (const r of track.bridges) if (r.lineMargin && inArcRange((i * track.length) / n, r, track.length)) extra = Math.max(extra, r.lineMargin);
+    lim[i] = Math.max(0, track.halfWidthAt(i) - cfg.margin - extra);
   }
 
   // The line is the centreline offset by o(s) along its normal, so (to first order, parametrised by the centre's

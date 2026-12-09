@@ -379,11 +379,11 @@ async function tbone(ctx: Ctx): Promise<TBone> {
 
 // ------------------------------------------------------------------ balance laps
 
-export const BALANCE_MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass"] as const;
+export const BALANCE_MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm"] as const;
 type BalanceMap = (typeof BALANCE_MAPS)[number];
 /** Typical clean lap (s) of the limit autopilot per map (all four classes land within ~1 s of these): the under-fire
  *  hit times are fractions of it, the same race times for every class. */
-const REFERENCE_LAP: Record<BalanceMap, number> = { "test-oval": 28, "pinewood-ridge": 71, "sunset-canyon": 72, "canal-quarter": 63, "skyline-loop": 81, "frostline-pass": 83 };
+const REFERENCE_LAP: Record<BalanceMap, number> = { "test-oval": 28, "pinewood-ridge": 71, "sunset-canyon": 72, "canal-quarter": 63, "skyline-loop": 81, "frostline-pass": 83, stockholm: 80 };
 /** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference
  *  lap, so the same race times for every class; a wreck and its respawn count in the lap time. */
 export const FIRE_AT = [0.25, 0.5, 0.75];

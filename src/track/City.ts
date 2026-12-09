@@ -6,12 +6,14 @@
 // Street grid convention: grid.angle rotates about +Y like Babylon's rotation.y. Local axes in world (x, z):
 //   U = (cos a, -sin a)   V = (sin a, cos a)   (V is the heading `a` direction; heading 0 = +Z)
 //   world = origin + u * U + v * V. Grid lines (streets) run along u = k * cell and v = k * cell.
-import type { CitySpec, MapDefinition, WorldRect } from "../maps/types";
+import type { CitySpec, LandmarkSpec, MapDefinition, WorldRect } from "../maps/types";
 import type { BoundaryContour } from "./Boundary";
 import { TUNING } from "../config/tuning";
 import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { hashString } from "./Terrain";
+import { landmarkBoxes } from "./landmarks";
+import type { LandmarkBox } from "./landmarks";
 
 export type BuildingStyle = CitySpec["districts"][number]["style"];
 
@@ -97,6 +99,9 @@ export const FOUNTAIN_RIM_HEIGHT = 0.8;
 export const LAMP_HEIGHT = 7.5;
 export const LAMP_REACH = 1.6;
 
+/** A landmark collider box with its ground height (the base `y`); Track appends them to `obstacles` as buildings. */
+export type CityLandmarkBox = LandmarkBox & { y: number };
+
 export interface CityLayout {
   buildings: CityBuilding[];
   blockades: CityBlockade[];
@@ -108,6 +113,12 @@ export interface CityLayout {
   plazas: WorldRect[];
   /** CitySpec.fountains with their ground height. */
   fountains: CityFountain[];
+  /** CitySpec.landmarks (rendered by src/scenery/Landmarks.ts, not by the generic building renderer). */
+  landmarks: LandmarkSpec[];
+  /** The collider boxes of every landmark (`landmarkBoxes(spec)`) with their ground height. */
+  landmarkBoxes: CityLandmarkBox[];
+  /** Maps with explicit footprints: how many were given, kept and dropped (diagnostics). */
+  footprintStats?: { total: number; kept: number; dropped: number; reasons: Record<"wet" | "road" | "overlap" | "landmark" | "open" | "fountain" | "canal", number> };
 }
 
 /** Half the asphalt width of a side street (grid lines the route does not take), metres. */
@@ -227,6 +238,15 @@ const STYLE_LOTS: Record<BuildingStyle, { width: [number, number]; gap: [number,
 const PULL_STEP = 2;
 const PULL_MAX = 0.4;
 const MIN_LOT = 8;
+/** Explicit footprints (CitySpec.footprints): smallest side kept after trimming, pull step, share of an extent that may be
+ *  pulled back, and the overlap depth of two footprints that still counts as touching. */
+const MIN_FOOTPRINT = 4;
+const FOOTPRINT_PULL_STEP = 1;
+const FOOTPRINT_PULL_MAX = 0.6;
+const FOOTPRINT_SLIVER = 0.5;
+/** Footprints keep this far from a fountain's basin and may come this close to a landmark box. */
+const FOUNTAIN_MARGIN = 1;
+const LANDMARK_GAP = 0.5;
 /** Lot outlines are sampled this densely (m); a lot is dropped when a sample is closer than the sidewalk + a hair, so a curve cannot poke between samples. */
 const OUTLINE_STEP = 2;
 const SIDEWALK_SLACK = 0.06;
@@ -287,6 +307,23 @@ class BuildingIndex {
         }
     });
   }
+  /** Style of the nearest building within `limit` metres ("midrise" when there is none). */
+  nearestStyle(x: number, z: number, limit: number): BuildingStyle {
+    const C = BuildingIndex.CELL;
+    let best = limit;
+    let style: BuildingStyle = "midrise";
+    for (let ix = Math.floor((x - limit) / C); ix <= Math.floor((x + limit) / C); ix++)
+      for (let iz = Math.floor((z - limit) / C); iz <= Math.floor((z + limit) / C); iz++)
+        for (const i of this.cells.get(ix * 65536 + iz) ?? []) {
+          const b = this.list[i]!;
+          const d = orientedBoxDistance(x, z, b.x, b.z, b.halfWidth, b.halfDepth, b.heading);
+          if (d < best) {
+            best = d;
+            style = b.style;
+          }
+        }
+    return style;
+  }
   /** Distance to the nearest footprint, or `limit` when none is closer. */
   nearest(x: number, z: number, limit: number): number {
     const C = BuildingIndex.CELL;
@@ -331,6 +368,8 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     parks: opens.filter((o) => o.kind === "park").map((o) => o.rect),
     plazas: opens.filter((o) => o.kind === "plaza").map((o) => o.rect),
     fountains: (map.city?.fountains ?? []).map((f) => ({ x: f.x, y: q.groundHeight(f.x, f.z), z: f.z, radius: f.radius })),
+    landmarks: [],
+    landmarkBoxes: [],
   };
   if (!city) return layout;
 
@@ -360,6 +399,20 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
       }
     return false;
   };
+
+  // ---------------------------------------------------------------- landmarks (colliders; the meshes are src/scenery/Landmarks.ts)
+  const dryGround = (box: GroundBox): number => {
+    let y = Infinity;
+    for (const [x, z] of boxCorners(box)) {
+      const g = q.groundHeight(x, z);
+      if (!wet(x, z) && g < y) y = g;
+    }
+    return Number.isFinite(y) ? y : q.groundHeight(box.x, box.z);
+  };
+  layout.landmarks = [...(city.landmarks ?? [])];
+  for (const spec of layout.landmarks)
+    for (const b of landmarkBoxes(spec)) layout.landmarkBoxes.push({ ...b, y: dryGround(b) });
+  const landmarkGround: GroundBox[] = layout.landmarkBoxes;
 
   // ---------------------------------------------------------------- buildings
   const rngB = stage(0);
@@ -449,6 +502,7 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
   const accept = (l: Lot): boolean => {
     const box = lotBox(l);
     for (const o of opens) if (boxRectGap(box, o.rect) <= 0) return false;
+    for (const lb of landmarkGround) if (boxGap(box, lb) <= LANDMARK_GAP) return false;
     if (channels.length > 0) {
       if (nearCanal(box.x, box.z, CANAL_MARGIN + Math.hypot(box.halfWidth, box.halfDepth)))
         for (const p of outline(l)) if (nearCanal(p.x, p.z, CANAL_MARGIN)) return false;
@@ -539,7 +593,198 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     }
   }
 
-  const index = new BuildingIndex(layout.buildings);
+  // ---------------------------------------------------------------- explicit footprints (CitySpec.footprints)
+  const footprints = city.footprints ?? [];
+  if (footprints.length > 0) {
+    const across = (h: number): [number, number] => [Math.cos(h), -Math.sin(h)];
+    const along = (h: number): [number, number] => [Math.sin(h), Math.cos(h)];
+    /** The box of a footprint trimmed to the across range [a0, a1] and the along range [l0, l1] (local metres from its centre). */
+    interface FpBox {
+      a0: number;
+      a1: number;
+      l0: number;
+      l1: number;
+    }
+    const fpGround = (f: (typeof footprints)[number], t: FpBox): GroundBox => {
+      const [ux, uz] = across(f.heading);
+      const [vx, vz] = along(f.heading);
+      const ca2 = (t.a0 + t.a1) / 2;
+      const cl = (t.l0 + t.l1) / 2;
+      return {
+        x: f.x + ca2 * ux + cl * vx,
+        z: f.z + ca2 * uz + cl * vz,
+        halfWidth: (t.a1 - t.a0) / 2,
+        halfDepth: (t.l1 - t.l0) / 2,
+        heading: f.heading,
+      };
+    };
+    /** Outline samples tagged with their face: 0 = l0, 1 = l1, 2 = a0, 3 = a1. */
+    const fpOutline = (g: GroundBox): { x: number; z: number; edge: number }[] => {
+      const c = boxCorners(g); // (+a,+l), (+a,-l), (-a,-l), (-a,+l)
+      const out: { x: number; z: number; edge: number }[] = [];
+      const edge = (e: number, a: [number, number], b: [number, number]): void => {
+        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / OUTLINE_STEP));
+        for (let k = 0; k <= n; k++) out.push({ x: a[0] + ((b[0] - a[0]) * k) / n, z: a[1] + ((b[1] - a[1]) * k) / n, edge: e });
+      };
+      edge(0, c[1]!, c[2]!); // along = -hl
+      edge(1, c[0]!, c[3]!); // along = +hl
+      edge(2, c[2]!, c[3]!); // across = -ha
+      edge(3, c[1]!, c[0]!); // across = +ha
+      return out;
+    };
+    const stat = { wet: 0, road: 0, overlap: 0, landmark: 0, open: 0, fountain: 0, canal: 0 };
+    interface Cand {
+      i: number;
+      b: CityBuilding;
+      area: number;
+      box: GroundBox;
+    }
+    const cands: Cand[] = [];
+    const order = footprints.map((_, i) => i).sort((a, b) => {
+      const fa = footprints[a]!;
+      const fb = footprints[b]!;
+      return fb.halfWidth * fb.halfDepth - fa.halfWidth * fa.halfDepth || a - b;
+    });
+    const CELL = 32;
+    const grid = new Map<number, number[]>(); // spatial hash of accepted footprints + grid buildings (indices into `placed`)
+    interface Placed {
+      box: GroundBox;
+      area: number;
+    }
+    const placed: Placed[] = [];
+    const cellsOf = (g: GroundBox, f: (key: number) => void): void => {
+      const r = Math.hypot(g.halfWidth, g.halfDepth);
+      for (let ix = Math.floor((g.x - r) / CELL); ix <= Math.floor((g.x + r) / CELL); ix++)
+        for (let iz = Math.floor((g.z - r) / CELL); iz <= Math.floor((g.z + r) / CELL); iz++) f(ix * 65536 + iz);
+    };
+    const place = (g: GroundBox): void => {
+      const id = placed.length;
+      placed.push({ box: g, area: 4 * g.halfWidth * g.halfDepth });
+      cellsOf(g, (k) => {
+        const l = grid.get(k);
+        if (l) l.push(id);
+        else grid.set(k, [id]);
+      });
+    };
+    const overlapsPlaced = (g: GroundBox): boolean => {
+      let hit = false;
+      cellsOf(g, (k) => {
+        if (hit) return;
+        for (const id of grid.get(k) ?? []) if (boxGap(g, placed[id]!.box) < -FOOTPRINT_SLIVER) hit = true;
+      });
+      return hit;
+    };
+    for (const b of layout.buildings) place(b);
+    let n = 0;
+    for (const i of order) {
+      if (n++ % 50 === 0) yield 0.55 + (0.1 * n) / footprints.length;
+      const f = footprints[i]!;
+      const wetCentre = wet(f.x, f.z);
+      if (wetCentre) {
+        stat.wet++;
+        continue;
+      }
+      let t: FpBox = { a0: -f.halfWidth, a1: f.halfWidth, l0: -f.halfDepth, l1: f.halfDepth };
+      const maxPull = [FOOTPRINT_PULL_MAX * 2 * f.halfDepth, FOOTPRINT_PULL_MAX * 2 * f.halfDepth, FOOTPRINT_PULL_MAX * 2 * f.halfWidth, FOOTPRINT_PULL_MAX * 2 * f.halfWidth];
+      const pulled = [0, 0, 0, 0];
+      let ok = false;
+      for (let iter = 0; iter < 120; iter++) {
+        if (t.a1 - t.a0 < MIN_FOOTPRINT || t.l1 - t.l0 < MIN_FOOTPRINT) break;
+        const g = fpGround(f, t);
+        const dc = q.distanceToRoad(g.x, g.z);
+        const hd = Math.hypot(g.halfWidth, g.halfDepth);
+        if (dc - hd >= farLot) break;
+        const samples = fpOutline(g);
+        if (dc - hd >= sidewalk + SIDEWALK_SLACK) {
+          if (dc - hd > farLot - 50 && samples.every((p) => q.distanceToRoad(p.x, p.z) > farLot)) break;
+          ok = true;
+          break;
+        }
+        const bad = [false, false, false, false];
+        let any = false;
+        let near = false;
+        for (const p of samples) {
+          const d = q.distanceToRoad(p.x, p.z);
+          if (d < sidewalk + SIDEWALK_SLACK) {
+            bad[p.edge] = true;
+            any = true;
+          }
+          if (d <= farLot) near = true;
+        }
+        if (!any) {
+          ok = near;
+          break;
+        }
+        let progress = false;
+        for (let e = 0; e < 4; e++) {
+          if (!bad[e] || pulled[e]! + FOOTPRINT_PULL_STEP > maxPull[e]!) continue;
+          pulled[e]! += FOOTPRINT_PULL_STEP;
+          progress = true;
+          if (e === 0) t = { ...t, l0: t.l0 + FOOTPRINT_PULL_STEP };
+          else if (e === 1) t = { ...t, l1: t.l1 - FOOTPRINT_PULL_STEP };
+          else if (e === 2) t = { ...t, a0: t.a0 + FOOTPRINT_PULL_STEP };
+          else t = { ...t, a1: t.a1 - FOOTPRINT_PULL_STEP };
+        }
+        if (!progress) break;
+      }
+      if (!ok) {
+        stat.road++; // too close to the road after trimming, too small, or beyond `reach`
+        continue;
+      }
+      const g = fpGround(f, t);
+      const drop = (k: keyof typeof stat): void => {
+        stat[k]++;
+      };
+      if (opens.some((o) => boxRectGap(g, o.rect) <= 0)) {
+        drop("open");
+        continue;
+      }
+      if (landmarkGround.some((lb) => boxGap(g, lb) <= LANDMARK_GAP)) {
+        drop("landmark");
+        continue;
+      }
+      if (layout.fountains.some((fo) => orientedBoxDistance(fo.x, fo.z, g.x, g.z, g.halfWidth, g.halfDepth, g.heading) <= fo.radius + FOUNTAIN_MARGIN)) {
+        drop("fountain");
+        continue;
+      }
+      if (channels.length > 0 && nearCanal(g.x, g.z, CANAL_MARGIN + Math.hypot(g.halfWidth, g.halfDepth)) && fpOutline(g).some((p) => nearCanal(p.x, p.z, CANAL_MARGIN))) {
+        drop("canal");
+        continue;
+      }
+      if (overlapsPlaced(g)) {
+        drop("overlap");
+        continue;
+      }
+      place(g);
+      const seedRng = mulberry32((seed ^ Math.imul(i + 1, 0x85ebca6b)) >>> 0);
+      cands.push({
+        i,
+        area: g.halfWidth * g.halfDepth,
+        box: g,
+        b: {
+          x: g.x,
+          y: dryGround(g),
+          z: g.z,
+          halfWidth: g.halfWidth,
+          halfDepth: g.halfDepth,
+          heading: g.heading,
+          height: f.height,
+          style: f.style,
+          seed: Math.floor(seedRng() * 4294967296) >>> 0,
+        },
+      });
+    }
+    cands.sort((a, b) => a.i - b.i);
+    for (const c of cands) layout.buildings.push(c.b);
+    layout.footprintStats = { total: footprints.length, kept: cands.length, dropped: footprints.length - cands.length, reasons: stat };
+  }
+
+  // what backs the boundary wall and blocks street furniture: the buildings and the landmark boxes
+  const solidBoxes: CityBuilding[] = [
+    ...layout.buildings,
+    ...layout.landmarkBoxes.map((b) => ({ x: b.x, y: b.y, z: b.z, halfWidth: b.halfWidth, halfDepth: b.halfDepth, heading: b.heading, height: b.height, style: "midrise" as const, seed: 0 })),
+  ];
+  const index = new BuildingIndex(solidBoxes);
 
   // ---------------------------------------------------------------- blockades and side-street stubs
   const rngK = stage(1);
@@ -549,6 +794,7 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     open: boolean;
   }
   const mouthMargin = inset;
+  const stubsOn = city.streetStubs !== false;
   /** Grid line crossed by a piece: the street axis it blocks, if the piece spans a side street. */
   const streetOf = (
     mx: number,
@@ -562,6 +808,7 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     const dv = dx * sa + dz * ca;
     const ku = Math.round(u / cell);
     const kv = Math.round(v / cell);
+    if (!stubsOn) return null;
     if (Math.abs(u - ku * cell) < mouthMargin && Math.abs(du) > 0.8) return { axis: "u", k: ku };
     if (Math.abs(v - kv * cell) < mouthMargin && Math.abs(dv) > 0.8) return { axis: "v", k: kv };
     return null;
@@ -720,12 +967,14 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
 
   // ---------------------------------------------------------------- props
   const clear = (x: number, z: number, r: number): boolean => index.nearest(x, z, r) >= r;
+  const noDistricts = city.districts.length === 0;
   const bridges = map.bridges ?? [];
   const onBridge = (s: number): boolean => bridges.some((b) => s >= b.from - 2 && s <= b.to + 2);
   const frameStep = 2;
   const nFrames = Math.max(1, Math.round(q.length / frameStep));
   /** The route direction in grid coordinates and whether (x, z) sits in the mouth of a side street. */
   const inMouth = (x: number, z: number, heading: number): boolean => {
+    if (!stubsOn) return false;
     const u = toU(x, z);
     const v = toV(x, z);
     const dx = Math.sin(heading);
@@ -795,7 +1044,7 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
       const gapRoll = rngT();
       const spot = roadSpot(s, side * (f.halfWidth + sidewalk / 2), 1.5);
       if (!spot || gapRoll < 0.25) continue;
-      const st = districtAt(spot.x, spot.z)?.style;
+      const st = districtAt(spot.x, spot.z)?.style ?? (noDistricts ? index.nearestStyle(spot.x, spot.z, 30) : undefined);
       if (st === "midrise" || st === "oldtown") pushProp("treePit", spot.x, spot.z, spot.heading, rngT);
     }
   }

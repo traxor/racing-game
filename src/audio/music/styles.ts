@@ -5,8 +5,8 @@ import type { LeadRhythmCell, MusicStyle, SoundDesign } from "./types";
 /** Sample rate music is rendered at (memory: 3 stems x ~60 s x stereo float = ~46 MB at 32 kHz). */
 export const MUSIC_SAMPLE_RATE = 32000;
 
-export type TrackId = "test-oval" | "pinewood-ridge" | "sunset-canyon" | "canal-quarter" | "skyline-loop" | "frostline-pass" | "menu";
-export const RACE_TRACKS: TrackId[] = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass"];
+export type TrackId = "test-oval" | "pinewood-ridge" | "sunset-canyon" | "canal-quarter" | "skyline-loop" | "frostline-pass" | "stockholm" | "menu";
+export const RACE_TRACKS: TrackId[] = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm"];
 export const ALL_TRACKS: TrackId[] = [...RACE_TRACKS, "menu"];
 
 const c1: LeadRhythmCell = [[0, 3], [3, 1], [4, 2], [6, 2], [8, 4], [12, 4]];
@@ -92,6 +92,15 @@ export const STYLES: Record<TrackId, MusicStyle> = {
     leadCells: [c5, c2, c3], leadGlide: false, leadLow: 68, leadHigh: 90,
     sound: sound({ kickPitch: 150, kickBody: 46, kickDecay: 0.3, kickDrive: 1.6, snareTone: 230, snareDecay: 0.2, hatCut: 9000, bassCutoff: 380, bassDrive: 1.8, padDetune: 9, padClosed: 1100, padOpen: 7200, arpCutoff: 3400, arpDecay: 0.2, leadCutoff: 4800, leadVibrato: 7, leadDetune: 6, leadDelayBeats: 0.75, leadDelayFeedback: 0.5, powerDrive: 3, powerCutoff: 3000, reverbSeconds: 3.4, reverbDamp: 0.22, duck: { bass: 0.6, pad: 0.55, arp: 0.35, power: 0.5 }, mix: { kick: 0.9, hats: 0.9, pad: 1.35, arp: 1.1, power: 0.5, perc: 0.8, bass: 1.15, master: 1.0 } }),
   },
+  // Stockholm: bright Nordic synth-pop, G minor, 124 bpm, a pop four-on-the-floor, pumping octave bass, a sparkling
+  // 16th arpeggio and a singing saw lead over long airy chords.
+  stockholm: {
+    id: "stockholm", kind: "race", bpm: 124, tonic: 7, mode: "minor", seed: 9157,
+    progressions: [[0, 5, 2, 6], [5, 6, 0, 0], [0, 3, 5, 4]], chordBars: 1, plan: RACE_PLAN_32,
+    drums: "pop", swing: 0, bass: "eighths", arp: "updown", power: "stabs", padRhythm: "long",
+    leadCells: [c1, c3, c5], leadGlide: true, leadLow: 67, leadHigh: 88,
+    sound: sound({ kickPitch: 160, kickBody: 50, kickDecay: 0.28, kickDrive: 1.8, snareTone: 220, snareDecay: 0.18, hatCut: 8800, bassCutoff: 760, bassDrive: 2.2, padDetune: 8, padClosed: 1000, padOpen: 5600, arpCutoff: 3200, arpDecay: 0.14, leadCutoff: 4400, leadVibrato: 9, leadDetune: 7, leadDelayBeats: 0.75, leadDelayFeedback: 0.4, reverbSeconds: 2.8, reverbDamp: 0.35, duck: { bass: 0.6, pad: 0.6, arp: 0.4 }, mix: { pad: 1.2, arp: 1.1, power: 0.7, master: 0.9 } }),
+  },
   // Menu theme: calm and atmospheric with a pulse, D dorian, 92 bpm, single stem.
   menu: {
     id: "menu", kind: "menu", bpm: 92, tonic: 2, mode: "dorian", seed: 6607,
@@ -122,6 +131,7 @@ export function trackIdForMap(mapId: string): TrackId {
     case "skyline-loop":
     case "city-test-night": return "skyline-loop";
     case "frostline-pass": return "frostline-pass";
+    case "stockholm": return "stockholm";
     default: return "test-oval";
   }
 }

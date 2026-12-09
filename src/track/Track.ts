@@ -52,6 +52,9 @@ export interface TrackOptions {
   dataCache?: Map<string, unknown>;
 }
 
+/** BoundarySpec.wallWater: water within this many metres of a bridge deck's edge (and of its ends) is not walled (the parapets are). */
+const BRIDGE_WATER_OPEN = 4;
+
 /** Contours are a pure function of the map: computed once per map id and shared by every Track of it. */
 const boundaryByMap = new Map<string, BoundaryContour[]>();
 function* cachedBoundary(mapId: string, src: BoundarySource, distance: number): Sliced<BoundaryContour[]> {
@@ -172,6 +175,17 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   const distanceToRoad = (x: number, z: number): number => splineDistanceToRoad(spline, hits, hit, x, z);
   const roadArc = (x: number, z: number): number => splineRoadArc(spline, hits, hit, x, z);
   const boundarySrc: BoundarySource = { size: map.terrain.size, distanceToRoad, ranges: map.boundary.ranges, roadArc, length: spline.length };
+  if (map.boundary.wallWater && map.terrain.waterLevel !== undefined) {
+    const waterLevel = map.terrain.waterLevel;
+    // beside a bridge (and its abutments) the parapets wall the water off: no boundary wall there, or the shore contour
+    // next to the deck edge would stand on the road
+    const nearBridge = (x: number, z: number): boolean => {
+      if (distanceToRoad(x, z) > BRIDGE_WATER_OPEN) return false;
+      const s = roadArc(x, z);
+      return bridges.some((b) => s >= b.from - BRIDGE_WATER_OPEN && s <= b.to + BRIDGE_WATER_OPEN);
+    };
+    boundarySrc.isWater = (x, z) => ground(x, z) < waterLevel && !nearBridge(x, z);
+  }
   const boundary = yield* scaled(cachedBoundary(map.id, boundarySrc, map.boundary.distance), 0.3, 0.45);
   const cell = map.terrain.size / (Math.max(2, Math.round(map.terrain.resolution)) - 1);
   const pt: PlacementTrack = {
@@ -222,7 +236,7 @@ export class Track implements TrackLayout {
   /** Repair kits (MapDefinition.repairKits), road surface points. */
   readonly repairKitSpots: Vector3[] = [];
   readonly ramps: RampPose[] = [];
-  readonly bridges: ArcRange[];
+  readonly bridges: (ArcRange & { lineMargin?: number })[];
   readonly surfaces: SurfaceRange[];
   readonly tunnels: TunnelSpec[];
   /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
@@ -266,7 +280,7 @@ export class Track implements TrackLayout {
     this.length = sp.length;
     this.waypoints.push(...waypointsOf(sp));
     const bridges = map.bridges ?? [];
-    this.bridges = bridges.map((b) => ({ from: b.from, to: b.to }));
+    this.bridges = bridges.map((b) => ({ from: b.from, to: b.to, lineMargin: b.lineMargin }));
     this.surfaces = (map.surfaces ?? []).map((s) => ({ ...s }));
     this.tunnels = (map.tunnels ?? []).map((t) => ({ ...t }));
     this.terrain = new Terrain(scene, map.terrain, sp, bridges, hashString(map.id), {
@@ -348,6 +362,9 @@ export class Track implements TrackLayout {
           heading: b.heading,
           height: b.height,
         });
+      // landmark boxes (CitySpec.landmarks): solid boxes like buildings, not drawn by the generic building renderer
+      for (const b of layout.landmarkBoxes)
+        this.obstacles.push({ kind: "building", x: b.x, y: b.y, z: b.z, radius: b.halfWidth, halfAlong: b.halfDepth, heading: b.heading, height: b.height });
       // fountains: a round basin is a cylinder collider (a "rock" without halfAlong: ObstacleColliders builds a vertical
       // cylinder of `radius`, ai/Hazards a circle of `radius`), after the buildings
       for (const f of layout.fountains)

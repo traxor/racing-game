@@ -1614,6 +1614,7 @@ export const TUNING = {
     "skyline-loop": { medium: [0, 0, 115, 587, 336000, 68], high: [0, 0, 120, 616, 336000, 79] },
     "training-grounds": { medium: [1794, 115, 0, 0, 3, 45], high: [4652, 145, 0, 0, 3, 82] },
     "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
+    stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
 };
 

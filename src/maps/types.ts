@@ -84,8 +84,64 @@ export interface CitySpec {
   /** Lots further than this from the road (nearest outline point) are not built, metres. Default 150; raise it when
    *  the route encloses blocks further from it than that (no empty hole in the middle of a lobe). */
   reach?: number;
+  /** Side-street stubs (asphalt rectangles with a traffic light at each unbacked grid street mouth along the boundary).
+   *  Default true; false for a map whose streets are not the grid (Stockholm): the boundary blockades are all railings,
+   *  and no traffic lights. */
+  streetStubs?: boolean;
   /** Placement seed. Default: hash of the map id. */
   seed?: number;
+  /** Explicit building footprints (a city traced from real map data, Stockholm): placed as given, in addition to the
+   *  grid fill (a map with footprints usually has no districts, so no grid fill). Each footprint is trimmed to the
+   *  sidewalk line like a grid lot (faces pulled back), dropped when it would shrink below the minimum lot or overlaps
+   *  a landmark, an open rect or a canal. */
+  footprints?: CityFootprint[];
+  /** Hand-modelled landmark buildings (src/track/landmarks.ts colliders, src/scenery/Landmarks.ts meshes). */
+  landmarks?: LandmarkSpec[];
+  /** Facade colour palette of the generic buildings. Default "default". "stockholm": warm plaster (ochre, saffron,
+   *  rust red, salmon, cream) in the old town, cream / grey / buff plaster and some brick elsewhere, copper and black
+   *  tin roofs. */
+  palette?: "default" | "stockholm";
+}
+
+/** A generic building from map data: an oriented box (heading 0 = +Z; halfWidth across, halfDepth along). */
+export interface CityFootprint {
+  x: number;
+  z: number;
+  halfWidth: number;
+  halfDepth: number;
+  heading: number;
+  /** Roof height above the ground, metres. */
+  height: number;
+  style: "towers" | "midrise" | "warehouse" | "oldtown";
+}
+
+/** The landmark buildings of the Stockholm map. Each kind is a hand-modelled building (src/scenery/Landmarks.ts). */
+export type LandmarkKind =
+  | "stadshuset"
+  | "rosenbad"
+  | "riksdagshuset"
+  | "slottet"
+  | "storkyrkan"
+  | "riddarhuset"
+  | "riddarholmskyrkan"
+  | "tyskaKyrkan"
+  | "centralstationen"
+  | "klaraKyrka";
+
+/** A landmark, fitted to its real footprint: centre, heading (0 = +Z, the building's local +Z axis, its "front" is
+ *  local -Z unless the kind says otherwise), half extents across (local x) and along (local z), and a height scale
+ *  (1 = real heights; the map's vertical scale). */
+export interface LandmarkSpec {
+  kind: LandmarkKind;
+  x: number;
+  z: number;
+  heading: number;
+  halfWidth: number;
+  halfDepth: number;
+  heightScale: number;
+  /** A road runs through the building along its local z axis (Riksgatan through Riksdagshuset): no collider, no wall
+   *  within this many metres of the local x = 0 line; an arch spans it above the road. */
+  passage?: number;
 }
 
 /** A range of arc length (metres from the start line). */
@@ -99,6 +155,9 @@ export interface ArcRange {
  *  at a deck that starts at street level glances off instead of hitting a blunt parapet end. Default 0. */
 export interface BridgeSpec extends ArcRange {
   flare?: number;
+  /** Extra racing-line clearance from the parapets, metres: for a bridge
+   *  a corner runs straight onto (a car leaving the corner a metre wide of the line would hit the parapet). Default 0. */
+  lineMargin?: number;
 }
 
 /** Road surface of an arc range (docs/PLAN-v8-snow.md). Default "asphalt". "ice": the ploughed ice lane over a frozen
@@ -285,6 +344,10 @@ export interface TerrainSpec {
   bridgeFloor?: number;
   /** Smooth hills added to the noise (a mountain over a tunnel). */
   mounds?: TerrainMound[];
+  /** Land and water from real coastlines (Stockholm): everything inside the terrain square outside these polygons is
+   *  water (the bed `bedDepth` below waterLevel), the polygons are land at baseHeight, with a steep stone quay edge
+   *  (at most ~2 m wide in plan) between. Requires waterLevel. Bridges carry the road over the water. */
+  land?: { polygons: [number, number][][]; bedDepth: number };
   /** The map's lake (terrain below waterLevel) is frozen: see FrozenLakeSpec. */
   frozen?: FrozenLakeSpec;
   /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. "alpine": snow and
@@ -301,6 +364,9 @@ export interface BoundarySpec {
   /** Arc ranges with their own (tighter) distance, e.g. along a tunnel and its portal cuttings, so nobody can drive
    *  onto the mountain above it. Lap distances, `to` may wrap past the line. */
   ranges?: { from: number; to: number; distance: number }[];
+  /** Water (terrain below waterLevel) is outside the drivable area too: the wall follows the shore, like the parapets and
+   *  railings of a city quay (Stockholm). Default false: a car can drive into a lake or a canal (and pays for it). */
+  wallWater?: boolean;
 }
 
 /** A named point on the lap (the tutorial script refers to zones by id, never by raw distance). */

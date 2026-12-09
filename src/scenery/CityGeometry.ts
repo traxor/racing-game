@@ -41,6 +41,48 @@ export class Soup {
     else this.idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
   }
 
+  /** Quad a-b-c-d (a loop) with a normal per vertex (smooth shading); the winding follows the mean normal. */
+  quadN(a: V3, b: V3, c: V3, d: V3, na: V3, nb: V3, nc: V3, nd: V3, color: V3 = [1, 1, 1]): void {
+    const base = this.pos.length / 3;
+    const ps = [a, b, c, d];
+    const ns = [na, nb, nc, nd];
+    for (let i = 0; i < 4; i++) {
+      const p = ps[i]!;
+      const n = ns[i]!;
+      this.pos.push(p[0], p[1], p[2]);
+      this.nor.push(n[0], n[1], n[2]);
+      this.col.push(color[0], color[1], color[2], 1);
+    }
+    const mx = na[0] + nb[0] + nc[0] + nd[0];
+    const my = na[1] + nb[1] + nc[1] + nd[1];
+    const mz = na[2] + nb[2] + nc[2] + nd[2];
+    const gx = (a[1] - b[1]) * (c[2] - b[2]) - (a[2] - b[2]) * (c[1] - b[1]);
+    const gy = (a[2] - b[2]) * (c[0] - b[0]) - (a[0] - b[0]) * (c[2] - b[2]);
+    const gz = (a[0] - b[0]) * (c[1] - b[1]) - (a[1] - b[1]) * (c[0] - b[0]);
+    if (gx * mx + gy * my + gz * mz >= 0) this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    else this.idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+
+  /** Triangle with a normal per vertex (the apex of a smooth cone). */
+  triN(a: V3, b: V3, c: V3, na: V3, nb: V3, nc: V3, color: V3 = [1, 1, 1]): void {
+    const base = this.pos.length / 3;
+    const ps = [a, b, c];
+    const ns = [na, nb, nc];
+    for (let i = 0; i < 3; i++) {
+      const p = ps[i]!;
+      const n = ns[i]!;
+      this.pos.push(p[0], p[1], p[2]);
+      this.nor.push(n[0], n[1], n[2]);
+      this.col.push(color[0], color[1], color[2], 1);
+    }
+    const gx = (a[1] - b[1]) * (c[2] - b[2]) - (a[2] - b[2]) * (c[1] - b[1]);
+    const gy = (a[2] - b[2]) * (c[0] - b[0]) - (a[0] - b[0]) * (c[2] - b[2]);
+    const gz = (a[0] - b[0]) * (c[1] - b[1]) - (a[1] - b[1]) * (c[0] - b[0]);
+    const flip = gx * (na[0] + nb[0] + nc[0]) + gy * (na[1] + nb[1] + nc[1]) + gz * (na[2] + nb[2] + nc[2]) < 0;
+    if (flip) this.idx.push(base, base + 2, base + 1);
+    else this.idx.push(base, base + 1, base + 2);
+  }
+
   /** A convex polygon (loop order) facing `n`, as a fan. */
   poly(points: V3[], n: V3, color: V3 = [1, 1, 1]): void {
     const base = this.pos.length / 3;
@@ -184,7 +226,13 @@ type Style = CityBuilding["style"];
 const STYLE_INDEX: Record<Style, number> = { towers: 0, midrise: 1, warehouse: 2, oldtown: 3 };
 
 /** Brick facade (old town, warehouses) or plaster / concrete facade (towers, mid-rise). */
-export function facadeOf(style: Style): "brick" | "plaster" {
+export function facadeOf(style: Style, stockholm = false, seed = 0): "brick" | "plaster" {
+  if (stockholm) {
+    // Stockholm palette: the old town is plaster (Gamla Stan), about one mid-rise in five is red brick
+    if (style === "warehouse") return "brick";
+    if (style === "midrise") return ((Math.imul(seed, 2654435761) >>> 0) / 4294967296) % 1 < 0.2 ? "brick" : "plaster";
+    return "plaster";
+  }
   return style === "oldtown" || style === "warehouse" ? "brick" : "plaster";
 }
 

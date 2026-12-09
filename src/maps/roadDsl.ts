@@ -87,6 +87,12 @@ function poseAt(spec: RoadSpec, s: number): Pose & { radius: number } {
   return { ...p, radius: Infinity };
 }
 
+/** World pose (x, z, heading in radians, 0 = +Z, + = right) of the path at DSL arc length `s` from the origin. */
+export function roadPoseAt(spec: RoadSpec, s: number): { x: number; z: number; heading: number } {
+  const p = poseAt(spec, s);
+  return { x: p.x, z: p.z, heading: p.h };
+}
+
 /** Distance and heading error between the end and the start of the path. */
 export function closureError(spec: RoadSpec): { dx: number; dz: number; dh: number } {
   const end = poseAt(spec, roadLength(spec.segments));
@@ -212,4 +218,177 @@ export function buildRoad(spec: RoadSpec): ControlPoint[] {
       ...(widths.length ? { halfWidth: Math.round(halfWidthAt(spec.halfWidth!, widths, world, L) * 100) / 100 } : {}),
     };
   });
+}
+
+/** The DSL arc length (metres from the DSL origin, before `startAt`) of the point on the path nearest to world (x, z),
+ *  and that distance. Straights project onto the segment, arcs onto the circle (clamped to the swept angle). */
+export function nearestArcInfo(spec: RoadSpec, x: number, z: number): { s: number; dist: number } {
+  let p: Pose = { x: spec.x ?? 0, z: spec.z ?? 0, h: (spec.heading ?? 0) * DEG };
+  let s0 = 0;
+  let best = { s: 0, dist: Infinity };
+  const consider = (s: number, px: number, pz: number): void => {
+    const d = Math.hypot(x - px, z - pz);
+    if (d < best.dist) best = { s, dist: d };
+  };
+  for (const seg of spec.segments) {
+    if ("straight" in seg) {
+      const dx = Math.sin(p.h);
+      const dz = Math.cos(p.h);
+      const t = Math.max(0, Math.min(seg.straight, (x - p.x) * dx + (z - p.z) * dz));
+      consider(s0 + t, p.x + dx * t, p.z + dz * t);
+      p = { x: p.x + dx * seg.straight, z: p.z + dz * seg.straight, h: p.h };
+      s0 += seg.straight;
+    } else {
+      const sg = Math.sign(seg.turn);
+      const r = seg.radius;
+      const sweep = Math.abs(seg.turn) * DEG;
+      const len = sweep * r;
+      const cx = p.x + sg * r * Math.cos(p.h);
+      const cz = p.z - sg * r * Math.sin(p.h);
+      const at = (d: number): [number, number] => {
+        const h2 = p.h + sg * (d / r);
+        return [cx - sg * r * Math.cos(h2), cz + sg * r * Math.sin(h2)];
+      };
+      const vx = x - cx;
+      const vz = z - cz;
+      if (Math.hypot(vx, vz) > 1e-9) {
+        const h2 = Math.atan2(sg * vz, -sg * vx);
+        let delta = (sg * (h2 - p.h)) % (2 * Math.PI);
+        if (delta < 0) delta += 2 * Math.PI;
+        if (delta <= sweep) {
+          const [px, pz] = at(delta * r);
+          consider(s0 + delta * r, px, pz);
+        }
+      }
+      const [ax, az] = at(0);
+      consider(s0, ax, az);
+      const [bx, bz] = at(len);
+      consider(s0 + len, bx, bz);
+      const h2 = p.h + sg * sweep;
+      p = { x: bx, z: bz, h: h2 };
+      s0 += len;
+    }
+  }
+  return best;
+}
+
+/** `nearestArcInfo(...).s`: the arc length of the path point nearest to world (x, z). */
+export function nearestArc(spec: RoadSpec, x: number, z: number): number {
+  return nearestArcInfo(spec, x, z).s;
+}
+
+/** Converts a DSL arc length to a lap distance (metres from the start line, what MapDefinition bridges / items / ramps use). */
+export function arcToLap(spec: RoadSpec, s: number): number {
+  const L = roadLength(spec.segments);
+  return (((s - (spec.startAt ?? 0)) % L) + L) % L;
+}
+
+export interface FilletResult {
+  /** DSL origin (the midpoint of the leg from point 0 to point 1) and heading in degrees: spread into a RoadSpec. */
+  x: number;
+  z: number;
+  heading: number;
+  segments: RoadSegment[];
+  startAt?: number;
+  /** Radii that did not fit and were shrunk, and similar notes. */
+  warnings: string[];
+  /** Radius actually used per point (0 = the corner was straight). */
+  radii: number[];
+  /** Closure of the produced path (closureError): below 1 cm and 1e-6 rad by construction. */
+  closure: { dx: number; dz: number; dh: number };
+}
+
+/**
+ * Rounds the corners of a CLOSED polyline (world x / z, driving order, the last point joins the first) with
+ * constant-radius arcs tangent to both legs: straights and arcs for a RoadSpec (`{ x, z, heading, segments }`).
+ * `radii`: one radius per point (index = point index), or one for all. A collinear point (no turn) stays straight; every other
+ * corner gets its arc, however slight (a tiny arc keeps the closure exact). When the tangent lengths of two neighbouring corners exceed the leg between them, both radii shrink in
+ * proportion and a warning is recorded (the legs through the origin are limited to half each, so the origin, the
+ * midpoint of leg 0 -> 1, lies on a straight). Heading: 0 = +Z, + = turning right (the DSL's convention).
+ */
+export function filletPolyline(
+  points: readonly (readonly [number, number])[],
+  radii: readonly number[] | number,
+  opts: { startAt?: number } = {},
+): FilletResult {
+  const n = points.length;
+  if (n < 3) throw new Error("filletPolyline: need at least 3 points");
+  const rad = Array.from({ length: n }, (_, i) => (typeof radii === "number" ? radii : (radii[i] ?? 0)));
+  const warnings: string[] = [];
+  // leg i: point i -> point i + 1
+  const legLen: number[] = [];
+  const legHead: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = points[i]!;
+    const b = points[(i + 1) % n]!;
+    legLen.push(Math.hypot(b[0] - a[0], b[1] - a[1]));
+    legHead.push(Math.atan2(b[0] - a[0], b[1] - a[1]));
+    if (legLen[i]! < 1e-6) throw new Error(`filletPolyline: points ${i} and ${(i + 1) % n} coincide`);
+  }
+  const wrap = (a: number): number => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+  // corner i joins leg i - 1 and leg i
+  const turn: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = wrap(legHead[i]! - legHead[(i + n - 1) % n]!);
+    turn.push(Math.abs(t) < 1e-6 ? 0 : t); // any real kink gets its (tiny) arc: dropping it would break the closure
+    if (turn[i] === 0) rad[i] = 0;
+  }
+  const tang = (i: number): number => (turn[i] === 0 ? 0 : rad[i]! * Math.tan(Math.abs(turn[i]!) / 2));
+  // each corner shrinks by the tightest ratio of its two legs (tangent lengths before shrinking), so two neighbours
+  // sharing a short leg shrink in proportion and the result is symmetric; leg 0 gives each end at most half of it
+  const t0s = rad.map((_, i) => tang(i));
+  const factor = new Array<number>(n).fill(1);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n; // leg i runs from corner i to corner j
+    const ti = t0s[i]!;
+    const tj = t0s[j]!;
+    if (i === 0) {
+      const half = legLen[0]! / 2;
+      if (ti > half) factor[0] = Math.min(factor[0]!, half / ti);
+      if (tj > half) factor[1] = Math.min(factor[1]!, half / tj);
+    } else if (ti + tj > legLen[i]!) {
+      const k = legLen[i]! / (ti + tj);
+      factor[i] = Math.min(factor[i]!, k);
+      factor[j] = Math.min(factor[j]!, k);
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    if (factor[i]! >= 1) continue;
+    warnings.push(
+      `corner ${i}: radius ${rad[i]!.toFixed(2)} shrunk to ${(rad[i]! * factor[i]!).toFixed(2)} to fit its legs`,
+    );
+    rad[i] = rad[i]! * factor[i]!;
+  }
+  // the shrunk corners can only have loosened the other legs; walk the path from the midpoint of leg 0
+  const segments: RoadSegment[] = [];
+  const pushStraight = (len: number): void => {
+    if (len < 1e-9) return;
+    const last = segments[segments.length - 1];
+    if (last && "straight" in last) last.straight += len;
+    else segments.push({ straight: len });
+  };
+  const x0 = (points[0]![0] + points[1]![0]) / 2;
+  const z0 = (points[0]![1] + points[1]![1]) / 2;
+  let carry = legLen[0]! / 2; // length of the current leg still to walk
+  for (let k = 1; k <= n; k++) {
+    const i = k % n; // corner index: 1, 2, ..., n - 1, 0
+    const t = tang(i);
+    pushStraight(carry - t);
+    if (t > 0) segments.push({ turn: turn[i]! / DEG, radius: rad[i]! });
+    const nextLeg = i;
+    carry = (k === n ? legLen[0]! / 2 : legLen[nextLeg]!) - t;
+  }
+  pushStraight(carry);
+  const out: FilletResult = {
+    x: x0,
+    z: z0,
+    heading: legHead[0]! / DEG,
+    segments,
+    warnings,
+    radii: rad.map((r, i) => (turn[i] === 0 ? 0 : r)),
+    closure: { dx: 0, dz: 0, dh: 0 },
+  };
+  if (opts.startAt !== undefined) out.startAt = opts.startAt;
+  out.closure = closureError(out);
+  return out;
 }

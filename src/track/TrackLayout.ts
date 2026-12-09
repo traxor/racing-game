@@ -78,8 +78,9 @@ export interface TrackLayout {
   readonly pickupSpots: readonly Vector3[];
   /** Jump ramps in map order. */
   readonly ramps: readonly RampPose[];
-  /** Bridge ranges (lap distance, `to` may wrap past the line): a parapet stands at both road edges there. */
-  readonly bridges: readonly ArcRange[];
+  /** Bridge ranges (lap distance, `to` may wrap past the line): a parapet stands at both road edges there.
+   *  `lineMargin`: BridgeSpec.lineMargin. */
+  readonly bridges: readonly (ArcRange & { lineMargin?: number })[];
   /** Non-asphalt road ranges (MapDefinition.surfaces: the ice lane). */
   readonly surfaces: readonly SurfaceRange[];
   /** Road tunnels (MapDefinition.tunnels). */

@@ -27,7 +27,7 @@ import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
 
-const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass"] as const;
+const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm"] as const;
 type MapId = (typeof MAPS)[number];
 /** The dev city map: not in MAPS (no limit-autopilot reference lap, no pace bands); `ai: city-test clean laps` runs it. */
 const CITY_MAP = "city-test";
@@ -40,10 +40,10 @@ const CITY_PREDICTED = [0.9, 1.25] as const;
 /** Clean lap (s) of the limit autopilot per class and map (the table in config/tuning.ts `carClasses`, measured by
  *  `balance: clean laps`). The bot has to be within a few percent of it, and aims to beat it. */
 const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
-  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1, "canal-quarter": 63.05, "skyline-loop": 80.25, "frostline-pass": 68.5 },
-  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15, "canal-quarter": 65.25, "skyline-loop": 83.1, "frostline-pass": 71.2 },
-  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8, "canal-quarter": 62.6, "skyline-loop": 79.6, "frostline-pass": 70.75 },
-  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05, "canal-quarter": 65.3, "skyline-loop": 82.55, "frostline-pass": 67.2 },
+  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1, "canal-quarter": 63.05, "skyline-loop": 80.25, "frostline-pass": 68.5, stockholm: 79.1 },
+  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15, "canal-quarter": 65.25, "skyline-loop": 83.1, "frostline-pass": 71.2, stockholm: 81.45 },
+  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8, "canal-quarter": 62.6, "skyline-loop": 79.6, "frostline-pass": 70.75, stockholm: 78.15 },
+  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05, "canal-quarter": 65.3, "skyline-loop": 82.55, "frostline-pass": 67.2, stockholm: 81.95 },
 };
 
 // frostline-pass: the reference is the expert bot's own measured lap (not the limit autopilot's, 82-85 s: the autopilot
@@ -78,9 +78,30 @@ const PACE_BAND: Record<BotDifficulty, [number, number]> = {
 const BAND_TOL = 0.01;
 /** Straight: the line's |curvature| below this (1/m). Steer sign changes there are counted (hysteresis +-0.01). */
 const STRAIGHT_KAPPA = 0.0005;
+/** Only straight runs at least this long (m) count, and the steer side starts afresh on each: the sign change between a
+ *  right-hand exit and a left-hand entry happens in the bend, not on the short straight between them (Stockholm). */
+const MIN_STRAIGHT_M = 30;
 const MAX_STEER_FLIPS_PER_S = 2;
 const MIN_PARTIAL_THROTTLE_SHARE = 0.1;
 const MAX_EXPERT_LAP_SPREAD = 0.02;
+/** Line indices on a straight run (|kappa| < STRAIGHT_KAPPA) at least MIN_STRAIGHT_M long (wrapping round the lap). */
+function straightMask(kappa: ArrayLike<number>, h: number): Uint8Array {
+  const n = kappa.length;
+  const mask = new Uint8Array(n);
+  const flat = (i: number): boolean => Math.abs(kappa[((i % n) + n) % n]!) < STRAIGHT_KAPPA;
+  let start = 0;
+  while (start < n && flat(start)) start++; // begin at a bend so no run is split by the wrap
+  if (start === n) return mask.fill(1);
+  for (let k = 1; k <= n; k++) {
+    if (!flat(start + k)) continue;
+    let e = k;
+    while (e < k + n && flat(start + e)) e++;
+    if ((e - k) * h >= MIN_STRAIGHT_M) for (let j = k; j < e; j++) mask[(start + j) % n] = 1;
+    k = e;
+  }
+  return mask;
+}
+
 /** Laps vary: per difficulty and map, the largest lap-2/lap-3 spread over the seeds (WP7: one random spread can land
  *  arbitrarily close to 0, as medium test-oval seed 0 did at < 0.001%; the smallest per-map maximum measured is
  *  expert sunset-canyon at 0.049%, so the floor of 0.01% leaves ~5x margin). */
@@ -229,6 +250,7 @@ async function runBot(
     const prof = speedProfile(line, spec, aLat, bot.skill.highSpeedFear);
     let profMax = 0;
     for (let i = 0; i < prof.length; i++) profMax = Math.max(profMax, prof[i]!);
+    const straight = straightMask(line.kappa, session.track.length / line.n);
 
     const cap = map === CITY_MAP ? CITY_LAP_CAP * laps_ : REFERENCE_LAP[cls][map] * 5;
     const laps: number[] = [];
@@ -245,6 +267,7 @@ async function runBot(
     let lastLapMaxKmh = 0;
     let prevSteer = 0;
     let maxSteerRate = 0;
+    let wasRecovering = false;
     let straightTicks = 0;
     let flips = 0;
     let steerSide = 0;
@@ -260,17 +283,21 @@ async function runBot(
           tunnelOutM = Math.max(tunnelOutM, Math.abs(nr.lateral) - session.track.halfWidthAt(nr.index));
       }
       const inp = session.appliedInputs[0]!;
-      maxSteerRate = Math.max(maxSteerRate, Math.abs(inp.steer - prevSteer) / DT);
+      // the driving steer rate (the human model's limit): a recovery manoeuvre (reverse out, unstuck) snaps the wheel by
+      // design and is not counted, nor is the tick it hands back
+      const recovering = bot.recover.state !== "racing";
+      if (!recovering && !wasRecovering) maxSteerRate = Math.max(maxSteerRate, Math.abs(inp.steer - prevSteer) / DT);
+      wasRecovering = recovering;
       prevSteer = inp.steer;
       if (inp.throttle > 0.05 && inp.throttle < 0.95) partial++;
-      if (Math.abs(line.kappa[bot.control.lineIndex]!) < STRAIGHT_KAPPA && s.player.speedKmh > 30) {
+      if (straight[bot.control.lineIndex] && s.player.speedKmh > 30) {
         straightTicks++;
         const side = inp.steer > 0.01 ? 1 : inp.steer < -0.01 ? -1 : 0;
         if (side !== 0) {
           if (steerSide !== 0 && side !== steerSide) flips++;
           steerSide = side;
         }
-      }
+      } else steerSide = 0;
       if (s.player.wheelsOffRoad > 0) off++;
       missed ||= s.missedCheckpoint;
       wrecked ||= s.player.wrecked;
