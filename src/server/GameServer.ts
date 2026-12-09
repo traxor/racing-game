@@ -7,7 +7,7 @@ import { mulberry32 } from "../core/rng";
 import { buildBotRacers } from "../race/botField";
 import { pickDriverName } from "../race/drivers";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
-import { DEFAULT_MAP_ID, getMap, isDevMap } from "../maps";
+import { DEFAULT_MAP_ID, MAPS, getMap, isDevMap } from "../maps";
 import {
   MAX_PLAYERS,
   MAX_VIOLATIONS,
@@ -41,6 +41,12 @@ const LOBBY_PING_STEP_MS = 40;
 
 /** A connection that never says hello is dropped after this long. */
 const HELLO_TIMEOUT_MS = 10_000;
+
+/** Maps the lobby may pick: the menu maps, plus the dev maps on a server that allows them; never the tutorial map
+ *  (validate.ts only checks that the id exists). */
+export function lobbyMapAllowed(mapId: string, devMaps: boolean): boolean {
+  return MAPS.some((m) => m.id === mapId) || (devMaps && isDevMap(mapId));
+}
 
 /** A server-side AI bot seat: no socket, driven by the race session. Lives in the lobby between races. */
 interface BotSeat {
@@ -324,8 +330,9 @@ export class GameServer {
         }
         if (this.phase === "race") return this.error(c, "raceRunning", "a race is running");
         if (msg.type === "lobby") {
-          if (!(this.opts.devMaps ?? this.opts.debug) && isDevMap(msg.mapId)) {
-            return this.error(c, "badMessage", "that map is only available on a debug server");
+          if (!lobbyMapAllowed(msg.mapId, this.opts.devMaps ?? this.opts.debug ?? false)) {
+            const why = isDevMap(msg.mapId) ? "only available on a debug server" : "not available online";
+            return this.error(c, "badMessage", `that map is ${why}`);
           }
           this.mapId = msg.mapId;
           this.laps = msg.laps;

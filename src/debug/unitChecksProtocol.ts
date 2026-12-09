@@ -23,6 +23,8 @@ import {
   parseDebugCommand,
   sanitizeName,
 } from "../server/validate";
+import { DEV_MAPS, MAPS, TUTORIAL_MAP_ID } from "../maps";
+import { lobbyMapAllowed } from "../server/GameServer";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -836,12 +838,35 @@ function carChoiceSuite(r: UnitRecorder): void {
   );
 }
 
+function lobbyMapSuite(r: UnitRecorder): void {
+  r.eq(
+    "every menu map is allowed, with or without dev maps",
+    MAPS.map((m) => [lobbyMapAllowed(m.id, false), lobbyMapAllowed(m.id, true)]),
+    MAPS.map(() => [true, true]),
+  );
+  r.eq(
+    "dev maps only when the server allows them",
+    DEV_MAPS.map((m) => [lobbyMapAllowed(m.id, false), lobbyMapAllowed(m.id, true)]),
+    DEV_MAPS.map(() => [false, true]),
+  );
+  r.eq(
+    "the tutorial map never, though it passes the shape check",
+    [
+      lobbyMapAllowed(TUTORIAL_MAP_ID, false),
+      lobbyMapAllowed(TUTORIAL_MAP_ID, true),
+      pm({ type: "lobby", mapId: TUTORIAL_MAP_ID, laps: 1 }) !== null,
+    ],
+    [false, false, true],
+  );
+}
+
 export function validateSuites(): UnitSuite[] {
   return [
     { name: "unit: validate sanitizeName", run: sanitizeNameSuite },
     { name: "unit: validate client messages", run: clientMessageSuite },
     { name: "unit: validate debug commands", run: debugCommandSuite },
     { name: "unit: validate car class and colour", run: carChoiceSuite },
+    { name: "unit: validate lobby map rule", run: lobbyMapSuite },
   ];
 }
 

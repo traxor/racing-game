@@ -58,7 +58,7 @@ export type ClientMessage =
   /** carClass/color optional (test bots, older clients): the server then uses the default class and colour. */
   | { type: "hello"; version: number; name: string; carClass?: CarClassId; color?: [number, number, number] }
   /** Lobby phase only (during a race: error raceRunning): change this player's car. Colour: linear albedo, the
-   *  server clamps each channel to [0.02, 0.9]. */
+   *  server clamps each channel to [CAR_COLOR_MIN, CAR_COLOR_MAX] = [0.01, 0.9] (server/validate.ts). */
   | { type: "car"; carClass: CarClassId; color: [number, number, number] }
   /** Host only, in the lobby. */
   | { type: "lobby"; mapId: string; laps: number }
