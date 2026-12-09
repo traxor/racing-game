@@ -26,8 +26,8 @@ anyway). Other people's hits on other cars show nothing.
 - Above every other car within `range` (default 70 m) and on screen: `P3  Mara Okonkwo` (race position, then name).
   A thin underline in the car's paint colour ties the tag to the car.
 - At most `maxTags` (default 6) at a time, nearest first. Your own car never gets one (in Look back too).
-- More transparent the further away, so the road and obstacles show through far tags: `nearAlpha` 0.5 at 8 m or closer,
-  falling linearly to `farAlpha` 0.2 at 55 m, then fading out completely by `range` (70 m). Shrinks with distance down to a minimum size
+- More transparent the further away, so the road and obstacles show through far tags: `nearAlpha` 0.6 at 8 m or closer,
+  falling linearly to `farAlpha` 0.3 at 55 m, then fading out completely by `range` (70 m). Shrinks with distance down to a minimum size
   (`minScale`), so close cars don't get huge tags.
 - Hidden behind terrain, buildings and tunnel walls: a throttled line-of-sight ray, then a 0.15 s fade.
 - Name and position only: no HP bar, class icon or damage state (decided). A wrecked car's tag dims to 40%, which says

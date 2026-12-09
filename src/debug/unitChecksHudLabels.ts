@@ -48,7 +48,7 @@ function fadeChecks(r: UnitRecorder): void {
   r.eq("visible is clamped", tagAlpha(5, C, 3, false), 1);
   r.near("fade 0 is a hard edge", tagAlpha(69.9, { ...C, fade: 0 }, 1, false), 1 + (0.3 - 1) * (61.9 / 62), 1e-9);
   r.eq("fade 0: zero at the range", tagAlpha(70, { ...C, fade: 0 }, 1, false), 0);
-  r.eq("tuned near/far alphas", [N.nearAlpha, N.farAlpha], [0.5, 0.2]);
+  r.eq("tuned near/far alphas", [N.nearAlpha, N.farAlpha], [0.6, 0.3]);
   // the 0.15 s occlusion fade
   let v = 1;
   for (let i = 0; i < 5; i++) v = stepFade(v, 0, 1 / 60, 0.15);
