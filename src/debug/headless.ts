@@ -16,6 +16,7 @@ import { runTunnelScenarios } from "./tunnelScenarios";
 import { runGearboxScenarios } from "./gearboxScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
+import { runTutorialScenarios } from "./tutorialScenarios";
 import { runWeaponScenarios } from "./weaponScenarios";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
 import type { ScenarioResult } from "./scenarios";
@@ -76,6 +77,8 @@ export async function runHeadless(opts: {
   results.push(...(await runWeaponScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Repair kits: a damaged car drives through the oval's kit ("repair:").
   results.push(...(await runRepairScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
+  // The tutorial on the Training Grounds, played by a scripted student ("tutorial:").
+  results.push(...(await runTutorialScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // AI bots: a lone bot per class x map and difficulty against the limit autopilot ("ai:").
   results.push(...(await runAiScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // Render-side smoothness (FrameClock + render interpolation + chase camera) on the test oval.

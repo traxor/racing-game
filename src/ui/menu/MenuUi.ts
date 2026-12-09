@@ -31,6 +31,9 @@ import {
   trackLength,
 } from "./menuLogic";
 import type { Dir, PadAction } from "./menuLogic";
+import { chapterMarks } from "./menuLogic";
+import { CHAPTER_TITLES, TUTORIAL_STEPS } from "../../tutorial/script";
+import { TUTORIAL_MAP_ID } from "../../maps";
 import { drawTrackPreview } from "./preview";
 import { hintAt, hintsFor } from "./loadHints";
 import { buildGarage, linearToCss } from "./garageView";
@@ -149,7 +152,8 @@ export class MenuUi {
     if (!audio) return;
     let lastHover = 0;
     let lastTick = 0;
-    const target = (e: Event): HTMLElement | null => (e.target instanceof Element ? e.target.closest<HTMLElement>("button, input[type=range]") : null);
+    const target = (e: Event): HTMLElement | null =>
+      e.target instanceof Element ? e.target.closest<HTMLElement>("button, input[type=range]") : null;
     this.root.addEventListener("pointerover", (e) => {
       const el = target(e);
       const from = (e as PointerEvent).relatedTarget;
@@ -164,7 +168,14 @@ export class MenuUi {
       if (!el || el instanceof HTMLInputElement || (el as HTMLButtonElement).disabled) return;
       const fid = el.dataset.fid ?? "";
       if (fid.includes("car:") || fid.includes("paint:")) return; // the garage plays its own cues
-      if (fid === "start" || fid === "sb-offline" || fid === "sb-online" || fid.startsWith("sb:")) audio.ui("startRace");
+      if (
+        fid === "start" ||
+        fid.startsWith("tutorial") ||
+        fid === "sb-offline" ||
+        fid === "sb-online" ||
+        fid.startsWith("sb:")
+      )
+        audio.ui("startRace");
       else if (fid === "back") audio.ui("uiBack");
       else audio.ui("uiSelect");
     });
@@ -227,6 +238,9 @@ export class MenuUi {
       case "results":
         screen = this.resultsScreen(state.result, state.setup.mode === "multiplayer");
         break;
+      case "tutorialDone":
+        screen = this.tutorialDoneScreen(state.completed);
+        break;
       default:
         screen = null;
     }
@@ -271,7 +285,9 @@ export class MenuUi {
   private readScrolls(): { sel: string; i: number; top: number; left: number }[] {
     const out: { sel: string; i: number; top: number; left: number }[] = [];
     for (const sel of MenuUi.SCROLL_SELECTORS)
-      this.root.querySelectorAll<HTMLElement>(sel).forEach((el, i) => out.push({ sel, i, top: el.scrollTop, left: el.scrollLeft }));
+      this.root
+        .querySelectorAll<HTMLElement>(sel)
+        .forEach((el, i) => out.push({ sel, i, top: el.scrollTop, left: el.scrollLeft }));
     return out;
   }
 
@@ -289,7 +305,8 @@ export class MenuUi {
   private centerSelectedCard(): void {
     for (const row of this.root.querySelectorAll<HTMLElement>(".cards")) {
       const sel = row.querySelector<HTMLElement>(".card--selected");
-      if (sel && row.scrollWidth > row.clientWidth) row.scrollLeft = sel.offsetLeft - (row.clientWidth - sel.offsetWidth) / 2;
+      if (sel && row.scrollWidth > row.clientWidth)
+        row.scrollLeft = sel.offsetLeft - (row.clientWidth - sel.offsetWidth) / 2;
     }
   }
 
@@ -298,7 +315,8 @@ export class MenuUi {
     const t = e.target;
     if (!(t instanceof HTMLInputElement) || (t.type !== "text" && t.type !== "number")) return;
     if (!this.app.touchMode) return;
-    for (const ms of [50, 350]) setTimeout(() => t.isConnected && t.scrollIntoView({ block: "center", behavior: "smooth" }), ms);
+    for (const ms of [50, 350])
+      setTimeout(() => t.isConnected && t.scrollIntoView({ block: "center", behavior: "smooth" }), ms);
   };
 
   private menuScreen(screen: MenuScreen, notice?: string): HTMLElement {
@@ -382,6 +400,7 @@ export class MenuUi {
           primary: true,
           autofocus: true,
         }),
+        this.tutorialButton(),
         this.bigButton(
           "Multiplayer",
           () => {
@@ -392,7 +411,11 @@ export class MenuUi {
         ),
         this.bigButton("Settings", () => this.app.showMenu("settings"), { sub: "Graphics, audio, controls" }),
         // the sandbox is a desktop dev tool (debug mode only)
-        !this.app.debug || this.app.touchMode ? null : this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), { sub: "Build, watch and save test scenarios" }),
+        !this.app.debug || this.app.touchMode
+          ? null
+          : this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), {
+              sub: "Build, watch and save test scenarios",
+            }),
       ),
       h(
         "div",
@@ -406,6 +429,22 @@ export class MenuUi {
       ),
       h("div", { class: "credit-label" }, "Made with ❤️ by traxor using Claude"),
     );
+  }
+
+  /** Main menu "Tutorial": hover / focus warms the Training Grounds like the map cards do. */
+  private tutorialButton(): HTMLButtonElement {
+    const b = this.bigButton("Tutorial", () => this.startTutorial(), {
+      sub: "Learn to drive and fight \u00b7 8 min",
+      fid: "tutorial",
+    });
+    const warm = (): void => this.app.prefetchMap(TUTORIAL_MAP_ID);
+    b.addEventListener("pointerenter", warm);
+    b.addEventListener("focus", warm);
+    return b;
+  }
+
+  private startTutorial(): void {
+    this.app.startTutorial().catch((e) => console.error("[menu] tutorial failed to start", e));
   }
 
   private multiplayerScreen(): HTMLElement {
@@ -626,7 +665,11 @@ export class MenuUi {
         ),
         this.connectError ? h("p", { class: "notice", role: "alert" }, this.connectError) : null,
         this.connecting && this.connectSlow
-          ? h("p", { class: "notice notice--info", role: "status" }, "Waking up the server… this can take up to 30 seconds after a quiet spell.")
+          ? h(
+              "p",
+              { class: "notice notice--info", role: "status" },
+              "Waking up the server… this can take up to 30 seconds after a quiet spell.",
+            )
           : null,
         h("div", { class: "row-actions row-actions--end" }, connect),
       ),
@@ -651,7 +694,14 @@ export class MenuUi {
         h("span", { class: "player-name" }, p.name),
         h("span", { class: "player-car" }, CAR_CLASS_INFO[p.carClass].name),
         p.rttMs !== undefined && !p.bot
-          ? h("span", { class: `player-ping player-ping--${PING_CLASS[pingTier(p.rttMs)] ?? "bad"}`, title: "Server-measured ping" }, `${p.rttMs} ms`)
+          ? h(
+              "span",
+              {
+                class: `player-ping player-ping--${PING_CLASS[pingTier(p.rttMs)] ?? "bad"}`,
+                title: "Server-measured ping",
+              },
+              `${p.rttMs} ms`,
+            )
           : null,
         p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
@@ -711,7 +761,9 @@ export class MenuUi {
         h(
           "div",
           { class: "cards", role: "radiogroup", "aria-label": "Track" },
-          ...menuMaps(this.app.debug).map((m) => this.mapCard(m, m.id === map.id, () => this.app.setOnlineLobby(m.id, m.defaultLaps))),
+          ...menuMaps(this.app.debug).map((m) =>
+            this.mapCard(m, m.id === map.id, () => this.app.setOnlineLobby(m.id, m.defaultLaps)),
+          ),
         ),
         h(
           "div",
@@ -837,6 +889,27 @@ export class MenuUi {
       h(
         "div",
         { class: "panel panel--scroll" },
+        this.app.settings.tutorialDone
+          ? null
+          : h(
+              "div",
+              { class: "tut-card", role: "region", "aria-label": "Tutorial" },
+              h("div", { class: "tut-card-text" }, h("strong", {}, "New here?"), " Take the 8-minute tutorial"),
+              h(
+                "div",
+                { class: "tut-card-actions" },
+                this.button("Tutorial", () => this.startTutorial(), "btn--primary", "tutorial-card"),
+                this.button(
+                  "Not now",
+                  () => {
+                    this.app.updateSettings({ tutorialDone: true });
+                    this.rerender();
+                  },
+                  "btn--ghost",
+                  "tutorial-skip",
+                ),
+              ),
+            ),
         h("div", { class: "section-label" }, "Choose a track"),
         h("div", { class: "cards", role: "radiogroup", "aria-label": "Track" }, ...cards),
         h(
@@ -955,7 +1028,10 @@ export class MenuUi {
 
   private startSelected(map: MapDefinition): void {
     const { carClass, carColor, botCount, botDifficulty } = this.app.settings;
-    const setup: RaceSetup = { mapId: map.id, laps: this.spLaps, mode: "singlePlayer",
+    const setup: RaceSetup = {
+      mapId: map.id,
+      laps: this.spLaps,
+      mode: "singlePlayer",
       carClass,
       color: [...carColor],
       bots: { count: botCount, difficulty: botDifficulty },
@@ -985,6 +1061,7 @@ export class MenuUi {
 
   private pauseScreen(): HTMLElement {
     const online = this.app.state.kind === "paused" && isOnlineSetup(this.app.state.setup);
+    const tutorial = this.app.state.kind === "paused" && this.app.state.setup.mode === "tutorial";
     return h(
       "main",
       { class: "screen screen--center" },
@@ -997,6 +1074,12 @@ export class MenuUi {
           "div",
           { class: "stack" },
           this.bigButton("Resume", () => this.app.resume(), { primary: true, autofocus: true }),
+          tutorial
+            ? this.bigButton("Skip this step", () => this.app.skipTutorialStep(), { fid: "tutorial-skip-step" })
+            : null,
+          tutorial
+            ? this.bigButton("Skip tutorial", () => this.app.skipTutorial(), { fid: "tutorial-skip-all" })
+            : null,
           online && this.app.state.kind === "paused" && this.app.state.setup.mode !== "sandbox"
             ? null
             : this.bigButton("Restart", () => void this.app.restart()),
@@ -1028,7 +1111,12 @@ export class MenuUi {
         h("td", { class: "num" }, s.totalTime === null ? "-" : formatTime(s.totalTime)),
         h("td", { class: "num" }, s.bestLap === null ? "-" : formatTime(s.bestLap)),
         h("td", { class: "num" }, s.gap),
-        h("td", { class: "num col-dmg" }, s.stats ? String(s.stats.dealt) : "\u2014", s.stats && s.stats.wrecks > 0 ? h("sup", { class: "ko-sup" }, String(s.stats.wrecks)) : ""),
+        h(
+          "td",
+          { class: "num col-dmg" },
+          s.stats ? String(s.stats.dealt) : "\u2014",
+          s.stats && s.stats.wrecks > 0 ? h("sup", { class: "ko-sup" }, String(s.stats.wrecks)) : "",
+        ),
         h("td", { class: "num col-ko" }, s.stats ? String(s.stats.wrecks) : "\u2014"),
       ),
     );
@@ -1039,7 +1127,13 @@ export class MenuUi {
       if (best && best[1] > 0) topWeapon = `${ITEM_NAMES[best[0]] ?? best[0]} ${best[1]}`;
     }
     const myLine = my
-      ? h("div", { class: "result-damage" }, `Damage taken ${my.taken}`, h("span", { class: "result-damage-sep" }, " \u00b7 "), topWeapon ? `Top weapon ${topWeapon}` : "No weapon damage dealt")
+      ? h(
+          "div",
+          { class: "result-damage" },
+          `Damage taken ${my.taken}`,
+          h("span", { class: "result-damage-sep" }, " \u00b7 "),
+          topWeapon ? `Top weapon ${topWeapon}` : "No weapon damage dealt",
+        )
       : null;
     const badges: (HTMLElement | string)[] = [];
     if (rec?.isNewRecord) badges.push(h("span", { class: "badge badge--record" }, "New record"));
@@ -1081,29 +1175,29 @@ export class MenuUi {
         h(
           "div",
           { class: "results-tables" },
-        h(
-          "table",
-          { class: "standings" },
           h(
-            "thead",
-            {},
+            "table",
+            { class: "standings" },
             h(
-              "tr",
+              "thead",
               {},
-              h("th", {}, "Pos"),
-              h("th", {}, "Driver"),
-              h("th", {}, "Time"),
-              h("th", {}, "Best lap"),
-              h("th", {}, "Gap"),
-              h("th", { class: "col-dmg" }, "DMG"),
-              h("th", { class: "col-ko" }, "KO"),
+              h(
+                "tr",
+                {},
+                h("th", {}, "Pos"),
+                h("th", {}, "Driver"),
+                h("th", {}, "Time"),
+                h("th", {}, "Best lap"),
+                h("th", {}, "Gap"),
+                h("th", { class: "col-dmg" }, "DMG"),
+                h("th", { class: "col-ko" }, "KO"),
+              ),
             ),
+            h("tbody", {}, ...standRows),
           ),
-          h("tbody", {}, ...standRows),
-        ),
-        myLine,
-        lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
-        lapRows.length ? h("table", { class: "laps" }, h("tbody", {}, ...lapRows)) : null,
+          myLine,
+          lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
+          lapRows.length ? h("table", { class: "laps" }, h("tbody", {}, ...lapRows)) : null,
         ),
         h(
           "div",
@@ -1117,13 +1211,63 @@ export class MenuUi {
     );
   }
 
+  /** The tutorial's completion screen: the chapters with a tick (all steps done) or a dot (some passed or skipped). */
+  private tutorialDoneScreen(completed: readonly string[]): HTMLElement {
+    const marks = chapterMarks(TUTORIAL_STEPS, completed);
+    const rows = [...marks.entries()].map(([chapter, mark]) =>
+      h(
+        "li",
+        { class: `tut-chapter tut-chapter--${mark}` },
+        h("span", { class: "tut-mark", "aria-hidden": "true" }, mark === "done" ? "\u2713" : "\u2022"),
+        h(
+          "span",
+          { class: "tut-chapter-name" },
+          CHAPTER_TITLES[chapter as keyof typeof CHAPTER_TITLES] ?? `Chapter ${chapter}`,
+        ),
+        h("span", { class: "sr-only" }, mark === "done" ? " (completed)" : " (partly skipped)"),
+      ),
+    );
+    return h(
+      "main",
+      { class: "screen screen--center" },
+      h(
+        "div",
+        {
+          class: "panel panel--narrow panel--tutdone",
+          role: "dialog",
+          "aria-modal": "true",
+          "aria-labelledby": "tutdone-title",
+        },
+        h("h2", { class: "dialog-title", id: "tutdone-title" }, "Tutorial complete"),
+        h("ul", { class: "tut-chapters" }, ...rows),
+        h(
+          "div",
+          { class: "stack tut-done-actions" },
+          this.bigButton("Race now", () => this.app.showMenu("singlePlayer"), {
+            primary: true,
+            autofocus: true,
+            fid: "tutorial-race",
+          }),
+          this.bigButton("Replay tutorial", () => void this.app.restart(), { fid: "tutorial-replay" }),
+          this.bigButton("Main menu", () => this.app.quitToMenu(), { fid: "menu" }),
+        ),
+      ),
+    );
+  }
+
   private loadingScreen(setup: RaceSetup): HTMLElement {
     const map = getMap(setup.mapId);
     const p = this.app.loadProgress;
     const fill = h("div", { class: "load-fill" });
     const bar = h(
       "div",
-      { class: "load-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-label": "Loading progress" },
+      {
+        class: "load-bar",
+        role: "progressbar",
+        "aria-valuemin": "0",
+        "aria-valuemax": "100",
+        "aria-label": "Loading progress",
+      },
       fill,
     );
     const label = h("div", { class: "loading-label" }, p.label);
@@ -1178,6 +1322,7 @@ export class MenuUi {
     else if (s.kind === "menu" && s.screen === "multiplayer" && this.connecting) return;
     else if (s.kind === "menu" && s.screen === "garage") this.app.showMenu("singlePlayer");
     else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
+    else if (s.kind === "tutorialDone") this.app.quitToMenu();
     else if (s.kind === "paused") {
       if (s.screen === "settings") this.app.closePauseSettings();
       else this.app.resume();
@@ -1259,7 +1404,11 @@ export class MenuUi {
   private onPadAction(a: PadAction): void {
     this.root.classList.add("using-nav");
     // a race that just finished may still have the drift/throttle buttons held
-    if (this.app.state.kind === "results" && performance.now() - this.shownAt < 800) return;
+    if (
+      (this.app.state.kind === "results" || this.app.state.kind === "tutorialDone") &&
+      performance.now() - this.shownAt < 800
+    )
+      return;
     if (a === "back") return this.back();
     const active = document.activeElement as HTMLElement | null;
     const inside = !!active && this.root.contains(active) && active !== this.root;

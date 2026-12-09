@@ -76,6 +76,10 @@ import { weaponsSuites } from "./unitChecksWeapons";
 import { serverSuites } from "./unitChecksServer";
 import { deploySuites } from "./unitChecksDeploy";
 import { damageSuites } from "./unitChecksDamage";
+import { tutorialSuites } from "./unitChecksTutorial";
+import { tutorialTextSuites } from "./unitChecksTutorialText";
+import { tutorialAppSuites } from "./unitChecksTutorialApp";
+import { tutorialMapSuites } from "./unitChecksTutorialMap";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -734,6 +738,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
     "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
+    "training-grounds": { n: 120, obstacles: "e16d8a6e", instances: "5ef4cd69", trackObstacles: "5474253" },
   };
 
 function fnv(s: string): string {
@@ -965,6 +970,10 @@ export function unitSuites(): UnitSuite[] {
     { name: "unit: app state machine", run: appStateMachine },
     ...serverSuites(),
     ...scoreboardSuites(),
+    ...tutorialSuites(),
+    ...tutorialTextSuites(),
+    ...tutorialAppSuites(),
+    ...tutorialMapSuites(),
     ...deploySuites(),
     ...damageSuites(),
     { name: "unit: graphics presets and off flags", run: graphicsPresets },

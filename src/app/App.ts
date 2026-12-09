@@ -6,7 +6,7 @@ import type { formatResults, runScenarios } from "../debug/scenarios";
 import type { PerfCounterReport, PerfCounters } from "../debug/perfCounters";
 import type { PerfSweepOptions, PerfSweepResult } from "../debug/perfSweep";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
-import { DEFAULT_MAP_ID, MAPS, getMap, menuMaps } from "../maps";
+import { DEFAULT_MAP_ID, MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { buildBotRacers } from "../race/botField";
 import type { AssetLibrary } from "../assets/AssetLibrary";
@@ -28,7 +28,7 @@ import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_SETTINGS } from "./AppState";
 import type { AppState, MenuScreen, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
-import { isOnlineSetup, transition } from "./appStateMachine";
+import { isOnlineSetup, setupOf, transition } from "./appStateMachine";
 import type { SandboxController } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { getGpuProfile, loadSettings, resolveGraphics, saveSettings } from "./Settings";
@@ -48,6 +48,7 @@ import { memoryStore, submitResult } from "./Records";
 import type { KeyValueStore } from "./Records";
 import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
 import { sharedInputDevice } from "../input/InputDevice";
+import { TutorialOverlay } from "../ui/hud/TutorialOverlay";
 import type { TouchSettings } from "./AppState";
 import { devLog } from "./devLog";
 
@@ -72,6 +73,8 @@ export interface AppOptions {
   initialCarClass?: string;
   /** Boot straight into a race instead of the menu (?race / ?map=<id>). Default false. */
   skipMenu?: boolean;
+  /** Boot straight into the tutorial (?tutorial; not debug-only). Wins over skipMenu. */
+  tutorial?: boolean;
   /** Debug (?racers=N): the racers of every race (default: one local racer). */
   racers?: readonly RacerSpec[];
   /** Settings already loaded by the caller (main reads the renderer setting before the engine). */
@@ -274,6 +277,8 @@ export class App {
   /** The Tab scoreboard (DOM overlay, built on first use): hold Tab / pad View, or the touch list button. */
   private readonly scoreboard = new Scoreboard(() => this._session?.scoreboardRows() ?? null);
   private prevPadScoreboard = false;
+  private tutorialOverlay: TutorialOverlay | null = null;
+  private tutorialOverlaySession: RaceSession | null = null;
   /** Touch mode resolved at boot (see AppOptions.touch); the overlay exists only when true. */
   private readonly _touchMode: boolean;
   private portraitQuery: MediaQueryList | null = null;
@@ -298,7 +303,9 @@ export class App {
     this._touchMode = opts.touch ?? false;
     this._debug = opts.debug ?? false;
     // a saved map outside the menu list (the test oval without debug, an unknown id) falls back to the default map
-    this._selectedMapId = (menuMaps(this._debug).find((m) => m.id === this._settings.lastMapId) ?? getMap(DEFAULT_MAP_ID)!).id;
+    this._selectedMapId = (
+      menuMaps(this._debug).find((m) => m.id === this._settings.lastMapId) ?? getMap(DEFAULT_MAP_ID)!
+    ).id;
   }
 
   /** True in debug mode (dev build, ?debug, or a remembered ?debug): dev tools, dev maps and readouts are available. */
@@ -449,6 +456,9 @@ export class App {
           message: e instanceof Error ? e.message : "Could not connect to the server.",
         });
       });
+    } else if (opts.tutorial) {
+      // a missing map or failed load already returned to the main menu (loadFailed)
+      await this.startTutorial().catch((e: unknown) => console.error("[App] tutorial failed to start", e));
     } else if (opts.skipMenu ?? false) {
       const wanted = opts.initialMapId ?? this._settings.lastMapId;
       const map = menuMaps(this._debug).find((m) => m.id === wanted) ?? getMap(DEFAULT_MAP_ID)!;
@@ -533,6 +543,44 @@ export class App {
     this._session?.setScoreboardOpen(this.scoreboard.isOpen);
     sharedTouchControls()?.setScoreboardOn(this.scoreboard.isOpen);
     this.scoreboard.update(performance.now());
+    this.syncTutorialOverlay();
+  }
+
+  /** The tutorial overlay lives with a tutorial race's session: built once the race is up, driven every frame from the
+   *  director's view, hidden under the pause menu and the completion screen, disposed with the session. */
+  private syncTutorialOverlay(): void {
+    const session = this._session;
+    const tut = session?.tutorial ?? null;
+    const s = this._state;
+    const inTutorial = !!session && !!tut && "setup" in s && s.setup.mode === "tutorial";
+    if (!inTutorial) {
+      if (this.tutorialOverlay) this.disposeTutorialOverlay();
+      return;
+    }
+    if (s.kind === "loading") return;
+    if (this.tutorialOverlaySession !== session) {
+      this.disposeTutorialOverlay();
+      this.tutorialOverlay = new TutorialOverlay(document.body, {
+        touch: this._touchMode ? sharedTouchControls() : null,
+        hudRect: (part) => session.hudScreenRect(part),
+        onConfirm: () => session.tutorial?.confirm(),
+      });
+      this.tutorialOverlaySession = session;
+    }
+    const overlay = this.tutorialOverlay!;
+    overlay.setVisible(s.kind === "race");
+    const dev = sharedInputDevice();
+    const { scheme, pedalDrift } = this._settings.touch;
+    // touch controls on: their buttons are the prompts until a pad is picked up (the tracker starts on "kbm" until the
+    // first touch, so a phone booted straight into the tutorial would otherwise show keycaps)
+    const device = this._touchMode && dev.device === "kbm" ? "touch" : dev.device;
+    overlay.update(tut.view, { device, padStyle: dev.padStyle, touch: { scheme, pedalDrift } });
+  }
+
+  private disposeTutorialOverlay(): void {
+    this.tutorialOverlay?.dispose();
+    this.tutorialOverlay = null;
+    this.tutorialOverlaySession = null;
   }
 
   private pollGamepad(): void {
@@ -601,13 +649,16 @@ export class App {
     this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
     if (getMap(setup.mapId)) this._selectedMapId = setup.mapId;
+    const tutorial = setup.mode === "tutorial";
     const sandbox = setup.mode === "sandbox" ? setup.sandbox : undefined;
     if (setup.mode === "sandbox" && !sandbox) throw new Error("sandbox setup without a scenario");
     this.loadProfiler.start(setup.mapId); // before the dispatch: the loading screen starts from this state
     this.prefetcher.pause(); // low-priority background downloads stop; the target map's files go first
     this.prefetchMap(setup.mapId);
     this.dispatch({ type: "startRace", setup });
-    if (!sandbox) this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
+    if (!sandbox && !tutorial) this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
+    // the first-race touch coach would sit under the tutorial's own cards: it counts as seen (RaceSession shows it only when due)
+    if (tutorial && !this._settings.touch.coachSeen) this.setTouchSettings({ coachSeen: true });
 
     const map = getMap(setup.mapId);
     if (!map) {
@@ -628,7 +679,10 @@ export class App {
     let offlineMod: typeof import("../sandbox/OfflineTarget") | null = null;
     try {
       if (sandbox) {
-        [offlineMod, this.sandboxMod] = await Promise.all([import("../sandbox/OfflineTarget"), import("./SandboxController")]);
+        [offlineMod, this.sandboxMod] = await Promise.all([
+          import("../sandbox/OfflineTarget"),
+          import("./SandboxController"),
+        ]);
         sandboxOpts = offlineMod.offlineSessionOptions(sandbox.def);
       }
       const racers = sandboxOpts?.racers ?? this.racersFor(setup) ?? DEFAULT_RACERS;
@@ -646,11 +700,14 @@ export class App {
         // random start order for a normal offline race with 2+ racers (app code: Math.random is fine here)
         gridSeed: sandbox
           ? sandboxOpts?.gridSeed
-          : racers.length > 1
-            ? Math.floor(Math.random() * 0x100000000)
-            : undefined,
+          : tutorial
+            ? undefined // the player on pole
+            : racers.length > 1
+              ? Math.floor(Math.random() * 0x100000000)
+              : undefined,
         // parked dummy cars are test targets: only the sandbox (its Dummies switch) puts them in a race
-        dummies: sandboxOpts?.dummies ?? false,
+        dummies: sandboxOpts?.dummies ?? tutorial,
+        tutorial,
         // a fresh item sequence per race (app code: Math.random is fine here); sandbox scenarios stay deterministic
         ...(sandbox ? {} : { rngSeed: Math.floor(Math.random() * 0x100000000) }),
         assets,
@@ -675,6 +732,12 @@ export class App {
     this._session = session;
     this.frameClock.reset();
     session.onFinished.add((result) => {
+      if (tutorial) {
+        // no records and no results screen: the completion screen with the chapters; finishing counts as done
+        this.updateSettings({ tutorialDone: true });
+        this.dispatch({ type: "finish", result, completed: session.tutorial?.view.completed ?? [] });
+        return;
+      }
       if (!sandbox) {
         result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
         result.record = submitResult(recordStore(), result);
@@ -697,6 +760,31 @@ export class App {
     void this.loadProfiler.finish(); // the next frames are recorded as the first race frames
   }
 
+  /** Starts the tutorial (docs/PLAN-v16-tutorial.md): the Training Grounds, one lap, the Striker in the player's paint. */
+  async startTutorial(): Promise<void> {
+    await this.startRace({
+      mapId: TUTORIAL_MAP_ID,
+      laps: 1,
+      mode: "tutorial",
+      carClass: "striker",
+      color: [...this._settings.carColor],
+    });
+  }
+
+  /** Pause menu "Skip this step" in a tutorial: back to the race, the director passes the step. */
+  skipTutorialStep(): void {
+    if (this._state.kind !== "paused" || this._state.setup.mode !== "tutorial") return;
+    this.resume();
+    this._session?.tutorial?.skipStep();
+  }
+
+  /** Pause menu "Skip tutorial": counts as done (the first-time card stops showing) and quits to the main menu. */
+  skipTutorial(): void {
+    this._session?.tutorial?.skipAll();
+    this.updateSettings({ tutorialDone: true });
+    this.quitToMenu();
+  }
+
   /**
    * Broken-frame safety net (docs/PLAN-v12-bugfixes.md WP2.2), run behind the loading screen once the session is built
    * and warmed up, before raceReady. Renders one frame, reads it back tiny (RaceSession.checkFrame) and, on WebGPU only,
@@ -713,7 +801,12 @@ export class App {
     await this.settleFrames(session, 4); // real renders with gaps first: the first frames can still be waiting on pipelines
     let sample = await session.checkFrame();
     if (!sample) return;
-    devLog("[gpu] first race frame", profile.api, { mean: +sample.mean.toFixed(3), stddev: +sample.stddev.toFixed(3), washShare: +sample.washShare.toFixed(2), broken: sample.broken });
+    devLog("[gpu] first race frame", profile.api, {
+      mean: +sample.mean.toFixed(3),
+      stddev: +sample.stddev.toFixed(3),
+      washShare: +sample.washShare.toFixed(2),
+      broken: sample.broken,
+    });
     if (profile.api !== "webgpu") {
       if (sample.broken) console.warn("[gpu] the first race frame looks broken (WebGL: not acting)", sample);
       return;
@@ -727,13 +820,26 @@ export class App {
     for (;;) {
       const lost = gpuDeviceLost();
       const frameBroken = sample.broken;
-      const action = nextFallback(steps, frameBroken || lost, resolveGraphics(this._settings, this.offFlags), this._settings.renderer);
+      const action = nextFallback(
+        steps,
+        frameBroken || lost,
+        resolveGraphics(this._settings, this.offFlags),
+        this._settings.renderer,
+      );
       if (action.kind === "ok") break;
       this.gpuFallbackUsed = true;
-      console.warn("[gpu] broken start", { step: steps, sample, lost, errors: gpuErrorCount() - this.gpuErrBase, messages: gpuErrorMessages() });
+      console.warn("[gpu] broken start", {
+        step: steps,
+        sample,
+        lost,
+        errors: gpuErrorCount() - this.gpuErrBase,
+        messages: gpuErrorMessages(),
+      });
       if (action.kind === "apply") {
         steps = action.step;
-        this.updateSettings({ gpuWorkarounds: withWorkaround(this._settings.gpuWorkarounds, key, action.overrides, action.reason) });
+        this.updateSettings({
+          gpuWorkarounds: withWorkaround(this._settings.gpuWorkarounds, key, action.overrides, action.reason),
+        });
         await session.applyGraphics(resolveGraphics(this._settings, this.offFlags));
         // real gaps between renders: the rebuilt chain compiles its pipelines asynchronously
         await this.settleFrames(session, 5);
@@ -744,7 +850,15 @@ export class App {
         continue;
       }
       if (action.kind === "switchWebgl") {
-        this.updateSettings({ gpuWorkarounds: withWorkaround(this._settings.gpuWorkarounds, key, {}, "WebGPU rendered a broken frame on this GPU", true) });
+        this.updateSettings({
+          gpuWorkarounds: withWorkaround(
+            this._settings.gpuWorkarounds,
+            key,
+            {},
+            "WebGPU rendered a broken frame on this GPU",
+            true,
+          ),
+        });
         showGpuNotice("Switched to WebGL for this device");
         const url = new URL(location.href);
         url.searchParams.set("engine", "webgl");
@@ -795,6 +909,14 @@ export class App {
 
   /** The racers of an offline race: the `?racers=N` debug field, else you plus the setup's AI bots (seeded picks). */
   private racersFor(setup: RaceSetup): readonly RacerSpec[] | undefined {
+    if (setup.mode === "tutorial") {
+      // the player and the Rookie (sparring car); no bots, ignores ?racers
+      const color = setup.color ?? ([...this._settings.carColor] as [number, number, number]);
+      return [
+        { name: "You", control: "local", carClass: "striker", color },
+        { name: "Rookie", control: "autopilot", carClass: "striker", color: [0.22, 0.24, 0.28] },
+      ];
+    }
     if (setup.mode !== "singlePlayer") return this.racersOpt;
     const carClass = setup.carClass;
     const color = setup.color;
@@ -832,7 +954,14 @@ export class App {
 
   async restart(): Promise<void> {
     const s = this._state;
-    if (s.kind !== "race" && s.kind !== "paused" && s.kind !== "results" && s.kind !== "loading") return;
+    if (
+      s.kind !== "race" &&
+      s.kind !== "paused" &&
+      s.kind !== "results" &&
+      s.kind !== "loading" &&
+      s.kind !== "tutorialDone"
+    )
+      return;
     if (s.setup.mode === "multiplayer") return; // online: the host starts the next race from the lobby
     if (s.setup.mode === "sandbox" && this._sandbox) {
       // restart with the scenario as it is now (recorded steps and checks included)
@@ -975,7 +1104,10 @@ export class App {
   /** Online sandbox: connects to a `--debug` server, builds the lobby from the scenario and starts the race. The race
    *  start event then creates the session (beginOnlineRace), which creates the controller. */
   private async startSandboxOnline(setup: SandboxSetup, token: number): Promise<void> {
-    const [{ BrowserOnlineTarget }, sandboxMod] = await Promise.all([import("../sandbox/BrowserOnlineTarget"), import("./SandboxController")]);
+    const [{ BrowserOnlineTarget }, sandboxMod] = await Promise.all([
+      import("../sandbox/BrowserOnlineTarget"),
+      import("./SandboxController"),
+    ]);
     this.sandboxMod = sandboxMod;
     const def = sandboxMod.normalizeScenario(setup.def);
     setup = { ...setup, def };
@@ -1143,7 +1275,10 @@ export class App {
       const car = this._session?.viewCar;
       return car ? { speedKmh: car.speedKmh, driftMinSpeedKmh: car.spec.driftMinSpeedKmh } : null;
     });
-    this.onStateChange(() => this.syncTouchVisibility());
+    this.onStateChange(() => {
+      tc.setOptions(this.touchOptions(this._settings.touch)); // tutorial in / out: the coach suppression follows
+      this.syncTouchVisibility();
+    });
     this.syncTouchVisibility();
   }
 
@@ -1157,10 +1292,18 @@ export class App {
   /** Updates the touch settings (stored, pushed live into the overlay). */
   setTouchSettings(patch: Partial<TouchSettings>): void {
     const cur = this._settings.touch;
-    const schemeChanged = (patch.scheme !== undefined && patch.scheme !== cur.scheme) || (patch.pedalDrift !== undefined && patch.pedalDrift !== cur.pedalDrift);
+    const schemeChanged =
+      (patch.scheme !== undefined && patch.scheme !== cur.scheme) ||
+      (patch.pedalDrift !== undefined && patch.pedalDrift !== cur.pedalDrift);
     const touch: TouchSettings = { ...cur, ...patch, ...(schemeChanged ? { coachSeen: false } : {}) };
     this.updateSettings({ touch });
-    sharedTouchControls()?.setOptions(touch);
+    sharedTouchControls()?.setOptions(this.touchOptions(touch));
+  }
+
+  /** The touch options pushed into the overlay: in a tutorial race the first-race coach never shows (the tutorial cards
+   *  teach the controls; a scheme change mid-tutorial resets the stored `coachSeen` for the next real race only). */
+  private touchOptions(touch: TouchSettings): TouchSettings {
+    return setupOf(this._state)?.mode === "tutorial" ? { ...touch, coachSeen: true } : touch;
   }
 
   /** Stores the render frame cap (0 = uncapped); the frame loop reads it every frame (live). */
@@ -1207,7 +1350,9 @@ export class App {
   private startPerfCounters(session: RaceSession): void {
     this.perfCountersHook?.dispose();
     this.perfCountersHook =
-      typeof window === "undefined" || !this.debugMods ? null : this.debugMods.perfCounters.installPerfCounters(session.scene);
+      typeof window === "undefined" || !this.debugMods
+        ? null
+        : this.debugMods.perfCounters.installPerfCounters(session.scene);
   }
 
   private disposeSession(): void {
@@ -1216,6 +1361,7 @@ export class App {
     this.cancelGraphicsApply();
     this._sandbox?.dispose();
     this._sandbox = null;
+    this.disposeTutorialOverlay();
     this._session?.dispose();
     this._session = null;
     this.frameClock.reset();

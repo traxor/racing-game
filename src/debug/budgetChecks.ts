@@ -9,6 +9,7 @@ import type { PerfBudgetMetric } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
 import { MAPS } from "../maps";
 import { TEST_OVAL } from "../maps/testOval";
+import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
 import type { MapDefinition } from "../maps/types";
 import { facadeOf } from "../scenery/CityGeometry";
 import { placeScenery } from "../scenery/Placement";
@@ -246,5 +247,5 @@ function helperSuite(): UnitSuite {
 }
 
 export function budgetSuites(): UnitSuite[] {
-  return [helperSuite(), ...[TEST_OVAL, ...MAPS].map(mapSuite)];
+  return [helperSuite(), ...[TEST_OVAL, ...MAPS, TRAINING_GROUNDS].map(mapSuite)];
 }

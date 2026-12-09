@@ -128,6 +128,8 @@ export class Car {
   readonly role: "racer" | "dummy";
   /** Index in the session's `cars` (racers first, then dummies); set by RaceSession, -1 until then. Credits ram hits. */
   index = -1;
+  /** Drives through item boxes and repair kits without taking them (RacerSpec.noPickups, the tutorial's Rookie). */
+  noPickups = false;
   readonly root: TransformNode;
   readonly body: PhysicsBody;
   readonly vehicle: RaycastVehicle;

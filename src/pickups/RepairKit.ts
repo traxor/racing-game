@@ -184,7 +184,7 @@ export class RepairKit {
   }
 
   private tryCollect(car: Car): void {
-    if (!this._active) return;
+    if (!this._active || car.noPickups) return;
     if (!car.repairKit()) return; // wrecked, or nothing to repair: it drives through and the kit stays
     this._active = false;
     this.respawnLeft = TUNING.repair.respawnS;

@@ -7,6 +7,7 @@ import { SKYLINE_LOOP, SKYLINE_LOOP_ROAD_SPEC } from "./skylineLoop";
 import { PINEWOOD_RIDGE, PINEWOOD_ROAD_SPEC } from "./pinewoodRidge";
 import { SUNSET_CANYON, SUNSET_CANYON_ROAD_SPEC } from "./sunsetCanyon";
 import { TEST_OVAL } from "./testOval";
+import { TRAINING_GROUNDS, TRAINING_GROUNDS_ROAD_SPEC } from "./trainingGrounds";
 import type { RoadSpec } from "./roadDsl";
 import type { MapDefinition } from "./types";
 
@@ -19,19 +20,26 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [CANAL_QUARTER.id]: CANAL_QUARTER_ROAD_SPEC,
   [SKYLINE_LOOP.id]: SKYLINE_LOOP_ROAD_SPEC,
   [FROSTLINE_PASS.id]: FROSTLINE_ROAD_SPEC,
+  [TRAINING_GROUNDS.id]: TRAINING_GROUNDS_ROAD_SPEC,
 };
 
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
 export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT];
 
-/** Every registered map, menu and dev. Lookups by id search this; menus list MAPS only. */
-export const ALL_MAPS: readonly MapDefinition[] = [...MAPS, ...DEV_MAPS];
+/** Hidden maps: the tutorial's Training Grounds. In ALL_MAPS (getMap and the caches find it), in neither menu list. */
+export const TUTORIAL_MAPS: readonly MapDefinition[] = [TRAINING_GROUNDS];
+
+/** Every registered map, menu, dev and tutorial. Lookups by id search this; menus list MAPS (plus DEV_MAPS in debug) only. */
+export const ALL_MAPS: readonly MapDefinition[] = [...MAPS, ...DEV_MAPS, ...TUTORIAL_MAPS];
+
+/** The tutorial's map id (src/maps/trainingGrounds.ts). */
+export const TUTORIAL_MAP_ID = TRAINING_GROUNDS.id;
 
 export const DEFAULT_MAP_ID = PINEWOOD_RIDGE.id;
 
 /** The maps a menu lists: the five real tracks, plus the dev maps (after them) in debug mode. */
 export function menuMaps(debug: boolean): readonly MapDefinition[] {
-  return debug ? ALL_MAPS : MAPS;
+  return debug ? [...MAPS, ...DEV_MAPS] : MAPS;
 }
 
 /** True for a dev map id (test oval, city test maps): playable only in debug mode. */

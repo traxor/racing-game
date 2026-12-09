@@ -140,6 +140,7 @@ export function parseSettings(raw: string | null): UserSettings {
     showFps: data.showFps === true,
     nametags: data.nametags !== false,
     damageNumbers: sanitizeDamageNumbers(data.damageNumbers),
+    tutorialDone: data.tutorialDone === true,
     gpuWorkarounds: sanitizeWorkarounds(data.gpuWorkarounds),
   };
 }

@@ -1,6 +1,6 @@
 // Which button prompt each item slot shows (pure; the HUD draws it). Reads the binding table and the item's button.
-import { KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../../input/bindings";
-import type { Action } from "../../input/bindings";
+import { KEY_BINDINGS, PAD_BINDINGS, UI_KEY_BINDINGS, UI_PAD_BINDINGS, keyLabel, padLabel } from "../../input/bindings";
+import type { Action, UiAction } from "../../input/bindings";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import { itemMeta } from "../../weapons/loadout";
 import type { MountedItem } from "../../weapons/loadout";
@@ -18,7 +18,13 @@ export interface Prompt {
 
 const PASSIVE: Prompt = { kind: "passive", label: "", hold: false, dim: false };
 
-function actionPrompt(action: Action, device: InputDevice, padStyle: PadStyle, hold: boolean, dim: boolean): Prompt {
+export function actionPrompt(
+  action: Action,
+  device: InputDevice,
+  padStyle: PadStyle,
+  hold: boolean,
+  dim: boolean,
+): Prompt {
   // touch has no keycaps: the overlay buttons are the prompts (WP2 lays them out); a passive prompt draws nothing useful
   if (device === "touch") return { ...PASSIVE, dim };
   if (device === "kbm") return { kind: "key", label: keyLabel(KEY_BINDINGS[action][0]!), hold, dim };
@@ -55,4 +61,16 @@ export function aimBackPrompt(
 /** The reset-to-checkpoint prompt for the stuck hint. */
 export function resetPrompt(device: InputDevice, padStyle: PadStyle): Prompt {
   return actionPrompt("reset", device, padStyle, false, false);
+}
+
+/** A keycap for a KeyboardEvent.code that is not a game action (ENTER for the tutorial's confirm cards). */
+export function keyPrompt(code: string, hold = false, dim = false): Prompt {
+  return { kind: "key", label: keyLabel(code), hold, dim };
+}
+
+/** The prompt of a UI action (Tab scoreboard): the Tab keycap, or the View / Share pad button. Passive on touch. */
+export function uiActionPrompt(action: UiAction, device: InputDevice, padStyle: PadStyle): Prompt {
+  if (device === "touch") return { ...PASSIVE };
+  if (device === "kbm") return { kind: "key", label: keyLabel(UI_KEY_BINDINGS[action][0]!), hold: false, dim: false };
+  return { kind: "pad", label: padLabel(UI_PAD_BINDINGS[action][0]!, padStyle), padStyle, hold: false, dim: false };
 }
