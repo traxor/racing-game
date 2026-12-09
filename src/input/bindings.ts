@@ -47,6 +47,17 @@ export const PAD_BINDINGS: Record<Action, readonly PadInput[]> = {
   reset: [{ button: 3 }],
 };
 
+/**
+ * UI actions: things the player presses during a race that are NOT driving input. They are read by the App (like Escape /
+ * pause), never by `Input.poll()`, never put into `InputState` and never sent to the server or the sim.
+ * `scoreboard`: hold to show the Tab scoreboard (touch: a button that toggles).
+ */
+export type UiAction = "scoreboard";
+export const UI_ACTIONS: readonly UiAction[] = ["scoreboard"];
+export const UI_KEY_BINDINGS: Record<UiAction, readonly string[]> = { scoreboard: ["Tab"] };
+/** View / Back (standard mapping button 8). */
+export const UI_PAD_BINDINGS: Record<UiAction, readonly PadInput[]> = { scoreboard: [{ button: 8 }] };
+
 const KEY_NAMES: Record<string, string> = {
   Space: "SPACE",
   ShiftLeft: "SHIFT",
@@ -75,9 +86,9 @@ export function keyLabel(code: string): string {
 }
 
 const PAD_BUTTON_LABELS: Record<PadLabelStyle, Record<number, string>> = {
-  xbox: { 0: "A", 1: "B", 2: "X", 3: "Y", 4: "LB", 5: "RB", 6: "LT", 7: "RT" },
-  playstation: { 0: "CROSS", 1: "CIRCLE", 2: "SQUARE", 3: "TRIANGLE", 4: "L1", 5: "R1", 6: "L2", 7: "R2" },
-  generic: { 0: "A", 1: "B", 2: "X", 3: "Y", 4: "LB", 5: "RB", 6: "LT", 7: "RT" },
+  xbox: { 0: "A", 1: "B", 2: "X", 3: "Y", 4: "LB", 5: "RB", 6: "LT", 7: "RT", 8: "VIEW" },
+  playstation: { 0: "CROSS", 1: "CIRCLE", 2: "SQUARE", 3: "TRIANGLE", 4: "L1", 5: "R1", 6: "L2", 7: "R2", 8: "SHARE" },
+  generic: { 0: "A", 1: "B", 2: "X", 3: "Y", 4: "LB", 5: "RB", 6: "LT", 7: "RT", 8: "BACK" },
 };
 
 /** Label for a pad input: symbolic names (the HUD draws shapes for the PlayStation ones). */

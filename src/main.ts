@@ -24,6 +24,8 @@ import { DEFAULT_MAP_ID, getMap, isDevMap } from "./maps";
 import { publicParams, readDebugMode } from "./app/debugMode";
 import { devLog, setDevLog } from "./app/devLog";
 import { setFpsForced } from "./ui/hud/fpsMode";
+import { setDamageNumbersForcedOff } from "./ui/hud/damageNumberMode";
+import { setNametagsForcedOff } from "./ui/hud/nametagMode";
 import { browserDefaultServerUrl } from "./net/defaultServerUrl";
 import type { SandboxSetup } from "./app/AppState";
 import type { RacerSpec } from "./types";
@@ -223,6 +225,8 @@ async function main(): Promise<void> {
   }
   // Debug: ?off=ssao,motionBlur,bloom,shadows,post switches graphics features off (bisecting).
   const offFlags = (params.get("off") ?? "").split(",").filter(Boolean);
+  setNametagsForcedOff(offFlags.includes("nametags"));
+  setDamageNumbersForcedOff(offFlags.includes("damageNumbers"));
   // GPU profile (app/gpuQuirks.ts): the WebGPU adapter is read before the engine so a learned "WebGPU is broken on this
   // GPU" workaround can still pick WebGL for the "auto" renderer.
   const gpuFlag = params.get("gpu");

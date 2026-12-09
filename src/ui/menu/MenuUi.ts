@@ -1,5 +1,6 @@
 // MenuUi: DOM overlay (menu, settings, pause, results, loading) as a thin view over App. It renders
 // App.state and calls App methods; it owns no game state. Keyboard, mouse and gamepad navigation.
+import { pingTier } from "../hud/scoreboardModel";
 import type { App } from "../../app/App";
 import type { AppState, MenuScreen, RaceResult, RaceSetup } from "../../app/AppState";
 import { BOT_DIFFICULTIES } from "../../ai/types";
@@ -15,6 +16,8 @@ import type { MapDefinition } from "../../maps/types";
 import { isOnlineSetup } from "../../app/appStateMachine";
 import type { ScenarioDef } from "../../sandbox/scenario";
 import { buildSettings } from "./settingsView";
+import { ITEM_NAMES } from "../../weapons/itemNames";
+import type { ItemId } from "../../types";
 import { h } from "./dom";
 import {
   CAR_CLASS_INFO,
@@ -75,6 +78,8 @@ function saveOnlinePrefs(p: OnlinePrefs): void {
   }
 }
 const ARROWS: Record<string, Dir> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+
+const PING_CLASS: Record<string, string> = { 4: "good", 3: "ok", 2: "poor", 1: "bad" };
 
 export class MenuUi {
   private readonly root: HTMLDivElement;
@@ -645,6 +650,9 @@ export class MenuUi {
         h("span", { class: "player-dot", style: `background:${linearToCss(p.color)}`, "aria-hidden": "true" }),
         h("span", { class: "player-name" }, p.name),
         h("span", { class: "player-car" }, CAR_CLASS_INFO[p.carClass].name),
+        p.rttMs !== undefined && !p.bot
+          ? h("span", { class: `player-ping player-ping--${PING_CLASS[pingTier(p.rttMs)] ?? "bad"}`, title: "Server-measured ping" }, `${p.rttMs} ms`)
+          : null,
         p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
         racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,
@@ -1011,17 +1019,28 @@ export class MenuUi {
         h("td", { class: "tag" }, i === best ? h("span", { class: "badge badge--best" }, "Best lap") : ""),
       ),
     );
-    const standRows = result.standings.map((s) =>
+    const standRows = result.standings.map((s, row) =>
       h(
         "tr",
         { class: [s.isPlayer ? "stand-you" : "", s.finished ? "" : "stand-dnf"].join(" ").trim() },
         h("td", { class: "num" }, String(s.position)),
-        h("td", {}, s.name),
+        h("td", {}, s.name, result.mostDamage === row ? h("span", { class: "badge badge--dmg" }, "Most damage") : ""),
         h("td", { class: "num" }, s.totalTime === null ? "-" : formatTime(s.totalTime)),
         h("td", { class: "num" }, s.bestLap === null ? "-" : formatTime(s.bestLap)),
         h("td", { class: "num" }, s.gap),
+        h("td", { class: "num col-dmg" }, s.stats ? String(s.stats.dealt) : "\u2014", s.stats && s.stats.wrecks > 0 ? h("sup", { class: "ko-sup" }, String(s.stats.wrecks)) : ""),
+        h("td", { class: "num col-ko" }, s.stats ? String(s.stats.wrecks) : "\u2014"),
       ),
     );
+    const my = result.myStats;
+    let topWeapon: string | null = null;
+    if (my) {
+      const best = (Object.entries(my.byWeapon) as [ItemId, number][]).sort((a, b) => b[1] - a[1])[0];
+      if (best && best[1] > 0) topWeapon = `${ITEM_NAMES[best[0]] ?? best[0]} ${best[1]}`;
+    }
+    const myLine = my
+      ? h("div", { class: "result-damage" }, `Damage taken ${my.taken}`, h("span", { class: "result-damage-sep" }, " \u00b7 "), topWeapon ? `Top weapon ${topWeapon}` : "No weapon damage dealt")
+      : null;
     const badges: (HTMLElement | string)[] = [];
     if (rec?.isNewRecord) badges.push(h("span", { class: "badge badge--record" }, "New record"));
     else if (rec && rec.previousBest !== null)
@@ -1076,10 +1095,13 @@ export class MenuUi {
               h("th", {}, "Time"),
               h("th", {}, "Best lap"),
               h("th", {}, "Gap"),
+              h("th", { class: "col-dmg" }, "DMG"),
+              h("th", { class: "col-ko" }, "KO"),
             ),
           ),
           h("tbody", {}, ...standRows),
         ),
+        myLine,
         lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
         lapRows.length ? h("table", { class: "laps" }, h("tbody", {}, ...lapRows)) : null,
         ),

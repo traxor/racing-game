@@ -183,7 +183,7 @@ export function inGrabCircle(x: number, y: number, origin: Vec2, radius: number,
   return Math.hypot(x - origin.x, y - origin.y) <= radius * grabRadius;
 }
 
-export type TouchControl = "stick" | "pedal" | "drift" | "roof" | "rear" | "lookBack" | "reset" | "resetBtn" | "pause";
+export type TouchControl = "stick" | "pedal" | "drift" | "roof" | "rear" | "lookBack" | "reset" | "resetBtn" | "pause" | "scoreboard";
 /** What a pointer can land on: a control (the stick = its grab circle) or nothing. */
 export type TouchTarget = TouchControl | null;
 

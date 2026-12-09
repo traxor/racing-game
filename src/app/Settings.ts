@@ -1,7 +1,7 @@
 // Settings: load/save UserSettings (localStorage, versioned) and resolve them, plus the debug
 // URL flags, into the GraphicsConfig for a race.
 import { DEFAULT_SETTINGS, DEFAULT_TOUCH_SETTINGS } from "./AppState";
-import type { MinimapSetting, TouchSettings, UserSettings } from "./AppState";
+import type { DamageNumbersSetting, MinimapSetting, TouchSettings, UserSettings } from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import { GPU_QUIRK_RULES, MAX_WORKAROUNDS, NO_QUIRKS, resolveQuirks } from "./gpuQuirks";
@@ -99,6 +99,10 @@ export function sanitizeMinimap(v: unknown): MinimapSetting {
   return v === "rotating" || v === "fixed" ? v : "auto";
 }
 
+export function sanitizeDamageNumbers(v: unknown): DamageNumbersSetting {
+  return v === "dealt" || v === "off" ? v : "all";
+}
+
 /** Parses stored settings; anything invalid (bad JSON, other version, wrong shape) gives the defaults. */
 export function parseSettings(raw: string | null): UserSettings {
   if (!raw) return defaults();
@@ -134,6 +138,8 @@ export function parseSettings(raw: string | null): UserSettings {
     frameCap: sanitizeFrameCap(data.frameCap),
     minimap: sanitizeMinimap(data.minimap),
     showFps: data.showFps === true,
+    nametags: data.nametags !== false,
+    damageNumbers: sanitizeDamageNumbers(data.damageNumbers),
     gpuWorkarounds: sanitizeWorkarounds(data.gpuWorkarounds),
   };
 }

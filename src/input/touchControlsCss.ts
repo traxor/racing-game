@@ -36,7 +36,7 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-btn.tc-on .tc-icon { filter: brightness(1.5); }
 .tc-drift { border: 3px solid #ff9a1f; background: rgba(255, 154, 31, 0.16); }
 .tc-drift.tc-on { background: rgba(255, 154, 31, 0.55); border-color: #ffd08a; }
-.tc-idle-fade .tc-btn:not(.tc-reset):not(.tc-resetBtn):not(.tc-pause) { opacity: calc(var(--tc-opacity) * 0.5); }
+.tc-idle-fade .tc-btn:not(.tc-reset):not(.tc-resetBtn):not(.tc-pause):not(.tc-scoreboard) { opacity: calc(var(--tc-opacity) * 0.5); }
 .tc-idle-fade .tc-btn.tc-dim { opacity: calc(var(--tc-opacity) * 0.25); }
 .tc-idle-fade .tc-stick { opacity: calc(var(--tc-opacity) * 0.25); }
 .tc-btn.tc-dim { opacity: calc(var(--tc-opacity) * 0.5); }
@@ -71,11 +71,16 @@ export const TOUCH_CONTROLS_CSS = `
 @keyframes tc-reset-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 90, 43, 0.55); } 50% { box-shadow: 0 0 0 10px rgba(255, 90, 43, 0); } }
 .tc-lh .tc-reset { left: 50%; right: auto; }
 .tc-pause { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) + var(--tc-safe-l)); bottom: auto; top: calc(var(--tc-gap) + var(--tc-safe-t)); }
+/* third in the left column (pause, reset, list): beside the pause button it would sit on the radar */
+.tc-scoreboard { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) + var(--tc-safe-l)); bottom: auto; top: calc(var(--tc-gap) * 2.4 + var(--tc-safe-t) + var(--tc-s) * 2); }
+.tc-lh .tc-scoreboard { left: calc(var(--tc-gap) + var(--tc-safe-l)); }
+.tc-scoreboard::before { content: ""; width: 40%; height: 34%; background: repeating-linear-gradient(#eef3fb 0 18%, transparent 18% 41%); border-radius: 1px; }
+.tc-scoreboard.tc-active { background: rgba(238, 243, 251, 0.34); border-color: #fff; }
 .tc-lh .tc-pause { left: calc(var(--tc-gap) + var(--tc-safe-l)); }
 .tc-btn[hidden] { display: none; }
 .tc-icon { width: 52%; height: 52%; background-size: contain; background-repeat: no-repeat; background-position: center; pointer-events: none; }
 .tc-roof .tc-icon, .tc-rear .tc-icon { width: 78%; height: 78%; }
-.tc-drift .tc-icon, .tc-lookBack .tc-icon, .tc-reset .tc-icon, .tc-resetBtn .tc-icon, .tc-pause .tc-icon { display: none; }
+.tc-drift .tc-icon, .tc-lookBack .tc-icon, .tc-reset .tc-icon, .tc-resetBtn .tc-icon, .tc-pause .tc-icon, .tc-scoreboard .tc-icon { display: none; }
 .tc-label { pointer-events: none; font-size: 1.1em; text-align: center; }
 .tc-roof .tc-label, .tc-rear .tc-label { font-size: 0.7em; max-width: 92%; white-space: nowrap; overflow: hidden; }
 /* an item icon fills the button; the name is only shown as a pill for warnings (OVERHEAT) */
@@ -91,14 +96,14 @@ export const TOUCH_CONTROLS_CSS = `
   background: conic-gradient(var(--tc-ring-color, #ffb224) calc(var(--tc-ring, 0) * 360deg), rgba(255,255,255,0.12) 0);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); }
 .tc-ring.tc-ring-on { display: block; }
-.tc-pause .tc-label, .tc-resetBtn .tc-label { display: none; }
+.tc-pause .tc-label, .tc-resetBtn .tc-label, .tc-scoreboard .tc-label { display: none; }
 /* the small always-on RESET button, directly under PAUSE */
 .tc-resetBtn { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) + var(--tc-safe-l)); bottom: auto; top: calc(var(--tc-gap) * 1.7 + var(--tc-safe-t) + var(--tc-s)); }
 .tc-resetBtn::before { content: "\\21BA"; font-size: calc(var(--tc-s) * 0.62); line-height: 1; font-weight: 700; margin-top: -4%; }
 .tc-pause::before { content: ""; width: 34%; height: 40%; background: linear-gradient(90deg, #eef3fb 0 34%, transparent 34% 66%, #eef3fb 66%); border-radius: 1px; }
 .tc-coach { position: absolute; inset: 0; pointer-events: none; display: none; }
 .tc-coaching .tc-coach { display: block; }
-.tc-coaching .tc-btn:not(.tc-pause):not(.tc-reset):not(.tc-resetBtn) { animation: tc-coach-pulse 1100ms ease-in-out infinite; border-color: #fff; }
+.tc-coaching .tc-btn:not(.tc-pause):not(.tc-scoreboard):not(.tc-reset):not(.tc-resetBtn) { animation: tc-coach-pulse 1100ms ease-in-out infinite; border-color: #fff; }
 @keyframes tc-coach-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55); } 50% { box-shadow: 0 0 0 8px rgba(255, 255, 255, 0); } }
 /* above the fixed stick (--tc-ox / --tc-oy: its centre in px, set by JS, mirrored for left-handed) */
 .tc-coach-steer { position: absolute; left: var(--tc-ox, 16%); top: calc(var(--tc-oy, 68%) - var(--tc-radius) * 1px - 2vmin); transform: translate(-50%, -100%); width: 44vmin;

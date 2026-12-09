@@ -43,7 +43,7 @@ import type { CarClassId, CarSpec } from "./CarClass";
 import type { CarState } from "./CarState";
 import { newGearbox, stepGearbox } from "./gearbox";
 import type { GearboxSpec, GearboxState } from "./gearbox";
-import type { HitKind, HitSpec } from "./Damage";
+import type { DamageEvent, HitKind, HitResult, HitSpec } from "./Damage";
 import { CarHealth, PART_COUNT, PART_MAX, blastSpinShare, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
 import type { WheelSurface } from "../track/RoadSurface";
@@ -126,6 +126,8 @@ const SCRAPE_HOLD_S = 0.15;
 export class Car {
   readonly name: string;
   readonly role: "racer" | "dummy";
+  /** Index in the session's `cars` (racers first, then dummies); set by RaceSession, -1 until then. Credits ram hits. */
+  index = -1;
   readonly root: TransformNode;
   readonly body: PhysicsBody;
   readonly vehicle: RaycastVehicle;
@@ -474,10 +476,10 @@ export class Car {
    * A spike strip punctured wheel `wheel`: `part` is added to that wheel's part damage (so the wheel handling effects apply)
    * and `hp` hit points are lost. A hit from below: shields do not cover it.
    */
-  puncture(wheel: number, part: number, hp: number): void {
+  puncture(wheel: number, part: number, hp: number, source = -1): void {
     if (this.hp.wrecked) return;
     this.hp.setPart(wheel, (this.hp.parts[wheel] ?? 0) + part);
-    this.hp.damage(hp);
+    this.hp.puncture(hp, source);
     handlingMods(this.hp.parts, this.mods);
   }
 
@@ -747,7 +749,16 @@ export class Car {
     const dz = other.position.z - this.position.z;
     const len = Math.hypot(dx, dz) || 1;
     const push = new Vector3((dx / len) * R.impulse * (1 - R.upFraction), R.impulse * R.upFraction, (dz / len) * R.impulse * (1 - R.upFraction));
-    other.applyHit({ hp: moved * R.damageMul, fromAngleDeg: angle, kind: "crash", partGain: TUNING.damage.parts.hitGain, impulse: push, point: other.position });
+    other.applyHit({
+      hp: moved * R.damageMul,
+      fromAngleDeg: angle,
+      kind: "crash",
+      partGain: TUNING.damage.parts.hitGain,
+      impulse: push,
+      point: other.position,
+      source: this.index, // the one crash that is credited: it comes from this car's Ram plate
+      item: "ramplate",
+    });
     return keep;
   }
 
@@ -767,6 +778,11 @@ export class Car {
     out.length = 0;
     for (const e of this.shieldEvents) out.push(e);
     this.shieldEvents.length = 0;
+  }
+
+  /** Takes the health losses since the last call (CarHealth.drainDamageEvents; the entries are shared, read them at once). */
+  drainDamageEvents(out: DamageEvent[]): void {
+    this.hp.drainDamageEvents(out);
   }
 
   /** Replica: make the body a kinematic proxy (no simulation reacts to it; the static world stays raycastable). */
@@ -977,7 +993,7 @@ export class Car {
    * Direct weapon hit: `point` = the blast position (picks the side and the parts struck). `hit` overrides the Seeker's
    * damage (hit points, part damage gain, kind); without it the hit is a Seeker's.
    */
-  onHit(impulse: Vector3, point: Vector3, hit?: { hp: number; partGain: number; kind: HitKind }, spin = 0): void {
+  onHit(impulse: Vector3, point: Vector3, hit?: { hp: number; partGain: number; kind: HitKind }, spin = 0, source?: number, item?: ItemId): void {
     this.hitCount++;
     const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
     const angle = hitAngle(
@@ -994,6 +1010,8 @@ export class Car {
       impulse,
       point,
       spin: spin * blastSpinShare(Vector3.Dot(rel, this.right), Vector3.Dot(rel, this.forward)),
+      source,
+      item,
     });
   }
 
@@ -1002,8 +1020,8 @@ export class Car {
    * parts (CarHealth.applyHit), handling follows the parts. A missile also knocks the car about: crash-damage grace
    * and the impulse at `point`.
    */
-  applyHit(h: HitSpec & { impulse?: Vector3; point?: Vector3; spin?: number }): void {
-    this.hp.applyHit(h);
+  applyHit(h: HitSpec & { impulse?: Vector3; point?: Vector3; spin?: number }): HitResult {
+    const result = this.hp.applyHit(h);
     handlingMods(this.hp.parts, this.mods);
     const K = TUNING.damage.knock;
     if (h.kind === "missile") {
@@ -1027,6 +1045,7 @@ export class Car {
       this.body.applyImpulse(new Vector3(0, h.impulse.y, 0), com);
     }
     if (h.spin) this.body.applyAngularImpulse(Vector3.Up().scaleInPlace(h.spin)); // the blast swings the car round
+    return result;
   }
 
   /** Presentation: the shield on `slot` took a hit (a short flash). Called by the session from the sim drain / a net event. */

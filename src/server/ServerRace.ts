@@ -5,6 +5,8 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { BotDifficulty } from "../ai/types";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
+import { filterDmgEvents } from "./dmgEvents";
+import { LAT_BOT, LAT_LEFT, LAT_UNKNOWN } from "./pingTracker";
 import {
   INPUT_FUTURE_WINDOW,
   INPUT_PAST_WINDOW,
@@ -14,7 +16,7 @@ import {
   TICK_RATE,
   fromNetInput,
 } from "../net/protocol";
-import type { NetInput, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
+import type { NetEvent, NetInput, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
 import type { RaceCarState } from "../race/RaceManager";
 import { applyCarCommand } from "../sandbox/carCommands";
 import type { TargetCommand } from "../sandbox/scenario";
@@ -71,6 +73,8 @@ export interface ServerRaceOptions {
   debug?: boolean;
   /** Called once when the race is over (result sent and lingered, or every player left). */
   onEnd(race: ServerRace): void;
+  /** The server-measured latency code of a human player (ms, LAT_UNKNOWN, LAT_LEFT): the snapshot's `lat` list. Absent: all unknown. */
+  latency?(playerId: PlayerId): number;
   /** Called after every sim tick with the tick number that just ran and performance.now(). */
   onTick?(tick: number, nowMs: number): void;
   log?(msg: string): void;
@@ -421,6 +425,19 @@ export class ServerRace {
       return full || changed ? st : null;
     });
     const hasRace = race.some((r) => r !== null);
+    // live damage board [dealt, wrecks] per racer: with the full race states only (never taken: that would hint at HP)
+    const stats: [number, number][] | null = full
+      ? this.session.racers.map((_, i) => {
+          const l = this.session.liveDamage(i);
+          return [l.dealt, l.wrecks] as [number, number];
+        })
+      : null;
+    // server-measured latency per racer, with the stats: -1 bot, -2 left the race, -3 no fresh measurement
+    const lat: number[] | null = full
+      ? this.slots.map((s) =>
+          s.player.bot ? LAT_BOT : s.gone ? LAT_LEFT : (this.opts.latency?.(s.player.id) ?? LAT_UNKNOWN),
+        )
+      : null;
     for (const s of this.slots) {
       if (s.gone || !s.player.send) continue;
       const snap: NetSnapshot = {
@@ -435,9 +452,11 @@ export class ServerRace {
         projectiles: world.projectiles,
         hazards: world.hazards,
         holes: world.holes,
-        events: world.events,
+        events: filterDmgEvents(world.events, s.index) as NetEvent[],
       };
       if (hasRace) snap.race = race;
+      if (stats) snap.stats = stats;
+      if (lat) snap.lat = lat;
       s.player.send(snap);
     }
   }

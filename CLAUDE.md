@@ -189,8 +189,22 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   info (`app/devLog.ts`). The default map is Pinewood Ridge (`DEFAULT_MAP_ID`). The server accepts dev maps in the lobby
   only with `--debug` (`GameServerOptions.devMaps`; netsim rigs turn it on).
 - **Version (v13 WP6):** semver in `package.json`, injected at build time (`scripts/buildInfo.mjs` -> Vite / server
-  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v0.13.0` to players and
-  `v0.13.0+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
+  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v0.14.0` to players and
+  `v0.14.0+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
+- **Nametags, damage numbers, stats, Tab scoreboard (v15, `docs/PLAN-v15-nametags-damage-numbers.md`):** every health loss
+  is recorded with its source and item (`HitSpec.source/item`, pooled `DamageEvent`s in `CarHealth`, drained by
+  `RaceSession.drainDamage()`; who is credited: `docs/WEAPONS.md`) into a per-race `DamageLedger` (`race/DamageLedger.ts`:
+  dealt, blocked, hits, KOs, taken, self damage, per weapon). HUD (Babylon GUI, built before `raceReady`): nametags
+  (`ui/hud/Nametags.ts` + pure `nametagMath.ts`: position + name only, never HP; nearest 6 within 70 m, more transparent the further away (`nearAlpha` 0.6 -> `farAlpha` 0.3), occlusion ray) and
+  MMO-style floating numbers (`ui/hud/DamageNumbers.ts` + pure `damageNumberModel.ts`: dealt over the car you hit, red taken
+  over yours, shield share / BLOCKED / WRECKED tiers, Gatling / crash / water merging, off-screen edge chevrons); settings
+  `UserSettings.nametags`, `damageNumbers` all / dealt / off, `?off=nametags,damageNumbers`. Results screen: DMG / KO
+  columns, Most damage badge. **Tab scoreboard** (hold Tab / pad View, touch list button; a `UI_ACTIONS` binding, never
+  `InputState`): DOM overlay `ui/hud/Scoreboard.ts` over pure `scoreboardModel.ts` (position, lap, best lap, DMG, KO, ping;
+  no HP / taken). Online (protocol v8): `dmg` events only to attacker and victim (`server/dmgEvents.ts`), snapshot `stats`
+  and `lat` once a second, server-measured latency (`sping` / `spong`, `server/pingTracker.ts`; -1 bot, -2 left, -3 stale),
+  lobby ping. `npm run sim` checks it (`unit:` damage / HUD label / scoreboard suites, `weapons:` attribution and
+  `damageCompleteness`), `npm run netsim` (`damageNet`, `latencyNet`).
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),
@@ -273,7 +287,7 @@ src/
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
                           CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks, GunFx (gatling tracers/sparks),
                           NightLights (night maps: headlight spots, effect light pool, fake headlight pools)
-  ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram
+  ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram, Nametags, DamageNumbers, Scoreboard (DOM)
   ui/menu/                DOM menu screens, settings view, garageView (class/paint picker), Backdrop3D (menu flyover
                           scene + garage turntable)
   ui/sandbox/             sandbox panel (DOM view over app/SandboxController)

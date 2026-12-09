@@ -2,7 +2,7 @@
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import { CollisionGroup, GROUND_QUERY } from "../types";
-import type { GameContext } from "../types";
+import type { GameContext, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { HitKind } from "../vehicle/Damage";
 import { carOnSegment, detonate, segmentHitsWorld } from "./blast";
@@ -278,6 +278,7 @@ export class HomingMissile extends Projectile {
         hit: T.hit ?? undefined,
         fxScale: T.fxScale,
         ice: this.kind === "hornet" ? "hornet" : "missile",
+        item: T.kind as ItemId, // a homing variant's kind is its item id ("missile" = Seeker, "tailgunner", "hornet")
       });
     }
     this.hide();

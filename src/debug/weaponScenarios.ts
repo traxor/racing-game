@@ -6,7 +6,9 @@ import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
-import type { DebugApi, RacerSpec } from "../types";
+import type { DebugApi, ItemId, RacerSpec } from "../types";
+import { CAR_CLASSES } from "../vehicle/CarClass";
+import type { DamageEvent } from "../vehicle/Damage";
 import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
@@ -118,7 +120,30 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:boostHoldAndSave",
   "weapons:determinismAll",
   "weapons:noGrowth",
+  "weapons:attribSeeker",
+  "weapons:attribDartDummy",
+  "weapons:attribGatling",
+  "weapons:attribMine",
+  "weapons:attribSpikes",
+  "weapons:attribRam",
+  "weapons:attribBarrier",
+  "weapons:attribShield",
+  "weapons:attribKill",
+  "weapons:damageCompleteness",
 ];
+
+/** One damage event as the session's presentation hook saw it (a copy: the hook's entries are shared). */
+interface SeenDamage extends DamageEvent {
+  target: number;
+}
+
+/** Records every damage event of the session (target car index + a copy of the event). */
+function watchDamage(session: RaceSession): SeenDamage[] {
+  const out: SeenDamage[] = [];
+  session.onDamageEvent = (target, e) => out.push({ ...e, target });
+  return out;
+}
+const lostOf = (evs: readonly SeenDamage[]): number => evs.reduce((a, e) => a + e.lost, 0);
 
 const D = TUNING.weapons;
 const KNOCK_LAT_MIN = 8; // m in 1 s after a side Seeker hit at 100 km/h (measured 9.2; 6.9 before weapons v7)
@@ -997,6 +1022,319 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
         r.equal(`no new ${name} in the second round`, second[i], first[i]);
       }
     });
+  });
+
+  // ---- damage attribution (docs/PLAN-v15): who gets credited for every health loss ------------------------------------------
+
+  // A Seeker hit: one event on the victim, credited to the shooter, with exactly the health the victim lost.
+  await run("weapons:attribSeeker", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 0, 0);
+      place(1, 60, 0);
+      d.advance(0.5);
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      const onVictim = evs.filter((e) => e.target === 1);
+      r.equal("one event on the victim", onVictim.length, 1);
+      const e = onVictim[0];
+      if (!e) return;
+      r.equal("credited to the shooter", e.source, 0);
+      r.equal("item is the Seeker", e.item, "missile");
+      r.equal("kind missile", e.kind, "missile");
+      r.range("lost = the measured health drop", e.lost, MAXHP - hp(d, 1) - 1e-6, MAXHP - hp(d, 1) + 1e-6);
+      r.equal("nothing absorbed", e.absorbed, 0);
+      r.equal("not a wreck", e.wrecked, false);
+      r.equal("the shooter lost nothing", evs.filter((x) => x.target === 0).length, 0);
+      // the ledger agrees
+      const L = session.damage;
+      r.range("shooter dealt = victim lost", L.stats(0).dealt, e.lost - 1e-6, e.lost + 1e-6);
+      r.range("victim taken = victim lost", L.stats(1).taken, e.lost - 1e-6, e.lost + 1e-6);
+      r.equal("one credited hit", L.stats(0).hits, 1);
+      r.equal("byWeapon.missile = dealt", Math.abs((L.stats(0).byWeapon.missile ?? 0) - L.stats(0).dealt) < 1e-9, true);
+    });
+  });
+
+  // A dart into a parked dummy: the event is credited to the shooter, and the ledger ignores the dummy.
+  await run("weapons:attribDartDummy", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 0, 0);
+      place(1, 200, 6);
+      place(2, 60, 0); // the first dummy
+      d.advance(0.5);
+      d.giveItemTo(0, "darts");
+      press(d, 0);
+      d.advance(1);
+      r.equal("one event, on the dummy", evs.filter((e) => e.target === 2).length, 1);
+      const e = evs.find((x) => x.target === 2);
+      if (!e) return;
+      r.equal("source = shooter", e.source, 0);
+      r.equal("item darts, kind rocket", `${e.item}/${e.kind}`, "darts/rocket");
+      r.range("lost = the dummy's health drop", e.lost, MAXHP - hp(d, 2) - 1e-6, MAXHP - hp(d, 2) + 1e-6);
+      r.equal("the ledger ignores the dummy", session.damage.stats(0).dealt, 0);
+    });
+  });
+
+  // A Gatling burst: every event is a bullet credited to the shooter, and they add up to the health drop.
+  await run("weapons:attribGatling", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 0, 0);
+      place(1, 60, 0);
+      d.advance(0.5);
+      d.giveItemTo(0, "gatling");
+      d.setRacerInput(0, { useItem: true });
+      d.advance(1.2);
+      d.setRacerInput(0, null);
+      d.advance(0.5);
+      const onVictim = evs.filter((e) => e.target === 1);
+      r.ok("many bullets landed", onVictim.length >= 10, String(onVictim.length), ">= 10");
+      r.ok("all credited to the shooter as gatling bullets", onVictim.every((e) => e.source === 0 && e.item === "gatling" && e.kind === "bullet"));
+      r.range("the events add up to the health drop", lostOf(onVictim), MAXHP - hp(d, 1) - 1e-6, MAXHP - hp(d, 1) + 1e-6);
+      r.equal("hit count matches the events", hits(d, 1), onVictim.length);
+      r.range("ledger dealt = the sum", session.damage.stats(0).dealt, lostOf(onVictim) - 1e-6, lostOf(onVictim) + 1e-6);
+      r.equal("ledger hits", session.damage.stats(0).hits, onVictim.length);
+    });
+  });
+
+  // A mine dropped by A and set off by B (A long gone): credited to A. A's own mine, after the grace: source = target = A.
+  await run("weapons:attribMine", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 200, 6);
+      place(1, 150, 6);
+      session.hazards.spawn({ kind: "mine", owner: 0, ...spotOf(session, 30, 0) });
+      d.advance(D.hazards.ownerGraceS + 1);
+      r.equal("nothing yet", evs.length, 0);
+      place(1, 27.8, 0);
+      d.advance(1);
+      const mine = evs.filter((e) => e.item === "mine");
+      r.equal("one mine event", mine.length, 1);
+      const e = mine[0];
+      if (!e) return;
+      r.equal("on B", e.target, 1);
+      r.equal("credited to the dropper A", e.source, 0);
+      r.range("about 25 HP", e.lost, D.mine.hp * 0.6, D.mine.hp * 1.6);
+      r.equal("A's ledger: dealt", Math.abs(session.damage.stats(0).dealt - e.lost) < 1e-6, true);
+      r.equal("A's ledger: no self damage", session.damage.stats(0).selfDamage, 0);
+      r.equal("B's ledger: taken includes it", session.damage.stats(1).taken >= e.lost - 1e-6, true);
+
+      // A drives into a mine of its own after the grace
+      evs.length = 0;
+      place(1, 150, 6);
+      place(0, 200, 6);
+      session.hazards.spawn({ kind: "mine", owner: 0, ...spotOf(session, 30, 0) });
+      d.advance(D.hazards.ownerGraceS + 1);
+      const dealtBefore = session.damage.stats(0).dealt;
+      place(0, 27.8, 0);
+      d.advance(1);
+      const own = evs.filter((x) => x.item === "mine");
+      r.equal("one event on A", `${own.length}/${own[0]?.target}`, "1/0");
+      r.equal("source = target = A", own[0]?.source, 0);
+      r.equal("A's ledger: self damage = taken from it", Math.abs(session.damage.stats(0).selfDamage - (own[0]?.lost ?? -1)) < 1e-6, true);
+      r.equal("A's ledger: own mine is never dealt", session.damage.stats(0).dealt, dealtBefore);
+    });
+  });
+
+  // Spikes dropped by A: B's punctures are "spikes" events credited to A and add up to B's health drop.
+  await run("weapons:attribSpikes", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 200, 6);
+      place(1, -12, 0, "fwd", 20);
+      session.hazards.spawn({ kind: "spikes", owner: 0, ...spotOf(session, 0, 3.2) });
+      d.advance(2);
+      const onB = evs.filter((e) => e.target === 1);
+      r.equal("two punctured wheels, two events", onB.length, 2);
+      r.ok("kind spikes, item spikes, credited to the dropper", onB.every((e) => e.kind === "spikes" && e.item === "spikes" && e.source === 0));
+      r.range("they add up to the health drop", lostOf(onB), MAXHP - hp(d, 1) - 1e-6, MAXHP - hp(d, 1) + 1e-6);
+      r.equal("ledger: A dealt it", Math.abs(session.damage.stats(0).dealt - lostOf(onB)) < 1e-6, true);
+    });
+  });
+
+  // Ram plate: the victim's share is credited to the rammer; the rammer's kept share is a world crash. A plain crash: world.
+  await run("weapons:attribRam", async (r) => {
+    const crash = async (plate: boolean): Promise<{ onVictim: SeenDamage[]; onRammer: SeenDamage[]; victimLost: number; dealt: number }> =>
+      withScene(ctx, 2, ({ d, place, session }) => {
+        const evs = watchDamage(session);
+        place(0, 0, 0, "fwd", 28);
+        place(1, 22, 0);
+        d.advance(0.1);
+        if (plate) d.giveItemTo(0, "ramplate");
+        d.advance(2);
+        return {
+          onVictim: evs.filter((e) => e.target === 1),
+          onRammer: evs.filter((e) => e.target === 0),
+          victimLost: MAXHP - hp(d, 1),
+          dealt: session.damage.stats(0).dealt,
+        };
+      });
+    const ram = await crash(true);
+    const rammed = ram.onVictim.filter((e) => e.source === 0);
+    r.ok("the victim has ram-credited events", rammed.length >= 1, String(rammed.length), ">= 1");
+    r.ok("they are crashes of the ramplate", rammed.every((e) => e.kind === "crash" && e.item === "ramplate"));
+    r.ok("the rammer's own share is a world crash", ram.onRammer.length >= 1 && ram.onRammer.every((e) => e.source === -1 && e.kind === "crash"));
+    r.range("victim events add up to its health drop", lostOf(ram.onVictim), ram.victimLost - 1e-6, ram.victimLost + 1e-6);
+    r.equal("ledger: rammer dealt the credited part", Math.abs(ram.dealt - lostOf(rammed)) < 1e-6, true);
+    const plain = await crash(false);
+    r.ok("no plate: a plain crash is the world on both cars", plain.onVictim.length >= 1 && [...plain.onVictim, ...plain.onRammer].every((e) => e.source === -1 && e.kind === "crash"));
+    r.equal("no plate: nothing dealt", plain.dealt, 0);
+  });
+
+  // A crash into a dropped barrier is never credited to the dropper.
+  await run("weapons:attribBarrier", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(1, 0, 0);
+      d.advance(0.2);
+      session.deploy(session.racers[1]!, "barrier");
+      place(1, 200, 6);
+      place(0, -28, 0, "fwd", 38);
+      d.advance(2);
+      const onCrasher = evs.filter((e) => e.target === 0);
+      r.ok("the crasher took damage", onCrasher.length >= 1, String(onCrasher.length), ">= 1");
+      r.ok("all of it a world crash", onCrasher.every((e) => e.source === -1 && e.kind === "crash"));
+      r.equal("the dropper dealt nothing", session.damage.stats(1).dealt, 0);
+    });
+  });
+
+  // A Rear guard in the way (a Seeker from behind): the hit is absorbed (the event says how much), a nearly spent guard lets the rest through.
+  await run("weapons:attribShield", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 0, 0);
+      place(1, 60, 0);
+      d.advance(0.5);
+      d.giveItemTo(1, "rearguard");
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      const full = evs.filter((e) => e.target === 1);
+      r.equal("one event", full.length, 1);
+      r.range("the guard absorbed the Seeker", full[0]?.absorbed ?? -1, TUNING.damage.missileDamage - 0.01, TUNING.damage.missileDamage + 0.01);
+      r.equal("nothing lost", full[0]?.lost, 0);
+      r.range("ledger: blocked", session.damage.stats(0).blocked, TUNING.damage.missileDamage - 0.01, TUNING.damage.missileDamage + 0.01);
+      r.equal("ledger: nothing dealt", session.damage.stats(0).dealt, 0);
+      // a nearly spent guard (5 HP left): the rest of the next Seeker reaches the car
+      evs.length = 0;
+      session.racers[1]!.loadout.rear!.hp = 5;
+      d.giveItemTo(0, "missile");
+      d.advance(0.3);
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      const part = evs.filter((e) => e.target === 1);
+      r.equal("one event", part.length, 1);
+      r.range("absorbed what the guard had left", part[0]?.absorbed ?? -1, 4.99, 5.01);
+      r.range("lost the rest", part[0]?.lost ?? -1, TUNING.damage.missileDamage - 5 - 0.01, TUNING.damage.missileDamage - 5 + 0.01);
+    });
+  });
+
+  // The killing blow: wrecked on that event only; the shooter gets the KO and the victim a wreck.
+  await run("weapons:attribKill", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 0, 0);
+      place(1, 60, 0);
+      d.advance(0.5);
+      d.setCarHealth(1, 10);
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      const onVictim = evs.filter((e) => e.target === 1);
+      r.equal("one event", onVictim.length, 1);
+      r.equal("it is the killing blow", onVictim[0]?.wrecked, true);
+      r.range("lost = the 10 HP it had", onVictim[0]?.lost ?? -1, 9.999, 10.001);
+      const L = session.damage;
+      r.range("shooter dealt = victim taken", L.stats(0).dealt, L.stats(1).taken - 1e-6, L.stats(1).taken + 1e-6);
+      r.equal("one KO", L.stats(0).wrecks, 1);
+      r.equal("the victim was wrecked once", L.stats(1).wrecked, 1);
+      r.equal("byWeapon.missile = dealt", Math.abs((L.stats(0).byWeapon.missile ?? 0) - L.stats(0).dealt) < 1e-9, true);
+      // further hits on the wreck cost nothing and are not KOs
+      d.giveItemTo(0, "darts");
+      press(d, 0);
+      d.advance(1);
+      r.equal("still one KO", L.stats(0).wrecks, 1);
+      // an offline restart zeroes the ledger
+      session.restartRace();
+      r.equal("restart: the ledger is empty", JSON.stringify([L.stats(0), L.stats(1)]), JSON.stringify([L.stats(9), L.stats(9)]));
+    });
+  });
+
+  // Completeness: 8 bots fighting for 45 s with every item refilled. Per tick, each car's health drop equals the sum of its
+  // events (heals from respawns and repair kits aside), so no damage path is missed; the ledger balances; and a rerun is identical.
+  await run("weapons:damageCompleteness", async (r) => {
+    const items: ItemId[] = ["missile", "gatling", "darts", "hornet", "tailgunner", "mine", "spikes", "barrier", "ramplate", "rearguard"];
+    const once = async (): Promise<{ sig: string; ticks: number; bad: number; events: number; dealt: number; taken: number; self: number; world: number; wrecks: number; hits: number }> => {
+      const racers: RacerSpec[] = [];
+      for (let i = 0; i < 8; i++) racers.push({ name: `bot${i}`, control: "ai", carClass: CAR_CLASSES[i % CAR_CLASSES.length]!, ai: { difficulty: "hard" } });
+      const session = await RaceSession.create({
+        engine: ctx.engine,
+        map: getMap("test-oval")!,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary: ctx.wasmBinary,
+        racers,
+        gridSeed: 0,
+      });
+      try {
+        const d = session.debug;
+        d.reset({ laps: 5 });
+        const evs = watchDamage(session);
+        const prev = session.racers.map((c) => c.health);
+        let ticks = 0;
+        let bad = 0;
+        let seen = 0;
+        for (let t = 0; t < 45; t++) {
+          const snap = d.snapshot();
+          for (let i = 0; i < 8; i++) {
+            const slot = i % 2 === 0 ? "roof" : "rear";
+            if (snap.racers[i]!.loadout[slot] === null) d.giveItemTo(i, items[(i + t) % items.length]!);
+            if (snap.racers[i]!.loadout.front === null && t % 7 === 0) d.giveItemTo(i, "ramplate");
+          }
+          for (let k = 0; k < 60; k++) {
+            d.advance(DT);
+            ticks++;
+            const fresh = evs.slice(seen);
+            seen = evs.length;
+            for (let i = 0; i < 8; i++) {
+              const now = session.racers[i]!.health;
+              if (now <= prev[i]!) {
+                const lost = lostOf(fresh.filter((e) => e.target === i));
+                if (Math.abs(prev[i]! - now - lost) > 1e-6) bad++;
+              }
+              prev[i] = now;
+            }
+          }
+        }
+        let dealt = 0;
+        let taken = 0;
+        let self = 0;
+        let wrecks = 0;
+        let hits = 0;
+        for (let i = 0; i < 8; i++) {
+          const st = session.damage.stats(i);
+          dealt += st.dealt;
+          taken += st.taken;
+          self += st.selfDamage;
+          wrecks += st.wrecks;
+          hits += st.hits;
+        }
+        const world = lostOf(evs.filter((e) => e.target < 8 && e.source < 0));
+        const sig = JSON.stringify([evs.length, evs.map((e) => [e.target, e.source, e.item, Math.round(e.lost * 1e4)]).slice(-40), session.racers.map((_, i) => session.damage.stats(i))]);
+        return { sig, ticks, bad, events: evs.length, dealt, taken, self, world, wrecks, hits };
+      } finally {
+        session.dispose();
+      }
+    };
+    const a = await once();
+    r.ok("a fight happened (enough damage events)", a.events >= 20, String(a.events), ">= 20");
+    r.equal("every tick's health drop = the sum of its events", a.bad, 0);
+    r.ok("credited damage was dealt", a.dealt > 0 && a.hits > 0, `${a.dealt.toFixed(1)} / ${a.hits}`, "> 0");
+    r.range("sum dealt = sum taken - self - world", a.dealt, a.taken - a.self - a.world - 1e-6, a.taken - a.self - a.world + 1e-6);
+    const b = await once();
+    r.ok("a rerun gives identical events and stats", a.sig === b.sig, a.sig === b.sig ? "same" : "different", "same");
   });
 
   return results;

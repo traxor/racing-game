@@ -415,3 +415,22 @@ the speed cap are the pad's (`spec.boostForce`, `boostMaxSpeedKmh`, engine damag
 replaced Boost (a box rolled another rear item) simply stops. Roll row `boost: [0.6, 1.0]` (catch-up item), group `UTILITY_ITEMS`.
 HUD: icon, fuel bar on the rear mount, seconds left in its label, prompt "HOLD". Online: fuel travels in `ld` (rounded up), protocol v6.
 Checks: `unit: boost item fuel`, `weapons:boostHoldAndSave`, `ai:` boost burst in a pack race.
+
+## v15: hit attribution, damage numbers and stats (`docs/PLAN-v15-nametags-damage-numbers.md`)
+
+Every health loss is recorded once, in `CarHealth` (`vehicle/Damage.ts`): a pooled `DamageEvent { source, item?, lost,
+absorbed, kind, wrecked }`, drained per tick by `RaceSession.drainDamage()` into the `DamageLedger` (`race/DamageLedger.ts`),
+the HUD numbers and the online `dmg` events. Who is credited:
+
+- Seeker / Tail-gunner / Hornet / Darts: the shooter (`detonate`'s `BlastSpec.source`, default the owner).
+- Mine: the car that dropped it (even long after), not the struck car `detonate` gets as "owner". Your own mine after
+  the owner grace: source = target, counted as damage taken (`selfDamage`), never dealt.
+- Gatling: the firing car. Ram plate: the rammer (the share it keeps is a plain crash on itself). Spikes: the dropper.
+- Crashes, Barrier crashes, deep water: the world (`-1`). Drowning (ice holes) produces no event and no credit.
+- Oil, Flares, Boost, Rear guard: no damage.
+
+Ledger rules: dealt only racer -> other racer (dummies ignored), KO = the credited hit that wrecked the car, nothing
+counts after a racer's own finish, repairs subtract nothing. Results: `Standing.stats`, `RaceResult.myStats` /
+`mostDamage`; live: `RaceSession.liveDamage(racer)` (online from the snapshot `stats`, once a second). Damage taken is
+never replicated during a race. Online (protocol v8): a `dmg` event goes only to the attacker and the victim;
+bullet / crash / water events are summed per snapshot (`server/dmgEvents.ts`).

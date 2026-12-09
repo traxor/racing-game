@@ -3,6 +3,7 @@
 // Two layers: the HP pool (wreck at 0) and per-part damage (DAMAGE_PARTS) that the same hits spread over the
 // zones they struck; the parts drive the handling (handlingMods) and the HUD diagram. A destroyed engine also wrecks.
 import { TUNING } from "../config/tuning";
+import type { ItemId } from "../types";
 import type { HealthState } from "./CarState";
 import type { IceHoleQuery, IceHoles } from "../race/IceHoles";
 
@@ -275,6 +276,28 @@ export interface HitSpec {
   partGain: number;
   /** A hit from below (hard landing): no shield sector applies, the four wheels share it. */
   below?: boolean;
+  /** Index of the car credited with the hit (-1 / undefined = the world: crashes, debug). */
+  source?: number;
+  /** The weapon that caused it (the per-weapon stats; HitKind lumps several weapons together). */
+  item?: ItemId;
+}
+
+/** What one `applyHit` did: `lost` = health actually removed (armour and the clamp at 0 applied), `absorbed` = what the shields took. */
+export interface HitResult {
+  lost: number;
+  absorbed: number;
+}
+
+/** One health loss of a car, with who caused it (CarHealth.damageEvents; the session's ledger and presentation read them). */
+export interface DamageEvent {
+  /** Credited car index, -1 = the world (crashes, deep water, barriers). May equal the target (own mine). */
+  source: number;
+  item?: ItemId;
+  lost: number;
+  absorbed: number;
+  kind: HitKind | "spikes" | "water";
+  /** This event took the car to a wreck (0 HP or a destroyed engine). */
+  wrecked: boolean;
 }
 
 export class CarHealth implements RampGraceState {
@@ -313,6 +336,12 @@ export class CarHealth implements RampGraceState {
   /** Damage per part (DAMAGE_PARTS order), 0..PART_MAX. */
   readonly parts: number[] = new Array<number>(PART_COUNT).fill(0);
   private readonly wTmp: number[] = new Array<number>(PART_COUNT).fill(0);
+  /**
+   * Health losses since the last drain (sim only). Entries are pooled and reused: no allocation per hit, and an entry
+   * is only valid until the next loss is recorded after a drain.
+   */
+  readonly damageEvents: DamageEvent[] = [];
+  private readonly damagePool: DamageEvent[] = [];
 
   constructor(spec: HealthSpec = { maxHealth: TUNING.damage.maxHealth, armor: 1, partResist: 1 }, grace: RampGraceSpec = TUNING.car.air) {
     this.grace = grace;
@@ -371,6 +400,7 @@ export class CarHealth implements RampGraceState {
     this.crashHp = 0;
     this.crashTicks = 0;
     this.peakDv = 0;
+    this.damageEvents.length = 0;
     this.clearRampGrace();
     this.repairAll();
   }
@@ -417,32 +447,77 @@ export class CarHealth implements RampGraceState {
     }
   }
 
+  /** Health 0 or a destroyed engine: the car is (or is about to be) wrecked. */
+  private wreckPending(): boolean {
+    return this.wrecked || this.health <= 0 || this.parts[PART_ENGINE]! >= PART_MAX;
+  }
+
+  /** The one place a health loss is recorded (pushed when something was lost or absorbed). */
+  private record(source: number, item: ItemId | undefined, kind: DamageEvent["kind"], lost: number, absorbed: number, wrecked: boolean): void {
+    if (lost + absorbed <= 0) return;
+    const n = this.damageEvents.length;
+    let e = this.damagePool[n];
+    if (e === undefined) {
+      e = { source: -1, lost: 0, absorbed: 0, kind: "crash", wrecked: false };
+      this.damagePool.push(e);
+    }
+    e.source = source;
+    e.item = item;
+    e.lost = lost;
+    e.absorbed = absorbed;
+    e.kind = kind;
+    e.wrecked = wrecked;
+    this.damageEvents.push(e);
+  }
+
+  /** Hands the recorded losses to `out` (replacing its contents) and clears them. The entries are shared: read them before the next tick. */
+  drainDamageEvents(out: DamageEvent[]): void {
+    out.length = 0;
+    for (const e of this.damageEvents) out.push(e);
+    this.damageEvents.length = 0;
+  }
+
   /**
    * A hit of `hp` from `angleDeg` (car frame, see hitWeights), or from below: costs the HP pool and the parts struck.
-   * `gain` = TUNING.damage.parts.hitGain (crashes) or missileGain.
+   * `gain` = TUNING.damage.parts.hitGain (crashes) or missileGain. Returns the health removed (not recorded: see applyHit).
    */
-  hit(hp: number, angleDeg: number, below: boolean, gain: number): void {
-    if (this.wrecked || hp <= 0) return;
+  hit(hp: number, angleDeg: number, below: boolean, gain: number): number {
+    if (this.wrecked || hp <= 0) return 0;
     const w = below ? belowWeights(this.wTmp) : hitWeights(angleDeg, this.wTmp);
     this.damageParts(hp, w, gain * this.partResist);
-    this.damage(hp);
+    return this.damage(hp);
   }
 
   /**
    * The one hit entry point: shields intercept first (by sector, not for hits from below), what is left costs the HP
-   * pool and the parts struck. Returns the hit points that got through the shields.
+   * pool and the parts struck. Returns what the hit cost and what the shields took, and records a damage event.
    */
-  applyHit(h: HitSpec): number {
+  applyHit(h: HitSpec): HitResult {
     let hp = h.hp;
-    if (!h.below && this.absorb !== null) hp = this.absorb(h.fromAngleDeg, hp);
-    this.hit(hp, h.fromAngleDeg, h.below === true, h.partGain);
-    return hp;
+    let absorbed = 0;
+    if (!h.below && this.absorb !== null) {
+      hp = this.absorb(h.fromAngleDeg, hp);
+      absorbed = Math.max(0, h.hp - hp);
+    }
+    const was = this.wreckPending();
+    const lost = this.hit(hp, h.fromAngleDeg, h.below === true, h.partGain);
+    this.record(h.source ?? -1, h.item, h.kind, lost, absorbed, !was && this.wreckPending());
+    return { lost, absorbed };
   }
 
-  /** Subtracts hit points times armor (clamped at 0); a wrecked car takes no more damage. */
-  damage(hp: number): void {
-    if (this.wrecked || hp <= 0) return;
-    this.health = Math.max(0, this.health - hp * this.armor);
+  /** Subtracts hit points times armor (clamped at 0); a wrecked car takes no more damage. Returns the health removed. */
+  damage(hp: number): number {
+    if (this.wrecked || hp <= 0) return 0;
+    const before = this.health;
+    this.health = Math.max(0, before - hp * this.armor);
+    return before - this.health;
+  }
+
+  /** A spike puncture's health loss (the wheel's part damage is the caller's), recorded as a "spikes" event. */
+  puncture(hp: number, source = -1): void {
+    const was = this.wreckPending();
+    const lost = this.damage(hp);
+    this.record(source, "spikes", "spikes", lost, 0, !was && this.wreckPending());
   }
 
   /**
@@ -530,8 +605,10 @@ export class CarHealth implements RampGraceState {
   water(depth: number, dt: number): void {
     const W = TUNING.damage.water;
     if (depth > W.damageDepth && !this.wrecked) {
-      this.damage(W.damagePerSecond * dt);
+      const was = this.wreckPending();
+      const lost = this.damage(W.damagePerSecond * dt);
       this.setPart(PART_ENGINE, this.parts[PART_ENGINE]! + TUNING.damage.parts.waterEnginePerSecond * this.partResist * dt);
+      this.record(-1, undefined, "water", lost, 0, !was && this.wreckPending());
     }
   }
 

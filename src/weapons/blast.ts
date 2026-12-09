@@ -6,6 +6,7 @@ import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { HitKind } from "../vehicle/Damage";
+import type { ItemId } from "../types";
 import type { IceBlastKind } from "../race/IceHoles";
 
 const UP = Vector3.Up();
@@ -25,6 +26,10 @@ export interface BlastSpec {
   fxScale: number;
   /** What this blast does to ice (a hole of TUNING.ice.holes.radius[ice], race/IceHoles.ts); undefined = it never breaks ice. */
   ice?: IceBlastKind;
+  /** Car index credited with the direct hit (damage stats); default the index of the `owner` argument of detonate() (the mine passes its dropper). */
+  source?: number;
+  /** The weapon, for the per-weapon damage stats. */
+  item?: ItemId;
   /** Car index credited with the hole; default the `owner` argument of detonate() (the mine passes its dropper). */
   iceOwner?: number;
 }
@@ -85,7 +90,7 @@ export function detonate(ctx: GameContext, owner: Car, at: Vector3, flying: Vect
     const up = B.upFraction;
     const dirI = DIR_I.copyFrom(away).scaleInPlace(Math.sqrt(1 - up * up)).addInPlace(UP_SCALED.copyFrom(UP).scaleInPlace(up));
     if (car === struck) {
-      car.onHit(dirI.scale(B.impulse), at, B.hit, B.spin ?? 0); // one per explosion; the hit may keep the vector
+      car.onHit(dirI.scale(B.impulse), at, B.hit, B.spin ?? 0, B.source ?? ctx.cars.indexOf(owner), B.item); // one per explosion; the hit may keep the vector
     } else {
       const d = Vector3.Distance(car.position, at);
       if (d < B.radius) {

@@ -219,6 +219,51 @@ kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; backgroun
 .stand-you td { background: rgba(255, 90, 43, 0.16); color: #fff; }
 .stand-you td:first-child { box-shadow: inset 0.25em 0 0 var(--accent); }
 .stand-dnf td { opacity: 0.5; }
+.badge--dmg { color: var(--accent2); margin: 0 0 0 0.7em; font-size: 0.6em; }
+.result-damage { margin: -0.6em 0 1.2em; font-size: 0.85em; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.ko-sup { display: none; }
+@media (max-width: 700px) { .standings .col-ko { display: none; } .standings .ko-sup { display: inline; margin-left: 0.15em; font-size: 0.7em; color: var(--accent2); } }
+html[data-form-factor="phone"] .standings .col-ko { display: none; }
+html[data-form-factor="phone"] .standings .ko-sup { display: inline; margin-left: 0.15em; font-size: 0.7em; color: var(--accent2); }
+
+/* Tab scoreboard (ui/hud/Scoreboard.ts): a DOM overlay over the race, sharing the results table's classes */
+.scoreboard {
+  --ink: #eef3fb; --ink-dim: #93a2b8; --line: rgba(255, 255, 255, 0.1); --accent: #ff5a2b; --accent2: #ffb224; --ok: #5be28b;
+  position: fixed; left: 50%; top: 11%; transform: translateX(-50%); z-index: 6; pointer-events: none; user-select: none;
+  max-width: 96vw; max-height: 82vh; overflow: hidden; color: var(--ink); -webkit-font-smoothing: antialiased;
+  font: 600 clamp(12px, 1.3vmin + 4px, 26px) / 1.3 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.scoreboard[hidden] { display: none; }
+.scoreboard *, .scoreboard *::before, .scoreboard *::after { box-sizing: border-box; }
+.scoreboard-panel { padding: 0.5em 0.9em 0.3em; border-radius: 0.6em; background: rgba(8, 13, 22, 0.66); border: 1px solid var(--line);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); box-shadow: 0 0.4em 2em rgba(0, 0, 0, 0.45); }
+.scoreboard .standings { margin-bottom: 0.4em; min-width: 34em; }
+.scoreboard .standings td, .scoreboard .standings th { padding: 0.3em 0.7em; white-space: nowrap; }
+.scoreboard .stand-view td { background: rgba(56, 209, 255, 0.14); }
+.scoreboard .stand-view td:first-child { box-shadow: inset 0.25em 0 0 #38d1ff; }
+.scoreboard .sb-wrecked td { opacity: 0.55; }
+.sb-driver { display: flex; align-items: center; gap: 0.55em; }
+.sb-dot { width: 0.8em; height: 0.8em; border-radius: 0.2em; border: 1px solid rgba(255, 255, 255, 0.55); flex: none; }
+.sb-name { overflow: hidden; text-overflow: ellipsis; max-width: 12em; }
+.sb-ping { display: inline-flex; align-items: flex-end; gap: 0.5em; }
+.sb-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 1em; }
+.sb-bars i { display: block; width: 0.25em; background: rgba(255, 255, 255, 0.18); border-radius: 1px; }
+.sb-bars i:nth-child(1) { height: 25%; } .sb-bars i:nth-child(2) { height: 50%; } .sb-bars i:nth-child(3) { height: 75%; } .sb-bars i:nth-child(4) { height: 100%; }
+.sb-tier-4 .sb-bars i.on { background: #5be28b; } .sb-tier-3 .sb-bars i.on { background: #ffd23f; }
+.sb-tier-2 .sb-bars i.on { background: #ff9a2e; } .sb-tier-1 .sb-bars i.on { background: #ff4d4d; }
+.sb-tier-bot, .sb-tier-left, .sb-tier-unknown { color: var(--ink-dim); font-weight: 600; }
+.sb-tier-bot .sb-bars, .sb-tier-left .sb-bars, .sb-tier-unknown .sb-bars { display: none; }
+.sb-ms { min-width: 4.2em; text-align: right; }
+.sb-no-ping .col-ping { display: none; }
+@media (max-width: 700px) { .scoreboard .col-best { display: none; } .scoreboard .standings { min-width: 0; } }
+html[data-form-factor="phone"] .scoreboard { top: 4%; font-size: clamp(11px, 2.6vmin, 16px); }
+html[data-form-factor="phone"] .scoreboard .col-best { display: none; }
+html[data-form-factor="phone"] .scoreboard .standings { min-width: 0; }
+html[data-form-factor="phone"] .scoreboard .standings td, html[data-form-factor="phone"] .scoreboard .standings th { padding: 0.2em 0.5em; }
+html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
+/* lobby list: the server-measured ping */
+.player-ping { font-size: 0.8em; font-variant-numeric: tabular-nums; color: var(--ink-dim); }
+.player-ping--good { color: #5be28b; } .player-ping--ok { color: #ffd23f; } .player-ping--poor { color: #ff9a2e; } .player-ping--bad { color: #ff4d4d; }
 
 /* loading */
 .loading-map { font-size: 2.2em; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.06em; }

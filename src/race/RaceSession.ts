@@ -21,6 +21,8 @@ import { CAR_PROBE_SETTINGS, GRAPHICS_RANGES } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { RaceResult, Standing } from "../app/AppState";
+import { DamageLedger, roundedStats } from "./DamageLedger";
+import type { RacerDamageStats } from "./DamageLedger";
 import { TUNING } from "../config/tuning";
 import { initPhysics, stepPhysics } from "../core/Physics";
 import { LOAD_SLICE_MS, MENU_SLICE_MS, SliceCancelled, Slicer, runSliced, runSync, yieldToMain } from "../core/slicing";
@@ -54,13 +56,15 @@ import { NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
 import type { DebugApi, DeployKind, GameContext, InputState, RacerSpec, ResetOptions, Spot } from "../types";
 import { Hud } from "../ui/hud/Hud";
+import { buildScoreboardRows } from "../ui/hud/scoreboardModel";
+import type { ScoreboardRow } from "../ui/hud/scoreboardModel";
 import { loadHudIcons } from "../ui/hud/iconCache";
 import { TouchSlotFeeder } from "../ui/hud/touchSlots";
 import type { HudOptions } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
 import type { ShieldEvent } from "../vehicle/Car";
 import { CarCamera } from "../vehicle/CarCamera";
-import type { CarEnvironment } from "../vehicle/Damage";
+import type { CarEnvironment, DamageEvent } from "../vehicle/Damage";
 import type { Weapon } from "../weapons/Weapon";
 import { CheckpointGates } from "./CheckpointGates";
 import { autopilotInput } from "./Autopilot";
@@ -85,7 +89,7 @@ import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
 import type { RaceCarState } from "./RaceManager";
-import type { NetCar, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
+import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource } from "../net/replica";
 import { TELEPORT_DISTANCE, blendCar, blendClock, blendHazards, blendProjectiles, bracketSnapshots } from "../net/Interpolator";
 import { homingOn, incomingSide, isHoming } from "../weapons/flares";
@@ -105,6 +109,8 @@ import {
   CAR_FLAG_STUCK,
   CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
+  dmgKindCode,
+  dmgKindFromCode,
   encodeLoadout,
   encodeShieldLeft,
   round,
@@ -268,6 +274,9 @@ export class RaceSession implements GameContext {
   private boostPads: BoostPad[] = [];
   private repairKits: RepairKit[] = [];
   private raceManager!: RaceManager;
+  private ledger!: DamageLedger;
+  /** Per car: was it wrecked after the last tick (a new wreck of any cause feeds the ledger once). */
+  private wreckSeen: boolean[] = [];
   private bodyToCar = new Map<PhysicsBody, Car>();
   private readonly clock = new RaceClock();
   private result: RaceResult | null = null;
@@ -295,6 +304,13 @@ export class RaceSession implements GameContext {
   /** Net: events since the last captureNet(), weapon ids, the inputs the last tick ran with. */
   private netEvents: NetEvent[] = [];
   private readonly shieldTmp: ShieldEvent[] = [];
+  private readonly damageTmp: DamageEvent[] = [];
+  /**
+   * Presentation hook, called for every health loss of every car after the ledger has it (browser HUD numbers and the
+   * online `dmg` events attach here in later work packages). `target` is the car index; `ev` is a shared entry: read it
+   * at once. Never feeds back into the sim.
+   */
+  onDamageEvent: ((target: number, ev: Readonly<DamageEvent>) => void) | null = null;
   private weaponIds = new Map<Weapon, number>();
   /** Gatling rounds that struck something since the last snapshot (batched into one `bulletHit` event, capped). */
   private bulletHits: [number, number, number, 0 | 1][] = [];
@@ -489,6 +505,12 @@ export class RaceSession implements GameContext {
         this.carColors.push(c);
       });
     for (const c of this.cars) this.bodyToCar.set(c.body, c);
+    this.cars.forEach((c, i) => {
+      c.index = i;
+      if ((i < this.racers.length) !== (c.role === "racer")) throw new Error("racers must come first in cars (damage ledger)");
+    });
+    this.ledger = new DamageLedger(this.racers.length, (i) => this.raceManager.finishTime(this.racers[i]!) !== null);
+    this.wreckSeen = this.cars.map(() => false);
     this.hazardCars = this.cars.map((c, i) => ({
       index: i,
       wrecked: false,
@@ -1308,6 +1330,95 @@ export class RaceSession implements GameContext {
       }
     }
   }
+  /** Feeds this tick's health losses (and new wrecks) into the damage ledger, then hands each to the presentation hook. */
+  private drainDamage(): void {
+    for (let i = 0; i < this.cars.length; i++) {
+      const car = this.cars[i]!;
+      car.drainDamageEvents(this.damageTmp);
+      for (const e of this.damageTmp) {
+        this.ledger.record(i, e);
+        this.onDamageEvent?.(i, e);
+        // headless = the authoritative server / sim: the `dmg` net event (the server filters it per slot, server/dmgEvents.ts)
+        if (this.headless) {
+          this.netEvents.push({ type: "dmg", tick: this.tickCount, car: i, src: e.source, hp: e.lost, ab: e.absorbed, k: dmgKindCode(e.kind), ...(e.wrecked ? { w: 1 as const } : {}) });
+        } else {
+          this.showDamageNumber(i, e.source, e.lost, e.absorbed, e.kind, e.wrecked);
+        }
+      }
+      const wrecked = car.wrecked;
+      if (wrecked && !this.wreckSeen[i]) this.ledger.noteWreck(i);
+      this.wreckSeen[i] = wrecked;
+    }
+  }
+  /** The racer the local input drives (offline: the "local" spec; online: this client's racer), -1 when none. */
+  private localRacer(): number {
+    return this.replica ? this.replica.myIndex : this.specs.findIndex((sp) => sp.control === "local");
+  }
+  /** Floating damage numbers (offline from the drain, online from `dmg` events): dealt = my weapon on another car, taken = my car lost HP. */
+  private showDamageNumber(target: number, src: number, lost: number, absorbed: number, kind: NetDmgKind, wrecked: boolean): void {
+    const hud = this.hud;
+    if (!hud) return;
+    const local = this.localRacer();
+    if (local < 0) return;
+    const car = this.cars[target];
+    if (!car) return;
+    if (target === local) hud.damageNumber({ side: "taken", target: car, lost, absorbed, kind, wrecked });
+    else if (src === local) hud.damageNumber({ side: "dealt", target: car, lost, absorbed, kind, wrecked });
+  }
+  /** Live damage board numbers of `racer` (rounded dealt, wrecks): the ledger offline, the server's `stats` online. */
+  liveDamage(racer: number): { dealt: number; wrecks: number } {
+    if (this.replica) return this.replica.liveDamage?.(racer) ?? { dealt: 0, wrecks: 0 };
+    const s = this.ledger.stats(racer);
+    return { dealt: Math.round(s.dealt), wrecks: s.wrecks };
+  }
+  /** Who hurt whom this race (the authoritative session only: replicas never fill it). */
+  get damage(): DamageLedger {
+    return this.ledger;
+  }
+  /**
+   * The standings right now (the racers only, no parked dummies) as the Tab scoreboard shows them: the same code as the
+   * results, so it works on a replica too (the replicated race states carry the lap times and finish times).
+   * `order` = the racer index of each row.
+   */
+  liveStandings(): { standings: Standing[]; order: number[] } {
+    const { standings, order } = this.buildStandings(this.viewCar ?? this.racers[0]!);
+    const n = this.specs.length;
+    const keep: number[] = [];
+    order.forEach((car, row) => {
+      if (car < n) keep.push(row);
+    });
+    return {
+      standings: keep.map((row, i) => ({ ...standings[row]!, position: i + 1 })),
+      order: keep.map((row) => order[row]!),
+    };
+  }
+  /** The server-measured latency code of `racer` (ms >= 0, -1 bot, -2 left, -3 unknown); null offline (no ping column). */
+  liveLatency(racer: number): number | null {
+    return this.replica?.liveLatency ? this.replica.liveLatency(racer) : null;
+  }
+  /** The Tab scoreboard's rows right now (browser overlay; ui/hud/scoreboardModel.ts). */
+  scoreboardRows(): ScoreboardRow[] {
+    const { standings, order } = this.liveStandings();
+    const online = !!this.replica?.liveLatency;
+    if (this.cssColors.length !== this.carColors.length)
+      this.cssColors = this.carColors.map((c) => c.toGammaSpace().toHexString());
+    return buildScoreboardRows({
+      standings,
+      order,
+      totalLaps: this.totalLaps,
+      damage: (r) => this.liveDamage(r),
+      latency: online ? (r) => this.liveLatency(r) ?? -3 : null,
+      youRacer: this.localRacer(),
+      viewRacer: this.viewCar ? this.cars.indexOf(this.viewCar) : -1,
+      colors: this.cssColors,
+      wrecked: (r) => this.cars[r]?.wrecked ?? false,
+    });
+  }
+  private cssColors: string[] = [];
+  /** The scoreboard is open: the nametags and damage numbers hide under it. */
+  setScoreboardOpen(open: boolean): void {
+    this.hud?.setScoreboardOpen(open);
+  }
   /** The flash on a hit shield, or the debris burst when it breaks / falls off (presentation; also played on replicas from the events). */
   private shieldFx(car: Car, slot: "front" | "rear", broke: boolean): void {
     car.flashShield(slot);
@@ -1433,6 +1544,7 @@ export class RaceSession implements GameContext {
     this.stepHazards(dt);
     this.stepIce();
     this.drainShields();
+    this.drainDamage();
     for (const car of this.cars) if (car.wreckOver(dt)) this.respawnWrecked(car);
     this.clock.advance(dt);
     if (phase !== "countdown") this.raceManager.update(dt);
@@ -1481,7 +1593,7 @@ export class RaceSession implements GameContext {
     for (const e of events) {
       const car = this.cars[e.car]!;
       if (e.type === "puncture") {
-        car.puncture(e.wheel, S.wheelDamage, S.hpPerWheel);
+        car.puncture(e.wheel, S.wheelDamage, S.hpPerWheel, e.owner);
         this.netEvents.push({ type: "puncture", tick: this.tickCount, car: e.car, wheel: e.wheel });
         const c = car.wheelContact(e.wheel);
         this.particles?.punctureBurst(new Vector3(c.x, c.y + 0.1, c.z));
@@ -1690,8 +1802,11 @@ export class RaceSession implements GameContext {
     return !!c && !c.retired && (c.spec.control === "ai" || c.spec.control === "autopilot");
   }
 
-  /** The result from `ref`'s point of view (its lap times and position; its standing has isPlayer). */
-  private buildResult(ref: Car): RaceResult {
+  /**
+   * The standings from `ref`'s point of view (its row has isPlayer): finished cars by finish time, then the rest by
+   * progress, with the damage stats. `order` = the car index of each row (the ledger's key).
+   */
+  private buildStandings(ref: Car): { standings: Standing[]; order: number[] } {
     const rm = this.raceManager;
     const entries = this.cars.map((car, i) => {
       const laps = rm.lapTimes(car);
@@ -1717,6 +1832,7 @@ export class RaceSession implements GameContext {
       if (finished) gap = i === 0 || winnerTime === null ? "" : `+${(e.finishTime! - winnerTime).toFixed(3)}`;
       // still racing when the humans finished (bots): show where they were rather than DNF
       else if (this.isRacingBot(e.index)) gap = `Lap ${Math.min(this.totalLaps, Math.max(0, Math.floor(e.progress)) + 1)}/${this.totalLaps}`;
+      const st = roundedStats(this.ledger.stats(e.index));
       return {
         name: e.name,
         isPlayer: e.car === ref && (this.specs[this.racers.indexOf(ref)]?.control === "local" || this.viewCar === null),
@@ -1726,8 +1842,16 @@ export class RaceSession implements GameContext {
         bestLap: e.bestLap,
         lapsCompleted: rm.lap(e.car),
         gap,
+        stats: { dealt: st.dealt, wrecks: st.wrecks, taken: st.taken, hits: st.hits },
       };
     });
+    return { standings, order: entries.map((e) => e.index) };
+  }
+
+  /** The result from `ref`'s point of view (its lap times and position; its standing has isPlayer). */
+  private buildResult(ref: Car): RaceResult {
+    const rm = this.raceManager;
+    const { standings, order } = this.buildStandings(ref);
     const lapTimes = [...rm.lapTimes(ref)];
     return {
       mapId: this.map.id,
@@ -1737,7 +1861,23 @@ export class RaceSession implements GameContext {
       bestLap: lapTimes.length ? Math.min(...lapTimes) : this.clock.raceTime,
       position: standings.find((x) => x.isPlayer)?.position ?? standings.findIndex((x) => x.name === ref.name) + 1,
       standings,
+      myStats: roundedStats(this.ledger.stats(this.racers.indexOf(ref))),
+      mostDamage: this.mostDamage(order),
     };
+  }
+
+  /** The standings row (ties go to the higher position) of the racer who dealt the most damage; undefined if nobody dealt any. */
+  private mostDamage(order: readonly number[]): number | undefined {
+    let best: number | undefined;
+    let bestDealt = 0;
+    order.forEach((car, row) => {
+      const d = this.ledger.stats(car).dealt;
+      if (d > bestDealt) {
+        bestDealt = d;
+        best = row;
+      }
+    });
+    return best;
   }
 
   /**
@@ -1775,6 +1915,8 @@ export class RaceSession implements GameContext {
         isPlayer: car === this.viewCar,
         color: css(this.carColors[i]!),
       })),
+      raceInfo: this.raceManager,
+      buildings: this.track.obstacles.filter((o) => o.kind === "building"),
     };
   }
 
@@ -2320,6 +2462,11 @@ export class RaceSession implements GameContext {
         if (car) this.shieldFx(car, e.slot, e.type === "shieldBreak");
         continue;
       }
+      if (e.type === "dmg") {
+        const kind = dmgKindFromCode(e.k);
+        if (kind && this.cars[e.car]) this.showDamageNumber(e.car, e.src, e.hp, e.ab, kind, e.w === 1);
+        continue;
+      }
       if (e.type === "bulletHit") {
         for (const h of e.h) {
           this.tmpHit.set(h[0], h[1], h[2]);
@@ -2656,6 +2803,8 @@ export class RaceSession implements GameContext {
     this.totalLaps = opts.laps ?? this.laps;
     this.raceManager.setTotalLaps(this.totalLaps);
     this.raceManager.reset();
+    this.ledger.reset();
+    this.wreckSeen.fill(false);
     this.clock.reset(opts.countdown ? TUNING.race.countdownSeconds : 0);
     this.result = null;
     this.chase?.snap();
@@ -2677,6 +2826,19 @@ export class RaceSession implements GameContext {
       get racers() {
         return s.racers;
       },
+      damageNumberTest: (spec) => {
+        const target = spec.side === "taken" ? s.viewCar : s.cars[spec.car ?? 1];
+        if (!s.hud || !target) return;
+        s.hud.damageNumber({
+          side: spec.side ?? "dealt",
+          target,
+          lost: spec.lost ?? 20,
+          absorbed: spec.absorbed ?? 0,
+          kind: spec.kind ?? "missile",
+          wrecked: spec.wrecked ?? false,
+        });
+      },
+      damageStats: () => s.racers.map((_, i) => structuredClone(s.ledger.stats(i)) as RacerDamageStats),
       get pickups() {
         return s.pickups;
       },

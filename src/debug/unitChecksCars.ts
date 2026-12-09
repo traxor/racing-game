@@ -85,7 +85,9 @@ function knockSlide(r: UnitRecorder): void {
 }
 
 function carHealth(r: UnitRecorder): void {
-  const hit = (h: CarHealth): void => h.hit(10, 0, false, 1);
+  const hit = (h: CarHealth): void => {
+    h.hit(10, 0, false, 1);
+  };
   const plain = new CarHealth();
   hit(plain);
   const armored = new CarHealth({ maxHealth: 100, armor: 0.5, partResist: 1 });

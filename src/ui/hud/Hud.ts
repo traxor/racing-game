@@ -24,6 +24,11 @@ import { hudIcon, mountIcon } from "./iconCache";
 import { aimBackPrompt, promptFor, resetPrompt } from "./itemPrompt";
 import type { Mount, Prompt } from "./itemPrompt";
 import { Minimap } from "./Minimap";
+import { DamageNumbers } from "./DamageNumbers";
+import type { DamageNumberInput } from "./DamageNumbers";
+import { Nametags } from "./Nametags";
+import type { TagRaceInfo } from "./Nametags";
+import { nametagsVisible } from "./nametagMode";
 import { TOUCH, touchPoses } from "./hudLayout";
 import { effectiveMinimapMode, minimapSetting } from "./minimapMode";
 import type { Pose, PoseKey } from "./hudLayout";
@@ -33,7 +38,7 @@ import { ITEM_COLOR, ITEM_NAMES, heatColor, shieldFrac, slotNum, slotView } from
 import type { SlotViewCtx } from "./slotView";
 import type { HazardMark } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import type { Checkpoint } from "../../track/TrackLayout";
+import type { Checkpoint, SolidObstacle } from "../../track/TrackLayout";
 import type { RacePhase, Spot } from "../../types";
 import { isShield, itemMeta } from "../../weapons/loadout";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
@@ -135,6 +140,10 @@ export interface HudOptions {
   pickups: readonly { readonly position: Vector3; readonly active: boolean }[];
   /** Live cars; the player is drawn as a heading arrow, the rest as dots in `color` (CSS colour). */
   cars: readonly { readonly car: Car; readonly color: string; readonly isPlayer: boolean }[];
+  /** Race position / finished state per car, for the nametags (the RaceManager). Omitted: no nametags. */
+  raceInfo?: TagRaceInfo;
+  /** City buildings (box colliders) that hide a nametag behind them. */
+  buildings?: readonly SolidObstacle[];
 }
 
 const H_ALIGN = {
@@ -252,6 +261,13 @@ export class Hud {
   private readonly posSuffix: TextBlock;
   private readonly posOf: TextBlock;
   private readonly fpsText: TextBlock;
+  /** Nametags over the other cars (null without race info). */
+  private readonly nametags: Nametags | null;
+  /** Floating damage numbers over the struck car / your own (fed by `damageNumber`). */
+  private readonly damageNumbers: DamageNumbers;
+  /** The Tab scoreboard is open (nametags and damage numbers are hidden meanwhile). */
+  private scoreboardOpen = false;
+  private lastTagMs = 0;
   private readonly slot: Rectangle;
   private readonly slotLabel: TextBlock;
   private readonly roofImage: Image;
@@ -1059,7 +1075,22 @@ export class Hud {
     this.safe = opts.safeArea ?? measureSafeAreaHud();
     this.fixedSafe = opts.safeArea !== undefined;
     if (typeof window !== "undefined") window.addEventListener("resize", this.onResize);
+    this.nametags = opts.raceInfo ? new Nametags(adt, scene, opts.cars, opts.raceInfo, opts.buildings) : null;
+    this.damageNumbers = new DamageNumbers(adt, scene, opts.cars);
     this.setLayout(opts.layout ?? "desktop", this.safe);
+  }
+
+  /** A floating damage number: `dealt` over the struck car, `taken` over yours (ui/hud/DamageNumbers.ts, the setting filters). */
+  damageNumber(input: DamageNumberInput): void {
+    this.damageNumbers.spawn(input);
+  }
+
+  /** The Tab scoreboard is open: the nametags and floating damage numbers hide (they would show through its translucent panel). */
+  setScoreboardOpen(open: boolean): void {
+    if (open === this.scoreboardOpen) return;
+    this.scoreboardOpen = open;
+    if (open) this.nametags?.hide();
+    this.damageNumbers.setHidden(open);
   }
 
   /** Current layout. */
@@ -1079,6 +1110,8 @@ export class Hud {
     this.lastMinimapSetting = minimapSetting();
     const mode = effectiveMinimapMode(this.lastMinimapSetting, touch);
     this.minimap.setMode(mode);
+    this.nametags?.setScale(touch ? TUNING.hud.nametags.touchScale : 1);
+    this.damageNumbers.setScale(touch ? TUNING.hud.damageNumbers.touchScale : 1);
     this.healthText.fontSize = touch ? TOUCH.healthTextSize : 24;
     this.healthText.heightInPixels = touch ? Math.ceil(TOUCH.healthTextSize * 1.25) : 30;
     if (touch) {
@@ -1191,6 +1224,14 @@ export class Hud {
     this.updateWarnings(s);
     if (minimapSetting() !== this.lastMinimapSetting) this.setLayout(this.layoutMode);
     this.minimap.update(s.nextCheckpoint, s.missedCheckpoint, s.hazards);
+    const nowMs = performance.now();
+    const tagDt = Math.min(0.1, (nowMs - this.lastTagMs) / 1000);
+    this.lastTagMs = nowMs;
+    if (this.nametags) {
+      if (nametagsVisible() && !this.scoreboardOpen) this.nametags.update(tagDt);
+      else this.nametags.hide();
+    }
+    this.damageNumbers.update(tagDt);
 
     const fpsOn = fpsVisible() && this.layoutMode === "desktop";
     if (fpsOn !== this.fpsShown) {

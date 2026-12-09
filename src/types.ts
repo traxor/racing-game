@@ -14,6 +14,7 @@ import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { BotDebug, BotDifficulty } from "./ai/types";
 import type { RaceResult } from "./app/AppState";
 import type { Particles } from "./effects/Particles";
+import type { RacerDamageStats } from "./race/DamageLedger";
 import type { IceBlastKind } from "./race/IceHoles";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
@@ -239,6 +240,16 @@ export interface RacerSnapshot extends CarSnapshot {
   ai?: BotDebug;
 }
 
+/** Input of `DebugApi.damageNumberTest`: defaults dealt / car 1 / 20 HP / no shield / missile / not wrecking. */
+export interface DamageNumberTestSpec {
+  side?: "dealt" | "taken";
+  car?: number;
+  lost?: number;
+  absorbed?: number;
+  kind?: "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water";
+  wrecked?: boolean;
+}
+
 export interface DebugSnapshot {
   /** Id of the map this session is running. */
   mapId: string;
@@ -251,6 +262,8 @@ export interface DebugSnapshot {
   racers: RacerSnapshot[];
   /** The map's parked dummy cars (not racers). */
   dummies: CarSnapshot[];
+  /** Damage stats of every racer, grid order (race/DamageLedger.ts; unrounded copies). */
+  damage: RacerDamageStats[];
   /** Live weapons (missiles in flight). */
   weapons: number;
   pickups: { pos: [number, number, number]; active: boolean }[];
@@ -346,6 +359,9 @@ export interface DebugApi {
   applyImpactAt(car: number, angleDeg: number, hp: number): void;
   /** Mounts a fresh `item` in its slot (replacing what was there); null clears the car's whole loadout. */
   giveItemTo(car: number, item: ItemId | null): void;
+  /** Debug: shows a floating damage number as if the sim had reported the hit (HUD only, no damage). `car` is the target's
+   *  index in the car list; side "taken" targets your own car whatever `car` says. */
+  damageNumberTest(spec: DamageNumberTestSpec): void;
   /** Render-pose round trip on every car (applyRenderPose(alpha) then restorePhysicsPose()): what a rendered frame
    *  does to the cars. Must never change the sim (scenario renderPoseNoSimEffect). */
   renderPoseCycle(alpha: number): void;

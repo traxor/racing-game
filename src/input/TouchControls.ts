@@ -83,7 +83,7 @@ export interface SlotView {
   chip?: string | null;
 }
 
-const BUTTONS: readonly TouchControl[] = ["pedal", "drift", "rear", "roof", "lookBack", "reset", "resetBtn", "pause"];
+const BUTTONS: readonly TouchControl[] = ["pedal", "drift", "rear", "roof", "lookBack", "reset", "resetBtn", "pause", "scoreboard"];
 const LABELS: Partial<Record<TouchControl, string>> = {
   pedal: "Brake",
   drift: "Drift",
@@ -160,6 +160,8 @@ export class TouchControls {
   };
   /** Called when the pause button is pressed. */
   onPause: (() => void) | null = null;
+  /** Called when the scoreboard (list) button is pressed: the App toggles the Tab scoreboard. */
+  onScoreboard: (() => void) | null = null;
   /** Called once when the first-race coach was shown and then hidden (App stores `coachSeen`). */
   onCoachSeen: (() => void) | null = null;
   private readonly resetLatch = new PressLatch();
@@ -299,6 +301,11 @@ export class TouchControls {
   }
 
   // ------------------------------------------------------------------ public API
+
+  /** Lights the scoreboard button while the board is open. */
+  setScoreboardOn(on: boolean): void {
+    this.buttons.scoreboard?.classList.toggle("tc-active", on);
+  }
 
   setVisible(v: boolean): void {
     if (v === this.visible) return;
@@ -663,6 +670,9 @@ export class TouchControls {
     } else if (c === "pause") {
       this.buzz();
       this.onPause?.();
+    } else if (c === "scoreboard") {
+      this.buzz();
+      this.onScoreboard?.();
     } else this.buzz();
     this.refreshVisual();
   }

@@ -8,7 +8,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
-import { MAX_PLAYERS, PROTOCOL_VERSION } from "../net/protocol";
+import { DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE } from "../net/protocol";
 import type { NetRacer, ServerMessage } from "../net/protocol";
 import { BotClient } from "../net/testing/BotClient";
 import type { Raw } from "../net/testing/BotClient";
@@ -16,6 +16,7 @@ import { CLEAN_LINK, LAN_LINK } from "../net/testing/LatentSocket";
 import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
 import { RaceSession } from "../race/RaceSession";
+import { roundedStats } from "../race/DamageLedger";
 import { runOnlineScenario } from "../sandbox/OnlineTarget";
 import { scenarioLibrary } from "../sandbox/library";
 import { startServer } from "../server/main";
@@ -1253,6 +1254,179 @@ const iceHoles: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ damage numbers and stats (protocol v8)
+
+/** Three autopilot clients race one lap on the oval; the scenario injects hits through the server session's `applyHit`
+ *  (the same entry point the weapons use). Checks: a Seeker hit A -> B reaches A and B but not C, C's own crash reaches
+ *  only C, a Gatling burst is coalesced to one `dmg` per (src, car, kind) per snapshot, the live `stats` arrive about once
+ *  a second and match the server ledger, every client's `result` carries the ledger's stats, a v7 hello is rejected. */
+const damageNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const old = await rig.connect("Old7", LAN_LINK, { version: 7 });
+    await until(() => old.closeCode !== null, 3000, "version close");
+    c.check("a protocol v7 hello is rejected with version", old.errors.includes("version") && !old.welcomed, `close ${old.closeCode}, errors ${old.errors.join(",")}`);
+
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    const d = await rig.connect("Cara", LAN_LINK);
+    await startRace(a, [a, b, d], "test-oval", 1);
+    void a.driveWithAutopilot(env);
+    void b.driveWithAutopilot(env);
+    void d.driveWithAutopilot(env);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 3, 20000, "racing");
+    const session = rig.server.game.currentRace!.session;
+    const [ia, ib, ic] = [a.myIndex, b.myIndex, d.myIndex];
+    const car = (i: number) => session.racers[i]!;
+    const hit = (target: number, source: number, hp: number, kind: "missile" | "bullet", item: "missile" | "gatling"): void => {
+      car(target).applyHit({ hp, fromAngleDeg: 0, kind, partGain: 0.01, source, item });
+    };
+
+    // a Seeker hit A -> B
+    hit(ib, ia, 20, "missile", "missile");
+    await sleep(400);
+    const seeker = (cl: BotClient) => cl.dmgSnaps.flat().find((e) => e.k === DMG_KINDS.indexOf("missile") && e.src === ia && e.car === ib);
+    c.check("attacker and victim both receive the missile dmg event", !!seeker(a) && !!seeker(b), `${JSON.stringify(seeker(a))} / ${JSON.stringify(seeker(b))}`);
+    c.check("the third client does not", !seeker(d), `${JSON.stringify(seeker(d))}`);
+    const e0 = seeker(a);
+    c.range("the event's hp is the health lost (rounded to 0.1)", e0?.hp ?? -1, 1, 20.5);
+    c.check("hp is rounded to 0.1", !!e0 && Math.abs(e0.hp * 10 - Math.round(e0.hp * 10)) < 1e-6, `${e0?.hp}`);
+
+    // a crash of C reaches only C
+    car(ic).applyImpactAt(0, 8);
+    await sleep(400);
+    const crash = (cl: BotClient) => cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("crash") && e.car === ic && e.src === -1);
+    c.check("a crash reaches only the racer it happened to", crash(d).length >= 1 && crash(a).length === 0 && crash(b).length === 0, `C ${crash(d).length}, A ${crash(a).length}, B ${crash(b).length}`);
+    for (const [cl, i] of [[a, ia], [b, ib], [d, ic]] as const)
+      c.check(`${cl.name} only receives dmg events it is part of`, cl.dmgSnaps.flat().every((e) => e.src === i || e.car === i), `${cl.dmgSnaps.flat().length} events`);
+
+    // a Gatling burst: 12 rounds in one tick, then 15 more at 25 Hz
+    for (let k = 0; k < 12; k++) hit(ib, ia, 1.5, "bullet", "gatling");
+    for (let k = 0; k < 15; k++) {
+      hit(ib, ia, 1.5, "bullet", "gatling");
+      await sleep(40);
+    }
+    await sleep(300);
+    const bulletKey = (e: { k: number; src: number; car: number }): string => `${e.src}:${e.car}:${e.k}`;
+    const perSnapMax = (cl: BotClient): number =>
+      Math.max(0, ...cl.dmgSnaps.map((evs) => {
+        const n = new Map<string, number>();
+        for (const e of evs) if (e.k === DMG_KINDS.indexOf("bullet")) n.set(bulletKey(e), (n.get(bulletKey(e)) ?? 0) + 1);
+        return Math.max(0, ...n.values());
+      }));
+    c.check("a Gatling burst arrives coalesced (<= 1 bullet dmg per (src, car) per snapshot)", perSnapMax(a) === 1 && perSnapMax(b) === 1, `A ${perSnapMax(a)}, B ${perSnapMax(b)}`);
+    const bullets = (cl: BotClient) => cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("bullet") && e.src === ia && e.car === ib);
+    c.check("... and one snapshot carries several rounds summed", bullets(a).some((e) => e.hp > 6), bullets(a).map((e) => e.hp).join(","));
+    const gatlingServer = session.damage.stats(ia).byWeapon.gatling ?? 0;
+    const sumA = bullets(a).reduce((t, e) => t + e.hp, 0);
+    c.range("summed bullet hp matches the server ledger", Math.abs(sumA - gatlingServer), 0, 0.6);
+
+    // live stats: about once a second, [dealt, wrecks] only, equal to the ledger
+    const burstTick = session.currentTick;
+    await until(() => a.statsLog.length >= 3 && a.statsLog[a.statsLog.length - 1]!.tick > burstTick, 6000, "a stats snapshot after the burst");
+    const log = a.statsLog;
+    const gaps = log.slice(1).map((x, i) => (x.tick - log[i]!.tick) / TICK_RATE);
+    c.check("live stats arrive about once a second", gaps.length > 0 && gaps.every((g) => g > 0.8 && g < 1.3), gaps.map((g) => g.toFixed(2)).join(","));
+    c.check("... and not with every snapshot", log.length * 20 < a.snapshotsSeen, `${log.length} of ${a.snapshotsSeen} snapshots`);
+    const last = log[log.length - 1]!.stats;
+    const ledger = (i: number): [number, number] => {
+      const s = session.damage.stats(i);
+      return [Math.round(s.dealt), s.wrecks];
+    };
+    c.check("stats are [dealt, wrecks] per racer and match the server ledger", last.length === session.racers.length && last.every((p, i) => p.length === 2 && p[0] === ledger(i)[0] && p[1] === ledger(i)[1]), JSON.stringify(last));
+    c.check("the other clients see the same board", JSON.stringify(b.statsLog[b.statsLog.length - 1]?.stats) === JSON.stringify(d.statsLog[d.statsLog.length - 1]?.stats), "B and C");
+
+    // the results carry the ledger's stats
+    await until(() => !!a.result && !!b.result && !!d.result, 120000, "all results");
+    for (const [cl, i] of [[a, ia], [b, ib], [d, ic]] as const) {
+      const r = cl.result!;
+      const want = roundedStats(session.damage.stats(i));
+      c.check(`${cl.name}'s result myStats match the server ledger`, JSON.stringify(r.myStats) === JSON.stringify(want), JSON.stringify(r.myStats));
+      const rows = r.standings.map((s) => s.stats);
+      const order = [ia, ib, ic].map((idx) => roundedStats(session.damage.stats(idx)).dealt).sort((x, y) => y - x);
+      c.check(`${cl.name}'s standings carry stats (dealt multiset equals the ledger's)`, rows.every((x) => !!x) && JSON.stringify(rows.map((x) => x!.dealt).sort((x, y) => y - x)) === JSON.stringify(order), JSON.stringify(rows));
+      const most = r.mostDamage !== undefined ? r.standings[r.mostDamage] : undefined;
+      c.check(`${cl.name}'s mostDamage row dealt the most`, !!most?.stats && most.stats.dealt === Math.max(...rows.map((x) => x!.dealt)), `${r.mostDamage}`);
+    }
+    rig.server.game.abortRace();
+  });
+};
+
+// ------------------------------------------------------------------ server-measured latency (protocol v8 sping / spong / lat)
+
+/** Three humans on links of different lag and one AI bot seat race the oval. The server pings every client each second
+ *  (`sping`, answered with `spong`), and the snapshot's `lat` (with the full race states, about once a second) reads each
+ *  human's round trip: about twice the link's one-way lag (+-25%) within 3 s of the race, -1 for the bot seat. A client that
+ *  leaves reads -2 while its car stays on the board. A forged `spong` changes nothing (one is ignored, repeated ones count
+ *  as violations), and a client that never answers reads -3. */
+const latencyNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const slow: LinkOpts = { oneWayMs: 100, jitterMs: 0, stallProb: 0, stallMs: 0 };
+    const mid: LinkOpts = { oneWayMs: 40, jitterMs: 0, stallProb: 0, stallMs: 0 };
+    const a = await rig.connect("Alice", slow);
+    const b = await rig.connect("Bob", mid);
+    const d = await rig.connect("Cara", LAN_LINK);
+    await until(() => a.lobby?.players.length === 3, 3000, "three players");
+    a.send({ type: "setBots", count: 1, difficulty: "easy" });
+    await until(() => aiBots(a).length === 1, 3000, "a bot seat");
+    await startRace(a, [a, b, d], "test-oval", 2);
+    void a.driveWithAutopilot(env);
+    void b.driveWithAutopilot(env);
+    void d.driveWithAutopilot(env);
+    const raceStarted = performance.now();
+    await until(() => a.latLog.length > 0 && a.latLog[a.latLog.length - 1]!.lat.every((v, i) => i === botIndex(a) || v >= 0), 3000, "a measured lat within 3 s");
+    c.check("a measured lat arrived within 3 s of the race start", performance.now() - raceStarted < 3500, `${Math.round(performance.now() - raceStarted)} ms`);
+    await sleep(1500);
+    const lat = a.latLog[a.latLog.length - 1]!.lat;
+    const [ia, ib, ic] = [a.myIndex, b.myIndex, d.myIndex];
+    const near = (v: number, oneWay: number): boolean => v >= 2 * oneWay * 0.75 && v <= 2 * oneWay * 1.25 + 8;
+    c.check("lat has one entry per racer", lat.length === a.raceStart!.racers.length, `${lat.length}`);
+    c.check("Alice (100 ms one way) reads about 200 ms", near(lat[ia]!, 100), `${lat[ia]}`);
+    c.check("Bob (40 ms one way) reads about 80 ms", near(lat[ib]!, 40), `${lat[ib]}`);
+    c.check("Cara (LAN link) reads a small number", lat[ic]! >= 0 && lat[ic]! <= 60, `${lat[ic]}`);
+    c.check("values are whole milliseconds", lat.every((v) => Number.isInteger(v)), JSON.stringify(lat));
+    c.check("the bot seat reads -1", lat[botIndex(a)] === -1, JSON.stringify(lat));
+    c.check("every client sees the same list", JSON.stringify(b.latLog[b.latLog.length - 1]!.lat) === JSON.stringify(d.latLog[d.latLog.length - 1]!.lat), "B and C");
+    const log = a.latLog;
+    const gaps = log.slice(1).map((x, i) => (x.at - log[i]!.at) / 1000);
+    c.check("lat arrives at most once a second", gaps.length > 0 && gaps.every((g) => g > 0.8 && g < 1.3), gaps.map((g) => g.toFixed(2)).join(","));
+    c.check("lat only comes with the stats (the full race states)", log.every((x) => a.statsLog.some((y) => y.tick === x.tick)), `${log.length} lat, ${a.statsLog.length} stats`);
+
+    // a forged spong: ignored (one), then violations (repeated); the latency is untouched
+    const v0 = rig.server.game.violationCount;
+    d.send({ type: "spong", t: 123456.5 });
+    await sleep(150);
+    c.check("a single forged spong is ignored (no violation)", rig.server.game.violationCount === v0, `${rig.server.game.violationCount - v0} violations`);
+    for (let k = 0; k < 5; k++) d.send({ type: "spong", t: 5000 + k });
+    await sleep(300);
+    c.check("repeated forged spongs count as violations", rig.server.game.violationCount > v0, `${rig.server.game.violationCount - v0} violations`);
+    c.check("and the forger is not kicked for a few", d.closeCode === null, `close ${d.closeCode}`);
+    await sleep(1200);
+    const after = a.latLog[a.latLog.length - 1]!.lat;
+    c.check("the forged echoes did not change anyone's latency", near(after[ia]!, 100) && near(after[ib]!, 40) && after[ic]! <= 60, JSON.stringify(after));
+
+    // a client that never answers reads -3 once its last sample is 5 s old
+    b.silence(8);
+    await until(() => (a.latLog[a.latLog.length - 1]?.lat[ib] ?? 0) === -3, 9000, "Bob unknown");
+    c.check("a client with no fresh measurement reads -3", a.latLog[a.latLog.length - 1]!.lat[ib] === -3, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    await until(() => (a.latLog[a.latLog.length - 1]?.lat[ib] ?? -3) >= 0, 9000, "Bob measured again");
+    c.check("... and recovers after it answers again", (a.latLog[a.latLog.length - 1]?.lat[ib] ?? -3) >= 0, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+
+    // Cara leaves mid-race: -2, her car stays on the board
+    d.leave();
+    await until(() => (a.latLog[a.latLog.length - 1]?.lat[ic] ?? 0) === -2, 5000, "Cara left");
+    const board = rig.server.game.currentRace!.session.liveStandings();
+    c.check("a client who left reads -2", a.latLog[a.latLog.length - 1]!.lat[ic] === -2, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    c.check("... and her car is still on the board", board.standings.some((x) => x.name === "Cara") && board.standings.length === 4, board.standings.map((x) => x.name).join(","));
+    c.check("the bot is still -1 and the others still measured", a.latLog[a.latLog.length - 1]!.lat[botIndex(a)] === -1 && a.latLog[a.latLog.length - 1]!.lat[ia]! >= 0, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    rig.server.game.abortRace();
+  });
+};
+
+/** The racer index of the bot seat in the race `cl` started. */
+function botIndex(cl: BotClient): number {
+  return cl.raceStart?.racers.find((r) => r.bot)?.index ?? -1;
+}
+
 /** The event loop stays responsive while the server builds a race (a slow host must still answer pings): the largest
  *  gap between 10 ms timer callbacks during ServerRace.create, sliced vs the old synchronous build. */
 const buildResponsive: ScenarioFn = async (env, c) => {
@@ -1315,6 +1489,8 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   botSeats,
   botRace,
   iceHoles,
+  damageNet,
+  latencyNet,
   buildResponsive,
 };
 

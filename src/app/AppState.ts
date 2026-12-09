@@ -5,6 +5,7 @@ import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import type { GpuWorkaround } from "./gpuQuirks";
+import type { RacerDamageStats } from "../race/DamageLedger";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
@@ -57,6 +58,16 @@ export interface Standing {
   lapsCompleted: number;
   /** "" for the winner, "+3.214" (seconds behind the winner), "+1 lap", or "DNF". */
   gap: string;
+  /** Damage stats (rounded points; absent in old stored results and where no ledger ran). */
+  stats?: StandingStats;
+}
+
+/** One standings row's damage numbers (`DamageLedger`, rounded). */
+export interface StandingStats {
+  dealt: number;
+  wrecks: number;
+  taken: number;
+  hits: number;
 }
 
 /** Personal best for a map + lap count (src/app/Records.ts), filled in by App, not the session. */
@@ -87,6 +98,10 @@ export interface RaceResult {
   carClass?: CarClassId;
   /** Set by App after comparing with the stored records; absent in the headless sim. */
   record?: RecordInfo;
+  /** The viewing player's own damage detail (rounded). Absent in old data. */
+  myStats?: RacerDamageStats;
+  /** Standings index of the racer who dealt the most damage (ties: the higher position); absent if nobody dealt any. */
+  mostDamage?: number;
 }
 
 export interface UserSettings {
@@ -115,12 +130,17 @@ export interface UserSettings {
   minimap: MinimapSetting;
   /** Show the FPS readout in the race HUD (debug mode always shows it). Missing / invalid values fall back to false. */
   showFps: boolean;
+  /** Nametags above other cars in the race HUD (position + name). Missing / invalid values fall back to true. */
+  nametags: boolean;
+  /** Floating damage numbers: all (dealt and taken), only the ones you deal, or off. Missing / invalid values fall back to "all". */
+  damageNumbers: DamageNumbersSetting;
   /** Learned per-GPU graphics workarounds (app/gpuQuirks.ts, written by the broken-frame fallback). Missing / malformed
    *  entries are dropped individually (no version bump). */
   gpuWorkarounds: GpuWorkaround[];
 }
 
 export type MinimapSetting = "auto" | "rotating" | "fixed";
+export type DamageNumbersSetting = "all" | "dealt" | "off";
 
 export interface TouchSettings {
   mode: "auto" | "on" | "off";
@@ -169,5 +189,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   frameCap: 0,
   minimap: "auto",
   showFps: false,
+  nametags: true,
+  damageNumbers: "all",
   gpuWorkarounds: [],
 };

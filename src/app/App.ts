@@ -15,6 +15,8 @@ import { Prefetcher } from "../assets/Prefetcher";
 import type { PrefetchStats } from "../assets/Prefetcher";
 import type { BotDifficulty } from "../ai/types";
 import { Input } from "../input/Input";
+import { UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
+import { Scoreboard } from "../ui/hud/Scoreboard";
 import { NetClient } from "../net/NetClient";
 import type { NetStats } from "../net/NetClient";
 import { LagTransport, WebSocketTransport } from "../net/Transport";
@@ -254,7 +256,24 @@ export class App {
   private readonly mapListeners = new Set<(id: string) => void>();
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.code === "Escape" && !e.repeat) this.togglePause();
+    // the scoreboard is a UI action (input/bindings.ts UI_ACTIONS), not driving input: hold to show; Tab must not move focus in a race
+    if (UI_KEY_BINDINGS.scoreboard.includes(e.code) && this._state.kind === "race") {
+      e.preventDefault();
+      this.scoreboard.setOpen(true);
+    }
   };
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (UI_KEY_BINDINGS.scoreboard.includes(e.code)) {
+      if (this.scoreboard.isOpen) e.preventDefault();
+      this.scoreboard.setOpen(false);
+    }
+  };
+  private readonly onBlur = (): void => {
+    this.scoreboard.setOpen(false);
+  };
+  /** The Tab scoreboard (DOM overlay, built on first use): hold Tab / pad View, or the touch list button. */
+  private readonly scoreboard = new Scoreboard(() => this._session?.scoreboardRows() ?? null);
+  private prevPadScoreboard = false;
   /** Touch mode resolved at boot (see AppOptions.touch); the overlay exists only when true. */
   private readonly _touchMode: boolean;
   private portraitQuery: MediaQueryList | null = null;
@@ -409,6 +428,8 @@ export class App {
       this.debugMods = { scenarios, benchmark, perfCounters, perfSweep };
     }
     window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
+    window.addEventListener("blur", this.onBlur);
     this.setupTouch();
     this.engine.runRenderLoop(() => this.frame());
     this.wireWindow();
@@ -456,6 +477,7 @@ export class App {
   private frameBody(): void {
     this.pollGamepad();
     this.syncTouchVisibility();
+    this.syncScoreboard();
     this._net?.update();
     // Frame cap (render only): a skipped frame renders nothing; the next one gets the real time since the last render,
     // so the fixed-tick sim still advances by real time. Reads the setting each frame, so changes apply live.
@@ -505,6 +527,14 @@ export class App {
     return this.assets;
   }
 
+  /** The scoreboard only exists in a running race (countdown or racing): closed by pause, results and menus; the HUD hides its tags under it. */
+  private syncScoreboard(): void {
+    if (this._state.kind !== "race") this.scoreboard.setOpen(false);
+    this._session?.setScoreboardOpen(this.scoreboard.isOpen);
+    sharedTouchControls()?.setScoreboardOn(this.scoreboard.isOpen);
+    this.scoreboard.update(performance.now());
+  }
+
   private pollGamepad(): void {
     if (typeof navigator === "undefined" || !navigator.getGamepads) return;
     let pad: Gamepad | null | undefined;
@@ -519,6 +549,12 @@ export class App {
     const down = !!pad?.buttons[GAMEPAD_START]?.pressed;
     if (down && !this.prevGamepadStart) this.togglePause();
     this.prevGamepadStart = down;
+    // scoreboard: held pad button (View / Back); only the pad's own press and release change the board
+    const sbBtn = UI_PAD_BINDINGS.scoreboard.some((i) => "button" in i && !!pad?.buttons[i.button]?.pressed);
+    if (sbBtn !== this.prevPadScoreboard) {
+      this.prevPadScoreboard = sbBtn;
+      if (!sbBtn || this._state.kind === "race") this.scoreboard.setOpen(sbBtn);
+    }
   }
 
   // ------------------------------------------------------------------ state
@@ -1097,6 +1133,9 @@ export class App {
     const tc = enableTouchControls();
     if (!tc) return;
     tc.onPause = () => this.pause();
+    tc.onScoreboard = () => {
+      if (this._state.kind === "race") this.scoreboard.toggle();
+    };
     tc.onCoachSeen = () => this.setTouchSettings({ coachSeen: true });
     tc.setOptions(this._settings.touch);
     // Offline and online races are both a RaceSession (online: replicated cars with a speed), so one source serves both.
