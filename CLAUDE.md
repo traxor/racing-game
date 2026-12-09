@@ -195,7 +195,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   is recorded with its source and item (`HitSpec.source/item`, pooled `DamageEvent`s in `CarHealth`, drained by
   `RaceSession.drainDamage()`; who is credited: `docs/WEAPONS.md`) into a per-race `DamageLedger` (`race/DamageLedger.ts`:
   dealt, blocked, hits, KOs, taken, self damage, per weapon). HUD (Babylon GUI, built before `raceReady`): nametags
-  (`ui/hud/Nametags.ts` + pure `nametagMath.ts`: position + name only, never HP; nearest 6 within 70 m, more transparent the further away (`nearAlpha` 0.95 -> `farAlpha` 0.3), occlusion ray) and
+  (`ui/hud/Nametags.ts` + pure `nametagMath.ts`: position + name only, never HP; nearest 6 within 70 m, more transparent the further away (`nearAlpha` 0.8 -> `farAlpha` 0.3), occlusion ray) and
   MMO-style floating numbers (`ui/hud/DamageNumbers.ts` + pure `damageNumberModel.ts`: dealt over the car you hit, red taken
   over yours, shield share / BLOCKED / WRECKED tiers, Gatling / crash / water merging, off-screen edge chevrons); settings
   `UserSettings.nametags`, `damageNumbers` all / dealt / off, `?off=nametags,damageNumbers`. Results screen: DMG / KO

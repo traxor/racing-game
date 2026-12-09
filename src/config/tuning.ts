@@ -1365,7 +1365,7 @@ export const TUNING = {
     nametags: {
       range: 70, // m: no tag beyond this
       fade: 15, // m: the last stretch before range over which the tag fades out completely
-      nearAlpha: 0.95, // opacity of a close tag (at or inside nearM)
+      nearAlpha: 0.8, // opacity of a close tag (at or inside nearM): still see-through
       farAlpha: 0.3, // opacity at range - fade: the further the car, the more the road and obstacles show through its tag
       maxTags: 6, // nearest first
       minScale: 0.6, // tags shrink with distance down to this scale
