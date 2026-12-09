@@ -1681,8 +1681,10 @@ export class RaceSession implements GameContext {
     if (anyDone) {
       const alive: Weapon[] = [];
       for (const w of this.weapons) {
-        if (w.done) w.dispose();
-        else alive.push(w);
+        if (w.done) {
+          w.dispose();
+          this.weaponIds.delete(w);
+        } else alive.push(w);
       }
       this.weapons = alive;
     }
@@ -1966,7 +1968,8 @@ export class RaceSession implements GameContext {
         if (t === null) all = false;
         else last = Math.max(last, t);
       }
-      if (all) clock.finish(last);
+      // every human retired before finishing: no finish time to take, keep the race time (0 would zero the clock)
+      if (all) clock.finish(last > 0 ? last : clock.raceTime);
     }
     if (clock.phase !== "finished" || this.result || !clock.finishDelayElapsed(TUNING.race.finishDelaySeconds)) return;
     this.result = this.buildResult(this.viewCar ?? this.racers[0]!);
@@ -3115,6 +3118,7 @@ export class RaceSession implements GameContext {
     this.disposed = true;
     for (const w of this.weapons) w.dispose();
     this.weapons = [];
+    this.weaponIds.clear();
     for (const v of this.missileVisuals.values()) v.dispose();
     this.missileVisuals.clear();
     this.input?.dispose();
@@ -3143,6 +3147,19 @@ export class RaceSession implements GameContext {
     this.trackDressing?.dispose();
     this.ownedAssets?.dispose();
     this.env?.dispose();
+    // Havok shapes: Babylon's PhysicsBody / HavokPlugin dispose never release them, only PhysicsShape.dispose does, so
+    // everything that owns a shape releases it here, after every user above is gone. Any of these may be partly built
+    // (or, for the track, unassigned) when the build was cancelled: Track.createAsync disposes a half-built track itself
+    // and then throws before `this.track` is set, so it is never disposed twice.
+    for (const p of this.pickups) p.dispose();
+    this.pickups = [];
+    for (const b of this.boostPads) b.dispose();
+    this.boostPads = [];
+    for (const k of this.repairKits) k.dispose();
+    this.repairKits = [];
+    for (const c of this.cars) c.dispose();
+    this.bodyToCar.clear();
+    (this.track as Track | undefined)?.dispose();
     this.onFinished.clear();
     this.scene.dispose();
   }
@@ -3153,6 +3170,7 @@ export class RaceSession implements GameContext {
     for (const w of this.weapons) w.dispose();
     this.weapons = [];
     this.weaponIds.clear();
+    this.bulletHits = [];
     for (const b of this.barriers) b.dispose();
     this.barriers = [];
     this.hazards.clear();

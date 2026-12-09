@@ -43,6 +43,7 @@ export class Barrier {
   private renderApplied = false;
   private visual: { dispose(): void } | null = null;
   private readonly shape: PhysicsShapeBox;
+  private disposed = false;
   /** Over an ice hole: it no longer collides with ICE, falls through the water and is removed once under the ice. */
   sinking = false;
 
@@ -158,11 +159,15 @@ export class Barrier {
     };
   }
 
+  /** Idempotent (a shape must be released exactly once). Babylon's `PhysicsBody.dispose()` never releases the shape. */
   dispose(): void {
     this.done = true;
+    if (this.disposed) return;
+    this.disposed = true;
     this.visual?.dispose();
     this.visual = null;
     this.body.dispose();
+    this.shape.dispose();
     this.root.dispose(false, true);
   }
 }
