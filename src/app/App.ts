@@ -258,6 +258,7 @@ export class App {
   private graphicsTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly mapListeners = new Set<(id: string) => void>();
   private readonly onKeyDown = (e: KeyboardEvent): void => {
+    // Escape on the loading screen is the menu's (MenuUi.back -> cancelLoading): its capturing handler stops it first
     if (e.code === "Escape" && !e.repeat) this.togglePause();
     // the scoreboard is a UI action (input/bindings.ts UI_ACTIONS), not driving input: hold to show; Tab must not move focus in a race
     if (UI_KEY_BINDINGS.scoreboard.includes(e.code) && this._state.kind === "race") {
@@ -441,12 +442,13 @@ export class App {
     this.engine.runRenderLoop(() => this.frame());
     this.wireWindow();
     if (opts.sandbox) {
+      // a failed load already returned to the main menu (loadFailed): log it instead of failing the whole boot
       await this.startRace({
         mapId: opts.sandbox.def.map,
         laps: opts.sandbox.def.laps ?? 1,
         mode: "sandbox",
         sandbox: opts.sandbox,
-      });
+      }).catch((e: unknown) => console.error("[App] sandbox failed to start", e));
     } else if (opts.online) {
       this.showMenu("multiplayer");
       this.connectOnline(opts.online.url, opts.online.name).catch((e: unknown) => {
@@ -466,13 +468,14 @@ export class App {
       const carClass = isCarClassId(opts.initialCarClass) ? opts.initialCarClass : this._settings.carClass;
       if (opts.initialCarClass && !isCarClassId(opts.initialCarClass))
         console.warn(`[App] unknown car "${opts.initialCarClass}", ignored`);
+      // a failed load already returned to the main menu (loadFailed): log it instead of showing the fatal page
       await this.startRace({
         mapId: map.id,
         laps: this._settings.lastLaps,
         mode: "singlePlayer",
         carClass,
         color: [...this._settings.carColor],
-      });
+      }).catch((e: unknown) => console.error("[App] race failed to start", e));
     } else {
       this.showMenu();
     }
@@ -662,6 +665,7 @@ export class App {
 
     const map = getMap(setup.mapId);
     if (!map) {
+      this.loadProfiler.abort();
       this.dispatch({ type: "loadFailed" });
       throw new Error(`Unknown map "${setup.mapId}"`);
     }
@@ -998,6 +1002,16 @@ export class App {
       console.error("[App] in-place restart failed, rebuilding", e);
       return false;
     }
+  }
+
+  /**
+   * Leaves the loading screen (its Cancel button, Escape, pad Back): back to the main menu through quitToMenu. The load
+   * in flight is superseded by the raceToken bump there and disposes its session when it resolves (startRace /
+   * beginOnlineRace); online, quitToMenu also leaves the server (dropNet), like the pause menu's Leave Race.
+   */
+  cancelLoading(): void {
+    if (this._state.kind !== "loading") return;
+    this.quitToMenu();
   }
 
   quitToMenu(): void {
