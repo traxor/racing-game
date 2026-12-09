@@ -564,8 +564,8 @@ function debugModeChecks(r: UnitRecorder): void {
 }
 
 function menuMapChecks(r: UnitRecorder): void {
-  r.eq("menuMaps: players get the five real maps", menuMaps(false).map((m) => m.id), MAPS.map((m) => m.id));
-  r.eq("menuMaps: five real maps", MAPS.length, 5);
+  r.eq("menuMaps: players get the six real maps", menuMaps(false).map((m) => m.id), MAPS.map((m) => m.id));
+  r.eq("menuMaps: six real maps", MAPS.length, 6);
   r.eq("menuMaps: debug adds the dev maps after them", menuMaps(true).map((m) => m.id), [...MAPS, ...DEV_MAPS].map((m) => m.id));
   r.eq("menuMaps: the test oval is the first dev map", DEV_MAPS[0]?.id, "test-oval");
   r.ok("isDevMap: oval and city maps", isDevMap("test-oval") && isDevMap("city-test") && isDevMap("city-test-night"));
@@ -583,7 +583,7 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: item rows", run: itemRows },
     { name: "unit: map placements on the road", run: (r) => ALL_MAPS.forEach((m) => placementsOnRoad(r, m)) },
     { name: "unit: repair kit placement", run: (r) => {
-        const counts: Record<string, number> = { "test-oval": 1, "pinewood-ridge": 2, "sunset-canyon": 2, "canal-quarter": 2, "skyline-loop": 2, "frostline-pass": 2 };
+        const counts: Record<string, number> = { "test-oval": 1, "pinewood-ridge": 2, "sunset-canyon": 2, "canal-quarter": 2, "skyline-loop": 2, "frostline-pass": 2, stockholm: 2 };
         for (const [id, n] of Object.entries(counts)) r.eq(`${id}: ${n} repair kit(s)`, ALL_MAPS.find((m) => m.id === id)?.repairKits?.length ?? 0, n);
         ALL_MAPS.forEach((m) => repairKitSpacing(r, m));
       } },

@@ -177,14 +177,15 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
 
     // obstacles: one solid box per building, after the scenery
     const solid = track.obstacles.filter((o) => o.kind === "building");
-    r.eq("track.obstacles holds every building", solid.length, bs.length);
+    r.eq("track.obstacles holds every building (and landmark box)", solid.length, bs.length + layout.landmarkBoxes.length);
     r.ok(
       "track.obstacles: buildings are boxes of the right size (radius = half width, halfAlong = half depth)",
       solid.every((o, i) => o.radius === bs[i]!.halfWidth && o.halfAlong === bs[i]!.halfDepth && o.heading === bs[i]!.heading && o.height === bs[i]!.height),
     );
     // (the fountains, CitySpec.fountains, follow the buildings)
     const nf = layout.fountains.length;
-    r.ok("track.obstacles: buildings come after the scenery", track.obstacles.slice(track.obstacles.length - nf - bs.length, track.obstacles.length - nf).every((o) => o.kind === "building"));
+    const nl = layout.landmarkBoxes.length; // (landmark boxes sit between the buildings and the fountains)
+    r.ok("track.obstacles: buildings come after the scenery", track.obstacles.slice(track.obstacles.length - nf - nl - bs.length, track.obstacles.length - nf - nl).every((o) => o.kind === "building"));
     r.eq("track.obstacles: one cylinder per fountain at the end", track.obstacles.slice(track.obstacles.length - nf).map((o) => [o.radius, o.halfAlong]), layout.fountains.map((f) => [f.radius, undefined]));
 
     // the colliders are boxes of the right size and orientation: horizontal rays at the four faces of some buildings
@@ -451,7 +452,7 @@ function noCity(r: UnitRecorder): void {
 /** WP6b: the baked street-lamp light map (pure part: src/track/lampLightMap.ts). */
 function nightLampChecks(r: UnitRecorder): void {
   const lamp = (x: number, z: number, heading = 0): CityProp => ({ kind: "lamp", x, y: 0, z, heading, seed: 1 });
-  const emptyLayout = (props: CityProp[]): CityLayout => ({ buildings: [], blockades: [], streets: [], props, parks: [], plazas: [], fountains: [] });
+  const emptyLayout = (props: CityProp[]): CityLayout => ({ buildings: [], blockades: [], streets: [], props, parks: [], plazas: [], fountains: [], landmarks: [], landmarkBoxes: [] });
   const night = getMap("city-test-night")!;
   const day = getMap(MAP_ID)!;
   r.ok("night map: city-test-night has a night theme, city-test does not", night.theme?.night !== undefined && day.theme?.night === undefined);

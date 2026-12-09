@@ -4,7 +4,8 @@
 // wall colliders.
 //
 // field(x, z) = distanceToRoad - boundary.distance. Water is not walled off: the lake bed is the terrain
-// heightfield, so a car can drive into the lake (and pays for it, see vehicle/Damage.ts).
+// heightfield, so a car can drive into the lake (and pays for it, see vehicle/Damage.ts), unless the map walls it off
+// (BoundarySpec.wallWater: water nodes are blocked, so the wall follows the shore).
 //   - cells on the road or a bridge deck (distanceToRoad <= 0) are never blocked.
 // Blocked = field > 0.
 
@@ -25,6 +26,9 @@ export interface BoundarySource {
   roadArc?(x: number, z: number): number;
   /** Lap length, metres (the ranges wrap). */
   length?: number;
+  /** BoundarySpec.wallWater: true where (x, z) is water, which is then blocked off the road like the area beyond the
+   *  distance (bridge decks stay open: distanceToRoad <= 0 wins). */
+  isWater?(x: number, z: number): boolean;
 }
 
 import { runSync } from "../core/slicing";
@@ -37,7 +41,13 @@ const SIMPLIFY_TOLERANCE = 1; // m (Douglas-Peucker)
 /** The blocked field at (x, z): > 0 blocked, < 0 open. */
 export function blockedField(src: BoundarySource, distance: number, x: number, z: number): number {
   const dr = src.distanceToRoad(x, z);
-  if (dr <= 0) return -1;
+  if (src.isWater) {
+    // walled water: the field must stay continuous across the shore, or the contour between a node deep in the road
+    // (a flat -1) and a water node (+1) lands halfway, metres inside the road. Road nodes give their (negative) depth
+    // and a water node its distance (at least 0.05), so the wall sits at the road edge or beyond.
+    if (dr <= 0) return Math.min(dr, -0.05);
+    if (src.isWater(x, z)) return Math.max(0.05, Math.min(dr, 1));
+  } else if (dr <= 0) return -1;
   if (src.ranges && src.ranges.length > 0 && src.roadArc && src.length && dr < distance) {
     // inside an arc range the wall is nearer: look the nearest road point's arc up (only where it can matter)
     const s = src.roadArc(x, z);

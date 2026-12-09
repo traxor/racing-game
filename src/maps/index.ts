@@ -4,6 +4,7 @@ import { CITY_TEST } from "./cityTest";
 import { CITY_TEST_NIGHT } from "./cityTestNight";
 import { FROSTLINE_PASS, FROSTLINE_ROAD_SPEC } from "./frostlinePass";
 import { SKYLINE_LOOP, SKYLINE_LOOP_ROAD_SPEC } from "./skylineLoop";
+import { STOCKHOLM, STOCKHOLM_ROAD_SPEC } from "./stockholm";
 import { PINEWOOD_RIDGE, PINEWOOD_ROAD_SPEC } from "./pinewoodRidge";
 import { SUNSET_CANYON, SUNSET_CANYON_ROAD_SPEC } from "./sunsetCanyon";
 import { TEST_OVAL } from "./testOval";
@@ -11,7 +12,7 @@ import { TRAINING_GROUNDS, TRAINING_GROUNDS_ROAD_SPEC } from "./trainingGrounds"
 import type { RoadSpec } from "./roadDsl";
 import type { MapDefinition } from "./types";
 
-export const MAPS: readonly MapDefinition[] = [PINEWOOD_RIDGE, SUNSET_CANYON, CANAL_QUARTER, SKYLINE_LOOP, FROSTLINE_PASS];
+export const MAPS: readonly MapDefinition[] = [PINEWOOD_RIDGE, SUNSET_CANYON, CANAL_QUARTER, SKYLINE_LOOP, FROSTLINE_PASS, STOCKHOLM];
 
 /** Road DSL specs of the maps built with roadDsl, by map id (unit: checks run widthProblems on each). */
 export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
@@ -20,6 +21,7 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [CANAL_QUARTER.id]: CANAL_QUARTER_ROAD_SPEC,
   [SKYLINE_LOOP.id]: SKYLINE_LOOP_ROAD_SPEC,
   [FROSTLINE_PASS.id]: FROSTLINE_ROAD_SPEC,
+  [STOCKHOLM.id]: STOCKHOLM_ROAD_SPEC,
   [TRAINING_GROUNDS.id]: TRAINING_GROUNDS_ROAD_SPEC,
 };
 
@@ -37,7 +39,7 @@ export const TUTORIAL_MAP_ID = TRAINING_GROUNDS.id;
 
 export const DEFAULT_MAP_ID = PINEWOOD_RIDGE.id;
 
-/** The maps a menu lists: the five real tracks, plus the dev maps (after them) in debug mode. */
+/** The maps a menu lists: the real tracks, plus the dev maps (after them) in debug mode. */
 export function menuMaps(debug: boolean): readonly MapDefinition[] {
   return debug ? [...MAPS, ...DEV_MAPS] : MAPS;
 }

@@ -176,6 +176,79 @@ export function lakeDepthFactor(poly: readonly (readonly [number, number])[], sh
   return smoothstep(polygonEdgeDistance(poly, x, z) / Math.max(0.01, shore));
 }
 
+/** Half the plan width of a quay edge (TerrainSpec.land): the land factor eases over [-QUAY_HALF, +QUAY_HALF] m of signed distance. */
+export const QUAY_HALF = 1;
+/** TerrainSpec.land: the ground within this many metres of a road edge (off the bridges) is always land, a quayside sidewalk. */
+export const QUAY_SETBACK = 5;
+
+/**
+ * The land factor of a grid (row-major, 1 = land, 0 = water) for coastline polygons (TerrainSpec.land): per polygon a
+ * scanline fill (rows x edges) decides inside / outside, and the exact distance to the edges is evaluated only for the
+ * grid points within QUAY_HALF of an edge (each edge visits the points of its bounding box). The factor of a polygon is
+ * smoothstep of the signed distance over +-QUAY_HALF, the land is the union (max) of the polygons. A generator (a safe
+ * point per few rows); pure and deterministic.
+ */
+export function* landMaskGen(polygons: readonly (readonly (readonly [number, number])[])[], N: number, half: number, cell: number): Sliced<Float32Array> {
+  const land = new Float32Array(N * N);
+  const inside = new Uint8Array(N * N);
+  const dmin = new Float32Array(N * N);
+  const xs: number[] = [];
+  for (let pi = 0; pi < polygons.length; pi++) {
+    const poly = polygons[pi]!;
+    const n = poly.length;
+    if (n < 3) continue;
+    inside.fill(0);
+    dmin.fill(Infinity);
+    for (let iz = 0; iz < N; iz++) {
+      if (iz % 32 === 0) yield (pi + iz / N) / polygons.length;
+      const z = -half + iz * cell;
+      xs.length = 0;
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        const [xi, zi] = poly[i]!;
+        const [xj, zj] = poly[j]!;
+        if (zi > z !== zj > z) xs.push(((xj - xi) * (z - zi)) / (zj - zi) + xi);
+      }
+      xs.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        // grid x with xs[k] <= x < xs[k + 1] (the even-odd rule of pointInPolygon)
+        const i0 = Math.max(0, Math.ceil((xs[k]! + half) / cell));
+        const i1 = Math.min(N - 1, Math.ceil((xs[k + 1]! + half) / cell) - 1);
+        for (let ix = i0; ix <= i1; ix++) inside[iz * N + ix] = 1;
+      }
+    }
+    // exact edge distance near each edge
+    const r = QUAY_HALF;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      if (i % 16 === 0) yield undefined;
+      const [ax, az] = poly[j]!;
+      const [bx, bz] = poly[i]!;
+      const sx = bx - ax;
+      const sz = bz - az;
+      const l2 = sx * sx + sz * sz;
+      const ix0 = Math.max(0, Math.floor((Math.min(ax, bx) - r + half) / cell));
+      const ix1 = Math.min(N - 1, Math.ceil((Math.max(ax, bx) + r + half) / cell));
+      const iz0 = Math.max(0, Math.floor((Math.min(az, bz) - r + half) / cell));
+      const iz1 = Math.min(N - 1, Math.ceil((Math.max(az, bz) + r + half) / cell));
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const z = -half + iz * cell;
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const x = -half + ix * cell;
+          let t = l2 > 1e-12 ? ((x - ax) * sx + (z - az) * sz) / l2 : 0;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const d = Math.hypot(x - (ax + sx * t), z - (az + sz * t));
+          if (d < dmin[iz * N + ix]!) dmin[iz * N + ix] = d;
+        }
+      }
+    }
+    for (let i = 0; i < N * N; i++) {
+      const d = dmin[i]!;
+      const f = d < r ? smoothstep(((inside[i] ? d : -d) + r) / (2 * r)) : inside[i]!;
+      if (f > land[i]!) land[i] = f;
+    }
+  }
+  return land;
+}
+
 /**
  * The terrain heights (row-major, heights[iz * N + ix]) of a map: a pure function of the spec, the road spline, the
  * bridges and the seed. A generator: it yields after each trend row, terrain row and distance-transform row, so a
@@ -216,6 +289,9 @@ export function* terrainHeightsGen(
   const mounds = spec.mounds ?? [];
   const frozen = spec.frozen;
   const waterLevel = spec.waterLevel ?? 0;
+  // coastline polygons (Stockholm): the land factor per vertex, the water bed below
+  const landMask = spec.land ? yield* landMaskGen(spec.land.polygons, N, half, cell) : null;
+  const landBed = waterLevel - (spec.land?.bedDepth ?? 0);
 
   // large-scale road elevation trend on a coarse grid (hills follow the road's rise and fall)
   const trendN = Math.max(2, Math.min(96, Math.round(spec.size / 40)));
@@ -266,6 +342,8 @@ export function* terrainHeightsGen(
   const edgeDist = new Float32Array(N * N).fill(Infinity);
   const exact = new Uint8Array(N * N);
   const hits: RoadHit[] = [];
+  const landHits: RoadHit[] = [];
+  const landReach = spline.maxHalfWidth + QUAY_SETBACK + 2 * QUAY_HALF;
   const bridgeAt = (s: number): BridgeRange | null => {
     for (const b of bridges) if (s >= b.from && s <= b.to) return b;
     return null;
@@ -373,6 +451,21 @@ export function* terrainHeightsGen(
         }
         const w = 1 - smoothstep((d - ch.halfWidth) / cell);
         if (w > 0) h = Math.min(h, h - ch.depth * w);
+      }
+      if (landMask) {
+        let lf = landMask[iz * N + ix]!;
+        if (lf < 1) {
+          // a quayside sidewalk: never water within QUAY_SETBACK of a road edge off the bridges (the shore, and the
+          // walled-water boundary, stay clear of the asphalt)
+          let edge = Infinity;
+          const nl = spline.roadHits(x, z, landReach, landHits);
+          for (let q = 0; q < nl; q++) {
+            const hit = landHits[q]!;
+            if (!bridgeAt(hit.s)) edge = Math.min(edge, Math.max(0, Math.abs(hit.lateral) - hit.hw));
+          }
+          if (edge < Infinity) lf = Math.max(lf, 1 - smoothstep((edge - QUAY_SETBACK) / (2 * QUAY_HALF)));
+          h = landBed + (h - landBed) * lf;
+        }
       }
       heights[iz * N + ix] = h;
     }

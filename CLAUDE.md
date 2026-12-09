@@ -7,14 +7,20 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 **Status:** vertical slice done, plus v2:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby, graphics/audio/controls settings, pause and results.
-- **Five maps** in the menu (plus the flat test oval, a dev map since v13: debug mode only); Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
+- **Six maps** in the menu (plus the flat test oval, a dev map since v13: debug mode only); Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
   Canal Quarter (city, golden hour: squared corners, old-town alleys, a fountain loop, a plaza chicane, the harbour
   sweeper and a drawbridge jump over a canal: `maps/canalQuarter.ts`, a kicker with a deck gap, `RampSpec.gap`);
   Skyline Loop (city at night, hard: `maps/skylineLoop.ts`, a cloverleaf figure eight: a banked 270 degree spiral climbs
   to an 11 m expressway that crosses over its own feeder street, an elevated sweeper, a kicker at the top of the
   off-ramp, a diagonal avenue and a four-corner zig-zag between towers; elevated decks get parapet lamps, flared
   parapet starts `BridgeSpec.flare`, `TerrainSpec.bridgeFloor`, `CitySpec.reach`);
-  Frostline Pass (snow, `maps/frostlinePass.ts`, `docs/PLAN-v8-snow.md`): see the snow map entry below.
+  Frostline Pass (snow, `maps/frostlinePass.ts`, `docs/PLAN-v8-snow.md`): see the snow map entry below;
+  Stockholm (v17, `maps/stockholm.ts`, `docs/PLAN-v17-stockholm.md`): the real city centre from OpenStreetMap at 0.55 scale
+  (`scripts/stockholm-osm.mjs fetch|build` -> generated `maps/stockholmData.ts`, ODbL): Stadshuset, Kungsbron, Vasagatan,
+  Drottninggatan, through Riksdagshuset, round Gamla Stan (Skeppsbron, Munkbron, Riddarhuset) and back over Vasabron past
+  Rosenbad. Route = filleted polyline (`roadDsl` `filletPolyline`), bridges found where it crosses water, coastline land
+  mask (`TerrainSpec.land`, quay walls), real building footprints (`CitySpec.footprints`) and modelled landmarks
+  (`CitySpec.landmarks`, `track/landmarks.ts` colliders, `scenery/Landmarks.ts` + `LandmarkModels.ts` visuals).
   The two DSL maps vary their road width (`RoadSpec.widths`: narrow bridge, crest and gorge, wide start, hairpin and
   sweepers) with chevron hatching over each taper (`track/taperMarks.ts`, road shader).
 - **Scenery and look:** CC0 photo textures and HDR skies, procedural card trees, simplified CC0 rocks, shrubs and logs
@@ -270,7 +276,7 @@ src/
                           grid), Combat (fire, item detours, dodge), skill (difficulty -> BotSkill), types
   core/Physics.ts         Havok WASM (cached), physics stepping
   maps/                   MapDefinition data (types.ts contract), roadDsl (straights/arcs/elevation),
-                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, frostlinePass, cityTest (dev map `?map=city-test`), testOval (dev map since v13),
+                          testOval, pinewoodRidge, sunsetCanyon, canalQuarter, skylineLoop, frostlinePass, stockholm (+ generated stockholmData), cityTest (dev map `?map=city-test`), testOval (dev map since v13),
                           cityTestNight (dev map `?map=city-test-night`), index (registry:
                           MAPS in the menu, DEV_MAPS, ALL_MAPS; getMap searches ALL_MAPS)
   track/                  TrackLayout (query contract), Track (spline track), TrackSpline, TrackBuilder (road, kerbs or

@@ -15,7 +15,7 @@
 //    uniform), brighter shopfronts / lobbies on the ground floor, and the baked street-lamp light map (NightLightHub,
 //    sampled one metre outside the wall) as a lit-from-below wash that fades out by ~7.5 m height.
 // Samplers: fcDiff, fcNor, fcArm, fcId (+ fcLamp at night). Uniforms: 3 vec4 (fcA id raster frame, fcB night + step, fcC
-// tile, tint, palette, mean luminance) (+ fcD lamp map frame, fcE lamp level / lit share scale / time at night).
+// tile, tint, palette, mean luminance; fcB.z = Stockholm palette flag) (+ fcD lamp map frame, fcE lamp level / lit share scale / time at night).
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
@@ -40,6 +40,9 @@ export interface FacadeOptions {
    *  mean linear luminance). Default false (the texture's own colour, e.g. brick). */
   palette?: boolean;
   meanLum?: number;
+  /** Stockholm palette (CitySpec.palette): warm plaster colours in the old town, cream / buff / grey elsewhere, copper
+   *  green and black tin roofs. Default off: the shader renders exactly as before (uniform fcB.z = 0). */
+  stockholm?: boolean;
 }
 
 const SAMPLERS = ["fcDiff", "fcNor", "fcArm", "fcId"] as const;
@@ -156,12 +159,31 @@ const GLSL_MAIN = `
   if (fcP > 2.5) { fcPal = vec3(0.78, 0.55, 0.42); }
   if (fcP > 3.5) { fcPal = vec3(0.84, 0.71, 0.47); }
   if (fcP > 4.5) { fcPal = vec3(0.64, 0.69, 0.74); }
+  if (fcB.z > 0.5) {
+    if (fcStyle > 2.5) {
+      fcPal = vec3(0.80, 0.60, 0.30);
+      if (fcP > 0.5) { fcPal = vec3(0.88, 0.68, 0.22); }
+      if (fcP > 1.5) { fcPal = vec3(0.62, 0.30, 0.20); }
+      if (fcP > 2.5) { fcPal = vec3(0.86, 0.58, 0.50); }
+      if (fcP > 3.5) { fcPal = vec3(0.90, 0.82, 0.52); }
+      if (fcP > 4.5) { fcPal = vec3(0.88, 0.83, 0.70); }
+    } else {
+      fcPal = vec3(0.88, 0.83, 0.70);
+      if (fcP > 0.5) { fcPal = vec3(0.82, 0.72, 0.55); }
+      if (fcP > 1.5) { fcPal = vec3(0.72, 0.72, 0.70); }
+      if (fcP > 2.5) { fcPal = vec3(0.84, 0.70, 0.45); }
+      if (fcP > 3.5) { fcPal = vec3(0.90, 0.86, 0.76); }
+      if (fcP > 4.5) { fcPal = vec3(0.78, 0.74, 0.64); }
+    }
+  }
   float fcWl = dot(fcWallC, vec3(0.2126, 0.7152, 0.0722));
   vec3 fcPlaster = pow(fcPal, vec3(2.2)) * clamp(mix(1.0, fcWl / max(fcC.w, 0.01), 0.6), 0.5, 1.5) * fcBright;
   vec3 fcBase = mix(fcWallC * fcTint, fcPlaster, fcC.z) * fcAo;
   // roofs: dark, desaturated; a darker plinth on the ground floor
   float fcLum = dot(fcBase, vec3(0.3, 0.55, 0.15));
   fcBase = mix(fcBase, vec3(fcLum) * 0.55, fcRoof * 0.8);
+  vec3 fcRf = mix(vec3(0.035, 0.035, 0.04), vec3(0.10, 0.30, 0.22), step(0.7, fcHash2(vec2(fcSeed * 251.0, 31.0))));
+  fcBase = mix(fcBase, fcRf, fcRoof * fcB.z);
   fcBase *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.7, fcH)) * fcWall * fcHas;
   // window detail (near only): light or dark frames per building, a stone sill (and a lintel on brick), a mullion on
   // wide windows and a transom, blinds in some windows, a recess shadow at the top of the glass
@@ -299,11 +321,30 @@ const WGSL_MAIN = `
   if (fcP > 2.5) { fcPal = vec3f(0.78, 0.55, 0.42); }
   if (fcP > 3.5) { fcPal = vec3f(0.84, 0.71, 0.47); }
   if (fcP > 4.5) { fcPal = vec3f(0.64, 0.69, 0.74); }
+  if (uniforms.fcB.z > 0.5) {
+    if (fcStyle > 2.5) {
+      fcPal = vec3f(0.80, 0.60, 0.30);
+      if (fcP > 0.5) { fcPal = vec3f(0.88, 0.68, 0.22); }
+      if (fcP > 1.5) { fcPal = vec3f(0.62, 0.30, 0.20); }
+      if (fcP > 2.5) { fcPal = vec3f(0.86, 0.58, 0.50); }
+      if (fcP > 3.5) { fcPal = vec3f(0.90, 0.82, 0.52); }
+      if (fcP > 4.5) { fcPal = vec3f(0.88, 0.83, 0.70); }
+    } else {
+      fcPal = vec3f(0.88, 0.83, 0.70);
+      if (fcP > 0.5) { fcPal = vec3f(0.82, 0.72, 0.55); }
+      if (fcP > 1.5) { fcPal = vec3f(0.72, 0.72, 0.70); }
+      if (fcP > 2.5) { fcPal = vec3f(0.84, 0.70, 0.45); }
+      if (fcP > 3.5) { fcPal = vec3f(0.90, 0.86, 0.76); }
+      if (fcP > 4.5) { fcPal = vec3f(0.78, 0.74, 0.64); }
+    }
+  }
   let fcWl = dot(fcWallC, vec3f(0.2126, 0.7152, 0.0722));
   let fcPlaster = pow(fcPal, vec3f(2.2)) * clamp(mix(1.0, fcWl / max(uniforms.fcC.w, 0.01), 0.6), 0.5, 1.5) * fcBright;
   var fcBase = mix(fcWallC * fcTint, fcPlaster, uniforms.fcC.z) * fcAo;
   let fcLum = dot(fcBase, vec3f(0.3, 0.55, 0.15));
   fcBase = mix(fcBase, vec3f(fcLum) * 0.55, fcRoof * 0.8);
+  let fcRf = mix(vec3f(0.035, 0.035, 0.04), vec3f(0.10, 0.30, 0.22), step(0.7, fcHash2(vec2f(fcSeed * 251.0, 31.0))));
+  fcBase = mix(fcBase, fcRf, fcRoof * uniforms.fcB.z);
   fcBase = fcBase * (1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.7, fcH)) * fcWall * fcHas);
   let fcNear = 1.0 - fcFar;
   let fcWv = clamp((fcFv - fcSq.x) / (fcSq.y - fcSq.x), 0.0, 1.0);
@@ -470,7 +511,7 @@ export class CityFacadePlugin extends MaterialPluginBase {
       uniformBuffer.updateFloat4("fcE", hub.level, this.litScale, this.time, 0);
     }
     uniformBuffer.updateFloat4("fcA", this.frame[0]!, this.frame[1]!, this.frame[2]!, this.frame[3]!);
-    uniformBuffer.updateFloat4("fcB", this.night, this.step, 0, 0);
+    uniformBuffer.updateFloat4("fcB", this.night, this.step, this.options.stockholm ? 1 : 0, 0);
     uniformBuffer.updateFloat4("fcC", this.options.tile, this.options.tint, this.options.palette ? 1 : 0, this.options.meanLum ?? 0.25);
   }
 
@@ -484,6 +525,152 @@ export class CityFacadePlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: wgsl
         ? `#ifdef CITY_FACADE\nfinalEmissive = finalEmissive + fcEmit;\n#endif`
         : `#ifdef CITY_FACADE\nfinalEmissive += fcEmit;\n#endif`,
+    };
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ landmark surfaces
+// LandmarkSurfacePlugin: the texture look of the hand-modelled landmarks (src/scenery/Landmarks.ts). Like the facade
+// plugin it needs no UVs and no vertex colours: walls sample the texture with (distance along the wall, height), roofs
+// with world xz, and a tint multiplies it. mode 0 = the texture's own colour times `tint` (brick); mode 1 = the texture
+// as greyscale detail (divided by its mean luminance) times `tint` (render, stone). Windows, trim and roofs are real
+// geometry of other materials. No extra varyings. Samplers lmDiff, lmNor, lmArm; uniforms lmA (tile, mode, mean
+// luminance), lmB (tint rgb).
+const LM_GLSL_DEFS = `
+#ifdef LM_SURF
+uniform sampler2D lmDiff;
+uniform sampler2D lmNor;
+uniform sampler2D lmArm;
+#endif
+`;
+const LM_WGSL_DEFS = `
+#ifdef LM_SURF
+var lmDiffSampler: sampler;
+var lmDiff: texture_2d<f32>;
+var lmNorSampler: sampler;
+var lmNor: texture_2d<f32>;
+var lmArmSampler: sampler;
+var lmArm: texture_2d<f32>;
+#endif
+`;
+const LM_GLSL_MAIN = `
+#ifdef LM_SURF
+{
+  vec3 lmGn = normalize(normalW);
+  float lmRoof = step(0.5, lmGn.y);
+  vec2 lmDir = lmGn.xz / max(length(lmGn.xz), 1e-4);
+  vec2 lmTan = vec2(-lmDir.y, lmDir.x);
+  vec2 lmWp = vPositionW.xz;
+  vec2 lmUv = mix(vec2(dot(lmWp, lmTan), vPositionW.y), lmWp, lmRoof) / lmA.x;
+  vec3 lmC = pow(texture2D(lmDiff, lmUv).rgb, vec3(2.2));
+  float lmAo = mix(1.0, texture2D(lmArm, lmUv).r, 0.8);
+  vec2 lmNm = texture2D(lmNor, lmUv).xy * 2.0 - 1.0;
+  float lmL = dot(lmC, vec3(0.2126, 0.7152, 0.0722));
+  vec3 lmPlaster = lmB.rgb * clamp(mix(1.0, lmL / max(lmA.z, 0.01), 0.6), 0.5, 1.5);
+  surfaceAlbedo = mix(lmC * lmB.rgb, lmPlaster, lmA.y) * lmAo;
+  vec3 lmP = mix(vec3(lmTan.x * lmNm.x, lmNm.y, lmTan.y * lmNm.x), vec3(lmNm.x, 0.0, lmNm.y), lmRoof);
+  normalW = normalize(normalW + lmP * 0.6);
+}
+#endif
+`;
+const LM_WGSL_MAIN = `
+#ifdef LM_SURF
+{
+  let lmGn = normalize(normalW);
+  let lmRoof = step(0.5, lmGn.y);
+  let lmDir = lmGn.xz / max(length(lmGn.xz), 1e-4);
+  let lmTan = vec2f(-lmDir.y, lmDir.x);
+  let lmWp = fragmentInputs.vPositionW.xz;
+  let lmUv = mix(vec2f(dot(lmWp, lmTan), fragmentInputs.vPositionW.y), lmWp, lmRoof) / uniforms.lmA.x;
+  let lmC = pow(textureSample(lmDiff, lmDiffSampler, lmUv).rgb, vec3f(2.2));
+  let lmAo = mix(1.0, textureSample(lmArm, lmArmSampler, lmUv).r, 0.8);
+  let lmNm = textureSample(lmNor, lmNorSampler, lmUv).xy * 2.0 - 1.0;
+  let lmL = dot(lmC, vec3f(0.2126, 0.7152, 0.0722));
+  let lmPlaster = uniforms.lmB.rgb * clamp(mix(1.0, lmL / max(uniforms.lmA.z, 0.01), 0.6), 0.5, 1.5);
+  surfaceAlbedo = mix(lmC * uniforms.lmB.rgb, lmPlaster, uniforms.lmA.y) * lmAo;
+  let lmP = mix(vec3f(lmTan.x * lmNm.x, lmNm.y, lmTan.y * lmNm.x), vec3f(lmNm.x, 0.0, lmNm.y), lmRoof);
+  normalW = normalize(normalW + lmP * 0.6);
+}
+#endif
+`;
+
+export interface LandmarkSurfaceOptions {
+  /** Metres per texture repeat. */
+  tile: number;
+  /** 0: texture colour x tint (brick). 1: greyscale detail x tint (render, stone). */
+  mode: 0 | 1;
+  /** Mean linear luminance of the texture (mode 1). */
+  meanLum: number;
+  /** Linear tint. */
+  tint: [number, number, number];
+}
+
+export class LandmarkSurfacePlugin extends MaterialPluginBase {
+  private all: BaseTexture[] = [];
+
+  constructor(
+    material: Material,
+    private readonly tex: FacadeTextures,
+    private readonly opt: LandmarkSurfaceOptions,
+  ) {
+    super(material, "LandmarkSurface", 211, { LM_SURF: false });
+    this.all = [tex.diffuse, tex.normal, tex.arm];
+    this._enable(true);
+  }
+
+  override getClassName(): string {
+    return "LandmarkSurfacePlugin";
+  }
+
+  override isCompatible(shaderLanguage: ShaderLanguage): boolean {
+    return shaderLanguage === ShaderLanguage.GLSL || shaderLanguage === ShaderLanguage.WGSL;
+  }
+
+  override prepareDefines(defines: MaterialDefines): void {
+    (defines as unknown as Record<string, unknown>).LM_SURF = true;
+  }
+
+  override isReadyForSubMesh(): boolean {
+    return this.all.every((t) => t.isReady());
+  }
+
+  override hasTexture(texture: BaseTexture): boolean {
+    return this.all.includes(texture);
+  }
+
+  override getActiveTextures(activeTextures: BaseTexture[]): void {
+    activeTextures.push(...this.all);
+  }
+
+  override getSamplers(samplers: string[]): void {
+    samplers.push("lmDiff", "lmNor", "lmArm");
+  }
+
+  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string; fragment: string } {
+    return {
+      ubo: [
+        { name: "lmA", size: 4, type: "vec4" },
+        { name: "lmB", size: 4, type: "vec4" },
+      ],
+      vertex: "",
+      fragment: "#ifdef LM_SURF\nuniform vec4 lmA;\nuniform vec4 lmB;\n#endif",
+    };
+  }
+
+  override bindForSubMesh(uniformBuffer: UniformBuffer): void {
+    uniformBuffer.setTexture("lmDiff", this.tex.diffuse);
+    uniformBuffer.setTexture("lmNor", this.tex.normal);
+    uniformBuffer.setTexture("lmArm", this.tex.arm);
+    uniformBuffer.updateFloat4("lmA", this.opt.tile, this.opt.mode, this.opt.meanLum, 0);
+    uniformBuffer.updateFloat4("lmB", this.opt.tint[0], this.opt.tint[1], this.opt.tint[2], 0);
+  }
+
+  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [pointName: string]: string } | null {
+    if (shaderType !== "fragment") return null;
+    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+    return {
+      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? LM_WGSL_DEFS : LM_GLSL_DEFS,
+      CUSTOM_FRAGMENT_UPDATE_ALPHA: wgsl ? LM_WGSL_MAIN : LM_GLSL_MAIN,
     };
   }
 }

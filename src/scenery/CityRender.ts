@@ -40,6 +40,8 @@ import type { CityBlockade, CityLayout, CityProp } from "../track/City";
 import { cityLampLightMap, lampSources, LED_LAMP_COLOR } from "../track/lampLightMap";
 import type { TrackLayout } from "../track/TrackLayout";
 import { CityFacadePlugin } from "./CityFacadePlugin";
+import { buildLandmarks } from "./Landmarks";
+import type { LandmarkRender } from "./Landmarks";
 import {
   aviationLightTemplate,
   aviationMastTemplate,
@@ -149,6 +151,9 @@ interface Inst {
   sz: number;
 }
 
+/** Coastline quay walls are built along polygon edges within this many metres of the road. */
+const COAST_QUAY_REACH = 60;
+
 const chunkId = (x: number, z: number): string => `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
 
 export async function buildCity(
@@ -178,7 +183,8 @@ export async function buildCity(
       layout.parks.length +
       layout.fountains.length ===
       0 &&
-      channels.length === 0)
+      channels.length === 0 &&
+      !map.terrain.land)
   )
     return noop;
 
@@ -240,12 +246,17 @@ export async function buildCity(
     textures.push(t);
     return t;
   };
+  const tripleCache = new Map<string, TerrainLayerTextures | null>();
   const triple = (name: string): TerrainLayerTextures | null => {
+    // cached per set: the facade materials and the landmark materials share the brick / plaster textures
+    if (tripleCache.has(name)) return tripleCache.get(name)!;
     const u = setUrls(name);
     const d = tex(u.d);
     const n = tex(u.n);
     const a = tex(u.a);
-    return d && n && a ? { diffuse: d, normal: n, arm: a } : null;
+    const t = d && n && a ? { diffuse: d, normal: n, arm: a } : null;
+    tripleCache.set(name, t);
+    return t;
   };
 
   const pbr = (name: string, color: [number, number, number], roughness: number, metallic = 0): PBRMaterial => {
@@ -259,6 +270,7 @@ export async function buildCity(
   };
 
   // ---------------------------------------------------------------- facade materials + building id raster
+  const stockholm = map.city?.palette === "stockholm";
   await pause();
   const raster = buildingIdRaster(layout.buildings, low ? 1024 : 2048);
   await pause();
@@ -282,7 +294,7 @@ export async function buildCity(
     name: string,
     set: string,
     tile: number,
-    opts: { tint: number; palette?: boolean; meanLum?: number },
+    opts: { tint: number; palette?: boolean; meanLum?: number; stockholm?: boolean },
     rough: number,
   ): PBRMaterial => {
     const m = pbr(name, [1, 1, 1], rough);
@@ -300,9 +312,9 @@ export async function buildCity(
     return m;
   };
   const facade = {
-    brick: facadeMat("cityBrickMat", BRICK, 3.2, { tint: 0.25 }, 0.88),
+    brick: facadeMat("cityBrickMat", BRICK, 3.2, { tint: 0.25, stockholm }, 0.88),
     // grey_plaster_02 is a warm beige (mean linear luminance 0.232): used as greyscale detail under a palette colour
-    plaster: facadeMat("cityPlasterMat", PLASTER, 4.2, { tint: 0, palette: true, meanLum: 0.232 }, 0.8),
+    plaster: facadeMat("cityPlasterMat", PLASTER, 4.2, { tint: 0, palette: true, meanLum: 0.232, stockholm }, 0.8),
   };
 
   // ---------------------------------------------------------------- the other materials
@@ -479,7 +491,7 @@ export async function buildCity(
       g = { brick: new Soup(), plaster: new Soup() };
       buildingBuckets.set(id, g);
     }
-    buildBuilding(facadeOf(b.style) === "brick" ? g.brick : g.plaster, b, !low);
+    buildBuilding(facadeOf(b.style, stockholm, b.seed) === "brick" ? g.brick : g.plaster, b, !low);
   }
   const reflectChunks: ReflectChunk[] = [];
   progress(0.5);
@@ -494,6 +506,24 @@ export async function buildCity(
       const first = items.find((i) => i.mesh === meshes[0])!;
       reflectChunks.push({ x: first.x, z: first.z, meshes });
     }
+  }
+
+  // ---------------------------------------------------------------- landmarks (CitySpec.landmarks, scenery/Landmarks.ts)
+  let landmarks: LandmarkRender | null = null;
+  if (layout.landmarks.length > 0) {
+    await pause();
+    landmarks = await buildLandmarks({
+      scene,
+      specs: layout.landmarks,
+      ground,
+      roadHeight: (x, z) => track.heightAt(x, z),
+      pause,
+      pbr,
+      textures: { brick: triple(BRICK), plaster: triple(PLASTER) },
+      low,
+      register,
+    });
+    progress(0.55);
   }
 
   const nightMats = {
@@ -1010,6 +1040,69 @@ export async function buildCity(
       }
     }
   }
+  // coastline quay walls (TerrainSpec.land): along the land polygon edges that lie within COAST_QUAY_REACH of the road
+  // (further out the steep terrain edge is all that shows); the wall stands on the polygon edge, facing the water
+  const land = map.terrain.land;
+  if (land && waterLevel !== undefined) {
+    const floorY = waterLevel - Math.min(land.bedDepth, 4);
+    let edges = 0;
+    for (const poly of land.polygons) {
+      await pause();
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        if (++edges % 64 === 0) await pause();
+        const [ax, az] = poly[j]!;
+        const [bx, bz] = poly[i]!;
+        const len = Math.hypot(bx - ax, bz - az);
+        if (len < 0.1) continue;
+        const mx = (ax + bx) / 2;
+        const mz = (az + bz) / 2;
+        if (track.distanceToRoad(mx, mz) > COAST_QUAY_REACH + len / 2) continue;
+        // the land side: the ground above the water level (the terrain edge is within 1 m of the polygon edge)
+        const nx = -(bz - az) / len;
+        const nz = (bx - ax) / len;
+        const probe = 2;
+        const side = ground(mx + nx * probe, mz + nz * probe) >= ground(mx - nx * probe, mz - nz * probe) ? 1 : -1;
+        const out: [number, number, number] = [nx * side, 0, nz * side]; // toward the land
+        const facing: [number, number, number] = [-out[0], 0, -out[2]]; // toward the water
+        const pieces = Math.max(1, Math.ceil(len / 8));
+        for (let pc = 0; pc < pieces; pc++) {
+          const t0 = pc / pieces;
+          const t1 = (pc + 1) / pieces;
+          const x0 = ax + (bx - ax) * t0;
+          const z0 = az + (bz - az) * t0;
+          const x1 = ax + (bx - ax) * t1;
+          const z1 = az + (bz - az) * t1;
+          const g0 = ground(x0 + out[0] * 1.5, z0 + out[2] * 1.5);
+          const g1 = ground(x1 + out[0] * 1.5, z1 + out[2] * 1.5);
+          if (g0 < waterLevel && g1 < waterLevel) continue; // no land behind it (a sliver polygon)
+          const id = chunkId((x0 + x1) / 2, (z0 + z1) / 2);
+          chunkSet.add(id);
+          let q = quay.get(id);
+          if (!q) quay.set(id, (q = new Soup()));
+          q.quad([x0, g0 + 0.02, z0], [x1, g1 + 0.02, z1], [x1, floorY, z1], [x0, floorY, z0], facing, [1, 1, 1]);
+          // coping slab over the wall top and its front lip, like the canal quays
+          const lf = 0.05;
+          const reach = 0.9;
+          q.quad(
+            [x0 - out[0] * lf, g0 + 0.16, z0 - out[2] * lf],
+            [x1 - out[0] * lf, g1 + 0.16, z1 - out[2] * lf],
+            [x1 + out[0] * reach, g1 + 0.16, z1 + out[2] * reach],
+            [x0 + out[0] * reach, g0 + 0.16, z0 + out[2] * reach],
+            UP,
+            [1.1, 1.1, 1.05],
+          );
+          q.quad(
+            [x0 - out[0] * lf, g0 + 0.02, z0 - out[2] * lf],
+            [x1 - out[0] * lf, g1 + 0.02, z1 - out[2] * lf],
+            [x1 - out[0] * lf, g1 + 0.16, z1 - out[2] * lf],
+            [x0 - out[0] * lf, g0 + 0.16, z0 - out[2] * lf],
+            facing,
+            [1.1, 1.1, 1.05],
+          );
+        }
+      }
+    }
+  }
   for (const [id, s] of quay) {
     await pause();
     addMerged(`cityQuay_${id}`, s, quayMat, VISIBLE.quay, { colors: true });
@@ -1149,6 +1242,7 @@ export async function buildCity(
     setNight(level: number): void {
       const n = Math.min(1, Math.max(0, level));
       for (const p of facadePlugins) p.night = n;
+      landmarks?.setNight(n);
       lensMat.emissiveIntensity = 0.15 + 5.5 * n;
       if (hub) {
         hub.level = n;
