@@ -3,11 +3,14 @@
 // on Node's global WebSocket behind a latency wrapper, bot drivers using the autopilot. Real time (the server runs
 // at 60 Hz), so a full run takes a few minutes. Node only.
 import "../babylonSideEffects";
+import { randomBytes } from "node:crypto";
+import { connect as tcpConnect } from "node:net";
+import type { Socket } from "node:net";
 import { BOT_DIFFICULTIES, isBotDifficulty } from "../ai/types";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
-import { getMap } from "../maps";
+import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE } from "../net/protocol";
 import type { NetRacer, ServerMessage } from "../net/protocol";
 import { BotClient } from "../net/testing/BotClient";
@@ -93,7 +96,13 @@ interface Rig {
 
 async function withRig(
   env: NetEnv,
-  opts: { recordInputs?: boolean; debug?: boolean; devMaps?: boolean; trust?: (addr: string | undefined) => boolean },
+  opts: {
+    recordInputs?: boolean;
+    debug?: boolean;
+    devMaps?: boolean;
+    trust?: (addr: string | undefined) => boolean;
+    allowedOrigins?: string[];
+  },
   fn: (rig: Rig) => Promise<void>,
 ): Promise<void> {
   const ended: ServerRace[] = [];
@@ -107,6 +116,7 @@ async function withRig(
     debug: opts.debug,
     devMaps: opts.devMaps ?? true, // scenarios race on the test oval; the dev-map gate scenario turns it off
     trust: opts.trust,
+    allowedOrigins: opts.allowedOrigins,
     onRaceEnd: (r) => ended.push(r),
     onTick: (tick, at) => ticks.push({ tick, at }),
   });
@@ -174,6 +184,70 @@ async function replayRace(env: NetEnv, engine: NullEngine, race: ServerRace): Pr
   } finally {
     session.dispose();
   }
+}
+
+// ------------------------------------------------------------------ raw sockets (handshake / framing abuse)
+
+interface RawPeer {
+  socket: Socket;
+  /** Everything received so far. */
+  data: () => Buffer;
+  closed: () => boolean;
+}
+
+/** Opens a plain TCP socket to the rig and sends an HTTP upgrade request with `headers` (no WebSocket client: the
+ *  scenarios below send what a real client never would). Resolves once the response head arrived or the server
+ *  closed the socket. */
+async function rawUpgrade(port: number, headers: Record<string, string>): Promise<RawPeer> {
+  // half-open: no FIN back when the server ends a rejected upgrade, so a reset still hits a live server socket
+  const socket = tcpConnect({ port, host: "127.0.0.1", allowHalfOpen: true });
+  let buf = Buffer.alloc(0);
+  let closed = false;
+  socket.on("data", (chunk: Buffer) => (buf = Buffer.from([...buf, ...chunk])));
+  socket.on("error", () => {});
+  socket.on("close", () => (closed = true));
+  const lines = ["GET / HTTP/1.1", `Host: 127.0.0.1:${port}`, ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`)];
+  socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+  await until(() => closed || buf.includes("\r\n\r\n"), 3000, "upgrade response");
+  return { socket, data: () => buf, closed: () => closed };
+}
+
+const UPGRADE_HEADERS: Record<string, string> = {
+  Upgrade: "websocket",
+  Connection: "Upgrade",
+  "Sec-WebSocket-Version": "13",
+};
+
+/** One masked client frame (payloads under 126 bytes). */
+function clientFrame(fin: boolean, opcode: number, payload: readonly number[]): Uint8Array {
+  const mask = randomBytes(4);
+  const out = new Uint8Array(6 + payload.length);
+  out[0] = (fin ? 0x80 : 0) | opcode;
+  out[1] = 0x80 | payload.length;
+  for (let i = 0; i < 4; i++) out[2 + i] = mask[i]!;
+  for (let i = 0; i < payload.length; i++) out[6 + i] = payload[i]! ^ mask[i & 3]!;
+  return out;
+}
+
+/** The close code in the server's close frame, if one arrived (server frames after the 101 head, unmasked). */
+function serverCloseCode(data: Buffer): number | null {
+  let off = data.indexOf("\r\n\r\n");
+  if (off < 0) return null;
+  off += 4;
+  while (off + 2 <= data.length) {
+    const opcode = data[off]! & 0x0f;
+    let len = data[off + 1]! & 0x7f;
+    let head = 2;
+    if (len === 126) {
+      if (off + 4 > data.length) return null;
+      len = data.readUInt16BE(off + 2);
+      head = 4;
+    } else if (len === 127) return null; // nothing that big comes before a close here
+    if (off + head + len > data.length) return null;
+    if (opcode === 8) return len >= 2 ? data.readUInt16BE(off + head) : 1005;
+    off += head + len;
+  }
+  return null;
 }
 
 // ------------------------------------------------------------------ scenarios
@@ -429,6 +503,49 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
     );
     c.check("server counted kicks", rig.server.game.kickedCount >= 2, `${rig.server.game.kickedCount}`);
     rig.server.game.abortRace();
+  });
+};
+
+/** Hostile handshakes and framing: a peer that resets after a rejected upgrade must not take the server down, and a
+ *  fragmented message cannot grow without bound through empty or tiny continuation frames. */
+const socketAbuse: ScenarioFn = async (env, c) => {
+  await withRig(env, { allowedOrigins: ["https://ok.example"] }, async (rig) => {
+    const port = rig.server.port;
+    const key = (): string => randomBytes(16).toString("base64");
+    const statuses: string[] = [];
+    const attack = async (label: string, headers: Record<string, string>): Promise<void> => {
+      for (let i = 0; i < 8; i++) {
+        const peer = await rawUpgrade(port, headers);
+        statuses.push(`${label}: ${peer.data().toString("latin1").split("\r\n")[0] ?? ""}`);
+        peer.socket.resetAndDestroy();
+      }
+    };
+    await attack("origin", { ...UPGRADE_HEADERS, "Sec-WebSocket-Key": key(), Origin: "https://evil.example" });
+    await attack("nokey", { ...UPGRADE_HEADERS });
+    await sleep(200);
+    c.check(
+      "bad Origin gets 403, missing key gets 400",
+      statuses.every((t) => t.endsWith(t.startsWith("origin:") ? " 403 Forbidden" : " 400 Bad Request")),
+      [...new Set(statuses)].join(" | "),
+    );
+    const after = await rig.connect("After", LAN_LINK);
+    c.check("a normal client connects after 16 resets", after.welcomed && after.closeCode === null, `close ${after.closeCode}`);
+
+    /** Opens a text message with "{" and sends 200 more non-final continuation frames; the server's close code. */
+    const fragmented = async (payload: readonly number[]): Promise<number | null> => {
+      const peer = await rawUpgrade(port, { ...UPGRADE_HEADERS, "Sec-WebSocket-Key": key() });
+      peer.socket.write(clientFrame(false, 1, [0x7b]));
+      for (let i = 0; i < 200; i++) peer.socket.write(clientFrame(false, 0, payload));
+      await until(() => serverCloseCode(peer.data()) !== null || peer.closed(), 3000, "server close frame");
+      peer.socket.destroy();
+      return serverCloseCode(peer.data());
+    };
+    const empty = await fragmented([]);
+    c.check("200 empty continuation frames close with 1002", empty === 1002, `close ${empty}`);
+    const tiny = await fragmented([0x20]);
+    c.check("200 one-byte continuation frames hit the fragment cap (1009)", tiny === 1009, `close ${tiny}`);
+    const still = await rig.connect("Still", LAN_LINK);
+    c.check("the server still accepts clients", still.welcomed && still.closeCode === null, `close ${still.closeCode}`);
   });
 };
 
@@ -795,12 +912,21 @@ const devMapGate: ScenarioFn = async (env, c) => {
     a.send({ type: "lobby", mapId: "frostline-pass", laps: 2 });
     await until(() => a.lobby?.mapId === "frostline-pass", 3000, "real map accepted");
     c.check("dev maps refused, real map accepted", a.lobby!.mapId === "frostline-pass" && a.errors.length >= 2, a.errors.join(","));
+    a.send({ type: "lobby", mapId: TUTORIAL_MAP_ID, laps: 2 });
+    await until(() => a.errors.length >= 3, 3000, "tutorial map refused");
+    c.check(
+      "the tutorial map is refused with badMessage",
+      a.errors[2] === "badMessage" && a.lobby!.mapId === "frostline-pass",
+      `${a.errors.join(",")}, map ${a.lobby!.mapId}`,
+    );
   });
   await withRig(env, { devMaps: true }, async (rig) => {
     const a = await rig.connect("Alice", LAN_LINK);
+    a.send({ type: "lobby", mapId: TUTORIAL_MAP_ID, laps: 2 });
     a.send({ type: "lobby", mapId: "test-oval", laps: 2 });
     await until(() => a.lobby?.mapId === "test-oval", 3000, "dev map accepted");
     c.check("a debug server accepts the dev map", true, "test-oval");
+    c.check("a debug server refuses the tutorial map too", a.errors.join(",") === "badMessage", a.errors.join(","));
   });
 };
 
@@ -1481,6 +1607,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   authoritativeReplay,
   lossyLink,
   cheatAttempts,
+  socketAbuse,
   disconnect,
   lobbyFlow,
   debugChannel,

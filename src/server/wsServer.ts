@@ -13,6 +13,10 @@ import { isOriginAllowed } from "./origin";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
+/** Most frames one fragmented message may have (with MAX_CLIENT_MESSAGE_BYTES: empty continuation frames add no bytes,
+ *  so the byte cap alone would let the fragment list grow without bound). */
+const MAX_FRAGMENTS = 64;
+
 /** What GameServer needs from a client connection (sockets, or an in-memory pair in tests). */
 export interface WsConnection {
   readonly id: number;
@@ -201,6 +205,8 @@ class SocketConnection implements WsConnection {
     switch (opcode) {
       case 0: // continuation
         if (this.fragments.length === 0) return this.fail(1002, "unexpected continuation");
+        if (payload.length === 0 && !fin) return this.fail(1002, "empty continuation");
+        if (this.fragments.length >= MAX_FRAGMENTS) return this.fail(1009, "too many fragments");
         this.fragments.push(payload);
         this.fragmentBytes += payload.length;
         if (fin) this.deliver();
@@ -277,6 +283,9 @@ export function startWsServer(opts: {
   });
   const sockets = new Set<Duplex>();
   http.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
+    // after 'upgrade' Node no longer handles this socket's errors: a reset on a rejected upgrade would otherwise be an
+    // uncaught exception (SocketConnection adds its own listener on the accepted path)
+    socket.on("error", () => socket.destroy());
     const origin = req.headers.origin;
     if (allowed !== null && typeof origin === "string" && !isOriginAllowed(origin, allowed)) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
