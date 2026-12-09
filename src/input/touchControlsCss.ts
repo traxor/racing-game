@@ -71,8 +71,9 @@ export const TOUCH_CONTROLS_CSS = `
 @keyframes tc-reset-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 90, 43, 0.55); } 50% { box-shadow: 0 0 0 10px rgba(255, 90, 43, 0); } }
 .tc-lh .tc-reset { left: 50%; right: auto; }
 .tc-pause { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) + var(--tc-safe-l)); bottom: auto; top: calc(var(--tc-gap) + var(--tc-safe-t)); }
-.tc-scoreboard { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) * 1.7 + var(--tc-safe-l) + var(--tc-s)); bottom: auto; top: calc(var(--tc-gap) + var(--tc-safe-t)); }
-.tc-lh .tc-scoreboard { left: calc(var(--tc-gap) * 1.7 + var(--tc-safe-l) + var(--tc-s)); }
+/* third in the left column (pause, reset, list): beside the pause button it would sit on the radar */
+.tc-scoreboard { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) + var(--tc-safe-l)); bottom: auto; top: calc(var(--tc-gap) * 2.4 + var(--tc-safe-t) + var(--tc-s) * 2); }
+.tc-lh .tc-scoreboard { left: calc(var(--tc-gap) + var(--tc-safe-l)); }
 .tc-scoreboard::before { content: ""; width: 40%; height: 34%; background: repeating-linear-gradient(#eef3fb 0 18%, transparent 18% 41%); border-radius: 1px; }
 .tc-scoreboard.tc-active { background: rgba(238, 243, 251, 0.34); border-color: #fff; }
 .tc-lh .tc-pause { left: calc(var(--tc-gap) + var(--tc-safe-l)); }

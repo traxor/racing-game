@@ -1,6 +1,8 @@
 # Plan v15: nametags and damage numbers
 
-Status: planned (target v0.14.0, a minor bump: player-visible HUD feature + settings).
+Status: done (v0.14.0). As built: Seeker hits carry item id `"missile"` and the Ram plate `"ramplate"` (the real `ItemId`s), the
+server sends `sping` once a second (`server/pingTracker.ts`), and the Tab board is `ui/hud/Scoreboard.ts` over the pure
+`ui/hud/scoreboardModel.ts`.
 
 ## Goal
 
@@ -230,8 +232,8 @@ Rules (all in `record`, all covered by unit checks):
 
 **Per-weapon credit needs the item, not just the hit kind:** `HitKind` lumps Seeker + Tail-gunner ("missile") and
 Darts + Hornet ("rocket"). WP1 adds `item?: ItemId` next to `source` on `HitSpec`, `BlastSpec`, `onHit`, `puncture`
-and `DamageEvent`. Each weapon in the attribution table passes its own id (`"seeker"`, `"tailgunner"`, `"hornet"`,
-`"darts"`, `"gatling"`, `"ram"`, `"spikes"`, `"mine"`). It's cheap and keeps "most damaging weapon" possible.
+and `DamageEvent`. Each weapon in the attribution table passes its own id (`"missile"` = Seeker, `"tailgunner"`, `"hornet"`,
+`"darts"`, `"gatling"`, `"ramplate"`, `"spikes"`, `"mine"`). It's cheap and keeps "most damaging weapon" possible.
 
 **Where it lives and how it reaches the scoreboard:**
 - Offline and on the server: the authoritative `RaceSession` owns the ledger (`this.damage = new DamageLedger(n)`).
