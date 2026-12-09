@@ -1361,6 +1361,45 @@ export const TUNING = {
       pickupR: 7.5,
       hazardScale: 1.8,
     },
+    /** Nametags over other cars (ui/hud/Nametags.ts, nametagMath.ts): position + name, no health. */
+    nametags: {
+      range: 70, // m: no tag beyond this
+      fade: 15, // m: fully visible inside range - fade, fading out up to range
+      maxTags: 6, // nearest first
+      minScale: 0.6, // tags shrink with distance down to this scale
+      nearM: 8, // m: full size at or inside this distance
+      lift: 0.6, // m above the car's roof
+      occlusionFadeS: 0.15, // s: fade time when the line of sight to the car opens or closes
+      touchScale: 0.85, // touch layout font scale
+      wreckedAlpha: 0.4, // a wrecked car's tag dims to this
+      fontSize: 26, // HUD units (1080p)
+    },
+    /** Floating damage numbers (ui/hud/DamageNumbers.ts, damageNumberModel.ts): dealt over the struck car, taken over yours. */
+    damageNumbers: {
+      lifeS: 0.9, // s a number lives after its last hit
+      riseM: 1.2, // m it drifts up (world space) over lifeS
+      popScale: 1.4, // scale at spawn / on every merge, settling to 1
+      popS: 0.12, // s of the pop
+      fadeS: 0.3, // s of fade at the end of life
+      mergeWindowS: 0.3, // s: Gatling bullets and Darts rockets on one target merge inside this
+      waterGapS: 0.2, // s: deep-water ticks keep merging while the gap stays under this
+      bigAt: 30, // HP: big tier from here
+      smallBelow: 10, // HP: small tier below this
+      minShowHp: 0.5, // HP: losses below this are not shown on their own (they still add to a live number or build up)
+      pool: 20, // labels built with the HUD
+      maxDistM: 200, // m: dealt hits on cars farther than this show nothing
+      takenOffsetPx: -40, // HUD px: taken numbers sit this far left of the car's anchor
+      liftM: 1.1, // m above the car's roof (just above the nametag) for dealt numbers
+      takenLiftM: -0.5, // m above (negative: below) your own car's roof, the chase camera looks down on it; taken numbers rise on screen (fixedRisePx) instead, the chase camera is too close for metres
+      jitterPx: 26, // HUD px of sideways spread between numbers
+      nearM: 12, // m: full size at or inside this distance
+      minScale: 0.6, // size at maxDistM
+      edgeMarginPx: 70, // HUD px: edge-clamped numbers stay this far inside the screen
+      fixedBottomPx: 230, // HUD px above the bottom edge: where taken numbers pin while the car is behind the camera (Look back)
+      fixedRisePx: 50, // HUD px that spot's numbers rise
+      touchScale: 0.85, // touch layout font scale
+      fontSize: { small: 24, normal: 32, big: 44, wreck: 38, blocked: 30, shield: 22 }, // HUD units (1080p)
+    },
   },
 
   // Car health / damage (src/vehicle/Damage.ts). Sim time, deterministic.

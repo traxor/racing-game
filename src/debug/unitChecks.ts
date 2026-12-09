@@ -62,6 +62,7 @@ import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
 import { hudSuites } from "./unitChecksHud";
 import { hudTouchSuites } from "./unitChecksHudTouch";
+import { hudLabelSuites } from "./unitChecksHudLabels";
 import { touchSuites } from "./unitChecksTouch";
 import { mobilePerfSuites } from "./unitChecksMobilePerf";
 import { menuTouchSuites } from "./unitChecksMenuTouch";
@@ -73,6 +74,7 @@ import { raceAudioSuites } from "./unitChecksRaceAudio";
 import { weaponsSuites } from "./unitChecksWeapons";
 import { serverSuites } from "./unitChecksServer";
 import { deploySuites } from "./unitChecksDeploy";
+import { damageSuites } from "./unitChecksDamage";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -962,6 +964,7 @@ export function unitSuites(): UnitSuite[] {
     { name: "unit: app state machine", run: appStateMachine },
     ...serverSuites(),
     ...deploySuites(),
+    ...damageSuites(),
     { name: "unit: graphics presets and off flags", run: graphicsPresets },
     { name: "unit: settings parsing", run: settingsSuite },
     { name: "unit: menu logic", run: menuLogic },
@@ -995,6 +998,7 @@ export function unitSuites(): UnitSuite[] {
     ...weatherSuites(),
     ...hudSuites(),
     ...hudTouchSuites(),
+    ...hudLabelSuites(),
     ...touchSuites(),
     ...mobilePerfSuites(),
     ...menuTouchSuites(),

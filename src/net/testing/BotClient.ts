@@ -69,6 +69,12 @@ export class BotClient {
   readonly eventCounts: Record<string, number> = {};
   /** The ice events (iceCrack, iceOpen, sunk, iceRim) received, in order, with their payload (netsim checks). */
   readonly iceEvents: NetEvent[] = [];
+  /** The `dmg` events received, one list per snapshot that carried any (netsim checks the filter and the coalescing). */
+  readonly dmgSnaps: Extract<NetEvent, { type: "dmg" }>[][] = [];
+  /** Every snapshot's live damage `stats` (only the ones that carried it), with the snapshot tick. */
+  readonly statsLog: { tick: number; stats: [number, number][] }[] = [];
+  /** Snapshots received since this race started (for the stats cadence check). */
+  snapshotsSeen = 0;
   private readonly barrierStart = new Map<number, [number, number]>();
   private barrierMove = 0;
   /** Called for every parsed server message (after the built-in handling). */
@@ -367,6 +373,10 @@ export class BotClient {
         this.snapTimes.push(performance.now());
         this.snapCount++;
         this.lastSnap = m;
+        this.snapshotsSeen++;
+        if (m.stats) this.statsLog.push({ tick: m.tick, stats: m.stats });
+        const dmg = m.events.filter((e): e is Extract<NetEvent, { type: "dmg" }> => e.type === "dmg");
+        if (dmg.length > 0) this.dmgSnaps.push(dmg);
         for (const e of m.events) {
           if (e.type === "explosion") this.explosions++;
           if (e.type === "iceCrack" || e.type === "iceOpen" || e.type === "sunk" || e.type === "iceRim") this.iceEvents.push(e);

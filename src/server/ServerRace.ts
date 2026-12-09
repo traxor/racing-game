@@ -5,6 +5,7 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { BotDifficulty } from "../ai/types";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { getMap } from "../maps";
+import { filterDmgEvents } from "./dmgEvents";
 import {
   INPUT_FUTURE_WINDOW,
   INPUT_PAST_WINDOW,
@@ -14,7 +15,7 @@ import {
   TICK_RATE,
   fromNetInput,
 } from "../net/protocol";
-import type { NetInput, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
+import type { NetEvent, NetInput, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
 import type { RaceCarState } from "../race/RaceManager";
 import { applyCarCommand } from "../sandbox/carCommands";
 import type { TargetCommand } from "../sandbox/scenario";
@@ -421,6 +422,13 @@ export class ServerRace {
       return full || changed ? st : null;
     });
     const hasRace = race.some((r) => r !== null);
+    // live damage board [dealt, wrecks] per racer: with the full race states only (never taken: that would hint at HP)
+    const stats: [number, number][] | null = full
+      ? this.session.racers.map((_, i) => {
+          const l = this.session.liveDamage(i);
+          return [l.dealt, l.wrecks] as [number, number];
+        })
+      : null;
     for (const s of this.slots) {
       if (s.gone || !s.player.send) continue;
       const snap: NetSnapshot = {
@@ -435,9 +443,10 @@ export class ServerRace {
         projectiles: world.projectiles,
         hazards: world.hazards,
         holes: world.holes,
-        events: world.events,
+        events: filterDmgEvents(world.events, s.index) as NetEvent[],
       };
       if (hasRace) snap.race = race;
+      if (stats) snap.stats = stats;
       s.player.send(snap);
     }
   }

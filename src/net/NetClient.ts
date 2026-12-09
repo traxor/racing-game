@@ -129,6 +129,8 @@ export class NetClient implements ReplicaSource {
 
   // snapshots
   private snaps: NetSnapshot[] = [];
+  /** Latest live damage board `[dealt, wrecks]` per racer (snapshot `stats`). */
+  private liveStats: readonly (readonly [number, number])[] = [];
   private recvTimes: number[] = [];
 
   // input
@@ -168,6 +170,10 @@ export class NetClient implements ReplicaSource {
   }
   snapshots(): readonly NetSnapshot[] {
     return this.snaps;
+  }
+  liveDamage(racer: number): { dealt: number; wrecks: number } {
+    const s = this.liveStats[racer];
+    return { dealt: s?.[0] ?? 0, wrecks: s?.[1] ?? 0 };
   }
   interpDelayTicks(): number {
     return this.interp.current(this.now());
@@ -414,6 +420,7 @@ export class NetClient implements ReplicaSource {
     this._laps = msg.laps;
     this._result = null;
     this.snaps = [];
+    this.liveStats = [];
     this.recvTimes = [];
     this.recent = [];
     this.nextInputTick = -1;
@@ -437,6 +444,10 @@ export class NetClient implements ReplicaSource {
     // hazards come from our own server; still never trust the shape of a list the replica indexes into
     s.hazards = Array.isArray(s.hazards) ? s.hazards.filter(isNetHazard) : [];
     s.holes = Array.isArray(s.holes) ? s.holes.filter(isNetHole) : [];
+    if (Array.isArray(s.stats)) {
+      if (s.stats.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))) this.liveStats = s.stats;
+      else delete s.stats;
+    }
     this.snaps.push(s);
     this.recvTimes.push(now);
     if (this.recvTimes.length > 120) this.recvTimes.splice(0, this.recvTimes.length - 120);

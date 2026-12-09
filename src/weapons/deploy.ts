@@ -55,5 +55,5 @@ export function mineBlast(ctx: GameContext, x: number, y: number, z: number, str
   const at = new Vector3(x, y + 0.3, z);
   const flying = new Vector3(struck.velocity.x, 0, struck.velocity.z);
   // the "owner" argument of detonate() is the car it never splashes: the struck car (which takes the direct hit anyway)
-  detonate(ctx, struck, at, flying, struck, { ...blastSpecOfMine(), ice: "mine", iceOwner: dropper });
+  detonate(ctx, struck, at, flying, struck, { ...blastSpecOfMine(), ice: "mine", iceOwner: dropper, source: dropper, item: "mine" });
 }

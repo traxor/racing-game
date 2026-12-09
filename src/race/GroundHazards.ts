@@ -64,7 +64,7 @@ export interface HazardCar {
 }
 
 export type HazardEvent =
-  | { type: "puncture"; car: number; wheel: number; hazard: number }
+  | { type: "puncture"; car: number; wheel: number; hazard: number; owner: number }
   | { type: "mine"; car: number; hazard: number; x: number; y: number; z: number; owner: number };
 
 // ------------------------------------------------------------------ geometry (pure)
@@ -346,7 +346,7 @@ export class GroundHazards {
             }
             mask |= 1 << w;
             h.hits.set(c.index, mask);
-            out.push({ type: "puncture", car: c.index, wheel: w, hazard: h.id });
+            out.push({ type: "puncture", car: c.index, wheel: w, hazard: h.id, owner: h.owner });
           }
         }
       }

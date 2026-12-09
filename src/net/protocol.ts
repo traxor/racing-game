@@ -12,7 +12,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 7; // 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
+export const PROTOCOL_VERSION = 8; // 8: damage numbers + stats (event `dmg`, snapshot `stats`, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -290,6 +290,20 @@ export function isNetHazard(x: unknown): x is NetHazard {
   return true;
 }
 
+/** Kinds of a damage event, by wire code (`dmg.k` is the index; append only). */
+export const DMG_KINDS = ["missile", "rocket", "crash", "bullet", "spikes", "water"] as const;
+export type NetDmgKind = (typeof DMG_KINDS)[number];
+
+/** The wire code of a damage kind. */
+export function dmgKindCode(kind: NetDmgKind): number {
+  return DMG_KINDS.indexOf(kind);
+}
+
+/** The damage kind of a wire code, or null when the code is unknown. */
+export function dmgKindFromCode(k: unknown): NetDmgKind | null {
+  return typeof k === "number" && Number.isInteger(k) ? (DMG_KINDS[k] ?? null) : null;
+}
+
 /** Gameplay events since the previous snapshot (snapshots arrive in order over the reliable channel). */
 export type NetEvent =
   | {
@@ -320,7 +334,13 @@ export type NetEvent =
   /** Racer `car` landed hard on the far rim of an ice hole (the rim boom). */
   | { type: "iceRim"; tick: number; car: number }
   /** Gatling rounds that struck something since the previous snapshot, batched: [x, y, z, kind] with kind 1 = a car, 0 = ground or scenery. */
-  | { type: "bulletHit"; tick: number; h: [number, number, number, 0 | 1][] };
+  | { type: "bulletHit"; tick: number; h: [number, number, number, 0 | 1][] }
+  /**
+   * Protocol v8: car `car` lost `hp` hit points (shields took `ab` more), credited to racer `src` (-1 = the world: crash,
+   * water); `k` = DMG_KINDS code; `w: 1` = this hit wrecked it. Sent only to the two racers involved (server/dmgEvents.ts),
+   * hp / ab rounded to 0.1, merged per (src, car, k) within a snapshot for bullets, crashes and water.
+   */
+  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1 };
 
 export interface NetSnapshot {
   type: "snapshot";
@@ -346,6 +366,8 @@ export interface NetSnapshot {
   /** The holes in the ice (live ones plus recent scars; [] on maps without a frozen lake). Protocol v7. */
   holes: NetHole[];
   events: NetEvent[];
+  /** Live damage board `[dealt, wrecks]` per racer (rounded), with the full race states only (about once a second). Protocol v8. */
+  stats?: [number, number][];
 }
 
 export type ServerMessage =

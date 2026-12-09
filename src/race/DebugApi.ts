@@ -10,8 +10,10 @@ import type { TrackLayout } from "../track/TrackLayout";
 import { placementHeight } from "../track/roadLevel";
 import type { BotDebug } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
+import type { RacerDamageStats } from "./DamageLedger";
 import type {
   CarSnapshot,
+  DamageNumberTestSpec,
   DebugApi,
   DebugSnapshot,
   InputState,
@@ -31,6 +33,10 @@ export interface DebugHost {
   readonly mapId: string;
   readonly track: TrackLayout;
   readonly cars: readonly Car[];
+  /** Damage stats per racer (copies of the ledger rows). */
+  damageStats(): RacerDamageStats[];
+  /** Shows a floating damage number (HUD only; no-op headless). */
+  damageNumberTest(spec: DamageNumberTestSpec): void;
   /** Racer cars in grid order (a prefix of `cars`). */
   readonly racers: readonly Car[];
   readonly headless: boolean;
@@ -128,6 +134,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       tick: host.tickCount(),
       player: carSnapshot(p0),
       racers,
+      damage: host.damageStats(),
       dummies: host.cars.filter((c) => c.role === "dummy").map(carSnapshot),
       weapons: host.weaponCount(),
       pickups: host.pickups.map((p) => ({ pos: xyz(p.position), active: p.active })),
@@ -217,6 +224,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       c.onHit(dirI.scale(M.explosionImpulse), at, undefined, M.spin);
     },
     giveItemTo: (i, item: ItemId | null) => giveItem(car(i), item),
+    damageNumberTest: (spec) => host.damageNumberTest(spec),
     renderPoseCycle: (alpha) => {
       for (const c of host.cars) {
         c.applyRenderPose(alpha);

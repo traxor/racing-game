@@ -2,9 +2,11 @@
 import type { App } from "../../app/App";
 import { GRAPHICS_ENUMS, GRAPHICS_RANGES } from "../../app/GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
-import type { MinimapSetting } from "../../app/AppState";
+import type { DamageNumbersSetting, MinimapSetting } from "../../app/AppState";
+import { setDamageNumbers } from "../hud/damageNumberMode";
 import { setMinimapSetting } from "../hud/minimapMode";
 import { setShowFps } from "../hud/fpsMode";
+import { setNametags } from "../hud/nametagMode";
 import { CONTROLS, MENU_CONTROLS } from "./controlsData";
 import { h } from "./dom";
 import { gpuQuirks } from "../../app/Settings";
@@ -239,6 +241,33 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
         app.updateSettings({ showFps: v });
       }),
       "Frames per second in the top-left corner of the race. Applies live",
+    ),
+    row(
+      "Nametags",
+      toggle("nametags", "Nametags", s.nametags, (v) => {
+        setNametags(v);
+        app.updateSettings({ nametags: v });
+      }),
+      "Position and name above nearby cars. Applies live",
+    ),
+    row(
+      "Damage numbers",
+      segmented<DamageNumbersSetting>({
+        fid: "damageNumbers",
+        label: "Damage numbers",
+        options: [
+          { value: "all", label: "All" },
+          { value: "dealt", label: "Dealt" },
+          { value: "off", label: "Off" },
+        ],
+        value: s.damageNumbers,
+        onPick: (v) => {
+          setDamageNumbers(v);
+          app.updateSettings({ damageNumbers: v });
+          ctx.rerender();
+        },
+      }),
+      "Floating numbers for the damage you deal (white, orange when big) and take (red). Dealt: only yours. Applies live",
     ),
     h("div", { class: "sep" }),
     row(

@@ -269,7 +269,7 @@ function fireRound(ctx: GameContext, owner: Car, target: Car | null, g: GunState
   if (bestCar) {
     tmpEnd.copyFrom(tmpTo);
     tmpPush.set(tmpDir.x * T.impulse, tmpDir.y * T.impulse, tmpDir.z * T.impulse);
-    bestCar.onHit(tmpPush, tmpEnd, { hp: T.hp, partGain: T.partGain, kind: "bullet" });
+    bestCar.onHit(tmpPush, tmpEnd, { hp: T.hp, partGain: T.partGain, kind: "bullet" }, 0, ctx.cars.indexOf(owner), "gatling");
     ctx.gunRound(owner, tmpMuzzle, tmpEnd, "car", tracer);
     return;
   }

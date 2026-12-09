@@ -26,4 +26,6 @@ export interface ReplicaSource {
   /** Current interpolation delay in ticks (fractional, >= INTERP_DELAY_TICKS): adaptive jitter buffer (InterpDelay),
    *  changes smoothly. Render at `serverTick() - interpDelayTicks()`. Call once per frame. */
   interpDelayTicks(): number;
+  /** The latest live damage board numbers of `racer` (rounded dealt, wrecks) from the snapshots' `stats` (about once a second). */
+  liveDamage?(racer: number): { dealt: number; wrecks: number };
 }
