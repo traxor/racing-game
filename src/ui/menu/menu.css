@@ -378,6 +378,9 @@ html[data-touch="1"] .touch-map {
 .touch-map-roof { right: 8%; top: 8%; width: 5.4em; height: 3.2em; border-radius: 99em; }
 .touch-map-rear { right: 31%; top: 22%; width: 5.4em; height: 3.2em; border-radius: 99em; }
 .touch-map-look { right: 29%; bottom: 10%; width: 5.4em; height: 3.8em; border-radius: 0.8em; }
+.touch-map-brake { right: 6%; bottom: 6%; width: 5.4em; height: 8.5em; border-radius: 99em; background: rgba(255, 90, 43, 0.25); border-color: var(--accent); }
+.touch-map--separate .touch-map-drift { right: 25%; bottom: 6%; width: 5.4em; height: 5.4em; }
+.touch-map--separate .touch-map-look { right: 45%; bottom: 10%; }
 .touch-map--lefty { transform: scaleX(-1); }
 .touch-map--lefty .touch-map-item { transform: scaleX(-1); }
 .touch-map--lefty .touch-map-pause { left: auto; right: 3%; }

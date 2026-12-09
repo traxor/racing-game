@@ -1,32 +1,53 @@
-// Touch controls overlay (browser only; the sim never imports a live instance): a floating joystick on one side, hold
-// buttons on the other. Pointer Events with per-pointerId assignment (touchMath.ts) give reliable multi-touch.
+// Touch controls overlay (browser only; the sim never imports a live instance): a fixed analog stick on one side, hold
+// buttons (and, in the Pedals scheme, an analog BRAKE pedal) on the other. Pointer Events with per-pointerId assignment (touchMath.ts) give reliable multi-touch.
 // `sharedTouchControls()` is the single instance (null until the App enables touch mode); Input.poll() merges its sample.
 import { TUNING } from "../config/tuning";
 import type { InputState } from "../types";
 import { sharedInputDevice } from "./InputDevice";
 import { TOUCH_CONTROLS_CSS } from "./touchControlsCss";
 import {
+  combinePedals,
   emptyAssignment,
-  floatingOrigin,
   held,
   idleInput,
+  idlePedalsInput,
+  inGrabCircle,
+  inReverseCone,
+  ownerOf,
+  pedalAmount,
+  pedalPressKind,
+  pedalsStickToInput,
   pointerDown,
   pointerMove,
   PressLatch,
   pointerUp,
   reconcile,
-  nextGear,
+  steerFrom,
   stickOwner,
   stickToInput,
+  stickVector,
 } from "./touchMath";
 import { TouchDebug } from "./touchDebug";
-import type { PointerAssignment, StickConfig, StickGear, TouchControl, TouchTarget, Vec2 } from "./touchMath";
+import type {
+  PedalDriftMode,
+  PedalPress,
+  PointerAssignment,
+  StickConfig,
+  TouchControl,
+  TouchTarget,
+  Vec2,
+} from "./touchMath";
+
+export type TouchScheme = "joystick" | "pedals";
 
 export interface TouchOptions {
   autoAccelerate: boolean;
   /** steering multiplier */
   sensitivity: number;
-  joystick: "floating" | "fixed";
+  /** "joystick": one stick does steer + gas + brake / reverse. "pedals": the stick steers (pull down lifts), a BRAKE pedal brakes. */
+  scheme: TouchScheme;
+  /** Pedals scheme: "brake" = BRAKE pressed while steering at speed powerslides; "button" = a separate DRIFT button. */
+  pedalDrift: PedalDriftMode;
   buttonSize: "s" | "m" | "l";
   opacity: number;
   leftHanded: boolean;
@@ -38,7 +59,8 @@ export interface TouchOptions {
 export const DEFAULT_TOUCH_OPTIONS: TouchOptions = {
   autoAccelerate: false,
   sensitivity: 1,
-  joystick: "floating",
+  scheme: "joystick",
+  pedalDrift: "brake",
   buttonSize: "m",
   opacity: 0.8,
   leftHanded: false,
@@ -61,8 +83,9 @@ export interface SlotView {
   chip?: string | null;
 }
 
-const BUTTONS: readonly TouchControl[] = ["drift", "rear", "roof", "lookBack", "reset", "resetBtn", "pause"];
+const BUTTONS: readonly TouchControl[] = ["pedal", "drift", "rear", "roof", "lookBack", "reset", "resetBtn", "pause"];
 const LABELS: Partial<Record<TouchControl, string>> = {
+  pedal: "Brake",
   drift: "Drift",
   roof: "Roof",
   rear: "Rear",
@@ -72,13 +95,25 @@ const LABELS: Partial<Record<TouchControl, string>> = {
 /** Controls that fire InputState.reset (the pulsing RESET pill while stuck, and the small always-on button under PAUSE). */
 const isReset = (c: TouchControl): boolean => c === "reset" || c === "resetBtn";
 
-/** The first-race coach: [class suffix, key, text]. The legend sits on the side away from the buttons. */
-const COACH_LEGEND: readonly (readonly [string, string, string])[] = [
-  ["drift", "DRIFT", "HOLD: POWERSLIDE"],
-  ["roof", "ROOF", "TAP / HOLD: USE ITEM"],
-  ["rear", "REAR", "TAP / HOLD: USE ITEM"],
-  ["back", "BACK", "HOLD: LOOK BACK"],
+/** The first-race coach legend rows [key, text] per scheme (the item buttons are the same in all). */
+const COACH_TAIL: readonly (readonly [string, string])[] = [
+  ["ROOF", "TAP / HOLD: USE ITEM"],
+  ["REAR", "TAP / HOLD: USE ITEM"],
+  ["BACK", "HOLD: LOOK BACK"],
 ];
+
+function coachRows(scheme: TouchScheme, pedalDrift: PedalDriftMode): readonly (readonly [string, string])[] {
+  if (scheme === "joystick") return [["DRIFT", "HOLD: POWERSLIDE"], ...COACH_TAIL];
+  const slide: readonly [string, string] =
+    pedalDrift === "button" ? ["DRIFT", "HOLD: POWERSLIDE"] : ["STEER + BRAKE", "POWERSLIDE"];
+  return [["BRAKE", "HOLD, HIGHER = HARDER"], slide, ["STICK DOWN", "LIFT OFF"], ...COACH_TAIL];
+}
+
+function coachSteerText(scheme: TouchScheme): string {
+  return scheme === "joystick"
+    ? "STEER + GO · FURTHER = FASTER · PULL DOWN: BRAKE / REVERSE"
+    : "STEER · PULL DOWN: LIFT OFF";
+}
 
 /** No pointer for this long: the controls fade to half their opacity until the next touch. */
 const IDLE_FADE_MS = 3000;
@@ -90,15 +125,25 @@ export class TouchControls {
   readonly root: HTMLDivElement;
   /** The button elements by control (WP2: fill `.tc-icon` / `.tc-label` / `.tc-badge` / `.tc-ring` inside them). */
   readonly buttons: Record<string, HTMLDivElement> = {};
+  /** Hit area of the stick: the grab circle around the fixed centre (the only part of the stick that takes touches). */
   private readonly zone: HTMLDivElement;
   private readonly stickEl: HTMLDivElement;
-  /** Gear latch of the current stick touch (pending until the first pull; reset whenever the stick loses its owner). */
-  private gear: StickGear = "pending";
+  private readonly legendEl: HTMLDivElement;
+  private readonly coachSteerText: HTMLDivElement;
+  private legendKey = "";
   private readonly knob: HTMLDivElement;
   private opts: TouchOptions = { ...DEFAULT_TOUCH_OPTIONS };
   private visible = false;
   private assignment: PointerAssignment = emptyAssignment();
-  private origin: Vec2 = { x: 0, y: 0 };
+  private origin: Vec2 = { x: -1, y: -1 };
+  /** Press kind of the BRAKE pedal touch (decided at touch-down / slide-on, kept until release); null = not held. */
+  private pedalKind: PedalPress | null = null;
+  /** Brake amount of the current pedal touch (pedalMin..1). */
+  private pedalValue = 0;
+  private lastFill = -1;
+  /** The thumb is in the Joystick scheme's reverse sector (one haptic tick per change). */
+  private inCone = false;
+  private vehicleSource: (() => { speedKmh: number; driftMinSpeedKmh: number } | null) | null = null;
   private thumb: Vec2 = { x: 0, y: 0 };
   /** Last known position of each tracked pointer (for slide hit-testing and the stick). */
   private readonly pos = new Map<number, Vec2>();
@@ -166,8 +211,8 @@ export class TouchControls {
     root.hidden = true;
     root.style.setProperty("--tc-radius", String(T.stickRadius));
     root.style.setProperty("--tc-edge", `${T.edgeMargin}px`);
-    root.style.setProperty("--tc-zone-w", String(T.stickZoneWidth));
-    root.style.setProperty("--tc-top-band", String(T.stickZoneTopBand));
+    root.style.setProperty("--tc-grab", String(T.grabRadius));
+    root.style.setProperty("--tc-pedal-h", String(T.pedalHeight));
     root.style.setProperty("--tc-drift-vmin", String(T.driftSizeVmin));
     root.style.setProperty("--tc-item-vmin", String(T.itemSizeVmin));
     root.style.setProperty("--tc-small-vmin", String(T.smallSizeVmin));
@@ -175,7 +220,7 @@ export class TouchControls {
 
     this.zone = document.createElement("div");
     this.zone.className = "tc-stick-zone";
-    this.zone.dataset.control = "stickZone";
+    this.zone.dataset.control = "stick";
     root.appendChild(this.zone);
     this.stickEl = document.createElement("div");
     this.stickEl.className = "tc-stick tc-idle";
@@ -188,6 +233,17 @@ export class TouchControls {
       const b = document.createElement("div");
       b.className = `tc-btn tc-${c}`;
       b.dataset.control = c;
+      if (c === "pedal") {
+        const fill = document.createElement("div");
+        fill.className = "tc-pedal-fill";
+        const pl = document.createElement("div");
+        pl.className = "tc-label";
+        pl.textContent = LABELS.pedal ?? "";
+        b.append(fill, pl);
+        this.buttons[c] = b;
+        root.appendChild(b);
+        continue;
+      }
       const ring = document.createElement("div");
       ring.className = "tc-ring";
       const icon = document.createElement("div");
@@ -209,18 +265,14 @@ export class TouchControls {
     coach.className = "tc-coach";
     const steer = document.createElement("div");
     steer.className = "tc-coach-steer";
-    steer.innerHTML = '<div class="tc-coach-arrow"></div><div>STEER + GO · PULL DOWN: REVERSE</div>';
+    const arrow = document.createElement("div");
+    arrow.className = "tc-coach-arrow";
+    this.coachSteerText = document.createElement("div");
+    steer.append(arrow, this.coachSteerText);
     coach.appendChild(steer);
-    const legend = document.createElement("div");
-    legend.className = "tc-coach-legend";
-    for (const [, key, text] of COACH_LEGEND) {
-      const row = document.createElement("div");
-      const k = document.createElement("b");
-      k.textContent = key;
-      row.append(k, document.createTextNode(` ${text}`));
-      legend.appendChild(row);
-    }
-    coach.appendChild(legend);
+    this.legendEl = document.createElement("div");
+    this.legendEl.className = "tc-coach-legend";
+    coach.appendChild(this.legendEl);
     root.appendChild(coach);
 
     root.addEventListener("pointerdown", (e) => this.handleDown(e));
@@ -272,6 +324,14 @@ export class TouchControls {
     return this.visible;
   }
 
+  /** The App gives the view car's speed and its class's drift minimum speed (null: no race / no view car, every pedal
+   *  press is then a brake press). Read once per pedal press. */
+  setVehicleSource(fn: (() => { speedKmh: number; driftMinSpeedKmh: number } | null) | null): void {
+    this.vehicleSource = fn;
+  }
+
+  /** Applies the options live (layout, stick mapping, coach legend), also mid-race or paused. `coachSeen: false` shows the
+   *  first-race coach again at the next race start (`coachDue`). */
   setOptions(opts: Partial<TouchOptions>): void {
     this.opts = { ...this.opts, ...opts };
     this.opts.sensitivity = clamp(this.opts.sensitivity, T.sensitivityRange[0]!, T.sensitivityRange[1]!);
@@ -349,18 +409,28 @@ export class TouchControls {
       o.steer = 0;
       o.drift = o.useItem = o.useSecondary = o.lookBack = o.reset = false;
       this.resetLatch.clear();
-      this.setGear("pending");
       return o;
     }
     const a = this.assignment;
     this.tickIdleFade(a.size > 0);
-    const s = held(a, "stick")
-      ? stickToInput(this.thumb.x - this.origin.x, this.thumb.y - this.origin.y, this.gear, this.stickConfig())
-      : idleInput(this.opts.autoAccelerate);
-    o.throttle = s.throttle;
-    o.brake = s.brake;
-    o.steer = s.steer;
-    o.drift = held(a, "drift");
+    const cfg = this.stickConfig();
+    const stickHeld = held(a, "stick");
+    const dx = this.thumb.x - this.origin.x;
+    const dy = this.thumb.y - this.origin.y;
+    if (this.opts.scheme === "pedals") {
+      const st = stickHeld ? pedalsStickToInput(dx, dy, cfg) : idlePedalsInput();
+      const c = combinePedals(st, this.pedalKind, this.pedalValue, held(a, "drift"));
+      o.throttle = c.throttle;
+      o.brake = c.brake;
+      o.steer = c.steer;
+      o.drift = c.drift;
+    } else {
+      const s = stickHeld ? stickToInput(dx, dy, cfg) : idleInput(this.opts.autoAccelerate);
+      o.throttle = s.throttle;
+      o.brake = s.brake;
+      o.steer = s.steer;
+      o.drift = held(a, "drift");
+    }
     o.useItem = held(a, "roof");
     o.useSecondary = held(a, "rear");
     o.lookBack = held(a, "lookBack");
@@ -402,10 +472,14 @@ export class TouchControls {
       radius: T.stickRadius,
       deadzone: T.deadzone,
       steerCurve: T.steerCurve,
-      gearSelect: T.gearSelect,
       reverseConeDeg: T.reverseConeDeg,
-      gearFlip: T.gearFlip,
-      flipConeDeg: T.flipConeDeg,
+      forwardConeDeg: T.forwardConeDeg,
+      pedalBlendDeg: T.pedalBlendDeg,
+      pedalDeadzone: T.pedalDeadzone,
+      pedalCurve: T.pedalCurve,
+      liftFull: T.liftFull,
+      pedalMin: T.pedalMin,
+      pedalDriftSteer: T.pedalDriftSteer,
       autoAccelerate: this.opts.autoAccelerate,
       sensitivity: this.opts.sensitivity,
     };
@@ -416,9 +490,36 @@ export class TouchControls {
     st.setProperty("--tc-opacity", String(this.opts.opacity));
     st.setProperty("--tc-scale", String(T.buttonScale[this.opts.buttonSize]));
     this.root.classList.toggle("tc-lh", this.opts.leftHanded);
+    const pedals = this.opts.scheme === "pedals";
+    const separate = pedals && this.opts.pedalDrift === "button";
+    this.root.classList.toggle("tc-pedals", pedals);
+    this.root.classList.toggle("tc-pd-button", separate);
+    this.setControlHidden("pedal", !pedals);
+    this.setControlHidden("drift", pedals && !separate);
+    const key = `${this.opts.scheme}/${this.opts.pedalDrift}`;
+    if (key !== this.legendKey) {
+      this.legendKey = key;
+      this.coachSteerText.textContent = coachSteerText(this.opts.scheme);
+      this.legendEl.replaceChildren();
+      for (const [k, text] of coachRows(this.opts.scheme, this.opts.pedalDrift)) {
+        const row = document.createElement("div");
+        const b = document.createElement("b");
+        b.textContent = k;
+        row.append(b, document.createTextNode(` ${text}`));
+        this.legendEl.appendChild(row);
+      }
+    }
   }
 
-  /** Default (idle / fixed) stick centre in viewport px. */
+  /** Shows / hides a scheme-dependent control; hiding one that is held releases it. */
+  private setControlHidden(c: TouchControl, hidden: boolean): void {
+    const b = this.buttons[c]!;
+    if (b.hidden === hidden) return;
+    b.hidden = hidden;
+    if (hidden) this.releaseControl(c);
+  }
+
+  /** The (fixed) stick centre in viewport px. */
   private defaultOrigin(): Vec2 {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -427,46 +528,107 @@ export class TouchControls {
   }
 
   private layout(): void {
-    if (!held(this.assignment, "stick")) this.placeStick(this.defaultOrigin(), null);
+    this.placeStick(held(this.assignment, "stick") ? this.thumb : null, false);
   }
 
-  private placeStick(origin: Vec2, thumb: Vec2 | null): void {
-    this.origin = origin;
-    if (thumb === null) this.setGear("pending"); // every path that leaves the stick without an owner ends here
-    this.stickEl.style.transform = `translate(${origin.x}px, ${origin.y}px)`;
+  /** Draws the stick at its fixed spot with the knob at the thumb (pinned to the rim beyond it); null = no thumb. */
+  private placeStick(thumb: Vec2 | null, tickOnCone: boolean): void {
+    const o = this.defaultOrigin();
+    if (o.x !== this.origin.x || o.y !== this.origin.y) {
+      this.origin = o;
+      const tf = `translate(${o.x}px, ${o.y}px)`;
+      this.stickEl.style.transform = tf;
+      this.zone.style.transform = tf;
+      this.root.style.setProperty("--tc-ox", `${o.x}px`);
+      this.root.style.setProperty("--tc-oy", `${o.y}px`);
+    }
     let kx = 0;
     let ky = 0;
+    let rev = false;
+    let cone = false;
     if (thumb) {
-      const dx = thumb.x - origin.x;
-      const dy = thumb.y - origin.y;
+      const dx = thumb.x - o.x;
+      const dy = thumb.y - o.y;
       const d = Math.hypot(dx, dy);
       const k = d > T.stickRadius ? T.stickRadius / d : 1;
       kx = dx * k;
       ky = dy * k;
+      if (this.opts.scheme === "joystick") {
+        const cfg = this.stickConfig();
+        rev = stickToInput(dx, dy, cfg).brake > 0;
+        cone = inReverseCone(stickVector(dx, dy, cfg), cfg);
+      }
     }
+    if (tickOnCone && cone !== this.inCone) this.buzz();
+    this.inCone = cone;
     this.knob.style.transform = `translate(${kx}px, ${ky}px)`;
-    this.stickEl.classList.toggle("tc-idle", thumb === null && this.opts.joystick === "floating");
+    this.stickEl.classList.toggle("tc-idle", thumb === null);
+    this.stickEl.classList.toggle("tc-reverse", rev);
   }
 
-  private setGear(g: StickGear): void {
-    if (g === this.gear) return;
-    this.gear = g;
-    this.stickEl.classList.toggle("tc-reverse", g === "reverse");
-  }
-
-  /** What is under (x, y): a button, the stick zone or nothing. */
+  /** What is under (x, y): a button, the pedal, the stick's grab circle or nothing. */
   private targetAt(x: number, y: number): TouchTarget {
     for (const c of BUTTONS) {
       const b = this.buttons[c]!;
       if (b.hidden) continue;
       const r = b.getBoundingClientRect();
+      if (c === "pedal") {
+        if (x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4) return c;
+        continue;
+      }
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       if (Math.hypot(x - cx, y - cy) <= r.width / 2 + 4) return c;
     }
-    const z = this.zone.getBoundingClientRect();
-    if (x >= z.left && x <= z.right && y >= z.top && y <= z.bottom) return "stickZone";
+    if (inGrabCircle(x, y, this.defaultOrigin(), T.stickRadius, T.grabRadius)) return "stick";
     return null;
+  }
+
+  /** Steer the stick currently gives (0 without a thumb): what a BRAKE press at speed compares with pedalDriftSteer. */
+  private currentSteer(): number {
+    if (!held(this.assignment, "stick")) return 0;
+    const cfg = this.stickConfig();
+    return steerFrom(stickVector(this.thumb.x - this.origin.x, this.thumb.y - this.origin.y, cfg).nx, cfg);
+  }
+
+  /** Keeps the pedal state in step with the assignment: decides the press kind when a thumb arrives, follows its height,
+   *  clears everything on release, and paints the pill. */
+  private syncPedal(): void {
+    const id = ownerOf(this.assignment, "pedal");
+    let kind: PedalPress | null = null;
+    let value = 0;
+    if (id !== null) {
+      kind = this.pedalKind;
+      if (kind === null) {
+        const v = this.vehicleSource?.() ?? null;
+        kind = pedalPressKind(
+          this.currentSteer(),
+          v ? v.speedKmh : 0,
+          v ? v.driftMinSpeedKmh : Number.POSITIVE_INFINITY,
+          this.opts.pedalDrift,
+          this.stickConfig(),
+        );
+      }
+      const p = this.pos.get(id);
+      if (p) {
+        const r = this.buttons.pedal!.getBoundingClientRect();
+        value = pedalAmount(p.y, r.top, r.bottom, this.stickConfig());
+      } else value = this.pedalValue;
+    }
+    const kindChanged = kind !== this.pedalKind;
+    this.pedalKind = kind;
+    this.pedalValue = value;
+    const fill = kind === "drift" ? 1 : kind === "brake" ? value : 0;
+    const el = this.buttons.pedal!;
+    if (Math.abs(fill - this.lastFill) > 0.005) {
+      this.lastFill = fill;
+      el.style.setProperty("--tc-fill", fill.toFixed(3));
+    }
+    if (kindChanged) {
+      el.classList.toggle("tc-pedal-drift", kind === "drift");
+      const label = el.querySelector<HTMLElement>(".tc-label")!;
+      label.textContent = kind === "drift" ? "Drift" : (LABELS.pedal ?? "");
+    }
   }
 
   private handleDown(e: PointerEvent): void {
@@ -494,10 +656,7 @@ export class TouchControls {
     const c = this.assignment.get(e.pointerId)!;
     if (c === "stick") {
       this.thumb = p;
-      this.setGear("pending");
-      const o = this.opts.joystick === "fixed" ? this.defaultOrigin() : p;
-      this.placeStick(o, p);
-      this.setGear(nextGear(this.gear, p.x - o.x, p.y - o.y, this.stickConfig()));
+      this.placeStick(p, false);
     } else if (isReset(c)) {
       this.resetLatch.press();
       this.buzz();
@@ -517,16 +676,7 @@ export class TouchControls {
     const c = this.assignment.get(e.pointerId)!;
     if (c === "stick") {
       this.thumb = p;
-      const origin =
-        this.opts.joystick === "floating"
-          ? floatingOrigin(this.origin, p, T.maxDriftFromCentre * T.stickRadius)
-          : this.origin;
-      this.placeStick(origin, p);
-      const g = nextGear(this.gear, p.x - origin.x, p.y - origin.y, this.stickConfig());
-      if (g !== this.gear) {
-        if (this.gear !== "pending") this.buzz();
-        this.setGear(g);
-      }
+      this.placeStick(p, true);
       return;
     }
     const before = this.assignment;
@@ -534,7 +684,7 @@ export class TouchControls {
     if (this.assignment !== before) {
       this.buzz();
       this.refreshVisual();
-    }
+    } else if (c === "pedal") this.syncPedal();
   }
 
   private handleUp(e: PointerEvent): void {
@@ -542,7 +692,7 @@ export class TouchControls {
     const wasStick = this.assignment.get(e.pointerId) === "stick";
     this.assignment = pointerUp(this.assignment, e.pointerId);
     this.pos.delete(e.pointerId);
-    if (wasStick) this.placeStick(this.defaultOrigin(), null);
+    if (wasStick) this.placeStick(null, false);
     this.refreshVisual();
   }
 
@@ -572,7 +722,7 @@ export class TouchControls {
   }
 
   private afterRelease(): void {
-    if (stickOwner(this.assignment) === null) this.placeStick(this.defaultOrigin(), null);
+    if (stickOwner(this.assignment) === null) this.placeStick(null, false);
     this.refreshVisual();
   }
 
@@ -584,6 +734,7 @@ export class TouchControls {
       if (now.has(c) !== this.lastHeld.has(c)) this.buttons[c]!.classList.toggle("tc-on", now.has(c));
     }
     this.lastHeld = now;
+    this.syncPedal();
   }
 
   private buzz(): void {

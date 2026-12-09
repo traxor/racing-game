@@ -6,19 +6,26 @@ import type { DeviceCaps } from "../input/deviceProfile";
 import { InputDeviceTracker } from "../input/InputDevice";
 import {
   clearPointers,
+  combinePedals,
   emptyAssignment,
-  floatingOrigin,
   held,
   idleInput,
+  idlePedalsInput,
+  inGrabCircle,
+  inReverseCone,
+  pedalAmount,
+  pedalPressKind,
+  pedalsStickToInput,
   pointerDown,
   pointerMove,
   pointerUp,
   reconcile,
+  steerFrom,
   stickOwner,
-  nextGear,
   stickToInput,
+  stickVector,
 } from "../input/touchMath";
-import type { StickConfig, StickGear } from "../input/touchMath";
+import type { StickConfig } from "../input/touchMath";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -119,97 +126,196 @@ const CFG: StickConfig = {
   radius: 70,
   deadzone: 0.08,
   steerCurve: 1.6,
-  gearSelect: 0.35,
   reverseConeDeg: 50,
-  gearFlip: 0.9,
-  flipConeDeg: 30,
+  forwardConeDeg: 100,
+  pedalBlendDeg: 15,
+  pedalDeadzone: 0.12,
+  pedalCurve: 1.2,
+  liftFull: 0.8,
+  pedalMin: 0.35,
+  pedalDriftSteer: 0.3,
   autoAccelerate: false,
   sensitivity: 1,
 };
+const R = 70;
+/** Thumb offset (css px) at `d` degrees from straight down and `k` of the radius (k > 1: beyond the rim). */
+const deg = (d: number, k: number): [number, number] => [
+  Math.sin((d * Math.PI) / 180) * k * R,
+  Math.cos((d * Math.PI) / 180) * k * R,
+];
 
-function stickChecks(r: UnitRecorder): void {
-  r.eq("stick: centre goes, no steer", stickToInput(0, 0, "pending", CFG), { steer: 0, throttle: 1, brake: 0 });
-  r.eq("stick: inside the deadzone is straight", stickToInput(0.08 * 70 - 0.01, 0, "forward", CFG).steer, 0);
-  r.ok("stick: just past the deadzone steers a little", stickToInput(0.09 * 70, 0, "forward", CFG).steer > 0);
-  r.range("stick: just past the deadzone is small", stickToInput(0.09 * 70, 0, "forward", CFG).steer, 0, 0.01);
-  const full = stickToInput(70, 0, "forward", CFG);
-  r.eq("stick: full right lock still throttles", [full.steer, full.throttle, full.brake], [1, 1, 0]);
-  r.eq("stick: full left lock", stickToInput(-70, 0, "forward", CFG).steer, -1);
-  r.eq("stick: far past the radius is clamped", stickToInput(700, 0, "forward", CFG).steer, 1);
-  r.eq("stick: forward ignores Y", stickToInput(0, 70, "forward", CFG), { steer: 0, throttle: 1, brake: 0 });
-  r.eq("stick: reverse ignores Y", stickToInput(70, 0, "reverse", CFG), { steer: 1, throttle: 0, brake: 1 });
-  r.eq("stick: reverse at the centre still brakes", stickToInput(0, 0, "reverse", CFG), {
-    steer: 0,
-    throttle: 0,
-    brake: 1,
-  });
-
-  const R = 70;
-  const deg = (d: number, k: number): [number, number] => [
-    Math.sin((d * Math.PI) / 180) * k * R,
-    Math.cos((d * Math.PI) / 180) * k * R,
-  ]; // d degrees from straight down, k of the radius
-  const g = (gear: StickGear, d: number, k: number): StickGear => nextGear(gear, ...deg(d, k), CFG);
-  r.eq("gear: pending with jitter stays pending", nextGear("pending", 5, 5, CFG), "pending");
-  r.eq("gear: pending just under gearSelect stays pending", g("pending", 0, 0.34), "pending");
-  r.eq("gear: pending throttles", stickToInput(5, 5, "pending", CFG).throttle, 1);
-  r.eq("gear: pending + down -> reverse", g("pending", 0, 0.5), "reverse");
-  r.eq("gear: pending + up -> forward", g("pending", 180, 0.5), "forward");
-  r.eq("gear: pending + sideways -> forward", g("pending", 90, 0.5), "forward");
-  r.eq("gear: pending + down-diagonal 40 deg -> reverse", g("pending", 40, 0.5), "reverse");
-  r.eq("gear: pending + down-diagonal 60 deg -> forward", g("pending", 60, 0.5), "forward");
-  r.eq("gear: forward + full pull down -> reverse", g("forward", 0, 1), "reverse");
-  r.eq("gear: forward + pull to 0.8 stays forward", g("forward", 0, 0.8), "forward");
-  r.eq("gear: forward + full pull at 45 deg stays forward", g("forward", 45, 1), "forward");
-  r.eq("gear: forward + full push up stays forward", g("forward", 180, 1), "forward");
-  r.eq("gear: reverse + full push up -> forward", g("reverse", 180, 1), "forward");
-  r.eq("gear: reverse + back to centre stays reverse", nextGear("reverse", 0, 0, CFG), "reverse");
-  r.eq("gear: reverse + full pull down stays reverse", g("reverse", 0, 1), "reverse");
-  r.eq("gear: reverse + up to 0.8 stays reverse", g("reverse", 180, 0.8), "reverse");
-  let mono = true;
-  let prev = 0;
-  for (let i = 0; i <= 70; i++) {
-    const s = stickToInput(i, 0, "forward", CFG).steer;
-    if (s < prev - 1e-12) mono = false;
-    prev = s;
-  }
-  r.ok("stick: steer is monotonic in x", mono);
-  const half = 0.5 * 70;
-  r.ok("stick: the curve is gentler than linear in the middle", stickToInput(half, 0, "forward", CFG).steer < 0.5);
+function stickVectorChecks(r: UnitRecorder): void {
+  const inside = stickVector(0.3 * R, -0.4 * R, CFG);
+  r.eq("vector: inside the rim is unchanged", [inside.nx, inside.ny], [0.3, -0.4]);
+  r.near("vector: inside r", inside.r, 0.5, 1e-9);
+  const rim = stickVector(...deg(30, 1), CFG);
+  const far = stickVector(...deg(30, 5), CFG);
+  r.near("vector: far out equals the rim point (x)", far.nx, rim.nx, 1e-9);
+  r.near("vector: far out equals the rim point (y)", far.ny, rim.ny, 1e-9);
+  r.near("vector: far out r is 1", far.r, 1, 1e-9);
+  const diag = stickVector(1000, 1000, CFG);
+  r.near("vector: 45 degrees far out is about 0.71 on x", diag.nx, Math.SQRT1_2, 1e-9);
+  r.near("vector: 45 degrees far out is about 0.71 on y", diag.ny, Math.SQRT1_2, 1e-9);
+  r.near("vector: straight down is 0 degrees", stickVector(0, 50, CFG).fromDownDeg, 0, 1e-9);
+  r.near("vector: sideways is 90 degrees", stickVector(-50, 0, CFG).fromDownDeg, 90, 1e-9);
+  r.near("vector: straight up is 180 degrees", stickVector(0, -50, CFG).fromDownDeg, 180, 1e-9);
+  r.eq("steer: inside the deadzone is straight", steerFrom(0.08 - 0.001, CFG), 0);
+  r.range("steer: just past the deadzone is small", steerFrom(0.09, CFG), 0.0001, 0.01);
+  r.eq("steer: full lock", [steerFrom(1, CFG), steerFrom(-1, CFG)], [1, -1]);
   r.near(
-    "stick: a curve of 1 is linear after the deadzone",
-    stickToInput(half, 0, "forward", { ...CFG, steerCurve: 1 }).steer,
+    "steer: a curve of 1 is linear after the deadzone",
+    steerFrom(0.5, { ...CFG, steerCurve: 1 }),
     (0.5 - 0.08) / 0.92,
     1e-9,
   );
-  r.ok(
-    "stick: sensitivity 1.5 steers more",
-    stickToInput(half, 0, "forward", { ...CFG, sensitivity: 1.5 }).steer > stickToInput(half, 0, "forward", CFG).steer,
-  );
-  r.ok(
-    "stick: sensitivity 0.5 steers less",
-    stickToInput(half, 0, "forward", { ...CFG, sensitivity: 0.5 }).steer < stickToInput(half, 0, "forward", CFG).steer,
-  );
+  r.ok("steer: the curve is gentler than linear in the middle", steerFrom(0.5, CFG) < 0.5);
+  r.ok("steer: sensitivity 1.5 steers more", steerFrom(0.5, { ...CFG, sensitivity: 1.5 }) > steerFrom(0.5, CFG));
+  r.ok("steer: sensitivity 0.5 steers less", steerFrom(0.5, { ...CFG, sensitivity: 0.5 }) < steerFrom(0.5, CFG));
+  r.eq("steer: sensitivity never exceeds full lock", steerFrom(1, { ...CFG, sensitivity: 1.5 }), 1);
+  let mono = true;
+  let prev = -1;
+  for (let i = -70; i <= 70; i++) {
+    const v = steerFrom(i / 70, CFG);
+    if (v < prev - 1e-12) mono = false;
+    prev = v;
+  }
+  r.ok("steer: monotonic in x", mono);
+  r.ok("cone: straight down is in the reverse cone", inReverseCone(stickVector(0, 70, CFG), CFG));
+  r.ok("cone: up is not", !inReverseCone(stickVector(0, -70, CFG), CFG));
+  r.ok("cone: inside the pedal deadzone is not", !inReverseCone(stickVector(0, 0.05 * R, CFG), CFG));
+}
+
+function joystickChecks(r: UnitRecorder): void {
+  r.eq("joystick: the centre is all zero", stickToInput(0, 0, CFG), { steer: 0, throttle: 0, brake: 0 });
+  const dz = stickToInput(0, -0.1 * R, CFG);
+  r.eq("joystick: inside the pedal deadzone gives no pedal", [dz.throttle, dz.brake], [0, 0]);
+  let rising = true;
+  let prev = -1;
+  for (let k = 0; k <= 100; k++) {
+    const t = stickToInput(0, (-k / 100) * R, CFG).throttle;
+    if (t < prev - 1e-12 || (k > 12 && t <= prev)) rising = false;
+    prev = t;
+  }
+  r.ok("joystick: throttle rises steadily with the distance going up", rising);
+  r.near("joystick: full up is throttle 1", stickToInput(0, -R, CFG).throttle, 1, 1e-9);
+  r.range("joystick: half way up is a part throttle", stickToInput(0, -0.5 * R, CFG).throttle, 0.2, 0.8);
+  const side = stickToInput(R, 0, CFG);
+  r.eq("joystick: full sideways lock throttles 1", [side.steer, side.throttle, side.brake], [1, 1, 0]);
+  r.eq("joystick: full left lock steers -1", stickToInput(-R, 0, CFG).steer, -1);
+  const down = stickToInput(0, R, CFG);
+  r.eq("joystick: straight down brakes 1, throttle 0", [down.throttle, down.brake], [0, 1]);
+  const half = stickToInput(0, 0.5 * R, CFG);
+  r.ok("joystick: half down is a part brake", half.brake > 0.2 && half.brake < 0.8 && half.throttle === 0);
+  const downRight = stickToInput(...deg(30, 1), CFG);
+  r.eq("joystick: down-right 30 degrees brakes and steers", [downRight.brake, downRight.throttle], [1, 0]);
+  r.ok("joystick: down-right steers right", downRight.steer > 0);
+  r.eq("joystick: far past the rim is full deflection", stickToInput(0, 5000, CFG), stickToInput(0, R, CFG));
+  const farDiag = stickToInput(1000, -1000, CFG);
+  r.ok("joystick: a far diagonal does not steer full lock", farDiag.steer < 1 && farDiag.steer > 0.5);
+  let maxStep = 0;
+  let last = stickToInput(...deg(0, 1), CFG);
+  let blendGas = false;
+  for (let d = 1; d <= 180; d++) {
+    const o = stickToInput(...deg(d, 1), CFG);
+    maxStep = Math.max(maxStep, Math.abs(o.throttle - last.throttle), Math.abs(o.brake - last.brake));
+    if (o.throttle > 0.01 && o.throttle < 0.99) blendGas = true;
+    last = o;
+  }
+  r.ok("joystick: no jump across the blend bands (< 0.1 per degree at r = 1)", maxStep < 0.1, String(maxStep));
+  r.ok("joystick: the blend band passes through partial pedals", blendGas);
   r.eq(
-    "stick: sensitivity never exceeds full lock",
-    stickToInput(70, 0, "forward", { ...CFG, sensitivity: 1.5 }).steer,
-    1,
+    "joystick: both pedals are never full together",
+    (() => {
+      let ok = true;
+      for (let d = 0; d <= 180; d++) {
+        const o = stickToInput(...deg(d, 1), CFG);
+        if (o.throttle + o.brake > 1.0001) ok = false;
+      }
+      return ok;
+    })(),
+    true,
   );
+  const auto = { ...CFG, autoAccelerate: true };
+  r.eq("auto: the centre keeps the throttle on", stickToInput(0, 0, auto).throttle, 1);
+  r.eq("auto: sideways throttles 1", stickToInput(R, 0, auto), { steer: 1, throttle: 1, brake: 0 });
+  r.eq("auto: up throttles 1", stickToInput(0, -R, auto).throttle, 1);
+  const ad = stickToInput(0, R, auto);
+  r.eq("auto: straight down brakes with no throttle", [ad.throttle, ad.brake], [0, 1]);
+  r.eq("auto: inside the reverse cone throttle is 0", stickToInput(...deg(40, 0.6), auto).throttle, 0);
+  r.ok("auto: inside the reverse cone brake follows the distance", stickToInput(...deg(0, 0.6), auto).brake < 1);
   r.eq("idle: no thumb coasts", idleInput(false), { steer: 0, throttle: 0, brake: 0 });
   r.eq("idle: auto-accelerate keeps the throttle on", idleInput(true), { steer: 0, throttle: 1, brake: 0 });
+}
 
-  r.eq("origin: thumb inside the range keeps it", floatingOrigin({ x: 100, y: 100 }, { x: 130, y: 100 }, 70), {
-    x: 100,
-    y: 100,
+function pedalsChecks(r: UnitRecorder): void {
+  r.eq("pedals: no thumb on the stick is full auto gas", idlePedalsInput(), { steer: 0, throttle: 1, brake: 0 });
+  r.eq("pedals: the centre is full gas", pedalsStickToInput(0, 0, CFG), { steer: 0, throttle: 1, brake: 0 });
+  r.eq("pedals: pulling down inside the deadzone does not lift", pedalsStickToInput(0, 0.1 * R, CFG).throttle, 1);
+  r.near("pedals: lift is 0 at liftFull", pedalsStickToInput(0, 0.8 * R, CFG).throttle, 0, 1e-9);
+  r.near("pedals: lift is linear (half way)", pedalsStickToInput(0, ((0.12 + 0.8) / 2) * R, CFG).throttle, 0.5, 1e-9);
+  r.eq("pedals: full pull down is throttle 0", pedalsStickToInput(0, R, CFG).throttle, 0);
+  r.eq("pedals: stick up does nothing", pedalsStickToInput(0, -R, CFG).throttle, 1);
+  r.eq("pedals: sideways does not lift", pedalsStickToInput(R, 0, CFG), { steer: 1, throttle: 1, brake: 0 });
+  r.eq("pedals: the stick never brakes", pedalsStickToInput(0, R, CFG).brake, 0);
+  let mono = true;
+  let prev = 2;
+  for (let k = 0; k <= 100; k++) {
+    const t = pedalsStickToInput(0, (k / 100) * R, CFG).throttle;
+    if (t > prev + 1e-12) mono = false;
+    prev = t;
+  }
+  r.ok("pedals: throttle falls monotonically with the pull", mono);
+
+  r.near("pedal amount: the bottom is pedalMin", pedalAmount(300, 100, 300, CFG), 0.35, 1e-9);
+  r.near("pedal amount: the top is 1", pedalAmount(100, 100, 300, CFG), 1, 1e-9);
+  r.near("pedal amount: the middle", pedalAmount(200, 100, 300, CFG), 0.675, 1e-9);
+  r.near("pedal amount: clamped below the pedal", pedalAmount(900, 100, 300, CFG), 0.35, 1e-9);
+  r.near("pedal amount: clamped above the pedal", pedalAmount(-50, 100, 300, CFG), 1, 1e-9);
+
+  const kind = (steer: number, kmh: number, mode: "brake" | "button" = "brake") =>
+    pedalPressKind(steer, kmh, 40, mode, CFG);
+  r.eq("press: steer 0.5 above the drift speed is a drift press", kind(0.5, 80), "drift");
+  r.eq("press: steer -0.5 above the drift speed is a drift press", kind(-0.5, 80), "drift");
+  r.eq("press: steer 0.3 is enough", kind(0.3, 80), "drift");
+  r.eq("press: steer 0.1 is a brake press", kind(0.1, 80), "brake");
+  r.eq("press: steer 0.5 below the drift speed is a brake press", kind(0.5, 10), "brake");
+  r.eq("press: steer 0.5 exactly at the drift speed is a brake press", kind(0.5, 40), "brake");
+  r.eq("press: button mode, steer 0.5 at speed is a brake press", kind(0.5, 80, "button"), "brake");
+
+  const stick = { steer: 0.5, throttle: 1, brake: 0 };
+  r.eq("combine: no press passes the stick through", combinePedals(stick, null, 0), {
+    steer: 0.5,
+    throttle: 1,
+    brake: 0,
+    drift: false,
   });
-  r.eq("origin: dragged along x", floatingOrigin({ x: 100, y: 100 }, { x: 270, y: 100 }, 70), { x: 200, y: 100 });
-  const o = floatingOrigin({ x: 0, y: 0 }, { x: 300, y: 400 }, 100);
-  r.near("origin: diagonal drag leaves the thumb exactly maxDist away", Math.hypot(300 - o.x, 400 - o.y), 100, 1e-9);
-  r.eq("origin: thumb on the origin", floatingOrigin({ x: 5, y: 5 }, { x: 5, y: 5 }, 70), { x: 5, y: 5 });
+  r.eq("combine: a brake press zeroes the throttle and brakes by the amount", combinePedals(stick, "brake", 0.8), {
+    steer: 0.5,
+    throttle: 0,
+    brake: 0.8,
+    drift: false,
+  });
+  r.eq("combine: a drift press is drift on, brake 0, throttle 0", combinePedals(stick, "drift", 0.8), {
+    steer: 0.5,
+    throttle: 0,
+    brake: 0,
+    drift: true,
+  });
+  r.eq("combine: the DRIFT button gives drift on with brake 0", combinePedals(stick, null, 0, true), {
+    steer: 0.5,
+    throttle: 1,
+    brake: 0,
+    drift: true,
+  });
+  // The press kind is decided once at touch-down: a later change of steer or speed does not change the kind the
+  // caller keeps; combine only follows the kind it is given.
+  const decided = kind(0.5, 80);
+  const later = combinePedals({ steer: 0, throttle: 1, brake: 0 }, decided, 1);
+  r.eq("press: the drift kind stays until release (steer back to 0)", [later.drift, later.brake], [true, 0]);
 }
 
 function reconcileChecks(r: UnitRecorder): void {
-  let s = pointerDown(emptyAssignment(), 1, "stickZone");
+  let s = pointerDown(emptyAssignment(), 1, "stick");
   s = pointerDown(s, 2, "drift");
   const pos = new Map([
     [1, { x: 100, y: 300 }],
@@ -246,11 +352,11 @@ function reconcileChecks(r: UnitRecorder): void {
 
 function reducerChecks(r: UnitRecorder): void {
   let s = emptyAssignment();
-  s = pointerDown(s, 1, "stickZone");
+  s = pointerDown(s, 1, "stick");
   s = pointerDown(s, 2, "drift");
   r.ok("two thumbs: stick and drift held", held(s, "stick") && held(s, "drift"));
   r.eq("two thumbs: stick owner", stickOwner(s), 1);
-  const s2 = pointerDown(s, 3, "stickZone");
+  const s2 = pointerDown(s, 3, "stick");
   r.eq("stale stick takeover: new pointer owns the stick", stickOwner(s2), 3);
   r.ok(
     "stale stick takeover: old owner dropped, drift untouched",
@@ -294,6 +400,35 @@ function reducerChecks(r: UnitRecorder): void {
   r.ok("clear releases everything", !held(s, "stick") && !held(s, "rear") && !held(s, "lookBack"));
   r.eq("a pointer can hold reset", held(pointerDown(emptyAssignment(), 1, "reset"), "reset"), true);
   r.eq("the reducer never mutates its input", [...pointerDown(emptyAssignment(), 1, "drift").keys()], [1]);
+
+  // grab circle: the stick takes only touches within grabRadius stick radii of its fixed centre
+  const o = { x: 100, y: 250 };
+  r.ok("grab: the centre grabs", inGrabCircle(100, 250, o, 70, 1.6));
+  r.ok("grab: inside the circle (1.5 radii) grabs", inGrabCircle(100 + 105, 250, o, 70, 1.6));
+  r.ok("grab: outside the circle (1.7 radii) does not", !inGrabCircle(100, 250 - 119, o, 70, 1.6));
+  r.ok("grab: a far corner of the old zone does not", !inGrabCircle(100 + 200, 250 + 90, o, 70, 1.6));
+  const target = (x: number, y: number) => (inGrabCircle(x, y, o, 70, 1.6) ? "stick" : null);
+  r.ok("grab: a touch inside takes the stick", held(pointerDown(emptyAssignment(), 1, target(150, 250)), "stick"));
+  r.eq("grab: a touch outside does nothing", pointerDown(emptyAssignment(), 1, target(400, 100)).size, 0);
+
+  // the pedal is in the slide group; BRAKE -> DRIFT -> BRAKE re-targets each time
+  let p = pointerDown(emptyAssignment(), 1, "stick");
+  p = pointerDown(p, 2, "pedal");
+  r.ok("pedal: held next to the stick", held(p, "pedal") && held(p, "stick"));
+  p = pointerMove(p, 2, "drift");
+  r.ok("pedal: slide BRAKE -> DRIFT", held(p, "drift") && !held(p, "pedal"));
+  p = pointerMove(p, 2, "pedal");
+  r.ok("pedal: slide DRIFT -> BRAKE", held(p, "pedal") && !held(p, "drift"));
+  r.ok("pedal: overshooting onto ROOF keeps the brake", held(pointerMove(p, 2, "roof"), "pedal"));
+  r.ok("pedal: sliding onto REAR keeps the brake", held(pointerMove(p, 2, "rear"), "pedal"));
+  r.ok("pedal: DRIFT -> REAR still slides", held(pointerMove(pointerMove(p, 2, "drift"), 2, "rear"), "rear"));
+  r.ok("pedal: ROOF -> BRAKE slides on", held(pointerMove(pointerDown(emptyAssignment(), 3, "roof"), 3, "pedal"), "pedal"));
+  p = pointerMove(p, 2, null);
+  r.ok("pedal: sliding off onto empty space keeps the pedal", held(p, "pedal"));
+  r.ok("pedal: no slide onto the stick", held(pointerMove(p, 2, "stick"), "pedal"));
+  r.same("pedal: the stick pointer never slides onto the pedal", pointerMove(p, 1, "pedal"), p);
+  const stale = pointerDown(p, 9, "pedal");
+  r.ok("pedal: a new press takes over a stale one", stale.get(9) === "pedal" && !stale.has(2));
 }
 
 function settingsChecks(r: UnitRecorder): void {
@@ -303,7 +438,8 @@ function settingsChecks(r: UnitRecorder): void {
     mode: "auto",
     autoAccelerate: false,
     sensitivity: 1,
-    joystick: "floating",
+    scheme: "joystick",
+    pedalDrift: "brake",
     buttonSize: "m",
     opacity: 0.8,
     leftHanded: false,
@@ -331,7 +467,8 @@ function settingsChecks(r: UnitRecorder): void {
         buttonSize: "l",
         opacity: 0.5,
         sensitivity: 1.2,
-        joystick: "fixed",
+        scheme: "pedals",
+        pedalDrift: "button",
         autoAccelerate: true,
         haptics: false,
         coachSeen: true,
@@ -341,7 +478,8 @@ function settingsChecks(r: UnitRecorder): void {
       mode: "on",
       autoAccelerate: true,
       sensitivity: 1.2,
-      joystick: "fixed",
+      scheme: "pedals",
+      pedalDrift: "button",
       buttonSize: "l",
       opacity: 0.5,
       leftHanded: true,
@@ -354,7 +492,8 @@ function settingsChecks(r: UnitRecorder): void {
       mode: "maybe",
       autoAccelerate: "yes",
       sensitivity: "x",
-      joystick: 3,
+      scheme: "tilt",
+      pedalDrift: 3,
       buttonSize: "xl",
       opacity: null,
       leftHanded: true,
@@ -367,6 +506,16 @@ function settingsChecks(r: UnitRecorder): void {
     leftHanded: true,
     coachSeen: true,
   });
+  r.eq(
+    "an old joystick value loads and is ignored",
+    parse({ touch: { ...D.touch, joystick: "fixed" } }).touch,
+    D.touch,
+  );
+  r.eq(
+    "unknown scheme -> joystick, unknown pedalDrift -> brake",
+    [parse({ touch: { scheme: "x" } }).touch.scheme, parse({ touch: { pedalDrift: "x" } }).touch.pedalDrift],
+    ["joystick", "brake"],
+  );
   r.eq(
     "sensitivity is clamped",
     [parse({ touch: { sensitivity: 9 } }).touch.sensitivity, parse({ touch: { sensitivity: 0 } }).touch.sensitivity],
@@ -391,7 +540,9 @@ function settingsChecks(r: UnitRecorder): void {
 export function touchSuites(): UnitSuite[] {
   return [
     { name: "unit: touch device profile", run: profileChecks },
-    { name: "unit: touch stick maths", run: stickChecks },
+    { name: "unit: touch stick vector", run: stickVectorChecks },
+    { name: "unit: touch joystick scheme", run: joystickChecks },
+    { name: "unit: touch pedals scheme", run: pedalsChecks },
     { name: "unit: touch pointer assignment", run: reducerChecks },
     { name: "unit: touch reconcile", run: reconcileChecks },
     { name: "unit: touch settings parsing", run: settingsChecks },

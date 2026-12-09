@@ -16,8 +16,10 @@ export const TOUCH_CONTROLS_CSS = `
 }
 #touch-controls[hidden] { display: none; }
 #touch-controls * { touch-action: none; box-sizing: border-box; }
-.tc-stick-zone { position: absolute; pointer-events: auto; left: calc(var(--tc-edge) + var(--tc-safe-l)); width: calc(var(--tc-zone-w) * 100%); top: calc(var(--tc-top-band) * 100%); bottom: 0; }
-.tc-lh .tc-stick-zone { left: auto; right: calc(var(--tc-edge) + var(--tc-safe-r)); }
+/* the stick's grab circle (--tc-grab stick radii), centred on the fixed stick spot (placed by translate in JS, mirrored there for .tc-lh) */
+.tc-stick-zone { position: absolute; pointer-events: auto; left: 0; top: 0; border-radius: 50%; will-change: transform;
+  width: calc(var(--tc-radius) * var(--tc-grab) * 2px); height: calc(var(--tc-radius) * var(--tc-grab) * 2px);
+  margin: calc(var(--tc-radius) * var(--tc-grab) * -1px) 0 0 calc(var(--tc-radius) * var(--tc-grab) * -1px); }
 .tc-stick { position: absolute; left: 0; top: 0; width: calc(var(--tc-radius) * 2px); height: calc(var(--tc-radius) * 2px); margin: calc(var(--tc-radius) * -1px) 0 0 calc(var(--tc-radius) * -1px);
   border-radius: 50%; border: 2px solid rgba(238, 243, 251, 0.55); background: rgba(16, 24, 38, 0.35); opacity: var(--tc-opacity); will-change: transform; transition: opacity 120ms; }
 .tc-stick.tc-idle { opacity: calc(var(--tc-opacity) * 0.45); }
@@ -42,8 +44,25 @@ export const TOUCH_CONTROLS_CSS = `
 @keyframes tc-flash { 0% { transform: scale(1.18); border-color: #fff; } 100% { transform: scale(1); } }
 .tc-drift { --tc-size: var(--tc-d); --tc-x: var(--tc-gap); --tc-y: var(--tc-gap); }
 .tc-rear { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d)); --tc-y: var(--tc-gap); }
+/* BRAKE pedal (Pedals scheme): a vertical pill, one DRIFT diameter wide, --tc-pedal-h diameters tall, in the DRIFT corner; --tc-fill is the brake amount */
+.tc-pedal { --tc-size: var(--tc-d); --tc-ph: calc(var(--tc-d) * var(--tc-pedal-h)); --tc-x: var(--tc-gap); --tc-y: var(--tc-gap);
+  width: var(--tc-d); height: var(--tc-ph); border-radius: calc(var(--tc-d) / 2); overflow: hidden; border: 3px solid #ff6a5e; background: rgba(255, 96, 84, 0.12); }
+.tc-pedal-fill { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--tc-fill, 0) * 100%); background: rgba(255, 96, 84, 0.55); pointer-events: none; }
+.tc-pedal .tc-label { position: relative; font-size: 1.15em; }
+.tc-pedal.tc-on { background: rgba(255, 96, 84, 0.2); border-color: #ffb0a8; }
+.tc-pedal.tc-pedal-drift { border-color: #ff9a1f; background: rgba(255, 154, 31, 0.16); }
+.tc-pedal.tc-pedal-drift .tc-pedal-fill { background: rgba(255, 154, 31, 0.55); }
 .tc-roof { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) + var(--tc-d) * 0.2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
 .tc-lookBack { --tc-size: var(--tc-s); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d) * 0.2 + var(--tc-i)); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) + var(--tc-i) * 0.3); }
+/* Pedals, Brake + steer: no DRIFT button; ROOF and BACK sit above the taller pedal, REAR stays beside it */
+.tc-pedals .tc-roof { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
+.tc-pedals .tc-lookBack { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h) + var(--tc-i) * 0.3); }
+/* Pedals, Separate button: DRIFT left of the pedal, REAR above DRIFT, ROOF above the pedal, BACK to the left of REAR.
+   Width 3 gaps + 1.5 d + 0.5 i + s = ~64 vmin at size M (~76 at L): fits 667 x 375 beside the stick without shrinking DRIFT. */
+.tc-pd-button .tc-drift { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d)); --tc-y: var(--tc-gap); }
+.tc-pd-button .tc-rear { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d) * 1.5 - var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
+.tc-pd-button .tc-roof { --tc-x: calc(var(--tc-gap) + (var(--tc-d) - var(--tc-i)) / 2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
+.tc-pd-button .tc-lookBack { --tc-x: calc(var(--tc-gap) * 3 + var(--tc-d) * 1.5 + var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
 .tc-reset { --tc-size: var(--tc-s); right: auto; left: 50%; bottom: auto; top: 42%; width: auto; min-width: calc(var(--tc-s) * 2.4); height: calc(var(--tc-s) * 0.95);
   padding: 0 1.6em; border-radius: 999px; border: 3px solid #ff5a2b; background: rgba(120, 24, 8, 0.78); opacity: 1; transform: translateX(-50%);
   animation: tc-reset-pulse 900ms ease-in-out infinite; }
@@ -81,12 +100,13 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-coaching .tc-coach { display: block; }
 .tc-coaching .tc-btn:not(.tc-pause):not(.tc-reset):not(.tc-resetBtn) { animation: tc-coach-pulse 1100ms ease-in-out infinite; border-color: #fff; }
 @keyframes tc-coach-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55); } 50% { box-shadow: 0 0 0 8px rgba(255, 255, 255, 0); } }
-.tc-coach-steer { position: absolute; left: calc(var(--tc-edge) + var(--tc-safe-l)); width: calc(var(--tc-zone-w) * 100%); top: 40%; display: flex; flex-direction: column; align-items: center; gap: 0.8vmin;
-  font-size: 1.6em; text-shadow: 0 1px 4px #000; opacity: 0.9; }
-.tc-lh .tc-coach-steer { left: auto; right: calc(var(--tc-edge) + var(--tc-safe-r)); }
+/* above the fixed stick (--tc-ox / --tc-oy: its centre in px, set by JS, mirrored for left-handed) */
+.tc-coach-steer { position: absolute; left: var(--tc-ox, 16%); top: calc(var(--tc-oy, 68%) - var(--tc-radius) * 1px - 2vmin); transform: translate(-50%, -100%); width: 44vmin;
+  display: flex; flex-direction: column; align-items: center; gap: 0.8vmin; text-align: center;
+  font-size: 1.3em; text-shadow: 0 1px 4px #000; opacity: 0.9; }
 .tc-coach-arrow { width: 9vmin; height: 9vmin; border-radius: 50%; background: rgba(238, 243, 251, 0.5); border: 2px solid #fff; animation: tc-thumb 1400ms ease-in-out infinite; }
 @keyframes tc-thumb { 0%, 100% { transform: translateX(-6vmin); } 50% { transform: translateX(6vmin); } }
-.tc-coach-legend { position: absolute; right: calc(var(--tc-gap) * 2 + var(--tc-safe-r)); top: 26%; padding: 1.2vmin 1.8vmin; border-radius: 1.4vmin; background: rgba(8, 12, 20, 0.62); line-height: 1.7; font-size: 0.95em; }
+.tc-coach-legend { position: absolute; right: calc(var(--tc-gap) * 2 + var(--tc-safe-r)); top: 14%; padding: 1.2vmin 1.8vmin; border-radius: 1.4vmin; background: rgba(8, 12, 20, 0.62); line-height: 1.7; font-size: 0.95em; }
 .tc-coach-legend b { color: #ffb224; margin-right: 0.4em; }
 .tc-lh .tc-coach-legend { right: auto; left: calc(var(--tc-gap) * 2 + var(--tc-safe-l)); }
 `;
