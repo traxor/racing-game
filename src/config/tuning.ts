@@ -1539,6 +1539,10 @@ export const TUNING = {
     countdownSeconds: 3, // 3-2-1, then GO
     goBannerSeconds: 0.8, // "GO!" stays up this long after the start
     finishDelaySeconds: 4, // player finished -> onFinished (scoreboard) after this
+    // Online only (ServerRace -> RaceSessionOptions.finishTimeoutS): this many race seconds after the first human
+    // finished, the humans still racing are retired (DNF), so an idle player cannot hold the race and the lobby open.
+    // Offline races always wait for the player.
+    finishTimeoutS: 60,
     coolDownSpeedFactor: 0.6, // cool-down autopilot speed after the finish, x autopilot target speed
     // Start grid (Track.gridSpot, 2+ racers; one racer starts at map.spawn): two cars per row, behind the spawn.
     // Sized for the biggest class (Bulwark, 2.0 x 4.8 m) on the narrowest road.

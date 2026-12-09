@@ -251,7 +251,9 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   (`TUNING.sim.rngSeed` + racer index), so adding bots never changes another draw. `RaceSessionOptions.gridSeed` shuffles
   the grid slots (`race/grid.ts` `gridOrder`; undefined = grid order). Rising edges (item, reset),
   respawn at the car's own last gate, wreck respawn and the cool-down autopilot are per car.
-- The race ends when every human racer (local/external) has finished (no humans: every racer); autopilot and `ai` bots still racing are cut off.
+- The race ends when every human racer (local/external) has finished (no humans: every racer); autopilot and `ai` bots still racing are cut off. Online
+  only (`RaceSessionOptions.finishTimeoutS`, ServerRace passes `TUNING.race.finishTimeoutS` 60): the humans still racing
+  that long after the first human finished are retired (DNF), so an idle player cannot hold the race; offline waits.
 - `viewCar` (camera, HUD, gates, fade, shake via `ctx.explosionAt`) is presentation only; null headless.
 - `Car.getState/setState` (`src/vehicle/CarState.ts`, plain JSON data) restore a car exactly; restore + replay is
   bit-identical in one process (`stateRoundTrip`). `RaceManager.getCarState/setCarState` for the gate state (the
@@ -269,7 +271,10 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   `ws` package is not used), `GameServer.ts` (one room: lobby, host, late joiners wait), `ServerRace.ts` (headless
   `RaceSession`, external racers, no dummies, real-time 60 Hz loop that never skips ticks, snapshot every 2 ticks with a
   per-client ack, results per racer). After `raceStart` the server sends a grid snapshot and holds the countdown until
-  every racer sent `ready` (scene loaded) or 20 s passed. A player who leaves is retired (DNF, neutral input).
+  every racer sent `ready` (scene loaded) or 20 s passed. A player who leaves is retired (DNF, neutral input); so is a
+  client that answers no `sping` for `PING_TIMEOUT_MS` (20 s, `server/pingTracker.ts`: dropped through the normal close
+  path, told with a `kicked` error), and a human still racing `TUNING.race.finishTimeoutS` (60 s) after the first human
+  finished (stays connected, gets the result with DNF).
 - Server bots: `setBots` (lobby only; rate limited; count clamped to the free seats; humans always win a seat) keeps
   bot seats in `GameServer` (no socket; ids from the player-id counter). Name, class and paint come from
   `race/botField.ts` `buildBotRacers` (dealt decks: every class before a repeat, no bot in the host's paint) with one

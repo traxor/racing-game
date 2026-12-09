@@ -24,7 +24,7 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { BotClient } from "../net/testing/BotClient";
 import { linkOptsFrom } from "../net/testing/LatentSocket";
 import type { DebugCommand, NetProbe, ScenarioProbe, ServerProbe } from "../sandbox/scenario";
-import { LAT_LEFT, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
+import { LAT_LEFT, PING_TIMEOUT_MS, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
 import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
 import type { ServerRacePlayer } from "./ServerRace";
 import { parseClientMessage } from "./validate";
@@ -103,6 +103,12 @@ export interface GameServerOptions {
   trust?: (remoteAddress: string | undefined) => boolean;
   /** The URL server-spawned debug bots connect to (this server's own listener). */
   botUrl?: () => string;
+  /** A client that answers no ping for this long is dropped (default PING_TIMEOUT_MS). Also settable on the instance
+   *  (`pingTimeoutMs`) for tests. */
+  pingTimeoutMs?: number;
+  /** Race seconds after the first human finished before the humans still racing are retired (default
+   *  TUNING.race.finishTimeoutS via ServerRace). Also settable on the instance (`finishTimeoutS`) for tests. */
+  finishTimeoutS?: number;
 }
 
 /** True for 127.0.0.0/8, ::1 and IPv4-mapped loopback. (Behind a reverse proxy every peer looks like loopback: never
@@ -143,8 +149,16 @@ export class GameServer {
   private botSeed = Math.floor(Math.random() * 0x100000000);
 
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  /** Ping timeout in ms (GameServerOptions.pingTimeoutMs; netsim lowers it on a running server). */
+  pingTimeoutMs: number;
+  /** Finish timer of the next race in race seconds; undefined = TUNING.race.finishTimeoutS (netsim lowers it). */
+  finishTimeoutS: number | undefined;
+  /** Clients dropped for answering no ping (tests). */
+  pingTimeoutCount = 0;
 
   constructor(private readonly opts: GameServerOptions) {
+    this.pingTimeoutMs = opts.pingTimeoutMs ?? PING_TIMEOUT_MS;
+    this.finishTimeoutS = opts.finishTimeoutS;
     this.pingTimer = setInterval(() => this.pingTick(), SPING_INTERVAL_MS);
     this.pingTimer.unref();
   }
@@ -156,6 +170,16 @@ export class GameServer {
     let lobbyChanged = false;
     for (const c of [...this.clients]) {
       if (c.id === null || c.closed || c.dropping) continue;
+      if (c.pings.timedOut(now, this.pingTimeoutMs)) {
+        // a dead or frozen connection: dropped through the normal close path (its racer retires, DNF)
+        this.pingTimeoutCount++;
+        this.droppedIds.add(c.id);
+        this.log(`#${c.id} ${c.name} answered no ping for ${Math.round(this.pingTimeoutMs / 1000)} s, dropped`);
+        this.error(c, "kicked", `no answer from your connection for ${Math.round(this.pingTimeoutMs / 1000)} s`);
+        c.dropping = true;
+        this.drop(c, 1001);
+        continue;
+      }
       const t = c.pings.issue(now);
       if (t !== null) this.send(c, { type: "sping", t });
       const rtt = c.pings.rtt(now);
@@ -690,6 +714,7 @@ export class GameServer {
       debug: this.opts.debug,
       onTick: this.opts.onTick,
       latency: (id) => this.latencyOf(id),
+      ...(this.finishTimeoutS !== undefined ? { finishTimeoutS: this.finishTimeoutS } : {}),
       log: (m) => this.log(m),
       onEnd: (r) => this.onRaceEnd(r),
     }).then(

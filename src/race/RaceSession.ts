@@ -185,6 +185,10 @@ export interface RaceSessionOptions {
    *  the Rookie (sparring car). The session runs a TutorialDirector (`session.tutorial`), skips the countdown and puts
    *  the HUD in tutorial mode. */
   tutorial?: boolean;
+  /** Online server only (ServerRace passes TUNING.race.finishTimeoutS): once the first human racer has finished, the
+   *  humans still racing are retired (DNF) after this many race seconds, so an idle client cannot hold the race open.
+   *  Sim time only (deterministic). Absent or <= 0 (offline, sim, replica): the race waits for every human. */
+  finishTimeoutS?: number;
 }
 
 /** Every racer's input during the countdown: both pedals (the vehicle's hold state). Shared, never mutated. */
@@ -332,6 +336,8 @@ export class RaceSession implements GameContext {
   /** Tutorial: the item a box gives the local car instead of rolling (GameContext.itemRollOverride). */
   itemRollOverride: ((car: Car) => ItemId | null) | null = null;
   private readonly botTimer: (() => number) | null;
+  /** RaceSessionOptions.finishTimeoutS (0 = off: wait for every human). */
+  private readonly finishTimeoutS: number;
   /** What the bots see of the other cars (null without bots): one frame per tick, shared. */
   private traffic: Traffic | null = null;
   /** Scratch race view handed to a bot each tick (the bot only reads it). */
@@ -454,6 +460,7 @@ export class RaceSession implements GameContext {
           : null,
     }));
     this.botTimer = opts.botTimer ?? null;
+    this.finishTimeoutS = !opts.replica && opts.finishTimeoutS && opts.finishTimeoutS > 0 ? opts.finishTimeoutS : 0;
     this.withDummies = opts.replica ? false : (opts.dummies ?? true);
     this.viewRacer = opts.replica ? opts.replica.myIndex : (opts.viewRacer ?? null);
     this.laps = opts.replica?.laps ?? opts.laps ?? opts.map.defaultLaps;
@@ -1952,6 +1959,7 @@ export class RaceSession implements GameContext {
         if (c.spec.control !== "autopilot" && c.spec.control !== "ai" && !(this.tut && i === TUTORIAL_ROOKIE))
           nonBots++;
       }
+      if (this.finishTimeoutS > 0 && nonBots > 0) this.retireLateHumans();
       let last = 0;
       let all = true;
       for (let i = 0; i < controls.length; i++) {
@@ -1974,6 +1982,31 @@ export class RaceSession implements GameContext {
     if (clock.phase !== "finished" || this.result || !clock.finishDelayElapsed(TUNING.race.finishDelaySeconds)) return;
     this.result = this.buildResult(this.viewCar ?? this.racers[0]!);
     this.onFinished.notifyObservers(this.result);
+  }
+
+  /**
+   * The finish timer (RaceSessionOptions.finishTimeoutS, online server only): `finishTimeoutS` race seconds after the
+   * first human finished, every human still racing is retired, the same as a player who left (DNF, neutral input).
+   * Bots are never retired: they never hold the finish and keep driving to their result. Stateless (read from the
+   * finish times each tick), so a restart needs no reset.
+   */
+  private retireLateHumans(): void {
+    const rm = this.raceManager;
+    const controls = this.controls;
+    let first = Infinity;
+    for (let i = 0; i < controls.length; i++) {
+      const c = controls[i]!;
+      if (c.spec.control === "autopilot" || c.spec.control === "ai" || (this.tut && i === TUTORIAL_ROOKIE)) continue;
+      const t = rm.finishTime(this.racers[i]!);
+      if (t !== null && t < first) first = t;
+    }
+    if (first === Infinity || this.clock.raceTime < first + this.finishTimeoutS) return;
+    for (let i = 0; i < controls.length; i++) {
+      const c = controls[i]!;
+      if (c.retired || c.spec.control === "autopilot" || c.spec.control === "ai" || (this.tut && i === TUTORIAL_ROOKIE))
+        continue;
+      if (rm.finishTime(this.racers[i]!) === null) c.retired = true;
+    }
   }
 
   /** An AI / autopilot racer (not a dummy or a human) that has not left the race. */

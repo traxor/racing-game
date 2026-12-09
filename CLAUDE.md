@@ -130,7 +130,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   between sim ticks, the chase camera is a critically damped spring, and `CarMotionMask` keeps cars sharp under motion
   blur. `npm run sim` checks it (`smoothness:` scenarios).
 - **Online multiplayer (step 2):** authoritative Node server (`npm run server`) runs the race headless; clients send
-  only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online.
+  only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online. Idle players
+  cannot block a race: a client silent to the server's pings for 20 s is dropped (`PING_TIMEOUT_MS`), and humans still
+  racing 60 s after the first human finished are retired DNF (`TUNING.race.finishTimeoutS`, server-only session option).
 - **Debug sandbox:** Menu -> Sandbox / `?sandbox[=<name>]`: set up cars, bots and network conditions, record timed
   steps and checks, save them as `scenarios/{offline,online}/*.json`, which `npm run sim` / `netsim` then run headless.
 - **Loading (v4, `docs/PLAN-v4-loading.md`):** heavy map builds are generators (`core/slicing.ts`: `runSync` in the sim,

@@ -4,6 +4,7 @@
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { BotDifficulty } from "../ai/types";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { filterDmgEvents } from "./dmgEvents";
 import { LAT_BOT, LAT_LEFT, LAT_UNKNOWN } from "./pingTracker";
@@ -80,6 +81,9 @@ export interface ServerRaceOptions {
   log?(msg: string): void;
   /** Race build slice length in ms (default BUILD_YIELD_MS); 0 builds synchronously (measurements only). */
   buildYieldMs?: number;
+  /** Race seconds after the first human finished before the humans still racing are retired (DNF). Default
+   *  TUNING.race.finishTimeoutS; tests pass a short one. */
+  finishTimeoutS?: number;
 }
 
 export interface InputStats {
@@ -138,6 +142,8 @@ export class ServerRace {
       gridSeed: opts.gridSeed,
       rngSeed: opts.rngSeed,
       botTimer: () => performance.now(),
+      // an idle or stuck human cannot hold the race (and the lobby) open for everybody
+      finishTimeoutS: opts.finishTimeoutS ?? TUNING.race.finishTimeoutS,
     });
     session.restartRace({ countdown: true });
     opts.log?.(`race built in ${Math.round(performance.now() - t0)} ms (${opts.mapId})`);
