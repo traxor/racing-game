@@ -32,10 +32,6 @@ export function measureText(text: string, font: string): number {
 const labelFont = (H: number): string => `800 ${Math.round(H * 0.62)}px ${HUD_FONT}`;
 const tagFont = (H: number): string => `700 ${Math.round(H * 0.46)}px ${HUD_FONT}`;
 
-export function isPillLabel(label: string): boolean {
-  return PILL_LABELS.has(label);
-}
-
 export function isStickLabel(label: string): boolean {
   return STICK_LABELS.has(label);
 }

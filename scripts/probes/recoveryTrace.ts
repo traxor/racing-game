@@ -1,6 +1,7 @@
 // Traces one AI recovery scenario (src/debug/aiRecoveryScenarios.ts) tick by tick.
 //   node scripts/run-ts.mjs scripts/probes/recoveryTrace.ts <kind> <mapId>
-import { NullEngine } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { runRecovery } from "../../src/debug/aiRecoveryScenarios";
 import type { RecoveryKind } from "../../src/debug/aiRecoveryScenarios";
 

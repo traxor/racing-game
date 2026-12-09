@@ -1,6 +1,9 @@
 // Prints where world points lie on a map's track (arc, lateral, local half-width, terrain height, water depth).
 //   node scripts/run-ts.mjs scripts/probes/whereOnTrack.ts <mapId> x,z [x,z ...]
-import { NullEngine, Scene, Vector3 } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Scene } from "@babylonjs/core/scene";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { initPhysics } from "../../src/core/Physics";
 import { getMap } from "../../src/maps";
 import { Track } from "../../src/track/Track";

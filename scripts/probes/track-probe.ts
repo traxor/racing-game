@@ -2,8 +2,12 @@
 //   node scripts/run-ts.mjs scripts/probes/track-probe.ts <mapId> [out.png]
 import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
-import { NullEngine, PhysicsRaycastResult, Scene, Vector3 } from "@babylonjs/core";
-import type { PhysicsEngine } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
+import { Scene } from "@babylonjs/core/scene";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { PhysicsEngine } from "@babylonjs/core/Physics/v2/physicsEngine";
 import { initPhysics, stepPhysics } from "../../src/core/Physics";
 import { getMap } from "../../src/maps";
 import { Track } from "../../src/track/Track";

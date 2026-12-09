@@ -1,6 +1,6 @@
 // Which button prompt each item slot shows (pure; the HUD draws it). Reads the binding table and the item's button.
-import { KEY_BINDINGS, PAD_BINDINGS, UI_KEY_BINDINGS, UI_PAD_BINDINGS, keyLabel, padLabel } from "../../input/bindings";
-import type { Action, UiAction } from "../../input/bindings";
+import { KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../../input/bindings";
+import type { Action } from "../../input/bindings";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import { itemMeta } from "../../weapons/loadout";
 import type { MountedItem } from "../../weapons/loadout";
@@ -66,11 +66,4 @@ export function resetPrompt(device: InputDevice, padStyle: PadStyle): Prompt {
 /** A keycap for a KeyboardEvent.code that is not a game action (ENTER for the tutorial's confirm cards). */
 export function keyPrompt(code: string, hold = false, dim = false): Prompt {
   return { kind: "key", label: keyLabel(code), hold, dim };
-}
-
-/** The prompt of a UI action (Tab scoreboard): the Tab keycap, or the View / Share pad button. Passive on touch. */
-export function uiActionPrompt(action: UiAction, device: InputDevice, padStyle: PadStyle): Prompt {
-  if (device === "touch") return { ...PASSIVE };
-  if (device === "kbm") return { kind: "key", label: keyLabel(UI_KEY_BINDINGS[action][0]!), hold: false, dim: false };
-  return { kind: "pad", label: padLabel(UI_PAD_BINDINGS[action][0]!, padStyle), padStyle, hold: false, dim: false };
 }

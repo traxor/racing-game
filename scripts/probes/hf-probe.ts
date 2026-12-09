@@ -1,5 +1,13 @@
-import { NullEngine, PhysicsBody, PhysicsMotionType, PhysicsRaycastResult, PhysicsShapeHeightField, Scene, TransformNode, Vector3 } from "@babylonjs/core";
-import type { PhysicsEngine } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
+import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
+import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
+import { PhysicsShapeHeightField } from "@babylonjs/core/Physics/v2/physicsShape";
+import { Scene } from "@babylonjs/core/scene";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { PhysicsEngine } from "@babylonjs/core/Physics/v2/physicsEngine";
 import { initPhysics, stepPhysics } from "../../src/core/Physics";
 
 export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }) {

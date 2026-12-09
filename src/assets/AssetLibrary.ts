@@ -238,16 +238,6 @@ export class AssetLibrary {
     this.memos.delete(key);
   }
 
-  /** Releases per-scene objects now (they are also released when the scene is disposed). */
-  releaseScene(scene: Scene): void {
-    const c = this.scenes.get(scene);
-    if (!c) return;
-    for (const t of c.textures.values()) (t as BaseTexture).dispose();
-    c.textures.clear();
-    c.models.clear();
-    this.scenes.delete(scene);
-  }
-
   /** Drops the shared byte cache (not needed per race). */
   dispose(): void {
     this.buffers.clear();

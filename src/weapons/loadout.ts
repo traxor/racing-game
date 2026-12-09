@@ -47,10 +47,6 @@ export function emptyLoadout(): Loadout {
   return { roof: null, front: null, rear: null };
 }
 
-export function isEmpty(l: Loadout): boolean {
-  return l.roof === null && l.front === null && l.rear === null;
-}
-
 /** A fresh mounted item with the pickup's charges (and the shield's hit points / life, if it is one). */
 export function mountItem(id: ItemId): MountedItem {
   const m = itemMeta(id);

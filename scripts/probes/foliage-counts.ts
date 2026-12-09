@@ -1,6 +1,8 @@
 // Placement counts per kind (and timing) for a map at given grass/foliage densities.
 //   node scripts/run-ts.mjs scripts/probes/foliage-counts.ts [mapId] [grassDensity] [foliageDensity]
-import { NullEngine, Scene } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Scene } from "@babylonjs/core/scene";
 import { GRAPHICS_PRESETS } from "../../src/app/GraphicsConfig";
 import { initPhysics } from "../../src/core/Physics";
 import { getMap } from "../../src/maps";

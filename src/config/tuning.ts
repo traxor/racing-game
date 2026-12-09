@@ -1105,7 +1105,6 @@ export const TUNING = {
       flipSeconds: 2, // ... for this long, then reset
       waterDeepBog: 0.5, // waterBog() above this is deep (the engine floods)
       waterDeepSeconds: 3, // deep for this long, then reset
-      waterThrottle: 0.8,
       waterSpeedMs: 12,
       waterAimM: 10, // m ahead on the road the water exit aims at
       waterEdgeM: 2, // m inside the road edge
@@ -1444,7 +1443,6 @@ export const TUNING = {
       rocketRecoverS: 0.35,
     },
     wreckSeconds: 2.5, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot)
-    lowHealthSmoke: 0.35, // (legacy) engine smoke is now driven by engine damage: parts.engineSmokeStart
     // Per-part damage (src/vehicle/Damage.ts). Parts are 0..100 each, order fl, fr, rl, rr, front, rear, engine.
     // A hit still costs the HP pool as above; the same hp is spread over the parts it struck:
     // part += hp * weight * gain. Engine at 100 wrecks the car like health 0.

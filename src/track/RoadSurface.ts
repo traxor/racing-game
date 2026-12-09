@@ -35,10 +35,6 @@ export function isIceBody(body: PhysicsBody | undefined): boolean {
   return body !== undefined && iceBodies.has(body);
 }
 
-export function isRoadBody(body: PhysicsBody | undefined): boolean {
-  return body !== undefined && roadBodies.has(body);
-}
-
 export interface PavedRect {
   minX: number;
   maxX: number;

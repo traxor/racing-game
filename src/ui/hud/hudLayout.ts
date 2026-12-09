@@ -22,9 +22,6 @@ export interface Pose {
 
 export type PoseKey = "speed" | "health" | "healthText" | "damage" | "repair" | "minimap" | "topRight";
 
-/** Controls that are hidden in the touch layout (the overlay buttons replace them). */
-export const TOUCH_HIDDEN = ["slot", "aim", "miniFront", "miniRear", "fps"] as const;
-
 export const TOUCH = {
   /** The pause button sits at ~16 css px + safe area with a ~44 css px diameter (about 44..163 HUD units at 390 px tall). */
   minimapLeft: 176,

@@ -272,8 +272,3 @@ export const SKYLINE_LOOP: MapDefinition = {
   },
   scenery: [],
 };
-
-/** Lap distance where each named segment starts (docs, probes). */
-export const SKYLINE_LOOP_SEGMENTS: Record<string, number> = Object.fromEntries(
-  NAMED.map(([n]) => [n, lap(segStart(n))]),
-);

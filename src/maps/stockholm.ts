@@ -205,8 +205,6 @@ export const STOCKHOLM_ROAD_SPEC: RoadSpec = {
   widths: WIDTHS,
 };
 
-export { LANDMARKS as STOCKHOLM_LANDMARK_SPECS };
-
 // lineMargin: the city corners run straight onto the bridges, so the racing line keeps a metre more from the parapets
 const BRIDGES: BridgeSpec[] = CROSSINGS.map(([s0, s1]) => ({ ...span(s0, s1), flare: 1.5, lineMargin: 1 }));
 
@@ -344,10 +342,6 @@ export const STOCKHOLM: MapDefinition = {
   scenery: [],
 };
 
-/** Lap distance of each named waypoint (docs, probes). */
-export const STOCKHOLM_PLACES: Record<string, number> = Object.fromEntries(
-  STOCKHOLM_ROUTE.filter((p) => p[2]).map((p) => [p[2], lap(arcAt(p[0], p[1]))]),
-);
 /** Fillet warnings (radii shrunk to fit their legs). Expected for the quay sweepers and the old-town corners, which ask for
  *  "as wide as fits" on purpose: the wide sweeps give the fast classes room to use their top speed (balance: clean laps). */
 export const STOCKHOLM_FILLET_WARNINGS: readonly string[] = FILLET.warnings;

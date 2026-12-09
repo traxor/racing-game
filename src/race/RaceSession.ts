@@ -2291,9 +2291,6 @@ export class RaceSession implements GameContext {
     const ctl = this.controls[racer];
     if (ctl) ctl.retired = true;
   }
-  isRetired(racer: number): boolean {
-    return this.controls[racer]?.retired ?? false;
-  }
   /** Restarts the race on the grid (the same as debug reset). */
   restartRace(opts: ResetOptions = {}): void {
     this.resetAll(opts);
