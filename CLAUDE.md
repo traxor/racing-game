@@ -157,7 +157,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Mobile (v10, `docs/PLAN-v10-mobile.md`):** touch devices (landscape) are detected by capability
   (`input/deviceProfile.ts`; `?touch=1|0`, Settings > Controls > Touch controls Auto/On/Off) and get `html[data-touch]`,
   a DOM touch overlay (`input/TouchControls.ts`, pure maths + pointer reducer in `input/touchMath.ts`, numbers in
-  `TUNING.input.touch`): a floating joystick (steer + "touch to go"; the first pull down latches reverse until release, a full pull / push flips direction), hold buttons DRIFT, ROOF / REAR
+  `TUNING.input.touch`) with two control schemes (v14, `docs/PLAN-v14-touch-controls.md`, `TouchSettings.scheme`): **Joystick**
+  (a fixed analog stick grabbed within `grabRadius`: X steers, distance up = gas, distance down = brake / reverse, the thumb
+  may leave the rim) and **Pedals** (the stick steers, pull down lifts, auto gas, an analog BRAKE pedal; `pedalDrift`
+  "brake" = press while steering at speed powerslides, "button" = a separate DRIFT button), hold buttons DRIFT, ROOF / REAR
   item (tap or hold; REAR reads BOOST with a fuel ring), LOOK BACK, pause, an always-on RESET under pause (plus a big RESET while stuck), plus a first-race
   coach. iOS audio: `AudioSystem` sets `navigator.audioSession.type = "playback"` (silent switch) with a silent media
   primer fallback and resumes `interrupted` contexts on any later gesture. `Input.poll()` merges it like a pad; `InputDevice` has `"touch"`. The HUD has a touch layout (`ui/hud/hudLayout.ts`,
@@ -186,8 +189,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   info (`app/devLog.ts`). The default map is Pinewood Ridge (`DEFAULT_MAP_ID`). The server accepts dev maps in the lobby
   only with `--debug` (`GameServerOptions.devMaps`; netsim rigs turn it on).
 - **Version (v13 WP6):** semver in `package.json`, injected at build time (`scripts/buildInfo.mjs` -> Vite / server
-  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v0.12.0` to players and
-  `v0.12.0+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
+  `define`s, `src/buildInfo.ts` `BUILD_INFO`, `formatBuildLabel`): the menu shows `v0.13.0` to players and
+  `v0.13.0+<commit> · <mode> · DEBUG` in debug mode; `/healthz` reports `version` and `commit` (CI passes `GIT_SHA`).
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),

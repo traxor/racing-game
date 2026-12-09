@@ -127,7 +127,10 @@ export interface TouchSettings {
   autoAccelerate: boolean;
   /** steering multiplier, 0.5..1.5 */
   sensitivity: number;
-  joystick: "floating" | "fixed";
+  /** Joystick: one stick steers, accelerates and brakes. Pedals: the stick steers, a brake pedal brakes. */
+  scheme: "joystick" | "pedals";
+  /** Pedals scheme: drift by braking while steering, or with a separate DRIFT button. */
+  pedalDrift: "brake" | "button";
   buttonSize: "s" | "m" | "l";
   /** 0.3..1 */
   opacity: number;
@@ -141,7 +144,8 @@ export const DEFAULT_TOUCH_SETTINGS: TouchSettings = {
   mode: "auto",
   autoAccelerate: false,
   sensitivity: 1,
-  joystick: "floating",
+  scheme: "joystick",
+  pedalDrift: "brake",
   buttonSize: "m",
   opacity: 0.8,
   leftHanded: false,

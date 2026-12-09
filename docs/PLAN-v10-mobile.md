@@ -52,14 +52,9 @@ changes the sim, the protocol or the `npm run sim` results. Touch is one more so
   overlay draws the ROOF and REAR buttons (same SVG icons from `ui/hud/icons/`, plus charges, heat and shield bars).
   To avoid writing the slot logic twice, the per-slot view (icon id, charges text, bar fraction, dim, swap / pop
   flash) moves out of `Hud.updateItems` into a pure `ui/hud/slotView.ts` that both read.
-- **Joystick = steer + pedals ("touch to go").** The stick is floating: it appears where the left thumb lands in the
-  left zone. X is steer (deadzone, response curve). While the thumb is on the stick the car accelerates. A **gear latch**
-  keeps steering and reversing apart: the first move past `gearSelect` picks a gear that holds until release (down,
-  within `reverseConeDeg` of straight down = reverse, anything else = forward); a full pull down flips forward to
-  reverse and a full push up flips back (`gearFlip`, `flipConeDeg`). Reverse is brake = 1, which brakes while moving
-  forward and then reverses, so braking is a full pull down; steering works in either gear. Lifting the thumb
-  coasts. This way full lock still accelerates, which a plain "Y = throttle" stick can't do. A setting
-  **Auto-accelerate** (default off) keeps the throttle on even with the thumb lifted.
+- **Joystick = steer + pedals ("touch to go").** Superseded by v14 (`docs/PLAN-v14-touch-controls.md`): the stick
+  is now fixed with analog pedals, and a second **Pedals** control scheme (auto gas, BRAKE pedal, brake-to-drift or a
+  separate DRIFT button) replaces the gear latch and the floating stick described here originally.
 - **Detection** is a pure function over capabilities, not the user agent alone: `(pointer: coarse)` and
   `(hover: none)` plus `maxTouchPoints > 0`. iPadOS reports a Mac user agent, so the UA is only a tie-breaker. The
   result can be overridden by the `?touch=1|0` URL flag and by a setting **Touch controls: Auto / On / Off**.
@@ -98,8 +93,8 @@ changes the sim, the protocol or the `npm run sim` results. Touch is one more so
   damage diagram, position. The MISSILE warning arrow stays where it is.
 - **Speed, gear and tach** move to the lower centre, between the thumbs.
 - **RESET** shows as a tappable button only while the stuck hint is up (it replaces the "Press R / Y" text).
-- **Options** (Settings > Controls > Touch): auto-accelerate, steering sensitivity (curve), joystick: floating /
-  fixed, button size (S / M / L), control opacity, left-handed (mirrors the layout), haptics (Android
+- **Options** (Settings > Controls > Touch): control scheme Joystick / Pedals and, for Pedals, Drift: brake + steer /
+  separate button (v14), auto-accelerate (Joystick), steering sensitivity (curve), button size (S / M / L), control opacity, left-handed (mirrors the layout), haptics (Android
   `navigator.vibrate`; iOS Safari has none).
 
 ## Work packages

@@ -1526,17 +1526,20 @@ export const TUNING = {
       stickRadius: 70, // thumb travel for full deflection
       deadzone: 0.08, // fraction of the radius ignored on X
       steerCurve: 1.6, // exponent applied to the rescaled X (>= 1: finer around the centre)
-      gearSelect: 0.35, // the first move past this fraction of the radius after touch-down latches forward or reverse
-      reverseConeDeg: 50, // first pick: within this many degrees of straight down is reverse, anything else forward
-      gearFlip: 0.9, // a latched gear flips only at this fraction of the radius (a full pull / push)...
-      flipConeDeg: 30, // ...and within this many degrees of straight down (-> reverse) or straight up (-> forward)
-      maxDriftFromCentre: 1.0, // floating stick: the origin follows the thumb past this many radii
+      reverseConeDeg: 50, // Joystick scheme: within this many degrees of straight down the stick is full brake / reverse
+      forwardConeDeg: 100, // ...within this many degrees of straight up (includes sideways and a little below) full gas
+      pedalBlendDeg: 15, // each pedal fades out linearly over this many degrees at the edge of its sector (no step)
+      pedalDeadzone: 0.12, // fraction of the radius ignored for the pedal amount (Joystick) and the lift (Pedals)
+      pedalCurve: 1.2, // exponent on the rescaled distance (Joystick pedal amount; >= 1: finer near the centre)
+      liftFull: 0.8, // Pedals scheme: pulling the stick down to this fraction of the radius lifts the throttle fully
+      pedalMin: 0.35, // Pedals scheme: brake amount at the bottom of the BRAKE pedal (the top is 1)
+      pedalDriftSteer: 0.3, // Pedals scheme (Brake + steer): |steer| at or above this makes a BRAKE press at speed a powerslide
+      pedalHeight: 1.4, // Pedals scheme: BRAKE pedal height in DRIFT button diameters (its width is one diameter)
+      grabRadius: 1.6, // a touch grabs the fixed stick only within this many stick radii of its centre
       sensitivityRange: [0.5, 1.5], // steering multiplier
       buttonScale: { s: 0.85, m: 1, l: 1.2 },
-      stickZoneWidth: 0.42, // left zone as a fraction of the width
-      stickZoneTopBand: 0.18, // top fraction of the height left free of the stick zone
       edgeMargin: 24, // clear of the left edge (iOS back swipe)
-      defaultStickX: 0.16, // idle hint / fixed stick centre (fraction of width, from the stick side)
+      defaultStickX: 0.16, // fixed stick centre (fraction of width, from the stick side)
       defaultStickY: 0.68, // (fraction of height)
       driftSizeVmin: 24,
       itemSizeVmin: 20,

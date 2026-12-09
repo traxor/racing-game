@@ -306,18 +306,23 @@ function touchModeRow(ctx: SettingsCtx): HTMLElement {
   return row("Touch controls", h("div", { class: "inline" }, seg, reload), "Auto turns them on for touch screens. Applies after reload");
 }
 
-/** Schematic of the on-screen layout, mirrored for left-handed play. */
-function touchMap(t: { leftHanded: boolean }): HTMLElement {
+/** Schematic of the on-screen layout for the chosen control scheme, mirrored for left-handed play. */
+function touchMap(t: { leftHanded: boolean; scheme: "joystick" | "pedals"; pedalDrift: "brake" | "button" }): HTMLElement {
   const box = (cls: string, text: string): HTMLElement => h("span", { class: `touch-map-item touch-map-${cls}` }, text);
+  const pedals = t.scheme === "pedals";
+  const separate = pedals && t.pedalDrift === "button";
+  const cls = `touch-map${t.leftHanded ? " touch-map--lefty" : ""}${pedals ? " touch-map--pedals" : ""}${separate ? " touch-map--separate" : ""}`;
+  const right = pedals ? (separate ? "brake pedal, drift" : "brake pedal") : "drift";
   return h(
     "div",
-    { class: `touch-map${t.leftHanded ? " touch-map--lefty" : ""}`, role: "img", "aria-label": "Touch layout: steering stick on the left, drift, roof, rear and look back buttons on the right, pause at the top left" },
+    { class: cls, role: "img", "aria-label": `Touch layout: steering stick on the left, ${right}, roof, rear and look back buttons on the right, pause at the top left` },
     box("pause", "II"),
     box("stick", "STEER"),
     box("roof", "ROOF"),
     box("rear", "REAR"),
     box("look", "LOOK BACK"),
-    box("drift", "DRIFT"),
+    ...(pedals ? [box("brake", "BRAKE")] : []),
+    ...(!pedals || separate ? [box("drift", "DRIFT")] : []),
   );
 }
 
@@ -336,24 +341,42 @@ function touchSection(ctx: SettingsCtx): HTMLElement {
     h("h3", { class: "opt-group" }, "Touch"),
     touchMap(t),
     touchModeRow(ctx),
-    tog("autoAccelerate", "Auto-accelerate", "The car accelerates by itself while you race"),
+    row(
+      "Control scheme",
+      segmented<"joystick" | "pedals">({
+        fid: "t:scheme",
+        label: "Control scheme",
+        options: [
+          { value: "joystick", label: "Joystick" },
+          { value: "pedals", label: "Pedals" },
+        ],
+        value: t.scheme,
+        onPick: (v) => set({ scheme: v }),
+      }),
+      t.scheme === "joystick" ? "One stick: steer, gas and brake" : "Stick steers, auto gas, brake pedal",
+    ),
+    ...(t.scheme === "joystick" ? [tog("autoAccelerate", "Auto-accelerate", "The car accelerates by itself while you race")] : []),
+    ...(t.scheme === "pedals"
+      ? [
+          row(
+            "Drift",
+            segmented<"brake" | "button">({
+              fid: "t:pedalDrift",
+              label: "Drift",
+              options: [
+                { value: "brake", label: "Brake + steer" },
+                { value: "button", label: "Separate button" },
+              ],
+              value: t.pedalDrift,
+              onPick: (v) => set({ pedalDrift: v }),
+            }),
+            t.pedalDrift === "brake" ? "Press BRAKE while steering to powerslide" : "A DRIFT button next to the brake pedal",
+          ),
+        ]
+      : []),
     row(
       "Steering sensitivity",
       slider({ fid: "t:sensitivity", label: "Steering sensitivity", min: 0.5, max: 1.5, step: 0.05, value: t.sensitivity, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => set({ sensitivity: v }, false) }),
-    ),
-    row(
-      "Joystick",
-      segmented<"floating" | "fixed">({
-        fid: "t:joystick",
-        label: "Joystick",
-        options: [
-          { value: "floating", label: "Floating" },
-          { value: "fixed", label: "Fixed" },
-        ],
-        value: t.joystick,
-        onPick: (v) => set({ joystick: v }),
-      }),
-      "Floating: appears where you touch",
     ),
     row(
       "Button size",

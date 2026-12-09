@@ -1099,6 +1099,11 @@ export class App {
     tc.onPause = () => this.pause();
     tc.onCoachSeen = () => this.setTouchSettings({ coachSeen: true });
     tc.setOptions(this._settings.touch);
+    // Offline and online races are both a RaceSession (online: replicated cars with a speed), so one source serves both.
+    tc.setVehicleSource(() => {
+      const car = this._session?.viewCar;
+      return car ? { speedKmh: car.speedKmh, driftMinSpeedKmh: car.spec.driftMinSpeedKmh } : null;
+    });
     this.onStateChange(() => this.syncTouchVisibility());
     this.syncTouchVisibility();
   }
@@ -1112,7 +1117,9 @@ export class App {
 
   /** Updates the touch settings (stored, pushed live into the overlay). */
   setTouchSettings(patch: Partial<TouchSettings>): void {
-    const touch: TouchSettings = { ...this._settings.touch, ...patch };
+    const cur = this._settings.touch;
+    const schemeChanged = (patch.scheme !== undefined && patch.scheme !== cur.scheme) || (patch.pedalDrift !== undefined && patch.pedalDrift !== cur.pedalDrift);
+    const touch: TouchSettings = { ...cur, ...patch, ...(schemeChanged ? { coachSeen: false } : {}) };
     this.updateSettings({ touch });
     sharedTouchControls()?.setOptions(touch);
   }
