@@ -1,5 +1,5 @@
-// Turns the Poly Haven source models in public/assets/models/src/* into game-ready GLBs in
-// public/assets/models/. Reproducible: node scripts/simplify-models.mjs
+// Turns the Poly Haven source models in assets-src/models/* (kept out of public/, so they are never deployed) into
+// game-ready GLBs in public/assets/models/. Reproducible: node scripts/simplify-models.mjs
 // Steps per model: (optional) keep one node, flatten, weld, meshopt simplify to a triangle budget,
 // resize textures, prune, write .glb. Source licence: CC0 (Poly Haven).
 import { NodeIO } from "@gltf-transform/core";
@@ -8,7 +8,7 @@ import { dedup, flatten, join, prune, simplify, textureCompress, weld } from "@g
 import { MeshoptSimplifier } from "meshoptimizer";
 import sharp from "sharp";
 
-const SRC = "public/assets/models/src";
+const SRC = "assets-src/models";
 const OUT = "public/assets/models";
 
 /** target = triangle budget, texture = max texture side in px, keep = node names to keep (all if absent) */

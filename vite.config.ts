@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -135,10 +135,42 @@ function envSave(): Plugin {
   };
 }
 
+/**
+ * Build only: drops the raw sky HDRs from <outDir>/assets/env when the baked sibling `.ibl` is there. The game loads the
+ * `.ibl` and fetches the `.hdr` only as a fallback when the `.ibl` is missing or broken, so the deploy does not need
+ * them (~25 MB). They stay in public/ for the dev server and the tools that read them (`__bakeSkies`, hdr-sun.mjs,
+ * clamp-hdr.mjs). The server bundle (scripts/build-server.mjs) uses its own inline config and never runs this.
+ */
+function dropBakedHdrs(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "drop-baked-hdrs",
+    apply: "build",
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const dir = resolve(outDir, "assets", "env");
+      if (!existsSync(dir)) return;
+      let count = 0;
+      let bytes = 0;
+      for (const name of readdirSync(dir)) {
+        if (!/\.hdr$/i.test(name)) continue;
+        const file = resolve(dir, name);
+        if (!existsSync(file.replace(/\.hdr$/i, ".ibl"))) continue;
+        bytes += statSync(file).size;
+        rmSync(file);
+        count++;
+      }
+      console.log(`drop-baked-hdrs: removed ${count} .hdr file(s) with a baked .ibl (${(bytes / 1e6).toFixed(1)} MB)`);
+    },
+  };
+}
+
 export default defineConfig(({ command, mode }) => ({
   define: buildDefines({ production: command === "build" || mode === "production" }),
   // VITE_LAN=1 (npm run dev:lan): self-signed HTTPS so phones on the LAN get a secure context (AudioWorklet, WebGPU).
-  plugins: [sandboxSave(), envSave(), ...(process.env.VITE_LAN ? [basicSsl()] : [])],
+  plugins: [sandboxSave(), envSave(), dropBakedHdrs(), ...(process.env.VITE_LAN ? [basicSsl()] : [])],
   build: {
     // Hashed build output goes to dist/build, apart from the unhashed public/assets files (different cache rules).
     assetsDir: "build",

@@ -1,5 +1,6 @@
 // Downloads the third-party CC0 assets (all from Poly Haven, https://polyhaven.com, licence CC0)
-// into public/assets/. Re-runnable: existing files are skipped. Run: node scripts/fetch-assets.mjs
+// into public/assets/ (the source models into assets-src/, which is not deployed). Re-runnable: existing files are
+// skipped. Run: node scripts/fetch-assets.mjs
 // The files are committed to the repo; this script documents where they came from. Downloaded sky HDRs
 // are peak-clamped (scripts/clamp-hdr.mjs) so a fresh fetch matches the committed files.
 import { mkdir, stat, writeFile } from "node:fs/promises";
@@ -8,16 +9,18 @@ import { clampHdrFile } from "./clamp-hdr.mjs";
 
 const API = "https://api.polyhaven.com/files/";
 const OUT = "public/assets";
+/** source-only files (never loaded by the game, so kept out of public/ and the deploy) */
+const SRC_OUT = "assets-src";
 
-/** [asset id, kind, maps or resolution, target folder] */
+/** [asset id, kind, maps or resolution, target folder (under OUT, or under SRC_OUT for kind "gltf")] */
 const TEXTURE_MAPS = ["Diffuse", "nor_gl", "arm"];
 const ASSETS = [
   // tree card textures (the fir model itself is millions of polygons; we only use its textures)
   { id: "fir_tree_01", kind: "modelMaps", maps: ["twig_diff", "twig_alpha", "twig_nor_gl", "bark_diff", "bark_nor_gl"], dir: "textures/fir" },
   // small models (simplified afterwards by scripts/simplify-models.mjs)
-  { id: "rock_09", kind: "gltf", dir: "models/src/rock_09" },
-  { id: "shrub_03", kind: "gltf", dir: "models/src/shrub_03" },
-  { id: "dead_tree_trunk", kind: "gltf", dir: "models/src/dead_tree_trunk" },
+  { id: "rock_09", kind: "gltf", dir: "models/rock_09" },
+  { id: "shrub_03", kind: "gltf", dir: "models/shrub_03" },
+  { id: "dead_tree_trunk", kind: "gltf", dir: "models/dead_tree_trunk" },
   // ground / road PBR textures
   { id: "forrest_ground_01", kind: "texture", dir: "textures/forrest_ground_01" },
   { id: "aerial_grass_rock", kind: "texture", dir: "textures/aerial_grass_rock" },
@@ -71,8 +74,8 @@ for (const a of ASSETS) {
     }
   } else if (a.kind === "gltf") {
     const g = files.gltf["1k"].gltf;
-    jobs.push([g.url, join(OUT, a.dir, g.url.split("/").pop())]);
-    for (const [rel, inc] of Object.entries(g.include)) jobs.push([inc.url, join(OUT, a.dir, rel)]);
+    jobs.push([g.url, join(SRC_OUT, a.dir, g.url.split("/").pop())]);
+    for (const [rel, inc] of Object.entries(g.include)) jobs.push([inc.url, join(SRC_OUT, a.dir, rel)]);
   } else if (a.kind === "hdri") {
     const h = files.hdri[a.res].hdr;
     jobs.push([h.url, join(OUT, a.dir, h.url.split("/").pop())]);
