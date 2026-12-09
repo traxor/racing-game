@@ -23,7 +23,7 @@ import type { VehicleState } from "./CarState";
 import { NEUTRAL_MODS } from "./Damage";
 import type { DamageMods } from "./Damage";
 import { DRIFT_ENTERING, DRIFT_EXITING, driftTargetSlip, gripYawRate, isDriftActive, newDriftPhaseState, stepDriftPhase, tyreLoadFactor } from "./driftModel";
-import type { DriftPhaseState } from "./driftModel";
+import type { DriftPhaseState, DriftStepInput } from "./driftModel";
 import { iceWheelGrip, iceWheelTraction } from "./iceGrip";
 
 /** Read-only unit axes for rotateByQuaternionToRef (it never writes to its source): no Vector3.Up() allocation per call. */
@@ -115,6 +115,10 @@ export class RaycastVehicle {
   private readonly tmp = new Vector3();
   private readonly rg = new Vector3(); // drift: ground-plane right axis, then the velocity's right
   private readonly vg = new Vector3(); // drift: planar velocity
+  /** A scaled copy, consumed by the very next add / subtract (stands in for a per-tick `.scale()` allocation). */
+  private readonly sc = new Vector3();
+  /** The drift phase machine's input, refilled field by field every tick (stepDriftPhase never keeps it). */
+  private readonly stepIn: DriftStepInput = { drift: false, steer: 0, throttle: 0, brake: 0, speedKmh: 0, grounded: 0, beta: 0, targetBeta: 0, yawErr: 0, dt: 0 };
   private readonly contact: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly normals: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly loads = [0, 0, 0, 0];
@@ -437,7 +441,9 @@ export class RaycastVehicle {
 
     if (grounded === 0) {
       // airborne: the drift phase holds until driftAirTime has passed, then exits
-      stepDriftPhase(this.dp, { drift: input.drift, steer: input.steer, throttle, brake, speedKmh: speed * 3.6, grounded, beta: 0, targetBeta: 0, dt }, c);
+      // yawErr 0 = the field's default (stepDriftPhase reads `yawErr ?? 0`)
+      const airIn = this.fillStepIn(input.drift, input.steer, throttle, brake, speed * 3.6, grounded, 0, dt);
+      stepDriftPhase(this.dp, airIn, c);
       this.drifting = isDriftActive(this.dp.phase);
       if (!this.drifting) {
         this.driftBlend = Math.max(0, this.driftBlend - (this.dp.phase === DRIFT_EXITING ? c.driftExitBlendRate : c.driftBlendRate) * dt);
@@ -451,13 +457,14 @@ export class RaycastVehicle {
     // ------------------------------------------------ ground frame
     // average ground normal weighted by load
     this.n.set(0, 0, 0);
-    for (let i = 0; i < 4; i++) if (this.wheels[i].grounded) this.n.addInPlace(this.normals[i].scale(this.loads[i] + 1));
+    const sc = this.sc;
+    for (let i = 0; i < 4; i++) if (this.wheels[i].grounded) this.n.addInPlace(this.normals[i].scaleToRef(this.loads[i] + 1, sc));
     this.n.normalize();
     // the in-air levelling target: the road the car drives on, not the ramp it takes off from
     if (rampWheels === 0) this.airUp.copyFrom(this.n);
     // forward projected on the ground plane
     const gf = this.tmp.copyFrom(this.fwd);
-    gf.subtractInPlace(this.n.scale(Vector3.Dot(gf, this.n)));
+    gf.subtractInPlace(this.n.scaleToRef(Vector3.Dot(gf, this.n), sc));
     gf.normalize();
     const fwdSpeed = Vector3.Dot(vel, gf);
 
@@ -476,7 +483,7 @@ export class RaycastVehicle {
     const beta = fwdSpeed * fwdSpeed + latSpeed * latSpeed < 1 ? 0 : Math.atan2(-latSpeed, fwdSpeed); // + = nose right of travel
     const sideNow = dp.side !== 0 ? dp.side : input.steer >= 0 ? 1 : -1;
     const oilOff = this.oilLevel > TUNING.weapons.oil.driftCapOff; // an oily car spins: no powerslide caps, no new drift
-    const stepIn = { drift: input.drift && !oilOff, steer: input.steer, throttle, brake, speedKmh: speed * 3.6, grounded, beta, targetBeta: 0, yawErr: 0, dt };
+    const stepIn = this.fillStepIn(input.drift && !oilOff, input.steer, throttle, brake, speed * 3.6, grounded, beta, dt);
     stepIn.targetBeta = driftTargetSlip(input.steer * sideNow, throttle, offFrac, c, mods) * iceAngle;
     // the yaw rate the gripping front tyres would produce for the current wheel angle (world sign: + = right); the exit
     // ends when the measured yaw rate has settled onto it
@@ -561,11 +568,11 @@ export class RaycastVehicle {
       // wheel axes on the ground plane
       const cs = Math.cos(w.steerAngle);
       const sn = Math.sin(w.steerAngle);
-      this.f.copyFrom(this.fwd).scaleInPlace(cs).addInPlace(this.right.scale(sn));
-      this.f.subtractInPlace(n.scale(Vector3.Dot(this.f, n)));
+      this.f.copyFrom(this.fwd).scaleInPlace(cs).addInPlace(this.right.scaleToRef(sn, sc));
+      this.f.subtractInPlace(n.scaleToRef(Vector3.Dot(this.f, n), sc));
       this.f.normalize();
-      this.r.copyFrom(this.right).scaleInPlace(cs).subtractInPlace(this.fwd.scale(sn));
-      this.r.subtractInPlace(n.scale(Vector3.Dot(this.r, n)));
+      this.r.copyFrom(this.right).scaleInPlace(cs).subtractInPlace(this.fwd.scaleToRef(sn, sc));
+      this.r.subtractInPlace(n.scaleToRef(Vector3.Dot(this.r, n), sc));
       this.r.normalize();
 
       // contact point velocity
@@ -635,7 +642,7 @@ export class RaycastVehicle {
         fLong -= clamp((vLong * wheelMass) / dt, -dr, dr);
       }
 
-      this.force.copyFrom(this.f).scaleInPlace(fLong).addInPlace(this.r.scale(fLat)).scaleInPlace(dt);
+      this.force.copyFrom(this.f).scaleInPlace(fLong).addInPlace(this.r.scaleToRef(fLat, sc)).scaleInPlace(dt);
       this.point.copyFrom(n).scaleInPlace(lift).addInPlace(this.contact[i]);
       body.applyImpulse(this.force, this.point);
     }
@@ -662,7 +669,7 @@ export class RaycastVehicle {
     if (this.driftBlend > 0 && !oilOff) {
       const blend = this.driftBlend;
       const side = dp.side;
-      const vg = this.vg.copyFrom(vel).subtractInPlace(this.n.scale(Vector3.Dot(vel, this.n)));
+      const vg = this.vg.copyFrom(vel).subtractInPlace(this.n.scaleToRef(Vector3.Dot(vel, this.n), sc));
       const vSpeed = vg.length();
       if (vSpeed > 1) {
         const sinB = Math.sin(beta);
@@ -725,7 +732,7 @@ export class RaycastVehicle {
         }
         along = Math.max(along, -vSpeed / dt);
         this.force.copyFrom(vg).scaleInPlace(c.mass * (along * dt + dvAlong));
-        this.force.addInPlace(this.rg.scale(c.mass * (across * dt + dvAcross)));
+        this.force.addInPlace(this.rg.scaleToRef(c.mass * (across * dt + dvAcross), sc));
         body.applyImpulse(this.force, this.com);
       }
     }
@@ -744,6 +751,22 @@ export class RaycastVehicle {
     }
 
     this.boostTimeLeft = Math.max(0, this.boostTimeLeft - dt);
+  }
+
+  /** Refills the reused drift phase input (targetBeta and yawErr reset to 0; the caller sets them when it has them). */
+  private fillStepIn(drift: boolean, steer: number, throttle: number, brake: number, speedKmh: number, grounded: number, beta: number, dt: number): DriftStepInput {
+    const s = this.stepIn;
+    s.drift = drift;
+    s.steer = steer;
+    s.throttle = throttle;
+    s.brake = brake;
+    s.speedKmh = speedKmh;
+    s.grounded = grounded;
+    s.beta = beta;
+    s.targetBeta = 0;
+    s.yawErr = 0;
+    s.dt = dt;
+    return s;
   }
 
   /**
