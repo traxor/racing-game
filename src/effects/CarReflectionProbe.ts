@@ -318,10 +318,11 @@ export class CarReflectionProbe {
     const add = (m: AbstractMesh): void => {
       const mat = m.material;
       if (!mat || m.isDisposed()) return;
-      // everything that changes the shader variant for one material: instancing, vertex streams, scaling, lights
+      // everything that changes the shader variant for one material: instancing, vertex streams, scaling, lights,
+      // shadows received (barrierMat: the barriers receive, the tunnel tube does not)
       const kinds = m instanceof Mesh ? m.getVerticesDataKinds().join(",") : "";
       m.computeWorldMatrix(true);
-      const key = `${mat.uniqueId}:${m.hasThinInstances ? 1 : 0}:${m.hasInstances ? 1 : 0}:${m.nonUniformScaling ? 1 : 0}:${m.useVertexColors ? 1 : 0}${m.hasVertexAlpha ? 1 : 0}:${m.lightSources.length}:${kinds}`;
+      const key = `${mat.uniqueId}:${m.hasThinInstances ? 1 : 0}:${m.hasInstances ? 1 : 0}:${m.nonUniformScaling ? 1 : 0}:${m.useVertexColors ? 1 : 0}${m.hasVertexAlpha ? 1 : 0}:${m.lightSources.length}:${m.receiveShadows ? 1 : 0}:${kinds}`;
       const c = m.getBoundingInfo().boundingSphere.centerWorld;
       const d = m.infiniteDistance ? 0 : Math.hypot(c.x - o.x, c.z - o.z);
       const prev = best.get(key);

@@ -52,6 +52,20 @@ import { devLog } from "../app/devLog";
 const MSAA_SAMPLES = 4;
 const HDR = Constants.TEXTURETYPE_HALF_FLOAT;
 
+/**
+ * Sets an image-processing exposure without notifying the configuration's observers. The `exposure` setter fires
+ * onUpdateParameters, and every material of the scene listens (the pipeline shares the scene's configuration): each
+ * write marks all of them ImageProcessing-dirty, so a per-frame exposure change (tunnel eye adaptation) re-prepared every
+ * material every frame (~80k re-prepares per tunnel pass on ultra). The post-process reads `exposure` into its uniform
+ * on every bind, so the quiet write still shows. Only the EXPOSURE define (exposure !== 1) needs the notification: when
+ * the write flips it, the normal setter runs.
+ */
+export function setExposureQuiet(config: ImageProcessingConfiguration, value: number): void {
+  if (config.exposure === value) return;
+  if (config.exposure !== 1 && value !== 1) (config as unknown as { _exposure: number })._exposure = value;
+  else config.exposure = value;
+}
+
 let rcasPatched = false;
 /** Replaces Babylon's FSR1 sharpen shader (both languages) with the NaN-safe version (effects/rcasPatch.ts), once.
  *  Babylon's lazy shader import only registers a source that is not in the store yet, so ours stays. */
@@ -402,7 +416,7 @@ export class PostProcessing {
     const glare = eyeGlare(eye, depth);
     if (Math.abs(scale - this.eyeScale) > 1e-4) {
       this.eyeScale = scale;
-      this.pipeline.imageProcessing.exposure = this.baseExposure * scale;
+      setExposureQuiet(this.pipeline.imageProcessing.imageProcessingConfiguration, this.baseExposure * scale);
     }
     if (Math.abs(glare - this.glareBloom) > 1e-3) {
       this.glareBloom = glare;
