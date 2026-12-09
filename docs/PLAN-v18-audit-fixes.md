@@ -1,6 +1,6 @@
 # Plan v18: audit fixes
 
-Status: **in progress** (decisions D1-D4 and D6 accepted by the owner on 2026-12-09; D5 left for a later pass). Source: the codebase audit of 2026-12-09 on `feat/stockholm-map` (v0.16.0).
+Status: **done** (WP1 to WP8 implemented, reviewed and merged on `fix/audit-v18`, v0.17.0) (decisions D1-D4 and D6 accepted by the owner on 2026-12-09; D5 left for a later pass). Source: the codebase audit of 2026-12-09 on `feat/stockholm-map` (v0.16.0).
 Baseline before any change: `npm run typecheck` and `npm run lint` clean, `npm run sim` 533/533 scenarios and 30
 lifecycle checks green (about 9 minutes).
 
