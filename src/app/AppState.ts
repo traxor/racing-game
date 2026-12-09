@@ -113,6 +113,8 @@ export interface UserSettings {
   frameCap: 0 | 30 | 60;
   /** Minimap style: auto = rotating radar on touch, the full north-up map on desktop. Missing / invalid values fall back (no version bump). */
   minimap: MinimapSetting;
+  /** Show the FPS readout in the race HUD (debug mode always shows it). Missing / invalid values fall back to false. */
+  showFps: boolean;
   /** Learned per-GPU graphics workarounds (app/gpuQuirks.ts, written by the broken-frame fallback). Missing / malformed
    *  entries are dropped individually (no version bump). */
   gpuWorkarounds: GpuWorkaround[];
@@ -162,5 +164,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   touch: { ...DEFAULT_TOUCH_SETTINGS },
   frameCap: 0,
   minimap: "auto",
+  showFps: false,
   gpuWorkarounds: [],
 };

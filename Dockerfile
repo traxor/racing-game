@@ -13,6 +13,9 @@ RUN npm ci --no-audit --no-fund
 COPY --chown=node:node tsconfig.json vite.config.ts index.html ./
 COPY --chown=node:node src ./src
 COPY --chown=node:node scripts ./scripts
+# .git is not in the build context: CI passes the commit (flyctl deploy --build-arg GIT_SHA=...).
+ARG GIT_SHA
+ENV GIT_SHA=$GIT_SHA
 RUN npm run build:server
 
 FROM node:24-slim

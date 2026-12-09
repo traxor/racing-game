@@ -2,14 +2,11 @@
 // user settings and the window.__game debug wiring. One RaceSession exists at a time.
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { AppAudio, AppAudioStats } from "../audio/AppAudio";
-import { formatResults, runScenarios } from "../debug/scenarios";
-import { benchmark, passTimes } from "../debug/benchmark";
-import { installPerfCounters } from "../debug/perfCounters";
+import type { formatResults, runScenarios } from "../debug/scenarios";
 import type { PerfCounterReport, PerfCounters } from "../debug/perfCounters";
-import { perfSweep } from "../debug/perfSweep";
 import type { PerfSweepOptions, PerfSweepResult } from "../debug/perfSweep";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
-import { DEFAULT_MAP_ID, MAPS, getMap } from "../maps";
+import { DEFAULT_MAP_ID, MAPS, getMap, menuMaps } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { buildBotRacers } from "../race/botField";
 import type { AssetLibrary } from "../assets/AssetLibrary";
@@ -30,7 +27,7 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_SETTINGS } from "./AppState";
 import type { AppState, MenuScreen, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
 import { isOnlineSetup, transition } from "./appStateMachine";
-import { SandboxController, normalizeScenario } from "./SandboxController";
+import type { SandboxController } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
 import { getGpuProfile, loadSettings, resolveGraphics, saveSettings } from "./Settings";
 import { gpuDeviceLost, gpuErrorCount, gpuErrorMessages } from "./gpuHealth";
@@ -50,8 +47,19 @@ import type { KeyValueStore } from "./Records";
 import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
 import { sharedInputDevice } from "../input/InputDevice";
 import type { TouchSettings } from "./AppState";
+import { devLog } from "./devLog";
+
+/** The dev modules, loaded with a dynamic import() only in debug mode (they stay out of the player's bundle). */
+interface DebugModules {
+  scenarios: typeof import("../debug/scenarios");
+  benchmark: typeof import("../debug/benchmark");
+  perfCounters: typeof import("../debug/perfCounters");
+  perfSweep: typeof import("../debug/perfSweep");
+}
 
 export interface AppOptions {
+  /** Debug mode, resolved once by main.ts (app/debugMode.ts); read as `app.debug`. Default false. */
+  debug?: boolean;
   engine: AbstractEngine;
   canvas: HTMLCanvasElement;
   /** Debug ?off= flags (see applyOffFlags). */
@@ -208,6 +216,10 @@ export class App {
   private gpuFallbackUsed = false;
   /** Debug first-use counters of the current race, started at raceReady (window.__game.perfCounters). */
   private perfCountersHook: PerfCounters | null = null;
+  /** Debug mode (see AppOptions.debug). */
+  private readonly _debug: boolean;
+  /** Loaded at the start of boot in debug mode, null otherwise. */
+  private debugMods: DebugModules | null = null;
   /** Phases, progress and long tasks of the latest race load (the loading screen listens via onLoadProgress). */
   readonly loadProfiler = new LoadProfiler();
   private readonly engine: AbstractEngine;
@@ -226,6 +238,8 @@ export class App {
   private backdrop: MenuBackdrop | null = null;
   private _net: NetClient | null = null;
   private _sandbox: SandboxController | null = null;
+  /** The sandbox module, loaded on the first sandbox race (debug mode only): it stays out of the player's bundle. */
+  private sandboxMod: typeof import("./SandboxController") | null = null;
   /** Online sandbox: the scenario being played, its lag-simulating transport and the target driving the server. */
   private sandboxOnline: SandboxSetup | null = null;
   private sandboxLag: LagTransport | null = null;
@@ -263,7 +277,14 @@ export class App {
     this.autostart = opts.autostart ?? false;
     this._settings = opts.settings ?? loadSettings();
     this._touchMode = opts.touch ?? false;
-    this._selectedMapId = (getMap(this._settings.lastMapId) ?? getMap(DEFAULT_MAP_ID)!).id;
+    this._debug = opts.debug ?? false;
+    // a saved map outside the menu list (the test oval without debug, an unknown id) falls back to the default map
+    this._selectedMapId = (menuMaps(this._debug).find((m) => m.id === this._settings.lastMapId) ?? getMap(DEFAULT_MAP_ID)!).id;
+  }
+
+  /** True in debug mode (dev build, ?debug, or a remembered ?debug): dev tools, dev maps and readouts are available. */
+  get debug(): boolean {
+    return this._debug;
   }
 
   get state(): AppState {
@@ -345,8 +366,9 @@ export class App {
   }
 
   selectMap(id: string): void {
-    if (getMap(id)) this.prefetchMap(id);
-    if (!getMap(id) || id === this._selectedMapId) return;
+    const listed = menuMaps(this._debug).some((m) => m.id === id);
+    if (listed) this.prefetchMap(id);
+    if (!listed || id === this._selectedMapId) return;
     this._selectedMapId = id;
     for (const cb of [...this.mapListeners]) cb(id);
     if (this._state.kind === "menu") this.backdrop?.show(id);
@@ -377,6 +399,15 @@ export class App {
   // ------------------------------------------------------------------ boot / loop
 
   private async boot(opts: AppOptions): Promise<void> {
+    if (this._debug) {
+      const [scenarios, benchmark, perfCounters, perfSweep] = await Promise.all([
+        import("../debug/scenarios"),
+        import("../debug/benchmark"),
+        import("../debug/perfCounters"),
+        import("../debug/perfSweep"),
+      ]);
+      this.debugMods = { scenarios, benchmark, perfCounters, perfSweep };
+    }
     window.addEventListener("keydown", this.onKeyDown);
     this.setupTouch();
     this.engine.runRenderLoop(() => this.frame());
@@ -399,7 +430,7 @@ export class App {
       });
     } else if (opts.skipMenu ?? false) {
       const wanted = opts.initialMapId ?? this._settings.lastMapId;
-      const map = getMap(wanted) ?? getMap(DEFAULT_MAP_ID)!;
+      const map = menuMaps(this._debug).find((m) => m.id === wanted) ?? getMap(DEFAULT_MAP_ID)!;
       if (map.id !== wanted) console.warn(`[App] unknown map "${wanted}", using "${map.id}"`);
       const carClass = isCarClassId(opts.initialCarClass) ? opts.initialCarClass : this._settings.carClass;
       if (opts.initialCarClass && !isCarClassId(opts.initialCarClass))
@@ -512,7 +543,7 @@ export class App {
       this.prefetcher.pause();
     }
     this.audio?.onAppState(next);
-    console.info("[App] state:", next.kind, "screen" in next ? next.screen : "");
+    devLog("[App] state:", next.kind, "screen" in next ? next.screen : "");
     for (const cb of [...this.listeners]) cb(next);
   }
 
@@ -561,7 +592,7 @@ export class App {
     let offlineMod: typeof import("../sandbox/OfflineTarget") | null = null;
     try {
       if (sandbox) {
-        offlineMod = await import("../sandbox/OfflineTarget");
+        [offlineMod, this.sandboxMod] = await Promise.all([import("../sandbox/OfflineTarget"), import("./SandboxController")]);
         sandboxOpts = offlineMod.offlineSessionOptions(sandbox.def);
       }
       const racers = sandboxOpts?.racers ?? this.racersFor(setup) ?? DEFAULT_RACERS;
@@ -614,8 +645,8 @@ export class App {
       }
       this.dispatch({ type: "finish", result });
     });
-    if (sandbox && offlineMod) {
-      this._sandbox = new SandboxController({
+    if (sandbox && offlineMod && this.sandboxMod) {
+      this._sandbox = new this.sandboxMod.SandboxController({
         app: this,
         session,
         setup: sandbox,
@@ -646,7 +677,7 @@ export class App {
     await this.settleFrames(session, 4); // real renders with gaps first: the first frames can still be waiting on pipelines
     let sample = await session.checkFrame();
     if (!sample) return;
-    console.info("[gpu] first race frame", profile.api, { mean: +sample.mean.toFixed(3), stddev: +sample.stddev.toFixed(3), washShare: +sample.washShare.toFixed(2), broken: sample.broken });
+    devLog("[gpu] first race frame", profile.api, { mean: +sample.mean.toFixed(3), stddev: +sample.stddev.toFixed(3), washShare: +sample.washShare.toFixed(2), broken: sample.broken });
     if (profile.api !== "webgpu") {
       if (sample.broken) console.warn("[gpu] the first race frame looks broken (WebGL: not acting)", sample);
       return;
@@ -908,8 +939,9 @@ export class App {
   /** Online sandbox: connects to a `--debug` server, builds the lobby from the scenario and starts the race. The race
    *  start event then creates the session (beginOnlineRace), which creates the controller. */
   private async startSandboxOnline(setup: SandboxSetup, token: number): Promise<void> {
-    const { BrowserOnlineTarget } = await import("../sandbox/BrowserOnlineTarget");
-    const def = normalizeScenario(setup.def);
+    const [{ BrowserOnlineTarget }, sandboxMod] = await Promise.all([import("../sandbox/BrowserOnlineTarget"), import("./SandboxController")]);
+    this.sandboxMod = sandboxMod;
+    const def = sandboxMod.normalizeScenario(setup.def);
     setup = { ...setup, def };
     await this.connectOnline(setup.serverUrl, "Viewer", setup);
     const net = this._net;
@@ -1004,8 +1036,8 @@ export class App {
     }
     this._session = session;
     this.frameClock.reset();
-    if (sb && this.sandboxTarget) {
-      this._sandbox = new SandboxController({
+    if (sb && this.sandboxTarget && this.sandboxMod) {
+      this._sandbox = new this.sandboxMod.SandboxController({
         app: this,
         session,
         setup: sb,
@@ -1128,7 +1160,8 @@ export class App {
   /** Debug: (re)starts the first-use counters on the session that just became ready. */
   private startPerfCounters(session: RaceSession): void {
     this.perfCountersHook?.dispose();
-    this.perfCountersHook = typeof window === "undefined" ? null : installPerfCounters(session.scene);
+    this.perfCountersHook =
+      typeof window === "undefined" || !this.debugMods ? null : this.debugMods.perfCounters.installPerfCounters(session.scene);
   }
 
   private disposeSession(): void {
@@ -1146,7 +1179,9 @@ export class App {
   /** window.__game = current session's DebugApi + runScenarios, formatResults, scene, renderNow, app. */
   private wireWindow(): void {
     if (typeof window === "undefined") return;
+    if (!this._debug) return; // window.__game only exists in debug mode
     const session = this._session;
+    const mods = this.debugMods;
     const loadTools = {
       loadProfile: (): LoadReport => this.loadProfiler.report(),
       loadProbe: (opts?: LoadProbeOptions): Promise<LoadProbeReport> => runLoadProbe(this, opts),
@@ -1157,7 +1192,7 @@ export class App {
         if (action === "reset") c.reset();
         return c.read();
       },
-      perfSweep: (opts?: PerfSweepOptions): Promise<PerfSweepResult> => perfSweep(this, opts),
+      perfSweep: (opts?: PerfSweepOptions): Promise<PerfSweepResult> => mods!.perfSweep.perfSweep(this, opts),
       gpuInfo: (): GpuProfile | null => getGpuProfile(),
       audioStats: (): AppAudioStats | null => {
         const st = this.audio?.stats() ?? null;
@@ -1166,9 +1201,9 @@ export class App {
     };
     const api: GameWindowApi = session
       ? Object.assign(session.debug, loadTools, {
-          runScenarios: (filter?: string) => runScenarios(session.debug, filter),
-          benchmark: (seconds?: number) => benchmark(session.scene, session.debug, seconds),
-          passTimes: (seconds?: number) => passTimes(session.scene, session.debug, seconds),
+          runScenarios: (filter?: string) => mods!.scenarios.runScenarios(session.debug, filter),
+          benchmark: (seconds?: number) => mods!.benchmark.benchmark(session.scene, session.debug, seconds),
+          passTimes: (seconds?: number) => mods!.benchmark.passTimes(session.scene, session.debug, seconds),
           dynRes: (): DynResInfo => ({
             enabled: session.dynamicResolutionEnabled,
             scale: this.dynRes.scale,
@@ -1176,7 +1211,7 @@ export class App {
             medianMs: this.dynRes.medianS * 1000,
             lastChange: this.dynRes.lastChangeT < 0 ? null : this.dynRes.lastChangeT,
           }),
-          formatResults,
+          formatResults: mods!.scenarios.formatResults,
           scene: session.scene,
           /** Runs one render frame now (the pane may be hidden and requestAnimationFrame throttled). */
           renderNow: () => {

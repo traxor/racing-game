@@ -64,6 +64,7 @@ import {
   windLevel,
 } from "./mixLogic";
 import type { IceEventKind, RollCue, TerrainSurface } from "./mixLogic";
+import { devLog } from "../app/devLog";
 
 export interface ProjectileView {
   /** Identity across frames (the weapon object, or the replica's visual). */
@@ -336,7 +337,7 @@ export class RaceAudio {
    *     rendered in ~8 ms slices (cached per AudioContext: later races on the same context cost nothing);
    *   - the tunnel convolver and its impulse response on maps with tunnels;
    *   - the spatial engine voices (3 active + 3 spares for the crossfades), parked until a car needs one.
-   * `onProgress` gets 0..1. Logs the CPU spent in one console.info.
+   * `onProgress` gets 0..1. Logs the CPU spent in one devLog line.
    */
   async prepare(onProgress?: (fraction: number) => void): Promise<void> {
     if (this.disposed || this.prepared) return;
@@ -363,7 +364,7 @@ export class RaceAudio {
       tunnelMs,
       totalMs: performance.now() - t0,
     };
-    console.info(
+    devLog(
       `[audio] prepared ${cues.length} cues (${r.rendered} buffers rendered, ${r.ms.toFixed(0)} ms CPU)${this.tunnels ? `, tunnel reverb ${tunnelMs.toFixed(0)} ms` : ""}, ${this.pool.size} engine voices, ${this.prepared.totalMs.toFixed(0)} ms wall`,
     );
   }

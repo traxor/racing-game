@@ -44,7 +44,7 @@ fly auth signup            # or: fly auth login. Pay as you go needs a card on t
    `--ha=false` matters: Fly would otherwise start two machines, and two servers mean two separate lobbies.
 3. Check it's up:
    ```bash
-   curl https://racing-game-server.fly.dev/healthz       # {"ok":true,"protocol":7}
+   curl https://racing-game-server.fly.dev/healthz       # {"ok":true,"protocol":7,"version":"0.12.0","commit":"<sha>"}
    fly logs                                             # "racing-game server listening ..."
    ```
 4. Create a deploy token for CI:
@@ -117,3 +117,10 @@ proxy that check means nothing.
 
 Everything in `docs/PLAN-v11-deploy.md` (Caddy on the LAN, Cloudflare Tunnel) still works. Point `VITE_GAME_SERVER` at
 the Pi's `wss://` address instead of Fly.
+
+## Debug mode on the deployed site
+
+The production client hides every dev tool (sandbox, test oval and dev maps, `window.__game`, debug URL flags, FPS
+readout). Add `?debug` to the URL to turn them on; the browser remembers it until `?debug=0`. The menu's build label
+then reads `v<version>+<commit> · production · DEBUG`. Dev maps online also need a server started with `--debug`
+(the Fly server is not), so on the deployed server the lobby only offers the five menu maps.

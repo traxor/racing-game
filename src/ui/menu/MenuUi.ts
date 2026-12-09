@@ -9,11 +9,10 @@ import { browserDefaultServerUrl, pickServerUrl } from "../../net/defaultServerU
 import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from "../../net/protocol";
 import { SLOW_CONNECT_HINT_MS } from "../../net/NetClient";
 import type { LobbyInfo } from "../../net/protocol";
-import { MAPS, getMap } from "../../maps";
+import { DEFAULT_MAP_ID, MAPS, getMap, isDevMap, menuMaps } from "../../maps";
+import { BUILD_INFO, formatBuildLabel } from "../../buildInfo";
 import type { MapDefinition } from "../../maps/types";
-import { newScenario } from "../../app/SandboxController";
 import { isOnlineSetup } from "../../app/appStateMachine";
-import { scenarioLibrary } from "../../sandbox/library";
 import type { ScenarioDef } from "../../sandbox/scenario";
 import { buildSettings } from "./settingsView";
 import { h } from "./dom";
@@ -37,7 +36,6 @@ import "./menu.css";
 
 /** Working title: change it here only. */
 export const GAME_TITLE = "VELOCITY STRIKE";
-export const BUILD_LABEL = `v0.2 · ${import.meta.env.MODE}`;
 
 const FOCUSABLE = "button:not([disabled]), input[type=range]:not([disabled]), input[type=text]:not([disabled])";
 const ONLINE_STORAGE_KEY = "racing-game.online";
@@ -91,7 +89,12 @@ export class MenuUi {
   /** Lobby sounds: the player count and readiness of the last render (-1 outside a lobby). */
   private lobbyCount = -1;
   private lobbyEnough = false;
-  private mpView: "tiles" | "connect" = "tiles";
+  /** Sandbox code (debug only) is loaded on demand so it stays out of the player's main chunk. */
+  private sbMods: {
+    newScenario: typeof import("../../app/SandboxController").newScenario;
+    scenarioLibrary: typeof import("../../sandbox/library").scenarioLibrary;
+  } | null = null;
+  private sbLoading = false;
   private readonly online = loadOnlinePrefs();
   private connecting = false;
   /** The pending connect has taken longer than SLOW_CONNECT_HINT_MS (a stopped server is waking up). */
@@ -302,7 +305,7 @@ export class MenuUi {
       case "settings":
         return this.settingsScreen(() => this.app.showMenu("main"), false);
       case "sandbox":
-        return this.sandboxScreen();
+        return this.app.debug ? this.sandboxScreen() : this.mainScreen(notice);
       case "garage":
         return this.garageScreen();
       default:
@@ -370,53 +373,38 @@ export class MenuUi {
         "nav",
         { class: "main-nav", "aria-label": "Main menu" },
         this.bigButton("Single Player", () => this.app.showMenu("singlePlayer"), {
-          sub: "Race a map against the clock",
+          sub: MAPS.length === 5 ? "Race the field on five tracks" : "Race the field",
           primary: true,
           autofocus: true,
         }),
         this.bigButton(
           "Multiplayer",
           () => {
-            this.mpView = "tiles";
+            this.connectError = "";
             this.app.showMenu("multiplayer");
           },
-          { sub: "Split-screen and online" },
+          { sub: "Race friends online" },
         ),
         this.bigButton("Settings", () => this.app.showMenu("settings"), { sub: "Graphics, audio, controls" }),
-        // the sandbox is a desktop dev tool
-        this.app.touchMode ? null : this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), { sub: "Build, watch and save test scenarios" }),
+        // the sandbox is a desktop dev tool (debug mode only)
+        !this.app.debug || this.app.touchMode ? null : this.bigButton("Sandbox", () => this.app.showMenu("sandbox"), { sub: "Build, watch and save test scenarios" }),
       ),
-      h("div", { class: "build-label" }, BUILD_LABEL),
+      h(
+        "div",
+        { class: "build-label" },
+        ...formatBuildLabel(BUILD_INFO, { debug: this.app.debug })
+          .split(" · ")
+          .flatMap((part, i) => [
+            i > 0 ? " · " : "",
+            part === "DEBUG" ? h("span", { class: "build-label-debug" }, part) : part,
+          ]),
+      ),
       h("div", { class: "credit-label" }, "Made with ❤️ by traxor using Claude"),
     );
   }
 
   private multiplayerScreen(): HTMLElement {
-    if (this.mpView === "connect") return this.connectScreen();
-    const soon = h(
-      "button",
-      { class: "tile", type: "button", disabled: true, "aria-disabled": "true" },
-      h("span", { class: "tile-title" }, "Local split-screen"),
-      h("span", { class: "tile-text" }, "Two players, one screen."),
-      h("span", { class: "badge badge--soon" }, "Coming soon"),
-    );
-    const online = h(
-      "button",
-      { class: "tile tile--active", type: "button", "data-fid": "tile-online", "data-autofocus": true },
-      h("span", { class: "tile-title" }, "Online"),
-      h("span", { class: "tile-text" }, "Race friends over the internet."),
-    );
-    online.addEventListener("click", () => {
-      this.mpView = "connect";
-      this.connectError = "";
-      this.rerender();
-    });
-    return h(
-      "main",
-      { class: "screen screen--panel" },
-      this.header("Multiplayer", () => this.app.showMenu("main")),
-      h("div", { class: "panel" }, h("div", { class: "tiles" }, soon, online)),
-    );
+    return this.connectScreen();
   }
 
   private startSandbox(def: ScenarioDef): void {
@@ -431,11 +419,36 @@ export class MenuUi {
       .catch((e) => console.error("[menu] sandbox failed to start", e));
   }
 
+  private loadSandboxModules(): void {
+    if (this.sbLoading) return;
+    this.sbLoading = true;
+    Promise.all([import("../../app/SandboxController"), import("../../sandbox/library")])
+      .then(([ctl, lib]) => {
+        this.sbMods = { newScenario: ctl.newScenario, scenarioLibrary: lib.scenarioLibrary };
+      })
+      .catch((e) => console.error("[menu] sandbox failed to load", e))
+      .finally(() => {
+        this.sbLoading = false;
+        if (this.app.state.kind === "menu" && this.app.state.screen === "sandbox") this.rerender();
+      });
+  }
+
   private sandboxScreen(): HTMLElement {
+    const mods = this.sbMods;
+    if (!mods) {
+      this.loadSandboxModules();
+      return h(
+        "main",
+        { class: "screen screen--panel" },
+        this.header("Sandbox", () => this.app.showMenu("main")),
+        h("div", { class: "panel" }, h("p", { class: "hint", role: "status" }, "Loading…")),
+      );
+    }
+    const { newScenario, scenarioLibrary } = mods;
     const mapPick = segmented({
       fid: "sb-map",
       label: "Map",
-      options: MAPS.map((m) => ({ value: m.id, label: m.name })),
+      options: menuMaps(this.app.debug).map((m) => ({ value: m.id, label: m.name })),
       value: this.sbMap,
       onPick: (id) => {
         this.sbMap = id;
@@ -569,7 +582,8 @@ export class MenuUi {
         .then(settled)
         .catch((e: unknown) => {
           settled();
-          this.failConnect(e instanceof Error && e.message ? e.message : "Could not connect to the server.");
+          console.error("[menu] online connect failed", e);
+          this.failConnect("Could not connect to the server. Check the address and your connection, then try again.");
         });
     };
     for (const input of [nameInput, urlInput]) {
@@ -585,10 +599,7 @@ export class MenuUi {
     return h(
       "main",
       { class: "screen screen--panel" },
-      this.header("Online", () => {
-        this.mpView = "tiles";
-        this.rerender();
-      }),
+      this.header("Online", () => this.app.showMenu("main")),
       h(
         "div",
         { class: "panel" },
@@ -625,7 +636,7 @@ export class MenuUi {
   private lobbyScreen(lobby: LobbyInfo, playerId: number, error?: string): HTMLElement {
     const isHost = lobby.hostId === playerId;
     const racing = lobby.phase === "race";
-    const map = getMap(lobby.mapId) ?? MAPS[0]!;
+    const map = getMap(lobby.mapId) ?? getMap(DEFAULT_MAP_ID)!;
     const me = lobby.players.find((p) => p.id === playerId);
     const rows = lobby.players.map((p) =>
       h(
@@ -692,7 +703,7 @@ export class MenuUi {
         h(
           "div",
           { class: "cards", role: "radiogroup", "aria-label": "Track" },
-          ...MAPS.map((m) => this.mapCard(m, m.id === map.id, () => this.app.setOnlineLobby(m.id, m.defaultLaps))),
+          ...menuMaps(this.app.debug).map((m) => this.mapCard(m, m.id === map.id, () => this.app.setOnlineLobby(m.id, m.defaultLaps))),
         ),
         h(
           "div",
@@ -792,8 +803,8 @@ export class MenuUi {
   }
 
   private singlePlayerScreen(): HTMLElement {
-    const selected = getMap(this.app.selectedMapId) ?? MAPS[0]!;
-    const cards = MAPS.map((m) => this.mapCard(m, m.id === selected.id));
+    const selected = getMap(this.app.selectedMapId) ?? getMap(DEFAULT_MAP_ID)!;
+    const cards = menuMaps(this.app.debug).map((m) => this.mapCard(m, m.id === selected.id));
     const lapBox = segmented({
       fid: "laps",
       label: "Laps",
@@ -884,7 +895,9 @@ export class MenuUi {
           "span",
           { class: "card-top" },
           h("span", { class: "card-name" }, map.name),
-          h("span", { class: `badge badge--${map.difficulty}` }, map.difficulty),
+          isDevMap(map.id)
+            ? h("span", { class: "badge badge--dev" }, "DEV")
+            : h("span", { class: `badge badge--${map.difficulty}` }, map.difficulty),
         ),
         h("span", { class: "card-blurb" }, map.blurb),
         h("span", { class: "card-meta" }, `≈ ${formatLength(trackLength(map.controlPoints))} per lap`),
@@ -906,7 +919,7 @@ export class MenuUi {
 
   /** Single player step 2: pick the car (class + paint) with the 3D turntable behind, then start. */
   private garageScreen(): HTMLElement {
-    const selected = getMap(this.app.selectedMapId) ?? MAPS[0]!;
+    const selected = getMap(this.app.selectedMapId) ?? getMap(DEFAULT_MAP_ID)!;
     const { carClass, carColor } = this.app.settings;
     const start = this.bigButton("Start Race", () => this.startSelected(selected), {
       primary: true,
@@ -1140,10 +1153,8 @@ export class MenuUi {
   private back(): void {
     const s = this.app.state;
     if (s.kind === "lobby") this.app.leaveOnline();
-    else if (s.kind === "menu" && s.screen === "multiplayer" && this.mpView === "connect" && !this.connecting) {
-      this.mpView = "tiles";
-      this.rerender();
-    } else if (s.kind === "menu" && s.screen === "garage") this.app.showMenu("singlePlayer");
+    else if (s.kind === "menu" && s.screen === "multiplayer" && this.connecting) return;
+    else if (s.kind === "menu" && s.screen === "garage") this.app.showMenu("singlePlayer");
     else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
     else if (s.kind === "paused") {
       if (s.screen === "settings") this.app.closePauseSettings();

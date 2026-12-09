@@ -9,7 +9,7 @@ import { BOT_DIFFICULTIES } from "../../ai/types";
 import { CAR_CLASSES, DEFAULT_CAR_CLASS } from "../../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../../vehicle/Damage";
 import type { DamagePart } from "../../vehicle/Damage";
-import { MAPS } from "../../maps";
+import { menuMaps } from "../../maps";
 import { scenarioLibrary } from "../../sandbox/library";
 import { isScenarioName } from "../../sandbox/scenario";
 import type { CheckOp, DriverKind, LinkSpec, ScenarioCheck, ScenarioProbe } from "../../sandbox/scenario";
@@ -340,7 +340,7 @@ export class SandboxPanel {
       this.row(
         "Map",
         this.select(
-          MAPS.map((m) => ({ value: m.id, label: m.name })),
+          menuMaps(true).map((m) => ({ value: m.id, label: m.name })),
           def.map,
           (id) => {
             def.map = id;

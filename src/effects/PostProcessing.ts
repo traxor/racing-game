@@ -46,6 +46,7 @@ import { RCAS_PATCH_COUNT, patchRcasSource } from "./rcasPatch";
 import { fsr1SharpenPixelShader } from "@babylonjs/core/Shaders/fsr1Sharpen.fragment";
 import { fsr1SharpenPixelShaderWGSL } from "@babylonjs/core/ShadersWGSL/fsr1Sharpen.fragment";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
+import { devLog } from "../app/devLog";
 
 /** MSAA sample count when graphics.antiAliasing is "msaa". */
 const MSAA_SAMPLES = 4;
@@ -151,7 +152,7 @@ export class PostProcessing {
           giveMsaa(() => (fsr.samples = MSAA_SAMPLES), "FSR1");
         } else {
           fsr.dispose();
-          console.info("[PostProcessing] FSR1 unsupported, using plain hardware scaling");
+          devLog("[PostProcessing] FSR1 unsupported, using plain hardware scaling");
         }
       } catch (e) {
         console.warn("[PostProcessing] FSR1 disabled, using plain hardware scaling", e);

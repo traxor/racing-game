@@ -39,6 +39,7 @@ import type { CarClassId } from "../../vehicle/CarClass";
 import { buildShowroomCar } from "../../vehicle/Showroom";
 import type { ShowroomCar } from "../../vehicle/Showroom";
 import { TurntableSpin } from "./turntable";
+import { devLog } from "../../app/devLog";
 
 /** Map switch fade: out (old map) and in (new map), ms. */
 const FADE_OUT_MS = 160;
@@ -569,7 +570,7 @@ export class Backdrop3D implements MenuBackdrop {
         onProgress?.(this.cache.size, total);
       }
       if (run === this.preloadRun)
-        console.info(`[Backdrop3D] boot preload: [${this.cachedMaps.join(", ")}] in ${Math.round(performance.now() - t0)} ms`);
+        devLog(`[Backdrop3D] boot preload: [${this.cachedMaps.join(", ")}] in ${Math.round(performance.now() - t0)} ms`);
     } finally {
       if (run === this.preloadRun) {
         this.warmTarget = null;
@@ -728,7 +729,7 @@ export class Backdrop3D implements MenuBackdrop {
       let victim: BackdropScene | null = null;
       for (const s of this.cache.values()) if (s !== this.current && (!victim || s.usedAt < victim.usedAt)) victim = s;
       if (!victim) break;
-      console.info(`[Backdrop3D] cache over cap ${cap}: evicting ${victim.map.id}`);
+      devLog(`[Backdrop3D] cache over cap ${cap}: evicting ${victim.map.id}`);
       this.drop(victim);
     }
   }
@@ -884,7 +885,7 @@ export class Backdrop3D implements MenuBackdrop {
   private logBuild(job: Job): void {
     const m = job.scene.memory();
     const heap = m.heapMB === null ? "n/a" : `${m.heapMB >= 0 ? "+" : ""}${m.heapMB} MB`;
-    console.info(
+    devLog(
       `[Backdrop3D] built ${job.map.id} in ${m.buildMs} ms (${job.user ? "selected" : "background"}): ` +
         `${m.textures} textures ~${m.textureMB} MB, geometry ~${m.geometryMB} MB, post ~${m.postMB} MB, JS heap ${heap}; ` +
         `cached before: [${[...this.cache.keys()].join(", ")}] cap ${this.cap()}`,
@@ -924,7 +925,7 @@ export class Backdrop3D implements MenuBackdrop {
       this.enforceCap();
       if (recreated) {
         await this.waitFrames(SWAP_WARM_FRAMES, SWAP_WARM_TIMEOUT_MS);
-        console.info(`[Backdrop3D] swapped to ${next.map.id} (post recreated, swap + warm-up ${Math.round(performance.now() - t0)} ms)`);
+        devLog(`[Backdrop3D] swapped to ${next.map.id} (post recreated, swap + warm-up ${Math.round(performance.now() - t0)} ms)`);
       }
       void this.fadeCanvas(1, inMs);
       this.scheduleBackground();

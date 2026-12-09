@@ -7,7 +7,7 @@ import { mulberry32 } from "../core/rng";
 import { buildBotRacers } from "../race/botField";
 import { pickDriverName } from "../race/drivers";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
-import { DEFAULT_MAP_ID, getMap } from "../maps";
+import { DEFAULT_MAP_ID, getMap, isDevMap } from "../maps";
 import {
   MAX_PLAYERS,
   MAX_VIOLATIONS,
@@ -83,6 +83,8 @@ export interface GameServerOptions {
   onTick?: (tick: number, nowMs: number) => void;
   /** Accept the debug channel (protocol "debug" messages, sandbox/tests), from trusted peers only. Off in production. */
   debug?: boolean;
+  /** Allow dev maps (test oval, city test maps) in the lobby. Default: same as `debug`; netsim rigs force it on. */
+  devMaps?: boolean;
   /** Which peers may use the debug channel when it is on. Default: loopback addresses only. Injectable for tests. */
   trust?: (remoteAddress: string | undefined) => boolean;
   /** The URL server-spawned debug bots connect to (this server's own listener). */
@@ -278,6 +280,9 @@ export class GameServer {
         }
         if (this.phase === "race") return this.error(c, "raceRunning", "a race is running");
         if (msg.type === "lobby") {
+          if (!(this.opts.devMaps ?? this.opts.debug) && isDevMap(msg.mapId)) {
+            return this.error(c, "badMessage", "that map is only available on a debug server");
+          }
           this.mapId = msg.mapId;
           this.laps = msg.laps;
           return this.broadcastLobby();

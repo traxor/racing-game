@@ -132,6 +132,7 @@ export function parseSettings(raw: string | null): UserSettings {
     touch: sanitizeTouch(data.touch),
     frameCap: sanitizeFrameCap(data.frameCap),
     minimap: sanitizeMinimap(data.minimap),
+    showFps: data.showFps === true,
     gpuWorkarounds: sanitizeWorkarounds(data.gpuWorkarounds),
   };
 }

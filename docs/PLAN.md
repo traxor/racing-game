@@ -432,7 +432,7 @@ export class RaceSession {
 - Headless: no camera, input, particles, HUD, post-processing, environment. Browser: all of them.
 - `main.ts`: try `WebGPUEngine` (when `navigator.gpu`, `TUNING.graphics.preferWebGPU`, and URL has
   no `?engine=webgl`), `await initAsync()`, fall back to WebGL2 `Engine` on any failure; resize
-  handling; `App.create` (owns the render loop); `App` exposes `window.__game = Object.assign(session.debug,
+  handling; `App.create` (owns the render loop); `App` exposes (debug mode only since v13) `window.__game = Object.assign(session.debug,
   { runScenarios: (filter?) => results, formatResults, ... })` using `src/debug/scenarios.ts`; show a
   readable error overlay if startup throws.
 - `snapshot().engine` is `"webgpu"`, `"webgl2"` or `"null"`.

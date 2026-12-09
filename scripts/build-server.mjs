@@ -2,6 +2,7 @@
 // (+ HavokPhysics.wasm next to it). Runtime needs only Node 22+, no node_modules.
 import { copyFileSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { build } from "vite";
+import { buildDefines } from "./buildInfo.mjs";
 
 rmSync("dist-server", { recursive: true, force: true });
 mkdirSync("dist-server", { recursive: true });
@@ -9,6 +10,7 @@ await build({
   configFile: false,
   logLevel: "warn",
   publicDir: false,
+  define: buildDefines({ production: true }),
   build: {
     ssr: "src/server/bundleEntry.ts",
     outDir: "dist-server",

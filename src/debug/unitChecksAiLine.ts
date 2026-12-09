@@ -22,6 +22,7 @@ import { rampZones } from "../ai/SpeedProfile";
 import type { RampPose } from "../track/TrackLayout";
 import { initPhysics } from "../core/Physics";
 import { MAPS } from "../maps";
+import { TEST_OVAL } from "../maps/testOval";
 import { Track } from "../track/Track";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -40,7 +41,7 @@ const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
 };
 
 async function withTracks(ctx: UnitContext, fn: (mapId: string, track: Track) => void): Promise<void> {
-  for (const map of MAPS) {
+  for (const map of [TEST_OVAL, ...MAPS]) {
     const scene = new Scene(ctx.engine);
     try {
       await initPhysics(scene, ctx.wasmBinary);

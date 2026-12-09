@@ -1,6 +1,7 @@
 // Unit suites: deploy (server URL, renderer choice). Pure logic.
 import { defaultServerUrl, pickServerUrl } from "../net/defaultServerUrl";
 import { chooseRenderer, prefersWebGLByDefault } from "../input/deviceProfile";
+import { BUILD_INFO, formatBuildLabel } from "../buildInfo";
 import type { UnitRecorder } from "./unitRecorder";
 import type { UnitSuite } from "./unitChecks";
 
@@ -62,9 +63,25 @@ function rendererSuite(r: UnitRecorder): void {
   r.eq("unknown url engine ignored", c({ urlEngine: "x", setting: "auto", appleMobile: true }), "webgl");
 }
 
+function buildInfoSuite(r: UnitRecorder): void {
+  // under npm run sim Vite serves the sources, so the defines are set (the fallback only applies outside Vite)
+  r.ok("version is semver", /^\d+\.\d+\.\d+$/.test(BUILD_INFO.version) || BUILD_INFO.version === "0.0.0-dev");
+  r.ok("commit set", BUILD_INFO.commit.length > 0);
+  const info = { version: "0.12.0", commit: "8d9a80f", built: "x", mode: "production" };
+  r.eq("player label", formatBuildLabel(info, { debug: false }), "v0.12.0");
+  r.eq("player label ignores server", formatBuildLabel(info, { debug: false, serverVersion: "0.12.0" }), "v0.12.0");
+  r.eq("debug label", formatBuildLabel(info, { debug: true }), "v0.12.0+8d9a80f · production · DEBUG");
+  r.eq(
+    "debug label with server",
+    formatBuildLabel(info, { debug: true, serverVersion: "0.11.0" }),
+    "v0.12.0+8d9a80f · production · DEBUG · server v0.11.0",
+  );
+}
+
 export function deploySuites(): UnitSuite[] {
   return [
     { name: "unit: default server url", run: serverUrlSuite },
     { name: "unit: renderer choice", run: rendererSuite },
+    { name: "unit: build info", run: buildInfoSuite },
   ];
 }

@@ -92,7 +92,7 @@ interface Rig {
 
 async function withRig(
   env: NetEnv,
-  opts: { recordInputs?: boolean; debug?: boolean; trust?: (addr: string | undefined) => boolean },
+  opts: { recordInputs?: boolean; debug?: boolean; devMaps?: boolean; trust?: (addr: string | undefined) => boolean },
   fn: (rig: Rig) => Promise<void>,
 ): Promise<void> {
   const ended: ServerRace[] = [];
@@ -104,6 +104,7 @@ async function withRig(
     log: env.verbose ? (m) => console.log(`    [server] ${m}`) : () => {},
     recordInputs: opts.recordInputs,
     debug: opts.debug,
+    devMaps: opts.devMaps ?? true, // scenarios race on the test oval; the dev-map gate scenario turns it off
     trust: opts.trust,
     onRaceEnd: (r) => ended.push(r),
     onTick: (tick, at) => ticks.push({ tick, at }),
@@ -298,13 +299,13 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
 
     // lobby abuse: not the host
     cheat.send({ type: "start" });
-    cheat.send({ type: "lobby", mapId: "pinewood-ridge", laps: 5 });
+    cheat.send({ type: "lobby", mapId: "frostline-pass", laps: 5 });
     cheat.send({ type: "snapshot", tick: 1, cars: [] });
     cheat.send({ type: "pos", p: [0, 0, 100] });
     await until(() => cheat.errors.filter((e) => e === "notHost").length >= 2, 3000, "notHost errors");
     c.check(
       "non-host start/lobby refused",
-      honest.lobby?.mapId === "test-oval" && !honest.raceStart,
+      honest.lobby?.mapId === "pinewood-ridge" && !honest.raceStart,
       `errors: ${cheat.errors.join(",")}`,
     );
 
@@ -782,6 +783,26 @@ const mixedClasses: ScenarioFn = async (env, c) => {
   });
 };
 
+/** Dev maps (test oval, city test maps) are refused in the lobby unless the server allows them; real maps still work. */
+const devMapGate: ScenarioFn = async (env, c) => {
+  await withRig(env, { devMaps: false }, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    await until(() => !!a.lobby, 3000, "lobby");
+    c.check("lobby starts on the default map", a.lobby!.mapId === "pinewood-ridge", a.lobby!.mapId);
+    a.send({ type: "lobby", mapId: "test-oval", laps: 2 });
+    a.send({ type: "lobby", mapId: "city-test", laps: 2 });
+    a.send({ type: "lobby", mapId: "frostline-pass", laps: 2 });
+    await until(() => a.lobby?.mapId === "frostline-pass", 3000, "real map accepted");
+    c.check("dev maps refused, real map accepted", a.lobby!.mapId === "frostline-pass" && a.errors.length >= 2, a.errors.join(","));
+  });
+  await withRig(env, { devMaps: true }, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    a.send({ type: "lobby", mapId: "test-oval", laps: 2 });
+    await until(() => a.lobby?.mapId === "test-oval", 3000, "dev map accepted");
+    c.check("a debug server accepts the dev map", true, "test-oval");
+  });
+};
+
 /** The debug channel's security: a non-debug server and an untrusted peer are refused (violation, no effect); a trusted
  *  client gets results and its commands act on the race. */
 const debugChannel: ScenarioFn = async (env, c) => {
@@ -1115,7 +1136,7 @@ const botRace: ScenarioFn = async (env, c) => {
     c.check(
       "all 7 bots finish 2 laps",
       botIdx.length === 7 && online.every((t) => t.finishTime !== null && t.lapTimes.length === 2),
-      online.map((t) => fmt(t.finishTime ?? NaN)).join(", "),
+      online.map((t) => `${fmt(t.finishTime ?? NaN)} (${t.lapTimes.length} laps)`).join(", "),
     );
     const skipped = race.tickGaps + race.scheduleShifts;
     c.range("server skipped ticks (gaps + schedule shifts)", skipped, 0, 2);
@@ -1289,6 +1310,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   disconnect,
   lobbyFlow,
   debugChannel,
+  devMapGate,
   mixedClasses,
   botSeats,
   botRace,
