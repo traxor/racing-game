@@ -840,9 +840,11 @@ export class RaceSession implements GameContext {
       }
 
       // (4) real renders from the chase camera, real gaps between them; the car probe draws one mesh per material of
-      // everything it can ever reflect meanwhile (its pass has its own shader variants)
+      // everything it can ever reflect meanwhile (its pass has its own shader variants). Day maps with tunnels run it
+      // twice, headlights ON then OFF: the probe faces, the water mirror and the camera pass have their own variants
+      // per light set, and steps (2)/(3) only compiled the main pass ON (12 PBR compiles at the first portal otherwise)
       this.chase?.snap();
-      this.carProbe?.beginWarm();
+      const lightStates: (boolean | null)[] = this.nightLights && this.tunnelLights ? [true, false] : [null];
       // the contact-shadow blobs switch on at the first race frame (ContactShadow.update): on for these renders, so
       // the main pass and the motion mask (its own blob material) compile their variants now
       const blobs: Mesh[] = [];
@@ -854,27 +856,35 @@ export class RaceSession implements GameContext {
         }
       }
       try {
-        // the probe's and the water mirror's variants in small batches, one render each (a render compiles its new
-        // shaders in one task)
-        const mirrorWarm = waterMirrorWarm(scene);
-        mirrorWarm?.begin();
-        for (;;) {
-          const probeMore = this.carProbe?.nextWarmBatch(3) ?? false;
-          const mirrorMore = mirrorWarm?.next(3) ?? false;
-          if (!probeMore && !mirrorMore) break;
-          this.nightLights?.flushMaterials();
-          scene.render();
-          await pause(16);
-          if (this.disposed) return;
-        }
-        mirrorWarm?.end();
-        this.carProbe?.endWarm();
-        for (let i = 0; i < 4; i++) {
-          this.nightLights?.flushMaterials(); // the probe's stand-in materials appear at its activation (first render)
-          scene.render();
-          await pause(16);
-          if (this.disposed) return;
-          P?.within("warmup", 0.7 + 0.07 * (i + 1));
+        for (let li = 0; li < lightStates.length; li++) {
+          const on = lightStates[li]!;
+          if (on !== null && this.nightLights) {
+            this.nightLights.setActive(on);
+            for (const c of this.cars) c.setNight(on);
+          }
+          this.carProbe?.beginWarm();
+          // the probe's and the water mirror's variants in small batches, one render each (a render compiles its new
+          // shaders in one task)
+          const mirrorWarm = waterMirrorWarm(scene);
+          mirrorWarm?.begin();
+          for (;;) {
+            const probeMore = this.carProbe?.nextWarmBatch(3) ?? false;
+            const mirrorMore = mirrorWarm?.next(3) ?? false;
+            if (!probeMore && !mirrorMore) break;
+            this.nightLights?.flushMaterials();
+            scene.render();
+            await pause(16);
+            if (this.disposed) return;
+          }
+          mirrorWarm?.end();
+          this.carProbe?.endWarm();
+          for (let i = 0; i < 4; i++) {
+            this.nightLights?.flushMaterials(); // the probe's stand-in materials appear at its activation (first render)
+            scene.render();
+            await pause(16);
+            if (this.disposed) return;
+            P?.within("warmup", 0.7 + (0.28 * (li * 4 + i + 1)) / (lightStates.length * 4));
+          }
         }
       } finally {
         this.carProbe?.endWarm();

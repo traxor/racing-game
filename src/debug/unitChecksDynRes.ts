@@ -2,6 +2,10 @@
 import { DynamicResolution, effectiveRenderScale } from "../app/dynamicResolution";
 import { FrameClock } from "../app/FrameClock";
 import { RCAS_PATCH_COUNT, patchRcasSource } from "../effects/rcasPatch";
+import { installCanonicalDefines, isStaleLightDefine } from "../effects/canonicalDefines";
+import { setExposureQuiet } from "../effects/PostProcessing";
+import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
+import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration";
 import { fsr1SharpenPixelShader } from "@babylonjs/core/Shaders/fsr1Sharpen.fragment";
 import { fsr1SharpenPixelShaderWGSL } from "@babylonjs/core/ShadersWGSL/fsr1Sharpen.fragment";
 import type { UnitSuite } from "./unitChecks";
@@ -134,10 +138,54 @@ function rcasPatchChecks(r: UnitRecorder): void {
   r.ok("HDR neighbourhood: hitMax >= 0 (no sharpening)", hitMax(2, 3, 4) >= 0);
 }
 
+/** A MaterialDefines whose light defines went through `steps` (each a set of props written, then rebuild()). */
+function definesAfter(steps: Record<string, boolean | number>[]): string {
+  const d = new MaterialDefines() as unknown as Record<string, boolean | number> & { rebuild(): void; toString(): string };
+  for (const step of steps) {
+    for (const [k, v] of Object.entries(step)) d[k] = v;
+    d.rebuild();
+  }
+  return d.toString();
+}
+
+function canonicalDefinesChecks(r: UnitRecorder): void {
+  installCanonicalDefines();
+  r.ok("stale: falloff of an unused slot", isStaleLightDefine("LIGHT_FALLOFF_STANDARD3", 3));
+  r.ok("not stale: falloff of a used slot", !isStaleLightDefine("LIGHT_FALLOFF_STANDARD2", 3));
+  r.ok("not stale: other defines, or no LIGHTCOUNT", !isStaleLightDefine("LIGHT3", 3) && !isStaleLightDefine("LIGHT_FALLOFF_GLTF5", undefined));
+  const off = { LIGHT0: true, DIRLIGHT0: true, LIGHTCOUNT: 1 };
+  const on = { LIGHT0: true, DIRLIGHT0: true, LIGHT1: true, SPOTLIGHT1: true, LIGHT_FALLOFF_STANDARD1: true, LIGHTCOUNT: 2 };
+  const offAgain = { LIGHT1: false, SPOTLIGHT1: false, LIGHTCOUNT: 1 }; // Babylon leaves LIGHT_FALLOFF_STANDARD1 set
+  // NightLights tunnel mode: a draw first seen with the headlights off, then on, then off; another first seen on
+  const offOnOff = [off, on, offAgain];
+  const onOff = [on, offAgain];
+  r.eq("lights on: same string whichever state came first", definesAfter([off, on]), definesAfter([on]));
+  r.eq("lights off after on: same string as never on", definesAfter(offOnOff), definesAfter([off]));
+  r.eq("lights off: same string for both histories", definesAfter(onOff), definesAfter(offOnOff));
+  r.ok("used falloff define is kept", definesAfter([on]).includes("#define LIGHT_FALLOFF_STANDARD1\n"));
+}
+
+function quietExposureChecks(r: UnitRecorder): void {
+  const c = new ImageProcessingConfiguration();
+  let notes = 0;
+  c.onUpdateParameters.add(() => notes++);
+  c.exposure = 1.2;
+  notes = 0;
+  setExposureQuiet(c, 1.5);
+  r.eq("eye exposure: value written", c.exposure, 1.5);
+  r.eq("eye exposure: materials not marked dirty", notes, 0);
+  setExposureQuiet(c, 1);
+  r.ok("eye exposure: reaching 1 notifies (EXPOSURE define flips)", notes === 1 && c.exposure === 1);
+  setExposureQuiet(c, 1.3);
+  r.ok("eye exposure: leaving 1 notifies", notes === 2 && c.exposure === 1.3);
+}
+
 export function dynResSuites(): UnitSuite[] {
   return [
     { name: "unit: dynamic resolution governor", run: governorChecks },
     { name: "unit: FrameClock sorted median", run: frameClockChecks },
     { name: "unit: FSR sharpen NaN patch", run: rcasPatchChecks },
+    { name: "unit: canonical material defines (tunnel light toggles)", run: canonicalDefinesChecks },
+    { name: "unit: quiet eye-adaptation exposure", run: quietExposureChecks },
   ];
 }

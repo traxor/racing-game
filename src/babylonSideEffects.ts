@@ -60,3 +60,8 @@ import "@babylonjs/core/Engines/WebGPU/Extensions/engine.readTexture";
 import "@babylonjs/core/Engines/WebGPU/Extensions/engine.renderTarget";
 import "@babylonjs/core/Engines/WebGPU/Extensions/engine.renderTargetCube";
 import "@babylonjs/core/Engines/WebGPU/Extensions/engine.renderTargetTexture";
+
+// --- Canonical material define strings: a shader variant no longer depends on the order its lights came and went
+// (effects/canonicalDefines.ts; tunnel headlights compiled shaders mid-race at every portal otherwise).
+import { installCanonicalDefines } from "./effects/canonicalDefines";
+installCanonicalDefines();
