@@ -73,6 +73,8 @@ export class BotClient {
   readonly dmgSnaps: Extract<NetEvent, { type: "dmg" }>[][] = [];
   /** Every snapshot's live damage `stats` (only the ones that carried it), with the snapshot tick. */
   readonly statsLog: { tick: number; stats: [number, number][] }[] = [];
+  /** Every snapshot's server-measured latency list `lat` (only the ones that carried it), with the arrival time (ms). */
+  readonly latLog: { tick: number; at: number; lat: number[] }[] = [];
   /** Snapshots received since this race started (for the stats cadence check). */
   snapshotsSeen = 0;
   private readonly barrierStart = new Map<number, [number, number]>();
@@ -355,6 +357,9 @@ export class BotClient {
         this.startClockSync();
         if (this.onRaceStart) void this.onRaceStart();
         break;
+      case "sping":
+        this.send({ type: "spong", t: m.t });
+        break;
       case "pong": {
         if (!this.inRace) break;
         const now = performance.now();
@@ -375,6 +380,7 @@ export class BotClient {
         this.lastSnap = m;
         this.snapshotsSeen++;
         if (m.stats) this.statsLog.push({ tick: m.tick, stats: m.stats });
+        if (m.lat) this.latLog.push({ tick: m.tick, at: performance.now(), lat: m.lat });
         const dmg = m.events.filter((e): e is Extract<NetEvent, { type: "dmg" }> => e.type === "dmg");
         if (dmg.length > 0) this.dmgSnaps.push(dmg);
         for (const e of m.events) {

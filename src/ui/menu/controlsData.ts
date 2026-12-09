@@ -1,6 +1,6 @@
 // Control reference shown in Settings > Controls, built from src/input/bindings.ts plus the app-level pause binding
 // from src/app/App.ts.
-import { KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../../input/bindings";
+import { KEY_BINDINGS, PAD_BINDINGS, UI_KEY_BINDINGS, UI_PAD_BINDINGS, keyLabel, padLabel } from "../../input/bindings";
 import type { Action } from "../../input/bindings";
 
 export interface ControlRow {
@@ -14,6 +14,7 @@ const PAD_NAMES: Record<string, string> = {
   RB: "Right bumper",
   LT: "Left trigger",
   RT: "Right trigger",
+  VIEW: "View / Back",
 };
 
 function keys(...actions: Action[]): string {
@@ -57,6 +58,11 @@ export const CONTROLS: readonly ControlRow[] = [
     gamepad: `${pads("lookBack")} (hold)`,
   },
   { action: "Reset to track", keyboard: keys("reset"), gamepad: pads("reset") },
+  {
+    action: "Scoreboard (damage and ping)",
+    keyboard: `${UI_KEY_BINDINGS.scoreboard.map(keyLabel).join(" / ")} (hold)`,
+    gamepad: `${UI_PAD_BINDINGS.scoreboard.map((i) => PAD_NAMES[padLabel(i, "xbox")] ?? padLabel(i, "xbox")).join(" / ")} (hold)`,
+  },
   { action: "Pause", keyboard: "Esc", gamepad: "Start" },
 ];
 

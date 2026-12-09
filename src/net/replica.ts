@@ -28,4 +28,6 @@ export interface ReplicaSource {
   interpDelayTicks(): number;
   /** The latest live damage board numbers of `racer` (rounded dealt, wrecks) from the snapshots' `stats` (about once a second). */
   liveDamage?(racer: number): { dealt: number; wrecks: number };
+  /** The server-measured latency code of `racer` (ms >= 0, -1 bot, -2 left, -3 unknown), about once a second. */
+  liveLatency?(racer: number): number;
 }

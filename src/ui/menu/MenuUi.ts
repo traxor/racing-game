@@ -1,5 +1,6 @@
 // MenuUi: DOM overlay (menu, settings, pause, results, loading) as a thin view over App. It renders
 // App.state and calls App methods; it owns no game state. Keyboard, mouse and gamepad navigation.
+import { pingTier } from "../hud/scoreboardModel";
 import type { App } from "../../app/App";
 import type { AppState, MenuScreen, RaceResult, RaceSetup } from "../../app/AppState";
 import { BOT_DIFFICULTIES } from "../../ai/types";
@@ -77,6 +78,8 @@ function saveOnlinePrefs(p: OnlinePrefs): void {
   }
 }
 const ARROWS: Record<string, Dir> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+
+const PING_CLASS: Record<string, string> = { 4: "good", 3: "ok", 2: "poor", 1: "bad" };
 
 export class MenuUi {
   private readonly root: HTMLDivElement;
@@ -647,6 +650,9 @@ export class MenuUi {
         h("span", { class: "player-dot", style: `background:${linearToCss(p.color)}`, "aria-hidden": "true" }),
         h("span", { class: "player-name" }, p.name),
         h("span", { class: "player-car" }, CAR_CLASS_INFO[p.carClass].name),
+        p.rttMs !== undefined && !p.bot
+          ? h("span", { class: `player-ping player-ping--${PING_CLASS[pingTier(p.rttMs)] ?? "bad"}`, title: "Server-measured ping" }, `${p.rttMs} ms`)
+          : null,
         p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
         racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,

@@ -63,6 +63,7 @@ import { mapSuites } from "./unitChecksMaps";
 import { hudSuites } from "./unitChecksHud";
 import { hudTouchSuites } from "./unitChecksHudTouch";
 import { hudLabelSuites } from "./unitChecksHudLabels";
+import { scoreboardSuites } from "./unitChecksScoreboard";
 import { touchSuites } from "./unitChecksTouch";
 import { mobilePerfSuites } from "./unitChecksMobilePerf";
 import { menuTouchSuites } from "./unitChecksMenuTouch";
@@ -963,6 +964,7 @@ export function unitSuites(): UnitSuite[] {
   return [
     { name: "unit: app state machine", run: appStateMachine },
     ...serverSuites(),
+    ...scoreboardSuites(),
     ...deploySuites(),
     ...damageSuites(),
     { name: "unit: graphics presets and off flags", run: graphicsPresets },

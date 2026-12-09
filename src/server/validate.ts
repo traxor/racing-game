@@ -254,6 +254,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "leave" };
     case "ping":
       return isFiniteNumber(m.t) ? { type: "ping", t: m.t } : null;
+    case "spong":
+      return isFiniteNumber(m.t) ? { type: "spong", t: m.t } : null;
     case "input": {
       if (!Array.isArray(m.inputs) || m.inputs.length > MAX_INPUT_ENTRIES) return null;
       const inputs: NetInput[] = [];

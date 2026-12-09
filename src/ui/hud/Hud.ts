@@ -265,6 +265,8 @@ export class Hud {
   private readonly nametags: Nametags | null;
   /** Floating damage numbers over the struck car / your own (fed by `damageNumber`). */
   private readonly damageNumbers: DamageNumbers;
+  /** The Tab scoreboard is open (nametags and damage numbers are hidden meanwhile). */
+  private scoreboardOpen = false;
   private lastTagMs = 0;
   private readonly slot: Rectangle;
   private readonly slotLabel: TextBlock;
@@ -1083,6 +1085,14 @@ export class Hud {
     this.damageNumbers.spawn(input);
   }
 
+  /** The Tab scoreboard is open: the nametags and floating damage numbers hide (they would show through its translucent panel). */
+  setScoreboardOpen(open: boolean): void {
+    if (open === this.scoreboardOpen) return;
+    this.scoreboardOpen = open;
+    if (open) this.nametags?.hide();
+    this.damageNumbers.setHidden(open);
+  }
+
   /** Current layout. */
   get layout(): HudLayout {
     return this.layoutMode;
@@ -1218,7 +1228,7 @@ export class Hud {
     const tagDt = Math.min(0.1, (nowMs - this.lastTagMs) / 1000);
     this.lastTagMs = nowMs;
     if (this.nametags) {
-      if (nametagsVisible()) this.nametags.update(tagDt);
+      if (nametagsVisible() && !this.scoreboardOpen) this.nametags.update(tagDt);
       else this.nametags.hide();
     }
     this.damageNumbers.update(tagDt);

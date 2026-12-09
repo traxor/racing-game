@@ -131,6 +131,8 @@ export class NetClient implements ReplicaSource {
   private snaps: NetSnapshot[] = [];
   /** Latest live damage board `[dealt, wrecks]` per racer (snapshot `stats`). */
   private liveStats: readonly (readonly [number, number])[] = [];
+  /** Latest server-measured latency per racer (snapshot `lat`: ms, -1 bot, -2 left, -3 unknown). */
+  private liveLat: readonly number[] = [];
   private recvTimes: number[] = [];
 
   // input
@@ -174,6 +176,10 @@ export class NetClient implements ReplicaSource {
   liveDamage(racer: number): { dealt: number; wrecks: number } {
     const s = this.liveStats[racer];
     return { dealt: s?.[0] ?? 0, wrecks: s?.[1] ?? 0 };
+  }
+  /** The server-measured latency code of `racer` (ms >= 0, -1 bot, -2 left, -3 unknown) from the snapshots' `lat`. */
+  liveLatency(racer: number): number {
+    return this.liveLat[racer] ?? -3;
   }
   interpDelayTicks(): number {
     return this.interp.current(this.now());
@@ -401,6 +407,12 @@ export class NetClient implements ReplicaSource {
       case "pong":
         this.onPong(msg["t"], msg["tick"], now);
         break;
+      case "sping": {
+        // the server measures our latency: echo at once (nothing else is queued ahead of this on the client)
+        const t = msg["t"];
+        if (typeof t === "number" && Number.isFinite(t)) this.rawSend({ type: "spong", t });
+        break;
+      }
       case "error": {
         const code = msg["code"] as ErrorCode;
         const message = typeof msg["message"] === "string" ? msg["message"] : String(code);
@@ -421,6 +433,7 @@ export class NetClient implements ReplicaSource {
     this._result = null;
     this.snaps = [];
     this.liveStats = [];
+    this.liveLat = [];
     this.recvTimes = [];
     this.recent = [];
     this.nextInputTick = -1;
@@ -447,6 +460,10 @@ export class NetClient implements ReplicaSource {
     if (Array.isArray(s.stats)) {
       if (s.stats.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))) this.liveStats = s.stats;
       else delete s.stats;
+    }
+    if (Array.isArray(s.lat)) {
+      if (s.lat.every((v) => typeof v === "number" && Number.isFinite(v))) this.liveLat = s.lat;
+      else delete s.lat;
     }
     this.snaps.push(s);
     this.recvTimes.push(now);

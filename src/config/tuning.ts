@@ -1400,6 +1400,11 @@ export const TUNING = {
       touchScale: 0.85, // touch layout font scale
       fontSize: { small: 24, normal: 32, big: 44, wreck: 38, blocked: 30, shield: 22 }, // HUD units (1080p)
     },
+    /** The Tab scoreboard (ui/hud/Scoreboard.ts, scoreboardModel.ts) and the server-measured latency column. */
+    scoreboard: {
+      pingTiers: { good: 60, ok: 120, poor: 200 }, // ms: below good = 4 bars, below ok = 3, below poor = 2, else 1
+      refreshHz: 5, // rows are rebuilt at most this often while the board is open
+    },
   },
 
   // Car health / damage (src/vehicle/Damage.ts). Sim time, deterministic.

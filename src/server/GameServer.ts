@@ -24,6 +24,7 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { BotClient } from "../net/testing/BotClient";
 import { linkOptsFrom } from "../net/testing/LatentSocket";
 import type { DebugCommand, NetProbe, ScenarioProbe, ServerProbe } from "../sandbox/scenario";
+import { LAT_LEFT, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
 import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
 import type { ServerRacePlayer } from "./ServerRace";
 import { parseClientMessage } from "./validate";
@@ -34,6 +35,9 @@ const MAX_CAR_CHANGES_PER_SECOND = 5;
 
 /** setBots messages accepted per second and player (spam guard: each change is broadcast to the whole room). */
 const MAX_BOT_CHANGES_PER_SECOND = 5;
+
+/** A lobby broadcast follows when a client's latency moved this much (ms) since the last one. */
+const LOBBY_PING_STEP_MS = 40;
 
 /** A connection that never says hello is dropped after this long. */
 const HELLO_TIMEOUT_MS = 10_000;
@@ -59,6 +63,10 @@ interface Client {
   /** performance.now() of recent setBots messages (spam guard). */
   botChangeTimes: number[];
   violations: number;
+  /** Server-measured latency (sping / spong). */
+  pings: PingTracker;
+  /** The `rttMs` this client last had in a lobby broadcast (a new broadcast follows a big change, see pingTick). */
+  lobbyRtt: number | null;
   /** Racing in the current race. */
   inRace: boolean;
   closed: boolean;
@@ -128,7 +136,34 @@ export class GameServer {
   /** Seed of the bot seats' name/class/paint deal (server-only randomness). */
   private botSeed = Math.floor(Math.random() * 0x100000000);
 
-  constructor(private readonly opts: GameServerOptions) {}
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(private readonly opts: GameServerOptions) {
+    this.pingTimer = setInterval(() => this.pingTick(), SPING_INTERVAL_MS);
+    this.pingTimer.unref();
+  }
+
+  /** Every second: a `sping` to each client that said hello (lobby and race). In the lobby, a changed latency is
+   *  rebroadcast (the lobby list shows it), but only a big change or the first measurement, so the screen is not rebuilt for jitter. */
+  private pingTick(): void {
+    const now = performance.now();
+    let lobbyChanged = false;
+    for (const c of [...this.clients]) {
+      if (c.id === null || c.closed || c.dropping) continue;
+      const t = c.pings.issue(now);
+      if (t !== null) this.send(c, { type: "sping", t });
+      const rtt = c.pings.rtt(now);
+      if (rtt !== null && (c.lobbyRtt === null || Math.abs(rtt - c.lobbyRtt) >= LOBBY_PING_STEP_MS)) lobbyChanged = true;
+    }
+    if (lobbyChanged && this.phase === "lobby" && !this.closedDown) this.broadcastLobby();
+  }
+
+  /** The `lat` code of a connected human (ms, or LAT_UNKNOWN / LAT_LEFT): the server-measured round trip. */
+  latencyOf(playerId: PlayerId): number {
+    const c = this.clients.find((x) => x.id === playerId);
+    if (!c || c.closed) return LAT_LEFT;
+    return c.pings.latency(performance.now());
+  }
 
   /** The race in progress (null in the lobby). */
   get currentRace(): ServerRace | null {
@@ -154,6 +189,8 @@ export class GameServer {
       carChangeTimes: [],
       botChangeTimes: [],
       violations: 0,
+      pings: new PingTracker(),
+      lobbyRtt: null,
       inRace: false,
       closed: false,
       isBot: false,
@@ -173,6 +210,8 @@ export class GameServer {
   /** Disconnects everybody and stops the race. */
   close(): void {
     this.closedDown = true;
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = null;
     for (const b of this.bots.values()) b.dispose();
     this.bots.clear();
     for (const c of [...this.clients]) c.conn.close(1001);
@@ -255,6 +294,11 @@ export class GameServer {
         return this.violation(c, "second hello");
       case "ping":
         return this.send(c, { type: "pong", t: msg.t, tick: this.race ? this.race.serverTickNow() : 0 });
+      case "spong": {
+        // only an echo of a ping in flight counts; one or two stray ones are ignored, repeated ones are a violation
+        if (c.pings.accept(msg.t, performance.now()) === null && c.pings.flagged()) this.violation(c, "bogus spong");
+        return;
+      }
       case "leave":
         return this.drop(c, 1000);
       case "ready":
@@ -557,7 +601,7 @@ export class GameServer {
         name: r.name,
         connected: !!client && !client.closed,
         kicked: this.droppedIds.has(r.playerId),
-        rttMs: -1,
+        rttMs: client ? (client.pings.rtt(performance.now()) ?? -1) : -1,
         snapshotsPerSec: -1,
         snapshotGaps: 0,
         lateInputs: race.statsFor(r.playerId)?.late ?? 0,
@@ -575,13 +619,18 @@ export class GameServer {
       players: [
         ...this.clients
           .filter((x) => x.id !== null)
-          .map((x): LobbyPlayer => ({
-            id: x.id!,
-            name: x.name,
-            inRace: x.inRace,
-            carClass: x.carClass,
-            color: x.color,
-          })),
+          .map((x): LobbyPlayer => {
+            const rtt = x.pings.rtt(performance.now());
+            x.lobbyRtt = rtt;
+            return {
+              id: x.id!,
+              name: x.name,
+              inRace: x.inRace,
+              carClass: x.carClass,
+              color: x.color,
+              ...(rtt !== null ? { rttMs: Math.round(rtt) } : {}),
+            };
+          }),
         ...this.botSeats.map((b): LobbyPlayer => ({
           id: b.id,
           name: b.name,
@@ -633,6 +682,7 @@ export class GameServer {
       recordInputs: this.opts.recordInputs,
       debug: this.opts.debug,
       onTick: this.opts.onTick,
+      latency: (id) => this.latencyOf(id),
       log: (m) => this.log(m),
       onEnd: (r) => this.onRaceEnd(r),
     }).then(

@@ -79,6 +79,7 @@ export class DamageNumbers {
   private readonly mark: Uint8Array;
   private scale = 1;
   private lastMode: "all" | "dealt" | "off" = "all";
+  private hidden = false;
 
   constructor(adt: AdvancedDynamicTexture, scene: Scene, cars: readonly { readonly car: Car; readonly isPlayer: boolean }[]) {
     this.adt = adt;
@@ -141,6 +142,12 @@ export class DamageNumbers {
     this.pool.spawn({ side: input.side, target, lost: input.lost, absorbed: input.absorbed, kind: input.kind, wrecked: input.wrecked });
   }
 
+  /** Hides the numbers while the Tab scoreboard covers them: they keep ageing (and expire) but are not drawn. */
+  setHidden(hidden: boolean): void {
+    this.hidden = hidden;
+    if (hidden) this.hideAll();
+  }
+
   /** Hides and forgets every number (setting off, HUD hidden). */
   hide(): void {
     this.pool.clear();
@@ -170,6 +177,7 @@ export class DamageNumbers {
     if (mode === "dealt" && this.lastMode !== "dealt") this.pool.clearSide("taken");
     this.lastMode = mode;
     const live = this.pool.step(dt);
+    if (this.hidden) return;
     const cam = this.scene.activeCamera;
     if (!cam || live.length === 0) {
       this.hideAll();

@@ -56,6 +56,8 @@ import { NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
 import type { DebugApi, DeployKind, GameContext, InputState, RacerSpec, ResetOptions, Spot } from "../types";
 import { Hud } from "../ui/hud/Hud";
+import { buildScoreboardRows } from "../ui/hud/scoreboardModel";
+import type { ScoreboardRow } from "../ui/hud/scoreboardModel";
 import { loadHudIcons } from "../ui/hud/iconCache";
 import { TouchSlotFeeder } from "../ui/hud/touchSlots";
 import type { HudOptions } from "../ui/hud/Hud";
@@ -1372,6 +1374,50 @@ export class RaceSession implements GameContext {
   /** Who hurt whom this race (the authoritative session only: replicas never fill it). */
   get damage(): DamageLedger {
     return this.ledger;
+  }
+  /**
+   * The standings right now (the racers only, no parked dummies) as the Tab scoreboard shows them: the same code as the
+   * results, so it works on a replica too (the replicated race states carry the lap times and finish times).
+   * `order` = the racer index of each row.
+   */
+  liveStandings(): { standings: Standing[]; order: number[] } {
+    const { standings, order } = this.buildStandings(this.viewCar ?? this.racers[0]!);
+    const n = this.specs.length;
+    const keep: number[] = [];
+    order.forEach((car, row) => {
+      if (car < n) keep.push(row);
+    });
+    return {
+      standings: keep.map((row, i) => ({ ...standings[row]!, position: i + 1 })),
+      order: keep.map((row) => order[row]!),
+    };
+  }
+  /** The server-measured latency code of `racer` (ms >= 0, -1 bot, -2 left, -3 unknown); null offline (no ping column). */
+  liveLatency(racer: number): number | null {
+    return this.replica?.liveLatency ? this.replica.liveLatency(racer) : null;
+  }
+  /** The Tab scoreboard's rows right now (browser overlay; ui/hud/scoreboardModel.ts). */
+  scoreboardRows(): ScoreboardRow[] {
+    const { standings, order } = this.liveStandings();
+    const online = !!this.replica?.liveLatency;
+    if (this.cssColors.length !== this.carColors.length)
+      this.cssColors = this.carColors.map((c) => c.toGammaSpace().toHexString());
+    return buildScoreboardRows({
+      standings,
+      order,
+      totalLaps: this.totalLaps,
+      damage: (r) => this.liveDamage(r),
+      latency: online ? (r) => this.liveLatency(r) ?? -3 : null,
+      youRacer: this.localRacer(),
+      viewRacer: this.viewCar ? this.cars.indexOf(this.viewCar) : -1,
+      colors: this.cssColors,
+      wrecked: (r) => this.cars[r]?.wrecked ?? false,
+    });
+  }
+  private cssColors: string[] = [];
+  /** The scoreboard is open: the nametags and damage numbers hide under it. */
+  setScoreboardOpen(open: boolean): void {
+    this.hud?.setScoreboardOpen(open);
   }
   /** The flash on a hit shield, or the debris burst when it breaks / falls off (presentation; also played on replicas from the events). */
   private shieldFx(car: Car, slot: "front" | "rear", broke: boolean): void {

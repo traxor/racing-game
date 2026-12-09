@@ -12,7 +12,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 8; // 8: damage numbers + stats (event `dmg`, snapshot `stats`, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
+export const PROTOCOL_VERSION = 8; // 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -74,6 +74,8 @@ export type ClientMessage =
   | { type: "input"; inputs: NetInput[] }
   /** t: client clock, ms (echoed in pong). */
   | { type: "ping"; t: number }
+  /** The answer to a server `sping`: echoes its `t` at once (the server measures every client's latency itself). Protocol v8. */
+  | { type: "spong"; t: number }
   | { type: "leave" }
   /** Sandbox/test only: accepted only by a server started with --debug and only from a loopback address; anything
    *  else is a violation. `id` is echoed in the debugResult. `at`: race time to apply it at (the server holds it until
@@ -92,6 +94,8 @@ export interface LobbyPlayer {
   color: [number, number, number];
   /** Set for a server-side AI bot seat (no socket); its difficulty. */
   bot?: BotDifficulty;
+  /** The server-measured round trip in ms (about 1 s old); absent for bots and before the first measurement. Protocol v8. */
+  rttMs?: number;
 }
 
 export interface LobbyInfo {
@@ -368,6 +372,9 @@ export interface NetSnapshot {
   events: NetEvent[];
   /** Live damage board `[dealt, wrecks]` per racer (rounded), with the full race states only (about once a second). Protocol v8. */
   stats?: [number, number][];
+  /** Server-measured round trip per racer in ms (rounded), sent with `stats`: -1 = bot, -2 = left the race, -3 = no fresh
+   *  measurement. Protocol v8. */
+  lat?: number[];
 }
 
 export type ServerMessage =
@@ -388,6 +395,8 @@ export type ServerMessage =
   | { type: "result"; result: RaceResult }
   /** t: echoed client time; tick: server tick when sent (fractional between ticks allowed). */
   | { type: "pong"; t: number; tick: number }
+  /** Server clock `t` (ms), every second to each client in the lobby and in the race; the client answers `spong` at once. Protocol v8. */
+  | { type: "sping"; t: number }
   | { type: "error"; code: ErrorCode; message: string }
   /** Reply to a debug message: ok, or an error text; probe for { do: "probe" }. */
   | { type: "debugResult"; id: number; ok: boolean; error?: string; probe?: ScenarioProbe };

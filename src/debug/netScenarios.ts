@@ -1351,6 +1351,82 @@ const damageNet: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ server-measured latency (protocol v8 sping / spong / lat)
+
+/** Three humans on links of different lag and one AI bot seat race the oval. The server pings every client each second
+ *  (`sping`, answered with `spong`), and the snapshot's `lat` (with the full race states, about once a second) reads each
+ *  human's round trip: about twice the link's one-way lag (+-25%) within 3 s of the race, -1 for the bot seat. A client that
+ *  leaves reads -2 while its car stays on the board. A forged `spong` changes nothing (one is ignored, repeated ones count
+ *  as violations), and a client that never answers reads -3. */
+const latencyNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const slow: LinkOpts = { oneWayMs: 100, jitterMs: 0, stallProb: 0, stallMs: 0 };
+    const mid: LinkOpts = { oneWayMs: 40, jitterMs: 0, stallProb: 0, stallMs: 0 };
+    const a = await rig.connect("Alice", slow);
+    const b = await rig.connect("Bob", mid);
+    const d = await rig.connect("Cara", LAN_LINK);
+    await until(() => a.lobby?.players.length === 3, 3000, "three players");
+    a.send({ type: "setBots", count: 1, difficulty: "easy" });
+    await until(() => aiBots(a).length === 1, 3000, "a bot seat");
+    await startRace(a, [a, b, d], "test-oval", 2);
+    void a.driveWithAutopilot(env);
+    void b.driveWithAutopilot(env);
+    void d.driveWithAutopilot(env);
+    const raceStarted = performance.now();
+    await until(() => a.latLog.length > 0 && a.latLog[a.latLog.length - 1]!.lat.every((v, i) => i === botIndex(a) || v >= 0), 3000, "a measured lat within 3 s");
+    c.check("a measured lat arrived within 3 s of the race start", performance.now() - raceStarted < 3500, `${Math.round(performance.now() - raceStarted)} ms`);
+    await sleep(1500);
+    const lat = a.latLog[a.latLog.length - 1]!.lat;
+    const [ia, ib, ic] = [a.myIndex, b.myIndex, d.myIndex];
+    const near = (v: number, oneWay: number): boolean => v >= 2 * oneWay * 0.75 && v <= 2 * oneWay * 1.25 + 8;
+    c.check("lat has one entry per racer", lat.length === a.raceStart!.racers.length, `${lat.length}`);
+    c.check("Alice (100 ms one way) reads about 200 ms", near(lat[ia]!, 100), `${lat[ia]}`);
+    c.check("Bob (40 ms one way) reads about 80 ms", near(lat[ib]!, 40), `${lat[ib]}`);
+    c.check("Cara (LAN link) reads a small number", lat[ic]! >= 0 && lat[ic]! <= 60, `${lat[ic]}`);
+    c.check("values are whole milliseconds", lat.every((v) => Number.isInteger(v)), JSON.stringify(lat));
+    c.check("the bot seat reads -1", lat[botIndex(a)] === -1, JSON.stringify(lat));
+    c.check("every client sees the same list", JSON.stringify(b.latLog[b.latLog.length - 1]!.lat) === JSON.stringify(d.latLog[d.latLog.length - 1]!.lat), "B and C");
+    const log = a.latLog;
+    const gaps = log.slice(1).map((x, i) => (x.at - log[i]!.at) / 1000);
+    c.check("lat arrives at most once a second", gaps.length > 0 && gaps.every((g) => g > 0.8 && g < 1.3), gaps.map((g) => g.toFixed(2)).join(","));
+    c.check("lat only comes with the stats (the full race states)", log.every((x) => a.statsLog.some((y) => y.tick === x.tick)), `${log.length} lat, ${a.statsLog.length} stats`);
+
+    // a forged spong: ignored (one), then violations (repeated); the latency is untouched
+    const v0 = rig.server.game.violationCount;
+    d.send({ type: "spong", t: 123456.5 });
+    await sleep(150);
+    c.check("a single forged spong is ignored (no violation)", rig.server.game.violationCount === v0, `${rig.server.game.violationCount - v0} violations`);
+    for (let k = 0; k < 5; k++) d.send({ type: "spong", t: 5000 + k });
+    await sleep(300);
+    c.check("repeated forged spongs count as violations", rig.server.game.violationCount > v0, `${rig.server.game.violationCount - v0} violations`);
+    c.check("and the forger is not kicked for a few", d.closeCode === null, `close ${d.closeCode}`);
+    await sleep(1200);
+    const after = a.latLog[a.latLog.length - 1]!.lat;
+    c.check("the forged echoes did not change anyone's latency", near(after[ia]!, 100) && near(after[ib]!, 40) && after[ic]! <= 60, JSON.stringify(after));
+
+    // a client that never answers reads -3 once its last sample is 5 s old
+    b.silence(8);
+    await until(() => (a.latLog[a.latLog.length - 1]?.lat[ib] ?? 0) === -3, 9000, "Bob unknown");
+    c.check("a client with no fresh measurement reads -3", a.latLog[a.latLog.length - 1]!.lat[ib] === -3, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    await until(() => (a.latLog[a.latLog.length - 1]?.lat[ib] ?? -3) >= 0, 9000, "Bob measured again");
+    c.check("... and recovers after it answers again", (a.latLog[a.latLog.length - 1]?.lat[ib] ?? -3) >= 0, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+
+    // Cara leaves mid-race: -2, her car stays on the board
+    d.leave();
+    await until(() => (a.latLog[a.latLog.length - 1]?.lat[ic] ?? 0) === -2, 5000, "Cara left");
+    const board = rig.server.game.currentRace!.session.liveStandings();
+    c.check("a client who left reads -2", a.latLog[a.latLog.length - 1]!.lat[ic] === -2, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    c.check("... and her car is still on the board", board.standings.some((x) => x.name === "Cara") && board.standings.length === 4, board.standings.map((x) => x.name).join(","));
+    c.check("the bot is still -1 and the others still measured", a.latLog[a.latLog.length - 1]!.lat[botIndex(a)] === -1 && a.latLog[a.latLog.length - 1]!.lat[ia]! >= 0, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    rig.server.game.abortRace();
+  });
+};
+
+/** The racer index of the bot seat in the race `cl` started. */
+function botIndex(cl: BotClient): number {
+  return cl.raceStart?.racers.find((r) => r.bot)?.index ?? -1;
+}
+
 /** The event loop stays responsive while the server builds a race (a slow host must still answer pings): the largest
  *  gap between 10 ms timer callbacks during ServerRace.create, sliced vs the old synchronous build. */
 const buildResponsive: ScenarioFn = async (env, c) => {
@@ -1414,6 +1490,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   botRace,
   iceHoles,
   damageNet,
+  latencyNet,
   buildResponsive,
 };
 
