@@ -564,6 +564,8 @@ html[data-form-factor="phone"] .panel--results { width: min(62em, 100%); max-hei
 html[data-form-factor="phone"] .panel--results > .dialog-title { grid-column: 1; grid-row: 1; text-align: left; margin-bottom: 0.3em; }
 html[data-form-factor="phone"] .panel--results > .result-hero { grid-column: 1; grid-row: 2; flex-direction: column; align-items: flex-start; gap: 0.3em; align-self: start; margin-bottom: 0; }
 html[data-form-factor="phone"] .result-pos { font-size: 3em; }
+.result-pos.result-pos--name { font-size: 2.4em; max-width: 9em; overflow-wrap: anywhere; }
+html[data-form-factor="phone"] .result-pos.result-pos--name { font-size: 1.8em; }
 html[data-form-factor="phone"] .result-time-value { font-size: 1.5em; }
 html[data-form-factor="phone"] .panel--results > .results-tables { grid-column: 2; grid-row: 1 / span 3; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 html[data-form-factor="phone"] .panel--results > .row-actions { grid-column: 1; grid-row: 3; flex-direction: column; align-items: stretch; gap: 0.5em; }

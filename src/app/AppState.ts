@@ -29,6 +29,8 @@ export interface RaceSetup {
   color?: [number, number, number];
   /** Single player: the AI opponents (the `?racers=N` debug flag wins over it). */
   bots?: { count: number; difficulty: BotDifficulty };
+  /** Multiplayer: this client only watches the race (a late joiner's "Spectate race"; no own racer). */
+  spectator?: boolean;
 }
 
 export type AppState =
@@ -105,6 +107,9 @@ export interface RaceResult {
   myStats?: RacerDamageStats;
   /** Standings index of the racer who dealt the most damage (ties: the higher position); absent if nobody dealt any. */
   mostDamage?: number;
+  /** Online: the result of a race this client only watched (a late joiner's `spectate`): no `isPlayer` row, position
+   *  0, no lap times, no `myStats`; `totalTime` is the winner's. The results screen shows the winner instead. */
+  spectator?: boolean;
 }
 
 export interface UserSettings {

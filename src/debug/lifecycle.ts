@@ -9,6 +9,8 @@ import { TUNING } from "../config/tuning";
 import { ALL_MAPS, DEFAULT_MAP_ID } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { Track } from "../track/Track";
+import type { NetRacer, NetSnapshot } from "../net/protocol";
+import type { RacerSpec } from "../types";
 
 export interface LifecycleResult {
   ok: boolean;
@@ -216,11 +218,160 @@ async function viewSwapLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, ou
   );
 }
 
+/**
+ * A late joiner's replica (online, no own racer: ReplicaSource.myIndex -1, RaceSession.pureSpectator): a headless
+ * authoritative session races (one external racer on the autopilot, three bots) and its snapshots feed a replica built
+ * 5 s into the race from a 2 s buffer, as a spectator who loaded meanwhile gets them. The replica spectates from the
+ * first update (the leader), has no own car and no "you" standings row, positions and laps match the server from the
+ * first frame, cycling works, it keeps a view to the end, and it disposes without leaving anything behind. The server's
+ * spectator result has no own row.
+ */
+export async function spectatorReplicaLifecycle(
+  engine: NullEngine,
+  wasmBinary: ArrayBuffer,
+  out: LifecycleResult,
+): Promise<void> {
+  const map = ALL_MAPS.find((m) => m.id === "test-oval") ?? ALL_MAPS[0]!;
+  const baseScenes = engine.scenes.length;
+  const problems: string[] = [];
+  const specs: RacerSpec[] = [
+    { name: "Own", control: "external", carClass: "striker", color: [0.6, 0.1, 0.1] },
+    { name: "Bot A", control: "ai", carClass: "wasp", color: [0.1, 0.6, 0.1], ai: { difficulty: "hard" } },
+    { name: "Bot B", control: "ai", carClass: "bulwark", color: [0.1, 0.1, 0.6], ai: { difficulty: "medium" } },
+    { name: "Bot C", control: "ai", carClass: "lance", color: [0.6, 0.6, 0.1], ai: { difficulty: "expert" } },
+  ];
+  const server = await RaceSession.create({
+    engine,
+    map,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary,
+    dummies: false,
+    laps: 1,
+    racers: specs,
+  });
+  server.debug.setRacerAutopilot(0, true, 150);
+  const snaps: NetSnapshot[] = [];
+  const step = (ticks: number): void => {
+    for (let k = 0; k < ticks && !server.debug.raceResult(); k++) {
+      server.stepTick();
+      if (server.currentTick % 2 !== 0) continue;
+      const w = server.captureNet();
+      snaps.push({
+        type: "snapshot",
+        tick: w.tick,
+        ack: { lastInputTick: -1, late: 0 },
+        clock: w.clock,
+        cars: w.cars,
+        racers: w.racers,
+        race: w.raceStates,
+        pickups: w.pickups,
+        repairs: w.repairs,
+        projectiles: w.projectiles,
+        hazards: w.hazards,
+        holes: w.holes,
+        events: w.events,
+      });
+      while (snaps.length > 0 && snaps[0]!.tick < w.tick - 120) snaps.shift();
+    }
+  };
+  step(300); // the race runs 5 s before the spectator's replica is up
+  const racers: NetRacer[] = specs.map((s, i) => ({
+    index: i,
+    playerId: i + 1,
+    name: s.name,
+    color: s.color!,
+    carClass: s.carClass!,
+    ...(s.control === "ai" ? { bot: s.ai!.difficulty } : {}),
+  }));
+  const replica = await RaceSession.create({
+    engine,
+    map,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary,
+    replica: {
+      racers,
+      myIndex: -1,
+      mapId: map.id,
+      laps: 1,
+      serverTick: () => (snaps[snaps.length - 1]?.tick ?? 0) + 6,
+      snapshots: () => snaps,
+      interpDelayTicks: () => 6,
+    },
+  });
+  const plugin = replica.scene.getPhysicsEngine()?.getPhysicsPlugin() as unknown as HavokPluginInternals | undefined;
+  const dt = 1 / 60;
+  replica.updateReplica(dt);
+  replica.updateSpectate(dt);
+  const leader = server.debug.snapshot().racers.findIndex((r) => r.position === 1);
+  if (!replica.pureSpectator || replica.ownCar !== null) problems.push("not a pure spectator / has an own car");
+  if (!replica.spectating || replica.spectateTarget !== leader)
+    problems.push(`first update: spectating ${replica.spectating}, target ${replica.spectateTarget}, leader ${leader}`);
+  if (replica.viewCar !== replica.racers[leader]) problems.push("the view is not on the leader");
+  const posServer = server.debug.snapshot().racers.map((r) => r.position).join();
+  const posReplica = replica.debug.snapshot().racers.map((r) => r.position).join();
+  const lapServer = server.debug.snapshot().racers.map((r) => r.lap).join();
+  const lapReplica = replica.debug.snapshot().racers.map((r) => r.lap).join();
+  // the replica shows the newest snapshot here (render tick = newest); the server may be a tick past it
+  if (posServer !== posReplica || lapServer !== lapReplica)
+    problems.push(`first frame: positions ${posReplica} vs ${posServer}, laps ${lapReplica} vs ${lapServer}`);
+  if (replica.liveStandings().standings.some((s) => s.isPlayer)) problems.push("a 'you' row in the live standings");
+  for (let i = 0; i < 20; i++) {
+    step(2);
+    replica.updateReplica(dt * 2);
+    replica.updateSpectate(dt * 2);
+  }
+  const before = replica.spectateTarget;
+  if (!replica.spectateCycle(1) || replica.spectateTarget === before) problems.push("cycling did nothing");
+  if (replica.setSpectate(false) !== true || !replica.spectating) problems.push("spectating could be turned off");
+  let frames = 0;
+  while (!server.debug.raceResult() && frames < 20000) {
+    step(2);
+    replica.updateReplica(dt * 2);
+    replica.updateSpectate(dt * 2);
+    frames++;
+    if (replica.viewCar === null) {
+      problems.push(`view lost at frame ${frames}`);
+      break;
+    }
+  }
+  if (!server.debug.raceResult()) problems.push("the server race did not finish");
+  // the last snapshots (the finish) reach the replica
+  for (let i = 0; i < 10; i++) {
+    replica.updateReplica(dt * 2);
+    replica.updateSpectate(dt * 2);
+  }
+  if (replica.debug.snapshot().phase !== "finished") problems.push(`replica clock ${replica.debug.snapshot().phase} after the finish`);
+  if (!replica.spectating || replica.viewCar === null) problems.push("the view did not stay up to the end");
+  const res = server.spectatorResult();
+  if (!res || !res.spectator || res.position !== 0 || res.standings.some((s) => s.isPlayer) || res.standings.length !== 4)
+    problems.push(`spectator result: ${JSON.stringify(res)?.slice(0, 160)}`);
+  const own = server.resultFor(0);
+  if (!own || own.standings.filter((s) => s.isPlayer).length !== 1) problems.push("the racer's result lost its own row");
+  replica.dispose();
+  server.dispose();
+  if (
+    engine.scenes.length !== baseScenes ||
+    (plugin?._bodies.size ?? 0) !== 0 ||
+    (plugin?._shapes.size ?? 0) !== 0 ||
+    !replica.scene.isDisposed ||
+    replica.scene.onBeforeRenderObservable.hasObservers()
+  )
+    problems.push("the spectator replica leaked");
+  const ok = problems.length === 0;
+  if (!ok) out.ok = false;
+  out.lines.push(
+    `${ok ? "PASS" : "FAIL"}  lifecycle spectator replica ${map.id} (${frames} frames)${ok ? "" : `: ${problems.slice(0, 6).join(" | ")}`}`,
+  );
+}
+
 export async function checkLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer): Promise<LifecycleResult> {
   const out: LifecycleResult = { ok: true, lines: [] };
   await trackLifecycle(engine, wasmBinary, out);
   await sessionLifecycle(engine, wasmBinary, out);
   await barrierLifecycle(engine, wasmBinary, out);
   await viewSwapLifecycle(engine, wasmBinary, out);
+  await spectatorReplicaLifecycle(engine, wasmBinary, out);
   return out;
 }

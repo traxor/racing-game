@@ -2018,6 +2018,214 @@ const giveHost: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ late joiners watch (protocol spectate)
+
+/**
+ * spectateLate: a player who joins during a race watches it (`spectate`): it gets the race's start data with
+ * `spectate: true` and at once a full snapshot of the current state, then the stream; it is no racer (not in the
+ * racers or the standings, its ready / input ignored, no `dmg` events), does not delay the finish or the lobby return,
+ * and gets a spectator result while the racers' results are as always. Stopping and asking again works, a second
+ * spectator leaving drops out of the stream. Refused: no race running (noRace), a racer of the race (badMessage +
+ * violation); malformed messages are violations; rate limited.
+ */
+const spectateLate: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const e = await rig.connect("Early", LAN_LINK);
+
+    /** Sends `msg` from `x` and waits for its next error code (null when none came within 1.5 s). */
+    const refusal = async (x: BotClient, msg: Raw): Promise<string | null> => {
+      const n = x.errors.length;
+      x.send(msg);
+      try {
+        await until(() => x.errors.length > n, 1500, "error");
+      } catch {
+        return null;
+      }
+      return x.errors[n]!;
+    };
+
+    // no race yet: refused, not a violation
+    const v0 = game.violationCount;
+    const eIdle = await refusal(e, { type: "spectate", on: true });
+    c.check(
+      "spectate with no race running is refused (noRace, no violation)",
+      eIdle === "noRace" && game.violationCount === v0 && !e.raceStart,
+      `error ${eIdle}, +${game.violationCount - v0} violations`,
+    );
+    // malformed: a violation each
+    e.send({ type: "spectate" });
+    e.send({ type: "spectate", on: "yes" });
+    await sleep(300);
+    c.check("malformed spectate is a violation", game.violationCount === v0 + 2, `+${game.violationCount - v0}`);
+
+    a.send({ type: "setBots", count: 1, difficulty: "easy" });
+    await until(() => aiBots(a).length === 1, 3000, "one bot");
+    await startRace(a, [a, e], "test-oval", 2);
+    void a.driveWithAutopilot(env);
+    void e.driveWithAutopilot(env, 80);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 3, 30000, "3 s of racing");
+    const race = game.currentRace!;
+
+    // a racer cannot watch its own race
+    await sleep(1100); // e's spectate rate-limit window
+    const v1 = game.violationCount;
+    const eRacer = await refusal(e, { type: "spectate", on: true });
+    c.check(
+      "a racer's spectate is refused (badMessage, violation)",
+      eRacer === "badMessage" && game.violationCount === v1 + 1 && race.spectatorCount === 0 && !e.spectating,
+      `error ${eRacer}, +${game.violationCount - v1} violations, ${race.spectatorCount} spectators`,
+    );
+
+    // the late joiner
+    const s = await rig.connect("Sam", LAN_LINK);
+    await until(() => s.lobby?.players.some((p) => p.id === s.playerId) ?? false, 3000, "Sam in the lobby");
+    const meRow = s.lobby!.players.find((p) => p.id === s.playerId)!;
+    c.check("the late joiner waits for the next race (inRace false)", !meRow.inRace && s.lobby!.phase === "race", `inRace ${meRow.inRace}`);
+    const tickAsked = race.session.currentTick;
+    s.send({ type: "spectate", on: true });
+    await until(() => !!s.raceStart && !!s.firstSnap, 3000, "spectator raceStart + snapshot");
+    const rs = s.raceStart!;
+    const first = s.firstSnap!;
+    c.check(
+      "it gets the race's start data (spectate, map, laps, racers, grid seed, the current tick)",
+      rs.spectate === true &&
+        rs.mapId === "test-oval" &&
+        rs.laps === 2 &&
+        JSON.stringify(rs.racers) === JSON.stringify(a.raceStart!.racers) &&
+        rs.gridSeed === a.raceStart!.gridSeed &&
+        rs.startTick >= tickAsked &&
+        s.myIndex === -1,
+      `spectate ${rs.spectate}, ${rs.mapId} x${rs.laps}, ${rs.racers.length} racers, tick ${rs.startTick} (asked at ${tickAsked})`,
+    );
+    c.check(
+      "its first snapshot is the full current state (every race state, stats, latency; no events)",
+      !!first.race &&
+        first.race.length === 3 &&
+        first.race.every((r) => r !== null) &&
+        first.stats?.length === 3 &&
+        first.lat?.length === 3 &&
+        first.events.length === 0 &&
+        first.clock.phase === "racing" &&
+        first.clock.raceTime >= 3 &&
+        first.ack.lastInputTick === -1,
+      `race ${first.race?.filter((r) => r !== null).length}, stats ${first.stats?.length}, lat ${first.lat?.length}, events ${first.events.length}, t ${fmt(first.clock.raceTime)}`,
+    );
+    await until(() => a.lobby?.players.find((p) => p.id === s.playerId)?.spectating === true, 3000, "lobby shows Watching");
+    c.check(
+      "it is no racer: the race has 3 racers, the lobby row says spectating",
+      race.racers.length === 3 && race.spectatorCount === 1 && race.isSpectator(s.playerId) && !race.racers.some((r) => r.playerId === s.playerId),
+      `${race.racers.length} racers, ${race.spectatorCount} spectators`,
+    );
+
+    // its ready and input are ignored
+    const v2 = game.violationCount;
+    s.send({ type: "ready" });
+    s.setHeldInput({ throttle: 1, steer: 0.5 });
+    s.startHeldDriving();
+    const n0 = s.snapCount;
+    await sleep(1500);
+    s.stop();
+    c.check(
+      "its ready / input are ignored (no violation, ack stays -1, no input stats) and the stream runs (~30/s)",
+      game.violationCount === v2 &&
+        s.lastSnap!.ack.lastInputTick === -1 &&
+        race.statsFor(s.playerId) === null &&
+        s.sentTicks > 0 &&
+        s.snapCount - n0 >= 35,
+      `+${game.violationCount - v2} violations, ack ${s.lastSnap!.ack.lastInputTick}, sent ${s.sentTicks}, ${s.snapCount - n0} snapshots in 1.5 s`,
+    );
+    c.check(
+      "the spectator's snapshots carry the same cars as a racer's",
+      s.lastSnap!.cars.length === 3 && s.lastSnap!.racers.length === 3,
+      `${s.lastSnap!.cars.length} cars`,
+    );
+
+    // a second spectator leaves: dropped from the stream
+    const l = await rig.connect("Lee", LAN_LINK);
+    l.send({ type: "spectate", on: true });
+    await until(() => !!l.raceStart && l.snapCount > 0, 3000, "Lee watching");
+    const two = race.spectatorCount;
+    l.leave();
+    await until(() => race.spectatorCount === 1, 3000, "Lee dropped");
+    c.check("a spectator that leaves is dropped from the stream", two === 2 && race.spectatorCount === 1, `${two} -> ${race.spectatorCount}`);
+
+    // stop watching, then watch again
+    s.send({ type: "spectate", on: false });
+    await until(() => !race.isSpectator(s.playerId), 3000, "Sam stopped");
+    await sleep(300);
+    const nStop = s.snapCount;
+    await sleep(800);
+    const quiet = s.snapCount === nStop;
+    await until(() => a.lobby?.players.find((p) => p.id === s.playerId)?.spectating !== true, 3000, "lobby row back");
+    await sleep(1100); // rate-limit window
+    const startsBefore = s.raceStart;
+    s.raceStart = null;
+    s.send({ type: "spectate", on: true });
+    await until(() => !!s.raceStart, 3000, "watching again");
+    const rsAgain = s.raceStart as BotClient["raceStart"]; // set by the handler meanwhile
+    const nAgain = s.snapCount;
+    await sleep(500);
+    c.check(
+      "stopping ends the stream; asking again restarts it",
+      quiet && rsAgain?.spectate === true && s.snapCount > nAgain && startsBefore !== null,
+      `quiet ${quiet}, again ${rsAgain?.spectate}, +${s.snapCount - nAgain} snapshots`,
+    );
+
+    // rate limit: a burst is cut off (watching again while watching is a no-op)
+    await sleep(1100);
+    const v3 = game.violationCount;
+    for (let i = 0; i < 5; i++) s.send({ type: "spectate", on: true });
+    await sleep(400);
+    c.check(
+      "spectate is rate limited; a repeat while watching changes nothing",
+      game.violationCount - v3 === 3 && race.spectatorCount === 1,
+      `+${game.violationCount - v3} violations for 5, ${race.spectatorCount} spectators`,
+    );
+
+    // the finish: the racers decide it, the spectator gets its own result
+    await until(() => !!a.result && !!e.result && !!s.result, 240000, "results");
+    const fa = a.lastSnap!.racers[a.myIndex]!.finishTime ?? NaN;
+    const fe = a.lastSnap!.racers[e.myIndex]!.finishTime ?? NaN;
+    c.range("the race ends at the last human's finish (spectator waited for nobody)", a.lastSnap!.clock.raceTime - Math.max(fa, fe), -0.05, 0.05, " s");
+    const ra = a.result!;
+    const sr = s.result!;
+    c.check(
+      "the racers' results are as always (own row, place, laps)",
+      ra.standings.filter((x) => x.isPlayer).length === 1 &&
+        ra.standings.find((x) => x.isPlayer)!.name === "Alice" &&
+        !ra.spectator &&
+        ra.lapTimes.length === 2 &&
+        e.result!.standings.find((x) => x.isPlayer)?.name === "Early" &&
+        ra.standings.length === 3 &&
+        !ra.standings.some((x) => x.name === "Sam"),
+      `Alice P${ra.position}, rows ${ra.standings.map((x) => x.name).join(",")}`,
+    );
+    c.check(
+      "the spectator's result: same standings, no own row, position 0, no laps or own stats",
+      sr.spectator === true &&
+        sr.position === 0 &&
+        sr.lapTimes.length === 0 &&
+        sr.myStats === undefined &&
+        !sr.standings.some((x) => x.isPlayer) &&
+        JSON.stringify(sr.standings.map((x) => [x.name, x.position, x.totalTime])) ===
+          JSON.stringify(ra.standings.map((x) => [x.name, x.position, x.totalTime])),
+      `spectator ${sr.spectator}, P${sr.position}, rows ${sr.standings.map((x) => `${x.position}.${x.name}`).join(",")}`,
+    );
+    const tResult = performance.now();
+    await until(() => !game.currentRace && game.phase === "lobby", 5000, "lobby again");
+    c.range("the lobby comes back as without a spectator (s after the result)", (performance.now() - tResult) / 1000, 0, 3);
+    c.check("the server sent no dmg events to the spectator", s.dmgSnaps.length === 0, `${s.dmgSnaps.length} snapshots with dmg`);
+    await until(() => s.lobby?.phase === "lobby", 3000, "Sam's lobby");
+    const after = s.lobby!.players.find((p) => p.id === s.playerId)!;
+    c.check("after the race the late joiner is in the next race, not watching", after.inRace && after.spectating !== true, `inRace ${after.inRace}`);
+    await sleep(1100);
+    const eAfter = await refusal(s, { type: "spectate", on: true });
+    c.check("spectate after the race is refused (noRace)", eAfter === "noRace", `error ${eAfter}`);
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   authoritativeReplay,
   lossyLink,
@@ -2039,6 +2247,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   allIdle,
   slowDriver,
   pingTimeout,
+  spectateLate,
 };
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */

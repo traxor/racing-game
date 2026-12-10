@@ -180,6 +180,8 @@ export class TouchControls {
   /** Called when a spectate arrow is pressed (1 next, -1 previous): the App cycles the watched car. */
   onSpectate: ((dir: 1 | -1) => void) | null = null;
   private spectating = false;
+  /** setWatchOnly: no driving controls at all (a pure spectator). */
+  private watchOnly = false;
   /** Called once when the first-race coach was shown and then hidden (App stores `coachSeen`). */
   onCoachSeen: (() => void) | null = null;
   private readonly resetLatch = new PressLatch();
@@ -385,6 +387,19 @@ export class TouchControls {
     this.setControlHidden("specPrev", !on);
   }
 
+  /**
+   * Watching only (an online spectator with no car of its own): the stick, the BRAKE pedal and DRIFT hide too, so only
+   * the spectate arrows, pause and the scoreboard button are left. Off restores the scheme's controls.
+   */
+  setWatchOnly(on: boolean): void {
+    if (on === this.watchOnly) return;
+    this.watchOnly = on;
+    this.zone.hidden = on;
+    this.stickEl.hidden = on;
+    if (on) this.releaseControl("stick");
+    this.applyOptions();
+  }
+
   setResetVisible(v: boolean): void {
     const b = this.buttons.reset!;
     if (b.hidden === !v) return;
@@ -560,8 +575,8 @@ export class TouchControls {
     const separate = pedals && this.opts.pedalDrift === "button";
     this.root.classList.toggle("tc-pedals", pedals);
     this.root.classList.toggle("tc-pd-button", separate);
-    this.setControlHidden("pedal", !pedals);
-    this.setControlHidden("drift", pedals && !separate);
+    this.setControlHidden("pedal", !pedals || this.watchOnly);
+    this.setControlHidden("drift", (pedals && !separate) || this.watchOnly);
     const key = `${this.opts.scheme}/${this.opts.pedalDrift}`;
     if (key !== this.legendKey) {
       this.legendKey = key;

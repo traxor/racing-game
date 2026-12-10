@@ -205,6 +205,10 @@ export interface RaceSessionOptions {
 /** Every racer's input during the countdown: both pedals (the vehicle's hold state). Shared, never mutated. */
 const COUNTDOWN_HOLD_INPUT: Readonly<InputState> = Object.freeze({ ...NEUTRAL_INPUT, throttle: 1, brake: 1 });
 
+/** Replica: in the first batch of snapshots applied, only the events of the last this many ticks play (a spectator
+ *  who joined a running race has seconds of them buffered). */
+const CATCH_UP_EVENT_TICKS = 12;
+
 /** The authoritative world state for a network snapshot (src/net/protocol.ts); the server adds ack/race/type. */
 export type NetWorld = Omit<NetSnapshot, "type" | "ack" | "race"> & { raceStates: RaceCarState[] };
 
@@ -393,6 +397,12 @@ export class RaceSession implements GameContext {
   botInputs = 0;
   private readonly withDummies: boolean;
   private readonly viewRacer: number | null;
+  /**
+   * Online client with no own racer (a late joiner watching the race, `ReplicaSource.myIndex` -1): `ownCar` stays null,
+   * spectator mode is on from the first frame (first target: the leader), and when nobody is left racing the view
+   * stays on the last car watched until the result.
+   */
+  readonly pureSpectator: boolean;
   /** Net: events since the last captureNet(), weapon ids, the inputs the last tick ran with. */
   private netEvents: NetEvent[] = [];
   private readonly shieldTmp: ShieldEvent[] = [];
@@ -518,7 +528,9 @@ export class RaceSession implements GameContext {
         ? new IdleEstimate({ ...opts.idleWarn }, TUNING.race.idle, TUNING.sim.fixedDt)
         : null;
     this.withDummies = opts.replica ? false : (opts.dummies ?? true);
-    this.viewRacer = opts.replica ? opts.replica.myIndex : (opts.viewRacer ?? null);
+    this.pureSpectator = !!opts.replica && opts.replica.myIndex < 0;
+    this.viewRacer = opts.replica ? (this.pureSpectator ? null : opts.replica.myIndex) : (opts.viewRacer ?? null);
+    if (this.pureSpectator) this.spectator.holdLast = true;
     this.laps = opts.replica?.laps ?? opts.laps ?? opts.map.defaultLaps;
     this.totalLaps = this.laps;
     this.scene = new Scene(opts.engine);
@@ -712,7 +724,7 @@ export class RaceSession implements GameContext {
     if (!this.headless) {
       const local = this.specs.findIndex((sp) => sp.control === "local");
       this.viewCar = this.racers[this.viewRacer ?? (local >= 0 ? local : 0)] ?? this.racers[0]!;
-      this.ownCar = this.viewCar;
+      this.ownCar = this.pureSpectator ? null : this.viewCar; // a pure spectator has no car of its own
       if (local >= 0) this.input = new Input();
       this.chase = new CarCamera(scene, this.viewCar, g);
       if (this.iceHoles) this.chase.groundAt = (x, z, y) => track.heightAt(x, z, y);
@@ -1574,7 +1586,8 @@ export class RaceSession implements GameContext {
    * `order` = the racer index of each row.
    */
   liveStandings(): { standings: Standing[]; order: number[] } {
-    const { standings, order } = this.buildStandings(this.ownCar ?? this.racers[0]!);
+    // a pure spectator (online, no own racer) has no "you" row
+    const { standings, order } = this.buildStandings(this.pureSpectator ? null : (this.ownCar ?? this.racers[0]!));
     const n = this.specs.length;
     const keep: number[] = [];
     order.forEach((car, row) => {
@@ -1651,6 +1664,8 @@ export class RaceSession implements GameContext {
    */
   setViewCar(racer: number | null): boolean {
     if (this.disposed) return false;
+    // null = back to the own car; a pure spectator has none: the view stays where it is
+    if (racer === null && this.pureSpectator) return false;
     const car = racer === null ? this.ownCar : (this.racers[racer] ?? null);
     if (racer !== null && !car) return false;
     if (car === this.viewCar) return true;
@@ -1672,7 +1687,7 @@ export class RaceSession implements GameContext {
   /** Spectator mode is on: the own racer is done and the view follows another car (or the own car again once nobody is
    *  left). Own-only HUD parts hide, the client sends neutral input, Look back is ignored. */
   get spectating(): boolean {
-    return this.spectator.active;
+    return this.spectator.active || this.pureSpectator;
   }
   /** The racer being spectated (null: not spectating, or back on the own car because nobody is left). */
   get spectateTarget(): number | null {
@@ -1688,6 +1703,7 @@ export class RaceSession implements GameContext {
   setSpectate(on: boolean | "auto"): boolean {
     if (this.disposed) return false;
     if (on === false) {
+      if (this.pureSpectator) return this.spectating; // nothing else to watch: always on
       this.spectateMode = "off";
       this.stopSpectating();
       return false;
@@ -1715,6 +1731,16 @@ export class RaceSession implements GameContext {
    */
   updateSpectate(dt: number): void {
     if (this.disposed) return;
+    if (this.pureSpectator) {
+      // no own racer: always watching; starts at once (the leader), holds the last car once nobody is left, and keeps
+      // that view to the end (there is no own car to return to)
+      if (this.clock.phase === "finished" || this.result) return;
+      const racers = this.spectateRacers();
+      if (!this.spectator.active) {
+        if (this.spectator.start(racers, -1)) this.spectateSwitched();
+      } else if (this.spectator.step(dt, racers, -1)) this.spectateSwitched();
+      return;
+    }
     if (this.clock.phase === "finished" || this.result) {
       this.stopSpectating();
       return;
@@ -1766,7 +1792,7 @@ export class RaceSession implements GameContext {
     if (!est || !src || this.disposed) return;
     est.ingest(src.snapshots(), src.myIndex);
     const now = Math.max(Math.floor(src.serverTick()), est.lastSentTick);
-    this.idleWarn = this.spectator.active ? null : est.warning(now);
+    this.idleWarn = this.spectating ? null : est.warning(now);
   }
 
   /** The idle warning to show now ("DRIVE / PASS A CHECKPOINT OR YOU WILL BE RETIRED IN n"), or null. Online only. */
@@ -1801,6 +1827,7 @@ export class RaceSession implements GameContext {
   /** The own racer's index for spectating: the own car (local / replica racer), else the view racer option, else 0
    *  (headless, where the result is also built for racer 0). */
   private spectateOwn(): number {
+    if (this.pureSpectator) return -1;
     if (this.ownCar) return this.racers.indexOf(this.ownCar);
     const local = this.localRacer();
     return local >= 0 ? local : (this.viewRacer ?? 0);
@@ -2295,9 +2322,10 @@ export class RaceSession implements GameContext {
 
   /**
    * The standings from `ref`'s point of view (its row has isPlayer): finished cars by finish time, then the rest by
-   * progress, with the damage stats. `order` = the car index of each row (the ledger's key).
+   * progress, with the damage stats. `order` = the car index of each row (the ledger's key). `ref` null: no row has
+   * isPlayer (a spectator's result).
    */
-  private buildStandings(ref: Car): { standings: Standing[]; order: number[] } {
+  private buildStandings(ref: Car | null): { standings: Standing[]; order: number[] } {
     const rm = this.raceManager;
     const entries = this.cars.map((car, i) => {
       const laps = rm.lapTimes(car);
@@ -2327,7 +2355,10 @@ export class RaceSession implements GameContext {
       const st = roundedStats(this.ledger.stats(e.index));
       return {
         name: e.name,
-        isPlayer: e.car === ref && (this.specs[this.racers.indexOf(ref)]?.control === "local" || this.ownCar === null),
+        isPlayer:
+          ref !== null &&
+          e.car === ref &&
+          (this.specs[this.racers.indexOf(ref)]?.control === "local" || this.ownCar === null),
         position: i + 1,
         finished,
         totalTime: e.finishTime,
@@ -2380,6 +2411,7 @@ export class RaceSession implements GameContext {
     const tc = sharedTouchControls();
     if (!tc || !this.hud) return;
     tc.setSpectating(!!hs.spectating); // the two arrow buttons replace ROOF / REAR / BACK
+    tc.setWatchOnly(this.pureSpectator); // no car of its own: no stick, pedal or DRIFT either
     const want = hs.inputDevice === "pad" ? "desktop" : "touch";
     if (this.hud.layout !== want) this.hud.setLayout(want);
     if (want !== "touch") return;
@@ -2469,7 +2501,7 @@ export class RaceSession implements GameContext {
     // own car is done (finished, retired, spectating)
     const own = this.ownCar ?? view;
     const ownIdx = this.racers.indexOf(own);
-    const spect = this.spectator.active;
+    const spect = this.spectating; // a pure spectator (no own racer) always is
     const ownRacing =
       own.role === "racer" && clock.phase === "racing" && !rm.finished(own) && !this.racerRetired(ownIdx) && !spect;
     // the own car crossed the line while others still race: its FINISH banner until spectating takes over
@@ -2516,8 +2548,9 @@ export class RaceSession implements GameContext {
       h.missedCheckpoint = false;
       h.wrongWay = false;
       h.boundaryGlow = 0;
-      const target = this.spectator.target;
-      if (target !== null && view !== own) {
+      // a pure spectator's banner names whatever it watches (also the last car, held once nobody is left)
+      const target = this.pureSpectator ? this.racers.indexOf(view) : this.spectator.target;
+      if (target !== null && target >= 0 && (this.pureSpectator || view !== own)) {
         const b = this.spectateBanner;
         b.name = this.specs[target]?.name ?? "";
         b.position = h.position;
@@ -2659,6 +2692,25 @@ export class RaceSession implements GameContext {
     const car = this.racers[racer];
     if (!this.result || !car) return null;
     return this.buildResult(car);
+  }
+  /**
+   * The finished race's result for a spectator (a late joiner who only watched; null before the result is ready): the
+   * same standings with no `isPlayer` row, position 0, no lap times or own stats, the winner's time as `totalTime`.
+   */
+  spectatorResult(): RaceResult | null {
+    if (!this.result) return null;
+    const { standings, order } = this.buildStandings(null);
+    return {
+      mapId: this.map.id,
+      laps: this.totalLaps,
+      totalTime: standings[0]?.totalTime ?? this.clock.raceTime,
+      lapTimes: [],
+      bestLap: 0,
+      position: 0,
+      standings,
+      mostDamage: this.mostDamage(order),
+      spectator: true,
+    };
   }
   /** The authoritative state for a snapshot; drains the events since the previous call. */
   captureNet(): NetWorld {
@@ -2811,10 +2863,14 @@ export class RaceSession implements GameContext {
     this.time += dt;
     const snaps = src.snapshots();
     const renderTick = src.serverTick() - src.interpDelayTicks();
+    // The first batch: a racer's is the grid snapshot (no events), but a spectator who joined a running race has up to
+    // two seconds of snapshots buffered while it loaded. Their state applies in order; their events (explosions,
+    // sparks, sounds) are old news, so only the last few ticks' play.
+    const firstBatch = this.lastProcessedTick < 0;
     for (const s of snaps) {
       if (s.tick > renderTick) break;
       if (s.tick <= this.lastProcessedTick) continue;
-      this.processSnapshot(s);
+      this.processSnapshot(s, !firstBatch || s.tick >= renderTick - CATCH_UP_EVENT_TICKS);
       this.lastProcessedTick = s.tick;
     }
     this.iceDisplayTick = renderTick;
@@ -2941,7 +2997,8 @@ export class RaceSession implements GameContext {
     }
   }
 
-  private processSnapshot(s: NetSnapshot): void {
+  /** Applies one snapshot's state; `events` false skips its events (a late spectator's catch-up, see updateReplica). */
+  private processSnapshot(s: NetSnapshot, events = true): void {
     const rm = this.raceManager;
     s.race?.forEach((state, i) => {
       const car = this.racers[i];
@@ -2970,6 +3027,7 @@ export class RaceSession implements GameContext {
     s.pickups.forEach((active, i) => this.pickups[i]?.setActive(active));
     // `repairs` is absent from a server that predates repair kits
     (s.repairs as boolean[] | undefined)?.forEach((active, i) => this.repairKits[i]?.setActive(active));
+    if (!events) return;
     for (const e of s.events) {
       if (e.type === "repair") {
         const car = this.racers[e.car];
@@ -3113,7 +3171,7 @@ export class RaceSession implements GameContext {
       this.viewSnapPending = false;
       this.chase?.snap();
     }
-    this.chase?.setLookBack(this.lookBackHeld && !this.paused && !this.spectator.active); // spectating: never
+    this.chase?.setLookBack(this.lookBackHeld && !this.paused && !this.spectating); // spectating: never
     this.chase?.update(dt);
     // trees/rocks between the chase camera and the car fade out (camera only: colliders and shadows stay)
     const view = this.viewCar;

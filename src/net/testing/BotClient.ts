@@ -55,8 +55,12 @@ export class BotClient {
   closeCode: number | null = null;
   raceStart: (ServerMessage & { type: "raceStart" }) | null = null;
   myIndex = -1;
+  /** The last raceStart was a spectator's (protocol `spectate`): no own racer. */
+  spectating = false;
   result: RaceResult | null = null;
   lastSnap: NetSnapshot | null = null;
+  /** The first snapshot after the latest raceStart (a spectator's catch-up snapshot). */
+  firstSnap: NetSnapshot | null = null;
   /** Optional: the client-side idle warning estimate (src/race/idleWarning.ts), fed like the browser feeds it: every
    *  input tick actually sent (not while silent) and every snapshot (netsim idleRetire compares it with the server). */
   idleEstimate: IdleEstimate | null = null;
@@ -353,9 +357,11 @@ export class BotClient {
         break;
       case "raceStart":
         this.raceStart = m;
-        this.send({ type: "ready" });
-        this.myIndex = m.racers.find((r: NetRacer) => r.playerId === this.playerId)?.index ?? -1;
+        this.spectating = m.spectate === true;
+        if (!this.spectating) this.send({ type: "ready" }); // a spectator is never waited for
+        this.myIndex = this.spectating ? -1 : (m.racers.find((r: NetRacer) => r.playerId === this.playerId)?.index ?? -1);
         this.inRace = true;
+        this.firstSnap = null;
         this.samples = [];
         this.snapGaps = 0;
         this.replicaSnaps = [];
@@ -384,6 +390,7 @@ export class BotClient {
         this.snapTimes.push(performance.now());
         this.snapCount++;
         this.lastSnap = m;
+        this.firstSnap ??= m;
         this.snapshotsSeen++;
         if (this.myIndex >= 0) this.idleEstimate?.ingest([m], this.myIndex);
         if (m.stats) this.statsLog.push({ tick: m.tick, stats: m.stats });

@@ -230,6 +230,26 @@ function clientMessageSuite(r: UnitRecorder): void {
     ],
     Array(9).fill(null),
   );
+  // spectate (a late joiner watches the running race)
+  r.eq(
+    "spectate: on true / false (extra fields dropped)",
+    [pm({ type: "spectate", on: true }), pm({ type: "spectate", on: false, racer: 0 })],
+    [
+      { type: "spectate", on: true },
+      { type: "spectate", on: false },
+    ],
+  );
+  r.eq(
+    "spectate: missing / non-boolean on rejected",
+    [
+      pm({ type: "spectate" }),
+      pm({ type: "spectate", on: 1 }),
+      pm({ type: "spectate", on: "true" }),
+      pm({ type: "spectate", on: null }),
+      pm({ type: "spectate", on: [true] }),
+    ],
+    Array(5).fill(null),
+  );
   r.eq("lobby: Infinity laps", parseClientMessage('{"type":"lobby","mapId":"test-oval","laps":1e999}'), null);
 
   // ping

@@ -7,7 +7,7 @@ import type { RaceResult, RecordInfo, Standing, StandingStats } from "../app/App
 import type { RacerDamageStats } from "../race/DamageLedger";
 import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import { MAX_PLAYERS } from "./protocol";
-import type { LobbyInfo, LobbyPlayer } from "./protocol";
+import type { LobbyInfo, LobbyPlayer, NetRacer } from "./protocol";
 
 /** Display names are at most this many characters (the server's own limit, server/validate.ts). */
 export const LOBBY_NAME_MAX = 16;
@@ -49,13 +49,14 @@ function lobbyPlayer(x: unknown): LobbyPlayer | null {
   };
   if (isBotDifficulty(x.bot)) p.bot = x.bot;
   if (isNum(x.rttMs) && x.rttMs >= 0) p.rttMs = x.rttMs;
+  if (x.spectating === true) p.spectating = true;
   return p;
 }
 
 /**
  * The lobby state from a server `lobby` message, safe for the menu: null when it has no player list at all. Rows that
  * are not objects or have no numeric id are dropped; a bad name, class or colour falls back (name "Player", the default
- * class, a grey paint); an unknown bot difficulty or a bad ping is left out; hostId -1 (nobody), laps 3, phase "lobby"
+ * class, a grey paint); an unknown bot difficulty, a bad ping or a `spectating` other than true is left out; hostId -1 (nobody), laps 3, phase "lobby"
  * and mapId "" (the menu shows the default map) replace bad values.
  */
 export function sanitizeLobby(msg: unknown): LobbyInfo | null {
@@ -73,6 +74,59 @@ export function sanitizeLobby(msg: unknown): LobbyInfo | null {
     laps: isNum(msg.laps) && msg.laps >= 1 ? msg.laps : 3,
     phase: msg.phase === "race" ? "race" : "lobby",
   };
+}
+
+/** A `raceStart` message, sanitised (see sanitizeRaceStart). */
+export interface RaceStartInfo {
+  mapId: string;
+  laps: number;
+  racers: NetRacer[];
+  startTick: number;
+  gridSeed: number;
+  /** The answer to a `spectate` request (the receiver is no racer). */
+  spectate?: true;
+}
+
+function netRacer(x: unknown): NetRacer | null {
+  if (!isObj(x) || !isNum(x.index) || !Number.isInteger(x.index) || !isNum(x.playerId)) return null;
+  const r: NetRacer = {
+    index: x.index,
+    playerId: x.playerId,
+    name: text(x.name, LOBBY_NAME_MAX, "Driver"),
+    color: color(x.color),
+    carClass: isCarClassId(x.carClass) ? x.carClass : DEFAULT_CAR_CLASS,
+  };
+  if (isBotDifficulty(x.bot)) r.bot = x.bot;
+  return r;
+}
+
+/**
+ * A `raceStart` message (a racer's, or a spectator's with `spectate: true`), safe for the replica session, which builds
+ * one car per racer and indexes them by `index`: null when the racer list is missing, empty, longer than any room, or
+ * its indices are not exactly 0..n-1 (the race cannot be shown); a racer's bad name, class or colour falls back (name
+ * "Driver", the default class, a grey paint) and an unknown bot difficulty is left out. A bad `mapId` reads "" (the App
+ * then reports an unknown map), bad laps 1, bad ticks / seeds 0. A well-formed message comes out with the same values.
+ */
+export function sanitizeRaceStart(msg: unknown): RaceStartInfo | null {
+  if (!isObj(msg) || !Array.isArray(msg.racers)) return null;
+  if (msg.racers.length === 0 || msg.racers.length > MAX_LOBBY_ROWS) return null;
+  const racers: NetRacer[] = [];
+  for (const row of msg.racers) {
+    const r = netRacer(row);
+    if (!r) return null;
+    racers.push(r);
+  }
+  const seen = new Set(racers.map((r) => r.index));
+  if (seen.size !== racers.length || racers.some((r) => r.index < 0 || r.index >= racers.length)) return null;
+  const out: RaceStartInfo = {
+    mapId: typeof msg.mapId === "string" ? msg.mapId : "",
+    laps: isNum(msg.laps) && Number.isInteger(msg.laps) && msg.laps >= 1 ? msg.laps : 1,
+    racers,
+    startTick: isNum(msg.startTick) ? msg.startTick : 0,
+    gridSeed: isNum(msg.gridSeed) ? msg.gridSeed : 0,
+  };
+  if (msg.spectate === true) out.spectate = true;
+  return out;
 }
 
 function standingStats(x: unknown): StandingStats | null {
@@ -145,6 +199,10 @@ export function sanitizeRaceResult(raw: unknown): RaceResult | null {
     else delete r.record;
   }
   if ("myStats" in raw && !damageStats(raw.myStats)) delete r.myStats;
+  if ("spectator" in raw) {
+    if (raw.spectator === true) r.spectator = true;
+    else delete r.spectator;
+  }
   if ("mostDamage" in raw) {
     const m = raw.mostDamage;
     if (!(isNum(m) && Number.isInteger(m) && m >= 0 && m < standings.length)) delete r.mostDamage;

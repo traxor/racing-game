@@ -1061,6 +1061,7 @@ export class App {
    */
   cancelLoading(): void {
     if (this._state.kind !== "loading") return;
+    if (this._state.setup.spectator) return this.stopSpectating(); // a spectator only goes back to the lobby
     this.quitToMenu();
   }
 
@@ -1106,7 +1107,8 @@ export class App {
       net.on("lobby", (lobby) => this.onNetLobby(net, lobby)),
       net.on(
         "raceStart",
-        () => void this.beginOnlineRace(net).catch((e) => console.error("[App] online race failed", e)),
+        (e) =>
+          void this.beginOnlineRace(net, e.spectate).catch((err) => console.error("[App] online race failed", err)),
       ),
       net.on("result", (result) => {
         if (this._net !== net) return;
@@ -1166,6 +1168,28 @@ export class App {
     this.disposeSession();
     this.dropNet();
     this.dispatch({ type: "leaveOnline" });
+  }
+
+  /** Lobby, while a race runs that this player is not in: watch it (the server answers with a spectator raceStart,
+   *  which loads the race through beginOnlineRace, or with a `noRace` error shown in the lobby). */
+  spectateOnline(): void {
+    const s = this._state;
+    if (s.kind !== "lobby" || s.lobby.phase !== "race") return;
+    this._net?.spectate();
+  }
+
+  /** A spectator leaves the race it watches (pause menu "Back to Lobby", loading Cancel): back to the lobby, still
+   *  connected. No-op unless watching. */
+  stopSpectating(): void {
+    const net = this._net;
+    const s = this._state;
+    if (!net || !("setup" in s) || !s.setup.spectator || s.kind === "results") return;
+    this.raceToken++;
+    this.loadProfiler.abort();
+    this.disposeSession();
+    net.stopSpectating();
+    if (net.lobby && net.playerId !== null)
+      this.dispatch({ type: "backToLobby", lobby: net.lobby, playerId: net.playerId });
   }
 
   /** Results -> lobby (the server has the lobby phase running or still has the race going for others). */
@@ -1237,15 +1261,19 @@ export class App {
     return keys;
   }
 
-  private async beginOnlineRace(net: NetClient): Promise<void> {
+  /** Loads the race the server started (or, `spectator`, the running race this client asked to watch: a replica with
+   *  no own racer, see RaceSession.pureSpectator). */
+  private async beginOnlineRace(net: NetClient, spectator = false): Promise<void> {
     if (this._net !== net) return;
+    const sb = this.sandboxOnline;
+    if (spectator && sb) return; // the online sandbox's viewer races; it never asks to watch
+    if (spectator && this._state.kind !== "lobby") return; // asked from the lobby only (a stale answer: ignore)
     const token = ++this.raceToken;
     this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
-    const sb = this.sandboxOnline;
     const setup: RaceSetup = sb
       ? { mapId: net.mapId, laps: net.laps, mode: "sandbox", sandbox: sb }
-      : { mapId: net.mapId, laps: net.laps, mode: "multiplayer" };
+      : { mapId: net.mapId, laps: net.laps, mode: "multiplayer", ...(spectator ? { spectator: true } : {}) };
     this.loadProfiler.start(setup.mapId);
     this.dispatch({ type: "startRace", setup });
     const map = getMap(setup.mapId);
@@ -1271,8 +1299,8 @@ export class App {
         replica: net,
         audio: this.audio ?? undefined,
         // the idle warning: only where the server runs the activity rule (a multiplayer race; the online sandbox
-        // turns the rule off)
-        ...(sb ? {} : { idleWarn: TUNING.race.idle }),
+        // turns the rule off) and for a racer (a spectator is never retired)
+        ...(sb || spectator ? {} : { idleWarn: TUNING.race.idle }),
       });
     } catch (e) {
       if (token === this.raceToken && this._net === net) this.handleDisconnect("Could not load the race.");
@@ -1302,8 +1330,9 @@ export class App {
     this.wireWindow();
     if (!sb) {
       // Own load done: tell the server, then keep the loading screen ("Waiting for other players") until its race
-      // loop runs (the first snapshot arrives); a slow player is waited for at most WAIT_FOR_PLAYERS_MS here.
-      net.ready();
+      // loop runs (the first snapshot arrives); a slow player is waited for at most WAIT_FOR_PLAYERS_MS here. A
+      // spectator is never waited for (the server ignores its ready): its first snapshot came with the raceStart.
+      if (!spectator) net.ready();
       if (net.snapshots().length === 0) this.loadProfiler.waiting();
       const t0 = Date.now();
       while (

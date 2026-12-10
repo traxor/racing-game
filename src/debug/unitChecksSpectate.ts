@@ -135,11 +135,44 @@ function bindingChecks(r: UnitRecorder): void {
   r.eq("touch: no prompt (the overlay arrows are the prompts)", uiActionPrompt("spectateNext", "touch", "xbox"), null);
 }
 
+/** A pure spectator (online late joiner, no own racer: own index -1, holdLast). */
+function pureChecks(r: UnitRecorder): void {
+  const s = new Spectator({ holdS: 1.5, cooldownS: 0.25 });
+  s.holdLast = true;
+  // 0 P3, 1 P1, 2 P2: all racing
+  const racers = [R(3), R(1), R(2)];
+  r.eq("own -1: every racing car is a candidate, by position", spectateCandidates(racers, -1), [1, 2, 0]);
+  r.ok("own -1: shouldSpectate is false (the session forces it on)", !shouldSpectate(racers, -1));
+  r.ok("starts on the leader", s.start(racers, -1) && s.target === 1);
+  s.step(0.3, racers, -1);
+  r.ok("cycles through all of them", s.cycle(1, racers, -1) && s.target === 2);
+  // everybody finishes: the last car stays watched (no own car to return to)
+  racers[0] = R(3, true);
+  racers[1] = R(1, true);
+  racers[2] = R(2, true);
+  s.step(1.0, racers, -1);
+  r.ok("nobody left: holds the last car", !s.step(1.0, racers, -1) && s.active && s.target === 2);
+  r.ok("and keeps holding it", !s.step(10, racers, -1) && s.target === 2);
+  r.ok("cycling with nobody left does nothing", !s.cycle(1, racers, -1) && s.target === 2);
+  const t = new Spectator({ holdS: 1.5, cooldownS: 0.25 });
+  t.holdLast = true;
+  r.ok("cannot start with nobody racing (the view stays where it is)", !t.start(racers, -1) && !t.active);
+  // with another car still racing, the hold still moves on as usual
+  const u = new Spectator({ holdS: 1.5, cooldownS: 0.25 });
+  u.holdLast = true;
+  const rs = [R(1), R(2)];
+  u.start(rs, -1);
+  rs[0] = R(1, true);
+  u.step(1.6, rs, -1);
+  r.eq("a finished target still moves on to a car racing", u.target, 1);
+}
+
 export function spectateSuites(): UnitSuite[] {
   return [
     { name: "unit: spectate candidates", run: candidateChecks },
     { name: "unit: spectate targets and cycling", run: targetChecks },
     { name: "unit: spectate state machine (auto-advance, cooldown)", run: machineChecks },
+    { name: "unit: spectate with no own racer (late joiner)", run: pureChecks },
     { name: "unit: spectate bindings and prompts", run: bindingChecks },
   ];
 }

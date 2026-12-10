@@ -1,6 +1,7 @@
 // Unit suites: the client-side sanitisers of the server's lobby and result messages (src/net/lobbyInfo.ts). Pure logic.
 import type { RaceResult } from "../app/AppState";
-import { LOBBY_DEFAULT_COLOR, sanitizeLobby, sanitizeRaceResult } from "../net/lobbyInfo";
+import { LOBBY_DEFAULT_COLOR, sanitizeLobby, sanitizeRaceResult, sanitizeRaceStart } from "../net/lobbyInfo";
+import type { RaceStartInfo } from "../net/lobbyInfo";
 import type { LobbyInfo } from "../net/protocol";
 import { CAR_CLASS_INFO } from "../ui/menu/menuLogic";
 import type { UnitSuite } from "./unitChecks";
@@ -197,11 +198,101 @@ function resultChecks(r: UnitRecorder): void {
   );
   r.eq("mostDamage out of range left out", "mostDamage" in res({ mostDamage: 7 }), false);
   r.eq("fractional mostDamage left out", "mostDamage" in res({ mostDamage: 0.5 }), false);
+
+  // a spectator's result (RaceSession.spectatorResult): no own row, position 0
+  const spec: RaceResult = {
+    ...good,
+    lapTimes: [],
+    bestLap: 0,
+    position: 0,
+    standings: good.standings.map((s) => ({ ...s, isPlayer: false })),
+    spectator: true,
+  };
+  delete spec.myStats;
+  delete spec.carClass;
+  r.eq("a spectator's result comes out unchanged", sanitizeRaceResult(spec), spec);
+  r.eq(
+    "spectator other than true left out",
+    ["spectator" in res({ spectator: "yes" }), "spectator" in res({ spectator: 1 }), "spectator" in res({})],
+    [false, false, false],
+  );
+}
+
+/** A raceStart as ServerRace sends it: a racer's, and a spectator's (`spectate: true`). */
+function goodRaceStart(): RaceStartInfo {
+  return {
+    mapId: "test-oval",
+    laps: 2,
+    racers: [
+      { index: 0, playerId: 1, name: "Mara", color: [0.6, 0.05, 0.02], carClass: "wasp" },
+      { index: 1, playerId: 4, name: "Kite", color: [0.3, 0.3, 0.3], carClass: "lance", bot: "hard" },
+    ],
+    startTick: 431,
+    gridSeed: 123456789,
+  };
+}
+
+function raceStartChecks(r: UnitRecorder): void {
+  const good = goodRaceStart();
+  r.eq("well-formed raceStart comes out unchanged", sanitizeRaceStart(good), good);
+  const spec = { ...good, spectate: true as const };
+  r.eq("a spectator's raceStart comes out unchanged", sanitizeRaceStart({ type: "raceStart", ...spec }), spec);
+  r.eq("spectate other than true left out", "spectate" in sanitizeRaceStart({ ...good, spectate: 1 })!, false);
+  const rows = (racers: unknown): RaceStartInfo | null => sanitizeRaceStart({ ...good, racers });
+  r.eq(
+    "unusable racer lists -> null (missing, empty, not objects, bad / repeated / out-of-range index, huge)",
+    [
+      sanitizeRaceStart({ ...good, racers: undefined }),
+      rows([]),
+      rows([null, good.racers[1]]),
+      rows([{ ...good.racers[0], index: "0" }, good.racers[1]]),
+      rows([good.racers[0], { ...good.racers[1], index: 0 }]),
+      rows([good.racers[0], { ...good.racers[1], index: 5 }]),
+      rows([{ ...good.racers[0], index: 0.5 }, good.racers[1]]),
+      rows([good.racers[0], { ...good.racers[1], playerId: "4" }]),
+      rows(Array.from({ length: 500 }, (_, i) => ({ ...good.racers[0], index: i }))),
+      sanitizeRaceStart(null),
+    ],
+    Array(10).fill(null),
+  );
+  const r0 = rows([{ ...good.racers[0], carClass: "tank", color: [9, -1, "x"], name: { a: 1 }, bot: "godlike" }, good.racers[1]])!
+    .racers[0]!;
+  r.eq(
+    "a racer's bad class / colour / name / bot fall back (never trusted)",
+    [r0.carClass, r0.color, r0.name, "bot" in r0],
+    ["striker", [...LOBBY_DEFAULT_COLOR], "Driver", false],
+  );
+  r.eq(
+    "an out-of-range colour is clamped to 0..1",
+    rows([{ ...good.racers[0], color: [2, -0.5, 0.5] }, good.racers[1]])!.racers[0]!.color,
+    [1, 0, 0.5],
+  );
+  r.eq(
+    "racers in any order keep their index",
+    rows([good.racers[1], good.racers[0]])!.racers.map((x) => x.index),
+    [1, 0],
+  );
+  const top = (over: object): RaceStartInfo => sanitizeRaceStart({ ...good, ...over })!;
+  r.eq(
+    "bad map / laps / tick / seed fall back",
+    [top({ mapId: 5 }).mapId, top({ laps: 0 }).laps, top({ laps: "2" }).laps, top({ startTick: "x" }).startTick, top({ gridSeed: NaN }).gridSeed],
+    ["", 1, 1, 0, 0],
+  );
+  // the lobby row of a spectator
+  const lobby = goodLobby();
+  lobby.players[1]!.spectating = true;
+  r.eq("a spectating lobby row comes out unchanged", sanitizeLobby(lobby), lobby);
+  r.eq(
+    "spectating other than true left out",
+    "spectating" in sanitizeLobby(withRow({ ...lobby.players[1], spectating: "yes" }))!.players[0]!,
+    false,
+  );
 }
 
 export function lobbySuites(): UnitSuite[] {
   return [
     { name: "unit: lobby sanitiser", run: lobbyChecks },
     { name: "unit: race result sanitiser", run: resultChecks },
+    { name: "unit: race start sanitiser (racers, spectate)", run: raceStartChecks },
   ];
 }

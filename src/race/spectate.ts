@@ -87,6 +87,11 @@ export class Spectator {
   active = false;
   /** The racer watched, or null for the own car. */
   target: number | null = null;
+  /**
+   * A pure spectator (online, no own racer: own index -1): once nobody is left racing, the view stays on the last car
+   * watched instead of returning to the own car (there is none). Off for a finished / retired racer.
+   */
+  holdLast = false;
   private lastPos = 0;
   /** Seconds the watched car has not been a candidate (-1: it is). */
   private goneFor = -1;
@@ -147,7 +152,9 @@ export class Spectator {
     }
     this.goneFor = this.goneFor < 0 ? dt : this.goneFor + dt;
     if (this.goneFor < this.timing.holdS) return false;
-    this.setTarget(cycleTarget(this.cands, racers, null, 1, this.lastPos), racers);
+    const next = cycleTarget(this.cands, racers, null, 1, this.lastPos);
+    if (next === null && this.holdLast) return false; // nobody left: keep watching the last car
+    this.setTarget(next, racers);
     return true;
   }
 

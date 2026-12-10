@@ -147,7 +147,13 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `spectateNext` / `spectatePrev`); the view moves on 1.5 s after the watched car finishes and returns to the own car at
   the end. Debug: `__game.spectate(true|false|"auto")`, `spectateCycle(±1)`, `spectateState()`, `setViewCar(i)`,
   `viewCars()`. `npm run sim` checks it (`unit:` activity / spectate / idle warning suites, `spectate:`), `npm run netsim`
-  (`idleRetire`, `allIdle`, `slowDriver`).
+  (`idleRetire`, `allIdle`, `slowDriver`). **Late joiners** can watch a race in progress: the lobby shows "Spectate race"
+  (protocol `spectate {on}`, additive, no version bump; answered with `raceStart.spectate` + a full snapshot, refused with
+  `noRace`). A spectator has no seat (no ready gate, idle rule, standings or input) and never holds the race open; the
+  replica runs with `myIndex` -1 (`RaceSession.pureSpectator`, `ownCar` null, starts on the leader, holds the last view;
+  touch shows only the arrows, pause and the scoreboard). Pause > "Back to Lobby" stops watching without disconnecting; the
+  end shows results without a "you" row (`RaceResult.spectator`). Checks: netsim `spectateLate`, `unit:` spectate / lobby /
+  protocol suites, lifecycle `spectator replica`.
 - **Debug sandbox:** Menu -> Sandbox / `?sandbox[=<name>]`: set up cars, bots and network conditions, record timed
   steps and checks, save them as `scenarios/{offline,online}/*.json`, which `npm run sim` / `netsim` then run headless.
 - **Loading (v4, `docs/PLAN-v4-loading.md`):** heavy map builds are generators (`core/slicing.ts`: `runSync` in the sim,

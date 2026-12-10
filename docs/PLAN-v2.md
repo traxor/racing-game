@@ -284,6 +284,14 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
 - Host hand-over: `giveHost {playerId}` (host only, lobby only, rate limited; additive, still v8) makes another connected
   human the host (a bot seat, the sender or an unknown id: `badMessage`); only `hostId` changes (map, laps, bots stay),
   and the lobby broadcast moves the HOST badge. When the host leaves, the next human in join order takes over as before.
+- Late-joiner spectating: `spectate {on}` (additive, still v8; rate limited `SPECTATE_REQUESTS_PER_SECOND`). `on: true`
+  from a connected non-racer while a race runs is answered with `raceStart` + `spectate: true` (`startTick` = the current
+  tick) and an immediate full snapshot, then every snapshot (ack -1, `dmg` events filtered out) and at the end the
+  `result` with `spectator: true` (no own row, position 0). Refused with error `noRace` when no race runs (or it is still
+  building); a racer asking is `badMessage` + violation. `on: false` stops the stream (the client goes back to the lobby).
+  A spectator is not in the race: no seat, no `ready` gate, no idle rule, never holds the race open; input is ignored.
+  The lobby row shows it with `LobbyPlayer.spectating`. The client builds a replica with `myIndex` -1
+  (`RaceSession.pureSpectator`: no own car, starts spectating the leader, holds the last view).
 - Client: `src/net/NetClient.ts` (time sync from pongs/snapshots, per-tick input sender with an adaptive lead,
   snapshot buffer) implements `ReplicaSource` (`src/net/replica.ts`). RTT = minimum of the last 1.6 s of pongs, rising
   only when slow samples are spread over time (`src/net/RttFilter.ts`: a stall's burst of delayed pongs is ignored).

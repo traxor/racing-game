@@ -14,6 +14,7 @@ import {
   MIN_PLAYERS_TO_START,
   PROTOCOL_VERSION,
   SNAPSHOT_EVERY,
+  SPECTATE_REQUESTS_PER_SECOND,
   TICK_RATE,
   encode,
 } from "../net/protocol";
@@ -81,6 +82,10 @@ interface Client {
   lobbyRtt: number | null;
   /** Racing in the current race. */
   inRace: boolean;
+  /** Watching the running race as a spectator (a late joiner; protocol `spectate`). Never also `inRace` during it. */
+  spectating: boolean;
+  /** performance.now() of recent spectate messages (spam guard). */
+  spectateTimes: number[];
   closed: boolean;
   /** A server-spawned debug bot (never the host while a human is around). */
   isBot: boolean;
@@ -229,6 +234,8 @@ export class GameServer {
       pings: new PingTracker(),
       lobbyRtt: null,
       inRace: false,
+      spectating: false,
+      spectateTimes: [],
       closed: false,
       isBot: false,
       dropping: false,
@@ -355,6 +362,8 @@ export class GameServer {
         return this.onSetBots(c, msg.count, msg.difficulty);
       case "giveHost":
         return this.onGiveHost(c, msg.playerId);
+      case "spectate":
+        return this.onSpectate(c, msg.on);
       case "lobby":
       case "start":
         if (c.id !== this.hostId) {
@@ -445,6 +454,41 @@ export class GameServer {
     }
     this.hostId = playerId;
     this.log(`#${c.id} ${c.name} gave the host to #${target.id} ${target.name}`);
+    this.broadcastLobby();
+  }
+
+  /**
+   * A late joiner watches the running race (`on`), or stops watching. Rate limited (a violation past
+   * SPECTATE_REQUESTS_PER_SECOND). Refused: no race running, still building, or its result already sent (error `noRace`,
+   * no violation: the race may have ended while the request was in flight); a racer of the race (badMessage and a
+   * violation: its client knows it races). Watching again while watching is a no-op; so is stopping when not watching.
+   * The lobby broadcast shows the change (`LobbyPlayer.spectating`).
+   */
+  private onSpectate(c: Client, on: boolean): void {
+    const now = performance.now();
+    c.spectateTimes = c.spectateTimes.filter((t) => now - t < 1000);
+    if (c.spectateTimes.length >= SPECTATE_REQUESTS_PER_SECOND) return this.violation(c, "spectate rate limit");
+    c.spectateTimes.push(now);
+    const race = this.race;
+    if (!on) {
+      if (!c.spectating) return;
+      c.spectating = false;
+      race?.removeSpectator(c.id!);
+      this.log(`#${c.id} ${c.name} stopped watching`);
+      return this.broadcastLobby();
+    }
+    if (c.spectating) return;
+    if (!race || !race.watchable) {
+      const why = this.starting ? "the race is still loading, try again in a moment" : "no race is running";
+      return this.error(c, "noRace", why);
+    }
+    if (c.inRace) {
+      this.error(c, "badMessage", "you are racing in this race");
+      return this.violation(c, "spectate from a racer");
+    }
+    if (!race.addSpectator(c.id!, (m) => this.send(c, m))) return this.error(c, "noRace", "no race is running");
+    c.spectating = true;
+    this.log(`#${c.id} ${c.name} is watching the race`);
     this.broadcastLobby();
   }
 
@@ -695,6 +739,7 @@ export class GameServer {
               carClass: x.carClass,
               color: x.color,
               ...(rtt !== null ? { rttMs: Math.round(rtt) } : {}),
+              ...(x.spectating ? { spectating: true } : {}),
             };
           }),
         ...this.botSeats.map((b): LobbyPlayer => ({
@@ -782,7 +827,10 @@ export class GameServer {
   private onRaceEnd(race: ServerRace): void {
     this.log(`race ${race.aborted ? "aborted" : "over"} (${race.ticksRun} ticks)`);
     if (this.race === race) this.race = null;
-    for (const c of this.clients) c.inRace = true;
+    for (const c of this.clients) {
+      c.inRace = true;
+      c.spectating = false;
+    }
     this.opts.onRaceEnd?.(race);
     if (!this.closedDown) this.broadcastLobby();
   }

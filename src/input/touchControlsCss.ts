@@ -77,7 +77,7 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-scoreboard::before { content: ""; width: 40%; height: 34%; background: repeating-linear-gradient(#eef3fb 0 18%, transparent 18% 41%); border-radius: 1px; }
 .tc-scoreboard.tc-active { background: rgba(238, 243, 251, 0.34); border-color: #fff; }
 .tc-lh .tc-pause { left: calc(var(--tc-gap) + var(--tc-safe-l)); }
-.tc-btn[hidden] { display: none; }
+.tc-btn[hidden], .tc-stick[hidden], .tc-stick-zone[hidden] { display: none; }
 /* spectator mode (TouchControls.setSpectating): NEXT takes the ROOF spot, PREV the REAR spot, in every scheme */
 .tc-specNext, .tc-specPrev { --tc-size: var(--tc-i); border-color: #8fd3ff; }
 .tc-specNext { --tc-x: calc(var(--tc-gap) + var(--tc-d) * 0.2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }

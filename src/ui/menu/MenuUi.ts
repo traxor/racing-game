@@ -833,7 +833,9 @@ export class MenuUi {
           : null,
         p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
-        racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,
+        racing && !p.inRace
+          ? h("span", { class: "badge badge--soon" }, p.spectating ? "Watching" : "Next race")
+          : null,
         p.bot ? h("span", { class: `badge badge--bot badge--${p.bot}` }, `BOT \u00b7 ${p.bot}`) : null,
         ...(isHost && !racing && !p.bot && p.id !== playerId ? this.hostGiveControls(p.id, p.name) : []),
       ),
@@ -932,7 +934,16 @@ export class MenuUi {
     this.lobbyCount = lobby.players.length;
     this.lobbyEnough = enough;
     let foot: HTMLElement;
-    if (isHost) {
+    if (racing && me && !me.inRace) {
+      // a late joiner (host or not: the host role can pass to one) can watch the running race until the next one
+      foot = this.bigButton("Spectate race", () => this.app.spectateOnline(), {
+        primary: true,
+        autofocus: true,
+        fid: "spectate",
+        sub: "Watch until the next race",
+      });
+      foot.classList.add("start-btn");
+    } else if (isHost) {
       foot = this.bigButton("Start Race", () => this.app.startOnline(), {
         primary: true,
         autofocus: true,
@@ -961,9 +972,11 @@ export class MenuUi {
       h("ul", { class: "players" }, ...rows),
       h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
       ...settings,
-      racing && isHost
-        ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.")
-        : null,
+      racing && me && !me.inRace
+        ? h("p", { class: "hint" }, "A race is in progress. You join the next one; until then you can watch it.")
+        : racing && isHost
+          ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.")
+          : null,
       error ? h("p", { class: "notice", role: "alert" }, error) : null,
     ];
     // while a race runs the car cannot change: the plain lobby panel, the backdrop flies over the track
@@ -1230,6 +1243,8 @@ export class MenuUi {
   private pauseScreen(): HTMLElement {
     const online = this.app.state.kind === "paused" && isOnlineSetup(this.app.state.setup);
     const tutorial = this.app.state.kind === "paused" && this.app.state.setup.mode === "tutorial";
+    // a spectator leaves the race it watches for the lobby (still connected), never the server
+    const watching = this.app.state.kind === "paused" && !!this.app.state.setup.spectator;
     return h(
       "main",
       { class: "screen screen--center" },
@@ -1237,7 +1252,13 @@ export class MenuUi {
         "div",
         { class: "panel panel--narrow", role: "dialog", "aria-modal": "true", "aria-labelledby": "pause-title" },
         h("h2", { class: "dialog-title", id: "pause-title" }, online ? "Menu" : "Paused"),
-        online ? h("p", { class: "hint hint--top" }, "The race keeps running while this menu is open.") : null,
+        online
+          ? h(
+              "p",
+              { class: "hint hint--top" },
+              watching ? "You are watching this race." : "The race keeps running while this menu is open.",
+            )
+          : null,
         h(
           "div",
           { class: "stack" },
@@ -1252,7 +1273,12 @@ export class MenuUi {
             ? null
             : this.bigButton("Restart", () => this.restart()),
           this.bigButton("Settings", () => this.app.openPauseSettings()),
-          this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
+          watching
+            ? this.bigButton("Back to Lobby", () => this.app.stopSpectating(), {
+                fid: "lobby",
+                sub: "Stop watching",
+              })
+            : this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
         ),
       ),
     );
@@ -1319,11 +1345,25 @@ export class MenuUi {
         h(
           "div",
           { class: "result-hero" },
-          h("div", { class: "result-pos" }, ordinal(result.position)),
+          // a spectator's result (no own row): the winner instead of a place
+          h(
+            "div",
+            { class: result.spectator ? "result-pos result-pos--name" : "result-pos" },
+            result.spectator ? (result.standings[0]?.name ?? "-") : ordinal(result.position),
+          ),
           h(
             "div",
             { class: "result-time" },
-            h("span", { class: "result-time-label" }, "Total time"),
+            h(
+              "span",
+              { class: "result-time-label" },
+              // nobody finished (everyone left or was retired): the car in front and the race time at the end
+              result.spectator
+                ? result.standings[0]?.finished
+                  ? "Winner · you watched"
+                  : "In front at the end · you watched"
+                : "Total time",
+            ),
             h("span", { class: "result-time-value" }, formatTime(result.totalTime)),
             h(
               "span",
