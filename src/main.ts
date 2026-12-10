@@ -49,7 +49,7 @@ function showError(e: unknown): void {
   document.body.appendChild(div);
 }
 
-/** ?netstats: a small fixed readout of the online connection (RTT, input lead, late inputs, snapshot rate). */
+/** ?netstats: a small fixed readout of the online connection (RTT, input lead, interp delay, estimated input delay, late inputs, snapshot rate). */
 function showNetStats(app: App): void {
   const div = document.createElement("div");
   div.style.cssText =
@@ -59,7 +59,7 @@ function showNetStats(app: App): void {
     const s = app.netStats();
     div.hidden = !s;
     if (s)
-      div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  late ${s.late}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}`;
+      div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  input delay ~${s.inputDelayMs.toFixed(0)} ms  late ${s.late}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}`;
   }, 250);
 }
 

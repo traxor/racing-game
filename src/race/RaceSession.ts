@@ -62,7 +62,17 @@ import { Track } from "../track/Track";
 import { TunnelShape } from "../track/Tunnel";
 import { NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
-import type { DebugApi, DeployKind, GameContext, InputState, ItemId, RacerSpec, ResetOptions, Spot } from "../types";
+import type {
+  DebugApi,
+  DeployKind,
+  GameContext,
+  InputState,
+  ItemId,
+  RacePhase,
+  RacerSpec,
+  ResetOptions,
+  Spot,
+} from "../types";
 import { Hud } from "../ui/hud/Hud";
 import { buildScoreboardRows } from "../ui/hud/scoreboardModel";
 import type { ScoreboardRow } from "../ui/hud/scoreboardModel";
@@ -704,6 +714,22 @@ export class RaceSession implements GameContext {
       this.pickups.push(new PickupBox(this, p, boxSet, this.track.pickupHeights[i] ?? 0)),
     );
     for (const s of this.track.boostPadSpots) this.boostPads.push(new BoostPad(this, s));
+    this.cars.forEach((c, i) => {
+      c.stateExtras = {
+        capture: (out) => {
+          const hz = this.hazards.memoryOf(i);
+          if (hz) out.hz = hz;
+          let pads: number[] | undefined;
+          for (let k = 0; k < this.boostPads.length; k++) if (this.boostPads[k]!.isInside(c)) (pads ??= []).push(k);
+          if (pads) out.pads = pads;
+        },
+        restore: (s) => {
+          this.hazards.setMemory(i, s.hz);
+          for (let k = 0; k < this.boostPads.length; k++)
+            this.boostPads[k]!.setInside(c, s.pads !== undefined && s.pads.includes(k));
+        },
+      };
+    });
     const kitSet = new RepairKitSet(scene, !this.headless);
     for (const p of this.track.repairKitSpots)
       this.repairKits.push(new RepairKit(this, p, kitSet, (c) => this.onRepairTaken(c)));
@@ -1929,22 +1955,7 @@ export class RaceSession implements GameContext {
     // 2. rising edges per racer (ignored in the countdown and after the finish, but still tracked, so a
     // button held through GO does not fire on GO)
     for (let i = 0; i < inputs.length; i++) engineThrottle[i] = inputs[i]!.throttle; // the gearbox sees the driver's own throttle (not the grid hold)
-    for (let i = 0; i < controls.length; i++) {
-      const ctl = controls[i]!;
-      const car = this.racers[i]!;
-      const raw = inputs[i]!;
-      if (phase === "racing" && !car.wrecked) {
-        const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary };
-        routeItemInput(this, car, edges, raw, dt);
-        tickItems(this, car, dt);
-        if (raw.reset && !ctl.prevReset) this.resetToTrack(car);
-      }
-      ctl.prevUse = raw.useItem;
-      ctl.prevSecondary = raw.useSecondary;
-      ctl.prevReset = raw.reset;
-      // Both pedals = the vehicle's "hold" state; brake alone would reverse once the car is at rest.
-      if (phase === "countdown") inputs[i] = COUNTDOWN_HOLD_INPUT;
-    }
+    for (let i = 0; i < controls.length; i++) inputs[i] = this.stageEdges(i, inputs[i]!, phase, dt);
 
     // 3. cars
     for (const car of this.cars) {
@@ -2000,6 +2011,139 @@ export class RaceSession implements GameContext {
   }
 
   /**
+   * The rising-edge stage of one racer's tick (shared by the authoritative tick and `stepPredicted`): the item buttons
+   * (routing, cooldowns, shield lifetimes) and the reset press run while racing and not wrecked; the edge state is
+   * always tracked, so a button held through GO does not fire on GO. Returns the input the car then runs with: `raw`,
+   * or both pedals during the countdown (the vehicle's "hold" state; brake alone would reverse once the car is at rest).
+   */
+  private stageEdges(i: number, raw: Readonly<InputState>, phase: RacePhase, dt: number): Readonly<InputState> {
+    const ctl = this.controls[i]!;
+    const car = this.racers[i]!;
+    if (phase === "racing" && !car.wrecked) {
+      const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary };
+      routeItemInput(this, car, edges, raw, dt);
+      tickItems(this, car, dt);
+      if (raw.reset && !ctl.prevReset) this.resetToTrack(car);
+    }
+    ctl.prevUse = raw.useItem;
+    ctl.prevSecondary = raw.useSecondary;
+    ctl.prevReset = raw.reset;
+    return phase === "countdown" ? COUNTDOWN_HOLD_INPUT : raw;
+  }
+
+  /** The boost pads (tests). */
+  get boostPadList(): readonly BoostPad[] {
+    return this.boostPads;
+  }
+
+  /** The race phase of the clock (the next tick runs in it). */
+  get racePhase(): RacePhase {
+    return this.clock.phase;
+  }
+
+  /** True only inside `stepPredicted` (GameContext.predicting): item presses stay car-local and spawn nothing. */
+  get predicting(): boolean {
+    return this.predictingNow;
+  }
+  private predictingNow = false;
+  private readonly predBuf = {
+    fed: [] as Readonly<InputState>[],
+    throttle: [] as number[],
+    cars: [] as Car[],
+    hz: [] as HazardCar[],
+    padBefore: [] as boolean[],
+  };
+
+  /**
+   * One fixed tick of the listed racers, the same per-car stages the authoritative `tick()` runs for them, in the same
+   * order (restore the physics pose, the rising-edge stage, `car.update`, the boost pads, the physics step,
+   * `postPhysics`, the oil grip pass, the wreck timer): what an online client does to predict its own car (and later the
+   * nearest cars). `inputs[k]` is the raw input of racer `racers[k]`. Differences from the authoritative tick, all
+   * deliberate: item presses are car-local only (`predicting`: nothing spawns, nothing is fired or dropped, no gatling
+   * hits), spikes and mines are not tested (they stay the server's), and the clock, the race manager, the other cars
+   * (caller-placed kinematic proxies), pickups, weapons and the damage ledger are not stepped. A reset press or a
+   * wreck respawn reads the racer's gate state from `raceManager` (restore it with `setCarState` first).
+   * `opts.phase` is the clock phase of the tick (default: this session's clock); `opts.ageHazards` also ages the
+   * hazard list by one tick (a session that owns the list; a client whose list comes from snapshots leaves it).
+   */
+  stepPredicted(
+    racers: readonly number[],
+    inputs: readonly Readonly<InputState>[],
+    opts: { phase?: RacePhase; ageHazards?: boolean } = {},
+  ): void {
+    const dt = TUNING.sim.fixedDt;
+    const phase = opts.phase ?? this.clock.phase;
+    const b = this.predBuf;
+    const n = racers.length;
+    b.fed.length = n;
+    b.throttle.length = n;
+    b.cars.length = n;
+    b.hz.length = n;
+    this.predictingNow = true;
+    try {
+      for (let k = 0; k < n; k++) {
+        const car = this.racers[racers[k]!]!;
+        b.cars[k] = car;
+        car.restorePhysicsPose();
+      }
+      for (let k = 0; k < n; k++) {
+        const raw = inputs[k]!;
+        b.throttle[k] = raw.throttle; // the gearbox sees the driver's own throttle (not the grid hold)
+        b.fed[k] = this.stageEdges(racers[k]!, raw, phase, dt);
+      }
+      for (let k = 0; k < n; k++) b.cars[k]!.update(dt, b.fed[k]!, b.throttle[k]);
+      for (const p of this.boostPads) p.boostCars(b.cars);
+      const pads = this.boostPads;
+      const before = b.padBefore;
+      before.length = pads.length * n;
+      for (let k = 0; k < pads.length; k++)
+        for (let c = 0; c < n; c++) before[k * n + c] = pads[k]!.overlaps(b.cars[c]!);
+      stepPhysics(this.scene, dt);
+      // the pad overlaps come from the poses, not from Havok's events (which follow its own memory, not the restored state)
+      for (let k = 0; k < pads.length; k++)
+        for (let c = 0; c < n; c++) pads[k]!.predictOverlap(b.cars[c]!, before[k * n + c]!);
+      for (let k = 0; k < n; k++) b.cars[k]!.postPhysics(dt);
+      if (opts.ageHazards) this.hazards.step(dt);
+      for (let k = 0; k < n; k++) b.hz[k] = this.fillHazardCar(racers[k]!);
+      this.hazardEvents.length = 0;
+      this.hazards.process(b.hz, this.hazardEvents, dt, true);
+      for (let k = 0; k < n; k++) if (b.cars[k]!.wreckOver(dt)) this.respawnWrecked(b.cars[k]!);
+    } finally {
+      this.predictingNow = false;
+    }
+  }
+
+  /** Sets racer `i`'s button edge memory (the item and reset buttons of the previous tick) from the input it last ran
+   *  with: what a rewind to a state needs before replaying (the memory is the previous tick's input, not CarState). */
+  setPreviousInput(i: number, input: Readonly<Pick<InputState, "useItem" | "useSecondary" | "reset">>): void {
+    const ctl = this.controls[i];
+    if (!ctl) return;
+    ctl.prevUse = input.useItem;
+    ctl.prevSecondary = input.useSecondary;
+    ctl.prevReset = input.reset;
+  }
+
+  /** Fills (and returns) car `i`'s entry of the hazard pass input from the car's current wheel contacts. */
+  private fillHazardCar(i: number): HazardCar {
+    const car = this.cars[i]!;
+    const s = this.hazardCars[i]!;
+    s.wrecked = car.wrecked;
+    s.x = car.position.x;
+    s.y = car.position.y;
+    s.z = car.position.z;
+    for (let w = 0; w < 4; w++) {
+      const g = car.vehicle.wheels[w]!.grounded;
+      s.grounded[w] = g;
+      if (!g) continue;
+      const c = car.wheelContact(w);
+      s.wx[w] = c.x;
+      s.wy[w] = c.y;
+      s.wz[w] = c.z;
+    }
+    return s;
+  }
+
+  /**
    * Road hazards after the physics step (docs/WEAPONS.md "tick order": hazards vs wheels): barriers cache their pose and
    * despawn, the ground hazards age, then every car's wheel contacts are tested against them: oil writes each car's per-wheel
    * grip multipliers (used by the next tick's vehicle update), spikes puncture the wheels that rolled over them, a mine goes off.
@@ -2015,23 +2159,7 @@ export class RaceSession implements GameContext {
       this.barriers.length = alive;
     }
     this.hazards.step(dt);
-    for (let i = 0; i < this.cars.length; i++) {
-      const car = this.cars[i]!;
-      const s = this.hazardCars[i]!;
-      s.wrecked = car.wrecked;
-      s.x = car.position.x;
-      s.y = car.position.y;
-      s.z = car.position.z;
-      for (let w = 0; w < 4; w++) {
-        const g = car.vehicle.wheels[w]!.grounded;
-        s.grounded[w] = g;
-        if (!g) continue;
-        const c = car.wheelContact(w);
-        s.wx[w] = c.x;
-        s.wy[w] = c.y;
-        s.wz[w] = c.z;
-      }
-    }
+    for (let i = 0; i < this.cars.length; i++) this.fillHazardCar(i);
     const events = this.hazardEvents;
     events.length = 0;
     this.hazards.process(this.hazardCars, events, dt);

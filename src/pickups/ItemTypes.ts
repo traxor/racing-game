@@ -217,6 +217,21 @@ export function pickUpItem(car: Car, id: ItemId): boolean {
   return true;
 }
 
+/** Items whose press only changes the car itself (fuel, shield timers, the gun trigger): a predicted press runs it for real. */
+const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling", "ramplate", "rearguard"]);
+
+/**
+ * A press while the session predicts (GameContext.predicting: a client re-running its own car's tick): the car-local part
+ * only (the charge, the cooldown, the Boost's fuel burn). Nothing is spawned, no lock is broken, no hazard dropped: those
+ * belong to the server, which sends their results back in the car's state and the world snapshot.
+ */
+function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDef, aim: Aim): boolean {
+  if (CAR_LOCAL_PRESS.has(d.id)) return d.onPress(ctx, car, item, aim);
+  if (d.id === "darts") item.cooldown = TUNING.weapons.darts.cooldown;
+  else if (d.id === "flares") item.cooldown = TUNING.weapons.flares.cooldown;
+  return true;
+}
+
 /** Held state of the item buttons on the previous tick (edge detection), kept per racer by the session. */
 export interface ButtonEdges {
   primary: boolean;
@@ -248,7 +263,11 @@ export function routeItemInput(
       const d = ITEMS[item.id];
       if (d.button !== button) continue;
       if (down && !was) {
-        if (item.cooldown <= 0 && d.onPress(ctx, car, item, aim)) consumeCharge(car.loadout, slot);
+        if (
+          item.cooldown <= 0 &&
+          (ctx.predicting ? predictedPress(ctx, car, item, d, aim) : d.onPress(ctx, car, item, aim))
+        )
+          consumeCharge(car.loadout, slot);
       } else if (down) {
         d.onHold?.(ctx, car, item, dt);
       } else if (was) {
@@ -266,7 +285,7 @@ export function tickItems(ctx: GameContext, car: Car, dt: number): void {
     const item = car.loadout[slot];
     if (item === null) continue;
     if (item.cooldown > 0) item.cooldown = Math.max(0, item.cooldown - dt);
-    ITEMS[item.id].tick?.(ctx, car, item, dt);
+    if (!ctx.predicting) ITEMS[item.id].tick?.(ctx, car, item, dt); // the gatling fires and hits: server only
     if (item.ttl > 0) {
       item.ttl -= dt;
       if (item.ttl <= 0) {

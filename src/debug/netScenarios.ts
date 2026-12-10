@@ -15,6 +15,7 @@ import { DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE } from "../net/prot
 import type { NetRacer, ServerMessage } from "../net/protocol";
 import { BotClient } from "../net/testing/BotClient";
 import type { Raw } from "../net/testing/BotClient";
+import { measureInputLatency } from "../net/testing/latencyProbe";
 import { CLEAN_LINK, LAN_LINK } from "../net/testing/LatentSocket";
 import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
@@ -2528,7 +2529,41 @@ const spectateLate: ScenarioFn = async (env, c) => {
   });
 };
 
+/** v20 WP0: the own car's input-to-display latency today (replica, no prediction), at 20 / 80 / 150 ms RTT. The real
+ *  NetClient + a headless replica session on a simulated link; a steering step is timed to the drawn heading's
+ *  response (net/testing/latencyProbe.ts). Expected roughly 150 / 210 / 300 ms; WP2 reuses the probe with prediction. */
+const inputLatency: ScenarioFn = async (env, c) => {
+  for (const [rttMs, jitterMs] of [
+    [20, 2],
+    [80, 4],
+    [150, 6],
+  ] as const) {
+    await withRig(env, {}, async (rig) => {
+      const r = await measureInputLatency({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs,
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      console.log(
+        `    [inputLatency] rtt ${rttMs} ms: median ${fmt(r.medianMs)} ms (min ${fmt(r.minMs)}, max ${fmt(r.maxMs)}; ` +
+          `samples ${r.samplesMs.map((x) => fmt(x)).join(", ")}); client estimate ${fmt(r.stats.inputDelayMs)} ms ` +
+          `(lead ${r.stats.lead}, interp ${fmt(r.stats.interpDelay)}, measured rtt ${fmt(r.stats.rttMs)})`,
+      );
+      c.range(`own-car input latency at ${rttMs} ms RTT`, r.medianMs, 80, 600, " ms");
+      c.check(
+        `every step at ${rttMs} ms RTT got a response`,
+        r.samplesMs.every(Number.isFinite),
+        r.samplesMs.map((x) => fmt(x)).join(", "),
+      );
+      c.range(`NetClient.stats().inputDelayMs at ${rttMs} ms RTT`, r.stats.inputDelayMs, 50, 800, " ms");
+    });
+  }
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  inputLatency,
   authoritativeReplay,
   lossyLink,
   cheatAttempts,

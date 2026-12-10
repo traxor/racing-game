@@ -1,6 +1,7 @@
 // CarState: everything needed to put a car back exactly where it was (multiplayer prediction / reconciliation,
 // server snapshots). Plain data (JSON-safe, no Babylon objects), so it can be copied, compared and sent.
 // Lead-owned contract: Car.getState/setState must round-trip every field.
+import type { HazardMemState } from "../race/GroundHazards";
 import type { Loadout } from "../weapons/loadout";
 import type { GearboxState } from "./gearbox";
 
@@ -83,10 +84,38 @@ export interface CarState {
   stuck?: StuckState;
   /** Gearbox (gear, RPM, shift); absent = fresh. */
   gearbox?: GearboxState;
+  /** Per-wheel oil grip multipliers the last hazard pass wrote (read by the next tick's vehicle update); absent = all 1. */
+  oil?: [number, number, number, number];
+  /** What the session's hazard pass remembers about this car (oily tyres, last wheel contacts); absent = fresh. */
+  hz?: HazardMemState;
+  /** Indices of the boost pads the car is inside (the Havok trigger memory the pads top the boost up from); absent = none. */
+  pads?: number[];
 }
 
 /** Largest position distance (m) and velocity difference (m/s) between two states: replay divergence. */
 export function stateDivergence(a: CarState, b: CarState): { pos: number; vel: number } {
   const d = (p: Vec3, q: Vec3): number => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
   return { pos: d(a.pos, b.pos), vel: d(a.linVel, b.linVel) };
+}
+
+/**
+ * The first difference between two states, as a path ("vehicle.steer", "hp.parts.2") with both values, or null when they
+ * are identical bit for bit (numbers compared with Object.is, so -0 differs from 0 and NaN equals NaN). A missing field
+ * and a present one differ. Used by the prediction checks to say exactly which field broke an exact replay.
+ */
+export function stateDiff(a: unknown, b: unknown, path = ""): string | null {
+  if (typeof a === "number" && typeof b === "number")
+    return Object.is(a, b) ? null : `${path}: ${String(a)} vs ${String(b)}`;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object")
+    return a === b ? null : `${path}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`;
+  if (Array.isArray(a) !== Array.isArray(b)) return `${path}: array vs object`;
+  const ka = Object.keys(a).filter((k) => (a as Record<string, unknown>)[k] !== undefined);
+  const kb = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
+  for (const k of ka) {
+    if (!kb.includes(k)) return `${path}.${k}: present vs missing`;
+    const d = stateDiff((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], `${path}.${k}`);
+    if (d) return d;
+  }
+  for (const k of kb) if (!ka.includes(k)) return `${path}.${k}: missing vs present`;
+  return null;
 }

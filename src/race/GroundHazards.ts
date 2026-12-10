@@ -63,6 +63,16 @@ export interface HazardCar {
   oil: [number, number, number, number];
 }
 
+/** What the hazard pass remembers about one car between ticks (part of CarState.hz): see GroundHazards.memoryOf. */
+export interface HazardMemState {
+  /** Oily-tyre level per wheel, 0..1. */
+  oily: number[];
+  /** The previous pass's wheel contacts: grounded flag and ground x / z (the swept tests start there). */
+  pvOk: number[];
+  pvX: number[];
+  pvZ: number[];
+}
+
 export type HazardEvent =
   | { type: "puncture"; car: number; wheel: number; hazard: number; owner: number }
   | { type: "mine"; car: number; hazard: number; x: number; y: number; z: number; owner: number };
@@ -304,6 +314,36 @@ export class GroundHazards {
     this.oilyTyres.get(car)?.reset();
   }
 
+  /** What the pass remembers about one car between ticks (oily tyre levels, last wheel contacts): plain data for CarState, or undefined while the car has never been processed. */
+  memoryOf(car: number): HazardMemState | undefined {
+    const oily = this.oilyTyres.get(car);
+    const pv = this.prev.get(car);
+    if (!oily && !pv) return undefined;
+    return {
+      oily: oily ? [...oily.level] : [0, 0, 0, 0],
+      pvOk: pv ? Array.from(pv.ok) : [0, 0, 0, 0],
+      pvX: pv ? Array.from(pv.x) : [0, 0, 0, 0],
+      pvZ: pv ? Array.from(pv.z) : [0, 0, 0, 0],
+    };
+  }
+
+  /** Puts a car's memory back (undefined = never processed: forgotten). */
+  setMemory(car: number, m: HazardMemState | undefined): void {
+    if (!m) {
+      this.oilyTyres.delete(car);
+      this.prev.delete(car);
+      return;
+    }
+    const oily = this.oilyOf(car);
+    const pv = this.contactsOf(car);
+    for (let w = 0; w < 4; w++) {
+      oily.level[w] = m.oily[w]!;
+      pv.ok[w] = m.pvOk[w]!;
+      pv.x[w] = m.pvX[w]!;
+      pv.z[w] = m.pvZ[w]!;
+    }
+  }
+
   private contactsOf(car: number): PrevContacts {
     let p = this.prev.get(car);
     if (!p) {
@@ -316,8 +356,10 @@ export class GroundHazards {
   /**
    * One pass over `cars` after the physics step: writes each car's `oil` multipliers and appends the puncture / mine events
    * (mines are removed here). The wheel contact points of the previous pass make the spike test a swept one.
+   * `oilOnly` (a client predicting its own car): only the oil grip and the memory are updated; no puncture, no mine
+   * (those are the server's to decide), and the list is not modified.
    */
-  process(cars: readonly HazardCar[], out: HazardEvent[], dt = 1 / 60): void {
+  process(cars: readonly HazardCar[], out: HazardEvent[], dt = 1 / 60, oilOnly = false): void {
     const H = TUNING.weapons.hazards;
     const W = TUNING.weapons;
     for (const c of cars) {
@@ -342,7 +384,7 @@ export class GroundHazards {
               if (oilGripMul(w) < c.oil[w]!) c.oil[w] = oilGripMul(w);
             }
           }
-        } else if (!c.wrecked) {
+        } else if (!oilOnly && !c.wrecked) {
           // spikes: a car beyond the strip's use limit is not affected unless it has already started crossing
           let mask = h.hits.get(c.index);
           if (mask === undefined && h.hits.size >= W.spikes.maxCars) continue;
@@ -375,7 +417,7 @@ export class GroundHazards {
       }
     }
     // mines: the first affected car whose centre is inside the trigger radius sets it off
-    for (let i = 0; i < this.list.length; i++) {
+    for (let i = 0; i < this.list.length && !oilOnly; i++) {
       const h = this.list[i]!;
       if (h.kind !== "mine" || h.age < W.mine.armS) continue;
       for (const c of cars) {

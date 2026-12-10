@@ -525,6 +525,7 @@ export const TUNING = {
     width: 5,
     length: 8,
     duration: 1.6, // [spec] seconds of boost granted
+    overlapMargin: 0, // m: slack of the pose-only overlap test a predicting client uses (BoostPad.predictOverlap); calibrated against Havok's trigger events by `predict:`
   },
 
   pickup: {

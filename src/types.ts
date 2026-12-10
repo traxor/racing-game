@@ -139,6 +139,9 @@ export interface GameContext {
   breakIce(at: Vector3, kind: IceBlastKind, owner: number): void;
   /** `owner` drops a rear deployable behind it (sim event): oil, spikes and mine are ground hazards, the barrier a physics block. */
   deploy(owner: Car, kind: DeployKind): void;
+  /** True only while a client predicts its own car (RaceSession.stepPredicted): item presses run their car-local part
+   *  only, nothing is spawned, fired or dropped. Absent / false in every authoritative tick. */
+  readonly predicting?: boolean;
   /** Tutorial only: the item a box gives `car` instead of rolling (null / absent = a normal roll; item rows still give one item per pass). */
   itemRollOverride?: ((car: Car) => ItemId | null) | null;
 }

@@ -70,6 +70,12 @@ import { oilSummary } from "../race/GroundHazards";
 import { stepIceSink } from "../race/IceHoles";
 import type { IceSinkState } from "../race/IceHoles";
 
+/** What a session adds to a car's CarState (see Car.stateExtras): `capture` writes its fields into `out`, `restore` reads them (absent = fresh). */
+export interface CarStateExtras {
+  capture(out: CarState): void;
+  restore(s: CarState): void;
+}
+
 export interface CarOptions {
   name: string;
   spot: Spot;
@@ -167,6 +173,11 @@ export class Car {
    * hazard pass after each physics step and read by the next tick's vehicle update (see race/GroundHazards.ts).
    */
   readonly oil: [number, number, number, number] = [1, 1, 1, 1];
+  /**
+   * State the session keeps on this car's behalf (the hazard pass's memory, the boost pads it is inside): set by
+   * RaceSession so that getState / setState carry it. Absent (no session) = nothing more to carry.
+   */
+  stateExtras: CarStateExtras | null = null;
   private readonly oilNow = { level: 0, inSlick: false };
 
   readonly position = new Vector3();
@@ -1109,7 +1120,7 @@ export class Car {
     const p = this.root.position;
     const lv = this.body.getLinearVelocity();
     const av = this.body.getAngularVelocity();
-    return {
+    const s: CarState = {
       pos: [p.x, p.y, p.z],
       rot: [q.x, q.y, q.z, q.w],
       linVel: [lv.x, lv.y, lv.z],
@@ -1122,6 +1133,10 @@ export class Car {
       stuck: this.stuck.snapshot(),
       gearbox: { ...this.gb },
     };
+    const o = this.oil;
+    if (o[0] !== 1 || o[1] !== 1 || o[2] !== 1 || o[3] !== 1) s.oil = [o[0], o[1], o[2], o[3]];
+    this.stateExtras?.capture(s);
+    return s;
   }
 
   /** Puts the car exactly at `s` (same transform push as teleport(), no skipImpact: it is part of the state). */
@@ -1145,6 +1160,12 @@ export class Car {
     this.hitCount = s.hitCount;
     this.stuck.restore(s.stuck);
     Object.assign(this.gb, s.gearbox ?? newGearbox());
+    const o = s.oil;
+    this.oil[0] = o ? o[0] : 1;
+    this.oil[1] = o ? o[1] : 1;
+    this.oil[2] = o ? o[2] : 1;
+    this.oil[3] = o ? o[3] : 1;
+    this.stateExtras?.restore(s);
     this.cache();
     this.resetRenderHistory();
     this.prevVel.set(s.prevVel[0], s.prevVel[1], s.prevVel[2]);

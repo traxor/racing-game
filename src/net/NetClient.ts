@@ -30,6 +30,7 @@ import { InterpDelay } from "./InterpDelay";
 import { sanitizeLobby, sanitizeRaceResult, sanitizeRaceStart } from "./lobbyInfo";
 import type { RaceStartInfo } from "./lobbyInfo";
 import type { ReplicaSource } from "./replica";
+import { estimatedInputDelayMs } from "./inputLatency";
 import { INTERP_DELAY_TICKS } from "./replica";
 import { RttFilter } from "./RttFilter";
 import type { Transport } from "./Transport";
@@ -57,6 +58,8 @@ export interface NetStats {
   snapshotsPerSec: number;
   serverTick: number;
   buffered: number;
+  /** Estimated input-to-display delay of the own car today: (lead + interpolation delay) ticks, in ms (v20 WP0). */
+  inputDelayMs: number;
 }
 
 /** The reply to a `debug` message (sandbox, --debug servers only). */
@@ -227,10 +230,13 @@ export class NetClient implements ReplicaSource {
   stats(): NetStats {
     const now = this.now();
     const recent = this.recvTimes.filter((t) => now - t <= 2000);
+    const interpDelay = this.haveSync ? this.interp.current(now) : INTERP_DELAY_TICKS;
+    const lead = this.leadTicks();
     return {
       rttMs: this.rtt,
-      interpDelay: this.haveSync ? this.interp.current(now) : INTERP_DELAY_TICKS,
-      lead: this.leadTicks(),
+      interpDelay,
+      inputDelayMs: estimatedInputDelayMs(lead, interpDelay),
+      lead,
       leadBonus: this.leadBonus,
       late: this.lateSeen,
       snapshotsPerSec: recent.length / 2,

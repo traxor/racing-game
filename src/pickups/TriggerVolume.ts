@@ -48,6 +48,7 @@ export class TriggerVolume {
     this.body.shape = this.shape;
     this.plugin = scene.getPhysicsEngine()!.getPhysicsPlugin() as unknown as TriggerPlugin;
     this.observer = this.plugin.onTriggerCollisionObservable.add((e) => {
+      if (ctx.predicting) return; // a predicting client decides overlaps from poses (BoostPad.predictOverlap): Havok's events follow its own memory
       let other: PhysicsBody;
       if (e.collider === this.body) other = e.collidedAgainst;
       else if (e.collidedAgainst === this.body) other = e.collider;
