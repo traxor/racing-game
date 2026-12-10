@@ -93,6 +93,8 @@ const BUTTONS: readonly TouchControl[] = [
   "resetBtn",
   "pause",
   "scoreboard",
+  "specNext",
+  "specPrev",
 ];
 const LABELS: Partial<Record<TouchControl, string>> = {
   pedal: "Brake",
@@ -101,6 +103,8 @@ const LABELS: Partial<Record<TouchControl, string>> = {
   rear: "Rear",
   lookBack: "Back",
   reset: "Reset",
+  specNext: "Next",
+  specPrev: "Prev",
 };
 /** Controls that fire InputState.reset (the pulsing RESET pill while stuck, and the small always-on button under PAUSE). */
 const isReset = (c: TouchControl): boolean => c === "reset" || c === "resetBtn";
@@ -173,6 +177,9 @@ export class TouchControls {
   onPause: (() => void) | null = null;
   /** Called when the scoreboard (list) button is pressed: the App toggles the Tab scoreboard. */
   onScoreboard: (() => void) | null = null;
+  /** Called when a spectate arrow is pressed (1 next, -1 previous): the App cycles the watched car. */
+  onSpectate: ((dir: 1 | -1) => void) | null = null;
+  private spectating = false;
   /** Called once when the first-race coach was shown and then hidden (App stores `coachSeen`). */
   onCoachSeen: (() => void) | null = null;
   private readonly resetLatch = new PressLatch();
@@ -269,7 +276,7 @@ export class TouchControls {
       const chip = document.createElement("div");
       chip.className = "tc-chip";
       b.append(ring, icon, label, badge, chip);
-      if (c === "reset" || c === "resetBtn") b.hidden = true;
+      if (c === "reset" || c === "resetBtn" || c === "specNext" || c === "specPrev") b.hidden = true;
       this.buttons[c] = b;
       root.appendChild(b);
     }
@@ -364,6 +371,18 @@ export class TouchControls {
     if (b.hidden === !v) return;
     b.hidden = !v;
     if (!v) this.releaseControl("resetBtn");
+  }
+
+  /**
+   * Spectator mode (v19): the two arrow buttons (PREV / NEXT, in the REAR and ROOF spots) replace ROOF, REAR and BACK;
+   * off restores them. Hiding a held button releases it.
+   */
+  setSpectating(on: boolean): void {
+    if (on === this.spectating) return;
+    this.spectating = on;
+    for (const c of ["roof", "rear", "lookBack"] as const) this.setControlHidden(c, on);
+    this.setControlHidden("specNext", !on);
+    this.setControlHidden("specPrev", !on);
   }
 
   setResetVisible(v: boolean): void {
@@ -713,6 +732,9 @@ export class TouchControls {
     } else if (c === "scoreboard") {
       this.buzz();
       this.onScoreboard?.();
+    } else if (c === "specNext" || c === "specPrev") {
+      this.buzz();
+      this.onSpectate?.(c === "specNext" ? 1 : -1);
     } else this.buzz();
     this.refreshVisual();
   }

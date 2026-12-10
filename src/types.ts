@@ -391,4 +391,12 @@ export interface DebugApi {
   setViewCar(racer: number | null): boolean;
   /** Racer index of the own car and of the view car (-1 = none: headless before setViewCar). */
   viewCars(): { own: number; view: number };
+  /** Spectator mode (RaceSession.setSpectate): true starts it now (if another car is racing, even while the own car
+   *  races), "auto" starts it once the own racer finishes / retires (the online default), false ends it and keeps it off
+   *  (the offline default). Returns whether spectator mode is on. */
+  spectate(on: boolean | "auto"): boolean;
+  /** Next (1) / previous (-1) spectated car, as the spectate keys do; false when not spectating or inside the cooldown. */
+  spectateCycle(dir: 1 | -1): boolean;
+  /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
+  spectateState(): { active: boolean; target: number | null; candidates: number[] };
 }

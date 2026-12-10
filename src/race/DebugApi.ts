@@ -81,6 +81,9 @@ export interface DebugHost {
   result(): RaceResult | null;
   setViewCar(racer: number | null): boolean;
   viewCars(): { own: number; view: number };
+  spectate(on: boolean | "auto"): boolean;
+  spectateCycle(dir: 1 | -1): boolean;
+  spectateState(): { active: boolean; target: number | null; candidates: number[] };
 }
 
 function carSnapshot(c: Car): CarSnapshot {
@@ -237,5 +240,8 @@ export function createDebugApi(host: DebugHost): DebugApi {
     raceResult: () => host.result(),
     setViewCar: (racer) => host.setViewCar(racer),
     viewCars: () => host.viewCars(),
+    spectate: (on) => host.spectate(on),
+    spectateCycle: (dir) => host.spectateCycle(dir),
+    spectateState: () => host.spectateState(),
   };
 }

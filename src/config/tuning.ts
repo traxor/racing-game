@@ -1348,6 +1348,11 @@ export const TUNING = {
     lapToastSeconds: 2.5, // lap split toast after each completed lap
     minimapSizePx: 280, // 1080p units, bottom-left
     incomingMissileM: 60, // a homing projectile aimed at the player this close raises the MISSILE warning
+    /** Spectator mode (race/spectate.ts, v19): a finished / retired player watches the cars still racing. */
+    spectate: {
+      holdS: 1.5, // s: the view stays on a car that just finished / retired / left, then moves to the next one
+      cooldownS: 0.25, // s: next / previous presses this soon after a switch are ignored (a faster swap grows the engine voice pool)
+    },
     /** Rotating (heading-up, player-centred) minimap, the default on touch (ui/hud/Minimap.ts, minimapMath.ts). */
     minimap: {
       rotatingRadiusM: 230, // m: the radar rim shows this far from the car (the pivot is lower, so more road shows ahead)
