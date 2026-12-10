@@ -1300,7 +1300,8 @@ const botRace: ScenarioFn = async (env, c) => {
     const ticksRun = race.ticksRun;
     c.check(
       "all 7 bots finish 2 laps",
-      botIdx.length === 7 && online.every((t) => t.finishTime !== null && t.lapTimes.length === 2),
+      // >= 2: a bot that finished early keeps driving cool-down laps while the slowest are still out
+      botIdx.length === 7 && online.every((t) => t.finishTime !== null && t.lapTimes.length >= 2),
       online.map((t) => `${fmt(t.finishTime ?? NaN)} (${t.lapTimes.length} laps)`).join(", "),
     );
     const skipped = race.tickGaps + race.scheduleShifts;
@@ -1353,7 +1354,9 @@ const botRace: ScenarioFn = async (env, c) => {
         online.forEach((t, k) => {
           const o = offline[k]!;
           worst = Math.max(worst, Math.abs((t.finishTime ?? NaN) - (o.finishTime ?? NaN)));
-          t.lapTimes.forEach((lt, j) => (worst = Math.max(worst, Math.abs(lt - (o.lapTimes[j] ?? NaN)))));
+          t.lapTimes
+            .slice(0, rs.laps)
+            .forEach((lt, j) => (worst = Math.max(worst, Math.abs(lt - (o.lapTimes[j] ?? NaN)))));
         });
         c.check(
           "parity: same bot finish order online and offline",
@@ -1587,10 +1590,13 @@ const damageNet: ScenarioFn = async (env, c) => {
         last.every((p, i) => p.length === 2 && p[0] === ledger(i)[0] && p[1] === ledger(i)[1]),
       JSON.stringify(last),
     );
+    // compare the boards of the same snapshot tick (B or C may not have received A's newest one yet)
+    const lastTick = log[log.length - 1]!.tick;
+    const boardAt = (cl: BotClient) => cl.statsLog.find((x) => x.tick === lastTick)?.stats;
+    await until(() => !!boardAt(b) && !!boardAt(d), 3000, "B and C have the same stats snapshot");
     c.check(
       "the other clients see the same board",
-      JSON.stringify(b.statsLog[b.statsLog.length - 1]?.stats) ===
-        JSON.stringify(d.statsLog[d.statsLog.length - 1]?.stats),
+      JSON.stringify(boardAt(b)) === JSON.stringify(boardAt(d)) && JSON.stringify(boardAt(b)) === JSON.stringify(last),
       "B and C",
     );
 
@@ -2577,7 +2583,11 @@ const inputLatencyPredicted: ScenarioFn = async (env, c) => {
     `    [inputLatencyPredicted] offline reference: median ${fmt(off.medianMs)} ms (min ${fmt(off.minMs)}, max ${fmt(off.maxMs)}; ` +
       `samples ${off.samplesMs.map((x) => fmt(x)).join(", ")})`,
   );
-  c.check("offline reference responded every trial", off.samplesMs.every(Number.isFinite), off.samplesMs.map((x) => fmt(x)).join(", "));
+  c.check(
+    "offline reference responded every trial",
+    off.samplesMs.every(Number.isFinite),
+    off.samplesMs.map((x) => fmt(x)).join(", "),
+  );
   const margin = 1000 / 60 + 1000 / 60; // one tick + one frame
   for (const [rttMs, jitterMs] of [
     [20, 2],
@@ -2604,7 +2614,13 @@ const inputLatencyPredicted: ScenarioFn = async (env, c) => {
         r.samplesMs.every(Number.isFinite),
         r.samplesMs.map((x) => fmt(x)).join(", "),
       );
-      c.range(`predicted input latency at ${rttMs} ms RTT vs offline + 1 tick + 1 frame`, r.medianMs, 0, off.medianMs + margin, " ms");
+      c.range(
+        `predicted input latency at ${rttMs} ms RTT vs offline + 1 tick + 1 frame`,
+        r.medianMs,
+        0,
+        off.medianMs + margin,
+        " ms",
+      );
       c.range(`predicted input latency at ${rttMs} ms RTT is far below the unpredicted one`, r.medianMs, 0, 120, " ms");
     });
   }
@@ -2686,15 +2702,43 @@ const forgedState: ScenarioFn = async (env, c) => {
     await startRace(honest, [honest, forger], "test-oval", 3);
     const pos = [1e6, 0, 1e6];
     let tick = 0;
-    forger.startDriving(() => ({ steer: 0, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }));
-    honest.startDriving(() => ({ steer: 0, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }));
+    forger.startDriving(() => ({
+      steer: 0,
+      throttle: 1,
+      brake: 0,
+      drift: 0,
+      useItem: 0,
+      useSecondary: 0,
+      lookBack: 0,
+      reset: 0,
+    }));
+    honest.startDriving(() => ({
+      steer: 0,
+      throttle: 1,
+      brake: 0,
+      drift: 0,
+      useItem: 0,
+      useSecondary: 0,
+      lookBack: 0,
+      reset: 0,
+    }));
     const before = rig.server.game.violationCount;
-    const forgedMe = { s: { pos, rot: [0, 0, 0, 1], linVel: [0, 0, 500], angVel: [0, 0, 0] }, in: [0, 100, 0, 0], rm: { next: 99, lap: 9 } };
+    const forgedMe = {
+      s: { pos, rot: [0, 0, 0, 1], linVel: [0, 0, 500], angVel: [0, 0, 0] },
+      in: [0, 100, 0, 0],
+      rm: { next: 99, lap: 9 },
+    };
     const msgs: (() => void)[] = [
       () => forger.send({ type: "me", ...forgedMe }),
       () => forger.send({ type: "state", s: forgedMe.s }),
       () => forger.send({ type: "snapshot", tick: 5, cars: [], me: forgedMe }),
-      () => forger.send({ type: "input", inputs: [{ tick: tick + 20, steer: 0, throttle: 1, brake: 0, me: forgedMe, p: pos, s: forgedMe.s, in: [0, 1, 0, 0] }] }),
+      () =>
+        forger.send({
+          type: "input",
+          inputs: [
+            { tick: tick + 20, steer: 0, throttle: 1, brake: 0, me: forgedMe, p: pos, s: forgedMe.s, in: [0, 1, 0, 0] },
+          ],
+        }),
       () => forger.send({ type: "pos", p: pos, v: [0, 0, 500] }),
     ];
     const timer = setInterval(() => {
@@ -2715,10 +2759,18 @@ const forgedState: ScenarioFn = async (env, c) => {
     c.range("the forger's speed stays physical", Math.hypot(...fc.v), 0, 80, " m/s");
     c.range("the forger still drives from its inputs", Math.hypot(...fc.v), 5, 80, " m/s");
     c.range("the honest car is unaffected", Math.hypot(...hc.v), 5, 80, " m/s");
-    c.check("the forger's race state is not the forged one", (snap.race?.[forger.myIndex]?.lap ?? 0) < 9, `lap ${snap.race?.[forger.myIndex]?.lap}`);
+    c.check(
+      "the forger's race state is not the forged one",
+      (snap.race?.[forger.myIndex]?.lap ?? 0) < 9,
+      `lap ${snap.race?.[forger.myIndex]?.lap}`,
+    );
     // snapshot sizes: what the v9 fields cost per message (a 1-human snapshot has one `me`)
     const full = JSON.stringify(snap).length;
-    const noIn = JSON.stringify({ ...snap, me: undefined, cars: snap.cars.map((k) => ({ ...k, in: undefined })) }).length;
+    const noIn = JSON.stringify({
+      ...snap,
+      me: undefined,
+      cars: snap.cars.map((k) => ({ ...k, in: undefined })),
+    }).length;
     console.log(
       `    [forgedState] snapshot JSON bytes (2 cars, human racing): v8 ${noIn} -> v9 ${full} (+${full - noIn}: per-car in, and me ${snap.me ? JSON.stringify(snap.me).length : 0})`,
     );
