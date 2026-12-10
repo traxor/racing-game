@@ -163,5 +163,9 @@ export function makePause(p?: BuildPacing): () => Promise<void> {
 /** Pacing for a sub-range [a, b] of the caller's progress. */
 export function subPacing(p: BuildPacing | undefined, a: number, b: number): BuildPacing | undefined {
   if (!p) return undefined;
-  return { slicer: p.slicer, isCancelled: p.isCancelled, onProgress: p.onProgress ? (f) => p.onProgress!(a + (b - a) * f) : undefined };
+  return {
+    slicer: p.slicer,
+    isCancelled: p.isCancelled,
+    onProgress: p.onProgress ? (f) => p.onProgress!(a + (b - a) * f) : undefined,
+  };
 }

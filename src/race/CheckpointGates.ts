@@ -59,7 +59,11 @@ export class CheckpointGates {
       this.sides.push(pair);
     }
     if (gates.length > 0) {
-      this.posts = MeshBuilder.CreateBox("gatePosts", { width: POST_WIDTH, height: POST_HEIGHT, depth: POST_WIDTH }, scene);
+      this.posts = MeshBuilder.CreateBox(
+        "gatePosts",
+        { width: POST_WIDTH, height: POST_HEIGHT, depth: POST_WIDTH },
+        scene,
+      );
       this.posts.material = this.postMat;
       this.posts.isPickable = false;
       this.posts.alwaysSelectAsActiveMesh = true; // thin-instance bounds are the base box only
@@ -69,7 +73,11 @@ export class CheckpointGates {
       this.posts = null;
     }
     for (let i = 0; i < 2; i++) {
-      const m = MeshBuilder.CreateBox(`gateGlow${i}`, { width: GLOW_WIDTH, height: GLOW_HEIGHT, depth: GLOW_WIDTH }, scene);
+      const m = MeshBuilder.CreateBox(
+        `gateGlow${i}`,
+        { width: GLOW_WIDTH, height: GLOW_HEIGHT, depth: GLOW_WIDTH },
+        scene,
+      );
       m.material = this.glowMat;
       m.isPickable = false;
       m.setEnabled(false);

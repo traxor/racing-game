@@ -128,10 +128,23 @@ export const SUNSET_CANYON: MapDefinition = {
   ],
   boostPads: [lapOf(onSegment(0, 0.8)), lapOf(onSegment(10, 0.12))],
   // two repair kits, off the line on the wide sweepers (absolute distances, clear of rows, pads and the kicker's zone)
-  repairKits: [{ distance: 1000, lateral: -3.5 }, { distance: 2440, lateral: 5 }],
+  repairKits: [
+    { distance: 1000, lateral: -3.5 },
+    { distance: 2440, lateral: 5 },
+  ],
   // a kicker over a dry wash on the right of the closing straight (WP3), about a third of the road wide: the racing
   // line and a clean lap pass beside it; it lands 60 m before the grid
-  ramps: [lapOf<RampSpec>({ distance: onSegment(20, 0.6).distance, lateral: 5.25, width: 7, length: 7, height: 1.2, kind: "kicker", airBox: true })],
+  ramps: [
+    lapOf<RampSpec>({
+      distance: onSegment(20, 0.6).distance,
+      lateral: 5.25,
+      width: 7,
+      length: 7,
+      height: 1.2,
+      kind: "kicker",
+      airBox: true,
+    }),
+  ],
   barriers: false,
   // narrow: the canyon walls rise from 14 m off the road; you can run up their foot but not climb out
   boundary: { distance: 22 },
@@ -173,13 +186,72 @@ export const SUNSET_CANYON: MapDefinition = {
     { kind: "rock", density: 7, minRoadDistance: 4, maxRoadDistance: 140, scale: [0.7, 3.2], maxSlope: Math.PI / 2.4 },
     // Rules above are the solid / original set (their indices seed the placement): add new layers below only.
     // Scrub and dry grass on the canyon floor, thinning out away from the road.
-    { kind: "scrub", density: 2000, minRoadDistance: 2.5, maxRoadDistance: 60, scale: [0.8, 1.5], heightRange: [-20, 14], slopeRange: [0, 0.35], cluster: { scale: 18, threshold: 0.35 }, roadFalloff: [[0, 1], [20, 0.6], [60, 0.2]] },
-    { kind: "grass", density: 2500, minRoadDistance: 2, maxRoadDistance: 24, scale: [0.7, 1.1], slopeRange: [0, 0.3], cluster: { scale: 12, threshold: 0.4 }, roadFalloff: [[0, 1], [12, 0.8], [24, 0.2]] },
+    {
+      kind: "scrub",
+      density: 2000,
+      minRoadDistance: 2.5,
+      maxRoadDistance: 60,
+      scale: [0.8, 1.5],
+      heightRange: [-20, 14],
+      slopeRange: [0, 0.35],
+      cluster: { scale: 18, threshold: 0.35 },
+      roadFalloff: [
+        [0, 1],
+        [20, 0.6],
+        [60, 0.2],
+      ],
+    },
+    {
+      kind: "grass",
+      density: 2500,
+      minRoadDistance: 2,
+      maxRoadDistance: 24,
+      scale: [0.7, 1.1],
+      slopeRange: [0, 0.3],
+      cluster: { scale: 12, threshold: 0.4 },
+      roadFalloff: [
+        [0, 1],
+        [12, 0.8],
+        [24, 0.2],
+      ],
+    },
     // Pebbles on the flats and on the steep slopes (bare rock).
-    { kind: "pebbles", density: 70, minRoadDistance: 2.5, maxRoadDistance: 90, scale: [0.1, 0.3], slopeRange: [0, 0.4], cluster: { scale: 10, threshold: 0.45 } },
-    { kind: "pebbles", density: 60, minRoadDistance: 5, maxRoadDistance: 70, scale: [0.15, 0.5], slopeRange: [0.5, 1.3] },
+    {
+      kind: "pebbles",
+      density: 70,
+      minRoadDistance: 2.5,
+      maxRoadDistance: 90,
+      scale: [0.1, 0.3],
+      slopeRange: [0, 0.4],
+      cluster: { scale: 10, threshold: 0.45 },
+    },
+    {
+      kind: "pebbles",
+      density: 60,
+      minRoadDistance: 5,
+      maxRoadDistance: 70,
+      scale: [0.15, 0.5],
+      slopeRange: [0.5, 1.3],
+    },
     // Beyond the boundary (22 m): boulders and cacti. Never solid.
-    { kind: "boulder", density: 4, minRoadDistance: 26, maxRoadDistance: 130, scale: [2, 5.5], slopeRange: [0, 1.25], cluster: { scale: 35, threshold: 0.45 } },
-    { kind: "cactus", density: 3, minRoadDistance: 26, maxRoadDistance: 130, scale: [0.8, 1.4], heightRange: [-20, 70], slopeRange: [0, 0.3], cluster: { scale: 30, threshold: 0.5 } },
+    {
+      kind: "boulder",
+      density: 4,
+      minRoadDistance: 26,
+      maxRoadDistance: 130,
+      scale: [2, 5.5],
+      slopeRange: [0, 1.25],
+      cluster: { scale: 35, threshold: 0.45 },
+    },
+    {
+      kind: "cactus",
+      density: 3,
+      minRoadDistance: 26,
+      maxRoadDistance: 130,
+      scale: [0.8, 1.4],
+      heightRange: [-20, 70],
+      slopeRange: [0, 0.3],
+      cluster: { scale: 30, threshold: 0.5 },
+    },
   ],
 };

@@ -22,7 +22,15 @@ import {
   STOCKHOLM_LANDMARKS,
   STOCKHOLM_ROUTE,
 } from "./stockholmData";
-import type { ArcRange, BridgeSpec, CityFootprint, ItemRow, LandmarkSpec, MapDefinition, TrackPlacement } from "./types";
+import type {
+  ArcRange,
+  BridgeSpec,
+  CityFootprint,
+  ItemRow,
+  LandmarkSpec,
+  MapDefinition,
+  TrackPlacement,
+} from "./types";
 
 const N = STOCKHOLM_ROUTE.length;
 /** Waypoint index by its place name (STOCKHOLM_ROUTE). */
@@ -77,11 +85,14 @@ function straightenNoise(pts: [number, number][]): [number, number][] {
   const out = pts.map((p) => [p[0], p[1]] as [number, number]);
   const n = out.length;
   for (let i = 0; i < n; i++) {
-    const a = out[(i - 1 + n) % n]!, b = out[i]!, c = out[(i + 1) % n]!;
+    const a = out[(i - 1 + n) % n]!,
+      b = out[i]!,
+      c = out[(i + 1) % n]!;
     const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
     const deg = Math.abs((((t * 180) / Math.PI + 540) % 360) - 180);
     if (deg >= NOISE_KINK_DEG) continue;
-    const dx = c[0] - a[0], dz = c[1] - a[1];
+    const dx = c[0] - a[0],
+      dz = c[1] - a[1];
     const u = ((b[0] - a[0]) * dx + (b[1] - a[1]) * dz) / (dx * dx + dz * dz);
     out[i] = [a[0] + u * dx, a[1] + u * dz];
   }
@@ -272,7 +283,9 @@ function clearOfRoad(l: LandmarkSpec): LandmarkSpec {
   return out;
 }
 
-const LANDMARKS: LandmarkSpec[] = STOCKHOLM_LANDMARKS.map((l) => clearOfRoad({ ...l, heightScale: STOCKHOLM_HEIGHT_SCALE }));
+const LANDMARKS: LandmarkSpec[] = STOCKHOLM_LANDMARKS.map((l) =>
+  clearOfRoad({ ...l, heightScale: STOCKHOLM_HEIGHT_SCALE }),
+);
 
 export const STOCKHOLM: MapDefinition = {
   id: "stockholm",
@@ -285,7 +298,11 @@ export const STOCKHOLM: MapDefinition = {
   halfWidth: 7.5,
   controlPoints: buildRoad(STOCKHOLM_ROAD_SPEC),
   spawn: { distance: LENGTH - 5, lateral: 0 },
-  dummies: [at(arcAfter("Munkbroleden", 100), 4.5), at(arcAfter("Skeppsbron N", 150), 5), at(arcAfter("Tegelbacken", 20), 4.5)],
+  dummies: [
+    at(arcAfter("Munkbroleden", 100), 4.5),
+    at(arcAfter("Skeppsbron N", 150), 5),
+    at(arcAfter("Tegelbacken", 20), 4.5),
+  ],
   pickups: [at(arcAfter("Slussplan", 15), 0)],
   // seven rows, ~300-400 m apart
   itemRows: [
@@ -297,7 +314,13 @@ export const STOCKHOLM: MapDefinition = {
     row(arcAfter("Munkbroleden", 70), 4),
     row(arcAfter("Vasabron N (Rosenbad)", 30), 4),
   ],
-  boostPads: [at(arcAfter("Vasagatan N", 30)), at(arcAfter("Drottninggatan N", 40)), at(arcAfter("Skeppsbron N", 45)), at(arcAfter("Munkbroleden", 20)), at(arcAfter("Tegelbacken", 10))],
+  boostPads: [
+    at(arcAfter("Vasagatan N", 30)),
+    at(arcAfter("Drottninggatan N", 40)),
+    at(arcAfter("Skeppsbron N", 45)),
+    at(arcAfter("Munkbroleden", 20)),
+    at(arcAfter("Tegelbacken", 10)),
+  ],
   repairKits: [at(arcAfter("Klarabergsgatan W", 30), 3), at(arcAfter("Munkbroleden", 160), -3)],
   barriers: [],
   bridges: BRIDGES,

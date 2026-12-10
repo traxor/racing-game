@@ -94,7 +94,11 @@ export class AmbiencePlayer {
   update(listener: Vec3Like, dt: number): void {
     if (!this.started || this.disposed) return;
     for (const ev of this.scheduler.step(dt)) {
-      const position = { x: listener.x + Math.cos(ev.azimuth) * ev.distance, y: listener.y + ev.height, z: listener.z + Math.sin(ev.azimuth) * ev.distance };
+      const position = {
+        x: listener.x + Math.cos(ev.azimuth) * ev.distance,
+        y: listener.y + ev.height,
+        z: listener.z + Math.sin(ev.azimuth) * ev.distance,
+      };
       this.sfx.play(ev.spec.cue, { position, gain: this.level });
     }
     for (const e of this.emitters) {

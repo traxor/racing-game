@@ -169,7 +169,14 @@ export class NightLights {
     }
     // headlights
     for (let i = 0; i < carSpots; i++) {
-      const light = new SpotLight(`nightSpot${i}`, new Vector3(0, -100, 0), new Vector3(0, 0, 1), this.tunnelMode ? NL.tunnelSpotAngle : NL.spotAngle, this.tunnelMode ? NL.tunnelSpotExponent : NL.spotExponent, scene);
+      const light = new SpotLight(
+        `nightSpot${i}`,
+        new Vector3(0, -100, 0),
+        new Vector3(0, 0, 1),
+        this.tunnelMode ? NL.tunnelSpotAngle : NL.spotAngle,
+        this.tunnelMode ? NL.tunnelSpotExponent : NL.spotExponent,
+        scene,
+      );
       light.diffuse = new Color3(...NL.spotColor);
       light.specular = new Color3(...NL.spotColor);
       light.falloffType = Light.FALLOFF_STANDARD;
@@ -232,7 +239,8 @@ export class NightLights {
 
   private raiseLights(m: Material): void {
     const mm = m as Material & { maxSimultaneousLights?: number };
-    if (typeof mm.maxSimultaneousLights === "number" && mm.maxSimultaneousLights < this.total) mm.maxSimultaneousLights = this.total;
+    if (typeof mm.maxSimultaneousLights === "number" && mm.maxSimultaneousLights < this.total)
+      mm.maxSimultaneousLights = this.total;
   }
 
   /** One soft ellipse texture and one ground quad per car, sharing a single additive material. */
@@ -283,7 +291,18 @@ export class NightLights {
   // ------------------------------------------------------------------ effect pool
 
   /** A short point-light flash. `prio`: the busy light of a lower priority is recycled (the oldest first). */
-  flash(x: number, y: number, z: number, r: number, g: number, b: number, intensity: number, range: number, life: number, prio = PRIO_LAUNCH): void {
+  flash(
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    g: number,
+    b: number,
+    intensity: number,
+    range: number,
+    life: number,
+    prio = PRIO_LAUNCH,
+  ): void {
     const s = this.acquire(prio, -1);
     if (!s) return;
     s.light.position.set(x, y, z);
@@ -316,7 +335,17 @@ export class NightLights {
   }
 
   /** Keeps a weak light on a moving source (a held light is refreshed every frame and dies out when it is not). */
-  private hold(owner: number, x: number, y: number, z: number, r: number, g: number, b: number, intensity: number, range: number): void {
+  private hold(
+    owner: number,
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    g: number,
+    b: number,
+    intensity: number,
+    range: number,
+  ): void {
     const s = this.acquire(PRIO_HOLD, owner);
     if (!s) return;
     if (s.owner !== owner) {
@@ -345,10 +374,13 @@ export class NightLights {
         s.owner = -1;
         continue;
       }
-      const a = s.age < NL.effectAttack ? s.age / NL.effectAttack : (() => {
-        const k = 1 - (s.age - NL.effectAttack) / Math.max(1e-3, s.life - NL.effectAttack);
-        return k * k;
-      })();
+      const a =
+        s.age < NL.effectAttack
+          ? s.age / NL.effectAttack
+          : (() => {
+              const k = 1 - (s.age - NL.effectAttack) / Math.max(1e-3, s.life - NL.effectAttack);
+              return k * k;
+            })();
       s.light.intensity = s.peak * a;
     }
   }
@@ -369,7 +401,18 @@ export class NightLights {
       this.projSeen.add(key);
       if (this.effects.length > 1) {
         const look = projectileLook(kind);
-        this.flash(x, y, z, look.glow[0], look.glow[1], look.glow[2], 6 * Math.max(0.5, look.scale), 18, 0.2, PRIO_LAUNCH);
+        this.flash(
+          x,
+          y,
+          z,
+          look.glow[0],
+          look.glow[1],
+          look.glow[2],
+          6 * Math.max(0.5, look.scale),
+          18,
+          0.2,
+          PRIO_LAUNCH,
+        );
       }
     }
   }
@@ -413,11 +456,22 @@ export class NightLights {
     const max = Math.min(NL.exhaustMax, this.effects.length - 1);
     for (let k = 0; k < max; k++) {
       let best = -1;
-      for (let i = 0; i < n; i++) if (!picked[i] && d2[i]! < NL.exhaustDist * NL.exhaustDist && (best < 0 || d2[i]! < d2[best]!)) best = i;
+      for (let i = 0; i < n; i++)
+        if (!picked[i] && d2[i]! < NL.exhaustDist * NL.exhaustDist && (best < 0 || d2[i]! < d2[best]!)) best = i;
       if (best < 0) break;
       picked[best] = 1;
       const look = projectileLook(this.projKind[best]!);
-      this.hold(k, pp[best * 3]!, pp[best * 3 + 1]!, pp[best * 3 + 2]!, look.glow[0], look.glow[1], look.glow[2], 1.7 * Math.max(0.45, look.scale), 15);
+      this.hold(
+        k,
+        pp[best * 3]!,
+        pp[best * 3 + 1]!,
+        pp[best * 3 + 2]!,
+        look.glow[0],
+        look.glow[1],
+        look.glow[2],
+        1.7 * Math.max(0.45, look.scale),
+        15,
+      );
     }
   }
 
@@ -521,7 +575,9 @@ export class NightLights {
       const m = pools[i]!;
       const d = Math.sqrt(this.d2[i]!);
       const fade = (NL.poolFadeEnd - d) / (NL.poolFadeEnd - NL.poolFadeStart);
-      const k = car.wrecked ? 0 : Math.min(1, fade) * (NL.poolAlone + (NL.poolWithSpot - NL.poolAlone) * this.spotLevel[i]!);
+      const k = car.wrecked
+        ? 0
+        : Math.min(1, fade) * (NL.poolAlone + (NL.poolWithSpot - NL.poolAlone) * this.spotLevel[i]!);
       if (k < 0.01) {
         if (m.isVisible) m.isVisible = false;
         continue;

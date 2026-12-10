@@ -205,12 +205,14 @@ export async function runRecovery(
             const s = track.spotAt(a, side * k);
             const depth = wl - track.heightAt(s.position.x, s.position.z);
             // the car rolls on a few metres before it has turned for the road: the water ahead must stay shallow too
-            const ahead = wl - track.heightAt(s.position.x + Math.sin(s.heading) * 8, s.position.z + Math.cos(s.heading) * 8);
+            const ahead =
+              wl - track.heightAt(s.position.x + Math.sin(s.heading) * 8, s.position.z + Math.cos(s.heading) * 8);
             if (depth >= 0.3 && depth <= 0.5 && ahead <= 0.5) {
               const g = gateAhead(track, a);
               const toGate = g === null ? 999 : gd(g) - a;
               const score = k + Math.abs(toGate - RUN_UP) * 0.2;
-              if (!best || score < best.score) best = { x: s.position.x, z: s.position.z, heading: s.heading, arc: a, score };
+              if (!best || score < best.score)
+                best = { x: s.position.x, z: s.position.z, heading: s.heading, arc: a, score };
               break;
             }
             // deeper than the target band between the road and the spot: no shallow way out on this side
@@ -222,7 +224,8 @@ export async function runRecovery(
       place(best.x, best.z, best.heading, 0);
       const g = gateAhead(track, best.arc);
       // a gate close ahead is no target: a car coming out of the water beside it rejoins past its end and misses it
-      if (g !== null && gd(g) - best.arc < 160 && gd(g) - best.arc >= 40) setup = { gate: g, targetArc: gd(g), limit: 8 };
+      if (g !== null && gd(g) - best.arc < 160 && gd(g) - best.arc >= 40)
+        setup = { gate: g, targetArc: gd(g), limit: 8 };
       else setup = { gate: -1, targetArc: best.arc + RUN_UP, limit: 8 };
     } else if (kind === "wrecked") {
       // just after a gate, so the respawn is close to the target line

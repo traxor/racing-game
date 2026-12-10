@@ -26,10 +26,11 @@ export async function readWebGpuProfile(flag?: string | null): Promise<GpuProfil
     if (!adapter) return null;
     const limits: Record<string, number> = {};
     // GPUSupportedLimits exposes its values as prototype getters: for..in walks them
-    if (adapter.limits) for (const k in adapter.limits) {
-      const v = (adapter.limits as Record<string, unknown>)[k];
-      if (typeof v === "number") limits[k] = v;
-    }
+    if (adapter.limits)
+      for (const k in adapter.limits) {
+        const v = (adapter.limits as Record<string, unknown>)[k];
+        if (typeof v === "number") limits[k] = v;
+      }
     const info = adapter.info ?? {};
     return applyGpuFlag(
       {
@@ -52,7 +53,18 @@ export async function readWebGpuProfile(flag?: string | null): Promise<GpuProfil
 
 interface GlEngineLike {
   getGlInfo(): { vendor: string; renderer: string; version: string };
-  getCaps(): { maxTextureSize: number; maxCubemapTextureSize: number; maxRenderTextureSize: number; maxVertexAttribs: number; maxVaryingVectors: number; maxFragmentUniformVectors: number; maxVertexUniformVectors: number; maxCombinedTexturesImageUnits: number; maxTexturesImageUnits: number; maxSamples?: number };
+  getCaps(): {
+    maxTextureSize: number;
+    maxCubemapTextureSize: number;
+    maxRenderTextureSize: number;
+    maxVertexAttribs: number;
+    maxVaryingVectors: number;
+    maxFragmentUniformVectors: number;
+    maxVertexUniformVectors: number;
+    maxCombinedTexturesImageUnits: number;
+    maxTexturesImageUnits: number;
+    maxSamples?: number;
+  };
 }
 
 /** WebGL2: the unmasked renderer strings (vendor / description) and a few engine caps as limits. */

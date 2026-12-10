@@ -41,12 +41,19 @@ function geometryChecks(r: UnitRecorder): void {
     r.range(`${id}: U-turn width is a few car lengths`, w, spec.length * 2, spec.length * 5);
     r.ok(`${id}: a very wide road fits a U-turn`, uTurnFits(spec, 60));
     r.ok(`${id}: a one-lane road needs a 3-point turn`, !uTurnFits(spec, 5));
-    r.ok(`${id}: the threshold is the width plus the slack`, uTurnFits(spec, w + C.turnWidthSlack + 0.01) && !uTurnFits(spec, w + C.turnWidthSlack - 0.01));
+    r.ok(
+      `${id}: the threshold is the width plus the slack`,
+      uTurnFits(spec, w + C.turnWidthSlack + 0.01) && !uTurnFits(spec, w + C.turnWidthSlack - 0.01),
+    );
     r.ok(`${id}: less steering lock needs a wider road`, uTurnWidth(spec, steer * 0.7) > w);
   }
   const striker = resolveCarSpec("striker");
   const bulwark = resolveCarSpec("bulwark");
-  r.ok("a heavy car needs more room than the all-rounder", uTurnWidth(bulwark, maxSteerAngle(bulwark, C.turnKmh / 3.6, 1)) > uTurnWidth(striker, maxSteerAngle(striker, C.turnKmh / 3.6, 1)));
+  r.ok(
+    "a heavy car needs more room than the all-rounder",
+    uTurnWidth(bulwark, maxSteerAngle(bulwark, C.turnKmh / 3.6, 1)) >
+      uTurnWidth(striker, maxSteerAngle(striker, C.turnKmh / 3.6, 1)),
+  );
 }
 
 function hazardChecks(r: UnitRecorder): void {
@@ -56,7 +63,11 @@ function hazardChecks(r: UnitRecorder): void {
 
   r.near("obstacle radius: a tree is its trunk", obstacleRadius(obstacle(0, 0, 0.4)), 0.4);
   r.near("obstacle radius: a log is half its length", obstacleRadius(obstacle(0, 0, 0.4, { length: 5 })), 2.5);
-  r.near("obstacle radius: a rock is its longest half-extent", obstacleRadius(obstacle(0, 0, 0.8, { halfAlong: 1.9 })), 1.9);
+  r.near(
+    "obstacle radius: a rock is its longest half-extent",
+    obstacleRadius(obstacle(0, 0, 0.8, { halfAlong: 1.9 })),
+    1.9,
+  );
 
   const square = [
     { x: -50, z: -50 },
@@ -76,10 +87,14 @@ function hazardChecks(r: UnitRecorder): void {
   r.near("clearance: a far point sees neither", g.clearance(0, 0, 5), 5);
   const tr = { obstacles: [obstacle(1, 1, 1)], boundary: [square] } as unknown as TrackLayout;
   r.same("the grid is cached per track", hazardGrid(tr), hazardGrid(tr));
-  r.ok("a different track gets its own grid", hazardGrid({ obstacles: [], boundary: [] } as unknown as TrackLayout) !== hazardGrid(tr));
+  r.ok(
+    "a different track gets its own grid",
+    hazardGrid({ obstacles: [], boundary: [] } as unknown as TrackLayout) !== hazardGrid(tr),
+  );
   // deterministic and repeatable
   let same = true;
-  for (let i = 0; i < 50; i++) if (g.clearance(i * 1.3 - 20, i * 0.7 - 10) !== g.clearance(i * 1.3 - 20, i * 0.7 - 10)) same = false;
+  for (let i = 0; i < 50; i++)
+    if (g.clearance(i * 1.3 - 20, i * 0.7 - 10) !== g.clearance(i * 1.3 - 20, i * 0.7 - 10)) same = false;
   r.ok("clearance is a pure function", same);
 }
 
@@ -93,7 +108,11 @@ function machineChecks(r: UnitRecorder): void {
 
   // not racing (countdown, finished): never recovers, even standing still
   m = new RecoveryMachine();
-  r.eq("countdown: standing still is fine", run(m, { ...base(), racing: false, speedKmh: 0, throttleCmd: 1 }, 5), "racing");
+  r.eq(
+    "countdown: standing still is fine",
+    run(m, { ...base(), racing: false, speedKmh: 0, throttleCmd: 1 }, 5),
+    "racing",
+  );
 
   // wrecked: neutral state until the respawn
   m = new RecoveryMachine();
@@ -107,9 +126,21 @@ function machineChecks(r: UnitRecorder): void {
   r.eq("off the road for a moment: still racing", run(m, grass, C.offRoadSeconds * 0.7), "racing");
   r.eq("off the road for longer than the limit: rejoin", run(m, grass, C.offRoadSeconds * 0.7), "rejoin");
   r.eq("one wheel off is not enough", run(new RecoveryMachine(), { ...base(), wheelsOffRoad: 1 }, 5), "racing");
-  r.eq("two wheels off at the road edge for a while: normal driving's job", run(new RecoveryMachine(), { ...base(), wheelsOffRoad: 2 }, C.offRoadFewSeconds * 0.9), "racing");
-  r.eq("... but not for ever", run(new RecoveryMachine(), { ...base(), wheelsOffRoad: 2 }, C.offRoadFewSeconds * 1.1), "rejoin");
-  r.eq("grass while the tactics overtake: a longer grace", run(new RecoveryMachine(), { ...base(), wheelsOffRoad: 4, trafficBusy: true }, C.offRoadSeconds * 3), "racing");
+  r.eq(
+    "two wheels off at the road edge for a while: normal driving's job",
+    run(new RecoveryMachine(), { ...base(), wheelsOffRoad: 2 }, C.offRoadFewSeconds * 0.9),
+    "racing",
+  );
+  r.eq(
+    "... but not for ever",
+    run(new RecoveryMachine(), { ...base(), wheelsOffRoad: 2 }, C.offRoadFewSeconds * 1.1),
+    "rejoin",
+  );
+  r.eq(
+    "grass while the tactics overtake: a longer grace",
+    run(new RecoveryMachine(), { ...base(), wheelsOffRoad: 4, trafficBusy: true }, C.offRoadSeconds * 3),
+    "racing",
+  );
   r.eq("still on the grass: stays in rejoin", run(m, grass, 3), "rejoin");
   r.eq("on the road but far from the line: stays", run(m, { ...base(), lineErr: 6 }, 2), "rejoin");
   r.eq("on the road, near the line, for 0.3 s: racing", run(m, { ...base(), lineErr: 1 }, 0.4), "racing");
@@ -132,7 +163,11 @@ function machineChecks(r: UnitRecorder): void {
   r.eq("unstuck: reverse with the opposite steer", [m.phase, m.turnSign], ["rev", -1]);
   r.eq("unstuck: still reversing after 1 s", run(m, stuck, 1), "unstuck");
   r.eq("unstuck: forward again after the reverse time", run(m, { ...base(), speedKmh: 10 }, 0.5), "racing");
-  r.eq("coasting at a standstill without throttle is not stuck", run(new RecoveryMachine(), { ...stuck, throttleCmd: 0 }, 2.5), "racing");
+  r.eq(
+    "coasting at a standstill without throttle is not stuck",
+    run(new RecoveryMachine(), { ...stuck, throttleCmd: 0 }, 2.5),
+    "racing",
+  );
   m = new RecoveryMachine();
   r.eq("no steer wish: the first attempt steers right", (run(m, { ...stuck, wantSteer: 0 }, 1.3), m.turnSign), 1);
 
@@ -151,7 +186,11 @@ function machineChecks(r: UnitRecorder): void {
   const held = { ...base(), speedKmh: 0, fwd: 0, throttleCmd: 0, intentMs: 30 };
   r.eq("held by traffic for 2.9 s: racing", run(m, held, 2.9), "racing");
   r.eq("held by traffic for 3.1 s: unstuck", run(m, held, 0.3), "unstuck");
-  r.eq("no intent to move (a red flag, a parked bot): never stuck", run(new RecoveryMachine(), { ...held, intentMs: 2 }, 10), "racing");
+  r.eq(
+    "no intent to move (a red flag, a parked bot): never stuck",
+    run(new RecoveryMachine(), { ...held, intentMs: 2 }, 10),
+    "racing",
+  );
 
   // three failed attempts, then the reset button
   m = new RecoveryMachine();
@@ -200,20 +239,48 @@ function machineChecks(r: UnitRecorder): void {
   r.eq("wrong way: the forward leg turns toward the track", [m.phase, m.turnSign], ["fwd", -1]);
   r.eq("wrong way: forward until the front reaches the road edge", run(m, { ...back, speedKmh: 12 }, 1), "wrongWay");
   r.eq("... then reverse", (run(m, { ...back, speedKmh: 12, frontEdge: true }, DT), m.phase), "rev");
-  r.eq("... then forward again at the rear edge", (run(m, { ...back, speedKmh: 12, rearEdge: true }, DT), m.phase), "fwd");
-  r.eq("a leg that does not move for 0.8 s ends", (run(m, { ...back, speedKmh: 0, throttleCmd: 1 }, 0.9), m.phase), "rev");
+  r.eq(
+    "... then forward again at the rear edge",
+    (run(m, { ...back, speedKmh: 12, rearEdge: true }, DT), m.phase),
+    "fwd",
+  );
+  r.eq(
+    "a leg that does not move for 0.8 s ends",
+    (run(m, { ...back, speedKmh: 0, throttleCmd: 1 }, 0.9), m.phase),
+    "rev",
+  );
   r.eq("pointing along the track: turn done, rejoin", run(m, { ...base(), headingErr: 0.5 }, DT), "rejoin");
   m = new RecoveryMachine();
   run(m, { ...back, uTurnFits: true }, 0.5);
   r.eq("wrong way on a wide road: a U-turn", m.uTurn, true);
-  r.eq("a U-turn's forward leg is not cut short by the road edge", (run(m, { ...back, uTurnFits: true, frontEdge: true, speedKmh: 12 }, 3), m.phase), "fwd");
+  r.eq(
+    "a U-turn's forward leg is not cut short by the road edge",
+    (run(m, { ...back, uTurnFits: true, frontEdge: true, speedKmh: 12 }, 3), m.phase),
+    "fwd",
+  );
   m = new RecoveryMachine();
-  r.eq("fast and wrong way: brake first", (run(m, { ...back, speedKmh: 60, fwd: 17, wrongWayFlag: true }, DT), m.phase), "brake");
+  r.eq(
+    "fast and wrong way: brake first",
+    (run(m, { ...back, speedKmh: 60, fwd: 17, wrongWayFlag: true }, DT), m.phase),
+    "brake",
+  );
   r.eq("... then turn once slow", (run(m, { ...back, speedKmh: 8, fwd: 2, wrongWayFlag: true }, DT), m.phase), "fwd");
-  r.eq("the race's warning with the nose along the track (reversing): no turn", run(new RecoveryMachine(), { ...base(), wrongWayFlag: true, headingErr: 0.3, speedKmh: 8 }, 2), "racing");
-  r.eq("facing backwards on the grass: the rejoin does it, not the turn states", run(new RecoveryMachine(), { ...back, wheelsOffRoad: 4 }, 2), "rejoin");
+  r.eq(
+    "the race's warning with the nose along the track (reversing): no turn",
+    run(new RecoveryMachine(), { ...base(), wrongWayFlag: true, headingErr: 0.3, speedKmh: 8 }, 2),
+    "racing",
+  );
+  r.eq(
+    "facing backwards on the grass: the rejoin does it, not the turn states",
+    run(new RecoveryMachine(), { ...back, wheelsOffRoad: 4 }, 2),
+    "rejoin",
+  );
   m = new RecoveryMachine();
-  r.eq("a turn that never finishes gives up", (run(m, { ...back, uTurnFits: true, speedKmh: 12 }, C.turnMax + 1), m.state), "rejoin");
+  r.eq(
+    "a turn that never finishes gives up",
+    (run(m, { ...back, uTurnFits: true, speedKmh: 12 }, C.turnMax + 1), m.state),
+    "rejoin",
+  );
   r.eq("... and does not start again at once", run(m, { ...back, uTurnFits: true, speedKmh: 12 }, 2), "rejoin");
 
   // missed gate
@@ -221,14 +288,22 @@ function machineChecks(r: UnitRecorder): void {
   const missed = { ...base(), speedKmh: 20, missedBehind: 15 };
   r.eq("a missed gate 15 m behind: back up to it", run(m, missed, 0.5), "missed");
   r.eq("still behind it: keep backing up", run(m, { ...missed, missedBehind: 6 }, 1), "missed");
-  r.eq("the gate is ahead again by the clearance: forward", run(m, { ...missed, missedBehind: -C.missedClearM - 1 }, DT), "rejoin");
+  r.eq(
+    "the gate is ahead again by the clearance: forward",
+    run(m, { ...missed, missedBehind: -C.missedClearM - 1 }, DT),
+    "rejoin",
+  );
   m = new RecoveryMachine();
   run(m, { ...base(), missedBehind: 200 }, 0.4);
   r.eq("a missed gate far behind: no reset yet", m.resets, 0);
   run(m, { ...base(), missedBehind: 200 }, 0.3);
   r.eq("a missed gate far behind: reset", m.resets, 1);
   r.eq("no missed gate: nothing", run(new RecoveryMachine(), { ...base(), missedBehind: NO_MISSED_GATE }, 3), "racing");
-  r.eq("a gate ahead of the car: nothing to do", run(new RecoveryMachine(), { ...base(), missedBehind: -40 }, 3), "racing");
+  r.eq(
+    "a gate ahead of the car: nothing to do",
+    run(new RecoveryMachine(), { ...base(), missedBehind: -40 }, 3),
+    "racing",
+  );
 
   // idle (held by traffic, not throttling): a shove from the queue behind that moves the car less than idleBumpM does not restart the count
   m = new RecoveryMachine();
@@ -239,11 +314,19 @@ function machineChecks(r: UnitRecorder): void {
   m = new RecoveryMachine();
   run(m, idle, C.idleSeconds - 0.6);
   run(m, { ...idle, speedKmh: 16, x: idle.x + C.idleBumpM + 2 }, 0.2); // the car really moved
-  r.eq("idle: a car that moved past idleBumpM starts over", run(m, { ...idle, x: idle.x + C.idleBumpM + 2 }, 0.8), "racing");
+  r.eq(
+    "idle: a car that moved past idleBumpM starts over",
+    run(m, { ...idle, x: idle.x + C.idleBumpM + 2 }, 0.8),
+    "racing",
+  );
 
   // priorities: wrecked beats everything, flipped beats stuck
   m = new RecoveryMachine();
-  r.eq("wrecked and flipped and in water: wrecked", run(m, { ...base(), wrecked: true, upY: -1, waterDepth: 1 }, 0.1), "wrecked");
+  r.eq(
+    "wrecked and flipped and in water: wrecked",
+    run(m, { ...base(), wrecked: true, upY: -1, waterDepth: 1 }, 0.1),
+    "wrecked",
+  );
   m = new RecoveryMachine();
   r.eq("flipped and stopped: flipped", run(m, { ...stuck, upY: -1 }, 2.5), "flipped");
 
@@ -258,7 +341,13 @@ function machineChecks(r: UnitRecorder): void {
   const b = new RecoveryMachine();
   let same = true;
   for (let i = 0; i < 2000; i++) {
-    const s = { ...base(), wheelsOffRoad: i % 400 < 100 ? 4 : 0, speedKmh: i % 700 < 90 ? 0 : 80, lineErr: (i % 300) / 40, headingErr: i % 900 < 60 ? 3 : 0.2 };
+    const s = {
+      ...base(),
+      wheelsOffRoad: i % 400 < 100 ? 4 : 0,
+      speedKmh: i % 700 < 90 ? 0 : 80,
+      lineErr: (i % 300) / 40,
+      headingErr: i % 900 < 60 ? 3 : 0.2,
+    };
     if (a.update(s, DT) !== b.update(s, DT)) same = false;
   }
   r.ok("two machines on the same inputs agree", same);

@@ -120,11 +120,13 @@ function drive(d: DebugApi, start: Start, steps: Step[], secs: number, at?: { t:
   return out;
 }
 
-const within = (xs: Sample[], t0: number, t1: number): Sample[] => xs.filter((s) => s.t > t0 - 1e-9 && s.t <= t1 + 1e-9);
+const within = (xs: Sample[], t0: number, t1: number): Sample[] =>
+  xs.filter((s) => s.t > t0 - 1e-9 && s.t <= t1 + 1e-9);
 const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
 const maxOf = (xs: number[]): number => xs.reduce((a, b) => Math.max(a, b), -Infinity);
 const minOf = (xs: number[]): number => xs.reduce((a, b) => Math.min(a, b), Infinity);
-const at = (xs: Sample[], t: number): Sample => xs.reduce((best, s) => (Math.abs(s.t - t) < Math.abs(best.t - t) ? s : best));
+const at = (xs: Sample[], t: number): Sample =>
+  xs.reduce((best, s) => (Math.abs(s.t - t) < Math.abs(best.t - t) ? s : best));
 /** Total change of the velocity direction over the run (unwrapped), rad. */
 const velTurn = (xs: Sample[]): number => {
   let sum = 0;
@@ -222,7 +224,16 @@ interface AirRun {
  * Puts the car `height` m above its resting pose on the flat infield, heading +Z, nose `pitchDeg` up (+) / down (-),
  * rolled `rollDeg`, moving `fwd` m/s along the heading and `vy` m/s up; then plays `input` for `secs`.
  */
-function airRun(d: DebugApi, height: number, pitchDeg: number, rollDeg: number, fwd: number, vy: number, input: Partial<InputState>, secs: number): AirRun {
+function airRun(
+  d: DebugApi,
+  height: number,
+  pitchDeg: number,
+  rollDeg: number,
+  fwd: number,
+  vy: number,
+  input: Partial<InputState>,
+  secs: number,
+): AirRun {
   d.reset();
   d.teleport(-40, -110, 0, 0);
   d.advance(DT);
@@ -249,7 +260,10 @@ function airRun(d: DebugApi, height: number, pitchDeg: number, rollDeg: number, 
     const qq = new Quaternion(s.rot[0], s.rot[1], s.rot[2], s.rot[3]);
     const fw = Vector3.Forward().rotateByQuaternionToRef(qq, new Vector3());
     const rt = Vector3.Right().rotateByQuaternionToRef(qq, new Vector3());
-    return { pitch: deg(Math.asin(Math.max(-1, Math.min(1, fw.y)))), roll: deg(Math.asin(Math.max(-1, Math.min(1, rt.y)))) };
+    return {
+      pitch: deg(Math.asin(Math.max(-1, Math.min(1, fw.y)))),
+      roll: deg(Math.asin(Math.max(-1, Math.min(1, rt.y)))),
+    };
   };
   d.setInput(input);
   const out: AirRun = {
@@ -362,20 +376,38 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
             `coast ${coast[coast.length - 1]!.kmh.toFixed(0)} velTurn ${deg(velTurn(drift)).toFixed(0)} grip ${deg(velTurn(grip)).toFixed(0)}`,
         );
         // H1: the nose comes round gradually (no snap to the angle) but clearly faster than a grip turn
-        r.ok(`${kmh} km/h: drifting flag on`, drift.some((s) => s.drifting));
+        r.ok(
+          `${kmh} km/h: drifting flag on`,
+          drift.some((s) => s.drifting),
+        );
         r.range(`${kmh} km/h H1: beta at 0.6 s (deg, gradual)`, b06, 6, 25);
-        r.range(`${kmh} km/h H1: peak yaw in 1.2 s / grip-turn yaw`, maxOf(within(drift, 0, 1.2).map((s) => s.yaw)) / Math.max(gripYaw, 0.05), 1.1, 10);
+        r.range(
+          `${kmh} km/h H1: peak yaw in 1.2 s / grip-turn yaw`,
+          maxOf(within(drift, 0, 1.2).map((s) => s.yaw)) / Math.max(gripYaw, 0.05),
+          1.1,
+          10,
+        );
         // H2: holding the steer keeps it rotating, up to the class's full-steer angle, never past the cap
         r.range(`${kmh} km/h H2: beta still opening, 0.6 -> 1.5 s (deg)`, b15 - b06, 8, 90);
         r.range(`${kmh} km/h H2: largest beta drop while building (deg)`, drop, 0, 1.5);
         r.range(`${kmh} km/h H2: max |beta| - driftSlipFull (deg)`, maxBeta - full, -8, 5);
         r.range(`${kmh} km/h H2: max |beta| (deg)`, maxBeta, 0, SLIP_CAP_DEG);
         r.range(`${kmh} km/h H2: min upY`, minOf(drift.map((s) => s.upY)), 0.9, 1);
-        r.range(`${kmh} km/h H2: min wheels grounded (hold)`, minOf(within(drift, 1.0, 2.5).map((s) => s.grounded)), 3, 4);
+        r.range(
+          `${kmh} km/h H2: min wheels grounded (hold)`,
+          minOf(within(drift, 1.0, 2.5).map((s) => s.grounded)),
+          3,
+          4,
+        );
         // H3: the throttle carries the slide; sliding friction costs speed (lifting off bleeds it); the path still turns
         r.range(`${kmh} km/h H3: speed kept, throttle (ratio)`, vEnd / v0, 0.85, 1.6);
         r.range(`${kmh} km/h H3: speed kept, coasting (ratio)`, coast[coast.length - 1]!.kmh / v0, 0.15, 0.85);
-        r.range(`${kmh} km/h H3: drift speed / grip-turn speed after 2.5 s`, vEnd / grip[grip.length - 1]!.kmh, 0.5, 1.1);
+        r.range(
+          `${kmh} km/h H3: drift speed / grip-turn speed after 2.5 s`,
+          vEnd / grip[grip.length - 1]!.kmh,
+          0.5,
+          1.1,
+        );
         r.range(`${kmh} km/h H3: path turn / grip path turn`, velTurn(drift) / Math.max(velTurn(grip), 0.01), 0.75, 10);
       }
     });
@@ -383,7 +415,16 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
     // H4 modulation, H5 counter response, H12 side switch (100 km/h): enter with full steer, then change the steer
     guard(`handling: ${cls} drift modulation and counter-steer`, (r) => {
       const st = rightStart(100);
-      const after = (steer: number, secs = 2.5) => drive(d, st, [{ t: 0, input: FULL }, { t: 0.8, input: { steer } }], secs);
+      const after = (steer: number, secs = 2.5) =>
+        drive(
+          d,
+          st,
+          [
+            { t: 0, input: FULL },
+            { t: 0.8, input: { steer } },
+          ],
+          secs,
+        );
       const full = after(1);
       const neutral = after(0);
       const counter = after(-1);
@@ -391,7 +432,9 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
       const bNeutral = mean(within(neutral, 1.8, 2.5).map((s) => deg(s.beta)));
       const c06 = within(counter, 0.8, 1.4);
       const bCounter06 = deg(at(counter, 1.4).beta);
-      log(`  ${cls}: beta full ${bFull.toFixed(1)} neutral ${bNeutral.toFixed(1)} counter@0.6s ${bCounter06.toFixed(1)}`);
+      log(
+        `  ${cls}: beta full ${bFull.toFixed(1)} neutral ${bNeutral.toFixed(1)} counter@0.6s ${bCounter06.toFixed(1)}`,
+      );
       r.range("H4: beta(full) - beta(neutral) (deg)", bFull - bNeutral, 8, 90);
       r.range(
         "H3: speed kept at the full-steer angle / at the neutral angle (deeper slide, more friction)",
@@ -402,14 +445,47 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
       r.range("H4: beta(neutral) - beta(counter, 0.6 s) (deg)", bNeutral - bCounter06, 8, 90);
       r.range("H4: min beta*side over 0.6 s of counter-steer (deg)", minOf(c06.map((s) => deg(s.beta))), 2, 90);
       // H5: from the steady state (1.5 s of full steer), full counter-steer
-      const steady = drive(d, st, [{ t: 0, input: FULL }, { t: 1.5, input: { steer: -1 } }], 2.5);
+      const steady = drive(
+        d,
+        st,
+        [
+          { t: 0, input: FULL },
+          { t: 1.5, input: { steer: -1 } },
+        ],
+        2.5,
+      );
       const b0 = deg(at(steady, 1.5).beta);
-      r.range("H5: beta*side 0.7 s into counter-steer / beta before", deg(at(steady, 2.2).beta) / Math.max(b0, 1), -1, 0.5);
-      r.range("H5: min yaw*side in the first 0.6 s of counter-steer (rad/s)", minOf(within(steady, 1.5, 2.1).map((s) => s.yaw)), -0.5, 10);
+      r.range(
+        "H5: beta*side 0.7 s into counter-steer / beta before",
+        deg(at(steady, 2.2).beta) / Math.max(b0, 1),
+        -1,
+        0.5,
+      );
+      r.range(
+        "H5: min yaw*side in the first 0.6 s of counter-steer (rad/s)",
+        minOf(within(steady, 1.5, 2.1).map((s) => s.yaw)),
+        -0.5,
+        10,
+      );
       // H12: hold the opposite steer: the drift swaps sides without spinning
-      const swap = drive(d, { ...st, x: 0 }, [{ t: 0, input: FULL }, { t: 1.0, input: { steer: -1 } }], 2.6);
-      log(`  ${cls}: swap beta@1.0 ${deg(at(swap, 1).beta).toFixed(1)} end ${deg(swap[swap.length - 1]!.beta).toFixed(1)}`);
-      r.range("H12: beta at the end of the swap (deg, new side < 0)", deg(minOf(within(swap, 2.4, 2.6).map((s) => s.beta))), -90, -12);
+      const swap = drive(
+        d,
+        { ...st, x: 0 },
+        [
+          { t: 0, input: FULL },
+          { t: 1.0, input: { steer: -1 } },
+        ],
+        2.6,
+      );
+      log(
+        `  ${cls}: swap beta@1.0 ${deg(at(swap, 1).beta).toFixed(1)} end ${deg(swap[swap.length - 1]!.beta).toFixed(1)}`,
+      );
+      r.range(
+        "H12: beta at the end of the swap (deg, new side < 0)",
+        deg(minOf(within(swap, 2.4, 2.6).map((s) => s.beta))),
+        -90,
+        -12,
+      );
       r.range("H12: max |beta| through the swap (deg)", maxOf(swap.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
       r.range("H12: min upY", minOf(swap.map((s) => s.upY)), 0.9, 1);
     });
@@ -417,11 +493,21 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
     // H6 exit: release button and steer at the steady state
     guard(`handling: ${cls} drift exit`, (r) => {
       for (const kmh of [70, 100]) {
-        const x = drive(d, rightStart(kmh), [{ t: 0, input: FULL }, { t: 1.5, input: RELEASE }], 2.6);
+        const x = drive(
+          d,
+          rightStart(kmh),
+          [
+            { t: 0, input: FULL },
+            { t: 1.5, input: RELEASE },
+          ],
+          2.6,
+        );
         const post = within(x, 1.5, 2.6);
         const vRel = at(x, 1.5).kmh;
         const settle = post.find((s) => Math.abs(deg(s.beta)) < 3);
-        log(`  ${cls} ${kmh}: exit beta@rel ${deg(at(x, 1.5).beta).toFixed(1)} settle ${settle ? (settle.t - 1.5).toFixed(2) : "never"} s`);
+        log(
+          `  ${cls} ${kmh}: exit beta@rel ${deg(at(x, 1.5).beta).toFixed(1)} settle ${settle ? (settle.t - 1.5).toFixed(2) : "never"} s`,
+        );
         r.range(`${kmh} km/h H6: time to |beta| < 3 deg (s)`, settle ? settle.t - 1.5 : 99, 0, 0.8);
         r.range(`${kmh} km/h H6: max opposite beta (deg)`, maxOf(post.map((s) => -deg(s.beta))), -90, 4);
         r.range(`${kmh} km/h H6: max opposite yaw (rad/s)`, maxOf(post.map((s) => -s.yaw)), -10, 0.4);
@@ -434,7 +520,15 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
     // (slower, onto the grip yaw rate), no swing back; and a quick second press re-enters the same side
     guard(`handling: ${cls} drift release steer held`, (r) => {
       for (const kmh of [70, 100]) {
-        const x = drive(d, rightStart(kmh), [{ t: 0, input: FULL }, { t: 1.5, input: { throttle: 1, steer: 1, drift: false } }], 3.0);
+        const x = drive(
+          d,
+          rightStart(kmh),
+          [
+            { t: 0, input: FULL },
+            { t: 1.5, input: { throttle: 1, steer: 1, drift: false } },
+          ],
+          3.0,
+        );
         const post = within(x, 1.5, 3.0);
         const first = within(x, 1.5, 2.5);
         const last = within(x, 2.7, 3.0);
@@ -442,14 +536,25 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
         // yaw acceleration between samples 1/12 s apart
         let maxAcc = 0;
         const step = 5;
-        for (let i = step; i < post.length; i += 1) maxAcc = Math.max(maxAcc, Math.abs(post[i]!.yaw - post[i - step]!.yaw) / (step * DT));
+        for (let i = step; i < post.length; i += 1)
+          maxAcc = Math.max(maxAcc, Math.abs(post[i]!.yaw - post[i - step]!.yaw) / (step * DT));
         const settle = post.find((s) => Math.abs(deg(s.beta)) < 3);
         log(
           `  ${cls} ${kmh}: steer-held release yaw@rel ${at(x, 1.5).yaw.toFixed(2)} min ${minOf(first.map((s) => s.yaw)).toFixed(2)} end ${meanLast.toFixed(2)} ` +
             `maxAcc ${maxAcc.toFixed(1)} settle ${settle ? (settle.t - 1.5).toFixed(2) : "never"} s`,
         );
-        r.range(`${kmh} km/h H6b: min yaw*side over 1 s after release (rad/s)`, minOf(first.map((s) => s.yaw)), 0.1, 10);
-        r.range(`${kmh} km/h H6b: min yaw after release / mean yaw of the last 0.3 s`, minOf(post.map((s) => s.yaw)) / Math.max(meanLast, 1e-3), 0.8, 10);
+        r.range(
+          `${kmh} km/h H6b: min yaw*side over 1 s after release (rad/s)`,
+          minOf(first.map((s) => s.yaw)),
+          0.1,
+          10,
+        );
+        r.range(
+          `${kmh} km/h H6b: min yaw after release / mean yaw of the last 0.3 s`,
+          minOf(post.map((s) => s.yaw)) / Math.max(meanLast, 1e-3),
+          0.8,
+          10,
+        );
         r.range(`${kmh} km/h H6b: max |d yaw/dt| after release (rad/s^2)`, maxAcc, 0, 4);
         r.range(`${kmh} km/h H6b: time to |beta| < 3 deg (s)`, settle ? settle.t - 1.5 : 99, 0, 1.0);
         r.ok(`${kmh} km/h H6b: drifting flag off 0.6 s after release`, !at(x, 2.1).drifting);
@@ -468,9 +573,15 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
           3.0,
         );
         const again = within(x, 1.65, 1.75);
-        r.ok(`${kmh} km/h H6c: drifting again within 0.1 s of the second press`, again.some((s) => s.drifting));
+        r.ok(
+          `${kmh} km/h H6c: drifting again within 0.1 s of the second press`,
+          again.some((s) => s.drifting),
+        );
         const end = within(x, 2.5, 3.0);
-        r.ok(`${kmh} km/h H6c: still drifting, same side`, end.every((s) => s.drifting) && mean(end.map((s) => s.beta)) > 0);
+        r.ok(
+          `${kmh} km/h H6c: still drifting, same side`,
+          end.every((s) => s.drifting) && mean(end.map((s) => s.beta)) > 0,
+        );
         r.range(`${kmh} km/h H6c: min upY`, minOf(x.map((s) => s.upY)), 0.9, 1);
         r.range(`${kmh} km/h H6c: max |beta| (deg)`, maxOf(x.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
       }
@@ -490,8 +601,24 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
         -90,
         1,
       );
-      const a = drive(d, rightStart(100), [{ t: 0, input: FULL }, { t: 1.2, input: { steer: -0.4 } }], 2);
-      const b = drive(d, rightStart(100), [{ t: 0, input: FULL }, { t: 1.2, input: { steer: -0.4 } }], 2);
+      const a = drive(
+        d,
+        rightStart(100),
+        [
+          { t: 0, input: FULL },
+          { t: 1.2, input: { steer: -0.4 } },
+        ],
+        2,
+      );
+      const b = drive(
+        d,
+        rightStart(100),
+        [
+          { t: 0, input: FULL },
+          { t: 1.2, input: { steer: -0.4 } },
+        ],
+        2,
+      );
       const la = a[a.length - 1]!;
       const lb = b[b.length - 1]!;
       r.range("H13: same run twice, heading difference (rad)", Math.abs(wrap(la.heading - lb.heading)), 0, 1e-6);
@@ -515,18 +642,47 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
 
     // H9 grass, H10 damage, H11 boost
     guard(`handling: ${cls} drift damage, grass and boost`, (r) => {
-      const asphalt = drive(d, rightStart(90), [{ t: 0, input: FULL }, { t: 1.5, input: RELEASE }], 2.6);
-      const grass = drive(d, grassStart(90), [{ t: 0, input: FULL }, { t: 1.5, input: RELEASE }], 2.6);
+      const asphalt = drive(
+        d,
+        rightStart(90),
+        [
+          { t: 0, input: FULL },
+          { t: 1.5, input: RELEASE },
+        ],
+        2.6,
+      );
+      const grass = drive(
+        d,
+        grassStart(90),
+        [
+          { t: 0, input: FULL },
+          { t: 1.5, input: RELEASE },
+        ],
+        2.6,
+      );
       const gHold = within(grass, 0, 1.5);
       const gPost = within(grass, 1.5, 2.6);
       log(
         `  ${cls}: grass offroad share ${mean(gHold.map((s) => (s.offRoadWheels >= 3 ? 1 : 0))).toFixed(2)} max beta ${maxOf(grass.map((s) => Math.abs(deg(s.beta)))).toFixed(1)} v ${at(grass, 1.5).kmh.toFixed(0)} vs ${at(asphalt, 1.5).kmh.toFixed(0)}`,
       );
-      r.range("H9: share of the hold with 3+ wheels off-road", mean(gHold.map((s) => (s.offRoadWheels >= 3 ? 1 : 0))), 0.8, 1);
-      r.ok("H9: drifting on grass", gHold.some((s) => s.drifting));
+      r.range(
+        "H9: share of the hold with 3+ wheels off-road",
+        mean(gHold.map((s) => (s.offRoadWheels >= 3 ? 1 : 0))),
+        0.8,
+        1,
+      );
+      r.ok(
+        "H9: drifting on grass",
+        gHold.some((s) => s.drifting),
+      );
       r.range("H9: max |beta| on grass (deg)", maxOf(grass.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
       r.range("H9: max opposite beta after release (deg)", maxOf(gPost.map((s) => -deg(s.beta))), -90, 5);
-      r.range("H9: speed at release, grass / asphalt", at(grass, 1.5).kmh / Math.max(at(asphalt, 1.5).kmh, 1), 0, 0.999);
+      r.range(
+        "H9: speed at release, grass / asphalt",
+        at(grass, 1.5).kmh / Math.max(at(asphalt, 1.5).kmh, 1),
+        0,
+        0.999,
+      );
       r.range("H9: min upY on grass", minOf(grass.map((s) => s.upY)), 0.9, 1);
       const parts: { part: DamagePart; pct: number }[] = [
         { part: "rear", pct: 100 },
@@ -536,7 +692,15 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
         { part: "engine", pct: 80 },
       ];
       for (const dm of parts) {
-        const x = drive(d, { ...rightStart(100), damage: dm }, [{ t: 0, input: FULL }, { t: 1.5, input: RELEASE }], 2.6);
+        const x = drive(
+          d,
+          { ...rightStart(100), damage: dm },
+          [
+            { t: 0, input: FULL },
+            { t: 1.5, input: RELEASE },
+          ],
+          2.6,
+        );
         const post = within(x, 1.5, 2.6);
         const tag = `H10: ${dm.part}=${dm.pct}`;
         r.range(`${tag} max |beta| (deg)`, maxOf(x.map((s) => Math.abs(deg(s.beta)))), 0, SLIP_CAP_DEG);
@@ -550,7 +714,12 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
           -90,
           5,
         );
-        r.range(`${tag} |beta 1.1 s after release - straight-line beta| (deg)`, Math.abs(deg(x[x.length - 1]!.beta) - base), 0, 6);
+        r.range(
+          `${tag} |beta 1.1 s after release - straight-line beta| (deg)`,
+          Math.abs(deg(x[x.length - 1]!.beta) - base),
+          0,
+          6,
+        );
       }
       // H11: a boost given mid-drift
       const boost = drive(d, rightStart(100), [{ t: 0, input: FULL }], 2.5, {
@@ -568,7 +737,9 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
     // H14 grip feel: full lock with throttle stops gaining speed; still a grip turn
     guard(`handling: ${cls} grip feel`, (r) => {
       const g = drive(d, rightStart(60), [{ t: 0, input: { throttle: 1, steer: 1 } }], 2.5);
-      log(`  ${cls}: grip full lock 60 -> ${g[g.length - 1]!.kmh.toFixed(0)} km/h, max beta ${maxOf(g.map((s) => Math.abs(deg(s.beta)))).toFixed(1)}`);
+      log(
+        `  ${cls}: grip full lock 60 -> ${g[g.length - 1]!.kmh.toFixed(0)} km/h, max beta ${maxOf(g.map((s) => Math.abs(deg(s.beta)))).toFixed(1)}`,
+      );
       r.range("H14: speed gain at full lock from 60 km/h over 2.5 s (km/h)", g[g.length - 1]!.kmh - 60, -60, 25);
       r.range("H14: max |beta| (deg, still gripping)", maxOf(g.map((s) => Math.abs(deg(s.beta)))), 0, 8);
       r.ok("H14: no drifting flag", !g.some((s) => s.drifting));
@@ -596,7 +767,12 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
       const air = resolveCarSpec(cls).air;
       const yawCap = air.yawRate;
       r.range("A2: max |yaw rate| in the air, full steer (rad/s)", steer.maxAirYaw, 0.1, yawCap * 1.1);
-      r.range("A2: heading change in the air, full steer - none (deg)", deg(steer.yawTurn - coast.yawTurn), 2, deg(yawCap * steer.flight) + 1);
+      r.range(
+        "A2: heading change in the air, full steer - none (deg)",
+        deg(steer.yawTurn - coast.yawTurn),
+        2,
+        deg(yawCap * steer.flight) + 1,
+      );
       r.range("A2: horizontal speed at touchdown, throttle - coasting (m/s)", gas.vTd - coast.vTd, -0.05, 0.05);
       r.range("A2: |pitch| at touchdown, steering (deg)", Math.abs(steer.pitchTd), 0, 4);
       // A3: the design ramp take-off (10 deg kicker, 1 m lip, 110 km/h) over flat road: lands flat; its landing dv is
@@ -632,8 +808,13 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
         const iBrake = brakeDistance(iBrakeRun);
         const turnRun = drive(d, rightStart(60), [{ t: 0, input: GRIP_TURN }], 2.5);
         const iTurn = lateralG(within(turnRun, 1.5, 2.5));
-        log(`  ${cls} ice: brake 100->0 ${iBrake.toFixed(1)} m vs asphalt ${aBrake.toFixed(1)} m (x${(iBrake / aBrake).toFixed(2)}); lateral g ${iTurn.toFixed(2)} vs ${aTurn.toFixed(2)} (x${(iTurn / aTurn).toFixed(2)})`);
-        r.ok("I0: the slab is ice under all four wheels", iBrakeRun.every((s) => s.offRoadWheels === 0) && drive(d, rightStart(60), [], 0.3).length > 0);
+        log(
+          `  ${cls} ice: brake 100->0 ${iBrake.toFixed(1)} m vs asphalt ${aBrake.toFixed(1)} m (x${(iBrake / aBrake).toFixed(2)}); lateral g ${iTurn.toFixed(2)} vs ${aTurn.toFixed(2)} (x${(iTurn / aTurn).toFixed(2)})`,
+        );
+        r.ok(
+          "I0: the slab is ice under all four wheels",
+          iBrakeRun.every((s) => s.offRoadWheels === 0) && drive(d, rightStart(60), [], 0.3).length > 0,
+        );
         r.range("I1: braking distance 100 -> 0 km/h, ice / asphalt", iBrake / aBrake, 1.8, 2.4);
         r.range("I2: steady cornering lateral g on ice (full lock, 60 km/h)", iTurn, 0.6, 1.3);
         r.range("I2: lateral g, ice / asphalt", iTurn / aTurn, 0.3, 0.6);
@@ -646,26 +827,51 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
             `range ${(maxOf(bHold) - minOf(bHold)).toFixed(1)} max ${maxOf(slide.map((s) => Math.abs(deg(s.beta)))).toFixed(1)} v ${at(slide, 0.5).kmh.toFixed(0)} -> ${at(slide, 4.5).kmh.toFixed(0)} ` +
             `min upY ${minOf(slide.map((s) => s.upY)).toFixed(2)}`,
         );
-        r.ok("I3: drifting on ice", hold.some((s) => s.drifting));
+        r.ok(
+          "I3: drifting on ice",
+          hold.some((s) => s.drifting),
+        );
         r.range("I3: beta spread while holding, 3 -> 4.5 s (deg)", maxOf(bHold) - minOf(bHold), 0, 8);
         r.range("I3: beta while holding (deg)", mean(bHold), 15, SLIP_CAP_DEG * spec.ice.driftAngleScale);
         r.range("I3: min upY", minOf(slide.map((s) => s.upY)), 0.9, 1);
         r.range("I3: speed kept, 4.5 s / 0.5 s", at(slide, 4.5).kmh / Math.max(at(slide, 0.5).kmh, 1), 0.65, 1.05);
         // I4 full throttle straight: no spin, no yaw
         const straight = drive(d, rightStart(40), [{ t: 0, input: { throttle: 1, steer: 0 } }], 5);
-        log(`  ${cls} ice straight: max |yaw| ${maxOf(straight.map((s) => Math.abs(s.yaw))).toFixed(3)} rad/s, max |beta| ${maxOf(straight.map((s) => Math.abs(deg(s.beta)))).toFixed(2)} deg, v ${straight[straight.length - 1]!.kmh.toFixed(0)}`);
+        log(
+          `  ${cls} ice straight: max |yaw| ${maxOf(straight.map((s) => Math.abs(s.yaw))).toFixed(3)} rad/s, max |beta| ${maxOf(straight.map((s) => Math.abs(deg(s.beta)))).toFixed(2)} deg, v ${straight[straight.length - 1]!.kmh.toFixed(0)}`,
+        );
         r.range("I4: max |yaw rate| under full throttle (rad/s)", maxOf(straight.map((s) => Math.abs(s.yaw))), 0, 0.05);
         r.range("I4: max |beta| under full throttle (deg)", maxOf(straight.map((s) => Math.abs(deg(s.beta)))), 0, 1);
         // I5 oil on ice: stays above the floor (steerable, still brakes)
         const oilRun = (steer: number): Sample[] => {
           d.reset();
           session.hazards.spawn({ kind: "oil", owner: -1, x: -40, y: 0.03, z: -85, yaw: 0 });
-          return drive(d, rightStart(80), [{ t: 0, input: { throttle: 0, brake: 0, steer } }, { t: 1.5, input: { brake: 1 } }], 5);
+          return drive(
+            d,
+            rightStart(80),
+            [
+              { t: 0, input: { throttle: 0, brake: 0, steer } },
+              { t: 1.5, input: { brake: 1 } },
+            ],
+            5,
+          );
         };
         const oil = oilRun(0);
-        log(`  ${cls} ice oil: v ${at(oil, 1.5).kmh.toFixed(0)} -> ${at(oil, 4).kmh.toFixed(0)} max |beta| ${maxOf(oil.map((s) => Math.abs(deg(s.beta)))).toFixed(1)}`);
-        r.range("I5: oil on ice, max |beta| coasting through (deg)", maxOf(within(oil, 0, 1.5).map((s) => Math.abs(deg(s.beta)))), 0, 60);
-        r.range("I5: oil on ice, speed lost under the brake, 1.5 -> 4 s (km/h)", at(oil, 1.5).kmh - at(oil, 4).kmh, 5, 200);
+        log(
+          `  ${cls} ice oil: v ${at(oil, 1.5).kmh.toFixed(0)} -> ${at(oil, 4).kmh.toFixed(0)} max |beta| ${maxOf(oil.map((s) => Math.abs(deg(s.beta)))).toFixed(1)}`,
+        );
+        r.range(
+          "I5: oil on ice, max |beta| coasting through (deg)",
+          maxOf(within(oil, 0, 1.5).map((s) => Math.abs(deg(s.beta)))),
+          0,
+          60,
+        );
+        r.range(
+          "I5: oil on ice, speed lost under the brake, 1.5 -> 4 s (km/h)",
+          at(oil, 1.5).kmh - at(oil, 4).kmh,
+          5,
+          200,
+        );
         r.range("I6: min upY on ice", minOf(turnRun.map((s) => s.upY)), 0.9, 1);
       } finally {
         removeSlab();

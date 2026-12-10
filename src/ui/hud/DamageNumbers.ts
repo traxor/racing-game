@@ -81,7 +81,11 @@ export class DamageNumbers {
   private lastMode: "all" | "dealt" | "off" = "all";
   private hidden = false;
 
-  constructor(adt: AdvancedDynamicTexture, scene: Scene, cars: readonly { readonly car: Car; readonly isPlayer: boolean }[]) {
+  constructor(
+    adt: AdvancedDynamicTexture,
+    scene: Scene,
+    cars: readonly { readonly car: Car; readonly isPlayer: boolean }[],
+  ) {
     this.adt = adt;
     this.scene = scene;
     this.cars = cars;
@@ -139,7 +143,14 @@ export class DamageNumbers {
         if (dx * dx + dy * dy + dz * dz > max * max) return;
       }
     }
-    this.pool.spawn({ side: input.side, target, lost: input.lost, absorbed: input.absorbed, kind: input.kind, wrecked: input.wrecked });
+    this.pool.spawn({
+      side: input.side,
+      target,
+      lost: input.lost,
+      absorbed: input.absorbed,
+      kind: input.kind,
+      wrecked: input.wrecked,
+    });
   }
 
   /** Hides the numbers while the Tab scoreboard covers them: they keep ageing (and expire) but are not drawn. */

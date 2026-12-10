@@ -31,19 +31,33 @@ function profileChecks(r: UnitRecorder): void {
   const d = tunnelDims({ from: 0, to: 100 });
   const hw = 7;
   const W = tunnelHalfWidth(hw, d);
-  r.eq("tunnel dims: defaults from TUNING", [d.gap, d.wallH, d.height], [TUNING.track.tunnel.wallGap, TUNING.track.tunnel.wallHeight, TUNING.track.tunnel.height]);
+  r.eq(
+    "tunnel dims: defaults from TUNING",
+    [d.gap, d.wallH, d.height],
+    [TUNING.track.tunnel.wallGap, TUNING.track.tunnel.wallHeight, TUNING.track.tunnel.height],
+  );
   r.near("inner half-width = road half-width + wall gap", W, hw + d.gap);
   r.near("ceiling at the wall is the wall height", archHeight(W, W, d), d.wallH);
   r.near("ceiling at the centre is the apex", archHeight(0, W, d), d.height);
-  r.ok("ceiling falls monotonically from the apex to the wall", [0, 1, 2, 3, 4, 5, 6, 7, 8].every((l, i, a) => i === 0 || archHeight(l, W, d) <= archHeight(a[i - 1]!, W, d)));
+  r.ok(
+    "ceiling falls monotonically from the apex to the wall",
+    [0, 1, 2, 3, 4, 5, 6, 7, 8].every((l, i, a) => i === 0 || archHeight(l, W, d) <= archHeight(a[i - 1]!, W, d)),
+  );
   const prof = tunnelProfile(W, d, 8, [1.1, 1.6]);
   r.near("profile starts at the left wall foot", prof[0]!.l, -W);
   r.near("profile ends at the right wall foot", prof[prof.length - 1]!.l, W);
   r.ok(
     "profile is mirror symmetric",
-    prof.every((p, i) => Math.abs(p.l + prof[prof.length - 1 - i]!.l) < 1e-9 && Math.abs(p.lift - prof[prof.length - 1 - i]!.lift) < 1e-9),
+    prof.every(
+      (p, i) =>
+        Math.abs(p.l + prof[prof.length - 1 - i]!.l) < 1e-9 &&
+        Math.abs(p.lift - prof[prof.length - 1 - i]!.lift) < 1e-9,
+    ),
   );
-  r.ok("profile points lie under the ceiling curve", prof.every((p) => p.lift <= archHeight(p.l, W, d) + 1e-9));
+  r.ok(
+    "profile points lie under the ceiling curve",
+    prof.every((p) => p.lift <= archHeight(p.l, W, d) + 1e-9),
+  );
   r.ok(
     "profile normals are unit and point into the tube",
     prof.every((p) => {
@@ -55,7 +69,10 @@ function profileChecks(r: UnitRecorder): void {
     }),
   );
   const cell = 5;
-  r.ok("corridor is wider than the walls, the cap wider than the corridor", corridorHalfWidth(hw, d) > W + d.thickness && capHalfWidth(hw, d, cell) > corridorHalfWidth(hw, d) + 2 * cell);
+  r.ok(
+    "corridor is wider than the walls, the cap wider than the corridor",
+    corridorHalfWidth(hw, d) > W + d.thickness && capHalfWidth(hw, d, cell) > corridorHalfWidth(hw, d) + 2 * cell,
+  );
 }
 
 function zoneChecks(r: UnitRecorder): void {
@@ -69,7 +86,18 @@ function zoneChecks(r: UnitRecorder): void {
   const half = tunnelZone(tunnels, 950 - cut / 2, L).w;
   r.ok(`zone: eases out over the cutting (${half.toFixed(3)} half way)`, Math.abs(half - 0.5) < 1e-9);
   r.ok("zone: the exit side eases out too", Math.abs(tunnelZone(tunnels, 150 + cut / 2, L).w - 0.5) < 1e-9);
-  r.eq("zone: index of the tunnel", tunnelZone([{ from: 0, to: 10 }, { from: 500, to: 600 }], 550, L).index, 1);
+  r.eq(
+    "zone: index of the tunnel",
+    tunnelZone(
+      [
+        { from: 0, to: 10 },
+        { from: 500, to: 600 },
+      ],
+      550,
+      L,
+    ).index,
+    1,
+  );
 }
 
 function boundaryRangeChecks(r: UnitRecorder): void {
@@ -87,9 +115,15 @@ function boundaryRangeChecks(r: UnitRecorder): void {
   r.ok("boundary range: open 1 m off the road inside it", blockedField(src, 45, 6, 150) < 0);
   r.ok("boundary range: the road itself is never blocked", blockedField(src, 45, 0, 150) < 0);
   const wrap = { ...src, ranges: [{ from: 950, to: 50, distance: 2.5 }] };
-  r.ok("boundary range: wraps past the line", blockedField(wrap, 45, 9, 990) > 0 && blockedField(wrap, 45, 9, 20) > 0 && blockedField(wrap, 45, 9, 500) < 0);
+  r.ok(
+    "boundary range: wraps past the line",
+    blockedField(wrap, 45, 9, 990) > 0 && blockedField(wrap, 45, 9, 20) > 0 && blockedField(wrap, 45, 9, 500) < 0,
+  );
   const plain = { size: 400, distanceToRoad: src.distanceToRoad };
-  r.ok("boundary range: none given = the plain distance", blockedField(plain, 45, 9, 150) < 0 && blockedField(plain, 45, 55, 150) > 0);
+  r.ok(
+    "boundary range: none given = the plain distance",
+    blockedField(plain, 45, 9, 150) < 0 && blockedField(plain, 45, 55, 150) > 0,
+  );
 }
 
 function clampChecks(r: UnitRecorder): void {
@@ -124,7 +158,10 @@ function clampChecks(r: UnitRecorder): void {
       }
     }
   }
-  r.ok(`clamp keeps ${n} points inside the walls and under the arch (worst excess ${worstOut.toFixed(3)} m sideways, ${worstUp.toFixed(3)} m up)`, worstOut <= 0.05 && worstUp <= 0.05);
+  r.ok(
+    `clamp keeps ${n} points inside the walls and under the arch (worst excess ${worstOut.toFixed(3)} m sideways, ${worstUp.toFixed(3)} m up)`,
+    worstOut <= 0.05 && worstUp <= 0.05,
+  );
   r.ok(`clamp leaves points well inside the tube alone (moved at most ${moved.toFixed(4)} m)`, moved < 0.02);
   const out = { x: f0(sp, t.from - 60).x, y: f0(sp, t.from - 60).y + 30, z: f0(sp, t.from - 60).z };
   r.eq("clamp: outside the tunnel nothing moves", shape.clampInside(out), 0);
@@ -167,7 +204,14 @@ export function tunnelCoverStats(track: Track, map: MapDefinition): TunnelCoverS
   const ground = tunnelGround(map.terrain, track.terrain.heights)!;
   const pos = cap?.getVerticesData("position") ?? [];
   const { i0, i1 } = tunnelFrameRange(sp, t);
-  const stats: TunnelCoverStats = { coverMin: Infinity, coverMax: -Infinity, groundMin: Infinity, groundMax: -Infinity, trenchAbove: -Infinity, rows: 0 };
+  const stats: TunnelCoverStats = {
+    coverMin: Infinity,
+    coverMax: -Infinity,
+    groundMin: Infinity,
+    groundMax: -Infinity,
+    trenchAbove: -Infinity,
+    rows: 0,
+  };
   for (let i = i0; i <= i1; i += 4) {
     const f = sp.frameAtIndex(i);
     const apex = f.y + d.height;
@@ -198,7 +242,10 @@ export function tunnelCoverStats(track: Track, map: MapDefinition): TunnelCoverS
   return stats;
 }
 
-async function trackChecks(r: UnitRecorder, ctx: { engine: import("@babylonjs/core/Engines/nullEngine").NullEngine; wasmBinary: ArrayBuffer }): Promise<void> {
+async function trackChecks(
+  r: UnitRecorder,
+  ctx: { engine: import("@babylonjs/core/Engines/nullEngine").NullEngine; wasmBinary: ArrayBuffer },
+): Promise<void> {
   const map = getMap("frostline-pass")!;
   const t = map.tunnels![0]!;
   const scene = new Scene(ctx.engine);
@@ -208,27 +255,47 @@ async function trackChecks(r: UnitRecorder, ctx: { engine: import("@babylonjs/co
     const N = track.terrain.resolution;
     r.eq("terrain heights carry the uncarved ground behind them (2 * N * N)", track.terrain.heights.length, 2 * N * N);
     const stats = tunnelCoverStats(track, map);
-    r.ok(`carve: no terrain above the road inside the tube (highest ${stats.trenchAbove.toFixed(3)} m over ${stats.rows} rows)`, stats.trenchAbove <= 0.15);
+    r.ok(
+      `carve: no terrain above the road inside the tube (highest ${stats.trenchAbove.toFixed(3)} m over ${stats.rows} rows)`,
+      stats.trenchAbove <= 0.15,
+    );
     r.ok(
       `cap: the apex is covered everywhere (cover ${stats.coverMin.toFixed(1)} .. ${stats.coverMax.toFixed(1)} m over the apex)`,
       stats.coverMin >= TUNING.track.tunnel.shellThickness + TUNING.track.tunnel.capCover - 0.05,
     );
-    r.ok("cap, rock portals and the tube exist as meshes", track.visuals.tunnelRock.length >= 2 && track.visuals.barriers.some((m) => m.name === "tunnelTube"));
+    r.ok(
+      "cap, rock portals and the tube exist as meshes",
+      track.visuals.tunnelRock.length >= 2 && track.visuals.barriers.some((m) => m.name === "tunnelTube"),
+    );
     const cap = track.visuals.tunnelRock.find((m) => m.name === "tunnelCap")!;
-    r.ok("cap casts shadows (in the track's shadow casters), has no collider mesh of its own", track.shadowCasters.includes(cap));
+    r.ok(
+      "cap casts shadows (in the track's shadow casters), has no collider mesh of its own",
+      track.shadowCasters.includes(cap),
+    );
 
     // scenery: nothing in the corridors or on the lake
     const sp = track.spline;
     const exclude = track.noScenery!;
     const mid = sp.frame(t.from + 190);
     r.ok("scenery: excluded on the centre line mid tunnel", exclude(mid.x, mid.z));
-    r.ok("scenery: excluded 20 m beside it (the mountain over the corridor)", exclude(mid.x + mid.rx * 20, mid.z + mid.rz * 20));
+    r.ok(
+      "scenery: excluded 20 m beside it (the mountain over the corridor)",
+      exclude(mid.x + mid.rx * 20, mid.z + mid.rz * 20),
+    );
     r.ok("scenery: allowed 60 m beside it", !exclude(mid.x + mid.rx * 60, mid.z + mid.rz * 60));
     const far = sp.frame(t.from - 400);
     r.ok("scenery: allowed far from the tunnel", !exclude(far.x + far.rx * 12, far.z + far.rz * 12));
-    r.eq("scenery: no solid obstacle inside a tunnel corridor", track.obstacles.filter((o) => exclude(o.x, o.z)).length, 0);
+    r.eq(
+      "scenery: no solid obstacle inside a tunnel corridor",
+      track.obstacles.filter((o) => exclude(o.x, o.z)).length,
+      0,
+    );
     const lake = map.terrain.frozen!.lake;
-    r.eq("scenery: no solid obstacle inside the frozen lake outline", track.obstacles.filter((o) => pointInPolygon(lake, o.x, o.z)).length, 0);
+    r.eq(
+      "scenery: no solid obstacle inside the frozen lake outline",
+      track.obstacles.filter((o) => pointInPolygon(lake, o.x, o.z)).length,
+      0,
+    );
 
     // boundary: along the middle of the tunnel the contour hugs the walls
     let near = 0;
@@ -250,12 +317,19 @@ async function trackChecks(r: UnitRecorder, ctx: { engine: import("@babylonjs/co
         }
       }
     }
-    r.ok(`boundary: ${near} contour samples beside the tunnel, all within 3 .. 6 m of the road edge (behind the 2.5 m wall) (${bad} outside)`, near > 20 && bad === 0);
+    r.ok(
+      `boundary: ${near} contour samples beside the tunnel, all within 3 .. 6 m of the road edge (behind the 2.5 m wall) (${bad} outside)`,
+      near > 20 && bad === 0,
+    );
     track.dispose();
 
     // maps without tunnels keep plain heights
     const oval = new Track(scene, getMap("test-oval")!, { lite: true, colliders: false });
-    r.eq("test-oval: heights are N * N", oval.terrain.heights.length, oval.terrain.resolution * oval.terrain.resolution);
+    r.eq(
+      "test-oval: heights are N * N",
+      oval.terrain.heights.length,
+      oval.terrain.resolution * oval.terrain.resolution,
+    );
     r.ok("test-oval: no scenery exclusion", oval.noScenery === undefined);
     oval.dispose();
   } finally {
@@ -265,8 +339,20 @@ async function trackChecks(r: UnitRecorder, ctx: { engine: import("@babylonjs/co
 
 export function tunnelSuites(): UnitSuite[] {
   return [
-    { name: "unit: tunnel cross-section and zone", run: (r) => { profileChecks(r); zoneChecks(r); } },
-    { name: "unit: tunnel boundary ranges and camera clamp", run: (r) => { boundaryRangeChecks(r); clampChecks(r); } },
+    {
+      name: "unit: tunnel cross-section and zone",
+      run: (r) => {
+        profileChecks(r);
+        zoneChecks(r);
+      },
+    },
+    {
+      name: "unit: tunnel boundary ranges and camera clamp",
+      run: (r) => {
+        boundaryRangeChecks(r);
+        clampChecks(r);
+      },
+    },
     { name: "unit: tunnel carve, cap, scenery and boundary on Frostline", run: trackChecks },
   ];
 }

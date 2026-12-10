@@ -131,7 +131,8 @@ export function bakeLampLightMap(lamps: readonly LampSource[], opts: LampMapOpti
   }
   const data = new Uint8Array(width * height * 4);
   for (let i = 0, n = width * height; i < n; i++) {
-    for (let c = 0; c < 3; c++) data[i * 4 + c] = Math.round(Math.sqrt(Math.min(1, acc[i * 3 + c]! / LAMP_MAP_RANGE)) * 255);
+    for (let c = 0; c < 3; c++)
+      data[i * 4 + c] = Math.round(Math.sqrt(Math.min(1, acc[i * 3 + c]! / LAMP_MAP_RANGE)) * 255);
     data[i * 4 + 3] = 255;
   }
   return { data, width, height, originX: minX, originZ: minZ, texel, lamps: lamps.length };
@@ -150,7 +151,11 @@ export function sampleLampLightMap(m: LampLightMap, x: number, z: number): LampC
 const cache = new Map<string, LampLightMap | null>();
 
 /** The baked map of a night city map, cached per map id and resolution (a pure function of the layout). */
-export function cityLampLightMap(map: MapDefinition, layout: CityLayout, opts: LampMapOptions = {}): LampLightMap | null {
+export function cityLampLightMap(
+  map: MapDefinition,
+  layout: CityLayout,
+  opts: LampMapOptions = {},
+): LampLightMap | null {
   if (!map.theme?.night) return null;
   const key = `${map.id}|${opts.texel ?? 0.5}|${opts.maxSize ?? 2048}`;
   if (cache.has(key)) return cache.get(key)!;

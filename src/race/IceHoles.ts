@@ -213,7 +213,16 @@ export class IceHoles {
     const freezeS = r0 > 0 ? freezeSeconds(r0, this.rng()) : 0;
     // 2 decimals, as on the wire: a replica computes exactly the server's radius from the same numbers
     const c = (v: number): number => Math.round(v * 100) / 100;
-    const h: IceHole = { id: this.nextId++, x: c(x), z: c(z), r0: c(r0), born: tick, freezeS: c(freezeS), owner, ff: -1 };
+    const h: IceHole = {
+      id: this.nextId++,
+      x: c(x),
+      z: c(z),
+      r0: c(r0),
+      born: tick,
+      freezeS: c(freezeS),
+      owner,
+      ff: -1,
+    };
     this.list.push(h);
     if (r0 > 0) {
       let live = 0;
@@ -239,7 +248,7 @@ export class IceHoles {
     }
     this.list.length = w;
     // bounded wire size and shader slots: at most maxHoles + scarSlots entries, the oldest closed ones go first
-    for (let i = 0; this.list.length > H.maxHoles + H.scarSlots && i < this.list.length; ) {
+    for (let i = 0; this.list.length > H.maxHoles + H.scarSlots && i < this.list.length;) {
       if (holeLive(this.list[i]!, tick)) i++;
       else this.list.splice(i, 1);
     }

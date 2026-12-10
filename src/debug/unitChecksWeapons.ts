@@ -4,7 +4,19 @@ import { TUNING } from "../config/tuning";
 import { ITEMS, pickUpItem, rollItem, routeItemInput, tickItems } from "../pickups/ItemTypes";
 import { mulberry32 } from "../core/rng";
 import { ITEM_IDS } from "../types";
-import { CAR_FLAG_AIMBACK, CAR_FLAG_FIRING, CAR_FLAG_OVERHEAT, PROTOCOL_VERSION, decode, decodeLoadout, encodeLoadout, encodeShieldLeft, fromNetInput, isNetLoadout, toNetInput } from "../net/protocol";
+import {
+  CAR_FLAG_AIMBACK,
+  CAR_FLAG_FIRING,
+  CAR_FLAG_OVERHEAT,
+  PROTOCOL_VERSION,
+  decode,
+  decodeLoadout,
+  encodeLoadout,
+  encodeShieldLeft,
+  fromNetInput,
+  isNetLoadout,
+  toNetInput,
+} from "../net/protocol";
 import type { NetInput } from "../net/protocol";
 import { NEUTRAL_INPUT } from "../types";
 import type { GameContext, InputState } from "../types";
@@ -34,10 +46,29 @@ import { rayObb, spreadDir } from "../weapons/hitscan";
 import type { Obb, RayHit } from "../weapons/hitscan";
 import { resolveCarSpec } from "../vehicle/CarClass";
 import { mountPoints } from "../vehicle/carBody/profiles";
-import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, multiLock, rearLockTarget, roundRobin } from "../weapons/locks";
+import {
+  gatlingTarget,
+  hornetLockTargets,
+  lockTarget,
+  missileLockTarget,
+  multiLock,
+  rearLockTarget,
+  roundRobin,
+} from "../weapons/locks";
 import { isRam, ramSplit } from "../weapons/ram";
 import { DEFENSIVE_ITEMS, OFFENSIVE_ITEMS, UTILITY_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
-import { GroundHazards, OilyTyres, hazardAffects, oilLevelOf, oilSummary, oilRadiusAt, pointInDisc, pointInRect, segmentHitsDisc, segmentHitsRect } from "../race/GroundHazards";
+import {
+  GroundHazards,
+  OilyTyres,
+  hazardAffects,
+  oilLevelOf,
+  oilSummary,
+  oilRadiusAt,
+  pointInDisc,
+  pointInRect,
+  segmentHitsDisc,
+  segmentHitsRect,
+} from "../race/GroundHazards";
 import type { HazardCar, HazardEvent } from "../race/GroundHazards";
 import { blendHazards } from "../net/Interpolator";
 import { HazardAwareness, hash01 } from "../ai/HazardAwareness";
@@ -53,15 +84,31 @@ function loadoutChecks(r: UnitRecorder): void {
   r.eq("empty loadout", l, { roof: null, front: null, rear: null });
   r.ok("empty loadout accepts a missile", canAccept(l, "missile") && canAcceptAny(l));
   r.ok("add a missile: accepted", addItem(l, "missile"));
-  r.eq("the missile is on the roof with its charge", [l.roof?.id, l.roof?.charges, l.front, l.rear], ["missile", 1, null, null]);
+  r.eq(
+    "the missile is on the roof with its charge",
+    [l.roof?.id, l.roof?.charges, l.front, l.rear],
+    ["missile", 1, null, null],
+  );
   const max = TUNING.weapons.items.missile.maxCharges;
-  r.ok("same item at its charge cap: rejected", !canAccept(l, "missile") && !addItem(l, "missile") && l.roof?.charges === max);
-  r.ok("roof full: the rear mount still takes Flares", canAcceptAny(l) && canAccept(l, "flares") && !canAccept(l, "darts"));
+  r.ok(
+    "same item at its charge cap: rejected",
+    !canAccept(l, "missile") && !addItem(l, "missile") && l.roof?.charges === max,
+  );
+  r.ok(
+    "roof full: the rear mount still takes Flares",
+    canAcceptAny(l) && canAccept(l, "flares") && !canAccept(l, "darts"),
+  );
   addItem(l, "flares");
   r.eq("flares mount on the rear with their 2 charges", [l.rear?.id, l.rear?.charges], ["flares", 2]);
-  r.ok("the front mount is still free for a ram plate", canAcceptAny(l) && canAccept(l, "ramplate") && !canAccept(l, "rearguard"));
+  r.ok(
+    "the front mount is still free for a ram plate",
+    canAcceptAny(l) && canAccept(l, "ramplate") && !canAccept(l, "rearguard"),
+  );
   addItem(l, "ramplate");
-  r.ok("a full loadout adds nothing but can still swap (a different roof item replaces)", !canFillAny(l) && canAcceptAny(l) && pickupMode(l, "darts") === "replace" && pickupMode(l, "missile") === "none");
+  r.ok(
+    "a full loadout adds nothing but can still swap (a different roof item replaces)",
+    !canFillAny(l) && canAcceptAny(l) && pickupMode(l, "darts") === "replace" && pickupMode(l, "missile") === "none",
+  );
   l.rear = null;
   l.front = null;
   r.ok("consume a charge", consumeCharge(l, "roof"));
@@ -111,15 +158,26 @@ function shieldChecks(r: UnitRecorder): void {
   r.ok("rear shield covers 120 and -120 (edges)", shieldCovers(rear(1), 120) && shieldCovers(rear(1), -120));
   r.ok("rear shield: 121 / -121 are inside", shieldCovers(rear(1), 121) && shieldCovers(rear(1), -121));
   r.ok("rear shield: 119 / -119 are outside", !shieldCovers(rear(1), 119) && !shieldCovers(rear(1), -119));
-  r.ok("rear shield: the side (90) and the front are not covered", !shieldCovers(rear(1), 90) && !shieldCovers(rear(1), 0));
+  r.ok(
+    "rear shield: the side (90) and the front are not covered",
+    !shieldCovers(rear(1), 90) && !shieldCovers(rear(1), 0),
+  );
   r.ok("angles beyond 360 wrap", shieldCovers(front(1), 360) && shieldCovers(rear(1), -540));
 
   // absorb arithmetic
   let sh = [front(60), rear(60)];
   r.eq("a frontal hit within the shield: nothing left", shieldAbsorb(sh, 10, 35), 0);
-  r.eq("the front shield lost 35, the rear is untouched", sh.map((s) => s.hp), [25, 60]);
+  r.eq(
+    "the front shield lost 35, the rear is untouched",
+    sh.map((s) => s.hp),
+    [25, 60],
+  );
   r.eq("a second hit larger than what is left: the rest goes through", shieldAbsorb(sh, 0, 35), 10);
-  r.eq("that shield is spent", sh.map((s) => s.hp), [0, 60]);
+  r.eq(
+    "that shield is spent",
+    sh.map((s) => s.hp),
+    [0, 60],
+  );
   r.eq("a spent shield absorbs nothing", shieldAbsorb(sh, 0, 20), 20);
   sh = [front(60), rear(60)];
   r.eq("a rear hit goes to the rear shield only", [shieldAbsorb(sh, 170, 40), sh[0]!.hp, sh[1]!.hp], [0, 60, 20]);
@@ -128,7 +186,10 @@ function shieldChecks(r: UnitRecorder): void {
   r.eq("no shields: the hit is untouched", shieldAbsorb([], 0, 33), 33);
   r.eq("zero damage stays zero", shieldAbsorb([front(60)], 0, 0), 0);
   // two shields covering the same angle (wide sectors): absorb in order
-  const wide = [{ slot: "front" as const, hp: 10, sectorDeg: 360 }, { slot: "rear" as const, hp: 10, sectorDeg: 360 }];
+  const wide = [
+    { slot: "front" as const, hp: 10, sectorDeg: 360 },
+    { slot: "rear" as const, hp: 10, sectorDeg: 360 },
+  ];
   r.eq("overlapping shields absorb in order", [shieldAbsorb(wide, 45, 15), wide[0]!.hp, wide[1]!.hp], [0, 0, 5]);
 
   // a loadout with no shield item passes hits through untouched (every item today)
@@ -138,7 +199,13 @@ function shieldChecks(r: UnitRecorder): void {
 
   // a shield item (faked through the meta): absorbs by sector, breaks at 0
   const items = TUNING.weapons.items as Record<string, unknown>;
-  const fake = { slot: "front", button: "none", charges: 1, maxCharges: 1, shield: { hp: 60, sectorDeg: 120, ttl: 25 } };
+  const fake = {
+    slot: "front",
+    button: "none",
+    charges: 1,
+    maxCharges: 1,
+    shield: { hp: 60, sectorDeg: 120, ttl: 25 },
+  };
   const orig = items.missile;
   try {
     items.missile = fake;
@@ -156,21 +223,45 @@ function shieldChecks(r: UnitRecorder): void {
 /** The real bumper shields (phase 4): sectors, sharing the rear mount, refresh, expiry, the ram split and the wire. */
 function bumperShieldChecks(r: UnitRecorder): void {
   const S = TUNING.weapons.items.ramplate.shield;
-  r.eq("ram plate numbers", [S.hp, S.sectorDeg, S.ttl, TUNING.weapons.items.ramplate.slot, TUNING.weapons.items.ramplate.button], [60, 120, 25, "front", "none"]);
-  r.eq("rear guard numbers", [TUNING.weapons.items.rearguard.shield.hp, TUNING.weapons.items.rearguard.shield.sectorDeg, TUNING.weapons.items.rearguard.slot], [60, 120, "rear"]);
+  r.eq(
+    "ram plate numbers",
+    [S.hp, S.sectorDeg, S.ttl, TUNING.weapons.items.ramplate.slot, TUNING.weapons.items.ramplate.button],
+    [60, 120, 25, "front", "none"],
+  );
+  r.eq(
+    "rear guard numbers",
+    [
+      TUNING.weapons.items.rearguard.shield.hp,
+      TUNING.weapons.items.rearguard.shield.sectorDeg,
+      TUNING.weapons.items.rearguard.slot,
+    ],
+    [60, 120, "rear"],
+  );
   const fresh = (id: "ramplate" | "rearguard"): Loadout => {
     const l = emptyLoadout();
     addItem(l, id);
     return l;
   };
-  for (const a of [0, 30, 60, -60]) r.eq(`ram plate absorbs a hit from ${a}`, loadoutAbsorb(fresh("ramplate"), a, 10), 0);
-  for (const a of [61, -61, 90, -90, 120, 180]) r.eq(`ram plate lets a hit from ${a} through`, loadoutAbsorb(fresh("ramplate"), a, 10), 10);
-  for (const a of [180, -180, 120, -120, 150]) r.eq(`rear guard absorbs a hit from ${a}`, loadoutAbsorb(fresh("rearguard"), a, 10), 0);
-  for (const a of [119, -119, 90, -90, 0, 30]) r.eq(`rear guard lets a hit from ${a} through`, loadoutAbsorb(fresh("rearguard"), a, 10), 10);
+  for (const a of [0, 30, 60, -60])
+    r.eq(`ram plate absorbs a hit from ${a}`, loadoutAbsorb(fresh("ramplate"), a, 10), 0);
+  for (const a of [61, -61, 90, -90, 120, 180])
+    r.eq(`ram plate lets a hit from ${a} through`, loadoutAbsorb(fresh("ramplate"), a, 10), 10);
+  for (const a of [180, -180, 120, -120, 150])
+    r.eq(`rear guard absorbs a hit from ${a}`, loadoutAbsorb(fresh("rearguard"), a, 10), 0);
+  for (const a of [119, -119, 90, -90, 0, 30])
+    r.eq(`rear guard lets a hit from ${a} through`, loadoutAbsorb(fresh("rearguard"), a, 10), 10);
   const both = fresh("ramplate");
   addItem(both, "rearguard");
-  r.eq("both mounted: each absorbs its own sector only", [loadoutAbsorb(both, 0, 20), both.front?.hp, both.rear?.hp, loadoutAbsorb(both, 180, 25), both.rear?.hp], [0, 40, 60, 0, 35]);
-  r.eq("a side hit hurts the car and neither shield", [loadoutAbsorb(both, 90, 12), both.front?.hp, both.rear?.hp], [12, 40, 35]);
+  r.eq(
+    "both mounted: each absorbs its own sector only",
+    [loadoutAbsorb(both, 0, 20), both.front?.hp, both.rear?.hp, loadoutAbsorb(both, 180, 25), both.rear?.hp],
+    [0, 40, 60, 0, 35],
+  );
+  r.eq(
+    "a side hit hurts the car and neither shield",
+    [loadoutAbsorb(both, 90, 12), both.front?.hp, both.rear?.hp],
+    [12, 40, 35],
+  );
   // events: a hit reports its slot, the killing blow reports a break
   const ev: string[] = [];
   const f = fresh("ramplate");
@@ -183,10 +274,16 @@ function bumperShieldChecks(r: UnitRecorder): void {
   // the rear mount is shared with Flares: one or the other
   const rear = emptyLoadout();
   addItem(rear, "flares");
-  r.ok("a rear guard is refused while Flares are mounted", !canAccept(rear, "rearguard") && !addItem(rear, "rearguard") && rear.rear?.id === "flares");
+  r.ok(
+    "a rear guard is refused while Flares are mounted",
+    !canAccept(rear, "rearguard") && !addItem(rear, "rearguard") && rear.rear?.id === "flares",
+  );
   const guard = fresh("rearguard");
   r.ok("Flares are refused while a rear guard is mounted", !canAccept(guard, "flares"));
-  r.ok("the front plate does not block the rear mount", canAccept(fresh("ramplate"), "rearguard") && canAccept(fresh("ramplate"), "flares"));
+  r.ok(
+    "the front plate does not block the rear mount",
+    canAccept(fresh("ramplate"), "rearguard") && canAccept(fresh("ramplate"), "flares"),
+  );
 
   // the same pickup again refreshes hit points and life (no charges); a fresh shield refuses the box
   const l = fresh("ramplate");
@@ -197,12 +294,21 @@ function bumperShieldChecks(r: UnitRecorder): void {
   l.front!.hp = 12;
   l.front!.ttl = 3;
   r.ok("a worn plate accepts one", canAccept(l, "ramplate") && canAcceptAny(l));
-  r.ok("and is refreshed to full hit points and life", addItem(l, "ramplate") && l.front?.hp === 60 && l.front?.ttl === 25 && l.front?.charges === 1);
+  r.ok(
+    "and is refreshed to full hit points and life",
+    addItem(l, "ramplate") && l.front?.hp === 60 && l.front?.ttl === 25 && l.front?.charges === 1,
+  );
   l.front!.hp = 60;
   l.front!.ttl = 20;
-  r.ok("an undamaged plate with most of its life left refuses the box (a full mount)", !canAccept(l, "ramplate") && !addItem(l, "ramplate"));
+  r.ok(
+    "an undamaged plate with most of its life left refuses the box (a full mount)",
+    !canAccept(l, "ramplate") && !addItem(l, "ramplate"),
+  );
   l.front!.ttl = 9;
-  r.ok("an undamaged plate in the second half of its life is refreshed", canAccept(l, "ramplate") && addItem(l, "ramplate") && l.front?.ttl === 25);
+  r.ok(
+    "an undamaged plate in the second half of its life is refreshed",
+    canAccept(l, "ramplate") && addItem(l, "ramplate") && l.front?.ttl === 25,
+  );
 
   // life: ticked down by tickItems, the slot clears at 0 and the car is told
   const expired: string[] = [];
@@ -210,9 +316,17 @@ function bumperShieldChecks(r: UnitRecorder): void {
   addItem(car.loadout, "rearguard");
   const ctx = fakeCtx([car]);
   for (let i = 0; i < 24; i++) tickItems(ctx, car, 1);
-  r.eq("after 24 s both shields are still on, one second left", [car.loadout.front?.id, car.loadout.rear?.id, Math.round(car.loadout.front!.ttl)], ["ramplate", "rearguard", 1]);
+  r.eq(
+    "after 24 s both shields are still on, one second left",
+    [car.loadout.front?.id, car.loadout.rear?.id, Math.round(car.loadout.front!.ttl)],
+    ["ramplate", "rearguard", 1],
+  );
   tickItems(ctx, car, 1);
-  r.eq("at 25 s both are gone and the car was told, front first", [car.loadout.front, car.loadout.rear, expired], [null, null, ["front", "rear"]]);
+  r.eq(
+    "at 25 s both are gone and the car was told, front first",
+    [car.loadout.front, car.loadout.rear, expired],
+    [null, null, ["front", "rear"]],
+  );
 
   // ram: where the crash damage goes
   const sp = ramSplit(10);
@@ -220,11 +334,22 @@ function bumperShieldChecks(r: UnitRecorder): void {
   r.eq("ram split: nothing to split", [ramSplit(0).moved, ramSplit(-4).keep], [0, 0]);
   r.eq("ram split: share is clamped to 0..1", [ramSplit(10, 2).keep, ramSplit(10, -1).moved], [0, 0]);
   const plate = fresh("ramplate");
-  r.ok("a front car-to-car crash is a ram", isRam(plate, 0, false, true) && isRam(plate, 60, false, true) && isRam(plate, -60, false, true));
-  r.ok("a side or rear crash is not", !isRam(plate, 61, false, true) && !isRam(plate, 90, false, true) && !isRam(plate, 180, false, true));
+  r.ok(
+    "a front car-to-car crash is a ram",
+    isRam(plate, 0, false, true) && isRam(plate, 60, false, true) && isRam(plate, -60, false, true),
+  );
+  r.ok(
+    "a side or rear crash is not",
+    !isRam(plate, 61, false, true) && !isRam(plate, 90, false, true) && !isRam(plate, 180, false, true),
+  );
   r.ok("a wall / scenery crash is not (the shield just absorbs it)", !isRam(plate, 0, false, false));
   r.ok("a crash from below is not", !isRam(plate, 0, true, true));
-  r.ok("without a plate, or with a spent one, it is not", !isRam(emptyLoadout(), 0, false, true) && !isRam(fresh("rearguard"), 0, false, true) && !isRam({ ...plate, front: { ...plate.front!, hp: 0 } }, 0, false, true));
+  r.ok(
+    "without a plate, or with a spent one, it is not",
+    !isRam(emptyLoadout(), 0, false, true) &&
+      !isRam(fresh("rearguard"), 0, false, true) &&
+      !isRam({ ...plate, front: { ...plate.front!, hp: 0 } }, 0, false, true),
+  );
 
   // the wire: the front carries the plate's hp, the rear the guard's hp (Flares keep charges)
   const w = fresh("ramplate");
@@ -234,15 +359,29 @@ function bumperShieldChecks(r: UnitRecorder): void {
   const wire = encodeLoadout(w);
   r.eq("encode: shield hp rounded up on both mounts", wire, [null, 0, "ramplate", 42, "rearguard", 8]);
   const back = decodeLoadout(decode(JSON.stringify({ type: "x", ld: wire }))!.ld as typeof wire, emptyLoadout());
-  r.eq("round trip: ids and hp", [back.front?.id, back.front?.hp, back.rear?.id, back.rear?.hp, back.rear?.charges], ["ramplate", 42, "rearguard", 8, 1]);
+  r.eq(
+    "round trip: ids and hp",
+    [back.front?.id, back.front?.hp, back.rear?.id, back.rear?.hp, back.rear?.charges],
+    ["ramplate", 42, "rearguard", 8, 1],
+  );
   r.ok("the wire form validates", isNetLoadout(wire));
   const fl = emptyLoadout();
   addItem(fl, "flares");
   r.eq("Flares still travel as charges", encodeLoadout(fl), [null, 0, null, 0, "flares", 2]);
   const flBack = decodeLoadout(encodeLoadout(fl), emptyLoadout());
   r.eq("and decode as charges", [flBack.rear?.charges, flBack.rear?.hp], [2, 0]);
-  const evMsg = { type: "snapshot", events: [{ type: "shieldHit", tick: 5, car: 1, slot: "front" }, { type: "shieldBreak", tick: 6, car: 0, slot: "rear" }] };
-  r.eq("shieldHit / shieldBreak events survive the wire", (decode(JSON.stringify(evMsg)) as unknown as typeof evMsg).events, evMsg.events);
+  const evMsg = {
+    type: "snapshot",
+    events: [
+      { type: "shieldHit", tick: 5, car: 1, slot: "front" },
+      { type: "shieldBreak", tick: 6, car: 0, slot: "rear" },
+    ],
+  };
+  r.eq(
+    "shieldHit / shieldBreak events survive the wire",
+    (decode(JSON.stringify(evMsg)) as unknown as typeof evMsg).events,
+    evMsg.events,
+  );
 
   // the shield's life: tenths of a second per bumper, rounded up (never 0 for a live shield), absent without a shield
   const sl = fresh("ramplate");
@@ -251,34 +390,58 @@ function bumperShieldChecks(r: UnitRecorder): void {
   addItem(sl, "rearguard");
   sl.rear!.ttl = 0.01;
   r.eq("shield life: rounded up, a nearly gone guard still reads 1", encodeShieldLeft(sl), [124, 1]);
-  r.eq("shield life: absent for no shield (Flares, empty)", [encodeShieldLeft(emptyLoadout()), encodeShieldLeft(fl)], [undefined, undefined]);
+  r.eq(
+    "shield life: absent for no shield (Flares, empty)",
+    [encodeShieldLeft(emptyLoadout()), encodeShieldLeft(fl)],
+    [undefined, undefined],
+  );
   const slMsg = { type: "snapshot", cars: [{ sl: encodeShieldLeft(sl) }] };
   r.eq("shield life survives the wire", (decode(JSON.stringify(slMsg)) as unknown as typeof slMsg).cars, slMsg.cars);
 
   // the roll: leaders favour the rear guard, the back of the pack the ram plate
-  r.ok("roll: the leader favours the rear guard", rollWeight("rearguard", 1, 8) > rollWeight("rearguard", 8, 8) && rollWeight("rearguard", 1, 8) > rollWeight("ramplate", 1, 8));
-  r.ok("roll: the last car favours the ram plate", rollWeight("ramplate", 8, 8) > rollWeight("ramplate", 1, 8) && rollWeight("ramplate", 8, 8) > rollWeight("rearguard", 8, 8));
+  r.ok(
+    "roll: the leader favours the rear guard",
+    rollWeight("rearguard", 1, 8) > rollWeight("rearguard", 8, 8) &&
+      rollWeight("rearguard", 1, 8) > rollWeight("ramplate", 1, 8),
+  );
+  r.ok(
+    "roll: the last car favours the ram plate",
+    rollWeight("ramplate", 8, 8) > rollWeight("ramplate", 1, 8) &&
+      rollWeight("ramplate", 8, 8) > rollWeight("rearguard", 8, 8),
+  );
 }
 
 function lockChecks(r: UnitRecorder): void {
   const car = (x: number, z: number, fx = 0, fz = 1) => ({ position: { x, z }, forward: { x: fx, z: fz } });
   const me = car(0, 0);
-  const at = (dist: number, deg: number) => car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
+  const at = (dist: number, deg: number) =>
+    car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
   const RL = TUNING.weapons.rearLock;
   r.ok("rear lock: a car straight behind", rearLockTarget(me, [me, at(40, 180)]) !== null);
   r.ok("rear lock: a car ahead is ignored", rearLockTarget(me, [me, at(40, 0)]) === null);
   r.ok("rear lock: beside (90) is outside the cone", rearLockTarget(me, [me, at(30, 90)]) === null);
   r.ok("rear lock: inside the cone edge", rearLockTarget(me, [me, at(40, 180 - (RL.coneDeg - 1))]) !== null);
   r.ok("rear lock: outside the cone edge", rearLockTarget(me, [me, at(40, 180 - (RL.coneDeg + 1))]) === null);
-  r.ok("rear lock: inside / outside the range", rearLockTarget(me, [me, at(RL.range - 1, 180)]) !== null && rearLockTarget(me, [me, at(RL.range + 1, 180)]) === null);
+  r.ok(
+    "rear lock: inside / outside the range",
+    rearLockTarget(me, [me, at(RL.range - 1, 180)]) !== null &&
+      rearLockTarget(me, [me, at(RL.range + 1, 180)]) === null,
+  );
   const near = at(30, 175);
   const far = at(80, 185);
   r.ok("rear lock: the nearest wins", rearLockTarget(me, [me, far, near]) === near);
   r.ok("rear lock: never the owner", rearLockTarget(me, [me]) === null);
   const turned = car(0, 0, 0, -1); // facing -Z: its rear is +Z
-  r.ok("rear lock follows the heading", rearLockTarget(turned, [turned, at(40, 0)]) !== null && rearLockTarget(turned, [turned, at(40, 180)]) === null);
+  r.ok(
+    "rear lock follows the heading",
+    rearLockTarget(turned, [turned, at(40, 0)]) !== null && rearLockTarget(turned, [turned, at(40, 180)]) === null,
+  );
   r.ok("the front query never sees the rear car", missileLockTarget(me, [me, at(40, 180)]) === null);
-  r.ok("lockTarget is the shared query", lockTarget(me, [me, at(40, 180)], "rear", 100, 10) !== null && lockTarget(me, [me, at(40, 180)], "front", 100, 10) === null);
+  r.ok(
+    "lockTarget is the shared query",
+    lockTarget(me, [me, at(40, 180)], "rear", 100, 10) !== null &&
+      lockTarget(me, [me, at(40, 180)], "front", 100, 10) === null,
+  );
 }
 
 /** A GameContext stand-in with just what the roll and the routing read. */
@@ -290,11 +453,13 @@ function fakeCtx(cars: Car[], spawned: unknown[] = []): GameContext {
     spawnWeapon: (w: unknown) => spawned.push(w),
   } as unknown as GameContext;
 }
-const fakeCar = (loadout: Loadout): Car => ({ role: "racer", loadout, gun: newGunState(), recentRolls: [], expireShield: () => undefined }) as unknown as Car;
+const fakeCar = (loadout: Loadout): Car =>
+  ({ role: "racer", loadout, gun: newGunState(), recentRolls: [], expireShield: () => undefined }) as unknown as Car;
 
 function rollChecks(r: UnitRecorder): void {
   const roster = (n: number): Car[] => Array.from({ length: n }, () => fakeCar(emptyLoadout()));
-  const ctxAt = (cars: Car[], pos: number, rng: () => number): GameContext => ({ ...fakeCtx(cars), racePosition: () => pos, rng }) as GameContext;
+  const ctxAt = (cars: Car[], pos: number, rng: () => number): GameContext =>
+    ({ ...fakeCtx(cars), racePosition: () => pos, rng }) as GameContext;
   const lone = roster(1)[0]!;
   const ids = rollItem(fakeCtx([lone]), lone);
   r.ok("roll: an empty car rolls an item of the roster", ids !== null && (ITEM_IDS as readonly string[]).includes(ids));
@@ -303,7 +468,10 @@ function rollChecks(r: UnitRecorder): void {
   addItem(full.loadout, "flares");
   addItem(full.loadout, "ramplate");
   const swapRoll = rollItem(fakeCtx([full]), full);
-  r.ok("roll: a full loadout still rolls an item (a swap), never the same item at its cap", swapRoll !== null && swapRoll !== "missile" && swapRoll !== "ramplate");
+  r.ok(
+    "roll: a full loadout still rolls an item (a swap), never the same item at its cap",
+    swapRoll !== null && swapRoll !== "missile" && swapRoll !== "ramplate",
+  );
   let draws = 0;
   const ctx = { ...fakeCtx([full]), rng: () => (draws++, 0.5) } as GameContext;
   rollItem(ctx, full);
@@ -312,8 +480,18 @@ function rollChecks(r: UnitRecorder): void {
   addItem(roofFull.loadout, "darts");
   roofFull.loadout.roof!.charges = 1; // below the cap of 3: more darts can still be picked up
   const seen = new Set<string>();
-  for (let i = 0; i < 20; i++) seen.add(rollItem(ctxAt([roofFull], 1, () => (i + 0.5) / 20), roofFull) ?? "null");
-  r.eq("roll: darts below the cap: the whole roster can roll (top-up, empty mounts, replacements)", [...seen].sort(), [...ITEM_IDS].sort());
+  for (let i = 0; i < 20; i++)
+    seen.add(
+      rollItem(
+        ctxAt([roofFull], 1, () => (i + 0.5) / 20),
+        roofFull,
+      ) ?? "null",
+    );
+  r.eq(
+    "roll: darts below the cap: the whole roster can roll (top-up, empty mounts, replacements)",
+    [...seen].sort(),
+    [...ITEM_IDS].sort(),
+  );
   r.eq(
     "item defs carry the meta",
     ITEM_IDS.map((id) => [ITEMS[id].slot, ITEMS[id].button, ITEMS[id].charges, ITEMS[id].maxCharges]),
@@ -333,7 +511,11 @@ function rollChecks(r: UnitRecorder): void {
       ["rear", "secondary", 30, 45], // boost: fuel in 0.1 s
     ],
   );
-  r.eq("every item id has a def and a roll row", ITEM_IDS.every((id) => ITEMS[id].id === id && TUNING.weapons.roll[id] !== undefined), true);
+  r.eq(
+    "every item id has a def and a roll row",
+    ITEM_IDS.every((id) => ITEMS[id].id === id && TUNING.weapons.roll[id] !== undefined),
+    true,
+  );
 
   // weights by position: leaders more Tail-gunner / Flares, the back more Seeker / Hornet, Darts flat
   const N = 8;
@@ -343,23 +525,59 @@ function rollChecks(r: UnitRecorder): void {
   r.ok("weights: Seeker last > leader", w("missile", N) > w("missile", 1));
   r.ok("weights: Hornet last > leader", w("hornet", N) > w("hornet", 1));
   r.eq("weights: Darts flat", [w("darts", 1), w("darts", 4), w("darts", N)], [1, 1, 1]);
-  r.ok("weights: the leader and last are the table's ends", Math.abs(w("tailgunner", 1) - TUNING.weapons.roll.tailgunner[0]!) < 1e-9 && Math.abs(w("tailgunner", N) - TUNING.weapons.roll.tailgunner[1]!) < 1e-9);
-  r.ok("weights: halfway is the mean", Math.abs(w("hornet", 1) + (w("hornet", N) - w("hornet", 1)) * (3 / 7) - w("hornet", 4)) < 1e-9);
+  r.ok(
+    "weights: the leader and last are the table's ends",
+    Math.abs(w("tailgunner", 1) - TUNING.weapons.roll.tailgunner[0]!) < 1e-9 &&
+      Math.abs(w("tailgunner", N) - TUNING.weapons.roll.tailgunner[1]!) < 1e-9,
+  );
+  r.ok(
+    "weights: halfway is the mean",
+    Math.abs(w("hornet", 1) + (w("hornet", N) - w("hornet", 1)) * (3 / 7) - w("hornet", 4)) < 1e-9,
+  );
   r.eq("weights: a lone car gets the leader's", rollWeight("hornet", 1, 1), TUNING.weapons.roll.hornet[0]);
   r.eq("weights: positions outside 1..N clamp", [w("hornet", 0), w("hornet", 99)], [w("hornet", 1), w("hornet", N)]);
   const sum = (pos: number): number => ITEM_IDS.reduce((a, id) => a + w(id, pos), 0);
-  const expectSum = (pos: number): number => ITEM_IDS.reduce((a, id) => a + TUNING.weapons.roll[id][0] + (TUNING.weapons.roll[id][1] - TUNING.weapons.roll[id][0]) * ((pos - 1) / (N - 1)), 0);
-  r.ok("weights: totals are the sums of the table rows", Math.abs(sum(1) - expectSum(1)) < 1e-9 && Math.abs(sum(N) - expectSum(N)) < 1e-9);
+  const expectSum = (pos: number): number =>
+    ITEM_IDS.reduce(
+      (a, id) =>
+        a +
+        TUNING.weapons.roll[id][0] +
+        (TUNING.weapons.roll[id][1] - TUNING.weapons.roll[id][0]) * ((pos - 1) / (N - 1)),
+      0,
+    );
+  r.ok(
+    "weights: totals are the sums of the table rows",
+    Math.abs(sum(1) - expectSum(1)) < 1e-9 && Math.abs(sum(N) - expectSum(N)) < 1e-9,
+  );
 
   // by design: every item is in exactly one of the two groups, and the shares by position keep their bands (docs/WEAPONS.md table)
-  r.eq("weights: defensive + offensive + utility groups are the whole roster, disjoint", [...DEFENSIVE_ITEMS, ...OFFENSIVE_ITEMS, ...UTILITY_ITEMS].sort(), [...ITEM_IDS].sort());
+  r.eq(
+    "weights: defensive + offensive + utility groups are the whole roster, disjoint",
+    [...DEFENSIVE_ITEMS, ...OFFENSIVE_ITEMS, ...UTILITY_ITEMS].sort(),
+    [...ITEM_IDS].sort(),
+  );
   const lead = rollShares(1, N);
   const last = rollShares(N, N);
   const mid = (rollShares(4, N).defensive + rollShares(5, N).defensive) / 2;
-  r.ok("weights: the leader's rolls are about 55% defensive", lead.defensive >= 0.52 && lead.defensive <= 0.58, lead.defensive.toFixed(3), "0.52 .. 0.58");
-  r.ok("weights: the last car's rolls are about 60% offensive", last.offensive >= 0.57 && last.offensive <= 0.63, last.offensive.toFixed(3), "0.57 .. 0.63");
+  r.ok(
+    "weights: the leader's rolls are about 55% defensive",
+    lead.defensive >= 0.52 && lead.defensive <= 0.58,
+    lead.defensive.toFixed(3),
+    "0.52 .. 0.58",
+  );
+  r.ok(
+    "weights: the last car's rolls are about 60% offensive",
+    last.offensive >= 0.57 && last.offensive <= 0.63,
+    last.offensive.toFixed(3),
+    "0.57 .. 0.63",
+  );
   r.ok("weights: mid-pack is a mix (40% .. 55% defensive)", mid >= 0.4 && mid <= 0.55, mid.toFixed(3), "0.40 .. 0.55");
-  r.ok("weights: the defensive share falls steadily from the leader to the last car", [1, 2, 3, 4, 5, 6, 7, 8].every((p, i, a) => i === 0 || rollShares(p, N).defensive < rollShares(a[i - 1]!, N).defensive));
+  r.ok(
+    "weights: the defensive share falls steadily from the leader to the last car",
+    [1, 2, 3, 4, 5, 6, 7, 8].every(
+      (p, i, a) => i === 0 || rollShares(p, N).defensive < rollShares(a[i - 1]!, N).defensive,
+    ),
+  );
 
   // the roll: a stratified sweep of rng values gives each item about its share, and the shares follow the position
   const share = (pos: number, id: string): number => {
@@ -367,21 +585,44 @@ function rollChecks(r: UnitRecorder): void {
     const me = fakeCar(emptyLoadout());
     let n = 0;
     const steps = 1000;
-    for (let i = 0; i < steps; i++) if (rollItem(ctxAt([...cars, me], pos, () => (i + 0.5) / steps), me) === id) n++;
+    for (let i = 0; i < steps; i++)
+      if (
+        rollItem(
+          ctxAt([...cars, me], pos, () => (i + 0.5) / steps),
+          me,
+        ) === id
+      )
+        n++;
     return n / steps;
   };
-  const exact = (pos: number, id: (typeof ITEM_IDS)[number]): number => rollWeight(id, pos, N + 1) / ITEM_IDS.reduce((a, o) => a + rollWeight(o, pos, N + 1), 0);
-  r.ok("roll: the leader's Tail-gunner share matches its weight", Math.abs(share(1, "tailgunner") - exact(1, "tailgunner")) < 0.01);
-  r.ok("roll: the last car's Hornet share matches its weight", Math.abs(share(N + 1, "hornet") - exact(N + 1, "hornet")) < 0.01);
-  r.ok("roll: leaders roll more Tail-gunner than the last car", share(1, "tailgunner") > share(N + 1, "tailgunner") + 0.02);
+  const exact = (pos: number, id: (typeof ITEM_IDS)[number]): number =>
+    rollWeight(id, pos, N + 1) / ITEM_IDS.reduce((a, o) => a + rollWeight(o, pos, N + 1), 0);
+  r.ok(
+    "roll: the leader's Tail-gunner share matches its weight",
+    Math.abs(share(1, "tailgunner") - exact(1, "tailgunner")) < 0.01,
+  );
+  r.ok(
+    "roll: the last car's Hornet share matches its weight",
+    Math.abs(share(N + 1, "hornet") - exact(N + 1, "hornet")) < 0.01,
+  );
+  r.ok(
+    "roll: leaders roll more Tail-gunner than the last car",
+    share(1, "tailgunner") > share(N + 1, "tailgunner") + 0.02,
+  );
   r.ok("roll: the last car rolls more Hornet than the leader", share(N + 1, "hornet") > share(1, "hornet") + 0.02);
-  r.ok("roll: the shares of all items add up to 1", Math.abs(ITEM_IDS.reduce((a, id) => a + share(3, id), 0) - 1) < 1e-9);
+  r.ok(
+    "roll: the shares of all items add up to 1",
+    Math.abs(ITEM_IDS.reduce((a, id) => a + share(3, id), 0) - 1) < 1e-9,
+  );
 
   // replacement: a different item in the mount is weighted by replaceWeight, the same item at its cap never rolls
   const sweep = (car: Car, pos: number, n = 2000): Map<string, number> => {
     const m = new Map<string, number>();
     for (let i = 0; i < n; i++) {
-      const id = rollItem(ctxAt([...roster(N), car], pos, () => (i + 0.5) / n), car);
+      const id = rollItem(
+        ctxAt([...roster(N), car], pos, () => (i + 0.5) / n),
+        car,
+      );
       if (id !== null) m.set(id, (m.get(id) ?? 0) + 1 / n);
     }
     return m;
@@ -392,11 +633,28 @@ function rollChecks(r: UnitRecorder): void {
   const withMissile = sweep(carrying, 3);
   r.eq("roll: the same item at its cap never rolls", withMissile.get("missile") ?? 0, 0);
   const rw = TUNING.weapons.replaceWeight;
-  r.ok("roll: items for an empty mount keep their relative weights", Math.abs(withMissile.get("oil")! / withMissile.get("mine")! / (plain.get("oil")! / plain.get("mine")!) - 1) < 0.06);
+  r.ok(
+    "roll: items for an empty mount keep their relative weights",
+    Math.abs(withMissile.get("oil")! / withMissile.get("mine")! / (plain.get("oil")! / plain.get("mine")!) - 1) < 0.06,
+  );
   const darts = (withMissile.get("darts") ?? 0) / (withMissile.get("oil") ?? 1);
   const dartsPlain = (plain.get("darts") ?? 0) / (plain.get("oil") ?? 1);
-  r.ok("roll: a different roof item is weighted by replaceWeight against an empty mount's", Math.abs(darts / dartsPlain - rw) < 0.02, (darts / dartsPlain).toFixed(3), rw.toFixed(2));
-  r.eq("pickupFactor: empty 1, top-up 1, different item replaceWeight, same at cap 0", [pickupFactor(emptyLoadout(), "darts"), pickupFactor(carrying.loadout, "oil"), pickupFactor(carrying.loadout, "darts"), pickupFactor(carrying.loadout, "missile")], [1, 1, rw, 0]);
+  r.ok(
+    "roll: a different roof item is weighted by replaceWeight against an empty mount's",
+    Math.abs(darts / dartsPlain - rw) < 0.02,
+    (darts / dartsPlain).toFixed(3),
+    rw.toFixed(2),
+  );
+  r.eq(
+    "pickupFactor: empty 1, top-up 1, different item replaceWeight, same at cap 0",
+    [
+      pickupFactor(emptyLoadout(), "darts"),
+      pickupFactor(carrying.loadout, "oil"),
+      pickupFactor(carrying.loadout, "darts"),
+      pickupFactor(carrying.loadout, "missile"),
+    ],
+    [1, 1, rw, 0],
+  );
 }
 
 function replaceChecks(r: UnitRecorder): void {
@@ -407,8 +665,16 @@ function replaceChecks(r: UnitRecorder): void {
   addItem(l, "gatling");
   r.eq("replaceItem into an empty mount returns null", replaceItem(emptyLoadout(), "darts"), null);
   const old = replaceItem(l, "flares");
-  r.eq("replaceItem swaps the rear mount: the guard is returned, Flares are mounted fresh", [old?.id, l.rear?.id, l.rear?.charges, l.front?.id, l.roof?.id], ["rearguard", "flares", 2, "ramplate", "gatling"]);
-  r.eq("a replaced item is a fresh mount (no heat, no cooldown, no shield hp)", [l.rear?.heat, l.rear?.cooldown, l.rear?.ttl, l.rear?.hp], [0, 0, 0, 0]);
+  r.eq(
+    "replaceItem swaps the rear mount: the guard is returned, Flares are mounted fresh",
+    [old?.id, l.rear?.id, l.rear?.charges, l.front?.id, l.roof?.id],
+    ["rearguard", "flares", 2, "ramplate", "gatling"],
+  );
+  r.eq(
+    "a replaced item is a fresh mount (no heat, no cooldown, no shield hp)",
+    [l.rear?.heat, l.rear?.cooldown, l.rear?.ttl, l.rear?.hp],
+    [0, 0, 0, 0],
+  );
 
   // pickUpItem: side effects
   const expired: string[] = [];
@@ -421,20 +687,39 @@ function replaceChecks(r: UnitRecorder): void {
   car.gun.spin = 0.7;
   r.ok("pickUpItem: a missile replaces the gatling", pickUpItem(car, "missile") && car.loadout.roof?.id === "missile");
   r.eq("the replaced gatling is reset (trigger and spin)", [car.gun.held, car.gun.spin], [false, 0]);
-  r.ok("pickUpItem: the same item at its cap is refused", !pickUpItem(car, "missile") && car.loadout.roof?.charges === 1);
-  const noShield = { ...fakeCar(emptyLoadout()), expireShield: (slot: string) => expired.push(`x${slot}`) } as unknown as Car;
+  r.ok(
+    "pickUpItem: the same item at its cap is refused",
+    !pickUpItem(car, "missile") && car.loadout.roof?.charges === 1,
+  );
+  const noShield = {
+    ...fakeCar(emptyLoadout()),
+    expireShield: (slot: string) => expired.push(`x${slot}`),
+  } as unknown as Car;
   addItem(noShield.loadout, "oil");
   pickUpItem(noShield, "mine");
   r.eq("replacing a non-shield rear item drops no debris", expired, ["rear"]);
-  r.ok("emptySlotShare counts the empty mounts", emptySlotShare(emptyLoadout()) === 1 && Math.abs(emptySlotShare(car.loadout) - 1 / 3) < 1e-9 && emptySlotShare(l) === 0);
+  r.ok(
+    "emptySlotShare counts the empty mounts",
+    emptySlotShare(emptyLoadout()) === 1 &&
+      Math.abs(emptySlotShare(car.loadout) - 1 / 3) < 1e-9 &&
+      emptySlotShare(l) === 0,
+  );
 
   // repeat penalty: the last two rolls are weighted down
   const N = 8;
   const cars = (): Car[] => Array.from({ length: N }, () => fakeCar(emptyLoadout()));
-  const ctxAt = (all: Car[], rng: () => number): GameContext => ({ ...fakeCtx(all), racePosition: () => 3, rng }) as GameContext;
+  const ctxAt = (all: Car[], rng: () => number): GameContext =>
+    ({ ...fakeCtx(all), racePosition: () => 3, rng }) as GameContext;
   const sweepShare = (car: Car, id: string, n = 2000): number => {
     let c = 0;
-    for (let i = 0; i < n; i++) if (rollItem(ctxAt([...cars(), car], () => (i + 0.5) / n), car) === id) c++;
+    for (let i = 0; i < n; i++)
+      if (
+        rollItem(
+          ctxAt([...cars(), car], () => (i + 0.5) / n),
+          car,
+        ) === id
+      )
+        c++;
     return c / n;
   };
   const pen = TUNING.weapons.repeatPenalty;
@@ -446,9 +731,21 @@ function replaceChecks(r: UnitRecorder): void {
   recent2.recentRolls = ["oil", "mine"];
   const w = (id: (typeof ITEM_IDS)[number]): number => rollWeight(id, 3, N + 1);
   const sum = ITEM_IDS.reduce((a, id) => a + w(id), 0);
-  r.ok("repeat: the last roll is weighted by repeatPenalty[0]", Math.abs(sweepShare(recent1, "mine") - (w("mine") * pen[0]!) / (sum - w("mine") * (1 - pen[0]!))) < 0.005);
-  r.ok("repeat: the roll before it by repeatPenalty[1]", Math.abs(sweepShare(recent2, "mine") - (w("mine") * pen[1]!) / (sum - w("oil") * (1 - pen[0]!) - w("mine") * (1 - pen[1]!))) < 0.005);
-  r.ok("repeat: both are rarer than for a car with no history", sweepShare(recent1, "mine") < base && sweepShare(recent2, "mine") < base);
+  r.ok(
+    "repeat: the last roll is weighted by repeatPenalty[0]",
+    Math.abs(sweepShare(recent1, "mine") - (w("mine") * pen[0]!) / (sum - w("mine") * (1 - pen[0]!))) < 0.005,
+  );
+  r.ok(
+    "repeat: the roll before it by repeatPenalty[1]",
+    Math.abs(
+      sweepShare(recent2, "mine") -
+        (w("mine") * pen[1]!) / (sum - w("oil") * (1 - pen[0]!) - w("mine") * (1 - pen[1]!)),
+    ) < 0.005,
+  );
+  r.ok(
+    "repeat: both are rarer than for a car with no history",
+    sweepShare(recent1, "mine") < base && sweepShare(recent2, "mine") < base,
+  );
 
   // pickUpItem keeps only the last two rolls
   const hist = fakeCar(emptyLoadout());
@@ -466,9 +763,18 @@ function replaceChecks(r: UnitRecorder): void {
     const id = rollItem(ctxAt([...cars(), car2], rng), car2)!;
     first.set(id, (first.get(id) ?? 0) + 1 / SEEDS);
   }
-  r.ok("seeded variety: many different first items over the seeds", first.size === ITEM_IDS.length, `${first.size} of ${ITEM_IDS.length}`);
+  r.ok(
+    "seeded variety: many different first items over the seeds",
+    first.size === ITEM_IDS.length,
+    `${first.size} of ${ITEM_IDS.length}`,
+  );
   const worst = Math.max(...ITEM_IDS.map((id) => Math.abs((first.get(id) ?? 0) - w(id) / sum)));
-  r.ok("seeded variety: the first-roll distribution over the seeds is close to the weights", worst < 0.04, worst.toFixed(3), "< 0.04");
+  r.ok(
+    "seeded variety: the first-roll distribution over the seeds is close to the weights",
+    worst < 0.04,
+    worst.toFixed(3),
+    "< 0.04",
+  );
   const seq = (seed: number): string => {
     const rng = mulberry32(seed);
     const c = fakeCar(emptyLoadout());
@@ -481,26 +787,45 @@ function replaceChecks(r: UnitRecorder): void {
     }
     return out.join(",");
   };
-  r.ok("seeded variety: the same seed repeats a sequence, another seed does not", seq(5) === seq(5) && seq(5) !== seq(6));
+  r.ok(
+    "seeded variety: the same seed repeats a sequence, another seed does not",
+    seq(5) === seq(5) && seq(5) !== seq(6),
+  );
 }
 
 function boostChecks(r: UnitRecorder): void {
   const input = (o: Partial<InputState>): InputState => ({ ...NEUTRAL_INPUT, ...o });
   const dt = TUNING.sim.fixedDt;
   const fade = 0.6;
-  const car = { ...fakeCar(emptyLoadout()), vehicle: { boostTimeLeft: 0 }, spec: { boostFadeTime: fade } } as unknown as Car;
+  const car = {
+    ...fakeCar(emptyLoadout()),
+    vehicle: { boostTimeLeft: 0 },
+    spec: { boostFadeTime: fade },
+  } as unknown as Car;
   const ctx = fakeCtx([car], []);
   const edges = { primary: false, secondary: false };
   const M = TUNING.weapons.items.boost;
-  r.eq("boost meta: rear, Secondary, 3 s a pickup, 4.5 s cap", [M.slot, M.button, M.charges, M.maxCharges], ["rear", "secondary", 30, 45]);
-  r.ok("boost has a roll row and sits in the utility group", TUNING.weapons.roll.boost !== undefined && UTILITY_ITEMS.includes("boost"));
+  r.eq(
+    "boost meta: rear, Secondary, 3 s a pickup, 4.5 s cap",
+    [M.slot, M.button, M.charges, M.maxCharges],
+    ["rear", "secondary", 30, 45],
+  );
+  r.ok(
+    "boost has a roll row and sits in the utility group",
+    TUNING.weapons.roll.boost !== undefined && UTILITY_ITEMS.includes("boost"),
+  );
   addItem(car.loadout, "boost");
   addItem(car.loadout, "boost");
   r.eq("two pickups add up to the cap", car.loadout.rear?.charges, 45);
   car.loadout.rear!.charges = 30;
   const ticks = Math.round(1 / dt);
   for (let i = 0; i < ticks; i++) routeItemInput(ctx, car, edges, input({ useSecondary: true }), dt);
-  r.ok("holding 1 s burns 10 fuel (1 s)", Math.abs(car.loadout.rear!.charges - 20) < 0.01, car.loadout.rear!.charges.toFixed(3), "20");
+  r.ok(
+    "holding 1 s burns 10 fuel (1 s)",
+    Math.abs(car.loadout.rear!.charges - 20) < 0.01,
+    car.loadout.rear!.charges.toFixed(3),
+    "20",
+  );
   r.eq("while held the boost is at the full-force plateau", car.vehicle.boostTimeLeft, fade);
   routeItemInput(ctx, car, edges, input({}), dt);
   r.eq("release: the boost runs on for holdTail only", car.vehicle.boostTimeLeft, TUNING.weapons.boost.holdTail);
@@ -508,7 +833,10 @@ function boostChecks(r: UnitRecorder): void {
   for (let i = 0; i < 30; i++) routeItemInput(ctx, car, edges, input({}), dt);
   r.eq("released: the fuel is kept", car.loadout.rear?.charges, kept);
   const wire = encodeLoadout(car.loadout);
-  r.ok("fuel travels as a rounded-up integer", Number.isInteger(wire[5]) && wire[5] === Math.ceil(kept) && isNetLoadout(wire));
+  r.ok(
+    "fuel travels as a rounded-up integer",
+    Number.isInteger(wire[5]) && wire[5] === Math.ceil(kept) && isNetLoadout(wire),
+  );
   car.loadout.rear!.charges = 0.5;
   for (let i = 0; i < 20; i++) routeItemInput(ctx, car, edges, input({ useSecondary: true }), dt);
   r.eq("empty: the slot clears", car.loadout.rear, null);
@@ -547,7 +875,11 @@ function routingChecks(r: UnitRecorder): void {
     addItem(car.loadout, "missile");
     car.loadout.roof!.charges = 3;
     routeItemInput(ctx, car, edges, input({ useItem: true }), 1 / 60);
-    r.eq("a multi-charge item keeps its slot after a press", [log.slice(-1)[0], car.loadout.roof?.charges], ["press:front", 2]);
+    r.eq(
+      "a multi-charge item keeps its slot after a press",
+      [log.slice(-1)[0], car.loadout.roof?.charges],
+      ["press:front", 2],
+    );
     routeItemInput(ctx, car, edges, input({ useItem: true }), 1 / 60);
     r.eq("held keeps calling onHold", log.slice(-1), ["hold"]);
     routeItemInput(ctx, car, edges, input({}), 1 / 60);
@@ -572,12 +904,20 @@ function protocolV5Checks(r: UnitRecorder): void {
   const wire = decode(JSON.stringify({ type: "x", ld: encodeLoadout(l) }))!.ld;
   r.ok("the wire form validates", isNetLoadout(wire));
   const back = decodeLoadout(wire as ReturnType<typeof encodeLoadout>, emptyLoadout());
-  r.eq("round trip through JSON", [back.roof?.id, back.roof?.charges, back.front, back.rear], ["missile", 1, null, null]);
+  r.eq(
+    "round trip through JSON",
+    [back.roof?.id, back.roof?.charges, back.front, back.rear],
+    ["missile", 1, null, null],
+  );
   const into = emptyLoadout();
   into.rear = mountItem("missile");
   decodeLoadout([null, 0, null, 0, null, 0], into);
   r.eq("decode overwrites the previous loadout", into, { roof: null, front: null, rear: null });
-  r.eq("decode: an unknown item id reads as empty", decodeLoadout(["nope" as never, 3, null, 0, null, 0], emptyLoadout()).roof, null);
+  r.eq(
+    "decode: an unknown item id reads as empty",
+    decodeLoadout(["nope" as never, 3, null, 0, null, 0], emptyLoadout()).roof,
+    null,
+  );
   const rearItem = decodeLoadout([null, 0, null, 0, "missile", 2], emptyLoadout());
   r.eq("decode: the rear mount carries charges", [rearItem.rear?.id, rearItem.rear?.charges], ["missile", 2]);
   const frontItem = decodeLoadout([null, 0, "missile", 41, null, 0], emptyLoadout());
@@ -609,26 +949,47 @@ function protocolV5Checks(r: UnitRecorder): void {
 function multiLockChecks(r: UnitRecorder): void {
   const car = (x: number, z: number, fx = 0, fz = 1) => ({ position: { x, z }, forward: { x: fx, z: fz } });
   const me = car(0, 0);
-  const at = (dist: number, deg: number) => car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
+  const at = (dist: number, deg: number) =>
+    car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
   const a = at(30, -10);
   const b = at(50, 0);
   const c = at(70, 12);
   const d = at(60, 5);
   const H = TUNING.weapons.hornet;
-  const lock = (cars: ReturnType<typeof car>[], max = 3) => multiLock(me, [me, ...cars], "front", H.lockRange, H.lockConeDeg, max);
+  const lock = (cars: ReturnType<typeof car>[], max = 3) =>
+    multiLock(me, [me, ...cars], "front", H.lockRange, H.lockConeDeg, max);
   const nearestFirst = lock([c, a, b]);
   r.ok("multiLock: nearest first", nearestFirst[0] === a && nearestFirst[1] === b && nearestFirst[2] === c);
   r.eq("multiLock: three targets", lock([a, b, c]).length, 3);
-  r.ok("multiLock: capped at max, nearest kept", lock([c, d, b, a], 3).length === 3 && !lock([c, d, b, a], 3).includes(c));
+  r.ok(
+    "multiLock: capped at max, nearest kept",
+    lock([c, d, b, a], 3).length === 3 && !lock([c, d, b, a], 3).includes(c),
+  );
   r.eq("multiLock: fewer targets than max", lock([a]).length, 1);
   r.eq("multiLock: none", lock([]).length, 0);
   r.eq("multiLock: never the owner", multiLock(me, [me], "front", 100, 30, 3).length, 0);
-  r.eq("multiLock: outside the cone / range / behind are skipped", lock([at(50, 45), at(H.lockRange + 5, 0), at(40, 180)]).length, 0);
-  r.eq("multiLock: the first of one is lockTarget's", multiLock(me, [me, a, b], "front", H.lockRange, H.lockConeDeg, 1)[0], lockTarget(me, [me, a, b], "front", H.lockRange, H.lockConeDeg));
+  r.eq(
+    "multiLock: outside the cone / range / behind are skipped",
+    lock([at(50, 45), at(H.lockRange + 5, 0), at(40, 180)]).length,
+    0,
+  );
+  r.eq(
+    "multiLock: the first of one is lockTarget's",
+    multiLock(me, [me, a, b], "front", H.lockRange, H.lockConeDeg, 1)[0],
+    lockTarget(me, [me, a, b], "front", H.lockRange, H.lockConeDeg),
+  );
   r.eq("multiLock: max 0 gives nothing", lock([a, b], 0).length, 0);
   r.eq("multiLock: the rear cone", multiLock(me, [me, at(30, 180), at(40, 0)], "rear", 100, 30, 3).length, 1);
-  r.eq("hornetLockTargets: front uses the swarm's cone", hornetLockTargets(me, [me, a, b, c, d], "front").length, H.maxTargets);
-  r.eq("hornetLockTargets: rear uses the rear lock", hornetLockTargets(me, [me, at(40, 180), at(60, 175)], "rear").length, 2);
+  r.eq(
+    "hornetLockTargets: front uses the swarm's cone",
+    hornetLockTargets(me, [me, a, b, c, d], "front").length,
+    H.maxTargets,
+  );
+  r.eq(
+    "hornetLockTargets: rear uses the rear lock",
+    hornetLockTargets(me, [me, at(40, 180), at(60, 175)], "rear").length,
+    2,
+  );
 
   // round robin: 6 rockets over 3 targets are 2 each, over 2 targets 3 each, over 1 all, over none null
   const names = ["A", "B", "C"];
@@ -643,8 +1004,15 @@ function multiLockChecks(r: UnitRecorder): void {
   // the fan
   const fan = Array.from({ length: H.count }, (_, i) => fanOffset(i, H.count, H.fanDeg));
   r.ok("fanOffset: symmetric about the launch direction", Math.abs(fan.reduce((x, y) => x + y, 0)) < 1e-9);
-  r.ok("fanOffset: the ends are half the fan either side", Math.abs(fan[0]! + (H.fanDeg * Math.PI) / 360) < 1e-9 && Math.abs(fan[H.count - 1]! - (H.fanDeg * Math.PI) / 360) < 1e-9);
-  r.ok("fanOffset: increasing", fan.every((x, i) => i === 0 || x > fan[i - 1]!));
+  r.ok(
+    "fanOffset: the ends are half the fan either side",
+    Math.abs(fan[0]! + (H.fanDeg * Math.PI) / 360) < 1e-9 &&
+      Math.abs(fan[H.count - 1]! - (H.fanDeg * Math.PI) / 360) < 1e-9,
+  );
+  r.ok(
+    "fanOffset: increasing",
+    fan.every((x, i) => i === 0 || x > fan[i - 1]!),
+  );
   r.eq("fanOffset: one rocket goes straight", fanOffset(0, 1, 24), 0);
   {
     const a = { id: "a", wrecked: false };
@@ -691,9 +1059,17 @@ function flareChecks(r: UnitRecorder): void {
   r.eq("homingOn finds the live projectiles locked on the car", homingOn(all, me), [onMe1, onMe2]);
   r.eq("homingOn: the other car's", homingOn(all, other), [onOther]);
   r.eq("flares clear every lock on the owner and report how many", breakLocks(all, me), 2);
-  r.eq("the owner's projectiles lost their target", [onMe1.targetCar, onMe2.targetCar, onMe1.cleared, onMe2.cleared], [null, null, 1, 1]);
+  r.eq(
+    "the owner's projectiles lost their target",
+    [onMe1.targetCar, onMe2.targetCar, onMe1.cleared, onMe2.cleared],
+    [null, null, 1, 1],
+  );
   r.eq("a projectile on another car is untouched", [onOther.targetCar === other, onOther.cleared], [true, 0]);
-  r.eq("an unlocked projectile, a dart and a finished one are untouched", [free.cleared, gone.cleared, gone.targetCar === me], [0, 0, true]);
+  r.eq(
+    "an unlocked projectile, a dart and a finished one are untouched",
+    [free.cleared, gone.cleared, gone.targetCar === me],
+    [0, 0, true],
+  );
   r.eq("a second burst finds nothing left", breakLocks(all, me), 0);
   r.eq("breakLocks with no weapons", breakLocks([], me), 0);
 
@@ -705,7 +1081,11 @@ function flareChecks(r: UnitRecorder): void {
   r.eq("incoming: left", side(-40, 5), "left");
   r.eq("incoming: just inside the front sector", side(30, 31), "front");
   r.eq("incoming: just inside the right sector", side(31, 30), "right");
-  r.eq("incoming: turns with the heading (facing -Z the +Z side is the rear)", incomingSide(0, 0, 0, -1, 0, 40), "rear");
+  r.eq(
+    "incoming: turns with the heading (facing -Z the +Z side is the rear)",
+    incomingSide(0, 0, 0, -1, 0, 40),
+    "rear",
+  );
   r.eq("incoming: facing +X, a threat at -Z is on the right", incomingSide(0, 0, 1, 0, 0, -40), "right");
 }
 
@@ -723,7 +1103,14 @@ function weaponProtocolChecks(r: UnitRecorder): void {
   };
   const back = decode(JSON.stringify(msg)) as unknown as typeof msg;
   r.eq("flare and sized explosion events survive the wire", back.events, msg.events);
-  r.eq("projectile kind and target survive the wire", back.projectiles.map((p) => [p.k, (p as { t?: number }).t ?? null]), [["dart", null], ["hornet", 2]]);
+  r.eq(
+    "projectile kind and target survive the wire",
+    back.projectiles.map((p) => [p.k, (p as { t?: number }).t ?? null]),
+    [
+      ["dart", null],
+      ["hornet", 2],
+    ],
+  );
 }
 
 // ------------------------------------------------------------------ gatling (phase 3)
@@ -764,7 +1151,10 @@ function hitscanChecks(r: UnitRecorder): void {
   const rot = boxAt(0, 0.5, 20, Math.PI / 2);
   r.ok("rotated box: the ray along z meets its narrow side", rayObb(0, 0.5, 0, 0, 0, 1, rot, 100, out));
   r.near("rotated: distance = 20 - half width", out.t, 19.05, 1e-9);
-  r.ok("rotated: a ray along z at x = 1.5 (inside the long half length) hits", rayObb(1.5, 0.5, 0, 0, 0, 1, rot, 100, out));
+  r.ok(
+    "rotated: a ray along z at x = 1.5 (inside the long half length) hits",
+    rayObb(1.5, 0.5, 0, 0, 0, 1, rot, 100, out),
+  );
   r.ok("rotated: a ray along z at x = 2.5 misses", !rayObb(2.5, 0.5, 0, 0, 0, 1, rot, 100, out));
   // an oblique ray: 45 degrees onto the right flank
   const d = Math.SQRT1_2;
@@ -808,9 +1198,18 @@ function gatlingStepChecks(r: UnitRecorder): void {
   r.eq("the first round comes when the spin-up ends (the 18th tick)", roundTicks[0], 17);
   run(true, 30, 20);
   const gaps = roundTicks.slice(1).map((t, i) => t - roundTicks[i]!);
-  r.eq("one round every 3 ticks", gaps.every((x) => x === 3), true);
+  r.eq(
+    "one round every 3 ticks",
+    gaps.every((x) => x === 3),
+    true,
+  );
   r.eq("rounds fired and ammo agree", roundTicks.length, 80 - ammo);
-  r.range("heat rises per round", heat, roundTicks.length * T.heatPerRound - 1e-9, roundTicks.length * T.heatPerRound + 1e-9);
+  r.range(
+    "heat rises per round",
+    heat,
+    roundTicks.length * T.heatPerRound - 1e-9,
+    roundTicks.length * T.heatPerRound + 1e-9,
+  );
   run(false, 30, 50); // 0.5 s released
   r.ok("barrels spun down, not firing", !g.firing && g.spin === 0);
   r.near("heat falls while not firing", heat, Math.max(0, roundTicks.length * T.heatPerRound - T.coolPerS * 0.5), 1e-9);
@@ -839,7 +1238,12 @@ function gatlingStepChecks(r: UnitRecorder): void {
     if (!h.locked) break;
   }
   r.ok("held through the lock: still no rounds until it cooled", total === before || !h.locked);
-  r.ok("the unlock happens at or below unlockHeat", !h.locked && hh <= T.unlockHeat + 1e-9, `heat ${hh}`, `<= ${T.unlockHeat}`);
+  r.ok(
+    "the unlock happens at or below unlockHeat",
+    !h.locked && hh <= T.unlockHeat + 1e-9,
+    `heat ${hh}`,
+    `<= ${T.unlockHeat}`,
+  );
   // ammo: never more rounds than the magazine
   const a = newGunState();
   let ah = 0;
@@ -852,11 +1256,14 @@ function gatlingStepChecks(r: UnitRecorder): void {
     fired += s.rounds;
   }
   r.eq("a 2-round magazine fires 2 rounds", fired, 2);
-  r.ok("an empty gun does not spin up", (() => {
-    const e = newGunState();
-    gatlingStep(e, 0, true, 0, dt);
-    return e.spin === 0 && !e.firing;
-  })());
+  r.ok(
+    "an empty gun does not spin up",
+    (() => {
+      const e = newGunState();
+      gatlingStep(e, 0, true, 0, dt);
+      return e.spin === 0 && !e.firing;
+    })(),
+  );
   r.near("slewAngle: limited step", slewAngle(0, 1, 0.1), 0.1, 1e-12);
   r.near("slewAngle: reaches the target", slewAngle(0.95, 1, 0.1), 1, 1e-12);
   r.near("slewAngle: the short way round (3.0 -> -3.0 passes PI)", slewAngle(3.0, -3.0, 0.1), 3.1, 1e-12);
@@ -866,7 +1273,8 @@ function gatlingStepChecks(r: UnitRecorder): void {
 function gatlingAimChecks(r: UnitRecorder): void {
   const car = (x: number, z: number, fx = 0, fz = 1) => ({ position: { x, z }, forward: { x: fx, z: fz } });
   const me = car(0, 0);
-  const at = (dist: number, deg: number) => car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
+  const at = (dist: number, deg: number) =>
+    car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
   const near = at(30, 10);
   const far = at(60, 0);
   const wide = at(20, 40);
@@ -874,45 +1282,105 @@ function gatlingAimChecks(r: UnitRecorder): void {
   const cars = [me, far, near, wide];
   const T = TUNING.weapons.gatling;
   r.same("the nearest car in the cone", gatlingTarget(me, cars, "front", T.range, T.coneDeg), near);
-  r.same("a car outside the 25 degree cone is ignored", gatlingTarget(me, [me, wide], "front", T.range, T.coneDeg), null);
+  r.same(
+    "a car outside the 25 degree cone is ignored",
+    gatlingTarget(me, [me, wide], "front", T.range, T.coneDeg),
+    null,
+  );
   r.same("out of range is ignored", gatlingTarget(me, [me, car(0, 120)], "front", T.range, T.coneDeg), null);
   r.same("the owner is never its own target", gatlingTarget(me, [me], "front", T.range, T.coneDeg), null);
   const behind = at(30, 180);
-  r.same("rear cone picks the car behind, not the ones ahead", gatlingTarget(me, [me, near, behind], "rear", T.range, T.coneDeg), behind);
+  r.same(
+    "rear cone picks the car behind, not the ones ahead",
+    gatlingTarget(me, [me, near, behind], "rear", T.range, T.coneDeg),
+    behind,
+  );
   // line of sight: the nearest is blocked, the next clear one is taken
   const blockNear = (_o: unknown, t: unknown): boolean => t !== near;
-  r.same("a blocked nearest car falls through to the next", gatlingTarget(me, cars, "front", T.range, T.coneDeg, blockNear), far);
-  r.same("all blocked: no target (fires along the nose)", gatlingTarget(me, cars, "front", T.range, T.coneDeg, () => false), null);
-  r.same("a clear line keeps the nearest", gatlingTarget(me, cars, "front", T.range, T.coneDeg, () => true), near);
-  r.same("skip rejects wrecks", gatlingTarget(me, cars, "front", T.range, T.coneDeg, undefined, (c) => c === near), far);
+  r.same(
+    "a blocked nearest car falls through to the next",
+    gatlingTarget(me, cars, "front", T.range, T.coneDeg, blockNear),
+    far,
+  );
+  r.same(
+    "all blocked: no target (fires along the nose)",
+    gatlingTarget(me, cars, "front", T.range, T.coneDeg, () => false),
+    null,
+  );
+  r.same(
+    "a clear line keeps the nearest",
+    gatlingTarget(me, cars, "front", T.range, T.coneDeg, () => true),
+    near,
+  );
+  r.same(
+    "skip rejects wrecks",
+    gatlingTarget(me, cars, "front", T.range, T.coneDeg, undefined, (c) => c === near),
+    far,
+  );
   r.same("beyond the range stays out", gatlingTarget(me, [me, away], "front", 70, T.coneDeg), null);
   // mount points follow the spec dims
   for (const id of ["striker", "bulwark", "wasp", "lance"] as const) {
     const spec = resolveCarSpec(id);
     const m = mountPoints(spec);
-    r.ok(`${id}: roof above the bumpers and inside the body`, m.roof.y > m.front.y && Math.abs(m.roof.z) < spec.length / 2 && m.front.z > 0 && m.rear.z < 0);
+    r.ok(
+      `${id}: roof above the bumpers and inside the body`,
+      m.roof.y > m.front.y && Math.abs(m.roof.z) < spec.length / 2 && m.front.z > 0 && m.rear.z < 0,
+    );
     r.ok(`${id}: roof mount is on the centreline`, m.roof.x === 0);
   }
-  r.ok("the gatling rolls with a positive weight at both ends", rollWeight("gatling", 1, 8) > 0 && rollWeight("gatling", 8, 8) > 0);
+  r.ok(
+    "the gatling rolls with a positive weight at both ends",
+    rollWeight("gatling", 1, 8) > 0 && rollWeight("gatling", 8, 8) > 0,
+  );
 }
 
 function gatlingProtocolChecks(r: UnitRecorder): void {
   const msg = {
     type: "snapshot",
-    events: [{ type: "bulletHit", tick: 5, h: [[1, 2, 3, 1], [4, 5, 6, 0]] }],
+    events: [
+      {
+        type: "bulletHit",
+        tick: 5,
+        h: [
+          [1, 2, 3, 1],
+          [4, 5, 6, 0],
+        ],
+      },
+    ],
     cars: [{ f: CAR_FLAG_FIRING | CAR_FLAG_AIMBACK | CAR_FLAG_OVERHEAT, gt: 2, gh: 73 }],
   };
   const back = decode(JSON.stringify(msg)) as unknown as typeof msg;
   r.eq("bulletHit batch survives the wire", back.events, msg.events);
   r.eq("flags, aim target and heat survive the wire", back.cars, msg.cars);
-  r.ok("the three flag bits are distinct from the old ones", [CAR_FLAG_FIRING, CAR_FLAG_AIMBACK, CAR_FLAG_OVERHEAT].every((f) => f > 8 && (f & (f - 1)) === 0));
+  r.ok(
+    "the three flag bits are distinct from the old ones",
+    [CAR_FLAG_FIRING, CAR_FLAG_AIMBACK, CAR_FLAG_OVERHEAT].every((f) => f > 8 && (f & (f - 1)) === 0),
+  );
   const l = emptyLoadout();
   addItem(l, "gatling");
-  r.eq("a gatling mounts on the roof with its rounds", [l.roof?.id, l.roof?.charges], ["gatling", TUNING.weapons.items.gatling.charges]);
-  r.eq("its charges travel in the loadout", encodeLoadout(l), ["gatling", TUNING.weapons.items.gatling.charges, null, 0, null, 0]);
+  r.eq(
+    "a gatling mounts on the roof with its rounds",
+    [l.roof?.id, l.roof?.charges],
+    ["gatling", TUNING.weapons.items.gatling.charges],
+  );
+  r.eq("its charges travel in the loadout", encodeLoadout(l), [
+    "gatling",
+    TUNING.weapons.items.gatling.charges,
+    null,
+    0,
+    null,
+    0,
+  ]);
   addItem(l, "gatling");
-  r.eq("a second pickup adds rounds up to the cap", l.roof?.charges, Math.min(TUNING.weapons.items.gatling.maxCharges, 2 * TUNING.weapons.items.gatling.charges));
-  r.ok("at the cap a gatling box is refused", !canAccept(l, "gatling") || l.roof!.charges < TUNING.weapons.items.gatling.maxCharges);
+  r.eq(
+    "a second pickup adds rounds up to the cap",
+    l.roof?.charges,
+    Math.min(TUNING.weapons.items.gatling.maxCharges, 2 * TUNING.weapons.items.gatling.charges),
+  );
+  r.ok(
+    "at the cap a gatling box is refused",
+    !canAccept(l, "gatling") || l.roof!.charges < TUNING.weapons.items.gatling.maxCharges,
+  );
 }
 
 /** A fake car for the hazard pass: four wheels `half` m either side of (x, z), `base` m apart, all grounded. */
@@ -935,16 +1403,39 @@ function hazardChecks(r: UnitRecorder): void {
   const W = TUNING.weapons;
   // geometry
   r.ok("disc: inside / outside", pointInDisc(1, 1, 0, 0, 2) && !pointInDisc(2, 2, 0, 0, 2));
-  r.ok("swept disc: a segment that jumps across it still hits", segmentHitsDisc(-10, 0, 10, 0, 0, 0.5, 1) && !segmentHitsDisc(-10, 3, 10, 3, 0, 0.5, 1));
+  r.ok(
+    "swept disc: a segment that jumps across it still hits",
+    segmentHitsDisc(-10, 0, 10, 0, 0, 0.5, 1) && !segmentHitsDisc(-10, 3, 10, 3, 0, 0.5, 1),
+  );
   // heading 0 = +z: along = z, across = x
-  r.ok("rect: inside along 0.3 / across 2.5", pointInRect(2.4, 0.29, 0, 0, 0, 0.3, 2.5) && !pointInRect(2.6, 0, 0, 0, 0, 0.3, 2.5) && !pointInRect(0, 0.4, 0, 0, 0, 0.3, 2.5));
+  r.ok(
+    "rect: inside along 0.3 / across 2.5",
+    pointInRect(2.4, 0.29, 0, 0, 0, 0.3, 2.5) &&
+      !pointInRect(2.6, 0, 0, 0, 0, 0.3, 2.5) &&
+      !pointInRect(0, 0.4, 0, 0, 0, 0.3, 2.5),
+  );
 
-  r.ok("rect: rotated by 90 degrees the long side lies along x", pointInRect(2.4, 0.2, 0, 0, Math.PI / 2, 2.5, 0.3) && !pointInRect(0.2, 2.4, 0, 0, Math.PI / 2, 2.5, 0.3));
-  r.ok("swept rect: a 20 m step over a 0.6 m strip hits", segmentHitsRect(0, -10, 0, 10, 0, 0, 0, 0.3, 2.5) && !segmentHitsRect(5, -10, 5, 10, 0, 0, 0, 0.3, 2.5));
+  r.ok(
+    "rect: rotated by 90 degrees the long side lies along x",
+    pointInRect(2.4, 0.2, 0, 0, Math.PI / 2, 2.5, 0.3) && !pointInRect(0.2, 2.4, 0, 0, Math.PI / 2, 2.5, 0.3),
+  );
+  r.ok(
+    "swept rect: a 20 m step over a 0.6 m strip hits",
+    segmentHitsRect(0, -10, 0, 10, 0, 0, 0, 0.3, 2.5) && !segmentHitsRect(5, -10, 5, 10, 0, 0, 0, 0.3, 2.5),
+  );
   r.ok("swept rect: a segment ending short of the strip misses", !segmentHitsRect(0, -10, 0, -0.5, 0, 0, 0, 0.3, 2.5));
   // owner grace and the oil spread
-  r.ok("owner grace: the owner is spared 1.5 s, others never", !hazardAffects({ owner: 2, age: 1 }, 2) && hazardAffects({ owner: 2, age: 1.6 }, 2) && hazardAffects({ owner: 2, age: 0 }, 3));
-  r.ok("oil spreads in over spreadS", Math.abs(oilRadiusAt({ radius: 3, age: W.oil.spreadS / 2 }) - 1.5) < 1e-9 && oilRadiusAt({ radius: 3, age: 5 }) === 3);
+  r.ok(
+    "owner grace: the owner is spared 1.5 s, others never",
+    !hazardAffects({ owner: 2, age: 1 }, 2) &&
+      hazardAffects({ owner: 2, age: 1.6 }, 2) &&
+      hazardAffects({ owner: 2, age: 0 }, 3),
+  );
+  r.ok(
+    "oil spreads in over spreadS",
+    Math.abs(oilRadiusAt({ radius: 3, age: W.oil.spreadS / 2 }) - 1.5) < 1e-9 &&
+      oilRadiusAt({ radius: 3, age: 5 }) === 3,
+  );
 
   // per-wheel oil multipliers: a disc covering the left wheels only
   const hz = new GroundHazards();
@@ -953,7 +1444,12 @@ function hazardChecks(r: UnitRecorder): void {
   hz.step(1);
   const c = hazardCar(0, 0, 0);
   hz.process([c], ev);
-  r.eq("oil: only the left wheels are slick (front 0.35, rear 0.06)", c.oil, [W.oil.gripMulFront, 1, W.oil.gripMulRear, 1]);
+  r.eq("oil: only the left wheels are slick (front 0.35, rear 0.06)", c.oil, [
+    W.oil.gripMulFront,
+    1,
+    W.oil.gripMulRear,
+    1,
+  ]);
   const c2 = hazardCar(1, 0, 0);
   c2.grounded[0] = false;
   hz.process([c2], ev);
@@ -965,22 +1461,55 @@ function hazardChecks(r: UnitRecorder): void {
   hz.step(1);
   const c4 = hazardCar(3, 0, 0);
   hz.process([c4], ev);
-  r.eq("oil: two slicks, all four wheels, the multiplier does not stack", c4.oil, [W.oil.gripMulFront, W.oil.gripMulFront, W.oil.gripMulRear, W.oil.gripMulRear]);
+  r.eq("oil: two slicks, all four wheels, the multiplier does not stack", c4.oil, [
+    W.oil.gripMulFront,
+    W.oil.gripMulFront,
+    W.oil.gripMulRear,
+    W.oil.gripMulRear,
+  ]);
   // oily tyres: a wheel that was in a slick keeps a reduced multiplier that recovers linearly to 1 over residualS
   const oily = new OilyTyres();
   oily.step([true, false, true, false], 1 / 60);
-  r.eq("oily tyres: in the slick the multiplier is the slick's, front and rear differ", [oily.multiplier(0), oily.multiplier(1), oily.multiplier(2), oily.multiplier(3)], [W.oil.gripMulFront, 1, W.oil.gripMulRear, 1]);
-  r.ok("oily tyres: the rear lets go harder than the front (rear < front < 1)", W.oil.gripMulRear < W.oil.gripMulFront && W.oil.gripMulFront < 1, `${W.oil.gripMulRear} < ${W.oil.gripMulFront}`, "rear < front < 1");
-  r.eq("oil level from the multipliers: in the slick 1, clean 0", [oilLevelOf(0, W.oil.gripMulFront), oilLevelOf(2, W.oil.gripMulRear), oilLevelOf(1, 1)], [1, 1, 0]);
+  r.eq(
+    "oily tyres: in the slick the multiplier is the slick's, front and rear differ",
+    [oily.multiplier(0), oily.multiplier(1), oily.multiplier(2), oily.multiplier(3)],
+    [W.oil.gripMulFront, 1, W.oil.gripMulRear, 1],
+  );
+  r.ok(
+    "oily tyres: the rear lets go harder than the front (rear < front < 1)",
+    W.oil.gripMulRear < W.oil.gripMulFront && W.oil.gripMulFront < 1,
+    `${W.oil.gripMulRear} < ${W.oil.gripMulFront}`,
+    "rear < front < 1",
+  );
+  r.eq(
+    "oil level from the multipliers: in the slick 1, clean 0",
+    [oilLevelOf(0, W.oil.gripMulFront), oilLevelOf(2, W.oil.gripMulRear), oilLevelOf(1, 1)],
+    [1, 1, 0],
+  );
   const sum = { level: 0, inSlick: false };
   oilSummary([W.oil.gripMulFront, 1, W.oil.gripMulRear, 1], sum);
-  r.ok("oil summary: two wheels in = level 0.5, in a slick", Math.abs(sum.level - 0.5) < 1e-9 && sum.inSlick, `${sum.level} ${sum.inSlick}`, "0.5 true");
+  r.ok(
+    "oil summary: two wheels in = level 0.5, in a slick",
+    Math.abs(sum.level - 0.5) < 1e-9 && sum.inSlick,
+    `${sum.level} ${sum.inSlick}`,
+    "0.5 true",
+  );
   oilSummary([0.9, 1, 1, 1], sum);
-  r.ok("oil summary: a wheel on its way back is not 'in the slick'", !sum.inSlick && sum.level > 0 && sum.level < 0.1, `${sum.level.toFixed(3)} ${sum.inSlick}`, "< 0.1 false");
+  r.ok(
+    "oil summary: a wheel on its way back is not 'in the slick'",
+    !sum.inSlick && sum.level > 0 && sum.level < 0.1,
+    `${sum.level.toFixed(3)} ${sum.inSlick}`,
+    "< 0.1 false",
+  );
   const half = Math.round((W.oil.residualS / 2) * 60);
   for (let i = 0; i < half; i++) oily.step([false, false, false, false], 1 / 60);
   const mid = 1 - (1 - W.oil.gripMulFront) * (1 - half / (W.oil.residualS * 60));
-  r.ok("oily tyres: halfway through the recovery it is halfway back", Math.abs(oily.multiplier(0) - mid) < 1e-9 && oily.multiplier(0) > W.oil.gripMulFront && oily.multiplier(0) < 1, oily.multiplier(0).toFixed(3), mid.toFixed(3));
+  r.ok(
+    "oily tyres: halfway through the recovery it is halfway back",
+    Math.abs(oily.multiplier(0) - mid) < 1e-9 && oily.multiplier(0) > W.oil.gripMulFront && oily.multiplier(0) < 1,
+    oily.multiplier(0).toFixed(3),
+    mid.toFixed(3),
+  );
   for (let i = 0; i < Math.ceil(W.oil.residualS * 60); i++) oily.step([false, false, false, false], 1 / 60);
   r.eq("oily tyres: after residualS the wheel is clean again", oily.multiplier(0), 1);
   // through the pass: a car that drove out of the slick still has its left wheels reduced for a moment
@@ -991,7 +1520,12 @@ function hazardChecks(r: UnitRecorder): void {
   rz.process([cr], ev);
   const away = hazardCar(5, 0, 40);
   rz.process([away], ev, 1 / 60);
-  r.ok("oily tyres: the left wheels keep a reduced multiplier just after leaving", away.oil[0]! < 1 && away.oil[0]! >= W.oil.gripMulFront && away.oil[1] === 1, away.oil.join("/"), "left < 1, right 1");
+  r.ok(
+    "oily tyres: the left wheels keep a reduced multiplier just after leaving",
+    away.oil[0]! < 1 && away.oil[0]! >= W.oil.gripMulFront && away.oil[1] === 1,
+    away.oil.join("/"),
+    "left < 1, right 1",
+  );
   rz.process([hazardCar(5, 0, 40)], ev, W.oil.residualS);
   const clean = hazardCar(5, 0, 40);
   rz.process([clean], ev, 1 / 60);
@@ -1005,7 +1539,12 @@ function hazardChecks(r: UnitRecorder): void {
   r.eq("oil: the owner inside the grace is untouched", co.oil, [1, 1, 1, 1]);
   own.step(W.hazards.ownerGraceS);
   own.process([co], ev);
-  r.eq("oil: after the grace the owner is slick", co.oil, [W.oil.gripMulFront, W.oil.gripMulFront, W.oil.gripMulRear, W.oil.gripMulRear]);
+  r.eq("oil: after the grace the owner is slick", co.oil, [
+    W.oil.gripMulFront,
+    W.oil.gripMulFront,
+    W.oil.gripMulRear,
+    W.oil.gripMulRear,
+  ]);
 
   // ttl expiry and the cap
   const t = new GroundHazards();
@@ -1016,7 +1555,8 @@ function hazardChecks(r: UnitRecorder): void {
   r.eq("oil expires at its ttl", [aliveBefore, t.list.length], [1, 0]);
   const cap = new GroundHazards();
   const ids: number[] = [];
-  for (let i = 0; i < W.hazards.cap + 5; i++) ids.push(cap.spawn({ kind: "oil", owner: -1, x: i, y: 0, z: 0, yaw: 0 }).id);
+  for (let i = 0; i < W.hazards.cap + 5; i++)
+    ids.push(cap.spawn({ kind: "oil", owner: -1, x: i, y: 0, z: 0, yaw: 0 }).id);
   r.eq("the list is capped and the oldest are dropped", [cap.list.length, cap.list[0]!.id], [W.hazards.cap, ids[5]]);
 
   // spikes: first contact per wheel per car, 3 cars use the strip up
@@ -1030,10 +1570,11 @@ function hazardChecks(r: UnitRecorder): void {
     for (let z = -6; z <= 6; z += 0.5) {
       const out: HazardEvent[] = [];
       sp.process([hazardCar(idx, x, z)], out);
-      for (const e of out) if (e.type === "puncture") {
-        wheels.add(e.wheel);
-        events++;
-      }
+      for (const e of out)
+        if (e.type === "puncture") {
+          wheels.add(e.wheel);
+          events++;
+        }
       prevHits = events;
     }
     void prevHits;
@@ -1045,7 +1586,11 @@ function hazardChecks(r: UnitRecorder): void {
   r.eq("spikes: one half only (right wheels): exactly two wheels", roll(1, 3.2), [2, 2]);
   r.eq("spikes: use count", strip.uses, 2);
   const third = roll(2, 0);
-  r.eq("spikes: the third car is punctured and uses it up", [third, strip.uses, Number.isFinite(strip.retireIn)], [[4, 4], 3, true]);
+  r.eq(
+    "spikes: the third car is punctured and uses it up",
+    [third, strip.uses, Number.isFinite(strip.retireIn)],
+    [[4, 4], 3, true],
+  );
   r.eq("spikes: a fourth car is spared", roll(3, 0), [0, 0]);
   sp.step(W.spikes.retireDelayS + 0.1);
   r.eq("spikes: the strip is removed a moment after the third car", sp.list.length, 0);
@@ -1068,7 +1613,11 @@ function hazardChecks(r: UnitRecorder): void {
   m.process([hazardCar(0, 2.6, 0)], mo);
   r.eq("mine: armed, but a car at 2.6 m is outside", mo.length, 0);
   m.process([near], mo);
-  r.eq("mine: armed, a car at 2.4 m sets it off (and it is used up)", [mo.map((e) => e.type), m.list.length], [["mine"], 0]);
+  r.eq(
+    "mine: armed, a car at 2.4 m sets it off (and it is used up)",
+    [mo.map((e) => e.type), m.list.length],
+    [["mine"], 0],
+  );
   const m2 = new GroundHazards();
   m2.spawn({ kind: "mine", owner: 0, x: 0, y: 0, z: 0, yaw: 0 });
   m2.step(W.mine.armS + 0.1);
@@ -1102,10 +1651,22 @@ function hazardProtocolChecks(r: UnitRecorder): void {
   const back = decode(JSON.stringify(msg)) as unknown as typeof msg;
   r.eq("hazards, deploy and puncture survive the wire", back, msg);
   r.ok("every well-formed hazard passes isNetHazard", hazards.every(isNetHazard));
-  r.ok("unknown kind, bad position or a quaternion on an oil slick are refused", !isNetHazard({ id: 1, k: "napalm", p: [0, 0, 0], yaw: 0 }) && !isNetHazard({ id: 1, k: "oil", p: [0, 0], yaw: 0 }) && !isNetHazard({ id: 1, k: "oil", p: [0, 0, NaN], yaw: 0 }) && !isNetHazard({ id: 1, k: "oil", p: [0, 0, 0], yaw: 0, q: [0, 0, 0, 1] }) && !isNetHazard(null) && !isNetHazard({ id: 1.5, k: "oil", p: [0, 0, 0], yaw: 0 }));
+  r.ok(
+    "unknown kind, bad position or a quaternion on an oil slick are refused",
+    !isNetHazard({ id: 1, k: "napalm", p: [0, 0, 0], yaw: 0 }) &&
+      !isNetHazard({ id: 1, k: "oil", p: [0, 0], yaw: 0 }) &&
+      !isNetHazard({ id: 1, k: "oil", p: [0, 0, NaN], yaw: 0 }) &&
+      !isNetHazard({ id: 1, k: "oil", p: [0, 0, 0], yaw: 0, q: [0, 0, 0, 1] }) &&
+      !isNetHazard(null) &&
+      !isNetHazard({ id: 1.5, k: "oil", p: [0, 0, 0], yaw: 0 }),
+  );
   r.eq("the wire kinds", NET_HAZARD_KINDS, ["oil", "spikes", "mine", "barrier"]);
   // interpolation: the barrier blends by id, statics stay
-  const snap = (tick: number, bx: number): NetSnapshot => ({ tick, hazards: [hazards[0]!, { id: 2, k: "barrier", p: [bx, 0.45, 4], yaw: 1, q: [0, 0, 0, 1] }] }) as unknown as NetSnapshot;
+  const snap = (tick: number, bx: number): NetSnapshot =>
+    ({
+      tick,
+      hazards: [hazards[0]!, { id: 2, k: "barrier", p: [bx, 0.45, 4], yaw: 1, q: [0, 0, 0, 1] }],
+    }) as unknown as NetSnapshot;
   const mid = blendHazards({ a: snap(10, 0), b: snap(12, 2), t: 0.5, extrap: 0 });
   r.eq("barrier is interpolated, oil is not", [mid[0]!.p, mid[1]!.p[0]], [[1, 0, 2], 1]);
   const far = blendHazards({ a: snap(10, 0), b: snap(12, 500), t: 0.5, extrap: 0 });
@@ -1118,7 +1679,10 @@ function awarenessChecks(r: UnitRecorder): void {
   const H = TUNING.ai.hazards;
   const dt = TUNING.sim.fixedDt;
   const skill = (aggression: number): BotSkill => ({ aggression }) as BotSkill;
-  r.ok("hash01: deterministic, in [0, 1), differs per id", hash01(3, 1) === hash01(3, 1) && hash01(3, 1) >= 0 && hash01(3, 1) < 1 && hash01(3, 1) !== hash01(4, 1));
+  r.ok(
+    "hash01: deterministic, in [0, 1), differs per id",
+    hash01(3, 1) === hash01(3, 1) && hash01(3, 1) >= 0 && hash01(3, 1) < 1 && hash01(3, 1) !== hash01(4, 1),
+  );
   // find ids that are never / always missed by an easy bot
   let seen = -1;
   let missed = -1;
@@ -1130,10 +1694,17 @@ function awarenessChecks(r: UnitRecorder): void {
   r.ok("out of the see range: not known", !a.knows(seen, -1, H.seeRangeM[0]! + 5, 0, skill(0), 10, dt));
   r.ok("in range: not known before the reaction time", !a.knows(seen, -1, 30, 1, skill(0), 10, dt));
   const extra = Math.round(H.extraDelayS[0]! / dt);
-  r.ok("known once the reaction time and the easy extra delay have passed", a.knows(seen, -1, 30, 1 + 10 + extra, skill(0), 10, dt));
+  r.ok(
+    "known once the reaction time and the easy extra delay have passed",
+    a.knows(seen, -1, 30, 1 + 10 + extra, skill(0), 10, dt),
+  );
   r.ok("a missed hazard is not known at 30 m even much later", !a.knows(missed, -1, 30, 5000, skill(0), 10, dt));
   r.ok("... but is at the close-notice distance", a.knows(missed, -1, H.closeNoticeM - 1, 5001, skill(0), 10, dt));
-  r.ok("an expert (aggression 1) never misses and has no extra delay", new HazardAwareness(2).knows(missed, -1, 100, 12, skill(1), 10, dt) === false && new HazardAwareness(2).knows(missed, -1, 100, 10, skill(1), 10, dt) === false);
+  r.ok(
+    "an expert (aggression 1) never misses and has no extra delay",
+    new HazardAwareness(2).knows(missed, -1, 100, 12, skill(1), 10, dt) === false &&
+      new HazardAwareness(2).knows(missed, -1, 100, 10, skill(1), 10, dt) === false,
+  );
   const b = new HazardAwareness(2);
   b.knows(missed, -1, 100, 0, skill(1), 10, dt);
   r.ok("... after the reaction time the expert knows it at 100 m", b.knows(missed, -1, 100, 10, skill(1), 10, dt));

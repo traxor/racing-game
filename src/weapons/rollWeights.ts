@@ -12,7 +12,15 @@ export function rollWeight(id: ItemId, position: number, total: number): number 
 }
 
 /** Items that help the car in front (shields, countermeasures, deployables, the rear-firing missile). */
-export const DEFENSIVE_ITEMS: readonly ItemId[] = ["rearguard", "flares", "oil", "spikes", "barrier", "mine", "tailgunner"];
+export const DEFENSIVE_ITEMS: readonly ItemId[] = [
+  "rearguard",
+  "flares",
+  "oil",
+  "spikes",
+  "barrier",
+  "mine",
+  "tailgunner",
+];
 /** Items that attack or push (homing/unguided rockets, the swarm, the gatling, the ram plate). */
 export const OFFENSIVE_ITEMS: readonly ItemId[] = ["missile", "darts", "hornet", "gatling", "ramplate"];
 

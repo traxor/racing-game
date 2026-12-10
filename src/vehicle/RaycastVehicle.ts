@@ -22,7 +22,16 @@ import type { InputState } from "../types";
 import type { VehicleState } from "./CarState";
 import { NEUTRAL_MODS } from "./Damage";
 import type { DamageMods } from "./Damage";
-import { DRIFT_ENTERING, DRIFT_EXITING, driftTargetSlip, gripYawRate, isDriftActive, newDriftPhaseState, stepDriftPhase, tyreLoadFactor } from "./driftModel";
+import {
+  DRIFT_ENTERING,
+  DRIFT_EXITING,
+  driftTargetSlip,
+  gripYawRate,
+  isDriftActive,
+  newDriftPhaseState,
+  stepDriftPhase,
+  tyreLoadFactor,
+} from "./driftModel";
 import type { DriftPhaseState, DriftStepInput } from "./driftModel";
 import { iceWheelGrip, iceWheelTraction } from "./iceGrip";
 
@@ -118,7 +127,18 @@ export class RaycastVehicle {
   /** A scaled copy, consumed by the very next add / subtract (stands in for a per-tick `.scale()` allocation). */
   private readonly sc = new Vector3();
   /** The drift phase machine's input, refilled field by field every tick (stepDriftPhase never keeps it). */
-  private readonly stepIn: DriftStepInput = { drift: false, steer: 0, throttle: 0, brake: 0, speedKmh: 0, grounded: 0, beta: 0, targetBeta: 0, yawErr: 0, dt: 0 };
+  private readonly stepIn: DriftStepInput = {
+    drift: false,
+    steer: 0,
+    throttle: 0,
+    brake: 0,
+    speedKmh: 0,
+    grounded: 0,
+    beta: 0,
+    targetBeta: 0,
+    yawErr: 0,
+    dt: 0,
+  };
   private readonly contact: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly normals: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly loads = [0, 0, 0, 0];
@@ -192,7 +212,14 @@ export class RaycastVehicle {
   setSnowSurface(on: boolean): void {
     const o = this.spec.offRoad;
     const sn = this.spec.snow;
-    this.off = on ? { ...o, maxSpeedKmh: o.maxSpeedKmh * sn.speedScale, gripFactor: o.gripFactor * sn.gripScale, wobble: o.wobble * sn.wobbleScale } : o;
+    this.off = on
+      ? {
+          ...o,
+          maxSpeedKmh: o.maxSpeedKmh * sn.speedScale,
+          gripFactor: o.gripFactor * sn.gripScale,
+          wobble: o.wobble * sn.wobbleScale,
+        }
+      : o;
   }
 
   resetState(): void {
@@ -337,7 +364,12 @@ export class RaycastVehicle {
    * One tick of forces. `mods` = handling multipliers from part damage (Damage.ts handlingMods); `gripMul` = an extra
    * per-wheel multiplier on lateral grip and mu for this tick only (the oil slicks the wheels are in).
    */
-  update(dt: number, input: InputState, mods: Readonly<DamageMods> = NEUTRAL_MODS, gripMul: readonly number[] = UNIT_GRIP): void {
+  update(
+    dt: number,
+    input: InputState,
+    mods: Readonly<DamageMods> = NEUTRAL_MODS,
+    gripMul: readonly number[] = UNIT_GRIP,
+  ): void {
     const c = this.spec;
     const q = this.chassis.rotationQuaternion as Quaternion;
     const pos = this.chassis.position;
@@ -363,9 +395,11 @@ export class RaycastVehicle {
     // ------------------------------------------------ steering angle (speed sensitive, smoothed)
     const speedRatio = clamp(speed / maxSpeed, 0, 1);
     const maxAngle =
-      (c.steerAngleAtTopSpeed + (c.maxSteerAngle - c.steerAngleAtTopSpeed) * (1 - Math.pow(speedRatio, c.steerCurve))) * mods.steerAngle;
+      (c.steerAngleAtTopSpeed + (c.maxSteerAngle - c.steerAngleAtTopSpeed) * (1 - Math.pow(speedRatio, c.steerCurve))) *
+      mods.steerAngle;
     // damaged front wheels: a steady pull toward the bent side plus a small wobble (a pure function of position)
-    const dmgWobble = mods.steerWobble > 0 ? mods.steerWobble * clamp(speed / 15, 0, 1) * Math.sin(pos.x * 0.61 + pos.z * 0.83) : 0;
+    const dmgWobble =
+      mods.steerWobble > 0 ? mods.steerWobble * clamp(speed / 15, 0, 1) * Math.sin(pos.x * 0.61 + pos.z * 0.83) : 0;
     const targetSteer = (clamp(input.steer, -1, 1) + mods.steerBias + dmgWobble) * maxAngle;
     // turning in follows steerSpeed; returning toward centre (smaller magnitude or a sign change) is quicker
     const returning = Math.abs(targetSteer) < Math.abs(this.steer) || targetSteer * this.steer < 0;
@@ -446,7 +480,10 @@ export class RaycastVehicle {
       stepDriftPhase(this.dp, airIn, c);
       this.drifting = isDriftActive(this.dp.phase);
       if (!this.drifting) {
-        this.driftBlend = Math.max(0, this.driftBlend - (this.dp.phase === DRIFT_EXITING ? c.driftExitBlendRate : c.driftBlendRate) * dt);
+        this.driftBlend = Math.max(
+          0,
+          this.driftBlend - (this.dp.phase === DRIFT_EXITING ? c.driftExitBlendRate : c.driftBlendRate) * dt,
+        );
       }
       this.boostTimeLeft = Math.max(0, this.boostTimeLeft - dt);
       for (let i = 0; i < 4; i++) this.wheels[i].steerAngle = FRONT[i] ? this.steer : 0;
@@ -458,7 +495,8 @@ export class RaycastVehicle {
     // average ground normal weighted by load
     this.n.set(0, 0, 0);
     const sc = this.sc;
-    for (let i = 0; i < 4; i++) if (this.wheels[i].grounded) this.n.addInPlace(this.normals[i].scaleToRef(this.loads[i] + 1, sc));
+    for (let i = 0; i < 4; i++)
+      if (this.wheels[i].grounded) this.n.addInPlace(this.normals[i].scaleToRef(this.loads[i] + 1, sc));
     this.n.normalize();
     // the in-air levelling target: the road the car drives on, not the ramp it takes off from
     if (rampWheels === 0) this.airUp.copyFrom(this.n);
@@ -483,14 +521,28 @@ export class RaycastVehicle {
     const beta = fwdSpeed * fwdSpeed + latSpeed * latSpeed < 1 ? 0 : Math.atan2(-latSpeed, fwdSpeed); // + = nose right of travel
     const sideNow = dp.side !== 0 ? dp.side : input.steer >= 0 ? 1 : -1;
     const oilOff = this.oilLevel > TUNING.weapons.oil.driftCapOff; // an oily car spins: no powerslide caps, no new drift
-    const stepIn = this.fillStepIn(input.drift && !oilOff, input.steer, throttle, brake, speed * 3.6, grounded, beta, dt);
+    const stepIn = this.fillStepIn(
+      input.drift && !oilOff,
+      input.steer,
+      throttle,
+      brake,
+      speed * 3.6,
+      grounded,
+      beta,
+      dt,
+    );
     stepIn.targetBeta = driftTargetSlip(input.steer * sideNow, throttle, offFrac, c, mods) * iceAngle;
     // the yaw rate the gripping front tyres would produce for the current wheel angle (world sign: + = right); the exit
     // ends when the measured yaw rate has settled onto it
     const yawW = Vector3.Dot(this.angVel, this.up);
     const gripOffNow = (1 + (off.gripFactor - 1) * offFrac) * iceGrip;
     const vGround = Math.hypot(fwdSpeed, latSpeed);
-    const aLatMax = 0.5 * (c.frontMu + c.rearMu) * gripOffNow * mods.rearMu * (this.gravity + (c.downforce * vGround * vGround) / c.mass);
+    const aLatMax =
+      0.5 *
+      (c.frontMu + c.rearMu) *
+      gripOffNow *
+      mods.rearMu *
+      (this.gravity + (c.downforce * vGround * vGround) / c.mass);
     const gripYawW = gripYawRate(this.steer, vGround, 2 * c.wheelBaseHalf, aLatMax);
     stepIn.yawErr = Math.abs(yawW - gripYawW);
     stepDriftPhase(dp, stepIn, c);
@@ -547,7 +599,10 @@ export class RaycastVehicle {
     // rough ground: a small steering noise on the front wheels, a pure function of position (deterministic)
     const wobble =
       offFrac > 0
-        ? off.wobble * offFrac * clamp(speed / 15, 0, 1) * (0.6 * Math.sin(pos.x * 0.37 + pos.z * 0.53) + 0.4 * Math.sin(pos.x * 1.3 - pos.z * 0.9))
+        ? off.wobble *
+          offFrac *
+          clamp(speed / 15, 0, 1) *
+          (0.6 * Math.sin(pos.x * 0.37 + pos.z * 0.53) + 0.4 * Math.sin(pos.x * 1.3 - pos.z * 0.9))
         : 0;
     const groundedShare = grounded / 4;
     const driveTotal = drive * groundedShare;
@@ -633,7 +688,7 @@ export class RaycastVehicle {
       // rolling resistance
       if (!neutral) {
         const rr = c.rollingResistance * N * (w.surface === "ice" ? ICE.rollingFactor : 1);
-        fLong -= clamp(vLong * wheelMass / dt, -rr, rr);
+        fLong -= clamp((vLong * wheelMass) / dt, -rr, rr);
       }
       // a damaged wheel drags (the car pulls toward it)
       const wd = mods.wheelDrag[i];
@@ -655,7 +710,7 @@ export class RaycastVehicle {
       // the scrub eases off at speed (a fast sweeper must not starve the engine): full below corneringDragFromKmh,
       // corneringDragFast of it from corneringDragFromKmh + corneringDragSpanKmh up
       const fastT = clamp((speed * 3.6 - c.corneringDragFromKmh) / c.corneringDragSpanKmh, 0, 1);
-      const speedFade = (1 - fastT * (1 - c.corneringDragFast));
+      const speedFade = 1 - fastT * (1 - c.corneringDragFast);
       const k = c.corneringDrag * speedFade * Math.abs(sumLat) * (1 - this.driftBlend) * slipFade;
       if (k > 0) {
         // capped (an impact or a landing spikes the tyre force) and never more than the speed there is
@@ -679,7 +734,14 @@ export class RaycastVehicle {
         const mu = 0.5 * (c.frontMu + c.rearMu);
         // path force: the sideways pull that turns the velocity, at the centre of mass
         const ramp = clamp(betaIn / (c.driftTurnRampDeg * DEG), 0, 1);
-        const aPath = c.driftTurnShare * mu * (this.gravity + (c.downforce * vSpeed * vSpeed) / c.mass) * ramp * gripOff * mods.rearMu * blend;
+        const aPath =
+          c.driftTurnShare *
+          mu *
+          (this.gravity + (c.downforce * vSpeed * vSpeed) / c.mass) *
+          ramp *
+          gripOff *
+          mods.rearMu *
+          blend;
         // yaw: path turn rate + slip-angle error feedback (stronger while entering, more with a flick)
         let yawTarget: number; // rad/s, positive = into the drift's side
         const turnRate = aPath / vSpeed; // velocity direction change into the side, rad/s
@@ -719,7 +781,8 @@ export class RaycastVehicle {
         vg.scaleInPlace(1 / vSpeed); // planar velocity direction
         Vector3.CrossToRef(this.n, vg, this.rg); // the velocity's right
         // sliding friction: the tyres scrub sideways in proportion to how far the travel direction is from the nose
-        const scrub = (c.driftSlideFriction * iceScrub + off.driftScrub * offFrac) * this.gravity * Math.abs(sinB) * blend;
+        const scrub =
+          (c.driftSlideFriction * iceScrub + off.driftScrub * offFrac) * this.gravity * Math.abs(sinB) * blend;
         let along = -scrub;
         const across = side * aPath;
         // exit alignment: rotate the velocity toward the heading, keeping its magnitude (as an impulse)
@@ -754,7 +817,16 @@ export class RaycastVehicle {
   }
 
   /** Refills the reused drift phase input (targetBeta and yawErr reset to 0; the caller sets them when it has them). */
-  private fillStepIn(drift: boolean, steer: number, throttle: number, brake: number, speedKmh: number, grounded: number, beta: number, dt: number): DriftStepInput {
+  private fillStepIn(
+    drift: boolean,
+    steer: number,
+    throttle: number,
+    brake: number,
+    speedKmh: number,
+    grounded: number,
+    beta: number,
+    dt: number,
+  ): DriftStepInput {
     const s = this.stepIn;
     s.drift = drift;
     s.steer = steer;
@@ -794,7 +866,10 @@ export class RaycastVehicle {
     const aRoll = clamp(A.levelStiffness * errRoll - A.levelDamping * wRoll, -cap, cap);
     const steer = clamp(steerIn, -1, 1);
     // the yaw input waits for a real flight (dp.airTime: seconds with < 2 wheels grounded), so crest hops stay as they were
-    const aYaw = this.dp.airTime >= A.yawDelay && Math.abs(steer) > 0.05 ? clamp(A.yawGain * (steer * A.yawRate - wYaw), -A.yawMaxAccel, A.yawMaxAccel) : 0;
+    const aYaw =
+      this.dp.airTime >= A.yawDelay && Math.abs(steer) > 0.05
+        ? clamp(A.yawGain * (steer * A.yawRate - wYaw), -A.yawMaxAccel, A.yawMaxAccel)
+        : 0;
     const imp = this.force;
     imp.copyFrom(this.right).scaleInPlace(this.inertiaPitch * aPitch * dt);
     this.tmp.copyFrom(this.fwd).scaleInPlace(this.inertiaRoll * aRoll * dt);

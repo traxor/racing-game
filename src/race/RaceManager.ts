@@ -86,7 +86,8 @@ const denseSplits = (a: readonly (number | null)[]): number[] => {
   for (let i = 0; i < a.length; i++) if (a[i] !== null && a[i] !== undefined) out[i] = a[i]!;
   return out;
 };
-const sparseSplits = (a: readonly number[]): (number | null)[] => Array.from({ length: a.length }, (_, i) => a[i] ?? null);
+const sparseSplits = (a: readonly number[]): (number | null)[] =>
+  Array.from({ length: a.length }, (_, i) => a[i] ?? null);
 
 export class RaceManager {
   private readonly states = new Map<Car, RaceCarStateInternal>();

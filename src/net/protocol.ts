@@ -220,7 +220,8 @@ export function decodeLoadout(ld: NetLoadout, into: Loadout): Loadout {
 export function isNetLoadout(x: unknown): x is NetLoadout {
   if (!Array.isArray(x) || x.length !== 6) return false;
   for (const i of [0, 2, 4]) if (x[i] !== null && !isItemId(x[i])) return false;
-  for (const i of [1, 3, 5]) if (!Number.isInteger(x[i]) || (x[i] as number) < 0 || (x[i] as number) > 1000) return false;
+  for (const i of [1, 3, 5])
+    if (!Number.isInteger(x[i]) || (x[i] as number) < 0 || (x[i] as number) > 1000) return false;
   return true;
 }
 
@@ -298,8 +299,11 @@ export type NetHole = [number, number, number, number, number, number, number, n
 export function isNetHole(x: unknown): x is NetHole {
   if (!Array.isArray(x) || x.length !== 8 || !x.every(isFiniteNum)) return false;
   const [id, , , r0, born, freezeS, owner, ff] = x as number[];
-  if (!Number.isInteger(id) || !Number.isInteger(born) || !Number.isInteger(owner) || !Number.isInteger(ff)) return false;
-  return r0! >= 0 && r0! <= 20 && freezeS! >= 0 && freezeS! <= 60 && owner! >= -1 && owner! < MAX_PLAYERS + 8 && ff! >= -1;
+  if (!Number.isInteger(id) || !Number.isInteger(born) || !Number.isInteger(owner) || !Number.isInteger(ff))
+    return false;
+  return (
+    r0! >= 0 && r0! <= 20 && freezeS! >= 0 && freezeS! <= 60 && owner! >= -1 && owner! < MAX_PLAYERS + 8 && ff! >= -1
+  );
 }
 
 /** Is `x` a well-formed NetHazard (known kind, finite position and yaw, a quaternion only on a barrier)? */
@@ -310,7 +314,8 @@ export function isNetHazard(x: unknown): x is NetHazard {
   if (!Array.isArray(h.p) || h.p.length !== 3 || !h.p.every(isFiniteNum) || !isFiniteNum(h.yaw)) return false;
   if (h.ttl !== undefined && !isFiniteNum(h.ttl)) return false;
   if (h.ag !== undefined && !isFiniteNum(h.ag)) return false;
-  if (h.q !== undefined && (h.k !== "barrier" || !Array.isArray(h.q) || h.q.length !== 4 || !h.q.every(isFiniteNum))) return false;
+  if (h.q !== undefined && (h.k !== "barrier" || !Array.isArray(h.q) || h.q.length !== 4 || !h.q.every(isFiniteNum)))
+    return false;
   return true;
 }
 

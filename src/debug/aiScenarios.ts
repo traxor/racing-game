@@ -16,7 +16,16 @@ import type { RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { DamagePart } from "../vehicle/Damage";
-import { runBarrierLap, runFire, runFlareDefense, runItemPack, runLoneItems, runOilAvoid, runRampTake, runRepairBot } from "./aiCombatScenarios";
+import {
+  runBarrierLap,
+  runFire,
+  runFlareDefense,
+  runItemPack,
+  runLoneItems,
+  runOilAvoid,
+  runRampTake,
+  runRepairBot,
+} from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
 import { JamTracker } from "./jamTracker";
@@ -27,7 +36,15 @@ import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
 
-const MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm"] as const;
+const MAPS = [
+  "test-oval",
+  "pinewood-ridge",
+  "sunset-canyon",
+  "canal-quarter",
+  "skyline-loop",
+  "frostline-pass",
+  "stockholm",
+] as const;
 type MapId = (typeof MAPS)[number];
 /** The dev city map: not in MAPS (no limit-autopilot reference lap, no pace bands); `ai: city-test clean laps` runs it. */
 const CITY_MAP = "city-test";
@@ -40,10 +57,42 @@ const CITY_PREDICTED = [0.9, 1.25] as const;
 /** Clean lap (s) of the limit autopilot per class and map (the table in config/tuning.ts `carClasses`, measured by
  *  `balance: clean laps`). The bot has to be within a few percent of it, and aims to beat it. */
 const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
-  striker: { "test-oval": 27.75, "pinewood-ridge": 69.75, "sunset-canyon": 71.1, "canal-quarter": 63.05, "skyline-loop": 80.25, "frostline-pass": 68.5, stockholm: 79.1 },
-  bulwark: { "test-oval": 28.9, "pinewood-ridge": 72.75, "sunset-canyon": 74.15, "canal-quarter": 65.25, "skyline-loop": 83.1, "frostline-pass": 71.2, stockholm: 81.45 },
-  wasp: { "test-oval": 27.65, "pinewood-ridge": 71.45, "sunset-canyon": 73.8, "canal-quarter": 62.6, "skyline-loop": 79.6, "frostline-pass": 70.75, stockholm: 78.15 },
-  lance: { "test-oval": 28.95, "pinewood-ridge": 70.7, "sunset-canyon": 71.05, "canal-quarter": 65.3, "skyline-loop": 82.55, "frostline-pass": 67.2, stockholm: 81.95 },
+  striker: {
+    "test-oval": 27.75,
+    "pinewood-ridge": 69.75,
+    "sunset-canyon": 71.1,
+    "canal-quarter": 63.05,
+    "skyline-loop": 80.25,
+    "frostline-pass": 68.5,
+    stockholm: 79.1,
+  },
+  bulwark: {
+    "test-oval": 28.9,
+    "pinewood-ridge": 72.75,
+    "sunset-canyon": 74.15,
+    "canal-quarter": 65.25,
+    "skyline-loop": 83.1,
+    "frostline-pass": 71.2,
+    stockholm: 81.45,
+  },
+  wasp: {
+    "test-oval": 27.65,
+    "pinewood-ridge": 71.45,
+    "sunset-canyon": 73.8,
+    "canal-quarter": 62.6,
+    "skyline-loop": 79.6,
+    "frostline-pass": 70.75,
+    stockholm: 78.15,
+  },
+  lance: {
+    "test-oval": 28.95,
+    "pinewood-ridge": 70.7,
+    "sunset-canyon": 71.05,
+    "canal-quarter": 65.3,
+    "skyline-loop": 82.55,
+    "frostline-pass": 67.2,
+    stockholm: 81.95,
+  },
 };
 
 // frostline-pass: the reference is the expert bot's own measured lap (not the limit autopilot's, 82-85 s: the autopilot
@@ -371,12 +420,7 @@ export function packSpecs(): RacerSpec[] {
   }));
 }
 
-async function packSession(
-  ctx: Ctx,
-  map: MapId,
-  botTimer?: () => number,
-  gridSeed = PACK_SEED,
-): Promise<RaceSession> {
+async function packSession(ctx: Ctx, map: MapId, botTimer?: () => number, gridSeed = PACK_SEED): Promise<RaceSession> {
   return RaceSession.create({
     engine: ctx.engine,
     map: getMap(map)!,
@@ -622,7 +666,8 @@ export async function runPack(
           // wrecked by the weapon, and so was one the weapons left nearly dead (WRECK_LOW_HP) a little earlier: only a
           // healthy car dying in a contact is a driving problem
           const sinceHit = (sample - hitAt[i]!) * SAMPLE_TICKS * DT;
-          if (sinceHit <= WRECK_HIT_WINDOW_S || (prevHealth[i]! <= WRECK_LOW_HP && sinceHit <= WRECK_LOW_WINDOW_S)) missileWrecks++;
+          if (sinceHit <= WRECK_HIT_WINDOW_S || (prevHealth[i]! <= WRECK_LOW_HP && sinceHit <= WRECK_LOW_WINDOW_S))
+            missileWrecks++;
           else if (nearest < WRECK_CONTACT_M) carWrecks++;
         }
         prevHealth[i] = r.health;
@@ -755,7 +800,8 @@ async function packPerf(
     for (let t = 0; t < n; t++) {
       const before = session.botMsTotal;
       // every bot always carries a gatling (refilled when spent): the bots' firing logic and its line-of-sight queries are in the cost
-      if (load !== "none") for (let i = 0; i < bots; i++) if (session.racers[i]!.loadout.roof === null) d.giveItemTo(i, "gatling");
+      if (load !== "none")
+        for (let i = 0; i < bots; i++) if (session.racers[i]!.loadout.roof === null) d.giveItemTo(i, "gatling");
       // "all": every item kind in play, kept topped up: gatlings (bursts), 10 live ground hazards (oil, spikes, mines)
       // and 3 live barriers spread round the lap, so the bots' hazard awareness, deploy and avoidance code all run
       if (load === "all" && t % 60 === 0) {
@@ -764,7 +810,14 @@ async function packPerf(
         for (let k = session.hazards.list.length; k < 10; k++) {
           const sp = track.spotAt((L * (k + 0.5)) / 10, k % 2 === 0 ? 2 : -2, 0);
           const kind = (["oil", "spikes", "mine"] as const)[k % 3]!;
-          session.hazards.spawn({ kind, owner: -1, x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading });
+          session.hazards.spawn({
+            kind,
+            owner: -1,
+            x: sp.position.x,
+            y: sp.position.y,
+            z: sp.position.z,
+            yaw: sp.heading,
+          });
         }
         for (let k = session.barrierList.length; k < 3; k++) {
           const sp = track.spotAt((L * (k + 0.25)) / 3, k % 2 === 0 ? 1.5 : -1.5, 0);
@@ -1119,7 +1172,12 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       rec.ok(`${tag}: never wrecked`, !r.wrecked);
       rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, offRoadBudget(map));
       if (r.tunnelOutM > -Infinity)
-        rec.range(`${tag}: furthest the car centre was beyond the road edge inside the tunnel (m)`, r.tunnelOutM, -1e9, TUNNEL_EDGE_M);
+        rec.range(
+          `${tag}: furthest the car centre was beyond the road edge inside the tunnel (m)`,
+          r.tunnelOutM,
+          -1e9,
+          TUNNEL_EDGE_M,
+        );
     }
   });
   await guard("ai: clean laps (medium and easy)", async (rec) => {
@@ -1134,12 +1192,29 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
           rec.range(`${tag}: hits`, r.hits, 0, 0, 0);
           rec.ok(`${tag}: never wrecked`, !r.wrecked);
           // a person's mistake may put two wheels on the grass: a short rejoin is right; nothing worse may happen
-          rec.range(`${tag}: ticks in a recovery state (rejoins after wide mistakes only)`, r.recoveryTicks, 0, MAX_RECOVERY_TICKS_LOW, 0);
-          rec.range(`${tag}: entries into unstuck, wrong way, flipped, wrecked, missed gate or water`, r.hardRecoveries, 0, 0, 0);
+          rec.range(
+            `${tag}: ticks in a recovery state (rejoins after wide mistakes only)`,
+            r.recoveryTicks,
+            0,
+            MAX_RECOVERY_TICKS_LOW,
+            0,
+          );
+          rec.range(
+            `${tag}: entries into unstuck, wrong way, flipped, wrecked, missed gate or water`,
+            r.hardRecoveries,
+            0,
+            0,
+            0,
+          );
           rec.ok(`${tag}: laps finished`, bestLap(r) > 0);
           rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, MAX_OFFROAD_SHARE_LOW);
           if (r.tunnelOutM > -Infinity)
-            rec.range(`${tag}: furthest the car centre was beyond the road edge inside the tunnel (m)`, r.tunnelOutM, -1e9, TUNNEL_EDGE_M);
+            rec.range(
+              `${tag}: furthest the car centre was beyond the road edge inside the tunnel (m)`,
+              r.tunnelOutM,
+              -1e9,
+              TUNNEL_EDGE_M,
+            );
         }
   });
   await guard("ai: human-likeness (striker)", async (rec) => {
@@ -1205,7 +1280,13 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       rec.ok(`${tag}: never wrecked`, !r.wrecked);
       rec.ok(`${tag}: no missed checkpoint`, !r.missed);
       rec.range(`${tag}: ticks in a recovery state`, r.recoveryTicks, 0, 0, 0);
-      rec.range(`${tag}: entries into unstuck, wrong way, flipped, wrecked, missed gate or water`, r.hardRecoveries, 0, 0, 0);
+      rec.range(
+        `${tag}: entries into unstuck, wrong way, flipped, wrecked, missed gate or water`,
+        r.hardRecoveries,
+        0,
+        0,
+        0,
+      );
       rec.range(`${tag}: resets pressed`, r.resets, 0, 0, 0);
       rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, MAX_OFFROAD_SHARE);
     }
@@ -1272,8 +1353,18 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       table.push(
         `  recovery ${tag.padEnd(34)} next checkpoint in ${f(r.seconds, 2)} s (limit ${r.limit})  speed 4 s later ${f(r.speedAfterKmh, 0)} km/h  stuck again ${r.stuckAgain}  states: ${r.states}`,
       );
-      rec.ok(`${tag}: reached the next checkpoint within ${r.limit} s`, r.seconds >= 0 && r.seconds <= r.limit, f(r.seconds, 2), `<= ${r.limit}`);
-      rec.ok(`${tag}: not stuck again afterwards`, !r.stuckAgain && r.speedAfterKmh > 30, `${f(r.speedAfterKmh, 0)} km/h`, "> 30 km/h, no new unstuck");
+      rec.ok(
+        `${tag}: reached the next checkpoint within ${r.limit} s`,
+        r.seconds >= 0 && r.seconds <= r.limit,
+        f(r.seconds, 2),
+        `<= ${r.limit}`,
+      );
+      rec.ok(
+        `${tag}: not stuck again afterwards`,
+        !r.stuckAgain && r.speedAfterKmh > 30,
+        `${f(r.speedAfterKmh, 0)} km/h`,
+        "> 30 km/h, no new unstuck",
+      );
     }
   });
   await guard("ai: damaged cars (pinewood-ridge)", async (rec) => {
@@ -1287,7 +1378,12 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       const r = await runBot(ctx, "striker", map, "hard", 0, DAMAGE_LAPS, dmg);
       const tag = `hard striker ${map}, ${label}`;
       table.push(
-        `  damage ${label.padEnd(20)} laps ${r.laps.map((t) => f(t, 2)).join(", ")} (undamaged ${base.laps.slice(0, DAMAGE_LAPS).map((t) => f(t, 2)).join(", ")})  hits ${r.hits}  wrecked ${r.wrecked}  grip scale ${f(r.gripScale)}  off road ${f(r.offRoadShare * 100, 2)}%`,
+        `  damage ${label.padEnd(20)} laps ${r.laps.map((t) => f(t, 2)).join(", ")} (undamaged ${base.laps
+          .slice(0, DAMAGE_LAPS)
+          .map((t) => f(t, 2))
+          .join(
+            ", ",
+          )})  hits ${r.hits}  wrecked ${r.wrecked}  grip scale ${f(r.gripScale)}  off road ${f(r.offRoadShare * 100, 2)}%`,
       );
       rec.ok(`${tag}: ${DAMAGE_LAPS} laps finished`, r.laps.length >= DAMAGE_LAPS, String(r.laps.length));
       rec.range(`${tag}: contacts`, r.hits, 0, 0, 0);
@@ -1337,13 +1433,7 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
         `  combat ${diff.padEnd(7)} lock ahead: patience ${f(r.patienceS, 2)} s  reaction ${f(r.reactionS, 2)} s  lock to launch ${f(r.lockToFireS, 2)} s  missile targeted ${r.missileTargeted}  hit ${r.hit}`,
       );
       rec.ok(`${diff}: a lock existed`, r.locked);
-      rec.range(
-        `${diff}: first lock to launch (s) within patience + 0.5`,
-        r.lockToFireS,
-        0,
-        r.patienceS + 0.5,
-        2,
-      );
+      rec.range(`${diff}: first lock to launch (s) within patience + 0.5`, r.lockToFireS, 0, r.patienceS + 0.5, 2);
       rec.ok(`${diff}: the missile had a target`, r.missileTargeted);
       rec.ok(`${diff}: the target was hit`, r.hit);
     }
@@ -1353,8 +1443,17 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
         table.push(
           `  combat ${diff.padEnd(7)} ${mode.padEnd(7)}: ${f(r.seconds, 1)} s watched  lock seen ${r.locked}  fired ${r.lockToFireS >= 0}`,
         );
-        rec.ok(`${diff} ${mode}: no lock expected in the set-up`, mode === "wrecked" || mode === "dummy" ? r.locked : !r.locked, String(r.locked));
-        rec.ok(`${diff} ${mode}: never fired (${f(r.seconds, 1)} s)`, r.lockToFireS < 0, String(r.lockToFireS >= 0), "false");
+        rec.ok(
+          `${diff} ${mode}: no lock expected in the set-up`,
+          mode === "wrecked" || mode === "dummy" ? r.locked : !r.locked,
+          String(r.locked),
+        );
+        rec.ok(
+          `${diff} ${mode}: never fired (${f(r.seconds, 1)} s)`,
+          r.lockToFireS < 0,
+          String(r.lockToFireS >= 0),
+          "false",
+        );
       }
     }
   });
@@ -1408,7 +1507,9 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
   await guard("ai: a bot gets past barriers and finishes the lap", async (rec) => {
     for (const diff of ["hard", "easy"] as const) {
       const r = await runBarrierLap(ctx, diff, 3);
-      table.push(`  barriers ${diff.padEnd(7)} row of 3 on the line: lap ${r.finished ? f(r.seconds, 1) + " s" : "NOT finished"}  closest ${f(r.closestM, 1)} m  hits ${r.hits}  hp ${f(r.hp, 0)}`);
+      table.push(
+        `  barriers ${diff.padEnd(7)} row of 3 on the line: lap ${r.finished ? f(r.seconds, 1) + " s" : "NOT finished"}  closest ${f(r.closestM, 1)} m  hits ${r.hits}  hp ${f(r.hp, 0)}`,
+      );
       rec.ok(`${diff}: finished the lap`, r.finished, String(r.finished), "true");
     }
   });
@@ -1441,14 +1542,21 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     // with a little damage (70% HP, no part damage: below the 50% / 60-part thresholds) does not move for it
     for (const diff of ["expert", "hard", "medium", "easy"] as const) {
       const r = await runRepairBot(ctx, "test-oval", diff, 0.25, 40);
-      table.push(`  repair kit ${diff.padEnd(7)} hurt: taken ${r.taken}, HP after ${f(r.hpAfter, 0)}, kit ${f(r.detourM, 1)} m off the line, passed ${f(r.passM, 1)} m from it`);
+      table.push(
+        `  repair kit ${diff.padEnd(7)} hurt: taken ${r.taken}, HP after ${f(r.hpAfter, 0)}, kit ${f(r.detourM, 1)} m off the line, passed ${f(r.passM, 1)} m from it`,
+      );
       rec.ok(`${diff}: the kit lies off the racing line`, r.detourM >= 1.5, f(r.detourM, 2), ">= 1.5 m");
       rec.ok(`${diff}: a hurt bot takes the kit`, r.taken);
       rec.range(`${diff}: HP after the kit`, r.hpAfter, 90, 1e9, 0);
     }
     const mild = await runRepairBot(ctx, "test-oval", "hard", 0.7, 0);
     table.push(`  repair kit hard    mild: taken ${mild.taken}, passed ${f(mild.passM, 1)} m from it`);
-    rec.ok("a bot with 70% HP and sound parts does not detour (the kit stays)", !mild.taken && mild.passM > 1.5, f(mild.passM, 1), "kit untaken, passed > 1.5 m away");
+    rec.ok(
+      "a bot with 70% HP and sound parts does not detour (the kit stays)",
+      !mild.taken && mild.passM > 1.5,
+      f(mild.passM, 1),
+      "kit untaken, passed > 1.5 m away",
+    );
   });
   await guard("ai: bots that want an item take the air box ramp", async (rec) => {
     // a lone bot with an empty loadout, placed 650 m before the lip of the air box ramp on the racing line; the ramp
@@ -1505,19 +1613,41 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
   const packChecks = (rec: Rec, p: PackStats, tag: string): void => {
     rec.range(`${tag}: bots finished`, p.finished, 8, 8, 0);
     rec.range(`${tag}: overtakes (every race at least ${MIN_OVERTAKES_RACE})`, p.overtakes, MIN_OVERTAKES_RACE, 1e9, 0);
-    rec.range(`${tag}: car contacts per bot per lap (missile damage excluded)`, p.contactsPerBotLap, 0, MAX_CONTACTS_PER_BOT_LAP);
-    rec.range(`${tag}: longest jam (>= ${JAM_CONFIG.minCars} cars below ${PILE_SPEED_KMH} km/h, s; limit ${JAM_CONFIG.maxS})`, p.jamLongestS, 0, JAM_CONFIG.maxS - 0.001, 1);
+    rec.range(
+      `${tag}: car contacts per bot per lap (missile damage excluded)`,
+      p.contactsPerBotLap,
+      0,
+      MAX_CONTACTS_PER_BOT_LAP,
+    );
+    rec.range(
+      `${tag}: longest jam (>= ${JAM_CONFIG.minCars} cars below ${PILE_SPEED_KMH} km/h, s; limit ${JAM_CONFIG.maxS})`,
+      p.jamLongestS,
+      0,
+      JAM_CONFIG.maxS - 0.001,
+      1,
+    );
     rec.range(`${tag}: jams of ${JAM_CONFIG.maxS} s or more`, p.jams, 0, 0, 0);
     // weapons v7: a blast shoves nearby cars (splash up to 6750 N*s) into their neighbours, and a shoved car that dies in the
     // bump is not tracked as a weapon wreck (no hit count for splash), so one such wreck per race is allowed
-    rec.range(`${tag}: bots wrecked by a car contact (missile wrecks are fine; at most 1 from a blast shove)`, p.carWrecks, 0, 1, 0);
+    rec.range(
+      `${tag}: bots wrecked by a car contact (missile wrecks are fine; at most 1 from a blast shove)`,
+      p.carWrecks,
+      0,
+      1,
+      0,
+    );
     rec.range(`${tag}: items picked up`, p.picked, 1, 1e9, 0);
     // a race has few boxes (the oval ~3 roof items in 85 s) and bumper shields now take a share of the rolls, so the
     // check is "the bots used some item", not "some roof item was a homing one" (each item has its own `ai:` check)
     rec.range(`${tag}: item presses by the bots`, p.botUses, 1, 1e9, 0);
     rec.range(`${tag}: missiles fired with no lock target`, p.firedNoTarget, 0, 0, 0);
     rec.range(`${tag}: missiles fired at a wrecked car`, p.firedAtWrecked, 0, 0, 0);
-    rec.ok(`${tag}: every bot fire is one missile in flight`, p.botFired === p.fired, `${p.botFired} vs ${p.fired}`, "equal");
+    rec.ok(
+      `${tag}: every bot fire is one missile in flight`,
+      p.botFired === p.fired,
+      `${p.botFired} vs ${p.fired}`,
+      "equal",
+    );
   };
   await guard("ai: pack race (8 bots, every map)", async (rec) => {
     for (const map of MAPS) {
@@ -1536,8 +1666,16 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
         table.push(packLine(p, seed));
         packChecks(rec, p, `${map} grid seed ${seed}`);
       }
-      table.push(`  pack ${map.padEnd(15)} overtakes per race over seeds ${OVERTAKE_SEEDS.join(", ")}: ${ov.join(", ")}  mean ${f(mean(ov), 2)}`);
-      rec.range(`${map}: mean overtakes per race over ${OVERTAKE_SEEDS.length} grid seeds`, mean(ov), MIN_OVERTAKES_MEAN, 1e9, 2);
+      table.push(
+        `  pack ${map.padEnd(15)} overtakes per race over seeds ${OVERTAKE_SEEDS.join(", ")}: ${ov.join(", ")}  mean ${f(mean(ov), 2)}`,
+      );
+      rec.range(
+        `${map}: mean overtakes per race over ${OVERTAKE_SEEDS.length} grid seeds`,
+        mean(ov),
+        MIN_OVERTAKES_MEAN,
+        1e9,
+        2,
+      );
     }
   });
   await guard("ai: pack race without items (control)", async (rec) => {
@@ -1582,7 +1720,13 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     table.push(
       `  bot cost with gatlings (${r.bots} bots, pinewood-ridge, ${r.ticks} ticks): mean ${f(r.meanMs, 4)} ms  p99 ${f(r.p99Ms, 4)} ms  max ${f(r.maxMs, 4)} ms per bot per tick (target <= ${PERF_TARGET_MS}; fails above ${PERF_FAIL_MS} mean)`,
     );
-    rec.range("mean ms per bot per tick with gatlings (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
+    rec.range(
+      "mean ms per bot per tick with gatlings (reported against 0.05; fails only above 1)",
+      r.meanMs,
+      0,
+      PERF_FAIL_MS,
+      4,
+    );
   });
 
   await guard("perf: bot cost with every item kind active (8 bots, pinewood-ridge, 20 s)", async (rec) => {
@@ -1590,7 +1734,13 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     table.push(
       `  bot cost with every item (gatlings, 10 hazards, 3 barriers; ${r.bots} bots, pinewood-ridge, ${r.ticks} ticks): mean ${f(r.meanMs, 4)} ms  p99 ${f(r.p99Ms, 4)} ms  max ${f(r.maxMs, 4)} ms per bot per tick, whole sim tick ${f(r.tickMs, 2)} ms mean (target <= ${PERF_TARGET_MS}; fails above ${PERF_FAIL_MS} mean)`,
     );
-    rec.range("mean ms per bot per tick with every item (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
+    rec.range(
+      "mean ms per bot per tick with every item (reported against 0.05; fails only above 1)",
+      r.meanMs,
+      0,
+      PERF_FAIL_MS,
+      4,
+    );
     // the whole sim tick (physics, hazards, bots) stays inside the 60 Hz budget (16.7 ms) with room to spare
     rec.range("whole sim tick, mean ms (budget 16.7 at 60 Hz)", r.tickMs, 0, 16.7, 2);
   });
@@ -1601,7 +1751,13 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     table.push(
       `  bot cost with every item (gatlings, 10 hazards, 3 barriers; ${r.bots} bots, skyline-loop, ${r.ticks} ticks): mean ${f(r.meanMs, 4)} ms  p99 ${f(r.p99Ms, 4)} ms  max ${f(r.maxMs, 4)} ms per bot per tick, whole sim tick ${f(r.tickMs, 2)} ms mean (target <= ${PERF_TARGET_MS}; fails above ${PERF_FAIL_MS} mean)`,
     );
-    rec.range("mean ms per bot per tick with every item (reported against 0.05; fails only above 1)", r.meanMs, 0, PERF_FAIL_MS, 4);
+    rec.range(
+      "mean ms per bot per tick with every item (reported against 0.05; fails only above 1)",
+      r.meanMs,
+      0,
+      PERF_FAIL_MS,
+      4,
+    );
     rec.range("whole sim tick, mean ms (budget 16.7 at 60 Hz)", r.tickMs, 0, 16.7, 2);
   });
 
@@ -1612,7 +1768,13 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
       return;
     }
     table.push(`  heap allocation (8 bots, combat, pinewood-ridge, 600 ticks): ${f(r.bytesPerTick, 0)} bytes per tick`);
-    rec.range("heap bytes allocated per tick (generous bound 1 MB; Havok bindings and bot speed-profile rebuilds dominate)", r.bytesPerTick, 0, 1048576, 0);
+    rec.range(
+      "heap bytes allocated per tick (generous bound 1 MB; Havok bindings and bot speed-profile rebuilds dominate)",
+      r.bytesPerTick,
+      0,
+      1048576,
+      0,
+    );
   });
 
   if (table.length > 0 && (verbose || !filter || results.length > 0)) {

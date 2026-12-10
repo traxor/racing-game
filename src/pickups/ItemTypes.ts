@@ -2,7 +2,16 @@
 // routing of the fire buttons to the mounted items.
 // An item mounts in one slot (roof / front / rear, see weapons/loadout.ts) and is driven by a button: Primary fire
 // drives the roof item, Secondary fire the rear item, "none" = passive (bumper shields). Hooks run in the sim.
-import { MOUNT_SLOTS, addItem, consumeCharge, isShield, itemMeta, pickupFactor, pickupMode, replaceItem } from "../weapons/loadout";
+import {
+  MOUNT_SLOTS,
+  addItem,
+  consumeCharge,
+  isShield,
+  itemMeta,
+  pickupFactor,
+  pickupMode,
+  replaceItem,
+} from "../weapons/loadout";
 import type { Loadout, MountSlot, MountedItem } from "../weapons/loadout";
 import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
@@ -53,7 +62,16 @@ function def(
   behaviour: Pick<ItemDef, "weight" | "onPress"> & Partial<Pick<ItemDef, "onHold" | "onRelease" | "tick">>,
 ): ItemDef {
   const m = itemMeta(id);
-  return { id, name, color, slot: m.slot, button: m.button, charges: m.charges, maxCharges: m.maxCharges, ...behaviour };
+  return {
+    id,
+    name,
+    color,
+    slot: m.slot,
+    button: m.button,
+    charges: m.charges,
+    maxCharges: m.maxCharges,
+    ...behaviour,
+  };
 }
 
 export const ITEMS: Record<ItemId, ItemDef> = {
@@ -194,7 +212,8 @@ export function pickUpItem(car: Car, id: ItemId): boolean {
     }
   }
   car.recentRolls.unshift(id);
-  if (car.recentRolls.length > TUNING.weapons.repeatPenalty.length) car.recentRolls.length = TUNING.weapons.repeatPenalty.length;
+  if (car.recentRolls.length > TUNING.weapons.repeatPenalty.length)
+    car.recentRolls.length = TUNING.weapons.repeatPenalty.length;
   return true;
 }
 

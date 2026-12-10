@@ -22,7 +22,12 @@ interface Ctx {
 class Rec {
   readonly checks: Check[] = [];
   range(name: string, value: number, min: number, max: number): void {
-    this.checks.push({ name, ok: Number.isFinite(value) && value >= min && value <= max, value: value.toFixed(3), expect: `${min} .. ${max}` });
+    this.checks.push({
+      name,
+      ok: Number.isFinite(value) && value >= min && value <= max,
+      value: value.toFixed(3),
+      expect: `${min} .. ${max}`,
+    });
   }
   ok(name: string, cond: boolean, value = String(cond), expect = "true"): void {
     this.checks.push({ name, ok: cond, value, expect });
@@ -33,12 +38,7 @@ class Rec {
 }
 
 /** A session with `n` external racers (never given an input) and the map's dummies moved far behind the action. */
-async function withScene<T>(
-  ctx: Ctx,
-  n: number,
-  fn: (s: Scene) => T | Promise<T>,
-  mapId = "test-oval",
-): Promise<T> {
+async function withScene<T>(ctx: Ctx, n: number, fn: (s: Scene) => T | Promise<T>, mapId = "test-oval"): Promise<T> {
   const racers: RacerSpec[] = [];
   for (let i = 0; i < n; i++) racers.push({ name: `r${i}`, control: "external", carClass: "striker" });
   const session = await RaceSession.create({
@@ -157,12 +157,39 @@ function fingerprint(d: DebugApi, cars: number, session?: RaceSession): string {
   const out: unknown[] = [];
   for (let i = 0; i < cars; i++) {
     const c = s.racers[i]!;
-    out.push([c.pos.map((x) => Math.round(x * 1000)), c.health, c.hitCount, c.loadout.roof?.charges ?? -1, c.loadout.rear?.charges ?? -1, c.loadout.roof?.heat ?? -1, c.loadout.front?.hp ?? -1, c.loadout.rear?.hp ?? -1, c.wrecked]);
+    out.push([
+      c.pos.map((x) => Math.round(x * 1000)),
+      c.health,
+      c.hitCount,
+      c.loadout.roof?.charges ?? -1,
+      c.loadout.rear?.charges ?? -1,
+      c.loadout.roof?.heat ?? -1,
+      c.loadout.front?.hp ?? -1,
+      c.loadout.rear?.hp ?? -1,
+      c.wrecked,
+    ]);
   }
   out.push(s.weapons);
   if (session) {
-    out.push(session.hazards.list.map((h) => [h.id, h.kind, h.owner, Math.round(h.x * 100), Math.round(h.z * 100), Math.round(h.age * 100), h.uses, [...h.hits.entries()]]));
-    out.push(session.barrierList.map((b) => [b.id, b.position.asArray().map((x) => Math.round(x * 1000)), Math.round(b.age * 100)]));
+    out.push(
+      session.hazards.list.map((h) => [
+        h.id,
+        h.kind,
+        h.owner,
+        Math.round(h.x * 100),
+        Math.round(h.z * 100),
+        Math.round(h.age * 100),
+        h.uses,
+        [...h.hits.entries()],
+      ]),
+    );
+    out.push(
+      session.barrierList.map((b) => [
+        b.id,
+        b.position.asArray().map((x) => Math.round(x * 1000)),
+        Math.round(b.age * 100),
+      ]),
+    );
   }
   return JSON.stringify(out);
 }
@@ -363,16 +390,29 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       const fired = rounds();
       const hit = hits(d, 1);
       r.range("rounds fired in 1.2 s of hold (0.9 s at 20 per second)", fired, 16, 20);
-      r.ok("nearly every round hit the car in the cone", hit >= fired - 2 && hit <= fired, String(hit), `${fired - 2} .. ${fired}`);
+      r.ok(
+        "nearly every round hit the car in the cone",
+        hit >= fired - 2 && hit <= fired,
+        String(hit),
+        `${fired - 2} .. ${fired}`,
+      );
       r.range("HP lost = hits x 0.9", MAXHP - hp(d, 1), hit * D.gatling.hp * 0.98, hit * D.gatling.hp * 1.02 + 0.05);
-      r.equal("the slot keeps the gatling with the rounds left", session.racers[0]!.loadout.roof?.charges, D.items.gatling.charges - fired);
+      r.equal(
+        "the slot keeps the gatling with the rounds left",
+        session.racers[0]!.loadout.roof?.charges,
+        D.items.gatling.charges - fired,
+      );
       const parts = d.snapshot().racers[1]!.damage;
       r.ok("the rear (the side the rounds came from) took part damage", parts.rear > 0 && parts.front === 0);
       r.ok("the car is not wrecked or flipped by the nudges", !d.snapshot().racers[1]!.wrecked);
       r.equal("the shooter is not hit", hits(d, 0), 0);
       // released: the barrels spin down, nothing more is fired
       d.advance(1);
-      r.equal("no more rounds after the release", D.items.gatling.charges - (session.racers[0]!.loadout.roof?.charges ?? 0), fired);
+      r.equal(
+        "no more rounds after the release",
+        D.items.gatling.charges - (session.racers[0]!.loadout.roof?.charges ?? 0),
+        fired,
+      );
     });
   });
 
@@ -387,7 +427,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.setRacerInput(0, { throttle: 1, useSecondary: true });
       d.advance(1);
       r.range("holding 1 s leaves about 2 s of fuel (units of 0.1 s)", fuel(), 19, 21);
-      r.ok("the speed passes the class top speed", d.snapshot().racers[0]!.speedKmh > maxKmh + 5, d.snapshot().racers[0]!.speedKmh.toFixed(1), `> ${maxKmh + 5}`);
+      r.ok(
+        "the speed passes the class top speed",
+        d.snapshot().racers[0]!.speedKmh > maxKmh + 5,
+        d.snapshot().racers[0]!.speedKmh.toFixed(1),
+        `> ${maxKmh + 5}`,
+      );
       d.setRacerInput(0, { throttle: 1 });
       const kept = fuel();
       d.advance(1);
@@ -432,7 +477,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
         r.equal("its health is untouched", hp(d, 1), before);
         const ev = session.captureNet().events.filter((e) => e.type === "bulletHit");
         const batch = ev.flatMap((e) => (e.type === "bulletHit" ? e.h : []));
-        r.ok("rounds struck the world (ground / scenery hits reported)", batch.length > 0 && batch.every((h) => h[3] === 0), String(batch.length), "> 0, none on a car");
+        r.ok(
+          "rounds struck the world (ground / scenery hits reported)",
+          batch.length > 0 && batch.every((h) => h[3] === 0),
+          String(batch.length),
+          "> 0, none on a car",
+        );
       },
       "pinewood-ridge",
     );
@@ -449,7 +499,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.setRacerInput(0, { useItem: true });
       d.advance(1.5);
       const aheadOnly = hits(d, 2);
-      r.ok("without Look back it shoots the car ahead", aheadOnly > 0 && hits(d, 1) === 0, `${aheadOnly} / ${hits(d, 1)}`, "> 0 / 0");
+      r.ok(
+        "without Look back it shoots the car ahead",
+        aheadOnly > 0 && hits(d, 1) === 0,
+        `${aheadOnly} / ${hits(d, 1)}`,
+        "> 0 / 0",
+      );
       d.setRacerInput(0, { useItem: true, lookBack: true });
       d.advance(2);
       d.setRacerInput(0, null);
@@ -477,12 +532,22 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.advance(1.5);
       r.ok("overheated: locked, not firing", car.gun.locked && !car.gun.firing);
       const atLock = rounds();
-      r.range("rounds until the lock = about 1 / heatPerRound", atLock, 1 / D.gatling.heatPerRound - 2, 1 / D.gatling.heatPerRound + 2);
+      r.range(
+        "rounds until the lock = about 1 / heatPerRound",
+        atLock,
+        1 / D.gatling.heatPerRound - 2,
+        1 / D.gatling.heatPerRound + 2,
+      );
       d.advance(0.5);
       r.equal("no rounds while locked", rounds(), atLock);
       d.setRacerInput(0, null);
       d.advance(2);
-      r.ok("cooled below the unlock level and unlocked", !car.gun.locked && car.loadout.roof!.heat <= D.gatling.unlockHeat + 1e-6, String(car.loadout.roof!.heat), `<= ${D.gatling.unlockHeat}`);
+      r.ok(
+        "cooled below the unlock level and unlocked",
+        !car.gun.locked && car.loadout.roof!.heat <= D.gatling.unlockHeat + 1e-6,
+        String(car.loadout.roof!.heat),
+        `<= ${D.gatling.unlockHeat}`,
+      );
       d.setRacerInput(0, { useItem: true });
       d.advance(D.gatling.spinUpS + 0.6);
       d.setRacerInput(0, null);
@@ -506,7 +571,10 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       r.ok("it did shoot", hits(d, 1) > 0 && hits(d, 2) > 0, `${hits(d, 1)} / ${hits(d, 2)}`, "both > 0");
       r.equal("the shooter was never hit", hits(d, 0), 0);
       r.equal("its health is full", hp(d, 0), MAXHP);
-      r.ok("no part damage on the shooter", Object.values(d.snapshot().racers[0]!.damage).every((x) => x === 0));
+      r.ok(
+        "no part damage on the shooter",
+        Object.values(d.snapshot().racers[0]!.damage).every((x) => x === 0),
+      );
       void session;
     });
   });
@@ -525,8 +593,16 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.advance(TUNING.missile.lifetime);
       r.equal("the Seeker hit", hits(d, 1), 1);
       r.equal("the car lost no HP", hp(d, 1), MAXHP);
-      r.range("the plate took the Seeker's damage", d.snapshot().racers[1]!.loadout.front?.hp ?? -1, D.items.ramplate.shield.hp - TUNING.damage.missileDamage - 0.01, D.items.ramplate.shield.hp - TUNING.damage.missileDamage + 0.01);
-      r.ok("no part damage while the plate holds", Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0));
+      r.range(
+        "the plate took the Seeker's damage",
+        d.snapshot().racers[1]!.loadout.front?.hp ?? -1,
+        D.items.ramplate.shield.hp - TUNING.damage.missileDamage - 0.01,
+        D.items.ramplate.shield.hp - TUNING.damage.missileDamage + 0.01,
+      );
+      r.ok(
+        "no part damage while the plate holds",
+        Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0),
+      );
       d.advance(0.5);
       d.giveItemTo(0, "missile");
       press(d, 0);
@@ -535,8 +611,16 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       const overflow = TUNING.damage.missileDamage - left;
       r.equal("the second Seeker hit", hits(d, 1), 2);
       r.equal("the plate is gone", d.snapshot().racers[1]!.loadout.front, null);
-      r.range("the overflow went to the car's HP (armour scales it)", MAXHP - hp(d, 1), overflow * 0.5, overflow * 1.5 + 0.01);
-      r.ok("and a little part damage", Object.values(d.snapshot().racers[1]!.damage).some((x) => x > 0));
+      r.range(
+        "the overflow went to the car's HP (armour scales it)",
+        MAXHP - hp(d, 1),
+        overflow * 0.5,
+        overflow * 1.5 + 0.01,
+      );
+      r.ok(
+        "and a little part damage",
+        Object.values(d.snapshot().racers[1]!.damage).some((x) => x > 0),
+      );
     });
   });
 
@@ -555,7 +639,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       });
     const control = await fire(false);
     const withPlate = await fire(true);
-    r.ok("control: the Seeker hurts the car", control.lost > TUNING.damage.missileDamage * 0.5, control.lost.toFixed(2), `> ${TUNING.damage.missileDamage * 0.5}`);
+    r.ok(
+      "control: the Seeker hurts the car",
+      control.lost > TUNING.damage.missileDamage * 0.5,
+      control.lost.toFixed(2),
+      `> ${TUNING.damage.missileDamage * 0.5}`,
+    );
     r.equal("with a front plate the rear hit costs the same", withPlate.lost, control.lost);
     r.equal("the plate is untouched", withPlate.plate, D.items.ramplate.shield.hp);
   });
@@ -572,8 +661,16 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.advance(TUNING.missile.lifetime);
       r.equal("the Seeker hit", hits(d, 1), 1);
       r.equal("the car lost no HP", hp(d, 1), MAXHP);
-      r.range("the guard took the damage", d.snapshot().racers[1]!.loadout.rear?.hp ?? -1, D.items.rearguard.shield.hp - TUNING.damage.missileDamage - 0.01, D.items.rearguard.shield.hp - TUNING.damage.missileDamage + 0.01);
-      r.ok("no part damage", Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0));
+      r.range(
+        "the guard took the damage",
+        d.snapshot().racers[1]!.loadout.rear?.hp ?? -1,
+        D.items.rearguard.shield.hp - TUNING.damage.missileDamage - 0.01,
+        D.items.rearguard.shield.hp - TUNING.damage.missileDamage + 0.01,
+      );
+      r.ok(
+        "no part damage",
+        Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0),
+      );
     });
   });
 
@@ -591,9 +688,17 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       const hit = hits(d, 1);
       r.ok("the rounds hit", hit >= 10, String(hit), ">= 10");
       r.equal("the car lost no HP", hp(d, 1), MAXHP);
-      r.ok("no part damage", Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0));
+      r.ok(
+        "no part damage",
+        Object.values(d.snapshot().racers[1]!.damage).every((x) => x === 0),
+      );
       const guard = d.snapshot().racers[1]!.loadout.rear?.hp ?? -1;
-      r.range("the guard lost hits x 0.9", D.items.rearguard.shield.hp - guard, hit * D.gatling.hp * 0.98, hit * D.gatling.hp * 1.02 + 0.05);
+      r.range(
+        "the guard lost hits x 0.9",
+        D.items.rearguard.shield.hp - guard,
+        hit * D.gatling.hp * 0.98,
+        hit * D.gatling.hp * 1.02 + 0.05,
+      );
     });
   });
 
@@ -637,17 +742,41 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     const control = await crash(false);
     const ram = await crash(true);
     r.ok("control: the crash costs the rammer something", control.rammer > 3, control.rammer.toFixed(2), "> 3");
-    r.ok("the parked car takes more with the plate", ram.target > control.target + 3, `${ram.target.toFixed(2)} vs ${control.target.toFixed(2)}`, "control + 3");
-    r.ok("the rammer takes less", ram.rammer < control.rammer * 0.5, `${ram.rammer.toFixed(2)} vs ${control.rammer.toFixed(2)}`, "< half of control");
-    r.ok("the plate paid for it", ram.plate < D.items.ramplate.shield.hp - 1, ram.plate.toFixed(2), `< ${D.items.ramplate.shield.hp - 1}`);
-    r.ok("the parked car is shoved harder", ram.targetSpeed > control.targetSpeed + 0.5, `${ram.targetSpeed.toFixed(2)} vs ${control.targetSpeed.toFixed(2)}`, "control + 0.5");
+    r.ok(
+      "the parked car takes more with the plate",
+      ram.target > control.target + 3,
+      `${ram.target.toFixed(2)} vs ${control.target.toFixed(2)}`,
+      "control + 3",
+    );
+    r.ok(
+      "the rammer takes less",
+      ram.rammer < control.rammer * 0.5,
+      `${ram.rammer.toFixed(2)} vs ${control.rammer.toFixed(2)}`,
+      "< half of control",
+    );
+    r.ok(
+      "the plate paid for it",
+      ram.plate < D.items.ramplate.shield.hp - 1,
+      ram.plate.toFixed(2),
+      `< ${D.items.ramplate.shield.hp - 1}`,
+    );
+    r.ok(
+      "the parked car is shoved harder",
+      ram.targetSpeed > control.targetSpeed + 0.5,
+      `${ram.targetSpeed.toFixed(2)} vs ${control.targetSpeed.toFixed(2)}`,
+      "control + 0.5",
+    );
     r.ok("nobody is wrecked", !ram.rammerWrecked && ram.target < MAXHP);
   });
 
   // ---- the rear deployables -------------------------------------------------------------------------------------------
 
   /** Position and heading of the spot `ahead` m along the straight (scene origin) and `lateral` m to the right. */
-  const spotOf = (session: RaceSession, ahead: number, lateral: number): { x: number; y: number; z: number; yaw: number } => {
+  const spotOf = (
+    session: RaceSession,
+    ahead: number,
+    lateral: number,
+  ): { x: number; y: number; z: number; yaw: number } => {
     const L = session.track.length;
     const sp = session.track.spotAt((((30 + ahead) % L) + L) % L, lateral, 0);
     return { x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading };
@@ -679,8 +808,18 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     const side = await pass(90);
     const sideL = await pass(270);
     r.range("control: no sideways drift", Math.abs(control.lat), 0, 0.05);
-    r.ok("a side hit moves the car sideways (away from the blast)", side.lat < -KNOCK_LAT_MIN && sideL.lat > KNOCK_LAT_MIN, `${side.lat.toFixed(2)} / ${sideL.lat.toFixed(2)}`, `< -${KNOCK_LAT_MIN} / > ${KNOCK_LAT_MIN}`);
-    r.ok("a hit from the right swings the nose into the blast (tail out)", norm(side.dHeading - control.dHeading) > KNOCK_YAW_MIN, (norm(side.dHeading - control.dHeading) * 57.3).toFixed(0), `> ${(KNOCK_YAW_MIN * 57.3).toFixed(0)} deg`);
+    r.ok(
+      "a side hit moves the car sideways (away from the blast)",
+      side.lat < -KNOCK_LAT_MIN && sideL.lat > KNOCK_LAT_MIN,
+      `${side.lat.toFixed(2)} / ${sideL.lat.toFixed(2)}`,
+      `< -${KNOCK_LAT_MIN} / > ${KNOCK_LAT_MIN}`,
+    );
+    r.ok(
+      "a hit from the right swings the nose into the blast (tail out)",
+      norm(side.dHeading - control.dHeading) > KNOCK_YAW_MIN,
+      (norm(side.dHeading - control.dHeading) * 57.3).toFixed(0),
+      `> ${(KNOCK_YAW_MIN * 57.3).toFixed(0)} deg`,
+    );
   });
 
   // Oil spins the car: through a slick at 120 km/h with a light left steer the car turns round (>= 120 deg in 2 s); driven
@@ -706,10 +845,30 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     const left = await pass(-0.25, true);
     const right = await pass(0.25, true);
     const control = await pass(-0.25, false);
-    r.ok("oil, no steer: under 45 deg of yaw in 2 s", Math.abs(straight.yawDeg) < OIL_STRAIGHT_MAX, straight.yawDeg.toFixed(0), `< ${OIL_STRAIGHT_MAX}`);
-    r.ok("oil, light left steer: turns at least 120 deg to the left in 2 s", left.yawDeg <= -OIL_SPIN_MIN, left.yawDeg.toFixed(0), `<= -${OIL_SPIN_MIN}`);
-    r.ok("oil, light right steer: turns at least 120 deg to the right", right.yawDeg >= OIL_SPIN_MIN, right.yawDeg.toFixed(0), `>= ${OIL_SPIN_MIN}`);
-    r.ok("the same steer on dry road turns far less", Math.abs(control.yawDeg) < Math.abs(left.yawDeg) / 2, control.yawDeg.toFixed(0), "< half of the oil run");
+    r.ok(
+      "oil, no steer: under 45 deg of yaw in 2 s",
+      Math.abs(straight.yawDeg) < OIL_STRAIGHT_MAX,
+      straight.yawDeg.toFixed(0),
+      `< ${OIL_STRAIGHT_MAX}`,
+    );
+    r.ok(
+      "oil, light left steer: turns at least 120 deg to the left in 2 s",
+      left.yawDeg <= -OIL_SPIN_MIN,
+      left.yawDeg.toFixed(0),
+      `<= -${OIL_SPIN_MIN}`,
+    );
+    r.ok(
+      "oil, light right steer: turns at least 120 deg to the right",
+      right.yawDeg >= OIL_SPIN_MIN,
+      right.yawDeg.toFixed(0),
+      `>= ${OIL_SPIN_MIN}`,
+    );
+    r.ok(
+      "the same steer on dry road turns far less",
+      Math.abs(control.yawDeg) < Math.abs(left.yawDeg) / 2,
+      control.yawDeg.toFixed(0),
+      "< half of the oil run",
+    );
   });
 
   // A car at speed through an oil slick: the wheels inside it lose lateral grip (and bite). One side only yaws the car
@@ -735,7 +894,17 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
           yaws.push(car.yawRate);
           slips.push(car.slipAngle);
         }
-        return { yaws, slips, maxYaw, maxSlip, oiled, dHeading: car.heading - h0, hp: hp(d, 0), x: car.position.x, z: car.position.z };
+        return {
+          yaws,
+          slips,
+          maxYaw,
+          maxSlip,
+          oiled,
+          dHeading: car.heading - h0,
+          hp: hp(d, 0),
+          x: car.position.x,
+          z: car.position.z,
+        };
       });
     const norm = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
     const straightControl = await pass(null, 0);
@@ -744,8 +913,18 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     r.range("control straight: no yaw at all", Math.abs(norm(straightControl.dHeading)), 0, 0.001);
     r.equal("one side: the two left wheels were in oil", straightLeft.oiled, 2);
     // measured 0.172 rad after 2 s with no steering input (was 0.015 with the first slick): a twitch the driver has to catch
-    r.ok("one side, straight: a clear kick to the left (>= 0.15 rad without input)", norm(straightLeft.dHeading) < -0.15, norm(straightLeft.dHeading).toFixed(4), "< -0.15");
-    r.ok("the other side kicks the other way", norm(straightRight.dHeading) > 0.15, norm(straightRight.dHeading).toFixed(4), "> 0.15");
+    r.ok(
+      "one side, straight: a clear kick to the left (>= 0.15 rad without input)",
+      norm(straightLeft.dHeading) < -0.15,
+      norm(straightLeft.dHeading).toFixed(4),
+      "< -0.15",
+    );
+    r.ok(
+      "the other side kicks the other way",
+      norm(straightRight.dHeading) > 0.15,
+      norm(straightRight.dHeading).toFixed(4),
+      "> 0.15",
+    );
     r.equal("no damage from oil", straightLeft.hp, MAXHP);
     const control = await pass(null, 0.3, 24);
     const left = await pass(-3.5, 0.3, 24);
@@ -754,16 +933,44 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     // deviation from the control run, tick by tick (the runs are identical until the first wheel meets the oil)
     const dev = (a: number[], b: number[]): number => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i]!)), 0);
     const yawDev = Math.max(dev(left.yaws, control.yaws), dev(right.yaws, control.yaws));
-    r.ok("turning: a one-sided slick changes the yaw rate by more than 0.25 rad/s", yawDev > 0.25, yawDev.toFixed(3), "> 0.25 (measured 0.32 / 0.59)");
-    const sideDev = Math.max(Math.hypot(left.x - control.x, left.z - control.z), Math.hypot(right.x - control.x, right.z - control.z));
-    r.ok("turning: a one-sided slick moves the car 3 m off the control path in 2 s", sideDev > 3, sideDev.toFixed(2), "> 3 (measured 3.7 / 6.9 before: the car now spins round instead of sliding wide)");
+    r.ok(
+      "turning: a one-sided slick changes the yaw rate by more than 0.25 rad/s",
+      yawDev > 0.25,
+      yawDev.toFixed(3),
+      "> 0.25 (measured 0.32 / 0.59)",
+    );
+    const sideDev = Math.max(
+      Math.hypot(left.x - control.x, left.z - control.z),
+      Math.hypot(right.x - control.x, right.z - control.z),
+    );
+    r.ok(
+      "turning: a one-sided slick moves the car 3 m off the control path in 2 s",
+      sideDev > 3,
+      sideDev.toFixed(2),
+      "> 3 (measured 3.7 / 6.9 before: the car now spins round instead of sliding wide)",
+    );
     r.equal("all four wheels were in oil", all.oiled, 4);
     const slipDev = dev(all.slips, control.slips);
     const yawDevAll = dev(all.yaws, control.yaws);
-    r.ok("all four wheels: yaw and slip depart from the control", yawDevAll > 0.3 && slipDev > 0.03, `${yawDevAll.toFixed(3)} / ${slipDev.toFixed(4)}`, "yaw > 0.3, slip > 0.03 (measured 0.38 / 0.036)");
+    r.ok(
+      "all four wheels: yaw and slip depart from the control",
+      yawDevAll > 0.3 && slipDev > 0.03,
+      `${yawDevAll.toFixed(3)} / ${slipDev.toFixed(4)}`,
+      "yaw > 0.3, slip > 0.03 (measured 0.38 / 0.036)",
+    );
     const allDev = Math.hypot(all.x - control.x, all.z - control.z);
-    r.ok("all four wheels: a visible slide, the car ends 8 m off the control path", allDev > 8, allDev.toFixed(2), "> 8 (measured 11.1)");
-    r.ok("all four wheels: and its heading is 0.2 rad off the control's", Math.abs(norm(all.dHeading - control.dHeading)) > 0.2, norm(all.dHeading - control.dHeading).toFixed(3), "> 0.2 (measured 0.256)");
+    r.ok(
+      "all four wheels: a visible slide, the car ends 8 m off the control path",
+      allDev > 8,
+      allDev.toFixed(2),
+      "> 8 (measured 11.1)",
+    );
+    r.ok(
+      "all four wheels: and its heading is 0.2 rad off the control's",
+      Math.abs(norm(all.dHeading - control.dHeading)) > 0.2,
+      norm(all.dHeading - control.dHeading).toFixed(3),
+      "> 0.2 (measured 0.256)",
+    );
     r.ok("no oil on the control run", control.oiled === 0);
   });
 
@@ -788,10 +995,25 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       place(0, 0, 0, "fwd", 0);
       d.teleportCar(0, h.x, h.z, h.yaw, 0);
       d.advance(0.5);
-      r.ok("inside the grace the owner's wheels are untouched", car.oil.every((o) => o === 1), car.oil.join("/"), "1/1/1/1");
+      r.ok(
+        "inside the grace the owner's wheels are untouched",
+        car.oil.every((o) => o === 1),
+        car.oil.join("/"),
+        "1/1/1/1",
+      );
       d.advance(1.2);
-      r.ok("after the grace the owner slips too", car.oil.every((o) => o < 1), car.oil.join("/"), `front ${D.oil.gripMulFront}, rear ${D.oil.gripMulRear}`);
-      r.range("with the tuned multipliers (front, rear)", car.oil[0] + car.oil[2], D.oil.gripMulFront + D.oil.gripMulRear - 1e-6, D.oil.gripMulFront + D.oil.gripMulRear + 1e-6);
+      r.ok(
+        "after the grace the owner slips too",
+        car.oil.every((o) => o < 1),
+        car.oil.join("/"),
+        `front ${D.oil.gripMulFront}, rear ${D.oil.gripMulRear}`,
+      );
+      r.range(
+        "with the tuned multipliers (front, rear)",
+        car.oil[0] + car.oil[2],
+        D.oil.gripMulFront + D.oil.gripMulRear - 1e-6,
+        D.oil.gripMulFront + D.oil.gripMulRear + 1e-6,
+      );
     });
     await withScene(ctx, 2, ({ d, place, session }) => {
       place(0, 0, 0);
@@ -799,7 +1021,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       const here = spotOf(session, 0, 0);
       session.hazards.spawn({ kind: "oil", owner: 1, ...here });
       d.advance(0.3);
-      r.ok("a car that is not the owner is affected at once", session.racers[0]!.oil.every((o) => o < 1), session.racers[0]!.oil.join("/"), "all < 1");
+      r.ok(
+        "a car that is not the owner is affected at once",
+        session.racers[0]!.oil.every((o) => o < 1),
+        session.racers[0]!.oil.join("/"),
+        "all < 1",
+      );
     });
   });
 
@@ -811,7 +1038,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       session.captureNet();
       d.advance(2);
       const dmg = d.snapshot().racers[0]!.damage;
-      r.ok("front-right and rear-right took the spikes", dmg.fr >= D.spikes.wheelDamage - 1 && dmg.rr >= D.spikes.wheelDamage - 1, `${dmg.fr}/${dmg.rr}`, `>= ${D.spikes.wheelDamage - 1}`);
+      r.ok(
+        "front-right and rear-right took the spikes",
+        dmg.fr >= D.spikes.wheelDamage - 1 && dmg.rr >= D.spikes.wheelDamage - 1,
+        `${dmg.fr}/${dmg.rr}`,
+        `>= ${D.spikes.wheelDamage - 1}`,
+      );
       r.equal("the left wheels did not", dmg.fl + dmg.rl, 0);
       r.range("about 3 HP per wheel", MAXHP - hp(d, 0), 2 * D.spikes.hpPerWheel - 1, 2 * D.spikes.hpPerWheel + 2);
       const punctures = session.captureNet().events.filter((e) => e.type === "puncture");
@@ -829,7 +1061,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       for (let i = 0; i < 3; i++) {
         place(i, -12, 0, "fwd", 20);
         d.advance(1);
-        r.ok(`car ${i} had all four wheels punctured`, worn(i) >= 4 * (D.spikes.wheelDamage - 1), String(worn(i)), `>= ${4 * (D.spikes.wheelDamage - 1)}`);
+        r.ok(
+          `car ${i} had all four wheels punctured`,
+          worn(i) >= 4 * (D.spikes.wheelDamage - 1),
+          String(worn(i)),
+          `>= ${4 * (D.spikes.wheelDamage - 1)}`,
+        );
       }
       r.equal("the strip counts three cars", session.hazards.list[0]?.uses ?? -1, 3);
       d.advance(D.spikes.retireDelayS + 0.3);
@@ -837,7 +1074,11 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       place(3, -12, 0, "fwd", 20);
       d.advance(1);
       r.equal("a fourth car is unharmed", worn(3), 0);
-      r.equal("twelve puncture events in all", session.captureNet().events.filter((e) => e.type === "puncture").length, 12);
+      r.equal(
+        "twelve puncture events in all",
+        session.captureNet().events.filter((e) => e.type === "puncture").length,
+        12,
+      );
     });
   });
 
@@ -863,13 +1104,28 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
         minSpeed = Math.min(minSpeed, car.forwardSpeed);
       }
       const maxDev = Math.hypot(b.position.x - x0, b.position.z - z0);
-      r.ok("the car lost at least 45% of its speed to the block", minSpeed < 38 * 0.55, minSpeed.toFixed(2), "< 20.9 (38 m/s in; measured about 18 m/s right after the hit, then it stops)");
+      r.ok(
+        "the car lost at least 45% of its speed to the block",
+        minSpeed < 38 * 0.55,
+        minSpeed.toFixed(2),
+        "< 20.9 (38 m/s in; measured about 18 m/s right after the hit, then it stops)",
+      );
       const lost = MAXHP - hp(d, 0);
       r.range("crash damage is a hard hit, not a wreck (a wall at this speed would wreck)", lost, 15, 75);
       r.ok("the barrier was shoved a little", maxDev > 1, maxDev.toFixed(2), "> 1 m");
-      r.ok("but it stays close: a block, not a toy (throttle held for 4 s)", maxDev <= 20, maxDev.toFixed(2), "<= 20 m");
+      r.ok(
+        "but it stays close: a block, not a toy (throttle held for 4 s)",
+        maxDev <= 20,
+        maxDev.toFixed(2),
+        "<= 20 m",
+      );
       r.ok("the barrier is still a live prop", session.barrierList.length === 1 && Number.isFinite(b.position.y));
-      r.ok("it neither fell through nor took off", Math.abs(b.position.y - spotOf(session, 0, 0).y) < 3, b.position.y.toFixed(2), "near the road");
+      r.ok(
+        "it neither fell through nor took off",
+        Math.abs(b.position.y - spotOf(session, 0, 0).y) < 3,
+        b.position.y.toFixed(2),
+        "near the road",
+      );
       r.ok("nobody is wrecked", !d.snapshot().racers[0]!.wrecked);
     });
   });
@@ -883,7 +1139,10 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       place(0, 100, 6);
       d.advance(0.2);
       r.equal("one barrier", session.barrierList.length, 1);
-      r.ok("its pose is in the snapshot", session.captureNet().hazards.some((h) => h.k === "barrier" && h.q !== undefined));
+      r.ok(
+        "its pose is in the snapshot",
+        session.captureNet().hazards.some((h) => h.k === "barrier" && h.q !== undefined),
+      );
       d.advance(D.barrier.ttl - 1);
       r.equal("still there a second before", session.barrierList.length, 1);
       d.advance(1.5);
@@ -915,7 +1174,10 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       const lost = MAXHP - hp(d, 0);
       r.range("about 25 HP", lost, D.mine.hp * 0.6, D.mine.hp * 1.6);
       r.ok("the blast threw the car up", maxUp > 0.15, maxUp.toFixed(2), "> 0.15 m");
-      r.ok("an explosion event went out", session.captureNet().events.some((e) => e.type === "explosion"));
+      r.ok(
+        "an explosion event went out",
+        session.captureNet().events.some((e) => e.type === "explosion"),
+      );
     });
   });
 
@@ -923,7 +1185,11 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
   await run("weapons:hazardsExpire", async (r) => {
     await withScene(ctx, 1, ({ d, place, session }) => {
       place(0, 100, 6);
-      const kinds = (): string => session.hazards.list.map((h) => h.kind).sort().join(",");
+      const kinds = (): string =>
+        session.hazards.list
+          .map((h) => h.kind)
+          .sort()
+          .join(",");
       session.hazards.spawn({ kind: "oil", owner: -1, ...spotOf(session, 0, 0) });
       session.hazards.spawn({ kind: "spikes", owner: -1, ...spotOf(session, 10, 0) });
       session.hazards.spawn({ kind: "mine", owner: -1, ...spotOf(session, 20, 0) });
@@ -935,9 +1201,13 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       r.equal("the oil is gone at 18 s", kinds(), "mine");
       d.advance(D.mine.ttl - D.oil.ttl + 0.2);
       r.equal("the mine is gone at 30 s", kinds(), "");
-      for (let i = 0; i < D.hazards.cap + 6; i++) session.hazards.spawn({ kind: "oil", owner: -1, ...spotOf(session, 50 + i, 0) });
+      for (let i = 0; i < D.hazards.cap + 6; i++)
+        session.hazards.spawn({ kind: "oil", owner: -1, ...spotOf(session, 50 + i, 0) });
       r.equal("the list is capped", session.hazards.list.length, D.hazards.cap);
-      r.ok("the oldest were dropped", session.hazards.list.every((h) => h.id > 6));
+      r.ok(
+        "the oldest were dropped",
+        session.hazards.list.every((h) => h.id > 6),
+      );
     });
   });
 
@@ -991,7 +1261,13 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       place(4, -30, 0);
       d.advance(0.5);
       const scene = session.scene;
-      const counts = (): number[] => [scene.meshes.length, scene.materials.length, scene.textures.length, scene.particleSystems.length, scene.transformNodes.length];
+      const counts = (): number[] => [
+        scene.meshes.length,
+        scene.materials.length,
+        scene.textures.length,
+        scene.particleSystems.length,
+        scene.transformNodes.length,
+      ];
       const round = (): void => {
         d.giveItemTo(4, "gatling");
         d.setRacerInput(4, { useItem: true });
@@ -1091,10 +1367,23 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.advance(0.5);
       const onVictim = evs.filter((e) => e.target === 1);
       r.ok("many bullets landed", onVictim.length >= 10, String(onVictim.length), ">= 10");
-      r.ok("all credited to the shooter as gatling bullets", onVictim.every((e) => e.source === 0 && e.item === "gatling" && e.kind === "bullet"));
-      r.range("the events add up to the health drop", lostOf(onVictim), MAXHP - hp(d, 1) - 1e-6, MAXHP - hp(d, 1) + 1e-6);
+      r.ok(
+        "all credited to the shooter as gatling bullets",
+        onVictim.every((e) => e.source === 0 && e.item === "gatling" && e.kind === "bullet"),
+      );
+      r.range(
+        "the events add up to the health drop",
+        lostOf(onVictim),
+        MAXHP - hp(d, 1) - 1e-6,
+        MAXHP - hp(d, 1) + 1e-6,
+      );
       r.equal("hit count matches the events", hits(d, 1), onVictim.length);
-      r.range("ledger dealt = the sum", session.damage.stats(0).dealt, lostOf(onVictim) - 1e-6, lostOf(onVictim) + 1e-6);
+      r.range(
+        "ledger dealt = the sum",
+        session.damage.stats(0).dealt,
+        lostOf(onVictim) - 1e-6,
+        lostOf(onVictim) + 1e-6,
+      );
       r.equal("ledger hits", session.damage.stats(0).hits, onVictim.length);
     });
   });
@@ -1133,7 +1422,11 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       const own = evs.filter((x) => x.item === "mine");
       r.equal("one event on A", `${own.length}/${own[0]?.target}`, "1/0");
       r.equal("source = target = A", own[0]?.source, 0);
-      r.equal("A's ledger: self damage = taken from it", Math.abs(session.damage.stats(0).selfDamage - (own[0]?.lost ?? -1)) < 1e-6, true);
+      r.equal(
+        "A's ledger: self damage = taken from it",
+        Math.abs(session.damage.stats(0).selfDamage - (own[0]?.lost ?? -1)) < 1e-6,
+        true,
+      );
       r.equal("A's ledger: own mine is never dealt", session.damage.stats(0).dealt, dealtBefore);
     });
   });
@@ -1148,7 +1441,10 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.advance(2);
       const onB = evs.filter((e) => e.target === 1);
       r.equal("two punctured wheels, two events", onB.length, 2);
-      r.ok("kind spikes, item spikes, credited to the dropper", onB.every((e) => e.kind === "spikes" && e.item === "spikes" && e.source === 0));
+      r.ok(
+        "kind spikes, item spikes, credited to the dropper",
+        onB.every((e) => e.kind === "spikes" && e.item === "spikes" && e.source === 0),
+      );
       r.range("they add up to the health drop", lostOf(onB), MAXHP - hp(d, 1) - 1e-6, MAXHP - hp(d, 1) + 1e-6);
       r.equal("ledger: A dealt it", Math.abs(session.damage.stats(0).dealt - lostOf(onB)) < 1e-6, true);
     });
@@ -1156,7 +1452,9 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
 
   // Ram plate: the victim's share is credited to the rammer; the rammer's kept share is a world crash. A plain crash: world.
   await run("weapons:attribRam", async (r) => {
-    const crash = async (plate: boolean): Promise<{ onVictim: SeenDamage[]; onRammer: SeenDamage[]; victimLost: number; dealt: number }> =>
+    const crash = async (
+      plate: boolean,
+    ): Promise<{ onVictim: SeenDamage[]; onRammer: SeenDamage[]; victimLost: number; dealt: number }> =>
       withScene(ctx, 2, ({ d, place, session }) => {
         const evs = watchDamage(session);
         place(0, 0, 0, "fwd", 28);
@@ -1174,12 +1472,27 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     const ram = await crash(true);
     const rammed = ram.onVictim.filter((e) => e.source === 0);
     r.ok("the victim has ram-credited events", rammed.length >= 1, String(rammed.length), ">= 1");
-    r.ok("they are crashes of the ramplate", rammed.every((e) => e.kind === "crash" && e.item === "ramplate"));
-    r.ok("the rammer's own share is a world crash", ram.onRammer.length >= 1 && ram.onRammer.every((e) => e.source === -1 && e.kind === "crash"));
-    r.range("victim events add up to its health drop", lostOf(ram.onVictim), ram.victimLost - 1e-6, ram.victimLost + 1e-6);
+    r.ok(
+      "they are crashes of the ramplate",
+      rammed.every((e) => e.kind === "crash" && e.item === "ramplate"),
+    );
+    r.ok(
+      "the rammer's own share is a world crash",
+      ram.onRammer.length >= 1 && ram.onRammer.every((e) => e.source === -1 && e.kind === "crash"),
+    );
+    r.range(
+      "victim events add up to its health drop",
+      lostOf(ram.onVictim),
+      ram.victimLost - 1e-6,
+      ram.victimLost + 1e-6,
+    );
     r.equal("ledger: rammer dealt the credited part", Math.abs(ram.dealt - lostOf(rammed)) < 1e-6, true);
     const plain = await crash(false);
-    r.ok("no plate: a plain crash is the world on both cars", plain.onVictim.length >= 1 && [...plain.onVictim, ...plain.onRammer].every((e) => e.source === -1 && e.kind === "crash"));
+    r.ok(
+      "no plate: a plain crash is the world on both cars",
+      plain.onVictim.length >= 1 &&
+        [...plain.onVictim, ...plain.onRammer].every((e) => e.source === -1 && e.kind === "crash"),
+    );
     r.equal("no plate: nothing dealt", plain.dealt, 0);
   });
 
@@ -1195,7 +1508,10 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.advance(2);
       const onCrasher = evs.filter((e) => e.target === 0);
       r.ok("the crasher took damage", onCrasher.length >= 1, String(onCrasher.length), ">= 1");
-      r.ok("all of it a world crash", onCrasher.every((e) => e.source === -1 && e.kind === "crash"));
+      r.ok(
+        "all of it a world crash",
+        onCrasher.every((e) => e.source === -1 && e.kind === "crash"),
+      );
       r.equal("the dropper dealt nothing", session.damage.stats(1).dealt, 0);
     });
   });
@@ -1213,9 +1529,19 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       d.advance(TUNING.missile.lifetime);
       const full = evs.filter((e) => e.target === 1);
       r.equal("one event", full.length, 1);
-      r.range("the guard absorbed the Seeker", full[0]?.absorbed ?? -1, TUNING.damage.missileDamage - 0.01, TUNING.damage.missileDamage + 0.01);
+      r.range(
+        "the guard absorbed the Seeker",
+        full[0]?.absorbed ?? -1,
+        TUNING.damage.missileDamage - 0.01,
+        TUNING.damage.missileDamage + 0.01,
+      );
       r.equal("nothing lost", full[0]?.lost, 0);
-      r.range("ledger: blocked", session.damage.stats(0).blocked, TUNING.damage.missileDamage - 0.01, TUNING.damage.missileDamage + 0.01);
+      r.range(
+        "ledger: blocked",
+        session.damage.stats(0).blocked,
+        TUNING.damage.missileDamage - 0.01,
+        TUNING.damage.missileDamage + 0.01,
+      );
       r.equal("ledger: nothing dealt", session.damage.stats(0).dealt, 0);
       // a nearly spent guard (5 HP left): the rest of the next Seeker reaches the car
       evs.length = 0;
@@ -1227,7 +1553,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       const part = evs.filter((e) => e.target === 1);
       r.equal("one event", part.length, 1);
       r.range("absorbed what the guard had left", part[0]?.absorbed ?? -1, 4.99, 5.01);
-      r.range("lost the rest", part[0]?.lost ?? -1, TUNING.damage.missileDamage - 5 - 0.01, TUNING.damage.missileDamage - 5 + 0.01);
+      r.range(
+        "lost the rest",
+        part[0]?.lost ?? -1,
+        TUNING.damage.missileDamage - 5 - 0.01,
+        TUNING.damage.missileDamage - 5 + 0.01,
+      );
     });
   });
 
@@ -1258,17 +1589,49 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       r.equal("still one KO", L.stats(0).wrecks, 1);
       // an offline restart zeroes the ledger
       session.restartRace();
-      r.equal("restart: the ledger is empty", JSON.stringify([L.stats(0), L.stats(1)]), JSON.stringify([L.stats(9), L.stats(9)]));
+      r.equal(
+        "restart: the ledger is empty",
+        JSON.stringify([L.stats(0), L.stats(1)]),
+        JSON.stringify([L.stats(9), L.stats(9)]),
+      );
     });
   });
 
   // Completeness: 8 bots fighting for 45 s with every item refilled. Per tick, each car's health drop equals the sum of its
   // events (heals from respawns and repair kits aside), so no damage path is missed; the ledger balances; and a rerun is identical.
   await run("weapons:damageCompleteness", async (r) => {
-    const items: ItemId[] = ["missile", "gatling", "darts", "hornet", "tailgunner", "mine", "spikes", "barrier", "ramplate", "rearguard"];
-    const once = async (): Promise<{ sig: string; ticks: number; bad: number; events: number; dealt: number; taken: number; self: number; world: number; wrecks: number; hits: number }> => {
+    const items: ItemId[] = [
+      "missile",
+      "gatling",
+      "darts",
+      "hornet",
+      "tailgunner",
+      "mine",
+      "spikes",
+      "barrier",
+      "ramplate",
+      "rearguard",
+    ];
+    const once = async (): Promise<{
+      sig: string;
+      ticks: number;
+      bad: number;
+      events: number;
+      dealt: number;
+      taken: number;
+      self: number;
+      world: number;
+      wrecks: number;
+      hits: number;
+    }> => {
       const racers: RacerSpec[] = [];
-      for (let i = 0; i < 8; i++) racers.push({ name: `bot${i}`, control: "ai", carClass: CAR_CLASSES[i % CAR_CLASSES.length]!, ai: { difficulty: "hard" } });
+      for (let i = 0; i < 8; i++)
+        racers.push({
+          name: `bot${i}`,
+          control: "ai",
+          carClass: CAR_CLASSES[i % CAR_CLASSES.length]!,
+          ai: { difficulty: "hard" },
+        });
       const session = await RaceSession.create({
         engine: ctx.engine,
         map: getMap("test-oval")!,
@@ -1322,7 +1685,11 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
           hits += st.hits;
         }
         const world = lostOf(evs.filter((e) => e.target < 8 && e.source < 0));
-        const sig = JSON.stringify([evs.length, evs.map((e) => [e.target, e.source, e.item, Math.round(e.lost * 1e4)]).slice(-40), session.racers.map((_, i) => session.damage.stats(i))]);
+        const sig = JSON.stringify([
+          evs.length,
+          evs.map((e) => [e.target, e.source, e.item, Math.round(e.lost * 1e4)]).slice(-40),
+          session.racers.map((_, i) => session.damage.stats(i)),
+        ]);
         return { sig, ticks, bad, events: evs.length, dealt, taken, self, world, wrecks, hits };
       } finally {
         session.dispose();
@@ -1332,7 +1699,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     r.ok("a fight happened (enough damage events)", a.events >= 20, String(a.events), ">= 20");
     r.equal("every tick's health drop = the sum of its events", a.bad, 0);
     r.ok("credited damage was dealt", a.dealt > 0 && a.hits > 0, `${a.dealt.toFixed(1)} / ${a.hits}`, "> 0");
-    r.range("sum dealt = sum taken - self - world", a.dealt, a.taken - a.self - a.world - 1e-6, a.taken - a.self - a.world + 1e-6);
+    r.range(
+      "sum dealt = sum taken - self - world",
+      a.dealt,
+      a.taken - a.self - a.world - 1e-6,
+      a.taken - a.self - a.world + 1e-6,
+    );
     const b = await once();
     r.ok("a rerun gives identical events and stats", a.sig === b.sig, a.sig === b.sig ? "same" : "different", "same");
   });

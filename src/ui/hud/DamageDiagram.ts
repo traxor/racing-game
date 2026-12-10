@@ -114,7 +114,6 @@ function cssRgb(c: readonly number[], alpha: number): string {
   return `rgba(${Math.round(c[0]!)},${Math.round(c[1]!)},${Math.round(c[2]!)},${alpha})`;
 }
 
-
 /** Everything the canvas control draws; set by DamageDiagram.update(). */
 interface DiagramState {
   fills: string[];

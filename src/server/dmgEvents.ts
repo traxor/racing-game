@@ -7,7 +7,11 @@ import type { NetEvent } from "../net/protocol";
 type DmgEvent = Extract<NetEvent, { type: "dmg" }>;
 
 /** Kinds whose events merge within one snapshot (bullet, crash, water); rockets, missiles and spikes are single hits. */
-const MERGEABLE = new Set<number>([DMG_KINDS.indexOf("bullet"), DMG_KINDS.indexOf("crash"), DMG_KINDS.indexOf("water")]);
+const MERGEABLE = new Set<number>([
+  DMG_KINDS.indexOf("bullet"),
+  DMG_KINDS.indexOf("crash"),
+  DMG_KINDS.indexOf("water"),
+]);
 
 const round1 = (x: number): number => Math.round(x * 10) / 10;
 

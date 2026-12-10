@@ -130,14 +130,24 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
     }
     r.range(`${name}: line clearance from its side edge over the ramp (m)`, clear, R.clearanceM - 0.05, Infinity);
     const mid = track.spotAt((rp.from + rp.to) / 2, rp.spec.lateral).position;
-    r.range(`${name}: solid in the recovery's hazard grid (clearance at its middle)`, grid.clearance(mid.x, mid.z), -Infinity, 0);
+    r.range(
+      `${name}: solid in the recovery's hazard grid (clearance at its middle)`,
+      grid.clearance(mid.x, mid.z),
+      -Infinity,
+      0,
+    );
     const li = wpIndex(track, rp.lip);
     const lp = { x: line.x[li]!, z: line.z[li]! };
     r.range(`${name}: the line at the lip is clear in the hazard grid (m)`, grid.clearance(lp.x, lp.z), 1.5, Infinity);
     if (rp.airBox >= 0) {
       const box = track.pickupSpots[rp.airBox]!;
       const nb = track.nearest(box);
-      r.range(`${name}: its air box sits over the ramp's centre line (m)`, Math.abs(nb.lateral - rp.spec.lateral), 0, 0.3);
+      r.range(
+        `${name}: its air box sits over the ramp's centre line (m)`,
+        Math.abs(nb.lateral - rp.spec.lateral),
+        0,
+        0.3,
+      );
     }
     // no braking zone ending at the lip, for any class: the profile has no local minimum within 10 m of it
     for (const cls of CAR_CLASSES) {
@@ -156,7 +166,14 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
   // landing zone, and the profile is flat over the ramp zone at >= lineMinSpeed x design
   const base = plan.ramps[0]!;
   const full: RampPose = {
-    spec: { distance: base.spec.distance, lateral: 0, width: 2 * track.halfWidthAt(wpIndex(track, base.lip)), length: 7, height: 1.2, kind: "kicker" },
+    spec: {
+      distance: base.spec.distance,
+      lateral: 0,
+      width: 2 * track.halfWidthAt(wpIndex(track, base.lip)),
+      length: 7,
+      height: 1.2,
+      kind: "kicker",
+    },
     lip: track.ramps[0]!.lip,
   };
   const fake = Object.create(track, { ramps: { value: [full] }, dummySpots: { value: [] } }) as Track;
@@ -164,8 +181,14 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
   r.eq(`${mapId}: a full-width ramp is on the line (side 0)`, fp.ramps[0]!.side, 0);
   const fl = computeRacingLine(fake);
   let worst = 0;
-  for (let d = fp.ramps[0]!.from - R.alongMarginM; d <= fp.ramps[0]!.landTo; d += h) worst = Math.max(worst, Math.abs(fl.offset[wpIndex(track, d)]!));
-  r.range(`${mapId}: full-width ramp: the line on its centre line from the run-up to the landing end (m)`, worst, 0, 0.05);
+  for (let d = fp.ramps[0]!.from - R.alongMarginM; d <= fp.ramps[0]!.landTo; d += h)
+    worst = Math.max(worst, Math.abs(fl.offset[wpIndex(track, d)]!));
+  r.range(
+    `${mapId}: full-width ramp: the line on its centre line from the run-up to the landing end (m)`,
+    worst,
+    0,
+    0.05,
+  );
   r.eq(`${mapId}: full-width ramp: one speed zone`, rampZones(fl).length, 1);
   const z = rampZones(fl)[0]!;
   for (const cls of CAR_CLASSES) {
@@ -181,7 +204,8 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
       `${mapId} ${cls}: full-width ramp: zone speed vs design speed`,
       lo / TUNING.ramps.designSpeed,
       R.lineMinSpeed - 1e-9,
-      R.lineMaxSpeed + 1e-9);
+      R.lineMaxSpeed + 1e-9,
+    );
   }
 }
 
@@ -205,7 +229,9 @@ function apexChecks(r: UnitRecorder, mapId: string, track: Track, line: RacingLi
     // the line's own limit: the margin, plus a bridge's lineMargin where it stands on one
     const lim = (i: number): number => {
       let extra = 0;
-      for (const b of track.bridges) if (b.lineMargin && inArcRange((i * track.length) / track.waypoints.length, b, track.length)) extra = Math.max(extra, b.lineMargin);
+      for (const b of track.bridges)
+        if (b.lineMargin && inArcRange((i * track.length) / track.waypoints.length, b, track.length))
+          extra = Math.max(extra, b.lineMargin);
       return track.halfWidthAt(i) - cfg.margin - extra;
     };
     const name = `${mapId}: corner at waypoint ${c.start}-${c.end} (${((c.turning * 180) / Math.PI).toFixed(0)} deg, ${c.side > 0 ? "right" : "left"})`;
@@ -226,7 +252,10 @@ function apexChecks(r: UnitRecorder, mapId: string, track: Track, line: RacingLi
       best = Math.min(best, lim(j) + c.side * line.offset[j]!);
     }
     if (best > 1.0 && all.some((o) => o !== c && o.side !== c.side && gap(o) <= OPPOSITE_ENTRY_M)) {
-      r.ok(`${name}: entered out of an opposite bend within ${OPPOSITE_ENTRY_M} m (outside margin ${best.toFixed(2)} m away, exempt)`, true);
+      r.ok(
+        `${name}: entered out of an opposite bend within ${OPPOSITE_ENTRY_M} m (outside margin ${best.toFixed(2)} m away, exempt)`,
+        true,
+      );
       continue;
     }
     r.range(
@@ -346,7 +375,11 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
     const slot = new ProfileSlot();
     const viaSlot = speedProfile(line, spec, aBlend, 0, slot);
     r.eq(`${mapId} ${cls}: a slot gives the same blend`, Array.from(viaSlot), Array.from(blend));
-    r.same(`${mapId} ${cls}: a slot reuses its array while the request is unchanged`, speedProfile(line, spec, aBlend, 0, slot), viaSlot);
+    r.same(
+      `${mapId} ${cls}: a slot reuses its array while the request is unchanged`,
+      speedProfile(line, spec, aBlend, 0, slot),
+      viaSlot,
+    );
     const exact = computeSpeedProfile(line, spec, aBlend);
     let worstDiff = 0;
     let above = 0;

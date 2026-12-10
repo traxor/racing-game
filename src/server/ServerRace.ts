@@ -532,7 +532,9 @@ export class ServerRace {
         projectiles: world.projectiles,
         hazards: world.hazards,
         holes: world.holes,
-        events: world.events.some((e) => e.type === "dmg") ? world.events.filter((e) => e.type !== "dmg") : world.events,
+        events: world.events.some((e) => e.type === "dmg")
+          ? world.events.filter((e) => e.type !== "dmg")
+          : world.events,
       };
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;

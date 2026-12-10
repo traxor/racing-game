@@ -273,7 +273,12 @@ export function startWsServer(opts: {
   const maxConnections = opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
   const http: Server = createServer((req, res) => {
     if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/healthz") {
-      const body = JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION, version: BUILD_INFO.version, commit: BUILD_INFO.commit });
+      const body = JSON.stringify({
+        ok: true,
+        protocol: PROTOCOL_VERSION,
+        version: BUILD_INFO.version,
+        commit: BUILD_INFO.commit,
+      });
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
       res.end(body);
       return;

@@ -22,7 +22,12 @@ function dprChecks(r: UnitRecorder): void {
 }
 
 /** Feeds `seconds` of frames at `hz` (with +-`jitter` s of noise); returns the rendered count and the summed elapsed. */
-function run(cap: number, hz: number, seconds: number, jitter = 0): { rendered: number; elapsed: number; minGap: number } {
+function run(
+  cap: number,
+  hz: number,
+  seconds: number,
+  jitter = 0,
+): { rendered: number; elapsed: number; minGap: number } {
   const l = new FrameLimiter();
   const dt = 1 / hz;
   const n = Math.round(seconds * hz);

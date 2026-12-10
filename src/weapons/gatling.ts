@@ -44,7 +44,19 @@ export interface GunState {
 }
 
 export function newGunState(): GunState {
-  return { spin: 0, locked: false, clock: 0, yaw: 0, target: -1, held: false, firing: false, back: false, barrel: 0, rounds: 0, flash: 0 };
+  return {
+    spin: 0,
+    locked: false,
+    clock: 0,
+    yaw: 0,
+    target: -1,
+    held: false,
+    firing: false,
+    back: false,
+    barrel: 0,
+    rounds: 0,
+    flash: 0,
+  };
 }
 
 export function resetGun(g: GunState): void {
@@ -63,7 +75,13 @@ export function resetGun(g: GunState): void {
  * Updates `g` (spin, lock, clock, firing) and returns { rounds fired this step, new heat }. At 60 Hz and 20 rounds/s a
  * round is due every third tick; at most `ammo` rounds come out, and the gun locks when the heat reaches 1.
  */
-export function gatlingStep(g: GunState, heat: number, held: boolean, ammo: number, dt: number): { rounds: number; heat: number } {
+export function gatlingStep(
+  g: GunState,
+  heat: number,
+  held: boolean,
+  ammo: number,
+  dt: number,
+): { rounds: number; heat: number } {
   const T = TUNING.weapons.gatling;
   let rounds = 0;
   const canSpin = held && !g.locked && ammo > 0;
@@ -248,7 +266,8 @@ function fireRound(ctx: GameContext, owner: Car, target: Car | null, g: GunState
   let bestT = T.range;
   for (const car of ctx.cars) {
     if (car === owner || car.wrecked) continue;
-    if (!rayObb(tmpMuzzle.x, tmpMuzzle.y, tmpMuzzle.z, tmpDir.x, tmpDir.y, tmpDir.z, carObb(car), bestT, scratchHit)) continue;
+    if (!rayObb(tmpMuzzle.x, tmpMuzzle.y, tmpMuzzle.z, tmpDir.x, tmpDir.y, tmpDir.z, carObb(car), bestT, scratchHit))
+      continue;
     if (scratchHit.t < bestT || bestCar === null) {
       bestT = scratchHit.t;
       bestCar = car;
@@ -269,7 +288,14 @@ function fireRound(ctx: GameContext, owner: Car, target: Car | null, g: GunState
   if (bestCar) {
     tmpEnd.copyFrom(tmpTo);
     tmpPush.set(tmpDir.x * T.impulse, tmpDir.y * T.impulse, tmpDir.z * T.impulse);
-    bestCar.onHit(tmpPush, tmpEnd, { hp: T.hp, partGain: T.partGain, kind: "bullet" }, 0, ctx.cars.indexOf(owner), "gatling");
+    bestCar.onHit(
+      tmpPush,
+      tmpEnd,
+      { hp: T.hp, partGain: T.partGain, kind: "bullet" },
+      0,
+      ctx.cars.indexOf(owner),
+      "gatling",
+    );
     ctx.gunRound(owner, tmpMuzzle, tmpEnd, "car", tracer);
     return;
   }

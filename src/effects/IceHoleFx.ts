@@ -70,7 +70,11 @@ export class IceHoleFx {
     chunkMat.specularColor = new Color3(0.5, 0.55, 0.6);
     this.mats.push(rimMat, chunkMat);
 
-    this.rim = MeshBuilder.CreateCylinder("iceHoleRims", { diameter: 2, height: 1, tessellation: 40, cap: Mesh.NO_CAP, sideOrientation: Mesh.DOUBLESIDE }, scene);
+    this.rim = MeshBuilder.CreateCylinder(
+      "iceHoleRims",
+      { diameter: 2, height: 1, tessellation: 40, cap: Mesh.NO_CAP, sideOrientation: Mesh.DOUBLESIDE },
+      scene,
+    );
     this.rim.material = rimMat;
     this.rim.isPickable = false;
     this.rim.alwaysSelectAsActiveMesh = true;

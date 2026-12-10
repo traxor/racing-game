@@ -48,8 +48,16 @@ export class IceSheetObjects {
   /** Marker poles along the berms: thin instances of one pole and one reflector band (decorative: no collider). */
   private buildMarkers(spots: readonly { x: number; y: number; z: number }[]): void {
     const H = 1.7;
-    const pole = MeshBuilder.CreateCylinder("iceMarkerPole", { height: H, diameter: 0.09, tessellation: 6 }, this.scene);
-    const band = MeshBuilder.CreateCylinder("iceMarkerBand", { height: 0.22, diameter: 0.11, tessellation: 6 }, this.scene);
+    const pole = MeshBuilder.CreateCylinder(
+      "iceMarkerPole",
+      { height: H, diameter: 0.09, tessellation: 6 },
+      this.scene,
+    );
+    const band = MeshBuilder.CreateCylinder(
+      "iceMarkerBand",
+      { height: 0.22, diameter: 0.11, tessellation: 6 },
+      this.scene,
+    );
     const poleMat = new StandardMaterial("iceMarkerPoleMat", this.scene);
     poleMat.diffuseColor = new Color3(0.8, 0.28, 0.08);
     poleMat.specularColor = new Color3(0.05, 0.05, 0.05);
@@ -100,7 +108,8 @@ export class IceSheetObjects {
   private buildMesh(g: IceSheetGrid): void {
     const step = Math.max(1, Math.round(TUNING.track.build.iceSheetRenderCell / g.cell));
     const m = Math.floor((g.n - 1) / step); // cells per side at the render step
-    const inside = (ix: number, iz: number): boolean => pointInPolygon(g.lake, g.minX + ix * step * g.cell, g.minZ + iz * step * g.cell);
+    const inside = (ix: number, iz: number): boolean =>
+      pointInPolygon(g.lake, g.minX + ix * step * g.cell, g.minZ + iz * step * g.cell);
     const ins = new Uint8Array((m + 1) * (m + 1));
     for (let iz = 0; iz <= m; iz++) for (let ix = 0; ix <= m; ix++) ins[iz * (m + 1) + ix] = inside(ix, iz) ? 1 : 0;
     const used = new Uint8Array(m * m);
@@ -127,7 +136,11 @@ export class IceSheetObjects {
       if (id < 0) {
         id = positions.length / 3;
         vid[k] = id;
-        positions.push(g.minX + ix * step * g.cell, g.heights[iz * step * g.n + ix * step]!, g.minZ + iz * step * g.cell);
+        positions.push(
+          g.minX + ix * step * g.cell,
+          g.heights[iz * step * g.n + ix * step]!,
+          g.minZ + iz * step * g.cell,
+        );
       }
       return id;
     };

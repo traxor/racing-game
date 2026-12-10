@@ -17,7 +17,11 @@ export function findSun(file) {
     peak = Math.max(peak, lum[i]);
   }
   // weight by cos(lat) is not needed for a compact disc; do the centroid on the unit sphere
-  let sx = 0, sy = 0, sz = 0, sw = 0, n = 0;
+  let sx = 0,
+    sy = 0,
+    sz = 0,
+    sw = 0,
+    n = 0;
   for (let y = 0; y < h; y++) {
     const lat = (0.5 - (y + 0.5) / h) * Math.PI;
     for (let x = 0; x < w; x++) {

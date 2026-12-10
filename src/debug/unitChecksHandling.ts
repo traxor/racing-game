@@ -16,7 +16,15 @@ import type { DriftPhaseState, DriftStepInput } from "../vehicle/driftModel";
 import { StuckDetector } from "../vehicle/stuckDetector";
 import type { StuckState } from "../vehicle/CarState";
 import { TUNING } from "../config/tuning";
-import { CarHealth, PART_ENGINE, crashLimit, impactDamage, rampGraceActive, rampGraceHp, stepRampGrace } from "../vehicle/Damage";
+import {
+  CarHealth,
+  PART_ENGINE,
+  crashLimit,
+  impactDamage,
+  rampGraceActive,
+  rampGraceHp,
+  stepRampGrace,
+} from "../vehicle/Damage";
 import type { RampGraceState } from "../vehicle/Damage";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -39,7 +47,12 @@ const base = (over: Partial<DriftStepInput> = {}): DriftStepInput => ({
 });
 
 /** Steps `n` ticks with `input` (or a function of the tick). */
-function run(s: DriftPhaseState, spec: ReturnType<typeof resolveCarSpec>, n: number, input: Partial<DriftStepInput> | ((k: number) => Partial<DriftStepInput>)): void {
+function run(
+  s: DriftPhaseState,
+  spec: ReturnType<typeof resolveCarSpec>,
+  n: number,
+  input: Partial<DriftStepInput> | ((k: number) => Partial<DriftStepInput>),
+): void {
   for (let k = 0; k < n; k++) stepDriftPhase(s, base(typeof input === "function" ? input(k) : input), spec);
 }
 
@@ -67,18 +80,58 @@ function targetSlip(r: UnitRecorder): void {
       prev = b;
     }
     r.ok(`${id}: slip target monotone in steer`, mono);
-    r.near(`${id}: full counter-steer (no throttle) = counter angle`, driftTargetSlip(-1, 0, 0, c, NEUTRAL), c.driftSlipCounter * DEG, 1e-9);
-    r.near(`${id}: centred steer (no throttle) = neutral angle`, driftTargetSlip(0, 0, 0, c, NEUTRAL), c.driftSlipNeutral * DEG, 1e-9);
-    r.near(`${id}: full steer (no throttle) = full angle`, driftTargetSlip(1, 0, 0, c, NEUTRAL), c.driftSlipFull * DEG, 1e-9);
-    r.ok(`${id}: counter < neutral < full`, c.driftSlipCounter < c.driftSlipNeutral && c.driftSlipNeutral < c.driftSlipFull);
-    r.near(`${id}: throttle adds driftSlipThrottle`, driftTargetSlip(0.5, 1, 0, c, NEUTRAL) - driftTargetSlip(0.5, 0, 0, c, NEUTRAL), c.driftSlipThrottle * DEG, 1e-9);
-    r.ok(`${id}: lifting tightens the angle`, driftTargetSlip(1, 0.2, 0, c, NEUTRAL) < driftTargetSlip(1, 1, 0, c, NEUTRAL));
-    r.near(`${id}: off-road term`, driftTargetSlip(0, 0, 1, c, NEUTRAL) - driftTargetSlip(0, 0, 0, c, NEUTRAL), c.driftSlipLoose * DEG, 1e-9);
+    r.near(
+      `${id}: full counter-steer (no throttle) = counter angle`,
+      driftTargetSlip(-1, 0, 0, c, NEUTRAL),
+      c.driftSlipCounter * DEG,
+      1e-9,
+    );
+    r.near(
+      `${id}: centred steer (no throttle) = neutral angle`,
+      driftTargetSlip(0, 0, 0, c, NEUTRAL),
+      c.driftSlipNeutral * DEG,
+      1e-9,
+    );
+    r.near(
+      `${id}: full steer (no throttle) = full angle`,
+      driftTargetSlip(1, 0, 0, c, NEUTRAL),
+      c.driftSlipFull * DEG,
+      1e-9,
+    );
+    r.ok(
+      `${id}: counter < neutral < full`,
+      c.driftSlipCounter < c.driftSlipNeutral && c.driftSlipNeutral < c.driftSlipFull,
+    );
+    r.near(
+      `${id}: throttle adds driftSlipThrottle`,
+      driftTargetSlip(0.5, 1, 0, c, NEUTRAL) - driftTargetSlip(0.5, 0, 0, c, NEUTRAL),
+      c.driftSlipThrottle * DEG,
+      1e-9,
+    );
+    r.ok(
+      `${id}: lifting tightens the angle`,
+      driftTargetSlip(1, 0.2, 0, c, NEUTRAL) < driftTargetSlip(1, 1, 0, c, NEUTRAL),
+    );
+    r.near(
+      `${id}: off-road term`,
+      driftTargetSlip(0, 0, 1, c, NEUTRAL) - driftTargetSlip(0, 0, 0, c, NEUTRAL),
+      c.driftSlipLoose * DEG,
+      1e-9,
+    );
     const dmg = driftTargetSlip(0, 0, 0, c, { rearGrip: 0.8 }) - driftTargetSlip(0, 0, 0, c, NEUTRAL);
     r.range(`${id}: rear damage adds up to ~5 deg`, dmg / DEG, 4, 6);
-    r.ok(`${id}: slip target capped`, driftTargetSlip(1, 1, 1, { ...c, driftSlipFull: 80 }, { rearGrip: 0 }) <= c.driftSlipCap * DEG + 1e-12);
-    r.ok(`${id}: full + throttle + loose + damage is held at the cap`, driftTargetSlip(1, 1, 1, c, { rearGrip: 0.8 }) <= c.driftSlipCap * DEG + 1e-12);
-    r.ok(`${id}: steer beyond +-1 clamps`, driftTargetSlip(3, 1, 0, c, NEUTRAL) === driftTargetSlip(1, 1, 0, c, NEUTRAL));
+    r.ok(
+      `${id}: slip target capped`,
+      driftTargetSlip(1, 1, 1, { ...c, driftSlipFull: 80 }, { rearGrip: 0 }) <= c.driftSlipCap * DEG + 1e-12,
+    );
+    r.ok(
+      `${id}: full + throttle + loose + damage is held at the cap`,
+      driftTargetSlip(1, 1, 1, c, { rearGrip: 0.8 }) <= c.driftSlipCap * DEG + 1e-12,
+    );
+    r.ok(
+      `${id}: steer beyond +-1 clamps`,
+      driftTargetSlip(3, 1, 0, c, NEUTRAL) === driftTargetSlip(1, 1, 0, c, NEUTRAL),
+    );
   }
 }
 
@@ -113,7 +166,13 @@ function phases(r: UnitRecorder): void {
   s = fresh();
   run(s, c, 1, { steer: 0, beta: 100 * DEG });
   r.eq("already spun: no entry", s.phase, DRIFT_IDLE);
-  r.ok("entering counts as drifting, idle and exiting do not", isDriftActive(DRIFT_ENTERING) && isDriftActive(DRIFT_HOLDING) && !isDriftActive(DRIFT_IDLE) && !isDriftActive(DRIFT_EXITING));
+  r.ok(
+    "entering counts as drifting, idle and exiting do not",
+    isDriftActive(DRIFT_ENTERING) &&
+      isDriftActive(DRIFT_HOLDING) &&
+      !isDriftActive(DRIFT_IDLE) &&
+      !isDriftActive(DRIFT_EXITING),
+  );
 
   // entering -> holding
   s = fresh();
@@ -156,17 +215,33 @@ function phases(r: UnitRecorder): void {
     return x.phase;
   };
   r.eq("button released: exiting", exitFrom({ drift: false, beta: 35 * DEG }), DRIFT_EXITING);
-  r.eq("speed below min - margin: exiting", exitFrom({ speedKmh: c.driftMinSpeedKmh - c.driftExitSpeedMargin - 1, beta: 35 * DEG }), DRIFT_EXITING);
-  r.eq("speed between min - margin and min: still drifting", exitFrom({ speedKmh: c.driftMinSpeedKmh - 2, beta: 35 * DEG }), DRIFT_HOLDING);
+  r.eq(
+    "speed below min - margin: exiting",
+    exitFrom({ speedKmh: c.driftMinSpeedKmh - c.driftExitSpeedMargin - 1, beta: 35 * DEG }),
+    DRIFT_EXITING,
+  );
+  r.eq(
+    "speed between min - margin and min: still drifting",
+    exitFrom({ speedKmh: c.driftMinSpeedKmh - 2, beta: 35 * DEG }),
+    DRIFT_HOLDING,
+  );
   r.eq("airborne briefly: still drifting", exitFrom({ grounded: 0, beta: 35 * DEG }, 10), DRIFT_HOLDING);
-  r.eq("airborne > driftAirTime: exiting", exitFrom({ grounded: 0, beta: 35 * DEG }, Math.ceil(c.driftAirTime / DT) + 2), DRIFT_EXITING);
+  r.eq(
+    "airborne > driftAirTime: exiting",
+    exitFrom({ grounded: 0, beta: 35 * DEG }, Math.ceil(c.driftAirTime / DT) + 2),
+    DRIFT_EXITING,
+  );
   r.eq("spun (|beta| > 90): exiting", exitFrom({ beta: 95 * DEG }), DRIFT_EXITING);
   r.eq("spun the other way: exiting", exitFrom({ beta: -95 * DEG }), DRIFT_EXITING);
   s = fresh();
   run(s, c, 1, {});
   run(s, c, 2, { beta: 35 * DEG });
   run(s, c, 1, { drift: false });
-  r.eq("exit holds while the slip is still open", (run(s, c, Math.ceil(c.driftExitMaxTime / DT) - 5, { drift: false, beta: 20 * DEG }), s.phase), DRIFT_EXITING);
+  r.eq(
+    "exit holds while the slip is still open",
+    (run(s, c, Math.ceil(c.driftExitMaxTime / DT) - 5, { drift: false, beta: 20 * DEG }), s.phase),
+    DRIFT_EXITING,
+  );
   run(s, c, 10, { drift: false, beta: 20 * DEG });
   r.eq("exit ends at driftExitMaxTime even with slip left", s.phase, DRIFT_IDLE);
   s = fresh();
@@ -282,7 +357,10 @@ function rampGrace(r: UnitRecorder): void {
   for (let i = 0; i < 60; i++) stepRampGrace(s, 0, false, DT, 0.3);
   r.ok("grace: still in flight after 1 s", s.rampAir);
   stepRampGrace(s, 2, false, DT, 0.3);
-  r.ok("grace: touchdown ends the flight, starts the landing grace", !s.rampAir && s.rampGraceLeft === 0.3 && rampGraceActive(s));
+  r.ok(
+    "grace: touchdown ends the flight, starts the landing grace",
+    !s.rampAir && s.rampGraceLeft === 0.3 && rampGraceActive(s),
+  );
   for (let i = 0; i < 16; i++) stepRampGrace(s, 4, false, DT, 0.3);
   r.ok("grace: still active 16 ticks after touchdown", rampGraceActive(s));
   for (let i = 0; i < 2; i++) stepRampGrace(s, 4, false, DT, 0.3);
@@ -297,7 +375,10 @@ function rampGrace(r: UnitRecorder): void {
   stepRampGrace(bounce, 0, false, DT, 0.3);
   stepRampGrace(bounce, 4, false, DT, 0.3);
   stepRampGrace(bounce, 0, false, DT, 0.3);
-  r.ok("grace: a bounce keeps counting down (no new flight)", !bounce.rampAir && bounce.rampGraceLeft > 0 && bounce.rampGraceLeft < 0.3);
+  r.ok(
+    "grace: a bounce keeps counting down (no new flight)",
+    !bounce.rampAir && bounce.rampGraceLeft > 0 && bounce.rampGraceLeft < 0.3,
+  );
 
   // CarHealth: the grace waives a landing on the road, not one off it; the state round-trips; reset clears it
   const grace = { landingGraceDv: G, landingGraceSeconds: 0.3 };
@@ -353,7 +434,13 @@ function crashLimits(r: UnitRecorder): void {
   r.ok("CarHealth: ... the engine stops at softEngineMax", scrape.parts[PART_ENGINE]! <= C.softEngineMax + 1e-9);
 }
 
-function stuckRun(d: StuckDetector, seconds: number, sample: { x: number; z: number; upY: number; wheelsGrounded: number } | ((t: number) => { x: number; z: number; upY: number; wheelsGrounded: number })): void {
+function stuckRun(
+  d: StuckDetector,
+  seconds: number,
+  sample:
+    | { x: number; z: number; upY: number; wheelsGrounded: number }
+    | ((t: number) => { x: number; z: number; upY: number; wheelsGrounded: number }),
+): void {
   const n = Math.round(seconds / DT);
   for (let k = 0; k < n; k++) d.update(DT, typeof sample === "function" ? sample(k * DT) : sample);
 }

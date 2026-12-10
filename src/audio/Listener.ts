@@ -29,11 +29,25 @@ export function listenerState(ctx: BaseAudioContext): ListenerState {
  * Call once per rendered frame with the camera position, forward and up vectors (Babylon's left-handed world: the
  * panner maths only needs the three vectors to be in the same space as the emitters, which they are).
  */
-export function updateListener(ctx: BaseAudioContext, position: Vec3Like, forward: Vec3Like, up: Vec3Like, velocity?: Vec3Like): void {
+export function updateListener(
+  ctx: BaseAudioContext,
+  position: Vec3Like,
+  forward: Vec3Like,
+  up: Vec3Like,
+  velocity?: Vec3Like,
+): void {
   const s = listenerState(ctx);
-  s.position.x = position.x; s.position.y = position.y; s.position.z = position.z;
-  s.forward.x = forward.x; s.forward.y = forward.y; s.forward.z = forward.z;
-  if (velocity) { s.velocity.x = velocity.x; s.velocity.y = velocity.y; s.velocity.z = velocity.z; }
+  s.position.x = position.x;
+  s.position.y = position.y;
+  s.position.z = position.z;
+  s.forward.x = forward.x;
+  s.forward.y = forward.y;
+  s.forward.z = forward.z;
+  if (velocity) {
+    s.velocity.x = velocity.x;
+    s.velocity.y = velocity.y;
+    s.velocity.z = velocity.z;
+  }
   const l = ctx.listener;
   if (l.positionX !== undefined) {
     l.positionX.value = position.x;
@@ -47,7 +61,10 @@ export function updateListener(ctx: BaseAudioContext, position: Vec3Like, forwar
     l.upZ.value = up.z;
   } else {
     // older Safari: the deprecated setters
-    const legacy = l as unknown as { setPosition(x: number, y: number, z: number): void; setOrientation(fx: number, fy: number, fz: number, ux: number, uy: number, uz: number): void };
+    const legacy = l as unknown as {
+      setPosition(x: number, y: number, z: number): void;
+      setOrientation(fx: number, fy: number, fz: number, ux: number, uy: number, uz: number): void;
+    };
     legacy.setPosition(position.x, position.y, position.z);
     legacy.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
   }
@@ -57,7 +74,13 @@ export function updateListener(ctx: BaseAudioContext, position: Vec3Like, forwar
  * Doppler playback-rate factor (Web Audio removed the panner's Doppler, so the player applies it by hand):
  * > 1 when source and listener close in. Clamped to 0.7..1.4 so a fast flyby never goes cartoonish.
  */
-export function dopplerRatio(listenerPos: Vec3Like, listenerVel: Vec3Like, sourcePos: Vec3Like, sourceVel: Vec3Like, speedOfSound = 343): number {
+export function dopplerRatio(
+  listenerPos: Vec3Like,
+  listenerVel: Vec3Like,
+  sourcePos: Vec3Like,
+  sourceVel: Vec3Like,
+  speedOfSound = 343,
+): number {
   const dx = listenerPos.x - sourcePos.x;
   const dy = listenerPos.y - sourcePos.y;
   const dz = listenerPos.z - sourcePos.z;

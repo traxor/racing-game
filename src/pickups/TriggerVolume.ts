@@ -16,7 +16,10 @@ interface TriggerEvent {
   type: string;
 }
 interface TriggerPlugin {
-  onTriggerCollisionObservable: { add(cb: (e: TriggerEvent) => void): Observer<TriggerEvent>; remove(o: Observer<TriggerEvent>): boolean };
+  onTriggerCollisionObservable: {
+    add(cb: (e: TriggerEvent) => void): Observer<TriggerEvent>;
+    remove(o: Observer<TriggerEvent>): boolean;
+  };
 }
 
 export class TriggerVolume {

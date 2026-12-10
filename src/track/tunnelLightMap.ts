@@ -99,7 +99,8 @@ export function tunnelLampLight(s: number, across: number, lampS: readonly numbe
 /** Lap distances of the ceiling lamps of every tunnel. */
 export function tunnelLampDistances(spline: TrackSpline, tunnels: readonly TunnelSpec[]): number[] {
   const out: number[] = [];
-  for (const t of tunnels) for (const i of tunnelLampFrames(spline, t, tunnelDims(t))) out.push(spline.wrap(i) * spline.ds);
+  for (const t of tunnels)
+    for (const i of tunnelLampFrames(spline, t, tunnelDims(t))) out.push(spline.wrap(i) * spline.ds);
   return out.sort((a, b) => a - b);
 }
 
@@ -128,13 +129,21 @@ interface Sample {
 }
 
 /** Rasterises the tunnels of a spline; null when there are none. */
-export function bakeTunnelLightMap(spline: TrackSpline, tunnels: readonly TunnelSpec[], opts: TunnelLightMapOptions = {}): TunnelLightMap | null {
+export function bakeTunnelLightMap(
+  spline: TrackSpline,
+  tunnels: readonly TunnelSpec[],
+  opts: TunnelLightMapOptions = {},
+): TunnelLightMap | null {
   return runSync(bakeTunnelLightMapGen(spline, tunnels, opts));
 }
 
 /** The bake as a resumable computation (core/slicing.ts): yields every few dozen samples (sample collection, then
  *  rasterising), so the browser load keeps the main thread free. The same map as `bakeTunnelLightMap`. */
-export function* bakeTunnelLightMapGen(spline: TrackSpline, tunnels: readonly TunnelSpec[], opts: TunnelLightMapOptions = {}): Sliced<TunnelLightMap | null> {
+export function* bakeTunnelLightMapGen(
+  spline: TrackSpline,
+  tunnels: readonly TunnelSpec[],
+  opts: TunnelLightMapOptions = {},
+): Sliced<TunnelLightMap | null> {
   if (tunnels.length === 0) return null;
   const L = spline.length;
   const T = TUNING.track.tunnel;
@@ -214,7 +223,11 @@ export function* bakeTunnelLightMapGen(spline: TrackSpline, tunnels: readonly Tu
       if (ix < 0 || iz < 0 || ix >= width || iz >= height) continue;
       const o = (iz * width + ix) * 4;
       // the outdoor shade fades out sideways (no hard edge where the stamped strip ends)
-      const b = Math.round((1 - (1 - sm.shade) * (1 - smooth((Math.abs(l) - SHADE_LATERAL) / Math.max(1, sm.ext - SHADE_LATERAL - MARGIN)))) * 255);
+      const b = Math.round(
+        (1 -
+          (1 - sm.shade) * (1 - smooth((Math.abs(l) - SHADE_LATERAL) / Math.max(1, sm.ext - SHADE_LATERAL - MARGIN)))) *
+          255,
+      );
       if (r < data[o]!) data[o] = r;
       if (b < data[o + 2]!) data[o + 2] = b;
       data[o + 3] = a;
@@ -254,7 +267,12 @@ export function sampleTunnelLightMap(m: TunnelLightMap, x: number, z: number): T
 const cache = new Map<string, TunnelLightMap | null>();
 
 /** The baked map of a map's tunnels, cached per map id and resolution (a pure function of the spline and the specs). */
-export function tunnelLightMapFor(mapId: string, spline: TrackSpline, tunnels: readonly TunnelSpec[], opts: TunnelLightMapOptions = {}): TunnelLightMap | null {
+export function tunnelLightMapFor(
+  mapId: string,
+  spline: TrackSpline,
+  tunnels: readonly TunnelSpec[],
+  opts: TunnelLightMapOptions = {},
+): TunnelLightMap | null {
   if (tunnels.length === 0) return null;
   const key = `${mapId}|${opts.texel ?? 0.5}|${opts.maxSize ?? 2048}`;
   if (cache.has(key)) return cache.get(key)!;
@@ -265,7 +283,12 @@ export function tunnelLightMapFor(mapId: string, spline: TrackSpline, tunnels: r
 
 /** `tunnelLightMapFor` as a resumable computation: a cache hit returns at once (the cache is shared with the sync form);
  *  a miss bakes in slices and stores the result. */
-export function* tunnelLightMapForGen(mapId: string, spline: TrackSpline, tunnels: readonly TunnelSpec[], opts: TunnelLightMapOptions = {}): Sliced<TunnelLightMap | null> {
+export function* tunnelLightMapForGen(
+  mapId: string,
+  spline: TrackSpline,
+  tunnels: readonly TunnelSpec[],
+  opts: TunnelLightMapOptions = {},
+): Sliced<TunnelLightMap | null> {
   if (tunnels.length === 0) return null;
   const key = `${mapId}|${opts.texel ?? 0.5}|${opts.maxSize ?? 2048}`;
   if (cache.has(key)) return cache.get(key)!;

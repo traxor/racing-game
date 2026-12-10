@@ -119,7 +119,12 @@ export class Tactics {
 
   reset(skill: BotSkill, dt: number): void {
     this.setSkill(skill, dt);
-    this.counts.decisions = this.counts.overtakes = this.counts.defends = this.counts.avoids = this.counts.hazardDecisions = 0;
+    this.counts.decisions =
+      this.counts.overtakes =
+      this.counts.defends =
+      this.counts.avoids =
+      this.counts.hazardDecisions =
+        0;
     this.awareness.reset();
     this.forget();
     this.itemOffset = 0;
@@ -629,7 +634,19 @@ export class Tactics {
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
       if (Math.abs(w.hy[k]! - myY) > C.sameLevelM) continue;
-      if (!this.awareness.knows(w.hId[k]!, w.hOwner[k]!, rel, this.tick, this.skill, this.delay, dt, w.hKind[k] === HZ_HOLE)) continue;
+      if (
+        !this.awareness.knows(
+          w.hId[k]!,
+          w.hOwner[k]!,
+          rel,
+          this.tick,
+          this.skill,
+          this.delay,
+          dt,
+          w.hKind[k] === HZ_HOLE,
+        )
+      )
+        continue;
       // a hole is steered round like a slick (soft: an early lateral offset, no follow cap); only a barrier is braked for
       const barrier = w.hKind[k] === HZ_BARRIER;
       const id = count + k;

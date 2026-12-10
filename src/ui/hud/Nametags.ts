@@ -79,7 +79,13 @@ export class Nametags {
   private readonly eligible: (i: number) => boolean;
 
   /** `buildings`: the city's box colliders (trees and rocks do not hide a tag: the ray tests the ground and these only). */
-  constructor(adt: AdvancedDynamicTexture, scene: Scene, cars: readonly TagCar[], info: TagRaceInfo, private readonly buildings: readonly BoxOccluder[] = []) {
+  constructor(
+    adt: AdvancedDynamicTexture,
+    scene: Scene,
+    cars: readonly TagCar[],
+    info: TagRaceInfo,
+    private readonly buildings: readonly BoxOccluder[] = [],
+  ) {
     this.adt = adt;
     this.scene = scene;
     this.cars = cars;
@@ -209,7 +215,14 @@ export class Nametags {
       this.vis[s.car] = stepFade(this.vis[s.car]!, this.clear[s.car]!, dt, N.occlusionFadeS);
       const alpha = tagAlpha(dist, N, this.vis[s.car]!, car.wrecked);
       projectAnchor(p.x, p.y + car.spec.height + N.lift, p.z, this.viewProj.m, W, H, this.proj);
-      if (alpha <= 0.01 || this.proj.behind || this.proj.x < -200 || this.proj.x > W + 200 || this.proj.y < -100 || this.proj.y > H + 100) {
+      if (
+        alpha <= 0.01 ||
+        this.proj.behind ||
+        this.proj.x < -200 ||
+        this.proj.x > W + 200 ||
+        this.proj.y < -100 ||
+        this.proj.y > H + 100
+      ) {
         s.box.isVisible = false;
         continue;
       }
@@ -241,7 +254,8 @@ export class Nametags {
     this.ray.reset(this.rayFrom, this.anchor);
     pe.raycastToRef(this.rayFrom, this.anchor, this.ray, { collideWith: GROUND_QUERY });
     let blocked = this.ray.hasHit;
-    for (let i = 0; !blocked && i < this.buildings.length; i++) blocked = segmentHitsBox(this.rayFrom, this.anchor, this.buildings[i]!);
+    for (let i = 0; !blocked && i < this.buildings.length; i++)
+      blocked = segmentHitsBox(this.rayFrom, this.anchor, this.buildings[i]!);
     this.clear[ci] = blocked ? 0 : 1;
     // a tag that has just appeared starts from its answer instead of fading in from this car's old value
     if (fresh) this.vis[ci] = this.clear[ci]!;
@@ -249,9 +263,7 @@ export class Nametags {
 
   private setText(s: Slot, tc: TagCar, car: Car): void {
     const done = this.info.finished(car);
-    const key = this.showPosition
-      ? `${done ? FINISH_GLYPH : `P${this.info.position(car)}`}  ${car.name}`
-      : car.name;
+    const key = this.showPosition ? `${done ? FINISH_GLYPH : `P${this.info.position(car)}`}  ${car.name}` : car.name;
     if (key !== s.key) {
       s.key = key;
       s.text.text = key;

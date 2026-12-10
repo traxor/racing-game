@@ -63,7 +63,12 @@ export class Barrier {
     this.root.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), pose.yaw);
     this.root.position.set(pose.x, pose.y + B.height / 2 + B.dropLiftM, pose.z);
     this.body = new PhysicsBody(this.root, PhysicsMotionType.DYNAMIC, false, scene);
-    const shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), new Vector3(B.length, B.height, B.depth), scene);
+    const shape = new PhysicsShapeBox(
+      Vector3.Zero(),
+      Quaternion.Identity(),
+      new Vector3(B.length, B.height, B.depth),
+      scene,
+    );
     shape.material = { friction: B.friction, restitution: B.restitution };
     shape.filterMembershipMask = CollisionGroup.PROP;
     shape.filterCollideMask = GROUND_QUERY | CollisionGroup.WALL | CollisionGroup.CAR | CollisionGroup.PROP;
@@ -106,7 +111,8 @@ export class Barrier {
   sink(): void {
     if (this.sinking || this.done) return;
     this.sinking = true;
-    this.shape.filterCollideMask = (GROUND_QUERY & ~CollisionGroup.ICE) | CollisionGroup.WALL | CollisionGroup.CAR | CollisionGroup.PROP;
+    this.shape.filterCollideMask =
+      (GROUND_QUERY & ~CollisionGroup.ICE) | CollisionGroup.WALL | CollisionGroup.CAR | CollisionGroup.PROP;
     // a resting block is asleep and neither a mask change nor an impulse wakes it: re-setting the motion type does
     this.body.setMotionType(PhysicsMotionType.ANIMATED);
     this.body.setMotionType(PhysicsMotionType.DYNAMIC);
@@ -129,7 +135,12 @@ export class Barrier {
     const p = this.position;
     const ground = this.track.heightAt(p.x, p.z, p.y);
     if (this.sinking && p.y < ground - TUNING.ice.holes.propSunkM) this.done = true;
-    if (this.ttl <= 0 || p.y < ground - B.minBelowGroundM || this.track.distanceToRoad(p.x, p.z) > B.maxOffRoadM || !Number.isFinite(p.y)) {
+    if (
+      this.ttl <= 0 ||
+      p.y < ground - B.minBelowGroundM ||
+      this.track.distanceToRoad(p.x, p.z) > B.maxOffRoadM ||
+      !Number.isFinite(p.y)
+    ) {
       this.done = true;
     }
   }

@@ -105,7 +105,13 @@ const graceCountdown = (left: number, dt: number): number => (left - dt > 1e-9 ?
  * Leaving a ramp (grounded on it, then no wheel grounded) starts the flight; the first touchdown starts
  * `graceSeconds` of landing grace, which then counts down (also through a bounce).
  */
-export function stepRampGrace(s: RampGraceState, grounded: number, onRamp: boolean, dt: number, graceSeconds: number): void {
+export function stepRampGrace(
+  s: RampGraceState,
+  grounded: number,
+  onRamp: boolean,
+  dt: number,
+  graceSeconds: number,
+): void {
   if (grounded > 0) {
     if (s.rampAir) {
       s.rampAir = false;
@@ -343,7 +349,10 @@ export class CarHealth implements RampGraceState {
   readonly damageEvents: DamageEvent[] = [];
   private readonly damagePool: DamageEvent[] = [];
 
-  constructor(spec: HealthSpec = { maxHealth: TUNING.damage.maxHealth, armor: 1, partResist: 1 }, grace: RampGraceSpec = TUNING.car.air) {
+  constructor(
+    spec: HealthSpec = { maxHealth: TUNING.damage.maxHealth, armor: 1, partResist: 1 },
+    grace: RampGraceSpec = TUNING.car.air,
+  ) {
     this.grace = grace;
     this.maxHealth = spec.maxHealth;
     this.armor = spec.armor;
@@ -453,7 +462,14 @@ export class CarHealth implements RampGraceState {
   }
 
   /** The one place a health loss is recorded (pushed when something was lost or absorbed). */
-  private record(source: number, item: ItemId | undefined, kind: DamageEvent["kind"], lost: number, absorbed: number, wrecked: boolean): void {
+  private record(
+    source: number,
+    item: ItemId | undefined,
+    kind: DamageEvent["kind"],
+    lost: number,
+    absorbed: number,
+    wrecked: boolean,
+  ): void {
     if (lost + absorbed <= 0) return;
     const n = this.damageEvents.length;
     let e = this.damagePool[n];
@@ -552,7 +568,13 @@ export class CarHealth implements RampGraceState {
     if (hp <= 0) return;
     this.crashHp += hp;
     const engineBefore = this.parts[PART_ENGINE]!;
-    this.applyHit({ hp, fromAngleDeg: from.angle, kind: "crash", partGain: TUNING.damage.parts.hitGain, below: from.below });
+    this.applyHit({
+      hp,
+      fromAngleDeg: from.angle,
+      kind: "crash",
+      partGain: TUNING.damage.parts.hitGain,
+      below: from.below,
+    });
     if (dv < C.hardDv && this.parts[PART_ENGINE]! > C.softEngineMax)
       this.parts[PART_ENGINE] = Math.max(engineBefore, C.softEngineMax);
   }
@@ -607,7 +629,10 @@ export class CarHealth implements RampGraceState {
     if (depth > W.damageDepth && !this.wrecked) {
       const was = this.wreckPending();
       const lost = this.damage(W.damagePerSecond * dt);
-      this.setPart(PART_ENGINE, this.parts[PART_ENGINE]! + TUNING.damage.parts.waterEnginePerSecond * this.partResist * dt);
+      this.setPart(
+        PART_ENGINE,
+        this.parts[PART_ENGINE]! + TUNING.damage.parts.waterEnginePerSecond * this.partResist * dt,
+      );
       this.record(-1, undefined, "water", lost, 0, !was && this.wreckPending());
     }
   }

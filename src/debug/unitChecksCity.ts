@@ -13,7 +13,15 @@ import { getMap } from "../maps";
 import type { MapDefinition } from "../maps/types";
 import { boxCorners, boxGap, boxRectGap, buildCityLayout, orientedBoxDistance, SIDE_STREET_HALF } from "../track/City";
 import type { CityLayout, CityProp, CityQueries, GroundBox } from "../track/City";
-import { bakeLampLightMap, cityLampLightMap, LAMP_CUTOFF, LAMP_PEAK, lampSources, LED_LAMP_COLOR, sampleLampLightMap } from "../track/lampLightMap";
+import {
+  bakeLampLightMap,
+  cityLampLightMap,
+  LAMP_CUTOFF,
+  LAMP_PEAK,
+  lampSources,
+  LED_LAMP_COLOR,
+  sampleLampLightMap,
+} from "../track/lampLightMap";
 import { isRoadHit, markPavedAreas } from "../track/RoadSurface";
 import type { SolidObstacle } from "../track/TrackLayout";
 import { Track } from "../track/Track";
@@ -93,7 +101,11 @@ function boxDistanceChecks(r: UnitRecorder): void {
   // the long axis points along (1, 1)/sqrt2: a point 30 m along it is 5 m from the end
   const k = 30 / Math.SQRT2;
   r.near("hazard grid: rotated building, past the short end", rot.clearance(k, k), 5);
-  r.near("hazard grid: far buildings are not seen", new HazardGrid([building(500, 500, 5, 5, 0)], []).clearance(0, 0), 12);
+  r.near(
+    "hazard grid: far buildings are not seen",
+    new HazardGrid([building(500, 500, 5, 5, 0)], []).clearance(0, 0),
+    12,
+  );
   // a long building registered across several cells: seen from a cell its centre is not in
   const longBuilding = new HazardGrid([building(0, 0, 4, 60, 0)], []);
   r.near("hazard grid: a 120 m building is seen from a cell 50 m from its centre", longBuilding.clearance(8, 50), 4);
@@ -101,7 +113,11 @@ function boxDistanceChecks(r: UnitRecorder): void {
 
 function pavedChecks(r: UnitRecorder): void {
   const body = {} as PhysicsBody;
-  markPavedAreas(body, [{ minX: -100, maxX: 100, minZ: -100, maxZ: 100 }], [{ minX: 10, maxX: 30, minZ: 10, maxZ: 30 }]);
+  markPavedAreas(
+    body,
+    [{ minX: -100, maxX: 100, minZ: -100, maxZ: 100 }],
+    [{ minX: 10, maxX: 30, minZ: 10, maxZ: 30 }],
+  );
   r.eq("paved: inside the square", isRoadHit(body, 0, 0), true);
   r.eq("paved: inside a hole (park)", isRoadHit(body, 20, 20), false);
   r.eq("paved: the hole's edge belongs to the park", isRoadHit(body, 10, 20), false);
@@ -133,8 +149,14 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
     r.ok("layout: two builds are identical", JSON.stringify(again) === JSON.stringify(layout));
     await initPhysics(scene2, ctx.wasmBinary);
     const full = new Track(scene2, map, { colliders: false });
-    r.ok("layout: lite and full tracks have the identical layout", JSON.stringify(full.city) === JSON.stringify(layout));
-    r.ok("layout: lite and full tracks have the identical obstacles", JSON.stringify(full.obstacles) === JSON.stringify(track.obstacles));
+    r.ok(
+      "layout: lite and full tracks have the identical layout",
+      JSON.stringify(full.city) === JSON.stringify(layout),
+    );
+    r.ok(
+      "layout: lite and full tracks have the identical obstacles",
+      JSON.stringify(full.obstacles) === JSON.stringify(track.obstacles),
+    );
     full.dispose();
 
     // buildings: clear of the road
@@ -146,10 +168,17 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
         minRoad = Math.min(minRoad, track.distanceToRoad(x, z));
         for (const ch of map.terrain.channels ?? [])
           for (let i = 0; i + 1 < ch.points.length; i++)
-            minCanal = Math.min(minCanal, segDist(x, z, ch.points[i]![0], ch.points[i]![1], ch.points[i + 1]![0], ch.points[i + 1]![1]) - ch.halfWidth);
+            minCanal = Math.min(
+              minCanal,
+              segDist(x, z, ch.points[i]![0], ch.points[i]![1], ch.points[i + 1]![0], ch.points[i + 1]![1]) -
+                ch.halfWidth,
+            );
       }
     }
-    r.ok(`buildings: no outline point closer than sidewalk - 0.01 to the road (min ${minRoad.toFixed(3)} m)`, minRoad >= city.sidewalk - 0.01);
+    r.ok(
+      `buildings: no outline point closer than sidewalk - 0.01 to the road (min ${minRoad.toFixed(3)} m)`,
+      minRoad >= city.sidewalk - 0.01,
+    );
     r.ok(`buildings: at least 2 m (minus sampling) from every canal (min ${minCanal.toFixed(2)} m)`, minCanal >= 1.9);
     // no overlaps
     let overlaps = 0;
@@ -158,7 +187,11 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
       for (let j = i + 1; j < bs.length; j++) {
         const a = bs[i]!;
         const b = bs[j]!;
-        if (Math.hypot(a.x - b.x, a.z - b.z) > Math.hypot(a.halfWidth, a.halfDepth) + Math.hypot(b.halfWidth, b.halfDepth)) continue;
+        if (
+          Math.hypot(a.x - b.x, a.z - b.z) >
+          Math.hypot(a.halfWidth, a.halfDepth) + Math.hypot(b.halfWidth, b.halfDepth)
+        )
+          continue;
         if (boxGap(boxOf(a), boxOf(b)) < -0.01) overlaps++;
       }
     r.eq("buildings: no two overlap", overlaps, 0);
@@ -166,27 +199,54 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
     for (const b of bs) for (const o of city.open ?? []) if (boxRectGap(boxOf(b), o.rect) <= 0) inOpen++;
     r.eq("buildings: none touches an open rect (park, plaza)", inOpen, 0);
     const heights = bs.every((b) => {
-      const d = city.districts.find((q) => b.x >= q.rect[0] && b.x <= q.rect[2] && b.z >= q.rect[1] && b.z <= q.rect[3]);
+      const d = city.districts.find(
+        (q) => b.x >= q.rect[0] && b.x <= q.rect[2] && b.z >= q.rect[1] && b.z <= q.rect[3],
+      );
       return d !== undefined && d.style === b.style && b.height >= d.heightRange[0] && b.height <= d.heightRange[1];
     });
     r.ok("buildings: style and height come from the district containing the centre", heights);
-    r.ok("buildings: every district style appears", city.districts.every((d) => bs.some((b) => b.style === d.style)));
-    r.ok("buildings: ground height under the corners is at or above y", bs.every((b) => boxCorners(boxOf(b)).every(([x, z]) => track.terrain.terrainHeight(x, z) >= b.y - 1e-6)));
+    r.ok(
+      "buildings: every district style appears",
+      city.districts.every((d) => bs.some((b) => b.style === d.style)),
+    );
+    r.ok(
+      "buildings: ground height under the corners is at or above y",
+      bs.every((b) => boxCorners(boxOf(b)).every(([x, z]) => track.terrain.terrainHeight(x, z) >= b.y - 1e-6)),
+    );
     const inRange = bs.length > 100 && bs.length < 1500;
     r.ok(`buildings: sane count (${bs.length})`, inRange);
 
     // obstacles: one solid box per building, after the scenery
     const solid = track.obstacles.filter((o) => o.kind === "building");
-    r.eq("track.obstacles holds every building (and landmark box)", solid.length, bs.length + layout.landmarkBoxes.length);
+    r.eq(
+      "track.obstacles holds every building (and landmark box)",
+      solid.length,
+      bs.length + layout.landmarkBoxes.length,
+    );
     r.ok(
       "track.obstacles: buildings are boxes of the right size (radius = half width, halfAlong = half depth)",
-      solid.every((o, i) => o.radius === bs[i]!.halfWidth && o.halfAlong === bs[i]!.halfDepth && o.heading === bs[i]!.heading && o.height === bs[i]!.height),
+      solid.every(
+        (o, i) =>
+          o.radius === bs[i]!.halfWidth &&
+          o.halfAlong === bs[i]!.halfDepth &&
+          o.heading === bs[i]!.heading &&
+          o.height === bs[i]!.height,
+      ),
     );
     // (the fountains, CitySpec.fountains, follow the buildings)
     const nf = layout.fountains.length;
     const nl = layout.landmarkBoxes.length; // (landmark boxes sit between the buildings and the fountains)
-    r.ok("track.obstacles: buildings come after the scenery", track.obstacles.slice(track.obstacles.length - nf - nl - bs.length, track.obstacles.length - nf - nl).every((o) => o.kind === "building"));
-    r.eq("track.obstacles: one cylinder per fountain at the end", track.obstacles.slice(track.obstacles.length - nf).map((o) => [o.radius, o.halfAlong]), layout.fountains.map((f) => [f.radius, undefined]));
+    r.ok(
+      "track.obstacles: buildings come after the scenery",
+      track.obstacles
+        .slice(track.obstacles.length - nf - nl - bs.length, track.obstacles.length - nf - nl)
+        .every((o) => o.kind === "building"),
+    );
+    r.eq(
+      "track.obstacles: one cylinder per fountain at the end",
+      track.obstacles.slice(track.obstacles.length - nf).map((o) => [o.radius, o.halfAlong]),
+      layout.fountains.map((f) => [f.radius, undefined]),
+    );
 
     // the colliders are boxes of the right size and orientation: horizontal rays at the four faces of some buildings
     stepPhysics(scene, 1 / 60);
@@ -216,7 +276,18 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
         bs.every((o) => {
           if (o === b) return true;
           for (let t = 0; t <= 1; t += 0.1)
-            if (orientedBoxDistance(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, o.x, o.z, o.halfWidth, o.halfDepth, o.heading) < 0.3) return false;
+            if (
+              orientedBoxDistance(
+                x0 + (x1 - x0) * t,
+                z0 + (z1 - z0) * t,
+                o.x,
+                o.z,
+                o.halfWidth,
+                o.halfDepth,
+                o.heading,
+              ) < 0.3
+            )
+              return false;
           return true;
         });
       for (const [hit, want, axis, ok] of [
@@ -242,11 +313,22 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
         }
       }
     }
-    r.ok(`colliders: ${rays} horizontal rays at building faces: ${exact} hit the face, ${rayMiss} missed, ${rayOff} hit deeper than the face`, rays > 40 && rayMiss === 0 && rayOff === 0 && exact >= rays * 0.7);
+    r.ok(
+      `colliders: ${rays} horizontal rays at building faces: ${exact} hit the face, ${rayMiss} missed, ${rayOff} hit deeper than the face`,
+      rays > 40 && rayMiss === 0 && rayOff === 0 && exact >= rays * 0.7,
+    );
     const roof = bs[0]!;
     ray.reset();
-    pe.raycastToRef(new Vector3(roof.x, roof.y + roof.height + 20, roof.z), new Vector3(roof.x, roof.y - 5, roof.z), ray, { collideWith: CollisionGroup.WALL });
-    r.ok("colliders: the roof of the first building is at y + height", ray.hasHit && Math.abs(ray.hitPointWorld.y - (roof.y + roof.height)) < 0.05);
+    pe.raycastToRef(
+      new Vector3(roof.x, roof.y + roof.height + 20, roof.z),
+      new Vector3(roof.x, roof.y - 5, roof.z),
+      ray,
+      { collideWith: CollisionGroup.WALL },
+    );
+    r.ok(
+      "colliders: the roof of the first building is at y + height",
+      ray.hasHit && Math.abs(ray.hitPointWorld.y - (roof.y + roof.height)) < 0.05,
+    );
 
     // blockades cover the invisible wall wherever no building backs it
     const waterLevel = map.terrain.waterLevel ?? -Infinity;
@@ -285,11 +367,17 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
       }
     }
     r.ok(`blockades: the wall has unbacked stretches (${unbacked} samples)`, unbacked > 20);
-    r.eq(`blockades: every unbacked boundary sample is within 1.5 m of a blockade (worst ${worst.toFixed(2)} m)`, uncovered, 0);
+    r.eq(
+      `blockades: every unbacked boundary sample is within 1.5 m of a blockade (worst ${worst.toFixed(2)} m)`,
+      uncovered,
+      0,
+    );
     r.ok(
       "blockades: pieces are at most 14 m, every kind appears, side streets only get street kinds",
       layout.blockades.every((k) => Math.hypot(k.x1 - k.x0, k.z1 - k.z0) <= 14.1) &&
-        (["jersey", "fence", "truck", "railing"] as const).every((kind) => layout.blockades.some((k) => k.kind === kind)),
+        (["jersey", "fence", "truck", "railing"] as const).every((kind) =>
+          layout.blockades.some((k) => k.kind === kind),
+        ),
     );
 
     // street stubs and traffic lights
@@ -314,16 +402,22 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
     // props
     const count = (kind: string): number => layout.props.filter((p) => p.kind === kind).length;
     const kinds = ["lamp", "bollard", "bench", "treePit", ...(layout.parks.length > 0 ? ["parkTree"] : [])];
-    r.ok(`props: lamps (${count("lamp")}), bollards (${count("bollard")}), benches (${count("bench")}), tree pits (${count("treePit")}), park trees (${count("parkTree")}) all present`, kinds.every((k) => count(k) > 0));
+    r.ok(
+      `props: lamps (${count("lamp")}), bollards (${count("bollard")}), benches (${count("bench")}), tree pits (${count("treePit")}), park trees (${count("parkTree")}) all present`,
+      kinds.every((k) => count(k) > 0),
+    );
     // street lamps stand on the ground; an elevated deck (an expressway) has its own lamps on the parapets, at deck height
-    const elevated = (p: { x: number; y: number; z: number }): boolean => p.y - track.terrain.terrainHeight(p.x, p.z) > 3;
+    const elevated = (p: { x: number; y: number; z: number }): boolean =>
+      p.y - track.terrain.terrainHeight(p.x, p.z) > 3;
     const lamps = layout.props.filter((p) => p.kind === "lamp");
     r.ok(
       "props: street lamps stand 0.7 m off the road edge, not in a building, not over water",
-      lamps.filter((p) => !elevated(p)).every((p) => {
-        const d = track.distanceToRoad(p.x, p.z);
-        return d > 0.3 && d < 1.1 && index(p.x, p.z) >= 1.49 && p.y >= waterLevel;
-      }),
+      lamps
+        .filter((p) => !elevated(p))
+        .every((p) => {
+          const d = track.distanceToRoad(p.x, p.z);
+          return d > 0.3 && d < 1.1 && index(p.x, p.z) >= 1.49 && p.y >= waterLevel;
+        }),
     );
     const parapetMid = TUNING.track.wallThickness / 2;
     r.ok(
@@ -333,12 +427,22 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
         const s = n.progress * track.length;
         const f = track.spline.frame(s);
         const d = track.distanceToRoad(p.x, p.z);
-        return (map.bridges ?? []).some((b) => s >= b.from && s <= b.to) && Math.abs(d - parapetMid) < 0.15 && Math.abs(p.y - f.y) < 0.3;
+        return (
+          (map.bridges ?? []).some((b) => s >= b.from && s <= b.to) &&
+          Math.abs(d - parapetMid) < 0.15 &&
+          Math.abs(p.y - f.y) < 0.3
+        );
       }),
     );
     r.ok(
       "props: park trees stand inside a park, beyond the boundary distance",
-      layout.props.filter((p) => p.kind === "parkTree").every((p) => layout.parks.some((q) => p.x >= q[0] && p.x <= q[2] && p.z >= q[1] && p.z <= q[3]) && track.distanceToRoad(p.x, p.z) > map.boundary.distance),
+      layout.props
+        .filter((p) => p.kind === "parkTree")
+        .every(
+          (p) =>
+            layout.parks.some((q) => p.x >= q[0] && p.x <= q[2] && p.z >= q[1] && p.z <= q[3]) &&
+            track.distanceToRoad(p.x, p.z) > map.boundary.distance,
+        ),
     );
     r.ok(
       "props: no street furniture on the road",
@@ -347,10 +451,14 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
     const bridges = map.bridges ?? [];
     r.ok(
       "props: no street lamp on a bridge",
-      lamps.filter((p) => !elevated(p)).every((p) => {
-        const n = track.nearest(new Vector3(p.x, 0, p.z));
-        return bridges.every((bridge) => !(n.progress * track.length >= bridge.from && n.progress * track.length <= bridge.to));
-      }),
+      lamps
+        .filter((p) => !elevated(p))
+        .every((p) => {
+          const n = track.nearest(new Vector3(p.x, 0, p.z));
+          return bridges.every(
+            (bridge) => !(n.progress * track.length >= bridge.from && n.progress * track.length <= bridge.to),
+          );
+        }),
     );
     checkParks(r, layout, city);
 
@@ -363,14 +471,24 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
       const z = ch.points[0]![1] + (ch.points[1]![1] - ch.points[0]![1]) * t;
       high = Math.max(high, track.terrain.terrainHeight(x, z));
     }
-    r.ok(`canal: bed below the water level along the centre (highest ${high.toFixed(2)} m, level ${waterLevel})`, high < waterLevel - 1);
+    r.ok(
+      `canal: bed below the water level along the centre (highest ${high.toFixed(2)} m, level ${waterLevel})`,
+      high < waterLevel - 1,
+    );
     // across the first segment (an east-west one on both maps), 40% along it: clear of the harbour or basin at its ends
     const mid: [number, number] = [ch.points[0]![0] + 0.4 * (ch.points[1]![0] - ch.points[0]![0]), ch.points[0]![1]];
     const bank = (dz: number): number => track.terrain.terrainHeight(mid[0], mid[1] + dz);
-    r.ok("canal: inside the half-width is below the water, 2 cells beyond the bank is ground", bank(ch.halfWidth - 1) < waterLevel && bank(ch.halfWidth + 2 * track.terrain.cell + 0.5) > waterLevel + 1);
+    r.ok(
+      "canal: inside the half-width is below the water, 2 cells beyond the bank is ground",
+      bank(ch.halfWidth - 1) < waterLevel && bank(ch.halfWidth + 2 * track.terrain.cell + 0.5) > waterLevel + 1,
+    );
     if (isTest) {
       const basin = map.terrain.channels![1]!;
-      r.ok("canal: the basin is below the water level at its centre", track.terrain.terrainHeight((basin.points[0]![0] + basin.points[1]![0]) / 2, basin.points[0]![1]) < waterLevel - 1);
+      r.ok(
+        "canal: the basin is below the water level at its centre",
+        track.terrain.terrainHeight((basin.points[0]![0] + basin.points[1]![0]) / 2, basin.points[0]![1]) <
+          waterLevel - 1,
+      );
     }
     // the road crosses the canal on the bridge: the deck is above the water and the route does not enter the channel elsewhere
     let wet = 0;
@@ -386,7 +504,10 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
       let inside = false;
       for (const c of map.terrain.channels ?? [])
         for (let i = 0; i + 1 < c.points.length; i++)
-          if (segDist(f.x, f.z, c.points[i]![0], c.points[i]![1], c.points[i + 1]![0], c.points[i + 1]![1]) < c.halfWidth) inside = true;
+          if (
+            segDist(f.x, f.z, c.points[i]![0], c.points[i]![1], c.points[i + 1]![0], c.points[i + 1]![1]) < c.halfWidth
+          )
+            inside = true;
       if (inside && !was) crossings.push(d);
       was = inside;
     }
@@ -432,7 +553,11 @@ async function cityLayoutChecks(r: UnitRecorder, ctx: UnitContext, mapId = MAP_I
 
 function checkParks(r: UnitRecorder, layout: CityLayout, city: NonNullable<MapDefinition["city"]>): void {
   const want = (k: string): number => (city.open ?? []).filter((o) => o.kind === k).length;
-  r.eq("layout: parks and plazas come from the open rects", [layout.parks.length, layout.plazas.length], [want("park"), want("plaza")]);
+  r.eq(
+    "layout: parks and plazas come from the open rects",
+    [layout.parks.length, layout.plazas.length],
+    [want("park"), want("plaza")],
+  );
 }
 
 function noCity(r: UnitRecorder): void {
@@ -446,16 +571,33 @@ function noCity(r: UnitRecorder): void {
     frameAt: () => ({ x: 0, y: 0, z: 0, heading: 0, halfWidth: 5 }),
   };
   const empty = buildCityLayout({ ...getMap(MAP_ID)!, city: undefined }, q);
-  r.eq("a map without a city has an empty layout", [empty.buildings.length, empty.blockades.length, empty.streets.length, empty.props.length], [0, 0, 0, 0]);
+  r.eq(
+    "a map without a city has an empty layout",
+    [empty.buildings.length, empty.blockades.length, empty.streets.length, empty.props.length],
+    [0, 0, 0, 0],
+  );
 }
 
 /** WP6b: the baked street-lamp light map (pure part: src/track/lampLightMap.ts). */
 function nightLampChecks(r: UnitRecorder): void {
   const lamp = (x: number, z: number, heading = 0): CityProp => ({ kind: "lamp", x, y: 0, z, heading, seed: 1 });
-  const emptyLayout = (props: CityProp[]): CityLayout => ({ buildings: [], blockades: [], streets: [], props, parks: [], plazas: [], fountains: [], landmarks: [], landmarkBoxes: [] });
+  const emptyLayout = (props: CityProp[]): CityLayout => ({
+    buildings: [],
+    blockades: [],
+    streets: [],
+    props,
+    parks: [],
+    plazas: [],
+    fountains: [],
+    landmarks: [],
+    landmarkBoxes: [],
+  });
   const night = getMap("city-test-night")!;
   const day = getMap(MAP_ID)!;
-  r.ok("night map: city-test-night has a night theme, city-test does not", night.theme?.night !== undefined && day.theme?.night === undefined);
+  r.ok(
+    "night map: city-test-night has a night theme, city-test does not",
+    night.theme?.night !== undefined && day.theme?.night === undefined,
+  );
 
   // a lamp at the origin with its arm along +Z: the head (and the pool's peak) is 1.6 m toward +Z
   const one = bakeLampLightMap(lampSources(emptyLayout([lamp(-400, 0)]), night))!;
@@ -465,38 +607,77 @@ function nightLampChecks(r: UnitRecorder): void {
   const sodium = night.theme!.night!.lampColor;
   r.ok(
     `light map: the pool peaks under the lamp head at about colour x peak (${peak.map((v) => v.toFixed(2)).join(",")})`,
-    Math.abs(peak[0] - sodium[0] * LAMP_PEAK) < 0.1 && peak[0] > 0 && peak[0] >= sampleLampLightMap(one, hx + 3, hz)[0] && peak[0] >= sampleLampLightMap(one, hx, hz + 3)[0],
+    Math.abs(peak[0] - sodium[0] * LAMP_PEAK) < 0.1 &&
+      peak[0] > 0 &&
+      peak[0] >= sampleLampLightMap(one, hx + 3, hz)[0] &&
+      peak[0] >= sampleLampLightMap(one, hx, hz + 3)[0],
   );
-  r.eq("light map: zero at 25 m", [sampleLampLightMap(one, hx + 25, hz), sampleLampLightMap(one, hx, hz - 25), sampleLampLightMap(one, hx + 22, hz)], [[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+  r.eq(
+    "light map: zero at 25 m",
+    [sampleLampLightMap(one, hx + 25, hz), sampleLampLightMap(one, hx, hz - 25), sampleLampLightMap(one, hx + 22, hz)],
+    [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+    ],
+  );
   const near = sampleLampLightMap(one, hx + 6, hz)[0];
   const far = sampleLampLightMap(one, hx + 12, hz)[0];
-  r.ok(`light map: falls off smoothly (6 m ${near.toFixed(2)} > 12 m ${far.toFixed(2)} > 0)`, near > far && far > 0 && near < peak[0]);
+  r.ok(
+    `light map: falls off smoothly (6 m ${near.toFixed(2)} > 12 m ${far.toFixed(2)} > 0)`,
+    near > far && far > 0 && near < peak[0],
+  );
   // elongated along the street (the arm points along z, the street runs along x): further reach along x than across
-  r.ok("light map: elongated along the street", sampleLampLightMap(one, hx + 14, hz)[0] > sampleLampLightMap(one, hx, hz + 14)[0]);
-  r.ok(`light map: the pool vanishes at the ${LAMP_CUTOFF} m cut-off across the street`, sampleLampLightMap(one, hx, hz + LAMP_CUTOFF + 0.5)[0] === 0);
+  r.ok(
+    "light map: elongated along the street",
+    sampleLampLightMap(one, hx + 14, hz)[0] > sampleLampLightMap(one, hx, hz + 14)[0],
+  );
+  r.ok(
+    `light map: the pool vanishes at the ${LAMP_CUTOFF} m cut-off across the street`,
+    sampleLampLightMap(one, hx, hz + LAMP_CUTOFF + 0.5)[0] === 0,
+  );
 
   // two lamps 8 m apart add up between them
   const two = bakeLampLightMap(lampSources(emptyLayout([lamp(-400, 0), lamp(-392, 0)]), night))!;
   const midOne = sampleLampLightMap(one, hx + 4, hz)[0];
   const midTwo = sampleLampLightMap(two, hx + 4, hz)[0];
-  r.ok(`light map: two lamps add (${midOne.toFixed(2)} -> ${midTwo.toFixed(2)})`, midTwo > midOne * 1.7 && midTwo < midOne * 2.3);
+  r.ok(
+    `light map: two lamps add (${midOne.toFixed(2)} -> ${midTwo.toFixed(2)})`,
+    midTwo > midOne * 1.7 && midTwo < midOne * 2.3,
+  );
 
   // colour by district: oldtown (west) sodium, towers (east) cool white
   const layout = emptyLayout([lamp(-300, 0), lamp(300, 200)]);
   const src = lampSources(layout, night);
-  r.eq("district colours: oldtown takes the theme lamp colour, towers the LED white", [src[0]!.color, src[1]!.color], [sodium, LED_LAMP_COLOR]);
+  r.eq(
+    "district colours: oldtown takes the theme lamp colour, towers the LED white",
+    [src[0]!.color, src[1]!.color],
+    [sodium, LED_LAMP_COLOR],
+  );
   const mixed = bakeLampLightMap(src)!;
   const w = sampleLampLightMap(mixed, -300, 1.6);
   const e = sampleLampLightMap(mixed, 300, 201.6);
-  r.ok(`light map: sodium is orange (r > b), LED is cool (b >= r) (${w.map((v) => v.toFixed(2)).join(",")} / ${e.map((v) => v.toFixed(2)).join(",")})`, w[0] > w[2] * 2 && e[2] >= e[0]);
+  r.ok(
+    `light map: sodium is orange (r > b), LED is cool (b >= r) (${w.map((v) => v.toFixed(2)).join(",")} / ${e.map((v) => v.toFixed(2)).join(",")})`,
+    w[0] > w[2] * 2 && e[2] >= e[0],
+  );
 
   // deterministic, and cached per map id; day maps have none
   const again = bakeLampLightMap(lampSources(emptyLayout([lamp(-400, 0), lamp(-392, 0)]), night))!;
-  r.ok("light map: two bakes are byte-identical", again.width === two.width && again.height === two.height && again.data.every((v, i) => v === two.data[i]));
+  r.ok(
+    "light map: two bakes are byte-identical",
+    again.width === two.width && again.height === two.height && again.data.every((v, i) => v === two.data[i]),
+  );
   const cached = cityLampLightMap(night, layout);
-  r.ok("light map: cached per map, none on day maps", cached === cityLampLightMap(night, layout) && cached !== null && cityLampLightMap(day, layout) === null);
+  r.ok(
+    "light map: cached per map, none on day maps",
+    cached === cityLampLightMap(night, layout) && cached !== null && cityLampLightMap(day, layout) === null,
+  );
   r.ok("light map: empty without lamps", bakeLampLightMap([]) === null);
-  r.ok(`light map: 0.5 m texels (${one.texel}), RGBA8 size ${one.width}x${one.height}`, one.texel === 0.5 && one.data.length === one.width * one.height * 4);
+  r.ok(
+    `light map: 0.5 m texels (${one.texel}), RGBA8 size ${one.width}x${one.height}`,
+    one.texel === 0.5 && one.data.length === one.width * one.height * 4,
+  );
 }
 
 export function cityNoCitySuite(): UnitSuite {

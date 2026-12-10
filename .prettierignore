@@ -4,3 +4,4 @@ public
 package-lock.json
 scripts/probes
 assets-src
+src/maps/stockholmData.ts

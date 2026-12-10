@@ -65,7 +65,10 @@ export class DartRocket extends Projectile {
     }
     if (this.age >= T.armTime) {
       const groundNow = this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y);
-      if (segmentHitsWorld(this.ctx, from, this.pos, CollisionGroup.WALL | GROUND_QUERY) || this.pos.y < groundNow + 0.05) {
+      if (
+        segmentHitsWorld(this.ctx, from, this.pos, CollisionGroup.WALL | GROUND_QUERY) ||
+        this.pos.y < groundNow + 0.05
+      ) {
         this.explode(null);
         return;
       }

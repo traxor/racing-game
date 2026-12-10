@@ -82,7 +82,14 @@ export class Prefetcher {
   }
 
   stats(): PrefetchStats {
-    return { queued: this.queue.length, active: this.active.size, done: this.done.size, failed: this.failed.size, bytes: this.bytes, paused: this.paused };
+    return {
+      queued: this.queue.length,
+      active: this.active.size,
+      done: this.done.size,
+      failed: this.failed.size,
+      bytes: this.bytes,
+      paused: this.paused,
+    };
   }
 
   dispose(): void {

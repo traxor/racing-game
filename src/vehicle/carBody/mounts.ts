@@ -61,7 +61,10 @@ export function buildRoofMounts(
     return { mesh: m };
   };
   const finish = (label: string, parts: Part[], mat: Material, into: TransformNode): Mesh => {
-    const m = merge(`${name}_${label}`, parts.map((p) => p.mesh))!;
+    const m = merge(
+      `${name}_${label}`,
+      parts.map((p) => p.mesh),
+    )!;
     m.material = mat;
     m.parent = into;
     m.isPickable = false; // hidden with its (disabled) node until the item is mounted
@@ -96,7 +99,12 @@ export function buildRoofMounts(
   });
   // Darts: a triple tube (one over two)
   pod("darts", (n) => {
-    finish("dartBase", [plate(0.95, 0.4), tube(0.11, 0.95, -0.08, 0.1, 0), tube(0.11, 0.95, 0.08, 0.1, 0), tube(0.11, 0.95, 0, 0.21, 0)], trim, n);
+    finish(
+      "dartBase",
+      [plate(0.95, 0.4), tube(0.11, 0.95, -0.08, 0.1, 0), tube(0.11, 0.95, 0.08, 0.1, 0), tube(0.11, 0.95, 0, 0.21, 0)],
+      trim,
+      n,
+    );
   });
   // Hornet: a six-cell box, two rows of three cells on its front face
   pod("hornet", (n) => {

@@ -10,9 +10,23 @@ export type PowerStyle = "chug" | "stabs" | "gallop" | "none";
 export type LeadRhythmCell = [step: number, len: number][];
 
 export type Inst =
-  | "kick" | "snare" | "clap" | "hatC" | "hatO" | "ride" | "crash" | "tom" | "perc"
-  | "bass" | "pad" | "arp" | "lead" | "power"
-  | "riser" | "impact" | "down";
+  | "kick"
+  | "snare"
+  | "clap"
+  | "hatC"
+  | "hatO"
+  | "ride"
+  | "crash"
+  | "tom"
+  | "perc"
+  | "bass"
+  | "pad"
+  | "arp"
+  | "lead"
+  | "power"
+  | "riser"
+  | "impact"
+  | "down";
 
 /** One note or hit. `t` and `d` are in beats from the start of the song; `p` is a MIDI pitch (toms: tom pitch). */
 export interface Ev {
@@ -95,8 +109,19 @@ export interface SoundDesign {
   duck: { bass: number; pad: number; arp: number; lead: number; power: number; release: number };
   /** Linear gains per instrument group and per-stem trims. */
   mix: {
-    kick: number; snare: number; clap: number; hats: number; cym: number; tom: number; perc: number;
-    bass: number; pad: number; arp: number; lead: number; power: number; fx: number;
+    kick: number;
+    snare: number;
+    clap: number;
+    hats: number;
+    cym: number;
+    tom: number;
+    perc: number;
+    bass: number;
+    pad: number;
+    arp: number;
+    lead: number;
+    power: number;
+    fx: number;
     master: number;
   };
 }

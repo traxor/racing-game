@@ -1,13 +1,40 @@
 // Ambience recipes: long seamless stereo beds (one channel per call, so the browser can yield between channels),
 // short positional emitter loops and the sparse "details" (birds, hawk, gull, horn, siren). Pure and deterministic.
 import { rng } from "../dsp";
-import { SR, TAU, attDecay, brownNoise, env, expSweep, filt, finish, harmonics, impulses, loopTone, makeLoop, noiseLoop, osc, pinkNoise, pk, reverb, rmsTo, seconds, sum, wander, whiteNoise } from "../sfx/recipes/kit";
+import {
+  SR,
+  TAU,
+  attDecay,
+  brownNoise,
+  env,
+  expSweep,
+  filt,
+  finish,
+  harmonics,
+  impulses,
+  loopTone,
+  makeLoop,
+  noiseLoop,
+  osc,
+  pinkNoise,
+  pk,
+  reverb,
+  rmsTo,
+  seconds,
+  sum,
+  wander,
+  whiteNoise,
+} from "../sfx/recipes/kit";
 
 export const BED_SECONDS = 24;
 const BED_XFADE = 3;
 
 /** One channel of a bed: noise parts are crossfaded into a loop, `periodic` parts (exact loops) are added after. */
-function bedChannel(gen: (n: number) => Float32Array, periodic: ((len: number) => Float32Array) | null, rms: number): Float32Array {
+function bedChannel(
+  gen: (n: number) => Float32Array,
+  periodic: ((len: number) => Float32Array) | null,
+  rms: number,
+): Float32Array {
   const len = seconds(BED_SECONDS);
   const x = seconds(BED_XFADE);
   const src = gen(len + x);
@@ -37,38 +64,79 @@ function mulInPlace(a: Float32Array, b: Float32Array): Float32Array {
 /** Pine forest: wind moving through needles, a soft low rumble. */
 export function forestBed(seed: number, ch: number): Float32Array {
   const s = seed + ch * 1013;
-  return bedChannel((n) => {
-    const g = gusts(n, s + 1, 0.18, 0.25, 1.4);
-    const wind = mulInPlace(filt(pinkNoise(n, s), "bandpass", (t) => 420 + 160 * Math.sin(t * 0.37) + 80 * Math.sin(t * 0.91 + 1), 0.5, 0, 128), g);
-    const needles = mulInPlace(filt(whiteNoise(n, s + 2), "bandpass", 4200, 0.45, 0, 128), gusts(n, s + 3, 0.22, 0.1, 1.8));
-    const low = filt(brownNoise(n, s + 4), "lowpass", 160);
-    return sum(n, [rmsTo(wind, 1), 1], [rmsTo(needles, 1), 0.28], [rmsTo(low, 1), 0.35]);
-  }, null, 0.1);
+  return bedChannel(
+    (n) => {
+      const g = gusts(n, s + 1, 0.18, 0.25, 1.4);
+      const wind = mulInPlace(
+        filt(
+          pinkNoise(n, s),
+          "bandpass",
+          (t) => 420 + 160 * Math.sin(t * 0.37) + 80 * Math.sin(t * 0.91 + 1),
+          0.5,
+          0,
+          128,
+        ),
+        g,
+      );
+      const needles = mulInPlace(
+        filt(whiteNoise(n, s + 2), "bandpass", 4200, 0.45, 0, 128),
+        gusts(n, s + 3, 0.22, 0.1, 1.8),
+      );
+      const low = filt(brownNoise(n, s + 4), "lowpass", 160);
+      return sum(n, [rmsTo(wind, 1), 1], [rmsTo(needles, 1), 0.28], [rmsTo(low, 1), 0.35]);
+    },
+    null,
+    0.1,
+  );
 }
 
 /** Canyon: dry gusting wind with a thin whistle over the rock. */
 export function canyonBed(seed: number, ch: number): Float32Array {
   const s = seed + ch * 1013;
-  return bedChannel((n) => {
-    const g = gusts(n, s + 1, 0.2, 0.08, 1.6);
-    const wind = mulInPlace(filt(pinkNoise(n, s), "bandpass", (t) => 330 + 220 * Math.sin(t * 0.43), 0.6, 0, 128), g);
-    const whistle = mulInPlace(filt(whiteNoise(n, s + 2), "bandpass", (t) => 1150 + 280 * Math.sin(t * 0.61) + 120 * Math.sin(t * 1.7), 14, 0, 128), gusts(n, s + 3, 0.2, 0.0, 3));
-    const grit = mulInPlace(filt(whiteNoise(n, s + 4), "highpass", 3000, 0.7), gusts(n, s + 5, 0.3, 0.05, 2));
-    const low = filt(brownNoise(n, s + 6), "lowpass", 120);
-    return sum(n, [rmsTo(wind, 1), 1], [rmsTo(whistle, 1), 0.2], [rmsTo(grit, 1), 0.1], [rmsTo(low, 1), 0.4]);
-  }, null, 0.1);
+  return bedChannel(
+    (n) => {
+      const g = gusts(n, s + 1, 0.2, 0.08, 1.6);
+      const wind = mulInPlace(
+        filt(pinkNoise(n, s), "bandpass", (t) => 330 + 220 * Math.sin(t * 0.43), 0.6, 0, 128),
+        g,
+      );
+      const whistle = mulInPlace(
+        filt(
+          whiteNoise(n, s + 2),
+          "bandpass",
+          (t) => 1150 + 280 * Math.sin(t * 0.61) + 120 * Math.sin(t * 1.7),
+          14,
+          0,
+          128,
+        ),
+        gusts(n, s + 3, 0.2, 0.0, 3),
+      );
+      const grit = mulInPlace(filt(whiteNoise(n, s + 4), "highpass", 3000, 0.7), gusts(n, s + 5, 0.3, 0.05, 2));
+      const low = filt(brownNoise(n, s + 6), "lowpass", 120);
+      return sum(n, [rmsTo(wind, 1), 1], [rmsTo(whistle, 1), 0.2], [rmsTo(grit, 1), 0.1], [rmsTo(low, 1), 0.4]);
+    },
+    null,
+    0.1,
+  );
 }
 
 /** City by day: distant traffic, passing swells, a thin air hiss. */
 export function cityDayBed(seed: number, ch: number): Float32Array {
   const s = seed + ch * 1013;
-  return bedChannel((n) => {
-    const rumble = filt(brownNoise(n, s), "lowpass", 210);
-    const mush = mulInPlace(filt(pinkNoise(n, s + 1), "bandpass", 520, 0.4, 0, 128), gusts(n, s + 2, 0.25, 0.2, 2));
-    const pass = mulInPlace(filt(pinkNoise(n, s + 3), "bandpass", (t) => 700 + 300 * Math.sin(t * 0.5), 0.6, 0, 128), gusts(n, s + 4, 0.12, 0.0, 3));
-    const air = filt(whiteNoise(n, s + 5), "highpass", 4500, 0.7);
-    return sum(n, [rmsTo(rumble, 1), 0.9], [rmsTo(mush, 1), 0.45], [rmsTo(pass, 1), 0.35], [rmsTo(air, 1), 0.05]);
-  }, null, 0.1);
+  return bedChannel(
+    (n) => {
+      const rumble = filt(brownNoise(n, s), "lowpass", 210);
+      const mush = mulInPlace(filt(pinkNoise(n, s + 1), "bandpass", 520, 0.4, 0, 128), gusts(n, s + 2, 0.25, 0.2, 2));
+      const pass = mulInPlace(
+        filt(pinkNoise(n, s + 3), "bandpass", (t) => 700 + 300 * Math.sin(t * 0.5), 0.6, 0, 128),
+        gusts(n, s + 4, 0.12, 0.0, 3),
+      );
+      const air = filt(whiteNoise(n, s + 5), "highpass", 4500, 0.7);
+      return sum(n, [rmsTo(rumble, 1), 0.9], [rmsTo(mush, 1), 0.45], [rmsTo(pass, 1), 0.35], [rmsTo(air, 1), 0.05]);
+    },
+    null,
+    0.1,
+  );
 }
 
 /** City at night: electrical hum, ventilation, sparse far traffic. */
@@ -94,11 +162,15 @@ export function cityNightBed(seed: number, ch: number): Float32Array {
 /** Test oval: a plain, quiet breeze. */
 export function testBed(seed: number, ch: number): Float32Array {
   const s = seed + ch * 1013;
-  return bedChannel((n) => {
-    const wind = mulInPlace(filt(pinkNoise(n, s), "bandpass", 500, 0.5, 0, 128), gusts(n, s + 1, 0.2, 0.4, 1));
-    const low = filt(brownNoise(n, s + 2), "lowpass", 140);
-    return sum(n, [rmsTo(wind, 1), 0.7], [rmsTo(low, 1), 0.3]);
-  }, null, 0.07);
+  return bedChannel(
+    (n) => {
+      const wind = mulInPlace(filt(pinkNoise(n, s), "bandpass", 500, 0.5, 0, 128), gusts(n, s + 1, 0.2, 0.4, 1));
+      const low = filt(brownNoise(n, s + 2), "lowpass", 140);
+      return sum(n, [rmsTo(wind, 1), 0.7], [rmsTo(low, 1), 0.3]);
+    },
+    null,
+    0.07,
+  );
 }
 
 // ---------------------------------------------------------------- positional emitter loops (mono)
@@ -106,7 +178,10 @@ export function testBed(seed: number, ch: number): Float32Array {
 export function emitterFountain(seed: number): Float32Array {
   return noiseLoop(
     (n) => {
-      const spray = mulInPlace(filt(whiteNoise(n, seed), "bandpass", 3600, 0.35, 0, 64), gusts(n, seed + 1, 14, 0.5, 1));
+      const spray = mulInPlace(
+        filt(whiteNoise(n, seed), "bandpass", 3600, 0.35, 0, 64),
+        gusts(n, seed + 1, 14, 0.5, 1),
+      );
       const body = filt(pinkNoise(n, seed + 2), "bandpass", 900, 0.5);
       const plink = filt(impulses(n, seed + 3, 40, 1.5), "bandpass", 2600, 3);
       return sum(n, [rmsTo(spray, 1), 0.8], [rmsTo(body, 1), 0.5], [rmsTo(plink, 1), 0.25]);
@@ -120,8 +195,14 @@ export function emitterFountain(seed: number): Float32Array {
 export function emitterCanal(seed: number): Float32Array {
   return noiseLoop(
     (n) => {
-      const flow = mulInPlace(filt(pinkNoise(n, seed), "bandpass", 380, 0.5, 0, 64), gusts(n, seed + 1, 1.4, 0.45, 1.2));
-      const lap = mulInPlace(filt(whiteNoise(n, seed + 2), "bandpass", 1500, 0.8, 0, 64), gusts(n, seed + 3, 2.5, 0.0, 2.5));
+      const flow = mulInPlace(
+        filt(pinkNoise(n, seed), "bandpass", 380, 0.5, 0, 64),
+        gusts(n, seed + 1, 1.4, 0.45, 1.2),
+      );
+      const lap = mulInPlace(
+        filt(whiteNoise(n, seed + 2), "bandpass", 1500, 0.8, 0, 64),
+        gusts(n, seed + 3, 2.5, 0.0, 2.5),
+      );
       return sum(n, [rmsTo(flow, 1), 1], [rmsTo(lap, 1), 0.25]);
     },
     6,
@@ -134,7 +215,10 @@ export function emitterLake(seed: number): Float32Array {
   return noiseLoop(
     (n) => {
       const swell = mulInPlace(filt(brownNoise(n, seed), "lowpass", 550), gusts(n, seed + 1, 0.45, 0.1, 1.6));
-      const slap = mulInPlace(filt(whiteNoise(n, seed + 2), "bandpass", 900, 1.2, 0, 64), gusts(n, seed + 3, 0.9, 0.0, 3));
+      const slap = mulInPlace(
+        filt(whiteNoise(n, seed + 2), "bandpass", 900, 1.2, 0, 64),
+        gusts(n, seed + 3, 0.9, 0.0, 3),
+      );
       return sum(n, [rmsTo(swell, 1), 1], [rmsTo(slap, 1), 0.3]);
     },
     8,
@@ -148,7 +232,11 @@ export function emitterNeon(seed: number): Float32Array {
   const len = seconds(2);
   const x = seconds(0.2);
   const fizz = makeLoop(
-    sum(len + x, [filt(whiteNoise(len + x, seed), "highpass", 3200, 0.7), 0.6], [filt(impulses(len + x, seed + 1, 18, 1.2), "bandpass", 2200, 2), 0.5]),
+    sum(
+      len + x,
+      [filt(whiteNoise(len + x, seed), "highpass", 3200, 0.7), 0.6],
+      [filt(impulses(len + x, seed + 1, 18, 1.2), "bandpass", 2200, 2), 0.5],
+    ),
     len,
     x,
   );
@@ -181,7 +269,9 @@ function addChirp(buf: Float32Array, c: Chirp): void {
   const h2 = c.h2 ?? 0.25;
   for (let i = 0; i < m && o + i < buf.length; i++) {
     const u = i / m;
-    const f = (c.f0 + (c.f1 - c.f0) * Math.pow(u, c.curve ?? 1)) * (1 + (c.vib ? c.vib[1] * Math.sin(TAU * c.vib[0] * (i / SR)) : 0));
+    const f =
+      (c.f0 + (c.f1 - c.f0) * Math.pow(u, c.curve ?? 1)) *
+      (1 + (c.vib ? c.vib[1] * Math.sin(TAU * c.vib[0] * (i / SR)) : 0));
     ph += (TAU * f) / SR;
     const e = Math.pow(Math.sin(Math.PI * u), 0.8) * (c.amp ?? 1);
     buf[o + i]! += (Math.sin(ph) + h2 * Math.sin(2 * ph)) * e;
@@ -195,7 +285,15 @@ export function birdTweet(seed: number): Float32Array {
   const out = new Float32Array(n);
   const base = 3600 + r() * 900;
   const count = 3 + Math.floor(r() * 3);
-  for (let k = 0; k < count; k++) addChirp(out, { t0: 0.03 + k * (0.12 + r() * 0.03), dur: 0.07, f0: base * (1.1 - k * 0.02), f1: base * 0.78, amp: 1 - k * 0.08, curve: 0.8 });
+  for (let k = 0; k < count; k++)
+    addChirp(out, {
+      t0: 0.03 + k * (0.12 + r() * 0.03),
+      dur: 0.07,
+      f0: base * (1.1 - k * 0.02),
+      f1: base * 0.78,
+      amp: 1 - k * 0.08,
+      curve: 0.8,
+    });
   return finish(out, 0.8, 0.1, 400);
 }
 
@@ -208,7 +306,13 @@ export function birdTrill(seed: number): Float32Array {
   const chips = 18 + Math.floor(r() * 8);
   for (let k = 0; k < chips; k++) {
     const u = k / chips;
-    addChirp(out, { t0: 0.03 + k * 0.026, dur: 0.02, f0: base + u * 900, f1: base + 500 + u * 1100, amp: Math.sin(Math.PI * (0.15 + 0.85 * u)) });
+    addChirp(out, {
+      t0: 0.03 + k * 0.026,
+      dur: 0.02,
+      f0: base + u * 900,
+      f1: base + 500 + u * 1100,
+      amp: Math.sin(Math.PI * (0.15 + 0.85 * u)),
+    });
   }
   return finish(out, 0.75, 0.1, 400);
 }
@@ -234,7 +338,15 @@ export function birdCoo(seed: number): Float32Array {
   const base = 560 + r() * 120;
   for (let k = 0; k < 3; k++) {
     const t0 = 0.05 + k * 0.38;
-    addChirp(out, { t0, dur: 0.26, f0: base * (k === 0 ? 1.12 : 1), f1: base * 0.88, h2: 0.5, amp: k === 2 ? 0.85 : 1, curve: 0.6 });
+    addChirp(out, {
+      t0,
+      dur: 0.26,
+      f0: base * (k === 0 ? 1.12 : 1),
+      f1: base * 0.88,
+      h2: 0.5,
+      amp: k === 2 ? 0.85 : 1,
+      curve: 0.6,
+    });
   }
   return finish(out, 0.7, 0.15, 150);
 }
@@ -264,13 +376,16 @@ export function hawkCry(seed: number): Float32Array {
   let ph = 0;
   for (let i = 0; i < m; i++) {
     const t = i / SR;
-    const base = t < 0.25 ? 2000 + 1600 * Math.pow(t / 0.25, 0.7) : 3600 - 1900 * Math.pow((t - 0.25) / (dur - 0.25), 0.8);
+    const base =
+      t < 0.25 ? 2000 + 1600 * Math.pow(t / 0.25, 0.7) : 3600 - 1900 * Math.pow((t - 0.25) / (dur - 0.25), 0.8);
     const f = base * (1 + 0.05 * (jitter[i]! - 0.5) + 0.012 * Math.sin(TAU * 31 * t));
     ph += (TAU * f) / SR;
     const e = Math.pow(Math.sin(Math.PI * Math.min(1, t / dur)), 0.6) * (t < 0.2 ? 1 : 0.9);
     out[i] = (Math.sin(ph) + 0.5 * Math.sin(2 * ph + 0.3) + 0.25 * Math.sin(3 * ph)) * e;
   }
-  const rough = env(filt(whiteNoise(n, seed + 2), "bandpass", 3000, 0.8), (t) => (t < dur ? Math.sin(Math.PI * t / dur) * 0.3 : 0));
+  const rough = env(filt(whiteNoise(n, seed + 2), "bandpass", 3000, 0.8), (t) =>
+    t < dur ? Math.sin((Math.PI * t) / dur) * 0.3 : 0,
+  );
   void r;
   const dry = sum(n, [out, 1], [rough, 0.35]);
   return finish(reverb(dry, 0.45, 1.6, 4000), 0.75, 0.3, 300);
@@ -293,7 +408,11 @@ export function gull(seed: number): Float32Array {
       const f = top * (1 - 0.4 * u) * (1 + 0.02 * Math.sin(TAU * 70 * (i / SR)));
       ph += (TAU * f) / SR;
       const am = 0.6 + 0.4 * Math.sin(TAU * 85 * (i / SR));
-      out[o + i]! += (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.3 * Math.sin(3 * ph)) * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.7)), 0.7) * am * (1 - k * 0.1);
+      out[o + i]! +=
+        (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.3 * Math.sin(3 * ph)) *
+        Math.pow(Math.sin(Math.PI * Math.pow(u, 0.7)), 0.7) *
+        am *
+        (1 - k * 0.1);
     }
   }
   return finish(out, 0.7, 0.15, 400);
@@ -324,7 +443,11 @@ export function siren(seed: number): Float32Array {
   const n = seconds(6);
   const r = rng(seed);
   const period = 2.4 + r() * 0.6;
-  const x = harmonics(n, (t) => 760 + 320 * (0.5 - 0.5 * Math.cos((TAU * t) / period)) * (1 + 0.0 * t) + 120 * Math.sin((TAU * t) / period), [1, 0.0, 0.35, 0.0, 0.18]);
+  const x = harmonics(
+    n,
+    (t) => 760 + 320 * (0.5 - 0.5 * Math.cos((TAU * t) / period)) * (1 + 0.0 * t) + 120 * Math.sin((TAU * t) / period),
+    [1, 0.0, 0.35, 0.0, 0.18],
+  );
   env(x, (t) => Math.min(1, t / 1.0) * Math.min(1, (6 - t) / 1.6));
   const lp = filt(x, "lowpass", 2400, 0.7);
   return finish(reverb(lp, 0.4, 1.6, 2500), 0.6, 0.4, 100);
@@ -335,19 +458,61 @@ export function siren(seed: number): Float32Array {
 /** Alpine pass: slow deep wind gusts with a thin whistle at their peaks, a muffled snowfall hush and a low rumble. */
 export function alpineBed(seed: number, ch: number): Float32Array {
   const s = seed + ch * 1013;
-  return bedChannel((n) => {
-    const wind = mulInPlace(filt(pinkNoise(n, s), "bandpass", (t) => 300 + 180 * Math.sin(t * 0.29) + 90 * Math.sin(t * 0.83 + 2), 0.55, 0, 128), gusts(n, s + 1, 0.12, 0.12, 1.5));
-    const howl = mulInPlace(filt(whiteNoise(n, s + 2), "bandpass", (t) => 820 + 210 * Math.sin(t * 0.47) + 90 * Math.sin(t * 1.3), 11, 0, 128), gusts(n, s + 3, 0.15, 0.0, 3.2));
-    // snowfall: a soft, muffled hush plus the odd flake tick, both lowpassed
-    const hush = mulInPlace(filt(filt(whiteNoise(n, s + 4), "lowpass", 2600, 0.6), "highpass", 900, 0.5), gusts(n, s + 5, 0.4, 0.6, 1));
-    const flakes = filt(filt(impulses(n, s + 6, 90, 2.5), "bandpass", 3200, 1.1), "lowpass", 3500);
-    const low = filt(brownNoise(n, s + 7), "lowpass", 110);
-    return sum(n, [rmsTo(wind, 1), 1], [rmsTo(howl, 1), 0.16], [rmsTo(hush, 1), 0.22], [rmsTo(flakes, 1), 0.05], [rmsTo(low, 1), 0.5]);
-  }, null, 0.1);
+  return bedChannel(
+    (n) => {
+      const wind = mulInPlace(
+        filt(
+          pinkNoise(n, s),
+          "bandpass",
+          (t) => 300 + 180 * Math.sin(t * 0.29) + 90 * Math.sin(t * 0.83 + 2),
+          0.55,
+          0,
+          128,
+        ),
+        gusts(n, s + 1, 0.12, 0.12, 1.5),
+      );
+      const howl = mulInPlace(
+        filt(
+          whiteNoise(n, s + 2),
+          "bandpass",
+          (t) => 820 + 210 * Math.sin(t * 0.47) + 90 * Math.sin(t * 1.3),
+          11,
+          0,
+          128,
+        ),
+        gusts(n, s + 3, 0.15, 0.0, 3.2),
+      );
+      // snowfall: a soft, muffled hush plus the odd flake tick, both lowpassed
+      const hush = mulInPlace(
+        filt(filt(whiteNoise(n, s + 4), "lowpass", 2600, 0.6), "highpass", 900, 0.5),
+        gusts(n, s + 5, 0.4, 0.6, 1),
+      );
+      const flakes = filt(filt(impulses(n, s + 6, 90, 2.5), "bandpass", 3200, 1.1), "lowpass", 3500);
+      const low = filt(brownNoise(n, s + 7), "lowpass", 110);
+      return sum(
+        n,
+        [rmsTo(wind, 1), 1],
+        [rmsTo(howl, 1), 0.16],
+        [rmsTo(hush, 1), 0.22],
+        [rmsTo(flakes, 1), 0.05],
+        [rmsTo(low, 1), 0.5],
+      );
+    },
+    null,
+    0.1,
+  );
 }
 
 /** A glide with a rough, creaking amplitude: ice groaning under its own weight. */
-function addCreak(buf: Float32Array, r: () => number, t0: number, dur: number, f0: number, f1: number, amp: number): void {
+function addCreak(
+  buf: Float32Array,
+  r: () => number,
+  t0: number,
+  dur: number,
+  f0: number,
+  f1: number,
+  amp: number,
+): void {
   const m = seconds(dur);
   const o = Math.round(t0 * SR);
   const rough = wander(m, Math.floor(r() * 1e9), 55);
@@ -372,7 +537,8 @@ export function emitterIce(seed: number): Float32Array {
         if (r() < 0.22) {
           const m = seconds(1.4);
           const o = Math.round(t * SR);
-          for (let i = 0; i < m && o + i < n; i++) ev[o + i]! += Math.sin(TAU * (58 - 18 * (i / m)) * (i / SR)) * Math.exp(-i / (m * 0.3)) * 0.9;
+          for (let i = 0; i < m && o + i < n; i++)
+            ev[o + i]! += Math.sin(TAU * (58 - 18 * (i / m)) * (i / SR)) * Math.exp(-i / (m * 0.3)) * 0.9;
         } else {
           const f0 = 160 + r() * 520;
           addCreak(ev, r, t, 0.35 + r() * 0.8, f0, f0 * (0.35 + r() * 0.35), 0.5 + r() * 0.5);
@@ -425,7 +591,11 @@ export function ravenCall(seed: number): Float32Array {
     const m = seconds(dur);
     const o = Math.round(t * SR);
     const jit = wander(m, seed + k * 31, 30);
-    const x = harmonics(m, (tt) => (base * (1.12 - 0.3 * (tt / dur)) * (1 + 0.03 * (jit[Math.min(m - 1, Math.floor(tt * SR))]! - 0.5))), [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.42, 0.34, 0.27, 0.2]);
+    const x = harmonics(
+      m,
+      (tt) => base * (1.12 - 0.3 * (tt / dur)) * (1 + 0.03 * (jit[Math.min(m - 1, Math.floor(tt * SR))]! - 0.5)),
+      [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.42, 0.34, 0.27, 0.2],
+    );
     for (let i = 0; i < m && o + i < n; i++) {
       const u = i / m;
       const am = 0.55 + 0.45 * Math.sin(TAU * 68 * (i / SR));
@@ -443,14 +613,25 @@ export function snowSlide(seed: number): Float32Array {
   const dur = 2.6;
   const n = seconds(dur);
   const fwump = env(filt(pinkNoise(n, seed), "lowpass", 520, 0.7), (t) => Math.min(1, t / 0.25) * Math.exp(-t * 1.7));
-  const powder = env(filt(filt(whiteNoise(n, seed + 1), "bandpass", 3500, 0.5), "lowpass", 5000), (t) => (t > 0.1 ? Math.min(1, (t - 0.1) / 0.3) * Math.exp(-(t - 0.1) * 2.2) : 0));
-  const grains = env(filt(impulses(n, seed + 2, (t) => 400 * Math.exp(-t * 1.4), 2), "bandpass", 2000, 0.8), (t) => (t > 0.15 ? 1 : 0));
+  const powder = env(filt(filt(whiteNoise(n, seed + 1), "bandpass", 3500, 0.5), "lowpass", 5000), (t) =>
+    t > 0.1 ? Math.min(1, (t - 0.1) / 0.3) * Math.exp(-(t - 0.1) * 2.2) : 0,
+  );
+  const grains = env(
+    filt(
+      impulses(n, seed + 2, (t) => 400 * Math.exp(-t * 1.4), 2),
+      "bandpass",
+      2000,
+      0.8,
+    ),
+    (t) => (t > 0.15 ? 1 : 0),
+  );
   const lumps = new Float32Array(n);
   for (let k = 0; k < 3; k++) {
     const t0 = 0.8 + k * 0.28 + r() * 0.2;
     const m = seconds(0.14);
     const o = Math.round(t0 * SR);
-    for (let i = 0; i < m && o + i < n; i++) lumps[o + i]! += Math.sin(TAU * (90 - 25 * (i / m)) * (i / SR)) * Math.exp(-i / (m * 0.3)) * (0.5 + 0.5 * r());
+    for (let i = 0; i < m && o + i < n; i++)
+      lumps[o + i]! += Math.sin(TAU * (90 - 25 * (i / m)) * (i / SR)) * Math.exp(-i / (m * 0.3)) * (0.5 + 0.5 * r());
   }
   const mix = sum(n, [pk(fwump, 1), 0.8], [pk(powder, 1), 0.35], [pk(grains, 1), 0.3], [lumps, 0.5]);
   env(mix, (t) => Math.min(1, (dur - t) / 0.6));

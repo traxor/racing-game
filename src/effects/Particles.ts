@@ -719,7 +719,8 @@ export class Particles {
       if (want) this.guardMultiRender();
     }
     for (const fx of this.cars) {
-      for (const t of [fx.exhaust, ...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam]) this.rebuild(t);
+      for (const t of [fx.exhaust, ...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam])
+        this.rebuild(t);
     }
     // pooled systems are of the old kind: drop them all (the pools refill lazily and by the warm-up below)
     for (const o of this.oneShots) o.ps.dispose(false);
@@ -1270,7 +1271,8 @@ export class Particles {
 
   private explosionSpecs(): [Spec, number][] {
     return [
-      [{
+      [
+        {
           name: "boomFlash",
           texture: this.blob,
           capacity: 12,
@@ -1285,8 +1287,11 @@ export class Particles {
             [0, [1, 0.95, 0.75, 1]],
             [1, [1, 0.5, 0.1, 0]],
           ],
-        }, 6],
-      [{
+        },
+        6,
+      ],
+      [
+        {
           name: "boomFire",
           texture: this.blob,
           capacity: 160,
@@ -1316,8 +1321,11 @@ export class Particles {
           ],
           angularSpeed: [-2, 2],
           initialRotation: [0, 6.28],
-        }, 90],
-      [{
+        },
+        90,
+      ],
+      [
+        {
           name: "boomSmoke",
           texture: this.smoke,
           capacity: 120,
@@ -1345,8 +1353,11 @@ export class Particles {
           ],
           angularSpeed: [-0.8, 0.8],
           initialRotation: [0, 6.28],
-        }, 60],
-      [{
+        },
+        60,
+      ],
+      [
+        {
           name: "boomSparks",
           texture: this.spark,
           capacity: 160,
@@ -1364,7 +1375,9 @@ export class Particles {
             [0.5, [1, 0.5, 0.1, 1]],
             [1, [0.6, 0.1, 0.02, 0]],
           ],
-        }, 80],
+        },
+        80,
+      ],
     ];
   }
 
@@ -1426,28 +1439,28 @@ export class Particles {
 
   private pickupSpec(): Spec {
     return {
-        name: "pickupBurst",
-        texture: this.spark,
-        capacity: 80,
-        emitRate: 0,
-        life: [0.45, 0.9],
-        size: [0.18, 0.4],
-        power: [3, 8],
-        additive: true,
-        gravity: new Vector3(0, -3, 0),
-        dir1: new Vector3(-1, -0.2, -1),
-        dir2: new Vector3(1, 1.2, 1),
-        sphere: [0.4, 1],
-        colors: [
-          [0, [0.8, 1, 1, 1]],
-          [0.5, [0.3, 0.8, 1, 0.9]],
-          [1, [0.1, 0.3, 1, 0]],
-        ],
-        velocityGradient: [
-          [0, 1],
-          [1, 0.2],
-        ],
-      };
+      name: "pickupBurst",
+      texture: this.spark,
+      capacity: 80,
+      emitRate: 0,
+      life: [0.45, 0.9],
+      size: [0.18, 0.4],
+      power: [3, 8],
+      additive: true,
+      gravity: new Vector3(0, -3, 0),
+      dir1: new Vector3(-1, -0.2, -1),
+      dir2: new Vector3(1, 1.2, 1),
+      sphere: [0.4, 1],
+      colors: [
+        [0, [0.8, 1, 1, 1]],
+        [0.5, [0.3, 0.8, 1, 0.9]],
+        [1, [0.1, 0.3, 1, 0]],
+      ],
+      velocityGradient: [
+        [0, 1],
+        [1, 0.2],
+      ],
+    };
   }
 
   /** The ice breaking open (docs/PLAN-v8-snow.md WP2b): pale ice shards thrown up and a low puff of mist over a hole of `radius`. */
@@ -1523,23 +1536,23 @@ export class Particles {
   private sparkSpec(normal: Vector3): Spec {
     const n = normal.lengthSquared() > 1e-6 ? normal.normalizeToNew() : TMP_UP;
     return {
-        name: "impactSparks",
-        texture: this.spark,
-        capacity: 60,
-        emitRate: 0,
-        life: [0.25, 0.55],
-        size: [0.07, 0.14],
-        power: [6, 15],
-        additive: true,
-        gravity: new Vector3(0, -14, 0),
-        dir1: new Vector3(n.x - 0.5, n.y - 0.2, n.z - 0.5),
-        dir2: new Vector3(n.x + 0.5, n.y + 0.7, n.z + 0.5),
-        colors: [
-          [0, [1, 0.95, 0.7, 1]],
-          [0.5, [1, 0.6, 0.15, 1]],
-          [1, [0.7, 0.2, 0.05, 0]],
-        ],
-      };
+      name: "impactSparks",
+      texture: this.spark,
+      capacity: 60,
+      emitRate: 0,
+      life: [0.25, 0.55],
+      size: [0.07, 0.14],
+      power: [6, 15],
+      additive: true,
+      gravity: new Vector3(0, -14, 0),
+      dir1: new Vector3(n.x - 0.5, n.y - 0.2, n.z - 0.5),
+      dir2: new Vector3(n.x + 0.5, n.y + 0.7, n.z + 0.5),
+      colors: [
+        [0, [1, 0.95, 0.7, 1]],
+        [0.5, [1, 0.6, 0.15, 1]],
+        [1, [0.7, 0.2, 0.05, 0]],
+      ],
+    };
   }
 
   dispose(): void {

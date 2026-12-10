@@ -15,7 +15,13 @@ import type { TextureQuality } from "../app/GraphicsConfig";
 import { makeRng } from "./MeshData";
 
 const FIR = "/assets/textures/fir/fir_tree_01_";
-export const TREE_TEXTURES = [`${FIR}twig_diff_1k.jpg`, `${FIR}twig_alpha_1k.jpg`, `${FIR}twig_nor_gl_1k.jpg`, `${FIR}bark_diff_1k.jpg`, `${FIR}bark_nor_gl_1k.jpg`];
+export const TREE_TEXTURES = [
+  `${FIR}twig_diff_1k.jpg`,
+  `${FIR}twig_alpha_1k.jpg`,
+  `${FIR}twig_nor_gl_1k.jpg`,
+  `${FIR}bark_diff_1k.jpg`,
+  `${FIR}bark_nor_gl_1k.jpg`,
+];
 
 async function decode(assets: AssetLibrary, url: string, size: number): Promise<Uint8ClampedArray | null> {
   const buf = await assets.fetchBuffer(url);
@@ -85,7 +91,8 @@ function drawBlades(
     const lean = (rnd() - 0.5) * S * o.lean;
     const w = o.w[0] + rnd() * (o.w[1] - o.w[0]);
     const k = 1 - o.vary + o.vary * 2 * rnd();
-    const c = (rgb: RGB): string => `rgb(${Math.min(255, Math.floor(rgb[0] * k))},${Math.min(255, Math.floor(rgb[1] * k))},${Math.min(255, Math.floor(rgb[2] * k))})`;
+    const c = (rgb: RGB): string =>
+      `rgb(${Math.min(255, Math.floor(rgb[0] * k))},${Math.min(255, Math.floor(rgb[1] * k))},${Math.min(255, Math.floor(rgb[2] * k))})`;
     const grad = ctx.createLinearGradient(0, S, 0, S - h);
     grad.addColorStop(0, c(o.dark));
     grad.addColorStop(1, c(o.light));
@@ -182,15 +189,51 @@ function buildPlantPixels(cell: number): Uint8Array {
     draw();
     ctx.restore();
   };
-  paint(0, () => drawBlades(ctx, rnd, { count: 40, h: [0.32, 0.62], w: [5, 9], lean: 0.4, dark: [34, 56, 14], light: [98, 128, 40], vary: 0.3 }));
-  paint(1, () => drawBlades(ctx, rnd, { count: 34, h: [0.55, 0.97], w: [3.5, 6.5], lean: 0.55, dark: [44, 66, 18], light: [150, 170, 62], vary: 0.28 }));
+  paint(0, () =>
+    drawBlades(ctx, rnd, {
+      count: 40,
+      h: [0.32, 0.62],
+      w: [5, 9],
+      lean: 0.4,
+      dark: [34, 56, 14],
+      light: [98, 128, 40],
+      vary: 0.3,
+    }),
+  );
+  paint(1, () =>
+    drawBlades(ctx, rnd, {
+      count: 34,
+      h: [0.55, 0.97],
+      w: [3.5, 6.5],
+      lean: 0.55,
+      dark: [44, 66, 18],
+      light: [150, 170, 62],
+      vary: 0.28,
+    }),
+  );
   paint(2, () => {
-    drawBlades(ctx, rnd, { count: 22, h: [0.28, 0.5], w: [5, 8], lean: 0.35, dark: [34, 58, 16], light: [96, 128, 42], vary: 0.25 });
+    drawBlades(ctx, rnd, {
+      count: 22,
+      h: [0.28, 0.5],
+      w: [5, 8],
+      lean: 0.35,
+      dark: [34, 58, 16],
+      light: [96, 128, 42],
+      vary: 0.25,
+    });
     drawFlowers(ctx, rnd, 9);
   });
   paint(3, () => drawFern(ctx, rnd));
   paint(4, () => {
-    drawBlades(ctx, rnd, { count: 46, h: [0.35, 0.95], w: [2.6, 5], lean: 0.7, dark: [88, 72, 40], light: [214, 188, 118], vary: 0.3 });
+    drawBlades(ctx, rnd, {
+      count: 46,
+      h: [0.35, 0.95],
+      w: [2.6, 5],
+      lean: 0.7,
+      dark: [88, 72, 40],
+      light: [214, 188, 118],
+      vary: 0.3,
+    });
     ctx.strokeStyle = "rgb(96,74,46)";
     ctx.lineWidth = 3;
     for (let i = 0; i < 5; i++) {
@@ -265,7 +308,11 @@ export interface SceneryMaterialOptions {
   textureQuality: TextureQuality;
 }
 
-export async function createSceneryMaterials(scene: Scene, assets: AssetLibrary, options: SceneryMaterialOptions): Promise<SceneryMaterials> {
+export async function createSceneryMaterials(
+  scene: Scene,
+  assets: AssetLibrary,
+  options: SceneryMaterialOptions,
+): Promise<SceneryMaterials> {
   const low = options.textureQuality === "low";
   const atlasSize = low ? 512 : 1024;
   const plantCell = low ? 128 : 256;
@@ -276,8 +323,24 @@ export async function createSceneryMaterials(scene: Scene, assets: AssetLibrary,
   let colorTex: RawTexture | null = null;
   let normalTex: RawTexture | null = null;
   if (atlas) {
-    colorTex = RawTexture.CreateRGBATexture(atlas.color, atlas.width, atlas.height, scene, true, true, Texture.TRILINEAR_SAMPLINGMODE);
-    normalTex = RawTexture.CreateRGBATexture(atlas.normal, atlas.width, atlas.height, scene, true, true, Texture.TRILINEAR_SAMPLINGMODE);
+    colorTex = RawTexture.CreateRGBATexture(
+      atlas.color,
+      atlas.width,
+      atlas.height,
+      scene,
+      true,
+      true,
+      Texture.TRILINEAR_SAMPLINGMODE,
+    );
+    normalTex = RawTexture.CreateRGBATexture(
+      atlas.normal,
+      atlas.width,
+      atlas.height,
+      scene,
+      true,
+      true,
+      Texture.TRILINEAR_SAMPLINGMODE,
+    );
     for (const t of [colorTex, normalTex]) {
       t.wrapU = Texture.CLAMP_ADDRESSMODE;
       t.wrapV = Texture.CLAMP_ADDRESSMODE;
@@ -325,9 +388,23 @@ export async function createSceneryMaterials(scene: Scene, assets: AssetLibrary,
   const cactus = pbr(scene, "cactusMat", [0.18, 0.34, 0.14], 0.65);
   cactus.backFaceCulling = true;
 
-  const tint: Record<MapDefinition["terrain"]["surface"], [number, number, number]> = { forest: [0.92, 1, 0.82], canyon: [1.2, 1, 0.74], grassland: [1, 1.02, 0.85], city: [1, 1.02, 0.85], alpine: [1.32, 1.28, 1.1] }; // alpine: frosted, pale straw tufts
+  const tint: Record<MapDefinition["terrain"]["surface"], [number, number, number]> = {
+    forest: [0.92, 1, 0.82],
+    canyon: [1.2, 1, 0.74],
+    grassland: [1, 1.02, 0.85],
+    city: [1, 1.02, 0.85],
+    alpine: [1.32, 1.28, 1.1],
+  }; // alpine: frosted, pale straw tufts
   const plants = pbr(scene, "plantsMat", tint[options.surface], 0.95);
-  const pt = RawTexture.CreateRGBATexture(plantPixels, plantCell * 4, plantCell * 2, scene, true, true, Texture.TRILINEAR_SAMPLINGMODE);
+  const pt = RawTexture.CreateRGBATexture(
+    plantPixels,
+    plantCell * 4,
+    plantCell * 2,
+    scene,
+    true,
+    true,
+    Texture.TRILINEAR_SAMPLINGMODE,
+  );
   pt.hasAlpha = true;
   pt.name = "plantsAtlas";
   pt.wrapU = Texture.CLAMP_ADDRESSMODE;
@@ -360,5 +437,18 @@ export async function createSceneryMaterials(scene: Scene, assets: AssetLibrary,
     wintry(bushFallback, [0.3, 0.36, 0.3]);
   }
 
-  return { conifer, broadleaf, deadTree, coniferFar, broadleafFar, cactus, birch, birchFar, plants, rockFallback, bushFallback, atlasMissing: !atlas };
+  return {
+    conifer,
+    broadleaf,
+    deadTree,
+    coniferFar,
+    broadleafFar,
+    cactus,
+    birch,
+    birchFar,
+    plants,
+    rockFallback,
+    bushFallback,
+    atlasMissing: !atlas,
+  };
 }

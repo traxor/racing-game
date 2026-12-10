@@ -321,7 +321,10 @@ function radarChecks(r: UnitRecorder): void {
   r.near("diagonal clamp keeps the direction seen from the pivot", a2, a1, 1e-6);
   r.eq("a point on the pivot is not clamped", clampToRim(100, 120, 100, 120, 100, 100, 80, c), false);
   r.near("scale", radarScale(135, 230), 135 / 230);
-  r.ok("pivot below centre keeps the car inside the rim", TUNING.hud.minimap.pivotDown > 0 && TUNING.hud.minimap.pivotDown < 0.5);
+  r.ok(
+    "pivot below centre keeps the car inside the rim",
+    TUNING.hud.minimap.pivotDown > 0 && TUNING.hud.minimap.pivotDown < 0.5,
+  );
 }
 
 function minimapSettingChecks(r: UnitRecorder): void {
@@ -329,8 +332,16 @@ function minimapSettingChecks(r: UnitRecorder): void {
   r.eq("auto on desktop is the full map", effectiveMinimapMode("auto", false), "fixed");
   r.eq("explicit radar on desktop", effectiveMinimapMode("rotating", false), "rotating");
   r.eq("explicit full map on touch", effectiveMinimapMode("fixed", true), "fixed");
-  r.eq("parse: valid values", [sanitizeMinimap("rotating"), sanitizeMinimap("fixed"), sanitizeMinimap("auto")], ["rotating", "fixed", "auto"]);
-  r.eq("parse: junk falls back to auto", [sanitizeMinimap(undefined), sanitizeMinimap(3), sanitizeMinimap("x")], ["auto", "auto", "auto"]);
+  r.eq(
+    "parse: valid values",
+    [sanitizeMinimap("rotating"), sanitizeMinimap("fixed"), sanitizeMinimap("auto")],
+    ["rotating", "fixed", "auto"],
+  );
+  r.eq(
+    "parse: junk falls back to auto",
+    [sanitizeMinimap(undefined), sanitizeMinimap(3), sanitizeMinimap("x")],
+    ["auto", "auto", "auto"],
+  );
 }
 
 function resetButtonChecks(r: UnitRecorder): void {

@@ -55,7 +55,8 @@ export function markPavedAreas(body: PhysicsBody, rects: readonly PavedRect[], h
   if (rects.length) pavedAreas.set(body, { rects, holes });
 }
 
-const inside = (r: PavedRect, x: number, z: number): boolean => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
+const inside = (r: PavedRect, x: number, z: number): boolean =>
+  x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
 
 /** The surface under a wheel ray hit at (x, z) on `body`. O(1): WeakSet lookups, then the paved rects of the terrain. */
 export function surfaceOfHit(body: PhysicsBody | undefined, x: number, z: number): WheelSurface {

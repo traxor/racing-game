@@ -2,13 +2,7 @@
 import { Input } from "../input/Input";
 import { ACTIONS, KEY_BINDINGS, PAD_BINDINGS, UI_ACTIONS, UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
 import { parseClientMessage } from "../server/validate";
-import {
-  BOGUS_LIMIT,
-  LAT_UNKNOWN,
-  MAX_PINGS_IN_FLIGHT,
-  PING_STALE_MS,
-  PingTracker,
-} from "../server/pingTracker";
+import { BOGUS_LIMIT, LAT_UNKNOWN, MAX_PINGS_IN_FLIGHT, PING_STALE_MS, PingTracker } from "../server/pingTracker";
 import { buildScoreboardRows, lapText, pingBars, pingLabel, pingTier } from "../ui/hud/scoreboardModel";
 import type { ScoreboardInput, ScoreboardStanding } from "../ui/hud/scoreboardModel";
 import type { UnitSuite } from "./unitChecks";
@@ -26,7 +20,11 @@ const st = (name: string, position: number, over: Partial<ScoreboardStanding> = 
 
 function input(over: Partial<ScoreboardInput> = {}): ScoreboardInput {
   return {
-    standings: [st("Mara", 1, { lapsCompleted: 1, bestLap: 62.418 }), st("You", 2, { lapsCompleted: 1, bestLap: 63.05 }), st("Dex", 3)],
+    standings: [
+      st("Mara", 1, { lapsCompleted: 1, bestLap: 62.418 }),
+      st("You", 2, { lapsCompleted: 1, bestLap: 63.05 }),
+      st("Dex", 3),
+    ],
     order: [2, 0, 1],
     totalLaps: 3,
     damage: (r) => ({ dealt: r === 2 ? 212.4 : r === 0 ? 140 : 0, wrecks: r === 2 ? 1 : 0 }),
@@ -58,25 +56,90 @@ function tierChecks(r: UnitRecorder): void {
 
 function rowChecks(r: UnitRecorder): void {
   const rows = buildScoreboardRows(input());
-  r.eq("sorted by position", rows.map((x) => x.name), ["Mara", "You", "Dex"]);
-  r.eq("keys are the racer indices", rows.map((x) => x.key), ["2", "0", "1"]);
-  r.eq("lap text", rows.map((x) => x.lap), ["2/3", "2/3", "1/3"]);
-  r.eq("best lap formatting and the dash", rows.map((x) => x.best), ["1:02.418", "1:03.050", "—"]);
-  r.eq("damage rounds, KOs", rows.map((x) => [x.dealt, x.ko]), [[212, 1], [140, 0], [0, 0]]);
-  r.eq("paint swatches by racer", rows.map((x) => x.color), ["#0000ff", "#ff0000", "#00ff00"]);
-  r.eq("your row is flagged", rows.map((x) => x.you), [false, true, false]);
-  r.eq("the view row equals yours: not flagged twice", rows.map((x) => x.view), [false, false, false]);
+  r.eq(
+    "sorted by position",
+    rows.map((x) => x.name),
+    ["Mara", "You", "Dex"],
+  );
+  r.eq(
+    "keys are the racer indices",
+    rows.map((x) => x.key),
+    ["2", "0", "1"],
+  );
+  r.eq(
+    "lap text",
+    rows.map((x) => x.lap),
+    ["2/3", "2/3", "1/3"],
+  );
+  r.eq(
+    "best lap formatting and the dash",
+    rows.map((x) => x.best),
+    ["1:02.418", "1:03.050", "—"],
+  );
+  r.eq(
+    "damage rounds, KOs",
+    rows.map((x) => [x.dealt, x.ko]),
+    [
+      [212, 1],
+      [140, 0],
+      [0, 0],
+    ],
+  );
+  r.eq(
+    "paint swatches by racer",
+    rows.map((x) => x.color),
+    ["#0000ff", "#ff0000", "#00ff00"],
+  );
+  r.eq(
+    "your row is flagged",
+    rows.map((x) => x.you),
+    [false, true, false],
+  );
+  r.eq(
+    "the view row equals yours: not flagged twice",
+    rows.map((x) => x.view),
+    [false, false, false],
+  );
   const spec = buildScoreboardRows(input({ viewRacer: 2 }));
-  r.eq("spectating: your row and the viewed row", spec.map((x) => [x.you, x.view]), [[false, true], [true, false], [false, false]]);
-  r.eq("ping tiers and labels", rows.map((x) => [x.ping?.tier, x.ping?.label]), [[4, "38 ms"], [3, "74 ms"], ["bot", "BOT"]]);
-  r.eq("bars", rows.map((x) => x.ping?.bars), [4, 3, 0]);
+  r.eq(
+    "spectating: your row and the viewed row",
+    spec.map((x) => [x.you, x.view]),
+    [
+      [false, true],
+      [true, false],
+      [false, false],
+    ],
+  );
+  r.eq(
+    "ping tiers and labels",
+    rows.map((x) => [x.ping?.tier, x.ping?.label]),
+    [
+      [4, "38 ms"],
+      [3, "74 ms"],
+      ["bot", "BOT"],
+    ],
+  );
+  r.eq(
+    "bars",
+    rows.map((x) => x.ping?.bars),
+    [4, 3, 0],
+  );
   // unsorted input comes out sorted
   const shuffled = buildScoreboardRows(input({ standings: [st("C", 3), st("A", 1), st("B", 2)], order: [2, 0, 1] }));
-  r.eq("unsorted standings are sorted", shuffled.map((x) => x.name), ["A", "B", "C"]);
+  r.eq(
+    "unsorted standings are sorted",
+    shuffled.map((x) => x.name),
+    ["A", "B", "C"],
+  );
   // finished, left, unknown, wrecked
   const mixed = buildScoreboardRows(
     input({
-      standings: [st("Fin", 1, { finished: true, totalTime: 192.45, bestLap: 62.1, lapsCompleted: 3 }), st("Gone", 2, { lapsCompleted: 2 }), st("Lag", 3), st("Wreck", 4)],
+      standings: [
+        st("Fin", 1, { finished: true, totalTime: 192.45, bestLap: 62.1, lapsCompleted: 3 }),
+        st("Gone", 2, { lapsCompleted: 2 }),
+        st("Lag", 3),
+        st("Wreck", 4),
+      ],
       order: [0, 1, 2, 3],
       latency: (x) => [12, -2, -3, 250][x]!,
       wrecked: (x) => x === 3,
@@ -84,14 +147,29 @@ function rowChecks(r: UnitRecorder): void {
     }),
   );
   r.eq("a finished racer shows the flag and the time", mixed[0]!.lap, "⚑ 3:12.450");
-  r.eq("a finished row is flagged finished", mixed.map((x) => x.finished), [true, false, false, false]);
-  r.eq("a player who left keeps their row with LEFT", [mixed[1]!.name, mixed[1]!.lap, mixed[1]!.ping?.label, mixed[1]!.ping?.tier], ["Gone", "3/3", "LEFT", "left"]);
+  r.eq(
+    "a finished row is flagged finished",
+    mixed.map((x) => x.finished),
+    [true, false, false, false],
+  );
+  r.eq(
+    "a player who left keeps their row with LEFT",
+    [mixed[1]!.name, mixed[1]!.lap, mixed[1]!.ping?.label, mixed[1]!.ping?.tier],
+    ["Gone", "3/3", "LEFT", "left"],
+  );
   r.eq("no fresh measurement shows ?", [mixed[2]!.ping?.label, mixed[2]!.ping?.bars], ["?", 0]);
   r.eq("200+ ms is one red bar", [mixed[3]!.ping?.tier, mixed[3]!.ping?.bars], [1, 1]);
-  r.eq("wrecked flag", mixed.map((x) => x.wrecked), [false, false, false, true]);
+  r.eq(
+    "wrecked flag",
+    mixed.map((x) => x.wrecked),
+    [false, false, false, true],
+  );
   // offline: no ping column
   const offline = buildScoreboardRows(input({ latency: null }));
-  r.ok("offline: no ping on any row", offline.every((x) => x.ping === null));
+  r.ok(
+    "offline: no ping on any row",
+    offline.every((x) => x.ping === null),
+  );
   r.eq("lap text never exceeds the lap count", lapText(false, null, 5, 3), "3/3");
   r.eq("lap text counts the lap in progress", [lapText(false, null, 0, 3), lapText(false, null, 2, 3)], ["1/3", "3/3"]);
   // nothing that gives hit points away
@@ -141,7 +219,15 @@ function trackerChecks(r: UnitRecorder): void {
   m.issue(1000);
   m.accept(1000, 1400);
   r.ok("a single delayed echo does not raise the estimate at once", m.latency(1400) <= 40);
-  r.eq("duplicate t is not issued twice", (() => { const d = new PingTracker(); d.issue(5); return d.issue(5); })(), null);
+  r.eq(
+    "duplicate t is not issued twice",
+    (() => {
+      const d = new PingTracker();
+      d.issue(5);
+      return d.issue(5);
+    })(),
+    null,
+  );
 }
 
 function bindingChecks(r: UnitRecorder): void {
@@ -151,10 +237,15 @@ function bindingChecks(r: UnitRecorder): void {
   r.ok("it is not a driving action", !(ACTIONS as readonly string[]).includes("scoreboard"));
   const polled = Object.keys(new Input().poll());
   r.ok("it is not an InputState key", !polled.includes("scoreboard"), polled.join(","));
-  r.ok("no driving action uses Tab", Object.values(KEY_BINDINGS).every((codes) => !codes.includes("Tab")));
+  r.ok(
+    "no driving action uses Tab",
+    Object.values(KEY_BINDINGS).every((codes) => !codes.includes("Tab")),
+  );
   r.ok(
     "no driving action uses pad button 8",
-    Object.values(PAD_BINDINGS).every((inputs) => inputs.every((i) => !("button" in i && i.button === 8) && !("trigger" in i && i.trigger === 8))),
+    Object.values(PAD_BINDINGS).every((inputs) =>
+      inputs.every((i) => !("button" in i && i.button === 8) && !("trigger" in i && i.trigger === 8)),
+    ),
   );
 }
 

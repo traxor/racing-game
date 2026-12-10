@@ -47,7 +47,21 @@ export interface DriveMods {
 }
 
 export function newDriveMods(): DriveMods {
-  return { shiftActive: false, shiftM: 0, peakAhead: 0, offsetM: 0, fear: 0, trafficOffsetM: 0, speedCap: Infinity, aimActive: false, aimX: 0, aimZ: 0, centreActive: false, centreLat: 0, onIce: false };
+  return {
+    shiftActive: false,
+    shiftM: 0,
+    peakAhead: 0,
+    offsetM: 0,
+    fear: 0,
+    trafficOffsetM: 0,
+    speedCap: Infinity,
+    aimActive: false,
+    aimX: 0,
+    aimZ: 0,
+    centreActive: false,
+    centreLat: 0,
+    onIce: false,
+  };
 }
 
 const NO_MODS: DriveMods = newDriveMods();
@@ -101,7 +115,16 @@ export function newControlMemory(): ControlMemory {
     integral: 0,
     gripScale: 1,
     gripRaw: 1,
-    out: { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, useSecondary: false, lookBack: false, reset: false },
+    out: {
+      throttle: 0,
+      brake: 0,
+      steer: 0,
+      drift: false,
+      useItem: false,
+      useSecondary: false,
+      lookBack: false,
+      reset: false,
+    },
     vStar: 0,
     lineOffset: 0,
     latError: 0,
@@ -229,7 +252,12 @@ export function drive(
   if (drop > 0) mem.gripRaw -= C.gripDropRate * drop * dt;
   else mem.gripRaw += C.gripRecoverRate * dt;
   // damaged wheels widen the range downward (a slow, bounded estimate may need to go lower than on a healthy car)
-  const worstWheel = Math.min(car.mods.wheelGrip[0], car.mods.wheelGrip[1], car.mods.wheelGrip[2], car.mods.wheelGrip[3]);
+  const worstWheel = Math.min(
+    car.mods.wheelGrip[0],
+    car.mods.wheelGrip[1],
+    car.mods.wheelGrip[2],
+    car.mods.wheelGrip[3],
+  );
   const gripFloor = C.gripMin + (C.gripMinDamaged - C.gripMin) * clamp((1 - worstWheel) / C.gripDamageSpan, 0, 1);
   mem.gripRaw = clamp(mem.gripRaw, gripFloor, C.gripMax);
   mem.gripScale = Math.round(mem.gripRaw / C.gripQuantum) * C.gripQuantum;
@@ -286,11 +314,7 @@ export function drive(
   const kPursuit = (2 * Math.sin(alpha)) / ld;
   const latRate = aim ? 0 : vSpeed * Math.sin(wrapAngle(heading - refH));
   const ff = aim ? 0 : C.curvatureFeedForward;
-  const kWanted =
-    (1 - ff) * kPursuit +
-    ff * kFF -
-    C.lateralGain * lat -
-    C.lateralRateGain * latRate;
+  const kWanted = (1 - ff) * kPursuit + ff * kFF - C.lateralGain * lat - C.lateralRateGain * latRate;
   const maxAngle = Math.max(maxSteerAngle(spec, vSpeed, car.mods.steerAngle), 0.02);
   const wheelbase = 2 * spec.wheelBaseHalf;
   let kSteer = kWanted;

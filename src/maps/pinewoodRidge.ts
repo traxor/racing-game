@@ -115,7 +115,10 @@ export const PINEWOOD_RIDGE: MapDefinition = {
   ],
   boostPads: [at(2120), at(330)],
   // two repair kits, 1.5 km apart, off the racing line: after the first left-hander and on the run into the bridge
-  repairKits: [{ distance: 900, lateral: -3 }, { distance: 2400, lateral: 3 }], // lap distances
+  repairKits: [
+    { distance: 900, lateral: -3 },
+    { distance: 2400, lateral: 3 },
+  ], // lap distances
   // jump ramps (docs/PLAN-v3-maps.md WP3): a kicker on the left of the downhill straight before the crossover underpass
   // (lip at s 1215, landing well before the underpass at 1346; off the line, which stays right for the left sweep at
   // 1428) with an air box; a table on the right of the long west straight. No ramp in the first ~400 m: the lap-1 pack.
@@ -163,18 +166,94 @@ export const PINEWOOD_RIDGE: MapDefinition = {
     { kind: "grass", density: 45, minRoadDistance: 2.5, maxRoadDistance: 40, scale: [0.8, 1.3] },
     // Rules above are the solid / original set (their indices seed the placement): add new layers below only.
     // Densities are per hectare (100 m x 100 m). Dense meadow band along the road edge and the run-off.
-    { kind: "grass", density: 4500, minRoadDistance: 1.5, maxRoadDistance: 18, scale: [0.92, 1.5], roadFalloff: [[0, 1], [10, 0.85], [18, 0.25]], maxSlope: Math.PI / 4 },
-    { kind: "grassTall", density: 1200, minRoadDistance: 3.5, maxRoadDistance: 34, scale: [0.8, 1.4], cluster: { scale: 14, threshold: 0.45 }, roadFalloff: [[0, 0.6], [12, 1], [34, 0.25]], maxSlope: Math.PI / 5 },
+    {
+      kind: "grass",
+      density: 4500,
+      minRoadDistance: 1.5,
+      maxRoadDistance: 18,
+      scale: [0.92, 1.5],
+      roadFalloff: [
+        [0, 1],
+        [10, 0.85],
+        [18, 0.25],
+      ],
+      maxSlope: Math.PI / 4,
+    },
+    {
+      kind: "grassTall",
+      density: 1200,
+      minRoadDistance: 3.5,
+      maxRoadDistance: 34,
+      scale: [0.8, 1.4],
+      cluster: { scale: 14, threshold: 0.45 },
+      roadFalloff: [
+        [0, 0.6],
+        [12, 1],
+        [34, 0.25],
+      ],
+      maxSlope: Math.PI / 5,
+    },
     // Flowers in meadows: flat low ground only.
-    { kind: "flowers", density: 1000, minRoadDistance: 3, maxRoadDistance: 60, scale: [0.8, 1.3], heightRange: [-12, 7], slopeRange: [0, 0.12], cluster: { scale: 22, threshold: 0.55 } },
+    {
+      kind: "flowers",
+      density: 1000,
+      minRoadDistance: 3,
+      maxRoadDistance: 60,
+      scale: [0.8, 1.3],
+      heightRange: [-12, 7],
+      slopeRange: [0, 0.12],
+      cluster: { scale: 22, threshold: 0.55 },
+    },
     // Ferns in clumps under the trees.
-    { kind: "fern", density: 350, minRoadDistance: 5, maxRoadDistance: 75, scale: [0.8, 1.5], slopeRange: [0, 0.45], cluster: { scale: 18, threshold: 0.52 } },
+    {
+      kind: "fern",
+      density: 350,
+      minRoadDistance: 5,
+      maxRoadDistance: 75,
+      scale: [0.8, 1.5],
+      slopeRange: [0, 0.45],
+      cluster: { scale: 18, threshold: 0.52 },
+    },
     // Pebbles on slopes.
-    { kind: "pebbles", density: 250, minRoadDistance: 3, maxRoadDistance: 90, scale: [0.1, 0.28], slopeRange: [0.2, 0.9], cluster: { scale: 9, threshold: 0.45 } },
+    {
+      kind: "pebbles",
+      density: 250,
+      minRoadDistance: 3,
+      maxRoadDistance: 90,
+      scale: [0.1, 0.28],
+      slopeRange: [0.2, 0.9],
+      cluster: { scale: 9, threshold: 0.45 },
+    },
     // Beyond the boundary (45 m): birches by the lake, boulders, a denser tree line, a few broadleaves. Never solid.
-    { kind: "birch", density: 6, minRoadDistance: 50, maxRoadDistance: 220, scale: [0.9, 1.4], heightRange: [-14.4, -6], slopeRange: [0, 0.35], cluster: { scale: 30, threshold: 0.4 } },
-    { kind: "boulder", density: 0.8, minRoadDistance: 50, maxRoadDistance: 170, scale: [1.8, 4.5], slopeRange: [0, 0.9], cluster: { scale: 40, threshold: 0.5 } },
+    {
+      kind: "birch",
+      density: 6,
+      minRoadDistance: 50,
+      maxRoadDistance: 220,
+      scale: [0.9, 1.4],
+      heightRange: [-14.4, -6],
+      slopeRange: [0, 0.35],
+      cluster: { scale: 30, threshold: 0.4 },
+    },
+    {
+      kind: "boulder",
+      density: 0.8,
+      minRoadDistance: 50,
+      maxRoadDistance: 170,
+      scale: [1.8, 4.5],
+      slopeRange: [0, 0.9],
+      cluster: { scale: 40, threshold: 0.5 },
+    },
     { kind: "conifer", solid: false, density: 40, minRoadDistance: 50, maxRoadDistance: 230, scale: [0.9, 1.9] },
-    { kind: "broadleaf", solid: false, density: 6, minRoadDistance: 52, maxRoadDistance: 160, scale: [0.9, 1.4], heightRange: [-14, 10], cluster: { scale: 35, threshold: 0.5 } },
+    {
+      kind: "broadleaf",
+      solid: false,
+      density: 6,
+      minRoadDistance: 52,
+      maxRoadDistance: 160,
+      scale: [0.9, 1.4],
+      heightRange: [-14, 10],
+      cluster: { scale: 35, threshold: 0.5 },
+    },
   ],
 };

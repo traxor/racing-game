@@ -82,7 +82,18 @@ export const GEARBOX = {
 const TWO_PI = Math.PI * 2;
 
 export function newGearbox(): GearboxState {
-  return { gear: 0, rpm: 0, shiftLeft: 0, shiftDir: 0, shiftFromRpm: 0, gearTime: 0, shiftSeq: 0, load: 0, limiter: false, limiterTime: 0 };
+  return {
+    gear: 0,
+    rpm: 0,
+    shiftLeft: 0,
+    shiftDir: 0,
+    shiftFromRpm: 0,
+    gearTime: 0,
+    shiftSeq: 0,
+    load: 0,
+    limiter: false,
+    limiterTime: 0,
+  };
 }
 
 /** Wheel-locked RPM at `speedMs` (|v|) in `gear` (-1 reverse, 0 neutral = 0), no clamping. */
@@ -233,7 +244,13 @@ export function stepGearbox(s: GearboxState, inp: GearboxInput, spec: GearboxSpe
   }
   if (s.gearTime >= spec.minGearTime) {
     const ratioStep = g < n ? (spec.ratios[g] ?? 1) / (spec.ratios[g - 1] ?? 1) : 1;
-    if (g < n && !inp.drifting && s.load > 0.08 && rpmNow >= up && rpmNow * ratioStep >= spec.downshiftRpm + GEARBOX.upGuard) {
+    if (
+      g < n &&
+      !inp.drifting &&
+      s.load > 0.08 &&
+      rpmNow >= up &&
+      rpmNow * ratioStep >= spec.downshiftRpm + GEARBOX.upGuard
+    ) {
       startShift(s, g + 1, spec);
     } else if (g > 1) {
       const lowStep = (spec.ratios[g - 2] ?? 1) / (spec.ratios[g - 1] ?? 1);

@@ -295,7 +295,8 @@ const scenarios: Record<string, Scenario> = {
     d.setInput({ throttle: 0.3 });
     const s = run(d, 1.5);
     // the box rolls any item of the roster (weapons v3): it lands on its own mount
-    const gained = (x: DebugSnapshot): string | null => x.player.loadout.roof?.id ?? x.player.loadout.front?.id ?? x.player.loadout.rear?.id ?? null;
+    const gained = (x: DebugSnapshot): string | null =>
+      x.player.loadout.roof?.id ?? x.player.loadout.front?.id ?? x.player.loadout.rear?.id ?? null;
     const got = gained(s);
     r.equal("an item was gained", got !== null && (ITEM_IDS as readonly string[]).includes(got), true);
     r.equal("box inactive after pickup", s.pickups[0].active, false);
@@ -422,7 +423,11 @@ const scenarios: Record<string, Scenario> = {
     const changed = (["roof", "front", "rear"] as const).filter((k) => l[k]?.id !== before[k]);
     r.equal("exactly one mount swapped", changed.length, 1);
     r.equal("all three mounts still full", l.roof !== null && l.front !== null && l.rear !== null, true);
-    r.equal("the new item is a different one", changed.length === 1 && l[changed[0]!]!.id !== before[changed[0]!], true);
+    r.equal(
+      "the new item is a different one",
+      changed.length === 1 && l[changed[0]!]!.id !== before[changed[0]!],
+      true,
+    );
     // an empty car takes it as well (after a reset the box is up again)
     d.reset();
     d.giveItem(null);
@@ -430,7 +435,11 @@ const scenarios: Record<string, Scenario> = {
     d.setInput({ throttle: 0.3 });
     const s2 = run(d, 1.5);
     r.equal("empty car: box taken", s2.pickups[0].active, false);
-    r.equal("empty car: an item on a mount", (s2.player.loadout.roof ?? s2.player.loadout.front ?? s2.player.loadout.rear) !== null, true);
+    r.equal(
+      "empty car: an item on a mount",
+      (s2.player.loadout.roof ?? s2.player.loadout.front ?? s2.player.loadout.rear) !== null,
+      true,
+    );
   },
 
   // Secondary fire with nothing on the rear mount does nothing (and never throws), also with a roof item mounted.
@@ -518,10 +527,15 @@ const scenarios: Record<string, Scenario> = {
       d.setHealth(startHp);
       let wrecked = false;
       let low = startHp;
-      run(d, 2, (x) => {
-        wrecked ||= x.player.wrecked;
-        low = Math.min(low, x.player.health);
-      }, DT);
+      run(
+        d,
+        2,
+        (x) => {
+          wrecked ||= x.player.wrecked;
+          low = Math.min(low, x.player.health);
+        },
+        DT,
+      );
       return { wrecked, health: low };
     };
     const fromFull = hardHit(T.damage.maxHealth);
@@ -534,10 +548,15 @@ const scenarios: Record<string, Scenario> = {
     d.setHealth(25);
     let soft = 25;
     let softWreck = false;
-    run(d, 2, (x) => {
-      softWreck ||= x.player.wrecked;
-      soft = Math.min(soft, x.player.health);
-    }, DT);
+    run(
+      d,
+      2,
+      (x) => {
+        softWreck ||= x.player.wrecked;
+        soft = Math.min(soft, x.player.health);
+      },
+      DT,
+    );
     r.equal("a 100 km/h hit at 25 HP is not a wreck", softWreck, false);
     r.range("... health stops at the soft floor", soft, T.damage.crash.softFloorHp - 0.01, 25);
     d.reset();
@@ -1330,7 +1349,11 @@ Object.assign(scenarios, {
       const rows = m.itemRows ?? [];
       const singles = m.pickups.length;
       const air = (m.ramps ?? []).filter((x) => x.airBox).length;
-      r.equal("box count = singles + row boxes + ramp air boxes", d.snapshot().pickups.length, singles + rows.reduce((a, x) => a + x.count, 0) + air);
+      r.equal(
+        "box count = singles + row boxes + ramp air boxes",
+        d.snapshot().pickups.length,
+        singles + rows.reduce((a, x) => a + x.count, 0) + air,
+      );
       const row = rows[0]!;
       const gap = row.spacing ?? T.pickup.rowSpacing;
       const first = -((row.count - 1) / 2) * gap;

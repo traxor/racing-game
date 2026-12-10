@@ -158,9 +158,27 @@ export class GunFx {
       this.mats.push(m);
       return m;
     };
-    this.tracerPool = new Pool(scene, "gunTracers", TRACERS, { w: 0.1, h: 0.1, d: 1 }, mk("gunTracerMat", new Color3(2.2, 1.5, 0.5)));
-    this.sparkPool = new Pool(scene, "gunSparks", SPARKS, { w: 0.12, h: 0.12, d: 0.12 }, mk("gunSparkMat", new Color3(1.8, 1.2, 0.5)));
-    this.dustPool = new Pool(scene, "gunDust", DUST, { w: 0.5, h: 0.5, d: 0.5 }, mk("gunDustMat", new Color3(0.55, 0.5, 0.42), 0.4));
+    this.tracerPool = new Pool(
+      scene,
+      "gunTracers",
+      TRACERS,
+      { w: 0.1, h: 0.1, d: 1 },
+      mk("gunTracerMat", new Color3(2.2, 1.5, 0.5)),
+    );
+    this.sparkPool = new Pool(
+      scene,
+      "gunSparks",
+      SPARKS,
+      { w: 0.12, h: 0.12, d: 0.12 },
+      mk("gunSparkMat", new Color3(1.8, 1.2, 0.5)),
+    );
+    this.dustPool = new Pool(
+      scene,
+      "gunDust",
+      DUST,
+      { w: 0.5, h: 0.5, d: 0.5 },
+      mk("gunDustMat", new Color3(0.55, 0.5, 0.42), 0.4),
+    );
   }
 
   /** Warm-up: parks one instance of every pool far below the world (the thin-instance shader variants compile with a count above 0). */
@@ -212,7 +230,15 @@ export class GunFx {
       }
     } else {
       if (this.dust.length >= DUST) this.dust.shift();
-      this.dust.push({ x: at.x, y: at.y, z: at.z, vx: (this.rnd() - 0.5) * 1.5, vy: 1 + this.rnd(), vz: (this.rnd() - 0.5) * 1.5, age: 0 });
+      this.dust.push({
+        x: at.x,
+        y: at.y,
+        z: at.z,
+        vx: (this.rnd() - 0.5) * 1.5,
+        vy: 1 + this.rnd(),
+        vz: (this.rnd() - 0.5) * 1.5,
+        age: 0,
+      });
     }
   }
 

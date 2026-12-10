@@ -12,7 +12,14 @@ import { TRAINING_GROUNDS, TRAINING_GROUNDS_ROAD_SPEC } from "./trainingGrounds"
 import type { RoadSpec } from "./roadDsl";
 import type { MapDefinition } from "./types";
 
-export const MAPS: readonly MapDefinition[] = [PINEWOOD_RIDGE, SUNSET_CANYON, CANAL_QUARTER, SKYLINE_LOOP, FROSTLINE_PASS, STOCKHOLM];
+export const MAPS: readonly MapDefinition[] = [
+  PINEWOOD_RIDGE,
+  SUNSET_CANYON,
+  CANAL_QUARTER,
+  SKYLINE_LOOP,
+  FROSTLINE_PASS,
+  STOCKHOLM,
+];
 
 /** Road DSL specs of the maps built with roadDsl, by map id (unit: checks run widthProblems on each). */
 export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {

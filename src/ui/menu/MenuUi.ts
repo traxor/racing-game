@@ -833,9 +833,7 @@ export class MenuUi {
           : null,
         p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
-        racing && !p.inRace
-          ? h("span", { class: "badge badge--soon" }, p.spectating ? "Watching" : "Next race")
-          : null,
+        racing && !p.inRace ? h("span", { class: "badge badge--soon" }, p.spectating ? "Watching" : "Next race") : null,
         p.bot ? h("span", { class: `badge badge--bot badge--${p.bot}` }, `BOT \u00b7 ${p.bot}`) : null,
         ...(isHost && !racing && !p.bot && p.id !== playerId ? this.hostGiveControls(p.id, p.name) : []),
       ),

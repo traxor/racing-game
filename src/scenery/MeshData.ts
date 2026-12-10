@@ -92,7 +92,13 @@ export class MeshData {
         const dir = v3.add(v3.scale(side, Math.cos(a)), v3.scale(nrm, Math.sin(a)));
         const pos = v3.add(p, v3.scale(dir, radii[i]!));
         const tt = i / (n - 1);
-        this.vertex(pos, dir, uRange[0] + (uRange[1] - uRange[0]) * (s / sides), vRange[0] + (vRange[1] - vRange[0]) * tt, shade(tt, s / sides));
+        this.vertex(
+          pos,
+          dir,
+          uRange[0] + (uRange[1] - uRange[0]) * (s / sides),
+          vRange[0] + (vRange[1] - vRange[0]) * tt,
+          shade(tt, s / sides),
+        );
       }
     }
     const ring = sides + 1;
@@ -109,7 +115,13 @@ export class MeshData {
     }
     if (cap) {
       const last = points[n - 1]!;
-      const tip = this.vertex(v3.add(last, v3.scale(v3.norm(v3.sub(last, points[n - 2]!)), radii[n - 1]! * 0.8)), v3.norm(v3.sub(last, points[n - 2]!)), (uRange[0] + uRange[1]) / 2, vRange[1], shade(1, 0));
+      const tip = this.vertex(
+        v3.add(last, v3.scale(v3.norm(v3.sub(last, points[n - 2]!)), radii[n - 1]! * 0.8)),
+        v3.norm(v3.sub(last, points[n - 2]!)),
+        (uRange[0] + uRange[1]) / 2,
+        vRange[1],
+        shade(1, 0),
+      );
       const r0 = base + (n - 1) * ring;
       for (let s = 0; s < sides; s++) this.tri(r0 + s, tip, r0 + s + 1);
     }

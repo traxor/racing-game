@@ -46,12 +46,7 @@ import type { UnitRecorder } from "./unitRecorder";
 
 /** A 400 m x 200 m rounded rectangle (closes exactly). */
 const LOOP: RoadSpec = {
-  segments: [
-    { straight: 300 },
-    { turn: 180, radius: 50 },
-    { straight: 300 },
-    { turn: 180, radius: 50 },
-  ],
+  segments: [{ straight: 300 }, { turn: 180, radius: 50 }, { straight: 300 }, { turn: 180, radius: 50 }],
 };
 
 function roadDslWidths(r: UnitRecorder): void {
@@ -67,13 +62,26 @@ function roadDslWidths(r: UnitRecorder): void {
   r.near("periodic: s = 5 is inside a section 980..1020 of a 1000 m loop", halfWidthAt(base, [wrap], 5, L), 5);
   r.near("periodic: s = 960 is before it", halfWidthAt(base, [wrap], 960, L), base);
 
-  r.eq("no widths: control points carry no halfWidth (old maps unchanged)", buildRoad(LOOP).some((p) => p.halfWidth !== undefined), false);
+  r.eq(
+    "no widths: control points carry no halfWidth (old maps unchanged)",
+    buildRoad(LOOP).some((p) => p.halfWidth !== undefined),
+    false,
+  );
   const spec: RoadSpec = { ...LOOP, halfWidth: base, widths: [{ from: 50, to: 150, ramp: 24, halfWidth: 4 }] };
   r.eq("valid spec has no problems", widthProblems(spec), []);
   const pts = buildRoad(spec);
-  r.ok("every control point has a halfWidth", pts.every((p) => p.halfWidth !== undefined));
-  r.ok("the narrow section reaches 4 m", pts.some((p) => p.halfWidth === 4));
-  r.ok("a point sits at the taper midpoint (38 m: 5.5 m)", pts.some((p) => p.halfWidth === 5.5));
+  r.ok(
+    "every control point has a halfWidth",
+    pts.every((p) => p.halfWidth !== undefined),
+  );
+  r.ok(
+    "the narrow section reaches 4 m",
+    pts.some((p) => p.halfWidth === 4),
+  );
+  r.ok(
+    "a point sits at the taper midpoint (38 m: 5.5 m)",
+    pts.some((p) => p.halfWidth === 5.5),
+  );
   // the spline reproduces the section: frames inside it are 4 m, frames far away 7 m
   const sp = new TrackSpline(pts, base);
   r.near("spline: inside the section", sp.frame(100).hw, 4, 0.02);
@@ -96,21 +104,37 @@ function roadDslWidths(r: UnitRecorder): void {
     }).length,
     1,
   );
-  r.throws("widths without a default half-width throw", () => buildRoad({ ...LOOP, widths: [{ from: 50, to: 150, ramp: 20, halfWidth: 9 }] }), "halfWidth");
+  r.throws(
+    "widths without a default half-width throw",
+    () => buildRoad({ ...LOOP, widths: [{ from: 50, to: 150, ramp: 20, halfWidth: 9 }] }),
+    "halfWidth",
+  );
   r.ok("taper rule constant is 1:6", WIDTH_TAPER === 6);
 }
 
 function itemRows(r: UnitRecorder): void {
   const row = expandItemRows([{ distance: 100, count: 3 }], 3.2);
-  r.eq("3 boxes, centred, left to right", row.map((p) => p.lateral), [-3.2, 0, 3.2]);
-  r.eq("all at the row distance", row.map((p) => p.distance), [100, 100, 100]);
+  r.eq(
+    "3 boxes, centred, left to right",
+    row.map((p) => p.lateral),
+    [-3.2, 0, 3.2],
+  );
+  r.eq(
+    "all at the row distance",
+    row.map((p) => p.distance),
+    [100, 100, 100],
+  );
   r.eq(
     "even count with spacing and lateral",
     expandItemRows([{ distance: 5, count: 2, spacing: 4, lateral: 1 }], 3.2).map((p) => p.lateral),
     [-1, 3],
   );
   const all = allPickupPlacements({ pickups: [{ distance: 1, lateral: 0 }], itemRows: [{ distance: 9, count: 2 }] }, 3);
-  r.eq("singles first, then rows", all.map((p) => p.distance), [1, 9, 9]);
+  r.eq(
+    "singles first, then rows",
+    all.map((p) => p.distance),
+    [1, 9, 9],
+  );
   r.eq("no rows: just the singles", allPickupPlacements({ pickups: [{ distance: 1, lateral: 2 }] }, 3).length, 1);
 }
 
@@ -137,15 +161,25 @@ function taperMarks(r: UnitRecorder): void {
   r.near("  straight: no curvature", a.curvature, 0, 1e-3);
   r.near("out of it: narrow end at its end (z 150), tangent +z", b.z + b.tz * 1000, 150 + 1000, 1.5);
   // on the 50 m radius turn: a taper around the arc gets the arc's curvature
-  const curved = new TrackSpline(buildRoad({ ...LOOP, halfWidth: 7, widths: [{ from: 340, to: 400, ramp: 18, halfWidth: 4 }] }), 7);
+  const curved = new TrackSpline(
+    buildRoad({ ...LOOP, halfWidth: 7, widths: [{ from: 340, to: 400, ramp: 18, halfWidth: 4 }] }),
+    7,
+  );
   const c = findTaperMarks(curved);
-  r.ok("curved taper: |curvature| ~ 1/50", c.length === 2 && c.every((m) => Math.abs(Math.abs(m.curvature) - 0.02) < 0.004));
-  r.eq("packed: 12 floats per mark, zero padded", Array.from(packTaperMarks(marks).slice(12, 16)).map((v) => Math.round(v * 100)), [
-    Math.round(marks[1]!.x * 100),
-    Math.round(marks[1]!.z * 100),
-    Math.round(marks[1]!.tx * 100),
-    Math.round(marks[1]!.tz * 100),
-  ]);
+  r.ok(
+    "curved taper: |curvature| ~ 1/50",
+    c.length === 2 && c.every((m) => Math.abs(Math.abs(m.curvature) - 0.02) < 0.004),
+  );
+  r.eq(
+    "packed: 12 floats per mark, zero padded",
+    Array.from(packTaperMarks(marks).slice(12, 16)).map((v) => Math.round(v * 100)),
+    [
+      Math.round(marks[1]!.x * 100),
+      Math.round(marks[1]!.z * 100),
+      Math.round(marks[1]!.tx * 100),
+      Math.round(marks[1]!.tz * 100),
+    ],
+  );
   r.eq("no widths: no marks", findTaperMarks(new TrackSpline(buildRoad(LOOP), 7)).length, 0);
 }
 
@@ -157,7 +191,8 @@ function mapRoadWidths(r: UnitRecorder): void {
     const map = ALL_MAPS.find((m) => m.id === id);
     r.ok(`${id}: registered spec belongs to a map`, map !== undefined);
     r.eq(`${id}: no width problems`, widthProblems(spec), []);
-    if (spec.widths?.length && map) r.eq(`${id}: spec default half-width = map halfWidth`, spec.halfWidth, map.halfWidth);
+    if (spec.widths?.length && map)
+      r.eq(`${id}: spec default half-width = map halfWidth`, spec.halfWidth, map.halfWidth);
   }
 }
 
@@ -168,7 +203,10 @@ function placementsOnRoad(r: UnitRecorder, map: MapDefinition): void {
   const sp = new TrackSpline(map.controlPoints, map.halfWidth);
   const check = (what: string, distance: number, lateral: number): void => {
     const hw = sp.frame(distance).hw;
-    r.ok(`${map.id}: ${what} at ${distance.toFixed(0)} m, lateral ${lateral.toFixed(1)} inside ${hw.toFixed(1)} - ${EDGE_ROOM}`, Math.abs(lateral) <= hw - EDGE_ROOM + 1e-6);
+    r.ok(
+      `${map.id}: ${what} at ${distance.toFixed(0)} m, lateral ${lateral.toFixed(1)} inside ${hw.toFixed(1)} - ${EDGE_ROOM}`,
+      Math.abs(lateral) <= hw - EDGE_ROOM + 1e-6,
+    );
   };
   const g = TUNING.race.grid;
   for (let row = 0; row < 4; row++) {
@@ -177,7 +215,9 @@ function placementsOnRoad(r: UnitRecorder, map: MapDefinition): void {
       check(`grid row ${row}`, d, map.spawn.lateral + side * g.lateralOffset);
     }
   }
-  allPickupPlacements(map, TUNING.pickup.rowSpacing, gradeAt(sp)).forEach((p, i) => check(`box ${i}`, p.distance, p.lateral));
+  allPickupPlacements(map, TUNING.pickup.rowSpacing, gradeAt(sp)).forEach((p, i) =>
+    check(`box ${i}`, p.distance, p.lateral),
+  );
   map.boostPads.forEach((p, i) => check(`boost pad ${i}`, p.distance, p.lateral));
   map.dummies.forEach((p, i) => check(`dummy ${i}`, p.distance, p.lateral));
   // a ramp keeps EDGE_ROOM of road outside both side edges over its whole length; air boxes are in the boxes above
@@ -189,7 +229,10 @@ function placementsOnRoad(r: UnitRecorder, map: MapDefinition): void {
     }
   });
   for (const range of Array.isArray(map.barriers) ? map.barriers : []) {
-    r.ok(`${map.id}: barrier range ${range.from}..${range.to} within the lap`, range.from >= 0 && range.to <= sp.length && range.from <= range.to);
+    r.ok(
+      `${map.id}: barrier range ${range.from}..${range.to} within the lap`,
+      range.from >= 0 && range.to <= sp.length && range.from <= range.to,
+    );
   }
 }
 
@@ -213,18 +256,37 @@ function repairKitSpacing(r: UnitRecorder, map: MapDefinition): void {
   kits.forEach((k, i) => {
     const tag = `${map.id} kit ${i} at ${k.distance.toFixed(0)} m`;
     const hw = sp.frame(k.distance).hw;
-    r.ok(`${tag}: inside the road with room (|${k.lateral}| <= ${hw.toFixed(1)} - ${EDGE_ROOM})`, Math.abs(k.lateral) <= hw - EDGE_ROOM + 1e-6);
+    r.ok(
+      `${tag}: inside the road with room (|${k.lateral}| <= ${hw.toFixed(1)} - ${EDGE_ROOM})`,
+      Math.abs(k.lateral) <= hw - EDGE_ROOM + 1e-6,
+    );
     for (let j = i + 1; j < kits.length; j++) {
       const g = wrapGap(k.distance, kits[j]!.distance);
-      r.ok(`${tag}: >= ${KIT_MIN_GAP_M} m of track to kit ${j}`, g >= KIT_MIN_GAP_M, `${g.toFixed(0)} m`, `>= ${KIT_MIN_GAP_M}`);
+      r.ok(
+        `${tag}: >= ${KIT_MIN_GAP_M} m of track to kit ${j}`,
+        g >= KIT_MIN_GAP_M,
+        `${g.toFixed(0)} m`,
+        `>= ${KIT_MIN_GAP_M}`,
+      );
     }
     // distance in metres: along the road, and across it (a box on the other side of the road is not "at" the kit)
     let nearest = Infinity;
-    for (const b of ground) nearest = Math.min(nearest, Math.hypot(wrapGap(k.distance, b.distance), k.lateral - b.lateral));
-    r.ok(`${tag}: >= ${KIT_MIN_BOX_M} m from every item box`, nearest >= KIT_MIN_BOX_M, `${nearest.toFixed(1)} m`, `>= ${KIT_MIN_BOX_M}`);
+    for (const b of ground)
+      nearest = Math.min(nearest, Math.hypot(wrapGap(k.distance, b.distance), k.lateral - b.lateral));
+    r.ok(
+      `${tag}: >= ${KIT_MIN_BOX_M} m from every item box`,
+      nearest >= KIT_MIN_BOX_M,
+      `${nearest.toFixed(1)} m`,
+      `>= ${KIT_MIN_BOX_M}`,
+    );
     let padNear = Infinity;
     for (const p of map.boostPads) padNear = Math.min(padNear, wrapGap(k.distance, p.distance));
-    r.ok(`${tag}: >= ${KIT_MIN_PAD_M} m from every boost pad`, padNear >= KIT_MIN_PAD_M, `${padNear.toFixed(1)} m`, `>= ${KIT_MIN_PAD_M}`);
+    r.ok(
+      `${tag}: >= ${KIT_MIN_PAD_M} m from every boost pad`,
+      padNear >= KIT_MIN_PAD_M,
+      `${padNear.toFixed(1)} m`,
+      `>= ${KIT_MIN_PAD_M}`,
+    );
     const inZone = zones.some(([from, to]) => inRange(k.distance, from, to, L));
     r.ok(`${tag}: outside every ramp flight zone`, !inZone);
   });
@@ -256,11 +318,26 @@ function rampMaths(r: UnitRecorder): void {
   const drop = rampFlight(v, th, { g, drop: 1.2 });
   const vx = v * Math.cos(th);
   const vy = v * Math.sin(th);
-  r.near("landing with a drop: closed form", drop.landingDistance, (vx * (vy + Math.sqrt(vy * vy + 2 * g * 1.2))) / g, 1e-9);
+  r.near(
+    "landing with a drop: closed form",
+    drop.landingDistance,
+    (vx * (vy + Math.sqrt(vy * vy + 2 * g * 1.2))) / g,
+    1e-9,
+  );
   const down = rampFlight(v, th, { g, drop: 1.2, downGrade: 0.05 });
   const up = rampFlight(v, th, { g, drop: 1.2, downGrade: -0.05 });
-  r.ok("downhill lands further than flat", down.landingDistance > drop.landingDistance, down.landingDistance.toFixed(2), `> ${drop.landingDistance.toFixed(2)}`);
-  r.ok("uphill lands shorter than flat", up.landingDistance < drop.landingDistance, up.landingDistance.toFixed(2), `< ${drop.landingDistance.toFixed(2)}`);
+  r.ok(
+    "downhill lands further than flat",
+    down.landingDistance > drop.landingDistance,
+    down.landingDistance.toFixed(2),
+    `> ${drop.landingDistance.toFixed(2)}`,
+  );
+  r.ok(
+    "uphill lands shorter than flat",
+    up.landingDistance < drop.landingDistance,
+    up.landingDistance.toFixed(2),
+    `< ${drop.landingDistance.toFixed(2)}`,
+  );
   r.ok("downhill: lower, earlier apex", down.apexRise < drop.apexRise && down.apexDistance < drop.apexDistance);
   r.near("ramp angle = atan(height / length)", rampAngle({ height: 1, length: 6 }), Math.atan(1 / 6), 1e-12);
 
@@ -275,7 +352,11 @@ function rampMaths(r: UnitRecorder): void {
   r.ok("table down slope", rampProfile(table, 11)! < 1 && rampProfile(table, 11)! > 0);
   const kz = landingZone(kicker);
   const kf = landingZone(kicker, TUNING.ramps.designSpeed * RAMP_FAST_FACTOR);
-  r.ok("landing zone starts at the lip and grows with speed", kz[0] === 100 && kf[1] > kz[1] && kz[1] > 110, `${kz.join("..")} / ${kf.join("..")}`);
+  r.ok(
+    "landing zone starts at the lip and grows with speed",
+    kz[0] === 100 && kf[1] > kz[1] && kz[1] > 110,
+    `${kz.join("..")} / ${kf.join("..")}`,
+  );
   r.ok("table zone covers its down slope and the margin", landingZone(table)[1] >= 100 + 14 + 5);
 
   // a flat frame heading +z at the origin: rampTopHeight = profile, null off the footprint
@@ -285,7 +366,20 @@ function rampMaths(r: UnitRecorder): void {
   r.ok("past the lip: null", rampTopHeight(fr, 0, 0.1) === null);
   // tilted (5% downhill) frame: the analytic top matches the local-to-world point
   const n = Math.hypot(1, 0.05);
-  const tilt = rampFrameOf(kicker, { x: 10, y: 0, z: 5, tx: 0, ty: -0.05 / n, tz: 1 / n, rx: 1, ry: 0, rz: 0, ux: 0, uy: 1 / n, uz: 0.05 / n });
+  const tilt = rampFrameOf(kicker, {
+    x: 10,
+    y: 0,
+    z: 5,
+    tx: 0,
+    ty: -0.05 / n,
+    tz: 1 / n,
+    rx: 1,
+    ry: 0,
+    rz: 0,
+    ux: 0,
+    uy: 1 / n,
+    uz: 0.05 / n,
+  });
   const w = rampLocalToWorld(tilt, -2.5, 0.7, rampProfile(kicker, -2.5)!);
   r.near("top height on a tilted frame", rampTopHeight(tilt, w[0], w[2])!, w[1], 1e-6);
   r.ok("frame grade: 5% downhill", Math.abs(tilt.downGrade - 0.05) < 1e-9);
@@ -301,14 +395,20 @@ function rampMaths(r: UnitRecorder): void {
     r.near(`${id}: carRestHeight = restHeightOf`, carRestHeight(spec), restHeightOf(spec), 1e-9);
   }
   const box = airBoxPlacement({ ...kicker, airBox: true });
-  r.ok("air box past the lip, raised", box.distance > 100 && box.height >= TUNING.ramps.airBoxMinHeight, `${box.distance.toFixed(1)} m, h ${box.height.toFixed(2)}`);
+  r.ok(
+    "air box past the lip, raised",
+    box.distance > 100 && box.height >= TUNING.ramps.airBoxMinHeight,
+    `${box.distance.toFixed(1)} m, h ${box.height.toFixed(2)}`,
+  );
 }
 
 /** Every class's take-off speed band through each air box (as Track places it) contains the design speed +-8%. */
 function airBoxBands(r: UnitRecorder): void {
   const V = TUNING.ramps.designSpeed;
   const ref: RampSpec = { distance: 100, lateral: 0, width: 4.5, length: 7, height: 1.2, kind: "kicker", airBox: true };
-  const cases: { name: string; spec: RampSpec; sp: TrackSpline | null }[] = [{ name: "reference kicker (flat)", spec: ref, sp: null }];
+  const cases: { name: string; spec: RampSpec; sp: TrackSpline | null }[] = [
+    { name: "reference kicker (flat)", spec: ref, sp: null },
+  ];
   for (const map of ALL_MAPS) {
     const sp = new TrackSpline(map.controlPoints, map.halfWidth);
     (map.ramps ?? []).forEach((spec, i) => {
@@ -342,7 +442,7 @@ function airBoxBands(r: UnitRecorder): void {
 }
 
 /** Lap-wrapped: does arc distance d lie in [from, to] (not wrapped)? */
-const inRange = (d: number, from: number, to: number, L: number): boolean => ((((d - from) % L) + L) % L) <= to - from;
+const inRange = (d: number, from: number, to: number, L: number): boolean => (((d - from) % L) + L) % L <= to - from;
 
 /** Per map with ramps: flight zones clear (gates, pads, boxes, other ramps), straight, flat or downhill. */
 function rampZones(r: UnitRecorder, map: MapDefinition): void {
@@ -376,13 +476,20 @@ function rampZones(r: UnitRecorder, map: MapDefinition): void {
     ramps.forEach((o, k) => {
       if (k === i) return;
       const [e0, e1] = rampExtent(o);
-      if (inRange(o.distance + e0, from, to, L) || inRange(from, o.distance + e0, o.distance + e1, L)) hits.push(`ramp ${k}`);
+      if (inRange(o.distance + e0, from, to, L) || inRange(from, o.distance + e0, o.distance + e1, L))
+        hits.push(`ramp ${k}`);
     });
     r.eq(`${tag}: flight zone ${from.toFixed(0)}..${to.toFixed(0)} m clear of gates, pads, boxes, ramps`, hits, []);
     // straight: radius > 400 m over the whole zone
     let maxK = 0;
-    for (let d = from; d <= to; d += sp.ds) maxK = Math.max(maxK, Math.abs(sp.curvature[sp.wrap(Math.round(d / sp.ds))]!));
-    r.ok(`${tag}: flight zone straight (radius > 400 m)`, maxK < 1 / 400, maxK > 0 ? `radius ${(1 / maxK).toFixed(0)} m` : "straight", "> 400 m");
+    for (let d = from; d <= to; d += sp.ds)
+      maxK = Math.max(maxK, Math.abs(sp.curvature[sp.wrap(Math.round(d / sp.ds))]!));
+    r.ok(
+      `${tag}: flight zone straight (radius > 400 m)`,
+      maxK < 1 / 400,
+      maxK > 0 ? `radius ${(1 / maxK).toFixed(0)} m` : "straight",
+      "> 400 m",
+    );
     // flat or downhill: kicker: the road never rises over 0.3 m above the lip's road height over the landing zone;
     // table (a hop on any straight): never 0.3 m above the line through the lip at the lip's grade
     const lip = sp.frame(spec.distance);
@@ -393,7 +500,12 @@ function rampZones(r: UnitRecorder, map: MapDefinition): void {
       const ref = spec.kind === "table" ? lip.y - grade * (d - spec.distance) : lip.y;
       rise = Math.max(rise, y - ref);
     }
-    r.ok(`${tag}: landing zone flat or downhill (${spec.kind === "table" ? "vs the lip grade" : "vs the lip height"})`, rise <= 0.3, `${rise.toFixed(2)} m`, "<= 0.3 m");
+    r.ok(
+      `${tag}: landing zone flat or downhill (${spec.kind === "table" ? "vs the lip grade" : "vs the lip height"})`,
+      rise <= 0.3,
+      `${rise.toFixed(2)} m`,
+      "<= 0.3 m",
+    );
     if (spec.kind === "kicker") {
       // the low-curvature stretch around the zone is at least 120 m
       const low = (d: number): boolean => Math.abs(sp.curvature[sp.wrap(Math.round(d / sp.ds))]!) < 1 / 400;
@@ -420,7 +532,9 @@ async function rampHeights(r: UnitRecorder, ctx: UnitContext): Promise<void> {
       };
       const ray = new PhysicsRaycastResult();
       const rayY = (x: number, y: number, z: number): number => {
-        pe.raycastToRef(new Vector3(x, y + 6, z), new Vector3(x, y - 6, z), ray, { collideWith: CollisionGroup.GROUND });
+        pe.raycastToRef(new Vector3(x, y + 6, z), new Vector3(x, y - 6, z), ray, {
+          collideWith: CollisionGroup.GROUND,
+        });
         return ray.hasHit ? ray.hitPointWorld.y : NaN;
       };
       r.eq(`${map.id}: one frame per ramp`, track.rampFrames.length, map.ramps.length);
@@ -445,7 +559,12 @@ async function rampHeights(r: UnitRecorder, ctx: UnitContext): Promise<void> {
         }
         const tag = `${map.id} ramp ${i}`;
         r.ok(`${tag}: heightAt on the top = analytic top`, topErr < 0.01, `${(topErr * 100).toFixed(2)} cm`, "< 1 cm");
-        r.ok(`${tag}: ray onto the collider = analytic top`, rayErr < 0.02, Number.isNaN(rayErr) ? "no hit" : `${(rayErr * 100).toFixed(2)} cm`, "< 2 cm");
+        r.ok(
+          `${tag}: ray onto the collider = analytic top`,
+          rayErr < 0.02,
+          Number.isNaN(rayErr) ? "no hit" : `${(rayErr * 100).toFixed(2)} cm`,
+          "< 2 cm",
+        );
         r.ok(`${tag}: heightAt just off the side = road`, offErr < 0.03, `${(offErr * 100).toFixed(2)} cm`, "< 3 cm");
         const lipTop = rampLocalToWorld(fr, -0.05, 0, rampProfile(spec, -0.05)!);
         r.near(`${tag}: rampTopHeight at the lip`, rampTopHeight(fr, lipTop[0], lipTop[2])!, lipTop[1], 1e-6);
@@ -464,11 +583,28 @@ async function rampHeights(r: UnitRecorder, ctx: UnitContext): Promise<void> {
               gapRay = Math.max(gapRay, Number.isNaN(y) ? -Infinity : y - q[1]);
             }
             const p = rampLocalToWorld(fr, a, gap.inner - gap.side * 1.5 - spec.lateral, 0);
-            deckErr = Math.max(deckErr, Math.abs(track.heightAt(p[0], p[2]) - p[1]), Math.abs(rayY(p[0], p[1], p[2]) - p[1]));
+            deckErr = Math.max(
+              deckErr,
+              Math.abs(track.heightAt(p[0], p[2]) - p[1]),
+              Math.abs(rayY(p[0], p[1], p[2]) - p[1]),
+            );
           }
-          r.ok(`${tag}: gap: heightAt and the ground ray are >= 1 m under the road`, gapTop < -1, `${gapTop.toFixed(2)} m (ray ${gapRay.toFixed(2)})`, "< -1 m");
-          r.ok(`${tag}: gap: the deck half is road (heightAt, ray)`, deckErr < 0.03, `${(deckErr * 100).toFixed(2)} cm`, "< 3 cm");
-          r.ok(`${tag}: gap: track.inGap agrees`, track.inGap(gap.from + 5, gap.inner + gap.side) && !track.inGap(gap.from + 5, gap.inner - gap.side));
+          r.ok(
+            `${tag}: gap: heightAt and the ground ray are >= 1 m under the road`,
+            gapTop < -1,
+            `${gapTop.toFixed(2)} m (ray ${gapRay.toFixed(2)})`,
+            "< -1 m",
+          );
+          r.ok(
+            `${tag}: gap: the deck half is road (heightAt, ray)`,
+            deckErr < 0.03,
+            `${(deckErr * 100).toFixed(2)} cm`,
+            "< 3 cm",
+          );
+          r.ok(
+            `${tag}: gap: track.inGap agrees`,
+            track.inGap(gap.from + 5, gap.inner + gap.side) && !track.inGap(gap.from + 5, gap.inner - gap.side),
+          );
         }
       });
       track.dispose();
@@ -504,10 +640,20 @@ function rampGaps(r: UnitRecorder): void {
   r.ok("unwrapped distances work too", inGapAlong(w, 1003, L) && inGapAlong(w, -5, L) && !inGapAlong(w, -11, L));
   // water depth under a car (vehicle/Car.ts waterDepthAt): water -1.5, canal bed -3.5, full-droop reach 0.8
   r.near("on the bed: water over the ground (as before)", waterDepthAt(-1.5, -3.5, -2.9, true, 0.8), 2, 1e-12);
-  r.near("on the bed, suspension extended: still the plain depth", waterDepthAt(-1.5, -3.5, -2.75, true, 0.8), 2, 1e-12);
+  r.near(
+    "on the bed, suspension extended: still the plain depth",
+    waterDepthAt(-1.5, -3.5, -2.75, true, 0.8),
+    2,
+    1e-12,
+  );
   r.near("on dry ground: 0", waterDepthAt(-1.5, 0, 0.6, true, 0.8), 0, 1e-12);
   r.near("airborne high over the canal: 0", waterDepthAt(-1.5, -3.5, 2.5, false, 0.8), 0, 1e-12);
-  r.near("grounded on a ramp lip 2 m up, canal under the centre: 0", waterDepthAt(-1.5, -3.5, 2.0, true, 0.8), 0, 1e-12);
+  r.near(
+    "grounded on a ramp lip 2 m up, canal under the centre: 0",
+    waterDepthAt(-1.5, -3.5, 2.0, true, 0.8),
+    0,
+    1e-12,
+  );
   r.near("airborne, wheels 0.5 m under the surface: 0.5", waterDepthAt(-1.5, -3.5, -1.2, false, 0.8), 0.5, 1e-12);
   r.near("airborne just over the bed: the bed counts", waterDepthAt(-1.5, -3.5, -3.0, false, 0.8), 2, 1e-12);
 }
@@ -541,9 +687,24 @@ async function crossoverPlacement(r: UnitRecorder, ctx: UnitContext): Promise<vo
       if (!pair) continue;
       const [lo, hi] = pair;
       const p = wp[lo]!;
-      r.near(`${map.id}: teleport along the lower road lands on it`, placementHeight(track, p.x, p.z, head(lo)), p.y, 0.3);
-      r.near(`${map.id}: teleport along the deck lands on the deck`, placementHeight(track, p.x, p.z, head(hi)), track.heightAt(p.x, p.z), 0.01);
-      r.ok(`${map.id}: heightAt there is the deck`, track.heightAt(p.x, p.z) - p.y > 3, (track.heightAt(p.x, p.z) - p.y).toFixed(2), "> 3");
+      r.near(
+        `${map.id}: teleport along the lower road lands on it`,
+        placementHeight(track, p.x, p.z, head(lo)),
+        p.y,
+        0.3,
+      );
+      r.near(
+        `${map.id}: teleport along the deck lands on the deck`,
+        placementHeight(track, p.x, p.z, head(hi)),
+        track.heightAt(p.x, p.z),
+        0.01,
+      );
+      r.ok(
+        `${map.id}: heightAt there is the deck`,
+        track.heightAt(p.x, p.z) - p.y > 3,
+        (track.heightAt(p.x, p.z) - p.y).toFixed(2),
+        "> 3",
+      );
     } finally {
       scene.dispose();
     }
@@ -551,7 +712,8 @@ async function crossoverPlacement(r: UnitRecorder, ctx: UnitContext): Promise<vo
 }
 
 function debugModeChecks(r: UnitRecorder): void {
-  const d = (devBuild: boolean, urlFlag: string | null, stored: string | null) => resolveDebugMode({ devBuild, urlFlag, stored });
+  const d = (devBuild: boolean, urlFlag: string | null, stored: string | null) =>
+    resolveDebugMode({ devBuild, urlFlag, stored });
   r.eq("debug: production default off", d(false, null, null), { debug: false, store: null });
   r.eq("debug: dev build default on", d(true, null, null), { debug: true, store: null });
   r.eq("debug: bare ?debug is on and remembered", d(false, "", null), { debug: true, store: "set" });
@@ -564,13 +726,25 @@ function debugModeChecks(r: UnitRecorder): void {
 }
 
 function menuMapChecks(r: UnitRecorder): void {
-  r.eq("menuMaps: players get the six real maps", menuMaps(false).map((m) => m.id), MAPS.map((m) => m.id));
+  r.eq(
+    "menuMaps: players get the six real maps",
+    menuMaps(false).map((m) => m.id),
+    MAPS.map((m) => m.id),
+  );
   r.eq("menuMaps: six real maps", MAPS.length, 6);
-  r.eq("menuMaps: debug adds the dev maps after them", menuMaps(true).map((m) => m.id), [...MAPS, ...DEV_MAPS].map((m) => m.id));
+  r.eq(
+    "menuMaps: debug adds the dev maps after them",
+    menuMaps(true).map((m) => m.id),
+    [...MAPS, ...DEV_MAPS].map((m) => m.id),
+  );
   r.eq("menuMaps: the test oval is the first dev map", DEV_MAPS[0]?.id, "test-oval");
   r.ok("isDevMap: oval and city maps", isDevMap("test-oval") && isDevMap("city-test") && isDevMap("city-test-night"));
   r.ok("isDevMap: real maps and unknown ids are not", !MAPS.some((m) => isDevMap(m.id)) && !isDevMap("nope"));
-  r.eq("default map is Pinewood Ridge, a menu map", [DEFAULT_MAP_ID, MAPS.some((m) => m.id === DEFAULT_MAP_ID)], ["pinewood-ridge", true]);
+  r.eq(
+    "default map is Pinewood Ridge, a menu map",
+    [DEFAULT_MAP_ID, MAPS.some((m) => m.id === DEFAULT_MAP_ID)],
+    ["pinewood-ridge", true],
+  );
 }
 
 export function mapSuites(): UnitSuite[] {
@@ -582,11 +756,23 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: map road widths", run: mapRoadWidths },
     { name: "unit: item rows", run: itemRows },
     { name: "unit: map placements on the road", run: (r) => ALL_MAPS.forEach((m) => placementsOnRoad(r, m)) },
-    { name: "unit: repair kit placement", run: (r) => {
-        const counts: Record<string, number> = { "test-oval": 1, "pinewood-ridge": 2, "sunset-canyon": 2, "canal-quarter": 2, "skyline-loop": 2, "frostline-pass": 2, stockholm: 2 };
-        for (const [id, n] of Object.entries(counts)) r.eq(`${id}: ${n} repair kit(s)`, ALL_MAPS.find((m) => m.id === id)?.repairKits?.length ?? 0, n);
+    {
+      name: "unit: repair kit placement",
+      run: (r) => {
+        const counts: Record<string, number> = {
+          "test-oval": 1,
+          "pinewood-ridge": 2,
+          "sunset-canyon": 2,
+          "canal-quarter": 2,
+          "skyline-loop": 2,
+          "frostline-pass": 2,
+          stockholm: 2,
+        };
+        for (const [id, n] of Object.entries(counts))
+          r.eq(`${id}: ${n} repair kit(s)`, ALL_MAPS.find((m) => m.id === id)?.repairKits?.length ?? 0, n);
         ALL_MAPS.forEach((m) => repairKitSpacing(r, m));
-      } },
+      },
+    },
     { name: "unit: ramp flight maths", run: rampMaths },
     { name: "unit: ramp deck gaps", run: rampGaps },
     { name: "unit: ramp air box speed bands", run: airBoxBands },

@@ -116,7 +116,21 @@ function computeRampPlan(track: TrackLayout): RampPlan {
     const landTo = lip + (land - spec.distance);
     const zoneFrom = wpIndex(track, lip + a0 - R.approachM);
     const zoneTo = wpIndex(track, Math.max(lip + a1, landTo));
-    const r: LineRamp = { index, spec, lip, from: lip + a0, to: lip + a1, landTo, left, right, side, airBox, gap: gap !== null, zoneFrom, zoneTo };
+    const r: LineRamp = {
+      index,
+      spec,
+      lip,
+      from: lip + a0,
+      to: lip + a1,
+      landTo,
+      left,
+      right,
+      side,
+      airBox,
+      gap: gap !== null,
+      zoneFrom,
+      zoneTo,
+    };
     ramps.push(r);
     if (side === 0) return;
     for (let d = r.from - R.alongMarginM; d <= r.to + R.alongMarginM + 1e-9; d += h) {

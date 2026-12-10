@@ -63,7 +63,9 @@ export class HornetSwarm implements Weapon {
       }
       const i = this.launched++;
       const variant = hornetVariant(fanOffset(i, this.targets.length, H.fanDeg));
-      this.ctx.spawnWeapon(new HomingMissile(this.ctx, this.owner, liveHornetTarget(this.targets, i), this.aim, variant));
+      this.ctx.spawnWeapon(
+        new HomingMissile(this.ctx, this.owner, liveHornetTarget(this.targets, i), this.aim, variant),
+      );
     }
     if (this.launched >= this.targets.length) this.done = true;
   }

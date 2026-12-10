@@ -133,7 +133,19 @@ export class Combat {
   /** What the bot is doing about items, for the debug view: nothing, holding an item, aiming at a lock, firing, dodging. */
   intent: CombatIntent = "none";
   /** Counters (tests and tuning read them). */
-  readonly counts = { fired: 0, firedNoLock: 0, dodges: 0, backward: 0, flares: 0, gunTicks: 0, deployed: 0, rampTakes: 0, rampSkips: 0, rampAborts: 0, byItem: {} as Record<string, number> };
+  readonly counts = {
+    fired: 0,
+    firedNoLock: 0,
+    dodges: 0,
+    backward: 0,
+    flares: 0,
+    gunTicks: 0,
+    deployed: 0,
+    rampTakes: 0,
+    rampSkips: 0,
+    rampAborts: 0,
+    byItem: {} as Record<string, number>,
+  };
   /** Base seed of the bot (BotDriver): the seeded ramp decisions hash it, so they never draw from the bot's RNG. */
   seed = 0;
   /** Test option: true = every ramp decision takes the ramp (when the box is wanted and active), false = never, null = seeded. */
@@ -217,7 +229,14 @@ export class Combat {
 
   reset(skill: BotSkill, dt: number): void {
     this.setSkill(skill, dt);
-    this.counts.fired = this.counts.firedNoLock = this.counts.dodges = this.counts.backward = this.counts.flares = this.counts.gunTicks = this.counts.deployed = 0;
+    this.counts.fired =
+      this.counts.firedNoLock =
+      this.counts.dodges =
+      this.counts.backward =
+      this.counts.flares =
+      this.counts.gunTicks =
+      this.counts.deployed =
+        0;
     this.counts.rampTakes = this.counts.rampSkips = this.counts.rampAborts = 0;
     this.rampApproaches = 0;
     this.counts.byItem = {};
@@ -281,7 +300,8 @@ export class Combat {
   /** The offset (m from the line) the bot would like for an item, 0 = none. The Tactics apply it when nothing else is on. */
   get itemOffset(): number {
     // a ramp's centre line, and the way back from it (the Tactics keep it inside the road)
-    if (this.rampTake >= 0 || Math.abs(this.itemWant) > TUNING.ai.combat.itemOffsetMaxM) return this.itemWant + this.weave;
+    if (this.rampTake >= 0 || Math.abs(this.itemWant) > TUNING.ai.combat.itemOffsetMaxM)
+      return this.itemWant + this.weave;
     return clamp(this.itemWant + this.weave, -TUNING.ai.combat.itemOffsetMaxM, TUNING.ai.combat.itemOffsetMaxM);
   }
 
@@ -337,7 +357,8 @@ export class Combat {
     // a box is still wanted with a full loadout (it swaps an item), but worth less of a detour; ramps for an air box only while a mount can be filled
     const share = emptySlotShare(car.loadout);
     const boxValue = canAcceptAny(car.loadout)
-      ? TUNING.ai.combat.fullLoadoutBoxValue + (1 - TUNING.ai.combat.fullLoadoutBoxValue) * Math.max(share, canFillAny(car.loadout) ? 0.5 : 0)
+      ? TUNING.ai.combat.fullLoadoutBoxValue +
+        (1 - TUNING.ai.combat.fullLoadoutBoxValue) * Math.max(share, canFillAny(car.loadout) ? 0.5 : 0)
       : 0;
     this.offsets(car, track, mem, traffic, canFillAny(car.loadout), boxValue, aLatBase, dt);
     if (this.weave !== 0 && this.press === 0 && (this.intent as CombatIntent) !== "aim") this.intent = "dodge";
@@ -524,7 +545,8 @@ export class Combat {
     this.lockTicks++;
     this.intent = "aim";
     if (this.lockTicks < this.delay) return;
-    if (locked.length >= C.hornetMinTargets || this.lockTicks >= this.patience + this.delay) this.press1("hornet", locked[0]!, traffic);
+    if (locked.length >= C.hornetMinTargets || this.lockTicks >= this.patience + this.delay)
+      this.press1("hornet", locked[0]!, traffic);
   }
 
   /** Flares (Secondary fire): a homing projectile aimed at the bot inside the flare range for the reaction time. */
@@ -647,7 +669,7 @@ export class Combat {
     const h = L / racingLine(track).n;
     const sMe = idx * h;
     const onIce = (s: number): boolean => {
-      const sp = track.spotAt((((s % L) + L) % L), 0, 0);
+      const sp = track.spotAt(((s % L) + L) % L, 0, 0);
       return track.onIceLane(sp.position.x, sp.position.z);
     };
     if (onIce(sMe)) return !onIce(sMe - 12); // the drop point lies a few metres behind the car: wait until it is on the ice too
@@ -839,7 +861,10 @@ export class Combat {
       const ahead = wrapLap(r.lip - sMe, L);
       if (this.rampTake === r.index) {
         // held through the flight to the end of the landing zone; the offset then returns to the line at the item rate
-        const done = Math.max((spotsOf(track).boxes[r.airBox]?.s ?? r.lip) - r.lip + TUNING.ai.combat.passedM, r.landTo - r.lip);
+        const done = Math.max(
+          (spotsOf(track).boxes[r.airBox]?.s ?? r.lip) - r.lip + TUNING.ai.combat.passedM,
+          r.landTo - r.lip,
+        );
         if (ahead < -done && car.wheelsGrounded >= 2) {
           this.releaseRamp();
           continue;
@@ -850,7 +875,9 @@ export class Combat {
           // given up while there is still time to stay clear: the box is gone or not wanted any more, or the lateral
           // move cannot be finished by the commit point at this speed
           const late =
-            ahead > R.commitM && (Math.abs(r.spec.lateral - this.rampAbs) / R.lateralRateMps) * Math.max(v, this.rampVPlan) > ahead - R.commitM;
+            ahead > R.commitM &&
+            (Math.abs(r.spec.lateral - this.rampAbs) / R.lateralRateMps) * Math.max(v, this.rampVPlan) >
+              ahead - R.commitM;
           if (!wantsBox || !active || late) {
             this.counts.rampAborts++;
             this.releaseRamp();
@@ -868,7 +895,11 @@ export class Combat {
         // a drawbridge leaf (deck gap behind the lip): too slow means the canal. Given up while there is still room to
         // move off the leaf's line (GAP_ABORT_M before the run-up) when full throttle from here cannot reach
         // GAP_MIN_LIP x design at the lip (a hit, a scrape or damage cost the speed); the leaf is then a wall again
-        if (r.gap && ahead > r.lip - r.from + GAP_ABORT_M && this.reachSpeed(v, ahead, car.mods.drive) < GAP_MIN_LIP * design) {
+        if (
+          r.gap &&
+          ahead > r.lip - r.from + GAP_ABORT_M &&
+          this.reachSpeed(v, ahead, car.mods.drive) < GAP_MIN_LIP * design
+        ) {
           this.counts.rampAborts++;
           this.releaseRamp();
           continue;
@@ -981,7 +1012,12 @@ export class Combat {
 
 /** A seeded draw in [0, 1) for a ramp decision: bot seed, racer index, ramp and approach number (no RNG, deterministic). */
 export function rampHash(seed: number, racer: number, ramp: number, approach: number): number {
-  let x = (seed ^ Math.imul(racer + 1, 0x9e3779b1) ^ Math.imul(ramp + 1, 0x85ebca6b) ^ Math.imul(approach + 1, 0xc2b2ae35)) >>> 0;
+  let x =
+    (seed ^
+      Math.imul(racer + 1, 0x9e3779b1) ^
+      Math.imul(ramp + 1, 0x85ebca6b) ^
+      Math.imul(approach + 1, 0xc2b2ae35)) >>>
+    0;
   x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0;
   x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0;
   return ((x ^ (x >>> 16)) >>> 0) / 4294967296;

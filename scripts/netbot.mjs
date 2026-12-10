@@ -33,7 +33,14 @@ try {
   const wasm = readFileSync("node_modules/@babylonjs/havok/lib/esm/HavokPhysics.wasm");
   const wasmBinary = wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength);
   const mod = await vite.ssrLoadModule("/src/debug/netScenarios.ts");
-  await mod.runBot({ wasmBinary, verbose: false }, url, name, speed && speed !== "-" ? Number(speed) : undefined, carClass, ai);
+  await mod.runBot(
+    { wasmBinary, verbose: false },
+    url,
+    name,
+    speed && speed !== "-" ? Number(speed) : undefined,
+    carClass,
+    ai,
+  );
 } catch (e) {
   console.error(e);
   process.exitCode = 1;

@@ -24,7 +24,15 @@ import type { TunnelSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
 import type { Terrain } from "./Terrain";
 import type { TrackSpline } from "./TrackSpline";
-import { capHalfWidth, tunnelDims, tunnelFrameRange, tunnelLampFrames, tunnelHalfWidth, tunnelProfile, archHeight } from "./Tunnel";
+import {
+  capHalfWidth,
+  tunnelDims,
+  tunnelFrameRange,
+  tunnelLampFrames,
+  tunnelHalfWidth,
+  tunnelProfile,
+  archHeight,
+} from "./Tunnel";
 import type { ProfilePoint, TunnelDims } from "./Tunnel";
 
 type V3 = [number, number, number];
@@ -174,11 +182,7 @@ export class TunnelBuilder {
   private dirAt(i: number, dl: number, dlift: number): V3 {
     const sp = this.sp;
     const k = sp.wrap(i);
-    return [
-      sp.rx[k]! * dl + sp.ux[k]! * dlift,
-      sp.ry[k]! * dl + sp.uy[k]! * dlift,
-      sp.rz[k]! * dl + sp.uz[k]! * dlift,
-    ];
+    return [sp.rx[k]! * dl + sp.ux[k]! * dlift, sp.ry[k]! * dl + sp.uy[k]! * dlift, sp.rz[k]! * dl + sp.uz[k]! * dlift];
   }
 
   private tangent(i: number): V3 {
@@ -246,7 +250,14 @@ export class TunnelBuilder {
         const along: V3 = [mB[0] - mA[0], mB[1] - mA[1], mB[2] - mA[2]];
         const len = Math.hypot(along[0], along[1], along[2]);
         const segDir = this.dirAt(i, dl / segLen, dlift / segLen);
-        this.addBox(centre, [along[0] / len, along[1] / len, along[2] / len], segDir, d.thickness, segLen + 0.3, len * 1.25 + 0.2);
+        this.addBox(
+          centre,
+          [along[0] / len, along[1] / len, along[2] / len],
+          segDir,
+          d.thickness,
+          segLen + 0.3,
+          len * 1.25 + 0.2,
+        );
       }
     }
   }
@@ -258,7 +269,12 @@ export class TunnelBuilder {
     const x = Vector3.Cross(new Vector3(up[0], up[1], up[2]), z).normalize();
     const y = Vector3.Cross(z, x).normalize();
     const q = Quaternion.RotationQuaternionFromAxis(x, y, z);
-    const box = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), new Vector3(width, height, length), this.scene);
+    const box = new PhysicsShapeBox(
+      Vector3.Zero(),
+      Quaternion.Identity(),
+      new Vector3(width, height, length),
+      this.scene,
+    );
     box.material = { friction: 0.1, restitution: 0.1 };
     box.filterMembershipMask = CollisionGroup.WALL;
     box.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
@@ -290,7 +306,9 @@ export class TunnelBuilder {
       for (let j = 0; j < prof.length; j++) {
         const p = prof[j]!;
         if (j > 0) u += Math.hypot(p.l - prof[j - 1]!.l, p.lift - prof[j - 1]!.lift);
-        v.push(g.vertex(this.pt(i, p.l, p.lift), this.dirAt(i, p.nl, p.nlift), [u / 4, sAcc / 4], this.wallColor(p.lift)));
+        v.push(
+          g.vertex(this.pt(i, p.l, p.lift), this.dirAt(i, p.nl, p.nlift), [u / 4, sAcc / 4], this.wallColor(p.lift)),
+        );
       }
       if (prev) {
         for (let j = 0; j + 1 < v.length; j++) {
@@ -394,7 +412,10 @@ export class TunnelBuilder {
     const lifted = ground + CAP_LIFT - (CAP_LIFT + CAP_SINK) * edge;
     // the shell over the wall top / arch (flat beyond the wall over the wall's thickness)
     const lat = Math.min(Math.abs(l), W);
-    const need = Math.abs(l) <= W + d.thickness + 1 ? p[1] + archHeight(lat, W, d) + TUNING.track.tunnel.shellThickness + TUNING.track.tunnel.capCover : -Infinity;
+    const need =
+      Math.abs(l) <= W + d.thickness + 1
+        ? p[1] + archHeight(lat, W, d) + TUNING.track.tunnel.shellThickness + TUNING.track.tunnel.capCover
+        : -Infinity;
     return Math.max(lifted, need);
   }
 

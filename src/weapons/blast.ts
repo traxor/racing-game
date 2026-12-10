@@ -66,7 +66,12 @@ export function carOnSegment(cars: readonly Car[], owner: Car, a: Vector3, b: Ve
 }
 
 /** Does the segment a..b cross a collider of `mask` (CollisionGroup bits)? */
-export function segmentHitsWorld(ctx: GameContext, a: Vector3, b: Vector3, mask: number = CollisionGroup.WALL): boolean {
+export function segmentHitsWorld(
+  ctx: GameContext,
+  a: Vector3,
+  b: Vector3,
+  mask: number = CollisionGroup.WALL,
+): boolean {
   const pe = ctx.scene.getPhysicsEngine();
   if (!pe) return false;
   RAY_QUERY.collideWith = mask;
@@ -80,7 +85,14 @@ export function segmentHitsWorld(ctx: GameContext, a: Vector3, b: Vector3, mask:
  * its own weapon, not even by splash. `flying` = the projectile's direction (the push direction when a car sits at
  * the centre of the blast).
  */
-export function detonate(ctx: GameContext, owner: Car, at: Vector3, flying: Vector3, struck: Car | null, B: BlastSpec): void {
+export function detonate(
+  ctx: GameContext,
+  owner: Car,
+  at: Vector3,
+  flying: Vector3,
+  struck: Car | null,
+  B: BlastSpec,
+): void {
   for (const car of ctx.cars) {
     if (car === owner && car !== struck) continue;
     const away = AWAY.set(car.position.x - at.x, 0, car.position.z - at.z);
@@ -88,7 +100,9 @@ export function detonate(ctx: GameContext, owner: Car, at: Vector3, flying: Vect
     if (away.lengthSquared() < 1e-6) away.set(0, 0, 1);
     away.normalize();
     const up = B.upFraction;
-    const dirI = DIR_I.copyFrom(away).scaleInPlace(Math.sqrt(1 - up * up)).addInPlace(UP_SCALED.copyFrom(UP).scaleInPlace(up));
+    const dirI = DIR_I.copyFrom(away)
+      .scaleInPlace(Math.sqrt(1 - up * up))
+      .addInPlace(UP_SCALED.copyFrom(UP).scaleInPlace(up));
     if (car === struck) {
       car.onHit(dirI.scale(B.impulse), at, B.hit, B.spin ?? 0, B.source ?? ctx.cars.indexOf(owner), B.item); // one per explosion; the hit may keep the vector
     } else {

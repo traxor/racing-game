@@ -15,7 +15,11 @@ import type { MapDefinition, SceneryKind } from "../maps/types";
 const TEX = "/assets/textures/";
 const MODELS = "/assets/models/";
 
-const textureSet = (name: string): string[] => [`${TEX}${name}/${name}_diff_1k.jpg`, `${TEX}${name}/${name}_nor_gl_1k.jpg`, `${TEX}${name}/${name}_arm_1k.jpg`];
+const textureSet = (name: string): string[] => [
+  `${TEX}${name}/${name}_diff_1k.jpg`,
+  `${TEX}${name}/${name}_nor_gl_1k.jpg`,
+  `${TEX}${name}/${name}_arm_1k.jpg`,
+];
 
 /** TrackMaterials.SURFACES: the two terrain texture sets per surface. */
 const SURFACE_SETS: Record<MapDefinition["terrain"]["surface"], [string, string]> = {
@@ -30,9 +34,16 @@ const CITY_SETS = ["red_brick_03", "grey_plaster_02", "asphalt_02", "aerial_gras
 
 const FIR = `${TEX}fir/fir_tree_01_`;
 /** SceneryMaterials.TREE_TEXTURES. */
-const TREE_FILES = ["twig_diff", "twig_alpha", "twig_nor_gl", "bark_diff", "bark_nor_gl"].map((n) => `${FIR}${n}_1k.jpg`);
+const TREE_FILES = ["twig_diff", "twig_alpha", "twig_nor_gl", "bark_diff", "bark_nor_gl"].map(
+  (n) => `${FIR}${n}_1k.jpg`,
+);
 
-const MODEL_OF: Partial<Record<SceneryKind, string>> = { rock: "rock_09", boulder: "rock_09", bush: "shrub_03", deadTree: "dead_tree" };
+const MODEL_OF: Partial<Record<SceneryKind, string>> = {
+  rock: "rock_09",
+  boulder: "rock_09",
+  bush: "shrub_03",
+  deadTree: "dead_tree",
+};
 
 /** x.hdr -> x.ibl (Environment.skyEnvUrl), null for another extension. */
 const bakedSky = (hdr: string): string | null => (/\.hdr$/i.test(hdr) ? hdr.replace(/\.hdr$/i, ".ibl") : null);
@@ -86,7 +97,8 @@ export function checkMapAssets(maps: readonly MapDefinition[], g: GraphicsConfig
     const env = map.theme.envFile;
     if (env && !list.includes(bakedSky(env) ?? env)) problems.push(`${map.id}: sky missing`);
     if (!list.includes(`${TEX}asphalt_02/asphalt_02_diff_1k.jpg`)) problems.push(`${map.id}: road texture missing`);
-    if (map.city && !list.includes(`${TEX}red_brick_03/red_brick_03_diff_1k.jpg`)) problems.push(`${map.id}: city textures missing`);
+    if (map.city && !list.includes(`${TEX}red_brick_03/red_brick_03_diff_1k.jpg`))
+      problems.push(`${map.id}: city textures missing`);
     for (const rule of map.scenery) {
       const m = MODEL_OF[rule.kind];
       if (m && rule.density > 0 && !list.includes(`${MODELS}${m}.glb`)) problems.push(`${map.id}: ${m}.glb missing`);

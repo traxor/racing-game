@@ -50,11 +50,21 @@ function loadChecks(r: UnitRecorder): void {
   p.within("scenery", 0.1);
   p.begin("scenery"); // a stray repeat must not push the bar back
   p.end("scenery");
-  r.ok("fractions never decrease", seen.every((v, i) => i === 0 || v >= seen[i - 1]!));
+  r.ok(
+    "fractions never decrease",
+    seen.every((v, i) => i === 0 || v >= seen[i - 1]!),
+  );
   r.eq("start resets to 0", [seen[0], labels[0]], [0, ""]);
   const rep = p.report();
-  r.eq("phases recorded in order", rep.phases.map((x) => x.name), ["physics", "track", "scenery", "scenery"]);
-  r.ok("finished phases have a duration", rep.phases.slice(0, 2).every((x) => x.ms !== null && x.ms >= 0));
+  r.eq(
+    "phases recorded in order",
+    rep.phases.map((x) => x.name),
+    ["physics", "track", "scenery", "scenery"],
+  );
+  r.ok(
+    "finished phases have a duration",
+    rep.phases.slice(0, 2).every((x) => x.ms !== null && x.ms >= 0),
+  );
   r.eq("not finished: no total", rep.totalMs, null);
   off();
   p.abort();
@@ -64,8 +74,15 @@ function loadChecks(r: UnitRecorder): void {
   r.ok("aborted profiler is settled", p.settled);
 
   // hints: wrap-around and never empty
-  r.ok("hints are non-empty and distinct", LOAD_HINTS.length >= 8 && new Set(LOAD_HINTS).size === LOAD_HINTS.length && LOAD_HINTS.every((h) => h.length > 10));
-  r.eq("hintAt wraps", [hintAt(0), hintAt(LOAD_HINTS.length), hintAt(-1)], [LOAD_HINTS[0], LOAD_HINTS[0], LOAD_HINTS[LOAD_HINTS.length - 1]]);
+  r.ok(
+    "hints are non-empty and distinct",
+    LOAD_HINTS.length >= 8 && new Set(LOAD_HINTS).size === LOAD_HINTS.length && LOAD_HINTS.every((h) => h.length > 10),
+  );
+  r.eq(
+    "hintAt wraps",
+    [hintAt(0), hintAt(LOAD_HINTS.length), hintAt(-1)],
+    [LOAD_HINTS[0], LOAD_HINTS[0], LOAD_HINTS[LOAD_HINTS.length - 1]],
+  );
 }
 
 export function loadSuite(): UnitSuite {

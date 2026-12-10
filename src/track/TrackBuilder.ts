@@ -419,7 +419,10 @@ export class TrackBuilder {
       let b = a + 1;
       while (b < K && kindOf(b) === kind) b++;
       const md = new MeshData();
-      md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [side, ((a + k) * sp.ds) / ASPHALT_V_METRES]);
+      md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [
+        side,
+        ((a + k) * sp.ds) / ASPHALT_V_METRES,
+      ]);
       const mesh = this.track(md.build(`roadCollider${n++}`, this.scene), false);
       mesh.isVisible = false;
       const ice = kind === "ice";
@@ -577,7 +580,13 @@ export class TrackBuilder {
           const uv = (k: number, s: 0 | 1): [number, number] => [s, ((a + k) * sp.ds) / ASPHALT_V_METRES];
           const col = (): [number, number, number] => grey;
           md.strip(row(0, 0), row(0, H - CHAMFER), inward, uv, col); // face toward the road
-          md.strip(row(0, H - CHAMFER), row(CHAMFER, H), [inward[0] + up[0], inward[1] + up[1], inward[2] + up[2]], uv, col); // chamfer
+          md.strip(
+            row(0, H - CHAMFER),
+            row(CHAMFER, H),
+            [inward[0] + up[0], inward[1] + up[1], inward[2] + up[2]],
+            uv,
+            col,
+          ); // chamfer
           md.strip(row(CHAMFER, H), row(WIDTH, H), up, uv, col); // top
           md.strip(row(WIDTH, H), row(WIDTH, -0.03), outward, uv, col); // face away from the road
           const curb = this.track(md.build(`curb${n++}`, this.scene));
@@ -617,7 +626,10 @@ export class TrackBuilder {
       }
       return { bridge, want: w };
     };
-    const masks = { [-1]: sideMasks(-1), [1]: sideMasks(1) } as Record<number, { bridge: Uint8Array; want: Uint8Array }>;
+    const masks = { [-1]: sideMasks(-1), [1]: sideMasks(1) } as Record<
+      number,
+      { bridge: Uint8Array; want: Uint8Array }
+    >;
 
     // visual strips, split into runs of (not bridge) / (bridge)
     if (!this.opts.lite) {
@@ -673,7 +685,8 @@ export class TrackBuilder {
         const k0 = sp.wrap(i);
         const k1 = sp.wrap(i2);
         // a parapet (no barrier wanted here) follows its flare
-        const fl = (k: number): number => (!want[Math.min(K, k)] && isBridge[Math.min(K, k)] ? this.flare[Math.min(K, k)]! : 0);
+        const fl = (k: number): number =>
+          !want[Math.min(K, k)] && isBridge[Math.min(K, k)] ? this.flare[Math.min(K, k)]! : 0;
         const lat0 = side * (sp.hw[k0]! + fl(i) + t / 2);
         const lat1 = side * (sp.hw[k1]! + fl(i2) + t / 2);
         const lift = (wallH - 0.4) / 2;
@@ -916,7 +929,14 @@ export class TrackBuilder {
       ] as const) {
         const kk = sp.wrap(k);
         const tn: V3 = [sp.tx[kk]! * sgn, sp.ty[kk]! * sgn, sp.tz[kk]! * sgn];
-        body.quad(this.pt(k, inner, -0.03), this.pt(k, outer, -0.03), this.pt(k, inner, H - RAIL), this.pt(k, outer, H - RAIL), tn, [1, 1, 1]);
+        body.quad(
+          this.pt(k, inner, -0.03),
+          this.pt(k, outer, -0.03),
+          this.pt(k, inner, H - RAIL),
+          this.pt(k, outer, H - RAIL),
+          tn,
+          [1, 1, 1],
+        );
       }
       const bodyMesh = this.track(body.build(`divider${gi}`, this.scene));
       bodyMesh.material = this.mat(`dividerConcrete${gi}`, new Color3(0.55, 0.53, 0.5));

@@ -42,12 +42,27 @@ export function buildSettings(ctx: SettingsCtx): HTMLElement {
   const tablist = h("div", { class: "tabs", role: "tablist", "aria-label": "Settings sections" });
   for (const [id, label] of tabs) {
     const on = ctx.tab === id;
-    const b = h("button", { class: `tab${on ? " tab--on" : ""}`, type: "button", role: "tab", "aria-selected": String(on), "data-fid": `tab:${id}` }, label);
+    const b = h(
+      "button",
+      {
+        class: `tab${on ? " tab--on" : ""}`,
+        type: "button",
+        role: "tab",
+        "aria-selected": String(on),
+        "data-fid": `tab:${id}`,
+      },
+      label,
+    );
     b.addEventListener("click", () => ctx.setTab(id));
     tablist.append(b);
   }
   const body = ctx.tab === "graphics" ? graphicsTab(ctx) : ctx.tab === "audio" ? audioTab(ctx) : controlsTab(ctx);
-  return h("div", { class: "panel panel--scroll settings" }, tablist, h("div", { class: "tab-body", role: "tabpanel" }, body));
+  return h(
+    "div",
+    { class: "panel panel--scroll settings" },
+    tablist,
+    h("div", { class: "tab-body", role: "tabpanel" }, body),
+  );
 }
 
 const row = (label: string, control: Node, note?: string, quirk?: { text: string; reason: string }): HTMLElement =>
@@ -80,13 +95,26 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
   };
   const set = <K extends Key>(key: K, value: GraphicsConfig[K]): void => {
     const cur = app.settings;
-    app.updateSettings({ graphicsOverrides: withOverride(cur.graphicsPreset, cur.graphicsOverrides, key, value, quirks.overrides) });
+    app.updateSettings({
+      graphicsOverrides: withOverride(cur.graphicsPreset, cur.graphicsOverrides, key, value, quirks.overrides),
+    });
     ctx.rerender();
   };
   type BoolKey = { [K in Key]: GraphicsConfig[K] extends boolean ? K : never }[Key];
-  const sw = (key: BoolKey, label: string, note?: string): HTMLElement => row(label, toggle(`g:${key}`, label, g[key], (v) => set(key, v)), note, quirkTag(key));
+  const sw = (key: BoolKey, label: string, note?: string): HTMLElement =>
+    row(
+      label,
+      toggle(`g:${key}`, label, g[key], (v) => set(key, v)),
+      note,
+      quirkTag(key),
+    );
   type EnumKey = keyof typeof GRAPHICS_ENUMS;
-  const seg = <K extends EnumKey>(key: K, label: string, names: Partial<Record<string, string>>, note?: string): HTMLElement =>
+  const seg = <K extends EnumKey>(
+    key: K,
+    label: string,
+    names: Partial<Record<string, string>>,
+    note?: string,
+  ): HTMLElement =>
     row(
       label,
       segmented<string>({
@@ -100,7 +128,13 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       quirkTag(key),
     );
   type NumKey = keyof typeof GRAPHICS_RANGES;
-  const sl = (key: NumKey, label: string, step: number, note?: string, format: (v: number) => string = percent): HTMLElement => {
+  const sl = (
+    key: NumKey,
+    label: string,
+    step: number,
+    note?: string,
+    format: (v: number) => string = percent,
+  ): HTMLElement => {
     const [min, max] = GRAPHICS_RANGES[key];
     return row(
       label,
@@ -112,7 +146,16 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
         step,
         value: g[key],
         format,
-        onInput: (v) => app.updateSettings({ graphicsOverrides: withOverride(app.settings.graphicsPreset, app.settings.graphicsOverrides, key, v, quirks.overrides) }),
+        onInput: (v) =>
+          app.updateSettings({
+            graphicsOverrides: withOverride(
+              app.settings.graphicsPreset,
+              app.settings.graphicsOverrides,
+              key,
+              v,
+              quirks.overrides,
+            ),
+          }),
         onCommit: ctx.rerender,
       }),
       note,
@@ -121,7 +164,11 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
   };
   const heading = (t: string): HTMLElement => h("h3", { class: "opt-group" }, t);
 
-  const reset = h("button", { class: "btn btn--ghost", type: "button", "data-fid": "reset", disabled: !custom }, "Reset to preset");
+  const reset = h(
+    "button",
+    { class: "btn btn--ghost", type: "button", "data-fid": "reset", disabled: !custom },
+    "Reset to preset",
+  );
   reset.addEventListener("click", () => {
     app.updateSettings({ graphicsOverrides: {} });
     ctx.rerender();
@@ -157,21 +204,33 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       ctx.rerender();
     },
   });
-  const resetGpu = h("button", { class: "btn btn--ghost", type: "button", "data-fid": "resetGpu" }, "Reset GPU workarounds");
+  const resetGpu = h(
+    "button",
+    { class: "btn btn--ghost", type: "button", "data-fid": "resetGpu" },
+    "Reset GPU workarounds",
+  );
   resetGpu.addEventListener("click", () => {
     app.resetGpuWorkarounds();
     ctx.rerender();
   });
   const needsReload = s.renderer !== ctx.initialRenderer;
-  const reload = h("button", { class: "btn btn--primary", type: "button", "data-fid": "reload", disabled: !needsReload }, "Reload");
+  const reload = h(
+    "button",
+    { class: "btn btn--primary", type: "button", "data-fid": "reload", disabled: !needsReload },
+    "Reload",
+  );
   reload.addEventListener("click", () => location.reload());
 
   return h(
     "div",
     { class: "group" },
-    h("p", { class: "hint hint--top" }, ctx.inRace
+    h(
+      "p",
+      { class: "hint hint--top" },
+      ctx.inRace
         ? "Changes apply immediately. World detail (foliage, grass, water, textures) takes a moment to rebuild. The renderer needs a reload."
-        : "Changes apply to the next race you start."),
+        : "Changes apply to the next race you start.",
+    ),
     row("Preset", presetRow),
     heading("Display"),
     row(
@@ -211,16 +270,51 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       }),
       "Radar: a round map centred on your car that turns with it. Full map: the whole track, north up. Auto: radar on touch screens. Applies live",
     ),
-    sl("renderScale", "Render scale", 0.05, "Below 100% renders fewer pixels and upscales with FSR. Biggest single speed-up"),
-    sw("dynamicResolution", "Dynamic resolution", "Lowers the render scale (down to 70% of it) while frames miss the display's refresh rate and restores it when there is headroom"),
-    seg("antiAliasing", "Anti-aliasing", { off: "Off", fxaa: "FXAA", msaa: "MSAA", taa: "TAA" }, "TAA: smoothest, slight blur in motion. MSAA: sharp, costly at high resolution"),
-    seg("textureQuality", "Texture filtering", {}, "Anisotropic filtering and texture resolution. Rebuilds the world when changed"),
+    sl(
+      "renderScale",
+      "Render scale",
+      0.05,
+      "Below 100% renders fewer pixels and upscales with FSR. Biggest single speed-up",
+    ),
+    sw(
+      "dynamicResolution",
+      "Dynamic resolution",
+      "Lowers the render scale (down to 70% of it) while frames miss the display's refresh rate and restores it when there is headroom",
+    ),
+    seg(
+      "antiAliasing",
+      "Anti-aliasing",
+      { off: "Off", fxaa: "FXAA", msaa: "MSAA", taa: "TAA" },
+      "TAA: smoothest, slight blur in motion. MSAA: sharp, costly at high resolution",
+    ),
+    seg(
+      "textureQuality",
+      "Texture filtering",
+      {},
+      "Anisotropic filtering and texture resolution. Rebuilds the world when changed",
+    ),
     heading("Lighting"),
     seg("shadows", "Shadows", {}, "Shadow map resolution, cascades, softness and range"),
     sw("ssao", "Ambient occlusion", "Contact darkening in creases and under objects. Medium cost"),
-    seg("reflections", "Reflections", { low: "Standard", medium: "Car reflections", high: "Car + screen-space" }, "Car reflections show the road, trees and other cars in the paint and glass (a small cube map rendered every 2nd frame, low-medium cost). Car + screen-space renders it every frame at double resolution and adds screen-space reflections on the road. High cost"),
-    seg("waterQuality", "Water", {}, "High renders a mirror reflection of the scene in the lake. Rebuilds the water when changed"),
-    sl("nightCarLights", "Night headlights", 1, "Night maps: how many cars nearest the camera light the road with real headlights (the rest get a cheap glow). Each costs GPU time on every pixel", (v) => String(Math.round(v))),
+    seg(
+      "reflections",
+      "Reflections",
+      { low: "Standard", medium: "Car reflections", high: "Car + screen-space" },
+      "Car reflections show the road, trees and other cars in the paint and glass (a small cube map rendered every 2nd frame, low-medium cost). Car + screen-space renders it every frame at double resolution and adds screen-space reflections on the road. High cost",
+    ),
+    seg(
+      "waterQuality",
+      "Water",
+      {},
+      "High renders a mirror reflection of the scene in the lake. Rebuilds the water when changed",
+    ),
+    sl(
+      "nightCarLights",
+      "Night headlights",
+      1,
+      "Night maps: how many cars nearest the camera light the road with real headlights (the rest get a cheap glow). Each costs GPU time on every pixel",
+      (v) => String(Math.round(v)),
+    ),
     heading("Effects"),
     sw("atmosphere", "Atmosphere", "Distance haze and valley fog, cheap"),
     sw("lightShafts", "Light shafts", "Sun rays through trees and terrain. Medium cost"),
@@ -228,7 +322,12 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     sw("motionBlur", "Motion blur"),
     sw("gpuParticles", "GPU particles", "Off: fewer CPU particles for smoke, sparks and splashes"),
     sw("skidMarks", "Skid marks"),
-    seg("snowfall", "Snowfall", { off: "Off", low: "Light", high: "Full" }, "Snow maps: a snow overlay that falls, streams past at speed and sweeps with the camera. One cheap full-screen pass"),
+    seg(
+      "snowfall",
+      "Snowfall",
+      { off: "Off", low: "Light", high: "Full" },
+      "Snow maps: a snow overlay that falls, streams past at speed and sweeps with the camera. One cheap full-screen pass",
+    ),
     sw("snowCover", "Snow on trees and rocks", "Snow maps: whitens the upward faces of trees, rocks and logs"),
     heading("World"),
     sl("foliageDensity", "Foliage density", 0.05, "Trees, bushes and rocks you can't hit (obstacles are always there)"),
@@ -273,9 +372,17 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
     row(
       "Renderer",
       h("div", { class: "inline" }, renderer, reload),
-      s.gpuWorkarounds.some((w) => w.webgl) && s.renderer === "auto" ? "Auto uses WebGL: WebGPU failed on this device. Applies after reload" : "Applies after reload",
+      s.gpuWorkarounds.some((w) => w.webgl) && s.renderer === "auto"
+        ? "Auto uses WebGL: WebGPU failed on this device. Applies after reload"
+        : "Applies after reload",
     ),
-    s.gpuWorkarounds.length > 0 ? row("GPU workarounds", resetGpu, "Options turned off after a broken image on this GPU. Clears them; they return if the problem does") : null,
+    s.gpuWorkarounds.length > 0
+      ? row(
+          "GPU workarounds",
+          resetGpu,
+          "Options turned off after a broken image on this GPU. Clears them; they return if the problem does",
+        )
+      : null,
   );
 }
 
@@ -283,14 +390,20 @@ function audioTab(ctx: SettingsCtx): HTMLElement {
   const { app } = ctx;
   const a = app.settings.audio;
   const s = (key: "master" | "music" | "effects", label: string): HTMLElement =>
-    row(label, slider({ fid: `a:${key}`, label, min: 0, max: 1, step: 0.05, value: a[key], format: percent, onInput: (v) => app.updateSettings({ audio: { ...app.settings.audio, [key]: v } }) }));
-  return h(
-    "div",
-    { class: "group" },
-    s("master", "Master volume"),
-    s("music", "Music"),
-    s("effects", "Effects"),
-  );
+    row(
+      label,
+      slider({
+        fid: `a:${key}`,
+        label,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        value: a[key],
+        format: percent,
+        onInput: (v) => app.updateSettings({ audio: { ...app.settings.audio, [key]: v } }),
+      }),
+    );
+  return h("div", { class: "group" }, s("master", "Master volume"), s("music", "Music"), s("effects", "Effects"));
 }
 
 function controlsTab(ctx: SettingsCtx): HTMLElement {
@@ -300,23 +413,56 @@ function controlsTab(ctx: SettingsCtx): HTMLElement {
       { class: "controls" },
       h("caption", {}, title),
       h("thead", {}, h("tr", {}, h("th", {}, "Action"), h("th", {}, "Keyboard"), h("th", {}, "Gamepad"))),
-      h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, r.action), h("td", {}, h("kbd", {}, r.keyboard)), h("td", {}, h("kbd", {}, r.gamepad))))),
+      h(
+        "tbody",
+        {},
+        ...rows.map((r) =>
+          h(
+            "tr",
+            {},
+            h("td", {}, r.action),
+            h("td", {}, h("kbd", {}, r.keyboard)),
+            h("td", {}, h("kbd", {}, r.gamepad)),
+          ),
+        ),
+      ),
     );
   const tables = [table("Driving", CONTROLS), table("Menus", MENU_CONTROLS)];
   const playTutorial = ctx.inRace ? null : tutorialRow(ctx);
-  if (!ctx.app.touchMode) return h("div", { class: "group" }, touchModeRow(ctx), playTutorial, h("div", { class: "sep" }), ...tables);
-  const toggleKb = h("button", { class: "btn btn--ghost kb-toggle", type: "button", "aria-expanded": String(keyboardOpen), "data-fid": "kbToggle" }, `${keyboardOpen ? "Hide" : "Show"} keyboard & gamepad controls`);
+  if (!ctx.app.touchMode)
+    return h("div", { class: "group" }, touchModeRow(ctx), playTutorial, h("div", { class: "sep" }), ...tables);
+  const toggleKb = h(
+    "button",
+    {
+      class: "btn btn--ghost kb-toggle",
+      type: "button",
+      "aria-expanded": String(keyboardOpen),
+      "data-fid": "kbToggle",
+    },
+    `${keyboardOpen ? "Hide" : "Show"} keyboard & gamepad controls`,
+  );
   toggleKb.addEventListener("click", () => {
     keyboardOpen = !keyboardOpen;
     ctx.rerender();
   });
-  return h("div", { class: "group" }, touchSection(ctx), playTutorial, h("div", { class: "sep" }), toggleKb, ...(keyboardOpen ? tables : []));
+  return h(
+    "div",
+    { class: "group" },
+    touchSection(ctx),
+    playTutorial,
+    h("div", { class: "sep" }),
+    toggleKb,
+    ...(keyboardOpen ? tables : []),
+  );
 }
 
 /** Settings > Controls: starts the tutorial (not offered from the in-race settings). */
 function tutorialRow(ctx: SettingsCtx): HTMLElement {
   const b = h("button", { class: "btn", type: "button", "data-fid": "tutorial-play" }, "Play tutorial");
-  b.addEventListener("click", () => void ctx.app.startTutorial().catch((e) => console.error("[settings] tutorial failed to start", e)));
+  b.addEventListener(
+    "click",
+    () => void ctx.app.startTutorial().catch((e) => console.error("[settings] tutorial failed to start", e)),
+  );
   return row("Tutorial", b, "Learn to drive and fight on the Training Grounds");
 }
 
@@ -338,13 +484,25 @@ function touchModeRow(ctx: SettingsCtx): HTMLElement {
     },
   });
   const needsReload = mode !== ctx.initialTouchMode;
-  const reload = h("button", { class: "btn btn--primary", type: "button", "data-fid": "touchReload", disabled: !needsReload }, "Reload");
+  const reload = h(
+    "button",
+    { class: "btn btn--primary", type: "button", "data-fid": "touchReload", disabled: !needsReload },
+    "Reload",
+  );
   reload.addEventListener("click", () => location.reload());
-  return row("Touch controls", h("div", { class: "inline" }, seg, reload), "Auto turns them on for touch screens. Applies after reload");
+  return row(
+    "Touch controls",
+    h("div", { class: "inline" }, seg, reload),
+    "Auto turns them on for touch screens. Applies after reload",
+  );
 }
 
 /** Schematic of the on-screen layout for the chosen control scheme, mirrored for left-handed play. */
-function touchMap(t: { leftHanded: boolean; scheme: "joystick" | "pedals"; pedalDrift: "brake" | "button" }): HTMLElement {
+function touchMap(t: {
+  leftHanded: boolean;
+  scheme: "joystick" | "pedals";
+  pedalDrift: "brake" | "button";
+}): HTMLElement {
   const box = (cls: string, text: string): HTMLElement => h("span", { class: `touch-map-item touch-map-${cls}` }, text);
   const pedals = t.scheme === "pedals";
   const separate = pedals && t.pedalDrift === "button";
@@ -352,7 +510,11 @@ function touchMap(t: { leftHanded: boolean; scheme: "joystick" | "pedals"; pedal
   const right = pedals ? (separate ? "brake pedal, drift" : "brake pedal") : "drift";
   return h(
     "div",
-    { class: cls, role: "img", "aria-label": `Touch layout: steering stick on the left, ${right}, roof, rear and look back buttons on the right, pause at the top left` },
+    {
+      class: cls,
+      role: "img",
+      "aria-label": `Touch layout: steering stick on the left, ${right}, roof, rear and look back buttons on the right, pause at the top left`,
+    },
     box("pause", "II"),
     box("stick", "STEER"),
     box("roof", "ROOF"),
@@ -371,7 +533,11 @@ function touchSection(ctx: SettingsCtx): HTMLElement {
     if (rerender) ctx.rerender();
   };
   const tog = (key: "autoAccelerate" | "leftHanded" | "haptics", label: string, note?: string): HTMLElement =>
-    row(label, toggle(`t:${key}`, label, t[key], (v) => set({ [key]: v })), note);
+    row(
+      label,
+      toggle(`t:${key}`, label, t[key], (v) => set({ [key]: v })),
+      note,
+    );
   return h(
     "div",
     { class: "touch-section" },
@@ -392,7 +558,9 @@ function touchSection(ctx: SettingsCtx): HTMLElement {
       }),
       t.scheme === "joystick" ? "One stick: steer, gas and brake" : "Stick steers, auto gas, brake pedal",
     ),
-    ...(t.scheme === "joystick" ? [tog("autoAccelerate", "Auto-accelerate", "The car accelerates by itself while you race")] : []),
+    ...(t.scheme === "joystick"
+      ? [tog("autoAccelerate", "Auto-accelerate", "The car accelerates by itself while you race")]
+      : []),
     ...(t.scheme === "pedals"
       ? [
           row(
@@ -407,13 +575,24 @@ function touchSection(ctx: SettingsCtx): HTMLElement {
               value: t.pedalDrift,
               onPick: (v) => set({ pedalDrift: v }),
             }),
-            t.pedalDrift === "brake" ? "Press BRAKE while steering to powerslide" : "A DRIFT button next to the brake pedal",
+            t.pedalDrift === "brake"
+              ? "Press BRAKE while steering to powerslide"
+              : "A DRIFT button next to the brake pedal",
           ),
         ]
       : []),
     row(
       "Steering sensitivity",
-      slider({ fid: "t:sensitivity", label: "Steering sensitivity", min: 0.5, max: 1.5, step: 0.05, value: t.sensitivity, format: (v) => `${Math.round(v * 100)}%`, onInput: (v) => set({ sensitivity: v }, false) }),
+      slider({
+        fid: "t:sensitivity",
+        label: "Steering sensitivity",
+        min: 0.5,
+        max: 1.5,
+        step: 0.05,
+        value: t.sensitivity,
+        format: (v) => `${Math.round(v * 100)}%`,
+        onInput: (v) => set({ sensitivity: v }, false),
+      }),
     ),
     row(
       "Button size",
@@ -431,14 +610,32 @@ function touchSection(ctx: SettingsCtx): HTMLElement {
     ),
     row(
       "Control opacity",
-      slider({ fid: "t:opacity", label: "Control opacity", min: 0.3, max: 1, step: 0.05, value: t.opacity, format: percent, onInput: (v) => set({ opacity: v }, false) }),
+      slider({
+        fid: "t:opacity",
+        label: "Control opacity",
+        min: 0.3,
+        max: 1,
+        step: 0.05,
+        value: t.opacity,
+        format: percent,
+        onInput: (v) => set({ opacity: v }, false),
+      }),
     ),
     tog("leftHanded", "Left-handed", "Swaps the stick and the buttons"),
     tog("haptics", "Haptics", "Vibration on button presses and hits. Android only"),
     row(
       "Tutorial",
       (() => {
-        const b = h("button", { class: `btn${t.coachSeen ? "" : " btn--ghost"}`, type: "button", "data-fid": "t:coach", disabled: !t.coachSeen }, t.coachSeen ? "Show controls tutorial again" : "Shows on your next race");
+        const b = h(
+          "button",
+          {
+            class: `btn${t.coachSeen ? "" : " btn--ghost"}`,
+            type: "button",
+            "data-fid": "t:coach",
+            disabled: !t.coachSeen,
+          },
+          t.coachSeen ? "Show controls tutorial again" : "Shows on your next race",
+        );
         b.addEventListener("click", () => set({ coachSeen: false }));
         return b;
       })(),

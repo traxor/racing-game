@@ -205,7 +205,16 @@ export class HumanModel {
 
   private rng: () => number;
   private skill: BotSkill;
-  private readonly out: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, useSecondary: false, lookBack: false, reset: false };
+  private readonly out: InputState = {
+    throttle: 0,
+    brake: 0,
+    steer: 0,
+    drift: false,
+    useItem: false,
+    useSecondary: false,
+    lookBack: false,
+    reset: false,
+  };
   private steerNoise: OuNoise;
   private throttleNoise: OuNoise;
   private steerLag = 0;
@@ -300,7 +309,7 @@ export class HumanModel {
       if (best >= 0 && line.hasIce) {
         // the corner's braking zone, turn-in and exit: any ice waypoint from approachM before it to its end
         const cr = corners[best]!;
-        const span = (cr.end - cr.start + n) % n + Math.round(H.approachM / spacing);
+        const span = ((cr.end - cr.start + n) % n) + Math.round(H.approachM / spacing);
         for (let k = 0; k <= span && !iceCorner; k++) iceCorner = line.ice[(((cr.end - k) % n) + n) % n] === 1;
       }
       this.plan = best >= 0 ? rollCorner(this.rng, this.skill, iceCorner) : null;
@@ -376,7 +385,12 @@ export class HumanModel {
     const lead = (TUNING.ai.human.lagLead * tauS * (ideal.steer - this.prevIdealSteer)) / dt;
     this.prevIdealSteer = ideal.steer;
     this.steerLag += (clamp(ideal.steer + lead + noise, -1, 1) - this.steerLag) * lagAlpha(tauS, dt);
-    const steer = rateLimit(this.steerRL, this.steerLag, sk.steerRateLimit * (this.mods.onIce ? TUNING.ai.ice.steerRateScale : 1), dt);
+    const steer = rateLimit(
+      this.steerRL,
+      this.steerLag,
+      sk.steerRateLimit * (this.mods.onIce ? TUNING.ai.ice.steerRateScale : 1),
+      dt,
+    );
     this.maxSteerRate = Math.max(this.maxSteerRate, Math.abs(steer - this.steerRL) / dt);
     this.steerRL = steer;
     out.steer = steer;

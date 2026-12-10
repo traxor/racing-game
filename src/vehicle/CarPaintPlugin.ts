@@ -102,7 +102,12 @@ export class CarPaintPlugin extends MaterialPluginBase {
   }
 
   /** Runs on every bind (the mesh moves every frame; the regular bindForSubMesh is skipped for a cached material). */
-  override hardBindForSubMesh(uniformBuffer: UniformBuffer, _scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
+  override hardBindForSubMesh(
+    uniformBuffer: UniformBuffer,
+    _scene: Scene,
+    _engine: AbstractEngine,
+    subMesh: SubMesh,
+  ): void {
     subMesh.getRenderingMesh().getWorldMatrix().invertToRef(this.inv);
     const p = this.params;
     uniformBuffer.updateMatrix("carFlakeInv", this.inv);

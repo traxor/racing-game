@@ -18,10 +18,7 @@ export class BoostPad {
   private readonly trigger: TriggerVolume;
   private t = 0;
 
-  constructor(
-    ctx: GameContext,
-    spot: Spot,
-  ) {
+  constructor(ctx: GameContext, spot: Spot) {
     this.spot = spot;
     const T = TUNING.boostPad;
     const scene = ctx.scene;
@@ -51,11 +48,15 @@ export class BoostPad {
     const barLen = T.width * 0.62;
     const ang = 0.7;
     for (let i = 0; i < n; i++) {
-      const z = (i - (n - 1) / 2) * (T.length / (n + 0.2)) ;
+      const z = (i - (n - 1) / 2) * (T.length / (n + 0.2));
       for (const side of [-1, 1]) {
         const bar = MeshBuilder.CreateBox("boostPadChevronBar", { width: barLen, height: 0.02, depth: 0.45 }, scene);
         bar.parent = this.root;
-        bar.position.set(side * barLen * 0.5 * Math.cos(ang), 0.05, z - Math.abs(side * barLen * 0.5 * Math.sin(ang)) * 0.6);
+        bar.position.set(
+          side * barLen * 0.5 * Math.cos(ang),
+          0.05,
+          z - Math.abs(side * barLen * 0.5 * Math.sin(ang)) * 0.6,
+        );
         bar.rotation.y = side * ang;
         bar.material = chev;
         bar.isPickable = false;

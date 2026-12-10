@@ -24,7 +24,16 @@ export interface RacerDamageStats {
   byWeapon: Partial<Record<ItemId, number>>;
 }
 
-const blank = (): RacerDamageStats => ({ dealt: 0, blocked: 0, hits: 0, wrecks: 0, taken: 0, selfDamage: 0, wrecked: 0, byWeapon: {} });
+const blank = (): RacerDamageStats => ({
+  dealt: 0,
+  blocked: 0,
+  hits: 0,
+  wrecks: 0,
+  taken: 0,
+  selfDamage: 0,
+  wrecked: 0,
+  byWeapon: {},
+});
 
 export class DamageLedger {
   private readonly rows: RacerDamageStats[];

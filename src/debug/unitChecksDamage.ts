@@ -11,8 +11,22 @@ import type { DamageEvent, HitSpec } from "../vehicle/Damage";
 import type { UnitRecorder } from "./unitRecorder";
 import type { UnitSuite } from "./unitChecks";
 
-const hit = (hp: number, extra: Partial<HitSpec> = {}): HitSpec => ({ hp, fromAngleDeg: 0, kind: "missile", partGain: 1, ...extra });
-const ev = (over: Partial<DamageEvent> = {}): DamageEvent => ({ source: 1, item: "missile", lost: 10, absorbed: 0, kind: "missile", wrecked: false, ...over });
+const hit = (hp: number, extra: Partial<HitSpec> = {}): HitSpec => ({
+  hp,
+  fromAngleDeg: 0,
+  kind: "missile",
+  partGain: 1,
+  ...extra,
+});
+const ev = (over: Partial<DamageEvent> = {}): DamageEvent => ({
+  source: 1,
+  item: "missile",
+  lost: 10,
+  absorbed: 0,
+  kind: "missile",
+  wrecked: false,
+  ...over,
+});
 
 function applyHitSuite(r: UnitRecorder): void {
   const h = new CarHealth({ maxHealth: 100, armor: 1, partResist: 1 });
@@ -40,7 +54,11 @@ function applyHitSuite(r: UnitRecorder): void {
   low.checkWreck();
   r.eq("a wrecked car takes nothing", low.applyHit(hit(40)), { lost: 0, absorbed: 0 });
   r.near("wrecked health stays 0", low.health, 0);
-  r.near("damage() returns the health removed", new CarHealth({ maxHealth: 100, armor: 0.5, partResist: 1 }).damage(20), 10);
+  r.near(
+    "damage() returns the health removed",
+    new CarHealth({ maxHealth: 100, armor: 0.5, partResist: 1 }).damage(20),
+    10,
+  );
 }
 
 function eventsSuite(r: UnitRecorder): void {
@@ -50,7 +68,11 @@ function eventsSuite(r: UnitRecorder): void {
   h.applyHit(hit(30, { source: 2, item: "darts", kind: "rocket" }));
   h.drainDamageEvents(out);
   r.eq("one event per hit", out.length, 1);
-  r.eq("event fields", { ...out[0]! }, { source: 2, lost: 25, absorbed: 5, kind: "rocket", wrecked: false, item: "darts" });
+  r.eq(
+    "event fields",
+    { ...out[0]! },
+    { source: 2, lost: 25, absorbed: 5, kind: "rocket", wrecked: false, item: "darts" },
+  );
   h.drainDamageEvents(out);
   r.eq("drain empties", out.length, 0);
 
@@ -60,11 +82,18 @@ function eventsSuite(r: UnitRecorder): void {
 
   h.puncture(8, 3);
   h.drainDamageEvents(out);
-  r.eq("puncture event", { ...out[0]! }, { source: 3, lost: 8, absorbed: 0, kind: "spikes", wrecked: false, item: "spikes" });
+  r.eq(
+    "puncture event",
+    { ...out[0]! },
+    { source: 3, lost: 8, absorbed: 0, kind: "spikes", wrecked: false, item: "spikes" },
+  );
 
   h.water(1, 1 / 60);
   h.drainDamageEvents(out);
-  r.ok("deep water: a water event, no source", out.length === 1 && out[0]!.kind === "water" && out[0]!.source === -1 && out[0]!.lost > 0);
+  r.ok(
+    "deep water: a water event, no source",
+    out.length === 1 && out[0]!.kind === "water" && out[0]!.source === -1 && out[0]!.lost > 0,
+  );
 
   const none = new CarHealth({ maxHealth: 100, armor: 1, partResist: 1 });
   none.applyHit(hit(0));
@@ -78,10 +107,14 @@ function eventsSuite(r: UnitRecorder): void {
   e.applyHit(hit(30, { source: 4 }));
   e.applyHit(hit(30, { source: 5 })); // already at 0 HP, not yet checked: loses nothing, is not the killing blow
   e.drainDamageEvents(out);
-  r.eq("only the blow that reaches 0 HP is wrecked", out.map((x) => [x.source, x.lost, x.wrecked]), [
-    [1, 10, false],
-    [4, 10, true],
-  ]);
+  r.eq(
+    "only the blow that reaches 0 HP is wrecked",
+    out.map((x) => [x.source, x.lost, x.wrecked]),
+    [
+      [1, 10, false],
+      [4, 10, true],
+    ],
+  );
 
   // entries are pooled: a long Gatling-style burst allocates nothing new once the pool has grown
   const g = new CarHealth({ maxHealth: 1e6, armor: 1, partResist: 1 });
@@ -111,7 +144,11 @@ function ledgerSuite(r: UnitRecorder): void {
   r.near("target taken", s0.taken, 16);
   r.near("target dealt nothing", s0.dealt, 0);
   r.eq("byWeapon", s1.byWeapon, { missile: 10, gatling: 6 });
-  r.near("byWeapon sums to dealt", Object.values(s1.byWeapon).reduce((a, b) => a + b, 0), s1.dealt);
+  r.near(
+    "byWeapon sums to dealt",
+    Object.values(s1.byWeapon).reduce((a, b) => a + b, 0),
+    s1.dealt,
+  );
 
   L.record(2, ev({ source: 1, lost: 50, wrecked: true, item: "darts", kind: "rocket" }));
   r.eq("KO on a credited wrecked event", L.stats(1).wrecks, 1);
@@ -128,14 +165,22 @@ function ledgerSuite(r: UnitRecorder): void {
 
   const world = new DamageLedger(2);
   world.record(1, ev({ source: -1, lost: 9, kind: "crash", item: undefined }));
-  r.eq("world damage is taken only", [world.stats(1).taken, world.stats(1).selfDamage, world.stats(0).dealt, world.stats(1).dealt], [9, 0, 0, 0]);
+  r.eq(
+    "world damage is taken only",
+    [world.stats(1).taken, world.stats(1).selfDamage, world.stats(0).dealt, world.stats(1).dealt],
+    [9, 0, 0, 0],
+  );
 
   const dummies = new DamageLedger(2);
   dummies.record(2, ev({ source: 0, lost: 30 })); // car 2 is a dummy
   dummies.record(5, ev({ source: 0, lost: 30 }));
   r.near("damage to a dummy is ignored", dummies.stats(0).dealt, 0);
   dummies.record(0, ev({ source: 3, lost: 12 })); // a non-racer source is not credited
-  r.eq("non-racer source: taken only", [dummies.stats(0).taken, dummies.stats(0).dealt, dummies.stats(3).dealt], [12, 0, 0]);
+  r.eq(
+    "non-racer source: taken only",
+    [dummies.stats(0).taken, dummies.stats(0).dealt, dummies.stats(3).dealt],
+    [12, 0, 0],
+  );
 
   const w = new DamageLedger(2);
   w.noteWreck(1);
@@ -161,33 +206,80 @@ function ledgerSuite(r: UnitRecorder): void {
   f.record(0, ev({ source: 1, lost: 0.25 }));
   f.record(0, ev({ source: 1, lost: 0.25 }));
   r.near("floats accumulate", f.stats(1).dealt, 0.5);
-  r.eq("rounded copy", [roundedStats(f.stats(1)).dealt, roundedStats(f.stats(1)).taken, roundedStats(f.stats(0)).taken], [1, 0, 1]);
+  r.eq(
+    "rounded copy",
+    [roundedStats(f.stats(1)).dealt, roundedStats(f.stats(1)).taken, roundedStats(f.stats(0)).taken],
+    [1, 0, 1],
+  );
 
   L.reset();
-  r.eq("reset clears everything", [0, 1, 2].map((i) => JSON.stringify(L.stats(i))).every((j) => j === JSON.stringify(new DamageLedger(1).stats(0))), true);
+  r.eq(
+    "reset clears everything",
+    [0, 1, 2].map((i) => JSON.stringify(L.stats(i))).every((j) => j === JSON.stringify(new DamageLedger(1).stats(0))),
+    true,
+  );
   r.eq("stats of a non-racer are zero", L.stats(9).dealt, 0);
 }
 
 type Dmg = Extract<NetEvent, { type: "dmg" }>;
-const dmg = (over: Partial<Dmg> = {}): Dmg => ({ type: "dmg", tick: 1, car: 1, src: 0, hp: 10, ab: 0, k: dmgKindCode("missile"), ...over });
+const dmg = (over: Partial<Dmg> = {}): Dmg => ({
+  type: "dmg",
+  tick: 1,
+  car: 1,
+  src: 0,
+  hp: 10,
+  ab: 0,
+  k: dmgKindCode("missile"),
+  ...over,
+});
 
 function netDmgSuite(r: UnitRecorder): void {
-  r.eq("kind codes round trip", DMG_KINDS.map((k) => dmgKindFromCode(dmgKindCode(k))), [...DMG_KINDS]);
-  r.eq("kind code order is the wire contract", [...DMG_KINDS], ["missile", "rocket", "crash", "bullet", "spikes", "water"]);
-  r.eq("unknown kind codes map to null", [dmgKindFromCode(99), dmgKindFromCode(-1), dmgKindFromCode(1.5), dmgKindFromCode("x")], [null, null, null, null]);
+  r.eq(
+    "kind codes round trip",
+    DMG_KINDS.map((k) => dmgKindFromCode(dmgKindCode(k))),
+    [...DMG_KINDS],
+  );
+  r.eq(
+    "kind code order is the wire contract",
+    [...DMG_KINDS],
+    ["missile", "rocket", "crash", "bullet", "spikes", "water"],
+  );
+  r.eq(
+    "unknown kind codes map to null",
+    [dmgKindFromCode(99), dmgKindFromCode(-1), dmgKindFromCode(1.5), dmgKindFromCode("x")],
+    [null, null, null, null],
+  );
 
   const other: NetEvent = { type: "flare", tick: 1, car: 0 };
-  const evs: NetEvent[] = [dmg(), dmg({ src: 2, car: 3 }), other, dmg({ src: -1, car: 0, k: dmgKindCode("crash"), hp: 3 })];
+  const evs: NetEvent[] = [
+    dmg(),
+    dmg({ src: 2, car: 3 }),
+    other,
+    dmg({ src: -1, car: 0, k: dmgKindCode("crash"), hp: 3 }),
+  ];
   const forA = filterDmgEvents(evs, 0);
-  r.eq("attacker keeps its hit, the victim's crash and the other events", forA.map((e) => (e.type === "dmg" ? `d${e.src}>${e.car}` : e.type)), ["d0>1", "flare", "d-1>0"]);
+  r.eq(
+    "attacker keeps its hit, the victim's crash and the other events",
+    forA.map((e) => (e.type === "dmg" ? `d${e.src}>${e.car}` : e.type)),
+    ["d0>1", "flare", "d-1>0"],
+  );
   r.eq("victim keeps the hit", filterDmgEvents(evs, 1).filter((e) => e.type === "dmg").length, 1);
   r.eq("a third racer gets none of them", filterDmgEvents(evs, 4).filter((e) => e.type === "dmg").length, 0);
-  r.eq("the bystander still gets other events", filterDmgEvents(evs, 4).map((e) => e.type), ["flare"]);
+  r.eq(
+    "the bystander still gets other events",
+    filterDmgEvents(evs, 4).map((e) => e.type),
+    ["flare"],
+  );
   const noDmg: NetEvent[] = [other];
   r.eq("no dmg event: the same array", filterDmgEvents(noDmg, 0) === noDmg, true);
 
   const bullet = dmgKindCode("bullet");
-  const burst = [dmg({ k: bullet, hp: 1.54 }), dmg({ k: bullet, hp: 1.54, ab: 0.5 }), dmg({ k: bullet, hp: 1.54, w: 1 }), dmg({ k: bullet, hp: 2, src: 5, car: 0 })];
+  const burst = [
+    dmg({ k: bullet, hp: 1.54 }),
+    dmg({ k: bullet, hp: 1.54, ab: 0.5 }),
+    dmg({ k: bullet, hp: 1.54, w: 1 }),
+    dmg({ k: bullet, hp: 2, src: 5, car: 0 }),
+  ];
   const merged = filterDmgEvents(burst, 0).filter((e): e is Dmg => e.type === "dmg");
   r.eq("bullets merge per (src, car, kind)", merged.length, 2);
   r.near("merged hp is summed and rounded to 0.1", merged[0]!.hp, 4.6);
@@ -199,14 +291,21 @@ function netDmgSuite(r: UnitRecorder): void {
   const missiles = [dmg({ hp: 20 }), dmg({ hp: 20 })];
   r.eq("missiles do not merge", filterDmgEvents(missiles, 0).length, 2);
   const water = dmgKindCode("water");
-  const wet = filterDmgEvents(Array.from({ length: 10 }, () => dmg({ src: -1, car: 0, k: water, hp: 0.04 })), 0).filter((e): e is Dmg => e.type === "dmg");
+  const wet = filterDmgEvents(
+    Array.from({ length: 10 }, () => dmg({ src: -1, car: 0, k: water, hp: 0.04 })),
+    0,
+  ).filter((e): e is Dmg => e.type === "dmg");
   r.eq("water ticks merge before rounding (0.4 hp survives)", [wet.length, wet[0]?.hp], [1, 0.4]);
   r.eq("an entry that rounds to nothing is dropped", filterDmgEvents([dmg({ hp: 0.02 })], 0).length, 0);
   r.eq("... unless it wrecked", filterDmgEvents([dmg({ hp: 0.02, w: 1 })], 0).length, 1);
 }
 
 function itemNamesSuite(r: UnitRecorder): void {
-  r.eq("ITEM_NAMES matches the item definitions", ITEM_IDS.every((id) => ITEM_NAMES[id] === ITEMS[id].name), true);
+  r.eq(
+    "ITEM_NAMES matches the item definitions",
+    ITEM_IDS.every((id) => ITEM_NAMES[id] === ITEMS[id].name),
+    true,
+  );
 }
 
 export function damageSuites(): UnitSuite[] {

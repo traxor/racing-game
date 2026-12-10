@@ -9,7 +9,17 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: [".claude/**", "dist/**", "dist-server/**", "node_modules/**", "public/**", "scripts/probes/**", "vite.config.ts"] },
+  {
+    ignores: [
+      ".claude/**",
+      "dist/**",
+      "dist-server/**",
+      "node_modules/**",
+      "public/**",
+      "scripts/probes/**",
+      "vite.config.ts",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked.map((c) => ({ ...c, files: ["src/**/*.ts"] })),
   {

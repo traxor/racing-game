@@ -55,7 +55,10 @@ const NAME = "racingSnow";
 // uL<i> = (layer depth z, offset x, offset y, seed)
 function glsl(n: number): string {
   const decl = Array.from({ length: n }, (_, i) => `uniform vec4 uL${i};`).join("\n");
-  const calls = Array.from({ length: n }, (_, i) => `  r = snowLayer(uL${i}, ndcT, zs); col = mix(col, r.rgb, r.a);`).join("\n");
+  const calls = Array.from(
+    { length: n },
+    (_, i) => `  r = snowLayer(uL${i}, ndcT, zs); col = mix(col, r.rgb, r.a);`,
+  ).join("\n");
   return `precision highp float;
 varying vec2 vUV;
 uniform sampler2D textureSampler;
@@ -128,7 +131,10 @@ ${calls}
 
 function wgsl(n: number): string {
   const decl = Array.from({ length: n }, (_, i) => `uniform uL${i}: vec4f;`).join("\n");
-  const calls = Array.from({ length: n }, (_, i) => `  r = snowLayer(uniforms.uL${i}, ndcT, zs); col = mix(col, r.rgb, r.a);`).join("\n");
+  const calls = Array.from(
+    { length: n },
+    (_, i) => `  r = snowLayer(uniforms.uL${i}, ndcT, zs); col = mix(col, r.rgb, r.a);`,
+  ).join("\n");
   return `varying vUV: vec2f;
 var textureSamplerSampler: sampler;
 var textureSampler: texture_2d<f32>;
@@ -307,7 +313,16 @@ export class Snowfall {
     const name = shaderName(n);
     if (!this.dummyDepth) {
       // a 1x1 depth of 0 (= sky): no occlusion when there is no depth map
-      this.dummyDepth = RawTexture.CreateRTexture(new Float32Array([0]), 1, 1, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+      this.dummyDepth = RawTexture.CreateRTexture(
+        new Float32Array([0]),
+        1,
+        1,
+        this.scene,
+        false,
+        false,
+        Texture.NEAREST_SAMPLINGMODE,
+        Constants.TEXTURETYPE_FLOAT,
+      );
     }
     const pp = new PostProcess(name, name, {
       uniforms: ["uP0", "uP1", "uP2", "uP3", "uP4", "uP5", ...Array.from({ length: n }, (_, i) => `uL${i}`)],
@@ -323,13 +338,20 @@ export class Snowfall {
       const tanY = Math.tan(cam.fov * 0.5);
       const fog = this.scene.fogColor;
       const gamma = (c: number): number => Math.pow(Math.min(1, Math.max(0, c)), 1 / 2.2);
-      effect.setFloat4("uP0", engine.getRenderWidth(), engine.getRenderHeight(), tanY * engine.getAspectRatio(cam), tanY);
+      effect.setFloat4(
+        "uP0",
+        engine.getRenderWidth(),
+        engine.getRenderHeight(),
+        tanY * engine.getAspectRatio(cam),
+        tanY,
+      );
       effect.setFloat4("uP1", S.cell, this.snow.flakeSize, this.shutter, this.time % 1000);
       effect.setFloat4("uP2", S.zNear, S.zFar, S.fadeNear, S.fadeFar);
       effect.setFloat4("uP3", gamma(fog.r), gamma(fog.g), gamma(fog.b), this.scene.fogDensity);
       effect.setFloat4("uP4", this.ax, this.ay, this.bx, this.by);
       effect.setFloat4("uP5", this.approach, this.fade, this.presenceNow, S.maxStreakCells * S.cell * 0.98);
-      for (let i = 0; i < this.n; i++) effect.setFloat4(`uL${i}`, this.z[i]!, this.offX[i]!, this.offY[i]!, this.wrap[i]! + i * SNOW_SEEDS);
+      for (let i = 0; i < this.n; i++)
+        effect.setFloat4(`uL${i}`, this.z[i]!, this.offX[i]!, this.offY[i]!, this.wrap[i]! + i * SNOW_SEEDS);
       const depth = findDepth(this.scene, cam)?.getDepthMap();
       effect.setTexture("depthSampler", depth ?? this.dummyDepth);
     });

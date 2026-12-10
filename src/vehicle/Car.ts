@@ -44,7 +44,17 @@ import type { CarState } from "./CarState";
 import { newGearbox, stepGearbox } from "./gearbox";
 import type { GearboxSpec, GearboxState } from "./gearbox";
 import type { DamageEvent, HitKind, HitResult, HitSpec } from "./Damage";
-import { CarHealth, PART_COUNT, PART_MAX, blastSpinShare, handlingMods, hitAngle, impactDv, neutralMods, waterBog } from "./Damage";
+import {
+  CarHealth,
+  PART_COUNT,
+  PART_MAX,
+  blastSpinShare,
+  handlingMods,
+  hitAngle,
+  impactDv,
+  neutralMods,
+  waterBog,
+} from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
 import type { WheelSurface } from "../track/RoadSurface";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
@@ -113,7 +123,13 @@ const WATER_GROUNDED_SLACK = 0.5;
  * it (grounded: within WATER_GROUNDED_SLACK more), so the result is the plain depth; a car flying over the water, or
  * still grounded on a ramp lip with the canal under its centre, has depth 0 until its wheels go under. Pure.
  */
-export function waterDepthAt(waterLevel: number, ground: number, rootY: number, grounded: boolean, reach: number): number {
+export function waterDepthAt(
+  waterLevel: number,
+  ground: number,
+  rootY: number,
+  grounded: boolean,
+  reach: number,
+): number {
   const lowest = rootY - reach - (grounded ? WATER_GROUNDED_SLACK : 0);
   return Math.max(0, waterLevel - Math.max(ground, lowest));
 }
@@ -271,7 +287,8 @@ export class Car {
     this.gearboxSpec = gearboxSpecOf(this.spec);
     this.mounts = mountPoints(this.spec);
     this.hp = new CarHealth(this.spec.damage, this.spec.air);
-    this.hp.absorb = (angle, hp) => loadoutAbsorb(this.loadout, angle, hp, (slot, broke) => this.pushShieldEvent(slot, broke ? "break" : "hit"));
+    this.hp.absorb = (angle, hp) =>
+      loadoutAbsorb(this.loadout, angle, hp, (slot, broke) => this.pushShieldEvent(slot, broke ? "break" : "hit"));
     const c = this.spec;
 
     this.root = new TransformNode(`${opts.name}_root`, scene);
@@ -659,12 +676,7 @@ export class Car {
       this.lastImpactDv = dv;
     }
     this.scrapeLeft = this.contactImpulse > 0 ? SCRAPE_HOLD_S : Math.max(0, this.scrapeLeft - dt);
-    hp.impact(
-      dv,
-      this.hitFromFn,
-      this.ramFn,
-      veh.wheelsGrounded === 0 || veh.wheelsOffRoad > 0,
-    );
+    hp.impact(dv, this.hitFromFn, this.ramFn, veh.wheelsGrounded === 0 || veh.wheelsOffRoad > 0);
     hp.rampTick(veh.wheelsGrounded, veh.wheelsOnRamp > 0, dt);
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.slideTick(this.vehicle.wheelsGrounded >= 2, dt);
@@ -674,7 +686,12 @@ export class Car {
     this.contactImpulse = 0;
     this.contactCar = null;
     hp.checkWreck();
-    this.stuck.update(dt, { x: this.position.x, z: this.position.z, upY: this.up.y, wheelsGrounded: veh.wheelsGrounded });
+    this.stuck.update(dt, {
+      x: this.position.x,
+      z: this.position.z,
+      upY: this.up.y,
+      wheelsGrounded: veh.wheelsGrounded,
+    });
   }
 
   /** The chassis collides with ice (default) or not (falling through a hole). */
@@ -751,7 +768,11 @@ export class Car {
     const dx = other.position.x - this.position.x;
     const dz = other.position.z - this.position.z;
     const len = Math.hypot(dx, dz) || 1;
-    const push = new Vector3((dx / len) * R.impulse * (1 - R.upFraction), R.impulse * R.upFraction, (dz / len) * R.impulse * (1 - R.upFraction));
+    const push = new Vector3(
+      (dx / len) * R.impulse * (1 - R.upFraction),
+      R.impulse * R.upFraction,
+      (dz / len) * R.impulse * (1 - R.upFraction),
+    );
     other.applyHit({
       hp: moved * R.damageMul,
       fromAngleDeg: angle,
@@ -767,7 +788,8 @@ export class Car {
 
   private pushShieldEvent(slot: "front" | "rear", kind: "hit" | "break"): void {
     const ev = this.shieldEvents;
-    for (let i = ev.length - 1; i >= 0 && i >= ev.length - 4; i--) if (ev[i]!.slot === slot && ev[i]!.kind === kind) return; // one per tick is enough
+    for (let i = ev.length - 1; i >= 0 && i >= ev.length - 4; i--)
+      if (ev[i]!.slot === slot && ev[i]!.kind === kind) return; // one per tick is enough
     if (ev.length < 16) ev.push({ slot, kind });
   }
 
@@ -799,7 +821,10 @@ export class Car {
    * effects read, the display flags (boosting/drifting/braking), health, held item, and the wheel rays (probe) so
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
-  applyNetState(s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl">, dt: number): void {
+  applyNetState(
+    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl">,
+    dt: number,
+  ): void {
     const q = this.root.rotationQuaternion as Quaternion;
     this.root.position.set(s.p[0], s.p[1], s.p[2]);
     q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
@@ -920,15 +945,7 @@ export class Car {
     bv[0] = this.rCurrVel.x;
     bv[1] = this.rCurrVel.y;
     bv[2] = this.rCurrVel.z;
-    hermite3(
-      ap,
-      av,
-      bp,
-      bv,
-      TUNING.sim.fixedDt,
-      a,
-      hp,
-    );
+    hermite3(ap, av, bp, bv, TUNING.sim.fixedDt, a, hp);
     this.root.position.set(hp[0]!, hp[1]!, hp[2]!);
     const q = this.root.rotationQuaternion as Quaternion;
     Quaternion.SlerpToRef(this.rPrevRot, this.rCurrRot, a, q);
@@ -996,7 +1013,14 @@ export class Car {
    * Direct weapon hit: `point` = the blast position (picks the side and the parts struck). `hit` overrides the Seeker's
    * damage (hit points, part damage gain, kind); without it the hit is a Seeker's.
    */
-  onHit(impulse: Vector3, point: Vector3, hit?: { hp: number; partGain: number; kind: HitKind }, spin = 0, source?: number, item?: ItemId): void {
+  onHit(
+    impulse: Vector3,
+    point: Vector3,
+    hit?: { hp: number; partGain: number; kind: HitKind },
+    spin = 0,
+    source?: number,
+    item?: ItemId,
+  ): void {
     this.hitCount++;
     const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
     const angle = hitAngle(

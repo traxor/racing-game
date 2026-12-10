@@ -10,7 +10,15 @@ import type { DebugApi, DebugSnapshot, RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { longitudinalModel } from "../ai/SpeedProfile";
-import { attacksPerLap, classAttackCost, dominatedPairs, expectedUnderFire, meanRollShares, rankLowToHigh, relativeSpread } from "./balanceMath";
+import {
+  attacksPerLap,
+  classAttackCost,
+  dominatedPairs,
+  expectedUnderFire,
+  meanRollShares,
+  rankLowToHigh,
+  relativeSpread,
+} from "./balanceMath";
 import type { BalanceMetric, DamageSource } from "./balanceMath";
 import { impactDamage } from "../vehicle/Damage";
 import { rollWeight } from "../weapons/rollWeights";
@@ -379,11 +387,27 @@ async function tbone(ctx: Ctx): Promise<TBone> {
 
 // ------------------------------------------------------------------ balance laps
 
-export const BALANCE_MAPS = ["test-oval", "pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm"] as const;
+export const BALANCE_MAPS = [
+  "test-oval",
+  "pinewood-ridge",
+  "sunset-canyon",
+  "canal-quarter",
+  "skyline-loop",
+  "frostline-pass",
+  "stockholm",
+] as const;
 type BalanceMap = (typeof BALANCE_MAPS)[number];
 /** Typical clean lap (s) of the limit autopilot per map (all four classes land within ~1 s of these): the under-fire
  *  hit times are fractions of it, the same race times for every class. */
-const REFERENCE_LAP: Record<BalanceMap, number> = { "test-oval": 28, "pinewood-ridge": 71, "sunset-canyon": 72, "canal-quarter": 63, "skyline-loop": 81, "frostline-pass": 83, stockholm: 80 };
+const REFERENCE_LAP: Record<BalanceMap, number> = {
+  "test-oval": 28,
+  "pinewood-ridge": 71,
+  "sunset-canyon": 72,
+  "canal-quarter": 63,
+  "skyline-loop": 81,
+  "frostline-pass": 83,
+  stockholm: 80,
+};
 /** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference
  *  lap, so the same race times for every class; a wreck and its respawn count in the lap time. */
 export const FIRE_AT = [0.25, 0.5, 0.75];
@@ -412,7 +436,17 @@ export const BARRIER_DV = 19;
 export const RAM_DV = 14;
 export const PART_HP = 0.1;
 /** The roster's damaging items (oil, flares and the rear guard hurt nobody directly). */
-const DAMAGING_ITEMS: readonly ItemId[] = ["missile", "darts", "hornet", "gatling", "tailgunner", "mine", "spikes", "barrier", "ramplate"];
+const DAMAGING_ITEMS: readonly ItemId[] = [
+  "missile",
+  "darts",
+  "hornet",
+  "gatling",
+  "tailgunner",
+  "mine",
+  "spikes",
+  "barrier",
+  "ramplate",
+];
 /** Positions the roll shares are averaged over (an 8-car field). */
 const MODEL_FIELD = 8;
 
@@ -613,7 +647,10 @@ async function hitSurvival(ctx: Ctx, cls: CarClassId): Promise<{ label: string; 
         let minHp = hp0;
         ticks(d, 6, (s) => {
           // the driver straightens the car (a blast can swing it 60 degrees; driving on blind would run it into the boundary)
-          d.setInput({ ...holdSpeed(s.player.speedKmh, kmh), steer: Math.max(-1, Math.min(1, -s.player.heading * 1.5)) });
+          d.setInput({
+            ...holdSpeed(s.player.speedKmh, kmh),
+            steer: Math.max(-1, Math.min(1, -s.player.heading * 1.5)),
+          });
           wrecked ||= s.player.wrecked;
           minHp = Math.min(minHp, s.player.health);
         });
@@ -928,7 +965,12 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
 
     // weapons v3: the damage mix by roll share. One attack of each source costs a class HP-equivalents (armour on the HP,
     // partResist on the part damage), as a fraction of its pool.
-    r.range("the sources' shares sum to 1", sources.reduce((a, x) => a + x.share, 0), 0.999, 1.001);
+    r.range(
+      "the sources' shares sum to 1",
+      sources.reduce((a, x) => a + x.share, 0),
+      0.999,
+      1.001,
+    );
     const frac = (id: string, c: CarClassId): number => {
       const dm = resolveCarSpec(c).damage;
       const x = sources.find((y) => y.id === id)!;
@@ -951,17 +993,27 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     r.ok(
       "the gatling burst is chip damage, not a wreck: below a Seeker hit for every class",
       CAR_CLASSES.every((c) => frac("gatling", c) < frac("missile", c)),
-      CAR_CLASSES.map((c) => `${c} ${f(frac("gatling", c) * 100, 1)}% vs ${f(frac("missile", c) * 100, 1)}%`).join(", "),
+      CAR_CLASSES.map((c) => `${c} ${f(frac("gatling", c) * 100, 1)}% vs ${f(frac("missile", c) * 100, 1)}%`).join(
+        ", ",
+      ),
       "gatling < missile",
     );
     r.ok(
       "bulwark takes the smallest share of its pool per attack of the mix",
-      CAR_CLASSES.every((c) => model.bulwark.attackCost / resolveCarSpec("bulwark").damage.maxHealth <= model[c].attackCost / resolveCarSpec(c).damage.maxHealth),
-      CAR_CLASSES.map((c) => `${c} ${f((model[c].attackCost / resolveCarSpec(c).damage.maxHealth) * 100, 1)}%`).join(", "),
+      CAR_CLASSES.every(
+        (c) =>
+          model.bulwark.attackCost / resolveCarSpec("bulwark").damage.maxHealth <=
+          model[c].attackCost / resolveCarSpec(c).damage.maxHealth,
+      ),
+      CAR_CLASSES.map((c) => `${c} ${f((model[c].attackCost / resolveCarSpec(c).damage.maxHealth) * 100, 1)}%`).join(
+        ", ",
+      ),
       "bulwark lowest",
     );
     if (verbose) {
-      console.log("  weapons v3 damage mix (share of landing attacks by roll weight, raw HP + part points per landing, % of each class's pool):");
+      console.log(
+        "  weapons v3 damage mix (share of landing attacks by roll weight, raw HP + part points per landing, % of each class's pool):",
+      );
       for (const x of sources)
         console.log(
           `    ${x.id.padEnd(11)} share ${f(x.share * 100, 1).padStart(5)}%  hp ${f(x.hp, 1).padStart(5)}  parts ${f(x.partPoints, 1).padStart(6)}  ` +

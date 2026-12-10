@@ -37,7 +37,10 @@ registerLabSection("Music", (root, ctx, out) => {
     labButton("Play", () => void play()),
     labButton("Stop (1 s fade)", () => music.stop(1)),
     labButton("Final lap cue", () => music.finalLap()),
-    labButton("Results sting", () => void music.playSting("results").then(() => (status.textContent = "results sting"))),
+    labButton(
+      "Results sting",
+      () => void music.playSting("results").then(() => (status.textContent = "results sting")),
+    ),
     labButton("Intensity 0 / 0.5 / 1", () => {
       const v = Number(intensity.el.value) < 0.25 ? 0.5 : Number(intensity.el.value) < 0.75 ? 1 : 0;
       intensity.set(v);

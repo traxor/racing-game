@@ -8,7 +8,18 @@
 import { rng } from "../dsp";
 import { loopSamples, sectionEnergy } from "./composer";
 import { MUSIC_SAMPLE_RATE } from "./styles";
-import { clapSample, cymbalSample, hatSample, kickSample, percSample, snareSample, tomSample, VARIANTS, velBin, VEL_BINS } from "./drumSamples";
+import {
+  clapSample,
+  cymbalSample,
+  hatSample,
+  kickSample,
+  percSample,
+  snareSample,
+  tomSample,
+  VARIANTS,
+  velBin,
+  VEL_BINS,
+} from "./drumSamples";
 import { midiToHz } from "./theory";
 import type { Ev, MusicStyle, Song } from "./types";
 
@@ -56,7 +67,11 @@ export function makeImpulse(sr: number, seconds: number, damp: number, seed: num
       lp += (r() * 2 - 1 - lp) * Math.max(0.04, a);
       buf[i] = lp * env;
     }
-    for (const [dt, g] of [[0.019, 0.5], [0.031, 0.35], [0.047, 0.25]] as const) {
+    for (const [dt, g] of [
+      [0.019, 0.5],
+      [0.031, 0.35],
+      [0.047, 0.25],
+    ] as const) {
       const k = Math.round((dt + ch * 0.004) * sr);
       if (k < n) buf[k]! += g * (ch ? -1 : 1);
     }
@@ -69,13 +84,18 @@ export function makeImpulse(sr: number, seconds: number, damp: number, seed: num
 export function satCurve(k: number, size = 1024): Float32Array<ArrayBuffer> {
   const c = new Float32Array(size);
   const norm = Math.tanh(k);
-  for (let i = 0; i < size; i++) c[i] = Math.tanh((k * (i / (size - 1) * 2 - 1))) / norm;
+  for (let i = 0; i < size; i++) c[i] = Math.tanh(k * ((i / (size - 1)) * 2 - 1)) / norm;
   return c;
 }
 
 const DUCK_RATE = 1000;
 /** Sidechain gain curve (1 = open) sampled at 1 kHz: a quick dip at every kick and an exponential recovery. */
-export function duckCurve(kicks: readonly number[], depth: number, release: number, seconds: number): Float32Array<ArrayBuffer> {
+export function duckCurve(
+  kicks: readonly number[],
+  depth: number,
+  release: number,
+  seconds: number,
+): Float32Array<ArrayBuffer> {
   const n = Math.ceil(seconds * DUCK_RATE) + 2;
   const c = new Float32Array(n).fill(1);
   const tc = release * 0.38;
@@ -341,7 +361,7 @@ class Rig {
     }
     if (sd.bassWave === "reese") {
       const l = ctx.createOscillator();
-      l.frequency.value = (song.bpm / 60) / 4;
+      l.frequency.value = song.bpm / 60 / 4;
       this.bassLfo = ctx.createGain();
       this.bassLfo.gain.value = sd.bassCutoff * 0.45;
       l.connect(this.bassLfo);
@@ -550,18 +570,38 @@ class Rig {
     let buf: AudioBuffer;
     let dest: AudioNode;
     switch (inst) {
-      case "kick": buf = this.sample(`k${bin}`, () => kickSample(sr, sd, vel)); dest = this.kickIn; break;
-      case "snare": buf = this.sample(`s${bin}${variant}`, () => snareSample(sr, sd, vel, variant)); dest = this.snareBus; break;
-      case "clap": buf = this.sample(`c${bin}${variant}`, () => clapSample(sr, vel, variant)); dest = this.clapBus; break;
-      case "hatC": case "hatO": {
+      case "kick":
+        buf = this.sample(`k${bin}`, () => kickSample(sr, sd, vel));
+        dest = this.kickIn;
+        break;
+      case "snare":
+        buf = this.sample(`s${bin}${variant}`, () => snareSample(sr, sd, vel, variant));
+        dest = this.snareBus;
+        break;
+      case "clap":
+        buf = this.sample(`c${bin}${variant}`, () => clapSample(sr, vel, variant));
+        dest = this.clapBus;
+        break;
+      case "hatC":
+      case "hatO": {
         const open = inst === "hatO";
         buf = this.sample(`h${open ? 1 : 0}${bin}${variant}`, () => hatSample(sr, open, vel, variant));
         dest = this.hatPan[step % 2]!;
         break;
       }
-      case "ride": case "crash": buf = this.sample(`${inst}${bin}`, () => cymbalSample(sr, inst === "crash", vel)); dest = this.cymBus; break;
-      case "tom": buf = this.sample(`t${p}${bin}`, () => tomSample(sr, p, vel)); dest = this.tomBus; break;
-      default: buf = this.sample(`p${bin}${variant}`, () => percSample(sr, vel, variant)); dest = this.percPan[step % 2]!; break;
+      case "ride":
+      case "crash":
+        buf = this.sample(`${inst}${bin}`, () => cymbalSample(sr, inst === "crash", vel));
+        dest = this.cymBus;
+        break;
+      case "tom":
+        buf = this.sample(`t${p}${bin}`, () => tomSample(sr, p, vel));
+        dest = this.tomBus;
+        break;
+      default:
+        buf = this.sample(`p${bin}${variant}`, () => percSample(sr, vel, variant));
+        dest = this.percPan[step % 2]!;
+        break;
     }
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -653,7 +693,15 @@ interface Hit {
 }
 
 /** Gain gesture on a persistent voice: fast attack, hold, exponential release, cut short before the voice's next hit. */
-function envGesture(p: AudioParam, t: number, peak: number, hold: number, rel: number, attack: number, until: number): void {
+function envGesture(
+  p: AudioParam,
+  t: number,
+  peak: number,
+  hold: number,
+  rel: number,
+  attack: number,
+  until: number,
+): void {
   const tEnd = Math.max(t + attack + 0.001, Math.min(t + hold, until - 0.004));
   const tc = Math.max(0.0008, Math.min(rel / 4, (until - tEnd) / 6));
   p.setValueAtTime(0, t);
@@ -666,9 +714,18 @@ function envGesture(p: AudioParam, t: number, peak: number, hold: number, rel: n
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-const POLY: Record<string, { slots: number; release: number }> = { pad: { slots: 5, release: 0.5 }, power: { slots: 4, release: 0.1 } };
+const POLY: Record<string, { slots: number; release: number }> = {
+  pad: { slots: 5, release: 0.5 },
+  power: { slots: 4, release: 0.1 },
+};
 
-async function renderStem(song: Song, style: MusicStyle, stem: number, opts: RenderOptions, prof: { build: number[]; audio: number[] }): Promise<Float32Array[]> {
+async function renderStem(
+  song: Song,
+  style: MusicStyle,
+  stem: number,
+  opts: RenderOptions,
+  prof: { build: number[]; audio: number[] },
+): Promise<Float32Array[]> {
   const tStart = performance.now();
   const sr = opts.sr ?? MUSIC_SAMPLE_RATE;
   const beat = 60 / song.bpm;
@@ -703,7 +760,17 @@ async function renderStem(song: Song, style: MusicStyle, stem: number, opts: Ren
       rig.oneShot(e.inst, t, hold, e.v);
       continue;
     }
-    if (e.inst === "kick" || e.inst === "snare" || e.inst === "clap" || e.inst === "hatC" || e.inst === "hatO" || e.inst === "ride" || e.inst === "crash" || e.inst === "tom" || e.inst === "perc") {
+    if (
+      e.inst === "kick" ||
+      e.inst === "snare" ||
+      e.inst === "clap" ||
+      e.inst === "hatC" ||
+      e.inst === "hatO" ||
+      e.inst === "ride" ||
+      e.inst === "crash" ||
+      e.inst === "tom" ||
+      e.inst === "perc"
+    ) {
       rig.drum(e.inst, t, e.v, e.p, Math.round(e.t * 4));
       continue;
     }

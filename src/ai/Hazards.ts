@@ -53,7 +53,15 @@ export class HazardGrid {
         const ext = Math.hypot(o.radius, o.halfAlong ?? o.radius);
         for (let ix = Math.floor((o.x - ext) / HAZARD_CELL); ix <= Math.floor((o.x + ext) / HAZARD_CELL); ix++)
           for (let iz = Math.floor((o.z - ext) / HAZARD_CELL); iz <= Math.floor((o.z + ext) / HAZARD_CELL); iz++) {
-            const d = orientedBoxDistance((ix + 0.5) * HAZARD_CELL, (iz + 0.5) * HAZARD_CELL, o.x, o.z, this.bw[i]!, this.bl[i]!, this.bh[i]!);
+            const d = orientedBoxDistance(
+              (ix + 0.5) * HAZARD_CELL,
+              (iz + 0.5) * HAZARD_CELL,
+              o.x,
+              o.z,
+              this.bw[i]!,
+              this.bl[i]!,
+              this.bh[i]!,
+            );
             if (d <= HAZARD_CELL * Math.SQRT1_2) push(this.circleCells, ix * 65536 + iz, i);
           }
         return;

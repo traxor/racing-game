@@ -48,7 +48,14 @@ export interface TerrainOptions {
 
 /** Terrain height at (x, z) from a heights grid (resolution N, side `size`, `half` = size / 2, `cell` = size / (N - 1)):
  *  the same triangulation as the mesh and the Havok heightfield. Clamped at the map edge. */
-export function sampleTerrainHeights(h: Float32Array, N: number, half: number, cell: number, x: number, z: number): number {
+export function sampleTerrainHeights(
+  h: Float32Array,
+  N: number,
+  half: number,
+  cell: number,
+  x: number,
+  z: number,
+): number {
   let gx = (x + half) / cell;
   let gz = (z + half) / cell;
   gx = gx < 0 ? 0 : gx > N - 1 ? N - 1 : gx;
@@ -171,7 +178,12 @@ export function polygonEdgeDistance(poly: readonly (readonly [number, number])[]
 }
 
 /** How far into a frozen lake (x, z) is: 0 outside the outline, easing to 1 at `shore` metres inside it. */
-export function lakeDepthFactor(poly: readonly (readonly [number, number])[], shore: number, x: number, z: number): number {
+export function lakeDepthFactor(
+  poly: readonly (readonly [number, number])[],
+  shore: number,
+  x: number,
+  z: number,
+): number {
   if (!pointInPolygon(poly, x, z)) return 0;
   return smoothstep(polygonEdgeDistance(poly, x, z) / Math.max(0.01, shore));
 }
@@ -188,7 +200,12 @@ export const QUAY_SETBACK = 5;
  * smoothstep of the signed distance over +-QUAY_HALF, the land is the union (max) of the polygons. A generator (a safe
  * point per few rows); pure and deterministic.
  */
-export function* landMaskGen(polygons: readonly (readonly (readonly [number, number])[])[], N: number, half: number, cell: number): Sliced<Float32Array> {
+export function* landMaskGen(
+  polygons: readonly (readonly (readonly [number, number])[])[],
+  N: number,
+  half: number,
+  cell: number,
+): Sliced<Float32Array> {
   const land = new Float32Array(N * N);
   const inside = new Uint8Array(N * N);
   const dmin = new Float32Array(N * N);

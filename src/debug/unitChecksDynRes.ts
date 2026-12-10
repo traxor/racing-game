@@ -140,7 +140,10 @@ function rcasPatchChecks(r: UnitRecorder): void {
 
 /** A MaterialDefines whose light defines went through `steps` (each a set of props written, then rebuild()). */
 function definesAfter(steps: Record<string, boolean | number>[]): string {
-  const d = new MaterialDefines() as unknown as Record<string, boolean | number> & { rebuild(): void; toString(): string };
+  const d = new MaterialDefines() as unknown as Record<string, boolean | number> & {
+    rebuild(): void;
+    toString(): string;
+  };
   for (const step of steps) {
     for (const [k, v] of Object.entries(step)) d[k] = v;
     d.rebuild();
@@ -152,9 +155,19 @@ function canonicalDefinesChecks(r: UnitRecorder): void {
   installCanonicalDefines();
   r.ok("stale: falloff of an unused slot", isStaleLightDefine("LIGHT_FALLOFF_STANDARD3", 3));
   r.ok("not stale: falloff of a used slot", !isStaleLightDefine("LIGHT_FALLOFF_STANDARD2", 3));
-  r.ok("not stale: other defines, or no LIGHTCOUNT", !isStaleLightDefine("LIGHT3", 3) && !isStaleLightDefine("LIGHT_FALLOFF_GLTF5", undefined));
+  r.ok(
+    "not stale: other defines, or no LIGHTCOUNT",
+    !isStaleLightDefine("LIGHT3", 3) && !isStaleLightDefine("LIGHT_FALLOFF_GLTF5", undefined),
+  );
   const off = { LIGHT0: true, DIRLIGHT0: true, LIGHTCOUNT: 1 };
-  const on = { LIGHT0: true, DIRLIGHT0: true, LIGHT1: true, SPOTLIGHT1: true, LIGHT_FALLOFF_STANDARD1: true, LIGHTCOUNT: 2 };
+  const on = {
+    LIGHT0: true,
+    DIRLIGHT0: true,
+    LIGHT1: true,
+    SPOTLIGHT1: true,
+    LIGHT_FALLOFF_STANDARD1: true,
+    LIGHTCOUNT: 2,
+  };
   const offAgain = { LIGHT1: false, SPOTLIGHT1: false, LIGHTCOUNT: 1 }; // Babylon leaves LIGHT_FALLOFF_STANDARD1 set
   // NightLights tunnel mode: a draw first seen with the headlights off, then on, then off; another first seen on
   const offOnOff = [off, on, offAgain];

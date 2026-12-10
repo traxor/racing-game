@@ -60,7 +60,13 @@ export function bermHeight(t: number, edge: number, peak: number, peakAt: number
 }
 
 /** Builds the grid for a frozen lake. `frames`: the lane's frames (any spacing `ds` <= ~2 m), only the part inside the lake gets berms. */
-export function buildIceSheet(frozen: FrozenLakeSpec, waterLevel: number, frames: readonly IceLaneFrame[], ds: number, num: IceSheetNumbers): IceSheetGrid {
+export function buildIceSheet(
+  frozen: FrozenLakeSpec,
+  waterLevel: number,
+  frames: readonly IceLaneFrame[],
+  ds: number,
+  num: IceSheetNumbers,
+): IceSheetGrid {
   let x0 = Infinity;
   let x1 = -Infinity;
   let z0 = Infinity;
@@ -142,7 +148,13 @@ export function iceSheetCovers(g: IceSheetGrid, x: number, z: number): boolean {
 
 /** Where the marker poles stand (decorative, not solid): every `spacing` metres along the lane on both sides, on the
  *  berm's crest, only where the pole is on the ice sheet. Frames `ds` metres apart. */
-export function iceMarkerSpots(g: IceSheetGrid, frames: readonly IceLaneFrame[], ds: number, spacing: number, offset: number): { x: number; y: number; z: number }[] {
+export function iceMarkerSpots(
+  g: IceSheetGrid,
+  frames: readonly IceLaneFrame[],
+  ds: number,
+  spacing: number,
+  offset: number,
+): { x: number; y: number; z: number }[] {
   const out: { x: number; y: number; z: number }[] = [];
   const every = Math.max(1, Math.round(spacing / ds));
   for (let i = 0; i < frames.length; i += every) {

@@ -14,7 +14,11 @@ import type { Check, ScenarioResult } from "./scenarios";
 const DT = TUNING.sim.fixedDt;
 const MAP_ID = "frostline-pass";
 
-export const ICE_SCENARIO_NAMES = ["ice: lake drive off the lane", "ice: bot on the lake", "ice: lane under the autopilot"];
+export const ICE_SCENARIO_NAMES = [
+  "ice: lake drive off the lane",
+  "ice: bot on the lake",
+  "ice: lane under the autopilot",
+];
 
 interface Ctx {
   engine: NullEngine;
@@ -24,7 +28,12 @@ interface Ctx {
 class Rec {
   readonly checks: Check[] = [];
   range(name: string, value: number, min: number, max: number): void {
-    this.checks.push({ name, ok: Number.isFinite(value) && value >= min && value <= max, value: value.toFixed(3), expect: `${min} .. ${max}` });
+    this.checks.push({
+      name,
+      ok: Number.isFinite(value) && value >= min && value <= max,
+      value: value.toFixed(3),
+      expect: `${min} .. ${max}`,
+    });
   }
   ok(name: string, cond: boolean, value = String(cond), expect = "true"): void {
     this.checks.push({ name, ok: cond, value, expect });
@@ -32,7 +41,11 @@ class Rec {
 }
 
 /** The longest straight run across the lake that stays `edge` m inside the outline and `lane` m off the road: [x, z, heading, length]. */
-function lakeRun(track: Track, edge: number, lane: number): { x: number; z: number; heading: number; length: number } | null {
+function lakeRun(
+  track: Track,
+  edge: number,
+  lane: number,
+): { x: number; z: number; heading: number; length: number } | null {
   const poly = getMap(MAP_ID)!.terrain.frozen!.lake;
   let best: { x: number; z: number; heading: number; length: number } | null = null;
   for (let x = 150; x <= 390; x += 10) {
@@ -43,7 +56,12 @@ function lakeRun(track: Track, edge: number, lane: number): { x: number; z: numb
         for (; len <= 200; len += 5) {
           const px = x + Math.sin(heading) * len;
           const pz = z + Math.cos(heading) * len;
-          if (!track.onIceSheet(px, pz) || polygonEdgeDistance(poly, px, pz) < edge || track.distanceToRoad(px, pz) < lane) break;
+          if (
+            !track.onIceSheet(px, pz) ||
+            polygonEdgeDistance(poly, px, pz) < edge ||
+            track.distanceToRoad(px, pz) < lane
+          )
+            break;
         }
         if (len >= 130 && (!best || len > best.length)) best = { x, z, heading, length: len };
       }
@@ -120,7 +138,9 @@ export async function runIceScenarios(ctx: Ctx, filter?: string, verbose = false
           last = { x: p.pos[0], z: p.pos[2] };
         }
         d.setInput(null);
-        log(`  lake drive: ${travelled.toFixed(0)} m, max water depth ${maxDepth}, min hp ${minHealth.toFixed(0)}, car height over the ice ${minAbove.toFixed(2)} .. ${maxAbove.toFixed(2)}`);
+        log(
+          `  lake drive: ${travelled.toFixed(0)} m, max water depth ${maxDepth}, min hp ${minHealth.toFixed(0)}, car height over the ice ${minAbove.toFixed(2)} .. ${maxAbove.toFixed(2)}`,
+        );
         r.range("drove across the lake (m)", travelled, 60, 400);
         r.range("max water depth (m)", maxDepth, 0, 0);
         r.ok("never wrecked", !wrecked);

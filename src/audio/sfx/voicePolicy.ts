@@ -42,7 +42,13 @@ function victimOrder(a: VoiceInfo, b: VoiceInfo): number {
  *    much quieter than every instance (then it is dropped).
  * 3. Pool full: steal the best victim (lowest priority, quietest, oldest) unless it outranks the request.
  */
-export function chooseVoice(active: readonly VoiceInfo[], req: RequestInfo, now: number, lastStart: number, maxVoices: number): Decision {
+export function chooseVoice(
+  active: readonly VoiceInfo[],
+  req: RequestInfo,
+  now: number,
+  lastStart: number,
+  maxVoices: number,
+): Decision {
   if (req.cooldown > 0 && now - lastStart < req.cooldown) return { action: "drop", reason: "cooldown" };
   const same = active.filter((v) => v.cue === req.cue);
   if (same.length >= req.maxInstances) {
@@ -54,7 +60,8 @@ export function chooseVoice(active: readonly VoiceInfo[], req: RequestInfo, now:
   if (active.length < maxVoices) return { action: "play", steal: null, reason: "free" };
   const victim = [...active].sort(victimOrder)[0]!;
   if (victim.priority > req.priority) return { action: "drop", reason: "priority" };
-  if (victim.priority === req.priority && victim.loudness > req.loudness * 2) return { action: "drop", reason: "quiet" };
+  if (victim.priority === req.priority && victim.loudness > req.loudness * 2)
+    return { action: "drop", reason: "quiet" };
   return { action: "play", steal: victim.id, reason: "priority" };
 }
 

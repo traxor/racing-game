@@ -54,7 +54,13 @@ export const VARIANTS: Record<SceneryKind, number> = {
 };
 
 /** Kinds scaled by graphics.grassDensity (the low plants); everything else follows foliageDensity. */
-export const GRASS_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>(["grass", "grassTall", "flowers", "fern", "scrub"]);
+export const GRASS_KINDS: ReadonlySet<SceneryKind> = new Set<SceneryKind>([
+  "grass",
+  "grassTall",
+  "flowers",
+  "fern",
+  "scrub",
+]);
 
 const CELL = 25;
 const MAX_PER_RULE = 80000;
@@ -69,12 +75,17 @@ function hashString(s: string): number {
 }
 
 /** Tint range per kind: [base rgb, jitter amplitude]. */
-function tintFor(kind: SceneryKind, surface: MapDefinition["terrain"]["surface"], rnd: () => number): [number, number, number] {
+function tintFor(
+  kind: SceneryKind,
+  surface: MapDefinition["terrain"]["surface"],
+  rnd: () => number,
+): [number, number, number] {
   const b = 0.82 + rnd() * 0.3;
   const hue = (rnd() - 0.5) * 0.12;
   switch (kind) {
     case "grass": {
-      const base: [number, number, number] = surface === "canyon" ? [1.25, 1.0, 0.6] : surface === "forest" ? [0.75, 0.95, 0.6] : [1.0, 1.05, 0.75];
+      const base: [number, number, number] =
+        surface === "canyon" ? [1.25, 1.0, 0.6] : surface === "forest" ? [0.75, 0.95, 0.6] : [1.0, 1.05, 0.75];
       return [base[0] * b * (1 + hue), base[1] * b, base[2] * b * (1 - hue)];
     }
     case "rock":
@@ -124,12 +135,30 @@ function solidObstacle(kind: SceneryKind, inst: SceneryInstance): SolidObstacle 
   switch (kind) {
     case "rock": {
       const z = SOLID_SIZE.rock;
-      return { kind, x: inst.x, y: inst.y, z: inst.z, radius: z.across * s, halfAlong: z.along * s, height: z.height * s, heading: inst.yaw };
+      return {
+        kind,
+        x: inst.x,
+        y: inst.y,
+        z: inst.z,
+        radius: z.across * s,
+        halfAlong: z.along * s,
+        height: z.height * s,
+        heading: inst.yaw,
+      };
     }
     case "deadTree": {
       const z = SOLID_SIZE.deadTree;
       // model x axis after RotationY(yaw) is (cos yaw, -sin yaw): heading = yaw + PI / 2
-      return { kind, x: inst.x, y: inst.y, z: inst.z, radius: z.radius * s, height: z.height * s, length: z.length * s, heading: inst.yaw + Math.PI / 2 };
+      return {
+        kind,
+        x: inst.x,
+        y: inst.y,
+        z: inst.z,
+        radius: z.radius * s,
+        height: z.height * s,
+        length: z.length * s,
+        heading: inst.yaw + Math.PI / 2,
+      };
     }
     default: {
       const z = SOLID_SIZE[kind as "conifer" | "broadleaf"];
@@ -192,7 +221,8 @@ function falloffAt(curve: readonly [number, number][], d: number): number {
 function onPaved(map: MapDefinition, x: number, z: number, margin: number): boolean {
   const rects = map.terrain.paved;
   if (!rects) return false;
-  for (const r of rects) if (x > r.minX - margin && x < r.maxX + margin && z > r.minZ - margin && z < r.maxZ + margin) return true;
+  for (const r of rects)
+    if (x > r.minX - margin && x < r.maxX + margin && z > r.minZ - margin && z < r.maxZ + margin) return true;
   return false;
 }
 
@@ -258,7 +288,11 @@ function* scatter(
       if (water !== undefined && y < water + 0.4) continue;
       if (rule.heightRange && (y < rule.heightRange[0] || y > rule.heightRange[1])) continue;
       if (rule.cluster && valueNoise(x, z, rule.cluster.scale, filterSeed) < rule.cluster.threshold) continue;
-      if (rule.roadFalloff && hash01(Math.round(x * 16), Math.round(z * 16), filterSeed ^ 0x5bd1e995) > falloffAt(rule.roadFalloff, d)) continue;
+      if (
+        rule.roadFalloff &&
+        hash01(Math.round(x * 16), Math.round(z * 16), filterSeed ^ 0x5bd1e995) > falloffAt(rule.roadFalloff, d)
+      )
+        continue;
       if (map.terrain.paved && onPaved(map, x, z, 3)) continue;
       const sx = (ground(x + SLOPE_STEP, z) - ground(x - SLOPE_STEP, z)) / (2 * SLOPE_STEP);
       const sz = (ground(x, z + SLOPE_STEP) - ground(x, z - SLOPE_STEP)) / (2 * SLOPE_STEP);
@@ -310,7 +344,11 @@ const solidByMap = new Map<string, SolidPlacement>();
  * map.boundary.distance of the road, at density 1 regardless of graphics. Pure and deterministic (no
  * Babylon scene), so the headless sim builds the same colliders as the browser. Memoised per track.
  */
-export function solidPlacement(track: PlacementTrack, map: MapDefinition, terrainHeight?: (x: number, z: number) => number): SolidPlacement {
+export function solidPlacement(
+  track: PlacementTrack,
+  map: MapDefinition,
+  terrainHeight?: (x: number, z: number) => number,
+): SolidPlacement {
   return runSync(solidPlacementSliced(track, map, terrainHeight));
 }
 
@@ -371,7 +409,10 @@ export function placeScenery(
 }
 
 /** What placeScenery reads of the graphics config (the key of a cached placement). */
-export function placementKey(map: MapDefinition, graphics: Pick<GraphicsConfig, "foliageDensity" | "grassDensity">): string {
+export function placementKey(
+  map: MapDefinition,
+  graphics: Pick<GraphicsConfig, "foliageDensity" | "grassDensity">,
+): string {
   return `placement:${map.id}:${graphics.foliageDensity}:${graphics.grassDensity}`;
 }
 
@@ -444,7 +485,10 @@ export async function cachedPlacement(
     const gen = placeSceneryGen(track, map, graphics, terrainHeight);
     const p = assets.memo(
       key,
-      () => (pacing ? runSliced(gen, pacing.slicer, { onProgress: pacing.onProgress, isCancelled: pacing.isCancelled }) : Promise.resolve(runSync(gen))),
+      () =>
+        pacing
+          ? runSliced(gen, pacing.slicer, { onProgress: pacing.onProgress, isCancelled: pacing.isCancelled })
+          : Promise.resolve(runSync(gen)),
       PLACEMENT_CACHE,
     );
     try {
