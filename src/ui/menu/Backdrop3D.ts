@@ -95,7 +95,23 @@ const CAR_CAM = {
   blendSpeed: 1.4,
   refAspect: 16 / 9,
   maxPullBack: 1.9,
+  /** Framed into a stage (frameCar): the car needs about this share of the screen width at 16:9 and pull-back 1. */
+  stageShare: 0.5,
+  /** Framed into a stage: the farthest pull-back (a narrow stage on a 4:3 screen). */
+  stageMaxPullBack: 2.6,
 } as const;
+
+/** Where on screen the turntable car must fit: centre and width as fractions of the canvas width (see frameCar). */
+export interface CarFrame {
+  centerX: number;
+  width: number;
+}
+
+/** Turntable state shared by every scene of the backdrop: the yaw carries over a map swap, the framing is the screen's. */
+interface Turntable {
+  readonly spin: TurntableSpin;
+  frame: CarFrame | null;
+}
 
 /** Rough memory cost of one built scene (GPU numbers are estimates from texture / buffer sizes). */
 export interface SceneMemory {
@@ -141,7 +157,6 @@ class BackdropScene {
   private car: ShowroomCar | null = null;
   private carWanted = false;
   private carMix = 0;
-  private readonly spin = new TurntableSpin();
   private readonly carPos = new Vector3();
   private readonly carLook = new Vector3();
   private readonly pos = new Vector3();
@@ -151,6 +166,7 @@ class BackdropScene {
     private readonly engine: AbstractEngine,
     readonly map: MapDefinition,
     readonly graphics: GraphicsConfig,
+    private readonly turntable: Turntable = { spin: new TurntableSpin(), frame: null },
   ) {
     this.scene = new Scene(engine);
     this.camera = new FreeCamera("backdropCamera", new Vector3(0, 10, 0), this.scene);
@@ -327,11 +343,6 @@ class BackdropScene {
   }
 
   /** Back to the flyover (the car is removed once the camera has left it). */
-  /** Garage drag-to-rotate: turns the car by `deltaRad` and pauses the auto-spin for a moment. */
-  dragYaw(deltaRad: number): void {
-    this.spin.drag(deltaRad);
-  }
-
   clearCar(): void {
     this.carWanted = false;
   }
@@ -379,14 +390,19 @@ class BackdropScene {
     const h = spot.heading;
     const fx = Math.sin(h);
     const fz = Math.cos(h);
-    this.spin.advance(dt, TURNTABLE_SPIN);
+    const { spin, frame } = this.turntable;
+    spin.advance(dt, TURNTABLE_SPIN);
     car.root.position.copyFrom(spot.position);
-    car.root.rotation.y = h + this.spin.yaw;
+    car.root.rotation.y = h + spin.yaw;
     car.update();
     // Framed for 16:9 with the menu panels at the sides; narrower windows back the camera off so the car stays clear
-    // of the panels (the vertical fov is fixed, so the visible width shrinks with the aspect ratio).
+    // of the panels (the vertical fov is fixed, so the visible width shrinks with the aspect ratio). With a stage
+    // frame (online lobby) the pull-back fits the car into the stage's width instead.
     const aspect = this.scene.getEngine().getAspectRatio(this.camera);
-    const k = Math.min(CAR_CAM.maxPullBack, Math.max(1, CAR_CAM.refAspect / Math.max(0.5, aspect)));
+    const narrow = CAR_CAM.refAspect / Math.max(0.5, aspect);
+    const k = frame
+      ? Math.min(CAR_CAM.stageMaxPullBack, Math.max(1, (narrow * CAR_CAM.stageShare) / Math.max(0.05, frame.width)))
+      : Math.min(CAR_CAM.maxPullBack, Math.max(1, narrow));
     const px = spot.position.x + (fx * CAR_CAM.ahead + fz * CAR_CAM.side) * k;
     const pz = spot.position.z + (fz * CAR_CAM.ahead - fx * CAR_CAM.side) * k;
     const py = Math.max(
@@ -395,7 +411,18 @@ class BackdropScene {
     );
     this.carPos.set(px, py, pz);
     this.carLook.set(spot.position.x, spot.position.y + CAR_CAM.lookHeight, spot.position.z);
-    const m = this.carMix * this.carMix * (3 - 2 * this.carMix);
+    if (frame) {
+      // aim beside the car so it shows at the stage's centre: an NDC x offset o needs the look point moved by
+      // o * d * tan(hfov / 2) against the camera's right vector (horizontal; d = horizontal distance to the car)
+      const o = 2 * frame.centerX - 1;
+      const dx = this.carLook.x - px;
+      const dz = this.carLook.z - pz;
+      // the offset over d, applied along right = (dz, 0, -dx) / d (Babylon is left-handed)
+      const shift = o * Math.tan(this.camera.fov / 2) * aspect;
+      this.carLook.x -= dz * shift;
+      this.carLook.z += dx * shift;
+    }
+    const m =this.carMix * this.carMix * (3 - 2 * this.carMix);
     Vector3.LerpToRef(this.pos, this.carPos, m, this.pos);
     Vector3.LerpToRef(this.look, this.carLook, m, this.look);
   }
@@ -444,6 +471,7 @@ export class Backdrop3D implements MenuBackdrop {
   private active = false;
   private mapId = "";
   private carReq: { classId: CarClassId; color: readonly [number, number, number] } | null = null;
+  private readonly turntable: Turntable = { spin: new TurntableSpin(), frame: null };
   private token = 0;
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private bgTimer: ReturnType<typeof setTimeout> | null = null;
@@ -540,7 +568,7 @@ export class Backdrop3D implements MenuBackdrop {
     try {
       onProgress?.(this.cache.size, total);
       for (let map = this.nextBackgroundMap(); map && alive(); map = this.nextBackgroundMap()) {
-        const scene = new BackdropScene(this.engine, map, backdropGraphics(this.getGraphics()));
+        const scene = new BackdropScene(this.engine, map, backdropGraphics(this.getGraphics()), this.turntable);
         const job: Job = { scene, map, user: false, token: 0, t0: performance.now(), heap0: heapUsed() };
         let ok = false;
         try {
@@ -625,8 +653,12 @@ export class Backdrop3D implements MenuBackdrop {
     this.current?.setCar(classId, color);
   }
 
+  frameCar(frame: CarFrame | null): void {
+    this.turntable.frame = frame;
+  }
+
   dragYaw(deltaRad: number): void {
-    this.current?.dragYaw(deltaRad);
+    this.turntable.spin.drag(deltaRad);
   }
 
   hideCar(): void {
@@ -802,7 +834,7 @@ export class Backdrop3D implements MenuBackdrop {
     if (!this.active || !this.current || this.pending || this.background || this.swaps > 0 || this.rebuildTimer !== null) return;
     const map = this.nextBackgroundMap();
     if (!map) return;
-    const scene = new BackdropScene(this.engine, map, backdropGraphics(this.getGraphics()));
+    const scene = new BackdropScene(this.engine, map, backdropGraphics(this.getGraphics()), this.turntable);
     const job: Job = { scene, map, user: false, token: 0, t0: performance.now(), heap0: heapUsed() };
     this.background = job;
     this.runJob(job);
@@ -822,7 +854,7 @@ export class Backdrop3D implements MenuBackdrop {
     const token = ++this.token;
     this.pending?.scene.dispose();
     this.cancelBackground();
-    const scene = new BackdropScene(this.engine, map, backdropGraphics(this.getGraphics()));
+    const scene = new BackdropScene(this.engine, map, backdropGraphics(this.getGraphics()), this.turntable);
     const job: Job = { scene, map, user: true, token, t0: performance.now(), heap0: heapUsed() };
     this.pending = job;
     this.runJob(job);

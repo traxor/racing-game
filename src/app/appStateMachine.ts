@@ -19,7 +19,7 @@ export type AppEvent =
   | { type: "quit" }
   /** Online: the server sent lobby state (first one after connecting, or any change). */
   | { type: "lobbyUpdate"; lobby: LobbyInfo; playerId: PlayerId }
-  /** Online: leave the results screen for the lobby. */
+  /** Online: leave the results screen for the lobby (a spectator: also leave the race it watches). */
   | { type: "backToLobby"; lobby: LobbyInfo; playerId: PlayerId }
   /** Online: a non-fatal server error (not host, race running...). */
   | { type: "lobbyError"; message: string }
@@ -81,7 +81,9 @@ export function transition(state: AppState, event: AppEvent): AppState {
         return { kind: "lobby", lobby: event.lobby, playerId: event.playerId };
       return state;
     case "backToLobby":
-      return state.kind === "results" && isOnline(state)
+      // from the results; a spectator also from watching (loading, race, the pause menu)
+      return (state.kind === "results" && isOnline(state)) ||
+        ((state.kind === "loading" || state.kind === "race" || state.kind === "paused") && !!state.setup.spectator)
         ? { kind: "lobby", lobby: event.lobby, playerId: event.playerId }
         : state;
     case "lobbyError":

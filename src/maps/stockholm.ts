@@ -35,7 +35,7 @@ function wp(name: string): number {
 /** Corner fillet radius per waypoint (index = waypoint). Tight city corners at the junctions, wide sweeps along the
  *  quays. Waypoints not listed: 120 m (gentle kinks of the real street lines). A radius bigger than its legs allow is shrunk
  *  to fit (STOCKHOLM_FILLET_WARNINGS). Balance: the Lance needs long fast runs, so the quays and Munkbroleden sweep as wide as
- *  they fit, and four boost pads sit at the exits of the slow corners onto the long runs. */
+ *  they fit, and five boost pads sit at the exits of the slow corners onto the long runs. */
 const RADII: Record<number, number> = {
   [wp("Serafimergränd S")]: 28,
   [wp("Kungsbro strand")]: 60,
@@ -205,8 +205,6 @@ export const STOCKHOLM_ROAD_SPEC: RoadSpec = {
   widths: WIDTHS,
 };
 
-export { LANDMARKS as STOCKHOLM_LANDMARK_SPECS };
-
 // lineMargin: the city corners run straight onto the bridges, so the racing line keeps a metre more from the parapets
 const BRIDGES: BridgeSpec[] = CROSSINGS.map(([s0, s1]) => ({ ...span(s0, s1), flare: 1.5, lineMargin: 1 }));
 
@@ -281,6 +279,7 @@ export const STOCKHOLM: MapDefinition = {
   name: "Stockholm",
   blurb:
     "From Stadshuset to Vasaplan, down Drottninggatan, through the Riksdag and round Gamla Stan's quays under the Royal Palace, then back over Vasabron. Real streets at 0.55 scale.",
+  credit: "Map data © OpenStreetMap contributors",
   difficulty: "medium",
   defaultLaps: 3,
   halfWidth: 7.5,
@@ -343,10 +342,6 @@ export const STOCKHOLM: MapDefinition = {
   scenery: [],
 };
 
-/** Lap distance of each named waypoint (docs, probes). */
-export const STOCKHOLM_PLACES: Record<string, number> = Object.fromEntries(
-  STOCKHOLM_ROUTE.filter((p) => p[2]).map((p) => [p[2], lap(arcAt(p[0], p[1]))]),
-);
 /** Fillet warnings (radii shrunk to fit their legs). Expected for the quay sweepers and the old-town corners, which ask for
  *  "as wide as fits" on purpose: the wide sweeps give the fast classes room to use their top speed (balance: clean laps). */
 export const STOCKHOLM_FILLET_WARNINGS: readonly string[] = FILLET.warnings;

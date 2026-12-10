@@ -198,7 +198,6 @@ export const TUNING = {
     driftExitMinTime: 0.15, // s: ... after at least this long
     driftExitMaxTime: 1, // s, longest the exit lasts
     flipRecoverTime: 1.2, // s upside down / on the side and nearly still before the car is flipped back
-    // stuck hint (src/vehicle/stuckDetector.ts): HUD "press R to reset" only, the game never resets by itself
     // On the ploughed ice lane (RoadSurfaceKind "ice", docs/PLAN-v8-snow.md WP1), per ice wheel. [spec] per class.
     ice: {
       gripFactor: 0.42, // x lateral grip / mu
@@ -215,6 +214,7 @@ export const TUNING = {
       gripScale: 0.9, // x offRoad.gripFactor
       wobbleScale: 0.6, // x offRoad.wobble (snow is smoother than a rutted field)
     },
+    // stuck hint (src/vehicle/stuckDetector.ts): HUD "press R to reset" only, the game never resets by itself
     stuck: {
       seconds: 5, // s undrivable (see upY / minWheels) and not moving before the hint shows
       moveM: 1.5, // m from where it got stuck: moving further than this restarts the timer
@@ -1105,7 +1105,6 @@ export const TUNING = {
       flipSeconds: 2, // ... for this long, then reset
       waterDeepBog: 0.5, // waterBog() above this is deep (the engine floods)
       waterDeepSeconds: 3, // deep for this long, then reset
-      waterThrottle: 0.8,
       waterSpeedMs: 12,
       waterAimM: 10, // m ahead on the road the water exit aims at
       waterEdgeM: 2, // m inside the road edge
@@ -1349,6 +1348,12 @@ export const TUNING = {
     lapToastSeconds: 2.5, // lap split toast after each completed lap
     minimapSizePx: 280, // 1080p units, bottom-left
     incomingMissileM: 60, // a homing projectile aimed at the player this close raises the MISSILE warning
+    /** Spectator mode (race/spectate.ts, v19): a finished / retired player watches the cars still racing. */
+    spectate: {
+      finishHoldS: 3.5, // s: after the own car finishes, the view stays on it with the FINISH banner (place and time) before spectating starts
+      holdS: 1.5, // s: the view stays on a car that just finished / retired / left, then moves to the next one
+      cooldownS: 0.25, // s: next / previous presses this soon after a switch are ignored (a faster swap grows the engine voice pool)
+    },
     /** Rotating (heading-up, player-centred) minimap, the default on touch (ui/hud/Minimap.ts, minimapMath.ts). */
     minimap: {
       rotatingRadiusM: 230, // m: the radar rim shows this far from the car (the pivot is lower, so more road shows ahead)
@@ -1444,7 +1449,6 @@ export const TUNING = {
       rocketRecoverS: 0.35,
     },
     wreckSeconds: 2.5, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot)
-    lowHealthSmoke: 0.35, // (legacy) engine smoke is now driven by engine damage: parts.engineSmokeStart
     // Per-part damage (src/vehicle/Damage.ts). Parts are 0..100 each, order fl, fr, rl, rr, front, rear, engine.
     // A hit still costs the HP pool as above; the same hp is spread over the parts it struck:
     // part += hp * weight * gain. Engine at 100 wrecks the car like health 0.
@@ -1541,6 +1545,20 @@ export const TUNING = {
     countdownSeconds: 3, // 3-2-1, then GO
     goBannerSeconds: 0.8, // "GO!" stays up this long after the start
     finishDelaySeconds: 4, // player finished -> onFinished (scoreboard) after this
+    // Online only (ServerRace -> RaceSessionOptions.idleRetire, src/race/activity.ts): a human racer who has not
+    // finished is retired (DNF) when idle or stalled, so an idle player cannot hold the race and the lobby open while a
+    // slow one who keeps driving is never cut off. Race seconds, sim time. Offline races always wait for the player.
+    idle: {
+      idleS: 20, // no fresh non-neutral input for this long (frozen while wrecked): retired
+      noProgressS: 90, // no new checkpoint gate for this long (frozen while wrecked): retired
+      graceAfterGoS: 10, // nobody is retired before this race time (slow starters, a late tab)
+      // client only (src/race/idleWarning.ts, the client's own estimate of the server's clocks): the HUD warns this
+      // many seconds before the retirement ("DRIVE OR YOU WILL BE RETIRED IN 7")
+      warnS: 10,
+      // what counts as driving (generous: any button counts): a pedal above this, steer beyond this dead zone
+      pedalThreshold: 0.05,
+      steerDeadZone: 0.15,
+    },
     coolDownSpeedFactor: 0.6, // cool-down autopilot speed after the finish, x autopilot target speed
     // Start grid (Track.gridSpot, 2+ racers; one racer starts at map.spawn): two cars per row, behind the spawn.
     // Sized for the biggest class (Bulwark, 2.0 x 4.8 m) on the narrowest road.

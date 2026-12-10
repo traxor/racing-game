@@ -77,7 +77,18 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-scoreboard::before { content: ""; width: 40%; height: 34%; background: repeating-linear-gradient(#eef3fb 0 18%, transparent 18% 41%); border-radius: 1px; }
 .tc-scoreboard.tc-active { background: rgba(238, 243, 251, 0.34); border-color: #fff; }
 .tc-lh .tc-pause { left: calc(var(--tc-gap) + var(--tc-safe-l)); }
-.tc-btn[hidden] { display: none; }
+.tc-btn[hidden], .tc-stick[hidden], .tc-stick-zone[hidden] { display: none; }
+/* spectator mode (TouchControls.setSpectating): NEXT takes the ROOF spot, PREV the REAR spot, in every scheme */
+.tc-specNext, .tc-specPrev { --tc-size: var(--tc-i); border-color: #8fd3ff; }
+.tc-specNext { --tc-x: calc(var(--tc-gap) + var(--tc-d) * 0.2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
+.tc-specPrev { --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d)); --tc-y: var(--tc-gap); }
+.tc-pedals .tc-specNext { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
+.tc-pd-button .tc-specPrev { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d) * 1.5 - var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
+.tc-pd-button .tc-specNext { --tc-x: calc(var(--tc-gap) + (var(--tc-d) - var(--tc-i)) / 2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
+.tc-specNext .tc-icon, .tc-specPrev .tc-icon { display: none; }
+.tc-specNext::before { content: "\\25B6"; font-size: calc(var(--tc-i) * 0.36); line-height: 1; }
+.tc-specPrev::before { content: "\\25C0"; font-size: calc(var(--tc-i) * 0.36); line-height: 1; }
+.tc-specNext .tc-label, .tc-specPrev .tc-label { font-size: 0.75em; }
 .tc-icon { width: 52%; height: 52%; background-size: contain; background-repeat: no-repeat; background-position: center; pointer-events: none; }
 .tc-roof .tc-icon, .tc-rear .tc-icon { width: 78%; height: 78%; }
 .tc-drift .tc-icon, .tc-lookBack .tc-icon, .tc-reset .tc-icon, .tc-resetBtn .tc-icon, .tc-pause .tc-icon, .tc-scoreboard .tc-icon { display: none; }

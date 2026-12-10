@@ -93,6 +93,8 @@ const BUTTONS: readonly TouchControl[] = [
   "resetBtn",
   "pause",
   "scoreboard",
+  "specNext",
+  "specPrev",
 ];
 const LABELS: Partial<Record<TouchControl, string>> = {
   pedal: "Brake",
@@ -101,6 +103,8 @@ const LABELS: Partial<Record<TouchControl, string>> = {
   rear: "Rear",
   lookBack: "Back",
   reset: "Reset",
+  specNext: "Next",
+  specPrev: "Prev",
 };
 /** Controls that fire InputState.reset (the pulsing RESET pill while stuck, and the small always-on button under PAUSE). */
 const isReset = (c: TouchControl): boolean => c === "reset" || c === "resetBtn";
@@ -173,6 +177,11 @@ export class TouchControls {
   onPause: (() => void) | null = null;
   /** Called when the scoreboard (list) button is pressed: the App toggles the Tab scoreboard. */
   onScoreboard: (() => void) | null = null;
+  /** Called when a spectate arrow is pressed (1 next, -1 previous): the App cycles the watched car. */
+  onSpectate: ((dir: 1 | -1) => void) | null = null;
+  private spectating = false;
+  /** setWatchOnly: no driving controls at all (a pure spectator). */
+  private watchOnly = false;
   /** Called once when the first-race coach was shown and then hidden (App stores `coachSeen`). */
   onCoachSeen: (() => void) | null = null;
   private readonly resetLatch = new PressLatch();
@@ -269,7 +278,7 @@ export class TouchControls {
       const chip = document.createElement("div");
       chip.className = "tc-chip";
       b.append(ring, icon, label, badge, chip);
-      if (c === "reset" || c === "resetBtn") b.hidden = true;
+      if (c === "reset" || c === "resetBtn" || c === "specNext" || c === "specPrev") b.hidden = true;
       this.buttons[c] = b;
       root.appendChild(b);
     }
@@ -364,6 +373,31 @@ export class TouchControls {
     if (b.hidden === !v) return;
     b.hidden = !v;
     if (!v) this.releaseControl("resetBtn");
+  }
+
+  /**
+   * Spectator mode (v19): the two arrow buttons (PREV / NEXT, in the REAR and ROOF spots) replace ROOF, REAR and BACK;
+   * off restores them. Hiding a held button releases it.
+   */
+  setSpectating(on: boolean): void {
+    if (on === this.spectating) return;
+    this.spectating = on;
+    for (const c of ["roof", "rear", "lookBack"] as const) this.setControlHidden(c, on);
+    this.setControlHidden("specNext", !on);
+    this.setControlHidden("specPrev", !on);
+  }
+
+  /**
+   * Watching only (an online spectator with no car of its own): the stick, the BRAKE pedal and DRIFT hide too, so only
+   * the spectate arrows, pause and the scoreboard button are left. Off restores the scheme's controls.
+   */
+  setWatchOnly(on: boolean): void {
+    if (on === this.watchOnly) return;
+    this.watchOnly = on;
+    this.zone.hidden = on;
+    this.stickEl.hidden = on;
+    if (on) this.releaseControl("stick");
+    this.applyOptions();
   }
 
   setResetVisible(v: boolean): void {
@@ -541,8 +575,8 @@ export class TouchControls {
     const separate = pedals && this.opts.pedalDrift === "button";
     this.root.classList.toggle("tc-pedals", pedals);
     this.root.classList.toggle("tc-pd-button", separate);
-    this.setControlHidden("pedal", !pedals);
-    this.setControlHidden("drift", pedals && !separate);
+    this.setControlHidden("pedal", !pedals || this.watchOnly);
+    this.setControlHidden("drift", (pedals && !separate) || this.watchOnly);
     const key = `${this.opts.scheme}/${this.opts.pedalDrift}`;
     if (key !== this.legendKey) {
       this.legendKey = key;
@@ -713,6 +747,9 @@ export class TouchControls {
     } else if (c === "scoreboard") {
       this.buzz();
       this.onScoreboard?.();
+    } else if (c === "specNext" || c === "specPrev") {
+      this.buzz();
+      this.onSpectate?.(c === "specNext" ? 1 : -1);
     } else this.buzz();
     this.refreshVisual();
   }

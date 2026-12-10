@@ -17,12 +17,14 @@ import { Image } from "@babylonjs/gui/2D/controls/image";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
+import { idleWarningText } from "../../race/idleWarning";
+import type { IdleWarning } from "../../race/idleWarning";
 import { formatTime } from "../menu/menuLogic";
 import { DamageDiagram } from "./DamageDiagram";
 import { ButtonPrompt, measureText } from "./ButtonPrompt";
 import { HUD_FONT } from "./hudFont";
 import { hudIcon, mountIcon } from "./iconCache";
-import { aimBackPrompt, promptFor, resetPrompt } from "./itemPrompt";
+import { aimBackPrompt, promptFor, resetPrompt, uiActionPrompt } from "./itemPrompt";
 import type { Mount, Prompt } from "./itemPrompt";
 import { Minimap } from "./Minimap";
 import { DamageNumbers } from "./DamageNumbers";
@@ -98,6 +100,10 @@ export interface HudState {
   lastLap: { index: number; time: number; completedAt: number; deltaToBest: number | null } | null;
   /** Player's finish time once phase is "finished", else null. */
   finishTime: number | null;
+  /** The own car's finish time once it has finished and is not spectating (others may still race): shows the FINISH
+   *  banner with `ownFinishPosition`. null / absent otherwise. */
+  ownFinishTime?: number | null;
+  ownFinishPosition?: number;
   /** Gate the player must cross next (minimap marker). */
   nextCheckpoint: number;
   /** A later gate was crossed while `nextCheckpoint` is still missing: "MISSED CHECKPOINT". */
@@ -113,6 +119,27 @@ export interface HudState {
   incoming: { side: "front" | "left" | "right" | "rear"; distance: number } | null;
   /** Live road hazards (oil, spikes, barriers, mines) for the minimap marks. */
   hazards: readonly HazardMark[];
+  /** Spectator mode is on (v19): the own car is done, the readouts are the watched car's; the item panel and the AIM
+   *  BACK strip hide (the session also clears the own-only warnings). Absent = false. */
+  spectating?: boolean;
+  /** The spectate banner, while a car other than the own one is watched; null / absent hides it. */
+  spectate?: SpectateBanner | null;
+  /** Online (v19): the idle warning, the client's estimate of the server retiring the own racer ("DRIVE OR YOU WILL BE
+   *  RETIRED IN 7"; stalled also shows the reset prompt row). Null / absent hides it. */
+  idleWarning?: IdleWarning | null;
+}
+
+/** "SPECTATING <name> · P3 · LAP 2/3", the next / previous prompts and "N STILL RACING". */
+export interface SpectateBanner {
+  name: string;
+  position: number;
+  /** The lap being driven (1-based, clamped to totalLaps). */
+  lap: number;
+  totalLaps: number;
+  /** Cars still racing other than the own one. */
+  stillRacing: number;
+  /** Why the own racer is spectating when the server retired it ("RETIRED: NO INPUT"); null / absent: no note. */
+  note?: string | null;
 }
 
 /** Static data for the minimap, given once at construction. Markers are read live every update. */
@@ -196,6 +223,22 @@ const TACH_RED = "#ff3b30";
 const TACH_RED_DIM = "rgba(255,59,48,0.28)";
 const SHIFT_FLASH_MS = 220;
 const PANEL_BG = "rgba(8, 12, 20, 0.55)";
+/** Spectate banner: width and top (1080p units; the touch layout adds the top safe-area inset). */
+const SPEC_W = 900;
+/** Touch: narrower, and below the radar minimap (top left) so a 4:3 tablet keeps both clear. */
+const SPEC_W_TOUCH = 640;
+const SPEC_TOP = 232;
+const SPEC_TOP_TOUCH = 380;
+/** Idle warning (online): desktop just above the stuck hint at the bottom centre (clear of the MISSILE warning above
+ *  it); touch where the spectate banner would be (the two never show together: the warning is only for a racing own
+ *  car), above the thumb zones. Font size and the widest the line may get (it shrinks to fit). */
+const IDLE_BOTTOM = 178;
+const IDLE_H = 56;
+const IDLE_FONT = 38;
+const IDLE_MAX_W = 1500;
+const IDLE_H_TOUCH = 68;
+const IDLE_FONT_TOUCH = 48;
+const IDLE_MAX_W_TOUCH = 1300;
 
 /** The "CHECKPOINT +split" flash stays up this long (sim seconds). */
 const CP_FLASH_SECONDS = 2;
@@ -312,6 +355,26 @@ export class Hud {
   private readonly lastHas: boolean[] = [false, false, false];
   private readonly stuckParts: { pre: TextBlock; prompt: ButtonPrompt; post: TextBlock; box: Rectangle };
   private lastStuckKey = "";
+  /** Spectator mode (v19): the banner (title line, PREV / NEXT prompts, "N STILL RACING") and whether the item panel
+   *  is hidden for it. */
+  private readonly spec: {
+    box: Rectangle;
+    title: TextBlock;
+    sub: TextBlock;
+    prevPrompt: ButtonPrompt;
+    prevText: TextBlock;
+    nextPrompt: ButtonPrompt;
+    nextText: TextBlock;
+  };
+  private spectatingShown = false;
+  /** The idle warning banner (online) and the text it shows ("" = hidden / re-lay). */
+  private readonly idleBox: Rectangle;
+  private readonly idleText: TextBlock;
+  private lastIdleText = "";
+  private specW = SPEC_W;
+  private lastSpecTitle = "";
+  private lastSpecSub = "";
+  private lastSpecCtx = "";
   /** Gatling heat bar in the roof slot (track, fill) and the overheat label. */
   private readonly heatTrack: Rectangle;
   private readonly heatFill: Rectangle;
@@ -976,6 +1039,59 @@ export class Hud {
     this.stuckBox.addControl(stuckPost);
     this.stuckParts = { pre: stuckPre, prompt: stuckPrompt, post: stuckPost, box: this.stuckBox };
 
+    // idle warning (online, v19): "DRIVE OR YOU WILL BE RETIRED IN 7" on a dark plate (also readable on snow); placed by
+    // setLayout, sized to the text by updateIdleWarning
+    this.idleBox = box(IDLE_MAX_W, IDLE_H, PANEL_BG);
+    this.idleBox.cornerRadius = 12;
+    this.idleBox.horizontalAlignment = C;
+    this.idleBox.verticalAlignment = BOT;
+    this.idleBox.top = `${-IDLE_BOTTOM}px`;
+    this.idleBox.isVisible = false;
+    adt.addControl(this.idleBox);
+    this.idleText = text("", IDLE_FONT, {
+      h: C,
+      v: Control.VERTICAL_ALIGNMENT_CENTER,
+      italic: true,
+      weight: "800",
+      color: "#ff6a4a",
+      width: "100%",
+      height: "100%",
+    });
+    this.idleBox.addControl(this.idleText);
+
+    // spectator banner (top centre, where the checkpoint split and the missed-gate / wrong-way warnings would be: the
+    // session clears those while spectating): "SPECTATING <name> · P3 · LAP 2/3", PREV / NEXT prompts, "N STILL RACING"
+    const specBox = box(SPEC_W, 104, PANEL_BG);
+    specBox.cornerRadius = 16;
+    specBox.horizontalAlignment = C;
+    specBox.verticalAlignment = TOP;
+    specBox.top = `${SPEC_TOP}px`;
+    specBox.isVisible = false;
+    adt.addControl(specBox);
+    const specTitle = text("", 40, { h: C, top: 6, italic: true, weight: "800", width: `${SPEC_W}px`, height: "52px" });
+    specBox.addControl(specTitle);
+    const specSub = text("", 26, { h: C, top: 62, color: DIM, weight: "700", width: "360px", height: "34px" });
+    specBox.addControl(specSub);
+    const specPrevPrompt = new ButtonPrompt("specPrevPrompt", 30);
+    specPrevPrompt.top = "62px";
+    specBox.addControl(specPrevPrompt);
+    const specPrevText = text("PREV", 24, { top: 64, weight: "800", width: "80px", height: "30px" });
+    specBox.addControl(specPrevText);
+    const specNextPrompt = new ButtonPrompt("specNextPrompt", 30);
+    specNextPrompt.top = "62px";
+    specBox.addControl(specNextPrompt);
+    const specNextText = text("NEXT", 24, { top: 64, weight: "800", width: "80px", height: "30px" });
+    specBox.addControl(specNextText);
+    this.spec = {
+      box: specBox,
+      title: specTitle,
+      sub: specSub,
+      prevPrompt: specPrevPrompt,
+      prevText: specPrevText,
+      nextPrompt: specNextPrompt,
+      nextText: specNextText,
+    };
+
     // boundary proximity: red edge glow (two nested borders)
     const glow = (thickness: number): Rectangle => {
       const r = new Rectangle();
@@ -1087,6 +1203,19 @@ export class Hud {
     this.damageNumbers.spawn(input);
   }
 
+  /**
+   * The camera subject moved to car `index` (RaceSession.setViewCar): the nametags skip it instead, the minimap centres
+   * on it and draws it as the arrow, and the per-subject flashes (shift light, hit flash) do not fire for the jump. The
+   * readouts follow by themselves (the session's HUD state is the view car's). The floating damage numbers stay the own
+   * car's (the session decides "taken" / "dealt" by the own racer).
+   */
+  setViewCar(index: number): void {
+    this.nametags?.setView(index);
+    this.minimap.setFocus(index);
+    this.lastShiftSeq = -1;
+    this.lastHealth = -1;
+  }
+
   /** The Tab scoreboard is open: the nametags and floating damage numbers hide (they would show through its translucent panel). */
   setScoreboardOpen(open: boolean): void {
     if (open === this.scoreboardOpen) return;
@@ -1122,15 +1251,104 @@ export class Hud {
     } else {
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, this.desktopPose[k]!);
     }
-    for (const c of this.hideInTouch) c.isVisible = !touch;
+    this.applyItemPanel();
+    this.specW = touch ? SPEC_W_TOUCH : SPEC_W;
+    this.spec.box.width = `${this.specW}px`;
+    this.spec.title.width = `${this.specW}px`;
+    this.spec.box.top = `${touch ? SPEC_TOP_TOUCH + this.safe.top : SPEC_TOP}px`;
+    this.lastSpecTitle = "";
+    this.lastSpecSub = "";
+    this.lastSpecCtx = "";
     if (touch) this.stuckBox.isVisible = false;
-    else {
-      // the item panel was not updated while hidden: redraw every slot and prompt
+    else this.lastStuckKey = "";
+    this.idleBox.verticalAlignment = touch ? Control.VERTICAL_ALIGNMENT_TOP : Control.VERTICAL_ALIGNMENT_BOTTOM;
+    this.idleBox.top = `${touch ? SPEC_TOP_TOUCH + this.safe.top : -IDLE_BOTTOM}px`;
+    this.idleBox.height = `${touch ? IDLE_H_TOUCH : IDLE_H}px`;
+    this.lastIdleText = ""; // re-measure for the layout's font size
+  }
+
+  /** The idle warning banner: shown while `s.idleWarning` is set; the text (and the plate's width) change only when the
+   *  count or the reason does, once a second. */
+  private updateIdleWarning(s: HudState): void {
+    const w = s.idleWarning ?? null;
+    if ((w !== null) !== this.idleBox.isVisible) this.idleBox.isVisible = w !== null;
+    if (!w) return;
+    const line = idleWarningText(w);
+    if (line === this.lastIdleText) return;
+    this.lastIdleText = line;
+    const touch = this.layoutMode === "touch";
+    const size = touch ? IDLE_FONT_TOUCH : IDLE_FONT;
+    const maxW = touch ? IDLE_MAX_W_TOUCH : IDLE_MAX_W;
+    const tw = measureText(line, `italic 800 ${size}px ${FONT}`);
+    const fit = Math.max(24, Math.min(size, Math.floor((size * (maxW - 48)) / Math.max(1, tw))));
+    this.idleText.fontSize = fit;
+    this.idleText.text = line;
+    this.idleBox.width = `${Math.min(maxW, Math.ceil((tw * fit) / size) + 48)}px`;
+  }
+
+  /** The item panel and the AIM BACK strip show in the desktop layout while not spectating; when they come back they
+   *  redraw every slot and prompt (they were not updated while hidden). */
+  private applyItemPanel(): void {
+    const shown = this.layoutMode === "desktop" && !this.spectatingShown;
+    for (const c of this.hideInTouch) c.isVisible = shown;
+    if (shown) {
       this.lastSlotNum.fill(NaN);
       this.lastCtxDevice = "";
-      this.lastStuckKey = "";
       this.lastAimRoofId = "\0";
     }
+  }
+
+  /** The spectate banner: title and count text on change, the prompts (keycap / pad glyph, none on touch) laid out when
+   *  the device or the layout changes. */
+  private updateSpectate(s: HudState): void {
+    const b = s.spectate ?? null;
+    const sp = this.spec;
+    if ((b !== null) !== sp.box.isVisible) sp.box.isVisible = b !== null;
+    if (!b) return;
+    const title = `SPECTATING  ${b.name.toUpperCase()}  ·  P${b.position}  ·  LAP ${b.lap}/${b.totalLaps}`;
+    if (title !== this.lastSpecTitle) {
+      this.lastSpecTitle = title;
+      sp.title.text = title;
+      // a long name shrinks the line to fit the banner (40 -> at least 24)
+      const w = measureText(title, `italic 800 40px ${FONT}`);
+      sp.title.fontSize = Math.max(24, Math.min(40, Math.floor((40 * (this.specW - 48)) / Math.max(1, w))));
+    }
+    const sub = b.note ? `${b.note}  ·  ${b.stillRacing} STILL RACING` : `${b.stillRacing} STILL RACING`;
+    if (sub !== this.lastSpecSub) {
+      this.lastSpecSub = sub;
+      sp.sub.text = sub;
+      // the note widens the line: it may use the middle of the banner between the PREV / NEXT prompts, shrinking to fit
+      const room = this.layoutMode === "desktop" ? this.specW - 340 : this.specW - 40;
+      const w = measureText(sub, `700 26px ${FONT}`);
+      sp.sub.width = `${room}px`;
+      sp.sub.fontSize = Math.max(16, Math.min(26, Math.floor((26 * (room - 8)) / Math.max(1, w))));
+    }
+    const ctx = `${s.inputDevice}|${s.padStyle}|${this.layoutMode}`;
+    if (ctx === this.lastSpecCtx) return;
+    this.lastSpecCtx = ctx;
+    const prev = uiActionPrompt("spectatePrev", s.inputDevice, s.padStyle);
+    const next = uiActionPrompt("spectateNext", s.inputDevice, s.padStyle);
+    // touch: the overlay's two arrow buttons are the controls, the banner only names the car
+    const prompts = prev !== null && next !== null && this.layoutMode === "desktop";
+    sp.prevPrompt.isVisible = prompts;
+    sp.prevText.isVisible = prompts;
+    sp.nextPrompt.isVisible = prompts;
+    sp.nextText.isVisible = prompts;
+    if (!prompts || !prev || !next) return;
+    const font = `800 24px ${FONT}`;
+    const gap = 10;
+    const margin = 24;
+    sp.prevPrompt.set(prev, false);
+    sp.prevPrompt.left = `${margin}px`;
+    const pw = Math.ceil(measureText("PREV", font)) + 4;
+    sp.prevText.width = `${pw}px`;
+    sp.prevText.left = `${margin + sp.prevPrompt.contentWidth + gap}px`;
+    sp.nextPrompt.set(next, false);
+    const nw = Math.ceil(measureText("NEXT", font)) + 4;
+    const nextPromptLeft = this.specW - margin - sp.nextPrompt.contentWidth;
+    sp.nextPrompt.left = `${nextPromptLeft}px`;
+    sp.nextText.width = `${nw}px`;
+    sp.nextText.left = `${nextPromptLeft - gap - nw}px`;
   }
 
   private readonly onResize = (): void => {
@@ -1202,7 +1420,14 @@ export class Hud {
     }
 
     this.updateGearbox(s);
-    if (this.layoutMode === "desktop") this.updateItems(s);
+    const spectating = !!s.spectating;
+    if (spectating !== this.spectatingShown) {
+      this.spectatingShown = spectating;
+      this.applyItemPanel();
+    }
+    if (this.layoutMode === "desktop" && !spectating) this.updateItems(s);
+    this.updateSpectate(s);
+    this.updateIdleWarning(s);
 
     // lap: show the lap being driven (completed + 1), clamped
     const lapStr = `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;
@@ -1515,7 +1740,9 @@ export class Hud {
       }
     }
 
-    const stuckShown = s.stuckHint && !s.wrecked && this.layoutMode === "desktop";
+    // the stuck hint, also under the "pass a checkpoint" warning (a reset is the way out of a wedge)
+    const stuckShown =
+      (s.stuckHint || s.idleWarning?.reason === "stalled") && !s.wrecked && this.layoutMode === "desktop";
     if (stuckShown !== this.stuckBox.isVisible) this.stuckBox.isVisible = stuckShown;
     if (stuckShown) this.layoutStuck(s);
 
@@ -1677,11 +1904,15 @@ export class Hud {
     }
 
     // finish banner
-    if (s.phase === "finished") {
-      const key = `${s.position}|${s.finishTime}`;
+    const ownDone = s.ownFinishTime !== null && s.ownFinishTime !== undefined;
+    if (s.phase === "finished" || ownDone) {
+      // the own car's place and time as soon as it crosses the line (others may still be racing), else the view car's
+      const pos = ownDone ? (s.ownFinishPosition ?? s.position) : s.position;
+      const time = ownDone ? s.ownFinishTime! : s.finishTime;
+      const key = `${pos}|${time}`;
       if (key !== this.lastFinishKey) {
         this.lastFinishKey = key;
-        this.finishSub.text = `${s.position}${ordinal(s.position)}   ${s.finishTime === null ? "" : formatTime(s.finishTime)}`;
+        this.finishSub.text = `${pos}${ordinal(pos)}   ${time === null ? "" : formatTime(time)}`;
       }
       this.finishBox.isVisible = true;
     } else if (this.finishBox.isVisible) {

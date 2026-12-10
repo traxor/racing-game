@@ -12,20 +12,21 @@ import { INTERP_DELAY_TICKS } from "../../src/net/replica";
 import type { ReplicaSource } from "../../src/net/replica";
 import { SNAPSHOT_EVERY } from "../../src/net/protocol";
 import { addItem } from "../../src/weapons/loadout";
+import { DEFAULT_CAR_CLASS } from "../../src/vehicle/CarClass";
 import type { NetRacer, NetSnapshot } from "../../src/net/protocol";
 
 export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer; args: string[] }): Promise<void> {
   const engine = new NullEngine();
   const map = getMap("test-oval")!;
   const specs = [
-    { name: "A", control: "external" as const },
-    { name: "B", control: "external" as const },
+    { name: "A", control: "external" as const, carClass: DEFAULT_CAR_CLASS },
+    { name: "B", control: "external" as const, carClass: DEFAULT_CAR_CLASS },
   ];
   const auth = await RaceSession.create({ engine, map, graphics: HEADLESS_GRAPHICS, headless: true, wasmBinary, racers: specs, dummies: false, laps: 2 });
-  const racers: NetRacer[] = specs.map((s, i) => ({ index: i, playerId: i, name: s.name, color: [0.2 + 0.2 * i, 0.1, 0.5] }));
+  const racers: NetRacer[] = specs.map((s, i) => ({ index: i, playerId: i, name: s.name, color: [0.2 + 0.2 * i, 0.1, 0.5], carClass: s.carClass }));
   const snaps: NetSnapshot[] = [];
   let serverTick = 0;
-  const source: ReplicaSource = { racers, myIndex: 0, mapId: map.id, laps: 2, serverTick: () => serverTick, snapshots: () => snaps };
+  const source: ReplicaSource = { racers, myIndex: 0, mapId: map.id, laps: 2, serverTick: () => serverTick, snapshots: () => snaps, interpDelayTicks: () => INTERP_DELAY_TICKS };
   const replica = await RaceSession.create({ engine, map, graphics: HEADLESS_GRAPHICS, headless: true, wasmBinary, replica: source });
 
   // spy particles so the explosion / pickup / trail paths run headless
@@ -40,7 +41,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer; args: 
   };
 
   auth.restartRace({ countdown: true });
-  const missileMeshes = () => replica.scene.meshes.filter((m) => m.name === "missileTube" && !m.isDisposed()).length;
+  const missileMeshes = () => replica.scene.meshes.filter((m) => m.name === "missileTube" && !m.isDisposed() && m.isEnabled()).length;
   const history: [number, number, number][][] = [];
   const lastSerial = [0, 0];
   let snapIndex = 0;
@@ -93,8 +94,10 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer; args: 
         racers: w.racers,
         race,
         pickups: w.pickups,
+        repairs: w.repairs,
         projectiles: w.projectiles,
         hazards: w.hazards,
+        holes: w.holes,
         events: w.events,
       });
       snapIndex++;

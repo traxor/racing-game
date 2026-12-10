@@ -249,8 +249,3 @@ export const CANAL_QUARTER: MapDefinition = {
   },
   scenery: [],
 };
-
-/** Lap distance where each named segment starts (docs, probes). */
-export const CANAL_QUARTER_SEGMENTS: Record<string, number> = Object.fromEntries(
-  NAMED.map(([n]) => [n, lap(segStart(n))]),
-);

@@ -381,6 +381,8 @@ export interface MapDefinition {
   name: string;
   /** One or two sentences for the menu card. */
   blurb: string;
+  /** Attribution the map's data needs, shown with the map in the menus (e.g. the OpenStreetMap credit for real-city maps). */
+  credit?: string;
   difficulty: "easy" | "medium" | "hard";
   /** Default lap count offered in the menu. */
   defaultLaps: number;

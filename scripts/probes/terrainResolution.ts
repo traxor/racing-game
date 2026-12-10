@@ -1,6 +1,8 @@
 // Compares heightAt (and terrain heights) of a map at its resolution vs another one.
 //   node scripts/run-ts.mjs scripts/probes/terrainResolution.ts <mapId> <altResolution>
-import { NullEngine, Scene } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Scene } from "@babylonjs/core/scene";
 import { initPhysics } from "../../src/core/Physics";
 import { getMap } from "../../src/maps";
 import { Track } from "../../src/track/Track";

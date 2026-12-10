@@ -57,6 +57,10 @@
 .build-label .build-label-debug { color: var(--accent); font-weight: 800; }
 .build-label { position: absolute; right: 1.2em; bottom: 0.9em; color: var(--ink-dim); font-size: 0.7em; opacity: 0.7; letter-spacing: 0.06em; }
 .credit-label { position: absolute; left: max(1.2em, env(safe-area-inset-left)); bottom: max(0.9em, env(safe-area-inset-bottom)); color: var(--ink-dim); font-size: 0.7em; opacity: 0.6; letter-spacing: 0.04em; pointer-events: none; user-select: none; }
+/* the footer's Credits link (the label itself lets clicks through to the backdrop) */
+.credits-link { pointer-events: auto; position: relative; appearance: none; font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0.2em 0.1em; cursor: pointer; text-decoration: underline; text-underline-offset: 0.2em; }
+@media (hover: hover) { .credits-link:hover { color: var(--ink); } }
+.credits-list { list-style: none; margin: 0 0 1.4em; padding: 0; display: flex; flex-direction: column; gap: 0.7em; color: var(--ink-dim); font-size: 0.95em; text-align: center; }
 
 /* big buttons */
 .main-nav, .stack { display: flex; flex-direction: column; gap: 0.7em; width: min(24em, 42vw); }
@@ -125,6 +129,7 @@
 .card-name { font-weight: 800; font-size: 1.1em; letter-spacing: 0.03em; }
 .card-blurb { color: var(--ink-dim); font-size: 0.85em; }
 .card-meta { font-size: 0.8em; color: var(--cyan); letter-spacing: 0.04em; }
+.card-credit { font-size: 0.7em; color: var(--ink-dim); letter-spacing: 0.02em; }
 
 /* badges */
 .badge { display: inline-block; padding: 0.15em 0.65em; border-radius: 99em; font-size: 0.7em; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; border: 1px solid currentColor; white-space: nowrap; }
@@ -141,8 +146,6 @@
 /* option rows */
 .options { border-top: 1px solid var(--line); padding-top: 0.6em; }
 .opt-row { display: flex; align-items: center; justify-content: space-between; gap: 1.5em; padding: 0.55em 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); min-height: 3em; }
-.opt-row--disabled { opacity: 0.55; }
-.opt-row--right { justify-content: flex-end; border: 0; padding-top: 0; }
 .opt-label { font-weight: 600; flex: 0 0 38%; }
 .opt-quirk { display: block; width: fit-content; margin: 0.15em 0; padding: 0.05em 0.5em; color: #ffb347; border: 1px solid rgba(255, 179, 71, 0.5); border-radius: 0.3em; font-weight: 600; font-size: 0.75em; cursor: help; }
 .opt-note { display: block; color: var(--ink-dim); font-weight: 400; font-size: 0.8em; }
@@ -185,13 +188,6 @@
 .controls th { text-align: left; font-size: 0.8em; color: var(--ink-dim); font-weight: 600; padding: 0.4em 0.6em; border-bottom: 1px solid var(--line); }
 .controls td { padding: 0.5em 0.6em; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
 kbd { font: 600 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); border-radius: 0.3em; padding: 0.15em 0.55em; }
-
-/* multiplayer tiles */
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(14em, 1fr)); gap: 1em; }
-.tile { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 0.5em; padding: 1.6em; font: inherit; color: var(--ink); text-align: left; background: rgba(8, 13, 22, 0.6); border: 1px dashed rgba(255, 255, 255, 0.2); border-radius: 0.5em; opacity: 0.6; }
-.tile .badge { margin: 0.4em 0 0; }
-.tile-title { font-size: 1.3em; font-weight: 800; }
-.tile-text { color: var(--ink-dim); }
 
 /* tutorial: the Single Player card and the completion screen */
 .tut-card { display: flex; align-items: center; justify-content: space-between; gap: 1em; flex-wrap: wrap; margin-bottom: 1.2em; padding: 0.8em 1em; border: 1px solid var(--line); border-left: 0.25em solid var(--accent); border-radius: 0.6em; background: rgba(255, 90, 43, 0.1); }
@@ -244,6 +240,17 @@ html[data-form-factor="phone"] .panel--tutdone .big-btn-sub { display: none; }
 html[data-form-factor="phone"] .standings .col-ko { display: none; }
 html[data-form-factor="phone"] .standings .ko-sup { display: inline; margin-left: 0.15em; font-size: 0.7em; color: var(--accent2); }
 
+/* Idle warning over the pause / settings menu (ui/hud/IdleWarningOverlay.ts, online): above the menu (z-index 10) */
+.idle-warning {
+  position: fixed; left: 50%; top: max(0.6em, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 11;
+  pointer-events: none; user-select: none; max-width: 94vw; padding: 0.35em 1em; border-radius: 0.5em; text-align: center;
+  background: rgba(8, 12, 20, 0.85); border: 1px solid rgba(255, 90, 60, 0.7); color: #ff6a4a;
+  font: italic 800 clamp(14px, 2vmin + 6px, 34px) / 1.2 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  box-shadow: 0 0.3em 1.4em rgba(0, 0, 0, 0.5); -webkit-font-smoothing: antialiased;
+}
+.idle-warning[hidden] { display: none; }
+.idle-warning--note { color: #eef3fb; border-color: rgba(255, 255, 255, 0.25); }
+
 /* Tab scoreboard (ui/hud/Scoreboard.ts): a DOM overlay over the race, sharing the results table's classes */
 .scoreboard {
   --ink: #eef3fb; --ink-dim: #93a2b8; --line: rgba(255, 255, 255, 0.1); --accent: #ff5a2b; --accent2: #ffb224; --ok: #5be28b;
@@ -290,6 +297,8 @@ html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
 .loading-label { margin-top: 0.9em; font-size: 0.8em; letter-spacing: 0.3em; text-transform: uppercase; color: var(--ink-dim); min-height: 1.35em; }
 .load-hint { margin-top: 2.2em; max-width: 34em; padding: 0 1.5em; text-align: center; font-size: 0.9em; color: var(--ink-dim); min-height: 2.7em; transition: opacity 0.25s; }
 .load-hint--out { opacity: 0; }
+.loading-status { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.load-cancel { margin-top: 1.6em; min-width: 8em; }
 
 /* small screens */
 @media (max-width: 900px), (max-height: 640px) {
@@ -304,9 +313,6 @@ html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
 @media (prefers-reduced-motion: reduce) { .load-fill, .load-hint { transition: none; } .big-btn { transition: none; } }
 
 /* multiplayer */
-.tile--active { opacity: 1; cursor: pointer; border-style: solid; border-color: var(--accent); background: linear-gradient(135deg, rgba(255, 90, 43, 0.22), rgba(8, 13, 22, 0.6)); }
-.tile--active:focus-visible { border-color: var(--accent2); }
-@media (hover: hover) { .tile--active:hover { border-color: var(--accent2); } }
 .text-input { font: inherit; color: var(--ink); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: 0.35em; padding: 0.5em 0.8em; width: min(14em, 100%); user-select: text; }
 .text-input--wide { width: min(24em, 100%); }
 .text-input:focus { border-color: var(--cyan); }
@@ -325,15 +331,12 @@ html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
 .step-out { min-width: 2.2em; text-align: center; font-weight: 800; }
 .player-dot { width: 0.9em; height: 0.9em; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.5); flex: none; }
 .player-car { margin-right: auto; color: var(--ink-dim); font-size: 0.85em; letter-spacing: 0.08em; text-transform: uppercase; }
-.lobby-garage { margin-bottom: 1.2em; }
-.garage--compact { display: block; }
-.garage--compact .garage-side { padding: 0.8em 1em; }
-.garage--compact .garage-cars { flex-direction: row; flex-wrap: wrap; }
-.garage--compact .garage-car { flex: 1 1 9em; }
-.garage--compact .garage-paint-label { margin-top: 0.8em; }
 .player .badge { margin: 0; }
 .badge--host { color: var(--accent2); }
 .badge--you { color: var(--cyan); }
+.player-host-ask { font-size: 0.8em; font-weight: 700; color: var(--accent2); white-space: nowrap; }
+.player .player-host-btn { margin: 0; padding: 0.2em 0.8em; font-size: 0.75em; letter-spacing: 0.08em; text-transform: uppercase; }
+html[data-touch="1"] .player .player-host-btn { min-height: 40px; min-width: 44px; padding-inline: 1em; }
 .cards--single { grid-template-columns: minmax(15em, 22em); }
 .card:disabled { cursor: default; }
 @media (hover: hover) { .card:disabled:hover { border-color: var(--line); } }
@@ -386,6 +389,44 @@ html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
   .garage-stage { display: none; }
 }
 
+/* online lobby showroom: the lobby panel left, the turntable car in the stage (the camera frames the car into it,
+   MenuUi.frameShowroom), class + paint picker and the stats right. Reuses the garage grid and panels. */
+.menu-root--backdrop.menu-root--showroom { background: linear-gradient(90deg, rgba(7, 11, 18, 0.55), rgba(7, 11, 18, 0) 38%, rgba(7, 11, 18, 0) 66%, rgba(7, 11, 18, 0.5)); }
+.screen--lobby { padding: 2.2em 2.5em 1.6em; }
+.garage--lobby { grid-template-columns: minmax(20em, 27em) minmax(8em, 1fr) minmax(16em, 20em); }
+.garage--lobby .garage-stage { align-self: stretch; }
+.lobby-main .cards { grid-template-columns: repeat(auto-fill, minmax(11em, 1fr)); gap: 0.7em; }
+.lobby-main .cards--single { grid-template-columns: minmax(11em, 18em); }
+.lobby-main .card-blurb { display: none; }
+.lobby-main .options { margin-bottom: 0; }
+.lobby-car .garage-cars { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5em; }
+.lobby-car .garage-car { padding: 0.5em 0.8em; justify-content: center; }
+.lobby-car .garage-car-role { display: none; } /* the tagline shows under the class name below */
+.lobby-car .garage-paint-label { margin-top: 1em; }
+.lobby-car-stats { margin-top: 1.1em; padding-top: 0.9em; border-top: 1px solid var(--line); }
+.lobby-car-stats .garage-title { font-size: 1.3em; }
+.lobby-car-stats .garage-role { margin-bottom: 0.7em; }
+.lobby-car-stats .garage-stats { gap: 0.6em; }
+/* label and number on one line, the bar under them: the panel fits a 720 px high window without scrolling */
+.lobby-car-stats .garage-stat { grid-template-columns: auto 1fr; column-gap: 0.6em; align-items: baseline; }
+.lobby-car-stats .garage-stat-label { grid-row: 1; grid-column: 1; }
+.lobby-car-stats .garage-stat-raw { grid-row: 1; grid-column: 2; text-align: right; font-size: 0.75em; }
+.lobby-car-stats .garage-bar { grid-row: 2; grid-column: 1 / span 2; }
+/* touch tablets: 44 px swatches take two rows, so the rest tightens to keep the stats in view */
+html[data-touch="1"] .lobby-car .garage-paint-label { margin-top: 0.7em; }
+html[data-touch="1"] .lobby-car-stats { margin-top: 0.8em; padding-top: 0.7em; }
+html[data-touch="1"] .lobby-car-stats .garage-role { margin-bottom: 0.5em; }
+html[data-touch="1"] .lobby-car-stats .garage-stats { gap: 0.4em; }
+@media (max-width: 1100px) {
+  .garage--lobby { grid-template-columns: minmax(17em, 23em) minmax(8em, 1fr) minmax(15em, 18em); gap: 1em; }
+}
+@media (max-width: 900px), (max-height: 640px) {
+  .screen--lobby { padding: 1.2em 1em 1em; }
+}
+@media (max-width: 700px) {
+  .garage--lobby { grid-template-columns: 1fr 1fr; }
+}
+
 
 /* ============================================================================================================
    Touch and small landscape screens (plan v10 WP3). Touch targets are 44 px, pressed states replace hover,
@@ -399,7 +440,7 @@ html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
 html[data-touch="1"] .big-btn:active { background: linear-gradient(90deg, rgba(255, 90, 43, 0.5), rgba(255, 178, 36, 0.12)); border-color: var(--accent2); transform: skewX(-6deg) scale(0.985); }
 html[data-touch="1"] .btn:active:not(:disabled) { background: rgba(255, 255, 255, 0.2); }
 html[data-touch="1"] .btn--primary:active:not(:disabled) { background: linear-gradient(95deg, #ff6c40, #ff8d33); }
-html[data-touch="1"] .card:active:not(:disabled), html[data-touch="1"] .garage-car:active, html[data-touch="1"] .tile--active:active { border-color: rgba(255, 255, 255, 0.5); }
+html[data-touch="1"] .card:active:not(:disabled), html[data-touch="1"] .garage-car:active { border-color: rgba(255, 255, 255, 0.5); }
 html[data-touch="1"] .seg-btn:active, html[data-touch="1"] .tab:active, html[data-touch="1"] .step-btn:active:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
 html[data-touch="1"] .seg-btn--on:active { background: linear-gradient(95deg, var(--accent), #ff7a1a); }
 
@@ -416,6 +457,7 @@ html[data-touch="1"] .garage-swatches { gap: 0.7em; }
 html[data-touch="1"] .text-input { min-height: 44px; font-size: max(16px, 1em); } /* 16 px: iOS does not zoom the page on focus */
 html[data-touch="1"] .switch { width: 3.4em; height: 2em; min-height: 32px; }
 html[data-touch="1"] .switch::after { content: ""; position: absolute; inset: -8px -4px; } /* hit area */
+html[data-touch="1"] .credits-link::after { content: ""; position: absolute; inset: -14px -10px; } /* hit area of the small footer link */
 html[data-touch="1"] .switch-knob { width: 1.4em; height: 1.4em; top: 50%; margin-top: -0.7em; }
 html[data-touch="1"] .switch--on .switch-knob { transform: translateX(1.5em); }
 html[data-touch="1"] .slider { height: 0.6em; margin: 1.1em 0; touch-action: pan-y; }
@@ -471,8 +513,6 @@ html[data-form-factor="phone"] .section-label { margin-bottom: 0.4em; }
 html[data-form-factor="phone"] .opt-label { flex-basis: 40%; }
 html[data-form-factor="phone"] .opt-row { gap: 1em; padding: 0.3em 0; }
 html[data-form-factor="phone"] .slider-wrap { width: min(18em, 55%); }
-html[data-form-factor="phone"] .tiles { grid-template-columns: 1fr 1fr; }
-html[data-form-factor="phone"] .tile { padding: 1em; }
 
 /* map cards: one swipeable row with snap points */
 html[data-form-factor="phone"] .cards { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; gap: 0.8em; margin: 0 0 0.8em;
@@ -499,16 +539,33 @@ html[data-form-factor="phone"] .garage-stat-raw { display: none; }
 html[data-form-factor="phone"] .screen--garage .screen-foot { position: absolute; left: 50%; bottom: max(0.5em, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 0; width: min(14em, 28vw); }
 html[data-form-factor="phone"] .screen--garage .start-btn { width: 100%; padding-inline: 0.6em; }
 html[data-form-factor="phone"] .screen--garage .start-btn .big-btn-label { font-size: 1em; }
-html[data-form-factor="phone"] .garage--compact .garage-cars { flex-direction: row; }
 
 /* lobby */
 html[data-form-factor="phone"] .player { padding: 0.35em 0.8em; }
+/* phone lobby: the car panel fits the short screen without scrolling (no section labels, one swatch row, label and
+   bar on one line per stat) */
+html[data-form-factor="phone"] .garage--lobby { grid-template-columns: minmax(15em, 1.25fr) minmax(7em, 1fr) minmax(13em, 1.1fr); gap: 0.6em; }
+html[data-form-factor="phone"] .lobby-main .cards > .card { flex-basis: min(11em, 40vw); }
+html[data-form-factor="phone"] .lobby-car > .section-label { display: none; }
+html[data-form-factor="phone"] .lobby-car .garage-cars { gap: 0.35em; }
+html[data-form-factor="phone"] .lobby-car .garage-car { padding: 0.3em 0.5em; }
+html[data-form-factor="phone"] .lobby-car .garage-swatches { gap: 0.25em; margin-top: 0.5em; flex-wrap: nowrap; justify-content: space-between; }
+html[data-form-factor="phone"] .lobby-car .garage-swatch { width: 36px; height: 36px; flex: none; }
+html[data-form-factor="phone"] .lobby-car-stats { margin-top: 0.5em; padding-top: 0.4em; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-title { font-size: 1.05em; display: inline; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-role { display: inline; margin: 0 0 0 0.6em; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-stats { gap: 0.3em; margin-top: 0.4em; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-stat { grid-template-columns: 6.5em 1fr; align-items: center; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-stat-label { font-size: 0.68em; letter-spacing: 0.08em; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-bar { grid-row: 1; grid-column: 2; }
 
 /* results: summary and buttons left, standings scroll right */
 html[data-form-factor="phone"] .panel--results { width: min(62em, 100%); max-height: 100%; overflow: hidden; display: grid; grid-template-columns: minmax(14em, 0.8fr) 1.4fr; grid-template-rows: auto 1fr auto; column-gap: 1.2em; }
 html[data-form-factor="phone"] .panel--results > .dialog-title { grid-column: 1; grid-row: 1; text-align: left; margin-bottom: 0.3em; }
 html[data-form-factor="phone"] .panel--results > .result-hero { grid-column: 1; grid-row: 2; flex-direction: column; align-items: flex-start; gap: 0.3em; align-self: start; margin-bottom: 0; }
 html[data-form-factor="phone"] .result-pos { font-size: 3em; }
+.result-pos.result-pos--name { font-size: 2.4em; max-width: 9em; overflow-wrap: anywhere; }
+html[data-form-factor="phone"] .result-pos.result-pos--name { font-size: 1.8em; }
 html[data-form-factor="phone"] .result-time-value { font-size: 1.5em; }
 html[data-form-factor="phone"] .panel--results > .results-tables { grid-column: 2; grid-row: 1 / span 3; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 html[data-form-factor="phone"] .panel--results > .row-actions { grid-column: 1; grid-row: 3; flex-direction: column; align-items: stretch; gap: 0.5em; }
@@ -523,6 +580,7 @@ html[data-form-factor="phone"] .panel--narrow .stack .big-btn-sub { display: non
 /* loading */
 html[data-form-factor="phone"] .loading-map { font-size: 1.6em; }
 html[data-form-factor="phone"] .load-hint { margin-top: 1em; font-size: 0.85em; }
+html[data-form-factor="phone"] .load-cancel { margin-top: 0.8em; }
 
 /* settings */
 html[data-form-factor="phone"] .tabs { margin-bottom: 0.6em; }

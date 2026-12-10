@@ -6,7 +6,7 @@
 // origin: north one block, right to the east, one block east, left to the north, two blocks north, right to the east,
 // two blocks east, a 180 degree sweeper (radius 180) round to the south, then three blocks west along the south street
 // back to the first corner. The whole loop is shifted so it is centred on the terrain square.
-import { buildRoad, closureError, roadLength } from "./roadDsl";
+import { buildRoad, roadLength } from "./roadDsl";
 import type { RoadSegment, RoadSpec } from "./roadDsl";
 import type { MapDefinition, TrackPlacement } from "./types";
 
@@ -53,8 +53,6 @@ const SPEC: RoadSpec = {
 /** Lap distance (from the start line) of DSL arc length s. */
 const lap = (s: number): number => (((s - START_S) % LENGTH) + LENGTH) % LENGTH;
 const at = (s: number, lateral = 0): TrackPlacement => ({ distance: lap(s), lateral });
-
-export const CITY_TEST_CLOSURE = closureError(SPEC);
 
 const WORLD = (x: number, z: number): [number, number] => [x + SHIFT.x, z + SHIFT.z];
 

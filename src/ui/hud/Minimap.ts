@@ -110,6 +110,8 @@ export class Minimap extends Rectangle {
   private readonly pivotX: number;
   private readonly pivotY: number;
   private focusIdx = 0;
+  /** The car drawn as the arrow (the camera subject; -1 = none): the `isPlayer` car until setFocus moves it. */
+  private arrowIdx = -1;
   private focusX = 0;
   private focusZ = 0;
   private focusH = 0;
@@ -195,6 +197,7 @@ export class Minimap extends Rectangle {
     this.carWz = opts.cars.map((c) => c.car.position.z);
     this.carHeading = opts.cars.map((c) => c.car.heading);
     const pi = opts.cars.findIndex((c) => c.isPlayer);
+    this.arrowIdx = pi;
     this.focusIdx = Math.max(pi, 0);
     this.focusX = this.carWx[this.focusIdx] ?? 0;
     this.focusZ = this.carWz[this.focusIdx] ?? 0;
@@ -285,6 +288,17 @@ export class Minimap extends Rectangle {
     this.lastRedraw = -1e9;
   }
 
+  /** The camera subject moved to car `index` (spectating): the arrow and the radar centre follow it. */
+  setFocus(index: number): void {
+    if (index < 0 || index >= this.opts.cars.length || (index === this.arrowIdx && index === this.focusIdx)) return;
+    this.arrowIdx = index;
+    this.focusIdx = index;
+    const car = this.opts.cars[index]!.car;
+    this.carHeading[index] = car.heading;
+    this.pending = true;
+    this.lastRedraw = -1e9;
+  }
+
   get mode(): MinimapMode {
     return this.rotating ? "rotating" : "fixed";
   }
@@ -334,7 +348,7 @@ export class Minimap extends Rectangle {
       const wz = car.position.z;
       const moved = Math.hypot(wx - this.carWx[i]!, wz - this.carWz[i]!) >= epsM;
       // the player arrow also redraws when it turns by about half a pixel at arrow radius (the radar rotates: finer)
-      const turned = (cars[i]!.isPlayer || (rot && i === this.focusIdx)) && Math.abs(car.heading - this.carHeading[i]!) >= (rot ? 0.008 : 0.04);
+      const turned = (i === this.arrowIdx || (rot && i === this.focusIdx)) && Math.abs(car.heading - this.carHeading[i]!) >= (rot ? 0.008 : 0.04);
       if (moved) {
         this.carWx[i] = wx;
         this.carWz[i] = wz;
@@ -583,7 +597,7 @@ export class Minimap extends Rectangle {
 
     // other cars: dots with a dark outline, chevrons on the rim when out of range
     for (let i = 0; i < cars.length; i++) {
-      if (cars[i]!.isPlayer || i === this.focusIdx) continue;
+      if (i === this.arrowIdx || i === this.focusIdx) continue;
       const cp = cars[i]!.car.position;
       worldToRadar(cp.x - this.focusX, cp.z - this.focusZ, h, kR, px, py, rp);
       const clamped = clampToRim(rp.x, rp.y, px, py, half, half, markR - 2, this.rp2);
@@ -705,7 +719,7 @@ export class Minimap extends Rectangle {
     const cars = this.opts.cars;
     let player = -1;
     for (let i = 0; i < cars.length; i++) {
-      if (cars[i]!.isPlayer) {
+      if (i === this.arrowIdx) {
         player = i;
         continue;
       }

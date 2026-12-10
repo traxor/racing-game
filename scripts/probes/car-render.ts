@@ -1,7 +1,14 @@
 // Software renderer for the procedural car (no GPU): writes PNG views of the model, for judging shapes headless.
 //   node scripts/run-ts.mjs scripts/probes/car-render.ts <outDir> [views: front34,rear34,side,front,rear,top,under,wheel] [class id | all]
-import { Color3, NullEngine, Scene, TransformNode, Vector3, Matrix, VertexBuffer } from "@babylonjs/core";
-import type { Mesh, PBRMaterial } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Scene } from "@babylonjs/core/scene";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { Vector3, Matrix } from "@babylonjs/core/Maths/math.vector";
+import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { buildCarModel } from "../../src/vehicle/CarModel";

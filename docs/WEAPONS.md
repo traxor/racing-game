@@ -248,7 +248,7 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
      | Mid-pack (4th/5th) | 48.0% | 52.0% |
      | Last (8th) | 41.0% | 59.0% |
 
-   - **Oil matters now:** radius 3.5 m (7 m across), `gripMul` 0.1, plus a per-wheel residual (`OilyTyres` in
+   - **Oil matters now:** radius 3.5 m (7 m across), `gripMul` 0.1 (superseded: split by axle, `gripMulFront` 0.35 / `gripMulRear` 0.06, see below), plus a per-wheel residual (`OilyTyres` in
      `race/GroundHazards.ts`, pure state: a wheel that was in the slick keeps `1 - (1 - gripMul) * level` of its grip, the level
      falls linearly to 0 over `residualS` = 1.2 s after leaving it, `clearOily` on a respawn). Measured at 30 m/s on the oval:
      a one-sided straight pass turns the car by 0.163 to 0.172 rad with no input (was 0.015 with the first slick); all four

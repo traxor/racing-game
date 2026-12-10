@@ -53,7 +53,8 @@ interface Slot {
 export class Nametags {
   private readonly slots: Slot[] = [];
   private readonly cars: readonly TagCar[];
-  private readonly view: number;
+  /** The car index that never gets a tag (the camera subject); setView moves it. */
+  private view: number;
   private readonly live: Slot[] = [];
   private readonly info: TagRaceInfo;
   private readonly adt: AdvancedDynamicTexture;
@@ -121,6 +122,12 @@ export class Nametags {
       adt.addControl(box);
       this.slots.push({ box, text, line, car: -1, key: "", color: "" });
     }
+  }
+
+  /** The camera subject moved to car `index` (spectating): it loses its tag, the previous one can get one. */
+  setView(index: number): void {
+    if (index === this.view || index < 0 || index >= this.cars.length) return;
+    this.view = index;
   }
 
   /** Font scale of the layout (the touch layout is a little smaller). */

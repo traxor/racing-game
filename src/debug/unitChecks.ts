@@ -82,6 +82,10 @@ import { landmarkSuites } from "./unitChecksLandmarks";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
+import { lobbySuites } from "./unitChecksLobby";
+import { activitySuites } from "./unitChecksActivity";
+import { idleWarningSuites } from "./unitChecksIdleWarning";
+import { spectateSuites } from "./unitChecksSpectate";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -240,6 +244,18 @@ function appStateMachine(r: UnitRecorder): void {
   const spRes = results(setup);
   r.same("backToLobby: single player results stay", btl(spRes), spRes);
   r.eq("backToLobby outside results is a no-op (race)", btl(race(online)).kind, "race");
+  // a spectator (a late joiner watching, setup.spectator) leaves for the lobby from watching too
+  const watch: RaceSetup = { ...online, spectator: true };
+  r.eq(
+    "backToLobby: a spectator's loading / race / pause menu -> lobby",
+    [{ kind: "loading", setup: watch } as AppState, race(watch), paused(watch)].map((st) => btl(st).kind),
+    ["lobby", "lobby", "lobby"],
+  );
+  r.eq("backToLobby: a spectator's results -> lobby", btl(results(watch)).kind, "lobby");
+  r.eq("finish while watching -> results", kind(transition(race(watch), fin)), "results");
+  const wr = race(watch);
+  r.same("lobbyUpdate (phase race) leaves a spectator watching", lu(wr, "race"), wr);
+  r.eq("lobbyUpdate (phase lobby) pulls a spectator of an aborted race back", lu(race(watch)).kind, "lobby");
 
   const le = transition(lobbyState, { type: "lobbyError", message: "not host" });
   r.ok("lobbyError sets the error on the lobby", le.kind === "lobby" && le.error === "not host");
@@ -972,7 +988,11 @@ export function unitSuites(): UnitSuite[] {
   return [
     { name: "unit: app state machine", run: appStateMachine },
     ...serverSuites(),
+    ...lobbySuites(),
+    ...activitySuites(),
+    ...idleWarningSuites(),
     ...scoreboardSuites(),
+    ...spectateSuites(),
     ...tutorialSuites(),
     ...tutorialTextSuites(),
     ...tutorialAppSuites(),

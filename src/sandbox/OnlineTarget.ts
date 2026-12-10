@@ -46,6 +46,9 @@ export class OnlineTarget implements ScenarioTarget {
       ...(def.gridSeed === undefined ? {} : { gridSeed: def.gridSeed }),
       log: env.verbose ? (m) => console.log(`    [server] ${m}`) : () => {},
     });
+    // scenarios park "idle" clients on purpose (targets, observers): the activity rule would retire them after 20 s and
+    // end the race early (netsim's idleRetire / allIdle cases test the rule itself)
+    server.game.idleRetire = null;
     const bots: BotClient[] = [];
     try {
       const url = `ws://127.0.0.1:${server.port}`;

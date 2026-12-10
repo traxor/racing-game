@@ -1,6 +1,8 @@
 // Track create -> dispose -> create leaves nothing behind (meshes, materials, nodes, physics bodies/shapes).
 //   node scripts/run-ts.mjs scripts/probes/track-lifecycle.ts
-import { NullEngine, Scene } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Scene } from "@babylonjs/core/scene";
 import { initPhysics, stepPhysics } from "../../src/core/Physics";
 import { MAPS } from "../../src/maps";
 import { Track } from "../../src/track/Track";

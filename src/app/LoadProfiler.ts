@@ -17,8 +17,6 @@ export const LOAD_PHASES = [
   { id: "warmup", label: "Compiling shaders", weight: 19 },
 ] as const;
 
-export type LoadPhaseId = (typeof LOAD_PHASES)[number]["id"];
-
 const TOTAL_WEIGHT = LOAD_PHASES.reduce((s, p) => s + p.weight, 0);
 
 /** Progress 0..1 while `phase` is running and `within` (0..1) of it is done; unknown phases give 0. Pure. */

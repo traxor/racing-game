@@ -5,7 +5,7 @@
 //   10 warnings, 9 big explosions / wrecks, 8 weapons + UI feedback, 6-7 impacts, 4-5 car sounds, 2-3 loops, 1 ambience.
 // `spatial`: when `opts.position` is given the cue plays through a PannerNode (inverse distance, `ref` .. `max` metres) with a
 // distance lowpass; without a position (own car, UI) it plays flat. `gain` is the cue's mix level at full scale.
-import { BED_SECONDS, alpineBed, birdChatter, birdCoo, birdTrill, birdTweet, birdWhistle, canyonBed, cityDayBed, cityNightBed, distantHorn, emitterCanal, emitterFountain, emitterIce, emitterLake, emitterNeon, forestBed, gull, hawkCry, iceBoom, iceCreak, ravenCall, siren, snowSlide, testBed } from "../ambience/recipes";
+import { alpineBed, birdChatter, birdCoo, birdTrill, birdTweet, birdWhistle, canyonBed, cityDayBed, cityNightBed, distantHorn, emitterCanal, emitterFountain, emitterIce, emitterLake, emitterNeon, forestBed, gull, hawkCry, iceBoom, iceCreak, ravenCall, siren, snowSlide, testBed } from "../ambience/recipes";
 import * as car from "./recipes/car";
 import * as exp from "./recipes/explosions";
 import * as ice from "./recipes/ice";
@@ -204,7 +204,6 @@ const defs = {
 export type SfxCueId = keyof typeof defs;
 export const CUES: Record<SfxCueId, CueDef> = defs;
 export const SFX_CUE_IDS = Object.keys(defs) as SfxCueId[];
-export const BED_LENGTH_S = BED_SECONDS;
 
 /** Deterministic seed for a cue variant (FNV-1a of the id, plus the variant). */
 export function cueSeed(id: string, variant: number): number {

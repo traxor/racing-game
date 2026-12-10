@@ -15,11 +15,6 @@ export function noteGpuLost(msg: string): void {
 export const gpuErrorCount = (): number => errors;
 export const gpuDeviceLost = (): boolean => lost;
 export const gpuErrorMessages = (): readonly string[] => messages;
-export function resetGpuErrors(): void {
-  errors = 0;
-  lost = false;
-  messages.length = 0;
-}
 
 /** Debug (?gpufault=white): PostProcessing blows the exposure up while FSR is active, a real broken frame. */
 export function setDebugFault(f: "white" | null): void {

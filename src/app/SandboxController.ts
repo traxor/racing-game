@@ -169,7 +169,6 @@ export class SandboxController {
   /** The session's chase camera (RaceSession.chaseCamera). The post-processing chain (SSAO, bloom, ...) is bound to its
    *  camera, so another Babylon camera would render without it, or not at all: follow and free mode drive this one. */
   private readonly chase: CarCamera | null;
-  private readonly chaseTarget: Car | undefined;
   private readonly keys = new Set<string>();
   private freeSpeed = 20;
   private dragging = false;
@@ -189,7 +188,6 @@ export class SandboxController {
     this.offline = o.offlineTarget ?? null;
     this.builtKey = sessionKey(this.def);
     this.chase = o.session.chaseCamera;
-    this.chaseTarget = this.chase?.target;
     this.selected = Math.max(
       0,
       this.def.racers.findIndex((r) => r.driver === "viewer"),
@@ -445,6 +443,12 @@ export class SandboxController {
     this.selected = car;
     if (this.camera === "follow") this.setCamera("follow");
     this.emit();
+  }
+
+  /** What "chase" mode follows: the session's view car (the camera subject; RaceSession.setViewCar can move it). Follow
+   *  mode points the camera at another car without changing it. */
+  private get chaseTarget(): Car | undefined {
+    return this.session.viewCar ?? undefined;
   }
 
   private carAt(i: number) {

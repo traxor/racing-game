@@ -2025,8 +2025,6 @@ Object.assign(scenarios, {
   pinewoodGridSeeded: { map: PINE, racers: EXT8_BULWARK, gridSeed: GRID_SEED, run: gridSeeded() },
 });
 
-export const SCENARIO_NAMES = Object.keys(scenarios);
-
 /** Runs all scenarios (or those whose name contains `filter`). Leaves the game reset. */
 const matches = (name: string, filter?: string): boolean =>
   !filter || name.toLowerCase().includes(filter.toLowerCase());

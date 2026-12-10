@@ -14,6 +14,10 @@ export const BOGUS_WINDOW_MS = 10_000;
  *  arrive after its ping was dropped as stale). */
 export const BOGUS_LIMIT = 3;
 
+/** A client that has answered no `sping` for this long is dropped like any other disconnect (its racer retires):
+ *  a dead or frozen connection must not hold a race open. Far above a hidden tab's or a stalled link's few seconds. */
+export const PING_TIMEOUT_MS = 20_000;
+
 /** Latency codes in the snapshot's `lat` list (any value >= 0 is a measured round trip in ms). */
 export const LAT_BOT = -1;
 export const LAT_LEFT = -2;
@@ -23,6 +27,8 @@ export class PingTracker {
   private readonly outstanding: number[] = [];
   private readonly filter = new RttFilter();
   private lastSampleAt = Number.NEGATIVE_INFINITY;
+  /** When the client last answered a ping (or, before its first answer, when the first ping went out); null before any ping. */
+  private lastHeardAt: number | null = null;
   private bogus: number[] = [];
 
   /** Number of pings waiting for an echo. */
@@ -32,6 +38,7 @@ export class PingTracker {
 
   /** The `t` of the next `sping` to send at server time `now`, or null when too many are in flight. */
   issue(now: number): number | null {
+    this.lastHeardAt ??= now;
     while (this.outstanding.length > 0 && now - this.outstanding[0]! >= PING_STALE_MS) this.outstanding.shift();
     if (this.outstanding.length >= MAX_PINGS_IN_FLIGHT) return null;
     if (this.outstanding.includes(now)) return null;
@@ -51,7 +58,13 @@ export class PingTracker {
     const rtt = Math.max(0, now - t);
     this.filter.add(rtt, now);
     this.lastSampleAt = now;
+    this.lastHeardAt = now;
     return rtt;
+  }
+
+  /** Whether the client has answered no ping for `limitMs` at `now` (counted from the first ping; false before it). */
+  timedOut(now: number, limitMs: number): boolean {
+    return this.lastHeardAt !== null && now - this.lastHeardAt >= limitMs;
   }
 
   /** Whether the unknown echoes so far are enough to count a violation (call right after `accept` returned null). */

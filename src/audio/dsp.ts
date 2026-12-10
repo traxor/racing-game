@@ -144,22 +144,6 @@ export class DelayLine {
   }
 }
 
-/** Attack / decay envelope value at time t (s): linear attack, exponential decay with time constant `decay`. */
-export function adEnv(t: number, attack: number, decay: number): number {
-  if (t < 0) return 0;
-  if (t < attack) return t / Math.max(1e-6, attack);
-  return Math.exp(-(t - attack) / Math.max(1e-6, decay));
-}
-
-/** ADSR value at time t for a note held `hold` seconds (release starts at `hold`). */
-export function adsr(t: number, a: number, d: number, s: number, r: number, hold: number): number {
-  const at = (tt: number): number => (tt < a ? tt / Math.max(1e-6, a) : tt < a + d ? 1 - (1 - s) * ((tt - a) / Math.max(1e-6, d)) : s);
-  if (t < 0) return 0;
-  if (t < hold) return at(t);
-  const v = at(hold);
-  return v * Math.exp(-(t - hold) / Math.max(1e-6, r / 4));
-}
-
 /** Soft clipper (tanh-like, cheap). */
 export function softClip(x: number): number {
   if (x > 3) return 1;
@@ -221,12 +205,6 @@ export function levels(buf: Float32Array): { rms: number; peak: number; finite: 
     p = Math.max(p, Math.abs(v));
   }
   return { rms: Math.sqrt(s / Math.max(1, buf.length)), peak: p, finite };
-}
-
-/** Mixes `src` into `dst` at `offset` samples with `gain` (clipped to dst's length). */
-export function mixInto(dst: Float32Array, src: Float32Array, offset = 0, gain = 1): void {
-  const n = Math.min(src.length, dst.length - offset);
-  for (let i = Math.max(0, -offset); i < n; i++) dst[offset + i]! += src[i]! * gain;
 }
 
 /** Browser: wraps mono or stereo channel data in an AudioBuffer. */

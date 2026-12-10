@@ -10,8 +10,6 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
 
-export const SCENARIO_FORMAT_VERSION = 1;
-
 /** A one-way network link of an online client (applied to both directions, TCP semantics: in order). */
 export interface LinkSpec {
   /** One-way base delay, ms. */

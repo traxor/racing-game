@@ -105,8 +105,8 @@ export interface GameContext {
   readonly track: TrackLayout;
   /** All cars: player first, then dummies. */
   readonly cars: readonly Car[];
-  /** The car the camera/HUD follow (the local racer), or null (headless server session). Presentation only:
-   *  gameplay code must not depend on it. */
+  /** The car the camera/HUD follow (the local racer unless RaceSession.setViewCar moved it to another racer), or null
+   *  (headless). Presentation only: gameplay code must not depend on it. */
   readonly viewCar: Car | null;
   /** null in headless mode. Always call as ctx.particles?.x(). */
   readonly particles: Particles | null;
@@ -385,4 +385,18 @@ export interface DebugApi {
   reset(opts?: ResetOptions): void;
   /** The result RaceSession.onFinished delivered for the current race (since the last reset), or null. */
   raceResult(): RaceResult | null;
+  /** Points the camera subject (camera, listener, probe, headlights, HUD subject, nametags, minimap) at racer `racer`,
+   *  or back at the own car with null (RaceSession.setViewCar; presentation only, nothing is built). False for an index
+   *  that is not a racer. */
+  setViewCar(racer: number | null): boolean;
+  /** Racer index of the own car and of the view car (-1 = none: headless before setViewCar). */
+  viewCars(): { own: number; view: number };
+  /** Spectator mode (RaceSession.setSpectate): true starts it now (if another car is racing, even while the own car
+   *  races), "auto" starts it once the own racer finishes / retires (the online default), false ends it and keeps it off
+   *  (the offline default). Returns whether spectator mode is on. */
+  spectate(on: boolean | "auto"): boolean;
+  /** Next (1) / previous (-1) spectated car, as the spectate keys do; false when not spectating or inside the cooldown. */
+  spectateCycle(dir: 1 | -1): boolean;
+  /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
+  spectateState(): { active: boolean; target: number | null; candidates: number[] };
 }

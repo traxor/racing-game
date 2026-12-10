@@ -7,13 +7,14 @@ import { mulberry32 } from "../core/rng";
 import { buildBotRacers } from "../race/botField";
 import { pickDriverName } from "../race/drivers";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
-import { DEFAULT_MAP_ID, getMap, isDevMap } from "../maps";
+import { DEFAULT_MAP_ID, MAPS, getMap, isDevMap } from "../maps";
 import {
   MAX_PLAYERS,
   MAX_VIOLATIONS,
   MIN_PLAYERS_TO_START,
   PROTOCOL_VERSION,
   SNAPSHOT_EVERY,
+  SPECTATE_REQUESTS_PER_SECOND,
   TICK_RATE,
   encode,
 } from "../net/protocol";
@@ -24,7 +25,8 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { BotClient } from "../net/testing/BotClient";
 import { linkOptsFrom } from "../net/testing/LatentSocket";
 import type { DebugCommand, NetProbe, ScenarioProbe, ServerProbe } from "../sandbox/scenario";
-import { LAT_LEFT, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
+import type { IdleRetireLimits } from "../race/activity";
+import { LAT_LEFT, PING_TIMEOUT_MS, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
 import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
 import type { ServerRacePlayer } from "./ServerRace";
 import { parseClientMessage } from "./validate";
@@ -36,11 +38,20 @@ const MAX_CAR_CHANGES_PER_SECOND = 5;
 /** setBots messages accepted per second and player (spam guard: each change is broadcast to the whole room). */
 const MAX_BOT_CHANGES_PER_SECOND = 5;
 
+/** giveHost messages accepted per second and player (spam guard: two players could pass the role back and forth). */
+const MAX_HOST_GIVES_PER_SECOND = 2;
+
 /** A lobby broadcast follows when a client's latency moved this much (ms) since the last one. */
 const LOBBY_PING_STEP_MS = 40;
 
 /** A connection that never says hello is dropped after this long. */
 const HELLO_TIMEOUT_MS = 10_000;
+
+/** Maps the lobby may pick: the menu maps, plus the dev maps on a server that allows them; never the tutorial map
+ *  (validate.ts only checks that the id exists). */
+export function lobbyMapAllowed(mapId: string, devMaps: boolean): boolean {
+  return MAPS.some((m) => m.id === mapId) || (devMaps && isDevMap(mapId));
+}
 
 /** A server-side AI bot seat: no socket, driven by the race session. Lives in the lobby between races. */
 interface BotSeat {
@@ -62,6 +73,8 @@ interface Client {
   carChangeTimes: number[];
   /** performance.now() of recent setBots messages (spam guard). */
   botChangeTimes: number[];
+  /** performance.now() of recent giveHost messages (spam guard). */
+  hostGiveTimes: number[];
   violations: number;
   /** Server-measured latency (sping / spong). */
   pings: PingTracker;
@@ -69,6 +82,10 @@ interface Client {
   lobbyRtt: number | null;
   /** Racing in the current race. */
   inRace: boolean;
+  /** Watching the running race as a spectator (a late joiner; protocol `spectate`). Never also `inRace` during it. */
+  spectating: boolean;
+  /** performance.now() of recent spectate messages (spam guard). */
+  spectateTimes: number[];
   closed: boolean;
   /** A server-spawned debug bot (never the host while a human is around). */
   isBot: boolean;
@@ -97,6 +114,12 @@ export interface GameServerOptions {
   trust?: (remoteAddress: string | undefined) => boolean;
   /** The URL server-spawned debug bots connect to (this server's own listener). */
   botUrl?: () => string;
+  /** A client that answers no ping for this long is dropped (default PING_TIMEOUT_MS). Also settable on the instance
+   *  (`pingTimeoutMs`) for tests. */
+  pingTimeoutMs?: number;
+  /** The activity rule's limits for the races (an idle or stalled human is retired, DNF): default TUNING.race.idle via
+   *  ServerRace, null = off. Also settable on the instance (`idleRetire`) for tests. */
+  idleRetire?: IdleRetireLimits | null;
 }
 
 /** True for 127.0.0.0/8, ::1 and IPv4-mapped loopback. (Behind a reverse proxy every peer looks like loopback: never
@@ -137,8 +160,16 @@ export class GameServer {
   private botSeed = Math.floor(Math.random() * 0x100000000);
 
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  /** Ping timeout in ms (GameServerOptions.pingTimeoutMs; netsim lowers it on a running server). */
+  pingTimeoutMs: number;
+  /** Activity rule limits of the next race; undefined = TUNING.race.idle, null = off (netsim shortens or disables it). */
+  idleRetire: IdleRetireLimits | null | undefined;
+  /** Clients dropped for answering no ping (tests). */
+  pingTimeoutCount = 0;
 
   constructor(private readonly opts: GameServerOptions) {
+    this.pingTimeoutMs = opts.pingTimeoutMs ?? PING_TIMEOUT_MS;
+    this.idleRetire = opts.idleRetire;
     this.pingTimer = setInterval(() => this.pingTick(), SPING_INTERVAL_MS);
     this.pingTimer.unref();
   }
@@ -150,6 +181,16 @@ export class GameServer {
     let lobbyChanged = false;
     for (const c of [...this.clients]) {
       if (c.id === null || c.closed || c.dropping) continue;
+      if (c.pings.timedOut(now, this.pingTimeoutMs)) {
+        // a dead or frozen connection: dropped through the normal close path (its racer retires, DNF)
+        this.pingTimeoutCount++;
+        this.droppedIds.add(c.id);
+        this.log(`#${c.id} ${c.name} answered no ping for ${Math.round(this.pingTimeoutMs / 1000)} s, dropped`);
+        this.error(c, "kicked", `no answer from your connection for ${Math.round(this.pingTimeoutMs / 1000)} s`);
+        c.dropping = true;
+        this.drop(c, 1001);
+        continue;
+      }
       const t = c.pings.issue(now);
       if (t !== null) this.send(c, { type: "sping", t });
       const rtt = c.pings.rtt(now);
@@ -188,10 +229,13 @@ export class GameServer {
       color: [...DEFAULT_CAR_COLOR],
       carChangeTimes: [],
       botChangeTimes: [],
+      hostGiveTimes: [],
       violations: 0,
       pings: new PingTracker(),
       lobbyRtt: null,
       inRace: false,
+      spectating: false,
+      spectateTimes: [],
       closed: false,
       isBot: false,
       dropping: false,
@@ -316,6 +360,10 @@ export class GameServer {
         return this.onCar(c, msg.carClass, msg.color);
       case "setBots":
         return this.onSetBots(c, msg.count, msg.difficulty);
+      case "giveHost":
+        return this.onGiveHost(c, msg.playerId);
+      case "spectate":
+        return this.onSpectate(c, msg.on);
       case "lobby":
       case "start":
         if (c.id !== this.hostId) {
@@ -324,8 +372,9 @@ export class GameServer {
         }
         if (this.phase === "race") return this.error(c, "raceRunning", "a race is running");
         if (msg.type === "lobby") {
-          if (!(this.opts.devMaps ?? this.opts.debug) && isDevMap(msg.mapId)) {
-            return this.error(c, "badMessage", "that map is only available on a debug server");
+          if (!lobbyMapAllowed(msg.mapId, this.opts.devMaps ?? this.opts.debug ?? false)) {
+            const why = isDevMap(msg.mapId) ? "only available on a debug server" : "not available online";
+            return this.error(c, "badMessage", `that map is ${why}`);
           }
           this.mapId = msg.mapId;
           this.laps = msg.laps;
@@ -380,6 +429,67 @@ export class GameServer {
       this.log(`#${c.id} set ${want} bots (${difficulty})`);
       this.broadcastLobby();
     }
+  }
+
+  /**
+   * Host only, lobby phase only: hands the host role to another connected human (never a bot seat or a debug bot).
+   * Only `hostId` changes: map, laps and the bot seats stay as they are. A target that is gone (it may have left just
+   * before) is answered with badMessage but is no violation; a non-host sender is, as for the other host messages.
+   */
+  private onGiveHost(c: Client, playerId: PlayerId): void {
+    if (c.id !== this.hostId) {
+      this.error(c, "notHost", "only the host can do that");
+      return this.violation(c, "non-host giveHost");
+    }
+    if (this.phase === "race") return this.error(c, "raceRunning", "the host cannot change during a race");
+    const now = performance.now();
+    c.hostGiveTimes = c.hostGiveTimes.filter((t) => now - t < 1000);
+    if (c.hostGiveTimes.length >= MAX_HOST_GIVES_PER_SECOND) return this.violation(c, "giveHost rate limit");
+    c.hostGiveTimes.push(now);
+    if (playerId === c.id) return this.error(c, "badMessage", "you are already the host");
+    const target = this.clients.find((x) => x.id === playerId && !x.isBot && !x.closed && !x.dropping);
+    if (!target) {
+      const why = this.botSeats.some((b) => b.id === playerId) ? "a bot cannot be the host" : "no such player";
+      return this.error(c, "badMessage", why);
+    }
+    this.hostId = playerId;
+    this.log(`#${c.id} ${c.name} gave the host to #${target.id} ${target.name}`);
+    this.broadcastLobby();
+  }
+
+  /**
+   * A late joiner watches the running race (`on`), or stops watching. Rate limited (a violation past
+   * SPECTATE_REQUESTS_PER_SECOND). Refused: no race running, still building, or its result already sent (error `noRace`,
+   * no violation: the race may have ended while the request was in flight); a racer of the race (badMessage and a
+   * violation: its client knows it races). Watching again while watching is a no-op; so is stopping when not watching.
+   * The lobby broadcast shows the change (`LobbyPlayer.spectating`).
+   */
+  private onSpectate(c: Client, on: boolean): void {
+    const now = performance.now();
+    c.spectateTimes = c.spectateTimes.filter((t) => now - t < 1000);
+    if (c.spectateTimes.length >= SPECTATE_REQUESTS_PER_SECOND) return this.violation(c, "spectate rate limit");
+    c.spectateTimes.push(now);
+    const race = this.race;
+    if (!on) {
+      if (!c.spectating) return;
+      c.spectating = false;
+      race?.removeSpectator(c.id!);
+      this.log(`#${c.id} ${c.name} stopped watching`);
+      return this.broadcastLobby();
+    }
+    if (c.spectating) return;
+    if (!race || !race.watchable) {
+      const why = this.starting ? "the race is still loading, try again in a moment" : "no race is running";
+      return this.error(c, "noRace", why);
+    }
+    if (c.inRace) {
+      this.error(c, "badMessage", "you are racing in this race");
+      return this.violation(c, "spectate from a racer");
+    }
+    if (!race.addSpectator(c.id!, (m) => this.send(c, m))) return this.error(c, "noRace", "no race is running");
+    c.spectating = true;
+    this.log(`#${c.id} ${c.name} is watching the race`);
+    this.broadcastLobby();
   }
 
   /**
@@ -629,6 +739,7 @@ export class GameServer {
               carClass: x.carClass,
               color: x.color,
               ...(rtt !== null ? { rttMs: Math.round(rtt) } : {}),
+              ...(x.spectating ? { spectating: true } : {}),
             };
           }),
         ...this.botSeats.map((b): LobbyPlayer => ({
@@ -683,6 +794,7 @@ export class GameServer {
       debug: this.opts.debug,
       onTick: this.opts.onTick,
       latency: (id) => this.latencyOf(id),
+      ...(this.idleRetire !== undefined ? { idleRetire: this.idleRetire } : {}),
       log: (m) => this.log(m),
       onEnd: (r) => this.onRaceEnd(r),
     }).then(
@@ -715,7 +827,10 @@ export class GameServer {
   private onRaceEnd(race: ServerRace): void {
     this.log(`race ${race.aborted ? "aborted" : "over"} (${race.ticksRun} ticks)`);
     if (this.race === race) this.race = null;
-    for (const c of this.clients) c.inRace = true;
+    for (const c of this.clients) {
+      c.inRace = true;
+      c.spectating = false;
+    }
     this.opts.onRaceEnd?.(race);
     if (!this.closedDown) this.broadcastLobby();
   }

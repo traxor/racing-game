@@ -259,6 +259,7 @@ export class Car {
     return this.contactShadow?.maskMesh ?? null;
   }
   private readonly materials: PBRMaterial[] = [];
+  private disposed = false;
 
   constructor(scene: Scene, opts: CarOptions) {
     this.scene = scene;
@@ -1155,12 +1156,16 @@ export class Car {
     this.contactShadow?.update(this);
   }
 
+  /** Idempotent (a shape must be released exactly once). Babylon's `PhysicsBody.dispose()` never releases the shape. */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     if (this.collisionObserver) this.body.getCollisionObservable().remove(this.collisionObserver);
     this.collisionObserver = null;
     this.contactShadow?.dispose();
     this.contactShadow = null;
     this.body.dispose();
+    this.chassisShape.dispose();
     this.model.setProbeOverride(null, null);
     this.root.dispose(false, true); // children: model root, wheel pivots, meshes
     for (const m of this.materials) m.dispose();

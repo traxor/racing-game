@@ -3,11 +3,14 @@
 // on Node's global WebSocket behind a latency wrapper, bot drivers using the autopilot. Real time (the server runs
 // at 60 Hz), so a full run takes a few minutes. Node only.
 import "../babylonSideEffects";
+import { randomBytes } from "node:crypto";
+import { connect as tcpConnect } from "node:net";
+import type { Socket } from "node:net";
 import { BOT_DIFFICULTIES, isBotDifficulty } from "../ai/types";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
-import { getMap } from "../maps";
+import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE } from "../net/protocol";
 import type { NetRacer, ServerMessage } from "../net/protocol";
 import { BotClient } from "../net/testing/BotClient";
@@ -15,12 +18,17 @@ import type { Raw } from "../net/testing/BotClient";
 import { CLEAN_LINK, LAN_LINK } from "../net/testing/LatentSocket";
 import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
+import { gridOrder } from "../race/grid";
 import { RaceSession } from "../race/RaceSession";
+import { TUNING } from "../config/tuning";
+import { IdleEstimate } from "../race/idleWarning";
+import type { RetireReason } from "../race/idleWarning";
 import { roundedStats } from "../race/DamageLedger";
 import { runOnlineScenario } from "../sandbox/OnlineTarget";
 import { scenarioLibrary } from "../sandbox/library";
 import { startServer } from "../server/main";
 import type { RunningServer } from "../server/main";
+import { PingTracker } from "../server/pingTracker";
 import { ServerRace } from "../server/ServerRace";
 import type { RacerSpec } from "../types";
 import { CAR_CLASSES, isCarClassId, resolveCarSpec } from "../vehicle/CarClass";
@@ -93,7 +101,15 @@ interface Rig {
 
 async function withRig(
   env: NetEnv,
-  opts: { recordInputs?: boolean; debug?: boolean; devMaps?: boolean; trust?: (addr: string | undefined) => boolean },
+  opts: {
+    recordInputs?: boolean;
+    debug?: boolean;
+    devMaps?: boolean;
+    trust?: (addr: string | undefined) => boolean;
+    allowedOrigins?: string[];
+    /** Fixed start-grid seed for every race (default: random per race). */
+    gridSeed?: number;
+  },
   fn: (rig: Rig) => Promise<void>,
 ): Promise<void> {
   const ended: ServerRace[] = [];
@@ -107,6 +123,8 @@ async function withRig(
     debug: opts.debug,
     devMaps: opts.devMaps ?? true, // scenarios race on the test oval; the dev-map gate scenario turns it off
     trust: opts.trust,
+    allowedOrigins: opts.allowedOrigins,
+    ...(opts.gridSeed === undefined ? {} : { gridSeed: opts.gridSeed }),
     onRaceEnd: (r) => ended.push(r),
     onTick: (tick, at) => ticks.push({ tick, at }),
   });
@@ -174,6 +192,70 @@ async function replayRace(env: NetEnv, engine: NullEngine, race: ServerRace): Pr
   } finally {
     session.dispose();
   }
+}
+
+// ------------------------------------------------------------------ raw sockets (handshake / framing abuse)
+
+interface RawPeer {
+  socket: Socket;
+  /** Everything received so far. */
+  data: () => Buffer;
+  closed: () => boolean;
+}
+
+/** Opens a plain TCP socket to the rig and sends an HTTP upgrade request with `headers` (no WebSocket client: the
+ *  scenarios below send what a real client never would). Resolves once the response head arrived or the server
+ *  closed the socket. */
+async function rawUpgrade(port: number, headers: Record<string, string>): Promise<RawPeer> {
+  // half-open: no FIN back when the server ends a rejected upgrade, so a reset still hits a live server socket
+  const socket = tcpConnect({ port, host: "127.0.0.1", allowHalfOpen: true });
+  let buf = Buffer.alloc(0);
+  let closed = false;
+  socket.on("data", (chunk: Buffer) => (buf = Buffer.from([...buf, ...chunk])));
+  socket.on("error", () => {});
+  socket.on("close", () => (closed = true));
+  const lines = ["GET / HTTP/1.1", `Host: 127.0.0.1:${port}`, ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`)];
+  socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+  await until(() => closed || buf.includes("\r\n\r\n"), 3000, "upgrade response");
+  return { socket, data: () => buf, closed: () => closed };
+}
+
+const UPGRADE_HEADERS: Record<string, string> = {
+  Upgrade: "websocket",
+  Connection: "Upgrade",
+  "Sec-WebSocket-Version": "13",
+};
+
+/** One masked client frame (payloads under 126 bytes). */
+function clientFrame(fin: boolean, opcode: number, payload: readonly number[]): Uint8Array {
+  const mask = randomBytes(4);
+  const out = new Uint8Array(6 + payload.length);
+  out[0] = (fin ? 0x80 : 0) | opcode;
+  out[1] = 0x80 | payload.length;
+  for (let i = 0; i < 4; i++) out[2 + i] = mask[i]!;
+  for (let i = 0; i < payload.length; i++) out[6 + i] = payload[i]! ^ mask[i & 3]!;
+  return out;
+}
+
+/** The close code in the server's close frame, if one arrived (server frames after the 101 head, unmasked). */
+function serverCloseCode(data: Buffer): number | null {
+  let off = data.indexOf("\r\n\r\n");
+  if (off < 0) return null;
+  off += 4;
+  while (off + 2 <= data.length) {
+    const opcode = data[off]! & 0x0f;
+    let len = data[off + 1]! & 0x7f;
+    let head = 2;
+    if (len === 126) {
+      if (off + 4 > data.length) return null;
+      len = data.readUInt16BE(off + 2);
+      head = 4;
+    } else if (len === 127) return null; // nothing that big comes before a close here
+    if (off + head + len > data.length) return null;
+    if (opcode === 8) return len >= 2 ? data.readUInt16BE(off + head) : 1005;
+    off += head + len;
+  }
+  return null;
 }
 
 // ------------------------------------------------------------------ scenarios
@@ -429,6 +511,49 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
     );
     c.check("server counted kicks", rig.server.game.kickedCount >= 2, `${rig.server.game.kickedCount}`);
     rig.server.game.abortRace();
+  });
+};
+
+/** Hostile handshakes and framing: a peer that resets after a rejected upgrade must not take the server down, and a
+ *  fragmented message cannot grow without bound through empty or tiny continuation frames. */
+const socketAbuse: ScenarioFn = async (env, c) => {
+  await withRig(env, { allowedOrigins: ["https://ok.example"] }, async (rig) => {
+    const port = rig.server.port;
+    const key = (): string => randomBytes(16).toString("base64");
+    const statuses: string[] = [];
+    const attack = async (label: string, headers: Record<string, string>): Promise<void> => {
+      for (let i = 0; i < 8; i++) {
+        const peer = await rawUpgrade(port, headers);
+        statuses.push(`${label}: ${peer.data().toString("latin1").split("\r\n")[0] ?? ""}`);
+        peer.socket.resetAndDestroy();
+      }
+    };
+    await attack("origin", { ...UPGRADE_HEADERS, "Sec-WebSocket-Key": key(), Origin: "https://evil.example" });
+    await attack("nokey", { ...UPGRADE_HEADERS });
+    await sleep(200);
+    c.check(
+      "bad Origin gets 403, missing key gets 400",
+      statuses.every((t) => t.endsWith(t.startsWith("origin:") ? " 403 Forbidden" : " 400 Bad Request")),
+      [...new Set(statuses)].join(" | "),
+    );
+    const after = await rig.connect("After", LAN_LINK);
+    c.check("a normal client connects after 16 resets", after.welcomed && after.closeCode === null, `close ${after.closeCode}`);
+
+    /** Opens a text message with "{" and sends 200 more non-final continuation frames; the server's close code. */
+    const fragmented = async (payload: readonly number[]): Promise<number | null> => {
+      const peer = await rawUpgrade(port, { ...UPGRADE_HEADERS, "Sec-WebSocket-Key": key() });
+      peer.socket.write(clientFrame(false, 1, [0x7b]));
+      for (let i = 0; i < 200; i++) peer.socket.write(clientFrame(false, 0, payload));
+      await until(() => serverCloseCode(peer.data()) !== null || peer.closed(), 3000, "server close frame");
+      peer.socket.destroy();
+      return serverCloseCode(peer.data());
+    };
+    const empty = await fragmented([]);
+    c.check("200 empty continuation frames close with 1002", empty === 1002, `close ${empty}`);
+    const tiny = await fragmented([0x20]);
+    c.check("200 one-byte continuation frames hit the fragment cap (1009)", tiny === 1009, `close ${tiny}`);
+    const still = await rig.connect("Still", LAN_LINK);
+    c.check("the server still accepts clients", still.welcomed && still.closeCode === null, `close ${still.closeCode}`);
   });
 };
 
@@ -795,12 +920,21 @@ const devMapGate: ScenarioFn = async (env, c) => {
     a.send({ type: "lobby", mapId: "frostline-pass", laps: 2 });
     await until(() => a.lobby?.mapId === "frostline-pass", 3000, "real map accepted");
     c.check("dev maps refused, real map accepted", a.lobby!.mapId === "frostline-pass" && a.errors.length >= 2, a.errors.join(","));
+    a.send({ type: "lobby", mapId: TUTORIAL_MAP_ID, laps: 2 });
+    await until(() => a.errors.length >= 3, 3000, "tutorial map refused");
+    c.check(
+      "the tutorial map is refused with badMessage",
+      a.errors[2] === "badMessage" && a.lobby!.mapId === "frostline-pass",
+      `${a.errors.join(",")}, map ${a.lobby!.mapId}`,
+    );
   });
   await withRig(env, { devMaps: true }, async (rig) => {
     const a = await rig.connect("Alice", LAN_LINK);
+    a.send({ type: "lobby", mapId: TUTORIAL_MAP_ID, laps: 2 });
     a.send({ type: "lobby", mapId: "test-oval", laps: 2 });
     await until(() => a.lobby?.mapId === "test-oval", 3000, "dev map accepted");
     c.check("a debug server accepts the dev map", true, "test-oval");
+    c.check("a debug server refuses the tutorial map too", a.errors.join(",") === "badMessage", a.errors.join(","));
   });
 };
 
@@ -1120,6 +1254,7 @@ const botSeats: ScenarioFn = async (env, c) => {
  *  the same race run offline (same specs in racer order, same gridSeed) gives the same bot lap times and finish order. */
 const botRace: ScenarioFn = async (env, c) => {
   await withRig(env, {}, async (rig) => {
+    rig.server.game.idleRetire = null; // the idle client watches the bots race to the end (the rule would end it at 20 s)
     const idle = await rig.connect("Idle", LAN_LINK);
     await until(() => !!idle.lobby, 3000, "lobby");
     idle.send({ type: "setBots", count: 7, difficulty: "medium" });
@@ -1477,10 +1612,625 @@ const buildResponsive: ScenarioFn = async (env, c) => {
   }
 };
 
+// ------------------------------------------------------------------ the activity rule (v19 WP1, replaces v18 WP8's finish timer)
+
+/** Short activity-rule limits for the netsim cases (production: TUNING.race.idle, 20 / 90 / 10 s). */
+const SHORT_IDLE = { idleS: 3, noProgressS: 15, graceAfterGoS: 1 };
+
+/** The first grid seed that puts racer `r` in slot `slots[r]` for every listed racer (a driving car on pole, so it does
+ *  not start behind the parked ones). */
+function gridSeedFor(count: number, slots: Record<number, number>): number {
+  for (let seed = 1; seed < 100000; seed++) {
+    const order = gridOrder(count, seed);
+    if (Object.entries(slots).every(([r, slot]) => order[Number(r)] === slot)) return seed;
+  }
+  throw new Error("no grid seed");
+}
+
+/** Watches a client's snapshots: for each racer, the race time at which `retired` was first seen. */
+function watchRetired(cl: BotClient): { at: Map<number, number>; stop: () => void } {
+  const at = new Map<number, number>();
+  const timer = setInterval(() => {
+    const snap = cl.lastSnap;
+    if (!snap) return;
+    snap.racers.forEach((r, i) => {
+      if (r.retired && !at.has(i)) at.set(i, snap.clock.raceTime);
+    });
+  }, 5);
+  return { at, stop: () => clearInterval(timer) };
+}
+
+/** Alice drives (autopilot), Idler sends neutral input, Silent holds full throttle and then goes silent (the server
+ *  repeats its last input: not fresh), Spinner sends fresh steer-only input but never reaches a gate, plus one bot.
+ *  Short limits (idle 3 s, no progress 15 s, grace 1 s): Idler is retired idle at 3 s, Silent idle 3 s into its silence,
+ *  Spinner stalled at 15 s; Alice and the bot never; the race ends at Alice's finish; the retired players stay connected
+ *  and get their result as DNF. */
+const idleRetire: ScenarioFn = async (env, c) => {
+  // Alice (racer 0) on pole, Silent (racer 2, full throttle until retired) beside her rather than behind
+  await withRig(env, { gridSeed: gridSeedFor(5, { 0: 0, 2: 1 }) }, async (rig) => {
+    rig.server.game.idleRetire = SHORT_IDLE;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const idler = await rig.connect("Idler", LAN_LINK);
+    const silent = await rig.connect("Silent", LAN_LINK);
+    const spin = await rig.connect("Spinner", LAN_LINK);
+    const all = [a, idler, silent, spin];
+    await until(() => a.lobby?.players.length === 4, 3000, "four players");
+    a.send({ type: "setBots", count: 1, difficulty: "easy" });
+    await until(() => aiBots(a).length === 1, 3000, "a bot seat");
+    await startRace(a, all, "test-oval", 1);
+    void a.driveWithAutopilot(env);
+    idler.startHeldDriving();
+    silent.setHeldInput({ throttle: 1 });
+    silent.startHeldDriving();
+    spin.setHeldInput({ steer: 1 });
+    spin.startHeldDriving();
+    const bot = botIndex(a);
+    const w = watchRetired(a);
+    // the client-side idle warning estimate (v19 WP3 step 4) on every human client, fed with what it actually sends and
+    // the snapshots it receives; the first warning each one would have shown (race time, reason)
+    const warnLimits = { ...SHORT_IDLE, warnS: 2 };
+    const warned = new Map<BotClient, { at: number; reason: RetireReason }>();
+    const idleReasons = new Map<BotClient, Set<RetireReason>>();
+    for (const cl of all) cl.idleEstimate = new IdleEstimate(warnLimits, TUNING.race.idle, 1 / TICK_RATE);
+    const silence = { at: NaN }; // race time the silence started
+    let aliceFinish: number | null = null;
+    let aliceSeenMs = NaN;
+    let resultMs = NaN;
+    const watch = setInterval(() => {
+      for (const cl of all) {
+        const est = cl.idleEstimate;
+        const tick = cl.estTick();
+        if (!est || tick === null || !cl.lastSnap) continue;
+        const wn = est.warning(Math.max(Math.floor(tick), est.lastSentTick));
+        if (!wn) continue;
+        if (!warned.has(cl)) warned.set(cl, { at: cl.lastSnap.clock.raceTime, reason: wn.reason });
+        const set = idleReasons.get(cl) ?? new Set<RetireReason>();
+        set.add(wn.reason);
+        idleReasons.set(cl, set);
+      }
+      const snap = a.lastSnap;
+      if (snap && aliceFinish === null && (snap.racers[a.myIndex]?.finishTime ?? null) !== null) {
+        aliceFinish = snap.racers[a.myIndex]!.finishTime;
+        aliceSeenMs = performance.now();
+      }
+      if (a.result && Number.isNaN(resultMs)) resultMs = performance.now();
+    }, 5);
+    try {
+      await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 2, 20000, "2 s of racing");
+      silence.at = a.lastSnap!.clock.raceTime;
+      silent.silence(6); // well under the ping timeout (20 s): not dropped, only idle
+      await until(() => all.every((cl) => !!cl.result), 150000, "results");
+    } finally {
+      clearInterval(watch);
+      w.stop();
+    }
+    const race = rig.ended[0] ?? rig.server.game.currentRace;
+    const reasons = new Map((race?.idleRetired ?? []).map((r) => [r.index, r.reason]));
+    const at = (cl: BotClient): number => w.at.get(cl.myIndex) ?? NaN;
+    c.range("Idler (neutral input) retired at idleS", at(idler), 2.8, 3.4, " s race time");
+    c.check("... as idle", reasons.get(idler.myIndex) === "idle", `${reasons.get(idler.myIndex)}`);
+    c.range("Silent (throttle held, no fresh input) retired idleS into its silence", at(silent) - silence.at, 2.5, 3.8, " s");
+    c.check("... as idle", reasons.get(silent.myIndex) === "idle", `${reasons.get(silent.myIndex)}`);
+    c.range("Spinner (fresh steer, no gate) retired at noProgressS", at(spin), 14.8, 15.4, " s race time");
+    c.check("... as stalled (it kept giving input)", reasons.get(spin.myIndex) === "stalled", `${reasons.get(spin.myIndex)}`);
+    c.check("Alice (driving) is never retired and finishes", !w.at.has(a.myIndex) && aliceFinish !== null, `finish ${fmt(aliceFinish ?? NaN)} s`);
+    c.check("the bot seat is never retired", bot >= 0 && !w.at.has(bot) && !reasons.has(bot), `bot ${bot}`);
+    // the race clock stops at the last human finish (Alice); the result follows after finishDelaySeconds (4 s)
+    c.range("the race ends at Alice's finish (nobody else holds it): result after", (resultMs - aliceSeenMs) / 1000, 3, 6.5, " s");
+    for (const cl of [idler, silent, spin]) {
+      const own = cl.result!.standings.find((x) => x.isPlayer);
+      c.check(
+        `${cl.name} stays connected and gets their own result as DNF`,
+        cl.closeCode === null && !!own && !own.finished && own.gap === "DNF" && own.name === cl.name,
+        `close ${cl.closeCode}, own row ${own?.name} ${own?.gap}`,
+      );
+    }
+    // the client estimate against the server's decision (warnS 2 s with these short limits)
+    const wi = (cl: BotClient): string => {
+      const x = warned.get(cl);
+      return x ? `${x.reason}@${fmt(x.at)}` : "none";
+    };
+    c.check(
+      "client estimate: Idler warned idle ~2 s before its retirement, and names the reason",
+      warned.get(idler)?.reason === "idle" &&
+        (warned.get(idler)?.at ?? NaN) > at(idler) - 2.6 &&
+        (warned.get(idler)?.at ?? NaN) < at(idler) - 1.2 &&
+        idler.idleEstimate?.retiredFor === "idle",
+      `warned ${wi(idler)}, retired ${fmt(at(idler))}, estimate ${idler.idleEstimate?.done} ${idler.idleEstimate?.retiredFor}`,
+    );
+    c.check(
+      "client estimate: Silent (sends nothing) warned idle before its retirement, reason idle",
+      warned.get(silent)?.reason === "idle" &&
+        (warned.get(silent)?.at ?? NaN) < at(silent) &&
+        silent.idleEstimate?.retiredFor === "idle",
+      `warned ${wi(silent)}, retired ${fmt(at(silent))}, estimate ${silent.idleEstimate?.retiredFor}`,
+    );
+    c.check(
+      "client estimate: Spinner warned stalled ~2 s before its retirement, reason stalled",
+      warned.get(spin)?.reason === "stalled" &&
+        (warned.get(spin)?.at ?? NaN) > at(spin) - 2.6 &&
+        (warned.get(spin)?.at ?? NaN) < at(spin) - 1.2 &&
+        spin.idleEstimate?.retiredFor === "stalled",
+      `warned ${wi(spin)}, retired ${fmt(at(spin))}, estimate ${spin.idleEstimate?.retiredFor}`,
+    );
+    c.check(
+      "client estimate: Alice (driving) is never warned idle and ends finished",
+      !idleReasons.get(a)?.has("idle") && a.idleEstimate?.done === "finished",
+      `reasons ${[...(idleReasons.get(a) ?? [])].join(",") || "none"}, estimate ${a.idleEstimate?.done}`,
+    );
+    const botName = a.raceStart!.racers.find((r) => r.index === bot)?.name;
+    const botRow = a.result!.standings.find((x) => x.name === botName);
+    c.check("the bot is not DNF in the result", !!botRow && botRow.gap !== "DNF", `gap ${botRow?.gap}`);
+    await until(() => rig.ended.length === 1, 10000, "race end");
+    c.check("race ended normally (not aborted)", !rig.ended[0]!.aborted, `aborted ${rig.ended[0]!.aborted}`);
+    await until(() => a.lobby?.phase === "lobby", 3000, "lobby after race");
+    c.check("back in the lobby with all four players", a.lobby!.players.filter((p) => !p.bot).length === 4, `${a.lobby!.players.length} players`);
+  });
+};
+
+/** Every human idle from the start, one bot racing: both humans are retired at idleS and the race ends there (the bot
+ *  does not hold it open, and before v19 nothing would have ended it but the ping timeout). */
+const allIdle: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    rig.server.game.idleRetire = SHORT_IDLE;
+    const a = await rig.connect("Idle A", LAN_LINK);
+    const b = await rig.connect("Idle B", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2, 3000, "two players");
+    a.send({ type: "setBots", count: 1, difficulty: "medium" });
+    await until(() => aiBots(a).length === 1, 3000, "a bot seat");
+    await startRace(a, [a, b], "test-oval", 2);
+    a.startHeldDriving();
+    b.startHeldDriving();
+    const bot = botIndex(a);
+    const w = watchRetired(a);
+    let endRaceTime = NaN;
+    const watch = setInterval(() => {
+      const snap = a.lastSnap;
+      if (snap && snap.clock.phase === "finished" && Number.isNaN(endRaceTime)) endRaceTime = snap.clock.raceTime;
+    }, 5);
+    try {
+      await until(() => !!a.result && !!b.result, 30000, "results");
+    } finally {
+      clearInterval(watch);
+      w.stop();
+    }
+    c.range("both retired at idleS", Math.max(w.at.get(a.myIndex) ?? NaN, w.at.get(b.myIndex) ?? NaN), 2.8, 3.4, " s race time");
+    c.range("the race clock stops there", endRaceTime, 2.8, 3.4, " s");
+    c.check("the bot is never retired", bot >= 0 && !w.at.has(bot), `bot ${bot}`);
+    c.check(
+      "both get their result as DNF, still connected",
+      [a, b].every((cl) => cl.closeCode === null && cl.result!.standings.find((x) => x.isPlayer)?.gap === "DNF"),
+      [a, b].map((cl) => `${cl.closeCode} ${cl.result!.standings.find((x) => x.isPlayer)?.gap}`).join(", "),
+    );
+    await until(() => rig.ended.length === 1, 10000, "race end");
+    c.check("race ended normally (not aborted)", !rig.ended[0]!.aborted, `aborted ${rig.ended[0]!.aborted}`);
+  });
+};
+
+/** A slow player who keeps driving is never cut off: Alice (120 km/h autopilot) finishes, Slow (50 km/h) finishes long
+ *  after her and is not retired; the race ends at Slow's finish. Same short limits, with noProgressS above Slow's gate
+ *  interval (about 18 s at 50 km/h). (A guard against false retirements: it passes without the rule too.) */
+const slowDriver: ScenarioFn = async (env, c) => {
+  await withRig(env, { gridSeed: gridSeedFor(2, { 0: 0 }) }, async (rig) => {
+    rig.server.game.idleRetire = { ...SHORT_IDLE, noProgressS: 30 };
+    const a = await rig.connect("Alice", LAN_LINK);
+    const s = await rig.connect("Slow", LAN_LINK);
+    await startRace(a, [a, s], "test-oval", 1);
+    void a.driveWithAutopilot(env);
+    void s.driveWithAutopilot(env, 50);
+    const w = watchRetired(a);
+    try {
+      await until(() => !!a.result && !!s.result, 180000, "results");
+    } finally {
+      w.stop();
+    }
+    const rows = a.result!.standings;
+    const alice = rows.find((x) => x.name === "Alice");
+    const slow = rows.find((x) => x.name === "Slow");
+    const fa = a.lastSnap!.racers[a.myIndex]!.finishTime ?? NaN;
+    const fs = a.lastSnap!.racers[s.myIndex]!.finishTime ?? NaN;
+    c.check("nobody is retired", w.at.size === 0, [...w.at.keys()].join(","));
+    c.check("both finish", !!alice?.finished && !!slow?.finished, `Alice ${alice?.gap}, Slow ${slow?.gap}`);
+    c.range("Slow finishes long after Alice (s)", fs - fa, 15, 120);
+    c.range("the race clock stops at Slow's finish", a.lastSnap!.clock.raceTime - fs, -0.05, 0.05, " s");
+  });
+};
+
+/** A client that stops answering pings is dropped after `pingTimeoutMs` (lowered to 3 s here; 20 s in production)
+ *  through the normal close path: its racer retires and the race goes on. A shorter silence is not dropped. */
+const pingTimeout: ScenarioFn = async (env, c) => {
+  // the pure rule first
+  const pt = new PingTracker();
+  const before = !pt.timedOut(1e6, 1000);
+  pt.issue(100);
+  const counting = !pt.timedOut(1099, 1000) && pt.timedOut(1100, 1000);
+  pt.accept(100, 500);
+  const reset = !pt.timedOut(1499, 1000) && pt.timedOut(1500, 1000);
+  c.check("PingTracker.timedOut: off before the first ping, counts from it, an answer restarts it", before && counting && reset, `${before} ${counting} ${reset}`);
+
+  const LIMIT_MS = 3000;
+  await withRig(env, {}, async (rig) => {
+    rig.server.game.pingTimeoutMs = LIMIT_MS;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Ghost", LAN_LINK);
+    await startRace(a, [a, b], "test-oval", 2);
+    void a.driveWithAutopilot(env);
+    void b.driveWithAutopilot(env);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 3, 30000, "3 s of racing");
+    b.silence(1.5);
+    await sleep(3000);
+    c.check("a silence under the limit is not dropped", b.closeCode === null && rig.server.game.serverProbe().clients === 2, `close ${b.closeCode}`);
+    const t0 = performance.now();
+    b.silence(60);
+    await until(() => b.closeCode !== null, 10000, "Ghost dropped");
+    const dropS = (performance.now() - t0) / 1000;
+    // the last answer came up to one ping interval before the silence; the check runs once a second
+    c.range("dropped about the limit after its last answer", dropS, LIMIT_MS / 1000 - 1.2, LIMIT_MS / 1000 + 1.5, " s");
+    c.check("told why (kicked error) and counted", b.errors.includes("kicked") && rig.server.game.pingTimeoutCount === 1, `errors ${b.errors.join(",")}, count ${rig.server.game.pingTimeoutCount}`);
+    await until(() => a.lastSnap?.racers[b.myIndex]?.retired === true, 5000, "Ghost retired");
+    c.check("its racer retires (as on a disconnect)", a.lastSnap!.racers[b.myIndex]!.retired, `racer ${b.myIndex}`);
+    c.check("the server forgot the client", rig.server.game.serverProbe().clients === 1, `${rig.server.game.serverProbe().clients} clients`);
+    c.check("the race goes on for the others", rig.server.game.phase === "race" && a.closeCode === null, `phase ${rig.server.game.phase}`);
+    rig.server.game.abortRace();
+  });
+};
+
+// ------------------------------------------------------------------ host hand-over (protocol giveHost)
+
+/** giveHost: the host hands the role to a guest; the lobby shows it for everyone, the old host's host messages are
+ *  refused, the new host picks the map and starts. Refused: non-host sender, self, unknown id, a bot seat, mid-race;
+ *  rate limited. */
+const giveHost: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    const d = await rig.connect("Dora", LAN_LINK);
+    const all = [a, b, d];
+    await until(() => all.every((x) => x.lobby?.players.length === 3), 3000, "three players");
+    a.send({ type: "setBots", count: 1, difficulty: "easy" });
+    await until(() => all.every((x) => aiBots(x).length === 1), 3000, "one bot");
+    const botId = aiBots(a)[0]!.id;
+    const map0 = a.lobby!.mapId;
+    const laps0 = a.lobby!.laps;
+    c.check(
+      "Alice hosts first",
+      all.every((x) => x.lobby!.hostId === a.playerId),
+      `host ${a.lobby!.hostId}`,
+    );
+
+    /** Sends `msg` from `x` and waits for its next error code (null when none came within 1.5 s). */
+    const refusal = async (x: BotClient, msg: Parameters<BotClient["send"]>[0]): Promise<string | null> => {
+      const n = x.errors.length;
+      x.send(msg);
+      try {
+        await until(() => x.errors.length > n, 1500, "error");
+      } catch {
+        return null;
+      }
+      return x.errors[n]!;
+    };
+
+    // a guest cannot give the host away (notHost + violation, as for the other host messages)
+    const v0 = game.violationCount;
+    const e0 = await refusal(b, { type: "giveHost", playerId: d.playerId });
+    c.check(
+      "non-host giveHost refused (notHost, violation)",
+      e0 === "notHost" && game.violationCount === v0 + 1 && all.every((x) => x.lobby!.hostId === a.playerId),
+      `error ${e0}, +${game.violationCount - v0} violations`,
+    );
+
+    // bad targets: badMessage, no violation, host unchanged
+    const v1 = game.violationCount;
+    const eSelf = await refusal(a, { type: "giveHost", playerId: a.playerId });
+    const eUnknown = await refusal(a, { type: "giveHost", playerId: 9999 });
+    await sleep(1100); // the rate-limit window (2 per second)
+    const eBot = await refusal(a, { type: "giveHost", playerId: botId });
+    c.check(
+      "giveHost to self / an unknown id / a bot seat refused (badMessage, no violation)",
+      eSelf === "badMessage" &&
+        eUnknown === "badMessage" &&
+        eBot === "badMessage" &&
+        game.violationCount === v1 &&
+        all.every((x) => x.lobby!.hostId === a.playerId),
+      `errors ${eSelf}, ${eUnknown}, ${eBot}; +${game.violationCount - v1} violations`,
+    );
+    const v2 = game.violationCount;
+    a.send({ type: "giveHost", playerId: "2" });
+    a.sendRaw('{"type":"giveHost","playerId":0}');
+    await sleep(300);
+    c.check("malformed giveHost is a violation", game.violationCount === v2 + 2, `+${game.violationCount - v2}`);
+
+    // the hand-over
+    await sleep(1100);
+    a.send({ type: "giveHost", playerId: b.playerId! });
+    await until(() => all.every((x) => x.lobby?.hostId === b.playerId), 3000, "new host");
+    c.check(
+      "everyone's lobby shows Bob as the host; map, laps and bots unchanged",
+      a.lobby!.mapId === map0 && a.lobby!.laps === laps0 && aiBots(d).length === 1 && aiBots(d)[0]!.id === botId,
+      `host ${d.lobby!.hostId}, ${a.lobby!.mapId} x${a.lobby!.laps}, ${aiBots(d).length} bot`,
+    );
+
+    // the old host is a guest now
+    const v3 = game.violationCount;
+    const eLobby = await refusal(a, { type: "lobby", mapId: "test-oval", laps: 2 });
+    const eStart = await refusal(a, { type: "start" });
+    const eBots = await refusal(a, { type: "setBots", count: 0, difficulty: "easy" });
+    const eGive = await refusal(a, { type: "giveHost", playerId: d.playerId! });
+    await sleep(200);
+    c.check(
+      "the old host's lobby / start / setBots / giveHost are refused with notHost",
+      [eLobby, eStart, eBots, eGive].every((e) => e === "notHost") &&
+        game.violationCount === v3 + 4 &&
+        !a.raceStart &&
+        a.lobby!.mapId === map0 &&
+        aiBots(a).length === 1 &&
+        a.lobby!.hostId === b.playerId,
+      `errors ${eLobby}, ${eStart}, ${eBots}, ${eGive}; +${game.violationCount - v3} violations`,
+    );
+
+    // the new host changes the map and starts
+    await startRace(b, all, "test-oval", 1);
+    c.check(
+      "the new host changes the map and starts the race",
+      all.every((x) => x.raceStart?.mapId === "test-oval" && x.raceStart.laps === 1),
+      `raceStart ${all.map((x) => x.raceStart?.mapId).join(",")}`,
+    );
+    for (const x of all) x.startHeldDriving();
+    await until(() => game.phase === "race" && (b.lastSnap?.clock.raceTime ?? 0) > 0.2, 15000, "racing");
+    const eRace = await refusal(b, { type: "giveHost", playerId: a.playerId! });
+    c.check(
+      "giveHost mid-race refused (raceRunning)",
+      eRace === "raceRunning" && b.lobby!.hostId === b.playerId,
+      `error ${eRace}, host ${b.lobby!.hostId}`,
+    );
+    game.abortRace();
+    await until(() => all.every((x) => x.lobby?.phase === "lobby") && !game.currentRace, 5000, "lobby again");
+    c.check(
+      "Bob stays the host after the race",
+      all.every((x) => x.lobby!.hostId === b.playerId),
+      `host ${a.lobby!.hostId}`,
+    );
+
+    // rate limit: a burst from the host is cut off (violations)
+    await sleep(1100);
+    const v4 = game.violationCount;
+    for (let i = 0; i < 5; i++) b.send({ type: "giveHost", playerId: 9999 });
+    await sleep(400);
+    c.check(
+      "giveHost is rate limited",
+      game.violationCount - v4 === 3,
+      `+${game.violationCount - v4} violations for 5`,
+    );
+
+    // the host can still hand over (and the new host's leave falls back to the next human as before)
+    await sleep(1100);
+    b.send({ type: "giveHost", playerId: d.playerId! });
+    await until(() => all.every((x) => x.lobby?.hostId === d.playerId), 3000, "Dora hosts");
+    d.leave();
+    await until(() => a.lobby?.hostId !== d.playerId && b.lobby?.hostId !== d.playerId, 3000, "host migration");
+    const next = a.lobby!.hostId;
+    c.check(
+      "a handed-over host leaving passes the host to a remaining human",
+      (next === a.playerId || next === b.playerId) && b.lobby!.hostId === next,
+      `host ${next}`,
+    );
+  });
+};
+
+// ------------------------------------------------------------------ late joiners watch (protocol spectate)
+
+/**
+ * spectateLate: a player who joins during a race watches it (`spectate`): it gets the race's start data with
+ * `spectate: true` and at once a full snapshot of the current state, then the stream; it is no racer (not in the
+ * racers or the standings, its ready / input ignored, no `dmg` events), does not delay the finish or the lobby return,
+ * and gets a spectator result while the racers' results are as always. Stopping and asking again works, a second
+ * spectator leaving drops out of the stream. Refused: no race running (noRace), a racer of the race (badMessage +
+ * violation); malformed messages are violations; rate limited.
+ */
+const spectateLate: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const e = await rig.connect("Early", LAN_LINK);
+
+    /** Sends `msg` from `x` and waits for its next error code (null when none came within 1.5 s). */
+    const refusal = async (x: BotClient, msg: Raw): Promise<string | null> => {
+      const n = x.errors.length;
+      x.send(msg);
+      try {
+        await until(() => x.errors.length > n, 1500, "error");
+      } catch {
+        return null;
+      }
+      return x.errors[n]!;
+    };
+
+    // no race yet: refused, not a violation
+    const v0 = game.violationCount;
+    const eIdle = await refusal(e, { type: "spectate", on: true });
+    c.check(
+      "spectate with no race running is refused (noRace, no violation)",
+      eIdle === "noRace" && game.violationCount === v0 && !e.raceStart,
+      `error ${eIdle}, +${game.violationCount - v0} violations`,
+    );
+    // malformed: a violation each
+    e.send({ type: "spectate" });
+    e.send({ type: "spectate", on: "yes" });
+    await sleep(300);
+    c.check("malformed spectate is a violation", game.violationCount === v0 + 2, `+${game.violationCount - v0}`);
+
+    a.send({ type: "setBots", count: 1, difficulty: "easy" });
+    await until(() => aiBots(a).length === 1, 3000, "one bot");
+    await startRace(a, [a, e], "test-oval", 2);
+    void a.driveWithAutopilot(env);
+    void e.driveWithAutopilot(env, 80);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 3, 30000, "3 s of racing");
+    const race = game.currentRace!;
+
+    // a racer cannot watch its own race
+    await sleep(1100); // e's spectate rate-limit window
+    const v1 = game.violationCount;
+    const eRacer = await refusal(e, { type: "spectate", on: true });
+    c.check(
+      "a racer's spectate is refused (badMessage, violation)",
+      eRacer === "badMessage" && game.violationCount === v1 + 1 && race.spectatorCount === 0 && !e.spectating,
+      `error ${eRacer}, +${game.violationCount - v1} violations, ${race.spectatorCount} spectators`,
+    );
+
+    // the late joiner
+    const s = await rig.connect("Sam", LAN_LINK);
+    await until(() => s.lobby?.players.some((p) => p.id === s.playerId) ?? false, 3000, "Sam in the lobby");
+    const meRow = s.lobby!.players.find((p) => p.id === s.playerId)!;
+    c.check("the late joiner waits for the next race (inRace false)", !meRow.inRace && s.lobby!.phase === "race", `inRace ${meRow.inRace}`);
+    const tickAsked = race.session.currentTick;
+    s.send({ type: "spectate", on: true });
+    await until(() => !!s.raceStart && !!s.firstSnap, 3000, "spectator raceStart + snapshot");
+    const rs = s.raceStart!;
+    const first = s.firstSnap!;
+    c.check(
+      "it gets the race's start data (spectate, map, laps, racers, grid seed, the current tick)",
+      rs.spectate === true &&
+        rs.mapId === "test-oval" &&
+        rs.laps === 2 &&
+        JSON.stringify(rs.racers) === JSON.stringify(a.raceStart!.racers) &&
+        rs.gridSeed === a.raceStart!.gridSeed &&
+        rs.startTick >= tickAsked &&
+        s.myIndex === -1,
+      `spectate ${rs.spectate}, ${rs.mapId} x${rs.laps}, ${rs.racers.length} racers, tick ${rs.startTick} (asked at ${tickAsked})`,
+    );
+    c.check(
+      "its first snapshot is the full current state (every race state, stats, latency; no events)",
+      !!first.race &&
+        first.race.length === 3 &&
+        first.race.every((r) => r !== null) &&
+        first.stats?.length === 3 &&
+        first.lat?.length === 3 &&
+        first.events.length === 0 &&
+        first.clock.phase === "racing" &&
+        first.clock.raceTime >= 3 &&
+        first.ack.lastInputTick === -1,
+      `race ${first.race?.filter((r) => r !== null).length}, stats ${first.stats?.length}, lat ${first.lat?.length}, events ${first.events.length}, t ${fmt(first.clock.raceTime)}`,
+    );
+    await until(() => a.lobby?.players.find((p) => p.id === s.playerId)?.spectating === true, 3000, "lobby shows Watching");
+    c.check(
+      "it is no racer: the race has 3 racers, the lobby row says spectating",
+      race.racers.length === 3 && race.spectatorCount === 1 && race.isSpectator(s.playerId) && !race.racers.some((r) => r.playerId === s.playerId),
+      `${race.racers.length} racers, ${race.spectatorCount} spectators`,
+    );
+
+    // its ready and input are ignored
+    const v2 = game.violationCount;
+    s.send({ type: "ready" });
+    s.setHeldInput({ throttle: 1, steer: 0.5 });
+    s.startHeldDriving();
+    const n0 = s.snapCount;
+    await sleep(1500);
+    s.stop();
+    c.check(
+      "its ready / input are ignored (no violation, ack stays -1, no input stats) and the stream runs (~30/s)",
+      game.violationCount === v2 &&
+        s.lastSnap!.ack.lastInputTick === -1 &&
+        race.statsFor(s.playerId) === null &&
+        s.sentTicks > 0 &&
+        s.snapCount - n0 >= 35,
+      `+${game.violationCount - v2} violations, ack ${s.lastSnap!.ack.lastInputTick}, sent ${s.sentTicks}, ${s.snapCount - n0} snapshots in 1.5 s`,
+    );
+    c.check(
+      "the spectator's snapshots carry the same cars as a racer's",
+      s.lastSnap!.cars.length === 3 && s.lastSnap!.racers.length === 3,
+      `${s.lastSnap!.cars.length} cars`,
+    );
+
+    // a second spectator leaves: dropped from the stream
+    const l = await rig.connect("Lee", LAN_LINK);
+    l.send({ type: "spectate", on: true });
+    await until(() => !!l.raceStart && l.snapCount > 0, 3000, "Lee watching");
+    const two = race.spectatorCount;
+    l.leave();
+    await until(() => race.spectatorCount === 1, 3000, "Lee dropped");
+    c.check("a spectator that leaves is dropped from the stream", two === 2 && race.spectatorCount === 1, `${two} -> ${race.spectatorCount}`);
+
+    // stop watching, then watch again
+    s.send({ type: "spectate", on: false });
+    await until(() => !race.isSpectator(s.playerId), 3000, "Sam stopped");
+    await sleep(300);
+    const nStop = s.snapCount;
+    await sleep(800);
+    const quiet = s.snapCount === nStop;
+    await until(() => a.lobby?.players.find((p) => p.id === s.playerId)?.spectating !== true, 3000, "lobby row back");
+    await sleep(1100); // rate-limit window
+    const startsBefore = s.raceStart;
+    s.raceStart = null;
+    s.send({ type: "spectate", on: true });
+    await until(() => !!s.raceStart, 3000, "watching again");
+    const rsAgain = s.raceStart as BotClient["raceStart"]; // set by the handler meanwhile
+    const nAgain = s.snapCount;
+    await sleep(500);
+    c.check(
+      "stopping ends the stream; asking again restarts it",
+      quiet && rsAgain?.spectate === true && s.snapCount > nAgain && startsBefore !== null,
+      `quiet ${quiet}, again ${rsAgain?.spectate}, +${s.snapCount - nAgain} snapshots`,
+    );
+
+    // rate limit: a burst is cut off (watching again while watching is a no-op)
+    await sleep(1100);
+    const v3 = game.violationCount;
+    for (let i = 0; i < 5; i++) s.send({ type: "spectate", on: true });
+    await sleep(400);
+    c.check(
+      "spectate is rate limited; a repeat while watching changes nothing",
+      game.violationCount - v3 === 3 && race.spectatorCount === 1,
+      `+${game.violationCount - v3} violations for 5, ${race.spectatorCount} spectators`,
+    );
+
+    // the finish: the racers decide it, the spectator gets its own result
+    await until(() => !!a.result && !!e.result && !!s.result, 240000, "results");
+    const fa = a.lastSnap!.racers[a.myIndex]!.finishTime ?? NaN;
+    const fe = a.lastSnap!.racers[e.myIndex]!.finishTime ?? NaN;
+    c.range("the race ends at the last human's finish (spectator waited for nobody)", a.lastSnap!.clock.raceTime - Math.max(fa, fe), -0.05, 0.05, " s");
+    const ra = a.result!;
+    const sr = s.result!;
+    c.check(
+      "the racers' results are as always (own row, place, laps)",
+      ra.standings.filter((x) => x.isPlayer).length === 1 &&
+        ra.standings.find((x) => x.isPlayer)!.name === "Alice" &&
+        !ra.spectator &&
+        ra.lapTimes.length === 2 &&
+        e.result!.standings.find((x) => x.isPlayer)?.name === "Early" &&
+        ra.standings.length === 3 &&
+        !ra.standings.some((x) => x.name === "Sam"),
+      `Alice P${ra.position}, rows ${ra.standings.map((x) => x.name).join(",")}`,
+    );
+    c.check(
+      "the spectator's result: same standings, no own row, position 0, no laps or own stats",
+      sr.spectator === true &&
+        sr.position === 0 &&
+        sr.lapTimes.length === 0 &&
+        sr.myStats === undefined &&
+        !sr.standings.some((x) => x.isPlayer) &&
+        JSON.stringify(sr.standings.map((x) => [x.name, x.position, x.totalTime])) ===
+          JSON.stringify(ra.standings.map((x) => [x.name, x.position, x.totalTime])),
+      `spectator ${sr.spectator}, P${sr.position}, rows ${sr.standings.map((x) => `${x.position}.${x.name}`).join(",")}`,
+    );
+    const tResult = performance.now();
+    await until(() => !game.currentRace && game.phase === "lobby", 5000, "lobby again");
+    c.range("the lobby comes back as without a spectator (s after the result)", (performance.now() - tResult) / 1000, 0, 3);
+    c.check("the server sent no dmg events to the spectator", s.dmgSnaps.length === 0, `${s.dmgSnaps.length} snapshots with dmg`);
+    await until(() => s.lobby?.phase === "lobby", 3000, "Sam's lobby");
+    const after = s.lobby!.players.find((p) => p.id === s.playerId)!;
+    c.check("after the race the late joiner is in the next race, not watching", after.inRace && after.spectating !== true, `inRace ${after.inRace}`);
+    await sleep(1100);
+    const eAfter = await refusal(s, { type: "spectate", on: true });
+    c.check("spectate after the race is refused (noRace)", eAfter === "noRace", `error ${eAfter}`);
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   authoritativeReplay,
   lossyLink,
   cheatAttempts,
+  socketAbuse,
   disconnect,
   lobbyFlow,
   debugChannel,
@@ -1488,10 +2238,16 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   mixedClasses,
   botSeats,
   botRace,
+  giveHost,
   iceHoles,
   damageNet,
   latencyNet,
   buildResponsive,
+  idleRetire,
+  allIdle,
+  slowDriver,
+  pingTimeout,
+  spectateLate,
 };
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */

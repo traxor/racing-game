@@ -58,7 +58,7 @@ export type ClientMessage =
   /** carClass/color optional (test bots, older clients): the server then uses the default class and colour. */
   | { type: "hello"; version: number; name: string; carClass?: CarClassId; color?: [number, number, number] }
   /** Lobby phase only (during a race: error raceRunning): change this player's car. Colour: linear albedo, the
-   *  server clamps each channel to [0.02, 0.9]. */
+   *  server clamps each channel to [CAR_COLOR_MIN, CAR_COLOR_MAX] = [0.01, 0.9] (server/validate.ts). */
   | { type: "car"; carClass: CarClassId; color: [number, number, number] }
   /** Host only, in the lobby. */
   | { type: "lobby"; mapId: string; laps: number }
@@ -67,6 +67,24 @@ export type ClientMessage =
   | { type: "setBots"; count: number; difficulty: BotDifficulty }
   /** Host only, in the lobby. */
   | { type: "start" }
+  /** Host only, in the lobby (during a race: error raceRunning): hands the host role to `playerId`, a connected human
+   *  other than the sender (never a bot seat; else error badMessage). The lobby broadcast carries the new `hostId`.
+   *  Additive, no version bump: old clients never send it, and the server is deployed before the client (an older
+   *  server counts it as an invalid message and nothing changes). */
+  | { type: "giveHost"; playerId: PlayerId }
+  /**
+   * Watch the running race as a pure spectator (`on: true`) or stop watching (`on: false`). Only a connected player who
+   * is not a racer of the running race may watch (a late joiner); the server answers `on: true` with a `raceStart`
+   * carrying `spectate: true` (the race's data, `startTick` = the server's current tick), at once one full snapshot of
+   * the current state (every racer's race state, `stats`, `lat`; no events), then the snapshot stream and the `result`
+   * (a `spectator` one: no own row). A spectator is no racer: it is not waited for (`ready`), holds nothing open, is
+   * not in the standings or the activity rule, its `input` / `ready` are ignored and it gets no `dmg` events. Refused
+   * with error `noRace` when no race is running (or it already has its result), with `badMessage` (and a violation)
+   * from a racer of the race; rate limited per player (SPECTATE_REQUESTS_PER_SECOND). Lobby rows of spectators carry
+   * `spectating`. Additive, no version bump (as `giveHost`): old clients never send it, and an older server counts it
+   * as an invalid message and nothing changes.
+   */
+  | { type: "spectate"; on: boolean }
   /** The race scene finished loading after raceStart (the server holds the countdown until every racer is ready
    *  or READY_TIMEOUT_MS passed). */
   | { type: "ready" }
@@ -96,6 +114,8 @@ export interface LobbyPlayer {
   bot?: BotDifficulty;
   /** The server-measured round trip in ms (about 1 s old); absent for bots and before the first measurement. Protocol v8. */
   rttMs?: number;
+  /** Watching the running race as a spectator (the `spectate` message; additive, absent = no). */
+  spectating?: boolean;
 }
 
 export interface LobbyInfo {
@@ -389,9 +409,13 @@ export type ServerMessage =
       startTick: number;
       /** Seed of the start-grid shuffle (the server's RaceSession used it; clients only render server poses). */
       gridSeed: number;
+      /** The answer to a `spectate` request: the race is already running (`startTick` = the server's tick now) and the
+       *  receiver is no racer of it. Additive: absent in a normal race start. */
+      spectate?: true;
     }
   | NetSnapshot
-  /** Per client: its own racer is the one with `isPlayer` (standings flagged per receiver). */
+  /** Per client: its own racer is the one with `isPlayer` (standings flagged per receiver). A spectator gets a result
+   *  with `spectator: true`, no `isPlayer` row, position 0, no lap times and no `myStats`. */
   | { type: "result"; result: RaceResult }
   /** t: echoed client time; tick: server tick when sent (fractional between ticks allowed). */
   | { type: "pong"; t: number; tick: number }
@@ -401,7 +425,12 @@ export type ServerMessage =
   /** Reply to a debug message: ok, or an error text; probe for { do: "probe" }. */
   | { type: "debugResult"; id: number; ok: boolean; error?: string; probe?: ScenarioProbe };
 
-export type ErrorCode = "version" | "full" | "notHost" | "badMessage" | "raceRunning" | "kicked";
+/** `noRace`: a `spectate` request while no race runs (additive: older clients show the message, it is not fatal). */
+export type ErrorCode = "version" | "full" | "notHost" | "badMessage" | "raceRunning" | "kicked" | "noRace";
+
+/** `spectate` messages accepted per second and player; more are a violation (each `on: true` costs a raceStart and a
+ *  full snapshot). */
+export const SPECTATE_REQUESTS_PER_SECOND = 2;
 
 // ------------------------------------------------------------------ helpers
 

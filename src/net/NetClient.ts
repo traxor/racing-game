@@ -27,6 +27,8 @@ import type {
 } from "./protocol";
 import type { DebugCommand } from "../sandbox/scenario";
 import { InterpDelay } from "./InterpDelay";
+import { sanitizeLobby, sanitizeRaceResult, sanitizeRaceStart } from "./lobbyInfo";
+import type { RaceStartInfo } from "./lobbyInfo";
 import type { ReplicaSource } from "./replica";
 import { INTERP_DELAY_TICKS } from "./replica";
 import { RttFilter } from "./RttFilter";
@@ -35,7 +37,8 @@ import type { CarClassId } from "../vehicle/CarClass";
 
 export interface NetClientEvents {
   lobby: LobbyInfo;
-  raceStart: { mapId: string; laps: number };
+  /** `spectate`: the answer to `spectate(true)`: this client watches the running race, no own racer (myIndex -1). */
+  raceStart: { mapId: string; laps: number; spectate: boolean };
   result: RaceResult;
   /** Server-reported error. `fatal`: the connection is (being) closed. */
   error: { code: ErrorCode; message: string; fatal: boolean };
@@ -61,8 +64,9 @@ export type DebugReply = Extract<ServerMessage, { type: "debugResult" }>;
 
 export interface NetClientOptions {
   createTransport: (url: string) => Transport;
-  /** Samples this player's input for a tick. Called once per tick that is sent. */
-  inputSource: () => InputState;
+  /** Samples this player's input for input tick `tick` (the server tick it runs on). Called once per tick that is sent
+   *  (ticks skipped by a catch-up jump are never sampled: the server counts them as no input). */
+  inputSource: (tick: number) => InputState;
   /** Wall clock, ms (injectable for tests). */
   now?: () => number;
 }
@@ -100,6 +104,10 @@ export class NetClient implements ReplicaSource {
   private _laps = 0;
   private _result: RaceResult | null = null;
   private _racing = false;
+  /** Watching the current race as a spectator (no own racer; nothing is sent). */
+  private _spectating = false;
+  /** Set by stopSpectating until the next raceStart: snapshots of the race we stopped watching are dropped. */
+  private watchStopped = false;
   private connected = false;
   private closedFlag = false;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -199,6 +207,10 @@ export class NetClient implements ReplicaSource {
   get lastResult(): RaceResult | null {
     return this._result;
   }
+  /** This client watches the current race as a spectator (no own racer, myIndex -1). */
+  get spectating(): boolean {
+    return this._spectating;
+  }
   get isConnected(): boolean {
     return this.connected && !this.closedFlag;
   }
@@ -282,8 +294,21 @@ export class NetClient implements ReplicaSource {
   setBots(count: number, difficulty: BotDifficulty): void {
     this.rawSend({ type: "setBots", count, difficulty });
   }
+  /** Host, lobby only: hand the host role to another human player (the server confirms with a lobby update). */
+  giveHost(playerId: PlayerId): void {
+    this.rawSend({ type: "giveHost", playerId });
+  }
   start(): void {
     this.rawSend({ type: "start" });
+  }
+  /** Lobby, while a race runs that we are not in: watch it (`raceStart` with `spectate` follows, or error noRace). */
+  spectate(): void {
+    this.rawSend({ type: "spectate", on: true });
+  }
+  /** Stop watching the race: the server sends nothing more of it; the local race state is dropped at once. */
+  stopSpectating(): void {
+    if (this._spectating) this.rawSend({ type: "spectate", on: false });
+    this.endRaceState();
   }
   /** The race scene is loaded: the server starts the countdown once every racer is ready. */
   ready(): void {
@@ -333,6 +358,7 @@ export class NetClient implements ReplicaSource {
     this.closedFlag = true;
     this.connected = false;
     this._racing = false;
+    this._spectating = false;
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
     const settle = this.connectSettle;
@@ -364,16 +390,14 @@ export class NetClient implements ReplicaSource {
         break;
       }
       case "lobby": {
-        const lobby = msg as unknown as LobbyInfo;
-        if (!Array.isArray(lobby.players)) return;
-        this._lobby = {
-          players: lobby.players,
-          hostId: lobby.hostId,
-          mapId: lobby.mapId,
-          laps: lobby.laps,
-          phase: lobby.phase,
-        };
-        if (lobby.phase === "lobby") this._racing = false;
+        // the menu indexes the rows (class names, paint): any server may be on the other end, so never trust the shape
+        const lobby = sanitizeLobby(msg);
+        if (!lobby) return;
+        this._lobby = lobby;
+        if (lobby.phase === "lobby") {
+          this._racing = false;
+          this._spectating = false;
+        }
         const settle = this.connectSettle;
         if (settle) {
           clearTimeout(settle.timer);
@@ -383,17 +407,24 @@ export class NetClient implements ReplicaSource {
         this.emit("lobby", this._lobby);
         break;
       }
-      case "raceStart":
-        this.onRaceStart(msg as unknown as { mapId: string; laps: number; racers: NetRacer[]; startTick: number }, now);
+      case "raceStart": {
+        // the replica builds a car per racer and indexes them: never trust a class, colour or index from the wire
+        const start = sanitizeRaceStart(msg);
+        if (start) this.onRaceStart(start, now);
         break;
+      }
       case "snapshot":
+        if (this.watchStopped) return; // we stopped watching: the ones still in flight are not ours
         this.onSnapshot(msg as unknown as NetSnapshot, now);
         break;
-      case "result":
+      case "result": {
+        const result = sanitizeRaceResult(msg["result"]);
+        if (!result) return;
         this._racing = false;
-        this._result = msg["result"] as RaceResult;
-        this.emit("result", this._result);
+        this._result = result;
+        this.emit("result", result);
         break;
+      }
       case "debugResult": {
         const id = msg["id"];
         const p = typeof id === "number" ? this.debugPending.get(id) : undefined;
@@ -425,9 +456,12 @@ export class NetClient implements ReplicaSource {
     }
   }
 
-  private onRaceStart(msg: { mapId: string; laps: number; racers: NetRacer[]; startTick: number }, now: number): void {
+  private onRaceStart(msg: RaceStartInfo, now: number): void {
     this._racers = msg.racers;
-    this._myIndex = msg.racers.findIndex((r) => r.playerId === this._playerId);
+    // a spectator has no racer (its player id is in no racer entry anyway; the flag makes it explicit)
+    this._spectating = msg.spectate === true;
+    this.watchStopped = false;
+    this._myIndex = this._spectating ? -1 : msg.racers.findIndex((r) => r.playerId === this._playerId);
     this._mapId = msg.mapId;
     this._laps = msg.laps;
     this._result = null;
@@ -448,7 +482,20 @@ export class NetClient implements ReplicaSource {
     this.lastTickCall = now;
     this.offset = this.targetOffset = msg.startTick - (now * TICK_RATE) / 1000;
     this.rawSend({ type: "ping", t: now });
-    this.emit("raceStart", { mapId: msg.mapId, laps: msg.laps });
+    this.emit("raceStart", { mapId: msg.mapId, laps: msg.laps, spectate: this._spectating });
+  }
+
+  /** Forgets the current race (a spectator going back to the lobby): no snapshots, no input, myIndex -1. */
+  private endRaceState(): void {
+    this._racing = false;
+    this._spectating = false;
+    this.watchStopped = true;
+    this._myIndex = -1;
+    this.snaps = [];
+    this.liveStats = [];
+    this.liveLat = [];
+    this.recent = [];
+    this.nextInputTick = -1;
   }
 
   private onSnapshot(s: NetSnapshot, now: number): void {
@@ -548,7 +595,8 @@ export class NetClient implements ReplicaSource {
 
   /** Call every rendered frame: samples and sends the inputs of every tick that became due. */
   update(): void {
-    if (!this._racing || !this.connected || !this.haveSync) return;
+    // a spectator drives nothing: no input at all (the server would ignore it)
+    if (!this._racing || this._spectating || !this.connected || !this.haveSync) return;
     const now = this.now();
     if (this.leadBonus > 0 && now - this.lastLateChange > 5000 && now - this.lastDecay > 2000) {
       this.leadBonus--;
@@ -558,7 +606,7 @@ export class NetClient implements ReplicaSource {
     if (this.nextInputTick < 0 || target - this.nextInputTick > 30) this.nextInputTick = target;
     let sent = false;
     while (this.nextInputTick <= target) {
-      this.recent.push(toNetInput(this.nextInputTick, this.opts.inputSource()));
+      this.recent.push(toNetInput(this.nextInputTick, this.opts.inputSource(this.nextInputTick)));
       this.nextInputTick++;
       sent = true;
     }

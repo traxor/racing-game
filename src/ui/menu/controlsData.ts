@@ -63,6 +63,13 @@ export const CONTROLS: readonly ControlRow[] = [
     keyboard: `${UI_KEY_BINDINGS.scoreboard.map(keyLabel).join(" / ")} (hold)`,
     gamepad: `${UI_PAD_BINDINGS.scoreboard.map((i) => PAD_NAMES[padLabel(i, "xbox")] ?? padLabel(i, "xbox")).join(" / ")} (hold)`,
   },
+  {
+    action: "Spectate: next / previous car (after your finish)",
+    keyboard: `${UI_KEY_BINDINGS.spectateNext.map(keyLabel).join(" / ")}  ·  ${UI_KEY_BINDINGS.spectatePrev.map(keyLabel).join(" / ")}`,
+    gamepad: [...UI_PAD_BINDINGS.spectateNext, ...UI_PAD_BINDINGS.spectatePrev]
+      .map((i) => PAD_NAMES[padLabel(i, "xbox")] ?? padLabel(i, "xbox"))
+      .join(" / "),
+  },
   { action: "Pause", keyboard: "Esc", gamepad: "Start" },
 ];
 

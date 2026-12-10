@@ -1,7 +1,9 @@
 // Headless timing of the load-time builders: total ms and the longest uninterrupted chunk between two safe points
 // (what a sliced browser build would block the main thread for at most, plus one budget).
 //   node scripts/run-ts.mjs scripts/probes/loadTiming.ts [mapId...]
-import { NullEngine, Scene } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Scene } from "@babylonjs/core/scene";
 import { GRAPHICS_PRESETS } from "../../src/app/GraphicsConfig";
 import type { Sliced } from "../../src/core/slicing";
 import { initPhysics } from "../../src/core/Physics";

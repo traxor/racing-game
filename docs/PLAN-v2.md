@@ -251,7 +251,10 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   (`TUNING.sim.rngSeed` + racer index), so adding bots never changes another draw. `RaceSessionOptions.gridSeed` shuffles
   the grid slots (`race/grid.ts` `gridOrder`; undefined = grid order). Rising edges (item, reset),
   respawn at the car's own last gate, wreck respawn and the cool-down autopilot are per car.
-- The race ends when every human racer (local/external) has finished (no humans: every racer); autopilot and `ai` bots still racing are cut off.
+- The race ends when every human racer (local/external) has finished (no humans: every racer); autopilot and `ai` bots still racing are cut off. Online
+  only (`RaceSessionOptions.idleRetire`, ServerRace passes `TUNING.race.idle`; `docs/PLAN-v19-spectate.md`): a human who
+  is idle (no fresh non-neutral input for 20 s) or stalled (no new gate for 90 s) is retired (DNF), so only players who
+  keep driving hold the race open; offline waits.
 - `viewCar` (camera, HUD, gates, fade, shake via `ctx.explosionAt`) is presentation only; null headless.
 - `Car.getState/setState` (`src/vehicle/CarState.ts`, plain JSON data) restore a car exactly; restore + replay is
   bit-identical in one process (`stateRoundTrip`). `RaceManager.getCarState/setCarState` for the gate state (the
@@ -262,19 +265,33 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
 - Protocol: `src/net/protocol.ts` (JSON over WebSocket, `PROTOCOL_VERSION` 4: car snapshots carry per-part damage `dm`; `hello` and the lobby `car`
   message carry the player's car class and colour; v4 adds the host-only `setBots {count, difficulty}`, `bot?` (difficulty)
   on `LobbyPlayer` and `NetRacer` for server-side AI bot seats, and `raceStart.gridSeed`). Clients send only `hello`, host-only
-  `lobby`/`start`/`setBots`, `ready`, `input` (the last 4 per-tick inputs, tagged with the server tick they are for), `ping`,
+  `lobby`/`start`/`setBots`/`giveHost`, `ready`, `input` (the last 4 per-tick inputs, tagged with the server tick they are for), `ping`,
   `leave`. The server validates everything (`src/server/validate.ts`: clamped values, tick window, rate limit,
   violations -> kick); nothing but inputs can move a car.
 - Server: `npm run server` (port 8787, `--port`). `src/server/`: `wsServer.ts` (minimal RFC 6455 on `node:http`; the
   `ws` package is not used), `GameServer.ts` (one room: lobby, host, late joiners wait), `ServerRace.ts` (headless
   `RaceSession`, external racers, no dummies, real-time 60 Hz loop that never skips ticks, snapshot every 2 ticks with a
   per-client ack, results per racer). After `raceStart` the server sends a grid snapshot and holds the countdown until
-  every racer sent `ready` (scene loaded) or 20 s passed. A player who leaves is retired (DNF, neutral input).
+  every racer sent `ready` (scene loaded) or 20 s passed. A player who leaves is retired (DNF, neutral input); so is a
+  client that answers no `sping` for `PING_TIMEOUT_MS` (20 s, `server/pingTracker.ts`: dropped through the normal close
+  path, told with a `kicked` error), and a human the activity rule finds idle or stalled (`TUNING.race.idle`; stays
+  connected, spectates, gets the result with DNF).
 - Server bots: `setBots` (lobby only; rate limited; count clamped to the free seats; humans always win a seat) keeps
   bot seats in `GameServer` (no socket; ids from the player-id counter). Name, class and paint come from
   `race/botField.ts` `buildBotRacers` (dealt decks: every class before a repeat, no bot in the host's paint) with one
   server seed. A race lists the humans first, then the bots (`control: "ai"`), and sends a random `gridSeed`. Bot time is
   in the server tick stats (`botMsPerTick`). The race ends when the humans finish.
+- Host hand-over: `giveHost {playerId}` (host only, lobby only, rate limited; additive, still v8) makes another connected
+  human the host (a bot seat, the sender or an unknown id: `badMessage`); only `hostId` changes (map, laps, bots stay),
+  and the lobby broadcast moves the HOST badge. When the host leaves, the next human in join order takes over as before.
+- Late-joiner spectating: `spectate {on}` (additive, still v8; rate limited `SPECTATE_REQUESTS_PER_SECOND`). `on: true`
+  from a connected non-racer while a race runs is answered with `raceStart` + `spectate: true` (`startTick` = the current
+  tick) and an immediate full snapshot, then every snapshot (ack -1, `dmg` events filtered out) and at the end the
+  `result` with `spectator: true` (no own row, position 0). Refused with error `noRace` when no race runs (or it is still
+  building); a racer asking is `badMessage` + violation. `on: false` stops the stream (the client goes back to the lobby).
+  A spectator is not in the race: no seat, no `ready` gate, no idle rule, never holds the race open; input is ignored.
+  The lobby row shows it with `LobbyPlayer.spectating`. The client builds a replica with `myIndex` -1
+  (`RaceSession.pureSpectator`: no own car, starts spectating the leader, holds the last view).
 - Client: `src/net/NetClient.ts` (time sync from pongs/snapshots, per-tick input sender with an adaptive lead,
   snapshot buffer) implements `ReplicaSource` (`src/net/replica.ts`). RTT = minimum of the last 1.6 s of pongs, rising
   only when slow samples are spread over time (`src/net/RttFilter.ts`: a stall's burst of delayed pongs is ignored).

@@ -1,7 +1,9 @@
 // Prints, every 25 m of a map's lap, the road half-width, height, curvature radius and what lies beside the road
 // (water within 40 m, the nearest other road stretch), to place width sections (docs/PLAN-v3-maps.md WP1).
 //   node scripts/run-ts.mjs scripts/probes/width-probe.ts <mapId> [dslOffset]
-import { NullEngine, Scene } from "@babylonjs/core";
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Scene } from "@babylonjs/core/scene";
 import { initPhysics } from "../../src/core/Physics";
 import { getMap } from "../../src/maps";
 import { Track } from "../../src/track/Track";

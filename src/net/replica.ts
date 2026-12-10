@@ -13,7 +13,7 @@ export const MAX_EXTRAPOLATE_TICKS = 6;
 export interface ReplicaSource {
   /** The race's racers (racer index = car index; no dummies online). */
   readonly racers: readonly NetRacer[];
-  /** This client's racer index (the view car). */
+  /** This client's racer index (the view car); -1 for a spectator who only watches (no own racer, protocol `spectate`). */
   readonly myIndex: number;
   readonly mapId: string;
   readonly laps: number;

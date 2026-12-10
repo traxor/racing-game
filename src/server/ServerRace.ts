@@ -4,7 +4,9 @@
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { BotDifficulty } from "../ai/types";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import type { IdleRetireLimits } from "../race/activity";
 import { filterDmgEvents } from "./dmgEvents";
 import { LAT_BOT, LAT_LEFT, LAT_UNKNOWN } from "./pingTracker";
 import {
@@ -21,6 +23,7 @@ import type { RaceCarState } from "../race/RaceManager";
 import { applyCarCommand } from "../sandbox/carCommands";
 import type { TargetCommand } from "../sandbox/scenario";
 import { RaceSession } from "../race/RaceSession";
+import type { NetWorld } from "../race/RaceSession";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { InputState, RacerSpec } from "../types";
 import type { CarState } from "../vehicle/CarState";
@@ -80,6 +83,9 @@ export interface ServerRaceOptions {
   log?(msg: string): void;
   /** Race build slice length in ms (default BUILD_YIELD_MS); 0 builds synchronously (measurements only). */
   buildYieldMs?: number;
+  /** The activity rule's limits (RaceSessionOptions.idleRetire): an idle or stalled human is retired (DNF). Default
+   *  TUNING.race.idle; tests pass short ones; null turns the rule off (sandbox scenarios with parked clients). */
+  idleRetire?: IdleRetireLimits | null;
 }
 
 export interface InputStats {
@@ -138,6 +144,8 @@ export class ServerRace {
       gridSeed: opts.gridSeed,
       rngSeed: opts.rngSeed,
       botTimer: () => performance.now(),
+      // an idle or stalled human cannot hold the race (and the lobby) open for everybody; one who drives can
+      ...(opts.idleRetire === null ? {} : { idleRetire: opts.idleRetire ?? idleLimits(TUNING.race.idle) }),
     });
     session.restartRace({ countdown: true });
     opts.log?.(`race built in ${Math.round(performance.now() - t0)} ms (${opts.mapId})`);
@@ -158,6 +166,8 @@ export class ServerRace {
   maxBurst = 0;
   /** Times the schedule was shifted because the loop fell too far behind. */
   scheduleShifts = 0;
+  /** Racers the activity rule retired, in order: racer index, why, and the server tick it was seen at (tests, log). */
+  readonly idleRetired: { index: number; reason: "idle" | "stalled"; tick: number }[] = [];
   /** Set when the race ended because everybody left or it was stopped, not by finishing. */
   aborted = false;
   finished = false;
@@ -195,6 +205,10 @@ export class ServerRace {
   private lingerTimer: ReturnType<typeof setTimeout> | null = null;
   private readyTimer: ReturnType<typeof setTimeout> | null = null;
   private lastTickStart = 0;
+  /** Late joiners watching (protocol `spectate`): not racers, see addSpectator. */
+  private readonly spectators = new Map<PlayerId, { send(msg: ServerMessage): void }>();
+  /** The state of the newest snapshot (a joining spectator's first snapshot repeats it, without its events). */
+  private lastWorld: NetWorld | null = null;
   /** Debug: car positions after each tick, keyed by the snapshot tick number. */
   private readonly poses = new Map<number, [number, number, number][]>();
 
@@ -315,8 +329,70 @@ export class ServerRace {
     return { rateLimited };
   }
 
+  // ------------------------------------------------------------------ spectators (late joiners watching)
+
+  /** Connected non-racers watching the race (protocol `spectate`), by player id. */
+  get spectatorCount(): number {
+    return this.spectators.size;
+  }
+  isSpectator(playerId: PlayerId): boolean {
+    return this.spectators.has(playerId);
+  }
+  /** Whether a spectator may still join: the race runs (or waits for its racers) and has not sent its result. */
+  get watchable(): boolean {
+    return !this.stopped && !this.finished;
+  }
+
+  /**
+   * A connected player who is no racer starts watching: it gets the race's start data (`raceStart` with
+   * `spectate: true`, `startTick` = now) and at once the newest state as a full snapshot (every racer's race state,
+   * stats, latency; no events: those already happened), then every snapshot and the result like a racer. Nothing of
+   * the race changes: a spectator is never waited for, retired, counted or put in the standings. False when the race
+   * is over (or already sent its result) or `playerId` is a racer.
+   */
+  addSpectator(playerId: PlayerId, send: (msg: ServerMessage) => void): boolean {
+    if (!this.watchable || this.slots.some((s) => s.player.id === playerId)) return false;
+    this.spectators.set(playerId, { send });
+    send({
+      type: "raceStart",
+      mapId: this.mapId,
+      laps: this.laps,
+      racers: this.racers,
+      startTick: this.session.currentTick,
+      gridSeed: this.opts.gridSeed,
+      spectate: true,
+    });
+    const w = this.lastWorld;
+    if (w) {
+      send({
+        type: "snapshot",
+        tick: w.tick,
+        ack: { lastInputTick: -1, late: 0 },
+        clock: w.clock,
+        cars: w.cars,
+        racers: w.racers,
+        race: w.raceStates,
+        pickups: w.pickups,
+        repairs: w.repairs,
+        projectiles: w.projectiles,
+        hazards: w.hazards,
+        holes: w.holes,
+        events: [],
+        stats: this.liveStats(),
+        lat: this.latencies(),
+      });
+    }
+    return true;
+  }
+
+  /** A spectator stopped watching (or left): it receives nothing more of this race. */
+  removeSpectator(playerId: PlayerId): boolean {
+    return this.spectators.delete(playerId);
+  }
+
   /** A player left: their racer retires (DNF) and receives nothing more. */
   removePlayer(playerId: PlayerId): void {
+    this.spectators.delete(playerId);
     const slot = this.slots.find((s) => s.player.id === playerId);
     if (!slot || slot.gone || slot.player.bot) return;
     slot.gone = true;
@@ -379,6 +455,7 @@ export class ServerRace {
     if (this.opts.recordInputs) this.recorded.push(this.session.appliedInputs.map((i) => ({ ...i })));
     this.opts.onTick?.(tick, performance.now());
     if (this.stopped) return;
+    this.noteIdleRetired();
     if (this.session.currentTick % SNAPSHOT_EVERY === 0) this.broadcastSnapshot();
     const ms = performance.now() - t0;
     this.tickMsSum += ms;
@@ -408,6 +485,17 @@ export class ServerRace {
     return applyCarCommand(this.session.debug, cmd);
   }
 
+  /** Logs (once) each racer the activity rule has just retired. Its player stays connected and gets the result (DNF). */
+  private noteIdleRetired(): void {
+    for (const s of this.slots) {
+      if (s.player.bot) continue;
+      const reason = this.session.idleRetiredFor(s.index);
+      if (!reason || this.idleRetired.some((r) => r.index === s.index)) continue;
+      this.idleRetired.push({ index: s.index, reason, tick: this.session.currentTick });
+      this.opts.log?.(`#${s.player.id} ${s.player.name} retired (${reason === "idle" ? "no input" : "no progress"})`);
+    }
+  }
+
   /** Average wall-clock ms per tick so far. */
   get tickMsAvg(): number {
     return this.ticksRun > 0 ? this.tickMsSum / this.ticksRun : 0;
@@ -426,18 +514,31 @@ export class ServerRace {
     });
     const hasRace = race.some((r) => r !== null);
     // live damage board [dealt, wrecks] per racer: with the full race states only (never taken: that would hint at HP)
-    const stats: [number, number][] | null = full
-      ? this.session.racers.map((_, i) => {
-          const l = this.session.liveDamage(i);
-          return [l.dealt, l.wrecks] as [number, number];
-        })
-      : null;
+    const stats: [number, number][] | null = full ? this.liveStats() : null;
     // server-measured latency per racer, with the stats: -1 bot, -2 left the race, -3 no fresh measurement
-    const lat: number[] | null = full
-      ? this.slots.map((s) =>
-          s.player.bot ? LAT_BOT : s.gone ? LAT_LEFT : (this.opts.latency?.(s.player.id) ?? LAT_UNKNOWN),
-        )
-      : null;
+    const lat: number[] | null = full ? this.latencies() : null;
+    this.lastWorld = world;
+    if (this.spectators.size > 0) {
+      // spectators: the same state, no input ack and no `dmg` events (those go to the two racers involved only)
+      const snap: NetSnapshot = {
+        type: "snapshot",
+        tick: world.tick,
+        ack: { lastInputTick: -1, late: 0 },
+        clock: world.clock,
+        cars: world.cars,
+        racers: world.racers,
+        pickups: world.pickups,
+        repairs: world.repairs,
+        projectiles: world.projectiles,
+        hazards: world.hazards,
+        holes: world.holes,
+        events: world.events.some((e) => e.type === "dmg") ? world.events.filter((e) => e.type !== "dmg") : world.events,
+      };
+      if (hasRace) snap.race = race;
+      if (stats) snap.stats = stats;
+      if (lat) snap.lat = lat;
+      for (const sp of [...this.spectators.values()]) sp.send(snap);
+    }
     for (const s of this.slots) {
       if (s.gone || !s.player.send) continue;
       const snap: NetSnapshot = {
@@ -461,6 +562,21 @@ export class ServerRace {
     }
   }
 
+  /** Live damage board `[dealt, wrecks]` per racer (snapshot `stats`). */
+  private liveStats(): [number, number][] {
+    return this.session.racers.map((_, i) => {
+      const l = this.session.liveDamage(i);
+      return [l.dealt, l.wrecks] as [number, number];
+    });
+  }
+
+  /** Server-measured latency code per racer (snapshot `lat`). */
+  private latencies(): number[] {
+    return this.slots.map((s) =>
+      s.player.bot ? LAT_BOT : s.gone ? LAT_LEFT : (this.opts.latency?.(s.player.id) ?? LAT_UNKNOWN),
+    );
+  }
+
   private onFinished(): void {
     if (this.finished || this.stopped) return;
     this.finished = true;
@@ -469,7 +585,16 @@ export class ServerRace {
       const result = this.session.resultFor(s.index);
       if (result) s.player.send({ type: "result", result });
     }
+    if (this.spectators.size > 0) {
+      const result = this.session.spectatorResult();
+      if (result) for (const sp of [...this.spectators.values()]) sp.send({ type: "result", result });
+    }
     this.opts.log?.(`race finished after ${this.ticksRun} ticks`);
     this.lingerTimer = setTimeout(() => this.stop(false), FINISH_LINGER_MS);
   }
+}
+
+/** The race-relevant part of TUNING.race.idle (the neutral-input rule is read by the session itself). */
+function idleLimits(t: IdleRetireLimits): IdleRetireLimits {
+  return { idleS: t.idleS, noProgressS: t.noProgressS, graceAfterGoS: t.graceAfterGoS };
 }

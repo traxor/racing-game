@@ -10,7 +10,7 @@ import { browserDefaultServerUrl, pickServerUrl } from "../../net/defaultServerU
 import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from "../../net/protocol";
 import { SLOW_CONNECT_HINT_MS } from "../../net/NetClient";
 import type { LobbyInfo } from "../../net/protocol";
-import { DEFAULT_MAP_ID, MAPS, getMap, isDevMap, menuMaps } from "../../maps";
+import { DEFAULT_MAP_ID, getMap, isDevMap, menuMaps } from "../../maps";
 import { BUILD_INFO, formatBuildLabel } from "../../buildInfo";
 import type { MapDefinition } from "../../maps/types";
 import { isOnlineSetup } from "../../app/appStateMachine";
@@ -36,7 +36,9 @@ import { CHAPTER_TITLES, TUTORIAL_STEPS } from "../../tutorial/script";
 import { TUTORIAL_MAP_ID } from "../../maps";
 import { drawTrackPreview } from "./preview";
 import { hintAt, hintsFor } from "./loadHints";
-import { buildGarage, linearToCss } from "./garageView";
+import { buildGarage, garagePicker, garageStage, garageStats, linearToCss } from "./garageView";
+import type { CarClassId } from "../../vehicle/CarClass";
+import { sameColor } from "../../vehicle/paintSwatches";
 import { segmented, stepper } from "./widgets";
 import "./menu.css";
 
@@ -46,6 +48,8 @@ export const GAME_TITLE = "VELOCITY STRIKE";
 const FOCUSABLE = "button:not([disabled]), input[type=range]:not([disabled]), input[type=text]:not([disabled])";
 const ONLINE_STORAGE_KEY = "racing-game.online";
 const MAX_NAME = 16;
+/** Lobby: how long a car pick shows before the lobby echoes it; after that the server's value wins (a refused pick). */
+const LOBBY_CAR_ECHO_MS = 3000;
 
 interface OnlinePrefs {
   name: string;
@@ -97,6 +101,10 @@ export class MenuUi {
   /** Lobby sounds: the player count and readiness of the last render (-1 outside a lobby). */
   private lobbyCount = -1;
   private lobbyEnough = false;
+  /** Lobby: the car last picked here, shown until the lobby echoes it (or a few seconds pass: the server refused). */
+  private lobbyCarPending: { classId: CarClassId; color: [number, number, number]; at: number } | null = null;
+  /** Lobby: the car the showroom turntable shows (set by lobbyScreen; null while a race runs). */
+  private lobbyShowroom: { classId: CarClassId; color: readonly [number, number, number] } | null = null;
   /** Sandbox code (debug only) is loaded on demand so it stays out of the player's main chunk. */
   private sbMods: {
     newScenario: typeof import("../../app/SandboxController").newScenario;
@@ -120,6 +128,10 @@ export class MenuUi {
   private readonly initialTouchMode: string;
   private sbMap: string;
   private sbUrl = "";
+  /** The main menu's Credits panel is open (a view-local panel over the main screen, not an App state). */
+  private creditsOpen = false;
+  /** Lobby: the player the host pressed "Make host" on, waiting for Yes / Cancel in that row (null: none). */
+  private hostConfirmId: number | null = null;
 
   constructor(
     private readonly app: App,
@@ -138,9 +150,14 @@ export class MenuUi {
     document.title = GAME_TITLE.replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => a + b.toLowerCase());
     window.addEventListener("keydown", this.onKeyDown, true);
     this.root.addEventListener("focusin", this.onFocusIn);
+    window.addEventListener("resize", this.onResize);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
     this.wireSounds();
-    app.onStateChange((s) => this.render(s, s.kind === "lobby" && this.screenKey === "lobby"));
+    app.onStateChange((s) => {
+      this.creditsOpen = false; // a state change (a disconnect notice, a race booting) replaces the credits panel
+      if (s.kind !== "lobby") this.hostConfirmId = null;
+      this.render(s, s.kind === "lobby" && this.screenKey === "lobby");
+    });
     app.onLoadProgress((p) => this.showLoadProgress(p.label, p.fraction));
     this.render(app.state);
     this.rafId = requestAnimationFrame(this.padLoop);
@@ -176,7 +193,7 @@ export class MenuUi {
         fid.startsWith("sb:")
       )
         audio.ui("startRace");
-      else if (fid === "back") audio.ui("uiBack");
+      else if (fid === "back" || fid === "cancel-load") audio.ui("uiBack");
       else audio.ui("uiSelect");
     });
     this.root.addEventListener("input", (e) => {
@@ -194,7 +211,7 @@ export class MenuUi {
     if (!audio) return;
     if (prevClass !== classId) {
       audio.ui("garageClass");
-      if (this.screenKey === "menu:garage") audio.garage(classId as import("../../vehicle/CarClass").CarClassId);
+      if (this.screenKey === "menu:garage") audio.garage(classId as CarClassId);
     } else audio.ui("garagePaint");
   }
 
@@ -202,6 +219,7 @@ export class MenuUi {
     this.stopLoadingUi();
     window.removeEventListener("keydown", this.onKeyDown, true);
     this.root.removeEventListener("focusin", this.onFocusIn);
+    window.removeEventListener("resize", this.onResize);
     cancelAnimationFrame(this.rafId);
     this.root.remove();
   }
@@ -218,6 +236,7 @@ export class MenuUi {
     // a rerender on the same screen keeps the scroll positions (settings list, swipeable map row)
     const scrolls = keepFocus ? this.readScrolls() : null;
     this.stopLoadingUi();
+    this.lobbyShowroom = null;
     let screen: HTMLElement | null;
     switch (state.kind) {
       case "menu":
@@ -244,15 +263,25 @@ export class MenuUi {
       default:
         screen = null;
     }
-    if (state.kind !== "lobby") this.lobbyCount = -1;
+    if (state.kind !== "lobby") {
+      this.lobbyCount = -1;
+      this.lobbyCarPending = null;
+    }
     const key = state.kind + ("screen" in state ? `:${state.screen}` : "");
     this.screenKey = key;
-    // garage: the backdrop shows the chosen car on its turntable (idempotent: a repaint or a rebuild per change)
+    // garage and lobby: the backdrop shows the chosen car on its turntable (idempotent: a paint change only repaints,
+    // a class change rebuilds, the same car again does nothing, so the many lobby re-renders never restart it)
+    const bd = this.app.menuBackdrop;
+    const showroom = this.lobbyShowroom as MenuUi["lobbyShowroom"]; // set by lobbyScreen above
     if (state.kind === "menu" && state.screen === "garage") {
-      this.app.menuBackdrop?.showCar?.(this.app.settings.carClass, this.app.settings.carColor);
+      bd?.frameCar?.(null);
+      bd?.showCar?.(this.app.settings.carClass, this.app.settings.carColor);
       this.app.audio?.garage(this.app.settings.carClass);
+    } else if (showroom) {
+      bd?.showCar?.(showroom.classId, showroom.color);
+      this.app.audio?.garage(null);
     } else {
-      this.app.menuBackdrop?.hideCar?.();
+      bd?.hideCar?.();
       this.app.audio?.garage(null);
     }
     const wasVisible = this.visible;
@@ -260,8 +289,9 @@ export class MenuUi {
     this.root.hidden = !this.visible;
     this.root.className = `menu-root menu-root--${state.kind}${"screen" in state ? ` menu-root--${state.screen}` : ""}${
       this.app.hasMenuBackdrop ? " menu-root--backdrop" : ""
-    }${this.root.classList.contains("using-nav") ? " using-nav" : ""}`;
+    }${showroom ? " menu-root--showroom" : ""}${this.root.classList.contains("using-nav") ? " using-nav" : ""}`;
     this.root.replaceChildren(...(screen ? [screen] : []));
+    if (showroom) this.frameShowroom();
     if (!this.visible) {
       this.padNav.reset();
       return;
@@ -279,6 +309,20 @@ export class MenuUi {
     if (scrolls && key === prevKey) this.writeScrolls(scrolls);
     else this.centerSelectedCard();
   }
+
+  /** Lobby showroom: tells the backdrop where the stage between the panels is, so the turntable car fits into it. */
+  private frameShowroom(): void {
+    const stage = this.root.querySelector<HTMLElement>(".garage--lobby .garage-stage");
+    const r = stage?.getBoundingClientRect();
+    const w = window.innerWidth;
+    this.app.menuBackdrop?.frameCar?.(
+      r && r.width > 0 && w > 0 ? { centerX: (r.left + r.width / 2) / w, width: r.width / w } : null,
+    );
+  }
+
+  private readonly onResize = (): void => {
+    if (this.lobbyShowroom) this.frameShowroom();
+  };
 
   private static readonly SCROLL_SELECTORS = [".panel--scroll", ".cards", ".garage-side", ".results-tables"];
 
@@ -332,7 +376,7 @@ export class MenuUi {
       case "garage":
         return this.garageScreen();
       default:
-        return this.mainScreen(notice);
+        return this.creditsOpen ? this.creditsScreen() : this.mainScreen(notice);
     }
   }
 
@@ -396,7 +440,7 @@ export class MenuUi {
         "nav",
         { class: "main-nav", "aria-label": "Main menu" },
         this.bigButton("Single Player", () => this.app.showMenu("singlePlayer"), {
-          sub: MAPS.length === 5 ? "Race the field on five tracks" : "Race the field",
+          sub: "Race the field",
           primary: true,
           autofocus: true,
         }),
@@ -427,7 +471,52 @@ export class MenuUi {
             part === "DEBUG" ? h("span", { class: "build-label-debug" }, part) : part,
           ]),
       ),
-      h("div", { class: "credit-label" }, "Made with ❤️ by traxor using Claude"),
+      h(
+        "div",
+        { class: "credit-label" },
+        "Made with ❤️ by traxor using Claude",
+        h("span", { "aria-hidden": "true" }, " · "),
+        this.creditsLink(),
+      ),
+    );
+  }
+
+  /** The main menu footer's "Credits" link: opens the credits panel (focusable like every menu button). */
+  private creditsLink(): HTMLButtonElement {
+    const b = h("button", { class: "credits-link", type: "button", "data-fid": "credits" }, "Credits");
+    b.addEventListener("click", () => {
+      this.creditsOpen = true;
+      this.render(this.app.state); // a new view: its Back button takes the focus
+    });
+    return b;
+  }
+
+  private closeCredits(): void {
+    this.creditsOpen = false;
+    this.render(this.app.state);
+    this.root.querySelector<HTMLElement>('[data-fid="credits"]')?.focus();
+  }
+
+  /** Attribution the assets need: each menu map's own credit (MapDefinition.credit) and the CC0 asset source. */
+  private creditsScreen(): HTMLElement {
+    const lines = [
+      ...menuMaps(this.app.debug)
+        .filter((m) => m.credit)
+        .map((m) => `${m.name}: ${m.credit}`),
+      "Textures, skies and models: Poly Haven (CC0)",
+    ];
+    const back = this.button("‹ Back", () => this.closeCredits(), "btn--primary", "back");
+    back.dataset.autofocus = "";
+    return h(
+      "main",
+      { class: "screen screen--center" },
+      h(
+        "div",
+        { class: "panel panel--narrow", role: "dialog", "aria-modal": "true", "aria-labelledby": "credits-title" },
+        h("h2", { class: "dialog-title", id: "credits-title" }, "Credits"),
+        h("ul", { class: "credits-list" }, ...lines.map((line) => h("li", {}, line))),
+        h("div", { class: "row-actions" }, back),
+      ),
     );
   }
 
@@ -441,6 +530,11 @@ export class MenuUi {
     b.addEventListener("pointerenter", warm);
     b.addEventListener("focus", warm);
     return b;
+  }
+
+  /** Pause / results / tutorial-done "Restart": a failed load already returned to the main menu (loadFailed). */
+  private restart(): void {
+    this.app.restart().catch((e) => console.error("[menu] restart failed", e));
   }
 
   private startTutorial(): void {
@@ -681,7 +775,41 @@ export class MenuUi {
     this.rerender();
   }
 
+  /**
+   * A player row's host hand-over: "Make host", then a confirmation in the same row (the role cannot be taken back, so
+   * one stray click must not give it away). Cancel keeps the "Make host" fid, so the focus lands on it (the safe
+   * answer) when the row redraws, and returns to "Make host" after it.
+   */
+  private hostGiveControls(id: number, name: string): HTMLElement[] {
+    const fid = `givehost:${id}`;
+    const redraw = (confirm: number | null): void => {
+      this.hostConfirmId = confirm;
+      this.render(this.app.state, true);
+    };
+    if (this.hostConfirmId !== id)
+      return [this.button("Make host", () => redraw(id), "btn--ghost player-host-btn", fid)];
+    return [
+      h("span", { class: "player-host-ask", role: "alert" }, `Give host to ${name}?`),
+      this.button(
+        "Yes",
+        () => {
+          this.app.giveOnlineHost(id);
+          redraw(null);
+        },
+        "btn--primary player-host-btn",
+        `givehost-yes:${id}`,
+      ),
+      this.button("Cancel", () => redraw(null), "btn--ghost player-host-btn", fid),
+    ];
+  }
+
   private lobbyScreen(lobby: LobbyInfo, playerId: number, error?: string): HTMLElement {
+    // a pending hand-over only stands while we are host, in the lobby, and the player is still there
+    if (
+      this.hostConfirmId !== null &&
+      (lobby.hostId !== playerId || lobby.phase !== "lobby" || !lobby.players.some((p) => p.id === this.hostConfirmId))
+    )
+      this.hostConfirmId = null;
     const isHost = lobby.hostId === playerId;
     const racing = lobby.phase === "race";
     const map = getMap(lobby.mapId) ?? getMap(DEFAULT_MAP_ID)!;
@@ -705,8 +833,11 @@ export class MenuUi {
           : null,
         p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
-        racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,
+        racing && !p.inRace
+          ? h("span", { class: "badge badge--soon" }, p.spectating ? "Watching" : "Next race")
+          : null,
         p.bot ? h("span", { class: `badge badge--bot badge--${p.bot}` }, `BOT \u00b7 ${p.bot}`) : null,
+        ...(isHost && !racing && !p.bot && p.id !== playerId ? this.hostGiveControls(p.id, p.name) : []),
       ),
     );
     const humans = lobby.players.filter((p) => !p.bot).length;
@@ -803,7 +934,16 @@ export class MenuUi {
     this.lobbyCount = lobby.players.length;
     this.lobbyEnough = enough;
     let foot: HTMLElement;
-    if (isHost) {
+    if (racing && me && !me.inRace) {
+      // a late joiner (host or not: the host role can pass to one) can watch the running race until the next one
+      foot = this.bigButton("Spectate race", () => this.app.spectateOnline(), {
+        primary: true,
+        autofocus: true,
+        fid: "spectate",
+        sub: "Watch until the next race",
+      });
+      foot.classList.add("start-btn");
+    } else if (isHost) {
       foot = this.bigButton("Start Race", () => this.app.startOnline(), {
         primary: true,
         autofocus: true,
@@ -819,47 +959,86 @@ export class MenuUi {
         racing ? "A race is in progress. You join the next one." : "Waiting for the host to start the race…",
       );
     }
+    const footer = h(
+      "footer",
+      { class: "screen-foot screen-foot--split" },
+      this.button("Leave", () => this.app.leaveOnline(), "", "leave"),
+      foot,
+    );
+    const lobbyContent = [
+      // the host's bot controls sit above the list: rows added below never move the + button
+      ...botRows,
+      h("div", { class: "section-label" }, `Players (${lobby.players.length})`),
+      h("ul", { class: "players" }, ...rows),
+      h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
+      ...settings,
+      racing && me && !me.inRace
+        ? h("p", { class: "hint" }, "A race is in progress. You join the next one; until then you can watch it.")
+        : racing && isHost
+          ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.")
+          : null,
+      error ? h("p", { class: "notice", role: "alert" }, error) : null,
+    ];
+    // while a race runs the car cannot change: the plain lobby panel, the backdrop flies over the track
+    if (racing)
+      return h(
+        "main",
+        { class: "screen screen--panel" },
+        this.header("Online Lobby", () => this.app.leaveOnline()),
+        h("div", { class: "panel panel--scroll" }, ...lobbyContent),
+        footer,
+      );
+    // the showroom: lobby panel left, the turntable car in the middle (drag turns it), car picker + stats right
+    const car = this.lobbyCar(me);
+    this.lobbyShowroom = car;
+    const carOpts = {
+      classId: car.classId,
+      color: car.color,
+      onDrag: (rad: number) => this.app.menuBackdrop?.dragYaw?.(rad),
+      onChange: (classId: CarClassId, color: [number, number, number]) => {
+        this.garageSound(car.classId, classId);
+        this.lobbyCarPending = { classId, color, at: performance.now() };
+        this.app.setOnlineCar(classId, color);
+        this.rerender(); // the pick shows at once; the lobby echo confirms it
+      },
+    };
     return h(
       "main",
-      { class: "screen screen--panel" },
+      { class: "screen screen--lobby" },
       this.header("Online Lobby", () => this.app.leaveOnline()),
       h(
         "div",
-        { class: "panel panel--scroll" },
-        // the host's bot controls sit above the list: rows added below never move the + button
-        ...botRows,
-        h("div", { class: "section-label" }, `Players (${lobby.players.length})`),
-        h("ul", { class: "players" }, ...rows),
-        racing
-          ? null
-          : h(
-              "div",
-              { class: "lobby-garage" },
-              h("div", { class: "section-label" }, "Your car"),
-              buildGarage({
-                classId: me?.carClass ?? this.app.settings.carClass,
-                color: me?.color ?? this.app.settings.carColor,
-                compact: true,
-                onChange: (classId, color) => {
-                  this.garageSound(me?.carClass ?? this.app.settings.carClass, classId);
-                  this.app.setOnlineCar(classId, color);
-                },
-              }),
-            ),
-        h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
-        ...settings,
-        racing && isHost
-          ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.")
-          : null,
-        error ? h("p", { class: "notice", role: "alert" }, error) : null,
+        { class: "garage garage--lobby" },
+        h("div", { class: "garage-side panel lobby-main" }, ...lobbyContent),
+        garageStage(carOpts.onDrag),
+        h(
+          "div",
+          { class: "garage-side garage-side--right panel lobby-car" },
+          ...garagePicker(carOpts),
+          h("div", { class: "lobby-car-stats" }, ...garageStats(car.classId)),
+        ),
       ),
-      h(
-        "footer",
-        { class: "screen-foot screen-foot--split" },
-        this.button("Leave", () => this.app.leaveOnline(), "", "leave"),
-        foot,
-      ),
+      footer,
     );
+  }
+
+  /** Lobby: the car to show for this player: a pick not yet echoed by the server, else the lobby's (server) value. */
+  private lobbyCar(me: LobbyInfo["players"][number] | undefined): {
+    classId: CarClassId;
+    color: [number, number, number];
+  } {
+    const server = {
+      classId: me?.carClass ?? this.app.settings.carClass,
+      color: [...(me?.color ?? this.app.settings.carColor)] as [number, number, number],
+    };
+    const p = this.lobbyCarPending;
+    if (!p) return server;
+    const echoed = p.classId === server.classId && sameColor(p.color, server.color);
+    if (echoed || performance.now() - p.at > LOBBY_CAR_ECHO_MS) {
+      this.lobbyCarPending = null;
+      return server;
+    }
+    return { classId: p.classId, color: [...p.color] };
   }
 
   private singlePlayerScreen(): HTMLElement {
@@ -982,6 +1161,8 @@ export class MenuUi {
         ),
         h("span", { class: "card-blurb" }, map.blurb),
         h("span", { class: "card-meta" }, `≈ ${formatLength(trackLength(map.controlPoints))} per lap`),
+        // the attribution the map's data needs (ODbL for OpenStreetMap): stays visible on every layout
+        map.credit ? h("span", { class: "card-credit" }, map.credit) : null,
       ),
     );
     const warm = (): void => this.app.prefetchMap(map.id);
@@ -1015,7 +1196,7 @@ export class MenuUi {
       buildGarage({
         classId: carClass,
         color: carColor,
-        onDrag: (rad) => (this.app.menuBackdrop as { dragYaw?(rad: number): void } | null)?.dragYaw?.(rad),
+        onDrag: (rad) => this.app.menuBackdrop?.dragYaw?.(rad),
         onChange: (classId, color) => {
           this.garageSound(this.app.settings.carClass, classId);
           this.app.updateSettings({ carClass: classId, carColor: color });
@@ -1062,6 +1243,8 @@ export class MenuUi {
   private pauseScreen(): HTMLElement {
     const online = this.app.state.kind === "paused" && isOnlineSetup(this.app.state.setup);
     const tutorial = this.app.state.kind === "paused" && this.app.state.setup.mode === "tutorial";
+    // a spectator leaves the race it watches for the lobby (still connected), never the server
+    const watching = this.app.state.kind === "paused" && !!this.app.state.setup.spectator;
     return h(
       "main",
       { class: "screen screen--center" },
@@ -1069,7 +1252,13 @@ export class MenuUi {
         "div",
         { class: "panel panel--narrow", role: "dialog", "aria-modal": "true", "aria-labelledby": "pause-title" },
         h("h2", { class: "dialog-title", id: "pause-title" }, online ? "Menu" : "Paused"),
-        online ? h("p", { class: "hint hint--top" }, "The race keeps running while this menu is open.") : null,
+        online
+          ? h(
+              "p",
+              { class: "hint hint--top" },
+              watching ? "You are watching this race." : "The race keeps running while this menu is open.",
+            )
+          : null,
         h(
           "div",
           { class: "stack" },
@@ -1082,9 +1271,14 @@ export class MenuUi {
             : null,
           online && this.app.state.kind === "paused" && this.app.state.setup.mode !== "sandbox"
             ? null
-            : this.bigButton("Restart", () => void this.app.restart()),
+            : this.bigButton("Restart", () => this.restart()),
           this.bigButton("Settings", () => this.app.openPauseSettings()),
-          this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
+          watching
+            ? this.bigButton("Back to Lobby", () => this.app.stopSpectating(), {
+                fid: "lobby",
+                sub: "Stop watching",
+              })
+            : this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
         ),
       ),
     );
@@ -1151,11 +1345,25 @@ export class MenuUi {
         h(
           "div",
           { class: "result-hero" },
-          h("div", { class: "result-pos" }, ordinal(result.position)),
+          // a spectator's result (no own row): the winner instead of a place
+          h(
+            "div",
+            { class: result.spectator ? "result-pos result-pos--name" : "result-pos" },
+            result.spectator ? (result.standings[0]?.name ?? "-") : ordinal(result.position),
+          ),
           h(
             "div",
             { class: "result-time" },
-            h("span", { class: "result-time-label" }, "Total time"),
+            h(
+              "span",
+              { class: "result-time-label" },
+              // nobody finished (everyone left or was retired): the car in front and the race time at the end
+              result.spectator
+                ? result.standings[0]?.finished
+                  ? "Winner · you watched"
+                  : "In front at the end · you watched"
+                : "Total time",
+            ),
             h("span", { class: "result-time-value" }, formatTime(result.totalTime)),
             h(
               "span",
@@ -1204,7 +1412,7 @@ export class MenuUi {
           { class: "row-actions" },
           online
             ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby")
-            : this.button("Restart", () => void this.app.restart(), "btn--primary", "restart"),
+            : this.button("Restart", () => this.restart(), "btn--primary", "restart"),
           this.button(online ? "Leave" : "Back to Menu", () => this.app.quitToMenu(), "", "menu"),
         ),
       ),
@@ -1248,7 +1456,7 @@ export class MenuUi {
             autofocus: true,
             fid: "tutorial-race",
           }),
-          this.bigButton("Replay tutorial", () => void this.app.restart(), { fid: "tutorial-replay" }),
+          this.bigButton("Replay tutorial", () => this.restart(), { fid: "tutorial-replay" }),
           this.bigButton("Main menu", () => this.app.quitToMenu(), { fid: "menu" }),
         ),
       ),
@@ -1288,13 +1496,20 @@ export class MenuUi {
         refs.hint.classList.remove("load-hint--out");
       }, 250);
     }, 4500);
+    // Cancel (also Escape / pad Back): back to the main menu; online it leaves the server (App.cancelLoading)
+    const cancel = this.button("Cancel", () => this.app.cancelLoading(), "btn--ghost load-cancel", "cancel-load");
     return h(
       "main",
-      { class: "screen screen--center", role: "status", "aria-live": "polite" },
-      h("div", { class: "loading-map" }, map?.name ?? setup.mapId),
-      bar,
-      label,
-      hint,
+      { class: "screen screen--center" },
+      h(
+        "div",
+        { class: "loading-status", role: "status", "aria-live": "polite" },
+        h("div", { class: "loading-map" }, map?.name ?? setup.mapId),
+        bar,
+        label,
+        hint,
+      ),
+      cancel,
     );
   }
 
@@ -1318,7 +1533,12 @@ export class MenuUi {
 
   private back(): void {
     const s = this.app.state;
-    if (s.kind === "lobby") this.app.leaveOnline();
+    if (s.kind === "lobby" && this.hostConfirmId !== null) {
+      this.hostConfirmId = null; // Escape / pad Back answers the hand-over question with Cancel, it does not leave
+      this.render(s, true);
+    } else if (s.kind === "lobby") this.app.leaveOnline();
+    else if (s.kind === "loading") this.app.cancelLoading();
+    else if (s.kind === "menu" && s.screen === "main" && this.creditsOpen) this.closeCredits();
     else if (s.kind === "menu" && s.screen === "multiplayer" && this.connecting) return;
     else if (s.kind === "menu" && s.screen === "garage") this.app.showMenu("singlePlayer");
     else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
@@ -1356,6 +1576,12 @@ export class MenuUi {
       e.preventDefault();
       e.stopPropagation();
       if (!e.repeat) this.back();
+      return;
+    }
+    // the Enter that started a race lands focus on the loading screen's Cancel: a held key's repeats must not press it
+    if (e.repeat && (e.key === "Enter" || e.code === "Space") && this.app.state.kind === "loading") {
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
     const dir = ARROWS[e.key];

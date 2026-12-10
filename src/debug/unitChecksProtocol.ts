@@ -23,6 +23,8 @@ import {
   parseDebugCommand,
   sanitizeName,
 } from "../server/validate";
+import { DEV_MAPS, MAPS, TUTORIAL_MAP_ID } from "../maps";
+import { lobbyMapAllowed } from "../server/GameServer";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -203,6 +205,50 @@ function clientMessageSuite(r: UnitRecorder): void {
       parseClientMessage('{"type":"setBots","count":NaN,"difficulty":"hard"}'),
     ],
     [null, null],
+  );
+  // giveHost
+  r.eq(
+    "giveHost: a positive integer player id (extra fields dropped)",
+    [pm({ type: "giveHost", playerId: 2 }), pm({ type: "giveHost", playerId: 9007199254740991, evil: 1 })],
+    [
+      { type: "giveHost", playerId: 2 },
+      { type: "giveHost", playerId: 9007199254740991 },
+    ],
+  );
+  r.eq(
+    "giveHost: zero / negative / fractional / non-numeric / missing / Infinity / NaN id rejected",
+    [
+      pm({ type: "giveHost", playerId: 0 }),
+      pm({ type: "giveHost", playerId: -3 }),
+      pm({ type: "giveHost", playerId: 2.5 }),
+      pm({ type: "giveHost", playerId: "2" }),
+      pm({ type: "giveHost", playerId: null }),
+      pm({ type: "giveHost", playerId: [2] }),
+      pm({ type: "giveHost" }),
+      parseClientMessage('{"type":"giveHost","playerId":1e999}'),
+      parseClientMessage('{"type":"giveHost","playerId":NaN}'),
+    ],
+    Array(9).fill(null),
+  );
+  // spectate (a late joiner watches the running race)
+  r.eq(
+    "spectate: on true / false (extra fields dropped)",
+    [pm({ type: "spectate", on: true }), pm({ type: "spectate", on: false, racer: 0 })],
+    [
+      { type: "spectate", on: true },
+      { type: "spectate", on: false },
+    ],
+  );
+  r.eq(
+    "spectate: missing / non-boolean on rejected",
+    [
+      pm({ type: "spectate" }),
+      pm({ type: "spectate", on: 1 }),
+      pm({ type: "spectate", on: "true" }),
+      pm({ type: "spectate", on: null }),
+      pm({ type: "spectate", on: [true] }),
+    ],
+    Array(5).fill(null),
   );
   r.eq("lobby: Infinity laps", parseClientMessage('{"type":"lobby","mapId":"test-oval","laps":1e999}'), null);
 
@@ -836,12 +882,35 @@ function carChoiceSuite(r: UnitRecorder): void {
   );
 }
 
+function lobbyMapSuite(r: UnitRecorder): void {
+  r.eq(
+    "every menu map is allowed, with or without dev maps",
+    MAPS.map((m) => [lobbyMapAllowed(m.id, false), lobbyMapAllowed(m.id, true)]),
+    MAPS.map(() => [true, true]),
+  );
+  r.eq(
+    "dev maps only when the server allows them",
+    DEV_MAPS.map((m) => [lobbyMapAllowed(m.id, false), lobbyMapAllowed(m.id, true)]),
+    DEV_MAPS.map(() => [false, true]),
+  );
+  r.eq(
+    "the tutorial map never, though it passes the shape check",
+    [
+      lobbyMapAllowed(TUTORIAL_MAP_ID, false),
+      lobbyMapAllowed(TUTORIAL_MAP_ID, true),
+      pm({ type: "lobby", mapId: TUTORIAL_MAP_ID, laps: 1 }) !== null,
+    ],
+    [false, false, true],
+  );
+}
+
 export function validateSuites(): UnitSuite[] {
   return [
     { name: "unit: validate sanitizeName", run: sanitizeNameSuite },
     { name: "unit: validate client messages", run: clientMessageSuite },
     { name: "unit: validate debug commands", run: debugCommandSuite },
     { name: "unit: validate car class and colour", run: carChoiceSuite },
+    { name: "unit: validate lobby map rule", run: lobbyMapSuite },
   ];
 }
 

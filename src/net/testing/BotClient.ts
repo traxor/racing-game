@@ -7,6 +7,9 @@ import type { BotDifficulty } from "../../ai/types";
 import type { RaceResult } from "../../app/AppState";
 import type { LinkSpec, NetProbe } from "../../sandbox/scenario";
 import type { InputState } from "../../types";
+import type { IdleEstimate } from "../../race/idleWarning";
+import { isNeutral } from "../../race/activity";
+import { TUNING } from "../../config/tuning";
 import { bracketSnapshots, blendCar } from "../Interpolator";
 import { CAR_FLAG_FIRING, INPUT_REDUNDANCY, PROTOCOL_VERSION, SNAPSHOT_EVERY, TICK_RATE, encode } from "../protocol";
 import type { ClientMessage, ErrorCode, NetCar, NetEvent, NetRacer, NetSnapshot, ServerMessage } from "../protocol";
@@ -52,8 +55,15 @@ export class BotClient {
   closeCode: number | null = null;
   raceStart: (ServerMessage & { type: "raceStart" }) | null = null;
   myIndex = -1;
+  /** The last raceStart was a spectator's (protocol `spectate`): no own racer. */
+  spectating = false;
   result: RaceResult | null = null;
   lastSnap: NetSnapshot | null = null;
+  /** The first snapshot after the latest raceStart (a spectator's catch-up snapshot). */
+  firstSnap: NetSnapshot | null = null;
+  /** Optional: the client-side idle warning estimate (src/race/idleWarning.ts), fed like the browser feeds it: every
+   *  input tick actually sent (not while silent) and every snapshot (netsim idleRetire compares it with the server). */
+  idleEstimate: IdleEstimate | null = null;
   snapCount = 0;
   snapTicks: number[] = [];
   snapTimes: number[] = [];
@@ -347,9 +357,11 @@ export class BotClient {
         break;
       case "raceStart":
         this.raceStart = m;
-        this.send({ type: "ready" });
-        this.myIndex = m.racers.find((r: NetRacer) => r.playerId === this.playerId)?.index ?? -1;
+        this.spectating = m.spectate === true;
+        if (!this.spectating) this.send({ type: "ready" }); // a spectator is never waited for
+        this.myIndex = this.spectating ? -1 : (m.racers.find((r: NetRacer) => r.playerId === this.playerId)?.index ?? -1);
         this.inRace = true;
+        this.firstSnap = null;
         this.samples = [];
         this.snapGaps = 0;
         this.replicaSnaps = [];
@@ -378,7 +390,9 @@ export class BotClient {
         this.snapTimes.push(performance.now());
         this.snapCount++;
         this.lastSnap = m;
+        this.firstSnap ??= m;
         this.snapshotsSeen++;
+        if (this.myIndex >= 0) this.idleEstimate?.ingest([m], this.myIndex);
         if (m.stats) this.statsLog.push({ tick: m.tick, stats: m.stats });
         if (m.lat) this.latLog.push({ tick: m.tick, at: performance.now(), lat: m.lat });
         const dmg = m.events.filter((e): e is Extract<NetEvent, { type: "dmg" }> => e.type === "dmg");
@@ -442,7 +456,22 @@ export class BotClient {
         if (this.nextTick > target) return;
         const input = this.gen();
         if (!input) return;
+        const num = (v: unknown): number => (typeof v === "number" ? v : 0);
+        const drove = !isNeutral(
+          {
+            steer: num(input["steer"]),
+            throttle: num(input["throttle"]),
+            brake: num(input["brake"]),
+            drift: !!input["drift"],
+            useItem: !!input["useItem"],
+            useSecondary: !!input["useSecondary"],
+            lookBack: !!input["lookBack"],
+            reset: !!input["reset"],
+          },
+          TUNING.race.idle,
+        );
         while (this.nextTick <= target) {
+          if (!this.isSilent) this.idleEstimate?.sentDrove(this.nextTick, drove);
           this.history.push({ tick: this.nextTick++, ...input });
           this.sentTicks++;
           if (this.history.length > 16) this.history.shift();

@@ -16,7 +16,11 @@ import type { PrefetchStats } from "../assets/Prefetcher";
 import type { BotDifficulty } from "../ai/types";
 import { Input } from "../input/Input";
 import { UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
+import type { PadInput } from "../input/bindings";
 import { Scoreboard } from "../ui/hud/Scoreboard";
+import { TUNING } from "../config/tuning";
+import { IdleWarningOverlay } from "../ui/hud/IdleWarningOverlay";
+import { idleWarningText } from "../race/idleWarning";
 import { NetClient } from "../net/NetClient";
 import type { NetStats } from "../net/NetClient";
 import { LagTransport, WebSocketTransport } from "../net/Transport";
@@ -128,6 +132,13 @@ export interface MenuBackdrop {
   hide(): void;
   /** Garage preview: a turntable car on the map's start (class change rebuilds it, colour change repaints it). Idempotent. */
   showCar?(classId: CarClassId, color: readonly [number, number, number]): void;
+  /**
+   * Where on screen the turntable car must fit (the online lobby's stage between its panels), as fractions of the
+   * canvas width: the stage's centre and width. null: the garage framing (centred, panels at the sides).
+   */
+  frameCar?(frame: { centerX: number; width: number } | null): void;
+  /** Garage drag-to-rotate: turns the car by `deltaRad` and pauses the auto-spin for a moment. */
+  dragYaw?(deltaRad: number): void;
   /** Back to the flyover. */
   hideCar?(): void;
   /** Called by the render loop while in the menu; returns true when it drew a frame. */
@@ -258,11 +269,17 @@ export class App {
   private graphicsTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly mapListeners = new Set<(id: string) => void>();
   private readonly onKeyDown = (e: KeyboardEvent): void => {
+    // Escape on the loading screen is the menu's (MenuUi.back -> cancelLoading): its capturing handler stops it first
     if (e.code === "Escape" && !e.repeat) this.togglePause();
     // the scoreboard is a UI action (input/bindings.ts UI_ACTIONS), not driving input: hold to show; Tab must not move focus in a race
     if (UI_KEY_BINDINGS.scoreboard.includes(e.code) && this._state.kind === "race") {
       e.preventDefault();
       this.scoreboard.setOpen(true);
+    }
+    // spectator mode: next / previous car (UI actions; the same keys fire / steer, but only while the own car races)
+    if (!e.repeat && this._state.kind === "race" && this._session?.spectating) {
+      if (UI_KEY_BINDINGS.spectateNext.includes(e.code)) this._session.spectateCycle(1);
+      else if (UI_KEY_BINDINGS.spectatePrev.includes(e.code)) this._session.spectateCycle(-1);
     }
   };
   private readonly onKeyUp = (e: KeyboardEvent): void => {
@@ -276,7 +293,11 @@ export class App {
   };
   /** The Tab scoreboard (DOM overlay, built on first use): hold Tab / pad View, or the touch list button. */
   private readonly scoreboard = new Scoreboard(() => this._session?.scoreboardRows() ?? null);
+  /** Online: the idle warning (or the retired note) over the pause / settings menu; the race view has the HUD banner. */
+  private readonly idleOverlay = new IdleWarningOverlay();
   private prevPadScoreboard = false;
+  private prevPadSpecNext = false;
+  private prevPadSpecPrev = false;
   private tutorialOverlay: TutorialOverlay | null = null;
   private tutorialOverlaySession: RaceSession | null = null;
   /** Touch mode resolved at boot (see AppOptions.touch); the overlay exists only when true. */
@@ -441,12 +462,13 @@ export class App {
     this.engine.runRenderLoop(() => this.frame());
     this.wireWindow();
     if (opts.sandbox) {
+      // a failed load already returned to the main menu (loadFailed): log it instead of failing the whole boot
       await this.startRace({
         mapId: opts.sandbox.def.map,
         laps: opts.sandbox.def.laps ?? 1,
         mode: "sandbox",
         sandbox: opts.sandbox,
-      });
+      }).catch((e: unknown) => console.error("[App] sandbox failed to start", e));
     } else if (opts.online) {
       this.showMenu("multiplayer");
       this.connectOnline(opts.online.url, opts.online.name).catch((e: unknown) => {
@@ -466,13 +488,14 @@ export class App {
       const carClass = isCarClassId(opts.initialCarClass) ? opts.initialCarClass : this._settings.carClass;
       if (opts.initialCarClass && !isCarClassId(opts.initialCarClass))
         console.warn(`[App] unknown car "${opts.initialCarClass}", ignored`);
+      // a failed load already returned to the main menu (loadFailed): log it instead of showing the fatal page
       await this.startRace({
         mapId: map.id,
         laps: this._settings.lastLaps,
         mode: "singlePlayer",
         carClass,
         color: [...this._settings.carColor],
-      });
+      }).catch((e: unknown) => console.error("[App] race failed to start", e));
     } else {
       this.showMenu();
     }
@@ -544,6 +567,23 @@ export class App {
     sharedTouchControls()?.setScoreboardOn(this.scoreboard.isOpen);
     this.scoreboard.update(performance.now());
     this.syncTutorialOverlay();
+    this.syncIdleOverlay();
+  }
+
+  /** Online: while the pause / settings menu is open the race runs on (the client sends neutral input, so the server's
+   *  idle clock counts): the idle warning shows over the menu, then the retired note once the server retired the player. */
+  private syncIdleOverlay(): void {
+    const session = this._session;
+    if (this._state.kind !== "paused" || !session) {
+      this.idleOverlay.set(null);
+      return;
+    }
+    const w = session.idleWarning;
+    if (w) this.idleOverlay.set(idleWarningText(w));
+    else {
+      const note = session.ownRetiredNote;
+      this.idleOverlay.set(note ? `${note}${session.spectating ? "  ·  NOW SPECTATING" : ""}` : null, false);
+    }
   }
 
   /** The tutorial overlay lives with a tutorial race's session: built once the race is up, driven every frame from the
@@ -603,6 +643,18 @@ export class App {
       this.prevPadScoreboard = sbBtn;
       if (!sbBtn || this._state.kind === "race") this.scoreboard.setOpen(sbBtn);
     }
+    // spectator mode: RB / LB cycle the watched car (on the press, only while spectating)
+    const held = (inputs: readonly PadInput[]): boolean =>
+      inputs.some((i) => "button" in i && !!pad?.buttons[i.button]?.pressed);
+    const next = held(UI_PAD_BINDINGS.spectateNext);
+    const prev = held(UI_PAD_BINDINGS.spectatePrev);
+    const session = this._session;
+    if (session?.spectating && this._state.kind === "race") {
+      if (next && !this.prevPadSpecNext) session.spectateCycle(1);
+      else if (prev && !this.prevPadSpecPrev) session.spectateCycle(-1);
+    }
+    this.prevPadSpecNext = next;
+    this.prevPadSpecPrev = prev;
   }
 
   // ------------------------------------------------------------------ state
@@ -616,7 +668,8 @@ export class App {
     this._state = next;
     if (isMenu && !wasMenu) this.backdrop?.show(this.backdropMapId(next));
     else if (!isMenu && wasMenu) this.backdrop?.hide();
-    else if (next.kind === "lobby" && prev.kind === "lobby" && next.lobby.mapId !== prev.lobby.mapId)
+    // menu <-> lobby and the host's map pick: the backdrop follows the map (the lobby's, else the selected one)
+    else if (isMenu && this.backdropMapId(next) !== this.backdropMapId(prev))
       this.backdrop?.show(this.backdropMapId(next));
     // prefetch: the menu (and the lobby's map) fetch ahead; a load or race owns the network (see startRace)
     if (isMenu) {
@@ -662,6 +715,7 @@ export class App {
 
     const map = getMap(setup.mapId);
     if (!map) {
+      this.loadProfiler.abort();
       this.dispatch({ type: "loadFailed" });
       throw new Error(`Unknown map "${setup.mapId}"`);
     }
@@ -1000,6 +1054,17 @@ export class App {
     }
   }
 
+  /**
+   * Leaves the loading screen (its Cancel button, Escape, pad Back): back to the main menu through quitToMenu. The load
+   * in flight is superseded by the raceToken bump there and disposes its session when it resolves (startRace /
+   * beginOnlineRace); online, quitToMenu also leaves the server (dropNet), like the pause menu's Leave Race.
+   */
+  cancelLoading(): void {
+    if (this._state.kind !== "loading") return;
+    if (this._state.setup.spectator) return this.stopSpectating(); // a spectator only goes back to the lobby
+    this.quitToMenu();
+  }
+
   quitToMenu(): void {
     this.raceToken++;
     this.loadProfiler.abort();
@@ -1029,13 +1094,21 @@ export class App {
       }
       return lag && (lag.lagMs > 0 || lag.jitterMs > 0 || lag.lossPercent > 0) ? new LagTransport(ws, lag) : ws;
     };
-    const net = new NetClient({ createTransport, inputSource: () => this.netInputNow() });
+    const net = new NetClient({
+      createTransport,
+      inputSource: (tick) => {
+        const input = this.netInputNow();
+        this._session?.noteNetInput(tick, input); // the idle warning's estimate: exactly what is sent, per tick
+        return input;
+      },
+    });
     this._net = net;
     this.netUnsubs = [
       net.on("lobby", (lobby) => this.onNetLobby(net, lobby)),
       net.on(
         "raceStart",
-        () => void this.beginOnlineRace(net).catch((e) => console.error("[App] online race failed", e)),
+        (e) =>
+          void this.beginOnlineRace(net, e.spectate).catch((err) => console.error("[App] online race failed", err)),
       ),
       net.on("result", (result) => {
         if (this._net !== net) return;
@@ -1073,6 +1146,11 @@ export class App {
     this._net?.setBots(count, difficulty);
   }
 
+  /** Host: hand the host role to another human player (the server's lobby update moves the HOST badge). */
+  giveOnlineHost(playerId: number): void {
+    this._net?.giveHost(playerId);
+  }
+
   /** Online lobby: picks this player's car (stored like the single player choice, sent to the server). */
   setOnlineCar(carClass: CarClassId, color: [number, number, number]): void {
     this.updateSettings({ carClass, carColor: color });
@@ -1090,6 +1168,28 @@ export class App {
     this.disposeSession();
     this.dropNet();
     this.dispatch({ type: "leaveOnline" });
+  }
+
+  /** Lobby, while a race runs that this player is not in: watch it (the server answers with a spectator raceStart,
+   *  which loads the race through beginOnlineRace, or with a `noRace` error shown in the lobby). */
+  spectateOnline(): void {
+    const s = this._state;
+    if (s.kind !== "lobby" || s.lobby.phase !== "race") return;
+    this._net?.spectate();
+  }
+
+  /** A spectator leaves the race it watches (pause menu "Back to Lobby", loading Cancel): back to the lobby, still
+   *  connected. No-op unless watching. */
+  stopSpectating(): void {
+    const net = this._net;
+    const s = this._state;
+    if (!net || !("setup" in s) || !s.setup.spectator || s.kind === "results") return;
+    this.raceToken++;
+    this.loadProfiler.abort();
+    this.disposeSession();
+    net.stopSpectating();
+    if (net.lobby && net.playerId !== null)
+      this.dispatch({ type: "backToLobby", lobby: net.lobby, playerId: net.playerId });
   }
 
   /** Results -> lobby (the server has the lobby phase running or still has the race going for others). */
@@ -1141,7 +1241,13 @@ export class App {
 
   private netInputNow(): InputState {
     if (this._state.kind !== "race") return NEUTRAL; // loading, pause overlay, results: neutral
-    const keys = this.netInput?.poll() ?? NEUTRAL;
+    const keys = this.netInput?.poll() ?? NEUTRAL; // polled anyway: it tracks the last-used device for the prompts
+    if (this._session?.spectating) {
+      // spectating: the own car is done; nothing is sent (the spectate keys overlap the fire / steer keys) and Look back
+      // does not flip the camera
+      this._session.setLookBack(false);
+      return NEUTRAL;
+    }
     this._session?.setLookBack(keys.lookBack); // the rear camera is local (not predicted by the server)
     // ?autodrive: the autopilot drives; the item and reset buttons still come from the keyboard/gamepad
     if (this.autodrive && this._session)
@@ -1155,15 +1261,19 @@ export class App {
     return keys;
   }
 
-  private async beginOnlineRace(net: NetClient): Promise<void> {
+  /** Loads the race the server started (or, `spectator`, the running race this client asked to watch: a replica with
+   *  no own racer, see RaceSession.pureSpectator). */
+  private async beginOnlineRace(net: NetClient, spectator = false): Promise<void> {
     if (this._net !== net) return;
+    const sb = this.sandboxOnline;
+    if (spectator && sb) return; // the online sandbox's viewer races; it never asks to watch
+    if (spectator && this._state.kind !== "lobby") return; // asked from the lobby only (a stale answer: ignore)
     const token = ++this.raceToken;
     this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
-    const sb = this.sandboxOnline;
     const setup: RaceSetup = sb
       ? { mapId: net.mapId, laps: net.laps, mode: "sandbox", sandbox: sb }
-      : { mapId: net.mapId, laps: net.laps, mode: "multiplayer" };
+      : { mapId: net.mapId, laps: net.laps, mode: "multiplayer", ...(spectator ? { spectator: true } : {}) };
     this.loadProfiler.start(setup.mapId);
     this.dispatch({ type: "startRace", setup });
     const map = getMap(setup.mapId);
@@ -1188,6 +1298,9 @@ export class App {
         assets,
         replica: net,
         audio: this.audio ?? undefined,
+        // the idle warning: only where the server runs the activity rule (a multiplayer race; the online sandbox
+        // turns the rule off) and for a racer (a spectator is never retired)
+        ...(sb || spectator ? {} : { idleWarn: TUNING.race.idle }),
       });
     } catch (e) {
       if (token === this.raceToken && this._net === net) this.handleDisconnect("Could not load the race.");
@@ -1217,8 +1330,9 @@ export class App {
     this.wireWindow();
     if (!sb) {
       // Own load done: tell the server, then keep the loading screen ("Waiting for other players") until its race
-      // loop runs (the first snapshot arrives); a slow player is waited for at most WAIT_FOR_PLAYERS_MS here.
-      net.ready();
+      // loop runs (the first snapshot arrives); a slow player is waited for at most WAIT_FOR_PLAYERS_MS here. A
+      // spectator is never waited for (the server ignores its ready): its first snapshot came with the raceStart.
+      if (!spectator) net.ready();
       if (net.snapshots().length === 0) this.loadProfiler.waiting();
       const t0 = Date.now();
       while (
@@ -1268,11 +1382,14 @@ export class App {
     tc.onScoreboard = () => {
       if (this._state.kind === "race") this.scoreboard.toggle();
     };
+    tc.onSpectate = (dir) => {
+      if (this._state.kind === "race") this._session?.spectateCycle(dir);
+    };
     tc.onCoachSeen = () => this.setTouchSettings({ coachSeen: true });
     tc.setOptions(this._settings.touch);
     // Offline and online races are both a RaceSession (online: replicated cars with a speed), so one source serves both.
     tc.setVehicleSource(() => {
-      const car = this._session?.viewCar;
+      const car = this._session?.ownCar; // the pedals drive the own car (spectating watches another)
       return car ? { speedKmh: car.speedKmh, driftMinSpeedKmh: car.spec.driftMinSpeedKmh } : null;
     });
     this.onStateChange(() => {

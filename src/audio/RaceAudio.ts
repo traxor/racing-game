@@ -79,6 +79,7 @@ export interface RaceAudioHost {
   readonly map: MapDefinition;
   readonly scene: Scene;
   readonly racers: readonly Car[];
+  /** The view car at construction (later swaps arrive through RaceAudio.setViewCar). */
   readonly viewCar: Car;
   readonly replica: boolean;
   /** Spots of the boost pads. */
@@ -106,6 +107,8 @@ export interface RaceFlowState {
   wrongWay: boolean;
   missedCheckpoint: boolean;
   stuckHint: boolean;
+  /** Online: the idle warning is up (v19; absent = no). */
+  idleWarning?: { reason: string } | null;
   incoming: { side: string; distance: number } | null;
   health: number;
 }
@@ -220,9 +223,12 @@ export class RaceAudio {
   private time = 0;
   private started = false;
 
-  private readonly view: Car;
+  /** The view car (RaceSession.viewCar): its sounds play flat, the listener falls back to it. setViewCar moves it. */
+  private view: Car;
+  /** The own car (the view car at construction; spectating moves only `view`): the item roll sting is its own. */
+  private readonly own: Car;
   private readonly racers: readonly Car[];
-  private readonly viewIndex: number;
+  private viewIndex: number;
   private readonly terrain: TerrainSurface;
   private readonly night: boolean;
   /** The map has an ice lane / tunnels and the host gave us the track to ask about them. */
@@ -293,11 +299,14 @@ export class RaceAudio {
   private prevWrongWay = false;
   private prevMissed = false;
   private prevStuck = false;
+  private prevIdleWarn = false;
   private lastPlaceT = -10;
   private finalLapSent = false;
   private intensityT = 0;
   private lastHealth = -1;
   private lastHitT = -100;
+  /** setViewCar ran: the next updateFlow takes the new car's lap / position / gates / health without a cue. */
+  private flowResync = false;
   private phaseRacingAt = -1;
 
   constructor(
@@ -311,6 +320,7 @@ export class RaceAudio {
       (d) => (this.app.live.engineVoices += d),
     );
     this.view = host.viewCar;
+    this.own = host.viewCar;
     this.racers = host.racers;
     this.viewIndex = this.racers.indexOf(this.view);
     this.terrain = host.map.terrain.surface;
@@ -474,6 +484,49 @@ export class RaceAudio {
       }
     }
     for (const f of found) amb.addEmitter(kind, f);
+  }
+
+  // ------------------------------------------------------------------ view car
+
+  /**
+   * The camera subject changed (RaceSession.setViewCar): the flat (non-spatial) view engine voice moves to `car`,
+   * re-profiled to its class (a pooled voice it had fades out; the old view car gets a pooled one at the next pick),
+   * the wind loop moves with it, both cars' loops restart in their new flat / positional mode, and the race-flow cues
+   * resync to the new car's readouts. No engine voice is created.
+   */
+  setViewCar(car: Car): void {
+    if (this.disposed) return;
+    const idx = this.racers.indexOf(car);
+    const old = this.viewIndex;
+    if (idx < 0 || idx === old) return;
+    const oldL = this.loops[old];
+    const newL = this.loops[idx];
+    if (oldL) this.stopLoops(oldL);
+    if (newL) this.stopLoops(newL);
+    if (oldL && newL) {
+      newL.wind = oldL.wind;
+      newL.windL = oldL.windL;
+      oldL.wind = null;
+      oldL.windL = 0;
+    }
+    const ve = this.engines.get(old);
+    if (this.engines.has(idx)) this.removeEngine(idx);
+    if (ve) {
+      this.engines.delete(old);
+      ve.voice.reassign(engineProfileFor(car.spec.classId));
+      this.engines.set(idx, ve);
+    }
+    this.view = car;
+    this.viewIndex = idx;
+    this.nearIds.delete(idx);
+    this.pickT = 0; // the next update picks the other cars' engines again (the old view car among them)
+    this.flowResync = true;
+  }
+
+  /** Spectator mode switched to another car (or back to the own car): a short UI tick. */
+  spectateSwitch(): void {
+    if (this.disposed) return;
+    this.app.ui("uiTick");
   }
 
   // ------------------------------------------------------------------ engines
@@ -828,7 +881,7 @@ export class RaceAudio {
 
   private itemPicked(car: Car, id: string): void {
     this.playAt(car, "boxBreak");
-    if (car !== this.view) return;
+    if (car !== this.view || car !== this.own) return; // the roll is the player's own (not while spectating)
     // the roll: a few ticks, then the reveal sting of the item's class
     this.sfx.play("rollTick", { delay: 0.0 });
     this.sfx.play("rollTick", { delay: 0.12 });
@@ -1024,6 +1077,15 @@ export class RaceAudio {
   private updateFlow(f: RaceFlowState): void {
     const sfx = this.sfx;
     const t = this.time;
+    if (this.flowResync) {
+      // another car's readouts: no lap, place, gate or hit cue for the jump
+      this.flowResync = false;
+      this.prevLap = f.lap;
+      this.prevPosition = f.position;
+      this.prevWrongWay = f.wrongWay;
+      this.prevMissed = f.missedCheckpoint;
+      this.lastHealth = f.health;
+    }
     if (f.phase === "countdown") {
       if (this.prevPhase !== "countdown" && this.prevPhase !== "") {
         this.finalLapSent = false; // restarted in place
@@ -1066,6 +1128,10 @@ export class RaceAudio {
     if (f.wrongWay && !this.prevWrongWay) sfx.play("wrongWay");
     if (f.missedCheckpoint && !this.prevMissed) sfx.play("missedGate");
     if (f.stuckHint && !this.prevStuck) sfx.play("stuckPing");
+    // the idle warning: one warning cue when it appears (the count ticks silently)
+    const idleWarn = !!f.idleWarning;
+    if (idleWarn && !this.prevIdleWarn) sfx.play("missedGate");
+    this.prevIdleWarn = idleWarn;
     this.prevWrongWay = f.wrongWay;
     this.prevMissed = f.missedCheckpoint;
     this.prevStuck = f.stuckHint;
