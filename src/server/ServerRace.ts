@@ -6,6 +6,7 @@ import type { BotDifficulty } from "../ai/types";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import type { IdleRetireLimits } from "../race/activity";
 import { filterDmgEvents } from "./dmgEvents";
 import { LAT_BOT, LAT_LEFT, LAT_UNKNOWN } from "./pingTracker";
 import {
@@ -81,9 +82,9 @@ export interface ServerRaceOptions {
   log?(msg: string): void;
   /** Race build slice length in ms (default BUILD_YIELD_MS); 0 builds synchronously (measurements only). */
   buildYieldMs?: number;
-  /** Race seconds after the first human finished before the humans still racing are retired (DNF). Default
-   *  TUNING.race.finishTimeoutS; tests pass a short one. */
-  finishTimeoutS?: number;
+  /** The activity rule's limits (RaceSessionOptions.idleRetire): an idle or stalled human is retired (DNF). Default
+   *  TUNING.race.idle; tests pass short ones; null turns the rule off (sandbox scenarios with parked clients). */
+  idleRetire?: IdleRetireLimits | null;
 }
 
 export interface InputStats {
@@ -142,8 +143,8 @@ export class ServerRace {
       gridSeed: opts.gridSeed,
       rngSeed: opts.rngSeed,
       botTimer: () => performance.now(),
-      // an idle or stuck human cannot hold the race (and the lobby) open for everybody
-      finishTimeoutS: opts.finishTimeoutS ?? TUNING.race.finishTimeoutS,
+      // an idle or stalled human cannot hold the race (and the lobby) open for everybody; one who drives can
+      ...(opts.idleRetire === null ? {} : { idleRetire: opts.idleRetire ?? idleLimits(TUNING.race.idle) }),
     });
     session.restartRace({ countdown: true });
     opts.log?.(`race built in ${Math.round(performance.now() - t0)} ms (${opts.mapId})`);
@@ -164,6 +165,8 @@ export class ServerRace {
   maxBurst = 0;
   /** Times the schedule was shifted because the loop fell too far behind. */
   scheduleShifts = 0;
+  /** Racers the activity rule retired, in order: racer index, why, and the server tick it was seen at (tests, log). */
+  readonly idleRetired: { index: number; reason: "idle" | "stalled"; tick: number }[] = [];
   /** Set when the race ended because everybody left or it was stopped, not by finishing. */
   aborted = false;
   finished = false;
@@ -385,6 +388,7 @@ export class ServerRace {
     if (this.opts.recordInputs) this.recorded.push(this.session.appliedInputs.map((i) => ({ ...i })));
     this.opts.onTick?.(tick, performance.now());
     if (this.stopped) return;
+    this.noteIdleRetired();
     if (this.session.currentTick % SNAPSHOT_EVERY === 0) this.broadcastSnapshot();
     const ms = performance.now() - t0;
     this.tickMsSum += ms;
@@ -412,6 +416,17 @@ export class ServerRace {
   applyDebug(cmd: TargetCommand): string | null {
     if (this.stopped) return "the race is over";
     return applyCarCommand(this.session.debug, cmd);
+  }
+
+  /** Logs (once) each racer the activity rule has just retired. Its player stays connected and gets the result (DNF). */
+  private noteIdleRetired(): void {
+    for (const s of this.slots) {
+      if (s.player.bot) continue;
+      const reason = this.session.idleRetiredFor(s.index);
+      if (!reason || this.idleRetired.some((r) => r.index === s.index)) continue;
+      this.idleRetired.push({ index: s.index, reason, tick: this.session.currentTick });
+      this.opts.log?.(`#${s.player.id} ${s.player.name} retired (${reason === "idle" ? "no input" : "no progress"})`);
+    }
   }
 
   /** Average wall-clock ms per tick so far. */
@@ -478,4 +493,9 @@ export class ServerRace {
     this.opts.log?.(`race finished after ${this.ticksRun} ticks`);
     this.lingerTimer = setTimeout(() => this.stop(false), FINISH_LINGER_MS);
   }
+}
+
+/** The race-relevant part of TUNING.race.idle (the neutral-input rule is read by the session itself). */
+function idleLimits(t: IdleRetireLimits): IdleRetireLimits {
+  return { idleS: t.idleS, noProgressS: t.noProgressS, graceAfterGoS: t.graceAfterGoS };
 }

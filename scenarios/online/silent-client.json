@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "silent-client",
-  "description": "A client holding full throttle goes silent for 3 s (no inputs, no pings; like a hidden browser tab). 3 s is well under the server's ping timeout (PING_TIMEOUT_MS, 20 s), so the client is not dropped. Current behaviour, not endorsed: the server repeats the client's last input for the missing ticks, so the car keeps accelerating; a future fix (neutral input after silence) would flip the speed check.",
+  "description": "A client holding full throttle goes silent for 3 s (no inputs, no pings; like a hidden browser tab). 3 s is well under the server's ping timeout (PING_TIMEOUT_MS, 20 s), so the client is not dropped. Current behaviour, not endorsed: the server repeats the client's last input for the missing ticks, so the car keeps accelerating; a future fix (neutral input after silence) would flip the speed check. A repeated input is not fresh: the activity rule (TUNING.race.idle.idleS, 20 s; off in sandbox scenarios) counts a silence as idle and retires a client silent that long, as netsim's idleRetire case checks.",
   "mode": "online",
   "map": "test-oval",
   "racers": [

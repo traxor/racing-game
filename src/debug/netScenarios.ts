@@ -18,6 +18,7 @@ import type { Raw } from "../net/testing/BotClient";
 import { CLEAN_LINK, LAN_LINK } from "../net/testing/LatentSocket";
 import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
+import { gridOrder } from "../race/grid";
 import { RaceSession } from "../race/RaceSession";
 import { roundedStats } from "../race/DamageLedger";
 import { runOnlineScenario } from "../sandbox/OnlineTarget";
@@ -103,6 +104,8 @@ async function withRig(
     devMaps?: boolean;
     trust?: (addr: string | undefined) => boolean;
     allowedOrigins?: string[];
+    /** Fixed start-grid seed for every race (default: random per race). */
+    gridSeed?: number;
   },
   fn: (rig: Rig) => Promise<void>,
 ): Promise<void> {
@@ -118,6 +121,7 @@ async function withRig(
     devMaps: opts.devMaps ?? true, // scenarios race on the test oval; the dev-map gate scenario turns it off
     trust: opts.trust,
     allowedOrigins: opts.allowedOrigins,
+    ...(opts.gridSeed === undefined ? {} : { gridSeed: opts.gridSeed }),
     onRaceEnd: (r) => ended.push(r),
     onTick: (tick, at) => ticks.push({ tick, at }),
   });
@@ -1247,6 +1251,7 @@ const botSeats: ScenarioFn = async (env, c) => {
  *  the same race run offline (same specs in racer order, same gridSeed) gives the same bot lap times and finish order. */
 const botRace: ScenarioFn = async (env, c) => {
   await withRig(env, {}, async (rig) => {
+    rig.server.game.idleRetire = null; // the idle client watches the bots race to the end (the rule would end it at 20 s)
     const idle = await rig.connect("Idle", LAN_LINK);
     await until(() => !!idle.lobby, 3000, "lobby");
     idle.send({ type: "setBots", count: 7, difficulty: "medium" });
@@ -1604,73 +1609,177 @@ const buildResponsive: ScenarioFn = async (env, c) => {
   }
 };
 
-// ------------------------------------------------------------------ idle players cannot block a race (v18 WP8)
+// ------------------------------------------------------------------ the activity rule (v19 WP1, replaces v18 WP8's finish timer)
 
-/** One human finishes, the other stays connected but idle (neutral inputs, answers pings): the finish timer
- *  (`finishTimeoutS`, lowered to 4 s here; 60 in production) retires the idle one (DNF) and the race ends normally.
- *  A bot seat is never retired by it. */
-const finishTimeout: ScenarioFn = async (env, c) => {
-  const TIMEOUT_S = 4;
-  await withRig(env, {}, async (rig) => {
-    rig.server.game.finishTimeoutS = TIMEOUT_S;
+/** Short activity-rule limits for the netsim cases (production: TUNING.race.idle, 20 / 90 / 10 s). */
+const SHORT_IDLE = { idleS: 3, noProgressS: 15, graceAfterGoS: 1 };
+
+/** The first grid seed that puts racer `r` in slot `slots[r]` for every listed racer (a driving car on pole, so it does
+ *  not start behind the parked ones). */
+function gridSeedFor(count: number, slots: Record<number, number>): number {
+  for (let seed = 1; seed < 100000; seed++) {
+    const order = gridOrder(count, seed);
+    if (Object.entries(slots).every(([r, slot]) => order[Number(r)] === slot)) return seed;
+  }
+  throw new Error("no grid seed");
+}
+
+/** Watches a client's snapshots: for each racer, the race time at which `retired` was first seen. */
+function watchRetired(cl: BotClient): { at: Map<number, number>; stop: () => void } {
+  const at = new Map<number, number>();
+  const timer = setInterval(() => {
+    const snap = cl.lastSnap;
+    if (!snap) return;
+    snap.racers.forEach((r, i) => {
+      if (r.retired && !at.has(i)) at.set(i, snap.clock.raceTime);
+    });
+  }, 5);
+  return { at, stop: () => clearInterval(timer) };
+}
+
+/** Alice drives (autopilot), Idler sends neutral input, Silent holds full throttle and then goes silent (the server
+ *  repeats its last input: not fresh), Spinner sends fresh steer-only input but never reaches a gate, plus one bot.
+ *  Short limits (idle 3 s, no progress 15 s, grace 1 s): Idler is retired idle at 3 s, Silent idle 3 s into its silence,
+ *  Spinner stalled at 15 s; Alice and the bot never; the race ends at Alice's finish; the retired players stay connected
+ *  and get their result as DNF. */
+const idleRetire: ScenarioFn = async (env, c) => {
+  // Alice (racer 0) on pole, Silent (racer 2, full throttle until retired) beside her rather than behind
+  await withRig(env, { gridSeed: gridSeedFor(5, { 0: 0, 2: 1 }) }, async (rig) => {
+    rig.server.game.idleRetire = SHORT_IDLE;
     const a = await rig.connect("Alice", LAN_LINK);
-    const b = await rig.connect("Idler", LAN_LINK);
-    await until(() => a.lobby?.players.length === 2, 3000, "two players");
+    const idler = await rig.connect("Idler", LAN_LINK);
+    const silent = await rig.connect("Silent", LAN_LINK);
+    const spin = await rig.connect("Spinner", LAN_LINK);
+    const all = [a, idler, silent, spin];
+    await until(() => a.lobby?.players.length === 4, 3000, "four players");
     a.send({ type: "setBots", count: 1, difficulty: "easy" });
     await until(() => aiBots(a).length === 1, 3000, "a bot seat");
-    await startRace(a, [a, b], "test-oval", 1);
+    await startRace(a, all, "test-oval", 1);
     void a.driveWithAutopilot(env);
-    b.startHeldDriving();
-    const bi = b.myIndex;
+    idler.startHeldDriving();
+    silent.setHeldInput({ throttle: 1 });
+    silent.startHeldDriving();
+    spin.setHeldInput({ steer: 1 });
+    spin.startHeldDriving();
     const bot = botIndex(a);
-    // in server ticks (the race clock freezes at the first finish); a snapshot goes out every other tick
+    const w = watchRetired(a);
+    const silence = { at: NaN }; // race time the silence started
     let aliceFinish: number | null = null;
-    let finishTick: number | null = null;
-    let retiredTick: number | null = null;
-    let botRetired = false;
+    let aliceSeenMs = NaN;
+    let resultMs = NaN;
     const watch = setInterval(() => {
       const snap = a.lastSnap;
-      if (!snap) return;
-      if (finishTick === null && (snap.racers[a.myIndex]?.finishTime ?? null) !== null) {
+      if (snap && aliceFinish === null && (snap.racers[a.myIndex]?.finishTime ?? null) !== null) {
         aliceFinish = snap.racers[a.myIndex]!.finishTime;
-        finishTick = snap.tick;
+        aliceSeenMs = performance.now();
       }
-      if (retiredTick === null && snap.racers[bi]?.retired) retiredTick = snap.tick;
-      if (bot >= 0 && snap.racers[bot]?.retired) botRetired = true;
+      if (a.result && Number.isNaN(resultMs)) resultMs = performance.now();
     }, 5);
     try {
-      await until(() => !!a.result && !!b.result, 150000, "results");
+      await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 2, 20000, "2 s of racing");
+      silence.at = a.lastSnap!.clock.raceTime;
+      silent.silence(6); // well under the ping timeout (20 s): not dropped, only idle
+      await until(() => all.every((cl) => !!cl.result), 150000, "results");
     } finally {
       clearInterval(watch);
+      w.stop();
     }
-    c.check("Alice finished", aliceFinish !== null, `finish ${fmt(aliceFinish ?? NaN)} s`);
-    c.check(
-      `the idle player is retired ${TIMEOUT_S} s after the first finish`,
-      finishTick !== null && retiredTick !== null && Math.abs((retiredTick - finishTick) / TICK_RATE - TIMEOUT_S) <= 0.1,
-      `retired ${fmt(((retiredTick ?? NaN) - (finishTick ?? NaN)) / TICK_RATE)} s after the finish was seen`,
-    );
-    const idler = a.result!.standings.find((x) => x.name === "Idler");
-    c.check(
-      "the idle player is DNF, ranked behind the finishers",
-      !!idler && !idler.finished && idler.gap === "DNF" && idler.position > 1,
-      `finished ${idler?.finished}, gap ${idler?.gap}, position ${idler?.position}`,
-    );
-    c.check(
-      "the idle player stays connected and gets the result too",
-      b.closeCode === null && !b.result!.standings.find((x) => x.isPlayer)!.finished,
-      `close ${b.closeCode}, own row ${JSON.stringify(b.result!.standings.find((x) => x.isPlayer)?.gap)}`,
-    );
+    const race = rig.ended[0] ?? rig.server.game.currentRace;
+    const reasons = new Map((race?.idleRetired ?? []).map((r) => [r.index, r.reason]));
+    const at = (cl: BotClient): number => w.at.get(cl.myIndex) ?? NaN;
+    c.range("Idler (neutral input) retired at idleS", at(idler), 2.8, 3.4, " s race time");
+    c.check("... as idle", reasons.get(idler.myIndex) === "idle", `${reasons.get(idler.myIndex)}`);
+    c.range("Silent (throttle held, no fresh input) retired idleS into its silence", at(silent) - silence.at, 2.5, 3.8, " s");
+    c.check("... as idle", reasons.get(silent.myIndex) === "idle", `${reasons.get(silent.myIndex)}`);
+    c.range("Spinner (fresh steer, no gate) retired at noProgressS", at(spin), 14.8, 15.4, " s race time");
+    c.check("... as stalled (it kept giving input)", reasons.get(spin.myIndex) === "stalled", `${reasons.get(spin.myIndex)}`);
+    c.check("Alice (driving) is never retired and finishes", !w.at.has(a.myIndex) && aliceFinish !== null, `finish ${fmt(aliceFinish ?? NaN)} s`);
+    c.check("the bot seat is never retired", bot >= 0 && !w.at.has(bot) && !reasons.has(bot), `bot ${bot}`);
+    // the race clock stops at the last human finish (Alice); the result follows after finishDelaySeconds (4 s)
+    c.range("the race ends at Alice's finish (nobody else holds it): result after", (resultMs - aliceSeenMs) / 1000, 3, 6.5, " s");
+    for (const cl of [idler, silent, spin]) {
+      const own = cl.result!.standings.find((x) => x.isPlayer);
+      c.check(
+        `${cl.name} stays connected and gets their own result as DNF`,
+        cl.closeCode === null && !!own && !own.finished && own.gap === "DNF" && own.name === cl.name,
+        `close ${cl.closeCode}, own row ${own?.name} ${own?.gap}`,
+      );
+    }
     const botName = a.raceStart!.racers.find((r) => r.index === bot)?.name;
     const botRow = a.result!.standings.find((x) => x.name === botName);
-    c.check(
-      "the bot seat is never retired by the timer (finished, or shown with its lap)",
-      bot >= 0 && !botRetired && !!botRow && botRow.gap !== "DNF",
-      `bot ${bot}: retired ${botRetired}, gap ${botRow?.gap}`,
-    );
+    c.check("the bot is not DNF in the result", !!botRow && botRow.gap !== "DNF", `gap ${botRow?.gap}`);
     await until(() => rig.ended.length === 1, 10000, "race end");
     c.check("race ended normally (not aborted)", !rig.ended[0]!.aborted, `aborted ${rig.ended[0]!.aborted}`);
     await until(() => a.lobby?.phase === "lobby", 3000, "lobby after race");
-    c.check("back in the lobby with both players", a.lobby!.players.filter((p) => !p.bot).length === 2, `${a.lobby!.players.length} players`);
+    c.check("back in the lobby with all four players", a.lobby!.players.filter((p) => !p.bot).length === 4, `${a.lobby!.players.length} players`);
+  });
+};
+
+/** Every human idle from the start, one bot racing: both humans are retired at idleS and the race ends there (the bot
+ *  does not hold it open, and before v19 nothing would have ended it but the ping timeout). */
+const allIdle: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    rig.server.game.idleRetire = SHORT_IDLE;
+    const a = await rig.connect("Idle A", LAN_LINK);
+    const b = await rig.connect("Idle B", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2, 3000, "two players");
+    a.send({ type: "setBots", count: 1, difficulty: "medium" });
+    await until(() => aiBots(a).length === 1, 3000, "a bot seat");
+    await startRace(a, [a, b], "test-oval", 2);
+    a.startHeldDriving();
+    b.startHeldDriving();
+    const bot = botIndex(a);
+    const w = watchRetired(a);
+    let endRaceTime = NaN;
+    const watch = setInterval(() => {
+      const snap = a.lastSnap;
+      if (snap && snap.clock.phase === "finished" && Number.isNaN(endRaceTime)) endRaceTime = snap.clock.raceTime;
+    }, 5);
+    try {
+      await until(() => !!a.result && !!b.result, 30000, "results");
+    } finally {
+      clearInterval(watch);
+      w.stop();
+    }
+    c.range("both retired at idleS", Math.max(w.at.get(a.myIndex) ?? NaN, w.at.get(b.myIndex) ?? NaN), 2.8, 3.4, " s race time");
+    c.range("the race clock stops there", endRaceTime, 2.8, 3.4, " s");
+    c.check("the bot is never retired", bot >= 0 && !w.at.has(bot), `bot ${bot}`);
+    c.check(
+      "both get their result as DNF, still connected",
+      [a, b].every((cl) => cl.closeCode === null && cl.result!.standings.find((x) => x.isPlayer)?.gap === "DNF"),
+      [a, b].map((cl) => `${cl.closeCode} ${cl.result!.standings.find((x) => x.isPlayer)?.gap}`).join(", "),
+    );
+    await until(() => rig.ended.length === 1, 10000, "race end");
+    c.check("race ended normally (not aborted)", !rig.ended[0]!.aborted, `aborted ${rig.ended[0]!.aborted}`);
+  });
+};
+
+/** A slow player who keeps driving is never cut off: Alice (120 km/h autopilot) finishes, Slow (50 km/h) finishes long
+ *  after her and is not retired; the race ends at Slow's finish. Same short limits, with noProgressS above Slow's gate
+ *  interval (about 18 s at 50 km/h). (A guard against false retirements: it passes without the rule too.) */
+const slowDriver: ScenarioFn = async (env, c) => {
+  await withRig(env, { gridSeed: gridSeedFor(2, { 0: 0 }) }, async (rig) => {
+    rig.server.game.idleRetire = { ...SHORT_IDLE, noProgressS: 30 };
+    const a = await rig.connect("Alice", LAN_LINK);
+    const s = await rig.connect("Slow", LAN_LINK);
+    await startRace(a, [a, s], "test-oval", 1);
+    void a.driveWithAutopilot(env);
+    void s.driveWithAutopilot(env, 50);
+    const w = watchRetired(a);
+    try {
+      await until(() => !!a.result && !!s.result, 180000, "results");
+    } finally {
+      w.stop();
+    }
+    const rows = a.result!.standings;
+    const alice = rows.find((x) => x.name === "Alice");
+    const slow = rows.find((x) => x.name === "Slow");
+    const fa = a.lastSnap!.racers[a.myIndex]!.finishTime ?? NaN;
+    const fs = a.lastSnap!.racers[s.myIndex]!.finishTime ?? NaN;
+    c.check("nobody is retired", w.at.size === 0, [...w.at.keys()].join(","));
+    c.check("both finish", !!alice?.finished && !!slow?.finished, `Alice ${alice?.gap}, Slow ${slow?.gap}`);
+    c.range("Slow finishes long after Alice (s)", fs - fa, 15, 120);
+    c.range("the race clock stops at Slow's finish", a.lastSnap!.clock.raceTime - fs, -0.05, 0.05, " s");
   });
 };
 
@@ -1729,7 +1838,9 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   damageNet,
   latencyNet,
   buildResponsive,
-  finishTimeout,
+  idleRetire,
+  allIdle,
+  slowDriver,
   pingTimeout,
 };
 

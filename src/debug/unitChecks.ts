@@ -83,6 +83,7 @@ import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
 import { lobbySuites } from "./unitChecksLobby";
+import { activitySuites } from "./unitChecksActivity";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -974,6 +975,7 @@ export function unitSuites(): UnitSuite[] {
     { name: "unit: app state machine", run: appStateMachine },
     ...serverSuites(),
     ...lobbySuites(),
+    ...activitySuites(),
     ...scoreboardSuites(),
     ...tutorialSuites(),
     ...tutorialTextSuites(),

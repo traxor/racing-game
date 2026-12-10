@@ -94,6 +94,8 @@ import { createDebugApi } from "./DebugApi";
 import type { DebugHost } from "./DebugApi";
 import { driverName } from "./drivers";
 import { InputQueue } from "./InputQueue";
+import { ActivityTracker, isNeutral } from "./activity";
+import type { Activity, IdleRetireLimits } from "./activity";
 import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
@@ -185,10 +187,11 @@ export interface RaceSessionOptions {
    *  the Rookie (sparring car). The session runs a TutorialDirector (`session.tutorial`), skips the countdown and puts
    *  the HUD in tutorial mode. */
   tutorial?: boolean;
-  /** Online server only (ServerRace passes TUNING.race.finishTimeoutS): once the first human racer has finished, the
-   *  humans still racing are retired (DNF) after this many race seconds, so an idle client cannot hold the race open.
-   *  Sim time only (deterministic). Absent or <= 0 (offline, sim, replica): the race waits for every human. */
-  finishTimeoutS?: number;
+  /** Online server only (ServerRace passes TUNING.race.idle; src/race/activity.ts): a human racer who has not finished
+   *  is retired (DNF, as a leaver) once idle (no fresh non-neutral input for `idleS`) or stalled (no new gate for
+   *  `noProgressS`), never before `graceAfterGoS`. Bots are never retired. Sim time only (deterministic). Absent
+   *  (offline, sim, tutorial, replica): the race waits for every human. */
+  idleRetire?: IdleRetireLimits;
 }
 
 /** Every racer's input during the countdown: both pedals (the vehicle's hold state). Shared, never mutated. */
@@ -216,6 +219,17 @@ interface RacerSlot {
   retired: boolean;
   /** control "ai" only: this racer's bot brain. */
   bot: BotDriver | null;
+  /** The input driverInput returned this tick was newly received (external: a queued tick, not a repeat; local and
+   *  debug overrides always). */
+  fresh: boolean;
+  /** Fresh and not neutral this tick (filled only with RaceSessionOptions.idleRetire). */
+  drove: boolean;
+  /** Idle rule clocks (RaceSessionOptions.idleRetire). */
+  readonly activity: ActivityTracker;
+  /** RaceManager gate event serial last seen (a new one = progress). */
+  gateSerial: number;
+  /** Why the idle rule retired this racer (null: it did not). */
+  retiredFor: Exclude<Activity, "active"> | null;
   /** The input the tick runs with (racerInput fills it every tick). */
   readonly held: InputState;
 }
@@ -336,8 +350,8 @@ export class RaceSession implements GameContext {
   /** Tutorial: the item a box gives the local car instead of rolling (GameContext.itemRollOverride). */
   itemRollOverride: ((car: Car) => ItemId | null) | null = null;
   private readonly botTimer: (() => number) | null;
-  /** RaceSessionOptions.finishTimeoutS (0 = off: wait for every human). */
-  private readonly finishTimeoutS: number;
+  /** RaceSessionOptions.idleRetire (null = off: wait for every human). */
+  private readonly idleRetire: IdleRetireLimits | null;
   /** What the bots see of the other cars (null without bots): one frame per tick, shared. */
   private traffic: Traffic | null = null;
   /** Scratch race view handed to a bot each tick (the bot only reads it). */
@@ -453,6 +467,11 @@ export class RaceSession implements GameContext {
       pulseUse: false,
       pulseSecondary: false,
       retired: false,
+      fresh: false,
+      drove: false,
+      activity: new ActivityTracker(),
+      gateSerial: 0,
+      retiredFor: null,
       held: { ...NEUTRAL_INPUT },
       bot:
         spec.control === "ai"
@@ -460,7 +479,7 @@ export class RaceSession implements GameContext {
           : null,
     }));
     this.botTimer = opts.botTimer ?? null;
-    this.finishTimeoutS = !opts.replica && opts.finishTimeoutS && opts.finishTimeoutS > 0 ? opts.finishTimeoutS : 0;
+    this.idleRetire = !opts.replica && !opts.tutorial && opts.idleRetire ? { ...opts.idleRetire } : null;
     this.withDummies = opts.replica ? false : (opts.dummies ?? true);
     this.viewRacer = opts.replica ? opts.replica.myIndex : (opts.viewRacer ?? null);
     this.laps = opts.replica?.laps ?? opts.laps ?? opts.map.defaultLaps;
@@ -1618,6 +1637,13 @@ export class RaceSession implements GameContext {
     inputs.length = controls.length;
     engineThrottle.length = controls.length;
     for (let i = 0; i < controls.length; i++) inputs[i] = this.racerInput(controls[i]!, i);
+    if (this.idleRetire) {
+      const rule = TUNING.race.idle;
+      for (let i = 0; i < controls.length; i++) {
+        const ctl = controls[i]!;
+        ctl.drove = ctl.fresh && !isNeutral(inputs[i]!, rule);
+      }
+    }
     if (this.viewCar) {
       const vi = this.racers.indexOf(this.viewCar);
       this.lookBackHeld = vi >= 0 && inputs[vi]!.lookBack; // the view car's Look back drives the rear camera
@@ -1895,7 +1921,10 @@ export class RaceSession implements GameContext {
     held.useSecondary = raw.useSecondary;
     held.lookBack = raw.lookBack;
     held.reset = raw.reset;
-    if (ctl.inputOverride) Object.assign(held, ctl.inputOverride);
+    if (ctl.inputOverride) {
+      Object.assign(held, ctl.inputOverride);
+      ctl.fresh = true; // a debug override drives the car (sandbox)
+    }
     if (ctl.pulseUse) {
       // a rising edge needs the button up on the previous tick: if it was down, release it this tick, press the next
       held.useItem = !ctl.prevUse;
@@ -1911,10 +1940,18 @@ export class RaceSession implements GameContext {
   private driverInput(ctl: RacerSlot, i: number): InputState {
     const car = this.racers[i]!;
     const queued = ctl.queue.take(this.tickCount); // always consumed, so queued ticks do not pile up
+    // only an external racer's input can be stale (repeated); local input is polled every tick, overrides drive
+    ctl.fresh = ctl.spec.control !== "external" || ctl.queue.fresh;
     if (ctl.retired) return NEUTRAL_INPUT;
     if (this.tut && i === TUTORIAL_ROOKIE) return NEUTRAL_INPUT; // the director's input replaces it (the slot's inputOverride)
-    if (ctl.autopilotOverride !== null) return autopilotInput(car, this.track, ctl.autopilotOverride);
-    if (i === 0 && this.inputOverride) return { ...NEUTRAL_INPUT, ...this.inputOverride };
+    if (ctl.autopilotOverride !== null) {
+      ctl.fresh = true;
+      return autopilotInput(car, this.track, ctl.autopilotOverride);
+    }
+    if (i === 0 && this.inputOverride) {
+      ctl.fresh = true;
+      return { ...NEUTRAL_INPUT, ...this.inputOverride };
+    }
     if (this.raceManager.finishTime(car) !== null)
       return autopilotInput(car, this.track, TUNING.autopilot.targetSpeedKmh * TUNING.race.coolDownSpeedFactor);
     switch (ctl.spec.control) {
@@ -1959,7 +1996,7 @@ export class RaceSession implements GameContext {
         if (c.spec.control !== "autopilot" && c.spec.control !== "ai" && !(this.tut && i === TUTORIAL_ROOKIE))
           nonBots++;
       }
-      if (this.finishTimeoutS > 0 && nonBots > 0) this.retireLateHumans();
+      if (this.idleRetire && nonBots > 0) this.retireIdleHumans(this.idleRetire);
       let last = 0;
       let all = true;
       for (let i = 0; i < controls.length; i++) {
@@ -1985,28 +2022,37 @@ export class RaceSession implements GameContext {
   }
 
   /**
-   * The finish timer (RaceSessionOptions.finishTimeoutS, online server only): `finishTimeoutS` race seconds after the
-   * first human finished, every human still racing is retired, the same as a player who left (DNF, neutral input).
-   * Bots are never retired: they never hold the finish and keep driving to their result. Stateless (read from the
-   * finish times each tick), so a restart needs no reset.
+   * The activity rule (RaceSessionOptions.idleRetire, online server only; src/race/activity.ts), once per racing tick:
+   * every human who has not finished or left steps their clocks (fresh non-neutral input this tick, a new gate passed,
+   * held while wrecked) and is retired, the same as a player who left (DNF, neutral input), once idle or stalled after
+   * the grace period. Finished racers and bots are never retired; the countdown never counts (the race clock is not
+   * racing then). A reset press counts as input, not as progress.
    */
-  private retireLateHumans(): void {
+  private retireIdleHumans(limits: IdleRetireLimits): void {
     const rm = this.raceManager;
     const controls = this.controls;
-    let first = Infinity;
-    for (let i = 0; i < controls.length; i++) {
-      const c = controls[i]!;
-      if (c.spec.control === "autopilot" || c.spec.control === "ai" || (this.tut && i === TUTORIAL_ROOKIE)) continue;
-      const t = rm.finishTime(this.racers[i]!);
-      if (t !== null && t < first) first = t;
-    }
-    if (first === Infinity || this.clock.raceTime < first + this.finishTimeoutS) return;
+    const dt = TUNING.sim.fixedDt;
+    const raceTime = this.clock.raceTime;
     for (let i = 0; i < controls.length; i++) {
       const c = controls[i]!;
       if (c.retired || c.spec.control === "autopilot" || c.spec.control === "ai" || (this.tut && i === TUTORIAL_ROOKIE))
         continue;
-      if (rm.finishTime(this.racers[i]!) === null) c.retired = true;
+      const car = this.racers[i]!;
+      if (rm.finishTime(car) !== null) continue;
+      const serial = rm.lastGateEvent(car)?.serial ?? 0;
+      const progressed = serial !== c.gateSerial;
+      c.gateSerial = serial;
+      const state = c.activity.step(dt, raceTime, { drove: c.drove, progressed, hold: car.wrecked }, limits);
+      if (state !== "active") {
+        c.retired = true;
+        c.retiredFor = state;
+      }
     }
+  }
+
+  /** Why the activity rule retired racer `i` ("idle" / "stalled"), or null (racing, finished, left, or a bot). */
+  idleRetiredFor(i: number): "idle" | "stalled" | null {
+    return this.controls[i]?.retiredFor ?? null;
   }
 
   /** An AI / autopilot racer (not a dummy or a human) that has not left the race. */
@@ -3239,6 +3285,11 @@ export class RaceSession implements GameContext {
       ctl.pulseUse = false;
       ctl.pulseSecondary = false;
       ctl.retired = false;
+      ctl.fresh = false;
+      ctl.drove = false;
+      ctl.activity.reset();
+      ctl.gateSerial = 0;
+      ctl.retiredFor = null;
       ctl.bot?.reset();
     }
     this.sim.reset();
