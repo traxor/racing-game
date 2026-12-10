@@ -1350,6 +1350,7 @@ export const TUNING = {
     incomingMissileM: 60, // a homing projectile aimed at the player this close raises the MISSILE warning
     /** Spectator mode (race/spectate.ts, v19): a finished / retired player watches the cars still racing. */
     spectate: {
+      finishHoldS: 3.5, // s: after the own car finishes, the view stays on it with the FINISH banner (place and time) before spectating starts
       holdS: 1.5, // s: the view stays on a car that just finished / retired / left, then moves to the next one
       cooldownS: 0.25, // s: next / previous presses this soon after a switch are ignored (a faster swap grows the engine voice pool)
     },

@@ -1727,10 +1727,19 @@ export class RaceSession implements GameContext {
       !sp.active &&
       this.spectateMode === "auto" &&
       this.clock.phase === "racing" &&
-      shouldSpectate(racers, own)
+      shouldSpectate(racers, own) &&
+      this.ownFinishShown(own)
     ) {
       if (sp.start(racers, own)) this.spectateSwitched();
     }
+  }
+
+  /** Whether spectating may start by itself: at once for a retired racer; after a finish only once the FINISH banner
+   *  (own place and time, hudState `ownFinish`) has been up for TUNING.hud.spectate.finishHoldS. */
+  private ownFinishShown(own: number): boolean {
+    const car = this.racers[own];
+    const t = car ? this.raceManager.finishTime(car) : null;
+    return t === null || this.clock.raceTime - t >= TUNING.hud.spectate.finishHoldS;
   }
 
   /** The cars still racing other than the own one, by position (as of the last spectate update; empty when off). */
@@ -2463,6 +2472,10 @@ export class RaceSession implements GameContext {
     const spect = this.spectator.active;
     const ownRacing =
       own.role === "racer" && clock.phase === "racing" && !rm.finished(own) && !this.racerRetired(ownIdx) && !spect;
+    // the own car crossed the line while others still race: its FINISH banner until spectating takes over
+    const ownFinish = own.role === "racer" && !spect ? rm.finishTime(own) : null;
+    h.ownFinishTime = ownFinish;
+    h.ownFinishPosition = ownFinish !== null ? rm.position(own) : 0;
     h.stuckHint = ownRacing && !own.wrecked && own.stuckHint;
     // online: the idle warning (the client's estimate of the server's activity clocks), only while the own car races
     h.idleWarning = ownRacing ? this.idleWarn : null;

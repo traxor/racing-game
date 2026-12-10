@@ -81,7 +81,11 @@ export async function runSpectateScenarios(ctx: Ctx, filter?: string): Promise<S
       until(() => finished(0), 240),
     );
     tick(STEP); // one spectate update after the finish
-    ok("auto: spectating starts when the own racer finishes", session.spectating);
+    ok("auto: the view stays on the own car while its FINISH banner shows", !session.spectating && viewIdx() <= 0);
+    // (the bots finish within the hold on this short lap, so the rest of the scenario starts it by hand right away;
+    // the auto start after the hold is checked at the end, on a restarted race)
+    session.setSpectate(true);
+    ok("spectating started", session.spectating);
     const cands0 = [...session.spectateCandidates()];
     eq("candidates: the three others, by position", [...cands0].sort(), [1, 2, 3]);
     eq(
@@ -174,6 +178,22 @@ export async function runSpectateScenarios(ctx: Ctx, filter?: string): Promise<S
     eq("false stops it", session.setSpectate(false), false);
     ok("back to the own car", session.viewCar === session.ownCar && session.spectateTarget === null);
     ok("off stays off when cycling", !session.spectateCycle(1));
+
+    // auto, with the others far behind: the own FINISH banner holds the view, then spectating starts by itself
+    d.reset({ laps: 1 });
+    speeds.forEach((v, i) => d.setRacerAutopilot(i, true, i === 0 ? v : 40));
+    session.setSpectate("auto");
+    ok(
+      "auto: the own racer finishes first",
+      until(() => finished(0), 240),
+    );
+    tick(STEP);
+    ok(
+      "auto: the view stays on the own car right after its finish",
+      !session.spectating && session.viewCar === session.ownCar,
+    );
+    tick(TUNING.hud.spectate.finishHoldS);
+    ok("auto: spectating starts once the finish hold has passed", session.spectating && session.spectateTarget !== 0);
   } catch (e) {
     error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
   } finally {

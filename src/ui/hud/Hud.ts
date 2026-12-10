@@ -100,6 +100,10 @@ export interface HudState {
   lastLap: { index: number; time: number; completedAt: number; deltaToBest: number | null } | null;
   /** Player's finish time once phase is "finished", else null. */
   finishTime: number | null;
+  /** The own car's finish time once it has finished and is not spectating (others may still race): shows the FINISH
+   *  banner with `ownFinishPosition`. null / absent otherwise. */
+  ownFinishTime?: number | null;
+  ownFinishPosition?: number;
   /** Gate the player must cross next (minimap marker). */
   nextCheckpoint: number;
   /** A later gate was crossed while `nextCheckpoint` is still missing: "MISSED CHECKPOINT". */
@@ -1900,11 +1904,15 @@ export class Hud {
     }
 
     // finish banner
-    if (s.phase === "finished") {
-      const key = `${s.position}|${s.finishTime}`;
+    const ownDone = s.ownFinishTime !== null && s.ownFinishTime !== undefined;
+    if (s.phase === "finished" || ownDone) {
+      // the own car's place and time as soon as it crosses the line (others may still be racing), else the view car's
+      const pos = ownDone ? (s.ownFinishPosition ?? s.position) : s.position;
+      const time = ownDone ? s.ownFinishTime! : s.finishTime;
+      const key = `${pos}|${time}`;
       if (key !== this.lastFinishKey) {
         this.lastFinishKey = key;
-        this.finishSub.text = `${s.position}${ordinal(s.position)}   ${s.finishTime === null ? "" : formatTime(s.finishTime)}`;
+        this.finishSub.text = `${pos}${ordinal(pos)}   ${time === null ? "" : formatTime(time)}`;
       }
       this.finishBox.isVisible = true;
     } else if (this.finishBox.isVisible) {
