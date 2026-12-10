@@ -6,7 +6,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 
 **Status:** the vertical slice and the plans since (v2 to v19, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
-  preview), online lobby, graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
+  preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
+  between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
   `MapDefinition.credit` shows in the map selection and the lobby. The loading screen has Cancel (also Escape / Back).
 - **Six maps** in the menu (plus the flat test oval, a dev map since v13: debug mode only); Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
   Canal Quarter (city, golden hour: squared corners, old-town alleys, a fountain loop, a plaza chicane, the harbour

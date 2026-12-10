@@ -331,12 +331,6 @@ html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
 .step-out { min-width: 2.2em; text-align: center; font-weight: 800; }
 .player-dot { width: 0.9em; height: 0.9em; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.5); flex: none; }
 .player-car { margin-right: auto; color: var(--ink-dim); font-size: 0.85em; letter-spacing: 0.08em; text-transform: uppercase; }
-.lobby-garage { margin-bottom: 1.2em; }
-.garage--compact { display: block; }
-.garage--compact .garage-side { padding: 0.8em 1em; }
-.garage--compact .garage-cars { flex-direction: row; flex-wrap: wrap; }
-.garage--compact .garage-car { flex: 1 1 9em; }
-.garage--compact .garage-paint-label { margin-top: 0.8em; }
 .player .badge { margin: 0; }
 .badge--host { color: var(--accent2); }
 .badge--you { color: var(--cyan); }
@@ -390,6 +384,44 @@ html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
 @media (max-width: 700px) {
   .garage { grid-template-columns: 1fr 1fr; }
   .garage-stage { display: none; }
+}
+
+/* online lobby showroom: the lobby panel left, the turntable car in the stage (the camera frames the car into it,
+   MenuUi.frameShowroom), class + paint picker and the stats right. Reuses the garage grid and panels. */
+.menu-root--backdrop.menu-root--showroom { background: linear-gradient(90deg, rgba(7, 11, 18, 0.55), rgba(7, 11, 18, 0) 38%, rgba(7, 11, 18, 0) 66%, rgba(7, 11, 18, 0.5)); }
+.screen--lobby { padding: 2.2em 2.5em 1.6em; }
+.garage--lobby { grid-template-columns: minmax(20em, 27em) minmax(8em, 1fr) minmax(16em, 20em); }
+.garage--lobby .garage-stage { align-self: stretch; }
+.lobby-main .cards { grid-template-columns: repeat(auto-fill, minmax(11em, 1fr)); gap: 0.7em; }
+.lobby-main .cards--single { grid-template-columns: minmax(11em, 18em); }
+.lobby-main .card-blurb { display: none; }
+.lobby-main .options { margin-bottom: 0; }
+.lobby-car .garage-cars { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5em; }
+.lobby-car .garage-car { padding: 0.5em 0.8em; justify-content: center; }
+.lobby-car .garage-car-role { display: none; } /* the tagline shows under the class name below */
+.lobby-car .garage-paint-label { margin-top: 1em; }
+.lobby-car-stats { margin-top: 1.1em; padding-top: 0.9em; border-top: 1px solid var(--line); }
+.lobby-car-stats .garage-title { font-size: 1.3em; }
+.lobby-car-stats .garage-role { margin-bottom: 0.7em; }
+.lobby-car-stats .garage-stats { gap: 0.6em; }
+/* label and number on one line, the bar under them: the panel fits a 720 px high window without scrolling */
+.lobby-car-stats .garage-stat { grid-template-columns: auto 1fr; column-gap: 0.6em; align-items: baseline; }
+.lobby-car-stats .garage-stat-label { grid-row: 1; grid-column: 1; }
+.lobby-car-stats .garage-stat-raw { grid-row: 1; grid-column: 2; text-align: right; font-size: 0.75em; }
+.lobby-car-stats .garage-bar { grid-row: 2; grid-column: 1 / span 2; }
+/* touch tablets: 44 px swatches take two rows, so the rest tightens to keep the stats in view */
+html[data-touch="1"] .lobby-car .garage-paint-label { margin-top: 0.7em; }
+html[data-touch="1"] .lobby-car-stats { margin-top: 0.8em; padding-top: 0.7em; }
+html[data-touch="1"] .lobby-car-stats .garage-role { margin-bottom: 0.5em; }
+html[data-touch="1"] .lobby-car-stats .garage-stats { gap: 0.4em; }
+@media (max-width: 1100px) {
+  .garage--lobby { grid-template-columns: minmax(17em, 23em) minmax(8em, 1fr) minmax(15em, 18em); gap: 1em; }
+}
+@media (max-width: 900px), (max-height: 640px) {
+  .screen--lobby { padding: 1.2em 1em 1em; }
+}
+@media (max-width: 700px) {
+  .garage--lobby { grid-template-columns: 1fr 1fr; }
 }
 
 
@@ -504,10 +536,25 @@ html[data-form-factor="phone"] .garage-stat-raw { display: none; }
 html[data-form-factor="phone"] .screen--garage .screen-foot { position: absolute; left: 50%; bottom: max(0.5em, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 0; width: min(14em, 28vw); }
 html[data-form-factor="phone"] .screen--garage .start-btn { width: 100%; padding-inline: 0.6em; }
 html[data-form-factor="phone"] .screen--garage .start-btn .big-btn-label { font-size: 1em; }
-html[data-form-factor="phone"] .garage--compact .garage-cars { flex-direction: row; }
 
 /* lobby */
 html[data-form-factor="phone"] .player { padding: 0.35em 0.8em; }
+/* phone lobby: the car panel fits the short screen without scrolling (no section labels, one swatch row, label and
+   bar on one line per stat) */
+html[data-form-factor="phone"] .garage--lobby { grid-template-columns: minmax(15em, 1.25fr) minmax(7em, 1fr) minmax(13em, 1.1fr); gap: 0.6em; }
+html[data-form-factor="phone"] .lobby-main .cards > .card { flex-basis: min(11em, 40vw); }
+html[data-form-factor="phone"] .lobby-car > .section-label { display: none; }
+html[data-form-factor="phone"] .lobby-car .garage-cars { gap: 0.35em; }
+html[data-form-factor="phone"] .lobby-car .garage-car { padding: 0.3em 0.5em; }
+html[data-form-factor="phone"] .lobby-car .garage-swatches { gap: 0.25em; margin-top: 0.5em; flex-wrap: nowrap; justify-content: space-between; }
+html[data-form-factor="phone"] .lobby-car .garage-swatch { width: 36px; height: 36px; flex: none; }
+html[data-form-factor="phone"] .lobby-car-stats { margin-top: 0.5em; padding-top: 0.4em; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-title { font-size: 1.05em; display: inline; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-role { display: inline; margin: 0 0 0 0.6em; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-stats { gap: 0.3em; margin-top: 0.4em; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-stat { grid-template-columns: 6.5em 1fr; align-items: center; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-stat-label { font-size: 0.68em; letter-spacing: 0.08em; }
+html[data-form-factor="phone"] .lobby-car-stats .garage-bar { grid-row: 1; grid-column: 2; }
 
 /* results: summary and buttons left, standings scroll right */
 html[data-form-factor="phone"] .panel--results { width: min(62em, 100%); max-height: 100%; overflow: hidden; display: grid; grid-template-columns: minmax(14em, 0.8fr) 1.4fr; grid-template-rows: auto 1fr auto; column-gap: 1.2em; }

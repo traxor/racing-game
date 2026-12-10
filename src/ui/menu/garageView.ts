@@ -1,6 +1,8 @@
 // Garage picker: a view over a (class, colour) pair. A class list and paint swatches on the left, the stat panel on the
-// right and an empty middle where the 3D turntable shows. Used by the single player flow now and the online lobby later:
-// the caller owns the selection, re-renders and tells the 3D backdrop (App.menuBackdrop.showCar).
+// right and an empty middle where the 3D turntable shows. The pieces (garagePicker, garageStats, garageStage) are shared
+// by the single player garage (buildGarage) and the online lobby, which puts its own panel on the left and the picker
+// plus the stats on the right. The caller owns the selection, re-renders and tells the 3D backdrop
+// (App.menuBackdrop.showCar).
 import { CAR_CLASSES } from "../../vehicle/CarClass";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { PAINT_SWATCHES, sameColor } from "../../vehicle/paintSwatches";
@@ -17,8 +19,6 @@ export interface GarageOpts {
   onChange(classId: CarClassId, color: [number, number, number]): void;
   /** Prefix of the data-fid of the buttons (a second picker on the same screen). */
   fidPrefix?: string;
-  /** Only the class list and the paint swatches (online lobby): no stage, no stat panel. */
-  compact?: boolean;
   /** Drag on the stage (the empty middle where the 3D turntable shows): car yaw delta in radians (0 on pointer down). */
   onDrag?: (deltaRad: number) => void;
 }
@@ -59,7 +59,8 @@ export function linearToCss(c: LinearColor): string {
   return `#${hex(c[0])}${hex(c[1])}${hex(c[2])}`;
 }
 
-export function buildGarage(o: GarageOpts): HTMLElement {
+/** The class list and the paint swatches (the garage's left panel content). */
+export function garagePicker(o: GarageOpts): HTMLElement[] {
   const fid = o.fidPrefix ?? "";
   const items = CAR_CLASSES.map((id) => {
     const on = id === o.classId;
@@ -95,7 +96,17 @@ export function buildGarage(o: GarageOpts): HTMLElement {
     b.addEventListener("click", () => o.onChange(o.classId, [...sw.color]));
     return b;
   });
-  const stats = carClassStats(o.classId);
+  return [
+    h("div", { class: "section-label" }, "Car"),
+    h("div", { class: "garage-cars", role: "radiogroup", "aria-label": "Car class" }, ...items),
+    h("div", { class: "section-label garage-paint-label" }, "Paint"),
+    h("div", { class: "garage-swatches", role: "radiogroup", "aria-label": "Paint colour" }, ...swatches),
+  ];
+}
+
+/** The class's name, tagline and stat bars (the garage's right panel content); the numbers come from carClassStats. */
+export function garageStats(classId: CarClassId): HTMLElement[] {
+  const stats = carClassStats(classId);
   const rows = STAT_KEYS.map((k) =>
     h(
       "li",
@@ -116,55 +127,58 @@ export function buildGarage(o: GarageOpts): HTMLElement {
       h("span", { class: "garage-stat-raw" }, statDetail(k, stats)),
     ),
   );
-  const info = CAR_CLASS_INFO[o.classId];
-  const left = h(
-    "div",
-    { class: "garage-side garage-side--left panel" },
-    h("div", { class: "section-label" }, "Car"),
-    h("div", { class: "garage-cars", role: "radiogroup", "aria-label": "Car class" }, ...items),
-    h("div", { class: "section-label garage-paint-label" }, "Paint"),
-    h("div", { class: "garage-swatches", role: "radiogroup", "aria-label": "Paint colour" }, ...swatches),
-  );
-  if (o.compact) return h("div", { class: "garage garage--compact" }, left);
+  const info = CAR_CLASS_INFO[classId];
+  return [
+    h("div", { class: "garage-title" }, info.name),
+    h("div", { class: "garage-role" }, info.tagline),
+    h("ul", { class: "garage-stats" }, ...rows),
+  ];
+}
+
+/** The single player garage: picker left, the stage (3D turntable behind it) in the middle, stats right. */
+export function buildGarage(o: GarageOpts): HTMLElement {
   return h(
     "div",
     { class: "garage" },
-    left,
-    dragStage(o.onDrag),
-    h(
-      "div",
-      { class: "garage-side garage-side--right panel" },
-      h("div", { class: "garage-title" }, info.name),
-      h("div", { class: "garage-role" }, info.tagline),
-      h("ul", { class: "garage-stats" }, ...rows),
-    ),
+    h("div", { class: "garage-side garage-side--left panel" }, ...garagePicker(o)),
+    garageStage(o.onDrag),
+    h("div", { class: "garage-side garage-side--right panel" }, ...garageStats(o.classId)),
   );
 }
 
-/** The garage stage: an empty area over the 3D turntable that turns the car by horizontal pointer drag. */
-function dragStage(onDrag?: (deltaRad: number) => void): HTMLElement {
+/**
+ * The garage stage: an empty area over the 3D turntable that turns the car by horizontal pointer drag. The drag is
+ * followed on the window, so it survives the stage being replaced by a re-render mid-drag (the online lobby re-renders
+ * on every lobby message).
+ */
+export function garageStage(onDrag?: (deltaRad: number) => void): HTMLElement {
   const stage = h("div", { class: "garage-stage", "aria-hidden": "true" });
   if (!onDrag) return stage;
-  let id = -1;
-  let lastX = 0;
   stage.addEventListener("pointerdown", (e) => {
-    id = e.pointerId;
-    lastX = e.clientX;
-    stage.setPointerCapture(id);
+    const id = e.pointerId;
+    let lastX = e.clientX;
+    try {
+      stage.setPointerCapture(id); // released if a re-render removes the stage: the window listeners carry on
+    } catch {
+      /* not an active pointer (synthetic event): the window listeners still follow it */
+    }
     stage.classList.add("garage-stage--drag");
     onDrag(0);
+    const move = (ev: PointerEvent): void => {
+      if (ev.pointerId !== id) return;
+      onDrag((ev.clientX - lastX) * TURNTABLE_DRAG_RAD_PER_PX);
+      lastX = ev.clientX;
+    };
+    const end = (ev: PointerEvent): void => {
+      if (ev.pointerId !== id) return;
+      stage.classList.remove("garage-stage--drag");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   });
-  stage.addEventListener("pointermove", (e) => {
-    if (e.pointerId !== id) return;
-    onDrag((e.clientX - lastX) * TURNTABLE_DRAG_RAD_PER_PX);
-    lastX = e.clientX;
-  });
-  const end = (e: PointerEvent): void => {
-    if (e.pointerId !== id) return;
-    id = -1;
-    stage.classList.remove("garage-stage--drag");
-  };
-  stage.addEventListener("pointerup", end);
-  stage.addEventListener("pointercancel", end);
   return stage;
 }

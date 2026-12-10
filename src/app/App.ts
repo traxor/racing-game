@@ -132,6 +132,13 @@ export interface MenuBackdrop {
   hide(): void;
   /** Garage preview: a turntable car on the map's start (class change rebuilds it, colour change repaints it). Idempotent. */
   showCar?(classId: CarClassId, color: readonly [number, number, number]): void;
+  /**
+   * Where on screen the turntable car must fit (the online lobby's stage between its panels), as fractions of the
+   * canvas width: the stage's centre and width. null: the garage framing (centred, panels at the sides).
+   */
+  frameCar?(frame: { centerX: number; width: number } | null): void;
+  /** Garage drag-to-rotate: turns the car by `deltaRad` and pauses the auto-spin for a moment. */
+  dragYaw?(deltaRad: number): void;
   /** Back to the flyover. */
   hideCar?(): void;
   /** Called by the render loop while in the menu; returns true when it drew a frame. */
@@ -661,7 +668,8 @@ export class App {
     this._state = next;
     if (isMenu && !wasMenu) this.backdrop?.show(this.backdropMapId(next));
     else if (!isMenu && wasMenu) this.backdrop?.hide();
-    else if (next.kind === "lobby" && prev.kind === "lobby" && next.lobby.mapId !== prev.lobby.mapId)
+    // menu <-> lobby and the host's map pick: the backdrop follows the map (the lobby's, else the selected one)
+    else if (isMenu && this.backdropMapId(next) !== this.backdropMapId(prev))
       this.backdrop?.show(this.backdropMapId(next));
     // prefetch: the menu (and the lobby's map) fetch ahead; a load or race owns the network (see startRace)
     if (isMenu) {

@@ -36,7 +36,9 @@ import { CHAPTER_TITLES, TUTORIAL_STEPS } from "../../tutorial/script";
 import { TUTORIAL_MAP_ID } from "../../maps";
 import { drawTrackPreview } from "./preview";
 import { hintAt, hintsFor } from "./loadHints";
-import { buildGarage, linearToCss } from "./garageView";
+import { buildGarage, garagePicker, garageStage, garageStats, linearToCss } from "./garageView";
+import type { CarClassId } from "../../vehicle/CarClass";
+import { sameColor } from "../../vehicle/paintSwatches";
 import { segmented, stepper } from "./widgets";
 import "./menu.css";
 
@@ -46,6 +48,8 @@ export const GAME_TITLE = "VELOCITY STRIKE";
 const FOCUSABLE = "button:not([disabled]), input[type=range]:not([disabled]), input[type=text]:not([disabled])";
 const ONLINE_STORAGE_KEY = "racing-game.online";
 const MAX_NAME = 16;
+/** Lobby: how long a car pick shows before the lobby echoes it; after that the server's value wins (a refused pick). */
+const LOBBY_CAR_ECHO_MS = 3000;
 
 interface OnlinePrefs {
   name: string;
@@ -97,6 +101,10 @@ export class MenuUi {
   /** Lobby sounds: the player count and readiness of the last render (-1 outside a lobby). */
   private lobbyCount = -1;
   private lobbyEnough = false;
+  /** Lobby: the car last picked here, shown until the lobby echoes it (or a few seconds pass: the server refused). */
+  private lobbyCarPending: { classId: CarClassId; color: [number, number, number]; at: number } | null = null;
+  /** Lobby: the car the showroom turntable shows (set by lobbyScreen; null while a race runs). */
+  private lobbyShowroom: { classId: CarClassId; color: readonly [number, number, number] } | null = null;
   /** Sandbox code (debug only) is loaded on demand so it stays out of the player's main chunk. */
   private sbMods: {
     newScenario: typeof import("../../app/SandboxController").newScenario;
@@ -140,6 +148,7 @@ export class MenuUi {
     document.title = GAME_TITLE.replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => a + b.toLowerCase());
     window.addEventListener("keydown", this.onKeyDown, true);
     this.root.addEventListener("focusin", this.onFocusIn);
+    window.addEventListener("resize", this.onResize);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
     this.wireSounds();
     app.onStateChange((s) => {
@@ -199,7 +208,7 @@ export class MenuUi {
     if (!audio) return;
     if (prevClass !== classId) {
       audio.ui("garageClass");
-      if (this.screenKey === "menu:garage") audio.garage(classId as import("../../vehicle/CarClass").CarClassId);
+      if (this.screenKey === "menu:garage") audio.garage(classId as CarClassId);
     } else audio.ui("garagePaint");
   }
 
@@ -207,6 +216,7 @@ export class MenuUi {
     this.stopLoadingUi();
     window.removeEventListener("keydown", this.onKeyDown, true);
     this.root.removeEventListener("focusin", this.onFocusIn);
+    window.removeEventListener("resize", this.onResize);
     cancelAnimationFrame(this.rafId);
     this.root.remove();
   }
@@ -223,6 +233,7 @@ export class MenuUi {
     // a rerender on the same screen keeps the scroll positions (settings list, swipeable map row)
     const scrolls = keepFocus ? this.readScrolls() : null;
     this.stopLoadingUi();
+    this.lobbyShowroom = null;
     let screen: HTMLElement | null;
     switch (state.kind) {
       case "menu":
@@ -249,15 +260,25 @@ export class MenuUi {
       default:
         screen = null;
     }
-    if (state.kind !== "lobby") this.lobbyCount = -1;
+    if (state.kind !== "lobby") {
+      this.lobbyCount = -1;
+      this.lobbyCarPending = null;
+    }
     const key = state.kind + ("screen" in state ? `:${state.screen}` : "");
     this.screenKey = key;
-    // garage: the backdrop shows the chosen car on its turntable (idempotent: a repaint or a rebuild per change)
+    // garage and lobby: the backdrop shows the chosen car on its turntable (idempotent: a paint change only repaints,
+    // a class change rebuilds, the same car again does nothing, so the many lobby re-renders never restart it)
+    const bd = this.app.menuBackdrop;
+    const showroom = this.lobbyShowroom as MenuUi["lobbyShowroom"]; // set by lobbyScreen above
     if (state.kind === "menu" && state.screen === "garage") {
-      this.app.menuBackdrop?.showCar?.(this.app.settings.carClass, this.app.settings.carColor);
+      bd?.frameCar?.(null);
+      bd?.showCar?.(this.app.settings.carClass, this.app.settings.carColor);
       this.app.audio?.garage(this.app.settings.carClass);
+    } else if (showroom) {
+      bd?.showCar?.(showroom.classId, showroom.color);
+      this.app.audio?.garage(null);
     } else {
-      this.app.menuBackdrop?.hideCar?.();
+      bd?.hideCar?.();
       this.app.audio?.garage(null);
     }
     const wasVisible = this.visible;
@@ -265,8 +286,9 @@ export class MenuUi {
     this.root.hidden = !this.visible;
     this.root.className = `menu-root menu-root--${state.kind}${"screen" in state ? ` menu-root--${state.screen}` : ""}${
       this.app.hasMenuBackdrop ? " menu-root--backdrop" : ""
-    }${this.root.classList.contains("using-nav") ? " using-nav" : ""}`;
+    }${showroom ? " menu-root--showroom" : ""}${this.root.classList.contains("using-nav") ? " using-nav" : ""}`;
     this.root.replaceChildren(...(screen ? [screen] : []));
+    if (showroom) this.frameShowroom();
     if (!this.visible) {
       this.padNav.reset();
       return;
@@ -284,6 +306,20 @@ export class MenuUi {
     if (scrolls && key === prevKey) this.writeScrolls(scrolls);
     else this.centerSelectedCard();
   }
+
+  /** Lobby showroom: tells the backdrop where the stage between the panels is, so the turntable car fits into it. */
+  private frameShowroom(): void {
+    const stage = this.root.querySelector<HTMLElement>(".garage--lobby .garage-stage");
+    const r = stage?.getBoundingClientRect();
+    const w = window.innerWidth;
+    this.app.menuBackdrop?.frameCar?.(
+      r && r.width > 0 && w > 0 ? { centerX: (r.left + r.width / 2) / w, width: r.width / w } : null,
+    );
+  }
+
+  private readonly onResize = (): void => {
+    if (this.lobbyShowroom) this.frameShowroom();
+  };
 
   private static readonly SCROLL_SELECTORS = [".panel--scroll", ".cards", ".garage-side", ".results-tables"];
 
@@ -874,47 +910,84 @@ export class MenuUi {
         racing ? "A race is in progress. You join the next one." : "Waiting for the host to start the race…",
       );
     }
+    const footer = h(
+      "footer",
+      { class: "screen-foot screen-foot--split" },
+      this.button("Leave", () => this.app.leaveOnline(), "", "leave"),
+      foot,
+    );
+    const lobbyContent = [
+      // the host's bot controls sit above the list: rows added below never move the + button
+      ...botRows,
+      h("div", { class: "section-label" }, `Players (${lobby.players.length})`),
+      h("ul", { class: "players" }, ...rows),
+      h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
+      ...settings,
+      racing && isHost
+        ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.")
+        : null,
+      error ? h("p", { class: "notice", role: "alert" }, error) : null,
+    ];
+    // while a race runs the car cannot change: the plain lobby panel, the backdrop flies over the track
+    if (racing)
+      return h(
+        "main",
+        { class: "screen screen--panel" },
+        this.header("Online Lobby", () => this.app.leaveOnline()),
+        h("div", { class: "panel panel--scroll" }, ...lobbyContent),
+        footer,
+      );
+    // the showroom: lobby panel left, the turntable car in the middle (drag turns it), car picker + stats right
+    const car = this.lobbyCar(me);
+    this.lobbyShowroom = car;
+    const carOpts = {
+      classId: car.classId,
+      color: car.color,
+      onDrag: (rad: number) => this.app.menuBackdrop?.dragYaw?.(rad),
+      onChange: (classId: CarClassId, color: [number, number, number]) => {
+        this.garageSound(car.classId, classId);
+        this.lobbyCarPending = { classId, color, at: performance.now() };
+        this.app.setOnlineCar(classId, color);
+        this.rerender(); // the pick shows at once; the lobby echo confirms it
+      },
+    };
     return h(
       "main",
-      { class: "screen screen--panel" },
+      { class: "screen screen--lobby" },
       this.header("Online Lobby", () => this.app.leaveOnline()),
       h(
         "div",
-        { class: "panel panel--scroll" },
-        // the host's bot controls sit above the list: rows added below never move the + button
-        ...botRows,
-        h("div", { class: "section-label" }, `Players (${lobby.players.length})`),
-        h("ul", { class: "players" }, ...rows),
-        racing
-          ? null
-          : h(
-              "div",
-              { class: "lobby-garage" },
-              h("div", { class: "section-label" }, "Your car"),
-              buildGarage({
-                classId: me?.carClass ?? this.app.settings.carClass,
-                color: me?.color ?? this.app.settings.carColor,
-                compact: true,
-                onChange: (classId, color) => {
-                  this.garageSound(me?.carClass ?? this.app.settings.carClass, classId);
-                  this.app.setOnlineCar(classId, color);
-                },
-              }),
-            ),
-        h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
-        ...settings,
-        racing && isHost
-          ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.")
-          : null,
-        error ? h("p", { class: "notice", role: "alert" }, error) : null,
+        { class: "garage garage--lobby" },
+        h("div", { class: "garage-side panel lobby-main" }, ...lobbyContent),
+        garageStage(carOpts.onDrag),
+        h(
+          "div",
+          { class: "garage-side garage-side--right panel lobby-car" },
+          ...garagePicker(carOpts),
+          h("div", { class: "lobby-car-stats" }, ...garageStats(car.classId)),
+        ),
       ),
-      h(
-        "footer",
-        { class: "screen-foot screen-foot--split" },
-        this.button("Leave", () => this.app.leaveOnline(), "", "leave"),
-        foot,
-      ),
+      footer,
     );
+  }
+
+  /** Lobby: the car to show for this player: a pick not yet echoed by the server, else the lobby's (server) value. */
+  private lobbyCar(me: LobbyInfo["players"][number] | undefined): {
+    classId: CarClassId;
+    color: [number, number, number];
+  } {
+    const server = {
+      classId: me?.carClass ?? this.app.settings.carClass,
+      color: [...(me?.color ?? this.app.settings.carColor)] as [number, number, number],
+    };
+    const p = this.lobbyCarPending;
+    if (!p) return server;
+    const echoed = p.classId === server.classId && sameColor(p.color, server.color);
+    if (echoed || performance.now() - p.at > LOBBY_CAR_ECHO_MS) {
+      this.lobbyCarPending = null;
+      return server;
+    }
+    return { classId: p.classId, color: [...p.color] };
   }
 
   private singlePlayerScreen(): HTMLElement {
@@ -1072,7 +1145,7 @@ export class MenuUi {
       buildGarage({
         classId: carClass,
         color: carColor,
-        onDrag: (rad) => (this.app.menuBackdrop as { dragYaw?(rad: number): void } | null)?.dragYaw?.(rad),
+        onDrag: (rad) => this.app.menuBackdrop?.dragYaw?.(rad),
         onChange: (classId, color) => {
           this.garageSound(this.app.settings.carClass, classId);
           this.app.updateSettings({ carClass: classId, carColor: color });
