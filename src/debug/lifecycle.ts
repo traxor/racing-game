@@ -9,7 +9,10 @@ import { TUNING } from "../config/tuning";
 import { ALL_MAPS, DEFAULT_MAP_ID } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { Track } from "../track/Track";
+import { ME_DIGITS, roundDeep, toNetInput } from "../net/protocol";
 import type { NetRacer, NetSnapshot } from "../net/protocol";
+import type { SampledInput } from "../net/replica";
+import { NEUTRAL_INPUT } from "../types";
 import type { RacerSpec } from "../types";
 
 export interface LifecycleResult {
@@ -407,6 +410,132 @@ export async function spectatorReplicaLifecycle(
   );
 }
 
+/**
+ * A predicted replica (v20 WP2): the own car is a dynamic body stepped on the client with remote proxies, reconciled against
+ * the `me` of each snapshot. An authoritative session races (own racer driven by a constant input, three bots); the replica
+ * is fed its snapshots 6 ticks late with the same inputs sampled 6 ticks ahead. It must predict (not fall back), never
+ * produce a NaN pose, and dispose without leaving a Havok body, shape or scene behind.
+ */
+export async function predictedReplicaLifecycle(
+  engine: NullEngine,
+  wasmBinary: ArrayBuffer,
+  out: LifecycleResult,
+): Promise<void> {
+  const map = ALL_MAPS.find((m) => m.id === "test-oval") ?? ALL_MAPS[0]!;
+  const baseScenes = engine.scenes.length;
+  const problems: string[] = [];
+  const specs: RacerSpec[] = [
+    { name: "Own", control: "external", carClass: "striker", color: [0.6, 0.1, 0.1] },
+    { name: "Bot A", control: "ai", carClass: "wasp", color: [0.1, 0.6, 0.1], ai: { difficulty: "hard" } },
+    { name: "Bot B", control: "ai", carClass: "bulwark", color: [0.1, 0.1, 0.6], ai: { difficulty: "medium" } },
+    { name: "Bot C", control: "ai", carClass: "lance", color: [0.6, 0.6, 0.1], ai: { difficulty: "expert" } },
+  ];
+  const server = await RaceSession.create({
+    engine,
+    map,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary,
+    dummies: false,
+    laps: 1,
+    racers: specs,
+  });
+  const input = { ...NEUTRAL_INPUT, throttle: 0.7 };
+  const snaps: NetSnapshot[] = [];
+  const sampled: SampledInput[] = [];
+  const LEAD = 6;
+  const step = (): void => {
+    server.pushInput(0, server.currentTick, input);
+    server.stepTick();
+    sampled.push({ tick: server.currentTick + LEAD, input });
+    if (server.currentTick % 2 !== 0) return;
+    const w = server.captureNet();
+    snaps.push({
+      type: "snapshot",
+      tick: w.tick,
+      ack: { lastInputTick: -1, late: 0 },
+      clock: w.clock,
+      cars: w.cars,
+      racers: w.racers,
+      race: w.raceStates,
+      pickups: w.pickups,
+      repairs: w.repairs,
+      projectiles: w.projectiles,
+      hazards: w.hazards,
+      holes: w.holes,
+      events: w.events,
+      ...(w.tick > 0
+        ? { me: { s: roundDeep(w.states[0]!, ME_DIGITS), in: toNetInput(w.tick - 1, input), rm: roundDeep(w.raceStates[0]!, ME_DIGITS) } }
+        : {}),
+    });
+    while (snaps.length > 0 && snaps[0]!.tick < w.tick - 120) snaps.shift();
+  };
+  const racers: NetRacer[] = specs.map((s, i) => ({
+    index: i,
+    playerId: i + 1,
+    name: s.name,
+    color: s.color!,
+    carClass: s.carClass!,
+    ...(s.control === "ai" ? { bot: s.ai!.difficulty } : {}),
+  }));
+  const replica = await RaceSession.create({
+    engine,
+    map,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary,
+    predict: true,
+    replica: {
+      racers,
+      myIndex: 0,
+      mapId: map.id,
+      laps: 1,
+      predict: true,
+      serverTick: () => (snaps[snaps.length - 1]?.tick ?? 0) + 6,
+      snapshots: () => snaps,
+      interpDelayTicks: () => 6,
+      drainSampledInputs: (o: SampledInput[]) => {
+        o.push(...sampled);
+        sampled.length = 0;
+      },
+    },
+  });
+  const plugin = replica.scene.getPhysicsEngine()?.getPhysicsPlugin() as unknown as HavokPluginInternals | undefined;
+  const dt = 1 / 60;
+  let frames = 0;
+  let nan = false;
+  for (let i = 0; i < 700; i++) {
+    step();
+    replica.updateReplica(dt);
+    frames++;
+    const p = replica.racers[0]!.renderPosition;
+    if (!Number.isFinite(p.x + p.y + p.z)) nan = true;
+  }
+  if (!replica.ownCarPredicted) problems.push("the own car was not predicted");
+  if (nan) problems.push("NaN in the drawn pose");
+  const st = replica.predictionStats();
+  if (st.matches < 20) problems.push(`only ${st.matches} matches`);
+  const own = replica.racers[0]!;
+  const srv = server.racers[0]!;
+  const gap = Math.hypot(own.renderPosition.x - srv.renderPosition.x, own.renderPosition.z - srv.renderPosition.z);
+  if (!(gap < 12)) problems.push(`predicted car ${gap.toFixed(1)} m from the server's`);
+  replica.dispose();
+  server.dispose();
+  if (
+    engine.scenes.length !== baseScenes ||
+    (plugin?._bodies.size ?? 0) !== 0 ||
+    (plugin?._shapes.size ?? 0) !== 0 ||
+    !replica.scene.isDisposed ||
+    replica.scene.onBeforeRenderObservable.hasObservers()
+  )
+    problems.push("the predicted replica leaked");
+  const ok = problems.length === 0;
+  if (!ok) out.ok = false;
+  out.lines.push(
+    `${ok ? "PASS" : "FAIL"}  lifecycle predicted replica ${map.id} (${frames} frames, ${st.matches} matches, ${st.replays} replays)${ok ? "" : `: ${problems.slice(0, 6).join(" | ")}`}`,
+  );
+}
+
 export async function checkLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer): Promise<LifecycleResult> {
   const out: LifecycleResult = { ok: true, lines: [] };
   await trackLifecycle(engine, wasmBinary, out);
@@ -414,5 +543,6 @@ export async function checkLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer
   await barrierLifecycle(engine, wasmBinary, out);
   await viewSwapLifecycle(engine, wasmBinary, out);
   await spectatorReplicaLifecycle(engine, wasmBinary, out);
+  await predictedReplicaLifecycle(engine, wasmBinary, out);
   return out;
 }

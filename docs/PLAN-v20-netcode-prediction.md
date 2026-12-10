@@ -1,0 +1,319 @@
+# Plan v20: responsive online driving (own-car prediction, server stays authoritative)
+
+Status: **WP0-WP2 done** (v0.20.0, 2026-12-10); WP3-WP5 next. This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). WP2 shipped as
+version 0.20.0 (minor: player-visible).
+
+## Goal
+
+1. **Online steering and pedals feel like offline.** Your own car reacts to your input on the next tick, whatever the
+   ping. Today the delay is about 150 ms at 15-20 ms RTT.
+2. **Cheating gets no easier.** The server keeps running the race from inputs alone, and the client never sends a
+   position. Prediction only changes what the client *draws*.
+3. **Corrections are rare and invisible.** In clean driving the client and server agree exactly. After a contact or a
+   hit, the shown car blends into the server's answer and never snaps.
+
+## Why it feels sluggish today (checked in the code)
+
+On a client, the own car is a replica proxy like every other car. `RaceSession.updateReplica` places it from snapshots
+at `serverTick() - interpDelayTicks()`. Following one steering input at 20 ms RTT (60 Hz ticks):
+
+| Stage | Where | Ticks | ms |
+|---|---|---|---|
+| Input stamped for a future server tick: `ceil(rtt/2) + 2 + leadBonus` | `NetClient.leadTicks` | 3 | 50 |
+| Server runs that tick, a snapshot goes out every 2 ticks | `ServerRace`, `SNAPSHOT_EVERY` | 0-1 | ~8 |
+| Own car drawn `interpDelay` behind the estimated server tick (min 6, adaptive up to 30) | `InterpDelay`, `INTERP_BASE_TICKS` | ≥ 6 | ≥ 100 |
+| **Sampled input to drawn car** | | **≥ 9** | **≥ 150** |
+
+Offline, the same input acts on the next tick (about 8 ms on average). The RTT is only a small part of the online
+delay. Most of it is the fixed input lead margin plus the 100 ms jitter buffer, and both are there to keep the
+*remote* cars smooth. That is why it feels slow even on a 15 ms link. At 150 ms RTT it grows to about 300 ms.
+
+Already in place:
+- **Bit-exact replay.** `Car.getState/setState` (`vehicle/CarState.ts`, documented as "multiplayer prediction /
+  reconciliation") restore a car exactly. Restore + replay is bit-identical in one process (`stateRoundTrip`), and
+  netsim replays the server race bit-exactly from the recorded inputs. Only the first tick after a session is created
+  differs, by ~1e-5 m.
+- **Server and client run the same code.** Server and client run the same `RaceSession`, `Car`, `RaycastVehicle` and
+  Havok WASM.
+- **Inputs-only protocol with validation.** `server/validate.ts` clamps values, keeps a tick window and a rate limit,
+  and kicks after too many violations. `InputQueue` repeats the last input when one is late.
+- **Socket and loop.** `setNoDelay(true)` is already set on the socket. The server loop never skips ticks.
+
+## Options considered
+
+| | A. Shorter delay only for the own car | **B. Prediction + reconciliation (recommended)** | C. Client-authoritative own car, server checks it |
+|---|---|---|---|
+| Idea | Draw the own car at the newest snapshot, extrapolated | The client simulates its own car from its inputs, then rewinds and replays from each server state | The client sends its car state, and the server accepts it if it looks plausible |
+| Input delay at 20 ms RTT | ~70 ms | **~0 (one tick, like offline)** | ~0 |
+| Cheat surface | unchanged | **unchanged (inputs only)** | Speed and teleport hacks up to the tolerance, "no damage", desync between clients |
+| Corrections | none, but jittery | after contacts and hits, blended | none for yourself; other players see your hacks |
+| Effort | small | large | large, plus an anti-cheat model |
+
+**C is rejected.** Even "trust but verify" with a small tolerance leaks. A client that always reports +0.25 m ahead of
+the server's answer has a speed hack worth +15 m/s at 60 Hz, and it never trips the check. Option B gives the same
+local feel and leaves the server as the only source of truth. "Server verification" then comes for free: the server
+does not verify the client's physics, it *computes* them. A cheater can only send inputs, which is what an honest
+player sends too. Bots that drive through inputs stay possible under every option.
+
+A is a useful first measurement (WP0 can flag it on), but it is not a fix. It still has the lead and RTT delay, and it
+jitters.
+
+Not planned:
+- **Full-world GGPO-style rollback.** It would mean rolling back Havok with 8 cars, barriers and projectiles. Havok has
+  no cheap world snapshot, so this is impractical. We roll back only the own car.
+- **Lag-compensated hit detection.** The Gatling auto-aims on the server and missiles home, so there is nothing to
+  favour the shooter with. It would also make the server trust the client's time.
+
+## Design
+
+### A. What the client predicts
+
+One car, its own, and only while it races. Spectating, finished, retired and pure-spectator clients stay pure replicas,
+as today.
+
+In `RaceSession` replica mode, the own car becomes a **predicted racer**:
+- Its Havok body is DYNAMIC instead of ANIMATED (`Car.makeReplicaProxy` is skipped for it).
+- Each tick the client runs the same per-car step as the authoritative tick, in the same order: input, rising edges
+  (reset), `car.update`, the own car's boost pads and surfaces, physics step, `postPhysics`, oil grip from the
+  replicated hazard list (`GroundHazards` is pure data). It also runs the countdown hold, which comes from the snapshot
+  clock's GO tick.
+- That step is **extracted from `RaceSession.tick()`** into one function that both the authoritative tick and the
+  predicted tick call (`stepCarCore` or similar). Sharing it is what makes the two match bit for bit. A copy would
+  drift.
+- **What stays server-only:** item rolls (server RNG), hits, damage, wrecks and respawns, punctures and mine blasts,
+  ice holes breaking, repair kits, gates and laps. The predicted car receives their *results* through the server state
+  it is reset to (hp, part damage, knock and slide timers, loadout, all in `CarState`). Damage that changes handling
+  therefore carries into the replay.
+
+The predicted tick is `nextInputTick`. The client simulates tick T locally at the moment it samples and sends the input
+for T, so `NetClient` and the predictor share one tick counter. The lead stays as it is for the server's sake (inputs
+must arrive in time). Its latency is now hidden, so its margin can grow (+2 to +3 or +4 ticks) to cut late inputs, and
+with them corrections, at no cost to feel.
+
+### B. Reconciliation
+
+The pure module `net/Prediction.ts` is DOM-free and unit-tested:
+- **History.** A ring buffer per predicted tick t holds the input for t and the `CarState` after t. It keeps about 2 s
+  (`INPUT_FUTURE_WINDOW` + RTT headroom).
+- **Server state.** Each snapshot carries, *for the receiving client only*, its car's full `CarState` at tick S. It also
+  carries the input the server actually applied at S (it differs from ours when ours was late and the server repeated
+  the last one) and the own racer's gate state (`RaceManager.getCarState`, needed to predict a reset to the last
+  checkpoint).
+- **Compare.** Compare it with `history[S]`. If the two agree within ε (position 1 mm, velocity 1 cm/s, the discrete
+  fields equal: drift phase, wrecked, loadout, gear), drop the history up to S and stop. **No replay in clean
+  driving.**
+- **Replay.** Otherwise: remember the drawn pose, `setState(server@S)`, swap in the server's applied input for S if it
+  differs, and re-run ticks S+1 … now from the stored inputs. Before each replayed tick, place the remote-car proxies at
+  their poses for that tick (see C). Each replayed tick is a Havok step in which only the own car is dynamic, so it is
+  cheap. Replay is capped (`MAX_REPLAY_TICKS`, ~30). Past the cap, or on a teleport (respawn, reset over 12 m), the car
+  is set and snaps.
+- **Visual smoothing.** The difference between the old drawn pose and the replayed pose becomes a render offset
+  (position and rotation) that decays with a ~120 ms half-life, faster for small errors. It snaps above
+  `TELEPORT_DISTANCE`. The physics body is always exactly at the replayed state. Only the mesh and camera target carry
+  the offset, through the existing interpolated-render path (`restorePhysicsPose`). `CarCamera`'s spring absorbs the
+  rest.
+
+**Determinism across browsers.** The server runs on Node (V8). Clients run V8, JavaScriptCore or SpiderMonkey. WASM
+floats are deterministic, but JS `Math.sin/cos/exp/pow/atan2` are not guaranteed to round identically across engines.
+Safari and Firefox clients may therefore drift by a few ULPs a tick. The ε threshold absorbs that: when the drift
+crosses ε, one replay re-aligns the car with a sub-millimetre correction. WP1 measures it. If it is large, the fix is a
+small deterministic maths shim (`core/dmath.ts`) for the handful of calls in the car step.
+
+### C. Remote cars on the own car's timeline (forward simulation, the Rocket League model)
+
+The own car is now drawn about `lead + rtt/2 + interpDelay` ticks *ahead* of the interpolated remote cars: ~9 ticks at
+low ping, 8 m apart at 200 km/h. Without a fix, a car alongside you would look a car length behind, and contacts would
+be computed against cars that are no longer there.
+
+The industry answer for vehicles (Rocket League, Jared Cone, GDC 2018 "It IS Rocket Science!") is to **simulate the
+nearby remote cars forward** to the own car's tick with the real car physics, assuming each one keeps its last known
+input. Our client already has the full `Car` sim, so we do the same, in two tiers:
+
+- **Near tier: forward-simulated.** The K nearest remote cars (K = 3 at first, within ~60 m, entering and leaving with
+  hysteresis) are DYNAMIC bodies in the client world, stepped by the same shared car step as the own car.
+  - On each snapshot S, each one is reset to its server state at S and re-simulated S+1 … now with its **last applied
+    input repeated**, in the same Havok steps as the own car's replay.
+  - Contacts between your car and theirs are then solved locally, roughly where the server will solve them, and with
+    the same physics.
+  - A forward-simulated car follows the road, the banking and its own powerslide. Dead reckoning drives straight off a
+    corner.
+  - Their predictions change at every snapshot (players change inputs), so each near car gets its own visual offset
+    (B's smoothing, a slightly longer half-life) and never jumps on screen.
+- **Far tier: interpolated, as today.** Every other remote car stays an ANIMATED proxy, drawn interpolated (smooth,
+  correct shape of the line) and placed by **dead reckoning** at the predicted tick for collisions (position + velocity,
+  rotation + angular velocity, the same maths as `BotAutopilot.input`, horizon capped). Nobody is close enough to touch
+  them within one RTT, so their timeline does not matter for feel.
+- **Tier changes.** A car moving between tiers blends its drawn pose over ~250 ms (interpolated ↔ forward-simulated),
+  rate-limited, so it does not slide when it crosses the radius.
+- **Joint replay.** With a near car active, the own car's ε shortcut (B) no longer applies alone: a replay steps the own
+  car *and* the near cars together from S, because they can touch. With no near car, the own-car-only path (replay only
+  on mismatch) stays. Wrecked, respawning and finished remote cars are never in the near tier.
+- **What a near car needs.** "Last input" = what the server applied to that car at S (snapshot field `in` per car, see
+  E). Its starting state is built from `NetCar` (`p`, `q`, `v`, `w`, `st`, the drift and boost flags, `hp`, `dm`). The
+  vehicle internals `NetCar` lacks (drift phase timers, suspension `prevLen`, boost time left) are approximated from
+  the flags. If WP3 measures that the approximation costs too much accuracy, the server sends the full `CarState` of
+  each client's K nearest cars (a per-client field, like `me`). That is decision D4.
+- Missiles fired by others at you are drawn on your timeline too (extrapolated along their velocity, homing toward the
+  shown target). A homing missile's impact event then lines up with where you see it.
+
+### D. Instant feedback for the rest of the controls
+
+Only the result of these is server-decided. The feel is local:
+- **Firing.** On the fire press: muzzle flash, launch sound and a *predicted* projectile visual (`MissileVisual`,
+  pooled) at once. When the server's projectile appears it is matched by (owner, kind, fire tick ±2) and the visual
+  blends into it. If no match arrives within RTT + 100 ms (out of ammo, wrecked), it fizzles. Explosions and hits stay
+  event-driven.
+- **Gatling.** Spin-up, tracers and sound start locally on press. Bullet hits come from the server's `bulletHit`
+  events, as today.
+- **Mount charges.** The HUD decrements a charge locally on use and reconciles with the snapshot `ld`.
+- **Item boxes.** When the predicted car passes a box, the box hides and the pickup sound plays at once. The HUD slot
+  shows a short roll animation until the server's `ld` names the item (the roll stays server RNG).
+- **Boost pads, ramps, surfaces, ice grip.** Already covered by the shared car step.
+- **Reset (R / pad Y).** Predicted from the replicated gate state.
+
+### E. Protocol (v9)
+
+- Snapshot field `me` (per client, only to its own racer, every snapshot while it races): `{ s: CarState (compact
+  arrays, rounded to 1e-5), in: NetInput (applied at tick), rm: own gate state }`. That is about 400-600 bytes of JSON
+  at 30 Hz. If size matters, a binary encoding is a later, separate step. `ServerRace` already builds the per-client
+  `ack`, so there is a hook for it.
+- `NetCar.in` (every car, every snapshot): the input the server applied at that tick, packed small (steer and throttle
+  to 1/100, brake / drift / aim-back bits: ~15 bytes of JSON). The near tier repeats it forward (C).
+- Optional, only if WP3 needs it (D4): `near` (per client): full compact `CarState` of that client's K nearest racers.
+- `PROTOCOL_VERSION` 9. Old clients get `versionMismatch` as usual.
+- No new client → server messages. The input stream is unchanged.
+
+### F. Cheat resistance (unchanged surface, and the checks we keep)
+
+- The server never reads a client position, speed or hit claim. Inputs stay clamped, tick-windowed (past 8 / future
+  30), rate-limited and counted as violations (`validate.ts`).
+- **Speed hack.** Inputs are keyed by server tick. Sending more inputs only fills future slots, and anything over the
+  window or the rate is dropped.
+- **Time manipulation.** The client's clock only chooses *which* tick an input claims. A late claim is dropped, an
+  early claim is capped by the window. Neither moves the car faster.
+- New in v20, only for the netsim, not for players: an assertion that the server never applies a client field other
+  than inputs (a protocol bot sends forged `me` and position fields and must see no effect: `forgedState`).
+
+## Work packages
+
+### WP0: measure first (client + netsim, no behaviour change)
+- An **input-to-display latency probe**: netsim and the sandbox inject a steering step at a known local time and
+  measure when the own car's drawn yaw rate responds. Add it to `?netstats` together with RTT, lead, interp delay and
+  late inputs.
+- Netsim baseline at 20 / 80 / 150 ms RTT with jitter. Expected: ~150 / ~210 / ~300 ms.
+- Optional `?netown=latest` debug flag (option A) as a comparison point.
+
+### WP1: shared car step + determinism (sim, no behaviour change)
+- Extract the per-car stages of `RaceSession.tick()` into one step that the authoritative tick calls. `npm run sim`
+  must stay bit-identical (`EXPECTED_*` hashes, netsim replay).
+- A headless check, `predict: replay` (sim): an authoritative session and a second session that runs only the own car
+  from the same inputs, with other cars as kinematic proxies at the true poses. Divergence over a clean lap on every map
+  and class must be 0 without contacts.
+- Measure cross-engine drift: run the same recorded input in Node and in Chrome, Safari and Firefox
+  (`__game.predictProbe()`) and compare. Decide on the `dmath` shim from the numbers.
+- Measure replay cost per tick (desktop and phone), for 1 car and for 1 + 3 cars stepped together. Budget: a joint
+  replay of 4 cars × 15 ticks ≤ 4 ms on a mid phone, 30 times a second only when near cars are active.
+
+### WP2: predicted own car + reconciliation (client + server + protocol v9)
+- Snapshot `me` and protocol v9. `net/Prediction.ts` (history, compare, replay decision, smoothing offset) with `unit:`
+  suites.
+- `RaceSession` replica: a DYNAMIC own car stepped at `nextInputTick` by the shared step, replay on mismatch, the visual
+  offset, and prediction switched off while spectating, finished or retired.
+- **Correction smoothing in `Car`** (render only):
+  - **Where it lives.** A position and rotation offset (`renderCorrection`) that `applyRenderPose` adds on top of its
+    Hermite / slerp pose between ticks. The physics body and `rCurrPos` / `rCurrRot` never carry it.
+  - **How reconciliation restores.** It uses a restore that keeps the render history, for example
+    `setState(s, { keepRender: true })`, and returns the old drawn pose minus the new one. That becomes the offset.
+    Today `setState` calls `resetRenderHistory()`, which would snap. Respawns, resets, wreck respawns and teleports
+    over `TELEPORT_DISTANCE` keep the hard reset and clear the offset.
+  - **How it fades.** Exponential decay per rendered frame (wall time, not ticks): half-life ~120 ms, shorter below
+    5 cm. Rotation decays by slerp toward identity.
+  - **Order.** The offset is applied before anything reads the drawn pose: `CarModel` / wheels, `CarCamera`, skid
+    marks, particles, nametags, reflection probe, audio listener. They then all move together.
+  - **Pure maths.** The decay and snap rules live in `net/correctionSmoothing.ts` with `unit:` checks (fade curve,
+    snap threshold, stacking of a new correction on a still-fading one, rotation offset normalised).
+- `?predict=0` turns it off (debug) for A/B testing.
+- Checks:
+  - netsim `predictNet` at 20 / 150 ms RTT with jitter and loss: own-car input latency ≤ 1 tick + 1 frame, no
+    corrections over 1 mm in clean solo laps, max correction and replays per minute in an 8-bot pack race.
+  - netsim `forgedState`.
+  - lifecycle: no leaked bodies.
+  - `perf:` replay cost.
+
+### WP3: remote cars on the own car's timeline (near tier forward-simulated, far tier interpolated)
+- `NetCar.in`. Near-tier selection (K nearest, radius, hysteresis), DYNAMIC near cars stepped by the shared car step,
+  joint replay from each snapshot with repeated last inputs, a smoothing offset per car, and the tier blend.
+- Far tier: dead-reckoned collision proxies at the predicted tick, interpolated drawing (today's path).
+- Incoming missiles on the own car's timeline.
+- netsim metrics, before / after, at 20 and 150 ms RTT in an 8-bot pack race:
+  - contact position error (where the client solved a car-to-car contact vs where the server did);
+  - drawn-pose error of near cars against the server's truth at the same tick;
+  - correction size of the own car after bumps.
+  Each is measured with three variants: dead reckoning only; forward sim from `NetCar` + `in`; forward sim from full
+  `near` states. The cheapest variant that meets the numbers wins (D4).
+- `perf:` joint-replay cost with 3 near cars. Fallback when over budget: K drops to 1-2 on phones (`mobilePerf`).
+- A two-player playtest: side-by-side racing, bumping, a ram-plate hit.
+
+### WP4: instant feedback for weapons and pickups
+- Predicted muzzle and launch FX with a projectile visual matched to the server projectile, Gatling spin-up and
+  tracers, local charge decrement, box hide + pickup sound + roll animation.
+- netsim: every predicted projectile is matched or fizzled within RTT + 100 ms, and no duplicate visuals.
+
+### WP5: tuning, polish, docs and release
+- A larger lead margin (less late input), the ε and the smoothing half-life tuned from WP2 and WP3 data, and a phone
+  check (`npm run dev:lan`, real 4G).
+- Netstats overlay: corrections per second, last correction size, replay ms.
+- Docs: `PLAN-v2.md` online section, `CLAUDE.md`, the protocol comment. Bump to 0.19.0.
+
+## Order
+
+WP0 → WP1 → WP2 (the big win: own-car input delay goes from ~150 ms to one tick) → WP3 → WP4 → WP5. WP3 is the biggest
+piece after WP2. WP3 and WP4 are independent of each other after WP2.
+
+## Decisions for the owner
+
+- **D1: server-authoritative prediction (B), not a client-authoritative car (C).** Recommended. C trades a little less
+  correction for a real cheat surface.
+- **D2: replay only on mismatch (ε), or every snapshot.** Recommended: on mismatch. It is cheaper, and in clean driving
+  it never runs. "Always" is the fallback if WP1 shows frequent cross-engine drift.
+- **D3: remote cars.** Recommended: **near cars forward-simulated with their last input, far cars interpolated** (C,
+  the Rocket League model). The alternatives were interpolated everywhere (today: wrong contacts) and dead reckoning
+  everywhere (simpler, worse in corners).
+- **D4: bandwidth.** `me` is ~15 KB/s per client down, and `NetCar.in` adds ~4 KB/s for 8 cars. Full `near` states
+  would add ~45 KB/s. Recommended: ship `me` + `in` in JSON, add `near` only if WP3's numbers need it, and move to a
+  binary encoding if the Fly.io bandwidth or phones need it.
+
+## Risks
+
+- **Contacts between the predicted car and remote cars** are where corrections will show. Forward-simulating the near
+  cars (C) is the industry answer, and it still guesses their inputs. A rival who swerves the moment you arrive
+  corrects both cars. The smoothing offsets keep this short. It is measured, not guessed.
+- **Joint replay cost:** up to 4 cars every snapshot while racing in a pack. Capped by K, with a lower K on phones.
+- **Near-car state approximated from `NetCar`** (missing drift timers, suspension) may make the forward sim wander. If
+  so, the full `near` states fix it (D4).
+- **Cross-engine float drift** (Safari, Firefox vs Node) could make replays frequent. It is measured in WP1, and the
+  `dmath` shim fixes it.
+- **Replay cost on phones** at high RTT (30 ticks). The replay is capped, the world holds one dynamic body, and it runs
+  only on a mismatch.
+- **Hidden state outside `CarState`** (anything the car step reads that a snapshot does not restore: pad cooldowns,
+  `OilyTyres`, surface timers) shows up as constant mismatches. WP1's replay check finds every one before players do. A
+  missing field gets added to `CarState` (its round-trip contract already demands it).
+- **The `RaceSession` refactor** touches the tick order. The sim and netsim bit-exact checks guard it, and WP1 changes
+  no behaviour.
+
+## As built (WP0-WP2)
+
+- Measured own-car input to drawn heading (netsim, median): before 234 / 271 / 339 ms at RTT 20 / 80 / 150; with
+  prediction ~88 ms at both RTT 20 and 150; offline reference ~77 ms (the probe includes the car's steering ramp).
+- Restore + replay is not bit-exact: Havok's `setAngularVelocity` loses ~2 float32 ulps. Typical replay error 3-5e-5 m,
+  worst clean case 2.6 cm. Tolerances (`TUNING.net.prediction`): position 5 mm, velocities 5 cm/s, angular 0.05,
+  rotation 1e-3, other fields 0.01; the cosmetic gearbox is not compared.
+- Hidden car state found and added to `CarState`: oil grip (`oil`), hazard memory (`hz`), boost pad membership (`pads`).
+  A predicting session decides pad overlap from poses (`pickups/boxOverlap.ts`), because Havok's trigger memory cannot be
+  rewound; it matched Havok's events on every measured tick.
+- `me` is ~1.7 KB of JSON per snapshot (≈ 50 KB/s at 30 Hz), more than the plan's estimate: a binary or delta encoding is
+  a WP5 candidate.
+- Remote cars are dead-reckoned kinematic proxies within 90 m (`proxyReachM`); WP3 replaces this for the nearest cars.
+- Known: a client running at a few fps (a hidden tab) falls behind its own lead, the server runs those ticks on repeated
+  input and big corrections follow (reason "ahead"). WP5: replay with the server's applied inputs (`me.in`) for those ticks.
+  `iceState` is not in `CarState` (mitigated); a server-granted item causes one replay (WP4).

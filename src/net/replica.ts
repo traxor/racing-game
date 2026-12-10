@@ -2,6 +2,7 @@
 // A replica session builds the same scene/track/cars as a local race but runs no gameplay sim: every frame it places
 // the cars from server snapshots interpolated interpDelayTicks() (>= INTERP_DELAY_TICKS) behind the estimated server time, and derives all
 // cosmetics (skid marks, particles, missile visuals, explosions, HUD) from that replicated state.
+import type { InputState } from "../types";
 import type { NetRacer, NetSnapshot } from "./protocol";
 
 /** Minimum (base) delay: remote state is shown at least this many ticks behind the estimated server tick (100 ms at 60 Hz): about three snapshot
@@ -9,6 +10,12 @@ import type { NetRacer, NetSnapshot } from "./protocol";
 export const INTERP_DELAY_TICKS = 6;
 /** With no newer snapshot, extrapolate from the last one at most this many ticks, then hold. */
 export const MAX_EXTRAPOLATE_TICKS = 6;
+
+/** An input the client sampled and sent for input tick `tick`, exactly as the server will read it (wire rounding applied). */
+export interface SampledInput {
+  tick: number;
+  input: InputState;
+}
 
 export interface ReplicaSource {
   /** The race's racers (racer index = car index; no dummies online). */
@@ -30,4 +37,13 @@ export interface ReplicaSource {
   liveDamage?(racer: number): { dealt: number; wrecks: number };
   /** The server-measured latency code of `racer` (ms >= 0, -1 bot, -2 left, -3 unknown), about once a second. */
   liveLatency?(racer: number): number;
+  /**
+   * Own-car prediction (protocol v9): true when this client runs it (the source samples ahead with a larger input lead
+   * margin, and the session may predict the own car). Absent / false: the own car is a snapshot replica like every other.
+   */
+  readonly predict?: boolean;
+  /** The fraction of the newest sampled input tick "now" is at (0..1): the predicted own car is drawn that far between its last two ticks. */
+  readonly predictAlpha?: number;
+  /** Moves the inputs sampled and sent since the last call into `out`, in tick order (each tick is delivered once). */
+  drainSampledInputs?(out: SampledInput[]): void;
 }

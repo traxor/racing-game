@@ -67,8 +67,16 @@ import { ContactShadow } from "./ContactShadow";
 import { StuckDetector } from "./stuckDetector";
 import { hermite3 } from "../net/Interpolator";
 import { oilSummary } from "../race/GroundHazards";
+import { applyCorrection, clearCorrection, correctionBetween, decayCorrection, newCorrection } from "../net/correctionSmoothing";
+import type { RenderCorrection } from "../net/correctionSmoothing";
 import { stepIceSink } from "../race/IceHoles";
 import type { IceSinkState } from "../race/IceHoles";
+
+/** What a session adds to a car's CarState (see Car.stateExtras): `capture` writes its fields into `out`, `restore` reads them (absent = fresh). */
+export interface CarStateExtras {
+  capture(out: CarState): void;
+  restore(s: CarState): void;
+}
 
 export interface CarOptions {
   name: string;
@@ -167,6 +175,11 @@ export class Car {
    * hazard pass after each physics step and read by the next tick's vehicle update (see race/GroundHazards.ts).
    */
   readonly oil: [number, number, number, number] = [1, 1, 1, 1];
+  /**
+   * State the session keeps on this car's behalf (the hazard pass's memory, the boost pads it is inside): set by
+   * RaceSession so that getState / setState carry it. Absent (no session) = nothing more to carry.
+   */
+  stateExtras: CarStateExtras | null = null;
   private readonly oilNow = { level: 0, inSlick: false };
 
   readonly position = new Vector3();
@@ -253,6 +266,18 @@ export class Car {
   private readonly rCurrLen = [0, 0, 0, 0];
   private renderPoseApplied = false;
   private renderAlpha = 1;
+  private drawn = false;
+  /**
+   * Render only (online prediction): the offset between the pose the physics says and the pose drawn, left by a
+   * reconciliation replay and fading with wall time (net/correctionSmoothing.ts). Added on top of the tick-interpolated pose
+   * in applyRenderPose; the physics body, `rCurrPos` / `rCurrRot` and every sim field never carry it.
+   */
+  readonly renderCorrection: RenderCorrection = newCorrection();
+  /** The pose the last applyRenderPose drew (interpolated + correction): position and rotation (x, y, z, w). */
+  readonly drawnPos: number[] = [0, 0, 0];
+  readonly drawnRot: number[] = [0, 0, 0, 1];
+  private readonly simPos = [0, 0, 0];
+  private readonly simRot = [0, 0, 0, 1];
   private readonly hermTmp = [0, 0, 0];
   private readonly hermIn: [number[], number[], number[], number[]] = [
     [0, 0, 0],
@@ -817,6 +842,36 @@ export class Car {
   }
 
   /**
+   * Replica, own car with prediction on: a simulated body again (the constructor's setup). The caller puts the car at a
+   * state (`setState`) right after, which also pushes the transform to the body.
+   */
+  makePredicted(): void {
+    this.body.setMotionType(PhysicsMotionType.DYNAMIC);
+    this.body.disablePreStep = true;
+    this.netStuck = false; // the car's own stuck detector runs again
+    this.clearRenderCorrection();
+  }
+
+  /**
+   * Replica, a remote car as a collision proxy of the predicted car: at pose `p` / `q` moving with `v` / `w` (the
+   * kinematic body is carried to it by the next physics step's pre-step and moves at that velocity during the step).
+   */
+  setProxyKinematics(
+    p: readonly [number, number, number],
+    q: readonly [number, number, number, number],
+    v: readonly [number, number, number],
+    w: readonly [number, number, number],
+  ): void {
+    this.root.position.set(p[0], p[1], p[2]);
+    (this.root.rotationQuaternion as Quaternion).set(q[0], q[1], q[2], q[3]);
+    this.root.computeWorldMatrix(true);
+    const plugin = this.scene.getPhysicsEngine()!.getPhysicsPlugin() as HavokPlugin;
+    plugin.setPhysicsBodyTransformation(this.body, this.root); // the proxy's pre-step type is TELEPORT (makeReplicaProxy)
+    this.body.setLinearVelocity(this.tmpV.set(v[0], v[1], v[2]));
+    this.body.setAngularVelocity(this.dvTmp.set(w[0], w[1], w[2]));
+  }
+
+  /**
    * Replica: shows the car at a (interpolated) snapshot state: transform, every cached field the visuals, HUD and
    * effects read, the display flags (boosting/drifting/braking), health, held item, and the wheel rays (probe) so
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
@@ -930,6 +985,45 @@ export class Car {
    */
   applyRenderPose(alpha: number): void {
     const a = Math.min(1, Math.max(0, alpha));
+    this.simPoseAt(a);
+    const sp = this.simPos;
+    const sr = this.simRot;
+    const c = this.renderCorrection;
+    // the correction of a replay still fading out: added on top of the interpolated pose (everything that reads the
+    // drawn pose below sees the corrected one)
+    if (c.x !== 0 || c.y !== 0 || c.z !== 0 || c.qw !== 1) applyCorrection(c, sp, sr);
+    this.drawnPos[0] = sp[0]!;
+    this.drawnPos[1] = sp[1]!;
+    this.drawnPos[2] = sp[2]!;
+    this.drawnRot[0] = sr[0]!;
+    this.drawnRot[1] = sr[1]!;
+    this.drawnRot[2] = sr[2]!;
+    this.drawnRot[3] = sr[3]!;
+    this.root.position.set(sp[0]!, sp[1]!, sp[2]!);
+    const q = this.root.rotationQuaternion as Quaternion;
+    q.set(sr[0]!, sr[1]!, sr[2]!, sr[3]!);
+    this.root.computeWorldMatrix(true);
+    this.renderPosition.copyFrom(this.root.position);
+    AXIS_FORWARD.rotateByQuaternionToRef(q, this.renderForward);
+    this.renderHeading = Math.atan2(this.renderForward.x, this.renderForward.z);
+    Vector3.LerpToRef(this.rPrevVel, this.rCurrVel, a, this.renderVelocity);
+    this.renderSpeedKmh = this.renderVelocity.length() * 3.6;
+    this.renderForwardSpeed = Vector3.Dot(this.renderVelocity, this.renderForward);
+    this.renderAlpha = a;
+    this.renderPoseApplied = true;
+    this.drawn = true;
+  }
+
+  /** The alpha of the last applyRenderPose, and whether one has been drawn at all (prediction reads them). */
+  get lastRenderAlpha(): number {
+    return this.renderAlpha;
+  }
+  get hasDrawnPose(): boolean {
+    return this.drawn;
+  }
+
+  /** The tick-interpolated sim pose at `a` (0..1 between the previous and the current tick) into simPos / simRot. */
+  private simPoseAt(a: number): void {
     // Hermite between the two ticks (continuous velocity across ticks, no 60 Hz kinks in curves)
     const hp = this.hermTmp;
     const [ap, av, bp, bv] = this.hermIn;
@@ -946,18 +1040,42 @@ export class Car {
     bv[1] = this.rCurrVel.y;
     bv[2] = this.rCurrVel.z;
     hermite3(ap, av, bp, bv, TUNING.sim.fixedDt, a, hp);
-    this.root.position.set(hp[0]!, hp[1]!, hp[2]!);
-    const q = this.root.rotationQuaternion as Quaternion;
-    Quaternion.SlerpToRef(this.rPrevRot, this.rCurrRot, a, q);
-    this.root.computeWorldMatrix(true);
-    this.renderPosition.copyFrom(this.root.position);
-    AXIS_FORWARD.rotateByQuaternionToRef(q, this.renderForward);
-    this.renderHeading = Math.atan2(this.renderForward.x, this.renderForward.z);
-    Vector3.LerpToRef(this.rPrevVel, this.rCurrVel, a, this.renderVelocity);
-    this.renderSpeedKmh = this.renderVelocity.length() * 3.6;
-    this.renderForwardSpeed = Vector3.Dot(this.renderVelocity, this.renderForward);
-    this.renderAlpha = a;
-    this.renderPoseApplied = true;
+    this.simPos[0] = hp[0]!;
+    this.simPos[1] = hp[1]!;
+    this.simPos[2] = hp[2]!;
+    Quaternion.SlerpToRef(this.rPrevRot, this.rCurrRot, a, this.slerpTmp);
+    const q = this.slerpTmp;
+    this.simRot[0] = q.x;
+    this.simRot[1] = q.y;
+    this.simRot[2] = q.z;
+    this.simRot[3] = q.w;
+  }
+  private readonly slerpTmp = new Quaternion();
+
+  /** Fades the render correction by `dt` seconds of wall time (once per rendered frame, before applyRenderPose). */
+  stepRenderCorrection(dt: number): void {
+    decayCorrection(this.renderCorrection, dt);
+  }
+
+  /** Drops the render correction (a hard reset: respawn, teleport, prediction switched on / off). */
+  clearRenderCorrection(): void {
+    clearCorrection(this.renderCorrection);
+  }
+
+  /**
+   * After a reconciliation replay: sets the render correction so the car is still drawn at `drawnPos` / `drawnRot` (the
+   * pose drawn before the replay, x y z / x y z w) at tick-alpha `alpha`, whatever the replay did to the physics pose; it
+   * then fades. Stacks on a fading correction because the drawn pose contained it. Returns the size of the jump it hides
+   * (m), or -1 when it is too big to blend (teleport: nothing is drawn differently, the offset is cleared).
+   */
+  rebaseRenderCorrection(drawnPos: readonly number[], drawnRot: readonly number[], alpha: number): number {
+    this.simPoseAt(Math.min(1, Math.max(0, alpha)));
+    const jump = Math.hypot(
+      drawnPos[0]! - this.simPos[0]!,
+      drawnPos[1]! - this.simPos[1]!,
+      drawnPos[2]! - this.simPos[2]!,
+    );
+    return correctionBetween(this.renderCorrection, drawnPos, drawnRot, this.simPos, this.simRot) ? jump : -1;
   }
 
   /** Writes the physics (current tick) pose back to root after a render. Render fields stay as they are. */
@@ -1109,7 +1227,7 @@ export class Car {
     const p = this.root.position;
     const lv = this.body.getLinearVelocity();
     const av = this.body.getAngularVelocity();
-    return {
+    const s: CarState = {
       pos: [p.x, p.y, p.z],
       rot: [q.x, q.y, q.z, q.w],
       linVel: [lv.x, lv.y, lv.z],
@@ -1122,10 +1240,18 @@ export class Car {
       stuck: this.stuck.snapshot(),
       gearbox: { ...this.gb },
     };
+    const o = this.oil;
+    if (o[0] !== 1 || o[1] !== 1 || o[2] !== 1 || o[3] !== 1) s.oil = [o[0], o[1], o[2], o[3]];
+    this.stateExtras?.capture(s);
+    return s;
   }
 
-  /** Puts the car exactly at `s` (same transform push as teleport(), no skipImpact: it is part of the state). */
-  setState(s: CarState): void {
+  /**
+   * Puts the car exactly at `s` (same transform push as teleport(), no skipImpact: it is part of the state). Clears the
+   * render history (nothing interpolates across the jump) unless `keepRender`: a reconciliation replay then steps the car
+   * on, and the ticks it runs rebuild the history (call `resetRenderHistory` if it runs fewer than two).
+   */
+  setState(s: CarState, keepRender = false): void {
     const q = this.root.rotationQuaternion as Quaternion;
     this.root.position.set(s.pos[0], s.pos[1], s.pos[2]);
     q.set(s.rot[0], s.rot[1], s.rot[2], s.rot[3]);
@@ -1145,8 +1271,14 @@ export class Car {
     this.hitCount = s.hitCount;
     this.stuck.restore(s.stuck);
     Object.assign(this.gb, s.gearbox ?? newGearbox());
+    const o = s.oil;
+    this.oil[0] = o ? o[0] : 1;
+    this.oil[1] = o ? o[1] : 1;
+    this.oil[2] = o ? o[2] : 1;
+    this.oil[3] = o ? o[3] : 1;
+    this.stateExtras?.restore(s);
     this.cache();
-    this.resetRenderHistory();
+    if (!keepRender) this.resetRenderHistory();
     this.prevVel.set(s.prevVel[0], s.prevVel[1], s.prevVel[2]);
   }
 

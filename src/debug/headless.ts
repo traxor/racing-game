@@ -10,6 +10,7 @@ import { runCarScenarios } from "./carScenarios";
 import { runHandlingScenarios } from "./handlingScenarios";
 import { runIceScenarios } from "./iceScenarios";
 import { runIceHoleScenarios } from "./iceHoleScenarios";
+import { runPredictScenarios } from "./predictScenarios";
 import { runRampScenarios } from "./rampScenarios";
 import { runStuckScenarios } from "./stuckScenarios";
 import { runTunnelScenarios } from "./tunnelScenarios";
@@ -84,6 +85,8 @@ export async function runHeadless(opts: {
   results.push(...(await runTutorialScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
   // AI bots: a lone bot per class x map and difficulty against the limit autopilot ("ai:").
   results.push(...(await runAiScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter, opts.verbose)));
+  // Prediction determinism: the shared per-car step, restore + replay ("predict:") and its cost ("perf: predicted").
+  results.push(...(await runPredictScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Render-side smoothness (FrameClock + render interpolation + chase camera) on the test oval.
   if (!opts.filter || "smoothness".includes(opts.filter.toLowerCase())) {
     results.push(frameClockScenario(), motionBlurPatchScenario());

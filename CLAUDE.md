@@ -131,7 +131,13 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   between sim ticks, the chase camera is a critically damped spring, and `CarMotionMask` keeps cars sharp under motion
   blur. `npm run sim` checks it (`smoothness:` scenarios).
 - **Online multiplayer (step 2):** authoritative Node server (`npm run server`) runs the race headless; clients send
-  only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online. Idle players
+  only inputs and render interpolated snapshots. **Own-car prediction (v20, `docs/PLAN-v20-netcode-prediction.md`):** the client
+  simulates its own car with the shared per-car step (`RaceSession.stepPredicted`, items spawn nothing while `predicting`) at
+  the input tick, reconciles with the server's per-client `me` state (protocol v9; `net/Prediction.ts`: tolerances, replay
+  from the server state with the stored inputs, snap on teleport / wreck / long replays) and fades the drawn difference
+  (`net/correctionSmoothing.ts`, `Car.renderCorrection`); remote cars are dead-reckoned proxies for its contacts
+  (`net/predictionWorld.ts`). `?predict=0` (debug) turns it off. `npm run sim` checks it (`predict:`, `unit:` prediction
+  suites, lifecycle `predicted replica`), `npm run netsim` (`inputLatency`, `inputLatencyPredicted`, `predictNet`, `forgedState`). Lobby in Multiplayer -> Online. Idle players
   cannot block a race: a client silent to the server's pings for 20 s is dropped (`PING_TIMEOUT_MS`). In the lobby the
   host can hand the host role to another human ("Make host" on a player row; protocol `giveHost`, additive, no version
   bump; netsim `giveHost`).

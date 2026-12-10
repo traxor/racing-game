@@ -89,6 +89,8 @@ export interface AppOptions {
   lag?: LagOptions;
   /** Debug (?autodrive): online races send the autopilot's input instead of the keyboard. */
   autodrive?: boolean;
+  /** Online own-car prediction (v20): default on; ?predict=0 (debug) turns it off to compare with the plain replica. */
+  predict?: boolean;
   /** Debug (?autostart): the host starts the race as soon as two players are in the lobby. */
   autostart?: boolean;
   /** Boot straight into the debug sandbox (?sandbox, ?sandbox=<name>). */
@@ -264,6 +266,7 @@ export class App {
   private netInput: Input | null = null;
   private readonly lagOpts: LagOptions | undefined;
   private readonly autodrive: boolean;
+  private readonly predictOnline: boolean;
   private readonly autostart: boolean;
   private readonly settingsListeners = new Set<(s: UserSettings) => void>();
   private graphicsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -319,6 +322,7 @@ export class App {
     this.racersOpt = opts.racers;
     this.lagOpts = opts.lag;
     this.autodrive = opts.autodrive ?? false;
+    this.predictOnline = opts.predict ?? true;
     this.autostart = opts.autostart ?? false;
     this._settings = opts.settings ?? loadSettings();
     this._touchMode = opts.touch ?? false;
@@ -1096,6 +1100,7 @@ export class App {
     };
     const net = new NetClient({
       createTransport,
+      predict: this.predictOnline,
       inputSource: (tick) => {
         const input = this.netInputNow();
         this._session?.noteNetInput(tick, input); // the idle warning's estimate: exactly what is sent, per tick

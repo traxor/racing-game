@@ -85,7 +85,10 @@ import { tutorialMapSuites } from "./unitChecksTutorialMap";
 import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
 import { idleWarningSuites } from "./unitChecksIdleWarning";
+import { predictSuites } from "./unitChecksPredict";
+import { predictionSuites } from "./unitChecksPrediction";
 import { spectateSuites } from "./unitChecksSpectate";
+import { inputLatencySuites } from "./unitChecksInputLatency";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -993,6 +996,9 @@ export function unitSuites(): UnitSuite[] {
     ...idleWarningSuites(),
     ...scoreboardSuites(),
     ...spectateSuites(),
+    ...predictSuites(),
+    ...predictionSuites(),
+    ...inputLatencySuites(),
     ...tutorialSuites(),
     ...tutorialTextSuites(),
     ...tutorialAppSuites(),

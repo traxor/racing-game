@@ -5,6 +5,7 @@
 import type { BotDifficulty } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
 import type { RaceCarState } from "../race/RaceManager";
+import type { CarState } from "../vehicle/CarState";
 import type { DebugCommand, ScenarioProbe } from "../sandbox/scenario";
 import type { InputState, ItemId, RacePhase } from "../types";
 import { ITEM_IDS } from "../types";
@@ -12,7 +13,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 8; // 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
+export const PROTOCOL_VERSION = 9; // 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -166,6 +167,95 @@ export interface NetCar {
   /** Shield seconds left in tenths, `[front, rear]` (integers; only present while a shield is mounted). Lets a replica
    *  refresh its countdown (a refresh at full hit points leaves `ld` unchanged). */
   sl?: [number, number];
+  /** The input the server applied to this car on the tick the state belongs to (protocol v9), compact: see NetApplied. */
+  in?: NetApplied;
+}
+
+/**
+ * A car's applied input, compact (protocol v9, `NetCar.in`): `[steer, throttle, brake, bits]` with steer in -100..100,
+ * throttle and brake in 0..100 (hundredths) and bits 1 = drift, 2 = look back / aim back, 4 = primary fire,
+ * 8 = secondary fire, 16 = reset. The near-car forward simulation (WP3) repeats it; nothing authoritative reads it.
+ */
+export type NetApplied = [number, number, number, number];
+
+export const APPLIED_DRIFT = 1;
+export const APPLIED_LOOKBACK = 2;
+export const APPLIED_USE = 4;
+export const APPLIED_SECONDARY = 8;
+export const APPLIED_RESET = 16;
+
+export function encodeApplied(i: Readonly<InputState>): NetApplied {
+  return [
+    Math.round(i.steer * 100),
+    Math.round(i.throttle * 100),
+    Math.round(i.brake * 100),
+    (i.drift ? APPLIED_DRIFT : 0) |
+      (i.lookBack ? APPLIED_LOOKBACK : 0) |
+      (i.useItem ? APPLIED_USE : 0) |
+      (i.useSecondary ? APPLIED_SECONDARY : 0) |
+      (i.reset ? APPLIED_RESET : 0),
+  ];
+}
+
+export function decodeApplied(a: Readonly<NetApplied>): InputState {
+  const bits = a[3];
+  return {
+    steer: a[0] / 100,
+    throttle: a[1] / 100,
+    brake: a[2] / 100,
+    drift: (bits & APPLIED_DRIFT) !== 0,
+    lookBack: (bits & APPLIED_LOOKBACK) !== 0,
+    useItem: (bits & APPLIED_USE) !== 0,
+    useSecondary: (bits & APPLIED_SECONDARY) !== 0,
+    reset: (bits & APPLIED_RESET) !== 0,
+  };
+}
+
+/**
+ * Snapshot field `me` (protocol v9; only to the receiving racer, while its racer races): the server's truth about the
+ * receiver's own car at the snapshot tick, what the client's prediction reconciles against. `s` = the full CarState
+ * (numbers rounded to ME_DIGITS decimals), `in` = the input the server applied on that tick (the client's own input for
+ * that tick, or the previous one repeated when it was late), `rm` = the racer's gate state (a predicted reset reads it).
+ */
+export interface NetMe {
+  s: CarState;
+  in: NetInput;
+  rm: RaceCarState;
+}
+
+/** Decimals the numbers of `NetMe.s` are rounded to. The client compares with a tolerance far above it. */
+export const ME_DIGITS = 6;
+
+/** Rounds every number inside `x` (plain data: objects, arrays, numbers, strings, booleans, null) to `digits` decimals;
+ *  returns a new structure. */
+export function roundDeep<T>(x: T, digits: number): T {
+  const k = 10 ** digits;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * k) / k : v;
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(v)) if (val !== undefined) out[key] = walk(val);
+      return out;
+    }
+    return v;
+  };
+  return walk(x) as T;
+}
+
+/** Is `x` shaped like a NetMe the client can restore from? (the car state is indexed by Car.setState: check what it reads) */
+export function isNetMe(x: unknown): x is NetMe {
+  if (!x || typeof x !== "object") return false;
+  const m = x as Partial<NetMe>;
+  const s = m.s as Partial<CarState> | undefined;
+  const vec = (v: unknown, n: number): boolean => Array.isArray(v) && v.length === n && v.every(isFiniteNum);
+  if (!s || typeof s !== "object") return false;
+  if (!vec(s.pos, 3) || !vec(s.rot, 4) || !vec(s.linVel, 3) || !vec(s.angVel, 3) || !vec(s.prevVel, 3)) return false;
+  if (!s.vehicle || typeof s.vehicle !== "object" || !s.hp || typeof s.hp !== "object" || !s.loadout) return false;
+  if (!Array.isArray(s.hp.parts) || !Array.isArray(s.vehicle.prevLen) || typeof s.hitCount !== "number") return false;
+  const i = m.in as Partial<NetInput> | undefined;
+  if (!i || typeof i !== "object" || !isFiniteNum(i.tick) || !isFiniteNum(i.steer)) return false;
+  return !!m.rm && typeof m.rm === "object" && Array.isArray(m.rm.lapTimes);
 }
 
 /**
@@ -400,6 +490,8 @@ export interface NetSnapshot {
   /** Server-measured round trip per racer in ms (rounded), sent with `stats`: -1 = bot, -2 = left the race, -3 = no fresh
    *  measurement. Protocol v8. */
   lat?: number[];
+  /** Protocol v9: the receiving racer's own car, for its prediction (see NetMe). Absent for spectators, bots and once the racer finished or retired. */
+  me?: NetMe;
 }
 
 export type ServerMessage =
