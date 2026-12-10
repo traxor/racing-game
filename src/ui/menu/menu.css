@@ -340,6 +340,8 @@ html[data-form-factor="phone"] .scoreboard .col-ko { display: table-cell; }
 .player .badge { margin: 0; }
 .badge--host { color: var(--accent2); }
 .badge--you { color: var(--cyan); }
+.player .player-host-btn { margin: 0; padding: 0.2em 0.8em; font-size: 0.75em; letter-spacing: 0.08em; text-transform: uppercase; }
+html[data-touch="1"] .player .player-host-btn { min-height: 40px; min-width: 44px; padding-inline: 1em; }
 .cards--single { grid-template-columns: minmax(15em, 22em); }
 .card:disabled { cursor: default; }
 @media (hover: hover) { .card:disabled:hover { border-color: var(--line); } }

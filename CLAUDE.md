@@ -131,7 +131,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   blur. `npm run sim` checks it (`smoothness:` scenarios).
 - **Online multiplayer (step 2):** authoritative Node server (`npm run server`) runs the race headless; clients send
   only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online. Idle players
-  cannot block a race: a client silent to the server's pings for 20 s is dropped (`PING_TIMEOUT_MS`).
+  cannot block a race: a client silent to the server's pings for 20 s is dropped (`PING_TIMEOUT_MS`). In the lobby the
+  host can hand the host role to another human ("Make host" on a player row; protocol `giveHost`, additive, no version
+  bump; netsim `giveHost`).
 - **Active racers and spectating (v19, `docs/PLAN-v19-spectate.md`):** an online race stays open while an unfinished human
   keeps driving; a slow player is never cut off. The server retires (DNF) a human who is idle (no fresh non-neutral input
   for 20 s; a repeated last input does not count) or stalled (no new gate for 90 s); the clocks pause while wrecked

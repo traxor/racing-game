@@ -1875,6 +1875,149 @@ const pingTimeout: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ host hand-over (protocol giveHost)
+
+/** giveHost: the host hands the role to a guest; the lobby shows it for everyone, the old host's host messages are
+ *  refused, the new host picks the map and starts. Refused: non-host sender, self, unknown id, a bot seat, mid-race;
+ *  rate limited. */
+const giveHost: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    const d = await rig.connect("Dora", LAN_LINK);
+    const all = [a, b, d];
+    await until(() => all.every((x) => x.lobby?.players.length === 3), 3000, "three players");
+    a.send({ type: "setBots", count: 1, difficulty: "easy" });
+    await until(() => all.every((x) => aiBots(x).length === 1), 3000, "one bot");
+    const botId = aiBots(a)[0]!.id;
+    const map0 = a.lobby!.mapId;
+    const laps0 = a.lobby!.laps;
+    c.check(
+      "Alice hosts first",
+      all.every((x) => x.lobby!.hostId === a.playerId),
+      `host ${a.lobby!.hostId}`,
+    );
+
+    /** Sends `msg` from `x` and waits for its next error code (null when none came within 1.5 s). */
+    const refusal = async (x: BotClient, msg: Parameters<BotClient["send"]>[0]): Promise<string | null> => {
+      const n = x.errors.length;
+      x.send(msg);
+      try {
+        await until(() => x.errors.length > n, 1500, "error");
+      } catch {
+        return null;
+      }
+      return x.errors[n]!;
+    };
+
+    // a guest cannot give the host away (notHost + violation, as for the other host messages)
+    const v0 = game.violationCount;
+    const e0 = await refusal(b, { type: "giveHost", playerId: d.playerId });
+    c.check(
+      "non-host giveHost refused (notHost, violation)",
+      e0 === "notHost" && game.violationCount === v0 + 1 && all.every((x) => x.lobby!.hostId === a.playerId),
+      `error ${e0}, +${game.violationCount - v0} violations`,
+    );
+
+    // bad targets: badMessage, no violation, host unchanged
+    const v1 = game.violationCount;
+    const eSelf = await refusal(a, { type: "giveHost", playerId: a.playerId });
+    const eUnknown = await refusal(a, { type: "giveHost", playerId: 9999 });
+    await sleep(1100); // the rate-limit window (2 per second)
+    const eBot = await refusal(a, { type: "giveHost", playerId: botId });
+    c.check(
+      "giveHost to self / an unknown id / a bot seat refused (badMessage, no violation)",
+      eSelf === "badMessage" &&
+        eUnknown === "badMessage" &&
+        eBot === "badMessage" &&
+        game.violationCount === v1 &&
+        all.every((x) => x.lobby!.hostId === a.playerId),
+      `errors ${eSelf}, ${eUnknown}, ${eBot}; +${game.violationCount - v1} violations`,
+    );
+    const v2 = game.violationCount;
+    a.send({ type: "giveHost", playerId: "2" });
+    a.sendRaw('{"type":"giveHost","playerId":0}');
+    await sleep(300);
+    c.check("malformed giveHost is a violation", game.violationCount === v2 + 2, `+${game.violationCount - v2}`);
+
+    // the hand-over
+    await sleep(1100);
+    a.send({ type: "giveHost", playerId: b.playerId! });
+    await until(() => all.every((x) => x.lobby?.hostId === b.playerId), 3000, "new host");
+    c.check(
+      "everyone's lobby shows Bob as the host; map, laps and bots unchanged",
+      a.lobby!.mapId === map0 && a.lobby!.laps === laps0 && aiBots(d).length === 1 && aiBots(d)[0]!.id === botId,
+      `host ${d.lobby!.hostId}, ${a.lobby!.mapId} x${a.lobby!.laps}, ${aiBots(d).length} bot`,
+    );
+
+    // the old host is a guest now
+    const v3 = game.violationCount;
+    const eLobby = await refusal(a, { type: "lobby", mapId: "test-oval", laps: 2 });
+    const eStart = await refusal(a, { type: "start" });
+    const eBots = await refusal(a, { type: "setBots", count: 0, difficulty: "easy" });
+    const eGive = await refusal(a, { type: "giveHost", playerId: d.playerId! });
+    await sleep(200);
+    c.check(
+      "the old host's lobby / start / setBots / giveHost are refused with notHost",
+      [eLobby, eStart, eBots, eGive].every((e) => e === "notHost") &&
+        game.violationCount === v3 + 4 &&
+        !a.raceStart &&
+        a.lobby!.mapId === map0 &&
+        aiBots(a).length === 1 &&
+        a.lobby!.hostId === b.playerId,
+      `errors ${eLobby}, ${eStart}, ${eBots}, ${eGive}; +${game.violationCount - v3} violations`,
+    );
+
+    // the new host changes the map and starts
+    await startRace(b, all, "test-oval", 1);
+    c.check(
+      "the new host changes the map and starts the race",
+      all.every((x) => x.raceStart?.mapId === "test-oval" && x.raceStart.laps === 1),
+      `raceStart ${all.map((x) => x.raceStart?.mapId).join(",")}`,
+    );
+    for (const x of all) x.startHeldDriving();
+    await until(() => game.phase === "race" && (b.lastSnap?.clock.raceTime ?? 0) > 0.2, 15000, "racing");
+    const eRace = await refusal(b, { type: "giveHost", playerId: a.playerId! });
+    c.check(
+      "giveHost mid-race refused (raceRunning)",
+      eRace === "raceRunning" && b.lobby!.hostId === b.playerId,
+      `error ${eRace}, host ${b.lobby!.hostId}`,
+    );
+    game.abortRace();
+    await until(() => all.every((x) => x.lobby?.phase === "lobby") && !game.currentRace, 5000, "lobby again");
+    c.check(
+      "Bob stays the host after the race",
+      all.every((x) => x.lobby!.hostId === b.playerId),
+      `host ${a.lobby!.hostId}`,
+    );
+
+    // rate limit: a burst from the host is cut off (violations)
+    await sleep(1100);
+    const v4 = game.violationCount;
+    for (let i = 0; i < 5; i++) b.send({ type: "giveHost", playerId: 9999 });
+    await sleep(400);
+    c.check(
+      "giveHost is rate limited",
+      game.violationCount - v4 === 3,
+      `+${game.violationCount - v4} violations for 5`,
+    );
+
+    // the host can still hand over (and the new host's leave falls back to the next human as before)
+    await sleep(1100);
+    b.send({ type: "giveHost", playerId: d.playerId! });
+    await until(() => all.every((x) => x.lobby?.hostId === d.playerId), 3000, "Dora hosts");
+    d.leave();
+    await until(() => a.lobby?.hostId !== d.playerId && b.lobby?.hostId !== d.playerId, 3000, "host migration");
+    const next = a.lobby!.hostId;
+    c.check(
+      "a handed-over host leaving passes the host to a remaining human",
+      (next === a.playerId || next === b.playerId) && b.lobby!.hostId === next,
+      `host ${next}`,
+    );
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   authoritativeReplay,
   lossyLink,
@@ -1887,6 +2030,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   mixedClasses,
   botSeats,
   botRace,
+  giveHost,
   iceHoles,
   damageNet,
   latencyNet,

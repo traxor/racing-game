@@ -762,6 +762,14 @@ export class MenuUi {
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
         racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,
         p.bot ? h("span", { class: `badge badge--bot badge--${p.bot}` }, `BOT \u00b7 ${p.bot}`) : null,
+        isHost && !racing && !p.bot && p.id !== playerId
+          ? this.button(
+              "Make host",
+              () => this.app.giveOnlineHost(p.id),
+              "btn--ghost player-host-btn",
+              `givehost:${p.id}`,
+            )
+          : null,
       ),
     );
     const humans = lobby.players.filter((p) => !p.bot).length;
