@@ -263,8 +263,20 @@ export class RaceSession implements GameContext {
   cars: Car[] = [];
   /** Racer cars in grid order (a prefix of `cars`). */
   racers: Car[] = [];
-  /** The car camera/HUD/minimap follow: the local racer, else racer 0 in the browser; null headless. */
+  /**
+   * The camera subject: what the chase camera, the audio listener and engine voice priority, the reflection probe, the
+   * night headlights, the HUD subject readouts, the nametag exclusion and the minimap centre follow. Starts as `ownCar`
+   * and only changes through `setViewCar` (spectating). null headless until `setViewCar` names a racer.
+   */
   viewCar: Car | null = null;
+  /**
+   * "My car", fixed for the session: the local racer (online: this client's replica racer), else `viewRacer` / racer 0
+   * in the browser; null headless. Results, records, the ledger's "taken" numbers, the repair flash, input, Look back,
+   * reset and the touch reset / stuck hint belong to it, whichever car is watched.
+   */
+  ownCar: Car | null = null;
+  /** setViewCar ran: the chase camera snaps again on the next frame, after the render poses are applied. */
+  private viewSnapPending = false;
   particles: Particles | null = null;
   /** Browser only (null headless / without audio): this race's sounds, fed by the same calls as `particles`. */
   audio: RaceAudio | null = null;
@@ -656,6 +668,7 @@ export class RaceSession implements GameContext {
     if (!this.headless) {
       const local = this.specs.findIndex((sp) => sp.control === "local");
       this.viewCar = this.racers[this.viewRacer ?? (local >= 0 ? local : 0)] ?? this.racers[0]!;
+      this.ownCar = this.viewCar;
       if (local >= 0) this.input = new Input();
       this.chase = new CarCamera(scene, this.viewCar, g);
       if (this.iceHoles) this.chase.groundAt = (x, z, y) => track.heightAt(x, z, y);
@@ -1517,7 +1530,7 @@ export class RaceSession implements GameContext {
    * `order` = the racer index of each row.
    */
   liveStandings(): { standings: Standing[]; order: number[] } {
-    const { standings, order } = this.buildStandings(this.viewCar ?? this.racers[0]!);
+    const { standings, order } = this.buildStandings(this.ownCar ?? this.racers[0]!);
     const n = this.specs.length;
     const keep: number[] = [];
     order.forEach((car, row) => {
@@ -1583,6 +1596,33 @@ export class RaceSession implements GameContext {
     const dp = Vector3.Distance(view.position, at);
     this.chase.shake(Math.max(0, Math.min(1, 1 - dp / 60)) * 0.9 * Math.min(1, Math.max(0.25, scale)));
   }
+  /**
+   * Points the view (camera subject) at racer `racer`, or back at the own car with null (spectating; debug
+   * `__game.setViewCar`). Presentation only: the sim, the results and the own car's input never read the view car.
+   * In the browser it re-targets and snaps the chase camera (again on the next frame, at the render pose), moves the
+   * reflection probe, re-points the audio listener / view engine voice and the HUD (subject readouts, nametags, minimap
+   * centre); the night headlights, tunnel lights and post effects read `viewCar` every frame. Nothing is created or
+   * compiled: every car's probe stand-ins exist and are warmed at load. Headless it only sets `viewCar`.
+   * False (nothing changes) for an index that is not a racer or a disposed session.
+   */
+  setViewCar(racer: number | null): boolean {
+    if (this.disposed) return false;
+    const car = racer === null ? this.ownCar : (this.racers[racer] ?? null);
+    if (racer !== null && !car) return false;
+    if (car === this.viewCar) return true;
+    this.viewCar = car;
+    if (this.headless || !car) return true;
+    if (this.chase) {
+      this.chase.target = car;
+      this.chase.snap();
+      this.viewSnapPending = true;
+    }
+    this.carProbe?.setView(car);
+    this.audio?.setViewCar(car);
+    this.hud?.setViewCar(this.cars.indexOf(car));
+    return true;
+  }
+
   racePosition(car: Car): number {
     return this.raceManager.position(car);
   }
@@ -1618,9 +1658,9 @@ export class RaceSession implements GameContext {
     inputs.length = controls.length;
     engineThrottle.length = controls.length;
     for (let i = 0; i < controls.length; i++) inputs[i] = this.racerInput(controls[i]!, i);
-    if (this.viewCar) {
-      const vi = this.racers.indexOf(this.viewCar);
-      this.lookBackHeld = vi >= 0 && inputs[vi]!.lookBack; // the view car's Look back drives the rear camera
+    if (this.ownCar) {
+      const vi = this.racers.indexOf(this.ownCar);
+      this.lookBackHeld = vi >= 0 && inputs[vi]!.lookBack; // the own car's Look back drives the rear camera
     }
     if (this.gateLatch) {
       // the buttons of the gate press that ended a freeze reach the first tick after it even if a quick tap was released
@@ -1785,13 +1825,13 @@ export class RaceSession implements GameContext {
     this.repairFx(car);
   }
 
-  /** Presentation of a repair: green sparks off the car, the cue, and for the view car the HUD flash. No-op headless. */
+  /** Presentation of a repair: green sparks off the car, the cue, and for the own car the HUD flash. No-op headless. */
   private repairFx(car: Car): void {
     const at = car.position.clone();
     at.y += 0.6;
     this.particles?.repairBurst(at);
     this.audio?.repair(car);
-    if (car === this.viewCar) this.hud?.repairFlash();
+    if (car === this.ownCar) this.hud?.repairFlash();
   }
 
   /** Refills the bots' live view: cars, active pickup boxes and the missiles in flight. */
@@ -1980,7 +2020,7 @@ export class RaceSession implements GameContext {
       if (all) clock.finish(last > 0 ? last : clock.raceTime);
     }
     if (clock.phase !== "finished" || this.result || !clock.finishDelayElapsed(TUNING.race.finishDelaySeconds)) return;
-    this.result = this.buildResult(this.viewCar ?? this.racers[0]!);
+    this.result = this.buildResult(this.ownCar ?? this.racers[0]!);
     this.onFinished.notifyObservers(this.result);
   }
 
@@ -2049,7 +2089,7 @@ export class RaceSession implements GameContext {
       const st = roundedStats(this.ledger.stats(e.index));
       return {
         name: e.name,
-        isPlayer: e.car === ref && (this.specs[this.racers.indexOf(ref)]?.control === "local" || this.viewCar === null),
+        isPlayer: e.car === ref && (this.specs[this.racers.indexOf(ref)]?.control === "local" || this.ownCar === null),
         position: i + 1,
         finished,
         totalTime: e.finishTime,
@@ -2186,12 +2226,14 @@ export class RaceSession implements GameContext {
     h.wrecked = view.wrecked;
     h.wreckRespawnIn = view.wrecked ? view.hp.wreckLeft : 0;
     h.lookBack = this.lookBackHeld;
+    // the reset belongs to the own car (R / pad Y / the touch RESET reset it, whichever car is watched)
+    const own = this.ownCar ?? view;
     h.stuckHint =
-      view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view) && view.stuckHint;
-    sharedTouchControls()?.setResetVisible(h.stuckHint && !view.wrecked); // touch: the stuck hint is a RESET button
+      own.role === "racer" && clock.phase === "racing" && !own.wrecked && !rm.finished(own) && own.stuckHint;
+    sharedTouchControls()?.setResetVisible(h.stuckHint && !own.wrecked); // touch: the stuck hint is a RESET button
     // touch: the small RESET button under PAUSE is there for the whole running race (not while wrecked / finished)
     sharedTouchControls()?.setResetButtonVisible(
-      view.role === "racer" && clock.phase === "racing" && !view.wrecked && !rm.finished(view),
+      own.role === "racer" && clock.phase === "racing" && !own.wrecked && !rm.finished(own),
     );
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
@@ -2458,9 +2500,9 @@ export class RaceSession implements GameContext {
 
   // ------------------------------------------------------------------ replica (online client)
 
-  /** The view car's autopilot input at its current (displayed) pose: the `?autodrive` debug flag. */
+  /** The own car's autopilot input at its current (displayed) pose: the `?autodrive` debug flag. */
   viewAutopilotInput(): InputState {
-    const car = this.viewCar ?? this.racers[this.replica?.myIndex ?? 0] ?? this.racers[0]!;
+    const car = this.ownCar ?? this.racers[this.replica?.myIndex ?? 0] ?? this.racers[0]!;
     const src = this.replica;
     const snaps = src?.snapshots();
     const last = snaps?.[snaps.length - 1];
@@ -2782,6 +2824,11 @@ export class RaceSession implements GameContext {
       // first frame of a session: sit behind the car right away instead of easing in from wherever the
       // camera was constructed (it can be far off before the first physics step has run)
       this.cameraSnapped = true;
+      this.chase?.snap();
+    }
+    if (this.viewSnapPending) {
+      // setViewCar: sit behind the new subject at its render pose of this frame
+      this.viewSnapPending = false;
       this.chase?.snap();
     }
     this.chase?.setLookBack(this.lookBackHeld && !this.paused);
@@ -3140,6 +3187,7 @@ export class RaceSession implements GameContext {
     if (rngSeed !== undefined) this.rngSeed = rngSeed; // a new item sequence for the new race
     this.setPaused(false);
     this.lookBackHeld = false;
+    this.setViewCar(null); // a restarted race watches the own car again (no-op unless spectating)
     this.resetAll({ countdown: !this.tutorialOpt });
   }
 
@@ -3271,7 +3319,7 @@ export class RaceSession implements GameContext {
       },
       grantItem: (car, item) => s.grantItem(car, item),
       damageNumberTest: (spec) => {
-        const target = spec.side === "taken" ? s.viewCar : s.cars[spec.car ?? 1];
+        const target = spec.side === "taken" ? s.ownCar : s.cars[spec.car ?? 1];
         if (!s.hud || !target) return;
         s.hud.damageNumber({
           side: spec.side ?? "dealt",
@@ -3340,6 +3388,11 @@ export class RaceSession implements GameContext {
       totalLaps: () => s.totalLaps,
       result: () => s.result,
       reset: (opts) => s.resetAll(opts),
+      setViewCar: (racer) => s.setViewCar(racer),
+      viewCars: () => ({
+        own: s.ownCar ? s.racers.indexOf(s.ownCar) : -1,
+        view: s.viewCar ? s.racers.indexOf(s.viewCar) : -1,
+      }),
     };
   }
 }

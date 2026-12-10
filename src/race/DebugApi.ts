@@ -79,6 +79,8 @@ export interface DebugHost {
   raceTime(): number;
   totalLaps(): number;
   result(): RaceResult | null;
+  setViewCar(racer: number | null): boolean;
+  viewCars(): { own: number; view: number };
 }
 
 function carSnapshot(c: Car): CarSnapshot {
@@ -233,5 +235,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     setRealtime: (on) => host.setRealtime(on),
     reset: (opts) => host.reset(opts),
     raceResult: () => host.result(),
+    setViewCar: (racer) => host.setViewCar(racer),
+    viewCars: () => host.viewCars(),
   };
 }

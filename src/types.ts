@@ -105,8 +105,8 @@ export interface GameContext {
   readonly track: TrackLayout;
   /** All cars: player first, then dummies. */
   readonly cars: readonly Car[];
-  /** The car the camera/HUD follow (the local racer), or null (headless server session). Presentation only:
-   *  gameplay code must not depend on it. */
+  /** The car the camera/HUD follow (the local racer unless RaceSession.setViewCar moved it to another racer), or null
+   *  (headless). Presentation only: gameplay code must not depend on it. */
   readonly viewCar: Car | null;
   /** null in headless mode. Always call as ctx.particles?.x(). */
   readonly particles: Particles | null;
@@ -385,4 +385,10 @@ export interface DebugApi {
   reset(opts?: ResetOptions): void;
   /** The result RaceSession.onFinished delivered for the current race (since the last reset), or null. */
   raceResult(): RaceResult | null;
+  /** Points the camera subject (camera, listener, probe, headlights, HUD subject, nametags, minimap) at racer `racer`,
+   *  or back at the own car with null (RaceSession.setViewCar; presentation only, nothing is built). False for an index
+   *  that is not a racer. */
+  setViewCar(racer: number | null): boolean;
+  /** Racer index of the own car and of the view car (-1 = none: headless before setViewCar). */
+  viewCars(): { own: number; view: number };
 }

@@ -193,7 +193,7 @@ export class CarReflectionProbe {
   private readonly probe: ReflectionProbe;
   private readonly standIn: RenderTargetTexture;
   private readonly cars: readonly Car[];
-  private readonly view: Car;
+  private view: Car;
   private readonly fixed: AbstractMesh[];
   private readonly proxies: Mesh[] = [];
   private scenery: Scenery | null;
@@ -292,6 +292,17 @@ export class CarReflectionProbe {
     this.listTimer = 0;
   }
 
+  /**
+   * The view car changed (RaceSession.setViewCar): the cube follows `car` from the next update, whose list refresh puts
+   * the old view car into the cube and takes the new one out. Nothing is created: every car got its stand-in materials
+   * at activation and the warm-up rendered the view car's too (beginWarm).
+   */
+  setView(car: Car): void {
+    if (this.disposed || car === this.view || !this.cars.includes(car)) return;
+    this.view = car;
+    this.listTimer = 0;
+  }
+
   /** Per frame, before scene.render(): moves the cube to the view car and refreshes the render list on a timer. */
   update(dt: number): void {
     if (this.disposed) return;
@@ -315,7 +326,7 @@ export class CarReflectionProbe {
     // distance (Babylon's LOD pick skips it: nothing compiles)
     const best = new Map<string, { m: AbstractMesh; d: number }>();
     const o = this.view.renderPosition;
-    const add = (m: AbstractMesh): void => {
+    const add = (m: AbstractMesh, into = best): void => {
       const mat = m.material;
       if (!mat || m.isDisposed()) return;
       // everything that changes the shader variant for one material: instancing, vertex streams, scaling, lights,
@@ -325,15 +336,20 @@ export class CarReflectionProbe {
       const key = `${mat.uniqueId}:${m.hasThinInstances ? 1 : 0}:${m.hasInstances ? 1 : 0}:${m.nonUniformScaling ? 1 : 0}:${m.useVertexColors ? 1 : 0}${m.hasVertexAlpha ? 1 : 0}:${m.lightSources.length}:${m.receiveShadows ? 1 : 0}:${kinds}`;
       const c = m.getBoundingInfo().boundingSphere.centerWorld;
       const d = m.infiniteDistance ? 0 : Math.hypot(c.x - o.x, c.z - o.z);
-      const prev = best.get(key);
-      if (!prev || d < prev.d) best.set(key, { m, d });
+      const prev = into.get(key);
+      if (!prev || d < prev.d) into.set(key, { m, d });
     };
     for (const m of this.fixed) add(m);
     for (const m of this.scene.meshes) if (m.infiniteDistance) add(m);
     for (const c of this.cars) if (c !== this.view) for (const m of c.meshes) add(m);
     if (this.scenery) for (const ch of this.scenery.reflectChunks) for (const m of ch.meshes) add(m);
+    // the view car's own meshes last (after the first batch has activated the probe, so they render with their stand-in
+    // materials): never drawn into the cube while it is the view car, but they are once setViewCar moves the view on
+    const own = new Map<string, { m: AbstractMesh; d: number }>();
+    for (const m of this.view.meshes) add(m, own);
     const list: AbstractMesh[] = [];
     for (const { m } of best.values()) list.push(m);
+    for (const { m } of own.values()) list.push(m);
     this.warmAll = list;
     this.warmAt = 0;
     this.warmList = [];
@@ -400,7 +416,9 @@ export class CarReflectionProbe {
     this.active = true;
     this.dropCustomTarget(); // from here on the car materials pull the cube into the frame (no double render)
     const cube = this.probe.cubeTexture;
-    for (const c of this.cars) if (c !== this.view) c.setProbeOverride(cube, this.standIn); // before the cube is sampled
+    // every car, the view car too (its meshes are not in the cube until setViewCar moves the view to another car: then
+    // nothing has to be created mid-race); before the cube is sampled
+    for (const c of this.cars) c.setProbeOverride(cube, this.standIn);
     for (const c of this.cars) c.setReflectionTexture(cube);
   }
 

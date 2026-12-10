@@ -1286,7 +1286,7 @@ export class App {
     tc.setOptions(this._settings.touch);
     // Offline and online races are both a RaceSession (online: replicated cars with a speed), so one source serves both.
     tc.setVehicleSource(() => {
-      const car = this._session?.viewCar;
+      const car = this._session?.ownCar; // the pedals drive the own car (spectating watches another)
       return car ? { speedKmh: car.speedKmh, driftMinSpeedKmh: car.spec.driftMinSpeedKmh } : null;
     });
     this.onStateChange(() => {

@@ -125,10 +125,102 @@ async function barrierLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out
   out.lines.push(`${ok ? "PASS" : "FAIL"}  lifecycle barrier shapes ${map.id}${ok ? "" : `: ${seen.join(" | ")}`}`);
 }
 
+/**
+ * The view car is presentation only (v19 WP2): a 4-racer race (racer 0 a human seat on the autopilot, three AI bots)
+ * run twice: once with the view left alone, once swapped every half second (twice round every racer and back to the
+ * own car, then between two bots, so the finish is decided while a bot is watched). Both must give the same race:
+ * result, standings, damage stats, the inputs every racer ran with and the cars' poses. The own car stays fixed
+ * (headless: null), the view follows setViewCar, a bad index is refused, and the swapped session leaves no scene, Havok
+ * body, shape or observer behind.
+ */
+async function viewSwapLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out: LifecycleResult): Promise<void> {
+  const map = ALL_MAPS.find((m) => m.id === "test-oval") ?? ALL_MAPS[0]!;
+  const baseScenes = engine.scenes.length;
+  const problems: string[] = [];
+  const run = async (swap: boolean): Promise<string[]> => {
+    const session = await RaceSession.create({
+      engine,
+      map,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary,
+      dummies: false,
+      laps: 1,
+      racers: [
+        { name: "Own", control: "external" },
+        { name: "Bot A", control: "ai", carClass: "wasp", ai: { difficulty: "hard" } },
+        { name: "Bot B", control: "ai", carClass: "bulwark", ai: { difficulty: "medium" } },
+        { name: "Bot C", control: "ai", carClass: "lance", ai: { difficulty: "expert" } },
+      ],
+    });
+    const plugin = session.scene.getPhysicsEngine()?.getPhysicsPlugin() as unknown as HavokPluginInternals | undefined;
+    const d = session.debug;
+    d.setRacerAutopilot(0, true, 150);
+    const trace: string[] = [];
+    const order: (number | null)[] = [1, 2, 3, 0, null];
+    const r3 = (v: number): number => Math.round(v * 1000) / 1000;
+    for (let step = 0; step < 240 && !d.raceResult(); step++) {
+      if (swap) {
+        // two rounds through every racer and back to the own car, then bots only: the finish (result, standings) is
+        // decided while another car is watched
+        const want = step < 2 * order.length ? order[step % order.length]! : 2 + (step % 2);
+        if (!d.setViewCar(want)) problems.push(`setViewCar(${want}) refused`);
+        const vc = d.viewCars();
+        if (vc.own !== -1 || session.ownCar !== null) problems.push(`own car moved: ${vc.own}`);
+        if (vc.view !== (want ?? -1)) problems.push(`view ${vc.view}, want ${want ?? -1}`);
+        if (step === 0 && (d.setViewCar(99) || d.setViewCar(-1) || d.viewCars().view !== 1))
+          problems.push("a bad index was accepted");
+      }
+      const s = d.advance(0.5);
+      trace.push(
+        JSON.stringify([
+          s.tick,
+          s.racers.map((r) => [r.pos.map(r3), r3(r.health), r.lap, r.position, r.finished, r.heldItem]),
+          session.appliedInputs,
+        ]),
+      );
+    }
+    if (swap) {
+      d.setViewCar(null);
+      if (session.viewCar !== null || d.viewCars().view !== -1)
+        problems.push("setViewCar(null) did not return to the own car");
+    }
+    const result = d.raceResult();
+    if (!result) problems.push(`${swap ? "swapped" : "reference"} race did not finish`);
+    trace.push(JSON.stringify(result), JSON.stringify(d.snapshot().damage), JSON.stringify(session.liveStandings()));
+    session.dispose();
+    if (
+      engine.scenes.length !== baseScenes ||
+      (plugin?._bodies.size ?? 0) !== 0 ||
+      (plugin?._shapes.size ?? 0) !== 0 ||
+      !session.scene.isDisposed ||
+      session.scene.onBeforeRenderObservable.hasObservers() ||
+      session.onFinished.hasObservers()
+    )
+      problems.push(`${swap ? "swapped" : "reference"} session leaked`);
+    if (session.setViewCar(1)) problems.push("a disposed session accepted setViewCar");
+    return trace;
+  };
+  const ref = await run(false);
+  const swapped = await run(true);
+  if (ref.length !== swapped.length) problems.push(`trace length ${ref.length} vs ${swapped.length}`);
+  else {
+    const at = ref.findIndex((l, i) => l !== swapped[i]);
+    if (at >= 0)
+      problems.push(`the race diverged at trace line ${at}: ${ref[at]!.slice(0, 160)} | ${swapped[at]!.slice(0, 160)}`);
+  }
+  const ok = problems.length === 0;
+  if (!ok) out.ok = false;
+  out.lines.push(
+    `${ok ? "PASS" : "FAIL"}  lifecycle view swap ${map.id} (${ref.length} trace lines)${ok ? "" : `: ${problems.slice(0, 6).join(" | ")}`}`,
+  );
+}
+
 export async function checkLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer): Promise<LifecycleResult> {
   const out: LifecycleResult = { ok: true, lines: [] };
   await trackLifecycle(engine, wasmBinary, out);
   await sessionLifecycle(engine, wasmBinary, out);
   await barrierLifecycle(engine, wasmBinary, out);
+  await viewSwapLifecycle(engine, wasmBinary, out);
   return out;
 }

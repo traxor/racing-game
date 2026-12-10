@@ -1087,6 +1087,19 @@ export class Hud {
     this.damageNumbers.spawn(input);
   }
 
+  /**
+   * The camera subject moved to car `index` (RaceSession.setViewCar): the nametags skip it instead, the minimap centres
+   * on it and draws it as the arrow, and the per-subject flashes (shift light, hit flash) do not fire for the jump. The
+   * readouts follow by themselves (the session's HUD state is the view car's). The floating damage numbers stay the own
+   * car's (the session decides "taken" / "dealt" by the own racer).
+   */
+  setViewCar(index: number): void {
+    this.nametags?.setView(index);
+    this.minimap.setFocus(index);
+    this.lastShiftSeq = -1;
+    this.lastHealth = -1;
+  }
+
   /** The Tab scoreboard is open: the nametags and floating damage numbers hide (they would show through its translucent panel). */
   setScoreboardOpen(open: boolean): void {
     if (open === this.scoreboardOpen) return;
