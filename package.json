@@ -1,7 +1,7 @@
 {
   "name": "racing-game",
   "private": true,
-  "version": "0.19.0",
+  "version": "0.19.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -28,6 +28,7 @@
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
+    "@types/node": "^24.19.5",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
