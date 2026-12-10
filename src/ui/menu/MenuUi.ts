@@ -130,6 +130,8 @@ export class MenuUi {
   private sbUrl = "";
   /** The main menu's Credits panel is open (a view-local panel over the main screen, not an App state). */
   private creditsOpen = false;
+  /** Lobby: the player the host pressed "Make host" on, waiting for Yes / Cancel in that row (null: none). */
+  private hostConfirmId: number | null = null;
 
   constructor(
     private readonly app: App,
@@ -153,6 +155,7 @@ export class MenuUi {
     this.wireSounds();
     app.onStateChange((s) => {
       this.creditsOpen = false; // a state change (a disconnect notice, a race booting) replaces the credits panel
+      if (s.kind !== "lobby") this.hostConfirmId = null;
       this.render(s, s.kind === "lobby" && this.screenKey === "lobby");
     });
     app.onLoadProgress((p) => this.showLoadProgress(p.label, p.fraction));
@@ -772,7 +775,41 @@ export class MenuUi {
     this.rerender();
   }
 
+  /**
+   * A player row's host hand-over: "Make host", then a confirmation in the same row (the role cannot be taken back, so
+   * one stray click must not give it away). Cancel keeps the "Make host" fid, so the focus lands on it (the safe
+   * answer) when the row redraws, and returns to "Make host" after it.
+   */
+  private hostGiveControls(id: number, name: string): HTMLElement[] {
+    const fid = `givehost:${id}`;
+    const redraw = (confirm: number | null): void => {
+      this.hostConfirmId = confirm;
+      this.render(this.app.state, true);
+    };
+    if (this.hostConfirmId !== id)
+      return [this.button("Make host", () => redraw(id), "btn--ghost player-host-btn", fid)];
+    return [
+      h("span", { class: "player-host-ask", role: "alert" }, `Give host to ${name}?`),
+      this.button(
+        "Yes",
+        () => {
+          this.app.giveOnlineHost(id);
+          redraw(null);
+        },
+        "btn--primary player-host-btn",
+        `givehost-yes:${id}`,
+      ),
+      this.button("Cancel", () => redraw(null), "btn--ghost player-host-btn", fid),
+    ];
+  }
+
   private lobbyScreen(lobby: LobbyInfo, playerId: number, error?: string): HTMLElement {
+    // a pending hand-over only stands while we are host, in the lobby, and the player is still there
+    if (
+      this.hostConfirmId !== null &&
+      (lobby.hostId !== playerId || lobby.phase !== "lobby" || !lobby.players.some((p) => p.id === this.hostConfirmId))
+    )
+      this.hostConfirmId = null;
     const isHost = lobby.hostId === playerId;
     const racing = lobby.phase === "race";
     const map = getMap(lobby.mapId) ?? getMap(DEFAULT_MAP_ID)!;
@@ -798,14 +835,7 @@ export class MenuUi {
         p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
         racing && !p.inRace ? h("span", { class: "badge badge--soon" }, "Next race") : null,
         p.bot ? h("span", { class: `badge badge--bot badge--${p.bot}` }, `BOT \u00b7 ${p.bot}`) : null,
-        isHost && !racing && !p.bot && p.id !== playerId
-          ? this.button(
-              "Make host",
-              () => this.app.giveOnlineHost(p.id),
-              "btn--ghost player-host-btn",
-              `givehost:${p.id}`,
-            )
-          : null,
+        ...(isHost && !racing && !p.bot && p.id !== playerId ? this.hostGiveControls(p.id, p.name) : []),
       ),
     );
     const humans = lobby.players.filter((p) => !p.bot).length;
@@ -1463,7 +1493,10 @@ export class MenuUi {
 
   private back(): void {
     const s = this.app.state;
-    if (s.kind === "lobby") this.app.leaveOnline();
+    if (s.kind === "lobby" && this.hostConfirmId !== null) {
+      this.hostConfirmId = null; // Escape / pad Back answers the hand-over question with Cancel, it does not leave
+      this.render(s, true);
+    } else if (s.kind === "lobby") this.app.leaveOnline();
     else if (s.kind === "loading") this.app.cancelLoading();
     else if (s.kind === "menu" && s.screen === "main" && this.creditsOpen) this.closeCredits();
     else if (s.kind === "menu" && s.screen === "multiplayer" && this.connecting) return;
