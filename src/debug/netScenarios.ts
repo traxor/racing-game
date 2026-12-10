@@ -15,7 +15,9 @@ import { DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE } from "../net/prot
 import type { NetRacer, ServerMessage } from "../net/protocol";
 import { BotClient } from "../net/testing/BotClient";
 import type { Raw } from "../net/testing/BotClient";
-import { measureInputLatency } from "../net/testing/latencyProbe";
+import { measureInputLatency, measureOfflineInputLatency } from "../net/testing/latencyProbe";
+import { runPredictedDrive } from "../net/testing/predictRun";
+import type { PredictRunResult } from "../net/testing/predictRun";
 import { CLEAN_LINK, LAN_LINK } from "../net/testing/LatentSocket";
 import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
@@ -2562,7 +2564,173 @@ const inputLatency: ScenarioFn = async (env, c) => {
   }
 };
 
+/** v20 WP2: the same probe with the own-car prediction on: the car reacts at the offline pace whatever the RTT. The offline
+ *  reference is the identical probe on a plain local session (no network); the predicted median has to stay within one tick
+ *  plus one frame of it (the prediction draws the same tick-interpolated pose) and far under the WP0 numbers. */
+const inputLatencyPredicted: ScenarioFn = async (env, c) => {
+  const off = await measureOfflineInputLatency({
+    wasmBinary: env.wasmBinary,
+    trials: 5,
+    log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+  });
+  console.log(
+    `    [inputLatencyPredicted] offline reference: median ${fmt(off.medianMs)} ms (min ${fmt(off.minMs)}, max ${fmt(off.maxMs)}; ` +
+      `samples ${off.samplesMs.map((x) => fmt(x)).join(", ")})`,
+  );
+  c.check("offline reference responded every trial", off.samplesMs.every(Number.isFinite), off.samplesMs.map((x) => fmt(x)).join(", "));
+  const margin = 1000 / 60 + 1000 / 60; // one tick + one frame
+  for (const [rttMs, jitterMs] of [
+    [20, 2],
+    [150, 6],
+  ] as const) {
+    await withRig(env, {}, async (rig) => {
+      const r = await measureInputLatency({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs,
+        trials: 5,
+        predict: true,
+        sessionOptions: { predict: true },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      console.log(
+        `    [inputLatencyPredicted] rtt ${rttMs} ms: median ${fmt(r.medianMs)} ms (min ${fmt(r.minMs)}, max ${fmt(r.maxMs)}; ` +
+          `samples ${r.samplesMs.map((x) => fmt(x)).join(", ")}) vs offline ${fmt(off.medianMs)} ms; WP0 (no prediction) was ` +
+          `${rttMs === 20 ? 234 : 339} ms; lead ${r.stats.lead}`,
+      );
+      c.check(
+        `every predicted step at ${rttMs} ms RTT got a response`,
+        r.samplesMs.every(Number.isFinite),
+        r.samplesMs.map((x) => fmt(x)).join(", "),
+      );
+      c.range(`predicted input latency at ${rttMs} ms RTT vs offline + 1 tick + 1 frame`, r.medianMs, 0, off.medianMs + margin, " ms");
+      c.range(`predicted input latency at ${rttMs} ms RTT is far below the unpredicted one`, r.medianMs, 0, 120, " ms");
+    });
+  }
+};
+
+const predLine = (tag: string, r: PredictRunResult): string =>
+  `    [predictNet] ${tag}: ${r.seconds.toFixed(0)} s driven (${r.distance.toFixed(0)} m, lap ${r.lap}), ${r.matches} matches, ` +
+  `${r.replays} replays (${r.hardReplays} hard, ${((r.replays / Math.max(1, r.seconds)) * 60).toFixed(1)}/min, ` +
+  `${r.replayTicks} ticks, ${r.replays ? (r.replayMs / r.replays).toFixed(2) : "0"} ms each), corrections max ${fmt(r.maxCorrection * 100)} cm ` +
+  `p95 ${fmt(r.p95Correction * 100)} cm (${r.bigCorrections} over 5 cm), late inputs ${r.lateInputs}, lead ${r.stats.lead}, ` +
+  `reasons ${JSON.stringify(r.reasons)}` +
+  (r.samples.length ? `\n      first mismatches: ${r.samples.join(" | ")}` : "");
+
+/** v20 WP2: own-car prediction against the real server. Solo clean driving at 20 and 150 ms RTT (jitter + occasional stalls
+ *  = the retransmits of 1% loss): replays are rare and nothing over 5 cm is ever corrected (no contacts to disagree about).
+ *  Then an 8-car pack race (server bots): the corrections stay bounded and the replica never goes bad. */
+const predictNet: ScenarioFn = async (env, c) => {
+  for (const [rttMs, jitterMs] of [
+    [20, 4],
+    [150, 20],
+  ] as const) {
+    await withRig(env, {}, async (rig) => {
+      const r = await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs,
+        stallProb: 0.01,
+        stallMs: 150,
+        seconds: 40,
+        mapId: "test-oval",
+        laps: 5,
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      console.log(predLine(`solo rtt ${rttMs}`, r));
+      c.check(`solo ${rttMs} ms: the car was predicted`, r.predicted, String(r.predicted));
+      c.range(`solo ${rttMs} ms: distance driven`, r.distance, 400, 5000, " m");
+      c.check(`solo ${rttMs} ms: no NaN in the drawn pose`, !r.nan, String(r.nan));
+      c.range(`solo ${rttMs} ms: largest correction in clean driving`, r.maxCorrection, 0, 0.1, " m");
+      c.range(`solo ${rttMs} ms: replays per minute`, (r.replays / Math.max(1, r.seconds)) * 60, 0, 30);
+      c.range(`solo ${rttMs} ms: no hard (snapping) replay`, r.hardReplays, 0, 0);
+      c.range(`solo ${rttMs} ms: the drawn car stays near the server's`, r.maxDrawnVsServer, 0, 12, " m");
+    });
+  }
+  await withRig(env, {}, async (rig) => {
+    const r = await runPredictedDrive({
+      url: rig.url,
+      wasmBinary: env.wasmBinary,
+      rttMs: 80,
+      jitterMs: 10,
+      stallProb: 0.01,
+      stallMs: 150,
+      seconds: 45,
+      bots: 7,
+      mapId: "test-oval",
+      laps: 5,
+      log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+    });
+    console.log(predLine("pack of 8 rtt 80", r));
+    c.check("pack: the car was predicted", r.predicted, String(r.predicted));
+    c.range("pack: distance driven", r.distance, 300, 6000, " m");
+    c.check("pack: no NaN in the drawn pose", !r.nan, String(r.nan));
+    c.range("pack: max correction (no snap storm)", r.maxCorrection, 0, 12, " m");
+    c.range("pack: p95 correction", r.p95Correction, 0, 1, " m");
+    c.range("pack: replays per minute", (r.replays / Math.max(1, r.seconds)) * 60, 0, 240);
+    c.range("pack: hard replays per minute", (r.hardReplays / Math.max(1, r.seconds)) * 60, 0, 30);
+    c.range("pack: the drawn car stays near the server's", r.maxDrawnVsServer, 0, 25, " m");
+  });
+};
+
+/** v20 WP2: the client-supplied `me` / state / position fields are never read. A protocol client sends state messages and inputs
+ *  carrying a forged pose and a forged `me`; the server counts the unknown messages as violations, drops the extra fields of the
+ *  inputs, and the car drives from the inputs alone (same speed bound as a clean client). Also logs the snapshot size with and
+ *  without the v9 additions (`me`, per-car `in`). */
+const forgedState: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const honest = await rig.connect("Honest", LAN_LINK);
+    const forger = await rig.connect("Forger", LAN_LINK);
+    await startRace(honest, [honest, forger], "test-oval", 3);
+    const pos = [1e6, 0, 1e6];
+    let tick = 0;
+    forger.startDriving(() => ({ steer: 0, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }));
+    honest.startDriving(() => ({ steer: 0, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }));
+    const before = rig.server.game.violationCount;
+    const forgedMe = { s: { pos, rot: [0, 0, 0, 1], linVel: [0, 0, 500], angVel: [0, 0, 0] }, in: [0, 100, 0, 0], rm: { next: 99, lap: 9 } };
+    const msgs: (() => void)[] = [
+      () => forger.send({ type: "me", ...forgedMe }),
+      () => forger.send({ type: "state", s: forgedMe.s }),
+      () => forger.send({ type: "snapshot", tick: 5, cars: [], me: forgedMe }),
+      () => forger.send({ type: "input", inputs: [{ tick: tick + 20, steer: 0, throttle: 1, brake: 0, me: forgedMe, p: pos, s: forgedMe.s, in: [0, 1, 0, 0] }] }),
+      () => forger.send({ type: "pos", p: pos, v: [0, 0, 500] }),
+    ];
+    const timer = setInterval(() => {
+      tick++;
+      msgs[tick % msgs.length]!();
+    }, 100);
+    await until(() => (honest.lastSnap?.clock.raceTime ?? 0) >= 8, 60000, "8 s of racing");
+    clearInterval(timer);
+    const snap = honest.lastSnap!;
+    const fc = snap.cars[forger.myIndex]!;
+    const hc = snap.cars[honest.myIndex]!;
+    c.check(
+      "forged state messages are violations",
+      rig.server.game.violationCount - before >= 3,
+      `+${rig.server.game.violationCount - before} violations`,
+    );
+    c.range("the forger's car is still on the track (no forged position)", Math.hypot(fc.p[0], fc.p[2]), 0, 400, " m");
+    c.range("the forger's speed stays physical", Math.hypot(...fc.v), 0, 80, " m/s");
+    c.range("the forger still drives from its inputs", Math.hypot(...fc.v), 5, 80, " m/s");
+    c.range("the honest car is unaffected", Math.hypot(...hc.v), 5, 80, " m/s");
+    c.check("the forger's race state is not the forged one", (snap.race?.[forger.myIndex]?.lap ?? 0) < 9, `lap ${snap.race?.[forger.myIndex]?.lap}`);
+    // snapshot sizes: what the v9 fields cost per message (a 1-human snapshot has one `me`)
+    const full = JSON.stringify(snap).length;
+    const noIn = JSON.stringify({ ...snap, me: undefined, cars: snap.cars.map((k) => ({ ...k, in: undefined })) }).length;
+    console.log(
+      `    [forgedState] snapshot JSON bytes (2 cars, human racing): v8 ${noIn} -> v9 ${full} (+${full - noIn}: per-car in, and me ${snap.me ? JSON.stringify(snap.me).length : 0})`,
+    );
+    c.check("the snapshot grew only by in + me", full > noIn && full - noIn < 4000, `${full - noIn} bytes`);
+    rig.server.game.abortRace();
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  forgedState,
+  predictNet,
+  inputLatencyPredicted,
   inputLatency,
   authoritativeReplay,
   lossyLink,

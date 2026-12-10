@@ -86,6 +86,7 @@ import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
 import { idleWarningSuites } from "./unitChecksIdleWarning";
 import { predictSuites } from "./unitChecksPredict";
+import { predictionSuites } from "./unitChecksPrediction";
 import { spectateSuites } from "./unitChecksSpectate";
 import { inputLatencySuites } from "./unitChecksInputLatency";
 import { UnitRecorder } from "./unitRecorder";
@@ -996,6 +997,7 @@ export function unitSuites(): UnitSuite[] {
     ...scoreboardSuites(),
     ...spectateSuites(),
     ...predictSuites(),
+    ...predictionSuites(),
     ...inputLatencySuites(),
     ...tutorialSuites(),
     ...tutorialTextSuites(),

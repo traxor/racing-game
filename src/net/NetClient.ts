@@ -3,6 +3,7 @@
 // DOM-free: the Transport and the input source are handed in.
 import type { BotDifficulty } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
+import { TUNING } from "../config/tuning";
 import type { InputState } from "../types";
 import {
   INPUT_FUTURE_WINDOW,
@@ -11,8 +12,10 @@ import {
   TICK_RATE,
   decode,
   encode,
+  fromNetInput,
   isNetHazard,
   isNetHole,
+  isNetMe,
   toNetInput,
 } from "./protocol";
 import type {
@@ -29,7 +32,7 @@ import type { DebugCommand } from "../sandbox/scenario";
 import { InterpDelay } from "./InterpDelay";
 import { sanitizeLobby, sanitizeRaceResult, sanitizeRaceStart } from "./lobbyInfo";
 import type { RaceStartInfo } from "./lobbyInfo";
-import type { ReplicaSource } from "./replica";
+import type { ReplicaSource, SampledInput } from "./replica";
 import { estimatedInputDelayMs } from "./inputLatency";
 import { INTERP_DELAY_TICKS } from "./replica";
 import { RttFilter } from "./RttFilter";
@@ -72,6 +75,9 @@ export interface NetClientOptions {
   inputSource: (tick: number) => InputState;
   /** Wall clock, ms (injectable for tests). */
   now?: () => number;
+  /** Own-car prediction (v20): the session predicts the own car, so the input lead gets a larger margin (the latency it
+   *  adds is hidden, and a late input costs a correction). Default false. */
+  predict?: boolean;
 }
 
 const FATAL: ReadonlySet<ErrorCode> = new Set<ErrorCode>(["version", "full", "kicked"]);
@@ -88,6 +94,8 @@ const JUMP_TICKS = 8;
 /** Clock slew limit: the estimate runs at most this fraction faster/slower than wall time. */
 const SLEW_RATE = 0.05;
 const MAX_LEAD_BONUS = 24;
+/** Sampled inputs kept for a session that has not drained them (a session that never predicts): 2 s. */
+const MAX_SAMPLED = 120;
 
 export class NetClient implements ReplicaSource {
   private transport: Transport | null = null;
@@ -147,6 +155,7 @@ export class NetClient implements ReplicaSource {
   private recvTimes: number[] = [];
 
   // input
+  private sampled: SampledInput[] = [];
   private nextInputTick = -1;
   private recent: NetInput[] = [];
   private leadBonus = 0;
@@ -183,6 +192,18 @@ export class NetClient implements ReplicaSource {
   }
   snapshots(): readonly NetSnapshot[] {
     return this.snaps;
+  }
+  get predict(): boolean {
+    return this.opts.predict === true;
+  }
+  /** Where between the newest two input ticks "now" is, at the last `update()` (the predicted car is drawn there). */
+  get predictAlpha(): number {
+    return this.alphaNow;
+  }
+  private alphaNow = 1;
+  drainSampledInputs(out: SampledInput[]): void {
+    for (const s of this.sampled) out.push(s);
+    this.sampled.length = 0;
   }
   liveDamage(racer: number): { dealt: number; wrecks: number } {
     const s = this.liveStats[racer];
@@ -476,6 +497,7 @@ export class NetClient implements ReplicaSource {
     this.liveLat = [];
     this.recvTimes = [];
     this.recent = [];
+    this.sampled = [];
     this.nextInputTick = -1;
     this.interp.reset();
     this.leadBonus = 0;
@@ -501,6 +523,7 @@ export class NetClient implements ReplicaSource {
     this.liveStats = [];
     this.liveLat = [];
     this.recent = [];
+    this.sampled = [];
     this.nextInputTick = -1;
   }
 
@@ -510,6 +533,7 @@ export class NetClient implements ReplicaSource {
     // hazards come from our own server; still never trust the shape of a list the replica indexes into
     s.hazards = Array.isArray(s.hazards) ? s.hazards.filter(isNetHazard) : [];
     s.holes = Array.isArray(s.holes) ? s.holes.filter(isNetHole) : [];
+    if (s.me !== undefined && !isNetMe(s.me)) delete s.me; // the prediction restores a car from it: never trust the shape
     if (Array.isArray(s.stats)) {
       if (s.stats.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])))
         this.liveStats = s.stats;
@@ -596,7 +620,8 @@ export class NetClient implements ReplicaSource {
   /** Input lead in ticks: half the RTT + margin + the late-input bonus, capped below the server's accepted future
    *  window (a stalled link must not push inputs out of the window, where the server drops them all). */
   private leadTicks(): number {
-    const lead = Math.ceil(((this.rtt / 2) * TICK_RATE) / 1000) + 2 + this.leadBonus;
+    const margin = 2 + (this.opts.predict ? TUNING.net.prediction.leadMarginBonus : 0);
+    const lead = Math.ceil(((this.rtt / 2) * TICK_RATE) / 1000) + margin + this.leadBonus;
     return Math.min(lead, INPUT_FUTURE_WINDOW - 2);
   }
 
@@ -609,15 +634,21 @@ export class NetClient implements ReplicaSource {
       this.leadBonus--;
       this.lastDecay = now;
     }
-    const target = Math.floor(this.serverTick() + this.leadTicks());
+    const st = this.serverTick();
+    const target = Math.floor(st + this.leadTicks());
+    this.alphaNow = st - Math.floor(st); // the lead is whole ticks: this is where the newest sampled tick is "now"
     if (this.nextInputTick < 0 || target - this.nextInputTick > 30) this.nextInputTick = target;
     let sent = false;
     while (this.nextInputTick <= target) {
-      this.recent.push(toNetInput(this.nextInputTick, this.opts.inputSource(this.nextInputTick)));
+      const wire = toNetInput(this.nextInputTick, this.opts.inputSource(this.nextInputTick));
+      this.recent.push(wire);
+      // what the server will run is the wire form (rounded, as parsed): the prediction steps exactly that
+      this.sampled.push({ tick: wire.tick, input: fromNetInput(wire) });
       this.nextInputTick++;
       sent = true;
     }
     if (!sent) return;
+    if (this.sampled.length > MAX_SAMPLED) this.sampled.splice(0, this.sampled.length - MAX_SAMPLED);
     if (this.recent.length > INPUT_REDUNDANCY) this.recent.splice(0, this.recent.length - INPUT_REDUNDANCY);
     this.rawSend({ type: "input", inputs: this.recent });
   }

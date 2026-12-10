@@ -112,8 +112,12 @@ import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
 import type { RaceCarState } from "./RaceManager";
+import type { CarState } from "../vehicle/CarState";
 import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
-import type { ReplicaSource } from "../net/replica";
+import type { ReplicaSource, SampledInput } from "../net/replica";
+import { Prediction } from "../net/Prediction";
+import { hazardsAtTick, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
+import type { GroundHazard } from "./GroundHazards";
 import {
   TELEPORT_DISTANCE,
   blendCar,
@@ -144,10 +148,13 @@ import {
   CAR_FLAG_STUCK,
   CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
+  TICK_RATE,
   dmgKindCode,
   dmgKindFromCode,
+  encodeApplied,
   encodeLoadout,
   encodeShieldLeft,
+  fromNetInput,
   round,
 } from "../net/protocol";
 import { emptyLoadout, itemMeta, mountItem } from "../weapons/loadout";
@@ -210,6 +217,12 @@ export interface RaceSessionOptions {
    *  sandbox, whose server runs without the rule): the idle warning, the client's own estimate of the server's activity
    *  clocks for the own racer (src/race/idleWarning.ts). Feed it with `noteNetInput`. Absent: no warning. */
   idleWarn?: IdleWarnLimits;
+  /**
+   * Online client only: predict the own car (v20, docs/PLAN-v20-netcode-prediction.md): it is simulated here from the inputs
+   * the client sent, reconciled with the `me` field of the snapshots, and drawn with the correction offset. Default: the
+   * replica source's `predict` (the App passes it unless `?predict=0`; a headless replica only with it set explicitly).
+   */
+  predict?: boolean;
 }
 
 /** Every racer's input during the countdown: both pedals (the vehicle's hold state). Shared, never mutated. */
@@ -220,7 +233,13 @@ const COUNTDOWN_HOLD_INPUT: Readonly<InputState> = Object.freeze({ ...NEUTRAL_IN
 const CATCH_UP_EVENT_TICKS = 12;
 
 /** The authoritative world state for a network snapshot (src/net/protocol.ts); the server adds ack/race/type. */
-export type NetWorld = Omit<NetSnapshot, "type" | "ack" | "race"> & { raceStates: RaceCarState[] };
+export type NetWorld = Omit<NetSnapshot, "type" | "ack" | "race" | "me"> & {
+  raceStates: RaceCarState[];
+  /** The full state of every car at the snapshot tick (the server builds each racer's `me` from it). */
+  states: CarState[];
+  /** The input each racer's car ran the last tick with (before the countdown hold; a reused object per call: copy it). */
+  applied: InputState[];
+};
 
 /** One racer's input state: its spec, queued external inputs, per-car edge state and debug autopilot override. */
 interface RacerSlot {
@@ -443,6 +462,8 @@ export class RaceSession implements GameContext {
   private replicaGunClock: number[] = [];
   private nextWeaponId = 1;
   private lastInputs: InputState[] = [];
+  /** The inputs the last tick fed to the edge stage (what the racers pressed, before the countdown hold replaces them). */
+  private rawInputs: InputState[] = [];
   private readonly engineThrottleBuf: number[] = [];
   private readonly weaponSnap: Weapon[] = [];
   private readonly homingBuf: ReturnType<typeof homingOn> = [];
@@ -454,6 +475,35 @@ export class RaceSession implements GameContext {
 
   // replica mode (online client)
   private readonly replica: ReplicaSource | null;
+  // own-car prediction (online client, v20 WP2)
+  private readonly predictOpt: boolean;
+  private pred: Prediction | null = null;
+  private predOn = false;
+  private predLastMeTick = -1;
+  private predMaxKey = -1;
+  private predRm: RaceCarState | null = null;
+  private predReplaying = false;
+  private predTeleported = false;
+  private predStepTick = -1;
+  private readonly predSamples: SampledInput[] = [];
+  private readonly predPose = newProxyPose();
+  private readonly predNear: boolean[] = [];
+  private readonly predDamageTmp: DamageEvent[] = [];
+  private readonly predShieldTmp: ShieldEvent[] = [];
+  private readonly predOil: GroundHazard[] = [];
+  /** Prediction counters for the debug API and netsim (see predictionStats). */
+  private readonly predCounters = {
+    frames: 0,
+    steps: 0,
+    replays: 0,
+    hardReplays: 0,
+    matches: 0,
+    replayTicks: 0,
+    replayMs: 0,
+    corrections: [] as number[],
+    reasons: {} as Record<string, number>,
+    samples: [] as string[],
+  };
   private lastProcessedTick = -1;
   private replicaPosed = false;
   private readonly missileVisuals = new Map<number, MissileVisual>();
@@ -496,6 +546,7 @@ export class RaceSession implements GameContext {
     this.audioApp = opts.headless ? null : (opts.audio ?? null);
     this.loadProfiler = opts.headless ? null : (opts.profiler ?? null);
     this.replica = opts.replica ?? null;
+    this.predictOpt = !!opts.replica && (opts.predict ?? opts.replica.predict === true) && opts.replica.myIndex >= 0;
     this.spectateMode = opts.replica ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
     if (this.tutorialOpt && !opts.map.tutorialZones)
@@ -613,7 +664,9 @@ export class RaceSession implements GameContext {
     };
     const holes = this.iceHoles;
     if (holes) {
-      const now = (): number => (this.replica ? this.iceDisplayTick : this.tickCount);
+      // a predicted step reads the holes at its own tick, everything else the (lagging) displayed one
+      const now = (): number =>
+        this.replica ? (this.predStepTick >= 0 ? this.predStepTick : this.iceDisplayTick) : this.tickCount;
       env.ice = {
         holes,
         tick: now,
@@ -1954,6 +2007,8 @@ export class RaceSession implements GameContext {
 
     // 2. rising edges per racer (ignored in the countdown and after the finish, but still tracked, so a
     // button held through GO does not fire on GO)
+    this.rawInputs.length = inputs.length;
+    for (let i = 0; i < inputs.length; i++) this.rawInputs[i] = inputs[i]!;
     for (let i = 0; i < inputs.length; i++) engineThrottle[i] = inputs[i]!.throttle; // the gearbox sees the driver's own throttle (not the grid hold)
     for (let i = 0; i < controls.length; i++) inputs[i] = this.stageEdges(i, inputs[i]!, phase, dt);
 
@@ -2765,7 +2820,7 @@ export class RaceSession implements GameContext {
       : this.track.gridSpot(this.gridSlots[this.racers.indexOf(car)]!, this.racers.length);
     car.teleport(spot, 0);
     this.raceManager.respawned(car);
-    if (car === this.viewCar) this.chase?.snap();
+    if (car === this.viewCar && !this.predReplaying) this.chase?.snap();
   }
 
   // ------------------------------------------------------------------ server API (multiplayer step 2)
@@ -2843,8 +2898,11 @@ export class RaceSession implements GameContext {
   /** The authoritative state for a snapshot; drains the events since the previous call. */
   captureNet(): NetWorld {
     const rm = this.raceManager;
-    const cars = this.cars.map((car) => {
+    const states: CarState[] = [];
+    const cars = this.cars.map((car, ci) => {
       const st = car.getState();
+      states.push(st);
+      const raw = this.rawInputs[ci];
       const q = st.rot;
       let f = 0;
       if (car.boosting) f |= CAR_FLAG_BOOSTING;
@@ -2863,6 +2921,7 @@ export class RaceSession implements GameContext {
         ...(aimed ? { gt: gun.target } : {}),
         ...(encodeShieldLeft(car.loadout) ? { sl: encodeShieldLeft(car.loadout) } : {}),
         ...(gatling ? { gh: Math.round((car.loadout.roof?.heat ?? 0) * 100) } : {}),
+        ...(raw ? { in: encodeApplied(raw) } : {}),
         p: [round(st.pos[0], 3), round(st.pos[1], 3), round(st.pos[2], 3)] as [number, number, number],
         q: [round(q[0], 4), round(q[1], 4), round(q[2], 4), round(q[3], 4)] as [number, number, number, number],
         v: [round(st.linVel[0], 3), round(st.linVel[1], 3), round(st.linVel[2], 3)] as [number, number, number],
@@ -2947,6 +3006,8 @@ export class RaceSession implements GameContext {
       cars,
       racers,
       raceStates: this.racers.map((car) => rm.getCarState(car)),
+      states,
+      applied: this.rawInputs,
       pickups: this.pickups.map((p) => p.active),
       repairs: this.repairKits.map((k) => k.active),
       projectiles,
@@ -3007,7 +3068,11 @@ export class RaceSession implements GameContext {
 
     const view = this.viewCar;
     const before = view ? view.position.clone() : null;
+    // the own car: simulated here from the inputs sent and reconciled with the server (else drawn from snapshots like the rest)
+    this.updatePrediction(dt);
+    const predicted = this.predOn ? src.myIndex : -1;
     for (let i = 0; i < this.racers.length; i++) {
+      if (i === predicted) continue;
       const a = br.a.cars[i];
       if (!a) continue;
       const out = blendCar(
@@ -3055,6 +3120,299 @@ export class RaceSession implements GameContext {
     for (const p of this.pickups) p.animate(dt);
     for (const k of this.repairKits) k.animate(dt);
     for (const b of this.boostPads) b.update(dt);
+  }
+
+  // ------------------------------------------------------------------ own-car prediction (online client, v20 WP2)
+
+  /** Whether the own car is predicted right now (its body simulated, drawn from the predicted state). */
+  get ownCarPredicted(): boolean {
+    return this.predOn;
+  }
+
+  /** Prediction numbers so far (debug API, netsim): reconciliations, replays, the sizes of the corrections drawn, the cost. */
+  predictionStats(): {
+    on: boolean;
+    frames: number;
+    steps: number;
+    matches: number;
+    replays: number;
+    hardReplays: number;
+    replayTicks: number;
+    replayMs: number;
+    corrections: readonly number[];
+    reasons: Readonly<Record<string, number>>;
+    samples: readonly string[];
+  } {
+    const c = this.predCounters;
+    return { on: this.predOn, ...c };
+  }
+
+  /** The own racer's prediction should run now: allowed, the race ticks run on the server, and the racer is still racing. */
+  private predictionWanted(snaps: readonly NetSnapshot[]): boolean {
+    const src = this.replica;
+    if (!src || !this.predictOpt || this.pureSpectator || src.myIndex < 0) return false;
+    const own = src.myIndex;
+    const car = this.racers[own];
+    if (!car || this.netRetired[own]) return false;
+    const last = snaps[snaps.length - 1];
+    if (!last || last.me === undefined) return false; // the server sends `me` only while the racer races (and ticks run)
+    const live = last.racers[own];
+    if (!live || live.finishTime !== null || last.clock.phase === "finished") return false;
+    return true;
+  }
+
+  /** Switches the own car's prediction on or off for this frame and runs it. */
+  private updatePrediction(dt: number): void {
+    const src = this.replica;
+    if (!src || !this.predictOpt) return;
+    const snaps = src.snapshots();
+    const want = this.predictionWanted(snaps);
+    if (want && !this.predOn) this.enablePrediction(snaps);
+    else if (!want && this.predOn) this.disablePrediction();
+    if (!this.predOn) return;
+    this.runPrediction(dt, snaps);
+  }
+
+  private newestMe(snaps: readonly NetSnapshot[], after: number): NetSnapshot | null {
+    for (let k = snaps.length - 1; k >= 0; k--) {
+      const s = snaps[k]!;
+      if (s.tick <= after) return null;
+      if (s.me) return s;
+    }
+    return null;
+  }
+
+  private enablePrediction(snaps: readonly NetSnapshot[]): void {
+    const src = this.replica!;
+    const snap = this.newestMe(snaps, -1);
+    const own = src.myIndex;
+    const car = this.racers[own];
+    if (!snap?.me || !car) return;
+    const pred = (this.pred ??= new Prediction());
+    this.predSamples.length = 0;
+    src.drainSampledInputs?.(this.predSamples);
+    for (const s of this.predSamples) this.noteSampled(pred, s);
+    car.makePredicted();
+    this.predRm = snap.me.rm;
+    pred.anchor(snap.tick, snap.me.s);
+    car.setState(snap.me.s);
+    this.setPreviousInput(own, fromNetInput(snap.me.in));
+    this.predLastMeTick = snap.tick;
+    this.predTeleported = false;
+    this.predOn = true;
+    this.stepPending(pred, car, own);
+    this.chase?.snap(); // the car was drawn from snapshots (behind): the camera starts at the predicted car
+    car.resetRenderHistory();
+  }
+
+  private disablePrediction(): void {
+    const src = this.replica!;
+    const car = this.racers[src.myIndex];
+    this.predOn = false;
+    this.pred?.unanchor();
+    this.predStepTick = -1;
+    if (!car) return;
+    car.restorePhysicsPose();
+    car.clearRenderCorrection();
+    car.makeReplicaProxy();
+    for (let j = 0; j < this.predNear.length; j++) this.predNear[j] = false;
+  }
+
+  private noteSampled(pred: Prediction, s: SampledInput): void {
+    pred.logInput(s.tick, s.input);
+    if (s.tick > this.predMaxKey) this.predMaxKey = s.tick;
+  }
+
+  /** One frame of an active prediction: new inputs, the newest server state, new ticks, the render correction and pose. */
+  private runPrediction(dt: number, snaps: readonly NetSnapshot[]): void {
+    const src = this.replica!;
+    const pred = this.pred!;
+    const own = src.myIndex;
+    const car = this.racers[own]!;
+    this.predCounters.frames++;
+    this.predSamples.length = 0;
+    src.drainSampledInputs?.(this.predSamples);
+    for (const s of this.predSamples) this.noteSampled(pred, s);
+    const me = this.newestMe(snaps, this.predLastMeTick);
+    if (me?.me) this.reconcile(pred, car, own, me, snaps);
+    this.stepPending(pred, car, own);
+    // the own car's presentation events are the server's: drop what the predicted sim queued (shield flashes, damage entries)
+    if (car.shieldEvents.length > 0) car.drainShieldEvents(this.predShieldTmp);
+    car.drainDamageEvents(this.predDamageTmp);
+    car.stepRenderCorrection(dt);
+    car.applyRenderPose(this.predictAlpha());
+  }
+
+  /** Where between the last two predicted ticks the car is drawn: the fraction the input sampler was at (see NetClient). */
+  private predictAlpha(): number {
+    const a = (this.replica as { predictAlpha?: number } | null)?.predictAlpha;
+    return a === undefined ? 1 : a;
+  }
+
+  /** Steps every sampled input key the car has not run yet. */
+  private stepPending(pred: Prediction, car: Car, own: number): void {
+    let guard = 0;
+    while (pred.nextKey <= this.predMaxKey && guard++ < 400) this.predictStep(pred, car, own);
+  }
+
+  /** Runs the input of key `pred.nextKey`: other cars to their poses, the road hazards, the shared per-car step. */
+  private predictStep(pred: Prediction, car: Car, own: number): void {
+    const key = pred.nextKey;
+    const snaps = this.replica!.snapshots();
+    const input = pred.inputFor(key) ?? NEUTRAL_INPUT;
+    this.placeRemotes(snaps, own, key, car);
+    this.syncOilHazards(snaps, key, own);
+    const x0 = car.position.x;
+    const y0 = car.position.y;
+    const z0 = car.position.z;
+    const needGates = input.reset || car.wrecked;
+    const rm = this.raceManager;
+    // a reset press or a wreck respawn reads the own racer's gate state: the server's (me.rm), not the lagging displayed one
+    const shown = needGates && this.predRm ? rm.getCarState(car) : null;
+    if (shown && this.predRm) rm.setCarState(car, this.predRm);
+    this.predStepTick = key;
+    try {
+      this.stepPredicted([own], [input], { phase: phaseAtTick(snaps, key) });
+    } finally {
+      this.predStepTick = -1;
+      if (shown) rm.setCarState(car, shown);
+    }
+    this.predCounters.steps++;
+    const p = car.position;
+    if (Math.hypot(p.x - x0, p.y - y0, p.z - z0) > TUNING.net.prediction.hardTeleportM) {
+      this.predTeleported = true; // a reset or a respawn: nothing blends across it
+      car.clearRenderCorrection();
+    }
+    pred.record(pred.wantsStateAfterStep() ? car.getState() : null);
+  }
+
+  /** The other cars' kinematic bodies at their poses for tick `tick`, those near the own car only (the rest sit where drawn). */
+  private placeRemotes(snaps: readonly NetSnapshot[], own: number, tick: number, ownCar: Car): void {
+    const P = TUNING.net.prediction;
+    const pose = this.predPose;
+    const horizon = P.deadReckonS * TICK_RATE;
+    const reach = P.proxyReachM;
+    for (let j = 0; j < this.racers.length; j++) {
+      if (j === own) continue;
+      const other = this.racers[j]!;
+      const near = Math.abs(other.position.x - ownCar.position.x) < reach && Math.abs(other.position.z - ownCar.position.z) < reach;
+      if (!near) {
+        if (this.predNear[j]) {
+          // left the neighbourhood: stop carrying it (it sits at its drawn pose from now on)
+          other.setProxyKinematics(
+            [other.position.x, other.position.y, other.position.z],
+            [other.root.rotationQuaternion!.x, other.root.rotationQuaternion!.y, other.root.rotationQuaternion!.z, other.root.rotationQuaternion!.w],
+            [0, 0, 0],
+            [0, 0, 0],
+          );
+          this.predNear[j] = false;
+        }
+        continue;
+      }
+      if (!remotePoseAt(snaps, j, tick, horizon, pose)) continue;
+      other.setProxyKinematics(pose.p, pose.q, pose.v, pose.w);
+      this.predNear[j] = true;
+    }
+  }
+
+  /** The replicated oil slicks as the hazard list of the car's grip pass, aged to `tick` (spikes and mines stay the server's). */
+  private syncOilHazards(snaps: readonly NetSnapshot[], tick: number, own: number): void {
+    const list = this.hazards.list;
+    const { list: net, dtS } = hazardsAtTick(snaps, tick);
+    let n = 0;
+    const W = TUNING.weapons;
+    for (const h of net) {
+      if (h.k !== "oil") continue;
+      const age = (h.ag ?? 99) + dtS;
+      const slot = (this.predOil[n] ??= {
+        id: 0,
+        kind: "oil",
+        owner: -1,
+        x: 0,
+        y: 0,
+        z: 0,
+        yaw: 0,
+        radius: W.oil.radius,
+        halfAlong: 0,
+        halfAcross: 0,
+        ttl: 0,
+        age: 0,
+        uses: 0,
+        hits: new Map(),
+        retireIn: Infinity,
+      });
+      slot.id = h.id;
+      slot.x = h.p[0];
+      slot.y = h.p[1];
+      slot.z = h.p[2];
+      slot.yaw = h.yaw;
+      slot.ttl = (h.ttl ?? 99) - dtS;
+      slot.age = age;
+      // the wire does not say who dropped it: a slick younger than the owner's grace is taken as the own car's (it just dropped it)
+      slot.owner = age < W.hazards.ownerGraceS ? own : -1;
+      list[n] = slot;
+      n++;
+    }
+    list.length = n;
+  }
+
+  /**
+   * A server state of the own car arrived (`snap.me`): compare it with what was predicted for that tick. Equal within the
+   * tolerances: nothing happens. Else the car is put at the server's state and the stored inputs since are run again; the
+   * pose drawn before the replay stays on screen and blends into the replayed one (render correction), unless the replay
+   * is long, a teleport (respawn, reset) or a wreck: then it snaps.
+   */
+  private reconcile(pred: Prediction, car: Car, own: number, snap: NetSnapshot, snaps: readonly NetSnapshot[]): void {
+    const me = snap.me!;
+    this.predLastMeTick = snap.tick;
+    this.predRm = me.rm;
+    const d = pred.decide(snap.tick, me.s);
+    if (d.kind === "stale") return;
+    if (d.kind === "match") {
+      this.predCounters.matches++;
+      return;
+    }
+    const c = this.predCounters;
+    c.replays++;
+    c.replayTicks += d.to - d.from;
+    if (d.hard) c.hardReplays++;
+    const key = d.reason.length > 40 ? d.reason.slice(0, 40) : d.reason;
+    if (key in c.reasons || Object.keys(c.reasons).length < 40) c.reasons[key] = (c.reasons[key] ?? 0) + 1;
+    if (this.predCounters.samples.length < 12 && d.reason !== "start" && d.reason !== "ahead") {
+      const mine = pred.stateAt(d.from);
+      const at = (o: unknown): unknown => d.reason.split(".").reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
+      this.predCounters.samples.push(`${d.reason}@${d.from}: mine ${JSON.stringify(at(mine))} server ${JSON.stringify(at(me.s))}`);
+    }
+    const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+    const drawnPos = [car.drawnPos[0]!, car.drawnPos[1]!, car.drawnPos[2]!];
+    const drawnRot = [car.drawnRot[0]!, car.drawnRot[1]!, car.drawnRot[2]!, car.drawnRot[3]!];
+    const alpha = car.lastRenderAlpha;
+    const drawnBefore = car.hasDrawnPose;
+    const impacts = car.impactSeq; // a replayed impact is not a new one for the ears
+    pred.rebase(d.from, me.s);
+    car.restorePhysicsPose();
+    car.setState(me.s, true);
+    this.setPreviousInput(own, fromNetInput(me.in));
+    this.predTeleported = false;
+    this.predReplaying = true;
+    try {
+      let guard = 0;
+      while (pred.nextKey < d.to && guard++ < 400) this.predictStep(pred, car, own);
+    } finally {
+      this.predReplaying = false;
+    }
+    car.impactSeq = Math.max(impacts, 0);
+    if (d.to - d.from < 2) car.resetRenderHistory();
+    if (d.hard || this.predTeleported || !drawnBefore) {
+      car.clearRenderCorrection();
+      if (d.hard || this.predTeleported) this.chase?.snap();
+    } else {
+      const jump = car.rebaseRenderCorrection(drawnPos, drawnRot, alpha);
+      if (jump < 0) this.chase?.snap();
+      else if (c.corrections.length < 20000) c.corrections.push(jump);
+    }
+    if (typeof performance !== "undefined") c.replayMs += performance.now() - t0;
+    void snaps;
   }
 
   /** Replica: shows the (interpolated) snapshot hazards and keeps the minimap marks. */

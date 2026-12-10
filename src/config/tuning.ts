@@ -1553,6 +1553,35 @@ export const TUNING = {
     },
   },
 
+  // Online own-car prediction (v20, docs/PLAN-v20-netcode-prediction.md; src/net/Prediction.ts, correctionSmoothing.ts).
+  net: {
+    prediction: {
+      // reconciliation: a server state within these of the predicted one at the same tick needs no replay. Above the
+      // restore noise (Havok loses ~2 float32 ulps of the angular velocity on a restore: 3e-5 m typical, a few cm worst
+      // case) and the wire rounding (1e-6), below what the eye sees.
+      epsPos: 0.005, // m
+      epsVel: 0.05, // m/s (linear velocity and the last tick's velocity)
+      epsAngVel: 0.05, // rad/s
+      epsRot: 0.001, // per quaternion component
+      epsOther: 0.01, // every other number of the state (steer, timers, suspension lengths, hit points ...)
+      maxReplayTicks: 30, // a replay longer than this snaps instead of blending (0.5 s)
+      historyTicks: 150, // ticks of inputs and states kept (2.5 s)
+      hardTeleportM: 4, // m: a car that moved this far in one tick was teleported (reset, respawn): no smoothing
+      proxyReachM: 90, // m: remote cars inside this square around the own car are carried to their poses for the predicted steps
+      deadReckonS: 0.25, // s: horizon of the remote cars' dead-reckoned collision proxies
+      leadMarginBonus: 2, // ticks added to the input lead when predicting (the latency is hidden, late inputs cost corrections)
+      // render correction (what the replay moved the car by) fades with wall time
+      smoothing: {
+        halfLifeS: 0.12,
+        fastHalfLifeS: 0.06, // below fastBelowM
+        fastBelowM: 0.05, // m (rotation counts as angle x 2 m)
+        clearBelowM: 0.0002,
+        snapAngleRad: 1.2, // a rotation offset beyond this is not blended
+        lever: 2, // m: the lever that turns a rotation offset into a position-like error
+      },
+    },
+  },
+
   // Race flow (src/race/RaceClock.ts). All sim time.
   race: {
     countdownSeconds: 3, // 3-2-1, then GO

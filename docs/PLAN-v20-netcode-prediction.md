@@ -1,7 +1,7 @@
 # Plan v20: responsive online driving (own-car prediction, server stays authoritative)
 
-Status: **proposed** (2026-12-10). This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). Target
-version 0.19.0 (minor: player-visible).
+Status: **WP0-WP2 done** (v0.20.0, 2026-12-10); WP3-WP5 next. This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). WP2 shipped as
+version 0.20.0 (minor: player-visible).
 
 ## Goal
 
@@ -300,3 +300,20 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
   missing field gets added to `CarState` (its round-trip contract already demands it).
 - **The `RaceSession` refactor** touches the tick order. The sim and netsim bit-exact checks guard it, and WP1 changes
   no behaviour.
+
+## As built (WP0-WP2)
+
+- Measured own-car input to drawn heading (netsim, median): before 234 / 271 / 339 ms at RTT 20 / 80 / 150; with
+  prediction ~88 ms at both RTT 20 and 150; offline reference ~77 ms (the probe includes the car's steering ramp).
+- Restore + replay is not bit-exact: Havok's `setAngularVelocity` loses ~2 float32 ulps. Typical replay error 3-5e-5 m,
+  worst clean case 2.6 cm. Tolerances (`TUNING.net.prediction`): position 5 mm, velocities 5 cm/s, angular 0.05,
+  rotation 1e-3, other fields 0.01; the cosmetic gearbox is not compared.
+- Hidden car state found and added to `CarState`: oil grip (`oil`), hazard memory (`hz`), boost pad membership (`pads`).
+  A predicting session decides pad overlap from poses (`pickups/boxOverlap.ts`), because Havok's trigger memory cannot be
+  rewound; it matched Havok's events on every measured tick.
+- `me` is ~1.7 KB of JSON per snapshot (≈ 50 KB/s at 30 Hz), more than the plan's estimate: a binary or delta encoding is
+  a WP5 candidate.
+- Remote cars are dead-reckoned kinematic proxies within 90 m (`proxyReachM`); WP3 replaces this for the nearest cars.
+- Known: a client running at a few fps (a hidden tab) falls behind its own lead, the server runs those ticks on repeated
+  input and big corrections follow (reason "ahead"). WP5: replay with the server's applied inputs (`me.in`) for those ticks.
+  `iceState` is not in `CarState` (mitigated); a server-granted item causes one replay (WP4).

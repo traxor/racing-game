@@ -58,8 +58,13 @@ function showNetStats(app: App): void {
   setInterval(() => {
     const s = app.netStats();
     div.hidden = !s;
-    if (s)
-      div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  input delay ~${s.inputDelayMs.toFixed(0)} ms  late ${s.late}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}`;
+    if (!s) return;
+    // predicting: the own car answers on the next tick (the estimate is the replica's delay, now only the other cars')
+    const p = app.session?.predictionStats();
+    const own = p?.on
+      ? `predicted  replays ${p.replays} (hard ${p.hardReplays})  last corr ${((p.corrections[p.corrections.length - 1] ?? 0) * 100).toFixed(1)} cm`
+      : `input delay ~${s.inputDelayMs.toFixed(0)} ms`;
+    div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  ${own}  late ${s.late}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}`;
   }, 250);
 }
 
@@ -343,6 +348,7 @@ async function main(): Promise<void> {
         : undefined,
     lag,
     autodrive: params.has("autodrive"),
+    predict: params.get("predict") !== "0", // debug-only flag (publicParams drops it without ?debug): A/B the own-car prediction
     autostart: params.has("autostart"),
   });
   if (params.has("netstats")) showNetStats(app);

@@ -15,10 +15,13 @@ import {
   MAX_INPUTS_PER_SECOND,
   READY_TIMEOUT_MS,
   SNAPSHOT_EVERY,
+  ME_DIGITS,
   TICK_RATE,
   fromNetInput,
+  roundDeep,
+  toNetInput,
 } from "../net/protocol";
-import type { NetEvent, NetInput, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
+import type { NetEvent, NetInput, NetMe, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
 import type { RaceCarState } from "../race/RaceManager";
 import { applyCarCommand } from "../sandbox/carCommands";
 import type { TargetCommand } from "../sandbox/scenario";
@@ -560,8 +563,30 @@ export class ServerRace {
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;
+      const me = s.player.bot ? null : this.meFor(world, s.index);
+      if (me) snap.me = me;
       s.player.send(snap);
     }
+  }
+
+  /** Number of `me` fields sent so far (tests). */
+  meSent = 0;
+
+  /**
+   * The receiving racer's own car for its prediction (protocol v9 `me`): its full state at the snapshot tick, the input
+   * the server applied on that tick and its gate state. Only while the racer races: not before the first tick ran, not
+   * once it finished or was retired (then the client only watches).
+   */
+  private meFor(world: NetWorld, index: number): NetMe | null {
+    const st = world.states[index];
+    const raw = world.applied[index];
+    const live = world.racers[index];
+    const rm = world.raceStates[index];
+    if (!st || !raw || !live || !rm || world.tick <= 0) return null;
+    if (live.retired || live.finishTime !== null) return null;
+    const me: NetMe = { s: roundDeep(st, ME_DIGITS), in: toNetInput(world.tick - 1, raw), rm };
+    this.meSent++;
+    return me;
   }
 
   /** Live damage board `[dealt, wrecks]` per racer (snapshot `stats`). */
