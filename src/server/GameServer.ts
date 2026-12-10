@@ -24,6 +24,7 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { BotClient } from "../net/testing/BotClient";
 import { linkOptsFrom } from "../net/testing/LatentSocket";
 import type { DebugCommand, NetProbe, ScenarioProbe, ServerProbe } from "../sandbox/scenario";
+import type { IdleRetireLimits } from "../race/activity";
 import { LAT_LEFT, PING_TIMEOUT_MS, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
 import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
 import type { ServerRacePlayer } from "./ServerRace";
@@ -106,9 +107,9 @@ export interface GameServerOptions {
   /** A client that answers no ping for this long is dropped (default PING_TIMEOUT_MS). Also settable on the instance
    *  (`pingTimeoutMs`) for tests. */
   pingTimeoutMs?: number;
-  /** Race seconds after the first human finished before the humans still racing are retired (default
-   *  TUNING.race.finishTimeoutS via ServerRace). Also settable on the instance (`finishTimeoutS`) for tests. */
-  finishTimeoutS?: number;
+  /** The activity rule's limits for the races (an idle or stalled human is retired, DNF): default TUNING.race.idle via
+   *  ServerRace, null = off. Also settable on the instance (`idleRetire`) for tests. */
+  idleRetire?: IdleRetireLimits | null;
 }
 
 /** True for 127.0.0.0/8, ::1 and IPv4-mapped loopback. (Behind a reverse proxy every peer looks like loopback: never
@@ -151,14 +152,14 @@ export class GameServer {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   /** Ping timeout in ms (GameServerOptions.pingTimeoutMs; netsim lowers it on a running server). */
   pingTimeoutMs: number;
-  /** Finish timer of the next race in race seconds; undefined = TUNING.race.finishTimeoutS (netsim lowers it). */
-  finishTimeoutS: number | undefined;
+  /** Activity rule limits of the next race; undefined = TUNING.race.idle, null = off (netsim shortens or disables it). */
+  idleRetire: IdleRetireLimits | null | undefined;
   /** Clients dropped for answering no ping (tests). */
   pingTimeoutCount = 0;
 
   constructor(private readonly opts: GameServerOptions) {
     this.pingTimeoutMs = opts.pingTimeoutMs ?? PING_TIMEOUT_MS;
-    this.finishTimeoutS = opts.finishTimeoutS;
+    this.idleRetire = opts.idleRetire;
     this.pingTimer = setInterval(() => this.pingTick(), SPING_INTERVAL_MS);
     this.pingTimer.unref();
   }
@@ -714,7 +715,7 @@ export class GameServer {
       debug: this.opts.debug,
       onTick: this.opts.onTick,
       latency: (id) => this.latencyOf(id),
-      ...(this.finishTimeoutS !== undefined ? { finishTimeoutS: this.finishTimeoutS } : {}),
+      ...(this.idleRetire !== undefined ? { idleRetire: this.idleRetire } : {}),
       log: (m) => this.log(m),
       onEnd: (r) => this.onRaceEnd(r),
     }).then(
