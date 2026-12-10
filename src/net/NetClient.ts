@@ -284,6 +284,10 @@ export class NetClient implements ReplicaSource {
   setBots(count: number, difficulty: BotDifficulty): void {
     this.rawSend({ type: "setBots", count, difficulty });
   }
+  /** Host, lobby only: hand the host role to another human player (the server confirms with a lobby update). */
+  giveHost(playerId: PlayerId): void {
+    this.rawSend({ type: "giveHost", playerId });
+  }
   start(): void {
     this.rawSend({ type: "start" });
   }

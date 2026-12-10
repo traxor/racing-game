@@ -265,7 +265,7 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
 - Protocol: `src/net/protocol.ts` (JSON over WebSocket, `PROTOCOL_VERSION` 4: car snapshots carry per-part damage `dm`; `hello` and the lobby `car`
   message carry the player's car class and colour; v4 adds the host-only `setBots {count, difficulty}`, `bot?` (difficulty)
   on `LobbyPlayer` and `NetRacer` for server-side AI bot seats, and `raceStart.gridSeed`). Clients send only `hello`, host-only
-  `lobby`/`start`/`setBots`, `ready`, `input` (the last 4 per-tick inputs, tagged with the server tick they are for), `ping`,
+  `lobby`/`start`/`setBots`/`giveHost`, `ready`, `input` (the last 4 per-tick inputs, tagged with the server tick they are for), `ping`,
   `leave`. The server validates everything (`src/server/validate.ts`: clamped values, tick window, rate limit,
   violations -> kick); nothing but inputs can move a car.
 - Server: `npm run server` (port 8787, `--port`). `src/server/`: `wsServer.ts` (minimal RFC 6455 on `node:http`; the
@@ -281,6 +281,9 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   `race/botField.ts` `buildBotRacers` (dealt decks: every class before a repeat, no bot in the host's paint) with one
   server seed. A race lists the humans first, then the bots (`control: "ai"`), and sends a random `gridSeed`. Bot time is
   in the server tick stats (`botMsPerTick`). The race ends when the humans finish.
+- Host hand-over: `giveHost {playerId}` (host only, lobby only, rate limited; additive, still v8) makes another connected
+  human the host (a bot seat, the sender or an unknown id: `badMessage`); only `hostId` changes (map, laps, bots stay),
+  and the lobby broadcast moves the HOST badge. When the host leaves, the next human in join order takes over as before.
 - Client: `src/net/NetClient.ts` (time sync from pongs/snapshots, per-tick input sender with an adaptive lead,
   snapshot buffer) implements `ReplicaSource` (`src/net/replica.ts`). RTT = minimum of the last 1.6 s of pongs, rising
   only when slow samples are spread over time (`src/net/RttFilter.ts`: a stall's burst of delayed pongs is ignored).

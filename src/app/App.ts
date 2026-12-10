@@ -1144,6 +1144,11 @@ export class App {
     this._net?.setBots(count, difficulty);
   }
 
+  /** Host: hand the host role to another human player (the server's lobby update moves the HOST badge). */
+  giveOnlineHost(playerId: number): void {
+    this._net?.giveHost(playerId);
+  }
+
   /** Online lobby: picks this player's car (stored like the single player choice, sent to the server). */
   setOnlineCar(carClass: CarClassId, color: [number, number, number]): void {
     this.updateSettings({ carClass, carColor: color });

@@ -67,6 +67,11 @@ export type ClientMessage =
   | { type: "setBots"; count: number; difficulty: BotDifficulty }
   /** Host only, in the lobby. */
   | { type: "start" }
+  /** Host only, in the lobby (during a race: error raceRunning): hands the host role to `playerId`, a connected human
+   *  other than the sender (never a bot seat; else error badMessage). The lobby broadcast carries the new `hostId`.
+   *  Additive, no version bump: old clients never send it, and the server is deployed before the client (an older
+   *  server counts it as an invalid message and nothing changes). */
+  | { type: "giveHost"; playerId: PlayerId }
   /** The race scene finished loading after raceStart (the server holds the countdown until every racer is ready
    *  or READY_TIMEOUT_MS passed). */
   | { type: "ready" }

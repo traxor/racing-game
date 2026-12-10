@@ -206,6 +206,30 @@ function clientMessageSuite(r: UnitRecorder): void {
     ],
     [null, null],
   );
+  // giveHost
+  r.eq(
+    "giveHost: a positive integer player id (extra fields dropped)",
+    [pm({ type: "giveHost", playerId: 2 }), pm({ type: "giveHost", playerId: 9007199254740991, evil: 1 })],
+    [
+      { type: "giveHost", playerId: 2 },
+      { type: "giveHost", playerId: 9007199254740991 },
+    ],
+  );
+  r.eq(
+    "giveHost: zero / negative / fractional / non-numeric / missing / Infinity / NaN id rejected",
+    [
+      pm({ type: "giveHost", playerId: 0 }),
+      pm({ type: "giveHost", playerId: -3 }),
+      pm({ type: "giveHost", playerId: 2.5 }),
+      pm({ type: "giveHost", playerId: "2" }),
+      pm({ type: "giveHost", playerId: null }),
+      pm({ type: "giveHost", playerId: [2] }),
+      pm({ type: "giveHost" }),
+      parseClientMessage('{"type":"giveHost","playerId":1e999}'),
+      parseClientMessage('{"type":"giveHost","playerId":NaN}'),
+    ],
+    Array(9).fill(null),
+  );
   r.eq("lobby: Infinity laps", parseClientMessage('{"type":"lobby","mapId":"test-oval","laps":1e999}'), null);
 
   // ping

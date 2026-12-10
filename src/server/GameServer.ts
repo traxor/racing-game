@@ -37,6 +37,9 @@ const MAX_CAR_CHANGES_PER_SECOND = 5;
 /** setBots messages accepted per second and player (spam guard: each change is broadcast to the whole room). */
 const MAX_BOT_CHANGES_PER_SECOND = 5;
 
+/** giveHost messages accepted per second and player (spam guard: two players could pass the role back and forth). */
+const MAX_HOST_GIVES_PER_SECOND = 2;
+
 /** A lobby broadcast follows when a client's latency moved this much (ms) since the last one. */
 const LOBBY_PING_STEP_MS = 40;
 
@@ -69,6 +72,8 @@ interface Client {
   carChangeTimes: number[];
   /** performance.now() of recent setBots messages (spam guard). */
   botChangeTimes: number[];
+  /** performance.now() of recent giveHost messages (spam guard). */
+  hostGiveTimes: number[];
   violations: number;
   /** Server-measured latency (sping / spong). */
   pings: PingTracker;
@@ -219,6 +224,7 @@ export class GameServer {
       color: [...DEFAULT_CAR_COLOR],
       carChangeTimes: [],
       botChangeTimes: [],
+      hostGiveTimes: [],
       violations: 0,
       pings: new PingTracker(),
       lobbyRtt: null,
@@ -347,6 +353,8 @@ export class GameServer {
         return this.onCar(c, msg.carClass, msg.color);
       case "setBots":
         return this.onSetBots(c, msg.count, msg.difficulty);
+      case "giveHost":
+        return this.onGiveHost(c, msg.playerId);
       case "lobby":
       case "start":
         if (c.id !== this.hostId) {
@@ -412,6 +420,32 @@ export class GameServer {
       this.log(`#${c.id} set ${want} bots (${difficulty})`);
       this.broadcastLobby();
     }
+  }
+
+  /**
+   * Host only, lobby phase only: hands the host role to another connected human (never a bot seat or a debug bot).
+   * Only `hostId` changes: map, laps and the bot seats stay as they are. A target that is gone (it may have left just
+   * before) is answered with badMessage but is no violation; a non-host sender is, as for the other host messages.
+   */
+  private onGiveHost(c: Client, playerId: PlayerId): void {
+    if (c.id !== this.hostId) {
+      this.error(c, "notHost", "only the host can do that");
+      return this.violation(c, "non-host giveHost");
+    }
+    if (this.phase === "race") return this.error(c, "raceRunning", "the host cannot change during a race");
+    const now = performance.now();
+    c.hostGiveTimes = c.hostGiveTimes.filter((t) => now - t < 1000);
+    if (c.hostGiveTimes.length >= MAX_HOST_GIVES_PER_SECOND) return this.violation(c, "giveHost rate limit");
+    c.hostGiveTimes.push(now);
+    if (playerId === c.id) return this.error(c, "badMessage", "you are already the host");
+    const target = this.clients.find((x) => x.id === playerId && !x.isBot && !x.closed && !x.dropping);
+    if (!target) {
+      const why = this.botSeats.some((b) => b.id === playerId) ? "a bot cannot be the host" : "no such player";
+      return this.error(c, "badMessage", why);
+    }
+    this.hostId = playerId;
+    this.log(`#${c.id} ${c.name} gave the host to #${target.id} ${target.name}`);
+    this.broadcastLobby();
   }
 
   /**
