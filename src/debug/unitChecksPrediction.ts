@@ -2,6 +2,7 @@
 // reconciliation bookkeeping (net/Prediction.ts), the remote proxies / phase helpers (net/predictionWorld.ts) and the
 // protocol v9 helpers. Pure logic: no physics.
 import { TUNING } from "../config/tuning";
+import { nearCarLimit } from "../app/mobilePerf";
 import {
   applyCorrection,
   clearCorrection,
@@ -14,7 +15,11 @@ import {
 } from "../net/correctionSmoothing";
 import { TELEPORT_DISTANCE } from "../net/Interpolator";
 import { Prediction, defaultPredictionConfig, stateMismatch } from "../net/Prediction";
-import { deadReckon, hazardsAtTick, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
+import { deadReckon, hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
+import { carStateFromNet, defaultNearConfig, jumped, nearInput, selectNear } from "../net/nearCars";
+import type { NearCandidate } from "../net/nearCars";
+import { CAR_FLAG_BOOSTING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED } from "../net/protocol";
+import { DRIFT_ENTERING, DRIFT_EXITING, DRIFT_HOLDING, DRIFT_IDLE } from "../vehicle/driftModel";
 import {
   PROTOCOL_VERSION,
   decodeApplied,
@@ -397,8 +402,87 @@ function protocolChecks(r: UnitRecorder): void {
   r.ok("null fails", !isNetMe(null));
 }
 
+function nearChecks(r: UnitRecorder): void {
+  const cfg = { ...defaultNearConfig(), count: 3, enterM: 60, leaveM: 75, swapM: 15 };
+  const cand = (index: number, dist: number, eligible = true): NearCandidate => ({ index, dist, eligible });
+  r.eq("the nearest cars within the enter radius are chosen", selectNear([cand(1, 10), cand(2, 30), cand(3, 50), cand(4, 55), cand(5, 59)], [], cfg), [1, 2, 3]);
+  r.eq("a car outside the enter radius does not enter", selectNear([cand(1, 61), cand(2, 80)], [], cfg), []);
+  r.eq("a car already in stays until the leave radius", selectNear([cand(1, 70)], [1], cfg), [1]);
+  r.eq("... and goes beyond it", selectNear([cand(1, 76)], [1], cfg), []);
+  r.eq("a car in keeps its place over a slightly nearer newcomer when the tier is full", selectNear([cand(1, 55), cand(2, 56), cand(3, 57), cand(4, 50)], [1, 2, 3], cfg), [1, 2, 3]);
+  r.eq("... but a newcomer much nearer takes the farthest one's place (a car about to touch)", selectNear([cand(1, 55), cand(2, 56), cand(3, 57), cand(4, 5)], [1, 2, 3], cfg), [1, 2, 4]);
+  r.eq("a free slot goes to the nearest newcomer", selectNear([cand(1, 55), cand(2, 56), cand(3, 45), cand(4, 20)], [1, 2], cfg), [1, 2, 4]);
+  r.eq("a wrecked / finished / retired car (not eligible) is never in", selectNear([cand(1, 5, false), cand(2, 10)], [1], cfg), [2]);
+  r.eq("count 0: nobody", selectNear([cand(1, 5)], [], { ...cfg, count: 0 }), []);
+  r.eq("count 1 on a phone", selectNear([cand(1, 20), cand(2, 10)], [], { ...cfg, count: 1 }), [2]);
+
+  const inp = nearInput([-50, 100, 25, 1 | 4 | 8 | 16], { ...NEUTRAL_INPUT });
+  r.eq("the repeated input: steer / pedals decoded, buttons kept, reset dropped", [inp.steer, inp.throttle, inp.brake, inp.drift, inp.useItem, inp.useSecondary, inp.reset], [-0.5, 1, 0.25, true, true, true, false]);
+  r.eq("no applied input: neutral", JSON.stringify(nearInput(undefined, { ...NEUTRAL_INPUT, throttle: 1 })), JSON.stringify(NEUTRAL_INPUT));
+  r.ok("a respawn is a jump", jumped({ p: [0, 0, 0] }, { p: [100, 0, 0] }, 12));
+  r.ok("driving is not", !jumped({ p: [0, 0, 0] }, { p: [1, 0, 0] }, 12));
+
+  // carStateFromNet: the wire state decides the pose, velocities, flags, health, loadout; the template keeps its timers
+  const net = snap(10, [{ p: [3, 0.5, 7], q: [0, 0, 0, 1], v: [1, 0, 20], w: [0, 0.2, 0], st: 0.3, f: 0, hp: 77, dm: [0, 5, 0, 0, 0, 0, 9], ld: ["missile", 2, null, 0, null, 0] as NetCar["ld"] }]).cars[0]!;
+  const tmpl = carState(0, { gearbox: { gear: 4, rpm: 5000, shift: 0 } as unknown as CarState["gearbox"], hitCount: 6 });
+  tmpl.vehicle.driftBlend = 0.9;
+  tmpl.vehicle.prevLen = [0.31, 0.32, 0.33, 0.34];
+  const st = carStateFromNet(net, tmpl, 0.6);
+  r.eq("pose and velocities come from the wire", [st.pos, st.rot, st.linVel, st.angVel, st.prevVel], [[3, 0.5, 7], [0, 0, 0, 1], [1, 0, 20], [0, 0.2, 0], [1, 0, 20]]);
+  r.eq("steer, health and part damage come from the wire", [st.vehicle.steer, st.hp.health, st.hp.parts], [0.3, 77, [0, 5, 0, 0, 0, 0, 9]]);
+  r.eq("the loadout is decoded", [st.loadout.roof?.id, st.loadout.roof?.charges], ["missile", 2]);
+  r.eq("the template's gearbox, hit count and suspension memory carry over", [st.gearbox, st.hitCount, st.vehicle.prevLen], [tmpl.gearbox, 6, [0.31, 0.32, 0.33, 0.34]]);
+  r.ok("the result does not alias the template", st.vehicle !== tmpl.vehicle && st.hp !== tmpl.hp && st.vehicle.prevLen !== tmpl.vehicle.prevLen && st.hp.parts !== tmpl.hp.parts);
+  r.eq("idle car: no drift, no boost", [st.vehicle.driftPhase, st.vehicle.drifting, st.vehicle.boostTimeLeft], [DRIFT_IDLE, false, 0]);
+  const drifting = carStateFromNet({ ...net, f: CAR_FLAG_DRIFTING, v: [-4, 0, 20] }, tmpl, 0.6);
+  r.eq("a car that starts to slide (no earlier state: we thought it did not) enters a powerslide", [drifting.vehicle.driftPhase, drifting.vehicle.drifting, drifting.vehicle.driftBlend], [DRIFT_ENTERING, true, 1]);
+  const held = carStateFromNet({ ...net, f: CAR_FLAG_DRIFTING, v: [-4, 0, 20] }, tmpl, 0.6, { f: CAR_FLAG_DRIFTING });
+  r.eq("... one that has been sliding since the last state is in a held powerslide", [held.vehicle.driftPhase, held.vehicle.driftBlend], [DRIFT_HOLDING, 1]);
+  const stopped = carStateFromNet(net, tmpl, 0.6, { f: CAR_FLAG_DRIFTING });
+  r.eq("... one that stopped sliding since the last state starts the exit", [stopped.vehicle.driftPhase, stopped.vehicle.exitReleased], [DRIFT_EXITING, true]);
+  const idle = carStateFromNet(net, { ...tmpl, vehicle: { ...tmpl.vehicle, driftPhase: DRIFT_HOLDING, drifting: true, driftBlend: 1 } }, 0.6, { f: 0 });
+  r.eq("... one that has not slid for a while, though we thought it did, is idle", [idle.vehicle.driftPhase, idle.vehicle.driftBlend], [DRIFT_IDLE, 0]);
+  r.eq("... on the side it moves away from (moving left of the nose: nose right of the travel)", drifting.vehicle.driftSide, 1);
+  const right = carStateFromNet({ ...net, f: CAR_FLAG_DRIFTING, v: [4, 0, 20] }, tmpl, 0.6);
+  r.eq("... and the other side", right.vehicle.driftSide, -1);
+  const exiting = carStateFromNet(net, { ...tmpl, vehicle: { ...tmpl.vehicle, driftPhase: DRIFT_HOLDING, drifting: true, driftSide: 1 } }, 0.6);
+  r.eq("we think it slides, the server says not: exiting", [exiting.vehicle.driftPhase, exiting.vehicle.drifting], [DRIFT_EXITING, false]);
+  const keep = carStateFromNet({ ...net, f: CAR_FLAG_DRIFTING }, { ...tmpl, vehicle: { ...tmpl.vehicle, driftPhase: DRIFT_HOLDING, driftSide: -1, driftPhaseTime: 1.5, drifting: true } }, 0.6);
+  r.eq("a drift we already model is kept (side, timers)", [keep.vehicle.driftSide, keep.vehicle.driftPhaseTime], [-1, 1.5]);
+  const boost = carStateFromNet({ ...net, f: CAR_FLAG_BOOSTING }, tmpl, 0.6);
+  r.eq("a boosting car has the assumed boost left", boost.vehicle.boostTimeLeft, 0.6);
+  const boost2 = carStateFromNet({ ...net, f: CAR_FLAG_BOOSTING }, { ...tmpl, vehicle: { ...tmpl.vehicle, boostTimeLeft: 1.4 } }, 0.6);
+  r.eq("... or what the template knew, if more", boost2.vehicle.boostTimeLeft, 1.4);
+  const wrecked = carStateFromNet({ ...net, f: CAR_FLAG_WRECKED }, tmpl, 0.6);
+  r.ok("the wrecked flag is carried", wrecked.hp.wrecked);
+  r.near("an unnormalised wire quaternion is normalised", Math.hypot(...carStateFromNet({ ...net, q: [0, 0.2, 0, 0.2] }, tmpl, 0.6).rot), 1, 1e-12);
+
+  // replayAt: a replay from a stored state although nothing differs (the near cars re-run with the own car)
+  const p = recorded(10, 30);
+  r.eq("matching state", p.decide(20, carState(2.0)).kind, "match");
+  const j = p.replayAt(20, "near", true);
+  r.eq("replayAt turns the match into a replay from that tick", j && j.kind === "replay" ? [j.from, j.to, j.hard, j.reason] : null, [20, 40, false, "near"]);
+  r.eq("the take-back: the match is not counted", [p.stats.matches, p.stats.replays], [0, 1]);
+  r.eq("no stored state: no replay", p.replayAt(3, "near"), null);
+
+  // an incoming missile is drawn on along its path, up to the car and not past it
+  const out: [number, number, number] = [0, 0, 0];
+  incomingMissileAdvance([0, 0, 0], [0, 0, 50], [0, 0, 100], 0.2, out);
+  r.eq("a missile heading for the car moves on by speed x lead", out, [0, 0, 10]);
+  incomingMissileAdvance([0, 0, 0], [0, 0, 50], [0, 0, 6], 0.2, out);
+  r.eq("... but never past the car (half a car short of it)", out, [0, 0, 4.5]);
+  incomingMissileAdvance([0, 0, 0], [0, 0, 50], [30, 0, 0], 0.2, out);
+  r.eq("a missile not heading for the car stays where it is", out, [0, 0, 0]);
+  incomingMissileAdvance([0, 0, 0], [0, 0, 50], [0, 0, 0.5], 0.2, out);
+  r.eq("a missile that is on the car does not move", out, [0, 0, 0]);
+  r.eq("near cars by device: desktop all, tablet 2, phone 1", [nearCarLimit("desktop", 3), nearCarLimit("tablet", 3), nearCarLimit("phone", 3)], [3, 2, 1]);
+  r.eq("... never more than the tuning count", [nearCarLimit("tablet", 1), nearCarLimit("phone", 0)], [1, 0]);
+  r.near("tuning: the leave radius is wider than the enter radius", Math.sign(TUNING.net.prediction.near.leaveM - TUNING.net.prediction.near.enterM), 1);
+}
+
 export function predictionSuites(): UnitSuite[] {
   return [
+    { name: "unit: near cars (tier selection, repeated input, state from the wire, missile lead)", run: nearChecks },
     { name: "unit: prediction render correction (decay, snap, stacking, rotation)", run: smoothingChecks },
     { name: "unit: prediction state comparison tolerances", run: stateCompareChecks },
     { name: "unit: prediction reconciliation (history, match / replay / hard / stale)", run: reconcileChecks },

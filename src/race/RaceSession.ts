@@ -116,7 +116,10 @@ import type { CarState } from "../vehicle/CarState";
 import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource, SampledInput } from "../net/replica";
 import { Prediction } from "../net/Prediction";
-import { hazardsAtTick, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
+import { hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
+import { carStateFromNet, jumped, nearInput, selectNear } from "../net/nearCars";
+import type { NearCandidate } from "../net/nearCars";
+import { correctionBetween, isClear } from "../net/correctionSmoothing";
 import type { GroundHazard } from "./GroundHazards";
 import {
   TELEPORT_DISTANCE,
@@ -164,6 +167,27 @@ import { Spectator, shouldSpectate } from "./spectate";
 import type { SpectateRacer } from "./spectate";
 
 export type { AssetLibrary };
+
+/** What one replay was built from (debug, `setPredictionDiag`). */
+export interface ReplayDiag {
+  jump: number;
+  s: number;
+  from: number;
+  to: number;
+  reason: string;
+  /** The own car's predicted state at S against the server's (position m, velocity m/s). */
+  ownDiff: number;
+  ownDv: number;
+  near: {
+    j: number;
+    enteredAgo: number;
+    predAtS: number[] | undefined;
+    built: CarState;
+    wire: NetCar;
+    later: { tick: number; car: NetCar | undefined }[];
+    dist: number;
+  }[];
+}
 
 export interface RaceSessionOptions {
   engine: AbstractEngine;
@@ -223,6 +247,8 @@ export interface RaceSessionOptions {
    * replica source's `predict` (the App passes it unless `?predict=0`; a headless replica only with it set explicitly).
    */
   predict?: boolean;
+  /** Online client with prediction: how many of the nearest remote cars are simulated forward (default TUNING.net.prediction.near.count; phones pass fewer, app/mobilePerf.ts). 0 = none. */
+  nearCars?: number;
 }
 
 /** Every racer's input during the countdown: both pedals (the vehicle's hold state). Shared, never mutated. */
@@ -488,10 +514,42 @@ export class RaceSession implements GameContext {
   private readonly predSamples: SampledInput[] = [];
   private readonly predPose = newProxyPose();
   private readonly predNear: boolean[] = [];
+  // near cars (v20 WP3): the nearest remote cars simulated with the own car (net/nearCars.ts)
+  private readonly nearMax: number;
+  /** The selected near cars (every mode: the measurement reads it) and the ones simulated here (forwardSim only). */
+  private nearSel: number[] = [];
+  private nearSim: number[] = [];
+  private readonly nearCand: NearCandidate[] = [];
+  /** The input each near car repeats (its last applied one, from the snapshot it was reset to). */
+  private readonly nearIn: InputState[] = [];
+  /** Cars that just entered the tier (waiting for their first reset) and the pose they were drawn at. */
+  private readonly nearEntered: number[] = [];
+  private readonly nearDrawnBefore = new Map<number, { pos: number[]; rot: number[] }>();
+  /** Cars that just left the tier: the pose they were drawn at (the blend towards the interpolated pose starts from it). */
+  private readonly nearLeft = new Map<number, { pos: number[]; rot: number[] }>();
+  /** Seconds of the fast tier blend left, per racer. */
+  private readonly nearFast: number[] = [];
+  private predLastMeSnap: NetSnapshot | null = null;
+  private readonly nearSimFlag: boolean[] = [];
+  private readonly stepIdx: number[] = [];
+  private readonly stepIn: Readonly<InputState>[] = [];
+  private readonly nearCounters = {
+    replays: 0,
+    replayMs: 0,
+    enters: 0,
+    leaves: 0,
+    corrections: [] as number[],
+  };
   private readonly predDamageTmp: DamageEvent[] = [];
   private readonly predShieldTmp: ShieldEvent[] = [];
   private readonly predOil: GroundHazard[] = [];
   /** Prediction counters for the debug API and netsim (see predictionStats). */
+  /** Debug (netsim `nearContacts`): called after every replay with what it was built from (see `ReplayDiag`). */
+  private predDiag: ((r: ReplayDiag) => void) | null = null;
+  private readonly nearBuilt = new Map<number, CarState>();
+  /** Diagnostics: where the simulated near cars were after each predicted tick (tick -> car -> px py pz vx vy vz). */
+  private readonly nearHist = new Map<number, Map<number, number[]>>();
+  private readonly nearEnterKey = new Map<number, number>();
   private readonly predCounters = {
     frames: 0,
     steps: 0,
@@ -547,6 +605,7 @@ export class RaceSession implements GameContext {
     this.loadProfiler = opts.headless ? null : (opts.profiler ?? null);
     this.replica = opts.replica ?? null;
     this.predictOpt = !!opts.replica && (opts.predict ?? opts.replica.predict === true) && opts.replica.myIndex >= 0;
+    this.nearMax = Math.max(0, Math.floor(opts.nearCars ?? TUNING.net.prediction.near.count));
     this.spectateMode = opts.replica ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
     if (this.tutorialOpt && !opts.map.tutorialZones)
@@ -3083,7 +3142,23 @@ export class RaceSession implements GameContext {
         this.blended[i]!,
         br.b ? br.b.tick - br.a.tick : 0,
       );
-      this.racers[i]!.applyNetState(out, dt);
+      const racer = this.racers[i]!;
+      if (this.nearSimFlag[i]) {
+        // simulated with the own car (drawn by the prediction): only the items, shields and gun come from the snapshots
+        racer.applyNetPresentation(out, dt);
+        continue;
+      }
+      const left = this.nearLeft.get(i);
+      if (left) {
+        // just left the near tier: blend from where the simulation drew it to the interpolated pose
+        this.nearLeft.delete(i);
+        if (!correctionBetween(racer.renderCorrection, left.pos, left.rot, out.p, out.q)) racer.clearRenderCorrection();
+        this.nearFast[i] = TUNING.net.prediction.near.tierBlendS;
+      } else if (!isClear(racer.renderCorrection)) {
+        this.nearFast[i] = (this.nearFast[i] ?? 0) - dt;
+        racer.stepRenderCorrection(dt, TUNING.net.prediction.near.tierHalfLifeScale);
+      }
+      racer.applyNetState(out, dt);
     }
     if (
       view &&
@@ -3100,6 +3175,7 @@ export class RaceSession implements GameContext {
     this.clock.set(clk.phase, clk.countdown, clk.raceTime);
 
     const seen = new Set<number>();
+    const incoming = this.predOn ? this.incomingMissileLead(src, br) : null;
     for (const m of blendProjectiles(br)) {
       seen.add(m.id);
       let vis = this.missileVisuals.get(m.id);
@@ -3107,6 +3183,7 @@ export class RaceSession implements GameContext {
         vis = new MissileVisual(this.scene, this.particles, m.k);
         this.missileVisuals.set(m.id, vis);
       }
+      if (incoming && m.t === src.myIndex) this.advanceIncoming(m, br, incoming);
       vis.setPose(m.p, m.q);
       vis.target = m.t ?? -1;
     }
@@ -3173,6 +3250,32 @@ export class RaceSession implements GameContext {
     this.runPrediction(dt, snaps);
   }
 
+  /**
+   * Seconds the displayed projectiles lag the own car's timeline (the predicted tick against the render tick), or null when
+   * the own car is not drawn ahead. A missile locked on the own car is drawn that far on, up to the car (incomingMissileAdvance).
+   */
+  private incomingMissileLead(
+    src: ReplicaSource,
+    br: { a: NetSnapshot; b: NetSnapshot | null; t: number },
+  ): number | null {
+    const car = this.racers[src.myIndex];
+    if (!car || !this.pred || !br.b) return null;
+    const lead = this.pred.nextKey - (br.a.tick + br.t * (br.b.tick - br.a.tick));
+    return lead > 0 ? Math.min(lead, TUNING.net.prediction.near.missileLeadMaxTicks) / TICK_RATE : null;
+  }
+
+  private advanceIncoming(m: NetProjectile, br: { a: NetSnapshot; b: NetSnapshot | null }, leadS: number): void {
+    const b = br.b;
+    if (!b) return;
+    const n = b.projectiles.find((x) => x.id === m.id);
+    const span = (b.tick - br.a.tick) / TICK_RATE;
+    if (!n || span <= 0) return;
+    const car = this.racers[this.replica!.myIndex]!;
+    const v: [number, number, number] = [(n.p[0] - m.p[0]) / span, (n.p[1] - m.p[1]) / span, (n.p[2] - m.p[2]) / span];
+    const q = car.root.position;
+    incomingMissileAdvance(m.p, v, [q.x, q.y, q.z], leadS, m.p);
+  }
+
   private newestMe(snaps: readonly NetSnapshot[], after: number): NetSnapshot | null {
     for (let k = snaps.length - 1; k >= 0; k--) {
       const s = snaps[k]!;
@@ -3211,6 +3314,12 @@ export class RaceSession implements GameContext {
     this.predOn = false;
     this.pred?.unanchor();
     this.predStepTick = -1;
+    for (const j of this.nearSim.slice()) this.leaveNear(j, false);
+    this.nearSel = [];
+    this.nearEntered.length = 0;
+    this.nearLeft.clear();
+    this.nearDrawnBefore.clear();
+    this.predLastMeSnap = null;
     if (!car) return;
     car.restorePhysicsPose();
     car.clearRenderCorrection();
@@ -3233,14 +3342,18 @@ export class RaceSession implements GameContext {
     this.predSamples.length = 0;
     src.drainSampledInputs?.(this.predSamples);
     for (const s of this.predSamples) this.noteSampled(pred, s);
+    this.updateNearSet(pred, snaps, own, car);
     const me = this.newestMe(snaps, this.predLastMeTick);
     if (me?.me) this.reconcile(pred, car, own, me, snaps);
+    if (this.nearEntered.length > 0) this.replayEntrants(pred, car, own);
     this.stepPending(pred, car, own);
     // the own car's presentation events are the server's: drop what the predicted sim queued (shield flashes, damage entries)
     if (car.shieldEvents.length > 0) car.drainShieldEvents(this.predShieldTmp);
     car.drainDamageEvents(this.predDamageTmp);
     car.stepRenderCorrection(dt);
-    car.applyRenderPose(this.predictAlpha());
+    const alpha = this.predictAlpha();
+    car.applyRenderPose(alpha);
+    this.drawNearCars(dt, alpha);
   }
 
   /** Where between the last two predicted ticks the car is drawn: the fraction the input sampler was at (see NetClient). */
@@ -3271,13 +3384,33 @@ export class RaceSession implements GameContext {
     const shown = needGates && this.predRm ? rm.getCarState(car) : null;
     if (shown && this.predRm) rm.setCarState(car, this.predRm);
     this.predStepTick = key;
+    // the own car and the near cars step together (they can touch): the near ones with their last applied input
+    const idx = this.stepIdx;
+    const ins = this.stepIn;
+    idx.length = 0;
+    ins.length = 0;
+    idx.push(own);
+    ins.push(input);
+    for (const j of this.nearSim) {
+      idx.push(j);
+      ins.push(this.nearIn[j]!);
+    }
     try {
-      this.stepPredicted([own], [input], { phase: phaseAtTick(snaps, key) });
+      this.stepPredicted(idx, ins, { phase: phaseAtTick(snaps, key) });
     } finally {
       this.predStepTick = -1;
       if (shown) rm.setCarState(car, shown);
     }
     this.predCounters.steps++;
+    if (this.predDiag) {
+      const row = new Map<number, number[]>();
+      for (const j of this.nearSim) {
+        const o = this.racers[j]!;
+        row.set(j, [o.position.x, o.position.y, o.position.z, o.velocity.x, o.velocity.y, o.velocity.z]);
+      }
+      this.nearHist.set(key + 1, row);
+      this.nearHist.delete(key - 400);
+    }
     const p = car.position;
     if (Math.hypot(p.x - x0, p.y - y0, p.z - z0) > TUNING.net.prediction.hardTeleportM) {
       this.predTeleported = true; // a reset or a respawn: nothing blends across it
@@ -3293,15 +3426,22 @@ export class RaceSession implements GameContext {
     const horizon = P.deadReckonS * TICK_RATE;
     const reach = P.proxyReachM;
     for (let j = 0; j < this.racers.length; j++) {
-      if (j === own) continue;
+      if (j === own || this.nearSimFlag[j]) continue; // a near car is a dynamic body of the joint step
       const other = this.racers[j]!;
-      const near = Math.abs(other.position.x - ownCar.position.x) < reach && Math.abs(other.position.z - ownCar.position.z) < reach;
+      const near =
+        Math.abs(other.position.x - ownCar.position.x) < reach &&
+        Math.abs(other.position.z - ownCar.position.z) < reach;
       if (!near) {
         if (this.predNear[j]) {
           // left the neighbourhood: stop carrying it (it sits at its drawn pose from now on)
           other.setProxyKinematics(
             [other.position.x, other.position.y, other.position.z],
-            [other.root.rotationQuaternion!.x, other.root.rotationQuaternion!.y, other.root.rotationQuaternion!.z, other.root.rotationQuaternion!.w],
+            [
+              other.root.rotationQuaternion!.x,
+              other.root.rotationQuaternion!.y,
+              other.root.rotationQuaternion!.z,
+              other.root.rotationQuaternion!.w,
+            ],
             [0, 0, 0],
             [0, 0, 0],
           );
@@ -3358,41 +3498,117 @@ export class RaceSession implements GameContext {
 
   /**
    * A server state of the own car arrived (`snap.me`): compare it with what was predicted for that tick. Equal within the
-   * tolerances: nothing happens. Else the car is put at the server's state and the stored inputs since are run again; the
-   * pose drawn before the replay stays on screen and blends into the replayed one (render correction), unless the replay
-   * is long, a teleport (respawn, reset) or a wreck: then it snaps.
+   * tolerances and no near car to simulate with it: nothing happens. Else the car is put at the server's state and the stored
+   * inputs since are run again (with the near cars, each reset to its state of the snapshot); the pose drawn before the replay
+   * stays on screen and blends into the replayed one (render correction), unless the replay is long, a teleport (respawn,
+   * reset) or a wreck: then it snaps.
    */
   private reconcile(pred: Prediction, car: Car, own: number, snap: NetSnapshot, snaps: readonly NetSnapshot[]): void {
     const me = snap.me!;
     this.predLastMeTick = snap.tick;
     this.predRm = me.rm;
-    const d = pred.decide(snap.tick, me.s);
+    this.predLastMeSnap = snap;
+    let d = pred.decide(snap.tick, me.s);
     if (d.kind === "stale") return;
     if (d.kind === "match") {
-      this.predCounters.matches++;
+      // the near cars can touch the own car: they re-run with it from every server state
+      const joint = this.nearSim.length > 0 ? pred.replayAt(snap.tick, "near", true) : null;
+      if (!joint) {
+        this.predCounters.matches++;
+        return;
+      }
+      d = joint;
+    }
+    if (d.kind !== "replay") return;
+    this.countReplay(pred, d, me.s);
+    this.doReplay(pred, car, own, d, snap);
+    void snaps;
+  }
+
+  /** A car entered the near tier between server states: re-run from the newest one so it is simulated from its state. */
+  private replayEntrants(pred: Prediction, car: Car, own: number): void {
+    const snap = this.predLastMeSnap;
+    const d = snap ? pred.replayAt(snap.tick, "enter") : null;
+    if (!snap?.me || !d || d.kind !== "replay") {
+      for (const j of this.nearEntered.slice()) this.leaveNear(j, false); // nothing to simulate it from
+      this.nearEntered.length = 0;
       return;
     }
+    this.countReplay(pred, d, snap.me.s);
+    this.doReplay(pred, car, own, d, snap);
+  }
+
+  private countReplay(
+    pred: Prediction,
+    d: { from: number; to: number; hard: boolean; reason: string },
+    mine: CarState,
+  ): void {
     const c = this.predCounters;
     c.replays++;
     c.replayTicks += d.to - d.from;
     if (d.hard) c.hardReplays++;
     const key = d.reason.length > 40 ? d.reason.slice(0, 40) : d.reason;
     if (key in c.reasons || Object.keys(c.reasons).length < 40) c.reasons[key] = (c.reasons[key] ?? 0) + 1;
-    if (this.predCounters.samples.length < 12 && d.reason !== "start" && d.reason !== "ahead") {
-      const mine = pred.stateAt(d.from);
-      const at = (o: unknown): unknown => d.reason.split(".").reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
-      this.predCounters.samples.push(`${d.reason}@${d.from}: mine ${JSON.stringify(at(mine))} server ${JSON.stringify(at(me.s))}`);
+    if (
+      c.samples.length < 12 &&
+      d.reason !== "start" &&
+      d.reason !== "ahead" &&
+      d.reason !== "near" &&
+      d.reason !== "enter"
+    ) {
+      const was = pred.stateAt(d.from);
+      const at = (o: unknown): unknown =>
+        d.reason.split(".").reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
+      c.samples.push(`${d.reason}@${d.from}: mine ${JSON.stringify(at(was))} server ${JSON.stringify(at(mine))}`);
     }
+  }
+
+  /** The mechanics of a reconciliation replay (see reconcile): own car and near cars back to their states of `snap`, run on to `d.to`. */
+  private doReplay(
+    pred: Prediction,
+    car: Car,
+    own: number,
+    d: { from: number; to: number; hard: boolean; reason?: string },
+    snap: NetSnapshot,
+  ): void {
+    const me = snap.me!;
+    const was = this.predDiag ? pred.stateAt(d.from) : undefined;
+    const ownDiff = was ? Math.hypot(was.pos[0] - me.s.pos[0], was.pos[1] - me.s.pos[1], was.pos[2] - me.s.pos[2]) : 0;
+    const ownDv = was
+      ? Math.hypot(was.linVel[0] - me.s.linVel[0], was.linVel[1] - me.s.linVel[1], was.linVel[2] - me.s.linVel[2])
+      : 0;
+    const c = this.predCounters;
     const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+    // near cars the snapshot does not hold are not simulated (they drop back to proxies)
+    for (const j of this.nearSim.slice()) if (!snap.cars[j]) this.leaveNear(j, false);
+    const near = this.nearSim;
     const drawnPos = [car.drawnPos[0]!, car.drawnPos[1]!, car.drawnPos[2]!];
     const drawnRot = [car.drawnRot[0]!, car.drawnRot[1]!, car.drawnRot[2]!, car.drawnRot[3]!];
     const alpha = car.lastRenderAlpha;
     const drawnBefore = car.hasDrawnPose;
     const impacts = car.impactSeq; // a replayed impact is not a new one for the ears
+    const nearDrawn: ({ pos: number[]; rot: number[] } | null)[] = [];
+    const nearImpacts: number[] = [];
+    for (const j of near) {
+      const other = this.racers[j]!;
+      const entered = this.nearEntered.includes(j);
+      nearDrawn.push(
+        entered
+          ? (this.nearDrawnBefore.get(j) ?? null)
+          : other.hasDrawnPose
+            ? {
+                pos: [other.drawnPos[0]!, other.drawnPos[1]!, other.drawnPos[2]!],
+                rot: [other.drawnRot[0]!, other.drawnRot[1]!, other.drawnRot[2]!, other.drawnRot[3]!],
+              }
+            : null,
+      );
+      nearImpacts.push(other.impactSeq);
+    }
     pred.rebase(d.from, me.s);
     car.restorePhysicsPose();
     car.setState(me.s, true);
     this.setPreviousInput(own, fromNetInput(me.in));
+    for (const j of near) this.resetNear(j, snap);
     this.predTeleported = false;
     this.predReplaying = true;
     try {
@@ -3410,9 +3626,250 @@ export class RaceSession implements GameContext {
       const jump = car.rebaseRenderCorrection(drawnPos, drawnRot, alpha);
       if (jump < 0) this.chase?.snap();
       else if (c.corrections.length < 20000) c.corrections.push(jump);
+      if (this.predDiag) {
+        const later = this.replica!.snapshots().filter((x) => x.tick > snap.tick);
+        this.predDiag({
+          jump,
+          s: snap.tick,
+          from: d.from,
+          to: d.to,
+          reason: d.reason ?? "",
+          ownDiff,
+          ownDv,
+          near: near.map((j) => ({
+            j,
+            enteredAgo: pred.nextKey - (this.nearEnterKey.get(j) ?? -9999),
+            predAtS: this.nearHist.get(snap.tick)?.get(j),
+            built: this.nearBuilt.get(j)!,
+            wire: snap.cars[j]!,
+            later: later.map((x) => ({ tick: x.tick, car: x.cars[j] })),
+            dist: Math.hypot(car.position.x - this.racers[j]!.position.x, car.position.z - this.racers[j]!.position.z),
+          })),
+        });
+      }
     }
-    if (typeof performance !== "undefined") c.replayMs += performance.now() - t0;
-    void snaps;
+    const N = TUNING.net.prediction.near;
+    near.forEach((j, k) => {
+      const other = this.racers[j]!;
+      other.impactSeq = nearImpacts[k]!;
+      if (d.to - d.from < 2) other.resetRenderHistory();
+      const before = nearDrawn[k]!;
+      if (d.hard || !before) other.clearRenderCorrection();
+      else {
+        const jump = other.rebaseRenderCorrection(before.pos, before.rot, alpha);
+        if (jump < 0) other.clearRenderCorrection();
+        else if (this.nearCounters.corrections.length < 20000) this.nearCounters.corrections.push(jump);
+      }
+      if (this.nearEntered.includes(j)) this.nearFast[j] = N.tierBlendS;
+    });
+    this.nearEntered.length = 0;
+    this.nearDrawnBefore.clear();
+    if (typeof performance !== "undefined") {
+      const ms = performance.now() - t0;
+      c.replayMs += ms;
+      if (near.length > 0) {
+        this.nearCounters.replays++;
+        this.nearCounters.replayMs += ms;
+      }
+    }
+  }
+
+  /** Puts near car `j` at its state of snapshot `snap` (built from the wire state, net/nearCars.ts) with the input it last ran. */
+  private resetNear(j: number, snap: NetSnapshot): void {
+    const car = this.racers[j]!;
+    const nc = snap.cars[j]!;
+    const N = TUNING.net.prediction.near;
+    const input = nearInput(nc.in, (this.nearIn[j] ??= { ...NEUTRAL_INPUT }));
+    car.restorePhysicsPose();
+    const snaps = this.replica!.snapshots();
+    let prev: NetCar | null = null;
+    for (let k = snaps.length - 1; k >= 0; k--)
+      if (snaps[k]!.tick < snap.tick) {
+        prev = snaps[k]!.cars[j] ?? null;
+        break;
+      }
+    const st = carStateFromNet(nc, car.getState(), N.boostAssumedS, prev);
+    car.setState(st, true);
+    if (this.predDiag) this.nearBuilt.set(j, st);
+    car.settleSuspension();
+    for (const pad of this.boostPads) pad.setInside(car, pad.overlaps(car));
+    this.setPreviousInput(j, input);
+  }
+
+  /**
+   * The near tier of this frame: which remote cars are close enough to be simulated with the own car (net/nearCars.ts
+   * `selectNear`, measured on the newest snapshots carried to the own car's tick), and the switches for the cars that
+   * entered or left it. In "deadReckon" mode the selection is only recorded (the measurement reads it).
+   */
+  private updateNearSet(pred: Prediction, snaps: readonly NetSnapshot[], own: number, ownCar: Car): void {
+    const N = TUNING.net.prediction.near;
+    const last = snaps[snaps.length - 1];
+    const before = snaps[snaps.length - 2];
+    const cand = this.nearCand;
+    cand.length = 0;
+    const live = N.mode === "forwardSim" && this.nearMax > 0;
+    if (last && this.nearMax > 0) {
+      const horizon = TUNING.net.prediction.deadReckonS * TICK_RATE;
+      const ahead = Math.min(horizon, Math.max(0, pred.nextKey - last.tick));
+      const ageOk = this.replica!.serverTick() - last.tick <= N.maxStateAgeTicks;
+      const canEnter = this.predLastMeSnap !== null && pred.stateAt(this.predLastMeSnap.tick) !== undefined;
+      const op = ownCar.position;
+      for (let j = 0; j < this.racers.length; j++) {
+        if (j === own) continue;
+        const nc = last.cars[j];
+        if (!nc) continue;
+        const other = this.racers[j]!;
+        const sim = this.nearSimFlag[j] === true;
+        let eligible =
+          ageOk &&
+          (nc.f & CAR_FLAG_WRECKED) === 0 &&
+          !this.netRetired[j] &&
+          last.racers[j]?.finishTime === null &&
+          !other.wrecked &&
+          Number.isFinite(other.position.x + other.position.y + other.position.z);
+        if (eligible && before?.cars[j] && jumped(before.cars[j]!, nc, TELEPORT_DISTANCE)) eligible = false;
+        if (eligible && !sim && live && !canEnter) eligible = false;
+        const age = ahead / TICK_RATE;
+        const dist = Math.hypot(
+          nc.p[0] + nc.v[0] * age - op.x,
+          nc.p[1] + nc.v[1] * age - op.y,
+          nc.p[2] + nc.v[2] * age - op.z,
+        );
+        cand.push({ index: j, dist, eligible });
+      }
+    }
+    this.nearSel = selectNear(cand, this.nearSel, {
+      count: this.nearMax,
+      enterM: N.enterM,
+      leaveM: N.leaveM,
+      swapM: N.swapM,
+      boostAssumedS: N.boostAssumedS,
+    });
+    if (!live) return;
+    const sel = this.nearSel;
+    for (const j of this.nearSim.slice()) if (!sel.includes(j)) this.leaveNear(j, true);
+    for (const j of sel) if (!this.nearSimFlag[j]) this.enterNear(j);
+  }
+
+  private enterNear(j: number): void {
+    const car = this.racers[j]!;
+    const q = car.root.rotationQuaternion!;
+    this.nearDrawnBefore.set(j, {
+      pos: [car.root.position.x, car.root.position.y, car.root.position.z],
+      rot: [q.x, q.y, q.z, q.w],
+    });
+    car.makePredicted();
+    this.nearSimFlag[j] = true;
+    this.nearSim.push(j);
+    this.nearSim.sort((a, b) => a - b);
+    this.nearEntered.push(j);
+    this.nearEnterKey.set(j, this.pred?.nextKey ?? 0);
+    this.predNear[j] = false;
+    this.nearCounters.enters++;
+  }
+
+  /** Near car `j` goes back to a kinematic proxy; with `blend` its drawn pose blends into the interpolated one (nearLeft). */
+  private leaveNear(j: number, blend: boolean): void {
+    const car = this.racers[j]!;
+    const at = this.nearSim.indexOf(j);
+    if (at >= 0) this.nearSim.splice(at, 1);
+    this.nearSimFlag[j] = false;
+    const ei = this.nearEntered.indexOf(j);
+    if (ei >= 0) this.nearEntered.splice(ei, 1);
+    this.nearDrawnBefore.delete(j);
+    if (blend && car.hasDrawnPose && ei < 0)
+      this.nearLeft.set(j, {
+        pos: [car.drawnPos[0]!, car.drawnPos[1]!, car.drawnPos[2]!],
+        rot: [car.drawnRot[0]!, car.drawnRot[1]!, car.drawnRot[2]!, car.drawnRot[3]!],
+      });
+    car.restorePhysicsPose();
+    car.clearRenderCorrection();
+    const p = car.position;
+    const v = car.velocity;
+    const q = car.root.rotationQuaternion!;
+    car.makeReplicaProxy();
+    car.setProxyKinematics([p.x, p.y, p.z], [q.x, q.y, q.z, q.w], [v.x, v.y, v.z], [0, 0, 0]);
+    this.predNear[j] = false;
+    this.nearCounters.leaves++;
+  }
+
+  /** The simulated near cars, drawn like the own car: tick-interpolated pose plus their own fading correction. */
+  private drawNearCars(dt: number, alpha: number): void {
+    const N = TUNING.net.prediction.near;
+    for (const j of this.nearSim) {
+      const other = this.racers[j]!;
+      if (other.shieldEvents.length > 0) other.drainShieldEvents(this.predShieldTmp);
+      other.drainDamageEvents(this.predDamageTmp);
+      const fast = (this.nearFast[j] ?? 0) > 0;
+      if (fast) this.nearFast[j] = (this.nearFast[j] ?? 0) - dt;
+      other.stepRenderCorrection(dt, fast ? N.tierHalfLifeScale : N.halfLifeScale);
+      other.applyRenderPose(alpha);
+    }
+  }
+
+  /** Debug: report every replay that moved the drawn own car (netsim diagnostics). */
+  setPredictionDiag(fn: ((r: ReplayDiag) => void) | null): void {
+    this.predDiag = fn;
+  }
+
+  /** Near cars of this frame for the measurement: racer index, the drawn position, and the position the physics used for the next tick. */
+  nearView(): {
+    tick: number;
+    alpha: number;
+    drawnTick: number;
+    sim: boolean;
+    cars: { index: number; drawn: [number, number, number]; body: [number, number, number] }[];
+  } | null {
+    const pred = this.pred;
+    const src = this.replica;
+    if (!this.predOn || !pred || !src) return null;
+    const alpha = this.predictAlpha();
+    const sim = TUNING.net.prediction.near.mode === "forwardSim";
+    const snaps = src.snapshots();
+    const horizon = TUNING.net.prediction.deadReckonS * TICK_RATE;
+    const cars: { index: number; drawn: [number, number, number]; body: [number, number, number] }[] = [];
+    for (const j of this.nearSel) {
+      const other = this.racers[j]!;
+      let body: [number, number, number];
+      let drawn: [number, number, number];
+      if (sim && this.nearSimFlag[j]) {
+        body = [other.position.x, other.position.y, other.position.z];
+        drawn = [other.drawnPos[0]!, other.drawnPos[1]!, other.drawnPos[2]!];
+      } else {
+        const pose = this.predPose;
+        body = remotePoseAt(snaps, j, pred.nextKey, horizon, pose)
+          ? [pose.p[0], pose.p[1], pose.p[2]]
+          : [other.position.x, other.position.y, other.position.z];
+        drawn = [other.position.x, other.position.y, other.position.z];
+      }
+      cars.push({ index: j, drawn, body });
+    }
+    const drawnTick = sim ? pred.nextKey - 1 + alpha : src.serverTick() - src.interpDelayTicks();
+    return { tick: pred.nextKey, alpha, drawnTick, sim, cars };
+  }
+
+  /** Near-tier counters (debug API, netsim). */
+  nearStats(): {
+    on: boolean;
+    sim: readonly number[];
+    selected: readonly number[];
+    replays: number;
+    replayMs: number;
+    enters: number;
+    leaves: number;
+    corrections: readonly number[];
+  } {
+    const n = this.nearCounters;
+    return {
+      on: this.predOn,
+      sim: this.nearSim,
+      selected: this.nearSel,
+      replays: n.replays,
+      replayMs: n.replayMs,
+      enters: n.enters,
+      leaves: n.leaves,
+      corrections: n.corrections,
+    };
   }
 
   /** Replica: shows the (interpolated) snapshot hazards and keeps the minimap marks. */

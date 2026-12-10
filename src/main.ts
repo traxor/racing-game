@@ -15,7 +15,7 @@ import { GPU_QUIRK_RULES, resolveQuirks } from "./app/gpuQuirks";
 import type { GpuProfile } from "./app/gpuQuirks";
 import { readWebGlProfile, readWebGpuProfile } from "./app/gpuProfile";
 import { noteGpuError, noteGpuLost, setDebugFault } from "./app/gpuHealth";
-import { dprCappedLevel, firstRunDefaults } from "./app/mobilePerf";
+import { dprCappedLevel, firstRunDefaults, nearCarLimit } from "./app/mobilePerf";
 import { installImmersive } from "./app/immersive";
 import { Backdrop3D } from "./ui/menu/Backdrop3D";
 import { MenuUi } from "./ui/menu/MenuUi";
@@ -61,8 +61,10 @@ function showNetStats(app: App): void {
     if (!s) return;
     // predicting: the own car answers on the next tick (the estimate is the replica's delay, now only the other cars')
     const p = app.session?.predictionStats();
+    const n = app.session?.nearStats();
     const own = p?.on
-      ? `predicted  replays ${p.replays} (hard ${p.hardReplays})  last corr ${((p.corrections[p.corrections.length - 1] ?? 0) * 100).toFixed(1)} cm`
+      ? `predicted  replays ${p.replays} (hard ${p.hardReplays})  last corr ${((p.corrections[p.corrections.length - 1] ?? 0) * 100).toFixed(1)} cm  near ${n?.sim.length ?? 0}/${n?.selected.length ?? 0}` +
+        (n && n.replays > 0 ? ` (${(n.replayMs / n.replays).toFixed(1)} ms/replay)` : "")
       : `input delay ~${s.inputDelayMs.toFixed(0)} ms`;
     div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  ${own}  late ${s.late}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}`;
   }, 250);
@@ -348,6 +350,7 @@ async function main(): Promise<void> {
         : undefined,
     lag,
     autodrive: params.has("autodrive"),
+    nearCars: nearCarLimit(profile.formFactor, TUNING.net.prediction.near.count),
     predict: params.get("predict") !== "0", // debug-only flag (publicParams drops it without ?debug): A/B the own-car prediction
     autostart: params.has("autostart"),
   });

@@ -256,6 +256,17 @@ export class Prediction {
     return this.replayDecision(tick, diff, false);
   }
 
+  /**
+   * A replay from the stored state of tick `tick` although nothing disagrees (near cars are simulated with the own car, so
+   * every server state re-runs them: v20 WP3), or null when there is no state of ours for that tick. `afterMatch`: the
+   * `decide` call that returned `match` for this tick is taken back (its match is not counted).
+   */
+  replayAt(tick: number, reason: string, afterMatch = false): PredictionDecision | null {
+    if (!this.anchored || !this.states.has(tick)) return null;
+    if (afterMatch) this.stats.matches--;
+    return this.replayDecision(tick, reason, false);
+  }
+
   private replayDecision(from: number, reason: string, hard: boolean): PredictionDecision {
     const to = Math.max(from, this.next);
     this.stats.replays++;

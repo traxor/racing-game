@@ -11,6 +11,16 @@ export function firstRunDefaults(formFactor: FormFactor): Partial<Pick<UserSetti
 }
 
 /**
+ * How many of the nearest remote cars an online client simulates forward with its own car (v20 WP3: each one costs a
+ * dynamic body in every replayed tick). `desktopCount` = TUNING.net.prediction.near.count; phones get one, tablets two.
+ */
+export function nearCarLimit(formFactor: FormFactor, desktopCount: number): number {
+  if (formFactor === "phone") return Math.min(1, desktopCount);
+  if (formFactor === "tablet") return Math.min(2, desktopCount);
+  return desktopCount;
+}
+
+/**
  * Hardware scaling level that caps the effective device pixel ratio at `cap` (`adaptToDeviceRatio` starts the engine
  * at 1 / dpr). Returns `currentLevel` unchanged when the screen is already at or under the cap, or on bad input.
  * RenderScale.applyRenderScale takes the engine's level at its first call as the base, so the cap composes with

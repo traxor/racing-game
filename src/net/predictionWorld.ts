@@ -135,3 +135,36 @@ export function hazardsAtTick(snaps: readonly NetSnapshot[], tick: number): { li
   if (!s) return { list: [], dtS: 0 };
   return { list: s.hazards, dtS: (tick - s.tick) / TICK_RATE };
 }
+
+/**
+ * A missile locked on the own car, drawn on the own car's timeline (v20 WP3): the displayed missile (position `p`, velocity
+ * `v` from its last two snapshot states) moved on by `leadS` seconds along its path, but never past `target` (the own car's
+ * drawn position, minus half a car): the hit is the server's, and it lands when the explosion event arrives. A missile that
+ * is not heading for the target stays where it is. Writes into `out` (may be `p`).
+ */
+export function incomingMissileAdvance(
+  p: Readonly<V3>,
+  v: Readonly<V3>,
+  target: Readonly<V3>,
+  leadS: number,
+  out: V3,
+  carHalfLengthM = 1.5,
+): void {
+  const tx = target[0] - p[0];
+  const ty = target[1] - p[1];
+  const tz = target[2] - p[2];
+  const dist = Math.hypot(tx, ty, tz);
+  const speed = Math.hypot(v[0], v[1], v[2]);
+  const closing = dist > 1e-6 && speed > 1e-6 ? (tx * v[0] + ty * v[1] + tz * v[2]) / (dist * speed) : 0;
+  if (closing < 0.5 || leadS <= 0) {
+    out[0] = p[0];
+    out[1] = p[1];
+    out[2] = p[2];
+    return;
+  }
+  const adv = Math.min(speed * leadS, Math.max(0, dist - carHalfLengthM));
+  const k = adv / speed;
+  out[0] = p[0] + v[0] * k;
+  out[1] = p[1] + v[1] * k;
+  out[2] = p[2] + v[2] * k;
+}

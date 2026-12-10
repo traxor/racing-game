@@ -23,6 +23,7 @@ import type { InputState, ItemId, RacePhase, RacerSpec } from "../types";
 import { NEUTRAL_INPUT } from "../types";
 import type { Check, ScenarioResult } from "./scenarios";
 import { timeBudget } from "./timeBudget";
+import { carStateFromNet, nearInput } from "../net/nearCars";
 
 const DT = TUNING.sim.fixedDt;
 /** Ticks replayed after each restore (the plan's "10 ticks"), and how often a restore happens. */
@@ -419,6 +420,7 @@ function cases(): CaseSpec[] {
 export const PREDICT_SCENARIO_NAMES = [
   "predict: replay (exact, per map and class)",
   "perf: predicted replay cost per tick",
+  "predict: near-car state from the wire (forward-sim accuracy)",
 ];
 
 /** Prints the numbers of one case and turns them into checks. */
@@ -518,7 +520,160 @@ export async function runPredictScenarios(ctx: Ctx, filter?: string): Promise<Sc
     });
   }
   if (wants(PREDICT_SCENARIO_NAMES[1]!)) out.push(await perfScenario(ctx));
+  if (wants(PREDICT_SCENARIO_NAMES[2]!)) out.push(await nearStateScenario(ctx));
   return out;
+}
+
+const pctl = (v: readonly number[], p: number): number => {
+  const a = [...v].sort((x, y) => x - y);
+  return a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))]! : 0;
+};
+
+/**
+ * The near cars are rebuilt from the wire (`NetCar`, rounded as the server sends it) plus a template, not from a full
+ * CarState (net/nearCars.ts). How good is that? Three racers drive a lap of Pinewood (racer 1 slides in windows); every half
+ * second racer 1's NetCar is taken from the authoritative race, and a second session rebuilds the car from it and runs
+ * H ticks forward, compared tick by tick with what the authoritative car did: (a) from the exact CarState (the restore
+ * noise alone), (b) from the wire state with the true inputs (the approximation alone), (c) from the wire state with the last
+ * applied input repeated (what the forward simulation does). The other racers are kinematic proxies at their true poses.
+ */
+async function nearStateScenario(ctx: Ctx): Promise<ScenarioResult> {
+  const checks: Check[] = [];
+  let error: string | undefined;
+  try {
+    const H = 30;
+    const EVERY = 30;
+    const TICKS = 1500;
+    const mk = (): Promise<RaceSession> =>
+      RaceSession.create({
+        engine: ctx.engine,
+        map: getMap(PINEWOOD)!,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary: ctx.wasmBinary,
+        racers: [
+          { name: "A", control: "external", carClass: "striker" },
+          { name: "B", control: "external", carClass: "wasp" },
+          { name: "C", control: "external", carClass: "lance" },
+        ],
+        dummies: false,
+      });
+    const auth = await mk();
+    const pred = await mk();
+    try {
+      const setup = (s: RaceSession): void => {
+        s.debug.reset({ countdown: false });
+        const track = s.track;
+        for (let j = 0; j < 3; j++) {
+          const sp = track.spotAt(60 + j * 90, 0);
+          s.debug.teleportCar(j, sp.position.x, sp.position.z, sp.heading, 25);
+        }
+      };
+      setup(auth);
+      setup(pred);
+      pred.racers[0]!.makeReplicaProxy();
+      pred.racers[2]!.makeReplicaProxy();
+      const states: CarState[][] = [];
+      const inputs: InputState[] = [];
+      type WireCar = ReturnType<RaceSession["captureNet"]>["cars"][number];
+      const wire: { tick: number; car: WireCar; prev: WireCar }[] = [];
+      let prevWire: WireCar | null = null;
+      for (let t = 0; t < TICKS; t++) {
+        states.push([0, 1, 2].map((i) => auth.debug.carState(i)));
+        const u1 = autopilotInput(auth.racers[1]!, auth.track, 150);
+        const cycle = t % 240;
+        const slide = cycle >= 100 && cycle < 170 && auth.racers[1]!.speedKmh > 60;
+        const u: InputState = { ...u1, drift: slide, steer: slide && Math.abs(u1.steer) < 0.3 ? 0.3 : u1.steer };
+        inputs.push(u);
+        auth.pushInput(0, t, autopilotInput(auth.racers[0]!, auth.track, 120));
+        auth.pushInput(1, t, u);
+        auth.pushInput(2, t, autopilotInput(auth.racers[2]!, auth.track, 130));
+        auth.stepTick();
+        if ((t + 1) % EVERY === EVERY - 2) prevWire = auth.captureNet().cars[1]!; // the snapshot before (2 ticks earlier)
+        if ((t + 1) % EVERY === 0 && prevWire) wire.push({ tick: t + 1, car: auth.captureNet().cars[1]!, prev: prevWire });
+      }
+      states.push([0, 1, 2].map((i) => auth.debug.carState(i)));
+      const car = pred.racers[1]!;
+      const errExact: number[][] = [[], [], []];
+      const errTrue: number[][] = [[], [], []];
+      const errRepeat: number[][] = [[], [], []];
+      const marks = [0, 9, H - 1]; // errors after 1, 10, 30 ticks
+      const run = (reset: () => void, input: (T: number, k: number) => InputState, T: number, sink: number[][]): void => {
+        reset();
+        for (let k = 0; k < H && T + k < TICKS; k++) {
+          pred.racers[0]!.setState(states[T + k]![0]!);
+          pred.racers[2]!.setState(states[T + k]![2]!);
+          pred.stepPredicted([1], [input(T, k)], { phase: "racing" });
+          const m = marks.indexOf(k);
+          if (m >= 0) {
+            const want = states[T + k + 1]![1]!;
+            const p = car.position;
+            sink[m]!.push(Math.hypot(p.x - want.pos[0], p.y - want.pos[1], p.z - want.pos[2]));
+          }
+        }
+      };
+      for (const w of wire) {
+        const T = w.tick;
+        const inN = (): InputState => nearInput(w.car.in, { ...NEUTRAL_INPUT });
+        const resetWire = (): void => {
+          car.restorePhysicsPose();
+          const built = carStateFromNet(w.car, car.getState(), TUNING.net.prediction.near.boostAssumedS, w.prev);
+          car.setState(built, true);
+          car.settleSuspension();
+          for (const pad of pred.boostPadList) pad.setInside(car, pad.overlaps(car));
+          const i = inN();
+          pred.setPreviousInput(1, i);
+        };
+        const resetExact = (): void => {
+          car.restorePhysicsPose();
+          car.setState(states[T]![1]!, true);
+          pred.setPreviousInput(1, inputs[T - 1]!);
+        };
+        run(resetExact, (t0, k) => inputs[t0 + k]!, T, errExact);
+        run(resetWire, (t0, k) => inputs[t0 + k]!, T, errTrue);
+        run(resetWire, inN, T, errRepeat);
+      }
+      const row = (name: string, e: number[][]): string =>
+        `${name}: ` + marks.map((m, i) => `${m + 1} ticks p50 ${pctl(e[i]!, 0.5).toFixed(3)} p95 ${pctl(e[i]!, 0.95).toFixed(3)} max ${Math.max(0, ...e[i]!).toFixed(3)} m`).join(", ");
+      console.log(`  near-car state from the wire (${wire.length} windows of ${H} ticks, racer 1 slides in part of them):`);
+      console.log(`    exact CarState restore + true inputs      ${row("", errExact)}`);
+      console.log(`    wire state + true inputs (approximation)  ${row("", errTrue)}`);
+      console.log(`    wire state + last input repeated          ${row("", errRepeat)}`);
+      const ok = (name: string, cond: boolean, value: string, expect: string): void => {
+        checks.push({ name, ok: cond, value, expect });
+      };
+      ok("windows were measured", wire.length >= 40, String(wire.length), ">= 40");
+      ok(
+        "the wire state with true inputs follows the car within 25 cm after 10 ticks (p95)",
+        pctl(errTrue[1]!, 0.95) < 0.25,
+        pctl(errTrue[1]!, 0.95).toFixed(4),
+        "< 0.25 m",
+      );
+      ok(
+        "... and within 2.5 m after 30 ticks (p95: the slides amplify the guessed drift timers)",
+        pctl(errTrue[2]!, 0.95) < 2.5,
+        pctl(errTrue[2]!, 0.95).toFixed(4),
+        "< 2.5 m",
+      );
+      ok(
+        "repeating the last input stays within 40 cm after 10 ticks and 3 m after 30 (p95)",
+        pctl(errRepeat[1]!, 0.95) < 0.4 && pctl(errRepeat[2]!, 0.95) < 3,
+        `${pctl(errRepeat[1]!, 0.95).toFixed(3)}, ${pctl(errRepeat[2]!, 0.95).toFixed(3)}`,
+        "< 0.4 m, < 3 m",
+      );
+    } finally {
+      auth.dispose();
+      pred.dispose();
+    }
+  } catch (e) {
+    error = e instanceof Error ? (e.stack ?? e.message) : String(e);
+  }
+  return {
+    name: PREDICT_SCENARIO_NAMES[2]!,
+    ok: !error && checks.every((c) => c.ok),
+    checks,
+    ...(error ? { error } : {}),
+  };
 }
 
 /** perf: ms per replayed tick, 1 predicted racer (the other three kinematic) and 4 predicted racers stepped together. */
@@ -563,10 +718,45 @@ async function perfScenario(ctx: Ctx): Promise<ScenarioResult> {
     };
     const one = await measure(1);
     const four = await measure(4);
+    // rebuilding a near car from the wire (template state, state from the wire, restore, wheel probe, pad membership)
+    const resetMs = await (async (): Promise<number> => {
+      const session = await RaceSession.create({
+        engine: ctx.engine,
+        map: getMap(PINEWOOD)!,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary: ctx.wasmBinary,
+        racers: specs,
+        dummies: false,
+      });
+      try {
+        session.debug.reset({ countdown: false });
+        for (let t = 0; t < 120; t++) session.stepTick();
+        const net = session.captureNet().cars[1]!;
+        const car = session.racers[1]!;
+        const t0 = performance.now();
+        const n = 300;
+        for (let i = 0; i < n; i++) {
+          car.setState(carStateFromNet(net, car.getState(), TUNING.net.prediction.near.boostAssumedS, net), true);
+          car.settleSuspension();
+          for (const pad of session.boostPadList) pad.setInside(car, pad.overlaps(car));
+        }
+        return (performance.now() - t0) / n;
+      } finally {
+        session.dispose();
+      }
+    })();
     console.log(
       `  perf: predicted replay cost: 1 car ${one.toFixed(3)} ms/tick, 4 cars together ${four.toFixed(3)} ms/tick (` +
-        `10-tick replay: ${(one * 10).toFixed(2)} ms / ${(four * 10).toFixed(2)} ms)`,
+        `10-tick replay: ${(one * 10).toFixed(2)} ms / ${(four * 10).toFixed(2)} ms); joint replay of the own car + 3 near cars, ` +
+        `20 ticks: ${(four * 20 + resetMs * 3).toFixed(2)} ms (${resetMs.toFixed(3)} ms to rebuild one near car)`,
     );
+    checks.push({
+      name: "a joint replay of 4 cars over 20 ticks (3 rebuilt from the wire) fits the 4 ms budget",
+      ok: four * 20 + resetMs * 3 < timeBudget(4),
+      value: (four * 20 + resetMs * 3).toFixed(2),
+      expect: `< ${timeBudget(4)} ms`,
+    });
     checks.push({
       name: "one predicted car costs under 2 ms per replayed tick",
       ok: one < timeBudget(2),
