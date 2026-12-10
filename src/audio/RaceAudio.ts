@@ -223,6 +223,8 @@ export class RaceAudio {
 
   /** The view car (RaceSession.viewCar): its sounds play flat, the listener falls back to it. setViewCar moves it. */
   private view: Car;
+  /** The own car (the view car at construction; spectating moves only `view`): the item roll sting is its own. */
+  private readonly own: Car;
   private readonly racers: readonly Car[];
   private viewIndex: number;
   private readonly terrain: TerrainSurface;
@@ -315,6 +317,7 @@ export class RaceAudio {
       (d) => (this.app.live.engineVoices += d),
     );
     this.view = host.viewCar;
+    this.own = host.viewCar;
     this.racers = host.racers;
     this.viewIndex = this.racers.indexOf(this.view);
     this.terrain = host.map.terrain.surface;
@@ -515,6 +518,12 @@ export class RaceAudio {
     this.nearIds.delete(idx);
     this.pickT = 0; // the next update picks the other cars' engines again (the old view car among them)
     this.flowResync = true;
+  }
+
+  /** Spectator mode switched to another car (or back to the own car): a short UI tick. */
+  spectateSwitch(): void {
+    if (this.disposed) return;
+    this.app.ui("uiTick");
   }
 
   // ------------------------------------------------------------------ engines
@@ -869,7 +878,7 @@ export class RaceAudio {
 
   private itemPicked(car: Car, id: string): void {
     this.playAt(car, "boxBreak");
-    if (car !== this.view) return;
+    if (car !== this.view || car !== this.own) return; // the roll is the player's own (not while spectating)
     // the roll: a few ticks, then the reveal sting of the item's class
     this.sfx.play("rollTick", { delay: 0.0 });
     this.sfx.play("rollTick", { delay: 0.12 });

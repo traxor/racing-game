@@ -16,6 +16,7 @@ import type { PrefetchStats } from "../assets/Prefetcher";
 import type { BotDifficulty } from "../ai/types";
 import { Input } from "../input/Input";
 import { UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
+import type { PadInput } from "../input/bindings";
 import { Scoreboard } from "../ui/hud/Scoreboard";
 import { NetClient } from "../net/NetClient";
 import type { NetStats } from "../net/NetClient";
@@ -265,6 +266,11 @@ export class App {
       e.preventDefault();
       this.scoreboard.setOpen(true);
     }
+    // spectator mode: next / previous car (UI actions; the same keys fire / steer, but only while the own car races)
+    if (!e.repeat && this._state.kind === "race" && this._session?.spectating) {
+      if (UI_KEY_BINDINGS.spectateNext.includes(e.code)) this._session.spectateCycle(1);
+      else if (UI_KEY_BINDINGS.spectatePrev.includes(e.code)) this._session.spectateCycle(-1);
+    }
   };
   private readonly onKeyUp = (e: KeyboardEvent): void => {
     if (UI_KEY_BINDINGS.scoreboard.includes(e.code)) {
@@ -278,6 +284,8 @@ export class App {
   /** The Tab scoreboard (DOM overlay, built on first use): hold Tab / pad View, or the touch list button. */
   private readonly scoreboard = new Scoreboard(() => this._session?.scoreboardRows() ?? null);
   private prevPadScoreboard = false;
+  private prevPadSpecNext = false;
+  private prevPadSpecPrev = false;
   private tutorialOverlay: TutorialOverlay | null = null;
   private tutorialOverlaySession: RaceSession | null = null;
   /** Touch mode resolved at boot (see AppOptions.touch); the overlay exists only when true. */
@@ -606,6 +614,18 @@ export class App {
       this.prevPadScoreboard = sbBtn;
       if (!sbBtn || this._state.kind === "race") this.scoreboard.setOpen(sbBtn);
     }
+    // spectator mode: RB / LB cycle the watched car (on the press, only while spectating)
+    const held = (inputs: readonly PadInput[]): boolean =>
+      inputs.some((i) => "button" in i && !!pad?.buttons[i.button]?.pressed);
+    const next = held(UI_PAD_BINDINGS.spectateNext);
+    const prev = held(UI_PAD_BINDINGS.spectatePrev);
+    const session = this._session;
+    if (session?.spectating && this._state.kind === "race") {
+      if (next && !this.prevPadSpecNext) session.spectateCycle(1);
+      else if (prev && !this.prevPadSpecPrev) session.spectateCycle(-1);
+    }
+    this.prevPadSpecNext = next;
+    this.prevPadSpecPrev = prev;
   }
 
   // ------------------------------------------------------------------ state
@@ -1155,7 +1175,13 @@ export class App {
 
   private netInputNow(): InputState {
     if (this._state.kind !== "race") return NEUTRAL; // loading, pause overlay, results: neutral
-    const keys = this.netInput?.poll() ?? NEUTRAL;
+    const keys = this.netInput?.poll() ?? NEUTRAL; // polled anyway: it tracks the last-used device for the prompts
+    if (this._session?.spectating) {
+      // spectating: the own car is done; nothing is sent (the spectate keys overlap the fire / steer keys) and Look back
+      // does not flip the camera
+      this._session.setLookBack(false);
+      return NEUTRAL;
+    }
     this._session?.setLookBack(keys.lookBack); // the rear camera is local (not predicted by the server)
     // ?autodrive: the autopilot drives; the item and reset buttons still come from the keyboard/gamepad
     if (this.autodrive && this._session)
@@ -1281,6 +1307,9 @@ export class App {
     tc.onPause = () => this.pause();
     tc.onScoreboard = () => {
       if (this._state.kind === "race") this.scoreboard.toggle();
+    };
+    tc.onSpectate = (dir) => {
+      if (this._state.kind === "race") this._session?.spectateCycle(dir);
     };
     tc.onCoachSeen = () => this.setTouchSettings({ coachSeen: true });
     tc.setOptions(this._settings.touch);

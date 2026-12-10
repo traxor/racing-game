@@ -22,7 +22,7 @@ import { DamageDiagram } from "./DamageDiagram";
 import { ButtonPrompt, measureText } from "./ButtonPrompt";
 import { HUD_FONT } from "./hudFont";
 import { hudIcon, mountIcon } from "./iconCache";
-import { aimBackPrompt, promptFor, resetPrompt } from "./itemPrompt";
+import { aimBackPrompt, promptFor, resetPrompt, uiActionPrompt } from "./itemPrompt";
 import type { Mount, Prompt } from "./itemPrompt";
 import { Minimap } from "./Minimap";
 import { DamageNumbers } from "./DamageNumbers";
@@ -113,6 +113,22 @@ export interface HudState {
   incoming: { side: "front" | "left" | "right" | "rear"; distance: number } | null;
   /** Live road hazards (oil, spikes, barriers, mines) for the minimap marks. */
   hazards: readonly HazardMark[];
+  /** Spectator mode is on (v19): the own car is done, the readouts are the watched car's; the item panel and the AIM
+   *  BACK strip hide (the session also clears the own-only warnings). Absent = false. */
+  spectating?: boolean;
+  /** The spectate banner, while a car other than the own one is watched; null / absent hides it. */
+  spectate?: SpectateBanner | null;
+}
+
+/** "SPECTATING <name> · P3 · LAP 2/3", the next / previous prompts and "N STILL RACING". */
+export interface SpectateBanner {
+  name: string;
+  position: number;
+  /** The lap being driven (1-based, clamped to totalLaps). */
+  lap: number;
+  totalLaps: number;
+  /** Cars still racing other than the own one. */
+  stillRacing: number;
 }
 
 /** Static data for the minimap, given once at construction. Markers are read live every update. */
@@ -196,6 +212,12 @@ const TACH_RED = "#ff3b30";
 const TACH_RED_DIM = "rgba(255,59,48,0.28)";
 const SHIFT_FLASH_MS = 220;
 const PANEL_BG = "rgba(8, 12, 20, 0.55)";
+/** Spectate banner: width and top (1080p units; the touch layout adds the top safe-area inset). */
+const SPEC_W = 900;
+/** Touch: narrower, and below the radar minimap (top left) so a 4:3 tablet keeps both clear. */
+const SPEC_W_TOUCH = 640;
+const SPEC_TOP = 232;
+const SPEC_TOP_TOUCH = 380;
 
 /** The "CHECKPOINT +split" flash stays up this long (sim seconds). */
 const CP_FLASH_SECONDS = 2;
@@ -312,6 +334,22 @@ export class Hud {
   private readonly lastHas: boolean[] = [false, false, false];
   private readonly stuckParts: { pre: TextBlock; prompt: ButtonPrompt; post: TextBlock; box: Rectangle };
   private lastStuckKey = "";
+  /** Spectator mode (v19): the banner (title line, PREV / NEXT prompts, "N STILL RACING") and whether the item panel
+   *  is hidden for it. */
+  private readonly spec: {
+    box: Rectangle;
+    title: TextBlock;
+    sub: TextBlock;
+    prevPrompt: ButtonPrompt;
+    prevText: TextBlock;
+    nextPrompt: ButtonPrompt;
+    nextText: TextBlock;
+  };
+  private spectatingShown = false;
+  private specW = SPEC_W;
+  private lastSpecTitle = "";
+  private lastSpecSub = "";
+  private lastSpecCtx = "";
   /** Gatling heat bar in the roof slot (track, fill) and the overheat label. */
   private readonly heatTrack: Rectangle;
   private readonly heatFill: Rectangle;
@@ -976,6 +1014,39 @@ export class Hud {
     this.stuckBox.addControl(stuckPost);
     this.stuckParts = { pre: stuckPre, prompt: stuckPrompt, post: stuckPost, box: this.stuckBox };
 
+    // spectator banner (top centre, where the checkpoint split and the missed-gate / wrong-way warnings would be: the
+    // session clears those while spectating): "SPECTATING <name> · P3 · LAP 2/3", PREV / NEXT prompts, "N STILL RACING"
+    const specBox = box(SPEC_W, 104, PANEL_BG);
+    specBox.cornerRadius = 16;
+    specBox.horizontalAlignment = C;
+    specBox.verticalAlignment = TOP;
+    specBox.top = `${SPEC_TOP}px`;
+    specBox.isVisible = false;
+    adt.addControl(specBox);
+    const specTitle = text("", 40, { h: C, top: 6, italic: true, weight: "800", width: `${SPEC_W}px`, height: "52px" });
+    specBox.addControl(specTitle);
+    const specSub = text("", 26, { h: C, top: 62, color: DIM, weight: "700", width: "360px", height: "34px" });
+    specBox.addControl(specSub);
+    const specPrevPrompt = new ButtonPrompt("specPrevPrompt", 30);
+    specPrevPrompt.top = "62px";
+    specBox.addControl(specPrevPrompt);
+    const specPrevText = text("PREV", 24, { top: 64, weight: "800", width: "80px", height: "30px" });
+    specBox.addControl(specPrevText);
+    const specNextPrompt = new ButtonPrompt("specNextPrompt", 30);
+    specNextPrompt.top = "62px";
+    specBox.addControl(specNextPrompt);
+    const specNextText = text("NEXT", 24, { top: 64, weight: "800", width: "80px", height: "30px" });
+    specBox.addControl(specNextText);
+    this.spec = {
+      box: specBox,
+      title: specTitle,
+      sub: specSub,
+      prevPrompt: specPrevPrompt,
+      prevText: specPrevText,
+      nextPrompt: specNextPrompt,
+      nextText: specNextText,
+    };
+
     // boundary proximity: red edge glow (two nested borders)
     const glow = (thickness: number): Rectangle => {
       const r = new Rectangle();
@@ -1135,15 +1206,75 @@ export class Hud {
     } else {
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, this.desktopPose[k]!);
     }
-    for (const c of this.hideInTouch) c.isVisible = !touch;
+    this.applyItemPanel();
+    this.specW = touch ? SPEC_W_TOUCH : SPEC_W;
+    this.spec.box.width = `${this.specW}px`;
+    this.spec.title.width = `${this.specW}px`;
+    this.spec.box.top = `${touch ? SPEC_TOP_TOUCH + this.safe.top : SPEC_TOP}px`;
+    this.lastSpecTitle = "";
+    this.lastSpecCtx = "";
     if (touch) this.stuckBox.isVisible = false;
-    else {
-      // the item panel was not updated while hidden: redraw every slot and prompt
+    else this.lastStuckKey = "";
+  }
+
+  /** The item panel and the AIM BACK strip show in the desktop layout while not spectating; when they come back they
+   *  redraw every slot and prompt (they were not updated while hidden). */
+  private applyItemPanel(): void {
+    const shown = this.layoutMode === "desktop" && !this.spectatingShown;
+    for (const c of this.hideInTouch) c.isVisible = shown;
+    if (shown) {
       this.lastSlotNum.fill(NaN);
       this.lastCtxDevice = "";
-      this.lastStuckKey = "";
       this.lastAimRoofId = "\0";
     }
+  }
+
+  /** The spectate banner: title and count text on change, the prompts (keycap / pad glyph, none on touch) laid out when
+   *  the device or the layout changes. */
+  private updateSpectate(s: HudState): void {
+    const b = s.spectate ?? null;
+    const sp = this.spec;
+    if ((b !== null) !== sp.box.isVisible) sp.box.isVisible = b !== null;
+    if (!b) return;
+    const title = `SPECTATING  ${b.name.toUpperCase()}  ·  P${b.position}  ·  LAP ${b.lap}/${b.totalLaps}`;
+    if (title !== this.lastSpecTitle) {
+      this.lastSpecTitle = title;
+      sp.title.text = title;
+      // a long name shrinks the line to fit the banner (40 -> at least 24)
+      const w = measureText(title, `italic 800 40px ${FONT}`);
+      sp.title.fontSize = Math.max(24, Math.min(40, Math.floor((40 * (this.specW - 48)) / Math.max(1, w))));
+    }
+    const sub = `${b.stillRacing} STILL RACING`;
+    if (sub !== this.lastSpecSub) {
+      this.lastSpecSub = sub;
+      sp.sub.text = sub;
+    }
+    const ctx = `${s.inputDevice}|${s.padStyle}|${this.layoutMode}`;
+    if (ctx === this.lastSpecCtx) return;
+    this.lastSpecCtx = ctx;
+    const prev = uiActionPrompt("spectatePrev", s.inputDevice, s.padStyle);
+    const next = uiActionPrompt("spectateNext", s.inputDevice, s.padStyle);
+    // touch: the overlay's two arrow buttons are the controls, the banner only names the car
+    const prompts = prev !== null && next !== null && this.layoutMode === "desktop";
+    sp.prevPrompt.isVisible = prompts;
+    sp.prevText.isVisible = prompts;
+    sp.nextPrompt.isVisible = prompts;
+    sp.nextText.isVisible = prompts;
+    if (!prompts || !prev || !next) return;
+    const font = `800 24px ${FONT}`;
+    const gap = 10;
+    const margin = 24;
+    sp.prevPrompt.set(prev, false);
+    sp.prevPrompt.left = `${margin}px`;
+    const pw = Math.ceil(measureText("PREV", font)) + 4;
+    sp.prevText.width = `${pw}px`;
+    sp.prevText.left = `${margin + sp.prevPrompt.contentWidth + gap}px`;
+    sp.nextPrompt.set(next, false);
+    const nw = Math.ceil(measureText("NEXT", font)) + 4;
+    const nextPromptLeft = this.specW - margin - sp.nextPrompt.contentWidth;
+    sp.nextPrompt.left = `${nextPromptLeft}px`;
+    sp.nextText.width = `${nw}px`;
+    sp.nextText.left = `${nextPromptLeft - gap - nw}px`;
   }
 
   private readonly onResize = (): void => {
@@ -1215,7 +1346,13 @@ export class Hud {
     }
 
     this.updateGearbox(s);
-    if (this.layoutMode === "desktop") this.updateItems(s);
+    const spectating = !!s.spectating;
+    if (spectating !== this.spectatingShown) {
+      this.spectatingShown = spectating;
+      this.applyItemPanel();
+    }
+    if (this.layoutMode === "desktop" && !spectating) this.updateItems(s);
+    this.updateSpectate(s);
 
     // lap: show the lap being driven (completed + 1), clamped
     const lapStr = `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;

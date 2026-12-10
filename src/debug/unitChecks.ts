@@ -83,6 +83,7 @@ import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
 import { lobbySuites } from "./unitChecksLobby";
+import { spectateSuites } from "./unitChecksSpectate";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -975,6 +976,7 @@ export function unitSuites(): UnitSuite[] {
     ...serverSuites(),
     ...lobbySuites(),
     ...scoreboardSuites(),
+    ...spectateSuites(),
     ...tutorialSuites(),
     ...tutorialTextSuites(),
     ...tutorialAppSuites(),

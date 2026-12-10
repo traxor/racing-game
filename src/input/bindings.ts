@@ -51,12 +51,23 @@ export const PAD_BINDINGS: Record<Action, readonly PadInput[]> = {
  * UI actions: things the player presses during a race that are NOT driving input. They are read by the App (like Escape /
  * pause), never by `Input.poll()`, never put into `InputState` and never sent to the server or the sim.
  * `scoreboard`: hold to show the Tab scoreboard (touch: a button that toggles).
+ * `spectateNext` / `spectatePrev`: watch the next / previous car still racing (spectator mode, race/spectate.ts; touch:
+ * two arrow buttons in place of the item buttons). They share keys with the fire and steer actions on purpose: they act
+ * only while spectating, when the own car is done and the input sent is neutral.
  */
-export type UiAction = "scoreboard";
-export const UI_ACTIONS: readonly UiAction[] = ["scoreboard"];
-export const UI_KEY_BINDINGS: Record<UiAction, readonly string[]> = { scoreboard: ["Tab"] };
-/** View / Back (standard mapping button 8). */
-export const UI_PAD_BINDINGS: Record<UiAction, readonly PadInput[]> = { scoreboard: [{ button: 8 }] };
+export type UiAction = "scoreboard" | "spectateNext" | "spectatePrev";
+export const UI_ACTIONS: readonly UiAction[] = ["scoreboard", "spectateNext", "spectatePrev"];
+export const UI_KEY_BINDINGS: Record<UiAction, readonly string[]> = {
+  scoreboard: ["Tab"],
+  spectateNext: ["KeyE", "ArrowRight"],
+  spectatePrev: ["KeyQ", "ArrowLeft"],
+};
+/** View / Back (standard mapping button 8); RB / LB (5 / 4) cycle the spectated car. */
+export const UI_PAD_BINDINGS: Record<UiAction, readonly PadInput[]> = {
+  scoreboard: [{ button: 8 }],
+  spectateNext: [{ button: 5 }],
+  spectatePrev: [{ button: 4 }],
+};
 
 const KEY_NAMES: Record<string, string> = {
   Space: "SPACE",

@@ -145,7 +145,7 @@ function trackerChecks(r: UnitRecorder): void {
 }
 
 function bindingChecks(r: UnitRecorder): void {
-  r.eq("a scoreboard UI action exists", UI_ACTIONS, ["scoreboard"]);
+  r.ok("a scoreboard UI action exists", UI_ACTIONS.includes("scoreboard"));
   r.eq("keyboard Tab", UI_KEY_BINDINGS.scoreboard, ["Tab"]);
   r.eq("pad button 8 (View / Back)", UI_PAD_BINDINGS.scoreboard, [{ button: 8 }]);
   r.ok("it is not a driving action", !(ACTIONS as readonly string[]).includes("scoreboard"));
