@@ -1916,6 +1916,8 @@ const idleRetire: ScenarioFn = async (env, c) => {
       silence.at = a.lastSnap!.clock.raceTime;
       silent.silence(6); // well under the ping timeout (20 s): not dropped, only idle
       await until(() => all.every((cl) => !!cl.result), 150000, "results");
+      // the wait above can see the results before the 5 ms watcher's next turn does: take the time here then
+      if (a.result && Number.isNaN(resultMs)) resultMs = performance.now();
     } finally {
       clearInterval(watch);
       w.stop();
