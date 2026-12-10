@@ -242,7 +242,7 @@ Today `RaceSession.checkFinish` waits for every connected, non-retired human, an
 client, so one idle or dead connection keeps the race and the lobby blocked for everyone
 (`scenarios/online/silent-client.json` documents it as "current behaviour, not endorsed").
 
-1. **Finish timer.** `TUNING.race.finishTimeoutS` (60): once the first human has finished, the remaining unfinished
+1. **Finish timer** (replaced in v19 by the activity rule, `docs/PLAN-v19-spectate.md`). `TUNING.race.finishTimeoutS` (60): once the first human has finished, the remaining unfinished
    humans are retired (DNF) when the timer runs out, and the race ends through the normal path. Server-side races only
    need it, but put the rule in `RaceSession` behind an option the server turns on, so offline single player keeps
    waiting for the player (an offline player who is still driving must never be cut off). Deterministic: sim time, no

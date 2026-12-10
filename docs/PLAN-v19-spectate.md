@@ -1,6 +1,6 @@
 # Plan v19: active racers keep the race open, finished players spectate
 
-Status: **in progress** (accepted by the owner on 2026-12-10, decisions D1-D6 as recommended). Follows `docs/PLAN-v18-audit-fixes.md` WP8, whose fixed 60 s finish timer this
+Status: **done** (WP1 to WP4 merged on `feat/spectate-v19`, v0.18.0) (accepted by the owner on 2026-12-10, decisions D1-D6 as recommended). Follows `docs/PLAN-v18-audit-fixes.md` WP8, whose fixed 60 s finish timer this
 replaces. Target version 0.18.0 (minor: player-visible).
 
 ## Goal
@@ -49,7 +49,7 @@ untouched. Proposed numbers (`TUNING.race.idle`, see D1):
 |---|---|---|
 | `idleS` | 20 | no fresh non-neutral input for this long: retired |
 | `noProgressS` | 90 | no new gate for this long: retired |
-| `graceAfterGoS` | 10 | nobody is retired before this (slow starters, a late tab) |
+| `graceAfterGoS` | 10 | nobody is retired before this race time. A floor, not a delay: the clocks run from GO, so a player idle from the start is retired at GO + 20 s |
 
 The idle player is warned before it happens (WP3): "Drive, or you will be retired in 10".
 
@@ -163,3 +163,16 @@ its view code; merge WP1 first). WP3 follows WP2. WP4 last.
   the reflection probe are per view car and need the closest look.
 - **False idle retirements:** a player who lifts and coasts for 20 s is rare, but the dead zone and the "any button
   counts" rule must be generous, and the warning must come early enough to react.
+
+## As built (differences from the plan)
+
+- The grace is a floor, not a delay (see the table above). The clocks pause while a car is wrecked.
+- A reset press counts as input but not as progress.
+- When every human is retired or finished the race ends, also with bots still driving (unchanged rule: bots never hold
+  a race open), so a lone retired human goes to the results and does not spectate the bots.
+- An online race cannot pause: the pause / settings menu sends neutral input, so 20 s in it retires the player. The
+  warning is shown over that menu.
+- A hidden tab sends no input; the server counts that time as idle. Nothing can be shown until the player returns.
+- The headless sandbox runner turns the rule off (its scenarios park idle clients); a browser sandbox session on a
+  `--debug` server uses the production rule.
+- `TUNING.hud.spectate` holds the spectate hold (1.5 s) and the cycling cooldown (0.25 s).

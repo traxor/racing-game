@@ -4,7 +4,7 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v18, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v19, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby, graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
   `MapDefinition.credit` shows in the map selection and the lobby. The loading screen has Cancel (also Escape / Back).
@@ -131,8 +131,20 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   blur. `npm run sim` checks it (`smoothness:` scenarios).
 - **Online multiplayer (step 2):** authoritative Node server (`npm run server`) runs the race headless; clients send
   only inputs and render interpolated snapshots (no own-car prediction yet). Lobby in Multiplayer -> Online. Idle players
-  cannot block a race: a client silent to the server's pings for 20 s is dropped (`PING_TIMEOUT_MS`), and humans still
-  racing 60 s after the first human finished are retired DNF (`TUNING.race.finishTimeoutS`, server-only session option).
+  cannot block a race: a client silent to the server's pings for 20 s is dropped (`PING_TIMEOUT_MS`).
+- **Active racers and spectating (v19, `docs/PLAN-v19-spectate.md`):** an online race stays open while an unfinished human
+  keeps driving; a slow player is never cut off. The server retires (DNF) a human who is idle (no fresh non-neutral input
+  for 20 s; a repeated last input does not count) or stalled (no new gate for 90 s); the clocks pause while wrecked
+  (`race/activity.ts`, `TUNING.race.idle`, `RaceSessionOptions.idleRetire`, server only; bots are never retired and
+  never hold a race open). The client mirrors the rule and warns 10 s ahead (`race/idleWarning.ts`: HUD banner, and a DOM
+  line over the pause / settings menu, because an online race cannot pause). A player who finished or was retired
+  spectates the cars still racing (`race/spectate.ts`, `RaceSession.setSpectate` / `updateSpectate`): the camera, audio
+  and HUD readouts follow `viewCar`, results and stats stay with `ownCar` (`RaceSession.setViewCar`, nothing is built or
+  compiled by a swap); next / previous with E / Right and Q / Left, pad RB / LB, touch arrow buttons (`UI_ACTIONS`
+  `spectateNext` / `spectatePrev`); the view moves on 1.5 s after the watched car finishes and returns to the own car at
+  the end. Debug: `__game.spectate(true|false|"auto")`, `spectateCycle(±1)`, `spectateState()`, `setViewCar(i)`,
+  `viewCars()`. `npm run sim` checks it (`unit:` activity / spectate / idle warning suites, `spectate:`), `npm run netsim`
+  (`idleRetire`, `allIdle`, `slowDriver`).
 - **Debug sandbox:** Menu -> Sandbox / `?sandbox[=<name>]`: set up cars, bots and network conditions, record timed
   steps and checks, save them as `scenarios/{offline,online}/*.json`, which `npm run sim` / `netsim` then run headless.
 - **Loading (v4, `docs/PLAN-v4-loading.md`):** heavy map builds are generators (`core/slicing.ts`: `runSync` in the sim,
