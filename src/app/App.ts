@@ -91,6 +91,8 @@ export interface AppOptions {
   autodrive?: boolean;
   /** Online own-car prediction (v20): default on; ?predict=0 (debug) turns it off to compare with the plain replica. */
   predict?: boolean;
+  /** Online prediction: how many of the nearest remote cars are simulated forward (main.ts: fewer on phones, mobilePerf.nearCarLimit). */
+  nearCars?: number;
   /** Debug (?autostart): the host starts the race as soon as two players are in the lobby. */
   autostart?: boolean;
   /** Boot straight into the debug sandbox (?sandbox, ?sandbox=<name>). */
@@ -267,6 +269,7 @@ export class App {
   private readonly lagOpts: LagOptions | undefined;
   private readonly autodrive: boolean;
   private readonly predictOnline: boolean;
+  private readonly nearCarsOnline: number | undefined;
   private readonly autostart: boolean;
   private readonly settingsListeners = new Set<(s: UserSettings) => void>();
   private graphicsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -323,6 +326,7 @@ export class App {
     this.lagOpts = opts.lag;
     this.autodrive = opts.autodrive ?? false;
     this.predictOnline = opts.predict ?? true;
+    this.nearCarsOnline = opts.nearCars;
     this.autostart = opts.autostart ?? false;
     this._settings = opts.settings ?? loadSettings();
     this._touchMode = opts.touch ?? false;
@@ -1302,6 +1306,7 @@ export class App {
         laps: setup.laps,
         assets,
         replica: net,
+        ...(this.nearCarsOnline === undefined ? {} : { nearCars: this.nearCarsOnline }),
         audio: this.audio ?? undefined,
         // the idle warning: only where the server runs the activity rule (a multiplayer race; the online sandbox
         // turns the rule off) and for a racer (a spectator is never retired)

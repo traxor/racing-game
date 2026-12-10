@@ -47,8 +47,9 @@ export function correctionSize(c: Readonly<RenderCorrection>): number {
 /**
  * Fades the offset by `dt` seconds of wall time: halves every halfLifeS (fastHalfLifeS once it is under fastBelowM), and
  * is cleared once it is under clearBelowM. The rotation fades by slerp toward identity with the same factor.
+ * `halfLifeScale` stretches both half-lives (the near cars' corrections fade slower: see TUNING.net.prediction.near).
  */
-export function decayCorrection(c: RenderCorrection, dt: number): void {
+export function decayCorrection(c: RenderCorrection, dt: number, halfLifeScale = 1): void {
   if (isClear(c) || dt <= 0) return;
   const S = TUNING.net.prediction.smoothing;
   const size = correctionSize(c);
@@ -56,7 +57,7 @@ export function decayCorrection(c: RenderCorrection, dt: number): void {
     clearCorrection(c);
     return;
   }
-  const half = size < S.fastBelowM ? S.fastHalfLifeS : S.halfLifeS;
+  const half = (size < S.fastBelowM ? S.fastHalfLifeS : S.halfLifeS) * halfLifeScale;
   const f = 0.5 ** (dt / half); // what is left of the offset
   c.x *= f;
   c.y *= f;

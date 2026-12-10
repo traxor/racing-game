@@ -67,7 +67,7 @@ import { ContactShadow } from "./ContactShadow";
 import { StuckDetector } from "./stuckDetector";
 import { hermite3 } from "../net/Interpolator";
 import { oilSummary } from "../race/GroundHazards";
-import { applyCorrection, clearCorrection, correctionBetween, decayCorrection, newCorrection } from "../net/correctionSmoothing";
+import { applyCorrection, clearCorrection, isClear, correctionBetween, decayCorrection, newCorrection } from "../net/correctionSmoothing";
 import type { RenderCorrection } from "../net/correctionSmoothing";
 import { stepIceSink } from "../race/IceHoles";
 import type { IceSinkState } from "../race/IceHoles";
@@ -884,6 +884,21 @@ export class Car {
     this.root.position.set(s.p[0], s.p[1], s.p[2]);
     q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
     q.normalize();
+    // a remote car that just left the near tier is still blending from where the forward simulation drew it
+    if (!isClear(this.renderCorrection)) {
+      const pos = this.corrPos;
+      const rot = this.corrRot;
+      pos[0] = s.p[0];
+      pos[1] = s.p[1];
+      pos[2] = s.p[2];
+      rot[0] = q.x;
+      rot[1] = q.y;
+      rot[2] = q.z;
+      rot[3] = q.w;
+      applyCorrection(this.renderCorrection, pos, rot);
+      this.root.position.set(pos[0]!, pos[1]!, pos[2]!);
+      q.set(rot[0]!, rot[1]!, rot[2]!, rot[3]!);
+    }
     this.root.computeWorldMatrix(true);
     this.position.copyFrom(this.root.position);
     AXIS_FORWARD.rotateByQuaternionToRef(q, this.forward);
@@ -910,6 +925,22 @@ export class Car {
     if (wrecked) this.hp.wreckLeft = this.hp.wrecked ? Math.max(0, this.hp.wreckLeft - dt) : TUNING.damage.wreckSeconds;
     else this.hp.wreckLeft = 0;
     this.hp.wrecked = wrecked;
+    this.applyNetItems(s, dt);
+    this.vehicle.probe(s.st);
+    this.stepGears(dt, this.throttle, this.braking ? 1 : 0);
+    this.syncRenderFields();
+  }
+
+  /**
+   * Replica, a remote car that is simulated here (the near tier): the parts of a snapshot state that are not physics, from the
+   * (interpolated) state of the render tick: the mounted items and shields, the gatling. The pose, the velocities, the health
+   * and the flags of the car are the simulation's own.
+   */
+  applyNetPresentation(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl">, dt: number): void {
+    this.applyNetItems(s, dt);
+  }
+
+  private applyNetItems(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl">, dt: number): void {
     // a shield's seconds left ride in `sl` (tenths); without it, count the old value down here
     const prevShield = [this.loadout.front, this.loadout.rear];
     decodeLoadout(s.ld, this.loadout);
@@ -932,9 +963,15 @@ export class Car {
     g.target = s.gt ?? -1;
     if (this.loadout.roof?.id === "gatling") this.loadout.roof.heat = (s.gh ?? 0) / 100;
     else resetGun(g);
-    this.vehicle.probe(s.st);
-    this.stepGears(dt, this.throttle, this.braking ? 1 : 0);
-    this.syncRenderFields();
+  }
+
+  /**
+   * After `setState` put the car at a state that was built from a snapshot (net/nearCars.ts): casts the wheel rays at the new
+   * pose and takes the suspension lengths of the damper memory from them, so the first simulated tick sees no jump in the
+   * compression speed. Does not touch anything else.
+   */
+  settleSuspension(): void {
+    this.vehicle.probeAndSettle();
   }
 
   private syncRenderFields(): void {
@@ -1051,10 +1088,12 @@ export class Car {
     this.simRot[3] = q.w;
   }
   private readonly slerpTmp = new Quaternion();
+  private readonly corrPos = [0, 0, 0];
+  private readonly corrRot = [0, 0, 0, 1];
 
   /** Fades the render correction by `dt` seconds of wall time (once per rendered frame, before applyRenderPose). */
-  stepRenderCorrection(dt: number): void {
-    decayCorrection(this.renderCorrection, dt);
+  stepRenderCorrection(dt: number, halfLifeScale = 1): void {
+    decayCorrection(this.renderCorrection, dt, halfLifeScale);
   }
 
   /** Drops the render correction (a hard reset: respawn, teleport, prediction switched on / off). */

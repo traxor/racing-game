@@ -136,7 +136,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   the input tick, reconciles with the server's per-client `me` state (protocol v9; `net/Prediction.ts`: tolerances, replay
   from the server state with the stored inputs, snap on teleport / wreck / long replays) and fades the drawn difference
   (`net/correctionSmoothing.ts`, `Car.renderCorrection`); remote cars are dead-reckoned proxies for its contacts
-  (`net/predictionWorld.ts`). `?predict=0` (debug) turns it off. `npm run sim` checks it (`predict:`, `unit:` prediction
+  (`net/predictionWorld.ts`). WP3 near cars: the K=3 nearest remote cars (`TUNING.net.prediction.near`, `net/nearCars.ts`, fewer
+  on phones) are dynamic bodies stepped with the own car, rebuilt from `NetCar` on each snapshot and run with their repeated last
+  input (joint replay, per-car render correction, `near.mode` "deadReckon" = the old behaviour; netsim `nearCars`, `nearContacts`,
+  `NETSIM_NEAR_COMPARE=1` adds the A/B). `?predict=0` (debug) turns it off. `npm run sim` checks it (`predict:`, `unit:` prediction
   suites, lifecycle `predicted replica`), `npm run netsim` (`inputLatency`, `inputLatencyPredicted`, `predictNet`, `forgedState`). Lobby in Multiplayer -> Online. Idle players
   cannot block a race: a client silent to the server's pings for 20 s is dropped (`PING_TIMEOUT_MS`). In the lobby the
   host can hand the host role to another human ("Make host" on a player row; protocol `giveHost`, additive, no version

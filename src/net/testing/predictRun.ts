@@ -10,6 +10,7 @@ import { autopilotInput } from "../../race/Autopilot";
 import { RaceSession } from "../../race/RaceSession";
 import type { RaceSessionOptions } from "../../race/RaceSession";
 import type { InputState } from "../../types";
+import type { Car } from "../../vehicle/Car";
 import { NEUTRAL_INPUT } from "../../types";
 import { NetClient } from "../NetClient";
 import type { LinkOpts } from "./LatentSocket";
@@ -33,8 +34,12 @@ export interface PredictRunOptions {
   /** Autopilot target speed, km/h (default TUNING.autopilot.targetSpeedKmh). */
   speedKmh?: number;
   predict?: boolean;
+  /** TUNING.net.prediction.near.mode for this run (restored afterwards). */
+  nearMode?: "forwardSim" | "deadReckon";
   seed?: number;
   sessionOptions?: Partial<RaceSessionOptions>;
+  /** Replaces the autopilot's input each tick (a driver that steers into other cars ...): own car, session, the autopilot's input. */
+  inputOverride?: (car: Car, session: RaceSession, base: InputState) => InputState;
   /** Called every frame with the session (tests read the drawn pose, the replica state ...). */
   onFrame?: (session: RaceSession, net: NetClient, frame: number) => void;
   log?: (msg: string) => void;
@@ -68,6 +73,8 @@ export interface PredictRunResult {
   maxDrawnVsServer: number;
   stats: ReturnType<NetClient["stats"]>;
   lateInputs: number;
+  /** The session's near-tier counters (v20 WP3). */
+  near: ReturnType<RaceSession["nearStats"]> | null;
 }
 
 const FRAME_MS = 1000 / 60;
@@ -89,12 +96,17 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
   const predict = o.predict ?? true;
   let session: RaceSession | null = null;
   let me = -1;
+  const near = TUNING.net.prediction.near;
+  const savedMode = near.mode;
+  if (o.nearMode) near.mode = o.nearMode;
   const speed = o.speedKmh ?? TUNING.autopilot.targetSpeedKmh;
   const net = new NetClient({
     createTransport: (url) => new LatentTransport(url, link, o.seed ?? 7),
     inputSource: (): InputState => {
       const car = session && me >= 0 ? session.racers[me] : null;
-      return car ? autopilotInput(car, session!.track, speed) : { ...NEUTRAL_INPUT };
+      if (!car) return { ...NEUTRAL_INPUT };
+      const base = autopilotInput(car, session!.track, speed);
+      return o.inputOverride ? o.inputOverride(car, session!, base) : base;
     },
     now,
     ...(predict ? { predict: true } : {}),
@@ -190,8 +202,10 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
       maxDrawnVsServer: maxDrawn,
       stats: net.stats(),
       lateInputs: net.stats().late,
+      near: session.nearStats(),
     };
   } finally {
+    near.mode = savedMode;
     session?.dispose();
     net.leave();
   }

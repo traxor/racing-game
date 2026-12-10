@@ -287,6 +287,16 @@ export class RaycastVehicle {
     else this.airUp.set(0, 1, 0);
   }
 
+  /** Casts the wheel rays at the current pose (`probe`) and takes the damper memory (previous suspension lengths) from the compression they find. */
+  probeAndSettle(): void {
+    this.probe(this.steer);
+    const L0 = this.fullLength;
+    for (let i = 0; i < 4; i++) {
+      const w = this.wheels[i]!;
+      this.prevLen[i] = w.grounded ? clamp(L0 - w.compression * 2 * this.spec.suspensionTravel, 0.02, L0) : L0;
+    }
+  }
+
   /**
    * Replica: casts the wheel rays at the chassis' current pose and fills the per-wheel state (grounded, compression,
    * contact point/normal, offRoad, steerAngle) plus wheelsGrounded/wheelsOffRoad, without applying any force or

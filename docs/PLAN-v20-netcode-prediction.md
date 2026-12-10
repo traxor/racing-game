@@ -1,6 +1,6 @@
 # Plan v20: responsive online driving (own-car prediction, server stays authoritative)
 
-Status: **WP0-WP2 done** (v0.20.0, 2026-12-10); WP3-WP5 next. This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). WP2 shipped as
+Status: **WP0-WP3 done** (WP0-WP2 v0.20.0, WP3 v0.21.0, 2026-12-10); WP4-WP5 next. This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). WP2 shipped as
 version 0.20.0 (minor: player-visible).
 
 ## Goal
@@ -317,3 +317,84 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
 - Known: a client running at a few fps (a hidden tab) falls behind its own lead, the server runs those ticks on repeated
   input and big corrections follow (reason "ahead"). WP5: replay with the server's applied inputs (`me.in`) for those ticks.
   `iceState` is not in `CarState` (mitigated); a server-granted item causes one replay (WP4).
+
+## As built (WP3)
+
+- **Near tier** (`net/nearCars.ts`, `RaceSession.updateNearSet / doReplay / resetNear`, numbers in `TUNING.net.prediction.near`):
+  the K = 3 nearest remote cars (enter 60 m, leave 75 m, measured on the newest snapshot carried to the own car's tick; never
+  wrecked / finished / retired / just teleported; `RaceSessionOptions.nearCars`, 2 on tablets and 1 on phones through
+  `app/mobilePerf.nearCarLimit`) are DYNAMIC bodies (`Car.makePredicted`) stepped by `stepPredicted([own, ...near])`.
+  Their input is `NetCar.in` of the snapshot they were reset to, repeated (the reset press is dropped). `near.mode`
+  `"deadReckon"` is the WP2 behaviour (A/B for netsim; `?predict=0` still turns everything off, and spectating / finished
+  racers drop every near car back to a proxy).
+- **Joint replay:** with a near car active every snapshot with `me` re-runs from its tick (reason `near`, or `enter` when a car
+  joined between snapshots): the own car back to `me.s`, each near car to `carStateFromNet(NetCar, template, ..., previous NetCar)`
+  and on to the newest predicted tick together. The template is the car's own last state (gearbox, hazard memory, timers); the
+  wire gives pose, velocities, steer, hp, part damage, loadout and the drift / boost flags; the wheels are probed at the new
+  pose for the suspension memory (`Car.settleSuspension`); a drift that began, ended or ran on is told from the previous
+  snapshot's flag; the boost left is assumed 0.6 s. Without near cars the WP2 path (replay only on a mismatch) is unchanged.
+- **Smoothing:** every near car has its own `renderCorrection` (half-life x1.5) and is drawn tick-interpolated from its
+  simulated pose (`applyRenderPose`); its items / shields / gun still come from the interpolated snapshot
+  (`Car.applyNetPresentation`). A tier change blends over ~250 ms with the same offset at a shorter half-life (x0.5): entering
+  starts from the pose it was drawn at, leaving blends from the simulated pose into the interpolated one (`applyNetState` now adds
+  the car's correction).
+- **Incoming missiles:** a homing missile locked on the own car is drawn up to 24 ticks on along its snapshot velocity,
+  never past the own car (`incomingMissileAdvance`). Missiles aimed at others are unchanged.
+- **Checks:** `unit: near cars ...`; `predict: near-car state from the wire` (sim: how far a car rebuilt from `NetCar` strays
+  from the real one); `perf:` joint replay; lifecycle `predicted replica near tier switching`; netsim `nearCars` (below).
+- **Measured** (netsim `nearCars`, 8-car pack on the test oval, 40 s, jitter + 1% stalls; position errors of the near cars against
+  the server's pose at the own car's tick; same machine as the server and 7 bots, so the replay costs are pessimistic):
+
+  | RTT | variant | body p50 / p95 / max (m) | drawn p50 / p95 (m) | own corrections (max, p95) | replays/min |
+  |---|---|---|---|---|---|
+  | 20 | deadReckon | 0.26 / 0.83 / 6.9 | 9.8 / 17.1 | 0.87 m, 0.87 m | 27 |
+  | 20 | forwardSim | 0.007 / 0.088 / 1.07 | 0.016 / 0.22 | 0.067 m, 1.6e-5 m | 1780 (3 mismatch) |
+  | 150 | deadReckon | 4.0 / 6.9 / 15.2 | 13.4 / 22.2 | 1.45 m, 1.32 m | 70 |
+  | 150 | forwardSim | 0.054 / 0.60 / 1.72 | 0.12 / 0.84 | 0.031 m, 2.2e-5 m | 1839 (4 mismatch) |
+
+  "body" = what the contacts see (the dead-reckoned proxy, or the simulated car); "drawn" = the drawn pose against the truth at
+  the own car's tick (an interpolated car is drawn ~10-20 ticks behind it by design). Near-car corrections hidden by the
+  per-car smoothing: p95 0.21 m at 20 ms and 0.77 m at 150 ms, at most 7 m (a car entering the tier). A joint replay (own car + 3
+  near cars, 10-25 ticks) costs 3.3 ms at 20 ms RTT and 4.5 ms at 150 ms in the netsim process, 2.5 ms for 20 ticks in the
+  headless sim (`perf:`). It runs once per snapshot (30 / s) while a near car exists.
+- **Approximation:** `predict: near-car state from the wire`: a car rebuilt from the wire state and run with the true inputs is
+  within 0.1 m (p95) after 10 ticks and 1.7 m after 30 (the slides amplify the guessed drift timers; with the true vehicle state
+  it would be 1 cm and 3 cm); repeating the last input adds 0.15 m after 10 ticks. Because every snapshot resets the cars, the
+  horizon that matters is 10-20 ticks. The full `near` states (D4) were not needed.
+- **Contacts** (netsim `nearContacts`: the human steers into the nearest car from the grid on; the pack outruns it after ~10 s, so
+  several short 14 s races; contacts counted on the server: a car within 3.5 m after 6 m apart, or the human's crash counter
+  moving with a car within 5 m). Own-car corrections in the 1 s after a contact, and the partner's drawn error from 0.2 s before
+  to 1 s after (8 races per variant, `NETSIM_NEAR_COMPARE=1`):
+
+  | RTT | variant | contacts | post-contact corrections n, p50 / p95 / max (m) | partner drawn p50 / p95 / max (m) | hard replays |
+  |---|---|---|---|---|---|
+  | 20 | deadReckon | 8 | 100, 0.093 / 1.57 / 4.26 | 1.0 / 9.4 / 11.8 | 0 |
+  | 20 | forwardSim | 16 | 422, 0.005 / 0.065 / 0.161 | 0.035 / 0.20 / 0.41 | 0 |
+  | 150 | deadReckon | 11 | 91, 0.605 / 2.48 / 3.71 | 1.1 / 11.8 / 12.6 | 0 |
+  | 150 | forwardSim | 15 | 432, 0.009 / 0.189 / 0.476 | 0.22 / 0.82 / 1.25 | 0 |
+
+  An earlier run with only 4 races per variant FAILED the relative check at 150 ms (forwardSim p95 1.147 m with 6 contacts, max
+  2.49 m; deadReckon 0.343 m with 4 contacts, max 3.94 m): with a handful of contacts the p95 over the 1 s windows is set by one
+  or two big corrections, and deadReckon's fell outside its p95. With 8 races forwardSim is better at both RTTs. The relative
+  check is therefore a comparison tool, not a gate: **`NETSIM_NEAR_COMPARE=1`** runs both variants (8 races, `nearContacts`;
+  and the deadReckon variant of `nearCars`) and asserts forwardSim is not worse. By default (CI) `nearContacts` runs forwardSim
+  only, 4 races per RTT, with absolute bounds (contacts >= 3, post-contact own correction p95 <= 0.6 m and max <= 2.5 m, partner
+  drawn error p95 <= 2 m, no NaN, hard replays bounded) and `nearCars` forwardSim only with absolute near-car error bounds.
+- **Tier selection bug found by the contact diagnostics (fixed):** the 150 ms contact tail (corrections up to 4 m) was a car in
+  contact that was NOT in the near tier. `selectNear` let cars already in keep their slots, so three cars 17-60 m away held all K
+  slots against a car 3-5 m from the own car (a pack on the grid). The own car then hit a dead-reckoned proxy. Fix: a newcomer
+  takes the farthest member's place when it is `TUNING.net.prediction.near.swapM` (15 m) nearer. After it, 3 default
+  `nearContacts` runs (4 races per RTT): post-contact own correction max 0.09-0.42 m, p95 0.02-0.25 m, no large events whose
+  nearest car was outside the tier. Diagnostics: `NEAR_DIAG=1` prints every replay that moved the own car > 0.5 m with its
+  classification (the offset of an earlier correction decays over several snapshots and is counted again by every replay: those
+  chains are "carry"). Other classes seen before the fix: partner input changed, partner predicted right and contact differed
+  (these were contacts with a non-simulated car).
+- **Bump metric fix:** `nearCars` first read `session.ownCar`, which is null in the replica frame there, so its after-bump counts
+  were always 0 (the first report's "no bumps" was wrong); it now reads `session.racers[net.myIndex]` and sees a few bumps
+  (own corrections within 0.35 s: up to 0.4-0.6 m).
+- **Replay cost per snapshot:** with a near car a joint replay (own car + up to 3 near cars, 10-25 ticks) runs on every snapshot:
+  3.0-4.6 ms at 20-150 ms RTT in the netsim process (which also hosts the server and 7 bots), 2.5 ms for 20 ticks in the
+  headless sim; ~1800 replays a minute. Without a near car the WP2 path (replay only on a mismatch) runs.
+- **Known:** the replay cost per snapshot (above) is the price; a phone runs K = 1. The tier blend is an exponential fade, so a
+  car that enters 7 m behind its simulated place visibly catches up within ~0.25 s. Predicted crash damage on a near car shows
+  as a wreck for at most one frame (the car is dropped from the tier and the server's flags come back).

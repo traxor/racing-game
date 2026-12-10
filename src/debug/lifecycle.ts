@@ -420,6 +420,8 @@ export async function predictedReplicaLifecycle(
   engine: NullEngine,
   wasmBinary: ArrayBuffer,
   out: LifecycleResult,
+  /** v20 WP3: the near-tier radii flip between "everyone" and "nobody" every 100 frames, so near cars keep changing tier (dynamic <-> kinematic body). */
+  toggleNear = false,
 ): Promise<void> {
   const map = ALL_MAPS.find((m) => m.id === "test-oval") ?? ALL_MAPS[0]!;
   const baseScenes = engine.scenes.length;
@@ -504,7 +506,14 @@ export async function predictedReplicaLifecycle(
   const dt = 1 / 60;
   let frames = 0;
   let nan = false;
+  const N = TUNING.net.prediction.near;
+  const saved = { enterM: N.enterM, leaveM: N.leaveM };
   for (let i = 0; i < 700; i++) {
+    if (toggleNear) {
+      const wide = Math.floor(i / 100) % 2 === 0;
+      N.enterM = wide ? 400 : 0.1;
+      N.leaveM = wide ? 450 : 0.2;
+    }
     step();
     replica.updateReplica(dt);
     frames++;
@@ -514,7 +523,16 @@ export async function predictedReplicaLifecycle(
   if (!replica.ownCarPredicted) problems.push("the own car was not predicted");
   if (nan) problems.push("NaN in the drawn pose");
   const st = replica.predictionStats();
-  if (st.matches < 20) problems.push(`only ${st.matches} matches`);
+  const settled = st.matches + (st.reasons.near ?? 0); // a state that agreed, or re-ran with the near cars
+  if (settled < 20) problems.push(`only ${settled} settled states`);
+  N.enterM = saved.enterM;
+  N.leaveM = saved.leaveM;
+  const near = replica.nearStats();
+  if (toggleNear && (near.enters < 6 || near.leaves < 3))
+    problems.push(`the cars changed tier too rarely (${near.enters} enters, ${near.leaves} leaves)`);
+  if (!toggleNear && near.enters < 1) problems.push("no car entered the near tier");
+  const nearCorr = near.corrections.length ? Math.max(...near.corrections) : 0;
+  if (!(nearCorr < 12)) problems.push(`a near car was corrected by ${nearCorr.toFixed(1)} m`);
   const own = replica.racers[0]!;
   const srv = server.racers[0]!;
   const gap = Math.hypot(own.renderPosition.x - srv.renderPosition.x, own.renderPosition.z - srv.renderPosition.z);
@@ -532,7 +550,7 @@ export async function predictedReplicaLifecycle(
   const ok = problems.length === 0;
   if (!ok) out.ok = false;
   out.lines.push(
-    `${ok ? "PASS" : "FAIL"}  lifecycle predicted replica ${map.id} (${frames} frames, ${st.matches} matches, ${st.replays} replays)${ok ? "" : `: ${problems.slice(0, 6).join(" | ")}`}`,
+    `${ok ? "PASS" : "FAIL"}  lifecycle predicted replica${toggleNear ? " near tier switching" : ""} ${map.id} (${frames} frames, ${st.matches} matches, ${st.replays} replays, near ${near.enters} enters ${near.leaves} leaves)${ok ? "" : `: ${problems.slice(0, 6).join(" | ")}`}`,
   );
 }
 
@@ -544,5 +562,6 @@ export async function checkLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer
   await viewSwapLifecycle(engine, wasmBinary, out);
   await spectatorReplicaLifecycle(engine, wasmBinary, out);
   await predictedReplicaLifecycle(engine, wasmBinary, out);
+  await predictedReplicaLifecycle(engine, wasmBinary, out, true);
   return out;
 }

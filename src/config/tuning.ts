@@ -1570,6 +1570,22 @@ export const TUNING = {
       proxyReachM: 90, // m: remote cars inside this square around the own car are carried to their poses for the predicted steps
       deadReckonS: 0.25, // s: horizon of the remote cars' dead-reckoned collision proxies
       leadMarginBonus: 2, // ticks added to the input lead when predicting (the latency is hidden, late inputs cost corrections)
+      // Near cars (v20 WP3, src/net/nearCars.ts): the nearest remote cars are simulated forward on the own car's timeline.
+      near: {
+        // "forwardSim": dynamic bodies stepped with the own car from the newest snapshot, their last applied input repeated;
+        // "deadReckon": the WP2 behaviour (kinematic proxies at dead-reckoned poses, drawn interpolated). A/B for netsim.
+        mode: "forwardSim" as "forwardSim" | "deadReckon",
+        count: 3, // K nearest remote cars (RaceSessionOptions.nearCars lowers it on phones: app/mobilePerf.ts)
+        enterM: 60, // m: a car closer than this enters the near tier
+        swapM: 15, // m: in a full tier a newcomer this much nearer than the farthest member takes its place
+        leaveM: 75, // m: a near car farther than this leaves it (hysteresis)
+        halfLifeScale: 1.5, // the near cars' render corrections fade this much slower than the own car's
+        tierBlendS: 0.25, // s: the drawn pose blends over this long when a car changes tier
+        tierHalfLifeScale: 0.5, // the render correction of a tier change fades this much faster than the own car's
+        boostAssumedS: 0.6, // s of boost assumed left when a snapshot says the car is boosting (the wire has no timer)
+        missileLeadMaxTicks: 24, // ticks: a missile locked on the own car is drawn at most this far along its path, up to the car
+        maxStateAgeTicks: 90, // a near car is not simulated from a snapshot older than this (a stalled link)
+      },
       // render correction (what the replay moved the car by) fades with wall time
       smoothing: {
         halfLifeS: 0.12,
