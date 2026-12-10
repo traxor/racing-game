@@ -1551,6 +1551,9 @@ export const TUNING = {
       idleS: 20, // no fresh non-neutral input for this long (frozen while wrecked): retired
       noProgressS: 90, // no new checkpoint gate for this long (frozen while wrecked): retired
       graceAfterGoS: 10, // nobody is retired before this race time (slow starters, a late tab)
+      // client only (src/race/idleWarning.ts, the client's own estimate of the server's clocks): the HUD warns this
+      // many seconds before the retirement ("DRIVE OR YOU WILL BE RETIRED IN 7")
+      warnS: 10,
       // what counts as driving (generous: any button counts): a pedal above this, steer beyond this dead zone
       pedalThreshold: 0.05,
       steerDeadZone: 0.15,

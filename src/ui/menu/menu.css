@@ -240,6 +240,17 @@ html[data-form-factor="phone"] .panel--tutdone .big-btn-sub { display: none; }
 html[data-form-factor="phone"] .standings .col-ko { display: none; }
 html[data-form-factor="phone"] .standings .ko-sup { display: inline; margin-left: 0.15em; font-size: 0.7em; color: var(--accent2); }
 
+/* Idle warning over the pause / settings menu (ui/hud/IdleWarningOverlay.ts, online): above the menu (z-index 10) */
+.idle-warning {
+  position: fixed; left: 50%; top: max(0.6em, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 11;
+  pointer-events: none; user-select: none; max-width: 94vw; padding: 0.35em 1em; border-radius: 0.5em; text-align: center;
+  background: rgba(8, 12, 20, 0.85); border: 1px solid rgba(255, 90, 60, 0.7); color: #ff6a4a;
+  font: italic 800 clamp(14px, 2vmin + 6px, 34px) / 1.2 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  box-shadow: 0 0.3em 1.4em rgba(0, 0, 0, 0.5); -webkit-font-smoothing: antialiased;
+}
+.idle-warning[hidden] { display: none; }
+.idle-warning--note { color: #eef3fb; border-color: rgba(255, 255, 255, 0.25); }
+
 /* Tab scoreboard (ui/hud/Scoreboard.ts): a DOM overlay over the race, sharing the results table's classes */
 .scoreboard {
   --ink: #eef3fb; --ink-dim: #93a2b8; --line: rgba(255, 255, 255, 0.1); --accent: #ff5a2b; --accent2: #ffb224; --ok: #5be28b;

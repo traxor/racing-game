@@ -62,8 +62,9 @@ export type DebugReply = Extract<ServerMessage, { type: "debugResult" }>;
 
 export interface NetClientOptions {
   createTransport: (url: string) => Transport;
-  /** Samples this player's input for a tick. Called once per tick that is sent. */
-  inputSource: () => InputState;
+  /** Samples this player's input for input tick `tick` (the server tick it runs on). Called once per tick that is sent
+   *  (ticks skipped by a catch-up jump are never sampled: the server counts them as no input). */
+  inputSource: (tick: number) => InputState;
   /** Wall clock, ms (injectable for tests). */
   now?: () => number;
 }
@@ -557,7 +558,7 @@ export class NetClient implements ReplicaSource {
     if (this.nextInputTick < 0 || target - this.nextInputTick > 30) this.nextInputTick = target;
     let sent = false;
     while (this.nextInputTick <= target) {
-      this.recent.push(toNetInput(this.nextInputTick, this.opts.inputSource()));
+      this.recent.push(toNetInput(this.nextInputTick, this.opts.inputSource(this.nextInputTick)));
       this.nextInputTick++;
       sent = true;
     }

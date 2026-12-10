@@ -20,6 +20,9 @@ import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
 import { gridOrder } from "../race/grid";
 import { RaceSession } from "../race/RaceSession";
+import { TUNING } from "../config/tuning";
+import { IdleEstimate } from "../race/idleWarning";
+import type { RetireReason } from "../race/idleWarning";
 import { roundedStats } from "../race/DamageLedger";
 import { runOnlineScenario } from "../sandbox/OnlineTarget";
 import { scenarioLibrary } from "../sandbox/library";
@@ -1663,11 +1666,28 @@ const idleRetire: ScenarioFn = async (env, c) => {
     spin.startHeldDriving();
     const bot = botIndex(a);
     const w = watchRetired(a);
+    // the client-side idle warning estimate (v19 WP3 step 4) on every human client, fed with what it actually sends and
+    // the snapshots it receives; the first warning each one would have shown (race time, reason)
+    const warnLimits = { ...SHORT_IDLE, warnS: 2 };
+    const warned = new Map<BotClient, { at: number; reason: RetireReason }>();
+    const idleReasons = new Map<BotClient, Set<RetireReason>>();
+    for (const cl of all) cl.idleEstimate = new IdleEstimate(warnLimits, TUNING.race.idle, 1 / TICK_RATE);
     const silence = { at: NaN }; // race time the silence started
     let aliceFinish: number | null = null;
     let aliceSeenMs = NaN;
     let resultMs = NaN;
     const watch = setInterval(() => {
+      for (const cl of all) {
+        const est = cl.idleEstimate;
+        const tick = cl.estTick();
+        if (!est || tick === null || !cl.lastSnap) continue;
+        const wn = est.warning(Math.max(Math.floor(tick), est.lastSentTick));
+        if (!wn) continue;
+        if (!warned.has(cl)) warned.set(cl, { at: cl.lastSnap.clock.raceTime, reason: wn.reason });
+        const set = idleReasons.get(cl) ?? new Set<RetireReason>();
+        set.add(wn.reason);
+        idleReasons.set(cl, set);
+      }
       const snap = a.lastSnap;
       if (snap && aliceFinish === null && (snap.racers[a.myIndex]?.finishTime ?? null) !== null) {
         aliceFinish = snap.racers[a.myIndex]!.finishTime;
@@ -1705,6 +1725,39 @@ const idleRetire: ScenarioFn = async (env, c) => {
         `close ${cl.closeCode}, own row ${own?.name} ${own?.gap}`,
       );
     }
+    // the client estimate against the server's decision (warnS 2 s with these short limits)
+    const wi = (cl: BotClient): string => {
+      const x = warned.get(cl);
+      return x ? `${x.reason}@${fmt(x.at)}` : "none";
+    };
+    c.check(
+      "client estimate: Idler warned idle ~2 s before its retirement, and names the reason",
+      warned.get(idler)?.reason === "idle" &&
+        (warned.get(idler)?.at ?? NaN) > at(idler) - 2.6 &&
+        (warned.get(idler)?.at ?? NaN) < at(idler) - 1.2 &&
+        idler.idleEstimate?.retiredFor === "idle",
+      `warned ${wi(idler)}, retired ${fmt(at(idler))}, estimate ${idler.idleEstimate?.done} ${idler.idleEstimate?.retiredFor}`,
+    );
+    c.check(
+      "client estimate: Silent (sends nothing) warned idle before its retirement, reason idle",
+      warned.get(silent)?.reason === "idle" &&
+        (warned.get(silent)?.at ?? NaN) < at(silent) &&
+        silent.idleEstimate?.retiredFor === "idle",
+      `warned ${wi(silent)}, retired ${fmt(at(silent))}, estimate ${silent.idleEstimate?.retiredFor}`,
+    );
+    c.check(
+      "client estimate: Spinner warned stalled ~2 s before its retirement, reason stalled",
+      warned.get(spin)?.reason === "stalled" &&
+        (warned.get(spin)?.at ?? NaN) > at(spin) - 2.6 &&
+        (warned.get(spin)?.at ?? NaN) < at(spin) - 1.2 &&
+        spin.idleEstimate?.retiredFor === "stalled",
+      `warned ${wi(spin)}, retired ${fmt(at(spin))}, estimate ${spin.idleEstimate?.retiredFor}`,
+    );
+    c.check(
+      "client estimate: Alice (driving) is never warned idle and ends finished",
+      !idleReasons.get(a)?.has("idle") && a.idleEstimate?.done === "finished",
+      `reasons ${[...(idleReasons.get(a) ?? [])].join(",") || "none"}, estimate ${a.idleEstimate?.done}`,
+    );
     const botName = a.raceStart!.racers.find((r) => r.index === bot)?.name;
     const botRow = a.result!.standings.find((x) => x.name === botName);
     c.check("the bot is not DNF in the result", !!botRow && botRow.gap !== "DNF", `gap ${botRow?.gap}`);

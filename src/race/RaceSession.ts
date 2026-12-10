@@ -96,6 +96,8 @@ import { driverName } from "./drivers";
 import { InputQueue } from "./InputQueue";
 import { ActivityTracker, isNeutral } from "./activity";
 import type { Activity, IdleRetireLimits } from "./activity";
+import { IdleEstimate, retiredNote } from "./idleWarning";
+import type { IdleWarnLimits, IdleWarning } from "./idleWarning";
 import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
 import { SimLoop } from "./SimLoop";
@@ -194,6 +196,10 @@ export interface RaceSessionOptions {
    *  `noProgressS`), never before `graceAfterGoS`. Bots are never retired. Sim time only (deterministic). Absent
    *  (offline, sim, tutorial, replica): the race waits for every human. */
   idleRetire?: IdleRetireLimits;
+  /** Online client only (with `replica`; the App passes TUNING.race.idle for a multiplayer race, never for the online
+   *  sandbox, whose server runs without the rule): the idle warning, the client's own estimate of the server's activity
+   *  clocks for the own racer (src/race/idleWarning.ts). Feed it with `noteNetInput`. Absent: no warning. */
+  idleWarn?: IdleWarnLimits;
 }
 
 /** Every racer's input during the countdown: both pedals (the vehicle's hold state). Shared, never mutated. */
@@ -356,6 +362,10 @@ export class RaceSession implements GameContext {
   private readonly spectateBuf: SpectateRacer[] = [];
   /** Replica: each racer's `retired` flag from the last processed snapshot (offline: the slot's own flag). */
   private readonly netRetired: boolean[] = [];
+  /** Online client (RaceSessionOptions.idleWarn): the estimate of the server's activity clocks for the own racer. */
+  private readonly idleEst: IdleEstimate | null;
+  /** The idle warning as of the last `updateIdleWarning` (null: none due). */
+  private idleWarn: IdleWarning | null = null;
   /** Debug override of racer 0's input (any control). */
   private inputOverride: Partial<InputState> | null = null;
   private paused = false;
@@ -503,6 +513,10 @@ export class RaceSession implements GameContext {
     }));
     this.botTimer = opts.botTimer ?? null;
     this.idleRetire = !opts.replica && !opts.tutorial && opts.idleRetire ? { ...opts.idleRetire } : null;
+    this.idleEst =
+      opts.replica && opts.idleWarn
+        ? new IdleEstimate({ ...opts.idleWarn }, TUNING.race.idle, TUNING.sim.fixedDt)
+        : null;
     this.withDummies = opts.replica ? false : (opts.dummies ?? true);
     this.viewRacer = opts.replica ? opts.replica.myIndex : (opts.viewRacer ?? null);
     this.laps = opts.replica?.laps ?? opts.laps ?? opts.map.defaultLaps;
@@ -1724,6 +1738,52 @@ export class RaceSession implements GameContext {
     return this.spectator.active ? this.spectator.candidates : [];
   }
 
+  // ------------------------------------------------------------------ idle warning (v19 WP3 step 4, online client)
+
+  /** Online client: the input this client sampled for input tick `tick` (App's NetClient input source calls it for
+   *  every tick it sends, the pause overlay's neutral input included). A no-op without the idle warning. */
+  noteNetInput(tick: number, input: Readonly<InputState>): void {
+    this.idleEst?.sent(tick, input);
+  }
+
+  /**
+   * Online client, once per frame (frame() calls it; a headless test calls it after advancing): steps the estimate
+   * through the new snapshots and projects it to now (the later of the server's current tick and the newest input tick
+   * sent), so the countdown keeps running from the wall clock while no snapshot or frame arrives.
+   */
+  updateIdleWarning(): void {
+    const est = this.idleEst;
+    const src = this.replica;
+    if (!est || !src || this.disposed) return;
+    est.ingest(src.snapshots(), src.myIndex);
+    const now = Math.max(Math.floor(src.serverTick()), est.lastSentTick);
+    this.idleWarn = this.spectator.active ? null : est.warning(now);
+  }
+
+  /** The idle warning to show now ("DRIVE / PASS A CHECKPOINT OR YOU WILL BE RETIRED IN n"), or null. Online only. */
+  get idleWarning(): IdleWarning | null {
+    return this.idleWarn;
+  }
+
+  /** Online: the server retired the own racer before it finished ("RETIRED: NO INPUT" / "RETIRED: NO PROGRESS", the
+   *  reason from the client's own estimate; plain "RETIRED" without one), else null. */
+  get ownRetiredNote(): string | null {
+    const est = this.idleEst;
+    if (!est || !this.replica) return null;
+    const own = this.replica.myIndex;
+    const car = this.racers[own];
+    if (!car || !this.netRetired[own] || this.raceManager.finishTime(car) !== null) return null;
+    return retiredNote(est.done === "retired" ? est.retiredFor : null);
+  }
+
+  /** Debug / tests: the estimate's state (null without the idle warning). */
+  idleEstimateState(): { idleFor: number; stalledFor: number; done: string | null; retiredFor: string | null } | null {
+    const e = this.idleEst;
+    return e
+      ? { idleFor: e.tracker.idleFor, stalledFor: e.tracker.stalledFor, done: e.done, retiredFor: e.retiredFor }
+      : null;
+  }
+
   /** A racer retired or left: offline its slot's flag, online the last processed snapshot's. */
   racerRetired(racer: number): boolean {
     return this.replica ? !!this.netRetired[racer] : !!this.controls[racer]?.retired;
@@ -2404,7 +2464,10 @@ export class RaceSession implements GameContext {
     const ownRacing =
       own.role === "racer" && clock.phase === "racing" && !rm.finished(own) && !this.racerRetired(ownIdx) && !spect;
     h.stuckHint = ownRacing && !own.wrecked && own.stuckHint;
-    sharedTouchControls()?.setResetVisible(h.stuckHint); // touch: the stuck hint is a RESET button
+    // online: the idle warning (the client's estimate of the server's activity clocks), only while the own car races
+    h.idleWarning = ownRacing ? this.idleWarn : null;
+    // touch: the stuck hint is a RESET button; so is the "pass a checkpoint" warning (a reset is the way out of a wedge)
+    sharedTouchControls()?.setResetVisible(h.stuckHint || (h.idleWarning?.reason === "stalled" && !own.wrecked));
     // touch: the small RESET button under PAUSE is there for the whole running race (not while wrecked / done)
     sharedTouchControls()?.setResetButtonVisible(ownRacing && !own.wrecked);
     h.waterDepth = view.waterDepth;
@@ -2448,12 +2511,20 @@ export class RaceSession implements GameContext {
         b.lap = Math.min(h.lap + 1, this.totalLaps);
         b.totalLaps = this.totalLaps;
         b.stillRacing = this.spectator.candidates.length;
+        b.note = this.ownRetiredNote;
         h.spectate = b;
       }
     }
     return h;
   }
-  private readonly spectateBanner: SpectateBanner = { name: "", position: 0, lap: 0, totalLaps: 0, stillRacing: 0 };
+  private readonly spectateBanner: SpectateBanner = {
+    name: "",
+    position: 0,
+    lap: 0,
+    totalLaps: 0,
+    stillRacing: 0,
+    note: null,
+  };
 
   /**
    * The nearest homing projectile aimed at `view` within TUNING.hud.incomingMissileM, as the side it comes from (offline:
@@ -2992,8 +3063,10 @@ export class RaceSession implements GameContext {
   /** Called by the App's render loop: sim ticks (unless paused), visuals, render. */
   frame(dt: number): void {
     if (this.disposed) return;
-    if (this.replica) this.updateReplica(dt);
-    else if (this.paused) this.sim.reset();
+    if (this.replica) {
+      this.updateReplica(dt);
+      this.updateIdleWarning();
+    } else if (this.paused) this.sim.reset();
     else if (this.tut) {
       const scale = this.tutorialFrame(dt);
       if (scale > 0) this.sim.update(dt * scale);

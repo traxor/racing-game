@@ -107,6 +107,8 @@ export interface RaceFlowState {
   wrongWay: boolean;
   missedCheckpoint: boolean;
   stuckHint: boolean;
+  /** Online: the idle warning is up (v19; absent = no). */
+  idleWarning?: { reason: string } | null;
   incoming: { side: string; distance: number } | null;
   health: number;
 }
@@ -297,6 +299,7 @@ export class RaceAudio {
   private prevWrongWay = false;
   private prevMissed = false;
   private prevStuck = false;
+  private prevIdleWarn = false;
   private lastPlaceT = -10;
   private finalLapSent = false;
   private intensityT = 0;
@@ -1125,6 +1128,10 @@ export class RaceAudio {
     if (f.wrongWay && !this.prevWrongWay) sfx.play("wrongWay");
     if (f.missedCheckpoint && !this.prevMissed) sfx.play("missedGate");
     if (f.stuckHint && !this.prevStuck) sfx.play("stuckPing");
+    // the idle warning: one warning cue when it appears (the count ticks silently)
+    const idleWarn = !!f.idleWarning;
+    if (idleWarn && !this.prevIdleWarn) sfx.play("missedGate");
+    this.prevIdleWarn = idleWarn;
     this.prevWrongWay = f.wrongWay;
     this.prevMissed = f.missedCheckpoint;
     this.prevStuck = f.stuckHint;

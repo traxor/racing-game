@@ -18,6 +18,9 @@ import { Input } from "../input/Input";
 import { UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
 import type { PadInput } from "../input/bindings";
 import { Scoreboard } from "../ui/hud/Scoreboard";
+import { TUNING } from "../config/tuning";
+import { IdleWarningOverlay } from "../ui/hud/IdleWarningOverlay";
+import { idleWarningText } from "../race/idleWarning";
 import { NetClient } from "../net/NetClient";
 import type { NetStats } from "../net/NetClient";
 import { LagTransport, WebSocketTransport } from "../net/Transport";
@@ -283,6 +286,8 @@ export class App {
   };
   /** The Tab scoreboard (DOM overlay, built on first use): hold Tab / pad View, or the touch list button. */
   private readonly scoreboard = new Scoreboard(() => this._session?.scoreboardRows() ?? null);
+  /** Online: the idle warning (or the retired note) over the pause / settings menu; the race view has the HUD banner. */
+  private readonly idleOverlay = new IdleWarningOverlay();
   private prevPadScoreboard = false;
   private prevPadSpecNext = false;
   private prevPadSpecPrev = false;
@@ -555,6 +560,23 @@ export class App {
     sharedTouchControls()?.setScoreboardOn(this.scoreboard.isOpen);
     this.scoreboard.update(performance.now());
     this.syncTutorialOverlay();
+    this.syncIdleOverlay();
+  }
+
+  /** Online: while the pause / settings menu is open the race runs on (the client sends neutral input, so the server's
+   *  idle clock counts): the idle warning shows over the menu, then the retired note once the server retired the player. */
+  private syncIdleOverlay(): void {
+    const session = this._session;
+    if (this._state.kind !== "paused" || !session) {
+      this.idleOverlay.set(null);
+      return;
+    }
+    const w = session.idleWarning;
+    if (w) this.idleOverlay.set(idleWarningText(w));
+    else {
+      const note = session.ownRetiredNote;
+      this.idleOverlay.set(note ? `${note}${session.spectating ? "  ·  NOW SPECTATING" : ""}` : null, false);
+    }
   }
 
   /** The tutorial overlay lives with a tutorial race's session: built once the race is up, driven every frame from the
@@ -1063,7 +1085,14 @@ export class App {
       }
       return lag && (lag.lagMs > 0 || lag.jitterMs > 0 || lag.lossPercent > 0) ? new LagTransport(ws, lag) : ws;
     };
-    const net = new NetClient({ createTransport, inputSource: () => this.netInputNow() });
+    const net = new NetClient({
+      createTransport,
+      inputSource: (tick) => {
+        const input = this.netInputNow();
+        this._session?.noteNetInput(tick, input); // the idle warning's estimate: exactly what is sent, per tick
+        return input;
+      },
+    });
     this._net = net;
     this.netUnsubs = [
       net.on("lobby", (lobby) => this.onNetLobby(net, lobby)),
@@ -1228,6 +1257,9 @@ export class App {
         assets,
         replica: net,
         audio: this.audio ?? undefined,
+        // the idle warning: only where the server runs the activity rule (a multiplayer race; the online sandbox
+        // turns the rule off)
+        ...(sb ? {} : { idleWarn: TUNING.race.idle }),
       });
     } catch (e) {
       if (token === this.raceToken && this._net === net) this.handleDisconnect("Could not load the race.");

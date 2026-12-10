@@ -17,6 +17,8 @@ import { Image } from "@babylonjs/gui/2D/controls/image";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
+import { idleWarningText } from "../../race/idleWarning";
+import type { IdleWarning } from "../../race/idleWarning";
 import { formatTime } from "../menu/menuLogic";
 import { DamageDiagram } from "./DamageDiagram";
 import { ButtonPrompt, measureText } from "./ButtonPrompt";
@@ -118,6 +120,9 @@ export interface HudState {
   spectating?: boolean;
   /** The spectate banner, while a car other than the own one is watched; null / absent hides it. */
   spectate?: SpectateBanner | null;
+  /** Online (v19): the idle warning, the client's estimate of the server retiring the own racer ("DRIVE OR YOU WILL BE
+   *  RETIRED IN 7"; stalled also shows the reset prompt row). Null / absent hides it. */
+  idleWarning?: IdleWarning | null;
 }
 
 /** "SPECTATING <name> · P3 · LAP 2/3", the next / previous prompts and "N STILL RACING". */
@@ -129,6 +134,8 @@ export interface SpectateBanner {
   totalLaps: number;
   /** Cars still racing other than the own one. */
   stillRacing: number;
+  /** Why the own racer is spectating when the server retired it ("RETIRED: NO INPUT"); null / absent: no note. */
+  note?: string | null;
 }
 
 /** Static data for the minimap, given once at construction. Markers are read live every update. */
@@ -218,6 +225,16 @@ const SPEC_W = 900;
 const SPEC_W_TOUCH = 640;
 const SPEC_TOP = 232;
 const SPEC_TOP_TOUCH = 380;
+/** Idle warning (online): desktop just above the stuck hint at the bottom centre (clear of the MISSILE warning above
+ *  it); touch where the spectate banner would be (the two never show together: the warning is only for a racing own
+ *  car), above the thumb zones. Font size and the widest the line may get (it shrinks to fit). */
+const IDLE_BOTTOM = 178;
+const IDLE_H = 56;
+const IDLE_FONT = 38;
+const IDLE_MAX_W = 1500;
+const IDLE_H_TOUCH = 68;
+const IDLE_FONT_TOUCH = 48;
+const IDLE_MAX_W_TOUCH = 1300;
 
 /** The "CHECKPOINT +split" flash stays up this long (sim seconds). */
 const CP_FLASH_SECONDS = 2;
@@ -346,6 +363,10 @@ export class Hud {
     nextText: TextBlock;
   };
   private spectatingShown = false;
+  /** The idle warning banner (online) and the text it shows ("" = hidden / re-lay). */
+  private readonly idleBox: Rectangle;
+  private readonly idleText: TextBlock;
+  private lastIdleText = "";
   private specW = SPEC_W;
   private lastSpecTitle = "";
   private lastSpecSub = "";
@@ -1014,6 +1035,26 @@ export class Hud {
     this.stuckBox.addControl(stuckPost);
     this.stuckParts = { pre: stuckPre, prompt: stuckPrompt, post: stuckPost, box: this.stuckBox };
 
+    // idle warning (online, v19): "DRIVE OR YOU WILL BE RETIRED IN 7" on a dark plate (also readable on snow); placed by
+    // setLayout, sized to the text by updateIdleWarning
+    this.idleBox = box(IDLE_MAX_W, IDLE_H, PANEL_BG);
+    this.idleBox.cornerRadius = 12;
+    this.idleBox.horizontalAlignment = C;
+    this.idleBox.verticalAlignment = BOT;
+    this.idleBox.top = `${-IDLE_BOTTOM}px`;
+    this.idleBox.isVisible = false;
+    adt.addControl(this.idleBox);
+    this.idleText = text("", IDLE_FONT, {
+      h: C,
+      v: Control.VERTICAL_ALIGNMENT_CENTER,
+      italic: true,
+      weight: "800",
+      color: "#ff6a4a",
+      width: "100%",
+      height: "100%",
+    });
+    this.idleBox.addControl(this.idleText);
+
     // spectator banner (top centre, where the checkpoint split and the missed-gate / wrong-way warnings would be: the
     // session clears those while spectating): "SPECTATING <name> · P3 · LAP 2/3", PREV / NEXT prompts, "N STILL RACING"
     const specBox = box(SPEC_W, 104, PANEL_BG);
@@ -1212,9 +1253,33 @@ export class Hud {
     this.spec.title.width = `${this.specW}px`;
     this.spec.box.top = `${touch ? SPEC_TOP_TOUCH + this.safe.top : SPEC_TOP}px`;
     this.lastSpecTitle = "";
+    this.lastSpecSub = "";
     this.lastSpecCtx = "";
     if (touch) this.stuckBox.isVisible = false;
     else this.lastStuckKey = "";
+    this.idleBox.verticalAlignment = touch ? Control.VERTICAL_ALIGNMENT_TOP : Control.VERTICAL_ALIGNMENT_BOTTOM;
+    this.idleBox.top = `${touch ? SPEC_TOP_TOUCH + this.safe.top : -IDLE_BOTTOM}px`;
+    this.idleBox.height = `${touch ? IDLE_H_TOUCH : IDLE_H}px`;
+    this.lastIdleText = ""; // re-measure for the layout's font size
+  }
+
+  /** The idle warning banner: shown while `s.idleWarning` is set; the text (and the plate's width) change only when the
+   *  count or the reason does, once a second. */
+  private updateIdleWarning(s: HudState): void {
+    const w = s.idleWarning ?? null;
+    if ((w !== null) !== this.idleBox.isVisible) this.idleBox.isVisible = w !== null;
+    if (!w) return;
+    const line = idleWarningText(w);
+    if (line === this.lastIdleText) return;
+    this.lastIdleText = line;
+    const touch = this.layoutMode === "touch";
+    const size = touch ? IDLE_FONT_TOUCH : IDLE_FONT;
+    const maxW = touch ? IDLE_MAX_W_TOUCH : IDLE_MAX_W;
+    const tw = measureText(line, `italic 800 ${size}px ${FONT}`);
+    const fit = Math.max(24, Math.min(size, Math.floor((size * (maxW - 48)) / Math.max(1, tw))));
+    this.idleText.fontSize = fit;
+    this.idleText.text = line;
+    this.idleBox.width = `${Math.min(maxW, Math.ceil((tw * fit) / size) + 48)}px`;
   }
 
   /** The item panel and the AIM BACK strip show in the desktop layout while not spectating; when they come back they
@@ -1244,10 +1309,15 @@ export class Hud {
       const w = measureText(title, `italic 800 40px ${FONT}`);
       sp.title.fontSize = Math.max(24, Math.min(40, Math.floor((40 * (this.specW - 48)) / Math.max(1, w))));
     }
-    const sub = `${b.stillRacing} STILL RACING`;
+    const sub = b.note ? `${b.note}  ·  ${b.stillRacing} STILL RACING` : `${b.stillRacing} STILL RACING`;
     if (sub !== this.lastSpecSub) {
       this.lastSpecSub = sub;
       sp.sub.text = sub;
+      // the note widens the line: it may use the middle of the banner between the PREV / NEXT prompts, shrinking to fit
+      const room = this.layoutMode === "desktop" ? this.specW - 340 : this.specW - 40;
+      const w = measureText(sub, `700 26px ${FONT}`);
+      sp.sub.width = `${room}px`;
+      sp.sub.fontSize = Math.max(16, Math.min(26, Math.floor((26 * (room - 8)) / Math.max(1, w))));
     }
     const ctx = `${s.inputDevice}|${s.padStyle}|${this.layoutMode}`;
     if (ctx === this.lastSpecCtx) return;
@@ -1353,6 +1423,7 @@ export class Hud {
     }
     if (this.layoutMode === "desktop" && !spectating) this.updateItems(s);
     this.updateSpectate(s);
+    this.updateIdleWarning(s);
 
     // lap: show the lap being driven (completed + 1), clamped
     const lapStr = `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;
@@ -1665,7 +1736,9 @@ export class Hud {
       }
     }
 
-    const stuckShown = s.stuckHint && !s.wrecked && this.layoutMode === "desktop";
+    // the stuck hint, also under the "pass a checkpoint" warning (a reset is the way out of a wedge)
+    const stuckShown =
+      (s.stuckHint || s.idleWarning?.reason === "stalled") && !s.wrecked && this.layoutMode === "desktop";
     if (stuckShown !== this.stuckBox.isVisible) this.stuckBox.isVisible = stuckShown;
     if (stuckShown) this.layoutStuck(s);
 

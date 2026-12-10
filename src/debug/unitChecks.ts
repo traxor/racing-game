@@ -84,6 +84,7 @@ import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
 import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
+import { idleWarningSuites } from "./unitChecksIdleWarning";
 import { spectateSuites } from "./unitChecksSpectate";
 import { UnitRecorder } from "./unitRecorder";
 
@@ -977,6 +978,7 @@ export function unitSuites(): UnitSuite[] {
     ...serverSuites(),
     ...lobbySuites(),
     ...activitySuites(),
+    ...idleWarningSuites(),
     ...scoreboardSuites(),
     ...spectateSuites(),
     ...tutorialSuites(),
