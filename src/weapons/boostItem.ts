@@ -29,5 +29,6 @@ export function burnBoost(owner: Car, item: MountedItem, dt: number): boolean {
 /** The button went up: the boost does not run on for the whole fade, only for `holdTail` (a pad boost is left alone). */
 export function releaseBoost(owner: Car): void {
   const v = owner.vehicle;
-  if (v.boostTimeLeft <= plateauS(owner) + 1e-6) v.boostTimeLeft = Math.min(v.boostTimeLeft, TUNING.weapons.boost.holdTail);
+  if (v.boostTimeLeft <= plateauS(owner) + 1e-6)
+    v.boostTimeLeft = Math.min(v.boostTimeLeft, TUNING.weapons.boost.holdTail);
 }

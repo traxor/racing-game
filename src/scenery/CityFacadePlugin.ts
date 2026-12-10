@@ -432,7 +432,11 @@ export class CityFacadePlugin extends MaterialPluginBase {
     this._enable(true);
   }
 
-  setTextures(t: FacadeTextures, id: BaseTexture, raster: { originX: number; originZ: number; width: number; height: number; texel: number }): void {
+  setTextures(
+    t: FacadeTextures,
+    id: BaseTexture,
+    raster: { originX: number; originZ: number; width: number; height: number; texel: number },
+  ): void {
     this.textures = t;
     this.idTexture = id;
     this.frame[0] = raster.originX;
@@ -467,7 +471,9 @@ export class CityFacadePlugin extends MaterialPluginBase {
 
   private all(): BaseTexture[] {
     const t = this.textures;
-    return t && this.idTexture ? [t.diffuse, t.normal, t.arm, this.idTexture, ...(this.hub ? [this.hub.texture] : [])] : [];
+    return t && this.idTexture
+      ? [t.diffuse, t.normal, t.arm, this.idTexture, ...(this.hub ? [this.hub.texture] : [])]
+      : [];
   }
 
   override isReadyForSubMesh(): boolean {
@@ -512,7 +518,13 @@ export class CityFacadePlugin extends MaterialPluginBase {
     }
     uniformBuffer.updateFloat4("fcA", this.frame[0]!, this.frame[1]!, this.frame[2]!, this.frame[3]!);
     uniformBuffer.updateFloat4("fcB", this.night, this.step, this.options.stockholm ? 1 : 0, 0);
-    uniformBuffer.updateFloat4("fcC", this.options.tile, this.options.tint, this.options.palette ? 1 : 0, this.options.meanLum ?? 0.25);
+    uniformBuffer.updateFloat4(
+      "fcC",
+      this.options.tile,
+      this.options.tint,
+      this.options.palette ? 1 : 0,
+      this.options.meanLum ?? 0.25,
+    );
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [pointName: string]: string } | null {

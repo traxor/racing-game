@@ -255,8 +255,10 @@ function raceStartChecks(r: UnitRecorder): void {
     ],
     Array(10).fill(null),
   );
-  const r0 = rows([{ ...good.racers[0], carClass: "tank", color: [9, -1, "x"], name: { a: 1 }, bot: "godlike" }, good.racers[1]])!
-    .racers[0]!;
+  const r0 = rows([
+    { ...good.racers[0], carClass: "tank", color: [9, -1, "x"], name: { a: 1 }, bot: "godlike" },
+    good.racers[1],
+  ])!.racers[0]!;
   r.eq(
     "a racer's bad class / colour / name / bot fall back (never trusted)",
     [r0.carClass, r0.color, r0.name, "bot" in r0],
@@ -275,7 +277,13 @@ function raceStartChecks(r: UnitRecorder): void {
   const top = (over: object): RaceStartInfo => sanitizeRaceStart({ ...good, ...over })!;
   r.eq(
     "bad map / laps / tick / seed fall back",
-    [top({ mapId: 5 }).mapId, top({ laps: 0 }).laps, top({ laps: "2" }).laps, top({ startTick: "x" }).startTick, top({ gridSeed: NaN }).gridSeed],
+    [
+      top({ mapId: 5 }).mapId,
+      top({ laps: 0 }).laps,
+      top({ laps: "2" }).laps,
+      top({ startTick: "x" }).startTick,
+      top({ gridSeed: NaN }).gridSeed,
+    ],
     ["", 1, 1, 0, 0],
   );
   // the lobby row of a spectator

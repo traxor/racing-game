@@ -38,7 +38,15 @@ export class NightLightHub {
   private owned: RawTexture | null = null;
 
   constructor(scene: Scene) {
-    this.placeholder = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene, false, false, Texture.NEAREST_SAMPLINGMODE);
+    this.placeholder = RawTexture.CreateRGBATexture(
+      new Uint8Array(4),
+      1,
+      1,
+      scene,
+      false,
+      false,
+      Texture.NEAREST_SAMPLINGMODE,
+    );
     this.placeholder.name = "nightLightPlaceholder";
     this.texture = this.placeholder;
   }
@@ -54,7 +62,15 @@ export class NightLightHub {
   /** Installs a baked map (the hub takes ownership of the texture it creates). */
   setMap(m: Pick<LampLightMap, "data" | "width" | "height" | "originX" | "originZ" | "texel">, scene: Scene): void {
     this.clear();
-    const t = RawTexture.CreateRGBATexture(m.data, m.width, m.height, scene, false, false, Texture.BILINEAR_SAMPLINGMODE);
+    const t = RawTexture.CreateRGBATexture(
+      m.data,
+      m.width,
+      m.height,
+      scene,
+      false,
+      false,
+      Texture.BILINEAR_SAMPLINGMODE,
+    );
     t.wrapU = Texture.CLAMP_ADDRESSMODE;
     t.wrapV = Texture.CLAMP_ADDRESSMODE;
     t.name = "nightLampLightMap";

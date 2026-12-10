@@ -205,7 +205,13 @@ export class Minimap extends Rectangle {
   }
 
   /** Builds the static geometry through `map` (world x, z -> layer point). */
-  private buildGeom(map: (x: number, z: number) => Pt, inner: number, outer: number, u: number, withBoundary: boolean): Geom {
+  private buildGeom(
+    map: (x: number, z: number) => Pt,
+    inner: number,
+    outer: number,
+    u: number,
+    withBoundary: boolean,
+  ): Geom {
     const opts = this.opts;
     const wp = opts.waypoints;
     const n = wp.length;
@@ -348,7 +354,9 @@ export class Minimap extends Rectangle {
       const wz = car.position.z;
       const moved = Math.hypot(wx - this.carWx[i]!, wz - this.carWz[i]!) >= epsM;
       // the player arrow also redraws when it turns by about half a pixel at arrow radius (the radar rotates: finer)
-      const turned = (i === this.arrowIdx || (rot && i === this.focusIdx)) && Math.abs(car.heading - this.carHeading[i]!) >= (rot ? 0.008 : 0.04);
+      const turned =
+        (i === this.arrowIdx || (rot && i === this.focusIdx)) &&
+        Math.abs(car.heading - this.carHeading[i]!) >= (rot ? 0.008 : 0.04);
       if (moved) {
         this.carWx[i] = wx;
         this.carWz[i] = wz;
@@ -523,7 +531,13 @@ export class Minimap extends Rectangle {
     c.rotate(-h);
     c.translate(-this.focusX * kR, this.focusZ * kR);
     c.imageSmoothingEnabled = true;
-    c.drawImage(layer, this.wMinX * kR, -this.wMaxZ * kR, (layer.width / this.tpm) * kR, (layer.height / this.tpm) * kR);
+    c.drawImage(
+      layer,
+      this.wMinX * kR,
+      -this.wMaxZ * kR,
+      (layer.width / this.tpm) * kR,
+      (layer.height / this.tpm) * kR,
+    );
     c.restore();
 
     c.lineJoin = "round";
@@ -653,7 +667,15 @@ export class Minimap extends Rectangle {
   }
 
   /** A chevron of "radius" r at (x, y), pointing along `angle` (radians, canvas: 0 = right). */
-  private chevron(c: CanvasRenderingContext2D, x: number, y: number, angle: number, r: number, fill: string, outline: number): void {
+  private chevron(
+    c: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    r: number,
+    fill: string,
+    outline: number,
+  ): void {
     c.save();
     c.translate(x, y);
     c.rotate(angle);

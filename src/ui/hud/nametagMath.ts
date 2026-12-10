@@ -111,7 +111,15 @@ export interface Projected {
  * World point -> viewport units (origin top-left, y down) with a Babylon row-vector matrix `m` (16 numbers: view *
  * projection). `behind` is set when the clip-space w is not positive.
  */
-export function projectAnchor(x: number, y: number, z: number, m: ArrayLike<number>, width: number, height: number, out: Projected): Projected {
+export function projectAnchor(
+  x: number,
+  y: number,
+  z: number,
+  m: ArrayLike<number>,
+  width: number,
+  height: number,
+  out: Projected,
+): Projected {
   const w = x * m[3]! + y * m[7]! + z * m[11]! + m[15]!;
   if (w <= 1e-6) {
     out.behind = true;

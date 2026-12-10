@@ -1,7 +1,15 @@
 // Unit suites: the nametag maths (selection, fades, scale, projection). Pure logic.
 import { projectAnchor, segmentHitsBox, selectTags, stepFade, tagAlpha, tagScale } from "../ui/hud/nametagMath";
 import type { Projected } from "../ui/hud/nametagMath";
-import { DamageNumberPool, edgeClamp, jitterOf, numberText, projectSigned, shieldText, tierOf } from "../ui/hud/damageNumberModel";
+import {
+  DamageNumberPool,
+  edgeClamp,
+  jitterOf,
+  numberText,
+  projectSigned,
+  shieldText,
+  tierOf,
+} from "../ui/hud/damageNumberModel";
 import type { DamageSpawn } from "../ui/hud/damageNumberModel";
 import { DEFAULT_SETTINGS } from "../app/AppState";
 import { parseSettings, sanitizeDamageNumbers } from "../app/Settings";
@@ -15,7 +23,11 @@ const at = (d: number) => ({ x: d, y: 0, z: 0 });
 function selectChecks(r: UnitRecorder): void {
   const out: number[] = [];
   const cars = [at(50), at(10), at(30), at(5), at(90), at(20), at(40), at(60)];
-  r.eq("nearest first, view car skipped, range applied, capped", [...selectTags(cars, 3, CAM, 6, 70, out)], [1, 5, 2, 6, 0, 7]);
+  r.eq(
+    "nearest first, view car skipped, range applied, capped",
+    [...selectTags(cars, 3, CAM, 6, 70, out)],
+    [1, 5, 2, 6, 0, 7],
+  );
   r.eq("cap of 3 keeps the nearest", [...selectTags(cars, -1, CAM, 3, 70, out)], [3, 1, 5]);
   r.eq("out is cleared between calls", [...selectTags(cars, -1, CAM, 2, 70, out)], [3, 1]);
   r.eq("beyond the range gets nothing", [...selectTags([at(71), at(200)], -1, CAM, 6, 70, out)], []);
@@ -24,7 +36,11 @@ function selectChecks(r: UnitRecorder): void {
   r.eq("eligible filter", [...selectTags(cars, -1, CAM, 6, 70, out, (i) => i % 2 === 0)], [2, 6, 0]);
   r.eq("zero cap", [...selectTags(cars, -1, CAM, 0, 70, out)], []);
   // a full list is replaced by a nearer car
-  r.eq("a nearer car displaces the farthest", [...selectTags([at(60), at(61), at(62), at(10)], -1, CAM, 3, 70, out)], [3, 0, 1]);
+  r.eq(
+    "a nearer car displaces the farthest",
+    [...selectTags([at(60), at(61), at(62), at(10)], -1, CAM, 3, 70, out)],
+    [3, 0, 1],
+  );
   // 3-D distance, not horizontal
   r.eq("height counts", [...selectTags([{ x: 0, y: 80, z: 0 }], -1, CAM, 6, 70, out)], []);
 }
@@ -38,7 +54,11 @@ function fadeChecks(r: UnitRecorder): void {
   r.near("far alpha at range - fade", tagAlpha(55, C, 1, false), 0.3, 1e-9);
   r.near("half way between nearM and range - fade", tagAlpha(31.5, C, 1, false), 0.65, 1e-9);
   const ramp = [10, 20, 30, 40, 50, 54].map((d) => tagAlpha(d, C, 1, false));
-  r.eq("more transparent the further away", ramp.every((a, i) => i === 0 || a < ramp[i - 1]!), true);
+  r.eq(
+    "more transparent the further away",
+    ramp.every((a, i) => i === 0 || a < ramp[i - 1]!),
+    true,
+  );
   r.near("half way through the edge fade", tagAlpha(62.5, C, 1, false), 0.15, 1e-9);
   r.eq("zero at the range", tagAlpha(70, C, 1, false), 0);
   r.eq("zero beyond", tagAlpha(90, C, 1, false), 0);
@@ -101,7 +121,11 @@ function boxChecks(r: UnitRecorder): void {
   const q = { ...b, heading: Math.PI / 2 };
   r.ok("rotated: long axis along x is hit at x = 8", segmentHitsBox(P(8, 2, -30), P(8, 2, 30), q));
   r.ok("rotated: narrow across z, past it at z = 8", !segmentHitsBox(P(-30, 2, 8), P(30, 2, 8), q));
-  r.ok("no halfAlong = square footprint", segmentHitsBox(P(0, 2, -9), P(0, 2, 9), { x: 0, y: 0, z: 0, radius: 5, height: 5 }) && !segmentHitsBox(P(6, 2, -9), P(6, 2, 9), { x: 0, y: 0, z: 0, radius: 5, height: 5 }));
+  r.ok(
+    "no halfAlong = square footprint",
+    segmentHitsBox(P(0, 2, -9), P(0, 2, 9), { x: 0, y: 0, z: 0, radius: 5, height: 5 }) &&
+      !segmentHitsBox(P(6, 2, -9), P(6, 2, 9), { x: 0, y: 0, z: 0, radius: 5, height: 5 }),
+  );
 }
 
 function settingChecks(r: UnitRecorder): void {
@@ -116,10 +140,35 @@ function settingChecks(r: UnitRecorder): void {
 // ---------------------------------------------------------------- damage numbers
 
 const D = TUNING.hud.damageNumbers;
-const hit = (o: Partial<DamageSpawn> = {}): DamageSpawn => ({ side: "dealt", target: 1, lost: 20, absorbed: 0, kind: "missile", wrecked: false, ...o });
+const hit = (o: Partial<DamageSpawn> = {}): DamageSpawn => ({
+  side: "dealt",
+  target: 1,
+  lost: 20,
+  absorbed: 0,
+  kind: "missile",
+  wrecked: false,
+  ...o,
+});
 
 function dmgLifeChecks(r: UnitRecorder): void {
-  r.eq("defaults", [D.lifeS, D.riseM, D.popScale, D.popS, D.fadeS, D.mergeWindowS, D.bigAt, D.smallBelow, D.minShowHp, D.pool, D.maxDistM, D.takenOffsetPx], [0.9, 1.2, 1.4, 0.12, 0.3, 0.3, 30, 10, 0.5, 20, 200, -40]);
+  r.eq(
+    "defaults",
+    [
+      D.lifeS,
+      D.riseM,
+      D.popScale,
+      D.popS,
+      D.fadeS,
+      D.mergeWindowS,
+      D.bigAt,
+      D.smallBelow,
+      D.minShowHp,
+      D.pool,
+      D.maxDistM,
+      D.takenOffsetPx,
+    ],
+    [0.9, 1.2, 1.4, 0.12, 0.3, 0.3, 30, 10, 0.5, 20, 200, -40],
+  );
   const pool = new DamageNumberPool(4);
   const e = pool.spawn(hit())!;
   r.ok("a hit spawns a live number", e.active && pool.liveCount === 1);
@@ -137,12 +186,27 @@ function dmgLifeChecks(r: UnitRecorder): void {
   r.ok("expired after lifeS", live.length === 0 && !e.active);
   const e2 = pool.spawn(hit({ lost: 5 }));
   r.ok("a slot is reused after expiry", e2 !== null && e2.slot === e.slot && e2.active);
-  r.eq("numbers are rounded, minus-prefixed", [numberText({ tier: "normal", lost: 11.6 }), numberText({ tier: "normal", lost: 0.5 })], ["-12", "-1"]);
+  r.eq(
+    "numbers are rounded, minus-prefixed",
+    [numberText({ tier: "normal", lost: 11.6 }), numberText({ tier: "normal", lost: 0.5 })],
+    ["-12", "-1"],
+  );
   r.eq("wreck text", numberText({ tier: "wreck", lost: 42 }), "-42  WRECKED");
   r.eq("blocked text", numberText({ tier: "blocked", lost: 0 }), "BLOCKED");
-  r.eq("shield text", [shieldText({ tier: "normal", absorbed: 25 }), shieldText({ tier: "blocked", absorbed: 25 }), shieldText({ tier: "normal", absorbed: 0 })], ["⛨25", "", ""]);
+  r.eq(
+    "shield text",
+    [
+      shieldText({ tier: "normal", absorbed: 25 }),
+      shieldText({ tier: "blocked", absorbed: 25 }),
+      shieldText({ tier: "normal", absorbed: 0 }),
+    ],
+    ["⛨25", "", ""],
+  );
   const j = [0, 1, 2, 3, 4, 5].map(jitterOf);
-  r.ok("jitter is in range, varied and repeatable", j.every((v) => v >= -1 && v < 1) && new Set(j).size === 6 && jitterOf(7) === jitterOf(7));
+  r.ok(
+    "jitter is in range, varied and repeatable",
+    j.every((v) => v >= -1 && v < 1) && new Set(j).size === 6 && jitterOf(7) === jitterOf(7),
+  );
 }
 
 function dmgPoolChecks(r: UnitRecorder): void {
@@ -184,7 +248,10 @@ function dmgMergeChecks(r: UnitRecorder): void {
   pool.step(0.1);
   r.ok("another target does not merge", pool.spawn(gun({ target: 2 }))!.target === 2 && pool.liveCount === 3);
   r.ok("the other side does not merge", pool.spawn(gun({ side: "taken" }))!.side === "taken" && pool.liveCount === 4);
-  r.ok("another kind does not merge", pool.spawn(hit({ kind: "rocket", lost: 6 }))!.kind === "rocket" && pool.liveCount === 5);
+  r.ok(
+    "another kind does not merge",
+    pool.spawn(hit({ kind: "rocket", lost: 6 }))!.kind === "rocket" && pool.liveCount === 5,
+  );
   const m1 = pool.spawn(hit({ kind: "missile", target: 4 }))!;
   const m2 = pool.spawn(hit({ kind: "missile", target: 4 }))!;
   r.ok("missiles never merge", m1 !== m2);
@@ -208,7 +275,10 @@ function dmgMergeChecks(r: UnitRecorder): void {
   const c2 = p4.spawn(hit({ kind: "crash", side: "taken", target: 0, lost: 9 }))!;
   r.ok("crash ticks inside the crash window merge", c1 === c2 && c2.lost === 17);
   p4.step(TUNING.damage.crash.windowS + 0.05);
-  r.ok("and a later crash is a new number", p4.spawn(hit({ kind: "crash", side: "taken", target: 0, lost: 9 }))!.lost === 9);
+  r.ok(
+    "and a later crash is a new number",
+    p4.spawn(hit({ kind: "crash", side: "taken", target: 0, lost: 9 }))!.lost === 9,
+  );
 }
 
 function dmgWaterChecks(r: UnitRecorder): void {
@@ -225,7 +295,7 @@ function dmgWaterChecks(r: UnitRecorder): void {
   r.ok("a gap above 0.2 s ends it", next !== first && next.lost === 2);
   // small ticks add up until they show
   const p2 = new DamageNumberPool(4);
-  const out: (boolean)[] = [];
+  const out: boolean[] = [];
   for (let i = 0; i < 4; i++) {
     out.push(p2.spawn(w({ lost: 0.2 })) !== null);
     p2.step(0.1);
@@ -234,17 +304,23 @@ function dmgWaterChecks(r: UnitRecorder): void {
   r.near("the shown number carries the accumulated loss", p2.entries.find((x) => x.active)!.lost, 0.8, 1e-9);
   const p3 = new DamageNumberPool(4);
   r.ok("a lone tiny loss is dropped", p3.spawn(hit({ lost: 0.3 })) === null && p3.liveCount === 0);
-  r.ok("a tiny loss merges into a live number", (() => {
-    const q = new DamageNumberPool(4);
-    const e = q.spawn(hit({ kind: "bullet", lost: 3 }))!;
-    q.spawn(hit({ kind: "bullet", lost: 0.1 }));
-    return Math.abs(e.lost - 3.1) < 1e-9;
-  })());
+  r.ok(
+    "a tiny loss merges into a live number",
+    (() => {
+      const q = new DamageNumberPool(4);
+      const e = q.spawn(hit({ kind: "bullet", lost: 3 }))!;
+      q.spawn(hit({ kind: "bullet", lost: 0.1 }));
+      return Math.abs(e.lost - 3.1) < 1e-9;
+    })(),
+  );
   const p4 = new DamageNumberPool(4);
   p4.spawn(w({ lost: 0.3 }));
   p4.step(2);
   r.ok("stale pending ticks do not carry over", p4.spawn(w({ lost: 0.3 })) === null);
-  r.ok("a taken wreck shows no number", new DamageNumberPool(2).spawn(hit({ side: "taken", wrecked: true, lost: 50 })) === null);
+  r.ok(
+    "a taken wreck shows no number",
+    new DamageNumberPool(2).spawn(hit({ side: "taken", wrecked: true, lost: 50 })) === null,
+  );
   const dw = new DamageNumberPool(2);
   const wr = dw.spawn(hit({ lost: 42, wrecked: true }))!;
   r.eq("a dealt wreck shows", [wr.tier, numberText(wr)], ["wreck", "-42  WRECKED"]);
@@ -283,7 +359,10 @@ function dmgEdgeChecks(r: UnitRecorder): void {
   r.near("above: pointing up (-pi/2, y is down)", up.angle!, -Math.PI / 2, 1e-9);
   r.eq("above clamps to the top margin", [up.x, up.y], [960, 70]);
   const corner = edgeClamp(3000, 2000, false, vp, m);
-  r.ok("diagonal: on the inset rectangle, pointing down-right", corner.angle! > 0 && corner.angle! < Math.PI / 2 && (corner.x === 1850 || corner.y === 1010));
+  r.ok(
+    "diagonal: on the inset rectangle, pointing down-right",
+    corner.angle! > 0 && corner.angle! < Math.PI / 2 && (corner.x === 1850 || corner.y === 1010),
+  );
   r.ok("clamped point is inside the rectangle", corner.x <= 1850 + 1e-9 && corner.y <= 1010 + 1e-9);
   const dead = edgeClamp(960, 540, true, vp, m);
   r.near("dead behind points down", dead.angle!, Math.PI / 2, 1e-9);
@@ -302,7 +381,15 @@ function dmgEdgeChecks(r: UnitRecorder): void {
 
 function dmgSettingChecks(r: UnitRecorder): void {
   r.eq("default is all", DEFAULT_SETTINGS.damageNumbers, "all");
-  r.eq("sanitise", ["all", "dealt", "off", "junk", undefined, 3, true].map(sanitizeDamageNumbers), ["all", "dealt", "off", "all", "all", "all", "all"]);
+  r.eq("sanitise", ["all", "dealt", "off", "junk", undefined, 3, true].map(sanitizeDamageNumbers), [
+    "all",
+    "dealt",
+    "off",
+    "all",
+    "all",
+    "all",
+    "all",
+  ]);
   const old = JSON.parse(JSON.stringify(DEFAULT_SETTINGS)) as Record<string, unknown>;
   delete old.damageNumbers;
   r.eq("an old save loads on", parseSettings(JSON.stringify(old)).damageNumbers, "all");

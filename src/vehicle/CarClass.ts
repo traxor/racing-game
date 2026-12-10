@@ -23,7 +23,11 @@ export interface CarDamageSpec {
 
 export type CarSpec = Readonly<Tuning["car"]> & { readonly classId: CarClassId; readonly damage: CarDamageSpec };
 
-export type DeepPartial<T> = T extends readonly unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+export type DeepPartial<T> = T extends readonly unknown[]
+  ? T
+  : T extends object
+    ? { [K in keyof T]?: DeepPartial<T[K]> }
+    : T;
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -31,7 +35,8 @@ const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === "obje
 export function mergeDeep<T extends object>(base: T, over: DeepPartial<T> | Record<string, unknown>): T {
   const out: Record<string, unknown> = {};
   const b = base as Record<string, unknown>;
-  for (const k of Object.keys(b)) out[k] = isPlain(b[k]) ? mergeDeep(b[k], {}) : Array.isArray(b[k]) ? [...(b[k] as unknown[])] : b[k];
+  for (const k of Object.keys(b))
+    out[k] = isPlain(b[k]) ? mergeDeep(b[k], {}) : Array.isArray(b[k]) ? [...(b[k] as unknown[])] : b[k];
   for (const [k, v] of Object.entries(over)) {
     if (v === undefined) continue;
     const cur = out[k];

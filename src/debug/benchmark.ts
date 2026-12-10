@@ -20,7 +20,12 @@ export interface BenchmarkResult {
   resolution: string;
 }
 
-export async function benchmark(scene: Scene, debug: DebugApi, seconds = 20, warmupSeconds = 2): Promise<BenchmarkResult> {
+export async function benchmark(
+  scene: Scene,
+  debug: DebugApi,
+  seconds = 20,
+  warmupSeconds = 2,
+): Promise<BenchmarkResult> {
   const engine = scene.getEngine();
   debug.reset({ countdown: false });
   debug.setAutopilot(true);
@@ -93,7 +98,10 @@ export interface PassTiming {
  * ("frame"). On WebGPU the CPU time of scene.render is close to the frame time when the frame is draw-call bound.
  */
 export async function passTimes(scene: Scene, debug: DebugApi, seconds = 6, warmupSeconds = 2): Promise<PassTiming[]> {
-  type Target = { onBeforeRenderObservable: { add(cb: () => void): unknown; remove(o: never): void }; onAfterRenderObservable: { add(cb: () => void): unknown; remove(o: never): void } };
+  type Target = {
+    onBeforeRenderObservable: { add(cb: () => void): unknown; remove(o: never): void };
+    onAfterRenderObservable: { add(cb: () => void): unknown; remove(o: never): void };
+  };
   const targets = new Map<Target, string>();
   const add = (t: unknown, name: string): void => {
     if (t && !targets.has(t as Target)) targets.set(t as Target, name);
@@ -104,13 +112,17 @@ export async function passTimes(scene: Scene, debug: DebugApi, seconds = 6, warm
   };
   for (const [k, d] of Object.entries(s._depthRenderer ?? {})) add(d.getDepthMap(), `depth ${k}`);
   for (const l of scene.lights) {
-    const sg = (l as unknown as { getShadowGenerator?: () => { getShadowMap(): unknown } | null }).getShadowGenerator?.();
+    const sg = (
+      l as unknown as { getShadowGenerator?: () => { getShadowMap(): unknown } | null }
+    ).getShadowGenerator?.();
     if (sg) add(sg.getShadowMap(), `shadow ${l.name}`);
   }
   for (const p of s.reflectionProbes ?? []) add(p.cubeTexture, `probe ${p.name}`);
   for (const t of scene.customRenderTargets) add(t, `custom ${t.name}`);
   for (const m of scene.materials) {
-    const rt = (m as unknown as { getRenderTargetTextures?: () => { length: number; data: { name: string }[] } }).getRenderTargetTextures?.();
+    const rt = (
+      m as unknown as { getRenderTargetTextures?: () => { length: number; data: { name: string }[] } }
+    ).getRenderTargetTextures?.();
     if (rt) for (let i = 0; i < rt.length; i++) add(rt.data[i], `rtt ${rt.data[i]!.name}`);
   }
   const stats = new Map<Target, { ms: number; n: number }>();

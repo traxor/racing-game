@@ -70,7 +70,12 @@ const SLOT_PREFILL = 4;
 const NIGHT_SCENES = new WeakSet<Scene>();
 const NIGHT_REFLECT = 0.3;
 
-function mat(scene: Scene, name: string, color: [number, number, number], emissive?: [number, number, number]): StandardMaterial {
+function mat(
+  scene: Scene,
+  name: string,
+  color: [number, number, number],
+  emissive?: [number, number, number],
+): StandardMaterial {
   const m = new StandardMaterial(name, scene);
   m.diffuseColor = new Color3(...color);
   m.specularColor = new Color3(0.15, 0.15, 0.15);
@@ -292,7 +297,11 @@ export class HazardFx {
       const f = ring / OIL_RINGS;
       for (let s = 0; s < OIL_SEGS; s++) {
         const a = (s / OIL_SEGS) * Math.PI * 2;
-        const wob = 1 + 0.1 * Math.sin(3 * a + hash(seed) * 6.28) + 0.06 * Math.sin(5 * a + hash(seed + 1) * 6.28) + 0.03 * Math.sin(9 * a + hash(seed + 2) * 6.28);
+        const wob =
+          1 +
+          0.1 * Math.sin(3 * a + hash(seed) * 6.28) +
+          0.06 * Math.sin(5 * a + hash(seed + 1) * 6.28) +
+          0.03 * Math.sin(9 * a + hash(seed + 2) * 6.28);
         point(R * f * (f > 0.5 ? wob : 1), a);
       }
     }
@@ -372,7 +381,12 @@ export class HazardFx {
     if (glow && this.chevronGlowTex) return this.chevronGlowTex;
     const W = 256;
     const H = 64;
-    const t = new DynamicTexture(glow ? "spikeChevronsGlow" : "spikeChevrons", { width: W, height: H }, this.scene, true);
+    const t = new DynamicTexture(
+      glow ? "spikeChevronsGlow" : "spikeChevrons",
+      { width: W, height: H },
+      this.scene,
+      true,
+    );
     const g = t.getContext() as unknown as CanvasRenderingContext2D;
     g.fillStyle = "#f2c200";
     g.fillRect(0, 0, W, H);
@@ -484,7 +498,17 @@ export class HazardFx {
     oil.alpha = 1;
     oil.zOffset = -3;
     oil.backFaceCulling = false;
-    this.mats = { base, steel, strip, mineBody, mineDark, lamp, ringArming: mkRing("mineRingArming"), ringArmed: mkRing("mineRingArmed"), oil };
+    this.mats = {
+      base,
+      steel,
+      strip,
+      mineBody,
+      mineDark,
+      lamp,
+      ringArming: mkRing("mineRingArming"),
+      ringArmed: mkRing("mineRingArmed"),
+      oil,
+    };
     this.mats.ringArming.emissiveColor = new Color3(0.9, 0.55, 0.1);
     this.mats.ringArming.alpha = 0.3;
     return this.mats;
@@ -523,8 +547,16 @@ export class HazardFx {
     const parts: Mesh[] = [];
     const n = 20;
     for (let i = 0; i < n; i++) {
-      const c = MeshBuilder.CreateCylinder(`spike${i}`, { height: 0.33, diameterTop: 0, diameterBottom: 0.1, tessellation: 6 }, scene);
-      c.position.set(-S.length / 2 + (S.length / n) * (i + 0.5), BASE_H + 0.165, (i % 2 === 0 ? 1 : -1) * S.width * 0.12);
+      const c = MeshBuilder.CreateCylinder(
+        `spike${i}`,
+        { height: 0.33, diameterTop: 0, diameterBottom: 0.1, tessellation: 6 },
+        scene,
+      );
+      c.position.set(
+        -S.length / 2 + (S.length / n) * (i + 0.5),
+        BASE_H + 0.165,
+        (i % 2 === 0 ? 1 : -1) * S.width * 0.12,
+      );
       parts.push(c);
     }
     const merged = Mesh.MergeMeshes(parts, true, true) as Mesh;

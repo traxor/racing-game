@@ -80,7 +80,8 @@ function speedProfile(
   for (let pass = 0; pass < 2; pass++) {
     for (let i = n - 1; i >= 0; i--) {
       const next = prof[(i + 1) % n]!;
-      const decel = iceOn && track.surfaceAt(i * spacing) === "ice" ? ap.brakeDecel * ice!.tractionFactor : ap.brakeDecel;
+      const decel =
+        iceOn && track.surfaceAt(i * spacing) === "ice" ? ap.brakeDecel * ice!.tractionFactor : ap.brakeDecel;
       prof[i] = Math.min(prof[i]!, Math.sqrt(next * next + 2 * decel * spacing));
     }
   }
@@ -119,7 +120,10 @@ export function autopilotInput(
   const steer = clamp(err * ap.steerGain, -1, 1);
 
   // slow down for corners: the speed profile already includes the braking distance
-  const targetSpeed = Math.min(targetSpeedKmh, speedProfile(track, lateralAccel, "spec" in car ? car.spec.ice : null)[n.index]! * 3.6);
+  const targetSpeed = Math.min(
+    targetSpeedKmh,
+    speedProfile(track, lateralAccel, "spec" in car ? car.spec.ice : null)[n.index]! * 3.6,
+  );
   const speed = car.speedKmh;
   let throttle = 0;
   let brake = 0;

@@ -104,7 +104,11 @@ export function shieldText(e: Pick<DamageEntry, "tier" | "absorbed">): string {
 }
 
 /** Kinds whose rapid hits merge, and the window (seconds between hits) that keeps merging going. */
-export function mergeWindow(kind: DamageKind, t: Pick<DamageNumberTuning, "mergeWindowS" | "waterGapS">, crashWindowS: number): number {
+export function mergeWindow(
+  kind: DamageKind,
+  t: Pick<DamageNumberTuning, "mergeWindowS" | "waterGapS">,
+  crashWindowS: number,
+): number {
   switch (kind) {
     case "bullet":
     case "rocket":
@@ -142,7 +146,11 @@ export class DamageNumberPool {
   private clock = 0;
   private counter = 0;
 
-  constructor(capacity: number = TUNING.hud.damageNumbers.pool, t: DamageNumberTuning = TUNING.hud.damageNumbers, crashWindowS: number = TUNING.damage.crash.windowS) {
+  constructor(
+    capacity: number = TUNING.hud.damageNumbers.pool,
+    t: DamageNumberTuning = TUNING.hud.damageNumbers,
+    crashWindowS: number = TUNING.damage.crash.windowS,
+  ) {
     this.t = t;
     this.crashWindowS = crashWindowS;
     for (let i = 0; i < capacity; i++) {
@@ -298,7 +306,8 @@ export class DamageNumberPool {
   }
 
   private findPending(ev: DamageSpawn): Pending | null {
-    for (const p of this.pending) if (p.used && p.target === ev.target && p.side === ev.side && p.kind === ev.kind) return p;
+    for (const p of this.pending)
+      if (p.used && p.target === ev.target && p.side === ev.side && p.kind === ev.kind) return p;
     return null;
   }
 
@@ -361,7 +370,10 @@ export function edgeClamp(x: number, y: number, behind: boolean, vp: Viewport, m
     dx /= m;
     dy /= m;
   }
-  const k = Math.min(Math.abs(dx) > 1e-9 ? hx / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-9 ? hy / Math.abs(dy) : Infinity);
+  const k = Math.min(
+    Math.abs(dx) > 1e-9 ? hx / Math.abs(dx) : Infinity,
+    Math.abs(dy) > 1e-9 ? hy / Math.abs(dy) : Infinity,
+  );
   return { x: cx + dx * k, y: cy + dy * k, angle: Math.atan2(dy, dx) };
 }
 

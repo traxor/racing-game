@@ -175,7 +175,13 @@ export function* computeBoundaryGen(src: BoundarySource, distance: number): Slic
       prev = cur;
       cur = next;
     } while (cur !== start && !visited.has(cur));
-    if (loop.length >= 4) loops.push(simplifyClosed(loop.map((id) => pointOf.get(id)!), SIMPLIFY_TOLERANCE));
+    if (loop.length >= 4)
+      loops.push(
+        simplifyClosed(
+          loop.map((id) => pointOf.get(id)!),
+          SIMPLIFY_TOLERANCE,
+        ),
+      );
   }
   // largest loop first (the outer boundary), the rest are islands
   loops.sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)));

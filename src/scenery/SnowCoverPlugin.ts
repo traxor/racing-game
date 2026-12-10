@@ -92,7 +92,13 @@ export class SnowCoverPlugin extends MaterialPluginBase {
   }
 
   override bindForSubMesh(uniformBuffer: UniformBuffer): void {
-    uniformBuffer.updateFloat4("fSnow", this.state.amount * (this.options.strength ?? 1), this.options.threshold ?? 0.3, 0, 0);
+    uniformBuffer.updateFloat4(
+      "fSnow",
+      this.state.amount * (this.options.strength ?? 1),
+      this.options.threshold ?? 0.3,
+      0,
+      0,
+    );
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [pointName: string]: string } | null {

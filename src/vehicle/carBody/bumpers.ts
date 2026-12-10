@@ -213,7 +213,7 @@ export function buildBumperMounts(
     apply(slots.front, f, dt);
     apply(slots.rear, r, dt);
     // one shared material: the brighter of the two flashes drives its alpha
-    flashMat.alpha = Math.max(slots.front.flashLeft, slots.rear.flashLeft) / SHIELD_FLASH_S * 0.8;
+    flashMat.alpha = (Math.max(slots.front.flashLeft, slots.rear.flashLeft) / SHIELD_FLASH_S) * 0.8;
   };
   const flash = (slot: "front" | "rear"): void => {
     if (slots[slot].shown !== 0) slots[slot].flashLeft = SHIELD_FLASH_S;

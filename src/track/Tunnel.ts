@@ -74,7 +74,12 @@ export const WALL_FOOT = -0.4;
  * The inner surface of the tube from the left wall's foot over the arch to the right wall's foot, `archSegments` per
  * half arch. Walls are one segment each (their top is the arch's springline).
  */
-export function tunnelProfile(W: number, d: TunnelDims, archSegments: number, wallStops: readonly number[] = []): ProfilePoint[] {
+export function tunnelProfile(
+  W: number,
+  d: TunnelDims,
+  archSegments: number,
+  wallStops: readonly number[] = [],
+): ProfilePoint[] {
   const pts: ProfilePoint[] = [];
   const B = d.height - d.wallH;
   pts.push({ l: -W, lift: WALL_FOOT, nl: 1, nlift: 0 });

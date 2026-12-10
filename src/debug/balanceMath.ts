@@ -79,7 +79,11 @@ export interface DamageSource {
 }
 
 /** Share of each item among `weights` (id -> roll weight), averaged over the race positions: `weightAt(id, position)`. */
-export function meanRollShares(ids: readonly string[], weightAt: (id: string, position: number) => number, positions: number): Record<string, number> {
+export function meanRollShares(
+  ids: readonly string[],
+  weightAt: (id: string, position: number) => number,
+  positions: number,
+): Record<string, number> {
   const out: Record<string, number> = Object.fromEntries(ids.map((id) => [id, 0]));
   for (let p = 1; p <= positions; p++) {
     const total = ids.reduce((a, id) => a + weightAt(id, p), 0);
@@ -112,7 +116,12 @@ export function classAttackCost(
  * Landing attacks per lap: the raw HP-equivalent a lap brings is held at `seekerHits` Seeker hits' worth (the model's old
  * "3 hits per lap"), spread over the mix of sources, so a mix of weaker items means more but smaller attacks.
  */
-export function attacksPerLap(sources: readonly DamageSource[], seekerRaw: number, seekerHits: number, partHp: number): number {
+export function attacksPerLap(
+  sources: readonly DamageSource[],
+  seekerRaw: number,
+  seekerHits: number,
+  partHp: number,
+): number {
   let mean = 0;
   for (const s of sources) mean += s.share * (s.hp + s.partPoints * partHp);
   return (seekerHits * seekerRaw) / Math.max(mean, 1e-9);

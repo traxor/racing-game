@@ -5,7 +5,32 @@
 //   10 warnings, 9 big explosions / wrecks, 8 weapons + UI feedback, 6-7 impacts, 4-5 car sounds, 2-3 loops, 1 ambience.
 // `spatial`: when `opts.position` is given the cue plays through a PannerNode (inverse distance, `ref` .. `max` metres) with a
 // distance lowpass; without a position (own car, UI) it plays flat. `gain` is the cue's mix level at full scale.
-import { alpineBed, birdChatter, birdCoo, birdTrill, birdTweet, birdWhistle, canyonBed, cityDayBed, cityNightBed, distantHorn, emitterCanal, emitterFountain, emitterIce, emitterLake, emitterNeon, forestBed, gull, hawkCry, iceBoom, iceCreak, ravenCall, siren, snowSlide, testBed } from "../ambience/recipes";
+import {
+  alpineBed,
+  birdChatter,
+  birdCoo,
+  birdTrill,
+  birdTweet,
+  birdWhistle,
+  canyonBed,
+  cityDayBed,
+  cityNightBed,
+  distantHorn,
+  emitterCanal,
+  emitterFountain,
+  emitterIce,
+  emitterLake,
+  emitterNeon,
+  forestBed,
+  gull,
+  hawkCry,
+  iceBoom,
+  iceCreak,
+  ravenCall,
+  siren,
+  snowSlide,
+  testBed,
+} from "../ambience/recipes";
 import * as car from "./recipes/car";
 import * as exp from "./recipes/explosions";
 import * as ice from "./recipes/ice";
@@ -65,11 +90,23 @@ function cue(render: (seed: number) => Rendered, o: Opts = {}): CueDef {
     ...o,
   };
 }
-const loop = (render: (seed: number) => Rendered, o: Opts = {}): CueDef => cue(render, { loop: true, pitchJitter: 0, gainJitter: 0, priority: 3, maxInstances: 8, ...o });
-const flat = (render: (seed: number) => Rendered, o: Opts = {}): CueDef => cue(render, { spatial: false, bus: "ui", priority: 8, pitchJitter: 0.01, gainJitter: 0.03, maxInstances: 3, ...o });
+const loop = (render: (seed: number) => Rendered, o: Opts = {}): CueDef =>
+  cue(render, { loop: true, pitchJitter: 0, gainJitter: 0, priority: 3, maxInstances: 8, ...o });
+const flat = (render: (seed: number) => Rendered, o: Opts = {}): CueDef =>
+  cue(render, { spatial: false, bus: "ui", priority: 8, pitchJitter: 0.01, gainJitter: 0.03, maxInstances: 3, ...o });
 const bed = (ch: (seed: number, c: number) => Float32Array, o: Opts = {}): CueDef =>
-  loop((seed) => [ch(seed, 0), ch(seed, 1)], { spatial: false, bus: "ambience", heavy: true, priority: 1, maxInstances: 1, renderChannel: ch, channels: 2, ...o });
-const detail = (render: (seed: number) => Rendered, o: Opts = {}): CueDef => cue(render, { bus: "ambience", priority: 1, maxInstances: 3, ref: 20, max: 450, pitchJitter: 0.05, ...o });
+  loop((seed) => [ch(seed, 0), ch(seed, 1)], {
+    spatial: false,
+    bus: "ambience",
+    heavy: true,
+    priority: 1,
+    maxInstances: 1,
+    renderChannel: ch,
+    channels: 2,
+    ...o,
+  });
+const detail = (render: (seed: number) => Rendered, o: Opts = {}): CueDef =>
+  cue(render, { bus: "ambience", priority: 1, maxInstances: 3, ref: 20, max: 450, pitchJitter: 0.05, ...o });
 
 const defs = {
   // ------------------------------------------------------------ tyres, surfaces, wind
@@ -83,36 +120,168 @@ const defs = {
   rollSnow: loop(ice.rollSnow, { gain: 0.5, ref: 5, max: 80, priority: 2 }),
   iceHiss: loop(ice.iceHiss, { gain: 0.8, ref: 6, max: 140, priority: 4, air: 1.2 }),
   wind: loop(car.wind, { gain: 0.5, ref: 5, max: 60, priority: 2 }),
-  suspensionThump: cue(car.suspensionThump, { variants: 3, gain: 0.7, priority: 4, ref: 6, max: 90, cooldown: 0.08, pitchJitter: 0.08 }),
+  suspensionThump: cue(car.suspensionThump, {
+    variants: 3,
+    gain: 0.7,
+    priority: 4,
+    ref: 6,
+    max: 90,
+    cooldown: 0.08,
+    pitchJitter: 0.08,
+  }),
   landingLight: cue(car.landingLight, { variants: 2, gain: 0.8, priority: 6, ref: 8, max: 160, cooldown: 0.15 }),
   landingHeavy: cue(car.landingHeavy, { variants: 2, gain: 0.95, priority: 7, ref: 10, max: 220, cooldown: 0.2 }),
   // ------------------------------------------------------------ collisions
-  impactSmall: cue(car.impactSmall, { variants: 3, gain: 1.0, priority: 6, ref: 12, max: 200, cooldown: 0.05, maxInstances: 4 }),
-  impactMedium: cue(car.impactMedium, { variants: 3, gain: 1.0, priority: 7, ref: 16, max: 280, cooldown: 0.06, maxInstances: 3 }),
-  impactHeavy: cue(car.impactHeavy, { variants: 2, gain: 1.0, priority: 8, ref: 20, max: 380, cooldown: 0.08, maxInstances: 3 }),
+  impactSmall: cue(car.impactSmall, {
+    variants: 3,
+    gain: 1.0,
+    priority: 6,
+    ref: 12,
+    max: 200,
+    cooldown: 0.05,
+    maxInstances: 4,
+  }),
+  impactMedium: cue(car.impactMedium, {
+    variants: 3,
+    gain: 1.0,
+    priority: 7,
+    ref: 16,
+    max: 280,
+    cooldown: 0.06,
+    maxInstances: 3,
+  }),
+  impactHeavy: cue(car.impactHeavy, {
+    variants: 2,
+    gain: 1.0,
+    priority: 8,
+    ref: 20,
+    max: 380,
+    cooldown: 0.08,
+    maxInstances: 3,
+  }),
   metalScrape: loop(car.metalScrape, { gain: 0.5, ref: 7, max: 140, priority: 5 }),
   windowCrack: cue(car.windowCrack, { variants: 3, gain: 1.0, priority: 6, ref: 10, max: 160, cooldown: 0.15 }),
   glassShatter: cue(car.glassShatter, { variants: 2, gain: 0.9, priority: 6, ref: 8, max: 200, cooldown: 0.1 }),
   waterSplash: cue(car.waterSplash, { variants: 2, gain: 0.85, priority: 5, ref: 8, max: 200, cooldown: 0.1 }),
   // ------------------------------------------------------------ breakable ice (docs/PLAN-v8-snow.md WP2b / WP8)
-  iceCrack: cue(ice.iceCrack, { variants: 2, gain: 0.95, priority: 8, ref: 30, max: 500, cooldown: 0.1, maxInstances: 3, pitchJitter: 0.05 }),
-  iceOpen: cue(ice.iceOpen, { variants: 2, gain: 0.95, priority: 8, ref: 24, max: 420, cooldown: 0.1, maxInstances: 3 }),
-  iceSplash: cue(ice.iceSplash, { variants: 2, gain: 0.95, priority: 8, ref: 18, max: 320, cooldown: 0.08, maxInstances: 3 }),
-  iceBubbles: cue(ice.iceBubbles, { variants: 2, gain: 0.6, priority: 4, ref: 8, max: 120, cooldown: 0.2, maxInstances: 3 }),
-  iceRefreeze: cue(ice.iceRefreeze, { variants: 2, gain: 0.6, priority: 3, ref: 8, max: 110, cooldown: 0.2, maxInstances: 3 }),
-  rimBoom: cue(ice.rimBoom, { variants: 2, gain: 0.95, priority: 7, ref: 20, max: 300, cooldown: 0.15, maxInstances: 3 }),
+  iceCrack: cue(ice.iceCrack, {
+    variants: 2,
+    gain: 0.95,
+    priority: 8,
+    ref: 30,
+    max: 500,
+    cooldown: 0.1,
+    maxInstances: 3,
+    pitchJitter: 0.05,
+  }),
+  iceOpen: cue(ice.iceOpen, {
+    variants: 2,
+    gain: 0.95,
+    priority: 8,
+    ref: 24,
+    max: 420,
+    cooldown: 0.1,
+    maxInstances: 3,
+  }),
+  iceSplash: cue(ice.iceSplash, {
+    variants: 2,
+    gain: 0.95,
+    priority: 8,
+    ref: 18,
+    max: 320,
+    cooldown: 0.08,
+    maxInstances: 3,
+  }),
+  iceBubbles: cue(ice.iceBubbles, {
+    variants: 2,
+    gain: 0.6,
+    priority: 4,
+    ref: 8,
+    max: 120,
+    cooldown: 0.2,
+    maxInstances: 3,
+  }),
+  iceRefreeze: cue(ice.iceRefreeze, {
+    variants: 2,
+    gain: 0.6,
+    priority: 3,
+    ref: 8,
+    max: 110,
+    cooldown: 0.2,
+    maxInstances: 3,
+  }),
+  rimBoom: cue(ice.rimBoom, {
+    variants: 2,
+    gain: 0.95,
+    priority: 7,
+    ref: 20,
+    max: 300,
+    cooldown: 0.15,
+    maxInstances: 3,
+  }),
   sunk: flat(ice.sunk, { gain: 0.85, priority: 9, maxInstances: 1 }),
   // ------------------------------------------------------------ boost
   boostStart: cue(car.boostStart, { gain: 0.85, priority: 6, ref: 8, max: 200, cooldown: 0.2 }),
   boostBurner: loop(car.boostBurner, { gain: 0.5, ref: 7, max: 160, priority: 4 }),
   boostPad: cue(car.boostPad, { gain: 0.8, priority: 6, ref: 8, max: 160, cooldown: 0.15 }),
   // ------------------------------------------------------------ explosions
-  explosionSmall: cue(exp.explosionSmall, { variants: 3, gain: 1.0, priority: 7, ref: 42, max: 320, cooldown: 0.03, maxInstances: 5 }),
-  explosionMedium: cue(exp.explosionMedium, { variants: 2, gain: 1.0, priority: 8, ref: 55, max: 450, cooldown: 0.05, maxInstances: 4 }),
-  explosionBig: cue(exp.explosionBig, { variants: 2, gain: 1.0, priority: 9, ref: 65, max: 600, cooldown: 0.1, maxInstances: 3 }),
-  explosionSmallFar: cue(exp.explosionSmallFar, { variants: 2, gain: 0.8, priority: 5, ref: 60, max: 900, cooldown: 0.05, maxInstances: 3, air: 0 }),
-  explosionMediumFar: cue(exp.explosionMediumFar, { variants: 2, gain: 0.95, priority: 6, ref: 80, max: 1100, cooldown: 0.1, maxInstances: 3, air: 0 }),
-  explosionBigFar: cue(exp.explosionBigFar, { variants: 2, gain: 1.0, priority: 7, ref: 100, max: 1300, cooldown: 0.15, maxInstances: 2, air: 0 }),
+  explosionSmall: cue(exp.explosionSmall, {
+    variants: 3,
+    gain: 1.0,
+    priority: 7,
+    ref: 42,
+    max: 320,
+    cooldown: 0.03,
+    maxInstances: 5,
+  }),
+  explosionMedium: cue(exp.explosionMedium, {
+    variants: 2,
+    gain: 1.0,
+    priority: 8,
+    ref: 55,
+    max: 450,
+    cooldown: 0.05,
+    maxInstances: 4,
+  }),
+  explosionBig: cue(exp.explosionBig, {
+    variants: 2,
+    gain: 1.0,
+    priority: 9,
+    ref: 65,
+    max: 600,
+    cooldown: 0.1,
+    maxInstances: 3,
+  }),
+  explosionSmallFar: cue(exp.explosionSmallFar, {
+    variants: 2,
+    gain: 0.8,
+    priority: 5,
+    ref: 60,
+    max: 900,
+    cooldown: 0.05,
+    maxInstances: 3,
+    air: 0,
+  }),
+  explosionMediumFar: cue(exp.explosionMediumFar, {
+    variants: 2,
+    gain: 0.95,
+    priority: 6,
+    ref: 80,
+    max: 1100,
+    cooldown: 0.1,
+    maxInstances: 3,
+    air: 0,
+  }),
+  explosionBigFar: cue(exp.explosionBigFar, {
+    variants: 2,
+    gain: 1.0,
+    priority: 7,
+    ref: 100,
+    max: 1300,
+    cooldown: 0.15,
+    maxInstances: 2,
+    air: 0,
+  }),
   wreckFire: loop(car.wreckFire, { gain: 0.55, ref: 10, max: 160, priority: 5 }),
   // ------------------------------------------------------------ damage, respawn
   respawn: cue(car.respawn, { gain: 0.65, priority: 6, ref: 10, max: 160, cooldown: 0.3 }),
@@ -127,20 +296,62 @@ const defs = {
   // ------------------------------------------------------------ rockets and locks
   missileLaunch: cue(wp.missileLaunch, { variants: 2, gain: 1.0, priority: 8, ref: 16, max: 400, cooldown: 0.05 }),
   missileMotor: loop(wp.missileMotor, { gain: 0.6, ref: 8, max: 260, priority: 6 }),
-  dartLaunch: cue(wp.dartLaunch, { variants: 3, gain: 1.0, priority: 7, ref: 12, max: 320, cooldown: 0.04, maxInstances: 5 }),
+  dartLaunch: cue(wp.dartLaunch, {
+    variants: 3,
+    gain: 1.0,
+    priority: 7,
+    ref: 12,
+    max: 320,
+    cooldown: 0.04,
+    maxInstances: 5,
+  }),
   hornetLaunch: cue(wp.hornetLaunch, { variants: 2, gain: 1.0, priority: 7, ref: 12, max: 300, cooldown: 0.1 }),
   lockBeep: flat(wp.lockBeep, { gain: 0.55, priority: 9, maxInstances: 2 }),
   lockAcquired: flat(wp.lockAcquired, { gain: 0.6, priority: 9, maxInstances: 2 }),
-  missileWarning: flat(wp.missileWarning, { gain: 0.6, priority: 10, maxInstances: 1, loop: true, pitchJitter: 0, gainJitter: 0 }),
+  missileWarning: flat(wp.missileWarning, {
+    gain: 0.6,
+    priority: 10,
+    maxInstances: 1,
+    loop: true,
+    pitchJitter: 0,
+    gainJitter: 0,
+  }),
   // ------------------------------------------------------------ gatling
   gatlingSpinUp: cue(wp.gatlingSpinUp, { gain: 1.0, priority: 7, ref: 12, max: 280, cooldown: 0.05 }),
   gatlingSpinDown: cue(wp.gatlingSpinDown, { gain: 0.4, priority: 6, ref: 10, max: 260, cooldown: 0.05 }),
   gatlingFire: loop(wp.gatlingFire, { gain: 1.0, ref: 14, max: 360, priority: 7 }),
   gatlingOverheat: cue(wp.gatlingOverheat, { gain: 0.6, priority: 7, ref: 8, max: 160, cooldown: 0.3 }),
   gatlingCooled: cue(wp.gatlingCooled, { variants: 2, gain: 0.55, priority: 7, ref: 6, max: 100, cooldown: 0.2 }),
-  bulletHitCar: cue(wp.bulletHitCar, { variants: 4, gain: 0.6, priority: 5, ref: 6, max: 160, cooldown: 0.03, maxInstances: 6, pitchJitter: 0.1 }),
-  bulletHitDirt: cue(wp.bulletHitDirt, { variants: 3, gain: 0.55, priority: 3, ref: 6, max: 120, cooldown: 0.03, maxInstances: 5, pitchJitter: 0.1 }),
-  bulletHitConcrete: cue(wp.bulletHitConcrete, { variants: 3, gain: 0.6, priority: 3, ref: 6, max: 140, cooldown: 0.03, maxInstances: 5, pitchJitter: 0.1 }),
+  bulletHitCar: cue(wp.bulletHitCar, {
+    variants: 4,
+    gain: 0.6,
+    priority: 5,
+    ref: 6,
+    max: 160,
+    cooldown: 0.03,
+    maxInstances: 6,
+    pitchJitter: 0.1,
+  }),
+  bulletHitDirt: cue(wp.bulletHitDirt, {
+    variants: 3,
+    gain: 0.55,
+    priority: 3,
+    ref: 6,
+    max: 120,
+    cooldown: 0.03,
+    maxInstances: 5,
+    pitchJitter: 0.1,
+  }),
+  bulletHitConcrete: cue(wp.bulletHitConcrete, {
+    variants: 3,
+    gain: 0.6,
+    priority: 3,
+    ref: 6,
+    max: 140,
+    cooldown: 0.03,
+    maxInstances: 5,
+    pitchJitter: 0.1,
+  }),
   // ------------------------------------------------------------ shields, deployables
   ramHit: cue(wp.ramHit, { variants: 2, gain: 0.95, priority: 8, ref: 10, max: 260, cooldown: 0.08 }),
   shieldHit: cue(wp.shieldHit, { variants: 3, gain: 0.8, priority: 7, ref: 8, max: 200, cooldown: 0.05 }),
@@ -222,7 +433,11 @@ export function renderCue(id: SfxCueId, variant = 0): Float32Array[] {
 }
 
 /** Like `renderCue` but yields to the event loop between channels of a heavy cue (beds), so the menu keeps animating. */
-export async function renderCueAsync(id: SfxCueId, variant: number, yieldFn: () => Promise<void>): Promise<Float32Array[]> {
+export async function renderCueAsync(
+  id: SfxCueId,
+  variant: number,
+  yieldFn: () => Promise<void>,
+): Promise<Float32Array[]> {
   const def = CUES[id];
   if (def.renderChannel && def.channels) {
     const chans: Float32Array[] = [];

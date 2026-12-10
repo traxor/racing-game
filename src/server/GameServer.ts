@@ -194,7 +194,8 @@ export class GameServer {
       const t = c.pings.issue(now);
       if (t !== null) this.send(c, { type: "sping", t });
       const rtt = c.pings.rtt(now);
-      if (rtt !== null && (c.lobbyRtt === null || Math.abs(rtt - c.lobbyRtt) >= LOBBY_PING_STEP_MS)) lobbyChanged = true;
+      if (rtt !== null && (c.lobbyRtt === null || Math.abs(rtt - c.lobbyRtt) >= LOBBY_PING_STEP_MS))
+        lobbyChanged = true;
     }
     if (lobbyChanged && this.phase === "lobby" && !this.closedDown) this.broadcastLobby();
   }

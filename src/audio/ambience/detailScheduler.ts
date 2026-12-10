@@ -46,7 +46,12 @@ export class DetailScheduler {
       }
       this.lastAny = this.t;
       this.next[i] = this.draw(s, this.t);
-      out.push({ spec: s, azimuth: this.r() * Math.PI * 2, distance: s.dist[0] + this.r() * (s.dist[1] - s.dist[0]), height: s.height[0] + this.r() * (s.height[1] - s.height[0]) });
+      out.push({
+        spec: s,
+        azimuth: this.r() * Math.PI * 2,
+        distance: s.dist[0] + this.r() * (s.dist[1] - s.dist[0]),
+        height: s.height[0] + this.r() * (s.height[1] - s.height[0]),
+      });
     }
     return out;
   }

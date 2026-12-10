@@ -118,7 +118,7 @@ export const TUNING = {
     // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
     // boostMaxSpeedKmh at ~1.04 x limiter (a boost bounces on the limiter), maxSpeedKmh at ~80% of the redline.
     gearbox: {
-      ratios: [4.46, 3.12, 2.26, 1.69, 1.29, 1.00],
+      ratios: [4.46, 3.12, 2.26, 1.69, 1.29, 1.0],
       finalDrive: 3.95,
       reverseRatio: 3.6,
       idleRpm: 850,
@@ -336,8 +336,8 @@ export const TUNING = {
       brakeForce: 28000,
       reverseForce: 8700, // x mass / 1200
       engineBraking: 4500, // x mass / 1200
-      frontMu: 1.50,
-      rearMu: 1.60,
+      frontMu: 1.5,
+      rearMu: 1.6,
       corneringDrag: 0.25, // heavy car: less cornering scrub (it is the slowest class on the laps otherwise)
       downforce: 2.1,
       maxSteerAngle: 0.48,
@@ -423,7 +423,7 @@ export const TUNING = {
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
       // boostMaxSpeedKmh at ~1.04 x limiter (a boost bounces on the limiter), maxSpeedKmh at ~80% of the redline.
       gearbox: {
-        ratios: [4.30, 3.03, 2.21, 1.66, 1.28, 1.00],
+        ratios: [4.3, 3.03, 2.21, 1.66, 1.28, 1.0],
         finalDrive: 4.74,
         reverseRatio: 3.6,
         idleRpm: 1000,
@@ -587,8 +587,20 @@ export const TUNING = {
       gatling: { slot: "roof", button: "primary", charges: 80, maxCharges: 120 }, // charges = rounds
       // Bumper shields (passive, no button): `hp` shield hit points over a `sectorDeg` wide sector centred on the mount
       // (front 0, rear 180), gone at 0 hp or after `ttl` seconds. The same pickup again refreshes hp and ttl to full.
-      ramplate: { slot: "front", button: "none", charges: 1, maxCharges: 1, shield: { hp: 60, sectorDeg: 120, ttl: 25 } }, // HUD name RAM PLATE
-      rearguard: { slot: "rear", button: "none", charges: 1, maxCharges: 1, shield: { hp: 60, sectorDeg: 120, ttl: 25 } }, // HUD name REAR GUARD
+      ramplate: {
+        slot: "front",
+        button: "none",
+        charges: 1,
+        maxCharges: 1,
+        shield: { hp: 60, sectorDeg: 120, ttl: 25 },
+      }, // HUD name RAM PLATE
+      rearguard: {
+        slot: "rear",
+        button: "none",
+        charges: 1,
+        maxCharges: 1,
+        shield: { hp: 60, sectorDeg: 120, ttl: 25 },
+      }, // HUD name REAR GUARD
       // Rear deployables (Secondary fire, one use each; they share the rear mount with Flares and the Rear guard)
       oil: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name OIL
       spikes: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name SPIKES
@@ -1618,8 +1630,22 @@ export const TUNING = {
   /** Headless render-cost budgets per preset (max over maps, the `budget:` suite in `npm run sim`, src/debug/budgetChecks.ts). */
   perfBudget: {
     // WP4: the max over the six maps x 1.05 after the data tuning (the per-map table below is tighter)
-    medium: { sceneryInstances: 7601, sceneryGroups: 156, cityMeshes: 115, cityBuildings: 587, terrainTriangles: 525000, shadowCasters: 1032 },
-    high: { sceneryInstances: 16707, sceneryGroups: 196, cityMeshes: 120, cityBuildings: 616, terrainTriangles: 525000, shadowCasters: 1450 },
+    medium: {
+      sceneryInstances: 7601,
+      sceneryGroups: 156,
+      cityMeshes: 115,
+      cityBuildings: 587,
+      terrainTriangles: 525000,
+      shadowCasters: 1032,
+    },
+    high: {
+      sceneryInstances: 16707,
+      sceneryGroups: 196,
+      cityMeshes: 120,
+      cityBuildings: 616,
+      terrainTriangles: 525000,
+      shadowCasters: 1450,
+    },
   },
 
   /** Per-map budgets (WP4): each map's measured maxima x 1.05, checked in place of `perfBudget` where a map has an entry

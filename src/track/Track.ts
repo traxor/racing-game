@@ -113,7 +113,11 @@ function waypointsOf(sp: TrackSpline): Vector3[] {
 /** Scenery exclusion around the tunnels (Placement `noScenery`): inside a tunnel zone (the range and its cuttings) within
  *  the cap's half-width plus a 2 m margin of the centre line nothing grows (the trench floor and the cap are no place for
  *  trees). Undefined for a map without tunnels. */
-export function tunnelExclusion(sp: TrackSpline, tunnels: readonly TunnelSpec[], cell: number): ((x: number, z: number) => boolean) | undefined {
+export function tunnelExclusion(
+  sp: TrackSpline,
+  tunnels: readonly TunnelSpec[],
+  cell: number,
+): ((x: number, z: number) => boolean) | undefined {
   if (tunnels.length === 0) return undefined;
   const dims = tunnels.map(tunnelDims);
   const hits: RoadHit[] = [];
@@ -166,7 +170,11 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   const heightsKey = `terrainHeights:${map.id}`;
   let heights = opts.dataCache?.get(heightsKey) as Float32Array | undefined;
   if (!heights) {
-    heights = yield* scaled(terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id), map.tunnels), 0.02, 0.3);
+    heights = yield* scaled(
+      terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id), map.tunnels),
+      0.02,
+      0.3,
+    );
     opts.dataCache?.set(heightsKey, heights);
   }
   const ground = terrainSampler(map.terrain, heights);
@@ -174,7 +182,13 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   const hit = newHit();
   const distanceToRoad = (x: number, z: number): number => splineDistanceToRoad(spline, hits, hit, x, z);
   const roadArc = (x: number, z: number): number => splineRoadArc(spline, hits, hit, x, z);
-  const boundarySrc: BoundarySource = { size: map.terrain.size, distanceToRoad, ranges: map.boundary.ranges, roadArc, length: spline.length };
+  const boundarySrc: BoundarySource = {
+    size: map.terrain.size,
+    distanceToRoad,
+    ranges: map.boundary.ranges,
+    roadArc,
+    length: spline.length,
+  };
   if (map.boundary.wallWater && map.terrain.waterLevel !== undefined) {
     const waterLevel = map.terrain.waterLevel;
     // beside a bridge (and its abutments) the parapets wall the water off: no boundary wall there, or the shore contour
@@ -364,7 +378,16 @@ export class Track implements TrackLayout {
         });
       // landmark boxes (CitySpec.landmarks): solid boxes like buildings, not drawn by the generic building renderer
       for (const b of layout.landmarkBoxes)
-        this.obstacles.push({ kind: "building", x: b.x, y: b.y, z: b.z, radius: b.halfWidth, halfAlong: b.halfDepth, heading: b.heading, height: b.height });
+        this.obstacles.push({
+          kind: "building",
+          x: b.x,
+          y: b.y,
+          z: b.z,
+          radius: b.halfWidth,
+          halfAlong: b.halfDepth,
+          heading: b.heading,
+          height: b.height,
+        });
       // fountains: a round basin is a cylinder collider (a "rock" without halfAlong: ObstacleColliders builds a vertical
       // cylinder of `radius`, ai/Hazards a circle of `radius`), after the buildings
       for (const f of layout.fountains)
@@ -389,9 +412,17 @@ export class Track implements TrackLayout {
    * frames keep painting. The same Track as the sync constructor. The scene-touching rest of the constructor runs in one
    * go afterwards. Throws SliceCancelled (core/slicing.ts) when `pacing.isCancelled()` turns true.
    */
-  static async createAsync(scene: Scene, map: MapDefinition, opts: TrackOptions = {}, pacing?: BuildPacing): Promise<Track> {
+  static async createAsync(
+    scene: Scene,
+    map: MapDefinition,
+    opts: TrackOptions = {},
+    pacing?: BuildPacing,
+  ): Promise<Track> {
     if (!pacing) return new Track(scene, map, opts);
-    const prep = await runSliced(prepareTrack(map, opts), pacing.slicer, { onProgress: (f) => pacing.onProgress?.(0.9 * f), isCancelled: pacing.isCancelled });
+    const prep = await runSliced(prepareTrack(map, opts), pacing.slicer, {
+      onProgress: (f) => pacing.onProgress?.(0.9 * f),
+      isCancelled: pacing.isCancelled,
+    });
     await makePause(pacing)();
     const track = new Track(scene, map, opts, prep, true);
     try {
@@ -543,9 +574,17 @@ export class Track implements TrackLayout {
       frames.push({ x: f.x, y: f.y, z: f.z, tx: f.tx, tz: f.tz, rx: f.rx, rz: f.rz, hw: f.hw });
     }
     const T = TUNING.track.build;
-    const grid = buildIceSheet(frozen, wl, frames, sp.ds, { cell: T.iceSheetCell, bermWidth: T.bermWidth, bermPeak: T.bermPeak });
+    const grid = buildIceSheet(frozen, wl, frames, sp.ds, {
+      cell: T.iceSheetCell,
+      bermWidth: T.bermWidth,
+      bermPeak: T.bermPeak,
+    });
     const markers = opts.lite ? [] : iceMarkerSpots(grid, frames, sp.ds, T.iceMarkerSpacing, T.bermPeak);
-    this.iceSheetObjects = new IceSheetObjects(scene, grid, this.terrain.water, { lite: opts.lite, colliders: opts.colliders, markers });
+    this.iceSheetObjects = new IceSheetObjects(scene, grid, this.terrain.water, {
+      lite: opts.lite,
+      colliders: opts.colliders,
+      markers,
+    });
     this.visuals.iceSheet = this.iceSheetObjects.mesh;
     return grid;
   }
@@ -557,5 +596,4 @@ export class Track implements TrackLayout {
   inTunnel(distance: number): number {
     return tunnelDepthAt(this.tunnels, distance, this.length);
   }
-
 }

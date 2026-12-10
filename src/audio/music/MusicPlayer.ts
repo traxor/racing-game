@@ -49,7 +49,10 @@ export class MusicPlayer {
   private readonly out: GainNode;
   private readonly limiter: DynamicsCompressorNode;
   private readonly cache = new Map<MusicCueId, Prepared>();
-  private readonly inflight = new Map<MusicCueId, { promise: Promise<Prepared>; ctrl: AbortController; waiters: number }>();
+  private readonly inflight = new Map<
+    MusicCueId,
+    { promise: Promise<Prepared>; ctrl: AbortController; waiters: number }
+  >();
   private session: Session | null = null;
   private sting: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private disposed = false;
@@ -178,7 +181,7 @@ export class MusicPlayer {
       src.buffer = buf;
       src.loop = true;
       const g = ctx.createGain();
-      g.gain.value = p.stems.length === 1 ? 1 : targets[i] ?? 0;
+      g.gain.value = p.stems.length === 1 ? 1 : (targets[i] ?? 0);
       src.connect(g).connect(gain);
       src.start(when);
       sources.push(src);

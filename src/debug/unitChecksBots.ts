@@ -73,7 +73,8 @@ function lockChecks(r: UnitRecorder): void {
   const me = car(0, 0);
   const range = TUNING.missile.lockRange;
   const cone = TUNING.missile.lockConeDeg;
-  const at = (dist: number, deg: number) => car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
+  const at = (dist: number, deg: number) =>
+    car(Math.sin((deg * Math.PI) / 180) * dist, Math.cos((deg * Math.PI) / 180) * dist);
   const ahead = at(50, 0);
   r.ok("a car straight ahead is locked", missileLockTarget(me, [me, ahead]) === ahead);
   r.ok("never the owner", missileLockTarget(me, [me]) === null);
@@ -87,7 +88,10 @@ function lockChecks(r: UnitRecorder): void {
   const far = at(90, 0);
   r.ok("the nearest of two wins", missileLockTarget(me, [me, far, near]) === near);
   const turned = car(0, 0, 1, 0); // facing +x
-  r.ok("the cone follows the owner's heading", missileLockTarget(turned, [turned, at(50, 90)]) !== null && missileLockTarget(turned, [turned, ahead]) === null);
+  r.ok(
+    "the cone follows the owner's heading",
+    missileLockTarget(turned, [turned, at(50, 90)]) !== null && missileLockTarget(turned, [turned, ahead]) === null,
+  );
 }
 
 export function lockSuite(): UnitSuite {

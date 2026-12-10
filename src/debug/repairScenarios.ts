@@ -34,7 +34,10 @@ export const REPAIR_SCENARIO_NAMES = [
 const MAXHP = TUNING.damage.maxHealth;
 
 /** One car on the test oval; `placeBefore(m, speed)` puts it `m` metres before the kit (on its lateral) heading along the road. */
-async function withKit<T>(ctx: Ctx, fn: (s: { session: RaceSession; d: DebugApi; placeBefore: (m: number, speed?: number) => void }) => T | Promise<T>): Promise<T> {
+async function withKit<T>(
+  ctx: Ctx,
+  fn: (s: { session: RaceSession; d: DebugApi; placeBefore: (m: number, speed?: number) => void }) => T | Promise<T>,
+): Promise<T> {
   const session = await RaceSession.create({
     engine: ctx.engine,
     map: getMap("test-oval")!,

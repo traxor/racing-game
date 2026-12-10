@@ -65,7 +65,10 @@ function showNetStats(app: App): void {
 
 /** Debug mode only: the sandbox code and the scenario library are loaded here, never in the player's bundle. */
 async function sandboxSetup(params: URLSearchParams, server: string | null): Promise<SandboxSetup> {
-  const [{ newScenario }, { findScenario }] = await Promise.all([import("./app/SandboxController"), import("./sandbox/library")]);
+  const [{ newScenario }, { findScenario }] = await Promise.all([
+    import("./app/SandboxController"),
+    import("./sandbox/library"),
+  ]);
   const serverUrl = server ?? browserDefaultServerUrl();
   const name = params.get("sandbox") ?? "";
   if (name) {
@@ -80,7 +83,9 @@ async function sandboxSetup(params: URLSearchParams, server: string | null): Pro
 
 /** Counts the device's uncaptured errors and its loss (app/gpuHealth.ts). addEventListener keeps Babylon's own handler. */
 function watchWebGpuDevice(engine: WebGPUEngine): void {
-  const device = (engine as unknown as { _device?: EventTarget & { lost?: Promise<{ message?: string; reason?: string }> } })._device;
+  const device = (
+    engine as unknown as { _device?: EventTarget & { lost?: Promise<{ message?: string; reason?: string }> } }
+  )._device;
   if (!device) return;
   device.addEventListener("uncapturederror", (e) => {
     const err = (e as unknown as { error?: { message?: string } }).error;
@@ -194,7 +199,9 @@ async function main(): Promise<void> {
   // Boot parallelism: the Havok WASM (fetch + compile) and the asset library chunk (glTF loaders) only need the network,
   // so they load while the engine initialises (WebGPU adapter / device, or WebGL context). Both are cached by their
   // modules, so App / RaceSession / the backdrop reuse the same promises.
-  const havok = import("./core/Physics").then((m) => m.warmHavok()).catch((e: unknown) => console.warn("[boot] physics preload failed", e));
+  const havok = import("./core/Physics")
+    .then((m) => m.warmHavok())
+    .catch((e: unknown) => console.warn("[boot] physics preload failed", e));
   void import("./assets/AssetLibrary").catch(() => undefined);
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
   let settings = loadSettings();

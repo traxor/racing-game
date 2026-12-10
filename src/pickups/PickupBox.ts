@@ -126,8 +126,12 @@ export class PickupBox {
     const air = height > 0;
     const h = air ? TUNING.ramps.airTriggerHeight : 2.6; // air: tall enough for every class's flight band
     const cy = air ? T.hoverHeight + T.size * 0.5 : 1.3;
-    this.trigger = new TriggerVolume(ctx, this.root, new Vector3(0, cy, 0), new Vector3(T.size * 1.6, h, T.size * 1.6), (car) =>
-      this.tryCollect(car),
+    this.trigger = new TriggerVolume(
+      ctx,
+      this.root,
+      new Vector3(0, cy, 0),
+      new Vector3(T.size * 1.6, h, T.size * 1.6),
+      (car) => this.tryCollect(car),
     );
   }
 

@@ -14,7 +14,17 @@ export function segmented<T extends string | number>(o: SegmentedOpts<T>): HTMLE
   const group = h("div", { class: "seg", role: "radiogroup", "aria-label": o.label });
   for (const opt of o.options) {
     const on = opt.value === o.value;
-    const b = h("button", { class: `seg-btn${on ? " seg-btn--on" : ""}`, type: "button", role: "radio", "aria-checked": String(on), "data-fid": `${o.fid}:${opt.value}` }, opt.label);
+    const b = h(
+      "button",
+      {
+        class: `seg-btn${on ? " seg-btn--on" : ""}`,
+        type: "button",
+        role: "radio",
+        "aria-checked": String(on),
+        "data-fid": `${o.fid}:${opt.value}`,
+      },
+      opt.label,
+    );
     b.addEventListener("click", () => o.onPick(opt.value));
     group.append(b);
   }
@@ -22,7 +32,18 @@ export function segmented<T extends string | number>(o: SegmentedOpts<T>): HTMLE
 }
 
 export function toggle(fid: string, label: string, checked: boolean, onChange: (v: boolean) => void): HTMLElement {
-  const b = h("button", { class: `switch${checked ? " switch--on" : ""}`, type: "button", role: "switch", "aria-checked": String(checked), "aria-label": label, "data-fid": fid }, h("span", { class: "switch-knob" }));
+  const b = h(
+    "button",
+    {
+      class: `switch${checked ? " switch--on" : ""}`,
+      type: "button",
+      role: "switch",
+      "aria-checked": String(checked),
+      "aria-label": label,
+      "data-fid": fid,
+    },
+    h("span", { class: "switch-knob" }),
+  );
   b.addEventListener("click", () => onChange(!checked));
   return b;
 }
@@ -53,7 +74,8 @@ export function slider(o: SliderOpts): HTMLElement {
     "aria-label": o.label,
     "data-fid": o.fid,
   });
-  const fill = (): void => input.style.setProperty("--fill", `${((Number(input.value) - o.min) / (o.max - o.min)) * 100}%`);
+  const fill = (): void =>
+    input.style.setProperty("--fill", `${((Number(input.value) - o.min) / (o.max - o.min)) * 100}%`);
   fill();
   input.addEventListener("input", () => {
     const v = Number(input.value);
@@ -87,7 +109,16 @@ export function stepper(o: StepperOpts): HTMLElement {
     buttons[1]!.disabled = value >= o.max;
   };
   const step = (dir: -1 | 1): HTMLButtonElement => {
-    const b = h("button", { class: "step-btn", type: "button", "aria-label": `${dir < 0 ? "Fewer" : "More"} ${o.label}`, "data-fid": `${o.fid}:${dir < 0 ? "minus" : "plus"}` }, dir < 0 ? "\u2212" : "+") as HTMLButtonElement;
+    const b = h(
+      "button",
+      {
+        class: "step-btn",
+        type: "button",
+        "aria-label": `${dir < 0 ? "Fewer" : "More"} ${o.label}`,
+        "data-fid": `${o.fid}:${dir < 0 ? "minus" : "plus"}`,
+      },
+      dir < 0 ? "\u2212" : "+",
+    ) as HTMLButtonElement;
     b.addEventListener("click", () => {
       const next = Math.max(o.min, Math.min(o.max, value + dir));
       if (next === value) return;

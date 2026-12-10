@@ -245,7 +245,10 @@ export class HomingMissile extends Projectile {
         this.explode(hit);
         return;
       }
-      if (this.hitsWall(from, this.pos) || this.pos.y < (T.followGround ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0) + 0.05) {
+      if (
+        this.hitsWall(from, this.pos) ||
+        this.pos.y < (T.followGround ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0) + 0.05
+      ) {
         this.explode(null);
         return;
       }

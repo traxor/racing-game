@@ -63,7 +63,16 @@ export interface DriftPhaseState {
 }
 
 export function newDriftPhaseState(): DriftPhaseState {
-  return { phase: DRIFT_IDLE, side: 0, phaseTime: 0, flickTimer: 0, switchTimer: 0, airTime: 0, prevThrottle: 0, exitReleased: false };
+  return {
+    phase: DRIFT_IDLE,
+    side: 0,
+    phaseTime: 0,
+    flickTimer: 0,
+    switchTimer: 0,
+    airTime: 0,
+    prevThrottle: 0,
+    exitReleased: false,
+  };
 }
 
 /** True while the car counts as drifting (the display flag). */
@@ -77,7 +86,13 @@ const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > 
  * The slip angle (rad, >= 0 on the drift's side) the drift settles at. Interpolates counter / neutral / full steer
  * angles, adds the throttle term (lifting tightens), the loose off-road term and the rear-damage term; capped.
  */
-export function driftTargetSlip(steerInto: number, throttle: number, offFrac: number, spec: DriftSpec, mods: DriftMods): number {
+export function driftTargetSlip(
+  steerInto: number,
+  throttle: number,
+  offFrac: number,
+  spec: DriftSpec,
+  mods: DriftMods,
+): number {
   const s = clamp(steerInto, -1, 1);
   const base =
     s >= 0
@@ -155,7 +170,12 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
     }
     case DRIFT_ENTERING:
     case DRIFT_HOLDING: {
-      if (!i.drift || kmh < spec.driftMinSpeedKmh - spec.driftExitSpeedMargin || s.airTime > spec.driftAirTime || Math.abs(i.beta) > spinRad) {
+      if (
+        !i.drift ||
+        kmh < spec.driftMinSpeedKmh - spec.driftExitSpeedMargin ||
+        s.airTime > spec.driftAirTime ||
+        Math.abs(i.beta) > spinRad
+      ) {
         s.phase = DRIFT_EXITING;
         s.phaseTime = 0;
         s.switchTimer = 0;
@@ -173,7 +193,10 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
         s.phaseTime = 0;
         break;
       }
-      if (s.phase === DRIFT_ENTERING && (i.beta * s.side >= spec.driftHoldFrac * i.targetBeta || s.phaseTime >= spec.driftEnterTime)) {
+      if (
+        s.phase === DRIFT_ENTERING &&
+        (i.beta * s.side >= spec.driftHoldFrac * i.targetBeta || s.phaseTime >= spec.driftEnterTime)
+      ) {
         s.phase = DRIFT_HOLDING;
         s.phaseTime = 0;
       }
@@ -190,7 +213,10 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
         s.exitReleased = false;
         break;
       }
-      const done = Math.abs(i.beta) < spec.driftExitDoneDeg * DEG && (i.yawErr ?? 0) < spec.driftExitDoneYaw && s.phaseTime >= spec.driftExitMinTime;
+      const done =
+        Math.abs(i.beta) < spec.driftExitDoneDeg * DEG &&
+        (i.yawErr ?? 0) < spec.driftExitDoneYaw &&
+        s.phaseTime >= spec.driftExitMinTime;
       if (done || s.phaseTime >= spec.driftExitMaxTime) {
         s.phase = DRIFT_IDLE;
         s.phaseTime = 0;

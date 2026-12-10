@@ -104,7 +104,11 @@ function synthChecks(r: UnitRecorder): void {
     const b = new Float32Array(Math.round(0.8 * SR));
     for (let i = 0; i < b.length; i += 128) m.render(b, i, Math.min(128, b.length - i));
     const drop = renderStats(a, SR, Math.round(0.3 * SR)).rmsDb - renderStats(b, SR, Math.round(0.3 * SR)).rmsDb;
-    r.ok(`${id} ignition cut leaves a residual (drops the level by 6..15 dB)`, drop > 6 && drop < 15, `${drop.toFixed(1)} dB`);
+    r.ok(
+      `${id} ignition cut leaves a residual (drops the level by 6..15 dB)`,
+      drop > 6 && drop < 15,
+      `${drop.toFixed(1)} dB`,
+    );
 
     // damage and limiter stay finite and bounded; pops and one-shots too
     const dm = new EngineModel(prof, SR, 2);

@@ -12,13 +12,21 @@ export const SNOW_CELL_PERIOD = 64;
 export const SNOW_SEEDS = 61;
 
 /** Depth layers for a graphics setting. */
-export function layerCount(setting: SnowfallQuality, layers: Record<SnowfallQuality, number> = TUNING.weather.snow.layers): number {
+export function layerCount(
+  setting: SnowfallQuality,
+  layers: Record<SnowfallQuality, number> = TUNING.weather.snow.layers,
+): number {
   return Math.max(0, Math.round(layers[setting]));
 }
 
 /** Share of the cells that hold a flake: `density` (0..1, the map) x TUNING presence, raised for fewer layers (the
  *  same flakes per metre of depth) and capped at 1. */
-export function presence(density: number, layers: number, high = TUNING.weather.snow.layers.high, base = TUNING.weather.snow.presence): number {
+export function presence(
+  density: number,
+  layers: number,
+  high = TUNING.weather.snow.layers.high,
+  base = TUNING.weather.snow.presence,
+): number {
   const d = Math.min(1, Math.max(0, density));
   if (layers <= 0) return 0;
   return Math.min(1, d * base * (high / layers));
@@ -69,12 +77,23 @@ export function layerFade(z: number, zNear: number, zFar: number, fadeNear: numb
 /** Screen-space motion of a flake in the layer's plane metres over one shutter: `shutter * (qdot + q * approach / z)`
  *  (d(q/z)/dt = qdot/z + q*approach/z^2, times z). `q` is the flake's lateral view position, `qdot` its lateral view
  *  velocity relative to the camera, `approach` the camera's speed toward the layer plane. */
-export function streakVector(q: readonly [number, number], z: number, qdot: readonly [number, number], approach: number, shutter: number): [number, number] {
+export function streakVector(
+  q: readonly [number, number],
+  z: number,
+  qdot: readonly [number, number],
+  approach: number,
+  shutter: number,
+): [number, number] {
   return [shutter * (qdot[0] + (q[0] * approach) / z), shutter * (qdot[1] + (q[1] * approach) / z)];
 }
 
 /** A world vector in view axes (x right, y up, z forward; the axes are unit vectors in world space). */
-export function toView(v: readonly [number, number, number], right: readonly [number, number, number], up: readonly [number, number, number], fwd: readonly [number, number, number]): [number, number, number] {
+export function toView(
+  v: readonly [number, number, number],
+  right: readonly [number, number, number],
+  up: readonly [number, number, number],
+  fwd: readonly [number, number, number],
+): [number, number, number] {
   const dot = (a: readonly [number, number, number]): number => v[0] * a[0] + v[1] * a[1] + v[2] * a[2];
   return [dot(right), dot(up), dot(fwd)];
 }

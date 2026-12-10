@@ -58,7 +58,8 @@ export class AssetLibrary {
       p = (async () => {
         try {
           const res = await fetch(url);
-          if (!res.ok || (res.headers.get("content-type") ?? "").includes("text/html")) throw new Error(`HTTP ${res.status}`);
+          if (!res.ok || (res.headers.get("content-type") ?? "").includes("text/html"))
+            throw new Error(`HTTP ${res.status}`);
           const buf = await res.arrayBuffer();
           this.loaded.set(url, buf);
           return buf;
@@ -137,7 +138,13 @@ export class AssetLibrary {
   createTexture(scene: Scene, url: string, noMipmap = false): Texture {
     const bytes = this.loaded.get(url);
     if (!bytes) return new Texture(url, scene, noMipmap, true, Texture.TRILINEAR_SAMPLINGMODE);
-    const t = new Texture(`data:${url}`, scene, { noMipmap, invertY: true, samplingMode: Texture.TRILINEAR_SAMPLINGMODE, buffer: bytes, deleteBuffer: false });
+    const t = new Texture(`data:${url}`, scene, {
+      noMipmap,
+      invertY: true,
+      samplingMode: Texture.TRILINEAR_SAMPLINGMODE,
+      buffer: bytes,
+      deleteBuffer: false,
+    });
     t.name = url;
     return t;
   }

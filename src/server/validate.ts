@@ -137,7 +137,9 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
     case "useItem":
       if (!intIn(c.car, 0, MAX_CAR)) return null;
       if (c.button === undefined) return { do: "useItem", car: c.car };
-      return c.button === "primary" || c.button === "secondary" ? { do: "useItem", car: c.car, button: c.button } : null;
+      return c.button === "primary" || c.button === "secondary"
+        ? { do: "useItem", car: c.car, button: c.button }
+        : null;
     case "release":
       return intIn(c.car, 0, MAX_CAR) ? { do: "release", car: c.car } : null;
     case "input": {

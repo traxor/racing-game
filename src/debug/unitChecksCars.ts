@@ -66,7 +66,12 @@ function knockSlide(r: UnitRecorder): void {
   h.startSlide(K.gripMul, K.gripRecoverS);
   r.near("knock slide: starts at gripMul", h.knockGrip(), K.gripMul, 1e-9);
   h.startSlide(K.rocketGripMul, K.rocketRecoverS);
-  r.ok("knock slide: a weaker rocket hit does not cut a stronger slide short", h.slideMin === K.gripMul, String(h.slideMin), String(K.gripMul));
+  r.ok(
+    "knock slide: a weaker rocket hit does not cut a stronger slide short",
+    h.slideMin === K.gripMul,
+    String(h.slideMin),
+    String(K.gripMul),
+  );
   h.slideTick(false, 1);
   r.near("knock slide: does not recover in the air", h.knockGrip(), K.gripMul, 1e-9);
   h.slideTick(true, K.gripRecoverS / 2);
@@ -76,12 +81,37 @@ function knockSlide(r: UnitRecorder): void {
   h.startSlide(K.rocketGripMul, K.rocketRecoverS);
   h.reset();
   r.eq("knock slide: reset clears it", h.knockGrip(), 1);
-  r.ok("knock slide: a missile bites harder and longer than a rocket", K.gripMul < K.rocketGripMul && K.gripRecoverS > K.rocketRecoverS, "", "gripMul < rocketGripMul, longer");
+  r.ok(
+    "knock slide: a missile bites harder and longer than a rocket",
+    K.gripMul < K.rocketGripMul && K.gripRecoverS > K.rocketRecoverS,
+    "",
+    "gripMul < rocketGripMul, longer",
+  );
   // blast spin: the nose swings away from the blast side (Babylon yaw + = right), most for side and rear-corner hits
-  r.ok("blast spin: a blast on the right swings the nose into it (positive yaw)", blastSpinShare(2, 0) > 0 && blastSpinShare(-2, 0) < 0, "", "right > 0 > left");
-  r.ok("blast spin: side > front / rear in magnitude", Math.abs(blastSpinShare(2, 0)) > Math.abs(blastSpinShare(0.1, 2)) && Math.abs(blastSpinShare(0.1, 2)) > 0, "", "side > front");
-  r.ok("blast spin: a rear corner spins more than a front corner", Math.abs(blastSpinShare(1, -2)) > Math.abs(blastSpinShare(1, 2)), "", "rear corner > front corner");
-  r.ok("blast spin: never more than the full impulse", Math.abs(blastSpinShare(5, 0)) <= 1 && Math.abs(blastSpinShare(1, -1)) <= 1, "", "<= 1");
+  r.ok(
+    "blast spin: a blast on the right swings the nose into it (positive yaw)",
+    blastSpinShare(2, 0) > 0 && blastSpinShare(-2, 0) < 0,
+    "",
+    "right > 0 > left",
+  );
+  r.ok(
+    "blast spin: side > front / rear in magnitude",
+    Math.abs(blastSpinShare(2, 0)) > Math.abs(blastSpinShare(0.1, 2)) && Math.abs(blastSpinShare(0.1, 2)) > 0,
+    "",
+    "side > front",
+  );
+  r.ok(
+    "blast spin: a rear corner spins more than a front corner",
+    Math.abs(blastSpinShare(1, -2)) > Math.abs(blastSpinShare(1, 2)),
+    "",
+    "rear corner > front corner",
+  );
+  r.ok(
+    "blast spin: never more than the full impulse",
+    Math.abs(blastSpinShare(5, 0)) <= 1 && Math.abs(blastSpinShare(1, -1)) <= 1,
+    "",
+    "<= 1",
+  );
 }
 
 function carHealth(r: UnitRecorder): void {
@@ -168,7 +198,11 @@ function repairKitMaths(r: UnitRecorder): void {
     r.ok(`${id}: hurt, so it needs repair`, h.needsRepair);
     r.eq(`${id}: the kit is taken`, h.repairKit(), true);
     r.eq(`${id}: full HP to the class maximum`, h.health, spec.damage.maxHealth);
-    r.eq(`${id}: every part at 0`, h.parts.every((p) => p === 0), true);
+    r.eq(
+      `${id}: every part at 0`,
+      h.parts.every((p) => p === 0),
+      true,
+    );
     r.ok(`${id}: not wrecked`, !h.wrecked);
     r.eq(`${id}: used up (nothing left to repair)`, h.repairKit(), false);
     // parts alone are enough

@@ -98,7 +98,19 @@ const LANDMARKS = [
 /** Land: OSM island outlines plus Norrmalm (stitched from the Mälaren shoreline and the coastline, closed round the
  *  north) and Södermalm (closed round the south). */
 const ISLANDS = ["way/5004124", "way/4879618", "way/5120299", "way/4230931", "relation/2017429", "relation/2017430"];
-const NORRMALM = ["23160992", "387751720", "387751716", "387751718", "23415913", "15897071", "179775947", "179775941", "13622995", "179775933", "839731720"];
+const NORRMALM = [
+  "23160992",
+  "387751720",
+  "387751716",
+  "387751718",
+  "23415913",
+  "15897071",
+  "179775947",
+  "179775941",
+  "13622995",
+  "179775933",
+  "839731720",
+];
 const SODERMALM = "relation/2017432";
 /** Islands whose buildings are old town (Gamla Stan: Stadsholmen, Riddarholmen, Helgeandsholmen). */
 const OLD_TOWN = ["relation/2017429", "way/5120299", "relation/2017430"];
@@ -107,8 +119,15 @@ const OLD_TOWN = ["relation/2017429", "way/5120299", "relation/2017430"];
 
 async function fetchTiles() {
   fs.mkdirSync(CACHE, { recursive: true });
-  const lats = [[59.3195, 59.327], [59.327, 59.3345]];
-  const lons = [[18.044, 18.056], [18.056, 18.068], [18.068, 18.08]];
+  const lats = [
+    [59.3195, 59.327],
+    [59.327, 59.3345],
+  ];
+  const lons = [
+    [18.044, 18.056],
+    [18.056, 18.068],
+    [18.068, 18.08],
+  ];
   let i = 0;
   for (const [a, b] of lats)
     for (const [c, d] of lons) {
@@ -136,7 +155,8 @@ function parse() {
   };
   const tagsOf = (body) => {
     const t = {};
-    for (const m of body.matchAll(/<tag k="([^"]*)" v="([^"]*)"/g)) t[m[1]] = m[2].replace(/&amp;/g, "&").replace(/&quot;/g, '"');
+    for (const m of body.matchAll(/<tag k="([^"]*)" v="([^"]*)"/g))
+      t[m[1]] = m[2].replace(/&amp;/g, "&").replace(/&quot;/g, '"');
     return t;
   };
   for (const f of files) {
@@ -153,7 +173,11 @@ function parse() {
     }
     for (const m of xml.matchAll(/<relation ([^>]*)>([\s\S]*?)<\/relation>/g)) {
       const id = attr(" " + m[1], "id");
-      const members = [...m[2].matchAll(/<member type="(\w+)" ref="(\d+)" role="([^"]*)"/g)].map((x) => ({ type: x[1], ref: x[2], role: x[3] }));
+      const members = [...m[2].matchAll(/<member type="(\w+)" ref="(\d+)" role="([^"]*)"/g)].map((x) => ({
+        type: x[1],
+        ref: x[2],
+        role: x[3],
+      }));
       rels.set(id, { members, tags: tagsOf(m[2]) });
     }
   }
@@ -162,7 +186,10 @@ function parse() {
 
 // ------------------------------------------------------------------ geometry helpers
 
-const toGame = ([x, y]) => [Math.round((x - CENTER.x) * SCALE * 100) / 100, Math.round((y - CENTER.y) * SCALE * 100) / 100];
+const toGame = ([x, y]) => [
+  Math.round((x - CENTER.x) * SCALE * 100) / 100,
+  Math.round((y - CENTER.y) * SCALE * 100) / 100,
+];
 
 function area(poly) {
   let a = 0;
@@ -202,11 +229,17 @@ function minRect(pts) {
     const th = Math.atan2(y1 - y0, x1 - x0);
     const c = Math.cos(th);
     const s = Math.sin(th);
-    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    let a0 = Infinity,
+      a1 = -Infinity,
+      b0 = Infinity,
+      b1 = -Infinity;
     for (const [x, y] of hull) {
       const a = x * c + y * s;
       const b = -x * s + y * c;
-      a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b);
+      a0 = Math.min(a0, a);
+      a1 = Math.max(a1, a);
+      b0 = Math.min(b0, b);
+      b1 = Math.max(b1, b);
     }
     const A = (a1 - a0) * (b1 - b0);
     if (!best || A < best.A) {
@@ -246,12 +279,19 @@ function simplify(pts, eps) {
     const [ax, ay] = pts[i];
     const [bx, by] = pts[j];
     const L = Math.hypot(bx - ax, by - ay) || 1;
-    let worst = -1, wd = 0;
+    let worst = -1,
+      wd = 0;
     for (let k = i + 1; k < j; k++) {
       const d = Math.abs((bx - ax) * (ay - pts[k][1]) - (ax - pts[k][0]) * (by - ay)) / L;
-      if (d > wd) { wd = d; worst = k; }
+      if (d > wd) {
+        wd = d;
+        worst = k;
+      }
     }
-    if (wd > eps) { keep[worst] = 1; stack.push([i, worst], [worst, j]); }
+    if (wd > eps) {
+      keep[worst] = 1;
+      stack.push([i, worst], [worst, j]);
+    }
   }
   return pts.filter((_, k) => keep[k]);
 }
@@ -267,14 +307,16 @@ function pointInPoly(poly, x, y) {
 }
 
 function segDist(px, py, [ax, ay], [bx, by]) {
-  const dx = bx - ax, dy = by - ay;
+  const dx = bx - ax,
+    dy = by - ay;
   const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(px - ax - t * dx, py - ay - t * dy);
 }
 
 function routeDist(x, y) {
   let d = Infinity;
-  for (let i = 0; i < ROUTE_REAL.length; i++) d = Math.min(d, segDist(x, y, ROUTE_REAL[i], ROUTE_REAL[(i + 1) % ROUTE_REAL.length]));
+  for (let i = 0; i < ROUTE_REAL.length; i++)
+    d = Math.min(d, segDist(x, y, ROUTE_REAL[i], ROUTE_REAL[(i + 1) % ROUTE_REAL.length]));
   return d;
 }
 
@@ -282,7 +324,11 @@ function routeDist(x, y) {
 
 function build() {
   const { nodes, ways, rels } = parse();
-  const wayPts = (id) => ways.get(id).nd.filter((n) => nodes.has(n)).map((n) => nodes.get(n));
+  const wayPts = (id) =>
+    ways
+      .get(id)
+      .nd.filter((n) => nodes.has(n))
+      .map((n) => nodes.get(n));
   const chain = (ids) => {
     // joins ways end to end in list order (each way may need reversing)
     let pts = [];
@@ -300,7 +346,10 @@ function build() {
   };
   /** Outer ring(s) of a relation, joined by shared end nodes. */
   const relRing = (id) => {
-    const segs = rels.get(id).members.filter((m) => m.type === "way" && (m.role === "outer" || m.role === "") && ways.has(m.ref)).map((m) => [...ways.get(m.ref).nd]);
+    const segs = rels
+      .get(id)
+      .members.filter((m) => m.type === "way" && (m.role === "outer" || m.role === "") && ways.has(m.ref))
+      .map((m) => [...ways.get(m.ref).nd]);
     const rings = [];
     while (segs.length) {
       let cur = segs.shift();
@@ -356,7 +405,9 @@ function build() {
     if (r.length < 3) continue;
     // split the ring at its farthest point from the first so each half has distinct ends
     let far = 0;
-    for (let k = 1; k < r.length; k++) if (Math.hypot(r[k][0] - r[0][0], r[k][1] - r[0][1]) > Math.hypot(r[far][0] - r[0][0], r[far][1] - r[0][1])) far = k;
+    for (let k = 1; k < r.length; k++)
+      if (Math.hypot(r[k][0] - r[0][0], r[k][1] - r[0][1]) > Math.hypot(r[far][0] - r[0][0], r[far][1] - r[0][1]))
+        far = k;
     r = simplify(r.slice(0, far + 1), 1.2).concat(simplify([...r.slice(far), r[0]], 1.2).slice(1, -1));
     if (Math.abs(area(r)) < 50) continue;
     land.push({ ref, ring: r });
@@ -380,11 +431,17 @@ function build() {
       const dir = Math.atan2(b[0] - a[0], b[1] - a[1]); // heading of the road
       const ax = [Math.cos(dir), -Math.sin(dir)]; // local x
       const az = [Math.sin(dir), Math.cos(dir)]; // local z
-      let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+      let u0 = Infinity,
+        u1 = -Infinity,
+        v0 = Infinity,
+        v1 = -Infinity;
       for (const [x, y] of pts) {
         const u = (x - a[0]) * ax[0] + (y - a[1]) * ax[1];
         const v = (x - a[0]) * az[0] + (y - a[1]) * az[1];
-        u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+        u0 = Math.min(u0, u);
+        u1 = Math.max(u1, u);
+        v0 = Math.min(v0, v);
+        v1 = Math.max(v1, v);
       }
       hw = Math.min(-u0, u1); // symmetric about the road: the narrower side (the wider one would overhang the water)
       hd = (v1 - v0) / 2;
@@ -400,7 +457,9 @@ function build() {
       const alongHeading = Math.atan2(Math.cos(r.th), Math.sin(r.th)); // heading of the direction (cos th, sin th)
       const cands = [0, 1, 2, 3].map((k) => alongHeading + (k * Math.PI) / 2);
       const [fx, fy] = FRONT[lm.front];
-      heading = cands.reduce((best, h) => (-Math.sin(h) * fx - Math.cos(h) * fy > -Math.sin(best) * fx - Math.cos(best) * fy ? h : best));
+      heading = cands.reduce((best, h) =>
+        -Math.sin(h) * fx - Math.cos(h) * fy > -Math.sin(best) * fx - Math.cos(best) * fy ? h : best,
+      );
       const k = Math.round((heading - alongHeading) / (Math.PI / 2));
       const zAlong = ((k % 2) + 2) % 2 === 0;
       hd = zAlong ? r.ha : r.hb;
@@ -425,20 +484,37 @@ function build() {
   const fps = [];
   const stats = { total: 0, far: 0, water: 0, landmark: 0, tiny: 0, split: 0 };
   const buildingRings = [];
-  for (const [id, w] of ways) if (w.tags.building && w.tags.building !== "no" && !w.tags["building:part"]) buildingRings.push({ ref: `way/${id}`, tags: w.tags, rings: [wayPts(id)] });
-  for (const [id, r] of rels) if (r.tags.building && r.tags.type === "multipolygon") buildingRings.push({ ref: `relation/${id}`, tags: r.tags, rings: relRing(id) });
+  for (const [id, w] of ways)
+    if (w.tags.building && w.tags.building !== "no" && !w.tags["building:part"])
+      buildingRings.push({ ref: `way/${id}`, tags: w.tags, rings: [wayPts(id)] });
+  for (const [id, r] of rels)
+    if (r.tags.building && r.tags.type === "multipolygon")
+      buildingRings.push({ ref: `relation/${id}`, tags: r.tags, rings: relRing(id) });
   // ways that are outer members of building relations are not buildings by themselves (their tags are usually empty)
   for (const b of buildingRings) {
     stats.total++;
-    if (landmarkIds.has(b.ref)) { stats.landmark++; continue; }
+    if (landmarkIds.has(b.ref)) {
+      stats.landmark++;
+      continue;
+    }
     for (const ring of b.rings) {
       if (ring.length < 3) continue;
-      const pts = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.slice(0, -1) : ring;
+      const pts =
+        ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.slice(0, -1) : ring;
       const A = Math.abs(area(pts));
-      if (A < 30) { stats.tiny++; continue; }
+      if (A < 30) {
+        stats.tiny++;
+        continue;
+      }
       const c = pts.reduce((s, p) => [s[0] + p[0] / pts.length, s[1] + p[1] / pts.length], [0, 0]);
-      if (routeDist(c[0], c[1]) > REACH) { stats.far++; continue; }
-      if (!onLand(c[0], c[1])) { stats.water++; continue; }
+      if (routeDist(c[0], c[1]) > REACH) {
+        stats.far++;
+        continue;
+      }
+      if (!onLand(c[0], c[1])) {
+        stats.water++;
+        continue;
+      }
       const gt = (k) => (b.tags[k] !== undefined ? parseFloat(b.tags[k]) : NaN);
       const oldtown = oldTownRings.some((r) => pointInPoly(r, c[0], c[1]));
       let height = gt("height");
@@ -448,7 +524,15 @@ function build() {
       }
       height = Math.min(height, 80);
       const kind = b.tags.building;
-      const style = height > 42 ? "towers" : ["industrial", "warehouse", "train_station", "transportation", "parking", "retail"].includes(kind) && !oldtown ? "warehouse" : oldtown ? "oldtown" : "midrise";
+      const style =
+        height > 42
+          ? "towers"
+          : ["industrial", "warehouse", "train_station", "transportation", "parking", "retail"].includes(kind) &&
+              !oldtown
+            ? "warehouse"
+            : oldtown
+              ? "oldtown"
+              : "midrise";
       // split low-fill outlines (L shapes, long bent blocks) along the long axis
       const pieces = [];
       const r0 = minRect(pts);
@@ -456,7 +540,8 @@ function build() {
       if (fill < 0.62 && r0.ha > 14) {
         stats.split++;
         const n = Math.min(4, Math.max(2, Math.round(r0.ha / 14)));
-        const c0 = Math.cos(r0.th), s0 = Math.sin(r0.th);
+        const c0 = Math.cos(r0.th),
+          s0 = Math.sin(r0.th);
         const base = r0.cx * c0 + r0.cy * s0 - r0.ha;
         for (let k = 0; k < n; k++) {
           let p = clipHalf(pts, c0, s0, base + ((k + 1) * 2 * r0.ha) / n);
@@ -469,7 +554,15 @@ function build() {
         const [gx, gz] = toGame([r.cx, r.cy]);
         if (Math.abs(gx) > HALF - 5 || Math.abs(gz) > HALF - 5) continue;
         const heading = Math.atan2(Math.cos(r.th), Math.sin(r.th));
-        fps.push([gx, gz, +(r.hb * SCALE).toFixed(2), +(r.ha * SCALE).toFixed(2), +heading.toFixed(4), +(height * HEIGHT_SCALE).toFixed(1), style]);
+        fps.push([
+          gx,
+          gz,
+          +(r.hb * SCALE).toFixed(2),
+          +(r.ha * SCALE).toFixed(2),
+          +heading.toFixed(4),
+          +(height * HEIGHT_SCALE).toFixed(1),
+          style,
+        ]);
       }
     }
   }
@@ -480,25 +573,39 @@ function build() {
   const flat = fps.flatMap((f) => [f[0], f[1], f[2], f[3], f[4], f[5], STYLES.indexOf(f[6])]);
   const lines = [];
   lines.push("// GENERATED by scripts/stockholm-osm.mjs (do not edit by hand): node scripts/stockholm-osm.mjs build");
-  lines.push("// Map data derived from OpenStreetMap, © OpenStreetMap contributors, available under the Open Database License");
+  lines.push(
+    "// Map data derived from OpenStreetMap, © OpenStreetMap contributors, available under the Open Database License",
+  );
   lines.push("// (ODbL 1.0, https://www.openstreetmap.org/copyright). This file is a derived database under the ODbL.");
-  lines.push(`// Game frame: x = (east - ${CENTER.x}) * ${SCALE}, z = (north - ${CENTER.y}) * ${SCALE} metres (real metres from ${LAT0} N ${LON0} E); heights x ${HEIGHT_SCALE}.`);
+  lines.push(
+    `// Game frame: x = (east - ${CENTER.x}) * ${SCALE}, z = (north - ${CENTER.y}) * ${SCALE} metres (real metres from ${LAT0} N ${LON0} E); heights x ${HEIGHT_SCALE}.`,
+  );
   lines.push("");
   lines.push(`export const STOCKHOLM_SCALE = ${SCALE};`);
   lines.push(`export const STOCKHOLM_HEIGHT_SCALE = ${HEIGHT_SCALE};`);
   lines.push("");
-  lines.push("/** The route: street centreline points in the game frame, driving order, closed (name of the place, or empty). */");
-  lines.push(`export const STOCKHOLM_ROUTE: readonly (readonly [number, number, string])[] = ${JSON.stringify(route)};`);
+  lines.push(
+    "/** The route: street centreline points in the game frame, driving order, closed (name of the place, or empty). */",
+  );
+  lines.push(
+    `export const STOCKHOLM_ROUTE: readonly (readonly [number, number, string])[] = ${JSON.stringify(route)};`,
+  );
   lines.push("");
   lines.push("/** Land outlines in the game frame (islands, Norrmalm, Södermalm), clipped to the terrain square. */");
   lines.push("export const STOCKHOLM_LAND: readonly { ref: string; ring: [number, number][] }[] = [");
   for (const l of landGame) lines.push(`  { ref: ${JSON.stringify(l.ref)}, ring: ${JSON.stringify(l.ring)} },`);
   lines.push("];");
   lines.push("");
-  lines.push("/** Landmark fits (LandmarkSpec without heightScale): centre, heading (local -Z = the model's front), half extents. */");
-  lines.push(`export const STOCKHOLM_LANDMARKS = ${JSON.stringify(landmarkOut, null, 1).replace(/\n\s*/g, " ")} as const;`);
+  lines.push(
+    "/** Landmark fits (LandmarkSpec without heightScale): centre, heading (local -Z = the model's front), half extents. */",
+  );
+  lines.push(
+    `export const STOCKHOLM_LANDMARKS = ${JSON.stringify(landmarkOut, null, 1).replace(/\n\s*/g, " ")} as const;`,
+  );
   lines.push("");
-  lines.push(`/** Building footprints, 7 numbers each: x, z, halfWidth, halfDepth, heading, height, style (${STYLES.map((s, i) => `${i} ${s}`).join(", ")}). */`);
+  lines.push(
+    `/** Building footprints, 7 numbers each: x, z, halfWidth, halfDepth, heading, height, style (${STYLES.map((s, i) => `${i} ${s}`).join(", ")}). */`,
+  );
   lines.push("export const STOCKHOLM_FOOTPRINT_STYLES = " + JSON.stringify(STYLES) + " as const;");
   lines.push("// prettier-ignore");
   lines.push(`export const STOCKHOLM_FOOTPRINTS: readonly number[] = [`);
@@ -506,7 +613,9 @@ function build() {
   lines.push("];");
   lines.push("");
   fs.writeFileSync(OUT, lines.join("\n"));
-  console.log(`wrote ${path.relative(ROOT, OUT)}: ${landGame.length} land rings (${landGame.reduce((s, l) => s + l.ring.length, 0)} points), ${fps.length} footprints, ${landmarkOut.length} landmarks`);
+  console.log(
+    `wrote ${path.relative(ROOT, OUT)}: ${landGame.length} land rings (${landGame.reduce((s, l) => s + l.ring.length, 0)} points), ${fps.length} footprints, ${landmarkOut.length} landmarks`,
+  );
   console.log("  buildings:", JSON.stringify(stats));
   for (const l of landmarkOut) console.log("  ", JSON.stringify(l));
 }

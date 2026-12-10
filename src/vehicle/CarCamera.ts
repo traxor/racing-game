@@ -252,7 +252,10 @@ export class CarCamera {
     const speedRatio = clamp(t.renderSpeedKmh / maxSpeed, 0, 1.4);
     this.boostBlend += ((t.boosting ? 1 : 0) - this.boostBlend) * (1 - Math.exp(-6 * dt));
     const targetFov =
-      c.baseFov + c.maxFovAdd * speedRatio * speedRatio + c.boostFovAdd * this.boostBlend + c.driftFovAdd * this.driftBlend;
+      c.baseFov +
+      c.maxFovAdd * speedRatio * speedRatio +
+      c.boostFovAdd * this.boostBlend +
+      c.driftFovAdd * this.driftBlend;
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-4 * dt));
     this.camera.fov = this.fov;
 

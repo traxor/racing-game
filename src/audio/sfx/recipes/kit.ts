@@ -1,7 +1,20 @@
 // Synthesis helpers shared by the effect and ambience recipes (pure, DOM-free, deterministic through dsp.ts `rng`).
 // Built on `../../dsp`: this file only adds the shaping blocks the recipes keep repeating (coloured noise, swept
 // filters, modal resonators, crackle, a small reverb, circular mixing for exactly periodic loops, finishing).
-import { Biquad, DelayLine, OnePole, SAMPLE_RATE, TAU, clamp, fadeEdges, makeLoop, normalize, rng, seconds, whiteNoise } from "../../dsp";
+import {
+  Biquad,
+  DelayLine,
+  OnePole,
+  SAMPLE_RATE,
+  TAU,
+  clamp,
+  fadeEdges,
+  makeLoop,
+  normalize,
+  rng,
+  seconds,
+  whiteNoise,
+} from "../../dsp";
 import type { BiquadType } from "../../dsp";
 
 export const SR = SAMPLE_RATE;
@@ -14,7 +27,13 @@ export type Fn = (t: number) => number;
 export function pinkNoise(n: number, seed: number): Float32Array {
   const r = rng(seed);
   const out = new Float32Array(n);
-  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  let b0 = 0,
+    b1 = 0,
+    b2 = 0,
+    b3 = 0,
+    b4 = 0,
+    b5 = 0,
+    b6 = 0;
   for (let i = 0; i < n; i++) {
     const w = r() * 2 - 1;
     b0 = 0.99886 * b0 + w * 0.0555179;
@@ -42,7 +61,14 @@ export function brownNoise(n: number, seed: number): Float32Array {
 }
 
 /** Filter with a fixed or time-varying cutoff (coefficients refreshed every `step` samples). New array. */
-export function filt(src: Float32Array, type: BiquadType, freq: number | Fn, q = 0.707, gainDb = 0, step = 16): Float32Array {
+export function filt(
+  src: Float32Array,
+  type: BiquadType,
+  freq: number | Fn,
+  q = 0.707,
+  gainDb = 0,
+  step = 16,
+): Float32Array {
   const out = new Float32Array(src.length);
   const isFn = typeof freq === "function";
   const f = new Biquad(type, isFn ? freq(0) : freq, q, gainDb);
@@ -194,7 +220,12 @@ export function impulses(n: number, seed: number, rate: number | Fn, ampPow = 3)
 export function reverb(src: Float32Array, wet: number, decay: number, dampHz = 5000): Float32Array {
   const delays = [1687, 1601, 2053, 2251].map((d) => Math.round((d * SR) / 44100));
   const out = new Float32Array(src.length);
-  const lines = delays.map((d) => ({ d, line: new DelayLine(d + 4), damp: OnePole.fromCutoff(dampHz), g: Math.pow(10, (-3 * d) / SR / Math.max(0.05, decay)) }));
+  const lines = delays.map((d) => ({
+    d,
+    line: new DelayLine(d + 4),
+    damp: OnePole.fromCutoff(dampHz),
+    g: Math.pow(10, (-3 * d) / SR / Math.max(0.05, decay)),
+  }));
   let ap1 = 0;
   for (let i = 0; i < src.length; i++) {
     const x = src[i]!;
@@ -276,15 +307,28 @@ export function loopFinish(buf: Float32Array, peak = 0.85): Float32Array {
 export function loopTone(n: number, f0: number, mods: [number, number][] = [], phase0 = 0): Float32Array {
   const T = n / SR;
   const f = Math.max(1, Math.round(f0 * T)) / T;
-  return osc(n, (t) => f * (1 + mods.reduce((s, [c, d], i) => s + d * Math.sin((TAU * c * t) / T + i * 1.7), 0)), phase0);
+  return osc(
+    n,
+    (t) => f * (1 + mods.reduce((s, [c, d], i) => s + d * Math.sin((TAU * c * t) / T + i * 1.7), 0)),
+    phase0,
+  );
 }
 
 /** A bell / chime: inharmonic-ish partials, each with its own decay (seconds). */
-export function bell(durS: number, f: number, opts: { amp?: number; decay?: number; partials?: [ratio: number, amp: number, decayMul: number][] } = {}): Float32Array {
+export function bell(
+  durS: number,
+  f: number,
+  opts: { amp?: number; decay?: number; partials?: [ratio: number, amp: number, decayMul: number][] } = {},
+): Float32Array {
   const n = seconds(durS);
   const out = new Float32Array(n);
   const decay = opts.decay ?? 0.35;
-  const parts = opts.partials ?? [[1, 1, 1], [2.0, 0.45, 0.7], [3.01, 0.25, 0.5], [4.2, 0.12, 0.35]];
+  const parts = opts.partials ?? [
+    [1, 1, 1],
+    [2.0, 0.45, 0.7],
+    [3.01, 0.25, 0.5],
+    [4.2, 0.12, 0.35],
+  ];
   for (const [ratio, amp, dm] of parts) {
     const w = (TAU * f * ratio) / SR;
     const tau = decay * dm * SR;
@@ -299,7 +343,13 @@ export function bell(durS: number, f: number, opts: { amp?: number; decay?: numb
 }
 
 /** Soft tone burst with a smooth raised-cosine envelope (UI beeps, warning tones), harmonic amplitudes optional. */
-export function toneBurst(durS: number, f: number | Fn, amps: number[] = [1], attackS = 0.006, releaseS = 0.03): Float32Array {
+export function toneBurst(
+  durS: number,
+  f: number | Fn,
+  amps: number[] = [1],
+  attackS = 0.006,
+  releaseS = 0.03,
+): Float32Array {
   const n = seconds(durS);
   const fn: Fn = typeof f === "number" ? () => f : f;
   const out = harmonics(n, fn, amps);

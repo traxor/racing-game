@@ -26,7 +26,8 @@ export function decode(buf) {
   const w = Number(m[2]);
   const px = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) {
-    if (buf[p] !== 2 || buf[p + 1] !== 2 || ((buf[p + 2] << 8) | buf[p + 3]) !== w) throw new Error("only new-style RLE supported");
+    if (buf[p] !== 2 || buf[p + 1] !== 2 || ((buf[p + 2] << 8) | buf[p + 3]) !== w)
+      throw new Error("only new-style RLE supported");
     p += 4;
     for (let c = 0; c < 4; c++) {
       let x = 0;
@@ -62,7 +63,8 @@ function encode({ header, res, w, h, px }) {
           x += run;
         } else {
           let n = 0;
-          while (x + n < w && n < 128 && !(x + n + 2 < w && ch[x + n] === ch[x + n + 1] && ch[x + n] === ch[x + n + 2])) n++;
+          while (x + n < w && n < 128 && !(x + n + 2 < w && ch[x + n] === ch[x + n + 1] && ch[x + n] === ch[x + n + 2]))
+            n++;
           if (n === 0) n = 1;
           bytes.push(n, ...ch.subarray(x, x + n));
           x += n;

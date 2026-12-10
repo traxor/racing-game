@@ -4,6 +4,8 @@ import type { Car } from "../vehicle/Car";
 import { HomingMissile, tailgunnerVariant } from "./HomingMissile";
 
 export function pressTailgunner(ctx: GameContext, owner: Car): boolean {
-  ctx.spawnWeapon(new HomingMissile(ctx, owner, HomingMissile.pickTarget(ctx, owner, "back"), "back", tailgunnerVariant()));
+  ctx.spawnWeapon(
+    new HomingMissile(ctx, owner, HomingMissile.pickTarget(ctx, owner, "back"), "back", tailgunnerVariant()),
+  );
   return true;
 }

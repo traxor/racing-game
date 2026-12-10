@@ -268,7 +268,9 @@ function clientMessageSuite(r: UnitRecorder): void {
   const entry = { tick: 10, steer: 0.5, throttle: 1, brake: 0 };
   r.eq("input: one entry, flags default to 0", pm({ type: "input", inputs: [entry] }), {
     type: "input",
-    inputs: [{ tick: 10, steer: 0.5, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }],
+    inputs: [
+      { tick: 10, steer: 0.5, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 },
+    ],
   });
   r.eq("input: empty list is valid", pm({ type: "input", inputs: [] }), { type: "input", inputs: [] });
   r.eq(
@@ -1361,7 +1363,7 @@ function snap(tick: number, cars: NetCar[], clock: Partial<NetSnapshot["clock"]>
     events: [],
   };
 }
-const out =(): NetCar => car(0);
+const out = (): NetCar => car(0);
 
 export function interpolatorSuite(r: UnitRecorder): void {
   const s0 = snap(10, [car(0)]);
@@ -1568,5 +1570,9 @@ export function interpolatorSuite(r: UnitRecorder): void {
       [2, 5],
     ],
   );
-  r.same("projectiles: without b the list is a's", blendProjectiles({ a: ms0, b: null, t: 0, extrap: 0 }), ms0.projectiles);
+  r.same(
+    "projectiles: without b the list is a's",
+    blendProjectiles({ a: ms0, b: null, t: 0, extrap: 0 }),
+    ms0.projectiles,
+  );
 }

@@ -35,7 +35,20 @@ import { LAMP_MAP_RANGE } from "../track/lampLightMap";
 import { TUNNEL_LAMP_COLOR } from "../track/tunnelLightMap";
 import { MAX_ICE_SEGMENTS, packIceLane } from "../track/iceLane";
 import type { IceLaneSegment } from "../track/iceLane";
-import { GLSL_HOLES, GLSL_ICE_LANE, GLSL_SHEET, HOLES_SLOTS, ICE_DEFS_GLSL, ICE_DEFS_WGSL, ICE_ROUGHNESS, ICE_SAVE_GLSL, ICE_SAVE_WGSL, WGSL_HOLES, WGSL_ICE_LANE, WGSL_SHEET } from "./IceLookShaders";
+import {
+  GLSL_HOLES,
+  GLSL_ICE_LANE,
+  GLSL_SHEET,
+  HOLES_SLOTS,
+  ICE_DEFS_GLSL,
+  ICE_DEFS_WGSL,
+  ICE_ROUGHNESS,
+  ICE_SAVE_GLSL,
+  ICE_SAVE_WGSL,
+  WGSL_HOLES,
+  WGSL_ICE_LANE,
+  WGSL_SHEET,
+} from "./IceLookShaders";
 import { boundIceHoleUniforms } from "./IceHoleData";
 import type { NightLightHub } from "./NightLightMap";
 import type { TaperMark } from "../track/taperMarks";
@@ -71,10 +84,15 @@ const CONSTS = (lang: "glsl" | "wgsl"): string => {
     { tileA: 3.2, tileB: 7.5, lo: 0.78, hi: 0.92, patch: 0.55, tint: [0.9, 0.9, 0.9] }, // city: paving slabs / worn concrete
     { tileA: 7, tileB: 14, lo: 0.6, hi: 0.8, patch: 0.74, tint: [0.82, 0.84, 0.88] }, // alpine: powdery snow, rock only on steep slopes
   ];
-  const decl = (name: string, v: string, type: string): string => (lang === "glsl" ? `const ${type} ${name} = ${v};` : `const ${name}: ${type === "float" ? "f32" : "vec3f"} = ${v};`);
-  const vec3 = (t: number[]): string => (lang === "glsl" ? `vec3(${f(t[0]!)},${f(t[1]!)},${f(t[2]!)})` : `vec3f(${f(t[0]!)},${f(t[1]!)},${f(t[2]!)})`);
+  const decl = (name: string, v: string, type: string): string =>
+    lang === "glsl" ? `const ${type} ${name} = ${v};` : `const ${name}: ${type === "float" ? "f32" : "vec3f"} = ${v};`;
+  const vec3 = (t: number[]): string =>
+    lang === "glsl" ? `vec3(${f(t[0]!)},${f(t[1]!)},${f(t[2]!)})` : `vec3f(${f(t[0]!)},${f(t[1]!)},${f(t[2]!)})`;
   return sets
-    .map((s, i) => `#if TERRAIN_SURFACE == ${i}\n${decl("TILE_A", f(s.tileA), "float")}\n${decl("TILE_B", f(s.tileB), "float")}\n${decl("SLOPE_LO", f(s.lo), "float")}\n${decl("SLOPE_HI", f(s.hi), "float")}\n${decl("PATCH_T", f(s.patch), "float")}\n${decl("TINT_B", vec3(s.tint), "vec3")}\n#endif`)
+    .map(
+      (s, i) =>
+        `#if TERRAIN_SURFACE == ${i}\n${decl("TILE_A", f(s.tileA), "float")}\n${decl("TILE_B", f(s.tileB), "float")}\n${decl("SLOPE_LO", f(s.lo), "float")}\n${decl("SLOPE_HI", f(s.hi), "float")}\n${decl("PATCH_T", f(s.patch), "float")}\n${decl("TINT_B", vec3(s.tint), "vec3")}\n#endif`,
+    )
     .join("\n");
 };
 
@@ -195,7 +213,6 @@ const WGSL_VARIATION = `
   surfaceAlbedo = surfaceAlbedo * (0.85 + 0.3*big) * (0.92 + 0.16*fine) * (1.0 - 0.28*dirt);
 }
 `;
-
 
 const GLSL_ROAD = `
 {
@@ -402,7 +419,10 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   readonly owner: Material;
   private ice: { data: Float32Array; bounds: [number, number, number, number] } | null = null;
 
-  constructor(material: Material, readonly mode: "terrain" | "variation" | "road" | "lit" | "sheet") {
+  constructor(
+    material: Material,
+    readonly mode: "terrain" | "variation" | "road" | "lit" | "sheet",
+  ) {
     super(material, "TrackShading", 200, {
       TRACK_TERRAIN: false,
       TRACK_VARIATION: false,
@@ -485,10 +505,17 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     d.TRACK_LAMPS = this.hub !== null && !this.tunnel;
     d.TRACK_TUNNEL = this.hub !== null && this.tunnel;
     d.TRACK_TUNNEL_TERRAIN = this.hub !== null && this.tunnel && this.mode === "terrain";
-    d.TRACK_WET = this.hub !== null && !this.tunnel && this.wetOn && (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
+    d.TRACK_WET =
+      this.hub !== null &&
+      !this.tunnel &&
+      this.wetOn &&
+      (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
   }
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize?: number }[]; fragment: string } {
+  override getUniforms(): {
+    ubo: { name: string; size: number; type: string; arraySize?: number }[];
+    fragment: string;
+  } {
     const ubo: { name: string; size: number; type: string; arraySize?: number }[] = [];
     let fragment = "";
     if (this.mode === "road") {
@@ -496,7 +523,10 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       fragment += `#ifdef TRACK_CHEVRONS\nuniform vec4 trackChev[${MAX_TAPER_MARKS * 3}];\n#endif\n`;
     }
     if (this.mode === "road" && this.ice) {
-      ubo.push({ name: "trackIce", size: 4, type: "vec4", arraySize: MAX_ICE_SEGMENTS * 2 }, { name: "trackIceB", size: 4, type: "vec4" });
+      ubo.push(
+        { name: "trackIce", size: 4, type: "vec4", arraySize: MAX_ICE_SEGMENTS * 2 },
+        { name: "trackIceB", size: 4, type: "vec4" },
+      );
       fragment += `#ifdef TRACK_ICE\nuniform vec4 trackIce[${MAX_ICE_SEGMENTS * 2}];\nuniform vec4 trackIceB;\n#endif\n`;
     }
     if (this.wantsHoles()) {
@@ -505,7 +535,8 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     }
     if (this.hub) {
       ubo.push({ name: "trackLampA", size: 4, type: "vec4" }, { name: "trackLampB", size: 4, type: "vec4" });
-      fragment += "#if defined(TRACK_LAMPS) || defined(TRACK_TUNNEL)\nuniform vec4 trackLampA;\nuniform vec4 trackLampB;\n#endif\n";
+      fragment +=
+        "#if defined(TRACK_LAMPS) || defined(TRACK_TUNNEL)\nuniform vec4 trackLampA;\nuniform vec4 trackLampB;\n#endif\n";
       if (this.tunnel) {
         ubo.push({ name: "trackFillA", size: 4, type: "vec4" }, { name: "trackFillB", size: 4, type: "vec4" });
         fragment += "#ifdef TRACK_TUNNEL\nuniform vec4 trackFillA;\nuniform vec4 trackFillB;\n#endif\n";
@@ -515,18 +546,34 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   }
 
   private all(): BaseTexture[] {
-    if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet") return this.hub ? [this.hub.texture] : [];
+    if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet")
+      return this.hub ? [this.hub.texture] : [];
     const lamp = this.hub ? [this.hub.texture] : [];
     return [...this.allLayers(), ...lamp];
   }
 
   private allLayers(): BaseTexture[] {
-    if (this.mode === "road") return this.layers ? [this.layers.a.diffuse, this.layers.a.normal, this.layers.a.arm] : [];
-    return this.layers ? [this.layers.a.diffuse, this.layers.a.normal, this.layers.a.arm, this.layers.b.diffuse, this.layers.b.normal, this.layers.b.arm] : [];
+    if (this.mode === "road")
+      return this.layers ? [this.layers.a.diffuse, this.layers.a.normal, this.layers.a.arm] : [];
+    return this.layers
+      ? [
+          this.layers.a.diffuse,
+          this.layers.a.normal,
+          this.layers.a.arm,
+          this.layers.b.diffuse,
+          this.layers.b.normal,
+          this.layers.b.arm,
+        ]
+      : [];
   }
 
   override isReadyForSubMesh(): boolean {
-    return this.mode === "variation" || this.mode === "lit" || this.mode === "sheet" || (this.layers !== null && this.all().every((t) => t.isReady()));
+    return (
+      this.mode === "variation" ||
+      this.mode === "lit" ||
+      this.mode === "sheet" ||
+      (this.layers !== null && this.all().every((t) => t.isReady()))
+    );
   }
 
   override hasTexture(texture: BaseTexture): boolean {
@@ -547,15 +594,28 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     const hub = this.hub;
     if (hub) {
       uniformBuffer.setTexture("tLamp", hub.texture);
-      uniformBuffer.updateFloat4("trackLampA", hub.frame.originX, hub.frame.originZ, hub.frame.invWidth, hub.frame.invHeight);
+      uniformBuffer.updateFloat4(
+        "trackLampA",
+        hub.frame.originX,
+        hub.frame.originZ,
+        hub.frame.invWidth,
+        hub.frame.invHeight,
+      );
       // lamp gain: painted lines and stub paint (white, high albedo) get less, or they glare and bloom under every lamp
-      uniformBuffer.updateFloat4("trackLampB", hub.level, this.mode === "lit" ? 0.55 : 1, this.wetOn ? hub.level : 0, 0);
+      uniformBuffer.updateFloat4(
+        "trackLampB",
+        hub.level,
+        this.mode === "lit" ? 0.55 : 1,
+        this.wetOn ? hub.level : 0,
+        0,
+      );
       if (this.tunnel) {
         uniformBuffer.updateFloat4("trackFillA", ...hub.fillSky, 0);
         uniformBuffer.updateFloat4("trackFillB", ...hub.fillGround, 0);
       }
     }
-    if (this.wantsHoles()) uniformBuffer.updateFloatArray("trackHoles", boundIceHoleUniforms(this._material.getScene()));
+    if (this.wantsHoles())
+      uniformBuffer.updateFloatArray("trackHoles", boundIceHoleUniforms(this._material.getScene()));
     if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet" || !this.layers) return;
     if (this.mode === "road" && this.chevrons) uniformBuffer.updateFloatArray("trackChev", this.chevrons);
     if (this.mode === "road" && this.ice) {
@@ -594,7 +654,12 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       return code;
     };
     if (this.mode === "sheet") {
-      return withIceRough(night({ defs: `${noise}\n${iceDefs}`, alpha: `${wgsl ? WGSL_SHEET : GLSL_SHEET}\n${wgsl ? WGSL_HOLES : GLSL_HOLES}` }));
+      return withIceRough(
+        night({
+          defs: `${noise}\n${iceDefs}`,
+          alpha: `${wgsl ? WGSL_SHEET : GLSL_SHEET}\n${wgsl ? WGSL_HOLES : GLSL_HOLES}`,
+        }),
+      );
     }
     if (this.mode === "lit") return lit ? night({}) : null;
     if (this.mode === "variation") {
@@ -605,7 +670,9 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     }
     if (this.mode === "road") {
       const names = SAMPLERS.slice(0, 3);
-      const decl = wgsl ? names.map((n) => `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;`).join("\n") : names.map((n) => `uniform sampler2D ${n};`).join("\n");
+      const decl = wgsl
+        ? names.map((n) => `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;`).join("\n")
+        : names.map((n) => `uniform sampler2D ${n};`).join("\n");
       const iceOn = this.ice !== null;
       const road = night({
         defs: `#ifdef TRACK_ROAD\n${decl}\n${noise}\n#endif${iceOn ? `\n${iceDefs}` : ""}`,

@@ -393,9 +393,27 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
     );
 
     await startRace(honest, [honest, cheat], "test-oval", 3);
-    honest.startDriving(() => ({ steer: 0, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }));
+    honest.startDriving(() => ({
+      steer: 0,
+      throttle: 1,
+      brake: 0,
+      drift: 0,
+      useItem: 0,
+      useSecondary: 0,
+      lookBack: 0,
+      reset: 0,
+    }));
     // legal-looking but out of range: steer 50 / throttle 50 / brake -5 must be clamped to full lock + full throttle
-    cheat.startDriving(() => ({ steer: 50, throttle: 50, brake: -5, drift: 1, useItem: 1, useSecondary: 1, lookBack: 1, reset: 0 }));
+    cheat.startDriving(() => ({
+      steer: 50,
+      throttle: 50,
+      brake: -5,
+      drift: 1,
+      useItem: 1,
+      useSecondary: 1,
+      lookBack: 1,
+      reset: 0,
+    }));
 
     // garbage, one message every 400 ms
     const nanText = '{"type":"input","inputs":[{"tick":100,"steer":NaN,"throttle":1,"brake":0}]}';
@@ -537,7 +555,11 @@ const socketAbuse: ScenarioFn = async (env, c) => {
       [...new Set(statuses)].join(" | "),
     );
     const after = await rig.connect("After", LAN_LINK);
-    c.check("a normal client connects after 16 resets", after.welcomed && after.closeCode === null, `close ${after.closeCode}`);
+    c.check(
+      "a normal client connects after 16 resets",
+      after.welcomed && after.closeCode === null,
+      `close ${after.closeCode}`,
+    );
 
     /** Opens a text message with "{" and sends 200 more non-final continuation frames; the server's close code. */
     const fragmented = async (payload: readonly number[]): Promise<number | null> => {
@@ -919,7 +941,11 @@ const devMapGate: ScenarioFn = async (env, c) => {
     a.send({ type: "lobby", mapId: "city-test", laps: 2 });
     a.send({ type: "lobby", mapId: "frostline-pass", laps: 2 });
     await until(() => a.lobby?.mapId === "frostline-pass", 3000, "real map accepted");
-    c.check("dev maps refused, real map accepted", a.lobby!.mapId === "frostline-pass" && a.errors.length >= 2, a.errors.join(","));
+    c.check(
+      "dev maps refused, real map accepted",
+      a.lobby!.mapId === "frostline-pass" && a.errors.length >= 2,
+      a.errors.join(","),
+    );
     a.send({ type: "lobby", mapId: TUTORIAL_MAP_ID, laps: 2 });
     await until(() => a.errors.length >= 3, 3000, "tutorial map refused");
     c.check(
@@ -1372,16 +1398,46 @@ const iceHoles: ScenarioFn = async (env, c) => {
     await until(() => a.lastSnap!.holes.length === 1 && b.lastSnap!.holes.length === 1, 3000, "hole in the snapshots");
     const want = server[0]!;
     const same = (h: number[] | undefined): boolean =>
-      !!h && h[0] === want.id && h[1] === want.x && h[2] === want.z && h[3] === want.r0 && h[4] === want.born && h[5] === want.freezeS && h[6] === want.owner && h[7] === want.ff;
-    c.check("both clients carry the server's tuple (id x z r0 born freezeS owner ff)", same(a.lastSnap!.holes[0]) && same(b.lastSnap!.holes[0]), JSON.stringify(a.lastSnap!.holes[0]));
+      !!h &&
+      h[0] === want.id &&
+      h[1] === want.x &&
+      h[2] === want.z &&
+      h[3] === want.r0 &&
+      h[4] === want.born &&
+      h[5] === want.freezeS &&
+      h[6] === want.owner &&
+      h[7] === want.ff;
+    c.check(
+      "both clients carry the server's tuple (id x z r0 born freezeS owner ff)",
+      same(a.lastSnap!.holes[0]) && same(b.lastSnap!.holes[0]),
+      JSON.stringify(a.lastSnap!.holes[0]),
+    );
     await until(() => a.iceEvents.some((e) => e.type === "sunk"), 5000, "sunk event");
     const types = a.iceEvents.map((e) => e.type);
-    c.check("iceCrack, iceOpen and sunk events arrived, in order", types.indexOf("iceCrack") >= 0 && types.indexOf("iceCrack") < types.indexOf("iceOpen") && types.indexOf("iceOpen") < types.indexOf("sunk"), types.join(","));
+    c.check(
+      "iceCrack, iceOpen and sunk events arrived, in order",
+      types.indexOf("iceCrack") >= 0 &&
+        types.indexOf("iceCrack") < types.indexOf("iceOpen") &&
+        types.indexOf("iceOpen") < types.indexOf("sunk"),
+      types.join(","),
+    );
     const sunk = a.iceEvents.find((e) => e.type === "sunk");
-    c.check("the sunk event names the car and credits the hole owner (Bob = racer 1)", !!sunk && sunk.type === "sunk" && sunk.car === 0 && sunk.by === 1, JSON.stringify(sunk));
+    c.check(
+      "the sunk event names the car and credits the hole owner (Bob = racer 1)",
+      !!sunk && sunk.type === "sunk" && sunk.car === 0 && sunk.by === 1,
+      JSON.stringify(sunk),
+    );
     await until(() => (a.lastSnap!.cars[0]!.f & 8) !== 0, 4000, "wrecked flag");
-    c.check("the sunk car is wrecked on the clients", (a.lastSnap!.cars[0]!.f & 8) !== 0, `flags ${a.lastSnap!.cars[0]!.f}`);
-    c.check("... drowned, on the server", session.racers[0]!.wreckCause === "drowned", `${session.racers[0]!.wreckCause}`);
+    c.check(
+      "the sunk car is wrecked on the clients",
+      (a.lastSnap!.cars[0]!.f & 8) !== 0,
+      `flags ${a.lastSnap!.cars[0]!.f}`,
+    );
+    c.check(
+      "... drowned, on the server",
+      session.racers[0]!.wreckCause === "drowned",
+      `${session.racers[0]!.wreckCause}`,
+    );
     c.range("freeze time of the hole (s)", want.freezeS, 5, 10);
     // the hole stays in the snapshots while live and scars after (bounded)
     c.check("the snapshot hole list stays bounded", a.lastSnap!.holes.length <= 16, `${a.lastSnap!.holes.length}`);
@@ -1399,7 +1455,11 @@ const damageNet: ScenarioFn = async (env, c) => {
   await withRig(env, {}, async (rig) => {
     const old = await rig.connect("Old7", LAN_LINK, { version: 7 });
     await until(() => old.closeCode !== null, 3000, "version close");
-    c.check("a protocol v7 hello is rejected with version", old.errors.includes("version") && !old.welcomed, `close ${old.closeCode}, errors ${old.errors.join(",")}`);
+    c.check(
+      "a protocol v7 hello is rejected with version",
+      old.errors.includes("version") && !old.welcomed,
+      `close ${old.closeCode}, errors ${old.errors.join(",")}`,
+    );
 
     const a = await rig.connect("Alice", LAN_LINK);
     const b = await rig.connect("Bob", LAN_LINK);
@@ -1412,15 +1472,26 @@ const damageNet: ScenarioFn = async (env, c) => {
     const session = rig.server.game.currentRace!.session;
     const [ia, ib, ic] = [a.myIndex, b.myIndex, d.myIndex];
     const car = (i: number) => session.racers[i]!;
-    const hit = (target: number, source: number, hp: number, kind: "missile" | "bullet", item: "missile" | "gatling"): void => {
+    const hit = (
+      target: number,
+      source: number,
+      hp: number,
+      kind: "missile" | "bullet",
+      item: "missile" | "gatling",
+    ): void => {
       car(target).applyHit({ hp, fromAngleDeg: 0, kind, partGain: 0.01, source, item });
     };
 
     // a Seeker hit A -> B
     hit(ib, ia, 20, "missile", "missile");
     await sleep(400);
-    const seeker = (cl: BotClient) => cl.dmgSnaps.flat().find((e) => e.k === DMG_KINDS.indexOf("missile") && e.src === ia && e.car === ib);
-    c.check("attacker and victim both receive the missile dmg event", !!seeker(a) && !!seeker(b), `${JSON.stringify(seeker(a))} / ${JSON.stringify(seeker(b))}`);
+    const seeker = (cl: BotClient) =>
+      cl.dmgSnaps.flat().find((e) => e.k === DMG_KINDS.indexOf("missile") && e.src === ia && e.car === ib);
+    c.check(
+      "attacker and victim both receive the missile dmg event",
+      !!seeker(a) && !!seeker(b),
+      `${JSON.stringify(seeker(a))} / ${JSON.stringify(seeker(b))}`,
+    );
     c.check("the third client does not", !seeker(d), `${JSON.stringify(seeker(d))}`);
     const e0 = seeker(a);
     c.range("the event's hp is the health lost (rounded to 0.1)", e0?.hp ?? -1, 1, 20.5);
@@ -1429,10 +1500,23 @@ const damageNet: ScenarioFn = async (env, c) => {
     // a crash of C reaches only C
     car(ic).applyImpactAt(0, 8);
     await sleep(400);
-    const crash = (cl: BotClient) => cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("crash") && e.car === ic && e.src === -1);
-    c.check("a crash reaches only the racer it happened to", crash(d).length >= 1 && crash(a).length === 0 && crash(b).length === 0, `C ${crash(d).length}, A ${crash(a).length}, B ${crash(b).length}`);
-    for (const [cl, i] of [[a, ia], [b, ib], [d, ic]] as const)
-      c.check(`${cl.name} only receives dmg events it is part of`, cl.dmgSnaps.flat().every((e) => e.src === i || e.car === i), `${cl.dmgSnaps.flat().length} events`);
+    const crash = (cl: BotClient) =>
+      cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("crash") && e.car === ic && e.src === -1);
+    c.check(
+      "a crash reaches only the racer it happened to",
+      crash(d).length >= 1 && crash(a).length === 0 && crash(b).length === 0,
+      `C ${crash(d).length}, A ${crash(a).length}, B ${crash(b).length}`,
+    );
+    for (const [cl, i] of [
+      [a, ia],
+      [b, ib],
+      [d, ic],
+    ] as const)
+      c.check(
+        `${cl.name} only receives dmg events it is part of`,
+        cl.dmgSnaps.flat().every((e) => e.src === i || e.car === i),
+        `${cl.dmgSnaps.flat().length} events`,
+      );
 
     // a Gatling burst: 12 rounds in one tick, then 15 more at 25 Hz
     for (let k = 0; k < 12; k++) hit(ib, ia, 1.5, "bullet", "gatling");
@@ -1443,44 +1527,98 @@ const damageNet: ScenarioFn = async (env, c) => {
     await sleep(300);
     const bulletKey = (e: { k: number; src: number; car: number }): string => `${e.src}:${e.car}:${e.k}`;
     const perSnapMax = (cl: BotClient): number =>
-      Math.max(0, ...cl.dmgSnaps.map((evs) => {
-        const n = new Map<string, number>();
-        for (const e of evs) if (e.k === DMG_KINDS.indexOf("bullet")) n.set(bulletKey(e), (n.get(bulletKey(e)) ?? 0) + 1);
-        return Math.max(0, ...n.values());
-      }));
-    c.check("a Gatling burst arrives coalesced (<= 1 bullet dmg per (src, car) per snapshot)", perSnapMax(a) === 1 && perSnapMax(b) === 1, `A ${perSnapMax(a)}, B ${perSnapMax(b)}`);
-    const bullets = (cl: BotClient) => cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("bullet") && e.src === ia && e.car === ib);
-    c.check("... and one snapshot carries several rounds summed", bullets(a).some((e) => e.hp > 6), bullets(a).map((e) => e.hp).join(","));
+      Math.max(
+        0,
+        ...cl.dmgSnaps.map((evs) => {
+          const n = new Map<string, number>();
+          for (const e of evs)
+            if (e.k === DMG_KINDS.indexOf("bullet")) n.set(bulletKey(e), (n.get(bulletKey(e)) ?? 0) + 1);
+          return Math.max(0, ...n.values());
+        }),
+      );
+    c.check(
+      "a Gatling burst arrives coalesced (<= 1 bullet dmg per (src, car) per snapshot)",
+      perSnapMax(a) === 1 && perSnapMax(b) === 1,
+      `A ${perSnapMax(a)}, B ${perSnapMax(b)}`,
+    );
+    const bullets = (cl: BotClient) =>
+      cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("bullet") && e.src === ia && e.car === ib);
+    c.check(
+      "... and one snapshot carries several rounds summed",
+      bullets(a).some((e) => e.hp > 6),
+      bullets(a)
+        .map((e) => e.hp)
+        .join(","),
+    );
     const gatlingServer = session.damage.stats(ia).byWeapon.gatling ?? 0;
     const sumA = bullets(a).reduce((t, e) => t + e.hp, 0);
     c.range("summed bullet hp matches the server ledger", Math.abs(sumA - gatlingServer), 0, 0.6);
 
     // live stats: about once a second, [dealt, wrecks] only, equal to the ledger
     const burstTick = session.currentTick;
-    await until(() => a.statsLog.length >= 3 && a.statsLog[a.statsLog.length - 1]!.tick > burstTick, 6000, "a stats snapshot after the burst");
+    await until(
+      () => a.statsLog.length >= 3 && a.statsLog[a.statsLog.length - 1]!.tick > burstTick,
+      6000,
+      "a stats snapshot after the burst",
+    );
     const log = a.statsLog;
     const gaps = log.slice(1).map((x, i) => (x.tick - log[i]!.tick) / TICK_RATE);
-    c.check("live stats arrive about once a second", gaps.length > 0 && gaps.every((g) => g > 0.8 && g < 1.3), gaps.map((g) => g.toFixed(2)).join(","));
-    c.check("... and not with every snapshot", log.length * 20 < a.snapshotsSeen, `${log.length} of ${a.snapshotsSeen} snapshots`);
+    c.check(
+      "live stats arrive about once a second",
+      gaps.length > 0 && gaps.every((g) => g > 0.8 && g < 1.3),
+      gaps.map((g) => g.toFixed(2)).join(","),
+    );
+    c.check(
+      "... and not with every snapshot",
+      log.length * 20 < a.snapshotsSeen,
+      `${log.length} of ${a.snapshotsSeen} snapshots`,
+    );
     const last = log[log.length - 1]!.stats;
     const ledger = (i: number): [number, number] => {
       const s = session.damage.stats(i);
       return [Math.round(s.dealt), s.wrecks];
     };
-    c.check("stats are [dealt, wrecks] per racer and match the server ledger", last.length === session.racers.length && last.every((p, i) => p.length === 2 && p[0] === ledger(i)[0] && p[1] === ledger(i)[1]), JSON.stringify(last));
-    c.check("the other clients see the same board", JSON.stringify(b.statsLog[b.statsLog.length - 1]?.stats) === JSON.stringify(d.statsLog[d.statsLog.length - 1]?.stats), "B and C");
+    c.check(
+      "stats are [dealt, wrecks] per racer and match the server ledger",
+      last.length === session.racers.length &&
+        last.every((p, i) => p.length === 2 && p[0] === ledger(i)[0] && p[1] === ledger(i)[1]),
+      JSON.stringify(last),
+    );
+    c.check(
+      "the other clients see the same board",
+      JSON.stringify(b.statsLog[b.statsLog.length - 1]?.stats) ===
+        JSON.stringify(d.statsLog[d.statsLog.length - 1]?.stats),
+      "B and C",
+    );
 
     // the results carry the ledger's stats
     await until(() => !!a.result && !!b.result && !!d.result, 120000, "all results");
-    for (const [cl, i] of [[a, ia], [b, ib], [d, ic]] as const) {
+    for (const [cl, i] of [
+      [a, ia],
+      [b, ib],
+      [d, ic],
+    ] as const) {
       const r = cl.result!;
       const want = roundedStats(session.damage.stats(i));
-      c.check(`${cl.name}'s result myStats match the server ledger`, JSON.stringify(r.myStats) === JSON.stringify(want), JSON.stringify(r.myStats));
+      c.check(
+        `${cl.name}'s result myStats match the server ledger`,
+        JSON.stringify(r.myStats) === JSON.stringify(want),
+        JSON.stringify(r.myStats),
+      );
       const rows = r.standings.map((s) => s.stats);
       const order = [ia, ib, ic].map((idx) => roundedStats(session.damage.stats(idx)).dealt).sort((x, y) => y - x);
-      c.check(`${cl.name}'s standings carry stats (dealt multiset equals the ledger's)`, rows.every((x) => !!x) && JSON.stringify(rows.map((x) => x!.dealt).sort((x, y) => y - x)) === JSON.stringify(order), JSON.stringify(rows));
+      c.check(
+        `${cl.name}'s standings carry stats (dealt multiset equals the ledger's)`,
+        rows.every((x) => !!x) &&
+          JSON.stringify(rows.map((x) => x!.dealt).sort((x, y) => y - x)) === JSON.stringify(order),
+        JSON.stringify(rows),
+      );
       const most = r.mostDamage !== undefined ? r.standings[r.mostDamage] : undefined;
-      c.check(`${cl.name}'s mostDamage row dealt the most`, !!most?.stats && most.stats.dealt === Math.max(...rows.map((x) => x!.dealt)), `${r.mostDamage}`);
+      c.check(
+        `${cl.name}'s mostDamage row dealt the most`,
+        !!most?.stats && most.stats.dealt === Math.max(...rows.map((x) => x!.dealt)),
+        `${r.mostDamage}`,
+      );
     }
     rig.server.game.abortRace();
   });
@@ -1508,8 +1646,16 @@ const latencyNet: ScenarioFn = async (env, c) => {
     void b.driveWithAutopilot(env);
     void d.driveWithAutopilot(env);
     const raceStarted = performance.now();
-    await until(() => a.latLog.length > 0 && a.latLog[a.latLog.length - 1]!.lat.every((v, i) => i === botIndex(a) || v >= 0), 3000, "a measured lat within 3 s");
-    c.check("a measured lat arrived within 3 s of the race start", performance.now() - raceStarted < 3500, `${Math.round(performance.now() - raceStarted)} ms`);
+    await until(
+      () => a.latLog.length > 0 && a.latLog[a.latLog.length - 1]!.lat.every((v, i) => i === botIndex(a) || v >= 0),
+      3000,
+      "a measured lat within 3 s",
+    );
+    c.check(
+      "a measured lat arrived within 3 s of the race start",
+      performance.now() - raceStarted < 3500,
+      `${Math.round(performance.now() - raceStarted)} ms`,
+    );
     await sleep(1500);
     const lat = a.latLog[a.latLog.length - 1]!.lat;
     const [ia, ib, ic] = [a.myIndex, b.myIndex, d.myIndex];
@@ -1518,41 +1664,89 @@ const latencyNet: ScenarioFn = async (env, c) => {
     c.check("Alice (100 ms one way) reads about 200 ms", near(lat[ia]!, 100), `${lat[ia]}`);
     c.check("Bob (40 ms one way) reads about 80 ms", near(lat[ib]!, 40), `${lat[ib]}`);
     c.check("Cara (LAN link) reads a small number", lat[ic]! >= 0 && lat[ic]! <= 60, `${lat[ic]}`);
-    c.check("values are whole milliseconds", lat.every((v) => Number.isInteger(v)), JSON.stringify(lat));
+    c.check(
+      "values are whole milliseconds",
+      lat.every((v) => Number.isInteger(v)),
+      JSON.stringify(lat),
+    );
     c.check("the bot seat reads -1", lat[botIndex(a)] === -1, JSON.stringify(lat));
-    c.check("every client sees the same list", JSON.stringify(b.latLog[b.latLog.length - 1]!.lat) === JSON.stringify(d.latLog[d.latLog.length - 1]!.lat), "B and C");
+    c.check(
+      "every client sees the same list",
+      JSON.stringify(b.latLog[b.latLog.length - 1]!.lat) === JSON.stringify(d.latLog[d.latLog.length - 1]!.lat),
+      "B and C",
+    );
     const log = a.latLog;
     const gaps = log.slice(1).map((x, i) => (x.at - log[i]!.at) / 1000);
-    c.check("lat arrives at most once a second", gaps.length > 0 && gaps.every((g) => g > 0.8 && g < 1.3), gaps.map((g) => g.toFixed(2)).join(","));
-    c.check("lat only comes with the stats (the full race states)", log.every((x) => a.statsLog.some((y) => y.tick === x.tick)), `${log.length} lat, ${a.statsLog.length} stats`);
+    c.check(
+      "lat arrives at most once a second",
+      gaps.length > 0 && gaps.every((g) => g > 0.8 && g < 1.3),
+      gaps.map((g) => g.toFixed(2)).join(","),
+    );
+    c.check(
+      "lat only comes with the stats (the full race states)",
+      log.every((x) => a.statsLog.some((y) => y.tick === x.tick)),
+      `${log.length} lat, ${a.statsLog.length} stats`,
+    );
 
     // a forged spong: ignored (one), then violations (repeated); the latency is untouched
     const v0 = rig.server.game.violationCount;
     d.send({ type: "spong", t: 123456.5 });
     await sleep(150);
-    c.check("a single forged spong is ignored (no violation)", rig.server.game.violationCount === v0, `${rig.server.game.violationCount - v0} violations`);
+    c.check(
+      "a single forged spong is ignored (no violation)",
+      rig.server.game.violationCount === v0,
+      `${rig.server.game.violationCount - v0} violations`,
+    );
     for (let k = 0; k < 5; k++) d.send({ type: "spong", t: 5000 + k });
     await sleep(300);
-    c.check("repeated forged spongs count as violations", rig.server.game.violationCount > v0, `${rig.server.game.violationCount - v0} violations`);
+    c.check(
+      "repeated forged spongs count as violations",
+      rig.server.game.violationCount > v0,
+      `${rig.server.game.violationCount - v0} violations`,
+    );
     c.check("and the forger is not kicked for a few", d.closeCode === null, `close ${d.closeCode}`);
     await sleep(1200);
     const after = a.latLog[a.latLog.length - 1]!.lat;
-    c.check("the forged echoes did not change anyone's latency", near(after[ia]!, 100) && near(after[ib]!, 40) && after[ic]! <= 60, JSON.stringify(after));
+    c.check(
+      "the forged echoes did not change anyone's latency",
+      near(after[ia]!, 100) && near(after[ib]!, 40) && after[ic]! <= 60,
+      JSON.stringify(after),
+    );
 
     // a client that never answers reads -3 once its last sample is 5 s old
     b.silence(8);
     await until(() => (a.latLog[a.latLog.length - 1]?.lat[ib] ?? 0) === -3, 9000, "Bob unknown");
-    c.check("a client with no fresh measurement reads -3", a.latLog[a.latLog.length - 1]!.lat[ib] === -3, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    c.check(
+      "a client with no fresh measurement reads -3",
+      a.latLog[a.latLog.length - 1]!.lat[ib] === -3,
+      JSON.stringify(a.latLog[a.latLog.length - 1]!.lat),
+    );
     await until(() => (a.latLog[a.latLog.length - 1]?.lat[ib] ?? -3) >= 0, 9000, "Bob measured again");
-    c.check("... and recovers after it answers again", (a.latLog[a.latLog.length - 1]?.lat[ib] ?? -3) >= 0, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    c.check(
+      "... and recovers after it answers again",
+      (a.latLog[a.latLog.length - 1]?.lat[ib] ?? -3) >= 0,
+      JSON.stringify(a.latLog[a.latLog.length - 1]!.lat),
+    );
 
     // Cara leaves mid-race: -2, her car stays on the board
     d.leave();
     await until(() => (a.latLog[a.latLog.length - 1]?.lat[ic] ?? 0) === -2, 5000, "Cara left");
     const board = rig.server.game.currentRace!.session.liveStandings();
-    c.check("a client who left reads -2", a.latLog[a.latLog.length - 1]!.lat[ic] === -2, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
-    c.check("... and her car is still on the board", board.standings.some((x) => x.name === "Cara") && board.standings.length === 4, board.standings.map((x) => x.name).join(","));
-    c.check("the bot is still -1 and the others still measured", a.latLog[a.latLog.length - 1]!.lat[botIndex(a)] === -1 && a.latLog[a.latLog.length - 1]!.lat[ia]! >= 0, JSON.stringify(a.latLog[a.latLog.length - 1]!.lat));
+    c.check(
+      "a client who left reads -2",
+      a.latLog[a.latLog.length - 1]!.lat[ic] === -2,
+      JSON.stringify(a.latLog[a.latLog.length - 1]!.lat),
+    );
+    c.check(
+      "... and her car is still on the board",
+      board.standings.some((x) => x.name === "Cara") && board.standings.length === 4,
+      board.standings.map((x) => x.name).join(","),
+    );
+    c.check(
+      "the bot is still -1 and the others still measured",
+      a.latLog[a.latLog.length - 1]!.lat[botIndex(a)] === -1 && a.latLog[a.latLog.length - 1]!.lat[ia]! >= 0,
+      JSON.stringify(a.latLog[a.latLog.length - 1]!.lat),
+    );
     rig.server.game.abortRace();
   });
 };
@@ -1570,7 +1764,10 @@ const buildResponsive: ScenarioFn = async (env, c) => {
   const BAR_MS = timeBudget(250);
   for (const mapId of ["pinewood-ridge", "frostline-pass"]) {
     const gaps: Record<string, number> = {};
-    for (const [label, buildYieldMs] of [["sync", 0], ["sliced", undefined]] as const) {
+    for (const [label, buildYieldMs] of [
+      ["sync", 0],
+      ["sliced", undefined],
+    ] as const) {
       if (label === "sync" && !env.verbose) continue; // the "before" number is only measured with -v
       const engine = new NullEngine();
       let last = performance.now();
@@ -1586,8 +1783,20 @@ const buildResponsive: ScenarioFn = async (env, c) => {
       const players = [
         { id: 1, name: "A", carClass: "striker" as CarClassId, color: [0.8, 0.1, 0.1] as [number, number, number] },
         { id: 2, name: "B", carClass: "wasp" as CarClassId, color: [0.1, 0.1, 0.8] as [number, number, number] },
-        { id: 3, name: "Bot1", carClass: "lance" as CarClassId, color: [0.1, 0.8, 0.1] as [number, number, number], bot: "medium" as const },
-        { id: 4, name: "Bot2", carClass: "bulwark" as CarClassId, color: [0.8, 0.8, 0.1] as [number, number, number], bot: "medium" as const },
+        {
+          id: 3,
+          name: "Bot1",
+          carClass: "lance" as CarClassId,
+          color: [0.1, 0.8, 0.1] as [number, number, number],
+          bot: "medium" as const,
+        },
+        {
+          id: 4,
+          name: "Bot2",
+          carClass: "bulwark" as CarClassId,
+          color: [0.8, 0.8, 0.1] as [number, number, number],
+          bot: "medium" as const,
+        },
       ];
       const t0 = performance.now();
       const race = await ServerRace.create({
@@ -1604,11 +1813,18 @@ const buildResponsive: ScenarioFn = async (env, c) => {
       maxGap = Math.max(maxGap, performance.now() - last); // a block still running at the end
       clearInterval(timer);
       gaps[label] = maxGap;
-      if (env.verbose) console.log(`    [buildResponsive] ${mapId} ${label}: build ${buildMs.toFixed(0)} ms, max loop gap ${maxGap.toFixed(0)} ms`);
+      if (env.verbose)
+        console.log(
+          `    [buildResponsive] ${mapId} ${label}: build ${buildMs.toFixed(0)} ms, max loop gap ${maxGap.toFixed(0)} ms`,
+        );
       race.stop(true);
       engine.dispose();
     }
-    c.check(`${mapId}: loop gap during the build < ${BAR_MS} ms`, gaps.sliced! < BAR_MS, `${gaps.sliced!.toFixed(0)} ms`);
+    c.check(
+      `${mapId}: loop gap during the build < ${BAR_MS} ms`,
+      gaps.sliced! < BAR_MS,
+      `${gaps.sliced!.toFixed(0)} ms`,
+    );
   }
 };
 
@@ -1709,14 +1925,34 @@ const idleRetire: ScenarioFn = async (env, c) => {
     const at = (cl: BotClient): number => w.at.get(cl.myIndex) ?? NaN;
     c.range("Idler (neutral input) retired at idleS", at(idler), 2.8, 3.4, " s race time");
     c.check("... as idle", reasons.get(idler.myIndex) === "idle", `${reasons.get(idler.myIndex)}`);
-    c.range("Silent (throttle held, no fresh input) retired idleS into its silence", at(silent) - silence.at, 2.5, 3.8, " s");
+    c.range(
+      "Silent (throttle held, no fresh input) retired idleS into its silence",
+      at(silent) - silence.at,
+      2.5,
+      3.8,
+      " s",
+    );
     c.check("... as idle", reasons.get(silent.myIndex) === "idle", `${reasons.get(silent.myIndex)}`);
     c.range("Spinner (fresh steer, no gate) retired at noProgressS", at(spin), 14.8, 15.4, " s race time");
-    c.check("... as stalled (it kept giving input)", reasons.get(spin.myIndex) === "stalled", `${reasons.get(spin.myIndex)}`);
-    c.check("Alice (driving) is never retired and finishes", !w.at.has(a.myIndex) && aliceFinish !== null, `finish ${fmt(aliceFinish ?? NaN)} s`);
+    c.check(
+      "... as stalled (it kept giving input)",
+      reasons.get(spin.myIndex) === "stalled",
+      `${reasons.get(spin.myIndex)}`,
+    );
+    c.check(
+      "Alice (driving) is never retired and finishes",
+      !w.at.has(a.myIndex) && aliceFinish !== null,
+      `finish ${fmt(aliceFinish ?? NaN)} s`,
+    );
     c.check("the bot seat is never retired", bot >= 0 && !w.at.has(bot) && !reasons.has(bot), `bot ${bot}`);
     // the race clock stops at the last human finish (Alice); the result follows after finishDelaySeconds (4 s)
-    c.range("the race ends at Alice's finish (nobody else holds it): result after", (resultMs - aliceSeenMs) / 1000, 3, 6.5, " s");
+    c.range(
+      "the race ends at Alice's finish (nobody else holds it): result after",
+      (resultMs - aliceSeenMs) / 1000,
+      3,
+      6.5,
+      " s",
+    );
     for (const cl of [idler, silent, spin]) {
       const own = cl.result!.standings.find((x) => x.isPlayer);
       c.check(
@@ -1764,7 +2000,11 @@ const idleRetire: ScenarioFn = async (env, c) => {
     await until(() => rig.ended.length === 1, 10000, "race end");
     c.check("race ended normally (not aborted)", !rig.ended[0]!.aborted, `aborted ${rig.ended[0]!.aborted}`);
     await until(() => a.lobby?.phase === "lobby", 3000, "lobby after race");
-    c.check("back in the lobby with all four players", a.lobby!.players.filter((p) => !p.bot).length === 4, `${a.lobby!.players.length} players`);
+    c.check(
+      "back in the lobby with all four players",
+      a.lobby!.players.filter((p) => !p.bot).length === 4,
+      `${a.lobby!.players.length} players`,
+    );
   });
 };
 
@@ -1794,7 +2034,13 @@ const allIdle: ScenarioFn = async (env, c) => {
       clearInterval(watch);
       w.stop();
     }
-    c.range("both retired at idleS", Math.max(w.at.get(a.myIndex) ?? NaN, w.at.get(b.myIndex) ?? NaN), 2.8, 3.4, " s race time");
+    c.range(
+      "both retired at idleS",
+      Math.max(w.at.get(a.myIndex) ?? NaN, w.at.get(b.myIndex) ?? NaN),
+      2.8,
+      3.4,
+      " s race time",
+    );
     c.range("the race clock stops there", endRaceTime, 2.8, 3.4, " s");
     c.check("the bot is never retired", bot >= 0 && !w.at.has(bot), `bot ${bot}`);
     c.check(
@@ -1846,7 +2092,11 @@ const pingTimeout: ScenarioFn = async (env, c) => {
   const counting = !pt.timedOut(1099, 1000) && pt.timedOut(1100, 1000);
   pt.accept(100, 500);
   const reset = !pt.timedOut(1499, 1000) && pt.timedOut(1500, 1000);
-  c.check("PingTracker.timedOut: off before the first ping, counts from it, an answer restarts it", before && counting && reset, `${before} ${counting} ${reset}`);
+  c.check(
+    "PingTracker.timedOut: off before the first ping, counts from it, an answer restarts it",
+    before && counting && reset,
+    `${before} ${counting} ${reset}`,
+  );
 
   const LIMIT_MS = 3000;
   await withRig(env, {}, async (rig) => {
@@ -1859,18 +2109,34 @@ const pingTimeout: ScenarioFn = async (env, c) => {
     await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 3, 30000, "3 s of racing");
     b.silence(1.5);
     await sleep(3000);
-    c.check("a silence under the limit is not dropped", b.closeCode === null && rig.server.game.serverProbe().clients === 2, `close ${b.closeCode}`);
+    c.check(
+      "a silence under the limit is not dropped",
+      b.closeCode === null && rig.server.game.serverProbe().clients === 2,
+      `close ${b.closeCode}`,
+    );
     const t0 = performance.now();
     b.silence(60);
     await until(() => b.closeCode !== null, 10000, "Ghost dropped");
     const dropS = (performance.now() - t0) / 1000;
     // the last answer came up to one ping interval before the silence; the check runs once a second
     c.range("dropped about the limit after its last answer", dropS, LIMIT_MS / 1000 - 1.2, LIMIT_MS / 1000 + 1.5, " s");
-    c.check("told why (kicked error) and counted", b.errors.includes("kicked") && rig.server.game.pingTimeoutCount === 1, `errors ${b.errors.join(",")}, count ${rig.server.game.pingTimeoutCount}`);
+    c.check(
+      "told why (kicked error) and counted",
+      b.errors.includes("kicked") && rig.server.game.pingTimeoutCount === 1,
+      `errors ${b.errors.join(",")}, count ${rig.server.game.pingTimeoutCount}`,
+    );
     await until(() => a.lastSnap?.racers[b.myIndex]?.retired === true, 5000, "Ghost retired");
     c.check("its racer retires (as on a disconnect)", a.lastSnap!.racers[b.myIndex]!.retired, `racer ${b.myIndex}`);
-    c.check("the server forgot the client", rig.server.game.serverProbe().clients === 1, `${rig.server.game.serverProbe().clients} clients`);
-    c.check("the race goes on for the others", rig.server.game.phase === "race" && a.closeCode === null, `phase ${rig.server.game.phase}`);
+    c.check(
+      "the server forgot the client",
+      rig.server.game.serverProbe().clients === 1,
+      `${rig.server.game.serverProbe().clients} clients`,
+    );
+    c.check(
+      "the race goes on for the others",
+      rig.server.game.phase === "race" && a.closeCode === null,
+      `phase ${rig.server.game.phase}`,
+    );
     rig.server.game.abortRace();
   });
 };
@@ -2082,7 +2348,11 @@ const spectateLate: ScenarioFn = async (env, c) => {
     const s = await rig.connect("Sam", LAN_LINK);
     await until(() => s.lobby?.players.some((p) => p.id === s.playerId) ?? false, 3000, "Sam in the lobby");
     const meRow = s.lobby!.players.find((p) => p.id === s.playerId)!;
-    c.check("the late joiner waits for the next race (inRace false)", !meRow.inRace && s.lobby!.phase === "race", `inRace ${meRow.inRace}`);
+    c.check(
+      "the late joiner waits for the next race (inRace false)",
+      !meRow.inRace && s.lobby!.phase === "race",
+      `inRace ${meRow.inRace}`,
+    );
     const tickAsked = race.session.currentTick;
     s.send({ type: "spectate", on: true });
     await until(() => !!s.raceStart && !!s.firstSnap, 3000, "spectator raceStart + snapshot");
@@ -2112,10 +2382,17 @@ const spectateLate: ScenarioFn = async (env, c) => {
         first.ack.lastInputTick === -1,
       `race ${first.race?.filter((r) => r !== null).length}, stats ${first.stats?.length}, lat ${first.lat?.length}, events ${first.events.length}, t ${fmt(first.clock.raceTime)}`,
     );
-    await until(() => a.lobby?.players.find((p) => p.id === s.playerId)?.spectating === true, 3000, "lobby shows Watching");
+    await until(
+      () => a.lobby?.players.find((p) => p.id === s.playerId)?.spectating === true,
+      3000,
+      "lobby shows Watching",
+    );
     c.check(
       "it is no racer: the race has 3 racers, the lobby row says spectating",
-      race.racers.length === 3 && race.spectatorCount === 1 && race.isSpectator(s.playerId) && !race.racers.some((r) => r.playerId === s.playerId),
+      race.racers.length === 3 &&
+        race.spectatorCount === 1 &&
+        race.isSpectator(s.playerId) &&
+        !race.racers.some((r) => r.playerId === s.playerId),
       `${race.racers.length} racers, ${race.spectatorCount} spectators`,
     );
 
@@ -2149,7 +2426,11 @@ const spectateLate: ScenarioFn = async (env, c) => {
     const two = race.spectatorCount;
     l.leave();
     await until(() => race.spectatorCount === 1, 3000, "Lee dropped");
-    c.check("a spectator that leaves is dropped from the stream", two === 2 && race.spectatorCount === 1, `${two} -> ${race.spectatorCount}`);
+    c.check(
+      "a spectator that leaves is dropped from the stream",
+      two === 2 && race.spectatorCount === 1,
+      `${two} -> ${race.spectatorCount}`,
+    );
 
     // stop watching, then watch again
     s.send({ type: "spectate", on: false });
@@ -2188,7 +2469,13 @@ const spectateLate: ScenarioFn = async (env, c) => {
     await until(() => !!a.result && !!e.result && !!s.result, 240000, "results");
     const fa = a.lastSnap!.racers[a.myIndex]!.finishTime ?? NaN;
     const fe = a.lastSnap!.racers[e.myIndex]!.finishTime ?? NaN;
-    c.range("the race ends at the last human's finish (spectator waited for nobody)", a.lastSnap!.clock.raceTime - Math.max(fa, fe), -0.05, 0.05, " s");
+    c.range(
+      "the race ends at the last human's finish (spectator waited for nobody)",
+      a.lastSnap!.clock.raceTime - Math.max(fa, fe),
+      -0.05,
+      0.05,
+      " s",
+    );
     const ra = a.result!;
     const sr = s.result!;
     c.check(
@@ -2215,11 +2502,24 @@ const spectateLate: ScenarioFn = async (env, c) => {
     );
     const tResult = performance.now();
     await until(() => !game.currentRace && game.phase === "lobby", 5000, "lobby again");
-    c.range("the lobby comes back as without a spectator (s after the result)", (performance.now() - tResult) / 1000, 0, 3);
-    c.check("the server sent no dmg events to the spectator", s.dmgSnaps.length === 0, `${s.dmgSnaps.length} snapshots with dmg`);
+    c.range(
+      "the lobby comes back as without a spectator (s after the result)",
+      (performance.now() - tResult) / 1000,
+      0,
+      3,
+    );
+    c.check(
+      "the server sent no dmg events to the spectator",
+      s.dmgSnaps.length === 0,
+      `${s.dmgSnaps.length} snapshots with dmg`,
+    );
     await until(() => s.lobby?.phase === "lobby", 3000, "Sam's lobby");
     const after = s.lobby!.players.find((p) => p.id === s.playerId)!;
-    c.check("after the race the late joiner is in the next race, not watching", after.inRace && after.spectating !== true, `inRace ${after.inRace}`);
+    c.check(
+      "after the race the late joiner is in the next race, not watching",
+      after.inRace && after.spectating !== true,
+      `inRace ${after.inRace}`,
+    );
     await sleep(1100);
     const eAfter = await refusal(s, { type: "spectate", on: true });
     c.check("spectate after the race is refused (noRace)", eAfter === "noRace", `error ${eAfter}`);

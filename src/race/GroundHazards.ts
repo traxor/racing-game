@@ -77,7 +77,15 @@ export function pointInDisc(px: number, pz: number, cx: number, cz: number, r: n
 }
 
 /** Does the segment (ax,az)-(bx,bz) come within `r` of the centre? (A disc test that cannot be tunnelled.) */
-export function segmentHitsDisc(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, r: number): boolean {
+export function segmentHitsDisc(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  r: number,
+): boolean {
   const dx = bx - ax;
   const dz = bz - az;
   const len2 = dx * dx + dz * dz;
@@ -87,7 +95,15 @@ export function segmentHitsDisc(ax: number, az: number, bx: number, bz: number, 
 }
 
 /** Point in an oriented rectangle: centre (cx, cz), `yaw` = heading of its along axis, half extents along / across. */
-export function pointInRect(px: number, pz: number, cx: number, cz: number, yaw: number, halfAlong: number, halfAcross: number): boolean {
+export function pointInRect(
+  px: number,
+  pz: number,
+  cx: number,
+  cz: number,
+  yaw: number,
+  halfAlong: number,
+  halfAcross: number,
+): boolean {
   const sn = Math.sin(yaw);
   const cs = Math.cos(yaw);
   const dx = px - cx;

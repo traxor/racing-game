@@ -10,14 +10,24 @@ import type { BlastSpec } from "./blast";
 /** Metres behind the rear mount at which each deployable lands (TUNING.weapons.<kind>.dropBackM; oil: dropBackM too). */
 export function dropBackOf(kind: DeployKind): number {
   const W = TUNING.weapons;
-  return kind === "oil" ? W.oil.dropBackM : kind === "spikes" ? W.spikes.dropBackM : kind === "barrier" ? W.barrier.dropBackM : W.mine.dropBackM;
+  return kind === "oil"
+    ? W.oil.dropBackM
+    : kind === "spikes"
+      ? W.spikes.dropBackM
+      : kind === "barrier"
+        ? W.barrier.dropBackM
+        : W.mine.dropBackM;
 }
 
 /**
  * The spot a deployable of `kind` lands on: `dropBackM` behind the owner's rear mount along its (flat) heading, on the
  * ground there. `yaw` = the owner's heading (the strip and the barrier lie across it).
  */
-export function dropPoint(ctx: GameContext, owner: Car, kind: DeployKind): { x: number; y: number; z: number; yaw: number } {
+export function dropPoint(
+  ctx: GameContext,
+  owner: Car,
+  kind: DeployKind,
+): { x: number; y: number; z: number; yaw: number } {
   const m = owner.mountWorld("rear", new Vector3());
   const yaw = owner.heading;
   const back = dropBackOf(kind);
@@ -55,5 +65,11 @@ export function mineBlast(ctx: GameContext, x: number, y: number, z: number, str
   const at = new Vector3(x, y + 0.3, z);
   const flying = new Vector3(struck.velocity.x, 0, struck.velocity.z);
   // the "owner" argument of detonate() is the car it never splashes: the struck car (which takes the direct hit anyway)
-  detonate(ctx, struck, at, flying, struck, { ...blastSpecOfMine(), ice: "mine", iceOwner: dropper, source: dropper, item: "mine" });
+  detonate(ctx, struck, at, flying, struck, {
+    ...blastSpecOfMine(),
+    ice: "mine",
+    iceOwner: dropper,
+    source: dropper,
+    item: "mine",
+  });
 }

@@ -252,7 +252,15 @@ export function findCorners(track: TrackLayout, minTurningDeg: number): Corner[]
     const plateau: number[] = [];
     for (let j = start; j <= last; j++) if (Math.abs(kappa[j % n]!) >= 0.95 * max) plateau.push(j);
     const peak = plateau[Math.floor(plateau.length / 2)]!;
-    out.push({ start: start % n, end: last % n, peak: peak % n, side: signed > 0 ? 1 : -1, turning, netTurning: signed * h, peakKappa: max });
+    out.push({
+      start: start % n,
+      end: last % n,
+      peak: peak % n,
+      side: signed > 0 ? 1 : -1,
+      turning,
+      netTurning: signed * h,
+      peakKappa: max,
+    });
   }
   return out;
 }
@@ -282,7 +290,8 @@ export function computeRacingLine(track: TrackLayout): RacingLine {
     nz[i] = -tx / len;
     // a bridge with a lineMargin (a corner runs straight onto it): more room from its parapets
     let extra = 0;
-    for (const r of track.bridges) if (r.lineMargin && inArcRange((i * track.length) / n, r, track.length)) extra = Math.max(extra, r.lineMargin);
+    for (const r of track.bridges)
+      if (r.lineMargin && inArcRange((i * track.length) / n, r, track.length)) extra = Math.max(extra, r.lineMargin);
     lim[i] = Math.max(0, track.halfWidthAt(i) - cfg.margin - extra);
   }
 

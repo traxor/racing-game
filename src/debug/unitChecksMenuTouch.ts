@@ -19,10 +19,20 @@ function menuTouchChecks(r: UnitRecorder): void {
   r.ok("a drag restarts the idle time", t.held);
 
   const keyWord = /\b(press|hold)\b[^.]*\b(E|Q|C|R|RB|pad Y)\b/;
-  r.ok("touch hints name no keys", TOUCH_HINTS.every((h) => !keyWord.test(h) && !h.includes("(RB on a pad)")));
-  r.ok("touch hints are distinct and non-empty", new Set(TOUCH_HINTS).size === TOUCH_HINTS.length && TOUCH_HINTS.length >= 8);
+  r.ok(
+    "touch hints name no keys",
+    TOUCH_HINTS.every((h) => !keyWord.test(h) && !h.includes("(RB on a pad)")),
+  );
+  r.ok(
+    "touch hints are distinct and non-empty",
+    new Set(TOUCH_HINTS).size === TOUCH_HINTS.length && TOUCH_HINTS.length >= 8,
+  );
   r.eq("hintsFor picks by input style", [hintsFor(true), hintsFor(false)], [TOUCH_HINTS, LOAD_HINTS]);
-  r.eq("hintAt wraps in a given list", [hintAt(TOUCH_HINTS.length, TOUCH_HINTS), hintAt(-1, TOUCH_HINTS)], [TOUCH_HINTS[0], TOUCH_HINTS[TOUCH_HINTS.length - 1]]);
+  r.eq(
+    "hintAt wraps in a given list",
+    [hintAt(TOUCH_HINTS.length, TOUCH_HINTS), hintAt(-1, TOUCH_HINTS)],
+    [TOUCH_HINTS[0], TOUCH_HINTS[TOUCH_HINTS.length - 1]],
+  );
 }
 
 export function menuTouchSuites(): UnitSuite[] {

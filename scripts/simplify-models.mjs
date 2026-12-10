@@ -24,7 +24,8 @@ await MeshoptSimplifier.ready;
 function triCount(doc) {
   let n = 0;
   for (const mesh of doc.getRoot().listMeshes())
-    for (const p of mesh.listPrimitives()) n += (p.getIndices()?.getCount() ?? p.getAttribute("POSITION").getCount()) / 3;
+    for (const p of mesh.listPrimitives())
+      n += (p.getIndices()?.getCount() ?? p.getAttribute("POSITION").getCount()) / 3;
   return n;
 }
 
@@ -36,12 +37,7 @@ for (const m of MODELS) {
     for (const node of doc.getRoot().listNodes()) if (m.keep.includes(node.getName())) node.setTranslation([0, 0, 0]);
   }
   for (const mat of doc.getRoot().listMaterials()) mat.setAlphaMode("OPAQUE"); // sources are JPEG: no alpha channel
-  await doc.transform(
-    prune(),
-    flatten(),
-    join(),
-    weld(),
-  );
+  await doc.transform(prune(), flatten(), join(), weld());
   const now = triCount(doc);
   const ratio = Math.min(1, m.target / now);
   await doc.transform(simplify({ simplifier: MeshoptSimplifier, ratio, error: 0.02, lockBorder: false }));

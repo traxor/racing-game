@@ -63,7 +63,14 @@ export function classifyFrame(rgba: ArrayLike<number>, width: number, height: nu
  * Box-downsamples a full-size RGBA (or BGRA when `bgra`) image to outW x outH RGBA by averaging a few samples per cell.
  * A full-resolution read-back (a phone's 2400 x 1080) never needs a per-pixel pass: each cell takes a 4 x 4 grid of samples.
  */
-export function downsampleRgba(src: ArrayLike<number>, w: number, h: number, outW: number, outH: number, bgra = false): Uint8ClampedArray {
+export function downsampleRgba(
+  src: ArrayLike<number>,
+  w: number,
+  h: number,
+  outW: number,
+  outH: number,
+  bgra = false,
+): Uint8ClampedArray {
   const out = new Uint8ClampedArray(outW * outH * 4);
   const N = 4;
   const ri = bgra ? 2 : 0;

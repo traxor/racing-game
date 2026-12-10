@@ -203,7 +203,16 @@ export class RecoveryMachine {
     this.pressReset = false;
     this.resetLeft = 0;
     this.t = 0;
-    this.flipT = this.offRoadT = this.fewOffT = this.offLineT = this.onT = this.stuckT = this.idleT = this.boxedT = this.deepT = 0;
+    this.flipT =
+      this.offRoadT =
+      this.fewOffT =
+      this.offLineT =
+      this.onT =
+      this.stuckT =
+      this.idleT =
+      this.boxedT =
+      this.deepT =
+        0;
     this.missedT = this.farT = this.wrongT = this.phaseT = this.legStuckT = this.cooldown = this.wrongBlock = 0;
     this.anchorX = NaN;
     this.anchorT = this.anchorThr = 0;
@@ -233,7 +242,16 @@ export class RecoveryMachine {
   }
 
   private clearTimers(): void {
-    this.flipT = this.offRoadT = this.fewOffT = this.offLineT = this.onT = this.stuckT = this.idleT = this.boxedT = this.deepT = 0;
+    this.flipT =
+      this.offRoadT =
+      this.fewOffT =
+      this.offLineT =
+      this.onT =
+      this.stuckT =
+      this.idleT =
+      this.boxedT =
+      this.deepT =
+        0;
     this.missedT = this.farT = this.wrongT = 0;
     this.anchorX = NaN;
     this.anchorT = this.anchorThr = 0;
@@ -493,7 +511,16 @@ export class RecoveryMachine {
 export class Recovery {
   readonly machine = new RecoveryMachine();
   /** The scripted input (valid when `step` returned true). */
-  readonly out: InputState = { throttle: 0, brake: 0, steer: 0, drift: false, useItem: false, useSecondary: false, lookBack: false, reset: false };
+  readonly out: InputState = {
+    throttle: 0,
+    brake: 0,
+    steer: 0,
+    drift: false,
+    useItem: false,
+    useSecondary: false,
+    lookBack: false,
+    reset: false,
+  };
   private readonly sense = newSense();
   private hint = -1;
   private lastX = NaN;
@@ -752,13 +779,7 @@ export class Recovery {
   }
 
   /** In the water: head for the road edge on the car's side a little ahead, keep the power on. */
-  private aimAtRoad(
-    track: TrackLayout,
-    idx: number,
-    heading: number,
-    lateral: number,
-    mods: DriveMods,
-  ): void {
+  private aimAtRoad(track: TrackLayout, idx: number, heading: number, lateral: number, mods: DriveMods): void {
     const C = TUNING.ai.recovery;
     const wps = track.waypoints;
     const n = wps.length;
@@ -781,7 +802,8 @@ export class Recovery {
     const angles = C.probeAnglesDeg;
     const grid = hazardGrid(track);
     const need = car.spec.width / 2 + C.clearanceM;
-    if (this.pathClear(car, track, grid, b0 + (angles[this.angleIdx]! * Math.PI) / 180, len, need) >= len) return this.angleIdx;
+    if (this.pathClear(car, track, grid, b0 + (angles[this.angleIdx]! * Math.PI) / 180, len, need) >= len)
+      return this.angleIdx;
     let best = 0;
     let bestLen = -1;
     for (let i = 0; i < angles.length; i++) {
@@ -807,7 +829,8 @@ export class Recovery {
       const x = px + sx * d;
       const z = pz + cz * d;
       if (grid.clearance(x, z, need + 1) < need) return d - C.probeStepM;
-      if (wl !== undefined && track.heightAt(x, z, car.position.y) < wl + C.waterMarginM && !track.onIceSheet(x, z)) return d - C.probeStepM;
+      if (wl !== undefined && track.heightAt(x, z, car.position.y) < wl + C.waterMarginM && !track.onIceSheet(x, z))
+        return d - C.probeStepM;
     }
     return len;
   }

@@ -34,7 +34,14 @@ function run(s: GearboxState, spec: GearboxSpec, ticks: number, f: (i: number) =
   const out: Tick[] = [];
   for (let i = 0; i < ticks; i++) {
     stepGearbox(s, f(i), spec, DT);
-    out.push({ gear: s.gear, rpm: s.rpm, seq: s.shiftSeq, from: s.shiftFromRpm, shifting: s.shiftLeft > 0, limiter: s.limiter });
+    out.push({
+      gear: s.gear,
+      rpm: s.rpm,
+      seq: s.shiftSeq,
+      from: s.shiftFromRpm,
+      shifting: s.shiftLeft > 0,
+      limiter: s.limiter,
+    });
   }
   return out;
 }
@@ -55,7 +62,11 @@ function gearbox(r: UnitRecorder): void {
     const tr = run(s, spec, accTicks + 120, acc);
     const gears: number[] = [];
     for (const t of tr) if (gears[gears.length - 1] !== t.gear) gears.push(t.gear);
-    r.eq(`${tag} full throttle upshifts 1..${n} in order, no downshift`, gears, Array.from({ length: n }, (_, i) => i + 1));
+    r.eq(
+      `${tag} full throttle upshifts 1..${n} in order, no downshift`,
+      gears,
+      Array.from({ length: n }, (_, i) => i + 1),
+    );
     r.eq(`${tag} shiftSeq counts the ${n - 1} shifts`, s.shiftSeq, n - 1);
     // rpm across every shift: from the shift point to the end of the shift
     let worstLo = 1;
@@ -75,22 +86,35 @@ function gearbox(r: UnitRecorder): void {
     r.range(`${tag} ... (highest)`, worstHi, 0.6, 0.82);
     r.range(`${tag} rpm moves smoothly (largest per-tick step, rpm)`, maxStep, 0, 500);
     r.ok(`${tag} boost beyond the top gear bounces on the limiter`, tr[tr.length - 1]!.limiter);
-    r.ok(`${tag} rpm stays in 0..limiter`, tr.every((t) => t.rpm >= 0 && t.rpm <= spec.limiterRpm + 1e-6));
+    r.ok(
+      `${tag} rpm stays in 0..limiter`,
+      tr.every((t) => t.rpm >= 0 && t.rpm <= spec.limiterRpm + 1e-6),
+    );
     const topAtMax = rpmForSpeed(vMax, n, spec) / spec.redlineRpm;
     r.range(`${tag} maxSpeed in top gear is 75-92% of the redline`, topAtMax, 0.75, 0.92);
-    r.range(`${tag} boostMax in top gear is at the limiter (+-6%)`, rpmForSpeed(vBoost, n, spec) / spec.limiterRpm, 0.99, 1.06);
+    r.range(
+      `${tag} boostMax in top gear is at the limiter (+-6%)`,
+      rpmForSpeed(vBoost, n, spec) / spec.limiterRpm,
+      0.99,
+      1.06,
+    );
 
     // --- cruise: constant and slowly oscillating speed never shifts more than once
     for (const frac of [0.08, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95, 1]) {
       const v = vMax * frac;
       for (const wobble of [0, 0.01]) {
         const sc = newGearbox();
-        const t2 = run(sc, spec, 60 * 12, (i) => base({ fwdSpeed: v * (1 + wobble * Math.sin(i * DT * 1.6)), throttle: 0.3 }));
+        const t2 = run(sc, spec, 60 * 12, (i) =>
+          base({ fwdSpeed: v * (1 + wobble * Math.sin(i * DT * 1.6)), throttle: 0.3 }),
+        );
         const gs = t2.filter((t, i) => i > 0 && t.gear !== t2[i - 1]!.gear).length;
         if (gs > 1) r.ok(`${tag} cruise at ${Math.round(v * 3.6)} km/h (wobble ${wobble}) shifted ${gs} times`, false);
       }
     }
-    r.ok(`${tag} cruise never hunts (constant and +-1% speed, 11 speeds)`, !r.checks.some((c) => !c.ok && c.name.startsWith(`${tag} cruise at`)));
+    r.ok(
+      `${tag} cruise never hunts (constant and +-1% speed, 11 speeds)`,
+      !r.checks.some((c) => !c.ok && c.name.startsWith(`${tag} cruise at`)),
+    );
 
     // --- kickdown: in top gear at low rpm, flooring it drops a gear and lands under the redline
     {
@@ -102,8 +126,14 @@ function gearbox(r: UnitRecorder): void {
       run(sk, spec, 120, () => base({ fwdSpeed: v, throttle: 0.3 }));
       r.eq(`${tag} part throttle at ${Math.round(sk.rpm)} rpm holds top gear`, sk.gear, n);
       const kt = run(sk, spec, 90, () => base({ fwdSpeed: v, throttle: 1 }));
-      r.ok(`${tag} kickdown drops a gear when floored`, kt.some((t) => t.gear < n));
-      r.ok(`${tag} ... and lands under the redline`, kt.every((t) => t.rpm < spec.redlineRpm));
+      r.ok(
+        `${tag} kickdown drops a gear when floored`,
+        kt.some((t) => t.gear < n),
+      );
+      r.ok(
+        `${tag} ... and lands under the redline`,
+        kt.every((t) => t.rpm < spec.redlineRpm),
+      );
     }
 
     // --- braking from top speed to a standstill: downshifts in order, ends in 1 or N
@@ -115,7 +145,10 @@ function gearbox(r: UnitRecorder): void {
       const bg: number[] = [];
       for (const t of bt) if (bg[bg.length - 1] !== t.gear) bg.push(t.gear);
       const downs = bg.filter((g, i) => i > 0 && g >= 1 && bg[i - 1]! >= 1);
-      r.ok(`${tag} braking downshifts one gear at a time (${bg.join(">")})`, downs.every((g) => g === bg[bg.indexOf(g) - 1]! - 1) && bg.every((g, i) => i === 0 || g < bg[i - 1]!));
+      r.ok(
+        `${tag} braking downshifts one gear at a time (${bg.join(">")})`,
+        downs.every((g) => g === bg[bg.indexOf(g) - 1]! - 1) && bg.every((g, i) => i === 0 || g < bg[i - 1]!),
+      );
       r.ok(`${tag} braking ends in 1 or N`, sb.gear === 0 || sb.gear === 1);
       r.ok(`${tag} braking passes every gear down to 1`, bg.includes(1));
     }
@@ -149,10 +182,17 @@ function gearbox(r: UnitRecorder): void {
       run(sa, spec, 120, (i) => base({ fwdSpeed: Math.min(vMax * 0.5, i * DT * 8), throttle: 0.5 }));
       const g0 = sa.gear;
       const at = run(sa, spec, 120, () => base({ fwdSpeed: vMax * 0.5, throttle: 1, grounded: false }));
-      r.eq(`${tag} airborne holds the gear`, at.every((t) => t.gear === g0), true);
+      r.eq(
+        `${tag} airborne holds the gear`,
+        at.every((t) => t.gear === g0),
+        true,
+      );
       r.ok(`${tag} airborne full throttle sets the limiter`, sa.limiter && sa.rpm > spec.limiterRpm - 400);
       run(sa, spec, 240, () => base({ fwdSpeed: vMax * 0.5, throttle: 0, grounded: false }));
-      r.ok(`${tag} airborne lift: revs fall`, !sa.limiter && sa.rpm < spec.idleRpm + (spec.limiterRpm - spec.idleRpm) * 0.2);
+      r.ok(
+        `${tag} airborne lift: revs fall`,
+        !sa.limiter && sa.rpm < spec.idleRpm + (spec.limiterRpm - spec.idleRpm) * 0.2,
+      );
     }
 
     // --- drift raises the rpm, wrecked switches the engine off
@@ -166,7 +206,10 @@ function gearbox(r: UnitRecorder): void {
       };
       const flat = mk(false);
       const slide = mk(true);
-      r.ok(`${tag} a slide flares the revs (${Math.round(flat.rpm)} -> ${Math.round(slide.rpm)})`, slide.rpm > flat.rpm + 100 || slide.gear > flat.gear);
+      r.ok(
+        `${tag} a slide flares the revs (${Math.round(flat.rpm)} -> ${Math.round(slide.rpm)})`,
+        slide.rpm > flat.rpm + 100 || slide.gear > flat.gear,
+      );
       const sw = newGearbox();
       run(sw, spec, 120, () => base({ fwdSpeed: v, throttle: 1 }));
       run(sw, spec, 120, () => base({ fwdSpeed: v, wrecked: true }));
@@ -183,7 +226,7 @@ function gearbox(r: UnitRecorder): void {
       r.eq(`${tag} deterministic`, a, b);
       const sf = newGearbox();
       let x = 12345;
-      const rnd = (): number => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296);
+      const rnd = (): number => (x = (x * 1664525 + 1013904223) >>> 0) / 4294967296;
       let finite = true;
       for (let i = 0; i < 6000; i++) {
         stepGearbox(
@@ -201,7 +244,12 @@ function gearbox(r: UnitRecorder): void {
           spec,
           DT,
         );
-        if (![sf.rpm, sf.load, sf.gear, sf.shiftLeft, sf.shiftFromRpm].every(Number.isFinite) || sf.gear > n || sf.gear < -1) finite = false;
+        if (
+          ![sf.rpm, sf.load, sf.gear, sf.shiftLeft, sf.shiftFromRpm].every(Number.isFinite) ||
+          sf.gear > n ||
+          sf.gear < -1
+        )
+          finite = false;
       }
       r.ok(`${tag} all values finite over 6000 random ticks`, finite);
     }

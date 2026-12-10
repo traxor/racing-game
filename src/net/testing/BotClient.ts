@@ -359,7 +359,9 @@ export class BotClient {
         this.raceStart = m;
         this.spectating = m.spectate === true;
         if (!this.spectating) this.send({ type: "ready" }); // a spectator is never waited for
-        this.myIndex = this.spectating ? -1 : (m.racers.find((r: NetRacer) => r.playerId === this.playerId)?.index ?? -1);
+        this.myIndex = this.spectating
+          ? -1
+          : (m.racers.find((r: NetRacer) => r.playerId === this.playerId)?.index ?? -1);
         this.inRace = true;
         this.firstSnap = null;
         this.samples = [];
@@ -399,7 +401,8 @@ export class BotClient {
         if (dmg.length > 0) this.dmgSnaps.push(dmg);
         for (const e of m.events) {
           if (e.type === "explosion") this.explosions++;
-          if (e.type === "iceCrack" || e.type === "iceOpen" || e.type === "sunk" || e.type === "iceRim") this.iceEvents.push(e);
+          if (e.type === "iceCrack" || e.type === "iceOpen" || e.type === "sunk" || e.type === "iceRim")
+            this.iceEvents.push(e);
           this.eventCounts[e.type] = (this.eventCounts[e.type] ?? 0) + (e.type === "bulletHit" ? e.h.length : 1);
         }
         for (const h of m.hazards) {

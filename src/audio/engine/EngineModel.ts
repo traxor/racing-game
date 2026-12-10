@@ -354,7 +354,12 @@ export class EngineModel {
     const amp = this.cylGain[i]! * v * (this.cutReq ? SHIFT_CUT_RESIDUAL : 1);
     const bank = this.banks[this.slotBank[i]! < this.nBanks ? this.slotBank[i]! : 0]!;
     bank.pend += PULSE_AREA * amp;
-    bank.nenv += this.p.pulse.noise * (0.3 + 0.7 * this.loadS) * (0.6 + 0.4 * Math.abs(v)) * 0.75 * (this.cutReq ? SHIFT_CUT_RESIDUAL : 1);
+    bank.nenv +=
+      this.p.pulse.noise *
+      (0.3 + 0.7 * this.loadS) *
+      (0.6 + 0.4 * Math.abs(v)) *
+      0.75 *
+      (this.cutReq ? SHIFT_CUT_RESIDUAL : 1);
   }
 
   /** Control-rate update (every BLOCK samples): filter coefficients, levels, turbo, afterfire timing. */

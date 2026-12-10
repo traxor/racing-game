@@ -505,7 +505,8 @@ export class NetClient implements ReplicaSource {
     s.hazards = Array.isArray(s.hazards) ? s.hazards.filter(isNetHazard) : [];
     s.holes = Array.isArray(s.holes) ? s.holes.filter(isNetHole) : [];
     if (Array.isArray(s.stats)) {
-      if (s.stats.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))) this.liveStats = s.stats;
+      if (s.stats.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])))
+        this.liveStats = s.stats;
       else delete s.stats;
     }
     if (Array.isArray(s.lat)) {

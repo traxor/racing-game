@@ -389,7 +389,10 @@ export function validateScenario(json: unknown): ScenarioDef {
           err(`steps.${i}: impact { car, angle -360..360, hp in (0, 1000] }`);
         break;
       case "item":
-        if (!carOk || (s.item !== null && !(typeof s.item === "string" && (ITEM_IDS as readonly string[]).includes(s.item))))
+        if (
+          !carOk ||
+          (s.item !== null && !(typeof s.item === "string" && (ITEM_IDS as readonly string[]).includes(s.item)))
+        )
           err(`steps.${i}: item { car, item: ${ITEM_IDS.map((x) => `"${x}"`).join(" | ")} | null }`);
         break;
       case "useItem":

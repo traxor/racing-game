@@ -62,38 +62,78 @@ export class Biquad {
     let b0: number, b1: number, b2: number, a0: number, a1: number, a2: number;
     switch (this.type) {
       case "lowpass":
-        b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; a0 = 1 + alpha; a1 = -2 * cs; a2 = 1 - alpha;
+        b0 = (1 - cs) / 2;
+        b1 = 1 - cs;
+        b2 = b0;
+        a0 = 1 + alpha;
+        a1 = -2 * cs;
+        a2 = 1 - alpha;
         break;
       case "highpass":
-        b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; a0 = 1 + alpha; a1 = -2 * cs; a2 = 1 - alpha;
+        b0 = (1 + cs) / 2;
+        b1 = -(1 + cs);
+        b2 = b0;
+        a0 = 1 + alpha;
+        a1 = -2 * cs;
+        a2 = 1 - alpha;
         break;
       case "bandpass":
-        b0 = alpha; b1 = 0; b2 = -alpha; a0 = 1 + alpha; a1 = -2 * cs; a2 = 1 - alpha;
+        b0 = alpha;
+        b1 = 0;
+        b2 = -alpha;
+        a0 = 1 + alpha;
+        a1 = -2 * cs;
+        a2 = 1 - alpha;
         break;
       case "notch":
-        b0 = 1; b1 = -2 * cs; b2 = 1; a0 = 1 + alpha; a1 = -2 * cs; a2 = 1 - alpha;
+        b0 = 1;
+        b1 = -2 * cs;
+        b2 = 1;
+        a0 = 1 + alpha;
+        a1 = -2 * cs;
+        a2 = 1 - alpha;
         break;
       case "peak":
-        b0 = 1 + alpha * A; b1 = -2 * cs; b2 = 1 - alpha * A; a0 = 1 + alpha / A; a1 = -2 * cs; a2 = 1 - alpha / A;
+        b0 = 1 + alpha * A;
+        b1 = -2 * cs;
+        b2 = 1 - alpha * A;
+        a0 = 1 + alpha / A;
+        a1 = -2 * cs;
+        a2 = 1 - alpha / A;
         break;
       case "lowshelf": {
         const s = 2 * Math.sqrt(A) * alpha;
-        b0 = A * (A + 1 - (A - 1) * cs + s); b1 = 2 * A * (A - 1 - (A + 1) * cs); b2 = A * (A + 1 - (A - 1) * cs - s);
-        a0 = A + 1 + (A - 1) * cs + s; a1 = -2 * (A - 1 + (A + 1) * cs); a2 = A + 1 + (A - 1) * cs - s;
+        b0 = A * (A + 1 - (A - 1) * cs + s);
+        b1 = 2 * A * (A - 1 - (A + 1) * cs);
+        b2 = A * (A + 1 - (A - 1) * cs - s);
+        a0 = A + 1 + (A - 1) * cs + s;
+        a1 = -2 * (A - 1 + (A + 1) * cs);
+        a2 = A + 1 + (A - 1) * cs - s;
         break;
       }
       case "highshelf": {
         const s = 2 * Math.sqrt(A) * alpha;
-        b0 = A * (A + 1 + (A - 1) * cs + s); b1 = -2 * A * (A - 1 + (A + 1) * cs); b2 = A * (A + 1 + (A - 1) * cs - s);
-        a0 = A + 1 - (A - 1) * cs + s; a1 = 2 * (A - 1 - (A + 1) * cs); a2 = A + 1 - (A - 1) * cs - s;
+        b0 = A * (A + 1 + (A - 1) * cs + s);
+        b1 = -2 * A * (A - 1 + (A + 1) * cs);
+        b2 = A * (A + 1 + (A - 1) * cs - s);
+        a0 = A + 1 - (A - 1) * cs + s;
+        a1 = 2 * (A - 1 - (A + 1) * cs);
+        a2 = A + 1 - (A - 1) * cs - s;
         break;
       }
     }
-    this.b0 = b0 / a0; this.b1 = b1 / a0; this.b2 = b2 / a0; this.a1 = a1 / a0; this.a2 = a2 / a0;
+    this.b0 = b0 / a0;
+    this.b1 = b1 / a0;
+    this.b2 = b2 / a0;
+    this.a1 = a1 / a0;
+    this.a2 = a2 / a0;
   }
   process(x: number): number {
     const y = this.b0 * x + this.b1 * this.x1 + this.b2 * this.x2 - this.a1 * this.y1 - this.a2 * this.y2;
-    this.x2 = this.x1; this.x1 = x; this.y2 = this.y1; this.y1 = y;
+    this.x2 = this.x1;
+    this.x1 = x;
+    this.y2 = this.y1;
+    this.y1 = y;
     return y;
   }
   /** Filters `buf` in place. */
@@ -208,7 +248,11 @@ export function levels(buf: Float32Array): { rms: number; peak: number; finite: 
 }
 
 /** Browser: wraps mono or stereo channel data in an AudioBuffer. */
-export function toAudioBuffer(ctx: BaseAudioContext, channels: Float32Array | Float32Array[], sr = SAMPLE_RATE): AudioBuffer {
+export function toAudioBuffer(
+  ctx: BaseAudioContext,
+  channels: Float32Array | Float32Array[],
+  sr = SAMPLE_RATE,
+): AudioBuffer {
   const chans = Array.isArray(channels) ? channels : [channels];
   const buf = ctx.createBuffer(chans.length, chans[0]!.length, sr);
   chans.forEach((c, i) => buf.copyToChannel(c as Float32Array<ArrayBuffer>, i));

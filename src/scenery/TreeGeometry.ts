@@ -29,10 +29,19 @@ export interface ConiferShape {
   whorls?: number;
 }
 /** Shapes of conifer variants 3 and 4: a tall narrow spruce and a young, shorter and fuller fir. */
-export const CONIFER_SHAPES: ConiferShape[] = [{}, {}, {}, { height: 1.3, radius: 0.62, whorls: 1.25 }, { height: 0.58, radius: 0.88, whorls: 0.75 }];
+export const CONIFER_SHAPES: ConiferShape[] = [
+  {},
+  {},
+  {},
+  { height: 1.3, radius: 0.62, whorls: 1.25 },
+  { height: 0.58, radius: 0.88, whorls: 0.75 },
+];
 
 /** Fir-like conifer. ~11-14 m tall at scale 1, 300-500 triangles. */
-export function buildConifer(seed: number, shape: ConiferShape = {}): { data: MeshData; height: number; radius: number } {
+export function buildConifer(
+  seed: number,
+  shape: ConiferShape = {},
+): { data: MeshData; height: number; radius: number } {
   const rnd = makeRng(seed * 9973 + 17);
   const data = new MeshData();
   const H = (11 + rnd() * 3.5) * (shape.height ?? 1);
@@ -142,8 +151,19 @@ export function buildBroadleaf(seed: number): { data: MeshData; height: number; 
   // two forks into the crown
   for (let b = 0; b < 3; b++) {
     const a = rnd() * Math.PI * 2;
-    const end: V3 = [centre[0] + Math.cos(a) * crownR * 0.55, centre[1] + crownR * (0.1 + rnd() * 0.3), centre[2] + Math.sin(a) * crownR * 0.55];
-    data.tube([top, v3.lerp(top, end, 0.5), end], [trunkR * 0.55, trunkR * 0.4, trunkR * 0.15], 5, BARK_U, BARK_V, trunkShade);
+    const end: V3 = [
+      centre[0] + Math.cos(a) * crownR * 0.55,
+      centre[1] + crownR * (0.1 + rnd() * 0.3),
+      centre[2] + Math.sin(a) * crownR * 0.55,
+    ];
+    data.tube(
+      [top, v3.lerp(top, end, 0.5), end],
+      [trunkR * 0.55, trunkR * 0.4, trunkR * 0.15],
+      5,
+      BARK_U,
+      BARK_V,
+      trunkShade,
+    );
   }
 
   const cards = 120;
@@ -156,7 +176,11 @@ export function buildBroadleaf(seed: number): { data: MeshData; height: number; 
     const th = i * 2.399963;
     const depth = 0.55 + rnd() * 0.45;
     const dir: V3 = [Math.cos(th) * rad, yy, Math.sin(th) * rad];
-    const pos: V3 = [centre[0] + dir[0] * crownR * depth, centre[1] + dir[1] * crownR * depth * 0.85, centre[2] + dir[2] * crownR * depth];
+    const pos: V3 = [
+      centre[0] + dir[0] * crownR * depth,
+      centre[1] + dir[1] * crownR * depth * 0.85,
+      centre[2] + dir[2] * crownR * depth,
+    ];
     // card plane faces outward; twig axis points along a random tangent
     const ref: V3 = Math.abs(dir[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
     let tang = v3.norm(v3.cross(dir, ref));
@@ -228,13 +252,23 @@ export function buildConiferImpostor(height = 12, radius = 2.9): MeshData {
     for (let s = 0; s <= sides; s++) {
       const a = (s / sides) * Math.PI * 2;
       const dir: V3 = [Math.cos(a), 0, Math.sin(a)];
-      data.vertex([dir[0] * r, y0, dir[2] * r], v3.norm([dir[0], 0.5, dir[2]]), s / sides * 3, 0.1, 0.55);
-      data.vertex([0, y1, 0], v3.norm([dir[0], 0.9, dir[2]]), (s + 0.5) / sides * 3, 0.9, 0.95);
+      data.vertex([dir[0] * r, y0, dir[2] * r], v3.norm([dir[0], 0.5, dir[2]]), (s / sides) * 3, 0.1, 0.55);
+      data.vertex([0, y1, 0], v3.norm([dir[0], 0.9, dir[2]]), ((s + 0.5) / sides) * 3, 0.9, 0.95);
     }
     for (let s = 0; s < sides; s++) data.tri(base + s * 2, base + s * 2 + 1, base + s * 2 + 2);
   }
   // thin trunk so a gap under the crown does not show the sky
-  data.tube([[0, 0, 0], [0, height * 0.2, 0]], [0.25, 0.2], 4, [0, 1], [0, 1], () => 0.3);
+  data.tube(
+    [
+      [0, 0, 0],
+      [0, height * 0.2, 0],
+    ],
+    [0.25, 0.2],
+    4,
+    [0, 1],
+    [0, 1],
+    () => 0.3,
+  );
   return data;
 }
 
@@ -250,7 +284,13 @@ export function buildBroadleafImpostor(height = 9, radius = 3.2): MeshData {
     for (let s = 0; s <= sides; s++) {
       const th = (s / sides) * Math.PI * 2;
       const dir: V3 = [Math.sin(phi) * Math.cos(th), Math.cos(phi), Math.sin(phi) * Math.sin(th)];
-      data.vertex([dir[0] * radius, cy + dir[1] * radius * 0.85, dir[2] * radius], dir, s / sides * 3, r / rings * 3, 0.55 + 0.45 * (dir[1] * 0.5 + 0.5));
+      data.vertex(
+        [dir[0] * radius, cy + dir[1] * radius * 0.85, dir[2] * radius],
+        dir,
+        (s / sides) * 3,
+        (r / rings) * 3,
+        0.55 + 0.45 * (dir[1] * 0.5 + 0.5),
+      );
     }
   }
   for (let r = 0; r < rings; r++)
@@ -258,7 +298,17 @@ export function buildBroadleafImpostor(height = 9, radius = 3.2): MeshData {
       const a = base + r * (sides + 1) + s;
       data.quad(a, a + 1, a + sides + 2, a + sides + 1);
     }
-  data.tube([[0, 0, 0], [0, cy, 0]], [0.25, 0.18], 4, [0, 1], [0, 1], () => 0.3);
+  data.tube(
+    [
+      [0, 0, 0],
+      [0, cy, 0],
+    ],
+    [0.25, 0.18],
+    4,
+    [0, 1],
+    [0, 1],
+    () => 0.3,
+  );
   return data;
 }
 
@@ -308,7 +358,11 @@ export function buildBirch(seed: number): { data: MeshData; height: number; radi
   const segs = 7;
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
-    tr.push([lean[0] * t * t + Math.sin(t * 5 + seed) * 0.08 * t, H * 0.82 * t, lean[2] * t * t + Math.cos(t * 4 + seed) * 0.08 * t]);
+    tr.push([
+      lean[0] * t * t + Math.sin(t * 5 + seed) * 0.08 * t,
+      H * 0.82 * t,
+      lean[2] * t * t + Math.cos(t * 4 + seed) * 0.08 * t,
+    ]);
     rr.push(trunkR * (1 - 0.7 * t) + 0.015);
   }
   // white bark (the bark texture is dark: boosted), with black lenticel bands
@@ -320,9 +374,20 @@ export function buildBirch(seed: number): { data: MeshData; height: number; radi
   const centre: V3 = [top[0], top[1] + crownR * 0.35, top[2]];
   for (let b = 0; b < 4; b++) {
     const a = rnd() * Math.PI * 2;
-    const end: V3 = [centre[0] + Math.cos(a) * crownR * 0.6, centre[1] + crownR * (0.1 + rnd() * 0.5), centre[2] + Math.sin(a) * crownR * 0.6];
+    const end: V3 = [
+      centre[0] + Math.cos(a) * crownR * 0.6,
+      centre[1] + crownR * (0.1 + rnd() * 0.5),
+      centre[2] + Math.sin(a) * crownR * 0.6,
+    ];
     const start: V3 = [tr[5]![0], tr[5]![1], tr[5]![2]];
-    data.tube([start, v3.lerp(start, end, 0.5), end], [trunkR * 0.5, trunkR * 0.35, trunkR * 0.12], 4, BARK_U, BARK_V, () => 3);
+    data.tube(
+      [start, v3.lerp(start, end, 0.5), end],
+      [trunkR * 0.5, trunkR * 0.35, trunkR * 0.12],
+      4,
+      BARK_U,
+      BARK_V,
+      () => 3,
+    );
   }
   const cards = 70;
   const leafTint: V3 = [1.2, 1.25, 0.55];
@@ -335,7 +400,11 @@ export function buildBirch(seed: number): { data: MeshData; height: number; radi
     const depth = 0.5 + rnd() * 0.5;
     const dir: V3 = [Math.cos(th) * rad, yy, Math.sin(th) * rad];
     // taller than wide crown, hanging lower on the outside
-    const pos: V3 = [centre[0] + dir[0] * crownR * depth, centre[1] + dir[1] * crownR * depth * 1.25, centre[2] + dir[2] * crownR * depth];
+    const pos: V3 = [
+      centre[0] + dir[0] * crownR * depth,
+      centre[1] + dir[1] * crownR * depth * 1.25,
+      centre[2] + dir[2] * crownR * depth,
+    ];
     const ref: V3 = Math.abs(dir[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
     let tang = v3.norm(v3.cross(dir, ref));
     const tang2 = v3.cross(dir, tang);
@@ -439,7 +508,13 @@ export function buildLumpy(seed: number, squash: number, lump: number, shade: nu
       const th = (s / sides) * Math.PI * 2;
       const dir: V3 = [Math.sin(phi) * Math.cos(th), Math.cos(phi), Math.sin(phi) * Math.sin(th)];
       const rad = radii[r * sides + (s % sides)]!;
-      data.vertex([dir[0] * rad, Math.max(dir[1], -0.35) * rad * squash + 0.35 * squash, dir[2] * rad], dir, s / sides * 2, r / rings * 2, shade * (0.7 + 0.3 * (dir[1] * 0.5 + 0.5)));
+      data.vertex(
+        [dir[0] * rad, Math.max(dir[1], -0.35) * rad * squash + 0.35 * squash, dir[2] * rad],
+        dir,
+        (s / sides) * 2,
+        (r / rings) * 2,
+        shade * (0.7 + 0.3 * (dir[1] * 0.5 + 0.5)),
+      );
     }
   }
   for (let r = 0; r < rings; r++)

@@ -87,7 +87,14 @@ export function multiLock<C extends LockCar>(
 /** The Hornet swarm's lock: up to `TUNING.weapons.hornet.maxTargets` cars in its cone, ahead or (Look back) behind. */
 export function hornetLockTargets<C extends LockCar>(owner: C, cars: readonly C[], cone: "front" | "rear"): C[] {
   const H = TUNING.weapons.hornet;
-  return multiLock(owner, cars, cone, cone === "front" ? H.lockRange : TUNING.weapons.rearLock.range, cone === "front" ? H.lockConeDeg : TUNING.weapons.rearLock.coneDeg, H.maxTargets);
+  return multiLock(
+    owner,
+    cars,
+    cone,
+    cone === "front" ? H.lockRange : TUNING.weapons.rearLock.range,
+    cone === "front" ? H.lockConeDeg : TUNING.weapons.rearLock.coneDeg,
+    H.maxTargets,
+  );
 }
 
 /** Rocket i of `count` goes to `targets[i % targets.length]` (round robin, so 6 rockets over 3 cars are 2 each); with no targets every slot is null (they fly straight). */

@@ -41,7 +41,12 @@ class Rec {
     this.checks.push({ name, ok: cond, value, expect });
   }
   range(name: string, value: number, min: number, max: number): void {
-    this.checks.push({ name, ok: Number.isFinite(value) && value >= min && value <= max, value: value.toFixed(3), expect: `${min} .. ${max}` });
+    this.checks.push({
+      name,
+      ok: Number.isFinite(value) && value >= min && value <= max,
+      value: value.toFixed(3),
+      expect: `${min} .. ${max}`,
+    });
   }
 }
 
@@ -151,7 +156,8 @@ function scrape(session: RaceSession, r: Rec): void {
     let stuck = false;
     let minHealth = Infinity;
     let gapMin = Infinity;
-    const before = track.nearest(new Vector3(start.position.x, start.position.y, start.position.z)).progress * track.length;
+    const before =
+      track.nearest(new Vector3(start.position.x, start.position.y, start.position.z)).progress * track.length;
     for (let tm = 0; tm < 6; tm += DT) {
       d.setRacerInput(0, { throttle: 0.7, steer: tm < 1.4 ? side * 0.3 : 0 });
       const p = d.advance(DT).racers[0]!;
@@ -164,7 +170,12 @@ function scrape(session: RaceSession, r: Rec): void {
     d.setRacerInput(0, null);
     const p = d.snapshot().racers[0]!;
     const after = track.nearest(new Vector3(p.pos[0], p.pos[1], p.pos[2])).progress * track.length;
-    r.range(`${label} wall: the car reached the wall (centre within 1.3 m of the wall plane: half the car is 0.95)`, gapMin, 0.4, 1.3);
+    r.range(
+      `${label} wall: the car reached the wall (centre within 1.3 m of the wall plane: half the car is 0.95)`,
+      gapMin,
+      0.4,
+      1.3,
+    );
     r.ok(`${label} wall: not wrecked`, !wrecked);
     r.ok(`${label} wall: no stuck hint`, !stuck);
     r.range(`${label} wall: health left (one crash costs at most 55 HP)`, minHealth, 30, TUNING.damage.maxHealth);
@@ -197,10 +208,20 @@ function rays(session: RaceSession, r: Rec): void {
     for (const side of [-1, 1]) {
       const to = new Vector3(f.x + f.rx * side * (W + 4), f.y + 1.2, f.z + f.rz * side * (W + 4));
       const hitAt = cast(from, to);
-      r.range(`s ${s.toFixed(0)}: ray to the ${side < 0 ? "left" : "right"} wall hits it (m, wall at ${W.toFixed(1)})`, hitAt, W - 0.1, W + 0.1);
+      r.range(
+        `s ${s.toFixed(0)}: ray to the ${side < 0 ? "left" : "right"} wall hits it (m, wall at ${W.toFixed(1)})`,
+        hitAt,
+        W - 0.1,
+        W + 0.1,
+      );
     }
     const up = cast(from, new Vector3(f.x, f.y + 40, f.z));
-    r.range(`s ${s.toFixed(0)}: ray up hits the ceiling (m above the ray start, apex at ${(d.height - 1.2).toFixed(1)})`, up, d.height - 1.2 - 0.3, d.height - 1.2 + 0.1);
+    r.range(
+      `s ${s.toFixed(0)}: ray up hits the ceiling (m above the ray start, apex at ${(d.height - 1.2).toFixed(1)})`,
+      up,
+      d.height - 1.2 - 0.3,
+      d.height - 1.2 + 0.1,
+    );
     // a ray along the road inside the tube does not hit anything within 60 m
     const ahead = new Vector3(f.x + f.tx * 30, f.y + 1.2 + f.ty * 30, f.z + f.tz * 30);
     r.ok(`s ${s.toFixed(0)}: a 30 m ray along the road is free`, cast(from, ahead) < 0 || cast(from, ahead) > 29);
@@ -215,7 +236,9 @@ function cameraThroughTunnel(session: RaceSession, r: Rec): void {
   const t = track.tunnels[0]!;
   const car = session.cars[0]!;
   const hz = 1 / DT;
-  const run = (clamp: boolean): { accelRms: number; accelMax: number; maxOut: number; maxUp: number; frames: number; minGap: number } => {
+  const run = (
+    clamp: boolean,
+  ): { accelRms: number; accelMax: number; maxOut: number; maxUp: number; frames: number; minGap: number } => {
     begin(d);
     const start = track.spotAt(t.from - 120, 0);
     d.teleportCar(0, start.position.x, start.position.z, start.heading, 150 / 3.6);
@@ -245,7 +268,8 @@ function cameraThroughTunnel(session: RaceSession, r: Rec): void {
           maxUp = Math.max(maxUp, l.lift - archHeight(l.lateral, l.W, dm));
           minGap = Math.min(minGap, l.W - Math.abs(l.lateral));
         }
-        const along = track.nearest(new Vector3(car.position.x, car.position.y, car.position.z)).progress * track.length;
+        const along =
+          track.nearest(new Vector3(car.position.x, car.position.y, car.position.z)).progress * track.length;
         if (along > t.to + 40 && along < t.to + 400) break;
       }
     } finally {
@@ -255,7 +279,12 @@ function cameraThroughTunnel(session: RaceSession, r: Rec): void {
     let ca = 0;
     let caMax = 0;
     for (let i = 2; i < pos.length; i++) {
-      const a = pos[i]!.subtract(pos[i - 1]!.scale(2)).addInPlace(pos[i - 2]!).length() * hz * hz;
+      const a =
+        pos[i]!.subtract(pos[i - 1]!.scale(2))
+          .addInPlace(pos[i - 2]!)
+          .length() *
+        hz *
+        hz;
       ca += a * a;
       caMax = Math.max(caMax, a);
     }

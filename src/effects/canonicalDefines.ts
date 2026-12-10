@@ -14,7 +14,8 @@ const FALLOFF = /^LIGHT_FALLOFF_(?:PHYSICAL|GLTF|STANDARD)(\d+)$/;
 
 /** True for a LIGHT_FALLOFF_*n define of a light slot the material does not use (n >= LIGHTCOUNT). */
 export function isStaleLightDefine(prop: string, lightCount: unknown): boolean {
-  if (typeof lightCount !== "number" || prop.charCodeAt(0) !== 76 /* L */ || !prop.startsWith("LIGHT_FALLOFF_")) return false;
+  if (typeof lightCount !== "number" || prop.charCodeAt(0) !== 76 /* L */ || !prop.startsWith("LIGHT_FALLOFF_"))
+    return false;
   const m = FALLOFF.exec(prop);
   return m !== null && Number(m[1]) >= lightCount;
 }

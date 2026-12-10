@@ -48,7 +48,9 @@ async function trackLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out: 
       const after2 = JSON.stringify(counts());
       const ok = during === during2 && after1 === base && after2 === base;
       if (!ok) out.ok = false;
-      out.lines.push(`${ok ? "PASS" : "FAIL"}  lifecycle track ${map.id} lite=${lite}${ok ? "" : `: base ${base} | during ${during} | after ${after1} | again ${during2} -> ${after2}`}`);
+      out.lines.push(
+        `${ok ? "PASS" : "FAIL"}  lifecycle track ${map.id} lite=${lite}${ok ? "" : `: base ${base} | during ${during} | after ${after1} | again ${during2} -> ${after2}`}`,
+      );
     }
   }
   scene.dispose();
@@ -62,9 +64,16 @@ async function sessionLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out
     const seen: string[] = [];
     let ok = true;
     for (let round = 0; round < 2; round++) {
-      const session = await RaceSession.create({ engine, map, graphics: HEADLESS_GRAPHICS, headless: true, wasmBinary });
+      const session = await RaceSession.create({
+        engine,
+        map,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary,
+      });
       session.debug.advance(0.25);
-      const plugin = session.scene.getPhysicsEngine()?.getPhysicsPlugin() as unknown as HavokPluginInternals | undefined;
+      const plugin = session.scene.getPhysicsEngine()?.getPhysicsPlugin() as unknown as
+        HavokPluginInternals | undefined;
       const during = `${engine.scenes.length - baseScenes} scene(s), ${plugin?._bodies.size ?? 0} bodies, ${plugin?._shapes.size ?? 0} shapes`;
       session.dispose();
       const after = `${engine.scenes.length - baseScenes} scene(s), ${plugin?._bodies.size ?? 0} bodies, ${plugin?._shapes.size ?? 0} shapes, disposed=${session.scene.isDisposed}`;
@@ -90,7 +99,14 @@ async function sessionLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out
  */
 async function barrierLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out: LifecycleResult): Promise<void> {
   const map = ALL_MAPS.find((m) => m.id === DEFAULT_MAP_ID) ?? ALL_MAPS[0]!;
-  const session = await RaceSession.create({ engine, map, graphics: HEADLESS_GRAPHICS, headless: true, wasmBinary, dummies: false });
+  const session = await RaceSession.create({
+    engine,
+    map,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary,
+    dummies: false,
+  });
   const plugin = session.scene.getPhysicsEngine()!.getPhysicsPlugin() as unknown as HavokPluginInternals;
   const d = session.debug;
   d.advance(0.25);
@@ -117,7 +133,12 @@ async function barrierLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer, out
   const cap = TUNING.weapons.barrier.cap;
   const spot = session.track.gridSpot(0, 1);
   for (let i = 0; i <= cap; i++)
-    session.spawnBarrier({ x: spot.position.x, y: spot.position.y + 1 + i * 1.2, z: spot.position.z, yaw: spot.heading });
+    session.spawnBarrier({
+      x: spot.position.x,
+      y: spot.position.y + 1 + i * 1.2,
+      z: spot.position.z,
+      yaw: spot.heading,
+    });
   expect(`${cap + 1} spawned`, plus(cap));
   // 3. a reset removes the rest
   d.reset();
@@ -309,10 +330,22 @@ export async function spectatorReplicaLifecycle(
   if (!replica.spectating || replica.spectateTarget !== leader)
     problems.push(`first update: spectating ${replica.spectating}, target ${replica.spectateTarget}, leader ${leader}`);
   if (replica.viewCar !== replica.racers[leader]) problems.push("the view is not on the leader");
-  const posServer = server.debug.snapshot().racers.map((r) => r.position).join();
-  const posReplica = replica.debug.snapshot().racers.map((r) => r.position).join();
-  const lapServer = server.debug.snapshot().racers.map((r) => r.lap).join();
-  const lapReplica = replica.debug.snapshot().racers.map((r) => r.lap).join();
+  const posServer = server.debug
+    .snapshot()
+    .racers.map((r) => r.position)
+    .join();
+  const posReplica = replica.debug
+    .snapshot()
+    .racers.map((r) => r.position)
+    .join();
+  const lapServer = server.debug
+    .snapshot()
+    .racers.map((r) => r.lap)
+    .join();
+  const lapReplica = replica.debug
+    .snapshot()
+    .racers.map((r) => r.lap)
+    .join();
   // the replica shows the newest snapshot here (render tick = newest); the server may be a tick past it
   if (posServer !== posReplica || lapServer !== lapReplica)
     problems.push(`first frame: positions ${posReplica} vs ${posServer}, laps ${lapReplica} vs ${lapServer}`);
@@ -342,13 +375,21 @@ export async function spectatorReplicaLifecycle(
     replica.updateReplica(dt * 2);
     replica.updateSpectate(dt * 2);
   }
-  if (replica.debug.snapshot().phase !== "finished") problems.push(`replica clock ${replica.debug.snapshot().phase} after the finish`);
+  if (replica.debug.snapshot().phase !== "finished")
+    problems.push(`replica clock ${replica.debug.snapshot().phase} after the finish`);
   if (!replica.spectating || replica.viewCar === null) problems.push("the view did not stay up to the end");
   const res = server.spectatorResult();
-  if (!res || !res.spectator || res.position !== 0 || res.standings.some((s) => s.isPlayer) || res.standings.length !== 4)
+  if (
+    !res ||
+    !res.spectator ||
+    res.position !== 0 ||
+    res.standings.some((s) => s.isPlayer) ||
+    res.standings.length !== 4
+  )
     problems.push(`spectator result: ${JSON.stringify(res)?.slice(0, 160)}`);
   const own = server.resultFor(0);
-  if (!own || own.standings.filter((s) => s.isPlayer).length !== 1) problems.push("the racer's result lost its own row");
+  if (!own || own.standings.filter((s) => s.isPlayer).length !== 1)
+    problems.push("the racer's result lost its own row");
   replica.dispose();
   server.dispose();
   if (

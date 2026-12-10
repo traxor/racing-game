@@ -88,14 +88,27 @@ function addWrench(parent: TransformNode, set: RepairKitSet, mat: StandardMateri
     out.push(m);
   };
   add(MeshBuilder.CreateBox("repairKitWrenchHandle", { width: 0.1, height: 0.5, depth: 0.025 }, scene), 0, 0, mat);
-  const head = MeshBuilder.CreateCylinder("repairKitWrenchHead", { diameter: 0.24, height: 0.025, tessellation: 12 }, scene);
+  const head = MeshBuilder.CreateCylinder(
+    "repairKitWrenchHead",
+    { diameter: 0.24, height: 0.025, tessellation: 12 },
+    scene,
+  );
   head.rotation.x = Math.PI / 2;
   add(head, 0, 0.27, mat);
-  const tail = MeshBuilder.CreateCylinder("repairKitWrenchTail", { diameter: 0.16, height: 0.025, tessellation: 10 }, scene);
+  const tail = MeshBuilder.CreateCylinder(
+    "repairKitWrenchTail",
+    { diameter: 0.16, height: 0.025, tessellation: 10 },
+    scene,
+  );
   tail.rotation.x = Math.PI / 2;
   add(tail, 0, -0.27, mat);
   // the jaw: a notch cut into the head, in the background colour of the case
-  add(MeshBuilder.CreateBox("repairKitWrenchJaw", { width: 0.09, height: 0.13, depth: 0.04 }, scene), 0, 0.35, set.white!);
+  add(
+    MeshBuilder.CreateBox("repairKitWrenchJaw", { width: 0.09, height: 0.13, depth: 0.04 }, scene),
+    0,
+    0.35,
+    set.white!,
+  );
   return out;
 }
 
@@ -123,8 +136,12 @@ export class RepairKit {
     this.root = new TransformNode("repairKit", ctx.scene);
     this.root.position.copyFrom(base);
     if (set.render) this.buildMesh();
-    this.trigger = new TriggerVolume(ctx, this.root, new Vector3(0, 1.3, 0), new Vector3(T.triggerSize, 2.6, T.triggerSize), (car) =>
-      this.tryCollect(car),
+    this.trigger = new TriggerVolume(
+      ctx,
+      this.root,
+      new Vector3(0, 1.3, 0),
+      new Vector3(T.triggerSize, 2.6, T.triggerSize),
+      (car) => this.tryCollect(car),
     );
   }
 
@@ -134,7 +151,11 @@ export class RepairKit {
 
   /** The point the case floats at (burst and flash position). */
   get casePosition(): Vector3 {
-    return new Vector3(this.position.x, this.position.y + TUNING.repair.hoverHeight + (CASE_H / 2) * CASE_SCALE, this.position.z);
+    return new Vector3(
+      this.position.x,
+      this.position.y + TUNING.repair.hoverHeight + (CASE_H / 2) * CASE_SCALE,
+      this.position.z,
+    );
   }
 
   private buildMesh(): void {
@@ -155,12 +176,45 @@ export class RepairKit {
     caseNode.parent = vis;
     caseNode.scaling.setAll(CASE_SCALE);
     this.caseNode = caseNode;
-    keep(MeshBuilder.CreateBox("repairKitBody", { width: CASE_W, height: CASE_H, depth: CASE_D }, scene), set.white!, caseNode);
+    keep(
+      MeshBuilder.CreateBox("repairKitBody", { width: CASE_W, height: CASE_H, depth: CASE_D }, scene),
+      set.white!,
+      caseNode,
+    );
     // a green band around the middle, a lid rim and a carrying handle on the lid
-    keep(MeshBuilder.CreateBox("repairKitBand", { width: CASE_W + 0.04, height: 0.1, depth: CASE_D + 0.04 }, scene), set.green!, caseNode, 0, -0.1, 0);
-    keep(MeshBuilder.CreateBox("repairKitRim", { width: CASE_W + 0.04, height: 0.05, depth: CASE_D + 0.04 }, scene), set.green!, caseNode, 0, CASE_H / 2 - 0.02, 0);
-    keep(MeshBuilder.CreateBox("repairKitHandle", { width: 0.5, height: 0.07, depth: 0.1 }, scene), set.green!, caseNode, 0, CASE_H / 2 + 0.1, CASE_D * 0.36);
-    for (const sx of [-0.2, 0.2]) keep(MeshBuilder.CreateBox("repairKitPost", { width: 0.07, height: 0.1, depth: 0.1 }, scene), set.green!, caseNode, sx, CASE_H / 2 + 0.05, CASE_D * 0.36);
+    keep(
+      MeshBuilder.CreateBox("repairKitBand", { width: CASE_W + 0.04, height: 0.1, depth: CASE_D + 0.04 }, scene),
+      set.green!,
+      caseNode,
+      0,
+      -0.1,
+      0,
+    );
+    keep(
+      MeshBuilder.CreateBox("repairKitRim", { width: CASE_W + 0.04, height: 0.05, depth: CASE_D + 0.04 }, scene),
+      set.green!,
+      caseNode,
+      0,
+      CASE_H / 2 - 0.02,
+      0,
+    );
+    keep(
+      MeshBuilder.CreateBox("repairKitHandle", { width: 0.5, height: 0.07, depth: 0.1 }, scene),
+      set.green!,
+      caseNode,
+      0,
+      CASE_H / 2 + 0.1,
+      CASE_D * 0.36,
+    );
+    for (const sx of [-0.2, 0.2])
+      keep(
+        MeshBuilder.CreateBox("repairKitPost", { width: 0.07, height: 0.1, depth: 0.1 }, scene),
+        set.green!,
+        caseNode,
+        sx,
+        CASE_H / 2 + 0.05,
+        CASE_D * 0.36,
+      );
     // wrench emblem: on the lid and on both long faces
     const top = new TransformNode("repairKitEmblemTop", scene);
     top.parent = caseNode;
@@ -175,7 +229,11 @@ export class RepairKit {
       this.meshes.push(...addWrench(face, set, set.green!, 0.8));
     }
     // glow: a faint open column and a ring on the road
-    const column = MeshBuilder.CreateCylinder("repairKitGlow", { diameterBottom: 2.2, diameterTop: 0.7, height: 2.6, tessellation: 20, cap: 0 }, scene);
+    const column = MeshBuilder.CreateCylinder(
+      "repairKitGlow",
+      { diameterBottom: 2.2, diameterTop: 0.7, height: 2.6, tessellation: 20, cap: 0 },
+      scene,
+    );
     keep(column, set.glow!, vis, 0, 1.3, 0);
     const ring = MeshBuilder.CreateDisc("repairKitRing", { radius: 1.35, tessellation: 28 }, scene);
     ring.rotation.x = Math.PI / 2;

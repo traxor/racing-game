@@ -66,7 +66,7 @@ export async function runFire(ctx: Ctx, difficulty: BotDifficulty, mode: FireMod
     const nd = session.cars.length - session.racers.length;
     const targetIdx = 1; // the idle racer
     const place = (i: number, arc: number, lateral: number): void => {
-      const spot = track.spotAt((((arc % L) + L) % L), lateral, 0);
+      const spot = track.spotAt(((arc % L) + L) % L, lateral, 0);
       d.teleportCar(i, spot.position.x, spot.position.z, spot.heading, 0);
     };
     const res: FireResult = {
@@ -309,7 +309,12 @@ export interface ItemPackResult {
  * 8 bots on the test oval from a standing grid, every bot refilled with `item` whenever its roof (or rear) mount is
  * empty: how often do they use it within `seconds` of racing?
  */
-export async function runItemPack(ctx: Ctx, item: ItemId, seconds = 60, difficulty: BotDifficulty = "hard"): Promise<ItemPackResult> {
+export async function runItemPack(
+  ctx: Ctx,
+  item: ItemId,
+  seconds = 60,
+  difficulty: BotDifficulty = "hard",
+): Promise<ItemPackResult> {
   const racers: RacerSpec[] = [];
   for (let i = 0; i < 8; i++)
     racers.push({ name: `bot${i}`, control: "ai", carClass: CAR_CLASSES[i % CAR_CLASSES.length]!, ai: { difficulty } });
@@ -382,7 +387,7 @@ export async function runFlareDefense(ctx: Ctx, difficulty: BotDifficulty): Prom
     const bot = session.botOf(0)!;
     const nd = session.cars.length - session.racers.length;
     const place = (i: number, arc: number, speed: number): void => {
-      const spot = track.spotAt((((arc % L) + L) % L), 0, 0);
+      const spot = track.spotAt(((arc % L) + L) % L, 0, 0);
       d.teleportCar(i, spot.position.x, spot.position.z, spot.heading, speed);
     };
     for (let i = 0; i < nd; i++) place(session.racers.length + i, 300 + 40 * i, 0);
@@ -434,7 +439,11 @@ export interface HazardAvoidResult {
  * A lone bot accelerating along the oval's straight with a slick (an enemy's, owner -1) lying on its racing line 110 m
  * ahead: does it steer round it, without spinning? `known` = false drops the slick unseen (control: it is driven through).
  */
-export async function runOilAvoid(ctx: Ctx, difficulty: BotDifficulty, kind: "oil" | "spikes" | "mine" = "oil"): Promise<HazardAvoidResult> {
+export async function runOilAvoid(
+  ctx: Ctx,
+  difficulty: BotDifficulty,
+  kind: "oil" | "spikes" | "mine" = "oil",
+): Promise<HazardAvoidResult> {
   const session = await RaceSession.create({
     engine: ctx.engine,
     map: getMap("test-oval")!,
@@ -472,7 +481,14 @@ export async function runOilAvoid(ctx: Ctx, difficulty: BotDifficulty, kind: "oi
           }
           const idx = Math.round((a / L) * line.n) % line.n;
           const sp = track.spotAt(a % L, line.offset[idx]!, 0);
-          session.hazards.spawn({ kind, owner: -1, x: sp.position.x, y: sp.position.y, z: sp.position.z, yaw: sp.heading });
+          session.hazards.spawn({
+            kind,
+            owner: -1,
+            x: sp.position.x,
+            y: sp.position.y,
+            z: sp.position.z,
+            yaw: sp.heading,
+          });
           hz = { x: sp.position.x, z: sp.position.z };
         }
         continue;
@@ -556,7 +572,13 @@ export async function runBarrierLap(ctx: Ctx, difficulty: BotDifficulty, count =
       s = d.advance(3 * DT);
       for (const b of barrierSpots) closest = Math.min(closest, Math.hypot(car.position.x - b.x, car.position.z - b.z));
     }
-    return { finished: s.racers[0]!.finished, seconds: s.raceTime, closestM: closest, hits: s.racers[0]!.hitCount, hp: s.racers[0]!.health };
+    return {
+      finished: s.racers[0]!.finished,
+      seconds: s.raceTime,
+      closestM: closest,
+      hits: s.racers[0]!.hitCount,
+      hp: s.racers[0]!.health,
+    };
   } finally {
     session.dispose();
   }

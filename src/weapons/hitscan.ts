@@ -33,7 +33,17 @@ export interface RayHit {
  * inside the box hits at t = 0 (entry point = the origin). Returns false for a miss, a box behind the ray or beyond
  * maxT; on a hit it fills `out` and returns true.
  */
-export function rayObb(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, b: Obb, maxT: number, out: RayHit): boolean {
+export function rayObb(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  b: Obb,
+  maxT: number,
+  out: RayHit,
+): boolean {
   const rx = ox - b.cx;
   const ry = oy - b.cy;
   const rz = oz - b.cz;

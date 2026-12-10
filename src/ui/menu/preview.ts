@@ -5,17 +5,24 @@ import { elevationColor, elevationRange, sampleLoop } from "./menuLogic";
 export function drawTrackPreview(canvas: HTMLCanvasElement, map: MapDefinition): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const W = canvas.width, H = canvas.height;
+  const W = canvas.width,
+    H = canvas.height;
   const pts = sampleLoop(map.controlPoints, 10);
   if (pts.length < 2) return;
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity;
   for (const p of pts) {
-    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-    minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minZ = Math.min(minZ, p.z);
+    maxZ = Math.max(maxZ, p.z);
   }
   const pad = Math.min(W, H) * 0.14;
   const scale = Math.min((W - pad * 2) / Math.max(1, maxX - minX), (H - pad * 2) / Math.max(1, maxZ - minZ));
-  const ox = (W - (maxX - minX) * scale) / 2, oy = (H - (maxZ - minZ) * scale) / 2;
+  const ox = (W - (maxX - minX) * scale) / 2,
+    oy = (H - (maxZ - minZ) * scale) / 2;
   // +z up on screen would mirror the map; keep world +z downwards (top-down, looking from +y with x right)
   const sx = (x: number): number => ox + (x - minX) * scale;
   const sy = (z: number): number => oy + (z - minZ) * scale;
@@ -48,15 +55,17 @@ export function drawTrackPreview(canvas: HTMLCanvasElement, map: MapDefinition):
   ctx.stroke();
   ctx.lineWidth = lw;
   for (let i = 0; i < pts.length; i++) {
-    const a = pts[i]!, b = pts[(i + 1) % pts.length]!;
-    ctx.strokeStyle = flat ? "#4fd1c5" : elevationColor((((a.y + b.y) / 2) - min) / span);
+    const a = pts[i]!,
+      b = pts[(i + 1) % pts.length]!;
+    ctx.strokeStyle = flat ? "#4fd1c5" : elevationColor(((a.y + b.y) / 2 - min) / span);
     ctx.beginPath();
     ctx.moveTo(sx(a.x), sy(a.z));
     ctx.lineTo(sx(b.x), sy(b.z));
     ctx.stroke();
   }
   // start marker with the driving direction
-  const a = pts[0]!, b = pts[1]!;
+  const a = pts[0]!,
+    b = pts[1]!;
   const ang = Math.atan2(sy(b.z) - sy(a.z), sx(b.x) - sx(a.x));
   ctx.save();
   ctx.translate(sx(a.x), sy(a.z));

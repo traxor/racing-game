@@ -16,7 +16,12 @@ const SRC_OUT = "assets-src";
 const TEXTURE_MAPS = ["Diffuse", "nor_gl", "arm"];
 const ASSETS = [
   // tree card textures (the fir model itself is millions of polygons; we only use its textures)
-  { id: "fir_tree_01", kind: "modelMaps", maps: ["twig_diff", "twig_alpha", "twig_nor_gl", "bark_diff", "bark_nor_gl"], dir: "textures/fir" },
+  {
+    id: "fir_tree_01",
+    kind: "modelMaps",
+    maps: ["twig_diff", "twig_alpha", "twig_nor_gl", "bark_diff", "bark_nor_gl"],
+    dir: "textures/fir",
+  },
   // small models (simplified afterwards by scripts/simplify-models.mjs)
   { id: "rock_09", kind: "gltf", dir: "models/rock_09" },
   { id: "shrub_03", kind: "gltf", dir: "models/shrub_03" },

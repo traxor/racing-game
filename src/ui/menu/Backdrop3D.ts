@@ -194,7 +194,9 @@ class BackdropScene {
     }
     if (this.disposed) return false;
     try {
-      const dataCache = assets ? await assets.memo("trackData", () => Promise.resolve(new Map<string, unknown>())) : undefined;
+      const dataCache = assets
+        ? await assets.memo("trackData", () => Promise.resolve(new Map<string, unknown>()))
+        : undefined;
       this.track = await Track.createAsync(scene, map, { colliders: false, dataCache }, pacing);
     } catch (e) {
       if (e instanceof SliceCancelled) return false;
@@ -320,7 +322,11 @@ class BackdropScene {
         for (const k in vbs ?? {}) {
           const d = vbs?.[k]?.getData();
           if (!d) continue;
-          geoBytes += ArrayBuffer.isView(d) ? d.byteLength : Array.isArray(d) ? d.length * 4 : (d as ArrayBuffer).byteLength;
+          geoBytes += ArrayBuffer.isView(d)
+            ? d.byteLength
+            : Array.isArray(d)
+              ? d.length * 4
+              : (d as ArrayBuffer).byteLength;
         }
         geoBytes += (geo.getIndices()?.length ?? 0) * 4;
       } catch {
@@ -422,7 +428,7 @@ class BackdropScene {
       this.carLook.x -= dz * shift;
       this.carLook.z += dx * shift;
     }
-    const m =this.carMix * this.carMix * (3 - 2 * this.carMix);
+    const m = this.carMix * this.carMix * (3 - 2 * this.carMix);
     Vector3.LerpToRef(this.pos, this.carPos, m, this.pos);
     Vector3.LerpToRef(this.look, this.carLook, m, this.look);
   }
@@ -556,11 +562,15 @@ export class Backdrop3D implements MenuBackdrop {
    * is (a parked scene is only rendered while it is). Resolves when done, when the backdrop is hidden, the splash went
    * away or the user picked a map meanwhile (then the normal background prebuild carries on).
    */
-  async preloadAll(onProgress?: (done: number, total: number) => void, covered: () => boolean = () => true): Promise<void> {
+  async preloadAll(
+    onProgress?: (done: number, total: number) => void,
+    covered: () => boolean = () => true,
+  ): Promise<void> {
     if (!this.active || !this.current || this.preloading) return;
     const run = ++this.preloadRun;
     this.covered = covered;
-    const alive = (): boolean => run === this.preloadRun && this.active && this.current !== null && !this.busy && covered();
+    const alive = (): boolean =>
+      run === this.preloadRun && this.active && this.current !== null && !this.busy && covered();
     this.preloading = true;
     this.cancelBackground();
     const t0 = performance.now();
@@ -598,7 +608,9 @@ export class Backdrop3D implements MenuBackdrop {
         onProgress?.(this.cache.size, total);
       }
       if (run === this.preloadRun)
-        devLog(`[Backdrop3D] boot preload: [${this.cachedMaps.join(", ")}] in ${Math.round(performance.now() - t0)} ms`);
+        devLog(
+          `[Backdrop3D] boot preload: [${this.cachedMaps.join(", ")}] in ${Math.round(performance.now() - t0)} ms`,
+        );
     } finally {
       if (run === this.preloadRun) {
         this.warmTarget = null;
@@ -815,7 +827,10 @@ export class Backdrop3D implements MenuBackdrop {
   private nextBackgroundMap(): MapDefinition | null {
     const cur = this.current;
     if (!cur || this.cache.size >= this.cap()) return null;
-    const at = Math.max(0, MAPS.findIndex((m) => m.id === cur.map.id));
+    const at = Math.max(
+      0,
+      MAPS.findIndex((m) => m.id === cur.map.id),
+    );
     const order = MAPS.map((m, i) => ({ m, d: Math.abs(i - at), i })).sort((a, b) => a.d - b.d || b.i - a.i);
     for (const { m } of order) if (!this.cache.has(m.id) && !this.failed.has(m.id)) return m;
     return null;
@@ -831,7 +846,15 @@ export class Backdrop3D implements MenuBackdrop {
   }
 
   private runBackground(): void {
-    if (!this.active || !this.current || this.pending || this.background || this.swaps > 0 || this.rebuildTimer !== null) return;
+    if (
+      !this.active ||
+      !this.current ||
+      this.pending ||
+      this.background ||
+      this.swaps > 0 ||
+      this.rebuildTimer !== null
+    )
+      return;
     const map = this.nextBackgroundMap();
     if (!map) return;
     const scene = new BackdropScene(this.engine, map, backdropGraphics(this.getGraphics()), this.turntable);
@@ -957,7 +980,9 @@ export class Backdrop3D implements MenuBackdrop {
       this.enforceCap();
       if (recreated) {
         await this.waitFrames(SWAP_WARM_FRAMES, SWAP_WARM_TIMEOUT_MS);
-        devLog(`[Backdrop3D] swapped to ${next.map.id} (post recreated, swap + warm-up ${Math.round(performance.now() - t0)} ms)`);
+        devLog(
+          `[Backdrop3D] swapped to ${next.map.id} (post recreated, swap + warm-up ${Math.round(performance.now() - t0)} ms)`,
+        );
       }
       void this.fadeCanvas(1, inMs);
       this.scheduleBackground();

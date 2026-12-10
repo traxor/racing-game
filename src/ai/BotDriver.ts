@@ -94,7 +94,21 @@ export class BotDriver {
     }
     const mods = this.humanModel.pre(this.mem, Math.max(car.forwardSpeed, 0), track, dt);
     const aLatBase = TUNING.ai.classGrip[this.carClass] * this.skillValue.gripUsage;
-    if (rec.step(car, track, race, mods, aLatBase, this.mem.steer, this.mem.out.throttle, this.mem.vStar, this.tactics.name !== "line", this.tactics.boxedSide, dt)) {
+    if (
+      rec.step(
+        car,
+        track,
+        race,
+        mods,
+        aLatBase,
+        this.mem.steer,
+        this.mem.out.throttle,
+        this.mem.vStar,
+        this.tactics.name !== "line",
+        this.tactics.boxedSide,
+        dt,
+      )
+    ) {
       this.combatMind.idle();
       this.tactics.itemOffset = 0;
       this.tactics.rampTake = -1;

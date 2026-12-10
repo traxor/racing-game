@@ -78,7 +78,9 @@ function installSafeRcas(): void {
   ] as const) {
     const { source, replaced } = patchRcasSource(sh.shader, wgsl);
     if (replaced !== RCAS_PATCH_COUNT) {
-      console.warn(`[PostProcessing] FSR sharpen patch matched ${replaced}/${RCAS_PATCH_COUNT} (${wgsl ? "WGSL" : "GLSL"})`);
+      console.warn(
+        `[PostProcessing] FSR sharpen patch matched ${replaced}/${RCAS_PATCH_COUNT} (${wgsl ? "WGSL" : "GLSL"})`,
+      );
       continue;
     }
     (wgsl ? ShaderStore.ShadersStoreWGSL : ShaderStore.ShadersStore)[sh.name] = source;
@@ -402,7 +404,9 @@ export class PostProcessing {
   }
 
   private applyBloom(): void {
-    if (this.graphics.bloom) this.pipeline.bloomWeight = this.baseBloomWeight + TUNING.graphics.boostBloomAdd * Math.max(0, this.boost) + this.glareBloom;
+    if (this.graphics.bloom)
+      this.pipeline.bloomWeight =
+        this.baseBloomWeight + TUNING.graphics.boostBloomAdd * Math.max(0, this.boost) + this.glareBloom;
   }
 
   /**
@@ -411,7 +415,9 @@ export class PostProcessing {
    */
   setEye(eye: EyeState, depth: number): void {
     this.atmosphere?.setIndoor(depth);
-    if (!this.atmosphere) this.scene.fogDensity = this.theme.fogDensity * (1 - TUNING.graphics.atmosphere.indoorClear * Math.max(0, Math.min(1, depth)));
+    if (!this.atmosphere)
+      this.scene.fogDensity =
+        this.theme.fogDensity * (1 - TUNING.graphics.atmosphere.indoorClear * Math.max(0, Math.min(1, depth)));
     const scale = eyeExposureScale(eye);
     const glare = eyeGlare(eye, depth);
     if (Math.abs(scale - this.eyeScale) > 1e-4) {

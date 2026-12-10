@@ -12,7 +12,10 @@ import type { Particles } from "../effects/Particles";
 export type ProjectileKind = "missile" | "tailgunner" | "hornet" | "dart";
 
 /** Look per kind: size relative to the Seeker, nozzle glow, body tint, and the trail size passed to Particles.missileTrail. */
-export const PROJECTILE_LOOKS: Record<ProjectileKind, { scale: number; glow: [number, number, number]; body: [number, number, number]; trail: number }> = {
+export const PROJECTILE_LOOKS: Record<
+  ProjectileKind,
+  { scale: number; glow: [number, number, number]; body: [number, number, number]; trail: number }
+> = {
   missile: { scale: 1, glow: [1.0, 0.55, 0.15], body: [0.12, 0.12, 0.14], trail: 1 },
   tailgunner: { scale: 0.9, glow: [0.35, 0.8, 1.0], body: [0.1, 0.13, 0.16], trail: 0.8 },
   hornet: { scale: 0.4, glow: [1.0, 0.8, 0.2], body: [0.2, 0.17, 0.05], trail: 0.3 },
@@ -81,11 +84,19 @@ function buildMissileMeshes(scene: Scene, kind: ProjectileKind, pool: KindPool):
   const tube = MeshBuilder.CreateCylinder("missileTube", { height: 1.5, diameter: 0.28, tessellation: 12 }, scene);
   tube.rotation.x = Math.PI / 2;
   tube.material = pool.body;
-  const nose = MeshBuilder.CreateCylinder("missileNose", { height: 0.5, diameterTop: 0, diameterBottom: 0.28, tessellation: 12 }, scene);
+  const nose = MeshBuilder.CreateCylinder(
+    "missileNose",
+    { height: 0.5, diameterTop: 0, diameterBottom: 0.28, tessellation: 12 },
+    scene,
+  );
   nose.rotation.x = Math.PI / 2;
   nose.position.z = 1.0;
   nose.material = pool.body;
-  const exhaust = MeshBuilder.CreateCylinder("missileExhaust", { height: 0.25, diameterTop: 0.1, diameterBottom: 0.24, tessellation: 10 }, scene);
+  const exhaust = MeshBuilder.CreateCylinder(
+    "missileExhaust",
+    { height: 0.25, diameterTop: 0.1, diameterBottom: 0.24, tessellation: 10 },
+    scene,
+  );
   exhaust.rotation.x = -Math.PI / 2;
   exhaust.position.z = -0.85;
   exhaust.material = pool.glow;
@@ -181,4 +192,3 @@ export class MissileVisual {
     releaseMissileMeshes(this.scene, this.parts);
   }
 }
-

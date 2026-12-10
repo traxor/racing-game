@@ -259,7 +259,8 @@ export function createHdrSky(url: string, scene: Scene): HDRCubeTexture {
 }
 
 /** The prebaked sibling of a theme's HDR (`x.hdr` -> `x.ibl`, Babylon .env bytes), or null for a non-.hdr name. */
-export const skyEnvUrl = (hdrUrl: string): string | null => (/\.hdr$/i.test(hdrUrl) ? hdrUrl.replace(/\.hdr$/i, ".ibl") : null);
+export const skyEnvUrl = (hdrUrl: string): string | null =>
+  /\.hdr$/i.test(hdrUrl) ? hdrUrl.replace(/\.hdr$/i, ".ibl") : null;
 
 /** .env bytes of a loaded, prefiltered cube that was uploaded (not rendered), e.g. an HDRCubeTexture: no flip needed. */
 export async function bakeUploadedCube(cube: BaseTexture): Promise<ArrayBuffer> {
@@ -276,7 +277,12 @@ const nextRender = (scene: Scene): Promise<void> =>
  * asynchronously and skips draws until they exist; a RENDER_ONCE probe would capture an empty cube),
  * then freezes it, computes the diffuse spherical harmonics and prefilters the specular mips.
  */
-async function buildProceduralEnvironment(scene: Scene, sky: Mesh, probe: ReflectionProbe, isDisposed: () => boolean): Promise<BaseTexture | null> {
+async function buildProceduralEnvironment(
+  scene: Scene,
+  sky: Mesh,
+  probe: ReflectionProbe,
+  isDisposed: () => boolean,
+): Promise<BaseTexture | null> {
   const engine = scene.getEngine();
   const cube = probe.cubeTexture;
   probe.refreshRate = 1;
@@ -329,7 +335,8 @@ async function bakeEnvFile(cube: BaseTexture): Promise<ArrayBuffer> {
           const width = Math.max(Math.round(target.getSize().width / 2 ** level), 1);
           const rowLen = data.length / width;
           const out = new (data.constructor as new (n: number) => NonNullable<typeof data>)(data.length);
-          for (let y = 0; y < width; y++) out.set(data.subarray(y * rowLen, (y + 1) * rowLen), (width - 1 - y) * rowLen);
+          for (let y = 0; y < width; y++)
+            out.set(data.subarray(y * rowLen, (y + 1) * rowLen), (width - 1 - y) * rowLen);
           return out;
         };
       }
@@ -340,7 +347,11 @@ async function bakeEnvFile(cube: BaseTexture): Promise<ArrayBuffer> {
   return await EnvironmentTextureTools.CreateEnvTextureAsync(flipped);
 }
 
-export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme: EnvironmentTheme = DEFAULT_THEME): Environment {
+export function createEnvironment(
+  scene: Scene,
+  graphics: GraphicsConfig,
+  theme: EnvironmentTheme = DEFAULT_THEME,
+): Environment {
   const SUN_DIRECTION = new Vector3(...theme.sunDirection).normalize();
   const HAZE = theme.haze;
   const sunToward = SUN_DIRECTION.scale(-1);
@@ -367,7 +378,7 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
 
   const fill = new HemisphericLight("fill", new Vector3(0, 1, 0), scene);
   const zMax = Math.max(...theme.skyZenith, 0.01);
-  fill.diffuse = new Color3(...theme.skyZenith.map((c) => (c / zMax) * 0.85 + 0.15) as [number, number, number]);
+  fill.diffuse = new Color3(...(theme.skyZenith.map((c) => (c / zMax) * 0.85 + 0.15) as [number, number, number]));
   fill.groundColor = new Color3(HAZE[0] * 0.45, HAZE[1] * 0.45, HAZE[2] * 0.45);
   fill.specular = Color3.Black();
   fill.intensity = theme.fillIntensity;
@@ -552,7 +563,6 @@ export function createEnvironment(scene: Scene, graphics: GraphicsConfig, theme:
       probe.position.set(0, 2, 0);
       const cube = await buildProceduralEnvironment(scene, sky, probe, () => disposed);
       if (cube && !disposed) useEnv(cube, "procedural");
-
     } catch (e) {
       console.warn("[Environment] IBL setup failed, PBR falls back to light-only shading", e);
       probe?.dispose();

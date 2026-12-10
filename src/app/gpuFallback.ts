@@ -27,8 +27,18 @@ export function nextFallback(
 ): FallbackAction {
   if (!broken) return { kind: "ok" };
   if (stepsDone < 1 && (current.renderScale < 0.999 || current.dynamicResolution))
-    return { kind: "apply", step: 1, overrides: STEP1_OVERRIDES, reason: "Rendering was broken with a scaled image on this GPU" };
+    return {
+      kind: "apply",
+      step: 1,
+      overrides: STEP1_OVERRIDES,
+      reason: "Rendering was broken with a scaled image on this GPU",
+    };
   if (stepsDone < 2 && current.post)
-    return { kind: "apply", step: 2, overrides: STEP2_OVERRIDES, reason: "Rendering was broken with post-processing on this GPU" };
+    return {
+      kind: "apply",
+      step: 2,
+      overrides: STEP2_OVERRIDES,
+      reason: "Rendering was broken with post-processing on this GPU",
+    };
   return renderer === "webgpu" ? { kind: "offerWebgl" } : { kind: "switchWebgl" };
 }

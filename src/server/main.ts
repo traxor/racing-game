@@ -47,7 +47,13 @@ export async function startServer(opts: {
     trust: opts.trust,
     botUrl: () => `ws://127.0.0.1:${boundPort}`,
   });
-  const ws = await startWsServer({ port: opts.port, host: opts.host, allowedOrigins: opts.allowedOrigins, maxConnections: opts.maxConnections, onConnection: (c) => game.accept(c) });
+  const ws = await startWsServer({
+    port: opts.port,
+    host: opts.host,
+    allowedOrigins: opts.allowedOrigins,
+    maxConnections: opts.maxConnections,
+    onConnection: (c) => game.accept(c),
+  });
   boundPort = ws.port;
   return {
     port: ws.port,

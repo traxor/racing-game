@@ -106,21 +106,37 @@ export class Soup {
 
   /** Oriented box: footprint centre (cx, cz), half extents across (`hu`, along U) and along the heading (`hv`),
    *  y from `y0` to `y1`. `top` / `bottom` choose the horizontal faces. */
-  box(cx: number, cz: number, y0: number, y1: number, hu: number, hv: number, heading: number, color: V3 = [1, 1, 1], top = true, bottom = false): void {
+  box(
+    cx: number,
+    cz: number,
+    y0: number,
+    y1: number,
+    hu: number,
+    hv: number,
+    heading: number,
+    color: V3 = [1, 1, 1],
+    top = true,
+    bottom = false,
+  ): void {
     const c = Math.cos(heading);
     const s = Math.sin(heading);
     const ux = c;
     const uz = -s;
     const vx = s;
     const vz = c;
-    const corner = (su: number, sv: number, y: number): V3 => [cx + ux * hu * su + vx * hv * sv, y, cz + uz * hu * su + vz * hv * sv];
+    const corner = (su: number, sv: number, y: number): V3 => [
+      cx + ux * hu * su + vx * hv * sv,
+      y,
+      cz + uz * hu * su + vz * hv * sv,
+    ];
     // +V, -V, +U, -U walls
     this.quad(corner(-1, 1, y0), corner(-1, 1, y1), corner(1, 1, y1), corner(1, 1, y0), [vx, 0, vz], color);
     this.quad(corner(1, -1, y0), corner(1, -1, y1), corner(-1, -1, y1), corner(-1, -1, y0), [-vx, 0, -vz], color);
     this.quad(corner(1, 1, y0), corner(1, 1, y1), corner(1, -1, y1), corner(1, -1, y0), [ux, 0, uz], color);
     this.quad(corner(-1, -1, y0), corner(-1, -1, y1), corner(-1, 1, y1), corner(-1, 1, y0), [-ux, 0, -uz], color);
     if (top) this.quad(corner(-1, -1, y1), corner(-1, 1, y1), corner(1, 1, y1), corner(1, -1, y1), [0, 1, 0], color);
-    if (bottom) this.quad(corner(-1, 1, y0), corner(-1, -1, y0), corner(1, -1, y0), corner(1, 1, y0), [0, -1, 0], color);
+    if (bottom)
+      this.quad(corner(-1, 1, y0), corner(-1, -1, y0), corner(1, -1, y0), corner(1, 1, y0), [0, -1, 0], color);
   }
 
   /** Tube between two points (radius r0 at `a`, r1 at `b`), open or capped at the ends. */
@@ -149,7 +165,11 @@ export class Soup {
       const t = (k / sides) * Math.PI * 2;
       const cs = Math.cos(t);
       const sn = Math.sin(t);
-      return [centre[0] + (px * cs + qx * sn) * r, centre[1] + (py * cs + qy * sn) * r, centre[2] + (pz * cs + qz * sn) * r];
+      return [
+        centre[0] + (px * cs + qx * sn) * r,
+        centre[1] + (py * cs + qy * sn) * r,
+        centre[2] + (pz * cs + qz * sn) * r,
+      ];
     };
     const slope = (r0 - r1) / len;
     for (let k = 0; k < sides; k++) {
@@ -174,7 +194,13 @@ export class Soup {
 
   /** Prism: a convex profile in the local (x, y) plane extruded along z from z0 to z1. */
   /** `caps`: index groups of convex parts for the end faces (default: the whole profile, which must be convex). */
-  prism(profile: readonly [number, number][], z0: number, z1: number, color: V3 | ((i: number, zAlong: number) => V3), caps?: number[][]): void {
+  prism(
+    profile: readonly [number, number][],
+    z0: number,
+    z1: number,
+    color: V3 | ((i: number, zAlong: number) => V3),
+    caps?: number[][],
+  ): void {
     const n = profile.length;
     const col = (i: number, t: number): V3 => (typeof color === "function" ? color(i, t) : color);
     for (let i = 0; i < n; i++) {
@@ -189,13 +215,28 @@ export class Soup {
       for (let k = 0; k < parts; k++) {
         const za = z0 + ((z1 - z0) * k) / parts;
         const zb = z0 + ((z1 - z0) * (k + 1)) / parts;
-        this.quad([p[0], p[1], za], [q[0], q[1], za], [q[0], q[1], zb], [p[0], p[1], zb], nrm, col(i, (k + 0.5) / parts));
+        this.quad(
+          [p[0], p[1], za],
+          [q[0], q[1], za],
+          [q[0], q[1], zb],
+          [p[0], p[1], zb],
+          nrm,
+          col(i, (k + 0.5) / parts),
+        );
       }
     }
     const c0 = typeof color === "function" ? color(0, 0) : color;
     for (const part of caps ?? [profile.map((_, i) => i)]) {
-      this.poly(part.map((i): V3 => [profile[i]![0], profile[i]![1], z0]), [0, 0, -1], c0);
-      this.poly(part.map((i): V3 => [profile[i]![0], profile[i]![1], z1]), [0, 0, 1], c0);
+      this.poly(
+        part.map((i): V3 => [profile[i]![0], profile[i]![1], z0]),
+        [0, 0, -1],
+        c0,
+      );
+      this.poly(
+        part.map((i): V3 => [profile[i]![0], profile[i]![1], z1]),
+        [0, 0, 1],
+        c0,
+      );
     }
   }
 
@@ -265,14 +306,24 @@ export function buildBuilding(soup: Soup, b: CityBuilding, detail = true): void 
       const inset2 = inset1 + 2 + rnd() * 3;
       const ox = (rnd() - 0.5) * 2;
       const [t2x, t2z] = at(ox, 0);
-      soup.box(t2x, t2z, b.y + split - 0.2, top, Math.max(2.5, hw - inset2), Math.max(2.5, hd - inset2), b.heading, white);
+      soup.box(
+        t2x,
+        t2z,
+        b.y + split - 0.2,
+        top,
+        Math.max(2.5, hw - inset2),
+        Math.max(2.5, hd - inset2),
+        b.heading,
+        white,
+      );
     }
   } else {
     soup.box(b.x, b.z, y0, top, hw, hd, b.heading, white);
   }
 
   // roof furniture: parapet lip + cornice
-  if (b.style === "oldtown" || b.style === "midrise") soup.box(b.x, b.z, top - 0.45, top - 0.05, hw + 0.25, hd + 0.25, b.heading, white);
+  if (b.style === "oldtown" || b.style === "midrise")
+    soup.box(b.x, b.z, top - 0.45, top - 0.05, hw + 0.25, hd + 0.25, b.heading, white);
   // the lip follows the roof of the highest tier, which for towers is inset: skip it there
   const plain = !(b.style === "towers" && b.height > 28 && Math.min(hw, hd) > 8);
   if (plain) {
@@ -374,7 +425,16 @@ export function lampTemplate(): Soup {
   s.tube([0, 0, 0], [0, 0.45, 0], 0.17, 0.17, 6, STEEL, false, true);
   s.tube([0, 0.4, 0], [0, LAMP_HEIGHT - 0.2, 0], 0.1, 0.065, 6, STEEL, false, false);
   s.tube([0, LAMP_HEIGHT - 0.2, 0], [0, LAMP_HEIGHT + 0.12, LAMP_REACH * 0.35], 0.065, 0.05, 5, STEEL, false, false);
-  s.tube([0, LAMP_HEIGHT + 0.12, LAMP_REACH * 0.35], [0, LAMP_HEIGHT + 0.06, LAMP_REACH - 0.2], 0.05, 0.045, 5, STEEL, false, true);
+  s.tube(
+    [0, LAMP_HEIGHT + 0.12, LAMP_REACH * 0.35],
+    [0, LAMP_HEIGHT + 0.06, LAMP_REACH - 0.2],
+    0.05,
+    0.045,
+    5,
+    STEEL,
+    false,
+    true,
+  );
   s.box(0, LAMP_REACH, LAMP_HEIGHT - 0.02, LAMP_HEIGHT + 0.14, 0.16, 0.42, 0, [0.3, 0.31, 0.32]);
   return s;
 }
@@ -486,12 +546,21 @@ export const NEON_SHAPES: NeonShape[] = ["word", "blade", "ring", "arrow", "bars
  * normal is `n` (xz, unit). `seed` in [0, 1) varies the glyph pattern. Original shapes only: a strip of random
  * "letters" (bars, hooks, dots), a vertical blade sign, a ring with a dot, an arrow, double bars.
  */
-export function neonSign(soup: Soup, shape: NeonShape, x: number, y: number, z: number, n: [number, number], seed: number): void {
+export function neonSign(
+  soup: Soup,
+  shape: NeonShape,
+  x: number,
+  y: number,
+  z: number,
+  n: [number, number],
+  seed: number,
+): void {
   const rnd = makeRng(Math.floor(seed * 4294967295) >>> 0);
   const t: [number, number] = [-n[1], n[0]]; // tangent along the wall
   const nrm: V3 = [n[0], 0, n[1]];
   const P = (u: number, v: number, o = 0): V3 => [x + t[0] * u + n[0] * o, y + v, z + t[1] * u + n[1] * o];
-  const strip = (u0: number, u1: number, v0: number, v1: number, o = 0.1): void => soup.quad(P(u0, v0, o), P(u0, v1, o), P(u1, v1, o), P(u1, v0, o), nrm);
+  const strip = (u0: number, u1: number, v0: number, v1: number, o = 0.1): void =>
+    soup.quad(P(u0, v0, o), P(u0, v1, o), P(u1, v1, o), P(u1, v0, o), nrm);
   switch (shape) {
     case "word": {
       // a row of 4-7 glyphs: tall bar, bar with a cap, a hook (L), a dot
@@ -558,7 +627,13 @@ export function neonSign(soup: Soup, shape: NeonShape, x: number, y: number, z: 
       for (let k = 0; k < sides; k++) {
         const a0 = (k / sides) * Math.PI * 2;
         const a1 = ((k + 1) / sides) * Math.PI * 2;
-        soup.quad(P(Math.cos(a0) * r0, 0.9 + Math.sin(a0) * r0, o), P(Math.cos(a0) * r1, 0.9 + Math.sin(a0) * r1, o), P(Math.cos(a1) * r1, 0.9 + Math.sin(a1) * r1, o), P(Math.cos(a1) * r0, 0.9 + Math.sin(a1) * r0, o), nrm);
+        soup.quad(
+          P(Math.cos(a0) * r0, 0.9 + Math.sin(a0) * r0, o),
+          P(Math.cos(a0) * r1, 0.9 + Math.sin(a0) * r1, o),
+          P(Math.cos(a1) * r1, 0.9 + Math.sin(a1) * r1, o),
+          P(Math.cos(a1) * r0, 0.9 + Math.sin(a1) * r0, o),
+          nrm,
+        );
       }
       strip(-0.14, 0.14, 0.76, 1.04);
       break;
@@ -623,13 +698,19 @@ export function jerseyTemplate(length: number, striped: boolean): Soup {
     [-0.31, 0.2],
   ];
   const hl = length / 2 - 0.02;
-  s.prism(profile, -hl, hl, (i, t) => {
-    if (striped && i >= 3 && i <= 6) return Math.floor(t * 4) % 2 === 0 ? [0.8, 0.1, 0.07] : [0.88, 0.88, 0.86];
-    return CONCRETE;
-  }, [
-    [0, 1, 2, 3, 6, 7],
-    [3, 4, 5, 6],
-  ]);
+  s.prism(
+    profile,
+    -hl,
+    hl,
+    (i, t) => {
+      if (striped && i >= 3 && i <= 6) return Math.floor(t * 4) % 2 === 0 ? [0.8, 0.1, 0.07] : [0.88, 0.88, 0.86];
+      return CONCRETE;
+    },
+    [
+      [0, 1, 2, 3, 6, 7],
+      [3, 4, 5, 6],
+    ],
+  );
   return s;
 }
 
@@ -686,7 +767,14 @@ export function truckTemplate(variant: number): Soup {
   s.box(0, 3.35, 0.7, 2.6, 1.15, 1.0, 0, cc); // cab
   s.box(0, 3.35, 2.6, 2.75, 1.1, 0.95, 0, [0.9, 0.9, 0.9]); // roof deflector lip
   // windscreen and side windows
-  s.quad([-0.95, 1.65, 4.37], [-0.95, 2.45, 4.37], [0.95, 2.45, 4.37], [0.95, 1.65, 4.37], [0, 0, 1], [0.05, 0.07, 0.1]);
+  s.quad(
+    [-0.95, 1.65, 4.37],
+    [-0.95, 2.45, 4.37],
+    [0.95, 2.45, 4.37],
+    [0.95, 1.65, 4.37],
+    [0, 0, 1],
+    [0.05, 0.07, 0.1],
+  );
   for (const x of [-1.16, 1.16]) {
     const nx = Math.sign(x);
     s.quad([x, 1.65, 2.9], [x, 2.45, 2.9], [x, 2.45, 3.9], [x, 1.65, 3.9], [nx, 0, 0], [0.05, 0.07, 0.1]);
@@ -739,7 +827,8 @@ export function fountainGeometry(f: CityFountain): { stone: Soup; water: Soup } 
     for (let k = 0; k < N; k++) stone.quad(at(r0, k, h), at(r0, k + 1, h), at(r1, k + 1, h), at(r1, k, h), UP, c);
   };
   const wall = (r: number, h0: number, h1: number, sgn: number, c: V3): void => {
-    for (let k = 0; k < N; k++) stone.quad(at(r, k, h0), at(r, k + 1, h0), at(r, k + 1, h1), at(r, k, h1), radial(k, sgn), c);
+    for (let k = 0; k < N; k++)
+      stone.quad(at(r, k, h0), at(r, k + 1, h0), at(r, k + 1, h1), at(r, k, h1), radial(k, sgn), c);
   };
   // plinth step round the basin
   wall(R + 0.6, -0.05, 0.15, 1, dark);
@@ -780,7 +869,17 @@ export function fountainGeometry(f: CityFountain): { stone: Soup; water: Soup } 
   return { stone, water };
 }
 
-export function writeInstance(arr: Float32Array, o: number, x: number, y: number, z: number, yaw: number, sx = 1, sy = 1, sz = 1): void {
+export function writeInstance(
+  arr: Float32Array,
+  o: number,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+  sx = 1,
+  sy = 1,
+  sz = 1,
+): void {
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   arr[o] = sx * c;

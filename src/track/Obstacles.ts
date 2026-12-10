@@ -3,7 +3,12 @@
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
-import { PhysicsShapeBox, PhysicsShapeCapsule, PhysicsShapeContainer, PhysicsShapeCylinder } from "@babylonjs/core/Physics/v2/physicsShape";
+import {
+  PhysicsShapeBox,
+  PhysicsShapeCapsule,
+  PhysicsShapeContainer,
+  PhysicsShapeCylinder,
+} from "@babylonjs/core/Physics/v2/physicsShape";
 import type { PhysicsShape } from "@babylonjs/core/Physics/v2/physicsShape";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
@@ -59,7 +64,12 @@ export class ObstacleColliders {
       } else if (o.halfAlong !== undefined) {
         // rock: box, long axis along `heading`
         const h = o.heading ?? 0;
-        const shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), new Vector3(o.radius * 2, y1 - y0, o.halfAlong * 2), scene);
+        const shape = new PhysicsShapeBox(
+          Vector3.Zero(),
+          Quaternion.Identity(),
+          new Vector3(o.radius * 2, y1 - y0, o.halfAlong * 2),
+          scene,
+        );
         tag(shape);
         container.addChild(shape, new Vector3(o.x, (y0 + y1) / 2, o.z), Quaternion.RotationAxis(Vector3.Up(), h));
       } else {

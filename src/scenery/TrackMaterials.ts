@@ -47,7 +47,8 @@ export interface TrackVisuals {
   iceLane?: readonly IceLaneSegment[];
 }
 
-const list = (m: MeshOrMeshes): AbstractMesh[] => (!m ? [] : Array.isArray(m) ? [...(m as readonly AbstractMesh[])] : [m as AbstractMesh]);
+const list = (m: MeshOrMeshes): AbstractMesh[] =>
+  !m ? [] : Array.isArray(m) ? [...(m as readonly AbstractMesh[])] : [m as AbstractMesh];
 const apply = (m: MeshOrMeshes, material: Material, receiveShadows: boolean): boolean => {
   const meshes = list(m);
   for (const mesh of meshes) {
@@ -68,7 +69,10 @@ const set = (name: string): { d: string; n: string; a: string } => ({
   n: `${TEX}${name}/${name}_nor_gl_1k.jpg`,
   a: `${TEX}${name}/${name}_arm_1k.jpg`,
 });
-const SURFACES: Record<TerrainSpec["surface"], { id: TerrainSurfaceId; a: string; b: string; fallback: [number, number, number] }> = {
+const SURFACES: Record<
+  TerrainSpec["surface"],
+  { id: TerrainSurfaceId; a: string; b: string; fallback: [number, number, number] }
+> = {
   forest: { id: 0, a: "forrest_ground_01", b: "aerial_grass_rock", fallback: [0.12, 0.17, 0.07] },
   canyon: { id: 1, a: "red_laterite_soil_stones", b: "rocky_terrain_02", fallback: [0.36, 0.14, 0.07] },
   grassland: { id: 2, a: "aerial_grass_rock", b: "aerial_grass_rock", fallback: [0.18, 0.28, 0.1] },
@@ -102,7 +106,13 @@ export async function dressTrack(
   if (tunnelHub && fillLight) {
     const f = fillLight as unknown as { diffuse: Color3; groundColor: Color3; intensity: number };
     tunnelHub.fillSky.splice(0, 3, f.diffuse.r * f.intensity, f.diffuse.g * f.intensity, f.diffuse.b * f.intensity);
-    tunnelHub.fillGround.splice(0, 3, f.groundColor.r * f.intensity, f.groundColor.g * f.intensity, f.groundColor.b * f.intensity);
+    tunnelHub.fillGround.splice(
+      0,
+      3,
+      f.groundColor.r * f.intensity,
+      f.groundColor.g * f.intensity,
+      f.groundColor.b * f.intensity,
+    );
   }
   const tunnelMats = new Set<Material>();
   const lamps = <P extends TrackShadingPlugin>(p: P, wetLook = false): P => {
@@ -115,10 +125,15 @@ export async function dressTrack(
   };
   const fillExcluded: AbstractMesh[] = [];
 
-  const want = [...Object.values(set("asphalt_02")), ...Object.values(set(surface.a)), ...Object.values(set(surface.b))];
+  const want = [
+    ...Object.values(set("asphalt_02")),
+    ...Object.values(set(surface.a)),
+    ...Object.values(set(surface.b)),
+  ];
   const missing = await assets.preload(want);
   if (scene.isDisposed) return { dispose: () => undefined };
-  const tex = (url: string): Texture | null => (missing.has(url) ? null : assets.texture(scene, url, { anisotropy: aniso }));
+  const tex = (url: string): Texture | null =>
+    missing.has(url) ? null : assets.texture(scene, url, { anisotropy: aniso });
   const track = (m: Material): void => {
     materials.push(m);
   };
@@ -175,7 +190,8 @@ export async function dressTrack(
     const m = pbr("barrierMat", [0.55, 0.55, 0.53], 0.88);
     lamps(new TrackShadingPlugin(m, "variation"));
     // alpine maps: snow settles on the barrier tops (rebuilt with the dressing when the snowCover setting changes)
-    if (map.terrain.surface === "alpine") new SnowCoverPlugin(m, new SnowCoverState(graphics.snowCover ? 1 : 0), { threshold: 0.12 });
+    if (map.terrain.surface === "alpine")
+      new SnowCoverPlugin(m, new SnowCoverState(graphics.snowCover ? 1 : 0), { threshold: 0.12 });
     apply(visuals.barriers, m, true);
   }
   if (list(visuals.bridges).length) {
@@ -193,7 +209,11 @@ export async function dressTrack(
     const tb = [tex(b.d), tex(b.n), tex(b.a)];
     if (ta.every(Boolean) && tb.every(Boolean)) {
       const plugin = lamps(new TrackShadingPlugin(m, "terrain"), true);
-      plugin.setTerrain(surface.id, { diffuse: ta[0]!, normal: ta[1]!, arm: ta[2]! } as TerrainLayerTextures, { diffuse: tb[0]!, normal: tb[1]!, arm: tb[2]! } as TerrainLayerTextures);
+      plugin.setTerrain(
+        surface.id,
+        { diffuse: ta[0]!, normal: ta[1]!, arm: ta[2]! } as TerrainLayerTextures,
+        { diffuse: tb[0]!, normal: tb[1]!, arm: tb[2]! } as TerrainLayerTextures,
+      );
     } else {
       console.warn(`[TrackMaterials] terrain textures for "${map.terrain.surface}" missing; flat colour used`);
     }
@@ -212,21 +232,52 @@ export async function dressTrack(
 
   // the meshes whose material takes the fill from the shader no longer receive the scene's fill light
   if (fillLight && tunnelMats.size > 0) {
-    const all = [visuals.road, visuals.lines, visuals.kerbs, visuals.barriers, visuals.bridges, visuals.pads, visuals.ramps, visuals.terrain, visuals.tunnelRock, visuals.iceSheet].flatMap(list);
+    const all = [
+      visuals.road,
+      visuals.lines,
+      visuals.kerbs,
+      visuals.barriers,
+      visuals.bridges,
+      visuals.pads,
+      visuals.ramps,
+      visuals.terrain,
+      visuals.tunnelRock,
+      visuals.iceSheet,
+    ].flatMap(list);
     for (const m of all) if (m.material && tunnelMats.has(m.material)) fillExcluded.push(m);
     // (a rebuilt dressing finds them listed already; the list dies with the light)
-    fillLight.excludedMeshes = [...fillLight.excludedMeshes, ...fillExcluded.filter((m) => !fillLight.excludedMeshes.includes(m))];
+    fillLight.excludedMeshes = [
+      ...fillLight.excludedMeshes,
+      ...fillExcluded.filter((m) => !fillLight.excludedMeshes.includes(m)),
+    ];
   }
 
   // ---------------------------------------------------------------- water
   const waterMeshes = list(visuals.water);
   if (waterMeshes.length) {
     try {
-      const reflectable = [visuals.road, visuals.lines, visuals.kerbs, visuals.barriers, visuals.bridges, visuals.pads, visuals.ramps].flatMap(list);
+      const reflectable = [
+        visuals.road,
+        visuals.lines,
+        visuals.kerbs,
+        visuals.barriers,
+        visuals.bridges,
+        visuals.pads,
+        visuals.ramps,
+      ].flatMap(list);
       const level = map.terrain.waterLevel ?? waterMeshes[0]!.position.y;
       // frozen lake: the water only shows through ice holes; a mirror would reflect the ice sheet just above it (white)
       // and costs a pass for nothing, so frozen maps get the mirror-free, darker under-ice water
-      water = createWater(scene, waterMeshes, reflectable, list(visuals.terrain), level, graphics, scene.activeCamera, !!map.terrain.frozen);
+      water = createWater(
+        scene,
+        waterMeshes,
+        reflectable,
+        list(visuals.terrain),
+        level,
+        graphics,
+        scene.activeCamera,
+        !!map.terrain.frozen,
+      );
     } catch (e) {
       console.warn("[TrackMaterials] water shader failed; placeholder water kept", e);
     }

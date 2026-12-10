@@ -422,7 +422,10 @@ function reducerChecks(r: UnitRecorder): void {
   r.ok("pedal: overshooting onto ROOF keeps the brake", held(pointerMove(p, 2, "roof"), "pedal"));
   r.ok("pedal: sliding onto REAR keeps the brake", held(pointerMove(p, 2, "rear"), "pedal"));
   r.ok("pedal: DRIFT -> REAR still slides", held(pointerMove(pointerMove(p, 2, "drift"), 2, "rear"), "rear"));
-  r.ok("pedal: ROOF -> BRAKE slides on", held(pointerMove(pointerDown(emptyAssignment(), 3, "roof"), 3, "pedal"), "pedal"));
+  r.ok(
+    "pedal: ROOF -> BRAKE slides on",
+    held(pointerMove(pointerDown(emptyAssignment(), 3, "roof"), 3, "pedal"), "pedal"),
+  );
   p = pointerMove(p, 2, null);
   r.ok("pedal: sliding off onto empty space keeps the pedal", held(p, "pedal"));
   r.ok("pedal: no slide onto the stick", held(pointerMove(p, 2, "stick"), "pedal"));

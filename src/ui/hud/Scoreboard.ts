@@ -154,12 +154,27 @@ export class Scoreboard {
         this.rows.set(r.key, v);
       }
       const sig = [
-        r.pos, r.name, r.color, r.lap, r.best, r.dealt, r.ko, r.you ? 1 : 0, r.view ? 1 : 0, r.wrecked ? 1 : 0, r.finished ? 1 : 0,
+        r.pos,
+        r.name,
+        r.color,
+        r.lap,
+        r.best,
+        r.dealt,
+        r.ko,
+        r.you ? 1 : 0,
+        r.view ? 1 : 0,
+        r.wrecked ? 1 : 0,
+        r.finished ? 1 : 0,
         r.ping ? `${r.ping.tier}|${r.ping.label}` : "-",
       ].join("\u0001");
       if (sig === v.sig) continue;
       v.sig = sig;
-      v.tr.className = [r.you ? "stand-you" : "", r.view ? "stand-view" : "", r.wrecked ? "sb-wrecked" : "", r.finished ? "sb-finished" : ""]
+      v.tr.className = [
+        r.you ? "stand-you" : "",
+        r.view ? "stand-view" : "",
+        r.wrecked ? "sb-wrecked" : "",
+        r.finished ? "sb-finished" : "",
+      ]
         .filter(Boolean)
         .join(" ");
       v.pos.textContent = String(r.pos);

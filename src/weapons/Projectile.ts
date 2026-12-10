@@ -50,7 +50,9 @@ export abstract class Projectile implements Weapon {
 
   netPose(): { p: [number, number, number]; q: [number, number, number, number] } | null {
     if (this.done) return null;
-    const q = this.node.rotationQuaternion ?? Quaternion.FromEulerAngles(this.node.rotation.x, this.node.rotation.y, this.node.rotation.z);
+    const q =
+      this.node.rotationQuaternion ??
+      Quaternion.FromEulerAngles(this.node.rotation.x, this.node.rotation.y, this.node.rotation.z);
     return { p: [this.pos.x, this.pos.y, this.pos.z], q: [q.x, q.y, q.z, q.w] };
   }
 
@@ -62,7 +64,10 @@ export abstract class Projectile implements Weapon {
   applyRenderPose(alpha: number): void {
     if (this.done) return;
     const a = Math.min(1, Math.max(0, alpha));
-    this.placeNode(Vector3.LerpToRef(this.prevPos, this.pos, a, this.tmpPos), Vector3.LerpToRef(this.prevDir, this.dir, a, this.tmpDir));
+    this.placeNode(
+      Vector3.LerpToRef(this.prevPos, this.pos, a, this.tmpPos),
+      Vector3.LerpToRef(this.prevDir, this.dir, a, this.tmpDir),
+    );
   }
 
   /** Puts the node back on the sim pose (netPose reads it). */
