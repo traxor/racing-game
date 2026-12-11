@@ -3,7 +3,7 @@
 Status: **complete** (phases 1 to 6 done: framework, missile family, gatling + visible roof mounts, bumper shields,
 deployables, balance and polish). Decided: every weapon and addon comes from item boxes on the track
 (a random item, weighted by race position); there is no garage loadout. Two item buttons, **Primary fire** and
-**Secondary fire**. Expands the single homing missile (`weapons/HomingMissile.ts`, `pickups/ItemTypes.ts`)
+**Secondary fire** (v23 adds a third, **Front fire**). Expands the single homing missile (`weapons/HomingMissile.ts`, `pickups/ItemTypes.ts`)
 into a full combat roster: more missile types (homing, dumb-fire, rear-firing, swarm), a gatling cannon, bumper
 shields on the car, and rear deployables (oil slick, spike strip, barrier, mine). Read CLAUDE.md, `docs/PLAN.md`
 (tick order, conventions) and `docs/AI.md` first.
@@ -244,9 +244,12 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
 
      | Position | Defensive | Offensive |
      |---|---|---|
-     | Leader (1st) | 54.6% | 45.4% |
-     | Mid-pack (4th/5th) | 48.0% | 52.0% |
-     | Last (8th) | 41.0% | 59.0% |
+     | Leader (1st) | 53.5% | 46.5% |
+     | Mid-pack (4th/5th) | 45.8% | 54.2% |
+     | Last (8th) | 37.8% | 62.2% |
+
+     (v23 numbers: Smoke joined the defensive group, Chain shot and Grapple the offensive one, see "v23: Tether & Shadow"; the
+     pre-v23 table was 54.6 / 48.0 / 41.0% defensive.)
 
    - **Oil matters now:** radius 3.5 m (7 m across), `gripMul` 0.1 (superseded: split by axle, `gripMulFront` 0.35 / `gripMulRear` 0.06, see below), plus a per-wheel residual (`OilyTyres` in
      `race/GroundHazards.ts`, pure state: a wheel that was in the slick keeps `1 - (1 - gripMul) * level` of its grip, the level
@@ -452,7 +455,57 @@ bullet / crash / water events are summed per snapshot (`server/dmgEvents.ts`).
 - **Measured:** 8-bot pack races, 3.6 -> 7.3 wrecks per race and 0.2 -> 2.6 flips per race (table in the plan). Class pools:
   Bulwark 110 HP, Lance 104 HP (balance: under fire).
 
-## v23: Chain shot (`docs/PLAN-v23-tether-shadow.md` 3.2)
+## v23: Tether & Shadow (`docs/PLAN-v23-tether-shadow.md`)
+
+Three items on two shared systems (tethers: `weapons/tether.ts` pure maths + `race/Tethers.ts` pool; concealment:
+`weapons/concealment.ts`), roster 13 -> 16, and a third item button.
+
+- **Front fire** (`InputState.front`): keyboard **F**, pad **LB**, touch **FRONT**. Primary is now E / Ctrl / pad X, Secondary
+  Q / pad B. Passive front items (Ram plate) ignore it; the HUD front slot shows a prompt.
+- **Tethers:** a spring-damper cable applied as forces at both ends (tension only, cap 24 kN, no Havok constraints), broken by
+  tension (48 kN), an end's slip angle over 35 degrees (a drift cuts it), a blocked line of sight (anchors), a wreck / reset, or its
+  time. A **slipping clutch** (`slipN`) lets the rope pay out above a set pull so a faster target tows the owner instead of snapping
+  the line.
+- **Roll weights** (leader, last): chainshot [0.55, 0.7], grapple [0.4, 0.65], smoke [0.85, 0.3]; Smoke counts as defensive, Chain shot
+  and Grapple as offensive. Shares of rolls over 8 cars: leader 53.5% defensive, mid-pack 54.2% offensive, last 62.2% offensive (the
+  table above).
+- **Attribution (hit entry point `Car.applyHit` as always):** Grapple's ram (end of a harpoon reel-in), clothesline and bolt hit are
+  credited to the owner (item `grapple`); a Chain shot wrap's HP (direct, pair and lying chain) is credited to the shooter (item
+  `chainshot`; a lying chain's to whoever threw it); Smoke does no damage. Rear guard / Ram plate intercept the bolt and the chain by
+  sector.
+
+### Grapple (front, Front fire, 2 charges)
+
+`weapons/grappleItem.ts`, `GrappleBolt.ts`, `grappleMath.ts`; `TUNING.weapons.grapple`. One item; the probe (cone and range) picks the
+mode and the HUD slot shows it before the press. A charge goes at the press whatever happens.
+
+- **Harpoon (a car within 60 m in a 25 degree half cone):** a steered bolt (90 m/s, turns 0.9 rad/s, hit radius 1.7 m) hooks the car; the cable pulls both cars 9 kN (clutch at 7 kN), TTL 5 s. Holding Front reels in at 14 m/s (a tap reels at least 1.2 s);
+  the reel stops at a **6 m bumper gap** (the draft), release keeps your speed. A line that ends with you within 11 m of the target is a
+  small ram (7 HP, credited to you). Bolt hp 3 against a shield. Counter: drift (cuts at 35 degrees), Rear guard / Ram plate (the bolt
+  is blocked), Flares clear the aim, Smoke hides the car (no probe through it).
+- **Anchor (no car, a solid obstacle 4-30 m, 100 degree half cone):** the bolt (170 m/s) hooks it, the rope is 12-30 m, 3 s, break slip
+  75 degrees; hold Front to swing round it without braking, release to fly off along the tangent. A car that drives through the live
+  cable is clotheslined (8 HP, credited to the owner) and the cable breaks. Misjudged, the swing is a normal wall crash.
+- **Miss:** the bolt flies 60 m at 90 m/s and nothing hooks.
+- **Bots:** harpoon a car 20-60 m ahead on a straight, swing at listed anchor corners (`ai/GrappleCorners.ts`), break a harpoon on
+  themselves by drifting after a skill delay (`docs/AI.md`).
+
+### Chain shot (roof, Primary, 2 charges)
+
+Details in the next section. Counter: dodge the unguided throw, drift to cut the pair tether, Rear guard / Ram plate by sector;
+Flares and Smoke do nothing to it. Online it replicates `NetCar.wr` (the wrap), the `chains` list and `chainWrap` events.
+
+### Smoke (rear, Secondary, fuel 30 = 3 s, max 45)
+
+`weapons/smokeItem.ts` (fuel like the Boost), clouds in `weapons/concealment.ts`; `TUNING.weapons.smoke`. A press drops a burst at once
+(radius 8 m, 6 s, 15 fuel: two per pickup); holding on past 0.2 s lays a trail of 3.6 m puffs (4 s each, 10 fuel/s, 0.25 s apart);
+release keeps the fuel. No damage. A target in enough smoke (density 0.35, or 0.65 of the way occluded) cannot be locked; a homing
+missile whose target stays hidden 0.2 s loses its lock; the Gatling's auto-aim and the Grapple probe skip it; bots read cars through
+smoke late and noisy. The view through smoke gets a grey screen veil (`effects/SmokeVeil.ts`), your own cloud included when you Look back
+(your forward view is clear for 1.5 s after a drop); the minimap and nametags hide cars in it. Counter: drive round it (bots slow into
+fresh smoke). Synergy: oil / mines dropped inside it, night maps.
+
+### Chain shot details (`docs/PLAN-v23-tether-shadow.md` 3.2)
 
 Roof item, Primary, 2 charges (`TUNING.weapons.chainshot`, `weapons/chainshot.ts` maths, `weapons/ChainWeights.ts` the projectile
 and the chain lying on the road). Two iron weights on a chain (`spanM` 3.5 m) spin flat across the flight and fly unguided along the
@@ -473,7 +526,14 @@ the span's sweep is tested against every car's footprint (an oriented rectangle,
 - **Presentation (browser):** a pooled chain visual (`MissileVisual` kind `chainshot`), chain links round the rear wheels of a wrapped
   car (`effects/ChainWrapFx.ts`, thin instances sized for every car, warmed before the race), sparks, a whirling whoosh loop on the
   projectile and a clank on the wrap (`chainWhirl`, `chainClank` cues).
-- **Online (not done):** the id and the projectile (kind `chainshot`) already go through the generic lists; to replicate: the wrap on
-  other cars (a flag or the car list), the lying chains, a `chainWrap` event, the `"chain"` tethers (WP5 of the plan).
-- **Checks:** `npm run sim -- chainshot` (`unit:` span / wrap / pair rope / roll bands, 16 scenarios), `-- weapons`, `-- ai`.
+- **Online (protocol v10):** the projectile (kind `chainshot`) goes through the generic list; a wrapped car carries `NetCar.wr`
+  (seconds left, steer clamp, grip: replicas draw the links, near cars in the prediction steer by it), lying chains travel in the snapshot
+  `chains` list, the pair rope in `tethers` (kind `chain`), the strike as a `chainWrap` event. The own press predicts the chain's flight.
+- **Checks:** `npm run sim -- chainshot` (`unit:` span / wrap / pair rope / roll bands, 16 scenarios), `-- weapons`, `-- ai`; netsim `chainNet`.
 
+
+### v23 checks
+
+`unit:` tether (spring, breaks, reel, clutch, sag, swing, anchor search), grapple, chainshot, concealment (volumes, lock skip, smoke
+item, veil), v23 wire / replica pools; scenarios `tether:`, `smoke:`, `chainshot:`, `grapple:`; netsim `tetherNet`, `smokeNet`,
+`grappleNet`, `chainNet`.
