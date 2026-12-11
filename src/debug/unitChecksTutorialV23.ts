@@ -19,10 +19,10 @@ import {
 import type { ObjSample } from "../tutorial/objectives";
 import {
   CHAPTER_TITLES,
-  NEW_ITEMS_CHAPTER,
   TUTORIAL_STEPS,
   TUTORIAL_TUNING,
   TUTORIAL_VERSION,
+  tutorialStepsFor,
 } from "../tutorial/script";
 import type { ObjectiveRule, ObjectiveSpec, TutorialStep } from "../tutorial/script";
 import { checkScript } from "../tutorial/scriptCheck";
@@ -186,10 +186,29 @@ function script(r: UnitRecorder): void {
     "v23 script: a hold without a Rookie fire is reported",
     checkScript(bad).some((p) => p.includes("rookieHoldFront")),
   );
+  const run = tutorialStepsFor("newItems").map((s) => s.id);
+  r.eq("v23 script: the New items run", run, [
+    "chainShot",
+    "chainPair",
+    "frontFire",
+    "harpoon",
+    "breakFree",
+    "anchor",
+    "ramPlate",
+    "rookie",
+    "smoke",
+    "smokeLookBack",
+  ]);
   r.eq(
-    "v23 script: the new-items chapter starts at the front chapter",
-    [NEW_ITEMS_CHAPTER, firstStepOfChapter(TUTORIAL_STEPS, NEW_ITEMS_CHAPTER)],
-    [4, ids.indexOf("frontFire")],
+    "v23 script: the New items run keeps the script's order",
+    run,
+    ids.filter((id) => run.includes(id)),
+  );
+  r.eq("v23 script: no run means the whole script", tutorialStepsFor(undefined).length, TUTORIAL_STEPS.length);
+  r.eq(
+    "v23 script: firstStepOfChapter(4) is the front chapter",
+    firstStepOfChapter(TUTORIAL_STEPS, 4),
+    ids.indexOf("frontFire"),
   );
   r.eq(
     "v23 script: firstStepOfChapter(1) is 0, past the end is the length",

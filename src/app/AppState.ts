@@ -5,6 +5,7 @@ import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import type { GpuWorkaround } from "./gpuQuirks";
+import type { TutorialRun } from "../tutorial/script";
 import type { RacerDamageStats } from "../race/DamageLedger";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -29,8 +30,8 @@ export interface RaceSetup {
   color?: [number, number, number];
   /** Single player: the AI opponents (the `?racers=N` debug flag wins over it). */
   bots?: { count: number; difficulty: BotDifficulty };
-  /** Tutorial only: begin at the first step of this chapter (the "New items" card; default 1 = the whole tutorial). */
-  startChapter?: number;
+  /** Tutorial only: "newItems" plays the short run of the v23 items (the "New items" card); default the whole tutorial. */
+  tutorialRun?: TutorialRun;
   /** Multiplayer: this client only watches the race (a late joiner's "Spectate race"; no own racer). */
   spectator?: boolean;
 }

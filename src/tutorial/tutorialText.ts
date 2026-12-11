@@ -472,7 +472,8 @@ export function cardFor(step: TutorialStep, device: InputDevice, padStyle: PadSt
     // a combo's first glyph carries its own HOLD tag ("HOLD [C] + [E]"): no lead word then
     const combo = gate.kind === "press" && (gate.all?.length ?? 0) > 0;
     const pedal = step.id === "throttle" || step.id === "brake";
-    lead = combo ? "" : hold || pedal ? "Hold" : step.id === "steer" ? "Use" : "Press";
+    // a hold prompt draws its own HOLD tag ("HOLD [F]"): a "Hold" lead word would double it
+    lead = combo || hold ? "" : pedal ? "Hold" : step.id === "steer" ? "Use" : "Press";
     tail = w.tail ?? "";
   }
 

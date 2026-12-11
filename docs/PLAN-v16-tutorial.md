@@ -138,7 +138,7 @@ The curriculum grew for the v23 items (`docs/PLAN-v23-tether-shadow.md`, WP6). C
 - Map: new zones, two dummies for the pair, a harpoon straight, a hairpin pair with one marked solid post
   (`MapDefinition.posts`, `track/Posts.ts`), the lap is about 10.5 km.
 - **Returning players**: `UserSettings.tutorialSeenVersion` (current `TUTORIAL_VERSION` = 2). A one-time main-menu card
-  "New items" starts the tutorial at chapter 4 (`RaceSetup.startChapter`); new players never see it.
+  "New items" starts a short run (`RaceSetup.tutorialRun = "newItems"`, steps flagged `newItems`: chain shot, the front chapter, the Rookie, smoke); new players never see it.
 
 ## Training Grounds (map)
 
