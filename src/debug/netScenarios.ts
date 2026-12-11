@@ -2704,6 +2704,204 @@ const predictNet: ScenarioFn = async (env, c) => {
   });
 };
 
+/** v20 WP5: a client that stalls (a hidden or throttled tab, a very long frame): no frame runs for 300 / 600 / 1000 ms while
+ *  the link keeps delivering, the server runs the missing ticks on repeated input. Measured per stall: the corrections the
+ *  replays hid and the time until the predicted tick is ahead of the server's again. */
+const predictStall: ScenarioFn = async (env, c) => {
+  for (const rttMs of [20, 150]) {
+    await withRig(env, {}, async (rig) => {
+      const r = await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 38,
+        mapId: "test-oval",
+        laps: 5,
+        stalls: [
+          { atS: 6, ms: 300 },
+          { atS: 14, ms: 600 },
+          { atS: 22, ms: 1000 },
+          { atS: 30, ms: 2500 },
+        ],
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      console.log(predLine(`stall rtt ${rttMs}`, r));
+      for (const s of r.stallReports) {
+        console.log(
+          `    [predictStall] rtt ${rttMs} stall ${s.ms} ms: corrections ${s.corrections.map((x) => fmt(x * 100)).join(", ")} cm ` +
+            `(max ${fmt(s.maxCorrection * 100)} cm), hard ${s.hard}, ahead snaps ${s.aheadSnaps}, reasons ${JSON.stringify(s.reasons)}, ` +
+            `back ahead after ${fmt(s.backAheadMs)} ms / ${s.backAheadFrames} frames, lead ${s.lead}`,
+        );
+      }
+      c.check(
+        `stall ${rttMs}: every stall was measured`,
+        r.stallReports.length === 4 && r.stallReports.every((x) => x.lead > 0),
+        String(r.stallReports.length),
+      );
+      c.check(`stall ${rttMs}: no NaN in the drawn pose`, !r.nan, String(r.nan));
+      c.check(`stall ${rttMs}: the car is still predicted after the stalls`, r.predicted, String(r.predicted));
+      for (const s of r.stallReports) {
+        c.check(
+          `stall ${rttMs} / ${s.ms} ms: back ahead of the server within 2 frames`,
+          s.backAheadMs >= 0 && s.backAheadFrames <= 2,
+          `${fmt(s.backAheadMs)} ms, ${s.backAheadFrames} frames`,
+        );
+        // what is blended is below the ahead snap threshold (a bigger jump snaps: the lost time is not an error); no other replay
+        // reason follows the stall (the late keys are stepped on the repeated input, as the server runs them)
+        c.range(
+          `stall ${rttMs} / ${s.ms} ms: largest blended correction`,
+          s.maxCorrection,
+          0,
+          TUNING.net.prediction.aheadSnapM,
+          " m",
+        );
+        c.range(`stall ${rttMs} / ${s.ms} ms: hard replays`, s.hard, 0, 0);
+        const other = Object.entries(s.reasons)
+          .filter(([k]) => k !== "ahead" && !k.startsWith("loadout."))
+          .reduce((a, [, v]) => a + v, 0);
+        c.range(`stall ${rttMs} / ${s.ms} ms: mismatch replays after the stall`, other, 0, 1);
+      }
+    });
+  }
+};
+
+/** v20 WP5: firing the gatling while driving. Its rounds and heat run on the server only (the prediction does not fire it), so
+ *  before the fix the loadout never agreed while it fired and every snapshot was a replay. Granted over the debug channel, held
+ *  for 3 s on a straight-ish part of the oval; counts the replays and their reasons inside the hold. */
+const predictGatling: ScenarioFn = async (env, c) => {
+  for (const [rttMs, jitterMs] of [
+    [20, 2],
+    [150, 15],
+  ] as const) {
+    await withRig(env, { debug: true }, async (rig) => {
+      let phase = "wait" as "wait" | "granted" | "hold" | "done";
+      let tHold = 0;
+      let n0 = { replays: 0, reasons: {} as Record<string, number>, ticks: 0, snaps: 0 };
+      let n1 = n0;
+      let rounds0 = 0;
+      let rounds1 = 0;
+      const snap = (s: RaceSession): typeof n0 => {
+        const st = s.predictionStats();
+        return { replays: st.replays, reasons: { ...st.reasons }, ticks: st.replayTicks, snaps: st.matches };
+      };
+      let granted = false;
+      const r = await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs,
+        seconds: 14,
+        mapId: "test-oval",
+        laps: 5,
+        inputOverride: (_car, _s, base) => (phase === "hold" ? { ...base, useItem: true } : base),
+        onFrame: (session, net, frame) => {
+          const car = session.racers[net.myIndex]!;
+          if (phase === "wait" && car.speedKmh > 60 && frame > 200 && !granted) {
+            granted = true;
+            void net.debug({ do: "item", car: net.myIndex, item: "gatling" });
+          }
+          if (phase === "wait" && granted && car.loadout.roof?.id === "gatling") {
+            phase = "granted";
+            tHold = performance.now() + 800; // the grant's own replay settles first
+          }
+          if (phase === "granted" && performance.now() > tHold) {
+            phase = "hold";
+            tHold = performance.now();
+            n0 = snap(session);
+            rounds0 = car.loadout.roof?.charges ?? 0;
+          }
+          if (phase === "hold" && performance.now() - tHold > 3000) {
+            phase = "done";
+            n1 = snap(session);
+            rounds1 = car.loadout.roof?.charges ?? 0;
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      const replays = n1.replays - n0.replays;
+      const reasons: Record<string, number> = {};
+      for (const [k, v] of Object.entries(n1.reasons)) if (v - (n0.reasons[k] ?? 0) > 0) reasons[k] = v - (n0.reasons[k] ?? 0);
+      console.log(
+        `    [predictGatling] rtt ${rttMs}: held 3 s (${rounds0} -> ${rounds1} rounds): ${replays} replays (${(replays / 3).toFixed(1)}/s), ` +
+          `${n1.ticks - n0.ticks} replay ticks, reasons ${JSON.stringify(reasons)}; whole run corrections max ${fmt(r.maxCorrection * 100)} cm`,
+      );
+      c.check(`gatling ${rttMs}: the hold happened`, phase === "done" && rounds0 - rounds1 > 20, `${phase}, ${rounds0} -> ${rounds1}`);
+      c.range(`gatling ${rttMs}: replays per second while firing`, replays / 3, 0, 2);
+      c.range(`gatling ${rttMs}: no loadout mismatch replays while firing`, Object.entries(reasons).filter(([k]) => k.startsWith("loadout")).reduce((a, [, v]) => a + v, 0), 0, 1);
+      c.range(`gatling ${rttMs}: largest correction`, r.maxCorrection, 0, 0.1, " m");
+    });
+  }
+};
+
+/** Set `NETSIM_TUNE=1` to run `predictTune` (about 10 minutes): the data behind the prediction numbers (v20 WP5). */
+const TUNE = process.env.NETSIM_TUNE === "1";
+
+/** v20 WP5 tuning data (only with NETSIM_TUNE=1): the input lead margin swept at RTT 20 / 80 / 150 ms with jitter and 1% stalls,
+ *  solo on the test oval. Per run: late inputs the server counted, the highest late-input lead bonus, mismatch replays per
+ *  minute (the "ahead", item and near-car replays are not mismatches), the corrections' p50 / p95 / max and the own car's
+ *  input-to-display latency (the steering-step probe). */
+const predictTune: ScenarioFn = async (env, c) => {
+  if (!TUNE) {
+    c.check("predictTune skipped (set NETSIM_TUNE=1)", true, "skipped");
+    return;
+  }
+  const P = TUNING.net.prediction;
+  const saved = P.leadMarginBonus;
+  try {
+    for (const [rttMs, jitterMs] of [
+      [20, 4],
+      [80, 10],
+      [150, 20],
+    ] as const) {
+      for (const bonus of [-2, -1, 0, 2, 4]) {
+        P.leadMarginBonus = bonus;
+        let maxBonus = 0;
+        let r!: PredictRunResult;
+        await withRig(env, {}, async (rig) => {
+          r = await runPredictedDrive({
+            url: rig.url,
+            wasmBinary: env.wasmBinary,
+            rttMs,
+            jitterMs,
+            stallProb: 0.01,
+            stallMs: 150,
+            seconds: 30,
+            mapId: "test-oval",
+            laps: 5,
+            onFrame: (_s, net) => (maxBonus = Math.max(maxBonus, net.stats().leadBonus)),
+          });
+        });
+        const mism = r.replays - (r.reasons.near ?? 0) - (r.reasons.enter ?? 0) - (r.reasons.ahead ?? 0);
+        const loadout = Object.entries(r.reasons).filter(([k]) => k.startsWith("loadout")).reduce((a, [, v]) => a + v, 0);
+        const sorted = [...r.corrections].sort((a, b) => a - b);
+        const q = (p: number): number => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]! : 0);
+        let lat = NaN;
+        await withRig(env, {}, async (rig) => {
+          const l = await measureInputLatency({
+            url: rig.url,
+            wasmBinary: env.wasmBinary,
+            rttMs,
+            jitterMs,
+            trials: 4,
+            predict: true,
+            sessionOptions: { predict: true },
+          });
+          lat = l.medianMs;
+        });
+        console.log(
+          `    [predictTune] rtt ${rttMs} jitter ${jitterMs} margin bonus ${bonus} (lead ${r.stats.lead}): late ${r.lateInputs}, max late bonus ${maxBonus}, ` +
+            `mismatch replays ${((mism - loadout) / Math.max(1, r.seconds)) * 60 | 0}/min (${r.replays} replays total, reasons ${JSON.stringify(r.reasons)}), ` +
+            `corrections n ${sorted.length} p50 ${fmt(q(0.5) * 100)} p95 ${fmt(q(0.95) * 100)} max ${fmt(r.maxCorrection * 100)} cm, input latency ${fmt(lat)} ms`,
+        );
+        c.check(`tune rtt ${rttMs} bonus ${bonus}: ran`, r.predicted && !r.nan, `${r.predicted}`);
+      }
+    }
+  } finally {
+    P.leadMarginBonus = saved;
+  }
+};
+
 /** v20 WP2: the client-supplied `me` / state / position fields are never read. A protocol client sends state messages and inputs
  *  carrying a forged pose and a forged `me`; the server counts the unknown messages as violations, drops the extra fields of the
  *  inputs, and the car drives from the inputs alone (same speed bound as a clean client). Also logs the snapshot size with and
@@ -3780,6 +3978,9 @@ const predictedFire: ScenarioFn = async (env, c) => {
 };
 
 const SCENARIOS: Record<string, ScenarioFn> = {
+  predictTune,
+  predictGatling,
+  predictStall,
   predictedFire,
   nearContacts,
   nearCars,

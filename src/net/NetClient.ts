@@ -4,6 +4,7 @@
 import type { BotDifficulty } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
 import { TUNING } from "../config/tuning";
+import { firstReachableKey } from "./Prediction";
 import type { InputState } from "../types";
 import {
   INPUT_FUTURE_WINDOW,
@@ -58,6 +59,8 @@ export interface NetStats {
   leadBonus: number;
   /** Inputs the server reported as too late, cumulative. */
   late: number;
+  /** Input keys stepped on the repeated last input because they were late before they could be sent (a stalled client). v20 WP5. */
+  repeated: number;
   snapshotsPerSec: number;
   serverTick: number;
   buffered: number;
@@ -159,6 +162,8 @@ export class NetClient implements ReplicaSource {
   private nextInputTick = -1;
   private recent: NetInput[] = [];
   private leadBonus = 0;
+  /** Input keys the prediction stepped on the repeated last input because they were late before they could be sent (v20 WP5). */
+  private repeatedKeys = 0;
   private lateSeen = 0;
   private lastLateChange = 0;
   private lastDecay = 0;
@@ -260,6 +265,7 @@ export class NetClient implements ReplicaSource {
       lead,
       leadBonus: this.leadBonus,
       late: this.lateSeen,
+      repeated: this.repeatedKeys,
       snapshotsPerSec: recent.length / 2,
       serverTick: this.haveSync ? this.serverTick() : 0,
       buffered: this.snaps.length,
@@ -502,6 +508,7 @@ export class NetClient implements ReplicaSource {
     this.interp.reset();
     this.leadBonus = 0;
     this.lateSeen = 0;
+    this.repeatedKeys = 0;
     this._racing = true;
     // Provisional sync: the race is at startTick now; pongs sent after this moment refine it.
     this.syncEpoch = now;
@@ -639,7 +646,18 @@ export class NetClient implements ReplicaSource {
     this.alphaNow = st - Math.floor(st); // the lead is whole ticks: this is where the newest sampled tick is "now"
     if (this.nextInputTick < 0 || target - this.nextInputTick > 30) this.nextInputTick = target;
     let sent = false;
+    // Keys the server will already have run when a message sent now reaches it (a stalled tab, a long frame) are late whatever
+    // we send: it repeats the last input it got. The prediction steps that repeat for them instead of a fresh sample, and
+    // nothing is sent for them (v20 WP5).
+    const lateBelow = this.opts.predict ? firstReachableKey(st, this.rtt, TICK_RATE) : -1;
     while (this.nextInputTick <= target) {
+      if (this.nextInputTick < lateBelow && this.recent.length > 0) {
+        const prev = this.recent[this.recent.length - 1]!;
+        this.sampled.push({ tick: this.nextInputTick, input: fromNetInput(prev) });
+        this.nextInputTick++;
+        this.repeatedKeys++;
+        continue;
+      }
       const wire = toNetInput(this.nextInputTick, this.opts.inputSource(this.nextInputTick));
       this.recent.push(wire);
       // what the server will run is the wire form (rounded, as parsed): the prediction steps exactly that

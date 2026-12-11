@@ -288,7 +288,7 @@ export async function measureOfflineInputLatency(o: OfflineProbeOptions): Promis
       medianMs: median(samplesMs),
       minMs: finite.length ? Math.min(...finite) : NaN,
       maxMs: finite.length ? Math.max(...finite) : NaN,
-      stats: { rttMs: 0, interpDelay: 0, inputDelayMs: 0, lead: 0, leadBonus: 0, late: 0, snapshotsPerSec: 0, serverTick: 0, buffered: 0 },
+      stats: { rttMs: 0, interpDelay: 0, inputDelayMs: 0, lead: 0, leadBonus: 0, late: 0, repeated: 0, snapshotsPerSec: 0, serverTick: 0, buffered: 0 },
       frames,
     };
   } finally {

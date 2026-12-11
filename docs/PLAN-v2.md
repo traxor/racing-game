@@ -261,7 +261,7 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   race-global `elapsed` is not in it yet). Only the very first run after a session is created differs by ~1e-5 m.
 - Browser: `?racers=N` adds N-1 autopilot bots (`&ai=<difficulty>`: AI bots); the offline menu has a Bots counter (0..7) and a difficulty.
 
-### Online multiplayer (step 2: authoritative server, no prediction yet)
+### Online multiplayer (step 2: authoritative server; step 3, own-car prediction, is v20: `docs/PLAN-v20-netcode-prediction.md`)
 - Protocol: `src/net/protocol.ts` (JSON over WebSocket, `PROTOCOL_VERSION` 4: car snapshots carry per-part damage `dm`; `hello` and the lobby `car`
   message carry the player's car class and colour; v4 adds the host-only `setBots {count, difficulty}`, `bot?` (difficulty)
   on `LobbyPlayer` and `NetRacer` for server-side AI bot seats, and `raceStart.gridSeed`). Clients send only `hello`, host-only
@@ -308,8 +308,11 @@ it has no colliders and is skipped headless (graphics.sceneryDensity 0).
   `npm run netbot [-- <url> [name] [speedKmh] [class] [--ai <difficulty>]]` (an autopilot or, with `--ai`, an AI bot joins a running server's lobby and drives every
   race the host starts, for trying online play alone); `node scripts/replica-probe.mjs` (replica vs authoritative
   session).
-- Next (step 3): predict the own car on the client (replay inputs from the last acked snapshot with
-  `Car.getState/setState`) so input latency is not RTT + 100 ms.
+- Step 3 (done, v20 / protocol v9, `docs/PLAN-v20-netcode-prediction.md`): the client predicts its own car with the shared per-car step and
+  reconciles with the server's `me` state (replay from it with the stored inputs, the drawn difference faded), simulates the 3 nearest
+  cars with it, plays presses and pickups at once, and catches up gracefully after a stall (the keys the server ran alone are stepped on
+  the repeated input, a jump over 3 m snaps). Own input-to-display latency ~85 ms at any RTT (was 234 / 339 ms at RTT 20 / 150). `?netstats`
+  shows the corrections, replays and late inputs; `?predict=0` (debug) turns it off.
 
 ### Car classes (`src/vehicle/CarClass.ts`)
 - `CAR_CLASSES` striker | bulwark | wasp | lance; `resolveCarSpec(id)` = `TUNING.car` deep-merged with

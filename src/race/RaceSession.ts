@@ -115,7 +115,7 @@ import type { RaceCarState } from "./RaceManager";
 import type { CarState } from "../vehicle/CarState";
 import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource, SampledInput } from "../net/replica";
-import { Prediction } from "../net/Prediction";
+import { Prediction, aheadJumpSnaps } from "../net/Prediction";
 import { hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
 import { carStateFromNet, jumped, nearInput, selectNear } from "../net/nearCars";
 import type { NearCandidate } from "../net/nearCars";
@@ -611,6 +611,10 @@ export class RaceSession implements GameContext {
     matches: 0,
     replayTicks: 0,
     replayMs: 0,
+    lastReplayMs: 0,
+    correctionCount: 0,
+    lastCorrection: 0,
+    aheadSnaps: 0,
     corrections: [] as number[],
     reasons: {} as Record<string, number>,
     samples: [] as string[],
@@ -3279,12 +3283,21 @@ export class RaceSession implements GameContext {
     hardReplays: number;
     replayTicks: number;
     replayMs: number;
+    /** The last replay's cost, ms. */
+    lastReplayMs: number;
+    /** Corrections blended so far (the `corrections` list is capped) and the last one's size, m. */
+    correctionCount: number;
+    lastCorrection: number;
+    /** "Ahead" replays (a stalled client) whose jump was snapped instead of blended. */
+    aheadSnaps: number;
     corrections: readonly number[];
     reasons: Readonly<Record<string, number>>;
     samples: readonly string[];
+    /** The input key the predicted car runs next = the tick it is at (-1 while not anchored). */
+    nextKey: number;
   } {
     const c = this.predCounters;
-    return { on: this.predOn, ...c };
+    return { on: this.predOn, ...c, nextKey: this.pred?.nextKey ?? -1 };
   }
 
   /** The own racer's prediction should run now: allowed, the race ticks run on the server, and the racer is still racing. */
@@ -3974,6 +3987,7 @@ export class RaceSession implements GameContext {
     this.predRm = me.rm;
     this.predLastMeSnap = snap;
     this.resolveRolls(pred, snap);
+    this.syncGatlingAmmo(car, me.s);
     let d = pred.decide(snap.tick, me.s);
     if (d.kind === "stale") return;
     if (d.kind === "match") {
@@ -3989,6 +4003,18 @@ export class RaceSession implements GameContext {
     this.countReplay(pred, d, me.s);
     this.doReplay(pred, car, own, d, snap);
     void snaps;
+  }
+
+  /**
+   * The gatling's rounds and heat are the server's (a predicted tick fires nothing, and the prediction does not compare them): the
+   * newest server value goes into the predicted car's mounted gatling, so the HUD counts the rounds down. A replay restores them too.
+   */
+  private syncGatlingAmmo(car: Car, server: CarState): void {
+    const mine = car.loadout.roof;
+    const theirs = server.loadout.roof;
+    if (!mine || !theirs || mine.id !== "gatling" || theirs.id !== "gatling") return;
+    mine.charges = theirs.charges;
+    mine.heat = theirs.heat;
   }
 
   /** A car entered the near tier between server states: re-run from the newest one so it is simulated from its state. */
@@ -4091,7 +4117,17 @@ export class RaceSession implements GameContext {
     } else {
       const jump = car.rebaseRenderCorrection(drawnPos, drawnRot, alpha);
       if (jump < 0) this.chase?.snap();
-      else if (c.corrections.length < 20000) c.corrections.push(jump);
+      else if (aheadJumpSnaps(d.reason ?? "", jump)) {
+        // the client stalled and the server ran on: the car was where it was, not wrong. Beyond a few metres a slide would
+        // only show the lost time: snap (the camera too).
+        car.clearRenderCorrection();
+        this.chase?.snap();
+        c.aheadSnaps++;
+      } else {
+        c.correctionCount++;
+        c.lastCorrection = jump;
+        if (c.corrections.length < 20000) c.corrections.push(jump);
+      }
       if (this.predDiag) {
         const later = this.replica!.snapshots().filter((x) => x.tick > snap.tick);
         this.predDiag({
@@ -4133,6 +4169,7 @@ export class RaceSession implements GameContext {
     if (typeof performance !== "undefined") {
       const ms = performance.now() - t0;
       c.replayMs += ms;
+      c.lastReplayMs = ms;
       if (near.length > 0) {
         this.nearCounters.replays++;
         this.nearCounters.replayMs += ms;

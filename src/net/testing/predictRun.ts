@@ -40,6 +40,9 @@ export interface PredictRunOptions {
   sessionOptions?: Partial<RaceSessionOptions>;
   /** Replaces the autopilot's input each tick (a driver that steers into other cars ...): own car, session, the autopilot's input. */
   inputOverride?: (car: Car, session: RaceSession, base: InputState) => InputState;
+  /** Client stalls (a hidden or throttled tab, a very long frame): from `atS` seconds after the car first moved no frame runs
+   *  (no net.update, no session update) for `ms`; the link keeps delivering. v20 WP5 (netsim `predictStall`). */
+  stalls?: { atS: number; ms: number }[];
   /** Ends the run early when it returns true (checked every frame). */
   stopWhen?: () => boolean;
   /** Called every frame with the session (tests read the drawn pose, the replica state ...). */
@@ -77,6 +80,28 @@ export interface PredictRunResult {
   lateInputs: number;
   /** The session's near-tier counters (v20 WP3). */
   near: ReturnType<RaceSession["nearStats"]> | null;
+  /** One report per stall of `stalls` (v20 WP5). */
+  stallReports: StallReport[];
+}
+
+export interface StallReport {
+  atS: number;
+  ms: number;
+  /** The corrections (m) the replays after the stall hid, up to 2 s after it. */
+  corrections: number[];
+  maxCorrection: number;
+  /** Hard (snapping) replays within 2 s after the stall. */
+  hard: number;
+  /** "Ahead" jumps snapped instead of blended within 2 s after the stall. */
+  aheadSnaps: number;
+  /** Replays by reason within 2 s after the stall. */
+  reasons: Record<string, number>;
+  /** Wall ms from the first frame after the stall until the predicted tick was ahead of the server's again (the input lead less 1), -1 never. */
+  backAheadMs: number;
+  /** Frames after the stall until then. */
+  backAheadFrames: number;
+  /** The input lead (ticks) in use at the end. */
+  lead: number;
 }
 
 const FRAME_MS = 1000 / 60;
@@ -148,7 +173,52 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
     let maxDrawn = 0;
     const tEnd = now() + 60000 + o.seconds * 1000; // the countdown is part of the wall time: bounded below
     let driveEnd = Infinity;
+    const stalls = (o.stalls ?? []).map((st) => ({ ...st, done: false, resumed: false }));
+    const stallReports: StallReport[] = [];
+    interface Watch {
+      rep: StallReport;
+      c0: number;
+      reasons0: Record<string, number>;
+      hard0: number;
+      snaps0: number;
+      tResume: number;
+      frame0: number;
+      until: number;
+    }
+    const watching: Watch[] = [];
     while (now() < Math.min(tEnd, driveEnd) && !o.stopWhen?.()) {
+      const stall = tMove > 0 ? stalls.find((x) => !x.done && now() >= tMove + x.atS * 1000) : undefined;
+      if (stall) {
+        // a hidden tab: the link keeps delivering, nothing of the client runs
+        const reasons0 = { ...session.predictionStats().reasons };
+        const c0 = session.predictionStats().corrections.length;
+        await sleep(stall.ms);
+        stall.done = true;
+        const rep: StallReport = {
+          atS: stall.atS,
+          ms: stall.ms,
+          corrections: [],
+          maxCorrection: 0,
+          hard: 0,
+          aheadSnaps: 0,
+          reasons: {},
+          backAheadMs: -1,
+          backAheadFrames: -1,
+          lead: 0,
+        };
+        stallReports.push(rep);
+        watching.push({
+          rep,
+          c0,
+          reasons0,
+          hard0: session.predictionStats().hardReplays,
+          snaps0: session.predictionStats().aheadSnaps,
+          tResume: now(),
+          frame0: frames,
+          until: now() + 2000,
+        });
+        continue; // `last` stays: the first frame after it sees the long gap (dt is clamped as in the app)
+      }
       await sleep(Math.max(0, FRAME_MS - (now() - last)));
       const t = now();
       const dt = Math.min(0.1, (t - last) / 1000);
@@ -179,6 +249,26 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
         const fz = ez + nc.v[2] * lead;
         maxDrawn = Math.max(maxDrawn, Math.hypot(p.x - fx, p.z - fz));
       }
+      for (let i = watching.length - 1; i >= 0; i--) {
+        const w = watching[i]!;
+        const ps = session.predictionStats();
+        if (w.rep.backAheadMs < 0 && ps.nextKey >= net.serverTick() + net.stats().lead - 1) {
+          w.rep.backAheadMs = now() - w.tResume;
+          w.rep.backAheadFrames = frames - w.frame0;
+        }
+        if (now() >= w.until) {
+          w.rep.corrections = ps.corrections.slice(w.c0);
+          w.rep.maxCorrection = w.rep.corrections.length ? Math.max(...w.rep.corrections) : 0;
+          w.rep.hard = ps.hardReplays - w.hard0;
+          w.rep.aheadSnaps = ps.aheadSnaps - w.snaps0;
+          for (const [k, v] of Object.entries(ps.reasons)) {
+            const d = v - (w.reasons0[k] ?? 0);
+            if (d > 0) w.rep.reasons[k] = d;
+          }
+          w.rep.lead = net.stats().lead;
+          watching.splice(i, 1);
+        }
+      }
       o.onFrame?.(session, net, frames);
     }
     const st = session.predictionStats();
@@ -205,6 +295,7 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
       stats: net.stats(),
       lateInputs: net.stats().late,
       near: session.nearStats(),
+      stallReports,
     };
   } finally {
     near.mode = savedMode;

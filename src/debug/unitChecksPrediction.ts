@@ -14,7 +14,9 @@ import {
   newCorrection,
 } from "../net/correctionSmoothing";
 import { TELEPORT_DISTANCE } from "../net/Interpolator";
-import { Prediction, defaultPredictionConfig, stateMismatch } from "../net/Prediction";
+import { Prediction, aheadJumpSnaps, defaultPredictionConfig, firstReachableKey, stateMismatch } from "../net/Prediction";
+import { netStatsPredictionText, netStatsRates } from "../net/netStatsLine";
+import type { NetStatsSample } from "../net/netStatsLine";
 import { deadReckon, hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
 import { carStateFromNet, defaultNearConfig, jumped, nearInput, selectNear } from "../net/nearCars";
 import type { NearCandidate } from "../net/nearCars";
@@ -480,6 +482,114 @@ function nearChecks(r: UnitRecorder): void {
   r.near("tuning: the leave radius is wider than the enter radius", Math.sign(TUNING.net.prediction.near.leaveM - TUNING.net.prediction.near.enterM), 1);
 }
 
+function wp5Checks(r: UnitRecorder): void {
+  // the gatling's rounds and heat are the server's: not compared (a predicted tick fires nothing), the rest of the item still is
+  const gat = (charges: number, heat: number, extra: Record<string, number> = {}): CarState =>
+    carState(0, {
+      loadout: {
+        roof: { id: "gatling", charges, heat, hp: 0, ttl: 0, cooldown: 0, ...extra },
+        front: null,
+        rear: null,
+      },
+    });
+  r.eq("a gatling with other rounds and heat is the same state", stateMismatch(gat(80, 0), gat(52, 0.4)), null);
+  r.eq(
+    "... but its cooldown still counts",
+    stateMismatch(gat(80, 0), gat(52, 0.4, { cooldown: 1 })),
+    "loadout.roof.cooldown",
+  );
+  const mis = (id: "missile" | "darts"): CarState =>
+    carState(0, {
+      loadout: {
+        roof: { id, charges: id === "darts" ? 3 : 1, heat: 0, hp: 0, ttl: 0, cooldown: 0 },
+        front: null,
+        rear: null,
+      },
+    });
+  r.eq(
+    "another item's charges are compared",
+    stateMismatch(
+      mis("darts"),
+      carState(0, { loadout: { roof: { ...mis("darts").loadout.roof!, charges: 2 }, front: null, rear: null } }),
+    ),
+    "loadout.roof.charges",
+  );
+  r.ok("a gatling against a missile differs", stateMismatch(gat(80, 0), mis("missile")) !== null);
+  r.ok("a gatling that ran out (the roof cleared) differs", stateMismatch(gat(1, 0), carState(0)) !== null);
+
+  // the first input key a message sent now can still reach the server for
+  const T = 60;
+  r.eq("no latency: the server's tick itself", firstReachableKey(100, 0, T), 100);
+  r.eq("80 ms RTT = 2.4 ticks one way, rounded up", firstReachableKey(100, 80, T), 103);
+  r.eq("a fractional server tick rounds up", firstReachableKey(100.2, 20, T), 101);
+  // normal driving samples `lead` = ceil(half RTT) + margin ahead of the server tick: never below that bound
+  for (const rtt of [20, 80, 150]) {
+    const lead = Math.ceil(((rtt / 2) * T) / 1000) + 2 + TUNING.net.prediction.leadMarginBonus;
+    r.ok(
+      `${rtt} ms RTT: the sampler's target is above the reachable bound`,
+      Math.floor(100.7 + lead) >= firstReachableKey(100.7, rtt, T) + 2,
+    );
+  }
+
+  // an "ahead" jump: the drawn car snaps beyond the threshold, blends below; other reasons never snap here
+  const M = TUNING.net.prediction.aheadSnapM;
+  r.ok("a small ahead jump blends", !aheadJumpSnaps("ahead", M * 0.9));
+  r.ok("a big ahead jump snaps", aheadJumpSnaps("ahead", M * 1.1));
+  r.ok("a big jump for another reason is left to the correction smoothing", !aheadJumpSnaps("pos", M * 5));
+  r.ok("the ahead snap is under the teleport distance (else the correction would already snap)", M < TELEPORT_DISTANCE);
+
+  // the decision for a server state past our newest tick: adopt it, replay nothing, blend (hard = false)
+  const p = recorded(10, 10); // at key 20
+  const d = p.decide(26, carState(2.6));
+  r.eq(
+    "a server state ahead of our newest tick: a replay of zero ticks",
+    d.kind === "replay" ? [d.from, d.to, d.hard, d.reason] : null,
+    [26, 26, false, "ahead"],
+  );
+  p.rebase(26, carState(2.6));
+  r.eq("... and the history restarts at the server's tick", [p.nextKey, p.anchorTick], [26, 26]);
+
+  // the ?netstats readout
+  const s0: NetStatsSample = {
+    atMs: 1000,
+    replays: 10,
+    hardReplays: 1,
+    correctionCount: 4,
+    lastCorrection: 0.02,
+    replayMs: 20,
+    lastReplayMs: 1.5,
+    aheadSnaps: 0,
+    nearSim: 2,
+    nearSelected: 3,
+    late: 5,
+    repeated: 0,
+  };
+  const s1: NetStatsSample = {
+    ...s0,
+    atMs: 1250,
+    replays: 12,
+    correctionCount: 6,
+    lastCorrection: 0.5,
+    replayMs: 26,
+    repeated: 18,
+  };
+  const rates = netStatsRates(s0, s1);
+  r.near("corrections per second", rates.corrPerS, 8, 1e-9);
+  r.near("replays per second", rates.replaysPerS, 8, 1e-9);
+  r.eq("no previous sample: no rate", netStatsRates(null, s1), { corrPerS: 0, replaysPerS: 0 });
+  const text = netStatsPredictionText(s0, s1);
+  r.ok("the line names the corrections per second and the last size", text.includes("corr 8.0/s (last 50 cm)"));
+  r.ok("... the replay cost (last and average)", text.includes("replay 1.5 ms (avg 2.2)"));
+  r.ok(
+    "... the near cars and the late / repeated inputs",
+    text.includes("near 2/3") && text.includes("late 5 (repeated 18)"),
+  );
+  r.ok(
+    "a small correction is shown in cm with a decimal",
+    netStatsPredictionText(null, { ...s0, lastCorrection: 0.012 }).includes("last 1.2 cm"),
+  );
+}
+
 export function predictionSuites(): UnitSuite[] {
   return [
     { name: "unit: near cars (tier selection, repeated input, state from the wire, missile lead)", run: nearChecks },
@@ -488,5 +598,6 @@ export function predictionSuites(): UnitSuite[] {
     { name: "unit: prediction reconciliation (history, match / replay / hard / stale)", run: reconcileChecks },
     { name: "unit: prediction world (dead reckoning, remote poses, phase, hazards)", run: worldChecks },
     { name: "unit: protocol v9 (applied input, me, rounding)", run: protocolChecks },
+    { name: "unit: prediction WP5 (gatling ammo, late-key bound, ahead snap, netstats line)", run: wp5Checks },
   ];
 }

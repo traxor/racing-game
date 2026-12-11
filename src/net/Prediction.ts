@@ -88,14 +88,18 @@ export function stateMismatch(a: CarState, b: CarState, c: PredictionConfig = de
     }
     const ox = x as Record<string, unknown>;
     const oy = y as Record<string, unknown>;
+    // The gatling's rounds and heat run on the server only (a predicted tick does not fire it): the server's value is
+    // authoritative and the session copies it into the predicted car (RaceSession.syncGatlingAmmo), so they are not compared.
+    const gatling = path === "loadout.roof" && ox.id === "gatling" && oy.id === "gatling";
     for (const k of Object.keys(ox)) {
       if (path === "" && k === "gearbox") continue; // cosmetic: never feeds the forces, restarted per replica
+      if (gatling && (k === "charges" || k === "heat")) continue;
       const sub = path === "" ? k : `${path}.${k}`;
       const d = walk(ox[k], oy[k], sub, path === "" ? eps(k) : tol);
       if (d) return d;
     }
     for (const k of Object.keys(oy)) {
-      if (k in ox || (path === "" && k === "gearbox")) continue;
+      if (k in ox || (path === "" && k === "gearbox") || (gatling && (k === "charges" || k === "heat"))) continue;
       const sub = path === "" ? k : `${path}.${k}`;
       const d = walk(undefined, oy[k], sub, path === "" ? eps(k) : tol);
       if (d) return d;
@@ -103,6 +107,28 @@ export function stateMismatch(a: CarState, b: CarState, c: PredictionConfig = de
     return null;
   };
   return walk(a, b, "", c.epsOther);
+}
+
+/**
+ * The first input key a message sent now can still reach the server in time for (v20 WP5): the server is at about
+ * `serverTick`, the message needs half the round trip. A key below it is already run (on the server's repeat of the last input
+ * it got) when the message arrives, so the client steps that repeat for it instead of a fresh sample. In normal driving the
+ * sampler is `lead` ticks ahead of this and the bound is never reached; after a stall it covers the keys the server ran alone.
+ */
+export function firstReachableKey(serverTick: number, rttMs: number, tickRate: number): number {
+  return Math.ceil(serverTick + ((rttMs / 2) * tickRate) / 1000);
+}
+
+/**
+ * Whether the jump of an "ahead" replay (the client was stalled and the server state is past our newest tick) snaps the drawn
+ * car instead of blending it: the car did not drift from the truth, the client lost time, and a slide only shows the lost metres.
+ */
+export function aheadJumpSnaps(
+  reason: string,
+  jumpM: number,
+  snapM: number = TUNING.net.prediction.aheadSnapM,
+): boolean {
+  return reason === "ahead" && jumpM > snapM;
 }
 
 export type PredictionDecision =

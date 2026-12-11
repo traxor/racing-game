@@ -1,5 +1,7 @@
 // Entry point: create the Babylon engine on #renderCanvas and start the App (which owns the
 // render loop, the app state machine, settings and the window.__game debug wiring).
+import { netStatsPredictionText } from "./net/netStatsLine";
+import type { NetStatsSample } from "./net/netStatsLine";
 import { sharedInputDevice } from "./input/InputDevice";
 import { chooseRenderer, resolveTouchMode } from "./input/deviceProfile";
 import { readAppleMobile, readTouchProfile } from "./input/deviceProfileDom";
@@ -55,6 +57,7 @@ function showNetStats(app: App): void {
   div.style.cssText =
     "position:fixed;left:8px;bottom:8px;z-index:20;padding:4px 8px;background:rgba(0,0,0,.6);color:#9fe;font:11px monospace;pointer-events:none;white-space:pre";
   document.body.appendChild(div);
+  let prev: NetStatsSample | null = null;
   setInterval(() => {
     const s = app.netStats();
     div.hidden = !s;
@@ -62,11 +65,26 @@ function showNetStats(app: App): void {
     // predicting: the own car answers on the next tick (the estimate is the replica's delay, now only the other cars')
     const p = app.session?.predictionStats();
     const n = app.session?.nearStats();
-    const own = p?.on
-      ? `predicted  replays ${p.replays} (hard ${p.hardReplays})  last corr ${((p.corrections[p.corrections.length - 1] ?? 0) * 100).toFixed(1)} cm  near ${n?.sim.length ?? 0}/${n?.selected.length ?? 0}` +
-        (n && n.replays > 0 ? ` (${(n.replayMs / n.replays).toFixed(1)} ms/replay)` : "")
-      : `input delay ~${s.inputDelayMs.toFixed(0)} ms`;
-    div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  ${own}  late ${s.late}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}`;
+    let own = `input delay ~${s.inputDelayMs.toFixed(0)} ms  late ${s.late}`;
+    if (p?.on) {
+      const cur: NetStatsSample = {
+        atMs: performance.now(),
+        replays: p.replays,
+        hardReplays: p.hardReplays,
+        correctionCount: p.correctionCount,
+        lastCorrection: p.lastCorrection,
+        replayMs: p.replayMs,
+        lastReplayMs: p.lastReplayMs,
+        aheadSnaps: p.aheadSnaps,
+        nearSim: n?.sim.length ?? 0,
+        nearSelected: n?.selected.length ?? 0,
+        late: s.late,
+        repeated: s.repeated,
+      };
+      own = netStatsPredictionText(prev, cur);
+      prev = cur;
+    } else prev = null;
+    div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}\n${own}`;
   }, 250);
 }
 

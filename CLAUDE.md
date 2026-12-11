@@ -143,7 +143,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   press plays its flash / drop puff / cue at once (once per tick, never in replays), a predicted `MissileVisual` flies until the server's
   projectile (`NetProjectile.o` owner, additive) takes it over or it fizzles, the gatling spins and fires locally, an item box passed in
   the prediction hides and rolls in the HUD until the server's loadout names the item (netsim `predictedFire`). `?predict=0` (debug) turns it off. `npm run sim` checks it (`predict:`, `unit:` prediction
-  suites, lifecycle `predicted replica`), `npm run netsim` (`inputLatency`, `inputLatencyPredicted`, `predictNet`, `forgedState`). Lobby in Multiplayer -> Online. Idle players
+  suites, lifecycle `predicted replica`), `npm run netsim` (`inputLatency`, `inputLatencyPredicted`, `predictNet`, `forgedState`, WP5: `predictStall`, `predictGatling`, `NETSIM_TUNE=1` `predictTune`). WP5 (v0.23.0): after a stall (hidden tab) the keys the server ran alone are stepped on the repeated last input (`firstReachableKey`, not sent) and an "ahead" jump over `aheadSnapM` (3 m) snaps; a roof gatling's rounds / heat are not compared (the server's value is copied in, `syncGatlingAmmo`); `?netstats` shows corrections/s, replay ms, near cars, late / repeated inputs (`net/netStatsLine.ts`); `me` is ~1.7 KB per snapshot (binary / delta: future work); the numbers are tuned from netsim data, see the plan. Lobby in Multiplayer -> Online. Idle players
   cannot block a race: a client silent to the server's pings for 20 s is dropped (`PING_TIMEOUT_MS`). In the lobby the
   host can hand the host role to another human ("Make host" on a player row; protocol `giveHost`, additive, no version
   bump; netsim `giveHost`).

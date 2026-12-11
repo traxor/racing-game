@@ -1,7 +1,7 @@
 # Plan v20: responsive online driving (own-car prediction, server stays authoritative)
 
-Status: **WP0-WP4 done** (WP0-WP2 v0.20.0, WP3 v0.21.0, WP4 v0.22.0, 2026-12-10); WP5 next. This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). WP2 shipped as
-version 0.20.0 (minor: player-visible).
+Status: **v20 done** (WP0-WP2 v0.20.0, WP3 v0.21.0, WP4 v0.22.0, WP5 v0.23.0, 2026-12-11). This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). WP2 shipped as
+version 0.20.0 (minor: player-visible). Not done (needs hardware): a real-phone / 4G check, see "As built (WP5)".
 
 ## Goal
 
@@ -259,11 +259,10 @@ Only the result of these is server-decided. The feel is local:
   tracers, local charge decrement, box hide + pickup sound + roll animation.
 - netsim: every predicted projectile is matched or fizzled within RTT + 100 ms, and no duplicate visuals.
 
-### WP5: tuning, polish, docs and release
-- A larger lead margin (less late input), the ε and the smoothing half-life tuned from WP2 and WP3 data, and a phone
-  check (`npm run dev:lan`, real 4G).
-- Netstats overlay: corrections per second, last correction size, replay ms.
-- Docs: `PLAN-v2.md` online section, `CLAUDE.md`, the protocol comment. Bump to 0.19.0.
+### WP5: tuning, polish, docs and release (done, v0.23.0: "As built (WP5)" below)
+- A graceful catch-up for a client that fell behind its own lead, the gatling's rounds out of the comparison, the lead margin, the
+  eps and the smoothing half-life checked against netsim data (changed only where the data said so), the `?netstats` overlay, the
+  size of `me`, docs, 0.23.0. A phone check (`npm run dev:lan`, real 4G) needs a device: not done.
 
 ## Order
 
@@ -315,7 +314,7 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
   a WP5 candidate.
 - Remote cars are dead-reckoned kinematic proxies within 90 m (`proxyReachM`); WP3 replaces this for the nearest cars.
 - Known: a client running at a few fps (a hidden tab) falls behind its own lead, the server runs those ticks on repeated
-  input and big corrections follow (reason "ahead"). WP5: replay with the server's applied inputs (`me.in`) for those ticks.
+  input and big corrections follow (reason "ahead"). WP5: replay with the server's applied inputs (`me.in`) for those ticks (done in WP5, differently: see "As built (WP5)").
   `iceState` is not in `CarState` (mitigated); a server-granted item causes one replay (WP4).
 
 ## As built (WP3)
@@ -426,7 +425,7 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
   there are no double tracers. Bullet hits stay `bulletHit` events. Boost: the predicted car's own boost state already drives its flame and
   sound (`burnBoost` is car-local), nothing to change.
 - **Mount charges:** the HUD reads the predicted car's loadout, which decrements at the press (WP1); an older snapshot is compared with the
-  predicted state of ITS tick, so a charge never comes back. A gatling's rounds are server-side only (the predicted charges lag).
+  predicted state of ITS tick, so a charge never comes back. A gatling's rounds are server-side only (the predicted charges lag; WP5 takes them out of the comparison and copies the server's value in).
 - **Item boxes:** `RaceSession.predictBoxes` (once per newly stepped tick, from the poses: `PickupBox.overlapsCar`, the boost pad's
   margin) hides a box the own car enters (`PickupBox.predictHide`, burst), starts the HUD roll (`HudState.rolling`: the roof slot flicks
   through icons) and `RaceAudio.pickupStarted` (box break + roll ticks). A pass is answered by the server's pickup count: `CarState.pick` (`{n, id}`: boxes taken and the last item, set by `pickUpItem`) — each box the server's car took that our predicted state of that tick has not answers one roll, so a top-up the loadout cannot show (a gatling's rounds, part of a boost charge) still reads granted. The row lockout (`TUNING.pickup.rowLockout`) and "a car with
@@ -439,3 +438,84 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
   comes back and the neighbour hides when its flag arrives. A fizzled shot is a puff and gone (no fade). The projectile of a predicted
   press flies straight (no lock, no ground following) for the ~RTT/2 until the server's takes over. A missile is not drawn past its
   target's drawn position; an un-guided one is carried at most to the own timeline (a wall in between: it is a few metres inside it).
+
+## As built (WP5)
+
+- **Catch-up after a stall** (a hidden or throttled tab, a very long frame; netsim `predictStall`: `runPredictedDrive({stalls})` skips
+  every client frame for 300 / 600 / 1000 / 2500 ms while the link keeps delivering, at RTT 20 and 150). What went wrong before: (1)
+  the server ran the missing ticks on the repeated last input, but on resume the client sampled fresh inputs for all of them and
+  stepped those, so the next snapshots disagreed and a chain of replays followed (RTT 150, 300 ms stall: 7 corrections, 2.1 m
+  then 1.1, 0.94, 0.81 ... 0.57 m); (2) the "ahead" jump (the server state is past our newest tick: `Prediction.decide` rebases on
+  it, nothing is replayed) is the lost time, up to 11 m, slid in over a half-life. Fixes: `NetClient.update` does not sample the
+  keys below `firstReachableKey(serverTick, rtt)` (a message sent now reaches the server after them): the prediction steps the
+  repeat of the last sent input for them, as the server does, and nothing is sent (`stats().repeated` counts them); an "ahead"
+  replay whose jump is above `TUNING.net.prediction.aheadSnapM` (3 m) clears the render correction and snaps the camera
+  (`aheadJumpSnaps`, `predictionStats().aheadSnaps`), below it the jump blends as any correction (more than 12 m was already a snap).
+  The client is back ahead of the server (predicted tick >= server tick + lead - 1) in the first frame after the stall: the pending
+  keys are all stepped in that frame (3-6 ms of replay; it was already so, and is measured now).
+
+  | RTT | stall | before: corrections drawn | after |
+  |---|---|---|---|
+  | 20 | 300 ms | 6.7 m (ahead), 3.4 m (linVel.2 replay) | snapped, no follow-up replay |
+  | 20 | 600 ms | 11.0 m | snapped |
+  | 20 | 1000 / 2500 ms | snapped (> 12 m) | snapped |
+  | 150 | 300 ms | 2.1, 1.1, 0.94, 0.81, 0.70, 0.61, 0.57 m (8 replays) | 2.2 m, then 0.41 m (1 more replay: a throttle ramp) |
+  | 150 | 600 ms | 8.0 m | snapped |
+  | 150 | 1000 / 2500 ms | snapped | snapped |
+
+  The "late input case" of the plan (the server applied another input than we sent) was already covered by WP2: a replay restores the
+  server's state of tick S and `setPreviousInput(me.in)` seeds the edge memory with the input the server applied for key S - 1, so
+  the replay starts from what the server really did. Whether a key >= S will arrive late is unknowable to the client; the
+  stall case above is the one that is known in advance, and the lead bonus (`late` acks) handles the rest.
+- **Gatling rounds** (netsim `predictGatling`: grant over the debug channel, hold Primary for 3 s): a predicted tick does not fire the
+  gun (`tickItems` skips `tick` while predicting, no RNG, no hits), so the predicted roof item never agreed with the server's rounds
+  and heat: before, every snapshot with `me` was a replay (reason `loadout.roof.charges`): **17.3 / s at RTT 20 (295 replay ticks in
+  3 s) and 16.7 / s at RTT 150 (708 ticks in 3 s)**; now 0. `stateMismatch` skips `charges` and `heat` of a roof item when both
+  sides are the gatling (the server's value is authoritative); `RaceSession.syncGatlingAmmo` copies the newest server value into the
+  predicted car's gatling on every `me`, so the HUD still counts down (a replay restores it too). Predicting the count car-locally was
+  rejected: the rounds come from `GunState` (spin-up, interval clock, lock), which is not part of `CarState`, and a hit-less local gun
+  would need it restored on every replay for a number the HUD shows well enough from the server. The sim stays deterministic (nothing in
+  the shared per-car step changed). When the last round is fired the server's roof is null while ours is still the gatling: one
+  replay, as before.
+- **Tuning from data** (`NETSIM_TUNE=1 npm run netsim -- predictTune`, ~16 min, not in CI: the margin `TUNING.net.prediction.leadMarginBonus`
+  swept over -2 .. 4 ticks (lead = ceil(RTT/2 in ticks) + 2 + bonus + the late-input bonus) at RTT 20 / 80 / 150 ms with jitter 4 / 10 /
+  20 ms and 1% 150 ms stalls, 30 s solo on the test oval, one run each; the steering-step probe for the input latency):
+
+  | RTT | margin bonus | late inputs | max late bonus | mismatch replays/min | corrections n / p95 / max (cm) | input latency |
+  |---|---|---|---|---|---|---|
+  | 20 | -2 | 12 | 10 | 5 | 5 / 1.7 / 1.7 | 88 ms |
+  | 20 | 0 | 10 | 8 | 3 | 3 / 1.4 / 1.4 | 87 ms |
+  | 20 | **2 (now)** | 10 | 9 | 3 | 3 / 6.2 / 6.2 | 83 ms |
+  | 20 | 4 | 7 | 4 | 3 | 3 / 6.3 / 6.3 | 90 ms |
+  | 80 | -2 | 15 | 10 | 4 | 4 / 2.2 / 2.2 | 88 ms |
+  | 80 | 0 | 13 | 11 | 3 | 3 / 6.8 / 6.8 | 83 ms |
+  | 80 | **2 (now)** | 11 | 7 | 5 | 5 / 4.0 / 4.0 | 87 ms |
+  | 80 | 4 | 9 | 8 | 3 | 3 / 6.4 / 6.4 | 86 ms |
+  | 150 | -2 | 21 | 15 | 5 | 5 / 41 / 41 | 88 ms |
+  | 150 | -1 | 18 | 12 | 5 | 5 / 19 / 19 | 86 ms |
+  | 150 | 0 | 11 | 9 | 5 | 5 / 2.5 / 2.5 | 89 ms |
+  | 150 | **2 (now)** | 8 | 8 | 4 | 4 / 10 / 10 | 87 ms |
+  | 150 | 4 | 8 | 7 | 3 | 3 / 22 / 22 | 86 ms |
+
+  Reading: a larger margin lowers the late-input count (21 -> 8 at RTT 150, 12 -> 7 at RTT 20) and the own input-to-display latency does
+  not move with it (83-90 ms everywhere: the predicted car does not wait for the lead). Past +2 the late count stops falling (8 / 8 at
+  150, 10 -> 7 at 20) and the corrections do not improve (the p95 over 3-5 corrections is one or two events; 22 cm at +4 against 10 cm
+  at +2 is noise, not a trend). Most late inputs here are the injected 150 ms stalls (the lead bonus climbs 4-15 ticks after them), which
+  no margin avoids. **No number changed**: margin 2, eps (a clean-driving replay is a real divergence: `pos.2` / `linVel.2` / `prevThrottle`
+  after a stall or a late input, never restore noise: 3-7 replays a minute in total, 0 hard) and the half-lives stay. The smoothing
+  half-life has no data to move it: the corrections are 1-2 cm in clean driving and at most 0.5 m in contacts; a 0.19 m one (the
+  150 ms contact p95) is under 1 cm after 4.2 half-lives = 0.5 s at 0.12 s, and a longer half-life would only trail the truth longer.
+- **`?netstats`**: two lines (`net/netStatsLine.ts`, pure and unit-tested): RTT, lead (+ late bonus), interpolation delay, snapshots / s,
+  tick; then `predicted corr <n>/s (last <cm> cm) replays <total> (<n>/s, hard, ahead snaps) replay <last> ms (avg <ms>) near <sim>/<selected>
+  late <server's count> (repeated <keys stepped on the repeat>)`. The counters are `predictionStats()`: `correctionCount`, `lastCorrection`,
+  `lastReplayMs`, `aheadSnaps` (+ `nextKey`).
+- **`me` size** (`node scripts/run-ts.mjs scripts/probes/meSize.ts`, netsim `forgedState`): a snapshot with two cars is 1549 bytes of JSON without
+  and 3285 with the v9 additions; `me` is 1698 of them (`s` 1217 after the 6-decimal rounding, 1578 raw, the rest `in` + `rm`), so ~51 KB/s
+  down at 30 Hz, about half of a two-car snapshot. Candidates measured, none taken (every one touches what the replay restores, with
+  more risk than the 51 KB/s asks for): omitting zero / false / null fields -43% (700 bytes for `s`; needs a client-side template of the
+  state's shape and a full state now and then, or a `Car.setState` that fills defaults); dropping the cosmetic `gearbox` -18% (a
+  replay then has to keep the car's own gearbox instead of the server's); rounding to 4 decimals -5% (and a coarser replay start). The
+  bigger lever is a binary / delta encoding (the state is ~100 numbers, most of them unchanged tick to tick) or permessage-deflate on
+  the socket (the `ws` server has none today): future work if Fly.io bandwidth or a phone's data plan asks for it.
+- **Not done:** a real phone on 4G (`npm run dev:lan`): the numbers above are a simulated link on one machine (the server, the bots and the
+  replica share a CPU: replay costs are pessimistic). The finished-car cool-down lap time bug is out of scope.

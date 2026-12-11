@@ -216,6 +216,9 @@ export function decodeApplied(a: Readonly<NetApplied>): InputState {
  * receiver's own car at the snapshot tick, what the client's prediction reconciles against. `s` = the full CarState
  * (numbers rounded to ME_DIGITS decimals), `in` = the input the server applied on that tick (the client's own input for
  * that tick, or the previous one repeated when it was late), `rm` = the racer's gate state (a predicted reset reads it).
+ * Size: ~1.7 KB of JSON per snapshot (`s` ~1.2 KB after the rounding; docs/PLAN-v20-netcode-prediction.md "As built (WP5)" lists the
+ * binary / delta / omit-defaults options). The client compares `s` with a tolerance and does not compare a roof gatling's `charges` /
+ * `heat` (the server's value is authoritative).
  */
 export interface NetMe {
   s: CarState;
