@@ -1,6 +1,6 @@
 // Entry point: create the Babylon engine on #renderCanvas and start the App (which owns the
 // render loop, the app state machine, settings and the window.__game debug wiring).
-import { netStatsPredictionText } from "./net/netStatsLine";
+import { netStatsPredictionText, netStatsWorldText } from "./net/netStatsLine";
 import type { NetStatsSample } from "./net/netStatsLine";
 import { sharedInputDevice } from "./input/InputDevice";
 import { chooseRenderer, resolveTouchMode } from "./input/deviceProfile";
@@ -84,7 +84,11 @@ function showNetStats(app: App): void {
       own = netStatsPredictionText(prev, cur);
       prev = cur;
     } else prev = null;
-    div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}\n${own}`;
+    const ses = app.session;
+    const world = ses
+      ? netStatsWorldText(ses.tethers.slots.filter((t) => t.state === "live").length, ses.concealment.count, ses.replicaChains.length)
+      : "";
+    div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}\n${own}${world ? `\n${world}` : ""}`;
   }, 250);
 }
 

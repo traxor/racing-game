@@ -46,6 +46,7 @@ export function encodeTethers(slots: readonly Tether[]): NetTether[] {
         round(t.damping, 1),
         round(t.maxForceN, 0),
         round(t.breakN, 0),
+        round(t.slipN, 0),
       ];
     out.push(n);
   }
@@ -55,7 +56,7 @@ export function encodeTethers(slots: readonly Tether[]): NetTether[] {
 /** One wire tether as the client pool's record; null when it is malformed. */
 export function decodeTether(x: unknown): ReplicaTether | null {
   if (!isNetTether(x)) return null;
-  const p = x.p ?? [0, 0, 0, 0, 0, 0, 0];
+  const p = x.p ?? [0, 0, 0, 0, 0, 0, 0, 0];
   return {
     id: x.id,
     kind: NET_TETHER_KINDS[x.k]!,
@@ -74,6 +75,7 @@ export function decodeTether(x: unknown): ReplicaTether | null {
     damping: p[4],
     maxForceN: p[5],
     breakN: p[6],
+    slipN: p[7] ?? 0,
   };
 }
 

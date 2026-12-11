@@ -12,10 +12,13 @@
 // STATE: `GrappleState` per owning car (a WeakMap: plain data, nothing on CarState). The charge is taken at the press by this
 // module (the router never consumes: `onPress` returns false), and the item stays mounted at 0 charges until the throw is over, so
 // the button's hold and release still reach it; the item's `tick` ends the throw and clears the slot.
-// ONLINE (a later work package): replicate the grapple state with the tether list (the tether id / kind / ends are server state, see
-// race/Tethers.ts), the bolt as a projectile (`NetProjectile` kind "grapple", owner `o`, `t` target), the events `tetherHit` /
-// `tetherBreak` (already tether events), the miss / blocked outcome and the HUD mode (the client runs the probe itself from the
-// replicated cars; anchors need the obstacle list, which the client has). A predicted press only burns the charge (`predicting`).
+// ONLINE (v23 WP5): the server owns the throw. The cable is the tether list (id / kind / ends / rest are server state, race/Tethers.ts;
+// the reel is a number of the tether, so a predicted own car reels in step), the bolt a projectile (`NetProjectile` kind "grapple",
+// owner `o`, `t` target), the launch a `grapple` event (owner, mode), the hook / snap the `tetherHit` / `tetherBreak` events, the
+// clothesline a `dmg` event (the hit goes through Car.applyHit). The HUD mode is the client's own probe (the replicated cars and the
+// obstacle list). A predicted press (`predictedPressGrapple`) burns the charge and starts the cooldown like the server, and the
+// session flies the bolt and plays the thump at once (net/predictedFire.ts); a predicted release lets the own cable go (`releaseGrapple`
+// while `ctx.predicting`), the server's list confirms it. The state (`GrappleState`) is server-only.
 import { TUNING } from "../config/tuning";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
@@ -23,6 +26,7 @@ import { hitAngle } from "../vehicle/Damage";
 import { GrappleBolt } from "./GrappleBolt";
 import { cableHitsCar, grappleProbe, newGrappleProbe } from "./grappleMath";
 import type { GrappleMode, GrappleProbe, GrappleWorld } from "./grappleMath";
+import type { Tether } from "./tether";
 import type { MountedItem } from "./loadout";
 
 export const PHASE_IDLE = 0;
@@ -135,6 +139,29 @@ export function pressGrapple(ctx: GameContext, owner: Car, item: MountedItem): b
   return false;
 }
 
+/** The live cable of `owner`'s Grapple (a harpoon or an anchor it owns) in the pool, or null: what a client knows of the throw. */
+function ownCable(ctx: GameContext, owner: Car): Tether | null {
+  const idx = ctx.cars.indexOf(owner);
+  for (const t of ctx.tethers.slots)
+    if (t.state === "live" && t.owner === idx && (t.kind === "harpoon" || t.kind === "anchor")) return t;
+  return null;
+}
+
+/**
+ * The Front press of a predicting client (ItemTypes `predictedPress`): the charge and the cooldown the server takes, and the
+ * instant feedback (the session's `notePredictedPress`: bolt, thump). Nothing is thrown. The item stays mounted (as on the server,
+ * which clears it when the throw is over). Returns false like `pressGrapple`: the charge is taken here.
+ */
+export function predictedPressGrapple(ctx: GameContext, owner: Car, item: MountedItem): boolean {
+  grappleState(owner).held = true;
+  if (item.charges <= 0 || owner.wrecked) return false;
+  if (ownCable(ctx, owner) !== null) return false; // a cable on: the press only holds it
+  item.charges -= 1;
+  item.cooldown = TUNING.weapons.grapple.cooldownS;
+  ctx.notePredictedPress?.(owner, "grapple", "front");
+  return false;
+}
+
 /** The button stays down. */
 export function holdGrapple(owner: Car): void {
   grappleState(owner).held = true;
@@ -142,6 +169,12 @@ export function holdGrapple(owner: Car): void {
 
 /** The button went up: a cable on is let go (a tap's reel time still runs); a bolt in flight keeps flying. */
 export function releaseGrapple(ctx: GameContext, owner: Car): void {
+  if (ctx.predicting) {
+    // a client: the own cable lets go at the release, as the server's will at the same input tick (a tap's reel is the server's)
+    const t = ownCable(ctx, owner);
+    if (t !== null) ctx.tethers.release(t.id, "manual");
+    return;
+  }
   const st = grappleState(owner);
   st.held = false;
   if (st.phase === PHASE_LATCHED && st.tapTicks <= 0) ctx.tethers.release(st.tether, "manual");

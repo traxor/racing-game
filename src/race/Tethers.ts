@@ -101,6 +101,8 @@ export interface ReplicaTether {
   damping: number;
   maxForceN: number;
   breakN: number;
+  /** Slipping clutch pull (0 = none; absent from an older server's list). */
+  slipN: number;
 }
 
 interface RayEngine {
@@ -587,6 +589,7 @@ export class TetherSystem {
         t.damping = n.damping;
         t.maxForceN = n.maxForceN;
         t.breakN = n.breakN;
+        t.slipN = n.slipN;
         t.breakSlipDeg = 0; // the server breaks cables
         t.ttl = n.ttl;
         t.slipT = 0;

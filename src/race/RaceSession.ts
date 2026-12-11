@@ -128,6 +128,10 @@ import type { CarState } from "../vehicle/CarState";
 import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
 import { decodeTethers, encodeTethers, tetherKindCode, tetherCauseCode } from "../net/tetherNet";
 import { decodeSmoke, encodeSmoke } from "../net/smokeNet";
+import { decodeChains, encodeChains, encodeWrap } from "../net/chainNet";
+import type { LyingChainNet, ReplicaChain } from "../net/chainNet";
+import { LyingChainViews } from "../weapons/LyingChainViews";
+import { LyingChain } from "../weapons/ChainWeights";
 import { smokeTrailing } from "../weapons/smokeItem";
 import type { ReplicaSource, SampledInput } from "../net/replica";
 import { Prediction, aheadJumpSnaps } from "../net/Prediction";
@@ -187,6 +191,7 @@ import {
   CAR_FLAG_STUCK,
   CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
+  NET_GRAPPLE_MODES,
   TICK_RATE,
   dmgKindCode,
   dmgKindFromCode,
@@ -319,6 +324,12 @@ const CATCH_UP_EVENT_TICKS = 12;
 const SMOKE_MATCH_S = 0.15;
 const EMPTY_WATCH: readonly number[] = [];
 const NOOP_TETHER_EVENT = (): void => {};
+
+/** A car's chain wrap as the snapshot's `wr` field (absent while it is not wrapped). */
+function wrapField(car: Car): { wr?: [number, number, number] } {
+  const w = encodeWrap(car.hp.wrapLeft, car.hp.wrapSteer, car.hp.wrapGrip);
+  return w ? { wr: w } : {};
+}
 const SMOKE_GRACE_TICKS = 18;
 
 /** The authoritative world state for a network snapshot (src/net/protocol.ts); the server adds ack/race/type. */
@@ -457,6 +468,10 @@ export class RaceSession implements GameContext {
   private tetherFx: TetherFx | null = null;
   /** Browser: the chain loops round the wheels of wrapped cars (effects/ChainWrapFx.ts). */
   private chainWrapFx: ChainWrapFx | null = null;
+  /** Replica: the chains lying on the road (the snapshot's `chains`), drawn in the browser (weapons/LyingChainViews.ts). */
+  private lyingViews: LyingChainViews | null = null;
+  /** Replica: the newest snapshot's lying chains. */
+  replicaChains: readonly ReplicaChain[] = [];
   /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
   readonly iceHoles: IceHoles | null;
   /** Holes whose `iceOpen` event is still to come (offline / server). */
@@ -826,6 +841,7 @@ export class RaceSession implements GameContext {
       this.gunFx = new GunFx(scene);
       this.tetherFx = new TetherFx(scene, !!this.map.theme?.night);
       this.chainWrapFx = new ChainWrapFx(scene, this.cars.length, !!this.map.theme?.night);
+      if (this.replica) this.lyingViews = new LyingChainViews(scene);
     }
     P?.end("environment");
     await this.paintYield();
@@ -1678,8 +1694,18 @@ export class RaceSession implements GameContext {
     this.netEvents.push({ type: "flare", tick: this.tickCount, car: this.racers.indexOf(car) });
     this.flareBurstAt(car);
   }
-  /** GameContext.chainWrapAt: presentation of a wrap (the state itself is on the car). ONLINE (later): a `chainWrap` NetEvent (car, at). */
+  /** GameContext.chainWrapAt: a wrap (the state itself is on the car): the `chainWrap` event for the clients, and the presentation. */
   chainWrapAt(car: Car, at: Vector3): void {
+    this.netEvents.push({
+      type: "chainWrap",
+      tick: this.tickCount,
+      car: this.racers.indexOf(car),
+      at: [round(at.x, 2), round(at.y, 2), round(at.z, 2)],
+    });
+    this.chainWrapFxAt(car, at);
+  }
+  /** The clank and the sparks of a wrap (a replica plays them from the `chainWrap` event). */
+  private chainWrapFxAt(car: Car, at: Vector3): void {
     if (!this.particles && !this.audio) return;
     const p = this.chainScratch.set(
       car.position.x - car.forward.x * 1.3,
@@ -1692,8 +1718,14 @@ export class RaceSession implements GameContext {
   }
   private readonly chainScratch = new Vector3();
   private readonly chainNormal = new Vector3();
-  /** GameContext.grappleFired: the launch thump (spatial, a bit louder for the view car). ONLINE (a later work package): a `grapple` NetEvent. */
-  grappleFired(owner: Car, _mode: "harpoon" | "anchor" | "miss"): void {
+  /** GameContext.grappleFired: the launch thump (spatial, a bit louder for the view car) and the `grapple` event for the clients. */
+  grappleFired(owner: Car, mode: "harpoon" | "anchor" | "miss"): void {
+    this.netEvents.push({
+      type: "grapple",
+      tick: this.tickCount,
+      car: this.racers.indexOf(owner),
+      m: NET_GRAPPLE_MODES.indexOf(mode),
+    });
     this.audio?.grappleFire(owner);
   }
   deploy(owner: Car, kind: DeployKind): void {
@@ -1747,6 +1779,13 @@ export class RaceSession implements GameContext {
   private tetherReplay = false;
   private readonly watchTmp: number[] = [];
   private readonly tiedTmp: number[] = [];
+
+  /** Debug / netsim: the ids (the snapshot's `chains` ids) of the chains lying on the road now. */
+  lyingChainIds(): number[] {
+    const out: number[] = [];
+    for (const w of this.weapons) if (w instanceof LyingChain && !w.done) out.push(this.weaponIds.get(w) ?? 0);
+    return out;
+  }
 
   /** Debug `smokeAt`: a burst of radius `r` (default the item's) at ground (x, z), nobody's. Returns the live volume count. */
   smokeAtPoint(x: number, z: number, r: number | null): number {
@@ -3444,6 +3483,7 @@ export class RaceSession implements GameContext {
         ...(aimed ? { gt: gun.target } : {}),
         ...(encodeShieldLeft(car.loadout) ? { sl: encodeShieldLeft(car.loadout) } : {}),
         ...(gatling ? { gh: Math.round((car.loadout.roof?.heat ?? 0) * 100) } : {}),
+        ...wrapField(car),
         ...(raw ? { in: encodeApplied(raw) } : {}),
         p: [round(st.pos[0], 3), round(st.pos[1], 3), round(st.pos[2], 3)] as [number, number, number],
         q: [round(q[0], 4), round(q[1], 4), round(q[2], 4), round(q[3], 4)] as [number, number, number, number],
@@ -3522,9 +3562,13 @@ export class RaceSession implements GameContext {
     this.netEvents = [];
     const tethers = encodeTethers(this.tethers.slots);
     const smoke = this.concealment.count > 0 ? encodeSmoke(this.concealment.list) : [];
+    const lying: LyingChainNet[] = [];
+    for (const w of this.weapons) if (w instanceof LyingChain && !w.done) lying.push(w.net(this.weaponIds.get(w) ?? 0));
+    const chains = encodeChains(lying);
     return {
       ...(tethers.length > 0 ? { tethers } : {}),
       ...(smoke.length > 0 ? { smoke } : {}),
+      ...(chains.length > 0 ? { chains } : {}),
       tick: this.tickCount,
       clock: {
         phase: this.clock.phase,
@@ -3692,6 +3736,8 @@ export class RaceSession implements GameContext {
       const touched = this.tethers.applyReplica(list, !this.predOn, watch);
       if (touched && this.predOn) this.tetherReplay = true;
       this.syncSmokeList(last);
+      this.replicaChains = decodeChains(last.chains);
+      this.lyingViews?.sync(this.replicaChains);
     }
     this.tethers.drainEvents(NOOP_TETHER_EVENT);
     this.tethers.stepReplica(dt);
@@ -3955,6 +4001,28 @@ export class RaceSession implements GameContext {
         });
         break;
       }
+      case "chainshot": {
+        // one chain along the nose (backward with Look back); the server's projectile takes it over
+        const shot = this.shots.add("chainshot", key, aim === "back" ? "back" : "front");
+        this.launchShot(shot, car, key, this.pred ? this.pred.nextKey - 1 + this.predictAlpha() : key);
+        break;
+      }
+      case "grapple": {
+        // the bolt flies at once toward what the probe says (a car, an anchor post, or straight ahead) and the thump plays now
+        const p = probeFor(this, car);
+        const shot = this.shots.add("grapple", key, "front", 0, 1, p.mode);
+        if (p.mode === "anchor") shot.toward = { x: p.anchorX, y: p.anchorY, z: p.anchorZ };
+        else if (p.mode === "harpoon" && p.target)
+          shot.toward = {
+            x: p.target.position.x,
+            y: car.position.y + TUNING.weapons.grapple.boltSpawnUpM,
+            z: p.target.position.z,
+          };
+        this.launchShot(shot, car, key, this.pred ? this.pred.nextKey - 1 + this.predictAlpha() : key);
+        this.audio?.grappleFire(car);
+        this.pendingFx.add("grapple", key);
+        break;
+      }
       default:
         break;
     }
@@ -3991,7 +4059,12 @@ export class RaceSession implements GameContext {
       car.position.y + sp.up,
       car.position.z + fz * sp.ahead,
     );
-    this.shots.launch(s, pos, this.tmpDir0.set(fx, 0, fz), t0);
+    const dir = this.tmpDir0.set(fx, 0, fz);
+    if (s.toward) {
+      dir.set(s.toward.x - pos.x, s.toward.y - pos.y, s.toward.z - pos.z);
+      if (dir.lengthSquared() < 1e-4) dir.set(fx, 0, fz);
+    }
+    this.shots.launch(s, pos, dir, t0);
     const vis = new MissileVisual(this.scene, this.particles, s.kind);
     this.missileVisuals.set(-s.id, vis);
     this.setShotPose(vis, s.px, s.py, s.pz, s.dx, s.dy, s.dz);
@@ -4215,6 +4288,10 @@ export class RaceSession implements GameContext {
       return true;
     }
     if (e.type === "deploy" && e.car === src.myIndex && this.pendingFx.swallow(`deploy:${e.k}`)) {
+      this.fireCtr.swallowed++;
+      return true;
+    }
+    if (e.type === "grapple" && e.car === src.myIndex && this.pendingFx.swallow("grapple")) {
       this.fireCtr.swallowed++;
       return true;
     }
@@ -5163,6 +5240,16 @@ export class RaceSession implements GameContext {
         this.audio?.smokeDrop(this.tmpHit, car);
         continue;
       }
+      if (e.type === "grapple") {
+        const car = this.cars[e.car];
+        if (car) this.audio?.grappleFire(car);
+        continue;
+      }
+      if (e.type === "chainWrap") {
+        const car = this.cars[e.car];
+        if (car) this.chainWrapFxAt(car, this.tmpHit.set(e.at[0], e.at[1], e.at[2]));
+        continue;
+      }
       if (e.type === "dmg") {
         const kind = dmgKindFromCode(e.k);
         if (kind && this.cars[e.car]) this.showDamageNumber(e.car, e.src, e.hp, e.ab, kind, e.w === 1);
@@ -5677,6 +5764,8 @@ export class RaceSession implements GameContext {
     this.tetherFx = null;
     this.chainWrapFx?.dispose();
     this.chainWrapFx = null;
+    this.lyingViews?.dispose();
+    this.lyingViews = null;
     this.tethers?.clear();
     for (const b of this.barriers) b.dispose();
     this.barriers = [];

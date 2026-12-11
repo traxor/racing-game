@@ -1028,6 +1028,8 @@ export class RaceAudio {
         break;
       case "chainshot":
         break; // the whirl loop is its sound
+      case "grapple":
+        break; // the pneumatic thump (grappleFire, at the launch) is its sound
       default:
         this.sfx.play("missileLaunch", o);
     }

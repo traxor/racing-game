@@ -7,10 +7,12 @@
 //   * two cars in the span (side by side): both are wrapped lightly and TETHERED together (race/Tethers.ts, kind "chain");
 //   * scenery or the end of the range: the chain drops on the road (ChainWeights.ts LyingChain) and wraps the first car over it.
 // Items never spawn anything while a client predicts (GameContext.predicting): the server owns the chain.
-// ONLINE (a later work package, nothing is replicated yet): the projectile is already in the snapshot's projectile list (kind
-// "chainshot", unguided); still to replicate are the wrap (CarState.hp.wrapLeft/wrapSteer/wrapGrip is in `me`, but a replica
-// of OTHER cars needs a flag or the list), the lying chains (a `chains` hazard list: x, z, yaw, ttl), a `chainWrap` event
-// (car, at) for the clank / sparks, the "chain" kind tethers (the tether list) and the item id in the loadout.
+// ONLINE (v23 WP5): the projectile rides in the snapshot's projectile list (kind "chainshot", owner `o`; a predicting client flies its own
+// press at once and the server's takes it over: net/predictedFire.ts); the wrap is the car's `hp.wrap*` (the own car's in `me`, so the
+// predicted steering clamp and grip loss run in step; every other car's as the additive `NetCar.wr` = [seconds left, steering clamp, grip],
+// which near cars simulate and replicas draw as the chain round the wheels, effects/ChainWrapFx.ts); the chains lying on the road are the
+// snapshot's `chains` list (net/chainNet.ts, drawn by weapons/LyingChainViews.ts; a wrap by one is the server's: one replay); the clank is
+// the `chainWrap` event (car, at); the pair's rope is an ordinary "chain" tether in the tether list.
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import { segmentHitsRect } from "../race/GroundHazards";

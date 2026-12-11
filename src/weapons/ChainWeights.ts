@@ -5,6 +5,7 @@
 // "chainshot" kind: two weights and a chain under a spinner node).
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
+import type { LyingChainNet } from "../net/chainNet";
 import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
@@ -115,7 +116,7 @@ export class LyingChain implements Weapon {
     readonly x: number,
     readonly y: number,
     readonly z: number,
-    yaw: number,
+    readonly yaw: number,
   ) {
     this.mesh = acquireMissileMeshes(ctx.scene, "chainshot");
     this.mesh.node.position.set(x, y + 0.17, z);
@@ -146,6 +147,20 @@ export class LyingChain implements Weapon {
         return;
       }
     }
+  }
+
+  /** Online (snapshot `chains`): this chain's numbers, `id` = the session's weapon id. */
+  net(id: number): LyingChainNet {
+    return {
+      id,
+      owner: this.ctx.cars.indexOf(this.owner),
+      x: this.x,
+      y: this.y,
+      z: this.z,
+      yaw: this.yaw,
+      age: this.age,
+      ttl: TUNING.weapons.chainshot.lying.ttlS,
+    };
   }
 
   /** Ends it early (the cap of lying chains removes the oldest). */

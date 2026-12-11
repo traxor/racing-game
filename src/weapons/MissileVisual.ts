@@ -217,6 +217,8 @@ export class MissileVisual {
     this.position.z = p[2];
     n.position.set(p[0], p[1], p[2]);
     n.rotationQuaternion!.set(q[0], q[1], q[2], q[3]);
+    // a Chain shot spins flat about the vertical (the sim spins it with its age; a replica by the clock)
+    if (this.parts.spinner) this.parts.spinner.rotation.y = (performance.now() / 1000) * TUNING.weapons.chainshot.spinRate;
     if (this.particles) {
       this.trail = this.particles.missileTrail(this.parts.exhaust, projectileLook(this.kind).trail);
       this.particles = null;

@@ -199,6 +199,10 @@ export function carStateFromNet(
   hp.wrecked = (c.f & CAR_FLAG_WRECKED) !== 0;
   if (!hp.wrecked) hp.wreckLeft = 0;
   for (let i = 0; i < hp.parts.length; i++) hp.parts[i] = c.dm?.[i] ?? 0;
+  // a Chain shot wrap (v23): the near car steers and grips by it like the server's does
+  hp.wrapLeft = c.wr?.[0] ?? 0;
+  hp.wrapSteer = c.wr?.[1] ?? 1;
+  hp.wrapGrip = c.wr?.[2] ?? 1;
 
   const s: CarState = {
     pos: [c.p[0], c.p[1], c.p[2]],

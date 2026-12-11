@@ -54,16 +54,16 @@ export class PresentOnce {
 // ------------------------------------------------------------------ predicted shots
 
 /** The projectile kinds a press launches (NetProjectile.k). */
-export type ShotKind = "missile" | "tailgunner" | "hornet" | "dart";
+export type ShotKind = "missile" | "tailgunner" | "hornet" | "dart" | "chainshot" | "grapple";
 
-export const SHOT_KINDS: readonly ShotKind[] = ["missile", "tailgunner", "hornet", "dart"];
+export const SHOT_KINDS: readonly ShotKind[] = ["missile", "tailgunner", "hornet", "dart", "chainshot", "grapple"];
 
 export function isShotKind(k: string): k is ShotKind {
-  return k === "missile" || k === "tailgunner" || k === "hornet" || k === "dart";
+  return k === "missile" || k === "tailgunner" || k === "hornet" || k === "dart" || k === "chainshot" || k === "grapple";
 }
 
 /** How a projectile of `kind` leaves the car: metres/second, metres ahead of (or, aimed back, behind) the car, metres up. */
-export function launchSpec(kind: ShotKind): { speed: number; ahead: number; up: number } {
+export function launchSpec(kind: ShotKind, grappleMode: "harpoon" | "anchor" | "miss" = "harpoon"): { speed: number; ahead: number; up: number } {
   const M = TUNING.missile;
   switch (kind) {
     case "missile":
@@ -74,6 +74,13 @@ export function launchSpec(kind: ShotKind): { speed: number; ahead: number; up: 
       return { speed: TUNING.weapons.hornet.speed, ahead: TUNING.weapons.hornet.spawnAhead, up: M.spawnUp };
     case "dart":
       return { speed: TUNING.weapons.darts.speed, ahead: TUNING.weapons.darts.spawnAhead, up: TUNING.weapons.darts.spawnUp };
+    case "chainshot":
+      return { speed: TUNING.weapons.chainshot.speed, ahead: TUNING.weapons.chainshot.spawnAhead, up: TUNING.weapons.chainshot.spawnUp };
+    case "grapple": {
+      const G = TUNING.weapons.grapple;
+      const speed = grappleMode === "anchor" ? G.anchor.boltSpeed : grappleMode === "harpoon" ? G.harpoon.boltSpeed : G.miss.boltSpeed;
+      return { speed, ahead: G.boltSpawnAheadM, up: G.boltSpawnUpM };
+    }
   }
 }
 
@@ -108,6 +115,8 @@ export interface Shot {
   of: number;
   /** The server projectile that took it over, -1 while none did. */
   serverId: number;
+  /** A world point the shot flies at (a Grapple's anchor / target); null = along the car's nose (or backward with `aim`). */
+  toward: { x: number; y: number; z: number } | null;
   /** The handover offset has been taken (the first frame the server's pose was available). */
   handed: boolean;
   /** Tick (as a float: tick + alpha) at which it was launched, for its position: age = (tick - t0) / TICK_RATE. */
@@ -144,8 +153,8 @@ export class PredictedShots {
   private readonly known = new Set<number>();
 
   /** A shot to be launched at server tick `key` (position and direction are filled in by `launch`). */
-  add(kind: ShotKind, key: number, aim: "front" | "back" = "front", idx = 0, of = 1): Shot {
-    const sp = launchSpec(kind);
+  add(kind: ShotKind, key: number, aim: "front" | "back" = "front", idx = 0, of = 1, grappleMode: "harpoon" | "anchor" | "miss" = "harpoon"): Shot {
+    const sp = launchSpec(kind, grappleMode);
     const s: Shot = {
       id: this.nextId++,
       kind,
@@ -162,6 +171,7 @@ export class PredictedShots {
       idx,
       of,
       serverId: -1,
+      toward: null,
       handed: false,
       t0: key,
       offX: 0,
