@@ -36,31 +36,6 @@
         "--bypass-lock"
       ],
       "port": 5176
-    },
-    {
-      "name": "racing-game-lan",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "run",
-        "dev:lan",
-        "--",
-        "--bypass-lock"
-      ],
-      "port": 5443,
-      "url": "https://localhost:5443"
-    },
-    {
-      "name": "racing-game-preview",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "run",
-        "preview",
-        "--",
-        "--port",
-        "4173",
-        "--strictPort"
-      ],
-      "port": 4173
     }
   ]
 }
