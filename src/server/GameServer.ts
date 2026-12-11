@@ -625,6 +625,14 @@ export class GameServer {
         }
         return fail(`"${cmd.do}" applies to bots only: a browser client applies its own link/silence/stall`);
       }
+      case "tether":
+      case "untether":
+      case "smokeAt": {
+        const race = this.race;
+        if (!race) return fail("no race running");
+        const err = race.applyWorldDebug(cmd);
+        return err ? fail(err) : OK;
+      }
       default: {
         const race = this.race;
         if (!race) return fail("no race running");

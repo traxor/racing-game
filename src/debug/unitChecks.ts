@@ -55,6 +55,7 @@ import { gpuSuites } from "./unitChecksGpu";
 import { iceSuites } from "./unitChecksIce";
 import { iceHoleSuites } from "./unitChecksIceHoles";
 import { tetherSuites } from "./unitChecksTether";
+import { netV23Suites } from "./unitChecksNetV23";
 import { tunnelSuites } from "./unitChecksTunnel";
 import { tunnelLightSuites } from "./unitChecksTunnelLight";
 import { weatherSuites } from "./unitChecksWeather";
@@ -1045,6 +1046,7 @@ export function unitSuites(): UnitSuite[] {
     ...iceSuites(),
     ...iceHoleSuites(),
     ...tetherSuites(),
+    ...netV23Suites(),
     ...tunnelSuites(),
     ...tunnelLightSuites(),
     ...weatherSuites(),

@@ -6,8 +6,10 @@
 //   * Hold state lives in the mounted item's spare fields (plain data, nothing new on CarState): `heat` = seconds held,
 //     `hp` = "the button was down this tick" (the item's tick clears it, so a release that was missed, e.g. while wrecked,
 //     still ends the hold on the next tick).
-// While a client predicts its own car (`ctx.predicting`) the press and the hold only burn the fuel (car-local); the
-// clouds themselves are the server's (ONLINE, a later work package: the `smoke` snapshot list and event).
+// While a client predicts its own car (`ctx.predicting`) the press and the hold only burn the fuel (car-local), exactly as the Boost
+// does, so the fuel agrees with the server's every tick (it is part of the car state the prediction compares). The clouds
+// themselves are the server's (the `smoke` snapshot list and event); the press only asks for an instant presentation
+// (`ctx.notePredictedPress`), which the server's volume then takes over (RaceSession.predictSmoke / syncSmokeList). Trail puffs are not predicted.
 import { TUNING } from "../config/tuning";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
@@ -28,6 +30,7 @@ export function pressSmoke(ctx: GameContext, owner: Car, item: MountedItem): boo
   if (item.charges <= 0) return false;
   item.charges = Math.max(0, item.charges - S.burstFuel);
   if (!ctx.predicting) ctx.dropSmoke(owner, false);
+  else ctx.notePredictedPress?.(owner, "smoke", "back"); // the cloud shows at once; the server's volume takes it over
   clearIfEmpty(owner, item);
   return false;
 }

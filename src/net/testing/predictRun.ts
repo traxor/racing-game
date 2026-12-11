@@ -46,7 +46,9 @@ export interface PredictRunOptions {
   /** Ends the run early when it returns true (checked every frame). */
   stopWhen?: () => boolean;
   /** Called every frame with the session (tests read the drawn pose, the replica state ...). */
-  onFrame?: (session: RaceSession, net: NetClient, frame: number) => void;
+  onFrame?: (session: RaceSession, net: NetClient, frame: number, dt: number) => void;
+  /** Runs after the lobby is set up and just before the host starts the race (a second client joins here: v23 netsim). */
+  beforeStart?: () => Promise<void> | void;
   log?: (msg: string) => void;
 }
 
@@ -185,6 +187,7 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
     }
     let started = false;
     net.on("raceStart", () => (started = true));
+    await o.beforeStart?.();
     net.start();
     await until(() => started, 20000, "raceStart");
     session = await RaceSession.create({
@@ -321,7 +324,7 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
           watching.splice(i, 1);
         }
       }
-      o.onFrame?.(session, net, frames);
+      o.onFrame?.(session, net, frames, dt);
     }
     const st = session.predictionStats();
     const lastSnap = net.snapshots()[net.snapshots().length - 1];

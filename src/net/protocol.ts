@@ -337,6 +337,8 @@ export const CAR_FLAG_OVERHEAT = 64;
 export const CAR_FLAG_STUCK = 128;
 /** The car is on the throttle (additive like CAR_FLAG_STUCK, protocol v6): replicas drive their gearbox / engine sound from it. */
 export const CAR_FLAG_THROTTLE = 256;
+/** The rear Smoke item is laying a trail (the button held past the hold delay; additive, v23): replicas draw the puffs from it. */
+export const CAR_FLAG_SMOKING = 512;
 
 /** Per racer race progress, every snapshot (what the HUD/minimap need continuously). */
 export interface NetRacerLive {
@@ -420,6 +422,89 @@ export function isNetHazard(x: unknown): x is NetHazard {
   return true;
 }
 
+// ------------------------------------------------------------------ tethers and smoke (v23, protocol v10)
+
+/** Tether kinds and break causes by wire code (append only; the codes are indexes). */
+export const NET_TETHER_KINDS = ["harpoon", "anchor", "chain"] as const;
+export const NET_TETHER_CAUSES = ["tension", "slip", "los", "ttl", "wreck", "reset", "manual"] as const;
+
+/** One tether end on the wire: `[car, x, y, z]`. car >= 0: a racer index and (x, y, z) the attach point in CAR space; -1: a world point. */
+export type NetTetherEnd = [number, number, number, number];
+
+/**
+ * A tether of the snapshot's `tethers` list (docs/PLAN-v23-tether-shadow.md WP5; additive field, absent while there is none).
+ * The list holds the LIVE tethers and the ones that broke less than `snapHoldS` ago (`s` 1, `c` = the cause code), so a client
+ * plays the snap whip from the list as well as from the `tetherBreak` event. `k` = NET_TETHER_KINDS code, `o` = the owner racer
+ * (-1 nobody), `a` / `b` the ends, `r` = the rest length (STATE: a winch shrinks it), `ag` / `tt` = seconds lived / lifetime (0 =
+ * none). `p` (live only) = the numbers the pull needs: `[minLen, maxLen, reelMps, stiffnessNpm, dampingNs, maxForceN, breakN]`,
+ * so a client predicts the pull of ANY item's cable without knowing the item. Local points and world points are rounded to 1 cm.
+ */
+export interface NetTether {
+  id: number;
+  k: number;
+  s: 0 | 1;
+  c?: number;
+  o: number;
+  a: NetTetherEnd;
+  b: NetTetherEnd;
+  r: number;
+  ag: number;
+  tt: number;
+  p?: [number, number, number, number, number, number, number];
+}
+
+/** Is `x` a well-formed NetTether (finite numbers, known kind / cause codes, sane ranges)? Malformed ones are dropped by the client. */
+export function isNetTether(x: unknown): x is NetTether {
+  if (!x || typeof x !== "object") return false;
+  const t = x as Partial<NetTether>;
+  if (!Number.isInteger(t.id) || !Number.isInteger(t.k) || t.k! < 0 || t.k! >= NET_TETHER_KINDS.length) return false;
+  if (t.s !== 0 && t.s !== 1) return false;
+  if (t.c !== undefined && (!Number.isInteger(t.c) || t.c < 0 || t.c >= NET_TETHER_CAUSES.length)) return false;
+  if (!Number.isInteger(t.o) || t.o! < -1 || t.o! > 64) return false;
+  const end = (e: unknown): boolean =>
+    Array.isArray(e) &&
+    e.length === 4 &&
+    e.every(isFiniteNum) &&
+    Number.isInteger(e[0]) &&
+    (e[0] as number) >= -1 &&
+    (e[0] as number) < MAX_PLAYERS + 8 &&
+    e.slice(1).every((v) => Math.abs(v as number) < 1e5);
+  if (!end(t.a) || !end(t.b)) return false;
+  if (!isFiniteNum(t.r) || t.r < 0 || t.r > 1e4 || !isFiniteNum(t.ag) || !isFiniteNum(t.tt)) return false;
+  if (t.p !== undefined && !(Array.isArray(t.p) && t.p.length === 7 && t.p.every(isFiniteNum))) return false;
+  return t.s === 1 || t.p !== undefined; // a live tether needs its numbers
+}
+
+/**
+ * A smoke volume of the snapshot's `smoke` list (additive, absent while no cloud exists): `[id, owner, x, y, z, vx, vz, age, ttl, r1,
+ * puff]` = the server's volume serial, the dropper's racer index (-1 nobody), the centre (cm), the drift velocity (m/s), seconds lived,
+ * lifetime, full radius and 1 for a trail puff. The list is complete each snapshot (a replica adds the ids it lacks, drops the ones that
+ * are gone and keeps drifting the rest itself), so a lost or late snapshot never leaves a stale cloud.
+ */
+export type NetSmoke = [number, number, number, number, number, number, number, number, number, number, 0 | 1];
+
+export function isNetSmoke(x: unknown): x is NetSmoke {
+  if (!Array.isArray(x) || x.length !== 11 || !x.every(isFiniteNum)) return false;
+  const [id, owner, px, py, pz, vx, vz, age, ttl, r1, puff] = x as number[];
+  return (
+    Number.isInteger(id) &&
+    Number.isInteger(owner) &&
+    owner! >= -1 &&
+    owner! < MAX_PLAYERS + 8 &&
+    Math.abs(px!) < 1e5 &&
+    Math.abs(py!) < 1e5 &&
+    Math.abs(pz!) < 1e5 &&
+    Math.abs(vx!) < 200 &&
+    Math.abs(vz!) < 200 &&
+    age! >= 0 &&
+    ttl! > 0 &&
+    ttl! <= 120 &&
+    r1! > 0 &&
+    r1! <= 60 &&
+    (puff === 0 || puff === 1)
+  );
+}
+
 /** Kinds of a damage event, by wire code (`dmg.k` is the index; append only). */
 export const DMG_KINDS = ["missile", "rocket", "crash", "bullet", "spikes", "water"] as const;
 export type NetDmgKind = (typeof DMG_KINDS)[number];
@@ -470,7 +555,37 @@ export type NetEvent =
    * water); `k` = DMG_KINDS code; `w: 1` = this hit wrecked it. Sent only to the two racers involved (server/dmgEvents.ts),
    * hp / ab rounded to 0.1, merged per (src, car, k) within a snapshot for bullets, crashes and water.
    */
-  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1 };
+  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1 }
+  /** v23: tether `id` attached (the hook cue at `at`; `k` = NET_TETHER_KINDS code, `o` owner racer, `a` / `b` the cars at the ends, -1 = a world end). */
+  | { type: "tetherHit"; tick: number; id: number; k: number; o: number; a: number; b: number; at: [number, number, number] }
+  /** v23: tether `id` broke (the snap cue at `at`, the middle of the cable; `c` = NET_TETHER_CAUSES code). */
+  | {
+      type: "tetherBreak";
+      tick: number;
+      id: number;
+      k: number;
+      o: number;
+      a: number;
+      b: number;
+      c: number;
+      at: [number, number, number];
+    }
+  /** v23: racer `car` (-1 nobody) dropped a smoke burst of radius `r` at `at` (the cloud's particles and the hiss; trail puffs send none). */
+  | { type: "smoke"; tick: number; car: number; at: [number, number, number]; r: number };
+
+const NET_EVENT_V23: readonly string[] = ["tetherHit", "tetherBreak", "smoke"];
+
+/** Is `e` a well-formed event of the v23 kinds? Events of other types pass (they are not validated here); the client drops the bad ones. */
+export function isNetEventV23(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const ev = e as Record<string, unknown>;
+  if (typeof ev.type !== "string" || !NET_EVENT_V23.includes(ev.type)) return true;
+  const at = ev.at;
+  if (!Array.isArray(at) || at.length !== 3 || !at.every(isFiniteNum) || !isFiniteNum(ev.tick)) return false;
+  if (ev.type === "smoke") return isFiniteNum(ev.car) && isFiniteNum(ev.r) && ev.r >= 0 && ev.r <= 60;
+  if (!["id", "k", "o", "a", "b"].every((k) => Number.isInteger(ev[k]))) return false;
+  return ev.type === "tetherHit" || Number.isInteger(ev.c);
+}
 
 export interface NetSnapshot {
   type: "snapshot";
@@ -495,6 +610,10 @@ export interface NetSnapshot {
   hazards: NetHazard[];
   /** The holes in the ice (live ones plus recent scars; [] on maps without a frozen lake). Protocol v7. */
   holes: NetHole[];
+  /** v23: the live tethers and the ones that just broke (absent while there is none; see NetTether). */
+  tethers?: NetTether[];
+  /** v23: the live smoke volumes (absent while there is none; see NetSmoke). */
+  smoke?: NetSmoke[];
   events: NetEvent[];
   /** Live damage board `[dealt, wrecks]` per racer (rounded), with the full race states only (about once a second). Protocol v8. */
   stats?: [number, number][];

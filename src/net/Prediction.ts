@@ -91,15 +91,19 @@ export function stateMismatch(a: CarState, b: CarState, c: PredictionConfig = de
     // The gatling's rounds and heat run on the server only (a predicted tick does not fire it): the server's value is
     // authoritative and the session copies it into the predicted car (RaceSession.syncGatlingAmmo), so they are not compared.
     const gatling = path === "loadout.roof" && ox.id === "gatling" && oy.id === "gatling";
+    // The smoke's hold state (`hp` = held this tick, `heat` = seconds held) follows the button, never the forces (v23): not compared;
+    // the fuel (`charges`) is.
+    const smoke = path === "loadout.rear" && ox.id === "smoke" && oy.id === "smoke";
     for (const k of Object.keys(ox)) {
       if (path === "" && k === "gearbox") continue; // cosmetic: never feeds the forces, restarted per replica
       if (gatling && (k === "charges" || k === "heat")) continue;
+      if (smoke && (k === "hp" || k === "heat")) continue;
       const sub = path === "" ? k : `${path}.${k}`;
       const d = walk(ox[k], oy[k], sub, path === "" ? eps(k) : tol);
       if (d) return d;
     }
     for (const k of Object.keys(oy)) {
-      if (k in ox || (path === "" && k === "gearbox") || (gatling && (k === "charges" || k === "heat"))) continue;
+      if (k in ox || (path === "" && k === "gearbox") || (gatling && (k === "charges" || k === "heat")) || (smoke && (k === "hp" || k === "heat"))) continue;
       const sub = path === "" ? k : `${path}.${k}`;
       const d = walk(undefined, oy[k], sub, path === "" ? eps(k) : tol);
       if (d) return d;

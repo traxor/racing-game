@@ -236,6 +236,11 @@ export type DebugCommand =
       link?: LinkSpec;
     }
   | { do: "removeClientBot"; name: string }
+  /** v23 tests (netsim `tetherNet`): ties racer `a` to racer `b` (their front / rear bumpers) with the given numbers (all optional),
+   *  releases tether `id` (every tether without one), drops a smoke burst at ground (x, z). Online only; the server's own debug channel. */
+  | { do: "tether"; a: number; b: number; restM?: number; reelMps?: number; breakSlipDeg?: number; ttlS?: number }
+  | { do: "untether"; id?: number }
+  | { do: "smokeAt"; x: number; z: number; r?: number }
   /** Reply carries the server's ScenarioProbe (net: the bots' own probes; the asking client fills its own). */
   | { do: "probe" };
 
