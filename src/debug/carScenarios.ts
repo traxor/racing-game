@@ -780,13 +780,11 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       const armor = resolveCarSpec(c).damage.armor;
       for (const h of survival[c]) {
         r.ok(`${c} ${h.label}: not wrecked`, !h.wrecked, String(h.wrecked), "false");
-        // striker: 45 HP and up to ~15 more when the (v22) roll lands it on its roof; the others the same x their armor
-        r.range(
-          `${c} ${h.label}: HP lost`,
-          h.loss,
-          (T.damage.missileDamage - 0.01) * armor,
-          (c === "striker" ? 60 : 64) * armor,
-        );
+        // v22: the hit, plus at most the roof landing and one knock-crash window (crash budget x crashFactor), x armor:
+        // the throw hurts, but a healthy car always survives one Seeker (~45..76 HP for a Striker)
+        const K = T.damage.knock;
+        const maxLoss = (T.damage.missileDamage + K.roofHp + T.damage.crash.maxHp * K.crashFactor) * armor;
+        r.range(`${c} ${h.label}: HP lost`, h.loss, (T.damage.missileDamage - 0.01) * armor, maxLoss);
       }
     }
   });

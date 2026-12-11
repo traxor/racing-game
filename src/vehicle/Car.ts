@@ -1265,8 +1265,10 @@ export class Car {
     if (h.spin) this.body.applyAngularImpulse(Vector3.Up().scaleInPlace(h.spin)); // the blast swings the car round
     // The controlled tumble (v22, blastRollShare): about the car's own forward axis (roll: + lifts the right wheels) and
     // right axis (pitch: + lifts the nose). Havok divides by the inertia, so a heavy class rolls less by itself.
-    if (h.roll) this.body.applyAngularImpulse(this.forward.scale(ROLL_SIGN * h.roll));
-    if (h.pitch) this.body.applyAngularImpulse(this.right.scale(PITCH_SIGN * h.pitch));
+    // A shield that soaked the hit soaks the tumble by the same share (a blocked blast shoves but does not flip the car).
+    const through = h.hp > 0 ? Math.max(0, 1 - result.absorbed / h.hp) : 1;
+    if (h.roll) this.body.applyAngularImpulse(this.forward.scale(ROLL_SIGN * h.roll * through));
+    if (h.pitch) this.body.applyAngularImpulse(this.right.scale(PITCH_SIGN * h.pitch * through));
     return result;
   }
 
