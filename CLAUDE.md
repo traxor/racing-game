@@ -4,7 +4,7 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v22, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v23, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
@@ -67,13 +67,15 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   racer in sandbox scenarios.
 - **Weapons (weapons v3, complete, `docs/WEAPONS.md`):** item boxes (single boxes plus **item rows** of 3-5 across the
   road, about one row every 350-450 m on Pinewood and Canyon, `MapDefinition.itemRows`; one pass through a row gives one
-  item, `TUNING.pickup.rowLockout`; all boxes draw as thin instances of one mesh) roll from a 13-item roster weighted by race position
-  (`TUNING.weapons.roll`: the leader rolls ~55% defensive, the last car ~59% offensive; shares in docs/WEAPONS.md; a fresh item seed per race, the last 2 rolls are penalised, and a box can replace a mounted item: `replaceWeight` 0.5). Cars carry
-  items on three visible mounts and drive them with **Primary fire** (E/F/Ctrl, pad X: roof), **Secondary fire** (Q, pad B/LB:
-  rear) and **Look back** (C, pad RB, held: rear camera, roof weapons aim backward). Roof: **Seeker** (homing), **Darts** (3
+  item, `TUNING.pickup.rowLockout`; all boxes draw as thin instances of one mesh) roll from a 16-item roster weighted by race position
+  (`TUNING.weapons.roll`: the leader rolls ~54% defensive, the last car ~62% offensive; shares in docs/WEAPONS.md; a fresh item seed per race, the last 2 rolls are penalised, and a box can replace a mounted item: `replaceWeight` 0.5). Cars carry
+  items on three visible mounts and drive them with **Primary fire** (E/Ctrl, pad X: roof), **Front fire** (F, pad LB, touch FRONT; v23),
+  **Secondary fire** (Q, pad B: rear) and **Look back** (C, pad RB, held: rear camera, roof weapons aim backward). Roof: **Seeker** (homing), **Darts** (3
   unguided rockets), **Tail-gunner** (always backward, homing), **Hornet** (6 weak homing micro-missiles), **Gatling**
-  (hold: auto-aim turret, 20 hitscan rounds/s, heat/overheat; `weapons/gatling.ts`, `hitscan.ts`). Front: **Ram plate**;
-  rear: **Rear guard** (both 60 HP shields over a 120 degree sector, 25 s, refreshed by the same pickup; the plate also
+  (hold: auto-aim turret, 20 hitscan rounds/s, heat/overheat; `weapons/gatling.ts`, `hitscan.ts`), **Chain shot** (v23: 2 unguided weights on a chain; wraps one car's wheels, or
+  ties two cars with a rope; a missed chain lies on the road). Front: **Ram plate** and **Grapple** (v23, Front fire: a car in the cone =
+  harpoon that tows you in, a solid post = anchor to swing round, else a miss);
+  rear: **Smoke** (v23: tap = burst, hold = trail; hides cars from locks, bots and the view), **Rear guard** (both 60 HP shields over a 120 degree sector, 25 s, refreshed by the same pickup; the plate also
   rams, `weapons/ram.ts`), **Flares** and the deployables **Oil** (slick with a residual `OilyTyres` grip loss),
   **Spikes**, **Barrier** (1200 kg physics prop, `weapons/Barrier.ts`) and **Mine** (`race/GroundHazards.ts`), and the **Boost**
   (v7: hold Secondary to burn 3 s of fuel at the pad's force, release to save the rest; `weapons/boostItem.ts`). A full
@@ -88,6 +90,13 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   **Weapons punch (v22, `docs/PLAN-v22-weapons-punch.md`):** harder hits (Seeker 45 HP), splash damage (`BlastSpec.splashHp`),
   crash damage while thrown and a roof landing credited to the hitter (`damage.knock.crashFactor` 0.35, `roofHp`), a controlled
   roll / pitch tumble that flips cars (`BlastSpec.roll`, `blastRollShare`), and a wreck blast (`damage.wreckBlast`, chain wrecks).
+  **Tether & Shadow (v23, `docs/PLAN-v23-tether-shadow.md`):** Grapple, Chain shot and Smoke on two shared systems: tethers (`weapons/tether.ts`
+  pure spring maths + `race/Tethers.ts` pool: forces only, no Havok constraints, broken by tension / a drift (slip angle) / line of sight / wreck /
+  ttl; a **slipping clutch** `slipN` pays the rope out so a faster target tows instead of snapping it; the harpoon reels to a 6 m hold gap and ends
+  as a credited ram; `effects/TetherFx.ts` cables) and concealment (`weapons/concealment.ts`: smoke spheres that break locks, blind bots and veil the
+  camera via a post-process, `effects/SmokeVeil.ts`, also over your own Look back view). Items: `weapons/grappleItem.ts` + `GrappleBolt.ts` +
+  `grappleMath.ts`, `chainshot.ts` + `ChainWeights.ts`, `smokeItem.ts`; bots swing at `ai/GrappleCorners.ts`. Grapple ram / clothesline and chain
+  wrap HP are credited to the shooter. `npm run sim` (`unit:` tether / grapple / chainshot / concealment, `tether:`, `grapple:`, `chainshot:`, `smoke:`).
 - **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (the six menu maps 2 each, the dev and
   tutorial maps 1, hand placed, off the racing line, never in item rows / flight zones / on pads): single pickups, much sparser than item boxes,
   that FULLY repair the car (HP to the class max, all part damage 0; `CarHealth.repairKit()`, `pickups/RepairKit.ts`,
@@ -136,7 +145,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Online multiplayer (step 2):** authoritative Node server (`npm run server`) runs the race headless; clients send
   only inputs and render interpolated snapshots. **Own-car prediction (v20, `docs/PLAN-v20-netcode-prediction.md`):** the client
   simulates its own car with the shared per-car step (`RaceSession.stepPredicted`, items spawn nothing while `predicting`) at
-  the input tick, reconciles with the server's per-client `me` state (protocol v9; `net/Prediction.ts`: tolerances, replay
+  the input tick, reconciles with the server's per-client `me` state (protocol v9, v10 in v23: a front-fire input bit, snapshot `tethers` / `smoke` / `chains` lists, `NetCar.wr` (chain wrap), `CAR_FLAG_SMOKING`, events `tetherHit` / `tetherBreak` / `smoke` / `grapple` / `chainWrap`, `net/{tether,smoke,chain}Net.ts`; own-car tether pulls are predicted; `net/Prediction.ts`: tolerances, replay
   from the server state with the stored inputs, snap on teleport / wreck / long replays) and fades the drawn difference
   (`net/correctionSmoothing.ts`, `Car.renderCorrection`); remote cars are dead-reckoned proxies for its contacts
   (`net/predictionWorld.ts`). WP3 near cars: the K=3 nearest remote cars (`TUNING.net.prediction.near`, `net/nearCars.ts`, fewer
@@ -250,8 +259,11 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `damageCompleteness`), `npm run netsim` (`damageNet`, `latencyNet`).
 - **Tutorial (v16, `docs/PLAN-v16-tutorial.md`):** Main menu > Tutorial (also a one-time "New here?" card on Single Player,
   Settings > Controls > Play tutorial, `?tutorial`). An offline `RaceSetup.mode "tutorial"` on the hidden map Training Grounds
-  (`maps/trainingGrounds.ts`: in `ALL_MAPS` via `TUTORIAL_MAPS`, in neither menu list; `MapDefinition.tutorialZones`). The 30 steps
-  live in `src/tutorial/script.ts` as data. They teach driving, handling, all 13 items on parked dummies, and survival. Rear items
+  (`maps/trainingGrounds.ts`: in `ALL_MAPS` via `TUTORIAL_MAPS`, in neither menu list; `MapDefinition.tutorialZones`). The 38 steps in 6 chapters
+  (chapter 4 = front items: Front fire, harpoon, break free, anchor on a marked post `MapDefinition.posts`, Ram plate)
+  live in `src/tutorial/script.ts` as data. They teach driving, handling, all 16 items on parked dummies, and survival. A player who finished it
+  earlier sees a one-time "New items" card on the main menu (`UserSettings.tutorialSeenVersion` < `TUTORIAL_VERSION`) that starts the short
+  `RaceSetup.tutorialRun "newItems"` (only the v23 steps). Rear items
   are used on the Rookie, an unarmed sparring car (racer 1, `RacerSpec.noPickups`, `tutorial/rookieDriver.ts`) that follows the
   player's own path.
   `tutorial/TutorialDirector.ts` runs in the sim tick. A freeze (`RaceSession.setFrozen`, separate from pause; eased time scale
@@ -300,10 +312,10 @@ src/
   types.ts                shared gameplay contracts (InputState, GameContext, DebugApi, ...)
   app/                    App (render loop + state machine), appStateMachine (pure reducer), AppState/GraphicsConfig
                           (contracts), Settings (localStorage, presets), FrameClock, SandboxController, Records (bests)
-  net/                    protocol (wire contract), NetClient, Transport, replica contract, Interpolator, InterpDelay,
+  net/                    protocol (wire contract), NetClient, Transport, replica contract, Interpolator, InterpDelay, tetherNet / smokeNet / chainNet (v23 wire lists),
                           RttFilter, testing/ (protocol bot clients and link simulation for netsim and server-side bots)
   server/                 GameServer (lobby), ServerRace (headless authoritative race), wsServer, validate, main
-  race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish), RaceClock,
+  race/                   RaceSession (one race = one Scene), SimLoop, RaceManager (laps, finish), Tethers (tether pool + forces), RaceClock,
                           CheckpointGates, GroundHazards (oil/spikes/mines as pure data, `OilyTyres` residual grip), InputQueue, drivers (names), Autopilot, DebugApi, grid (two-wide grid
                           order from gridSeed), botField (seeded bot names/classes/paints, count/difficulty sanitizers)
   ai/                     BotDriver (one bot's brain, own seeded RNG), RacingLine (min-curvature line per track),
@@ -322,7 +334,7 @@ src/
                           road level a car placed by x/z/heading belongs on at a crossover: debug teleport), Terrain (heightfield, canal channels), RoadSurface (paved
                           areas with holes), Boundary, Checkpoints, Obstacles, City (city maps: buildings as box
                           obstacles, blockades where the boundary cuts a side street, street stubs, props; pure)
-                          arcRanges (surface / tunnel arc ranges), iceLane, IceSheet + IceSheetBuilder (frozen lake),
+                          arcRanges (surface / tunnel arc ranges), Posts (marked tutorial posts), iceLane, IceSheet + IceSheetBuilder (frozen lake),
                           Tunnel + TunnelBuilder, tunnelLightMap (baked tunnel light, pure), landmarks (landmark colliders)
   scenery/                Scenery (seeded thin-instance placement in chunks), Placement, card trees (TreeGeometry,
                           MeshData), SceneryMaterials, TrackMaterials + TrackShadingPlugin (road/terrain/water PBR),
@@ -336,14 +348,15 @@ src/
                           car), restPose, paintSwatches, Damage, CarState, CarPaintPlugin,
                           ContactShadow
   pickups/, weapons/      item boxes, boost pads, item roll + fire-button routing (ItemTypes), loadout (mounts, shield
-                          sectors), Projectile base, HomingMissile (Seeker / Tail-gunner / Hornet variants), DartRocket, HornetSwarm, flares,
+                          sectors), tether (pure cable maths), concealment (smoke volumes), grappleItem / GrappleBolt / grappleMath,
+                          chainshot / ChainWeights, smokeItem, Projectile base, HomingMissile (Seeker / Tail-gunner / Hornet variants), DartRocket, HornetSwarm, flares,
                           gatling + hitscan, ram, Barrier (physics prop), deploy (drop point), blast (shared hit helpers),
                           rollWeights (roll + defensive/offensive shares), MissileVisual (look per kind), locks (single / rear / multi)
   audio/                  browser only (never imported by the sim / server): AudioSystem, AppAudio, RaceAudio, mixLogic (pure decisions),
                           Listener, dsp, engine/, sfx/, ambience/, music/, lab/ (`?audiolab`)
   effects/                Environment (theme, HDR sky + IBL, sun, CSM), PostProcessing, Particles, Atmosphere,
                           CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks, GunFx (gatling tracers/sparks),
-                          NightLights (night maps: headlight spots, effect light pool, fake headlight pools)
+                          NightLights (night maps: headlight spots, effect light pool, fake headlight pools), TetherFx (cables), SmokeVeil (grey screen post-process), ChainWrapFx
   ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram, Nametags, DamageNumbers, Scoreboard (DOM)
   ui/menu/                DOM menu screens, settings view, garageView (class/paint picker), Backdrop3D (menu flyover
                           scene + garage turntable)
