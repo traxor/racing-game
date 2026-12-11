@@ -163,7 +163,7 @@ export const TUNING = {
     driftSlipLoose: 5, // deg added with all wheels off-road (loose surface)
     driftSlipDamage: 25, // deg per unit of rear grip lost (full rear damage loses 0.2: +5 deg)
     driftSlipCap: 55, // deg, hard cap on the target angle
-    driftEntrySteer: 0.25, // |steer| above this (or |slip| > driftEntryBeta) starts a drift while the button is held
+    driftEntrySteer: 0.02, // |steer| above this (or |slip| > driftEntryBeta) starts a drift while the button is held: any steer past the stick deadzone (a touch / pad stick gives exactly 0 inside it), so the button answers wherever the thumb is
     driftEntryBeta: 8, // deg
     driftFlickWindow: 0.4, // s: a brake or throttle lift this long before the entry makes it a flick (stronger swing)
     driftEnterTime: 0.8, // s, longest the entering phase lasts

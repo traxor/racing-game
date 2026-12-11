@@ -29,7 +29,7 @@ The result is capped at `driftSlipCap`.
 
 **`stepDriftPhase`** runs the phases: idle → entering → holding → exiting → idle.
 - **Entry:** the button is held, the speed is above `driftMinSpeedKmh`, 2+ wheels are down, and |steer| >
-  `driftEntrySteer` (or |β| > `driftEntryBeta`). The side is latched at entry. A brake or a throttle lift within
+  `driftEntrySteer` (0.02: any steer past the stick deadzone, so an analog thumb does not need a set deflection; or |β| > `driftEntryBeta`). The side is latched at entry. A brake or a throttle lift within
   `driftFlickWindow` before the entry makes it a flick, with a faster swing (`driftFlickBoost`).
 - **Holding:** entering becomes holding at `driftHoldFrac` of the target angle, or after `driftEnterTime`.
 - **Side swap (S-bends):** holding the opposite steer (> `driftSwitchSteer`) first shrinks the angle toward the
