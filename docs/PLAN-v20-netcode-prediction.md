@@ -429,7 +429,7 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
   predicted state of ITS tick, so a charge never comes back. A gatling's rounds are server-side only (the predicted charges lag).
 - **Item boxes:** `RaceSession.predictBoxes` (once per newly stepped tick, from the poses: `PickupBox.overlapsCar`, the boost pad's
   margin) hides a box the own car enters (`PickupBox.predictHide`, burst), starts the HUD roll (`HudState.rolling`: the roof slot flicks
-  through icons) and `RaceAudio.pickupStarted` (box break + roll ticks). The row lockout (`TUNING.pickup.rowLockout`) and "a car with
+  through icons) and `RaceAudio.pickupStarted` (box break + roll ticks). A pass is answered by the server's pickup count: `CarState.pick` (`{n, id}`: boxes taken and the last item, set by `pickUpItem`) — each box the server's car took that our predicted state of that tick has not answers one roll, so a top-up the loadout cannot show (a gatling's rounds, part of a boost charge) still reads granted. The row lockout (`TUNING.pickup.rowLockout`) and "a car with
   every item capped drives through" are mirrored. `resolveRolls` runs on every snapshot with `me`: a server loadout that has an item our
   predicted state of that tick lacks is "granted" (reveal sting, the roll ends, the box stays hidden until the rendered flag says taken);
   box taken and nothing granted = "lost" (another car first: the box stays hidden); the box still there `rollGraceTicks` past the press =
