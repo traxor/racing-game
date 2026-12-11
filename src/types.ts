@@ -38,6 +38,8 @@ export interface InputState {
   useItem: boolean;
   /** Held state of the Secondary fire button (the rear item). */
   useSecondary: boolean;
+  /** Held state of the Front fire button (the front item; v23). */
+  useFront: boolean;
   /** Held: rear camera, and roof weapons that can fire backward aim backward. */
   lookBack: boolean;
   /** Held state of the reset-car button (rising edge handled in RaceSession). */
@@ -51,6 +53,7 @@ export const NEUTRAL_INPUT: Readonly<InputState> = Object.freeze({
   drift: false,
   useItem: false,
   useSecondary: false,
+  useFront: false,
   lookBack: false,
   reset: false,
 });
@@ -356,7 +359,7 @@ export interface DebugApi {
   missileHit(car: number, fromAngleDeg?: number): void;
   /** Presses Primary fire (default) or Secondary fire once for `racer`: the next tick on which the button was up
    *  presses it (rising edge). */
-  pressUseItem(racer: number, button?: "primary" | "secondary"): void;
+  pressUseItem(racer: number, button?: "primary" | "secondary" | "front"): void;
   /** Autopilot override for one racer (any control); off returns it to its own control. */
   setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh?: number): void;
   /** teleport() for any car (racer or dummy); racers resync their checkpoint state unless keepRaceState. */

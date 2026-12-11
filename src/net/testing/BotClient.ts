@@ -42,6 +42,7 @@ const rawOf = (i: Partial<InputState>): Raw => ({
   drift: i.drift ? 1 : 0,
   useItem: i.useItem ? 1 : 0,
   useSecondary: i.useSecondary ? 1 : 0,
+  useFront: i.useFront ? 1 : 0,
   lookBack: i.lookBack ? 1 : 0,
   reset: i.reset ? 1 : 0,
 });
@@ -468,6 +469,7 @@ export class BotClient {
             drift: !!input["drift"],
             useItem: !!input["useItem"],
             useSecondary: !!input["useSecondary"],
+            useFront: !!input["useFront"],
             lookBack: !!input["lookBack"],
             reset: !!input["reset"],
           },
@@ -524,6 +526,7 @@ export class BotClient {
         drift: input.drift ? 1 : 0,
         useItem: 0,
         useSecondary: 0,
+        useFront: 0,
         lookBack: 0,
         reset: 0,
       };

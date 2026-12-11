@@ -90,6 +90,7 @@ const NEUTRAL: Readonly<InputState> = Object.freeze({
   drift: false,
   useItem: false,
   useSecondary: false,
+  useFront: false,
   lookBack: false,
   reset: false,
 });
@@ -107,6 +108,7 @@ export function nearInput(applied: Readonly<NetApplied> | undefined, out: InputS
   out.drift = i.drift;
   out.useItem = i.useItem;
   out.useSecondary = i.useSecondary;
+  out.useFront = i.useFront;
   out.lookBack = i.lookBack;
   out.reset = false;
   return out;

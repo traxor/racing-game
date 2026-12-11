@@ -64,7 +64,7 @@ export type StepAction =
   | { do: "impact"; car: number; angle: number; hp: number }
   | { do: "item"; car: number; item: ItemId | null }
   /** Presses Primary fire (default) or Secondary fire for one tick (a rising edge). */
-  | { do: "useItem"; car: number; button?: "primary" | "secondary" }
+  | { do: "useItem"; car: number; button?: "primary" | "secondary" | "front" }
   /** Holds this input for `seconds`, overriding the racer's driver; then the driver resumes. */
   | { do: "input"; car: number; input: Partial<InputState>; seconds: number }
   | { do: "autopilot"; car: number; on: boolean; speedKmh?: number }
@@ -396,8 +396,8 @@ export function validateScenario(json: unknown): ScenarioDef {
           err(`steps.${i}: item { car, item: ${ITEM_IDS.map((x) => `"${x}"`).join(" | ")} | null }`);
         break;
       case "useItem":
-        if (!carOk || (s.button !== undefined && s.button !== "primary" && s.button !== "secondary"))
-          err(`steps.${i}: useItem { car, button?: "primary" | "secondary" }`);
+        if (!carOk || (s.button !== undefined && s.button !== "primary" && s.button !== "secondary" && s.button !== "front"))
+          err(`steps.${i}: useItem { car, button?: "primary" | "secondary" | "front" }`);
         break;
       case "input":
         if (!carOk || !isObj(s.input) || !isNum(s.seconds) || s.seconds <= 0)

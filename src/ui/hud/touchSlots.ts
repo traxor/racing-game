@@ -4,6 +4,7 @@ import type { SlotName, SlotView } from "../../input/TouchControls";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import type { RacePhase } from "../../types";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
+import { itemMeta } from "../../weapons/loadout";
 import { itemIconUrl, mountIconUrl } from "./iconCache";
 import { ITEM_NAMES, slotNum, slotView } from "./slotView";
 import type { SlotViewCtx, SlotViewData } from "./slotView";
@@ -25,7 +26,7 @@ const FLASH_MS = 150;
 
 /** The FRONT mount's chip text on the ROOF button (passive ram plate etc.). */
 export function frontChip(front: MountedItem | null): string | null {
-  if (front === null) return null;
+  if (front === null || itemMeta(front.id).button === "front") return null; // a button-driven front item has its own FRONT button
   return front.id === "ramplate" ? "RAM" : ITEM_NAMES[front.id];
 }
 
@@ -33,7 +34,7 @@ export function frontChip(front: MountedItem | null): string | null {
 export function touchSlotView(
   data: SlotViewData,
   chip: string | null,
-  mount: "roof" | "rear",
+  mount: "roof" | "rear" | "front",
   flash: boolean,
 ): SlotView {
   const empty = data.itemId === null;
@@ -46,6 +47,8 @@ export function touchSlotView(
     dim: data.dim || empty,
     flash,
     chip: mount === "roof" ? chip : null,
+    // the FRONT button shows only while the front mount holds an item driven by it (the passive ram plate is a ROOF chip)
+    hidden: mount === "front" && (data.itemId === null || itemMeta(data.itemId).button !== "front"),
   };
 }
 
@@ -61,6 +64,7 @@ interface Last {
 
 export class TouchSlotFeeder {
   private readonly last: Last[] = [
+    { id: "\0", num: NaN, heat: -1, locked: false, inactive: false, frontId: "\0", flashOn: false },
     { id: "\0", num: NaN, heat: -1, locked: false, inactive: false, frontId: "\0", flashOn: false },
     { id: "\0", num: NaN, heat: -1, locked: false, inactive: false, frontId: "\0", flashOn: false },
   ];
@@ -84,9 +88,9 @@ export class TouchSlotFeeder {
     const inactive = s.wrecked || s.phase !== "racing";
     const front = s.loadout.front;
     const frontId = front === null ? null : front.id;
-    for (let k = 0; k < 2; k++) {
-      const mount = k === 0 ? "roof" : "rear";
-      const m = k === 0 ? s.loadout.roof : s.loadout.rear;
+    for (let k = 0; k < 3; k++) {
+      const mount = k === 0 ? "roof" : k === 1 ? "rear" : "front";
+      const m = k === 0 ? s.loadout.roof : k === 1 ? s.loadout.rear : front;
       const id = m === null ? null : m.id;
       const num = slotNum(m);
       const gun = m !== null && m.id === "gatling";

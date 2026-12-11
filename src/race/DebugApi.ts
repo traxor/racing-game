@@ -69,7 +69,7 @@ export interface DebugHost {
   setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh: number): void;
   pushInput(racer: number, tick: number, input: Partial<InputState>): void;
   setRacerInput(racer: number, input: Partial<InputState> | null): void;
-  pressUseItem(racer: number, button: "primary" | "secondary"): void;
+  pressUseItem(racer: number, button: "primary" | "secondary" | "front"): void;
   setRealtime(on: boolean): void;
   /** Car index: racers first, then dummies. */
   teleportCar(car: number, spot: Spot, speedMs: number, keepRaceState: boolean): void;

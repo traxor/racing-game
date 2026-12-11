@@ -51,6 +51,7 @@ export class Input {
     let drift = key("drift");
     let useItem = key("primary");
     let useSecondary = key("secondary");
+    let useFront = key("front");
     let lookBack = key("lookBack");
     let reset = key("reset");
 
@@ -72,6 +73,7 @@ export class Input {
         drift = drift || held("drift");
         useItem = useItem || held("primary");
         useSecondary = useSecondary || held("secondary");
+        useFront = useFront || held("front");
         lookBack = lookBack || held("lookBack");
         reset = reset || held("reset");
       }
@@ -85,6 +87,7 @@ export class Input {
       drift = drift || !!touch.drift;
       useItem = useItem || !!touch.useItem;
       useSecondary = useSecondary || !!touch.useSecondary;
+      useFront = useFront || !!touch.useFront;
       lookBack = lookBack || !!touch.lookBack;
       reset = reset || !!touch.reset;
     }
@@ -95,6 +98,7 @@ export class Input {
       drift,
       useItem,
       useSecondary,
+      useFront,
       lookBack,
       reset,
     };

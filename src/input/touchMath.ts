@@ -189,6 +189,7 @@ export type TouchControl =
   | "drift"
   | "roof"
   | "rear"
+  | "front"
   | "lookBack"
   | "reset"
   | "resetBtn"
@@ -200,7 +201,7 @@ export type TouchControl =
 export type TouchTarget = TouchControl | null;
 
 /** Controls of the right cluster a held thumb can slide between (the BRAKE pedal and the buttons). */
-const SLIDE_GROUP: ReadonlySet<TouchControl> = new Set<TouchControl>(["pedal", "drift", "rear", "roof"]);
+const SLIDE_GROUP: ReadonlySet<TouchControl> = new Set<TouchControl>(["pedal", "drift", "rear", "roof", "front"]);
 
 export type PointerAssignment = ReadonlyMap<number, TouchControl>;
 

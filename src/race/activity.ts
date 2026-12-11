@@ -31,6 +31,7 @@ export function isNeutral(input: Readonly<InputState>, rule: NeutralRule): boole
     !input.drift &&
     !input.useItem &&
     !input.useSecondary &&
+    !input.useFront &&
     !input.lookBack &&
     !input.reset
   );

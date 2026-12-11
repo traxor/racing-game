@@ -58,9 +58,10 @@ function parseInputEntry(v: unknown): NetInput | null {
   const drift = flag(e.drift);
   const useItem = flag(e.useItem);
   const useSecondary = flag(e.useSecondary);
+  const useFront = flag(e.useFront);
   const lookBack = flag(e.lookBack);
   const reset = flag(e.reset);
-  if (drift === null || useItem === null || useSecondary === null || lookBack === null || reset === null) return null;
+  if (drift === null || useItem === null || useSecondary === null || useFront === null || lookBack === null || reset === null) return null;
   return {
     tick: e.tick,
     steer: clamp(e.steer, -1, 1),
@@ -69,6 +70,7 @@ function parseInputEntry(v: unknown): NetInput | null {
     drift,
     useItem,
     useSecondary,
+    useFront,
     lookBack,
     reset,
   };
@@ -155,7 +157,7 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
         if (!numIn(i[k], lo, hi)) return null;
         out[k] = i[k] as number;
       }
-      for (const k of ["drift", "useItem", "useSecondary", "lookBack", "reset"] as const) {
+      for (const k of ["drift", "useItem", "useSecondary", "useFront", "lookBack", "reset"] as const) {
         if (i[k] === undefined) continue;
         if (typeof i[k] !== "boolean") return null;
         out[k] = i[k] as boolean;

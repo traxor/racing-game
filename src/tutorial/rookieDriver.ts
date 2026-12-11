@@ -76,6 +76,7 @@ export class RookieDriver {
     const n = trail.length;
     out.useItem = false;
     out.useSecondary = false;
+    out.useFront = false;
     out.lookBack = false;
     out.reset = false;
     out.drift = false;

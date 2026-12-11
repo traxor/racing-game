@@ -164,6 +164,8 @@ export class Combat {
   private press = 0; // ticks of the button still to hold
   private pressBack = false; // the press in progress is aimed backward (Look back held)
   private flarePress = 0; // ticks of the Secondary button still to hold
+  /** Ticks of the Front fire button still to hold (a front item's fire logic sets it; none uses it yet). */
+  frontPress = 0;
   private flareCool = 0;
   private deploySeen = 0; // ticks a chaser (or the unload condition) has held for the deployable in the rear slot
   private deployHeld = 0; // ticks a deployable has sat in the rear slot
@@ -252,6 +254,7 @@ export class Combat {
     this.press = 0;
     this.pressBack = false;
     this.flarePress = 0;
+    this.frontPress = 0;
     this.boostPress = false;
     this.boostRush = Math.round(TUNING.ai.combat.boostRushS / TUNING.sim.fixedDt); // burn right after a respawn / recovery
     this.flareCool = 0;
@@ -297,6 +300,11 @@ export class Combat {
     return this.flarePress > 0 || this.boostPress;
   }
 
+  /** Whether the Front fire button is down this tick. */
+  get pressingFront(): boolean {
+    return this.frontPress > 0;
+  }
+
   /** The offset (m from the line) the bot would like for an item, 0 = none. The Tactics apply it when nothing else is on. */
   get itemOffset(): number {
     // a ramp's centre line, and the way back from it (the Tactics keep it inside the road)
@@ -317,6 +325,7 @@ export class Combat {
     this.press = 0;
     this.pressBack = false;
     this.flarePress = 0;
+    this.frontPress = 0;
     this.boostPress = false;
     this.flareSeen = 0;
     this.deploySeen = 0;
@@ -552,6 +561,7 @@ export class Combat {
   /** Flares (Secondary fire): a homing projectile aimed at the bot inside the flare range for the reaction time. */
   private flares(car: Car, traffic: Traffic): void {
     if (this.flarePress > 0) this.flarePress--;
+    if (this.frontPress > 0) this.frontPress--;
     if (this.flareCool > 0) this.flareCool--;
     const rear = car.loadout.rear;
     if (rear === null || rear.id !== "flares" || rear.charges <= 0) {

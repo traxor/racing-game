@@ -310,6 +310,7 @@ interface RacerSlot {
   /** Held state of Primary / Secondary fire on the previous tick (edge detection). */
   prevUse: boolean;
   prevSecondary: boolean;
+  prevFront: boolean;
   prevReset: boolean;
   /** Debug: drive this racer with the autopilot at this speed (km/h) whatever its control; null = off. */
   autopilotOverride: number | null;
@@ -318,6 +319,7 @@ interface RacerSlot {
   /** Debug: press Primary / Secondary fire for one tick (a rising edge); cleared once applied. */
   pulseUse: boolean;
   pulseSecondary: boolean;
+  pulseFront: boolean;
   /** Left the race (disconnected): neutral input, not waited for at the finish, ranked DNF. */
   retired: boolean;
   /** control "ai" only: this racer's bot brain. */
@@ -478,7 +480,7 @@ export class RaceSession implements GameContext {
   private readonly tutorialOpt: boolean;
   private frozen = false;
   /** Buttons of the gate press that ended the last freeze, ORed into the local racer's next tick once. */
-  private gateLatch: { useItem: boolean; useSecondary: boolean; reset: boolean } | null = null;
+  private gateLatch: { useItem: boolean; useSecondary: boolean; useFront: boolean; reset: boolean } | null = null;
   private freezeLevel = 0;
   /** A homing missile was aimed at the player when this tick's items stage began (so a flare press can tell it was a decoy). */
   private tutThreat = false;
@@ -714,11 +716,13 @@ export class RaceSession implements GameContext {
       queue: new InputQueue(),
       prevUse: false,
       prevSecondary: false,
+      prevFront: false,
       prevReset: false,
       autopilotOverride: null,
       inputOverride: null,
       pulseUse: false,
       pulseSecondary: false,
+      pulseFront: false,
       retired: false,
       fresh: false,
       drove: false,
@@ -2192,6 +2196,7 @@ export class RaceSession implements GameContext {
         ...r,
         useItem: r.useItem || l.useItem,
         useSecondary: r.useSecondary || l.useSecondary,
+        useFront: r.useFront || l.useFront,
         reset: r.reset || l.reset,
       };
       this.gateLatch = null;
@@ -2272,13 +2277,14 @@ export class RaceSession implements GameContext {
     const ctl = this.controls[i]!;
     const car = this.racers[i]!;
     if (phase === "racing" && !car.wrecked) {
-      const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary };
+      const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary, front: ctl.prevFront };
       routeItemInput(this, car, edges, raw, dt);
       tickItems(this, car, dt);
       if (raw.reset && !ctl.prevReset) this.resetToTrack(car);
     }
     ctl.prevUse = raw.useItem;
     ctl.prevSecondary = raw.useSecondary;
+    ctl.prevFront = raw.useFront;
     ctl.prevReset = raw.reset;
     return phase === "countdown" ? COUNTDOWN_HOLD_INPUT : raw;
   }
@@ -2372,11 +2378,12 @@ export class RaceSession implements GameContext {
 
   /** Sets racer `i`'s button edge memory (the item and reset buttons of the previous tick) from the input it last ran
    *  with: what a rewind to a state needs before replaying (the memory is the previous tick's input, not CarState). */
-  setPreviousInput(i: number, input: Readonly<Pick<InputState, "useItem" | "useSecondary" | "reset">>): void {
+  setPreviousInput(i: number, input: Readonly<Pick<InputState, "useItem" | "useSecondary" | "useFront" | "reset">>): void {
     const ctl = this.controls[i];
     if (!ctl) return;
     ctl.prevUse = input.useItem;
     ctl.prevSecondary = input.useSecondary;
+    ctl.prevFront = input.useFront;
     ctl.prevReset = input.reset;
   }
 
@@ -2563,6 +2570,7 @@ export class RaceSession implements GameContext {
     held.drift = raw.drift;
     held.useItem = raw.useItem;
     held.useSecondary = raw.useSecondary;
+    held.useFront = raw.useFront;
     held.lookBack = raw.lookBack;
     held.reset = raw.reset;
     if (ctl.inputOverride) {
@@ -2577,6 +2585,10 @@ export class RaceSession implements GameContext {
     if (ctl.pulseSecondary) {
       held.useSecondary = !ctl.prevSecondary;
       if (held.useSecondary) ctl.pulseSecondary = false;
+    }
+    if (ctl.pulseFront) {
+      held.useFront = !ctl.prevFront;
+      if (held.useFront) ctl.pulseFront = false;
     }
     return held;
   }
@@ -5099,7 +5111,9 @@ export class RaceSession implements GameContext {
       rookieFire: (id) => {
         this.grantItem(rookie, id);
         const ctl = this.controls[TUTORIAL_ROOKIE]!;
-        if (itemMeta(id).button === "secondary") ctl.pulseSecondary = true;
+        const b = itemMeta(id).button;
+        if (b === "secondary") ctl.pulseSecondary = true;
+        else if (b === "front") ctl.pulseFront = true;
         else ctl.pulseUse = true;
       },
     };
@@ -5117,8 +5131,8 @@ export class RaceSession implements GameContext {
     const tut = this.tut!;
     const sample = this.sampleFrozenInput();
     tut.frozenInput(sample, dt);
-    if (tut.currentPhase !== "frozen" && (sample.useItem || sample.useSecondary || sample.reset))
-      this.gateLatch = { useItem: sample.useItem, useSecondary: sample.useSecondary, reset: sample.reset };
+    if (tut.currentPhase !== "frozen" && (sample.useItem || sample.useSecondary || sample.useFront || sample.reset))
+      this.gateLatch = { useItem: sample.useItem, useSecondary: sample.useSecondary, useFront: sample.useFront, reset: sample.reset };
   }
 
   /** Public freeze switch (no sim ticks; independent of `setPaused`). The tutorial drives it itself. */
@@ -5285,11 +5299,13 @@ export class RaceSession implements GameContext {
       ctl.queue.clear();
       ctl.prevUse = false;
       ctl.prevSecondary = false;
+      ctl.prevFront = false;
       ctl.prevReset = false;
       ctl.autopilotOverride = null;
       ctl.inputOverride = null;
       ctl.pulseUse = false;
       ctl.pulseSecondary = false;
+      ctl.pulseFront = false;
       ctl.retired = false;
       ctl.fresh = false;
       ctl.drove = false;
@@ -5381,6 +5397,7 @@ export class RaceSession implements GameContext {
       },
       pressUseItem: (racer, button) => {
         if (button === "secondary") s.controls[racer]!.pulseSecondary = true;
+        else if (button === "front") s.controls[racer]!.pulseFront = true;
         else s.controls[racer]!.pulseUse = true;
       },
       setRealtime: (on) => {

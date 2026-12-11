@@ -52,6 +52,7 @@ export const CONTROLS: readonly ControlRow[] = [
   { action: "Drift", keyboard: keys("drift"), gamepad: pads("drift") },
   { action: "Primary fire (roof weapon)", keyboard: keys("primary"), gamepad: pads("primary") },
   { action: "Secondary fire (rear item)", keyboard: keys("secondary"), gamepad: pads("secondary") },
+  { action: "Front fire (front item)", keyboard: keys("front"), gamepad: pads("front") },
   {
     action: "Look back (rear camera, aim backward)",
     keyboard: `${keys("lookBack")} (hold)`,

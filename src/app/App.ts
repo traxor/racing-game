@@ -121,6 +121,7 @@ const NEUTRAL: InputState = {
   drift: false,
   useItem: false,
   useSecondary: false,
+  useFront: false,
   lookBack: false,
   reset: false,
 };
@@ -1270,6 +1271,7 @@ export class App {
         ...this._session.viewAutopilotInput(),
         useItem: keys.useItem,
         useSecondary: keys.useSecondary,
+        useFront: keys.useFront,
         lookBack: keys.lookBack,
         reset: keys.reset,
       };

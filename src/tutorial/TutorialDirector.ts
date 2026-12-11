@@ -531,6 +531,7 @@ export class TutorialDirector implements TutorialControl {
       out.drift = false;
       out.useItem = false;
       out.useSecondary = false;
+      out.useFront = false;
       out.lookBack = false;
       out.reset = false;
       return;

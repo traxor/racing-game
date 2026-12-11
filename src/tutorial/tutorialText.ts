@@ -75,6 +75,8 @@ export function touchControlFor(action: Action, touch: TextTouch): string {
       return "roof";
     case "secondary":
       return "rear";
+    case "front":
+      return "front";
     case "lookBack":
       return "lookBack";
     case "reset":

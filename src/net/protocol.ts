@@ -13,7 +13,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 9; // 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
+export const PROTOCOL_VERSION = 10; // 10: front fire button (input bit), tethers, chain wrap, smoke (v23); 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -48,6 +48,8 @@ export interface NetInput {
   useItem: 0 | 1;
   /** Secondary fire (rear item). */
   useSecondary: 0 | 1;
+  /** Front fire (the front item). */
+  useFront: 0 | 1;
   /** Look back (rear camera, backward aim). */
   lookBack: 0 | 1;
   reset: 0 | 1;
@@ -174,7 +176,7 @@ export interface NetCar {
 /**
  * A car's applied input, compact (protocol v9, `NetCar.in`): `[steer, throttle, brake, bits]` with steer in -100..100,
  * throttle and brake in 0..100 (hundredths) and bits 1 = drift, 2 = look back / aim back, 4 = primary fire,
- * 8 = secondary fire, 16 = reset. The near-car forward simulation (WP3) repeats it; nothing authoritative reads it.
+ * 8 = secondary fire, 16 = reset, 32 = front fire. The near-car forward simulation (WP3) repeats it; nothing authoritative reads it.
  */
 export type NetApplied = [number, number, number, number];
 
@@ -183,6 +185,7 @@ export const APPLIED_LOOKBACK = 2;
 export const APPLIED_USE = 4;
 export const APPLIED_SECONDARY = 8;
 export const APPLIED_RESET = 16;
+export const APPLIED_FRONT = 32;
 
 export function encodeApplied(i: Readonly<InputState>): NetApplied {
   return [
@@ -193,7 +196,8 @@ export function encodeApplied(i: Readonly<InputState>): NetApplied {
       (i.lookBack ? APPLIED_LOOKBACK : 0) |
       (i.useItem ? APPLIED_USE : 0) |
       (i.useSecondary ? APPLIED_SECONDARY : 0) |
-      (i.reset ? APPLIED_RESET : 0),
+      (i.reset ? APPLIED_RESET : 0) |
+      (i.useFront ? APPLIED_FRONT : 0),
   ];
 }
 
@@ -207,6 +211,7 @@ export function decodeApplied(a: Readonly<NetApplied>): InputState {
     lookBack: (bits & APPLIED_LOOKBACK) !== 0,
     useItem: (bits & APPLIED_USE) !== 0,
     useSecondary: (bits & APPLIED_SECONDARY) !== 0,
+    useFront: (bits & APPLIED_FRONT) !== 0,
     reset: (bits & APPLIED_RESET) !== 0,
   };
 }
@@ -563,6 +568,7 @@ export function toNetInput(tick: number, i: InputState): NetInput {
     drift: i.drift ? 1 : 0,
     useItem: i.useItem ? 1 : 0,
     useSecondary: i.useSecondary ? 1 : 0,
+    useFront: i.useFront ? 1 : 0,
     lookBack: i.lookBack ? 1 : 0,
     reset: i.reset ? 1 : 0,
   };
@@ -576,6 +582,7 @@ export function fromNetInput(n: NetInput): InputState {
     drift: n.drift === 1,
     useItem: n.useItem === 1,
     useSecondary: n.useSecondary === 1,
+    useFront: n.useFront === 1,
     lookBack: n.lookBack === 1,
     reset: n.reset === 1,
   };
