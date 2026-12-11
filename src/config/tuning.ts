@@ -618,6 +618,8 @@ export const TUNING = {
       // Smoke (v23; tap Secondary = a burst cloud, hold = a trail): charges = fuel in 0.1 s units like the Boost: a pickup is
       // 2 bursts (burstFuel each) or 3 s of trail, at most 4.5 s (weapons/smokeItem.ts)
       smoke: { slot: "rear", button: "secondary", charges: 30, maxCharges: 45 }, // HUD name SMOKE
+      // Chain shot (v23; roof, Primary): two weights on a chain, fired along the nose (backward with Look back), 2 shots (weapons/ChainShot.ts)
+      chainshot: { slot: "roof", button: "primary", charges: 2, maxCharges: 2 }, // HUD name CHAIN SHOT
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -644,6 +646,8 @@ export const TUNING = {
       // Utility (neither attack nor defence): the catch-up item, a little more often for the back of the pack
       boost: [0.6, 1.0],
       // Smoke (defensive, v23): for the leader, who has the chasers behind it (its weight is part of the defensive share)
+      // Chain shot (offensive, v23): a pack weapon, so a little more for the back of the pack
+      chainshot: [0.7, 1.1],
       smoke: [0.6, 0.2], // keeps the bands: leader <= 58% defensive, last >= 57% offensive (unit check)
     },
     // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
@@ -720,6 +724,54 @@ export const TUNING = {
       flyHeight: 0.8, // m above the ground it holds (terrain following, no steering)
       cooldown: 0.25, // s between two shots
       fxScale: 0.35, // explosion and trail size relative to the Seeker
+    },
+    // Chain shot (v23, weapons/chainshot.ts + weapons/ChainWeights.ts): two iron weights on a chain spin flat across the flight path
+    // (`spanM` between them) and fly unguided along the nose. The span is swept against every car's box each tick: one car in it
+    // is WRAPPED (steering locked near centre, lateral grip down, rear wheels damaged, a drifting car spins out); two cars in it
+    // are both lightly wrapped and TETHERED together (race/Tethers.ts kind "chain"). Scenery or the end of the range drops the
+    // chain on the road, where it wraps the first car that drives over it. Wrap state is CarHealth.wrap* (in CarState.hp).
+    chainshot: {
+      speed: 70, // m/s
+      rangeM: 80, // m of flight before it drops
+      spanM: 3.5, // m between the two weights
+      heightWindowM: 1.15, // m: a car whose centre is this far above / below the chain's height is missed (bridges)
+      gravity: 1.6, // m/s^2: a little drop over the flight
+      clearanceM: 0.45, // m above the ground the chain keeps skimming at (a hill does not eat it)
+      spawnAhead: 2.8,
+      spawnUp: 0.55,
+      armTime: 0.03, // s before it can hit scenery / terrain
+      spinRate: 22, // rad/s of the visual spin (flat, about the vertical)
+      cooldown: 0.6, // s between the two shots
+      hp: 10, // direct wrap
+      // Wrap of a car caught alone: steer is clamped to +-steerMax (input scale -1..1) and the lateral grip multiplied by gripMul
+      // for durationS; partHp is spread over the two rear wheels (CarHealth.wrapParts); a car that was powersliding spins out
+      // (spin: N*m*s about the vertical, in the drift's direction).
+      wrap: { durationS: 1.5, steerMax: 0.15, gripMul: 0.6, partHp: 30, partGain: 1, spin: 8000 },
+      // Two cars inside the span: both are wrapped lightly and tied together.
+      pair: {
+        hp: 4,
+        wrap: { durationS: 0.8, steerMax: 0.5, gripMul: 0.8, partHp: 10, partGain: 1, spin: 0 },
+        restMinM: 4, // the tether's rest length is the cars' distance clamped to this range
+        restMaxM: 6,
+        ttlS: 3,
+        stiffnessNpm: 14000,
+        dampingNs: 1800,
+        maxForceN: 16000,
+        breakN: 40000,
+        breakSlipDeg: 35,
+        attachSideM: 0.9, // m: the hook sits on the flank facing the other car
+        attachHeightM: 0.35,
+      },
+      // The chain lying on the road (scenery hit or the end of the range): wraps the first car over it, lightly, then it is gone.
+      lying: {
+        ttlS: 4,
+        radiusM: 1.9, // m: a car centre this close (flat) wraps
+        heightWindowM: 1.3,
+        hp: 2,
+        wrap: { durationS: 0.6, steerMax: 0.4, gripMul: 0.75, partHp: 6, partGain: 1, spin: 0 },
+        ownerGraceS: 1, // s: the shooter's own car drives over it freely at first
+        cap: 8, // lying chains in the world at once (the oldest is removed first)
+      },
     },
     // Tail-gunner: the Seeker's flight, always launched backward at the rear lock.
     tailgunner: {
@@ -1103,6 +1155,14 @@ export const TUNING = {
       boostCapFrac: 0.97, // the Boost is let go at this share of the class's boost speed cap
       boostRushS: 3, // s after a respawn / recovery the Boost burns whatever the road ahead
       flareCooldownS: 1, // s between two flare presses
+      // --- chain shot (roof item, Primary: weapons/chainshot.ts, docs/AI.md "Chain shot")
+      chainMinM: 15, // m: a car closer than this is not worth the shot ...
+      chainMaxM: 70, // ... and the chain flies 80 m: only cars up to this far are shot at
+      chainSoloLatM: 1.2, // m: a lone car is shot at only when its centre is this close to the nose line (the chain is unguided)
+      chainPairLatM: 2.2, // m: each of two cars side by side is inside the span (half 1.75 m + a car's half width, with a margin)
+      chainPairAlongM: 8, // m: two cars this close along the road count as side by side
+      chainSoloWaitS: 0.5, // s a lone car must stay on the nose line, on top of the reaction time (a pair is shot at the reaction time)
+      chainDodgeMul: 2.2, // the dodge weave (dodgeWeaveM) is this much bigger against an incoming chain: the span is 3.5 m wide
       gatlingStartDelayS: [0.5, 0.15], // s a target must stay in the cone before the bot holds Primary, at aggression 0 and 1 (easy starts late)
       gatlingKeepS: [0.2, 1], // s the bot keeps holding after the target left the cone, at aggression 0 and 1 (easy stops early)
       gatlingRangeM: [45, 85], // m: the bot opens fire at a car this close, at aggression 0 and 1 (the gun reaches 90)

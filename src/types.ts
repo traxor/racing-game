@@ -99,6 +99,7 @@ export const ITEM_IDS = [
   "mine",
   "boost",
   "smoke",
+  "chainshot",
 ] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
@@ -144,6 +145,8 @@ export interface GameContext {
   readonly concealment: Concealment;
   /** `owner` dropped smoke behind it (sim event, from the Smoke item): a burst (tap) or a trail puff (`puff`). Spawns the volume in `concealment`. */
   dropSmoke(owner: Car, puff: boolean): void;
+  /** A Chain shot wrapped `car` at `at` (sim event, weapons/chainshot.ts): sparks and the clank. No-op headless. ONLINE (later): a `chainWrap` NetEvent. */
+  chainWrapAt(car: Car, at: Vector3): void;
   /** `owner` drops a rear deployable behind it (sim event): oil, spikes and mine are ground hazards, the barrier a physics block. */
   deploy(owner: Car, kind: DeployKind): void;
   /** True only while a client predicts its own car (RaceSession.stepPredicted): item presses run their car-local part

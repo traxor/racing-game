@@ -22,6 +22,7 @@ export const ITEM_NAMES: Record<ItemId, string> = {
   mine: "MINE",
   boost: "BOOST",
   smoke: "SMOKE",
+  chainshot: "CHAIN SHOT",
 };
 
 /** Border / accent colour of each item. */
@@ -40,6 +41,7 @@ export const ITEM_COLOR: Record<ItemId, string> = {
   mine: "#ff4a3a",
   boost: "#4ad8ff",
   smoke: "#b7bcc4",
+  chainshot: "#9aa4b4",
 };
 
 /** Border colour of the roof slot / the mini slots with nothing mounted. */

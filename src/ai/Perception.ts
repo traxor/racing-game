@@ -85,6 +85,8 @@ export class WorldView {
   readonly mTarget = new Int32Array(WORLD_MISSILES);
   /** Index (in `cars`) of the car that fired it. */
   readonly mOwner = new Int32Array(WORLD_MISSILES);
+  /** How much bigger than the standard weave the dodge against this projectile is (1 = a missile; a Chain shot's span is wide). */
+  readonly mWeave = new Float32Array(WORLD_MISSILES);
   /** Line-of-sight query (scenery and terrain between two cars), injected by the session: the gatling's own test. null = always clear. */
   los: ((a: Car, b: Car) => boolean) | null = null;
   /** The smoke clouds (weapons/concealment.ts): what the bots' locks and their view of other cars read. null = none. */
@@ -178,7 +180,7 @@ export class WorldView {
     this.hazardCache.clear();
   }
 
-  addMissile(x: number, z: number, dx: number, dz: number, target: number, owner: number): void {
+  addMissile(x: number, z: number, dx: number, dz: number, target: number, owner: number, weaveMul = 1): void {
     const k = this.missileCount;
     if (k >= WORLD_MISSILES) return;
     const l = Math.hypot(dx, dz) || 1;
@@ -188,6 +190,7 @@ export class WorldView {
     this.mdz[k] = dz / l;
     this.mTarget[k] = target;
     this.mOwner[k] = owner;
+    this.mWeave[k] = weaveMul;
     this.missileCount = k + 1;
   }
 }

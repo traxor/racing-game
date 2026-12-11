@@ -321,8 +321,8 @@ const scenarios: Record<string, Scenario> = {
     const target = d.snapshot().dummies[0];
     // 70 m behind the dummy and 5 m to its left, so the missile has to steer to hit.
     d.teleport(target.pos[0] - 5, target.pos[2] - 70, 0, 20);
-    d.giveItem("missile");
     d.advance(0.1);
+    d.giveItem("missile"); // (given at the press: a box passed meanwhile rolls from a table that changes with the roster)
     d.setInput({ useItem: true });
     const fired = d.advance(0.1);
     r.equal("weapons after firing", fired.weapons, 1);
@@ -1899,8 +1899,8 @@ const damageScenarios: Record<string, Scenario> = {
     d.advance(0.5);
     const target = d.snapshot().dummies[0]!;
     d.teleport(target.pos[0] - 5, target.pos[2] - 70, 0, 20);
-    d.giveItem("missile");
     d.advance(0.1);
+    d.giveItem("missile"); // (given at the press: a box passed meanwhile rolls from a table that changes with the roster)
     d.setInput({ useItem: true });
     d.advance(0.1);
     d.setInput({ brake: 1 });

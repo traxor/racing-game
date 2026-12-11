@@ -22,6 +22,7 @@ import { runTetherScenarios } from "./tetherScenarios";
 import { runTutorialScenarios } from "./tutorialScenarios";
 import { runWeaponScenarios } from "./weaponScenarios";
 import { runSmokeScenarios } from "./smokeScenarios";
+import { runChainshotScenarios } from "./chainshotScenarios";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
 import type { ScenarioResult } from "./scenarios";
 import { runOfflineScenario } from "../sandbox/OfflineTarget";
@@ -81,6 +82,8 @@ export async function runHeadless(opts: {
   results.push(...(await runWeaponScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Smoke: the concealment volumes and the Smoke item ("smoke:").
   results.push(...(await runSmokeScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
+  // Chain shot: wraps, pairs, shields, the bots ("chainshot:").
+  results.push(...(await runChainshotScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Tethers: cables between cars and anchors, tow / break / swing ("tether:").
   results.push(...(await runTetherScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Repair kits: a damaged car drives through the oval's kit ("repair:").

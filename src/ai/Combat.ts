@@ -15,6 +15,10 @@
 //     one shot per cooldown; Tail-gunner at the rear lock within tailRangeM; Hornet at >= 2 locked cars at once, or one
 //     after the patience; a Seeker with no lock ahead goes backward (Look back held while the button is down) at a car
 //     that has stayed close behind. Parked dummies and wrecks are never shot at.
+//   * Chain shot (v23, roof item, Primary; weapons/chainshot.ts): fired at a car (not a dummy or a wreck, in line of sight) 15..70 m
+//     ahead roughly on the nose line; the payoff is TWO cars side by side inside the span, which is shot at the reaction time,
+//     a lone car only after chainSoloWaitS more on the nose line (and a tighter line). A chain in flight that would hit the bot
+//     is dodged like a missile (hard and expert), with a bigger weave.
 //   * Gatling (hold Primary): the bot looks for what the turret would pick (weapons/locks gatlingTarget, with the session's
 //     line-of-sight query) inside a difficulty-scaled range; once a target has stayed in the cone for a difficulty-scaled
 //     delay it holds the button, keeps holding for a difficulty-scaled time after the target left (easy stops early) and
@@ -415,6 +419,9 @@ export class Combat {
       case "gatling":
         this.fireGatling(car, traffic);
         return;
+      case "chainshot":
+        this.fireChain(car, traffic);
+        return;
       default:
         this.fireSeeker(car, mem, traffic, C);
     }
@@ -498,6 +505,75 @@ export class Combat {
     this.cooldownTicks = Math.ceil(TUNING.weapons.darts.cooldown / TUNING.sim.fixedDt);
     this.press1("darts", t, traffic);
     this.lockTicks = this.delay; // the next shot needs no new reaction while the car stays on the nose
+  }
+
+  private readonly chainCand: Car[] = [];
+
+  /**
+   * Chain shot: looks for cars in the corridor ahead (15..70 m, inside the span's reach of the nose line, in line of sight, same
+   * level). Two side by side (within chainPairAlongM of each other along the road, both inside chainPairLatM) are the payoff and
+   * are shot at the reaction time; a lone car on the nose line (chainSoloLatM) after chainSoloWaitS more. One shot per cooldown.
+   */
+  private fireChain(car: Car, traffic: Traffic): void {
+    const C = TUNING.ai.combat;
+    const W = TUNING.weapons.chainshot;
+    const world = traffic.world;
+    const cand = this.chainCand;
+    cand.length = 0;
+    let solo: Car | null = null;
+    let soloAhead = Infinity;
+    for (const t of world.cars) {
+      if (t === car || !Combat.shootable(t)) continue;
+      const dx = t.position.x - car.position.x;
+      const dz = t.position.z - car.position.z;
+      const ahead = dx * car.forward.x + dz * car.forward.z;
+      if (ahead < C.chainMinM || ahead > C.chainMaxM) continue;
+      // the chain flies at its own speed along the nose (it takes none of the bot's): when it would get there, and where the car will be sideways then
+      const vAlong = t.velocity.x * car.forward.x + t.velocity.z * car.forward.z;
+      const closing = W.speed - vAlong;
+      if (closing < W.speed * 0.3) continue;
+      const tHit = Math.max(0, ahead - W.spawnAhead) / closing;
+      if (tHit * W.speed > W.rangeM * 0.92) continue; // it would fall short
+      const lat =
+        dx * car.right.x + dz * car.right.z + (t.velocity.x * car.right.x + t.velocity.z * car.right.z) * tHit;
+      if (Math.abs(lat) > C.chainPairLatM) continue;
+      if (Math.abs(t.position.y - car.position.y) > TUNING.weapons.chainshot.heightWindowM) continue;
+      if (world.los !== null && !world.los(car, t)) continue;
+      cand.push(t);
+      if (Math.abs(lat) <= C.chainSoloLatM && ahead < soloAhead) {
+        solo = t;
+        soloAhead = ahead;
+      }
+    }
+    let pair: Car | null = null;
+    for (let i = 0; i < cand.length && pair === null; i++) {
+      for (let j = i + 1; j < cand.length; j++) {
+        const a = cand[i]!;
+        const b = cand[j]!;
+        const la = (a.position.x - car.position.x) * car.right.x + (a.position.z - car.position.z) * car.right.z;
+        const lb = (b.position.x - car.position.x) * car.right.x + (b.position.z - car.position.z) * car.right.z;
+        const aa = (a.position.x - car.position.x) * car.forward.x + (a.position.z - car.position.z) * car.forward.z;
+        const ab = (b.position.x - car.position.x) * car.forward.x + (b.position.z - car.position.z) * car.forward.z;
+        // side by side: close along the road, and the pair's middle is near the nose line (the span is centred on it)
+        const mid = (la + lb) * 0.5;
+        if (Math.abs(aa - ab) <= C.chainPairAlongM && Math.abs(mid) <= C.chainSoloLatM + 0.8) {
+          pair = aa <= ab ? a : b;
+          break;
+        }
+      }
+    }
+    const target = pair ?? solo;
+    if (target === null) {
+      this.lockTicks = 0;
+      return;
+    }
+    this.lockTicks++;
+    this.intent = "aim";
+    const wait = pair !== null ? this.delay : this.delay + Math.round(C.chainSoloWaitS / TUNING.sim.fixedDt);
+    if (this.lockTicks < wait || this.cooldownTicks > 0) return;
+    this.cooldownTicks = Math.ceil(TUNING.weapons.chainshot.cooldown / TUNING.sim.fixedDt);
+    this.press1("chainshot", target, traffic);
+    this.lockTicks = 0;
   }
 
   /** Gatling: hold Primary while a target stays in the turret's cone with line of sight (see the file header). */
@@ -584,7 +660,7 @@ export class Combat {
     const range = lerp2(C.flareRangeM, this.skill.aggression);
     let threat = false;
     for (let k = 0; k < world.missileCount && !threat; k++) {
-      if (world.mTarget[k] !== this.selfIndex) continue;
+      if (world.mTarget[k] !== this.selfIndex || world.mWeave[k]! > 1) continue; // (a chain is unguided: flares and smoke do nothing)
       const dx = car.position.x - world.mx[k]!;
       const dz = car.position.z - world.mz[k]!;
       if (Math.hypot(dx, dz) <= range && dx * world.mdx[k]! + dz * world.mdz[k]! > 0) threat = true;
@@ -717,7 +793,7 @@ export class Combat {
     const range = lerp2(C.flareRangeM, this.skill.aggression);
     let threat = false;
     for (let k = 0; k < world.missileCount && !threat; k++) {
-      if (world.mTarget[k] !== this.selfIndex) continue;
+      if (world.mTarget[k] !== this.selfIndex || world.mWeave[k]! > 1) continue; // (a chain is unguided: flares and smoke do nothing)
       const dx = car.position.x - world.mx[k]!;
       const dz = car.position.z - world.mz[k]!;
       if (Math.hypot(dx, dz) <= range && dx * world.mdx[k]! + dz * world.mdz[k]! > 0) threat = true;
@@ -910,7 +986,7 @@ export class Combat {
         if (d > C.dodgeRangeM || d < C.dodgeMinM) continue;
         if (dx * world.mdx[k]! + dz * world.mdz[k]! <= 0) continue;
         // sideways, toward the road's middle (the line offset says which side of the middle the bot is on)
-        this.weave = (mem.lineOffset >= 0 ? -1 : 1) * C.dodgeWeaveM;
+        this.weave = (mem.lineOffset >= 0 ? -1 : 1) * C.dodgeWeaveM * world.mWeave[k]!;
         this.counts.dodges++;
         break;
       }

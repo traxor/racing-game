@@ -975,10 +975,13 @@ export class RaceAudio {
         if (p.kind === "hornet") {
           m = { loop: INERT_LOOP, x: p.x, y: p.y, z: p.z, seen: frame }; // a swarm of six: only the launch sound
         } else {
-          const loop = this.sfx.loop("missileMotor", {
-            position: { x: p.x, y: p.y, z: p.z },
-            gain: p.kind === "dart" ? 0.7 : 1,
-          });
+          const loop =
+            p.kind === "chainshot"
+              ? this.sfx.loop("chainWhirl", { position: { x: p.x, y: p.y, z: p.z } })
+              : this.sfx.loop("missileMotor", {
+                  position: { x: p.x, y: p.y, z: p.z },
+                  gain: p.kind === "dart" ? 0.7 : 1,
+                });
           m = { loop, x: p.x, y: p.y, z: p.z, seen: frame };
         }
         this.motors.set(p.key, m);
@@ -1023,6 +1026,8 @@ export class RaceAudio {
       case "hornet":
         this.sfx.play("hornetLaunch", o);
         break;
+      case "chainshot":
+        break; // the whirl loop is its sound
       default:
         this.sfx.play("missileLaunch", o);
     }
@@ -1100,6 +1105,13 @@ export class RaceAudio {
     if (this.disposed) return;
     if (owner !== null && owner === this.view) this.sfx.play("smokeBurst", { gain: 0.9 });
     else this.sfx.play("smokeBurst", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
+  /** A Chain shot wrapped `car` (the clank at the car; flat for the view car's own wheels). */
+  chainWrap(at: Vec3Like, car: Car): void {
+    if (this.disposed) return;
+    if (car === this.view) this.sfx.play("chainClank", { gain: 1 });
+    else this.sfx.play("chainClank", { position: { x: at.x, y: at.y, z: at.z } });
   }
 
   /** A tether hooked on (spatial clank at the hook). */

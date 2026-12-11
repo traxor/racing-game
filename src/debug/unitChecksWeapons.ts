@@ -480,10 +480,10 @@ function rollChecks(r: UnitRecorder): void {
   addItem(roofFull.loadout, "darts");
   roofFull.loadout.roof!.charges = 1; // below the cap of 3: more darts can still be picked up
   const seen = new Set<string>();
-  for (let i = 0; i < 20; i++)
+  for (let i = 0; i < 60; i++)
     seen.add(
       rollItem(
-        ctxAt([roofFull], 1, () => (i + 0.5) / 20),
+        ctxAt([roofFull], 1, () => (i + 0.5) / 60),
         roofFull,
       ) ?? "null",
     );
@@ -510,6 +510,7 @@ function rollChecks(r: UnitRecorder): void {
       ["rear", "secondary", 1, 1], // mine
       ["rear", "secondary", 30, 45], // boost: fuel in 0.1 s
       ["rear", "secondary", 30, 45], // smoke (v23): fuel in 0.1 s, 2 bursts or 3 s of trail
+      ["roof", "primary", 2, 2], // chain shot (v23)
     ],
   );
   r.eq(
