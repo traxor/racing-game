@@ -864,6 +864,36 @@ export const TUNING = {
       deflectDeg: 22,
       cooldown: 0.5, // s between two bursts
     },
+    // Tethers (v23, src/weapons/tether.ts + race/Tethers.ts): shared defaults of every cable (Grapple harpoon / anchor,
+    // Chain shot pair). Items override single numbers per tether. Forces only, tension only, no Havok constraints.
+    tether: {
+      cap: 16, // live + snapping tethers in the pool (nothing is built in a race)
+      stiffnessNpm: 16000, // N/m of stretch past the rest length: the cap is reached at 1.5 m of stretch
+      dampingNs: 1500, // N*s/m on the stretching speed only (a slack or shrinking cable never pushes)
+      maxForceN: 24000, // cap of the pull on each end (~2 g on a Striker): a swing round an anchor at 70 km/h needs m v^2 / r
+      breakN: 48000, // the uncapped spring force that snaps the cable: 3 m of stretch (a target that outruns the pull, a car stopped by a wall)
+      breakSlipDeg: 35, // an end's slip angle (heading vs velocity) over this cuts the line: a drift is the counterplay
+      slipMinSpeed: 8, // m/s: below it no slip break (a car pulling away from rest is not drifting)
+      slipHoldS: 0.1, // s the slip must hold, so one noisy tick does not cut the line
+      slipGraceS: 0.35, // s after the hook before the slip rule runs (the tow starts side-on)
+      losEveryTicks: 6, // line-of-sight ray of an anchored cable every N ticks (staggered per tether)
+      losEndGapM: 0.35, // the ray stops this far short of the anchor (it sits on the obstacle's surface)
+      ttlS: 5, // default lifetime
+      snapHoldS: 0.4, // s a broken tether stays in the list for the whip effect, then the slot is free
+      attachHeightM: 0.45, // car end hook height above the root origin
+      attachFrontM: 1.9, // car end hook distance ahead of the root (the front bumper: a side pull yaws the car)
+      anchorRangeM: 30, // findAnchor: furthest obstacle surface
+      anchorMinRangeM: 3, // nearest (a post beside the door is no swing)
+      anchorConeDeg: 100, // half angle off the nose: sides and corner inside, never behind
+      anchorAngleWeightM: 12, // score = distance + weight * (angle / cone): prefers what is ahead over a slightly nearer post
+      anchorHeightM: 1.4, // anchor point height above the obstacle's base (capped by the obstacle's height * 0.6)
+      anchorMinHeightM: 0.4,
+      segments: 12, // cable segments drawn per tether
+      sagMaxM: 2.5, // deepest sag of a slack cable
+      cableRadiusM: 0.035,
+      hookSizeM: 0.22,
+      whipS: 0.35, // snap whip duration
+    },
   },
 
   dummies: {

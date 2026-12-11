@@ -16,6 +16,7 @@ import type { RaceResult } from "./app/AppState";
 import type { Particles } from "./effects/Particles";
 import type { RacerDamageStats } from "./race/DamageLedger";
 import type { IceBlastKind } from "./race/IceHoles";
+import type { TetherOpts, TetherSystem } from "./race/Tethers";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
 import type { CarClassId } from "./vehicle/CarClass";
@@ -153,6 +154,10 @@ export interface GameContext {
   notePredictedPress?(car: Car, item: ItemId, aim: "front" | "back"): void;
   /** Tutorial only: the item a box gives `car` instead of rolling (null / absent = a normal roll; item rows still give one item per pass). */
   itemRollOverride?: ((car: Car) => ItemId | null) | null;
+  /** The tether pool (v23, race/Tethers.ts): `attachCars` / `attachAnchor` / `release` / `releaseCar` / `forCar`, and
+   *  `findAnchor(carIndex)` = the solid obstacle (tree, rock, building) a car would hook, as a world point on its surface.
+   *  Car indices are positions in `cars`. */
+  readonly tethers: TetherSystem;
 }
 
 /** The rear deployables (the item ids whose press drops something on the road). */
@@ -413,4 +418,23 @@ export interface DebugApi {
   spectateCycle(dir: 1 | -1): boolean;
   /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** Debug (v23): ties car `a` to car `b` (kind "harpoon": a's front bumper to b's rear bumper) or to a world point
+   *  (kind "anchor"). `opts` overrides the tether numbers (rest length, stiffness, reel, break limits, TTL ...). Returns the
+   *  tether id, or -1 when the pool is full. */
+  tether(a: number, b: number | { x: number; y: number; z: number }, opts?: TetherOpts): number;
+  /** Debug: releases tether `id` (cause "manual"), or every tether without an id. Returns how many were live. */
+  untether(id?: number): number;
+  /** Debug: the live and snapping tethers (id, kind, state, cause, ends' cars, tension N, length m, rest m, age s). */
+  tethers(): {
+    id: number;
+    kind: string;
+    state: string;
+    cause: string | null;
+    carA: number;
+    carB: number;
+    tension: number;
+    length: number;
+    rest: number;
+    age: number;
+  }[];
 }

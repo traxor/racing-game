@@ -289,6 +289,8 @@ export class RaceAudio {
   private readonly projScratch: ProjectileView[] = [];
   private readonly motors = new Map<object, Motor>();
   private readonly warningLoop: LoopSlot;
+  /** The taut-cable whine of the view car's tethers (v23): gain and pitch by tension. */
+  private readonly tetherLoop: LoopSlot;
   private readonly flareLoops: { h: LoopHandle; until: number }[] = [];
 
   // race flow
@@ -328,6 +330,7 @@ export class RaceAudio {
     this.iceLane = !!host.track && !!host.map.surfaces?.some((r) => r.kind === "ice");
     this.tunnels = !!host.track && (host.map.tunnels?.length ?? 0) > 0;
     this.warningLoop = new LoopSlot(this.sfx, "missileWarning");
+    this.tetherLoop = new LoopSlot(this.sfx, "tetherWhine");
     for (let i = 0; i < this.racers.length; i++) {
       this.loops.push(this.newLoops(i === this.viewIndex));
       this.watch.push(this.newWatch(this.racers[i]!));
@@ -1099,6 +1102,29 @@ export class RaceAudio {
     else this.sfx.play("smokeBurst", { position: { x: at.x, y: at.y, z: at.z } });
   }
 
+  /** A tether hooked on (spatial clank at the hook). */
+  tetherHook(at: Vec3Like): void {
+    if (this.disposed) return;
+    this.sfx.play("tetherHook", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
+  /** A tether broke (spatial snap at the middle of the cable). */
+  tetherSnap(at: Vec3Like): void {
+    if (this.disposed) return;
+    this.sfx.play("tetherSnap", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
+  /** Tension whine of the view car's strongest tether, 0..1 of its force cap (0 = silent); once per frame. */
+  tetherTension(level: number, dt: number): void {
+    if (this.disposed) return;
+    this.tetherLoop.set(
+      level < 0.05 ? 0 : 0.25 + 0.75 * Math.min(1, level),
+      dt,
+      undefined,
+      0.8 + 0.7 * Math.min(1, level),
+    );
+  }
+
   flare(car: Car): void {
     if (this.disposed) return;
     this.playAt(car, "flareLaunch");
@@ -1258,6 +1284,7 @@ export class RaceAudio {
       L.wind?.stop(0.05);
     }
     this.warningLoop.stop(0.05);
+    this.tetherLoop.stop(0.05);
     for (const m of this.motors.values()) m.loop.stop(0.05);
     this.motors.clear();
     for (const f of this.flareLoops) f.h.stop(0.05);
