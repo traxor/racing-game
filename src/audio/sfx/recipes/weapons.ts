@@ -565,3 +565,48 @@ export function mineChirp(): Float32Array {
   const c = (): Float32Array => toneBurst(0.075, expSweep(2400, 3300, 0.075), [1, 0.3, 0.12], 0.003, 0.015);
   return finish(sum(n, [c(), 0.8], [c(), 0.8, 0.1], [c(), 0.8, 0.2]), 0.82, 0.04);
 }
+
+// ---------------------------------------------------------------- tethers (v23)
+
+/** Hook clank: a hard metal strike with a short ring and a dull thunk (a grapple biting into a bumper or a trunk). */
+export function tetherHook(seed: number): Float32Array {
+  const n = seconds(0.55);
+  const r = rng(seed);
+  const strike = ring(env(whiteNoise(n, seed), attDecay(0.0002, 0.003)), metalModes(520 + r() * 80, r, 0.22, 6));
+  const thunk = env(osc(n, expSweep(210, 70, 0.08)), attDecay(0.002, 0.05));
+  const bite = env(filt(whiteNoise(n, seed + 1), "bandpass", 2400, 0.9), attDecay(0.0005, 0.02));
+  return finish(drive(sum(n, [pk(strike, 1), 0.8], [thunk, 0.7], [bite, 0.45]), 1.2), 0.85, 0.06);
+}
+
+/** Cable snap: a sharp whip crack, a high metallic twang falling away and a short rattle. */
+export function tetherSnap(seed: number): Float32Array {
+  const n = seconds(0.9);
+  const r = rng(seed);
+  const crack = env(filt(whiteNoise(n, seed), "highpass", 2500, 0.7), attDecay(0.0002, 0.012));
+  const twang = env(harmonics(n, expSweep(1500, 380, 0.4), [1, 0.4, 0.2]), attDecay(0.001, 0.16));
+  const hum = ring(env(whiteNoise(n, seed + 1), attDecay(0.0002, 0.003)), metalModes(900 + r() * 100, r, 0.3, 5));
+  const rattle = env(
+    filt(
+      impulses(n, seed + 2, (t) => 70 * Math.exp(-t * 4), 1.5),
+      "bandpass",
+      3000,
+      1.2,
+    ),
+    (t) => Math.exp(-t * 6),
+  );
+  return finish(drive(sum(n, [crack, 0.9], [twang, 0.5], [pk(hum, 1), 0.5], [pk(rattle, 1), 0.3]), 1.3), 0.9, 0.1);
+}
+
+/**
+ * Tension whine (loop): a taut-cable hum, a thin metallic tone with slow beating and a little strand creak. The runtime
+ * sets the gain by tension and the rate (pitch) from 0.8 to 1.5.
+ */
+export function tetherWhine(seed: number): Float32Array {
+  const len = seconds(1.2);
+  const a = loopTone(len, 330, [[3, 0.012]]);
+  const b = loopTone(len, 331.7, [[2, 0.01]], 1.3);
+  const hi = loopTone(len, 990, [[5, 0.02]], 0.4);
+  const creak = noiseLoop((n) => filt(pinkNoise(n, seed), "bandpass", 1300, 3), 1.2, 0.5, 0.2);
+  const out = sum(len, [a, 0.6], [b, 0.6], [hi, 0.25], [creak, 0.18]);
+  return loopFinish(out, 0.7);
+}

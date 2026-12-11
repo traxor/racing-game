@@ -92,6 +92,8 @@ import { primeBotCaches } from "../ai/prime";
 import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
 import type { HazardInput } from "../ai/Perception";
 import { GroundHazards } from "./GroundHazards";
+import { TetherSystem } from "./Tethers";
+import { TetherFx } from "../effects/TetherFx";
 import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
 import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
 import { IceHoleFx } from "../effects/IceHoleFx";
@@ -420,6 +422,10 @@ export class RaceSession implements GameContext {
   /** Rear deployables on the road: oil, spikes and mines as pure data; barriers as physics bodies (see race/GroundHazards.ts). */
   readonly hazards = new GroundHazards();
   private barriers: Barrier[] = [];
+  /** Tethers (v23, race/Tethers.ts): the pool of cables between cars and anchors, stepped after the car update (GameContext.tethers). */
+  tethers!: TetherSystem;
+  /** Browser: the cables' look (effects/TetherFx.ts). */
+  private tetherFx: TetherFx | null = null;
   /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
   readonly iceHoles: IceHoles | null;
   /** Holes whose `iceOpen` event is still to come (offline / server). */
@@ -757,6 +763,18 @@ export class RaceSession implements GameContext {
     const scene = this.scene;
     const g = this.graphics;
     const P = this.loadProfiler;
+    // the tether pool (pure data): reads the track and cars lazily, so it can exist before either is built
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the host getters need the session
+    const self = this;
+    this.tethers = new TetherSystem({
+      scene,
+      get track() {
+        return self.track;
+      },
+      get cars() {
+        return self.cars;
+      },
+    });
     P?.begin("physics");
     await initPhysics(scene, wasmBinary);
     P?.end("physics");
@@ -769,6 +787,7 @@ export class RaceSession implements GameContext {
       this.env = createEnvironment(scene, g, this.map.theme);
       this.particles = new Particles(scene, g, { snow: this.map.terrain.surface === "alpine" });
       this.gunFx = new GunFx(scene);
+      this.tetherFx = new TetherFx(scene, !!this.map.theme?.night);
     }
     P?.end("environment");
     await this.paintYield();
@@ -1103,6 +1122,7 @@ export class RaceSession implements GameContext {
       // map one hole in each visual phase; endWarm() (in `finally`) puts all of it back
       if (this.particles) this.particles.warmAll(far);
       this.gunFx?.warm(far);
+      this.tetherFx?.warm(far);
       this.iceFx?.warm(this.tickCount);
       if (this.particles) {
         await yieldToMain();
@@ -1279,6 +1299,7 @@ export class RaceSession implements GameContext {
       try {
         this.particles?.endWarm();
         this.gunFx?.endWarm();
+        this.tetherFx?.endWarm();
         this.iceFx?.endWarm();
       } catch {
         /* disposed with the scene */
@@ -2214,6 +2235,9 @@ export class RaceSession implements GameContext {
       const i = this.racers.indexOf(car);
       car.update(dt, i >= 0 ? inputs[i]! : NEUTRAL_INPUT, i >= 0 ? engineThrottle[i] : 0);
     }
+    // 3b. tethers: the cable pulls (impulses at the hooks) on top of the wheel forces, before the physics step
+    this.tethers.step(dt);
+    this.tethers.drainEvents(this.onTetherEvent);
 
     // 4. pickups, pads, weapons
     for (const p of this.pickups) p.update(dt);
@@ -2349,6 +2373,8 @@ export class RaceSession implements GameContext {
         b.fed[k] = this.stageEdges(racers[k]!, raw, phase, dt);
       }
       for (let k = 0; k < n; k++) b.cars[k]!.update(dt, b.fed[k]!, b.throttle[k]);
+      // tethers on the predicted cars: forces only, from the tether state the caller restored (race/Tethers.ts "ONLINE")
+      this.tethers.step(dt, b.cars);
       for (const p of this.boostPads) p.boostCars(b.cars);
       const pads = this.boostPads;
       const before = b.padBefore;
@@ -3007,8 +3033,18 @@ export class RaceSession implements GameContext {
     return Math.min(Math.max(1 - left / BOUNDARY_GLOW_M, 0), 1);
   }
 
+  /** A tether attached or broke (drained after the tether step): the cues. WP5 adds the net events here. */
+  private readonly onTetherEvent = (
+    e: Readonly<{ type: "attach" | "break"; x: number; y: number; z: number }>,
+  ): void => {
+    if (!this.audio) return;
+    if (e.type === "attach") this.audio.tetherHook(e);
+    else this.audio.tetherSnap(e);
+  };
+
   /** A wreck is over: back on the road with full health (racers: their last passed checkpoint, dummies: their spot). */
   private respawnWrecked(car: Car): void {
+    this.tethers.releaseCar(this.cars.indexOf(car), "reset");
     if (car.role === "racer") this.resetToTrack(car);
     else car.teleport(car.spot, 0);
     car.restore();
@@ -3017,6 +3053,7 @@ export class RaceSession implements GameContext {
 
   /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). */
   private resetToTrack(car: Car): void {
+    this.tethers.releaseCar(this.cars.indexOf(car), "reset");
     const gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(car)];
     const spot: Spot = gate
       ? { position: new Vector3(gate.x, gate.y, gate.z), heading: gate.heading }
@@ -4847,6 +4884,7 @@ export class RaceSession implements GameContext {
     this.carProbe?.update(dt);
     this.particles?.update(dt);
     this.gunFx?.update(dt);
+    this.tetherFx?.sync(this.tethers.slots, this.cars);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
     if (this.tunnelLights) this.updateTunnel(dt, view);
     if (this.nightLights) this.updateNightLights(dt, view);
@@ -4861,6 +4899,7 @@ export class RaceSession implements GameContext {
       const hs = this.hudState();
       this.hud?.update(hs);
       this.syncTouchHud(hs);
+      this.audio?.tetherTension(this.paused ? 0 : this.tethers.tensionOf(this.cars.indexOf(view)), dt);
       this.audio?.update(dt, hs);
     }
     this.scene.render();
@@ -5218,6 +5257,9 @@ export class RaceSession implements GameContext {
     this.particles?.dispose();
     this.gunFx?.dispose();
     this.gunFx = null;
+    this.tetherFx?.dispose();
+    this.tetherFx = null;
+    this.tethers?.clear();
     for (const b of this.barriers) b.dispose();
     this.barriers = [];
     this.hazardFx?.dispose();
@@ -5256,6 +5298,7 @@ export class RaceSession implements GameContext {
     for (const b of this.barriers) b.dispose();
     this.barriers = [];
     this.hazards.clear();
+    this.tethers.clear();
     this.iceHoles?.clear();
     this.iceOpening = [];
     this.icePhases.clear();
@@ -5328,6 +5371,9 @@ export class RaceSession implements GameContext {
         return s.racers;
       },
       grantItem: (car, item) => s.grantItem(car, item),
+      get tethers() {
+        return s.tethers;
+      },
       damageNumberTest: (spec) => {
         const target = spec.side === "taken" ? s.ownCar : s.cars[spec.car ?? 1];
         if (!s.hud || !target) return;
@@ -5367,6 +5413,7 @@ export class RaceSession implements GameContext {
       },
       checkpointCount: () => s.raceManager.checkpointCount,
       missedCheckpoint: () => s.raceManager.missed(s.racers[0]!),
+
       wrongWay: () => s.raceManager.wrongWay(s.racers[0]!),
       step: () => s.tick(),
       setInputOverride: (input) => {
@@ -5388,6 +5435,7 @@ export class RaceSession implements GameContext {
       },
       teleportCar: (i, spot: Spot, speedMs, keepRaceState) => {
         const car = s.cars[i]!;
+        s.tethers.releaseCar(i, "reset");
         car.teleport(spot, speedMs);
         if (car.role === "racer") s.raceManager.resync(car, keepRaceState);
         if (car === s.viewCar) s.chase?.snap();
@@ -5413,4 +5461,3 @@ export class RaceSession implements GameContext {
     };
   }
 }
-

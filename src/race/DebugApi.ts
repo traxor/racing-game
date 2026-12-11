@@ -25,6 +25,7 @@ import type {
   Spot,
 } from "../types";
 import type { Car } from "../vehicle/Car";
+import type { TetherSystem } from "./Tethers";
 import { cloneLoadout } from "../weapons/loadout";
 import { partIndex, partsRecord } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
@@ -84,6 +85,8 @@ export interface DebugHost {
   spectate(on: boolean | "auto"): boolean;
   spectateCycle(dir: 1 | -1): boolean;
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** The session's tether pool (debug `tether` / `untether`). */
+  readonly tethers: TetherSystem;
 }
 
 function carSnapshot(c: Car): CarSnapshot {
@@ -243,5 +246,36 @@ export function createDebugApi(host: DebugHost): DebugApi {
     spectate: (on) => host.spectate(on),
     spectateCycle: (dir) => host.spectateCycle(dir),
     spectateState: () => host.spectateState(),
+    tether: (a, b, opts) => {
+      car(a);
+      if (typeof b === "number") {
+        car(b);
+        return host.tethers.attachCars(a, b, opts);
+      }
+      return host.tethers.attachAnchor(a, b, opts);
+    },
+    untether: (id) => {
+      const ts = host.tethers;
+      if (id !== undefined) return ts.release(id, "manual") ? 1 : 0;
+      let n = 0;
+      for (const t of ts.slots) if (t.state === "live") n++;
+      ts.releaseAll("manual");
+      return n;
+    },
+    tethers: () =>
+      host.tethers.slots
+        .filter((t) => t.state !== "free")
+        .map((t) => ({
+          id: t.id,
+          kind: t.kind,
+          state: t.state,
+          cause: t.cause,
+          carA: t.a.car,
+          carB: t.b.car,
+          tension: t.tension,
+          length: t.length,
+          rest: t.rest,
+          age: t.age,
+        })),
   };
 }

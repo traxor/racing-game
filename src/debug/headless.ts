@@ -18,6 +18,7 @@ import { runGearboxScenarios } from "./gearboxScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
+import { runTetherScenarios } from "./tetherScenarios";
 import { runTutorialScenarios } from "./tutorialScenarios";
 import { runWeaponScenarios } from "./weaponScenarios";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
@@ -77,6 +78,8 @@ export async function runHeadless(opts: {
   results.push(...(await runGearboxScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Weapons: the missile family against parked cars ("weapons:").
   results.push(...(await runWeaponScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
+  // Tethers: cables between cars and anchors, tow / break / swing ("tether:").
+  results.push(...(await runTetherScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Repair kits: a damaged car drives through the oval's kit ("repair:").
   results.push(...(await runRepairScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Spectator mode: a finished player cycles the cars still racing ("spectate:").

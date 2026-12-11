@@ -18,7 +18,7 @@ const SPARK_LIFE = 0.3;
 const DUST_LIFE = 0.7;
 
 /** A pool of thin instances of one mesh: `count` live entries are written to the matrix buffer each update. */
-class Pool {
+export class Pool {
   readonly mesh: Mesh;
   private readonly mats: Float32Array;
   private count = 0;
