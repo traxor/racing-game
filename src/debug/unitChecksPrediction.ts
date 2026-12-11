@@ -19,7 +19,7 @@ import { advanceInputClock, clockError, clockMode, clockRate, inputPosition } fr
 import type { InputClockState } from "../net/inputClock";
 import { netStatsPredictionText, netStatsRates } from "../net/netStatsLine";
 import type { NetStatsSample } from "../net/netStatsLine";
-import { deadReckon, hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
+import { clockAtTick, deadReckon, hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
 import {
   applyNearDelta,
   carStateFromNet,
@@ -392,6 +392,19 @@ function worldChecks(r: UnitRecorder): void {
   r.eq("the wire rounding of the countdown does not move the end by a tick (4 ticks left)", phaseAtTick(rounded, 4), "countdown");
   r.eq("the wire rounding: tick 5 races", phaseAtTick(rounded, 5), "racing");
   r.eq("racing stays racing", phaseAtTick([snap(10, [{}])], 500), "racing");
+
+  // the clock a racer is shown, at its input position
+  const at = (list: typeof cd, t: number, max?: number): { phase: string; countdown: number; raceTime: number } =>
+    clockAtTick(list, t, max)!;
+  r.near("shown clock: the newest snapshot at or before the position, run forward (tick 90 = 1.5 s left)", at(cd, 90).countdown, 1.5, 1e-9);
+  r.eq("shown clock: still the countdown just before its last tick", at([cd[0]!], 179.9, 600).phase, "countdown");
+  r.eq("shown clock: GO at the first racing key (the tick phaseAtTick races on)", at([cd[0]!], 180, 600).phase, "racing");
+  r.near("shown clock: the race time runs on from 0 after GO", at([cd[0]!], 186, 600).raceTime, 0.1, 1e-9);
+  r.near("shown clock: racing runs forward", at([snap(10, [{}], { phase: "racing", countdown: 0, raceTime: 5 })], 40).raceTime, 5.5, 1e-9);
+  r.near("shown clock: at most a second past the snapshot (a stalled link holds it)", at(cd, 60 + 600).countdown, 1, 1e-9);
+  r.near("shown clock: finished stays", at([snap(10, [{}], { phase: "finished", countdown: 0, raceTime: 42 })], 40).raceTime, 42, 1e-9);
+  r.near("shown clock: before the first snapshot it is that snapshot's", at([cd[1]!], 3).countdown, 2, 1e-9);
+  r.ok("shown clock: no snapshots, none", clockAtTick([], 5) === null);
   r.eq("no snapshot: racing", phaseAtTick([], 5), "racing");
 
   const h = snap(20, [{}]);

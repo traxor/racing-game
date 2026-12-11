@@ -116,7 +116,14 @@ import type { CarState } from "../vehicle/CarState";
 import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
 import type { ReplicaSource, SampledInput } from "../net/replica";
 import { Prediction, aheadJumpSnaps } from "../net/Prediction";
-import { hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
+import {
+  clockAtTick,
+  hazardsAtTick,
+  incomingMissileAdvance,
+  newProxyPose,
+  phaseAtTick,
+  remotePoseAt,
+} from "../net/predictionWorld";
 import {
   carStateFromNet,
   jumped,
@@ -3262,7 +3269,11 @@ export class RaceSession implements GameContext {
     this.updateShots(dt, snaps);
     this.updateOwnGun(dt, br);
     this.updateReplicaGuns(dt);
-    const clk = blendClock(br);
+    // A racer's clock (countdown numbers, GO, race time) is shown where its input is, not where the remote cars are drawn:
+    // GO then appears as the first key of the racing phase is sampled, the same server tick for every player whatever the
+    // ping (and the tick the predicted own car is released on). A spectator's clock stays with the cars it watches.
+    const inputTick = this.pureSpectator ? null : (src.inputTickNow?.() ?? null);
+    const clk = (inputTick !== null ? clockAtTick(snaps, inputTick) : null) ?? blendClock(br);
     this.clock.set(clk.phase, clk.countdown, clk.raceTime);
 
     const seen = new Set<number>();

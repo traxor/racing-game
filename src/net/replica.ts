@@ -44,6 +44,12 @@ export interface ReplicaSource {
   readonly predict?: boolean;
   /** The fraction of the newest sampled input tick "now" is at (0..1): the predicted own car is drawn that far between its last two ticks. */
   readonly predictAlpha?: number;
+  /**
+   * Where the own racer's input is right now, in ticks (fractional): the key it is sampling, the one the server will run
+   * this press on. The session shows the race clock (countdown, GO) there, so GO is the same server tick for every player.
+   * Null for a spectator, before the first key and while the server still waits for every racer to load.
+   */
+  inputTickNow?(): number | null;
   /** Moves the inputs sampled and sent since the last call into `out`, in tick order (each tick is delivered once). */
   drainSampledInputs?(out: SampledInput[]): void;
 }
