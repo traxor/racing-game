@@ -195,6 +195,8 @@ export class RecoveryMachine {
   private anchorMaxKmh = 0;
   private readonly tries = new Float64Array(8);
   private nTries = 0;
+  /** Seconds in a row out of the racing state (rejoin / wrong way / unstuck cycling); past giveUpSeconds: press reset. */
+  private lostT = 0;
 
   /** Back to normal driving with every timer and attempt forgotten (after a respawn or teleport). */
   reset(): void {
@@ -218,6 +220,7 @@ export class RecoveryMachine {
     this.anchorT = this.anchorThr = 0;
     this.nTries = 0;
     this.lineArmed = false;
+    this.lostT = 0;
   }
 
   /** Seconds the machine has been in the current state. */
@@ -256,6 +259,7 @@ export class RecoveryMachine {
     this.anchorX = NaN;
     this.anchorT = this.anchorThr = 0;
     this.lineArmed = false;
+    this.lostT = 0;
   }
 
   /** One tick: returns the state to drive in. */
@@ -292,6 +296,15 @@ export class RecoveryMachine {
       s.wheelsOffRoad === 0 && s.lineErr < C.backOnLineM && s.headingErr < (C.backHeadingDeg * Math.PI) / 180
         ? this.onT + dt
         : 0;
+
+    // give up: a bot that keeps cycling through rejoin / wrong way / unstuck without getting back to racing (a corner the
+    // turn-round and unstuck attempts cannot get it out of, each cycle too slow for the attempts window) presses reset
+    this.lostT = this.state === "racing" ? 0 : this.lostT + dt;
+    if (this.lostT >= C.giveUpSeconds) {
+      this.lostT = 0;
+      this.press();
+      this.cooldown = C.cooldownSeconds * 2;
+    }
 
     // flipped: nothing to do but wait for the game to turn the car over, then press reset
     if (s.upY < C.flipUpY) {

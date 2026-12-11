@@ -258,6 +258,23 @@ export function handlingMods(parts: readonly number[], out: DamageMods = neutral
   return out;
 }
 
+/**
+ * The roof landing of a knocked car (pure). `air` = the knock has had the car airborne so far; `done` = already paid.
+ * Returns the new `air` and whether this tick pays: it touches down (`touching`, not `airborne`) after being in the
+ * air with the body up vector below `roofUpY` (on its roof or side).
+ */
+export function roofLanding(
+  air: boolean,
+  done: boolean,
+  upY: number,
+  airborne: boolean,
+  touching: boolean,
+  roofUpY: number,
+): { air: boolean; hit: boolean } {
+  if (airborne) return { air: true, hit: false };
+  return { air, hit: air && !done && touching && upY < roofUpY };
+}
+
 /** Per-class health numbers (CarSpec.damage). */
 export interface HealthSpec {
   maxHealth: number;
@@ -325,6 +342,12 @@ export class CarHealth implements RampGraceState {
   knockLeft = 0;
   /** Seconds the car has sat settled (4 wheels grounded, upright) during that grace. */
   knockCalm = 0;
+  /** The car (index, -1 = none) and weapon whose blast started the running knock: crashes and the roof landing inside it are credited to them. */
+  knockSource = -1;
+  knockItem: ItemId | undefined = undefined;
+  /** This knock has had the car airborne (the roof landing needs a touchdown), and the roof landing was paid. */
+  knockAir = false;
+  roofDone = false;
   /** Knock slide: seconds of grip recovery left (only counts down while the wheels touch the ground), its full length and the lateral grip multiplier it starts at. */
   slideLeft = 0;
   slideTotal = 0;
@@ -368,6 +391,10 @@ export class CarHealth implements RampGraceState {
       skipImpact: this.skipImpact,
       knockLeft: this.knockLeft,
       knockCalm: this.knockCalm,
+      knockSource: this.knockSource,
+      knockItem: this.knockItem,
+      knockAir: this.knockAir,
+      roofDone: this.roofDone,
       slideLeft: this.slideLeft,
       slideTotal: this.slideTotal,
       slideMin: this.slideMin,
@@ -387,6 +414,10 @@ export class CarHealth implements RampGraceState {
     this.skipImpact = s.skipImpact;
     this.knockLeft = s.knockLeft ?? 0;
     this.knockCalm = s.knockCalm ?? 0;
+    this.knockSource = s.knockSource ?? -1;
+    this.knockItem = s.knockItem;
+    this.knockAir = s.knockAir ?? false;
+    this.roofDone = s.roofDone ?? false;
     this.slideLeft = s.slideLeft ?? 0;
     this.slideTotal = s.slideTotal ?? 0;
     this.slideMin = s.slideMin ?? 1;
@@ -405,6 +436,7 @@ export class CarHealth implements RampGraceState {
     this.skipImpact = 0;
     this.knockLeft = 0;
     this.knockCalm = 0;
+    this.clearKnockCredit();
     this.slideLeft = 0;
     this.crashHp = 0;
     this.crashTicks = 0;
@@ -574,15 +606,55 @@ export class CarHealth implements RampGraceState {
       kind: "crash",
       partGain: TUNING.damage.parts.hitGain,
       below: from.below,
+      source: this.knockLeft > 0 ? this.knockSource : -1, // thrown into the scenery: the hitter's damage
+      item: this.knockLeft > 0 ? this.knockItem : undefined,
     });
     if (dv < C.hardDv && this.parts[PART_ENGINE]! > C.softEngineMax)
       this.parts[PART_ENGINE] = Math.max(engineBefore, C.softEngineMax);
   }
 
-  /** A missile hit starts the crash-damage grace (see TUNING.damage.knock). */
-  startKnock(): void {
+  /**
+   * A missile hit starts the crash-damage grace (see TUNING.damage.knock). `source` / `item` = who and what threw the car:
+   * crash damage and the roof landing inside the knock are credited to them (a hit during a knock moves the credit).
+   */
+  startKnock(source = -1, item?: ItemId): void {
+    if (this.knockLeft <= 0) {
+      this.knockAir = false;
+      this.roofDone = false;
+    }
     this.knockLeft = TUNING.damage.knock.maxSeconds;
     this.knockCalm = 0;
+    this.knockSource = source;
+    this.knockItem = item;
+  }
+
+  private clearKnockCredit(): void {
+    this.knockSource = -1;
+    this.knockItem = undefined;
+    this.knockAir = false;
+    this.roofDone = false;
+  }
+
+  /**
+   * Per tick after impact(), before knockTick(): the roof landing. A knocked car that has been in the air and touches
+   * down on its roof or side (roofLanding) takes TUNING.damage.knock.roofHp once, credited to the hitter. Not subject to
+   * crashFactor or the crash budget; it comes from below, so shields do not apply.
+   */
+  roofTick(upY: number, airborne: boolean, touching: boolean): void {
+    if (this.knockLeft <= 0) return;
+    const r = roofLanding(this.knockAir, this.roofDone, upY, airborne, touching, TUNING.damage.knock.roofUpY);
+    this.knockAir = r.air;
+    if (!r.hit) return;
+    this.roofDone = true;
+    this.applyHit({
+      hp: TUNING.damage.knock.roofHp,
+      fromAngleDeg: 0,
+      kind: "crash",
+      partGain: TUNING.damage.parts.hitGain * 0.25,
+      below: true,
+      source: this.knockSource,
+      item: this.knockItem,
+    });
   }
 
   /**
@@ -615,6 +687,7 @@ export class CarHealth implements RampGraceState {
     if (this.knockLeft <= 0 || this.knockCalm >= TUNING.damage.knock.settleSeconds) {
       this.knockLeft = 0;
       this.knockCalm = 0;
+      this.clearKnockCredit();
     }
   }
 
@@ -665,4 +738,34 @@ export function blastSpinShare(right: number, forward: number): number {
   const rearBoost = forward < 0 ? 1 : 0.7;
   const mag = (0.1 + 0.9 * side) * rearBoost;
   return right >= 0 ? mag : -mag; // a blast on the right swings the nose into it, tail out (+ yaw): the car goes sideways
+}
+
+/** Roll and pitch shares of a blast's tumble impulse (`blastRollShare`): each -1..1, see there for the signs. */
+export interface BlastRollShare {
+  roll: number;
+  pitch: number;
+}
+
+const ROLL_SHARE_OUT: BlastRollShare = { roll: 0, pitch: 0 };
+
+/**
+ * Blast roll share (pure): how a blast's tumble impulse (`BlastSpec.roll`) splits into a roll (about the car's forward axis)
+ * and a pitch (about its right axis), from the blast point's offset (`right`, `forward` metres) in the car frame. The offsets
+ * are normalised by the half width / half length (like `hitAngle`), so a corner reads 45 degrees. Signs: the car tips AWAY from
+ * the blast. `roll` > 0 = the right wheels lift (blast on the right; the top goes left), < 0 = the left lift. `pitch` > 0 =
+ * the nose lifts (blast ahead: the car pitches backward), < 0 = the tail lifts (blast behind). A side hit is all roll, an end hit
+ * all pitch, a corner both (|roll|, |pitch| = sin, cos of the hit angle). Near the centre (a mine going off under the car, within
+ * 0.3 of the normalised extent) the direction fades out and a pitch of `centreSign` (+1: nose up, the mine is driven over front
+ * first; pass -1 for a car reversing) takes over, so the share is continuous and the mine always pitches the car.
+ * Returns a shared scratch object: read it at once.
+ */
+export function blastRollShare(right: number, forward: number, halfW = 1, halfL = 1, centreSign = 1): BlastRollShare {
+  const a = right / halfW;
+  const b = forward / halfL;
+  const len = Math.hypot(a, b);
+  const w = Math.min(1, len / 0.3);
+  const out = ROLL_SHARE_OUT;
+  out.roll = len < 1e-6 ? 0 : (a / len) * w;
+  out.pitch = (len < 1e-6 ? 0 : (b / len) * w) + (1 - w) * centreSign;
+  return out;
 }

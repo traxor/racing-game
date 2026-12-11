@@ -29,11 +29,11 @@ Working names; numbers are first drafts for `TUNING.weapons`, tuned by the `weap
 
 | Item | Behaviour | Charges | Damage | Counter |
 |---|---|---|---|---|
-| **Seeker** (existing missile) | Homing, lock cone ahead. Hold **Look back** while firing to launch it backward at the nearest car behind. | 1 | 35 + knock-up | Flare, rear shield, late dodge |
-| **Dart rockets** | Unguided, fast (140 m/s), fly straight along the nose; small blast. Skill shot. | 3 | 15 each, small knock | Dodge, front shield |
-| **Hornet swarm** | 6 micro-missiles in a fan, weak homing (turn rate ~1.4 rad/s), spread over up to 3 locked targets. Fired as one ripple over 0.5 s. | 1 (6 rockets) | 7 each, no knock-up, part damage | Flare breaks all, shields absorb |
-| **Tail-gunner** | Rear-firing homing missile: launches backward, locks the nearest car in a rear cone. The "defend the lead" item. | 1 | 30 + knock-up | Front shield, dodge |
-| **Gatling cannon** | Roof turret, auto-aims within a 25° forward cone (Look back = rear cone). Hold Primary to shoot: 20 rounds/s, 4 s of ammo, spin-up 0.3 s, heat limit. Hitscan per round with spread. | 80 rounds | 0.9 per hit, part damage by hit side, no knock | Shields, breaking line of sight (trees, rocks, crests) |
+| **Seeker** (existing missile) | Homing, lock cone ahead. Hold **Look back** while firing to launch it backward at the nearest car behind. | 1 | 45 + knock-up, roll (v22) | Flare, rear shield, late dodge |
+| **Dart rockets** | Unguided, fast (140 m/s), fly straight along the nose; small blast. Skill shot. | 3 | 22 each, small knock (v22) | Dodge, front shield |
+| **Hornet swarm** | 6 micro-missiles in a fan, weak homing (turn rate ~1.4 rad/s), spread over up to 3 locked targets. Fired as one ripple over 0.5 s. | 1 (6 rockets) | 10 each, no knock-up, part damage (v22) | Flare breaks all, shields absorb |
+| **Tail-gunner** | Rear-firing homing missile: launches backward, locks the nearest car in a rear cone. The "defend the lead" item. | 1 | 38 + knock-up, roll (v22) | Front shield, dodge |
+| **Gatling cannon** | Roof turret, auto-aims within a 25° forward cone (Look back = rear cone). Hold Primary to shoot: 20 rounds/s, 4 s of ammo, spin-up 0.3 s, heat limit. Hitscan per round with spread. | 80 rounds | 1.4 per hit (v22), part damage by hit side, no knock | Shields, breaking line of sight (trees, rocks, crests) |
 
 ### Bumper addons (passive, fill the **front** / **rear** mounts)
 
@@ -434,3 +434,20 @@ counts after a racer's own finish, repairs subtract nothing. Results: `Standing.
 `mostDamage`; live: `RaceSession.liveDamage(racer)` (online from the snapshot `stats`, once a second). Damage taken is
 never replicated during a race. Online (protocol v8): a `dmg` event goes only to the attacker and the victim;
 bullet / crash / water events are summed per snapshot (`server/dmgEvents.ts`).
+
+## v22: weapons punch (`docs/PLAN-v22-weapons-punch.md`)
+
+- **Damage:** Seeker 45 (was 35), Tail-gunner 38, Mine 40, Darts 22, Hornet 10, Gatling 1.4 / round, Spikes 6 HP / wheel, ram
+  `damageMul` 3.0 / `impulse` 6000, `parts.missileGain` 1.6. Every class wrecks in three Seekers (the Bulwark took four).
+- **Splash damage:** `BlastSpec.splashHp` (Seeker / Tail-gunner 0.4, Mine 0.5 of the direct hp, x the 1 - d / radius falloff),
+  a "rocket"-kind hit credited to the shooter; shields intercept by sector (`splashHpAt` in `weapons/blast.ts`).
+- **The throw hurts:** `damage.knock.crashFactor` 0.35 (was 0.05): a car blown into scenery loses HP, credited to the hitter
+  under the weapon (`CarHealth.knockSource` / `knockItem`); a knocked car coming down on its roof or side pays `knock.roofHp`
+  12 once (`roofLanding`). The crash limits still apply: one Seeker never wrecks a healthy car.
+- **Flips:** `BlastSpec.roll` (Seeker 3000, Tail-gunner 2800, Mine 4400, Darts 500 N*m*s) about the car's own forward axis (side
+  hit) or right axis (end hit), `blastRollShare`; shields soak it by their absorbed share. A Seeker side hit puts a Striker on
+  its side or roof on ~42% of the hit angles, a mine flips most cars. Blasts push harder: Seeker 16500 N*s / 0.48 up, radius 10.
+- **Wreck blast:** a wrecking car explodes (`damage.wreckBlast`: 7000 N*s, 7 m, 12 HP splash), credited to the KO; chain wrecks
+  explode on the next tick. `damage.wreckSeconds` 2.0 (was 2.5). Full camera shake on a direct hit / own wreck.
+- **Measured:** 8-bot pack races, 3.6 -> 7.3 wrecks per race and 0.2 -> 2.6 flips per race (table in the plan). Class pools:
+  Bulwark 110 HP, Lance 104 HP (balance: under fire).

@@ -45,6 +45,11 @@ export interface HealthState {
   /** Missile-hit crash grace: seconds left, and seconds settled so far (see TUNING.damage.knock). */
   knockLeft?: number;
   knockCalm?: number;
+  /** Who threw the car (index, -1 none) and with what, whether the knock had airtime, whether the roof landing was paid (v22). */
+  knockSource?: number;
+  knockItem?: ItemId;
+  knockAir?: boolean;
+  roofDone?: boolean;
   /** Knock slide (lateral grip loss after a blast): seconds of recovery left, its length and the starting multiplier. */
   slideLeft?: number;
   slideTotal?: number;

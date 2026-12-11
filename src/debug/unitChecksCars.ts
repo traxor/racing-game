@@ -1,6 +1,6 @@
 // Unit suite: car classes (resolved specs, merge helper, per-class health numbers). Pure logic.
 import { TUNING } from "../config/tuning";
-import { CarHealth, blastSpinShare } from "../vehicle/Damage";
+import { CarHealth, blastRollShare, blastSpinShare } from "../vehicle/Damage";
 import {
   CAR_CLASSES,
   DEFAULT_CAR_CLASS,
@@ -111,6 +111,46 @@ function knockSlide(r: UnitRecorder): void {
     Math.abs(blastSpinShare(5, 0)) <= 1 && Math.abs(blastSpinShare(1, -1)) <= 1,
     "",
     "<= 1",
+  );
+  // blast roll: the car tips away from the blast (roll > 0 = right wheels lift, pitch > 0 = nose lifts)
+  const side = { ...blastRollShare(1.2, 0, 0.9, 2.2) };
+  r.ok(
+    "blast roll: a side hit is all roll, away from the blast",
+    side.roll > 0.99 && Math.abs(side.pitch) < 0.01 && blastRollShare(-1.2, 0, 0.9, 2.2).roll < -0.99,
+    `roll ${side.roll.toFixed(2)} pitch ${side.pitch.toFixed(2)}`,
+    "right blast: roll +1, left: -1, pitch 0",
+  );
+  const front = { ...blastRollShare(0, 2.5, 0.9, 2.2) };
+  const rear = { ...blastRollShare(0, -2.5, 0.9, 2.2) };
+  r.ok(
+    "blast roll: an end hit is all pitch (front: nose up, rear: tail up)",
+    front.pitch > 0.99 && rear.pitch < -0.99 && Math.abs(front.roll) < 0.01 && Math.abs(rear.roll) < 0.01,
+    `front ${front.pitch.toFixed(2)} rear ${rear.pitch.toFixed(2)}`,
+    "front +1, rear -1, roll 0",
+  );
+  const corner = { ...blastRollShare(0.9, 2.2, 0.9, 2.2) };
+  r.ok(
+    "blast roll: a corner (45 degrees) rolls and pitches, unit length",
+    Math.abs(corner.roll - Math.SQRT1_2) < 1e-6 && Math.abs(corner.pitch - Math.SQRT1_2) < 1e-6,
+    `${corner.roll.toFixed(3)}, ${corner.pitch.toFixed(3)}`,
+    "sin / cos 45",
+  );
+  const mid = { ...blastRollShare(0, 0) };
+  const rev = { ...blastRollShare(0, 0, 1, 1, -1) };
+  const near = { ...blastRollShare(0.05, 0.02, 0.9, 2.2) };
+  r.ok(
+    "blast roll: under the car (a mine) the nose goes up, tail up when reversing, continuous with the edge",
+    mid.pitch === 1 && mid.roll === 0 && rev.pitch === -1 && near.pitch > 0.5 && Math.abs(near.roll) < 0.2,
+    `centre ${mid.pitch}, reverse ${rev.pitch}, near ${near.pitch.toFixed(2)}`,
+    "centre pitch +-1",
+  );
+  r.ok(
+    "blast roll: never more than the full impulse",
+    [blastRollShare(3, 1), blastRollShare(-0.3, 0.2), blastRollShare(0.2, -0.1)].every(
+      (v) => Math.hypot(v.roll, v.pitch) <= 1 + 1e-9,
+    ),
+    "",
+    "|(roll, pitch)| <= 1",
   );
 }
 

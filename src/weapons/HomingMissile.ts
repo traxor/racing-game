@@ -25,6 +25,10 @@ export interface HomingVariant {
   upFraction: number;
   /** Angular impulse (N*m*s, about world up) of the direct hit; 0 = none. */
   spin: number;
+  /** Roll / pitch angular impulse of the direct hit (BlastSpec.roll); 0 = none. */
+  roll: number;
+  /** Splash HP fraction (BlastSpec.splashHp); 0 = push only. */
+  splashHp: number;
   spawnAhead: number;
   spawnUp: number;
   flyHeight: number;
@@ -53,12 +57,14 @@ export function seekerVariant(): HomingVariant {
     splashFactor: T.splashFactor,
     upFraction: T.upFraction,
     spin: T.spin,
+    roll: T.roll,
+    splashHp: T.splashHp,
     spawnAhead: T.spawnAhead,
     spawnUp: T.spawnUp,
     flyHeight: T.flyHeight,
     leadFactor: T.leadFactor,
     hit: null,
-    fxScale: 1,
+    fxScale: 1.2, // v22 (was 1)
     followGround: false,
     yawOffset: 0,
   };
@@ -80,6 +86,8 @@ export function tailgunnerVariant(): HomingVariant {
     splashFactor: T.splashFactor,
     upFraction: T.upFraction,
     spin: T.spin,
+    roll: T.roll,
+    splashHp: T.splashHp,
     hit: { hp: T.hp, partGain: T.partGain, kind: "missile" },
     fxScale: T.fxScale,
   };
@@ -101,6 +109,8 @@ export function hornetVariant(yawOffset: number): HomingVariant {
     splashFactor: H.splashFactor,
     upFraction: H.upFraction,
     spin: 0,
+    roll: 0,
+    splashHp: 0,
     spawnAhead: H.spawnAhead,
     hit: { hp: H.hp, partGain: H.partGain, kind: "rocket" },
     fxScale: H.fxScale,
@@ -278,6 +288,8 @@ export class HomingMissile extends Projectile {
         splashFactor: T.splashFactor,
         upFraction: T.upFraction,
         spin: T.spin,
+        roll: T.roll,
+        splashHp: T.splashHp,
         hit: T.hit ?? undefined,
         fxScale: T.fxScale,
         ice: this.kind === "hornet" ? "hornet" : "missile",

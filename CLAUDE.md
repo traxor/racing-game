@@ -4,7 +4,7 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v19, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v22, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
@@ -85,6 +85,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   online it is replicated as loadout `ld`, shield seconds `sl`, gatling flags/target/heat, hazard lists and
   `deploy`/`puncture`/`shieldHit`/`shieldBreak`/`bulletHit` events (protocol v6: the Boost id). `npm run sim` checks it (`weapons:`,
   `ai:`, `balance:` with the damage sources per class, `perf:` with every item active), `npm run netsim` the online side.
+  **Weapons punch (v22, `docs/PLAN-v22-weapons-punch.md`):** harder hits (Seeker 45 HP), splash damage (`BlastSpec.splashHp`),
+  crash damage while thrown and a roof landing credited to the hitter (`damage.knock.crashFactor` 0.35, `roofHp`), a controlled
+  roll / pitch tumble that flips cars (`BlastSpec.roll`, `blastRollShare`), and a wreck blast (`damage.wreckBlast`, chain wrecks).
 - **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (the six menu maps 2 each, the dev and
   tutorial maps 1, hand placed, off the racing line, never in item rows / flight zones / on pads): single pickups, much sparser than item boxes,
   that FULLY repair the car (HP to the class max, all part damage 0; `CarHealth.repairKit()`, `pickups/RepairKit.ts`,

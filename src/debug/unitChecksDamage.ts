@@ -6,7 +6,9 @@ import { filterDmgEvents } from "../server/dmgEvents";
 import { ITEMS } from "../pickups/ItemTypes";
 import { ITEM_NAMES } from "../weapons/itemNames";
 import { ITEM_IDS } from "../types";
-import { CarHealth } from "../vehicle/Damage";
+import { CarHealth, roofLanding } from "../vehicle/Damage";
+import { splashHpAt } from "../weapons/blast";
+import { TUNING } from "../config/tuning";
 import type { DamageEvent, HitSpec } from "../vehicle/Damage";
 import type { UnitRecorder } from "./unitRecorder";
 import type { UnitSuite } from "./unitChecks";
@@ -308,11 +310,99 @@ function itemNamesSuite(r: UnitRecorder): void {
   );
 }
 
+function splashSuite(r: UnitRecorder): void {
+  r.near("splash at the centre = hp x share", splashHpAt(45, 0.4, 0, 10), 18);
+  r.near("splash halfway = half of that", splashHpAt(45, 0.4, 5, 10), 9);
+  r.eq("no splash at the radius", splashHpAt(45, 0.4, 10, 10), 0);
+  r.eq("no splash beyond it", splashHpAt(45, 0.4, 14, 10), 0);
+  r.eq("no splash share, no splash", splashHpAt(45, 0, 2, 10), 0);
+  r.eq("a zero radius is safe", splashHpAt(45, 0.4, 0, 0), 0);
+}
+
+function knockCreditSuite(r: UnitRecorder): void {
+  const K = TUNING.damage.knock;
+  const mk = (): CarHealth => new CarHealth({ maxHealth: 200, armor: 1, partResist: 1 });
+  const out: DamageEvent[] = [];
+  // a crash inside a knock is credited to the hitter, at crashFactor
+  const h = mk();
+  h.startKnock(3, "missile");
+  h.impact(15);
+  h.drainDamageEvents(out);
+  r.eq("a knock crash is one event", out.length, 1);
+  r.eq("credited to the hitter", out[0]?.source, 3);
+  r.eq("under the weapon", out[0]?.item, "missile");
+  r.eq("kind crash", out[0]?.kind, "crash");
+  const plain = mk();
+  plain.impact(15);
+  plain.drainDamageEvents(out);
+  r.eq("without a knock: the world", out[0]?.source, -1);
+  r.eq("without a knock: no item", out[0]?.item, undefined);
+  r.ok("the knock scales the crash by crashFactor (crash limits aside)", h.health > plain.health);
+  // the credit survives a state round trip, ends with the knock and is cleared by reset()
+  const copy = mk();
+  copy.setState(h.getState());
+  copy.skipImpact = 0;
+  copy.impact(15);
+  copy.drainDamageEvents(out);
+  r.eq("state round trip keeps the credit", [out[0]?.source, out[0]?.item], [3, "missile"]);
+  h.knockTick(true, K.maxSeconds + 1);
+  h.impact(15);
+  h.drainDamageEvents(out);
+  r.eq("after the knock: the world again", out.at(-1)?.source, -1);
+  h.startKnock(2, "mine");
+  h.reset();
+  r.eq("reset clears the credit", [h.knockSource, h.knockItem, h.knockLeft], [-1, undefined, 0]);
+
+  // roof landing: pure
+  r.eq("airborne: no hit, air noted", roofLanding(false, false, 0, true, false, 0.3), { air: true, hit: false });
+  r.eq("lands on the roof after air", roofLanding(true, false, 0.1, false, true, 0.3), { air: true, hit: true });
+  r.eq("lands on the wheels: nothing", roofLanding(true, false, 0.95, false, true, 0.3).hit, false);
+  r.eq("never in the air: nothing", roofLanding(false, false, 0.1, false, true, 0.3).hit, false);
+  r.eq("paid already: nothing", roofLanding(true, true, 0.1, false, true, 0.3).hit, false);
+  // roof landing: CarHealth, once per knock
+  const g = mk();
+  g.startKnock(1, "missile");
+  g.roofTick(0.9, true, false); // flying
+  g.roofTick(0.0, false, true); // down on the roof
+  g.drainDamageEvents(out);
+  r.eq("one roof event", out.length, 1);
+  r.near("it costs roofHp", out[0]?.lost ?? 0, K.roofHp);
+  r.eq("credited to the hitter", [out[0]?.source, out[0]?.item], [1, "missile"]);
+  g.roofTick(0.0, false, true);
+  g.roofTick(0.0, true, false);
+  g.roofTick(0.0, false, true); // bounces: still the same knock
+  g.drainDamageEvents(out);
+  r.eq("at most once per knock", out.length, 0);
+  g.startKnock(1, "missile"); // a second hit during the knock is the same knock
+  g.roofTick(0.0, false, true);
+  g.drainDamageEvents(out);
+  r.eq("a re-hit inside the knock does not repay", out.length, 0);
+  g.knockTick(true, K.maxSeconds + 1);
+  g.startKnock(1, "missile"); // a new knock: pays again
+  g.roofTick(0.9, true, false);
+  g.roofTick(0.0, false, true);
+  g.drainDamageEvents(out);
+  r.eq("a new knock pays again", out.length, 1);
+  const none = mk();
+  none.roofTick(0.9, true, false);
+  none.roofTick(0.0, false, true);
+  none.drainDamageEvents(out);
+  r.eq("no knock, no roof hp", out.length, 0);
+  const rt = mk();
+  rt.startKnock(1, "missile");
+  rt.roofTick(0.9, true, false);
+  const rt2 = mk();
+  rt2.setState(rt.getState());
+  r.eq("air flag survives the state round trip", rt2.knockAir, true);
+}
+
 export function damageSuites(): UnitSuite[] {
   return [
     { name: "unit: applyHit result", run: applyHitSuite },
     { name: "unit: damage events", run: eventsSuite },
     { name: "unit: damage ledger", run: ledgerSuite },
+    { name: "unit: splash hp", run: splashSuite },
+    { name: "unit: knock credit and roof landing", run: knockCreditSuite },
     { name: "unit: net dmg events", run: netDmgSuite },
     { name: "unit: item names", run: itemNamesSuite },
   ];

@@ -933,7 +933,7 @@ function garageSuite(r: UnitRecorder): void {
   r.eq(
     "missiles to wreck",
     CAR_CLASSES.map((id) => st[id].raw.missilesToWreck),
-    [3, 4, 3, 3],
+    [3, 3, 3, 3], // v22: the Seeker is 45 HP (the Bulwark took 4 at 30)
   );
   r.eq("striker 0-100 is about 2.6 s", Math.round(st.striker.raw.zeroTo100 * 10) / 10, 2.6);
   r.eq("carStats of a spec equals carClassStats", carStats(resolveCarSpec("wasp")), st.wasp);

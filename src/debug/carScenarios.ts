@@ -55,6 +55,7 @@ interface Expect {
   offRoad: [number, number]; // km/h top speed with all wheels off the road
   wall80: [number, number]; // HP lost hitting the boundary wall at 80 km/h
   knockUp: [number, number]; // m peak height gain after a direct missile hit (stationary car)
+  rollDeg: [number, number]; // deg peak body tilt after a side hit by a Seeker (stationary car; 90 = on its side)
   topSpeed: [number, number]; // km/h, flat top speed (also within +-2 of maxSpeedKmh)
 }
 const EXPECT: Record<CarClassId, Expect> = {
@@ -65,7 +66,8 @@ const EXPECT: Record<CarClassId, Expect> = {
     boosted: [243, 255],
     offRoad: [105, 115],
     wall80: [11, 16.5], // crash damage v7: 13.4 (was ~40; TUNING.damage.crash)
-    knockUp: [0.5, 1.1], // weapons v7: 0.76 (was 1.42; the blast shoves more than it lifts)
+    knockUp: [1.0, 2.15], // v22: 1.59 (was 0.76 at 13500 N*s / 0.4 up; the Seeker is now 16500 / 0.48 and the roll lifts a tail)
+    rollDeg: [60, 125], // 90: a side hit lays a Striker on its side (v22 TUNING.missile.roll)
     topSpeed: [188, 192],
   },
   bulwark: {
@@ -75,7 +77,8 @@ const EXPECT: Record<CarClassId, Expect> = {
     boosted: [229, 241],
     offRoad: [110, 120],
     wall80: [23.5, 32], // 27.7
-    knockUp: [0.3, 0.7], // 0.49 (was 1.07)
+    knockUp: [0.67, 1.4], // 1.03 (was 0.49)
+    rollDeg: [60, 125], // 92: it flips too on a dead side hit, but on far fewer angles than the others (knockRoll probe)
     topSpeed: [178, 182],
   },
   wasp: {
@@ -85,7 +88,8 @@ const EXPECT: Record<CarClassId, Expect> = {
     boosted: [231, 243],
     offRoad: [120, 130],
     wall80: [24, 33], // 28.5
-    knockUp: [0.8, 1.6], // 1.20 (was 2.10)
+    knockUp: [1.6, 3.35], // 2.48 (was 1.20)
+    rollDeg: [120, 180], // 180: a Wasp goes over on its roof
     topSpeed: [178, 182],
   },
   lance: {
@@ -95,7 +99,8 @@ const EXPECT: Record<CarClassId, Expect> = {
     boosted: [259, 272],
     offRoad: [90, 100],
     wall80: [29, 39.5], // 34.3
-    knockUp: [0.6, 1.2], // 0.90 (was 1.55)
+    knockUp: [1.2, 2.55], // 1.89 (was 0.90)
+    rollDeg: [60, 130], // 97
     topSpeed: [204, 208],
   },
 };
@@ -160,7 +165,7 @@ export interface ClassStats {
   braking: number; // m
   boosted: number; // km/h
   offRoad: number; // km/h
-  missile: { hpLoss: number; knockUp: number; dv: number; rearPart: number };
+  missile: { hpLoss: number; knockUp: number; dv: number; rearPart: number; rollDeg: number };
   wall80: { hpLoss: number; parts: number; speedKmh: number };
 }
 
@@ -296,7 +301,25 @@ function missileHit(d: DebugApi): ClassStats["missile"] {
     peakV = Math.max(peakV, s.player.speedKmh / 3.6);
   });
   const s = d.snapshot();
-  return { hpLoss: h0 - s.player.health, knockUp: peakY - y0, dv: peakV, rearPart: s.player.damage.rear ?? 0 };
+  return {
+    hpLoss: h0 - s.player.health,
+    knockUp: peakY - y0,
+    dv: peakV,
+    rearPart: s.player.damage.rear ?? 0,
+    rollDeg: missileRoll(d),
+  };
+}
+
+/** Peak body tilt (deg from upright) in the 2.5 s after a Seeker hits the side of a stationary car (the v22 roll impulse). */
+function missileRoll(d: DebugApi): number {
+  d.reset();
+  d.advance(2);
+  d.missileHit(0, 90);
+  let minUp = 1;
+  ticks(d, 2.5, (s) => {
+    minUp = Math.min(minUp, s.player.upY);
+  });
+  return (Math.acos(clamp(minUp, -1, 1)) * 180) / Math.PI;
 }
 
 function wallHit(d: DebugApi, kmh: number): ClassStats["wall80"] {
@@ -597,6 +620,7 @@ function formatTable(
   row("missile HP loss", (c) => f(stats[c].missile.hpLoss));
   row("missile knock-up (m)", (c) => f(stats[c].missile.knockUp));
   row("missile peak speed (m/s)", (c) => f(stats[c].missile.dv));
+  row("missile roll (deg)", (c) => f(stats[c].missile.rollDeg, 0));
   row("wall 80 km/h HP loss", (c) => f(stats[c].wall80.hpLoss));
   row("wall 80 km/h parts sum", (c) => f(stats[c].wall80.parts, 1));
   row("effective HP", (c) => f(effectiveHp(c), 1));
@@ -744,6 +768,7 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
         0.01,
       );
       r.range("missile knock-up height (m)", s.missile.knockUp, ...e.knockUp);
+      r.range("missile roll after a side hit (deg)", s.missile.rollDeg, ...e.rollDeg);
       r.range("wall hit: speed at impact (km/h)", s.wall80.speedKmh, 70, 90);
       r.range("wall hit 80 km/h: HP lost (hit + parts reach the pool)", s.wall80.hpLoss, ...e.wall80);
       r.range("wall hit 80 km/h: some part damage", s.wall80.parts, 1, 600);
@@ -755,13 +780,11 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       const armor = resolveCarSpec(c).damage.armor;
       for (const h of survival[c]) {
         r.ok(`${c} ${h.label}: not wrecked`, !h.wrecked, String(h.wrecked), "false");
-        // striker: ~35-45 HP; the others the same x their armor, with a little more room for the heavier tumbles
-        r.range(
-          `${c} ${h.label}: HP lost`,
-          h.loss,
-          (T.damage.missileDamage - 0.01) * armor,
-          (c === "striker" ? 45 : 56) * armor,
-        );
+        // v22: the hit, plus at most the roof landing and one knock-crash window (crash budget x crashFactor), x armor:
+        // the throw hurts, but a healthy car always survives one Seeker (~45..76 HP for a Striker)
+        const K = T.damage.knock;
+        const maxLoss = (T.damage.missileDamage + K.roofHp + T.damage.crash.maxHp * K.crashFactor) * armor;
+        r.range(`${c} ${h.label}: HP lost`, h.loss, (T.damage.missileDamage - 0.01) * armor, maxLoss);
       }
     }
   });
@@ -771,10 +794,12 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     r.range("lighter flies further: wasp >= striker (m)", m("wasp").knockUp - m("striker").knockUp, 0.01, 99);
     r.range("lighter flies further: striker >= bulwark (m)", m("striker").knockUp - m("bulwark").knockUp, 0.01, 99);
     r.range("heavy flies least: lance >= bulwark (m)", m("lance").knockUp - m("bulwark").knockUp, 0.01, 99);
+    r.range("lighter rolls further: wasp >= striker (deg)", m("wasp").rollDeg - m("striker").rollDeg, 0.01, 999);
+    r.range("heavy rolls least: bulwark <= lance (deg)", m("lance").rollDeg - m("bulwark").rollDeg, 0, 999);
     r.range("wasp launch speed > bulwark's (m/s)", m("wasp").dv - m("bulwark").dv, 0.3, 99);
     r.range("wasp armor: HP loss below striker's", m("striker").hpLoss - m("wasp").hpLoss, 3, 99);
     r.range("lance takes more than striker", m("lance").hpLoss - m("striker").hpLoss, 1, 99);
-    r.range("missiles to wreck: bulwark >= 4", missilesToWreck("bulwark"), 4, 99);
+    r.range("missiles to wreck: bulwark >= 3", missilesToWreck("bulwark"), 3, 99);
     r.range("missiles to wreck: lance no more than striker", missilesToWreck("lance"), 1, missilesToWreck("striker"));
   });
 

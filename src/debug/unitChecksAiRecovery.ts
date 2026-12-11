@@ -383,11 +383,28 @@ function jamChecks(r: UnitRecorder): void {
   r.eq("jam: a hit restarts the stretch", [t.jams, t.longestS < 3.6], [0, true]);
 }
 
+/** v22: a bot that never gets back to racing (here: driving off the road, never back on the line) presses reset after giveUpSeconds. */
+function giveUpChecks(r: UnitRecorder): void {
+  const base = (): RecoverySense => ({ ...newSense(), speedKmh: 120, fwd: 33, throttleCmd: 1, lineErr: 0.5 });
+  const lost = { ...base(), wheelsOffRoad: 4, lineErr: 20, speedKmh: 30, fwd: 30 / 3.6 };
+  const m = new RecoveryMachine();
+  run(m, lost, C.giveUpSeconds - 1);
+  r.eq("lost for a while: rejoining, no reset yet", [m.state, m.resets], ["rejoin", 0]);
+  run(m, lost, 1.5);
+  r.eq("lost for giveUpSeconds: the reset button", m.resets, 1);
+  const back = new RecoveryMachine();
+  run(back, lost, C.giveUpSeconds * 0.8);
+  run(back, base(), C.backSeconds + 0.5);
+  run(back, lost, C.giveUpSeconds * 0.8);
+  r.eq("back to racing in between: the give-up timer starts over", back.resets, 0);
+}
+
 export function aiRecoverySuites(): UnitSuite[] {
   return [
     { name: "unit: pack jam metric", run: jamChecks },
     { name: "unit: ai recovery geometry", run: geometryChecks },
     { name: "unit: ai hazard grid", run: hazardChecks },
     { name: "unit: ai recovery state machine", run: machineChecks },
+    { name: "unit: ai recovery give-up", run: giveUpChecks },
   ];
 }
