@@ -352,6 +352,10 @@ export class CarHealth implements RampGraceState {
   slideLeft = 0;
   slideTotal = 0;
   slideMin = 1;
+  /** Chain wrap (v23): seconds left, the steering clamp (+- on the -1..1 input) and the lateral grip multiplier while it lasts. */
+  wrapLeft = 0;
+  wrapSteer = 1;
+  wrapGrip = 1;
   /** Ramp landing grace (see stepRampGrace / rampGraceHp). */
   rampTouch = false;
   rampAir = false;
@@ -398,6 +402,9 @@ export class CarHealth implements RampGraceState {
       slideLeft: this.slideLeft,
       slideTotal: this.slideTotal,
       slideMin: this.slideMin,
+      wrapLeft: this.wrapLeft,
+      wrapSteer: this.wrapSteer,
+      wrapGrip: this.wrapGrip,
       rampTouch: this.rampTouch,
       rampAir: this.rampAir,
       rampGraceLeft: this.rampGraceLeft,
@@ -421,6 +428,9 @@ export class CarHealth implements RampGraceState {
     this.slideLeft = s.slideLeft ?? 0;
     this.slideTotal = s.slideTotal ?? 0;
     this.slideMin = s.slideMin ?? 1;
+    this.wrapLeft = s.wrapLeft ?? 0;
+    this.wrapSteer = s.wrapSteer ?? 1;
+    this.wrapGrip = s.wrapGrip ?? 1;
     this.rampTouch = s.rampTouch ?? false;
     this.rampAir = s.rampAir ?? false;
     this.rampGraceLeft = s.rampGraceLeft ?? 0;
@@ -438,6 +448,7 @@ export class CarHealth implements RampGraceState {
     this.knockCalm = 0;
     this.clearKnockCredit();
     this.slideLeft = 0;
+    this.clearWrap();
     this.crashHp = 0;
     this.crashTicks = 0;
     this.peakDv = 0;
@@ -672,6 +683,58 @@ export class CarHealth implements RampGraceState {
   knockGrip(): number {
     if (this.slideLeft <= 0 || this.slideTotal <= 0) return 1;
     return this.slideMin + (1 - this.slideMin) * (1 - this.slideLeft / this.slideTotal);
+  }
+
+  /**
+   * A chain wraps the car (v23 Chain shot): the steering is clamped to +-`steerMax` and the lateral grip multiplied by
+   * `gripMul` for `durationS` seconds. A second wrap keeps the stronger of each (the longer time, the lower clamp and grip).
+   */
+  startWrap(durationS: number, steerMax: number, gripMul: number): void {
+    if (this.wrapLeft > 0) {
+      this.wrapLeft = Math.max(this.wrapLeft, durationS);
+      this.wrapSteer = Math.min(this.wrapSteer, steerMax);
+      this.wrapGrip = Math.min(this.wrapGrip, gripMul);
+    } else {
+      this.wrapLeft = durationS;
+      this.wrapSteer = steerMax;
+      this.wrapGrip = gripMul;
+    }
+  }
+
+  /** Spreads `hp` of part damage over the two rear wheels (the chain wraps them): no health lost, part resistance applies. */
+  wrapParts(hp: number, gain: number): void {
+    if (this.wrapWeights === null) {
+      const w = new Array<number>(PART_COUNT).fill(0);
+      w[DAMAGE_PARTS.indexOf("rl")] = 0.5;
+      w[DAMAGE_PARTS.indexOf("rr")] = 0.5;
+      this.wrapWeights = w;
+    }
+    this.damageParts(hp, this.wrapWeights, gain * this.partResist);
+  }
+
+  private wrapWeights: number[] | null = null;
+
+  /** Steering clamp of the running wrap (1 = none). */
+  wrapSteerMax(): number {
+    return this.wrapLeft > 0 ? this.wrapSteer : 1;
+  }
+
+  /** Lateral grip multiplier of the running wrap (1 = none). */
+  wrapGripMul(): number {
+    return this.wrapLeft > 0 ? this.wrapGrip : 1;
+  }
+
+  /** Per tick: the wrap runs down. */
+  wrapTick(dt: number): void {
+    if (this.wrapLeft <= 0) return;
+    this.wrapLeft -= dt;
+    if (this.wrapLeft <= 0) this.clearWrap();
+  }
+
+  clearWrap(): void {
+    this.wrapLeft = 0;
+    this.wrapSteer = 1;
+    this.wrapGrip = 1;
   }
 
   /** Per tick: the slide recovers while the car is on the ground (a car in the air keeps it for the landing). */

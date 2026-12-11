@@ -95,6 +95,9 @@ import type { HazardInput } from "../ai/Perception";
 import { GroundHazards } from "./GroundHazards";
 import { TetherSystem } from "./Tethers";
 import { TetherFx } from "../effects/TetherFx";
+import { ChainWrapFx } from "../effects/ChainWrapFx";
+import { ChainWeights } from "../weapons/ChainWeights";
+import { chainThreatened } from "../weapons/chainshot";
 import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
 import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
 import { IceHoleFx } from "../effects/IceHoleFx";
@@ -432,6 +435,8 @@ export class RaceSession implements GameContext {
   tethers!: TetherSystem;
   /** Browser: the cables' look (effects/TetherFx.ts). */
   private tetherFx: TetherFx | null = null;
+  /** Browser: the chain loops round the wheels of wrapped cars (effects/ChainWrapFx.ts). */
+  private chainWrapFx: ChainWrapFx | null = null;
   /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
   readonly iceHoles: IceHoles | null;
   /** Holes whose `iceOpen` event is still to come (offline / server). */
@@ -798,6 +803,7 @@ export class RaceSession implements GameContext {
       this.particles = new Particles(scene, g, { snow: this.map.terrain.surface === "alpine" });
       this.gunFx = new GunFx(scene);
       this.tetherFx = new TetherFx(scene, !!this.map.theme?.night);
+      this.chainWrapFx = new ChainWrapFx(scene, this.cars.length, !!this.map.theme?.night);
     }
     P?.end("environment");
     await this.paintYield();
@@ -1138,6 +1144,7 @@ export class RaceSession implements GameContext {
       if (this.particles) this.particles.warmAll(far);
       this.gunFx?.warm(far);
       this.tetherFx?.warm(far);
+      this.chainWrapFx?.warm(far);
       this.iceFx?.warm(this.tickCount);
       if (this.particles) {
         await yieldToMain();
@@ -1315,6 +1322,7 @@ export class RaceSession implements GameContext {
         this.particles?.endWarm();
         this.gunFx?.endWarm();
         this.tetherFx?.endWarm();
+        this.chainWrapFx?.endWarm();
         this.iceFx?.endWarm();
       } catch {
         /* disposed with the scene */
@@ -1648,6 +1656,20 @@ export class RaceSession implements GameContext {
     this.netEvents.push({ type: "flare", tick: this.tickCount, car: this.racers.indexOf(car) });
     this.flareBurstAt(car);
   }
+  /** GameContext.chainWrapAt: presentation of a wrap (the state itself is on the car). ONLINE (later): a `chainWrap` NetEvent (car, at). */
+  chainWrapAt(car: Car, at: Vector3): void {
+    if (!this.particles && !this.audio) return;
+    const p = this.chainScratch.set(
+      car.position.x - car.forward.x * 1.3,
+      car.position.y - 0.2,
+      car.position.z - car.forward.z * 1.3,
+    ); // the rear wheels
+    this.chainNormal.set(-car.forward.x, 0.3, -car.forward.z);
+    this.particles?.sparks(p, this.chainNormal);
+    this.audio?.chainWrap(at, car);
+  }
+  private readonly chainScratch = new Vector3();
+  private readonly chainNormal = new Vector3();
   deploy(owner: Car, kind: DeployKind): void {
     const p = dropPoint(this, owner, kind);
     const ownerIdx = this.cars.indexOf(owner);
@@ -2571,6 +2593,23 @@ export class RaceSession implements GameContext {
       const d = wp.direction;
       const t = wp.targetCar;
       w.addMissile(p.x, p.z, d.x, d.z, t ? this.cars.indexOf(t) : -1, this.cars.indexOf(wp.ownerCar));
+    }
+    // a chain in flight that would catch a car is listed like a missile homing on it (the bots' dodge): unguided, so the "target" is
+    // whoever the span would hit if nothing changes
+    for (const wp of this.weapons) {
+      if (wp.done || !(wp instanceof ChainWeights)) continue;
+      const d = wp.direction;
+      const t = chainThreatened(this.cars, wp.ownerCar, wp.position, d.x, d.z);
+      if (t === null) continue;
+      w.addMissile(
+        wp.position.x,
+        wp.position.z,
+        d.x,
+        d.z,
+        this.cars.indexOf(t),
+        this.cars.indexOf(wp.ownerCar),
+        TUNING.ai.combat.chainDodgeMul,
+      );
     }
     w.beginHazards();
     const hz = this.hazardInput;
@@ -4955,6 +4994,7 @@ export class RaceSession implements GameContext {
     this.particles?.update(dt);
     this.gunFx?.update(dt);
     this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
+    this.chainWrapFx?.sync(this.cars, this.time);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
     if (this.smokeVeil) this.smokeVeil.update(dt, view ? this.cars.indexOf(view) : -2, this.lookBackHeld && !this.spectating);
     if (this.tunnelLights) this.updateTunnel(dt, view);
@@ -5334,6 +5374,8 @@ export class RaceSession implements GameContext {
     this.gunFx = null;
     this.tetherFx?.dispose();
     this.tetherFx = null;
+    this.chainWrapFx?.dispose();
+    this.chainWrapFx = null;
     this.tethers?.clear();
     for (const b of this.barriers) b.dispose();
     this.barriers = [];

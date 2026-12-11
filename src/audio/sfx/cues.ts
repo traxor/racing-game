@@ -358,6 +358,8 @@ const defs = {
   shieldBreak: cue(wp.shieldBreak, { gain: 0.9, priority: 8, ref: 10, max: 260, cooldown: 0.1 }),
   flareLaunch: cue(wp.flareLaunch, { variants: 2, gain: 0.7, priority: 6, ref: 8, max: 200, cooldown: 0.1 }),
   flareFizz: loop(wp.flareFizz, { gain: 0.5, ref: 8, max: 160, priority: 4 }),
+  chainWhirl: loop(wp.chainWhirl, { gain: 0.7, ref: 8, max: 220, priority: 6 }),
+  chainClank: cue(wp.chainClank, { variants: 2, gain: 0.85, priority: 7, ref: 10, max: 240, cooldown: 0.06 }),
   smokeBurst: cue(wp.smokeBurst, { variants: 2, gain: 0.75, priority: 6, ref: 10, max: 220, cooldown: 0.1 }),
   oilSplat: cue(wp.oilSplat, { variants: 2, gain: 0.75, priority: 5, ref: 8, max: 140, cooldown: 0.1 }),
   spikesDrop: cue(wp.spikesDrop, { variants: 2, gain: 0.75, priority: 5, ref: 8, max: 160, cooldown: 0.1 }),

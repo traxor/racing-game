@@ -11,6 +11,7 @@ import { MISSILE_SVG } from "./missile";
 import { OIL_SVG } from "./oil";
 import { RAMPLATE_SVG } from "./ramplate";
 import { REARGUARD_SVG } from "./rearguard";
+import { CHAINSHOT_SVG } from "./chainshot";
 import { SMOKE_SVG } from "./smoke";
 import { SPIKES_SVG } from "./spikes";
 import { TAILGUNNER_SVG } from "./tailgunner";
@@ -32,6 +33,7 @@ export const ITEM_ICONS: Record<ItemId, string> = {
   mine: MINE_SVG,
   boost: BOOST_SVG,
   smoke: SMOKE_SVG,
+  chainshot: CHAINSHOT_SVG,
 };
 
 const wrap = (body: string): string =>

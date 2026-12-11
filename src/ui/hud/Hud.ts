@@ -287,6 +287,7 @@ const ROLL_ITEMS: readonly ItemId[] = [
   "flares",
   "tailgunner",
   "spikes",
+  "chainshot",
 ];
 
 function ordinal(n: number): string {

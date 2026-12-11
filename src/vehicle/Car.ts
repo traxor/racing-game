@@ -155,6 +155,16 @@ const AUDIO_IMPACT_DV = 2.5;
 /** Seconds a contact keeps `Car.inContact` true. */
 const SCRAPE_HOLD_S = 0.15;
 
+/** The numbers of one Chain shot wrap (TUNING.weapons.chainshot.wrap / pair.wrap / lying.wrap). */
+export interface WrapSpec {
+  durationS: number;
+  steerMax: number;
+  gripMul: number;
+  partHp: number;
+  partGain: number;
+  spin: number;
+}
+
 const ROLL_SIGN = 1; // (Babylon is left-handed; both signs checked by scripts/probes/knockRoll.ts) an impulse about +forward leans the top left: the right wheels lift
 const PITCH_SIGN = -1; // an impulse about -right lifts the nose (the top leans backward)
 
@@ -634,9 +644,12 @@ export class Car {
         this.prevVel.z *= k;
       }
     }
+    const wrapSteer = this.hp.wrapSteerMax();
+    if (wrapSteer < 1 && !this.hp.wrecked && Math.abs(input.steer) > wrapSteer)
+      input = { ...input, steer: input.steer < 0 ? -wrapSteer : wrapSteer }; // a chain round the wheels: the steering barely moves
     handlingMods(this.hp.parts, this.mods);
     this.vehicle.airAssist = this.hp.knockLeft <= 0; // a missile tumble is not levelled out
-    this.vehicle.knockGrip = this.hp.knockGrip();
+    this.vehicle.knockGrip = Math.min(this.hp.knockGrip(), this.hp.wrapGripMul());
     oilSummary(this.oil, this.oilNow);
     this.vehicle.oilLevel = this.oilNow.level;
     this.vehicle.oilInSlick = this.oilNow.inSlick;
@@ -721,6 +734,7 @@ export class Car {
     hp.roofTick(this.up.y, !touching, touching); // v22: a knocked car landing on its roof / side
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.slideTick(this.vehicle.wheelsGrounded >= 2, dt);
+    hp.wrapTick(dt);
     if (this.env?.ice) this.stepIce(dt);
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
@@ -1270,6 +1284,37 @@ export class Car {
     if (h.roll) this.body.applyAngularImpulse(this.forward.scale(ROLL_SIGN * h.roll * through));
     if (h.pitch) this.body.applyAngularImpulse(this.right.scale(PITCH_SIGN * h.pitch * through));
     return result;
+  }
+
+  /**
+   * A Chain shot wraps the car (v23, weapons/chainshot.ts): `hp` of damage through the one hit entry point (shields intercept by
+   * the sector the chain came from: `dirX, dirZ` is its flight direction), then, unless a shield soaked the whole hit, the wrap
+   * itself (CarHealth.startWrap: steering clamp + lateral grip for `w.durationS`), part damage on the two rear wheels and, for
+   * a car that was powersliding, a yaw impulse that spins it out. Returns false when a shield blocked it (no wrap).
+   */
+  applyWrap(w: WrapSpec, hp: number, dirX: number, dirZ: number, source: number, item: ItemId, below = false): boolean {
+    if (this.hp.wrecked) return false;
+    this.hitCount++;
+    const fromRight = -(dirX * this.right.x + dirZ * this.right.z);
+    const fromFwd = -(dirX * this.forward.x + dirZ * this.forward.z);
+    const result = this.applyHit({
+      hp,
+      fromAngleDeg: hitAngle(fromRight, fromFwd),
+      kind: "bullet", // no knock, no slide of its own (a "rocket" / "missile" hit would start one)
+      partGain: 0, // the wheels are damaged below, not the part the angle points at
+      below, // a chain lying on the road comes from under the wheels: no shield sector
+      source,
+      item,
+    });
+    if (result.absorbed > 0 && result.lost <= 0) return false; // a shield took it all
+    this.hp.startWrap(w.durationS, w.steerMax, w.gripMul);
+    this.hp.wrapParts(w.partHp, w.partGain);
+    handlingMods(this.hp.parts, this.mods);
+    if (w.spin > 0 && this.vehicle.drifting) {
+      const side = this.vehicle.driftSide >= 0 ? 1 : -1;
+      this.body.applyAngularImpulse(Vector3.Up().scaleInPlace(side * w.spin));
+    }
+    return true;
   }
 
   /** Presentation: the shield on `slot` took a hit (a short flash). Called by the session from the sim drain / a net event. */

@@ -451,3 +451,29 @@ bullet / crash / water events are summed per snapshot (`server/dmgEvents.ts`).
   explode on the next tick. `damage.wreckSeconds` 2.0 (was 2.5). Full camera shake on a direct hit / own wreck.
 - **Measured:** 8-bot pack races, 3.6 -> 7.3 wrecks per race and 0.2 -> 2.6 flips per race (table in the plan). Class pools:
   Bulwark 110 HP, Lance 104 HP (balance: under fire).
+
+## v23: Chain shot (`docs/PLAN-v23-tether-shadow.md` 3.2)
+
+Roof item, Primary, 2 charges (`TUNING.weapons.chainshot`, `weapons/chainshot.ts` maths, `weapons/ChainWeights.ts` the projectile
+and the chain lying on the road). Two iron weights on a chain (`spanM` 3.5 m) spin flat across the flight and fly unguided along the
+nose at 70 m/s (backward with Look back, like Darts), 80 m of range, a little gravity drop, skimming 0.45 m over the ground. Each tick
+the span's sweep is tested against every car's footprint (an oriented rectangle, +-1.15 m of height): flares and smoke do nothing.
+
+- **One car in the span: WRAP.** `Car.applyWrap`: 10 HP through `applyHit` (kind `bullet`, item `chainshot`, credited to the shooter;
+  Rear guard / Ram plate intercept by the sector the chain came from, and a fully blocked hit wraps nothing), then
+  `CarHealth.startWrap` (state in `CarState.hp` `wrapLeft` / `wrapSteer` / `wrapGrip`): for 1.5 s the steering is clamped to +-0.15
+  and the lateral grip is x0.6; 30 HP of part damage on the two rear wheels; a car that was powersliding gets a yaw impulse in its
+  drift direction and spins out (slip 66 degrees against 52 for the same drift).
+- **Two cars in the span: PAIR.** Both are wrapped lightly (0.8 s, steer +-0.5, grip x0.8, 4 HP each) and tied with a `"chain"`
+  tether (`race/Tethers.ts`: hooks on the facing flanks, rest length the distance clamped to 4-6 m, stiff 14 kN/m, 3 s, owner = the
+  shooter, breaks at 35 degrees of slip: a drift is the counterplay).
+- **Scenery or the end of the range:** the chain lies on the road for 4 s (`LyingChain`, at most 8 in the world) and wraps the first
+  car whose centre comes within 1.9 m (0.6 s, steer +-0.4, grip x0.75, 2 HP, from below: no shield sector); the shooter's own car is
+  free to cross it for the first second.
+- **Presentation (browser):** a pooled chain visual (`MissileVisual` kind `chainshot`), chain links round the rear wheels of a wrapped
+  car (`effects/ChainWrapFx.ts`, thin instances sized for every car, warmed before the race), sparks, a whirling whoosh loop on the
+  projectile and a clank on the wrap (`chainWhirl`, `chainClank` cues).
+- **Online (not done):** the id and the projectile (kind `chainshot`) already go through the generic lists; to replicate: the wrap on
+  other cars (a flag or the car list), the lying chains, a `chainWrap` event, the `"chain"` tethers (WP5 of the plan).
+- **Checks:** `npm run sim -- chainshot` (`unit:` span / wrap / pair rope / roll bands, 16 scenarios), `-- weapons`, `-- ai`.
+

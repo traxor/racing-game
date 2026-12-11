@@ -16,6 +16,7 @@ import type { Loadout, MountSlot, MountedItem } from "../weapons/loadout";
 import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
 import { burnBoost, releaseBoost } from "../weapons/boostItem";
+import { pressChainshot } from "../weapons/ChainWeights";
 import { pressDarts } from "../weapons/Darts";
 import { pressDeploy } from "../weapons/deploy";
 import { pressFlares } from "../weapons/flares";
@@ -88,6 +89,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   darts: def("darts", "Darts", "#ffd24a", {
     weight: (pos, total) => rollWeight("darts", pos, total),
     onPress: (ctx, owner, item, aim) => pressDarts(ctx, owner, item, aim),
+  }),
+  // Chain shot (v23): 2 unguided chains along the nose (backward with Look back), wrap one car or tether two (weapons/chainshot.ts)
+  chainshot: def("chainshot", "Chain shot", "#9aa4b4", {
+    weight: (pos, total) => rollWeight("chainshot", pos, total),
+    onPress: (ctx, owner, item, aim) => pressChainshot(ctx, owner, item, aim),
   }),
   // Tail-gunner: always backward, homing on the rear lock (weapons/Tailgunner.ts)
   tailgunner: def("tailgunner", "Tail-gunner", "#5ad0ff", {
@@ -239,6 +245,7 @@ const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling"
 function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDef, aim: Aim): boolean {
   if (CAR_LOCAL_PRESS.has(d.id)) return d.onPress(ctx, car, item, aim);
   if (d.id === "darts") item.cooldown = TUNING.weapons.darts.cooldown;
+  else if (d.id === "chainshot") item.cooldown = TUNING.weapons.chainshot.cooldown;
   else if (d.id === "flares") item.cooldown = TUNING.weapons.flares.cooldown;
   ctx.notePredictedPress?.(car, d.id, aim);
   return true;
