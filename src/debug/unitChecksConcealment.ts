@@ -143,7 +143,7 @@ function itemChecks(r: UnitRecorder): void {
 
   const input = (o: Partial<InputState>): InputState => ({ ...NEUTRAL_INPUT, ...o });
   const dropped: boolean[] = [];
-  const mk = (): { car: FakeItemCar; ctx: GameContext; edges: { primary: boolean; secondary: boolean } } => {
+  const mk = (): { car: FakeItemCar; ctx: GameContext; edges: { primary: boolean; secondary: boolean; front: boolean } } => {
     dropped.length = 0;
     const car = {
       role: "racer",
@@ -158,7 +158,7 @@ function itemChecks(r: UnitRecorder): void {
       cars: [car],
       dropSmoke: (_o: Car, puff: boolean) => dropped.push(puff),
     } as unknown as GameContext;
-    return { car, ctx, edges: { primary: false, secondary: false } };
+    return { car, ctx, edges: { primary: false, secondary: false, front: false } };
   };
   const tick = (c: ReturnType<typeof mk>, down: boolean): void => {
     routeItemInput(c.ctx, c.car, c.edges, input({ useSecondary: down }), DT);
