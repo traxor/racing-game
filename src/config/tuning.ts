@@ -1569,6 +1569,7 @@ export const TUNING = {
       hardTeleportM: 4, // m: a car that moved this far in one tick was teleported (reset, respawn): no smoothing
       proxyReachM: 90, // m: remote cars inside this square around the own car are carried to their poses for the predicted steps
       deadReckonS: 0.25, // s: horizon of the remote cars' dead-reckoned collision proxies
+      aheadSnapM: 3, // m: an "ahead" jump (the client stalled and the server state is ahead of our newest tick) beyond this snaps instead of blending: it is lost time, not an error
       leadMarginBonus: 2, // ticks added to the input lead when predicting (the latency is hidden, late inputs cost corrections)
       // Near cars (v20 WP3, src/net/nearCars.ts): the nearest remote cars are simulated forward on the own car's timeline.
       near: {
