@@ -174,6 +174,8 @@ export interface HudOptions {
   raceInfo?: TagRaceInfo;
   /** City buildings (box colliders) that hide a nametag behind them. */
   buildings?: readonly SolidObstacle[];
+  /** Is this car inside smoke (weapons/concealment.ts)? Its minimap dot and nametag are hidden. Omitted: never. */
+  concealed?: (car: Car) => boolean;
 }
 
 const H_ALIGN = {
@@ -1208,7 +1210,7 @@ export class Hud {
     this.safe = opts.safeArea ?? measureSafeAreaHud();
     this.fixedSafe = opts.safeArea !== undefined;
     if (typeof window !== "undefined") window.addEventListener("resize", this.onResize);
-    this.nametags = opts.raceInfo ? new Nametags(adt, scene, opts.cars, opts.raceInfo, opts.buildings) : null;
+    this.nametags = opts.raceInfo ? new Nametags(adt, scene, opts.cars, opts.raceInfo, opts.buildings, opts.concealed) : null;
     this.damageNumbers = new DamageNumbers(adt, scene, opts.cars);
     this.setLayout(opts.layout ?? "desktop", this.safe);
   }

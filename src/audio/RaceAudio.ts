@@ -1092,6 +1092,13 @@ export class RaceAudio {
     else if ((kind === "open" || kind === "crack") && d < 50) this.system.duckMusic(-3, 0.9);
   }
 
+  /** The Smoke item dropped a burst at `at` (a trail puff is silent: the hiss of the canister is the burst's). */
+  smokeDrop(at: Vec3Like, owner: Car | null): void {
+    if (this.disposed) return;
+    if (owner !== null && owner === this.view) this.sfx.play("smokeBurst", { gain: 0.9 });
+    else this.sfx.play("smokeBurst", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
   flare(car: Car): void {
     if (this.disposed) return;
     this.playAt(car, "flareLaunch");

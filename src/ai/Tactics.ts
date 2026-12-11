@@ -22,7 +22,7 @@ import type { RacingLine } from "./RacingLine";
 import { longitudinalModel } from "./SpeedProfile";
 import { HZ_BARRIER, HZ_HOLE, WORLD_HAZARDS } from "./Perception";
 import type { Traffic } from "./Perception";
-import { HazardAwareness } from "./HazardAwareness";
+import { HazardAwareness, hash01 } from "./HazardAwareness";
 import { rampPlan } from "./Ramps";
 import type { BotSkill } from "./types";
 
@@ -202,6 +202,13 @@ export class Tactics {
     return this.mode === "line" && !this.fast;
   }
 
+  /** How many cars (not hazards) the last decision perceived (tests: a car hidden by smoke is not among them). */
+  get perceivedCars(): number {
+    let n = 0;
+    for (let i = 0; i < this.rm; i++) if (this.rId[i]! < this.hazBase) n++;
+    return n;
+  }
+
   /** Whether the bot is committed to an overtake (tests). */
   get overtaking(): boolean {
     return this.mode === "overtake";
@@ -326,22 +333,46 @@ export class Tactics {
     let m = 0;
     const half = L / 2;
     const myY = car.position.y;
+    const smoke = traffic.world.smoke !== null && traffic.world.smoke.count > 0 ? traffic.world.smoke : null;
+    const SM = TUNING.ai.smoke;
     for (let j = 0; j < f.count; j++) {
       if (j === this.selfIndex) continue;
-      let rel = f.s[j]! + f.vAlong[j]! * age - sMe;
+      // smoke on the line to the other car (any cloud, the bot's own included): a late, noisy view of it, or none at all
+      let fj = f;
+      let ageJ = age;
+      let noise = 0;
+      if (smoke !== null) {
+        const occ = smoke.segmentOcclusion(
+          car.position.x,
+          car.position.y,
+          car.position.z,
+          f.x[j]!,
+          f.y[j]!,
+          f.z[j]!,
+        );
+        if (occ >= SM.delayOcc) {
+          const dist = Math.hypot(f.x[j]! - car.position.x, f.z[j]! - car.position.z);
+          if (occ >= SM.blindOcc && dist > SM.seeNearM) continue;
+          const extra = Math.round((occ * SM.extraDelayS) / dt);
+          fj = traffic.frameAt(ageTicks + extra) ?? f;
+          ageJ = age + (fj === f ? 0 : extra * dt);
+          noise = (hash01(j * 7919 + this.selfIndex, (this.tick / C.period) | 0) - 0.5) * 2 * SM.noiseM * occ;
+        }
+      }
+      let rel = fj.s[j]! + fj.vAlong[j]! * ageJ - sMe;
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
-      if (Math.abs(f.y[j]! - myY) > C.sameLevelM) continue;
-      const vL = clamp(f.vLat[j]!, -C.maxSideSpeed, C.maxSideSpeed);
+      if (Math.abs(fj.y[j]! - myY) > C.sameLevelM) continue;
+      const vL = clamp(fj.vLat[j]!, -C.maxSideSpeed, C.maxSideSpeed);
       this.rId[m] = j;
       this.rs[m] = rel;
-      this.rd[m] = f.d[j]! + vL * age;
-      this.rvA[m] = f.vAlong[j]!;
+      this.rd[m] = fj.d[j]! + vL * ageJ + noise;
+      this.rvA[m] = fj.vAlong[j]!;
       this.rvL[m] = vL;
-      this.rEA[m] = f.extA[j]!;
-      this.rEL[m] = f.extL[j]!;
-      this.rW[m] = f.wrecked[j]!;
-      this.rBehind[m] = rel < -(f.extA[j]! + this.halfA) ? 1 : 0;
+      this.rEA[m] = fj.extA[j]!;
+      this.rEL[m] = fj.extL[j]!;
+      this.rW[m] = fj.wrecked[j]!;
+      this.rBehind[m] = rel < -(fj.extA[j]! + this.halfA) ? 1 : 0;
       this.rSoft[m] = 0;
       m++;
     }

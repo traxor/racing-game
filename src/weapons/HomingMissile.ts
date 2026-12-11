@@ -132,6 +132,8 @@ export class HomingMissile extends Projectile {
   private target: Car | null;
   /** True when the missile left the launcher with a lock (flares may clear the lock later). */
   readonly launchedWithLock: boolean;
+  /** Seconds the target has sat hidden in smoke (weapons/concealment.ts); past `loseLockS` the lock is lost like a flare's. */
+  private hiddenFor = 0;
 
   /**
    * `aim` "back": launched backward (spawned behind the car, flying along -forward); the target (if any) comes from
@@ -176,7 +178,9 @@ export class HomingMissile extends Projectile {
   /** The lock for a launch: nearest non-owner car in the forward cone (aim "front") or the rear cone (aim "back"),
    *  or null (see locks.ts). */
   static pickTarget(ctx: GameContext, owner: Car, aim: "front" | "back" = "front"): Car | null {
-    return aim === "back" ? rearLockTarget(owner, ctx.cars) : missileLockTarget(owner, ctx.cars);
+    return aim === "back"
+      ? rearLockTarget(owner, ctx.cars, ctx.concealment)
+      : missileLockTarget(owner, ctx.cars, ctx.concealment);
   }
 
   get targetCar(): Car | null {
@@ -209,6 +213,15 @@ export class HomingMissile extends Projectile {
     const T = this.V;
     this.beginStep(dt);
     const ground = T.followGround ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0;
+
+    // --- smoke: a target that stays hidden (in a cloud, or behind enough smoke) is no longer locked
+    if (this.target) {
+      const t = this.target.position;
+      if (this.ctx.concealment.hides(this.pos.x, this.pos.y, this.pos.z, t.x, t.y, t.z)) {
+        this.hiddenFor += dt;
+        if (this.hiddenFor >= TUNING.weapons.smoke.loseLockS) this.clearTarget();
+      } else this.hiddenFor = 0;
+    }
 
     // --- steering: toward the target (with lead), or straight; hold a cruise altitude.
     const desired = DESIRED.set(0, 0, 0);

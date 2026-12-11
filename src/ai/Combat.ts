@@ -25,6 +25,10 @@
 //     line (deployRangeM by aggression, deployLineM). Oil and spikes wait for a braking zone (a corner turn-in ahead, or a
 //     narrow road), the barrier for a straight, the mine goes at once; after the item patience any of them goes anyway.
 //     The leader keeps them for a chaser; a bot further back also unloads one at a racer behind it after deployHoldCapS.
+//   * Smoke (rear item, Secondary: tap = a burst, hold = a trail; weapons/smokeItem.ts): a tap when a homing projectile is on the
+//     bot (within flareRangeM, for the reaction time) or a racer is within smokeChaseM behind on a similar line; a chaser within
+//     smokeHoldM also gets a trail for smokeHoldS. The bot slows a little (smokeSlowFrac of its profile speed) on entering fresh dense
+//     smoke it sees ahead (speedCap, a soft hazard); its locks use the same smoke query as the missiles (world.smoke).
 //   * Boost (rear item, hold Secondary: weapons/boostItem.ts): burns while the speed profile has no braking zone within
 //     boostClearM ahead and the car is below boostCapFrac of its boost cap; lets go before a braking zone (the fuel is kept);
 //     burns regardless of the road for boostRushS after a respawn or recovery.
@@ -139,6 +143,7 @@ export class Combat {
     dodges: 0,
     backward: 0,
     flares: 0,
+    smoke: 0,
     gunTicks: 0,
     deployed: 0,
     rampTakes: 0,
@@ -198,6 +203,13 @@ export class Combat {
   private padFor: TrackLayout | null = null;
   private padKey = -1;
   private boostPress = false; // the Boost item is being burned this tick (Secondary held)
+  private smokePress = 0; // ticks of the Secondary button still to hold for a smoke tap
+  private smokeHoldTicks = 0; // ticks of Secondary still to hold for a smoke trail
+  private smokeCool = 0;
+  private smokeSeen = 0; // ticks the smoke condition (a missile on the bot, a chaser) has held
+  private smokeSlowTicks = 0; // ticks the smoke slowdown is still kept
+  /** Speed limit for fresh smoke ahead (m/s), Infinity = none: read by the BotDriver next to `speedCap`. */
+  smokeCap = Infinity;
   private boostRush = 0; // ticks left of the burn-regardless window after a respawn / recovery
   private boostClear: Uint8Array | null = null; // per waypoint: 1 = no braking zone within boostClearM ahead
   private boostClearFor: TrackLayout | null = null;
@@ -234,6 +246,7 @@ export class Combat {
       this.counts.dodges =
       this.counts.backward =
       this.counts.flares =
+      this.counts.smoke =
       this.counts.gunTicks =
       this.counts.deployed =
         0;
@@ -253,6 +266,9 @@ export class Combat {
     this.pressBack = false;
     this.flarePress = 0;
     this.boostPress = false;
+    this.smokePress = this.smokeHoldTicks = this.smokeSeen = 0;
+    this.smokeCap = Infinity;
+    this.smokeSlowTicks = 0;
     this.boostRush = Math.round(TUNING.ai.combat.boostRushS / TUNING.sim.fixedDt); // burn right after a respawn / recovery
     this.flareCool = 0;
     this.flareSeen = 0;
@@ -294,7 +310,7 @@ export class Combat {
 
   /** Whether the Secondary fire button (flares) is down this tick. */
   get pressingSecondary(): boolean {
-    return this.flarePress > 0 || this.boostPress;
+    return this.flarePress > 0 || this.boostPress || this.smokePress > 0 || this.smokeHoldTicks > 0;
   }
 
   /** The offset (m from the line) the bot would like for an item, 0 = none. The Tactics apply it when nothing else is on. */
@@ -318,6 +334,9 @@ export class Combat {
     this.pressBack = false;
     this.flarePress = 0;
     this.boostPress = false;
+    this.smokePress = this.smokeHoldTicks = this.smokeSeen = 0;
+    this.smokeCap = Infinity;
+    this.smokeSlowTicks = 0;
     this.flareSeen = 0;
     this.deploySeen = 0;
     this.rearTicks = 0;
@@ -344,6 +363,8 @@ export class Combat {
     this.flares(car, traffic);
     this.deployItem(car, track, mem, traffic);
     this.boostItem(car, track, mem, aLatBase);
+    this.smokeItem(car, track, traffic);
+    this.smokeAhead(car, traffic, mem);
     if (this.press > 0) {
       // the button is down: count it out (the item is already gone on the first tick)
       this.press--;
@@ -423,11 +444,11 @@ export class Combat {
 
   private fireSeeker(car: Car, mem: ControlMemory, traffic: Traffic, C: typeof TUNING.ai.combat): void {
     const world = traffic.world;
-    const target = missileLockTarget(car, world.cars);
+    const target = missileLockTarget(car, world.cars, world.smoke);
     if (!target) {
       if (++this.lostTicks > C.lockLostTicks) this.lockTicks = 0;
       // no lock ahead: a car that has stayed close behind gets the Seeker backward (Look back held)
-      const rear = rearLockTarget(car, world.cars);
+      const rear = rearLockTarget(car, world.cars, world.smoke);
       const dist = rear ? Math.hypot(rear.position.x - car.position.x, rear.position.z - car.position.z) : Infinity;
       if (rear && Combat.shootable(rear) && dist <= C.rearSeekerRangeM) {
         this.rearTicks++;
@@ -521,7 +542,7 @@ export class Combat {
   /** Tail-gunner: a car close behind (the rear lock). */
   private fireTailgunner(car: Car, traffic: Traffic): void {
     const C = TUNING.ai.combat;
-    const t = rearLockTarget(car, traffic.world.cars);
+    const t = rearLockTarget(car, traffic.world.cars, traffic.world.smoke);
     const dist = t ? Math.hypot(t.position.x - car.position.x, t.position.z - car.position.z) : Infinity;
     if (!t || !Combat.shootable(t) || dist > C.tailRangeM) {
       this.lockTicks = 0;
@@ -537,7 +558,7 @@ export class Combat {
   private fireHornet(car: Car, traffic: Traffic): void {
     const C = TUNING.ai.combat;
     const world = traffic.world;
-    const locked = hornetLockTargets(car, world.cars, "front").filter((t) => Combat.shootable(t));
+    const locked = hornetLockTargets(car, world.cars, "front", world.smoke).filter((t) => Combat.shootable(t));
     if (locked.length === 0) {
       this.lockTicks = 0;
       return;
@@ -675,6 +696,73 @@ export class Combat {
     if (onIce(sMe)) return !onIce(sMe - 12); // the drop point lies a few metres behind the car: wait until it is on the ice too
     for (let a = 40; a <= wait; a += 40) if (onIce(sMe + a)) return true;
     return false;
+  }
+
+  /**
+   * Smoke (rear item, Secondary): a tap when a homing projectile is on the bot inside the flare range for the reaction time,
+   * or a racer is close behind on a similar line; a chaser very close also gets a trail for a moment. Deterministic.
+   */
+  private smokeItem(car: Car, track: TrackLayout, traffic: Traffic): void {
+    if (this.smokePress > 0) this.smokePress--;
+    if (this.smokeHoldTicks > 0) this.smokeHoldTicks--;
+    if (this.smokeCool > 0) this.smokeCool--;
+    const rear = car.loadout.rear;
+    if (rear === null || rear.id !== "smoke" || rear.charges <= 0) {
+      this.smokeSeen = 0;
+      this.smokeHoldTicks = 0;
+      return;
+    }
+    const C = TUNING.ai.combat;
+    const world = traffic.world;
+    const range = lerp2(C.flareRangeM, this.skill.aggression);
+    let threat = false;
+    for (let k = 0; k < world.missileCount && !threat; k++) {
+      if (world.mTarget[k] !== this.selfIndex) continue;
+      const dx = car.position.x - world.mx[k]!;
+      const dz = car.position.z - world.mz[k]!;
+      if (Math.hypot(dx, dz) <= range && dx * world.mdx[k]! + dz * world.mdz[k]! > 0) threat = true;
+    }
+    let chaser = false;
+    let close = false;
+    const f = traffic.frameAt(0);
+    const me = this.selfIndex;
+    if (f) {
+      const trackLen = track.length;
+      for (let j = 0; j < f.count && j < world.racers; j++) {
+        if (j === me || f.wrecked[j] === 1) continue;
+        const rel = f.s[j]! - f.s[me]!;
+        const behind = -(rel - trackLen * Math.round(rel / trackLen));
+        if (behind <= 0 || behind > C.smokeChaseM) continue;
+        if (Math.abs(f.d[j]! - f.d[me]!) > C.deployLineM) continue;
+        chaser = true;
+        if (behind <= C.smokeHoldM) close = true;
+      }
+    }
+    this.smokeSeen = threat || chaser ? this.smokeSeen + 1 : 0;
+    if (this.smokeSeen >= this.delay && this.smokePress === 0 && this.smokeHoldTicks === 0 && this.smokeCool === 0) {
+      this.smokePress = C.pressTicks;
+      this.smokeCool = Math.ceil(C.smokeCooldownS / TUNING.sim.fixedDt);
+      this.smokeSeen = 0;
+      if (close && !threat) this.smokeHoldTicks = Math.round(C.smokeHoldS / TUNING.sim.fixedDt);
+      this.counts.smoke++;
+      this.counts.byItem.smoke = (this.counts.byItem.smoke ?? 0) + 1;
+    }
+  }
+
+  /** Fresh dense smoke on the way ahead (any cloud): a small, soft speed limit, kept a moment after (see the file header). */
+  private smokeAhead(car: Car, traffic: Traffic, mem: ControlMemory): void {
+    const smoke = traffic.world.smoke;
+    const C = TUNING.ai.combat;
+    let occ = 0;
+    if (smoke !== null && smoke.count > 0) {
+      const p = car.position;
+      const look = C.smokeSlowLookM;
+      occ = smoke.segmentOcclusion(p.x, p.y, p.z, p.x + car.forward.x * look, p.y, p.z + car.forward.z * look);
+    }
+    if (occ >= C.smokeSlowOcc) this.smokeSlowTicks = Math.round(C.smokeSlowHoldS / TUNING.sim.fixedDt);
+    else if (this.smokeSlowTicks > 0) this.smokeSlowTicks--;
+    this.smokeCap =
+      this.smokeSlowTicks > 0 ? Math.max(C.smokeMinSpeedMs, mem.vStar * (1 - C.smokeSlowFrac)) : Infinity;
   }
 
   /** Rear deployables (Secondary): drop one behind a chaser at a sensible place (see the file header). */

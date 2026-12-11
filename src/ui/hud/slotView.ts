@@ -21,6 +21,7 @@ export const ITEM_NAMES: Record<ItemId, string> = {
   barrier: "BARRIER",
   mine: "MINE",
   boost: "BOOST",
+  smoke: "SMOKE",
 };
 
 /** Border / accent colour of each item. */
@@ -38,6 +39,7 @@ export const ITEM_COLOR: Record<ItemId, string> = {
   barrier: "#f2f2ee",
   mine: "#ff4a3a",
   boost: "#4ad8ff",
+  smoke: "#b7bcc4",
 };
 
 /** Border colour of the roof slot / the mini slots with nothing mounted. */

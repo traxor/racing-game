@@ -75,6 +75,8 @@ export class Nametags {
   private readonly vis: Float32Array;
   private readonly clear: Uint8Array;
   private readonly checked: Uint8Array;
+  /** Per car index: 1 = shown, fading to 0 while the car sits in smoke (the veil of weapons/concealment.ts). */
+  private readonly smokeVis: Float32Array;
   private cursor = 0;
   private readonly eligible: (i: number) => boolean;
 
@@ -85,6 +87,7 @@ export class Nametags {
     cars: readonly TagCar[],
     info: TagRaceInfo,
     private readonly buildings: readonly BoxOccluder[] = [],
+    private readonly concealed?: (car: Car) => boolean,
   ) {
     this.adt = adt;
     this.scene = scene;
@@ -95,6 +98,7 @@ export class Nametags {
     this.vis = new Float32Array(cars.length);
     this.clear = new Uint8Array(cars.length);
     this.checked = new Uint8Array(cars.length);
+    this.smokeVis = new Float32Array(cars.length).fill(1);
     this.eligible = (i) => this.cars[i]!.car.role === "racer";
     const N = TUNING.hud.nametags;
     for (let i = 0; i < N.maxTags; i++) {
@@ -213,7 +217,14 @@ export class Nametags {
       const dz = p.z - camPos.z;
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       this.vis[s.car] = stepFade(this.vis[s.car]!, this.clear[s.car]!, dt, N.occlusionFadeS);
-      const alpha = tagAlpha(dist, N, this.vis[s.car]!, car.wrecked);
+      // a car in smoke loses its tag (faded over the occlusion time, so a puff does not flicker it)
+      this.smokeVis[s.car] = stepFade(
+        this.smokeVis[s.car]!,
+        this.concealed && this.concealed(car) ? 0 : 1,
+        dt,
+        N.occlusionFadeS,
+      );
+      const alpha = tagAlpha(dist, N, this.vis[s.car]!, car.wrecked) * this.smokeVis[s.car]!;
       projectAnchor(p.x, p.y + car.spec.height + N.lift, p.z, this.viewProj.m, W, H, this.proj);
       if (
         alpha <= 0.01 ||

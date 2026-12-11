@@ -21,6 +21,7 @@ import type { Car } from "./vehicle/Car";
 import type { CarClassId } from "./vehicle/CarClass";
 import type { CarState } from "./vehicle/CarState";
 import type { DamagePart } from "./vehicle/Damage";
+import type { Concealment } from "./weapons/concealment";
 import type { Loadout } from "./weapons/loadout";
 import type { Weapon } from "./weapons/Weapon";
 
@@ -96,6 +97,7 @@ export const ITEM_IDS = [
   "barrier",
   "mine",
   "boost",
+  "smoke",
 ] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
@@ -137,6 +139,10 @@ export interface GameContext {
    * without ice.
    */
   breakIce(at: Vector3, kind: IceBlastKind, owner: number): void;
+  /** The smoke volumes (weapons/concealment.ts): the shared query for locks, bots, the veil, the minimap and the nametags. */
+  readonly concealment: Concealment;
+  /** `owner` dropped smoke behind it (sim event, from the Smoke item): a burst (tap) or a trail puff (`puff`). Spawns the volume in `concealment`. */
+  dropSmoke(owner: Car, puff: boolean): void;
   /** `owner` drops a rear deployable behind it (sim event): oil, spikes and mine are ground hazards, the barrier a physics block. */
   deploy(owner: Car, kind: DeployKind): void;
   /** True only while a client predicts its own car (RaceSession.stepPredicted): item presses run their car-local part
@@ -381,6 +387,8 @@ export interface DebugApi {
   setCarState(car: number, state: CarState): void;
 
   giveItem(item: ItemId | null): void;
+  /** Debug: drops a smoke cloud (a burst of radius `r`, default TUNING.weapons.smoke.burstRadiusM) at ground (x, z); no owner. Returns the volume count. */
+  smokeAt(x: number, z: number, r?: number): number;
   /** false: the render loop stops ticking the sim; only advance() moves time. Default true. */
   setRealtime(on: boolean): void;
   /** Restores the initial state: cars at their spots and at rest, items/hit counts/laps cleared,
