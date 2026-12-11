@@ -650,10 +650,10 @@ export const TUNING = {
       boost: [0.6, 1.0],
       // Smoke (defensive, v23): for the leader, who has the chasers behind it (its weight is part of the defensive share)
       // Chain shot (offensive, v23): a pack weapon, so a little more for the back of the pack
-      chainshot: [0.7, 1.1],
-      smoke: [0.6, 0.2], // keeps the bands: leader <= 58% defensive, last >= 57% offensive (unit check)
+      chainshot: [0.55, 0.7],
+      smoke: [0.85, 0.3], // v23: with chainshot + grapple in the roster this keeps the bands (unit check)
       // Grapple (offensive, v23): a catch-up tool, more often for the back of the pack (it tows a car forward toward a rival)
-      grapple: [0.5, 1.0],
+      grapple: [0.4, 0.65],
     },
     // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
     // burns fuel; `holdTail` is the boost seconds left after the release (so a tap does not stutter).
