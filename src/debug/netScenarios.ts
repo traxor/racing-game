@@ -27,6 +27,7 @@ import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
 import { gridOrder } from "../race/grid";
 import { RaceSession } from "../race/RaceSession";
+import { grappleState, probeFor } from "../weapons/grappleItem";
 import { NetClient } from "../net/NetClient";
 import { LatentTransport } from "../net/testing/LatentTransport";
 import { blendClock, bracketSnapshots } from "../net/Interpolator";
@@ -4159,13 +4160,21 @@ class WireTap {
   /** tether id -> first / last wire entry, and whether a broken entry was seen (with its cause code). */
   tethers = new Map<number, { first: NetTether; last: NetTether; broken: boolean; cause: number; firstAtMs: number }>();
   smokeIds = new Set<number>();
+  /** Projectile kinds seen, lying-chain ids seen and, per racer, the wrap (`wr`) the wire carried (v23 part 2). */
+  projKinds = new Set<string>();
+  grappleModes: number[] = [];
+  chainIds = new Set<number>();
+  wraps = new Map<number, { maxLeft: number; frames: number }>();
   /** performance.now() of the first snapshot that carried any smoke. */
   firstSmokeAtMs = -1;
   scan(net: NetClient): void {
     for (const s of net.snapshots()) {
       if (s.tick <= this.lastTick) continue;
       this.lastTick = s.tick;
-      for (const e of s.events) this.events[e.type] = (this.events[e.type] ?? 0) + 1;
+      for (const e of s.events) {
+        this.events[e.type] = (this.events[e.type] ?? 0) + 1;
+        if (e.type === "grapple") this.grappleModes.push(e.m);
+      }
       for (const t of s.tethers ?? []) {
         const seen = this.tethers.get(t.id);
         if (!seen) this.tethers.set(t.id, { first: t, last: t, broken: t.s === 1, cause: t.c ?? -1, firstAtMs: performance.now() });
@@ -4177,6 +4186,15 @@ class WireTap {
           }
         }
       }
+      for (const p of s.projectiles) this.projKinds.add(p.k);
+      for (const ch of s.chains ?? []) this.chainIds.add(ch[0]);
+      s.cars.forEach((cr, i) => {
+        if (!cr.wr) return;
+        const w = this.wraps.get(i) ?? { maxLeft: 0, frames: 0 };
+        w.maxLeft = Math.max(w.maxLeft, cr.wr[0]);
+        w.frames++;
+        this.wraps.set(i, w);
+      });
       if (s.smoke && s.smoke.length > 0) {
         if (this.firstSmokeAtMs < 0) this.firstSmokeAtMs = performance.now();
         for (const v of s.smoke) this.smokeIds.add(v[0]);
@@ -4491,9 +4509,522 @@ const smokeNet: ScenarioFn = async (env, c) => {
   }
 };
 
+/**
+ * v23 WP5 part 2 `grappleNet`: racer A (predicted, autopilot) throws its Grapple at racer B 22 m ahead (placed by the server on a
+ * straight) and holds Front for 1.8 s. The bolt shows on A's screen at the press and the server's takes it over (the own `grapple`
+ * event is swallowed), B's wire carries the bolt, the cable and the launch event; both clients rebuild the harpoon with the server's
+ * ends; A's reel while holding is predicted (the rest length follows the server's, few and small corrections); the release lets
+ * the line go on both clients. On the pinewood map a second run hooks a tree (anchor) and checks the world end on both clients.
+ */
+const grappleNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      let viewer: Viewer | null = null;
+      let phase = "wait" as "wait" | "placed" | "hold" | "released" | "done";
+      let pressOn = false;
+      let pressCalls = 0;
+      let pressAt = 0;
+      let relAt = 0;
+      let placedAt = 0;
+      let probeMode = "";
+      let attempts = 1;
+      let srvInfo = "";
+      let srvInfo2 = "";
+      let before = { replays: 0, corrections: 0, reasons: {} as Record<string, number>, swallowed: 0, visuals: 0 };
+      let after = before;
+      let visualAt = -1;
+      let tetherId = -1;
+      let meIdx = -1;
+      let maxRestDiff = 0;
+      let samples = 0;
+      const A = { sawLive: false, endsOk: false, maxTension: 0, goneAfter: false, restDrop: 0, sawBroken: false };
+      const B = { sawLive: false, endsOk: false, goneAfter: false, sawBroken: false };
+      const tapA = new WireTap();
+      const r = await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 40,
+        mapId: "test-oval",
+        laps: 5,
+        beforeStart: async () => {
+          viewer = await connectViewer(rig.url, env, "test-oval", rttMs, "Viewer");
+        },
+        stopWhen: () => phase === "done",
+        inputOverride: (_car, _s, base) => {
+          if (!pressOn) return base;
+          if (pressCalls++ === 0) pressAt = performance.now();
+          return { ...base, useFront: true };
+        },
+        onFrame: (session, net, frame, dt) => {
+          const v = viewer!;
+          v.pump(dt);
+          tapA.scan(net);
+          const me = net.myIndex;
+          meIdx = me;
+          const car = session.racers[me]!;
+          const now = performance.now();
+          const srv = rig.server.game.currentRace?.session;
+          if (phase === "wait" && srv && v.index >= 0 && v.session && car.speedKmh > 60 && frame > 240) {
+            const bc = srv.racers[v.index]!;
+            if (bc.speedKmh > 60 && Math.abs(bc.yawRate) < 0.04) {
+              const fx = bc.forward.x;
+              const fz = bc.forward.z;
+              const l = Math.hypot(fx, fz) || 1;
+              srv.debug.giveItemTo(me, "grapple");
+              srv.debug.teleportCar(me, bc.position.x - (fx / l) * 22, bc.position.z - (fz / l) * 22, Math.atan2(fx, fz), bc.speedKmh / 3.6, true);
+              phase = "placed";
+              placedAt = now - 700; // the settle time is shorter than for the first look: B is heading for a corner
+            }
+            return;
+          }
+          if (phase === "placed" && now - placedAt > 1400 && car.loadout.front?.id === "grapple") {
+            probeMode = probeFor(session, car).mode;
+            if (probeMode !== "harpoon") {
+              // B drifted out of the cone: put A back behind it and look again
+              placedAt = now - 900;
+              const bc = rig.server.game.currentRace!.session.racers[v.index]!;
+              const l = Math.hypot(bc.forward.x, bc.forward.z) || 1;
+              rig.server.game.currentRace!.session.debug.teleportCar(me, bc.position.x - (bc.forward.x / l) * 22, bc.position.z - (bc.forward.z / l) * 22, Math.atan2(bc.forward.x, bc.forward.z), bc.speedKmh / 3.6, true);
+              return;
+            }
+            const ps = session.predictionStats();
+            const fs = session.fireStats();
+            before = { replays: ps.replays, corrections: ps.corrections.length, reasons: { ...ps.reasons }, swallowed: fs.swallowed, visuals: fs.visualLog.length };
+            phase = "hold";
+            pressOn = true;
+            if (srv) {
+              const sa = srv.racers[me]!;
+              const sb = srv.racers[v.index]!;
+              srvInfo = `server gap ${fmt(Math.hypot(sa.position.x - sb.position.x, sa.position.z - sb.position.z))} m, A ${fmt(sa.speedKmh)} B ${fmt(sb.speedKmh)} km/h, `;
+            }
+            return;
+          }
+          if (phase === "hold" || phase === "released") {
+            if (srv && phase === "hold" && now - pressAt > 700) {
+              const gs = grappleState(srv.racers[me]!);
+              srvInfo2 = JSON.stringify({ ph: gs.phase, mode: gs.mode, hooks: gs.hooks, blocked: gs.blocked, presses: gs.presses, res: gs.bolt?.result ?? null });
+              if (gs.hooks === 0 && gs.phase === 0 && attempts < 4) {
+                // the bolt missed (B entered a corner and left its line): place A behind B again and throw again
+                attempts++;
+                pressOn = false;
+                pressCalls = 0;
+                visualAt = -1;
+                phase = "wait";
+                return;
+              }
+            }
+            if (phase === "hold" && pressCalls > 0 && visualAt < 0) {
+              const vl = session.fireStats().visualLog;
+              const hit = vl.slice(before.visuals).find((x) => x.kind === "grapple");
+              if (hit) visualAt = hit.atMs;
+            }
+            if (phase === "hold" && pressCalls > 0 && now - pressAt > 1800) {
+              pressOn = false;
+              relAt = now;
+              phase = "released";
+            }
+            const ids = [...tapA.tethers.keys()];
+            if (ids.length > 0 && tetherId < 0) tetherId = ids[0]!;
+            const wire = tetherId >= 0 ? tapA.tethers.get(tetherId) : undefined;
+            for (const [who, ses] of [
+              [A, session],
+              [B, v.session],
+            ] as const) {
+              if (!ses) continue;
+              const slot = ses.tethers.slots.find((t) => t.id === tetherId && tetherId >= 0);
+              if (slot?.state === "live") {
+                who.sawLive = true;
+                if (wire) who.endsOk ||= slot.kind === "harpoon" && slot.a.car === me && slot.b.car === v.index && slot.owner === me;
+                if (who === A) {
+                  A.maxTension = Math.max(A.maxTension, slot.tension);
+                  const sv = srv?.tethers.get(tetherId);
+                  if (sv && sv.state === "live") {
+                    maxRestDiff = Math.max(maxRestDiff, Math.abs(slot.rest - sv.rest));
+                    samples++;
+                  }
+                }
+              }
+              if (slot?.state === "broken") who.sawBroken = true;
+            }
+            if (phase === "released" && wire?.broken && !anyTether(session) && !anyTether(v.session)) {
+              A.goneAfter = B.goneAfter = true;
+            }
+            if ((A.goneAfter && now - relAt > 1200) || now - (relAt || now) > 6000 || (phase === "hold" && now - pressAt > 8000)) {
+              const ps = session.predictionStats();
+              after = { replays: ps.replays, corrections: ps.corrections.length, reasons: { ...ps.reasons }, swallowed: session.fireStats().swallowed, visuals: before.visuals };
+              phase = "done";
+            }
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      const V = viewer as Viewer | null;
+      const tag = `grapple ${rttMs}`;
+      const wire = tetherId >= 0 ? tapA.tethers.get(tetherId) : undefined;
+      const corr = r.corrections.slice(before.corrections, after.corrections);
+      const maxCorr = corr.length ? Math.max(...corr) : 0;
+      const reasons = diffReasons(after.reasons, before.reasons);
+      console.log(
+        `    [grappleNet] rtt ${rttMs}: probe ${probeMode}, press -> own bolt ${fmt(visualAt - pressAt)} ms, replays ${after.replays - before.replays}, ` +
+          `corrections ${corr.length} (max ${fmt(maxCorr * 100)} cm), reasons ${JSON.stringify(reasons)}, rest diff max ${fmt(maxRestDiff)} m over ${samples} samples, ` +
+          `A tension max ${fmt(A.maxTension)} N, rest ${wire ? `${fmt(wire.first.r)} -> ${fmt(wire.last.r)}` : "-"}, swallowed ${after.swallowed - before.swallowed}, launch modes ${JSON.stringify(tapA.grappleModes)}, ${srvInfo}${srvInfo2}`,
+      );
+      c.check(`${tag}: the harpoon probe found B and the throw was made`, phase === "done" && probeMode === "harpoon" && pressAt > 0, `${phase} ${probeMode}`);
+      c.check(`${tag}: the server made a harpoon tether from A to B (wire)`, !!wire && wire.first.k === 0 && wire.first.a[0] === meIdx && wire.first.b[0] === V!.index && wire.first.o === meIdx, JSON.stringify(wire?.first));
+      c.check(`${tag}: the wire carries the slipping clutch (slipN)`, wire?.first.p?.[7] === TUNING.weapons.grapple.harpoon.slipN, String(wire?.first.p?.[7]));
+      c.range(`${tag}: A's own bolt shows within 80 ms of the press`, visualAt - pressAt, 0, 80, " ms");
+      c.check(`${tag}: A's own launch event was swallowed (the thump played at the press)`, after.swallowed - before.swallowed >= 1, String(after.swallowed - before.swallowed));
+      c.check(`${tag}: A and B rebuilt the cable with the right ends`, A.sawLive && A.endsOk && B.sawLive && B.endsOk, JSON.stringify({ A, B }));
+      c.check(`${tag}: the bolt was on B's wire (kind grapple) and B got one launch event per throw`, V!.tap.projKinds.has("grapple") && V!.tap.events.grapple === attempts, `${[...V!.tap.projKinds].join(",")} ${V!.tap.events.grapple}`);
+      c.check(`${tag}: B got one tetherHit and one tetherBreak`, V!.tap.events.tetherHit === 1 && V!.tap.events.tetherBreak === 1, JSON.stringify({ hit: V!.tap.events.tetherHit, brk: V!.tap.events.tetherBreak }));
+      c.check(`${tag}: the reel ran while Front was held (rest shrank by metres)`, !!wire && wire.first.r - wire.last.r > 2, wire ? `${wire.first.r} -> ${wire.last.r}` : "no wire");
+      c.check(`${tag}: A felt the pull`, A.maxTension > 500, fmt(A.maxTension));
+      c.range(`${tag}: A's predicted rest length vs the server's now`, maxRestDiff, 0, 14 * (rttMs / 1000 + 0.12) + 0.6, " m");
+      // a hard tow can also end by the drift rule (cause 1, "slip") before the release: the line is gone either way
+      c.check(`${tag}: the line is gone on both clients after the release (cause manual or slip)`, A.goneAfter && B.goneAfter && (wire?.cause === 6 || wire?.cause === 1), `${A.goneAfter} ${B.goneAfter} cause ${wire?.cause}`);
+      c.range(`${tag}: A's largest correction during the throw`, maxCorr, 0, rttMs > 100 ? 1.2 : 0.6, " m");
+      // a tow ties the own car to a near car that is simulated on a repeated input: its real steering shows up as small corrections
+      c.range(`${tag}: A's corrections over 5 cm during the throw`, corr.filter((x) => x > 0.05).length, 0, rttMs > 100 ? 20 : 6);
+      c.check(`${tag}: A is still predicted, no NaN`, r.predicted && !r.nan, `${r.predicted} ${r.nan}`);
+      V?.dispose();
+    });
+  }
+
+  // an anchor swing on a map with trees
+  await withRig(env, { debug: true }, async (rig) => {
+    const rttMs = 60;
+    let viewer: Viewer | null = null;
+    let phase = "wait" as "wait" | "hold" | "released" | "done";
+    let pressOn = false;
+    let pressAt = 0;
+    let tetherId = -1;
+    let probeMode = "";
+    const A = { sawLive: false, endsOk: false, goneAfter: false };
+    const B = { sawLive: false, endsOk: false, goneAfter: false };
+    let before = { corrections: 0 };
+    let after = before;
+    let relAt = 0;
+    let maxAnchorDiff = 0;
+    const tapA = new WireTap();
+    const r = await runPredictedDrive({
+      url: rig.url,
+      wasmBinary: env.wasmBinary,
+      rttMs,
+      jitterMs: rttMs / 10,
+      seconds: 45,
+      mapId: "pinewood-ridge",
+      laps: 5,
+      beforeStart: async () => {
+        viewer = await connectViewer(rig.url, env, "pinewood-ridge", rttMs, "Viewer");
+      },
+      stopWhen: () => phase === "done",
+      inputOverride: (_car, _s, base) => (pressOn ? { ...base, useFront: true } : base),
+      onFrame: (session, net, frame, dt) => {
+        const v = viewer!;
+        v.pump(dt);
+        tapA.scan(net);
+        const me = net.myIndex;
+        const car = session.racers[me]!;
+        const now = performance.now();
+        const srv = rig.server.game.currentRace?.session;
+        if (phase === "wait") {
+          if (frame < 200 || car.speedKmh < 50 || !srv || !v.session) return;
+          if (car.loadout.front?.id !== "grapple") {
+            srv.debug.giveItemTo(me, "grapple");
+            return;
+          }
+          if (frame % 6 !== 0) return;
+          probeMode = probeFor(session, car).mode;
+          if (probeMode === "anchor") {
+            before = { corrections: session.predictionStats().corrections.length };
+            pressAt = now;
+            pressOn = true;
+            phase = "hold";
+          }
+          return;
+        }
+        const ids = [...tapA.tethers.keys()];
+        if (ids.length > 0 && tetherId < 0) tetherId = ids[0]!;
+        const wire = tetherId >= 0 ? tapA.tethers.get(tetherId) : undefined;
+        for (const [who, ses] of [
+          [A, session],
+          [B, v.session],
+        ] as const) {
+          const slot = ses?.tethers.slots.find((t) => t.id === tetherId && tetherId >= 0);
+          if (slot?.state === "live") {
+            who.sawLive = true;
+            who.endsOk ||= slot.kind === "anchor" && slot.a.car === me && slot.b.car === -1 && !!wire && Math.abs(slot.b.x - wire.first.b[1]) < 0.02 && Math.abs(slot.b.z - wire.first.b[3]) < 0.02;
+            if (who === A && wire) maxAnchorDiff = Math.max(maxAnchorDiff, Math.hypot(slot.b.x - wire.first.b[1], slot.b.z - wire.first.b[3]));
+          }
+        }
+        if (phase === "hold" && now - pressAt > 1500) {
+          pressOn = false;
+          relAt = now;
+          phase = "released";
+        }
+        if (phase === "released") {
+          if (wire?.broken && !anyTether(session) && !anyTether(v.session)) A.goneAfter = B.goneAfter = true;
+          if ((A.goneAfter && now - relAt > 800) || now - relAt > 6000) {
+            after = { corrections: session.predictionStats().corrections.length };
+            phase = "done";
+          }
+        }
+      },
+      log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+    });
+    const V = viewer as Viewer | null;
+    const wire = tetherId >= 0 ? tapA.tethers.get(tetherId) : undefined;
+    const corr = r.corrections.slice(before.corrections, after.corrections);
+    const maxCorr = corr.length ? Math.max(...corr) : 0;
+    console.log(`    [grappleNet] anchor: probe ${probeMode}, tether ${tetherId}, corrections ${corr.length} (max ${fmt(maxCorr * 100)} cm), anchor diff ${fmt(maxAnchorDiff)} m`);
+    c.check(`anchor: the probe found a post and the throw was made`, phase === "done" && probeMode === "anchor", `${phase} ${probeMode}`);
+    c.check(`anchor: the wire has an anchor tether from A to a world point`, !!wire && wire.first.k === 1 && wire.first.b[0] === -1, JSON.stringify(wire?.first));
+    c.check(`anchor: A and B rebuilt it with the same world end`, A.sawLive && A.endsOk && B.sawLive && B.endsOk, JSON.stringify({ A, B }));
+    c.check(`anchor: released and gone on both clients`, A.goneAfter && B.goneAfter, `${A.goneAfter} ${B.goneAfter}`);
+    c.check(`anchor: B got the launch event, the hook and the break`, V!.tap.events.grapple === 1 && V!.tap.events.tetherHit === 1 && V!.tap.events.tetherBreak >= 1, JSON.stringify(V!.tap.events));
+    c.range(`anchor: A's largest correction during the swing`, maxCorr, 0, 1.0, " m");
+    c.check(`anchor: A is still predicted, no NaN`, r.predicted && !r.nan, `${r.predicted} ${r.nan}`);
+    V?.dispose();
+  });
+};
+
+/**
+ * v23 WP5 part 2 `chainNet`: racer A (predicted) throws its Chain shot. (1) At B (a predicted client too, 22 m ahead): the own
+ * chain shows at the press; B's wrap reaches the wire (`wr`) and A's replica of B (the chain round the wheels), B's predicted
+ * steering is clamped like the server's (few replays), the clank event reaches B and A. (2) At the pair B + C side by side: both
+ * wrapped and a "chain" tether between them in every client's pool. (3) At nothing: the chain lies on the road and every
+ * client lists it (the server's id), until it is gone.
+ */
+const chainNet: ScenarioFn = async (env, c) => {
+  const rttMs = 80;
+  await withRig(env, { debug: true }, async (rig) => {
+    let vB: Viewer | null = null;
+    let vC: Viewer | null = null;
+    type Ph = "wait" | "single" | "single-watch" | "pair" | "pair-watch" | "lie" | "lie-watch" | "done";
+    let phase = "wait" as Ph;
+    let pressCalls = 0;
+    let pressOn = 0; // number of input samples that still press Primary
+    let pressAt = 0;
+    let phaseAt = 0;
+    let visualAt = -1;
+    let visualDelta = 9999;
+    let pairInfo = "";
+    const S = { wrapWire: false, wrapA: false, wrapB: false, maxWrapLeft: 0, steerClampSeen: 1, replaysB: 0, corrB: 0, maxCorrB: 0, reasonsB: {} as Record<string, number>, clankB: 0, clankA: 0 };
+    const P = { tetherA: false, tetherB: false, tetherC: false, wrapB: false, wrapC: false };
+    const L = { serverId: -1, A: false, B: false, C: false, wire: false };
+    const tapA = new WireTap();
+    let snapB = { replays: 0, corrections: 0, reasons: {} as Record<string, number> };
+    const place = (srv: RaceSession, me: number, bIdx: number, cIdx: number): void => {
+      // A on the line 22 m behind B; C 70 m behind A so it is nowhere near the chain
+      const bc = srv.racers[bIdx]!;
+      const l = Math.hypot(bc.forward.x, bc.forward.z) || 1;
+      const fx = bc.forward.x / l;
+      const fz = bc.forward.z / l;
+      const h = Math.atan2(fx, fz);
+      const sp = bc.speedKmh / 3.6;
+      srv.debug.teleportCar(me, bc.position.x - fx * 22, bc.position.z - fz * 22, h, sp, true);
+      srv.debug.teleportCar(cIdx, bc.position.x - fx * 92, bc.position.z - fz * 92, h, sp, true);
+    };
+    const r = await runPredictedDrive({
+      url: rig.url,
+      wasmBinary: env.wasmBinary,
+      rttMs,
+      jitterMs: rttMs / 10,
+      seconds: 60,
+      mapId: "test-oval",
+      laps: 5,
+      beforeStart: async () => {
+        vB = await connectViewer(rig.url, env, "test-oval", rttMs, "ViewerB", true);
+        vC = await connectViewer(rig.url, env, "test-oval", rttMs, "ViewerC");
+      },
+      stopWhen: () => phase === "done",
+      inputOverride: (_car, _s, base) => {
+        if (pressOn <= 0) return base;
+        if (pressCalls++ === 0) pressAt = performance.now();
+        pressOn--;
+        return { ...base, useItem: true };
+      },
+      onFrame: (session, net, frame, dt) => {
+        const b = vB!;
+        const cc = vC!;
+        b.pump(dt);
+        cc.pump(dt);
+        tapA.scan(net);
+        const me = net.myIndex;
+        const car = session.racers[me]!;
+        const now = performance.now();
+        const srv = rig.server.game.currentRace?.session;
+        if (!srv || b.index < 0 || cc.index < 0 || !b.session || !cc.session) return;
+        const bi = b.index;
+        const ci = cc.index;
+        const bCarSrv = srv.racers[bi]!;
+        const bPred = b.session.racers[bi]!;
+        if (phase === "wait" && car.speedKmh > 60 && frame > 240 && bCarSrv.speedKmh > 60 && Math.abs(bCarSrv.yawRate) < 0.04) {
+          srv.debug.giveItemTo(me, "chainshot");
+          place(srv, me, bi, ci);
+          phase = "single";
+          phaseAt = now;
+          return;
+        }
+        if (phase === "single" && now - phaseAt > 1500 && car.loadout.roof?.id === "chainshot") {
+          const ps = b.session.predictionStats();
+          snapB = { replays: ps.replays, corrections: ps.corrections.length, reasons: { ...ps.reasons } };
+          pressOn = 3;
+          pressCalls = 0;
+          phase = "single-watch";
+          phaseAt = now;
+          return;
+        }
+        if (phase === "single-watch") {
+          if (visualAt < 0 && pressCalls > 0) {
+            const hit = session.fireStats().visualLog.find((x) => x.kind === "chainshot" && x.atMs >= pressAt - 5);
+            if (hit) {
+              visualAt = hit.atMs;
+              visualDelta = hit.atMs - pressAt;
+            }
+          }
+          const w = tapA.wraps.get(bi);
+          if (w) S.wrapWire = true;
+          const aSeesB = session.racers[bi]!.hp.wrapLeft;
+          if (aSeesB > 0) S.wrapA = true;
+          const bOwn = bPred.hp.wrapLeft;
+          if (bOwn > 0) {
+            S.wrapB = true;
+            S.maxWrapLeft = Math.max(S.maxWrapLeft, bOwn);
+            S.steerClampSeen = Math.min(S.steerClampSeen, bPred.hp.wrapSteer);
+          }
+          if (now - phaseAt > 4200) {
+            const ps = b.session.predictionStats();
+            S.replaysB = ps.replays - snapB.replays;
+            const cr = ps.corrections.slice(snapB.corrections);
+            S.corrB = cr.length;
+            S.maxCorrB = cr.length ? Math.max(...cr) : 0;
+            S.reasonsB = diffReasons(ps.reasons, snapB.reasons);
+            S.clankB = b.tap.events.chainWrap ?? 0;
+            S.clankA = tapA.events.chainWrap ?? 0;
+            phase = "pair";
+            phaseAt = now;
+          }
+          return;
+        }
+        if (phase === "pair") {
+          // wait out the wrap, then B and C side by side 22 m ahead of A (centres 2.4 m apart)
+          if (now - phaseAt < 800) return;
+          const ac = srv.racers[me]!;
+          const l = Math.hypot(ac.forward.x, ac.forward.z) || 1;
+          const fx = ac.forward.x / l;
+          const fz = ac.forward.z / l;
+          const rx = fz;
+          const rz = -fx;
+          const h = Math.atan2(fx, fz);
+          const sp = ac.speedKmh / 3.6;
+          srv.debug.giveItemTo(me, "chainshot");
+          srv.debug.teleportCar(bi, ac.position.x + fx * 20 - rx * 1.2, ac.position.z + fz * 20 - rz * 1.2, h, sp, true);
+          srv.debug.teleportCar(ci, ac.position.x + fx * 20 + rx * 1.2, ac.position.z + fz * 20 + rz * 1.2, h, sp, true);
+          // the pair drives straight on (the autopilots would pull both to the line and bump them apart)
+          srv.debug.setRacerInput(bi, { steer: 0, throttle: 0.5, brake: 0 });
+          srv.debug.setRacerInput(ci, { steer: 0, throttle: 0.5, brake: 0 });
+          phase = "pair-watch";
+          phaseAt = now;
+          return;
+        }
+        if (phase === "pair-watch") {
+          // press as soon as the placement is stable (one second), once
+          if (pressOn <= 0 && now - phaseAt > 300 && now - phaseAt < 560) {
+            pressOn = 3;
+            pressCalls = 0;
+            const ac = srv.racers[me]!;
+            const lat = (k: number): string => {
+              const o = srv.racers[k]!;
+              const dx = o.position.x - ac.position.x;
+              const dz = o.position.z - ac.position.z;
+              return `${fmt(dx * ac.forward.z - dz * ac.forward.x)}/${fmt(dx * ac.forward.x + dz * ac.forward.z)}`;
+            };
+            pairInfo = `at press lat/ahead B ${lat(bi)} C ${lat(ci)}`;
+          }
+          for (const [who, ses] of [
+            ["A", session],
+            ["B", b.session],
+            ["C", cc.session],
+          ] as const) {
+            const slot = ses.tethers.slots.find((t) => t.kind === "chain" && t.state === "live");
+            if (slot && ((slot.a.car === bi && slot.b.car === ci) || (slot.a.car === ci && slot.b.car === bi))) P[`tether${who}`] = true;
+          }
+          if (srv.racers[bi]!.hp.wrapLeft > 0) P.wrapB = true;
+          if (srv.racers[ci]!.hp.wrapLeft > 0) P.wrapC = true;
+          if (now - phaseAt > 3500) {
+            srv.debug.setRacerInput(bi, null);
+            srv.debug.setRacerInput(ci, null);
+            phase = "lie";
+            phaseAt = now;
+          }
+          return;
+        }
+        if (phase === "lie") {
+          // nothing ahead: B and C far behind, a fresh chain flies its 80 m and lies on the road
+          if (now - phaseAt < 2500) return;
+          const ac = srv.racers[me]!;
+          const l = Math.hypot(ac.forward.x, ac.forward.z) || 1;
+          const fx = ac.forward.x / l;
+          const fz = ac.forward.z / l;
+          const h = Math.atan2(fx, fz);
+          const sp = ac.speedKmh / 3.6;
+          srv.debug.giveItemTo(me, "chainshot");
+          srv.debug.teleportCar(bi, ac.position.x - fx * 120, ac.position.z - fz * 120, h, sp, true);
+          srv.debug.teleportCar(ci, ac.position.x - fx * 150, ac.position.z - fz * 150, h, sp, true);
+          phase = "lie-watch";
+          phaseAt = now;
+          return;
+        }
+        if (phase === "lie-watch") {
+          if (pressOn <= 0 && now - phaseAt > 300 && now - phaseAt < 560) {
+            pressOn = 3;
+            pressCalls = 0;
+          }
+          if (srv.lyingChainIds().length > 0) L.serverId = srv.lyingChainIds()[0]!;
+          if (L.serverId >= 0) {
+            if (session.replicaChains.some((x) => x.id === L.serverId)) L.A = true;
+            if (b.session.replicaChains.some((x) => x.id === L.serverId)) L.B = true;
+            if (cc.session.replicaChains.some((x) => x.id === L.serverId)) L.C = true;
+            if (tapA.chainIds.has(L.serverId)) L.wire = true;
+          }
+          if (now - phaseAt > 3800) phase = "done";
+        }
+      },
+      log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+    });
+    const B = vB as Viewer | null;
+    const C = vC as Viewer | null;
+    const tag = "chain";
+    console.log(
+      `    [chainNet] rtt ${rttMs}: own chain ${fmt(visualDelta)} ms after the press; wrap wire ${S.wrapWire} A-sees ${S.wrapA} B-own ${S.wrapB} (max ${fmt(S.maxWrapLeft)} s, steer clamp ${fmt(S.steerClampSeen)}); ` +
+        `B replays ${S.replaysB} reasons ${JSON.stringify(S.reasonsB)}, corrections ${S.corrB} (max ${fmt(S.maxCorrB * 100)} cm); clank events A ${S.clankA} B ${S.clankB}; ` +
+        `pair ${JSON.stringify(P)} ${pairInfo}; lying ${JSON.stringify(L)}`,
+    );
+    c.check(`${tag}: the run reached the end`, phase === "done", phase);
+    c.range(`${tag}: A's own chain shows within 80 ms of the press`, visualDelta, 0, 80, " ms");
+    c.check(`${tag}: the chain projectile (kind chainshot) was on the wire`, tapA.projKinds.has("chainshot"), [...tapA.projKinds].join(","));
+    c.check(`${tag}: B's wrap reached the wire (wr) and A's replica of B (the chain round the wheels)`, S.wrapWire && S.wrapA, `${S.wrapWire} ${S.wrapA}`);
+    c.check(`${tag}: B's own predicted car holds the wrap with the steering clamp`, S.wrapB && S.steerClampSeen < 0.6, `${S.wrapB} clamp ${fmt(S.steerClampSeen)}`);
+    c.range(`${tag}: B's replays around the wrap (the start, the end, a few reconciliations)`, S.replaysB, 0, 14);
+    c.range(`${tag}: B's largest correction while wrapped`, S.maxCorrB, 0, 0.6, " m");
+    c.check(`${tag}: B and A got the clank event`, S.clankB >= 1 && S.clankA >= 1, `${S.clankB} ${S.clankA}`);
+    c.check(`${tag}: the pair is tethered on every client (kind chain, B-C)`, P.tetherA && P.tetherB && P.tetherC, JSON.stringify(P));
+    c.check(`${tag}: both cars of the pair are wrapped`, P.wrapB && P.wrapC, JSON.stringify(P));
+    c.check(`${tag}: a lying chain is on the server and on every client (the server's id)`, L.serverId >= 0 && L.A && L.B && L.C && L.wire, JSON.stringify(L));
+    c.check(`${tag}: no NaN in the drawn pose`, !r.nan, String(r.nan));
+    B?.dispose();
+    C?.dispose();
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   tetherNet,
   smokeNet,
+  grappleNet,
+  chainNet,
   predictTune,
   predictGatling,
   predictStall,

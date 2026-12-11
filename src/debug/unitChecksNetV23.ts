@@ -4,8 +4,21 @@
 // "restore rest and age from the server state, replay, match the server" for a reeling tether. Pure logic: fake cars, no Havok.
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
-import { NET_TETHER_CAUSES, NET_TETHER_KINDS, decode, encode, isNetEventV23, isNetSmoke, isNetTether } from "../net/protocol";
-import type { NetSnapshot, NetTether } from "../net/protocol";
+import {
+  NET_GRAPPLE_MODES,
+  NET_TETHER_CAUSES,
+  NET_TETHER_KINDS,
+  decode,
+  encode,
+  isNetChain,
+  isNetEventV23,
+  isNetSmoke,
+  isNetTether,
+  isNetWrap,
+} from "../net/protocol";
+import { decodeChains, decodeWrap, encodeChains, encodeWrap } from "../net/chainNet";
+import { PredictedShots, isShotKind, launchSpec } from "../net/predictedFire";
+import type { NetProjectile, NetSnapshot, NetTether } from "../net/protocol";
 import { decodeSmoke, encodeSmoke } from "../net/smokeNet";
 import { causeFromCode, decodeTethers, encodeTethers, tetherCauseCode, tetherKindCode } from "../net/tetherNet";
 import { TetherSystem } from "../race/Tethers";
@@ -52,7 +65,7 @@ function wireChecks(r: UnitRecorder): void {
   r.eq("encode: ends are [car, x, y, z] in car space", [t[0]!.a[0], t[0]!.b[0], t[0]!.a[3] > 0, t[0]!.b[3] < 0], [0, 1, true, true]);
   r.eq("encode: kind and owner", [NET_TETHER_KINDS[t[0]!.k], t[0]!.o], ["harpoon", 0]);
   r.near("encode: the rest length is the reel state", t[0]!.r, 6);
-  r.eq("encode: the numbers ride in p", t[0]!.p?.length, 7);
+  r.eq("encode: the numbers ride in p (with the clutch pull)", t[0]!.p?.length, 8);
   const wire = decode(encode({ type: "snapshot", tethers: t } as unknown as NetSnapshot)) as unknown as NetSnapshot;
   const back = decodeTethers(wire.tethers);
   r.eq("JSON round trip keeps the tether", [back.length, back[0]?.id, back[0]?.kind, back[0]?.broken], [1, id, "harpoon", false]);
@@ -140,6 +153,72 @@ function wireChecks(r: UnitRecorder): void {
     [false, false, false, false, false, false, false],
   );
   r.eq("events of other types are not judged here", isNetEventV23({ type: "explosion", tick: 1 }), true);
+
+  // the clutch pull rides as the eighth number of p; an older server's seven decode to no clutch
+  const clutchSys = system([fakeCar(0, 0), fakeCar(0, -9)]);
+  clutchSys.attachCars(0, 1, { restM: 6, owner: 0, slipN: 7000 });
+  const cw = encodeTethers(clutchSys.slots)[0]!;
+  r.eq("encode: slipN is the eighth number of p", cw.p?.[7], 7000);
+  const cb = decodeTethers(decode(encode({ type: "snapshot", tethers: [cw] } as unknown as NetSnapshot))!.tethers);
+  r.eq("round trip: slipN", cb[0]?.slipN, 7000);
+  const old = { ...cw, p: cw.p!.slice(0, 7) } as unknown as NetTether;
+  r.eq("an older server's seven numbers decode to slipN 0", [isNetTether(old), decodeTethers([old])[0]?.slipN], [true, 0]);
+  r.eq("nine numbers in p are rejected", isNetTether({ ...cw, p: [...cw.p!, 1] }), false);
+
+  // chain wrap on the car (`wr`) and the chains lying on the road
+  r.eq("no wrap is no field", [encodeWrap(0, 1, 1), encodeWrap(-1, 0.2, 0.5)], [undefined, undefined]);
+  const wr = encodeWrap(1.234, 0.2, 0.55)!;
+  r.eq("wrap field: hundredths", wr, [1.23, 0.2, 0.55]);
+  const ws = decodeWrap(decode(encode({ type: "snapshot", cars: [{ wr }] } as never)) && (decode(encode({ type: "snapshot", cars: [{ wr }] } as never)) as unknown as { cars: { wr: unknown }[] }).cars[0]!.wr, { left: 0, steer: 1, grip: 1 });
+  r.eq("wrap round trip", [ws.left, ws.steer, ws.grip], [1.23, 0.2, 0.55]);
+  r.eq("a missing wrap decodes to none", decodeWrap(undefined, { left: 9, steer: 0, grip: 0 }), { left: 0, steer: 1, grip: 1 });
+  r.eq(
+    "malformed wraps are rejected",
+    [[0, 0.2, 0.5], [1, 2, 0.5], [1, 0.2, 0], [1, 0.2], [NaN, 0.2, 0.5], "x", null, [1e3, 0.2, 0.5]].map(isNetWrap),
+    [false, false, false, false, false, false, false, false],
+  );
+  const lying = [{ id: 31, owner: 1, x: 10.123, y: 2, z: -40.456, yaw: 1.2345, age: 0.5, ttl: 14 }];
+  const wc = encodeChains(lying);
+  r.eq("chain list: eight numbers", wc[0]!.length, 8);
+  const bc = decodeChains((decode(encode({ type: "snapshot", chains: wc } as never)) as unknown as { chains: unknown }).chains);
+  r.eq("chain round trip (cm, mrad)", [bc[0]?.id, bc[0]?.owner, bc[0]?.x, bc[0]?.z, bc[0]?.yaw], [31, 1, 10.12, -40.46, 1.235]);
+  r.eq("absent / junk chains decode to an empty list", [decodeChains(undefined), decodeChains("x"), decodeChains([[1, 2]])], [[], [], []]);
+  const g = wc[0]!;
+  r.eq(
+    "malformed chains are rejected",
+    [[], g.slice(0, 7), [g[0], g[1], NaN, ...g.slice(3)], [...g.slice(0, 6), -1, g[7]], [...g.slice(0, 7), 0], [1.5, ...g.slice(1)], null].map(isNetChain),
+    [false, false, false, false, false, false, false],
+  );
+
+  // the grapple / chain-wrap events
+  const gr = { type: "grapple", tick: 9, car: 1, m: 1 };
+  const cwv = { type: "chainWrap", tick: 9, car: 2, at: [1, 2, 3] };
+  r.eq("grapple and chainWrap events pass", [gr, cwv].map(isNetEventV23), [true, true]);
+  r.eq(
+    "malformed grapple / chainWrap events are rejected",
+    [
+      { ...gr, m: 3 },
+      { ...gr, m: -1 },
+      { ...gr, car: "a" },
+      { ...gr, tick: NaN },
+      { ...cwv, at: [1] },
+      { ...cwv, car: 1.5 },
+      { type: "chainWrap", tick: 1, car: 0 },
+    ].map(isNetEventV23),
+    [false, false, false, false, false, false, false],
+  );
+  r.eq("grapple mode codes (append only)", [...NET_GRAPPLE_MODES], ["harpoon", "anchor", "miss"]);
+
+  // projectile kinds a press launches: the bolt and the chain take part in the predicted-shot handover
+  r.eq("grapple and chainshot are shot kinds", [isShotKind("grapple"), isShotKind("chainshot"), isShotKind("nope")], [true, true, false]);
+  r.near("grapple launch speed follows the mode", launchSpec("grapple", "anchor").speed, TUNING.weapons.grapple.anchor.boltSpeed);
+  r.near("chainshot launch speed", launchSpec("chainshot").speed, TUNING.weapons.chainshot.speed);
+  const shots = new PredictedShots();
+  const bolt = shots.add("grapple", 100, "front", 0, 1, "harpoon");
+  const chain = shots.add("chainshot", 100);
+  const proj = (id: number, k: string, o: number): NetProjectile => ({ id, k, o, p: [0, 0, 0], q: [0, 0, 0, 1] });
+  const mt = shots.match(101, [proj(5, "grapple", 0), proj(6, "chainshot", 0), proj(7, "grapple", 2)], 0);
+  r.eq("the server's bolt and chain take the own predicted shots over (by kind and owner)", [bolt.serverId, chain.serverId, mt.length], [5, 6, 2]);
 }
 
 function tetherPoolChecks(r: UnitRecorder): void {
@@ -234,6 +313,26 @@ function tetherPoolChecks(r: UnitRecorder): void {
   r.ok("stepReplica: length and tension follow the poses", tt.length > 15 && tt.tension > 0, `${tt.length.toFixed(2)} m, ${tt.tension.toFixed(0)} N`, "taut");
 }
 
+/** A clutched cable (harpoon / chain): the predicted replay pays the rope out exactly like the server's step (the clutch is in `p`). */
+function clutchReplayChecks(r: UnitRecorder): void {
+  const mk = (): { cars: Car[]; sys: TetherSystem } => {
+    const cars = [fakeCar(0, 0, 0), fakeCar(0, -9, 0)];
+    return { cars, sys: system(cars) };
+  };
+  const S = mk();
+  const id = S.sys.attachCars(0, 1, { restM: 4, maxLenM: 40, owner: 0, slipN: 3000, breakSlipDeg: 0, stiffnessNpm: 16000, dampingNs: 0 });
+  // car 1 sits 9 m behind: a stretch of 5 m is 80 kN raw, far over the 3 kN clutch
+  const list0 = decodeTethers(encodeTethers(S.sys.slots));
+  r.eq("the replica copy keeps the clutch", list0[0]?.slipN, 3000);
+  S.sys.step(DT);
+  const serverRest = S.sys.get(id)!.rest;
+  r.ok("the server's clutch paid rope out", serverRest > 4.5, serverRest.toFixed(3), "> 4.5");
+  const C = mk();
+  C.sys.applyReplica(list0, true, [0]);
+  C.sys.step(DT, [C.cars[0]!]);
+  r.near("a predicted step pays out the same rope", C.sys.get(id)!.rest, serverRest, 2e-3);
+}
+
 function smokePoolChecks(r: UnitRecorder): void {
   const server = new Concealment();
   server.spawn(1, 5, 1, 5, 0.4, 0, 8, 6, false);
@@ -280,5 +379,6 @@ export function netV23Suites(): UnitSuite[] {
     { name: "unit: v23 wire (tethers, smoke, events)", run: wireChecks },
     { name: "unit: v23 replica tether pool (merge, restore, replay)", run: tetherPoolChecks },
     { name: "unit: v23 replica smoke pool", run: smokePoolChecks },
+    { name: "unit: v23 clutch replay (grapple / chain on the client)", run: clutchReplayChecks },
   ];
 }

@@ -382,6 +382,7 @@ export class ServerRace {
         holes: w.holes,
         ...(w.tethers ? { tethers: w.tethers } : {}),
         ...(w.smoke ? { smoke: w.smoke } : {}),
+        ...(w.chains ? { chains: w.chains } : {}),
         events: [],
         stats: this.liveStats(),
         lat: this.latencies(),
@@ -563,6 +564,7 @@ export class ServerRace {
       };
       if (world.tethers) snap.tethers = world.tethers;
       if (world.smoke) snap.smoke = world.smoke;
+      if (world.chains) snap.chains = world.chains;
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;
@@ -586,6 +588,7 @@ export class ServerRace {
       };
       if (world.tethers) snap.tethers = world.tethers;
       if (world.smoke) snap.smoke = world.smoke;
+      if (world.chains) snap.chains = world.chains;
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;

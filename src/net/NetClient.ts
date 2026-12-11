@@ -20,6 +20,8 @@ import {
   isNetHole,
   isNetMe,
   isNetSmoke,
+  isNetChain,
+  isNetWrap,
   isNetTether,
   toNetInput,
 } from "./protocol";
@@ -576,6 +578,12 @@ export class NetClient implements ReplicaSource {
       if (ok.length > 0) s.smoke = ok;
       else delete s.smoke;
     }
+    if (s.chains !== undefined) {
+      const ok = Array.isArray(s.chains) ? s.chains.filter(isNetChain) : [];
+      if (ok.length > 0) s.chains = ok;
+      else delete s.chains;
+    }
+    if (Array.isArray(s.cars)) for (const c of s.cars) if (c.wr !== undefined && !isNetWrap(c.wr)) delete c.wr;
     if (Array.isArray(s.events)) {
       if (!s.events.every(isNetEventV23)) s.events = s.events.filter(isNetEventV23);
     } else s.events = [];

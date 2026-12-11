@@ -21,7 +21,7 @@ import { pressDarts } from "../weapons/Darts";
 import { pressDeploy } from "../weapons/deploy";
 import { pressFlares } from "../weapons/flares";
 import { holdSmoke, pressSmoke, tickSmoke } from "../weapons/smokeItem";
-import { holdGrapple, pressGrapple, releaseGrapple, tickGrapple } from "../weapons/grappleItem";
+import { holdGrapple, predictedPressGrapple, pressGrapple, releaseGrapple, tickGrapple } from "../weapons/grappleItem";
 import { gatlingTick, resetGun } from "../weapons/gatling";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
@@ -255,6 +255,7 @@ const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling"
  */
 function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDef, aim: Aim): boolean {
   if (CAR_LOCAL_PRESS.has(d.id)) return d.onPress(ctx, car, item, aim);
+  if (d.id === "grapple") return predictedPressGrapple(ctx, car, item);
   if (d.id === "darts") item.cooldown = TUNING.weapons.darts.cooldown;
   else if (d.id === "chainshot") item.cooldown = TUNING.weapons.chainshot.cooldown;
   else if (d.id === "flares") item.cooldown = TUNING.weapons.flares.cooldown;

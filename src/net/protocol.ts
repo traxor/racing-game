@@ -169,6 +169,9 @@ export interface NetCar {
   /** Shield seconds left in tenths, `[front, rear]` (integers; only present while a shield is mounted). Lets a replica
    *  refresh its countdown (a refresh at full hit points leaves `ld` unchanged). */
   sl?: [number, number];
+  /** v23 Chain shot: the car is wrapped, `[seconds left, steering clamp, lateral grip multiplier]` (hundredths; absent = not wrapped).
+   *  Replicas draw the chain round the wheels from it and near cars (the prediction's) steer and grip by it. */
+  wr?: [number, number, number];
   /** The input the server applied to this car on the tick the state belongs to (protocol v9), compact: see NetApplied. */
   in?: NetApplied;
 }
@@ -436,7 +439,7 @@ export type NetTetherEnd = [number, number, number, number];
  * The list holds the LIVE tethers and the ones that broke less than `snapHoldS` ago (`s` 1, `c` = the cause code), so a client
  * plays the snap whip from the list as well as from the `tetherBreak` event. `k` = NET_TETHER_KINDS code, `o` = the owner racer
  * (-1 nobody), `a` / `b` the ends, `r` = the rest length (STATE: a winch shrinks it), `ag` / `tt` = seconds lived / lifetime (0 =
- * none). `p` (live only) = the numbers the pull needs: `[minLen, maxLen, reelMps, stiffnessNpm, dampingNs, maxForceN, breakN]`,
+ * none). `p` (live only) = the numbers the pull needs: `[minLen, maxLen, reelMps, stiffnessNpm, dampingNs, maxForceN, breakN, slipN]` (the eighth, the slipping clutch's pull, is absent from a server that predates it: 0),
  * so a client predicts the pull of ANY item's cable without knowing the item. Local points and world points are rounded to 1 cm.
  */
 export interface NetTether {
@@ -450,7 +453,7 @@ export interface NetTether {
   r: number;
   ag: number;
   tt: number;
-  p?: [number, number, number, number, number, number, number];
+  p?: [number, number, number, number, number, number, number] | [number, number, number, number, number, number, number, number];
 }
 
 /** Is `x` a well-formed NetTether (finite numbers, known kind / cause codes, sane ranges)? Malformed ones are dropped by the client. */
@@ -471,7 +474,7 @@ export function isNetTether(x: unknown): x is NetTether {
     e.slice(1).every((v) => Math.abs(v as number) < 1e5);
   if (!end(t.a) || !end(t.b)) return false;
   if (!isFiniteNum(t.r) || t.r < 0 || t.r > 1e4 || !isFiniteNum(t.ag) || !isFiniteNum(t.tt)) return false;
-  if (t.p !== undefined && !(Array.isArray(t.p) && t.p.length === 7 && t.p.every(isFiniteNum))) return false;
+  if (t.p !== undefined && !(Array.isArray(t.p) && (t.p.length === 7 || t.p.length === 8) && t.p.every(isFiniteNum))) return false;
   return t.s === 1 || t.p !== undefined; // a live tether needs its numbers
 }
 
@@ -502,6 +505,47 @@ export function isNetSmoke(x: unknown): x is NetSmoke {
     r1! > 0 &&
     r1! <= 60 &&
     (puff === 0 || puff === 1)
+  );
+}
+
+/**
+ * A chain lying on the road (Chain shot that landed: weapons/ChainWeights.ts LyingChain) in the snapshot's `chains` list (additive,
+ * absent while none lies): `[id, owner, x, y, z, yaw, age, ttl]` = the server's weapon id, the racer that threw it, the centre (cm),
+ * the heading it lies across (rad), seconds lived and lifetime. The list is complete each snapshot (a chain that wrapped a car or
+ * timed out is simply gone).
+ */
+export type NetChain = [number, number, number, number, number, number, number, number];
+
+export function isNetChain(x: unknown): x is NetChain {
+  if (!Array.isArray(x) || x.length !== 8 || !x.every(isFiniteNum)) return false;
+  const [id, owner, px, py, pz, yaw, age, ttl] = x as number[];
+  return (
+    Number.isInteger(id) &&
+    Number.isInteger(owner) &&
+    owner! >= -1 &&
+    owner! < MAX_PLAYERS + 8 &&
+    Math.abs(px!) < 1e5 &&
+    Math.abs(py!) < 1e5 &&
+    Math.abs(pz!) < 1e5 &&
+    Math.abs(yaw!) < 100 &&
+    age! >= 0 &&
+    ttl! > 0 &&
+    ttl! < 600
+  );
+}
+
+/** Is `x` a well-formed NetCar `wr` (a wrap: seconds left, steering clamp 0..1, grip multiplier 0..1)? */
+export function isNetWrap(x: unknown): x is [number, number, number] {
+  return (
+    Array.isArray(x) &&
+    x.length === 3 &&
+    x.every(isFiniteNum) &&
+    (x[0] as number) > 0 &&
+    (x[0] as number) < 60 &&
+    (x[1] as number) >= 0 &&
+    (x[1] as number) <= 1 &&
+    (x[2] as number) > 0 &&
+    (x[2] as number) <= 1
   );
 }
 
@@ -571,17 +615,28 @@ export type NetEvent =
       at: [number, number, number];
     }
   /** v23: racer `car` (-1 nobody) dropped a smoke burst of radius `r` at `at` (the cloud's particles and the hiss; trail puffs send none). */
-  | { type: "smoke"; tick: number; car: number; at: [number, number, number]; r: number };
+  | { type: "smoke"; tick: number; car: number; at: [number, number, number]; r: number }
+  /** v23: racer `car` threw its Grapple bolt (the launch thump); `m` = NET_GRAPPLE_MODES code. */
+  | { type: "grapple"; tick: number; car: number; m: number }
+  /** v23: a Chain shot wrapped racer `car` (the clank and the sparks at the rear wheels; `at` = where the chain struck). */
+  | { type: "chainWrap"; tick: number; car: number; at: [number, number, number] };
 
-const NET_EVENT_V23: readonly string[] = ["tetherHit", "tetherBreak", "smoke"];
+/** Grapple modes by wire code (append only). */
+export const NET_GRAPPLE_MODES = ["harpoon", "anchor", "miss"] as const;
+
+const NET_EVENT_V23: readonly string[] = ["tetherHit", "tetherBreak", "smoke", "grapple", "chainWrap"];
 
 /** Is `e` a well-formed event of the v23 kinds? Events of other types pass (they are not validated here); the client drops the bad ones. */
 export function isNetEventV23(e: unknown): boolean {
   if (!e || typeof e !== "object") return false;
   const ev = e as Record<string, unknown>;
   if (typeof ev.type !== "string" || !NET_EVENT_V23.includes(ev.type)) return true;
+  if (!isFiniteNum(ev.tick)) return false;
+  if (ev.type === "grapple")
+    return Number.isInteger(ev.car) && Number.isInteger(ev.m) && (ev.m as number) >= 0 && (ev.m as number) < NET_GRAPPLE_MODES.length;
   const at = ev.at;
-  if (!Array.isArray(at) || at.length !== 3 || !at.every(isFiniteNum) || !isFiniteNum(ev.tick)) return false;
+  if (!Array.isArray(at) || at.length !== 3 || !at.every(isFiniteNum)) return false;
+  if (ev.type === "chainWrap") return Number.isInteger(ev.car);
   if (ev.type === "smoke") return isFiniteNum(ev.car) && isFiniteNum(ev.r) && ev.r >= 0 && ev.r <= 60;
   if (!["id", "k", "o", "a", "b"].every((k) => Number.isInteger(ev[k]))) return false;
   return ev.type === "tetherHit" || Number.isInteger(ev.c);
@@ -614,6 +669,8 @@ export interface NetSnapshot {
   tethers?: NetTether[];
   /** v23: the live smoke volumes (absent while there is none; see NetSmoke). */
   smoke?: NetSmoke[];
+  /** v23: the chains lying on the road (absent while none; see NetChain). */
+  chains?: NetChain[];
   events: NetEvent[];
   /** Live damage board `[dealt, wrecks]` per racer (rounded), with the full race states only (about once a second). Protocol v8. */
   stats?: [number, number][];

@@ -908,7 +908,7 @@ export class Car {
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
   applyNetState(
-    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl">,
+    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl" | "wr">,
     dt: number,
   ): void {
     const q = this.root.rotationQuaternion as Quaternion;
@@ -950,6 +950,12 @@ export class Car {
     this.hp.health = s.hp;
     for (let i = 0; i < PART_COUNT; i++) this.hp.parts[i] = s.dm?.[i] ?? 0;
     handlingMods(this.hp.parts, this.mods);
+    // a Chain shot wrap (v23): the chain round the wheels is drawn from it
+    if (s.wr) {
+      this.hp.wrapLeft = s.wr[0];
+      this.hp.wrapSteer = s.wr[1];
+      this.hp.wrapGrip = s.wr[2];
+    } else if (this.hp.wrapLeft > 0) this.hp.clearWrap();
     this.netStuck = (s.f & CAR_FLAG_STUCK) !== 0;
     const wrecked = (s.f & CAR_FLAG_WRECKED) !== 0;
     if (this.hp.wrecked && !wrecked) this.iceState = "none"; // replica: a sunk car respawned (the `sunk` event sets "sunk")
@@ -967,8 +973,17 @@ export class Car {
    * (interpolated) state of the render tick: the mounted items and shields, the gatling. The pose, the velocities, the health
    * and the flags of the car are the simulation's own.
    */
-  applyNetPresentation(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl">, dt: number): void {
+  applyNetPresentation(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl"> & Partial<Pick<NetCar, "wr">>, dt: number): void {
     this.applyNetItems(s, dt);
+    // a Chain shot wrap (v23) starts here when the snapshot says so; the simulation then counts it down itself and the snapshot
+    // only ends it early when the run is about to end anyway (the snapshot is the render tick, a little behind the simulation)
+    if (s.wr) {
+      if (this.hp.wrapLeft <= 0) {
+        this.hp.wrapLeft = s.wr[0];
+        this.hp.wrapSteer = s.wr[1];
+        this.hp.wrapGrip = s.wr[2];
+      }
+    } else if (this.hp.wrapLeft > 0 && this.hp.wrapLeft < 0.35) this.hp.clearWrap();
   }
 
   private applyNetItems(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl">, dt: number): void {

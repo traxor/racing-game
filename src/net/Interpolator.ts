@@ -120,6 +120,7 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
   out.gt = a.gt;
   out.gh = a.gh;
   out.sl = a.sl;
+  out.wr = a.wr;
   out.w = a.w;
   out.v = a.v;
   if (b) {
@@ -137,6 +138,7 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
       out.gt = src.gt;
       out.gh = src.gh;
       out.sl = src.sl;
+      out.wr = src.wr;
       return out;
     }
     const p: V3 = [0, 0, 0];
