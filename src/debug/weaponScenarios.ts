@@ -131,6 +131,8 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:attribBarrier",
   "weapons:attribShield",
   "weapons:attribKill",
+  "weapons:wreckBlast",
+  "weapons:wreckBlastDrowned",
   "weapons:damageCompleteness",
 ];
 
@@ -1378,6 +1380,69 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       r.ok("the guard blocked the splash", on2.length === 1 && on2[0]!.absorbed > 0 && on2[0]!.lost < 1e-6);
       r.equal("the neighbour lost no HP", hp(d, 2), MAXHP);
       r.ok("the guard lost HP", (d.snapshot().racers[2]!.loadout.rear?.hp ?? 999) < D.items.rearguard.shield.hp);
+    });
+  });
+
+  // v22 WP4: a wrecked car explodes once: neighbours 3-5 m away take splash HP credited to the KO's shooter, the wreck itself none.
+  await run("weapons:wreckBlast", async (r) => {
+    await withScene(ctx, 4, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      let booms = 0;
+      const orig = session.explosionAt.bind(session);
+      session.explosionAt = (...a: Parameters<RaceSession["explosionAt"]>): void => {
+        booms++;
+        orig(...a);
+      };
+      place(0, 0, 0);
+      place(1, 60, 0);
+      place(2, 60, -4); // about 4 m to the side of the victim
+      place(3, 63, 3); // about 4 m ahead and to the side
+      d.advance(0.5);
+      d.setCarHealth(1, 10);
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      const L = session.damage;
+      const onVictim = evs.filter((e) => e.target === 1);
+      r.equal("the victim took only the killing blow (not its own blast)", onVictim.length, 1);
+      r.equal("the victim wrecked once", L.stats(1).wrecked, 1);
+      r.equal("two explosions: the missile and the wreck", booms, 2);
+      const W = TUNING.damage.wreckBlast;
+      for (const n of [2, 3]) {
+        const own = evs.filter((e) => e.target === n);
+        r.equal(`car ${n}: missile splash + wreck blast events`, own.length, 2);
+        const w = own[1];
+        if (!w) continue;
+        r.equal(`car ${n}: wreck blast credited to the shooter`, w.source, 0);
+        r.range(`car ${n}: wreck blast HP (<= ${W.hp} x falloff)`, w.lost, 0.5, W.hp);
+      }
+      const total = [1, 2, 3].reduce((a, n) => a + lostOf(evs.filter((e) => e.target === n)), 0);
+      r.range("the ledger credits the shooter with every point", L.stats(0).dealt, total - 1e-6, total + 1e-6);
+      d.advance(3);
+      r.equal("no second explosion later", booms, 2);
+    });
+  });
+
+  // A drowned wreck (the ice) does not explode.
+  await run("weapons:wreckBlastDrowned", async (r) => {
+    await withScene(ctx, 3, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      let booms = 0;
+      const orig = session.explosionAt.bind(session);
+      session.explosionAt = (...a: Parameters<RaceSession["explosionAt"]>): void => {
+        booms++;
+        orig(...a);
+      };
+      place(0, 0, 0);
+      place(1, 60, 0);
+      place(2, 62, 3);
+      d.advance(0.5);
+      session.cars[1]!.wreckCause = "drowned";
+      d.setCarHealth(1, 0);
+      d.advance(0.5);
+      r.equal("the car is wrecked", d.snapshot().racers[1]!.wrecked, true);
+      r.equal("no explosion", booms, 0);
+      r.equal("the neighbour is untouched", evs.filter((e) => e.target === 2).length, 0);
     });
   });
 
