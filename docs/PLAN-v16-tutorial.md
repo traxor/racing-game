@@ -124,6 +124,22 @@ car). The parked dummies stay the targets for everything else.
 | 5.4 | Scoreboard / pause | hint (not on touch: there the list button is spotlit with a confirm gate) | "Hold [TAB] for the scoreboard. [ESC] pauses." |
 | 5.5 | Finish | objective: cross the line | the complete screen |
 
+### v23 revision (six chapters)
+
+The curriculum grew for the v23 items (`docs/PLAN-v23-tether-shadow.md`, WP6). Chapter numbers after 3 shifted.
+- **Chapter 3** (items on dummies) gains `chainShot` (hit a dummy) and `chainPair` (one shot ties two dummies side by side:
+  objective `chainPair`).
+- **Chapter 4, Front items (new)**: `frontFire` (confirm card, spotlights the HUD front slot / touch FRONT, explains the mode
+  glyph), `harpoon` (press Front, objective `harpoonTow`: 1 s of towing), `breakFree` (the Rookie harpoons the player,
+  `rookieFire: "grapple"`; objective `tetherBroken`: drift to slip the line), `anchor` (hold Front near a marked post and
+  swing through the hairpin: objective `anchorSwing` 70 degrees), and `ramPlate` (moved here; needs no button).
+- **Chapter 5, Rear and passive items**: gains `smoke` (the Rookie locks a Seeker, objective `lockBroken`, passes anyway
+  after 7 s) and `smokeLookBack` (hint). Chapter 6 is Survival.
+- Map: new zones, two dummies for the pair, a harpoon straight, a hairpin pair with one marked solid post
+  (`MapDefinition.posts`, `track/Posts.ts`), the lap is about 10.5 km.
+- **Returning players**: `UserSettings.tutorialSeenVersion` (current `TUTORIAL_VERSION` = 2). A one-time main-menu card
+  "New items" starts the tutorial at chapter 4 (`RaceSetup.startChapter`); new players never see it.
+
 ## Training Grounds (map)
 
 `src/maps/trainingGrounds.ts`, built with `roadDsl` like the real maps. It is a **hidden map**: not in `MAPS` (the

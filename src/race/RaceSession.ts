@@ -5,8 +5,9 @@ import { detonate } from "../weapons/blast";
 import type { HudSpot } from "../tutorial/script";
 import { TUTORIAL_TUNING } from "../tutorial/script";
 import type { TutorialControl } from "../tutorial/types";
-import { TutorialDirector } from "../tutorial/TutorialDirector";
+import { TutorialDirector, firstStepOfChapter } from "../tutorial/TutorialDirector";
 import type { TutorialHost } from "../tutorial/TutorialDirector";
+import { TUTORIAL_STEPS } from "../tutorial/script";
 import { lapDistance, zoneTable } from "../tutorial/zones";
 import { FUEL_PER_S } from "../weapons/boostItem";
 import { partIndex } from "../vehicle/Damage";
@@ -94,7 +95,8 @@ import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffi
 import type { HazardInput } from "../ai/Perception";
 import { GroundHazards } from "./GroundHazards";
 import { TetherSystem } from "./Tethers";
-import { probeFor } from "../weapons/grappleItem";
+import type { TetherEvent } from "./Tethers";
+import { PHASE_LATCHED, grappleState, probeFor } from "../weapons/grappleItem";
 import type { GrappleMode } from "../weapons/grappleMath";
 import { TetherFx } from "../effects/TetherFx";
 import { ChainWrapFx } from "../effects/ChainWrapFx";
@@ -126,7 +128,6 @@ import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, N
 import { decodeTethers, encodeTethers, tetherKindCode, tetherCauseCode } from "../net/tetherNet";
 import { decodeSmoke, encodeSmoke } from "../net/smokeNet";
 import { smokeTrailing } from "../weapons/smokeItem";
-import type { TetherEvent } from "./Tethers";
 import type { ReplicaSource, SampledInput } from "../net/replica";
 import { Prediction, aheadJumpSnaps } from "../net/Prediction";
 import {
@@ -283,6 +284,9 @@ export interface RaceSessionOptions {
    *  the Rookie (sparring car). The session runs a TutorialDirector (`session.tutorial`), skips the countdown and puts
    *  the HUD in tutorial mode. */
   tutorial?: boolean;
+  /** Tutorial race: begin at the first step of this chapter (the "New items" entry point): the player is put on the road
+   *  just before that step's zone, the earlier chapters are not played. Default 1 (the whole tutorial). */
+  tutorialStartChapter?: number;
   /** Online server only (ServerRace passes TUNING.race.idle; src/race/activity.ts): a human racer who has not finished
    *  is retired (DNF, as a leaver) once idle (no fresh non-neutral input for `idleS`) or stalled (no new gate for
    *  `noProgressS`), never before `graceAfterGoS`. Bots are never retired. Sim time only (deterministic). Absent
@@ -508,6 +512,7 @@ export class RaceSession implements GameContext {
    *  resuming from a pause leaves a freeze in place) and how far the world has eased toward a stop (0 running .. 1 stopped). */
   private tut: TutorialDirector | null = null;
   private readonly tutorialOpt: boolean;
+  private readonly tutorialStartChapter: number;
   private frozen = false;
   /** Buttons of the gate press that ended the last freeze, ORed into the local racer's next tick once. */
   private gateLatch: { useItem: boolean; useSecondary: boolean; useFront: boolean; reset: boolean } | null = null;
@@ -732,6 +737,7 @@ export class RaceSession implements GameContext {
     this.nearMax = Math.max(0, Math.floor(opts.nearCars ?? TUNING.net.prediction.near.count));
     this.spectateMode = opts.replica ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
+    this.tutorialStartChapter = Math.max(1, Math.floor(opts.tutorialStartChapter ?? 1));
     if (this.tutorialOpt && !opts.map.tutorialZones)
       throw new Error(`tutorial race on map "${opts.map.id}" without tutorialZones`);
     this.iceHoles = opts.map.terrain.frozen ? new IceHoles(() => this.rngFn()) : null;
@@ -3279,6 +3285,7 @@ export class RaceSession implements GameContext {
         c: tetherCauseCode(e.cause),
         at,
       });
+    this.tut?.onTether(e);
     if (!this.audio) return;
     if (e.type === "attach") this.audio.tetherHook(e);
     else this.audio.tetherSnap(e);
@@ -5373,7 +5380,16 @@ export class RaceSession implements GameContext {
     if (this.racers.length < 2) throw new Error("a tutorial race needs racers [player, Rookie]");
     const rookie = this.racers[TUTORIAL_ROOKIE]!;
     rookie.noPickups = true;
-    this.tut = new TutorialDirector(this.makeTutorialHost(), zoneTable(this.map.tutorialZones));
+    const host = this.makeTutorialHost();
+    const zones = zoneTable(this.map.tutorialZones);
+    const startChapter = this.tutorialStartChapter;
+    this.tut = new TutorialDirector(host, zones, TUTORIAL_STEPS, startChapter);
+    if (startChapter > 1) {
+      // the "New items" entry: on the road a little before the first step's zone, at a walking pace for a card
+      const first = TUTORIAL_STEPS[firstStepOfChapter(TUTORIAL_STEPS, startChapter)];
+      const at = first?.at ? zones.get(first.at) : undefined;
+      if (at !== undefined) host.teleportPlayer(at - 90, 60);
+    }
     this.controls[TUTORIAL_ROOKIE]!.inputOverride = this.tut.rookieInput;
     const player = this.racers[0]!;
     this.itemRollOverride = (car) => (car === player ? this.tut!.rollOverride : null);
@@ -5392,6 +5408,14 @@ export class RaceSession implements GameContext {
       for (const b of this.barriers)
         if (b.owner === 0 && Math.hypot(b.position.x - r.x, b.position.z - r.z) < 9) tut.onRookieHit("barrier");
     }
+  }
+
+  /** A missile of `rookie` that left the launcher locked on a car (the player) has lost its lock (smoke or flares). */
+  private rookieLockLost(rookie: Car): boolean {
+    for (const w of this.weapons)
+      if (w instanceof HomingMissile && !w.done && w.ownerCar === rookie && w.launchedWithLock && w.targetCar === null)
+        return true;
+    return false;
   }
 
   private makeTutorialHost(): TutorialHost {
@@ -5425,6 +5449,11 @@ export class RaceSession implements GameContext {
         o.finished = this.raceManager.finishTime(player) !== null;
         oilSummary(rookie.oil, oil);
         o.rookieOily = oil.inSlick || oil.level > 0.15;
+        o.heading = player.heading;
+        const gs = grappleState(player);
+        o.towing = gs.phase === PHASE_LATCHED && gs.mode === "harpoon" && gs.target >= this.racers.length;
+        o.anchored = gs.phase === PHASE_LATCHED && gs.mode === "anchor";
+        o.lockLost = this.rookieLockLost(rookie);
         o.rookie.x = rookie.position.x;
         o.rookie.z = rookie.position.z;
         o.rookie.heading = rookie.heading;

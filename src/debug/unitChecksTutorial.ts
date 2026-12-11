@@ -37,7 +37,16 @@ function feed(g: ReturnType<typeof newGateState>, gate: GateSpec, input: InputSt
 function gates(r: UnitRecorder): void {
   const press = (
     ...any: (
-      "throttle" | "brake" | "steerLeft" | "steerRight" | "drift" | "primary" | "secondary" | "front" | "lookBack" | "reset"
+      | "throttle"
+      | "brake"
+      | "steerLeft"
+      | "steerRight"
+      | "drift"
+      | "primary"
+      | "secondary"
+      | "front"
+      | "lookBack"
+      | "reset"
     )[]
   ): GateSpec => ({ kind: "press", any });
   const thr = press("throttle");
@@ -138,6 +147,10 @@ const SAMPLE: ObjSample = {
   boostBurnedS: 0,
   finished: false,
   rookieOily: false,
+  heading: 0,
+  towing: false,
+  anchored: false,
+  lockLost: false,
 };
 const rule = (spec: ObjectiveRule["spec"], more: Partial<ObjectiveRule> = {}): ObjectiveRule => ({ spec, ...more });
 

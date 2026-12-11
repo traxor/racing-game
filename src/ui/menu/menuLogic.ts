@@ -6,6 +6,7 @@ import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
 import type { UserSettings } from "../../app/AppState";
 import type { ControlPoint } from "../../maps/types";
 import { TUNING } from "../../config/tuning";
+import { TUTORIAL_VERSION } from "../../tutorial/script";
 import { CAR_CLASSES, resolveCarSpec } from "../../vehicle/CarClass";
 import type { CarClassId, CarSpec } from "../../vehicle/CarClass";
 
@@ -364,4 +365,13 @@ export function chapterMarks(
     marks.set(s.chapter, prev === "done" && done.has(s.id) ? "done" : "partial");
   }
   return marks;
+}
+
+/**
+ * The main menu's one-time "New items" card (a tutorial update since the player last did or dismissed it): only for a
+ * player who finished or skipped the tutorial at some point (a new player gets the whole tutorial from the Single Player
+ * card instead) and has not seen the current tutorial version.
+ */
+export function newItemsDue(tutorialDone: boolean, seenVersion: number, currentVersion = TUTORIAL_VERSION): boolean {
+  return tutorialDone && seenVersion < currentVersion;
 }

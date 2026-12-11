@@ -26,6 +26,12 @@ export interface TrackPlacement {
   height?: number;
 }
 
+/** A marked post (MapDefinition.posts): `distance` / `lateral` as a TrackPlacement, optional collider size in metres. */
+export interface PostSpec extends TrackPlacement {
+  radius?: number;
+  height?: number;
+}
+
 /** A row of item boxes across the road. Track expands it into `pickupSpots`, boxes left to right. */
 export interface ItemRow {
   /** Arc distance from the start line, metres. */
@@ -406,6 +412,9 @@ export interface MapDefinition {
   /** Repair kits (docs/WEAPONS.md "Repair kits"): single pickups that fully repair a car, much sparser than the item
    *  boxes; placed by hand a little off the racing line, never in a row, a flight zone or on a pad. */
   repairKits?: TrackPlacement[];
+  /** Marked posts: solid painted poles at a place on the road frame (lateral may lie off the road). They are obstacles
+   *  (the Grapple's anchor search can hook them) with a bright look; the tutorial's anchor hairpin has one. */
+  posts?: PostSpec[];
   /** Concrete barriers on both road edges (bridge parapets are always built). true: the whole lap; a list: only
    *  these arc ranges. Default true. */
   barriers?: boolean | ArcRange[];

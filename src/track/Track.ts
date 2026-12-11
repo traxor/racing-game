@@ -26,6 +26,7 @@ import { inRampGap, rampFrameOf, rampGap, rampTopHeight } from "./rampFlight";
 import type { RampFrame, RampGap } from "./rampFlight";
 import { Ramps } from "./Ramps";
 import { ObstacleColliders } from "./Obstacles";
+import { PostMarkers, postObstacle } from "./Posts";
 import { buildIceSheet, iceMarkerSpots, iceSheetCovers, iceSheetHeight } from "./IceSheet";
 import type { IceLaneFrame, IceSheetGrid } from "./IceSheet";
 import { IceSheetObjects } from "./IceSheetBuilder";
@@ -273,6 +274,7 @@ export class Track implements TrackLayout {
   private readonly builder: TrackBuilder;
   private readonly tunnelBuilder: TunnelBuilder | null = null;
   private obstacleColliders: ObstacleColliders | null = null;
+  private postMarkers: PostMarkers | null = null;
   /** Frozen lake (TerrainSpec.frozen): the ice sheet's heights and scene objects; null otherwise. */
   readonly iceSheet: IceSheetGrid | null;
   private iceSheetObjects: IceSheetObjects | null = null;
@@ -393,6 +395,13 @@ export class Track implements TrackLayout {
       for (const f of layout.fountains)
         this.obstacles.push({ kind: "rock", x: f.x, y: f.y, z: f.z, radius: f.radius, height: FOUNTAIN_RIM_HEIGHT });
     }
+    // marked posts (MapDefinition.posts): solid poles the Grapple can hook, painted unless headless
+    const postObstacles = (map.posts ?? []).map((p) => {
+      const at = this.spotAt(p.distance, p.lateral);
+      return postObstacle(p, at.position.x, at.position.y, at.position.z);
+    });
+    this.obstacles.push(...postObstacles);
+    if (postObstacles.length > 0 && !opts.lite) this.postMarkers = new PostMarkers(scene, postObstacles);
     if (opts.colliders !== false) this.obstacleColliders = new ObstacleColliders(scene, this.obstacles, deferColliders);
     this.deferredFill = deferColliders && opts.colliders !== false ? { scene, obstacles: this.obstacles } : null;
   }
@@ -553,6 +562,8 @@ export class Track implements TrackLayout {
   dispose(): void {
     this.obstacleColliders?.dispose();
     this.obstacleColliders = null;
+    this.postMarkers?.dispose();
+    this.postMarkers = null;
     this.rampObjects.dispose();
     this.iceSheetObjects?.dispose();
     this.iceSheetObjects = null;

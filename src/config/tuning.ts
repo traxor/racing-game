@@ -1968,7 +1968,7 @@ export const TUNING = {
     "sunset-canyon": { medium: [1699, 110, 0, 0, 215040, 72], high: [3480, 137, 0, 0, 215040, 113] },
     "canal-quarter": { medium: [0, 0, 88, 577, 525000, 125], high: [0, 0, 88, 577, 525000, 134] },
     "skyline-loop": { medium: [0, 0, 115, 587, 336000, 68], high: [0, 0, 120, 616, 336000, 79] },
-    "training-grounds": { medium: [1794, 115, 0, 0, 3, 45], high: [4652, 145, 0, 0, 3, 82] },
+    "training-grounds": { medium: [1794, 116, 0, 0, 3, 45], high: [4652, 147, 0, 0, 3, 82] }, // v23: the longer lap (WP6)
     "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,

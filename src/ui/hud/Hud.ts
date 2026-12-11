@@ -1214,7 +1214,9 @@ export class Hud {
     this.safe = opts.safeArea ?? measureSafeAreaHud();
     this.fixedSafe = opts.safeArea !== undefined;
     if (typeof window !== "undefined") window.addEventListener("resize", this.onResize);
-    this.nametags = opts.raceInfo ? new Nametags(adt, scene, opts.cars, opts.raceInfo, opts.buildings, opts.concealed) : null;
+    this.nametags = opts.raceInfo
+      ? new Nametags(adt, scene, opts.cars, opts.raceInfo, opts.buildings, opts.concealed)
+      : null;
     this.damageNumbers = new DamageNumbers(adt, scene, opts.cars);
     this.setLayout(opts.layout ?? "desktop", this.safe);
   }
@@ -1569,7 +1571,12 @@ export class Hud {
       }
       promptsDirty = true;
       const v = slotView(mounts[k]!, m, this.svCtx);
-      const icon = v.grappleMode !== null ? (grappleModeIcon(v.grappleMode) ?? hudIcon(m!.id)) : m ? hudIcon(m.id) : mountIcon(mounts[k]!);
+      const icon =
+        v.grappleMode !== null
+          ? (grappleModeIcon(v.grappleMode) ?? hudIcon(m!.id))
+          : m
+            ? hudIcon(m.id)
+            : mountIcon(mounts[k]!);
       if (k === 0) {
         if (icon) this.roofImage.domImage = icon;
         this.roofImage.isVisible = icon !== null;
@@ -1994,6 +2001,9 @@ export class Hud {
     if (part === "slots") {
       if (this.layoutMode === "touch") return null;
       controls = [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
+    } else if (part === "front") {
+      if (this.layoutMode === "touch") return null; // the FRONT touch button is spotlit by the touch overlay
+      controls = [this.miniSlots[0]!.box]; // mounts: roof (the big slot), front (mini 0), rear (mini 1)
     } else if (part === "damage") controls = [this.damageDiagram.root];
     else if (part === "minimap") controls = [this.minimap];
     else return null;

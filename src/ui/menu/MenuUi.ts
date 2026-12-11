@@ -31,8 +31,8 @@ import {
   trackLength,
 } from "./menuLogic";
 import type { Dir, PadAction } from "./menuLogic";
-import { chapterMarks } from "./menuLogic";
-import { CHAPTER_TITLES, TUTORIAL_STEPS } from "../../tutorial/script";
+import { chapterMarks, newItemsDue } from "./menuLogic";
+import { CHAPTER_TITLES, NEW_ITEMS_CHAPTER, TUTORIAL_STEPS, TUTORIAL_VERSION } from "../../tutorial/script";
 import { TUTORIAL_MAP_ID } from "../../maps";
 import { drawTrackPreview } from "./preview";
 import { hintAt, hintsFor } from "./loadHints";
@@ -435,6 +435,7 @@ export class MenuUi {
         this.wordmark(),
         h("p", { class: "tagline" }, "Combat racing. Real speed. No mercy."),
         notice ? h("p", { class: "notice", role: "alert" }, notice) : null,
+        this.newItemsCard(),
       ),
       h(
         "nav",
@@ -521,9 +522,39 @@ export class MenuUi {
   }
 
   /** Main menu "Tutorial": hover / focus warms the Training Grounds like the map cards do. */
+  /** The one-time card for a player who did the tutorial before its last update: starts it at the front chapter. */
+  private newItemsCard(): HTMLElement | null {
+    const st = this.app.settings;
+    if (!newItemsDue(st.tutorialDone, st.tutorialSeenVersion)) return null;
+    return h(
+      "div",
+      { class: "tut-card tut-card--new", role: "region", "aria-label": "New items" },
+      h(
+        "div",
+        { class: "tut-card-text" },
+        h("strong", {}, "New items:"),
+        " Grapple, Chain shot, Smoke \u2014 try them",
+      ),
+      h(
+        "div",
+        { class: "tut-card-actions" },
+        this.button("Try them", () => this.startTutorial(NEW_ITEMS_CHAPTER), "btn--primary", "new-items-try"),
+        this.button(
+          "Not now",
+          () => {
+            this.app.updateSettings({ tutorialSeenVersion: TUTORIAL_VERSION });
+            this.rerender();
+          },
+          "btn--ghost",
+          "new-items-skip",
+        ),
+      ),
+    );
+  }
+
   private tutorialButton(): HTMLButtonElement {
     const b = this.bigButton("Tutorial", () => this.startTutorial(), {
-      sub: "Learn to drive and fight \u00b7 8 min",
+      sub: "Learn to drive and fight \u00b7 10 min",
       fid: "tutorial",
     });
     const warm = (): void => this.app.prefetchMap(TUTORIAL_MAP_ID);
@@ -537,8 +568,8 @@ export class MenuUi {
     this.app.restart().catch((e) => console.error("[menu] restart failed", e));
   }
 
-  private startTutorial(): void {
-    this.app.startTutorial().catch((e) => console.error("[menu] tutorial failed to start", e));
+  private startTutorial(startChapter?: number): void {
+    this.app.startTutorial(startChapter).catch((e) => console.error("[menu] tutorial failed to start", e));
   }
 
   private multiplayerScreen(): HTMLElement {
@@ -1071,7 +1102,7 @@ export class MenuUi {
           : h(
               "div",
               { class: "tut-card", role: "region", "aria-label": "Tutorial" },
-              h("div", { class: "tut-card-text" }, h("strong", {}, "New here?"), " Take the 8-minute tutorial"),
+              h("div", { class: "tut-card-text" }, h("strong", {}, "New here?"), " Take the 10-minute tutorial"),
               h(
                 "div",
                 { class: "tut-card-actions" },
@@ -1079,7 +1110,7 @@ export class MenuUi {
                 this.button(
                   "Not now",
                   () => {
-                    this.app.updateSettings({ tutorialDone: true });
+                    this.app.updateSettings({ tutorialDone: true, tutorialSeenVersion: TUTORIAL_VERSION });
                     this.rerender();
                   },
                   "btn--ghost",
@@ -1419,7 +1450,12 @@ export class MenuUi {
 
   /** The tutorial's completion screen: the chapters with a tick (all steps done) or a dot (some passed or skipped). */
   private tutorialDoneScreen(completed: readonly string[]): HTMLElement {
-    const marks = chapterMarks(TUTORIAL_STEPS, completed);
+    // the "New items" entry plays only the later chapters: the earlier ones are not listed as partly skipped
+    const from = this.app.state.kind === "tutorialDone" ? (this.app.state.setup.startChapter ?? 1) : 1;
+    const marks = chapterMarks(
+      TUTORIAL_STEPS.filter((s) => s.chapter >= from),
+      completed,
+    );
     const rows = [...marks.entries()].map(([chapter, mark]) =>
       h(
         "li",
