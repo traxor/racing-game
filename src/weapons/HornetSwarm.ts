@@ -43,7 +43,7 @@ export class HornetSwarm implements Weapon {
 
   /** Locks up to maxTargets cars in the front (or rear) cone and builds the swarm for them. */
   static launch(ctx: GameContext, owner: Car, aim: "front" | "back"): HornetSwarm {
-    const locked = hornetLockTargets(owner, ctx.cars, aim === "front" ? "front" : "rear");
+    const locked = hornetLockTargets(owner, ctx.cars, aim === "front" ? "front" : "rear", ctx.concealment);
     return new HornetSwarm(ctx, owner, aim, roundRobin(locked, TUNING.weapons.hornet.count));
   }
 

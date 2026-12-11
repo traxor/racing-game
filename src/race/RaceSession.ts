@@ -59,6 +59,7 @@ import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
 import { waterMirrorWarm } from "../scenery/Water";
 import type { Snowfall } from "../effects/Snowfall";
+import type { SmokeVeil } from "../effects/SmokeVeil";
 import { Track } from "../track/Track";
 import { TunnelShape } from "../track/Tunnel";
 import { ITEM_IDS, NEUTRAL_INPUT } from "../types";
@@ -184,6 +185,7 @@ import {
 import { emptyLoadout, itemMeta, mountItem, pickupFactor } from "../weapons/loadout";
 import { carsSeeEachOther, resetGun, slewAngle } from "../weapons/gatling";
 import { gatlingTarget } from "../weapons/locks";
+import { Concealment } from "../weapons/concealment";
 import { fanOffset } from "../weapons/HornetSwarm";
 import {
   PendingFx,
@@ -419,6 +421,8 @@ export class RaceSession implements GameContext {
   private weapons: Weapon[] = [];
   /** Rear deployables on the road: oil, spikes and mines as pure data; barriers as physics bodies (see race/GroundHazards.ts). */
   readonly hazards = new GroundHazards();
+  /** Smoke clouds as pure data (weapons/concealment.ts): the one query for locks, bots, the screen veil, minimap and nametags. */
+  readonly concealment = new Concealment();
   private barriers: Barrier[] = [];
   /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
   readonly iceHoles: IceHoles | null;
@@ -528,6 +532,8 @@ export class RaceSession implements GameContext {
   private readonly eye = newEye();
   /** Snow maps (theme.weather.snow), browser only: the snow overlay post-process (null when the setting is off). */
   private snowfall: Snowfall | null = null;
+  /** Browser: the grey veil when the camera is in / looks through smoke (effects/SmokeVeil.ts). */
+  private smokeVeil: SmokeVeil | null = null;
   /** Replica: seconds until the next drawn tracer of each firing car (the gun fires 20 rounds a second). */
   private replicaGunClock: number[] = [];
   private nextWeaponId = 1;
@@ -975,6 +981,11 @@ export class RaceSession implements GameContext {
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
       this.snowfall?.reattach(); // the snow pass goes last in the camera's chain
+      {
+        const { SmokeVeil: SV } = await import("../effects/SmokeVeil"); // browser only: never loaded by the sim or the server
+        if (this.disposed) return;
+        this.smokeVeil = new SV(scene, this.concealment, this.chase.camera);
+      }
       await loadHudIcons();
       this.hud = new Hud(scene, this.hudOptions());
       if (this.tut) this.hud.setTutorial(true);
@@ -1561,6 +1572,7 @@ export class RaceSession implements GameContext {
       this.post?.setMotionMaskCars(this.cars);
       this.snowfall = null;
       this.syncSnowfall(next);
+      this.smokeVeil?.reattach();
     }
 
     if (dressing || sceneryParts) {
@@ -1621,6 +1633,49 @@ export class RaceSession implements GameContext {
     }
     this.netEvents.push({ type: "deploy", tick: this.tickCount, car: ownerIdx, k: kind });
     this.deployFx(kind, p.x, p.y, p.z, owner);
+  }
+  /**
+   * GameContext.dropSmoke: the Smoke item dropped a burst (`puff` false: radius burstRadiusM, burstTtlS) or a trail puff
+   * behind `owner`. Spawns the volume and plays the cloud. ONLINE (a later work package): a `smoke` NetEvent + the snapshot's
+   * volume list are what a replica needs; the replica then calls `spawnSmoke` with the event's data.
+   */
+  dropSmoke(owner: Car, puff: boolean): void {
+    const S = TUNING.weapons.smoke;
+    const m = owner.mountWorld("rear", this.smokeScratch);
+    const yaw = owner.heading;
+    const back = puff ? S.dropBackM * 0.5 : S.dropBackM;
+    const x = m.x - Math.sin(yaw) * back;
+    const z = m.z - Math.cos(yaw) * back;
+    const y = this.track.heightAt(x, z, owner.position.y - owner.rideHeight) + S.dropUpM;
+    this.spawnSmoke(this.cars.indexOf(owner), x, y, z, owner.velocity.x * S.carVelShare, owner.velocity.z * S.carVelShare, puff);
+  }
+  private readonly smokeScratch = new Vector3();
+
+  /** Debug `smokeAt`: a burst of radius `r` (default the item's) at ground (x, z), nobody's. Returns the live volume count. */
+  smokeAtPoint(x: number, z: number, r: number | null): number {
+    const y = this.track.heightAt(x, z, 0) + TUNING.weapons.smoke.dropUpM;
+    this.spawnSmoke(-1, x, y, z, 0, 0, false, r ?? undefined);
+    return this.concealment.count;
+  }
+
+  /** Spawns one cloud volume and its look and sound (the visuals are no-ops headless). */
+  private spawnSmoke(
+    owner: number,
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vz: number,
+    puff: boolean,
+    radius?: number,
+  ): void {
+    const S = TUNING.weapons.smoke;
+    const r = radius ?? (puff ? S.puffRadiusM : S.burstRadiusM);
+    this.concealment.spawn(owner, x, y, z, vx, vz, r, puff ? S.puffTtlS : S.burstTtlS, puff);
+    if (!puff) {
+      this.particles?.smokeBurst(this.smokeScratch.set(x, y - 0.4, z), r);
+      this.audio?.smokeDrop(this.smokeScratch, owner >= 0 ? (this.cars[owner] ?? null) : null);
+    }
   }
   breakIce(at: Vector3, kind: IceBlastKind, owner: number): void {
     const holes = this.iceHoles;
@@ -2250,6 +2305,7 @@ export class RaceSession implements GameContext {
     // 6. post
     for (const car of this.cars) car.postPhysics(dt);
     this.stepHazards(dt);
+    this.concealment.step(dt);
     this.stepIce();
     this.drainShields();
     this.drainDamage();
@@ -2469,6 +2525,7 @@ export class RaceSession implements GameContext {
     const w = traffic.world;
     w.cars = this.cars;
     w.racers = this.racers.length;
+    w.smoke = this.concealment;
     if (w.los === null) w.los = (a, b) => carsSeeEachOther(this, a, b);
     if (w.pickupActive.length !== this.pickups.length) w.pickupActive = new Uint8Array(this.pickups.length);
     for (let i = 0; i < this.pickups.length; i++) w.pickupActive[i] = this.pickups[i]!.active ? 1 : 0;
@@ -2828,6 +2885,7 @@ export class RaceSession implements GameContext {
       })),
       raceInfo: this.raceManager,
       buildings: this.track.obstacles.filter((o) => o.kind === "building"),
+      concealed: (car) => this.concealment.isHidden(car.renderPosition.x, car.renderPosition.y, car.renderPosition.z),
     };
   }
 
@@ -4848,6 +4906,7 @@ export class RaceSession implements GameContext {
     this.particles?.update(dt);
     this.gunFx?.update(dt);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
+    if (this.smokeVeil) this.smokeVeil.update(dt, view ? this.cars.indexOf(view) : -2, this.lookBackHeld && !this.spectating);
     if (this.tunnelLights) this.updateTunnel(dt, view);
     if (this.nightLights) this.updateNightLights(dt, view);
     for (const car of this.cars) if (car.gun.flash > 0) car.gun.flash = Math.max(0, car.gun.flash - dt);
@@ -5213,6 +5272,8 @@ export class RaceSession implements GameContext {
     this.nightLights = null;
     this.snowfall?.dispose();
     this.snowfall = null;
+    this.smokeVeil?.dispose();
+    this.smokeVeil = null;
     this.audio?.dispose();
     this.audio = null;
     this.particles?.dispose();
@@ -5256,6 +5317,7 @@ export class RaceSession implements GameContext {
     for (const b of this.barriers) b.dispose();
     this.barriers = [];
     this.hazards.clear();
+    this.concealment.clear();
     this.iceHoles?.clear();
     this.iceOpening = [];
     this.icePhases.clear();
@@ -5328,6 +5390,7 @@ export class RaceSession implements GameContext {
         return s.racers;
       },
       grantItem: (car, item) => s.grantItem(car, item),
+      smokeAt: (x, z, r) => s.smokeAtPoint(x, z, r),
       damageNumberTest: (spec) => {
         const target = spec.side === "taken" ? s.ownCar : s.cars[spec.car ?? 1];
         if (!s.hud || !target) return;

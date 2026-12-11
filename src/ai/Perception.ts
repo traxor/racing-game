@@ -5,6 +5,7 @@
 // does. Its own car is never delayed. Pure and DOM-free: no clock, no RNG.
 import type { TrackLayout } from "../track/TrackLayout";
 import type { Car } from "../vehicle/Car";
+import type { Concealment } from "../weapons/concealment";
 
 /** Frames kept: more than the longest reaction time (about 0.4 s) at 60 Hz. */
 export const TRAFFIC_HISTORY = 40;
@@ -86,6 +87,8 @@ export class WorldView {
   readonly mOwner = new Int32Array(WORLD_MISSILES);
   /** Line-of-sight query (scenery and terrain between two cars), injected by the session: the gatling's own test. null = always clear. */
   los: ((a: Car, b: Car) => boolean) | null = null;
+  /** The smoke clouds (weapons/concealment.ts): what the bots' locks and their view of other cars read. null = none. */
+  smoke: Concealment | null = null;
 
   beginMissiles(): void {
     this.missileCount = 0;

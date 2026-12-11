@@ -3,6 +3,9 @@ import { ITEM_IDS } from "../types";
 import { TUTORIAL_ZONE_IDS } from "./script";
 import type { TutorialStep } from "./script";
 
+/** v23 items whose tutorial steps come with WP6 of docs/PLAN-v23-tether-shadow.md (the smoke step `smoke` + `smokeLookBack`): remove an id here when its step lands. */
+const TAUGHT_LATER: ReadonlySet<string> = new Set(["smoke"]);
+
 export function checkScript(steps: readonly TutorialStep[]): string[] {
   const out: string[] = [];
   const zi = (id: string): number => (TUTORIAL_ZONE_IDS as readonly string[]).indexOf(id);
@@ -49,6 +52,6 @@ export function checkScript(steps: readonly TutorialStep[]): string[] {
     if (s.give) taught.add(s.give);
     if (s.rookieFire) taught.add(s.rookieFire);
   }
-  for (const id of ITEM_IDS) if (!taught.has(id)) out.push(`item ${id} is not taught`);
+  for (const id of ITEM_IDS) if (!taught.has(id) && !TAUGHT_LATER.has(id)) out.push(`item ${id} is not taught`);
   return out;
 }

@@ -41,6 +41,8 @@ export interface DebugHost {
   readonly racers: readonly Car[];
   /** Mounts a fresh `item` on a car in its slot (replacing what was there), with the pickup cue; null clears the whole loadout. */
   grantItem(car: Car, item: ItemId | null): void;
+  /** Drops a smoke cloud at ground (x, z) of radius r (null = the burst's); returns the live volume count. */
+  smokeAt(x: number, z: number, r: number | null): number;
   readonly headless: boolean;
   readonly engineName: string;
   readonly pickups: readonly PickupBox[];
@@ -235,6 +237,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     carState: (i) => car(i).getState(),
     setCarState: (i, state) => car(i).setState(state),
     giveItem: (item: ItemId | null) => host.grantItem(car(0), item),
+    smokeAt: (x, z, r) => host.smokeAt(x, z, r ?? null),
     setRealtime: (on) => host.setRealtime(on),
     reset: (opts) => host.reset(opts),
     raceResult: () => host.result(),

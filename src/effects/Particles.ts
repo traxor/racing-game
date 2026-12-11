@@ -38,6 +38,7 @@ import { exhaustAnchor } from "../vehicle/carBody/profiles";
 import { PART_ENGINE } from "../vehicle/Damage";
 import type { Car } from "../vehicle/Car";
 import { PROJECTILE_LOOKS } from "../weapons/MissileVisual";
+import { smokeTrailing } from "../weapons/smokeItem";
 
 type GradientStop = [t: number, color: [number, number, number, number]];
 
@@ -113,6 +114,8 @@ interface CarFx {
   fire: Tracked[];
   /** White steam from the flooded engine (deep water). */
   steam: Tracked;
+  /** Smoke item: the puffs of a held trail, from behind the rear bumper (world space). */
+  smokeTrail: Tracked;
   boostOn: boolean;
   driftOn: boolean;
   wasInWater: boolean;
@@ -192,6 +195,7 @@ export class Particles {
   private kShieldFlash!: Kind;
   private kIceShards!: Kind;
   private kIceMist!: Kind;
+  private kSmokeBurst!: Kind;
   private readonly warmShots: OneShot[] = [];
   private readonly warmTrails: Trail[] = [];
   /** this.time at which a warm-up started by setGpu parks its systems (-1: none pending). */
@@ -438,6 +442,38 @@ export class Particles {
     });
     this.kPunctureSparks.prefill = 4; // up to four wheels at once
     this.kPunctureHiss.prefill = 4;
+    // Smoke item (v23): a burst cloud is one system of soft grey puffs over the sphere of its volume (per-use box and sizes,
+    // see smokeBurst); `life` matches TUNING.weapons.smoke.burstTtlS so the puffs fade as the volume thins
+    const SM = TUNING.weapons.smoke;
+    this.kSmokeBurst = this.mkKind(
+      {
+        name: "smokeBurst",
+        texture: smoke,
+        capacity: 48,
+        emitRate: 0,
+        life: [SM.burstTtlS * 0.8, SM.burstTtlS],
+        size: [4.5, 7],
+        power: [0.4, 1.4],
+        additive: false,
+        gravity: new Vector3(0, 0.05, 0),
+        dir1: new Vector3(-1, 0.05, -1),
+        dir2: new Vector3(1, 0.35, 1),
+        box: [new Vector3(-3, 0, -3), new Vector3(3, 2, 3)],
+        colors: [
+          [0, [0.74, 0.75, 0.77, 0]],
+          [0.08, [0.74, 0.75, 0.77, 0.5]],
+          [0.6, [0.72, 0.73, 0.75, 0.46]],
+          [1, [0.7, 0.71, 0.73, 0]],
+        ],
+        sizeGradient: [
+          [0, 0.75],
+          [1, 1.2],
+        ],
+        angularSpeed: [-0.4, 0.4],
+        initialRotation: [0, 6.28],
+      },
+      4,
+    );
     // deploy puffs: one kind per tint (the colour gradient is baked into a system); RaceSession's tints
     for (const t of DEPLOY_TINTS) this.puffKind(t[0], t[1], t[2]);
     for (const look of Object.values(PROJECTILE_LOOKS)) this.trailKind(look.trail);
@@ -719,7 +755,7 @@ export class Particles {
       if (want) this.guardMultiRender();
     }
     for (const fx of this.cars) {
-      for (const t of [fx.exhaust, ...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam])
+      for (const t of [fx.exhaust, ...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam, fx.smokeTrail])
         this.rebuild(t);
     }
     // pooled systems are of the old kind: drop them all (the pools refill lazily and by the warm-up below)
@@ -1048,6 +1084,40 @@ export class Particles {
       fire.push({ ps, emitterMesh: m, rate: 45 });
     }
 
+    // Smoke item trail: big soft puffs from behind the bumper, in world space so they stay where they were dropped
+    const SMK = TUNING.weapons.smoke;
+    const trailMesh = mk("smokeTrail", 0, 0.7 - car.rideHeight, rearZ - SMK.dropBackM * 0.5);
+    const smokeTrail = this.build(
+      {
+        name: `${car.name}_smokeTrail`,
+        texture: this.smoke,
+        capacity: 48,
+        emitRate: 0,
+        life: [SMK.puffTtlS * 0.85, SMK.puffTtlS],
+        size: [SMK.puffRadiusM * 0.7, SMK.puffRadiusM * 1.1],
+        power: [0.2, 0.9],
+        additive: false,
+        gravity: new Vector3(0, 0.08, 0),
+        dir1: new Vector3(-0.6, 0.05, -0.4),
+        dir2: new Vector3(0.6, 0.3, 0.2),
+        box: [new Vector3(-0.8, 0, -0.5), new Vector3(0.8, 0.8, 0.5)],
+        colors: [
+          [0, [0.74, 0.75, 0.77, 0]],
+          [0.1, [0.74, 0.75, 0.77, 0.5]],
+          [0.55, [0.72, 0.73, 0.75, 0.44]],
+          [1, [0.7, 0.71, 0.73, 0]],
+        ],
+        sizeGradient: [
+          [0, 0.7],
+          [1, 1.25],
+        ],
+        angularSpeed: [-0.5, 0.5],
+        initialRotation: [0, 6.28],
+      },
+      trailMesh,
+    );
+    smokeTrail.start();
+
     // Start everything now (emitting nothing until triggered) so the shaders are compiled in advance.
     for (const t of [...flames, ...drift, ...dust, ...fire]) {
       t.ps.emitRate = 0;
@@ -1065,6 +1135,7 @@ export class Particles {
       hoodSmoke: { ps: hoodSmoke, emitterMesh: hoodMesh, rate: 0 },
       fire,
       steam: { ps: steam, emitterMesh: hoodMesh, rate: 0 },
+      smokeTrail: { ps: smokeTrail, emitterMesh: trailMesh, rate: Math.round(1.5 / SMK.puffEveryS) },
       boostOn: false,
       driftOn: false,
       wasInWater: false,
@@ -1132,6 +1203,7 @@ export class Particles {
       }
       fx.wasInWater = inWater;
       fx.steam.ps.emitRate = !car.wrecked && car.waterDepth > D.water.damageDepth ? 18 : 0;
+      fx.smokeTrail.ps.emitRate = smokeTrailing(car) ? fx.smokeTrail.rate : 0;
     }
 
     // pooled explosion light
@@ -1227,6 +1299,27 @@ export class Particles {
     glow.box!.direction1.copyFrom(sparks.box!.direction1);
     glow.box!.direction2.copyFrom(sparks.box!.direction2);
     this.fire(glow, 6);
+  }
+
+  /**
+   * A smoke burst (the Smoke item's tap): a cloud of soft grey puffs filling a sphere of `radius` metres at `position`
+   * (the volume of weapons/concealment.ts), fading over TUNING.weapons.smoke.burstTtlS.
+   */
+  smokeBurst(position: Vector3, radius: number): void {
+    const o = this.take(this.kSmokeBurst);
+    o.at.copyFrom(position);
+    const s = radius / TUNING.weapons.smoke.burstRadiusM;
+    const sp = o.kind.spec;
+    o.ps.minSize = sp.size[0] * s;
+    o.ps.maxSize = sp.size[1] * s;
+    o.ps.minEmitPower = sp.power[0] * s;
+    o.ps.maxEmitPower = sp.power[1] * s;
+    if (o.box) {
+      const e = 0.4 * radius;
+      o.box.minEmitBox.set(-e, -0.3 * radius, -e);
+      o.box.maxEmitBox.set(e, 0.3 * radius, e);
+    }
+    this.fire(o, Math.max(10, Math.round(40 * Math.min(1, s * s + 0.3))));
   }
 
   /** A short dust puff where a deployable (oil, spikes, barrier, mine) lands; `tint` = the puff colour (linear rgb). */
@@ -1561,7 +1654,7 @@ export class Particles {
     for (const fx of this.cars) {
       fx.exhaust.ps.dispose(false);
       fx.exhaust.emitterMesh.dispose();
-      for (const t of [...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam]) {
+      for (const t of [...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam, fx.smokeTrail]) {
         t.ps.dispose(false);
         t.emitterMesh.dispose();
       }

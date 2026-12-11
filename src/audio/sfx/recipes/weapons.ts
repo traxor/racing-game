@@ -487,6 +487,22 @@ export function flareFizz(seed: number): Float32Array {
   return loopFinish(out, 0.7);
 }
 
+/** Smoke burst: a canister pop, then a pressurised hiss that swells into a soft whoosh and thins out. */
+export function smokeBurst(seed: number): Float32Array {
+  const n = seconds(1.6);
+  const pop = env(filt(whiteNoise(n, seed), "bandpass", 700, 0.6), attDecay(0.0005, 0.04));
+  const thump = env(osc(n, expSweep(120, 55, 0.08)), attDecay(0.001, 0.08));
+  const hiss = env(
+    filt(whiteNoise(n, seed + 1), "highpass", 2400, 0.7),
+    (t) => Math.min(1, t / 0.04) * Math.exp(-Math.max(0, t - 0.15) * 2.4),
+  );
+  const whoosh = env(
+    filt(pinkNoise(n, seed + 2), "bandpass", 900, 0.5),
+    (t) => Math.min(1, t / 0.18) * Math.exp(-Math.max(0, t - 0.2) * 2.0),
+  );
+  return finish(sum(n, [pop, 0.8], [thump, 0.6], [hiss, 0.45], [whoosh, 0.55]), 0.85, 0.1);
+}
+
 /** Oil splat: a wet slap with a squelch. */
 export function oilSplat(seed: number): Float32Array {
   const n = seconds(0.7);

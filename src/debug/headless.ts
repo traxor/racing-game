@@ -20,6 +20,7 @@ import { runRepairScenarios } from "./repairScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTutorialScenarios } from "./tutorialScenarios";
 import { runWeaponScenarios } from "./weaponScenarios";
+import { runSmokeScenarios } from "./smokeScenarios";
 import { formatResults, runScenarios, scenarioGroups } from "./scenarios";
 import type { ScenarioResult } from "./scenarios";
 import { runOfflineScenario } from "../sandbox/OfflineTarget";
@@ -77,6 +78,8 @@ export async function runHeadless(opts: {
   results.push(...(await runGearboxScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Weapons: the missile family against parked cars ("weapons:").
   results.push(...(await runWeaponScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
+  // Smoke: the concealment volumes and the Smoke item ("smoke:").
+  results.push(...(await runSmokeScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Repair kits: a damaged car drives through the oval's kit ("repair:").
   results.push(...(await runRepairScenarios({ engine, wasmBinary: opts.wasmBinary }, opts.filter)));
   // Spectator mode: a finished player cycles the cars still racing ("spectate:").

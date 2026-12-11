@@ -615,6 +615,9 @@ export const TUNING = {
       mine: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name MINE
       // Boost (hold Secondary to burn, release to save): charges = fuel in 0.1 s units (3 s a pickup, 4.5 s at most)
       boost: { slot: "rear", button: "secondary", charges: 30, maxCharges: 45 }, // HUD name BOOST
+      // Smoke (v23; tap Secondary = a burst cloud, hold = a trail): charges = fuel in 0.1 s units like the Boost: a pickup is
+      // 2 bursts (burstFuel each) or 3 s of trail, at most 4.5 s (weapons/smokeItem.ts)
+      smoke: { slot: "rear", button: "secondary", charges: 30, maxCharges: 45 }, // HUD name SMOKE
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -640,10 +643,45 @@ export const TUNING = {
       mine: [0.475, 0.425],
       // Utility (neither attack nor defence): the catch-up item, a little more often for the back of the pack
       boost: [0.6, 1.0],
+      // Smoke (defensive, v23): for the leader, who has the chasers behind it (its weight is part of the defensive share)
+      smoke: [0.6, 0.2], // keeps the bands: leader <= 58% defensive, last >= 57% offensive (unit check)
     },
     // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
     // burns fuel; `holdTail` is the boost seconds left after the release (so a tap does not stutter).
     boost: { holdTail: 0.15 },
+    // Smoke (v23, weapons/concealment.ts + weapons/smokeItem.ts). A cloud is a sphere that grows from startFrac to its full
+    // radius over growS, holds its density 1 until thinFrom of its life, then thins to 0. A tap drops a burst behind the car
+    // (burstFuel of the fuel); holding Secondary for holdDelayS more starts a trail of small puffs (the fuel burns at
+    // trailFuelPerS, a puff every puffEveryS). The query numbers are shared by the weapons, the bots and the veil.
+    smoke: {
+      capacity: 64, // volumes in the pool (the oldest is recycled when it is full)
+      burstRadiusM: 8,
+      burstTtlS: 6,
+      burstFuel: 15, // 0.1 s units: 2 bursts per pickup
+      puffRadiusM: 3.6,
+      puffTtlS: 4,
+      puffEveryS: 0.25,
+      holdDelayS: 0.2, // s the button must stay down before the trail starts (a tap stays a burst)
+      trailFuelPerS: 10, // 0.1 s units per second of trail (3 s per pickup)
+      dropBackM: 4, // m behind the rear mount at which a burst / puff starts
+      dropUpM: 1, // m above the ground
+      driftDamping: 1.2, // 1/s: the drift velocity (the car's, scaled by carVelShare) decays at this rate
+      carVelShare: 0.25, // share of the dropping car's velocity the cloud starts with
+      startFrac: 0.45, // radius at the drop, of the full radius
+      growS: 0.8, // s to the full radius
+      thinFrom: 0.55, // share of the life at which the density starts to thin
+      opticalLenM: 6, // m of full-density smoke that block 63% of the view (1 - 1/e)
+      hiddenDensity: 0.35, // a point in at least this density is hidden (car in the cloud: no lock, no minimap dot)
+      lockOcclusion: 0.65, // a way through at least this much smoke cannot be locked
+      loseLockS: 0.2, // s a homing missile's target must stay hidden before the lock is lost
+      // the screen veil (browser only, effects/SmokeVeil.ts): grey, by the camera's own density and the density ahead
+      veilReachM: 18, // m the camera looks ahead / behind for smoke along its view
+      veilMax: 0.88, // the most the veil covers (the picture never goes fully blank)
+      veilRiseS: 0.12, // s time constants of the veil going up / down
+      veilFallS: 0.5,
+      veilColor: [0.62, 0.64, 0.67], // linear-ish grey
+      ownForwardGraceS: 1.5, // s after a drop that the view car's own cloud does not veil the forward view (the chase camera flies through it); Look back ignores this
+    },
     // Repeat avoidance: weight multipliers for the item a car rolled last and the one before it (Car.recentRolls).
     repeatPenalty: [0.25, 0.6],
     // A box rolls over the whole roster: an item for a mount that holds a different item is weighted by this on top of
@@ -1050,6 +1088,25 @@ export const TUNING = {
       deployHoldCapS: 20, // s: a bot that is not the leader unloads a deployable at a racer within deployFarM after this long
       deployFarM: 70, // m
       deployIceWaitM: 200, // m: a bot holding a mine waits for an ice lane that starts within this distance (a mine on ice makes a hole)
+      // --- smoke (rear item, Secondary: tap = burst, hold = trail; weapons/smokeItem.ts, docs/AI.md "Smoke")
+      smokeChaseM: 25, // m: a racer this close behind on a similar line (deployLineM) is worth a burst (and a homing missile on the bot, within flareRangeM)
+      smokeHoldM: 14, // m: a chaser this close gets a trail after the burst ...
+      smokeHoldS: 1.2, // ... held for this long (the fuel left after the burst: 1.5 s of trail)
+      smokeCooldownS: 3, // s between two smoke presses
+      smokeSlowLookM: 14, // m ahead of the nose a bot looks for fresh dense smoke
+      smokeSlowOcc: 0.4, // smoke occlusion along that look at which the bot slows (a soft hazard like an ice hole, but only a little) ...
+      smokeSlowFrac: 0.18, // ... to this much less than the speed it entered it with ...
+      smokeMinSpeedMs: 22, // m/s: ... and never below this
+      smokeSlowHoldS: 0.5, // s the slowdown is kept after the smoke is behind
+    },
+    // How a bot sees another car through smoke (ai/Tactics, weapons/concealment.ts): the occlusion of the line to it (0..1)
+    // makes the bot read an older frame of that car, with lateral noise; a car behind dense smoke is not seen at all (unless close).
+    smoke: {
+      delayOcc: 0.25, // occlusion from which the view is late
+      extraDelayS: 0.9, // s of extra delay at full occlusion (scaled by the occlusion)
+      noiseM: 2.5, // m of lateral noise on the other car's offset at full occlusion (a seeded hash: no RNG)
+      blindOcc: 0.85, // occlusion from which the car is not seen at all ...
+      seeNearM: 6, // ... unless it is this close (the bot sees the bumper in the haze)
     },
     // What a bot has seen lying on the road (ai/HazardAwareness): it avoids the hazards it knows through the Tactics' avoid offset.
     hazards: {

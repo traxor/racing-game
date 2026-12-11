@@ -121,7 +121,7 @@ export class BotDriver {
       else this.combatMind.step(car, track, this.mem, traffic, race, aLatBase, dt);
       this.tactics.itemOffset = this.combatMind.itemOffset;
       this.tactics.rampTake = this.combatMind.rampTake;
-      this.tactics.itemSpeedCap = this.combatMind.speedCap;
+      this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
       // lining up for a ramp on a clear road: follow the road at the ramp's centre line (Combat moves that lateral)
       mods.centreActive = this.combatMind.rampTake >= 0 && this.tactics.lineMode;

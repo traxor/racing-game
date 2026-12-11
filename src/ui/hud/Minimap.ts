@@ -78,6 +78,8 @@ export class Minimap extends Rectangle {
   private readonly carWx: number[];
   private readonly carWz: number[];
   private readonly carHeading: number[];
+  /** Per car: 1 = in smoke (HudOptions.concealed), so its dot is not drawn (never the focus / arrow car). */
+  private readonly carHidden: Uint8Array;
   private readonly tmp: Pt = { x: 0, y: 0 };
   /** A change is waiting for the next allowed redraw. */
   private pending = false;
@@ -192,6 +194,7 @@ export class Minimap extends Rectangle {
 
     this.pickupPx = opts.pickups.map((p) => this.toMap(p.position.x, p.position.z));
     this.pickupActive = opts.pickups.map((p) => p.active);
+    this.carHidden = new Uint8Array(opts.cars.length);
     this.carPx = opts.cars.map((c) => this.toMap(c.car.position.x, c.car.position.z));
     this.carWx = opts.cars.map((c) => c.car.position.x);
     this.carWz = opts.cars.map((c) => c.car.position.z);
@@ -368,6 +371,12 @@ export class Minimap extends Rectangle {
       }
       if (turned) {
         this.carHeading[i] = car.heading;
+        dirty = true;
+      }
+      // a car inside smoke leaves the map (the cheap check runs only while a concealment callback is wired)
+      const hid = this.opts.concealed && i !== this.arrowIdx && i !== this.focusIdx && this.opts.concealed(car) ? 1 : 0;
+      if (hid !== this.carHidden[i]) {
+        this.carHidden[i] = hid;
         dirty = true;
       }
     }
@@ -611,7 +620,7 @@ export class Minimap extends Rectangle {
 
     // other cars: dots with a dark outline, chevrons on the rim when out of range
     for (let i = 0; i < cars.length; i++) {
-      if (i === this.arrowIdx || i === this.focusIdx) continue;
+      if (i === this.arrowIdx || i === this.focusIdx || this.carHidden[i] === 1) continue;
       const cp = cars[i]!.car.position;
       worldToRadar(cp.x - this.focusX, cp.z - this.focusZ, h, kR, px, py, rp);
       const clamped = clampToRim(rp.x, rp.y, px, py, half, half, markR - 2, this.rp2);
@@ -745,6 +754,7 @@ export class Minimap extends Rectangle {
         player = i;
         continue;
       }
+      if (this.carHidden[i] === 1) continue;
       const q = this.carPx[i]!;
       context.beginPath();
       context.arc(q.x, q.y, 3.5, 0, Math.PI * 2);

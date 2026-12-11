@@ -19,6 +19,7 @@ import { burnBoost, releaseBoost } from "../weapons/boostItem";
 import { pressDarts } from "../weapons/Darts";
 import { pressDeploy } from "../weapons/deploy";
 import { pressFlares } from "../weapons/flares";
+import { holdSmoke, pressSmoke, tickSmoke } from "../weapons/smokeItem";
 import { gatlingTick, resetGun } from "../weapons/gatling";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
@@ -133,6 +134,14 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     },
     onRelease: (_ctx, owner) => releaseBoost(owner),
   }),
+  // Smoke (v23): rear mount, Secondary. The press drops a burst cloud, holding on lays a trail of puffs; both burn the
+  // fuel (charges, 0.1 s units) themselves, so the router never consumes a charge (weapons/smokeItem.ts).
+  smoke: def("smoke", "Smoke", "#b7bcc4", {
+    weight: (pos, total) => rollWeight("smoke", pos, total),
+    onPress: (ctx, owner, item) => pressSmoke(ctx, owner, item),
+    onHold: (ctx, owner, item, dt) => holdSmoke(ctx, owner, item, dt),
+    tick: (_ctx, _owner, item) => tickSmoke(item),
+  }),
   // Gatling cannon: hold Primary; the trigger, aim and rounds all run in `tick` (weapons/gatling.ts), the press and the
   // hold only say "the button is down this tick". It uses no charge on the press: charges are rounds.
   gatling: def("gatling", "Gatling", "#ff9a3a", {
@@ -220,7 +229,7 @@ export function pickUpItem(car: Car, id: ItemId): boolean {
 }
 
 /** Items whose press only changes the car itself (fuel, shield timers, the gun trigger): a predicted press runs it for real. */
-const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling", "ramplate", "rearguard"]);
+const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling", "ramplate", "rearguard", "smoke"]);
 
 /**
  * A press while the session predicts (GameContext.predicting: a client re-running its own car's tick): the car-local part
