@@ -1586,6 +1586,19 @@ export const TUNING = {
         missileLeadMaxTicks: 24, // ticks: a missile locked on the own car is drawn at most this far along its path, up to the car
         maxStateAgeTicks: 90, // a near car is not simulated from a snapshot older than this (a stalled link)
       },
+      // Instant feedback for weapons and pickups (v20 WP4, src/net/predictedFire.ts): the client plays the press at once and
+      // the server's result takes over.
+      fire: {
+        matchTicks: 4, // a server projectile matches a predicted shot whose launch tick is within [-1, +this] of the snapshot's tick
+        fizzleTicks: 3, // a shot fizzles when a snapshot this many ticks past its launch tick shows no projectile of its kind (the first snapshot after the launch has it)
+        fizzleMaxS: 1.2, // s: a predicted shot with no match (and no snapshot past its launch window to say so) fizzles after this
+        handoverHalfLifeS: 0.045, // s: the offset between the predicted and the server's visual fades with this half-life (~150 ms to gone)
+        holdMaxS: 0.35, // s: a matched visual whose server projectile ended waits at its last pose for the rendered explosion this long
+        fxTtlTicks: 150, // ticks: a predicted flare / drop puff waits this long for the server's event of it (to swallow it)
+        rollGraceTicks: 4, // ticks past the press before an item box the server did not take counts as refused
+        rollMaxTicks: 120, // ticks: a predicted pickup that no snapshot resolved is undone after this (stalled link)
+        rollStepS: 0.07, // s per icon of the HUD roll
+      },
       // render correction (what the replay moved the car by) fades with wall time
       smoothing: {
         halfLifeS: 0.12,

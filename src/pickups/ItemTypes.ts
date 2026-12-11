@@ -229,6 +229,7 @@ function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDe
   if (CAR_LOCAL_PRESS.has(d.id)) return d.onPress(ctx, car, item, aim);
   if (d.id === "darts") item.cooldown = TUNING.weapons.darts.cooldown;
   else if (d.id === "flares") item.cooldown = TUNING.weapons.flares.cooldown;
+  ctx.notePredictedPress?.(car, d.id, aim);
   return true;
 }
 

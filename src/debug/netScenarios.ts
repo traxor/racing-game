@@ -11,7 +11,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
-import { CAR_FLAG_DRIFTING, DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, decodeApplied } from "../net/protocol";
+import { CAR_FLAG_DRIFTING, CAR_FLAG_FIRING, DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, decodeApplied } from "../net/protocol";
 import type { ReplayDiag } from "../race/RaceSession";
 import type { NetCar, NetSnapshot } from "../net/protocol";
 import type { NetRacer, ServerMessage } from "../net/protocol";
@@ -25,6 +25,7 @@ import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
 import { gridOrder } from "../race/grid";
 import { RaceSession } from "../race/RaceSession";
+import type { NetClient } from "../net/NetClient";
 import { TUNING } from "../config/tuning";
 import { IdleEstimate } from "../race/idleWarning";
 import type { RetireReason } from "../race/idleWarning";
@@ -35,7 +36,7 @@ import { startServer } from "../server/main";
 import type { RunningServer } from "../server/main";
 import { PingTracker } from "../server/pingTracker";
 import { ServerRace } from "../server/ServerRace";
-import type { InputState, RacerSpec } from "../types";
+import type { InputState, ItemId, RacerSpec } from "../types";
 import type { Car } from "../vehicle/Car";
 import { CAR_CLASSES, isCarClassId, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -3377,7 +3378,409 @@ const nearContacts: ScenarioFn = async (env, c) => {
   }
 };
 
+// ------------------------------------------------------------------ v20 WP4: instant feedback for weapons and pickups
+
+interface FireShared {
+  session: RaceSession | null;
+  net: NetClient | null;
+  me: number;
+  primary: boolean;
+  secondary: boolean;
+  /** Frame-polled facts of the item run. */
+  spinAt: number;
+  boostAt: number;
+  serverFiringAt: number;
+  firingOffAt: number;
+  rounds0: number;
+  roundsNow: number;
+  done: boolean;
+  /** The box run: what the server side hook decides for the next pass. */
+  passPlan: ("normal" | "steal" | "refuse")[];
+  passIdx: number;
+  serverHideTick: number;
+  hideKeys: number[];
+  rollFrames: number;
+  boxVisible: boolean[];
+}
+
+const newFireShared = (): FireShared => ({
+  session: null,
+  net: null,
+  me: -1,
+  primary: false,
+  secondary: false,
+  spinAt: -1,
+  boostAt: -1,
+  serverFiringAt: -1,
+  firingOffAt: -1,
+  rounds0: 0,
+  roundsNow: 0,
+  done: false,
+  passPlan: [],
+  passIdx: 0,
+  serverHideTick: -1,
+  hideKeys: [],
+  rollFrames: 0,
+  boxVisible: [],
+});
+
+interface FireItemResult {
+  item: string;
+  firstFeedbackMs: number;
+  matched: number;
+  expected: number;
+  fizzled: number;
+  matchMaxMs: number;
+}
+
+/** v20 WP4: instant feedback. A predicting client (the real NetClient + a headless replica RaceSession) on a link of 20 and 150 ms RTT
+ *  presses every roof item, drops every rear item, holds the gatling and the boost, and passes item boxes, on the debug server.
+ *  Measured: (a) the time from the press to the first predicted visual / cue (a tick + a frame), (b) every predicted projectile is
+ *  matched with the server's or fizzled within RTT + 150 ms (a press the server cannot run: the car was wrecked meanwhile), (c) no
+ *  duplicate visuals and none left behind, (d) the item box: hidden at the press tick, the roll resolves to the server's item, and
+ *  the box comes back when the server did not take it (another car was first / the server refused). */
+const predictedFire: ScenarioFn = async (env, c) => {
+  for (const [rttMs, jitterMs] of [
+    [20, 4],
+    [150, 20],
+  ] as const) {
+    // ---------------------------------------------------------------- items
+    await withRig(env, { debug: true }, async (rig) => {
+      const sh = newFireShared();
+      const results: FireItemResult[] = [];
+      const lines: string[] = [];
+      const bound = rttMs + 150 + 25;
+      const script = async (): Promise<void> => {
+        const session = sh.session!;
+        const net = sh.net!;
+        const me = sh.me;
+        const car = session.racers[me]!;
+        const waitFor = async (cond: () => boolean, ms: number): Promise<boolean> => {
+          const t0 = performance.now();
+          while (!cond()) {
+            if (performance.now() - t0 > ms) return false;
+            await sleep(8);
+          }
+          return true;
+        };
+        await waitFor(() => session.racePhase === "racing" && car.speedKmh > 30, 30000);
+        await sleep(500);
+        const give = async (item: ItemId): Promise<boolean> => {
+          await net.debug({ do: "item", car: me, item });
+          return waitFor(() => car.loadout.roof?.id === item || car.loadout.rear?.id === item || car.loadout.front?.id === item, 3000);
+        };
+        const projectileItems: [ItemId, number, "primary" | "secondary"][] = [
+          ["missile", 1, "primary"],
+          ["darts", 1, "primary"],
+          ["hornet", 6, "primary"],
+          ["tailgunner", 1, "primary"],
+        ];
+        for (const [item, expected, button] of projectileItems) {
+          if (!(await give(item))) {
+            lines.push(`${item}: not granted`);
+            continue;
+          }
+          const st0 = session.fireStats();
+          const n0 = { vis: st0.visualLog.length, match: st0.matchLog.length, press: st0.pressLog.length, fizzle: st0.fizzleLog.length };
+          const t0 = performance.now();
+          if (button === "primary") sh.primary = true;
+          await sleep(100);
+          sh.primary = false;
+          await waitFor(() => session.fireStats().matched + session.fireStats().fizzled >= st0.matched + st0.fizzled + expected, 3000);
+          const st1 = session.fireStats();
+          const vis = st1.visualLog.slice(n0.vis);
+          const mt = st1.matchLog.slice(n0.match).map((m) => m.atMs - t0);
+          results.push({
+            item,
+            firstFeedbackMs: vis.length ? vis[0]!.atMs - t0 : Infinity,
+            matched: st1.matched - st0.matched,
+            expected,
+            fizzled: st1.fizzled - st0.fizzled,
+            matchMaxMs: mt.length ? Math.max(...mt) : Infinity,
+          });
+          await waitFor(() => session.fireStats().liveShots === 0, 4000);
+          await sleep(600); // the next item box roll / the cooldown
+        }
+        // flares, the rear drops: a cue at the press
+        const dropItems: ItemId[] = ["flares", "oil", "spikes", "barrier", "mine"];
+        for (const item of dropItems) {
+          if (!(await give(item))) {
+            lines.push(`${item}: not granted`);
+            continue;
+          }
+          const st0 = session.fireStats();
+          const n0 = { press: st0.pressLog.length };
+          const t0 = performance.now();
+          sh.secondary = true;
+          await sleep(100);
+          sh.secondary = false;
+          await waitFor(() => session.fireStats().swallowed >= st0.swallowed + 1, 3000);
+          const st1 = session.fireStats();
+          const pr = st1.pressLog.slice(n0.press);
+          results.push({
+            item,
+            firstFeedbackMs: pr.length ? pr[0]!.atMs - t0 : Infinity,
+            matched: st1.swallowed - st0.swallowed,
+            expected: 1,
+            fizzled: 0,
+            matchMaxMs: 0,
+          });
+          await sleep(300);
+        }
+        // the gatling: hold Primary for 1 s
+        if (await give("gatling")) {
+          sh.spinAt = -1;
+          sh.serverFiringAt = -1;
+          sh.rounds0 = car.gun.rounds;
+          const t0 = performance.now();
+          sh.primary = true;
+          await sleep(1000);
+          const tRelease = performance.now();
+          sh.primary = false;
+          sh.roundsNow = car.gun.rounds;
+          await waitFor(() => !car.gun.firing && car.gun.spin < 0.3 - 1e-3, 1500);
+          await sleep(rttMs + 200);
+          lines.push(
+            `gatling: local spin-up ${fmt(sh.spinAt - t0)} ms after the press, server's firing flag seen ${sh.serverFiringAt > 0 ? fmt(sh.serverFiringAt - t0) : "never"} ms; ` +
+              `rounds drawn ${sh.roundsNow - sh.rounds0} in the 1 s hold (spin-up ${TUNING.weapons.gatling.spinUpS} s, ${TUNING.weapons.gatling.roundsPerS}/s); stopped ${fmt(sh.firingOffAt - tRelease)} ms after the release`,
+          );
+          results.push({ item: "gatling", firstFeedbackMs: sh.spinAt - t0, matched: 1, expected: 1, fizzled: 0, matchMaxMs: 0 });
+          c.range(`${rttMs} ms gatling: no double tracers (rounds drawn in the hold <= spun-up time x rate x 1.2 + 2)`, sh.roundsNow - sh.rounds0, 0, (1 - TUNING.weapons.gatling.spinUpS) * TUNING.weapons.gatling.roundsPerS * 1.2 + 2);
+          c.range(`${rttMs} ms gatling: the local fire starts (rounds drawn)`, sh.roundsNow - sh.rounds0, 3, 1e9);
+          c.range(`${rttMs} ms gatling: stops at the release (ms)`, sh.firingOffAt - tRelease, 0, 60, " ms");
+          c.check(
+            `${rttMs} ms gatling: the local spin-up starts before the server's firing flag arrives`,
+            sh.serverFiringAt < 0 || sh.spinAt < sh.serverFiringAt,
+            `${fmt(sh.spinAt - t0)} vs ${sh.serverFiringAt > 0 ? fmt(sh.serverFiringAt - t0) : "n/a"} ms`,
+          );
+        } else lines.push("gatling: not granted");
+        // the boost: hold Secondary 0.5 s
+        if (await give("boost")) {
+          sh.boostAt = -1;
+          const t0 = performance.now();
+          sh.secondary = true;
+          await sleep(500);
+          sh.secondary = false;
+          lines.push(`boost: the predicted car boosts ${fmt(sh.boostAt - t0)} ms after the press`);
+          results.push({ item: "boost", firstFeedbackMs: sh.boostAt - t0, matched: 1, expected: 1, fizzled: 0, matchMaxMs: 0 });
+        } else lines.push("boost: not granted");
+        // a press the server cannot run: the car is wrecked on the server meanwhile -> the predicted shot fizzles
+        if (await give("missile")) {
+          await sleep(300);
+          const st0 = session.fireStats();
+          const n0 = { vis: st0.visualLog.length, fizzle: st0.fizzleLog.length };
+          const t0 = performance.now();
+          const dbg = net.debug({ do: "health", car: me, hp: 0 });
+          sh.primary = true;
+          await sleep(100);
+          sh.primary = false;
+          await dbg;
+          await waitFor(() => session.fireStats().fizzled > st0.fizzled || session.fireStats().matched > st0.matched, 3000);
+          const st1 = session.fireStats();
+          const fz = st1.fizzleLog.slice(n0.fizzle).map((f) => f.atMs - t0);
+          const vis = st1.visualLog.slice(n0.vis);
+          results.push({
+            item: "missile (refused by the server: wrecked)",
+            firstFeedbackMs: vis.length ? vis[0]!.atMs - t0 : Infinity,
+            matched: st1.matched - st0.matched,
+            expected: 0,
+            fizzled: st1.fizzled - st0.fizzled,
+            matchMaxMs: fz.length ? Math.max(...fz) : Infinity,
+          });
+        }
+        sh.done = true;
+      };
+      let scriptP = null as Promise<void> | null;
+      let lastSpin = false;
+      let lastFiring = false;
+      const r = await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs,
+        seconds: 120,
+        mapId: "test-oval",
+        laps: 5,
+        speedKmh: 100,
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+        inputOverride: (_car, _s, base) => ({ ...base, useItem: sh.primary, useSecondary: sh.secondary }),
+        stopWhen: () => sh.done,
+        onFrame: (session, net) => {
+          sh.session = session;
+          sh.net = net;
+          sh.me = net.myIndex;
+          scriptP ??= script().catch((e) => {
+            lines.push(`script error: ${e instanceof Error ? e.stack : String(e)}`);
+            sh.done = true;
+          });
+          const car = session.racers[net.myIndex];
+          if (!car) return;
+          const t = performance.now();
+          if (car.gun.spin > 0 && !lastSpin && sh.spinAt < 0 && sh.primary) sh.spinAt = t;
+          lastSpin = car.gun.spin > 0;
+          if (lastFiring && !car.gun.firing && !sh.primary) sh.firingOffAt = t;
+          lastFiring = car.gun.firing;
+          if (car.boosting && sh.boostAt < 0 && sh.secondary) sh.boostAt = t;
+          const newest = net.snapshots()[net.snapshots().length - 1];
+          const wire = newest?.cars[net.myIndex];
+          if (wire && sh.serverFiringAt < 0 && sh.primary && (wire.f & CAR_FLAG_FIRING) !== 0) sh.serverFiringAt = t;
+        },
+      });
+      await (scriptP as Promise<void> | null);
+      const fs = sh.session ? sh.session.fireStats() : null;
+      for (const x of results) {
+        lines.push(
+          `${x.item}: first feedback ${fmt(x.firstFeedbackMs)} ms after the press; matched/swallowed ${x.matched}/${x.expected}, fizzled ${x.fizzled}` +
+            (x.matchMaxMs > 0 ? `, last match/fizzle ${fmt(x.matchMaxMs)} ms` : ""),
+        );
+      }
+      lines.push(`replays ${r.replays} in ${fmt(r.seconds)} s (hard ${r.hardReplays}), reasons ${JSON.stringify(r.reasons)}, corrections max ${fmt(r.maxCorrection)} m`);
+      console.log(`    [predictedFire] rtt ${rttMs}:\n      ${lines.join("\n      ")}`);
+      const wrecked = results.find((x) => x.item.startsWith("missile (refused"));
+      for (const x of results) {
+        if (x.item.startsWith("missile (refused")) continue;
+        c.range(`${rttMs} ms ${x.item}: first feedback after the press (a tick + a frame)`, x.firstFeedbackMs, 0, 50, " ms");
+        if (x.item === "gatling" || x.item === "boost") continue;
+        c.check(`${rttMs} ms ${x.item}: matched with the server's (or swallowed event)`, x.matched === x.expected, `${x.matched}/${x.expected}`);
+        const ripple = x.item === "hornet" ? (TUNING.weapons.hornet.count - 1) * TUNING.weapons.hornet.intervalS * 1000 : 0;
+        c.range(`${rttMs} ms ${x.item}: matched within RTT + 150 ms${ripple ? " (+ the ripple)" : ""}`, x.matchMaxMs, 0, bound + ripple, " ms");
+        c.check(`${rttMs} ms ${x.item}: nothing fizzled`, x.fizzled === 0, String(x.fizzled));
+      }
+      if (wrecked) {
+        c.check(`${rttMs} ms: a press the server cannot run fizzles (no match)`, wrecked.fizzled === 1 && wrecked.matched === 0, `fizzled ${wrecked.fizzled}, matched ${wrecked.matched}`);
+        c.range(`${rttMs} ms: ... within RTT + 150 ms (+ 50 ms: the snapshot past the launch window)`, wrecked.matchMaxMs, 0, bound + 50, " ms");
+      } else c.check(`${rttMs} ms: the fizzle case ran`, false, "missing");
+      c.check(`${rttMs} ms: no duplicate visuals`, (fs?.dupFrames ?? 1) === 0, String(fs?.dupFrames));
+      c.check(`${rttMs} ms: no predicted visual left behind (live shots 0)`, (fs?.liveShots ?? 1) === 0, String(fs?.liveShots));
+      c.check(`${rttMs} ms: the script ran to the end`, sh.done && !lines.some((l) => l.startsWith("script error")), lines.filter((l) => l.startsWith("script error")).join("; ") || "ok");
+      c.check(`${rttMs} ms: no NaN in the drawn pose`, !r.nan, String(r.nan));
+    });
+
+    // ---------------------------------------------------------------- item boxes
+    await withRig(env, { debug: true }, async (rig) => {
+      const sh = newFireShared();
+      sh.passPlan = ["normal", "steal", "refuse", "normal"];
+      const lines: string[] = [];
+      let lastAhead = -1e9;
+      let lastPassTick = -1e9;
+      let stolen = false;
+      let tp: { x: number; z: number; h: number } | null = null;
+      const hideSeen = new Map<number, number>();
+      let tpAt = 0;
+      rig.tickHooks.push((tick) => {
+        const race = rig.server.game.currentRace;
+        if (!race || sh.me < 0 || sh.passIdx >= sh.passPlan.length) return;
+        const s = race.session;
+        const car = s.racers[sh.me];
+        const box = s.pickupBoxList[0];
+        if (!car || !box) return;
+        const plan = sh.passPlan[sh.passIdx]!;
+        const f = car.forward;
+        const dx = box.position.x - car.position.x;
+        const dz = box.position.z - car.position.z;
+        const ahead = dx * f.x + dz * f.z;
+        const lat = Math.abs(dx * f.z - dz * f.x);
+        if (plan === "refuse") car.noPickups = ahead > -12 && ahead < 40;
+        else car.noPickups = false;
+        if (lat < 2 && ahead > 4.2 && ahead < 5.6 && plan === "steal" && !stolen && box.serverActive) {
+          const bot = s.racers.find((_x, i) => i !== sh.me)!;
+          (box as unknown as { tryCollect(c: Car): void }).tryCollect(bot);
+          stolen = true;
+          if (env.verbose) console.log(`    [boxes] tick ${tick}: another car takes the box ${ahead.toFixed(1)} m ahead of the human`);
+        }
+        if (lastAhead > 0 && ahead < 0 && lat < 3 && tick - lastPassTick > 120) {
+          lastPassTick = tick;
+          sh.serverHideTick = tick;
+          sh.passIdx++;
+          stolen = false;
+          car.noPickups = false;
+          // the oval has one box a lap: drive the next pass in a few seconds by putting the car back 110 m before it
+          const wp = s.track.waypoints;
+          let bi = 0;
+          let bd = Infinity;
+          wp.forEach((w, i) => {
+            const d = Math.hypot(w.x - box.position.x, w.z - box.position.z);
+            if (d < bd) {
+              bd = d;
+              bi = i;
+            }
+          });
+          const a = wp[bi]!;
+          const b = wp[(bi + 1) % wp.length]!;
+          const heading = Math.atan2(b.x - a.x, b.z - a.z);
+          const back = Math.round(110 / 5);
+          const from = wp[(bi - back + wp.length) % wp.length]!;
+          const h0 = wp[(bi - back + 1 + wp.length) % wp.length]!;
+          const h = Math.atan2(h0.x - from.x, h0.z - from.z);
+          void heading;
+          tpAt = tick + 100;
+          tp = { x: from.x, z: from.z, h };
+        }
+        if (tp && tick >= tpAt) {
+          s.debug.teleportCar(sh.me, tp.x, tp.z, tp.h, 28, true);
+          tp = null;
+          lastAhead = -1e9;
+        }
+        lastAhead = ahead;
+      });
+      const r = await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs,
+        seconds: 150,
+        bots: 1,
+        mapId: "test-oval",
+        laps: 5,
+        speedKmh: 110,
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+        stopWhen: () => (sh.session?.fireStats().boxLog.length ?? 0) >= sh.passPlan.length,
+        onFrame: (session, net) => {
+          sh.session = session;
+          sh.net = net;
+          sh.me = net.myIndex;
+          const fs = session.fireStats();
+          if (fs.rolling > 0) sh.rollFrames++;
+          const box = session.pickupBoxList[0]!;
+          // the client's key of the predicted pass, against the first server snapshot that shows the box taken
+          for (const k of fs.rollKeys) if (!hideSeen.has(k)) hideSeen.set(k, -1);
+          for (const [k, v] of hideSeen)
+            if (v < 0) {
+              const sn = net.snapshots().find((x) => x.tick > k && x.pickups[0] === false);
+              if (sn) hideSeen.set(k, sn.tick);
+            }
+          const last = fs.boxLog[fs.boxLog.length - 1];
+          if (last && last.verdict === "refused" && !sh.boxVisible[last.key]) sh.boxVisible[last.key] = box.active ? true : false;
+          if (last && last.verdict === "lost" && sh.boxVisible[last.key] === undefined) sh.boxVisible[last.key] = box.active;
+        },
+      });
+      const fs = sh.session!.fireStats();
+      const log = fs.boxLog;
+      const refusedKeys = new Set(log.filter((b) => b.verdict === "refused").map((b) => b.key));
+      const verdicts = log.map((b) => b.verdict);
+      for (const b of log)
+        lines.push(`pass at key ${b.key}: ${b.verdict}${b.item ? ` (${b.item})` : ""}, roll lasted ${fmt(b.verdictMs - b.atMs)} ms`);
+      console.log(`    [predictedFire] rtt ${rttMs} item boxes: ${fs.boxHides} predicted hides; ${lines.join("; ")}; rolling frames ${sh.rollFrames}`);
+      c.check(`${rttMs} ms boxes: every pass was predicted`, fs.boxHides >= sh.passPlan.length, `${fs.boxHides}`);
+      c.check(`${rttMs} ms boxes: the verdicts are granted, lost (another car first), refused, granted`, JSON.stringify(verdicts) === JSON.stringify(["granted", "lost", "refused", "granted"]), verdicts.join(","));
+      for (const b of log)
+        c.range(`${rttMs} ms boxes: the roll resolves within RTT + 200 ms (${b.verdict})`, b.verdictMs - b.atMs, 0, rttMs + 200 + 40, " ms");
+      const lag = [...hideSeen].filter(([k, v]) => v >= 0 && v - k < 60 && !(refusedKeys.has(k))).map(([k, v]) => v - k);
+      console.log(`    [predictedFire] rtt ${rttMs}: server snapshot tick that shows the box taken minus the predicted pass key: ${lag.join(", ")}`);
+      c.range(`${rttMs} ms boxes: the predicted pass is the server's tick (+- 4; snapshot stride 2)`, Math.max(0, ...lag.map(Math.abs)), 0, 6, " ticks");
+      const refusedLog = log.find((b) => b.verdict === "refused");
+      const lostLog = log.find((b) => b.verdict === "lost");
+      c.check(`${rttMs} ms boxes: the box is back when the server refused`, !!refusedLog && sh.boxVisible[refusedLog.key] === true, String(refusedLog && sh.boxVisible[refusedLog.key]));
+      c.check(`${rttMs} ms boxes: the box stays hidden when another car was first`, !!lostLog && sh.boxVisible[lostLog.key] === false, String(lostLog && sh.boxVisible[lostLog.key]));
+      c.check(`${rttMs} ms boxes: the HUD rolled while waiting`, sh.rollFrames > 0, String(sh.rollFrames));
+      c.check(`${rttMs} ms boxes: nothing is rolling at the end`, fs.rolling === 0, String(fs.rolling));
+      c.check(`${rttMs} ms boxes: no NaN in the drawn pose`, !r.nan, String(r.nan));
+    });
+  }
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  predictedFire,
   nearContacts,
   nearCars,
   forgedState,

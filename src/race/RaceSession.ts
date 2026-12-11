@@ -15,7 +15,7 @@ import { Observable } from "@babylonjs/core/Misc/observable";
 import { Scene } from "@babylonjs/core/scene";
 import { mulberry32 } from "../core/rng";
 import { gridOrder } from "./grid";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Effect } from "@babylonjs/core/Materials/effect";
@@ -60,7 +60,7 @@ import { waterMirrorWarm } from "../scenery/Water";
 import type { Snowfall } from "../effects/Snowfall";
 import { Track } from "../track/Track";
 import { TunnelShape } from "../track/Tunnel";
-import { NEUTRAL_INPUT } from "../types";
+import { ITEM_IDS, NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
 import type {
   DebugApi,
@@ -160,8 +160,23 @@ import {
   fromNetInput,
   round,
 } from "../net/protocol";
-import { emptyLoadout, itemMeta, mountItem } from "../weapons/loadout";
+import { emptyLoadout, itemMeta, mountItem, pickupFactor } from "../weapons/loadout";
 import { carsSeeEachOther, resetGun, slewAngle } from "../weapons/gatling";
+import { gatlingTarget } from "../weapons/locks";
+import { fanOffset } from "../weapons/HornetSwarm";
+import {
+  PendingFx,
+  PredictedShots,
+  PresentOnce,
+  advanceAlong,
+  fadeOffset,
+  grantedItem,
+  launchDelays,
+  launchSpec,
+  resolvePickup,
+  shotPosition,
+} from "../net/predictedFire";
+import type { Shot, ShotKind } from "../net/predictedFire";
 import { GunFx } from "../effects/GunFx";
 import { Spectator, shouldSpectate } from "./spectate";
 import type { SpectateRacer } from "./spectate";
@@ -319,6 +334,14 @@ const RACER_COLORS = [
   new Color3(0.5, 0.12, 0.02),
 ];
 const DUMMY_COLORS = [new Color3(0.6, 0.06, 0.04), new Color3(0.75, 0.45, 0.02), new Color3(0.05, 0.4, 0.12)];
+
+/** `{ o: racer index }` of the car that fired a projectile (NetProjectile.o), or nothing when the weapon has no owner car. */
+function ownerField(w: Weapon, racers: readonly Car[]): { o?: number } {
+  const owner = (w as { ownerCar?: Car }).ownerCar;
+  if (!owner) return {};
+  const idx = racers.indexOf(owner);
+  return idx >= 0 ? { o: idx } : {};
+}
 
 export class RaceSession implements GameContext {
   static async create(opts: RaceSessionOptions): Promise<RaceSession> {
@@ -530,6 +553,36 @@ export class RaceSession implements GameContext {
   /** Seconds of the fast tier blend left, per racer. */
   private readonly nearFast: number[] = [];
   private predLastMeSnap: NetSnapshot | null = null;
+  // instant feedback for weapons and pickups (v20 WP4, net/predictedFire.ts)
+  private readonly presented = new PresentOnce();
+  private readonly shots = new PredictedShots();
+  /** Server projectile id -> the predicted shot whose visual shows it (the generic snapshot path skips these). */
+  private readonly shotByServerId = new Map<number, Shot>();
+  private shotSnapTick = -1;
+  private readonly pendingFx = new PendingFx();
+  private readonly rolls: { box: number; key: number; atMs: number }[] = [];
+  private readonly boxInside = new Set<number>();
+  private predPickLockKey = -1;
+  private readonly tmpV3: [number, number, number] = [0, 0, 0];
+  private readonly tmpVel: [number, number, number] = [0, 0, 0];
+  private readonly tmpQuat = new Quaternion();
+  private readonly fireCtr = {
+    presses: 0,
+    visuals: 0,
+    matched: 0,
+    fizzled: 0,
+    dupFrames: 0,
+    boxHides: 0,
+    granted: 0,
+    lost: 0,
+    refused: 0,
+    swallowed: 0,
+    visualLog: [] as { kind: string; key: number; atMs: number }[],
+    matchLog: [] as { kind: string; key: number; atMs: number; snapTick: number }[],
+    fizzleLog: [] as { kind: string; key: number; atMs: number }[],
+    pressLog: [] as { item: string; key: number; atMs: number }[],
+    boxLog: [] as { box: number; key: number; atMs: number; verdict: string; verdictMs: number; item: string }[],
+  };
   private readonly nearSimFlag: boolean[] = [];
   private readonly stepIdx: number[] = [];
   private readonly stepIn: Readonly<InputState>[] = [];
@@ -2145,6 +2198,11 @@ export class RaceSession implements GameContext {
     return phase === "countdown" ? COUNTDOWN_HOLD_INPUT : raw;
   }
 
+  /** The item boxes (tests). */
+  get pickupBoxList(): readonly PickupBox[] {
+    return this.pickups;
+  }
+
   /** The boost pads (tests). */
   get boostPadList(): readonly BoostPad[] {
     return this.boostPads;
@@ -2760,6 +2818,7 @@ export class RaceSession implements GameContext {
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
     h.gunLocked = view.gun.locked;
+    h.rolling = this.rolls.length > 0 && view === this.predictedOwn();
     h.boosting = view.boosting;
     h.lap = rm.lap(view);
     h.totalLaps = this.totalLaps;
@@ -3014,6 +3073,7 @@ export class RaceSession implements GameContext {
         id: this.weaponIds.get(w) ?? 0,
         k: w.kind ?? "missile",
         ...(isHoming(w) ? { t: target ? this.racers.indexOf(target as Car) : -1 } : {}),
+        ...ownerField(w, this.racers),
         p: [round(pose.p[0], 3), round(pose.p[1], 3), round(pose.p[2], 3)] as [number, number, number],
         q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)] as [
           number,
@@ -3170,6 +3230,8 @@ export class RaceSession implements GameContext {
     }
     this.replicaPosed = true;
 
+    this.updateShots(dt, snaps);
+    this.updateOwnGun(dt, br);
     this.updateReplicaGuns(dt);
     const clk = blendClock(br);
     this.clock.set(clk.phase, clk.countdown, clk.raceTime);
@@ -3178,6 +3240,7 @@ export class RaceSession implements GameContext {
     const incoming = this.predOn ? this.incomingMissileLead(src, br) : null;
     for (const m of blendProjectiles(br)) {
       seen.add(m.id);
+      if (this.shotByServerId.has(m.id)) continue; // the own shot's predicted visual follows it (updateShots)
       let vis = this.missileVisuals.get(m.id);
       if (!vis) {
         vis = new MissileVisual(this.scene, this.particles, m.k);
@@ -3188,7 +3251,7 @@ export class RaceSession implements GameContext {
       vis.target = m.t ?? -1;
     }
     for (const [id, vis] of this.missileVisuals) {
-      if (seen.has(id)) continue;
+      if (id < 0 || seen.has(id)) continue; // negative ids: the own car's predicted shots (updateShots)
       vis.dispose();
       this.missileVisuals.delete(id);
     }
@@ -3312,6 +3375,7 @@ export class RaceSession implements GameContext {
     const src = this.replica!;
     const car = this.racers[src.myIndex];
     this.predOn = false;
+    this.clearShots();
     this.pred?.unanchor();
     this.predStepTick = -1;
     for (const j of this.nearSim.slice()) this.leaveNear(j, false);
@@ -3339,6 +3403,8 @@ export class RaceSession implements GameContext {
     const own = src.myIndex;
     const car = this.racers[own]!;
     this.predCounters.frames++;
+    this.presented.prune(pred.nextKey - 400);
+    this.pendingFx.prune(pred.nextKey);
     this.predSamples.length = 0;
     src.drainSampledInputs?.(this.predSamples);
     for (const s of this.predSamples) this.noteSampled(pred, s);
@@ -3354,6 +3420,401 @@ export class RaceSession implements GameContext {
     const alpha = this.predictAlpha();
     car.applyRenderPose(alpha);
     this.drawNearCars(dt, alpha);
+  }
+
+  // ------------------------------------------------------------------ instant feedback (online client, v20 WP4)
+
+  /** Counters and logs of the predicted firing / pickups (debug API, netsim `predictedFire`). */
+  fireStats(): typeof this.fireCtr & {
+    liveShots: number;
+    unmatchedShots: number;
+    visuals: number;
+    rolling: number;
+    rollKeys: number[];
+  } {
+    return {
+      ...this.fireCtr,
+      liveShots: this.shots.list.length,
+      unmatchedShots: this.shots.list.filter((x) => x.serverId < 0).length,
+      visuals: this.missileVisuals.size,
+      rolling: this.rolls.length,
+      rollKeys: this.rolls.map((r) => r.key),
+    };
+  }
+
+  /** The own racer when its prediction runs (the only car whose presses are presented at once), else null. */
+  private predictedOwn(): Car | null {
+    const src = this.replica;
+    if (!src || !this.predOn) return null;
+    return this.racers[src.myIndex] ?? null;
+  }
+
+  /**
+   * GameContext.notePredictedPress: a predicted press of the own car used a charge. Plays what the press looks and sounds like at
+   * once, the first time its tick is stepped: a replay of the same tick (reconciliation) finds it in `presented` and plays nothing.
+   * The result (the projectile that really flies, the hazard that really lies there) is the server's.
+   */
+  notePredictedPress(car: Car, item: ItemId, aim: "front" | "back"): void {
+    if (car !== this.predictedOwn()) return;
+    const key = this.predStepTick;
+    if (key < 0) return;
+    if (!this.presented.first(key, ITEM_IDS.indexOf(item))) return;
+    this.fireCtr.presses++;
+    if (this.fireCtr.pressLog.length < 4000) this.fireCtr.pressLog.push({ item, key, atMs: performance.now() });
+    switch (item) {
+      case "flares":
+        this.flareBurstAt(car);
+        this.pendingFx.add("flare", key);
+        break;
+      case "oil":
+      case "spikes":
+      case "barrier":
+      case "mine": {
+        const p = dropPoint(this, car, item);
+        this.deployFx(item, p.x, p.y, p.z, car);
+        this.pendingFx.add(`deploy:${item}`, key);
+        break;
+      }
+      case "missile":
+      case "tailgunner":
+      case "hornet":
+      case "darts": {
+        const kind: ShotKind = item === "darts" ? "dart" : item;
+        const back = item === "tailgunner" ? true : aim === "back";
+        const delays = launchDelays(kind);
+        const t0 = this.pred ? this.pred.nextKey - 1 + this.predictAlpha() : key;
+        delays.forEach((d, i) => {
+          const shot = this.shots.add(kind, key + d, back ? "back" : "front", i, delays.length);
+          if (d === 0) this.launchShot(shot, car, key, t0);
+        });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /** Launches a predicted shot: the pose a projectile of its kind has leaving `car`, a visual (one that sounds like a launch) and a muzzle puff. */
+  private launchShot(s: Shot, car: Car, atKey: number, t0: number): void {
+    const sp = launchSpec(s.kind);
+    let fx = car.forward.x;
+    let fz = car.forward.z;
+    const l = Math.hypot(fx, fz);
+    if (l < 1e-3) {
+      fx = 0;
+      fz = 1;
+    } else {
+      fx /= l;
+      fz /= l;
+    }
+    if (s.aim === "back") {
+      fx = -fx;
+      fz = -fz;
+    }
+    if (s.kind === "hornet") {
+      const a = fanOffset(s.idx, s.of, TUNING.weapons.hornet.fanDeg);
+      const c = Math.cos(a);
+      const sn = Math.sin(a);
+      const nx = fx * c + fz * sn;
+      const nz = -fx * sn + fz * c;
+      fx = nx;
+      fz = nz;
+    }
+    const pos = this.tmpPos0.set(car.position.x + fx * sp.ahead, car.position.y + sp.up, car.position.z + fz * sp.ahead);
+    this.shots.launch(s, pos, this.tmpDir0.set(fx, 0, fz), t0);
+    const vis = new MissileVisual(this.scene, this.particles, s.kind);
+    this.missileVisuals.set(-s.id, vis);
+    this.setShotPose(vis, s.px, s.py, s.pz, s.dx, s.dy, s.dz);
+    this.particles?.sparks(pos, this.tmpDir0);
+    this.fireCtr.visuals++;
+    if (this.fireCtr.visualLog.length < 4000)
+      this.fireCtr.visualLog.push({ kind: s.kind, key: atKey, atMs: performance.now() });
+  }
+  private readonly tmpPos0 = new Vector3();
+  private readonly tmpDir0 = new Vector3();
+
+  private setShotPose(vis: MissileVisual, x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
+    Quaternion.RotationYawPitchRollToRef(
+      Math.atan2(dx, dz),
+      -Math.asin(Math.max(-1, Math.min(1, dy / (Math.hypot(dx, dy, dz) || 1)))),
+      0,
+      this.tmpQuat,
+    );
+    const q = this.tmpQuat;
+    vis.setPose([x, y, z], [q.x, q.y, q.z, q.w]);
+  }
+
+  /** The own timeline's drawn tick: where between the last two predicted ticks the car is drawn. */
+  private shotClock(): number {
+    return this.pred ? this.pred.nextKey - 1 + this.predictAlpha() : 0;
+  }
+
+  /**
+   * Every frame: the predicted shots fly straight on the own car's timeline; a server projectile of the own car that appears in a
+   * snapshot takes the nearest shot of its kind over (matched, see PredictedShots.match), whose visual then follows that projectile
+   * on the own timeline with the difference faded out; a shot nothing took over fizzles.
+   */
+  private updateShots(dt: number, snaps: readonly NetSnapshot[]): void {
+    const src = this.replica;
+    const car = this.predictedOwn();
+    if (!src || !car || !this.pred) {
+      if (this.shots.list.length > 0 || this.rolls.length > 0) this.clearShots();
+      return;
+    }
+    const own = src.myIndex;
+    const tickF = this.shotClock();
+    const newest = snaps[snaps.length - 1];
+    if (this.shots.list.length > 0) {
+      for (const sn of snaps) {
+        if (sn.tick <= this.shotSnapTick) continue;
+        this.shotSnapTick = sn.tick;
+        for (const m of this.shots.match(sn.tick, sn.projectiles, own)) {
+          this.shotByServerId.set(m.serverId, m.shot);
+          this.fireCtr.matched++;
+          if (this.fireCtr.matchLog.length < 4000)
+            this.fireCtr.matchLog.push({ kind: m.shot.kind, key: m.shot.key, atMs: performance.now(), snapTick: sn.tick });
+        }
+      }
+      for (const s of this.shots.expire(newest?.tick ?? -1, tickF)) this.fizzleShot(s);
+    } else if (newest) this.shotSnapTick = Math.max(this.shotSnapTick, newest.tick);
+    for (const s of this.shots.list.slice()) {
+      if (!s.launched) {
+        if (tickF + 1 < s.key) continue;
+        this.launchShot(s, car, s.key, tickF);
+      }
+      const vis = this.missileVisuals.get(-s.id);
+      if (!vis) {
+        this.shots.remove(s);
+        continue;
+      }
+      if (s.serverId < 0) {
+        shotPosition(s, tickF, this.tmpPosObj);
+        this.setShotPose(vis, this.tmpPosObj.x, this.tmpPosObj.y, this.tmpPosObj.z, s.dx, s.dy, s.dz);
+        continue;
+      }
+      this.followServerShot(s, vis, dt, tickF, snaps, newest);
+    }
+    // duplicates: a server projectile of the own car drawn the generic way while a shot of its kind still waits for one
+    if (this.shots.list.some((x) => x.serverId < 0 && x.launched) && newest)
+      for (const m of newest.projectiles)
+        if (m.o === own && !this.shotByServerId.has(m.id) && this.missileVisuals.has(m.id)) {
+          this.fireCtr.dupFrames++;
+          break;
+        }
+  }
+  private readonly tmpPosObj = { x: 0, y: 0, z: 0 };
+
+  /** A matched shot: its visual follows the server projectile `s.serverId` of the newest snapshot, carried to the own timeline. */
+  private followServerShot(
+    s: Shot,
+    vis: MissileVisual,
+    dt: number,
+    tickF: number,
+    snaps: readonly NetSnapshot[],
+    newest: NetSnapshot | undefined,
+  ): void {
+    const F = TUNING.net.prediction.fire;
+    const raw = newest?.projectiles.find((x) => x.id === s.serverId);
+    if (!raw || !newest) {
+      s.holdS += dt; // the projectile ended on the server: its explosion is drawn a moment later (interpolation delay); wait
+      if (s.holdS > F.holdMaxS) this.finishShot(s);
+      return;
+    }
+    s.holdS = 0;
+    const v = this.tmpVel;
+    v[0] = s.dx * s.speed;
+    v[1] = s.dy * s.speed;
+    v[2] = s.dz * s.speed;
+    for (let k = snaps.length - 2; k >= 0; k--) {
+      const o = snaps[k]!.projectiles.find((x) => x.id === s.serverId);
+      if (o) {
+        const span = (newest.tick - snaps[k]!.tick) / TICK_RATE;
+        if (span > 0) {
+          v[0] = (raw.p[0] - o.p[0]) / span;
+          v[1] = (raw.p[1] - o.p[1]) / span;
+          v[2] = (raw.p[2] - o.p[2]) / span;
+        }
+        break;
+      }
+      if (snaps[k]!.tick < newest.tick - 8) break;
+    }
+    let maxM = Infinity;
+    if (raw.t !== undefined && raw.t >= 0) {
+      const tc = this.racers[raw.t];
+      if (tc) maxM = Math.max(0, Math.hypot(tc.position.x - raw.p[0], tc.position.y - raw.p[1], tc.position.z - raw.p[2]) - 1.5);
+    }
+    const out = this.tmpV3;
+    advanceAlong(raw.p, v, newest.tick, tickF, maxM, out);
+    if (!s.handed) {
+      s.handed = true;
+      shotPosition(s, tickF, this.tmpPosObj);
+      s.offX = this.tmpPosObj.x - out[0];
+      s.offY = this.tmpPosObj.y - out[1];
+      s.offZ = this.tmpPosObj.z - out[2];
+    } else {
+      const f = fadeOffset(dt);
+      s.offX *= f;
+      s.offY *= f;
+      s.offZ *= f;
+    }
+    vis.setPose([out[0] + s.offX, out[1] + s.offY, out[2] + s.offZ], raw.q);
+  }
+
+  /** A shot nothing took over: a small puff where it is and it is gone (no explosion: nothing hit anything). */
+  private fizzleShot(s: Shot): void {
+    const vis = this.missileVisuals.get(-s.id);
+    this.fireCtr.fizzled++;
+    if (this.fireCtr.fizzleLog.length < 4000)
+      this.fireCtr.fizzleLog.push({ kind: s.kind, key: s.key, atMs: performance.now() });
+    if (vis) {
+      this.particles?.deployPuff(new Vector3(vis.position.x, vis.position.y, vis.position.z), [0.55, 0.55, 0.55]);
+      vis.dispose();
+      this.missileVisuals.delete(-s.id);
+    }
+  }
+
+  private finishShot(s: Shot): void {
+    this.missileVisuals.get(-s.id)?.dispose();
+    this.missileVisuals.delete(-s.id);
+    this.shotByServerId.delete(s.serverId);
+    this.shots.remove(s);
+  }
+
+  private clearShots(): void {
+    for (const s of this.shots.list.slice()) {
+      this.missileVisuals.get(-s.id)?.dispose();
+      this.missileVisuals.delete(-s.id);
+    }
+    this.shots.clear();
+    this.shotByServerId.clear();
+    this.pendingFx.clear();
+    this.presented.clear();
+    this.shotSnapTick = -1;
+    this.endRolls();
+  }
+
+  /** The own car's gatling on the own timeline: it spins up, fires (tracers, sound) while the button is held and winds down on release. */
+  private updateOwnGun(dt: number, br: { a: NetSnapshot }): void {
+    const car = this.predictedOwn();
+    const pred = this.pred;
+    if (!car || !pred) return;
+    const g = car.gun;
+    const roof = car.loadout.roof;
+    if (!roof || roof.id !== "gatling") return; // tickItems resets the gun of a car without one
+    const T = TUNING.weapons.gatling;
+    const input = pred.inputFor(pred.nextKey - 1) ?? NEUTRAL_INPUT;
+    const racing = this.clock.phase === "racing" && !car.wrecked;
+    const held = racing && input.useItem;
+    const wire = br.a.cars[this.replica!.myIndex];
+    g.locked = wire !== undefined && (wire.f & CAR_FLAG_OVERHEAT) !== 0; // the heat is the server's: it says when the gun jams
+    g.held = held;
+    const canSpin = held && !g.locked && roof.charges > 0;
+    if (canSpin) g.spin = Math.min(T.spinUpS, g.spin + dt);
+    else g.spin = Math.max(0, g.spin - (dt * T.spinUpS) / T.spinDownS);
+    g.firing = canSpin && g.spin >= T.spinUpS - 1e-9;
+    if (held) g.back = input.lookBack;
+    if (held || g.spin > 0) {
+      const t = gatlingTarget(car, this.cars, g.back ? "rear" : "front", T.range, T.coneDeg, undefined, (c) => c.wrecked);
+      g.target = t ? this.cars.indexOf(t) : -1;
+    } else g.target = -1;
+  }
+
+  /** The server's flare / drop events of the own car are the ones already played at the press. */
+  private swallowedByPress(e: NetEvent): boolean {
+    const src = this.replica;
+    if (!src || !this.predOn) return false;
+    if (e.type === "flare" && e.car === src.myIndex && this.pendingFx.swallow("flare")) {
+      this.fireCtr.swallowed++;
+      return true;
+    }
+    if (e.type === "deploy" && e.car === src.myIndex && this.pendingFx.swallow(`deploy:${e.k}`)) {
+      this.fireCtr.swallowed++;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Item boxes, once per newly stepped predicted tick: the own car's chassis entering an item box's trigger volume (the server's
+   * rule, from the poses) hides the box at once and starts the roll (HUD, sound). The roll stays server RNG: `resolveRolls`.
+   */
+  private predictBoxes(key: number, car: Car, phase: RacePhase): void {
+    if (this.pickups.length === 0 || !this.presented.first(key, 62)) return;
+    const inside = this.boxInside;
+    const cx = car.position.x;
+    const cz = car.position.z;
+    const canTake = phase === "racing" && !car.wrecked && !car.noPickups;
+    for (let i = 0; i < this.pickups.length; i++) {
+      const b = this.pickups[i]!;
+      const dx = b.position.x - cx;
+      const dz = b.position.z - cz;
+      if (dx * dx + dz * dz > 36 || !b.overlapsCar(car)) {
+        inside.delete(i);
+        continue;
+      }
+      if (inside.has(i)) continue;
+      inside.add(i);
+      if (!canTake || !b.active || key < this.predPickLockKey) continue;
+      if (!ITEM_IDS.some((id) => pickupFactor(car.loadout, id) > 0)) continue; // every item capped: the server lets the car drive through
+      this.predPickLockKey = key + Math.ceil(TUNING.pickup.rowLockout * TICK_RATE);
+      b.predictHide();
+      this.rolls.push({ box: i, key, atMs: performance.now() });
+      this.fireCtr.boxHides++;
+      this.audio?.pickupStarted(car);
+    }
+  }
+
+  /** A server state of the own car: the predicted pickups it answers (granted, taken by another car, or not taken at all). */
+  private resolveRolls(pred: Prediction, snap: NetSnapshot): void {
+    if (this.rolls.length === 0 || !snap.me) return;
+    const F = TUNING.net.prediction.fire;
+    const ours = pred.stateAt(snap.tick);
+    let used = false;
+    for (let i = 0; i < this.rolls.length; ) {
+      const r = this.rolls[i]!;
+      const box = this.pickups[r.box];
+      let verdict = "timeout";
+      let item = "";
+      if (pred.nextKey - r.key > F.rollMaxTicks) box?.clearPredicted();
+      else if (!ours || snap.tick <= r.key) {
+        i++;
+        continue;
+      } else {
+        const granted = used ? null : grantedItem(ours.loadout, snap.me.s.loadout);
+        const v = resolvePickup(r.key, snap.tick, snap.pickups[r.box] !== false, granted);
+        if (v.kind === "wait") {
+          i++;
+          continue;
+        }
+        verdict = v.kind;
+        if (v.kind === "granted") {
+          used = true;
+          item = v.item;
+          box?.settlePredicted(snap.pickups[r.box] === false);
+          this.audio?.pickupResolved(v.item);
+          this.fireCtr.granted++;
+        } else if (v.kind === "lost") {
+          box?.settlePredicted(true);
+          this.audio?.pickupCancelled();
+          this.fireCtr.lost++;
+        } else {
+          box?.settlePredicted(false);
+          this.audio?.pickupCancelled();
+          this.fireCtr.refused++;
+        }
+      }
+      if (this.fireCtr.boxLog.length < 2000)
+        this.fireCtr.boxLog.push({ box: r.box, key: r.key, atMs: r.atMs, verdict, verdictMs: performance.now(), item });
+      this.rolls.splice(i, 1);
+    }
+  }
+
+  private endRolls(): void {
+    for (const r of this.rolls) this.pickups[r.box]?.clearPredicted();
+    this.rolls.length = 0;
+    this.boxInside.clear();
+    this.predPickLockKey = -1;
+    this.audio?.pickupCancelled();
   }
 
   /** Where between the last two predicted ticks the car is drawn: the fraction the input sampler was at (see NetClient). */
@@ -3402,6 +3863,7 @@ export class RaceSession implements GameContext {
       if (shown) rm.setCarState(car, shown);
     }
     this.predCounters.steps++;
+    this.predictBoxes(key, car, phaseAtTick(snaps, key));
     if (this.predDiag) {
       const row = new Map<number, number[]>();
       for (const j of this.nearSim) {
@@ -3508,6 +3970,7 @@ export class RaceSession implements GameContext {
     this.predLastMeTick = snap.tick;
     this.predRm = me.rm;
     this.predLastMeSnap = snap;
+    this.resolveRolls(pred, snap);
     let d = pred.decide(snap.tick, me.s);
     if (d.kind === "stale") return;
     if (d.kind === "match") {
@@ -3972,6 +4435,7 @@ export class RaceSession implements GameContext {
     (s.repairs as boolean[] | undefined)?.forEach((active, i) => this.repairKits[i]?.setActive(active));
     if (!events) return;
     for (const e of s.events) {
+      if (this.swallowedByPress(e)) continue;
       if (e.type === "repair") {
         const car = this.racers[e.car];
         if (car) this.repairFx(car);

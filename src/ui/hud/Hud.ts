@@ -42,7 +42,7 @@ import type { SlotViewCtx } from "./slotView";
 import type { HazardMark } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Checkpoint, SolidObstacle } from "../../track/TrackLayout";
-import type { RacePhase, Spot } from "../../types";
+import type { ItemId, RacePhase, Spot } from "../../types";
 import { isShield, itemMeta } from "../../weapons/loadout";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
@@ -79,6 +79,8 @@ export interface HudState {
   loadout: Loadout;
   /** The roof gatling is overheated (its heat bar flashes red until it has cooled). */
   gunLocked: boolean;
+  /** The own car passed an item box in its prediction and the server has not named the item yet (v20 WP4): the roof slot rolls. */
+  rolling: boolean;
   boosting: boolean;
   /** completed laps */
   lap: number;
@@ -271,6 +273,19 @@ const MINI_H = 76;
 const MINI_ICON = 52;
 
 const MOUNTS: readonly Mount[] = ["roof", "front", "rear"];
+/** The icons the roof slot flicks through while a box's item is rolled. */
+const ROLL_ITEMS: readonly ItemId[] = [
+  "missile",
+  "mine",
+  "darts",
+  "oil",
+  "hornet",
+  "barrier",
+  "gatling",
+  "flares",
+  "tailgunner",
+  "spikes",
+];
 
 function ordinal(n: number): string {
   const v = n % 100;
@@ -1473,6 +1488,26 @@ export class Hud {
     }
   }
 
+  private rollShown = false;
+  private rollIndex = -1;
+
+  /** The roof slot while an item box's item is rolled (the server has not named it yet): the item icons flick past. */
+  private showRoll(): void {
+    const n = ROLL_ITEMS.length;
+    const idx = Math.floor(performance.now() / (TUNING.net.prediction.fire.rollStepS * 1000)) % n;
+    if (this.rollShown && idx === this.rollIndex) return;
+    this.rollShown = true;
+    this.rollIndex = idx;
+    const id = ROLL_ITEMS[idx]!;
+    const icon = hudIcon(id);
+    if (icon) this.roofImage.domImage = icon;
+    this.roofImage.isVisible = icon !== null;
+    this.slotLabel.text = "ROLLING";
+    this.slotLabel.color = WHITE;
+    this.slot.color = ITEM_COLOR[id];
+    this.roofBadgeBox.isVisible = false;
+  }
+
   /** Item panel: artwork, names, charges, shields, button prompts, aim-back strip, pickup pop and flash. */
   private updateItems(s: HudState): void {
     const mounted = this.mountedBuf;
@@ -1502,7 +1537,13 @@ export class Hud {
       this.lastCtxGun = s.gunLocked;
     }
     const mounts = MOUNTS;
+    if (s.rolling) this.showRoll();
+    else if (this.rollShown) {
+      this.rollShown = false;
+      this.lastSlotNum[0] = NaN; // the roof slot draws itself again
+    }
     for (let k = 0; k < 3; k++) {
+      if (k === 0 && s.rolling) continue;
       const m = mounted[k]!;
       const id = m === null ? null : m.id;
       const num = slotNum(m);

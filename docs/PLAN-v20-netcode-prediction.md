@@ -1,6 +1,6 @@
 # Plan v20: responsive online driving (own-car prediction, server stays authoritative)
 
-Status: **WP0-WP3 done** (WP0-WP2 v0.20.0, WP3 v0.21.0, 2026-12-10); WP4-WP5 next. This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). WP2 shipped as
+Status: **WP0-WP4 done** (WP0-WP2 v0.20.0, WP3 v0.21.0, WP4 v0.22.0, 2026-12-10); WP5 next. This is "step 3" from `docs/PLAN-v2.md` ("predict the own car on the client"). WP2 shipped as
 version 0.20.0 (minor: player-visible).
 
 ## Goal
@@ -398,3 +398,44 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
 - **Known:** the replay cost per snapshot (above) is the price; a phone runs K = 1. The tier blend is an exponential fade, so a
   car that enters 7 m behind its simulated place visibly catches up within ~0.25 s. Predicted crash damage on a near car shows
   as a wreck for at most one frame (the car is dropped from the tier and the server's flags come back).
+
+## As built (WP4)
+
+- **Pure side** (`net/predictedFire.ts`, numbers in `TUNING.net.prediction.fire`): `PresentOnce` (a press is presented the first time
+  its tick is stepped: the key is `predStepTick`, replays find it taken), `PredictedShots` (the own car's predicted projectiles),
+  `PendingFx` (flare burst / drop puff already played, so the server's event of the own car is swallowed once), `grantedItem` /
+  `resolvePickup` (what the server's loadout and the box flag say about a predicted box pass).
+- **Protocol:** `NetProjectile.o` (the firing racer, optional, additive: stays v9; an old server sends none and the client then simply
+  shows the server's projectile as before). `blendProjectiles` now keeps `t` and `o` of an interpolated projectile (it dropped `t`
+  before, so WP3's incoming-missile advance only ran for an un-interpolated one).
+- **Firing:** `ItemTypes.predictedPress` calls `GameContext.notePredictedPress` (own car only). Flares: burst + sound; oil / spikes /
+  barrier / mine: the drop puff + cue at `dropPoint`; Seeker / Tail-gunner / Darts / Hornet: a pooled `MissileVisual` (the launch cue
+  comes from the audio's own "a projectile appeared" diff, so the predicted visual makes it) and a muzzle spark burst. The visual flies
+  straight from the launch pose at the projectile's speed on the own timeline (the drawn predicted tick). A Hornet press has six
+  shots, launched at the ripple's ticks.
+- **Matching:** every frame the new snapshots' projectiles with `o` = own racer are matched with the oldest unmatched shot of the same
+  kind whose launch tick is within [-1, `matchTicks` 4] of the snapshot's tick (the server spawns the projectile in the tick that ran
+  the press; the snapshot of tick S shows the state after tick S - 1). A matched shot's visual then follows the server projectile of
+  the NEWEST snapshot carried along its velocity to the own timeline (capped at the target's drawn position for a homing one), with the
+  difference to where the predicted visual was fading with a 45 ms half-life; nothing is built or re-keyed, so there is no second launch
+  cue or visual. When the server projectile is gone from the newest snapshot the visual waits up to 0.35 s at its last pose (the
+  explosion is drawn when the render tick gets there). A shot with no match fizzles (spark puff, no explosion) when a snapshot
+  `fizzleTicks` 3 past its launch shows none, or after `fizzleMaxS` with no snapshot at all.
+- **Gatling:** the own car's gun is driven locally (`updateOwnGun`): spin-up from the press, firing at full spin, stop at the release, target
+  from the cone; only the overheat lock and the heat / rounds left are the server's. The server's flags are not applied to the own car, so
+  there are no double tracers. Bullet hits stay `bulletHit` events. Boost: the predicted car's own boost state already drives its flame and
+  sound (`burnBoost` is car-local), nothing to change.
+- **Mount charges:** the HUD reads the predicted car's loadout, which decrements at the press (WP1); an older snapshot is compared with the
+  predicted state of ITS tick, so a charge never comes back. A gatling's rounds are server-side only (the predicted charges lag).
+- **Item boxes:** `RaceSession.predictBoxes` (once per newly stepped tick, from the poses: `PickupBox.overlapsCar`, the boost pad's
+  margin) hides a box the own car enters (`PickupBox.predictHide`, burst), starts the HUD roll (`HudState.rolling`: the roof slot flicks
+  through icons) and `RaceAudio.pickupStarted` (box break + roll ticks). The row lockout (`TUNING.pickup.rowLockout`) and "a car with
+  every item capped drives through" are mirrored. `resolveRolls` runs on every snapshot with `me`: a server loadout that has an item our
+  predicted state of that tick lacks is "granted" (reveal sting, the roll ends, the box stays hidden until the rendered flag says taken);
+  box taken and nothing granted = "lost" (another car first: the box stays hidden); the box still there `rollGraceTicks` past the press =
+  "refused" (the box comes back at once). Repair kits stay server-driven: the heal is decided by the server's hit points and part
+  damage, and a wrong guess would show a green flash and "+REPAIR" for nothing.
+- **Known:** a row of three boxes: the client hides the first box it overlaps; if the server gave the item from a neighbour, the box we hid
+  comes back and the neighbour hides when its flag arrives. A fizzled shot is a puff and gone (no fade). The projectile of a predicted
+  press flies straight (no lock, no ground following) for the ~RTT/2 until the server's takes over. A missile is not drawn past its
+  target's drawn position; an un-guided one is carried at most to the own timeline (a wall in between: it is a few metres inside it).
