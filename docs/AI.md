@@ -85,6 +85,24 @@ where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg
 `hornetMinTargets`, `flareRangeM`, `flareCooldownS`, `gatlingStartDelayS`, `gatlingKeepS`, `gatlingRangeM`, `gatlingHeatStop`) and the difficulty rows (`reactionMs`, `aggression`, `itemPatienceS`).
 `Combat.counts.byItem` (presses per item), `counts.backward` and `counts.flares` are what the `ai:` scenarios read.
 
+## Grapple (`Combat.grappleItem`, `ai/GrappleCorners.ts`, v23)
+
+The bot reads the same probe as the item and the HUD (`weapons/grappleMath.ts`), so it never throws a mode it did not intend.
+
+- **Harpoon.** A racer (never a dummy or a wreck) 20-55 m ahead while the racing line over the next 70 m is straight-ish
+  (`grappleStraightKappa`): the condition must hold for the bot's reaction delay, then it presses Front and holds it while the line reels.
+  It lets go when the cable is shorter than `grappleReleaseM`, or a corner (`grappleCornerKappa`) is within `grappleReleaseLookM`.
+- **Anchor.** `grappleCorners(track)` is a per-track list of corners with a turn of at least `grappleAnchorMinTurnDeg` and a solid post
+  near the inside of the apex (computed once, `ai/prime.ts` primes it). At a listed corner's entry (`grappleAnchorLeadM` ahead, above
+  `grappleAnchorMinSpeedMs`, and only when the probe says "anchor") a seeded draw per corner and lap decides: the use chance is
+  `(aggression - grappleAnchorUseLo) / grappleAnchorUseSpan`, so easy rarely, expert nearly always. It holds Front through the corner and
+  lets go at the corner's exit.
+- **Being harpooned.** A bot with someone else's harpoon on it waits a skill-dependent delay (`grappleFreeDelayS`, expert 0.25 s, easy 1.7 s),
+  then steers hard with the drift button for `grappleFreeS` (`Combat.breakFreeSteer`, applied by `BotDriver` over the controller's output): the
+  slip rule cuts the line.
+- Holds fire at wrecks; a dummy is a legal target for the probe but the bot does not harpoon one (the other weapons' convention).
+- Checks: `grapple:` (a bot harpoons, an expert bot anchors at a listed Pinewood corner, a harpooned bot breaks free).
+
 ## Repair kits (`Combat.repairNeed`, weapons v7 step 6)
 
 A repair kit (`MapDefinition.repairKits`) fully repairs the car that takes it. `repairNeed(car)` is 0 while HP is at least

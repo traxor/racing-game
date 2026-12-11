@@ -139,6 +139,13 @@ export class BotDriver {
     out.useSecondary = this.combatMind.pressingSecondary;
     out.useFront = this.combatMind.pressingFront;
     out.lookBack = this.combatMind.lookBack;
+    // a harpoon of someone else's is on this bot: steer hard with the drift button to cut it (Combat.towedFree)
+    const free = this.combatMind.breakFreeSteer;
+    if (free !== 0) {
+      out.steer = free;
+      out.drift = true;
+      out.brake = 0;
+    }
     if (rec.machine.pressReset) out.reset = true;
     return out;
   }

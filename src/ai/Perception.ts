@@ -6,6 +6,7 @@
 import type { TrackLayout } from "../track/TrackLayout";
 import type { Car } from "../vehicle/Car";
 import type { Concealment } from "../weapons/concealment";
+import type { TetherSystem } from "../race/Tethers";
 
 /** Frames kept: more than the longest reaction time (about 0.4 s) at 60 Hz. */
 export const TRAFFIC_HISTORY = 40;
@@ -91,6 +92,8 @@ export class WorldView {
   los: ((a: Car, b: Car) => boolean) | null = null;
   /** The smoke clouds (weapons/concealment.ts): what the bots' locks and their view of other cars read. null = none. */
   smoke: Concealment | null = null;
+  /** The tether pool (race/Tethers.ts): the Grapple's anchor search and "is a harpoon on me" for the bots. null = none. */
+  tethers: TetherSystem | null = null;
 
   beginMissiles(): void {
     this.missileCount = 0;

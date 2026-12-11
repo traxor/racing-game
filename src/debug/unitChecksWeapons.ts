@@ -511,6 +511,7 @@ function rollChecks(r: UnitRecorder): void {
       ["rear", "secondary", 30, 45], // boost: fuel in 0.1 s
       ["rear", "secondary", 30, 45], // smoke (v23): fuel in 0.1 s, 2 bursts or 3 s of trail
       ["roof", "primary", 2, 2], // chain shot (v23)
+      ["front", "front", 2, 2], // grapple (v23): the Front fire button, 2 throws
     ],
   );
   r.eq(

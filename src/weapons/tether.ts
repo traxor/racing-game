@@ -11,8 +11,8 @@ export type TetherKind = "harpoon" | "anchor" | "chain";
 
 /** Why a tether ended. "tension": over breakN; "slip": an end drifted; "los": the cable to an anchor was blocked;
  *  "ttl": timed out; "wreck": a car end was wrecked; "reset": a car end was reset / respawned / teleported; "manual":
- *  released by the item / the player (fire button released, debug, session end). */
-export type TetherBreakCause = "tension" | "slip" | "los" | "ttl" | "wreck" | "reset" | "manual";
+ *  released by the item / the player (fire button released, debug, session end); "clothesline": a car drove through an anchor cable (Grapple). */
+export type TetherBreakCause = "tension" | "slip" | "los" | "ttl" | "wreck" | "reset" | "manual" | "clothesline";
 
 /** free: an unused pool slot; live: pulls; broken: ended, listed for `snapHoldS` more so the whip can play. */
 export type TetherState = "free" | "live" | "broken";
@@ -266,6 +266,10 @@ export interface AnchorSearch {
   /** Anchor height above the obstacle's base: min(height * 0.6, maxH), at least minH. */
   maxH: number;
   minH: number;
+  /** Grapple (v23): +1 prefers a post on the car's right, -1 on its left (the inside of the way it is steering); 0 = no preference. */
+  sideSign: number;
+  /** Score added to a post on the other side (m). */
+  sidePenaltyM: number;
 }
 
 export function defaultAnchorSearch(): AnchorSearch {
@@ -277,6 +281,8 @@ export function defaultAnchorSearch(): AnchorSearch {
     angleWeight: T.anchorAngleWeightM,
     maxH: T.anchorHeightM,
     minH: T.anchorMinHeightM,
+    sideSign: 0,
+    sidePenaltyM: 0,
   };
 }
 
@@ -380,7 +386,9 @@ export function pickAnchor(
     if (dist < s.minRange || dist > s.range) continue;
     const ang = Math.abs(Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)); // 0 ahead .. PI behind
     if (ang > coneRad) continue;
-    const score = dist + s.angleWeight * (ang / coneRad);
+    let score = dist + s.angleWeight * (ang / coneRad);
+    // signed side: the cross product is negative to the right of the nose (see the angle above)
+    if (s.sideSign !== 0 && ang > 0.2 && (fx * dz - fz * dx) * s.sideSign > 0) score += s.sidePenaltyM;
     if (score >= best) continue;
     best = score;
     out.index = i;

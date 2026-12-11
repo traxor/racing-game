@@ -1,10 +1,13 @@
 // Decodes the HUD item icons (inline SVG strings) once into HTMLImageElements.
 // No top-level DOM access: the headless sim can import this safely.
 import type { ItemId } from "../../types";
-import { ITEM_ICONS, MOUNT_ICONS, type MountKind } from "./icons";
+import { GRAPPLE_MODE_ICONS, ITEM_ICONS, MOUNT_ICONS, type MountKind } from "./icons";
+import type { GrappleMode } from "../../weapons/grappleMath";
 
 const items = new Map<ItemId, HTMLImageElement>();
 const mounts = new Map<MountKind, HTMLImageElement>();
+const grappleModes = new Map<GrappleMode, HTMLImageElement>();
+const GRAPPLE_MODES: readonly GrappleMode[] = ["harpoon", "anchor", "miss"];
 
 const toUrl = (svg: string): string => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 
@@ -23,6 +26,10 @@ export async function loadHudIcons(): Promise<void> {
     if (items.has(id)) continue;
     jobs.push(decode(ITEM_ICONS[id]).then((img) => void items.set(id, img)));
   }
+  for (const g of GRAPPLE_MODES) {
+    if (grappleModes.has(g)) continue;
+    jobs.push(decode(GRAPPLE_MODE_ICONS[g]).then((img) => void grappleModes.set(g, img)));
+  }
   for (const m of Object.keys(MOUNT_ICONS) as MountKind[]) {
     if (mounts.has(m)) continue;
     jobs.push(decode(MOUNT_ICONS[m]).then((img) => void mounts.set(m, img)));
@@ -33,6 +40,11 @@ export async function loadHudIcons(): Promise<void> {
 /** The decoded icon for an item, or null before loadHudIcons() finished. */
 export function hudIcon(id: ItemId): HTMLImageElement | null {
   return items.get(id) ?? null;
+}
+
+/** The decoded Grapple front-slot icon for `mode`, or null before loadHudIcons() finished. */
+export function grappleModeIcon(mode: GrappleMode): HTMLImageElement | null {
+  return grappleModes.get(mode) ?? null;
 }
 
 /** The decoded empty-mount outline, or null before loadHudIcons() finished. */
@@ -47,6 +59,15 @@ const mountUrls = new Map<MountKind, string>();
 export function itemIconUrl(id: ItemId): string {
   let u = itemUrls.get(id);
   if (u === undefined) itemUrls.set(id, (u = toUrl(ITEM_ICONS[id])));
+  return u;
+}
+
+const grappleUrls = new Map<GrappleMode, string>();
+
+/** The Grapple mode icon as a data URL (the touch FRONT button). */
+export function grappleModeIconUrl(mode: GrappleMode): string {
+  let u = grappleUrls.get(mode);
+  if (u === undefined) grappleUrls.set(mode, (u = toUrl(GRAPPLE_MODE_ICONS[mode])));
   return u;
 }
 

@@ -79,6 +79,7 @@ const GROUPS: [string, SfxCueId[]][] = [
       "spikesDrop",
       "barrierDrop",
       "mineArm",
+      "grappleFire",
       "tetherHook",
       "tetherSnap",
       "mineChirp",

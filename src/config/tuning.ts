@@ -620,6 +620,9 @@ export const TUNING = {
       smoke: { slot: "rear", button: "secondary", charges: 30, maxCharges: 45 }, // HUD name SMOKE
       // Chain shot (v23; roof, Primary): two weights on a chain, fired along the nose (backward with Look back), 2 shots (weapons/ChainShot.ts)
       chainshot: { slot: "roof", button: "primary", charges: 2, maxCharges: 2 }, // HUD name CHAIN SHOT
+      // Grapple (v23; front mount, Front fire: F / pad LB / touch FRONT): a bolt that harpoons the car in the front cone, else
+      // hooks a tree / rock / building (anchor), else misses. 2 charges (weapons/grappleItem.ts)
+      grapple: { slot: "front", button: "front", charges: 2, maxCharges: 2 }, // HUD name GRAPPLE
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -649,6 +652,8 @@ export const TUNING = {
       // Chain shot (offensive, v23): a pack weapon, so a little more for the back of the pack
       chainshot: [0.7, 1.1],
       smoke: [0.6, 0.2], // keeps the bands: leader <= 58% defensive, last >= 57% offensive (unit check)
+      // Grapple (offensive, v23): a catch-up tool, more often for the back of the pack (it tows a car forward toward a rival)
+      grapple: [0.5, 1.0],
     },
     // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
     // burns fuel; `holdTail` is the boost seconds left after the release (so a tap does not stutter).
@@ -946,6 +951,48 @@ export const TUNING = {
       hookSizeM: 0.22,
       whipS: 0.35, // snap whip duration
     },
+    // Grapple (v23, front mount, Front fire; weapons/grappleItem.ts + GrappleBolt.ts + grappleMath.ts). One item, the mode follows
+    // what is in front: a car in the cone = harpoon, else a solid obstacle in reach = anchor, else the bolt misses.
+    grapple: {
+      cooldownS: 0.35, // s after a press before the next one
+      probeEveryTicks: 5, // the HUD mode query (and the bots') runs this often
+      boltSpawnAheadM: 2.2,
+      boltSpawnUpM: 0.55,
+      boltArmS: 0.04, // s before the bolt can hit scenery / terrain
+      harpoon: {
+        rangeM: 60,
+        coneDeg: 25, // half angle
+        boltSpeed: 90, // m/s
+        boltRadiusM: 1.7, // a car centre this close to the bolt's path is hit
+        steerRate: 0.9, // rad/s the bolt turns toward its target (it can still miss a dodging car; Flares clear the lock)
+        leadFactor: 1, // aim-ahead on the target's velocity
+        reelMps: 14, // m/s the rest length shrinks while the button is held
+        maxForceN: 9000, // the pull on each end (a Striker: ~0.7 g)
+        ttlS: 5,
+        breakSlipDeg: 35,
+        tapReelS: 1.2, // s the line reels at least after the hook lands when the button was already up (a tap)
+        boltHp: 3, // the bolt's own hit (it chews a covering shield: a Rear guard / Ram plate blocks the hook)
+        boltPartGain: 0.4,
+        closeM: 4.5, // m: the line ends with the owner this close to the target = a ram contact
+        ramHp: 7,
+        ramPartGain: 1.0,
+      },
+      anchor: {
+        rangeM: 30,
+        minRangeM: 4,
+        coneDeg: 100,
+        boltSpeed: 170, // m/s (a 30 m throw lands in ~0.18 s)
+        ropeMinM: 12,
+        ropeMaxM: 30,
+        ttlS: 3,
+        breakSlipDeg: 75, // a swing is a slide: the default 35 would cut it (docs/PLAN-v23-tether-shadow.md measured)
+        sideBiasM: 14, // search score added to a post on the outside of the way the car is steering
+        steerSideMin: 0.15, // |steer| above this names the inside
+      },
+      miss: { rangeM: 60, boltSpeed: 90 },
+      // a car that drives through a live anchor cable (owner's hook to the anchor)
+      clothesline: { hp: 8, partGain: 1.0, radiusM: 1.4, lowM: 0.3, highM: 1.7 },
+    },
   },
 
   dummies: {
@@ -1188,6 +1235,24 @@ export const TUNING = {
       smokeSlowFrac: 0.18, // ... to this much less than the speed it entered it with ...
       smokeMinSpeedMs: 22, // m/s: ... and never below this
       smokeSlowHoldS: 0.5, // s the slowdown is kept after the smoke is behind
+      // --- grapple (front item, Front fire; weapons/grappleItem.ts, docs/AI.md "Grapple")
+      grappleHarpoonMinM: 20, // m: a car closer than this is not worth a harpoon (the bolt is for the gap) ...
+      grappleHarpoonMaxM: 55, // ... or further than this (the cone reaches 60)
+      grappleLookM: 70, // m of racing line ahead that must be straight-ish for a harpoon
+      grappleStraightKappa: 0.0067, // 1/m: the line ahead is straight-ish below this (radius 150 m)
+      grappleReleaseLookM: 38, // m ahead: a corner (kappa above grappleCornerKappa) that close lets the bot go
+      grappleCornerKappa: 0.011, // 1/m (radius 90 m)
+      grappleReleaseM: 8, // m: the bot lets go of a harpoon when this close to the target (the ram is the payoff)
+      grappleCooldownS: 2.5, // s between two grapple presses
+      grappleMinSpeedMs: 14, // m/s: no harpoon below this
+      grappleAnchorMinSpeedMs: 16, // m/s: no anchor swing below this
+      grappleAnchorLeadM: 6, // m: the press is allowed from this far before the listed entry, to the entry itself
+      grappleAnchorMinTurnDeg: 75, // a corner needs at least this much turning to be listed
+      grappleAnchorMaxRadiusM: 45, // m: ... and a radius (1 / peak curvature) of at most this
+      grappleAnchorUseLo: 0.2, // aggression at which a bot never swings ...
+      grappleAnchorUseSpan: 0.7, // ... and the aggression span to always swinging (easy 0.07, medium 0.43, hard 0.86, expert 1)
+      grappleFreeDelayS: [1.7, 0.25], // s a bot waits before breaking a harpoon on itself, at aggression 0 and 1
+      grappleFreeS: 0.9, // s the break-free steer and drift is held
     },
     // How a bot sees another car through smoke (ai/Tactics, weapons/concealment.ts): the occlusion of the line to it (0..1)
     // makes the bot read an older frame of that car, with lateral noise; a car behind dense smoke is not seen at all (unless close).

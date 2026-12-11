@@ -1114,6 +1114,12 @@ export class RaceAudio {
     else this.sfx.play("chainClank", { position: { x: at.x, y: at.y, z: at.z } });
   }
 
+  /** The Grapple threw its bolt (a pneumatic thump at the front of `car`). */
+  grappleFire(car: Car): void {
+    if (this.disposed) return;
+    this.playAt(car, "grappleFire");
+  }
+
   /** A tether hooked on (spatial clank at the hook). */
   tetherHook(at: Vec3Like): void {
     if (this.disposed) return;

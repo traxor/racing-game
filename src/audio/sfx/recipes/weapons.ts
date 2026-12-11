@@ -584,6 +584,16 @@ export function mineChirp(): Float32Array {
 
 // ---------------------------------------------------------------- tethers (v23)
 
+/** Grapple launch: a pneumatic thump, a short air burst and a rising zip of the bolt leaving the barrel. */
+export function grappleFire(seed: number): Float32Array {
+  const n = seconds(0.5);
+  const thump = env(osc(n, expSweep(150, 45, 0.09)), attDecay(0.001, 0.07));
+  const puff = env(filt(whiteNoise(n, seed), "bandpass", 1500, 0.8), attDecay(0.0008, 0.05));
+  const zip = env(harmonics(n, expSweep(900, 2600, 0.18), [1, 0.3]), (t) => Math.min(1, t / 0.01) * Math.exp(-t * 14));
+  const clack = env(filt(whiteNoise(n, seed + 1), "highpass", 3200, 0.8), attDecay(0.0003, 0.012));
+  return finish(drive(sum(n, [thump, 0.8], [puff, 0.6], [zip, 0.25], [clack, 0.35]), 1.15), 0.85, 0.06);
+}
+
 /** Hook clank: a hard metal strike with a short ring and a dull thunk (a grapple biting into a bumper or a trunk). */
 export function tetherHook(seed: number): Float32Array {
   const n = seconds(0.55);

@@ -3,8 +3,8 @@ import { ITEM_IDS } from "../types";
 import { TUTORIAL_ZONE_IDS } from "./script";
 import type { TutorialStep } from "./script";
 
-/** v23 items whose tutorial steps come with WP6 of docs/PLAN-v23-tether-shadow.md (the smoke step `smoke` + `smokeLookBack`): remove an id here when its step lands. */
-const TAUGHT_LATER: ReadonlySet<string> = new Set(["smoke", "chainshot"]);
+/** v23 items whose tutorial steps come with WP6 of docs/PLAN-v23-tether-shadow.md (the smoke step `smoke` + `smokeLookBack`, the front chapter `frontFire` / `harpoon` / `breakFree` / `anchor`): remove an id here when its step lands. */
+const TAUGHT_LATER: ReadonlySet<string> = new Set(["smoke", "chainshot", "grapple"]);
 
 export function checkScript(steps: readonly TutorialStep[]): string[] {
   const out: string[] = [];

@@ -76,6 +76,7 @@ import { raceAudioSuites } from "./unitChecksRaceAudio";
 import { weaponsSuites } from "./unitChecksWeapons";
 import { concealmentSuites } from "./unitChecksConcealment";
 import { chainshotSuites } from "./unitChecksChainshot";
+import { grappleSuites } from "./unitChecksGrapple";
 import { serverSuites } from "./unitChecksServer";
 import { deploySuites } from "./unitChecksDeploy";
 import { damageSuites } from "./unitChecksDamage";
@@ -1031,6 +1032,7 @@ export function unitSuites(): UnitSuite[] {
     ...weaponsSuites(),
     ...concealmentSuites(),
     ...chainshotSuites(),
+    ...grappleSuites(),
     ...aiLineSuites(),
     ...aiRecoverySuites(),
     ...mapSuites(),
