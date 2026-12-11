@@ -4884,7 +4884,7 @@ export class RaceSession implements GameContext {
     this.carProbe?.update(dt);
     this.particles?.update(dt);
     this.gunFx?.update(dt);
-    this.tetherFx?.sync(this.tethers.slots, this.cars);
+    this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
     if (this.tunnelLights) this.updateTunnel(dt, view);
     if (this.nightLights) this.updateNightLights(dt, view);
