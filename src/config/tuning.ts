@@ -762,6 +762,7 @@ export const TUNING = {
         stiffnessNpm: 14000,
         dampingNs: 1800,
         maxForceN: 16000,
+        slipN: 11000, // slipping clutch (69% of the cap): the rope pays out above this pull, up to restMaxM
         breakN: 40000,
         breakSlipDeg: 35,
         attachSideM: 0.9, // m: the hook sits on the flank facing the other car
@@ -968,6 +969,7 @@ export const TUNING = {
         leadFactor: 1, // aim-ahead on the target's velocity
         reelMps: 14, // m/s the rest length shrinks while the button is held
         maxForceN: 9000, // the pull on each end (a Striker: ~0.7 g)
+        slipN: 7000, // slipping clutch: the rope pays out above this pull (78% of the cap), so a faster target tows instead of snapping the line
         ttlS: 5,
         breakSlipDeg: 35,
         tapReelS: 1.2, // s the line reels at least after the hook lands when the button was already up (a tap)

@@ -173,6 +173,7 @@ export function tickGrapple(ctx: GameContext, owner: Car, item: MountedItem, dt:
         maxLenM: H.rangeM * 2,
         reelMps: H.reelMps,
         maxForceN: H.maxForceN,
+        slipN: H.slipN,
         ttlS: H.ttlS,
         breakSlipDeg: H.breakSlipDeg,
         los: false,

@@ -53,6 +53,9 @@ export interface Tether {
   maxForceN: number;
   /** The UNCAPPED spring force that snaps the cable, N. */
   breakN: number;
+  /** Slipping clutch (harpoon / chain): when the spring force would exceed this, the rope pays out (`rest` grows) so the
+   *  pull holds at slipN instead of building up to breakN; 0 = no clutch. Below breakN and maxForceN. */
+  slipN: number;
   /** An end's slip angle over this cuts the line (degrees); 0 = the rule is off. */
   breakSlipDeg: number;
   /** Lifetime, s (0 = none), and seconds lived. */
@@ -90,6 +93,7 @@ export function newTether(): Tether {
     damping: 0,
     maxForceN: 0,
     breakN: 0,
+    slipN: 0,
     breakSlipDeg: 0,
     ttl: 0,
     age: 0,
@@ -194,6 +198,34 @@ export function reelRest(
   const target = Math.max(t.minLen, t.rest - t.reelSpeed * dt);
   const floor = Math.max(t.minLen, len - maxStretch);
   return Math.min(t.rest, Math.max(target, floor), t.maxLen);
+}
+
+/**
+ * The slipping clutch: the rest length that holds the pull at `slipN` when the cable is stretched past it. Solves
+ * `stiffness * stretch + damping * max(0, rate) = slipN` for the stretch and returns `len - stretch`, never below the
+ * current rest (it only pays out), never above `maxLen`, keeping at least a 5 cm stretch. Returns `t.rest` unchanged when slipN is 0 or the pull is below it.
+ * `len` / `rate` come from `evalTether`.
+ */
+const CLUTCH_MIN_STRETCH_M = 0.05;
+
+/** The pull of a clutched cable: `f` (the spring force) held at slipN. */
+export function clutchForce(slipN: number, f: number): number {
+  return slipN > 0 && f > slipN ? slipN : f;
+}
+
+export function clutchRest(
+  t: Readonly<Pick<Tether, "rest" | "maxLen" | "stiffness" | "damping" | "slipN">>,
+  len: number,
+  rate: number,
+): number {
+  if (t.slipN <= 0) return t.rest;
+  const stretch = len - t.rest;
+  if (stretch <= 0) return t.rest;
+  const f = t.stiffness * stretch + t.damping * Math.max(0, rate);
+  if (f <= t.slipN) return t.rest;
+  // a minimum stretch keeps the line taut when the damper alone is over slipN (a very fast target): `clutchForce` caps it
+  const keep = Math.max(CLUTCH_MIN_STRETCH_M, (t.slipN - t.damping * Math.max(0, rate)) / Math.max(1, t.stiffness));
+  return Math.min(t.maxLen, Math.max(t.rest, len - keep));
 }
 
 /** Slip angle in degrees of a car end for the slip rule: its |slip| when moving forward faster than `minSpeed`, else 0
