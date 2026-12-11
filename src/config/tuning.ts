@@ -291,10 +291,11 @@ export const TUNING = {
     //   100-0 km/h braking (m)        19.6     19.3    18.4    18.8
     //   boosted peak (km/h)            250      236     238     266
     //   off-road top speed (km/h)      110      115     125      95
-    //   missile knock-up (m)          0.76     0.49    1.20    0.90   (weapons v7: the blast shoves more than it lifts)
+    //   missile knock-up (m)          1.59     1.03    2.48    1.89   (v22: 16500 N*s / 0.48 up, a rear hit; was 0.76 0.49 1.20 0.90)
+    //   missile roll, side hit (deg)    90       92     180      97   (v22 `missile.roll`; 90 = on its side, 180 = on its roof)
     //   wall 80 km/h HP lost           40       58      59      71
     //   effective HP (hp / armor)     100      133      86      92
-    //   missiles to wreck                3        4       3       3
+    //   missiles to wreck                3        3       3       3   (v22: the Seeker is 45 HP; was 4 for the Bulwark)
     //   clean lap oval (s)           28.15    29.15   27.90   29.15
     //   clean lap pinewood (s)       70.65    73.20   71.95   71.15
     //   clean lap canyon (s)         71.80    74.60   74.20   71.10
@@ -576,7 +577,7 @@ export const TUNING = {
     upFraction: 0.48, // share of the direct-hit impulse directed upward (rest is horizontal, away)
     // v22: angular impulse (N*m*s) that rolls the struck car away from the blast about its own forward axis on a side hit
     // and pitches it about its right axis on an end hit (Car.onHit, blastRollShare). Scales with the body's inertia.
-    roll: 1500,
+    roll: 3000, // measured (scripts/probes/knockRoll.ts): a Striker flips (up.y < 0.3) on ~42% of the angles around it, the side ones
   },
 
   // Item meta for the weapons framework (src/weapons/loadout.ts, src/pickups/ItemTypes.ts). One entry per ItemId.
@@ -673,7 +674,7 @@ export const TUNING = {
       impulse: 5500, // N*s on a direct hit (a third of the Seeker's), mostly horizontal
       upFraction: 0.2,
       spin: 450,
-      roll: 250, // v22: a wobble
+      roll: 500, // v22: a wobble (never flips)
       splashRadius: 3,
       splashFactor: 0.3,
       spawnAhead: 2.6,
@@ -694,7 +695,7 @@ export const TUNING = {
       impulse: 13500, // v22 (was 11000 / 0.38)
       upFraction: 0.45,
       spin: 1300,
-      roll: 1200,
+      roll: 2800, // a rear-ish hit is an end hit (pitch): a Striker lifts and sometimes flips, a Wasp often
       explosionRadius: 8,
       splashFactor: 0.5,
       splashHp: 0.4,
@@ -812,7 +813,7 @@ export const TUNING = {
       impulse: 14000, // N*s on the triggering car (v22: was 10000 / 0.45; the Seeker's is 16500)
       upFraction: 0.6, // mines throw up: the flip weapon
       spin: 1500,
-      roll: 2200, // v22: biased to pitch (Car.onHit: the mine hits from below, see blastRollShare)
+      roll: 4400, // v22: biased to pitch (Car.onHit: the mine hits from below, see blastRollShare)
       blastRadius: 6, // m of the splash on the other cars
       splashFactor: 0.45,
       splashHp: 0.5,
