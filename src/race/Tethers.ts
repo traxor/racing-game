@@ -20,6 +20,8 @@ import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { Car } from "../vehicle/Car";
 import {
   breakCause,
+  clutchForce,
+  clutchRest,
   endSlipDeg,
   evalTether,
   newAnchorHit,
@@ -50,6 +52,8 @@ export interface TetherOpts {
   dampingNs?: number;
   maxForceN?: number;
   breakN?: number;
+  /** Slipping clutch: the rope pays out above this pull (0 / undefined = no clutch). */
+  slipN?: number;
   /** 0 turns the slip rule off. */
   breakSlipDeg?: number;
   ttlS?: number;
@@ -182,6 +186,7 @@ export class TetherSystem {
     t.damping = o.dampingNs ?? T.dampingNs;
     t.maxForceN = o.maxForceN ?? T.maxForceN;
     t.breakN = o.breakN ?? T.breakN;
+    t.slipN = o.slipN ?? 0;
     t.breakSlipDeg = o.breakSlipDeg ?? T.breakSlipDeg;
     t.ttl = o.ttlS ?? T.ttlS;
     t.age = 0;
@@ -415,6 +420,23 @@ export class TetherSystem {
         this.vb.z,
         ev,
       );
+      if (t.slipN > 0 && ev.raw > t.slipN) {
+        // slipping clutch: pay the rope out so the pull holds at slipN (state change, also in predicted steps)
+        const nr = clutchRest(t, ev.len, ev.rate);
+        if (nr > t.rest) {
+          t.rest = nr;
+          const stretch = ev.len - nr;
+          ev.raw = stretch > 0 ? t.stiffness * stretch + t.damping * Math.max(0, ev.rate) : 0;
+        }
+        // out of rope (maxLen reached) and still over the clutch: the line lets go cleanly
+        if (auth && ev.raw > t.slipN * 1.001 && t.rest >= t.maxLen) {
+          this.breakIt(t, "tension");
+          continue;
+        }
+        // the damper alone can be over the clutch (a very fast target): the pull is held at slipN
+        ev.raw = clutchForce(t.slipN, ev.raw);
+        ev.force = ev.raw > t.maxForceN ? t.maxForceN : ev.raw;
+      }
       t.length = ev.len;
       if (auth) {
         const cause = breakCause(

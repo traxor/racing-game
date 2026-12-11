@@ -201,6 +201,7 @@ function tetherPair(ctx: GameContext, owner: Car, a: Car, b: Car): number {
     dampingNs: P.dampingNs,
     maxForceN: P.maxForceN,
     breakN: P.breakN,
+    slipN: P.slipN,
     breakSlipDeg: P.breakSlipDeg,
     ttlS: P.ttlS,
     los: false,

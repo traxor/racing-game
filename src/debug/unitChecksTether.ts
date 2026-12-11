@@ -5,6 +5,7 @@ import { TUNING } from "../config/tuning";
 import {
   breakCause,
   centripetalN,
+  clutchRest,
   endSlipDeg,
   evalTether,
   newAnchorHit,
@@ -250,6 +251,57 @@ function anchors(r: UnitRecorder): void {
   );
 }
 
+function clutch(r: UnitRecorder): void {
+  const t = cable({ slipN: 6000, maxLen: 20, maxForceN: 9000, breakN: 40000, damping: 0 });
+  r.near("no clutch (slipN 0): the rest never moves", clutchRest(cable(), 14, 0), 10);
+  r.near("below slipN: the rest is kept", clutchRest(t, 10.4, 0), 10);
+  // stretched 3 m (30 kN raw): the rest pays out so the pull is exactly slipN (0.6 m of stretch)
+  const rest = clutchRest(t, 13, 0);
+  r.near("over slipN: the rest grows to len - slipN / k", rest, 12.4);
+  t.rest = rest;
+  r.near("the pull afterwards is slipN", pull(t, 13).raw, 6000);
+  r.ok(
+    "the pull never exceeds slipN, whatever the stretch",
+    [11, 15, 19, 30].every((len) => {
+      const c = cable({ slipN: 6000, maxLen: 100, damping: 0 });
+      c.rest = clutchRest(c, len, 0);
+      return pull(c, len).raw <= 6000 + 1e-6;
+    }),
+  );
+  // damping counts: a stretching speed takes part of the budget
+  const d = cable({ slipN: 6000, maxLen: 100, damping: 1000 });
+  d.rest = clutchRest(d, 15, 3);
+  r.near("with damping the pull still lands on slipN", pull(d, 15, 0, 3).raw, 6000);
+  r.ok("the rest only grows: a slack-ish cable keeps its rest", clutchRest(d, 9, 3) === d.rest);
+  // the rope ends at maxLen: the rest stops there and the pull rises past slipN (the system then releases the line)
+  const e = cable({ slipN: 6000, maxLen: 12 });
+  e.rest = clutchRest(e, 20, 0);
+  r.near("the rest is clamped to maxLen", e.rest, 12);
+  r.ok("past maxLen the pull is above slipN again", pull(e, 20).raw > 6000);
+  // a sequence of ticks: the target pulls away at 4 m/s; the rest follows and the force stays at slipN
+  const f = cable({ slipN: 6000, maxLen: 100, damping: 0, rest: 5 });
+  let len = 5;
+  let worst = 0;
+  for (let i = 0; i < 120; i++) {
+    len += 4 / 60;
+    f.rest = clutchRest(f, len, 4);
+    worst = Math.max(worst, pull(f, len, 0, 4).raw);
+  }
+  r.ok("2 s of pulling away: the force never passes slipN", worst <= 6000 + 1e-6, worst.toFixed(0), "<= 6000");
+  r.ok("and the rest grew with the rope paid out", f.rest > 10, f.rest.toFixed(2), "> 10");
+  r.ok(
+    "harpoon slipN sits under its cap, chain under its cap",
+    TUNING.weapons.grapple.harpoon.slipN < TUNING.weapons.grapple.harpoon.maxForceN &&
+      TUNING.weapons.chainshot.pair.slipN < TUNING.weapons.chainshot.pair.maxForceN,
+  );
+  r.ok(
+    "slipN is 65-85% of the cap",
+    [TUNING.weapons.grapple.harpoon, TUNING.weapons.chainshot.pair].every(
+      (o) => o.slipN / o.maxForceN > 0.65 && o.slipN / o.maxForceN < 0.85,
+    ),
+  );
+}
+
 function tuning(r: UnitRecorder): void {
   r.ok("breakN above the cap, so a capped pull alone does not break the line", T.breakN > T.maxForceN);
   r.ok("the cap is under 2.5 g on a Striker", T.maxForceN / TUNING.car.mass < 2.5 * 9.81);
@@ -262,6 +314,7 @@ export function tetherSuites(): UnitSuite[] {
     { name: "unit: tether spring (tension only, cap, damping sign)", run: spring },
     { name: "unit: tether break rules (tension, slip, ttl)", run: breaks },
     { name: "unit: tether reel", run: reel },
+    { name: "unit: tether slipping clutch (pays out above slipN)", run: clutch },
     { name: "unit: tether sag", run: sag },
     { name: "unit: tether swing (centripetal pull of an anchor)", run: swing },
     { name: "unit: tether anchor search", run: anchors },
