@@ -53,6 +53,7 @@ import type { KeyValueStore } from "./Records";
 import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
 import { sharedInputDevice } from "../input/InputDevice";
 import { TUTORIAL_VERSION } from "../tutorial/script";
+import type { TutorialRun } from "../tutorial/script";
 import { TutorialOverlay } from "../ui/hud/TutorialOverlay";
 import type { TouchSettings } from "./AppState";
 import { devLog } from "./devLog";
@@ -778,7 +779,7 @@ export class App {
         // parked dummy cars are test targets: only the sandbox (its Dummies switch) puts them in a race
         dummies: sandboxOpts?.dummies ?? tutorial,
         tutorial,
-        tutorialStartChapter: tutorial ? setup.startChapter : undefined,
+        tutorialRun: tutorial ? setup.tutorialRun : undefined,
         // a fresh item sequence per race (app code: Math.random is fine here); sandbox scenarios stay deterministic
         ...(sandbox ? {} : { rngSeed: Math.floor(Math.random() * 0x100000000) }),
         assets,
@@ -832,14 +833,14 @@ export class App {
   }
 
   /** Starts the tutorial (docs/PLAN-v16-tutorial.md): the Training Grounds, one lap, the Striker in the player's paint. */
-  async startTutorial(startChapter?: number): Promise<void> {
+  async startTutorial(run?: TutorialRun): Promise<void> {
     await this.startRace({
       mapId: TUTORIAL_MAP_ID,
       laps: 1,
       mode: "tutorial",
       carClass: "striker",
       color: [...this._settings.carColor],
-      ...(startChapter !== undefined && startChapter > 1 ? { startChapter } : {}),
+      ...(run ? { tutorialRun: run } : {}),
     });
   }
 

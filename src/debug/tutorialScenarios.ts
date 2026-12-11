@@ -8,7 +8,8 @@ import { TUNING } from "../config/tuning";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { autopilotInput } from "../race/Autopilot";
 import { RaceSession } from "../race/RaceSession";
-import { TUTORIAL_STEPS } from "../tutorial/script";
+import { TUTORIAL_STEPS, tutorialStepsFor } from "../tutorial/script";
+import type { TutorialRun } from "../tutorial/script";
 import type { GateSpec } from "../tutorial/script";
 import type { InputState } from "../types";
 import { NEUTRAL_INPUT } from "../types";
@@ -34,7 +35,7 @@ export const TUTORIAL_SCENARIO_NAMES = [
   "tutorial:noBrakeRetries",
   "tutorial:deterministic",
   "tutorial:newStepsPassAnyway",
-  "tutorial:startChapter",
+  "tutorial:newItemsRun",
 ];
 
 const DT = TUNING.sim.fixedDt;
@@ -49,7 +50,7 @@ interface Options {
   /** Steps the student does nothing for: no press at the gate (confirm instead), no extra input (the v23 steps). */
   lazy?: readonly string[];
   /** Begin the tutorial at this chapter (the "New items" entry). */
-  startChapter?: number;
+  tutorialRun?: TutorialRun;
 }
 
 interface RunLog {
@@ -116,7 +117,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     wasmBinary: ctx.wasmBinary,
     laps: 1,
     tutorial: true,
-    tutorialStartChapter: opt.startChapter,
+    tutorialRun: opt.tutorialRun,
     racers: [
       { name: "You", control: "local", carClass: "striker" },
       { name: "Rookie", control: "external", carClass: "striker", noPickups: true },
@@ -136,6 +137,8 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     let acceptedFor = 0; // seconds the card has been accepting
     let hold: Partial<InputState> = {};
     let holdLeft = 0;
+    let driftDir = 1;
+    let lastFlip = 0;
     let gateHeldForever: Partial<InputState> | null = null; // hold gates: kept down while the objective runs
     let confirmed = false;
     let lastStep = "";
@@ -176,6 +179,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         let target = SPEED_BY_CHAPTER[chapter] ?? 80;
         if (active && step?.id === "brake") target = 35; // the student slows down for the hairpin
         if (active && step?.id === "repair") target = 45;
+        if (active && step?.id === "ramPlate") target = 100; // the plate only hurts at speed
         const ap = autopilotInput(car, track, target);
         input = { ...ap };
         if (opt.noBrake && step?.id === "brake") {
@@ -189,7 +193,15 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
           input.drift = true;
           input.throttle = 1;
           input.brake = 0;
-          input.steer = Math.sin(session.currentTick / 40) > 0 ? 0.8 : -0.8;
+          // weave hard enough to slip (35 degrees), but come back to the road when it strays (the weave runs wide at times)
+          const L = track.length;
+          const c = track.spotAt((track.nearest(car.position).progress * L) % L, 0).position;
+          const off = Math.hypot(c.x - car.position.x, c.z - car.position.z);
+          if (off > 12 && session.currentTick - lastFlip > 90) {
+            driftDir = -driftDir;
+            lastFlip = session.currentTick;
+          }
+          input.steer = off > 25 ? ap.steer : driftDir;
         }
         if (active && step?.id === "drift") {
           input.drift = true;
@@ -336,15 +348,19 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     );
     r.ok("the run got past the smoke hint", ids(log).includes("smokeLookBack"), ids(log).join(","));
   });
-  await run("tutorial:startChapter", async (r) => {
-    // the "New items" entry: begins at the front chapter, no earlier step runs, the rest completes
-    const log = await play(ctx, { startChapter: 4 });
-    if (verbose) console.log(`tutorial from chapter 4: ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
+  await run("tutorial:newItemsRun", async (r) => {
+    // the "New items" card: the short run (Chain shot, the front chapter, the Rookie, Smoke), nothing else, then finished
+    const log = await play(ctx, { tutorialRun: "newItems" });
+    if (verbose) console.log(`tutorial new items run: ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
     r.ok("the tutorial reaches finished", log.finished, String(log.finished));
-    const first = TUTORIAL_STEPS.filter((s) => s.chapter >= 4).map((s) => s.id);
-    const earlier = TUTORIAL_STEPS.filter((s) => s.chapter < 4).map((s) => s.id);
-    r.equal("completed exactly the steps of chapters 4-6", ids(log).join(","), first.join(","));
-    r.ok("no step of chapters 1-3 ran", !ids(log).some((id) => earlier.includes(id)), ids(log)[0] ?? "");
+    const want = tutorialStepsFor("newItems").map((s) => s.id);
+    r.equal("completed exactly the new-items steps", ids(log).join(","), want.join(","));
+    r.ok("it starts at the chain shot", ids(log)[0] === "chainShot", ids(log)[0] ?? "");
+    r.ok(
+      "no older step ran (no hazards, no gatling, no survival)",
+      !ids(log).some((id) => !want.includes(id)),
+      ids(log).join(","),
+    );
     r.ok("no retries or pass-anyway notices", log.notices.length === 0, log.notices.join(" ") || "none", "none");
   });
   return results;

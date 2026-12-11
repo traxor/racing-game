@@ -5,9 +5,10 @@ import { detonate } from "../weapons/blast";
 import type { HudSpot } from "../tutorial/script";
 import { TUTORIAL_TUNING } from "../tutorial/script";
 import type { TutorialControl } from "../tutorial/types";
-import { TutorialDirector, firstStepOfChapter } from "../tutorial/TutorialDirector";
+import { TutorialDirector } from "../tutorial/TutorialDirector";
 import type { TutorialHost } from "../tutorial/TutorialDirector";
-import { TUTORIAL_STEPS } from "../tutorial/script";
+import { tutorialStepsFor } from "../tutorial/script";
+import type { TutorialRun } from "../tutorial/script";
 import { lapDistance, zoneTable } from "../tutorial/zones";
 import { FUEL_PER_S } from "../weapons/boostItem";
 import { partIndex } from "../vehicle/Damage";
@@ -286,7 +287,7 @@ export interface RaceSessionOptions {
   tutorial?: boolean;
   /** Tutorial race: begin at the first step of this chapter (the "New items" entry point): the player is put on the road
    *  just before that step's zone, the earlier chapters are not played. Default 1 (the whole tutorial). */
-  tutorialStartChapter?: number;
+  tutorialRun?: TutorialRun;
   /** Online server only (ServerRace passes TUNING.race.idle; src/race/activity.ts): a human racer who has not finished
    *  is retired (DNF, as a leaver) once idle (no fresh non-neutral input for `idleS`) or stalled (no new gate for
    *  `noProgressS`), never before `graceAfterGoS`. Bots are never retired. Sim time only (deterministic). Absent
@@ -512,7 +513,7 @@ export class RaceSession implements GameContext {
    *  resuming from a pause leaves a freeze in place) and how far the world has eased toward a stop (0 running .. 1 stopped). */
   private tut: TutorialDirector | null = null;
   private readonly tutorialOpt: boolean;
-  private readonly tutorialStartChapter: number;
+  private readonly tutorialRun: TutorialRun | undefined;
   private frozen = false;
   /** Buttons of the gate press that ended the last freeze, ORed into the local racer's next tick once. */
   private gateLatch: { useItem: boolean; useSecondary: boolean; useFront: boolean; reset: boolean } | null = null;
@@ -737,7 +738,7 @@ export class RaceSession implements GameContext {
     this.nearMax = Math.max(0, Math.floor(opts.nearCars ?? TUNING.net.prediction.near.count));
     this.spectateMode = opts.replica ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
-    this.tutorialStartChapter = Math.max(1, Math.floor(opts.tutorialStartChapter ?? 1));
+    this.tutorialRun = opts.tutorialRun;
     if (this.tutorialOpt && !opts.map.tutorialZones)
       throw new Error(`tutorial race on map "${opts.map.id}" without tutorialZones`);
     this.iceHoles = opts.map.terrain.frozen ? new IceHoles(() => this.rngFn()) : null;
@@ -1715,7 +1716,15 @@ export class RaceSession implements GameContext {
   dropSmoke(owner: Car, puff: boolean): void {
     const S = TUNING.weapons.smoke;
     const sp = this.smokeSpot(owner, puff);
-    this.spawnSmoke(this.cars.indexOf(owner), sp.x, sp.y, sp.z, owner.velocity.x * S.carVelShare, owner.velocity.z * S.carVelShare, puff);
+    this.spawnSmoke(
+      this.cars.indexOf(owner),
+      sp.x,
+      sp.y,
+      sp.z,
+      owner.velocity.x * S.carVelShare,
+      owner.velocity.z * S.carVelShare,
+      puff,
+    );
   }
 
   /** Where a burst / puff of `owner`'s Smoke starts (behind the rear mount, on the ground); a reused vector. */
@@ -1761,7 +1770,13 @@ export class RaceSession implements GameContext {
     const r = radius ?? (puff ? S.puffRadiusM : S.burstRadiusM);
     this.concealment.spawn(owner, x, y, z, vx, vz, r, puff ? S.puffTtlS : S.burstTtlS, puff);
     if (!puff) {
-      this.netEvents.push({ type: "smoke", tick: this.tickCount, car: owner, at: [round(x, 2), round(y, 2), round(z, 2)], r: round(r, 2) });
+      this.netEvents.push({
+        type: "smoke",
+        tick: this.tickCount,
+        car: owner,
+        at: [round(x, 2), round(y, 2), round(z, 2)],
+        r: round(r, 2),
+      });
       this.particles?.smokeBurst(this.smokeScratch.set(x, y - 0.4, z), r);
       this.audio?.smokeDrop(this.smokeScratch, owner >= 0 ? (this.cars[owner] ?? null) : null);
     }
@@ -1811,7 +1826,13 @@ export class RaceSession implements GameContext {
       const want = (snap.tick - p.key) / TICK_RATE;
       let best: (typeof list)[number] | null = null;
       for (const s of list) {
-        if (s.puff || s.owner !== own || taken.has(s.id) || this.concealment.list.some((v) => v.active && v.id === s.id)) continue;
+        if (
+          s.puff ||
+          s.owner !== own ||
+          taken.has(s.id) ||
+          this.concealment.list.some((v) => v.active && v.id === s.id)
+        )
+          continue;
         if (Math.abs(s.age - want) > SMOKE_MATCH_S) continue;
         if (!best || Math.abs(s.age - want) < Math.abs(best.age - want)) best = s;
       }
@@ -2585,7 +2606,10 @@ export class RaceSession implements GameContext {
 
   /** Sets racer `i`'s button edge memory (the item and reset buttons of the previous tick) from the input it last ran
    *  with: what a rewind to a state needs before replaying (the memory is the previous tick's input, not CarState). */
-  setPreviousInput(i: number, input: Readonly<Pick<InputState, "useItem" | "useSecondary" | "useFront" | "reset">>): void {
+  setPreviousInput(
+    i: number,
+    input: Readonly<Pick<InputState, "useItem" | "useSecondary" | "useFront" | "reset">>,
+  ): void {
     const ctl = this.controls[i];
     if (!ctl) return;
     ctl.prevUse = input.useItem;
@@ -3272,7 +3296,16 @@ export class RaceSession implements GameContext {
     const at: [number, number, number] = [round(e.x, 2), round(e.y, 2), round(e.z, 2)];
     const k = tetherKindCode(e.kind);
     if (e.type === "attach")
-      this.netEvents.push({ type: "tetherHit", tick: this.tickCount, id: e.id, k, o: e.owner, a: e.carA, b: e.carB, at });
+      this.netEvents.push({
+        type: "tetherHit",
+        tick: this.tickCount,
+        id: e.id,
+        k,
+        o: e.owner,
+        a: e.carA,
+        b: e.carB,
+        at,
+      });
     else
       this.netEvents.push({
         type: "tetherBreak",
@@ -3953,7 +3986,11 @@ export class RaceSession implements GameContext {
       fx = nx;
       fz = nz;
     }
-    const pos = this.tmpPos0.set(car.position.x + fx * sp.ahead, car.position.y + sp.up, car.position.z + fz * sp.ahead);
+    const pos = this.tmpPos0.set(
+      car.position.x + fx * sp.ahead,
+      car.position.y + sp.up,
+      car.position.z + fz * sp.ahead,
+    );
     this.shots.launch(s, pos, this.tmpDir0.set(fx, 0, fz), t0);
     const vis = new MissileVisual(this.scene, this.particles, s.kind);
     this.missileVisuals.set(-s.id, vis);
@@ -4005,7 +4042,12 @@ export class RaceSession implements GameContext {
           this.shotByServerId.set(m.serverId, m.shot);
           this.fireCtr.matched++;
           if (this.fireCtr.matchLog.length < 4000)
-            this.fireCtr.matchLog.push({ kind: m.shot.kind, key: m.shot.key, atMs: performance.now(), snapTick: sn.tick });
+            this.fireCtr.matchLog.push({
+              kind: m.shot.kind,
+              key: m.shot.key,
+              atMs: performance.now(),
+              snapTick: sn.tick,
+            });
         }
       }
       for (const s of this.shots.expire(newest?.tick ?? -1, tickF)) this.fizzleShot(s);
@@ -4074,7 +4116,11 @@ export class RaceSession implements GameContext {
     let maxM = Infinity;
     if (raw.t !== undefined && raw.t >= 0) {
       const tc = this.racers[raw.t];
-      if (tc) maxM = Math.max(0, Math.hypot(tc.position.x - raw.p[0], tc.position.y - raw.p[1], tc.position.z - raw.p[2]) - 1.5);
+      if (tc)
+        maxM = Math.max(
+          0,
+          Math.hypot(tc.position.x - raw.p[0], tc.position.y - raw.p[1], tc.position.z - raw.p[2]) - 1.5,
+        );
     }
     const out = this.tmpV3;
     advanceAlong(raw.p, v, newest.tick, tickF, maxM, out);
@@ -4147,7 +4193,15 @@ export class RaceSession implements GameContext {
     g.firing = canSpin && g.spin >= T.spinUpS - 1e-9;
     if (held) g.back = input.lookBack;
     if (held || g.spin > 0) {
-      const t = gatlingTarget(car, this.cars, g.back ? "rear" : "front", T.range, T.coneDeg, undefined, (c) => c.wrecked);
+      const t = gatlingTarget(
+        car,
+        this.cars,
+        g.back ? "rear" : "front",
+        T.range,
+        T.coneDeg,
+        undefined,
+        (c) => c.wrecked,
+      );
       g.target = t ? this.cars.indexOf(t) : -1;
     } else g.target = -1;
   }
@@ -4209,7 +4263,7 @@ export class RaceSession implements GameContext {
     // boxes the server's car took that our predicted state of that tick has not (the predicted car never takes one): each answers
     // one roll, oldest first. The count sees a top-up the loadout cannot (a gatling's rounds, a part of a boost charge).
     let grants = ours ? Math.max(0, (snap.me.s.pick?.n ?? 0) - (ours.pick?.n ?? 0)) : 0;
-    for (let i = 0; i < this.rolls.length; ) {
+    for (let i = 0; i < this.rolls.length;) {
       const r = this.rolls[i]!;
       const box = this.pickups[r.box];
       let verdict = "timeout";
@@ -4682,12 +4736,7 @@ export class RaceSession implements GameContext {
     const ring = (this.nearRing[j] ??= new NearHistory());
     const pv = this.nearPv;
     car.writePoseVel(pv, 0);
-    ring.record(
-      tick,
-      pv,
-      0,
-      (car.boosting ? NEAR_FLAG_BOOSTING : 0) | (car.drifting ? NEAR_FLAG_DRIFTING : 0),
-    );
+    ring.record(tick, pv, 0, (car.boosting ? NEAR_FLAG_BOOSTING : 0) | (car.drifting ? NEAR_FLAG_DRIFTING : 0));
   }
 
   /**
@@ -5220,7 +5269,8 @@ export class RaceSession implements GameContext {
     this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
     this.chainWrapFx?.sync(this.cars, this.time);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
-    if (this.smokeVeil) this.smokeVeil.update(dt, view ? this.cars.indexOf(view) : -2, this.lookBackHeld && !this.spectating);
+    if (this.smokeVeil)
+      this.smokeVeil.update(dt, view ? this.cars.indexOf(view) : -2, this.lookBackHeld && !this.spectating);
     if (this.tunnelLights) this.updateTunnel(dt, view);
     if (this.nightLights) this.updateNightLights(dt, view);
     for (const car of this.cars) if (car.gun.flash > 0) car.gun.flash = Math.max(0, car.gun.flash - dt);
@@ -5382,11 +5432,11 @@ export class RaceSession implements GameContext {
     rookie.noPickups = true;
     const host = this.makeTutorialHost();
     const zones = zoneTable(this.map.tutorialZones);
-    const startChapter = this.tutorialStartChapter;
-    this.tut = new TutorialDirector(host, zones, TUTORIAL_STEPS, startChapter);
-    if (startChapter > 1) {
-      // the "New items" entry: on the road a little before the first step's zone, at a walking pace for a card
-      const first = TUTORIAL_STEPS[firstStepOfChapter(TUTORIAL_STEPS, startChapter)];
+    const steps = tutorialStepsFor(this.tutorialRun);
+    this.tut = new TutorialDirector(host, zones, steps);
+    if (this.tutorialRun) {
+      // the short "New items" run: on the road a little before the first step's zone, at a walking pace for a card
+      const first = steps[0];
       const at = first?.at ? zones.get(first.at) : undefined;
       if (at !== undefined) host.teleportPlayer(at - 90, 60);
     }
@@ -5516,7 +5566,12 @@ export class RaceSession implements GameContext {
     const sample = this.sampleFrozenInput();
     tut.frozenInput(sample, dt);
     if (tut.currentPhase !== "frozen" && (sample.useItem || sample.useSecondary || sample.useFront || sample.reset))
-      this.gateLatch = { useItem: sample.useItem, useSecondary: sample.useSecondary, useFront: sample.useFront, reset: sample.reset };
+      this.gateLatch = {
+        useItem: sample.useItem,
+        useSecondary: sample.useSecondary,
+        useFront: sample.useFront,
+        reset: sample.reset,
+      };
   }
 
   /** Public freeze switch (no sim ticks; independent of `setPaused`). The tutorial drives it itself. */

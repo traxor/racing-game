@@ -9,8 +9,8 @@ import type { ItemId } from "../types";
  * has done the tutorial) shows the one-time main-menu "New items" card. v2: Chain shot, the front chapter (Grapple), Smoke.
  */
 export const TUTORIAL_VERSION = 2;
-/** The chapter the "New items" card starts the tutorial at (RaceSetup.startChapter): the front chapter. */
-export const NEW_ITEMS_CHAPTER = 4;
+/** The short "New items" run (RaceSetup.tutorialRun, the main-menu card): only the steps flagged `newItems`. */
+export type TutorialRun = "newItems";
 
 /** Zone ids the script uses; the tutorial map's `tutorialZones` must define each of them, in this order (ascending). */
 export const TUTORIAL_ZONE_IDS = [
@@ -153,6 +153,8 @@ export interface TutorialStep {
   /** Stable id: tutorialText keys its words on it. */
   id: string;
   chapter: TutorialChapter;
+  /** Part of the short "New items" run: the v23 items (Chain shot, the front chapter, Smoke) and the Rookie they need. */
+  newItems?: true;
   /** freeze: stop the world, show the card until the gate; objective: a strip at the top; hint: a toast. */
   kind: "freeze" | "objective" | "hint";
   /** The zone that starts the step (the car's lap distance passes it); null = right away. */
@@ -308,6 +310,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "chainShot",
     chapter: 3,
+    newItems: true,
     kind: "freeze",
     at: "chainAim",
     gate: press("primary"),
@@ -321,6 +324,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "chainPair",
     chapter: 3,
+    newItems: true,
     kind: "freeze",
     at: "pairAim",
     gate: press("primary"),
@@ -333,10 +337,20 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
 
   // ------------------------------------------------------------------ chapter 4: front items
-  { id: "frontFire", chapter: 4, kind: "freeze", at: "frontIntro", gate: CONFIRM, give: "grapple", spot: "front" },
+  {
+    id: "frontFire",
+    chapter: 4,
+    newItems: true,
+    kind: "freeze",
+    at: "frontIntro",
+    gate: CONFIRM,
+    give: "grapple",
+    spot: "front",
+  },
   {
     id: "harpoon",
     chapter: 4,
+    newItems: true,
     kind: "freeze",
     at: "harpoonAim",
     gate: press("front"),
@@ -350,6 +364,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "breakFree",
     chapter: 4,
+    newItems: true,
     kind: "freeze",
     at: "breakIn",
     gate: CONFIRM,
@@ -365,6 +380,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "anchor",
     chapter: 4,
+    newItems: true,
     kind: "freeze",
     at: "anchorIn",
     gate: { kind: "press", any: ["front"], hold: true },
@@ -378,6 +394,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "ramPlate",
     chapter: 4,
+    newItems: true,
     kind: "freeze",
     at: "ramZone",
     gate: CONFIRM,
@@ -387,7 +404,15 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
 
   // ------------------------------------------------------------------ chapter 5: rear and passive items
-  { id: "rookie", chapter: 5, kind: "freeze", at: "rookieIntro", gate: CONFIRM, setup: { rookie: "follow" } },
+  {
+    id: "rookie",
+    chapter: 5,
+    newItems: true,
+    kind: "freeze",
+    at: "rookieIntro",
+    gate: CONFIRM,
+    setup: { rookie: "follow" },
+  },
   {
     id: "oil",
     chapter: 5,
@@ -438,6 +463,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "smoke",
     chapter: 5,
+    newItems: true,
     kind: "freeze",
     at: "smokeZone",
     freezeOn: "missileWarning",
@@ -446,7 +472,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     rookieFire: "missile",
     objective: { spec: { type: "lockBroken" }, timeoutS: 7 },
   },
-  { id: "smokeLookBack", chapter: 5, kind: "hint", at: "smokeBack" },
+  { id: "smokeLookBack", chapter: 5, newItems: true, kind: "hint", at: "smokeBack" },
   {
     id: "rearGuard",
     chapter: 5,
@@ -509,3 +535,8 @@ export const TUTORIAL_TUNING = {
   rookieGapM: 30,
   rookieSlowerKmh: 5,
 } as const;
+
+/** The steps a tutorial run plays: the whole script, or the short "New items" run. */
+export function tutorialStepsFor(run?: TutorialRun): readonly TutorialStep[] {
+  return run === "newItems" ? TUTORIAL_STEPS.filter((st) => st.newItems) : TUTORIAL_STEPS;
+}
