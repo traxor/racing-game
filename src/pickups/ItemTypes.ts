@@ -20,6 +20,7 @@ import { pressDarts } from "../weapons/Darts";
 import { pressDeploy } from "../weapons/deploy";
 import { pressFlares } from "../weapons/flares";
 import { holdSmoke, pressSmoke, tickSmoke } from "../weapons/smokeItem";
+import { holdGrapple, pressGrapple, releaseGrapple, tickGrapple } from "../weapons/grappleItem";
 import { gatlingTick, resetGun } from "../weapons/gatling";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
@@ -141,6 +142,16 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     onPress: (ctx, owner, item) => pressSmoke(ctx, owner, item),
     onHold: (ctx, owner, item, dt) => holdSmoke(ctx, owner, item, dt),
     tick: (_ctx, _owner, item) => tickSmoke(item),
+  }),
+  // Grapple (v23): front mount, Front fire. A press throws the bolt (harpoon a car in the cone, else anchor on an obstacle, else a
+  // miss); holding keeps the cable reeling / swinging, releasing lets go. It takes its charge itself and stays mounted until the
+  // throw is over (weapons/grappleItem.ts).
+  grapple: def("grapple", "Grapple", "#7fe0a8", {
+    weight: (pos, total) => rollWeight("grapple", pos, total),
+    onPress: (ctx, owner, item) => pressGrapple(ctx, owner, item),
+    onHold: (_ctx, owner) => holdGrapple(owner),
+    onRelease: (ctx, owner) => releaseGrapple(ctx, owner),
+    tick: (ctx, owner, item, dt) => tickGrapple(ctx, owner, item, dt),
   }),
   // Gatling cannon: hold Primary; the trigger, aim and rounds all run in `tick` (weapons/gatling.ts), the press and the
   // hold only say "the button is down this tick". It uses no charge on the press: charges are rounds.

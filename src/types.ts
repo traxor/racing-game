@@ -102,6 +102,7 @@ export const ITEM_IDS = [
   "mine",
   "boost",
   "smoke",
+  "grapple",
 ] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
@@ -161,6 +162,8 @@ export interface GameContext {
    *  `findAnchor(carIndex)` = the solid obstacle (tree, rock, building) a car would hook, as a world point on its surface.
    *  Car indices are positions in `cars`. */
   readonly tethers: TetherSystem;
+  /** The Grapple threw its bolt (sim event: the launch cue; `mode` = what the probe said). Optional: unit-check contexts omit it. */
+  grappleFired?(owner: Car, mode: "harpoon" | "anchor" | "miss"): void;
 }
 
 /** The rear deployables (the item ids whose press drops something on the road). */

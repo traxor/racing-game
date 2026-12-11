@@ -137,8 +137,13 @@ function promptChecks(r: UnitRecorder): void {
           r.eq(`${name} is passive`, p, { kind: "passive", label: "", hold: false, dim: false });
           continue;
         }
-        const key = button === "primary" ? "E" : "Q";
-        const padL = button === "primary" ? PAD_PRIMARY[style] : PAD_SECONDARY[style];
+        const key = button === "primary" ? "E" : button === "front" ? "F" : "Q";
+        const padL =
+          button === "primary"
+            ? PAD_PRIMARY[style]
+            : button === "front"
+              ? { xbox: "LB", playstation: "L1", generic: "LB" }[style]
+              : PAD_SECONDARY[style];
         const want =
           device === "kbm"
             ? { kind: "key", label: key, hold: id === "gatling" || id === "boost", dim: false }

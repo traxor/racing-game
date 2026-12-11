@@ -23,7 +23,8 @@ import { formatTime } from "../menu/menuLogic";
 import { DamageDiagram } from "./DamageDiagram";
 import { ButtonPrompt, measureText } from "./ButtonPrompt";
 import { HUD_FONT } from "./hudFont";
-import { hudIcon, mountIcon } from "./iconCache";
+import { grappleModeIcon, hudIcon, mountIcon } from "./iconCache";
+import type { GrappleMode } from "../../weapons/grappleMath";
 import { aimBackPrompt, promptFor, resetPrompt, uiActionPrompt } from "./itemPrompt";
 import type { Mount, Prompt } from "./itemPrompt";
 import { Minimap } from "./Minimap";
@@ -79,6 +80,8 @@ export interface HudState {
   loadout: Loadout;
   /** The roof gatling is overheated (its heat bar flashes red until it has cooled). */
   gunLocked: boolean;
+  /** What a Front press would do right now (Grapple front slot glyph, v23): harpoon (a car in the cone), anchor (an obstacle in reach), miss. Absent / null: not shown. */
+  grappleMode?: GrappleMode | null;
   /** The own car passed an item box in its prediction and the server has not named the item yet (v20 WP4): the roof slot rolls. */
   rolling: boolean;
   boosting: boolean;
@@ -1530,6 +1533,7 @@ export class Hud {
     ctx.padStyle = s.padStyle;
     ctx.inactive = inactive;
     ctx.gunLocked = s.gunLocked;
+    ctx.grappleMode = s.grappleMode ?? null;
     let promptsDirty = ctxChanged;
     if (ctxChanged) {
       this.lastCtxDevice = s.inputDevice;
@@ -1548,7 +1552,7 @@ export class Hud {
       if (k === 0 && s.rolling) continue;
       const m = mounted[k]!;
       const id = m === null ? null : m.id;
-      const num = slotNum(m);
+      const num = slotNum(m, k === 1 ? (s.grappleMode ?? null) : null);
       if (id === this.lastSlotId[k] && num === this.lastSlotNum[k] && loaded === this.lastSlotLoaded[k]) continue;
       const had = this.lastHas[k]!;
       this.lastSlotId[k] = id;
@@ -1564,7 +1568,7 @@ export class Hud {
       }
       promptsDirty = true;
       const v = slotView(mounts[k]!, m, this.svCtx);
-      const icon = m ? hudIcon(m.id) : mountIcon(mounts[k]!);
+      const icon = v.grappleMode !== null ? (grappleModeIcon(v.grappleMode) ?? hudIcon(m!.id)) : m ? hudIcon(m.id) : mountIcon(mounts[k]!);
       if (k === 0) {
         if (icon) this.roofImage.domImage = icon;
         this.roofImage.isVisible = icon !== null;

@@ -94,6 +94,8 @@ import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffi
 import type { HazardInput } from "../ai/Perception";
 import { GroundHazards } from "./GroundHazards";
 import { TetherSystem } from "./Tethers";
+import { probeFor } from "../weapons/grappleItem";
+import type { GrappleMode } from "../weapons/grappleMath";
 import { TetherFx } from "../effects/TetherFx";
 import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
 import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
@@ -1648,6 +1650,10 @@ export class RaceSession implements GameContext {
     this.netEvents.push({ type: "flare", tick: this.tickCount, car: this.racers.indexOf(car) });
     this.flareBurstAt(car);
   }
+  /** GameContext.grappleFired: the launch thump (spatial, a bit louder for the view car). ONLINE (a later work package): a `grapple` NetEvent. */
+  grappleFired(owner: Car, _mode: "harpoon" | "anchor" | "miss"): void {
+    this.audio?.grappleFire(owner);
+  }
   deploy(owner: Car, kind: DeployKind): void {
     const p = dropPoint(this, owner, kind);
     const ownerIdx = this.cars.indexOf(owner);
@@ -2559,6 +2565,7 @@ export class RaceSession implements GameContext {
     w.cars = this.cars;
     w.racers = this.racers.length;
     w.smoke = this.concealment;
+    w.tethers = this.tethers;
     if (w.los === null) w.los = (a, b) => carsSeeEachOther(this, a, b);
     if (w.pickupActive.length !== this.pickups.length) w.pickupActive = new Uint8Array(this.pickups.length);
     for (let i = 0; i < this.pickups.length; i++) w.pickupActive[i] = this.pickups[i]!.active ? 1 : 0;
@@ -2929,6 +2936,26 @@ export class RaceSession implements GameContext {
 
   /** One reused HUD state (the Hud and the audio read it synchronously and keep no reference to it). */
   private readonly hudBuf = {} as Parameters<Hud["update"]>[0];
+  private grappleModeAt = -999;
+  private grappleModeVal: GrappleMode | null = null;
+  private grappleModeCar: Car | null = null;
+
+  /** The Grapple front-slot glyph (v23): what a Front press would do for `view` right now, probed every `probeEveryTicks` sim ticks; null without a charged Grapple. */
+  private grappleModeOf(view: Car): GrappleMode | null {
+    const it = view.loadout.front;
+    if (it === null || it.id !== "grapple" || it.charges <= 0 || view.wrecked || this.clock.phase !== "racing") {
+      this.grappleModeVal = null;
+      this.grappleModeCar = null;
+      return null;
+    }
+    const age = this.tickCount - this.grappleModeAt;
+    if (view !== this.grappleModeCar || age < 0 || age >= TUNING.weapons.grapple.probeEveryTicks) {
+      this.grappleModeVal = probeFor(this, view).mode;
+      this.grappleModeAt = this.tickCount;
+      this.grappleModeCar = view;
+    }
+    return this.grappleModeVal;
+  }
   private readonly hudLastLap = { index: 0, time: 0, completedAt: 0, deltaToBest: null as number | null };
   private readonly threatBuf: { side: "front" | "left" | "right" | "rear"; distance: number } = {
     side: "front",
@@ -2999,6 +3026,7 @@ export class RaceSession implements GameContext {
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
     h.gunLocked = view.gun.locked;
+    h.grappleMode = this.grappleModeOf(view);
     h.rolling = this.rolls.length > 0 && view === this.predictedOwn();
     h.boosting = view.boosting;
     h.lap = rm.lap(view);

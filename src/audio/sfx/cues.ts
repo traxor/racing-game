@@ -364,6 +364,7 @@ const defs = {
   barrierDrop: cue(wp.barrierDrop, { gain: 0.9, priority: 7, ref: 10, max: 240, cooldown: 0.1 }),
   mineArm: cue(wp.mineArm, { gain: 0.5, priority: 5, ref: 6, max: 90, cooldown: 0.2 }),
   // tethers (v23): the hook biting, the cable snapping, and the taut-cable whine of the view car's tension
+  grappleFire: cue(wp.grappleFire, { variants: 2, gain: 0.8, priority: 7, ref: 10, max: 240, cooldown: 0.1 }),
   tetherHook: cue(wp.tetherHook, { variants: 2, gain: 0.85, priority: 8, ref: 10, max: 240, cooldown: 0.08 }),
   tetherSnap: cue(wp.tetherSnap, { variants: 2, gain: 0.8, priority: 8, ref: 10, max: 260, cooldown: 0.08 }),
   tetherWhine: loop(wp.tetherWhine, { gain: 0.4, priority: 5, maxInstances: 1 }),

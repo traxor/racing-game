@@ -29,6 +29,13 @@
 //     bot (within flareRangeM, for the reaction time) or a racer is within smokeChaseM behind on a similar line; a chaser within
 //     smokeHoldM also gets a trail for smokeHoldS. The bot slows a little (smokeSlowFrac of its profile speed) on entering fresh dense
 //     smoke it sees ahead (speedCap, a soft hazard); its locks use the same smoke query as the missiles (world.smoke).
+//   * Grapple (front item, Front fire; weapons/grappleItem.ts, docs/AI.md "Grapple"): the same probe the item and the HUD use
+//     (weapons/grappleMath.ts). HARPOON a racer 20-55 m ahead (not a dummy, not a wreck) while the line ahead is straight-ish; the
+//     bot holds the button while it reels and lets go when it is close, a corner is near, or the cable is gone. ANCHOR at the
+//     listed corners of the track (ai/GrappleCorners.ts, primed at load): at a corner's entry above a speed, if the probe agrees,
+//     it presses, holds through the corner and lets go at the exit; how often is skill-dependent (a seeded draw per corner and
+//     lap). A bot a harpoon is towing (a cable of someone else's on it) breaks free after a skill-dependent delay by steering hard
+//     with the drift button for `grappleFreeS` (the slip rule cuts the line).
 //   * Boost (rear item, hold Secondary: weapons/boostItem.ts): burns while the speed profile has no braking zone within
 //     boostClearM ahead and the car is below boostCapFrac of its boost cap; lets go before a braking zone (the fuel is kept);
 //     burns regardless of the road for boostRushS after a respawn or recovery.
@@ -40,10 +47,16 @@ import { resolveCarSpec } from "../vehicle/CarClass";
 import type { Car } from "../vehicle/Car";
 import type { CarClassId } from "../vehicle/CarClass";
 import { canAcceptAny, canFillAny, emptySlotShare } from "../weapons/loadout";
+import { grappleProbe, newGrappleProbe } from "../weapons/grappleMath";
+import type { GrappleProbe, GrappleWorld } from "../weapons/grappleMath";
+import type { AnchorHit, AnchorSearch, Tether } from "../weapons/tether";
+import type { Veil } from "../weapons/concealment";
+import { cornerAtEntry, grappleCorners } from "./GrappleCorners";
+import type { GrappleCorner } from "./GrappleCorners";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
 import { cornersOf, delayTicks } from "./HumanModel";
-import type { Traffic } from "./Perception";
+import type { Traffic, WorldView } from "./Perception";
 import { racingLine } from "./RacingLine";
 import { longitudinalModel, profileKey, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
@@ -54,6 +67,16 @@ const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
 /** A distance along the lap folded into -L/2..L/2. */
 const wrapLap = (d: number, L: number): number => d - L * Math.round(d / L);
+
+/** The probe world of a bot: the live cars, the smoke, and the tether system's anchor search (set every tick by `grappleItem`). */
+class BotGrappleWorld implements GrappleWorld<Car> {
+  cars: readonly Car[] = [];
+  veil: Veil | null = null;
+  tethers: WorldView["tethers"] = null;
+  findAnchor(carIndex: number, search?: Partial<AnchorSearch>): AnchorHit | null {
+    return this.tethers === null ? null : this.tethers.findAnchor(carIndex, search);
+  }
+}
 
 /** Where a box or pad sits relative to the racing line (per track). */
 interface Spot {
@@ -144,6 +167,9 @@ export class Combat {
     backward: 0,
     flares: 0,
     smoke: 0,
+    grapple: 0,
+    grappleAnchor: 0,
+    grappleFree: 0,
     gunTicks: 0,
     deployed: 0,
     rampTakes: 0,
@@ -172,6 +198,23 @@ export class Combat {
   /** Ticks of the Front fire button still to hold (a front item's fire logic sets it; none uses it yet). */
   frontPress = 0;
   private flareCool = 0;
+  private grappleHold = false; // Front held for a reeling harpoon / a swing
+  private grappleCool = 0;
+  private grappleSeen = 0; // ticks the harpoon condition has held
+  private grappleKind = 0; // 0 none, 1 harpoon, 2 anchor: what the bot threw
+  private grappleSince = 0; // ticks since the press
+  private grappleCorner: GrappleCorner | null = null;
+  private grappleLaps = 0; // draws made so far (varies the seeded anchor decision)
+  private freeSeen = 0; // ticks a harpoon of someone else has been on the bot
+  private freeTicks = 0; // ticks of break-free steering left
+  private freeSide = 1;
+  private readonly gprobe: GrappleProbe<Car> = newGrappleProbe<Car>();
+  private readonly towBuf: Tether[] = [];
+  private readonly gworld = new BotGrappleWorld();
+  /** Break-free steering this tick: -1 / +1 = steer and drift that way (BotDriver overrides the controller's output), 0 = none. */
+  get breakFreeSteer(): number {
+    return this.freeTicks > 0 ? this.freeSide : 0;
+  }
   private deploySeen = 0; // ticks a chaser (or the unload condition) has held for the deployable in the rear slot
   private deployHeld = 0; // ticks a deployable has sat in the rear slot
   private flareSeen = 0; // ticks a homing projectile has been inside the flare range
@@ -268,6 +311,7 @@ export class Combat {
     this.pressBack = false;
     this.flarePress = 0;
     this.frontPress = 0;
+    this.grappleReset();
     this.boostPress = false;
     this.smokePress = this.smokeHoldTicks = this.smokeSeen = 0;
     this.smokeCap = Infinity;
@@ -318,7 +362,17 @@ export class Combat {
 
   /** Whether the Front fire button is down this tick. */
   get pressingFront(): boolean {
-    return this.frontPress > 0;
+    return this.frontPress > 0 || this.grappleHold;
+  }
+
+  private grappleReset(): void {
+    this.grappleHold = false;
+    this.grappleSeen = 0;
+    this.grappleKind = 0;
+    this.grappleSince = 0;
+    this.grappleCorner = null;
+    this.freeSeen = 0;
+    this.freeTicks = 0;
   }
 
   /** The offset (m from the line) the bot would like for an item, 0 = none. The Tactics apply it when nothing else is on. */
@@ -342,6 +396,7 @@ export class Combat {
     this.pressBack = false;
     this.flarePress = 0;
     this.frontPress = 0;
+    this.grappleReset();
     this.boostPress = false;
     this.smokePress = this.smokeHoldTicks = this.smokeSeen = 0;
     this.smokeCap = Infinity;
@@ -374,6 +429,8 @@ export class Combat {
     this.boostItem(car, track, mem, aLatBase);
     this.smokeItem(car, track, traffic);
     this.smokeAhead(car, traffic, mem);
+    this.grappleItem(car, track, mem, traffic);
+    this.towedFree(car, traffic);
     if (this.press > 0) {
       // the button is down: count it out (the item is already gone on the first tick)
       this.press--;
@@ -756,6 +813,134 @@ export class Combat {
       if (close && !threat) this.smokeHoldTicks = Math.round(C.smokeHoldS / TUNING.sim.fixedDt);
       this.counts.smoke++;
       this.counts.byItem.smoke = (this.counts.byItem.smoke ?? 0) + 1;
+    }
+  }
+
+  /** The largest |kappa| of the racing line over the next `metres` from waypoint `idx`. */
+  private static lineKappaAhead(track: TrackLayout, idx: number, metres: number): number {
+    const line = racingLine(track);
+    const n = line.n;
+    const steps = Math.max(1, Math.round(metres / (track.length / n)));
+    let k = 0;
+    for (let j = 0; j <= steps; j += 2) k = Math.max(k, Math.abs(line.kappa[(idx + j) % n]!));
+    return k;
+  }
+
+  /**
+   * Grapple (front item, Front fire). See the file header. Deterministic: no RNG (the anchor decision is a seeded hash per corner
+   * and lap), nothing allocated per tick.
+   */
+  private grappleItem(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic): void {
+    if (this.grappleCool > 0) this.grappleCool--;
+    const front = car.loadout.front;
+    const world = traffic.world;
+    const tethers = world.tethers;
+    if (front === null || front.id !== "grapple" || tethers === null) {
+      this.grappleHold = false;
+      this.grappleSeen = 0;
+      this.grappleKind = 0;
+      return;
+    }
+    const C = TUNING.ai.combat;
+    const me = this.selfIndex;
+    if (this.grappleKind !== 0) {
+      // a throw is on: hold while it should reel / swing, let go when it is over
+      this.grappleSince++;
+      const n = tethers.forCar(me, this.towBuf);
+      let mine: Tether | null = null;
+      for (let i = 0; i < n; i++) if (this.towBuf[i]!.owner === me) mine = this.towBuf[i]!;
+      const flight = Math.round(0.5 / TUNING.sim.fixedDt); // the bolt's flight: hold through it
+      if (mine === null) {
+        if (this.grappleSince > flight) {
+          this.grappleHold = false;
+          this.grappleKind = 0;
+        }
+        return;
+      }
+      if (this.grappleKind === 1) {
+        const near = mine.length <= C.grappleReleaseM;
+        const corner = Combat.lineKappaAhead(track, mem.lineIndex, C.grappleReleaseLookM) > C.grappleCornerKappa;
+        if (near || corner) this.grappleHold = false;
+      } else {
+        const cn = this.grappleCorner;
+        const nw = racingLine(track).n;
+        const past = cn === null ? 0 : (mem.lineIndex - cn.exit + nw) % nw;
+        if (cn === null || (past > 0 && past < nw / 2)) this.grappleHold = false;
+      }
+      return;
+    }
+    if (front.charges <= 0 || this.grappleCool > 0 || car.forwardSpeed < C.grappleMinSpeedMs) {
+      this.grappleSeen = 0;
+      return;
+    }
+    const gw = this.gworld;
+    gw.cars = world.cars;
+    gw.veil = world.smoke;
+    gw.tethers = tethers;
+    // 1. the harpoon: a racer ahead on a straight
+    const p = grappleProbe(gw, car, me, this.gprobe);
+    if (p.mode === "harpoon" && p.target !== null && Combat.shootable(p.target)) {
+      const ok =
+        p.dist >= C.grappleHarpoonMinM &&
+        p.dist <= C.grappleHarpoonMaxM &&
+        Combat.lineKappaAhead(track, mem.lineIndex, C.grappleLookM) < C.grappleStraightKappa;
+      this.grappleSeen = ok ? this.grappleSeen + 1 : 0;
+      if (this.grappleSeen >= this.delay + 2) {
+        this.lastTarget = world.cars.indexOf(p.target);
+        this.grappleThrow(1, null);
+      }
+      return;
+    }
+    this.grappleSeen = 0;
+    // 2. the anchor: at a listed corner entry, skill permitting
+    if (p.mode !== "anchor" || car.forwardSpeed < C.grappleAnchorMinSpeedMs) return;
+    const line = racingLine(track);
+    const list = grappleCorners(track);
+    if (list.length === 0) return;
+    const cn = cornerAtEntry(list, mem.lineIndex, line.n, track.length / line.n, C.grappleAnchorLeadM);
+    if (cn === null) return;
+    const use = clamp((this.skill.aggression - C.grappleAnchorUseLo) / C.grappleAnchorUseSpan, 0, 1);
+    const roll = rampHash(this.seed, this.selfIndex, 1000 + cn.index, this.grappleLaps++);
+    if (roll < use) this.grappleThrow(2, cn);
+    else this.grappleCool = Math.round(4 / TUNING.sim.fixedDt); // declined: do not draw again every tick
+  }
+
+  private grappleThrow(kind: 1 | 2, corner: GrappleCorner | null): void {
+    const C = TUNING.ai.combat;
+    this.frontPress = C.pressTicks;
+    this.grappleHold = true;
+    this.grappleKind = kind;
+    this.grappleSince = 0;
+    this.grappleCorner = corner;
+    this.grappleCool = Math.round(C.grappleCooldownS / TUNING.sim.fixedDt);
+    this.counts.grapple++;
+    if (kind === 2) this.counts.grappleAnchor++;
+    this.counts.byItem.grapple = (this.counts.byItem.grapple ?? 0) + 1;
+  }
+
+  /**
+   * A harpoon of someone else's is on the bot: after a skill-dependent delay it steers hard with the drift button for a moment
+   * (the cable's slip rule cuts it). `breakFreeSteer` carries the order to the BotDriver.
+   */
+  private towedFree(car: Car, traffic: Traffic): void {
+    if (this.freeTicks > 0) this.freeTicks--;
+    const tethers = traffic.world.tethers;
+    if (tethers === null || car.wrecked) {
+      this.freeSeen = 0;
+      return;
+    }
+    const n = tethers.forCar(this.selfIndex, this.towBuf);
+    let towed = false;
+    for (let i = 0; i < n; i++) {
+      const t = this.towBuf[i]!;
+      if (t.kind === "harpoon" && t.owner !== this.selfIndex) towed = true;
+    }
+    this.freeSeen = towed ? this.freeSeen + 1 : 0;
+    const delay = Math.round(lerp2(TUNING.ai.combat.grappleFreeDelayS, this.skill.aggression) / TUNING.sim.fixedDt);
+    if (towed && this.freeSeen === delay) {
+      this.freeTicks = Math.round(TUNING.ai.combat.grappleFreeS / TUNING.sim.fixedDt);
+      this.freeSide = car.yawRate >= 0 ? 1 : -1;
+      this.counts.grappleFree++;
     }
   }
 

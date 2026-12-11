@@ -9,6 +9,7 @@ import { resolveCarSpec } from "../vehicle/CarClass";
 import type { BotDriver } from "./BotDriver";
 import { wallLimits, cornersOf } from "./HumanModel";
 import { hazardGrid } from "./Hazards";
+import { grappleCorners } from "./GrappleCorners";
 import { rampPlan } from "./Ramps";
 import { racingLine } from "./RacingLine";
 import { primeProfileGrid } from "./SpeedProfile";
@@ -22,6 +23,7 @@ export function* primeBotCaches(track: TrackLayout, bots: readonly BotDriver[]):
   rampPlan(track);
   cornersOf(track);
   wallLimits(track);
+  grappleCorners(track); // the listed anchor corners (Grapple bots)
   yield 0.1;
   let done = 0;
   for (const bot of bots) {

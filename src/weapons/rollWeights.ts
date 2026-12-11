@@ -23,7 +23,7 @@ export const DEFENSIVE_ITEMS: readonly ItemId[] = [
   "smoke",
 ];
 /** Items that attack or push (homing/unguided rockets, the swarm, the gatling, the ram plate). */
-export const OFFENSIVE_ITEMS: readonly ItemId[] = ["missile", "darts", "hornet", "gatling", "ramplate"];
+export const OFFENSIVE_ITEMS: readonly ItemId[] = ["missile", "darts", "hornet", "gatling", "ramplate", "grapple"];
 
 /** Items that are neither (the Boost: fuel to burn when the driver wants it). Not in either share. */
 export const UTILITY_ITEMS: readonly ItemId[] = ["boost"];

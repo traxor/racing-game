@@ -35,6 +35,7 @@ export function lockTarget<C extends LockCar>(
   range: number,
   coneDeg: number,
   veil?: Veil | null,
+  skip?: (c: C) => boolean,
 ): C | null {
   const cosCone = Math.cos((coneDeg * Math.PI) / 180);
   const sign = cone === "front" ? 1 : -1;
@@ -51,12 +52,29 @@ export function lockTarget<C extends LockCar>(
     if (d > range || d < 1e-3) continue;
     if ((dx * fx + dz * fz) / (d * fl) < cosCone) continue;
     if (veil && lockHidden(veil, owner, car)) continue;
+    if (skip && skip(car)) continue;
     if (d < bestD) {
       bestD = d;
       best = car;
     }
   }
   return best;
+}
+
+/** What the Grapple's harpoon refuses to lock: a wreck. */
+const harpoonSkip = (c: { readonly wrecked?: boolean }): boolean => c.wrecked === true;
+
+/**
+ * The Grapple's harpoon lock (v23): the nearest car in the cone `TUNING.weapons.grapple.harpoon` (range, half angle) ahead of
+ * the owner that is not a wreck and not hidden in smoke. Parked dummies ARE valid (the test targets). The item and the bots use it.
+ */
+export function harpoonLockTarget<C extends LockCar & { readonly wrecked?: boolean }>(
+  owner: C,
+  cars: readonly C[],
+  veil?: Veil | null,
+): C | null {
+  const H = TUNING.weapons.grapple.harpoon;
+  return lockTarget(owner, cars, "front", H.rangeM, H.coneDeg, veil, harpoonSkip);
 }
 
 /** The Seeker's forward lock: `TUNING.missile.lockRange` / `lockConeDeg` ahead of the owner. */

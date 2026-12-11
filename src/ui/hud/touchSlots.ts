@@ -5,7 +5,8 @@ import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import type { RacePhase } from "../../types";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import { itemMeta } from "../../weapons/loadout";
-import { itemIconUrl, mountIconUrl } from "./iconCache";
+import { grappleModeIconUrl, itemIconUrl, mountIconUrl } from "./iconCache";
+import type { GrappleMode } from "../../weapons/grappleMath";
 import { ITEM_NAMES, slotNum, slotView } from "./slotView";
 import type { SlotViewCtx, SlotViewData } from "./slotView";
 
@@ -17,6 +18,8 @@ export interface SlotSink {
 export interface TouchSlotState {
   loadout: Loadout;
   gunLocked: boolean;
+  /** What a Front press would do (the Grapple's FRONT button glyph); absent: unknown. */
+  grappleMode?: GrappleMode | null;
   wrecked: boolean;
   phase: RacePhase;
   padStyle: PadStyle;
@@ -39,7 +42,12 @@ export function touchSlotView(
 ): SlotView {
   const empty = data.itemId === null;
   return {
-    iconUrl: data.itemId !== null ? itemIconUrl(data.itemId) : mountIconUrl(mount),
+    iconUrl:
+      data.grappleMode !== null
+        ? grappleModeIconUrl(data.grappleMode)
+        : data.itemId !== null
+          ? itemIconUrl(data.itemId)
+          : mountIconUrl(mount),
     label: data.locked ? "OVERHEAT" : empty ? data.title : data.name,
     badge: data.badge,
     ring: data.bar ? data.bar.fraction : null,
@@ -92,7 +100,7 @@ export class TouchSlotFeeder {
       const mount = k === 0 ? "roof" : k === 1 ? "rear" : "front";
       const m = k === 0 ? s.loadout.roof : k === 1 ? s.loadout.rear : front;
       const id = m === null ? null : m.id;
-      const num = slotNum(m);
+      const num = slotNum(m, k === 2 ? (s.grappleMode ?? null) : null);
       const gun = m !== null && m.id === "gatling";
       const heat = gun ? Math.round(Math.min(1, Math.max(0, m.heat)) * 50) : -1; // 2% steps
       const locked = gun && s.gunLocked && k === 0;
@@ -121,6 +129,7 @@ export class TouchSlotFeeder {
       ctx.padStyle = s.padStyle;
       ctx.inactive = inactive;
       ctx.gunLocked = s.gunLocked;
+      ctx.grappleMode = k === 2 ? (s.grappleMode ?? null) : null;
       ctx.flashOn = flashOn;
       sink.setSlot(mount, touchSlotView(slotView(mount, m, ctx), k === 0 ? frontChip(front) : null, mount, swapped));
     }
