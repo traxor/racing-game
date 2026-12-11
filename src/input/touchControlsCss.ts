@@ -53,15 +53,18 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-pedal.tc-pedal-drift { border-color: #ff9a1f; background: rgba(255, 154, 31, 0.16); }
 .tc-pedal.tc-pedal-drift .tc-pedal-fill { background: rgba(255, 154, 31, 0.55); }
 .tc-roof { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) + var(--tc-d) * 0.2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
-.tc-lookBack { --tc-size: var(--tc-s); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d) * 0.2 + var(--tc-i)); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) + var(--tc-i) * 0.3); }
-/* Pedals, Brake + steer: no DRIFT button; ROOF and BACK sit above the taller pedal, REAR stays beside it */
+/* FRONT (v23): above REAR; BACK moves to the left of REAR on the bottom row (Joystick and Pedals) */
+.tc-front { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d)); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-i)); }
+.tc-lookBack { --tc-size: var(--tc-s); --tc-x: calc(var(--tc-gap) * 3 + var(--tc-d) + var(--tc-i)); --tc-y: var(--tc-gap); }
+/* Pedals, Brake + steer: no DRIFT button; ROOF sits above the taller pedal, REAR stays beside it */
 .tc-pedals .tc-roof { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
-.tc-pedals .tc-lookBack { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h) + var(--tc-i) * 0.3); }
 /* Pedals, Separate button: DRIFT left of the pedal, REAR above DRIFT, ROOF above the pedal, BACK to the left of REAR.
    Width 3 gaps + 1.5 d + 0.5 i + s = ~64 vmin at size M (~76 at L): fits 667 x 375 beside the stick without shrinking DRIFT. */
 .tc-pd-button .tc-drift { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d)); --tc-y: var(--tc-gap); }
 .tc-pd-button .tc-rear { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d) * 1.5 - var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
 .tc-pd-button .tc-roof { --tc-x: calc(var(--tc-gap) + (var(--tc-d) - var(--tc-i)) / 2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
+/* FRONT: bottom row, left of DRIFT (width 3 gaps + 2 d + i = ~74 vmin at size M) */
+.tc-pd-button .tc-front { --tc-x: calc(var(--tc-gap) * 3 + var(--tc-d) * 2); --tc-y: var(--tc-gap); }
 .tc-pd-button .tc-lookBack { --tc-x: calc(var(--tc-gap) * 3 + var(--tc-d) * 1.5 + var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
 .tc-reset { --tc-size: var(--tc-s); right: auto; left: 50%; bottom: auto; top: 42%; width: auto; min-width: calc(var(--tc-s) * 2.4); height: calc(var(--tc-s) * 0.95);
   padding: 0 1.6em; border-radius: 999px; border: 3px solid #ff5a2b; background: rgba(120, 24, 8, 0.78); opacity: 1; transform: translateX(-50%);
@@ -90,10 +93,10 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-specPrev::before { content: "\\25C0"; font-size: calc(var(--tc-i) * 0.36); line-height: 1; }
 .tc-specNext .tc-label, .tc-specPrev .tc-label { font-size: 0.75em; }
 .tc-icon { width: 52%; height: 52%; background-size: contain; background-repeat: no-repeat; background-position: center; pointer-events: none; }
-.tc-roof .tc-icon, .tc-rear .tc-icon { width: 78%; height: 78%; }
+.tc-roof .tc-icon, .tc-rear .tc-icon, .tc-front .tc-icon { width: 78%; height: 78%; }
 .tc-drift .tc-icon, .tc-lookBack .tc-icon, .tc-reset .tc-icon, .tc-resetBtn .tc-icon, .tc-pause .tc-icon, .tc-scoreboard .tc-icon { display: none; }
 .tc-label { pointer-events: none; font-size: 1.1em; text-align: center; }
-.tc-roof .tc-label, .tc-rear .tc-label { font-size: 0.7em; max-width: 92%; white-space: nowrap; overflow: hidden; }
+.tc-roof .tc-label, .tc-rear .tc-label, .tc-front .tc-label { font-size: 0.7em; max-width: 92%; white-space: nowrap; overflow: hidden; }
 /* an item icon fills the button; the name is only shown as a pill for warnings (OVERHEAT) */
 .tc-has-icon .tc-label { display: none; }
 .tc-has-icon.tc-warn .tc-label { display: block; position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); padding: 0.1em 0.6em; border-radius: 1em; background: rgba(160, 24, 12, 0.95); border: 1px solid #fff; font-size: 0.75em; }

@@ -35,10 +35,11 @@ function neutralChecks(r: UnitRecorder): void {
       inp({ drift: true }),
       inp({ useItem: true }),
       inp({ useSecondary: true }),
+      inp({ useFront: true }),
       inp({ lookBack: true }),
       inp({ reset: true }),
     ].map((i) => isNeutral(i, RULE)),
-    [false, false, false, false, false, false, false, false, false],
+    [false, false, false, false, false, false, false, false, false, false],
   );
   const t = TUNING.race.idle;
   r.ok(

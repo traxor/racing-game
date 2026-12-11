@@ -112,9 +112,9 @@ function feederChecks(r: UnitRecorder): void {
   const f = new TouchSlotFeeder();
   f.update(sink, state(EMPTY), 0);
   r.eq(
-    "first update draws both buttons",
+    "first update draws the three buttons",
     sink.calls.map((c) => c.slot),
-    ["roof", "rear"],
+    ["roof", "rear", "front"],
   );
   r.ok(
     "empty buttons are dim, no flash",
@@ -127,10 +127,11 @@ function feederChecks(r: UnitRecorder): void {
   const lo: Loadout = { roof: mountItem("missile"), front: mountItem("ramplate"), rear: null };
   f.update(sink, state(lo), 100);
   r.eq(
-    "pickup updates the roof button only",
+    "pickup updates the roof button and the (hidden: passive item) front button",
     sink.calls.map((c) => c.slot),
-    ["roof"],
+    ["roof", "front"],
   );
+  r.ok("the FRONT button is hidden while the front item is passive", sink.calls[1]!.view.hidden === true);
   const v = sink.calls[0]!.view;
   r.ok(
     "pickup: icon, label, flash, chip, not dim",
@@ -197,7 +198,7 @@ function feederChecks(r: UnitRecorder): void {
   f.reset();
   sink.calls.length = 0;
   f.update(sink, state(lb), 1000);
-  r.eq("reset redraws both", sink.calls.length, 2);
+  r.eq("reset redraws all three", sink.calls.length, 3);
   // pure mapping
   const tv = touchSlotView(slotView("rear", null, ctx()), "X", "rear", false);
   r.ok(

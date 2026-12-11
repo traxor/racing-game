@@ -418,6 +418,7 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
       drift: 0,
       useItem: 0,
       useSecondary: 0,
+      useFront: 0,
       lookBack: 0,
       reset: 0,
     }));
@@ -429,6 +430,7 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
       drift: 1,
       useItem: 1,
       useSecondary: 1,
+      useFront: 0,
       lookBack: 1,
       reset: 0,
     }));
@@ -507,6 +509,7 @@ const cheatAttempts: ScenarioFn = async (env, c) => {
           drift: 0,
           useItem: 0,
           useSecondary: 0,
+          useFront: 0,
           lookBack: 0,
           reset: 0,
         })),
@@ -3054,6 +3057,7 @@ const forgedState: ScenarioFn = async (env, c) => {
       drift: 0,
       useItem: 0,
       useSecondary: 0,
+      useFront: 0,
       lookBack: 0,
       reset: 0,
     }));
@@ -3064,6 +3068,7 @@ const forgedState: ScenarioFn = async (env, c) => {
       drift: 0,
       useItem: 0,
       useSecondary: 0,
+      useFront: 0,
       lookBack: 0,
       reset: 0,
     }));

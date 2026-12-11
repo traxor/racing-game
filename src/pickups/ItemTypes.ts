@@ -29,7 +29,7 @@ import { pressTailgunner } from "../weapons/Tailgunner";
 
 /** Which way a press aims: "back" while Look back is held. */
 export type Aim = "front" | "back";
-export type ItemButton = "primary" | "secondary" | "none";
+export type ItemButton = "primary" | "secondary" | "front" | "none";
 
 export interface ItemDef {
   id: ItemId;
@@ -248,6 +248,7 @@ function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDe
 export interface ButtonEdges {
   primary: boolean;
   secondary: boolean;
+  front: boolean;
 }
 
 /**
@@ -259,7 +260,7 @@ export function routeItemInput(
   ctx: GameContext,
   car: Car,
   edges: ButtonEdges,
-  input: Pick<InputState, "useItem" | "useSecondary" | "lookBack">,
+  input: Pick<InputState, "useItem" | "useSecondary" | "useFront" | "lookBack">,
   dt: number,
 ): void {
   const aim: Aim = input.lookBack ? "back" : "front";
@@ -267,6 +268,7 @@ export function routeItemInput(
   const buttons: [ItemButton, boolean, boolean][] = [
     ["primary", input.useItem, edges.primary],
     ["secondary", input.useSecondary, edges.secondary],
+    ["front", input.useFront, edges.front],
   ];
   for (const [button, down, was] of buttons) {
     for (const slot of MOUNT_SLOTS) {
@@ -289,6 +291,7 @@ export function routeItemInput(
   }
   edges.primary = input.useItem;
   edges.secondary = input.useSecondary;
+  edges.front = input.useFront;
 }
 
 /** Per racing tick: cooldowns, lifetimes (an item whose ttl runs out falls off) and each item's `tick` hook. */

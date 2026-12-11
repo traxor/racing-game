@@ -804,7 +804,7 @@ function boostChecks(r: UnitRecorder): void {
     spec: { boostFadeTime: fade },
   } as unknown as Car;
   const ctx = fakeCtx([car], []);
-  const edges = { primary: false, secondary: false };
+  const edges = { primary: false, secondary: false, front: false };
   const M = TUNING.weapons.items.boost;
   r.eq(
     "boost meta: rear, Secondary, 3 s a pickup, 4.5 s cap",
@@ -848,7 +848,7 @@ function routingChecks(r: UnitRecorder): void {
   const spawned: unknown[] = [];
   const car = fakeCar(emptyLoadout());
   const ctx = fakeCtx([car], spawned);
-  const edges = { primary: false, secondary: false };
+  const edges = { primary: false, secondary: false, front: false };
   // an item that records its aim and hold/release calls (the missile's hooks, replaced for the check)
   const log: string[] = [];
   const d = ITEMS.missile;
@@ -894,10 +894,51 @@ function routingChecks(r: UnitRecorder): void {
   } finally {
     Object.assign(d, orig);
   }
+  frontRoutingChecks(r, input);
+}
+
+/** A front item driven by the Front fire button (v23, the Grapple's slot): only that button presses / holds / releases it.
+ *  The ram plate's def is borrowed for the check (no real item uses the button yet). */
+function frontRoutingChecks(r: UnitRecorder, input: (o: Partial<InputState>) => InputState): void {
+  const car = fakeCar(emptyLoadout());
+  const ctx = fakeCtx([car], []);
+  const edges = { primary: false, secondary: false, front: false };
+  const log: string[] = [];
+  const d = ITEMS.ramplate;
+  const orig = { ...d };
+  try {
+    d.button = "front";
+    d.onPress = (_c, _o, _i, aim) => (log.push(`press:${aim}`), false);
+    d.onHold = () => void log.push("hold");
+    d.onRelease = () => void log.push("release");
+    addItem(car.loadout, "ramplate");
+    const step = (o: Partial<InputState>): void => routeItemInput(ctx, car, edges, input(o), 1 / 60);
+    step({ useItem: true });
+    step({});
+    step({ useSecondary: true });
+    step({});
+    r.eq("Primary and Secondary do not drive a front item", log, []);
+    step({ useFront: true });
+    r.eq("Front fire presses it on the rising edge", log, ["press:front"]);
+    step({ useFront: true });
+    r.eq("held: onHold", log.slice(-1), ["hold"]);
+    step({});
+    r.eq("released: onRelease", log.slice(-1), ["release"]);
+    log.length = 0;
+    step({ useFront: true, lookBack: true });
+    r.eq("Look back aims a front press backward", log, ["press:back"]);
+    step({});
+    d.button = "primary";
+    log.length = 0;
+    step({ useFront: true });
+    r.eq("an item on another button ignores Front fire", log, []);
+  } finally {
+    Object.assign(d, orig);
+  }
 }
 
 function protocolV5Checks(r: UnitRecorder): void {
-  r.eq("protocol version", PROTOCOL_VERSION, 9);
+  r.eq("protocol version", PROTOCOL_VERSION, 10);
   const l = emptyLoadout();
   r.eq("encode: empty", encodeLoadout(l), [null, 0, null, 0, null, 0]);
   addItem(l, "missile");

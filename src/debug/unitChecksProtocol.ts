@@ -269,14 +269,14 @@ function clientMessageSuite(r: UnitRecorder): void {
   r.eq("input: one entry, flags default to 0", pm({ type: "input", inputs: [entry] }), {
     type: "input",
     inputs: [
-      { tick: 10, steer: 0.5, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 },
+      { tick: 10, steer: 0.5, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, useFront: 0, lookBack: 0, reset: 0 },
     ],
   });
   r.eq("input: empty list is valid", pm({ type: "input", inputs: [] }), { type: "input", inputs: [] });
   r.eq(
     "input: values are clamped (steer -1..1, throttle/brake 0..1)",
     (pm({ type: "input", inputs: [{ tick: 1, steer: -9, throttle: 5, brake: -2 }] }) as { inputs: unknown[] }).inputs,
-    [{ tick: 1, steer: -1, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, lookBack: 0, reset: 0 }],
+    [{ tick: 1, steer: -1, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, useFront: 0, lookBack: 0, reset: 0 }],
   );
   r.eq(
     "input: flags accept booleans and numbers",
@@ -295,6 +295,15 @@ function clientMessageSuite(r: UnitRecorder): void {
       }
     ).inputs.map((i) => [i.useItem, i.useSecondary, i.lookBack]),
     [[0, 1, 1]],
+  );
+  r.eq(
+    "input: the useFront flag is carried (and defaults to 0 when absent)",
+    (
+      pm({ type: "input", inputs: [{ ...entry, useFront: true }, entry] }) as {
+        inputs: Array<Record<string, number>>;
+      }
+    ).inputs.map((i) => i.useFront),
+    [1, 0],
   );
   r.eq(
     "input: false / 0 flags",
@@ -377,6 +386,7 @@ function clientMessageSuite(r: UnitRecorder): void {
     ["drift string", { ...entry, drift: "1" }],
     ["useItem null", { ...entry, useItem: null }],
     ["useSecondary string", { ...entry, useSecondary: "1" }],
+    ["useFront string", { ...entry, useFront: "1" }],
     ["lookBack object", { ...entry, lookBack: {} }],
     ["reset object", { ...entry, reset: {} }],
   ];

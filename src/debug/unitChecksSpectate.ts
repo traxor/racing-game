@@ -116,8 +116,8 @@ function bindingChecks(r: UnitRecorder): void {
   // the overlap with the fire / steer keys is deliberate: they only act while spectating (input is neutral then)
   r.ok("E is the primary fire key too (deliberate)", KEY_BINDINGS.primary.includes("KeyE"));
   r.ok(
-    "LB is a secondary fire button too (deliberate)",
-    PAD_BINDINGS.secondary.some((i) => "button" in i && i.button === 4),
+    "LB is the Front fire button too (deliberate)",
+    PAD_BINDINGS.front.some((i) => "button" in i && i.button === 4),
   );
   r.eq("keycap prompt", uiActionPrompt("spectateNext", "kbm", "xbox"), {
     kind: "key",

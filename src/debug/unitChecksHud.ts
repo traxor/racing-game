@@ -18,6 +18,19 @@ function bindingChecks(r: UnitRecorder): void {
     r.ok(`${a} has a key binding`, KEY_BINDINGS[a].length >= 1);
     r.ok(`${a} has a pad binding`, PAD_BINDINGS[a].length >= 1);
   }
+  r.eq(
+    "Front fire: F and pad LB; Primary keeps E / Ctrl and X, Secondary keeps Q and B",
+    [KEY_BINDINGS.front, PAD_BINDINGS.front, KEY_BINDINGS.primary, KEY_BINDINGS.secondary, PAD_BINDINGS.secondary],
+    [["KeyF"], [{ button: 4 }], ["KeyE", "ControlLeft", "ControlRight"], ["KeyQ"], [{ button: 1 }]],
+  );
+  r.ok(
+    "no key or pad button drives two driving actions",
+    (() => {
+      const k = ACTIONS.flatMap((a) => KEY_BINDINGS[a]);
+      const p = ACTIONS.flatMap((a) => PAD_BINDINGS[a].filter((i) => "button" in i).map((i) => (i as { button: number }).button));
+      return new Set(k).size === k.length && new Set(p).size === p.length;
+    })(),
+  );
   const labels: Record<string, string> = {
     KeyW: "W",
     KeyE: "E",

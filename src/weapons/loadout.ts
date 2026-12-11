@@ -32,7 +32,7 @@ export interface Loadout {
 /** Item meta read from TUNING.weapons.items. */
 export interface ItemMeta {
   slot: MountSlot;
-  button: "primary" | "secondary" | "none";
+  button: "primary" | "secondary" | "front" | "none";
   charges: number;
   maxCharges: number;
   /** Bumper shields: hit points, the sector they cover (degrees, centred on the mount: front 0, rear 180) and life. */

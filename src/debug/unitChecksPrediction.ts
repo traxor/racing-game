@@ -414,11 +414,11 @@ function worldChecks(r: UnitRecorder): void {
 }
 
 function protocolChecks(r: UnitRecorder): void {
-  r.eq("protocol version is 9", PROTOCOL_VERSION, 9);
-  const input: InputState = { steer: -0.5, throttle: 1, brake: 0.25, drift: true, useItem: false, useSecondary: true, lookBack: false, reset: true };
+  r.eq("protocol version is 10", PROTOCOL_VERSION, 10);
+  const input: InputState = { steer: -0.5, throttle: 1, brake: 0.25, drift: true, useItem: false, useSecondary: true, useFront: true, lookBack: false, reset: true };
   const back = decodeApplied(encodeApplied(input));
   r.eq("an applied input survives the compact form (to 1/100)", JSON.stringify(back, Object.keys(back).sort()), JSON.stringify(input, Object.keys(input).sort()));
-  r.eq("compact form: steer, throttle, brake in hundredths and the bits", encodeApplied(input), [-50, 100, 25, 1 | 8 | 16]);
+  r.eq("compact form: steer, throttle, brake in hundredths and the bits", encodeApplied(input), [-50, 100, 25, 1 | 8 | 16 | 32]);
   r.eq("neutral encodes to zeros", encodeApplied(NEUTRAL_INPUT), [0, 0, 0, 0]);
   const rounded = roundDeep({ a: 1.23456789, b: [0.1234567891, { c: 2 }], d: "x", e: null, f: true }, 6);
   r.eq("roundDeep rounds every number to 6 decimals", rounded, { a: 1.234568, b: [0.123457, { c: 2 }], d: "x", e: null, f: true });
@@ -579,8 +579,8 @@ function nearChecks(r: UnitRecorder): void {
   r.eq("count 0: nobody", selectNear([cand(1, 5)], [], { ...cfg, count: 0 }), []);
   r.eq("count 1 on a phone", selectNear([cand(1, 20), cand(2, 10)], [], { ...cfg, count: 1 }), [2]);
 
-  const inp = nearInput([-50, 100, 25, 1 | 4 | 8 | 16], { ...NEUTRAL_INPUT });
-  r.eq("the repeated input: steer / pedals decoded, buttons kept, reset dropped", [inp.steer, inp.throttle, inp.brake, inp.drift, inp.useItem, inp.useSecondary, inp.reset], [-0.5, 1, 0.25, true, true, true, false]);
+  const inp = nearInput([-50, 100, 25, 1 | 4 | 8 | 16 | 32], { ...NEUTRAL_INPUT });
+  r.eq("the repeated input: steer / pedals decoded, buttons kept, reset dropped", [inp.steer, inp.throttle, inp.brake, inp.drift, inp.useItem, inp.useSecondary, inp.useFront, inp.reset], [-0.5, 1, 0.25, true, true, true, true, false]);
   r.eq("no applied input: neutral", JSON.stringify(nearInput(undefined, { ...NEUTRAL_INPUT, throttle: 1 })), JSON.stringify(NEUTRAL_INPUT));
   r.ok("a respawn is a jump", jumped({ p: [0, 0, 0] }, { p: [100, 0, 0] }, 12));
   r.ok("driving is not", !jumped({ p: [0, 0, 0] }, { p: [1, 0, 0] }, 12));
