@@ -563,15 +563,20 @@ export const TUNING = {
     lockRange: 150, // [spec]
     lockConeDeg: 35, // [spec] half-angle in front of the owner
     hitRadius: 2.2, // proximity fuse
-    explosionImpulse: 13500, // N*s on a direct hit: away (mostly sideways) + upward; was 9000 / 0.55 before weapons v7
-    spin: 1600, // N*m*s angular impulse about up on a direct hit: the nose swings INTO the blast side, tail out (x0.25..1 by hit angle)
-    explosionRadius: 8,
+    explosionImpulse: 16500, // N*s on a direct hit: away (mostly sideways) + upward; v22 (was 13500 / 0.4; 9000 / 0.55 before weapons v7)
+    spin: 2000, // N*m*s angular impulse about up on a direct hit: the nose swings INTO the blast side, tail out (x0.25..1 by hit angle)
+    explosionRadius: 10,
     spawnAhead: 2.8,
     spawnUp: 0.5,
     flyHeight: 0.8, // cruise altitude above the ground
     leadFactor: 1, // aim-ahead multiplier on the target's velocity * time-to-impact
-    splashFactor: 0.5, // impulse of the falloff splash on non-struck cars, relative to explosionImpulse
-    upFraction: 0.4, // share of the direct-hit impulse directed upward (rest is horizontal, away)
+    splashFactor: 0.65, // impulse of the falloff splash on non-struck cars, relative to explosionImpulse
+    // v22: HP of the falloff splash on non-struck cars, relative to the direct hit's hp (x the same 1 - d / radius falloff)
+    splashHp: 0.4,
+    upFraction: 0.48, // share of the direct-hit impulse directed upward (rest is horizontal, away)
+    // v22: angular impulse (N*m*s) that rolls the struck car away from the blast about its own forward axis on a side hit
+    // and pitches it about its right axis on an end hit (Car.onHit, blastRollShare). Scales with the body's inertia.
+    roll: 1500,
   },
 
   // Item meta for the weapons framework (src/weapons/loadout.ts, src/pickups/ItemTypes.ts). One entry per ItemId.
@@ -653,8 +658,8 @@ export const TUNING = {
       damageShare: 0.7,
       // x the moved share: crash damage per m/s was cut (damage.impactScale 4 -> 2.2, threshold 5 -> 7), the ram is a weapon
       // and keeps about its old punch (at a 14 m/s crash: 0.7 x 15.4 x 2.3 = 25 HP, was 25). Ram damage skips the crash limits.
-      damageMul: 2.3,
-      impulse: 3500,
+      damageMul: 3.0, // v22 (was 2.3)
+      impulse: 6000, // v22 (was 3500)
       upFraction: 0.1, // share of the shove directed upward
     },
     // Dart rockets: unguided, along the nose (backward with Look back), small blast, proximity fuse.
@@ -663,11 +668,12 @@ export const TUNING = {
       lifetime: 2, // s
       armTime: 0.04, // s before it can hit scenery / terrain
       fuseRadius: 1.4, // m: a car centre this close to the flight path is hit
-      hp: 15, // damage of a hit
+      hp: 18, // damage of a hit (v22: was 15)
       partGain: 1.1, // part damage gain (the Seeker's is damage.parts.missileGain)
-      impulse: 4500, // N*s on a direct hit (a third of the Seeker's), mostly horizontal
+      impulse: 5500, // N*s on a direct hit (a third of the Seeker's), mostly horizontal
       upFraction: 0.2,
       spin: 450,
+      roll: 250, // v22: a wobble
       splashRadius: 3,
       splashFactor: 0.3,
       spawnAhead: 2.6,
@@ -683,13 +689,15 @@ export const TUNING = {
       lifetime: 4,
       armTime: 0.15,
       hitRadius: 2.2,
-      hp: 30,
+      hp: 38, // v22 (was 30)
       partGain: 1.4,
-      impulse: 11000,
-      upFraction: 0.38,
+      impulse: 13500, // v22 (was 11000 / 0.38)
+      upFraction: 0.45,
       spin: 1300,
+      roll: 1200,
       explosionRadius: 8,
       splashFactor: 0.5,
+      splashHp: 0.4,
       fxScale: 0.85,
     },
     // Hornet swarm: `count` micro-missiles released one every `intervalS` in a fan, weak homing over up to `maxTargets` cars.
@@ -705,7 +713,7 @@ export const TUNING = {
       lifetime: 3.5,
       armTime: 0.12,
       hitRadius: 1.7,
-      hp: 7,
+      hp: 8, // v22 (was 7)
       partGain: 0.9,
       impulse: 1100, // a shove, little knock-up
       upFraction: 0.1,
@@ -725,7 +733,7 @@ export const TUNING = {
       coneDeg: 25, // half-angle of the auto-aim cone around the nose (or tail)
       slewRate: 5, // rad/s: how fast the turret turns toward its aim
       spreadDeg: 0.4, // half-angle of the random cone of one round
-      hp: 0.9, // damage of a hit (before shields and armour)
+      hp: 1.1, // damage of a hit (before shields and armour; v22: was 0.9)
       partGain: 1.2, // part damage gain (crashes: 1.6)
       impulse: 45, // N*s on the struck car, along the ray (a nudge, no knock-up)
       heatPerRound: 1 / 60, // 60 rounds (3 s of fire) from cold to the limit
@@ -772,7 +780,7 @@ export const TUNING = {
       maxCars: 3, // the strip is used up once this many different cars have crossed it
       retireDelayS: 1, // s after the last car's first contact that the strip stays (the rest of that car's wheels cross)
       wheelDamage: 45, // part damage (0..100) added to the wheel that rolled over it
-      hpPerWheel: 3, // HP cost of one puncture (before armour)
+      hpPerWheel: 6, // HP cost of one puncture (before armour; v22: was 3)
       dropBackM: 2.2,
     },
     // Barrier: a procedural crash-barrier block, a dynamic Havok body (CollisionGroup.PROP).
@@ -799,14 +807,16 @@ export const TUNING = {
       heightM: 3, // m: a car further above or below is on another level
       ttl: 30, // s
       dropBackM: 1.6,
-      hp: 25, // damage of the direct hit
+      hp: 40, // damage of the direct hit (v22: was 25)
       partGain: 1.3,
-      impulse: 10000, // N*s on the triggering car (the Seeker's is 13500)
-      upFraction: 0.45,
+      impulse: 14000, // N*s on the triggering car (v22: was 10000 / 0.45; the Seeker's is 16500)
+      upFraction: 0.6, // mines throw up: the flip weapon
       spin: 1500,
+      roll: 2200, // v22: biased to pitch (Car.onHit: the mine hits from below, see blastRollShare)
       blastRadius: 6, // m of the splash on the other cars
       splashFactor: 0.45,
-      fxScale: 0.7,
+      splashHp: 0.5,
+      fxScale: 0.85, // v22 (was 0.7)
       blinkSlowS: 0.9, // s per blink while arming ... (presentation)
       blinkFastS: 0.25, // ... and once armed
     },
@@ -1446,28 +1456,35 @@ export const TUNING = {
       softFloorHp: 15,
       softEngineMax: 85,
     },
-    missileDamage: 35, // [spec] per direct hit / blast
+    missileDamage: 45, // [spec] per direct hit / blast (v22: was 35)
     // Tumble after a missile hit is not a second crash: until the car has sat settled (4 wheels grounded and upright)
     // for settleSeconds, or maxSeconds have passed, impact damage and its part damage are x crashFactor.
     knock: {
-      crashFactor: 0.05, // [spec] (was 0.1: the stronger blasts throw cars higher; their landing is not a second crash)
+      // v22: 0.35 (was 0.05): a car thrown into scenery or onto its roof gets hurt, and that crash damage is credited to the
+      // hitter (CarHealth knock source). The crash limits (crash.maxHp per window, softFloorHp) still apply.
+      crashFactor: 0.35,
+      roofHp: 12, // v22: flat HP once per knock when the knocked car touches the ground upside down / on its side (credited to the hitter)
+      roofUpY: 0.3, // body up.y below this at the touchdown counts as a roof / side landing
       settleSeconds: 0.5, // [spec]
       maxSeconds: 3, // [spec]
       // Knock slide (weapons v7): a blast hit drops the tyres' lateral grip to gripMul, recovering linearly over gripRecoverS
       // (counted while the car is on the ground), so the push carries the car across the road instead of the tyres killing
       // it in a few ticks. Rocket hits (darts, hornet) get the weaker, shorter one.
-      gripMul: 0.3,
+      gripMul: 0.25, // v22 (was 0.3)
       gripRecoverS: 0.7,
       rocketGripMul: 0.55,
       rocketRecoverS: 0.35,
     },
-    wreckSeconds: 2.5, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot)
+    wreckSeconds: 2.0, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot; v22: was 2.5)
+    // v22: a wrecking car explodes (weapons/blast.ts detonate with the wreck as owner): a shove + splash HP on the cars
+    // around it, credited to whoever got the KO. Chain reactions in packs.
+    wreckBlast: { impulse: 7000, upFraction: 0.5, radius: 7, splashFactor: 1, hp: 12, roll: 600, fxScale: 0.8 },
     // Per-part damage (src/vehicle/Damage.ts). Parts are 0..100 each, order fl, fr, rl, rr, front, rear, engine.
     // A hit still costs the HP pool as above; the same hp is spread over the parts it struck:
     // part += hp * weight * gain. Engine at 100 wrecks the car like health 0.
     parts: {
       hitGain: 1.6, // [spec] crashes: part damage per HP of the hit (x the hit-table weight)
-      missileGain: 1.4, // [spec] direct missile hits
+      missileGain: 1.6, // [spec] direct missile hits (v22: was 1.4)
       waterEnginePerSecond: 70, // [spec] engine damage/s while deeper than water.damageDepth
       belowNormalY: 0.7, // a contact whose normal is this vertical (car frame) is a hit from below: the 4 wheels
       // Weights per 45 degrees in the car frame (0 = struck at the front, 90 = right, 180 = rear, 270 = left),

@@ -20,6 +20,16 @@ export interface BlastSpec {
   upFraction: number;
   /** Angular impulse (N*m*s) about world up on the struck car: the nose swings into the blast side (tail out). 0 / undefined = none. */
   spin?: number;
+  /**
+   * Angular impulse (N*m*s) on the struck car about its own forward axis (side hit: rolls it away from the blast) or right
+   * axis (end hit: pitches it), split by Car.onHit with blastRollShare (v22). 0 / undefined = none.
+   */
+  roll?: number;
+  /**
+   * HP of the splash on the non-struck cars in the radius, as a fraction of the direct hit's hp, x the impulse falloff
+   * (1 - d / radius). Credited to `source` like the direct hit; shields intercept by sector (v22). 0 / undefined = none.
+   */
+  splashHp?: number;
   /** Damage of a direct hit; undefined = the Seeker's (Car.onHit default). */
   hit?: { hp: number; partGain: number; kind: HitKind };
   /** Explosion size relative to the Seeker's. */

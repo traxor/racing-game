@@ -1,0 +1,46 @@
+// Pack race wreck / flip count (docs/PLAN-v22-weapons-punch.md): 8 AI bots, 3 laps, items on.
+//   node scripts/run-ts.mjs scripts/probes/aiPackWrecks.ts <map> [seed] [laps]
+// Prints one line: wrecks, flips (a car's up.y below 0.3 after a hit), weapon hits, race time.
+import "../../src/babylonSideEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { HEADLESS_GRAPHICS } from "../../src/app/GraphicsConfig";
+import { getMap } from "../../src/maps";
+import { RaceSession } from "../../src/race/RaceSession";
+import { packSpecs } from "../../src/debug/aiScenarios";
+
+export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; args: string[] }): Promise<void> {
+  const [map = "pinewood-ridge", seed = "4242", lapsArg = "3"] = args;
+  const s = await RaceSession.create({
+    engine: new NullEngine(),
+    map: getMap(map)!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary,
+    racers: packSpecs(),
+    gridSeed: Number(seed),
+  });
+  const d = s.debug;
+  d.reset({ laps: Number(lapsArg) });
+  const N = s.racers.length;
+  const prevW = new Array<boolean>(N).fill(false);
+  const flipped = new Array<boolean>(N).fill(false);
+  let wrecks = 0;
+  let flips = 0;
+  let snap = d.snapshot();
+  while (snap.phase !== "finished" && snap.raceTime < 420 && !snap.racers.every((r) => r.finished)) {
+    snap = d.advance(0.05);
+    snap.racers.forEach((r, i) => {
+      if (r.wrecked && !prevW[i]) wrecks++;
+      prevW[i] = r.wrecked;
+      const down = !r.wrecked && r.upY < 0.3;
+      if (down && !flipped[i]) flips++;
+      flipped[i] = down;
+    });
+  }
+  const hits = snap.racers.reduce((a, r) => a + r.hitCount, 0);
+  const finished = snap.racers.filter((r) => r.finished).length;
+  console.log(
+    `${map} seed ${seed}: wrecks ${wrecks}, flips ${flips}, hits ${hits}, finished ${finished}/${N}, time ${snap.raceTime.toFixed(0)} s`,
+  );
+  s.dispose();
+}
