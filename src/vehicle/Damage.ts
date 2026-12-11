@@ -258,6 +258,23 @@ export function handlingMods(parts: readonly number[], out: DamageMods = neutral
   return out;
 }
 
+/**
+ * The roof landing of a knocked car (pure). `air` = the knock has had the car airborne so far; `done` = already paid.
+ * Returns the new `air` and whether this tick pays: it touches down (`touching`, not `airborne`) after being in the
+ * air with the body up vector below `roofUpY` (on its roof or side).
+ */
+export function roofLanding(
+  air: boolean,
+  done: boolean,
+  upY: number,
+  airborne: boolean,
+  touching: boolean,
+  roofUpY: number,
+): { air: boolean; hit: boolean } {
+  if (airborne) return { air: true, hit: false };
+  return { air, hit: air && !done && touching && upY < roofUpY };
+}
+
 /** Per-class health numbers (CarSpec.damage). */
 export interface HealthSpec {
   maxHealth: number;
@@ -325,6 +342,12 @@ export class CarHealth implements RampGraceState {
   knockLeft = 0;
   /** Seconds the car has sat settled (4 wheels grounded, upright) during that grace. */
   knockCalm = 0;
+  /** The car (index, -1 = none) and weapon whose blast started the running knock: crashes and the roof landing inside it are credited to them. */
+  knockSource = -1;
+  knockItem: ItemId | undefined = undefined;
+  /** This knock has had the car airborne (the roof landing needs a touchdown), and the roof landing was paid. */
+  knockAir = false;
+  roofDone = false;
   /** Knock slide: seconds of grip recovery left (only counts down while the wheels touch the ground), its full length and the lateral grip multiplier it starts at. */
   slideLeft = 0;
   slideTotal = 0;
@@ -368,6 +391,10 @@ export class CarHealth implements RampGraceState {
       skipImpact: this.skipImpact,
       knockLeft: this.knockLeft,
       knockCalm: this.knockCalm,
+      knockSource: this.knockSource,
+      knockItem: this.knockItem,
+      knockAir: this.knockAir,
+      roofDone: this.roofDone,
       slideLeft: this.slideLeft,
       slideTotal: this.slideTotal,
       slideMin: this.slideMin,
@@ -387,6 +414,10 @@ export class CarHealth implements RampGraceState {
     this.skipImpact = s.skipImpact;
     this.knockLeft = s.knockLeft ?? 0;
     this.knockCalm = s.knockCalm ?? 0;
+    this.knockSource = s.knockSource ?? -1;
+    this.knockItem = s.knockItem;
+    this.knockAir = s.knockAir ?? false;
+    this.roofDone = s.roofDone ?? false;
     this.slideLeft = s.slideLeft ?? 0;
     this.slideTotal = s.slideTotal ?? 0;
     this.slideMin = s.slideMin ?? 1;
@@ -405,6 +436,7 @@ export class CarHealth implements RampGraceState {
     this.skipImpact = 0;
     this.knockLeft = 0;
     this.knockCalm = 0;
+    this.clearKnockCredit();
     this.slideLeft = 0;
     this.crashHp = 0;
     this.crashTicks = 0;
@@ -574,15 +606,55 @@ export class CarHealth implements RampGraceState {
       kind: "crash",
       partGain: TUNING.damage.parts.hitGain,
       below: from.below,
+      source: this.knockLeft > 0 ? this.knockSource : -1, // thrown into the scenery: the hitter's damage
+      item: this.knockLeft > 0 ? this.knockItem : undefined,
     });
     if (dv < C.hardDv && this.parts[PART_ENGINE]! > C.softEngineMax)
       this.parts[PART_ENGINE] = Math.max(engineBefore, C.softEngineMax);
   }
 
-  /** A missile hit starts the crash-damage grace (see TUNING.damage.knock). */
-  startKnock(): void {
+  /**
+   * A missile hit starts the crash-damage grace (see TUNING.damage.knock). `source` / `item` = who and what threw the car:
+   * crash damage and the roof landing inside the knock are credited to them (a hit during a knock moves the credit).
+   */
+  startKnock(source = -1, item?: ItemId): void {
+    if (this.knockLeft <= 0) {
+      this.knockAir = false;
+      this.roofDone = false;
+    }
     this.knockLeft = TUNING.damage.knock.maxSeconds;
     this.knockCalm = 0;
+    this.knockSource = source;
+    this.knockItem = item;
+  }
+
+  private clearKnockCredit(): void {
+    this.knockSource = -1;
+    this.knockItem = undefined;
+    this.knockAir = false;
+    this.roofDone = false;
+  }
+
+  /**
+   * Per tick after impact(), before knockTick(): the roof landing. A knocked car that has been in the air and touches
+   * down on its roof or side (roofLanding) takes TUNING.damage.knock.roofHp once, credited to the hitter. Not subject to
+   * crashFactor or the crash budget; it comes from below, so shields do not apply.
+   */
+  roofTick(upY: number, airborne: boolean, touching: boolean): void {
+    if (this.knockLeft <= 0) return;
+    const r = roofLanding(this.knockAir, this.roofDone, upY, airborne, touching, TUNING.damage.knock.roofUpY);
+    this.knockAir = r.air;
+    if (!r.hit) return;
+    this.roofDone = true;
+    this.applyHit({
+      hp: TUNING.damage.knock.roofHp,
+      fromAngleDeg: 0,
+      kind: "crash",
+      partGain: TUNING.damage.parts.hitGain * 0.25,
+      below: true,
+      source: this.knockSource,
+      item: this.knockItem,
+    });
   }
 
   /**
@@ -615,6 +687,7 @@ export class CarHealth implements RampGraceState {
     if (this.knockLeft <= 0 || this.knockCalm >= TUNING.damage.knock.settleSeconds) {
       this.knockLeft = 0;
       this.knockCalm = 0;
+      this.clearKnockCredit();
     }
   }
 

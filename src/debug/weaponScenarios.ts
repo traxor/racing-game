@@ -122,6 +122,8 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:noGrowth",
   "weapons:attribSeeker",
   "weapons:attribDartDummy",
+  "weapons:splashDamage",
+  "weapons:splashShield",
   "weapons:attribGatling",
   "weapons:attribMine",
   "weapons:attribSpikes",
@@ -1329,6 +1331,53 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       r.range("victim taken = victim lost", L.stats(1).taken, e.lost - 1e-6, e.lost + 1e-6);
       r.equal("one credited hit", L.stats(0).hits, 1);
       r.equal("byWeapon.missile = dealt", Math.abs((L.stats(0).byWeapon.missile ?? 0) - L.stats(0).dealt) < 1e-9, true);
+    });
+  });
+
+  // v22 splash: a Seeker into car 1 also hurts car 2 parked beside it (about 5 m off), credited to the shooter under the Seeker.
+  await run("weapons:splashDamage", async (r) => {
+    await withScene(ctx, 3, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 0, 0);
+      place(1, 60, -2);
+      place(2, 61, 3); // about 5 m from the blast at the struck car's tail
+      d.advance(0.5);
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      r.equal("the struck car was hit", hits(d, 1), 1);
+      r.equal("the neighbour takes no direct hit", hits(d, 2), 0);
+      const on2 = evs.filter((e) => e.target === 2);
+      r.equal("one splash event on the neighbour", on2.length, 1);
+      const e = on2[0];
+      if (!e) return;
+      r.equal("credited to the shooter", e.source, 0);
+      r.equal("item is the Seeker", e.item, "missile");
+      r.range("splash HP below the direct hit's share", e.lost, 0.5, TUNING.damage.missileDamage * TUNING.missile.splashHp);
+      r.range("the neighbour's health dropped by it", MAXHP - hp(d, 2), e.lost - 1e-6, e.lost + 1e-6);
+      const st = session.damage.stats(0);
+      r.ok("ledger credits the splash", st.dealt >= lostOf(evs.filter((x) => x.target === 1)) + e.lost - 1e-6);
+      r.equal("ledger byWeapon.missile counts both cars", Math.abs((st.byWeapon.missile ?? 0) - st.dealt) < 1e-9, true);
+    });
+  });
+
+  // v22 splash vs a rear guard: the blast comes from behind the neighbour, the guard takes the splash.
+  await run("weapons:splashShield", async (r) => {
+    await withScene(ctx, 3, ({ d, place, session }) => {
+      const evs = watchDamage(session);
+      place(0, 0, 0);
+      place(1, 60, 0);
+      place(2, 64, 3); // behind the neighbour's tail axis: the blast comes from its rear sector (~7 m away)
+      d.advance(0.5);
+      d.giveItemTo(2, "rearguard");
+      d.giveItemTo(0, "missile");
+      press(d, 0);
+      d.advance(TUNING.missile.lifetime);
+      r.equal("the struck car was hit", hits(d, 1), 1);
+      const on2 = evs.filter((e) => e.target === 2);
+      r.ok("the guard blocked the splash", on2.length === 1 && on2[0]!.absorbed > 0 && on2[0]!.lost < 1e-6);
+      r.equal("the neighbour lost no HP", hp(d, 2), MAXHP);
+      r.ok("the guard lost HP", (d.snapshot().racers[2]!.loadout.rear?.hp ?? 999) < D.items.rearguard.shield.hp);
     });
   });
 

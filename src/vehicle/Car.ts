@@ -706,6 +706,8 @@ export class Car {
     this.scrapeLeft = this.contactImpulse > 0 ? SCRAPE_HOLD_S : Math.max(0, this.scrapeLeft - dt);
     hp.impact(dv, this.hitFromFn, this.ramFn, veh.wheelsGrounded === 0 || veh.wheelsOffRoad > 0);
     hp.rampTick(veh.wheelsGrounded, veh.wheelsOnRamp > 0, dt);
+    const touching = veh.wheelsGrounded > 0 || this.contactImpulse > 0;
+    hp.roofTick(this.up.y, !touching, touching); // v22: a knocked car landing on its roof / side
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.slideTick(this.vehicle.wheelsGrounded >= 2, dt);
     if (this.env?.ice) this.stepIce(dt);
@@ -1213,7 +1215,7 @@ export class Car {
     const K = TUNING.damage.knock;
     if (h.kind === "missile") {
       this.ignoreImpact(2);
-      this.hp.startKnock();
+      this.hp.startKnock(h.source, h.item);
       this.hp.startSlide(K.gripMul, K.gripRecoverS);
     } else if (h.kind === "rocket") {
       this.ignoreImpact(2); // the nudge is not a crash

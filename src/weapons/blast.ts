@@ -5,7 +5,9 @@ import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResu
 import { CollisionGroup } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
+import { hitAngle } from "../vehicle/Damage";
 import type { HitKind } from "../vehicle/Damage";
+import { TUNING } from "../config/tuning";
 import type { ItemId } from "../types";
 import type { IceBlastKind } from "../race/IceHoles";
 
@@ -43,6 +45,15 @@ export interface BlastSpec {
   /** Car index credited with the hole; default the `owner` argument of detonate() (the mine passes its dropper). */
   iceOwner?: number;
 }
+
+/** HP a car at distance `d` from the blast centre takes as splash (v22): the direct hit's `directHp` x `frac` (BlastSpec.splashHp) x the linear falloff. 0 outside the radius. */
+export function splashHpAt(directHp: number, frac: number, d: number, radius: number): number {
+  if (frac <= 0 || radius <= 0 || d >= radius) return 0;
+  return directHp * frac * (1 - Math.max(0, d) / radius);
+}
+
+/** Splash smaller than this is not worth a damage event. */
+const SPLASH_MIN_HP = 0.5;
 
 // scratch of carOnSegment / segmentHitsWorld / detonate (none of them re-enters)
 const AB = new Vector3();
@@ -121,6 +132,24 @@ export function detonate(
         const f = (1 - d / B.radius) * B.splashFactor;
         car.body.applyImpulse(IMPULSE.copyFrom(dirI).scaleInPlace(B.impulse * f), car.position);
         car.ignoreImpact(2); // the shove is not a crash
+        const hp = splashHpAt(B.hit?.hp ?? TUNING.damage.missileDamage, B.splashHp ?? 0, d, B.radius);
+        if (hp >= SPLASH_MIN_HP && !car.hp.wrecked) {
+          // splash damage: no impulse here (the shove above), a "rocket" hit starts no knock; shields intercept by sector
+          const rel = IMPULSE.copyFrom(at).subtractInPlace(car.position);
+          car.applyHit({
+            hp,
+            fromAngleDeg: hitAngle(
+              Vector3.Dot(rel, car.right),
+              Vector3.Dot(rel, car.forward),
+              car.spec.width / 2,
+              car.spec.length / 2,
+            ),
+            kind: "rocket",
+            partGain: B.hit?.partGain ?? TUNING.damage.parts.missileGain,
+            source: B.source ?? ctx.cars.indexOf(owner),
+            item: B.item,
+          });
+        }
       }
     }
   }
