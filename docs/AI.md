@@ -16,7 +16,9 @@ Precomputed per track (cached per `TrackLayout`) or per class:
 Per bot, per tick (`BotDriver.input`):
 
 1. `Recovery.begin/step`: a state machine (racing, rejoin, unstuck, wrongWay, flipped, wrecked, missed, water). In any
-   state but racing it returns its own input and the rest is skipped.
+   state but racing it returns its own input and the rest is skipped. A bot that stays out of racing for
+   `TUNING.ai.recovery.giveUpSeconds` (25 s) in a row, cycling rejoin / wrong way / unstuck in a spot the attempts cannot get
+   it out of, presses reset (v22: harder blasts throw bots into such spots; Stockholm grid seed 4 showed it).
 2. `HumanModel.pre`: the corner plan (braking-point shift, line error, a seeded mistake) as `DriveMods`.
    Line errors stay `entryEdgeMargin` inside the road edge (a wide exit `mistakeEdgeMargin`); between bridge parapets
    (`TrackLayout.bridges`, from `wallLeadM` before them) both keep `wallEdgeMargin`, the line's own margin, from the

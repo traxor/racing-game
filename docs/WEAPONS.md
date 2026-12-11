@@ -449,4 +449,5 @@ bullet / crash / water events are summed per snapshot (`server/dmgEvents.ts`).
   its side or roof on ~42% of the hit angles, a mine flips most cars. Blasts push harder: Seeker 16500 N*s / 0.48 up, radius 10.
 - **Wreck blast:** a wrecking car explodes (`damage.wreckBlast`: 7000 N*s, 7 m, 12 HP splash), credited to the KO; chain wrecks
   explode on the next tick. `damage.wreckSeconds` 2.0 (was 2.5). Full camera shake on a direct hit / own wreck.
-- **Measured:** 8-bot pack races, 3.6 -> 6.7 wrecks per race and ~2 flips per race (table in the plan).
+- **Measured:** 8-bot pack races, 3.6 -> 7.3 wrecks per race and 0.2 -> 2.6 flips per race (table in the plan). Class pools:
+  Bulwark 110 HP, Lance 104 HP (balance: under fire).

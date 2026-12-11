@@ -29,6 +29,14 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
   let snap = d.snapshot();
   while (snap.phase !== "finished" && snap.raceTime < 420 && !snap.racers.every((r) => r.finished)) {
     snap = d.advance(0.05);
+    // TRACE_SLOW=1: once a second, every racer below 20 km/h (state, position, health, up)
+    if (process.env.TRACE_SLOW && Math.abs(snap.raceTime - Math.round(snap.raceTime)) < 0.026) {
+      const slow = snap.racers
+        .map((r, i) => ({ r, i }))
+        .filter(({ r }) => !r.finished && r.speedKmh < 20)
+        .map(({ r, i }) => `${i}:${r.ai?.state ?? "?"} (${r.pos[0].toFixed(0)},${r.pos[2].toFixed(0)}) h${r.health.toFixed(0)} up${r.upY.toFixed(1)}${r.wrecked ? " W" : ""}`);
+      if (slow.length) console.log(`t ${snap.raceTime.toFixed(0)} ${slow.join(" | ")}`);
+    }
     snap.racers.forEach((r, i) => {
       if (r.wrecked && !prevW[i]) wrecks++;
       prevW[i] = r.wrecked;

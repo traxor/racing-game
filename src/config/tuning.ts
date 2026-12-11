@@ -1123,6 +1123,7 @@ export const TUNING = {
       cooldownSeconds: 1, // no stuck detection this long after an attempt
       attempts: 3, // failed attempts within attemptWindowS, then the reset button
       attemptWindowS: 15,
+      giveUpSeconds: 25, // s in a row out of the racing state (rejoin / wrong way / unstuck cycling): press reset (v22)
       resetPressSeconds: 0.12, // the reset button is held this long (a person's press)
       // --- flipped, water, wrecked
       flipUpY: 0.3, // body up vector below this: on its roof or side

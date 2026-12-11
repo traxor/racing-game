@@ -717,8 +717,9 @@ export async function runPack(
       for (const n of Object.values(by)) botUses += n;
       botFired += (by.missile ?? 0) + (by.tailgunner ?? 0) + (by.hornet ?? 0) * TUNING.weapons.hornet.count;
     }
-    // a swarm whose owner was wrecked mid-salvo stops firing: those rockets were never launched
-    for (const sw of swarms) if (sw.done) botFired -= sw.remaining;
+    // a swarm whose owner was wrecked mid-salvo stops firing, and one still mid-salvo when the run ends has not fired the
+    // rest: those rockets were never launched
+    for (const sw of swarms) botFired -= sw.remaining;
     return {
       picked,
       fired,

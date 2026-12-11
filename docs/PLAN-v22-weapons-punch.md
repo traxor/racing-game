@@ -160,6 +160,9 @@ Differences from the proposal above:
 - **WP4:** `RaceSession.drainDamage` books the tick's damage, explodes the new wrecks (`TUNING.damage.wreckBlast`, credited to the
   KO's source; not for a drowned wreck, not on a replica or in a prediction), then books the blasts' damage in the same tick; a
   chain wreck explodes on the next tick. Camera shake is full on a direct hit on the view car and on its own wreck.
+- **Class pools:** Bulwark `maxHealth` 112 -> 110 and Lance 103 -> 104 keep `balance: under fire` within 6% (oval 5.8%): the Lance
+  is thrown and rolled hardest, the Bulwark barely leaves the ground. The margins are tight (the Bulwark chip-share and Lance
+  Gatling rules bound both pools).
 - **Bot fire timing** (`ai.combat.holdCapS` 20 -> 8) was tried and moved nothing beyond the noise; left unchanged.
 
 **Measured** (8 AI bots, 3 laps, `scripts/probes/aiPackWrecks.ts`, seeds 4242 / 3 / 4 on Pinewood, Canyon, Canal Quarter, Skyline):
@@ -171,7 +174,8 @@ Differences from the proposal above:
 | + WP2 splash / knock crash / roof | 5.1 | 0.1 |
 | + WP3 roll | 5.1 | 2.6 |
 | + WP4 wreck blast | 5.1 (packs have spread out by the time cars wreck) | 2.6 |
-| + chip damage (Gatling 1.4, Darts 22, Hornet 10) | **6.7** | **2.0** |
+| + chip damage (Gatling 1.4, Darts 22, Hornet 10) | 6.7 | 2.0 |
+| + class pools (Bulwark 110, Lance 104 HP; final) | **7.3** | **2.6** |
 
 The target of 9-10 was set with WP5 (item supply, repair kits) in the lever set. Without it the remaining sink is the repair
 kits (two per map, a full repair every 45 s); `TUNING.repair` is the next lever if races should be still more lethal.
