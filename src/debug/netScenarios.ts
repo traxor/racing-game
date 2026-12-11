@@ -3242,6 +3242,8 @@ async function runNearVariant(
   ram = false,
   speedKmh?: number,
   diag?: DiagRow[],
+  /** The human's start-grid slot (default: the server's random grid). */
+  gridSlot?: number,
 ): Promise<NearRun> {
   const body: number[] = [];
   const drawn: number[] = [];
@@ -3254,7 +3256,8 @@ async function runNearVariant(
   let contacts = 0;
   let bumps = 0;
   let result!: PredictRunResult;
-  await withRig(env, { debug: true }, async (rig) => {
+  const grid = gridSlot === undefined ? {} : { gridSeed: gridSeedFor(8, { 0: gridSlot }) };
+  await withRig(env, { debug: true, ...grid }, async (rig) => {
     const poses = new Map<number, [number, number, number][]>();
     const truth = new Map<number, CarState[]>();
     if (diag)
@@ -3629,11 +3632,14 @@ const nearCars: ScenarioFn = async (env, c) => {
 
 /** v20 WP3: forced contacts. The human's car steers into the nearest other car (from the grid on: its neighbour), in the 8-car
  *  pack at 20 and 150 ms RTT over short races (the pack outruns the human after the first ~10 s). Default (CI): continuous only,
- *  4 races per RTT, absolute bounds. `NETSIM_NEAR_COMPARE=1`: both variants, 8 races each, and forwardSim's post-contact
+ *  4 races per RTT from fixed grid slots (RAM_SLOTS), absolute bounds. `NETSIM_NEAR_COMPARE=1`: both variants, 8 races each, and forwardSim's post-contact
  *  correction p95 must not be worse than deadReckon's (the table of the plan doc; the 150 ms p95 is noisy with few contacts).
  *  Contacts are counted server-side (another car within 3.5 m after being 6 m apart, or the human's crash counter moving with a
  *  car within 5 m; 24 ticks apart per car). Measured: the own car's corrections in the 1 s after each contact, the partner car's
  *  body / drawn error from 0.2 s before to 1 s after, hard replays, NaN, the worst correction. */
+/** The human's grid slot per race: slots from which the ramming driver reaches a neighbour off the line (measured: 1-4 contacts
+ *  each at both RTTs; from slots 1 and 2 it reaches nobody, and a random grid made the total of 4 races fall under the bound). */
+const RAM_SLOTS = [3, 4, 6, 7];
 const nearContacts: ScenarioFn = async (env, c) => {
   for (const [rttMs, jitterMs] of [
     [20, 4],
@@ -3644,7 +3650,7 @@ const nearContacts: ScenarioFn = async (env, c) => {
       // the pack outruns the human after the first ~10 s, so the contacts are the start-grid ones: several short races
       const runs: NearRun[] = [];
       const diagRows: DiagRow[] = [];
-      for (let rep = 0; rep < (NEAR_COMPARE ? 8 : 4); rep++)
+      for (let rep = 0; rep < (NEAR_COMPARE ? 8 : RAM_SLOTS.length); rep++)
         runs.push(
           await runNearVariant(
             env,
@@ -3656,6 +3662,7 @@ const nearContacts: ScenarioFn = async (env, c) => {
             true,
             300,
             NEAR_DIAG ? diagRows : undefined,
+            RAM_SLOTS[rep % RAM_SLOTS.length],
           ),
         );
       const r: NearRun = {
