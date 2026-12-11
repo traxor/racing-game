@@ -3769,7 +3769,9 @@ export class RaceSession implements GameContext {
     if (this.rolls.length === 0 || !snap.me) return;
     const F = TUNING.net.prediction.fire;
     const ours = pred.stateAt(snap.tick);
-    let used = false;
+    // boxes the server's car took that our predicted state of that tick has not (the predicted car never takes one): each answers
+    // one roll, oldest first. The count sees a top-up the loadout cannot (a gatling's rounds, a part of a boost charge).
+    let grants = ours ? Math.max(0, (snap.me.s.pick?.n ?? 0) - (ours.pick?.n ?? 0)) : 0;
     for (let i = 0; i < this.rolls.length; ) {
       const r = this.rolls[i]!;
       const box = this.pickups[r.box];
@@ -3780,7 +3782,8 @@ export class RaceSession implements GameContext {
         i++;
         continue;
       } else {
-        const granted = used ? null : grantedItem(ours.loadout, snap.me.s.loadout);
+        const granted =
+          grants > 0 ? (grantedItem(ours.loadout, snap.me.s.loadout) ?? snap.me.s.pick?.id ?? null) : null;
         const v = resolvePickup(r.key, snap.tick, snap.pickups[r.box] !== false, granted);
         if (v.kind === "wait") {
           i++;
@@ -3788,7 +3791,7 @@ export class RaceSession implements GameContext {
         }
         verdict = v.kind;
         if (v.kind === "granted") {
-          used = true;
+          grants--;
           item = v.item;
           box?.settlePredicted(snap.pickups[r.box] === false);
           this.audio?.pickupResolved(v.item);

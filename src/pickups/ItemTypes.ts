@@ -211,6 +211,8 @@ export function pickUpItem(car: Car, id: ItemId): boolean {
       if (slot !== "roof" && isShield(old)) car.expireShield(slot);
     }
   }
+  car.pickCount++;
+  car.lastPick = id;
   car.recentRolls.unshift(id);
   if (car.recentRolls.length > TUNING.weapons.repeatPenalty.length)
     car.recentRolls.length = TUNING.weapons.repeatPenalty.length;

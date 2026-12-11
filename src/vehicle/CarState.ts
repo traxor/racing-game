@@ -1,6 +1,7 @@
 // CarState: everything needed to put a car back exactly where it was (multiplayer prediction / reconciliation,
 // server snapshots). Plain data (JSON-safe, no Babylon objects), so it can be copied, compared and sent.
 // Lead-owned contract: Car.getState/setState must round-trip every field.
+import type { ItemId } from "../types";
 import type { HazardMemState } from "../race/GroundHazards";
 import type { Loadout } from "../weapons/loadout";
 import type { GearboxState } from "./gearbox";
@@ -90,6 +91,9 @@ export interface CarState {
   hz?: HazardMemState;
   /** Indices of the boost pads the car is inside (the Havok trigger memory the pads top the boost up from); absent = none. */
   pads?: number[];
+  /** Item boxes this car has taken so far and the last item one gave (pickUpItem); absent = none. A predicting client reads the
+   *  server's count to tell that a box it drove through gave it something, a top-up included (v20 WP4). */
+  pick?: { n: number; id: ItemId };
 }
 
 /** Largest position distance (m) and velocity difference (m/s) between two states: replay divergence. */

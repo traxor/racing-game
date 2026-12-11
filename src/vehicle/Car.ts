@@ -162,6 +162,9 @@ export class Car {
   loadout: Loadout = emptyLoadout();
   /** The last items this car rolled from a box, newest first (at most 2; plain data): the roll penalises repeats. */
   recentRolls: ItemId[] = [];
+  /** Item boxes taken (pickUpItem) and the last item one gave: part of CarState (`pick`). */
+  pickCount = 0;
+  lastPick: ItemId | null = null;
   hitCount = 0;
   /** Bumper shield hits and breaks since the session last drained them (sim only; capped). */
   readonly shieldEvents: ShieldEvent[] = [];
@@ -1281,6 +1284,7 @@ export class Car {
     };
     const o = this.oil;
     if (o[0] !== 1 || o[1] !== 1 || o[2] !== 1 || o[3] !== 1) s.oil = [o[0], o[1], o[2], o[3]];
+    if (this.pickCount > 0 && this.lastPick !== null) s.pick = { n: this.pickCount, id: this.lastPick };
     this.stateExtras?.capture(s);
     return s;
   }
@@ -1315,6 +1319,8 @@ export class Car {
     this.oil[1] = o ? o[1] : 1;
     this.oil[2] = o ? o[2] : 1;
     this.oil[3] = o ? o[3] : 1;
+    this.pickCount = s.pick?.n ?? 0;
+    this.lastPick = s.pick?.id ?? null;
     this.stateExtras?.restore(s);
     this.cache();
     if (!keepRender) this.resetRenderHistory();
