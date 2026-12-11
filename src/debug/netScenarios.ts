@@ -25,7 +25,10 @@ import type { LinkOpts } from "../net/testing/LatentSocket";
 import { sleep, until } from "../net/testing/util";
 import { gridOrder } from "../race/grid";
 import { RaceSession } from "../race/RaceSession";
-import type { NetClient } from "../net/NetClient";
+import { NetClient } from "../net/NetClient";
+import { LatentTransport } from "../net/testing/LatentTransport";
+import { blendClock, bracketSnapshots } from "../net/Interpolator";
+import { clockAtTick } from "../net/predictionWorld";
 import { TUNING } from "../config/tuning";
 import { IdleEstimate } from "../race/idleWarning";
 import type { RetireReason } from "../race/idleWarning";
@@ -37,6 +40,7 @@ import type { RunningServer } from "../server/main";
 import { PingTracker } from "../server/pingTracker";
 import { ServerRace } from "../server/ServerRace";
 import type { InputState, ItemId, RacerSpec } from "../types";
+import { NEUTRAL_INPUT } from "../types";
 import type { Car } from "../vehicle/Car";
 import { CAR_CLASSES, isCarClassId, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -2316,6 +2320,127 @@ const giveHost: ScenarioFn = async (env, c) => {
  * spectator leaving drops out of the stream. Refused: no race running (noRace), a racer of the race (badMessage +
  * violation); malformed messages are violations; rate limited.
  */
+/**
+ * Fair start: every racer's countdown (the numbers and GO, as RaceSession shows them) against the server's clock, with real
+ * NetClients at different pings, one of which loads slowly so the others wait at the grid. A press made the moment a client
+ * shows a number / GO is sent then and reaches the server half a round trip later: that arrival has to be just ahead of the
+ * server running the tick the second ends on, for every client alike (the spread between clients is the unfairness). The
+ * old display (the clock at the interpolated render tick) is measured next to it for the log.
+ */
+const countdownSync: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const specs = [
+      { name: "P20", rtt: 20, predict: true, readyDelayMs: 0 },
+      { name: "P120", rtt: 120, predict: true, readyDelayMs: 0 },
+      { name: "P300", rtt: 300, predict: true, readyDelayMs: 2730 }, // loads slowly: the others wait at the grid
+      { name: "N200", rtt: 200, predict: false, readyDelayMs: 0 },
+    ];
+    interface Seen {
+      at: (number | null)[]; // wall ms the display first passed 3->2, 2->1, GO
+      old: (number | null)[];
+      waitDrift: number; // most the server-tick estimate moved while the server's loop stood still, ticks
+      waitShown: number; // the lowest countdown shown in that time
+      backSteps: number; // frames in which the shown countdown went up
+      last: number;
+    }
+    const clients = specs.map((sp, k) => {
+      const net = new NetClient({
+        createTransport: (url) =>
+          new LatentTransport(url, { oneWayMs: sp.rtt / 2, jitterMs: 2, stallProb: 0, stallMs: 0 }, 11 + k),
+        inputSource: () => ({ ...NEUTRAL_INPUT }),
+        ...(sp.predict ? { predict: true } : {}),
+      });
+      const seen: Seen = { at: [null, null, null], old: [null, null, null], waitDrift: 0, waitShown: 3, backSteps: 0, last: 3 };
+      return { sp, net, seen, started: false, startTick: 0 };
+    });
+    const timers: ReturnType<typeof setInterval>[] = [];
+    try {
+      for (const cl of clients) {
+        await cl.net.connect(rig.url, cl.sp.name);
+        cl.net.on("raceStart", () => {
+          cl.started = true;
+          cl.startTick = Math.round(cl.net.serverTick());
+          setTimeout(() => cl.net.ready(), cl.sp.readyDelayMs);
+        });
+      }
+      await sleep(1500); // a few pings: every client knows its RTT, as after a lobby
+      const host = clients[0]!.net;
+      host.setLobby("test-oval", 1);
+      await until(() => clients.every((cl) => cl.net.lobby?.mapId === "test-oval"), 5000, "lobby map");
+      host.start();
+      await until(() => clients.every((cl) => cl.started), 20000, "raceStart");
+      // a marker passed when the shown clock is at or below it: 3->2, 2->1, GO
+      const passed = (clk: { phase: string; countdown: number }, k: number): boolean =>
+        clk.phase !== "countdown" || clk.countdown <= 2 - k;
+      for (const cl of clients) {
+        let prev = performance.now();
+        timers.push(
+          setInterval(() => {
+            const now = performance.now();
+            cl.net.update((now - prev) / 1000);
+            prev = now;
+            const snaps = cl.net.snapshots();
+            if (!snaps.length) return;
+            const est = cl.net.serverTick();
+            const br = bracketSnapshots(snaps, est - cl.net.interpDelayTicks());
+            if (!br) return;
+            const old = blendClock(br);
+            const pos = cl.net.inputTickNow();
+            const shown = (pos !== null ? clockAtTick(snaps, pos) : null) ?? old; // RaceSession.updateReplica's choice
+            if (rig.ticks.length === 0) {
+              cl.seen.waitDrift = Math.max(cl.seen.waitDrift, Math.abs(est - cl.startTick));
+              if (shown.phase === "countdown") cl.seen.waitShown = Math.min(cl.seen.waitShown, shown.countdown);
+            }
+            const left = shown.phase === "countdown" ? shown.countdown : 0;
+            if (left > cl.seen.last + 0.02) cl.seen.backSteps++;
+            cl.seen.last = left;
+            for (let k = 0; k < 3; k++) {
+              if (cl.seen.at[k] === null && passed(shown, k)) cl.seen.at[k] = now;
+              if (cl.seen.old[k] === null && passed(old, k)) cl.seen.old[k] = now;
+            }
+          }, 5),
+        );
+      }
+      await until(() => clients.every((cl) => cl.seen.at[2] !== null && cl.seen.old[2] !== null), 30000, "GO on every client");
+      await sleep(300);
+    } finally {
+      for (const t of timers) clearInterval(t);
+      for (const cl of clients) cl.net.leave();
+    }
+    const first = rig.ticks[0]!.tick;
+    const serverAt = (k: number): number => rig.ticks.find((t) => t.tick === first + 60 * (k + 1))!.at;
+    const labels = ["3 -> 2", "2 -> 1", "GO"];
+    for (const cl of clients.filter((x) => x.sp.readyDelayMs === 0)) {
+      c.range(`${cl.sp.name}: tick estimate stands still while the server waits`, cl.seen.waitDrift, 0, 0.5, " ticks");
+      c.range(`${cl.sp.name}: shows 3 while the server waits`, cl.seen.waitShown, 2.999, 3, " s");
+    }
+    for (let k = 0; k < 3; k++) {
+      // when a press made at the marker reaches the server, relative to the server running that second's last tick
+      const arrive = clients.map((cl) => cl.seen.at[k]! + cl.sp.rtt / 2 - serverAt(k));
+      const arriveOld = clients.map((cl) => cl.seen.old[k]! + cl.sp.rtt / 2 - serverAt(k));
+      const spread = Math.max(...arrive) - Math.min(...arrive);
+      const spreadOld = Math.max(...arriveOld) - Math.min(...arriveOld);
+      console.log(
+        `    [countdownSync] ${labels[k]}: press at the marker reaches the server ` +
+          clients.map((cl, i) => `${cl.sp.name} ${fmt(arrive[i]!)} ms`).join(", ") +
+          ` (spread ${fmt(spread)} ms); render-tick clock: ` +
+          clients.map((cl, i) => `${cl.sp.name} ${fmt(arriveOld[i]!)} ms`).join(", ") +
+          ` (spread ${fmt(spreadOld)} ms)`,
+      );
+      c.range(`${labels[k]}: spread between clients`, spread, 0, 60, " ms");
+      for (let i = 0; i < clients.length; i++)
+        c.range(`${labels[k]}: ${clients[i]!.sp.name} press arrives before the tick, not early`, arrive[i]!, -200, 5, " ms");
+    }
+    for (const cl of clients) {
+      const [a, b, g] = cl.seen.at as number[];
+      c.range(`${cl.sp.name}: "2" lasts a second`, b! - a!, 960, 1040, " ms");
+      c.range(`${cl.sp.name}: "1" lasts a second`, g! - b!, 960, 1040, " ms");
+      c.check(`${cl.sp.name}: the countdown never steps back`, cl.seen.backSteps === 0, `${cl.seen.backSteps} frames`);
+    }
+  });
+};
+
+
 const spectateLate: ScenarioFn = async (env, c) => {
   await withRig(env, {}, async (rig) => {
     const game = rig.server.game;
@@ -4043,6 +4168,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   slowDriver,
   pingTimeout,
   spectateLate,
+  countdownSync,
 };
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */

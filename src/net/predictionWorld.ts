@@ -128,6 +128,34 @@ export function phaseAtTick(snaps: readonly NetSnapshot[], tick: number): RacePh
   return left > 0.5 / TICK_RATE ? "countdown" : "racing";
 }
 
+/** The displayed race clock of an own racer runs at most this far past the snapshot it is taken from (a stalled link holds it). */
+export const CLOCK_AHEAD_MAX_TICKS = 60;
+
+/**
+ * The race clock at input position `tick` (fractional): the clock of the newest snapshot at or before it, run forward by
+ * the ticks between (at most `maxAhead`). This is what a racing client shows (countdown numbers, GO, race time): an input
+ * pressed while it shows GO carries the first key the server runs in the racing phase, whatever the client's latency
+ * (the input lead is that latency), so every player's GO is the same server tick. A countdown that runs out goes on as
+ * race time from 0, as the server's clock does; "finished" stays.
+ */
+export function clockAtTick(
+  snaps: readonly NetSnapshot[],
+  tick: number,
+  maxAhead = CLOCK_AHEAD_MAX_TICKS,
+): { phase: RacePhase; countdown: number; raceTime: number } | null {
+  const s = snaps[Math.max(0, snapshotAtOrBefore(snaps, tick))];
+  if (!s) return null;
+  const c = s.clock;
+  const dt = Math.max(0, Math.min(maxAhead, tick - s.tick)) / TICK_RATE;
+  if (c.phase === "countdown") {
+    const left = c.countdown - dt;
+    if (left > 0) return { phase: "countdown", countdown: left, raceTime: c.raceTime };
+    return { phase: "racing", countdown: 0, raceTime: c.raceTime - left };
+  }
+  if (c.phase === "racing") return { phase: "racing", countdown: 0, raceTime: c.raceTime + dt };
+  return { phase: c.phase, countdown: c.countdown, raceTime: c.raceTime };
+}
+
 /** The oil slicks of the snapshot at or before `tick` with their age advanced to `tick` (the car's grip pass reads them). */
 export function hazardsAtTick(snaps: readonly NetSnapshot[], tick: number): { list: readonly NetHazard[]; dtS: number } {
   const i = snapshotAtOrBefore(snaps, tick);

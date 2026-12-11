@@ -195,6 +195,11 @@ export class NetClient implements ReplicaSource {
   serverTick(): number {
     const now = this.now();
     if (!this.haveSync) return this.snaps.length ? this.snaps[this.snaps.length - 1]!.tick : 0;
+    if (this.awaitingStart) {
+      // the server's loop has not started (it waits until every racer has loaded): its tick stands still, so does ours
+      this.lastTickCall = now;
+      return this.startTick;
+    }
     const dt = Math.max(0, now - this.lastTickCall);
     this.lastTickCall = now;
     const maxStep = ((dt * TICK_RATE) / 1000) * SLEW_RATE;
@@ -212,6 +217,15 @@ export class NetClient implements ReplicaSource {
     return this.alphaNow;
   }
   private alphaNow = 1;
+  inputTickNow(): number | null {
+    if (!this._racing || this._spectating || this.awaitingStart || this.nextInputTick < 0) return null;
+    return this.nextInputTick - 1 + this.alphaNow;
+  }
+  /** raceStart's tick, and whether the server is still there: it starts ticking (the countdown) only once every racer
+   *  reported ready, up to READY_TIMEOUT_MS later. Until a snapshot or pong shows a later tick the estimate stands still;
+   *  an estimate that ran on with the wall clock would start the countdown up to a ping interval early on this client. */
+  private startTick = 0;
+  private awaitingStart = false;
   drainSampledInputs(out: SampledInput[]): void {
     for (const s of this.sampled) out.push(s);
     this.sampled.length = 0;
@@ -522,6 +536,8 @@ export class NetClient implements ReplicaSource {
     this.haveSync = true;
     this.lastTickCall = now;
     this.offset = this.targetOffset = msg.startTick - (now * TICK_RATE) / 1000;
+    this.startTick = msg.startTick;
+    this.awaitingStart = true;
     this.rawSend({ type: "ping", t: now });
     this.emit("raceStart", { mapId: msg.mapId, laps: msg.laps, spectate: this._spectating });
   }
@@ -564,7 +580,17 @@ export class NetClient implements ReplicaSource {
     while (drop < this.snaps.length - 1 && this.snaps[drop]!.tick < minTick) drop++;
     if (drop) this.snaps.splice(0, drop);
     // The server cannot be behind a state it already produced: hard floor on the estimate.
-    if (!this.haveSync) {
+    if (this.awaitingStart && s.tick > this.startTick) {
+      // The server's loop runs: this snapshot left it about half a round trip ago. The next pong (asked for now; older ones
+      // still in flight carry the standing tick and are dropped) sets the estimate exactly.
+      this.awaitingStart = false;
+      this.haveSync = true;
+      this.lastTickCall = now;
+      this.offset = this.targetOffset = s.tick + ((this.rtt / 2) * TICK_RATE) / 1000 - (now * TICK_RATE) / 1000;
+      this.syncEpoch = now;
+      this.syncedByPong = false;
+      this.rawSend({ type: "ping", t: now });
+    } else if (!this.haveSync) {
       this.haveSync = true;
       this.lastTickCall = now;
       this.offset = this.targetOffset = s.tick - (now * TICK_RATE) / 1000;
@@ -591,6 +617,11 @@ export class NetClient implements ReplicaSource {
     this.rttFilter.add(rtt, now);
     // server tick at receipt ≈ pong.tick + half the RTT
     const sampleOffset = tick + ((rtt / 2) * TICK_RATE) / 1000 - (now * TICK_RATE) / 1000;
+    if (this.awaitingStart) {
+      if (tick <= this.startTick) return; // still waiting for the other racers: only the RTT is news
+      this.awaitingStart = false;
+      this.syncedByPong = false;
+    }
     if (!this.syncedByPong) {
       this.syncedByPong = true;
       this.offset = this.targetOffset = sampleOffset;
@@ -682,7 +713,8 @@ export class NetClient implements ReplicaSource {
    */
   update(dt?: number): void {
     // a spectator drives nothing: no input at all (the server would ignore it)
-    if (!this._racing || this._spectating || !this.connected || !this.haveSync) return;
+    // (nor before the server's loop runs: there is no tick to be ahead of yet, and the countdown takes no input)
+    if (!this._racing || this._spectating || !this.connected || !this.haveSync || this.awaitingStart) return;
     const now = this.now();
     if (this.leadBonus > 0 && now - this.lastLateChange > 5000 && now - this.lastDecay > 2000) {
       this.leadBonus--;
@@ -707,7 +739,9 @@ export class NetClient implements ReplicaSource {
         this.inputAcc = 1 + (desired - Math.floor(desired));
       } else {
         const err = clockError(desired, this.nextInputTick, this.inputAcc, dtTicks);
-        const mode = clockMode(err, dtTicks, clock);
+        // a stall is judged by the real time since the last call: the frame dt is clamped (0.1 s in the app), which would leave a
+        // 200-300 ms stall just under the jump threshold, to be closed at 5% dilation over seconds with every input late
+        const mode = clockMode(err, Math.max(dtTicks, wall * TICK_RATE), clock);
         if (mode === "run") {
           this.clockErrS = smoothClockError(this.clockErrS, err, step, clock);
           this.inputAcc += dtTicks * clockRate(this.clockErrS, clock);
