@@ -12,6 +12,8 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { CAR_FLAG_DRIFTING, CAR_FLAG_FIRING, DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, decodeApplied } from "../net/protocol";
+import type { NetTether } from "../net/protocol";
+import { autopilotInput } from "../race/Autopilot";
 import type { ReplayDiag } from "../race/RaceSession";
 import type { NetCar, NetSnapshot } from "../net/protocol";
 import type { NetRacer, ServerMessage } from "../net/protocol";
@@ -4148,7 +4150,350 @@ const predictedFire: ScenarioFn = async (env, c) => {
   }
 };
 
+// ------------------------------------------------------------------ v23: tethers and smoke online (docs/PLAN-v23-tether-shadow.md "5. Online")
+
+/** What a client's newest snapshots showed, tick by tick: events by type and every tether / smoke id seen on the wire. */
+class WireTap {
+  lastTick = -1;
+  events: Record<string, number> = {};
+  /** tether id -> first / last wire entry, and whether a broken entry was seen (with its cause code). */
+  tethers = new Map<number, { first: NetTether; last: NetTether; broken: boolean; cause: number; firstAtMs: number }>();
+  smokeIds = new Set<number>();
+  /** performance.now() of the first snapshot that carried any smoke. */
+  firstSmokeAtMs = -1;
+  scan(net: NetClient): void {
+    for (const s of net.snapshots()) {
+      if (s.tick <= this.lastTick) continue;
+      this.lastTick = s.tick;
+      for (const e of s.events) this.events[e.type] = (this.events[e.type] ?? 0) + 1;
+      for (const t of s.tethers ?? []) {
+        const seen = this.tethers.get(t.id);
+        if (!seen) this.tethers.set(t.id, { first: t, last: t, broken: t.s === 1, cause: t.c ?? -1, firstAtMs: performance.now() });
+        else {
+          seen.last = t;
+          if (t.s === 1 && !seen.broken) {
+            seen.broken = true;
+            seen.cause = t.c ?? -1;
+          }
+        }
+      }
+      if (s.smoke && s.smoke.length > 0) {
+        if (this.firstSmokeAtMs < 0) this.firstSmokeAtMs = performance.now();
+        for (const v of s.smoke) this.smokeIds.add(v[0]);
+      }
+    }
+  }
+}
+
+/** A second client of a test race: a real NetClient and a headless replica session, driven by the autopilot like a player. */
+interface Viewer {
+  net: NetClient;
+  session: RaceSession | null;
+  tap: WireTap;
+  /** Racer index once the race started (-1 before). */
+  index: number;
+  pump(dt: number): void;
+  dispose(): void;
+}
+
+async function connectViewer(
+  url: string,
+  env: NetEnv,
+  mapId: string,
+  rttMs: number,
+  name: string,
+  predict = false,
+): Promise<Viewer> {
+  const v: Viewer = {
+    net: null as unknown as NetClient,
+    session: null,
+    tap: new WireTap(),
+    index: -1,
+    pump(dt) {
+      v.net.update(dt);
+      v.session?.updateReplica(dt);
+      v.tap.scan(v.net);
+    },
+    dispose() {
+      v.session?.dispose();
+      v.net.leave();
+    },
+  };
+  const link: LinkOpts = { oneWayMs: rttMs / 2, jitterMs: rttMs / 10, stallProb: 0, stallMs: 0 };
+  v.net = new NetClient({
+    createTransport: (u) => new LatentTransport(u, link, 11),
+    inputSource: (): InputState => {
+      const car = v.session && v.index >= 0 ? v.session.racers[v.index] : null;
+      return car ? autopilotInput(car, v.session!.track, TUNING.autopilot.targetSpeedKmh) : { ...NEUTRAL_INPUT };
+    },
+    now: () => Math.floor(performance.now()),
+    ...(predict ? { predict: true } : {}),
+  });
+  await v.net.connect(url, name);
+  v.net.on("raceStart", () => {
+    void (async () => {
+      v.session = await RaceSession.create({
+        engine: new NullEngine(),
+        map: getMap(mapId)!,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary: env.wasmBinary,
+        replica: v.net,
+        ...(predict ? { predict: true } : {}),
+      });
+      v.index = v.net.myIndex;
+      v.net.ready();
+    })();
+  });
+  return v;
+}
+
+const anyTether = (s: RaceSession | null): boolean => !!s && s.tethers.slots.some((t) => t.state !== "free");
+
+/**
+ * v23 WP5 `tetherNet`: a tether the server makes between two racers (debug `tether`: racer A's front bumper to racer B's rear bumper,
+ * both cars driven by the autopilot over a latent link) is in the snapshot list with the right ends, rebuilt in BOTH clients' tether
+ * pools (the cable FX and the HUD read it), pulls the predicted own car with few and small corrections, ends by the server's rule
+ * (here its lifetime) with the break reaching both clients (the broken entry and the `tetherBreak` event) and the pools emptying
+ * after the snap whip. The `tetherHit` / `tetherBreak` events arrive once per client.
+ */
+const tetherNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [30, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      let viewer: Viewer | null = null;
+      let phase = "wait" as "wait" | "tethered" | "done";
+      let tAt = 0;
+      let sentOk = false;
+      const A = { sawLive: false, sawBroken: false, endsOk: false, restClose: false, maxTension: 0, liveFrames: 0, freeAfter: false };
+      const B = { sawLive: false, sawBroken: false, endsOk: false, restClose: false, maxTension: 0, liveFrames: 0, freeAfter: false };
+      let before = { replays: 0, corrections: 0, reasons: {} as Record<string, number> };
+      let after = before;
+      let tetherId = -1;
+      let meIdx = -1;
+      const tapA = new WireTap();
+      const r = await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 25,
+        mapId: "test-oval",
+        laps: 5,
+        beforeStart: async () => {
+          viewer = await connectViewer(rig.url, env, "test-oval", rttMs, "Viewer");
+        },
+        stopWhen: () => phase === "done",
+        onFrame: (session, net, frame, dt) => {
+          const v = viewer!;
+          v.pump(dt);
+          const me = net.myIndex;
+          const car = session.racers[me]!;
+          meIdx = me;
+          tapA.scan(net);
+          if (phase === "wait" && car.speedKmh > 60 && frame > 240 && v.index >= 0 && v.session && v.session.racers[v.index]!.speedKmh > 60) {
+            phase = "tethered";
+            tAt = performance.now();
+            const ps = session.predictionStats();
+            before = { replays: ps.replays, corrections: ps.corrections.length, reasons: { ...ps.reasons } };
+            void net.debug({ do: "tether", a: me, b: v.index, ttlS: 3 }).then((rep) => (sentOk = rep.ok));
+            return;
+          }
+          if (phase !== "tethered") return;
+          const ids = [...tapA.tethers.keys()];
+          if (ids.length > 0 && tetherId < 0) tetherId = ids[0]!;
+          const wire = tetherId >= 0 ? tapA.tethers.get(tetherId) : undefined;
+          for (const [who, ses] of [
+            [A, session],
+            [B, v.session],
+          ] as const) {
+            if (!ses) continue;
+            const slot = ses.tethers.slots.find((t) => t.id === tetherId && tetherId >= 0);
+            if (slot?.state === "live") {
+              who.sawLive = true;
+              who.liveFrames++;
+              who.maxTension = Math.max(who.maxTension, slot.tension);
+              if (wire) {
+                who.endsOk ||= slot.a.car === me && slot.b.car === v.index && wire.first.a[0] === me && wire.first.b[0] === v.index;
+                who.restClose ||= Math.abs(slot.rest - wire.last.r) < 0.5;
+              }
+            }
+            if (slot?.state === "broken") who.sawBroken = true;
+          }
+          const ended = wire?.broken === true;
+          if (ended && !anyTether(session) && !anyTether(v.session)) {
+            A.freeAfter = B.freeAfter = true;
+          }
+          if ((A.freeAfter && performance.now() - tAt > 2000) || performance.now() - tAt > 9000) {
+            const ps = session.predictionStats();
+            after = { replays: ps.replays, corrections: ps.corrections.length, reasons: { ...ps.reasons } };
+            phase = "done";
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      const V = viewer as Viewer | null;
+      const tag = `tether ${rttMs}`;
+      const replays = after.replays - before.replays;
+      const corr = r.corrections.slice(before.corrections, after.corrections);
+      const maxCorr = corr.length ? Math.max(...corr) : 0;
+      const reasons: Record<string, number> = {};
+      for (const [k, n] of Object.entries(after.reasons)) if (n - (before.reasons[k] ?? 0) > 0) reasons[k] = n - (before.reasons[k] ?? 0);
+      const secs = Math.max(0.1, (performance.now() - tAt) / 1000);
+      console.log(
+        `    [tetherNet] rtt ${rttMs}: window ${fmt(secs)} s, replays ${replays}, corrections ${corr.length} (max ${fmt(maxCorr * 100)} cm), ` +
+          `reasons ${JSON.stringify(reasons)}, A tension max ${fmt(A.maxTension)} N / live frames ${A.liveFrames}, B ${fmt(B.maxTension)} N / ${B.liveFrames}`,
+      );
+      c.check(`${tag}: the server made the tether`, phase === "done" && sentOk && tetherId >= 0, `${phase} ${sentOk} id ${tetherId}`);
+      c.check(`${tag}: A rebuilt it with the right ends and the server's rest length`, A.sawLive && A.endsOk && A.restClose, JSON.stringify(A));
+      c.check(`${tag}: B rebuilt it with the right ends and the server's rest length`, B.sawLive && B.endsOk && B.restClose, JSON.stringify(B));
+      c.check(`${tag}: A saw the snap (the whip plays)`, A.sawBroken, String(A.sawBroken));
+      c.check(`${tag}: B saw the snap (the whip plays)`, B.sawBroken, String(B.sawBroken));
+      c.check(`${tag}: both pools are empty after the whip`, A.freeAfter && B.freeAfter, `${A.freeAfter} ${B.freeAfter}`);
+      c.check(`${tag}: A is still predicted`, r.predicted, String(r.predicted));
+      // the attach itself is the server's (nothing the client could have predicted): one correction of up to ~ a tick-lead of the pull; after it the cable is in the replay
+      c.range(`${tag}: A's largest correction while tied`, maxCorr, 0, rttMs > 100 ? 1.2 : 0.5, " m");
+      c.range(`${tag}: A's corrections over 5 cm while tied`, corr.filter((x) => x > 0.05).length, 0, 4);
+      c.check(`${tag}: no NaN in the drawn pose`, !r.nan, String(r.nan));
+      c.check(
+        `${tag}: B got one tetherHit and one tetherBreak event`,
+        V?.tap.events.tetherHit === 1 && V?.tap.events.tetherBreak === 1,
+        JSON.stringify({ hit: V?.tap.events.tetherHit, brk: V?.tap.events.tetherBreak }),
+      );
+      const wB = V?.tap.tethers.get(tetherId);
+      c.check(
+        `${tag}: B's wire entry names the cars at both ends and the owner`,
+        !!wB && wB.first.a[0] === meIdx && wB.first.b[0] === V!.index && wB.first.o === meIdx && wB.first.s === 0,
+        JSON.stringify(wB?.first),
+      );
+      V?.dispose();
+    });
+  }
+};
+
+/**
+ * v23 WP5 `smokeNet`: racer A (predicted, autopilot) taps its Smoke. The cloud shows on A's screen at the press, before any snapshot
+ * carries it, and the server's volume then takes it over (ONE cloud, no negative ids left, the own `smoke` event swallowed); racer B
+ * (a second replica client) gets the volume at the server's place with the server's id and the burst event, the three concealment
+ * pools (server, A, B) answer the lock / minimap queries alike, and A's loadout (the smoke fuel) never mismatches.
+ */
+const smokeNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      let viewer: Viewer | null = null;
+      let phase = "wait" as "wait" | "given" | "pressing" | "watch" | "done";
+      let pressCalls = 0;
+      let pressAt = 0;
+      let predictedAt = -1;
+      let nowT = 0;
+      let givenOk = false;
+      const tapA = new WireTap();
+      let fuel0 = 0;
+      let fuel1 = 0;
+      let swallowed0 = 0;
+      let reasons0: Record<string, number> = {};
+      let end = { ownVolumes: -1, negative: -1, ids: [] as number[], serverIds: [] as number[], bOk: false, bDist: 99, aDist: 99, hideA: [] as boolean[], hideB: [] as boolean[], hideS: [] as boolean[], swallowed: 0, reasons: {} as Record<string, number>, fuel: 0 };
+      const r = await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 25,
+        mapId: "test-oval",
+        laps: 5,
+        beforeStart: async () => {
+          viewer = await connectViewer(rig.url, env, "test-oval", rttMs, "Viewer");
+        },
+        stopWhen: () => phase === "done",
+        inputOverride: (_car, _s, base) => {
+          if (phase !== "pressing") return base;
+          if (pressCalls === 0) pressAt = performance.now();
+          return { ...base, useSecondary: pressCalls++ < 3 };
+        },
+        onFrame: (session, net, frame, dt) => {
+          const v = viewer!;
+          v.pump(dt);
+          tapA.scan(net);
+          const me = net.myIndex;
+          const car = session.racers[me]!;
+          nowT = performance.now();
+          if (phase === "wait" && car.speedKmh > 60 && frame > 240 && v.session) {
+            phase = "given";
+            void net.debug({ do: "item", car: me, item: "smoke" }).then((rep) => (givenOk = rep.ok));
+          }
+          if (phase === "given" && car.loadout.rear?.id === "smoke") {
+            phase = "pressing";
+            fuel0 = car.loadout.rear.charges;
+            swallowed0 = session.fireStats().swallowed;
+            reasons0 = { ...session.predictionStats().reasons };
+          }
+          if (phase === "pressing" && pressCalls > 3) phase = "watch";
+          if (phase === "pressing" || phase === "watch") {
+            if (predictedAt < 0 && session.concealment.count > 0 && session.concealment.list.some((x) => x.active && x.owner === me)) predictedAt = nowT;
+          }
+          if (phase === "watch" && nowT - pressAt > 2600) {
+            const own = session.concealment.list.filter((x) => x.active && x.owner === me && !x.puff);
+            const srv = rig.server.game.currentRace?.session;
+            const sv = srv?.concealment.list.filter((x) => x.active && !x.puff) ?? [];
+            const bPool = v.session!.concealment;
+            const bVol = bPool.list.find((x) => x.active && sv[0] && x.id === sv[0].id);
+            const aVol = own[0];
+            const cx = sv[0]?.x ?? 0;
+            const cz = sv[0]?.z ?? 0;
+            const cy = sv[0]?.y ?? 1;
+            const probe = (cn: { hides(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean } | undefined): boolean[] =>
+              cn ? [cn.hides(cx + 20, cy, cz, cx, cy, cz), cn.hides(cx + 20, cy, cz, cx + 60, cy, cz), cn.hides(cx - 12, cy, cz, cx + 12, cy, cz)] : [];
+            end = {
+              ownVolumes: own.length,
+              negative: session.concealment.list.filter((x) => x.active && x.id < 0).length,
+              ids: own.map((x) => x.id),
+              serverIds: sv.map((x) => x.id),
+              bOk: !!bVol,
+              bDist: bVol && sv[0] ? Math.hypot(bVol.x - sv[0].x, bVol.z - sv[0].z) : 99,
+              aDist: aVol && sv[0] ? Math.hypot(aVol.x - sv[0].x, aVol.z - sv[0].z) : 99,
+              hideA: probe(session.concealment),
+              hideB: probe(bPool),
+              hideS: probe(srv?.concealment),
+              swallowed: session.fireStats().swallowed - swallowed0,
+              reasons: diffReasons(session.predictionStats().reasons, reasons0),
+              fuel: car.loadout.rear?.charges ?? 0,
+            };
+            fuel1 = end.fuel;
+            phase = "done";
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      const V = viewer as Viewer | null;
+      const tag = `smoke ${rttMs}`;
+      const serverAtMs = tapA.firstSmokeAtMs;
+      console.log(
+        `    [smokeNet] rtt ${rttMs}: press -> own cloud ${fmt(predictedAt - pressAt)} ms, press -> first snapshot with smoke ${fmt(serverAtMs - pressAt)} ms; ` +
+          `A volumes ${end.ownVolumes} (negative ${end.negative}) ids ${JSON.stringify(end.ids)} server ${JSON.stringify(end.serverIds)}; ` +
+          `B dist ${fmt(end.bDist)} m, A dist ${fmt(end.aDist)} m; hides S ${JSON.stringify(end.hideS)} A ${JSON.stringify(end.hideA)} B ${JSON.stringify(end.hideB)}; ` +
+          `swallowed ${end.swallowed}, replay reasons ${JSON.stringify(end.reasons)}, fuel ${fuel0} -> ${fuel1}`,
+      );
+      c.check(`${tag}: the smoke was granted and pressed`, givenOk && phase === "done" && pressAt > 0, `${givenOk} ${phase}`);
+      c.check(`${tag}: the own cloud shows within 80 ms of the press`, predictedAt > 0 && predictedAt - pressAt < 80, fmt(predictedAt - pressAt));
+      c.check(`${tag}: ... before any snapshot carried it`, serverAtMs < 0 || predictedAt < serverAtMs, `${fmt(predictedAt - pressAt)} vs ${fmt(serverAtMs - pressAt)} ms`);
+      c.check(`${tag}: A shows exactly one burst of its own (no double cloud, no predicted leftover)`, end.ownVolumes === 1 && end.negative === 0, `${end.ownVolumes} / ${end.negative}`);
+      c.check(`${tag}: A's cloud carries the server's id`, end.ids.length === 1 && end.serverIds.includes(end.ids[0]!), `${JSON.stringify(end.ids)} in ${JSON.stringify(end.serverIds)}`);
+      c.range(`${tag}: A's cloud is where the server's is`, end.aDist, 0, 1.0, " m");
+      c.check(`${tag}: B has the server's volume by id`, end.bOk, String(end.bOk));
+      c.range(`${tag}: B's cloud is where the server's is`, end.bDist, 0, 1.0, " m");
+      c.check(`${tag}: the pools answer hides(): server == A == B (inside hidden, far not, through yes)`, JSON.stringify(end.hideS) === JSON.stringify(end.hideA) && JSON.stringify(end.hideS) === JSON.stringify(end.hideB) && end.hideS[0] === true && end.hideS[1] === false, JSON.stringify([end.hideS, end.hideA, end.hideB]));
+      c.check(`${tag}: B got the burst event once`, V?.tap.events.smoke === 1, String(V?.tap.events.smoke));
+      c.check(`${tag}: A's own burst event was swallowed (played at the press)`, end.swallowed >= 1, String(end.swallowed));
+      c.range(`${tag}: no loadout mismatch replays around the press`, Object.entries(end.reasons).filter(([k]) => k.startsWith("loadout")).reduce((a, [, n]) => a + n, 0), 0, 1);
+      c.check(`${tag}: the fuel was spent by the burst (15)`, fuel0 - fuel1 >= 14 && fuel0 - fuel1 <= 16, `${fuel0} -> ${fuel1}`);
+      c.check(`${tag}: no NaN in the drawn pose`, !r.nan, String(r.nan));
+      V?.dispose();
+    });
+  }
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  tetherNet,
+  smokeNet,
   predictTune,
   predictGatling,
   predictStall,
@@ -4265,5 +4610,12 @@ export async function runNetScenarios(
     out.push(r);
     onResult(r);
   }
+  return out;
+}
+
+/** The reasons counted since `before` (v23 netsim). */
+function diffReasons(now: Record<string, number>, before: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(now)) if (n - (before[k] ?? 0) > 0) out[k] = n - (before[k] ?? 0);
   return out;
 }

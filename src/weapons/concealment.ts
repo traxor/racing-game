@@ -12,14 +12,17 @@
 //   * isHidden(p): a point inside enough smoke (density >= hiddenDensity), e.g. a car in the cloud.
 //   * hides(a, b): "can `a` not see / lock `b`": b is hidden, or the way to it is occluded past lockOcclusion.
 //
-// ONLINE (a later work package; nothing of this is replicated yet): the clouds are server state. A replica needs the list
-// (owner, x, y, z, vx, vz, age, ttl, r1) in the snapshot (`smoke` list) and a `smoke` event for the burst / puff drop;
-// the client then calls `spawn` with the snapshot's age so its veil, minimap and nametags match the server's locks.
+// ONLINE (v23 WP5): the clouds are server state. The snapshot's `smoke` list (net/smokeNet.ts) is complete each time; a replica
+// calls `syncReplica` with it (new serials spawn at the server's age, serials that are gone are dropped, the rest keep drifting
+// here), so its veil, minimap and nametags match the server's locks. A predicted burst of the own car is a volume with a NEGATIVE
+// id (`markPredicted`): the sync leaves it alone until the session adopts the server's volume into it (`adopt`) or drops it.
 import { TUNING } from "../config/tuning";
 
 /** One cloud. Plain data, reused (the pool never grows). */
 export interface SmokeVolume {
   active: boolean;
+  /** Spawn serial (> 0; the server's own, replicated); a negative id = a replica's predicted burst not yet confirmed. */
+  id: number;
   /** Car index of the dropper (-1 = nobody). */
   owner: number;
   x: number;
@@ -34,6 +37,21 @@ export interface SmokeVolume {
   /** Full radius (m) once grown. */
   r1: number;
   /** A burst (tap) or a trail puff (hold): only the look differs. */
+  puff: boolean;
+}
+
+/** One volume of a replicated list (net/smokeNet.ts decodes the wire form into it). */
+export interface ReplicaSmoke {
+  id: number;
+  owner: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  age: number;
+  ttl: number;
+  r1: number;
   puff: boolean;
 }
 
@@ -66,10 +84,14 @@ export class Concealment implements Veil {
   count = 0;
   /** Spawn counter (tests, effects: a new cloud shows up when it changes). */
   spawned = 0;
+  /** Replica: serials of predicted bursts (negative), counting down. */
+  private predSerial = 0;
+  private readonly seen = new Set<number>();
 
   constructor(capacity: number = TUNING.weapons.smoke.capacity) {
     this.list = Array.from({ length: capacity }, () => ({
       active: false,
+      id: 0,
       owner: -1,
       x: 0,
       y: 0,
@@ -88,6 +110,7 @@ export class Concealment implements Veil {
     for (const v of this.list) v.active = false;
     this.count = 0;
     this.spawned = 0;
+    this.predSerial = 0;
   }
 
   /**
@@ -105,6 +128,7 @@ export class Concealment implements Veil {
     ttl: number,
     puff = false,
     age = 0,
+    id = 0,
   ): SmokeVolume {
     let slot: SmokeVolume | null = null;
     let oldest: SmokeVolume | null = null;
@@ -118,6 +142,7 @@ export class Concealment implements Veil {
     const v = slot ?? oldest!;
     if (slot !== null) this.count++;
     v.active = true;
+    v.id = id !== 0 ? id : this.spawned + 1;
     v.owner = owner;
     v.x = x;
     v.y = y;
@@ -130,6 +155,67 @@ export class Concealment implements Veil {
     v.puff = puff;
     this.spawned++;
     return v;
+  }
+
+  /** Replica: marks a freshly spawned volume as a predicted burst (a negative id); returns the id. */
+  markPredicted(v: SmokeVolume): number {
+    v.id = --this.predSerial;
+    return v.id;
+  }
+
+  /** Replica: is the volume that was marked `id` still the same predicted burst (not expired, not recycled)? */
+  predictedLive(v: SmokeVolume, id: number): boolean {
+    return v.active && v.id === id;
+  }
+
+  /** Replica: the predicted burst `v` is the server's volume `s`: it takes the server's id and state (no new spawn, no look change). */
+  adopt(v: SmokeVolume, s: Readonly<ReplicaSmoke>): void {
+    v.id = s.id;
+    v.owner = s.owner;
+    v.x = s.x;
+    v.y = s.y;
+    v.z = s.z;
+    v.vx = s.vx;
+    v.vz = s.vz;
+    v.age = s.age;
+    v.ttl = s.ttl;
+    v.r1 = s.r1;
+  }
+
+  /**
+   * Replica: mirrors the server's list. Volumes whose serial is not in `list` are dropped (predicted ones, negative ids, are left
+   * to the caller), serials this pool lacks are spawned at the server's age, the rest keep drifting here (a volume whose age is
+   * more than `resyncS` off the server's is put back to its state). `taken`: ids the caller adopts into a predicted burst
+   * (they are not spawned). Returns how many volumes were spawned.
+   */
+  syncReplica(list: readonly ReplicaSmoke[], taken?: ReadonlySet<number>, resyncS = 0.5): number {
+    const seen = this.seen;
+    seen.clear();
+    for (const s of list) seen.add(s.id);
+    for (const v of this.list) {
+      if (!v.active || v.id <= 0 || seen.has(v.id)) continue;
+      v.active = false;
+      this.count--;
+    }
+    let spawned = 0;
+    for (const s of list) {
+      const have = this.list.find((v) => v.active && v.id === s.id);
+      if (have) {
+        if (Math.abs(have.age - s.age) > resyncS) {
+          have.age = s.age;
+          have.x = s.x;
+          have.y = s.y;
+          have.z = s.z;
+          have.vx = s.vx;
+          have.vz = s.vz;
+        }
+        continue;
+      }
+      if (taken?.has(s.id)) continue;
+      this.spawn(s.owner, s.x, s.y, s.z, s.vx, s.vz, s.r1, s.ttl, s.puff, s.age, s.id);
+      spawned++;
+    }
+    return spawned;
   }
 
   /** Ages and drifts every volume by `dt`; expired ones return to the pool. */

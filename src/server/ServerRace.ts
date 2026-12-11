@@ -24,7 +24,7 @@ import {
 import type { NetEvent, NetInput, NetMe, NetRacer, NetSnapshot, PlayerId, ServerMessage } from "../net/protocol";
 import type { RaceCarState } from "../race/RaceManager";
 import { applyCarCommand } from "../sandbox/carCommands";
-import type { TargetCommand } from "../sandbox/scenario";
+import type { DebugCommand, TargetCommand } from "../sandbox/scenario";
 import { RaceSession } from "../race/RaceSession";
 import type { NetWorld } from "../race/RaceSession";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -380,6 +380,8 @@ export class ServerRace {
         projectiles: w.projectiles,
         hazards: w.hazards,
         holes: w.holes,
+        ...(w.tethers ? { tethers: w.tethers } : {}),
+        ...(w.smoke ? { smoke: w.smoke } : {}),
         events: [],
         stats: this.liveStats(),
         lat: this.latencies(),
@@ -488,6 +490,26 @@ export class ServerRace {
     return applyCarCommand(this.session.debug, cmd);
   }
 
+  /** v23 debug commands on the server's session (tether / untether / smokeAt): tests and scenarios. */
+  applyWorldDebug(cmd: Extract<DebugCommand, { do: "tether" | "untether" | "smokeAt" }>): string | null {
+    if (this.stopped) return "the race is over";
+    const d = this.session.debug;
+    try {
+      if (cmd.do === "tether") {
+        const { do: _do, a, b, ...opts } = cmd;
+        return d.tether(a, b, opts) < 0 ? "the tether pool is full or a racer index is out of range" : null;
+      }
+      if (cmd.do === "untether") {
+        d.untether(cmd.id);
+        return null;
+      }
+      d.smokeAt(cmd.x, cmd.z, cmd.r);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  }
+
   /** Logs (once) each racer the activity rule has just retired. Its player stays connected and gets the result (DNF). */
   private noteIdleRetired(): void {
     for (const s of this.slots) {
@@ -539,6 +561,8 @@ export class ServerRace {
           ? world.events.filter((e) => e.type !== "dmg")
           : world.events,
       };
+      if (world.tethers) snap.tethers = world.tethers;
+      if (world.smoke) snap.smoke = world.smoke;
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;
@@ -560,6 +584,8 @@ export class ServerRace {
         holes: world.holes,
         events: filterDmgEvents(world.events, s.index) as NetEvent[],
       };
+      if (world.tethers) snap.tethers = world.tethers;
+      if (world.smoke) snap.smoke = world.smoke;
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;

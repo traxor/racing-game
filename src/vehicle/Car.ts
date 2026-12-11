@@ -26,6 +26,7 @@ import {
   CAR_FLAG_DRIFTING,
   CAR_FLAG_FIRING,
   CAR_FLAG_OVERHEAT,
+  CAR_FLAG_SMOKING,
   CAR_FLAG_STUCK,
   CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
@@ -979,6 +980,22 @@ export class Car {
     g.target = s.gt ?? -1;
     if (this.loadout.roof?.id === "gatling") this.loadout.roof.heat = (s.gh ?? 0) / 100;
     else resetGun(g);
+    // the Smoke trail: the hold timer is not replicated, the flag says the trail is being laid (weapons/smokeItem.ts smokeTrailing)
+    const rear = this.loadout.rear;
+    if (rear !== null && rear.id === "smoke") rear.heat = (s.f & CAR_FLAG_SMOKING) !== 0 ? TUNING.weapons.smoke.holdDelayS : 0;
+  }
+
+  /**
+   * Replica: after `setProxyKinematics` put this remote car at a dead-reckoned pose, the cached sim pose (position, axes, velocity:
+   * what the tether ends of the predicted step read) follows it. The next `applyNetState` writes the drawn pose again.
+   */
+  syncCachedPose(v: readonly [number, number, number]): void {
+    const q = this.root.rotationQuaternion as Quaternion;
+    this.position.copyFrom(this.root.position);
+    AXIS_FORWARD.rotateByQuaternionToRef(q, this.forward);
+    AXIS_RIGHT.rotateByQuaternionToRef(q, this.right);
+    AXIS_UP.rotateByQuaternionToRef(q, this.up);
+    this.velocity.set(v[0], v[1], v[2]);
   }
 
   /**

@@ -77,6 +77,28 @@ export interface TetherEvent {
 
 const EVENT_CAP = 32;
 
+/** One tether of a replicated list (the decoded wire form, net/tetherNet.ts). `broken`: it ended less than `snapHoldS` ago (`cause`);
+ *  the numbers of a broken one are not sent (zeros). */
+export interface ReplicaTether {
+  id: number;
+  kind: TetherKind;
+  owner: number;
+  a: TetherEnd;
+  b: TetherEnd;
+  rest: number;
+  age: number;
+  ttl: number;
+  broken: boolean;
+  cause: TetherBreakCause | null;
+  minLen: number;
+  maxLen: number;
+  reelSpeed: number;
+  stiffness: number;
+  damping: number;
+  maxForceN: number;
+  breakN: number;
+}
+
 interface RayEngine {
   raycastToRef(from: Vector3, to: Vector3, result: PhysicsRaycastResult, query?: { collideWith?: number }): void;
 }
@@ -483,6 +505,154 @@ export class TetherSystem {
     );
   }
 
+  // ------------------------------------------------------------------ online replica (v23 WP5)
+
+  /**
+   * Online client: mirrors the server's tether list (`list` = the snapshot's, decoded). The server decides what exists and what
+   * broke; this pool never breaks a tether on its own except through the car-side releases that run inside a predicted step (a
+   * reset / respawn of a predicted car), which the next snapshot confirms. Per tether id:
+   *   - live here, absent or broken in the list: it ends (cause of the list, else "manual"), the whip plays from the last ends;
+   *   - in the list as live, not here: it is created with every number of the wire form;
+   *   - in both, `restore` true: its rest length and age are put back to the server's (a replay starts from that state); false:
+   *     the predicted rest length (the reel) is kept, it is the better estimate of the present;
+   *   - broken here (a predicted release) but live in the list: stays broken (the server has not seen the release yet) unless
+   *     `restore` is true, which revives it (a replay re-runs the release).
+   * `watch` = the car indexes whose tethers matter to the caller (the predicted cars). Returns true when a tether with an end on
+   * one of them appeared, ended or was revived (a prediction that ran without it must replay).
+   */
+  applyReplica(list: readonly ReplicaTether[], restore: boolean, watch: readonly number[] = []): boolean {
+    let touched = false;
+    const watches = (a: number, b: number): boolean => watch.includes(a) || watch.includes(b);
+    for (const t of this.slots) {
+      if (t.state !== "live") continue;
+      const n = listFind(list, t.id);
+      if (n && !n.broken) continue;
+      t.state = "broken";
+      t.cause = n?.cause ?? "manual";
+      t.brokenAge = 0;
+      t.tension = 0;
+      if (watches(t.a.car, t.b.car)) touched = true;
+    }
+    for (const n of list) {
+      if (n.broken) continue;
+      let t = this.get(n.id);
+      if (t && t.state === "broken") {
+        if (!restore) continue;
+        t.state = "live";
+        t.cause = null;
+        t.brokenAge = 0;
+        if (watches(t.a.car, t.b.car)) touched = true;
+      } else if (!t) {
+        const cars = this.host.cars;
+        if ((n.a.car >= 0 && !cars[n.a.car]) || (n.b.car >= 0 && !cars[n.b.car])) continue; // a car this replica does not have
+        for (const s of this.slots)
+          if (s.state === "free") {
+            t = s;
+            break;
+          }
+        if (!t) continue; // the pool is full: a cable more than the server's cap cannot be
+        t.id = n.id;
+        t.state = "live";
+        t.cause = null;
+        t.kind = n.kind;
+        t.owner = n.owner;
+        copyEnd(t.a, n.a);
+        copyEnd(t.b, n.b);
+        t.minLen = n.minLen;
+        t.maxLen = n.maxLen;
+        t.reelSpeed = n.reelSpeed;
+        t.stiffness = n.stiffness;
+        t.damping = n.damping;
+        t.maxForceN = n.maxForceN;
+        t.breakN = n.breakN;
+        t.breakSlipDeg = 0; // the server breaks cables
+        t.ttl = n.ttl;
+        t.slipT = 0;
+        t.los = false;
+        t.tension = 0;
+        t.length = 0;
+        t.brokenAge = 0;
+        this.endWorld(t.a, this.pa, this.va);
+        this.endWorld(t.b, this.pb, this.vb);
+        t.wa.x = this.pa.x;
+        t.wa.y = this.pa.y;
+        t.wa.z = this.pa.z;
+        t.wb.x = this.pb.x;
+        t.wb.y = this.pb.y;
+        t.wb.z = this.pb.z;
+        t.rest = n.rest;
+        t.age = n.age;
+        if (watches(t.a.car, t.b.car)) touched = true;
+        continue;
+      }
+      if (restore) {
+        t.rest = Math.max(t.minLen, Math.min(t.maxLen, n.rest));
+        t.age = n.age;
+      }
+    }
+    return touched;
+  }
+
+  /**
+   * Online client, once per frame outside a predicted step: ages the snapped cables (they leave the pool after `snapHoldS`) and
+   * refreshes what the visuals and the audio read of every live one (the end positions, the length and the tension at the cars'
+   * current poses). No forces: a replica's cars are moved by their snapshots, the own car's pull is applied in `step(dt, predicted)`.
+   */
+  stepReplica(dt: number): void {
+    const T = TUNING.weapons.tether;
+    const cars = this.host.cars;
+    for (const t of this.slots) {
+      if (t.state === "free") continue;
+      if (t.state === "broken") {
+        t.brokenAge += dt;
+        if (t.brokenAge >= T.snapHoldS) {
+          t.state = "free";
+          t.id = -1;
+        }
+        continue;
+      }
+      if ((t.a.car >= 0 && !cars[t.a.car]) || (t.b.car >= 0 && !cars[t.b.car])) continue;
+      this.endWorld(t.a, this.pa, this.va);
+      this.endWorld(t.b, this.pb, this.vb);
+      t.wa.x = this.pa.x;
+      t.wa.y = this.pa.y;
+      t.wa.z = this.pa.z;
+      t.wb.x = this.pb.x;
+      t.wb.y = this.pb.y;
+      t.wb.z = this.pb.z;
+      const ev = this.ev;
+      evalTether(
+        t,
+        this.pa.x,
+        this.pa.y,
+        this.pa.z,
+        this.va.x,
+        this.va.y,
+        this.va.z,
+        this.pb.x,
+        this.pb.y,
+        this.pb.z,
+        this.vb.x,
+        this.vb.y,
+        this.vb.z,
+        ev,
+      );
+      t.length = ev.len;
+      t.tension = ev.force;
+    }
+  }
+
+  /** Online client: the cars at the far end of every live tether that has an end on `car` (the cars the own car is tied to). */
+  tetheredWith(car: number, out: number[]): number {
+    out.length = 0;
+    for (const t of this.slots) {
+      if (t.state !== "live") continue;
+      if (t.a.car === car && t.b.car >= 0) out.push(t.b.car);
+      else if (t.b.car === car && t.a.car >= 0) out.push(t.a.car);
+    }
+    return out.length;
+  }
+
   /** Online replica / replay: puts one tether's state back (the snapshot's rest length and age). */
   restore(id: number, rest: number, age: number): void {
     const t = this.get(id);
@@ -497,4 +667,9 @@ function copyEnd(to: TetherEnd, from: TetherEnd): void {
   to.x = from.x;
   to.y = from.y;
   to.z = from.z;
+}
+
+function listFind(list: readonly ReplicaTether[], id: number): ReplicaTether | null {
+  for (const n of list) if (n.id === id) return n;
+  return null;
 }
