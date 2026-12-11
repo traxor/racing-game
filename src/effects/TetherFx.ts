@@ -26,6 +26,8 @@ export class TetherFx {
   private readonly b = new Vector3();
   private readonly p = new Vector3();
   private readonly q = new Vector3();
+  /** Render-time age of each slot's whip. */
+  private readonly whipAge = new Float32Array(TUNING.weapons.tether.cap);
 
   constructor(scene: Scene, night = false) {
     const T = TUNING.weapons.tether;
@@ -90,12 +92,14 @@ export class TetherFx {
     Vector3.TransformCoordinatesFromFloatsToRef(e.x, e.y, e.z, m, out);
   }
 
-  /** One frame: rewrites both pools from the tether list (`dt` unused: the whip runs off `brokenAge`, set by the sim). */
-  sync(slots: readonly Tether[], cars: readonly Car[]): void {
+  /** One frame: rewrites both pools from the tether list (`dt` = render seconds, ages the whips). */
+  sync(slots: readonly Tether[], cars: readonly Car[], dt: number): void {
     const T = TUNING.weapons.tether;
     this.cable.begin();
     this.hooks.begin();
-    for (const t of slots) {
+    for (let si = 0; si < slots.length; si++) {
+      const t = slots[si]!;
+      if (t.state !== "broken") this.whipAge[si] = 0;
       if (t.state === "free") continue;
       if (t.state === "live") {
         this.endPos(t.a, cars, t.wa, this.a);
@@ -107,14 +111,17 @@ export class TetherFx {
         this.hook(this.b, this.a);
       } else {
         // the whip: the last known ends, each half recoiling toward its own end while a wave dies out
-        const w = Math.min(1, t.brokenAge / T.whipS);
-        if (w >= 1) continue;
+        // aged in render time: the sim does not tick while paused, so a sim-side age would leave the whip hanging
+        const age = (this.whipAge[si] = (this.whipAge[si] ?? 0) + dt);
+        const w = Math.min(1, age / T.whipS);
+        // a reset / respawn teleports the car: the stale ends would draw a whip where nothing is any more
+        if (w >= 1 || t.cause === "reset") continue;
         this.a.set(t.wa.x, t.wa.y, t.wa.z);
         this.b.set(t.wb.x, t.wb.y, t.wb.z);
         const half = Math.max(1, T.segments >> 1);
         const reach = 0.5 * (1 - w);
         const amp = (1 - w) * Math.min(1.2, Vector3.Distance(this.a, this.b) * 0.08);
-        const phase = t.brokenAge * 38;
+        const phase = age * 38;
         this.p.set(
           this.a.x + (this.b.x - this.a.x) * reach,
           this.a.y + (this.b.y - this.a.y) * reach,
