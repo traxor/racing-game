@@ -968,6 +968,7 @@ export const TUNING = {
         steerRate: 0.9, // rad/s the bolt turns toward its target (it can still miss a dodging car; Flares clear the lock)
         leadFactor: 1, // aim-ahead on the target's velocity
         reelMps: 14, // m/s the rest length shrinks while the button is held
+        holdM: 6, // m: the reel stops at this bumper gap (a slingshot in the target's draft) instead of pulling the owner into it
         maxForceN: 9000, // the pull on each end (a Striker: ~0.7 g)
         slipN: 7000, // slipping clutch: the rope pays out above this pull (78% of the cap), so a faster target tows instead of snapping the line
         ttlS: 5,
@@ -975,7 +976,7 @@ export const TUNING = {
         tapReelS: 1.2, // s the line reels at least after the hook lands when the button was already up (a tap)
         boltHp: 3, // the bolt's own hit (it chews a covering shield: a Rear guard / Ram plate blocks the hook)
         boltPartGain: 0.4,
-        closeM: 4.5, // m: the line ends with the owner this close to the target = a ram contact
+        closeM: 11, // m (car centres): the line ends with the owner reeled in this close = a ram contact (reaches the hold gap)
         ramHp: 7,
         ramPartGain: 1.0,
       },

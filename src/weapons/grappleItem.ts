@@ -202,7 +202,7 @@ export function tickGrapple(ctx: GameContext, owner: Car, item: MountedItem, dt:
         kind: "harpoon",
         owner: ownerIdx,
         localB: { x: b.hitLocalX, y: TUNING.weapons.tether.attachHeightM, z: b.hitLocalZ },
-        minLenM: 2.5,
+        minLenM: H.holdM,
         maxLenM: H.rangeM * 2,
         reelMps: H.reelMps,
         maxForceN: H.maxForceN,
