@@ -1,6 +1,6 @@
 # PLAN v22: weapons punch (more wrecks, bigger throws, real flips)
 
-Status: proposal. Goal: weapon hits should *feel* decisive. A Seeker should send a car flying and sometimes onto its roof,
+Status: done (0.25.0). See "As built" at the end for what changed from the proposal. Goal: weapon hits should *feel* decisive. A Seeker should send a car flying and sometimes onto its roof,
 a pack hit should hurt everyone near it, and wrecks should happen about twice as often as today. This is not a sim.
 
 ## 1. Where we are (measured / read from `config/tuning.ts`)
@@ -130,3 +130,48 @@ Version: minor bump (player-visible gameplay change).
 
 WP1 (numbers) -> measure -> WP2 (splash + knock crash) -> WP3 (roll) -> measure -> WP4 -> measure. Item supply (`pickup.respawnTime`) and repair kits stay as they are.
 Each step keeps `npm run sim` green; tune against the wrecks-per-race table rather than by feel alone.
+
+## 5. As built (0.25.0)
+
+Differences from the proposal above:
+
+- **WP1 chip damage went further** to reach the wreck rate without touching supply or repair kits (WP5 was dropped):
+  Gatling 1.4 HP / round (28 HP/s), Darts 22, Hornet 10. Seeker 45, Tail-gunner 38, Mine 40, Spikes 6 / wheel, ram 3.0 / 6000
+  as proposed.
+- **WP2:** splash is a "rocket"-kind hit (short weak grip slide, no second knock). Knock crashes and the roof landing are
+  credited to the hitter under the weapon's own item (no new `ItemId`, nothing changes on the wire). `CarHealth` keeps
+  `knockSource` / `knockItem` / `knockAir` / `roofDone` in its save/restore (prediction replays). Touchdown = a wheel grounded or
+  any chassis contact; pure decision `roofLanding` in `vehicle/Damage.ts`.
+- **WP3:** the roll numbers came out about twice the estimate (the body's roll inertia is higher than the box estimate):
+  Seeker 3000, Tail-gunner 2800, Mine 4400, Darts 500. `blastRollShare` (`vehicle/Damage.ts`): the car tips away from the
+  blast, a side hit rolls, an end hit pitches, a corner both; under the car (a mine) a nose-up pitch takes over (nose down when
+  reversing). A shield soaks the tumble by the share of the hit it absorbed. Measured flip chance (up.y < 0.3 within 2.5 s,
+  24 hit angles, 100 km/h; `scripts/probes/knockRoll.ts`):
+
+  | Class | Seeker | Tail-gunner | Darts | Mine |
+  |---|---|---|---|---|
+  | Striker | 42% | 0% | 0% | 80% |
+  | Bulwark | 8% | 0% | 0% | 67% |
+  | Wasp | 75% | 63% | 0% | 100% |
+  | Lance | 50% | 4% | 0% | 80% |
+
+  The Seeker knock-up is now 1.0-2.5 m by class (was 0.5-1.2). One Seeker costs a Striker 45-76 HP with the throw and the
+  roof landing; a healthy car always survives one (`cars: one missile hit never wrecks`, band from the knock budget).
+- **WP4:** `RaceSession.drainDamage` books the tick's damage, explodes the new wrecks (`TUNING.damage.wreckBlast`, credited to the
+  KO's source; not for a drowned wreck, not on a replica or in a prediction), then books the blasts' damage in the same tick; a
+  chain wreck explodes on the next tick. Camera shake is full on a direct hit on the view car and on its own wreck.
+- **Bot fire timing** (`ai.combat.holdCapS` 20 -> 8) was tried and moved nothing beyond the noise; left unchanged.
+
+**Measured** (8 AI bots, 3 laps, `scripts/probes/aiPackWrecks.ts`, seeds 4242 / 3 / 4 on Pinewood, Canyon, Canal Quarter, Skyline):
+
+| Step | Wrecks per race (mean of 12) | Flips per race |
+|---|---|---|
+| Before (0.24) | 3.6 | 0.2 |
+| WP1 numbers + bigger impulses | 5.1 | 0.1 |
+| + WP2 splash / knock crash / roof | 5.1 | 0.1 |
+| + WP3 roll | 5.1 | 2.6 |
+| + WP4 wreck blast | 5.1 (packs have spread out by the time cars wreck) | 2.6 |
+| + chip damage (Gatling 1.4, Darts 22, Hornet 10) | **6.7** | **2.0** |
+
+The target of 9-10 was set with WP5 (item supply, repair kits) in the lever set. Without it the remaining sink is the repair
+kits (two per map, a full repair every 45 s); `TUNING.repair` is the next lever if races should be still more lethal.

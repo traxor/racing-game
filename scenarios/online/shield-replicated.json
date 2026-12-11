@@ -28,6 +28,6 @@
     { "name": "shieldHit events arrived", "at": 4.5, "path": "net.0.eventsSeen.shieldHit", "op": ">=", "value": 1 },
     { "name": "the plate broke: shieldBreak arrived", "at": "end", "path": "net.0.eventsSeen.shieldBreak", "op": ">=", "value": 1 },
     { "name": "the client sees the front mount empty", "at": "end", "path": "net.0.replicaLoadout.1.3", "op": "==", "value": 0 },
-    { "name": "the shield soaked the early hits: the plated car stays alive", "at": "end", "path": "racers.1.wrecked", "op": "==", "value": false }
+    { "name": "the shield soaked the early hits: the plated car is alive after two Seekers (v22: the third, 45 HP unshielded, may wreck it)", "at": 5.4, "path": "racers.1.wrecked", "op": "==", "value": false }
   ]
 }

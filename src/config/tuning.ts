@@ -294,7 +294,7 @@ export const TUNING = {
     //   missile knock-up (m)          1.59     1.03    2.48    1.89   (v22: 16500 N*s / 0.48 up, a rear hit; was 0.76 0.49 1.20 0.90)
     //   missile roll, side hit (deg)    90       92     180      97   (v22 `missile.roll`; 90 = on its side, 180 = on its roof)
     //   wall 80 km/h HP lost           40       58      59      71
-    //   effective HP (hp / armor)     100      133      86      92
+    //   effective HP (hp / armor)     100      122      95      99   (v22: bulwark 110, lance 104)
     //   missiles to wreck                3        3       3       3   (v22: the Seeker is 45 HP; was 4 for the Bulwark)
     //   clean lap oval (s)           28.15    29.15   27.90   29.15
     //   clean lap pinewood (s)       70.65    73.20   71.95   71.15
@@ -377,7 +377,7 @@ export const TUNING = {
         minGearTime: 0.5,
         launchRpm: 3000,
       },
-      damage: { maxHealth: 112, armor: 0.9, partResist: 0.75 },
+      damage: { maxHealth: 110, armor: 0.9, partResist: 0.75 }, // v22: 110 (was 112) keeps the under-fire spread <= 6% with the harder throws (chip share must stay <= 0.8 x striker)
     },
     // Wasp: light and agile. Best grip, steering, launch and off-road pace; low top speed and weak boost, soft on
     // crashes (small pool, parts break a bit easier).
@@ -498,7 +498,7 @@ export const TUNING = {
         minGearTime: 0.35,
         launchRpm: 4800,
       },
-      damage: { maxHealth: 103, armor: 1.05, partResist: 1.0 },
+      damage: { maxHealth: 104, armor: 1.05, partResist: 1.0 }, // v22: 104 (was 103), with the Bulwark at 110: under-fire spread
     },
   },
 
@@ -669,7 +669,7 @@ export const TUNING = {
       lifetime: 2, // s
       armTime: 0.04, // s before it can hit scenery / terrain
       fuseRadius: 1.4, // m: a car centre this close to the flight path is hit
-      hp: 18, // damage of a hit (v22: was 15)
+      hp: 22, // damage of a hit (v22: was 15)
       partGain: 1.1, // part damage gain (the Seeker's is damage.parts.missileGain)
       impulse: 5500, // N*s on a direct hit (a third of the Seeker's), mostly horizontal
       upFraction: 0.2,
@@ -714,7 +714,7 @@ export const TUNING = {
       lifetime: 3.5,
       armTime: 0.12,
       hitRadius: 1.7,
-      hp: 8, // v22 (was 7)
+      hp: 10, // v22 (was 7)
       partGain: 0.9,
       impulse: 1100, // a shove, little knock-up
       upFraction: 0.1,
@@ -734,7 +734,7 @@ export const TUNING = {
       coneDeg: 25, // half-angle of the auto-aim cone around the nose (or tail)
       slewRate: 5, // rad/s: how fast the turret turns toward its aim
       spreadDeg: 0.4, // half-angle of the random cone of one round
-      hp: 1.1, // damage of a hit (before shields and armour; v22: was 0.9)
+      hp: 1.4, // damage of a hit (before shields and armour; v22: was 0.9)
       partGain: 1.2, // part damage gain (crashes: 1.6)
       impulse: 45, // N*s on the struck car, along the ray (a nudge, no knock-up)
       heatPerRound: 1 / 60, // 60 rounds (3 s of fire) from cold to the limit
