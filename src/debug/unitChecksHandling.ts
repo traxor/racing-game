@@ -150,8 +150,12 @@ function phases(r: UnitRecorder): void {
   run(s, c, 1, { grounded: 1 });
   r.eq("fewer than 2 wheels grounded: stays idle", s.phase, DRIFT_IDLE);
   s = fresh();
-  run(s, c, 1, { steer: 0.1, beta: 0 });
+  run(s, c, 1, { steer: 0, beta: 0 });
   r.eq("no steer and no slip: stays idle", s.phase, DRIFT_IDLE);
+  s = fresh();
+  run(s, c, 1, { steer: -0.1, beta: 0 });
+  r.eq("a light steer (an analog thumb just past the deadzone): entering", s.phase, DRIFT_ENTERING);
+  r.eq("a light steer latches its side", s.side, -1);
   s = fresh();
   run(s, c, 1, { steer: 0.5 });
   r.eq("steer > entry: entering", s.phase, DRIFT_ENTERING);
