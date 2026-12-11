@@ -117,7 +117,20 @@ import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, N
 import type { ReplicaSource, SampledInput } from "../net/replica";
 import { Prediction, aheadJumpSnaps } from "../net/Prediction";
 import { hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
-import { carStateFromNet, jumped, nearInput, selectNear } from "../net/nearCars";
+import {
+  carStateFromNet,
+  jumped,
+  nearContactRisk,
+  nearFlagsDiffer,
+  nearInput,
+  NearHistory,
+  newNearDelta,
+  NEAR_FLAG_BOOSTING,
+  NEAR_FLAG_DRIFTING,
+  POSE_VEL,
+  selectNear,
+  steerNear,
+} from "../net/nearCars";
 import type { NearCandidate } from "../net/nearCars";
 import { correctionBetween, isClear } from "../net/correctionSmoothing";
 import type { GroundHazard } from "./GroundHazards";
@@ -592,7 +605,19 @@ export class RaceSession implements GameContext {
     enters: 0,
     leaves: 0,
     corrections: [] as number[],
+    /** Continuous mode: history deltas applied (per car per snapshot), re-seeds asked for, and the time the deltas took (ms). */
+    deltas: 0,
+    reseeds: 0,
+    reseedPos: 0,
+    reseedFlags: 0,
+    deltaMs: 0,
   };
+  /** Continuous mode: the simulated state of each near car per tick (history-delta steering), and the snapshots in a row its flags disagreed. */
+  private readonly nearRing: (NearHistory | undefined)[] = [];
+  private readonly nearFlagBad: number[] = [];
+  private readonly nearPv = new Float64Array(POSE_VEL);
+  private readonly nearPv2 = new Float64Array(POSE_VEL);
+  private readonly nearDelta = newNearDelta();
   private readonly predDamageTmp: DamageEvent[] = [];
   private readonly predShieldTmp: ShieldEvent[] = [];
   private readonly predOil: GroundHazard[] = [];
@@ -601,7 +626,7 @@ export class RaceSession implements GameContext {
   private predDiag: ((r: ReplayDiag) => void) | null = null;
   private readonly nearBuilt = new Map<number, CarState>();
   /** Diagnostics: where the simulated near cars were after each predicted tick (tick -> car -> px py pz vx vy vz). */
-  private readonly nearHist = new Map<number, Map<number, number[]>>();
+  private readonly nearTrace = new Map<number, Map<number, number[]>>();
   private readonly nearEnterKey = new Map<number, number>();
   private readonly predCounters = {
     frames: 0,
@@ -3879,6 +3904,7 @@ export class RaceSession implements GameContext {
       if (shown) rm.setCarState(car, shown);
     }
     this.predCounters.steps++;
+    for (const j of this.nearSim) this.recordNear(j, key + 1);
     this.predictBoxes(key, car, phaseAtTick(snaps, key));
     if (this.predDiag) {
       const row = new Map<number, number[]>();
@@ -3886,8 +3912,8 @@ export class RaceSession implements GameContext {
         const o = this.racers[j]!;
         row.set(j, [o.position.x, o.position.y, o.position.z, o.velocity.x, o.velocity.y, o.velocity.z]);
       }
-      this.nearHist.set(key + 1, row);
-      this.nearHist.delete(key - 400);
+      this.nearTrace.set(key + 1, row);
+      this.nearTrace.delete(key - 400);
     }
     const p = car.position;
     if (Math.hypot(p.x - x0, p.y - y0, p.z - z0) > TUNING.net.prediction.hardTeleportM) {
@@ -3991,8 +4017,16 @@ export class RaceSession implements GameContext {
     let d = pred.decide(snap.tick, me.s);
     if (d.kind === "stale") return;
     if (d.kind === "match") {
-      // the near cars can touch the own car: they re-run with it from every server state
-      const joint = this.nearSim.length > 0 ? pred.replayAt(snap.tick, "near", true) : null;
+      // the near cars can touch the own car. forwardSim: they re-run with it from every server state; continuous: each is
+      // steered by its history delta, and only a large error or a lasting flag mismatch re-seeds (a joint replay)
+      let joint: ReturnType<Prediction["replayAt"]> = null;
+      if (this.nearSim.length > 0) {
+        if (TUNING.net.prediction.near.mode === "forwardSim" || this.nearContactLikely(car))
+          joint = pred.replayAt(snap.tick, "near", true);
+        else if (this.steerNearCars(pred, snap)) {
+          joint = pred.replayAt(snap.tick, "reseed", true);
+        }
+      }
       if (!joint) {
         this.predCounters.matches++;
         return;
@@ -4046,6 +4080,7 @@ export class RaceSession implements GameContext {
       d.reason !== "start" &&
       d.reason !== "ahead" &&
       d.reason !== "near" &&
+      d.reason !== "reseed" &&
       d.reason !== "enter"
     ) {
       const was = pred.stateAt(d.from);
@@ -4141,7 +4176,7 @@ export class RaceSession implements GameContext {
           near: near.map((j) => ({
             j,
             enteredAgo: pred.nextKey - (this.nearEnterKey.get(j) ?? -9999),
-            predAtS: this.nearHist.get(snap.tick)?.get(j),
+            predAtS: this.nearTrace.get(snap.tick)?.get(j),
             built: this.nearBuilt.get(j)!,
             wire: snap.cars[j]!,
             later: later.map((x) => ({ tick: x.tick, car: x.cars[j] })),
@@ -4197,7 +4232,118 @@ export class RaceSession implements GameContext {
     car.settleSuspension();
     for (const pad of this.boostPads) pad.setInside(car, pad.overlaps(car));
     this.setPreviousInput(j, input);
+    // the history starts again at the state it was put to
+    this.nearRing[j]?.clear();
+    this.nearFlagBad[j] = 0;
+    this.recordNear(j, snap.tick);
   }
+
+  /** Continuous mode: a near car is close enough to touch the own car soon (net/nearCars.ts `nearContactRisk`). */
+  private nearContactLikely(car: Car): boolean {
+    const N = TUNING.net.prediction.near;
+    const p = car.position;
+    const v = car.velocity;
+    for (const j of this.nearSim) {
+      const o = this.racers[j]!;
+      if (
+        nearContactRisk(
+          o.position.x - p.x,
+          o.position.z - p.z,
+          o.velocity.x - v.x,
+          o.velocity.z - v.z,
+          N.contactM,
+          N.contactHorizonS,
+        )
+      )
+        return true;
+    }
+    return false;
+  }
+
+  private recordNear(j: number, tick: number): void {
+    const car = this.racers[j]!;
+    const ring = (this.nearRing[j] ??= new NearHistory());
+    const pv = this.nearPv;
+    car.writePoseVel(pv, 0);
+    ring.record(
+      tick,
+      pv,
+      0,
+      (car.boosting ? NEAR_FLAG_BOOSTING : 0) | (car.drifting ? NEAR_FLAG_DRIFTING : 0),
+    );
+  }
+
+  /**
+   * Continuous mode, the own car matched snapshot `snap`: refreshes every near car's repeated input from it and steers each by
+   * its history delta (net/nearCars.ts `steerNear`). Returns true when a car needs a re-seed (position error over
+   * `near.reseedM`, not finite, or the wire's drift / boost flags disagreeing with the local car's for more than
+   * `near.reseedFlagSnaps` snapshots in a row): the caller then runs a joint replay from the wire.
+   */
+  private steerNearCars(pred: Prediction, snap: NetSnapshot): boolean {
+    const N = TUNING.net.prediction.near;
+    const dt = TUNING.sim.fixedDt;
+    const now = pred.nextKey;
+    const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+    let reseed = false;
+    for (const j of this.nearSim) {
+      const wire = snap.cars[j];
+      if (!wire) continue;
+      const other = this.racers[j]!;
+      nearInput(wire.in, (this.nearIn[j] ??= { ...NEUTRAL_INPUT }));
+      if (this.nearEntered.includes(j)) continue; // waits for its first reset
+      const ring = this.nearRing[j];
+      if (!ring || (wire.f & CAR_FLAG_WRECKED) !== 0) continue;
+      // the flags: the wire's at S against the local car's at S
+      const flags = ring.read(snap.tick, this.nearPv2);
+      if (flags >= 0 && nearFlagsDiffer(wire.f, flags)) {
+        const bad = (this.nearFlagBad[j] ?? 0) + 1;
+        this.nearFlagBad[j] = bad;
+        if (bad > N.reseedFlagSnaps) {
+          this.nearCounters.reseedFlags++;
+          reseed = true;
+          continue;
+        }
+      } else this.nearFlagBad[j] = 0;
+      other.restorePhysicsPose();
+      const body = this.nearPv;
+      other.writePoseVel(body, 0);
+      const r = steerNear(ring, wire, snap.tick, now, dt, N.reseedM, body, this.nearPv2, this.nearDelta, {
+        m: N.reseedVertM,
+        mps: N.reseedVertMps,
+        tiltRad: N.reseedTiltRad,
+      });
+      if (r === "reseed") {
+        this.nearCounters.reseedPos++;
+        reseed = true;
+        continue;
+      }
+      if (r !== "applied") continue;
+      // the drawn pose before the nudge: the change fades through the car's render correction
+      const alpha = other.lastRenderAlpha;
+      const had = other.hasDrawnPose;
+      const dpos = this.tmpDrawnPos;
+      dpos[0] = other.drawnPos[0]!;
+      dpos[1] = other.drawnPos[1]!;
+      dpos[2] = other.drawnPos[2]!;
+      const dr = this.tmpDrawnRot;
+      dr[0] = other.drawnRot[0]!;
+      dr[1] = other.drawnRot[1]!;
+      dr[2] = other.drawnRot[2]!;
+      dr[3] = other.drawnRot[3]!;
+      other.nudgePoseVel(body, 0, wire);
+      this.nearCounters.deltas++;
+      if (had) {
+        const jump = other.rebaseRenderCorrection(dpos, dr, alpha);
+        if (jump < 0) other.clearRenderCorrection();
+        else if (this.nearCounters.corrections.length < 20000) this.nearCounters.corrections.push(jump);
+      }
+    }
+    if (typeof performance !== "undefined") this.nearCounters.deltaMs += performance.now() - t0;
+    if (reseed) this.nearCounters.reseeds++;
+    return reseed;
+  }
+  private readonly tmpDrawnPos = [0, 0, 0];
+  private readonly tmpDrawnRot = [0, 0, 0, 1];
 
   /**
    * The near tier of this frame: which remote cars are close enough to be simulated with the own car (net/nearCars.ts
@@ -4210,7 +4356,7 @@ export class RaceSession implements GameContext {
     const before = snaps[snaps.length - 2];
     const cand = this.nearCand;
     cand.length = 0;
-    const live = N.mode === "forwardSim" && this.nearMax > 0;
+    const live = N.mode !== "deadReckon" && this.nearMax > 0;
     if (last && this.nearMax > 0) {
       const horizon = TUNING.net.prediction.deadReckonS * TICK_RATE;
       const ahead = Math.min(horizon, Math.max(0, pred.nextKey - last.tick));
@@ -4277,6 +4423,7 @@ export class RaceSession implements GameContext {
     const at = this.nearSim.indexOf(j);
     if (at >= 0) this.nearSim.splice(at, 1);
     this.nearSimFlag[j] = false;
+    this.nearRing[j]?.clear();
     const ei = this.nearEntered.indexOf(j);
     if (ei >= 0) this.nearEntered.splice(ei, 1);
     this.nearDrawnBefore.delete(j);
@@ -4327,7 +4474,7 @@ export class RaceSession implements GameContext {
     const src = this.replica;
     if (!this.predOn || !pred || !src) return null;
     const alpha = this.predictAlpha();
-    const sim = TUNING.net.prediction.near.mode === "forwardSim";
+    const sim = TUNING.net.prediction.near.mode !== "deadReckon";
     const snaps = src.snapshots();
     const horizon = TUNING.net.prediction.deadReckonS * TICK_RATE;
     const cars: { index: number; drawn: [number, number, number]; body: [number, number, number] }[] = [];
@@ -4361,6 +4508,11 @@ export class RaceSession implements GameContext {
     enters: number;
     leaves: number;
     corrections: readonly number[];
+    deltas: number;
+    reseeds: number;
+    reseedPos: number;
+    reseedFlags: number;
+    deltaMs: number;
   } {
     const n = this.nearCounters;
     return {
@@ -4372,6 +4524,11 @@ export class RaceSession implements GameContext {
       enters: n.enters,
       leaves: n.leaves,
       corrections: n.corrections,
+      deltas: n.deltas,
+      reseeds: n.reseeds,
+      reseedPos: n.reseedPos,
+      reseedFlags: n.reseedFlags,
+      deltaMs: n.deltaMs,
     };
   }
 
@@ -5196,3 +5353,4 @@ export class RaceSession implements GameContext {
     };
   }
 }
+

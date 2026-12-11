@@ -35,7 +35,7 @@ export interface PredictRunOptions {
   speedKmh?: number;
   predict?: boolean;
   /** TUNING.net.prediction.near.mode for this run (restored afterwards). */
-  nearMode?: "forwardSim" | "deadReckon";
+  nearMode?: "continuous" | "forwardSim" | "deadReckon";
   seed?: number;
   sessionOptions?: Partial<RaceSessionOptions>;
   /** Replaces the autopilot's input each tick (a driver that steers into other cars ...): own car, session, the autopilot's input. */
@@ -82,7 +82,24 @@ export interface PredictRunResult {
   near: ReturnType<RaceSession["nearStats"]> | null;
   /** One report per stall of `stalls` (v20 WP5). */
   stallReports: StallReport[];
+  /** v21 WP1: how evenly the own car is drawn (see PacingReport). */
+  pacing: PacingReport;
 }
+
+/**
+ * v21 WP1: the pacing of the drawn own car. Per rendered frame above PACING_MIN_MS m/s the error is
+ * `| drawn step length - speed * dt |` (the car's drawn position against what its speed says it moved in the frame's dt: a car
+ * drawn from a different clock than the camera's shows up as the error). `jumpFrames` counts frames in which the number of
+ * predicted ticks stepped differs from dt * 60 by more than 1 (the lead changing in whole ticks: 0 or 3+ ticks in a frame).
+ */
+export interface PacingReport {
+  frames: number;
+  p50Mm: number;
+  p95Mm: number;
+  maxMm: number;
+  jumpFrames: number;
+}
+const PACING_MIN_MS = 20;
 
 export interface StallReport {
   atS: number;
@@ -120,6 +137,25 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
     stallMs: o.stallMs ?? 0,
   };
   const now = (): number => performance.now();
+  // The client's clocks as the browser has them: the App's dt is snapped to the display's vsync (FrameClock, a whole number of
+  // 1/60 s frames), while the net clock (Date.now) reads whole ms at wherever in the frame the callback ran (0-2 ms late, never
+  // backward). Handing the net client the clean dt but this clock is what makes the old 'frame fraction of the network clock'
+  // pacing visible headless.
+  let clockJitter = 0;
+  let clockLast = 0;
+  let rngState = ((o.seed ?? 7) * 2654435761) >>> 0 || 1;
+  const nextJitter = (): number => {
+    rngState ^= rngState << 13;
+    rngState >>>= 0;
+    rngState ^= rngState >>> 17;
+    rngState ^= rngState << 5;
+    rngState >>>= 0;
+    return (rngState / 4294967296) * 2;
+  };
+  const netNow = (): number => {
+    clockLast = Math.max(clockLast, Math.floor(performance.now() + clockJitter));
+    return clockLast;
+  };
   const predict = o.predict ?? true;
   let session: RaceSession | null = null;
   let me = -1;
@@ -135,7 +171,7 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
       const base = autopilotInput(car, session!.track, speed);
       return o.inputOverride ? o.inputOverride(car, session!, base) : base;
     },
-    now,
+    now: netNow,
     ...(predict ? { predict: true } : {}),
   });
   try {
@@ -165,8 +201,12 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
     net.ready();
     const car = session.racers[me]!;
     let frames = 0;
-    let last = now();
+    let lastVs = now(); // the last vsync: advances by whole frames, so the frame clock never drifts from the wall clock
     let nan = false;
+    const stepErrM: number[] = [];
+    let jumpFrames = 0;
+    let prevDrawn: [number, number, number] | null = null;
+    let prevKey = -1;
     let distance = 0;
     let prev: [number, number, number] | null = null;
     let tMove = -1;
@@ -217,16 +257,28 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
           frame0: frames,
           until: now() + 2000,
         });
-        continue; // `last` stays: the first frame after it sees the long gap (dt is clamped as in the app)
+        continue; // `lastVs` stays: the first frame after it sees the long gap (dt is clamped as in the app)
       }
-      await sleep(Math.max(0, FRAME_MS - (now() - last)));
+      await sleep(Math.max(0, lastVs + FRAME_MS - now()));
       const t = now();
-      const dt = Math.min(0.1, (t - last) / 1000);
-      last = t;
-      net.update();
+      const vsyncs = Math.max(1, Math.round((t - lastVs) / FRAME_MS));
+      lastVs += vsyncs * FRAME_MS;
+      const dt = Math.min(0.1, (vsyncs * FRAME_MS) / 1000);
+      clockJitter = nextJitter();
+      net.update(dt);
       session.updateReplica(dt);
       frames++;
       const p = car.renderPosition;
+      {
+        const key = session.predictionStats().nextKey;
+        const speed = car.renderSpeedKmh / 3.6;
+        if (prevDrawn && prevKey >= 0 && tMove > 0 && speed > PACING_MIN_MS && dt <= 0.05) {
+          stepErrM.push(Math.abs(Math.hypot(p.x - prevDrawn[0], p.y - prevDrawn[1], p.z - prevDrawn[2]) - speed * dt));
+          if (Math.abs(key - prevKey - dt * 60) > 1) jumpFrames++;
+        }
+        prevDrawn = [p.x, p.y, p.z];
+        prevKey = key;
+      }
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) nan = true;
       if (prev) distance += Math.hypot(p.x - prev[0], p.z - prev[2]);
       prev = [p.x, p.y, p.z];
@@ -296,6 +348,13 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
       lateInputs: net.stats().late,
       near: session.nearStats(),
       stallReports,
+      pacing: {
+        frames: stepErrM.length,
+        p50Mm: pct(stepErrM, 0.5) * 1000,
+        p95Mm: pct(stepErrM, 0.95) * 1000,
+        maxMm: stepErrM.length ? Math.max(...stepErrM) * 1000 : 0,
+        jumpFrames,
+      },
     };
   } finally {
     near.mode = savedMode;

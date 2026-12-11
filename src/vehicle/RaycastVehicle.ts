@@ -95,6 +95,10 @@ export class RaycastVehicle {
   private readonly ray = new PhysicsRaycastResult();
   private readonly prevLen: number[] = [0, 0, 0, 0];
   private steer = 0;
+  /** The smoothed steering angle (a near car on the client takes the server's between snapshots, net/nearCars.ts). */
+  setSteerAngle(a: number): void {
+    this.steer = a;
+  }
   private driftBlend = 0;
   private readonly dp: DriftPhaseState = newDriftPhaseState();
   private readonly gravity = Math.abs(TUNING.sim.gravity);

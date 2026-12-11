@@ -519,12 +519,18 @@ export class App {
     this.pollGamepad();
     this.syncTouchVisibility();
     this.syncScoreboard();
-    this._net?.update();
+    // An online client that predicts its own car runs its input ticks off the frame dt (v21 WP1): it updates on rendered frames
+    // below, with the same dt the session gets. Without a session (loading, lobby) or without prediction it updates here, every
+    // callback, as before (the wall clock stands in for the dt).
+    const net = this._net;
+    const netOnFrame = !!net && net.predict && !!this._session;
+    if (net && !netOnFrame) net.update();
     // Frame cap (render only): a skipped frame renders nothing; the next one gets the real time since the last render,
     // so the fixed-tick sim still advances by real time. Reads the setting each frame, so changes apply live.
     if (!this.frameLimiter.shouldRender(this.engine.getDeltaTime() / 1000, this._settings.frameCap)) return;
     const dt = Math.min(this.frameClock.next(this.frameLimiter.elapsed), 0.1);
     let drew = false;
+    if (netOnFrame) net.update(dt);
     if (this._session) {
       this.updateDynamicResolution(this._session, dt);
       const sb = this._sandbox;

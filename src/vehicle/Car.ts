@@ -1263,6 +1263,98 @@ export class Car {
     this.hp.clearRampGrace();
   }
 
+  /**
+   * Writes the physics pose and velocities of the current tick into `out` at `off`: x y z, quaternion x y z w, linear velocity
+   * x y z, angular velocity x y z (13 numbers; the near-car history, net/nearCars.ts). No allocation. Call between steps, not
+   * while the render pose is applied (the root then holds the interpolated pose).
+   */
+  writePoseVel(out: { [i: number]: number }, off: number): void {
+    const q = this.root.rotationQuaternion as Quaternion;
+    const p = this.root.position;
+    const lv = this.dvTmp;
+    this.body.getLinearVelocityToRef(lv); // not the cached `velocity` (it is read before the physics step)
+    this.body.getAngularVelocityToRef(this.tmpV);
+    const av = this.tmpV;
+    out[off] = p.x;
+    out[off + 1] = p.y;
+    out[off + 2] = p.z;
+    out[off + 3] = q.x;
+    out[off + 4] = q.y;
+    out[off + 5] = q.z;
+    out[off + 6] = q.w;
+    out[off + 7] = lv.x;
+    out[off + 8] = lv.y;
+    out[off + 9] = lv.z;
+    out[off + 10] = av.x;
+    out[off + 11] = av.y;
+    out[off + 12] = av.z;
+  }
+
+  /**
+   * Moves the car to a new pose and velocities (the layout of `writePoseVel`) and nothing else: the vehicle state (suspension,
+   * drift timers, gearbox ...) keeps running. The render history moves by the same offset (no jump between its two ticks;
+   * the caller hides the jump with `rebaseRenderCorrection`), and the last tick's velocity by the velocity change (a nudge is
+   * not a crash). `net`: fields of the server's state that are copied in too (steer, hit points, part damage).
+   */
+  nudgePoseVel(
+    pv: { [i: number]: number },
+    off: number,
+    net?: { st: number; hp: number; dm?: readonly number[] },
+  ): void {
+    this.restorePhysicsPose();
+    const q = this.root.rotationQuaternion as Quaternion;
+    const p = this.root.position;
+    const dx = pv[off]! - p.x;
+    const dy = pv[off + 1]! - p.y;
+    const dz = pv[off + 2]! - p.z;
+    // the rotation offset (new * inverse(old)) applies to the previous render tick too
+    const oldInv = this.slerpTmp.copyFrom(q);
+    oldInv.x = -oldInv.x;
+    oldInv.y = -oldInv.y;
+    oldInv.z = -oldInv.z;
+    this.nudgeQ.set(pv[off + 3]!, pv[off + 4]!, pv[off + 5]!, pv[off + 6]!).multiplyToRef(oldInv, this.nudgeQ);
+    this.nudgeQ.normalize();
+    this.rPrevPos.x += dx;
+    this.rPrevPos.y += dy;
+    this.rPrevPos.z += dz;
+    this.nudgeQ.multiplyToRef(this.rPrevRot, this.rPrevRot);
+    this.rPrevRot.normalize();
+    const cur = this.body.getLinearVelocity();
+    const dvx = pv[off + 7]! - cur.x;
+    const dvy = pv[off + 8]! - cur.y;
+    const dvz = pv[off + 9]! - cur.z;
+    p.set(pv[off]!, pv[off + 1]!, pv[off + 2]!);
+    q.set(pv[off + 3]!, pv[off + 4]!, pv[off + 5]!, pv[off + 6]!);
+    q.normalize();
+    this.root.computeWorldMatrix(true);
+    const plugin = this.scene.getPhysicsEngine()!.getPhysicsPlugin() as HavokPlugin;
+    this.body.setPrestepType(PhysicsPrestepType.TELEPORT);
+    plugin.setPhysicsBodyTransformation(this.body, this.root);
+    this.body.setPrestepType(PhysicsPrestepType.DISABLED);
+    this.body.setLinearVelocity(this.tmpV.set(pv[off + 7]!, pv[off + 8]!, pv[off + 9]!));
+    this.body.setAngularVelocity(this.dvTmp.set(pv[off + 10]!, pv[off + 11]!, pv[off + 12]!));
+    this.prevVel.x += dvx;
+    this.prevVel.y += dvy;
+    this.prevVel.z += dvz;
+    this.cache();
+    if (net) {
+      // the cheap server fields stay in step: the smoothed steer, and the hit points and part damage (a crash the server did not
+      // have must not wreck or cripple the local copy: it would stop dead while the real car drives on)
+      if (Number.isFinite(net.st)) this.vehicle.setSteerAngle(net.st);
+      const hp = this.hp;
+      hp.health = net.hp;
+      hp.wrecked = false;
+      hp.wreckLeft = 0;
+      for (let i = 0; i < hp.parts.length; i++) hp.parts[i] = net.dm?.[i] ?? 0;
+      handlingMods(hp.parts, this.mods);
+    }
+    this.vehicle.probeAndSettle(); // the damper memory at the new pose: a nudge of a few cm must not read as a compression speed
+    this.rCurrPos.copyFrom(this.root.position);
+    this.rCurrRot.copyFrom(q);
+    this.rCurrVel.copyFrom(this.velocity);
+  }
+  private readonly nudgeQ = new Quaternion();
+
   /** Plain-data snapshot of everything that carries over between ticks (see CarState). */
   getState(): CarState {
     const q = this.root.rotationQuaternion as Quaternion;

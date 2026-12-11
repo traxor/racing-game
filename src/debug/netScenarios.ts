@@ -2643,6 +2643,8 @@ const predLine = (tag: string, r: PredictRunResult): string =>
   `${r.replayTicks} ticks, ${r.replays ? (r.replayMs / r.replays).toFixed(2) : "0"} ms each), corrections max ${fmt(r.maxCorrection * 100)} cm ` +
   `p95 ${fmt(r.p95Correction * 100)} cm (${r.bigCorrections} over 5 cm), late inputs ${r.lateInputs}, lead ${r.stats.lead}, ` +
   `reasons ${JSON.stringify(r.reasons)}` +
+  `\n      pacing (${r.pacing.frames} frames above 20 m/s): step error p50 ${fmt(r.pacing.p50Mm)} mm p95 ${fmt(r.pacing.p95Mm)} mm ` +
+  `max ${fmt(r.pacing.maxMm)} mm, ${r.pacing.jumpFrames} frames off the 0/1/2-tick pattern` +
   (r.samples.length ? `\n      first mismatches: ${r.samples.join(" | ")}` : "");
 
 /** v20 WP2: own-car prediction against the real server. Solo clean driving at 20 and 150 ms RTT (jitter + occasional stalls
@@ -2674,6 +2676,10 @@ const predictNet: ScenarioFn = async (env, c) => {
       c.range(`solo ${rttMs} ms: replays per minute`, (r.replays / Math.max(1, r.seconds)) * 60, 0, 30);
       c.range(`solo ${rttMs} ms: no hard (snapping) replay`, r.hardReplays, 0, 0);
       c.range(`solo ${rttMs} ms: the drawn car stays near the server's`, r.maxDrawnVsServer, 0, 12, " m");
+      // v21 WP1: the drawn car moves by what its speed says in every frame (v20: p95 77 mm, max 1.7-2.8 m, 5 jump frames in 40 s)
+      c.range(`solo ${rttMs} ms: drawn step error p95`, r.pacing.p95Mm, 0, 60, " mm");
+      c.range(`solo ${rttMs} ms: drawn step error max`, r.pacing.maxMm, 0, 150, " mm");
+      c.range(`solo ${rttMs} ms: frames off the 0/1/2-tick pattern`, r.pacing.jumpFrames, 0, 1);
     });
   }
   await withRig(env, {}, async (rig) => {
@@ -2701,6 +2707,9 @@ const predictNet: ScenarioFn = async (env, c) => {
     c.range("pack: mismatch replays per minute", (mism / Math.max(1, r.seconds)) * 60, 0, 240);
     c.range("pack: hard replays per minute", (r.hardReplays / Math.max(1, r.seconds)) * 60, 0, 30);
     c.range("pack: the drawn car stays near the server's", r.maxDrawnVsServer, 0, 25, " m");
+    c.range("pack: drawn step error p95", r.pacing.p95Mm, 0, 60, " mm");
+    c.range("pack: drawn step error max", r.pacing.maxMm, 0, 250, " mm");
+    c.range("pack: frames off the 0/1/2-tick pattern", r.pacing.jumpFrames, 0, 1);
   });
 };
 
@@ -2996,8 +3005,10 @@ const pctOf = (xs: readonly number[], p: number): number => {
   return v[Math.min(v.length - 1, Math.floor(p * v.length))]!;
 };
 
+type NearMode = "continuous" | "forwardSim" | "deadReckon";
+
 interface NearRun {
-  mode: "forwardSim" | "deadReckon";
+  mode: NearMode;
   rtt: number;
   result: PredictRunResult;
   /** Position errors (m) against the server's pose at the own car's tick: the physics body / proxy, and the drawn pose. */
@@ -3098,7 +3109,7 @@ function classify(r: Omit<DiagRow, "klass">): string {
 
 async function runNearVariant(
   env: NetEnv,
-  mode: "forwardSim" | "deadReckon",
+  mode: NearMode,
   rttMs: number,
   jitterMs: number,
   seconds: number,
@@ -3377,6 +3388,15 @@ async function runNearVariant(
 
 /** Set `NETSIM_NEAR_COMPARE=1` to run the deadReckon variant too (the A/B comparison of `nearCars` / `nearContacts`). */
 const NEAR_COMPARE = process.env.NETSIM_NEAR_COMPARE === "1";
+/** The variants a run covers: the shipped one ("continuous"), or with the compare switch the old replay and the dead-reckoned proxies too. */
+const NEAR_MODES: readonly NearMode[] = NEAR_COMPARE ? ["deadReckon", "forwardSim", "continuous"] : ["continuous"];
+/** The replays of the near tier by cause: a replay the own car's mismatch caused, the per-snapshot joint replay, an entrant, a re-seed. */
+function replayCauses(res: PredictRunResult): { mismatch: number; near: number; enter: number; reseed: number } {
+  const near = res.reasons.near ?? 0;
+  const enter = res.reasons.enter ?? 0;
+  const reseed = res.reasons.reseed ?? 0;
+  return { mismatch: res.replays - near - enter - reseed, near, enter, reseed };
+}
 /** Set `NEAR_DIAG=1` to print every own-car replay jump > 0.5 m of `nearContacts` with its classification. */
 const NEAR_DIAG = process.env.NEAR_DIAG === "1";
 
@@ -3398,8 +3418,8 @@ const nearCars: ScenarioFn = async (env, c) => {
     [20, 4],
     [150, 20],
   ] as const) {
-    const byMode: Partial<Record<"forwardSim" | "deadReckon", NearRun>> = {};
-    for (const mode of NEAR_COMPARE ? (["deadReckon", "forwardSim"] as const) : (["forwardSim"] as const)) {
+    const byMode: Partial<Record<NearMode, NearRun>> = {};
+    for (const mode of NEAR_MODES) {
       const r = await runNearVariant(
         env,
         mode,
@@ -3410,7 +3430,9 @@ const nearCars: ScenarioFn = async (env, c) => {
       );
       byMode[mode] = r;
       const res = r.result;
-      const mism = res.replays - (res.reasons.near ?? 0) - (res.reasons.enter ?? 0);
+      const cz = replayCauses(res);
+      const mism = cz.mismatch;
+      const nst = r.result.near;
       console.log(
         `    [nearCars] rtt ${rttMs} ${mode}: ${res.seconds.toFixed(0)} s, ${r.samples} near-car samples; ` +
           `body err p50 ${fmt(pctOf(r.body, 0.5))} p95 ${fmt(pctOf(r.body, 0.95))} max ${fmt(Math.max(0, ...r.body))} m; ` +
@@ -3418,8 +3440,9 @@ const nearCars: ScenarioFn = async (env, c) => {
           `drawn err (its own tick) p50 ${fmt(pctOf(r.drawnSelf, 0.5))} p95 ${fmt(pctOf(r.drawnSelf, 0.95))} m; ` +
           `own corrections: ${res.corrections.length} (max ${fmt(res.maxCorrection)} p95 ${fmt(res.p95Correction)} m; ` +
           `${r.afterBump.length} within 0.35 s of ${r.bumps} bumps, max ${fmt(Math.max(0, ...r.afterBump))} m; clean max ${fmt(Math.max(0, ...r.clean))} m); ` +
-          `replays ${res.replays} (${((res.replays / Math.max(1, res.seconds)) * 60).toFixed(0)}/min, mismatch ${mism}, ${res.hardReplays} hard, ` +
-          `${res.replays ? (res.replayMs / res.replays).toFixed(2) : "0"} ms each); ` +
+          `replays ${res.replays} (${((res.replays / Math.max(1, res.seconds)) * 60).toFixed(0)}/min: mismatch ${cz.mismatch} near ${cz.near} enter ${cz.enter} reseed ${cz.reseed}; ${res.hardReplays} hard, ` +
+          `${res.replays ? (res.replayMs / res.replays).toFixed(2) : "0"} ms each, ${(res.replayMs / Math.max(1, res.seconds)).toFixed(1)} ms per s driving); ` +
+          `deltas ${nst?.deltas ?? 0} (${nst && nst.deltas ? ((nst.deltaMs / nst.deltas) * 1000).toFixed(0) : "0"} us each, reseeds ${nst?.reseeds ?? 0}: pos ${nst?.reseedPos ?? 0} flags ${nst?.reseedFlags ?? 0}); ` +
           `near: ${r.result.near?.enters ?? 0} enters ${r.result.near?.leaves ?? 0} leaves, joint replays ${r.result.near?.replays ?? 0} ` +
           `${r.result.near && r.result.near.replays ? (r.result.near.replayMs / r.result.near.replays).toFixed(2) : "0"} ms each, ` +
           `near-car corrections ${r.nearCorrections.length} (p95 ${fmt(pctOf(r.nearCorrections, 0.95))} max ${fmt(Math.max(0, ...r.nearCorrections))} m)`,
@@ -3429,48 +3452,58 @@ const nearCars: ScenarioFn = async (env, c) => {
       c.range(`${mode} ${rttMs} ms: near-car samples`, r.samples, 200, 1e9);
       c.range(`${mode} ${rttMs} ms: max correction (no snap storm)`, res.maxCorrection, 0, 12, " m");
       // the dead-reckoned variant is WP2's behaviour (kept for the comparison): its pack corrections are only bounded loosely
-      c.range(`${mode} ${rttMs} ms: p95 correction`, res.p95Correction, 0, mode === "forwardSim" ? 0.5 : 3, " m");
+      c.range(`${mode} ${rttMs} ms: p95 correction`, res.p95Correction, 0, mode !== "deadReckon" ? 0.5 : 3, " m");
       c.range(`${mode} ${rttMs} ms: hard replays per minute`, (res.hardReplays / Math.max(1, res.seconds)) * 60, 0, 30);
       c.range(`${mode} ${rttMs} ms: mismatch replays per minute`, (mism / Math.max(1, res.seconds)) * 60, 0, 240);
       c.range(`${mode} ${rttMs} ms: the drawn car stays near the server's`, res.maxDrawnVsServer, 0, 25, " m");
     }
-    const fs = byMode.forwardSim!;
     const dr = byMode.deadReckon;
-    if (dr)
-      c.check(
-        `${rttMs} ms: forward-simulated near cars sit closer to the server's pose than dead-reckoned ones (body, p95)`,
-        pctOf(fs.body, 0.95) < pctOf(dr.body, 0.95),
-        `${fmt(pctOf(fs.body, 0.95))} vs ${fmt(pctOf(dr.body, 0.95))} m`,
+    for (const mode of NEAR_MODES) {
+      if (mode === "deadReckon") continue;
+      const fs = byMode[mode]!;
+      if (dr)
+        c.check(
+          `${rttMs} ms: ${mode} near cars sit closer to the server's pose than dead-reckoned ones (body, p95)`,
+          pctOf(fs.body, 0.95) < pctOf(dr.body, 0.95),
+          `${fmt(pctOf(fs.body, 0.95))} vs ${fmt(pctOf(dr.body, 0.95))} m`,
+        );
+      if (dr)
+        c.check(
+          `${rttMs} ms: ... and the drawn ones, on the own car's timeline (p95)`,
+          pctOf(fs.drawn, 0.95) < pctOf(dr.drawn, 0.95),
+          `${fmt(pctOf(fs.drawn, 0.95))} vs ${fmt(pctOf(dr.drawn, 0.95))} m`,
+        );
+      // absolute bounds with headroom (measured: body p95 0.12-0.5 m, drawn p95 0.26-0.75 m); the same for every simulated variant
+      c.range(`${rttMs} ms ${mode}: near-car body error p95`, pctOf(fs.body, 0.95), 0, 1.5, " m");
+      c.range(`${rttMs} ms ${mode}: near-car drawn error p95`, pctOf(fs.drawn, 0.95), 0, 2, " m");
+      c.range(`${rttMs} ms ${mode}: near cars were simulated`, fs.result.near?.enters ?? 0, 1, 1e9);
+      c.range(
+        `${rttMs} ms ${mode}: near-car corrections bounded (max)`,
+        Math.max(0, ...fs.nearCorrections),
+        0,
+        12,
+        " m",
       );
-    if (dr)
-      c.check(
-        `${rttMs} ms: ... and the drawn ones, on the own car's timeline (p95)`,
-        pctOf(fs.drawn, 0.95) < pctOf(dr.drawn, 0.95),
-        `${fmt(pctOf(fs.drawn, 0.95))} vs ${fmt(pctOf(dr.drawn, 0.95))} m`,
+      c.range(
+        `${rttMs} ms ${mode}: joint replay cost`,
+        fs.result.near && fs.result.near.replays ? fs.result.near.replayMs / fs.result.near.replays : 0,
+        0,
+        12,
+        " ms",
       );
-    // absolute bounds with headroom (measured: body p95 0.12-0.5 m, drawn p95 0.26-0.75 m)
-    c.range(`${rttMs} ms forwardSim: near-car body error p95`, pctOf(fs.body, 0.95), 0, 1.5, " m");
-    c.range(`${rttMs} ms forwardSim: near-car drawn error p95`, pctOf(fs.drawn, 0.95), 0, 2, " m");
-    c.range(`${rttMs} ms forwardSim: near cars were simulated`, fs.result.near?.enters ?? 0, 1, 1e9);
-    c.range(
-      `${rttMs} ms forwardSim: near-car corrections bounded (max)`,
-      Math.max(0, ...fs.nearCorrections),
-      0,
-      12,
-      " m",
-    );
-    c.range(
-      `${rttMs} ms forwardSim: joint replay cost`,
-      fs.result.near && fs.result.near.replays ? fs.result.near.replayMs / fs.result.near.replays : 0,
-      0,
-      12,
-      " ms",
-    );
+      if (mode === "continuous")
+        c.range(
+          `${rttMs} ms continuous: replays per minute (was ~1800 with a joint replay per snapshot; the rest is the contact rule)`,
+          (fs.result.replays / Math.max(1, fs.result.seconds)) * 60,
+          0,
+          700,
+        );
+    }
   }
 };
 
 /** v20 WP3: forced contacts. The human's car steers into the nearest other car (from the grid on: its neighbour), in the 8-car
- *  pack at 20 and 150 ms RTT over short races (the pack outruns the human after the first ~10 s). Default (CI): forwardSim only,
+ *  pack at 20 and 150 ms RTT over short races (the pack outruns the human after the first ~10 s). Default (CI): continuous only,
  *  4 races per RTT, absolute bounds. `NETSIM_NEAR_COMPARE=1`: both variants, 8 races each, and forwardSim's post-contact
  *  correction p95 must not be worse than deadReckon's (the table of the plan doc; the 150 ms p95 is noisy with few contacts).
  *  Contacts are counted server-side (another car within 3.5 m after being 6 m apart, or the human's crash counter moving with a
@@ -3481,8 +3514,8 @@ const nearContacts: ScenarioFn = async (env, c) => {
     [20, 4],
     [150, 20],
   ] as const) {
-    const byMode: Partial<Record<"forwardSim" | "deadReckon", NearRun>> = {};
-    for (const mode of NEAR_COMPARE ? (["deadReckon", "forwardSim"] as const) : (["forwardSim"] as const)) {
+    const byMode: Partial<Record<NearMode, NearRun>> = {};
+    for (const mode of NEAR_MODES) {
       // the pack outruns the human after the first ~10 s, so the contacts are the start-grid ones: several short races
       const runs: NearRun[] = [];
       const diagRows: DiagRow[] = [];
@@ -3534,27 +3567,25 @@ const nearContacts: ScenarioFn = async (env, c) => {
           );
       }
       const res = r.result;
-      const mism = runs.reduce(
-        (a, x) => a + x.result.replays - (x.result.reasons.near ?? 0) - (x.result.reasons.enter ?? 0),
-        0,
-      );
+      const mism = runs.reduce((a, x) => a + replayCauses(x.result).mismatch, 0);
+      const rz = runs.reduce((a, x) => a + (x.result.reasons.reseed ?? 0), 0);
       console.log(
         `    [nearContacts] rtt ${rttMs} ${mode}: ${r.contacts} contacts in ${runs.length} races; post-contact own corrections (1 s): n ${r.postContact.length} ` +
           `p50 ${fmt(pctOf(r.postContact, 0.5))} p95 ${fmt(pctOf(r.postContact, 0.95))} p99 ${fmt(pctOf(r.postContact, 0.99))} max ${fmt(Math.max(0, ...r.postContact))} m; ` +
           `partner body err around contacts p50 ${fmt(pctOf(r.contactBody, 0.5))} p95 ${fmt(pctOf(r.contactBody, 0.95))} max ${fmt(Math.max(0, ...r.contactBody))} m, ` +
           `drawn p50 ${fmt(pctOf(r.contactDrawn, 0.5))} p95 ${fmt(pctOf(r.contactDrawn, 0.95))} max ${fmt(Math.max(0, ...r.contactDrawn))} m; ` +
-          `all own corrections max ${fmt(res.maxCorrection)} p95 ${fmt(res.p95Correction)} m; mismatch replays ${mism}, hard ${res.hardReplays}; ` +
+          `all own corrections max ${fmt(res.maxCorrection)} p95 ${fmt(res.p95Correction)} m; mismatch replays ${mism}, reseeds ${rz}, hard ${res.hardReplays}; ` +
           `own bumps ${r.bumps}`,
       );
       c.check(`${mode} ${rttMs} ms: the car was predicted`, res.predicted, String(res.predicted));
       c.check(`${mode} ${rttMs} ms: no NaN in the drawn pose`, !res.nan, String(res.nan));
       c.range(`${mode} ${rttMs} ms: contacts happened`, r.contacts, 3, 1e9);
-      if (mode === "forwardSim") {
+      if (mode !== "deadReckon") {
         // absolute bounds with headroom (measured over 8 races: post-contact p95 0.07 / 0.19 m, max 0.16 / 0.48; drawn p95 0.2 / 0.8 m)
-        c.range(`forwardSim ${rttMs} ms: post-contact own correction p95`, pctOf(r.postContact, 0.95), 0, 0.6, " m");
-        c.range(`forwardSim ${rttMs} ms: post-contact own correction max`, Math.max(0, ...r.postContact), 0, 2.5, " m");
+        c.range(`${mode} ${rttMs} ms: post-contact own correction p95`, pctOf(r.postContact, 0.95), 0, 0.6, " m");
+        c.range(`${mode} ${rttMs} ms: post-contact own correction max`, Math.max(0, ...r.postContact), 0, 2.5, " m");
         c.range(
-          `forwardSim ${rttMs} ms: partner drawn error around contacts p95`,
+          `${mode} ${rttMs} ms: partner drawn error around contacts p95`,
           pctOf(r.contactDrawn, 0.95),
           0,
           2,
@@ -3566,13 +3597,16 @@ const nearContacts: ScenarioFn = async (env, c) => {
       c.range(`${mode} ${rttMs} ms: the drawn car stays near the server's`, res.maxDrawnVsServer, 0, 25, " m");
     }
     const dr = byMode.deadReckon;
-    const fs = byMode.forwardSim!;
     if (dr)
-      c.check(
-        `${rttMs} ms: forwardSim's post-contact own-car correction p95 is not worse than deadReckon's`,
-        pctOf(fs.postContact, 0.95) <= pctOf(dr.postContact, 0.95),
-        `${fmt(pctOf(fs.postContact, 0.95))} vs ${fmt(pctOf(dr.postContact, 0.95))} m`,
-      );
+      for (const mode of NEAR_MODES) {
+        const fs = byMode[mode];
+        if (!fs || mode === "deadReckon") continue;
+        c.check(
+          `${rttMs} ms: ${mode}'s post-contact own-car correction p95 is not worse than deadReckon's`,
+          pctOf(fs.postContact, 0.95) <= pctOf(dr.postContact, 0.95),
+          `${fmt(pctOf(fs.postContact, 0.95))} vs ${fmt(pctOf(dr.postContact, 0.95))} m`,
+        );
+      }
   }
 };
 
