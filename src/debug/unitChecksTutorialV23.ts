@@ -1,0 +1,429 @@
+// Unit suites: the v23 tutorial steps (docs/PLAN-v23-tether-shadow.md WP6): the new objectives' maths, the script's new
+// chapter, the director's tether events and Rookie hold, the start chapter, the front button's words and glyphs, the
+// returning-player card. Pure logic: no scene.
+import { KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../input/bindings";
+import type { InputDevice, PadStyle } from "../input/InputDevice";
+import { parseSettings } from "../app/Settings";
+import { DEFAULT_SETTINGS } from "../app/AppState";
+import { newItemsDue } from "../ui/menu/menuLogic";
+import { actionPrompt } from "../ui/hud/itemPrompt";
+import { ACTION_BIT, heldMask } from "../tutorial/gates";
+import {
+  TOW_SECONDS,
+  newObjState,
+  noteChainPair,
+  noteTetherBroken,
+  objectiveProgress,
+  tickObjective,
+} from "../tutorial/objectives";
+import type { ObjSample } from "../tutorial/objectives";
+import {
+  CHAPTER_TITLES,
+  NEW_ITEMS_CHAPTER,
+  TUTORIAL_STEPS,
+  TUTORIAL_TUNING,
+  TUTORIAL_VERSION,
+} from "../tutorial/script";
+import type { ObjectiveRule, ObjectiveSpec, TutorialStep } from "../tutorial/script";
+import { checkScript } from "../tutorial/scriptCheck";
+import { TutorialDirector, firstStepOfChapter, newPlayerSample } from "../tutorial/TutorialDirector";
+import type { TutorialHost } from "../tutorial/TutorialDirector";
+import { cardFor, cardPromptList, objectiveText } from "../tutorial/tutorialText";
+import type { TextTouch } from "../tutorial/tutorialText";
+import { NEUTRAL_INPUT } from "../types";
+import type { InputState, ItemId } from "../types";
+import type { UnitSuite } from "./unitChecks";
+import type { UnitRecorder } from "./unitRecorder";
+
+const DT = 1 / 60;
+const inp = (o: Partial<InputState> = {}): InputState => ({ ...NEUTRAL_INPUT, ...o });
+const JOY: TextTouch = { scheme: "joystick", pedalDrift: "brake" };
+const SAMPLE: ObjSample = {
+  speedKmh: 60,
+  offRoad: false,
+  drifting: false,
+  boostBurnedS: 0,
+  finished: false,
+  rookieOily: false,
+  heading: 0,
+  towing: false,
+  anchored: false,
+  lockLost: false,
+};
+const rule = (spec: ObjectiveSpec, more: Partial<ObjectiveRule> = {}): ObjectiveRule => ({ spec, ...more });
+const step = (id: string): TutorialStep => TUTORIAL_STEPS.find((s) => s.id === id)!;
+
+function objectives(r: UnitRecorder): void {
+  // chainPair: latched by the event
+  let s = newObjState();
+  const pair = rule({ type: "chainPair" }, { by: "pairOut" });
+  r.eq("chainPair: pends", tickObjective(pair, s, SAMPLE, DT, false), "pending");
+  noteChainPair(s);
+  r.eq("chainPair: done after the pair event", tickObjective(pair, s, SAMPLE, DT, false), "done");
+  s = newObjState();
+  r.eq("chainPair: not tied by the zone fails", tickObjective(pair, s, SAMPLE, DT, true), "failed");
+
+  // harpoonTow: TOW_SECONDS of towing
+  s = newObjState();
+  const tow = rule({ type: "harpoonTow" }, { by: "harpoonOut" });
+  let res = "pending";
+  for (let i = 0; i < Math.round((TOW_SECONDS * 0.5) / DT); i++)
+    res = tickObjective(tow, s, { ...SAMPLE, towing: true }, DT, false);
+  r.eq("harpoonTow: half the tow time pends", res, "pending");
+  for (let i = 0; i < Math.round((TOW_SECONDS * 0.6) / DT); i++)
+    res = tickObjective(tow, s, { ...SAMPLE, towing: true }, DT, false);
+  r.eq("harpoonTow: the tow time is done", res, "done");
+  s = newObjState();
+  for (let i = 0; i < 30; i++) tickObjective(tow, s, { ...SAMPLE, towing: i % 2 === 0 }, DT, false); // flicker: half of 0.5 s
+  r.ok("harpoonTow: only the ticks under tow count", objectiveProgress(tow.spec, s, 60).progress < 0.3);
+
+  // tetherBroken: freed by slip or by outrunning the line; any other end fails
+  const brk = rule({ type: "tetherBroken", cause: "slip" }, { by: "breakOut" });
+  for (const [cause, want] of [
+    ["slip", "done"],
+    ["tension", "done"],
+    ["ttl", "failed"],
+    ["manual", "failed"],
+    ["wreck", "failed"],
+  ] as const) {
+    s = newObjState();
+    noteTetherBroken(s, cause);
+    r.eq(`tetherBroken: ${cause} is ${want}`, tickObjective(brk, s, SAMPLE, DT, false), want);
+  }
+  s = newObjState();
+  r.eq("tetherBroken: still hooked at the zone fails", tickObjective(brk, s, SAMPLE, DT, true), "failed");
+
+  // anchorSwing: heading turned while anchored, wrap-safe, not counted when free
+  s = newObjState();
+  const swing = rule({ type: "anchorSwing", degrees: 70 }, { by: "anchorOut" });
+  let h = 3; // near +PI: crossing the wrap must not read as a 350 degree turn
+  for (let i = 0; i < 20; i++) tickObjective(swing, s, { ...SAMPLE, heading: (h += 0.01) }, DT, false);
+  r.ok("anchorSwing: heading change while free does not count", s.swingDeg === 0);
+  res = "pending";
+  for (let i = 0; i < 80; i++) {
+    h += 0.02;
+    const wrapped = h > Math.PI ? h - 2 * Math.PI : h;
+    res = tickObjective(swing, s, { ...SAMPLE, anchored: true, heading: wrapped }, DT, false);
+  }
+  r.ok("anchorSwing: 1.6 rad is ~92 degrees, across the wrap", res === "done", `${s.swingDeg.toFixed(1)} deg`);
+  s = newObjState();
+  for (let i = 0; i < 100; i++)
+    tickObjective(swing, s, { ...SAMPLE, anchored: i < 40 || i >= 60, heading: i * 0.005 }, DT, false);
+  r.ok(
+    "anchorSwing: a gap in the hook does not add the gap's turn",
+    s.swingDeg > 0 && s.swingDeg < 29,
+    s.swingDeg.toFixed(1),
+  );
+  s = newObjState();
+  r.eq("anchorSwing: not turned by the zone fails", tickObjective(swing, s, SAMPLE, DT, true), "failed");
+
+  // lockBroken: the lock lost latches, even when the missile is gone the next tick
+  s = newObjState();
+  const lock = rule({ type: "lockBroken" }, { timeoutS: 7 });
+  r.eq("lockBroken: pends while locked", tickObjective(lock, s, SAMPLE, DT, false), "pending");
+  r.eq("lockBroken: a lost lock is done", tickObjective(lock, s, { ...SAMPLE, lockLost: true }, DT, false), "done");
+  s = newObjState();
+  let t = "pending";
+  for (let i = 0; i < Math.round(7.1 / DT); i++) t = tickObjective(lock, s, SAMPLE, DT, false);
+  r.eq("lockBroken: no lock loss times out (passes anyway)", t, "timeout");
+
+  // the strip's words show progress
+  for (const id of ["chainPair", "harpoon", "breakFree", "anchor", "smoke"]) {
+    const st = step(id);
+    const text = objectiveText(st, { progress: 0, target: 1, done: false });
+    r.ok(`objective strip ${id}: text`, text.length > 0 && text.length <= 60 && /\d/.test(text), text);
+  }
+}
+
+function script(r: UnitRecorder): void {
+  const ids = TUTORIAL_STEPS.map((s) => s.id);
+  r.eq("v23 script: no problems", checkScript(TUTORIAL_STEPS), []);
+  const chapterOf = (id: string): number => step(id).chapter;
+  r.eq("v23 script: chain steps in chapter 3", [chapterOf("chainShot"), chapterOf("chainPair")], [3, 3]);
+  r.eq(
+    "v23 script: the front chapter is 4 (frontFire, harpoon, breakFree, anchor, ramPlate)",
+    ids.filter((id) => chapterOf(id) === 4),
+    ["frontFire", "harpoon", "breakFree", "anchor", "ramPlate"],
+  );
+  r.eq(
+    "v23 script: smoke steps are in the rear chapter 5, after flares",
+    [chapterOf("smoke"), chapterOf("smokeLookBack"), ids.indexOf("smoke") > ids.indexOf("flares")],
+    [5, 5, true],
+  );
+  r.eq("v23 script: survival is chapter 6", chapterOf("damage"), 6);
+  r.ok(
+    "v23 script: chapters never go back",
+    TUTORIAL_STEPS.every((s, i) => i === 0 || s.chapter >= TUTORIAL_STEPS[i - 1]!.chapter),
+  );
+  r.ok(
+    "v23 script: every chapter has a title",
+    [1, 2, 3, 4, 5, 6].every((c) => (CHAPTER_TITLES as Record<number, string>)[c]),
+  );
+  r.eq(
+    "v23 script: Front gates",
+    [step("harpoon").gate, step("anchor").gate],
+    [
+      { kind: "press", any: ["front"] },
+      { kind: "press", any: ["front"], hold: true },
+    ],
+  );
+  r.eq(
+    "v23 script: frontFire is a confirm card spotlighting the front slot",
+    [step("frontFire").gate?.kind, step("frontFire").spot],
+    ["confirm", "front"],
+  );
+  r.ok(
+    "v23 script: breakFree has the Rookie harpoon and hold",
+    step("breakFree").rookieFire === "grapple" && step("breakFree").rookieHoldFront === true,
+  );
+  r.ok(
+    "v23 script: smoke waits for the missile warning and the Rookie's missile",
+    step("smoke").freezeOn === "missileWarning" && step("smoke").rookieFire === "missile",
+  );
+  r.ok("v23 script: the Ram plate card needs no button (confirm)", step("ramPlate").gate?.kind === "confirm");
+  const bad: TutorialStep[] = [{ id: "x", chapter: 1, kind: "hint", at: null, rookieHoldFront: true }];
+  r.ok(
+    "v23 script: a hold without a Rookie fire is reported",
+    checkScript(bad).some((p) => p.includes("rookieHoldFront")),
+  );
+  r.eq(
+    "v23 script: the new-items chapter starts at the front chapter",
+    [NEW_ITEMS_CHAPTER, firstStepOfChapter(TUTORIAL_STEPS, NEW_ITEMS_CHAPTER)],
+    [4, ids.indexOf("frontFire")],
+  );
+  r.eq(
+    "v23 script: firstStepOfChapter(1) is 0, past the end is the length",
+    [firstStepOfChapter(TUTORIAL_STEPS, 1), firstStepOfChapter(TUTORIAL_STEPS, 99)],
+    [0, TUTORIAL_STEPS.length],
+  );
+  r.ok("v23 script: the Front press is a gate action", (heldMask(inp({ useFront: true })) & ACTION_BIT.front) !== 0);
+}
+
+// ------------------------------------------------------------------ the director
+
+function world(steps: readonly TutorialStep[], startChapter = 1) {
+  const p = newPlayerSample();
+  const log: string[] = [];
+  const mounted = new Set<ItemId>();
+  const host: TutorialHost = {
+    trackLength: 3000,
+    racerCount: 2,
+    sample: (o) => Object.assign(o, p, { rookie: p.rookie }),
+    hasItem: (id) => mounted.has(id),
+    giveItem: (id) => {
+      mounted.add(id);
+      log.push(`give:${id}`);
+    },
+    teleportPlayer: (d) => {
+      p.s = d;
+    },
+    setPlayerCondition: () => undefined,
+    pointAt: (d, out) => {
+      out.x = 0;
+      out.z = d;
+    },
+    rookieTeleport: (d) => log.push(`rookieTp:${Math.round(d)}`),
+    rookieRestore: () => undefined,
+    rookiePark: () => log.push("rookiePark"),
+    rookieFire: (id) => log.push(`rookieFire:${id}`),
+  };
+  const zones = new Map<never, number>();
+  const ids = [...new Set(steps.map((s) => s.at).filter((a): a is NonNullable<typeof a> => a !== null))];
+  ids.forEach((id, i) => zones.set(id as never, 100 + i * 100));
+  const dir = new TutorialDirector(host, zones as never, steps, startChapter);
+  return { p, log, dir };
+}
+
+function run(w: ReturnType<typeof world>, seconds: number, input: InputState = inp()): void {
+  for (let i = 0; i < Math.round(seconds / DT); i++) {
+    if (w.dir.currentPhase === "frozen") w.dir.frozenInput(input, DT);
+    else w.dir.step(DT, input);
+    const ph = w.dir.currentPhase;
+    if (ph === "easingOut") w.dir.arrive();
+    else if (ph === "easingIn") w.dir.settle();
+  }
+}
+
+function director(r: UnitRecorder): void {
+  // the break-free step: the Rookie fires and keeps the Front button down until the objective ends
+  const brk: TutorialStep[] = [
+    {
+      id: "free",
+      chapter: 4,
+      kind: "freeze",
+      at: "breakIn",
+      gate: { kind: "confirm" },
+      setup: { rookie: "follow" },
+      rookieFire: "grapple",
+      rookieHoldFront: true,
+      objective: { spec: { type: "tetherBroken", cause: "slip" }, by: "breakOut", timeoutS: 20 },
+    },
+    { id: "after", chapter: 4, kind: "hint", at: "breakOut" },
+  ];
+  const w = world(brk);
+  w.p.s = 150; // past breakIn (100), before breakOut (200)
+  w.p.speedKmh = 80;
+  run(w, DT * 3);
+  r.eq("v23 director: the card freezes at the zone", w.dir.currentPhase, "frozen");
+  run(w, 0.6);
+  w.dir.confirm();
+  run(w, DT * 4);
+  r.ok("v23 director: the Rookie fires its grapple at the resume", w.log.includes("rookieFire:grapple"), w.log.join());
+  run(w, DT * 5);
+  r.ok("v23 director: the Rookie holds Front while the objective runs", w.dir.rookieInput.useFront === true);
+  r.eq("v23 director: a harpoon of the Rookie on the player: the objective runs", w.dir.view.objective?.target, 1);
+  w.dir.onTether({ type: "break", kind: "harpoon", owner: 1, cause: "slip", carA: 1, carB: 0 });
+  run(w, DT * 3);
+  r.ok("v23 director: a slip break completes the step", w.dir.view.completed.includes("free"));
+  r.ok("v23 director: the Front button is released after it", w.dir.rookieInput.useFront === false);
+  // events of other tethers do not count
+  const w2 = world(brk);
+  w2.p.s = 150;
+  run(w2, DT * 3);
+  run(w2, 0.6);
+  w2.dir.confirm();
+  run(w2, DT * 6);
+  w2.dir.onTether({ type: "break", kind: "harpoon", owner: 0, cause: "slip", carA: 0, carB: 3 }); // the player's own harpoon
+  w2.dir.onTether({ type: "break", kind: "chain", owner: 0, cause: "slip", carA: 2, carB: 3 });
+  run(w2, DT * 3);
+  r.ok(
+    "v23 director: the player's own tethers do not break the Rookie's hook",
+    !w2.dir.view.completed.includes("free"),
+  );
+
+  // the chain pair: the player's chain tether
+  const pair: TutorialStep[] = [
+    {
+      id: "pair",
+      chapter: 3,
+      kind: "freeze",
+      at: "pairAim",
+      gate: { kind: "press", any: ["primary"] },
+      give: "chainshot",
+      objective: { spec: { type: "chainPair" }, by: "pairOut" },
+    },
+    { id: "end", chapter: 3, kind: "hint", at: "pairOut" },
+  ];
+  const q = world(pair);
+  q.p.s = 120;
+  run(q, DT * 3);
+  run(q, 0.6, inp());
+  run(q, DT * 3, inp({ useItem: true }));
+  q.dir.onTether({ type: "attach", kind: "chain", owner: 1, cause: null, carA: 2, carB: 3 }); // a bot's chain: not the player's
+  run(q, DT * 2);
+  r.ok("v23 director: another car's chain pair does not count", !q.dir.view.completed.includes("pair"));
+  q.dir.onTether({ type: "attach", kind: "chain", owner: 0, cause: null, carA: 2, carB: 3 });
+  run(q, DT * 2);
+  r.ok("v23 director: the player's chain pair completes the step", q.dir.view.completed.includes("pair"));
+  r.ok("v23 director: the chain shot is handed out", q.log.includes("give:chainshot"));
+
+  // start chapter: begins at the first step of the chapter, steps before never run
+  const all: TutorialStep[] = [
+    { id: "a", chapter: 1, kind: "hint", at: "bendsIn" },
+    { id: "b", chapter: 4, kind: "hint", at: "frontIntro" },
+    { id: "c", chapter: 5, kind: "hint", at: "rookieIntro" },
+  ];
+  const sc = world(all, 4);
+  r.eq("v23 director: startChapter 4 begins at the first step of chapter 4", sc.dir.view.step?.id, "b");
+  sc.p.s = 250;
+  run(sc, DT * 3);
+  r.eq("v23 director: ...which starts at its own zone", sc.dir.view.completed, ["b"]);
+  const sd = world(all, 1);
+  r.eq("v23 director: the default starts at the first step", sd.dir.view.step?.id, "a");
+  const se = world(all, 9);
+  r.ok("v23 director: a start chapter past the end finishes at once", se.dir.view.finished);
+}
+
+// ------------------------------------------------------------------ text, glyphs, settings, menu card
+
+function words(r: UnitRecorder): void {
+  const cases: [string, InputDevice, PadStyle, string][] = [
+    ["kbm", "kbm", "xbox", keyLabel(KEY_BINDINGS.front[0]!)],
+    ["pad xbox", "pad", "xbox", padLabel(PAD_BINDINGS.front[0]!, "xbox")],
+    ["pad playstation", "pad", "playstation", padLabel(PAD_BINDINGS.front[0]!, "playstation")],
+  ];
+  r.eq("front words: the keyboard key is F", keyLabel(KEY_BINDINGS.front[0]!), "F");
+  r.eq("front words: LB on Xbox, L1 on PlayStation", [cases[1]![3], cases[2]![3]], ["LB", "L1"]);
+  for (const [name, device, style, label] of cases) {
+    const frontFire = cardFor(step("frontFire"), device, style, JOY);
+    r.ok(`frontFire / ${name}: the card names ${label}`, frontFire.body.includes(label), frontFire.body);
+    r.eq(`frontFire / ${name}: spotlights the HUD front slot`, frontFire.spot, "front");
+    const harpoon = cardFor(step("harpoon"), device, style, JOY);
+    r.eq(
+      `harpoon / ${name}: the gate glyph is ${label}`,
+      cardPromptList(harpoon).map((p) => p.label),
+      [label],
+    );
+    const anchor = cardFor(step("anchor"), device, style, JOY);
+    r.ok(
+      `anchor / ${name}: a HOLD glyph`,
+      anchor.hold && cardPromptList(anchor).every((p) => p.hold && p.label === label),
+    );
+    r.ok(
+      `smoke / ${name}: the Secondary glyph`,
+      cardPromptList(cardFor(step("smoke"), device, style, JOY)).length === 1,
+    );
+    const p = actionPrompt("front", device, style, false, false);
+    r.ok(
+      `front prompt / ${name}: ${label}`,
+      p.label === label && (device === "kbm" ? p.kind === "key" : p.kind === "pad"),
+    );
+  }
+  const touch = cardFor(step("harpoon"), "touch", "xbox", JOY);
+  r.eq("harpoon / touch: spotlights the FRONT button", touch.touchControls, ["front"]);
+  const frontTouch = cardFor(step("frontFire"), "touch", "xbox", JOY);
+  r.ok(
+    "frontFire / touch: the FRONT button, tap to continue",
+    frontTouch.touchControls[0] === "front" && frontTouch.confirm && frontTouch.body.includes("FRONT"),
+  );
+  r.eq("anchor / touch: spotlights FRONT", cardFor(step("anchor"), "touch", "xbox", JOY).touchControls, ["front"]);
+  r.eq("smoke / touch: spotlights REAR", cardFor(step("smoke"), "touch", "xbox", JOY).touchControls, ["rear"]);
+  r.ok(
+    "ramPlate: the card says it needs no button",
+    /no button/i.test(cardFor(step("ramPlate"), "kbm", "xbox", JOY).body),
+  );
+}
+
+function returning(r: UnitRecorder): void {
+  r.ok("version: the current tutorial version is 2", TUTORIAL_VERSION === 2);
+  r.ok("new items card: a player who did the tutorial at v1 sees it", newItemsDue(true, 1));
+  r.ok("new items card: ...not once the version is seen", !newItemsDue(true, TUTORIAL_VERSION));
+  r.ok("new items card: a new player never sees it (they get the whole tutorial)", !newItemsDue(false, 0));
+  r.ok("new items card: ...even with a stale seen version", !newItemsDue(false, 1));
+  r.ok("new items card: a later version shows it again", newItemsDue(true, 2, 3));
+  const parse = (o: object): ReturnType<typeof parseSettings> =>
+    parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, ...o }));
+  r.eq("settings: the default seen version is 0", DEFAULT_SETTINGS.tutorialSeenVersion, 0);
+  r.eq("settings: a saved version is kept", parse({ tutorialSeenVersion: 2 }).tutorialSeenVersion, 2);
+  const old = { ...DEFAULT_SETTINGS, tutorialDone: true } as Record<string, unknown>;
+  delete old.tutorialSeenVersion;
+  r.eq(
+    "settings: a pre-version save with the tutorial done reads as version 1",
+    parseSettings(JSON.stringify(old)).tutorialSeenVersion,
+    1,
+  );
+  const fresh = { ...DEFAULT_SETTINGS } as Record<string, unknown>;
+  delete fresh.tutorialSeenVersion;
+  r.eq(
+    "settings: a pre-version save without the tutorial reads as 0",
+    parseSettings(JSON.stringify(fresh)).tutorialSeenVersion,
+    0,
+  );
+  for (const bad of [-1, 1.5, "2", null, 1e9, NaN])
+    r.eq(
+      `settings: garbage ${String(bad)} falls back`,
+      parse({ tutorialSeenVersion: bad, tutorialDone: true }).tutorialSeenVersion,
+      1,
+    );
+  r.ok("tutorial tuning: the Rookie gap is unchanged", TUTORIAL_TUNING.rookieGapM === 30);
+}
+
+export function tutorialV23Suites(): UnitSuite[] {
+  return [
+    { name: "unit: tutorial v23 objectives", run: objectives },
+    { name: "unit: tutorial v23 script", run: script },
+    { name: "unit: tutorial v23 director", run: director },
+    { name: "unit: tutorial v23 words and glyphs", run: words },
+    { name: "unit: tutorial v23 returning players", run: returning },
+  ];
+}

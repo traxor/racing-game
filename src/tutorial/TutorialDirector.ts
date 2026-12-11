@@ -10,11 +10,13 @@ import type { GateResult, GateState } from "./gates";
 import {
   failureOutcome,
   newObjState,
+  noteChainPair,
   noteDecoy,
   noteDummyHit,
   noteRepair,
   noteRookieHit,
   noteShieldHit,
+  noteTetherBroken,
   objectiveProgress,
   resetObjState,
   tickObjective,
@@ -47,7 +49,21 @@ export interface PlayerSample {
   finished: boolean;
   /** The Rookie's tyres are in / leaving a slick. */
   rookieOily: boolean;
+  /** Player heading, radians. */
+  heading: number;
+  /** The player's harpoon is live on a parked dummy. */
+  towing: boolean;
+  /** The player's grapple is hooked to an anchor. */
+  anchored: boolean;
+  /** A Rookie missile that was locked on the player has lost the lock. */
+  lockLost: boolean;
   rookie: RookiePose;
+}
+
+/** Index of the first step of `chapter` or later (0 for chapter 1; the length when there is none). */
+export function firstStepOfChapter(steps: readonly TutorialStep[], chapter: number): number {
+  const i = steps.findIndex((s) => s.chapter >= chapter);
+  return i < 0 ? steps.length : i;
 }
 
 export function newPlayerSample(): PlayerSample {
@@ -63,8 +79,22 @@ export function newPlayerSample(): PlayerSample {
     boostBurnedS: 0,
     finished: false,
     rookieOily: false,
+    heading: 0,
+    towing: false,
+    anchored: false,
+    lockLost: false,
     rookie: { x: 0, z: 0, heading: 0, speedKmh: 0 },
   };
+}
+
+/** A tether event as the director reads it (the structural subset of race/Tethers.ts `TetherEvent`). */
+export interface TutorialTetherEvent {
+  type: "attach" | "break";
+  kind: string;
+  owner: number;
+  cause: string | null;
+  carA: number;
+  carB: number;
 }
 
 /** What the director does to the world (the RaceSession implements it; the unit checks fake it). */
@@ -130,6 +160,10 @@ export class TutorialDirector implements TutorialControl {
     boostBurnedS: 0,
     finished: false,
     rookieOily: false,
+    heading: 0,
+    towing: false,
+    anchored: false,
+    lockLost: false,
   };
   private readonly completed: string[] = [];
   private hintId = "";
@@ -142,6 +176,8 @@ export class TutorialDirector implements TutorialControl {
   /** Seconds until the Rookie is repaired and put back behind the player (after a hazard step: it may be wedged or wrecked). */
   private rookieResetT = 0;
   private rookieMode: "hold" | "follow" | "park" = "hold";
+  /** The Rookie holds its Front button (a harpoon it fired stays on while the objective runs). */
+  private rookieHoldFront = false;
   private readonly trail = new Trail();
   private readonly driver = new RookieDriver();
   private readonly tmpPt = { x: 0, z: 0 };
@@ -153,8 +189,11 @@ export class TutorialDirector implements TutorialControl {
     private readonly host: TutorialHost,
     private readonly zones: ReadonlyMap<TutorialZoneId, number>,
     steps: readonly TutorialStep[] = TUTORIAL_STEPS,
+    /** Start at the first step of this chapter (the "New items" entry: chapters before it are not played). */
+    startChapter = 1,
   ) {
     this.steps = steps;
+    this.idx = firstStepOfChapter(steps, startChapter) - 1;
     this.view = {
       step: null,
       stepIndex: 0,
@@ -319,6 +358,19 @@ export class TutorialDirector implements TutorialControl {
   onDecoy(): void {
     if (this.objActive) noteDecoy(this.obj);
   }
+  /** A tether attached or broke (the session forwards its tether events): a chain shot of the player tied a pair together; a
+   *  harpoon of the Rookie on the player broke. */
+  onTether(e: Readonly<TutorialTetherEvent>): void {
+    if (!this.objActive) return;
+    if (e.type === "attach" && e.kind === "chain" && e.owner === PLAYER) noteChainPair(this.obj);
+    else if (
+      e.type === "break" &&
+      e.kind === "harpoon" &&
+      e.owner !== PLAYER &&
+      (e.carA === PLAYER || e.carB === PLAYER)
+    )
+      noteTetherBroken(this.obj, e.cause ?? "");
+  }
   /** The player took a repair kit. */
   onRepair(): void {
     if (this.objActive) noteRepair(this.obj);
@@ -422,6 +474,7 @@ export class TutorialDirector implements TutorialControl {
     resetObjState(this.obj);
     this.deferred = null;
     this.objActive = true;
+    this.rookieHoldFront = this.steps[this.idx]?.rookieHoldFront === true;
   }
 
   /** The gate was pressed: the world speeds up; the objective starts counting at once (a hit may land while it eases). */
@@ -446,6 +499,10 @@ export class TutorialDirector implements TutorialControl {
     o.boostBurnedS = p.boostBurnedS;
     o.finished = p.finished;
     o.rookieOily = p.rookieOily;
+    o.heading = p.heading;
+    o.towing = p.towing;
+    o.anchored = p.anchored;
+    o.lockLost = p.lockLost;
     const atBy = rule.by !== undefined && zoneReached(p.s, this.zone(rule.by));
     const res = tickObjective(rule, this.obj, o, dt, atBy);
     if (res === "pending") return;
@@ -538,6 +595,7 @@ export class TutorialDirector implements TutorialControl {
     }
     this.trail.push(p.x, p.z);
     this.driver.update(p.rookie, this.trail, p.speedKmh, out, dt);
+    if (this.rookieHoldFront && this.objActive) out.useFront = true;
   }
 
   // ------------------------------------------------------------------ view

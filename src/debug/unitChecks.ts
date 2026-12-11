@@ -86,6 +86,7 @@ import { landmarkSuites } from "./unitChecksLandmarks";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
+import { tutorialV23Suites } from "./unitChecksTutorialV23";
 import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
 import { idleWarningSuites } from "./unitChecksIdleWarning";
@@ -764,7 +765,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
     "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
-    "training-grounds": { n: 120, obstacles: "e16d8a6e", instances: "5ef4cd69", trackObstacles: "5474253" },
+    "training-grounds": { n: 191, obstacles: "2787342d", instances: "bb68e727", trackObstacles: "e30f2cba" }, // v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap)
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "bfc996d6" }, // footprints + landmark boxes (generated from OSM)
   };
 
@@ -1009,6 +1010,7 @@ export function unitSuites(): UnitSuite[] {
     ...tutorialTextSuites(),
     ...tutorialAppSuites(),
     ...tutorialMapSuites(),
+    ...tutorialV23Suites(),
     ...deploySuites(),
     ...damageSuites(),
     { name: "unit: graphics presets and off flags", run: graphicsPresets },

@@ -141,6 +141,15 @@ export function parseSettings(raw: string | null): UserSettings {
     nametags: data.nametags !== false,
     damageNumbers: sanitizeDamageNumbers(data.damageNumbers),
     tutorialDone: data.tutorialDone === true,
+    tutorialSeenVersion:
+      typeof data.tutorialSeenVersion === "number" &&
+      Number.isInteger(data.tutorialSeenVersion) &&
+      data.tutorialSeenVersion >= 0 &&
+      data.tutorialSeenVersion <= 1000
+        ? data.tutorialSeenVersion
+        : data.tutorialDone === true
+          ? 1 // did the tutorial before it had versions: version 1
+          : 0,
     gpuWorkarounds: sanitizeWorkarounds(data.gpuWorkarounds),
   };
 }
