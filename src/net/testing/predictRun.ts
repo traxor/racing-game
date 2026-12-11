@@ -40,6 +40,8 @@ export interface PredictRunOptions {
   sessionOptions?: Partial<RaceSessionOptions>;
   /** Replaces the autopilot's input each tick (a driver that steers into other cars ...): own car, session, the autopilot's input. */
   inputOverride?: (car: Car, session: RaceSession, base: InputState) => InputState;
+  /** Ends the run early when it returns true (checked every frame). */
+  stopWhen?: () => boolean;
   /** Called every frame with the session (tests read the drawn pose, the replica state ...). */
   onFrame?: (session: RaceSession, net: NetClient, frame: number) => void;
   log?: (msg: string) => void;
@@ -146,7 +148,7 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
     let maxDrawn = 0;
     const tEnd = now() + 60000 + o.seconds * 1000; // the countdown is part of the wall time: bounded below
     let driveEnd = Infinity;
-    while (now() < Math.min(tEnd, driveEnd)) {
+    while (now() < Math.min(tEnd, driveEnd) && !o.stopWhen?.()) {
       await sleep(Math.max(0, FRAME_MS - (now() - last)));
       const t = now();
       const dt = Math.min(0.1, (t - last) / 1000);

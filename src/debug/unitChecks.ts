@@ -87,6 +87,7 @@ import { activitySuites } from "./unitChecksActivity";
 import { idleWarningSuites } from "./unitChecksIdleWarning";
 import { predictSuites } from "./unitChecksPredict";
 import { predictionSuites } from "./unitChecksPrediction";
+import { predictedFireSuites } from "./unitChecksPredictedFire";
 import { spectateSuites } from "./unitChecksSpectate";
 import { inputLatencySuites } from "./unitChecksInputLatency";
 import { UnitRecorder } from "./unitRecorder";
@@ -998,6 +999,7 @@ export function unitSuites(): UnitSuite[] {
     ...spectateSuites(),
     ...predictSuites(),
     ...predictionSuites(),
+    ...predictedFireSuites(),
     ...inputLatencySuites(),
     ...tutorialSuites(),
     ...tutorialTextSuites(),

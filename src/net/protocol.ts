@@ -352,6 +352,9 @@ export interface NetProjectile {
   k: string;
   /** Homing projectiles: the racer index it is locked on (-1 = nobody); absent for unguided ones. Drives the incoming-missile warning. */
   t?: number;
+  /** The racer index that fired it (additive, protocol v9: absent from a server that predates predicted firing). A client matches
+   *  its own predicted shots to the server's projectile by owner and kind (v20 WP4). */
+  o?: number;
   p: [number, number, number];
   q: [number, number, number, number];
 }

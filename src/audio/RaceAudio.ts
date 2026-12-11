@@ -879,7 +879,40 @@ export class RaceAudio {
     return false;
   }
 
+  /** Seconds (audio time) until which the next mount that gains an item is already sounded (a predicted pickup, see pickupStarted). */
+  private pickupSoundedUntil = -1;
+
+  /**
+   * The own car passed an item box in its prediction (v20 WP4): the box breaks and the roll ticks sound now; the server's answer
+   * is `pickupResolved` (the reveal sting of the item) or `pickupCancelled`. The mount that then gains the item makes no sound
+   * of its own.
+   */
+  pickupStarted(car: Car): void {
+    if (this.disposed) return;
+    this.playAt(car, "boxBreak");
+    this.sfx.play("rollTick", { delay: 0.0 });
+    this.sfx.play("rollTick", { delay: 0.12 });
+    this.sfx.play("rollTick", { delay: 0.26 });
+    this.pickupSoundedUntil = this.time + 3;
+  }
+
+  /** The server granted the predicted pickup: the reveal sting (the roll ticks already played). */
+  pickupResolved(id: string): void {
+    if (this.disposed) return;
+    this.sfx.play(revealCue(id, DEFENSIVE_ITEMS), { delay: 0.1 });
+    this.pickupSoundedUntil = this.time + 0.5; // the mount that gained it shows up in the next frames: no second roll
+  }
+
+  /** The server refused the predicted pickup: nothing more to say. */
+  pickupCancelled(): void {
+    this.pickupSoundedUntil = -1;
+  }
+
   private itemPicked(car: Car, id: string): void {
+    if (car === this.own && this.time < this.pickupSoundedUntil) {
+      this.pickupSoundedUntil = -1;
+      return;
+    }
     this.playAt(car, "boxBreak");
     if (car !== this.view || car !== this.own) return; // the roll is the player's own (not while spectating)
     // the roll: a few ticks, then the reveal sting of the item's class

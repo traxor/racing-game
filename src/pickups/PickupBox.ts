@@ -12,6 +12,8 @@ import { TUNING } from "../config/tuning";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import { pickUpItem, rollItem } from "./ItemTypes";
+import { obbOf, obbOverlap } from "./boxOverlap";
+import type { Obb } from "./boxOverlap";
 import { TriggerVolume } from "./TriggerVolume";
 
 const TILT = 0.4;
@@ -106,6 +108,10 @@ export class PickupBox {
   private readonly rot = new Quaternion();
   private readonly scale = Vector3.One();
   private readonly mat = new Matrix();
+  /** The trigger volume as a box (for the predicted overlap test of a predicting client). */
+  private readonly volume: Obb;
+  /** A predicting client hid this box for its own car's pass (PickupBox.predictHide): hidden until the server says. */
+  private predHidden = false;
 
   /** `height` = metres above the road surface (already included in `basePosition`); > 0 makes an air box. */
   constructor(
@@ -126,6 +132,12 @@ export class PickupBox {
     const air = height > 0;
     const h = air ? TUNING.ramps.airTriggerHeight : 2.6; // air: tall enough for every class's flight band
     const cy = air ? T.hoverHeight + T.size * 0.5 : 1.3;
+    this.volume = obbOf(
+      basePosition,
+      { x: 0, y: 0, z: 0, w: 1 },
+      { x: 0, y: cy, z: 0 },
+      { x: T.size * 1.6, y: h, z: T.size * 1.6 },
+    );
     this.trigger = new TriggerVolume(
       ctx,
       this.root,
@@ -135,8 +147,18 @@ export class PickupBox {
     );
   }
 
+  /** Taken (or hidden for the own car's predicted pass): a box a predicting client cannot take again. */
   get active(): boolean {
+    return this._active && !this.predHidden;
+  }
+
+  /** The server's flag as last shown (the box a predicting client hid still reads true until the server says it is taken). */
+  get serverActive(): boolean {
     return this._active;
+  }
+
+  get predictedHidden(): boolean {
+    return this.predHidden;
   }
 
   private tryCollect(car: Car): void {
@@ -152,6 +174,48 @@ export class PickupBox {
     this.ctx.particles?.pickupBurst(this.cubePos);
   }
 
+  /** Does the car's chassis box overlap the box's trigger volume at its current pose (the margin as for the boost pads)? */
+  overlapsCar(car: Car, margin = TUNING.boostPad.overlapMargin): boolean {
+    const c = car.spec;
+    return obbOverlap(
+      obbOf(
+        car.root.position,
+        car.root.rotationQuaternion!,
+        { x: 0, y: c.chassisCenterY, z: 0 },
+        { x: c.width, y: c.height, z: c.length },
+      ),
+      this.volume,
+      margin,
+    );
+  }
+
+  /** Prediction: the own car passed this box. It disappears now (burst, no wait for the server); the server's answer is `settlePredicted`. */
+  predictHide(): void {
+    if (this.predHidden) return;
+    this.predHidden = true;
+    this.show();
+    this.ctx.particles?.pickupBurst(this.cubePos);
+  }
+
+  /**
+   * The server answered a predicted pass. Refused (`taken` false): the box comes back at once. Taken: it stays hidden until the
+   * rendered snapshots show it taken too (they lag the server's state by the interpolation delay and would flash it back), see
+   * `setActive`; the session calls `clearPredicted` if that never comes.
+   */
+  settlePredicted(taken: boolean): void {
+    if (!this.predHidden) return;
+    if (taken) return;
+    this.predHidden = false;
+    this.show();
+  }
+
+  /** Forgets a predicted hide that was never settled (the box shows the server's flag again). */
+  clearPredicted(): void {
+    if (!this.predHidden) return;
+    this.predHidden = false;
+    this.show();
+  }
+
   /** Spin/bob of the cube (presentation only). */
   animate(dt: number): void {
     const T = TUNING.pickup;
@@ -162,7 +226,7 @@ export class PickupBox {
   }
 
   private show(): void {
-    if (!this._active) {
+    if (!this._active || this.predHidden) {
       this.boxes.setMatrix(this.instance, HIDDEN);
       return;
     }
@@ -175,8 +239,10 @@ export class PickupBox {
   setActive(active: boolean): void {
     if (active === this._active) return;
     this._active = active;
+    const predicted = this.predHidden;
+    if (predicted && !active) this.predHidden = false; // the server's flag caught up with the predicted hide: it was already shown
     this.show();
-    if (!active) this.ctx.particles?.pickupBurst(this.cubePos);
+    if (!active && !predicted) this.ctx.particles?.pickupBurst(this.cubePos);
   }
 
   update(dt: number): void {
@@ -189,6 +255,7 @@ export class PickupBox {
 
   reset(): void {
     this._active = true;
+    this.predHidden = false;
     this.respawnLeft = 0;
     this.show();
     this.boxes.clearLocks();

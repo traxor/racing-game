@@ -211,6 +211,8 @@ export function pickUpItem(car: Car, id: ItemId): boolean {
       if (slot !== "roof" && isShield(old)) car.expireShield(slot);
     }
   }
+  car.pickCount++;
+  car.lastPick = id;
   car.recentRolls.unshift(id);
   if (car.recentRolls.length > TUNING.weapons.repeatPenalty.length)
     car.recentRolls.length = TUNING.weapons.repeatPenalty.length;
@@ -229,6 +231,7 @@ function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDe
   if (CAR_LOCAL_PRESS.has(d.id)) return d.onPress(ctx, car, item, aim);
   if (d.id === "darts") item.cooldown = TUNING.weapons.darts.cooldown;
   else if (d.id === "flares") item.cooldown = TUNING.weapons.flares.cooldown;
+  ctx.notePredictedPress?.(car, d.id, aim);
   return true;
 }
 

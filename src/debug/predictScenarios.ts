@@ -247,6 +247,9 @@ function placeHazards(predictor: RaceSession, tape: Tape, t: number): void {
 function syncPickup(predictor: RaceSession, tape: Tape, spec: CaseSpec, t: number): void {
   const want = tape.states[t]![0]!.loadout;
   const car = predictor.racers[0]!;
+  const pick = tape.states[t]![0]!.pick; // the server's pickup count rides along with the box
+  car.pickCount = pick?.n ?? 0;
+  car.lastPick = pick?.id ?? null;
   if (!spec.items) {
     if (JSON.stringify(car.loadout) !== JSON.stringify(want))
       car.loadout = JSON.parse(JSON.stringify(want)) as typeof want;

@@ -190,9 +190,9 @@ export function blendProjectiles(br: Bracket): NetProjectile[] {
     const n = b.projectiles.find((x) => x.id === m.id);
     if (!n) return m;
     const q = slerpQ(m.q, n.q, t, [0, 0, 0, 1]);
+    // the lock (`t`) and the owner (`o`) ride along: the incoming-missile warning and the own-shot handover read them
     return {
-      id: m.id,
-      k: m.k,
+      ...m,
       p: [lerp(m.p[0], n.p[0], t), lerp(m.p[1], n.p[1], t), lerp(m.p[2], n.p[2], t)] as V3,
       q,
     };
