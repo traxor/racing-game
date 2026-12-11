@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "respawn-replicated",
-  "description": "A moving racer is wrecked (health 0) 60 m past checkpoint 1 and respawns at that checkpoint after the wreck time (2.5 s). The measuring client (racer 0) must show the jump as a jump: its interpolated pose of every car stays within a few metres of the server's pose at the same tick (a lerp across the respawn would read as a slide of tens of metres).",
+  "description": "A moving racer is wrecked (health 0) 60 m past checkpoint 1 and respawns at that checkpoint after the wreck time (2.0 s). The measuring client (racer 0) must show the jump as a jump: its interpolated pose of every car stays within a few metres of the server's pose at the same tick (a lerp across the respawn would read as a slide of tens of metres).",
   "mode": "online",
   "map": "test-oval",
   "laps": 3,
@@ -17,11 +17,11 @@
   "checks": [
     { "name": "runner is driving before the wreck", "at": 2.9, "path": "racers.1.speedKmh", "op": ">", "value": 40 },
     { "name": "wrecked", "at": 3.2, "path": "racers.1.wrecked", "op": "==", "value": true },
-    { "name": "still wrecked just before wreckSeconds are over", "at": 5.3, "path": "racers.1.wrecked", "op": "==", "value": true },
-    { "name": "respawned after wreckSeconds", "at": 6.3, "path": "racers.1.wrecked", "op": "==", "value": false },
-    { "name": "health is back to max", "at": 6.3, "path": "racers.1.health", "op": "==", "value": 100 },
-    { "name": "back at the last checkpoint: x (gate 1 at 59.6)", "at": 6.3, "path": "racers.1.pos.0", "op": "between", "value": [51.6, 67.6] },
-    { "name": "back at the last checkpoint: z (gate 1 at 156.6)", "at": 6.3, "path": "racers.1.pos.2", "op": "between", "value": [148.6, 164.6] },
+    { "name": "still wrecked just before wreckSeconds are over", "at": 4.8, "path": "racers.1.wrecked", "op": "==", "value": true },
+    { "name": "respawned after wreckSeconds", "at": 5.8, "path": "racers.1.wrecked", "op": "==", "value": false },
+    { "name": "health is back to max", "at": 5.8, "path": "racers.1.health", "op": "==", "value": 100 },
+    { "name": "back at the last checkpoint: x (gate 1 at 59.6)", "at": 5.8, "path": "racers.1.pos.0", "op": "between", "value": [51.6, 67.6] },
+    { "name": "back at the last checkpoint: z (gate 1 at 156.6)", "at": 5.8, "path": "racers.1.pos.2", "op": "between", "value": [148.6, 164.6] },
     { "name": "replica did not slide across the respawn (max error m)", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 3] }
   ]
 }
