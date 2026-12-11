@@ -666,3 +666,33 @@ export function blastSpinShare(right: number, forward: number): number {
   const mag = (0.1 + 0.9 * side) * rearBoost;
   return right >= 0 ? mag : -mag; // a blast on the right swings the nose into it, tail out (+ yaw): the car goes sideways
 }
+
+/** Roll and pitch shares of a blast's tumble impulse (`blastRollShare`): each -1..1, see there for the signs. */
+export interface BlastRollShare {
+  roll: number;
+  pitch: number;
+}
+
+const ROLL_SHARE_OUT: BlastRollShare = { roll: 0, pitch: 0 };
+
+/**
+ * Blast roll share (pure): how a blast's tumble impulse (`BlastSpec.roll`) splits into a roll (about the car's forward axis)
+ * and a pitch (about its right axis), from the blast point's offset (`right`, `forward` metres) in the car frame. The offsets
+ * are normalised by the half width / half length (like `hitAngle`), so a corner reads 45 degrees. Signs: the car tips AWAY from
+ * the blast. `roll` > 0 = the right wheels lift (blast on the right; the top goes left), < 0 = the left lift. `pitch` > 0 =
+ * the nose lifts (blast ahead: the car pitches backward), < 0 = the tail lifts (blast behind). A side hit is all roll, an end hit
+ * all pitch, a corner both (|roll|, |pitch| = sin, cos of the hit angle). Near the centre (a mine going off under the car, within
+ * 0.3 of the normalised extent) the direction fades out and a pitch of `centreSign` (+1: nose up, the mine is driven over front
+ * first; pass -1 for a car reversing) takes over, so the share is continuous and the mine always pitches the car.
+ * Returns a shared scratch object: read it at once.
+ */
+export function blastRollShare(right: number, forward: number, halfW = 1, halfL = 1, centreSign = 1): BlastRollShare {
+  const a = right / halfW;
+  const b = forward / halfL;
+  const len = Math.hypot(a, b);
+  const w = Math.min(1, len / 0.3);
+  const out = ROLL_SHARE_OUT;
+  out.roll = len < 1e-6 ? 0 : (a / len) * w;
+  out.pitch = (len < 1e-6 ? 0 : (b / len) * w) + (1 - w) * centreSign;
+  return out;
+}

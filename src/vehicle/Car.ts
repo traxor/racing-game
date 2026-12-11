@@ -49,6 +49,7 @@ import {
   PART_COUNT,
   PART_MAX,
   blastSpinShare,
+  blastRollShare,
   handlingMods,
   hitAngle,
   impactDv,
@@ -67,7 +68,14 @@ import { ContactShadow } from "./ContactShadow";
 import { StuckDetector } from "./stuckDetector";
 import { hermite3 } from "../net/Interpolator";
 import { oilSummary } from "../race/GroundHazards";
-import { applyCorrection, clearCorrection, isClear, correctionBetween, decayCorrection, newCorrection } from "../net/correctionSmoothing";
+import {
+  applyCorrection,
+  clearCorrection,
+  isClear,
+  correctionBetween,
+  decayCorrection,
+  newCorrection,
+} from "../net/correctionSmoothing";
 import type { RenderCorrection } from "../net/correctionSmoothing";
 import { stepIceSink } from "../race/IceHoles";
 import type { IceSinkState } from "../race/IceHoles";
@@ -146,6 +154,9 @@ export function waterDepthAt(
 const AUDIO_IMPACT_DV = 2.5;
 /** Seconds a contact keeps `Car.inContact` true. */
 const SCRAPE_HOLD_S = 0.15;
+
+const ROLL_SIGN = 1; // (Babylon is left-handed; both signs checked by scripts/probes/knockRoll.ts) an impulse about +forward leans the top left: the right wheels lift
+const PITCH_SIGN = -1; // an impulse about -right lifts the nose (the top leans backward)
 
 export class Car {
   readonly name: string;
@@ -1180,6 +1191,7 @@ export class Car {
     spin = 0,
     source?: number,
     item?: ItemId,
+    roll = 0,
   ): void {
     this.hitCount++;
     const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
@@ -1189,6 +1201,19 @@ export class Car {
       this.spec.width / 2,
       this.spec.length / 2,
     );
+    let rollImp = 0;
+    let pitchImp = 0;
+    if (roll !== 0) {
+      const sh = blastRollShare(
+        Vector3.Dot(rel, this.right),
+        Vector3.Dot(rel, this.forward),
+        this.spec.width / 2,
+        this.spec.length / 2,
+        this.forwardSpeed < -1 ? -1 : 1,
+      );
+      rollImp = roll * sh.roll;
+      pitchImp = roll * sh.pitch;
+    }
     this.applyHit({
       hp: hit?.hp ?? TUNING.damage.missileDamage,
       fromAngleDeg: angle,
@@ -1199,6 +1224,8 @@ export class Car {
       spin: spin * blastSpinShare(Vector3.Dot(rel, this.right), Vector3.Dot(rel, this.forward)),
       source,
       item,
+      roll: rollImp,
+      pitch: pitchImp,
     });
   }
 
@@ -1207,7 +1234,9 @@ export class Car {
    * parts (CarHealth.applyHit), handling follows the parts. A missile also knocks the car about: crash-damage grace
    * and the impulse at `point`.
    */
-  applyHit(h: HitSpec & { impulse?: Vector3; point?: Vector3; spin?: number }): HitResult {
+  applyHit(
+    h: HitSpec & { impulse?: Vector3; point?: Vector3; spin?: number; roll?: number; pitch?: number },
+  ): HitResult {
     const result = this.hp.applyHit(h);
     handlingMods(this.hp.parts, this.mods);
     const K = TUNING.damage.knock;
@@ -1232,6 +1261,10 @@ export class Car {
       this.body.applyImpulse(new Vector3(0, h.impulse.y, 0), com);
     }
     if (h.spin) this.body.applyAngularImpulse(Vector3.Up().scaleInPlace(h.spin)); // the blast swings the car round
+    // The controlled tumble (v22, blastRollShare): about the car's own forward axis (roll: + lifts the right wheels) and
+    // right axis (pitch: + lifts the nose). Havok divides by the inertia, so a heavy class rolls less by itself.
+    if (h.roll) this.body.applyAngularImpulse(this.forward.scale(ROLL_SIGN * h.roll));
+    if (h.pitch) this.body.applyAngularImpulse(this.right.scale(PITCH_SIGN * h.pitch));
     return result;
   }
 

@@ -222,7 +222,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
       const away = toBurst.scale(-1);
       const dirI = away.scale(Math.sqrt(1 - M.upFraction * M.upFraction));
       dirI.y += M.upFraction;
-      c.onHit(dirI.scale(M.explosionImpulse), at, undefined, M.spin);
+      c.onHit(dirI.scale(M.explosionImpulse), at, undefined, M.spin, undefined, undefined, M.roll);
     },
     giveItemTo: (i, item: ItemId | null) => host.grantItem(car(i), item),
     damageNumberTest: (spec) => host.damageNumberTest(spec),

@@ -114,7 +114,15 @@ export function detonate(
       .scaleInPlace(Math.sqrt(1 - up * up))
       .addInPlace(UP_SCALED.copyFrom(UP).scaleInPlace(up));
     if (car === struck) {
-      car.onHit(dirI.scale(B.impulse), at, B.hit, B.spin ?? 0, B.source ?? ctx.cars.indexOf(owner), B.item); // one per explosion; the hit may keep the vector
+      car.onHit(
+        dirI.scale(B.impulse),
+        at,
+        B.hit,
+        B.spin ?? 0,
+        B.source ?? ctx.cars.indexOf(owner),
+        B.item,
+        B.roll ?? 0,
+      ); // one per explosion; the hit may keep the vector
     } else {
       const d = Vector3.Distance(car.position, at);
       if (d < B.radius) {
