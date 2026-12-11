@@ -191,7 +191,7 @@ export async function measureInputLatency(o: LatencyProbeOptions): Promise<Laten
       const t = now();
       const dt = Math.min(0.1, (t - last) / 1000);
       last = t;
-      net.update();
+      net.update(dt);
       session!.updateReplica(dt);
       frames++;
     };

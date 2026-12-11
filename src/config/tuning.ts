@@ -1571,11 +1571,30 @@ export const TUNING = {
       deadReckonS: 0.25, // s: horizon of the remote cars' dead-reckoned collision proxies
       aheadSnapM: 3, // m: an "ahead" jump (the client stalled and the server state is ahead of our newest tick) beyond this snaps instead of blending: it is lost time, not an error
       leadMarginBonus: 2, // ticks added to the input lead when predicting (the latency is hidden, late inputs cost corrections)
+      // The input clock (v21 WP1, src/net/inputClock.ts): the predicted car's ticks run off a fixed-step accumulator fed by the frame
+      // dt (like offline), and the input lead is held by time dilation instead of tick jumps.
+      clock: {
+        maxDilation: 0.05, // the clock runs at most 5% fast / slow to move the car's input position to where the lead asks for it
+        gain: 0.02, // dilation per tick of (low-passed) error: saturates at 2.5 ticks; a smaller error decays with a ~0.8 s time constant (slow on purpose: a slowly changing 1-2% is invisible, a rate that follows the clock's noise is not)
+        errorTauS: 0.15, // s: low-pass on the error before the gain (the server-tick estimate carries ms noise and slews)
+        jumpTicks: 12, // behind by more than this (or a frame this long) is a stall: sample the due keys at once (v20 behaviour, keeps the WP5 stall catch-up)
+        holdTicks: 18, // ahead by more than this: stop sampling until the server catches up (inputs would leave its future window); less than this only slows the clock
+        leadSlack: 0.5, // ticks added to the fractional lead (v20 rounded RTT/2 up: half a tick on average), so the average lead is unchanged
+      },
       // Near cars (v20 WP3, src/net/nearCars.ts): the nearest remote cars are simulated forward on the own car's timeline.
       near: {
         // "forwardSim": dynamic bodies stepped with the own car from the newest snapshot, their last applied input repeated;
         // "deadReckon": the WP2 behaviour (kinematic proxies at dead-reckoned poses, drawn interpolated). A/B for netsim.
-        mode: "forwardSim" as "forwardSim" | "deadReckon",
+        // "continuous" (v21 WP2): the same dynamic bodies, never rewound: each snapshot's error of the car's history at its tick is
+        // added to the body (history delta), a joint replay ("reseed") only for an error over reseedM or a lasting flag mismatch.
+        mode: "continuous" as "continuous" | "forwardSim" | "deadReckon",
+        reseedM: 3, // m: continuous mode re-seeds (a joint replay from the wire) when the position error at a snapshot's tick is over this
+        reseedVertM: 1, // m: ... or when the vertical position error is over this (the delta is horizontal only: height, roll and pitch stay with the car's own ground contact)
+        reseedVertMps: 8, // m/s: ... or the vertical velocity error
+        reseedTiltRad: 0.4, // rad: ... or the roll / pitch error (a flipped or tilted car)
+        contactM: 5.5, // m: continuous mode re-runs the own car with the near cars from the server state (a joint replay per snapshot, as forwardSim does) while a near car's centre is within this of the own car's (cars are ~4.5 m long) ...
+        contactHorizonS: 0.3, // s: ... or would be after closing at the current speed for this long
+        reseedFlagSnaps: 4, // continuous mode re-seeds when the wire's drift / boost flags disagree with the local car's for more than this many snapshots in a row
         count: 3, // K nearest remote cars (RaceSessionOptions.nearCars lowers it on phones: app/mobilePerf.ts)
         enterM: 60, // m: a car closer than this enters the near tier
         swapM: 15, // m: in a full tier a newcomer this much nearer than the farthest member takes its place

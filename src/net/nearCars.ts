@@ -216,3 +216,250 @@ export function carStateFromNet(
   if (template.pads) s.pads = template.pads.slice();
   return s;
 }
+
+// ------------------------------------------------------------------ continuous mode: history-delta steering (v21 WP2)
+//
+// In "continuous" mode a near car is never rewound. It runs on with the own car (last applied input repeated), and every
+// snapshot says how far its simulated state at the snapshot's tick S was from the server's: that error is added to the car's
+// CURRENT state (the position error transported along the velocity error over the n ticks since S) and to every history entry
+// after S, so the next snapshot does not count it twice. O(1) per snapshot per car, where the joint replay re-ran 10-25 ticks
+// of every car.
+
+/** Numbers per history entry: x y z, quaternion x y z w, linear velocity x y z, angular velocity x y z. */
+export const POSE_VEL = 13;
+/** History length in ticks (a snapshot is never older than `maxStateAgeTicks` = 90 when a near car is simulated from it). */
+export const NEAR_HIST_TICKS = 128;
+export const NEAR_FLAG_BOOSTING = 1;
+export const NEAR_FLAG_DRIFTING = 2;
+
+/** The state error of a near car at a snapshot's tick, as `nearDelta` fills it. */
+export interface NearDelta {
+  ePos: [number, number, number];
+  eVel: [number, number, number];
+  /** Rotation error: wire * inverse(local), shortest way (w >= 0). */
+  dq: [number, number, number, number];
+  eW: [number, number, number];
+  /** Length of ePos (m), horizontal. */
+  posErr: number;
+  /** The vertical position (m) and velocity (m/s) errors and the roll / pitch error (rad) that the delta leaves out (see nearDelta). */
+  vert: number;
+  vertV: number;
+  tilt: number;
+}
+
+export function newNearDelta(): NearDelta {
+  return { ePos: [0, 0, 0], eVel: [0, 0, 0], dq: [0, 0, 0, 1], eW: [0, 0, 0], posErr: 0, vert: 0, vertV: 0, tilt: 0 };
+}
+
+/**
+ * A bounded per-car ring of the simulated state per tick (POSE_VEL numbers and a flag byte each), written every predicted
+ * tick: no allocation after construction.
+ */
+export class NearHistory {
+  private readonly data = new Float64Array(NEAR_HIST_TICKS * POSE_VEL);
+  private readonly ticks = new Int32Array(NEAR_HIST_TICKS).fill(-1);
+  private readonly flags = new Uint8Array(NEAR_HIST_TICKS);
+
+  clear(): void {
+    this.ticks.fill(-1);
+  }
+
+  /** Stores the state at `tick` (the 13 numbers at `src[off...]`) and its flags (NEAR_FLAG_*). */
+  record(tick: number, src: ArrayLike<number>, off: number, flags: number): void {
+    const slot = ((tick % NEAR_HIST_TICKS) + NEAR_HIST_TICKS) % NEAR_HIST_TICKS;
+    const b = slot * POSE_VEL;
+    for (let i = 0; i < POSE_VEL; i++) this.data[b + i] = src[off + i]!;
+    this.ticks[slot] = tick;
+    this.flags[slot] = flags;
+  }
+
+  has(tick: number): boolean {
+    return this.ticks[((tick % NEAR_HIST_TICKS) + NEAR_HIST_TICKS) % NEAR_HIST_TICKS] === tick;
+  }
+
+  /** Copies the entry of `tick` into `out` (POSE_VEL numbers); returns its flags, or -1 when it is not kept. */
+  read(tick: number, out: { [i: number]: number }): number {
+    const slot = ((tick % NEAR_HIST_TICKS) + NEAR_HIST_TICKS) % NEAR_HIST_TICKS;
+    if (this.ticks[slot] !== tick) return -1;
+    const b = slot * POSE_VEL;
+    for (let i = 0; i < POSE_VEL; i++) out[i] = this.data[b + i]!;
+    return this.flags[slot]!;
+  }
+
+  /** Adds the error `d` to every entry of the ticks `from..to` (inclusive), each moved by its own distance from `s`. */
+  shift(s: number, from: number, to: number, d: Readonly<NearDelta>, dt: number): void {
+    for (let t = from; t <= to; t++) {
+      const slot = ((t % NEAR_HIST_TICKS) + NEAR_HIST_TICKS) % NEAR_HIST_TICKS;
+      if (this.ticks[slot] !== t) continue;
+      applyNearDelta(this.data, slot * POSE_VEL, d, t - s, dt);
+    }
+  }
+}
+
+/**
+ * The error of a near car's simulated state `hist` (POSE_VEL numbers from `off`) against the server's `wire` at the same tick.
+ * False when anything is not finite (the caller re-seeds).
+ */
+export function nearDelta(
+  wire: Pick<NetCar, "p" | "q" | "v" | "w">,
+  hist: ArrayLike<number>,
+  off: number,
+  out: NearDelta,
+): boolean {
+  const n = Math.hypot(wire.q[0], wire.q[1], wire.q[2], wire.q[3]);
+  if (!(n > 1e-6)) return false;
+  const wx = wire.q[0] / n;
+  const wy = wire.q[1] / n;
+  const wz = wire.q[2] / n;
+  const ww = wire.q[3] / n;
+  // wire * conjugate(hist) (hist is a unit quaternion)
+  const hx = -hist[off + 3]!;
+  const hy = -hist[off + 4]!;
+  const hz = -hist[off + 5]!;
+  const hw = hist[off + 6]!;
+  let qx = ww * hx + wx * hw + wy * hz - wz * hy;
+  let qy = ww * hy - wx * hz + wy * hw + wz * hx;
+  let qz = ww * hz + wx * hy - wy * hx + wz * hw;
+  let qw = ww * hw - wx * hx - wy * hy - wz * hz;
+  if (qw < 0) {
+    qx = -qx;
+    qy = -qy;
+    qz = -qz;
+    qw = -qw;
+  }
+  out.dq[0] = qx;
+  out.dq[1] = qy;
+  out.dq[2] = qz;
+  out.dq[3] = qw;
+  for (let i = 0; i < 3; i++) {
+    out.ePos[i] = wire.p[i]! - hist[off + i]!;
+    out.eVel[i] = wire.v[i]! - hist[off + 7 + i]!;
+    out.eW[i] = wire.w[i]! - hist[off + 10 + i]!;
+  }
+  // Horizontal only. The car's own suspension and ground contact decide height, roll and pitch: adding a vertical or a tilt error
+  // to a body that rests on the road pushes its wheels into (or off) the ground and the contact solver throws the car up (measured:
+  // cars launched at 4 m/s, crashed and stopped dead). A vertical or tilt error that is large is not an offset: the caller re-seeds.
+  out.vert = Math.abs(out.ePos[1]);
+  out.vertV = Math.abs(out.eVel[1]);
+  const yaw = 2 * Math.atan2(out.dq[1], out.dq[3]);
+  out.tilt = 2 * Math.atan2(Math.hypot(out.dq[0], out.dq[2]), Math.abs(out.dq[3]));
+  out.ePos[1] = 0;
+  out.eVel[1] = 0;
+  out.dq[0] = 0;
+  out.dq[1] = Math.sin(yaw / 2);
+  out.dq[2] = 0;
+  out.dq[3] = Math.cos(yaw / 2);
+  out.eW[0] = 0;
+  out.eW[2] = 0;
+  out.posErr = Math.hypot(out.ePos[0], out.ePos[1], out.ePos[2]);
+  return (
+    Number.isFinite(out.posErr) &&
+    Number.isFinite(out.eVel[0] + out.eVel[1] + out.eVel[2] + out.eW[0] + out.eW[1] + out.eW[2]) &&
+    Number.isFinite(qx + qy + qz + qw)
+  );
+}
+
+/**
+ * Adds the error `d` to a state (POSE_VEL numbers at `pv[off...]`) that is `n` ticks past the error's tick: the position moves
+ * by the position error plus the velocity error for `n` ticks, the velocities by their errors, the rotation by the rotation
+ * error (world frame, renormalised).
+ */
+export function applyNearDelta(
+  pv: { [i: number]: number },
+  off: number,
+  d: Readonly<NearDelta>,
+  n: number,
+  dt: number,
+): void {
+  const k = n * dt;
+  for (let i = 0; i < 3; i++) {
+    pv[off + i] = pv[off + i]! + d.ePos[i]! + d.eVel[i]! * k;
+    pv[off + 7 + i] = pv[off + 7 + i]! + d.eVel[i]!;
+    pv[off + 10 + i] = pv[off + 10 + i]! + d.eW[i]!;
+  }
+  // dq * rot
+  const ax = d.dq[0];
+  const ay = d.dq[1];
+  const az = d.dq[2];
+  const aw = d.dq[3];
+  const bx = pv[off + 3]!;
+  const by = pv[off + 4]!;
+  const bz = pv[off + 5]!;
+  const bw = pv[off + 6]!;
+  let x = aw * bx + ax * bw + ay * bz - az * by;
+  let y = aw * by - ax * bz + ay * bw + az * bx;
+  let z = aw * bz + ax * by - ay * bx + az * bw;
+  let w = aw * bw - ax * bx - ay * by - az * bz;
+  const len = Math.hypot(x, y, z, w) || 1;
+  x /= len;
+  y /= len;
+  z /= len;
+  w /= len;
+  pv[off + 3] = x;
+  pv[off + 4] = y;
+  pv[off + 5] = z;
+  pv[off + 6] = w;
+}
+
+export type NearSteer = "none" | "applied" | "reseed";
+
+/**
+ * One snapshot for one continuously simulated near car: compares its history at `s` with the wire, and adds the error to the
+ * `body` (the car's current state, POSE_VEL numbers, `now` = its tick) and to the history after `s`. "reseed" (nothing
+ * changed): the position error, or the move the delta would make to the body, is over `reseedM`, or not finite. "none": no history for `s` (the car entered later).
+ */
+export function steerNear(
+  hist: NearHistory,
+  wire: Pick<NetCar, "p" | "q" | "v" | "w">,
+  s: number,
+  now: number,
+  dt: number,
+  reseedM: number,
+  body: { [i: number]: number },
+  scratch: Float64Array,
+  delta: NearDelta,
+  vertLimit: Readonly<{ m: number; mps: number; tiltRad: number }> = { m: 1, mps: 8, tiltRad: 0.4 },
+): NearSteer {
+  if (hist.read(s, scratch) < 0) return "none";
+  if (!nearDelta(wire, scratch, 0, delta)) return "reseed";
+  if (delta.posErr > reseedM) return "reseed";
+  if (delta.vert > vertLimit.m || delta.vertV > vertLimit.mps || delta.tilt > vertLimit.tiltRad) return "reseed";
+  // the move the delta makes to the body (the error carried over the n ticks): a velocity error that large is a car that went
+  // its own way (a crash the server did not have), not an offset to carry on
+  const k = (now - s) * dt;
+  const move = Math.hypot(
+    delta.ePos[0] + delta.eVel[0] * k,
+    delta.ePos[1] + delta.eVel[1] * k,
+    delta.ePos[2] + delta.eVel[2] * k,
+  );
+  if (!(move <= reseedM)) return "reseed";
+  applyNearDelta(body, 0, delta, now - s, dt);
+  hist.shift(s, s + 1, now, delta, dt);
+  return "applied";
+}
+
+/** Whether the wire's discrete flags (CAR_FLAG_*) disagree with a car's local ones (NEAR_FLAG_*): drifting or boosting. */
+export function nearFlagsDiffer(wireFlags: number, local: number): boolean {
+  const wb = (wireFlags & CAR_FLAG_BOOSTING) !== 0;
+  const wd = (wireFlags & CAR_FLAG_DRIFTING) !== 0;
+  return wb !== ((local & NEAR_FLAG_BOOSTING) !== 0) || wd !== ((local & NEAR_FLAG_DRIFTING) !== 0);
+}
+
+/**
+ * Whether a near car may touch the own car before the next snapshots: their centres are within `contactM` now, or would be
+ * after closing at their current speed for `horizonS`. Continuous mode then re-runs both from the server state (the joint
+ * replay), because a contact computed from a near car that is 20 cm off gives the own car a different bounce.
+ */
+export function nearContactRisk(
+  dx: number,
+  dz: number,
+  dvx: number,
+  dvz: number,
+  contactM: number,
+  horizonS: number,
+): boolean {
+  const dist = Math.hypot(dx, dz);
+  if (!(dist >= contactM)) return true;
+  const closing = -(dx * dvx + dz * dvz) / dist; // m/s the gap shrinks by
+  return dist - Math.max(0, closing) * horizonS < contactM;
+}

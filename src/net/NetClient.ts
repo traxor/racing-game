@@ -4,6 +4,7 @@
 import type { BotDifficulty } from "../ai/types";
 import type { RaceResult } from "../app/AppState";
 import { TUNING } from "../config/tuning";
+import { clockError, clockMode, clockRate, smoothClockError } from "./inputClock";
 import { firstReachableKey } from "./Prediction";
 import type { InputState } from "../types";
 import {
@@ -167,6 +168,11 @@ export class NetClient implements ReplicaSource {
   private lateSeen = 0;
   private lastLateChange = 0;
   private lastDecay = 0;
+  /** v21 WP1: how far the drawn own car is between its newest sampled key and the next (see inputClock.ts); 0 <= inputAcc < 1 after update(). */
+  private inputAcc = 0;
+  private lastUpdateMs = -1;
+  /** The low-passed input-clock error the dilation is taken from. */
+  private clockErrS = 0;
 
   constructor(private readonly opts: NetClientOptions) {
     this.now = opts.now ?? (() => Date.now());
@@ -257,7 +263,7 @@ export class NetClient implements ReplicaSource {
     const now = this.now();
     const recent = this.recvTimes.filter((t) => now - t <= 2000);
     const interpDelay = this.haveSync ? this.interp.current(now) : INTERP_DELAY_TICKS;
-    const lead = this.leadTicks();
+    const lead = this.opts.predict ? Math.round(this.leadFractional()) : this.leadTicks();
     return {
       rttMs: this.rtt,
       interpDelay,
@@ -569,7 +575,9 @@ export class NetClient implements ReplicaSource {
     }
     this.interp.onSnapshot(s.tick, (now * TICK_RATE) / 1000 + this.offset, now);
     // late inputs -> raise the lead
-    if (s.ack.late > this.lateSeen) {
+    // (v21 WP1: not while the input clock is still catching up to the lead it already asked for: those late inputs are the
+    // old lead's, and counting them again would stack bonus on bonus while the dilation closes the gap)
+    if (s.ack.late > this.lateSeen && !(this.opts.predict && this.clockErrS > 1)) {
       this.leadBonus = Math.min(MAX_LEAD_BONUS, this.leadBonus + Math.min(4, s.ack.late - this.lateSeen) + 1);
       this.lastLateChange = now;
     }
@@ -632,8 +640,47 @@ export class NetClient implements ReplicaSource {
     return Math.min(lead, INPUT_FUTURE_WINDOW - 2);
   }
 
-  /** Call every rendered frame: samples and sends the inputs of every tick that became due. */
-  update(): void {
+  /** The same lead without the rounding up (v21 WP1: the input clock holds it by time dilation, so it need not be whole). */
+  private leadFractional(): number {
+    const c = TUNING.net.prediction.clock;
+    const margin = 2 + TUNING.net.prediction.leadMarginBonus;
+    const lead = ((this.rtt / 2) * TICK_RATE) / 1000 + margin + this.leadBonus + c.leadSlack;
+    return Math.min(lead, INPUT_FUTURE_WINDOW - 2);
+  }
+
+  /** Samples key `nextInputTick` and moves on: a fresh input, or the repeat of the last one for a key the server has already run
+   *  (`lateBelow`: nothing is sent for it). Returns whether something is to be sent. */
+  private sampleKey(lateBelow: number): boolean {
+    if (this.nextInputTick < lateBelow && this.recent.length > 0) {
+      const prev = this.recent[this.recent.length - 1]!;
+      this.sampled.push({ tick: this.nextInputTick, input: fromNetInput(prev) });
+      this.nextInputTick++;
+      this.repeatedKeys++;
+      return false;
+    }
+    const wire = toNetInput(this.nextInputTick, this.opts.inputSource(this.nextInputTick));
+    this.recent.push(wire);
+    // what the server will run is the wire form (rounded, as parsed): the prediction steps exactly that
+    this.sampled.push({ tick: wire.tick, input: fromNetInput(wire) });
+    this.nextInputTick++;
+    return true;
+  }
+
+  private flushInputs(): void {
+    if (this.sampled.length > MAX_SAMPLED) this.sampled.splice(0, this.sampled.length - MAX_SAMPLED);
+    if (this.recent.length > INPUT_REDUNDANCY) this.recent.splice(0, this.recent.length - INPUT_REDUNDANCY);
+    this.rawSend({ type: "input", inputs: this.recent });
+  }
+
+  /**
+   * Call every rendered frame: samples and sends the inputs of every tick that became due.
+   *
+   * Predicting clients (v21 WP1) pass the frame's dt (the App's FrameClock dt, the one the session and camera use; without it the
+   * wall time since the last call): the input ticks run off a fixed-step accumulator fed by it, at a rate within a few percent of
+   * real time that moves the car's input position to `serverTick + lead` (src/net/inputClock.ts). A stall or the first frame jumps.
+   * Other clients keep the v20 behaviour: every key up to `floor(serverTick + lead)`.
+   */
+  update(dt?: number): void {
     // a spectator drives nothing: no input at all (the server would ignore it)
     if (!this._racing || this._spectating || !this.connected || !this.haveSync) return;
     const now = this.now();
@@ -642,32 +689,49 @@ export class NetClient implements ReplicaSource {
       this.lastDecay = now;
     }
     const st = this.serverTick();
-    const target = Math.floor(st + this.leadTicks());
-    this.alphaNow = st - Math.floor(st); // the lead is whole ticks: this is where the newest sampled tick is "now"
-    if (this.nextInputTick < 0 || target - this.nextInputTick > 30) this.nextInputTick = target;
-    let sent = false;
     // Keys the server will already have run when a message sent now reaches it (a stalled tab, a long frame) are late whatever
     // we send: it repeats the last input it got. The prediction steps that repeat for them instead of a fresh sample, and
     // nothing is sent for them (v20 WP5).
     const lateBelow = this.opts.predict ? firstReachableKey(st, this.rtt, TICK_RATE) : -1;
-    while (this.nextInputTick <= target) {
-      if (this.nextInputTick < lateBelow && this.recent.length > 0) {
-        const prev = this.recent[this.recent.length - 1]!;
-        this.sampled.push({ tick: this.nextInputTick, input: fromNetInput(prev) });
-        this.nextInputTick++;
-        this.repeatedKeys++;
-        continue;
+    let sent = false;
+    if (this.opts.predict) {
+      const wall = this.lastUpdateMs < 0 ? 0 : (now - this.lastUpdateMs) / 1000;
+      this.lastUpdateMs = now;
+      const step = dt !== undefined && Number.isFinite(dt) && dt >= 0 ? dt : Math.min(0.1, wall);
+      const clock = TUNING.net.prediction.clock;
+      const desired = st + this.leadFractional();
+      const dtTicks = step * TICK_RATE;
+      if (this.nextInputTick < 0) {
+        // the first frame: start at the desired position (the key it is in is sampled below), no time passes
+        this.nextInputTick = Math.floor(desired);
+        this.inputAcc = 1 + (desired - Math.floor(desired));
+      } else {
+        const err = clockError(desired, this.nextInputTick, this.inputAcc, dtTicks);
+        const mode = clockMode(err, dtTicks, clock);
+        if (mode === "run") {
+          this.clockErrS = smoothClockError(this.clockErrS, err, step, clock);
+          this.inputAcc += dtTicks * clockRate(this.clockErrS, clock);
+        } else if (mode === "catchUp") {
+          this.clockErrS = 0;
+          // a stall: every key up to the desired position at once, as in v20; one that is far beyond the window starts over
+          const target = Math.floor(desired);
+          if (target - this.nextInputTick > 30) this.nextInputTick = target;
+          const due = target + 1 - this.nextInputTick;
+          if (due > 0) this.inputAcc = due + (desired - target);
+        }
+        // "hold": so far ahead that the keys would fall out of the server's future window: nothing until its time has caught up
       }
-      const wire = toNetInput(this.nextInputTick, this.opts.inputSource(this.nextInputTick));
-      this.recent.push(wire);
-      // what the server will run is the wire form (rounded, as parsed): the prediction steps exactly that
-      this.sampled.push({ tick: wire.tick, input: fromNetInput(wire) });
-      this.nextInputTick++;
-      sent = true;
+      while (this.inputAcc >= 1) {
+        this.inputAcc -= 1;
+        if (this.sampleKey(lateBelow)) sent = true;
+      }
+      this.alphaNow = this.inputAcc;
+    } else {
+      const target = Math.floor(st + this.leadTicks());
+      this.alphaNow = st - Math.floor(st); // the lead is whole ticks: this is where the newest sampled tick is "now"
+      if (this.nextInputTick < 0 || target - this.nextInputTick > 30) this.nextInputTick = target;
+      while (this.nextInputTick <= target) if (this.sampleKey(lateBelow)) sent = true;
     }
-    if (!sent) return;
-    if (this.sampled.length > MAX_SAMPLED) this.sampled.splice(0, this.sampled.length - MAX_SAMPLED);
-    if (this.recent.length > INPUT_REDUNDANCY) this.recent.splice(0, this.recent.length - INPUT_REDUNDANCY);
-    this.rawSend({ type: "input", inputs: this.recent });
+    if (sent) this.flushInputs();
   }
 }

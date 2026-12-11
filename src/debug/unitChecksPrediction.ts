@@ -15,10 +15,28 @@ import {
 } from "../net/correctionSmoothing";
 import { TELEPORT_DISTANCE } from "../net/Interpolator";
 import { Prediction, aheadJumpSnaps, defaultPredictionConfig, firstReachableKey, stateMismatch } from "../net/Prediction";
+import { advanceInputClock, clockError, clockMode, clockRate, inputPosition } from "../net/inputClock";
+import type { InputClockState } from "../net/inputClock";
 import { netStatsPredictionText, netStatsRates } from "../net/netStatsLine";
 import type { NetStatsSample } from "../net/netStatsLine";
 import { deadReckon, hazardsAtTick, incomingMissileAdvance, newProxyPose, phaseAtTick, remotePoseAt } from "../net/predictionWorld";
-import { carStateFromNet, defaultNearConfig, jumped, nearInput, selectNear } from "../net/nearCars";
+import {
+  applyNearDelta,
+  carStateFromNet,
+  defaultNearConfig,
+  jumped,
+  nearDelta,
+  nearContactRisk,
+  nearFlagsDiffer,
+  nearInput,
+  NearHistory,
+  newNearDelta,
+  NEAR_FLAG_BOOSTING,
+  NEAR_FLAG_DRIFTING,
+  POSE_VEL,
+  selectNear,
+  steerNear,
+} from "../net/nearCars";
 import type { NearCandidate } from "../net/nearCars";
 import { CAR_FLAG_BOOSTING, CAR_FLAG_DRIFTING, CAR_FLAG_WRECKED } from "../net/protocol";
 import { DRIFT_ENTERING, DRIFT_EXITING, DRIFT_HOLDING, DRIFT_IDLE } from "../vehicle/driftModel";
@@ -404,6 +422,136 @@ function protocolChecks(r: UnitRecorder): void {
   r.ok("null fails", !isNetMe(null));
 }
 
+
+/** v21 WP2: continuous near cars, history-delta steering (nearDelta / applyNearDelta / NearHistory / steerNear). */
+function continuousChecks(r: UnitRecorder): void {
+  const dt = 1 / 60;
+  const pose = (p: number[], q: number[], v: number[], w: number[]): number[] => [...p, ...q, ...v, ...w];
+  const wireOf = (a: number[]): Pick<NetCar, "p" | "q" | "v" | "w"> => ({
+    p: [a[0]!, a[1]!, a[2]!],
+    q: [a[3]!, a[4]!, a[5]!, a[6]!],
+    v: [a[7]!, a[8]!, a[9]!],
+    w: [a[10]!, a[11]!, a[12]!],
+  });
+  const base = pose([10, 0.5, -4], [0, Math.sin(0.3), 0, Math.cos(0.3)], [3, 0, 20], [0, 0.4, 0]);
+  const d = newNearDelta();
+  r.ok("no error: finite", nearDelta(wireOf(base), base, 0, d));
+  const cur = Float64Array.from(base);
+  applyNearDelta(cur, 0, d, 12, dt);
+  r.near("zero error: no change", Math.max(...cur.map((x, i) => Math.abs(x - base[i]!))), 0, 1e-12);
+  r.near("... and its position error is 0", d.posErr, 0, 1e-12);
+
+  // a pure position error is transported (no velocity error: the same offset at every later tick)
+  const w1 = pose([10.5, 0.5, -4.2], base.slice(3, 7), base.slice(7, 10), base.slice(10, 13));
+  nearDelta(wireOf(w1), base, 0, d);
+  r.near("position error length", d.posErr, Math.hypot(0.5, 0.2), 1e-12);
+  const c1 = Float64Array.from(base);
+  applyNearDelta(c1, 0, d, 20, dt);
+  r.eq("a pure position error is added as it is, at any n", [c1[0], c1[1], c1[2]].map((x) => Math.round(x! * 1e9) / 1e9), [10.5, 0.5, -4.2]);
+  r.eq("... the velocities stay", [c1[7], c1[8], c1[9], c1[10], c1[11], c1[12]], [3, 0, 20, 0, 0.4, 0]);
+
+  // a velocity error grows by n * dt
+  const w2 = pose([10, 0.5, -4], base.slice(3, 7), [3, 0, 21], base.slice(10, 13));
+  nearDelta(wireOf(w2), base, 0, d);
+  const c2 = Float64Array.from(base);
+  applyNearDelta(c2, 0, d, 30, dt);
+  r.near("a velocity error moves the position by error * n * dt", c2[2]! - base[2]!, 1 * 30 * dt, 1e-12);
+  r.near("... and the velocity by the error", c2[9]! - base[9]!, 1, 1e-12);
+  const c2b = Float64Array.from(base);
+  applyNearDelta(c2b, 0, d, 0, dt);
+  r.near("... at n = 0 the position is untouched", c2b[2]! - base[2]!, 0, 1e-12);
+
+  // the yaw rate error is added; roll / pitch rates stay the car's own
+  const w3 = pose([10, 0.5, -4], base.slice(3, 7), base.slice(7, 10), [0.1, 0.5, 0]);
+  nearDelta(wireOf(w3), base, 0, d);
+  const c3 = Float64Array.from(base);
+  applyNearDelta(c3, 0, d, 5, dt);
+  r.eq("a yaw rate error is added, a roll rate error is not", [c3[10]!.toFixed(9), c3[11]!.toFixed(9)], ["0.000000000", "0.500000000"]);
+
+  // vertical errors are not carried (the car's ground contact decides height and tilt) but are reported
+  const w5 = pose([10, 0.9, -4], base.slice(3, 7), [3, 2, 20], base.slice(10, 13));
+  nearDelta(wireOf(w5), base, 0, d);
+  r.eq("a vertical position / velocity error is reported and not carried", [d.vert.toFixed(3), d.vertV.toFixed(3), d.ePos[1], d.eVel[1]], ["0.400", "2.000", 0, 0]);
+  const w6 = pose([10, 0.5, -4], [Math.sin(0.15), Math.sin(0.3), 0, Math.cos(0.3)], base.slice(7, 10), base.slice(10, 13));
+  nearDelta(wireOf(w6), base, 0, d);
+  r.ok("a roll error is reported as tilt and not carried", d.tilt > 0.25 && d.tilt < 0.35 && d.dq[0] === 0 && d.dq[2] === 0, String(d.tilt));
+
+  // a rotation error composes (dq * rot reaches the wire's rotation) and stays normalised
+  const yaw = (a: number): number[] => [0, Math.sin(a / 2), 0, Math.cos(a / 2)];
+  const w4 = pose([10, 0.5, -4], yaw(0.9), base.slice(7, 10), base.slice(10, 13));
+  const h4 = pose([10, 0.5, -4], yaw(0.6), base.slice(7, 10), base.slice(10, 13));
+  nearDelta(wireOf(w4), h4, 0, d);
+  const c4 = Float64Array.from(h4);
+  applyNearDelta(c4, 0, d, 7, dt);
+  r.near("a rotation error brings the local rotation to the wire's", Math.hypot(c4[3]! - w4[3]!, c4[4]! - w4[4]!, c4[5]! - w4[5]!, c4[6]! - w4[6]!), 0, 1e-12);
+  const c4b = Float64Array.from(pose([0, 0, 0], yaw(1.5), [0, 0, 0], [0, 0, 0]));
+  applyNearDelta(c4b, 0, d, 7, dt);
+  r.near("... on a different rotation it composes (0.3 more yaw: 1.8)", 2 * Math.atan2(c4b[4]!, c4b[6]!), 1.8, 1e-9);
+  r.near("... and stays normalised", Math.hypot(c4b[3]!, c4b[4]!, c4b[5]!, c4b[6]!), 1, 1e-12);
+  // the shortest way: the wire's quaternion with the opposite sign is the same rotation
+  nearDelta(wireOf(pose([10, 0.5, -4], h4.slice(3, 7).map((x) => -x), base.slice(7, 10), base.slice(10, 13))), h4, 0, d);
+  r.near("an opposite-sign quaternion of the same rotation is no error", Math.abs(d.dq[3]), 1, 1e-12);
+  r.ok("not finite is reported", !nearDelta({ ...wireOf(base), p: [Number.NaN, 0, 0] }, base, 0, d));
+  r.ok("a zero quaternion is reported", !nearDelta({ ...wireOf(base), q: [0, 0, 0, 0] }, base, 0, d));
+
+  // the history: a state per tick, shifted after S, so the same snapshot again gives no error
+  const hist = new NearHistory();
+  const truth = (t: number): number[] => pose([t * 0.5, 0.5, 0], [0, 0, 0, 1], [30, 0, 0], [0, 0, 0]); // 30 m/s
+  const local = (t: number): number[] => pose([t * 0.5 + 0.8, 0.5, 0], [0, 0, 0, 1], [30, 0, 0], [0, 0, 0]); // 0.8 m ahead
+  for (let t = 100; t <= 112; t++) hist.record(t, local(t), 0, 0);
+  r.ok("history: kept ticks are found", hist.has(100) && hist.has(112) && !hist.has(113) && !hist.has(99));
+  const out = new Float64Array(POSE_VEL);
+  hist.record(113, local(113), 0, NEAR_FLAG_DRIFTING);
+  r.eq("history: flags are stored per tick", [hist.read(113, out), hist.read(112, out), hist.read(500, out)], [NEAR_FLAG_DRIFTING, 0, -1]);
+  hist.record(104 + 128, local(104), 0, 0);
+  r.ok("history: bounded (an old tick is overwritten by the ring)", !hist.has(104));
+  const hist2 = new NearHistory();
+  for (let t = 100; t <= 112; t++) hist2.record(t, local(t), 0, 0);
+  const body = Float64Array.from(local(112));
+  const scratch = new Float64Array(POSE_VEL);
+  const delta = newNearDelta();
+  const res = steerNear(hist2, wireOf(truth(104)), 104, 112, dt, 3, body, scratch, delta);
+  r.eq("steerNear applies a small error", res, "applied");
+  r.near("... the body's error against the truth at its tick is gone", body[0]! - truth(112)[0]!, 0, 1e-9);
+  hist2.read(108, out);
+  r.near("... every entry after S moved the same way", out[0]! - truth(108)[0]!, 0, 1e-9);
+  hist2.read(104, out);
+  r.near("... S itself is not touched", out[0]! - local(104)[0]!, 0, 1e-12);
+  const again = steerNear(hist2, wireOf(truth(108)), 108, 112, dt, 3, Float64Array.from(body), scratch, delta);
+  r.eq("a second snapshot of the same truth is steered", again, "applied");
+  r.near("... and finds no error (the first one was not counted twice)", delta.posErr, 0, 1e-9);
+  r.eq("an error over the re-seed distance asks for a re-seed", steerNear(hist2, wireOf(pose([500, 0.5, 0], [0, 0, 0, 1], [30, 0, 0], [0, 0, 0])), 108, 112, dt, 3, Float64Array.from(body), scratch, delta), "reseed");
+  r.eq("... so does a velocity error whose carried move is over it (a car that crashed locally)", steerNear(hist2, wireOf(pose([truth(108)[0]!, 0.5, 0], [0, 0, 0, 1], [30, 0, 80], [0, 0, 0])), 108, 112, dt, 3, Float64Array.from(body), scratch, delta), "reseed");
+  r.eq("... but a small velocity error is carried", steerNear(hist2, wireOf(pose([truth(108)[0]!, 0.5, 0], [0, 0, 0, 1], [30, 0, 1], [0, 0, 0])), 108, 112, dt, 3, Float64Array.from(body), scratch, delta), "applied");
+  r.eq("... so does a wire state that is not finite", steerNear(hist2, { ...wireOf(base), v: [Number.NaN, 0, 0] }, 108, 112, dt, 3, Float64Array.from(body), scratch, delta), "reseed");
+  r.eq("a vertical error over the limit asks for a re-seed (a car in the air)", steerNear(hist2, wireOf(pose([truth(108)[0]!, 2.5, 0], [0, 0, 0, 1], [30, 0, 0], [0, 0, 0])), 108, 112, dt, 3, Float64Array.from(body), scratch, delta), "reseed");
+  r.eq("no history for S (the car entered later): nothing", steerNear(hist2, wireOf(truth(90)), 90, 112, dt, 3, Float64Array.from(body), scratch, delta), "none");
+
+  r.eq(
+    "flags: drifting / boosting disagreement",
+    [
+      nearFlagsDiffer(0, 0),
+      nearFlagsDiffer(CAR_FLAG_DRIFTING, NEAR_FLAG_DRIFTING),
+      nearFlagsDiffer(CAR_FLAG_BOOSTING | CAR_FLAG_DRIFTING, NEAR_FLAG_BOOSTING | NEAR_FLAG_DRIFTING),
+      nearFlagsDiffer(CAR_FLAG_DRIFTING, 0),
+      nearFlagsDiffer(0, NEAR_FLAG_BOOSTING),
+      nearFlagsDiffer(CAR_FLAG_WRECKED | 4, 0),
+    ],
+    [false, false, false, true, true, false],
+  );
+  r.eq(
+    "contact risk: within the distance, closing fast, far and closing slowly, near but parting, same spot",
+    [
+      nearContactRisk(4, 0, 0, 0, 5.5, 0.3),
+      nearContactRisk(10, 0, -20, 0, 5.5, 0.3),
+      nearContactRisk(10, 0, -5, 0, 5.5, 0.3),
+      nearContactRisk(7, 0, 20, 0, 5.5, 0.3),
+      nearContactRisk(0, 0, 0, 0, 5.5, 0.3),
+    ],
+    [true, true, false, false, true],
+  );
+}
+
 function nearChecks(r: UnitRecorder): void {
   const cfg = { ...defaultNearConfig(), count: 3, enterM: 60, leaveM: 75, swapM: 15 };
   const cand = (index: number, dist: number, eligible = true): NearCandidate => ({ index, dist, eligible });
@@ -458,6 +606,8 @@ function nearChecks(r: UnitRecorder): void {
   const wrecked = carStateFromNet({ ...net, f: CAR_FLAG_WRECKED }, tmpl, 0.6);
   r.ok("the wrecked flag is carried", wrecked.hp.wrecked);
   r.near("an unnormalised wire quaternion is normalised", Math.hypot(...carStateFromNet({ ...net, q: [0, 0.2, 0, 0.2] }, tmpl, 0.6).rot), 1, 1e-12);
+
+  continuousChecks(r);
 
   // replayAt: a replay from a stored state although nothing differs (the near cars re-run with the own car)
   const p = recorded(10, 30);
@@ -590,6 +740,82 @@ function wp5Checks(r: UnitRecorder): void {
   );
 }
 
+/** v21 WP1: the input clock (net/inputClock.ts): the lead is held by time dilation, ticks per frame stay 0 / 1 / 2, no overshoot. */
+function inputClockChecks(r: UnitRecorder): void {
+  const C = TUNING.net.prediction.clock;
+  r.near("rate at no error is 1", clockRate(0), 1, 1e-12);
+  r.near("a big error is clamped to +maxDilation", clockRate(100), 1 + C.maxDilation, 1e-12);
+  r.near("a big negative error is clamped to -maxDilation", clockRate(-100), 1 - C.maxDilation, 1e-12);
+  r.ok("a small error is proportional", Math.abs(clockRate(0.2) - (1 + 0.2 * C.gain)) < 1e-12);
+  r.near("position = newest key + the fraction", inputPosition(11, 0.25), 10.25, 1e-12);
+  r.near("error = desired - position", clockError(12.5, 11, 0.25), 2.25, 1e-12);
+  r.near("... less the ticks this frame will run", clockError(12.5, 11, 0.25, 1), 1.25, 1e-12);
+  r.eq("a small error runs", clockMode(2, 1), "run");
+  r.eq("a big error behind is a catch-up", clockMode(C.jumpTicks + 0.1, 1), "catchUp");
+  r.eq("a stalled frame is a catch-up", clockMode(0, C.jumpTicks + 0.1), "catchUp");
+  r.eq("a big error ahead holds", clockMode(-C.holdTicks - 0.1, 1), "hold");
+  r.eq("a moderate error ahead only slows the clock", clockMode(-C.jumpTicks - 0.1, 1), "run");
+
+  // the frame loop: server time advances one tick per frame (dt = 1/60 s), the lead steps at frame 30
+  const simulate = (
+    lead0: number,
+    lead1: number,
+    noise: number,
+    frames: number,
+  ): { errs: number[]; ticks: number[]; rates: number[] } => {
+    let seed = 12345;
+    const rnd = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296 - 0.5;
+    };
+    const s: InputClockState = { next: 100, acc: 0.3 };
+    const errs: number[] = [];
+    const ticks: number[] = [];
+    const rates: number[] = [];
+    for (let f = 0; f < frames; f++) {
+      const st = 100 - lead0 + 0.3 + f + rnd() * noise; // steady state at lead0: the projected error is 0 at frame 0
+      const lead = f >= 30 ? lead1 : lead0;
+      const desired = st + lead;
+      const err = clockError(desired, s.next, s.acc, 1);
+      errs.push(err);
+      ticks.push(advanceInputClock(s, 1, desired));
+      rates.push(clockRate(s.errS ?? 0));
+    }
+    return { errs, ticks, rates };
+  };
+  const steady = simulate(10, 10, 0, 120);
+  r.ok("steady state: one tick every frame", steady.ticks.every((n) => n === 1), steady.ticks.slice(0, 8).join(","));
+  r.ok("steady state: the error stays 0", steady.errs.every((e) => Math.abs(e) < 1e-9));
+  for (const jump of [1, 2, 4.5]) {
+    const m = simulate(10, 10 + jump, 0, 400);
+    const e = m.errs;
+    const settled = e.findIndex((x, i) => i >= 30 && Math.abs(x) < 0.05);
+    const secs = (settled - 30) / 60;
+    r.ok(`a lead step of +${jump} ticks is absorbed (error < 0.05 tick)`, settled > 0, `${secs.toFixed(2)} s`);
+    // limited by the dilation: `jump` ticks at maxDilation per frame, plus the tail of the proportional part
+    r.ok(`+${jump}: absorbed within the rate limit's time + 4 s`, secs <= jump / C.maxDilation / 60 + 4, secs.toFixed(2));
+    r.ok(`+${jump}: no overshoot (error never below -0.05 tick)`, e.slice(30).every((x) => x > -0.05), String(Math.min(...e.slice(30))));
+    r.ok(`+${jump}: ticks per frame stay 0 / 1 / 2`, m.ticks.every((n) => n >= 0 && n <= 2));
+    r.ok(`+${jump}: the clock never runs more than maxDilation off`, m.rates.every((x) => Math.abs(x - 1) <= C.maxDilation + 1e-12));
+    r.ok(`+${jump}: no two double-tick frames in a row`, !m.ticks.some((n, i) => n === 2 && m.ticks[i + 1] === 2));
+  }
+  const one = simulate(10, 11, 0, 200);
+  const t1 = one.errs.findIndex((x, i) => i >= 30 && Math.abs(x) < 0.1);
+  r.ok("a 1-tick lead step is absorbed to 0.1 tick in under 3 s", t1 > 0 && (t1 - 30) / 60 < 3, `${((t1 - 30) / 60).toFixed(2)} s`);
+  const down = simulate(12, 10, 0, 600);
+  r.ok("a lead decay of 2 ticks: no overshoot, ends at 0", down.errs.slice(30).every((x) => x < 0.05) && Math.abs(down.errs[599]!) < 0.05);
+  r.ok("a lead decay: ticks per frame stay 0 / 1 / 2", down.ticks.every((n) => n >= 0 && n <= 2));
+  // noise on the server time estimate (+-0.2 tick): the cadence stays 0 / 1 / 2
+  const noisy = simulate(10, 10, 0.4, 600);
+  r.ok("a noisy server clock: ticks per frame stay 0 / 1 / 2", noisy.ticks.every((n) => n >= 0 && n <= 2));
+  const dev = noisy.rates.map((x) => Math.abs(x - 1));
+  r.ok("a noisy server clock: the rate does not follow the noise (< 0.3% off)", dev.every((x) => x < 0.003), String(Math.max(...dev)));
+  r.ok("a noisy server clock: the error stays within the noise", noisy.errs.every((x) => Math.abs(x) < 0.5), String(Math.max(...noisy.errs.map(Math.abs))));
+  // a two-vsync frame takes 2 ticks
+  const s2: InputClockState = { next: 100, acc: 0.5 };
+  r.eq("a two-frame dt advances two ticks at no error", advanceInputClock(s2, 2, 100 - 1 + 0.5 + 2), 2);
+}
+
 export function predictionSuites(): UnitSuite[] {
   return [
     { name: "unit: near cars (tier selection, repeated input, state from the wire, missile lead)", run: nearChecks },
@@ -598,6 +824,7 @@ export function predictionSuites(): UnitSuite[] {
     { name: "unit: prediction reconciliation (history, match / replay / hard / stale)", run: reconcileChecks },
     { name: "unit: prediction world (dead reckoning, remote poses, phase, hazards)", run: worldChecks },
     { name: "unit: protocol v9 (applied input, me, rounding)", run: protocolChecks },
+    { name: "unit: input clock (v21 WP1: fixed-step ticks, the lead held by time dilation)", run: inputClockChecks },
     { name: "unit: prediction WP5 (gatling ammo, late-key bound, ahead snap, netstats line)", run: wp5Checks },
   ];
 }
