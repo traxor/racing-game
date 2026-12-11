@@ -1,6 +1,7 @@
 // RaceSession: one race = one Scene. Wires all systems together and implements GameContext.
 // Fixed-timestep sim (see docs/PLAN.md "Sim architecture"); presentation is browser-only.
 // The App owns the render loop and calls frame(dt); headless callers drive debug.advance().
+import { detonate } from "../weapons/blast";
 import type { HudSpot } from "../tutorial/script";
 import { TUTORIAL_TUNING } from "../tutorial/script";
 import type { TutorialControl } from "../tutorial/types";
@@ -861,6 +862,7 @@ export class RaceSession implements GameContext {
     });
     this.ledger = new DamageLedger(this.racers.length, (i) => this.raceManager.finishTime(this.racers[i]!) !== null);
     this.wreckSeen = this.cars.map(() => false);
+    this.wreckBlasts.length = 0;
     this.hazardCars = this.cars.map((c, i) => ({
       index: i,
       wrecked: false,
@@ -1587,7 +1589,7 @@ export class RaceSession implements GameContext {
     };
     if (scale !== 1) e.s = round(scale, 2);
     this.netEvents.push(e);
-    this.shakeFor(at, scale);
+    this.shakeFor(at, scale, struck !== null && struck === this.viewCar);
     this.audio?.explosion(at, scale);
   }
   gunRound(owner: Car, from: Vector3, to: Vector3, hit: "none" | "ground" | "car", tracer: boolean): void {
@@ -1747,10 +1749,25 @@ export class RaceSession implements GameContext {
   }
   /** Feeds this tick's health losses (and new wrecks) into the damage ledger, then hands each to the presentation hook. */
   private drainDamage(): void {
+    this.drainPass();
+    if (this.wreckBlasts.length === 0) return;
+    // v22 WP4: the wrecks of this tick explode; a second pass books the blasts' damage this tick (events and health drop stay
+    // in the same tick). A wreck the blasts cause is queued by that pass and explodes on the next tick, not recursively.
+    const due = this.wreckBlasts.splice(0);
+    for (const w of due) this.wreckBlast(w.car, w.source, w.item);
+    this.drainPass();
+  }
+  private drainPass(): void {
     for (let i = 0; i < this.cars.length; i++) {
       const car = this.cars[i]!;
       car.drainDamageEvents(this.damageTmp);
+      let koSource = -1;
+      let koItem: ItemId | undefined;
       for (const e of this.damageTmp) {
+        if (e.wrecked) {
+          koSource = e.source === i ? -1 : e.source; // the world and a car's own doing credit nobody
+          koItem = e.item;
+        }
         this.ledger.record(i, e);
         this.onDamageEvent?.(i, e);
         if (this.tut) this.tutorialDamage(i, e);
@@ -1771,9 +1788,37 @@ export class RaceSession implements GameContext {
         }
       }
       const wrecked = car.wrecked;
-      if (wrecked && !this.wreckSeen[i]) this.ledger.noteWreck(i);
+      if (wrecked && !this.wreckSeen[i]) {
+        this.ledger.noteWreck(i);
+        // v22 WP4: the wreck explodes, only where the sim is authoritative (offline, the server; not a replica, not a prediction)
+        if (!this.replica && !this.predictingNow && car.wreckCause !== "drowned") {
+          this.wreckBlasts.push({ car, source: koSource, item: koItem });
+        }
+      }
       this.wreckSeen[i] = wrecked;
     }
+  }
+  private wreckBlasts: { car: Car; source: number; item: ItemId | undefined }[] = [];
+  private readonly wreckAt = new Vector3();
+  private readonly wreckDir = new Vector3();
+  /** The wreck blast of a car that just wrecked (TUNING.damage.wreckBlast): a shove and splash HP on the cars around it, credited to the KO's source. */
+  private wreckBlast(car: Car, source: number, item: ItemId | undefined): void {
+    const W = TUNING.damage.wreckBlast;
+    const at = this.wreckAt.copyFrom(car.position);
+    at.y += 0.5;
+    const dir = this.wreckDir.copyFrom(car.velocity);
+    if (dir.lengthSquared() < 1e-4) dir.copyFrom(car.forward);
+    detonate(this, car, at, dir, null, {
+      impulse: W.impulse,
+      radius: W.radius,
+      splashFactor: W.splashFactor,
+      upFraction: W.upFraction,
+      hit: { hp: W.hp, partGain: TUNING.damage.parts.hitGain * 0.5, kind: "missile" },
+      splashHp: 1,
+      fxScale: W.fxScale,
+      source,
+      item,
+    });
   }
   /** The racer the local input drives (offline: the "local" spec; online: this client's racer), -1 when none. */
   private localRacer(): number {
@@ -1874,10 +1919,14 @@ export class RaceSession implements GameContext {
     this.audio?.flare(car);
   }
   /** Camera shake by the distance of an explosion to the view car (`scale`: the weapon's blast size). */
-  private shakeFor(at: Vector3, scale = 1): void {
+  private shakeFor(at: Vector3, scale = 1, direct = false): void {
     const view = this.viewCar;
     if (!view || !this.chase) return;
     const dp = Vector3.Distance(view.position, at);
+    if (direct || dp < 2) {
+      this.chase.shake(1); // a direct hit on the view car, or its own wreck (the blast sits on it): full shake
+      return;
+    }
     this.chase.shake(Math.max(0, Math.min(1, 1 - dp / 60)) * 0.9 * Math.min(1, Math.max(0.25, scale)));
   }
   /**
@@ -4711,7 +4760,7 @@ export class RaceSession implements GameContext {
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
       this.particles?.explosion(at, e.s ?? 1);
       this.audio?.explosion(at, e.s ?? 1);
-      this.shakeFor(at, e.s ?? 1);
+      this.shakeFor(at, e.s ?? 1, e.car !== null && this.viewCar !== null && this.cars.indexOf(this.viewCar) === e.car);
     }
   }
 

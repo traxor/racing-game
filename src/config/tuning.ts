@@ -1478,7 +1478,7 @@ export const TUNING = {
     wreckSeconds: 2.0, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot; v22: was 2.5)
     // v22: a wrecking car explodes (weapons/blast.ts detonate with the wreck as owner): a shove + splash HP on the cars
     // around it, credited to whoever got the KO. Chain reactions in packs.
-    wreckBlast: { impulse: 7000, upFraction: 0.5, radius: 7, splashFactor: 1, hp: 12, roll: 600, fxScale: 0.8 },
+    wreckBlast: { impulse: 7000, upFraction: 0.5, radius: 7, splashFactor: 1, hp: 12, fxScale: 0.8 },
     // Per-part damage (src/vehicle/Damage.ts). Parts are 0..100 each, order fl, fr, rl, rr, front, rear, engine.
     // A hit still costs the HP pool as above; the same hp is spread over the parts it struck:
     // part += hp * weight * gain. Engine at 100 wrecks the car like health 0.
