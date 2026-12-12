@@ -34,6 +34,8 @@ import { surfaceAtDistance } from "./arcRanges";
 import type { Terrain } from "./Terrain";
 import { inGapAlong } from "./rampFlight";
 import type { RampGap } from "./rampFlight";
+import { placeWall } from "./boundaryWall";
+import type { WallBuilding, WallSegment } from "./boundaryWall";
 import { findTaperMarks } from "./taperMarks";
 import type { TaperMark } from "./taperMarks";
 import { newHit } from "./TrackSpline";
@@ -70,7 +72,15 @@ export interface BuilderOptions {
   /** false: build no Havok bodies (menu backdrop: visuals only, the scene has no physics). Default true. */
   colliders?: boolean;
   /** Invisible boundary wall: contours (src/track/Boundary.ts) become tall thin WALL boxes. */
-  boundary?: { contours: readonly BoundaryContour[]; height: number };
+  boundary?: {
+    contours: readonly BoundaryContour[];
+    height: number;
+    /** Larger on the blocked side of a contour (decides which side of the contour the wall sits on). */
+    outward: (x: number, z: number) => number;
+    /** City buildings and blockades (track/boundaryWall.ts): the wall slides to a backing facade. */
+    buildings?: readonly WallBuilding[];
+    blockades?: readonly WallSegment[];
+  };
   /** "rumble": red/white kerbs on the inside of tight curves (default). "curb": a raised 12 cm concrete curb along
    *  both road edges (city maps). Visual only. */
   kerbStyle?: "rumble" | "curb";
@@ -98,6 +108,7 @@ const DIVIDER_OVERRUN = 0.5;
  *  they reach below the lowest terrain under the piece. */
 const WALL_PIECE = 8;
 const WALL_THICKNESS = 1.6;
+const WALL_MIN_PIECE = 1;
 const WALL_SKIRT = 3;
 
 const ASPHALT_V_METRES = 8;
@@ -267,7 +278,7 @@ export class TrackBuilder {
    *  compound to its body. Call once, right after construction. */
   *completeWalls(finish = true): Sliced<void> {
     const b = this.opts.boundary;
-    if (b) yield* this.buildBoundaryWall(b.contours, b.height);
+    if (b) yield* this.buildBoundaryWall(b);
     if (finish) this.finishWalls();
   }
 
@@ -711,43 +722,31 @@ export class TrackBuilder {
   }
 
   /** The invisible boundary: thin boxes along every contour (terrain height + `height`), in the wall compound. */
-  private *buildBoundaryWall(contours: readonly BoundaryContour[], height: number): Sliced<void> {
+  private *buildBoundaryWall(b: NonNullable<BuilderOptions["boundary"]>): Sliced<void> {
     if (this.opts.colliders === false) return;
     let boxes = 0;
     const ground = (x: number, z: number): number => this.terrain.terrainHeight(x, z);
-    for (const c of contours) {
-      for (let i = 0; i < c.length; i++) {
-        const a = c[i]!;
-        const b = c[(i + 1) % c.length]!;
-        const len = Math.hypot(b.x - a.x, b.z - a.z);
-        if (len < 1e-3) continue;
-        const pieces = Math.max(1, Math.ceil(len / WALL_PIECE));
-        const dx = (b.x - a.x) / len;
-        const dz = (b.z - a.z) / len;
-        for (let k = 0; k < pieces; k++) {
-          const t0 = (k / pieces) * len;
-          const t1 = ((k + 1) / pieces) * len;
-          let lo = Infinity;
-          let hi = -Infinity;
-          for (const t of [t0, (t0 + t1) / 2, t1]) {
-            const y = ground(a.x + dx * t, a.z + dz * t);
-            lo = Math.min(lo, y);
-            hi = Math.max(hi, y);
-          }
-          const bottom = lo - WALL_SKIRT;
-          const top = hi + height;
-          const tm = (t0 + t1) / 2;
-          if (boxes++ % 12 === 0) yield undefined;
-          this.addWallBox(
-            [a.x + dx * tm, (bottom + top) / 2, a.z + dz * tm],
-            [dx, 0, dz],
-            [0, 1, 0],
-            WALL_THICKNESS,
-            top - bottom,
-            t1 - t0 + 0.4,
-          );
-        }
+    const pieces = placeWall(b.contours, {
+      thickness: WALL_THICKNESS,
+      piece: WALL_PIECE,
+      minPiece: WALL_MIN_PIECE,
+      outward: b.outward,
+      buildings: b.buildings,
+      blockades: b.blockades,
+    });
+    for (const p of pieces) {
+      const h = p.length / 2;
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const t of [-h, 0, h]) {
+        const y = ground(p.cx + p.dx * t, p.cz + p.dz * t);
+        lo = Math.min(lo, y);
+        hi = Math.max(hi, y);
       }
+      const bottom = lo - WALL_SKIRT;
+      const top = hi + b.height;
+      if (boxes++ % 12 === 0) yield undefined;
+      this.addWallBox([p.cx, (bottom + top) / 2, p.cz], [p.dx, 0, p.dz], [0, 1, 0], WALL_THICKNESS, top - bottom, p.length + 0.4);
     }
   }
 

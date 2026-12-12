@@ -190,7 +190,8 @@ export async function runRecovery(
         }
       }
       if (!best || best.gap > 70) return result({ skipped: "no boundary near the road" });
-      const back = spec.length / 2 + 0.5;
+      // nose 0.3 m into the wall: the wall face is on the contour (it used to be 0.8 m before it, the nose 0.5 m behind it)
+      const back = spec.length / 2 + 0.5 - 0.8;
       place(best.x - best.ux * back, best.z - best.uz * back, Math.atan2(best.ux, best.uz), 2);
       setup.targetArc = best.arc + RUN_UP;
       setup.gate = -1;

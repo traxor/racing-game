@@ -48,6 +48,7 @@ import { carClassSuite } from "./unitChecksCars";
 import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { budgetSuites } from "./budgetChecks";
+import { boundaryWallSuites } from "./unitChecksBoundaryWall";
 import { citySuites } from "./unitChecksCity";
 import { buildingSnapSuites } from "./unitChecksBuildingSnap";
 import { snowSuites } from "./unitChecksSnow";
@@ -1043,6 +1044,7 @@ export function unitSuites(): UnitSuite[] {
     ...mapSuites(),
     ...citySuites(),
     ...buildingSnapSuites(),
+    ...boundaryWallSuites(),
     ...landSuites(),
     ...landmarkSuites(),
     ...barrierRunSuites(),

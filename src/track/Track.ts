@@ -16,7 +16,7 @@ import type { BuildPacing, Sliced } from "../core/slicing";
 import { solidPlacementSliced } from "../scenery/Placement";
 import type { PlacementTrack, SolidPlacement } from "../scenery/Placement";
 import type { Spot } from "../types";
-import { computeBoundaryGen } from "./Boundary";
+import { blockedField, computeBoundaryGen } from "./Boundary";
 import { buildCityLayoutGen, FOUNTAIN_RIM_HEIGHT } from "./City";
 import type { CityLayout } from "./City";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
@@ -154,6 +154,8 @@ export interface TrackPrep {
   /** Terrain heights (read-only, may be shared through TrackOptions.dataCache). */
   heights: Float32Array;
   boundary: BoundaryContour[];
+  /** The boundary's blocked field (> 0 blocked): tells the wall which side of a contour is outward. */
+  blocked: (x: number, z: number) => number;
   solid: SolidPlacement;
   city: CityLayout | null;
 }
@@ -248,7 +250,8 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
       cityByMap.set(map.id, city);
     }
   }
-  return { spline, heights, boundary, solid, city };
+  const blocked = (x: number, z: number): number => blockedField(boundarySrc, map.boundary.distance, x, z);
+  return { spline, heights, boundary, blocked, solid, city };
 }
 
 export class Track implements TrackLayout {
@@ -331,7 +334,13 @@ export class Track implements TrackLayout {
       gaps: this.rampGaps,
       lite: opts.lite,
       colliders: opts.colliders,
-      boundary: { contours: this.boundary, height: map.boundary.height ?? 8 },
+      boundary: {
+        contours: this.boundary,
+        height: map.boundary.height ?? 8,
+        outward: pre.blocked,
+        buildings: pre.city?.buildings,
+        blockades: pre.city?.blockades,
+      },
       kerbStyle: map.city ? "curb" : "rumble",
       deferWalls: deferColliders,
       surfaces: this.surfaces,

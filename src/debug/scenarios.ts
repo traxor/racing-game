@@ -46,6 +46,9 @@ type ScenarioFn = (d: DebugApi, r: Recorder) => void;
 type Scenario = ScenarioFn | { map?: string; racers?: readonly RacerSpec[]; gridSeed?: number; run: ScenarioFn };
 
 export const DEFAULT_SCENARIO_MAP = "test-oval";
+/** The wall run-up the tests were tuned with: the wall used to be centred on the contour (face 0.8 m before it), now its
+ *  face is on the contour (track/boundaryWall.ts), so a start 14 m before the contour became 13.2 m before the face. */
+const WALL_RUN = 14 - 0.8;
 const mapOf = (s: Scenario): string => (typeof s === "function" ? undefined : s.map) ?? DEFAULT_SCENARIO_MAP;
 const racersOf = (s: Scenario): readonly RacerSpec[] | undefined => (typeof s === "function" ? undefined : s.racers);
 const gridSeedOf = (s: Scenario): number | undefined => (typeof s === "function" ? undefined : s.gridSeed);
@@ -512,7 +515,7 @@ const scenarios: Record<string, Scenario> = {
   crashDamage(d, r) {
     d.reset();
     r.equal("full health after reset", d.snapshot().player.health, T.damage.maxHealth);
-    d.teleport(R, -80, Math.PI / 2, 25);
+    d.teleport(R + (14 - WALL_RUN), -80, Math.PI / 2, 25); // the same run-up as when the wall face was 0.8 m before the contour
     d.setInput({ throttle: 1 });
     let minHealth = T.damage.maxHealth;
     const s = run(d, 6, (x) => (minHealth = Math.min(minHealth, x.player.health)), DT);
@@ -523,7 +526,7 @@ const scenarios: Record<string, Scenario> = {
     const wallX = R + T.track.halfWidth + getMap(DEFAULT_SCENARIO_MAP)!.boundary.distance;
     const hardHit = (startHp: number): { wrecked: boolean; health: number } => {
       d.reset();
-      d.teleport(wallX - 14, -80, Math.PI / 2, 190 / 3.6);
+      d.teleport(wallX - WALL_RUN, -80, Math.PI / 2, 190 / 3.6);
       d.setHealth(startHp);
       let wrecked = false;
       let low = startHp;
@@ -544,7 +547,7 @@ const scenarios: Record<string, Scenario> = {
     r.equal("... from 30 HP it wrecks", hardHit(30).wrecked, true);
     // ... while a medium hit at low health stops at the soft floor
     d.reset();
-    d.teleport(wallX - 14, -80, Math.PI / 2, 100 / 3.6);
+    d.teleport(wallX - WALL_RUN, -80, Math.PI / 2, 100 / 3.6);
     d.setHealth(25);
     let soft = 25;
     let softWreck = false;
@@ -1110,6 +1113,43 @@ function driveThrough(d: DebugApi, mapId: string, at: number, before: number, sp
   return { samples, travelled };
 }
 
+/** Facade spots on the city maps where the wall used to stop a car 1.7 to 2.4 m short of the building (the road-facing
+ *  face is on the contour and slides to the facade: track/boundaryWall.ts). `face`: the facade point, `heading`: the
+ *  direction from the road into the building (found with scripts/probes/wallSpots.ts). */
+const FACADE_SPOTS: Record<string, { face: [number, number]; heading: number }[]> = {
+  stockholm: [
+    { face: [77.4, 111.41], heading: -2.052 },
+    { face: [352.29, -338.2], heading: -1.079 },
+  ],
+  "canal-quarter": [
+    { face: [304.56, 165.5], heading: -1.568 },
+  ],
+  "skyline-loop": [
+    { face: [-271.87, 113.45], heading: -0.001 },
+    { face: [-263.42, -71.71], heading: -1.562 },
+  ],
+};
+
+/** Drive at ~60 km/h straight at a facade: the car's nose ends within 0.5 m of it, never inside it. */
+function facadeStop(mapId: string): ScenarioFn {
+  return (d, r) => {
+    const HALF_LENGTH = 2.2; // the front of the car from its centre
+    FACADE_SPOTS[mapId]!.forEach((spot, i) => {
+      const nx = Math.sin(spot.heading);
+      const nz = Math.cos(spot.heading);
+      d.reset();
+      d.teleport(spot.face[0] - nx * 14, spot.face[1] - nz * 14, spot.heading, 60 / 3.6);
+      d.setInput({ throttle: 1 });
+      let maxAlong = -Infinity;
+      run(d, 3.5, (x) => {
+        const p = x.player.pos;
+        maxAlong = Math.max(maxAlong, (p[0] - spot.face[0]) * nx + (p[2] - spot.face[1]) * nz);
+      });
+      r.range(`spot ${i + 1}: nose to facade m (negative = inside the facade)`, -maxAlong - HALF_LENGTH, -0.05, 0.5);
+    });
+  };
+}
+
 const PINE = "pinewood-ridge";
 const CANYON = "sunset-canyon";
 
@@ -1334,6 +1374,9 @@ Object.assign(scenarios, {
   pinewoodLap: { map: PINE, run: autopilotLap(PINE, 90, 260) },
   canyonSpawn: { map: CANYON, run: spawnGrounded(CANYON) },
   canyonLap: { map: CANYON, run: autopilotLap(CANYON, 70, 220) },
+  wallsFacadeStockholm: { map: "stockholm", run: facadeStop("stockholm") },
+  wallsFacadeCanal: { map: "canal-quarter", run: facadeStop("canal-quarter") },
+  wallsFacadeSkyline: { map: "skyline-loop", run: facadeStop("skyline-loop") },
   pinewoodBoundary: { map: PINE, run: boundaryHill(PINE) },
   canyonBoundary: { map: CANYON, run: boundaryHill(CANYON) },
   pinewoodSolidTree: { map: PINE, run: solidTree(PINE) },
