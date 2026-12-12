@@ -1176,6 +1176,8 @@ export const TUNING = {
       passedM: 4, // m past a box that its offset is kept (the trigger is a few metres long)
       boxDetourM: [2.5, 6.5], // m of lateral move a box is worth, at aggression 0 and 1 (the racing line sits 3-6 m off the middle on the straights, so a smaller limit would never allow a box)
       fullLoadoutBoxValue: 0, // a box is worth this share of the detour with a full loadout (it swaps an item), up to 1 with every mount empty. 0 (the old rule: no detour, a bot still swaps when the line goes through a box): 0.1 to 0.35 made the pack-race jam and contact checks fail on some map and grid seed, one different seed per value
+      boxStoppedAlongM: 12, // m along the road: a box this close to a car that stands still (a wreck, a parked car) is not worth a detour ...
+      boxStoppedLatM: 2.5, // ... when it lies within this much of the car's side (m, plus the bot's own half width): the pack would queue at the obstacle
       boxCurvature: 0.005, // 1/m: a box in a bend tighter than this is skipped
       rowTieM: 4, // m: spots this close along the road are one item row; the box nearest the current aim wins
       kitHpFrac: 0.5, // a bot wants a repair kit below this share of its class maximum HP ...

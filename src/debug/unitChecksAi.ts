@@ -3,7 +3,8 @@ import { BotDriver, hashIndex } from "../ai/BotDriver";
 import { maxSteerAngle, newControlMemory, resetControlMemory } from "../ai/Controller";
 import { DelayLine, OuNoise, delayTicks, lagAlpha, rateLimit, rollCorner } from "../ai/HumanModel";
 import { Traffic } from "../ai/Perception";
-import { rampHash } from "../ai/Combat";
+import { boxBesideStopped, rampHash } from "../ai/Combat";
+import { TrafficFrame } from "../ai/Perception";
 import { resolveBotSkill } from "../ai/skill";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { Car } from "../vehicle/Car";
@@ -248,6 +249,30 @@ function humanChecks(r: UnitRecorder): void {
   );
   tr.clear();
   r.ok("traffic: clear forgets every frame", tr.frameAt(0) === null);
+  // a box beside a car that stands still is not detoured for
+  {
+    const f = new TrafficFrame(3);
+    f.count = 3;
+    // car 1: parked at lap 500 m, lateral -4; car 2: moving at 40 m/s next to it
+    f.s[1] = 500;
+    f.d[1] = -4;
+    f.extA[1] = 2.2;
+    f.extL[1] = 1;
+    f.s[2] = 501;
+    f.d[2] = 0;
+    f.vAlong[2] = 40;
+    f.extA[2] = 2.2;
+    f.extL[2] = 1;
+    const e = (s: number, lat: number, self = 0): boolean => boxBesideStopped(f, self, s, lat, 3000, 0.95);
+    r.ok("stopped-car box: a box at the parked car's side is skipped", e(498, -0.8));
+    r.ok("stopped-car box: so is the box right beside it", e(500, -4));
+    r.ok("stopped-car box: the row's far box is taken", !e(500, 3.5));
+    r.ok("stopped-car box: a box well before the car is taken", !e(470, -0.8));
+    r.ok("stopped-car box: a box well after the car is taken", !e(530, -0.8));
+    r.ok("stopped-car box: a moving car does not block its box", !e(501, 1, 0));
+    r.ok("stopped-car box: the bot itself does not block its box", !e(500, -4, 1));
+    r.ok("stopped-car box: the lap wraps", boxBesideStopped(f, 0, 500 + 3000, -4, 3000, 0.95));
+  }
 }
 
 export function aiSuite(): UnitSuite {

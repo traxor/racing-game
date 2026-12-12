@@ -60,7 +60,7 @@ import type { GrappleCorner } from "./GrappleCorners";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
 import { cornersOf, delayTicks } from "./HumanModel";
-import type { Traffic, WorldView } from "./Perception";
+import type { Traffic, TrafficFrame, WorldView } from "./Perception";
 import { racingLine } from "./RacingLine";
 import { longitudinalModel, profileKey, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
@@ -80,6 +80,31 @@ class BotGrappleWorld implements GrappleWorld<Car> {
   findAnchor(carIndex: number, search?: Partial<AnchorSearch>): AnchorHit | null {
     return this.tethers === null ? null : this.tethers.findAnchor(carIndex, search);
   }
+}
+
+/**
+ * A box lying beside a car that stands still (a wreck, a parked car: Frostline's item row at a parked car) is not worth a detour:
+ * the bot would steer into the lane next to the obstacle just as the road ahead is queueing, and at a crawl cannot get round it.
+ * The row's other boxes (further from the obstacle's side) and later rows are still taken. `s` / `lat`: the box's lap distance and
+ * lateral position, `halfW`: the bot's half width. Pure.
+ */
+export function boxBesideStopped(
+  f: TrafficFrame,
+  self: number,
+  s: number,
+  lat: number,
+  L: number,
+  halfW: number,
+): boolean {
+  const C = TUNING.ai.combat;
+  const T = TUNING.ai.tactics;
+  for (let j = 0; j < f.count; j++) {
+    if (j === self) continue;
+    if (Math.abs(f.vAlong[j]!) >= T.pullOutStoppedMs || Math.abs(f.vLat[j]!) >= T.pullOutStoppedMs) continue;
+    if (Math.abs(wrapLap(f.s[j]! - s, L)) > C.boxStoppedAlongM + f.extA[j]!) continue;
+    if (Math.abs(f.d[j]! - lat) < f.extL[j]! + halfW + C.boxStoppedLatM) return true;
+  }
+  return false;
 }
 
 /** Where a box or pad sits relative to the racing line (per track). */
@@ -745,6 +770,11 @@ export class Combat {
     }
   }
 
+  /** `boxBesideStopped` for this bot (see there). */
+  private stoppedBesideBox(f: TrafficFrame | null, sp: Spot, L: number): boolean {
+    return f !== null && boxBesideStopped(f, this.selfIndex, sp.s, sp.lat, L, this.spec.width / 2);
+  }
+
   /**
    * One candidate of the nearest wanted box or pad search (scratch in `pick*`). Spots within C.rowTieM along the road are one
    * row (MapDefinition.itemRows): of those, the box nearest to where the bot already steers wins, so it takes the cheapest
@@ -1142,6 +1172,7 @@ export class Combat {
         const sp = spots.boxes[i]!;
         // an air box hangs over a ramp: only the ramp reaches it (rampOffset), never a detour from the side
         if (world.pickupActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.air >= 0) continue;
+        if (this.stoppedBesideBox(traffic.frameAt(0), sp, L)) continue;
         this.consider(sp, wrapLap(sp.s - sMe, L), detour);
       }
     }
