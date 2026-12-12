@@ -5098,10 +5098,35 @@ export async function runNetScenarios(
   onResult: (r: NetScenarioResult) => void,
 ): Promise<NetScenarioResult[]> {
   const out: NetScenarioResult[] = [];
+  for (const name of netSectionNames(filter)) {
+    const r = await runNetSection(env, name);
+    out.push(r);
+    onResult(r);
+  }
+  return out;
+}
+
+/** Every scenario a run with `filter` plays, in report order: the coded scenarios, then the saved online files
+ *  (scenarios/online/*.json, by file path). Each one starts its own server on an ephemeral port and shares nothing
+ *  with another, so `npm run netsim -- -j N` plays them in N worker processes. */
+export function netSectionNames(filter: string | undefined): string[] {
   const matches = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
-  for (const [name, fn] of Object.entries(SCENARIOS)) {
-    if (!matches(name)) continue;
-    const t0 = performance.now();
+  const out = Object.keys(SCENARIOS).filter(matches);
+  for (const entry of scenarioLibrary()) {
+    if (!entry.def) {
+      if (entry.file.includes("/online/")) out.push(entry.file); // an invalid file fails the run
+      continue;
+    }
+    if (entry.def.mode === "online" && matches(entry.def.name)) out.push(entry.file);
+  }
+  return out;
+}
+
+/** Plays one scenario of `netSectionNames` (a coded scenario's name or a saved file's path). */
+export async function runNetSection(env: NetEnv, name: string): Promise<NetScenarioResult> {
+  const fn = SCENARIOS[name];
+  const t0 = performance.now();
+  if (fn) {
     const c = new Checks();
     let error: string | undefined;
     try {
@@ -5109,39 +5134,26 @@ export async function runNetScenarios(
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
-    const r: NetScenarioResult = {
+    return {
       name,
       ok: !error && c.list.every((x) => x.ok),
       seconds: (performance.now() - t0) / 1000,
       checks: c.list,
       error,
     };
-    out.push(r);
-    onResult(r);
   }
   // Saved online scenarios (scenarios/online/*.json), played by OnlineTarget in real time.
-  for (const entry of scenarioLibrary()) {
-    if (!entry.def) {
-      if (!entry.file.includes("/online/")) continue; // offline files are validated by sim
-      const r: NetScenarioResult = { name: entry.file, ok: false, seconds: 0, checks: [], error: entry.error };
-      out.push(r);
-      onResult(r);
-      continue;
-    }
-    if (entry.def.mode !== "online" || !matches(entry.def.name)) continue;
-    const t0 = performance.now();
-    const res = await runOnlineScenario(entry.def, env);
-    const r: NetScenarioResult = {
-      name: entry.def.name,
-      ok: res.ok,
-      seconds: (performance.now() - t0) / 1000,
-      checks: res.checks.map((x) => ({ name: x.name, ok: x.ok, detail: `${x.value} (want ${x.expect})` })),
-      error: res.error,
-    };
-    out.push(r);
-    onResult(r);
-  }
-  return out;
+  const entry = scenarioLibrary().find((e) => e.file === name);
+  if (!entry) return { name, ok: false, seconds: 0, checks: [], error: `no net scenario "${name}"` };
+  if (!entry.def) return { name: entry.file, ok: false, seconds: 0, checks: [], error: entry.error };
+  const res = await runOnlineScenario(entry.def, env);
+  return {
+    name: entry.def.name,
+    ok: res.ok,
+    seconds: (performance.now() - t0) / 1000,
+    checks: res.checks.map((x) => ({ name: x.name, ok: x.ok, detail: `${x.value} (want ${x.expect})` })),
+    error: res.error,
+  };
 }
 
 /** The reasons counted since `before` (v23 netsim). */

@@ -1041,6 +1041,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: combat (fire with a lock, never without)",
   "ai: weapons v3 items (bots use every missile item in a pack race)",
   "ai: bots drop the rear deployables (pack race)",
+  "ai: bots burn the Boost on the straights (pack race)",
   "ai: bots steer round a known slick (hard and expert)",
   "ai: a bot gets past barriers and finishes the lap",
   "ai: flares against an incoming Seeker",
@@ -1053,10 +1054,29 @@ export const AI_SCENARIO_NAMES = [
   "ai: pack race jam check catches a stuck pack (barrier wall control)",
   "ai: pack determinism",
   "perf: bot cost (8 bots, pinewood-ridge, 20 s)",
+  "perf: bot cost with a gatling on every bot (8 bots, pinewood-ridge, 20 s)",
   "perf: bot cost with every item kind active (8 bots, pinewood-ridge, 20 s)",
   "perf: bot cost with every item kind active (8 bots, skyline-loop, 20 s)",
   "perf: heap allocation per tick (8 bots, combat, pinewood-ridge, 600 ticks)",
 ];
+
+/** Scenarios that share cached lone-bot laps (`get`): a parallel `npm run sim` runs each group in one section so no
+ *  lap is driven twice. Every other scenario is a section of its own. */
+export const AI_SECTION_GROUPS: readonly (readonly string[])[] = [
+  [
+    "ai: pace (expert, every class and map)",
+    "ai: clean laps (hard and expert)",
+    "ai: no speed cap",
+    "ai: damaged cars (pinewood-ridge)",
+  ],
+  ["ai: pace by difficulty (striker)", "ai: difficulty order and bands (striker)", "ai: clean laps (medium and easy)"],
+];
+
+/** The sections of the ai suite (`AI_SCENARIO_NAMES` in groups), each a list of scenario names. */
+export function aiSections(): string[][] {
+  const grouped = new Set(AI_SECTION_GROUPS.flat());
+  return [...AI_SECTION_GROUPS.map((g) => [...g]), ...AI_SCENARIO_NAMES.filter((n) => !grouped.has(n)).map((n) => [n])];
+}
 
 const f = (x: number, n = 2): string => x.toFixed(n);
 
@@ -1066,8 +1086,15 @@ const IDLE_SEEDS = [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 14, 18, 19, 20, 25, 26, 28, 
 const IDLE_SEEDS_PINE = [0, 1, 2, 3, 4, 5, 6, 7];
 
 /** Runs the ai: scenarios whose names match `filter` (nothing when none match). */
-export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false): Promise<ScenarioResult[]> {
-  const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
+/** `only`: run just these scenarios (exact names; a section of a parallel `npm run sim`), still within `filter`. */
+export async function runAiScenarios(
+  ctx: Ctx,
+  filter?: string,
+  verbose = false,
+  only?: readonly string[],
+): Promise<ScenarioResult[]> {
+  const want = (name: string): boolean =>
+    (!only || only.includes(name)) && (!filter || name.toLowerCase().includes(filter.toLowerCase()));
   const wanted = AI_SCENARIO_NAMES.filter(want);
   if (wanted.length === 0) return [];
   const runs = new Map<string, Run>();
@@ -1085,6 +1112,11 @@ export async function runAiScenarios(ctx: Ctx, filter?: string, verbose = false)
     if (want(name)) results.push({ name, ok: !error && rec.checks.every((c) => c.ok), checks: rec.checks, error });
   };
   const guard = async (name: string, fn: (rec: Rec) => Promise<void>): Promise<void> => {
+    // A parallel sim runs the listed names only: an unlisted scenario would silently never run there.
+    if (!only && !AI_SCENARIO_NAMES.includes(name) && want(name)) {
+      results.push({ name, ok: false, checks: [], error: "not listed in AI_SCENARIO_NAMES" });
+      return;
+    }
     if (!want(name)) return;
     const rec = new Rec();
     let error: string | undefined;
