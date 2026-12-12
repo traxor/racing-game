@@ -4,7 +4,7 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v23, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v24, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
@@ -271,8 +271,21 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   freeze, and the press carries into the first tick. Objectives can retry, then pass anyway. `session.itemRollOverride` and
   `grantItem` hand out the scripted items. The DOM `ui/hud/TutorialOverlay.ts` (text from `tutorial/tutorialText.ts`, glyphs
   from `ui/hud/promptGlyph.ts`, shared with `ButtonPrompt`) spotlights the touch control (`TouchControls.spotlight`) or the HUD
-  part (`Hud.screenRect`). `Hud.setTutorial` hides position, laps, timer, GO and checkpoint splits. The run ends on the
+  part (`Hud.screenRect`). `Hud.setTutorial` hides position, laps, timer, GO and checkpoint splits. v24 round 3: a Reset / respawn teleport mounts the step's item fresh, and after the last step a **playground** (paved area before the finish, boxes
+  give all 16 items in turn, parked cars, the Rookie as a target; `TutorialView.playground`, `tutorial/playground.ts`). The run ends on the
   `tutorialDone` screen; `UserSettings.tutorialDone`. `npm run sim` checks it (`unit: tutorial ...`, `tutorial:` scenarios).
+  **Fool-proofing (v24, `docs/PLAN-v24-tutorial-foolproof.md`):** every step runs in attempts (`TutorialDirector.beginAttempt`: a fresh
+  full-charge item, dummies and Rookie reset via `TutorialHost.resetTargets` / `restorePlayer`). The step's item is never locked: it
+  **refills by itself** 1 s after it is used up (`REFILL_DELAY_S`; before the card, during the objective, a broken shield), and the card
+  tops it up. Every step has a **checkpoint** (`script.ts` `stepCheckpoint`: the retry point, else its zone - 60 m, else where the last
+  step ended): Reset and a wreck respawn fade to the current step's checkpoint and the step starts again (between steps: where the
+  last step ended); a failed objective and driving backward do the same (`restartAttempt`; only failures and wrecks count toward
+  "pass anyway", Reset is free). Every card continues with Enter / Space (a fresh Drift press) / pad A / tap (not Flares / Smoke,
+  `GateSpec.only`: a missile is inbound); `aim` steps (Darts, Chain shot, Grapple, Look back) never fire from the card and cap the
+  speed on resume (`Car.capSpeed`: no crash read). `lockedButtons` is only a release mask (the Drift press that continued, an item
+  button held through Continue). Item timeouts run from the item's use (a reminder pulse before it); the Rookie re-fires
+  (`rookieRefire`) and Rear guard ends with a scripted shield hit (`strike`). Fool students in `tutorial:` (button masher, resetter,
+  continue only, bad aim, swerve, wreck, never presses, continueNoDamage).
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),

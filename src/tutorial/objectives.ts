@@ -34,7 +34,6 @@ const FLAG_REPAIR = 4;
 const FLAG_PAIR = 8;
 const FLAG_LOCK = 16;
 const FLAG_BROKEN_SLIP = 32;
-const FLAG_BROKEN_OTHER = 64;
 
 export interface ObjState {
   /** Seconds since the objective started. */
@@ -57,6 +56,10 @@ export interface ObjState {
   swingDeg: number;
   /** Previous heading while anchored (NaN = not anchored last tick). */
   prevHeading: number;
+  /** v24: the rule's `timeoutS` counts from the item's first use (`usedS`), not from the start (the director sets it). */
+  useGated: boolean;
+  /** Seconds since the item was first used; -1 = not used yet (the director sets 0 on the first use). */
+  usedS: number;
 }
 
 export function newObjState(): ObjState {
@@ -75,6 +78,8 @@ export function newObjState(): ObjState {
     towS: 0,
     swingDeg: 0,
     prevHeading: NaN,
+    useGated: false,
+    usedS: -1,
   };
 }
 
@@ -93,6 +98,8 @@ export function resetObjState(s: ObjState): void {
   s.towS = 0;
   s.swingDeg = 0;
   s.prevHeading = NaN;
+  s.useGated = false;
+  s.usedS = -1;
 }
 
 /** A damage event on a parked dummy (`victim` = its car index): counts when the player's `item` did it. */
@@ -127,7 +134,7 @@ export function noteChainPair(s: ObjState): void {
 }
 /** A harpoon of the Rookie on the player broke: freed by a drift ("slip") or by outrunning the line ("tension") counts as breaking free, any other cause (the Rookie let go, the line ran out) does not. */
 export function noteTetherBroken(s: ObjState, cause: string): void {
-  s.flags |= cause === "slip" || cause === "tension" ? FLAG_BROKEN_SLIP : FLAG_BROKEN_OTHER;
+  if (cause === "slip" || cause === "tension") s.flags |= FLAG_BROKEN_SLIP;
 }
 
 export type ObjResult = "pending" | "done" | "failed" | "timeout";
@@ -176,11 +183,13 @@ export function objectiveProgress(
 /**
  * One tick of an objective: updates `s` and returns the verdict. `atBy`: the car has reached the rule's `by` zone (a
  * deadline: an objective not done by then has failed; speedBelowAt and stayOnRoad are decided there). A timeout (the rule's
- * `timeoutS` since it started) is not a failure: the step passes anyway.
+ * `timeoutS` since it started, or since the item's first use for a use-gated rule: no use, no timeout) is returned as
+ * "timeout": the director treats it as a failed attempt.
  */
 export function tickObjective(rule: ObjectiveRule, s: ObjState, p: ObjSample, dt: number, atBy: boolean): ObjResult {
   const spec = rule.spec;
   s.elapsed += dt;
+  if (s.usedS >= 0) s.usedS += dt;
   s.speedMax = Math.max(s.speedMax, p.speedKmh);
   if (p.offRoad) s.offRoadS += dt;
   if (p.drifting) {
@@ -230,7 +239,8 @@ export function tickObjective(rule: ObjectiveRule, s: ObjState, p: ObjSample, dt
       done = s.towS >= TOW_SECONDS;
       break;
     case "tetherBroken":
-      if ((s.flags & FLAG_BROKEN_OTHER) !== 0 && (s.flags & FLAG_BROKEN_SLIP) === 0) return "failed"; // let go, ran out, snapped
+      // a line that ended any other way (reeled in to a ram after ~1.5 s, ran out, let go) is NOT a failure: the Rookie
+      // harpoons again (rookieRefire) until the player slides free or reaches the deadline zone
       done = (s.flags & FLAG_BROKEN_SLIP) !== 0;
       break;
     case "anchorSwing":
@@ -265,12 +275,18 @@ function wrapAngle(a: number): number {
 }
 
 function verdictTimeout(rule: ObjectiveRule, s: ObjState): ObjResult {
-  return rule.timeoutS !== undefined && s.elapsed >= rule.timeoutS ? "timeout" : "pending";
+  if (rule.timeoutS === undefined) return "pending";
+  const t = s.useGated ? s.usedS : s.elapsed;
+  return t >= rule.timeoutS ? "timeout" : "pending";
 }
 
-/** What a failed objective leads to: a retry while the failure count is below the rule's `max` (and it has a retry rule),
- *  otherwise the step passes anyway. `failures` counts this failure. */
+/** Counted failures a rule allows: the retry's `max`, else `maxAttempts`, else 1 (a failure passes at once). */
+export function maxAttemptsOf(rule: ObjectiveRule): number {
+  return rule.retry?.max ?? rule.maxAttempts ?? 1;
+}
+
+/** What a failed objective leads to: another attempt while the failure count is below the allowed attempts, otherwise the
+ *  step passes anyway. `failures` counts this failure. */
 export function failureOutcome(rule: ObjectiveRule, failures: number): "retry" | "passAnyway" {
-  const r = rule.retry;
-  return r && failures < r.max ? "retry" : "passAnyway";
+  return failures < maxAttemptsOf(rule) ? "retry" : "passAnyway";
 }

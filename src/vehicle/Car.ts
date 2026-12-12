@@ -973,7 +973,10 @@ export class Car {
    * (interpolated) state of the render tick: the mounted items and shields, the gatling. The pose, the velocities, the health
    * and the flags of the car are the simulation's own.
    */
-  applyNetPresentation(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl"> & Partial<Pick<NetCar, "wr">>, dt: number): void {
+  applyNetPresentation(
+    s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl"> & Partial<Pick<NetCar, "wr">>,
+    dt: number,
+  ): void {
     this.applyNetItems(s, dt);
     // a Chain shot wrap (v23) starts here when the snapshot says so; the simulation then counts it down itself and the snapshot
     // only ends it early when the run is about to end anyway (the snapshot is the render tick, a little behind the simulation)
@@ -1011,7 +1014,8 @@ export class Car {
     else resetGun(g);
     // the Smoke trail: the hold timer is not replicated, the flag says the trail is being laid (weapons/smokeItem.ts smokeTrailing)
     const rear = this.loadout.rear;
-    if (rear !== null && rear.id === "smoke") rear.heat = (s.f & CAR_FLAG_SMOKING) !== 0 ? TUNING.weapons.smoke.holdDelayS : 0;
+    if (rear !== null && rear.id === "smoke")
+      rear.heat = (s.f & CAR_FLAG_SMOKING) !== 0 ? TUNING.weapons.smoke.holdDelayS : 0;
   }
 
   /**
@@ -1375,6 +1379,23 @@ export class Car {
     this.prevVel.copyFrom(this.velocity);
     this.hp.skipImpact = 2; // a teleport is not a crash
     this.hp.clearRampGrace();
+  }
+
+  /**
+   * Cuts the speed to at most `maxMs` (direction kept) without a crash: the previous-tick velocity the impact check compares
+   * against is scaled by the same factor, so the cut is not read as a collision. Returns true when it cut.
+   */
+  capSpeed(maxMs: number): boolean {
+    this.body.getLinearVelocityToRef(this.velocity);
+    const v = this.velocity;
+    const sp = Math.hypot(v.x, v.y, v.z);
+    if (!(sp > maxMs) || sp <= 0) return false;
+    const k = maxMs / sp;
+    this.body.setLinearVelocity(this.tmpV.set(v.x * k, v.y * k, v.z * k));
+    this.velocity.scaleInPlace(k);
+    this.prevVel.scaleInPlace(k);
+    this.ignoreImpact(2);
+    return true;
   }
 
   /**

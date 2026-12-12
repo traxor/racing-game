@@ -113,63 +113,6 @@ const RESET_ZONE = REPAIR_OUT + 100;
 const SCORE_ZONE = RESET_ZONE + 100;
 const U2_IN = SCORE_ZONE + 120; // the link back to the start straight: a U-turn whose radius closes the loop
 
-/** The zones in the order of TUTORIAL_ZONE_IDS (src/tutorial/script.ts), ascending. */
-export const TRAINING_ZONES: TutorialZone[] = [
-  { id: "bendsIn", distance: BENDS_IN },
-  { id: "bendsOut", distance: BENDS_OUT },
-  { id: "brakeBoard", distance: BRAKE_BOARD },
-  { id: "hairpinIn", distance: HAIRPIN_IN },
-  { id: "hairpinOut", distance: HAIRPIN_OUT },
-  { id: "grassHint", distance: GRASS_HINT },
-  { id: "sweeperIn", distance: SWEEPER_IN },
-  { id: "sweeperMid", distance: SWEEPER_MID },
-  { id: "sweeperOut", distance: SWEEPER_OUT },
-  { id: "boostPad", distance: BOOST_PAD },
-  { id: "rampIn", distance: RAMP_IN },
-  { id: "itemsCard", distance: ITEMS_CARD },
-  { id: "seekerAim", distance: SEEKER_AIM },
-  { id: "seekerOut", distance: SEEKER_OUT },
-  { id: "dartsAim", distance: DARTS_AIM },
-  { id: "dartsOut", distance: DARTS_OUT },
-  { id: "hornetAim", distance: HORNET_AIM },
-  { id: "hornetOut", distance: HORNET_OUT },
-  { id: "gatlingAim", distance: GATLING_AIM },
-  { id: "gatlingOut", distance: GATLING_OUT },
-  { id: "lookBackAim", distance: LOOKBACK_AIM },
-  { id: "lookBackOut", distance: LOOKBACK_OUT },
-  { id: "tailAim", distance: TAIL_AIM },
-  { id: "tailOut", distance: TAIL_OUT },
-  { id: "chainAim", distance: CHAIN_AIM },
-  { id: "chainOut", distance: CHAIN_OUT },
-  { id: "pairAim", distance: PAIR_AIM },
-  { id: "pairOut", distance: PAIR_OUT },
-  { id: "frontIntro", distance: FRONT_INTRO },
-  { id: "harpoonAim", distance: HARPOON_AIM },
-  { id: "harpoonOut", distance: HARPOON_OUT },
-  { id: "breakIn", distance: BREAK_IN },
-  { id: "breakOut", distance: BREAK_OUT },
-  { id: "anchorIn", distance: ANCHOR_IN },
-  { id: "anchorOut", distance: ANCHOR_OUT },
-  { id: "ramZone", distance: RAM_ZONE },
-  { id: "ramOut", distance: RAM_OUT },
-  { id: "rookieIntro", distance: ROOKIE_INTRO },
-  { id: "oilDrop", distance: OIL_DROP },
-  { id: "spikesDrop", distance: SPIKES_DROP },
-  { id: "mineDrop", distance: MINE_DROP },
-  { id: "barrierDrop", distance: BARRIER_DROP },
-  { id: "flaresZone", distance: FLARES_ZONE },
-  { id: "smokeZone", distance: SMOKE_ZONE },
-  { id: "smokeBack", distance: SMOKE_BACK },
-  { id: "guardZone", distance: GUARD_ZONE },
-  { id: "boostZone", distance: BOOST_ZONE },
-  { id: "boostOut", distance: BOOST_OUT },
-  { id: "damageZone", distance: DAMAGE_ZONE },
-  { id: "repairIn", distance: REPAIR_IN },
-  { id: "repairOut", distance: REPAIR_OUT },
-  { id: "resetZone", distance: RESET_ZONE },
-  { id: "scoreZone", distance: SCORE_ZONE },
-];
-
 // ------------------------------------------------------------------ road
 /** Curves by lap distance (turn degrees, + = right); straights fill the gaps. Net turn of the lap: -360 (counter-clockwise). */
 const CURVES: { at: number; turn: number; radius: number }[] = [
@@ -234,6 +177,90 @@ const CLOSE = solveClosure();
 const SEGMENTS = segments(CLOSE.r2, CLOSE.lfin);
 const LENGTH = roadLength(SEGMENTS);
 
+// ------------------------------------------------------------------ the playground (the free-roam area after the tutorial)
+// The closing straight (x = TRAINING_GROUNDS_ROAD_SPEC.x, heading +Z, ~990 m long after the last U-turn U2) runs through
+// a flat paved rectangle PG_WIDTH wide and PG_LENGTH long, centred on the road: item boxes, parked dummies, a repair
+// kit and two grapple posts, no scenery near it. A car that just drives on reaches the finish line (no gate in the area).
+const U2_OUT = LENGTH - CLOSE.lfin; // lap distance where the closing straight starts
+const PG_ENTRY = 400; // metres from U2_OUT to the area's south edge (the entrance)
+const PG_LENGTH = 280; // along the road
+const PG_HALF = 90; // half width across the road: 180 m
+const PG_START = U2_OUT + PG_ENTRY; // lap distance of the entrance
+const PLAYGROUND_AT = PG_START - 20; // the zone: 20 m before the entrance
+const PG_ROAD_X = -46; // = the road's x (RoadSpec.x): the closing straight runs along it
+/** World rectangle of the paved area (heading +Z: lap distance and z grow together, lateral + = +x). */
+const PG_Z0 = -1187 - CLOSE.lfin + PG_ENTRY;
+export const PLAYGROUND_RECT = {
+  minX: PG_ROAD_X - PG_HALF,
+  maxX: PG_ROAD_X + PG_HALF,
+  minZ: PG_Z0,
+  maxZ: PG_Z0 + PG_LENGTH,
+};
+/** A place in the area: `a` metres from the entrance along the road, `u` metres right of the road centre line. */
+const pg = (a: number, u: number, headingOffset?: number): TrackPlacement => ({
+  distance: PG_START + a,
+  lateral: u,
+  ...(headingOffset === undefined ? {} : { headingOffset }),
+});
+
+/** The zones in the order of TUTORIAL_ZONE_IDS (src/tutorial/script.ts), ascending. */
+export const TRAINING_ZONES: TutorialZone[] = [
+  { id: "bendsIn", distance: BENDS_IN },
+  { id: "bendsOut", distance: BENDS_OUT },
+  { id: "brakeBoard", distance: BRAKE_BOARD },
+  { id: "hairpinIn", distance: HAIRPIN_IN },
+  { id: "hairpinOut", distance: HAIRPIN_OUT },
+  { id: "grassHint", distance: GRASS_HINT },
+  { id: "sweeperIn", distance: SWEEPER_IN },
+  { id: "sweeperMid", distance: SWEEPER_MID },
+  { id: "sweeperOut", distance: SWEEPER_OUT },
+  { id: "boostPad", distance: BOOST_PAD },
+  { id: "rampIn", distance: RAMP_IN },
+  { id: "itemsCard", distance: ITEMS_CARD },
+  { id: "seekerAim", distance: SEEKER_AIM },
+  { id: "seekerOut", distance: SEEKER_OUT },
+  { id: "dartsAim", distance: DARTS_AIM },
+  { id: "dartsOut", distance: DARTS_OUT },
+  { id: "hornetAim", distance: HORNET_AIM },
+  { id: "hornetOut", distance: HORNET_OUT },
+  { id: "gatlingAim", distance: GATLING_AIM },
+  { id: "gatlingOut", distance: GATLING_OUT },
+  { id: "lookBackAim", distance: LOOKBACK_AIM },
+  { id: "lookBackOut", distance: LOOKBACK_OUT },
+  { id: "tailAim", distance: TAIL_AIM },
+  { id: "tailOut", distance: TAIL_OUT },
+  { id: "chainAim", distance: CHAIN_AIM },
+  { id: "chainOut", distance: CHAIN_OUT },
+  { id: "pairAim", distance: PAIR_AIM },
+  { id: "pairOut", distance: PAIR_OUT },
+  { id: "frontIntro", distance: FRONT_INTRO },
+  { id: "harpoonAim", distance: HARPOON_AIM },
+  { id: "harpoonOut", distance: HARPOON_OUT },
+  { id: "breakIn", distance: BREAK_IN },
+  { id: "breakOut", distance: BREAK_OUT },
+  { id: "anchorIn", distance: ANCHOR_IN },
+  { id: "anchorOut", distance: ANCHOR_OUT },
+  { id: "ramZone", distance: RAM_ZONE },
+  { id: "ramOut", distance: RAM_OUT },
+  { id: "rookieIntro", distance: ROOKIE_INTRO },
+  { id: "oilDrop", distance: OIL_DROP },
+  { id: "spikesDrop", distance: SPIKES_DROP },
+  { id: "mineDrop", distance: MINE_DROP },
+  { id: "barrierDrop", distance: BARRIER_DROP },
+  { id: "flaresZone", distance: FLARES_ZONE },
+  { id: "smokeZone", distance: SMOKE_ZONE },
+  { id: "smokeBack", distance: SMOKE_BACK },
+  { id: "guardZone", distance: GUARD_ZONE },
+  { id: "boostZone", distance: BOOST_ZONE },
+  { id: "boostOut", distance: BOOST_OUT },
+  { id: "damageZone", distance: DAMAGE_ZONE },
+  { id: "repairIn", distance: REPAIR_IN },
+  { id: "repairOut", distance: REPAIR_OUT },
+  { id: "resetZone", distance: RESET_ZONE },
+  { id: "scoreZone", distance: SCORE_ZONE },
+  { id: "playground", distance: PLAYGROUND_AT },
+];
+
 // Road widths: 14 m (half 7) by default; a wider hairpin and the 15 m weapon range.
 const widths: WidthSection[] = [
   { from: HAIRPIN_IN - 15, to: HAIRPIN_OUT + 15, ramp: 12, halfWidth: 8.5 },
@@ -258,6 +285,11 @@ export const TRAINING_GROUNDS_ROAD_SPEC: RoadSpec = {
 const at = (distance: number, lateral = 0): TrackPlacement => ({ distance, lateral });
 const row = (distance: number, count = 3): ItemRow => ({ distance, count });
 
+/** Playground item boxes: a loose 6 x 4 grid of singles (the item rows cross the middle at a = 75 and 215). */
+const PLAYGROUND_BOXES: TrackPlacement[] = [];
+for (const a of [40, 110, 180, 250]) for (const u of [-75, -50, -25, 25, 50, 75]) PLAYGROUND_BOXES.push(pg(a, u));
+const PLAYGROUND_ROWS: ItemRow[] = [row(PG_START + 75, 5), row(PG_START + 215, 5)];
+
 const ITEM_ROWS: ItemRow[] = [
   row(ROW_ITEMS),
   row(ROW_DARTS),
@@ -281,13 +313,14 @@ const ITEM_ROWS: ItemRow[] = [
   row(SMOKE_ZONE - 70),
   row(GUARD_ZONE - 70),
   row(BOOST_ZONE - 70),
+  ...PLAYGROUND_ROWS,
 ];
 
 /** The parked dummies (the weapon targets), at the distances the script's aim zones expect. */
 const DUMMIES: TrackPlacement[] = [
   at(SEEKER_AIM + 90, 3), // Seeker: one
-  at(DARTS_AIM + 80, -3), // Darts: two side by side
-  at(DARTS_AIM + 80, 3),
+  at(DARTS_AIM + 80, -3.5), // Darts: two side by side, one on the nose line of a car driving down the middle (fuse 1.4 m)
+  at(DARTS_AIM + 80, 1),
   at(HORNET_AIM + 70, -4), // Hornet: three spread
   at(HORNET_AIM + 90, 4),
   at(HORNET_AIM + 110, 0),
@@ -302,10 +335,25 @@ const DUMMIES: TrackPlacement[] = [
   at(PAIR_AIM + 60, 1.3),
   at(HARPOON_DUMMY, 0), // Harpoon: one dead ahead in the cone
   at(RAM_ZONE + 80, 0), // Ram plate: one in the middle of the lane
+  // the playground: pairs and singles in different headings, all >= 28 m off the centre line and >= 12 m from every box
+  pg(75, -50, 0.5),
+  pg(75, -62, 2.2),
+  pg(75, 55, 1.0),
+  pg(145, -30, 3.0),
+  pg(153, -42, -1.2),
+  pg(145, 28, 1.6),
+  pg(145, 70, -0.7),
+  pg(215, 45, 0.2),
+  pg(215, 58, -2.5),
+  pg(215, -55, 2.6),
 ];
 
 /** The anchor: a painted post at the centre of the first hairpin (a right turn: the centre lies on the right, lateral > 0). */
-const POSTS: PostSpec[] = [{ distance: ANCHOR_START, lateral: ANCHOR_R }];
+const POSTS: PostSpec[] = [
+  { distance: ANCHOR_START, lateral: ANCHOR_R },
+  pg(130, 40), // the playground's two grapple anchors
+  pg(190, -40),
+];
 
 const RAMPS: RampSpec[] = [
   // a kicker in the middle of the road (6 of 14 m: the sides stay free) with an air box at the apex
@@ -342,14 +390,15 @@ export const TRAINING_GROUNDS: MapDefinition = {
   controlPoints: buildRoad(TRAINING_GROUNDS_ROAD_SPEC),
   spawn: { distance: LENGTH - 5, lateral: 0 },
   dummies: DUMMIES,
-  pickups: [],
+  pickups: PLAYGROUND_BOXES,
   itemRows: ITEM_ROWS,
   ramps: RAMPS,
   boostPads: [at(BOOST_PAD_AT)],
-  repairKits: [at(REPAIR_KIT, 3)],
+  repairKits: [at(REPAIR_KIT, 3), pg(145, 9)], // the chapter 6 kit, and one in the playground
   posts: POSTS,
   barriers: false,
-  boundary: { distance: 40 },
+  // 40 m beyond the road, and beyond the playground's edge (areas): no wall inside it
+  boundary: { distance: 40, areas: [PLAYGROUND_RECT] },
   checkpoints: CHECKPOINTS,
   tutorialZones: TRAINING_ZONES,
   theme: {
@@ -375,6 +424,8 @@ export const TRAINING_GROUNDS: MapDefinition = {
     blendWidth: 1,
     baseHeight: -0.06,
     surface: "grassland",
+    paved: [PLAYGROUND_RECT],
+    pavedClear: 20,
   },
   // Light grassland dressing. The boundary is 40 m: grass, flowers and bushes inside it, trees and rocks only well
   // away from the road (the solid ones stand at least 18 m from the road edge).

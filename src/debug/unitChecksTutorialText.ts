@@ -10,8 +10,10 @@ import {
   hintText,
   noticeText,
   objectiveText,
+  stripPrompt,
   touchControlFor,
 } from "../tutorial/tutorialText";
+import type { StripPart } from "../tutorial/tutorialText";
 import type { TextTouch } from "../tutorial/tutorialText";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -209,11 +211,156 @@ function objectives(r: UnitRecorder): void {
   r.ok("objective types seen", seen.size >= 8, String(seen.size), ">= 8");
 }
 
+const AIM_IDS = ["darts", "chainShot", "chainPair", "harpoon", "anchor", "lookBack"];
+
+const stripLabels = (parts: StripPart[] | null): string[] =>
+  (parts ?? []).flatMap((p) => ("prompt" in p ? [p.prompt.label] : []));
+const stripText = (parts: StripPart[] | null): string =>
+  (parts ?? []).map((p) => ("text" in p ? p.text : "prompt" in p ? `[${p.prompt.label}]` : p.joiner)).join(" ");
+
+/** v24: Continue line on every freeze card, the drift exception, aim steps without a fire prompt. */
+function continueFooters(r: UnitRecorder): void {
+  for (const c of CONTEXTS) {
+    for (const step of TUTORIAL_STEPS) {
+      if (step.kind !== "freeze" || !step.gate) continue;
+      const tag = `${step.id} / ${c.name}`;
+      const card = cardFor(step, c.device, c.style, c.touch);
+      if (card.confirm) {
+        r.ok(`${tag}: confirm card has no second continue line`, card.footer === null);
+        continue;
+      }
+      const drift = step.id === "drift";
+      const f = card.footer;
+      if (step.gate.kind === "press" && step.gate.only) {
+        r.ok(`${tag}: a card without Continue has no footer`, f === null);
+        continue;
+      }
+      if (c.device === "touch") {
+        r.ok(`${tag}: footer taps`, !!f && f.lead === "Tap to continue");
+      } else if (c.device === "kbm") {
+        const labels = f ? f.items.flatMap((i) => ("prompt" in i ? [i.prompt.label] : [])) : [];
+        r.eq(`${tag}: footer keys`, labels, drift ? ["ENTER"] : ["SPACE", "ENTER"]);
+        r.ok(`${tag}: footer words`, f?.tail === "to continue");
+      } else if (drift) r.ok(`${tag}: no pad continue line (Drift is the gate)`, f === null);
+      else {
+        const labels = f ? f.items.flatMap((i) => ("prompt" in i ? [i.prompt.label] : [])) : [];
+        r.eq(`${tag}: footer is the Drift button`, labels, [expectedLabel("drift", c)]);
+      }
+    }
+  }
+  const ps = CONTEXTS.find((c) => c.name === "pad playstation")!;
+  r.eq("playstation continue is Cross", expectedLabel("drift", ps), padLabel(PAD_BINDINGS.drift[0]!, "playstation"));
+}
+
+function aimSteps(r: UnitRecorder): void {
+  for (const id of AIM_IDS) {
+    const step = TUTORIAL_STEPS.find((s) => s.id === id)!;
+    r.ok(`${id}: aim flag`, step.aim === true);
+    r.ok(`${id}: strip prompt exists without a reminder`, stripPrompt(step, "kbm", "xbox", JOY, false) !== null);
+    for (const c of CONTEXTS) {
+      const tag = `${id} / ${c.name}`;
+      const card = cardFor(step, c.device, c.style, c.touch);
+      r.ok(`${tag}: card is Continue only`, card.confirm && card.footer === null);
+      const fireLabels = [expectedLabel("primary", c), expectedLabel("front", c), expectedLabel("lookBack", c)];
+      if (c.device !== "touch") {
+        const labels = cardPromptList(card).map((p) => p.label);
+        r.ok(
+          `${tag}: card prompt has no fire button`,
+          labels.every((l) => !fireLabels.includes(l)),
+          labels.join(","),
+        );
+      }
+      r.ok(`${tag}: card body names no fire tap`, !/tap (ROOF|FRONT)/i.test(card.body), card.body);
+      const parts = stripPrompt(step, c.device, c.style, c.touch, false);
+      const want = id === "harpoon" || id === "anchor" ? "front" : "primary";
+      if (c.device === "touch")
+        r.ok(`${tag}: strip names the button`, /ROOF|FRONT/.test(stripText(parts)), stripText(parts));
+      else r.ok(`${tag}: strip has ${expectedLabel(want, c)}`, stripLabels(parts).includes(expectedLabel(want, c)));
+    }
+  }
+  const kbm = (id: string): string =>
+    stripText(
+      stripPrompt(
+        TUTORIAL_STEPS.find((s) => s.id === id)!,
+        "kbm",
+        "xbox",
+        JOY,
+        false,
+      ),
+    );
+  r.eq("darts strip", kbm("darts"), "Aim at the car, then [E] fire");
+  r.eq("harpoon strip", kbm("harpoon"), "Point at the car, then [F]");
+  r.eq("chain pair strip", kbm("chainPair"), "Aim between the two cars, then [E]");
+  r.ok(
+    "look back strip has C then E",
+    stripLabels(
+      stripPrompt(
+        TUTORIAL_STEPS.find((s) => s.id === "lookBack")!,
+        "kbm",
+        "xbox",
+        JOY,
+        false,
+      ),
+    ).join() === "C,E",
+  );
+  r.eq(
+    "touch darts strip",
+    stripText(
+      stripPrompt(
+        TUTORIAL_STEPS.find((s) => s.id === "darts")!,
+        "touch",
+        "xbox",
+        JOY,
+        false,
+      ),
+    ),
+    "Aim at the car, then tap ROOF",
+  );
+}
+
+function reminders(r: UnitRecorder): void {
+  const seeker = TUTORIAL_STEPS.find((s) => s.id === "seeker")!;
+  r.ok("no strip prompt without a reminder", stripPrompt(seeker, "kbm", "xbox", JOY, false) === null);
+  r.eq("seeker reminder", stripText(stripPrompt(seeker, "kbm", "xbox", JOY, true)), "Press [E] to fire");
+  r.eq("seeker reminder on touch", stripText(stripPrompt(seeker, "touch", "xbox", JOY, true)), "Tap ROOF to fire");
+  const gat = TUTORIAL_STEPS.find((s) => s.id === "gatling")!;
+  r.ok(
+    "gatling reminder holds",
+    stripPrompt(gat, "kbm", "xbox", JOY, true)!.some((p) => "prompt" in p && p.prompt.hold),
+  );
+  const oil = TUTORIAL_STEPS.find((s) => s.id === "oil")!;
+  r.eq("oil reminder on touch", stripText(stripPrompt(oil, "touch", "xbox", JOY, true)), "Tap REAR to drop oil");
+  for (const c of CONTEXTS)
+    for (const step of TUTORIAL_STEPS)
+      if (step.objective && step.gate?.kind === "press" && !step.aim)
+        r.ok(
+          `${step.id} / ${c.name}: reminder text`,
+          stripPrompt(step, c.device, c.style, c.touch, true) !== null || step.id === "throttle",
+        );
+}
+
+function words(r: UnitRecorder): void {
+  const rg = TUTORIAL_STEPS.find((s) => s.id === "rearGuard")!;
+  for (const c of CONTEXTS) {
+    const body = cardFor(rg, c.device, c.style, c.touch).body;
+    r.ok(
+      `rearGuard / ${c.name}: Rookie missile wording`,
+      body.includes("The Rookie fires a missile at you: watch the shield take it."),
+    );
+    r.ok(`rearGuard / ${c.name}: fits`, body.length <= 140, String(body.length), "<= 140");
+  }
+  r.eq("retry notice", noticeText({ kind: "retry" }), "Let's try that again");
+}
+
 export function tutorialTextSuites(): UnitSuite[] {
   return [
     { name: "unit: tutorial text cards per device", run: cards },
     { name: "unit: tutorial text alternatives and touch schemes", run: alternatives },
     { name: "unit: tutorial text hints and notices", run: hints },
     { name: "unit: tutorial text objectives", run: objectives },
+    { name: "unit: tutorial text continue footers", run: continueFooters },
+    { name: "unit: tutorial text aim steps", run: aimSteps },
+    { name: "unit: tutorial text reminders", run: reminders },
+    { name: "unit: tutorial text words", run: words },
   ];
 }

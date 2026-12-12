@@ -766,7 +766,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
     "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
-    "training-grounds": { n: 191, obstacles: "2787342d", instances: "bb68e727", trackObstacles: "e30f2cba" }, // v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap)
+    "training-grounds": { n: 184, obstacles: "3318837a", instances: "168aa922", trackObstacles: "b7067ff1" }, // v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap); the playground: no scenery within 20 m of its paved area, two more posts
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "bfc996d6" }, // footprints + landmark boxes (generated from OSM)
   };
 

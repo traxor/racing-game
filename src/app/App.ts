@@ -309,6 +309,8 @@ export class App {
   private prevPadSpecPrev = false;
   private tutorialOverlay: TutorialOverlay | null = null;
   private tutorialOverlaySession: RaceSession | null = null;
+  /** The tutorial's playground mode was seen in this session (the settings were set once). */
+  private playgroundCounted = false;
   /** Touch mode resolved at boot (see AppOptions.touch); the overlay exists only when true. */
   private readonly _touchMode: boolean;
   private portraitQuery: MediaQueryList | null = null;
@@ -625,6 +627,11 @@ export class App {
       this.tutorialOverlaySession = session;
     }
     const overlay = this.tutorialOverlay!;
+    // reaching the playground counts as having done the tutorial (quitting from there must not bring the "New here?" card back)
+    if (tut.view.playground && !this.playgroundCounted) {
+      this.playgroundCounted = true;
+      this.updateSettings({ tutorialDone: true, tutorialSeenVersion: TUTORIAL_VERSION });
+    }
     overlay.setVisible(s.kind === "race");
     const dev = sharedInputDevice();
     const { scheme, pedalDrift } = this._settings.touch;
@@ -638,6 +645,7 @@ export class App {
     this.tutorialOverlay?.dispose();
     this.tutorialOverlay = null;
     this.tutorialOverlaySession = null;
+    this.playgroundCounted = false;
   }
 
   private pollGamepad(): void {
@@ -849,6 +857,22 @@ export class App {
     if (this._state.kind !== "paused" || this._state.setup.mode !== "tutorial") return;
     this.resume();
     this._session?.tutorial?.skipStep();
+  }
+
+  /** The tutorial is in playground mode (the pause menu offers "Finish tutorial" instead of the skips). */
+  get tutorialPlayground(): boolean {
+    return this._session?.tutorial?.view.playground === true;
+  }
+
+  /** Pause menu "Finish tutorial" (playground mode): ends the run on the normal tutorial-done screen. */
+  finishTutorial(): void {
+    const session = this._session;
+    if (!session?.tutorial || this._state.kind !== "paused" || this._state.setup.mode !== "tutorial") return;
+    this.updateSettings({ tutorialDone: true, tutorialSeenVersion: TUTORIAL_VERSION });
+    this.resume();
+    const completed = session.tutorial.view.completed;
+    session.tutorial.skipAll();
+    this.dispatch({ type: "finish", result: session.tutorialResult(), completed });
   }
 
   /** Pause menu "Skip tutorial": counts as done (the first-time card stops showing) and quits to the main menu. */

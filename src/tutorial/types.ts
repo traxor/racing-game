@@ -53,18 +53,26 @@ export interface TutorialView {
   /** The latest hint toast (null when none is showing). */
   hint: { stepId: string; age: number } | null;
   notice: TutorialNotice | null;
+  /** v24: the objective is waiting for the player to use the item and has waited a while: the strip pulses the button glyph. */
+  reminder: boolean;
+  /** v24: 1 on the first attempt of the current step, +1 per restart (failure, reset, respawn). */
+  attempt: number;
   /** Failures of the current step so far. */
   failures: number;
   /** Ids of the steps completed (not skipped, not passed-anyway). */
   completed: readonly string[];
   finished: boolean;
+  /** v24 round 3: playground mode (the playground step was passed, the tutorial is not over): boxes give every item in turn, no
+   *  objectives, cards or retries; Reset goes to the playground zone; the pause menu reads "Finish tutorial". */
+  playground: boolean;
 }
 
 /** What RaceSession exposes as `session.tutorial` in a tutorial race (null otherwise). */
 export interface TutorialControl {
   /** Live view; read it every frame (the object may be reused, do not keep references to its parts). */
   readonly view: TutorialView;
-  /** Confirm gate: Enter key or a tap on the card (the overlay calls this). Ignored unless a confirm card is accepting. */
+  /** Continue: Enter key or a tap on the card (the overlay calls this). v24: works on EVERY freeze card once it is accepting
+   *  (press cards too: the world resumes and nothing fires). */
   confirm(): void;
   /** Pause menu "Skip this step": the current step counts as passed; a frozen card unfreezes. */
   skipStep(): void;

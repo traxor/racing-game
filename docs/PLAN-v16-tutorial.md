@@ -1,5 +1,8 @@
 # Plan v16: tutorial
 
+> v24 (`docs/PLAN-v24-tutorial-foolproof.md`) changed the step flow: attempts with a fresh item, an item lock until the card,
+> Continue on every card, aim steps, timeouts from the item's use. Where this plan and v24 differ, v24 is current.
+
 Status: done (v0.15.0, 2026-12-09). As built:
 - Training Grounds (`src/maps/trainingGrounds.ts`) is 7.7 km per lap, longer than planned, because of the spacing the
   weapon and rear-item steps need. The tutorial takes about 8 minutes, and the menu says so. All 30 steps are in

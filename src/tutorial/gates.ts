@@ -50,9 +50,19 @@ export function actionsOf(mask: number): Action[] {
   return ALL_ACTIONS.filter((a) => (mask & ACTION_BIT[a]) !== 0);
 }
 
-/** Every action a gate listens to (a confirm gate: Drift, the "new press of Drift" alternative). */
+/** The gate's own buttons (a confirm gate has none). */
+export function gateOwnMask(gate: GateSpec): number {
+  return gate.kind === "confirm" ? 0 : maskOf(gate.all) | maskOf(gate.any);
+}
+
+/** The gate itself lists Drift (the drift step): a Drift press is its action, not the "continue" alternative. */
+export function gateListsDrift(gate: GateSpec): boolean {
+  return (gateOwnMask(gate) & ACTION_BIT.drift) !== 0;
+}
+
+/** Every action a gate listens to, for the pressed feedback: its own buttons plus Drift (the "continue" press, v24). */
 export function gateMask(gate: GateSpec): number {
-  return gate.kind === "confirm" ? ACTION_BIT.drift : maskOf(gate.all) | maskOf(gate.any);
+  return gateOwnMask(gate) | ACTION_BIT.drift;
 }
 
 export interface GateState {
@@ -74,6 +84,8 @@ export interface GateResult {
   /** The card has been up long enough for a press to count. */
   accepting: boolean;
   passed: boolean;
+  /** How it passed: press = the gate's own buttons; continue = confirm() or a fresh Drift press (any gate but one that lists Drift). */
+  via: "press" | "continue" | null;
 }
 
 /** Feeds one frozen sample (held mask, `dt` seconds since the previous one). */
@@ -85,26 +97,33 @@ export function gateStep(
   minCardS: number,
   out?: GateResult,
 ): GateResult {
-  const r = out ?? { accepting: false, passed: false };
+  const r = out ?? { accepting: false, passed: false, via: null };
   g.cardS += dt;
   const rising = held & ~g.prev;
   g.prev = held;
   r.accepting = g.cardS >= minCardS;
   r.passed = false;
+  r.via = null;
   if (!r.accepting) {
     g.fresh = 0; // a press before the card was fully up is discarded
     return r;
   }
   g.fresh = (g.fresh & held) | rising;
+  // v24: confirm() and a fresh Drift press continue ANY card, except a gate that lists Drift itself (the drift step)
+  // (and a press gate marked `only`: Flares / Smoke, where a missile is already on the player)
+  const only = gate.kind === "press" && gate.only === true;
+  const cont = !only && (g.confirmed || ((g.fresh & ACTION_BIT.drift) !== 0 && !gateListsDrift(gate)));
   if (gate.kind === "confirm") {
-    r.passed = g.confirmed || (g.fresh & ACTION_BIT.drift) !== 0;
+    r.passed = cont;
+    r.via = cont ? "continue" : null;
     return r;
   }
   const all = maskOf(gate.all);
   const any = maskOf(gate.any);
   const heldOk = (held & all) === all && (any === 0 || (held & any) !== 0);
-  // confirm() also satisfies a press gate (the overlay makes press cards tappable: touch Pedals auto-gas keeps throttle held)
-  r.passed = g.confirmed || (heldOk && (g.fresh & (all | any)) !== 0);
+  const own = heldOk && (g.fresh & (all | any)) !== 0;
+  r.passed = own || cont;
+  r.via = own ? "press" : cont ? "continue" : null;
   return r;
 }
 

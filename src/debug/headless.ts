@@ -19,7 +19,7 @@ import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
-import { runTutorialScenarios } from "./tutorialScenarios";
+import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
 import { runWeaponScenarios } from "./weaponScenarios";
 import { runSmokeScenarios } from "./smokeScenarios";
 import { runChainshotScenarios } from "./chainshotScenarios";
@@ -116,10 +116,14 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["repair", runRepairScenarios],
     // Spectator mode: a finished player cycles the cars still racing ("spectate:").
     ["spectate", runSpectateScenarios],
-    // The tutorial on the Training Grounds, played by a scripted student ("tutorial:").
-    ["tutorial", runTutorialScenarios],
   ];
   for (const [name, fn] of suites) out.push({ name, run: (ctx, flt, verbose) => fn(ctx, flt, verbose) });
+  // The tutorial on the Training Grounds, played by scripted students ("tutorial:"): every run is a whole lap of the map, so a
+  // section per scenario (the workers share them out).
+  for (const name of TUTORIAL_SCENARIO_NAMES) {
+    if (f && !name.toLowerCase().includes(f)) continue;
+    out.push({ name, matched: true, run: (ctx, _flt, verbose) => runTutorialScenarios(ctx, name, verbose) });
+  }
   // AI bots ("ai:", "perf: bot cost"): they take most of the run, so a section per scenario (scenarios that share
   // cached laps stay together, `AI_SECTION_GROUPS`), named after its first scenario.
   for (const names of aiSections()) {

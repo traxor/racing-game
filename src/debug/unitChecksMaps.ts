@@ -199,10 +199,26 @@ function mapRoadWidths(r: UnitRecorder): void {
 /** Every placement must keep this much road outside it (a box or a pad half-width, a car half-width). */
 const EDGE_ROOM = 1;
 
+/** A place that lies in one of the map's open areas (BoundarySpec.areas: the tutorial playground), EDGE_ROOM inside it. */
+function inOpenArea(map: MapDefinition, sp: TrackSpline, distance: number, lateral: number): boolean {
+  const areas = map.boundary.areas;
+  if (!areas) return false;
+  const f = sp.frame(distance);
+  const x = f.x + Math.cos(f.heading) * lateral;
+  const z = f.z - Math.sin(f.heading) * lateral;
+  return areas.some(
+    (a) => x >= a.minX + EDGE_ROOM && x <= a.maxX - EDGE_ROOM && z >= a.minZ + EDGE_ROOM && z <= a.maxZ - EDGE_ROOM,
+  );
+}
+
 function placementsOnRoad(r: UnitRecorder, map: MapDefinition): void {
   const sp = new TrackSpline(map.controlPoints, map.halfWidth);
   const check = (what: string, distance: number, lateral: number): void => {
     const hw = sp.frame(distance).hw;
+    if (inOpenArea(map, sp, distance, lateral)) {
+      r.ok(`${map.id}: ${what} at ${distance.toFixed(0)} m, lateral ${lateral.toFixed(1)} in an open area`, true);
+      return;
+    }
     r.ok(
       `${map.id}: ${what} at ${distance.toFixed(0)} m, lateral ${lateral.toFixed(1)} inside ${hw.toFixed(1)} - ${EDGE_ROOM}`,
       Math.abs(lateral) <= hw - EDGE_ROOM + 1e-6,
@@ -258,7 +274,7 @@ function repairKitSpacing(r: UnitRecorder, map: MapDefinition): void {
     const hw = sp.frame(k.distance).hw;
     r.ok(
       `${tag}: inside the road with room (|${k.lateral}| <= ${hw.toFixed(1)} - ${EDGE_ROOM})`,
-      Math.abs(k.lateral) <= hw - EDGE_ROOM + 1e-6,
+      Math.abs(k.lateral) <= hw - EDGE_ROOM + 1e-6 || inOpenArea(map, sp, k.distance, k.lateral),
     );
     for (let j = i + 1; j < kits.length; j++) {
       const g = wrapGap(k.distance, kits[j]!.distance);

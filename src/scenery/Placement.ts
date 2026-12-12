@@ -293,7 +293,7 @@ function* scatter(
         hash01(Math.round(x * 16), Math.round(z * 16), filterSeed ^ 0x5bd1e995) > falloffAt(rule.roadFalloff, d)
       )
         continue;
-      if (map.terrain.paved && onPaved(map, x, z, 3)) continue;
+      if (map.terrain.paved && onPaved(map, x, z, map.terrain.pavedClear ?? 3)) continue;
       const sx = (ground(x + SLOPE_STEP, z) - ground(x - SLOPE_STEP, z)) / (2 * SLOPE_STEP);
       const sz = (ground(x, z + SLOPE_STEP) - ground(x, z - SLOPE_STEP)) / (2 * SLOPE_STEP);
       const slope = Math.atan(Math.hypot(sx, sz));

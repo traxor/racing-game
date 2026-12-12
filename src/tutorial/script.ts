@@ -73,6 +73,8 @@ export const TUTORIAL_ZONE_IDS = [
   "repairOut",
   "resetZone",
   "scoreZone",
+  // the playground (v24 round 3): a paved area with item boxes and parked cars before the finish line
+  "playground",
 ] as const;
 
 export type TutorialZoneId = (typeof TUTORIAL_ZONE_IDS)[number];
@@ -97,7 +99,16 @@ export const CHAPTER_TITLES: Record<TutorialChapter, string> = {
  *   the Drift action (Space / pad A) continues.
  */
 export type GateSpec =
-  { kind: "press"; all?: readonly Action[]; any?: readonly Action[]; hold?: boolean } | { kind: "confirm" };
+  | {
+      kind: "press";
+      all?: readonly Action[];
+      any?: readonly Action[];
+      hold?: boolean;
+      /** v24: the card has NO Continue (confirm() and the Drift press are ignored): only the gate's own buttons leave it. For
+       *  the cards that come up with a missile already on the player (Flares, Smoke): continuing without the item is a hit. */
+      only?: true;
+    }
+  | { kind: "confirm" };
 
 export type ObjectiveSpec =
   /** Reach this speed (km/h). */
@@ -133,15 +144,43 @@ export type ObjectiveSpec =
   /** The player crossed the finish line (the tutorial ends). */
   | { type: "finish" };
 
+/** The fire button of an item's mount (v24 item lock): roof items Primary, Front items Front, the rest Secondary. Passive
+ *  items (Rear guard, Ram plate) have no button: null. */
+export function buttonOfItem(id: ItemId): "primary" | "secondary" | "front" | null {
+  switch (id) {
+    case "missile":
+    case "darts":
+    case "tailgunner":
+    case "hornet":
+    case "gatling":
+    case "chainshot":
+      return "primary";
+    case "grapple":
+      return "front";
+    case "rearguard":
+    case "ramplate":
+      return null;
+    default:
+      return "secondary";
+  }
+}
+
+/** Attempts of a step without a `retry` stretch (the Rookie steps) before it passes anyway. */
+export const DEFAULT_ROOKIE_ATTEMPTS = 3;
+
 export interface ObjectiveRule {
   spec: ObjectiveSpec;
   /** Deadline zone: not done when the car reaches it = failed (speedBelowAt is evaluated there instead). */
   by?: TutorialZoneId;
-  /** Seconds after the step started (resume / zone): not done by then = passed anyway (scripted events that may miss). */
+  /** Seconds after the step's item was USED (steps with a `give` that has a button; no use = no timeout, v24), else after
+   *  the objective started: no result by then = a failed attempt (restart; passed anyway after the last one). */
   timeoutS?: number;
+  /** Attempts of a step without `retry` (restarts in place, no teleport) before it passes anyway. */
+  maxAttempts?: number;
   /**
    * On failure: teleport the car to `back` metres before `zone` at `speedKmh` along the road and run the step again
-   * (its freeze included). After `max` failures the step passes anyway. Without retry, a failure just passes.
+   * (its freeze included). After `max` failures the step passes anyway. Without retry, a failure restarts the step in
+   * place (item steps, up to `maxAttempts`) or just passes.
    */
   retry?: { zone: TutorialZoneId; back: number; speedKmh: number; max: number };
 }
@@ -166,6 +205,14 @@ export interface TutorialStep {
   /** From the moment this step becomes current, item boxes give the player this item; at the step's start the player
    *  is handed it if it is not already mounted (a missed box never blocks the tutorial). */
   give?: ItemId;
+  /** An item the player has to aim (v24): the item button is NOT a gate of the card and never fires from it. The card is
+   *  left with Continue (Enter / Space = Drift / pad A / tap); the objective strip then carries the fire prompt. */
+  aim?: true;
+  /** Extra shots of `rookieFire` (v24): while the objective runs and no shot of the Rookie is live (PlayerSample.rookieShotLive),
+   *  the Rookie fires again, up to this many times. */
+  rookieRefire?: number;
+  /** v24, shieldHit objectives: when every Rookie shot missed, the director calls `host.strikeShield()` (a scripted rear hit). */
+  strike?: true;
   /** HUD part to spotlight on the card. */
   spot?: HudSpot;
   /** World changes at the step's start: player health (fraction of max) and front damage (0..1), Rookie mode. */
@@ -177,6 +224,9 @@ export interface TutorialStep {
   rookieHoldFront?: boolean;
   objective?: ObjectiveRule;
 }
+
+/** The step whose end starts playground mode (the director's `view.playground`). */
+export const PLAYGROUND_STEP_ID = "playground";
 
 const press = (...any: Action[]): GateSpec => ({ kind: "press", any });
 const CONFIRM: GateSpec = { kind: "confirm" };
@@ -247,7 +297,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     objective: {
       spec: { type: "hitDummy", item: "missile", count: 1 },
       by: "seekerOut",
-      retry: { zone: "seekerAim", back: 60, speedKmh: 60, max: 2 },
+      retry: { zone: "seekerAim", back: 60, speedKmh: 60, max: 3 },
     },
   },
   {
@@ -255,12 +305,13 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     chapter: 3,
     kind: "freeze",
     at: "dartsAim",
-    gate: press("primary"),
+    gate: CONFIRM,
     give: "darts",
+    aim: true,
     objective: {
       spec: { type: "hitDummy", item: "darts", count: 1 },
       by: "dartsOut",
-      retry: { zone: "dartsAim", back: 60, speedKmh: 60, max: 2 },
+      retry: { zone: "dartsAim", back: 60, speedKmh: 60, max: 3 },
     },
   },
   {
@@ -273,7 +324,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     objective: {
       spec: { type: "hitDummy", item: "hornet", count: 2, distinct: true },
       by: "hornetOut",
-      retry: { zone: "hornetAim", back: 60, speedKmh: 60, max: 1 },
+      retry: { zone: "hornetAim", back: 60, speedKmh: 60, max: 3 },
     },
   },
   {
@@ -283,19 +334,24 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     at: "gatlingAim",
     gate: { kind: "press", any: ["primary"], hold: true },
     give: "gatling",
-    objective: { spec: { type: "hitDummy", item: "gatling", count: 10 }, by: "gatlingOut" },
+    objective: {
+      spec: { type: "hitDummy", item: "gatling", count: 6 },
+      by: "gatlingOut",
+      retry: { zone: "gatlingAim", back: 60, speedKmh: 60, max: 3 },
+    },
   },
   {
     id: "lookBack",
     chapter: 3,
     kind: "freeze",
     at: "lookBackAim",
-    gate: { kind: "press", all: ["lookBack", "primary"] },
+    gate: CONFIRM,
     give: "missile",
+    aim: true,
     objective: {
       spec: { type: "hitDummy", item: "missile", count: 1 },
       by: "lookBackOut",
-      retry: { zone: "lookBackAim", back: 120, speedKmh: 60, max: 1 },
+      retry: { zone: "lookBackAim", back: 120, speedKmh: 60, max: 3 },
     },
   },
   {
@@ -305,7 +361,11 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     at: "tailAim",
     gate: press("primary"),
     give: "tailgunner",
-    objective: { spec: { type: "hitDummy", item: "tailgunner", count: 1 }, by: "tailOut" },
+    objective: {
+      spec: { type: "hitDummy", item: "tailgunner", count: 1 },
+      by: "tailOut",
+      retry: { zone: "tailAim", back: 120, speedKmh: 60, max: 3 },
+    },
   },
   {
     id: "chainShot",
@@ -313,12 +373,13 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     newItems: true,
     kind: "freeze",
     at: "chainAim",
-    gate: press("primary"),
+    gate: CONFIRM,
     give: "chainshot",
+    aim: true,
     objective: {
       spec: { type: "hitDummy", item: "chainshot", count: 1 },
       by: "chainOut",
-      retry: { zone: "chainAim", back: 60, speedKmh: 60, max: 2 },
+      retry: { zone: "chainAim", back: 60, speedKmh: 60, max: 3 },
     },
   },
   {
@@ -327,12 +388,13 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     newItems: true,
     kind: "freeze",
     at: "pairAim",
-    gate: press("primary"),
+    gate: CONFIRM,
     give: "chainshot",
+    aim: true,
     objective: {
       spec: { type: "chainPair" },
       by: "pairOut",
-      retry: { zone: "pairAim", back: 60, speedKmh: 60, max: 2 },
+      retry: { zone: "pairAim", back: 60, speedKmh: 60, max: 3 },
     },
   },
 
@@ -353,12 +415,13 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     newItems: true,
     kind: "freeze",
     at: "harpoonAim",
-    gate: press("front"),
+    gate: CONFIRM,
     give: "grapple",
+    aim: true,
     objective: {
       spec: { type: "harpoonTow" },
       by: "harpoonOut",
-      retry: { zone: "harpoonAim", back: 60, speedKmh: 60, max: 2 },
+      retry: { zone: "harpoonAim", back: 60, speedKmh: 60, max: 3 },
     },
   },
   {
@@ -371,10 +434,12 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     setup: { rookie: "follow" },
     rookieFire: "grapple",
     rookieHoldFront: true,
+    // the Rookie's line reels it in to a ram within ~1.5 s: it harpoons again and again along the stretch
+    rookieRefire: 12,
     objective: {
       spec: { type: "tetherBroken", cause: "slip" },
       by: "breakOut",
-      retry: { zone: "breakIn", back: 60, speedKmh: 70, max: 2 },
+      retry: { zone: "breakIn", back: 60, speedKmh: 70, max: 3 },
     },
   },
   {
@@ -383,12 +448,13 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     newItems: true,
     kind: "freeze",
     at: "anchorIn",
-    gate: { kind: "press", any: ["front"], hold: true },
+    gate: CONFIRM,
     give: "grapple",
+    aim: true,
     objective: {
       spec: { type: "anchorSwing", degrees: 70 },
       by: "anchorOut",
-      retry: { zone: "anchorIn", back: 70, speedKmh: 55, max: 2 },
+      retry: { zone: "anchorIn", back: 70, speedKmh: 55, max: 3 },
     },
   },
   {
@@ -400,7 +466,11 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     gate: CONFIRM,
     give: "ramplate",
     spot: "slots",
-    objective: { spec: { type: "hitDummy", item: "ramplate", count: 1 }, by: "ramOut" },
+    objective: {
+      spec: { type: "hitDummy", item: "ramplate", count: 1 },
+      by: "ramOut",
+      retry: { zone: "ramZone", back: 60, speedKmh: 60, max: 3 },
+    },
   },
 
   // ------------------------------------------------------------------ chapter 5: rear and passive items
@@ -420,7 +490,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     at: "oilDrop",
     gate: press("secondary"),
     give: "oil",
-    objective: { spec: { type: "rookieHit", item: "oil" }, timeoutS: 7 },
+    objective: { spec: { type: "rookieHit", item: "oil" }, timeoutS: 7, maxAttempts: DEFAULT_ROOKIE_ATTEMPTS },
   },
   {
     id: "spikes",
@@ -429,7 +499,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     at: "spikesDrop",
     gate: press("secondary"),
     give: "spikes",
-    objective: { spec: { type: "rookieHit", item: "spikes" }, timeoutS: 7 },
+    objective: { spec: { type: "rookieHit", item: "spikes" }, timeoutS: 7, maxAttempts: DEFAULT_ROOKIE_ATTEMPTS },
   },
   {
     id: "mine",
@@ -438,7 +508,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     at: "mineDrop",
     gate: press("secondary"),
     give: "mine",
-    objective: { spec: { type: "rookieHit", item: "mine" }, timeoutS: 7 },
+    objective: { spec: { type: "rookieHit", item: "mine" }, timeoutS: 7, maxAttempts: DEFAULT_ROOKIE_ATTEMPTS },
   },
   {
     id: "barrier",
@@ -447,7 +517,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     at: "barrierDrop",
     gate: press("secondary"),
     give: "barrier",
-    objective: { spec: { type: "rookieHit", item: "barrier" }, timeoutS: 7 },
+    objective: { spec: { type: "rookieHit", item: "barrier" }, timeoutS: 7, maxAttempts: DEFAULT_ROOKIE_ATTEMPTS },
   },
   {
     id: "flares",
@@ -455,10 +525,11 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     kind: "freeze",
     at: "flaresZone",
     freezeOn: "missileWarning",
-    gate: press("secondary"),
+    gate: { kind: "press", any: ["secondary"], only: true },
     give: "flares",
     rookieFire: "missile",
-    objective: { spec: { type: "missileDecoyed" }, timeoutS: 6 },
+    rookieRefire: 2,
+    objective: { spec: { type: "missileDecoyed" }, timeoutS: 6, maxAttempts: DEFAULT_ROOKIE_ATTEMPTS },
   },
   {
     id: "smoke",
@@ -467,10 +538,11 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     kind: "freeze",
     at: "smokeZone",
     freezeOn: "missileWarning",
-    gate: press("secondary"),
+    gate: { kind: "press", any: ["secondary"], only: true },
     give: "smoke",
     rookieFire: "missile",
-    objective: { spec: { type: "lockBroken" }, timeoutS: 7 },
+    rookieRefire: 2,
+    objective: { spec: { type: "lockBroken" }, timeoutS: 7, maxAttempts: DEFAULT_ROOKIE_ATTEMPTS },
   },
   { id: "smokeLookBack", chapter: 5, newItems: true, kind: "hint", at: "smokeBack" },
   {
@@ -481,8 +553,10 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     gate: CONFIRM,
     give: "rearguard",
     spot: "slots",
-    rookieFire: "darts",
-    objective: { spec: { type: "shieldHit" }, timeoutS: 6 },
+    rookieFire: "missile",
+    rookieRefire: 1,
+    strike: true,
+    objective: { spec: { type: "shieldHit" } },
   },
   {
     id: "boost",
@@ -492,7 +566,11 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     gate: { kind: "press", any: ["secondary"], hold: true },
     give: "boost",
     setup: { rookie: "park" },
-    objective: { spec: { type: "boostSeconds", seconds: 1 }, by: "boostOut" },
+    objective: {
+      spec: { type: "boostSeconds", seconds: 1 },
+      by: "boostOut",
+      retry: { zone: "boostZone", back: 60, speedKmh: 60, max: 3 },
+    },
   },
 
   // ------------------------------------------------------------------ chapter 6: survival
@@ -518,7 +596,18 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   { id: "reset", chapter: 6, kind: "freeze", at: "resetZone", gate: press("reset") },
   { id: "scoreboard", chapter: 6, kind: "hint", at: "scoreZone", spot: "scoreboard" },
-  { id: "finish", chapter: 6, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
+  // v24 round 3: the playground. Passing this step starts "playground mode" (TutorialDirector): boxes give every item in turn,
+  // no objectives / cards / retries, the Rookie drives as a target; the `finish` step ends the tutorial at the line
+  {
+    id: PLAYGROUND_STEP_ID,
+    chapter: 6,
+    newItems: true,
+    kind: "freeze",
+    at: "playground",
+    gate: CONFIRM,
+    setup: { rookie: "follow" },
+  },
+  { id: "finish", chapter: 6, newItems: true, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
 ];
 
 /** Tutorial timing and tolerances (kept here, not in TUNING: nothing else reads them). */
@@ -535,6 +624,32 @@ export const TUTORIAL_TUNING = {
   rookieGapM: 30,
   rookieSlowerKmh: 5,
 } as const;
+
+/** v24: a step without a `retry` stretch has its checkpoint this far before its zone (metres), and the car is put there at this speed. */
+export const CHECKPOINT_BACK_M = 60;
+export const CHECKPOINT_KMH = 60;
+
+/** A place on the lap the player is put back to (Reset, a wreck, a restart): lap distance and speed. */
+export interface StepCheckpoint {
+  s: number;
+  kmh: number;
+}
+
+/**
+ * The checkpoint of a step (pure): the objective's `retry` point; else, for a step with an `at` zone, `CHECKPOINT_BACK_M`
+ * before that zone at `CHECKPOINT_KMH`; a step with `at: null` uses the place the previous step was finished (`lastFinishS`;
+ * null = nothing finished yet, so no checkpoint).
+ */
+export function stepCheckpoint(
+  step: TutorialStep,
+  zoneOf: (id: TutorialZoneId) => number,
+  lastFinishS: number | null,
+): StepCheckpoint | null {
+  const r = step.objective?.retry;
+  if (r) return { s: zoneOf(r.zone) - r.back, kmh: r.speedKmh };
+  if (step.at !== null) return { s: zoneOf(step.at) - CHECKPOINT_BACK_M, kmh: CHECKPOINT_KMH };
+  return lastFinishS === null ? null : { s: lastFinishS, kmh: CHECKPOINT_KMH };
+}
 
 /** The steps a tutorial run plays: the whole script, or the short "New items" run. */
 export function tutorialStepsFor(run?: TutorialRun): readonly TutorialStep[] {

@@ -31,6 +31,15 @@ export const TUTORIAL_OVERLAY_CSS = `
 .tut-body { margin-top: 6px; font-size: 1.05em; color: #d9e2ef; }
 .tut-prompts { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; min-height: 8px; transition: opacity 160ms; }
 .tut-prompts:empty { display: none; }
+.tut-footer { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; opacity: 0.85; font-size: 0.85em; }
+.tut-footer:empty { display: none; }
+.tut-wait .tut-footer { opacity: 0.35; }
+.tut-obj-prompt { display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid rgba(255, 255, 255, 0.3); }
+.tut-obj-prompt[hidden] { display: none; }
+.tut-obj-prompt .tut-word { font-size: 0.95em; }
+.tut-obj-prompt.tut-remind .tut-glyph { animation: tut-glyph-pulse 900ms ease-in-out infinite; }
+.tut-obj-prompt.tut-remind .tut-word { color: var(--tut-accent); }
+@keyframes tut-glyph-pulse { 0%, 100% { transform: scale(1); filter: none; } 50% { transform: scale(1.15); filter: drop-shadow(0 0 8px rgba(255, 178, 36, 0.95)) brightness(1.2); } }
 .tut-wait .tut-prompts { opacity: 0.4; }
 .tut-glyph { display: block; transition: transform 70ms, filter 70ms; }
 .tut-glyph.tut-pressed { transform: scale(0.9) translateY(2px); filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.95)) brightness(1.15); }

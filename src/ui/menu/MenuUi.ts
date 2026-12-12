@@ -1273,6 +1273,7 @@ export class MenuUi {
   private pauseScreen(): HTMLElement {
     const online = this.app.state.kind === "paused" && isOnlineSetup(this.app.state.setup);
     const tutorial = this.app.state.kind === "paused" && this.app.state.setup.mode === "tutorial";
+    const playground = tutorial && this.app.tutorialPlayground;
     // a spectator leaves the race it watches for the lobby (still connected), never the server
     const watching = this.app.state.kind === "paused" && !!this.app.state.setup.spectator;
     return h(
@@ -1293,11 +1294,14 @@ export class MenuUi {
           "div",
           { class: "stack" },
           this.bigButton("Resume", () => this.app.resume(), { primary: true, autofocus: true }),
-          tutorial
+          tutorial && !playground
             ? this.bigButton("Skip this step", () => this.app.skipTutorialStep(), { fid: "tutorial-skip-step" })
             : null,
-          tutorial
+          tutorial && !playground
             ? this.bigButton("Skip tutorial", () => this.app.skipTutorial(), { fid: "tutorial-skip-all" })
+            : null,
+          tutorial && playground
+            ? this.bigButton("Finish tutorial", () => this.app.finishTutorial(), { fid: "tutorial-finish" })
             : null,
           online && this.app.state.kind === "paused" && this.app.state.setup.mode !== "sandbox"
             ? null
