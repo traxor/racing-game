@@ -448,6 +448,10 @@ const WORDS: Record<string, WordsFn> = {
     title: "SCOREBOARD",
     body: "Hold the scoreboard button to see the standings. The pause button pauses.",
   }),
+  playground: () => ({
+    title: "PLAYGROUND",
+    body: "That's everything. The boxes here give every item: try them on the cars. Cross the finish line when you are done.",
+  }),
   finish: () => ({ title: "FINISH", body: "Cross the finish line to complete the tutorial." }),
 };
 
@@ -642,9 +646,11 @@ const whole = (v: number): string => String(Math.round(v));
 export function objectiveText(
   step: TutorialStep,
   view: Pick<TutorialObjectiveView, "progress" | "target" | "done">,
+  playground = false,
 ): string {
   const spec = step.objective?.spec;
   if (!spec) return "";
+  if (playground && spec.type === "finish") return "Playground: cross the finish line when you are done";
   const p = view.progress;
   const count = (): string => `${Math.min(Math.floor(p), view.target)}/${view.target}`;
   switch (spec.type) {

@@ -487,7 +487,7 @@ export class TutorialOverlay {
     let parts: StripPart[] | null = null;
     let pkey = "";
     if (live && step && view.objective && step.objective && (view.phase === "active" || view.phase === "easingIn")) {
-      text = objectiveText(step, view.objective);
+      text = objectiveText(step, view.objective, view.playground);
       done = view.objective.done;
       on = text !== "";
       if (on) {

@@ -73,6 +73,8 @@ export const TUTORIAL_ZONE_IDS = [
   "repairOut",
   "resetZone",
   "scoreZone",
+  // the playground (v24 round 3): a paved area with item boxes and parked cars before the finish line
+  "playground",
 ] as const;
 
 export type TutorialZoneId = (typeof TUTORIAL_ZONE_IDS)[number];
@@ -222,6 +224,9 @@ export interface TutorialStep {
   rookieHoldFront?: boolean;
   objective?: ObjectiveRule;
 }
+
+/** The step whose end starts playground mode (the director's `view.playground`). */
+export const PLAYGROUND_STEP_ID = "playground";
 
 const press = (...any: Action[]): GateSpec => ({ kind: "press", any });
 const CONFIRM: GateSpec = { kind: "confirm" };
@@ -590,7 +595,18 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   { id: "reset", chapter: 6, kind: "freeze", at: "resetZone", gate: press("reset") },
   { id: "scoreboard", chapter: 6, kind: "hint", at: "scoreZone", spot: "scoreboard" },
-  { id: "finish", chapter: 6, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
+  // v24 round 3: the playground. Passing this step starts "playground mode" (TutorialDirector): boxes give every item in turn,
+  // no objectives / cards / retries, the Rookie drives as a target; the `finish` step ends the tutorial at the line
+  {
+    id: PLAYGROUND_STEP_ID,
+    chapter: 6,
+    newItems: true,
+    kind: "freeze",
+    at: "playground",
+    gate: CONFIRM,
+    setup: { rookie: "follow" },
+  },
+  { id: "finish", chapter: 6, newItems: true, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
 ];
 
 /** Tutorial timing and tolerances (kept here, not in TUNING: nothing else reads them). */

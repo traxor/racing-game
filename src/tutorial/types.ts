@@ -62,6 +62,9 @@ export interface TutorialView {
   /** Ids of the steps completed (not skipped, not passed-anyway). */
   completed: readonly string[];
   finished: boolean;
+  /** v24 round 3: playground mode (the playground step was passed, the tutorial is not over): boxes give every item in turn, no
+   *  objectives, cards or retries; Reset goes to the playground zone; the pause menu reads "Finish tutorial". */
+  playground: boolean;
 }
 
 /** What RaceSession exposes as `session.tutorial` in a tutorial race (null otherwise). */

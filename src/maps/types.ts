@@ -342,6 +342,9 @@ export interface TerrainSpec {
   /** Axis-aligned paved areas (x/z rectangles): the terrain there is asphalt — drawn as asphalt and
    *  counted as road by the wheels (no off-road penalty). The test oval's infield skid pad. */
   paved?: { minX: number; maxX: number; minZ: number; maxZ: number }[];
+  /** Scenery (every kind, solid or not) keeps this many metres clear of a `paved` rectangle. Default 3 (plants only
+   *  just off the asphalt); the tutorial playground sets 20 so no tree or rock stands near its edge. */
+  pavedClear?: number;
   /** Water channels (canals) carved below waterLevel: a polyline of (x, z) points, half-width and depth below
    *  the surrounding ground, metres. */
   channels?: { points: [number, number][]; halfWidth: number; depth: number }[];
@@ -367,6 +370,10 @@ export interface BoundarySpec {
   distance: number;
   /** Collider height, metres. Default 8. */
   height?: number;
+  /** Open areas (x/z rectangles) that count as drivable like the road: the wall stands `distance` metres beyond the
+   *  rectangle's edge (or the road's, whichever is further), none inside it. A big paved playground beside the road
+   *  (the tutorial's) instead of a wall 40 m from the road cutting through it. */
+  areas?: { minX: number; maxX: number; minZ: number; maxZ: number }[];
   /** Arc ranges with their own (tighter) distance, e.g. along a tunnel and its portal cuttings, so nobody can drive
    *  onto the mountain above it. Lap distances, `to` may wrap past the line. */
   ranges?: { from: number; to: number; distance: number }[];

@@ -195,6 +195,8 @@ function script(r: UnitRecorder): void {
     "rookie",
     "smoke",
     "smokeLookBack",
+    "playground",
+    "finish",
   ]);
   r.eq(
     "v23 script: the New items run keeps the script's order",
@@ -250,6 +252,7 @@ function world(steps: readonly TutorialStep[], startChapter = 1) {
     },
     rookieRestore: () => undefined,
     rookiePark: () => log.push("rookiePark"),
+    fixStrayDummies: (dt) => log.push(`stray:${dt > 0}`),
     rookieFire: (id) => log.push(`rookieFire:${id}`),
   };
   const zones = new Map<never, number>();

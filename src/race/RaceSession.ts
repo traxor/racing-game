@@ -378,6 +378,9 @@ interface RacerSlot {
   readonly held: InputState;
 }
 
+/** Playground mode: a parked dummy this far from its spot (metres) for this long (seconds) is put back. */
+const STRAY_DUMMY_M = 30;
+const STRAY_DUMMY_S = 10;
 /** The tutorial's Rookie (sparring car) is racer 1; the local player is racer 0. */
 const TUTORIAL_ROOKIE = 1;
 
@@ -528,6 +531,8 @@ export class RaceSession implements GameContext {
   /** Tutorial race: the director (null otherwise), the freeze flag (no sim ticks; separate from `paused`: both stop ticks and
    *  resuming from a pause leaves a freeze in place) and how far the world has eased toward a stop (0 running .. 1 stopped). */
   private tut: TutorialDirector | null = null;
+  /** Playground mode: seconds each parked dummy has been far from its spot. */
+  private readonly strayDummyS: number[] = [];
   private readonly tutorialOpt: boolean;
   private readonly tutorialRun: TutorialRun | undefined;
   private frozen = false;
@@ -3229,7 +3234,9 @@ export class RaceSession implements GameContext {
     const ownFinish = own.role === "racer" && !spect ? rm.finishTime(own) : null;
     h.ownFinishTime = ownFinish;
     h.ownFinishPosition = ownFinish !== null ? rm.position(own) : 0;
-    h.stuckHint = ownRacing && !own.wrecked && own.stuckHint;
+    // playground mode (tutorial): driving back and forth over the area is normal: no stuck hint, no wrong way / missed gate
+    const quiet = this.tut?.view.playground === true;
+    h.stuckHint = ownRacing && !own.wrecked && own.stuckHint && !quiet;
     // online: the idle warning (the client's estimate of the server's activity clocks), only while the own car races
     h.idleWarning = ownRacing ? this.idleWarn : null;
     // touch: the stuck hint is a RESET button; so is the "pass a checkpoint" warning (a reset is the way out of a wedge)
@@ -3255,8 +3262,8 @@ export class RaceSession implements GameContext {
     h.lastLap = lastLap;
     h.finishTime = finishTime;
     h.nextCheckpoint = rm.nextCheckpoint(view);
-    h.missedCheckpoint = rm.missed(view);
-    h.wrongWay = rm.wrongWay(view);
+    h.missedCheckpoint = rm.missed(view) && !quiet;
+    h.wrongWay = rm.wrongWay(view) && !quiet;
     h.checkpoint = rm.lastGateEvent(view);
     h.boundaryGlow = this.boundaryGlow();
     h.incoming = this.incomingThreat(view);
@@ -3418,6 +3425,11 @@ export class RaceSession implements GameContext {
     return this.controls[racer]?.bot ?? null;
   }
   /** The inputs the last tick ran with, per racer (after overrides/autopilot, before the countdown hold). */
+  /** The result of a tutorial race as it stands (the pause menu's "Finish tutorial" in playground mode ends the run with it). */
+  tutorialResult(): RaceResult {
+    return this.result ?? this.buildResult(this.racers[0]!);
+  }
+
   /** The tutorial in a tutorial race (RaceSessionOptions.tutorial), else null. */
   get tutorial(): TutorialControl | null {
     return this.tut;
@@ -5544,7 +5556,15 @@ export class RaceSession implements GameContext {
     }
     this.controls[TUTORIAL_ROOKIE]!.inputOverride = this.tut.rookieInput;
     const player = this.racers[0]!;
-    this.itemRollOverride = (car) => (car === player ? this.tut!.rollOverride : null);
+    this.itemRollOverride = (car) =>
+      car === player
+        ? this.tut!.rollItem([
+            player.loadout.roof?.id ?? null,
+            player.loadout.front?.id ?? null,
+            player.loadout.rear?.id ?? null,
+          ])
+        : null;
+    this.strayDummyS.length = 0;
     this.gateLatch = null;
     this.frozen = false;
     this.freezeLevel = 0;
@@ -5588,16 +5608,17 @@ export class RaceSession implements GameContext {
    * the player put into the world removed: its weapons in flight (a Rookie missile survives), barriers, ground hazards, tethers
    * on the player and its smoke. Bodies of removed weapons / barriers are disposed (no Havok leak).
    */
-  private tutorialResetTargets(): void {
+  private tutorialResetTargets(dummies = true): void {
     const n = this.racers.length;
-    this.track.dummySpots.forEach((spot, i) => {
-      const d = this.cars[n + i];
-      if (!d) return;
-      this.tethers.releaseCar(n + i, "reset");
-      d.teleport(spot, 0);
-      d.restore();
-      this.hazards.clearOily(n + i);
-    });
+    if (dummies)
+      this.track.dummySpots.forEach((spot, i) => {
+        const d = this.cars[n + i];
+        if (!d) return;
+        this.tethers.releaseCar(n + i, "reset");
+        d.teleport(spot, 0);
+        d.restore();
+        this.hazards.clearOily(n + i);
+      });
     this.tethers.releaseCar(0, "reset");
     const player = this.racers[0]!;
     const keep: Weapon[] = [];
@@ -5681,6 +5702,27 @@ export class RaceSession implements GameContext {
         o.rookie.z = rookie.position.z;
         o.rookie.heading = rookie.heading;
         o.rookie.speedKmh = rookie.speedKmh;
+        o.rookieWrecked = rookie.wrecked;
+        o.rookieStuck = rookie.stuckHint;
+      },
+      fixStrayDummies: (dt) => {
+        const n = this.racers.length;
+        const spots = this.track.dummySpots;
+        const away = this.strayDummyS;
+        for (let i = 0; i < spots.length; i++) {
+          const d = this.cars[n + i];
+          if (!d) continue;
+          const sp = spots[i]!.position;
+          if (Math.hypot(d.position.x - sp.x, d.position.z - sp.z) > STRAY_DUMMY_M) away[i] = (away[i] ?? 0) + dt;
+          else away[i] = 0;
+          if ((away[i] ?? 0) >= STRAY_DUMMY_S) {
+            away[i] = 0;
+            this.tethers.releaseCar(n + i, "reset");
+            d.teleport(spots[i]!, 0);
+            d.restore();
+            this.hazards.clearOily(n + i);
+          }
+        }
       },
       giveItem: (id) => {
         this.grantItem(player, id); // a fresh mount: full charges, heat 0, shield hp / life full
@@ -5690,7 +5732,7 @@ export class RaceSession implements GameContext {
         const m = player.loadout[itemMeta(id).slot];
         return m && m.id === id ? m.charges : 0;
       },
-      resetTargets: () => this.tutorialResetTargets(),
+      resetTargets: (dummies) => this.tutorialResetTargets(dummies),
       restorePlayer: (minHealth) => {
         player.hp.clearWrap();
         player.setDamage(-1, 0); // part damage 0 (tyre punctures are wheel part damage)

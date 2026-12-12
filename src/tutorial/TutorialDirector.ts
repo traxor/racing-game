@@ -24,7 +24,8 @@ import {
 import type { ObjResult, ObjSample, RookieHitKind } from "./objectives";
 import { Trail, RookieDriver } from "./rookieDriver";
 import type { RookiePose } from "./rookieDriver";
-import { TUTORIAL_STEPS, TUTORIAL_TUNING, buttonOfItem, stepCheckpoint } from "./script";
+import { nextPlaygroundItem } from "./playground";
+import { PLAYGROUND_STEP_ID, TUTORIAL_STEPS, TUTORIAL_TUNING, buttonOfItem, stepCheckpoint } from "./script";
 import type { StepCheckpoint } from "./script";
 import type { TutorialStep, TutorialZoneId } from "./script";
 import type { TutorialControl, TutorialNotice, TutorialObjectiveView, TutorialPhase, TutorialView } from "./types";
@@ -61,6 +62,9 @@ export interface PlayerSample {
   /** v24: a shot of the Rookie is live: a missile / rocket / grapple bolt of it in flight, or its harpoon latched on the player. */
   rookieShotLive: boolean;
   rookie: RookiePose;
+  /** v24 round 3: the Rookie is wrecked, or flagged stuck (undrivable and still). */
+  rookieWrecked: boolean;
+  rookieStuck: boolean;
 }
 
 /** Index of the first step of `chapter` or later (0 for chapter 1; the length when there is none). */
@@ -88,6 +92,8 @@ export function newPlayerSample(): PlayerSample {
     lockLost: false,
     rookieShotLive: false,
     rookie: { x: 0, z: 0, heading: 0, speedKmh: 0 },
+    rookieWrecked: false,
+    rookieStuck: false,
   };
 }
 
@@ -127,8 +133,9 @@ export interface TutorialHost {
   /** Charges of `id` on the player's mount (0 = not mounted). The director reads a fall as "the item was used". */
   itemCharges(id: ItemId): number;
   /** A fresh attempt's world: parked dummies repaired and back on their spots; everything the player has put into the world
-   *  is removed (ground hazards, barrier, projectiles, chain weights, tethers of the player, smoke). */
-  resetTargets(): void;
+   *  is removed (ground hazards, barrier, projectiles, chain weights, tethers of the player, smoke). `dummies` false (a Reset
+   *  between steps, round 3): the dummies are left as they are. */
+  resetTargets(dummies?: boolean): void;
   /** A fresh attempt's player: oily tyres, punctures, chain wrap and tethers on the player cleared; part damage 0; health
    *  raised to at least `minHealth` (fraction of max; never lowered). */
   restorePlayer(minHealth: number): void;
@@ -139,6 +146,9 @@ export interface TutorialHost {
   /** Removes every live shot of the Rookie (missiles, rockets, grapple bolts) and releases its tethers (a Reset must not leave
    *  a missile chasing the player). */
   clearRookieShots(): void;
+  /** v24 round 3 (playground): once per tick; a parked dummy that stays more than 30 m from its spot for 10 s is put back
+   *  (repaired, on its spot). */
+  fixStrayDummies(dt: number): void;
 }
 
 const PLAYER = 0;
@@ -157,6 +167,12 @@ const UNUSED_FAIL_S = 15;
 /** v24: restarts that cost no failure when the car reaches the deadline zone without having used the item; the next one counts
  *  (a player who never presses cannot loop on one step for ever). */
 export const UNUSED_FREE_RESTARTS = 1;
+/** Playground mode: a wrecked / stuck Rookie is repaired and put back behind the player after this long (seconds); one this far
+ *  from the player (metres) for as long is put back too. */
+const PLAYGROUND_ROOKIE_FIX_S = 3;
+const PLAYGROUND_ROOKIE_FAR_M = 70;
+/** The playground checkpoint speed (km/h). */
+const PLAYGROUND_RESET_KMH = 40;
 /** v24: the step's item has been gone this long (sim seconds) and the player had it: it is handed over again. */
 export const REFILL_DELAY_S = 1;
 /** v24: more metres than this behind a retry step's start point (`zone - back`) restarts the attempt (no failure counted). */
@@ -250,6 +266,13 @@ export class TutorialDirector implements TutorialControl {
   private rookieMode: "hold" | "follow" | "park" = "hold";
   /** The Rookie holds its Front button (a harpoon it fired stays on while the objective runs). */
   private rookieHoldFront = false;
+  /** Playground mode (the playground step was passed, the tutorial is not over). */
+  private playground = false;
+  /** Index into the playground item sequence (the next box continues from it). */
+  private pgCounter = 0;
+  /** Seconds the Rookie has been wrecked / stuck / far away (playground upkeep). */
+  private rookieFixT = 0;
+  private readonly pgMounted = new Set<ItemId>();
   private readonly trail = new Trail();
   private readonly driver = new RookieDriver();
   private readonly tmpPt = { x: 0, z: 0 };
@@ -282,6 +305,7 @@ export class TutorialDirector implements TutorialControl {
       failures: 0,
       completed: this.completed,
       finished: false,
+      playground: false,
     };
     this.advance();
     this.booted = true;
@@ -293,6 +317,18 @@ export class TutorialDirector implements TutorialControl {
   /** The item box roll override: the current step's `give` (null = normal rolls). */
   get rollOverride(): ItemId | null {
     return this.phase === "finished" ? null : (this.steps[this.idx]?.give ?? null);
+  }
+  /**
+   * The item a box gives the player now (GameContext.itemRollOverride): the step's `give`, or in playground mode the next of the
+   * fixed sequence that is not already mounted (`mounted` = the ids on the player's three mounts). null = a normal roll.
+   */
+  rollItem(mounted: readonly (ItemId | null)[]): ItemId | null {
+    if (!this.playground || this.phase === "finished") return this.rollOverride;
+    this.pgMounted.clear();
+    for (const id of mounted) if (id) this.pgMounted.add(id);
+    const n = nextPlaygroundItem(this.pgMounted, this.pgCounter);
+    this.pgCounter = n.counter;
+    return n.item;
   }
   /** The world should be (or already is) frozen: the session eases the time scale to 0. */
   get wantsFreeze(): boolean {
@@ -377,6 +413,7 @@ export class TutorialDirector implements TutorialControl {
       }
     }
     this.driveRookie(p, dt);
+    if (this.playground) this.upkeepPlayground(p, dt);
     switch (this.phase) {
       case "waiting":
         this.stepWaiting(dt, p);
@@ -531,10 +568,31 @@ export class TutorialDirector implements TutorialControl {
     this.noticeAge = 0;
   }
 
+  /** Playground mode each tick: the Rookie is a moving target (repaired and put back after a wreck / stuck / being left far
+   *  behind), strayed dummies are put back. */
+  private upkeepPlayground(p: PlayerSample, dt: number): void {
+    if (this.phase === "retrying") return;
+    if (this.rookieMode !== "follow") this.setRookie("follow");
+    const far = Math.hypot(p.rookie.x - p.x, p.rookie.z - p.z) > PLAYGROUND_ROOKIE_FAR_M;
+    if (p.rookieWrecked || p.rookieStuck || far) this.rookieFixT += dt;
+    else this.rookieFixT = 0;
+    if (this.rookieFixT >= PLAYGROUND_ROOKIE_FIX_S) {
+      this.rookieFixT = 0;
+      this.host.rookieRestore();
+      this.setRookie("follow");
+    }
+    this.host.fixStrayDummies(dt);
+  }
+
   /** The next step becomes current (or the tutorial ends). */
   private advance(): void {
     if (this.booted) this.lastFinishS = this.sample.s;
+    const left = this.steps[this.idx];
     this.idx++;
+    if (this.booted && left?.id === PLAYGROUND_STEP_ID && this.idx < this.steps.length) {
+      this.playground = true;
+      this.rookieFixT = 0;
+    }
     this.started = false;
     this.armed = false;
     this.failures = 0;
@@ -685,6 +743,8 @@ export class TutorialDirector implements TutorialControl {
 
   /** Where Reset / a wreck takes the player now (null: nowhere, the session resets). `restart`: the step starts again from its zone. */
   private retreatTarget(step: TutorialStep): { to: StepCheckpoint; restart: boolean } | null {
+    // playground mode: the checkpoint is the playground zone (free, no card)
+    if (this.playground) return { to: { s: this.zone("playground"), kmh: PLAYGROUND_RESET_KMH }, restart: false };
     const cp = stepCheckpoint(step, (id) => this.zone(id), this.lastFinishS);
     if (this.started) return cp ? { to: cp, restart: true } : null;
     // between steps: the place the last step was finished; a car that is already past the current step's own checkpoint
@@ -718,7 +778,7 @@ export class TutorialDirector implements TutorialControl {
     }
     this.endAttemptState();
     if (t.restart) this.attempt++;
-    this.setNotice("retry", this.steps[this.idx]?.id ?? "");
+    if (!this.playground) this.setNotice("retry", this.steps[this.idx]?.id ?? "");
     this.retryTo = t.to;
     this.retryRestart = t.restart;
     this.phase = "retrying";
@@ -885,9 +945,11 @@ export class TutorialDirector implements TutorialControl {
       this.retryTeleported = true;
       const to = this.retryTo;
       this.host.clearRookieShots();
-      // a restarted step: what the player dropped / fired in the attempt is gone before the car is back on the road (the
-      // checkpoint is clear of every dummy, see unitChecksTutorialMap); a Reset between steps leaves the world as it is
-      if (this.retryRestart) this.host.resetTargets();
+      // what the player dropped / fired is gone before the car is back on the road (the checkpoint is clear of every dummy, see
+      // unitChecksTutorialMap): a barrier or mine dropped before the zone must not be in the way of the car that was just put back.
+      // A restarted step also repairs and re-places the dummies; a Reset between steps leaves them (the previous step's pair is
+      // wrecked or tied up and may stand across the road the car is put back on)
+      this.host.resetTargets(this.retryRestart);
       this.host.teleportPlayer(to.s, to.kmh);
       this.host.sample(this.sample); // the world as it is after the teleport (the Rookie is placed from it)
       if (!this.retryRestart) {
@@ -895,6 +957,10 @@ export class TutorialDirector implements TutorialControl {
         const keeps = step?.setup?.health !== undefined || step?.objective?.spec.type === "repaired";
         if (!keeps) this.host.restorePlayer(0.5);
       }
+      // v24 round 3: the current step's item is mounted fresh right here (once per teleport, a started step or not): a Reset must
+      // never leave an empty or part-used mount. A started step is handed it again by the card (beginAttempt); the 1 s refill
+      // then keeps it topped up (the hand-over counts as "had the item").
+      if (step?.give) this.handOver(step.give);
       if (this.rookieMode === "follow") this.setRookie("follow");
     }
     if (this.retryT >= TUTORIAL_TUNING.retryFadeS) {
@@ -1016,6 +1082,7 @@ export class TutorialDirector implements TutorialControl {
     v.failures = this.failures;
     v.attempt = this.attempt;
     v.finished = this.phase === "finished";
+    v.playground = this.playground && this.phase !== "finished";
     v.reminder =
       this.gated && this.objActive && this.phase === "active" && this.obj.usedS < 0 && this.obj.elapsed >= REMINDER_S;
     if (this.phase !== "frozen") {

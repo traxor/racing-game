@@ -12,10 +12,18 @@ import {
 } from "../tutorial/objectives";
 import type { ObjSample } from "../tutorial/objectives";
 import { Trail, RookieDriver } from "../tutorial/rookieDriver";
-import { TUTORIAL_STEPS, TUTORIAL_TUNING, TUTORIAL_ZONE_IDS, buttonOfItem } from "../tutorial/script";
+import { nextPlaygroundItem, PLAYGROUND_ORDER, playgroundCoversAll } from "../tutorial/playground";
+import { itemMeta } from "../weapons/loadout";
+import {
+  PLAYGROUND_STEP_ID,
+  TUTORIAL_STEPS,
+  TUTORIAL_TUNING,
+  TUTORIAL_ZONE_IDS,
+  buttonOfItem,
+} from "../tutorial/script";
 import type { GateSpec, ObjectiveRule, TutorialStep } from "../tutorial/script";
 import { checkScript } from "../tutorial/scriptCheck";
-import { TutorialDirector, newPlayerSample } from "../tutorial/TutorialDirector";
+import { REFILL_DELAY_S, TutorialDirector, newPlayerSample } from "../tutorial/TutorialDirector";
 import type { PlayerSample, TutorialHost } from "../tutorial/TutorialDirector";
 import { checkZones, lapDistance, zoneReached } from "../tutorial/zones";
 import { ITEM_IDS, NEUTRAL_INPUT } from "../types";
@@ -387,6 +395,7 @@ function fakeWorld(steps?: readonly TutorialStep[]): Fake {
     },
     rookieRestore: () => log.push("rookieRestore"),
     rookiePark: () => log.push("rookiePark"),
+    fixStrayDummies: (dt) => log.push(`stray:${dt > 0}`),
     rookieFire: (id) => log.push(`rookieFire:${id}`),
   };
   const zones = new Map(TUTORIAL_ZONE_IDS.map((id, i) => [id, 100 + i * 50] as const));
@@ -958,7 +967,7 @@ function v24Attempts(r: UnitRecorder): void {
   r.eq(
     "v24 attempt: the next attempt hands over a fresh item (full charges)",
     [count(w, "give:missile"), w.charges.get("missile"), w.dir.currentPhase],
-    [3, FULL_CHARGES, "frozen"],
+    [4, FULL_CHARGES, "frozen"],
   );
 
   // arriving at the `by` zone without using the item: a restart that does not count
@@ -1018,7 +1027,7 @@ function v24Attempts(r: UnitRecorder): void {
     w.log.includes(`tp:${zoneD("seekerAim") - 60}@60`),
   );
   toCard(w, "seekerAim");
-  r.eq("v24 reset: the item is fresh again", count(w, "give:missile"), 2);
+  r.eq("v24 reset: the item is fresh again (at the teleport and at the card)", count(w, "give:missile"), 3);
   const fade = fakeWorld([seekerStep]);
   toCard(fade, "seekerAim");
   dismiss(fade, inp({ drift: true }));
@@ -1058,7 +1067,7 @@ function v24Attempts(r: UnitRecorder): void {
   r.eq(
     "v24 reset: ...and the step starts again from its zone: the card again, no failure, a fresh item",
     [w.dir.currentPhase, w.dir.view.failures, w.dir.view.attempt, count(w, "give:oil"), count(w, "restore:0.5")],
-    ["frozen", 0, 2, 2, 2],
+    ["frozen", 0, 2, 3, 2],
   );
   dismiss(w, inp({ useSecondary: true }));
   w.dir.onPlayerRespawn();
@@ -1661,6 +1670,254 @@ function v24Rookie(r: UnitRecorder): void {
   r.eq("v24 rookie shot: ...and fires after 0.5 s", count(w, "rookieFire:missile"), 1);
 }
 
+/** v24 round 3: after a Reset / wreck teleport the current step's item is mounted fresh, in every moment of the step. */
+function v24ResetRefill(r: UnitRecorder): void {
+  const fade = TUTORIAL_TUNING.retryFadeS + DT * 2;
+  const gives = (w: Fake, id: string): number => count(w, `give:${id}`);
+  const fresh = (w: Fake, id: ItemId): boolean => w.charges.get(id) === FULL_CHARGES;
+  const ids = ["missile", "darts"] as const;
+  const steps = [seekerStep, dartsStep];
+  // each moment: [label, what the player did to the item before pressing Reset]
+  type Moment = { label: string; zone: number | null; prep: (w: Fake, id: ItemId) => void };
+  const moments: Moment[] = [
+    { label: "between steps, item not picked up", zone: null, prep: (w, id) => w.charges.delete(id) },
+    { label: "between steps, box item fired", zone: null, prep: (w, id) => w.charges.set(id, 1) },
+    { label: "between steps, item fully spent", zone: null, prep: (w, id) => w.charges.set(id, 0) },
+  ];
+  for (let k = 0; k < ids.length; k++) {
+    const id = ids[k]!;
+    for (const m of moments) {
+      const w = fakeWorld(steps.slice(k));
+      if (k === 1) {
+        // darts is second: finish the seeker first (its objective done)
+        const w0 = fakeWorld(steps);
+        toCard(w0, "seekerAim");
+        dismiss(w0, inp({ useItem: true }));
+        w0.dir.onDamage(5, 0, "missile", 20, 0);
+        run(w0, DT * 2);
+        w0.p.s = zoneD("seekerAim") + 40;
+        run(w0, DT);
+        m.prep(w0, id);
+        const n0 = gives(w0, id);
+        r.eq(`reset refill: darts, ${m.label}: the director takes the reset`, w0.dir.onPlayerReset(), true);
+        run(w0, fade);
+        r.ok(
+          `reset refill: darts, ${m.label}: mounted fresh after the fade`,
+          fresh(w0, id),
+          String(w0.charges.get(id)),
+        );
+        r.eq(`reset refill: darts, ${m.label}: handed over once per teleport`, gives(w0, id) - n0, 1);
+        continue;
+      }
+      w.p.s = zoneD("seekerAim") - 200;
+      run(w, DT);
+      m.prep(w, id);
+      const n = gives(w, id);
+      r.eq(
+        `reset refill: ${id}, ${m.label}: the director's checkpoint needs a finished step (session resets)`,
+        w.dir.onPlayerReset(),
+        false,
+      );
+      r.eq(`reset refill: ${id}, ${m.label}: ...and hands over nothing itself`, gives(w, id) - n, 0);
+    }
+  }
+
+  // a started step: Reset at every moment of the card and the objective
+  const started = (): Fake => {
+    const w = fakeWorld([seekerStep, dartsStep]);
+    toCard(w, "seekerAim");
+    return w;
+  };
+  // (c) the card's ease-out: the zone was reached, the world is slowing down, the item is already fired
+  let w = fakeWorld([seekerStep, dartsStep]);
+  w.p.s = zoneD("seekerAim") + 1;
+  w.dir.step(DT, inp());
+  r.eq("reset refill: (c) the ease-out phase is reached", w.dir.currentPhase, "easingOut");
+  w.charges.set("missile", 0);
+  w.dir.onPlayerReset();
+  r.eq("reset refill: (c) a Reset during the ease-out fades and teleports", w.dir.currentPhase, "retrying");
+  run(w, fade);
+  r.ok("reset refill: (c) ...the item is mounted fresh", fresh(w, "missile"), String(w.charges.get("missile")));
+  r.eq("reset refill: (c) ...no card is up during the fade", w.dir.view.accepting, false);
+  // (d) right after the card (the press on the card fired the single charge)
+  w = started();
+  dismiss(w, inp({ useItem: true }));
+  w.charges.set("missile", 0);
+  r.eq("reset refill: (d) right after the card: the director takes the reset", w.dir.onPlayerReset(), true);
+  const nd = gives(w, "missile");
+  run(w, TUTORIAL_TUNING.retryFadeS / 2 + DT * 2);
+  r.ok("reset refill: (d) ...fresh at the teleport, before the fade ends", fresh(w, "missile"));
+  r.eq("reset refill: (d) ...handed over once per teleport", gives(w, "missile") - nd, 1);
+  run(w, fade);
+  r.eq("reset refill: (d) ...the step starts again from its zone (card again)", w.dir.currentPhase, "waiting");
+  toCard(w, "seekerAim");
+  r.eq("reset refill: (d) ...and the card comes up again", w.dir.currentPhase, "frozen");
+  // (e) part used: darts with 1 of 3 charges
+  w = fakeWorld([dartsStep]);
+  w.p.s = zoneD("dartsAim") - 80;
+  toCard(w, "dartsAim");
+  run(w, 0.6);
+  w.dir.confirm();
+  run(w, DT * 3);
+  w.charges.set("darts", 1);
+  w.dir.onPlayerReset();
+  run(w, fade);
+  r.ok("reset refill: (e) part used: fresh with full charges", fresh(w, "darts"), String(w.charges.get("darts")));
+  // (f) fully spent, the mount is empty
+  w.charges.delete("darts");
+  w.p.s = zoneD("dartsAim") - 10;
+  run(w, DT);
+  w.dir.onPlayerReset();
+  run(w, fade);
+  r.ok("reset refill: (f) fully spent: fresh again", fresh(w, "darts"), String(w.charges.get("darts")));
+  // (g) twice in a row: the second press during the fade is swallowed, one after it is another teleport and another hand-over
+  w = started();
+  dismiss(w, inp({ useItem: true }));
+  w.charges.set("missile", 0);
+  w.dir.onPlayerReset();
+  const ng = gives(w, "missile");
+  r.eq("reset refill: (g) a second press during the fade is swallowed", w.dir.onPlayerReset(), true);
+  run(w, fade);
+  r.eq("reset refill: (g) ...one teleport, one hand-over", gives(w, "missile") - ng, 1);
+  w.charges.set("missile", 0);
+  w.dir.onPlayerReset();
+  run(w, fade);
+  r.ok("reset refill: (g) a press after the fade: fresh again", fresh(w, "missile"));
+  r.eq("reset refill: (g) ...a second hand-over", gives(w, "missile") - ng, 2);
+  // the 1 s refill works after a Reset even though the item is spent before the zone
+  w.charges.set("missile", 0);
+  run(w, REFILL_DELAY_S + 0.1);
+  r.ok("reset refill: the 1 s refill tops up after a Reset (before the zone)", fresh(w, "missile"));
+  // a wreck respawn takes the same path
+  w = started();
+  dismiss(w, inp({ useItem: true }));
+  w.charges.delete("missile");
+  w.dir.onPlayerRespawn();
+  run(w, fade);
+  r.ok("reset refill: a wreck respawn mounts the item fresh too", fresh(w, "missile"));
+  // a Reset leaves the dummies alone between steps and repairs them on a restart
+  w = fakeWorld([seekerStep, dartsStep]);
+  toCard(w, "seekerAim");
+  dismiss(w, inp({ useItem: true }));
+  w.dir.onDamage(5, 0, "missile", 20, 0);
+  run(w, DT * 2);
+  w.p.s = zoneD("seekerAim") + 40;
+  w.log.length = 0;
+  w.dir.onPlayerReset();
+  run(w, fade);
+  r.ok("reset refill: a Reset between steps hands the next step's item over", gives(w, "darts") === 1, w.log.join());
+}
+
+/** v24 round 3: playground mode. */
+function v24Playground(r: UnitRecorder): void {
+  r.ok("playground: the sequence covers every item once", playgroundCoversAll());
+  const slots = PLAYGROUND_ORDER.map((id) => itemMeta(id).slot);
+  r.ok(
+    "playground: the first six alternate roof, rear, front twice (the mounts fill with different things)",
+    slots.slice(0, 6).join() === "roof,rear,front,roof,rear,front",
+    slots.slice(0, 6).join(),
+  );
+  // a box never gives an item already mounted; consecutive boxes differ; the counter cycles
+  const mounted = new Set<ItemId>();
+  let counter = 0;
+  const seen: ItemId[] = [];
+  for (let i = 0; i < 40; i++) {
+    const n = nextPlaygroundItem(mounted, counter);
+    counter = n.counter;
+    if (mounted.has(n.item) || n.item === seen[seen.length - 1]) r.ok("playground: no repeat", false, n.item);
+    seen.push(n.item);
+    mounted.delete([...mounted].find((m) => itemMeta(m).slot === itemMeta(n.item).slot) as ItemId); // the slot's item is replaced
+    mounted.add(n.item);
+  }
+  r.eq("playground: 40 boxes give all 16 items", new Set(seen).size, 16);
+  r.eq(
+    "playground: a box skips an item that is mounted",
+    nextPlaygroundItem(new Set<ItemId>(["missile"]), 0).item,
+    "oil",
+  );
+
+  // the director
+  const steps: TutorialStep[] = [
+    { id: PLAYGROUND_STEP_ID, chapter: 6, kind: "freeze", at: "playground", gate: CONF, setup: { rookie: "follow" } },
+    { id: "finish", chapter: 6, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
+  ];
+  const w = fakeWorld(steps);
+  const v = w.dir.view;
+  r.eq("playground: not before the step is passed", [v.playground, w.dir.rollItem([null, null, null])], [false, null]);
+  toCard(w, "playground");
+  r.eq("playground: the card comes up", w.dir.currentPhase, "frozen");
+  dismiss(w, inp());
+  w.dir.confirm();
+  run(w, 0.6);
+  w.dir.confirm();
+  run(w, DT * 4);
+  r.eq(
+    "playground: after the card: playground mode, the finish step runs",
+    [v.playground, v.step?.id],
+    [true, "finish"],
+  );
+  r.eq("playground: no objective progress counter text for finish", v.objective !== null, true);
+  const a = w.dir.rollItem([null, null, null]);
+  const b = w.dir.rollItem([a, null, null]);
+  const c = w.dir.rollItem([a, b, null]);
+  r.eq("playground: boxes give the sequence", [a, b, c], ["missile", "oil", "grapple"]);
+  r.eq("playground: a mounted item is skipped", w.dir.rollItem(["darts", "smoke", "ramplate"]), "tailgunner");
+  // Reset: the playground zone, free, no notice, no card, no hand-over
+  w.log.length = 0;
+  w.p.s = zoneD("playground") + 120;
+  r.eq("playground: the director takes the reset", w.dir.onPlayerReset(), true);
+  r.eq("playground: ...no notice", v.notice, null);
+  run(w, TUTORIAL_TUNING.retryFadeS + DT * 2);
+  r.ok(
+    "playground: ...to the playground zone at 40 km/h",
+    w.log.includes(`tp:${zoneD("playground")}@40`),
+    w.log.join(),
+  );
+  r.ok("playground: ...nothing handed over", !w.log.some((l) => l.startsWith("give:")));
+  r.eq(
+    "playground: ...back to running, no card, no failure",
+    [v.phase === "frozen", v.failures, v.notice],
+    [false, 0, null],
+  );
+  // a wreck respawn takes the same path and costs nothing
+  w.dir.onPlayerRespawn();
+  r.eq("playground: a wreck is free too", [v.notice, v.failures], [null, 0]);
+  run(w, TUTORIAL_TUNING.retryFadeS + DT * 2);
+  // the Rookie: wrecked for 3 s is repaired and put back; strayed dummies are watched every tick
+  w.log.length = 0;
+  w.p.rookieWrecked = true;
+  run(w, 2.9);
+  r.ok("playground: a Rookie wrecked for under 3 s is left", !w.log.includes("rookieRestore"));
+  run(w, 0.3);
+  r.ok(
+    "playground: ...after 3 s it is repaired and re-placed",
+    w.log.includes("rookieRestore") && w.log.some((l) => l.startsWith("rookieTp")),
+    w.log.join(),
+  );
+  w.p.rookieWrecked = false;
+  w.log.length = 0;
+  run(w, 0.1);
+  r.ok(
+    "playground: the strayed-dummy watch runs every tick",
+    w.log.some((l) => l.startsWith("stray:")),
+  );
+  // the line ends the tutorial
+  w.p.finished = true;
+  run(w, DT * 3);
+  r.eq("playground: crossing the line finishes the tutorial", [v.finished, v.playground], [true, false]);
+  // skipping the step also enters the mode
+  const w2 = fakeWorld(steps);
+  w2.dir.skipStep();
+  r.eq("playground: skipping the playground step enters the mode", w2.dir.view.playground, true);
+  // not in the old step list's other steps
+  r.eq(
+    "playground: the script's playground step sits between scoreboard and finish",
+    TUTORIAL_STEPS.map((s) => s.id).slice(-3),
+    ["scoreboard", PLAYGROUND_STEP_ID, "finish"],
+  );
+  r.eq("playground: the zone is the last one", TUTORIAL_ZONE_IDS[TUTORIAL_ZONE_IDS.length - 1], "playground");
+}
+
 export function tutorialSuites(): UnitSuite[] {
   return [
     { name: "unit: tutorial gate reducer", run: gates },
@@ -1678,5 +1935,7 @@ export function tutorialSuites(): UnitSuite[] {
     { name: "unit: tutorial v24 refill", run: v24Refill },
     { name: "unit: tutorial v24 reset and checkpoints", run: v24Reset },
     { name: "unit: tutorial v24 rookie shots", run: v24Rookie },
+    { name: "unit: tutorial reset refill", run: v24ResetRefill },
+    { name: "unit: tutorial playground", run: v24Playground },
   ];
 }

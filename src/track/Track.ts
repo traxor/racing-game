@@ -183,9 +183,23 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   const hit = newHit();
   const distanceToRoad = (x: number, z: number): number => splineDistanceToRoad(spline, hits, hit, x, z);
   const roadArc = (x: number, z: number): number => splineRoadArc(spline, hits, hit, x, z);
+  const areas = map.boundary.areas;
+  // BoundarySpec.areas: an open rectangle is as good as road for the wall (distance to its edge, 0 inside)
+  const boundaryDistance =
+    areas && areas.length > 0
+      ? (x: number, z: number): number => {
+          let d = distanceToRoad(x, z);
+          for (const r of areas) {
+            const dx = Math.max(r.minX - x, 0, x - r.maxX);
+            const dz = Math.max(r.minZ - z, 0, z - r.maxZ);
+            d = Math.min(d, Math.hypot(dx, dz));
+          }
+          return d;
+        }
+      : distanceToRoad;
   const boundarySrc: BoundarySource = {
     size: map.terrain.size,
-    distanceToRoad,
+    distanceToRoad: boundaryDistance,
     ranges: map.boundary.ranges,
     roadArc,
     length: spline.length,

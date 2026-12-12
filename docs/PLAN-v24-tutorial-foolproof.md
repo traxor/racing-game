@@ -189,3 +189,32 @@ entry one sentence on attempts, the item lock and Continue.
   the cut as a crash (HP 100 -> 90 at 123 km/h). `Car.capSpeed` scales both and ignores the next impacts. Teleports already set
   `skipImpact`. Scenarios: every tutorial scenario asserts no crash event within 1 s of a dismissed card, a retry teleport or a
   refill; `tutorial:continueNoDamage` arrives at the aim cards at 105-130 km/h.
+
+## As built, round 3 (a Reset must bring the item back; a playground at the end)
+
+### Part 1: the item after a Reset
+- **Gaps found** by the new scenario `tutorial:resetRefill` (a student that presses Reset at every moment of every `give` step and checks the
+  mount 1.5 s later), run against the code before the fix: 69 of 87 checks failed. By moment: (a) between steps, item not yet picked up: 19 of 21
+  steps (every step whose item was not already mounted by the one before); (b) before the zone after firing the box item: the item was never there
+  to fire (15 skipped), seeker and harpoon failed; (d) right after the card: seeker, hornet, gatling (76/80 rounds), oil, spikes, mine, barrier,
+  flares (1/2), smoke, boost (the card's press had used it); (e) part used: darts, gatling, chain shot (x2), smoke; (f) fully spent: seeker, darts,
+  hornet, gatling, chain shot (x2), ram plate, oil, spikes, mine, barrier, smoke, rear guard; (g) twice in a row: as (a). Cause: the item came only
+  from the card (the car reaching the zone again), so for the 3-4 s of driving back a Reset left an empty or part-used mount.
+- **Fix:** at the teleport of every "retrying" fade (a started step, a step between steps, a wreck respawn) the director hands over the current
+  step's item fresh (`handOver`, once per teleport), which also counts as "had the item" for the 1 s refill. The card still hands over again and the
+  step still starts again with its card. The teleport now also clears what the player dropped or fired (`resetTargets(dummies)`; the dummies are
+  repaired and re-placed only on a restarted step: after a Reset between steps the previous step's tied pair may stand across the road).
+- The ease-out moment (c) cannot be reached headless (the freeze is immediate): covered by `unit: tutorial reset refill` with the fake host, with
+  all the other moments.
+
+### Part 2: the playground
+- Zone `playground` (last), step `playground` (chapter 6, `newItems`, confirm card, Rookie follows) between `scoreboard` and `finish`; `finish` is
+  `newItems` too, so the short run ends at the line as well.
+- **Playground mode** (`TutorialView.playground`) starts when the playground step ends (card or "Skip this step"). `TutorialDirector.rollItem`:
+  the sequence `tutorial/playground.ts` (all 16 items, roof / rear / front alternating; never an item that is mounted). No cards, no retries, no
+  refill. The Rookie is a target: repaired and put back behind the player after 3 s wrecked / stuck / more than 70 m away. Dummies strayed more than
+  30 m from their spot for 10 s are put back (`host.fixStrayDummies`). Reset / wreck: the playground zone at 40 km/h, free, no notice, no card.
+- HUD: no stuck hint, WRONG WAY or missed-gate warning in the mode. Strip: "Playground: cross the finish line when you are done". Pause menu: no
+  "Skip this step" / "Skip tutorial", a "Finish tutorial" (`App.finishTutorial`: the normal `tutorialDone` screen). The first frame of the mode sets
+  `tutorialDone` and `tutorialSeenVersion`.
+- Checks: `unit: tutorial playground`, `tutorial:playground` (figure of 8, 8 items mounted, 5 fired, hits, Reset, no card / notice, Rookie <= 80 m).

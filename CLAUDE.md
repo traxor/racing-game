@@ -271,7 +271,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   freeze, and the press carries into the first tick. Objectives can retry, then pass anyway. `session.itemRollOverride` and
   `grantItem` hand out the scripted items. The DOM `ui/hud/TutorialOverlay.ts` (text from `tutorial/tutorialText.ts`, glyphs
   from `ui/hud/promptGlyph.ts`, shared with `ButtonPrompt`) spotlights the touch control (`TouchControls.spotlight`) or the HUD
-  part (`Hud.screenRect`). `Hud.setTutorial` hides position, laps, timer, GO and checkpoint splits. The run ends on the
+  part (`Hud.screenRect`). `Hud.setTutorial` hides position, laps, timer, GO and checkpoint splits. v24 round 3: a Reset / respawn teleport mounts the step's item fresh, and after the last step a **playground** (paved area before the finish, boxes
+  give all 16 items in turn, parked cars, the Rookie as a target; `TutorialView.playground`, `tutorial/playground.ts`). The run ends on the
   `tutorialDone` screen; `UserSettings.tutorialDone`. `npm run sim` checks it (`unit: tutorial ...`, `tutorial:` scenarios).
   **Fool-proofing (v24, `docs/PLAN-v24-tutorial-foolproof.md`):** every step runs in attempts (`TutorialDirector.beginAttempt`: a fresh
   full-charge item, dummies and Rookie reset via `TutorialHost.resetTargets` / `restorePlayer`). The step's item is never locked: it

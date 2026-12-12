@@ -10,7 +10,7 @@ import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { autopilotInput } from "../race/Autopilot";
 import { RaceSession } from "../race/RaceSession";
 import { TUTORIAL_STEPS, TUTORIAL_TUNING, buttonOfItem, tutorialStepsFor } from "../tutorial/script";
-import type { TutorialRun } from "../tutorial/script";
+import type { TutorialRun, TutorialStep } from "../tutorial/script";
 import type { GateSpec } from "../tutorial/script";
 import type { InputState, ItemId } from "../types";
 import { NEUTRAL_INPUT } from "../types";
@@ -48,6 +48,9 @@ export const TUTORIAL_SCENARIO_NAMES = [
   "tutorial:neverPresses",
   // v24 round 2: no item lock, auto-refill, a checkpoint before every step
   "tutorial:continueNoDamage",
+  // v24 round 3: the item is back after every Reset / respawn teleport; the playground at the end
+  "tutorial:resetRefill",
+  "tutorial:playground",
 ];
 
 const DT = TUNING.sim.fixedDt;
@@ -55,6 +58,10 @@ const DT = TUNING.sim.fixedDt;
 const LIMIT_S = 800;
 /** A student who never presses waits out ~40 s at each of the ~20 item steps (3 attempts each): the whole run is about 1100 s. */
 const NEVER_PRESSES_LIMIT_S = 1600;
+/** The resetRefill student resets ~6 times at each of ~20 item steps. */
+const RESET_REFILL_LIMIT_S = 1800;
+/** The playground student drives the area this long (seconds of sim time). */
+const PLAYGROUND_RUN_S = 60;
 
 /** How the scripted student misbehaves (v24). */
 type Mode =
@@ -67,7 +74,11 @@ type Mode =
   | "wreck"
   | "neverPress"
   /** Arrives at the aim cards at 120+ km/h (the Continue must not cost health). */
-  | "fast";
+  | "fast"
+  /** v24 round 3: presses Reset at every moment of every `give` step (see `rrMoments`) and checks the item 1.5 s later. */
+  | "resetRefill"
+  /** v24 round 3: in playground mode drives a figure of 8 over the area for 60 s picking up boxes and firing at the dummies. */
+  | "playground";
 
 interface Options {
   mode?: Mode;
@@ -114,6 +125,21 @@ interface RunLog {
   refilled: string[];
   /** The aim cards left by Continue at speed: speed before / 2 ticks after, health before / 1 s after. */
   caps: { id: string; before: number; after: number; hp0: number; hp1: number }[];
+  /** resetRefill: every check "step/moment" with its result (ok = the item was mounted with full charges 1.5 s after the Reset). */
+  refillChecks: { key: string; ok: boolean; what: string }[];
+  /** resetRefill: moments that could not be exercised ("step/moment: why"). */
+  refillSkips: string[];
+  /** playground: what the student saw in playground mode. */
+  pg: {
+    ticks: number;
+    mounted: Set<string>;
+    picks: string[];
+    fired: Set<string>;
+    hits: number;
+    resetCheck: string;
+    violations: string[];
+    rookieMaxM: number;
+  };
 }
 
 function press(gate: GateSpec): Partial<InputState> {
@@ -204,13 +230,34 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
       resetChecks: 0,
       refilled: [],
       caps: [],
+      refillChecks: [],
+      refillSkips: [],
+      pg: {
+        ticks: 0,
+        mounted: new Set(),
+        picks: [],
+        fired: new Set(),
+        hits: 0,
+        resetCheck: "not run",
+        violations: [],
+        rookieMaxM: 0,
+      },
     };
     // crash damage the player takes (any cause that is a crash event), by tick
     const crashTicks: number[] = [];
     session.onDamageEvent = (target, e) => {
+      if (target >= 2 && e.source === 0 && e.lost > 0 && view.playground) log.pg.hits++;
       if (target === 0 && e.kind === "crash" && e.lost > 0) {
         crashTicks.push(session.currentTick);
-        log.events.push(`crash:${view.step?.id ?? "-"}/${view.phase}@${session.currentTick}:${e.lost.toFixed(0)}hp`);
+        log.events.push(
+          `crash:${view.step?.id ?? "-"}/${view.phase}@${session.currentTick}:${e.lost.toFixed(1)}hp src${e.source} v${car.speedKmh.toFixed(0)} s${lapDistance(track.nearest(car.position).progress, track.length).toFixed(0)} near${track.dummySpots
+            .map(
+              (sp, di) =>
+                `${di}:${Math.hypot(sp.position.x - car.position.x, sp.position.z - car.position.z).toFixed(1)}/${lapDistance(track.nearest(sp.position).progress, track.length).toFixed(0)}/${track.nearest(sp.position).lateral.toFixed(1)}`,
+            )
+            .filter((x) => Number(x.split(":")[1]!.split("/")[0]) < 12)
+            .join(",")} lat${track.nearest(car.position).lateral.toFixed(1)}`,
+        );
       }
     };
     /** Windows (ticks) in which a crash of the player is a bug of the tutorial: after a card, a retry teleport, a refill. */
@@ -269,6 +316,43 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     let gateHeldForever: Partial<InputState> | null = null; // hold gates: kept down while the objective runs
     let confirmed = false;
     let lastStep = "";
+    let lastStepIdBefore = "";
+    const pgPrev: Record<"roof" | "front" | "rear", { id: string; charges: number } | null> = {
+      roof: null,
+      front: null,
+      rear: null,
+    };
+    let pgAimedAt = -100;
+    let pgResetAt = 0;
+    // ---- resetRefill: the moments still to try on the current step, the running sub-sequence, the checks due
+    let rrQueue: string[] = [];
+    let rrBusyUntil = 0;
+    let rrSub: { kind: "b" | "g"; t0: number; stage: number } | null = null;
+    const rrDue: { at: number; key: string }[] = [];
+    const rrMoments = (st: TutorialStep): string[] => {
+      if (!st.give || st.at === null) return [];
+      const btn = buttonOfItem(st.give) !== null;
+      const q = ["a"];
+      if (btn) q.push("b");
+      q.push("g");
+      if (st.objective) {
+        q.push("d"); // (a card with no objective ends its step on the very tick: the next step is the one that is reset)
+        if (btn && itemMeta(st.give).charges > 1) q.push("e");
+        q.push("f");
+      }
+      return q;
+    };
+    /** The mount holds the step's item fresh: full charges, heat 0, shield hp full and life (nearly) full. */
+    const freshProblem = (id: ItemId): string | null => {
+      const meta = itemMeta(id);
+      const m = car.loadout[meta.slot];
+      if (!m || m.id !== id) return "item not mounted";
+      if (m.charges !== meta.charges) return `charges ${m.charges}/${meta.charges}`;
+      if (m.heat !== 0) return `heat ${m.heat.toFixed(2)}`;
+      if (meta.shield && (m.hp < meta.shield.hp - 0.01 || m.ttl < meta.shield.ttl - 2))
+        return `shield ${m.hp.toFixed(0)} hp ${m.ttl.toFixed(1)} s`;
+      return null;
+    };
 
     for (let i = 0; i < ((opt.limitS ?? LIMIT_S) / DT) * 1.5 && !view.finished; i++) {
       const step = view.step;
@@ -279,6 +363,12 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         acceptedFor = 0;
         activeTicks = 0;
         lastAttempt = 0;
+        if (mode === "resetRefill") {
+          for (const m of rrQueue) log.refillSkips.push(`${lastStepIdBefore}/${m}: step ended first`);
+          rrQueue = rrMoments(step);
+          rrSub = null;
+        }
+        lastStepIdBefore = step.id;
       }
       if (step) {
         log.attempts[step.id] = Math.max(log.attempts[step.id] ?? 0, view.attempt);
@@ -309,7 +399,9 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
           pendingCaps.push({ c, tick: t });
         }
       }
-      if (prevPhase !== "retrying" && view.phase === "retrying") {
+      // (resetRefill: a Reset between steps can put the car in front of the previous step's pair of dummies, which then
+      // stands across the road: no retry window there, the card and refill windows still apply)
+      if (mode !== "resetRefill" && prevPhase !== "retrying" && view.phase === "retrying") {
         const t = session.currentTick;
         windows.push({ from: t, to: t + Math.round((TUTORIAL_TUNING.retryFadeS + 1) / DT), what: `retry ${step?.id}` });
       }
@@ -327,6 +419,18 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
       for (const pc of pendingCaps) {
         if (pc.c.after < 0 && session.currentTick >= pc.tick + 2) pc.c.after = car.speedKmh;
         if (pc.c.hp1 < 0 && session.currentTick >= pc.tick + Math.round(1 / DT)) pc.c.hp1 = car.health;
+      }
+      for (let k = rrDue.length - 1; k >= 0; k--) {
+        const dd = rrDue[k]!;
+        if (session.currentTick < dd.at) continue;
+        rrDue.splice(k, 1);
+        const give = view.step?.give;
+        if (!give) {
+          log.refillSkips.push(`${dd.key}: the current step has no item`);
+          continue;
+        }
+        const problem = freshProblem(give);
+        log.refillChecks.push({ key: `${dd.key}->${view.step!.id}`, ok: problem === null, what: problem ?? "ok" });
       }
       for (let k = pendingResets.length - 1; k >= 0; k--) {
         const pr = pendingResets[k]!;
@@ -392,13 +496,15 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         if (active && step?.id === "repair") target = 45;
         if (active && step?.id === "ramPlate") target = 100; // the plate only hurts at speed
         if (mode === "fast" && step?.aim && !active) target = 130; // arrive at the aim card fast
+        if (mode === "resetRefill" && view.phase === "waiting" && "abg".includes(rrQueue[0] ?? "-")) target = 40;
         const ap = autopilotInput(car, track, target);
         input = { ...ap };
         if (opt.noBrake && step?.id === "brake") {
           input.throttle = 1;
           input.brake = 0;
         }
-        const play = active && !lazyNow && !noPlay;
+        // resetRefill: the step's own play (aim shots) waits until every Reset moment of the step was tried
+        const play = active && !lazyNow && !noPlay && !(mode === "resetRefill" && rrQueue.length > 0);
         const pulse = session.currentTick % 20 < 3;
         // v24: the item buttons are locked until the card is dismissed; aim steps are then aimed and fired by the student
         if (play && step?.aim && (mode !== "continueOnly" || activeTicks > 60)) {
@@ -540,6 +646,95 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
           )
             press("resetAfter", resetPost);
         }
+        if (mode === "resetRefill" && step?.give && step.at !== null && rrQueue.length > 0) {
+          const tick = session.currentTick;
+          const key = (m: string): string => `${step.id}/${m}`;
+          const skip = (why: string): void => {
+            log.refillSkips.push(`${key(rrQueue[0]!)}: ${why}`);
+            rrQueue.shift();
+            rrSub = null;
+          };
+          const meta = itemMeta(step.give);
+          const fireOn = (inp: Partial<InputState>): void => {
+            const b = buttonOfItem(step.give!);
+            if (b === "primary") inp.useItem = true;
+            else if (b === "secondary") inp.useSecondary = true;
+            else if (b === "front") inp.useFront = true;
+          };
+          // a Reset press: the student lets go of every item button (a held Boost would burn the fresh fuel)
+          const pressReset = (): void => {
+            input.reset = true;
+            input.useItem = false;
+            input.useSecondary = false;
+            input.useFront = false;
+            gateHeldForever = null;
+            holdLeft = 0;
+          };
+          const dist = zoneOf(step.at) - sNow();
+          const waiting = view.phase === "waiting";
+          if (rrSub?.kind === "g") {
+            if (rrSub.stage === 1 && view.phase === "retrying") rrSub.stage = 2;
+            else if (rrSub.stage === 2 && waiting) {
+              pressReset(); // the second Reset right after the first one's fade
+              rrDue.push({ at: tick + 90, key: key("g") });
+              rrBusyUntil = tick + 95;
+              rrQueue.shift();
+              rrSub = null;
+            }
+          } else if (rrSub?.kind === "b") {
+            const dt0 = tick - rrSub.t0;
+            if (dt0 < 3) fireOn(input);
+            else if (dt0 === 5) {
+              const m = car.loadout[meta.slot];
+              if (!m || m.charges < meta.charges) {
+                pressReset(); // after firing the item (before the zone)
+                rrDue.push({ at: tick + 90, key: key("b") });
+                rrBusyUntil = tick + 95;
+                rrQueue.shift();
+                rrSub = null;
+              } else skip("the fire press used nothing");
+            }
+          } else if (tick >= rrBusyUntil && view.phase !== "retrying") {
+            const head = rrQueue[0]!;
+            const pre = head === "a" || head === "b" || head === "g";
+            if (pre && (!waiting || dist < 8)) skip("the zone came first");
+            else if (head === "a") {
+              pressReset();
+              rrDue.push({ at: tick + 90, key: key("a") });
+              rrBusyUntil = tick + 95;
+              rrQueue.shift();
+            } else if (head === "b") {
+              if (charges(step.give) !== meta.charges) skip("item not mounted fresh before the zone");
+              else if (buttonOfItem(step.give) === "front") {
+                // a real Front shot would tow the car into the parked dummies / posts: the shot is only simulated (a charge spent)
+                car.loadout[meta.slot]!.charges = Math.max(0, meta.charges - 1);
+                if (car.loadout[meta.slot]!.charges === 0) car.loadout[meta.slot] = null;
+                pressReset();
+                rrDue.push({ at: tick + 90, key: key("b") });
+                rrBusyUntil = tick + 95;
+                rrQueue.shift();
+              } else rrSub = { kind: "b", t0: tick, stage: 0 };
+            } else if (head === "g") {
+              pressReset();
+              rrSub = { kind: "g", t0: tick, stage: 1 };
+            } else if (head === "d") {
+              if (prevCardEnded) {
+                pressReset(); // the first tick after the card
+                rrDue.push({ at: tick + 90, key: key("d") });
+                rrBusyUntil = tick + 95;
+                rrQueue.shift();
+              }
+            } else if (active && activeTicks > 10) {
+              const m = car.loadout[meta.slot];
+              if (head === "e" && m) m.charges = 1; // a part-used multi-charge item
+              if (head === "f") car.loadout[meta.slot] = null; // fully spent (before the 1 s refill)
+              pressReset();
+              rrDue.push({ at: tick + 90, key: key(head) });
+              rrBusyUntil = tick + 95;
+              rrQueue.shift();
+            }
+          }
+        }
         if (mode === "wreck" && step?.give && step.objective && buttonOfItem(step.give) !== null) {
           const used = active && charges(step.give) < itemMeta(step.give).charges;
           if (WRECK_STEPS.includes(step.id) && used && !wrecked.has(step.id)) {
@@ -547,6 +742,99 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
             d.setHealth(0);
             log.events.push(`wreck:${step.id}@${session.currentTick}`);
           }
+        }
+      }
+      if (mode === "playground" && view.playground && log.pg.ticks < PLAYGROUND_RUN_S / DT) {
+        const pg = log.pg;
+        const t = pg.ticks++;
+        const tick = session.currentTick;
+        // what is mounted, which box items were picked up, which were fired (at a dummy in front)
+        const slots = ["roof", "front", "rear"] as const;
+        for (const sl of slots) {
+          const m = car.loadout[sl];
+          const prev = pgPrev[sl];
+          if (m) {
+            pg.mounted.add(m.id);
+            if (!prev || prev.id !== m.id) pg.picks.push(m.id);
+          }
+          if (prev && (!m || m.id !== prev.id || m.charges < prev.charges) && pgAimedAt > tick - 12)
+            pg.fired.add(prev.id);
+          pgPrev[sl] = m ? { id: m.id, charges: m.charges } : null;
+        }
+        if (view.phase === "frozen" || view.notice !== null)
+          pg.violations.push(`${view.phase}/${view.notice?.kind}@${tick}`);
+        if (t > 300) {
+          const rk = session.racers[1]!.position;
+          pg.rookieMaxM = Math.max(pg.rookieMaxM, Math.hypot(rk.x - car.position.x, rk.z - car.position.z));
+        }
+        const heading = (tx: number, tz: number): number => {
+          let e = Math.atan2(tx - car.position.x, tz - car.position.z) - car.heading;
+          while (e > Math.PI) e -= 2 * Math.PI;
+          while (e < -Math.PI) e += 2 * Math.PI;
+          return e;
+        };
+        // target: a dummy in front when armed, else the nearest box ahead, else the figure of 8
+        let tx = 0;
+        let tz = 0;
+        let have = false;
+        let aimed = false;
+        const armed = car.loadout.roof !== null || car.loadout.front !== null || car.loadout.rear !== null;
+        if (armed)
+          for (const sp of dummies) {
+            const dd = Math.hypot(sp.position.x - car.position.x, sp.position.z - car.position.z);
+            if (dd < 75 && dd > 8 && Math.abs(heading(sp.position.x, sp.position.z)) < 1.0) {
+              tx = sp.position.x;
+              tz = sp.position.z;
+              have = true;
+              aimed = dd > 14 && dd < 50 && Math.abs(heading(tx, tz)) < 0.2;
+              break;
+            }
+          }
+        if (!have) {
+          let best = 1e9;
+          for (const b of session.pickupBoxList) {
+            if (!b.active) continue;
+            const dd = Math.hypot(b.position.x - car.position.x, b.position.z - car.position.z);
+            if (dd < best && dd < 70 && Math.abs(heading(b.position.x, b.position.z)) < 1.2) {
+              best = dd;
+              tx = b.position.x;
+              tz = b.position.z;
+              have = true;
+            }
+          }
+        }
+        if (!have) {
+          const th = t * DT * 0.4 + 0.6;
+          const w = track.spotAt(zoneOf("playground") + 20 + 140 + 110 * Math.sin(2 * th), 62 * Math.sin(th)).position;
+          tx = w.x;
+          tz = w.z;
+        }
+        const err = heading(tx, tz);
+        input = {
+          steer: Math.max(-1, Math.min(1, err * 1.5)),
+          throttle: car.speedKmh < 45 ? 1 : 0,
+          brake: car.speedKmh > 55 ? 0.6 : 0,
+        };
+        if (aimed) pgAimedAt = tick;
+        if (aimed && t % 20 < 3) {
+          input.useItem = true;
+          input.useFront = true;
+          input.useSecondary = true;
+        }
+        // a Reset half way: back at the playground zone on the road
+        if (t === 1800) {
+          input.reset = true;
+          pgResetAt = tick + 90;
+        }
+        if (pgResetAt > 0 && tick >= pgResetAt) {
+          pgResetAt = 0;
+          const n = track.nearest(car.position);
+          const s = lapDistance(n.progress, L);
+          const z0 = zoneOf("playground");
+          pg.resetCheck =
+            Math.abs(s - z0) < 40 && Math.abs(n.lateral) < 5 && !car.offRoad
+              ? "ok"
+              : `s ${s.toFixed(0)} vs ${z0.toFixed(0)}, lateral ${n.lateral.toFixed(1)}, offRoad ${car.offRoad}`;
         }
       }
       d.setInput({ ...NEUTRAL_INPUT, ...input });
@@ -844,6 +1132,82 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       r.ok(`${c.id}: health unchanged 1 s later`, c.hp1 >= c.hp0 - 1e-6, `${c.hp0.toFixed(1)} -> ${c.hp1.toFixed(1)}`);
     }
     noCrash(r, log);
+  });
+  await run("tutorial:resetRefill", async (r) => {
+    // v24 round 3: at every moment of every `give` step (before the zone with the box item not yet picked up, before the zone
+    // after firing it, twice in a row, right after the card, part used, fully spent) a Reset must leave the step's item mounted
+    // fresh 1.5 s later; the step must still be completable. (The card's ease-out is not reachable headless: a unit case.)
+    await fool(
+      r,
+      "resetRefill",
+      (log) => {
+        const bad = log.refillChecks.filter((c) => !c.ok);
+        if (verbose)
+          console.log(
+            `tutorial resetRefill: ${log.refillChecks.length} checks, ${bad.length} failed, ${log.refillSkips.length} skipped\n  FAILED: ${bad.map((c) => `${c.key} (${c.what})`).join(" | ")}\n  SKIPPED: ${log.refillSkips.join(" | ")}`,
+          );
+        const count = (m: string): number =>
+          log.refillChecks.filter((c) => c.key.split("->")[0]!.endsWith(`/${m}`)).length;
+        for (const [m, min] of [
+          ["a", 15],
+          ["b", 12],
+          ["g", 15],
+          ["d", 15],
+          ["e", 3],
+          ["f", 10],
+        ] as const)
+          r.ok(`moment ${m} was exercised on at least ${min} steps`, count(m) >= min, String(count(m)), `>= ${min}`);
+        r.ok(
+          "after every Reset the step's item is mounted fresh 1.5 s later",
+          bad.length === 0,
+          bad
+            .slice(0, 12)
+            .map((c) => `${c.key}: ${c.what}`)
+            .join(" | ") || "none",
+          "none",
+        );
+      },
+      { limitS: RESET_REFILL_LIMIT_S },
+    );
+  });
+  await run("tutorial:playground", async (r) => {
+    // playground mode: a figure of 8 over the area for 60 s, picking up boxes and firing at the parked cars
+    await fool(
+      r,
+      "playground",
+      (log) => {
+        const pg = log.pg;
+        if (verbose)
+          console.log(
+            `tutorial playground: picks ${pg.picks.join(",")} | fired ${[...pg.fired].join(",")} | hits ${pg.hits} | reset ${pg.resetCheck} | rookie max ${pg.rookieMaxM.toFixed(0)} m | violations ${pg.violations.join(" ")}`,
+          );
+        r.ok("60 s of playground mode were driven", pg.ticks >= (PLAYGROUND_RUN_S / DT) * 0.99, String(pg.ticks));
+        r.ok(
+          "at least 8 different items were mounted",
+          pg.mounted.size >= 8,
+          `${pg.mounted.size}: ${[...pg.mounted].join(",")}`,
+          ">= 8",
+        );
+        const rep = pg.picks.findIndex((id, i) => i > 0 && id === pg.picks[i - 1]);
+        r.ok("never the same item twice in a row from consecutive boxes", rep < 0, pg.picks.join(","));
+        r.ok(
+          "at least 5 different items were fired at the dummies",
+          pg.fired.size >= 5,
+          [...pg.fired].join(","),
+          ">= 5",
+        );
+        r.ok("at least one hit on a dummy", pg.hits >= 1, String(pg.hits), ">= 1");
+        r.equal("Reset puts the car at the playground zone on the road", pg.resetCheck, "ok");
+        r.ok(
+          "no card and no notice in playground mode",
+          pg.violations.length === 0,
+          pg.violations.slice(0, 4).join(" ") || "none",
+          "none",
+        );
+        r.ok("the Rookie stays within 80 m", pg.rookieMaxM <= 80, `${pg.rookieMaxM.toFixed(0)} m`, "<= 80 m");
+      },
+      { limitS: LIMIT_S + PLAYGROUND_RUN_S },
+    );
   });
   await run("tutorial:neverPresses", async (r) => {
     // confirms every card, never uses any item, never drifts: it must still reach the end (pass-anyway notices are expected)
