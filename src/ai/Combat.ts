@@ -251,6 +251,10 @@ export class Combat {
   private readonly lon: LongitudinalModel;
   private padFor: TrackLayout | null = null;
   private padKey = -1;
+  /** Test option: the bot never burns the Boost item (the human-likeness lap spread measures driving, not how much fuel a lap happened to get). */
+  boostItemOff = false;
+  private lastVStar = 0;
+  private boostBrakeTicks = 0; // ticks the burn stays off after the speed profile started falling (a brake zone is under way)
   private boostPress = false; // the Boost item is being burned this tick (Secondary held)
   private smokePress = 0; // ticks of the Secondary button still to hold for a smoke tap
   private smokeHoldTicks = 0; // ticks of Secondary still to hold for a smoke trail
@@ -799,14 +803,20 @@ export class Combat {
    */
   private boostItem(car: Car, track: TrackLayout, mem: ControlMemory, aLatBase: number): void {
     const rear = car.loadout.rear;
-    if (rear === null || rear.id !== "boost" || rear.charges <= 0) {
+    if (this.boostItemOff || rear === null || rear.id !== "boost" || rear.charges <= 0) {
       this.boostPress = false;
       return;
     }
     if (this.boostRush > 0) this.boostRush--;
     const cap = (this.spec.boostMaxSpeedKmh / 3.6) * TUNING.ai.combat.boostCapFrac;
     const clear = this.boostClearMap(track, aLatBase)[mem.lineIndex] === 1;
-    const want = (clear || this.boostRush > 0) && car.forwardSpeed < cap;
+    // Half way down a brake zone the profile's remaining drop is under the threshold and the road reads "clear": the bot lit the
+    // Boost in the middle of a brake zone and went off at the corner. While the profile speed is falling, no burn.
+    if (mem.vStar < this.lastVStar - 0.02 && mem.vStar < car.forwardSpeed)
+      this.boostBrakeTicks = Math.round(TUNING.ai.combat.boostBrakeHoldS / TUNING.sim.fixedDt);
+    else if (this.boostBrakeTicks > 0) this.boostBrakeTicks--;
+    this.lastVStar = mem.vStar;
+    const want = (clear || this.boostRush > 0) && car.forwardSpeed < cap && this.boostBrakeTicks === 0;
     if (want && !this.boostPress) this.counts.byItem.boost = (this.counts.byItem.boost ?? 0) + 1;
     this.boostPress = want;
   }
@@ -1032,8 +1042,7 @@ export class Combat {
     }
     if (occ >= C.smokeSlowOcc) this.smokeSlowTicks = Math.round(C.smokeSlowHoldS / TUNING.sim.fixedDt);
     else if (this.smokeSlowTicks > 0) this.smokeSlowTicks--;
-    this.smokeCap =
-      this.smokeSlowTicks > 0 ? Math.max(C.smokeMinSpeedMs, mem.vStar * (1 - C.smokeSlowFrac)) : Infinity;
+    this.smokeCap = this.smokeSlowTicks > 0 ? Math.max(C.smokeMinSpeedMs, mem.vStar * (1 - C.smokeSlowFrac)) : Infinity;
   }
 
   /** Rear deployables (Secondary): drop one behind a chaser at a sensible place (see the file header). */
