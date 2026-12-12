@@ -64,6 +64,8 @@ export class Tactics {
   private halfWidth = 8; // road half width at the bot (last decision)
   private pullCap = Infinity; // speed limit (m/s) for approaching a stood-still car that must be turned round
   private tooClose = false; // a stopped car so close ahead that the bot cannot steer round it: hold (and back off)
+  private readonly bounds = { lo: 0, hi: 0 }; // scratch of offsetBounds
+  private hwOf: ((j: number) => number) | null = null; // the track's half-width lookup, bound once (a tactics object serves one track)
   private readonly bComf: number;
   private readonly halfA: number;
   private readonly halfL: number;
@@ -261,26 +263,23 @@ export class Tactics {
       const m = rate * dt;
       this.T = diff > m ? this.T + m : diff < -m ? this.T - m : this.Tc;
     }
-    // beside bridge parapets the whole commanded offset (line + the human's + this one) stays inside the wall margin over the
-    // next stretch: the offset is relative to a line that can swing across the road there, and a relative offset kept from
-    // before the swing drove cars into the inner parapet
-    const wall = wallLimits(track);
+    // the whole commanded offset (line + the human's + this one) stays inside the road (and, beside bridge parapets, the
+    // wall margin) over the next stretch: the offset is relative to a line that can swing across the road (a chicane, a
+    // bridge), and a relative offset kept from before the swing drove cars off the road edge at full speed or into the
+    // inner parapet
     const line = racingLine(track);
-    const wallAhead = Math.ceil((vMe * 2 * TUNING.ai.human.offsetBlendS) / (track.length / line.n));
-    if (wall[mem.lineIndex]! === Infinity && wall[(mem.lineIndex + wallAhead) % wall.length]! === Infinity)
-      mods.trafficOffsetM = this.T;
-    else {
-      let lo = -Infinity;
-      let hi = Infinity;
-      for (let k = 0; k <= wallAhead; k += 2) {
-        const j = (mem.lineIndex + k) % wall.length;
-        const w = wall[j]!;
-        if (w === Infinity) continue;
-        lo = Math.max(lo, -w - line.offset[j]! - mods.offsetM);
-        hi = Math.min(hi, w - line.offset[j]! - mods.offsetM);
-      }
-      mods.trafficOffsetM = clamp(this.T, Math.min(lo, 0), Math.max(hi, 0));
-    }
+    const ahead = Math.ceil((vMe * 2 * TUNING.ai.human.offsetBlendS) / (track.length / line.n));
+    offsetBounds(
+      wallLimits(track),
+      line.offset,
+      (this.hwOf ??= (j: number): number => track.halfWidthAt(j)),
+      mem.lineIndex,
+      ahead,
+      C.roadMargin,
+      mods.offsetM,
+      this.bounds,
+    );
+    mods.trafficOffsetM = clamp(this.T, this.bounds.lo, this.bounds.hi);
   }
 
   private rateFor(from: number, to: number, fast: boolean): number {
@@ -921,4 +920,33 @@ export class Tactics {
     this.hardSep = minHard;
     return minSep;
   }
+}
+
+/**
+ * The range of traffic offsets (m from the line, + = right) that keeps the car centre `margin` inside the road edge (and
+ * inside `wall[j]`, the half-width the bridge parapets leave) at every waypoint over the next `ahead` waypoints from
+ * `from`, given the line's lateral offsets and the human model's own offset `human`. 0 (the line) is always inside.
+ * Pure; writes `out`.
+ */
+export function offsetBounds(
+  wall: ArrayLike<number>,
+  lineOffset: ArrayLike<number>,
+  halfWidthAt: (j: number) => number,
+  from: number,
+  ahead: number,
+  margin: number,
+  human: number,
+  out: { lo: number; hi: number },
+): void {
+  const n = lineOffset.length;
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (let k = 0; k <= ahead; k++) {
+    const j = (from + k) % n;
+    const w = Math.min(wall[j]!, halfWidthAt(j) - margin);
+    lo = Math.max(lo, -w - lineOffset[j]! - human);
+    hi = Math.min(hi, w - lineOffset[j]! - human);
+  }
+  out.lo = Math.min(lo, 0);
+  out.hi = Math.max(hi, 0);
 }

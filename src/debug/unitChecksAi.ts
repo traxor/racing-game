@@ -3,6 +3,7 @@ import { BotDriver, hashIndex } from "../ai/BotDriver";
 import { maxSteerAngle, newControlMemory, resetControlMemory } from "../ai/Controller";
 import { DelayLine, OuNoise, delayTicks, lagAlpha, rateLimit, rollCorner } from "../ai/HumanModel";
 import { Traffic } from "../ai/Perception";
+import { offsetBounds } from "../ai/Tactics";
 import { boxBesideStopped, rampHash } from "../ai/Combat";
 import { TrafficFrame } from "../ai/Perception";
 import { resolveBotSkill } from "../ai/skill";
@@ -275,6 +276,49 @@ function humanChecks(r: UnitRecorder): void {
   }
 }
 
+/** Tactics.offsetBounds: the commanded traffic offset stays on the road where the racing line swings across it. */
+function offsetBoundsChecks(r: UnitRecorder): void {
+  const n = 40;
+  const inf = new Float64Array(n).fill(Infinity);
+  const hw = (): number => 7.5;
+  const out = { lo: 0, hi: 0 };
+  // a line on the centre: the room is the road half width less the margin, either side
+  offsetBounds(inf, new Float64Array(n), hw, 0, 10, 1.2, 0, out);
+  r.near("offset bounds, flat line: right room", out.hi, 6.3, 1e-9);
+  r.near("offset bounds, flat line: left room", out.lo, -6.3, 1e-9);
+  // the line sweeps from -4 (left) to +3 (right) over the next 10 waypoints: an offset held from before the swing has to fit
+  // the whole stretch, so the leftmost point (-4) limits the left side and the rightmost (+3) the right side
+  const line = new Float64Array(n);
+  for (let j = 0; j < n; j++) line[j] = -4 + (7 * Math.min(j, 10)) / 10;
+  offsetBounds(inf, line, hw, 0, 10, 1.2, 0, out);
+  r.near("offset bounds, sweeping line: left limit", out.lo, -6.3 + 4, 1e-9);
+  r.near("offset bounds, sweeping line: right limit", out.hi, 6.3 - 3, 1e-9);
+  // the human model's own offset shifts both limits
+  offsetBounds(inf, new Float64Array(n), hw, 0, 10, 1.2, 2, out);
+  r.near("offset bounds, human offset: right room shrinks", out.hi, 4.3, 1e-9);
+  r.near("offset bounds, human offset: left room grows", out.lo, -8.3, 1e-9);
+  // a line already beyond the margin never forces an offset: 0 (the line) stays allowed
+  offsetBounds(inf, new Float64Array(n).fill(7), hw, 0, 10, 1.2, 0, out);
+  r.ok("offset bounds, line at the edge: right limit is 0", out.hi === 0);
+  r.near("offset bounds, line at the edge: left limit", out.lo, -6.3 - 7, 1e-9);
+  // bridge parapets: the narrower wall wins
+  const wall = new Float64Array(n).fill(Infinity);
+  wall[4] = 3;
+  offsetBounds(wall, new Float64Array(n), hw, 0, 10, 1.2, 0, out);
+  r.near("offset bounds, parapet: the wall margin wins", out.hi, 3, 1e-9);
+  // the index wraps at the end of the lap
+  const wrap = new Float64Array(n);
+  wrap[0] = 4;
+  offsetBounds(inf, wrap, hw, n - 2, 6, 1.2, 0, out);
+  r.near("offset bounds, the lap wraps", out.hi, 6.3 - 4, 1e-9);
+}
+
 export function aiSuite(): UnitSuite {
-  return { name: "unit: ai bots", run: aiChecks };
+  return {
+    name: "unit: ai bots",
+    run: (r) => {
+      aiChecks(r);
+      offsetBoundsChecks(r);
+    },
+  };
 }
