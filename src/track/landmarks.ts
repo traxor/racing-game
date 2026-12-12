@@ -120,7 +120,14 @@ const SOLIDS: Record<LandmarkKind, NominalBox[]> = {
     B(57, 75, -22, 22, 24), // east wing
     B(55, 71, -40, -24, 106), // the tower, south-east corner
   ],
-  rosenbad: [B(-39, 39, -28, 28, 25), B(-33, 33, -34, 34, 25)],
+  rosenbad: [
+    B(-33, 33, -28, 28, 25), // the body (the model's HU x HV; a wider box stood up to 3 m in front of the facades, unseen)
+    // the round corner bays (R = 6 on the body's corners): a square just inside each circle
+    B(-37.3, -28.7, -32.3, -23.7, 25),
+    B(28.7, 37.3, -32.3, -23.7, 25),
+    B(-37.3, -28.7, 23.7, 32.3, 25),
+    B(28.7, 37.3, 23.7, 32.3, 25),
+  ],
   riksdagshuset: [
     B(-55, 0, -50, 50, 25), // east building (clipped at the passage)
     B(0, 27, -25, 25, 24), // west building, rectangular part
