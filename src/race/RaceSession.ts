@@ -2467,8 +2467,8 @@ export class RaceSession implements GameContext {
       // the tutorial director: after the input stage, before the items stage, so a gate press and its effect land on the same tick
       this.tutThreat = this.incomingThreat(this.racers[0]!) !== null;
       this.tut.step(dt, inputs[0]!);
-      // v24 item lock: the director's mask (also masks a gate latch merged above) is applied before the edge stage, so
-      // a locked button never fires and a button held through the unlock needs a new press (edge tracking goes on)
+      // v24 release mask: the director's mask (also masks a gate latch merged above) is applied before the edge stage, so
+      // a button held through a Continue needs a new press (edge tracking goes on)
       const lock = this.tut.lockedButtons;
       if (lock !== 0) {
         const r = inputs[0]!;
@@ -5622,6 +5622,24 @@ export class RaceSession implements GameContext {
     this.concealment.recount();
   }
 
+  /** Removes every live weapon of the Rookie (disposed like `tutorialResetTargets` does) and its tethers. */
+  private tutorialClearRookieShots(): void {
+    const rookie = this.racers[TUTORIAL_ROOKIE]!;
+    let any = false;
+    for (const w of this.weapons) if (this.weaponOwner(w) === rookie) any = true;
+    if (any) {
+      const keep: Weapon[] = [];
+      for (const w of this.weapons) {
+        if (this.weaponOwner(w) === rookie) {
+          w.dispose();
+          this.weaponIds.delete(w);
+        } else keep.push(w);
+      }
+      this.weapons = keep;
+    }
+    this.tethers.releaseCar(TUTORIAL_ROOKIE, "reset");
+  }
+
   private makeTutorialHost(): TutorialHost {
     const player = this.racers[0]!;
     const rookie = this.racers[TUTORIAL_ROOKIE]!;
@@ -5680,12 +5698,11 @@ export class RaceSession implements GameContext {
         this.tethers.releaseCar(0, "reset");
         player.setHealth(Math.max(player.health, minHealth * player.spec.damage.maxHealth));
       },
+      // Car.capSpeed scales the previous-tick velocity too: the cut is not read as a crash by the next impact check
       capPlayerSpeed: (kmh) => {
-        const cap = kmh / 3.6;
-        const v = player.velocity;
-        const sp = Math.hypot(v.x, v.y, v.z);
-        if (sp > cap && sp > 0) player.body.setLinearVelocity(v.scale(cap / sp));
+        player.capSpeed(kmh / 3.6);
       },
+      clearRookieShots: () => this.tutorialClearRookieShots(),
       strikeShield: () => {
         // from directly behind (180 deg in the car frame), the Rookie credited, no impulse: the shield takes it as a real hit
         player.applyHit({
@@ -5758,11 +5775,6 @@ export class RaceSession implements GameContext {
         useFront: sample.useFront,
         reset: sample.reset,
       };
-  }
-
-  /** v24 tutorial: the mount whose fire button is locked until the card is dismissed (HUD padlock); null = none. */
-  setLockedSlot(slot: "roof" | "front" | "rear" | null): void {
-    this.hud?.setLockedSlot(slot);
   }
 
   /** Public freeze switch (no sim ticks; independent of `setPaused`). The tutorial drives it itself. */

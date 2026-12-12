@@ -608,6 +608,32 @@ export const TUTORIAL_TUNING = {
   rookieSlowerKmh: 5,
 } as const;
 
+/** v24: a step without a `retry` stretch has its checkpoint this far before its zone (metres), and the car is put there at this speed. */
+export const CHECKPOINT_BACK_M = 60;
+export const CHECKPOINT_KMH = 60;
+
+/** A place on the lap the player is put back to (Reset, a wreck, a restart): lap distance and speed. */
+export interface StepCheckpoint {
+  s: number;
+  kmh: number;
+}
+
+/**
+ * The checkpoint of a step (pure): the objective's `retry` point; else, for a step with an `at` zone, `CHECKPOINT_BACK_M`
+ * before that zone at `CHECKPOINT_KMH`; a step with `at: null` uses the place the previous step was finished (`lastFinishS`;
+ * null = nothing finished yet, so no checkpoint).
+ */
+export function stepCheckpoint(
+  step: TutorialStep,
+  zoneOf: (id: TutorialZoneId) => number,
+  lastFinishS: number | null,
+): StepCheckpoint | null {
+  const r = step.objective?.retry;
+  if (r) return { s: zoneOf(r.zone) - r.back, kmh: r.speedKmh };
+  if (step.at !== null) return { s: zoneOf(step.at) - CHECKPOINT_BACK_M, kmh: CHECKPOINT_KMH };
+  return lastFinishS === null ? null : { s: lastFinishS, kmh: CHECKPOINT_KMH };
+}
+
 /** The steps a tutorial run plays: the whole script, or the short "New items" run. */
 export function tutorialStepsFor(run?: TutorialRun): readonly TutorialStep[] {
   return run === "newItems" ? TUTORIAL_STEPS.filter((st) => st.newItems) : TUTORIAL_STEPS;

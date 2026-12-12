@@ -24,7 +24,8 @@ import {
 import type { ObjResult, ObjSample, RookieHitKind } from "./objectives";
 import { Trail, RookieDriver } from "./rookieDriver";
 import type { RookiePose } from "./rookieDriver";
-import { TUTORIAL_STEPS, TUTORIAL_TUNING, buttonOfItem } from "./script";
+import { TUTORIAL_STEPS, TUTORIAL_TUNING, buttonOfItem, stepCheckpoint } from "./script";
+import type { StepCheckpoint } from "./script";
 import type { TutorialStep, TutorialZoneId } from "./script";
 import type { TutorialControl, TutorialNotice, TutorialObjectiveView, TutorialPhase, TutorialView } from "./types";
 import { zoneReached } from "./zones";
@@ -135,6 +136,9 @@ export interface TutorialHost {
   capPlayerSpeed(kmh: number): void;
   /** A scripted hit on the player's rear shield, credited to the Rookie (Car.applyHit from behind, ~30 HP, no knock). */
   strikeShield(): void;
+  /** Removes every live shot of the Rookie (missiles, rockets, grapple bolts) and releases its tethers (a Reset must not leave
+   *  a missile chasing the player). */
+  clearRookieShots(): void;
 }
 
 const PLAYER = 0;
@@ -153,8 +157,8 @@ const UNUSED_FAIL_S = 15;
 /** v24: restarts that cost no failure when the car reaches the deadline zone without having used the item; the next one counts
  *  (a player who never presses cannot loop on one step for ever). */
 export const UNUSED_FREE_RESTARTS = 1;
-/** v24: an item fully spent this long ago (and nothing in flight / towing) with no result is a failed attempt. */
-const SPENT_GRACE_S = 4;
+/** v24: the step's item has been gone this long (sim seconds) and the player had it: it is handed over again. */
+export const REFILL_DELAY_S = 1;
 /** v24: more metres than this behind a retry step's start point (`zone - back`) restarts the attempt (no failure counted). */
 const BACKWARD_RESTART_M = 80;
 /** v24: the Rookie shoots only from this distance band behind the player (metres); else it is put back first. */
@@ -215,14 +219,21 @@ export class TutorialDirector implements TutorialControl {
   private fullCharges = 0;
   /** The current step's timeout runs from the item's use (it has a `give` with a button and an objective). */
   private gated = false;
-  /** Seconds the item has been fully spent with nothing in flight. */
-  private spentS = 0;
+  /** The player has had the current step's item since the step became current (a box, or the step's start). */
+  private hadItem = false;
+  /** Seconds the item has been gone while the player had it (the auto-refill timer). */
+  private refillS = 0;
+  /** Where the previous step ended (lap distance); null = nothing finished yet. */
+  private lastFinishS: number | null = null;
+  /** Ticks left in which a Reset press is the gate press of the Reset card that was just left (swallowed, no teleport). */
+  private swallowResetTicks = 0;
+  /** The constructor's first advance is not a finished step. */
+  private booted = false;
+  /** The place the running retry fade teleports the player to, and whether the step then starts again from its zone. */
+  private retryTo: StepCheckpoint = { s: 0, kmh: 60 };
+  private retryRestart = true;
   /** Buttons held through the end of a lock (or a Continue press of Drift): locked until released. */
   private releaseMask = 0;
-  /** A restart that waits for the next tick (the session resets the car first: the Rookie must follow the new place). */
-  private restartPending = false;
-  /** The pending restart is a counted failure (a wreck respawn). */
-  private restartCounts = false;
   /** Restarts of the current step that were free (the deadline zone reached with the item unused). */
   private unusedRestarts = 0;
   private shots = 0;
@@ -266,7 +277,6 @@ export class TutorialDirector implements TutorialControl {
       objective: null,
       hint: null,
       notice: null,
-      lockedSlot: null,
       reminder: false,
       attempt: 1,
       failures: 0,
@@ -274,6 +284,7 @@ export class TutorialDirector implements TutorialControl {
       finished: false,
     };
     this.advance();
+    this.booted = true;
     this.syncView();
   }
 
@@ -296,39 +307,47 @@ export class TutorialDirector implements TutorialControl {
 
   /**
    * v24. ACTION_BIT mask (tutorial/gates.ts: primary / secondary / front / drift) of the player's buttons the session must
-   * force to false this tick: read right after `step()` and applied to the player's input BEFORE the edge stage.
+   * force to false this tick: read right after `step()` and applied to the player's input BEFORE the edge stage. Only the
+   * release mask: a Drift press that continued a card, and an item button held while a card was left by Continue (or held on
+   * an aim card), stay dead until released (the gate latch must not fire them). No item is ever locked before or during a card.
    */
   get lockedButtons(): number {
-    if (this.phase === "finished") return 0;
-    return this.releaseMask | (this.cardLocked() ? this.itemBit(this.steps[this.idx]) : 0);
+    return this.phase === "finished" ? 0 : this.releaseMask;
   }
 
   /**
-   * v24. The player pressed Reset (rising edge, racing, not wrecked). true = the director restarts the current step itself
-   * (it teleports the player): the session must NOT run its own reset-to-checkpoint. false = the session resets as usual.
+   * v24. The player pressed Reset (rising edge, racing, not wrecked). true = the director takes over (it fades and teleports the
+   * player to a checkpoint): the session must NOT run its own reset-to-gate. false = the session resets as usual (only before the
+   * first step has a place to go back to, and after the tutorial).
+   *
+   * The checkpoint is the current step's when the step has started (it then starts again from its zone); between steps it is
+   * the place the previous step was finished, unless the car has already passed the current step's own checkpoint.
    */
   onPlayerReset(): boolean {
-    if (!this.restartable()) return false;
-    if (this.steps[this.idx]!.objective!.retry) {
-      this.restartAttempt(false);
-      this.syncView();
+    if (this.phase === "finished") return false;
+    if (this.phase === "retrying") return true; // swallowed
+    if (this.swallowResetTicks > 0) {
+      // the press that left the Reset card is its gate press (latched into the first tick after it): the card shows what
+      // Reset is, the press itself goes nowhere
+      this.swallowResetTicks = 0;
       return true;
     }
-    this.restartPending = true; // no teleport: restarts on the next tick, once the session has put the car back
-    return false;
+    // the press that left a card-only step (the Reset card): that step ends now, the press is a Reset between steps
+    if (this.phase === "easingIn" && !this.steps[this.idx]?.objective) this.settle();
+    const handled = this.retreat(false);
+    this.syncView();
+    return handled;
   }
 
-  /** v24. The player's wreck is over and the session has put the car back on the road (after its own respawn). */
+  /**
+   * v24. The player's wreck is over and the session has put the car on the road (its interim placement). The director takes the
+   * player to its checkpoint like a Reset, and a wreck during a step counts as a failure (a player wrecked on every attempt
+   * must not loop on the step for ever).
+   */
   onPlayerRespawn(): void {
-    if (!this.restartable()) return;
-    // a wreck counts as a failure: a player who is wrecked on every attempt must not loop on the step forever
-    if (this.steps[this.idx]!.objective!.retry) {
-      this.restartAttempt(true);
-      this.syncView();
-    } else {
-      this.restartPending = true;
-      this.restartCounts = true;
-    }
+    if (this.phase === "finished" || this.phase === "retrying") return;
+    this.retreat(true);
+    this.syncView();
   }
 
   setFreezeLevel(level: number): void {
@@ -339,16 +358,12 @@ export class TutorialDirector implements TutorialControl {
   /** Once per sim tick, after the player's input is known (`input` = the tick's applied input of the player). */
   step(dt: number, input: Readonly<InputState>): void {
     if (this.phase === "finished") return;
+    if (this.swallowResetTicks > 0) this.swallowResetTicks--;
     this.lastHeld = heldMask(input);
     this.releaseMask &= this.lastHeld;
     const p = this.sample;
     this.host.sample(p);
-    if (this.restartPending) {
-      this.restartPending = false;
-      const counts = this.restartCounts;
-      this.restartCounts = false;
-      if (this.restartable()) this.restartAttempt(counts);
-    }
+    this.updateRefill(dt, p);
     this.age(dt);
     if (this.pendingShotT > 0) {
       this.pendingShotT -= dt;
@@ -389,6 +404,9 @@ export class TutorialDirector implements TutorialControl {
     this.gateRes.accepting = false;
     this.gateRes.passed = false;
     this.gateRes.via = null;
+    // the card hands over a full item: whatever the player fired before it (a box, the ease-out) is topped up
+    if (step.give && this.host.itemCharges(step.give) < this.fullCharges) this.handOver(step.give);
+    this.refillS = 0;
     this.syncView();
   }
 
@@ -515,14 +533,15 @@ export class TutorialDirector implements TutorialControl {
 
   /** The next step becomes current (or the tutorial ends). */
   private advance(): void {
+    if (this.booted) this.lastFinishS = this.sample.s;
     this.idx++;
     this.started = false;
     this.armed = false;
     this.failures = 0;
     this.attempt = 1;
     this.unusedRestarts = 0;
-    this.restartPending = false;
-    this.restartCounts = false;
+    this.hadItem = false;
+    this.refillS = 0;
     this.deferred = null;
     this.deferredNoCount = false;
     this.objActive = false;
@@ -607,7 +626,7 @@ export class TutorialDirector implements TutorialControl {
     this.strikeT = 0;
     this.shieldSeen = false;
     this.tetherBroke = false;
-    this.spentS = 0;
+    this.refillS = 0;
     this.fullCharges = 0;
     this.gated = step.give !== undefined && rule !== undefined && buttonOfItem(step.give) !== null;
     const set = step.setup;
@@ -618,10 +637,7 @@ export class TutorialDirector implements TutorialControl {
       const keepsDamage = set?.health !== undefined || set?.frontDamage !== undefined || rule?.spec.type === "repaired";
       if (!keepsDamage) this.host.restorePlayer(0.5);
     }
-    if (step.give) {
-      this.host.giveItem(step.give);
-      this.fullCharges = this.host.itemCharges(step.give);
-    }
+    if (step.give) this.handOver(step.give);
     if (set) {
       if (set.health !== undefined || set.frontDamage !== undefined)
         this.host.setPlayerCondition(set.health, set.frontDamage);
@@ -636,28 +652,107 @@ export class TutorialDirector implements TutorialControl {
     }
   }
 
-  /** The current step can be restarted by a reset / respawn: it has started, has an objective and an item or a retry stretch. */
-  private restartable(): boolean {
-    const step = this.steps[this.idx];
-    if (!step || !this.started || this.phase === "retrying" || this.phase === "finished") return false;
-    const rule = step.objective;
-    if (!rule || rule.spec.type === "finish") return false;
-    return rule.retry !== undefined || step.give !== undefined;
+  /** Mounts a fresh full-charge `id` on the player; the charges now are the baseline a "use" is read against. */
+  private handOver(id: ItemId): void {
+    this.host.giveItem(id);
+    this.fullCharges = this.host.itemCharges(id);
+    this.hadItem = true;
+    this.refillS = 0;
   }
 
   /**
-   * v24. Another attempt of the current step. `counts`: it is a failure (after the allowed attempts the step passes anyway;
-   * false = a reset, a respawn, driving backward, a restart before the item was used: never ends the step). A step with a
+   * Auto-refill: while a step with `give` is current (not on a card, not finished, not fading) and the player has had the item
+   * since the step became current, an item that is gone for `REFILL_DELAY_S` is handed over again (a miss comes back, a broken
+   * shield too). A harpoon / anchor that is live does not count as gone.
+   */
+  private updateRefill(dt: number, p: PlayerSample): void {
+    const id = this.steps[this.idx]?.give;
+    if (!id) return;
+    const ph = this.phase;
+    if (ph === "frozen" || ph === "finished" || ph === "retrying") return;
+    if (this.host.itemCharges(id) > 0) {
+      this.hadItem = true;
+      this.refillS = 0;
+      return;
+    }
+    if ((!this.hadItem && !this.started) || p.towing || p.anchored) {
+      this.refillS = 0;
+      return;
+    }
+    this.refillS += dt;
+    if (this.refillS >= REFILL_DELAY_S) this.handOver(id);
+  }
+
+  /** Where Reset / a wreck takes the player now (null: nowhere, the session resets). `restart`: the step starts again from its zone. */
+  private retreatTarget(step: TutorialStep): { to: StepCheckpoint; restart: boolean } | null {
+    const cp = stepCheckpoint(step, (id) => this.zone(id), this.lastFinishS);
+    if (this.started) return cp ? { to: cp, restart: true } : null;
+    // between steps: the place the last step was finished; a car that is already past the current step's own checkpoint
+    // (a hint has none worth going to) goes there instead
+    if (cp && step.at !== null && step.kind !== "hint" && this.sample.s >= cp.s) return { to: cp, restart: false };
+    if (this.lastFinishS !== null) return { to: { s: this.lastFinishS, kmh: 60 }, restart: false };
+    return null;
+  }
+
+  /**
+   * v24. Reset / wreck respawn: fade and teleport to the checkpoint (see `onPlayerReset`). `counts` (a wreck): a started step
+   * with an objective loses an attempt; one that has none left passes anyway and the player goes back to where that step
+   * began. Returns false when there is nowhere to go (the first step, nothing finished).
+   */
+  private retreat(counts: boolean): boolean {
+    let step = this.steps[this.idx];
+    if (!step) return false;
+    let t = this.retreatTarget(step);
+    if (!t) return false;
+    const rule = step.objective;
+    if (t.restart && counts && rule && rule.spec.type !== "finish") {
+      this.failures++;
+      if (failureOutcome(rule, this.failures) !== "retry") {
+        this.setNotice("passAnyway", step.id);
+        this.advance();
+        this.lastFinishS = t.to.s; // the passed step ends at its own checkpoint: the player goes back there
+        step = this.steps[this.idx];
+        t = { to: { s: t.to.s, kmh: t.to.kmh }, restart: false };
+        if (!step) return true;
+      }
+    }
+    this.endAttemptState();
+    if (t.restart) this.attempt++;
+    this.setNotice("retry", this.steps[this.idx]?.id ?? "");
+    this.retryTo = t.to;
+    this.retryRestart = t.restart;
+    this.phase = "retrying";
+    this.retryT = 0;
+    this.retryTeleported = false;
+    return true;
+  }
+
+  /** Common clean-up when an attempt ends in a restart / a retreat. */
+  private endAttemptState(): void {
+    this.objActive = false;
+    this.deferred = null;
+    this.deferredNoCount = false;
+    this.gate = null;
+    this.armed = false;
+    this.skipping = false;
+    this.pendingShotT = 0;
+    this.pendingShotItem = null;
+    this.view.accepting = false;
+    resetObjState(this.obj);
+    this.host.clearRookieShots();
+  }
+
+  /**
+   * v24. Another attempt of the current step after an objective failure. `counts`: it is a failure (after the allowed attempts
+   * the step passes anyway; false = driving backward, a restart before the item was used: never ends the step). A step with a
    * `retry` stretch fades and teleports back; one without restarts in place (the card again). Returns false when the step
    * passed anyway instead.
    */
   private restartAttempt(counts: boolean): boolean {
     const step = this.steps[this.idx]!;
     const rule = step.objective!;
-    this.objActive = false;
     this.deferred = null;
     this.deferredNoCount = false;
-    this.restartPending = false;
     if (counts) {
       this.failures++;
       if (failureOutcome(rule, this.failures) !== "retry") {
@@ -668,12 +763,10 @@ export class TutorialDirector implements TutorialControl {
     }
     this.attempt++;
     this.setNotice("retry", step.id);
-    this.gate = null;
-    this.armed = false;
-    this.skipping = false;
-    this.view.accepting = false;
-    resetObjState(this.obj);
+    this.endAttemptState();
     if (rule.retry) {
+      this.retryTo = stepCheckpoint(step, (id) => this.zone(id), this.lastFinishS)!;
+      this.retryRestart = true;
       this.phase = "retrying";
       this.retryT = 0;
       this.retryTeleported = false;
@@ -705,6 +798,7 @@ export class TutorialDirector implements TutorialControl {
     const firesFromCard = via === "press" && (gateOwnMask(step.gate!) & bit) !== 0;
     if (bit !== 0 && !firesFromCard) rel |= held & bit;
     this.releaseMask = rel;
+    this.swallowResetTicks = via === "press" && (gateOwnMask(step.gate!) & ACTION_BIT.reset) !== 0 ? 2 : 0;
     if (step.objective) this.beginObjective();
     if (step.aim && step.objective?.retry) this.host.capPlayerSpeed(step.objective.retry.speedKmh + 20);
     if (step.rookieFire && !step.freezeOn) this.fireRookie(step);
@@ -730,17 +824,13 @@ export class TutorialDirector implements TutorialControl {
       // the item's use starts the clock: a fall of its charges
       const charges = this.host.itemCharges(step.give!);
       if (this.obj.usedS < 0 && charges < this.fullCharges) this.obj.usedS = 0;
-      if (this.obj.usedS >= 0 && charges <= 0 && !p.towing && !p.anchored) this.spentS += dt;
-      else this.spentS = 0;
     }
     let res = tickObjective(rule, this.obj, o, dt, atBy);
     let noCount = false;
     if (res === "pending") {
-      if (this.gated && this.obj.usedS >= 0 && rule.timeoutS === undefined && this.spentS >= SPENT_GRACE_S)
-        res = "failed";
       // a step with no deadline zone (the Rookie steps) must not wait forever for a player who never uses the item:
       // a counted failure (the card again; after the allowed attempts the step passes anyway)
-      else if (this.gated && this.obj.usedS < 0 && rule.by === undefined && this.obj.elapsed >= UNUSED_FAIL_S)
+      if (this.gated && this.obj.usedS < 0 && rule.by === undefined && this.obj.elapsed >= UNUSED_FAIL_S)
         res = "failed";
       else if (
         rule.retry &&
@@ -789,15 +879,26 @@ export class TutorialDirector implements TutorialControl {
   }
 
   private stepRetry(dt: number): void {
-    const step = this.steps[this.idx]!;
-    const retry = step.objective!.retry!;
+    const step = this.steps[this.idx];
     this.retryT += dt;
     if (!this.retryTeleported && this.retryT >= TUTORIAL_TUNING.retryFadeS / 2) {
       this.retryTeleported = true;
-      this.host.teleportPlayer(this.zone(retry.zone) - retry.back, retry.speedKmh);
+      const to = this.retryTo;
+      this.host.clearRookieShots();
+      // a restarted step: what the player dropped / fired in the attempt is gone before the car is back on the road (the
+      // checkpoint is clear of every dummy, see unitChecksTutorialMap); a Reset between steps leaves the world as it is
+      if (this.retryRestart) this.host.resetTargets();
+      this.host.teleportPlayer(to.s, to.kmh);
+      this.host.sample(this.sample); // the world as it is after the teleport (the Rookie is placed from it)
+      if (!this.retryRestart) {
+        // between steps nothing restarts the attempt: the player is made whole here (not before the damage steps)
+        const keeps = step?.setup?.health !== undefined || step?.objective?.spec.type === "repaired";
+        if (!keeps) this.host.restorePlayer(0.5);
+      }
+      if (this.rookieMode === "follow") this.setRookie("follow");
     }
     if (this.retryT >= TUTORIAL_TUNING.retryFadeS) {
-      // the step runs again from its zone (and its freeze): it is handed its item again if the first try used it up
+      // the step runs again from its zone (and its freeze): it is handed its item again by the start of the attempt
       this.phase = "waiting";
       this.started = false;
       this.armed = false;
@@ -805,20 +906,12 @@ export class TutorialDirector implements TutorialControl {
     }
   }
 
-  // ------------------------------------------------------------------ the item lock
+  // ------------------------------------------------------------------ the release mask (item buttons held through a Continue)
 
   /** The ACTION_BIT of the fire button of the step's item (0: no item, or a passive one). */
   private itemBit(step: TutorialStep | undefined): number {
     const b = step?.give ? buttonOfItem(step.give) : null;
     return b === null || b === undefined ? 0 : ACTION_BIT[b];
-  }
-
-  /** The step's item is locked: its card has not been dismissed yet. */
-  private cardLocked(): boolean {
-    const step = this.steps[this.idx];
-    if (!step?.give) return false;
-    const ph = this.phase;
-    return ph === "waiting" || ph === "easingOut" || ph === "frozen" || ph === "retrying";
   }
 
   // ------------------------------------------------------------------ the Rookie
@@ -923,15 +1016,6 @@ export class TutorialDirector implements TutorialControl {
     v.failures = this.failures;
     v.attempt = this.attempt;
     v.finished = this.phase === "finished";
-    const lockedItem = this.lockedButtons & this.itemBit(step ?? undefined);
-    v.lockedSlot =
-      lockedItem === 0 || !step?.give
-        ? null
-        : buttonOfItem(step.give) === "primary"
-          ? "roof"
-          : buttonOfItem(step.give) === "front"
-            ? "front"
-            : "rear";
     v.reminder =
       this.gated && this.objActive && this.phase === "active" && this.obj.usedS < 0 && this.obj.elapsed >= REMINDER_S;
     if (this.phase !== "frozen") {

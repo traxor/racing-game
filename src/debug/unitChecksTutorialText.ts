@@ -14,8 +14,6 @@ import {
   touchControlFor,
 } from "../tutorial/tutorialText";
 import type { StripPart } from "../tutorial/tutorialText";
-import { slotView } from "../ui/hud/slotView";
-import type { SlotViewCtx } from "../ui/hud/slotView";
 import type { TextTouch } from "../tutorial/tutorialText";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -352,12 +350,6 @@ function words(r: UnitRecorder): void {
     r.ok(`rearGuard / ${c.name}: fits`, body.length <= 140, String(body.length), "<= 140");
   }
   r.eq("retry notice", noticeText({ kind: "retry" }), "Let's try that again");
-  const ctx: SlotViewCtx = { device: "kbm", padStyle: "xbox", inactive: false, gunLocked: false, flashOn: false };
-  const open = slotView("roof", null, ctx);
-  r.ok("slot not locked by default", !open.padlock && open.prompt !== null);
-  const locked = slotView("roof", { id: "missile", charges: 1 } as never, { ...ctx, mountLocked: true });
-  r.ok("locked slot: padlock, dimmed, no prompt", locked.padlock && locked.dim && locked.prompt === null);
-  r.ok("locked slot keeps its item", locked.itemId === "missile");
 }
 
 export function tutorialTextSuites(): UnitSuite[] {
@@ -369,6 +361,6 @@ export function tutorialTextSuites(): UnitSuite[] {
     { name: "unit: tutorial text continue footers", run: continueFooters },
     { name: "unit: tutorial text aim steps", run: aimSteps },
     { name: "unit: tutorial text reminders", run: reminders },
-    { name: "unit: tutorial text words and padlock", run: words },
+    { name: "unit: tutorial text words", run: words },
   ];
 }

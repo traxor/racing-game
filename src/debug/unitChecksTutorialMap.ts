@@ -14,7 +14,8 @@ import { TUNING } from "../config/tuning";
 import { closureError, roadLength, widthProblems } from "../maps/roadDsl";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
 import type { TrackPlacement } from "../maps/types";
-import { TUTORIAL_STEPS, TUTORIAL_ZONE_IDS } from "../tutorial/script";
+import { TUTORIAL_STEPS, TUTORIAL_ZONE_IDS, stepCheckpoint } from "../tutorial/script";
+import type { TutorialZoneId } from "../tutorial/script";
 import { rampFlightZones } from "../track/Checkpoints";
 import { TrackSpline } from "../track/TrackSpline";
 import type { UnitSuite } from "./unitChecks";
@@ -280,6 +281,21 @@ function placements(r: UnitRecorder): void {
       );
     }
     prev = here;
+  }
+  // v24: Reset / a wreck / a restart put the player at a step's checkpoint: never on a parked dummy (15 m clear of every dummy
+  // within 4 m of the road centre line, along the lap distance)
+  for (const st of TUTORIAL_STEPS) {
+    const cp = stepCheckpoint(st, (id: TutorialZoneId) => zone(id), null);
+    if (!cp) {
+      r.ok(`step ${st.id}: no checkpoint of its own (at: null: where the previous step ended)`, st.at === null);
+      continue;
+    }
+    const near = MAP.dummies.filter((d) => Math.abs(d.lateral) <= 4 && Math.abs(d.distance - cp.s) < 15);
+    r.ok(
+      `step ${st.id}: its checkpoint (${cp.s.toFixed(0)} m) is 15 m clear of every dummy near the line`,
+      near.length === 0 && cp.s > 20,
+      near.map((d) => d.distance).join(),
+    );
   }
   // chapter 5
   const kit = MAP.repairKits ?? [];

@@ -159,3 +159,33 @@ entry one sentence on attempts, the item lock and Continue.
    behaves as in a race.
 3. **Scripted shield strike** as the last fallback in Rear guard (a hit that no car fired). It only happens when two
    homing missiles both missed.
+
+## As built, round 2 (user testing: no item lock, a checkpoint before every step)
+
+- **No item lock.** The fire button of a step's item is never blocked, before or during a card (`TutorialView.lockedSlot`,
+  `RaceSession.setLockedSlot`, the HUD / touch padlock are gone). `TutorialDirector.lockedButtons` is only the release mask: a
+  Drift press that continued a card, and an item button held while a card was left by Continue (or held on an aim card), stay
+  dead until released. A card left by a fresh press of its own item button on a non-aim step still fires from the card.
+- **Auto-refill.** While a step with `give` is current (not frozen, not finished, not fading) and the player has had the item
+  since the step became current, an item that is gone for `REFILL_DELAY_S` (1 s, sim time) is handed over again (before the
+  card, during the objective, a broken Rear guard / Ram plate; a live harpoon / anchor is not "gone"). The card still hands over a
+  fresh full item (`beginAttempt`; `arrive()` tops up what was fired during the ease-out). The "item spent for 4 s = failed
+  attempt" rule is removed. A use is a fall of the charges below the baseline of the last hand-over; `usedS` keeps running across
+  a refill (the timeout counts from the first use).
+- **A checkpoint before every step** (`script.ts` `stepCheckpoint`): the objective's `retry` point; else the step's zone minus
+  `CHECKPOINT_BACK_M` (60 m) at 60 km/h; `at: null` = where the previous step ended. The director records `lastFinishS`
+  whenever a step ends. Reset (R / pad Y / touch RESET) and a wreck respawn never use the session's gate reset once the first step
+  has a place to go back to: the director fades ("retrying") to the current step's checkpoint when the step has started (it then
+  starts again from its zone: fresh attempt, card again, every step kind incl. the Rookie steps), else to `lastFinishS` (or the
+  current step's checkpoint when the car is already past it; hints have none of their own). A Reset during the fade is swallowed.
+  Reset is free; a wreck counts (a step with no attempts left passes anyway and the player goes back to that step's checkpoint).
+  The first step (`throttle`, nothing finished) and a finished tutorial keep the session's reset. The press that leaves the Reset
+  card is its gate press and goes nowhere. At the teleport: `host.clearRookieShots()` (no stale Rookie missile), tethers on the
+  player released, a restarted step's world reset (`resetTargets`, so the player's own barrier / oil is gone), the Rookie re-placed
+  behind the player, `raceManager.resync`. A wreck respawn keeps the session's own placement as an interim (the car is revived
+  somewhere safe during the fade); the director's teleport follows.
+- `unit: tutorial map placements` checks every step's checkpoint is 15 m clear of every dummy within 4 m of the centre line.
+- **Continue cost health (bug).** `capPlayerSpeed` cut the body's velocity but not `Car.prevVel`, so the next impact check read
+  the cut as a crash (HP 100 -> 90 at 123 km/h). `Car.capSpeed` scales both and ignores the next impacts. Teleports already set
+  `skipImpact`. Scenarios: every tutorial scenario asserts no crash event within 1 s of a dismissed card, a retry teleport or a
+  refill; `tutorial:continueNoDamage` arrives at the aim cards at 105-130 km/h.

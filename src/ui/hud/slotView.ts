@@ -108,8 +108,6 @@ export interface SlotViewCtx {
   gunLocked: boolean;
   /** Blink phase of the locked gatling's heat bar (only matters while locked). */
   flashOn: boolean;
-  /** v24 tutorial: this mount's fire button is locked until the step's card is dismissed (padlock, dimmed, no prompt). */
-  mountLocked?: boolean;
 }
 
 export interface SlotViewData {
@@ -136,24 +134,12 @@ export interface SlotViewData {
   grappleMode: GrappleMode | null;
   /** The roof gatling is overheated. */
   locked: boolean;
-  /** v24: the tutorial locked this mount's fire button: draw a padlock; `dim` is set and `prompt` is null. */
-  padlock: boolean;
 }
 
 const MOUNT_TITLE: Record<Mount, string> = { roof: "ROOF", front: "FRONT", rear: "REAR" };
 
 /** Everything a mount displays for `item` under `ctx`. */
 export function slotView(mount: Mount, item: MountedItem | null, ctx: SlotViewCtx): SlotViewData {
-  const v = slotViewBase(mount, item, ctx);
-  if (ctx.mountLocked) {
-    v.padlock = true;
-    v.dim = true;
-    v.prompt = null;
-  }
-  return v;
-}
-
-function slotViewBase(mount: Mount, item: MountedItem | null, ctx: SlotViewCtx): SlotViewData {
   const base = MOUNT_TITLE[mount];
   if (item === null) {
     return {
@@ -168,7 +154,6 @@ function slotViewBase(mount: Mount, item: MountedItem | null, ctx: SlotViewCtx):
       dim: ctx.inactive,
       prompt: promptFor(mount, null, ctx.device, ctx.padStyle),
       locked: false,
-      padlock: false,
       grappleMode: null,
     };
   }
@@ -205,7 +190,6 @@ function slotViewBase(mount: Mount, item: MountedItem | null, ctx: SlotViewCtx):
     dim: ctx.inactive || locked,
     prompt: promptFor(mount, item, ctx.device, ctx.padStyle),
     locked,
-    padlock: false,
     grappleMode: item.id === "grapple" && item.charges > 0 ? (ctx.grappleMode ?? null) : null,
   };
 }

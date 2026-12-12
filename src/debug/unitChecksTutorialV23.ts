@@ -234,6 +234,7 @@ function world(steps: readonly TutorialStep[], startChapter = 1) {
     restorePlayer: () => undefined,
     capPlayerSpeed: () => undefined,
     strikeShield: () => log.push("strike"),
+    clearRookieShots: () => undefined,
     teleportPlayer: (d) => {
       p.s = d;
     },

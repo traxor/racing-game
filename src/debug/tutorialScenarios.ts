@@ -5,10 +5,11 @@
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
+import { lapDistance } from "../tutorial/zones";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { autopilotInput } from "../race/Autopilot";
 import { RaceSession } from "../race/RaceSession";
-import { TUTORIAL_STEPS, buttonOfItem, tutorialStepsFor } from "../tutorial/script";
+import { TUTORIAL_STEPS, TUTORIAL_TUNING, buttonOfItem, tutorialStepsFor } from "../tutorial/script";
 import type { TutorialRun } from "../tutorial/script";
 import type { GateSpec } from "../tutorial/script";
 import type { InputState, ItemId } from "../types";
@@ -45,6 +46,8 @@ export const TUTORIAL_SCENARIO_NAMES = [
   "tutorial:rearGuardSwerve",
   "tutorial:wreckMidStep",
   "tutorial:neverPresses",
+  // v24 round 2: no item lock, auto-refill, a checkpoint before every step
+  "tutorial:continueNoDamage",
 ];
 
 const DT = TUNING.sim.fixedDt;
@@ -54,7 +57,17 @@ const LIMIT_S = 800;
 const NEVER_PRESSES_LIMIT_S = 1600;
 
 /** How the scripted student misbehaves (v24). */
-type Mode = "normal" | "masher" | "resetter" | "continueOnly" | "badAim" | "swerve" | "wreck" | "neverPress";
+type Mode =
+  | "normal"
+  | "masher"
+  | "resetter"
+  | "continueOnly"
+  | "badAim"
+  | "swerve"
+  | "wreck"
+  | "neverPress"
+  /** Arrives at the aim cards at 120+ km/h (the Continue must not cost health). */
+  | "fast";
 
 interface Options {
   mode?: Mode;
@@ -91,6 +104,16 @@ interface RunLog {
   guardHits: string[];
   /** Per-step "wrecked once" / "reset once" bookkeeping, for the report. */
   events: string[];
+  /** Crash damage the player took within a window after a card was dismissed (1 s), a retry (fade + 1 s) or a refill (1 s). */
+  crashes: string[];
+  /** Resets whose after-state was wrong (not on the road / centre / heading / past the zone). */
+  resetProblems: string[];
+  /** Number of resets checked. */
+  resetChecks: number;
+  /** Steps whose item came back (a refill seen while the step ran). */
+  refilled: string[];
+  /** The aim cards left by Continue at speed: speed before / 2 ticks after, health before / 1 s after. */
+  caps: { id: string; before: number; after: number; hp0: number; hp1: number }[];
 }
 
 function press(gate: GateSpec): Partial<InputState> {
@@ -176,7 +199,31 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
       longest: {},
       guardHits: [],
       events: [],
+      crashes: [],
+      resetProblems: [],
+      resetChecks: 0,
+      refilled: [],
+      caps: [],
     };
+    // crash damage the player takes (any cause that is a crash event), by tick
+    const crashTicks: number[] = [];
+    session.onDamageEvent = (target, e) => {
+      if (target === 0 && e.kind === "crash" && e.lost > 0) {
+        crashTicks.push(session.currentTick);
+        log.events.push(`crash:${view.step?.id ?? "-"}/${view.phase}@${session.currentTick}:${e.lost.toFixed(0)}hp`);
+      }
+    };
+    /** Windows (ticks) in which a crash of the player is a bug of the tutorial: after a card, a retry teleport, a refill. */
+    const windows: { from: number; to: number; what: string }[] = [];
+    const L = track.length;
+    const zoneOf = (id: string): number => map.tutorialZones!.find((z) => z.id === id)!.distance;
+    const sNow = (): number => lapDistance(track.nearest(car.position).progress, L);
+    const pendingResets: { tick: number; step: string; kind: string; at: string | null }[] = [];
+    const pendingCaps: { c: (typeof log.caps)[number]; tick: number }[] = [];
+    let waitingTicks = 0;
+    let prevCharges = -1;
+    let prevChargeStep = "";
+    let lastFrozenSpeed = 0;
     const mode: Mode = opt.mode ?? "normal";
     const dummies = track.dummySpots;
     const orig = car.applyHit.bind(car);
@@ -209,6 +256,8 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     let activeTicks = 0; // ticks the current step has been active (continueOnly waits ~1 s before using the item)
     const resetPre = new Set<string>();
     const resetPost = new Set<string>();
+    const resetCard = new Set<string>();
+    const badShot = new Set<string>(); // badAim: the aim steps whose wasted first shot was fired
     const wrecked = new Set<string>();
     let seenCompleted = 0;
     let lastNoticeKey = "";
@@ -250,11 +299,62 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         const counting = view.phase !== "waiting" && view.phase !== "frozen" && view.phase !== "finished";
         if (counting && view.phase !== "easingOut") log.longest[step.id] = (log.longest[step.id] ?? 0) + DT;
       }
+      // windows: a card was dismissed, a retry fade started, an item was refilled
+      if (prevPhase === "frozen" && view.phase !== "frozen") {
+        const t = session.currentTick;
+        windows.push({ from: t, to: t + Math.round(1 / DT), what: `card ${step?.id}` });
+        if (step?.aim && mode === "fast") {
+          const c = { id: step.id, before: lastFrozenSpeed, after: -1, hp0: car.health, hp1: -1 };
+          log.caps.push(c);
+          pendingCaps.push({ c, tick: t });
+        }
+      }
+      if (prevPhase !== "retrying" && view.phase === "retrying") {
+        const t = session.currentTick;
+        windows.push({ from: t, to: t + Math.round((TUTORIAL_TUNING.retryFadeS + 1) / DT), what: `retry ${step?.id}` });
+      }
+      if (view.phase === "frozen") lastFrozenSpeed = car.speedKmh;
+      {
+        const ch = step?.give ? charges(step.give) : -1;
+        if (step && step.id === prevChargeStep && prevCharges === 0 && ch > 0 && view.phase !== "frozen") {
+          const t = session.currentTick;
+          windows.push({ from: t, to: t + Math.round(1 / DT), what: `refill ${step.id}` });
+          if (!log.refilled.includes(step.id)) log.refilled.push(step.id);
+        }
+        prevCharges = ch;
+        prevChargeStep = step?.id ?? "";
+      }
+      for (const pc of pendingCaps) {
+        if (pc.c.after < 0 && session.currentTick >= pc.tick + 2) pc.c.after = car.speedKmh;
+        if (pc.c.hp1 < 0 && session.currentTick >= pc.tick + Math.round(1 / DT)) pc.c.hp1 = car.health;
+      }
+      for (let k = pendingResets.length - 1; k >= 0; k--) {
+        const pr = pendingResets[k]!;
+        if (session.currentTick < pr.tick) continue;
+        pendingResets.splice(k, 1);
+        log.resetChecks++;
+        const n = track.nearest(car.position);
+        let he = car.heading - n.heading;
+        while (he > Math.PI) he -= 2 * Math.PI;
+        while (he < -Math.PI) he += 2 * Math.PI;
+        const s = lapDistance(n.progress, L);
+        const bad: string[] = [];
+        if (car.offRoad) bad.push("off road");
+        if (Math.abs(n.lateral) > 5) bad.push(`${n.lateral.toFixed(1)} m off the centre`);
+        if (Math.abs(he) > 0.8) bad.push(`heading ${he.toFixed(2)} rad`);
+        if (pr.at !== null && s > zoneOf(pr.at) + 15) bad.push(`${(s - zoneOf(pr.at)).toFixed(0)} m past ${pr.at}`);
+        if (bad.length > 0) log.resetProblems.push(`${pr.kind}:${pr.step}@${session.currentTick}: ${bad.join(", ")}`);
+      }
       prevPhase = view.phase;
       if (view.phase !== "frozen") {
         acceptedFor = 0;
         confirmed = false;
       }
+      // the card of the current step was dismissed on the previous iteration (the resetter's "right after the card")
+      const prevCardEnded =
+        windows.length > 0 &&
+        windows[windows.length - 1]!.what === `card ${step?.id}` &&
+        windows[windows.length - 1]!.from === session.currentTick;
       let input: Partial<InputState>;
       const lazyNow = !!step && !!opt.lazy?.includes(step.id);
       const noPlay = mode === "neverPress";
@@ -291,6 +391,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         if (active && step?.id === "brake") target = 35; // the student slows down for the hairpin
         if (active && step?.id === "repair") target = 45;
         if (active && step?.id === "ramPlate") target = 100; // the plate only hurts at speed
+        if (mode === "fast" && step?.aim && !active) target = 130; // arrive at the aim card fast
         const ap = autopilotInput(car, track, target);
         input = { ...ap };
         if (opt.noBrake && step?.id === "brake") {
@@ -302,7 +403,8 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         // v24: the item buttons are locked until the card is dismissed; aim steps are then aimed and fired by the student
         if (play && step?.aim && (mode !== "continueOnly" || activeTicks > 60)) {
           // badAim, first attempt: turn about 40 degrees off the road, then fire into the grass
-          const bad = mode === "badAim" && view.attempt === 1;
+          if (mode === "badAim" && step.give && charges(step.give) < itemMeta(step.give).charges) badShot.add(step.id);
+          const bad = mode === "badAim" && view.attempt === 1 && !badShot.has(step.id);
           let away = false;
           if (bad) {
             const L = track.length;
@@ -415,20 +517,32 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         if (mode === "swerve" && step?.id === "rearGuard") {
           input.steer = Math.floor(session.currentTick / Math.round(0.5 / DT)) % 2 === 0 ? 0.6 : -0.6;
         }
-        if (step?.give && step.objective && buttonOfItem(step.give) !== null) {
+        // the resetter presses Reset in every phase it can: between steps, right after the card, right after a use
+        if (mode === "resetter" && step && step.at !== null && view.phase !== "retrying") {
+          const press = (kind: string, set: Set<string>): void => {
+            set.add(step.id);
+            input.reset = true;
+            log.events.push(`${kind}:${step.id}@${session.currentTick}`);
+            pendingResets.push({ tick: session.currentTick + Math.round(1 / DT), step: step.id, kind, at: step.at });
+          };
+          waitingTicks = view.phase === "waiting" ? waitingTicks + 1 : 0;
+          if (view.phase === "waiting" && !resetPre.has(step.id) && waitingTicks > 90 && zoneOf(step.at) - sNow() > 70)
+            press("resetPre", resetPre);
+          else if (prevCardEnded && step.objective && step.id !== "reset" && !resetCard.has(step.id))
+            press("resetCard", resetCard);
+          else if (
+            step.give &&
+            step.objective &&
+            buttonOfItem(step.give) !== null &&
+            active &&
+            charges(step.give) < itemMeta(step.give).charges &&
+            !resetPost.has(step.id)
+          )
+            press("resetAfter", resetPost);
+        }
+        if (mode === "wreck" && step?.give && step.objective && buttonOfItem(step.give) !== null) {
           const used = active && charges(step.give) < itemMeta(step.give).charges;
-          if (mode === "resetter") {
-            if (view.phase === "waiting" && !resetPre.has(step.id)) {
-              resetPre.add(step.id);
-              input.reset = true;
-              log.events.push(`resetBefore:${step.id}@${session.currentTick}`);
-            } else if (used && !resetPost.has(step.id)) {
-              resetPost.add(step.id);
-              input.reset = true;
-              log.events.push(`resetAfter:${step.id}@${session.currentTick}`);
-            }
-          }
-          if (mode === "wreck" && WRECK_STEPS.includes(step.id) && used && !wrecked.has(step.id)) {
+          if (WRECK_STEPS.includes(step.id) && used && !wrecked.has(step.id)) {
             wrecked.add(step.id);
             d.setHealth(0);
             log.events.push(`wreck:${step.id}@${session.currentTick}`);
@@ -455,6 +569,9 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
       } else if (!n) lastNoticeKey = "";
       if (opt.stopAtStep && view.stepIndex > TUTORIAL_STEPS.findIndex((s) => s.id === opt.stopAtStep)) break;
     }
+    for (const c of crashTicks)
+      for (const w of windows)
+        if (c >= w.from && c <= w.to) log.crashes.push(`crash@${c} ${c - w.from} ticks after ${w.what}@${w.from}`);
     log.finished = view.finished;
     log.ticks = session.currentTick;
     const p = car.position;
@@ -482,6 +599,14 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     results.push({ name, ok: !error && rec.checks.every((c) => c.ok), checks: rec.checks, error });
   };
   const ids = (l: RunLog): string[] => l.completed.map((c) => c.split("@")[0]!);
+  /** In every scenario: the tutorial itself never costs the player health (a card dismissed, a retry teleport, a refill). */
+  const noCrash = (r: Rec, log: RunLog): void =>
+    r.ok(
+      "no crash damage within 1 s of a dismissed card, a retry teleport or a refill",
+      log.crashes.length === 0,
+      log.crashes.slice(0, 4).join(" | ") || "none",
+      "none",
+    );
 
   let full: RunLog | null = null;
   await run("tutorial:studentFinishes", async (r) => {
@@ -500,6 +625,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     r.ok("every step completed (none passed anyway)", missing.length === 0, missing.join(",") || "none", "none");
     r.ok("no retries or pass-anyway notices", log.notices.length === 0, log.notices.join(" ") || "none", "none");
     r.ok("the student froze at the cards", log.frozenSteps > 20, String(log.frozenSteps));
+    noCrash(r, log);
   });
   await run("tutorial:noBrakeRetries", async (r) => {
     const log = await play(ctx, { noBrake: true, stopAtStep: "brake" });
@@ -548,6 +674,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       );
     }
     r.ok("the run got past the smoke hint", ids(log).includes("smokeLookBack"), ids(log).join(","));
+    noCrash(r, log);
   });
   await run("tutorial:newItemsRun", async (r) => {
     // the "New items" card: the short run (Chain shot, the front chapter, the Rookie, Smoke), nothing else, then finished
@@ -563,6 +690,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       ids(log).join(","),
     );
     r.ok("no retries or pass-anyway notices", log.notices.length === 0, log.notices.join(" ") || "none", "none");
+    noCrash(r, log);
   });
   // ---- v24 fool-proofing: each student must still finish every objective step, with no pass-anyway notice
   const fool = async (
@@ -587,6 +715,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       log.invariant.join(" | ") || "none",
       "none",
     );
+    noCrash(r, log);
     extra(log);
     return log;
   };
@@ -594,10 +723,42 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     await fool(r, "masher");
   });
   await run("tutorial:resetter", async (r) => {
+    // Reset between steps, right after each card and right after each use, on every chapter (the Rookie steps too). After
+    // each one, 1 s later: on the road, near the centre, along it, at or behind the step's zone. The run must still complete.
     await fool(r, "resetter", (log) => {
-      const after = log.events.filter((e) => e.startsWith("resetAfter:"));
-      r.ok("a reset after the use of at least 12 items", after.length >= 12, String(after.length), ">= 12");
-      for (const e of after) {
+      const count = (k: string): number => log.events.filter((e) => e.startsWith(`${k}:`)).length;
+      r.ok("resets between steps (at least 20)", count("resetPre") >= 20, String(count("resetPre")), ">= 20");
+      r.ok("resets right after a card (at least 20)", count("resetCard") >= 20, String(count("resetCard")), ">= 20");
+      r.ok("resets right after a use (at least 12)", count("resetAfter") >= 12, String(count("resetAfter")), ">= 12");
+      const chapters = new Set(
+        log.events
+          .filter((e) => e.startsWith("reset"))
+          .map((e) => TUTORIAL_STEPS.find((st) => st.id === e.split(":")[1]!.split("@")[0])?.chapter),
+      );
+      r.ok(
+        "resets in every chapter",
+        [1, 2, 3, 4, 5, 6].every((c) => chapters.has(c as 1)),
+        [...chapters].join(","),
+      );
+      r.ok(
+        "resets at the Rookie steps (oil, spikes, mine, barrier, flares, smoke, rearGuard)",
+        ["oil", "spikes", "mine", "barrier", "flares", "smoke", "rearGuard"].every((id) =>
+          log.events.some((e) => e.startsWith("reset") && e.split(":")[1]!.startsWith(`${id}@`)),
+        ),
+        log.events.join(" "),
+      );
+      r.ok(
+        "every reset was checked",
+        log.resetChecks >= count("resetPre") + count("resetCard") - 2,
+        String(log.resetChecks),
+      );
+      r.ok(
+        "after every reset: on the road, near the centre, along it, not past the step's zone",
+        log.resetProblems.length === 0,
+        log.resetProblems.slice(0, 5).join(" | ") || "none",
+        "none",
+      );
+      for (const e of log.events.filter((x) => x.startsWith("resetAfter:"))) {
         const id = e.split(":")[1]!.split("@")[0]!;
         const at = Number(e.split("@")[1]);
         const doneAt = Number(log.completed.find((c) => c.startsWith(`${id}@`))?.split("@")[1] ?? Infinity);
@@ -614,14 +775,18 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     await fool(r, "continueOnly");
   });
   await run("tutorial:badAim", async (r) => {
+    // the first shot of every aim step goes into the grass; the item then comes back (a refill 1 s later, the same attempt, no
+    // teleport) and the second shot hits; or, when the student drove too far off, the deadline restarts the step. Either way the
+    // step completes with its item back.
     await fool(r, "badAim", (log) => {
       for (const id of ["darts", "chainShot", "chainPair", "harpoon", "anchor", "lookBack"])
-        r.ok(
-          `${id}: first attempt missed, second completed`,
-          (log.attempts[id] ?? 0) >= 2,
-          String(log.attempts[id] ?? 0),
-          ">= 2",
-        );
+        r.ok(`${id}: completed after the wasted shot`, ids(log).includes(id), ids(log).join(","));
+      const back = ["darts", "chainShot", "chainPair", "harpoon", "anchor", "lookBack"].filter((id) =>
+        log.refilled.includes(id),
+      );
+      r.ok("the item came back in at least 4 of the 6 aim steps", back.length >= 4, back.join(",") || "none", ">= 4");
+      if (verbose)
+        console.log(`tutorial badAim: refilled ${log.refilled.join(",")}, attempts ${JSON.stringify(log.attempts)}`);
     });
   });
   await run("tutorial:rearGuardSwerve", async (r) => {
@@ -656,6 +821,30 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       r.ok("at least three of them restarted", restarted >= 3, String(restarted), ">= 3");
     });
   });
+  await run("tutorial:continueNoDamage", async (r) => {
+    // arrives at every aim card at 120+ km/h and Continues: the speed is cut (not a crash), the health is unchanged 1 s later
+    const log = await play(ctx, { mode: "fast", stopAtStep: "anchor" });
+    if (verbose) console.log(`tutorial continueNoDamage: ${JSON.stringify(log.caps)} | ${log.events.join(" ")}`);
+    const want = ["darts", "lookBack", "chainShot", "chainPair", "harpoon", "anchor"];
+    r.ok(
+      "every aim card was reached",
+      want.every((id) => log.caps.some((c) => c.id === id)),
+      log.caps.map((c) => c.id).join(","),
+    );
+    r.ok(
+      "at least four cards were reached at 105 km/h or more",
+      log.caps.filter((c) => c.before >= 105).length >= 4,
+      log.caps.map((c) => `${c.id} ${c.before.toFixed(0)}`).join(", "),
+      ">= 4",
+    );
+    for (const c of log.caps) {
+      // a card reached below the cap speed has nothing to cut
+      if (c.before >= 100)
+        r.ok(`${c.id}: the speed was cut on Continue`, c.after >= 0 && c.after <= 92, c.after.toFixed(0), "<= 92");
+      r.ok(`${c.id}: health unchanged 1 s later`, c.hp1 >= c.hp0 - 1e-6, `${c.hp0.toFixed(1)} -> ${c.hp1.toFixed(1)}`);
+    }
+    noCrash(r, log);
+  });
   await run("tutorial:neverPresses", async (r) => {
     // confirms every card, never uses any item, never drifts: it must still reach the end (pass-anyway notices are expected)
     const log = await play(ctx, { mode: "neverPress", limitS: NEVER_PRESSES_LIMIT_S });
@@ -688,6 +877,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       Object.values(log.attempts).every((a) => a <= 6),
       JSON.stringify(log.attempts),
     );
+    noCrash(r, log);
   });
   return results;
 }

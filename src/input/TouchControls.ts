@@ -449,12 +449,6 @@ export class TouchControls {
     }
   }
 
-  /** v24 tutorial: the mount whose fire button is locked shows a padlock and is dimmed (null clears). Independent of setSlot. */
-  setSlotLocked(slot: SlotName | null): void {
-    for (const name of ["roof", "rear", "front"] as const)
-      this.buttons[name]?.classList.toggle("tc-locked", name === slot);
-  }
-
   /** The first-race coach should show: the overlay is visible and the coach was not seen yet. */
   get coachDue(): boolean {
     return this.visible && !this.opts.coachSeen;

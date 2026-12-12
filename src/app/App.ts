@@ -309,8 +309,6 @@ export class App {
   private prevPadSpecPrev = false;
   private tutorialOverlay: TutorialOverlay | null = null;
   private tutorialOverlaySession: RaceSession | null = null;
-  /** v24: the last locked mount pushed to the touch buttons (the HUD guards its own). */
-  private tutorialLockedSlot: "roof" | "front" | "rear" | null = null;
   /** Touch mode resolved at boot (see AppOptions.touch); the overlay exists only when true. */
   private readonly _touchMode: boolean;
   private portraitQuery: MediaQueryList | null = null;
@@ -634,20 +632,11 @@ export class App {
     // first touch, so a phone booted straight into the tutorial would otherwise show keycaps)
     const device = this._touchMode && dev.device === "kbm" ? "touch" : dev.device;
     overlay.update(tut.view, { device, padStyle: dev.padStyle, touch: { scheme, pedalDrift } });
-    // v24: the item lock's padlock on the slot (desktop HUD and touch buttons)
-    const locked = tut.view.lockedSlot;
-    session.setLockedSlot(locked);
-    if (locked !== this.tutorialLockedSlot) {
-      this.tutorialLockedSlot = locked;
-      sharedTouchControls()?.setSlotLocked(locked);
-    }
   }
 
   private disposeTutorialOverlay(): void {
     this.tutorialOverlay?.dispose();
     this.tutorialOverlay = null;
-    if (this.tutorialLockedSlot !== null) sharedTouchControls()?.setSlotLocked(null);
-    this.tutorialLockedSlot = null;
     this.tutorialOverlaySession = null;
   }
 

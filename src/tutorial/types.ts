@@ -53,8 +53,6 @@ export interface TutorialView {
   /** The latest hint toast (null when none is showing). */
   hint: { stepId: string; age: number } | null;
   notice: TutorialNotice | null;
-  /** v24: the mount whose fire button is locked until the current step's card is dismissed (the HUD draws a padlock on it). */
-  lockedSlot: "roof" | "front" | "rear" | null;
   /** v24: the objective is waiting for the player to use the item and has waited a while: the strip pulses the button glyph. */
   reminder: boolean;
   /** v24: 1 on the first attempt of the current step, +1 per restart (failure, reset, respawn). */
