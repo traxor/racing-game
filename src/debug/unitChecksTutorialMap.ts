@@ -62,7 +62,7 @@ function zones(r: UnitRecorder): void {
     zs.every((z) => z.distance > 0) && zs[zs.length - 1]!.distance + 150 <= sp.length,
     `${sp.length.toFixed(0)} m lap`,
   );
-  r.range("lap length 4 .. 8.5 km", sp.length, 4000, 8500);
+  r.range("lap length 4 .. 11 km", sp.length, 4000, 11000);
   r.ok("start straight: >= 250 m from the spawn to bendsIn", zone("bendsIn") + 5 >= 250);
   r.eq("the map id is the tutorial map id", MAP.id, TUTORIAL_MAP_ID);
 }
@@ -115,7 +115,17 @@ function road(r: UnitRecorder): void {
     "kicker straight (pad to ramp, to the next zone) straight",
     k(zone("sweeperOut") + 20, zone("itemsCard") - 100) < 1 / 1500,
   );
-  r.ok("chapter 3 bends are gentle (radius >= 350 m)", k(zone("itemsCard") - 100, zone("tailOut") + 100) < 1 / 350);
+  r.ok("chapter 3 bends are gentle (radius >= 350 m)", k(zone("itemsCard") - 100, zone("pairOut") + 100) < 1 / 350);
+  r.ok("chain zones on a straight", k(zone("chainAim") - 20, zone("pairOut")) < 1 / 1500);
+  r.ok("harpoon straight: harpoonAim to breakOut", k(zone("harpoonAim") - 20, zone("breakOut") + 10) < 1 / 1500);
+  r.range(
+    "anchor hairpin: radius 24-34 m",
+    1 / mean(zone("anchorIn") + 20, zone("anchorIn") + 10 + Math.PI * 28 - 10),
+    24,
+    34,
+  );
+  r.ok("ramZone: >= 200 m straight", k(zone("ramZone") - 20, zone("ramZone") + 200) < 1 / 1500);
+  r.ok("smokeZone: >= 300 m straight", k(zone("smokeZone"), zone("smokeZone") + 300) < 1 / 1500);
   for (const d of ["oilDrop", "spikesDrop", "mineDrop", "barrierDrop"])
     r.ok(`${d}: >= 220 m of straight or very gentle road after it`, k(zone(d), zone(d) + 220) < 1 / 600);
   r.ok("flaresZone: >= 350 m straight", k(zone("flaresZone"), zone("flaresZone") + 350) < 1 / 1500);
@@ -123,7 +133,16 @@ function road(r: UnitRecorder): void {
   r.ok("boostZone: >= 400 m straight", k(zone("boostZone"), zone("boostZone") + 400) < 1 / 1500);
   r.ok("chapter 5 zones on a straight", k(zone("damageZone") - 50, zone("scoreZone") + 90) < 1 / 1500);
   // no zone sits in a corner except the ones the script sets in one
-  const corner = new Set(["bendsIn", "bendsOut", "hairpinIn", "hairpinOut", "sweeperIn", "sweeperMid", "sweeperOut"]);
+  const corner = new Set([
+    "bendsIn",
+    "bendsOut",
+    "hairpinIn",
+    "hairpinOut",
+    "sweeperIn",
+    "sweeperMid",
+    "sweeperOut",
+    "anchorIn", // the card sits 10 m before the anchor hairpin: the post must be within the grapple's 30 m reach
+  ]);
   for (const z of MAP.tutorialZones!) {
     if (corner.has(z.id)) continue;
     r.ok(
@@ -201,13 +220,40 @@ function placements(r: UnitRecorder): void {
     );
     r.ok(`${id}: no dummy ahead of it before ${out}`, dummiesIn(zone(id), zone(out)).length === 0);
   }
-  // chapter 4: no dummy but the ram one
+  // chapter 3 (v23): the chain shot
+  const chain = dummiesIn(zone("chainAim") + 40, zone("chainAim") + 90);
+  r.ok(
+    "chainAim: 1 dummy ~60 m ahead, off centre but inside the span",
+    chain.length === 1 && Math.abs(chain[0]!.lateral) <= 2,
+  );
+  const pair = dummiesIn(zone("pairAim") + 40, zone("pairAim") + 90);
+  r.ok(
+    "pairAim: 2 dummies side by side ~60 m ahead, inside one chain span",
+    pair.length === 2 &&
+      pair[0]!.distance === pair[1]!.distance &&
+      Math.abs(pair[0]!.lateral + pair[1]!.lateral) < 1e-9 &&
+      Math.abs(pair[0]!.lateral) * 2 + 1.9 <= 3.5 + 1.9, // the footprints (1.9 m wide) must touch a 3.5 m span at both ends
+  );
+  // chapter 4 (v23): front items
+  const harpoon = dummiesIn(zone("harpoonAim") + 20, zone("harpoonAim") + 70);
+  r.ok(
+    "harpoonAim: 1 dummy ~50 m ahead (inside the 60 m harpoon reach), dead ahead",
+    harpoon.length === 1 && Math.abs(harpoon[0]!.lateral) <= 1,
+  );
   const ram = dummiesIn(zone("ramZone") + 60, zone("ramZone") + 100);
   r.ok("ramZone: 1 dummy in the middle of the lane ~80 m ahead", ram.length === 1 && Math.abs(ram[0]!.lateral) <= 1);
-  r.eq("chapter 4 has no dummy except the ram one", dummiesIn(zone("rookieIntro"), zone("damageZone")).length, 1);
+  r.eq("chapter 4 has two dummies: harpoon and ram", dummiesIn(zone("frontIntro"), zone("rookieIntro")).length, 2);
+  r.eq("chapter 5 (rear) has no dummy", dummiesIn(zone("rookieIntro"), zone("damageZone")).length, 0);
   r.eq("no dummy within 400 m after flaresZone", dummiesIn(zone("flaresZone"), zone("flaresZone") + 400).length, 0);
   r.eq("no dummy within 400 m after guardZone", dummiesIn(zone("guardZone"), zone("guardZone") + 400).length, 0);
-  r.eq("dummies: 13 in all", MAP.dummies.length, 13);
+  r.eq("dummies: 17 in all", MAP.dummies.length, 17);
+  // the anchor post: at the centre of the first hairpin, inside the grapple's reach from the card, and alone
+  const posts = MAP.posts ?? [];
+  r.eq("one marked post", posts.length, 1);
+  r.ok(
+    "the post is 10 m after anchorIn (the hairpin start) and 28 m off the line, on the inside (right)",
+    posts.length === 1 && posts[0]!.distance === zone("anchorIn") + 10 && posts[0]!.lateral === 28,
+  );
   r.ok(
     "every dummy and row box lies on the road",
     MAP.dummies.every((d) => Math.abs(d.lateral) <= sp.frame(d.distance).hw - 1) &&

@@ -4,6 +4,7 @@ import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import type { ItemId } from "../../types";
 import { isShield, itemMeta } from "../../weapons/loadout";
 import type { MountedItem } from "../../weapons/loadout";
+import type { GrappleMode } from "../../weapons/grappleMath";
 import { promptFor } from "./itemPrompt";
 import type { Mount, Prompt } from "./itemPrompt";
 
@@ -21,6 +22,9 @@ export const ITEM_NAMES: Record<ItemId, string> = {
   barrier: "BARRIER",
   mine: "MINE",
   boost: "BOOST",
+  smoke: "SMOKE",
+  chainshot: "CHAIN SHOT",
+  grapple: "GRAPPLE",
 };
 
 /** Border / accent colour of each item. */
@@ -38,6 +42,9 @@ export const ITEM_COLOR: Record<ItemId, string> = {
   barrier: "#f2f2ee",
   mine: "#ff4a3a",
   boost: "#4ad8ff",
+  smoke: "#b7bcc4",
+  chainshot: "#9aa4b4",
+  grapple: "#7fe0a8",
 };
 
 /** Border colour of the roof slot / the mini slots with nothing mounted. */
@@ -51,10 +58,14 @@ export function shieldCss(frac: number): string {
   return `rgba(${c[0]},${c[1]},${c[2]},0.95)`;
 }
 
+/** Change-detection key of the Grapple mode glyph (added to the charges by `slotNum`). */
+const GRAPPLE_MODE_KEY = { none: 0, harpoon: 10, anchor: 20, miss: 30 } as const;
+
 /** The number a slot's display depends on besides the item id (change detection, no strings): shield hit points and
  *  seconds left, boost fuel (burns every tick: re-keyed per 0.1 s), else the charges. */
-export function slotNum(m: MountedItem | null): number {
+export function slotNum(m: MountedItem | null, grapple: GrappleMode | null = null): number {
   if (m === null) return 0;
+  if (m.id === "grapple") return m.charges + GRAPPLE_MODE_KEY[grapple ?? "none"];
   if (isShield(m)) return Math.ceil(m.hp) * 1000 + Math.ceil(m.ttl);
   if (m.id === "boost") return Math.ceil(m.charges);
   return m.charges;
@@ -91,6 +102,8 @@ export interface SlotViewCtx {
   padStyle: PadStyle;
   /** Wrecked or not racing: the slot is greyed out. */
   inactive: boolean;
+  /** The Grapple's front-slot glyph: what a Front press would do right now (null: unknown / not the own car). */
+  grappleMode?: GrappleMode | null;
   /** The roof gatling is overheated. */
   gunLocked: boolean;
   /** Blink phase of the locked gatling's heat bar (only matters while locked). */
@@ -117,6 +130,8 @@ export interface SlotViewData {
   dim: boolean;
   /** The button prompt (keycap / pad glyph / passive tag), null on touch. */
   prompt: Prompt | null;
+  /** The Grapple mode glyph to draw in place of the item icon (a mounted Grapple with a charge left and a mode known), else null. */
+  grappleMode: GrappleMode | null;
   /** The roof gatling is overheated. */
   locked: boolean;
 }
@@ -139,6 +154,7 @@ export function slotView(mount: Mount, item: MountedItem | null, ctx: SlotViewCt
       dim: ctx.inactive,
       prompt: promptFor(mount, null, ctx.device, ctx.padStyle),
       locked: false,
+      grappleMode: null,
     };
   }
   const shield = isShield(item);
@@ -174,5 +190,6 @@ export function slotView(mount: Mount, item: MountedItem | null, ctx: SlotViewCt
     dim: ctx.inactive || locked,
     prompt: promptFor(mount, item, ctx.device, ctx.padStyle),
     locked,
+    grappleMode: item.id === "grapple" && item.charges > 0 ? (ctx.grappleMode ?? null) : null,
   };
 }

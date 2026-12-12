@@ -44,9 +44,11 @@ interface TextCtx {
   pedals: boolean;
   /** Pedals scheme where drifting is brake-while-steering. */
   pedalBrakeDrift: boolean;
+  /** The Front fire button's name on this device (keyboard key, pad button, "FRONT" on touch). */
+  frontLabel: string;
 }
 
-function textCtx(device: InputDevice, touch: TextTouch): TextCtx {
+function textCtx(device: InputDevice, touch: TextTouch, padStyle: PadStyle = "xbox"): TextCtx {
   const isTouch = device === "touch";
   const pedals = isTouch && touch.scheme === "pedals";
   return {
@@ -55,6 +57,11 @@ function textCtx(device: InputDevice, touch: TextTouch): TextCtx {
     joystick: isTouch && !pedals,
     pedals,
     pedalBrakeDrift: pedals && touch.pedalDrift === "brake",
+    frontLabel: isTouch
+      ? "FRONT"
+      : device === "pad"
+        ? padLabel(PAD_BINDINGS.front[0]!, padStyle)
+        : keyLabel(KEY_BINDINGS.front[0]!),
   };
 }
 
@@ -75,6 +82,8 @@ export function touchControlFor(action: Action, touch: TextTouch): string {
       return "roof";
     case "secondary":
       return "rear";
+    case "front":
+      return "front";
     case "lookBack":
       return "lookBack";
     case "reset":
@@ -306,6 +315,48 @@ const WORDS: Record<string, WordsFn> = {
       ? "Tap ROOF. It always fires backward and homes in on cars behind you."
       : "It always fires backward and homes in. Fire at the cars behind you.",
   }),
+  chainShot: (t) => ({
+    title: "CHAIN SHOT",
+    tail: "to fire",
+    body: t.touch
+      ? "Tap ROOF. Two weights on a chain wrap a car's wheels: its steering locks and its grip drops."
+      : "Two weights on a chain. It wraps a car's wheels: the steering locks and the grip drops.",
+  }),
+  chainPair: (t) => ({
+    title: "CHAIN PAIR",
+    tail: "to fire",
+    body: t.touch
+      ? "Tap ROOF to catch two cars side by side in one shot: a short rope ties them together."
+      : "Catch two cars side by side in one shot: a short rope ties them together.",
+  }),
+  frontFire: (t) => ({
+    title: "FRONT FIRE",
+    body: t.touch
+      ? "A FRONT button appears with a front item. The slot's glyph shows what a press will hook: a car, a post or nothing."
+      : `The front item has its own button: ${t.frontLabel}. The slot's glyph shows what a press will hook: a car, a post or nothing.`,
+  }),
+  harpoon: (t) => ({
+    title: "HARPOON",
+    tail: "to fire",
+    body: t.touch
+      ? "Aim at the car ahead and tap FRONT. Keep holding FRONT to reel in and be towed to it. Let go to release."
+      : "Aim at the car ahead and fire. Keep holding to reel in and be towed to it. Release to let go.",
+  }),
+  breakFree: (t) => ({
+    title: "BREAK FREE",
+    body: t.pedalBrakeDrift
+      ? "The Rookie will harpoon you. Cut the line: steer hard and press BRAKE at speed to slide free."
+      : t.touch
+        ? "The Rookie will harpoon you. Cut the line: steer into a slide with DRIFT."
+        : "The Rookie will harpoon you. Cut the line: steer hard and drift to slide free.",
+  }),
+  anchor: (t) => ({
+    title: "ANCHOR SWING",
+    tail: "to hook the post",
+    body: t.touch
+      ? "Hold FRONT at the orange post: it hooks and swings you round the hairpin. Let go to fly off straight."
+      : "Hold at the orange post: it hooks and swings you round the hairpin. Let go to fly off straight.",
+  }),
   rookie: () => ({
     title: "THE ROOKIE",
     body: "Meet the Rookie, a sparring car that follows you. Your rear items target it.",
@@ -351,7 +402,18 @@ const WORDS: Record<string, WordsFn> = {
   }),
   ramPlate: () => ({
     title: "RAM PLATE",
-    body: "A passive front shield, 60 HP for 25 s. It also rams: hit a car head-on.",
+    body: "A front shield, 60 HP for 25 s. It needs no button. It also rams: hit a car head-on.",
+  }),
+  smoke: (t) => ({
+    title: "SMOKE",
+    tail: "to drop smoke",
+    body: t.touch
+      ? "A missile is locked on you. Tap REAR to drop smoke: it loses sight of you. Hold REAR for a trail."
+      : "A missile is locked on you. Drop smoke: it loses sight of you. Tap for a burst, hold for a trail.",
+  }),
+  smokeLookBack: () => ({
+    title: "SMOKE",
+    body: "Smoke hides you from missiles, but your own cloud veils your Look back view too.",
   }),
   boost: (t) => ({
     title: "BOOST",
@@ -387,7 +449,7 @@ const TOUCH_SLOTS = ["roof", "rear"];
 
 /** The card of a step for the input device in use. Total over TUTORIAL_STEPS (hint and objective steps get a card too). */
 export function cardFor(step: TutorialStep, device: InputDevice, padStyle: PadStyle, touch: TextTouch): TutorialCard {
-  const t = textCtx(device, touch);
+  const t = textCtx(device, touch, padStyle);
   const fn = WORDS[step.id];
   const w: Words = fn ? fn(t, step) : { title: step.id.toUpperCase(), body: "" };
   const gate = step.gate;
@@ -410,7 +472,8 @@ export function cardFor(step: TutorialStep, device: InputDevice, padStyle: PadSt
     // a combo's first glyph carries its own HOLD tag ("HOLD [C] + [E]"): no lead word then
     const combo = gate.kind === "press" && (gate.all?.length ?? 0) > 0;
     const pedal = step.id === "throttle" || step.id === "brake";
-    lead = combo ? "" : hold || pedal ? "Hold" : step.id === "steer" ? "Use" : "Press";
+    // a hold prompt draws its own HOLD tag ("HOLD [F]"): a "Hold" lead word would double it
+    lead = combo || hold ? "" : pedal ? "Hold" : step.id === "steer" ? "Use" : "Press";
     tail = w.tail ?? "";
   }
 
@@ -422,6 +485,7 @@ export function cardFor(step: TutorialStep, device: InputDevice, padStyle: PadSt
         if (!touchControls.includes(c)) touchControls.push(c);
       }
     } else if (step.spot === "slots") touchControls = [...TOUCH_SLOTS];
+    else if (step.spot === "front") touchControls = ["front"];
     else if (step.spot === "scoreboard") touchControls = ["scoreboard"];
   }
   // pedals scheme: the pedal brakes and the stick steers, so a "stick" gate on throttle still points at the stick
@@ -464,6 +528,16 @@ export function objectiveText(
       return `Decoy the missile with flares  ${count()}`;
     case "shieldHit":
       return `Let the shield take a hit  ${count()}`;
+    case "chainPair":
+      return `Catch two cars in one shot  ${count()}`;
+    case "harpoonTow":
+      return `Harpoon the car ahead and get towed  ${fixed1(Math.min(p, view.target))} / ${secondsText(view.target)} s`;
+    case "tetherBroken":
+      return `Drift to cut the harpoon line  ${count()}`;
+    case "anchorSwing":
+      return `Swing round the post  ${Math.min(Math.round(p), spec.degrees)}/${spec.degrees}\u00b0`;
+    case "lockBroken":
+      return `Break the missile's lock with smoke  ${count()}`;
     case "boostSeconds":
       return `Boost ${fixed1(Math.min(p, spec.seconds))} / ${secondsText(spec.seconds)} s`;
     case "repaired":
@@ -489,7 +563,7 @@ const PAUSE_PAD: Record<PadStyle, string> = { xbox: "MENU", playstation: "OPTION
 /** The toast text of a hint step for the device in use; null for steps that are not hints. */
 export function hintText(step: TutorialStep, device: InputDevice, padStyle: PadStyle, touch: TextTouch): string | null {
   if (step.kind !== "hint") return null;
-  const t = textCtx(device, touch);
+  const t = textCtx(device, touch, padStyle);
   switch (step.id) {
     case "reverse":
       if (t.joystick) return "Stopped? Pull the stick down to reverse.";

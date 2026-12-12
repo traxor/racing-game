@@ -16,11 +16,13 @@ import type { RaceResult } from "./app/AppState";
 import type { Particles } from "./effects/Particles";
 import type { RacerDamageStats } from "./race/DamageLedger";
 import type { IceBlastKind } from "./race/IceHoles";
+import type { TetherOpts, TetherSystem } from "./race/Tethers";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
 import type { CarClassId } from "./vehicle/CarClass";
 import type { CarState } from "./vehicle/CarState";
 import type { DamagePart } from "./vehicle/Damage";
+import type { Concealment } from "./weapons/concealment";
 import type { Loadout } from "./weapons/loadout";
 import type { Weapon } from "./weapons/Weapon";
 
@@ -38,6 +40,8 @@ export interface InputState {
   useItem: boolean;
   /** Held state of the Secondary fire button (the rear item). */
   useSecondary: boolean;
+  /** Held state of the Front fire button (the front item; v23). */
+  useFront: boolean;
   /** Held: rear camera, and roof weapons that can fire backward aim backward. */
   lookBack: boolean;
   /** Held state of the reset-car button (rising edge handled in RaceSession). */
@@ -51,6 +55,7 @@ export const NEUTRAL_INPUT: Readonly<InputState> = Object.freeze({
   drift: false,
   useItem: false,
   useSecondary: false,
+  useFront: false,
   lookBack: false,
   reset: false,
 });
@@ -96,6 +101,9 @@ export const ITEM_IDS = [
   "barrier",
   "mine",
   "boost",
+  "smoke",
+  "chainshot",
+  "grapple",
 ] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
@@ -137,6 +145,12 @@ export interface GameContext {
    * without ice.
    */
   breakIce(at: Vector3, kind: IceBlastKind, owner: number): void;
+  /** The smoke volumes (weapons/concealment.ts): the shared query for locks, bots, the veil, the minimap and the nametags. */
+  readonly concealment: Concealment;
+  /** `owner` dropped smoke behind it (sim event, from the Smoke item): a burst (tap) or a trail puff (`puff`). Spawns the volume in `concealment`. */
+  dropSmoke(owner: Car, puff: boolean): void;
+  /** A Chain shot wrapped `car` at `at` (sim event, weapons/chainshot.ts): sparks and the clank. No-op headless. ONLINE (later): a `chainWrap` NetEvent. */
+  chainWrapAt(car: Car, at: Vector3): void;
   /** `owner` drops a rear deployable behind it (sim event): oil, spikes and mine are ground hazards, the barrier a physics block. */
   deploy(owner: Car, kind: DeployKind): void;
   /** True only while a client predicts its own car (RaceSession.stepPredicted): item presses run their car-local part
@@ -147,6 +161,12 @@ export interface GameContext {
   notePredictedPress?(car: Car, item: ItemId, aim: "front" | "back"): void;
   /** Tutorial only: the item a box gives `car` instead of rolling (null / absent = a normal roll; item rows still give one item per pass). */
   itemRollOverride?: ((car: Car) => ItemId | null) | null;
+  /** The tether pool (v23, race/Tethers.ts): `attachCars` / `attachAnchor` / `release` / `releaseCar` / `forCar`, and
+   *  `findAnchor(carIndex)` = the solid obstacle (tree, rock, building) a car would hook, as a world point on its surface.
+   *  Car indices are positions in `cars`. */
+  readonly tethers: TetherSystem;
+  /** The Grapple threw its bolt (sim event: the launch cue; `mode` = what the probe said). Optional: unit-check contexts omit it. */
+  grappleFired?(owner: Car, mode: "harpoon" | "anchor" | "miss"): void;
 }
 
 /** The rear deployables (the item ids whose press drops something on the road). */
@@ -356,7 +376,7 @@ export interface DebugApi {
   missileHit(car: number, fromAngleDeg?: number): void;
   /** Presses Primary fire (default) or Secondary fire once for `racer`: the next tick on which the button was up
    *  presses it (rising edge). */
-  pressUseItem(racer: number, button?: "primary" | "secondary"): void;
+  pressUseItem(racer: number, button?: "primary" | "secondary" | "front"): void;
   /** Autopilot override for one racer (any control); off returns it to its own control. */
   setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh?: number): void;
   /** teleport() for any car (racer or dummy); racers resync their checkpoint state unless keepRaceState. */
@@ -381,6 +401,8 @@ export interface DebugApi {
   setCarState(car: number, state: CarState): void;
 
   giveItem(item: ItemId | null): void;
+  /** Debug: drops a smoke cloud (a burst of radius `r`, default TUNING.weapons.smoke.burstRadiusM) at ground (x, z); no owner. Returns the volume count. */
+  smokeAt(x: number, z: number, r?: number): number;
   /** false: the render loop stops ticking the sim; only advance() moves time. Default true. */
   setRealtime(on: boolean): void;
   /** Restores the initial state: cars at their spots and at rest, items/hit counts/laps cleared,
@@ -405,4 +427,23 @@ export interface DebugApi {
   spectateCycle(dir: 1 | -1): boolean;
   /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** Debug (v23): ties car `a` to car `b` (kind "harpoon": a's front bumper to b's rear bumper) or to a world point
+   *  (kind "anchor"). `opts` overrides the tether numbers (rest length, stiffness, reel, break limits, TTL ...). Returns the
+   *  tether id, or -1 when the pool is full. */
+  tether(a: number, b: number | { x: number; y: number; z: number }, opts?: TetherOpts): number;
+  /** Debug: releases tether `id` (cause "manual"), or every tether without an id. Returns how many were live. */
+  untether(id?: number): number;
+  /** Debug: the live and snapping tethers (id, kind, state, cause, ends' cars, tension N, length m, rest m, age s). */
+  tethers(): {
+    id: number;
+    kind: string;
+    state: string;
+    cause: string | null;
+    carA: number;
+    carB: number;
+    tension: number;
+    length: number;
+    rest: number;
+    age: number;
+  }[];
 }

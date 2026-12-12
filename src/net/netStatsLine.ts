@@ -45,3 +45,9 @@ export function netStatsPredictionText(prev: NetStatsSample | null, cur: NetStat
     `late ${cur.late} (repeated ${cur.repeated})`
   );
 }
+
+/** v23: the live tethers, smoke volumes and lying chains the client holds ("" when there are none, so the line stays out of the way). */
+export function netStatsWorldText(tethers: number, smoke: number, chains: number): string {
+  if (tethers + smoke + chains <= 0) return "";
+  return `v23  tethers ${tethers}  smoke ${smoke}  chains ${chains}`;
+}

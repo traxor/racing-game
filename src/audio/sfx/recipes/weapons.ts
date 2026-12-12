@@ -487,6 +487,22 @@ export function flareFizz(seed: number): Float32Array {
   return loopFinish(out, 0.7);
 }
 
+/** Smoke burst: a canister pop, then a pressurised hiss that swells into a soft whoosh and thins out. */
+export function smokeBurst(seed: number): Float32Array {
+  const n = seconds(1.6);
+  const pop = env(filt(whiteNoise(n, seed), "bandpass", 700, 0.6), attDecay(0.0005, 0.04));
+  const thump = env(osc(n, expSweep(120, 55, 0.08)), attDecay(0.001, 0.08));
+  const hiss = env(
+    filt(whiteNoise(n, seed + 1), "highpass", 2400, 0.7),
+    (t) => Math.min(1, t / 0.04) * Math.exp(-Math.max(0, t - 0.15) * 2.4),
+  );
+  const whoosh = env(
+    filt(pinkNoise(n, seed + 2), "bandpass", 900, 0.5),
+    (t) => Math.min(1, t / 0.18) * Math.exp(-Math.max(0, t - 0.2) * 2.0),
+  );
+  return finish(sum(n, [pop, 0.8], [thump, 0.6], [hiss, 0.45], [whoosh, 0.55]), 0.85, 0.1);
+}
+
 /** Oil splat: a wet slap with a squelch. */
 export function oilSplat(seed: number): Float32Array {
   const n = seconds(0.7);
@@ -564,4 +580,93 @@ export function mineChirp(): Float32Array {
   const n = seconds(0.4);
   const c = (): Float32Array => toneBurst(0.075, expSweep(2400, 3300, 0.075), [1, 0.3, 0.12], 0.003, 0.015);
   return finish(sum(n, [c(), 0.8], [c(), 0.8, 0.1], [c(), 0.8, 0.2]), 0.82, 0.04);
+}
+
+// ---------------------------------------------------------------- tethers (v23)
+
+/** Grapple launch: a pneumatic thump, a short air burst and a rising zip of the bolt leaving the barrel. */
+export function grappleFire(seed: number): Float32Array {
+  const n = seconds(0.5);
+  const thump = env(osc(n, expSweep(150, 45, 0.09)), attDecay(0.001, 0.07));
+  const puff = env(filt(whiteNoise(n, seed), "bandpass", 1500, 0.8), attDecay(0.0008, 0.05));
+  const zip = env(harmonics(n, expSweep(900, 2600, 0.18), [1, 0.3]), (t) => Math.min(1, t / 0.01) * Math.exp(-t * 14));
+  const clack = env(filt(whiteNoise(n, seed + 1), "highpass", 3200, 0.8), attDecay(0.0003, 0.012));
+  return finish(drive(sum(n, [thump, 0.8], [puff, 0.6], [zip, 0.25], [clack, 0.35]), 1.15), 0.85, 0.06);
+}
+
+/** Hook clank: a hard metal strike with a short ring and a dull thunk (a grapple biting into a bumper or a trunk). */
+export function tetherHook(seed: number): Float32Array {
+  const n = seconds(0.55);
+  const r = rng(seed);
+  const strike = ring(env(whiteNoise(n, seed), attDecay(0.0002, 0.003)), metalModes(520 + r() * 80, r, 0.22, 6));
+  const thunk = env(osc(n, expSweep(210, 70, 0.08)), attDecay(0.002, 0.05));
+  const bite = env(filt(whiteNoise(n, seed + 1), "bandpass", 2400, 0.9), attDecay(0.0005, 0.02));
+  return finish(drive(sum(n, [pk(strike, 1), 0.8], [thunk, 0.7], [bite, 0.45]), 1.2), 0.85, 0.06);
+}
+
+/** Cable snap: a sharp whip crack, a high metallic twang falling away and a short rattle. */
+export function tetherSnap(seed: number): Float32Array {
+  const n = seconds(0.9);
+  const r = rng(seed);
+  const crack = env(filt(whiteNoise(n, seed), "highpass", 2500, 0.7), attDecay(0.0002, 0.012));
+  const twang = env(harmonics(n, expSweep(1500, 380, 0.4), [1, 0.4, 0.2]), attDecay(0.001, 0.16));
+  const hum = ring(env(whiteNoise(n, seed + 1), attDecay(0.0002, 0.003)), metalModes(900 + r() * 100, r, 0.3, 5));
+  const rattle = env(
+    filt(
+      impulses(n, seed + 2, (t) => 70 * Math.exp(-t * 4), 1.5),
+      "bandpass",
+      3000,
+      1.2,
+    ),
+    (t) => Math.exp(-t * 6),
+  );
+  return finish(drive(sum(n, [crack, 0.9], [twang, 0.5], [pk(hum, 1), 0.5], [pk(rattle, 1), 0.3]), 1.3), 0.9, 0.1);
+}
+
+/**
+ * Tension whine (loop): a taut-cable hum, a thin metallic tone with slow beating and a little strand creak. The runtime
+ * sets the gain by tension and the rate (pitch) from 0.8 to 1.5.
+ */
+export function tetherWhine(seed: number): Float32Array {
+  const len = seconds(1.2);
+  const a = loopTone(len, 330, [[3, 0.012]]);
+  const b = loopTone(len, 331.7, [[2, 0.01]], 1.3);
+  const hi = loopTone(len, 990, [[5, 0.02]], 0.4);
+  const creak = noiseLoop((n) => filt(pinkNoise(n, seed), "bandpass", 1300, 3), 1.2, 0.5, 0.2);
+  const out = sum(len, [a, 0.6], [b, 0.6], [hi, 0.25], [creak, 0.18]);
+  return loopFinish(out, 0.7);
+}
+
+// ---------------------------------------------------------------- chain shot (v23)
+
+/** Chain shot in flight (loop, the projectile, spatial): two weights whirling round, a pulsing whoosh with a thin chain rattle. */
+export function chainWhirl(seed: number): Float32Array {
+  const len = seconds(1);
+  const air = noiseLoop((n) => filt(pinkNoise(n, seed), "bandpass", 1500, 0.8), 1, 0.7, 0.2);
+  const tone = loopTone(len, 240, [[7, 0.05]]);
+  const rattle = loopTone(len, 3100, [[7, 0.2]], 0.6); // the chain's thin ring, pulsing with the spin
+  const out = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const pulse = 0.5 + 0.5 * Math.cos((TAU * 7 * i) / len); // two weights, 3.5 turns a second
+    out[i] = air[i]! * (0.35 + 0.65 * pulse) + tone[i]! * 0.12 * pulse + rattle[i]! * 0.2 * pulse * pulse;
+  }
+  return loopFinish(out, 0.75);
+}
+
+/** Chain wrap: iron weights slamming into the wheels, a dull thunk and a rattle of links settling. */
+export function chainClank(seed: number): Float32Array {
+  const n = seconds(0.8);
+  const r = rng(seed);
+  const strike = ring(env(whiteNoise(n, seed), attDecay(0.0002, 0.003)), metalModes(380 + r() * 60, r, 0.25, 6));
+  const thunk = env(osc(n, expSweep(170, 60, 0.07)), attDecay(0.002, 0.06));
+  const rattle = env(
+    filt(
+      impulses(n, seed + 2, (t) => 90 * Math.exp(-t * 5), 1.5),
+      "bandpass",
+      2800,
+      1.1,
+    ),
+    (t) => Math.exp(-t * 7),
+  );
+  return finish(drive(sum(n, [pk(strike, 1), 0.8], [thunk, 0.6], [pk(rattle, 1), 0.55]), 1.2), 0.88, 0.06);
 }

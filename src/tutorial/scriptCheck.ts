@@ -26,6 +26,7 @@ export function checkScript(steps: readonly TutorialStep[]): string[] {
       if (by < 0) out.push(`${s.id}: unknown by zone ${o.by}`);
       else if (s.at !== null && by <= at && s.at !== o.by) out.push(`${s.id}: by ${o.by} is not after at ${s.at}`);
     }
+    if (s.rookieHoldFront && !s.rookieFire) out.push(`${s.id}: rookieHoldFront without rookieFire`);
     if (o?.retry) {
       const rz = zi(o.retry.zone);
       if (rz < 0) out.push(`${s.id}: unknown retry zone ${o.retry.zone}`);

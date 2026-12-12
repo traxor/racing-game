@@ -68,7 +68,7 @@ export const DEFAULT_TOUCH_OPTIONS: TouchOptions = {
   coachSeen: false,
 };
 
-export type SlotName = "roof" | "rear";
+export type SlotName = "roof" | "rear" | "front";
 
 export interface SlotView {
   iconUrl?: string | null;
@@ -81,6 +81,8 @@ export interface SlotView {
   flash?: boolean;
   /** Small chip on the button corner (the front mount's passive item on the ROOF button); null / absent hides it. */
   chip?: string | null;
+  /** Hide the whole button (FRONT while the front mount holds no button-driven item). */
+  hidden?: boolean;
 }
 
 const BUTTONS: readonly TouchControl[] = [
@@ -88,6 +90,7 @@ const BUTTONS: readonly TouchControl[] = [
   "drift",
   "rear",
   "roof",
+  "front",
   "lookBack",
   "reset",
   "resetBtn",
@@ -101,6 +104,7 @@ const LABELS: Partial<Record<TouchControl, string>> = {
   drift: "Drift",
   roof: "Roof",
   rear: "Rear",
+  front: "Front",
   lookBack: "Back",
   reset: "Reset",
   specNext: "Next",
@@ -113,6 +117,7 @@ const isReset = (c: TouchControl): boolean => c === "reset" || c === "resetBtn";
 const COACH_TAIL: readonly (readonly [string, string])[] = [
   ["ROOF", "TAP / HOLD: USE ITEM"],
   ["REAR", "TAP / HOLD: USE ITEM"],
+  ["FRONT", "TAP / HOLD: USE FRONT ITEM"],
   ["BACK", "HOLD: LOOK BACK"],
 ];
 
@@ -170,6 +175,7 @@ export class TouchControls {
     drift: false,
     useItem: false,
     useSecondary: false,
+    useFront: false,
     lookBack: false,
     reset: false,
   };
@@ -180,6 +186,8 @@ export class TouchControls {
   /** Called when a spectate arrow is pressed (1 next, -1 previous): the App cycles the watched car. */
   onSpectate: ((dir: 1 | -1) => void) | null = null;
   private spectating = false;
+  /** The FRONT button shows only while the front mount holds a button-driven item (setSlot). */
+  private frontHidden = true;
   /** setWatchOnly: no driving controls at all (a pure spectator). */
   private watchOnly = false;
   /** Called once when the first-race coach was shown and then hidden (App stores `coachSeen`). */
@@ -278,7 +286,7 @@ export class TouchControls {
       const chip = document.createElement("div");
       chip.className = "tc-chip";
       b.append(ring, icon, label, badge, chip);
-      if (c === "reset" || c === "resetBtn" || c === "specNext" || c === "specPrev") b.hidden = true;
+      if (c === "reset" || c === "resetBtn" || c === "specNext" || c === "specPrev" || c === "front") b.hidden = true;
       this.buttons[c] = b;
       root.appendChild(b);
     }
@@ -383,6 +391,7 @@ export class TouchControls {
     if (on === this.spectating) return;
     this.spectating = on;
     for (const c of ["roof", "rear", "lookBack"] as const) this.setControlHidden(c, on);
+    this.setControlHidden("front", on || this.frontHidden);
     this.setControlHidden("specNext", !on);
     this.setControlHidden("specPrev", !on);
   }
@@ -409,6 +418,10 @@ export class TouchControls {
 
   /** Item slot view (WP2 may replace the content rendering; this is the simple version). */
   setSlot(slot: SlotName, view: SlotView): void {
+    if (slot === "front") {
+      this.frontHidden = !!view.hidden;
+      this.setControlHidden("front", this.frontHidden || this.spectating);
+    }
     const b = this.buttons[slot]!;
     const icon = b.querySelector<HTMLElement>(".tc-icon")!;
     const label = b.querySelector<HTMLElement>(".tc-label")!;
@@ -459,7 +472,7 @@ export class TouchControls {
       o.throttle = 0;
       o.brake = 0;
       o.steer = 0;
-      o.drift = o.useItem = o.useSecondary = o.lookBack = o.reset = false;
+      o.drift = o.useItem = o.useSecondary = o.useFront = o.lookBack = o.reset = false;
       this.resetLatch.clear();
       return o;
     }
@@ -485,6 +498,7 @@ export class TouchControls {
     }
     o.useItem = held(a, "roof");
     o.useSecondary = held(a, "rear");
+    o.useFront = held(a, "front");
     o.lookBack = held(a, "lookBack");
     o.reset = this.resetLatch.sample(held(a, "reset") || held(a, "resetBtn"));
     return o;

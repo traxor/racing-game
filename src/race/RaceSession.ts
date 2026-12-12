@@ -7,6 +7,8 @@ import { TUTORIAL_TUNING } from "../tutorial/script";
 import type { TutorialControl } from "../tutorial/types";
 import { TutorialDirector } from "../tutorial/TutorialDirector";
 import type { TutorialHost } from "../tutorial/TutorialDirector";
+import { tutorialStepsFor } from "../tutorial/script";
+import type { TutorialRun } from "../tutorial/script";
 import { lapDistance, zoneTable } from "../tutorial/zones";
 import { FUEL_PER_S } from "../weapons/boostItem";
 import { partIndex } from "../vehicle/Damage";
@@ -59,6 +61,7 @@ import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
 import { waterMirrorWarm } from "../scenery/Water";
 import type { Snowfall } from "../effects/Snowfall";
+import type { SmokeVeil } from "../effects/SmokeVeil";
 import { Track } from "../track/Track";
 import { TunnelShape } from "../track/Tunnel";
 import { ITEM_IDS, NEUTRAL_INPUT } from "../types";
@@ -92,6 +95,14 @@ import { primeBotCaches } from "../ai/prime";
 import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
 import type { HazardInput } from "../ai/Perception";
 import { GroundHazards } from "./GroundHazards";
+import { TetherSystem } from "./Tethers";
+import type { TetherEvent } from "./Tethers";
+import { PHASE_LATCHED, grappleState, probeFor } from "../weapons/grappleItem";
+import type { GrappleMode } from "../weapons/grappleMath";
+import { TetherFx } from "../effects/TetherFx";
+import { ChainWrapFx } from "../effects/ChainWrapFx";
+import { ChainWeights } from "../weapons/ChainWeights";
+import { chainThreatened } from "../weapons/chainshot";
 import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
 import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
 import { IceHoleFx } from "../effects/IceHoleFx";
@@ -115,6 +126,13 @@ import { SimLoop } from "./SimLoop";
 import type { RaceCarState } from "./RaceManager";
 import type { CarState } from "../vehicle/CarState";
 import type { NetCar, NetDmgKind, NetEvent, NetHazard, NetHole, NetProjectile, NetSnapshot } from "../net/protocol";
+import { decodeTethers, encodeTethers, tetherKindCode, tetherCauseCode } from "../net/tetherNet";
+import { decodeSmoke, encodeSmoke } from "../net/smokeNet";
+import { decodeChains, encodeChains, encodeWrap } from "../net/chainNet";
+import type { LyingChainNet, ReplicaChain } from "../net/chainNet";
+import { LyingChainViews } from "../weapons/LyingChainViews";
+import { LyingChain } from "../weapons/ChainWeights";
+import { smokeTrailing } from "../weapons/smokeItem";
 import type { ReplicaSource, SampledInput } from "../net/replica";
 import { Prediction, aheadJumpSnaps } from "../net/Prediction";
 import {
@@ -169,9 +187,11 @@ import {
   CAR_FLAG_DRIFTING,
   CAR_FLAG_FIRING,
   CAR_FLAG_OVERHEAT,
+  CAR_FLAG_SMOKING,
   CAR_FLAG_STUCK,
   CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
+  NET_GRAPPLE_MODES,
   TICK_RATE,
   dmgKindCode,
   dmgKindFromCode,
@@ -184,6 +204,8 @@ import {
 import { emptyLoadout, itemMeta, mountItem, pickupFactor } from "../weapons/loadout";
 import { carsSeeEachOther, resetGun, slewAngle } from "../weapons/gatling";
 import { gatlingTarget } from "../weapons/locks";
+import { Concealment } from "../weapons/concealment";
+import type { SmokeVolume } from "../weapons/concealment";
 import { fanOffset } from "../weapons/HornetSwarm";
 import {
   PendingFx,
@@ -268,6 +290,9 @@ export interface RaceSessionOptions {
    *  the Rookie (sparring car). The session runs a TutorialDirector (`session.tutorial`), skips the countdown and puts
    *  the HUD in tutorial mode. */
   tutorial?: boolean;
+  /** Tutorial race: begin at the first step of this chapter (the "New items" entry point): the player is put on the road
+   *  just before that step's zone, the earlier chapters are not played. Default 1 (the whole tutorial). */
+  tutorialRun?: TutorialRun;
   /** Online server only (ServerRace passes TUNING.race.idle; src/race/activity.ts): a human racer who has not finished
    *  is retired (DNF, as a leaver) once idle (no fresh non-neutral input for `idleS`) or stalled (no new gate for
    *  `noProgressS`), never before `graceAfterGoS`. Bots are never retired. Sim time only (deterministic). Absent
@@ -294,6 +319,19 @@ const COUNTDOWN_HOLD_INPUT: Readonly<InputState> = Object.freeze({ ...NEUTRAL_IN
  *  who joined a running race has seconds of them buffered). */
 const CATCH_UP_EVENT_TICKS = 12;
 
+/** Replica: a predicted Smoke burst is the server's volume when their ages differ by less than this (s), and it fizzles when a
+ *  snapshot this many ticks past its key still lacks the volume. */
+const SMOKE_MATCH_S = 0.15;
+const EMPTY_WATCH: readonly number[] = [];
+const NOOP_TETHER_EVENT = (): void => {};
+
+/** A car's chain wrap as the snapshot's `wr` field (absent while it is not wrapped). */
+function wrapField(car: Car): { wr?: [number, number, number] } {
+  const w = encodeWrap(car.hp.wrapLeft, car.hp.wrapSteer, car.hp.wrapGrip);
+  return w ? { wr: w } : {};
+}
+const SMOKE_GRACE_TICKS = 18;
+
 /** The authoritative world state for a network snapshot (src/net/protocol.ts); the server adds ack/race/type. */
 export type NetWorld = Omit<NetSnapshot, "type" | "ack" | "race" | "me"> & {
   raceStates: RaceCarState[];
@@ -310,6 +348,7 @@ interface RacerSlot {
   /** Held state of Primary / Secondary fire on the previous tick (edge detection). */
   prevUse: boolean;
   prevSecondary: boolean;
+  prevFront: boolean;
   prevReset: boolean;
   /** Debug: drive this racer with the autopilot at this speed (km/h) whatever its control; null = off. */
   autopilotOverride: number | null;
@@ -318,6 +357,7 @@ interface RacerSlot {
   /** Debug: press Primary / Secondary fire for one tick (a rising edge); cleared once applied. */
   pulseUse: boolean;
   pulseSecondary: boolean;
+  pulseFront: boolean;
   /** Left the race (disconnected): neutral input, not waited for at the finish, ranked DNF. */
   retired: boolean;
   /** control "ai" only: this racer's bot brain. */
@@ -419,7 +459,19 @@ export class RaceSession implements GameContext {
   private weapons: Weapon[] = [];
   /** Rear deployables on the road: oil, spikes and mines as pure data; barriers as physics bodies (see race/GroundHazards.ts). */
   readonly hazards = new GroundHazards();
+  /** Smoke clouds as pure data (weapons/concealment.ts): the one query for locks, bots, the screen veil, minimap and nametags. */
+  readonly concealment = new Concealment();
   private barriers: Barrier[] = [];
+  /** Tethers (v23, race/Tethers.ts): the pool of cables between cars and anchors, stepped after the car update (GameContext.tethers). */
+  tethers!: TetherSystem;
+  /** Browser: the cables' look (effects/TetherFx.ts). */
+  private tetherFx: TetherFx | null = null;
+  /** Browser: the chain loops round the wheels of wrapped cars (effects/ChainWrapFx.ts). */
+  private chainWrapFx: ChainWrapFx | null = null;
+  /** Replica: the chains lying on the road (the snapshot's `chains`), drawn in the browser (weapons/LyingChainViews.ts). */
+  private lyingViews: LyingChainViews | null = null;
+  /** Replica: the newest snapshot's lying chains. */
+  replicaChains: readonly ReplicaChain[] = [];
   /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
   readonly iceHoles: IceHoles | null;
   /** Holes whose `iceOpen` event is still to come (offline / server). */
@@ -476,9 +528,10 @@ export class RaceSession implements GameContext {
    *  resuming from a pause leaves a freeze in place) and how far the world has eased toward a stop (0 running .. 1 stopped). */
   private tut: TutorialDirector | null = null;
   private readonly tutorialOpt: boolean;
+  private readonly tutorialRun: TutorialRun | undefined;
   private frozen = false;
   /** Buttons of the gate press that ended the last freeze, ORed into the local racer's next tick once. */
-  private gateLatch: { useItem: boolean; useSecondary: boolean; reset: boolean } | null = null;
+  private gateLatch: { useItem: boolean; useSecondary: boolean; useFront: boolean; reset: boolean } | null = null;
   private freezeLevel = 0;
   /** A homing missile was aimed at the player when this tick's items stage began (so a flare press can tell it was a decoy). */
   private tutThreat = false;
@@ -528,6 +581,8 @@ export class RaceSession implements GameContext {
   private readonly eye = newEye();
   /** Snow maps (theme.weather.snow), browser only: the snow overlay post-process (null when the setting is off). */
   private snowfall: Snowfall | null = null;
+  /** Browser: the grey veil when the camera is in / looks through smoke (effects/SmokeVeil.ts). */
+  private smokeVeil: SmokeVeil | null = null;
   /** Replica: seconds until the next drawn tracer of each firing car (the gun fires 20 rounds a second). */
   private replicaGunClock: number[] = [];
   private nextWeaponId = 1;
@@ -698,6 +753,7 @@ export class RaceSession implements GameContext {
     this.nearMax = Math.max(0, Math.floor(opts.nearCars ?? TUNING.net.prediction.near.count));
     this.spectateMode = opts.replica ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
+    this.tutorialRun = opts.tutorialRun;
     if (this.tutorialOpt && !opts.map.tutorialZones)
       throw new Error(`tutorial race on map "${opts.map.id}" without tutorialZones`);
     this.iceHoles = opts.map.terrain.frozen ? new IceHoles(() => this.rngFn()) : null;
@@ -714,11 +770,13 @@ export class RaceSession implements GameContext {
       queue: new InputQueue(),
       prevUse: false,
       prevSecondary: false,
+      prevFront: false,
       prevReset: false,
       autopilotOverride: null,
       inputOverride: null,
       pulseUse: false,
       pulseSecondary: false,
+      pulseFront: false,
       retired: false,
       fresh: false,
       drove: false,
@@ -757,6 +815,18 @@ export class RaceSession implements GameContext {
     const scene = this.scene;
     const g = this.graphics;
     const P = this.loadProfiler;
+    // the tether pool (pure data): reads the track and cars lazily, so it can exist before either is built
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the host getters need the session
+    const self = this;
+    this.tethers = new TetherSystem({
+      scene,
+      get track() {
+        return self.track;
+      },
+      get cars() {
+        return self.cars;
+      },
+    });
     P?.begin("physics");
     await initPhysics(scene, wasmBinary);
     P?.end("physics");
@@ -769,6 +839,9 @@ export class RaceSession implements GameContext {
       this.env = createEnvironment(scene, g, this.map.theme);
       this.particles = new Particles(scene, g, { snow: this.map.terrain.surface === "alpine" });
       this.gunFx = new GunFx(scene);
+      this.tetherFx = new TetherFx(scene, !!this.map.theme?.night);
+      this.chainWrapFx = new ChainWrapFx(scene, this.cars.length, !!this.map.theme?.night);
+      if (this.replica) this.lyingViews = new LyingChainViews(scene);
     }
     P?.end("environment");
     await this.paintYield();
@@ -975,6 +1048,11 @@ export class RaceSession implements GameContext {
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
       this.snowfall?.reattach(); // the snow pass goes last in the camera's chain
+      {
+        const { SmokeVeil: SV } = await import("../effects/SmokeVeil"); // browser only: never loaded by the sim or the server
+        if (this.disposed) return;
+        this.smokeVeil = new SV(scene, this.concealment, this.chase.camera);
+      }
       await loadHudIcons();
       this.hud = new Hud(scene, this.hudOptions());
       if (this.tut) this.hud.setTutorial(true);
@@ -1103,6 +1181,8 @@ export class RaceSession implements GameContext {
       // map one hole in each visual phase; endWarm() (in `finally`) puts all of it back
       if (this.particles) this.particles.warmAll(far);
       this.gunFx?.warm(far);
+      this.tetherFx?.warm(far);
+      this.chainWrapFx?.warm(far);
       this.iceFx?.warm(this.tickCount);
       if (this.particles) {
         await yieldToMain();
@@ -1279,6 +1359,8 @@ export class RaceSession implements GameContext {
       try {
         this.particles?.endWarm();
         this.gunFx?.endWarm();
+        this.tetherFx?.endWarm();
+        this.chainWrapFx?.endWarm();
         this.iceFx?.endWarm();
       } catch {
         /* disposed with the scene */
@@ -1561,6 +1643,7 @@ export class RaceSession implements GameContext {
       this.post?.setMotionMaskCars(this.cars);
       this.snowfall = null;
       this.syncSnowfall(next);
+      this.smokeVeil?.reattach();
     }
 
     if (dressing || sceneryParts) {
@@ -1611,6 +1694,40 @@ export class RaceSession implements GameContext {
     this.netEvents.push({ type: "flare", tick: this.tickCount, car: this.racers.indexOf(car) });
     this.flareBurstAt(car);
   }
+  /** GameContext.chainWrapAt: a wrap (the state itself is on the car): the `chainWrap` event for the clients, and the presentation. */
+  chainWrapAt(car: Car, at: Vector3): void {
+    this.netEvents.push({
+      type: "chainWrap",
+      tick: this.tickCount,
+      car: this.racers.indexOf(car),
+      at: [round(at.x, 2), round(at.y, 2), round(at.z, 2)],
+    });
+    this.chainWrapFxAt(car, at);
+  }
+  /** The clank and the sparks of a wrap (a replica plays them from the `chainWrap` event). */
+  private chainWrapFxAt(car: Car, at: Vector3): void {
+    if (!this.particles && !this.audio) return;
+    const p = this.chainScratch.set(
+      car.position.x - car.forward.x * 1.3,
+      car.position.y - 0.2,
+      car.position.z - car.forward.z * 1.3,
+    ); // the rear wheels
+    this.chainNormal.set(-car.forward.x, 0.3, -car.forward.z);
+    this.particles?.sparks(p, this.chainNormal);
+    this.audio?.chainWrap(at, car);
+  }
+  private readonly chainScratch = new Vector3();
+  private readonly chainNormal = new Vector3();
+  /** GameContext.grappleFired: the launch thump (spatial, a bit louder for the view car) and the `grapple` event for the clients. */
+  grappleFired(owner: Car, mode: "harpoon" | "anchor" | "miss"): void {
+    this.netEvents.push({
+      type: "grapple",
+      tick: this.tickCount,
+      car: this.racers.indexOf(owner),
+      m: NET_GRAPPLE_MODES.indexOf(mode),
+    });
+    this.audio?.grappleFire(owner);
+  }
   deploy(owner: Car, kind: DeployKind): void {
     const p = dropPoint(this, owner, kind);
     const ownerIdx = this.cars.indexOf(owner);
@@ -1621,6 +1738,154 @@ export class RaceSession implements GameContext {
     }
     this.netEvents.push({ type: "deploy", tick: this.tickCount, car: ownerIdx, k: kind });
     this.deployFx(kind, p.x, p.y, p.z, owner);
+  }
+  /**
+   * GameContext.dropSmoke: the Smoke item dropped a burst (`puff` false: radius burstRadiusM, burstTtlS) or a trail puff
+   * behind `owner`. Spawns the volume and plays the cloud. ONLINE: the snapshot's `smoke` list carries the volume (a replica mirrors
+   * it, `syncReplica`) and a burst sends a `smoke` NetEvent for the particles and the hiss. A client's own press shows the cloud
+   * at once (`notePredictedPress` -> `predictSmoke`); the server's volume then takes it over.
+   */
+  dropSmoke(owner: Car, puff: boolean): void {
+    const S = TUNING.weapons.smoke;
+    const sp = this.smokeSpot(owner, puff);
+    this.spawnSmoke(
+      this.cars.indexOf(owner),
+      sp.x,
+      sp.y,
+      sp.z,
+      owner.velocity.x * S.carVelShare,
+      owner.velocity.z * S.carVelShare,
+      puff,
+    );
+  }
+
+  /** Where a burst / puff of `owner`'s Smoke starts (behind the rear mount, on the ground); a reused vector. */
+  private smokeSpot(owner: Car, puff: boolean): Vector3 {
+    const S = TUNING.weapons.smoke;
+    const m = owner.mountWorld("rear", this.smokeScratch);
+    const yaw = owner.heading;
+    const back = puff ? S.dropBackM * 0.5 : S.dropBackM;
+    const x = m.x - Math.sin(yaw) * back;
+    const z = m.z - Math.cos(yaw) * back;
+    const y = this.track.heightAt(x, z, owner.position.y - owner.rideHeight) + S.dropUpM;
+    return this.smokeScratch.set(x, y, z);
+  }
+  private readonly smokeScratch = new Vector3();
+  /** Replica: the own press's burst that flew before the server's volume came (see `predictSmoke`, `syncSmokeList`). */
+  private predSmoke: { key: number; id: number; vol: SmokeVolume }[] = [];
+  /** Replica: the newest snapshot tick whose tether / smoke lists were applied. */
+  private listsTick = -1;
+  /** Replica: a tether on a predicted car appeared or ended since the last reconciliation: it must replay from the server state. */
+  private tetherReplay = false;
+  private readonly watchTmp: number[] = [];
+  private readonly tiedTmp: number[] = [];
+
+  /** Debug / netsim: the ids (the snapshot's `chains` ids) of the chains lying on the road now. */
+  lyingChainIds(): number[] {
+    const out: number[] = [];
+    for (const w of this.weapons) if (w instanceof LyingChain && !w.done) out.push(this.weaponIds.get(w) ?? 0);
+    return out;
+  }
+
+  /** Debug `smokeAt`: a burst of radius `r` (default the item's) at ground (x, z), nobody's. Returns the live volume count. */
+  smokeAtPoint(x: number, z: number, r: number | null): number {
+    const y = this.track.heightAt(x, z, 0) + TUNING.weapons.smoke.dropUpM;
+    this.spawnSmoke(-1, x, y, z, 0, 0, false, r ?? undefined);
+    return this.concealment.count;
+  }
+
+  /** Spawns one cloud volume and its look and sound (the visuals are no-ops headless). */
+  private spawnSmoke(
+    owner: number,
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vz: number,
+    puff: boolean,
+    radius?: number,
+  ): void {
+    const S = TUNING.weapons.smoke;
+    const r = radius ?? (puff ? S.puffRadiusM : S.burstRadiusM);
+    this.concealment.spawn(owner, x, y, z, vx, vz, r, puff ? S.puffTtlS : S.burstTtlS, puff);
+    if (!puff) {
+      this.netEvents.push({
+        type: "smoke",
+        tick: this.tickCount,
+        car: owner,
+        at: [round(x, 2), round(y, 2), round(z, 2)],
+        r: round(r, 2),
+      });
+      this.particles?.smokeBurst(this.smokeScratch.set(x, y - 0.4, z), r);
+      this.audio?.smokeDrop(this.smokeScratch, owner >= 0 ? (this.cars[owner] ?? null) : null);
+    }
+  }
+
+  /**
+   * Online client, a predicted press of the own Smoke (GameContext.notePredictedPress): the burst's volume, particles and hiss
+   * appear at once, as a volume with a negative id. The server's volume of the same burst (a snapshot's `smoke` list, the `smoke`
+   * event of the own car is swallowed) takes it over in `syncSmokeList`; one nothing took over (no fuel, a wreck) is dropped there.
+   */
+  private predictSmoke(car: Car, key: number): void {
+    const S = TUNING.weapons.smoke;
+    const sp = this.smokeSpot(car, false);
+    const vol = this.concealment.spawn(
+      this.cars.indexOf(car),
+      sp.x,
+      sp.y,
+      sp.z,
+      car.velocity.x * S.carVelShare,
+      car.velocity.z * S.carVelShare,
+      S.burstRadiusM,
+      S.burstTtlS,
+      false,
+    );
+    const id = this.concealment.markPredicted(vol);
+    this.predSmoke.push({ key, id, vol });
+    this.particles?.smokeBurst(this.tmpPos0.set(sp.x, sp.y - 0.4, sp.z), S.burstRadiusM);
+    this.audio?.smokeDrop(this.tmpPos0, car);
+  }
+
+  /**
+   * Online client: the snapshot's smoke list into the concealment pool, and the predicted bursts of the own car resolved against
+   * it: a server volume of the own car (a burst, age = the ticks since the predicted key) is the one the press made, so the
+   * predicted volume takes its id and state (no second cloud); a predicted burst the snapshot (at `key + SMOKE_GRACE_TICKS`) still
+   * does not know fizzles.
+   */
+  private syncSmokeList(snap: NetSnapshot): void {
+    const list = decodeSmoke(snap.smoke);
+    const taken = new Set<number>();
+    const own = this.replica?.myIndex ?? -1;
+    for (let i = this.predSmoke.length - 1; i >= 0; i--) {
+      const p = this.predSmoke[i]!;
+      if (!this.concealment.predictedLive(p.vol, p.id)) {
+        this.predSmoke.splice(i, 1);
+        continue;
+      }
+      const want = (snap.tick - p.key) / TICK_RATE;
+      let best: (typeof list)[number] | null = null;
+      for (const s of list) {
+        if (
+          s.puff ||
+          s.owner !== own ||
+          taken.has(s.id) ||
+          this.concealment.list.some((v) => v.active && v.id === s.id)
+        )
+          continue;
+        if (Math.abs(s.age - want) > SMOKE_MATCH_S) continue;
+        if (!best || Math.abs(s.age - want) < Math.abs(best.age - want)) best = s;
+      }
+      if (best) {
+        taken.add(best.id);
+        this.concealment.adopt(p.vol, best);
+        this.predSmoke.splice(i, 1);
+      } else if (snap.tick > p.key + SMOKE_GRACE_TICKS) {
+        p.vol.active = false;
+        this.concealment.count--;
+        this.predSmoke.splice(i, 1);
+      }
+    }
+    this.concealment.syncReplica(list, taken);
   }
   breakIce(at: Vector3, kind: IceBlastKind, owner: number): void {
     const holes = this.iceHoles;
@@ -2192,6 +2457,7 @@ export class RaceSession implements GameContext {
         ...r,
         useItem: r.useItem || l.useItem,
         useSecondary: r.useSecondary || l.useSecondary,
+        useFront: r.useFront || l.useFront,
         reset: r.reset || l.reset,
       };
       this.gateLatch = null;
@@ -2214,6 +2480,9 @@ export class RaceSession implements GameContext {
       const i = this.racers.indexOf(car);
       car.update(dt, i >= 0 ? inputs[i]! : NEUTRAL_INPUT, i >= 0 ? engineThrottle[i] : 0);
     }
+    // 3b. tethers: the cable pulls (impulses at the hooks) on top of the wheel forces, before the physics step
+    this.tethers.step(dt);
+    this.tethers.drainEvents(this.onTetherEvent);
 
     // 4. pickups, pads, weapons
     for (const p of this.pickups) p.update(dt);
@@ -2250,6 +2519,7 @@ export class RaceSession implements GameContext {
     // 6. post
     for (const car of this.cars) car.postPhysics(dt);
     this.stepHazards(dt);
+    this.concealment.step(dt);
     this.stepIce();
     this.drainShields();
     this.drainDamage();
@@ -2272,13 +2542,14 @@ export class RaceSession implements GameContext {
     const ctl = this.controls[i]!;
     const car = this.racers[i]!;
     if (phase === "racing" && !car.wrecked) {
-      const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary };
+      const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary, front: ctl.prevFront };
       routeItemInput(this, car, edges, raw, dt);
       tickItems(this, car, dt);
       if (raw.reset && !ctl.prevReset) this.resetToTrack(car);
     }
     ctl.prevUse = raw.useItem;
     ctl.prevSecondary = raw.useSecondary;
+    ctl.prevFront = raw.useFront;
     ctl.prevReset = raw.reset;
     return phase === "countdown" ? COUNTDOWN_HOLD_INPUT : raw;
   }
@@ -2349,6 +2620,8 @@ export class RaceSession implements GameContext {
         b.fed[k] = this.stageEdges(racers[k]!, raw, phase, dt);
       }
       for (let k = 0; k < n; k++) b.cars[k]!.update(dt, b.fed[k]!, b.throttle[k]);
+      // tethers on the predicted cars: forces only, from the tether state the caller restored (race/Tethers.ts "ONLINE")
+      this.tethers.step(dt, b.cars);
       for (const p of this.boostPads) p.boostCars(b.cars);
       const pads = this.boostPads;
       const before = b.padBefore;
@@ -2372,11 +2645,15 @@ export class RaceSession implements GameContext {
 
   /** Sets racer `i`'s button edge memory (the item and reset buttons of the previous tick) from the input it last ran
    *  with: what a rewind to a state needs before replaying (the memory is the previous tick's input, not CarState). */
-  setPreviousInput(i: number, input: Readonly<Pick<InputState, "useItem" | "useSecondary" | "reset">>): void {
+  setPreviousInput(
+    i: number,
+    input: Readonly<Pick<InputState, "useItem" | "useSecondary" | "useFront" | "reset">>,
+  ): void {
     const ctl = this.controls[i];
     if (!ctl) return;
     ctl.prevUse = input.useItem;
     ctl.prevSecondary = input.useSecondary;
+    ctl.prevFront = input.useFront;
     ctl.prevReset = input.reset;
   }
 
@@ -2469,6 +2746,8 @@ export class RaceSession implements GameContext {
     const w = traffic.world;
     w.cars = this.cars;
     w.racers = this.racers.length;
+    w.smoke = this.concealment;
+    w.tethers = this.tethers;
     if (w.los === null) w.los = (a, b) => carsSeeEachOther(this, a, b);
     if (w.pickupActive.length !== this.pickups.length) w.pickupActive = new Uint8Array(this.pickups.length);
     for (let i = 0; i < this.pickups.length; i++) w.pickupActive[i] = this.pickups[i]!.active ? 1 : 0;
@@ -2481,6 +2760,23 @@ export class RaceSession implements GameContext {
       const d = wp.direction;
       const t = wp.targetCar;
       w.addMissile(p.x, p.z, d.x, d.z, t ? this.cars.indexOf(t) : -1, this.cars.indexOf(wp.ownerCar));
+    }
+    // a chain in flight that would catch a car is listed like a missile homing on it (the bots' dodge): unguided, so the "target" is
+    // whoever the span would hit if nothing changes
+    for (const wp of this.weapons) {
+      if (wp.done || !(wp instanceof ChainWeights)) continue;
+      const d = wp.direction;
+      const t = chainThreatened(this.cars, wp.ownerCar, wp.position, d.x, d.z);
+      if (t === null) continue;
+      w.addMissile(
+        wp.position.x,
+        wp.position.z,
+        d.x,
+        d.z,
+        this.cars.indexOf(t),
+        this.cars.indexOf(wp.ownerCar),
+        TUNING.ai.combat.chainDodgeMul,
+      );
     }
     w.beginHazards();
     const hz = this.hazardInput;
@@ -2563,6 +2859,7 @@ export class RaceSession implements GameContext {
     held.drift = raw.drift;
     held.useItem = raw.useItem;
     held.useSecondary = raw.useSecondary;
+    held.useFront = raw.useFront;
     held.lookBack = raw.lookBack;
     held.reset = raw.reset;
     if (ctl.inputOverride) {
@@ -2577,6 +2874,10 @@ export class RaceSession implements GameContext {
     if (ctl.pulseSecondary) {
       held.useSecondary = !ctl.prevSecondary;
       if (held.useSecondary) ctl.pulseSecondary = false;
+    }
+    if (ctl.pulseFront) {
+      held.useFront = !ctl.prevFront;
+      if (held.useFront) ctl.pulseFront = false;
     }
     return held;
   }
@@ -2828,11 +3129,32 @@ export class RaceSession implements GameContext {
       })),
       raceInfo: this.raceManager,
       buildings: this.track.obstacles.filter((o) => o.kind === "building"),
+      concealed: (car) => this.concealment.isHidden(car.renderPosition.x, car.renderPosition.y, car.renderPosition.z),
     };
   }
 
   /** One reused HUD state (the Hud and the audio read it synchronously and keep no reference to it). */
   private readonly hudBuf = {} as Parameters<Hud["update"]>[0];
+  private grappleModeAt = -999;
+  private grappleModeVal: GrappleMode | null = null;
+  private grappleModeCar: Car | null = null;
+
+  /** The Grapple front-slot glyph (v23): what a Front press would do for `view` right now, probed every `probeEveryTicks` sim ticks; null without a charged Grapple. */
+  private grappleModeOf(view: Car): GrappleMode | null {
+    const it = view.loadout.front;
+    if (it === null || it.id !== "grapple" || it.charges <= 0 || view.wrecked || this.clock.phase !== "racing") {
+      this.grappleModeVal = null;
+      this.grappleModeCar = null;
+      return null;
+    }
+    const age = this.tickCount - this.grappleModeAt;
+    if (view !== this.grappleModeCar || age < 0 || age >= TUNING.weapons.grapple.probeEveryTicks) {
+      this.grappleModeVal = probeFor(this, view).mode;
+      this.grappleModeAt = this.tickCount;
+      this.grappleModeCar = view;
+    }
+    return this.grappleModeVal;
+  }
   private readonly hudLastLap = { index: 0, time: 0, completedAt: 0, deltaToBest: null as number | null };
   private readonly threatBuf: { side: "front" | "left" | "right" | "rear"; distance: number } = {
     side: "front",
@@ -2903,6 +3225,7 @@ export class RaceSession implements GameContext {
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
     h.gunLocked = view.gun.locked;
+    h.grappleMode = this.grappleModeOf(view);
     h.rolling = this.rolls.length > 0 && view === this.predictedOwn();
     h.boosting = view.boosting;
     h.lap = rm.lap(view);
@@ -3007,8 +3330,42 @@ export class RaceSession implements GameContext {
     return Math.min(Math.max(1 - left / BOUNDARY_GLOW_M, 0), 1);
   }
 
+  /** A tether attached or broke (drained after the tether step): the net events and the cues. */
+  private readonly onTetherEvent = (e: Readonly<TetherEvent>): void => {
+    const at: [number, number, number] = [round(e.x, 2), round(e.y, 2), round(e.z, 2)];
+    const k = tetherKindCode(e.kind);
+    if (e.type === "attach")
+      this.netEvents.push({
+        type: "tetherHit",
+        tick: this.tickCount,
+        id: e.id,
+        k,
+        o: e.owner,
+        a: e.carA,
+        b: e.carB,
+        at,
+      });
+    else
+      this.netEvents.push({
+        type: "tetherBreak",
+        tick: this.tickCount,
+        id: e.id,
+        k,
+        o: e.owner,
+        a: e.carA,
+        b: e.carB,
+        c: tetherCauseCode(e.cause),
+        at,
+      });
+    this.tut?.onTether(e);
+    if (!this.audio) return;
+    if (e.type === "attach") this.audio.tetherHook(e);
+    else this.audio.tetherSnap(e);
+  };
+
   /** A wreck is over: back on the road with full health (racers: their last passed checkpoint, dummies: their spot). */
   private respawnWrecked(car: Car): void {
+    this.tethers.releaseCar(this.cars.indexOf(car), "reset");
     if (car.role === "racer") this.resetToTrack(car);
     else car.teleport(car.spot, 0);
     car.restore();
@@ -3017,6 +3374,7 @@ export class RaceSession implements GameContext {
 
   /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). */
   private resetToTrack(car: Car): void {
+    this.tethers.releaseCar(this.cars.indexOf(car), "reset");
     const gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(car)];
     const spot: Spot = gate
       ? { position: new Vector3(gate.x, gate.y, gate.z), heading: gate.heading }
@@ -3114,6 +3472,7 @@ export class RaceSession implements GameContext {
       if (car.wrecked) f |= CAR_FLAG_WRECKED;
       if (car.stuckHint && !car.wrecked) f |= CAR_FLAG_STUCK;
       if (car.throttle > 0.05) f |= CAR_FLAG_THROTTLE;
+      if (smokeTrailing(car)) f |= CAR_FLAG_SMOKING;
       const gun = car.gun;
       const gatling = car.loadout.roof?.id === "gatling";
       if (gatling && gun.firing && !car.wrecked) f |= CAR_FLAG_FIRING;
@@ -3124,6 +3483,7 @@ export class RaceSession implements GameContext {
         ...(aimed ? { gt: gun.target } : {}),
         ...(encodeShieldLeft(car.loadout) ? { sl: encodeShieldLeft(car.loadout) } : {}),
         ...(gatling ? { gh: Math.round((car.loadout.roof?.heat ?? 0) * 100) } : {}),
+        ...wrapField(car),
         ...(raw ? { in: encodeApplied(raw) } : {}),
         p: [round(st.pos[0], 3), round(st.pos[1], 3), round(st.pos[2], 3)] as [number, number, number],
         q: [round(q[0], 4), round(q[1], 4), round(q[2], 4), round(q[3], 4)] as [number, number, number, number],
@@ -3200,7 +3560,15 @@ export class RaceSession implements GameContext {
     }
     const events = this.netEvents;
     this.netEvents = [];
+    const tethers = encodeTethers(this.tethers.slots);
+    const smoke = this.concealment.count > 0 ? encodeSmoke(this.concealment.list) : [];
+    const lying: LyingChainNet[] = [];
+    for (const w of this.weapons) if (w instanceof LyingChain && !w.done) lying.push(w.net(this.weaponIds.get(w) ?? 0));
+    const chains = encodeChains(lying);
     return {
+      ...(tethers.length > 0 ? { tethers } : {}),
+      ...(smoke.length > 0 ? { smoke } : {}),
+      ...(chains.length > 0 ? { chains } : {}),
       tick: this.tickCount,
       clock: {
         phase: this.clock.phase,
@@ -3267,6 +3635,7 @@ export class RaceSession implements GameContext {
       this.lastProcessedTick = s.tick;
     }
     this.iceDisplayTick = renderTick;
+    this.syncReplicaLists(snaps, dt);
     const br = bracketSnapshots(snaps, renderTick);
     if (!br) return;
 
@@ -3349,6 +3718,47 @@ export class RaceSession implements GameContext {
     for (const p of this.pickups) p.animate(dt);
     for (const k of this.repairKits) k.animate(dt);
     for (const b of this.boostPads) b.update(dt);
+  }
+
+  /**
+   * Replica, once per frame: the world lists that are state, not events, follow the NEWEST snapshot (not the lagging render tick):
+   * the tethers (the own car's pull is predicted, so its cable must be the server's present) and the smoke volumes (locks, veil,
+   * minimap). Tethers with an end on a predicted car are merged (the predicted reel stays) and a change of theirs asks the
+   * prediction for a replay (`tetherReplay`); every other case restores from the snapshot. Then the pools age: smoke drifts, snapped
+   * cables leave, the cable ends / tension follow the cars' poses.
+   */
+  private syncReplicaLists(snaps: readonly NetSnapshot[], dt: number): void {
+    const last = snaps[snaps.length - 1];
+    if (last && last.tick > this.listsTick) {
+      this.listsTick = last.tick;
+      const list = decodeTethers(last.tethers);
+      const watch = this.predOn ? this.predWatch() : EMPTY_WATCH;
+      const touched = this.tethers.applyReplica(list, !this.predOn, watch);
+      if (touched && this.predOn) this.tetherReplay = true;
+      this.syncSmokeList(last);
+      this.replicaChains = decodeChains(last.chains);
+      this.lyingViews?.sync(this.replicaChains);
+    }
+    this.tethers.drainEvents(NOOP_TETHER_EVENT);
+    this.tethers.stepReplica(dt);
+    this.concealment.step(dt);
+  }
+
+  /** The cars a predicted step moves: the own car and the near cars it simulates. */
+  private predWatch(): number[] {
+    const w = this.watchTmp;
+    w.length = 0;
+    w.push(this.replica!.myIndex);
+    for (const j of this.nearSim) w.push(j);
+    return w;
+  }
+
+  /** Does a live tether tie the own car to a car the prediction simulates with it (a near car)? Their cable is a contact. */
+  private tetherToNear(own: number): boolean {
+    if (this.nearSim.length === 0) return false;
+    const n = this.tethers.tetheredWith(own, this.watchTmp);
+    for (let i = 0; i < n; i++) if (this.nearSim.includes(this.watchTmp[i]!)) return true;
+    return false;
   }
 
   // ------------------------------------------------------------------ own-car prediction (online client, v20 WP2)
@@ -3573,6 +3983,10 @@ export class RaceSession implements GameContext {
         this.pendingFx.add(`deploy:${item}`, key);
         break;
       }
+      case "smoke":
+        this.predictSmoke(car, key);
+        this.pendingFx.add("smoke", key);
+        break;
       case "missile":
       case "tailgunner":
       case "hornet":
@@ -3585,6 +3999,28 @@ export class RaceSession implements GameContext {
           const shot = this.shots.add(kind, key + d, back ? "back" : "front", i, delays.length);
           if (d === 0) this.launchShot(shot, car, key, t0);
         });
+        break;
+      }
+      case "chainshot": {
+        // one chain along the nose (backward with Look back); the server's projectile takes it over
+        const shot = this.shots.add("chainshot", key, aim === "back" ? "back" : "front");
+        this.launchShot(shot, car, key, this.pred ? this.pred.nextKey - 1 + this.predictAlpha() : key);
+        break;
+      }
+      case "grapple": {
+        // the bolt flies at once toward what the probe says (a car, an anchor post, or straight ahead) and the thump plays now
+        const p = probeFor(this, car);
+        const shot = this.shots.add("grapple", key, "front", 0, 1, p.mode);
+        if (p.mode === "anchor") shot.toward = { x: p.anchorX, y: p.anchorY, z: p.anchorZ };
+        else if (p.mode === "harpoon" && p.target)
+          shot.toward = {
+            x: p.target.position.x,
+            y: car.position.y + TUNING.weapons.grapple.boltSpawnUpM,
+            z: p.target.position.z,
+          };
+        this.launchShot(shot, car, key, this.pred ? this.pred.nextKey - 1 + this.predictAlpha() : key);
+        this.audio?.grappleFire(car);
+        this.pendingFx.add("grapple", key);
         break;
       }
       default:
@@ -3618,8 +4054,17 @@ export class RaceSession implements GameContext {
       fx = nx;
       fz = nz;
     }
-    const pos = this.tmpPos0.set(car.position.x + fx * sp.ahead, car.position.y + sp.up, car.position.z + fz * sp.ahead);
-    this.shots.launch(s, pos, this.tmpDir0.set(fx, 0, fz), t0);
+    const pos = this.tmpPos0.set(
+      car.position.x + fx * sp.ahead,
+      car.position.y + sp.up,
+      car.position.z + fz * sp.ahead,
+    );
+    const dir = this.tmpDir0.set(fx, 0, fz);
+    if (s.toward) {
+      dir.set(s.toward.x - pos.x, s.toward.y - pos.y, s.toward.z - pos.z);
+      if (dir.lengthSquared() < 1e-4) dir.set(fx, 0, fz);
+    }
+    this.shots.launch(s, pos, dir, t0);
     const vis = new MissileVisual(this.scene, this.particles, s.kind);
     this.missileVisuals.set(-s.id, vis);
     this.setShotPose(vis, s.px, s.py, s.pz, s.dx, s.dy, s.dz);
@@ -3670,7 +4115,12 @@ export class RaceSession implements GameContext {
           this.shotByServerId.set(m.serverId, m.shot);
           this.fireCtr.matched++;
           if (this.fireCtr.matchLog.length < 4000)
-            this.fireCtr.matchLog.push({ kind: m.shot.kind, key: m.shot.key, atMs: performance.now(), snapTick: sn.tick });
+            this.fireCtr.matchLog.push({
+              kind: m.shot.kind,
+              key: m.shot.key,
+              atMs: performance.now(),
+              snapTick: sn.tick,
+            });
         }
       }
       for (const s of this.shots.expire(newest?.tick ?? -1, tickF)) this.fizzleShot(s);
@@ -3739,7 +4189,11 @@ export class RaceSession implements GameContext {
     let maxM = Infinity;
     if (raw.t !== undefined && raw.t >= 0) {
       const tc = this.racers[raw.t];
-      if (tc) maxM = Math.max(0, Math.hypot(tc.position.x - raw.p[0], tc.position.y - raw.p[1], tc.position.z - raw.p[2]) - 1.5);
+      if (tc)
+        maxM = Math.max(
+          0,
+          Math.hypot(tc.position.x - raw.p[0], tc.position.y - raw.p[1], tc.position.z - raw.p[2]) - 1.5,
+        );
     }
     const out = this.tmpV3;
     advanceAlong(raw.p, v, newest.tick, tickF, maxM, out);
@@ -3812,7 +4266,15 @@ export class RaceSession implements GameContext {
     g.firing = canSpin && g.spin >= T.spinUpS - 1e-9;
     if (held) g.back = input.lookBack;
     if (held || g.spin > 0) {
-      const t = gatlingTarget(car, this.cars, g.back ? "rear" : "front", T.range, T.coneDeg, undefined, (c) => c.wrecked);
+      const t = gatlingTarget(
+        car,
+        this.cars,
+        g.back ? "rear" : "front",
+        T.range,
+        T.coneDeg,
+        undefined,
+        (c) => c.wrecked,
+      );
       g.target = t ? this.cars.indexOf(t) : -1;
     } else g.target = -1;
   }
@@ -3826,6 +4288,14 @@ export class RaceSession implements GameContext {
       return true;
     }
     if (e.type === "deploy" && e.car === src.myIndex && this.pendingFx.swallow(`deploy:${e.k}`)) {
+      this.fireCtr.swallowed++;
+      return true;
+    }
+    if (e.type === "grapple" && e.car === src.myIndex && this.pendingFx.swallow("grapple")) {
+      this.fireCtr.swallowed++;
+      return true;
+    }
+    if (e.type === "smoke" && e.car === src.myIndex && this.pendingFx.swallow("smoke")) {
       this.fireCtr.swallowed++;
       return true;
     }
@@ -3870,7 +4340,7 @@ export class RaceSession implements GameContext {
     // boxes the server's car took that our predicted state of that tick has not (the predicted car never takes one): each answers
     // one roll, oldest first. The count sees a top-up the loadout cannot (a gatling's rounds, a part of a boost charge).
     let grants = ours ? Math.max(0, (snap.me.s.pick?.n ?? 0) - (ours.pick?.n ?? 0)) : 0;
-    for (let i = 0; i < this.rolls.length; ) {
+    for (let i = 0; i < this.rolls.length;) {
       const r = this.rolls[i]!;
       const box = this.pickups[r.box];
       let verdict = "timeout";
@@ -3989,12 +4459,17 @@ export class RaceSession implements GameContext {
     const pose = this.predPose;
     const horizon = P.deadReckonS * TICK_RATE;
     const reach = P.proxyReachM;
+    // the cars the own car is tied to are placed at their dead-reckoned pose however far they are: the cable pulls the own car
+    // toward where the other end is NOW, not where it was drawn a snapshot interval ago (v23 tethers)
+    const tied = this.tethers.tetheredWith(own, this.tiedTmp);
     for (let j = 0; j < this.racers.length; j++) {
       if (j === own || this.nearSimFlag[j]) continue; // a near car is a dynamic body of the joint step
       const other = this.racers[j]!;
+      const isTied = tied > 0 && this.tiedTmp.includes(j);
       const near =
-        Math.abs(other.position.x - ownCar.position.x) < reach &&
-        Math.abs(other.position.z - ownCar.position.z) < reach;
+        isTied ||
+        (Math.abs(other.position.x - ownCar.position.x) < reach &&
+          Math.abs(other.position.z - ownCar.position.z) < reach);
       if (!near) {
         if (this.predNear[j]) {
           // left the neighbourhood: stop carrying it (it sits at its drawn pose from now on)
@@ -4015,6 +4490,7 @@ export class RaceSession implements GameContext {
       }
       if (!remotePoseAt(snaps, j, tick, horizon, pose)) continue;
       other.setProxyKinematics(pose.p, pose.q, pose.v, pose.w);
+      if (isTied) other.syncCachedPose(pose.v); // the cable end reads the cached sim pose
       this.predNear[j] = true;
     }
   }
@@ -4080,8 +4556,17 @@ export class RaceSession implements GameContext {
       // the near cars can touch the own car. forwardSim: they re-run with it from every server state; continuous: each is
       // steered by its history delta, and only a large error or a lasting flag mismatch re-seeds (a joint replay)
       let joint: ReturnType<Prediction["replayAt"]> = null;
-      if (this.nearSim.length > 0) {
-        if (TUNING.net.prediction.near.mode === "forwardSim" || this.nearContactLikely(car))
+      if (this.tetherReplay) {
+        // a cable on the own car (or a near car) appeared or ended: the steps run so far had it or lacked it
+        this.tetherReplay = false;
+        joint = pred.replayAt(snap.tick, "tether", true);
+      }
+      if (!joint && this.nearSim.length > 0) {
+        if (
+          TUNING.net.prediction.near.mode === "forwardSim" ||
+          this.nearContactLikely(car) ||
+          this.tetherToNear(own) // a live cable to a near car is a contact: the joint replay runs while it holds
+        )
           joint = pred.replayAt(snap.tick, "near", true);
         else if (this.steerNearCars(pred, snap)) {
           joint = pred.replayAt(snap.tick, "reseed", true);
@@ -4192,6 +4677,9 @@ export class RaceSession implements GameContext {
       nearImpacts.push(other.impactSeq);
     }
     pred.rebase(d.from, me.s);
+    // the tethers go back to the server's state of that tick (membership, rest length = the reel, age): the replayed steps pull from it
+    this.tethers.applyReplica(decodeTethers(snap.tethers), true);
+    this.tetherReplay = false;
     car.restorePhysicsPose();
     car.setState(me.s, true);
     this.setPreviousInput(own, fromNetInput(me.in));
@@ -4325,12 +4813,7 @@ export class RaceSession implements GameContext {
     const ring = (this.nearRing[j] ??= new NearHistory());
     const pv = this.nearPv;
     car.writePoseVel(pv, 0);
-    ring.record(
-      tick,
-      pv,
-      0,
-      (car.boosting ? NEAR_FLAG_BOOSTING : 0) | (car.drifting ? NEAR_FLAG_DRIFTING : 0),
-    );
+    ring.record(tick, pv, 0, (car.boosting ? NEAR_FLAG_BOOSTING : 0) | (car.drifting ? NEAR_FLAG_DRIFTING : 0));
   }
 
   /**
@@ -4744,6 +5227,29 @@ export class RaceSession implements GameContext {
         if (car) this.shieldFx(car, e.slot, e.type === "shieldBreak");
         continue;
       }
+      if (e.type === "tetherHit" || e.type === "tetherBreak") {
+        this.tmpHit.set(e.at[0], e.at[1], e.at[2]);
+        if (e.type === "tetherHit") this.audio?.tetherHook(this.tmpHit);
+        else this.audio?.tetherSnap(this.tmpHit);
+        continue;
+      }
+      if (e.type === "smoke") {
+        const car = e.car >= 0 ? (this.cars[e.car] ?? null) : null;
+        this.tmpHit.set(e.at[0], e.at[1] - 0.4, e.at[2]);
+        this.particles?.smokeBurst(this.tmpHit, e.r);
+        this.audio?.smokeDrop(this.tmpHit, car);
+        continue;
+      }
+      if (e.type === "grapple") {
+        const car = this.cars[e.car];
+        if (car) this.audio?.grappleFire(car);
+        continue;
+      }
+      if (e.type === "chainWrap") {
+        const car = this.cars[e.car];
+        if (car) this.chainWrapFxAt(car, this.tmpHit.set(e.at[0], e.at[1], e.at[2]));
+        continue;
+      }
       if (e.type === "dmg") {
         const kind = dmgKindFromCode(e.k);
         if (kind && this.cars[e.car]) this.showDamageNumber(e.car, e.src, e.hp, e.ab, kind, e.w === 1);
@@ -4847,7 +5353,11 @@ export class RaceSession implements GameContext {
     this.carProbe?.update(dt);
     this.particles?.update(dt);
     this.gunFx?.update(dt);
+    this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
+    this.chainWrapFx?.sync(this.cars, this.time);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
+    if (this.smokeVeil)
+      this.smokeVeil.update(dt, view ? this.cars.indexOf(view) : -2, this.lookBackHeld && !this.spectating);
     if (this.tunnelLights) this.updateTunnel(dt, view);
     if (this.nightLights) this.updateNightLights(dt, view);
     for (const car of this.cars) if (car.gun.flash > 0) car.gun.flash = Math.max(0, car.gun.flash - dt);
@@ -4861,6 +5371,7 @@ export class RaceSession implements GameContext {
       const hs = this.hudState();
       this.hud?.update(hs);
       this.syncTouchHud(hs);
+      this.audio?.tetherTension(this.paused ? 0 : this.tethers.tensionOf(this.cars.indexOf(view)), dt);
       this.audio?.update(dt, hs);
     }
     this.scene.render();
@@ -5006,7 +5517,16 @@ export class RaceSession implements GameContext {
     if (this.racers.length < 2) throw new Error("a tutorial race needs racers [player, Rookie]");
     const rookie = this.racers[TUTORIAL_ROOKIE]!;
     rookie.noPickups = true;
-    this.tut = new TutorialDirector(this.makeTutorialHost(), zoneTable(this.map.tutorialZones));
+    const host = this.makeTutorialHost();
+    const zones = zoneTable(this.map.tutorialZones);
+    const steps = tutorialStepsFor(this.tutorialRun);
+    this.tut = new TutorialDirector(host, zones, steps);
+    if (this.tutorialRun) {
+      // the short "New items" run: on the road a little before the first step's zone, at a walking pace for a card
+      const first = steps[0];
+      const at = first?.at ? zones.get(first.at) : undefined;
+      if (at !== undefined) host.teleportPlayer(at - 90, 60);
+    }
     this.controls[TUTORIAL_ROOKIE]!.inputOverride = this.tut.rookieInput;
     const player = this.racers[0]!;
     this.itemRollOverride = (car) => (car === player ? this.tut!.rollOverride : null);
@@ -5025,6 +5545,14 @@ export class RaceSession implements GameContext {
       for (const b of this.barriers)
         if (b.owner === 0 && Math.hypot(b.position.x - r.x, b.position.z - r.z) < 9) tut.onRookieHit("barrier");
     }
+  }
+
+  /** A missile of `rookie` that left the launcher locked on a car (the player) has lost its lock (smoke or flares). */
+  private rookieLockLost(rookie: Car): boolean {
+    for (const w of this.weapons)
+      if (w instanceof HomingMissile && !w.done && w.ownerCar === rookie && w.launchedWithLock && w.targetCar === null)
+        return true;
+    return false;
   }
 
   private makeTutorialHost(): TutorialHost {
@@ -5058,6 +5586,11 @@ export class RaceSession implements GameContext {
         o.finished = this.raceManager.finishTime(player) !== null;
         oilSummary(rookie.oil, oil);
         o.rookieOily = oil.inSlick || oil.level > 0.15;
+        o.heading = player.heading;
+        const gs = grappleState(player);
+        o.towing = gs.phase === PHASE_LATCHED && gs.mode === "harpoon" && gs.target >= this.racers.length;
+        o.anchored = gs.phase === PHASE_LATCHED && gs.mode === "anchor";
+        o.lockLost = this.rookieLockLost(rookie);
         o.rookie.x = rookie.position.x;
         o.rookie.z = rookie.position.z;
         o.rookie.heading = rookie.heading;
@@ -5099,7 +5632,9 @@ export class RaceSession implements GameContext {
       rookieFire: (id) => {
         this.grantItem(rookie, id);
         const ctl = this.controls[TUTORIAL_ROOKIE]!;
-        if (itemMeta(id).button === "secondary") ctl.pulseSecondary = true;
+        const b = itemMeta(id).button;
+        if (b === "secondary") ctl.pulseSecondary = true;
+        else if (b === "front") ctl.pulseFront = true;
         else ctl.pulseUse = true;
       },
     };
@@ -5117,8 +5652,13 @@ export class RaceSession implements GameContext {
     const tut = this.tut!;
     const sample = this.sampleFrozenInput();
     tut.frozenInput(sample, dt);
-    if (tut.currentPhase !== "frozen" && (sample.useItem || sample.useSecondary || sample.reset))
-      this.gateLatch = { useItem: sample.useItem, useSecondary: sample.useSecondary, reset: sample.reset };
+    if (tut.currentPhase !== "frozen" && (sample.useItem || sample.useSecondary || sample.useFront || sample.reset))
+      this.gateLatch = {
+        useItem: sample.useItem,
+        useSecondary: sample.useSecondary,
+        useFront: sample.useFront,
+        reset: sample.reset,
+      };
   }
 
   /** Public freeze switch (no sim ticks; independent of `setPaused`). The tutorial drives it itself. */
@@ -5213,11 +5753,20 @@ export class RaceSession implements GameContext {
     this.nightLights = null;
     this.snowfall?.dispose();
     this.snowfall = null;
+    this.smokeVeil?.dispose();
+    this.smokeVeil = null;
     this.audio?.dispose();
     this.audio = null;
     this.particles?.dispose();
     this.gunFx?.dispose();
     this.gunFx = null;
+    this.tetherFx?.dispose();
+    this.tetherFx = null;
+    this.chainWrapFx?.dispose();
+    this.chainWrapFx = null;
+    this.lyingViews?.dispose();
+    this.lyingViews = null;
+    this.tethers?.clear();
     for (const b of this.barriers) b.dispose();
     this.barriers = [];
     this.hazardFx?.dispose();
@@ -5256,6 +5805,8 @@ export class RaceSession implements GameContext {
     for (const b of this.barriers) b.dispose();
     this.barriers = [];
     this.hazards.clear();
+    this.concealment.clear();
+    this.tethers.clear();
     this.iceHoles?.clear();
     this.iceOpening = [];
     this.icePhases.clear();
@@ -5285,11 +5836,13 @@ export class RaceSession implements GameContext {
       ctl.queue.clear();
       ctl.prevUse = false;
       ctl.prevSecondary = false;
+      ctl.prevFront = false;
       ctl.prevReset = false;
       ctl.autopilotOverride = null;
       ctl.inputOverride = null;
       ctl.pulseUse = false;
       ctl.pulseSecondary = false;
+      ctl.pulseFront = false;
       ctl.retired = false;
       ctl.fresh = false;
       ctl.drove = false;
@@ -5328,6 +5881,10 @@ export class RaceSession implements GameContext {
         return s.racers;
       },
       grantItem: (car, item) => s.grantItem(car, item),
+      smokeAt: (x, z, r) => s.smokeAtPoint(x, z, r),
+      get tethers() {
+        return s.tethers;
+      },
       damageNumberTest: (spec) => {
         const target = spec.side === "taken" ? s.ownCar : s.cars[spec.car ?? 1];
         if (!s.hud || !target) return;
@@ -5367,6 +5924,7 @@ export class RaceSession implements GameContext {
       },
       checkpointCount: () => s.raceManager.checkpointCount,
       missedCheckpoint: () => s.raceManager.missed(s.racers[0]!),
+
       wrongWay: () => s.raceManager.wrongWay(s.racers[0]!),
       step: () => s.tick(),
       setInputOverride: (input) => {
@@ -5381,6 +5939,7 @@ export class RaceSession implements GameContext {
       },
       pressUseItem: (racer, button) => {
         if (button === "secondary") s.controls[racer]!.pulseSecondary = true;
+        else if (button === "front") s.controls[racer]!.pulseFront = true;
         else s.controls[racer]!.pulseUse = true;
       },
       setRealtime: (on) => {
@@ -5388,6 +5947,7 @@ export class RaceSession implements GameContext {
       },
       teleportCar: (i, spot: Spot, speedMs, keepRaceState) => {
         const car = s.cars[i]!;
+        s.tethers.releaseCar(i, "reset");
         car.teleport(spot, speedMs);
         if (car.role === "racer") s.raceManager.resync(car, keepRaceState);
         if (car === s.viewCar) s.chase?.snap();
@@ -5413,4 +5973,3 @@ export class RaceSession implements GameContext {
     };
   }
 }
-

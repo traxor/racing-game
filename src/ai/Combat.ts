@@ -15,6 +15,10 @@
 //     one shot per cooldown; Tail-gunner at the rear lock within tailRangeM; Hornet at >= 2 locked cars at once, or one
 //     after the patience; a Seeker with no lock ahead goes backward (Look back held while the button is down) at a car
 //     that has stayed close behind. Parked dummies and wrecks are never shot at.
+//   * Chain shot (v23, roof item, Primary; weapons/chainshot.ts): fired at a car (not a dummy or a wreck, in line of sight) 15..70 m
+//     ahead roughly on the nose line; the payoff is TWO cars side by side inside the span, which is shot at the reaction time,
+//     a lone car only after chainSoloWaitS more on the nose line (and a tighter line). A chain in flight that would hit the bot
+//     is dodged like a missile (hard and expert), with a bigger weave.
 //   * Gatling (hold Primary): the bot looks for what the turret would pick (weapons/locks gatlingTarget, with the session's
 //     line-of-sight query) inside a difficulty-scaled range; once a target has stayed in the cone for a difficulty-scaled
 //     delay it holds the button, keeps holding for a difficulty-scaled time after the target left (easy stops early) and
@@ -25,6 +29,17 @@
 //     line (deployRangeM by aggression, deployLineM). Oil and spikes wait for a braking zone (a corner turn-in ahead, or a
 //     narrow road), the barrier for a straight, the mine goes at once; after the item patience any of them goes anyway.
 //     The leader keeps them for a chaser; a bot further back also unloads one at a racer behind it after deployHoldCapS.
+//   * Smoke (rear item, Secondary: tap = a burst, hold = a trail; weapons/smokeItem.ts): a tap when a homing projectile is on the
+//     bot (within flareRangeM, for the reaction time) or a racer is within smokeChaseM behind on a similar line; a chaser within
+//     smokeHoldM also gets a trail for smokeHoldS. The bot slows a little (smokeSlowFrac of its profile speed) on entering fresh dense
+//     smoke it sees ahead (speedCap, a soft hazard); its locks use the same smoke query as the missiles (world.smoke).
+//   * Grapple (front item, Front fire; weapons/grappleItem.ts, docs/AI.md "Grapple"): the same probe the item and the HUD use
+//     (weapons/grappleMath.ts). HARPOON a racer 20-55 m ahead (not a dummy, not a wreck) while the line ahead is straight-ish; the
+//     bot holds the button while it reels and lets go when it is close, a corner is near, or the cable is gone. ANCHOR at the
+//     listed corners of the track (ai/GrappleCorners.ts, primed at load): at a corner's entry above a speed, if the probe agrees,
+//     it presses, holds through the corner and lets go at the exit; how often is skill-dependent (a seeded draw per corner and
+//     lap). A bot a harpoon is towing (a cable of someone else's on it) breaks free after a skill-dependent delay by steering hard
+//     with the drift button for `grappleFreeS` (the slip rule cuts the line).
 //   * Boost (rear item, hold Secondary: weapons/boostItem.ts): burns while the speed profile has no braking zone within
 //     boostClearM ahead and the car is below boostCapFrac of its boost cap; lets go before a braking zone (the fuel is kept);
 //     burns regardless of the road for boostRushS after a respawn or recovery.
@@ -36,10 +51,16 @@ import { resolveCarSpec } from "../vehicle/CarClass";
 import type { Car } from "../vehicle/Car";
 import type { CarClassId } from "../vehicle/CarClass";
 import { canAcceptAny, canFillAny, emptySlotShare } from "../weapons/loadout";
+import { grappleProbe, newGrappleProbe } from "../weapons/grappleMath";
+import type { GrappleProbe, GrappleWorld } from "../weapons/grappleMath";
+import type { AnchorHit, AnchorSearch, Tether } from "../weapons/tether";
+import type { Veil } from "../weapons/concealment";
+import { cornerAtEntry, grappleCorners } from "./GrappleCorners";
+import type { GrappleCorner } from "./GrappleCorners";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
 import { cornersOf, delayTicks } from "./HumanModel";
-import type { Traffic } from "./Perception";
+import type { Traffic, TrafficFrame, WorldView } from "./Perception";
 import { racingLine } from "./RacingLine";
 import { longitudinalModel, profileKey, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
@@ -50,6 +71,41 @@ const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
 /** A distance along the lap folded into -L/2..L/2. */
 const wrapLap = (d: number, L: number): number => d - L * Math.round(d / L);
+
+/** The probe world of a bot: the live cars, the smoke, and the tether system's anchor search (set every tick by `grappleItem`). */
+class BotGrappleWorld implements GrappleWorld<Car> {
+  cars: readonly Car[] = [];
+  veil: Veil | null = null;
+  tethers: WorldView["tethers"] = null;
+  findAnchor(carIndex: number, search?: Partial<AnchorSearch>): AnchorHit | null {
+    return this.tethers === null ? null : this.tethers.findAnchor(carIndex, search);
+  }
+}
+
+/**
+ * A box lying beside a car that stands still (a wreck, a parked car: Frostline's item row at a parked car) is not worth a detour:
+ * the bot would steer into the lane next to the obstacle just as the road ahead is queueing, and at a crawl cannot get round it.
+ * The row's other boxes (further from the obstacle's side) and later rows are still taken. `s` / `lat`: the box's lap distance and
+ * lateral position, `halfW`: the bot's half width. Pure.
+ */
+export function boxBesideStopped(
+  f: TrafficFrame,
+  self: number,
+  s: number,
+  lat: number,
+  L: number,
+  halfW: number,
+): boolean {
+  const C = TUNING.ai.combat;
+  const T = TUNING.ai.tactics;
+  for (let j = 0; j < f.count; j++) {
+    if (j === self) continue;
+    if (Math.abs(f.vAlong[j]!) >= T.pullOutStoppedMs || Math.abs(f.vLat[j]!) >= T.pullOutStoppedMs) continue;
+    if (Math.abs(wrapLap(f.s[j]! - s, L)) > C.boxStoppedAlongM + f.extA[j]!) continue;
+    if (Math.abs(f.d[j]! - lat) < f.extL[j]! + halfW + C.boxStoppedLatM) return true;
+  }
+  return false;
+}
 
 /** Where a box or pad sits relative to the racing line (per track). */
 interface Spot {
@@ -139,6 +195,10 @@ export class Combat {
     dodges: 0,
     backward: 0,
     flares: 0,
+    smoke: 0,
+    grapple: 0,
+    grappleAnchor: 0,
+    grappleFree: 0,
     gunTicks: 0,
     deployed: 0,
     rampTakes: 0,
@@ -164,7 +224,26 @@ export class Combat {
   private press = 0; // ticks of the button still to hold
   private pressBack = false; // the press in progress is aimed backward (Look back held)
   private flarePress = 0; // ticks of the Secondary button still to hold
+  /** Ticks of the Front fire button still to hold (a front item's fire logic sets it; none uses it yet). */
+  frontPress = 0;
   private flareCool = 0;
+  private grappleHold = false; // Front held for a reeling harpoon / a swing
+  private grappleCool = 0;
+  private grappleSeen = 0; // ticks the harpoon condition has held
+  private grappleKind = 0; // 0 none, 1 harpoon, 2 anchor: what the bot threw
+  private grappleSince = 0; // ticks since the press
+  private grappleCorner: GrappleCorner | null = null;
+  private grappleLaps = 0; // draws made so far (varies the seeded anchor decision)
+  private freeSeen = 0; // ticks a harpoon of someone else has been on the bot
+  private freeTicks = 0; // ticks of break-free steering left
+  private freeSide = 1;
+  private readonly gprobe: GrappleProbe<Car> = newGrappleProbe<Car>();
+  private readonly towBuf: Tether[] = [];
+  private readonly gworld = new BotGrappleWorld();
+  /** Break-free steering this tick: -1 / +1 = steer and drift that way (BotDriver overrides the controller's output), 0 = none. */
+  get breakFreeSteer(): number {
+    return this.freeTicks > 0 ? this.freeSide : 0;
+  }
   private deploySeen = 0; // ticks a chaser (or the unload condition) has held for the deployable in the rear slot
   private deployHeld = 0; // ticks a deployable has sat in the rear slot
   private flareSeen = 0; // ticks a homing projectile has been inside the flare range
@@ -197,7 +276,18 @@ export class Combat {
   private readonly lon: LongitudinalModel;
   private padFor: TrackLayout | null = null;
   private padKey = -1;
+  /** Test option: the bot never burns the Boost item (the human-likeness lap spread measures driving, not how much fuel a lap happened to get). */
+  boostItemOff = false;
+  private lastVStar = 0;
+  private boostBrakeTicks = 0; // ticks the burn stays off after the speed profile started falling (a brake zone is under way)
   private boostPress = false; // the Boost item is being burned this tick (Secondary held)
+  private smokePress = 0; // ticks of the Secondary button still to hold for a smoke tap
+  private smokeHoldTicks = 0; // ticks of Secondary still to hold for a smoke trail
+  private smokeCool = 0;
+  private smokeSeen = 0; // ticks the smoke condition (a missile on the bot, a chaser) has held
+  private smokeSlowTicks = 0; // ticks the smoke slowdown is still kept
+  /** Speed limit for fresh smoke ahead (m/s), Infinity = none: read by the BotDriver next to `speedCap`. */
+  smokeCap = Infinity;
   private boostRush = 0; // ticks left of the burn-regardless window after a respawn / recovery
   private boostClear: Uint8Array | null = null; // per waypoint: 1 = no braking zone within boostClearM ahead
   private boostClearFor: TrackLayout | null = null;
@@ -234,6 +324,7 @@ export class Combat {
       this.counts.dodges =
       this.counts.backward =
       this.counts.flares =
+      this.counts.smoke =
       this.counts.gunTicks =
       this.counts.deployed =
         0;
@@ -252,7 +343,12 @@ export class Combat {
     this.press = 0;
     this.pressBack = false;
     this.flarePress = 0;
+    this.frontPress = 0;
+    this.grappleReset();
     this.boostPress = false;
+    this.smokePress = this.smokeHoldTicks = this.smokeSeen = 0;
+    this.smokeCap = Infinity;
+    this.smokeSlowTicks = 0;
     this.boostRush = Math.round(TUNING.ai.combat.boostRushS / TUNING.sim.fixedDt); // burn right after a respawn / recovery
     this.flareCool = 0;
     this.flareSeen = 0;
@@ -294,7 +390,22 @@ export class Combat {
 
   /** Whether the Secondary fire button (flares) is down this tick. */
   get pressingSecondary(): boolean {
-    return this.flarePress > 0 || this.boostPress;
+    return this.flarePress > 0 || this.boostPress || this.smokePress > 0 || this.smokeHoldTicks > 0;
+  }
+
+  /** Whether the Front fire button is down this tick. */
+  get pressingFront(): boolean {
+    return this.frontPress > 0 || this.grappleHold;
+  }
+
+  private grappleReset(): void {
+    this.grappleHold = false;
+    this.grappleSeen = 0;
+    this.grappleKind = 0;
+    this.grappleSince = 0;
+    this.grappleCorner = null;
+    this.freeSeen = 0;
+    this.freeTicks = 0;
   }
 
   /** The offset (m from the line) the bot would like for an item, 0 = none. The Tactics apply it when nothing else is on. */
@@ -317,7 +428,12 @@ export class Combat {
     this.press = 0;
     this.pressBack = false;
     this.flarePress = 0;
+    this.frontPress = 0;
+    this.grappleReset();
     this.boostPress = false;
+    this.smokePress = this.smokeHoldTicks = this.smokeSeen = 0;
+    this.smokeCap = Infinity;
+    this.smokeSlowTicks = 0;
     this.flareSeen = 0;
     this.deploySeen = 0;
     this.rearTicks = 0;
@@ -344,6 +460,10 @@ export class Combat {
     this.flares(car, traffic);
     this.deployItem(car, track, mem, traffic);
     this.boostItem(car, track, mem, aLatBase);
+    this.smokeItem(car, track, traffic);
+    this.smokeAhead(car, traffic, mem);
+    this.grappleItem(car, track, mem, traffic);
+    this.towedFree(car, traffic);
     if (this.press > 0) {
       // the button is down: count it out (the item is already gone on the first tick)
       this.press--;
@@ -394,6 +514,9 @@ export class Combat {
       case "gatling":
         this.fireGatling(car, traffic);
         return;
+      case "chainshot":
+        this.fireChain(car, traffic);
+        return;
       default:
         this.fireSeeker(car, mem, traffic, C);
     }
@@ -423,11 +546,11 @@ export class Combat {
 
   private fireSeeker(car: Car, mem: ControlMemory, traffic: Traffic, C: typeof TUNING.ai.combat): void {
     const world = traffic.world;
-    const target = missileLockTarget(car, world.cars);
+    const target = missileLockTarget(car, world.cars, world.smoke);
     if (!target) {
       if (++this.lostTicks > C.lockLostTicks) this.lockTicks = 0;
       // no lock ahead: a car that has stayed close behind gets the Seeker backward (Look back held)
-      const rear = rearLockTarget(car, world.cars);
+      const rear = rearLockTarget(car, world.cars, world.smoke);
       const dist = rear ? Math.hypot(rear.position.x - car.position.x, rear.position.z - car.position.z) : Infinity;
       if (rear && Combat.shootable(rear) && dist <= C.rearSeekerRangeM) {
         this.rearTicks++;
@@ -479,6 +602,75 @@ export class Combat {
     this.lockTicks = this.delay; // the next shot needs no new reaction while the car stays on the nose
   }
 
+  private readonly chainCand: Car[] = [];
+
+  /**
+   * Chain shot: looks for cars in the corridor ahead (15..70 m, inside the span's reach of the nose line, in line of sight, same
+   * level). Two side by side (within chainPairAlongM of each other along the road, both inside chainPairLatM) are the payoff and
+   * are shot at the reaction time; a lone car on the nose line (chainSoloLatM) after chainSoloWaitS more. One shot per cooldown.
+   */
+  private fireChain(car: Car, traffic: Traffic): void {
+    const C = TUNING.ai.combat;
+    const W = TUNING.weapons.chainshot;
+    const world = traffic.world;
+    const cand = this.chainCand;
+    cand.length = 0;
+    let solo: Car | null = null;
+    let soloAhead = Infinity;
+    for (const t of world.cars) {
+      if (t === car || !Combat.shootable(t)) continue;
+      const dx = t.position.x - car.position.x;
+      const dz = t.position.z - car.position.z;
+      const ahead = dx * car.forward.x + dz * car.forward.z;
+      if (ahead < C.chainMinM || ahead > C.chainMaxM) continue;
+      // the chain flies at its own speed along the nose (it takes none of the bot's): when it would get there, and where the car will be sideways then
+      const vAlong = t.velocity.x * car.forward.x + t.velocity.z * car.forward.z;
+      const closing = W.speed - vAlong;
+      if (closing < W.speed * 0.3) continue;
+      const tHit = Math.max(0, ahead - W.spawnAhead) / closing;
+      if (tHit * W.speed > W.rangeM * 0.92) continue; // it would fall short
+      const lat =
+        dx * car.right.x + dz * car.right.z + (t.velocity.x * car.right.x + t.velocity.z * car.right.z) * tHit;
+      if (Math.abs(lat) > C.chainPairLatM) continue;
+      if (Math.abs(t.position.y - car.position.y) > TUNING.weapons.chainshot.heightWindowM) continue;
+      if (world.los !== null && !world.los(car, t)) continue;
+      cand.push(t);
+      if (Math.abs(lat) <= C.chainSoloLatM && ahead < soloAhead) {
+        solo = t;
+        soloAhead = ahead;
+      }
+    }
+    let pair: Car | null = null;
+    for (let i = 0; i < cand.length && pair === null; i++) {
+      for (let j = i + 1; j < cand.length; j++) {
+        const a = cand[i]!;
+        const b = cand[j]!;
+        const la = (a.position.x - car.position.x) * car.right.x + (a.position.z - car.position.z) * car.right.z;
+        const lb = (b.position.x - car.position.x) * car.right.x + (b.position.z - car.position.z) * car.right.z;
+        const aa = (a.position.x - car.position.x) * car.forward.x + (a.position.z - car.position.z) * car.forward.z;
+        const ab = (b.position.x - car.position.x) * car.forward.x + (b.position.z - car.position.z) * car.forward.z;
+        // side by side: close along the road, and the pair's middle is near the nose line (the span is centred on it)
+        const mid = (la + lb) * 0.5;
+        if (Math.abs(aa - ab) <= C.chainPairAlongM && Math.abs(mid) <= C.chainSoloLatM + 0.8) {
+          pair = aa <= ab ? a : b;
+          break;
+        }
+      }
+    }
+    const target = pair ?? solo;
+    if (target === null) {
+      this.lockTicks = 0;
+      return;
+    }
+    this.lockTicks++;
+    this.intent = "aim";
+    const wait = pair !== null ? this.delay : this.delay + Math.round(C.chainSoloWaitS / TUNING.sim.fixedDt);
+    if (this.lockTicks < wait || this.cooldownTicks > 0) return;
+    this.cooldownTicks = Math.ceil(TUNING.weapons.chainshot.cooldown / TUNING.sim.fixedDt);
+    this.press1("chainshot", target, traffic);
+    this.lockTicks = 0;
+  }
+
   /** Gatling: hold Primary while a target stays in the turret's cone with line of sight (see the file header). */
   private fireGatling(car: Car, traffic: Traffic): void {
     const C = TUNING.ai.combat;
@@ -521,7 +713,7 @@ export class Combat {
   /** Tail-gunner: a car close behind (the rear lock). */
   private fireTailgunner(car: Car, traffic: Traffic): void {
     const C = TUNING.ai.combat;
-    const t = rearLockTarget(car, traffic.world.cars);
+    const t = rearLockTarget(car, traffic.world.cars, traffic.world.smoke);
     const dist = t ? Math.hypot(t.position.x - car.position.x, t.position.z - car.position.z) : Infinity;
     if (!t || !Combat.shootable(t) || dist > C.tailRangeM) {
       this.lockTicks = 0;
@@ -537,7 +729,7 @@ export class Combat {
   private fireHornet(car: Car, traffic: Traffic): void {
     const C = TUNING.ai.combat;
     const world = traffic.world;
-    const locked = hornetLockTargets(car, world.cars, "front").filter((t) => Combat.shootable(t));
+    const locked = hornetLockTargets(car, world.cars, "front", world.smoke).filter((t) => Combat.shootable(t));
     if (locked.length === 0) {
       this.lockTicks = 0;
       return;
@@ -552,6 +744,7 @@ export class Combat {
   /** Flares (Secondary fire): a homing projectile aimed at the bot inside the flare range for the reaction time. */
   private flares(car: Car, traffic: Traffic): void {
     if (this.flarePress > 0) this.flarePress--;
+    if (this.frontPress > 0) this.frontPress--;
     if (this.flareCool > 0) this.flareCool--;
     const rear = car.loadout.rear;
     if (rear === null || rear.id !== "flares" || rear.charges <= 0) {
@@ -563,7 +756,7 @@ export class Combat {
     const range = lerp2(C.flareRangeM, this.skill.aggression);
     let threat = false;
     for (let k = 0; k < world.missileCount && !threat; k++) {
-      if (world.mTarget[k] !== this.selfIndex) continue;
+      if (world.mTarget[k] !== this.selfIndex || world.mWeave[k]! > 1) continue; // (a chain is unguided: flares and smoke do nothing)
       const dx = car.position.x - world.mx[k]!;
       const dz = car.position.z - world.mz[k]!;
       if (Math.hypot(dx, dz) <= range && dx * world.mdx[k]! + dz * world.mdz[k]! > 0) threat = true;
@@ -575,6 +768,11 @@ export class Combat {
       this.flareSeen = 0;
       this.counts.flares++;
     }
+  }
+
+  /** `boxBesideStopped` for this bot (see there). */
+  private stoppedBesideBox(f: TrafficFrame | null, sp: Spot, L: number): boolean {
+    return f !== null && boxBesideStopped(f, this.selfIndex, sp.s, sp.lat, L, this.spec.width / 2);
   }
 
   /**
@@ -635,14 +833,20 @@ export class Combat {
    */
   private boostItem(car: Car, track: TrackLayout, mem: ControlMemory, aLatBase: number): void {
     const rear = car.loadout.rear;
-    if (rear === null || rear.id !== "boost" || rear.charges <= 0) {
+    if (this.boostItemOff || rear === null || rear.id !== "boost" || rear.charges <= 0) {
       this.boostPress = false;
       return;
     }
     if (this.boostRush > 0) this.boostRush--;
     const cap = (this.spec.boostMaxSpeedKmh / 3.6) * TUNING.ai.combat.boostCapFrac;
     const clear = this.boostClearMap(track, aLatBase)[mem.lineIndex] === 1;
-    const want = (clear || this.boostRush > 0) && car.forwardSpeed < cap;
+    // Half way down a brake zone the profile's remaining drop is under the threshold and the road reads "clear": the bot lit the
+    // Boost in the middle of a brake zone and went off at the corner. While the profile speed is falling, no burn.
+    if (mem.vStar < this.lastVStar - 0.02 && mem.vStar < car.forwardSpeed)
+      this.boostBrakeTicks = Math.round(TUNING.ai.combat.boostBrakeHoldS / TUNING.sim.fixedDt);
+    else if (this.boostBrakeTicks > 0) this.boostBrakeTicks--;
+    this.lastVStar = mem.vStar;
+    const want = (clear || this.boostRush > 0) && car.forwardSpeed < cap && this.boostBrakeTicks === 0;
     if (want && !this.boostPress) this.counts.byItem.boost = (this.counts.byItem.boost ?? 0) + 1;
     this.boostPress = want;
   }
@@ -675,6 +879,200 @@ export class Combat {
     if (onIce(sMe)) return !onIce(sMe - 12); // the drop point lies a few metres behind the car: wait until it is on the ice too
     for (let a = 40; a <= wait; a += 40) if (onIce(sMe + a)) return true;
     return false;
+  }
+
+  /**
+   * Smoke (rear item, Secondary): a tap when a homing projectile is on the bot inside the flare range for the reaction time,
+   * or a racer is close behind on a similar line; a chaser very close also gets a trail for a moment. Deterministic.
+   */
+  private smokeItem(car: Car, track: TrackLayout, traffic: Traffic): void {
+    if (this.smokePress > 0) this.smokePress--;
+    if (this.smokeHoldTicks > 0) this.smokeHoldTicks--;
+    if (this.smokeCool > 0) this.smokeCool--;
+    const rear = car.loadout.rear;
+    if (rear === null || rear.id !== "smoke" || rear.charges <= 0) {
+      this.smokeSeen = 0;
+      this.smokeHoldTicks = 0;
+      return;
+    }
+    const C = TUNING.ai.combat;
+    const world = traffic.world;
+    const range = lerp2(C.flareRangeM, this.skill.aggression);
+    let threat = false;
+    for (let k = 0; k < world.missileCount && !threat; k++) {
+      if (world.mTarget[k] !== this.selfIndex || world.mWeave[k]! > 1) continue; // (a chain is unguided: flares and smoke do nothing)
+      const dx = car.position.x - world.mx[k]!;
+      const dz = car.position.z - world.mz[k]!;
+      if (Math.hypot(dx, dz) <= range && dx * world.mdx[k]! + dz * world.mdz[k]! > 0) threat = true;
+    }
+    let chaser = false;
+    let close = false;
+    const f = traffic.frameAt(0);
+    const me = this.selfIndex;
+    if (f) {
+      const trackLen = track.length;
+      for (let j = 0; j < f.count && j < world.racers; j++) {
+        if (j === me || f.wrecked[j] === 1) continue;
+        const rel = f.s[j]! - f.s[me]!;
+        const behind = -(rel - trackLen * Math.round(rel / trackLen));
+        if (behind <= 0 || behind > C.smokeChaseM) continue;
+        if (Math.abs(f.d[j]! - f.d[me]!) > C.deployLineM) continue;
+        chaser = true;
+        if (behind <= C.smokeHoldM) close = true;
+      }
+    }
+    this.smokeSeen = threat || chaser ? this.smokeSeen + 1 : 0;
+    if (this.smokeSeen >= this.delay && this.smokePress === 0 && this.smokeHoldTicks === 0 && this.smokeCool === 0) {
+      this.smokePress = C.pressTicks;
+      this.smokeCool = Math.ceil(C.smokeCooldownS / TUNING.sim.fixedDt);
+      this.smokeSeen = 0;
+      if (close && !threat) this.smokeHoldTicks = Math.round(C.smokeHoldS / TUNING.sim.fixedDt);
+      this.counts.smoke++;
+      this.counts.byItem.smoke = (this.counts.byItem.smoke ?? 0) + 1;
+    }
+  }
+
+  /** The largest |kappa| of the racing line over the next `metres` from waypoint `idx`. */
+  private static lineKappaAhead(track: TrackLayout, idx: number, metres: number): number {
+    const line = racingLine(track);
+    const n = line.n;
+    const steps = Math.max(1, Math.round(metres / (track.length / n)));
+    let k = 0;
+    for (let j = 0; j <= steps; j += 2) k = Math.max(k, Math.abs(line.kappa[(idx + j) % n]!));
+    return k;
+  }
+
+  /**
+   * Grapple (front item, Front fire). See the file header. Deterministic: no RNG (the anchor decision is a seeded hash per corner
+   * and lap), nothing allocated per tick.
+   */
+  private grappleItem(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic): void {
+    if (this.grappleCool > 0) this.grappleCool--;
+    const front = car.loadout.front;
+    const world = traffic.world;
+    const tethers = world.tethers;
+    if (front === null || front.id !== "grapple" || tethers === null) {
+      this.grappleHold = false;
+      this.grappleSeen = 0;
+      this.grappleKind = 0;
+      return;
+    }
+    const C = TUNING.ai.combat;
+    const me = this.selfIndex;
+    if (this.grappleKind !== 0) {
+      // a throw is on: hold while it should reel / swing, let go when it is over
+      this.grappleSince++;
+      const n = tethers.forCar(me, this.towBuf);
+      let mine: Tether | null = null;
+      for (let i = 0; i < n; i++) if (this.towBuf[i]!.owner === me) mine = this.towBuf[i]!;
+      const flight = Math.round(0.5 / TUNING.sim.fixedDt); // the bolt's flight: hold through it
+      if (mine === null) {
+        if (this.grappleSince > flight) {
+          this.grappleHold = false;
+          this.grappleKind = 0;
+        }
+        return;
+      }
+      if (this.grappleKind === 1) {
+        const near = mine.length <= C.grappleReleaseM;
+        const corner = Combat.lineKappaAhead(track, mem.lineIndex, C.grappleReleaseLookM) > C.grappleCornerKappa;
+        if (near || corner) this.grappleHold = false;
+      } else {
+        const cn = this.grappleCorner;
+        const nw = racingLine(track).n;
+        const past = cn === null ? 0 : (mem.lineIndex - cn.exit + nw) % nw;
+        if (cn === null || (past > 0 && past < nw / 2)) this.grappleHold = false;
+      }
+      return;
+    }
+    if (front.charges <= 0 || this.grappleCool > 0 || car.forwardSpeed < C.grappleMinSpeedMs) {
+      this.grappleSeen = 0;
+      return;
+    }
+    const gw = this.gworld;
+    gw.cars = world.cars;
+    gw.veil = world.smoke;
+    gw.tethers = tethers;
+    // 1. the harpoon: a racer ahead on a straight
+    const p = grappleProbe(gw, car, me, this.gprobe);
+    if (p.mode === "harpoon" && p.target !== null && Combat.shootable(p.target)) {
+      const ok =
+        p.dist >= C.grappleHarpoonMinM &&
+        p.dist <= C.grappleHarpoonMaxM &&
+        Combat.lineKappaAhead(track, mem.lineIndex, C.grappleLookM) < C.grappleStraightKappa;
+      this.grappleSeen = ok ? this.grappleSeen + 1 : 0;
+      if (this.grappleSeen >= this.delay + 2) {
+        this.lastTarget = world.cars.indexOf(p.target);
+        this.grappleThrow(1, null);
+      }
+      return;
+    }
+    this.grappleSeen = 0;
+    // 2. the anchor: at a listed corner entry, skill permitting
+    if (p.mode !== "anchor" || car.forwardSpeed < C.grappleAnchorMinSpeedMs) return;
+    const line = racingLine(track);
+    const list = grappleCorners(track);
+    if (list.length === 0) return;
+    const cn = cornerAtEntry(list, mem.lineIndex, line.n, track.length / line.n, C.grappleAnchorLeadM);
+    if (cn === null) return;
+    const use = clamp((this.skill.aggression - C.grappleAnchorUseLo) / C.grappleAnchorUseSpan, 0, 1);
+    const roll = rampHash(this.seed, this.selfIndex, 1000 + cn.index, this.grappleLaps++);
+    if (roll < use) this.grappleThrow(2, cn);
+    else this.grappleCool = Math.round(4 / TUNING.sim.fixedDt); // declined: do not draw again every tick
+  }
+
+  private grappleThrow(kind: 1 | 2, corner: GrappleCorner | null): void {
+    const C = TUNING.ai.combat;
+    this.frontPress = C.pressTicks;
+    this.grappleHold = true;
+    this.grappleKind = kind;
+    this.grappleSince = 0;
+    this.grappleCorner = corner;
+    this.grappleCool = Math.round(C.grappleCooldownS / TUNING.sim.fixedDt);
+    this.counts.grapple++;
+    if (kind === 2) this.counts.grappleAnchor++;
+    this.counts.byItem.grapple = (this.counts.byItem.grapple ?? 0) + 1;
+  }
+
+  /**
+   * A harpoon of someone else's is on the bot: after a skill-dependent delay it steers hard with the drift button for a moment
+   * (the cable's slip rule cuts it). `breakFreeSteer` carries the order to the BotDriver.
+   */
+  private towedFree(car: Car, traffic: Traffic): void {
+    if (this.freeTicks > 0) this.freeTicks--;
+    const tethers = traffic.world.tethers;
+    if (tethers === null || car.wrecked) {
+      this.freeSeen = 0;
+      return;
+    }
+    const n = tethers.forCar(this.selfIndex, this.towBuf);
+    let towed = false;
+    for (let i = 0; i < n; i++) {
+      const t = this.towBuf[i]!;
+      if (t.kind === "harpoon" && t.owner !== this.selfIndex) towed = true;
+    }
+    this.freeSeen = towed ? this.freeSeen + 1 : 0;
+    const delay = Math.round(lerp2(TUNING.ai.combat.grappleFreeDelayS, this.skill.aggression) / TUNING.sim.fixedDt);
+    if (towed && this.freeSeen === delay) {
+      this.freeTicks = Math.round(TUNING.ai.combat.grappleFreeS / TUNING.sim.fixedDt);
+      this.freeSide = car.yawRate >= 0 ? 1 : -1;
+      this.counts.grappleFree++;
+    }
+  }
+
+  /** Fresh dense smoke on the way ahead (any cloud): a small, soft speed limit, kept a moment after (see the file header). */
+  private smokeAhead(car: Car, traffic: Traffic, mem: ControlMemory): void {
+    const smoke = traffic.world.smoke;
+    const C = TUNING.ai.combat;
+    let occ = 0;
+    if (smoke !== null && smoke.count > 0) {
+      const p = car.position;
+      const look = C.smokeSlowLookM;
+      occ = smoke.segmentOcclusion(p.x, p.y, p.z, p.x + car.forward.x * look, p.y, p.z + car.forward.z * look);
+    }
+    if (occ >= C.smokeSlowOcc) this.smokeSlowTicks = Math.round(C.smokeSlowHoldS / TUNING.sim.fixedDt);
+    else if (this.smokeSlowTicks > 0) this.smokeSlowTicks--;
+    this.smokeCap = this.smokeSlowTicks > 0 ? Math.max(C.smokeMinSpeedMs, mem.vStar * (1 - C.smokeSlowFrac)) : Infinity;
   }
 
   /** Rear deployables (Secondary): drop one behind a chaser at a sensible place (see the file header). */
@@ -774,6 +1172,7 @@ export class Combat {
         const sp = spots.boxes[i]!;
         // an air box hangs over a ramp: only the ramp reaches it (rampOffset), never a detour from the side
         if (world.pickupActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.air >= 0) continue;
+        if (this.stoppedBesideBox(traffic.frameAt(0), sp, L)) continue;
         this.consider(sp, wrapLap(sp.s - sMe, L), detour);
       }
     }
@@ -822,7 +1221,7 @@ export class Combat {
         if (d > C.dodgeRangeM || d < C.dodgeMinM) continue;
         if (dx * world.mdx[k]! + dz * world.mdz[k]! <= 0) continue;
         // sideways, toward the road's middle (the line offset says which side of the middle the bot is on)
-        this.weave = (mem.lineOffset >= 0 ? -1 : 1) * C.dodgeWeaveM;
+        this.weave = (mem.lineOffset >= 0 ? -1 : 1) * C.dodgeWeaveM * world.mWeave[k]!;
         this.counts.dodges++;
         break;
       }

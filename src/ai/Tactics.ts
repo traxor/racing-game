@@ -22,7 +22,7 @@ import type { RacingLine } from "./RacingLine";
 import { longitudinalModel } from "./SpeedProfile";
 import { HZ_BARRIER, HZ_HOLE, WORLD_HAZARDS } from "./Perception";
 import type { Traffic } from "./Perception";
-import { HazardAwareness } from "./HazardAwareness";
+import { HazardAwareness, hash01 } from "./HazardAwareness";
 import { rampPlan } from "./Ramps";
 import type { BotSkill } from "./types";
 
@@ -158,6 +158,7 @@ export class Tactics {
    * replaces "stay on the line", so an overtake, a defence or an avoid in progress ignore it; the path check still applies.
    */
   itemOffset = 0;
+  private itemLimited = false; // the last item target was cut by the road
   /** The jump ramp (track.ramps index) the bot is taking on purpose for its air box (ai/Combat), -1 = none. While set,
    *  the item offset is applied as it is (Combat moves it in absolute terms), no overtake or defence starts, and that
    *  ramp is not kept clear of. */
@@ -202,6 +203,13 @@ export class Tactics {
     return this.mode === "line" && !this.fast;
   }
 
+  /** How many cars (not hazards) the last decision perceived (tests: a car hidden by smoke is not among them). */
+  get perceivedCars(): number {
+    let n = 0;
+    for (let i = 0; i < this.rm; i++) if (this.rId[i]! < this.hazBase) n++;
+    return n;
+  }
+
   /** Whether the bot is committed to an overtake (tests). */
   get overtaking(): boolean {
     return this.mode === "overtake";
@@ -242,7 +250,10 @@ export class Tactics {
     // given up, a late lane change) leaves at the avoid rate
     this.rampBand(track, mem.lineIndex, vMe);
     this.Tc = this.inBand(this.Tc);
-    const outside = this.inBand(this.T) !== this.T;
+    // an item detour the road no longer fits (the line swept towards an edge) is taken back at the avoid rate, not the slow return rate
+    const outside =
+      this.inBand(this.T) !== this.T ||
+      (this.itemLimited && this.mode === "line" && Math.abs(this.Tc) < Math.abs(this.T));
     // offset slew
     const diff = this.Tc - this.T;
     if (diff !== 0) {
@@ -326,22 +337,39 @@ export class Tactics {
     let m = 0;
     const half = L / 2;
     const myY = car.position.y;
+    const smoke = traffic.world.smoke !== null && traffic.world.smoke.count > 0 ? traffic.world.smoke : null;
+    const SM = TUNING.ai.smoke;
     for (let j = 0; j < f.count; j++) {
       if (j === this.selfIndex) continue;
-      let rel = f.s[j]! + f.vAlong[j]! * age - sMe;
+      // smoke on the line to the other car (any cloud, the bot's own included): a late, noisy view of it, or none at all
+      let fj = f;
+      let ageJ = age;
+      let noise = 0;
+      if (smoke !== null) {
+        const occ = smoke.segmentOcclusion(car.position.x, car.position.y, car.position.z, f.x[j]!, f.y[j]!, f.z[j]!);
+        if (occ >= SM.delayOcc) {
+          const dist = Math.hypot(f.x[j]! - car.position.x, f.z[j]! - car.position.z);
+          if (occ >= SM.blindOcc && dist > SM.seeNearM) continue;
+          const extra = Math.round((occ * SM.extraDelayS) / dt);
+          fj = traffic.frameAt(ageTicks + extra) ?? f;
+          ageJ = age + (fj === f ? 0 : extra * dt);
+          noise = (hash01(j * 7919 + this.selfIndex, (this.tick / C.period) | 0) - 0.5) * 2 * SM.noiseM * occ;
+        }
+      }
+      let rel = fj.s[j]! + fj.vAlong[j]! * ageJ - sMe;
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
-      if (Math.abs(f.y[j]! - myY) > C.sameLevelM) continue;
-      const vL = clamp(f.vLat[j]!, -C.maxSideSpeed, C.maxSideSpeed);
+      if (Math.abs(fj.y[j]! - myY) > C.sameLevelM) continue;
+      const vL = clamp(fj.vLat[j]!, -C.maxSideSpeed, C.maxSideSpeed);
       this.rId[m] = j;
       this.rs[m] = rel;
-      this.rd[m] = f.d[j]! + vL * age;
-      this.rvA[m] = f.vAlong[j]!;
+      this.rd[m] = fj.d[j]! + vL * ageJ + noise;
+      this.rvA[m] = fj.vAlong[j]!;
       this.rvL[m] = vL;
-      this.rEA[m] = f.extA[j]!;
-      this.rEL[m] = f.extL[j]!;
-      this.rW[m] = f.wrecked[j]!;
-      this.rBehind[m] = rel < -(f.extA[j]! + this.halfA) ? 1 : 0;
+      this.rEA[m] = fj.extA[j]!;
+      this.rEL[m] = fj.extL[j]!;
+      this.rW[m] = fj.wrecked[j]!;
+      this.rBehind[m] = rel < -(fj.extA[j]! + this.halfA) ? 1 : 0;
       this.rSoft[m] = 0;
       m++;
     }
@@ -562,10 +590,26 @@ export class Tactics {
   /** The item offset (ai/Combat) kept inside the road at waypoint `idx`. */
   private itemTarget(track: TrackLayout, idx: number): number {
     if (this.itemOffset === 0) return 0;
-    const lim = track.halfWidthAt(idx) - TUNING.ai.tactics.roadMargin;
-    const off = racingLine(track).offset[idx]!;
+    // The car steers to the line's point ~0.4 s ahead (Combat's `lineHere`): where the line runs towards an edge there, the
+    // offset must fit the road there too, not only under the car (else the detour carried the wheels off the road on the
+    // approach to a corner, costing 1-2 s of grass and a rejoin). The tightest bounds over the way to that point apply.
+    const line = racingLine(track);
+    const n = line.n;
+    const h = track.length / n;
+    const reach = Math.round(clamp(this.vNow * 0.4, 8, 40) / h);
+    let lo = -Infinity;
+    let hi = Infinity;
+    for (let k = 0; k <= reach; k += Math.max(1, reach >> 1)) {
+      const j = (idx + k) % n;
+      const lim = track.halfWidthAt(j) - TUNING.ai.tactics.roadMargin;
+      const off = line.offset[j]!;
+      lo = Math.max(lo, -lim - off);
+      hi = Math.min(hi, lim - off);
+    }
     this.rampBand(track, idx, this.vNow);
-    return this.inBand(clamp(this.itemOffset, Math.min(-lim - off, 0), Math.max(lim - off, 0)));
+    const fit = clamp(this.itemOffset, Math.min(lo, 0), Math.max(hi, 0));
+    this.itemLimited = fit !== this.itemOffset;
+    return this.inBand(fit);
   }
 
   /**

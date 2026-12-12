@@ -121,7 +121,7 @@ export class BotDriver {
       else this.combatMind.step(car, track, this.mem, traffic, race, aLatBase, dt);
       this.tactics.itemOffset = this.combatMind.itemOffset;
       this.tactics.rampTake = this.combatMind.rampTake;
-      this.tactics.itemSpeedCap = this.combatMind.speedCap;
+      this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
       // lining up for a ramp on a clear road: follow the road at the ramp's centre line (Combat moves that lateral)
       mods.centreActive = this.combatMind.rampTake >= 0 && this.tactics.lineMode;
@@ -137,7 +137,15 @@ export class BotDriver {
     const out = this.humanModel.post(ideal, dt);
     out.useItem = this.combatMind.pressing;
     out.useSecondary = this.combatMind.pressingSecondary;
+    out.useFront = this.combatMind.pressingFront;
     out.lookBack = this.combatMind.lookBack;
+    // a harpoon of someone else's is on this bot: steer hard with the drift button to cut it (Combat.towedFree)
+    const free = this.combatMind.breakFreeSteer;
+    if (free !== 0) {
+      out.steer = free;
+      out.drift = true;
+      out.brake = 0;
+    }
     if (rec.machine.pressReset) out.reset = true;
     return out;
   }

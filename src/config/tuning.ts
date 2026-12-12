@@ -615,6 +615,14 @@ export const TUNING = {
       mine: { slot: "rear", button: "secondary", charges: 1, maxCharges: 1 }, // HUD name MINE
       // Boost (hold Secondary to burn, release to save): charges = fuel in 0.1 s units (3 s a pickup, 4.5 s at most)
       boost: { slot: "rear", button: "secondary", charges: 30, maxCharges: 45 }, // HUD name BOOST
+      // Smoke (v23; tap Secondary = a burst cloud, hold = a trail): charges = fuel in 0.1 s units like the Boost: a pickup is
+      // 2 bursts (burstFuel each) or 3 s of trail, at most 4.5 s (weapons/smokeItem.ts)
+      smoke: { slot: "rear", button: "secondary", charges: 30, maxCharges: 45 }, // HUD name SMOKE
+      // Chain shot (v23; roof, Primary): two weights on a chain, fired along the nose (backward with Look back), 2 shots (weapons/ChainShot.ts)
+      chainshot: { slot: "roof", button: "primary", charges: 2, maxCharges: 2 }, // HUD name CHAIN SHOT
+      // Grapple (v23; front mount, Front fire: F / pad LB / touch FRONT): a bolt that harpoons the car in the front cone, else
+      // hooks a tree / rock / building (anchor), else misses. 2 charges (weapons/grappleItem.ts)
+      grapple: { slot: "front", button: "front", charges: 2, maxCharges: 2 }, // HUD name GRAPPLE
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -640,14 +648,54 @@ export const TUNING = {
       mine: [0.475, 0.425],
       // Utility (neither attack nor defence): the catch-up item, a little more often for the back of the pack
       boost: [0.6, 1.0],
+      // Smoke (defensive, v23): for the leader, who has the chasers behind it (its weight is part of the defensive share)
+      // Chain shot (offensive, v23): a pack weapon, so a little more for the back of the pack
+      chainshot: [0.55, 0.7],
+      smoke: [0.85, 0.3], // v23: with chainshot + grapple in the roster this keeps the bands (unit check)
+      // Grapple (offensive, v23): a catch-up tool, more often for the back of the pack (it tows a car forward toward a rival)
+      grapple: [0.4, 0.65],
     },
     // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
     // burns fuel; `holdTail` is the boost seconds left after the release (so a tap does not stutter).
     boost: { holdTail: 0.15 },
+    // Smoke (v23, weapons/concealment.ts + weapons/smokeItem.ts). A cloud is a sphere that grows from startFrac to its full
+    // radius over growS, holds its density 1 until thinFrom of its life, then thins to 0. A tap drops a burst behind the car
+    // (burstFuel of the fuel); holding Secondary for holdDelayS more starts a trail of small puffs (the fuel burns at
+    // trailFuelPerS, a puff every puffEveryS). The query numbers are shared by the weapons, the bots and the veil.
+    smoke: {
+      capacity: 64, // volumes in the pool (the oldest is recycled when it is full)
+      burstRadiusM: 12, // a burst spans the whole road width
+      burstTtlS: 6,
+      burstFuel: 15, // 0.1 s units: 2 bursts per pickup
+      puffRadiusM: 5,
+      puffTtlS: 4,
+      puffEveryS: 0.25,
+      holdDelayS: 0.2, // s the button must stay down before the trail starts (a tap stays a burst)
+      trailFuelPerS: 10, // 0.1 s units per second of trail (3 s per pickup)
+      dropBackM: 4, // m behind the rear mount at which a burst / puff starts
+      dropUpM: 1, // m above the ground
+      driftDamping: 1.2, // 1/s: the drift velocity (the car's, scaled by carVelShare) decays at this rate
+      carVelShare: 0.25, // share of the dropping car's velocity the cloud starts with
+      startFrac: 0.45, // radius at the drop, of the full radius
+      growS: 0.8, // s to the full radius
+      thinFrom: 0.55, // share of the life at which the density starts to thin
+      opticalLenM: 3.5, // m of full-density smoke that block 63% of the view (1 - 1/e)
+      hiddenDensity: 0.35, // a point in at least this density is hidden (car in the cloud: no lock, no minimap dot)
+      lockOcclusion: 0.65, // a way through at least this much smoke cannot be locked
+      loseLockS: 0.2, // s a homing missile's target must stay hidden before the lock is lost
+      // the screen veil (browser only, effects/SmokeVeil.ts): grey, by the camera's own density and the density ahead
+      veilReachM: 18, // m the camera looks ahead / behind for smoke along its view
+      veilMax: 0.95, // the most the veil covers (the picture never goes fully blank)
+      veilRiseS: 0.12, // s time constants of the veil going up / down
+      veilFallS: 0.5,
+      veilColor: [0.62, 0.64, 0.67], // linear-ish grey
+      ownForwardGraceS: 1.5, // s after a drop that the view car's own cloud does not veil the forward view (the chase camera flies through it); Look back ignores this
+    },
     // Repeat avoidance: weight multipliers for the item a car rolled last and the one before it (Car.recentRolls).
     repeatPenalty: [0.25, 0.6],
-    // A box rolls over the whole roster: an item for a mount that holds a different item is weighted by this on top of
-    // its position weight, and replaces what is mounted (weapons/loadout.ts replaceItem).
+    // Empty mounts come first: while any mount is empty a box rolls only items for the empty mounts. With every mount
+    // filled it rolls over the whole roster: an item for a mount that holds a different item is weighted by this on top
+    // of its position weight, and replaces what is mounted (weapons/loadout.ts pickupFactor / replaceItem).
     replaceWeight: 0.5,
     // A shield already mounted takes a box again (refreshed to full hp and life) while its hp is below full or its life
     // is down to this fraction (a fresh, undamaged one counts as a full mount and the car drives through the box).
@@ -682,6 +730,55 @@ export const TUNING = {
       flyHeight: 0.8, // m above the ground it holds (terrain following, no steering)
       cooldown: 0.25, // s between two shots
       fxScale: 0.35, // explosion and trail size relative to the Seeker
+    },
+    // Chain shot (v23, weapons/chainshot.ts + weapons/ChainWeights.ts): two iron weights on a chain spin flat across the flight path
+    // (`spanM` between them) and fly unguided along the nose. The span is swept against every car's box each tick: one car in it
+    // is WRAPPED (steering locked near centre, lateral grip down, rear wheels damaged, a drifting car spins out); two cars in it
+    // are both lightly wrapped and TETHERED together (race/Tethers.ts kind "chain"). Scenery or the end of the range drops the
+    // chain on the road, where it wraps the first car that drives over it. Wrap state is CarHealth.wrap* (in CarState.hp).
+    chainshot: {
+      speed: 85, // m/s
+      rangeM: 150, // m of flight before it drops
+      spanM: 3.5, // m between the two weights
+      heightWindowM: 1.15, // m: a car whose centre is this far above / below the chain's height is missed (bridges)
+      gravity: 1.6, // m/s^2: a little drop over the flight
+      clearanceM: 0.45, // m above the ground the chain keeps skimming at (a hill does not eat it)
+      spawnAhead: 2.8,
+      spawnUp: 0.55,
+      armTime: 0.03, // s before it can hit scenery / terrain
+      spinRate: 22, // rad/s of the visual spin (flat, about the vertical)
+      cooldown: 0.6, // s between the two shots
+      hp: 10, // direct wrap
+      // Wrap of a car caught alone: steer is clamped to +-steerMax (input scale -1..1) and the lateral grip multiplied by gripMul
+      // for durationS; partHp is spread over the two rear wheels (CarHealth.wrapParts); a car that was powersliding spins out
+      // (spin: N*m*s about the vertical, in the drift's direction).
+      wrap: { durationS: 1.5, steerMax: 0.15, gripMul: 0.6, partHp: 30, partGain: 1, spin: 8000 },
+      // Two cars inside the span: both are wrapped lightly and tied together.
+      pair: {
+        hp: 4,
+        wrap: { durationS: 0.8, steerMax: 0.5, gripMul: 0.8, partHp: 10, partGain: 1, spin: 0 },
+        restMinM: 4, // the tether's rest length is the cars' distance clamped to this range
+        restMaxM: 6,
+        ttlS: 3,
+        stiffnessNpm: 14000,
+        dampingNs: 1800,
+        maxForceN: 16000,
+        slipN: 11000, // slipping clutch (69% of the cap): the rope pays out above this pull, up to restMaxM
+        breakN: 40000,
+        breakSlipDeg: 35,
+        attachSideM: 0.9, // m: the hook sits on the flank facing the other car
+        attachHeightM: 0.35,
+      },
+      // The chain lying on the road (scenery hit or the end of the range): wraps the first car over it, lightly, then it is gone.
+      lying: {
+        ttlS: 4,
+        radiusM: 1.9, // m: a car centre this close (flat) wraps
+        heightWindowM: 1.3,
+        hp: 2,
+        wrap: { durationS: 0.6, steerMax: 0.4, gripMul: 0.75, partHp: 6, partGain: 1, spin: 0 },
+        ownerGraceS: 1, // s: the shooter's own car drives over it freely at first
+        cap: 8, // lying chains in the world at once (the oldest is removed first)
+      },
     },
     // Tail-gunner: the Seeker's flight, always launched backward at the rear lock.
     tailgunner: {
@@ -825,6 +922,80 @@ export const TUNING = {
     flares: {
       deflectDeg: 22,
       cooldown: 0.5, // s between two bursts
+    },
+    // Tethers (v23, src/weapons/tether.ts + race/Tethers.ts): shared defaults of every cable (Grapple harpoon / anchor,
+    // Chain shot pair). Items override single numbers per tether. Forces only, tension only, no Havok constraints.
+    tether: {
+      cap: 16, // live + snapping tethers in the pool (nothing is built in a race)
+      stiffnessNpm: 16000, // N/m of stretch past the rest length: the cap is reached at 1.5 m of stretch
+      dampingNs: 1500, // N*s/m on the stretching speed only (a slack or shrinking cable never pushes)
+      maxForceN: 24000, // cap of the pull on each end (~2 g on a Striker): a swing round an anchor at 70 km/h needs m v^2 / r
+      breakN: 48000, // the uncapped spring force that snaps the cable: 3 m of stretch (a target that outruns the pull, a car stopped by a wall)
+      breakSlipDeg: 35, // an end's slip angle (heading vs velocity) over this cuts the line: a drift is the counterplay
+      slipMinSpeed: 8, // m/s: below it no slip break (a car pulling away from rest is not drifting)
+      slipHoldS: 0.1, // s the slip must hold, so one noisy tick does not cut the line
+      slipGraceS: 0.35, // s after the hook before the slip rule runs (the tow starts side-on)
+      losEveryTicks: 6, // line-of-sight ray of an anchored cable every N ticks (staggered per tether)
+      losEndGapM: 0.35, // the ray stops this far short of the anchor (it sits on the obstacle's surface)
+      ttlS: 5, // default lifetime
+      snapHoldS: 0.4, // s a broken tether stays in the list for the whip effect, then the slot is free
+      attachHeightM: 0.45, // car end hook height above the root origin
+      attachFrontM: 1.9, // car end hook distance ahead of the root (the front bumper: a side pull yaws the car)
+      anchorRangeM: 30, // findAnchor: furthest obstacle surface
+      anchorMinRangeM: 3, // nearest (a post beside the door is no swing)
+      anchorConeDeg: 100, // half angle off the nose: sides and corner inside, never behind
+      anchorAngleWeightM: 12, // score = distance + weight * (angle / cone): prefers what is ahead over a slightly nearer post
+      anchorHeightM: 1.4, // anchor point height above the obstacle's base (capped by the obstacle's height * 0.6)
+      anchorMinHeightM: 0.4,
+      segments: 12, // cable segments drawn per tether
+      sagMaxM: 2.5, // deepest sag of a slack cable
+      cableRadiusM: 0.035,
+      hookSizeM: 0.22,
+      whipS: 0.35, // snap whip duration
+    },
+    // Grapple (v23, front mount, Front fire; weapons/grappleItem.ts + GrappleBolt.ts + grappleMath.ts). One item, the mode follows
+    // what is in front: a car in the cone = harpoon, else a solid obstacle in reach = anchor, else the bolt misses.
+    grapple: {
+      cooldownS: 0.35, // s after a press before the next one
+      probeEveryTicks: 5, // the HUD mode query (and the bots') runs this often
+      boltSpawnAheadM: 2.2,
+      boltSpawnUpM: 0.55,
+      boltArmS: 0.04, // s before the bolt can hit scenery / terrain
+      harpoon: {
+        rangeM: 60,
+        coneDeg: 25, // half angle
+        boltSpeed: 90, // m/s
+        boltRadiusM: 1.7, // a car centre this close to the bolt's path is hit
+        steerRate: 0.9, // rad/s the bolt turns toward its target (it can still miss a dodging car; Flares clear the lock)
+        leadFactor: 1, // aim-ahead on the target's velocity
+        reelMps: 14, // m/s the rest length shrinks while the button is held
+        holdM: 6, // m: the reel stops at this bumper gap (a slingshot in the target's draft) instead of pulling the owner into it
+        maxForceN: 9000, // the pull on each end (a Striker: ~0.7 g)
+        slipN: 7000, // slipping clutch: the rope pays out above this pull (78% of the cap), so a faster target tows instead of snapping the line
+        ttlS: 5,
+        breakSlipDeg: 35,
+        tapReelS: 1.2, // s the line reels at least after the hook lands when the button was already up (a tap)
+        boltHp: 3, // the bolt's own hit (it chews a covering shield: a Rear guard / Ram plate blocks the hook)
+        boltPartGain: 0.4,
+        closeM: 11, // m (car centres): the line ends with the owner reeled in this close = a ram contact (reaches the hold gap)
+        ramHp: 7,
+        ramPartGain: 1.0,
+      },
+      anchor: {
+        rangeM: 30,
+        minRangeM: 4,
+        coneDeg: 100,
+        boltSpeed: 170, // m/s (a 30 m throw lands in ~0.18 s)
+        ropeMinM: 12,
+        ropeMaxM: 30,
+        ttlS: 3,
+        breakSlipDeg: 75, // a swing is a slide: the default 35 would cut it (docs/PLAN-v23-tether-shadow.md measured)
+        sideBiasM: 14, // search score added to a post on the outside of the way the car is steering
+        steerSideMin: 0.15, // |steer| above this names the inside
+      },
+      miss: { rangeM: 60, boltSpeed: 90 },
+      // a car that drives through a live anchor cable (owner's hook to the anchor)
+      clothesline: { hp: 8, partGain: 1.0, radiusM: 1.4, lowM: 0.3, highM: 1.7 },
     },
   },
 
@@ -1005,6 +1176,8 @@ export const TUNING = {
       passedM: 4, // m past a box that its offset is kept (the trigger is a few metres long)
       boxDetourM: [2.5, 6.5], // m of lateral move a box is worth, at aggression 0 and 1 (the racing line sits 3-6 m off the middle on the straights, so a smaller limit would never allow a box)
       fullLoadoutBoxValue: 0, // a box is worth this share of the detour with a full loadout (it swaps an item), up to 1 with every mount empty. 0 (the old rule: no detour, a bot still swaps when the line goes through a box): 0.1 to 0.35 made the pack-race jam and contact checks fail on some map and grid seed, one different seed per value
+      boxStoppedAlongM: 12, // m along the road: a box this close to a car that stands still (a wreck, a parked car) is not worth a detour ...
+      boxStoppedLatM: 2.5, // ... when it lies within this much of the car's side (m, plus the bot's own half width): the pack would queue at the obstacle
       boxCurvature: 0.005, // 1/m: a box in a bend tighter than this is skipped
       rowTieM: 4, // m: spots this close along the road are one item row; the box nearest the current aim wins
       kitHpFrac: 0.5, // a bot wants a repair kit below this share of its class maximum HP ...
@@ -1033,8 +1206,17 @@ export const TUNING = {
       flareRangeM: [20, 60], // m: a homing projectile aimed at the bot this close is answered with flares, at aggression 0 and 1 (easy is late, expert early)
       boostClearM: 120, // m: the Boost burns while the bot's speed profile shows no braking zone this far ahead
       boostCapFrac: 0.97, // the Boost is let go at this share of the class's boost speed cap
+      boostBrakeHoldS: 0.3, // s the Boost stays off after the profile speed started to fall (inside a brake zone)
       boostRushS: 3, // s after a respawn / recovery the Boost burns whatever the road ahead
       flareCooldownS: 1, // s between two flare presses
+      // --- chain shot (roof item, Primary: weapons/chainshot.ts, docs/AI.md "Chain shot")
+      chainMinM: 15, // m: a car closer than this is not worth the shot ...
+      chainMaxM: 70, // ... and the chain flies 80 m: only cars up to this far are shot at
+      chainSoloLatM: 1.2, // m: a lone car is shot at only when its centre is this close to the nose line (the chain is unguided)
+      chainPairLatM: 2.2, // m: each of two cars side by side is inside the span (half 1.75 m + a car's half width, with a margin)
+      chainPairAlongM: 8, // m: two cars this close along the road count as side by side
+      chainSoloWaitS: 0.5, // s a lone car must stay on the nose line, on top of the reaction time (a pair is shot at the reaction time)
+      chainDodgeMul: 2.2, // the dodge weave (dodgeWeaveM) is this much bigger against an incoming chain: the span is 3.5 m wide
       gatlingStartDelayS: [0.5, 0.15], // s a target must stay in the cone before the bot holds Primary, at aggression 0 and 1 (easy starts late)
       gatlingKeepS: [0.2, 1], // s the bot keeps holding after the target left the cone, at aggression 0 and 1 (easy stops early)
       gatlingRangeM: [45, 85], // m: the bot opens fire at a car this close, at aggression 0 and 1 (the gun reaches 90)
@@ -1050,6 +1232,43 @@ export const TUNING = {
       deployHoldCapS: 20, // s: a bot that is not the leader unloads a deployable at a racer within deployFarM after this long
       deployFarM: 70, // m
       deployIceWaitM: 200, // m: a bot holding a mine waits for an ice lane that starts within this distance (a mine on ice makes a hole)
+      // --- smoke (rear item, Secondary: tap = burst, hold = trail; weapons/smokeItem.ts, docs/AI.md "Smoke")
+      smokeChaseM: 25, // m: a racer this close behind on a similar line (deployLineM) is worth a burst (and a homing missile on the bot, within flareRangeM)
+      smokeHoldM: 14, // m: a chaser this close gets a trail after the burst ...
+      smokeHoldS: 1.2, // ... held for this long (the fuel left after the burst: 1.5 s of trail)
+      smokeCooldownS: 3, // s between two smoke presses
+      smokeSlowLookM: 14, // m ahead of the nose a bot looks for fresh dense smoke
+      smokeSlowOcc: 0.4, // smoke occlusion along that look at which the bot slows (a soft hazard like an ice hole, but only a little) ...
+      smokeSlowFrac: 0.18, // ... to this much less than the speed it entered it with ...
+      smokeMinSpeedMs: 22, // m/s: ... and never below this
+      smokeSlowHoldS: 0.5, // s the slowdown is kept after the smoke is behind
+      // --- grapple (front item, Front fire; weapons/grappleItem.ts, docs/AI.md "Grapple")
+      grappleHarpoonMinM: 20, // m: a car closer than this is not worth a harpoon (the bolt is for the gap) ...
+      grappleHarpoonMaxM: 55, // ... or further than this (the cone reaches 60)
+      grappleLookM: 70, // m of racing line ahead that must be straight-ish for a harpoon
+      grappleStraightKappa: 0.0067, // 1/m: the line ahead is straight-ish below this (radius 150 m)
+      grappleReleaseLookM: 38, // m ahead: a corner (kappa above grappleCornerKappa) that close lets the bot go
+      grappleCornerKappa: 0.011, // 1/m (radius 90 m)
+      grappleReleaseM: 8, // m: the bot lets go of a harpoon when this close to the target (the ram is the payoff)
+      grappleCooldownS: 2.5, // s between two grapple presses
+      grappleMinSpeedMs: 14, // m/s: no harpoon below this
+      grappleAnchorMinSpeedMs: 16, // m/s: no anchor swing below this
+      grappleAnchorLeadM: 6, // m: the press is allowed from this far before the listed entry, to the entry itself
+      grappleAnchorMinTurnDeg: 75, // a corner needs at least this much turning to be listed
+      grappleAnchorMaxRadiusM: 45, // m: ... and a radius (1 / peak curvature) of at most this
+      grappleAnchorUseLo: 0.2, // aggression at which a bot never swings ...
+      grappleAnchorUseSpan: 0.7, // ... and the aggression span to always swinging (easy 0.07, medium 0.43, hard 0.86, expert 1)
+      grappleFreeDelayS: [1.7, 0.25], // s a bot waits before breaking a harpoon on itself, at aggression 0 and 1
+      grappleFreeS: 0.9, // s the break-free steer and drift is held
+    },
+    // How a bot sees another car through smoke (ai/Tactics, weapons/concealment.ts): the occlusion of the line to it (0..1)
+    // makes the bot read an older frame of that car, with lateral noise; a car behind dense smoke is not seen at all (unless close).
+    smoke: {
+      delayOcc: 0.25, // occlusion from which the view is late
+      extraDelayS: 0.9, // s of extra delay at full occlusion (scaled by the occlusion)
+      noiseM: 2.5, // m of lateral noise on the other car's offset at full occlusion (a seeded hash: no RNG)
+      blindOcc: 0.85, // occlusion from which the car is not seen at all ...
+      seeNearM: 6, // ... unless it is this close (the bot sees the bumper in the haze)
     },
     // What a bot has seen lying on the road (ai/HazardAwareness): it avoids the hazards it knows through the Tactics' avoid offset.
     hazards: {
@@ -1754,7 +1973,7 @@ export const TUNING = {
     "sunset-canyon": { medium: [1699, 110, 0, 0, 215040, 72], high: [3480, 137, 0, 0, 215040, 113] },
     "canal-quarter": { medium: [0, 0, 88, 577, 525000, 125], high: [0, 0, 88, 577, 525000, 134] },
     "skyline-loop": { medium: [0, 0, 115, 587, 336000, 68], high: [0, 0, 120, 616, 336000, 79] },
-    "training-grounds": { medium: [1794, 115, 0, 0, 3, 45], high: [4652, 145, 0, 0, 3, 82] },
+    "training-grounds": { medium: [1794, 116, 0, 0, 3, 45], high: [4652, 147, 0, 0, 3, 82] }, // v23: the longer lap (WP6)
     "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,

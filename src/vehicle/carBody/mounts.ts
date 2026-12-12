@@ -106,6 +106,11 @@ export function buildRoofMounts(
       n,
     );
   });
+  // Chain shot: a squat launcher, two short wide muzzles side by side over a chain drum
+  pod("chainshot", (n) => {
+    finish("chainBase", [plate(0.8, 0.5), box(0.4, 0.14, 0.4, 0, 0.12, -0.12)], trim, n);
+    finish("chainMuzzles", [tube(0.15, 0.5, -0.11, 0.16, 0.18), tube(0.15, 0.5, 0.11, 0.16, 0.18)], metal, n);
+  });
   // Hornet: a six-cell box, two rows of three cells on its front face
   pod("hornet", (n) => {
     finish("hornetBox", [plate(0.8, 0.62), box(0.58, 0.26, 0.7, 0, 0.18, 0)], trim, n);

@@ -4,13 +4,15 @@
 //   1 driving      start straight, S-bends, a braking straight into a hairpin
 //   2 handling     a long straight, one 180 degree sweeper, a boost pad, a kicker with an air box
 //   3 roof weapons a wide gently bending range with parked dummies (the targets) and an item row before each weapon
-//   4 rear items   the Rookie follows; drops, flares, rear guard, a ram dummy, a long boost straight
-//   5 survival     damage, the repair kit, reset, the scoreboard, the finish
+//   4 front items  (v23) the Grapple: a harpoon on a dummy, the Rookie's harpoon to break free of, a painted post to swing
+//                  round in a hairpin pair; then the Ram plate on a dummy
+//   5 rear items   the Rookie follows; drops, flares, smoke, rear guard, a long boost straight
+//   6 survival     damage, the repair kit, reset, the scoreboard, the finish
 // Everything is placed from the zone distances below (lap metres from the start line), so moving a zone moves its
 // props. The script names the zones by id (TUTORIAL_ZONE_IDS); `tutorialZones` lists them in that order, ascending.
 import { buildRoad, closureError, roadLength } from "./roadDsl";
 import type { RoadSegment, RoadSpec, WidthSection } from "./roadDsl";
-import type { ItemRow, MapDefinition, RampSpec, TrackPlacement, TutorialZone } from "./types";
+import type { ItemRow, MapDefinition, PostSpec, RampSpec, TrackPlacement, TutorialZone } from "./types";
 
 const DEG = Math.PI / 180;
 const arc = (turn: number, radius: number): number => Math.abs(turn) * DEG * radius;
@@ -57,23 +59,52 @@ const TAIL_AIM = LOOKBACK_OUT + 150;
 const ROW_TAIL = TAIL_AIM - 110;
 const TAIL_DUMMIES = TAIL_AIM - 40;
 const TAIL_OUT = TAIL_AIM + 150;
+// v23: the Chain shot (one dummy, then a pair side by side)
+const CHAIN_AIM = TAIL_OUT + 110;
+const ROW_CHAIN = CHAIN_AIM - 70;
+const CHAIN_OUT = CHAIN_AIM + 150;
+const PAIR_AIM = CHAIN_OUT + 110;
+const ROW_PAIR = PAIR_AIM - 70;
+const PAIR_OUT = PAIR_AIM + 150;
 // the link between chapters 3 and 4: a U-turn (radius U1_R) back south
 const U1_R = 120;
-const U1_IN = TAIL_OUT + 130;
+const U1_IN = PAIR_OUT + 130;
 const U1_OUT = U1_IN + arc(180, U1_R);
-// chapter 4: rear items. The Rookie follows; no dummy except the ram one
-const ROOKIE_INTRO = U1_OUT + 80;
+// chapter 4: front items (v23). A harpoon straight, the Rookie's harpoon straight, then a hairpin pair: the first turns round
+// a marked post (the anchor), the second brings the road back south; the Ram plate dummy follows
+const FRONT_INTRO = U1_OUT + 80;
+const ROW_FRONT = FRONT_INTRO - 70;
+const HARPOON_AIM = FRONT_INTRO + 130;
+const ROW_HARPOON = HARPOON_AIM - 60;
+const HARPOON_DUMMY = HARPOON_AIM + 50;
+const HARPOON_OUT = HARPOON_AIM + 180;
+const BREAK_IN = HARPOON_OUT + 110;
+const BREAK_OUT = BREAK_IN + 260;
+const ANCHOR_R = 28; // the post stands at the centre of this hairpin
+const ANCHOR_IN = BREAK_OUT + 110; // the card: about 10 m before the hairpin, so the post is in reach (30 m) of the press
+const ANCHOR_START = ANCHOR_IN + 10;
+const ROW_ANCHOR = ANCHOR_IN - 60;
+const ANCHOR_END = ANCHOR_START + arc(180, ANCHOR_R);
+const ANCHOR_OUT = ANCHOR_END + 40;
+const BACK_R = 30;
+const BACK_START = ANCHOR_END + 90;
+const BACK_END = BACK_START + arc(180, BACK_R);
+const RAM_ZONE = BACK_END + 110; // its dummy lies 80 m ahead
+const ROW_RAM = RAM_ZONE - 70;
+const RAM_OUT = RAM_ZONE + 150;
+// chapter 5: rear items. The Rookie follows; no dummy at all
+const ROOKIE_INTRO = RAM_OUT + 130;
 const OIL_DROP = ROOKIE_INTRO + 120;
 const SPIKES_DROP = OIL_DROP + 240;
 const MINE_DROP = SPIKES_DROP + 240;
 const BARRIER_DROP = MINE_DROP + 240; // each drop has >= 240 m of road after it
 const FLARES_ZONE = BARRIER_DROP + 250; // start of a 370 m straight
-const GUARD_ZONE = FLARES_ZONE + 370; // start of a 340+ m straight
-const RAM_ZONE = GUARD_ZONE + 340; // its dummy (80 m ahead) lies more than 400 m after the guard zone
-const RAM_OUT = RAM_ZONE + 150;
-const BOOST_ZONE = RAM_OUT + 140; // start of a 400+ m straight
+const SMOKE_ZONE = FLARES_ZONE + 370; // start of a 330 m straight: the Rookie's missile, then the hint
+const SMOKE_BACK = SMOKE_ZONE + 200;
+const GUARD_ZONE = SMOKE_BACK + 140; // start of a 340+ m straight
+const BOOST_ZONE = GUARD_ZONE + 340; // start of a 400+ m straight
 const BOOST_OUT = BOOST_ZONE + 250;
-// chapter 5: survival
+// chapter 6: survival
 const DAMAGE_ZONE = BOOST_OUT + 170;
 const REPAIR_IN = DAMAGE_ZONE + 120;
 const REPAIR_KIT = REPAIR_IN + 80;
@@ -108,15 +139,28 @@ export const TRAINING_ZONES: TutorialZone[] = [
   { id: "lookBackOut", distance: LOOKBACK_OUT },
   { id: "tailAim", distance: TAIL_AIM },
   { id: "tailOut", distance: TAIL_OUT },
+  { id: "chainAim", distance: CHAIN_AIM },
+  { id: "chainOut", distance: CHAIN_OUT },
+  { id: "pairAim", distance: PAIR_AIM },
+  { id: "pairOut", distance: PAIR_OUT },
+  { id: "frontIntro", distance: FRONT_INTRO },
+  { id: "harpoonAim", distance: HARPOON_AIM },
+  { id: "harpoonOut", distance: HARPOON_OUT },
+  { id: "breakIn", distance: BREAK_IN },
+  { id: "breakOut", distance: BREAK_OUT },
+  { id: "anchorIn", distance: ANCHOR_IN },
+  { id: "anchorOut", distance: ANCHOR_OUT },
+  { id: "ramZone", distance: RAM_ZONE },
+  { id: "ramOut", distance: RAM_OUT },
   { id: "rookieIntro", distance: ROOKIE_INTRO },
   { id: "oilDrop", distance: OIL_DROP },
   { id: "spikesDrop", distance: SPIKES_DROP },
   { id: "mineDrop", distance: MINE_DROP },
   { id: "barrierDrop", distance: BARRIER_DROP },
   { id: "flaresZone", distance: FLARES_ZONE },
+  { id: "smokeZone", distance: SMOKE_ZONE },
+  { id: "smokeBack", distance: SMOKE_BACK },
   { id: "guardZone", distance: GUARD_ZONE },
-  { id: "ramZone", distance: RAM_ZONE },
-  { id: "ramOut", distance: RAM_OUT },
   { id: "boostZone", distance: BOOST_ZONE },
   { id: "boostOut", distance: BOOST_OUT },
   { id: "damageZone", distance: DAMAGE_ZONE },
@@ -143,6 +187,9 @@ const CURVES: { at: number; turn: number; radius: number }[] = [
   { at: GATLING_OUT + 10, turn: -8, radius: 500 },
   // link: U-turn back south
   { at: U1_IN, turn: -180, radius: U1_R },
+  // chapter 4: the hairpin pair (right round the post, then left: the road is heading south again, shifted west)
+  { at: ANCHOR_START, turn: 180, radius: ANCHOR_R },
+  { at: BACK_START, turn: -180, radius: BACK_R },
   // chapter 4: a wide, very gentle S on the Rookie's straight (net zero)
   { at: OIL_DROP + 30, turn: 12, radius: 800 },
   { at: MINE_DROP + 30, turn: -12, radius: 800 },
@@ -190,14 +237,16 @@ const LENGTH = roadLength(SEGMENTS);
 // Road widths: 14 m (half 7) by default; a wider hairpin and the 15 m weapon range.
 const widths: WidthSection[] = [
   { from: HAIRPIN_IN - 15, to: HAIRPIN_OUT + 15, ramp: 12, halfWidth: 8.5 },
-  { from: ITEMS_CARD - 130, to: TAIL_OUT + 100, ramp: 20, halfWidth: 7.5 },
+  { from: ITEMS_CARD - 130, to: PAIR_OUT + 100, ramp: 20, halfWidth: 7.5 },
+  { from: ANCHOR_START - 15, to: ANCHOR_END + 15, ramp: 12, halfWidth: 8.5 },
+  { from: BACK_START - 15, to: BACK_END + 15, ramp: 12, halfWidth: 8.5 },
 ];
 
 /** The road as DSL data (exported for the unit: checks: closure, width tapers). The origin is placed so the lap's
- *  bounding box is centred on the (flat, 3.6 km) terrain. */
+ *  bounding box is centred on the (flat, 5 km) terrain. */
 export const TRAINING_GROUNDS_ROAD_SPEC: RoadSpec = {
-  x: -62,
-  z: -1264,
+  x: -46,
+  z: -1187,
   heading: 0,
   segments: SEGMENTS,
   startAt: 0,
@@ -216,14 +265,21 @@ const ITEM_ROWS: ItemRow[] = [
   row(ROW_GATLING),
   row(ROW_LOOKBACK),
   row(ROW_TAIL),
-  // chapter 4: 70 m before each drop / zone
+  row(ROW_CHAIN),
+  row(ROW_PAIR),
+  // chapter 4 (front): the Grapple before its card, before each use, and the Ram plate
+  row(ROW_FRONT),
+  row(ROW_HARPOON),
+  row(ROW_ANCHOR),
+  row(ROW_RAM),
+  // chapter 5: 70 m before each drop / zone
   row(OIL_DROP - 70),
   row(SPIKES_DROP - 70),
   row(MINE_DROP - 70),
   row(BARRIER_DROP - 70),
   row(FLARES_ZONE - 70),
+  row(SMOKE_ZONE - 70),
   row(GUARD_ZONE - 70),
-  row(RAM_ZONE - 70),
   row(BOOST_ZONE - 70),
 ];
 
@@ -241,8 +297,15 @@ const DUMMIES: TrackPlacement[] = [
   at(LOOKBACK_DUMMIES, 5),
   at(TAIL_DUMMIES, -5), // Tail-gunner: the same
   at(TAIL_DUMMIES, 5),
+  at(CHAIN_AIM + 60, 1.5), // Chain shot: one a little right of centre (the span is 3.5 m wide)
+  at(PAIR_AIM + 60, -1.3), // Chain shot pair: side by side inside one span
+  at(PAIR_AIM + 60, 1.3),
+  at(HARPOON_DUMMY, 0), // Harpoon: one dead ahead in the cone
   at(RAM_ZONE + 80, 0), // Ram plate: one in the middle of the lane
 ];
+
+/** The anchor: a painted post at the centre of the first hairpin (a right turn: the centre lies on the right, lateral > 0). */
+const POSTS: PostSpec[] = [{ distance: ANCHOR_START, lateral: ANCHOR_R }];
 
 const RAMPS: RampSpec[] = [
   // a kicker in the middle of the road (6 of 14 m: the sides stay free) with an air box at the apex
@@ -256,11 +319,16 @@ const CHECKPOINTS: number[] = [
   ITEMS_CARD - 100,
   DARTS_OUT + 40,
   GATLING_OUT + 5,
+  PAIR_AIM - 20,
   U1_IN + arc(180, U1_R) / 2,
+  FRONT_INTRO - 10,
+  BREAK_IN - 20,
+  ANCHOR_IN - 40,
+  RAM_ZONE - 40,
   ROOKIE_INTRO - 10,
   BARRIER_DROP + 100,
-  GUARD_ZONE - 100,
-  RAM_OUT + 20,
+  SMOKE_ZONE + 120,
+  BOOST_ZONE - 60,
   DAMAGE_ZONE - 10,
 ];
 
@@ -279,6 +347,7 @@ export const TRAINING_GROUNDS: MapDefinition = {
   ramps: RAMPS,
   boostPads: [at(BOOST_PAD_AT)],
   repairKits: [at(REPAIR_KIT, 3)],
+  posts: POSTS,
   barriers: false,
   boundary: { distance: 40 },
   checkpoints: CHECKPOINTS,
@@ -298,7 +367,7 @@ export const TRAINING_GROUNDS: MapDefinition = {
   },
   // Flat ground (resolution 2 is a single plane, like the test oval), just below the road surface.
   terrain: {
-    size: 3600,
+    size: 5000,
     resolution: 2,
     hillAmplitude: 0,
     hillWavelength: 100,

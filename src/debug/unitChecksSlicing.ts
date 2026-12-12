@@ -233,6 +233,10 @@ async function trackDataChecks(r: UnitRecorder, ctx: UnitContext): Promise<void>
         "canal-quarter boundary: sliced = sync",
         JSON.stringify(bSliced) === JSON.stringify(bSync) && bSync.length > 0,
       );
+      r.ok(
+        "canal-quarter boundary: the coarse far-block pass = every node queried",
+        JSON.stringify(computeBoundary(src, map.boundary.distance, false)) === JSON.stringify(bSync),
+      );
       const q: CityQueries = {
         distanceToRoad: (x, z) => track.distanceToRoad(x, z),
         groundHeight: (x, z) => track.terrain.terrainHeight(x, z),

@@ -2,7 +2,7 @@
 // Pure and DOM-free. Pad inputs use the standard gamepad mapping.
 
 export type Action =
-  "throttle" | "brake" | "steerLeft" | "steerRight" | "drift" | "primary" | "secondary" | "lookBack" | "reset";
+  "throttle" | "brake" | "steerLeft" | "steerRight" | "drift" | "primary" | "secondary" | "front" | "lookBack" | "reset";
 
 export const ACTIONS: readonly Action[] = [
   "throttle",
@@ -12,6 +12,7 @@ export const ACTIONS: readonly Action[] = [
   "drift",
   "primary",
   "secondary",
+  "front",
   "lookBack",
   "reset",
 ];
@@ -28,13 +29,14 @@ export const KEY_BINDINGS: Record<Action, readonly string[]> = {
   steerLeft: ["KeyA", "ArrowLeft"],
   steerRight: ["KeyD", "ArrowRight"],
   drift: ["Space", "ShiftLeft", "ShiftRight"],
-  primary: ["KeyE", "KeyF", "ControlLeft", "ControlRight"],
+  primary: ["KeyE", "ControlLeft", "ControlRight"],
   secondary: ["KeyQ"],
+  front: ["KeyF"],
   lookBack: ["KeyC"],
   reset: ["KeyR"],
 };
 
-/** RT throttle, LT brake, left stick steer, A drift, X primary, B or LB secondary, RB look back, Y reset. */
+/** RT throttle, LT brake, left stick steer, A drift, X primary, B secondary, LB front, RB look back, Y reset. */
 export const PAD_BINDINGS: Record<Action, readonly PadInput[]> = {
   throttle: [{ trigger: 7 }],
   brake: [{ trigger: 6 }],
@@ -42,7 +44,8 @@ export const PAD_BINDINGS: Record<Action, readonly PadInput[]> = {
   steerRight: [{ axis: 0, dir: 1 }],
   drift: [{ button: 0 }],
   primary: [{ button: 2 }],
-  secondary: [{ button: 1 }, { button: 4 }],
+  secondary: [{ button: 1 }],
+  front: [{ button: 4 }],
   lookBack: [{ button: 5 }],
   reset: [{ button: 3 }],
 };

@@ -4,6 +4,14 @@
 import type { Action } from "../input/bindings";
 import type { ItemId } from "../types";
 
+/**
+ * The tutorial's content version: raised when steps are added. `UserSettings.tutorialSeenVersion` below it (for a player who
+ * has done the tutorial) shows the one-time main-menu "New items" card. v2: Chain shot, the front chapter (Grapple), Smoke.
+ */
+export const TUTORIAL_VERSION = 2;
+/** The short "New items" run (RaceSetup.tutorialRun, the main-menu card): only the steps flagged `newItems`. */
+export type TutorialRun = "newItems";
+
 /** Zone ids the script uses; the tutorial map's `tutorialZones` must define each of them, in this order (ascending). */
 export const TUTORIAL_ZONE_IDS = [
   // chapter 1: driving
@@ -33,19 +41,33 @@ export const TUTORIAL_ZONE_IDS = [
   "lookBackOut",
   "tailAim",
   "tailOut",
-  // chapter 4: rear and passive items
+  "chainAim",
+  "chainOut",
+  "pairAim",
+  "pairOut",
+  // chapter 4: front items (Grapple, Ram plate)
+  "frontIntro",
+  "harpoonAim",
+  "harpoonOut",
+  "breakIn",
+  "breakOut",
+  "anchorIn",
+  "anchorOut",
+  "ramZone",
+  "ramOut",
+  // chapter 5: rear and passive items
   "rookieIntro",
   "oilDrop",
   "spikesDrop",
   "mineDrop",
   "barrierDrop",
   "flaresZone",
+  "smokeZone",
+  "smokeBack",
   "guardZone",
-  "ramZone",
-  "ramOut",
   "boostZone",
   "boostOut",
-  // chapter 5: survival
+  // chapter 6: survival
   "damageZone",
   "repairIn",
   "repairOut",
@@ -55,14 +77,15 @@ export const TUTORIAL_ZONE_IDS = [
 
 export type TutorialZoneId = (typeof TUTORIAL_ZONE_IDS)[number];
 
-export type TutorialChapter = 1 | 2 | 3 | 4 | 5;
+export type TutorialChapter = 1 | 2 | 3 | 4 | 5 | 6;
 
 export const CHAPTER_TITLES: Record<TutorialChapter, string> = {
   1: "Driving",
   2: "Handling",
   3: "Roof weapons",
-  4: "Rear and passive items",
-  5: "Survival",
+  4: "Front items",
+  5: "Rear and passive items",
+  6: "Survival",
 };
 
 /**
@@ -93,6 +116,16 @@ export type ObjectiveSpec =
   | { type: "missileDecoyed" }
   /** The player's shield (Rear guard / Ram plate) absorbed a hit. */
   | { type: "shieldHit" }
+  /** One chain shot of the player tethered two cars together (the pair parked side by side). */
+  | { type: "chainPair" }
+  /** The player's harpoon is on a parked dummy and the line has towed the car for `TOW_SECONDS` (objectives.ts). */
+  | { type: "harpoonTow" }
+  /** A harpoon the Rookie put on the player broke with this cause (`slip`: the player drifted free). */
+  | { type: "tetherBroken"; cause: "slip" }
+  /** The player's grapple hooked an anchor and the car's heading turned this many degrees while attached. */
+  | { type: "anchorSwing"; degrees: number }
+  /** A homing missile of the Rookie that was locked on the player lost its lock (smoke). */
+  | { type: "lockBroken" }
   /** The Boost item burned for this many seconds in total. */
   | { type: "boostSeconds"; seconds: number }
   /** The player drove through a repair kit (health back to full). */
@@ -114,12 +147,14 @@ export interface ObjectiveRule {
 }
 
 /** HUD parts a card can spotlight (Hud.screenRect). */
-export type HudSpot = "slots" | "damage" | "minimap" | "scoreboard";
+export type HudSpot = "slots" | "front" | "damage" | "minimap" | "scoreboard";
 
 export interface TutorialStep {
   /** Stable id: tutorialText keys its words on it. */
   id: string;
   chapter: TutorialChapter;
+  /** Part of the short "New items" run: the v23 items (Chain shot, the front chapter, Smoke) and the Rookie they need. */
+  newItems?: true;
   /** freeze: stop the world, show the card until the gate; objective: a strip at the top; hint: a toast. */
   kind: "freeze" | "objective" | "hint";
   /** The zone that starts the step (the car's lap distance passes it); null = right away. */
@@ -138,6 +173,8 @@ export interface TutorialStep {
   /** The Rookie is handed this item and fires it: at `at` when the step has `freezeOn`, else when the freeze ends
    *  (or at the start for a non-freeze step). */
   rookieFire?: ItemId;
+  /** The Rookie keeps its Front button down while the objective runs (a harpoon it fired stays on until the player breaks it). */
+  rookieHoldFront?: boolean;
   objective?: ObjectiveRule;
 }
 
@@ -270,12 +307,115 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     give: "tailgunner",
     objective: { spec: { type: "hitDummy", item: "tailgunner", count: 1 }, by: "tailOut" },
   },
+  {
+    id: "chainShot",
+    chapter: 3,
+    newItems: true,
+    kind: "freeze",
+    at: "chainAim",
+    gate: press("primary"),
+    give: "chainshot",
+    objective: {
+      spec: { type: "hitDummy", item: "chainshot", count: 1 },
+      by: "chainOut",
+      retry: { zone: "chainAim", back: 60, speedKmh: 60, max: 2 },
+    },
+  },
+  {
+    id: "chainPair",
+    chapter: 3,
+    newItems: true,
+    kind: "freeze",
+    at: "pairAim",
+    gate: press("primary"),
+    give: "chainshot",
+    objective: {
+      spec: { type: "chainPair" },
+      by: "pairOut",
+      retry: { zone: "pairAim", back: 60, speedKmh: 60, max: 2 },
+    },
+  },
 
-  // ------------------------------------------------------------------ chapter 4: rear and passive items
-  { id: "rookie", chapter: 4, kind: "freeze", at: "rookieIntro", gate: CONFIRM, setup: { rookie: "follow" } },
+  // ------------------------------------------------------------------ chapter 4: front items
+  {
+    id: "frontFire",
+    chapter: 4,
+    newItems: true,
+    kind: "freeze",
+    at: "frontIntro",
+    gate: CONFIRM,
+    give: "grapple",
+    spot: "front",
+  },
+  {
+    id: "harpoon",
+    chapter: 4,
+    newItems: true,
+    kind: "freeze",
+    at: "harpoonAim",
+    gate: press("front"),
+    give: "grapple",
+    objective: {
+      spec: { type: "harpoonTow" },
+      by: "harpoonOut",
+      retry: { zone: "harpoonAim", back: 60, speedKmh: 60, max: 2 },
+    },
+  },
+  {
+    id: "breakFree",
+    chapter: 4,
+    newItems: true,
+    kind: "freeze",
+    at: "breakIn",
+    gate: CONFIRM,
+    setup: { rookie: "follow" },
+    rookieFire: "grapple",
+    rookieHoldFront: true,
+    objective: {
+      spec: { type: "tetherBroken", cause: "slip" },
+      by: "breakOut",
+      retry: { zone: "breakIn", back: 60, speedKmh: 70, max: 2 },
+    },
+  },
+  {
+    id: "anchor",
+    chapter: 4,
+    newItems: true,
+    kind: "freeze",
+    at: "anchorIn",
+    gate: { kind: "press", any: ["front"], hold: true },
+    give: "grapple",
+    objective: {
+      spec: { type: "anchorSwing", degrees: 70 },
+      by: "anchorOut",
+      retry: { zone: "anchorIn", back: 70, speedKmh: 55, max: 2 },
+    },
+  },
+  {
+    id: "ramPlate",
+    chapter: 4,
+    newItems: true,
+    kind: "freeze",
+    at: "ramZone",
+    gate: CONFIRM,
+    give: "ramplate",
+    spot: "slots",
+    objective: { spec: { type: "hitDummy", item: "ramplate", count: 1 }, by: "ramOut" },
+  },
+
+  // ------------------------------------------------------------------ chapter 5: rear and passive items
+  {
+    id: "rookie",
+    chapter: 5,
+    newItems: true,
+    kind: "freeze",
+    at: "rookieIntro",
+    gate: CONFIRM,
+    setup: { rookie: "follow" },
+  },
   {
     id: "oil",
-    chapter: 4,
+    chapter: 5,
     kind: "freeze",
     at: "oilDrop",
     gate: press("secondary"),
@@ -284,7 +424,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   {
     id: "spikes",
-    chapter: 4,
+    chapter: 5,
     kind: "freeze",
     at: "spikesDrop",
     gate: press("secondary"),
@@ -293,7 +433,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   {
     id: "mine",
-    chapter: 4,
+    chapter: 5,
     kind: "freeze",
     at: "mineDrop",
     gate: press("secondary"),
@@ -302,7 +442,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   {
     id: "barrier",
-    chapter: 4,
+    chapter: 5,
     kind: "freeze",
     at: "barrierDrop",
     gate: press("secondary"),
@@ -311,7 +451,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   {
     id: "flares",
-    chapter: 4,
+    chapter: 5,
     kind: "freeze",
     at: "flaresZone",
     freezeOn: "missileWarning",
@@ -321,8 +461,21 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     objective: { spec: { type: "missileDecoyed" }, timeoutS: 6 },
   },
   {
+    id: "smoke",
+    chapter: 5,
+    newItems: true,
+    kind: "freeze",
+    at: "smokeZone",
+    freezeOn: "missileWarning",
+    gate: press("secondary"),
+    give: "smoke",
+    rookieFire: "missile",
+    objective: { spec: { type: "lockBroken" }, timeoutS: 7 },
+  },
+  { id: "smokeLookBack", chapter: 5, newItems: true, kind: "hint", at: "smokeBack" },
+  {
     id: "rearGuard",
-    chapter: 4,
+    chapter: 5,
     kind: "freeze",
     at: "guardZone",
     gate: CONFIRM,
@@ -332,18 +485,8 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     objective: { spec: { type: "shieldHit" }, timeoutS: 6 },
   },
   {
-    id: "ramPlate",
-    chapter: 4,
-    kind: "freeze",
-    at: "ramZone",
-    gate: CONFIRM,
-    give: "ramplate",
-    spot: "slots",
-    objective: { spec: { type: "hitDummy", item: "ramplate", count: 1 }, by: "ramOut" },
-  },
-  {
     id: "boost",
-    chapter: 4,
+    chapter: 5,
     kind: "freeze",
     at: "boostZone",
     gate: { kind: "press", any: ["secondary"], hold: true },
@@ -352,10 +495,10 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     objective: { spec: { type: "boostSeconds", seconds: 1 }, by: "boostOut" },
   },
 
-  // ------------------------------------------------------------------ chapter 5: survival
+  // ------------------------------------------------------------------ chapter 6: survival
   {
     id: "damage",
-    chapter: 5,
+    chapter: 6,
     kind: "freeze",
     at: "damageZone",
     gate: CONFIRM,
@@ -364,7 +507,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   {
     id: "repair",
-    chapter: 5,
+    chapter: 6,
     kind: "objective",
     at: "repairIn",
     objective: {
@@ -373,9 +516,9 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       retry: { zone: "repairIn", back: 50, speedKmh: 50, max: 2 },
     },
   },
-  { id: "reset", chapter: 5, kind: "freeze", at: "resetZone", gate: press("reset") },
-  { id: "scoreboard", chapter: 5, kind: "hint", at: "scoreZone", spot: "scoreboard" },
-  { id: "finish", chapter: 5, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
+  { id: "reset", chapter: 6, kind: "freeze", at: "resetZone", gate: press("reset") },
+  { id: "scoreboard", chapter: 6, kind: "hint", at: "scoreZone", spot: "scoreboard" },
+  { id: "finish", chapter: 6, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
 ];
 
 /** Tutorial timing and tolerances (kept here, not in TUNING: nothing else reads them). */
@@ -392,3 +535,8 @@ export const TUTORIAL_TUNING = {
   rookieGapM: 30,
   rookieSlowerKmh: 5,
 } as const;
+
+/** The steps a tutorial run plays: the whole script, or the short "New items" run. */
+export function tutorialStepsFor(run?: TutorialRun): readonly TutorialStep[] {
+  return run === "newItems" ? TUTORIAL_STEPS.filter((st) => st.newItems) : TUTORIAL_STEPS;
+}

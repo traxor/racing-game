@@ -8,7 +8,8 @@ import { TUNING } from "../config/tuning";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { autopilotInput } from "../race/Autopilot";
 import { RaceSession } from "../race/RaceSession";
-import { TUTORIAL_STEPS } from "../tutorial/script";
+import { TUTORIAL_STEPS, tutorialStepsFor } from "../tutorial/script";
+import type { TutorialRun } from "../tutorial/script";
 import type { GateSpec } from "../tutorial/script";
 import type { InputState } from "../types";
 import { NEUTRAL_INPUT } from "../types";
@@ -33,17 +34,23 @@ export const TUTORIAL_SCENARIO_NAMES = [
   "tutorial:studentFinishes",
   "tutorial:noBrakeRetries",
   "tutorial:deterministic",
+  "tutorial:newStepsPassAnyway",
+  "tutorial:newItemsRun",
 ];
 
 const DT = TUNING.sim.fixedDt;
 /** Sim-time limit of a full run (seconds): a 3.5 km lap with every freeze is far below it. */
-const LIMIT_S = 520;
+const LIMIT_S = 800;
 
 interface Options {
   /** The student never brakes for the hairpin. */
   noBrake?: boolean;
   /** Stop once the tutorial's current step index reaches this (default: run to the end). */
   stopAtStep?: string;
+  /** Steps the student does nothing for: no press at the gate (confirm instead), no extra input (the v23 steps). */
+  lazy?: readonly string[];
+  /** Begin the tutorial at this chapter (the "New items" entry). */
+  tutorialRun?: TutorialRun;
 }
 
 interface RunLog {
@@ -84,6 +91,9 @@ function press(gate: GateSpec): Partial<InputState> {
       case "secondary":
         out.useSecondary = true;
         break;
+      case "front":
+        out.useFront = true;
+        break;
       case "lookBack":
         out.lookBack = true;
         break;
@@ -95,7 +105,7 @@ function press(gate: GateSpec): Partial<InputState> {
   return out;
 }
 
-const SPEED_BY_CHAPTER: Record<number, number> = { 1: 80, 2: 80, 3: 65, 4: 90, 5: 70 };
+const SPEED_BY_CHAPTER: Record<number, number> = { 1: 80, 2: 80, 3: 65, 4: 60, 5: 90, 6: 70 };
 
 async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
   const map = getMap(TUTORIAL_MAP_ID)!;
@@ -107,6 +117,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     wasmBinary: ctx.wasmBinary,
     laps: 1,
     tutorial: true,
+    tutorialRun: opt.tutorialRun,
     racers: [
       { name: "You", control: "local", carClass: "striker" },
       { name: "Rookie", control: "external", carClass: "striker", noPickups: true },
@@ -126,6 +137,8 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     let acceptedFor = 0; // seconds the card has been accepting
     let hold: Partial<InputState> = {};
     let holdLeft = 0;
+    let driftDir = 1;
+    let lastFlip = 0;
     let gateHeldForever: Partial<InputState> | null = null; // hold gates: kept down while the objective runs
     let confirmed = false;
     let lastStep = "";
@@ -148,7 +161,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         input = {};
         if (view.accepting) acceptedFor += DT;
         if (acceptedFor > 0.3) {
-          if (step.gate.kind === "confirm") {
+          if (step.gate.kind === "confirm" || opt.lazy?.includes(step.id)) {
             if (!confirmed) {
               tut.confirm();
               confirmed = true;
@@ -166,11 +179,29 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         let target = SPEED_BY_CHAPTER[chapter] ?? 80;
         if (active && step?.id === "brake") target = 35; // the student slows down for the hairpin
         if (active && step?.id === "repair") target = 45;
+        if (active && step?.id === "ramPlate") target = 100; // the plate only hurts at speed
         const ap = autopilotInput(car, track, target);
         input = { ...ap };
         if (opt.noBrake && step?.id === "brake") {
           input.throttle = 1;
           input.brake = 0;
+        }
+        // v23: the Front button is held while the harpoon tows / the anchor swings; the harpoon is broken by a drift
+        const lazyNow = !!step && !!opt.lazy?.includes(step.id);
+        if (active && !lazyNow && (step?.id === "harpoon" || step?.id === "anchor")) input.useFront = true;
+        if (active && !lazyNow && step?.id === "breakFree") {
+          input.drift = true;
+          input.throttle = 1;
+          input.brake = 0;
+          // weave hard enough to slip (35 degrees), but come back to the road when it strays (the weave runs wide at times)
+          const L = track.length;
+          const c = track.spotAt((track.nearest(car.position).progress * L) % L, 0).position;
+          const off = Math.hypot(c.x - car.position.x, c.z - car.position.z);
+          if (off > 12 && session.currentTick - lastFlip > 90) {
+            driftDir = -driftDir;
+            lastFlip = session.currentTick;
+          }
+          input.steer = off > 25 ? ap.steer : driftDir;
         }
         if (active && step?.id === "drift") {
           input.drift = true;
@@ -293,6 +324,44 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     r.equal("identical notices", b.notices.join(" "), a.notices.join(" "));
     r.equal("identical final car state", b.end, a.end);
     r.equal("identical tick count", b.ticks, a.ticks);
+  });
+  await run("tutorial:newStepsPassAnyway", async (r) => {
+    // a student who does nothing at the v23 steps (confirms the cards, never fires, never drifts): every step passes anyway
+    const lazy = ["chainShot", "chainPair", "harpoon", "breakFree", "anchor", "smoke"];
+    const log = await play(ctx, { lazy, stopAtStep: "smokeLookBack" });
+    if (verbose) console.log(`tutorial lazy: ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
+    const done = new Set(ids(log));
+    for (const id of lazy) r.ok(`step "${id}" is not completed`, !done.has(id), String(done.has(id)), "false");
+    for (const id of ["chainShot", "chainPair", "harpoon", "breakFree", "anchor"]) {
+      const n = log.notices.filter((x) => x.includes(`:${id}@`));
+      r.ok(
+        `${id}: retried, then passes anyway`,
+        n.length >= 2 && n[0]!.startsWith("retry:") && n[n.length - 1]!.startsWith("passAnyway:"),
+        n.join(" ") || "none",
+      );
+    }
+    const smoke = log.notices.filter((x) => x.includes(":smoke@"));
+    r.ok(
+      "smoke: passes anyway after the timeout",
+      smoke.length === 1 && smoke[0]!.startsWith("passAnyway:"),
+      smoke.join(" ") || "none",
+    );
+    r.ok("the run got past the smoke hint", ids(log).includes("smokeLookBack"), ids(log).join(","));
+  });
+  await run("tutorial:newItemsRun", async (r) => {
+    // the "New items" card: the short run (Chain shot, the front chapter, the Rookie, Smoke), nothing else, then finished
+    const log = await play(ctx, { tutorialRun: "newItems" });
+    if (verbose) console.log(`tutorial new items run: ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
+    r.ok("the tutorial reaches finished", log.finished, String(log.finished));
+    const want = tutorialStepsFor("newItems").map((s) => s.id);
+    r.equal("completed exactly the new-items steps", ids(log).join(","), want.join(","));
+    r.ok("it starts at the chain shot", ids(log)[0] === "chainShot", ids(log)[0] ?? "");
+    r.ok(
+      "no older step ran (no hazards, no gatling, no survival)",
+      !ids(log).some((id) => !want.includes(id)),
+      ids(log).join(","),
+    );
+    r.ok("no retries or pass-anyway notices", log.notices.length === 0, log.notices.join(" ") || "none", "none");
   });
   return results;
 }

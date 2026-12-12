@@ -26,6 +26,7 @@ import {
   CAR_FLAG_DRIFTING,
   CAR_FLAG_FIRING,
   CAR_FLAG_OVERHEAT,
+  CAR_FLAG_SMOKING,
   CAR_FLAG_STUCK,
   CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
@@ -154,6 +155,16 @@ export function waterDepthAt(
 const AUDIO_IMPACT_DV = 2.5;
 /** Seconds a contact keeps `Car.inContact` true. */
 const SCRAPE_HOLD_S = 0.15;
+
+/** The numbers of one Chain shot wrap (TUNING.weapons.chainshot.wrap / pair.wrap / lying.wrap). */
+export interface WrapSpec {
+  durationS: number;
+  steerMax: number;
+  gripMul: number;
+  partHp: number;
+  partGain: number;
+  spin: number;
+}
 
 const ROLL_SIGN = 1; // (Babylon is left-handed; both signs checked by scripts/probes/knockRoll.ts) an impulse about +forward leans the top left: the right wheels lift
 const PITCH_SIGN = -1; // an impulse about -right lifts the nose (the top leans backward)
@@ -634,9 +645,12 @@ export class Car {
         this.prevVel.z *= k;
       }
     }
+    const wrapSteer = this.hp.wrapSteerMax();
+    if (wrapSteer < 1 && !this.hp.wrecked && Math.abs(input.steer) > wrapSteer)
+      input = { ...input, steer: input.steer < 0 ? -wrapSteer : wrapSteer }; // a chain round the wheels: the steering barely moves
     handlingMods(this.hp.parts, this.mods);
     this.vehicle.airAssist = this.hp.knockLeft <= 0; // a missile tumble is not levelled out
-    this.vehicle.knockGrip = this.hp.knockGrip();
+    this.vehicle.knockGrip = Math.min(this.hp.knockGrip(), this.hp.wrapGripMul());
     oilSummary(this.oil, this.oilNow);
     this.vehicle.oilLevel = this.oilNow.level;
     this.vehicle.oilInSlick = this.oilNow.inSlick;
@@ -721,6 +735,7 @@ export class Car {
     hp.roofTick(this.up.y, !touching, touching); // v22: a knocked car landing on its roof / side
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.slideTick(this.vehicle.wheelsGrounded >= 2, dt);
+    hp.wrapTick(dt);
     if (this.env?.ice) this.stepIce(dt);
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
@@ -893,7 +908,7 @@ export class Car {
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
   applyNetState(
-    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl">,
+    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl" | "wr">,
     dt: number,
   ): void {
     const q = this.root.rotationQuaternion as Quaternion;
@@ -935,6 +950,12 @@ export class Car {
     this.hp.health = s.hp;
     for (let i = 0; i < PART_COUNT; i++) this.hp.parts[i] = s.dm?.[i] ?? 0;
     handlingMods(this.hp.parts, this.mods);
+    // a Chain shot wrap (v23): the chain round the wheels is drawn from it
+    if (s.wr) {
+      this.hp.wrapLeft = s.wr[0];
+      this.hp.wrapSteer = s.wr[1];
+      this.hp.wrapGrip = s.wr[2];
+    } else if (this.hp.wrapLeft > 0) this.hp.clearWrap();
     this.netStuck = (s.f & CAR_FLAG_STUCK) !== 0;
     const wrecked = (s.f & CAR_FLAG_WRECKED) !== 0;
     if (this.hp.wrecked && !wrecked) this.iceState = "none"; // replica: a sunk car respawned (the `sunk` event sets "sunk")
@@ -952,8 +973,17 @@ export class Car {
    * (interpolated) state of the render tick: the mounted items and shields, the gatling. The pose, the velocities, the health
    * and the flags of the car are the simulation's own.
    */
-  applyNetPresentation(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl">, dt: number): void {
+  applyNetPresentation(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl"> & Partial<Pick<NetCar, "wr">>, dt: number): void {
     this.applyNetItems(s, dt);
+    // a Chain shot wrap (v23) starts here when the snapshot says so; the simulation then counts it down itself and the snapshot
+    // only ends it early when the run is about to end anyway (the snapshot is the render tick, a little behind the simulation)
+    if (s.wr) {
+      if (this.hp.wrapLeft <= 0) {
+        this.hp.wrapLeft = s.wr[0];
+        this.hp.wrapSteer = s.wr[1];
+        this.hp.wrapGrip = s.wr[2];
+      }
+    } else if (this.hp.wrapLeft > 0 && this.hp.wrapLeft < 0.35) this.hp.clearWrap();
   }
 
   private applyNetItems(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl">, dt: number): void {
@@ -979,6 +1009,22 @@ export class Car {
     g.target = s.gt ?? -1;
     if (this.loadout.roof?.id === "gatling") this.loadout.roof.heat = (s.gh ?? 0) / 100;
     else resetGun(g);
+    // the Smoke trail: the hold timer is not replicated, the flag says the trail is being laid (weapons/smokeItem.ts smokeTrailing)
+    const rear = this.loadout.rear;
+    if (rear !== null && rear.id === "smoke") rear.heat = (s.f & CAR_FLAG_SMOKING) !== 0 ? TUNING.weapons.smoke.holdDelayS : 0;
+  }
+
+  /**
+   * Replica: after `setProxyKinematics` put this remote car at a dead-reckoned pose, the cached sim pose (position, axes, velocity:
+   * what the tether ends of the predicted step read) follows it. The next `applyNetState` writes the drawn pose again.
+   */
+  syncCachedPose(v: readonly [number, number, number]): void {
+    const q = this.root.rotationQuaternion as Quaternion;
+    this.position.copyFrom(this.root.position);
+    AXIS_FORWARD.rotateByQuaternionToRef(q, this.forward);
+    AXIS_RIGHT.rotateByQuaternionToRef(q, this.right);
+    AXIS_UP.rotateByQuaternionToRef(q, this.up);
+    this.velocity.set(v[0], v[1], v[2]);
   }
 
   /**
@@ -1270,6 +1316,37 @@ export class Car {
     if (h.roll) this.body.applyAngularImpulse(this.forward.scale(ROLL_SIGN * h.roll * through));
     if (h.pitch) this.body.applyAngularImpulse(this.right.scale(PITCH_SIGN * h.pitch * through));
     return result;
+  }
+
+  /**
+   * A Chain shot wraps the car (v23, weapons/chainshot.ts): `hp` of damage through the one hit entry point (shields intercept by
+   * the sector the chain came from: `dirX, dirZ` is its flight direction), then, unless a shield soaked the whole hit, the wrap
+   * itself (CarHealth.startWrap: steering clamp + lateral grip for `w.durationS`), part damage on the two rear wheels and, for
+   * a car that was powersliding, a yaw impulse that spins it out. Returns false when a shield blocked it (no wrap).
+   */
+  applyWrap(w: WrapSpec, hp: number, dirX: number, dirZ: number, source: number, item: ItemId, below = false): boolean {
+    if (this.hp.wrecked) return false;
+    this.hitCount++;
+    const fromRight = -(dirX * this.right.x + dirZ * this.right.z);
+    const fromFwd = -(dirX * this.forward.x + dirZ * this.forward.z);
+    const result = this.applyHit({
+      hp,
+      fromAngleDeg: hitAngle(fromRight, fromFwd),
+      kind: "bullet", // no knock, no slide of its own (a "rocket" / "missile" hit would start one)
+      partGain: 0, // the wheels are damaged below, not the part the angle points at
+      below, // a chain lying on the road comes from under the wheels: no shield sector
+      source,
+      item,
+    });
+    if (result.absorbed > 0 && result.lost <= 0) return false; // a shield took it all
+    this.hp.startWrap(w.durationS, w.steerMax, w.gripMul);
+    this.hp.wrapParts(w.partHp, w.partGain);
+    handlingMods(this.hp.parts, this.mods);
+    if (w.spin > 0 && this.vehicle.drifting) {
+      const side = this.vehicle.driftSide >= 0 ? 1 : -1;
+      this.body.applyAngularImpulse(Vector3.Up().scaleInPlace(side * w.spin));
+    }
+    return true;
   }
 
   /** Presentation: the shield on `slot` took a hit (a short flash). Called by the session from the sim drain / a net event. */

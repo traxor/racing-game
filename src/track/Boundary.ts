@@ -36,6 +36,11 @@ import type { Sliced } from "../core/slicing";
 import { inArcRange } from "./arcRanges";
 
 export const BOUNDARY_GRID = 4; // m
+/** Coarse pre-pass of computeBoundaryGen: nodes per block side, how fast the road distance can change (m per m), and
+ *  the extra clearance (m) between a skipped block and the wall. */
+const FAR_BLOCK = 16;
+const FAR_LIPSCHITZ = 1.5;
+const FAR_MARGIN_M = 3 * BOUNDARY_GRID;
 const SIMPLIFY_TOLERANCE = 1; // m (Douglas-Peucker)
 
 /** The blocked field at (x, z): > 0 blocked, < 0 open. */
@@ -56,12 +61,13 @@ export function blockedField(src: BoundarySource, distance: number, x: number, z
   return dr - distance;
 }
 
-export function computeBoundary(src: BoundarySource, distance: number): BoundaryContour[] {
-  return runSync(computeBoundaryGen(src, distance));
+export function computeBoundary(src: BoundarySource, distance: number, coarse = true): BoundaryContour[] {
+  return runSync(computeBoundaryGen(src, distance, coarse));
 }
 
 /** computeBoundary as a resumable computation (core/slicing.ts): safe points between field rows, the same result. */
-export function* computeBoundaryGen(src: BoundarySource, distance: number): Sliced<BoundaryContour[]> {
+/** `coarse` false queries every node (the reference the coarse pre-pass must match: a unit check). */
+export function* computeBoundaryGen(src: BoundarySource, distance: number, coarse = true): Sliced<BoundaryContour[]> {
   const h = BOUNDARY_GRID;
   const half = src.size / 2;
   // nodes cover the terrain square plus a one-node ring that is always blocked, so every contour closes
@@ -69,10 +75,33 @@ export function* computeBoundaryGen(src: BoundarySource, distance: number): Slic
   const W = n + 2;
   const x0 = -half - h; // x of node column 0
   const field = new Float32Array(W * W);
+  // Coarse pre-pass: a block of FAR_BLOCK x FAR_BLOCK nodes whose centre is far enough from the road that no node in it
+  // (nor a neighbour of one) can be near the wall is blocked outright (field 1) without a road query per node. The
+  // distance to the road changes at most FAR_LIPSCHITZ m per m (the road width tapers slowly), and the margin keeps the
+  // nodes next to the wall exact, so the contours are the same as with every node queried. (The 5000 m Training Grounds
+  // square was 1.5 M road queries: ~46 s of loading.)
+  const B = FAR_BLOCK;
+  const nb = coarse ? Math.ceil(W / B) : 0;
+  const far = new Uint8Array(nb * nb);
+  const reach = FAR_LIPSCHITZ * Math.SQRT1_2 * B * h + FAR_MARGIN_M;
+  for (let bj = 0; bj < nb; bj++) {
+    yield (0.1 * bj) / nb;
+    for (let bi = 0; bi < nb; bi++) {
+      const cx = Math.min(half, Math.max(-half, x0 + (bi * B + (B - 1) / 2) * h));
+      const cz = Math.min(half, Math.max(-half, x0 + (bj * B + (B - 1) / 2) * h));
+      if (src.distanceToRoad(cx, cz) > distance + reach) far[bj * nb + bi] = 1;
+    }
+  }
   for (let j = 0; j < W; j++) {
-    yield (0.9 * j) / W;
+    yield 0.1 + (0.8 * j) / W;
     for (let i = 0; i < W; i++) {
-      if (i === 0 || j === 0 || i === W - 1 || j === W - 1) {
+      if (
+        i === 0 ||
+        j === 0 ||
+        i === W - 1 ||
+        j === W - 1 ||
+        (coarse && far[((j / B) | 0) * nb + ((i / B) | 0)] === 1)
+      ) {
         field[j * W + i] = 1;
         continue;
       }

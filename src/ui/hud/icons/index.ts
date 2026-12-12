@@ -5,12 +5,15 @@ import { BOOST_SVG } from "./boost";
 import { DARTS_SVG } from "./darts";
 import { FLARES_SVG } from "./flares";
 import { GATLING_SVG } from "./gatling";
+import { GRAPPLE_MODE_SVG, GRAPPLE_SVG } from "./grapple";
 import { HORNET_SVG } from "./hornet";
 import { MINE_SVG } from "./mine";
 import { MISSILE_SVG } from "./missile";
 import { OIL_SVG } from "./oil";
 import { RAMPLATE_SVG } from "./ramplate";
 import { REARGUARD_SVG } from "./rearguard";
+import { CHAINSHOT_SVG } from "./chainshot";
+import { SMOKE_SVG } from "./smoke";
 import { SPIKES_SVG } from "./spikes";
 import { TAILGUNNER_SVG } from "./tailgunner";
 
@@ -30,7 +33,13 @@ export const ITEM_ICONS: Record<ItemId, string> = {
   barrier: BARRIER_SVG,
   mine: MINE_SVG,
   boost: BOOST_SVG,
+  smoke: SMOKE_SVG,
+  chainshot: CHAINSHOT_SVG,
+  grapple: GRAPPLE_SVG,
 };
+
+/** The front slot's artwork per Grapple mode (what a press would do right now). */
+export const GRAPPLE_MODE_ICONS: Record<"harpoon" | "anchor" | "miss", string> = GRAPPLE_MODE_SVG;
 
 const wrap = (body: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128"><g fill="none" stroke="#d6dde6" stroke-opacity="0.38" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${body}</g></svg>`;

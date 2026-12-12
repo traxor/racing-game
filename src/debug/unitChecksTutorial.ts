@@ -37,7 +37,16 @@ function feed(g: ReturnType<typeof newGateState>, gate: GateSpec, input: InputSt
 function gates(r: UnitRecorder): void {
   const press = (
     ...any: (
-      "throttle" | "brake" | "steerLeft" | "steerRight" | "drift" | "primary" | "secondary" | "lookBack" | "reset"
+      | "throttle"
+      | "brake"
+      | "steerLeft"
+      | "steerRight"
+      | "drift"
+      | "primary"
+      | "secondary"
+      | "front"
+      | "lookBack"
+      | "reset"
     )[]
   ): GateSpec => ({ kind: "press", any });
   const thr = press("throttle");
@@ -53,6 +62,13 @@ function gates(r: UnitRecorder): void {
   g = newGateState(0);
   r.ok("gate: a press before minCardS does not pass", !feed(g, thr, inp({ throttle: 1 }), MIN * 0.6));
   r.ok("gate: ...even when still held after minCardS", !feed(g, thr, inp({ throttle: 1 }), 1));
+  // the Front fire button (v23): a fresh press passes, one held from before the freeze does not
+  const front = press("front");
+  g = newGateState(0);
+  r.ok("gate: no front press, no pass", !feed(g, front, inp({ useSecondary: true }), 1));
+  r.ok("gate: a fresh Front fire press passes", feed(g, front, inp({ useFront: true }), 0.1));
+  g = newGateState(heldMask(inp({ useFront: true })));
+  r.ok("gate: Front fire held from before the freeze does not pass", !feed(g, front, inp({ useFront: true }), 2));
   // any: either steer direction
   const steer = press("steerLeft", "steerRight");
   g = newGateState(0);
@@ -131,6 +147,10 @@ const SAMPLE: ObjSample = {
   boostBurnedS: 0,
   finished: false,
   rookieOily: false,
+  heading: 0,
+  towing: false,
+  anchored: false,
+  lockLost: false,
 };
 const rule = (spec: ObjectiveRule["spec"], more: Partial<ObjectiveRule> = {}): ObjectiveRule => ({ spec, ...more });
 

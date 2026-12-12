@@ -290,6 +290,9 @@ async function runBot(
     // Ramps have their own scenarios ("ai: bots that want an item take the air box ramp"): which ramp a bot takes depends on the
     // items it happens to hold, and a crash on one would make these lap checks follow the item sequence. Never take one here.
     bot.combat.forceRampTake = false;
+    // The human-likeness runs measure the DRIVING (lap-to-lap spread). A Boost item burned in one lap and not in the next is a
+    // legitimate 2-3 s gain from the luck of the roll (3 s of fuel), not driving noise: the bot keeps boxes and pads but burns no Boost item.
+    bot.combat.boostItemOff = combat;
     if (seed !== 0) bot.setSeed(TUNING.sim.rngSeed + seed * SEED_STEP);
     d.reset({ laps: laps_ });
     for (const [part, pct] of damage) d.setDamage(part, pct);

@@ -13,12 +13,28 @@ export interface ObjSample {
   finished: boolean;
   /** The Rookie's tyres are in / leaving a slick right now. */
   rookieOily: boolean;
+  /** Heading of the player's car, radians (any range: only differences are read). */
+  heading: number;
+  /** The player's harpoon is live on a parked dummy (it is being towed). */
+  towing: boolean;
+  /** The player's grapple is hooked to an anchor (a swing). */
+  anchored: boolean;
+  /** Some missile of the Rookie that was launched with a lock on the player has lost it (smoke, flares). */
+  lockLost: boolean;
 }
+
+/** Seconds a harpoon has to tow the player toward a dummy for `harpoonTow` to count. */
+export const TOW_SECONDS = 1;
 
 export type RookieHitKind = "oil" | "spikes" | "mine" | "barrier";
 const ROOKIE_BIT: Record<RookieHitKind, number> = { oil: 1, spikes: 2, mine: 4, barrier: 8 };
 const FLAG_DECOY = 1;
 const FLAG_SHIELD = 2;
+const FLAG_REPAIR = 4;
+const FLAG_PAIR = 8;
+const FLAG_LOCK = 16;
+const FLAG_BROKEN_SLIP = 32;
+const FLAG_BROKEN_OTHER = 64;
 
 export interface ObjState {
   /** Seconds since the objective started. */
@@ -35,6 +51,12 @@ export interface ObjState {
   /** boostBurnedS when the objective started (-1 = not yet read). */
   boostBase: number;
   boostS: number;
+  /** Seconds the player has been towed by a harpoon on a dummy. */
+  towS: number;
+  /** Degrees the heading turned while the grapple was anchored. */
+  swingDeg: number;
+  /** Previous heading while anchored (NaN = not anchored last tick). */
+  prevHeading: number;
 }
 
 export function newObjState(): ObjState {
@@ -50,6 +72,9 @@ export function newObjState(): ObjState {
     flags: 0,
     boostBase: -1,
     boostS: 0,
+    towS: 0,
+    swingDeg: 0,
+    prevHeading: NaN,
   };
 }
 
@@ -65,6 +90,9 @@ export function resetObjState(s: ObjState): void {
   s.flags = 0;
   s.boostBase = -1;
   s.boostS = 0;
+  s.towS = 0;
+  s.swingDeg = 0;
+  s.prevHeading = NaN;
 }
 
 /** A damage event on a parked dummy (`victim` = its car index): counts when the player's `item` did it. */
@@ -93,6 +121,14 @@ export function noteDecoy(s: ObjState): void {
 export function noteShieldHit(s: ObjState): void {
   s.flags |= FLAG_SHIELD;
 }
+/** A chain shot of the player tied two cars together. */
+export function noteChainPair(s: ObjState): void {
+  s.flags |= FLAG_PAIR;
+}
+/** A harpoon of the Rookie on the player broke: freed by a drift ("slip") or by outrunning the line ("tension") counts as breaking free, any other cause (the Rookie let go, the line ran out) does not. */
+export function noteTetherBroken(s: ObjState, cause: string): void {
+  s.flags |= cause === "slip" || cause === "tension" ? FLAG_BROKEN_SLIP : FLAG_BROKEN_OTHER;
+}
 
 export type ObjResult = "pending" | "done" | "failed" | "timeout";
 
@@ -119,6 +155,16 @@ export function objectiveProgress(
       return { progress: (s.flags & FLAG_DECOY) !== 0 ? 1 : 0, target: 1 };
     case "shieldHit":
       return { progress: (s.flags & FLAG_SHIELD) !== 0 ? 1 : 0, target: 1 };
+    case "chainPair":
+      return { progress: (s.flags & FLAG_PAIR) !== 0 ? 1 : 0, target: 1 };
+    case "harpoonTow":
+      return { progress: Math.min(s.towS, TOW_SECONDS), target: TOW_SECONDS };
+    case "tetherBroken":
+      return { progress: (s.flags & FLAG_BROKEN_SLIP) !== 0 ? 1 : 0, target: 1 };
+    case "anchorSwing":
+      return { progress: Math.min(s.swingDeg, spec.degrees), target: spec.degrees };
+    case "lockBroken":
+      return { progress: (s.flags & FLAG_LOCK) !== 0 ? 1 : 0, target: 1 };
     case "boostSeconds":
       return { progress: s.boostS, target: spec.seconds };
     case "repaired":
@@ -144,6 +190,12 @@ export function tickObjective(rule: ObjectiveRule, s: ObjState, p: ObjSample, dt
   if (s.boostBase < 0) s.boostBase = p.boostBurnedS;
   s.boostS = Math.max(0, p.boostBurnedS - s.boostBase);
   const missed = atBy && rule.by !== undefined;
+  if (p.towing) s.towS += dt;
+  if (p.lockLost) s.flags |= FLAG_LOCK;
+  if (p.anchored) {
+    if (!Number.isNaN(s.prevHeading)) s.swingDeg += (Math.abs(wrapAngle(p.heading - s.prevHeading)) * 180) / Math.PI;
+    s.prevHeading = p.heading;
+  } else s.prevHeading = NaN;
 
   let done = false;
   switch (spec.type) {
@@ -171,6 +223,22 @@ export function tickObjective(rule: ObjectiveRule, s: ObjState, p: ObjSample, dt
     case "shieldHit":
       done = (s.flags & FLAG_SHIELD) !== 0;
       break;
+    case "chainPair":
+      done = (s.flags & FLAG_PAIR) !== 0;
+      break;
+    case "harpoonTow":
+      done = s.towS >= TOW_SECONDS;
+      break;
+    case "tetherBroken":
+      if ((s.flags & FLAG_BROKEN_OTHER) !== 0 && (s.flags & FLAG_BROKEN_SLIP) === 0) return "failed"; // let go, ran out, snapped
+      done = (s.flags & FLAG_BROKEN_SLIP) !== 0;
+      break;
+    case "anchorSwing":
+      done = s.swingDeg >= spec.degrees;
+      break;
+    case "lockBroken":
+      done = (s.flags & FLAG_LOCK) !== 0;
+      break;
     case "boostSeconds":
       done = s.boostS >= spec.seconds;
       break;
@@ -186,9 +254,14 @@ export function tickObjective(rule: ObjectiveRule, s: ObjState, p: ObjSample, dt
   return verdictTimeout(rule, s);
 }
 
-const FLAG_REPAIR = 4;
 export function noteRepair(s: ObjState): void {
   s.flags |= FLAG_REPAIR;
+}
+
+function wrapAngle(a: number): number {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
 }
 
 function verdictTimeout(rule: ObjectiveRule, s: ObjState): ObjResult {

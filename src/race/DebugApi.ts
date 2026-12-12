@@ -25,6 +25,7 @@ import type {
   Spot,
 } from "../types";
 import type { Car } from "../vehicle/Car";
+import type { TetherSystem } from "./Tethers";
 import { cloneLoadout } from "../weapons/loadout";
 import { partIndex, partsRecord } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
@@ -41,6 +42,8 @@ export interface DebugHost {
   readonly racers: readonly Car[];
   /** Mounts a fresh `item` on a car in its slot (replacing what was there), with the pickup cue; null clears the whole loadout. */
   grantItem(car: Car, item: ItemId | null): void;
+  /** Drops a smoke cloud at ground (x, z) of radius r (null = the burst's); returns the live volume count. */
+  smokeAt(x: number, z: number, r: number | null): number;
   readonly headless: boolean;
   readonly engineName: string;
   readonly pickups: readonly PickupBox[];
@@ -69,7 +72,7 @@ export interface DebugHost {
   setRacerAutopilot(racer: number, on: boolean, targetSpeedKmh: number): void;
   pushInput(racer: number, tick: number, input: Partial<InputState>): void;
   setRacerInput(racer: number, input: Partial<InputState> | null): void;
-  pressUseItem(racer: number, button: "primary" | "secondary"): void;
+  pressUseItem(racer: number, button: "primary" | "secondary" | "front"): void;
   setRealtime(on: boolean): void;
   /** Car index: racers first, then dummies. */
   teleportCar(car: number, spot: Spot, speedMs: number, keepRaceState: boolean): void;
@@ -84,6 +87,8 @@ export interface DebugHost {
   spectate(on: boolean | "auto"): boolean;
   spectateCycle(dir: 1 | -1): boolean;
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** The session's tether pool (debug `tether` / `untether`). */
+  readonly tethers: TetherSystem;
 }
 
 function carSnapshot(c: Car): CarSnapshot {
@@ -235,6 +240,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     carState: (i) => car(i).getState(),
     setCarState: (i, state) => car(i).setState(state),
     giveItem: (item: ItemId | null) => host.grantItem(car(0), item),
+    smokeAt: (x, z, r) => host.smokeAt(x, z, r ?? null),
     setRealtime: (on) => host.setRealtime(on),
     reset: (opts) => host.reset(opts),
     raceResult: () => host.result(),
@@ -243,5 +249,36 @@ export function createDebugApi(host: DebugHost): DebugApi {
     spectate: (on) => host.spectate(on),
     spectateCycle: (dir) => host.spectateCycle(dir),
     spectateState: () => host.spectateState(),
+    tether: (a, b, opts) => {
+      car(a);
+      if (typeof b === "number") {
+        car(b);
+        return host.tethers.attachCars(a, b, opts);
+      }
+      return host.tethers.attachAnchor(a, b, opts);
+    },
+    untether: (id) => {
+      const ts = host.tethers;
+      if (id !== undefined) return ts.release(id, "manual") ? 1 : 0;
+      let n = 0;
+      for (const t of ts.slots) if (t.state === "live") n++;
+      ts.releaseAll("manual");
+      return n;
+    },
+    tethers: () =>
+      host.tethers.slots
+        .filter((t) => t.state !== "free")
+        .map((t) => ({
+          id: t.id,
+          kind: t.kind,
+          state: t.state,
+          cause: t.cause,
+          carA: t.a.car,
+          carB: t.b.car,
+          tension: t.tension,
+          length: t.length,
+          rest: t.rest,
+          age: t.age,
+        })),
   };
 }

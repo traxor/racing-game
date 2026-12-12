@@ -289,6 +289,8 @@ export class RaceAudio {
   private readonly projScratch: ProjectileView[] = [];
   private readonly motors = new Map<object, Motor>();
   private readonly warningLoop: LoopSlot;
+  /** The taut-cable whine of the view car's tethers (v23): gain and pitch by tension. */
+  private readonly tetherLoop: LoopSlot;
   private readonly flareLoops: { h: LoopHandle; until: number }[] = [];
 
   // race flow
@@ -328,6 +330,7 @@ export class RaceAudio {
     this.iceLane = !!host.track && !!host.map.surfaces?.some((r) => r.kind === "ice");
     this.tunnels = !!host.track && (host.map.tunnels?.length ?? 0) > 0;
     this.warningLoop = new LoopSlot(this.sfx, "missileWarning");
+    this.tetherLoop = new LoopSlot(this.sfx, "tetherWhine");
     for (let i = 0; i < this.racers.length; i++) {
       this.loops.push(this.newLoops(i === this.viewIndex));
       this.watch.push(this.newWatch(this.racers[i]!));
@@ -972,10 +975,13 @@ export class RaceAudio {
         if (p.kind === "hornet") {
           m = { loop: INERT_LOOP, x: p.x, y: p.y, z: p.z, seen: frame }; // a swarm of six: only the launch sound
         } else {
-          const loop = this.sfx.loop("missileMotor", {
-            position: { x: p.x, y: p.y, z: p.z },
-            gain: p.kind === "dart" ? 0.7 : 1,
-          });
+          const loop =
+            p.kind === "chainshot"
+              ? this.sfx.loop("chainWhirl", { position: { x: p.x, y: p.y, z: p.z } })
+              : this.sfx.loop("missileMotor", {
+                  position: { x: p.x, y: p.y, z: p.z },
+                  gain: p.kind === "dart" ? 0.7 : 1,
+                });
           m = { loop, x: p.x, y: p.y, z: p.z, seen: frame };
         }
         this.motors.set(p.key, m);
@@ -1020,6 +1026,10 @@ export class RaceAudio {
       case "hornet":
         this.sfx.play("hornetLaunch", o);
         break;
+      case "chainshot":
+        break; // the whirl loop is its sound
+      case "grapple":
+        break; // the pneumatic thump (grappleFire, at the launch) is its sound
       default:
         this.sfx.play("missileLaunch", o);
     }
@@ -1090,6 +1100,49 @@ export class RaceAudio {
     const d = Math.hypot(x - this.listenerPos.x, y - this.listenerPos.y, z - this.listenerPos.z);
     if (kind === "sunk" && isViewCar) this.system.duckMusic(-6, 1.8);
     else if ((kind === "open" || kind === "crack") && d < 50) this.system.duckMusic(-3, 0.9);
+  }
+
+  /** The Smoke item dropped a burst at `at` (a trail puff is silent: the hiss of the canister is the burst's). */
+  smokeDrop(at: Vec3Like, owner: Car | null): void {
+    if (this.disposed) return;
+    if (owner !== null && owner === this.view) this.sfx.play("smokeBurst", { gain: 0.9 });
+    else this.sfx.play("smokeBurst", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
+  /** A Chain shot wrapped `car` (the clank at the car; flat for the view car's own wheels). */
+  chainWrap(at: Vec3Like, car: Car): void {
+    if (this.disposed) return;
+    if (car === this.view) this.sfx.play("chainClank", { gain: 1 });
+    else this.sfx.play("chainClank", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
+  /** The Grapple threw its bolt (a pneumatic thump at the front of `car`). */
+  grappleFire(car: Car): void {
+    if (this.disposed) return;
+    this.playAt(car, "grappleFire");
+  }
+
+  /** A tether hooked on (spatial clank at the hook). */
+  tetherHook(at: Vec3Like): void {
+    if (this.disposed) return;
+    this.sfx.play("tetherHook", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
+  /** A tether broke (spatial snap at the middle of the cable). */
+  tetherSnap(at: Vec3Like): void {
+    if (this.disposed) return;
+    this.sfx.play("tetherSnap", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
+  /** Tension whine of the view car's strongest tether, 0..1 of its force cap (0 = silent); once per frame. */
+  tetherTension(level: number, dt: number): void {
+    if (this.disposed) return;
+    this.tetherLoop.set(
+      level < 0.05 ? 0 : 0.25 + 0.75 * Math.min(1, level),
+      dt,
+      undefined,
+      0.8 + 0.7 * Math.min(1, level),
+    );
   }
 
   flare(car: Car): void {
@@ -1251,6 +1304,7 @@ export class RaceAudio {
       L.wind?.stop(0.05);
     }
     this.warningLoop.stop(0.05);
+    this.tetherLoop.stop(0.05);
     for (const m of this.motors.values()) m.loop.stop(0.05);
     this.motors.clear();
     for (const f of this.flareLoops) f.h.stop(0.05);

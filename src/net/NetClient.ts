@@ -15,9 +15,14 @@ import {
   decode,
   encode,
   fromNetInput,
+  isNetEventV23,
   isNetHazard,
   isNetHole,
   isNetMe,
+  isNetSmoke,
+  isNetChain,
+  isNetWrap,
+  isNetTether,
   toNetInput,
 } from "./protocol";
 import type {
@@ -562,6 +567,26 @@ export class NetClient implements ReplicaSource {
     // hazards come from our own server; still never trust the shape of a list the replica indexes into
     s.hazards = Array.isArray(s.hazards) ? s.hazards.filter(isNetHazard) : [];
     s.holes = Array.isArray(s.holes) ? s.holes.filter(isNetHole) : [];
+    // v23 lists (additive: absent while empty, and from a server that predates them): malformed entries are dropped, never indexed
+    if (s.tethers !== undefined) {
+      const ok = Array.isArray(s.tethers) ? s.tethers.filter(isNetTether) : [];
+      if (ok.length > 0) s.tethers = ok;
+      else delete s.tethers;
+    }
+    if (s.smoke !== undefined) {
+      const ok = Array.isArray(s.smoke) ? s.smoke.filter(isNetSmoke) : [];
+      if (ok.length > 0) s.smoke = ok;
+      else delete s.smoke;
+    }
+    if (s.chains !== undefined) {
+      const ok = Array.isArray(s.chains) ? s.chains.filter(isNetChain) : [];
+      if (ok.length > 0) s.chains = ok;
+      else delete s.chains;
+    }
+    if (Array.isArray(s.cars)) for (const c of s.cars) if (c.wr !== undefined && !isNetWrap(c.wr)) delete c.wr;
+    if (Array.isArray(s.events)) {
+      if (!s.events.every(isNetEventV23)) s.events = s.events.filter(isNetEventV23);
+    } else s.events = [];
     if (s.me !== undefined && !isNetMe(s.me)) delete s.me; // the prediction restores a car from it: never trust the shape
     if (Array.isArray(s.stats)) {
       if (s.stats.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])))

@@ -212,6 +212,7 @@ export class HumanModel {
     drift: false,
     useItem: false,
     useSecondary: false,
+    useFront: false,
     lookBack: false,
     reset: false,
   };

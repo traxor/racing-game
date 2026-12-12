@@ -4,7 +4,9 @@ import type { SlotName, SlotView } from "../../input/TouchControls";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import type { RacePhase } from "../../types";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
-import { itemIconUrl, mountIconUrl } from "./iconCache";
+import { itemMeta } from "../../weapons/loadout";
+import { grappleModeIconUrl, itemIconUrl, mountIconUrl } from "./iconCache";
+import type { GrappleMode } from "../../weapons/grappleMath";
 import { ITEM_NAMES, slotNum, slotView } from "./slotView";
 import type { SlotViewCtx, SlotViewData } from "./slotView";
 
@@ -16,6 +18,8 @@ export interface SlotSink {
 export interface TouchSlotState {
   loadout: Loadout;
   gunLocked: boolean;
+  /** What a Front press would do (the Grapple's FRONT button glyph); absent: unknown. */
+  grappleMode?: GrappleMode | null;
   wrecked: boolean;
   phase: RacePhase;
   padStyle: PadStyle;
@@ -25,7 +29,7 @@ const FLASH_MS = 150;
 
 /** The FRONT mount's chip text on the ROOF button (passive ram plate etc.). */
 export function frontChip(front: MountedItem | null): string | null {
-  if (front === null) return null;
+  if (front === null || itemMeta(front.id).button === "front") return null; // a button-driven front item has its own FRONT button
   return front.id === "ramplate" ? "RAM" : ITEM_NAMES[front.id];
 }
 
@@ -33,12 +37,17 @@ export function frontChip(front: MountedItem | null): string | null {
 export function touchSlotView(
   data: SlotViewData,
   chip: string | null,
-  mount: "roof" | "rear",
+  mount: "roof" | "rear" | "front",
   flash: boolean,
 ): SlotView {
   const empty = data.itemId === null;
   return {
-    iconUrl: data.itemId !== null ? itemIconUrl(data.itemId) : mountIconUrl(mount),
+    iconUrl:
+      data.grappleMode !== null
+        ? grappleModeIconUrl(data.grappleMode)
+        : data.itemId !== null
+          ? itemIconUrl(data.itemId)
+          : mountIconUrl(mount),
     label: data.locked ? "OVERHEAT" : empty ? data.title : data.name,
     badge: data.badge,
     ring: data.bar ? data.bar.fraction : null,
@@ -46,6 +55,8 @@ export function touchSlotView(
     dim: data.dim || empty,
     flash,
     chip: mount === "roof" ? chip : null,
+    // the FRONT button shows only while the front mount holds an item driven by it (the passive ram plate is a ROOF chip)
+    hidden: mount === "front" && (data.itemId === null || itemMeta(data.itemId).button !== "front"),
   };
 }
 
@@ -61,6 +72,7 @@ interface Last {
 
 export class TouchSlotFeeder {
   private readonly last: Last[] = [
+    { id: "\0", num: NaN, heat: -1, locked: false, inactive: false, frontId: "\0", flashOn: false },
     { id: "\0", num: NaN, heat: -1, locked: false, inactive: false, frontId: "\0", flashOn: false },
     { id: "\0", num: NaN, heat: -1, locked: false, inactive: false, frontId: "\0", flashOn: false },
   ];
@@ -84,11 +96,11 @@ export class TouchSlotFeeder {
     const inactive = s.wrecked || s.phase !== "racing";
     const front = s.loadout.front;
     const frontId = front === null ? null : front.id;
-    for (let k = 0; k < 2; k++) {
-      const mount = k === 0 ? "roof" : "rear";
-      const m = k === 0 ? s.loadout.roof : s.loadout.rear;
+    for (let k = 0; k < 3; k++) {
+      const mount = k === 0 ? "roof" : k === 1 ? "rear" : "front";
+      const m = k === 0 ? s.loadout.roof : k === 1 ? s.loadout.rear : front;
       const id = m === null ? null : m.id;
-      const num = slotNum(m);
+      const num = slotNum(m, k === 2 ? (s.grappleMode ?? null) : null);
       const gun = m !== null && m.id === "gatling";
       const heat = gun ? Math.round(Math.min(1, Math.max(0, m.heat)) * 50) : -1; // 2% steps
       const locked = gun && s.gunLocked && k === 0;
@@ -117,6 +129,7 @@ export class TouchSlotFeeder {
       ctx.padStyle = s.padStyle;
       ctx.inactive = inactive;
       ctx.gunLocked = s.gunLocked;
+      ctx.grappleMode = k === 2 ? (s.grappleMode ?? null) : null;
       ctx.flashOn = flashOn;
       sink.setSlot(mount, touchSlotView(slotView(mount, m, ctx), k === 0 ? frontChip(front) : null, mount, swapped));
     }

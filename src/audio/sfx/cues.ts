@@ -358,10 +358,18 @@ const defs = {
   shieldBreak: cue(wp.shieldBreak, { gain: 0.9, priority: 8, ref: 10, max: 260, cooldown: 0.1 }),
   flareLaunch: cue(wp.flareLaunch, { variants: 2, gain: 0.7, priority: 6, ref: 8, max: 200, cooldown: 0.1 }),
   flareFizz: loop(wp.flareFizz, { gain: 0.5, ref: 8, max: 160, priority: 4 }),
+  chainWhirl: loop(wp.chainWhirl, { gain: 0.7, ref: 8, max: 220, priority: 6 }),
+  chainClank: cue(wp.chainClank, { variants: 2, gain: 0.85, priority: 7, ref: 10, max: 240, cooldown: 0.06 }),
+  smokeBurst: cue(wp.smokeBurst, { variants: 2, gain: 0.75, priority: 6, ref: 10, max: 220, cooldown: 0.1 }),
   oilSplat: cue(wp.oilSplat, { variants: 2, gain: 0.75, priority: 5, ref: 8, max: 140, cooldown: 0.1 }),
   spikesDrop: cue(wp.spikesDrop, { variants: 2, gain: 0.75, priority: 5, ref: 8, max: 160, cooldown: 0.1 }),
   barrierDrop: cue(wp.barrierDrop, { gain: 0.9, priority: 7, ref: 10, max: 240, cooldown: 0.1 }),
   mineArm: cue(wp.mineArm, { gain: 0.5, priority: 5, ref: 6, max: 90, cooldown: 0.2 }),
+  // tethers (v23): the hook biting, the cable snapping, and the taut-cable whine of the view car's tension
+  grappleFire: cue(wp.grappleFire, { variants: 2, gain: 0.8, priority: 7, ref: 10, max: 240, cooldown: 0.1 }),
+  tetherHook: cue(wp.tetherHook, { variants: 2, gain: 0.85, priority: 8, ref: 10, max: 240, cooldown: 0.08 }),
+  tetherSnap: cue(wp.tetherSnap, { variants: 2, gain: 0.8, priority: 8, ref: 10, max: 260, cooldown: 0.08 }),
+  tetherWhine: loop(wp.tetherWhine, { gain: 0.4, priority: 5, maxInstances: 1 }),
   mineChirp: cue(wp.mineChirp, { gain: 0.6, priority: 8, ref: 6, max: 90, cooldown: 0.2, pitchJitter: 0 }),
   // ------------------------------------------------------------ race flow
   countdownBeep: flat(ui.countdownBeep, { gain: 0.65, priority: 10, pitchJitter: 0, gainJitter: 0 }),

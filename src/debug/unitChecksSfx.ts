@@ -76,12 +76,14 @@ function recipeChecks(r: UnitRecorder): void {
   r.eq("one-shot tails decay to silence", tail, []);
   r.eq("loops are seamless (seam jump <= in-buffer jump)", seam, []);
   r.eq("non-heavy cues stay under 8 s", long, []);
-  // the browser renders cues lazily in time slices (SfxPlayer.preload), so this is a total-cost guard, not a frame budget
+  // the browser renders cues lazily in time slices (SfxPlayer.preload), so this is a total-cost guard, not a frame budget;
+  // it scales with the roster (~18 ms per cue when it was 2000 ms for 109 cues, v23 added tether / smoke / chain cues)
+  const budgetMs = timeBudget(Math.max(2000, 20 * light.length));
   r.ok(
-    `all ${light.length} cues x ${variants} variants render in under ${timeBudget(2000)} ms`,
-    ms < timeBudget(2000),
+    `all ${light.length} cues x ${variants} variants render in under ${budgetMs} ms`,
+    ms < budgetMs,
     `${ms.toFixed(0)} ms`,
-    `< ${timeBudget(2000)} ms`,
+    `< ${budgetMs} ms`,
   );
 
   // determinism and variation

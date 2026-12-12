@@ -52,6 +52,8 @@ import { memoryStore, submitResult } from "./Records";
 import type { KeyValueStore } from "./Records";
 import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
 import { sharedInputDevice } from "../input/InputDevice";
+import { TUTORIAL_VERSION } from "../tutorial/script";
+import type { TutorialRun } from "../tutorial/script";
 import { TutorialOverlay } from "../ui/hud/TutorialOverlay";
 import type { TouchSettings } from "./AppState";
 import { devLog } from "./devLog";
@@ -121,6 +123,7 @@ const NEUTRAL: InputState = {
   drift: false,
   useItem: false,
   useSecondary: false,
+  useFront: false,
   lookBack: false,
   reset: false,
 };
@@ -776,6 +779,7 @@ export class App {
         // parked dummy cars are test targets: only the sandbox (its Dummies switch) puts them in a race
         dummies: sandboxOpts?.dummies ?? tutorial,
         tutorial,
+        tutorialRun: tutorial ? setup.tutorialRun : undefined,
         // a fresh item sequence per race (app code: Math.random is fine here); sandbox scenarios stay deterministic
         ...(sandbox ? {} : { rngSeed: Math.floor(Math.random() * 0x100000000) }),
         assets,
@@ -802,7 +806,7 @@ export class App {
     session.onFinished.add((result) => {
       if (tutorial) {
         // no records and no results screen: the completion screen with the chapters; finishing counts as done
-        this.updateSettings({ tutorialDone: true });
+        this.updateSettings({ tutorialDone: true, tutorialSeenVersion: TUTORIAL_VERSION });
         this.dispatch({ type: "finish", result, completed: session.tutorial?.view.completed ?? [] });
         return;
       }
@@ -829,13 +833,14 @@ export class App {
   }
 
   /** Starts the tutorial (docs/PLAN-v16-tutorial.md): the Training Grounds, one lap, the Striker in the player's paint. */
-  async startTutorial(): Promise<void> {
+  async startTutorial(run?: TutorialRun): Promise<void> {
     await this.startRace({
       mapId: TUTORIAL_MAP_ID,
       laps: 1,
       mode: "tutorial",
       carClass: "striker",
       color: [...this._settings.carColor],
+      ...(run ? { tutorialRun: run } : {}),
     });
   }
 
@@ -849,7 +854,7 @@ export class App {
   /** Pause menu "Skip tutorial": counts as done (the first-time card stops showing) and quits to the main menu. */
   skipTutorial(): void {
     this._session?.tutorial?.skipAll();
-    this.updateSettings({ tutorialDone: true });
+    this.updateSettings({ tutorialDone: true, tutorialSeenVersion: TUTORIAL_VERSION });
     this.quitToMenu();
   }
 
@@ -1270,6 +1275,7 @@ export class App {
         ...this._session.viewAutopilotInput(),
         useItem: keys.useItem,
         useSecondary: keys.useSecondary,
+        useFront: keys.useFront,
         lookBack: keys.lookBack,
         reset: keys.reset,
       };

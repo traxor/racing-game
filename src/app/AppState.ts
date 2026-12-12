@@ -5,6 +5,7 @@ import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import type { GpuWorkaround } from "./gpuQuirks";
+import type { TutorialRun } from "../tutorial/script";
 import type { RacerDamageStats } from "../race/DamageLedger";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -29,6 +30,8 @@ export interface RaceSetup {
   color?: [number, number, number];
   /** Single player: the AI opponents (the `?racers=N` debug flag wins over it). */
   bots?: { count: number; difficulty: BotDifficulty };
+  /** Tutorial only: "newItems" plays the short run of the v23 items (the "New items" card); default the whole tutorial. */
+  tutorialRun?: TutorialRun;
   /** Multiplayer: this client only watches the race (a late joiner's "Spectate race"; no own racer). */
   spectator?: boolean;
 }
@@ -144,6 +147,10 @@ export interface UserSettings {
   damageNumbers: DamageNumbersSetting;
   /** The tutorial was finished or skipped once (the Single Player "New here?" card stops showing). Missing: false. */
   tutorialDone: boolean;
+  /** The tutorial content version the player has seen or dismissed (script.ts `TUTORIAL_VERSION`). Missing: 1 for a player
+   *  who did the tutorial before versions existed (tutorialDone), else 0. A done tutorial below the current version shows
+   *  the one-time "New items" card on the main menu. */
+  tutorialSeenVersion: number;
   /** Learned per-GPU graphics workarounds (app/gpuQuirks.ts, written by the broken-frame fallback). Missing / malformed
    *  entries are dropped individually (no version bump). */
   gpuWorkarounds: GpuWorkaround[];
@@ -202,5 +209,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   nametags: true,
   damageNumbers: "all",
   tutorialDone: false,
+  tutorialSeenVersion: 0,
   gpuWorkarounds: [],
 };

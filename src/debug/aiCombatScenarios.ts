@@ -667,6 +667,7 @@ export async function runRampTake(
     let hint = -1;
     let prevAhead = startM;
     let hadItem = 0;
+    let prevSig = "";
     for (let t = 0; t < 40 / DT; t++) {
       d.advance(DT);
       const near = track.nearest(car.position, hint < 0 ? undefined : hint);
@@ -680,11 +681,14 @@ export async function runRampTake(
       prevAhead = ahead;
       const l = car.loadout;
       const has = (l.roof ? 1 : 0) + (l.front ? 1 : 0) + (l.rear ? 1 : 0);
-      if (has > hadItem) {
+      const sig = `${l.roof?.id ?? ""}/${l.front?.id ?? ""}/${l.rear?.id ?? ""}`;
+      // (a box that swaps an item already held counts too: the seeded roll of an earlier box may leave a mount full)
+      if (has > hadItem || (has === hadItem && has > 0 && sig !== prevSig)) {
         res.itemAt.push(`${ahead.toFixed(1)}${car.wheelsGrounded === 0 ? " air" : ""}`);
         if (ahead <= 0 && ahead > -60 && car.wheelsGrounded === 0) res.airBox = true;
       }
       hadItem = has;
+      prevSig = sig;
       if (ahead <= 0 && ahead > -80 && car.wheelsGrounded === 0) res.airS += DT;
       if (car.wrecked) res.wrecked = true;
       if (ahead < 0 && bot.recover.state !== "racing") res.recoveryTicks++;

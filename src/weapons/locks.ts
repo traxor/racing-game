@@ -1,11 +1,27 @@
 // Lock queries as pure functions, shared by the weapons (what they really lock) and the bots (what they believe they
 // can lock), so both always agree. DOM-free, no allocation.
 import { TUNING } from "../config/tuning";
+import type { Veil } from "./concealment";
 
-/** The part of a car the lock query reads. */
+/** The part of a car the lock query reads (`y` is read only for the smoke query). */
 export interface LockCar {
-  readonly position: { readonly x: number; readonly z: number };
+  readonly position: { readonly x: number; readonly y?: number; readonly z: number };
   readonly forward: { readonly x: number; readonly z: number };
+}
+
+/** Smoke (weapons/concealment.ts): is `car` hidden from `owner`, so it cannot be locked? The same query bots and missiles use. */
+export function lockHidden<C extends LockCar>(veil: Veil | null | undefined, owner: C, car: C): boolean {
+  return (
+    !!veil &&
+    veil.hides(
+      owner.position.x,
+      owner.position.y ?? 0,
+      owner.position.z,
+      car.position.x,
+      car.position.y ?? 0,
+      car.position.z,
+    )
+  );
 }
 
 /**
@@ -18,6 +34,8 @@ export function lockTarget<C extends LockCar>(
   cone: "front" | "rear",
   range: number,
   coneDeg: number,
+  veil?: Veil | null,
+  skip?: (c: C) => boolean,
 ): C | null {
   const cosCone = Math.cos((coneDeg * Math.PI) / 180);
   const sign = cone === "front" ? 1 : -1;
@@ -33,6 +51,8 @@ export function lockTarget<C extends LockCar>(
     const d = Math.hypot(dx, dz);
     if (d > range || d < 1e-3) continue;
     if ((dx * fx + dz * fz) / (d * fl) < cosCone) continue;
+    if (veil && lockHidden(veil, owner, car)) continue;
+    if (skip && skip(car)) continue;
     if (d < bestD) {
       bestD = d;
       best = car;
@@ -41,16 +61,32 @@ export function lockTarget<C extends LockCar>(
   return best;
 }
 
+/** What the Grapple's harpoon refuses to lock: a wreck. */
+const harpoonSkip = (c: { readonly wrecked?: boolean }): boolean => c.wrecked === true;
+
+/**
+ * The Grapple's harpoon lock (v23): the nearest car in the cone `TUNING.weapons.grapple.harpoon` (range, half angle) ahead of
+ * the owner that is not a wreck and not hidden in smoke. Parked dummies ARE valid (the test targets). The item and the bots use it.
+ */
+export function harpoonLockTarget<C extends LockCar & { readonly wrecked?: boolean }>(
+  owner: C,
+  cars: readonly C[],
+  veil?: Veil | null,
+): C | null {
+  const H = TUNING.weapons.grapple.harpoon;
+  return lockTarget(owner, cars, "front", H.rangeM, H.coneDeg, veil, harpoonSkip);
+}
+
 /** The Seeker's forward lock: `TUNING.missile.lockRange` / `lockConeDeg` ahead of the owner. */
-export function missileLockTarget<C extends LockCar>(owner: C, cars: readonly C[]): C | null {
+export function missileLockTarget<C extends LockCar>(owner: C, cars: readonly C[], veil?: Veil | null): C | null {
   const T = TUNING.missile;
-  return lockTarget(owner, cars, "front", T.lockRange, T.lockConeDeg);
+  return lockTarget(owner, cars, "front", T.lockRange, T.lockConeDeg, veil);
 }
 
 /** The rear lock (a missile fired with Look back held): `TUNING.weapons.rearLock` behind the owner. */
-export function rearLockTarget<C extends LockCar>(owner: C, cars: readonly C[]): C | null {
+export function rearLockTarget<C extends LockCar>(owner: C, cars: readonly C[], veil?: Veil | null): C | null {
   const T = TUNING.weapons.rearLock;
-  return lockTarget(owner, cars, "rear", T.range, T.coneDeg);
+  return lockTarget(owner, cars, "rear", T.range, T.coneDeg, veil);
 }
 
 /**
@@ -64,6 +100,7 @@ export function multiLock<C extends LockCar>(
   range: number,
   coneDeg: number,
   max: number,
+  veil?: Veil | null,
 ): C[] {
   const cosCone = Math.cos((coneDeg * Math.PI) / 180);
   const sign = cone === "front" ? 1 : -1;
@@ -78,6 +115,7 @@ export function multiLock<C extends LockCar>(
     const d = Math.hypot(dx, dz);
     if (d > range || d < 1e-3) continue;
     if ((dx * fx + dz * fz) / (d * fl) < cosCone) continue;
+    if (veil && lockHidden(veil, owner, car)) continue;
     found.push({ car, d });
   }
   found.sort((a, b) => a.d - b.d); // stable: equal distances keep the order of `cars`
@@ -85,7 +123,12 @@ export function multiLock<C extends LockCar>(
 }
 
 /** The Hornet swarm's lock: up to `TUNING.weapons.hornet.maxTargets` cars in its cone, ahead or (Look back) behind. */
-export function hornetLockTargets<C extends LockCar>(owner: C, cars: readonly C[], cone: "front" | "rear"): C[] {
+export function hornetLockTargets<C extends LockCar>(
+  owner: C,
+  cars: readonly C[],
+  cone: "front" | "rear",
+  veil?: Veil | null,
+): C[] {
   const H = TUNING.weapons.hornet;
   return multiLock(
     owner,
@@ -94,6 +137,7 @@ export function hornetLockTargets<C extends LockCar>(owner: C, cars: readonly C[
     cone === "front" ? H.lockRange : TUNING.weapons.rearLock.range,
     cone === "front" ? H.lockConeDeg : TUNING.weapons.rearLock.coneDeg,
     H.maxTargets,
+    veil,
   );
 }
 

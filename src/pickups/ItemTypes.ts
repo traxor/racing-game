@@ -16,9 +16,12 @@ import type { Loadout, MountSlot, MountedItem } from "../weapons/loadout";
 import type { GameContext, InputState, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
 import { burnBoost, releaseBoost } from "../weapons/boostItem";
+import { pressChainshot } from "../weapons/ChainWeights";
 import { pressDarts } from "../weapons/Darts";
 import { pressDeploy } from "../weapons/deploy";
 import { pressFlares } from "../weapons/flares";
+import { holdSmoke, pressSmoke, tickSmoke } from "../weapons/smokeItem";
+import { holdGrapple, predictedPressGrapple, pressGrapple, releaseGrapple, tickGrapple } from "../weapons/grappleItem";
 import { gatlingTick, resetGun } from "../weapons/gatling";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
@@ -28,7 +31,7 @@ import { pressTailgunner } from "../weapons/Tailgunner";
 
 /** Which way a press aims: "back" while Look back is held. */
 export type Aim = "front" | "back";
-export type ItemButton = "primary" | "secondary" | "none";
+export type ItemButton = "primary" | "secondary" | "front" | "none";
 
 export interface ItemDef {
   id: ItemId;
@@ -88,6 +91,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     weight: (pos, total) => rollWeight("darts", pos, total),
     onPress: (ctx, owner, item, aim) => pressDarts(ctx, owner, item, aim),
   }),
+  // Chain shot (v23): 2 unguided chains along the nose (backward with Look back), wrap one car or tether two (weapons/chainshot.ts)
+  chainshot: def("chainshot", "Chain shot", "#9aa4b4", {
+    weight: (pos, total) => rollWeight("chainshot", pos, total),
+    onPress: (ctx, owner, item, aim) => pressChainshot(ctx, owner, item, aim),
+  }),
   // Tail-gunner: always backward, homing on the rear lock (weapons/Tailgunner.ts)
   tailgunner: def("tailgunner", "Tail-gunner", "#5ad0ff", {
     weight: (pos, total) => rollWeight("tailgunner", pos, total),
@@ -133,6 +141,24 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     },
     onRelease: (_ctx, owner) => releaseBoost(owner),
   }),
+  // Smoke (v23): rear mount, Secondary. The press drops a burst cloud, holding on lays a trail of puffs; both burn the
+  // fuel (charges, 0.1 s units) themselves, so the router never consumes a charge (weapons/smokeItem.ts).
+  smoke: def("smoke", "Smoke", "#b7bcc4", {
+    weight: (pos, total) => rollWeight("smoke", pos, total),
+    onPress: (ctx, owner, item) => pressSmoke(ctx, owner, item),
+    onHold: (ctx, owner, item, dt) => holdSmoke(ctx, owner, item, dt),
+    tick: (_ctx, _owner, item) => tickSmoke(item),
+  }),
+  // Grapple (v23): front mount, Front fire. A press throws the bolt (harpoon a car in the cone, else anchor on an obstacle, else a
+  // miss); holding keeps the cable reeling / swinging, releasing lets go. It takes its charge itself and stays mounted until the
+  // throw is over (weapons/grappleItem.ts).
+  grapple: def("grapple", "Grapple", "#7fe0a8", {
+    weight: (pos, total) => rollWeight("grapple", pos, total),
+    onPress: (ctx, owner, item) => pressGrapple(ctx, owner, item),
+    onHold: (_ctx, owner) => holdGrapple(owner),
+    onRelease: (ctx, owner) => releaseGrapple(ctx, owner),
+    tick: (ctx, owner, item, dt) => tickGrapple(ctx, owner, item, dt),
+  }),
   // Gatling cannon: hold Primary; the trigger, aim and rounds all run in `tick` (weapons/gatling.ts), the press and the
   // hold only say "the button is down this tick". It uses no charge on the press: charges are rounds.
   gatling: def("gatling", "Gatling", "#ff9a3a", {
@@ -166,9 +192,9 @@ export const ITEMS: Record<ItemId, ItemDef> = {
 };
 
 /**
- * The item the box gives `car`, or null when nothing can be given (every item capped). Rolls over the whole roster, so a
- * full loadout still takes a box: an empty mount or a top-up has full weight, a different item in that mount
- * TUNING.weapons.replaceWeight, the same item at its cap 0. The last two items the car rolled (`car.recentRolls`) are
+ * The item the box gives `car`, or null when nothing can be given (every item capped). Empty mounts come first: while
+ * any mount is empty the roll is over the items for the empty mounts only. A full loadout still takes a box: a top-up has
+ * full weight, a different item in that mount TUNING.weapons.replaceWeight, the same item at its cap 0 (pickupFactor). The last two items the car rolled (`car.recentRolls`) are
  * penalised (TUNING.weapons.repeatPenalty). Consumes one rng draw when it rolls.
  */
 export function rollItem(ctx: GameContext, car: Car): ItemId | null {
@@ -220,7 +246,7 @@ export function pickUpItem(car: Car, id: ItemId): boolean {
 }
 
 /** Items whose press only changes the car itself (fuel, shield timers, the gun trigger): a predicted press runs it for real. */
-const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling", "ramplate", "rearguard"]);
+const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling", "ramplate", "rearguard", "smoke"]);
 
 /**
  * A press while the session predicts (GameContext.predicting: a client re-running its own car's tick): the car-local part
@@ -229,7 +255,9 @@ const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling"
  */
 function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDef, aim: Aim): boolean {
   if (CAR_LOCAL_PRESS.has(d.id)) return d.onPress(ctx, car, item, aim);
+  if (d.id === "grapple") return predictedPressGrapple(ctx, car, item);
   if (d.id === "darts") item.cooldown = TUNING.weapons.darts.cooldown;
+  else if (d.id === "chainshot") item.cooldown = TUNING.weapons.chainshot.cooldown;
   else if (d.id === "flares") item.cooldown = TUNING.weapons.flares.cooldown;
   ctx.notePredictedPress?.(car, d.id, aim);
   return true;
@@ -239,6 +267,7 @@ function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDe
 export interface ButtonEdges {
   primary: boolean;
   secondary: boolean;
+  front: boolean;
 }
 
 /**
@@ -250,7 +279,7 @@ export function routeItemInput(
   ctx: GameContext,
   car: Car,
   edges: ButtonEdges,
-  input: Pick<InputState, "useItem" | "useSecondary" | "lookBack">,
+  input: Pick<InputState, "useItem" | "useSecondary" | "useFront" | "lookBack">,
   dt: number,
 ): void {
   const aim: Aim = input.lookBack ? "back" : "front";
@@ -258,6 +287,7 @@ export function routeItemInput(
   const buttons: [ItemButton, boolean, boolean][] = [
     ["primary", input.useItem, edges.primary],
     ["secondary", input.useSecondary, edges.secondary],
+    ["front", input.useFront, edges.front],
   ];
   for (const [button, down, was] of buttons) {
     for (const slot of MOUNT_SLOTS) {
@@ -280,6 +310,7 @@ export function routeItemInput(
   }
   edges.primary = input.useItem;
   edges.secondary = input.useSecondary;
+  edges.front = input.useFront;
 }
 
 /** Per racing tick: cooldowns, lifetimes (an item whose ttl runs out falls off) and each item's `tick` hook. */

@@ -58,9 +58,10 @@ function parseInputEntry(v: unknown): NetInput | null {
   const drift = flag(e.drift);
   const useItem = flag(e.useItem);
   const useSecondary = flag(e.useSecondary);
+  const useFront = flag(e.useFront);
   const lookBack = flag(e.lookBack);
   const reset = flag(e.reset);
-  if (drift === null || useItem === null || useSecondary === null || lookBack === null || reset === null) return null;
+  if (drift === null || useItem === null || useSecondary === null || useFront === null || lookBack === null || reset === null) return null;
   return {
     tick: e.tick,
     steer: clamp(e.steer, -1, 1),
@@ -69,6 +70,7 @@ function parseInputEntry(v: unknown): NetInput | null {
     drift,
     useItem,
     useSecondary,
+    useFront,
     lookBack,
     reset,
   };
@@ -137,11 +139,33 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
     case "useItem":
       if (!intIn(c.car, 0, MAX_CAR)) return null;
       if (c.button === undefined) return { do: "useItem", car: c.car };
-      return c.button === "primary" || c.button === "secondary"
+      return c.button === "primary" || c.button === "secondary" || c.button === "front"
         ? { do: "useItem", car: c.car, button: c.button }
         : null;
     case "release":
       return intIn(c.car, 0, MAX_CAR) ? { do: "release", car: c.car } : null;
+    case "tether": {
+      if (!intIn(c.a, 0, MAX_CAR) || !intIn(c.b, 0, MAX_CAR)) return null;
+      const out: DebugCommand = { do: "tether", a: c.a, b: c.b };
+      for (const [k, lo, hi] of [
+        ["restM", 0, 500],
+        ["reelMps", 0, 100],
+        ["breakSlipDeg", 0, 90],
+        ["ttlS", 0, 600],
+      ] as const) {
+        if (c[k] === undefined) continue;
+        if (!numIn(c[k], lo, hi)) return null;
+        out[k] = c[k] as number;
+      }
+      return out;
+    }
+    case "untether":
+      if (c.id === undefined) return { do: "untether" };
+      return intIn(c.id, 0, 1e9) ? { do: "untether", id: c.id } : null;
+    case "smokeAt":
+      if (!numIn(c.x, -1e5, 1e5) || !numIn(c.z, -1e5, 1e5)) return null;
+      if (c.r !== undefined && !numIn(c.r, 0.5, 40)) return null;
+      return c.r === undefined ? { do: "smokeAt", x: c.x, z: c.z } : { do: "smokeAt", x: c.x, z: c.z, r: c.r as number };
     case "input": {
       if (!intIn(c.car, 0, MAX_CAR) || !isObj(c.input) || !numIn(c.seconds, 0.01, MAX_STEP_SECONDS)) return null;
       const i = c.input;
@@ -155,7 +179,7 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
         if (!numIn(i[k], lo, hi)) return null;
         out[k] = i[k] as number;
       }
-      for (const k of ["drift", "useItem", "useSecondary", "lookBack", "reset"] as const) {
+      for (const k of ["drift", "useItem", "useSecondary", "useFront", "lookBack", "reset"] as const) {
         if (i[k] === undefined) continue;
         if (typeof i[k] !== "boolean") return null;
         out[k] = i[k] as boolean;

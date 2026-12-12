@@ -181,6 +181,8 @@ export function carsSeeEachOther(ctx: GameContext, a: Car, b: Car): boolean {
   a.mountWorld("roof", tmpFrom);
   tmpTo.copyFrom(b.position);
   tmpTo.y += 0.4;
+  // smoke between the two (or the target inside a cloud) hides it from the turret and from the bots' own query
+  if (ctx.concealment.hides(tmpFrom.x, tmpFrom.y, tmpFrom.z, tmpTo.x, tmpTo.y, tmpTo.z)) return false;
   return worldBlock(ctx, tmpFrom, tmpTo, tmpPoint) < 0;
 }
 

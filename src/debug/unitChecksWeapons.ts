@@ -476,19 +476,41 @@ function rollChecks(r: UnitRecorder): void {
   const ctx = { ...fakeCtx([full]), rng: () => (draws++, 0.5) } as GameContext;
   rollItem(ctx, full);
   r.eq("roll: one rng draw per roll", draws, 1);
+  // empty mounts come first: a car with only darts (below the cap) rolls front / rear items only
+  const roofOnly = fakeCar(emptyLoadout());
+  addItem(roofOnly.loadout, "darts");
+  roofOnly.loadout.roof!.charges = 1;
+  const seenEmpty = new Set<string>();
+  for (let i = 0; i < 60; i++)
+    seenEmpty.add(
+      rollItem(
+        ctxAt([roofOnly], 1, () => (i + 0.5) / 60),
+        roofOnly,
+      ) ?? "null",
+    );
+  r.ok(
+    "roll: with an empty mount only items for the empty mounts roll (no top-up, no replacement)",
+    [...seenEmpty].every((id) => id !== "null" && ITEMS[id as keyof typeof ITEMS].slot !== "roof"),
+    [...seenEmpty].sort().join(","),
+  );
+  // every mount filled, none at its cap: the whole roster can roll (top-ups and replacements)
   const roofFull = fakeCar(emptyLoadout());
   addItem(roofFull.loadout, "darts");
   roofFull.loadout.roof!.charges = 1; // below the cap of 3: more darts can still be picked up
+  addItem(roofFull.loadout, "grapple");
+  roofFull.loadout.front!.charges = 1; // below the cap of 2
+  addItem(roofFull.loadout, "smoke");
+  roofFull.loadout.rear!.charges = 10; // fuel below the cap
   const seen = new Set<string>();
-  for (let i = 0; i < 20; i++)
+  for (let i = 0; i < 60; i++)
     seen.add(
       rollItem(
-        ctxAt([roofFull], 1, () => (i + 0.5) / 20),
+        ctxAt([roofFull], 1, () => (i + 0.5) / 60),
         roofFull,
       ) ?? "null",
     );
   r.eq(
-    "roll: darts below the cap: the whole roster can roll (top-up, empty mounts, replacements)",
+    "roll: every mount filled, none capped: the whole roster can roll (top-ups, replacements)",
     [...seen].sort(),
     [...ITEM_IDS].sort(),
   );
@@ -509,6 +531,9 @@ function rollChecks(r: UnitRecorder): void {
       ["rear", "secondary", 1, 1], // barrier
       ["rear", "secondary", 1, 1], // mine
       ["rear", "secondary", 30, 45], // boost: fuel in 0.1 s
+      ["rear", "secondary", 30, 45], // smoke (v23): fuel in 0.1 s, 2 bursts or 3 s of trail
+      ["roof", "primary", 2, 2], // chain shot (v23)
+      ["front", "front", 2, 2], // grapple (v23): the Front fire button, 2 throws
     ],
   );
   r.eq(
@@ -637,23 +662,29 @@ function rollChecks(r: UnitRecorder): void {
     "roll: items for an empty mount keep their relative weights",
     Math.abs(withMissile.get("oil")! / withMissile.get("mine")! / (plain.get("oil")! / plain.get("mine")!) - 1) < 0.06,
   );
-  const darts = (withMissile.get("darts") ?? 0) / (withMissile.get("oil") ?? 1);
-  const dartsPlain = (plain.get("darts") ?? 0) / (plain.get("oil") ?? 1);
-  r.ok(
-    "roll: a different roof item is weighted by replaceWeight against an empty mount's",
-    Math.abs(darts / dartsPlain - rw) < 0.02,
-    (darts / dartsPlain).toFixed(3),
-    rw.toFixed(2),
-  );
   r.eq(
-    "pickupFactor: empty 1, top-up 1, different item replaceWeight, same at cap 0",
+    "roll: while a mount is empty no item for a filled mount rolls (empty mounts first)",
+    (withMissile.get("darts") ?? 0) + (withMissile.get("gatling") ?? 0),
+    0,
+  );
+  // every mount filled: a different item is weighted by replaceWeight against a top-up
+  const fullL = emptyLoadout();
+  addItem(fullL, "missile");
+  addItem(fullL, "grapple");
+  fullL.front!.charges = 1;
+  addItem(fullL, "smoke");
+  r.eq(
+    "pickupFactor: empty 1; with an empty mount a filled mount 0; all filled: top-up 1, different replaceWeight, same at cap 0",
     [
       pickupFactor(emptyLoadout(), "darts"),
       pickupFactor(carrying.loadout, "oil"),
       pickupFactor(carrying.loadout, "darts"),
       pickupFactor(carrying.loadout, "missile"),
+      pickupFactor(fullL, "grapple"),
+      pickupFactor(fullL, "darts"),
+      pickupFactor(fullL, "missile"),
     ],
-    [1, 1, rw, 0],
+    [1, 1, 0, 0, 1, rw, 0],
   );
 }
 
@@ -803,7 +834,7 @@ function boostChecks(r: UnitRecorder): void {
     spec: { boostFadeTime: fade },
   } as unknown as Car;
   const ctx = fakeCtx([car], []);
-  const edges = { primary: false, secondary: false };
+  const edges = { primary: false, secondary: false, front: false };
   const M = TUNING.weapons.items.boost;
   r.eq(
     "boost meta: rear, Secondary, 3 s a pickup, 4.5 s cap",
@@ -847,7 +878,7 @@ function routingChecks(r: UnitRecorder): void {
   const spawned: unknown[] = [];
   const car = fakeCar(emptyLoadout());
   const ctx = fakeCtx([car], spawned);
-  const edges = { primary: false, secondary: false };
+  const edges = { primary: false, secondary: false, front: false };
   // an item that records its aim and hold/release calls (the missile's hooks, replaced for the check)
   const log: string[] = [];
   const d = ITEMS.missile;
@@ -893,10 +924,51 @@ function routingChecks(r: UnitRecorder): void {
   } finally {
     Object.assign(d, orig);
   }
+  frontRoutingChecks(r, input);
+}
+
+/** A front item driven by the Front fire button (v23, the Grapple's slot): only that button presses / holds / releases it.
+ *  The ram plate's def is borrowed for the check (no real item uses the button yet). */
+function frontRoutingChecks(r: UnitRecorder, input: (o: Partial<InputState>) => InputState): void {
+  const car = fakeCar(emptyLoadout());
+  const ctx = fakeCtx([car], []);
+  const edges = { primary: false, secondary: false, front: false };
+  const log: string[] = [];
+  const d = ITEMS.ramplate;
+  const orig = { ...d };
+  try {
+    d.button = "front";
+    d.onPress = (_c, _o, _i, aim) => (log.push(`press:${aim}`), false);
+    d.onHold = () => void log.push("hold");
+    d.onRelease = () => void log.push("release");
+    addItem(car.loadout, "ramplate");
+    const step = (o: Partial<InputState>): void => routeItemInput(ctx, car, edges, input(o), 1 / 60);
+    step({ useItem: true });
+    step({});
+    step({ useSecondary: true });
+    step({});
+    r.eq("Primary and Secondary do not drive a front item", log, []);
+    step({ useFront: true });
+    r.eq("Front fire presses it on the rising edge", log, ["press:front"]);
+    step({ useFront: true });
+    r.eq("held: onHold", log.slice(-1), ["hold"]);
+    step({});
+    r.eq("released: onRelease", log.slice(-1), ["release"]);
+    log.length = 0;
+    step({ useFront: true, lookBack: true });
+    r.eq("Look back aims a front press backward", log, ["press:back"]);
+    step({});
+    d.button = "primary";
+    log.length = 0;
+    step({ useFront: true });
+    r.eq("an item on another button ignores Front fire", log, []);
+  } finally {
+    Object.assign(d, orig);
+  }
 }
 
 function protocolV5Checks(r: UnitRecorder): void {
-  r.eq("protocol version", PROTOCOL_VERSION, 9);
+  r.eq("protocol version", PROTOCOL_VERSION, 10);
   const l = emptyLoadout();
   r.eq("encode: empty", encodeLoadout(l), [null, 0, null, 0, null, 0]);
   addItem(l, "missile");

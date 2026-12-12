@@ -54,6 +54,10 @@ export interface HealthState {
   slideLeft?: number;
   slideTotal?: number;
   slideMin?: number;
+  /** Chain wrap (v23 Chain shot): seconds left, the steer clamp (+-, input scale) and the lateral grip multiplier it holds. Absent = none. */
+  wrapLeft?: number;
+  wrapSteer?: number;
+  wrapGrip?: number;
   /** Ramp landing grace (Damage.ts stepRampGrace): last grounded tick on a ramp, in a ramp flight, grace seconds left. */
   rampTouch?: boolean;
   rampAir?: boolean;

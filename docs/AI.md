@@ -69,6 +69,7 @@ dummy or a wreck. Every shot is a real press (`pressTicks` ticks down, then up),
 | Darts | a car on the nose line: within `dartConeDeg` of the heading and `dartRangeM`; one shot per `weapons.darts.cooldown`, the next shot needs no new reaction while the car stays on the nose |
 | Tail-gunner | the rear lock finds a car within `tailRangeM` behind (reaction time only) |
 | Hornet | `hornetLockTargets` finds >= `hornetMinTargets` cars at once, or one car after `itemPatienceS` |
+| Chain shot (v23) | `Combat.fireChain`: cars (not dummies or wrecks, in line of sight, on the bot's level) `chainMinM`..`chainMaxM` ahead whose predicted line (the chain flies at its own 70 m/s along the nose, so the car's lateral speed over the flight time counts, and a car that outruns the chain is skipped) is inside `chainPairLatM`. **Two cars side by side** (within `chainPairAlongM` along the road, the pair centred on the nose within `chainSoloLatM` + 0.8 m) are the payoff: shot at the reaction time. A lone car only within `chainSoloLatM` of the nose line and after `chainSoloWaitS` more. One shot per `weapons.chainshot.cooldown`. A chain in flight that would catch the bot (`chainThreatened`, listed in the world's missile arrays with the target = the threatened car and `mWeave` = `chainDodgeMul`) is dodged like a missile (hard / expert only, the weave `dodgeWeaveM` x `chainDodgeMul`); flares and smoke ignore it (it is unguided) |
 | Gatling (hold Primary) | `gatlingTarget` (the turret's own pick: nearest car in the 25 degree cone ahead, with line of sight through the session's `WorldView.los`, the same physics ray the weapon uses) inside `gatlingRangeM` (lerp by `aggression`: easy 55 m, expert 81 m, once firing the gun's 90 m). The target must stay in the cone for max(reaction, `gatlingStartDelayS`: easy 0.41 s, expert 0.19 s); the bot then holds Primary and keeps holding `gatlingKeepS` after the target left (easy 0.4 s, expert 0.92 s, so easy bots stop early). It lets go at `gatlingHeatStop` heat (or the lock) and starts again once heat <= 0.7. Never at dummies or wrecks. It never uses Look back. `counts.gunTicks` = ticks held |
 | Flares (rear, Secondary) | a homing projectile aimed at the bot (`WorldView.mTarget`, Seekers, Tail-gunner missiles and Hornets alike) is approaching and closer than `flareRangeM` (lerp by `aggression`: easy 30 m, expert 56 m) for the reaction time; one press per `flareCooldownS` |
 
@@ -83,6 +84,24 @@ Easy bots are late by construction (small range, 380 ms reaction): they usually 
 where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg`, `tailRangeM`, `rearSeekerRangeM`,
 `hornetMinTargets`, `flareRangeM`, `flareCooldownS`, `gatlingStartDelayS`, `gatlingKeepS`, `gatlingRangeM`, `gatlingHeatStop`) and the difficulty rows (`reactionMs`, `aggression`, `itemPatienceS`).
 `Combat.counts.byItem` (presses per item), `counts.backward` and `counts.flares` are what the `ai:` scenarios read.
+
+## Grapple (`Combat.grappleItem`, `ai/GrappleCorners.ts`, v23)
+
+The bot reads the same probe as the item and the HUD (`weapons/grappleMath.ts`), so it never throws a mode it did not intend.
+
+- **Harpoon.** A racer (never a dummy or a wreck) 20-55 m ahead while the racing line over the next 70 m is straight-ish
+  (`grappleStraightKappa`): the condition must hold for the bot's reaction delay, then it presses Front and holds it while the line reels.
+  It lets go when the cable is shorter than `grappleReleaseM`, or a corner (`grappleCornerKappa`) is within `grappleReleaseLookM`.
+- **Anchor.** `grappleCorners(track)` is a per-track list of corners with a turn of at least `grappleAnchorMinTurnDeg` and a solid post
+  near the inside of the apex (computed once, `ai/prime.ts` primes it). At a listed corner's entry (`grappleAnchorLeadM` ahead, above
+  `grappleAnchorMinSpeedMs`, and only when the probe says "anchor") a seeded draw per corner and lap decides: the use chance is
+  `(aggression - grappleAnchorUseLo) / grappleAnchorUseSpan`, so easy rarely, expert nearly always. It holds Front through the corner and
+  lets go at the corner's exit.
+- **Being harpooned.** A bot with someone else's harpoon on it waits a skill-dependent delay (`grappleFreeDelayS`, expert 0.25 s, easy 1.7 s),
+  then steers hard with the drift button for `grappleFreeS` (`Combat.breakFreeSteer`, applied by `BotDriver` over the controller's output): the
+  slip rule cuts the line.
+- Holds fire at wrecks; a dummy is a legal target for the probe but the bot does not harpoon one (the other weapons' convention).
+- Checks: `grapple:` (a bot harpoons, an expert bot anchors at a listed Pinewood corner, a harpooned bot breaks free).
 
 ## Repair kits (`Combat.repairNeed`, weapons v7 step 6)
 

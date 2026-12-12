@@ -16,6 +16,7 @@ export const ACTION_BIT: Readonly<Record<Action, number>> = {
   secondary: 64,
   lookBack: 128,
   reset: 256,
+  front: 512,
 };
 const ALL_ACTIONS = Object.keys(ACTION_BIT) as Action[];
 
@@ -32,6 +33,7 @@ export function heldMask(i: Readonly<InputState>): number {
   if (i.drift) m |= ACTION_BIT.drift;
   if (i.useItem) m |= ACTION_BIT.primary;
   if (i.useSecondary) m |= ACTION_BIT.secondary;
+  if (i.useFront) m |= ACTION_BIT.front;
   if (i.lookBack) m |= ACTION_BIT.lookBack;
   if (i.reset) m |= ACTION_BIT.reset;
   return m;
