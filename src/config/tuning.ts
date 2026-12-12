@@ -1203,6 +1203,7 @@ export const TUNING = {
       flareRangeM: [20, 60], // m: a homing projectile aimed at the bot this close is answered with flares, at aggression 0 and 1 (easy is late, expert early)
       boostClearM: 120, // m: the Boost burns while the bot's speed profile shows no braking zone this far ahead
       boostCapFrac: 0.97, // the Boost is let go at this share of the class's boost speed cap
+      boostBrakeHoldS: 0.3, // s the Boost stays off after the profile speed started to fall (inside a brake zone)
       boostRushS: 3, // s after a respawn / recovery the Boost burns whatever the road ahead
       flareCooldownS: 1, // s between two flare presses
       // --- chain shot (roof item, Primary: weapons/chainshot.ts, docs/AI.md "Chain shot")
