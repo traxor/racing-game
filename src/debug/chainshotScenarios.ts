@@ -250,7 +250,7 @@ export async function runChainshotScenarios(ctx: Ctx, filter?: string): Promise<
       d.advance(0.3);
       d.giveItemTo(0, "chainshot");
       d.pressUseItem(0);
-      d.advance(1.2);
+      d.advance(40 / C.speed + 0.4); // the hit, then well inside the pair wrap's time
       const a = session.cars[n]!;
       const b = session.cars[n + 1]!;
       r.equal("both dummies are hit", [hits(d, n), hits(d, n + 1)].join(), "1,1");
@@ -294,10 +294,10 @@ export async function runChainshotScenarios(ctx: Ctx, filter?: string): Promise<
   // The pair rope breaks by slip: one of the two cars drifts.
   await run("chainshot: a drift breaks the chain tether", async (r) => {
     await withScene(ctx, external(3), ({ d, place, session }) => {
-      place(0, 0, 0, 20);
-      place(1, 38, -1.25, 20);
-      place(2, 38, 1.25, 20);
-      for (const i of [0, 1, 2]) d.setRacerInput(i, { throttle: 0.6 });
+      place(0, 0, 0, 24);
+      place(1, 38, -1.25, 24);
+      place(2, 38, 1.25, 24);
+      for (const i of [0, 1, 2]) d.setRacerInput(i, { throttle: 0.8 });
       d.advance(0.3);
       d.giveItemTo(0, "chainshot");
       d.pressUseItem(0);
@@ -307,10 +307,10 @@ export async function runChainshotScenarios(ctx: Ctx, filter?: string): Promise<
         id = d.tethers().find((t) => t.kind === "chain" && t.state === "live")?.id ?? -1;
       }
       r.ok("the pair is tethered", id > 0);
-      d.advance(0.1);
-      d.setRacerInput(1, { throttle: 1, steer: 1, drift: true });
+      // car 1 powerslides (the pair wrap clamps its steer for the first C.pair.wrap.durationS, then the slip builds)
+      d.setRacerInput(1, { throttle: 0.8, steer: 1, drift: true });
       let cause: string | null = null;
-      for (let i = 0; i < 150 && cause === null; i++) {
+      for (let i = 0; i < Math.round(C.pair.ttlS / DT) && cause === null; i++) {
         d.advance(DT);
         cause = d.tethers().find((t) => t.id === id && t.state !== "live")?.cause ?? null;
       }
@@ -405,13 +405,14 @@ export async function runChainshotScenarios(ctx: Ctx, filter?: string): Promise<
   await run("chainshot: the end of the range drops a chain that wraps the first car over it", async (r) => {
     await withScene(ctx, external(2), ({ d, place, session }) => {
       place(0, 0, 0);
-      place(1, 150, 6); // far off to the side: not in the way
+      const flightS = C.rangeM / C.speed;
+      place(1, C.spawnAhead + C.rangeM + 40, 6); // beyond the drop and off to the side: not in the way
       d.advance(0.3);
       d.giveItemTo(0, "chainshot");
       d.pressUseItem(0);
-      d.advance(1.0);
-      r.equal("in flight at 1 s", d.snapshot().weapons, 1);
-      d.advance(0.5);
+      d.advance(flightS * 0.6);
+      r.equal("in flight before the range", d.snapshot().weapons, 1);
+      d.advance(flightS * 0.4 + 0.3);
       r.equal("after the range it lies on the road (one weapon: the lying chain)", d.snapshot().weapons, 1);
       const landed = C.spawnAhead + C.rangeM;
       place(1, landed - 15, 0, 20);
@@ -432,7 +433,7 @@ export async function runChainshotScenarios(ctx: Ctx, filter?: string): Promise<
       d.advance(0.3);
       d.giveItemTo(0, "chainshot");
       d.pressUseItem(0);
-      d.advance(1.6);
+      d.advance(C.rangeM / C.speed + 0.2);
       r.equal("an untouched lying chain is still there before its ttl", d.snapshot().weapons, 1);
       d.advance(C.lying.ttlS);
       r.equal("and gone after it", d.snapshot().weapons, 0);

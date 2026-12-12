@@ -463,7 +463,16 @@ function tutorialRow(ctx: SettingsCtx): HTMLElement {
     "click",
     () => void ctx.app.startTutorial().catch((e) => console.error("[settings] tutorial failed to start", e)),
   );
-  return row("Tutorial", b, "Learn to drive and fight on the Training Grounds");
+  const n = h("button", { class: "btn", type: "button", "data-fid": "tutorial-new-items" }, "New items");
+  n.addEventListener(
+    "click",
+    () => void ctx.app.startTutorial("newItems").catch((e) => console.error("[settings] tutorial failed to start", e)),
+  );
+  return row(
+    "Tutorial",
+    h("div", { class: "row-actions" }, b, n),
+    "Learn to drive and fight on the Training Grounds; New items: only Grapple, Chain shot and Smoke",
+  );
 }
 
 function touchModeRow(ctx: SettingsCtx): HTMLElement {

@@ -664,10 +664,10 @@ export const TUNING = {
     // trailFuelPerS, a puff every puffEveryS). The query numbers are shared by the weapons, the bots and the veil.
     smoke: {
       capacity: 64, // volumes in the pool (the oldest is recycled when it is full)
-      burstRadiusM: 8,
+      burstRadiusM: 12, // a burst spans the whole road width
       burstTtlS: 6,
       burstFuel: 15, // 0.1 s units: 2 bursts per pickup
-      puffRadiusM: 3.6,
+      puffRadiusM: 5,
       puffTtlS: 4,
       puffEveryS: 0.25,
       holdDelayS: 0.2, // s the button must stay down before the trail starts (a tap stays a burst)
@@ -679,13 +679,13 @@ export const TUNING = {
       startFrac: 0.45, // radius at the drop, of the full radius
       growS: 0.8, // s to the full radius
       thinFrom: 0.55, // share of the life at which the density starts to thin
-      opticalLenM: 6, // m of full-density smoke that block 63% of the view (1 - 1/e)
+      opticalLenM: 3.5, // m of full-density smoke that block 63% of the view (1 - 1/e)
       hiddenDensity: 0.35, // a point in at least this density is hidden (car in the cloud: no lock, no minimap dot)
       lockOcclusion: 0.65, // a way through at least this much smoke cannot be locked
       loseLockS: 0.2, // s a homing missile's target must stay hidden before the lock is lost
       // the screen veil (browser only, effects/SmokeVeil.ts): grey, by the camera's own density and the density ahead
       veilReachM: 18, // m the camera looks ahead / behind for smoke along its view
-      veilMax: 0.88, // the most the veil covers (the picture never goes fully blank)
+      veilMax: 0.95, // the most the veil covers (the picture never goes fully blank)
       veilRiseS: 0.12, // s time constants of the veil going up / down
       veilFallS: 0.5,
       veilColor: [0.62, 0.64, 0.67], // linear-ish grey
@@ -737,8 +737,8 @@ export const TUNING = {
     // are both lightly wrapped and TETHERED together (race/Tethers.ts kind "chain"). Scenery or the end of the range drops the
     // chain on the road, where it wraps the first car that drives over it. Wrap state is CarHealth.wrap* (in CarState.hp).
     chainshot: {
-      speed: 70, // m/s
-      rangeM: 80, // m of flight before it drops
+      speed: 85, // m/s
+      rangeM: 150, // m of flight before it drops
       spanM: 3.5, // m between the two weights
       heightWindowM: 1.15, // m: a car whose centre is this far above / below the chain's height is missed (bridges)
       gravity: 1.6, // m/s^2: a little drop over the flight

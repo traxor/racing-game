@@ -227,13 +227,13 @@ Differences from the proposal above (numbers are the ones in `TUNING.weapons`, n
     through the live cable is clotheslined (8 HP credited to the owner, the cable breaks, cause "clothesline").
   - Probe 5-tick cadence, cooldown 0.35 s. Bots swing at listed corners (`ai/GrappleCorners.ts`, built from the racing line and the
     obstacles, primed at load) and break a harpoon on themselves by drifting after a skill delay.
-- **Chain shot (roof, Primary, 2 charges, `weapons/chainshot.ts` + `ChainWeights.ts`).** As proposed (70 m/s, span 3.5 m, 80 m): one car
+- **Chain shot (roof, Primary, 2 charges, `weapons/chainshot.ts` + `ChainWeights.ts`).** As proposed (70 m/s, span 3.5 m, 80 m; 0.26 playtest: 85 m/s, 150 m): one car
   = wrap 1.5 s (steer +-0.15, grip x0.6, 10 HP, 30 HP of rear wheel part damage, a drifting car spins out); two cars = 0.8 s light wraps
   and a `"chain"` tether (rest 4-6 m, 14 kN/m, slipN 11 kN, 3 s, breaks at 35 degrees of slip). **Chain lying hazard (not in the plan as
   a hazard):** a chain that hit scenery or ended its range lies on the road for 4 s (at most 8) and wraps the first car whose centre
   passes within 1.9 m (0.6 s, 2 HP, the owner is free for 1 s). Chain links on the wrapped car: `effects/ChainWrapFx.ts`.
 - **Smoke (rear, Secondary, `weapons/concealment.ts` + `smokeItem.ts`).** **Tap/hold fuel model:** one fuel pool like the Boost (30 =
-  3 s, max 45, 0.1 s units): a press drops a burst at once (radius 8 m, 6 s, 15 fuel: 2 per pickup); holding on 0.2 s more starts a trail
+  3 s, max 45, 0.1 s units): a press drops a burst at once (radius 8 m, 0.26 playtest: 12 m, the whole road width, denser; 6 s, 15 fuel: 2 per pickup); holding on 0.2 s more starts a trail
   of 3.6 m puffs every 0.25 s (4 s each) burning 10 fuel/s; release keeps the rest. Volumes grow from 45% over 0.8 s, hold density to 55%
   of their life, then thin; pool of 64. Query numbers shared by locks, bots and the view: `hiddenDensity` 0.35, `lockOcclusion` 0.65, a
   homing missile loses its lock after 0.2 s hidden. Bots read a car through smoke late (extra delay up to 0.9 s, 2.5 m noise) and not at

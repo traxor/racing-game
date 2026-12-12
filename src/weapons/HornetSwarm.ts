@@ -47,6 +47,18 @@ export class HornetSwarm implements Weapon {
     return new HornetSwarm(ctx, owner, aim, roundRobin(locked, TUNING.weapons.hornet.count));
   }
 
+  /**
+   * Rocket `i`'s target: its live lock (liveHornetTarget). A swarm that left with a lock and whose locked cars are all
+   * wrecked mid-ripple locks afresh (the first car in the cone now) instead of sending the rest straight; a swarm fired
+   * with no lock stays unguided.
+   */
+  private targetFor(i: number): Car | null {
+    const t = liveHornetTarget(this.targets, i);
+    if (t || !this.targets.some((x) => x !== null)) return t;
+    const cone = this.aim === "front" ? "front" : "rear";
+    return hornetLockTargets(this.owner, this.ctx.cars, cone, this.ctx.concealment).find((c) => !c.wrecked) ?? null;
+  }
+
   /** Rockets still to come (tests). */
   get remaining(): number {
     return this.targets.length - this.launched;
@@ -63,9 +75,7 @@ export class HornetSwarm implements Weapon {
       }
       const i = this.launched++;
       const variant = hornetVariant(fanOffset(i, this.targets.length, H.fanDeg));
-      this.ctx.spawnWeapon(
-        new HomingMissile(this.ctx, this.owner, liveHornetTarget(this.targets, i), this.aim, variant),
-      );
+      this.ctx.spawnWeapon(new HomingMissile(this.ctx, this.owner, this.targetFor(i), this.aim, variant));
     }
     if (this.launched >= this.targets.length) this.done = true;
   }

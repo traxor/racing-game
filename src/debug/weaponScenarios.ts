@@ -96,6 +96,7 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:tailgunnerHitsChaser",
   "weapons:hornetSplits",
   "weapons:hornetNoLock",
+  "weapons:hornetRelock",
   "weapons:flareBreaksLock",
   "weapons:gatlingHitsAhead",
   "weapons:gatlingBlockedByScenery",
@@ -339,6 +340,26 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       r.ok("the ripple has started", first >= 1, String(first), ">= 1");
       d.advance(TUNING.weapons.hornet.lifetime + 1);
       r.equal("nothing was hit", hits(d, 1), 0);
+      r.equal("weapons cleaned up", d.snapshot().weapons, 0);
+    });
+  });
+
+  // A swarm whose only locked car is wrecked mid-ripple locks the next car in the cone for the rest of its rockets
+  // (a swarm fired with no lock stays unguided: hornetNoLock).
+  await run("weapons:hornetRelock", async (r) => {
+    await withScene(ctx, 3, ({ d, place, session }) => {
+      place(0, 0, 0);
+      place(1, 40, 0);
+      place(2, 40, 40); // outside the cone at the launch
+      d.advance(0.5);
+      d.giveItemTo(0, "hornet");
+      press(d, 0);
+      d.setCarHealth(1, 0); // the locked car is wrecked after the first rocket
+      d.advance(DT);
+      r.ok("the locked car is wrecked", session.racers[1]!.wrecked);
+      place(2, 45, 15); // and another car is in the cone now, well off the straight line (a straight rocket misses it)
+      d.advance(TUNING.weapons.hornet.lifetime + 1);
+      r.ok("the later rockets found the new car", hits(d, 2) >= 1, String(hits(d, 2)), ">= 1");
       r.equal("weapons cleaned up", d.snapshot().weapons, 0);
     });
   });
@@ -1355,7 +1376,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       if (!e) return;
       r.equal("credited to the shooter", e.source, 0);
       r.equal("item is the Seeker", e.item, "missile");
-      r.range("splash HP below the direct hit's share", e.lost, 0.5, TUNING.damage.missileDamage * TUNING.missile.splashHp);
+      r.range(
+        "splash HP below the direct hit's share",
+        e.lost,
+        0.5,
+        TUNING.damage.missileDamage * TUNING.missile.splashHp,
+      );
       r.range("the neighbour's health dropped by it", MAXHP - hp(d, 2), e.lost - 1e-6, e.lost + 1e-6);
       const st = session.damage.stats(0);
       r.ok("ledger credits the splash", st.dealt >= lostOf(evs.filter((x) => x.target === 1)) + e.lost - 1e-6);

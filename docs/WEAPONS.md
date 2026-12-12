@@ -31,7 +31,7 @@ Working names; numbers are first drafts for `TUNING.weapons`, tuned by the `weap
 |---|---|---|---|---|
 | **Seeker** (existing missile) | Homing, lock cone ahead. Hold **Look back** while firing to launch it backward at the nearest car behind. | 1 | 45 + knock-up, roll (v22) | Flare, rear shield, late dodge |
 | **Dart rockets** | Unguided, fast (140 m/s), fly straight along the nose; small blast. Skill shot. | 3 | 22 each, small knock (v22) | Dodge, front shield |
-| **Hornet swarm** | 6 micro-missiles in a fan, weak homing (turn rate ~1.4 rad/s), spread over up to 3 locked targets. Fired as one ripple over 0.5 s. | 1 (6 rockets) | 10 each, no knock-up, part damage (v22) | Flare breaks all, shields absorb |
+| **Hornet swarm** | 6 micro-missiles in a fan, weak homing (turn rate ~1.4 rad/s), spread over up to 3 locked targets. Fired as one ripple over 0.5 s; if every locked car is wrecked mid-ripple the rest re-lock the next car in the cone (0.26). | 1 (6 rockets) | 10 each, no knock-up, part damage (v22) | Flare breaks all, shields absorb |
 | **Tail-gunner** | Rear-firing homing missile: launches backward, locks the nearest car in a rear cone. The "defend the lead" item. | 1 | 38 + knock-up, roll (v22) | Front shield, dodge |
 | **Gatling cannon** | Roof turret, auto-aims within a 25° forward cone (Look back = rear cone). Hold Primary to shoot: 20 rounds/s, 4 s of ammo, spin-up 0.3 s, heat limit. Hitscan per round with spread. | 80 rounds | 1.4 per hit (v22), part damage by hit side, no knock | Shields, breaking line of sight (trees, rocks, crests) |
 
@@ -500,7 +500,7 @@ Flares and Smoke do nothing to it. Online it replicates `NetCar.wr` (the wrap), 
 ### Smoke (rear, Secondary, fuel 30 = 3 s, max 45)
 
 `weapons/smokeItem.ts` (fuel like the Boost), clouds in `weapons/concealment.ts`; `TUNING.weapons.smoke`. A press drops a burst at once
-(radius 8 m, 6 s, 15 fuel: two per pickup); holding on past 0.2 s lays a trail of 3.6 m puffs (4 s each, 10 fuel/s, 0.25 s apart);
+(radius 12 m: one burst covers the whole road width, dense opaque puffs; 6 s, 15 fuel: two per pickup); holding on past 0.2 s lays a trail of 5 m puffs (4 s each, 10 fuel/s, 0.25 s apart);
 release keeps the fuel. No damage. A target in enough smoke (density 0.35, or 0.65 of the way occluded) cannot be locked; a homing
 missile whose target stays hidden 0.2 s loses its lock; the Gatling's auto-aim and the Grapple probe skip it; bots read cars through
 smoke late and noisy. The view through smoke gets a grey screen veil (`effects/SmokeVeil.ts`), your own cloud included when you Look back
@@ -511,7 +511,7 @@ fresh smoke). Synergy: oil / mines dropped inside it, night maps.
 
 Roof item, Primary, 2 charges (`TUNING.weapons.chainshot`, `weapons/chainshot.ts` maths, `weapons/ChainWeights.ts` the projectile
 and the chain lying on the road). Two iron weights on a chain (`spanM` 3.5 m) spin flat across the flight and fly unguided along the
-nose at 70 m/s (backward with Look back, like Darts), 80 m of range, a little gravity drop, skimming 0.45 m over the ground. Each tick
+nose at 85 m/s (backward with Look back, like Darts), 150 m of range, a little gravity drop, skimming 0.45 m over the ground. Each tick
 the span's sweep is tested against every car's footprint (an oriented rectangle, +-1.15 m of height): flares and smoke do nothing.
 
 - **One car in the span: WRAP.** `Car.applyWrap`: 10 HP through `applyHit` (kind `bullet`, item `chainshot`, credited to the shooter;

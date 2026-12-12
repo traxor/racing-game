@@ -60,6 +60,12 @@ interface Spec {
   sphere?: [number, number];
   colors: GradientStop[];
   sizeGradient?: [number, number][];
+  /**
+   * Babylon takes a size gradient's values as the particle size in metres (minSize / maxSize are then ignored). true = the
+   * gradient values are factors of the mean of `size`. Only the
+   * Smoke item uses it; the older effects were tuned with the absolute values.
+   */
+  sizeGradientScaled?: boolean;
   velocityGradient?: [number, number][];
   angularSpeed?: [number, number];
   initialRotation?: [number, number];
@@ -449,10 +455,10 @@ export class Particles {
       {
         name: "smokeBurst",
         texture: smoke,
-        capacity: 48,
+        capacity: 140,
         emitRate: 0,
         life: [SM.burstTtlS * 0.8, SM.burstTtlS],
-        size: [4.5, 7],
+        size: [7, 10.5],
         power: [0.4, 1.4],
         additive: false,
         gravity: new Vector3(0, 0.05, 0),
@@ -461,14 +467,15 @@ export class Particles {
         box: [new Vector3(-3, 0, -3), new Vector3(3, 2, 3)],
         colors: [
           [0, [0.74, 0.75, 0.77, 0]],
-          [0.08, [0.74, 0.75, 0.77, 0.5]],
-          [0.6, [0.72, 0.73, 0.75, 0.46]],
+          [0.06, [0.74, 0.75, 0.77, 0.92]],
+          [0.65, [0.72, 0.73, 0.75, 0.85]],
           [1, [0.7, 0.71, 0.73, 0]],
         ],
         sizeGradient: [
           [0, 0.75],
           [1, 1.2],
         ],
+        sizeGradientScaled: true,
         angularSpeed: [-0.4, 0.4],
         initialRotation: [0, 6.28],
       },
@@ -755,7 +762,16 @@ export class Particles {
       if (want) this.guardMultiRender();
     }
     for (const fx of this.cars) {
-      for (const t of [fx.exhaust, ...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam, fx.smokeTrail])
+      for (const t of [
+        fx.exhaust,
+        ...fx.flames,
+        ...fx.drift,
+        ...fx.dust,
+        ...fx.fire,
+        fx.hoodSmoke,
+        fx.steam,
+        fx.smokeTrail,
+      ])
         this.rebuild(t);
     }
     // pooled systems are of the old kind: drop them all (the pools refill lazily and by the warm-up below)
@@ -1091,7 +1107,7 @@ export class Particles {
       {
         name: `${car.name}_smokeTrail`,
         texture: this.smoke,
-        capacity: 48,
+        capacity: 64,
         emitRate: 0,
         life: [SMK.puffTtlS * 0.85, SMK.puffTtlS],
         size: [SMK.puffRadiusM * 0.7, SMK.puffRadiusM * 1.1],
@@ -1100,17 +1116,18 @@ export class Particles {
         gravity: new Vector3(0, 0.08, 0),
         dir1: new Vector3(-0.6, 0.05, -0.4),
         dir2: new Vector3(0.6, 0.3, 0.2),
-        box: [new Vector3(-0.8, 0, -0.5), new Vector3(0.8, 0.8, 0.5)],
+        box: [new Vector3(-2, 0, -0.5), new Vector3(2, 0.8, 0.5)],
         colors: [
           [0, [0.74, 0.75, 0.77, 0]],
-          [0.1, [0.74, 0.75, 0.77, 0.5]],
-          [0.55, [0.72, 0.73, 0.75, 0.44]],
+          [0.1, [0.74, 0.75, 0.77, 0.85]],
+          [0.55, [0.72, 0.73, 0.75, 0.78]],
           [1, [0.7, 0.71, 0.73, 0]],
         ],
         sizeGradient: [
           [0, 0.7],
           [1, 1.25],
         ],
+        sizeGradientScaled: true,
         angularSpeed: [-0.5, 0.5],
         initialRotation: [0, 6.28],
       },
@@ -1135,7 +1152,7 @@ export class Particles {
       hoodSmoke: { ps: hoodSmoke, emitterMesh: hoodMesh, rate: 0 },
       fire,
       steam: { ps: steam, emitterMesh: hoodMesh, rate: 0 },
-      smokeTrail: { ps: smokeTrail, emitterMesh: trailMesh, rate: Math.round(1.5 / SMK.puffEveryS) },
+      smokeTrail: { ps: smokeTrail, emitterMesh: trailMesh, rate: Math.round(3 / SMK.puffEveryS) },
       boostOn: false,
       driftOn: false,
       wasInWater: false,
@@ -1310,16 +1327,14 @@ export class Particles {
     o.at.copyFrom(position);
     const s = radius / TUNING.weapons.smoke.burstRadiusM;
     const sp = o.kind.spec;
-    o.ps.minSize = sp.size[0] * s;
-    o.ps.maxSize = sp.size[1] * s;
     o.ps.minEmitPower = sp.power[0] * s;
     o.ps.maxEmitPower = sp.power[1] * s;
     if (o.box) {
-      const e = 0.4 * radius;
-      o.box.minEmitBox.set(-e, -0.3 * radius, -e);
-      o.box.maxEmitBox.set(e, 0.3 * radius, e);
+      const e = 0.6 * radius; // puffs over most of the sphere: one burst walls off the whole road width
+      o.box.minEmitBox.set(-e, -0.05 * radius, -e);
+      o.box.maxEmitBox.set(e, 0.45 * radius, e); // a tall wall: the puffs reach well over a car's roof
     }
-    this.fire(o, Math.max(10, Math.round(40 * Math.min(1, s * s + 0.3))));
+    this.fire(o, Math.max(16, Math.round(130 * Math.min(1, s * s + 0.3))));
   }
 
   /** A short dust puff where a deployable (oil, spikes, barrier, mine) lands; `tint` = the puff colour (linear rgb). */
@@ -1737,7 +1752,11 @@ export class Particles {
     }
 
     for (const [t, c] of spec.colors) ps.addColorGradient(t, new Color4(c[0], c[1], c[2], c[3]));
-    if (spec.sizeGradient) for (const [t, f] of spec.sizeGradient) ps.addSizeGradient(t, f);
+    if (spec.sizeGradient)
+      for (const [t, f] of spec.sizeGradient)
+        if (spec.sizeGradientScaled)
+          ps.addSizeGradient(t, (f * (spec.size[0] + spec.size[1])) / 2); // GPU systems take one factor
+        else ps.addSizeGradient(t, f);
     if (spec.velocityGradient) for (const [t, f] of spec.velocityGradient) ps.addVelocityGradient(t, f);
 
     ps.disposeOnStop = false;
