@@ -12,6 +12,7 @@ import { TUNING } from "../config/tuning";
 import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { hashString } from "./Terrain";
+import { snapBuildingFaces } from "./buildingSnap";
 import { landmarkBoxes } from "./landmarks";
 import type { LandmarkBox } from "./landmarks";
 
@@ -123,6 +124,8 @@ export interface CityLayout {
     kept: number;
     dropped: number;
     reasons: Record<"wet" | "road" | "overlap" | "landmark" | "open" | "fountain" | "canal", number>;
+    /** Face pairs made flush by snapBuildingFaces, and the largest move (m). */
+    snap: { pairs: number; maxMove: number };
   };
 }
 
@@ -280,6 +283,12 @@ const CANAL_MARGIN = 2;
 const BACKED = 2.5;
 const SAMPLE_STEP = 2;
 const MAX_PIECE = 12;
+/** Quayside railing (coastal maps with wallWater): wet boundary samples this close to the road edge are reachable. */
+const QUAY_RAIL_REACH = 9;
+/** ... and this far from a land polygon edge (closer, the quay coping slab covers the wall). */
+const QUAY_RAIL_COPING = 1;
+/** ... and not this close (plus the half width) to a bridge deck: behind its parapets. */
+const QUAY_RAIL_BRIDGE_MARGIN = 9;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -819,11 +828,14 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     }
     cands.sort((a, b) => a.i - b.i);
     for (const c of cands) layout.buildings.push(c.b);
+    // touching boxes whose road-facing planes step by a few cm: make them flush (no catch for a sliding car)
+    const snap = snapBuildingFaces(layout.buildings, (x, z) => q.distanceToRoad(x, z));
     layout.footprintStats = {
       total: footprints.length,
       kept: cands.length,
       dropped: footprints.length - cands.length,
       reasons: stat,
+      snap,
     };
   }
 
@@ -850,7 +862,31 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     x: number;
     z: number;
     open: boolean;
+    /** wet, reachable from the road off the bridges, and no quay coping within QUAY_RAIL_COPING (stage 10 railing) */
+    rail: boolean;
   }
+  const quayRailOn = map.terrain.land !== undefined && map.boundary.wallWater === true && waterLevel !== undefined;
+  const bridgeFrames: { x: number; z: number; r: number }[] = [];
+  if (quayRailOn)
+    for (const b of map.bridges ?? [])
+      for (let d = b.from; d <= b.to + 2; d += 4) {
+        const f = q.frameAt(Math.min(d, b.to));
+        bridgeFrames.push({ x: f.x, z: f.z, r: f.halfWidth + QUAY_RAIL_BRIDGE_MARGIN });
+      }
+  const landEdges: number[] = [];
+  if (quayRailOn)
+    for (const poly of map.terrain.land!.polygons)
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++)
+        landEdges.push(poly[j]![0], poly[j]![1], poly[i]![0], poly[i]![1]);
+  const quayRailSpot = (x: number, z: number): boolean => {
+    if (!quayRailOn || !wet(x, z) || q.distanceToRoad(x, z) > QUAY_RAIL_REACH) return false;
+    for (const b of bridgeFrames) if (Math.hypot(x - b.x, z - b.z) < b.r) return false;
+    for (let i = 0; i < landEdges.length; i += 4)
+      if (segDist(x, z, landEdges[i]!, landEdges[i + 1]!, landEdges[i + 2]!, landEdges[i + 3]!) < QUAY_RAIL_COPING)
+        return false;
+    return true;
+  };
+  const railContours: Sample[][] = [];
   const mouthMargin = inset;
   const stubsOn = city.streetStubs !== false;
   /** Grid line crossed by a piece: the street axis it blocks, if the piece spans a side street. */
@@ -881,13 +917,14 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
       while (t < len) {
         const x = a.x + ((b.x - a.x) * t) / len;
         const z = a.z + ((b.z - a.z) * t) / len;
-        samples.push({ x, z, open: !wet(x, z) && index.nearest(x, z, BACKED) >= BACKED });
+        samples.push({ x, z, open: !wet(x, z) && index.nearest(x, z, BACKED) >= BACKED, rail: quayRailSpot(x, z) });
         t += SAMPLE_STEP;
       }
       carry = t - len;
     }
     const n = samples.length;
     if (n === 0) continue;
+    if (quayRailOn) railContours.push(samples);
     let first = samples.findIndex((s) => !s.open);
     if (first < 0) first = 0;
     for (let k = 0; k < n;) {
@@ -976,6 +1013,72 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
         i0 = i1 + 1;
       }
       k = end + 1;
+    }
+  }
+  // visible quayside railing where the invisible wall meets a bare slope (the coast is further out than the forced
+  // quay strip and no coping covers it); own RNG stage, appended after every other blockade
+  if (quayRailOn) {
+    const rngQ = stage(10);
+    for (const samples of railContours) {
+      yield undefined;
+      const n = samples.length;
+      let first = samples.findIndex((s) => !s.rail);
+      if (first < 0) first = 0;
+      for (let k = 0; k < n;) {
+        if (!samples[(first + k) % n]!.rail) {
+          k++;
+          continue;
+        }
+        let end = k;
+        while (end + 1 < n && samples[(first + end + 1) % n]!.rail) end++;
+        let i0 = k;
+        while (i0 <= end) {
+          const p0 = samples[(first + i0) % n]!;
+          let i1 = i0;
+          while (i1 + 1 <= end) {
+            const pn = samples[(first + i1 + 1) % n]!;
+            if (Math.hypot(pn.x - p0.x, pn.z - p0.z) > MAX_PIECE) break;
+            let ok = true;
+            for (let m = i0 + 1; m <= i1; m++) {
+              const pm = samples[(first + m) % n]!;
+              if (segDist(pm.x, pm.z, p0.x, p0.z, pn.x, pn.z) > 0.6) {
+                ok = false;
+                break;
+              }
+            }
+            if (!ok) break;
+            i1++;
+          }
+          const p1 = samples[(first + i1) % n]!;
+          let dx = p1.x - p0.x;
+          let dz = p1.z - p0.z;
+          let len = Math.hypot(dx, dz);
+          if (len < 1e-6) {
+            const nx = samples[(first + i1 + 1) % n]!;
+            dx = nx.x - p0.x;
+            dz = nx.z - p0.z;
+            len = Math.hypot(dx, dz) || 1;
+          }
+          dx /= len;
+          dz /= len;
+          const x0 = p0.x - dx;
+          const z0 = p0.z - dz;
+          const x1 = p1.x + dx;
+          const z1 = p1.z + dz;
+          const bseed = Math.floor(rngQ() * 4294967296) >>> 0;
+          layout.blockades.push({
+            x0,
+            z0,
+            x1,
+            z1,
+            y: q.groundHeight((x0 + x1) / 2, (z0 + z1) / 2),
+            kind: "railing",
+            seed: bseed,
+          });
+          i0 = i1 + 1;
+        }
+        k = end + 1;
+      }
     }
   }
   yield 0.7;

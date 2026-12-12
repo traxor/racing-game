@@ -49,6 +49,7 @@ import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { budgetSuites } from "./budgetChecks";
 import { citySuites } from "./unitChecksCity";
+import { buildingSnapSuites } from "./unitChecksBuildingSnap";
 import { snowSuites } from "./unitChecksSnow";
 import { dynResSuites } from "./unitChecksDynRes";
 import { gpuSuites } from "./unitChecksGpu";
@@ -768,7 +769,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
     "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
     "training-grounds": { n: 184, obstacles: "3318837a", instances: "168aa922", trackObstacles: "b7067ff1" }, // v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap); the playground: no scenery within 20 m of its paved area, two more posts
-    stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "aaff18bf" }, // footprints + landmark boxes (generated from OSM)
+    stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
   };
 
 function fnv(s: string): string {
@@ -1041,6 +1042,7 @@ export function unitSuites(): UnitSuite[] {
     ...aiRecoverySuites(),
     ...mapSuites(),
     ...citySuites(),
+    ...buildingSnapSuites(),
     ...landSuites(),
     ...landmarkSuites(),
     ...barrierRunSuites(),
