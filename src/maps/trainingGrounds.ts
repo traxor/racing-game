@@ -286,8 +286,8 @@ const ITEM_ROWS: ItemRow[] = [
 /** The parked dummies (the weapon targets), at the distances the script's aim zones expect. */
 const DUMMIES: TrackPlacement[] = [
   at(SEEKER_AIM + 90, 3), // Seeker: one
-  at(DARTS_AIM + 80, -3), // Darts: two side by side
-  at(DARTS_AIM + 80, 3),
+  at(DARTS_AIM + 80, -3.5), // Darts: two side by side, one on the nose line of a car driving down the middle (fuse 1.4 m)
+  at(DARTS_AIM + 80, 1),
   at(HORNET_AIM + 70, -4), // Hornet: three spread
   at(HORNET_AIM + 90, 4),
   at(HORNET_AIM + 110, 0),

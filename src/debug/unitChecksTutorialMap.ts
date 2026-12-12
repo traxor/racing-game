@@ -10,6 +10,7 @@ import {
   isDevMap,
   menuMaps,
 } from "../maps";
+import { TUNING } from "../config/tuning";
 import { closureError, roadLength, widthProblems } from "../maps/roadDsl";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
 import type { TrackPlacement } from "../maps/types";
@@ -187,7 +188,13 @@ function placements(r: UnitRecorder): void {
       darts
         .map(lat)
         .sort((a, b) => a - b)
-        .join() === "-3,3",
+        .join() === "-3.5,1",
+  );
+  // v24: a car driving straight down the middle hits one of them with Darts (unguided, fuse `TUNING.weapons.darts.fuseRadius`)
+  r.ok(
+    "dartsAim: a dummy within the dart fuse radius of the road centre line",
+    darts.some((d) => Math.abs(d.lateral) < TUNING.weapons.darts.fuseRadius - 0.2),
+    darts.map(lat).join(),
   );
   const hornet = dummiesIn(zone("hornetAim") + 60, zone("hornetAim") + 125);
   r.ok(

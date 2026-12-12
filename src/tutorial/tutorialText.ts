@@ -19,6 +19,18 @@ export interface TextTouch {
 /** One element of a card's prompt row: a glyph (with the actions it stands for) or a joiner word ("+", "/", "or"). */
 export type PromptItem = { prompt: Prompt; actions: readonly Action[] } | { joiner: string };
 
+/** The small "to continue" line under a card's gate prompt (v24): Enter / Space / pad A / tap continue every freeze card. */
+export interface CardFooter {
+  /** Words before the glyphs ("Tap to continue" on touch carries all its words here). */
+  lead: string;
+  items: PromptItem[];
+  /** Words after the glyphs ("to continue"). */
+  tail: string;
+}
+
+/** One piece of the objective strip's button prompt: a glyph / joiner, or plain words. */
+export type StripPart = PromptItem | { text: string };
+
 export interface TutorialCard {
   title: string;
   /** At most ~140 characters: it must fit a phone card in two short lines. */
@@ -33,6 +45,9 @@ export interface TutorialCard {
   confirm: boolean;
   /** TouchControls element names to spotlight (touch only; empty on other devices). */
   touchControls: string[];
+  /** v24: the continue line under the gate prompt; null on pure confirm cards (their prompt row IS the continue prompt)
+   *  and on the drift card on a pad (Drift is its gate). */
+  footer: CardFooter | null;
   /** HUD part to spotlight (Hud.screenRect). On touch the slots are spotlit through `touchControls` instead. */
   spot: HudSpot | null;
 }
@@ -280,12 +295,10 @@ const WORDS: Record<string, WordsFn> = {
       ? "Tap ROOF. The homing missile steers itself to a car ahead."
       : "Homing missile. Point at a car and fire: it steers to the target.",
   }),
-  darts: (t) => ({
+  darts: () => ({
     title: "DARTS",
     tail: "to fire",
-    body: t.touch
-      ? "Tap ROOF to launch 3 unguided rockets. Aim with the car."
-      : "Three unguided rockets. They fly straight: aim with the car.",
+    body: "Three unguided rockets. They fly straight: aim with the car.",
   }),
   hornet: (t) => ({
     title: "HORNET",
@@ -305,8 +318,8 @@ const WORDS: Record<string, WordsFn> = {
     title: "LOOK BACK",
     tail: "to aim and fire backward",
     body: t.touch
-      ? "Hold BACK to look behind, then tap ROOF: roof weapons aim backward."
-      : "Hold look back: roof weapons now aim backward. Then fire at a car behind.",
+      ? "While you hold LOOK BACK, roof weapons aim backward. Use it on a car behind you."
+      : "While you hold look back, roof weapons aim backward. Use it on a car behind you.",
   }),
   tailgunner: (t) => ({
     title: "TAIL-GUNNER",
@@ -315,19 +328,15 @@ const WORDS: Record<string, WordsFn> = {
       ? "Tap ROOF. It always fires backward and homes in on cars behind you."
       : "It always fires backward and homes in. Fire at the cars behind you.",
   }),
-  chainShot: (t) => ({
+  chainShot: () => ({
     title: "CHAIN SHOT",
     tail: "to fire",
-    body: t.touch
-      ? "Tap ROOF. Two weights on a chain wrap a car's wheels: its steering locks and its grip drops."
-      : "Two weights on a chain. It wraps a car's wheels: the steering locks and the grip drops.",
+    body: "Two weights on a chain. It wraps a car's wheels: the steering locks and the grip drops.",
   }),
-  chainPair: (t) => ({
+  chainPair: () => ({
     title: "CHAIN PAIR",
     tail: "to fire",
-    body: t.touch
-      ? "Tap ROOF to catch two cars side by side in one shot: a short rope ties them together."
-      : "Catch two cars side by side in one shot: a short rope ties them together.",
+    body: "Catch two cars side by side in one shot: a short rope ties them together.",
   }),
   frontFire: (t) => ({
     title: "FRONT FIRE",
@@ -339,8 +348,8 @@ const WORDS: Record<string, WordsFn> = {
     title: "HARPOON",
     tail: "to fire",
     body: t.touch
-      ? "Aim at the car ahead and tap FRONT. Keep holding FRONT to reel in and be towed to it. Let go to release."
-      : "Aim at the car ahead and fire. Keep holding to reel in and be towed to it. Release to let go.",
+      ? "A harpoon hooks the car ahead. Keep FRONT held to reel in and be towed to it. Let go to release."
+      : "A harpoon hooks the car ahead. Keep the button held to reel in and be towed to it. Release to let go.",
   }),
   breakFree: (t) => ({
     title: "BREAK FREE",
@@ -350,12 +359,10 @@ const WORDS: Record<string, WordsFn> = {
         ? "The Rookie will harpoon you. Cut the line: steer into a slide with DRIFT."
         : "The Rookie will harpoon you. Cut the line: steer hard and drift to slide free.",
   }),
-  anchor: (t) => ({
+  anchor: () => ({
     title: "ANCHOR SWING",
     tail: "to hook the post",
-    body: t.touch
-      ? "Hold FRONT at the orange post: it hooks and swings you round the hairpin. Let go to fly off straight."
-      : "Hold at the orange post: it hooks and swings you round the hairpin. Let go to fly off straight.",
+    body: "At the orange post it hooks and swings you round the hairpin. Let go to fly off straight.",
   }),
   rookie: () => ({
     title: "THE ROOKIE",
@@ -398,7 +405,7 @@ const WORDS: Record<string, WordsFn> = {
   }),
   rearGuard: () => ({
     title: "REAR GUARD",
-    body: "A passive shield behind you: it absorbs 60 HP of hits from the rear for 25 s.",
+    body: "A passive shield behind you: it absorbs 60 HP of hits from the rear for 25 s. The Rookie fires a missile at you: watch the shield take it.",
   }),
   ramPlate: () => ({
     title: "RAM PLATE",
@@ -456,9 +463,11 @@ export function cardFor(step: TutorialStep, device: InputDevice, padStyle: PadSt
   // Pedals: the car accelerates by itself, so the throttle gate may never see a fresh press: the card is tapped instead
   // (TutorialControl.confirm() also satisfies press gates).
   const autoGas = t.pedals && step.id === "throttle";
-  const confirm = gate?.kind === "confirm" || autoGas;
-  const hold = gate?.kind === "press" && gate.hold === true;
-  const prompts = gate ? gateItems(gate, device, padStyle) : [];
+  // v24: an aim step's card never fires the item: it is left with Continue only (whatever its gate says)
+  const aim = step.aim === true;
+  const confirm = gate?.kind === "confirm" || autoGas || aim;
+  const hold = !aim && gate?.kind === "press" && gate.hold === true;
+  const prompts = aim ? confirmItems(device, padStyle) : gate ? gateItems(gate, device, padStyle) : [];
 
   let lead = "";
   let tail = "";
@@ -468,7 +477,7 @@ export function cardFor(step: TutorialStep, device: InputDevice, padStyle: PadSt
       lead = "Press";
       tail = "to continue";
     }
-  } else if (gate && !t.touch) {
+  } else if (gate && !t.touch && !aim) {
     // a combo's first glyph carries its own HOLD tag ("HOLD [C] + [E]"): no lead word then
     const combo = gate.kind === "press" && (gate.all?.length ?? 0) > 0;
     const pedal = step.id === "throttle" || step.id === "brake";
@@ -479,7 +488,8 @@ export function cardFor(step: TutorialStep, device: InputDevice, padStyle: PadSt
 
   let touchControls: string[] = [];
   if (t.touch) {
-    if (gate?.kind === "press" && !autoGas) {
+    if (aim) touchControls = [...(AIM_TOUCH_CONTROLS[step.id] ?? [])];
+    else if (gate?.kind === "press" && !autoGas) {
       for (const a of [...(gate.all ?? []), ...(gate.any ?? [])]) {
         const c = touchControlFor(a, touch);
         if (!touchControls.includes(c)) touchControls.push(c);
@@ -489,10 +499,141 @@ export function cardFor(step: TutorialStep, device: InputDevice, padStyle: PadSt
     else if (step.spot === "scoreboard") touchControls = ["scoreboard"];
   }
   // pedals scheme: the pedal brakes and the stick steers, so a "stick" gate on throttle still points at the stick
-  return { title: w.title, body: w.body, lead, tail, prompts, hold, confirm, touchControls, spot: step.spot ?? null };
+  const footer = confirm || step.kind !== "freeze" ? null : footerFor(step, device, padStyle);
+  return {
+    title: w.title,
+    body: w.body,
+    lead,
+    tail,
+    prompts,
+    hold,
+    confirm,
+    touchControls,
+    footer,
+    spot: step.spot ?? null,
+  };
+}
+
+/** Aim steps spotlight the item's button on touch (the card itself has no fire prompt). */
+const AIM_TOUCH_CONTROLS: Readonly<Record<string, readonly string[]>> = {
+  darts: ["roof"],
+  chainShot: ["roof"],
+  chainPair: ["roof"],
+  harpoon: ["front"],
+  anchor: ["front"],
+  lookBack: ["lookBack", "roof"],
+};
+
+/**
+ * The continue line of a press card (v24): keyboard "[SPACE] or [ENTER] to continue", pad "[A] to continue" (Cross on a
+ * PlayStation pad), touch "Tap to continue". The drift card keeps Drift as its gate: keyboard "[ENTER] to continue", no pad line.
+ */
+function footerFor(step: TutorialStep, device: InputDevice, padStyle: PadStyle): CardFooter | null {
+  if (step.gate?.kind === "press" && step.gate.only) return null; // no Continue on this card (a missile is on the player)
+  if (device === "touch") return { lead: "Tap to continue", items: [], tail: "" };
+  const drift = step.id === "drift";
+  if (device === "kbm") {
+    const items: PromptItem[] = drift
+      ? [{ prompt: keyPrompt("Enter"), actions: [] }]
+      : [
+          { prompt: actionPrompt("drift", "kbm", padStyle, false, false), actions: ["drift"] },
+          { joiner: "or" },
+          { prompt: keyPrompt("Enter"), actions: [] },
+        ];
+    return { lead: "", items, tail: "to continue" };
+  }
+  if (drift) return null;
+  return {
+    lead: "",
+    items: [{ prompt: actionPrompt("drift", "pad", padStyle, false, false), actions: ["drift"] }],
+    tail: "to continue",
+  };
 }
 
 // ------------------------------------------------------------------ objective strip
+
+const TOUCH_NAMES: Record<string, string> = {
+  roof: "ROOF",
+  rear: "REAR",
+  front: "FRONT",
+  lookBack: "LOOK BACK",
+  drift: "DRIFT",
+  pedal: "BRAKE",
+  stick: "STICK",
+  resetBtn: "RESET",
+};
+
+/** One button as a strip part: a glyph on keyboard / pad, "tap ROOF" / "hold LOOK BACK" words on touch. */
+function stripButton(action: Action, t: TextCtx, padStyle: PadStyle, touch: TextTouch, hold: boolean): StripPart[] {
+  if (t.touch) {
+    const name = TOUCH_NAMES[touchControlFor(action, touch)] ?? action.toUpperCase();
+    return [{ text: `${hold ? "hold" : "tap"} ${name}` }];
+  }
+  return [{ prompt: actionPrompt(action, t.device, padStyle, hold, false), actions: [action] }];
+}
+
+/** The aim steps' prompt in the objective strip (v24): "Aim at the car, then [E] fire". */
+function aimStrip(step: TutorialStep, t: TextCtx, padStyle: PadStyle, touch: TextTouch): StripPart[] | null {
+  const b = (a: Action, hold = false): StripPart[] => stripButton(a, t, padStyle, touch, hold);
+  const tx = (s: string): StripPart[] => [{ text: s }];
+  switch (step.id) {
+    case "darts":
+      return [...tx("Aim at the car, then"), ...b("primary"), ...(t.touch ? [] : tx("fire"))];
+    case "chainShot":
+      return [...tx("Aim at the car, then"), ...b("primary")];
+    case "chainPair":
+      return [...tx("Aim between the two cars, then"), ...b("primary")];
+    case "harpoon":
+      return [...tx("Point at the car, then"), ...b("front")];
+    case "anchor":
+      return [
+        ...tx("Near the post:"),
+        ...(t.touch ? b("front", true) : [...tx("hold"), ...b("front", true)]),
+        ...tx("and steer round it"),
+      ];
+    case "lookBack":
+      return [
+        ...(t.touch ? b("lookBack", true) : [...tx("Hold"), ...b("lookBack", true)]),
+        ...tx("to look back, then"),
+        ...b("primary"),
+      ];
+    default:
+      return null;
+  }
+}
+
+/**
+ * The button prompt the objective strip carries next to the progress text (v24). Aim steps always show theirs;
+ * other item steps show "Press [E] to fire" only while `reminder` is on (the player has not used the item yet).
+ */
+export function stripPrompt(
+  step: TutorialStep,
+  device: InputDevice,
+  padStyle: PadStyle,
+  touch: TextTouch,
+  reminder: boolean,
+): StripPart[] | null {
+  const t = textCtx(device, touch, padStyle);
+  if (step.aim) return aimStrip(step, t, padStyle, touch);
+  const gate = step.gate;
+  if (!reminder || !gate || gate.kind !== "press") return null;
+  const fn = WORDS[step.id];
+  const tail = (fn ? fn(t, step).tail : undefined) ?? "";
+  const hold = gate.hold === true;
+  if (t.touch) {
+    const names: string[] = [];
+    for (const a of [...(gate.all ?? []), ...(gate.any ?? [])]) {
+      const n = TOUCH_NAMES[touchControlFor(a, touch)];
+      if (n && !names.includes(n)) names.push(n);
+    }
+    if (names.length === 0) return null;
+    return [{ text: `${hold ? "Hold" : "Tap"} ${names.join(" + ")} ${tail}`.trim() }];
+  }
+  const items = gateItems(gate, device, padStyle);
+  if (items.length === 0) return null;
+  const combo = (gate.all?.length ?? 0) > 0;
+  return [...(combo || hold ? [] : [{ text: "Press" }]), ...items, ...(tail ? [{ text: tail }] : [])];
+}
 
 const fixed1 = (v: number): string => (Math.round(v * 10) / 10).toFixed(1);
 const whole = (v: number): string => String(Math.round(v));

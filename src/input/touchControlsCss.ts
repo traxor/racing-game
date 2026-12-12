@@ -40,6 +40,8 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-idle-fade .tc-btn.tc-dim { opacity: calc(var(--tc-opacity) * 0.25); }
 .tc-idle-fade .tc-stick { opacity: calc(var(--tc-opacity) * 0.25); }
 .tc-btn.tc-dim { opacity: calc(var(--tc-opacity) * 0.5); }
+.tc-btn.tc-locked { opacity: calc(var(--tc-opacity) * 0.6); }
+.tc-btn.tc-locked::after { content: ""; position: absolute; right: 10%; top: 8%; width: 26%; aspect-ratio: 3 / 4; background: no-repeat center / contain url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 32'><path d='M6 14V9a6 6 0 0 1 12 0v5' fill='none' stroke='white' stroke-width='3'/><rect x='2' y='14' width='20' height='16' rx='3' fill='white'/><rect x='10.5' y='19' width='3' height='6' fill='%2310151d'/></svg>"); pointer-events: none; }
 .tc-btn.tc-flash { animation: tc-flash 260ms ease-out; }
 @keyframes tc-flash { 0% { transform: scale(1.18); border-color: #fff; } 100% { transform: scale(1); } }
 .tc-drift { --tc-size: var(--tc-d); --tc-x: var(--tc-gap); --tc-y: var(--tc-gap); }

@@ -1,5 +1,6 @@
 // Unit suites: tutorial director, gates, objectives, zones, script validation (WP2). Pure logic: no scene.
-import { ACTION_BIT, gateConfirm, gateStep, heldMask, newGateState } from "../tutorial/gates";
+import { ACTION_BIT, gateConfirm, gateMask, gateStep, heldMask, newGateState } from "../tutorial/gates";
+import type { GateResult } from "../tutorial/gates";
 import {
   failureOutcome,
   newObjState,
@@ -11,13 +12,13 @@ import {
 } from "../tutorial/objectives";
 import type { ObjSample } from "../tutorial/objectives";
 import { Trail, RookieDriver } from "../tutorial/rookieDriver";
-import { TUTORIAL_STEPS, TUTORIAL_TUNING, TUTORIAL_ZONE_IDS } from "../tutorial/script";
+import { TUTORIAL_STEPS, TUTORIAL_TUNING, TUTORIAL_ZONE_IDS, buttonOfItem } from "../tutorial/script";
 import type { GateSpec, ObjectiveRule, TutorialStep } from "../tutorial/script";
 import { checkScript } from "../tutorial/scriptCheck";
 import { TutorialDirector, newPlayerSample } from "../tutorial/TutorialDirector";
 import type { PlayerSample, TutorialHost } from "../tutorial/TutorialDirector";
 import { checkZones, lapDistance, zoneReached } from "../tutorial/zones";
-import { NEUTRAL_INPUT } from "../types";
+import { ITEM_IDS, NEUTRAL_INPUT } from "../types";
 import type { InputState, ItemId } from "../types";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -343,22 +344,32 @@ interface Fake {
   p: PlayerSample;
   log: string[];
   mounted: Set<ItemId>;
+  /** Charges of the mounted items (giveItem fills an item to FULL_CHARGES; a test lowers it to "use" the item). */
+  charges: Map<ItemId, number>;
   dir: TutorialDirector;
 }
+
+const FULL_CHARGES = 3;
 
 function fakeWorld(steps?: readonly TutorialStep[]): Fake {
   const p = newPlayerSample();
   const log: string[] = [];
   const mounted = new Set<ItemId>();
+  const charges = new Map<ItemId, number>();
   const host: TutorialHost = {
     trackLength: 3000,
     racerCount: 2,
     sample: (o) => Object.assign(o, p, { rookie: p.rookie }),
-    hasItem: (id) => mounted.has(id),
     giveItem: (id) => {
       mounted.add(id);
+      charges.set(id, FULL_CHARGES);
       log.push(`give:${id}`);
     },
+    itemCharges: (id) => charges.get(id) ?? 0,
+    resetTargets: () => log.push("targets"),
+    restorePlayer: (h) => log.push(`restore:${h}`),
+    capPlayerSpeed: (k) => log.push(`cap:${k}`),
+    strikeShield: () => log.push("strike"),
     teleportPlayer: (d, kmh) => {
       p.s = d;
       log.push(`tp:${Math.round(d)}@${kmh}`);
@@ -368,14 +379,18 @@ function fakeWorld(steps?: readonly TutorialStep[]): Fake {
       out.x = 0;
       out.z = d;
     },
-    rookieTeleport: (d) => log.push(`rookieTp:${Math.round(d)}`),
+    rookieTeleport: (d) => {
+      p.rookie.x = p.x;
+      p.rookie.z = p.z - TUTORIAL_TUNING.rookieGapM; // the Rookie stands the follow gap behind the player
+      log.push(`rookieTp:${Math.round(d)}`);
+    },
     rookieRestore: () => log.push("rookieRestore"),
     rookiePark: () => log.push("rookiePark"),
     rookieFire: (id) => log.push(`rookieFire:${id}`),
   };
   const zones = new Map(TUTORIAL_ZONE_IDS.map((id, i) => [id, 100 + i * 50] as const));
   const dir = new TutorialDirector(host, zones, steps);
-  return { host, p, log, mounted, dir };
+  return { host, p, log, mounted, charges, dir };
 }
 
 const zoneD = (id: string): number => 100 + TUTORIAL_ZONE_IDS.indexOf(id as (typeof TUTORIAL_ZONE_IDS)[number]) * 50;
@@ -576,18 +591,25 @@ function director(r: UnitRecorder): void {
     [q.dir.view.completed.includes("fire"), q.log.includes("rookiePark")],
     [true, true],
   );
-  // timeout passes anyway
+  // v24: the timeout runs from the item's use; a timeout is a failed attempt, a rule without attempts left passes anyway
   const to = fakeWorld(rk.slice(1));
   to.p.s = 500;
   to.p.missileWarning = true;
   run(to, DT * 2);
   run(to, 0.6, inp());
   run(to, DT * 2, inp({ useSecondary: true }));
+  run(to, 12);
+  r.eq(
+    "director: no use of the item, no timeout (however long it takes)",
+    [to.dir.view.step?.id, to.dir.view.phase, to.dir.view.reminder],
+    ["fire", "active", true],
+  );
+  to.charges.set("flares", FULL_CHARGES - 1); // used
   run(to, 6.5);
   r.eq(
-    "director: an objective that times out passes anyway, not completed",
-    [to.dir.view.completed.includes("fire"), to.dir.view.step?.id === "fire"],
-    [false, false],
+    "director: a timeout after the use is a failed attempt: a rule with one attempt passes anyway, not completed",
+    [to.dir.view.completed.includes("fire"), to.dir.view.step?.id === "fire", to.dir.view.notice?.kind],
+    [false, false, "passAnyway"],
   );
 }
 
@@ -633,6 +655,757 @@ function rookieDriver(r: UnitRecorder): void {
   r.ok("rookie driver: reports the trail gap", d.gapM > 80, String(d.gapM));
 }
 
+// ------------------------------------------------------------------ v24 (docs/PLAN-v24-tutorial-foolproof.md)
+
+/** First result of a feed that passed (null: none): its `via`. */
+function viaOf(
+  g: ReturnType<typeof newGateState>,
+  gate: GateSpec,
+  input: InputState,
+  seconds: number,
+): GateResult["via"] {
+  const n = Math.round(seconds / DT);
+  const out: GateResult = { accepting: false, passed: false, via: null };
+  for (let i = 0; i < n; i++) {
+    gateStep(g, gate, heldMask(input), DT, MIN, out);
+    if (out.passed) return out.via;
+  }
+  return null;
+}
+
+function v24Gates(r: UnitRecorder): void {
+  const prim: GateSpec = { kind: "press", any: ["primary"] };
+  const driftGate: GateSpec = { kind: "press", all: ["drift"], any: ["steerLeft", "steerRight"] };
+  const confirm: GateSpec = { kind: "confirm" };
+  let g = newGateState(0);
+  viaOf(g, prim, inp(), 0.6);
+  r.eq(
+    "v24 gate: a fresh Drift press passes a press gate (continue)",
+    viaOf(g, prim, inp({ drift: true }), 0.1),
+    "continue",
+  );
+  g = newGateState(0);
+  viaOf(g, prim, inp(), 0.6);
+  r.eq("v24 gate: the gate's own button passes as press", viaOf(g, prim, inp({ useItem: true }), 0.1), "press");
+  g = newGateState(heldMask(inp({ drift: true })));
+  r.eq("v24 gate: Drift held from before the freeze does not continue", viaOf(g, prim, inp({ drift: true }), 1), null);
+  g = newGateState(0);
+  viaOf(g, prim, inp(), 0.2);
+  r.eq("v24 gate: Drift before minCardS does not continue", viaOf(g, prim, inp({ drift: true }), 0.2), null);
+  g = newGateState(0);
+  viaOf(g, driftGate, inp(), 0.6);
+  r.eq(
+    "v24 gate: the drift step's own gate is not passed by Drift alone",
+    viaOf(g, driftGate, inp({ drift: true }), 0.5),
+    null,
+  );
+  g = newGateState(0);
+  viaOf(g, driftGate, inp(), 0.6);
+  r.eq(
+    "v24 gate: ...it passes as press with a direction",
+    viaOf(g, driftGate, inp({ drift: true, steer: 1 }), 0.1),
+    "press",
+  );
+  g = newGateState(0);
+  viaOf(g, driftGate, inp(), 0.6);
+  gateConfirm(g, MIN);
+  r.eq("v24 gate: confirm() passes the drift step too (continue)", viaOf(g, driftGate, inp(), DT), "continue");
+  g = newGateState(0);
+  viaOf(g, confirm, inp(), 0.6);
+  r.eq(
+    "v24 gate: a confirm gate passes by Drift as continue",
+    viaOf(g, confirm, inp({ drift: true }), 0.1),
+    "continue",
+  );
+  g = newGateState(0);
+  viaOf(g, confirm, inp(), 0.6);
+  r.eq(
+    "v24 gate: a confirm gate ignores the item buttons",
+    viaOf(g, confirm, inp({ useItem: true, useFront: true }), 0.5),
+    null,
+  );
+  const only: GateSpec = { kind: "press", any: ["secondary"], only: true };
+  g = newGateState(0);
+  viaOf(g, only, inp(), 0.6);
+  gateConfirm(g, MIN);
+  r.eq("v24 gate: an only gate ignores confirm()", viaOf(g, only, inp(), DT), null);
+  g = newGateState(0);
+  viaOf(g, only, inp(), 0.6);
+  r.eq("v24 gate: ...and a fresh Drift press", viaOf(g, only, inp({ drift: true }), 0.1), null);
+  g = newGateState(0);
+  viaOf(g, only, inp(), 0.6);
+  r.eq("v24 gate: ...but passes on its own button as press", viaOf(g, only, inp({ useSecondary: true }), 0.1), "press");
+  r.ok(
+    "v24 gate: every gate's mask carries Drift (pressed feedback)",
+    [prim, driftGate, confirm].every((gt) => (gateMask(gt) & ACTION_BIT.drift) !== 0),
+  );
+  r.eq("v24 gate: a press gate's mask keeps its own buttons", gateMask(prim), ACTION_BIT.primary | ACTION_BIT.drift);
+}
+
+function v24Objectives(r: UnitRecorder): void {
+  const rl = rule({ type: "rookieHit", item: "oil" }, { timeoutS: 7, maxAttempts: 3 });
+  let s = newObjState();
+  s.useGated = true;
+  let res = "pending";
+  for (let i = 0; i < 20 * 60; i++) res = tickObjective(rl, s, SAMPLE, DT, false);
+  r.eq("v24 objective: a use-gated timeout never fires before the use", res, "pending");
+  s.usedS = 0;
+  for (let i = 0; i < 6 * 60; i++) res = tickObjective(rl, s, SAMPLE, DT, false);
+  r.eq("v24 objective: ...6 s after the use still pends", res, "pending");
+  for (let i = 0; i < 1.1 * 60; i++) res = tickObjective(rl, s, SAMPLE, DT, false);
+  r.eq("v24 objective: ...7 s after the use is a timeout", res, "timeout");
+  s = newObjState(); // not gated: from the start, as before
+  for (let i = 0; i < 7.1 * 60; i++) res = tickObjective(rl, s, SAMPLE, DT, false);
+  r.eq("v24 objective: an ungated timeout counts from the start", res, "timeout");
+  r.eq("v24 retry: maxAttempts without a retry: attempts left", failureOutcome(rl, 2), "retry");
+  r.eq("v24 retry: ...the last one passes anyway", failureOutcome(rl, 3), "passAnyway");
+}
+
+function v24Script(r: UnitRecorder): void {
+  const bad: TutorialStep[] = [
+    {
+      id: "nr",
+      chapter: 3,
+      kind: "freeze",
+      at: "seekerAim",
+      gate: { kind: "confirm" },
+      objective: { spec: { type: "speedAtLeast", kmh: 1 }, by: "seekerOut" },
+    },
+    { id: "ai1", chapter: 3, kind: "freeze", at: "seekerOut", gate: { kind: "confirm" }, aim: true },
+    {
+      id: "ai2",
+      chapter: 3,
+      kind: "freeze",
+      at: "dartsAim",
+      gate: { kind: "press", any: ["primary"] },
+      give: "darts",
+      aim: true,
+    },
+    { id: "on", chapter: 3, kind: "freeze", at: "dartsOut", gate: { kind: "press", any: ["secondary"], only: true } },
+    { id: "rr", chapter: 3, kind: "freeze", at: "dartsOut", gate: { kind: "confirm" }, rookieRefire: 1, strike: true },
+  ];
+  const problems = checkScript(bad);
+  const has = (txt: string): boolean => problems.some((p) => p.includes(txt));
+  r.ok("v24 script: a by zone without a retry is reported", has("nr: an objective with a by zone needs a retry"));
+  r.ok("v24 script: an only gate without freezeOn is reported", has("on: an only gate needs freezeOn"));
+  r.eq(
+    "v24 script: Flares and Smoke have the only gate",
+    TUTORIAL_STEPS.filter((st) => st.gate?.kind === "press" && st.gate.only).map((st) => st.id),
+    ["flares", "smoke"],
+  );
+  r.ok("v24 script: aim without give is reported", has("ai1: aim without give"));
+  r.ok("v24 script: an aim step with a press gate is reported", has("ai2: an aim step needs a confirm gate"));
+  r.ok("v24 script: rookieRefire without rookieFire is reported", has("rr: rookieRefire without rookieFire"));
+  r.ok("v24 script: strike without rookieFire is reported", has("rr: strike without rookieFire"));
+  const step = (id: string): TutorialStep => TUTORIAL_STEPS.find((st) => st.id === id)!;
+  r.eq(
+    "v24 script: the aim steps",
+    TUTORIAL_STEPS.filter((st) => st.aim).map((st) => st.id),
+    ["darts", "lookBack", "chainShot", "chainPair", "harpoon", "anchor"],
+  );
+  r.ok(
+    "v24 script: every aim step has an item and a confirm gate",
+    TUTORIAL_STEPS.filter((st) => st.aim).every((st) => st.give && st.gate?.kind === "confirm"),
+  );
+  r.eq(
+    "v24 script: every fixed objective step has a retry",
+    TUTORIAL_STEPS.filter((st) => st.objective?.by && st.at !== null && !st.objective.retry).map((st) => st.id),
+    [],
+  );
+  r.eq(
+    "v24 script: Gatling needs 6 hits, retries 3x",
+    [step("gatling").objective?.spec, step("gatling").objective?.retry?.max],
+    [{ type: "hitDummy", item: "gatling", count: 6 }, 3],
+  );
+  r.eq(
+    "v24 script: Tail-gunner / Ram plate / Boost have a retry with 3 attempts",
+    ["tailgunner", "ramPlate", "boost"].map((id) => step(id).objective?.retry?.max),
+    [3, 3, 3],
+  );
+  r.eq(
+    "v24 script: Tail-gunner starts further back (its dummies are behind)",
+    step("tailgunner").objective?.retry?.back,
+    120,
+  );
+  r.eq(
+    "v24 script: the Rookie steps allow 3 attempts",
+    ["oil", "spikes", "mine", "barrier", "flares", "smoke"].map((id) => step(id).objective?.maxAttempts),
+    [3, 3, 3, 3, 3, 3],
+  );
+  r.ok(
+    "v24 script: Rear guard: Seeker, one refire, a scripted strike, no timeout",
+    step("rearGuard").rookieFire === "missile" &&
+      step("rearGuard").rookieRefire === 1 &&
+      step("rearGuard").strike === true &&
+      step("rearGuard").objective?.timeoutS === undefined,
+  );
+  r.eq(
+    "v24 script: buttons of the items",
+    ITEM_IDS.map((id) => buttonOfItem(id)),
+    [
+      "primary", // missile
+      "primary", // darts
+      "primary", // tailgunner
+      "primary", // hornet
+      "secondary", // flares
+      "primary", // gatling
+      null, // ramplate
+      null, // rearguard
+      "secondary", // oil
+      "secondary", // spikes
+      "secondary", // barrier
+      "secondary", // mine
+      "secondary", // boost
+      "secondary", // smoke
+      "primary", // chainshot
+      "front", // grapple
+    ],
+  );
+}
+
+const PRESS = (a: "primary" | "secondary" | "front"): GateSpec => ({ kind: "press", any: [a] });
+const CONF: GateSpec = { kind: "confirm" };
+const seekerStep: TutorialStep = {
+  id: "seeker",
+  chapter: 3,
+  kind: "freeze",
+  at: "seekerAim",
+  gate: PRESS("primary"),
+  give: "missile",
+  objective: {
+    spec: { type: "hitDummy", item: "missile", count: 1 },
+    by: "seekerOut",
+    retry: { zone: "seekerAim", back: 60, speedKmh: 60, max: 3 },
+  },
+};
+const dartsStep: TutorialStep = {
+  id: "darts",
+  chapter: 3,
+  kind: "freeze",
+  at: "dartsAim",
+  gate: CONF,
+  give: "darts",
+  aim: true,
+  objective: {
+    spec: { type: "hitDummy", item: "darts", count: 1 },
+    by: "dartsOut",
+    retry: { zone: "dartsAim", back: 60, speedKmh: 60, max: 3 },
+  },
+};
+const oilStep: TutorialStep = {
+  id: "oil",
+  chapter: 5,
+  kind: "freeze",
+  at: "oilDrop",
+  gate: PRESS("secondary"),
+  give: "oil",
+  objective: { spec: { type: "rookieHit", item: "oil" }, timeoutS: 7, maxAttempts: 3 },
+};
+const count = (w: Fake, entry: string): number => w.log.filter((l) => l === entry).length;
+/** Puts the player at a step's zone: the card comes up (frozen). */
+function toCard(w: Fake, zone: string): void {
+  w.p.s = zoneD(zone) + 1;
+  run(w, DT * 2);
+}
+/** Leaves the card the way a press gate asks (a fresh press after the card is accepting). */
+function dismiss(w: Fake, input: InputState): void {
+  run(w, 0.6, inp());
+  run(w, DT * 2, input);
+}
+
+function v24Attempts(r: UnitRecorder): void {
+  // fresh item, targets and player at every attempt; a wasted use is a counted failure and a retry
+  let w = fakeWorld([seekerStep]);
+  toCard(w, "seekerAim");
+  r.eq(
+    "v24 attempt: the card is up with the item handed over once",
+    [w.dir.currentPhase, count(w, "give:missile")],
+    ["frozen", 1],
+  );
+  r.ok(
+    "v24 attempt: fresh targets and a restored player at the start",
+    count(w, "targets") === 1 && count(w, "restore:0.5") === 1,
+    w.log.join(),
+  );
+  dismiss(w, inp({ useItem: true }));
+  r.eq("v24 attempt: the press resumes", w.dir.view.phase, "active");
+  w.charges.set("missile", 0); // fired the whole item, no hit
+  run(w, 3.5);
+  r.eq("v24 attempt: spent but the 4 s grace has not passed: still on", w.dir.view.phase, "active");
+  run(w, 0.8);
+  r.eq(
+    "v24 attempt: the item spent and nothing landed: a counted failure and a retry",
+    [w.dir.view.phase, w.dir.view.failures, w.dir.view.attempt],
+    ["retrying", 1, 2],
+  );
+  run(w, TUTORIAL_TUNING.retryFadeS + DT * 2);
+  r.ok("v24 attempt: the retry teleports back", w.log.includes(`tp:${zoneD("seekerAim") - 60}@60`), w.log.join());
+  toCard(w, "seekerAim");
+  r.eq(
+    "v24 attempt: the next attempt hands over a fresh item (full charges)",
+    [count(w, "give:missile"), w.charges.get("missile"), w.dir.currentPhase],
+    [2, FULL_CHARGES, "frozen"],
+  );
+
+  // arriving at the `by` zone without using the item: a restart that does not count
+  w = fakeWorld([seekerStep]);
+  toCard(w, "seekerAim");
+  dismiss(w, inp({ drift: true })); // Continue
+  w.p.s = zoneD("seekerOut") + 1;
+  run(w, DT * 2);
+  r.eq(
+    "v24 attempt: the deadline zone without a use restarts without a failure",
+    [w.dir.view.phase, w.dir.view.failures, w.dir.view.attempt],
+    ["retrying", 0, 2],
+  );
+
+  // ...the second arrival without a use counts (a player who never presses cannot loop on a step for ever)
+  run(w, TUTORIAL_TUNING.retryFadeS + DT * 2);
+  toCard(w, "seekerAim");
+  dismiss(w, inp({ drift: true }));
+  w.p.s = zoneD("seekerOut") + 1;
+  run(w, DT * 2);
+  r.eq(
+    "v24 attempt: ...the next arrival without a use is a counted failure",
+    [w.dir.view.phase, w.dir.view.failures, w.dir.view.attempt],
+    ["retrying", 1, 3],
+  );
+
+  // driving backward more than 80 m behind the start point
+  w = fakeWorld([seekerStep]);
+  toCard(w, "seekerAim");
+  dismiss(w, inp({ drift: true }));
+  w.p.s = zoneD("seekerAim") - 60 - 70;
+  run(w, DT * 2);
+  r.eq("v24 attempt: 70 m behind the start point is still fine", w.dir.view.phase, "active");
+  w.p.s = zoneD("seekerAim") - 60 - 90;
+  run(w, DT * 2);
+  r.eq(
+    "v24 attempt: more than 80 m behind restarts without a failure",
+    [w.dir.view.phase, w.dir.view.failures, w.dir.view.attempt],
+    ["retrying", 0, 2],
+  );
+
+  // reset (R / pad Y) during a retry step: the director teleports, the session must not
+  w = fakeWorld([seekerStep]);
+  r.eq("v24 reset: before the step starts the session resets as usual", w.dir.onPlayerReset(), false);
+  toCard(w, "seekerAim");
+  dismiss(w, inp({ drift: true }));
+  r.eq("v24 reset: a retry step takes the reset itself (true)", w.dir.onPlayerReset(), true);
+  r.eq(
+    "v24 reset: ...restarts without a failure",
+    [w.dir.view.phase, w.dir.view.failures, w.dir.view.attempt, w.dir.view.notice?.kind],
+    ["retrying", 0, 2, "retry"],
+  );
+  run(w, TUTORIAL_TUNING.retryFadeS + DT * 2);
+  r.ok("v24 reset: the director teleported the player", w.log.includes(`tp:${zoneD("seekerAim") - 60}@60`));
+  r.eq("v24 reset: a reset during the fade is the session's", w.dir.onPlayerReset(), false);
+  toCard(w, "seekerAim");
+  r.eq("v24 reset: the item is fresh again", count(w, "give:missile"), 2);
+
+  // respawn after a wreck, retry step
+  w = fakeWorld([seekerStep]);
+  toCard(w, "seekerAim");
+  dismiss(w, inp({ drift: true }));
+  w.dir.onPlayerRespawn();
+  r.eq(
+    "v24 respawn: a wreck restarts the step as a counted failure",
+    [w.dir.view.phase, w.dir.view.failures, w.dir.view.attempt],
+    ["retrying", 1, 2],
+  );
+
+  // a step without a retry stretch (the Rookie steps): the session resets; the attempt restarts in place next tick
+  w = fakeWorld([oilStep]);
+  w.p.s = 500;
+  toCard(w, "oilDrop");
+  dismiss(w, inp({ useSecondary: true }));
+  r.eq("v24 reset: the oil step is running", w.dir.view.phase, "active");
+  r.eq("v24 reset: a step without a retry leaves the reset to the session (false)", w.dir.onPlayerReset(), false);
+  w.p.s = 480; // the session put the car on the last checkpoint
+  run(w, DT * 2);
+  r.eq(
+    "v24 reset: ...and restarts in place: the card again, no failure, a fresh item",
+    [w.dir.currentPhase, w.dir.view.failures, w.dir.view.attempt, count(w, "give:oil"), count(w, "restore:0.5")],
+    ["frozen", 0, 2, 2, 2],
+  );
+  r.ok("v24 reset: no teleport for it", !w.log.some((l) => l.startsWith("tp:")));
+  dismiss(w, inp({ useSecondary: true }));
+  w.dir.onPlayerRespawn();
+  run(w, DT * 2);
+  r.eq(
+    "v24 respawn: a wreck restarts the oil step too (counted)",
+    [w.dir.currentPhase, w.dir.view.failures, w.dir.view.attempt],
+    ["frozen", 1, 3],
+  );
+
+  // wrecked on every attempt: the step passes anyway after the allowed attempts
+  w = fakeWorld([oilStep]);
+  toCard(w, "oilDrop");
+  for (let a = 1; a <= 3; a++) {
+    dismiss(w, inp({ useSecondary: true }));
+    w.dir.onPlayerRespawn();
+    run(w, DT * 2);
+  }
+  r.eq(
+    "v24 respawn: wrecked on every attempt passes the step anyway (not completed)",
+    [w.dir.view.finished, w.dir.view.notice?.kind, w.dir.view.completed.includes("oil")],
+    [true, "passAnyway", false],
+  );
+
+  // timeout from the use; counted failures; pass anyway after the allowed attempts
+  w = fakeWorld([oilStep]);
+  toCard(w, "oilDrop");
+  for (let a = 1; a <= 3; a++) {
+    r.eq(`v24 attempt: oil attempt ${a} shows its card`, [w.dir.currentPhase, w.dir.view.attempt], ["frozen", a]);
+    dismiss(w, inp({ useSecondary: true }));
+    run(w, 7.5);
+    r.eq(`v24 attempt: ...no use, no timeout (${a})`, w.dir.view.phase, "active");
+    w.charges.set("oil", 0); // dropped it
+    run(w, 7.1);
+    if (a < 3)
+      r.eq(
+        `v24 attempt: ...a timeout after the use restarts the step (${a})`,
+        [w.dir.currentPhase, w.dir.view.failures, count(w, "give:oil")],
+        ["frozen", a, a + 1],
+      );
+  }
+  r.eq(
+    "v24 attempt: the third counted failure passes the step anyway (not completed)",
+    [w.dir.view.finished, w.dir.view.notice?.kind, w.dir.view.completed.includes("oil")],
+    [true, "passAnyway", false],
+  );
+
+  // a Rookie step (no deadline zone): 15 s after the card without a use is a counted failure; three of them pass the step
+  w = fakeWorld([oilStep]);
+  toCard(w, "oilDrop");
+  for (let a = 1; a <= 3; a++) {
+    dismiss(w, inp({ drift: true })); // Continue: the item stays unused
+    run(w, 14);
+    r.eq(
+      `v24 unused: 14 s without a press is no failure (${a})`,
+      [w.dir.view.phase, w.dir.view.failures],
+      ["active", a - 1],
+    );
+    run(w, 1.2);
+    if (a < 3)
+      r.eq(
+        `v24 unused: 15 s without a press restarts the step as a counted failure (${a})`,
+        [w.dir.currentPhase, w.dir.view.failures, count(w, "give:oil")],
+        ["frozen", a, a + 1],
+      );
+  }
+  r.eq(
+    "v24 unused: the third unused attempt passes the step anyway (not completed)",
+    [w.dir.view.finished, w.dir.view.notice?.kind, w.dir.view.completed.includes("oil")],
+    [true, "passAnyway", false],
+  );
+
+  // the reminder
+  w = fakeWorld([oilStep]);
+  toCard(w, "oilDrop");
+  dismiss(w, inp({ useSecondary: true }));
+  run(w, 4);
+  r.eq("v24 reminder: not yet at 4 s", w.dir.view.reminder, false);
+  run(w, 1.5);
+  r.eq("v24 reminder: after 5 s without a use", w.dir.view.reminder, true);
+  w.charges.set("oil", 0);
+  run(w, DT * 3);
+  r.eq("v24 reminder: gone once the item is used", w.dir.view.reminder, false);
+
+  // the aim step: Continue leaves the card, the speed is capped, the item is not fired
+  w = fakeWorld([dartsStep]);
+  toCard(w, "dartsAim");
+  run(w, 0.6, inp());
+  run(w, DT * 2, inp({ useItem: true }));
+  r.eq("v24 aim: the item button does not leave an aim card", w.dir.currentPhase, "frozen");
+  run(w, DT * 2, inp());
+  w.dir.confirm();
+  run(w, DT * 2, inp());
+  r.eq("v24 aim: Continue does", w.dir.view.phase, "active");
+  r.ok("v24 aim: the player's speed is capped at the retry speed + 20", w.log.includes("cap:80"), w.log.join());
+  r.ok("v24 aim: no cap on a step that is not an aim step", !fakeCapped(seekerStep));
+}
+
+function fakeCapped(st: TutorialStep): boolean {
+  const w = fakeWorld([st]);
+  toCard(w, st.at!);
+  dismiss(w, inp({ useItem: true }));
+  return w.log.some((l) => l.startsWith("cap:"));
+}
+
+function v24Lock(r: UnitRecorder): void {
+  const P = ACTION_BIT.primary;
+  let w = fakeWorld([seekerStep]);
+  r.eq(
+    "v24 lock: the item's button is locked while the step waits for its zone",
+    [w.dir.lockedButtons, w.dir.view.lockedSlot],
+    [P, "roof"],
+  );
+  toCard(w, "seekerAim");
+  r.eq("v24 lock: ...and while the card is up", [w.dir.lockedButtons, w.dir.view.lockedSlot], [P, "roof"]);
+  dismiss(w, inp({ useItem: true }));
+  r.eq(
+    "v24 lock: leaving the card by the item's own button unlocks at once (the press fires)",
+    [w.dir.lockedButtons, w.dir.view.lockedSlot],
+    [0, null],
+  );
+
+  // Continue by Drift: the item button held through the unlock stays dead until released; Drift too
+  w = fakeWorld([dartsStep]);
+  toCard(w, "dartsAim");
+  run(w, 0.6, inp());
+  w.dir.confirm();
+  run(w, DT * 2, inp({ useItem: true, drift: true })); // mashing the item button and Drift while continuing
+  r.eq("v24 lock: the aim step resumed", w.dir.view.phase, "active");
+  r.eq(
+    "v24 lock: a held item button stays locked after the unlock, with Drift",
+    w.dir.lockedButtons,
+    P | ACTION_BIT.drift,
+  );
+  r.eq("v24 lock: ...slot still shown", w.dir.view.lockedSlot, "roof");
+  run(w, DT * 5, inp({ useItem: true, drift: true }));
+  r.eq("v24 lock: ...while held", w.dir.lockedButtons, P | ACTION_BIT.drift);
+  run(w, DT * 2, inp({ drift: true }));
+  r.eq("v24 lock: the item button released: free, Drift still held: locked", w.dir.lockedButtons, ACTION_BIT.drift);
+  r.eq("v24 lock: ...no padlock for Drift alone", w.dir.view.lockedSlot, null);
+  run(w, DT * 2, inp());
+  r.eq("v24 lock: all released: nothing locked", w.dir.lockedButtons, 0);
+
+  // a Drift press that dismisses a press card
+  w = fakeWorld([seekerStep]);
+  toCard(w, "seekerAim");
+  dismiss(w, inp({ drift: true }));
+  r.eq("v24 lock: Drift continued the card: Drift is swallowed", w.dir.lockedButtons, ACTION_BIT.drift);
+  run(w, DT * 3, inp({ drift: true }));
+  r.eq("v24 lock: ...until released", w.dir.lockedButtons, ACTION_BIT.drift);
+  run(w, DT * 2, inp());
+  r.eq("v24 lock: ...released", w.dir.lockedButtons, 0);
+
+  // the drift step keeps its own gate: Drift + a direction is its action, never swallowed
+  const driftStep: TutorialStep = {
+    id: "drift",
+    chapter: 2,
+    kind: "freeze",
+    at: "sweeperIn",
+    gate: { kind: "press", all: ["drift"], any: ["steerLeft", "steerRight"] },
+    objective: {
+      spec: { type: "driftSeconds", seconds: 1.5 },
+      by: "sweeperOut",
+      retry: { zone: "sweeperIn", back: 70, speedKmh: 85, max: 2 },
+    },
+  };
+  w = fakeWorld([driftStep]);
+  toCard(w, "sweeperIn");
+  run(w, 0.6, inp());
+  run(w, 0.3, inp({ drift: true }));
+  r.eq("v24 lock: Drift alone does not leave the drift card", w.dir.currentPhase, "frozen");
+  run(w, DT * 2, inp({ drift: true, steer: 1 }));
+  r.eq("v24 lock: Drift + steer does, and Drift is not locked", [w.dir.view.phase, w.dir.lockedButtons], ["active", 0]);
+  w = fakeWorld([driftStep]);
+  toCard(w, "sweeperIn");
+  run(w, 0.6, inp());
+  w.dir.confirm();
+  run(w, DT * 2, inp());
+  r.eq("v24 lock: Enter / tap continues the drift card too", w.dir.view.phase, "active");
+
+  // passive items have no button to lock; other mounts map to their slot
+  const guard: TutorialStep = {
+    id: "guard",
+    chapter: 5,
+    kind: "freeze",
+    at: "guardZone",
+    gate: CONF,
+    give: "rearguard",
+  };
+  w = fakeWorld([guard]);
+  r.eq("v24 lock: a passive item (Rear guard) has no lock", [w.dir.lockedButtons, w.dir.view.lockedSlot], [0, null]);
+  w = fakeWorld([oilStep]);
+  r.eq(
+    "v24 lock: a rear item locks Secondary (slot rear)",
+    [w.dir.lockedButtons, w.dir.view.lockedSlot],
+    [ACTION_BIT.secondary, "rear"],
+  );
+  const gr: TutorialStep = {
+    id: "gr",
+    chapter: 4,
+    kind: "freeze",
+    at: "harpoonAim",
+    gate: CONF,
+    give: "grapple",
+    aim: true,
+  };
+  w = fakeWorld([gr]);
+  r.eq(
+    "v24 lock: a front item locks Front (slot front)",
+    [w.dir.lockedButtons, w.dir.view.lockedSlot],
+    [ACTION_BIT.front, "front"],
+  );
+  // the lock is back during a retry's fade and the walk back to the zone
+  w = fakeWorld([seekerStep]);
+  toCard(w, "seekerAim");
+  dismiss(w, inp({ drift: true }));
+  run(w, DT * 3, inp());
+  w.dir.onPlayerReset();
+  r.eq("v24 lock: locked again while retrying", w.dir.lockedButtons, P);
+  run(w, TUTORIAL_TUNING.retryFadeS + 0.1);
+  r.eq("v24 lock: ...and while it walks back to the zone", [w.dir.currentPhase, w.dir.lockedButtons], ["waiting", P]);
+}
+
+function v24Rookie(r: UnitRecorder): void {
+  const guard: TutorialStep = {
+    id: "guard",
+    chapter: 5,
+    kind: "freeze",
+    at: "guardZone",
+    gate: CONF,
+    give: "rearguard",
+    setup: { rookie: "follow" },
+    rookieFire: "missile",
+    rookieRefire: 1,
+    strike: true,
+    objective: { spec: { type: "shieldHit" } },
+  };
+  const confirmCard = (w: Fake): void => {
+    run(w, 0.6, inp());
+    w.dir.confirm();
+    run(w, DT * 2, inp());
+  };
+  let w = fakeWorld([guard]);
+  toCard(w, "guardZone");
+  confirmCard(w);
+  r.eq("v24 rear guard: the Rookie fires a Seeker at the resume", count(w, "rookieFire:missile"), 1);
+  run(w, 0.4);
+  r.eq("v24 rear guard: no second shot while the first may still be appearing", count(w, "rookieFire:missile"), 1);
+  run(w, 0.5);
+  r.eq("v24 rear guard: shot gone, no hit: it fires again", count(w, "rookieFire:missile"), 2);
+  r.eq("v24 rear guard: no strike yet", count(w, "strike"), 0);
+  run(w, 0.3);
+  r.eq("v24 rear guard: both shots gone: the scripted strike, once", count(w, "strike"), 1);
+  run(w, 0.5);
+  r.eq("v24 rear guard: ...still waiting for the shield hit", w.dir.view.step?.id, "guard");
+  run(w, 0.7);
+  r.eq(
+    "v24 rear guard: no shield hit even after the strike: done anyway, never passed anyway",
+    [w.dir.view.completed.includes("guard"), w.dir.view.notice?.kind],
+    [true, "done"],
+  );
+  // a shot in the air is never refired; a shield hit ends it
+  w = fakeWorld([guard]);
+  toCard(w, "guardZone");
+  confirmCard(w);
+  w.p.rookieShotLive = true;
+  run(w, 3);
+  r.eq(
+    "v24 rear guard: a live shot is waited for (no refire, no strike)",
+    [count(w, "rookieFire:missile"), count(w, "strike")],
+    [1, 0],
+  );
+  w.dir.onShieldHit();
+  run(w, DT * 2);
+  r.ok("v24 rear guard: the shield hit completes it", w.dir.view.completed.includes("guard"));
+  // a shield hit after the first shot: nothing more is fired
+  w = fakeWorld([guard]);
+  toCard(w, "guardZone");
+  confirmCard(w);
+  run(w, 0.2);
+  w.dir.onShieldHit();
+  run(w, 2);
+  r.eq("v24 rear guard: hit by the first shot: no refire", count(w, "rookieFire:missile"), 1);
+
+  // flares / smoke: while armed, a lost missile is fired again; the cap is 8 s
+  const flares: TutorialStep = {
+    id: "fl",
+    chapter: 5,
+    kind: "freeze",
+    at: "flaresZone",
+    freezeOn: "missileWarning",
+    gate: PRESS("secondary"),
+    give: "flares",
+    setup: { rookie: "follow" },
+    rookieFire: "missile",
+    rookieRefire: 2,
+    objective: { spec: { type: "missileDecoyed" }, timeoutS: 6, maxAttempts: 3 },
+  };
+  w = fakeWorld([flares]);
+  w.p.s = zoneD("flaresZone") + 1;
+  run(w, DT * 2);
+  r.eq("v24 flares: armed, one shot", [w.dir.currentPhase, count(w, "rookieFire:missile")], ["waiting", 1]);
+  run(w, 3);
+  r.eq("v24 flares: no warning and the shot gone: it fires again, twice at most", count(w, "rookieFire:missile"), 3);
+  r.eq("v24 flares: ...and has not frozen with nothing in the air (cap 8 s)", w.dir.currentPhase, "waiting");
+  run(w, 5.2);
+  r.eq("v24 flares: ...frozen at the 8 s cap", [w.dir.currentPhase, count(w, "rookieFire:missile")], ["frozen", 3]);
+  w = fakeWorld([flares]);
+  w.p.s = zoneD("flaresZone") + 1;
+  run(w, 1);
+  w.p.missileWarning = true;
+  run(w, DT * 2);
+  r.eq("v24 flares: the warning freezes at once", w.dir.currentPhase, "frozen");
+  // a non-retry restart on a freezeOn step re-arms and fires the Rookie again
+  dismiss(w, inp({ useSecondary: true }));
+  w.charges.set("flares", 0);
+  w.p.missileWarning = false;
+  const before = count(w, "rookieFire:missile");
+  run(w, 6.2);
+  r.eq(
+    "v24 flares: a timeout after the use re-arms the step (waiting) and the Rookie shoots again",
+    [w.dir.currentPhase, w.dir.view.failures, count(w, "rookieFire:missile") > before, count(w, "give:flares")],
+    ["waiting", 1, true, 2],
+  );
+
+  // break free: a harpoon that missed is fired again until something breaks
+  const brk: TutorialStep = {
+    id: "free",
+    chapter: 4,
+    kind: "freeze",
+    at: "breakIn",
+    gate: CONF,
+    setup: { rookie: "follow" },
+    rookieFire: "grapple",
+    rookieHoldFront: true,
+    rookieRefire: 2,
+    objective: {
+      spec: { type: "tetherBroken", cause: "slip" },
+      by: "breakOut",
+      retry: { zone: "breakIn", back: 60, speedKmh: 70, max: 3 },
+    },
+  };
+  w = fakeWorld([brk]);
+  toCard(w, "breakIn");
+  confirmCard(w);
+  run(w, 3);
+  r.eq("v24 break free: a missed harpoon is fired again (2 refires)", count(w, "rookieFire:grapple"), 3);
+  w = fakeWorld([brk]);
+  toCard(w, "breakIn");
+  confirmCard(w);
+  w.p.rookieShotLive = true; // latched on the player
+  run(w, 3);
+  r.eq("v24 break free: a live harpoon is not refired", count(w, "rookieFire:grapple"), 1);
+
+  // the Rookie is put 15..45 m behind before it shoots, and the shot waits 0.5 s
+  const shot: TutorialStep = {
+    id: "shot",
+    chapter: 5,
+    kind: "freeze",
+    at: "guardZone",
+    gate: CONF,
+    setup: { rookie: "follow" },
+    rookieFire: "missile",
+    objective: { spec: { type: "shieldHit" } },
+  };
+  const hint: TutorialStep = { id: "h", chapter: 5, kind: "hint", at: null, setup: { rookie: "follow" } };
+  w = fakeWorld([hint, { ...shot, setup: undefined }]);
+  run(w, DT * 2); // the hint puts the Rookie behind
+  w.p.rookie.z = w.p.z - 60; // dropped back, but not "lost"
+  const tp = count(w, `rookieTp:${Math.round(-TUTORIAL_TUNING.rookieGapM)}`);
+  toCard(w, "guardZone");
+  confirmCard(w);
+  r.eq("v24 rookie shot: a Rookie 60 m behind is put back and the shot is delayed", count(w, "rookieFire:missile"), 0);
+  r.ok("v24 rookie shot: ...the Rookie was re-placed", w.log.filter((l) => l.startsWith("rookieTp")).length > tp);
+  run(w, 0.7);
+  r.eq("v24 rookie shot: ...and fires after 0.5 s", count(w, "rookieFire:missile"), 1);
+}
+
 export function tutorialSuites(): UnitSuite[] {
   return [
     { name: "unit: tutorial gate reducer", run: gates },
@@ -642,5 +1415,11 @@ export function tutorialSuites(): UnitSuite[] {
     { name: "unit: tutorial director", run: director },
     { name: "unit: tutorial rookie driver", run: rookieDriver },
     { name: "unit: tutorial rookie repair", run: rookieRepair },
+    { name: "unit: tutorial v24 gates", run: v24Gates },
+    { name: "unit: tutorial v24 objectives", run: v24Objectives },
+    { name: "unit: tutorial v24 script validation", run: v24Script },
+    { name: "unit: tutorial v24 attempts", run: v24Attempts },
+    { name: "unit: tutorial v24 item lock", run: v24Lock },
+    { name: "unit: tutorial v24 rookie shots", run: v24Rookie },
   ];
 }

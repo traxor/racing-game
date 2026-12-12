@@ -105,6 +105,13 @@ export class Concealment implements Veil {
     }));
   }
 
+  /** Recounts the active volumes (after a caller cleared some by hand: the tutorial's attempt reset). */
+  recount(): void {
+    let n = 0;
+    for (const v of this.list) if (v.active) n++;
+    this.count = n;
+  }
+
   /** Drops everything (a race restart). */
   clear(): void {
     for (const v of this.list) v.active = false;

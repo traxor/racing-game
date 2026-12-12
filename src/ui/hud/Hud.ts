@@ -352,6 +352,10 @@ export class Hud {
   private lastCtxLoaded = false;
   private lastCtxInactive = false;
   private lastCtxGun = false;
+  /** v24 tutorial item lock: a padlock per mount (roof, front, rear; built with the HUD, only toggled later). */
+  private readonly padlocks: Rectangle[] = [];
+  private lockedMount = -1;
+  private lockDirty = false;
   /** Per mount: what the slot showed last (id, a number for charges / shield hp / ttl, icons loaded). NaN forces a redraw. */
   private readonly lastSlotId: (string | null)[] = [null, null, null];
   private readonly lastSlotNum: number[] = [NaN, NaN, NaN];
@@ -694,6 +698,31 @@ export class Hud {
       r.isVisible = false;
       return r;
     };
+    // tutorial padlock (primitives: a body and a shackle), top right of a slot; hidden until setLockedSlot
+    const makeLock = (parent: Rectangle, w: number, h: number, right: number, top: number): void => {
+      const lock = box(w, h);
+      lock.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+      lock.verticalAlignment = TOP;
+      lock.left = `${-right}px`;
+      lock.top = `${top}px`;
+      lock.isVisible = false;
+      const bodyH = Math.round(h * 0.55);
+      const shackle = box(Math.round(w * 0.6), Math.round(h * 0.7));
+      shackle.thickness = Math.max(2, Math.round(w * 0.12));
+      shackle.color = "#ffffff";
+      shackle.cornerRadius = Math.round(w * 0.3);
+      shackle.verticalAlignment = TOP;
+      lock.addControl(shackle);
+      const body = box(w, bodyH, "#ffffff");
+      body.cornerRadius = 3;
+      body.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+      lock.addControl(body);
+      const keyhole = box(Math.max(3, Math.round(w * 0.15)), Math.round(bodyH * 0.45), "#10151d");
+      body.addControl(keyhole);
+      parent.addControl(lock);
+      this.padlocks.push(lock);
+    };
+    makeLock(slot, 28, 34, 10, 8);
     this.roofImage = img(104);
     this.roofImage.left = "50px";
     this.roofImage.top = "32px";
@@ -830,6 +859,7 @@ export class Hud {
       fill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
       fill.isHitTestVisible = false;
       track.addControl(fill);
+      makeLock(box, 18, 22, 6, 5);
       this.miniSlots.push({ box, label, name, charges, image, flash: mflash, prompt, track, fill, barW: 70 });
     });
 
@@ -1537,7 +1567,8 @@ export class Hud {
     ctx.inactive = inactive;
     ctx.gunLocked = s.gunLocked;
     ctx.grappleMode = s.grappleMode ?? null;
-    let promptsDirty = ctxChanged;
+    let promptsDirty = ctxChanged || this.lockDirty;
+    this.lockDirty = false;
     if (ctxChanged) {
       this.lastCtxDevice = s.inputDevice;
       this.lastCtxPad = s.padStyle;
@@ -1618,8 +1649,12 @@ export class Hud {
         const dim = inactive || (k === 0 && gunOff);
         if (k === 0) {
           if (pr) this.roofPrompt.set(pr, dim);
-          this.roofPrompt.isVisible = pr !== null;
-        } else this.layoutMini(this.miniSlots[k - 1]!, pr, dim, mounted[k]!);
+          this.roofPrompt.isVisible = pr !== null && this.lockedMount !== 0;
+        } else {
+          const mini = this.miniSlots[k - 1]!;
+          this.layoutMini(mini, pr, dim, mounted[k]!);
+          if (this.lockedMount === k) mini.prompt.isVisible = false;
+        }
       }
     }
 
@@ -1973,6 +2008,19 @@ export class Hud {
     } else if (this.finishBox.isVisible) {
       this.finishBox.isVisible = false;
       this.lastFinishKey = "";
+    }
+  }
+
+  /** v24 tutorial: the mount whose fire button is locked shows a padlock, is dimmed and loses its button prompt. */
+  setLockedSlot(slot: "roof" | "front" | "rear" | null): void {
+    const k = slot === null ? -1 : MOUNTS.indexOf(slot);
+    if (k === this.lockedMount) return;
+    this.lockedMount = k;
+    this.lockDirty = true;
+    const boxes = [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
+    for (let i = 0; i < 3; i++) {
+      this.padlocks[i]!.isVisible = i === k;
+      boxes[i]!.alpha = i === k ? 0.6 : 1;
     }
   }
 

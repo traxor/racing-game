@@ -28,7 +28,7 @@ import type { ObjectiveRule, ObjectiveSpec, TutorialStep } from "../tutorial/scr
 import { checkScript } from "../tutorial/scriptCheck";
 import { TutorialDirector, firstStepOfChapter, newPlayerSample } from "../tutorial/TutorialDirector";
 import type { TutorialHost } from "../tutorial/TutorialDirector";
-import { cardFor, cardPromptList, objectiveText } from "../tutorial/tutorialText";
+import { cardFor, cardPromptList, objectiveText, stripPrompt } from "../tutorial/tutorialText";
 import type { TextTouch } from "../tutorial/tutorialText";
 import { NEUTRAL_INPUT } from "../types";
 import type { InputState, ItemId } from "../types";
@@ -160,12 +160,9 @@ function script(r: UnitRecorder): void {
     [1, 2, 3, 4, 5, 6].every((c) => (CHAPTER_TITLES as Record<number, string>)[c]),
   );
   r.eq(
-    "v23 script: Front gates",
-    [step("harpoon").gate, step("anchor").gate],
-    [
-      { kind: "press", any: ["front"] },
-      { kind: "press", any: ["front"], hold: true },
-    ],
+    "v23 script: the harpoon and anchor cards are Continue cards (v24 aim steps: the Front button is not a gate)",
+    [step("harpoon").gate, step("anchor").gate, step("harpoon").aim, step("anchor").aim],
+    [{ kind: "confirm" }, { kind: "confirm" }, true, true],
   );
   r.eq(
     "v23 script: frontFire is a confirm card spotlighting the front slot",
@@ -228,11 +225,15 @@ function world(steps: readonly TutorialStep[], startChapter = 1) {
     trackLength: 3000,
     racerCount: 2,
     sample: (o) => Object.assign(o, p, { rookie: p.rookie }),
-    hasItem: (id) => mounted.has(id),
     giveItem: (id) => {
       mounted.add(id);
       log.push(`give:${id}`);
     },
+    itemCharges: (id) => (mounted.has(id) ? 3 : 0),
+    resetTargets: () => undefined,
+    restorePlayer: () => undefined,
+    capPlayerSpeed: () => undefined,
+    strikeShield: () => log.push("strike"),
     teleportPlayer: (d) => {
       p.s = d;
     },
@@ -241,7 +242,11 @@ function world(steps: readonly TutorialStep[], startChapter = 1) {
       out.x = 0;
       out.z = d;
     },
-    rookieTeleport: (d) => log.push(`rookieTp:${Math.round(d)}`),
+    rookieTeleport: (d) => {
+      p.rookie.x = p.x;
+      p.rookie.z = p.z - TUTORIAL_TUNING.rookieGapM; // the Rookie stands the follow gap behind the player
+      log.push(`rookieTp:${Math.round(d)}`);
+    },
     rookieRestore: () => undefined,
     rookiePark: () => log.push("rookiePark"),
     rookieFire: (id) => log.push(`rookieFire:${id}`),
@@ -368,16 +373,14 @@ function words(r: UnitRecorder): void {
     r.ok(`frontFire / ${name}: the card names ${label}`, frontFire.body.includes(label), frontFire.body);
     r.eq(`frontFire / ${name}: spotlights the HUD front slot`, frontFire.spot, "front");
     const harpoon = cardFor(step("harpoon"), device, style, JOY);
-    r.eq(
-      `harpoon / ${name}: the gate glyph is ${label}`,
-      cardPromptList(harpoon).map((p) => p.label),
-      [label],
-    );
-    const anchor = cardFor(step("anchor"), device, style, JOY);
-    r.ok(
-      `anchor / ${name}: a HOLD glyph`,
-      anchor.hold && cardPromptList(anchor).every((p) => p.hold && p.label === label),
-    );
+    // v24: aim steps' cards are Continue only; the Front button glyph is in the objective strip
+    r.ok(`harpoon / ${name}: the card is Continue only`, harpoon.confirm);
+    const strip = (id: string): { label: string; hold: boolean }[] =>
+      (stripPrompt(step(id), device, style, JOY, false) ?? []).flatMap((p) =>
+        "prompt" in p ? [{ label: p.prompt.label, hold: p.prompt.hold }] : [],
+      );
+    r.eq(`harpoon / ${name}: the strip glyph is ${label}`, strip("harpoon"), [{ label, hold: false }]);
+    r.eq(`anchor / ${name}: a HOLD glyph in the strip`, strip("anchor"), [{ label, hold: true }]);
     r.ok(
       `smoke / ${name}: the Secondary glyph`,
       cardPromptList(cardFor(step("smoke"), device, style, JOY)).length === 1,

@@ -124,6 +124,10 @@ export class LyingChain implements Weapon {
     if (this.mesh.spinner) this.mesh.spinner.rotation.y = 0;
   }
 
+  get ownerCar(): Car {
+    return this.owner;
+  }
+
   update(dt: number): void {
     if (this.done) return;
     const L = TUNING.weapons.chainshot.lying;

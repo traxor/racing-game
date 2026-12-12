@@ -27,6 +27,17 @@ export function checkScript(steps: readonly TutorialStep[]): string[] {
       else if (s.at !== null && by <= at && s.at !== o.by) out.push(`${s.id}: by ${o.by} is not after at ${s.at}`);
     }
     if (s.rookieHoldFront && !s.rookieFire) out.push(`${s.id}: rookieHoldFront without rookieFire`);
+    if (s.rookieRefire !== undefined && !s.rookieFire) out.push(`${s.id}: rookieRefire without rookieFire`);
+    if (s.strike && !s.rookieFire) out.push(`${s.id}: strike without rookieFire`);
+    if (s.gate?.kind === "press" && s.gate.only && !s.freezeOn) out.push(`${s.id}: an only gate needs freezeOn`);
+    if (s.aim) {
+      if (!s.give) out.push(`${s.id}: aim without give`);
+      if (s.gate?.kind !== "confirm") out.push(`${s.id}: an aim step needs a confirm gate`);
+    }
+    // v24: a deadline zone means a stretch of road to drive again: an objective with a `by` needs a retry (unless it
+    // starts right away: the first step)
+    if (o?.by !== undefined && !o.retry && s.at !== null)
+      out.push(`${s.id}: an objective with a by zone needs a retry`);
     if (o?.retry) {
       const rz = zi(o.retry.zone);
       if (rz < 0) out.push(`${s.id}: unknown retry zone ${o.retry.zone}`);

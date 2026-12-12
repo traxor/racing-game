@@ -109,6 +109,7 @@ import { IceHoleFx } from "../effects/IceHoleFx";
 import { oilSummary } from "./GroundHazards";
 import type { HazardCar, HazardEvent } from "./GroundHazards";
 import { Barrier } from "../weapons/Barrier";
+import { ACTION_BIT } from "../tutorial/gates";
 import { dropPoint, mineBlast } from "../weapons/deploy";
 import type { BotRaceView } from "../ai/types";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
@@ -2466,6 +2467,19 @@ export class RaceSession implements GameContext {
       // the tutorial director: after the input stage, before the items stage, so a gate press and its effect land on the same tick
       this.tutThreat = this.incomingThreat(this.racers[0]!) !== null;
       this.tut.step(dt, inputs[0]!);
+      // v24 item lock: the director's mask (also masks a gate latch merged above) is applied before the edge stage, so
+      // a locked button never fires and a button held through the unlock needs a new press (edge tracking goes on)
+      const lock = this.tut.lockedButtons;
+      if (lock !== 0) {
+        const r = inputs[0]!;
+        inputs[0] = {
+          ...r,
+          useItem: r.useItem && (lock & ACTION_BIT.primary) === 0,
+          useSecondary: r.useSecondary && (lock & ACTION_BIT.secondary) === 0,
+          useFront: r.useFront && (lock & ACTION_BIT.front) === 0,
+          drift: r.drift && (lock & ACTION_BIT.drift) === 0,
+        };
+      }
     }
 
     // 2. rising edges per racer (ignored in the countdown and after the finish, but still tracked, so a
@@ -2545,7 +2559,7 @@ export class RaceSession implements GameContext {
       const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary, front: ctl.prevFront };
       routeItemInput(this, car, edges, raw, dt);
       tickItems(this, car, dt);
-      if (raw.reset && !ctl.prevReset) this.resetToTrack(car);
+      if (raw.reset && !ctl.prevReset && !(this.tut && i === 0 && this.tut.onPlayerReset())) this.resetToTrack(car);
     }
     ctl.prevUse = raw.useItem;
     ctl.prevSecondary = raw.useSecondary;
@@ -3370,6 +3384,7 @@ export class RaceSession implements GameContext {
     else car.teleport(car.spot, 0);
     car.restore();
     this.hazards.clearOily(this.cars.indexOf(car));
+    if (this.tut && car === this.racers[0]) this.tut.onPlayerRespawn();
   }
 
   /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). */
@@ -5555,6 +5570,58 @@ export class RaceSession implements GameContext {
     return false;
   }
 
+  /** The car that fired `w` (projectiles, grapple bolts, chain weights, hornet swarms, lying chains), null for none. */
+  private weaponOwner(w: Weapon): Car | null {
+    return (w as { ownerCar?: Car }).ownerCar ?? null;
+  }
+
+  /** A missile / rocket / grapple bolt of the Rookie is in flight, or its tether is latched on the player (v24). */
+  private rookieShotLive(rookie: Car): boolean {
+    for (const w of this.weapons) if (!w.done && w.kind !== "chainlie" && this.weaponOwner(w) === rookie) return true;
+    for (const t of this.tethers.slots)
+      if (t.state === "live" && t.owner === TUTORIAL_ROOKIE && (t.a.car === 0 || t.b.car === 0)) return true;
+    return false;
+  }
+
+  /**
+   * A fresh attempt's world (v24): parked dummies repaired and back on their spots with their tethers released, and everything
+   * the player put into the world removed: its weapons in flight (a Rookie missile survives), barriers, ground hazards, tethers
+   * on the player and its smoke. Bodies of removed weapons / barriers are disposed (no Havok leak).
+   */
+  private tutorialResetTargets(): void {
+    const n = this.racers.length;
+    this.track.dummySpots.forEach((spot, i) => {
+      const d = this.cars[n + i];
+      if (!d) return;
+      this.tethers.releaseCar(n + i, "reset");
+      d.teleport(spot, 0);
+      d.restore();
+      this.hazards.clearOily(n + i);
+    });
+    this.tethers.releaseCar(0, "reset");
+    const player = this.racers[0]!;
+    const keep: Weapon[] = [];
+    for (const w of this.weapons) {
+      if (this.weaponOwner(w) === player) {
+        w.dispose();
+        this.weaponIds.delete(w);
+      } else keep.push(w);
+    }
+    this.weapons = keep;
+    const barriers: Barrier[] = [];
+    for (const b of this.barriers) {
+      if (b.owner === 0) b.dispose();
+      else barriers.push(b);
+    }
+    this.barriers = barriers;
+    const hz = this.hazards.list;
+    let w = 0;
+    for (const h of hz) if (h.owner !== 0) hz[w++] = h;
+    hz.length = w;
+    for (const v of this.concealment.list) if (v.active && v.owner === 0) v.active = false;
+    this.concealment.recount();
+  }
+
   private makeTutorialHost(): TutorialHost {
     const player = this.racers[0]!;
     const rookie = this.racers[TUTORIAL_ROOKIE]!;
@@ -5591,13 +5658,45 @@ export class RaceSession implements GameContext {
         o.towing = gs.phase === PHASE_LATCHED && gs.mode === "harpoon" && gs.target >= this.racers.length;
         o.anchored = gs.phase === PHASE_LATCHED && gs.mode === "anchor";
         o.lockLost = this.rookieLockLost(rookie);
+        o.rookieShotLive = this.rookieShotLive(rookie);
         o.rookie.x = rookie.position.x;
         o.rookie.z = rookie.position.z;
         o.rookie.heading = rookie.heading;
         o.rookie.speedKmh = rookie.speedKmh;
       },
-      hasItem: (id) => player.loadout[itemMeta(id).slot]?.id === id,
-      giveItem: (id) => this.grantItem(player, id),
+      giveItem: (id) => {
+        this.grantItem(player, id); // a fresh mount: full charges, heat 0, shield hp / life full
+        resetGun(player.gun);
+      },
+      itemCharges: (id) => {
+        const m = player.loadout[itemMeta(id).slot];
+        return m && m.id === id ? m.charges : 0;
+      },
+      resetTargets: () => this.tutorialResetTargets(),
+      restorePlayer: (minHealth) => {
+        player.hp.clearWrap();
+        player.setDamage(-1, 0); // part damage 0 (tyre punctures are wheel part damage)
+        this.hazards.clearOily(0);
+        this.tethers.releaseCar(0, "reset");
+        player.setHealth(Math.max(player.health, minHealth * player.spec.damage.maxHealth));
+      },
+      capPlayerSpeed: (kmh) => {
+        const cap = kmh / 3.6;
+        const v = player.velocity;
+        const sp = Math.hypot(v.x, v.y, v.z);
+        if (sp > cap && sp > 0) player.body.setLinearVelocity(v.scale(cap / sp));
+      },
+      strikeShield: () => {
+        // from directly behind (180 deg in the car frame), the Rookie credited, no impulse: the shield takes it as a real hit
+        player.applyHit({
+          hp: 30,
+          fromAngleDeg: 180,
+          kind: "bullet",
+          partGain: TUNING.damage.parts.missileGain,
+          source: TUTORIAL_ROOKIE,
+          item: "missile",
+        });
+      },
       teleportPlayer: (distance, speedKmh) => {
         player.teleport(spotOn(distance), speedKmh / 3.6);
         this.raceManager.resync(player, false);
@@ -5659,6 +5758,11 @@ export class RaceSession implements GameContext {
         useFront: sample.useFront,
         reset: sample.reset,
       };
+  }
+
+  /** v24 tutorial: the mount whose fire button is locked until the card is dismissed (HUD padlock); null = none. */
+  setLockedSlot(slot: "roof" | "front" | "rear" | null): void {
+    this.hud?.setLockedSlot(slot);
   }
 
   /** Public freeze switch (no sim ticks; independent of `setPaused`). The tutorial drives it itself. */

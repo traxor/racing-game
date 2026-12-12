@@ -8,11 +8,12 @@ import { TUNING } from "../config/tuning";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { autopilotInput } from "../race/Autopilot";
 import { RaceSession } from "../race/RaceSession";
-import { TUTORIAL_STEPS, tutorialStepsFor } from "../tutorial/script";
+import { TUTORIAL_STEPS, buttonOfItem, tutorialStepsFor } from "../tutorial/script";
 import type { TutorialRun } from "../tutorial/script";
 import type { GateSpec } from "../tutorial/script";
-import type { InputState } from "../types";
+import type { InputState, ItemId } from "../types";
 import { NEUTRAL_INPUT } from "../types";
+import { itemMeta } from "../weapons/loadout";
 import type { Check, ScenarioResult } from "./scenarios";
 
 interface Ctx {
@@ -34,15 +35,31 @@ export const TUTORIAL_SCENARIO_NAMES = [
   "tutorial:studentFinishes",
   "tutorial:noBrakeRetries",
   "tutorial:deterministic",
-  "tutorial:newStepsPassAnyway",
+  "tutorial:lazyStudent",
   "tutorial:newItemsRun",
+  // v24 (docs/PLAN-v24-tutorial-foolproof.md): "fool" students that must still finish every step
+  "tutorial:buttonMasher",
+  "tutorial:resetter",
+  "tutorial:continueOnly",
+  "tutorial:badAim",
+  "tutorial:rearGuardSwerve",
+  "tutorial:wreckMidStep",
+  "tutorial:neverPresses",
 ];
 
 const DT = TUNING.sim.fixedDt;
 /** Sim-time limit of a full run (seconds): a 3.5 km lap with every freeze is far below it. */
 const LIMIT_S = 800;
+/** A student who never presses waits out ~40 s at each of the ~20 item steps (3 attempts each): the whole run is about 1100 s. */
+const NEVER_PRESSES_LIMIT_S = 1600;
+
+/** How the scripted student misbehaves (v24). */
+type Mode = "normal" | "masher" | "resetter" | "continueOnly" | "badAim" | "swerve" | "wreck" | "neverPress";
 
 interface Options {
+  mode?: Mode;
+  /** Sim-time limit of the run, seconds (default LIMIT_S). */
+  limitS?: number;
   /** The student never brakes for the hairpin. */
   noBrake?: boolean;
   /** Stop once the tutorial's current step index reaches this (default: run to the end). */
@@ -62,6 +79,18 @@ interface RunLog {
   ticks: number;
   frozenSteps: number;
   end: string;
+  /** Item invariant violations: at each frozen card of a `give` step the mount holds the item with full charges. */
+  invariant: string[];
+  /** Number of cards checked by the invariant. */
+  invariantChecks: number;
+  /** Highest `view.attempt` seen per step. */
+  attempts: Record<string, number>;
+  /** Seconds of sim time per step spent outside waiting / frozen (objective running, easing, retrying). */
+  longest: Record<string, number>;
+  /** Hits on the player's rear shield during the rearGuard step: "kind:source". */
+  guardHits: string[];
+  /** Per-step "wrecked once" / "reset once" bookkeeping, for the report. */
+  events: string[];
 }
 
 function press(gate: GateSpec): Partial<InputState> {
@@ -105,6 +134,9 @@ function press(gate: GateSpec): Partial<InputState> {
   return out;
 }
 
+/** Steps the "wreck" student wrecks the car in, right after it used the item. */
+const WRECK_STEPS = ["hornet", "gatling", "tailgunner", "boost", "spikes", "mine"];
+
 const SPEED_BY_CHAPTER: Record<number, number> = { 1: 80, 2: 80, 3: 65, 4: 60, 5: 90, 6: 70 };
 
 async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
@@ -131,7 +163,53 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     const car = session.racers[0]!;
     const track = session.track;
     const kit = map.repairKits![0]!;
-    const log: RunLog = { finished: false, completed: [], notices: [], ticks: 0, frozenSteps: 0, end: "" };
+    const log: RunLog = {
+      finished: false,
+      completed: [],
+      notices: [],
+      ticks: 0,
+      frozenSteps: 0,
+      end: "",
+      invariant: [],
+      invariantChecks: 0,
+      attempts: {},
+      longest: {},
+      guardHits: [],
+      events: [],
+    };
+    const mode: Mode = opt.mode ?? "normal";
+    const dummies = track.dummySpots;
+    const orig = car.applyHit.bind(car);
+    car.applyHit = (spec) => {
+      if (view.step?.id === "rearGuard") log.guardHits.push(`${spec.kind}:${spec.source ?? -1}`);
+      return orig(spec);
+    };
+    /** Charges of the step's item on the player's mount (0 = not mounted). */
+    const charges = (id: ItemId): number => {
+      const m = car.loadout[itemMeta(id).slot];
+      return m && m.id === id ? m.charges : 0;
+    };
+    /** The nearest parked dummy within `maxLat` metres of the car's line: [metres ahead (negative = behind), lateral]. */
+    const nearestDummy = (minAhead: number, maxAhead: number, maxLat: number): number | null => {
+      const sh = Math.sin(car.heading);
+      const ch = Math.cos(car.heading);
+      let best: number | null = null;
+      for (const sp of dummies) {
+        const dx = sp.position.x - car.position.x;
+        const dz = sp.position.z - car.position.z;
+        const ahead = dx * sh + dz * ch;
+        const lat = dx * ch - dz * sh;
+        if (ahead < minAhead || ahead > maxAhead || Math.abs(lat) > maxLat) continue;
+        if (best === null || Math.abs(ahead) < Math.abs(best)) best = ahead;
+      }
+      return best;
+    };
+    let lastAttempt = 0;
+    let prevPhase = "";
+    let activeTicks = 0; // ticks the current step has been active (continueOnly waits ~1 s before using the item)
+    const resetPre = new Set<string>();
+    const resetPost = new Set<string>();
+    const wrecked = new Set<string>();
     let seenCompleted = 0;
     let lastNoticeKey = "";
     let acceptedFor = 0; // seconds the card has been accepting
@@ -143,25 +221,56 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     let confirmed = false;
     let lastStep = "";
 
-    for (let i = 0; i < (LIMIT_S / DT) * 1.5 && !view.finished; i++) {
+    for (let i = 0; i < ((opt.limitS ?? LIMIT_S) / DT) * 1.5 && !view.finished; i++) {
       const step = view.step;
       if (step && step.id !== lastStep) {
         lastStep = step.id;
         gateHeldForever = null;
         confirmed = false;
         acceptedFor = 0;
+        activeTicks = 0;
+        lastAttempt = 0;
       }
+      if (step) {
+        log.attempts[step.id] = Math.max(log.attempts[step.id] ?? 0, view.attempt);
+        // item invariant: whenever a card of a `give` step comes up, the mount is fresh and full
+        const entering = view.phase === "frozen" && prevPhase !== "frozen";
+        const restarted = view.attempt !== lastAttempt && lastAttempt !== 0;
+        if (step.give && (entering || (restarted && view.phase !== "retrying"))) {
+          const want = itemMeta(step.give).charges;
+          const have = charges(step.give);
+          log.invariantChecks++;
+          if (have !== want)
+            log.invariant.push(
+              `${step.id}#${view.attempt}/${view.phase}: ${have} charges, want ${want} @${session.currentTick}`,
+            );
+        }
+        lastAttempt = view.attempt;
+        // longest stretch outside waiting / frozen
+        const counting = view.phase !== "waiting" && view.phase !== "frozen" && view.phase !== "finished";
+        if (counting && view.phase !== "easingOut") log.longest[step.id] = (log.longest[step.id] ?? 0) + DT;
+      }
+      prevPhase = view.phase;
       if (view.phase !== "frozen") {
         acceptedFor = 0;
         confirmed = false;
       }
       let input: Partial<InputState>;
+      const lazyNow = !!step && !!opt.lazy?.includes(step.id);
+      const noPlay = mode === "neverPress";
+      const spamOn = ((i >> 2) & 1) === 1;
       if (view.phase === "frozen" && step?.gate) {
         // frozen: neutral until the card accepts, a short wait (the student reads), then the press (or confirm())
         input = {};
+        if (mode === "masher" && !view.accepting) input = { useItem: spamOn, useSecondary: spamOn, useFront: spamOn };
         if (view.accepting) acceptedFor += DT;
         if (acceptedFor > 0.3) {
-          if (step.gate.kind === "confirm" || opt.lazy?.includes(step.id)) {
+          // an `only` card (Flares / Smoke) has no Continue: every student presses the item button there
+          const onlyCard = step.gate.kind === "press" && step.gate.only === true;
+          const viaConfirm =
+            step.gate.kind === "confirm" ||
+            (!onlyCard && (step.aim || lazyNow || mode === "continueOnly" || mode === "neverPress"));
+          if (viaConfirm) {
             if (!confirmed) {
               tut.confirm();
               confirmed = true;
@@ -170,12 +279,14 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
             input = press(step.gate);
             hold = input;
             holdLeft = 0.45;
-            if (step.gate.hold) gateHeldForever = input;
+            if (step.gate.kind === "press" && step.gate.hold) gateHeldForever = input;
           }
         }
       } else {
         const chapter = step?.chapter ?? 1;
         const active = view.phase === "active" || view.phase === "easingIn";
+        if (active) activeTicks++;
+        else activeTicks = 0;
         let target = SPEED_BY_CHAPTER[chapter] ?? 80;
         if (active && step?.id === "brake") target = 35; // the student slows down for the hairpin
         if (active && step?.id === "repair") target = 45;
@@ -186,38 +297,93 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
           input.throttle = 1;
           input.brake = 0;
         }
-        // v23: the Front button is held while the harpoon tows / the anchor swings; the harpoon is broken by a drift
-        const lazyNow = !!step && !!opt.lazy?.includes(step.id);
-        if (active && !lazyNow && (step?.id === "harpoon" || step?.id === "anchor")) input.useFront = true;
-        if (active && !lazyNow && step?.id === "breakFree") {
+        const play = active && !lazyNow && !noPlay;
+        const pulse = session.currentTick % 20 < 3;
+        // v24: the item buttons are locked until the card is dismissed; aim steps are then aimed and fired by the student
+        if (play && step?.aim && (mode !== "continueOnly" || activeTicks > 60)) {
+          // badAim, first attempt: turn about 40 degrees off the road, then fire into the grass
+          const bad = mode === "badAim" && view.attempt === 1;
+          let away = false;
+          if (bad) {
+            const L = track.length;
+            const along = (track.nearest(car.position).progress * L) % L;
+            const c0 = track.spotAt(along, 0).position;
+            const c1 = track.spotAt((along + 10) % L, 0).position;
+            let err = car.heading - Math.atan2(c1.x - c0.x, c1.z - c0.z);
+            while (err > Math.PI) err -= 2 * Math.PI;
+            while (err < -Math.PI) err += 2 * Math.PI;
+            away = Math.abs(err) > 0.7;
+            input.steer = away ? 0 : 0.8;
+          }
+          switch (step.id) {
+            case "darts":
+            case "chainShot":
+            case "chainPair":
+              if (bad) {
+                if (away && pulse) input.useItem = true;
+              } else if (
+                nearestDummy(step.id === "darts" ? 18 : 12, step.id === "darts" ? 40 : 35, 5) !== null &&
+                pulse
+              )
+                input.useItem = true;
+              break;
+            case "lookBack":
+              if (bad) {
+                if (away && pulse) input.useItem = true; // no Look back: the missile flies ahead at nothing
+              } else {
+                input.lookBack = true;
+                if (nearestDummy(-60, -5, 12) !== null && pulse) input.useItem = true;
+              }
+              break;
+            case "harpoon":
+            case "anchor":
+              if (bad) {
+                if (away) input.useFront = true;
+              } else input.useFront = true; // held while the harpoon tows / the anchor swings
+              break;
+          }
+        }
+        // the objective of a press-gate item step, used by a continue-only student about 1 s after the card
+        if (
+          mode === "continueOnly" &&
+          play &&
+          step?.give &&
+          !step.aim &&
+          step.gate?.kind === "press" &&
+          !step.gate.only
+        ) {
+          const delay = 60;
+          if (activeTicks > delay) {
+            const g = press(step.gate);
+            const hold = step.gate.hold === true;
+            // tap-to-use items: a tap 1 s after the card, then one every 2/3 s (a held button is one press)
+            if (hold || (activeTicks - delay - 1) % 40 < 3) Object.assign(input, g);
+          }
+        }
+        // v23: the harpoon is broken by a drift: weave until the Rookie's harpoon lets go
+        if (play && step?.id === "breakFree") {
           input.drift = true;
           input.throttle = 1;
           input.brake = 0;
-          // weave hard enough to slip (35 degrees), but come back to the road when it strays (the weave runs wide at times)
+          // weave hard enough to slip (35 degrees) without spinning off: steer to one side until the car points 45 degrees off the
+          // road direction, then to the other side
           const L = track.length;
-          const c = track.spotAt((track.nearest(car.position).progress * L) % L, 0).position;
-          const off = Math.hypot(c.x - car.position.x, c.z - car.position.z);
-          if (off > 12 && session.currentTick - lastFlip > 90) {
+          const along = (track.nearest(car.position).progress * L) % L;
+          const c0 = track.spotAt(along, 0).position;
+          const c1 = track.spotAt((along + 10) % L, 0).position;
+          let err = car.heading - Math.atan2(c1.x - c0.x, c1.z - c0.z);
+          while (err > Math.PI) err -= 2 * Math.PI;
+          while (err < -Math.PI) err += 2 * Math.PI;
+          if (driftDir * err > 0.8 && session.currentTick - lastFlip > 20) {
             driftDir = -driftDir;
             lastFlip = session.currentTick;
           }
-          input.steer = off > 25 ? ap.steer : driftDir;
+          input.steer = driftDir;
         }
-        if (active && step?.id === "drift") {
+        if (active && !noPlay && step?.id === "drift") {
           input.drift = true;
           input.throttle = 1;
           input.brake = 0;
-        }
-        if (step?.id === "darts" && view.phase !== "retrying") {
-          // darts are unguided: line the car up on the lane of the dummy 3 m right of the road centre
-          const L = track.length;
-          const along = track.nearest(car.position).progress * L;
-          const p = track.spotAt((along + 28) % L, 3).position;
-          const desired = Math.atan2(p.x - car.position.x, p.z - car.position.z);
-          let err = desired - car.heading;
-          while (err > Math.PI) err -= 2 * Math.PI;
-          while (err < -Math.PI) err += 2 * Math.PI;
-          input.steer = Math.max(-1, Math.min(1, err * 1.5));
         }
         if (active && step?.id === "repair") {
           // steer for the kit beside the road
@@ -230,11 +396,44 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
           if (near) input.steer = Math.max(-1, Math.min(1, err * 1.5));
         }
         if (holdLeft > 0) {
-          Object.assign(input, hold);
+          if (!noPlay) Object.assign(input, hold);
           holdLeft -= DT;
         }
-        if (gateHeldForever && active) Object.assign(input, gateHeldForever);
+        if (gateHeldForever && active && !noPlay) Object.assign(input, gateHeldForever);
         if (!active && view.phase !== "waiting") gateHeldForever = null;
+        if (noPlay) {
+          input.useItem = false;
+          input.useSecondary = false;
+          input.useFront = false;
+        }
+        // ---- the fools
+        if (mode === "masher" && !(step?.give && active)) {
+          input.useItem = spamOn;
+          input.useSecondary = spamOn;
+          input.useFront = spamOn;
+        }
+        if (mode === "swerve" && step?.id === "rearGuard") {
+          input.steer = Math.floor(session.currentTick / Math.round(0.5 / DT)) % 2 === 0 ? 0.6 : -0.6;
+        }
+        if (step?.give && step.objective && buttonOfItem(step.give) !== null) {
+          const used = active && charges(step.give) < itemMeta(step.give).charges;
+          if (mode === "resetter") {
+            if (view.phase === "waiting" && !resetPre.has(step.id)) {
+              resetPre.add(step.id);
+              input.reset = true;
+              log.events.push(`resetBefore:${step.id}@${session.currentTick}`);
+            } else if (used && !resetPost.has(step.id)) {
+              resetPost.add(step.id);
+              input.reset = true;
+              log.events.push(`resetAfter:${step.id}@${session.currentTick}`);
+            }
+          }
+          if (mode === "wreck" && WRECK_STEPS.includes(step.id) && used && !wrecked.has(step.id)) {
+            wrecked.add(step.id);
+            d.setHealth(0);
+            log.events.push(`wreck:${step.id}@${session.currentTick}`);
+          }
+        }
       }
       d.setInput({ ...NEUTRAL_INPUT, ...input });
       const tick0 = session.currentTick;
@@ -325,27 +524,29 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     r.equal("identical final car state", b.end, a.end);
     r.equal("identical tick count", b.ticks, a.ticks);
   });
-  await run("tutorial:newStepsPassAnyway", async (r) => {
-    // a student who does nothing at the v23 steps (confirms the cards, never fires, never drifts): every step passes anyway
+  await run("tutorial:lazyStudent", async (r) => {
+    // v24: a student who confirms the v23 cards and then does nothing (never aims, never fires, never drifts). An aim step
+    // is a restart that costs no failure the first time the car passes its deadline unused, then counts: after its allowed
+    // attempts every step passes anyway (never completed), the Rookie steps after UNUSED_FAIL_S of no use.
+    // (Smoke is in the list too: its card has no Continue, so even this student presses the item button there)
     const lazy = ["chainShot", "chainPair", "harpoon", "breakFree", "anchor", "smoke"];
+    const stuck = lazy.filter((id) => id !== "smoke");
     const log = await play(ctx, { lazy, stopAtStep: "smokeLookBack" });
     if (verbose) console.log(`tutorial lazy: ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
     const done = new Set(ids(log));
-    for (const id of lazy) r.ok(`step "${id}" is not completed`, !done.has(id), String(done.has(id)), "false");
-    for (const id of ["chainShot", "chainPair", "harpoon", "breakFree", "anchor"]) {
+    for (const id of stuck) r.ok(`step "${id}" is not completed`, !done.has(id), String(done.has(id)), "false");
+    r.ok(
+      "smoke: completed at its only-card press",
+      done.has("smoke") && !log.notices.some((x) => x.includes(":smoke@")),
+    );
+    for (const id of stuck) {
       const n = log.notices.filter((x) => x.includes(`:${id}@`));
       r.ok(
-        `${id}: retried, then passes anyway`,
-        n.length >= 2 && n[0]!.startsWith("retry:") && n[n.length - 1]!.startsWith("passAnyway:"),
+        `${id}: restarted, then passes anyway`,
+        n.length >= 1 && n[n.length - 1]!.startsWith("passAnyway:"),
         n.join(" ") || "none",
       );
     }
-    const smoke = log.notices.filter((x) => x.includes(":smoke@"));
-    r.ok(
-      "smoke: passes anyway after the timeout",
-      smoke.length === 1 && smoke[0]!.startsWith("passAnyway:"),
-      smoke.join(" ") || "none",
-    );
     r.ok("the run got past the smoke hint", ids(log).includes("smokeLookBack"), ids(log).join(","));
   });
   await run("tutorial:newItemsRun", async (r) => {
@@ -362,6 +563,131 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       ids(log).join(","),
     );
     r.ok("no retries or pass-anyway notices", log.notices.length === 0, log.notices.join(" ") || "none", "none");
+  });
+  // ---- v24 fool-proofing: each student must still finish every objective step, with no pass-anyway notice
+  const fool = async (
+    r: Rec,
+    mode: Mode,
+    extra: (log: RunLog) => void = () => undefined,
+    opt: Options = {},
+  ): Promise<RunLog> => {
+    const log = await play(ctx, { ...opt, mode });
+    if (verbose)
+      console.log(`tutorial ${mode}: ${log.completed.join(" ")} | ${log.notices.join(" ")} | ${log.events.join(" ")}`);
+    r.ok("the tutorial reaches finished", log.finished, String(log.finished));
+    const done = new Set(ids(log));
+    const missing = TUTORIAL_STEPS.filter((s) => !done.has(s.id)).map((s) => s.id);
+    r.ok("every step completed", missing.length === 0, missing.join(",") || "none", "none");
+    const pass = log.notices.filter((n) => n.startsWith("passAnyway:"));
+    r.ok("no pass-anyway notice", pass.length === 0, pass.join(" ") || "none", "none");
+    r.ok("the item invariant was checked", log.invariantChecks > 15, String(log.invariantChecks), "> 15");
+    r.ok(
+      "every card of a give step found the item mounted with full charges",
+      log.invariant.length === 0,
+      log.invariant.join(" | ") || "none",
+      "none",
+    );
+    extra(log);
+    return log;
+  };
+  await run("tutorial:buttonMasher", async (r) => {
+    await fool(r, "masher");
+  });
+  await run("tutorial:resetter", async (r) => {
+    await fool(r, "resetter", (log) => {
+      const after = log.events.filter((e) => e.startsWith("resetAfter:"));
+      r.ok("a reset after the use of at least 12 items", after.length >= 12, String(after.length), ">= 12");
+      for (const e of after) {
+        const id = e.split(":")[1]!.split("@")[0]!;
+        const at = Number(e.split("@")[1]);
+        const doneAt = Number(log.completed.find((c) => c.startsWith(`${id}@`))?.split("@")[1] ?? Infinity);
+        // the reset restarted the step (attempt 2), unless the item's effect finished it the very same moment
+        r.ok(
+          `${id}: restarted by the reset (or finished within 5 ticks of it)`,
+          (log.attempts[id] ?? 0) >= 2 || doneAt - at <= 5,
+          `attempts ${log.attempts[id] ?? 0}, reset @${at}, done @${doneAt}`,
+        );
+      }
+    });
+  });
+  await run("tutorial:continueOnly", async (r) => {
+    await fool(r, "continueOnly");
+  });
+  await run("tutorial:badAim", async (r) => {
+    await fool(r, "badAim", (log) => {
+      for (const id of ["darts", "chainShot", "chainPair", "harpoon", "anchor", "lookBack"])
+        r.ok(
+          `${id}: first attempt missed, second completed`,
+          (log.attempts[id] ?? 0) >= 2,
+          String(log.attempts[id] ?? 0),
+          ">= 2",
+        );
+    });
+  });
+  await run("tutorial:rearGuardSwerve", async (r) => {
+    await fool(r, "swerve", (log) => {
+      const hits = log.guardHits;
+      r.ok("the shield was hit at least once", hits.length >= 1, hits.join(",") || "none", ">= 1");
+      r.ok("rearGuard completed as done", ids(log).includes("rearGuard"), ids(log).join(","));
+      if (verbose) console.log(`tutorial swerve: rear hits ${hits.join(",")}, attempts ${log.attempts["rearGuard"]}`);
+    });
+  });
+  await run("tutorial:wreckMidStep", async (r) => {
+    await fool(r, "wreck", (log) => {
+      r.ok(
+        "wrecked in every one of the steps",
+        log.events.filter((e) => e.startsWith("wreck:")).length === WRECK_STEPS.length,
+        log.events.join(" "),
+      );
+      // a step whose objective the item finishes before the wreck is over (a missile already in flight, a drop the Rookie
+      // drives into) is simply done; the others restart after the respawn
+      let restarted = 0;
+      for (const id of WRECK_STEPS) {
+        const at = Number(log.events.find((e) => e.startsWith(`wreck:${id}@`))?.split("@")[1]);
+        const doneAt = Number(log.completed.find((c) => c.startsWith(`${id}@`))?.split("@")[1] ?? Infinity);
+        const again = (log.attempts[id] ?? 0) >= 2;
+        if (again) restarted++;
+        r.ok(
+          `${id}: restarted after the wreck, or done before the respawn`,
+          again || doneAt - at < 150,
+          `attempts ${log.attempts[id] ?? 0}, wreck @${at}, done @${doneAt}`,
+        );
+      }
+      r.ok("at least three of them restarted", restarted >= 3, String(restarted), ">= 3");
+    });
+  });
+  await run("tutorial:neverPresses", async (r) => {
+    // confirms every card, never uses any item, never drifts: it must still reach the end (pass-anyway notices are expected)
+    const log = await play(ctx, { mode: "neverPress", limitS: NEVER_PRESSES_LIMIT_S });
+    if (verbose)
+      console.log(
+        `tutorial neverPresses: ${log.completed.length} done | ${log.notices.join(" ")} | ${(log.ticks * DT).toFixed(0)} s`,
+      );
+    if (verbose)
+      console.log(
+        `tutorial neverPresses time per step: ${Object.entries(log.longest)
+          .map(([k, v]) => `${k}=${v.toFixed(0)}`)
+          .join(" ")}`,
+      );
+    r.ok("the tutorial reaches finished", log.finished, String(log.finished));
+    r.ok(
+      "within the sim time limit",
+      log.ticks * DT < NEVER_PRESSES_LIMIT_S,
+      `${(log.ticks * DT).toFixed(0)} s`,
+      `< ${NEVER_PRESSES_LIMIT_S} s`,
+    );
+    const worst = Object.entries(log.longest).sort((a, b) => b[1] - a[1])[0] ?? ["none", 0];
+    r.ok(
+      "no step runs longer than 60 s (outside its cards and the drive to it)",
+      worst[1] <= 60,
+      `${worst[0]} ${worst[1].toFixed(1)} s`,
+      "<= 60 s",
+    );
+    r.ok(
+      "it does not spin on a restart loop",
+      Object.values(log.attempts).every((a) => a <= 6),
+      JSON.stringify(log.attempts),
+    );
   });
   return results;
 }

@@ -3,14 +3,14 @@
 //
 // Cheap per frame: update() compares a few cached keys and numbers and writes to the DOM only when one changed. The
 // spotlight rectangles are polled at ~10 Hz while a spotlight is up. The root takes no pointer events (the touch buttons
-// under the dim layer must stay usable: the freeze waits for their press); only a confirm card takes taps.
+// under the dim layer must stay usable: the freeze waits for their press); a card that is accepting takes taps (Continue).
 import type { TouchSettings } from "../../app/AppState";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import type { TouchControls } from "../../input/TouchControls";
 import { CHAPTER_TITLES, TUTORIAL_STEPS, TUTORIAL_TUNING } from "../../tutorial/script";
 import type { HudSpot, TutorialStep } from "../../tutorial/script";
-import { cardFor, hintText, noticeText, objectiveText } from "../../tutorial/tutorialText";
-import type { PromptItem, TutorialCard } from "../../tutorial/tutorialText";
+import { cardFor, hintText, noticeText, objectiveText, stripPrompt } from "../../tutorial/tutorialText";
+import type { PromptItem, StripPart, TutorialCard } from "../../tutorial/tutorialText";
 import type { Action } from "../../input/bindings";
 import type { TutorialView } from "../../tutorial/types";
 import { drawPrompt, promptWidth } from "./promptGlyph";
@@ -22,7 +22,7 @@ export interface TutorialOverlayDeps {
   touch: TouchControls | null;
   /** HUD part rectangles in viewport CSS px (RaceSession.hudScreenRect). */
   hudRect: (part: HudSpot) => { x: number; y: number; w: number; h: number } | null;
-  /** Enter key / tap on a confirm card. */
+  /** Enter key / tap on any accepting freeze card (v24: Continue). */
   onConfirm: () => void;
 }
 
@@ -39,6 +39,10 @@ const SPOT_PAD = 10;
 const POLL_MS = 100;
 const GLYPH_PX = 56;
 const GLYPH_PX_TOUCH = 44;
+const FOOT_PX = 28;
+const FOOT_PX_TOUCH = 24;
+const STRIP_PX = 30;
+const STRIP_PX_TOUCH = 26;
 
 interface Box {
   x: number;
@@ -83,8 +87,10 @@ export class TutorialOverlay {
   private readonly titleEl: HTMLDivElement;
   private readonly bodyEl: HTMLDivElement;
   private readonly promptsEl: HTMLDivElement;
+  private readonly footerEl: HTMLDivElement;
   private readonly objEl: HTMLDivElement;
   private readonly objText: HTMLSpanElement;
+  private readonly objPrompt: HTMLSpanElement;
   private readonly hintEl: HTMLDivElement;
   private readonly noticeEl: HTMLDivElement;
   private readonly fadeEl: HTMLDivElement;
@@ -105,6 +111,8 @@ export class TutorialOverlay {
   private arrowKey = "";
   private lastPoll = -1e9;
   private objKey = "";
+  private objPromptKey = "\0";
+  private objRemind = false;
   private objDone = false;
   private objOn = false;
   private lastObjText = "";
@@ -118,6 +126,7 @@ export class TutorialOverlay {
 
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.code !== "Enter" || e.repeat || !this.visible || !this.confirmReady) return;
+    e.preventDefault(); // not also a focused button
     this.deps.onConfirm();
   };
 
@@ -177,14 +186,16 @@ export class TutorialOverlay {
     this.titleEl = el("div", "tut-title");
     this.bodyEl = el("div", "tut-body");
     this.promptsEl = el("div", "tut-prompts");
-    this.cardEl.append(this.chapterEl, this.titleEl, this.bodyEl, this.promptsEl);
+    this.footerEl = el("div", "tut-footer");
+    this.cardEl.append(this.chapterEl, this.titleEl, this.bodyEl, this.promptsEl, this.footerEl);
     this.cardEl.addEventListener("click", () => {
       if (this.tappable) this.deps.onConfirm();
     });
 
     this.objEl = el("div", "tut-objective");
     this.objText = el("span", "tut-obj-text");
-    this.objEl.append(el("span", "tut-obj-tick", "✓"), this.objText);
+    this.objPrompt = el("span", "tut-obj-prompt");
+    this.objEl.append(el("span", "tut-obj-tick", "✓"), this.objText, this.objPrompt);
     this.hintEl = el("div", "tut-hint");
     this.noticeEl = el("div", "tut-notice");
     this.fadeEl = el("div", "tut-fade");
@@ -217,9 +228,10 @@ export class TutorialOverlay {
     }
     const cardOpacity = carded ? (view.phase === "frozen" ? 1 : view.freeze) : 0;
     this.setCardOpacity(cardOpacity, carded);
-    const confirmCard = !!this.card?.confirm && carded;
     const accepting = carded && view.accepting;
-    this.confirmReady = confirmCard && view.phase === "frozen" && view.accepting;
+    // v24: Continue (Enter / tap) works on every freeze card once it is accepting
+    const itemOnly = step?.gate?.kind === "press" && step.gate.only === true; // Flares / Smoke: no Continue
+    this.confirmReady = carded && !itemOnly && view.phase === "frozen" && view.accepting;
     if (accepting !== this.accepting) {
       this.accepting = accepting;
       this.root.classList.toggle("tut-wait", carded && !accepting);
@@ -243,7 +255,7 @@ export class TutorialOverlay {
     );
 
     // ---- objective strip, hint toast, notices
-    this.updateObjective(view, live);
+    this.updateObjective(view, live, ctx);
     this.updateHint(view, ctx);
     this.updateNotice(view);
   }
@@ -287,6 +299,15 @@ export class TutorialOverlay {
     if (touch && card.hold) this.promptsEl.appendChild(el("span", "tut-hold", "HOLD"));
     for (const item of card.prompts) this.promptsEl.appendChild(this.itemNode(item, H));
     if (card.tail) this.promptsEl.appendChild(el("span", "tut-word", card.tail));
+    // the small "to continue" line under the gate prompt (press cards; a confirm card's own prompt row is that line)
+    this.footerEl.replaceChildren();
+    const f = card.footer;
+    if (f) {
+      const FH = touch ? FOOT_PX_TOUCH : FOOT_PX;
+      if (f.lead) this.footerEl.appendChild(el("span", "tut-word", f.lead));
+      for (const item of f.items) this.footerEl.appendChild(this.itemNode(item, FH));
+      if (f.tail) this.footerEl.appendChild(el("span", "tut-word", f.tail));
+    }
     this.cardPos = "\0"; // re-place the new card (desktop raise / touch side)
     this.spotKey = "\0"; // the spotlit controls follow the card
     this.lastPoll = -1e9;
@@ -458,11 +479,13 @@ export class TutorialOverlay {
 
   // ------------------------------------------------------------------ objective, hint, notices
 
-  private updateObjective(view: TutorialView, live: boolean): void {
+  private updateObjective(view: TutorialView, live: boolean, ctx: TutorialOverlayContext): void {
     const step = view.step;
     let text = "";
     let done = false;
     let on = false;
+    let parts: StripPart[] | null = null;
+    let pkey = "";
     if (live && step && view.objective && step.objective && (view.phase === "active" || view.phase === "easingIn")) {
       text = objectiveText(step, view.objective);
       done = view.objective.done;
@@ -470,6 +493,8 @@ export class TutorialOverlay {
       if (on) {
         this.lastObjText = text;
         this.lastObjStep = step.id;
+        pkey = `${step.id}|${ctx.device}|${ctx.padStyle}|${ctx.touch.scheme}|${ctx.touch.pedalDrift}|${view.reminder ? 1 : 0}`;
+        if (pkey !== this.objPromptKey) parts = stripPrompt(step, ctx.device, ctx.padStyle, ctx.touch, view.reminder);
       }
     } else if (view.notice?.kind === "done" && view.notice.age < 1.2) {
       // the step already moved on: keep the strip up with its tick for a moment
@@ -483,6 +508,18 @@ export class TutorialOverlay {
       if (!on) this.objKey = "";
     }
     if (!on) return;
+    if (pkey !== this.objPromptKey && pkey !== "") {
+      this.objPromptKey = pkey;
+      this.buildStrip(parts, ctx.device === "touch");
+    } else if (pkey === "" && this.objPromptKey !== "") {
+      this.objPromptKey = "";
+      this.buildStrip(null, false); // the finished objective's tick: no prompt
+    }
+    const remind = view.reminder && pkey !== "" && this.objPrompt.childElementCount > 0;
+    if (remind !== this.objRemind) {
+      this.objRemind = remind;
+      this.objPrompt.classList.toggle("tut-remind", remind);
+    }
     if (text !== this.objKey) {
       this.objKey = text;
       this.objText.textContent = text;
@@ -495,6 +532,19 @@ export class TutorialOverlay {
         void this.objEl.offsetWidth; // restart the animation
         this.objEl.classList.add("tut-flash");
       }
+    }
+  }
+
+  /** The objective strip's button prompt (glyphs / words); null hides it. */
+  private buildStrip(parts: StripPart[] | null, touch: boolean): void {
+    this.objPrompt.replaceChildren();
+    this.objPrompt.hidden = !parts || parts.length === 0;
+    if (!parts) return;
+    const H = touch ? STRIP_PX_TOUCH : STRIP_PX;
+    for (const part of parts) {
+      if ("text" in part) this.objPrompt.appendChild(el("span", "tut-word", part.text));
+      else if ("joiner" in part) this.objPrompt.appendChild(el("span", "tut-joiner", part.joiner));
+      else this.objPrompt.appendChild(glyphCanvas(part.prompt, H));
     }
   }
 
