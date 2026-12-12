@@ -192,9 +192,9 @@ export const ITEMS: Record<ItemId, ItemDef> = {
 };
 
 /**
- * The item the box gives `car`, or null when nothing can be given (every item capped). Rolls over the whole roster, so a
- * full loadout still takes a box: an empty mount or a top-up has full weight, a different item in that mount
- * TUNING.weapons.replaceWeight, the same item at its cap 0. The last two items the car rolled (`car.recentRolls`) are
+ * The item the box gives `car`, or null when nothing can be given (every item capped). Empty mounts come first: while
+ * any mount is empty the roll is over the items for the empty mounts only. A full loadout still takes a box: a top-up has
+ * full weight, a different item in that mount TUNING.weapons.replaceWeight, the same item at its cap 0 (pickupFactor). The last two items the car rolled (`car.recentRolls`) are
  * penalised (TUNING.weapons.repeatPenalty). Consumes one rng draw when it rolls.
  */
 export function rollItem(ctx: GameContext, car: Car): ItemId | null {

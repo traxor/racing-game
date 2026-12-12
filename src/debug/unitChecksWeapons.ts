@@ -476,9 +476,31 @@ function rollChecks(r: UnitRecorder): void {
   const ctx = { ...fakeCtx([full]), rng: () => (draws++, 0.5) } as GameContext;
   rollItem(ctx, full);
   r.eq("roll: one rng draw per roll", draws, 1);
+  // empty mounts come first: a car with only darts (below the cap) rolls front / rear items only
+  const roofOnly = fakeCar(emptyLoadout());
+  addItem(roofOnly.loadout, "darts");
+  roofOnly.loadout.roof!.charges = 1;
+  const seenEmpty = new Set<string>();
+  for (let i = 0; i < 60; i++)
+    seenEmpty.add(
+      rollItem(
+        ctxAt([roofOnly], 1, () => (i + 0.5) / 60),
+        roofOnly,
+      ) ?? "null",
+    );
+  r.ok(
+    "roll: with an empty mount only items for the empty mounts roll (no top-up, no replacement)",
+    [...seenEmpty].every((id) => id !== "null" && ITEMS[id as keyof typeof ITEMS].slot !== "roof"),
+    [...seenEmpty].sort().join(","),
+  );
+  // every mount filled, none at its cap: the whole roster can roll (top-ups and replacements)
   const roofFull = fakeCar(emptyLoadout());
   addItem(roofFull.loadout, "darts");
   roofFull.loadout.roof!.charges = 1; // below the cap of 3: more darts can still be picked up
+  addItem(roofFull.loadout, "grapple");
+  roofFull.loadout.front!.charges = 1; // below the cap of 2
+  addItem(roofFull.loadout, "smoke");
+  roofFull.loadout.rear!.charges = 10; // fuel below the cap
   const seen = new Set<string>();
   for (let i = 0; i < 60; i++)
     seen.add(
@@ -488,7 +510,7 @@ function rollChecks(r: UnitRecorder): void {
       ) ?? "null",
     );
   r.eq(
-    "roll: darts below the cap: the whole roster can roll (top-up, empty mounts, replacements)",
+    "roll: every mount filled, none capped: the whole roster can roll (top-ups, replacements)",
     [...seen].sort(),
     [...ITEM_IDS].sort(),
   );
@@ -640,23 +662,29 @@ function rollChecks(r: UnitRecorder): void {
     "roll: items for an empty mount keep their relative weights",
     Math.abs(withMissile.get("oil")! / withMissile.get("mine")! / (plain.get("oil")! / plain.get("mine")!) - 1) < 0.06,
   );
-  const darts = (withMissile.get("darts") ?? 0) / (withMissile.get("oil") ?? 1);
-  const dartsPlain = (plain.get("darts") ?? 0) / (plain.get("oil") ?? 1);
-  r.ok(
-    "roll: a different roof item is weighted by replaceWeight against an empty mount's",
-    Math.abs(darts / dartsPlain - rw) < 0.02,
-    (darts / dartsPlain).toFixed(3),
-    rw.toFixed(2),
-  );
   r.eq(
-    "pickupFactor: empty 1, top-up 1, different item replaceWeight, same at cap 0",
+    "roll: while a mount is empty no item for a filled mount rolls (empty mounts first)",
+    (withMissile.get("darts") ?? 0) + (withMissile.get("gatling") ?? 0),
+    0,
+  );
+  // every mount filled: a different item is weighted by replaceWeight against a top-up
+  const fullL = emptyLoadout();
+  addItem(fullL, "missile");
+  addItem(fullL, "grapple");
+  fullL.front!.charges = 1;
+  addItem(fullL, "smoke");
+  r.eq(
+    "pickupFactor: empty 1; with an empty mount a filled mount 0; all filled: top-up 1, different replaceWeight, same at cap 0",
     [
       pickupFactor(emptyLoadout(), "darts"),
       pickupFactor(carrying.loadout, "oil"),
       pickupFactor(carrying.loadout, "darts"),
       pickupFactor(carrying.loadout, "missile"),
+      pickupFactor(fullL, "grapple"),
+      pickupFactor(fullL, "darts"),
+      pickupFactor(fullL, "missile"),
     ],
-    [1, 1, rw, 0],
+    [1, 1, 0, 0, 1, rw, 0],
   );
 }
 

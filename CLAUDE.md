@@ -68,7 +68,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Weapons (weapons v3, complete, `docs/WEAPONS.md`):** item boxes (single boxes plus **item rows** of 3-5 across the
   road, about one row every 350-450 m on Pinewood and Canyon, `MapDefinition.itemRows`; one pass through a row gives one
   item, `TUNING.pickup.rowLockout`; all boxes draw as thin instances of one mesh) roll from a 16-item roster weighted by race position
-  (`TUNING.weapons.roll`: the leader rolls ~54% defensive, the last car ~62% offensive; shares in docs/WEAPONS.md; a fresh item seed per race, the last 2 rolls are penalised, and a box can replace a mounted item: `replaceWeight` 0.5). Cars carry
+  (`TUNING.weapons.roll`: the leader rolls ~54% defensive, the last car ~62% offensive; shares in docs/WEAPONS.md; a fresh item seed per race, the last 2 rolls are penalised, a box fills an empty mount first; only with every mount filled can it top up or replace a mounted item: `replaceWeight` 0.5). Cars carry
   items on three visible mounts and drive them with **Primary fire** (E/Ctrl, pad X: roof), **Front fire** (F, pad LB, touch FRONT; v23),
   **Secondary fire** (Q, pad B: rear) and **Look back** (C, pad RB, held: rear camera, roof weapons aim backward). Roof: **Seeker** (homing), **Darts** (3
   unguided rockets), **Tail-gunner** (always backward, homing), **Hornet** (6 weak homing micro-missiles), **Gatling**

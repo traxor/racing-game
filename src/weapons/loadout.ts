@@ -82,11 +82,20 @@ export function pickupMode(l: Loadout, id: ItemId): PickupMode {
   return cur !== null && cur.id !== id ? "replace" : "none";
 }
 
-/** Roll weight multiplier of `id` for this loadout: 1 for an empty mount or a top-up, TUNING.weapons.replaceWeight for a
- *  different item in that mount, 0 for the same item at its cap. */
+/** Roll weight multiplier of `id` for this loadout. Empty mounts come first: while any mount is empty only items for an
+ *  empty mount can roll (1). With every mount filled: 1 for a top-up, TUNING.weapons.replaceWeight for a different item
+ *  in that mount, 0 for the same item at its cap. */
 export function pickupFactor(l: Loadout, id: ItemId): number {
+  if (l[itemMeta(id).slot] === null) return 1;
+  if (hasEmptyMount(l)) return 0; // fill the empty mount before topping up or replacing anything
   const m = pickupMode(l, id);
   return m === "add" ? 1 : m === "replace" ? TUNING.weapons.replaceWeight : 0;
+}
+
+/** Is any mount empty? */
+export function hasEmptyMount(l: Loadout): boolean {
+  for (const slot of MOUNT_SLOTS) if (l[slot] === null) return true;
+  return false;
 }
 
 /** Could a box give this loadout anything? false only when every item is capped (a car drives through the box). A full

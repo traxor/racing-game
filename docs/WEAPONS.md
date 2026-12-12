@@ -67,7 +67,8 @@ interface Loadout { roof: MountedItem | null; front: MountedItem | null; rear: M
   `weight(position, total, loadout)` so the roll prefers items for empty slots.
 - **Pickup rule:** the roll is weighted by race position and by which slots are empty. A box gives an item for an
   empty slot if there is one; the same item as already mounted adds charges (capped); since v7 a different item in a mount can be
-  replaced (weight x `replaceWeight` 0.5, see "Weapons v7 step 1" below). Max three items at once, one per slot.
+  replaced (weight x `replaceWeight` 0.5, see "Weapons v7 step 1" below); since 0.26 an empty mount is always filled before
+  anything is topped up or replaced. Max three items at once, one per slot.
 - **Inputs** (`types.ts` `InputState`): `useItem` stays the field name of **Primary fire** (roof weapon; held, so
   the gatling can use the hold); add `useSecondary` = **Secondary fire** (the rear item: drop a hazard, fire flares)
   and `lookBack` (held: rear camera, and aims the roof weapon backward: Seeker launched backward, gatling rear arc).
@@ -348,8 +349,9 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
   and netsim keep the constant (netsim replays pass the server race's seed).
 - **Repeat avoidance:** `Car.recentRolls` (last 2 rolls, newest first, reset on restart, kept over a respawn); weight x
   `TUNING.weapons.repeatPenalty` [0.25, 0.6].
-- **Replacement:** `rollItem` rolls over the whole roster: empty mount or top-up weight x 1, a different item in that mount weight x
-  `TUNING.weapons.replaceWeight` (0.5), the same item at its cap 0. `pickUpItem` (`pickups/ItemTypes.ts`) adds or swaps with
+- **Replacement:** empty mounts come first (0.26): while any mount is empty, `rollItem` rolls only items for the empty
+  mounts (`pickupFactor` 0 for a top-up or a replacement then). With every mount filled it rolls over the whole roster: a
+  top-up weight x 1, a different item in that mount weight x `TUNING.weapons.replaceWeight` (0.5), the same item at its cap 0. `pickUpItem` (`pickups/ItemTypes.ts`) adds or swaps with
   the pure `replaceItem` (`weapons/loadout.ts`): a replaced gatling is reset, a replaced shield drops as debris (`expireShield`).
   The HUD tags the mount SWAPPED for 0.9 s. Checks: `unit: weapons replace and repeats`, `fullLoadoutSwapsAtBox`.
 - **Own hazards:** they can hit their owner 1.5 s after the drop.

@@ -693,8 +693,9 @@ export const TUNING = {
     },
     // Repeat avoidance: weight multipliers for the item a car rolled last and the one before it (Car.recentRolls).
     repeatPenalty: [0.25, 0.6],
-    // A box rolls over the whole roster: an item for a mount that holds a different item is weighted by this on top of
-    // its position weight, and replaces what is mounted (weapons/loadout.ts replaceItem).
+    // Empty mounts come first: while any mount is empty a box rolls only items for the empty mounts. With every mount
+    // filled it rolls over the whole roster: an item for a mount that holds a different item is weighted by this on top
+    // of its position weight, and replaces what is mounted (weapons/loadout.ts pickupFactor / replaceItem).
     replaceWeight: 0.5,
     // A shield already mounted takes a box again (refreshed to full hp and life) while its hp is below full or its life
     // is down to this fraction (a fresh, undamaged one counts as a full mount and the car drives through the box).
