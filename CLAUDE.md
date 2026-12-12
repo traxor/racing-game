@@ -293,11 +293,16 @@ WP7 integration pass with its measured numbers); `docs/HANDLING.md`, `docs/AI.md
 - `npm run build` — type check + production build
 - `npm run preview` — serve the production build
 - `npm run sim` — headless (Node, NullEngine + Havok): `unit:` pure-logic suites (`src/debug/unitChecks*.ts`), map
-  scenarios, `smoothness:` checks, `scenarios/offline/*.json`, then a leak/lifecycle check (Havok bodies and shapes; skipped when filtered); `-- <name>` filters, `-- -v` verbose
+  scenarios, `smoothness:` checks, `scenarios/offline/*.json`, then a leak/lifecycle check (Havok bodies and shapes; skipped when filtered); `-- <name>` filters, `-- -v` verbose.
+  Sections (unit suites, map groups, suites, each ai scenario, files, lifecycle) run in worker processes, one per performance core
+  (`scripts/workerPool.mjs`, longest first by `node_modules/.cache/sim-timings.json`, reported in order; workers get
+  `RACING_TIME_SCALE` 1.5 for wall-clock checks); `-- -j N` sets the count, `-j 1` = one process (strict time limits); a
+  narrow filter runs in-process. New ai scenarios must be listed in `AI_SCENARIO_NAMES` (shared-lap groups: `AI_SECTION_GROUPS`)
 - `npm run build:server` — bundles the server into `dist-server/server.mjs` (+ Havok wasm; what the Docker image runs:
   `node dist-server/server.mjs`, cold start ~0.3 s instead of a Vite SSR load)
 - `npm run server` — multiplayer server from source via Vite SSR (`src/server/cli.ts`; ws://localhost:8787; env `HOST`, `PORT`, `ALLOWED_ORIGINS`, `MAX_CONNECTIONS`; `-- --debug` enables the sandbox debug channel for
-  loopback clients); `npm run netsim` — headless network acceptance run plus `scenarios/online/*.json`;
+  loopback clients); `npm run netsim` — headless network acceptance run plus `scenarios/online/*.json`, one worker process per scenario
+  (2 per core, at most 14: they mostly wait on the clock; `-- -j N`, `-j 1` = one process);
   `npm run netbot [-- <url> [name] [speedKmh] [class] [--ai <difficulty>]]` — autopilot bot (`--ai`: the racing-line
   AI bot) that joins a running server's lobby (default ws://localhost:8787, name Bot) and drives every race the host starts
 - `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier

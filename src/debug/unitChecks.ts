@@ -1072,19 +1072,24 @@ export async function runUnitSuites(ctx: UnitContext, filter?: string): Promise<
   const out: ScenarioResult[] = [];
   for (const suite of unitSuites()) {
     if (filter && !suite.name.toLowerCase().includes(filter.toLowerCase())) continue;
-    const r = new UnitRecorder();
-    let error: string | undefined;
-    try {
-      await suite.run(r, ctx);
-    } catch (e) {
-      error = e instanceof Error ? (e.stack ?? e.message) : String(e);
-    }
-    out.push({
-      name: suite.name,
-      ok: !error && r.checks.length > 0 && r.checks.every((c) => c.ok),
-      checks: r.checks,
-      ...(error ? { error } : {}),
-    });
+    out.push(await runUnitSuite(suite, ctx));
   }
   return out;
+}
+
+/** One unit suite (a section of the headless run). */
+export async function runUnitSuite(suite: UnitSuite, ctx: UnitContext): Promise<ScenarioResult> {
+  const r = new UnitRecorder();
+  let error: string | undefined;
+  try {
+    await suite.run(r, ctx);
+  } catch (e) {
+    error = e instanceof Error ? (e.stack ?? e.message) : String(e);
+  }
+  return {
+    name: suite.name,
+    ok: !error && r.checks.length > 0 && r.checks.every((c) => c.ok),
+    checks: r.checks,
+    ...(error ? { error } : {}),
+  };
 }
