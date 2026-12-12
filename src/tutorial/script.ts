@@ -434,7 +434,8 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     setup: { rookie: "follow" },
     rookieFire: "grapple",
     rookieHoldFront: true,
-    rookieRefire: 2,
+    // the Rookie's line reels it in to a ram within ~1.5 s: it harpoons again and again along the stretch
+    rookieRefire: 12,
     objective: {
       spec: { type: "tetherBroken", cause: "slip" },
       by: "breakOut",

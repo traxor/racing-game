@@ -51,6 +51,8 @@ export const TUTORIAL_SCENARIO_NAMES = [
   // v24 round 3: the item is back after every Reset / respawn teleport; the playground at the end
   "tutorial:resetRefill",
   "tutorial:playground",
+  // a slow player on the Break free step: the Rookie's line ends by itself (reeled in) several times before the first drift
+  "tutorial:breakFreeSlow",
 ];
 
 const DT = TUNING.sim.fixedDt;
@@ -92,6 +94,8 @@ interface Options {
   lazy?: readonly string[];
   /** Begin the tutorial at this chapter (the "New items" entry). */
   tutorialRun?: TutorialRun;
+  /** The student drives straight for this many seconds of the breakFree objective before it starts to drift. */
+  breakFreeDelayS?: number;
 }
 
 interface RunLog {
@@ -569,7 +573,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
           }
         }
         // v23: the harpoon is broken by a drift: weave until the Rookie's harpoon lets go
-        if (play && step?.id === "breakFree") {
+        if (play && step?.id === "breakFree" && activeTicks >= (opt.breakFreeDelayS ?? 0) / DT) {
           input.drift = true;
           input.throttle = 1;
           input.brake = 0;
@@ -1132,6 +1136,30 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       r.ok(`${c.id}: health unchanged 1 s later`, c.hp1 >= c.hp0 - 1e-6, `${c.hp0.toFixed(1)} -> ${c.hp1.toFixed(1)}`);
     }
     noCrash(r, log);
+  });
+  await run("tutorial:breakFreeSlow", async (r) => {
+    // the player drives straight for 6 s after the card: the Rookie's harpoon reels in and ends (not the player's doing) more
+    // than once in that time. None of that is a failure: the Rookie harpoons again, and the first drift after it completes
+    // the step on its first attempt.
+    const log = await play(ctx, { stopAtStep: "anchor", breakFreeDelayS: 6 });
+    if (verbose)
+      console.log(`tutorial breakFreeSlow: ${log.notices.join(" ")} | attempts ${JSON.stringify(log.attempts)}`);
+    r.ok(
+      "breakFree completed",
+      log.completed.some((c) => c.startsWith("breakFree@")),
+      log.completed.join(","),
+    );
+    r.ok("breakFree: on the first attempt", log.attempts["breakFree"] === 1, String(log.attempts["breakFree"]), "1");
+    r.ok(
+      "breakFree: no retry or pass-anyway notice",
+      !log.notices.some((n) => n.includes(":breakFree@")),
+      log.notices.join(" "),
+    );
+    r.ok(
+      "breakFree: it ran for at least the 6 s wait",
+      (log.longest["breakFree"] ?? 0) >= 6,
+      String(log.longest["breakFree"]),
+    );
   });
   await run("tutorial:resetRefill", async (r) => {
     // v24 round 3: at every moment of every `give` step (before the zone with the box item not yet picked up, before the zone

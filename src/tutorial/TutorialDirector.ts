@@ -540,7 +540,8 @@ export class TutorialDirector implements TutorialControl {
       e.owner !== PLAYER &&
       (e.carA === PLAYER || e.carB === PLAYER)
     ) {
-      this.tetherBroke = true;
+      // only a line the player broke stops the Rookie: any other end (reeled in, ran out) and it harpoons again
+      if (e.cause === "slip" || e.cause === "tension") this.tetherBroke = true;
       noteTetherBroken(this.obj, e.cause ?? "");
     }
   }

@@ -218,3 +218,11 @@ entry one sentence on attempts, the item lock and Continue.
   "Skip this step" / "Skip tutorial", a "Finish tutorial" (`App.finishTutorial`: the normal `tutorialDone` screen). The first frame of the mode sets
   `tutorialDone` and `tutorialSeenVersion`.
 - Checks: `unit: tutorial playground`, `tutorial:playground` (figure of 8, 8 items mounted, 5 fired, hits, Reset, no card / notice, Rookie <= 80 m).
+
+## As built, round 4 (Break free)
+
+- The Rookie's harpoon reels the Rookie in and ends as a ram about 1.5 s after it hooks (`harpoon.closeM`). The objective
+  treated any end that was not a slide as a failure, so the step failed almost at once for a player who had not drifted
+  yet. Now only the deadline zone fails it: a line that ends by itself is ignored and the Rookie harpoons again
+  (`rookieRefire: 12`) until the player slides free. Scenario `tutorial:breakFreeSlow`.
+

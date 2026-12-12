@@ -34,7 +34,6 @@ const FLAG_REPAIR = 4;
 const FLAG_PAIR = 8;
 const FLAG_LOCK = 16;
 const FLAG_BROKEN_SLIP = 32;
-const FLAG_BROKEN_OTHER = 64;
 
 export interface ObjState {
   /** Seconds since the objective started. */
@@ -135,7 +134,7 @@ export function noteChainPair(s: ObjState): void {
 }
 /** A harpoon of the Rookie on the player broke: freed by a drift ("slip") or by outrunning the line ("tension") counts as breaking free, any other cause (the Rookie let go, the line ran out) does not. */
 export function noteTetherBroken(s: ObjState, cause: string): void {
-  s.flags |= cause === "slip" || cause === "tension" ? FLAG_BROKEN_SLIP : FLAG_BROKEN_OTHER;
+  if (cause === "slip" || cause === "tension") s.flags |= FLAG_BROKEN_SLIP;
 }
 
 export type ObjResult = "pending" | "done" | "failed" | "timeout";
@@ -240,7 +239,8 @@ export function tickObjective(rule: ObjectiveRule, s: ObjState, p: ObjSample, dt
       done = s.towS >= TOW_SECONDS;
       break;
     case "tetherBroken":
-      if ((s.flags & FLAG_BROKEN_OTHER) !== 0 && (s.flags & FLAG_BROKEN_SLIP) === 0) return "failed"; // let go, ran out, snapped
+      // a line that ended any other way (reeled in to a ram after ~1.5 s, ran out, let go) is NOT a failure: the Rookie
+      // harpoons again (rookieRefire) until the player slides free or reaches the deadline zone
       done = (s.flags & FLAG_BROKEN_SLIP) !== 0;
       break;
     case "anchorSwing":

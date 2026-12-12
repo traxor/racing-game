@@ -77,14 +77,14 @@ function objectives(r: UnitRecorder): void {
   for (let i = 0; i < 30; i++) tickObjective(tow, s, { ...SAMPLE, towing: i % 2 === 0 }, DT, false); // flicker: half of 0.5 s
   r.ok("harpoonTow: only the ticks under tow count", objectiveProgress(tow.spec, s, 60).progress < 0.3);
 
-  // tetherBroken: freed by slip or by outrunning the line; any other end fails
+  // tetherBroken: freed by slip or by outrunning the line; any other end only waits for the Rookie's next harpoon
   const brk = rule({ type: "tetherBroken", cause: "slip" }, { by: "breakOut" });
   for (const [cause, want] of [
     ["slip", "done"],
     ["tension", "done"],
-    ["ttl", "failed"],
-    ["manual", "failed"],
-    ["wreck", "failed"],
+    ["ttl", "pending"],
+    ["manual", "pending"],
+    ["wreck", "pending"],
   ] as const) {
     s = newObjState();
     noteTetherBroken(s, cause);
