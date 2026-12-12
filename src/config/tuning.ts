@@ -40,7 +40,10 @@ export const TUNING = {
       bermPeak: 1, // m from the lane edge where the berm peaks
       iceMarkerSpacing: 24, // m between the marker poles along the ice lane's berms (both sides)
       iceSheetWaterDrop: 0.3, // m, the water plane renders this far below the ice sheet top: the ice thickness (waves and the far-distance depth precision must not poke it through the sheet)
-      barrierStep: 4, // frames (~m) per barrier collider box
+      barrierStep: 4, // frames (~m) per barrier collider piece
+      barrierChamferLength: 1.5, // m: an open end of a wall piece continues this far past the joint as a chamfer (no end face to catch on)
+      barrierChamferDrop: 0.3, // m the chamfer recedes from the road-facing face over that length (slope ~1:5)
+      barrierChamferBackDrop: 0.15, // m the same on the back face (a thin wall: the tip keeps wallThickness minus both drops)
     },
     // Road tunnels (MapDefinition.tunnels, docs/PLAN-v8-snow.md WP3). Defaults for TunnelSpec.
     tunnel: {

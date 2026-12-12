@@ -322,11 +322,14 @@ function missileRoll(d: DebugApi): number {
   return (Math.acos(clamp(minUp, -1, 1)) * 180) / Math.PI;
 }
 
+/** The wall face is on the contour now (it was 0.8 m before it): keeps the run-up the class numbers were tuned with. */
+const WALL_FACE_SHIFT = 0.8;
+
 function wallHit(d: DebugApi, kmh: number): ClassStats["wall80"] {
   const D = getMap("test-oval")!.boundary.distance;
   const wallX = R + T.track.halfWidth + D;
   d.reset();
-  d.teleport(wallX - 45, -80, Math.PI / 2, kmh / 3.6);
+  d.teleport(wallX - 45 + WALL_FACE_SHIFT, -80, Math.PI / 2, kmh / 3.6);
   let minHp = d.snapshot().player.health;
   let atImpact = kmh;
   let prevV = kmh;

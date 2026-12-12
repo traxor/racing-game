@@ -9,7 +9,11 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { PhysicsAggregate } from "@babylonjs/core/Physics/v2/physicsAggregate";
 import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { PhysicsMotionType, PhysicsShapeType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
-import { PhysicsShapeBox, PhysicsShapeContainer } from "@babylonjs/core/Physics/v2/physicsShape";
+import {
+  PhysicsShapeBox,
+  PhysicsShapeContainer,
+  PhysicsShapeConvexHull,
+} from "@babylonjs/core/Physics/v2/physicsShape";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
@@ -21,6 +25,8 @@ import type { Sliced } from "../core/slicing";
 import { CollisionGroup } from "../types";
 import type { BoundaryContour } from "./Boundary";
 import type { SurfaceRange } from "../maps/types";
+import { barrierBoxes, barrierLateral, barrierPieceHull, barrierRuns } from "./barrierRuns";
+import type { BarrierRun } from "./barrierRuns";
 import { iceLaneSegments } from "./iceLane";
 import type { IceLaneSegment } from "./iceLane";
 import { markRoadBody, markSurfaceBody } from "./RoadSurface";
@@ -28,6 +34,8 @@ import { surfaceAtDistance } from "./arcRanges";
 import type { Terrain } from "./Terrain";
 import { inGapAlong } from "./rampFlight";
 import type { RampGap } from "./rampFlight";
+import { placeWall } from "./boundaryWall";
+import type { WallBuilding, WallSegment } from "./boundaryWall";
 import { findTaperMarks } from "./taperMarks";
 import type { TaperMark } from "./taperMarks";
 import { newHit } from "./TrackSpline";
@@ -64,7 +72,15 @@ export interface BuilderOptions {
   /** false: build no Havok bodies (menu backdrop: visuals only, the scene has no physics). Default true. */
   colliders?: boolean;
   /** Invisible boundary wall: contours (src/track/Boundary.ts) become tall thin WALL boxes. */
-  boundary?: { contours: readonly BoundaryContour[]; height: number };
+  boundary?: {
+    contours: readonly BoundaryContour[];
+    height: number;
+    /** Larger on the blocked side of a contour (decides which side of the contour the wall sits on). */
+    outward: (x: number, z: number) => number;
+    /** City buildings and blockades (track/boundaryWall.ts): the wall slides to a backing facade. */
+    buildings?: readonly WallBuilding[];
+    blockades?: readonly WallSegment[];
+  };
   /** "rumble": red/white kerbs on the inside of tight curves (default). "curb": a raised 12 cm concrete curb along
    *  both road edges (city maps). Visual only. */
   kerbStyle?: "rumble" | "curb";
@@ -92,6 +108,7 @@ const DIVIDER_OVERRUN = 0.5;
  *  they reach below the lowest terrain under the piece. */
 const WALL_PIECE = 8;
 const WALL_THICKNESS = 1.6;
+const WALL_MIN_PIECE = 1;
 const WALL_SKIRT = 3;
 
 const ASPHALT_V_METRES = 8;
@@ -179,7 +196,7 @@ export class TrackBuilder {
   private wallNode: TransformNode | null = null;
   private wallBody: PhysicsBody | null = null;
   private wallShape: PhysicsShapeContainer | null = null;
-  private readonly wallChildren: PhysicsShapeBox[] = [];
+  private readonly wallChildren: (PhysicsShapeBox | PhysicsShapeConvexHull)[] = [];
 
   private readonly K: number;
   private readonly isBridge: Uint8Array;
@@ -261,7 +278,7 @@ export class TrackBuilder {
    *  compound to its body. Call once, right after construction. */
   *completeWalls(finish = true): Sliced<void> {
     const b = this.opts.boundary;
-    if (b) yield* this.buildBoundaryWall(b.contours, b.height);
+    if (b) yield* this.buildBoundaryWall(b);
     if (finish) this.finishWalls();
   }
 
@@ -631,26 +648,20 @@ export class TrackBuilder {
       { bridge: Uint8Array; want: Uint8Array }
     >;
 
-    // visual strips, split into runs of (not bridge) / (bridge)
+    // one run list and one lateral-offset rule per side, for the visuals and the colliders alike
+    const runsOf = {
+      [-1]: barrierRuns(masks[-1]!.bridge, masks[-1]!.want, K),
+      [1]: barrierRuns(masks[1]!.bridge, masks[1]!.want, K),
+    } as Record<number, BarrierRun[]>;
+    const flareAt = (k: number): number => this.flare[Math.min(K, Math.max(0, k))]!;
+
+    // visual strips, one per run
     if (!this.opts.lite) {
       for (const side of [-1, 1]) {
-        const isBridge = masks[side]!.bridge;
-        const want = masks[side]!.want;
-        let a = 0;
-        while (a < K) {
-          const kind = isBridge[a]!;
-          const wanted = want[a]!;
-          let b = a;
-          while (b < K && isBridge[b + 1] === kind && want[b + 1] === wanted) b++;
-          b = Math.min(K, b + 1);
-          if (!wanted && !kind) {
-            a = b;
-            continue;
-          }
+        for (const { a, b, kind } of runsOf[side]!) {
           const h = kind ? wallH + 0.15 : wallH;
-          const fl = (k: number): number => (kind ? this.flare[Math.min(K, Math.max(0, k))]! : 0);
-          const inner = (k: number): number => side * (sp.hw[k]! + fl(k));
-          const outer = (k: number): number => side * (sp.hw[k]! + fl(k) + t);
+          const inner = (k: number): number => barrierLateral(kind, side, sp.hw[k]!, flareAt(k));
+          const outer = (k: number): number => inner(k) + side * t;
           const bot = -0.4;
           const md = new MeshData();
           const vv = (k: number): number => (k * sp.ds) / 4;
@@ -668,90 +679,126 @@ export class TrackBuilder {
           this.shadowCasters.push(mesh);
           if (kind) this.visuals.bridges.push(mesh);
           else this.visuals.barriers.push(mesh);
-          a = b;
-          if (b >= K) break;
         }
       }
     }
 
-    // colliders: boxes along both edges in one static compound body
+    // colliders: boxes along the same runs at the same offsets, one static compound body
     const step = TUNING.track.build.barrierStep;
+    const lift = (wallH - 0.4) / 2;
     for (const side of [-1, 1]) {
-      const isBridge = masks[side]!.bridge;
-      const want = masks[side]!.want;
-      for (let i = 0; i < K; i += step) {
-        const i2 = i + step;
-        if (!want[i] && !want[Math.min(K, i2)] && !isBridge[i] && !isBridge[Math.min(K, i2)]) continue;
-        const k0 = sp.wrap(i);
-        const k1 = sp.wrap(i2);
-        // a parapet (no barrier wanted here) follows its flare
-        const fl = (k: number): number =>
-          !want[Math.min(K, k)] && isBridge[Math.min(K, k)] ? this.flare[Math.min(K, k)]! : 0;
-        const lat0 = side * (sp.hw[k0]! + fl(i) + t / 2);
-        const lat1 = side * (sp.hw[k1]! + fl(i2) + t / 2);
-        const lift = (wallH - 0.4) / 2;
-        const p0 = this.pt(i, lat0, lift);
-        const p1 = this.pt(i2, lat1, lift);
-        const cx = (p0[0] + p1[0]) / 2;
-        const cy = (p0[1] + p1[1]) / 2;
-        const cz = (p0[2] + p1[2]) / 2;
-        const dx = p1[0] - p0[0];
-        const dy = p1[1] - p0[1];
-        const dz = p1[2] - p0[2];
-        const len = Math.hypot(dx, dy, dz);
-        const u0 = this.upOf(i);
-        const u1 = this.upOf(i2);
-        this.addWallBox(
-          [cx, cy, cz],
-          [dx / len, dy / len, dz / len],
-          [u0[0] + u1[0], u0[1] + u1[1], u0[2] + u1[2]],
-          t,
-          wallH + 0.4,
-          len * 1.25 + 0.2,
-        );
+      for (const run of runsOf[side]!) {
+        // the box centre line sits in the middle of the wall's thickness; same wrap as the visual rows
+        const lat = (i: number): number => {
+          const k = sp.wrap(i);
+          return barrierLateral(run.kind, side, sp.hw[k]!, flareAt(k)) + side * (t / 2);
+        };
+        for (const box of barrierBoxes(run, step)) {
+          const p0 = this.pt(box.i0, lat(box.i0), lift);
+          const p1 = this.pt(box.i1, lat(box.i1), lift);
+          const dx = p1[0] - p0[0];
+          const dy = p1[1] - p0[1];
+          const dz = p1[2] - p0[2];
+          const len = Math.hypot(dx, dy, dz);
+          const u0 = this.upOf(box.i0);
+          const u1 = this.upOf(box.i1);
+          const o0 = this.pt(box.i0, lat(box.i0) + side, lift);
+          // a piece is a convex hull: an end that meets a neighbour of the run continues as a chamfer behind the
+          // neighbour's road-facing face (barrierRuns.ts), a run's own end stays flat and flush
+          this.addWallHull(
+            [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2],
+            [dx / len, dy / len, dz / len],
+            [u0[0] + u1[0], u0[1] + u1[1], u0[2] + u1[2]],
+            [o0[0] - p0[0], o0[1] - p0[1], o0[2] - p0[2]],
+            len,
+            t,
+            wallH + 0.4,
+            box.openA,
+            box.openB,
+          );
+        }
       }
     }
   }
 
   /** The invisible boundary: thin boxes along every contour (terrain height + `height`), in the wall compound. */
-  private *buildBoundaryWall(contours: readonly BoundaryContour[], height: number): Sliced<void> {
+  private *buildBoundaryWall(b: NonNullable<BuilderOptions["boundary"]>): Sliced<void> {
     if (this.opts.colliders === false) return;
     let boxes = 0;
     const ground = (x: number, z: number): number => this.terrain.terrainHeight(x, z);
-    for (const c of contours) {
-      for (let i = 0; i < c.length; i++) {
-        const a = c[i]!;
-        const b = c[(i + 1) % c.length]!;
-        const len = Math.hypot(b.x - a.x, b.z - a.z);
-        if (len < 1e-3) continue;
-        const pieces = Math.max(1, Math.ceil(len / WALL_PIECE));
-        const dx = (b.x - a.x) / len;
-        const dz = (b.z - a.z) / len;
-        for (let k = 0; k < pieces; k++) {
-          const t0 = (k / pieces) * len;
-          const t1 = ((k + 1) / pieces) * len;
-          let lo = Infinity;
-          let hi = -Infinity;
-          for (const t of [t0, (t0 + t1) / 2, t1]) {
-            const y = ground(a.x + dx * t, a.z + dz * t);
-            lo = Math.min(lo, y);
-            hi = Math.max(hi, y);
-          }
-          const bottom = lo - WALL_SKIRT;
-          const top = hi + height;
-          const tm = (t0 + t1) / 2;
-          if (boxes++ % 12 === 0) yield undefined;
-          this.addWallBox(
-            [a.x + dx * tm, (bottom + top) / 2, a.z + dz * tm],
-            [dx, 0, dz],
-            [0, 1, 0],
-            WALL_THICKNESS,
-            top - bottom,
-            t1 - t0 + 0.4,
-          );
-        }
+    const pieces = placeWall(b.contours, {
+      thickness: WALL_THICKNESS,
+      piece: WALL_PIECE,
+      minPiece: WALL_MIN_PIECE,
+      outward: b.outward,
+      buildings: b.buildings,
+      blockades: b.blockades,
+    });
+    for (const p of pieces) {
+      const h = p.length / 2;
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const t of [-h, 0, h]) {
+        const y = ground(p.cx + p.dx * t, p.cz + p.dz * t);
+        lo = Math.min(lo, y);
+        hi = Math.max(hi, y);
       }
+      const bottom = lo - WALL_SKIRT;
+      const top = hi + b.height;
+      if (boxes++ % 12 === 0) yield undefined;
+      this.addWallBox([p.cx, (bottom + top) / 2, p.cz], [p.dx, 0, p.dz], [0, 1, 0], WALL_THICKNESS, top - bottom, p.length + 0.4);
     }
+  }
+
+  /** A convex-hull wall piece (barrierPieceHull), its z axis along `dir`, y as close to `up` as possible; `outward` points
+   *  away from the road (picks which side is the road-facing face). Same filter and material as addWallBox. */
+  private addWallHull(
+    centre: V3,
+    dir: V3,
+    up: V3,
+    outward: V3,
+    length: number,
+    width: number,
+    height: number,
+    openA: boolean,
+    openB: boolean,
+  ): void {
+    if (this.opts.colliders === false) return;
+    const z = new Vector3(dir[0], dir[1], dir[2]).normalize();
+    const x = Vector3.Cross(new Vector3(up[0], up[1], up[2]), z).normalize();
+    const y = Vector3.Cross(z, x).normalize();
+    const q = Quaternion.RotationQuaternionFromAxis(x, y, z);
+    const sx = x.x * outward[0] + x.y * outward[1] + x.z * outward[2] < 0 ? -1 : 1;
+    const b = TUNING.track.build;
+    const pos = barrierPieceHull(length, width, height, openA, openB, {
+      length: b.barrierChamferLength,
+      drop: b.barrierChamferDrop,
+      backDrop: b.barrierChamferBackDrop,
+    });
+    for (let i = 0; i < pos.length; i += 3) pos[i] = pos[i]! * sx;
+    const mesh = new Mesh("wallHull", this.scene);
+    const vd = new VertexData();
+    vd.positions = Float32Array.from(pos);
+    vd.indices = Uint32Array.from([0, 1, 2]);
+    vd.applyToMesh(mesh);
+    const hull = new PhysicsShapeConvexHull(mesh, this.scene);
+    mesh.dispose();
+    this.addWallShape(hull, centre, q);
+  }
+
+  private addWallShape(box: PhysicsShapeBox | PhysicsShapeConvexHull, centre: V3, q: Quaternion): void {
+    if (!this.wallShape) {
+      this.wallNode = new TransformNode("trackWalls", this.scene);
+      this.wallBody = new PhysicsBody(this.wallNode, PhysicsMotionType.STATIC, false, this.scene);
+      this.wallShape = new PhysicsShapeContainer(this.scene);
+      this.wallShape.filterMembershipMask = CollisionGroup.WALL;
+      this.wallShape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
+    }
+    box.material = { friction: 0.1, restitution: 0.1 };
+    box.filterMembershipMask = CollisionGroup.WALL;
+    box.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
+    this.wallShape.addChild(box, new Vector3(centre[0], centre[1], centre[2]), q);
+    this.wallChildren.push(box);
   }
 
   /** A box collider with its z axis along `dir` and its y axis as close to `up` as possible. */
@@ -761,24 +808,13 @@ export class TrackBuilder {
     const x = Vector3.Cross(new Vector3(up[0], up[1], up[2]), z).normalize();
     const y = Vector3.Cross(z, x).normalize();
     const q = Quaternion.RotationQuaternionFromAxis(x, y, z);
-    if (!this.wallShape) {
-      this.wallNode = new TransformNode("trackWalls", this.scene);
-      this.wallBody = new PhysicsBody(this.wallNode, PhysicsMotionType.STATIC, false, this.scene);
-      this.wallShape = new PhysicsShapeContainer(this.scene);
-      this.wallShape.filterMembershipMask = CollisionGroup.WALL;
-      this.wallShape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
-    }
     const box = new PhysicsShapeBox(
       Vector3.Zero(),
       Quaternion.Identity(),
       new Vector3(width, height, length),
       this.scene,
     );
-    box.material = { friction: 0.1, restitution: 0.1 };
-    box.filterMembershipMask = CollisionGroup.WALL;
-    box.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
-    this.wallShape.addChild(box, new Vector3(centre[0], centre[1], centre[2]), q);
-    this.wallChildren.push(box);
+    this.addWallShape(box, centre, q);
   }
 
   private finishWalls(): void {

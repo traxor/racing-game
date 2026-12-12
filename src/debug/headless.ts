@@ -12,6 +12,7 @@ import { runIceScenarios } from "./iceScenarios";
 import { runIceHoleScenarios } from "./iceHoleScenarios";
 import { runPredictScenarios } from "./predictScenarios";
 import { runRampScenarios } from "./rampScenarios";
+import { runWallScenarios } from "./wallScenarios";
 import { runStuckScenarios } from "./stuckScenarios";
 import { runTunnelScenarios } from "./tunnelScenarios";
 import { runGearboxScenarios } from "./gearboxScenarios";
@@ -98,6 +99,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["ramps", runRampScenarios],
     // Stuck hint and manual reset ("stuck:").
     ["stuck", runStuckScenarios],
+    // Walls: sliding along parapets and barriers never catches on a seam ("walls:").
+    ["walls", runWallScenarios],
     // Tunnel tube on Frostline Pass: full-speed drive, wall scrapes, rays ("tunnel:").
     ["tunnel", runTunnelScenarios],
     // Automatic gearbox on a real car ("gearbox:").
