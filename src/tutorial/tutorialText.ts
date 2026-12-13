@@ -338,6 +338,17 @@ const WORDS: Record<string, WordsFn> = {
     tail: "to fire",
     body: "Catch two cars side by side in one shot: a short rope ties them together.",
   }),
+  skyhammer: (t) => ({
+    title: "SKYHAMMER",
+    tail: "to fire",
+    body: t.touch
+      ? "Tap ROOF. It climbs straight up, then drops on the leading rival, however far: here the Rookie. It needs open sky."
+      : "It climbs straight up, then drops on the leading rival, however far: here the Rookie. It needs open sky.",
+  }),
+  skyDefence: () => ({
+    title: "INCOMING",
+    body: "When the warning says INCOMING: drive under a roof (a tunnel or a bridge), or fire Flares or Smoke.",
+  }),
   frontFire: (t) => ({
     title: "FRONT FIRE",
     body: t.touch
@@ -699,6 +710,7 @@ const ROOKIE_OBJECTIVE: Record<string, string> = {
   spikes: "Puncture the Rookie",
   mine: "Catch the Rookie in the mine",
   barrier: "Crash the Rookie into the barrier",
+  skyhammer: "Hit the Rookie with the Skyhammer",
 };
 
 // ------------------------------------------------------------------ hints and notices

@@ -910,7 +910,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     r.ok("the tutorial reaches finished", log.finished, String(log.finished));
     r.ok("within a sane sim time", log.ticks * DT < LIMIT_S, `${(log.ticks * DT).toFixed(0)} s`, `< ${LIMIT_S} s`);
     const done = new Set(ids(log));
-    for (const id of ["throttle", "steer", "brake", "drift", "seeker", "hornet", "finish"])
+    for (const id of ["throttle", "steer", "brake", "drift", "seeker", "hornet", "skyhammer", "skyDefence", "finish"])
       r.ok(`step "${id}" completed`, done.has(id), String(done.has(id)));
     // the student is good enough to complete every step (objectives met, none passed anyway)
     const missing = TUTORIAL_STEPS.filter((s) => !done.has(s.id)).map((s) => s.id);
@@ -969,7 +969,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     noCrash(r, log);
   });
   await run("tutorial:newItemsRun", async (r) => {
-    // the "New items" card: the short run (Chain shot, the front chapter, the Rookie, Smoke), nothing else, then finished
+    // the "New items" card: the short run (Chain shot, the Skyhammer, the front chapter, the Rookie, Smoke), nothing else, then finished
     const log = await play(ctx, { tutorialRun: "newItems" });
     if (verbose) console.log(`tutorial new items run: ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
     r.ok("the tutorial reaches finished", log.finished, String(log.finished));
@@ -1225,6 +1225,8 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
           ">= 5",
         );
         r.ok("at least one hit on a dummy", pg.hits >= 1, String(pg.hits), ">= 1");
+        // v26: a Skyhammer from a box launches (its charge is used: a press with no target keeps it); the Rookie is its target
+        r.ok("the Skyhammer was launched from a playground box", pg.fired.has("skyhammer"), [...pg.fired].join(","));
         r.equal("Reset puts the car at the playground zone on the road", pg.resetCheck, "ok");
         r.ok(
           "no card and no notice in playground mode",
@@ -1251,6 +1253,13 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
           .join(" ")}`,
       );
     r.ok("the tutorial reaches finished", log.finished, String(log.finished));
+    // v26: the Skyhammer step is never used here: it passes anyway (the v24 rule), the defender card is only confirmed
+    r.ok(
+      "the Skyhammer step passes anyway",
+      log.notices.some((n) => n.startsWith("passAnyway:skyhammer@")),
+      log.notices.filter((n) => n.includes("skyhammer")).join(" ") || "none",
+    );
+    r.ok("the defender card is completed", ids(log).includes("skyDefence"), ids(log).join(","));
     r.ok(
       "within the sim time limit",
       log.ticks * DT < NEVER_PRESSES_LIMIT_S,

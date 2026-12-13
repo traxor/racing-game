@@ -66,6 +66,8 @@ const CHAIN_OUT = CHAIN_AIM + 150;
 const PAIR_AIM = CHAIN_OUT + 110;
 const ROW_PAIR = PAIR_AIM - 70;
 const PAIR_OUT = PAIR_AIM + 150;
+// v26: the Skyhammer card stands at pairOut; its item row is 40 m before it, after the pair dummies
+const ROW_SKY = PAIR_OUT - 40;
 // the link between chapters 3 and 4: a U-turn (radius U1_R) back south
 const U1_R = 120;
 const U1_IN = PAIR_OUT + 130;
@@ -299,6 +301,7 @@ const ITEM_ROWS: ItemRow[] = [
   row(ROW_TAIL),
   row(ROW_CHAIN),
   row(ROW_PAIR),
+  row(ROW_SKY),
   // chapter 4 (front): the Grapple before its card, before each use, and the Ram plate
   row(ROW_FRONT),
   row(ROW_HARPOON),

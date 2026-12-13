@@ -152,6 +152,8 @@ export interface TutorialHost {
 }
 
 const PLAYER = 0;
+/** The Rookie's car index (RaceSession TUTORIAL_ROOKIE). */
+const ROOKIE = 1;
 const NOTICE_S = 2.5;
 /** A `freezeOn: "missileWarning"` step freezes anyway this long after its start (the warning may never come). */
 const FREEZE_ON_TIMEOUT_S = 4;
@@ -407,9 +409,11 @@ export class TutorialDirector implements TutorialControl {
     }
     if (this.rookieResetT > 0) {
       this.rookieResetT -= dt;
-      if (this.rookieResetT <= 0 && this.rookieMode === "follow") {
+      if (this.rookieResetT <= 0) {
+        // after a hazard step the Rookie is repaired; one that follows is also put back behind the player (the Skyhammer step
+        // leaves it holding on the grid, repaired where it stands)
         this.host.rookieRestore();
-        this.setRookie("follow");
+        if (this.rookieMode === "follow") this.setRookie("follow");
       }
     }
     this.driveRookie(p, dt);
@@ -512,7 +516,13 @@ export class TutorialDirector implements TutorialControl {
 
   /** A health loss of car `victim` (index into the session's cars). */
   onDamage(victim: number, source: number, item: ItemId | undefined, lost: number, absorbed: number): void {
-    if (!this.objActive || victim < this.host.racerCount) return;
+    if (!this.objActive) return;
+    // v26: the player's Skyhammer landed on the Rookie (racer 1: the only racer besides the player, so always the target)
+    if (victim === ROOKIE && source === PLAYER && item === "skyhammer" && lost + absorbed > 0) {
+      noteRookieHit(this.obj, "skyhammer");
+      return;
+    }
+    if (victim < this.host.racerCount) return;
     noteDummyHit(this.obj, this.steps[this.idx]?.objective, PLAYER, victim, source, item, lost, absorbed);
   }
   /** The Rookie was hit by something the player dropped. */
