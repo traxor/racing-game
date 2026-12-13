@@ -18,6 +18,8 @@ import { getMap } from "../maps";
 export interface OnlineEnv {
   wasmBinary: ArrayBuffer;
   verbose?: boolean;
+  /** GameServerOptions.seed: the same set-up every run (netsim). */
+  seed?: number;
 }
 
 export class OnlineTarget implements ScenarioTarget {
@@ -44,6 +46,7 @@ export class OnlineTarget implements ScenarioTarget {
       host: "127.0.0.1",
       debug: true,
       ...(def.gridSeed === undefined ? {} : { gridSeed: def.gridSeed }),
+      ...(env.seed === undefined ? {} : { seed: env.seed }),
       log: env.verbose ? (m) => console.log(`    [server] ${m}`) : () => {},
     });
     // scenarios park "idle" clients on purpose (targets, observers): the activity rule would retire them after 20 s and

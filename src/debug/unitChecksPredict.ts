@@ -119,6 +119,20 @@ function memoryChecks(r: UnitRecorder): void {
   const c = fakeCar(0, 0, 40);
   fresh.process([c], ev, 1 / 60);
   r.eq("a fresh pass without the memory: clean tyres", c.oil, [1, 1, 1, 1]);
+  // a wheel in the air has no contact: its entry still holds the last touch-down (the caller's history, not the car's
+  // state), and two passes over the same car state must remember the same thing whatever that history was
+  const air = (stale: number): HazardCar => ({
+    ...fakeCar(0, 0, 40),
+    grounded: [false, true, true, true],
+    wx: [stale, 0.9, -0.9, 0.9],
+  });
+  const s1 = new GroundHazards();
+  const s2 = new GroundHazards();
+  s1.process([air(57.65)], ev, 1 / 60);
+  s2.process([air(58.64)], ev, 1 / 60);
+  r.eq("an airborne wheel's remembered contact does not depend on the entry's history", s1.memoryOf(0), s2.memoryOf(0));
+  const m1 = s1.memoryOf(0)!;
+  r.eq("an airborne wheel remembers no contact (ok 0, point 0)", [m1.pvOk[0], m1.pvX[0], m1.pvZ[0]], [0, 0, 0]);
 }
 
 function oilOnlyChecks(r: UnitRecorder): void {

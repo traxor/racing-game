@@ -429,13 +429,18 @@ export class GroundHazards {
         break;
       }
     }
-    // remember this pass's contacts for the next swept test
+    // remember this pass's contacts for the next swept test. A wheel in the air has no contact point: `wx` / `wz` then hold what
+    // the caller's per-car entry kept from the last tick that wheel touched down, which differs between a server and a client
+    // replaying the same car (an airborne or tumbling car: the entry's history is not part of the car's state). That stale
+    // value is never read (the swept test needs `ok`), but it is part of CarState.hz and compared by the prediction: one
+    // metre apart, it sent a replay at every snapshot (30 a second) for as long as the wheel stayed up. Zero is canonical.
     for (const c of cars) {
       const pv = this.contactsOf(c.index);
       for (let w = 0; w < 4; w++) {
-        pv.ok[w] = c.grounded[w] ? 1 : 0;
-        pv.x[w] = c.wx[w]!;
-        pv.z[w] = c.wz[w]!;
+        const down = c.grounded[w];
+        pv.ok[w] = down ? 1 : 0;
+        pv.x[w] = down ? c.wx[w]! : 0;
+        pv.z[w] = down ? c.wz[w]! : 0;
       }
     }
   }

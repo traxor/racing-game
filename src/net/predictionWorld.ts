@@ -22,31 +22,61 @@ export function newProxyPose(): ProxyPose {
   return { p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] };
 }
 
+/** Vertical dead reckoning stops at this age (s): a car on a crest or a ramp is not on a straight line for long. */
+export const DEAD_RECKON_VERTICAL_S = 0.25;
+
 /**
- * A car `ageS` seconds (may be negative) from its snapshot state moved on at constant velocity and angular velocity:
- * `out.p = p + v * age`, `out.q` = q turned by `w * age` (world frame, small-angle quaternion update, normalised).
+ * A car `ageS` seconds (may be negative) from its snapshot state moved on: along a circular arc at constant speed and yaw rate
+ * (the velocity turns with the body, `w.y`; a straight line when it is not turning), the rotation turned by `w * age` (world
+ * frame, exact axis-angle, normalised). Through a bend 30 ticks (0.5 s) past the snapshot the error is p95 2.0 m (p50 0.6 m; a
+ * straight line: p95 2.4 m); a car held at the old 15-tick cap was 13.6 m off (p50 12 m): `predict: proxy pose through a snapshot gap`. The vertical
+ * velocity is followed for `DEAD_RECKON_VERTICAL_S` only.
  */
 export function deadReckon(car: Pick<NetCar, "p" | "q" | "v" | "w">, ageS: number, out: ProxyPose): ProxyPose {
-  out.p[0] = car.p[0] + car.v[0] * ageS;
-  out.p[1] = car.p[1] + car.v[1] * ageS;
-  out.p[2] = car.p[2] + car.v[2] * ageS;
-  const h = 0.5 * ageS;
-  const dx = car.w[0] * h;
-  const dy = car.w[1] * h;
-  const dz = car.w[2] * h;
+  const wy = car.w[1];
+  const th = wy * ageS;
+  const vx = car.v[0];
+  const vz = car.v[2];
+  if (Math.abs(th) < 1e-4) {
+    out.p[0] = car.p[0] + vx * ageS;
+    out.p[2] = car.p[2] + vz * ageS;
+    out.v[0] = vx;
+    out.v[2] = vz;
+  } else {
+    const s = Math.sin(th);
+    const c = Math.cos(th);
+    out.p[0] = car.p[0] + (vx * s + vz * (1 - c)) / wy;
+    out.p[2] = car.p[2] + (vz * s - vx * (1 - c)) / wy;
+    out.v[0] = vx * c + vz * s;
+    out.v[2] = vz * c - vx * s;
+  }
+  const vAge = Math.max(-DEAD_RECKON_VERTICAL_S, Math.min(DEAD_RECKON_VERTICAL_S, ageS));
+  out.p[1] = car.p[1] + car.v[1] * vAge;
+  out.v[1] = Math.abs(ageS) <= DEAD_RECKON_VERTICAL_S ? car.v[1] : 0;
+  // q' = dq * q, dq the rotation about w by |w| * age
+  const wn = Math.hypot(car.w[0], car.w[1], car.w[2]);
+  let dx = 0;
+  let dy = 0;
+  let dz = 0;
+  let dw = 1;
+  if (wn * Math.abs(ageS) > 1e-9) {
+    const half = 0.5 * wn * ageS;
+    const k = Math.sin(half) / wn;
+    dx = car.w[0] * k;
+    dy = car.w[1] * k;
+    dz = car.w[2] * k;
+    dw = Math.cos(half);
+  }
   const [x, y, z, w] = car.q;
-  const qx = w * dx + dy * z - dz * y + x;
-  const qy = w * dy + dz * x - dx * z + y;
-  const qz = w * dz + dx * y - dy * x + z;
-  const qw = w - dx * x - dy * y - dz * z;
+  const qx = dw * x + dx * w + dy * z - dz * y;
+  const qy = dw * y + dy * w + dz * x - dx * z;
+  const qz = dw * z + dz * w + dx * y - dy * x;
+  const qw = dw * w - dx * x - dy * y - dz * z;
   const n = Math.hypot(qx, qy, qz, qw) || 1;
   out.q[0] = qx / n;
   out.q[1] = qy / n;
   out.q[2] = qz / n;
   out.q[3] = qw / n;
-  out.v[0] = car.v[0];
-  out.v[1] = car.v[1];
-  out.v[2] = car.v[2];
   out.w[0] = car.w[0];
   out.w[1] = car.w[1];
   out.w[2] = car.w[2];

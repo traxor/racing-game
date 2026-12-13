@@ -93,6 +93,7 @@ import { tutorialMapSuites } from "./unitChecksTutorialMap";
 import { tutorialV23Suites } from "./unitChecksTutorialV23";
 import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
+import { hostLoadSuites } from "./unitChecksHostLoad";
 import { idleWarningSuites } from "./unitChecksIdleWarning";
 import { predictSuites } from "./unitChecksPredict";
 import { predictionSuites } from "./unitChecksPrediction";
@@ -1004,6 +1005,7 @@ export function unitSuites(): UnitSuite[] {
     ...lobbySuites(),
     ...activitySuites(),
     ...idleWarningSuites(),
+    ...hostLoadSuites(),
     ...scoreboardSuites(),
     ...spectateSuites(),
     ...predictSuites(),

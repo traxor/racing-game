@@ -315,7 +315,11 @@ WP7 integration pass with its measured numbers); `docs/HANDLING.md`, `docs/AI.md
   `node dist-server/server.mjs`, cold start ~0.3 s instead of a Vite SSR load)
 - `npm run server` — multiplayer server from source via Vite SSR (`src/server/cli.ts`; ws://localhost:8787; env `HOST`, `PORT`, `ALLOWED_ORIGINS`, `MAX_CONNECTIONS`; `-- --debug` enables the sandbox debug channel for
   loopback clients); `npm run netsim` — headless network acceptance run plus `scenarios/online/*.json`, one worker process per scenario
-  (2 per core, at most 14: they mostly wait on the clock; `-- -j N`, `-j 1` = one process);
+  (2 per core, at most 14: they mostly wait on the clock; `-- -j N`, `-j 1` = one process). Each section's server is seeded
+  from its name (same grid / item / bot draws every run; `NETSIM_SEED=random|<n>`), each runs under a stall probe, and a
+  section that fails on a run the host stalled (`hostDisturbed`: any stall the probe recorded, 20 ms+ late while not busy) is played again alone, up
+  to `NETSIM_ATTEMPTS` (3) plays; a failure on an undisturbed run is final. Checks stay strict (no per-check stall excuses);
+  `NETSIM_REPORT=<file>` writes every play's checks (value + limits) and host record;
   `npm run netbot [-- <url> [name] [speedKmh] [class] [--ai <difficulty>]]` — autopilot bot (`--ai`: the racing-line
   AI bot) that joins a running server's lobby (default ws://localhost:8787, name Bot) and drives every race the host starts
 - `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier

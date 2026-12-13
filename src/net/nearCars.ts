@@ -29,12 +29,26 @@ export interface NearConfig {
   leaveM: number;
   /** A newcomer takes the place of the farthest car in a full tier when it is this much nearer (m). */
   swapM: number;
+  /** A newcomer whose `threat` is within this of the own car (m) may take the place of a member that is `contactSwapM` less threatening, however full the tier is. */
+  contactReachM: number;
+  contactSwapM: number;
+  /** A contact swap never takes a place that changed hands (or a newcomer that left) less than this many ticks ago: two cars whose threat alternates must not trade the slot every tick. */
+  contactDwellTicks: number;
   boostAssumedS: number;
 }
 
 export function defaultNearConfig(): NearConfig {
   const N = TUNING.net.prediction.near;
-  return { count: N.count, enterM: N.enterM, leaveM: N.leaveM, swapM: N.swapM, boostAssumedS: N.boostAssumedS };
+  return {
+    count: N.count,
+    enterM: N.enterM,
+    leaveM: N.leaveM,
+    swapM: N.swapM,
+    contactReachM: N.contactReachM,
+    contactSwapM: N.contactSwapM,
+    contactDwellTicks: N.contactDwellTicks,
+    boostAssumedS: N.boostAssumedS,
+  };
 }
 
 /** One remote car as the tier selection sees it. */
@@ -44,7 +58,25 @@ export interface NearCandidate {
   dist: number;
   /** Not wrecked, respawning, finished or retired, and no teleport between its last snapshots. */
   eligible: boolean;
+  /** How soon it can touch the own car, as a distance (m): `dist` less the way it closes in over the contact horizon. Absent: `dist`. */
+  threat?: number;
+  /** Ticks since it last entered or left the tier (absent: long ago). */
+  since?: number;
 }
+
+/** When each car last entered or left the tier: the `since` of its candidate. */
+export class NearTierClock {
+  private readonly at: number[] = [];
+  change(index: number, tick: number): void {
+    this.at[index] = tick;
+  }
+  since(index: number, tick: number): number {
+    const a = this.at[index];
+    return a === undefined ? Infinity : tick - a;
+  }
+}
+
+const threatOf = (c: NearCandidate): number => c.threat ?? c.dist;
 
 /**
  * The cars of the near tier: the `count` nearest eligible candidates, where a car already in it stays while it is within
@@ -78,7 +110,24 @@ export function selectNear(
     if (cfg.count === 0) break;
     let worst = 0;
     for (let i = 1; i < out.length; i++) if (out[i]!.dist > out[worst]!.dist) worst = i;
-    if (c.dist + cfg.swapM < out[worst]!.dist) out[worst] = c;
+    if (c.dist + cfg.swapM < out[worst]!.dist) {
+      out[worst] = c;
+      continue;
+    }
+    // A car about to touch the own car must not stay outside because members that are no threat hold the slots: on a two-wide
+    // start grid the neighbours beside and behind are all within `swapM` of the car ahead, which the own car rear-ends a second
+    // after GO. Outside the tier it is a kinematic proxy that cannot be pushed, the contact comes out differently from the
+    // server's (a dynamic car), and the own car takes a correction of up to 2 m.
+    // The swap needs a dwell on both sides (`contactDwellTicks`): threats of two cars racing nose to tail change by metres from
+    // tick to tick, and every enter / leave costs a joint replay.
+    if (c.dist <= cfg.contactReachM && (c.since ?? Infinity) >= cfg.contactDwellTicks) {
+      let weakest = -1;
+      for (let i = 0; i < out.length; i++) {
+        if ((out[i]!.since ?? Infinity) < cfg.contactDwellTicks) continue;
+        if (weakest < 0 || threatOf(out[i]!) > threatOf(out[weakest]!)) weakest = i;
+      }
+      if (weakest >= 0 && threatOf(c) + cfg.contactSwapM < threatOf(out[weakest]!)) out[weakest] = c;
+    }
   }
   return out.map((c) => c.index).sort((a, b) => a - b);
 }

@@ -4,7 +4,16 @@
 // they share nothing, so by default they are spread over worker processes (scripts/workerPool.mjs), longest first by
 // the last run's times (node_modules/.cache/netsim-timings.json). `-j 1` (or NETSIM_JOBS=1) plays them one after the
 // other in this process. Exit code 0 = all scenarios pass.
-import { readFileSync } from "node:fs";
+//
+// Every section is played under a stall probe (debug/hostLoad.ts StallProbe: timer wake-ups that came late while the
+// process used little CPU = the host did not run it). The checks judge real time, so a run the host starved can fail
+// without the code being wrong. Policy: a section that FAILS on a run the host measurably disturbed (`hostDisturbed`: a
+// stall the probe recorded: 20 ms+ late while not busy) is played again after the main run, alone (one worker, nothing else of
+// netsim running), up to NETSIM_ATTEMPTS (default 3) plays in all, each again only on fresh evidence of a stall. A
+// failure on an undisturbed run is final at once. A pass on a later play is reported with the earlier failures (checks
+// and host record), so flakiness stays visible. NETSIM_ATTEMPTS=1 turns the replays off (raw flakiness).
+// Every section's server is seeded from its name (same grid, item and bot draws every run; NETSIM_SEED=random|<n>).
+import { readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
@@ -26,10 +35,20 @@ console.log = (...a) => {
   realLog(...a);
 };
 
-const printResult = (r) => {
-  realLog(`${r.ok ? "PASS" : "FAIL"} ${r.name} (${r.seconds.toFixed(1)} s)`);
+const attempts = Math.max(1, Number(process.env.NETSIM_ATTEMPTS ?? 3) || 1);
+
+/** `mod` is netScenarios.ts (describeHost); `earlier` = the failed plays before this one. */
+const printResult = (mod, r, earlier = []) => {
+  const again = earlier.length ? `, play ${earlier.length + 1}` : "";
+  realLog(`${r.ok ? "PASS" : "FAIL"} ${r.name} (${r.seconds.toFixed(1)} s${again})`);
   for (const c of r.checks) realLog(`  ${c.ok ? "ok  " : "FAIL"} ${c.name}: ${c.detail}`);
   if (r.error) realLog(`  ERROR ${r.error}`);
+  if (!r.ok || earlier.length) realLog(`  host: ${mod.describeHost(r.host)}; seed ${r.seed}`);
+  earlier.forEach((e, i) => {
+    realLog(`  play ${i + 1} FAILED on a disturbed host (${mod.describeHost(e.host)}):`);
+    for (const c of e.checks) if (!c.ok) realLog(`    FAIL ${c.name}: ${c.detail}`);
+    if (e.error) realLog(`    ERROR ${e.error}`);
+  });
 };
 
 const vite = await createServer({
@@ -59,28 +78,36 @@ if (process.env.WORKER === "1") {
   try {
     const mod = await vite.ssrLoadModule("/src/debug/netScenarios.ts");
     const started = Date.now();
-    let results;
+    const env = { wasmBinary, verbose };
+    const names = mod.netSectionNames(filter);
     let workerFailed = false;
     let workers = 1;
-    if (jobs === 1) {
-      results = await mod.runNetScenarios({ wasmBinary, verbose }, filter, printResult);
-    } else {
-      const names = mod.netSectionNames(filter);
+    /** Plays `list` (section names) on `n` workers (`-j 1`: in this process): section -> result. */
+    const play = async (list, n, label, first) => {
+      const out = new Map();
+      if (jobs === 1) {
+        for (const name of list) {
+          const r = await mod.runNetSection(env, name);
+          realLog(`  [${out.size + 1}/${list.length}] ${name} (${r.seconds.toFixed(1)} s)${r.ok ? "" : "  FAILED"}`);
+          out.set(name, r);
+        }
+        return out;
+      }
       const pool = await runPool({
         script: fileURLToPath(import.meta.url),
         argv,
-        names,
-        jobs,
+        names: list,
+        jobs: n,
         timingsFile: "node_modules/.cache/netsim-timings.json",
-        saveTimings: !filter,
+        saveTimings: first && !filter,
         log: realLog,
-        label: "netsim",
+        label,
       });
-      workerFailed = pool.workerFailed;
-      workers = pool.workers;
-      // Full report in scenario order, as a single-process run prints it.
-      results = names.map(
-        (name) =>
+      workerFailed ||= pool.workerFailed;
+      if (first) workers = pool.workers;
+      for (const name of list)
+        out.set(
+          name,
           pool.done.get(name)?.results[0] ?? {
             name,
             ok: false,
@@ -88,13 +115,36 @@ if (process.env.WORKER === "1") {
             checks: [],
             error: "scenario did not finish (its worker died)",
           },
+        );
+      return out;
+    };
+    const final = await play(names, jobs, "netsim", true);
+    /** Failed plays before the final one, per section. */
+    const earlier = new Map();
+    for (let attempt = 2; attempt <= attempts; attempt++) {
+      const again = names.filter((n) => !final.get(n).ok && mod.hostDisturbed(final.get(n).host));
+      if (again.length === 0) break;
+      for (const n of again) earlier.set(n, [...(earlier.get(n) ?? []), final.get(n)]);
+      realLog(
+        `netsim: playing ${again.length} section(s) again, alone, that failed on a disturbed host (play ${attempt} of at most ${attempts}): ${again.join(", ")}`,
       );
-      for (const r of results) printResult(r);
+      for (const [n, r] of await play(again, 1, `netsim play ${attempt}`, false)) final.set(n, r);
     }
+    // Full report in scenario order, as a single-process run prints it.
+    const results = names.map((n) => final.get(n));
+    names.forEach((n) => printResult(mod, final.get(n), earlier.get(n)));
+    if (process.env.NETSIM_REPORT)
+      writeFileSync(
+        process.env.NETSIM_REPORT,
+        JSON.stringify(names.map((n) => ({ section: n, final: final.get(n), earlier: earlier.get(n) ?? [] }))),
+      );
     const failed = results.filter((r) => !r.ok);
+    const replayed = names.filter((n) => earlier.has(n) && final.get(n).ok);
     realLog(
       `${results.length - failed.length}/${results.length} scenarios passed (${((Date.now() - started) / 1000).toFixed(1)} s${workers > 1 ? ` on ${workers} workers` : ""})`,
     );
+    if (replayed.length)
+      realLog(`passed when played again after failing on a disturbed host: ${replayed.map((n) => final.get(n).name).join(", ")}`);
     if (failed.length) realLog(`failed: ${failed.map((r) => r.name).join(", ")}`);
     code = results.length === 0 || workerFailed ? 2 : failed.length === 0 ? 0 : 1;
   } catch (e) {

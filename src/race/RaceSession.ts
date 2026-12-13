@@ -151,6 +151,7 @@ import {
   nearFlagsDiffer,
   nearInput,
   NearHistory,
+  NearTierClock,
   newNearDelta,
   NEAR_FLAG_BOOSTING,
   NEAR_FLAG_DRIFTING,
@@ -697,6 +698,8 @@ export class RaceSession implements GameContext {
   /** Diagnostics: where the simulated near cars were after each predicted tick (tick -> car -> px py pz vx vy vz). */
   private readonly nearTrace = new Map<number, Map<number, number[]>>();
   private readonly nearEnterKey = new Map<number, number>();
+  /** When each car last entered or left the near tier (the contact swap's dwell, net/nearCars.ts). */
+  private readonly nearClock = new NearTierClock();
   private readonly predCounters = {
     frames: 0,
     steps: 0,
@@ -710,6 +713,7 @@ export class RaceSession implements GameContext {
     lastCorrection: 0,
     aheadSnaps: 0,
     corrections: [] as number[],
+    offsets: [] as number[],
     reasons: {} as Record<string, number>,
     samples: [] as string[],
   };
@@ -3812,7 +3816,10 @@ export class RaceSession implements GameContext {
     lastCorrection: number;
     /** "Ahead" replays (a stalled client) whose jump was snapped instead of blended. */
     aheadSnaps: number;
+    /** What each blended replay moved the own car's physics pose by (m; an offset still fading is not counted again). */
     corrections: readonly number[];
+    /** The whole offset between the drawn pose and the new physics pose after each blended replay (m): what a player sees. */
+    offsets: readonly number[];
     reasons: Readonly<Record<string, number>>;
     samples: readonly string[];
     /** The input key the predicted car runs next = the tick it is at (-1 while not anchored). */
@@ -4734,9 +4741,14 @@ export class RaceSession implements GameContext {
         this.chase?.snap();
         c.aheadSnaps++;
       } else {
+        // `jump` is the whole offset between the drawn pose and the new physics pose, a still fading earlier correction included:
+        // a car in the near tier is replayed every snapshot, so one real correction would be counted again at each replay while
+        // it fades. The statistic is what this replay itself moved (`rebaseDelta`); the visible offset is kept in `offsets`.
+        const moved = car.rebaseDelta;
         c.correctionCount++;
-        c.lastCorrection = jump;
-        if (c.corrections.length < 20000) c.corrections.push(jump);
+        c.lastCorrection = moved;
+        if (c.corrections.length < 20000) c.corrections.push(moved);
+        if (c.offsets.length < 20000) c.offsets.push(jump);
       }
       if (this.predDiag) {
         const later = this.replica!.snapshots().filter((x) => x.tick > snap.tick);
@@ -4770,7 +4782,7 @@ export class RaceSession implements GameContext {
       else {
         const jump = other.rebaseRenderCorrection(before.pos, before.rot, alpha);
         if (jump < 0) other.clearRenderCorrection();
-        else if (this.nearCounters.corrections.length < 20000) this.nearCounters.corrections.push(jump);
+        else if (this.nearCounters.corrections.length < 20000) this.nearCounters.corrections.push(other.rebaseDelta); // what this re-run moved it (as the own car's)
       }
       if (this.nearEntered.includes(j)) this.nearFast[j] = N.tierBlendS;
     });
@@ -4905,7 +4917,7 @@ export class RaceSession implements GameContext {
       if (had) {
         const jump = other.rebaseRenderCorrection(dpos, dr, alpha);
         if (jump < 0) other.clearRenderCorrection();
-        else if (this.nearCounters.corrections.length < 20000) this.nearCounters.corrections.push(jump);
+        else if (this.nearCounters.corrections.length < 20000) this.nearCounters.corrections.push(other.rebaseDelta); // what this re-run moved it (as the own car's)
       }
     }
     if (typeof performance !== "undefined") this.nearCounters.deltaMs += performance.now() - t0;
@@ -4954,7 +4966,18 @@ export class RaceSession implements GameContext {
           nc.p[1] + nc.v[1] * age - op.y,
           nc.p[2] + nc.v[2] * age - op.z,
         );
-        cand.push({ index: j, dist, eligible });
+        // how soon it can touch the own car: the distance less the way it closes in over the contact horizon (a receding car keeps its distance)
+        let threat = dist;
+        if (dist > 1e-3) {
+          const ov = ownCar.velocity;
+          const closing =
+            -(((nc.v[0] - ov.x) * (nc.p[0] + nc.v[0] * age - op.x) +
+              (nc.v[1] - ov.y) * (nc.p[1] + nc.v[1] * age - op.y) +
+              (nc.v[2] - ov.z) * (nc.p[2] + nc.v[2] * age - op.z)) /
+              dist);
+          if (closing > 0) threat = dist - closing * N.contactHorizonS;
+        }
+        cand.push({ index: j, dist, eligible, threat, since: this.nearClock.since(j, pred.nextKey) });
       }
     }
     this.nearSel = selectNear(cand, this.nearSel, {
@@ -4962,6 +4985,9 @@ export class RaceSession implements GameContext {
       enterM: N.enterM,
       leaveM: N.leaveM,
       swapM: N.swapM,
+      contactReachM: N.contactReachM,
+      contactSwapM: N.contactSwapM,
+      contactDwellTicks: N.contactDwellTicks,
       boostAssumedS: N.boostAssumedS,
     });
     if (!live) return;
@@ -4983,6 +5009,7 @@ export class RaceSession implements GameContext {
     this.nearSim.sort((a, b) => a - b);
     this.nearEntered.push(j);
     this.nearEnterKey.set(j, this.pred?.nextKey ?? 0);
+    this.nearClock.change(j, this.pred?.nextKey ?? 0);
     this.predNear[j] = false;
     this.nearCounters.enters++;
   }
@@ -4993,6 +5020,7 @@ export class RaceSession implements GameContext {
     const at = this.nearSim.indexOf(j);
     if (at >= 0) this.nearSim.splice(at, 1);
     this.nearSimFlag[j] = false;
+    this.nearClock.change(j, this.pred?.nextKey ?? 0);
     this.nearRing[j]?.clear();
     const ei = this.nearEntered.indexOf(j);
     if (ei >= 0) this.nearEntered.splice(ei, 1);

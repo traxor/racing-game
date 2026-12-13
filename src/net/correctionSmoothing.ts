@@ -100,6 +100,15 @@ const tmpB = [0, 0, 0, 1];
 const tmpC = [0, 0, 0, 1];
 
 /**
+ * What a replay itself moved the car by (m): the distance between the pose drawn before it and the new physics pose, less the
+ * offset that was still fading (`c`, read before `correctionBetween` replaces it). The offset is part of the drawn pose, so the
+ * whole distance counts an earlier correction again at every replay while it fades (the near tier replays at every snapshot).
+ */
+export function replayShare(c: Readonly<RenderCorrection>, drawnPos: readonly number[], simPos: readonly number[]): number {
+  return Math.hypot(drawnPos[0]! - c.x - simPos[0]!, drawnPos[1]! - c.y - simPos[1]!, drawnPos[2]! - c.z - simPos[2]!);
+}
+
+/**
  * Sets `c` to the offset that turns the sim pose into the drawn pose (`drawn = c applied to sim`): what a replay that
  * moved the car from `drawn` to `sim` leaves to fade. Because `drawn` already contains whatever offset was still
  * fading, a new correction stacks on a fading one by construction. Returns false (and clears `c`) when the car was

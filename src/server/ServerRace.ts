@@ -169,6 +169,9 @@ export class ServerRace {
   maxBurst = 0;
   /** Times the schedule was shifted because the loop fell too far behind. */
   scheduleShifts = 0;
+  /** Loop wake-ups that ran 3 or more ticks back to back (performance.now() ms the first tick was due / the loop ran;
+   *  at most 100): netsim tells a host stall from the loop falling behind with them (debug/hostLoad.ts). */
+  readonly lateWakes: { due: number; ran: number; burst: number }[] = [];
   /** Racers the activity rule retired, in order: racer index, why, and the server tick it was seen at (tests, log). */
   readonly idleRetired: { index: number; reason: "idle" | "stalled"; tick: number }[] = [];
   /** Set when the race ended because everybody left or it was stopped, not by finishing. */
@@ -432,6 +435,8 @@ export class ServerRace {
   private loop(): void {
     if (this.stopped) return;
     let now = performance.now();
+    const due = this.nextTickAt;
+    const ran = now;
     let burst = 0;
     while (this.nextTickAt <= now && !this.stopped) {
       if (burst >= MAX_CATCHUP_TICKS) {
@@ -447,6 +452,7 @@ export class ServerRace {
       now = performance.now();
     }
     if (burst > this.maxBurst) this.maxBurst = burst;
+    if (burst >= 3 && this.lateWakes.length < 100) this.lateWakes.push({ due, ran, burst });
     this.schedule();
   }
 

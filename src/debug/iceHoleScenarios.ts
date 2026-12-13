@@ -11,6 +11,7 @@ import { holeRadius, isIce } from "../race/IceHoles";
 import type { IceBlastKind } from "../race/IceHoles";
 import { RaceSession } from "../race/RaceSession";
 import type { Check, ScenarioResult } from "./scenarios";
+import { bestOf, workMs } from "./hostLoad";
 
 const DT = TUNING.sim.fixedDt;
 const MAP_ID = "frostline-pass";
@@ -323,19 +324,22 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
         const sp = track.spotAt(HOLE_AT - 120 + i * 9, i % 2 === 0 ? -2.5 : 2.5);
         d.teleportCar(i, sp.position.x, sp.position.z, sp.heading, 60 / 3.6);
       }
+      // CPU time, best of 3 runs of a third of the ticks (the sim time stays 120 ticks: holes freeze over): a busy host
+      // delays the process but not what a tick costs (debug/hostLoad.ts)
       const time = (ticks: number): number => {
-        const t0 = performance.now();
+        const t0 = workMs();
         for (let i = 0; i < ticks; i++) d.advance(DT);
-        return (performance.now() - t0) / ticks;
+        return (workMs() - t0) / ticks;
       };
+      const timeBest = (ticks: number): number => bestOf(3, () => time(ticks / 3));
       time(30);
-      const base = time(120);
+      const base = timeBest(120);
       for (let i = 0; i < 12; i++) {
         const sp = track.spotAt(HOLE_AT + 30 + i * 12, (i % 3) * 2 - 2);
         breakAt(session, sp.position.x, sp.position.z, "mine");
       }
       r.ok("12 holes are live", session.iceHoles!.list.length >= 12);
-      const withHoles = time(120);
+      const withHoles = timeBest(120);
       log(`  tick cost, 8 cars: ${base.toFixed(3)} ms without holes, ${withHoles.toFixed(3)} ms with 12 holes live`);
       r.range("tick cost with 12 holes live (ms, whole sim)", withHoles, 0, 16);
       r.range("extra cost of 12 holes per tick (ms)", withHoles - base, -5, 2);
