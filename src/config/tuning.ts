@@ -830,6 +830,12 @@ export const TUNING = {
       maxLifeExtraS: 3, // s past the planned flight time the missile explodes where it is (a safety net)
       launchUp: 1.0, // m above the car origin the missile starts (roof mount)
       losRayUp: 0.5, // m the blast point is raised for the line-of-sight test (BlastSpec.los)
+      // presentation (WP2; never read by the sim): the ground reticle shows while the missile is under reticleAboveM above its aim
+      // point (the dive's 60 m + ~0.5 s of the cruise) and within reticleHorizM of it; the launch whoosh reaches the whole field
+      reticleAboveM: 95,
+      reticleHorizM: 70,
+      launchHeardM: 700, // m: the launch cue fades from full level to `launchFarGain` over this distance, never lower
+      launchFarGain: 0.45,
     },
     // Hornet swarm: `count` micro-missiles released one every `intervalS` in a fan, weak homing over up to `maxTargets` cars.
     hornet: {

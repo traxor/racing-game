@@ -173,6 +173,11 @@ import {
 } from "../net/Interpolator";
 import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
+import { SkyMissile } from "../weapons/SkyMissile";
+import { skyhammerSolution } from "../weapons/Skyhammer";
+import { carCovered } from "../weapons/cover";
+import { SkyReticle } from "../effects/SkyReticle";
+import type { ReticleInput } from "../effects/SkyReticle";
 import { Projectile } from "../weapons/Projectile";
 import { NightLights } from "../effects/NightLights";
 import { nearTunnel, tunnelLightMapForGen } from "../track/tunnelLightMap";
@@ -388,6 +393,8 @@ const TUTORIAL_ROOKIE = 1;
 
 /** The HUD edge glow starts this far from the boundary, metres. */
 const BOUNDARY_GLOW_M = 5;
+/** Explosions of at least this fx scale (the Skyhammer's 1.6) also throw a ring of dust over the ground. */
+const SKY_DUST_FX_MIN = 1.5;
 /** Most gatling hits one snapshot carries (the rest of a long burst is simply not drawn on replicas). */
 const MAX_BULLET_HITS = 24;
 
@@ -493,6 +500,12 @@ export class RaceSession implements GameContext {
   private hazardCars: HazardCar[] = [];
   private readonly hazardEvents: HazardEvent[] = [];
   private hazardFx: HazardFx | null = null;
+  /** The red ground rings under falling Skyhammers (v26; null headless). */
+  private skyReticle: SkyReticle | null = null;
+  private readonly reticleBuf: ReticleInput[] = [];
+  /** The SAFE state of the view car, cast at most once per tick (incomingThreat). */
+  private skySafeTick = -1;
+  private skySafeVal = false;
   /** Browser: the hazards the minimap draws (offline: the live ones; replica: the displayed snapshot's). */
   private hazardMarks: { x: number; z: number; k: NetHazard["k"] }[] = [];
   /** offlineHazards: the views handed to HazardFx, reused every frame. */
@@ -551,7 +564,13 @@ export class RaceSession implements GameContext {
   /** What the bots see of the other cars (null without bots): one frame per tick, shared. */
   private traffic: Traffic | null = null;
   /** Scratch race view handed to a bot each tick (the bot only reads it). */
-  private readonly botView: BotRaceView = { racing: false, countdown: false, nextCheckpoint: 0, missed: false, wrongWay: false };
+  private readonly botView: BotRaceView = {
+    racing: false,
+    countdown: false,
+    nextCheckpoint: 0,
+    missed: false,
+    wrongWay: false,
+  };
   /** Total ms spent in bot brains and how many bot inputs that was (only with `botTimer`). */
   botMsTotal = 0;
   botInputs = 0;
@@ -897,6 +916,7 @@ export class RaceSession implements GameContext {
       );
     if (!this.headless)
       this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
+    if (!this.headless) this.skyReticle = new SkyReticle(scene, (x, z, nearY) => track.heightAt(x, z, nearY)); // built here, compiled in warmUp
     const env: CarEnvironment = {
       waterLevel: this.map.terrain.waterLevel,
       surface: this.map.terrain.surface,
@@ -1181,7 +1201,7 @@ export class RaceSession implements GameContext {
       // compile; the templates go back to the pools afterwards, nothing is disposed (nor built later in a race)
       prefillMissilePool(scene);
       prefillBarrierPool(scene);
-      for (const kind of ["missile", "tailgunner", "hornet", "dart"] as const) {
+      for (const kind of ["missile", "tailgunner", "hornet", "dart", "skyhammer"] as const) {
         const m = acquireMissileMeshes(scene, kind);
         m.node.position.copyFrom(far);
         temps.push({ dispose: () => releaseMissileMeshes(scene, m) });
@@ -1695,6 +1715,7 @@ export class RaceSession implements GameContext {
     this.netEvents.push(e);
     this.shakeFor(at, scale, struck !== null && struck === this.viewCar);
     this.audio?.explosion(at, scale);
+    if (scale >= SKY_DUST_FX_MIN) this.particles?.dustRing(at); // the Skyhammer's blast (v26): a ring of dust over the ground
   }
   gunRound(owner: Car, from: Vector3, to: Vector3, hit: "none" | "ground" | "car", tracer: boolean): void {
     owner.gun.flash = TUNING.weapons.gatling.muzzleLifeS;
@@ -2584,7 +2605,20 @@ export class RaceSession implements GameContext {
     const car = this.racers[i]!;
     if (phase === "racing" && !car.wrecked) {
       const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary, front: ctl.prevFront };
+      // a Skyhammer press the sim refuses (no target / no sky): the own driver's note (presentation only, the charge stays)
+      const roof =
+        this.hud && !this.predictingNow && car === this.ownCar && raw.useItem && !edges.primary
+          ? car.loadout.roof
+          : null;
+      const roofCharges = roof?.id === "skyhammer" ? roof.charges : -1;
       routeItemInput(this, car, edges, raw, dt);
+      if (roofCharges >= 0 && car.loadout.roof === roof && roof!.charges === roofCharges && roof!.cooldown <= 0) {
+        const sol = skyhammerSolution(this, car);
+        if (!sol.ok) {
+          this.hud!.itemRefused(sol.reason === "noTarget" ? "NO TARGET" : "NO SKY");
+          this.audio?.itemRefused();
+        }
+      }
       tickItems(this, car, dt);
       if (raw.reset && !ctl.prevReset && !(this.tut && i === 0 && this.tut.onPlayerReset())) this.resetToTrack(car);
     }
@@ -3198,9 +3232,14 @@ export class RaceSession implements GameContext {
     return this.grappleModeVal;
   }
   private readonly hudLastLap = { index: 0, time: 0, completedAt: 0, deltaToBest: null as number | null };
-  private readonly threatBuf: { side: "front" | "left" | "right" | "rear"; distance: number } = {
+  private readonly threatBuf: {
+    side: "front" | "left" | "right" | "rear" | "above";
+    distance: number;
+    safe: boolean;
+  } = {
     side: "front",
     distance: 0,
+    safe: false,
   };
 
   private hudState(): Parameters<Hud["update"]>[0] {
@@ -3329,10 +3368,14 @@ export class RaceSession implements GameContext {
    * The nearest homing projectile aimed at `view` within TUNING.hud.incomingMissileM, as the side it comes from (offline:
    * the weapons; online: the replica visuals, which carry the target racer index), or null. Returns a reused object.
    */
-  private incomingThreat(view: Car): { side: "front" | "left" | "right" | "rear"; distance: number } | null {
+  private incomingThreat(
+    view: Car,
+  ): { side: "front" | "left" | "right" | "rear" | "above"; distance: number; safe: boolean } | null {
     const px = view.position.x;
     const pz = view.position.z;
     let found = false;
+    let sky = false; // a Skyhammer is locked on `view` (any distance: it flies over the whole field)
+    let skyD = 0;
     let bx = 0;
     let bz = 0;
     let bestD = TUNING.hud.incomingMissileM;
@@ -3342,6 +3385,11 @@ export class RaceSession implements GameContext {
         for (const v of this.missileVisuals.values()) {
           if (v.target !== me) continue;
           const d = Math.hypot(v.position.x - px, v.position.z - pz);
+          if (v.kind === "skyhammer") {
+            sky = true;
+            skyD = d;
+            continue;
+          }
           if (d < bestD) {
             bestD = d;
             bx = v.position.x;
@@ -3352,6 +3400,11 @@ export class RaceSession implements GameContext {
     } else {
       for (const w of homingOn(this.weapons, view, this.homingBuf)) {
         const d = Math.hypot(w.position.x - px, w.position.z - pz);
+        if (w instanceof SkyMissile) {
+          sky = true;
+          skyD = d;
+          continue;
+        }
         if (d < bestD) {
           bestD = d;
           bx = w.position.x;
@@ -3360,10 +3413,23 @@ export class RaceSession implements GameContext {
         }
       }
     }
-    if (!found) return null;
     const t = this.threatBuf;
+    if (!found) {
+      if (!sky) return null;
+      // "INCOMING" from the launch to the impact; SAFE while the view car is under cover (a roof, a tunnel). The cover ray is
+      // cast at most once per tick
+      if (this.skySafeTick !== this.tickCount) {
+        this.skySafeTick = this.tickCount;
+        this.skySafeVal = carCovered(this, view);
+      }
+      t.side = "above";
+      t.distance = skyD;
+      t.safe = this.skySafeVal;
+      return t;
+    }
     t.side = incomingSide(px, pz, view.forward.x, view.forward.z, bx, bz);
     t.distance = bestD;
+    t.safe = false;
     return t;
   }
 
@@ -4989,11 +5055,12 @@ export class RaceSession implements GameContext {
         let threat = dist;
         if (dist > 1e-3) {
           const ov = ownCar.velocity;
-          const closing =
-            -(((nc.v[0] - ov.x) * (nc.p[0] + nc.v[0] * age - op.x) +
+          const closing = -(
+            ((nc.v[0] - ov.x) * (nc.p[0] + nc.v[0] * age - op.x) +
               (nc.v[1] - ov.y) * (nc.p[1] + nc.v[1] * age - op.y) +
               (nc.v[2] - ov.z) * (nc.p[2] + nc.v[2] * age - op.z)) /
-              dist);
+            dist
+          );
           if (closing > 0) threat = dist - closing * N.contactHorizonS;
         }
         cand.push({ index: j, dist, eligible, threat, since: this.nearClock.since(j, pred.nextKey) });
@@ -5169,6 +5236,42 @@ export class RaceSession implements GameContext {
       });
     }
     this.hazardFx?.sync(views, dt);
+    this.syncSkyReticles(dt);
+  }
+
+  /**
+   * The Skyhammer ground reticles (v26): the aim point of each live one near its end. Offline: the SkyMissile's own aim point;
+   * a replica: the locked racer's position under the visual (the projectile snapshot carries no aim point, only its target).
+   */
+  private syncSkyReticles(dt: number): void {
+    const fx = this.skyReticle;
+    if (!fx) return;
+    const buf = this.reticleBuf;
+    let n = 0;
+    const add = (ax: number, ay: number, az: number, px: number, py: number, pz: number): void => {
+      const r = (buf[n] ??= { x: 0, y: 0, z: 0, above: 0, horiz: 0 });
+      r.x = ax;
+      r.y = ay;
+      r.z = az;
+      r.above = py - ay;
+      r.horiz = Math.hypot(px - ax, pz - az);
+      n++;
+    };
+    if (this.replica) {
+      for (const v of this.missileVisuals.values()) {
+        if (v.kind !== "skyhammer" || v.target < 0) continue;
+        const t = this.racers[v.target];
+        if (t) add(t.position.x, t.position.y, t.position.z, v.position.x, v.position.y, v.position.z);
+      }
+    } else {
+      for (const w of this.weapons) {
+        if (!(w instanceof SkyMissile) || w.done || w.phase === "climb") continue;
+        const a = w.aimPoint;
+        add(a.x, a.y, a.z, w.position.x, w.position.y, w.position.z);
+      }
+    }
+    buf.length = n;
+    fx.sync(buf, dt);
   }
 
   private readonly tmpHit = new Vector3();
@@ -5340,6 +5443,7 @@ export class RaceSession implements GameContext {
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
       this.particles?.explosion(at, e.s ?? 1);
       this.audio?.explosion(at, e.s ?? 1);
+      if ((e.s ?? 1) >= SKY_DUST_FX_MIN) this.particles?.dustRing(at);
       this.shakeFor(at, e.s ?? 1, e.car !== null && this.viewCar !== null && this.cars.indexOf(this.viewCar) === e.car);
     }
   }
@@ -5548,6 +5652,7 @@ export class RaceSession implements GameContext {
     }
     views.length = v;
     this.hazardFx.sync(views, dt);
+    this.syncSkyReticles(dt);
   }
 
   /**
@@ -5976,6 +6081,8 @@ export class RaceSession implements GameContext {
     this.barriers = [];
     this.hazardFx?.dispose();
     this.hazardFx = null;
+    this.skyReticle?.dispose();
+    this.skyReticle = null;
     this.iceFx?.dispose();
     this.iceFx = null;
     this.skidMarks?.dispose();

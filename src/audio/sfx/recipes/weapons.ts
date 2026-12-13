@@ -204,6 +204,68 @@ export function hornetLaunch(seed: number): Float32Array {
   return finish(drive(sum(n, ...layers), 2.0), 0.93, 0.08);
 }
 
+/**
+ * Skyhammer launch (v26): the whole field hears it. A cold-launch thump out of the tube, a deep sub boom, then the motor
+ * lighting: a roaring ascent whose band sweeps up as the missile climbs (about 0.7 s), a long roar tail as it arcs away and a
+ * rumble. Bigger and longer than the Seeker's (3.2 s), saturated hard.
+ */
+export function skyhammerLaunch(seed: number): Float32Array {
+  const n = seconds(3.2);
+  const thump = env(osc(n, expSweep(150, 48, 0.1)), attDecay(0.002, 0.1));
+  const sub = env(osc(n, expSweep(72, 26, 0.6)), attDecay(0.004, 0.55));
+  const pop = env(filt(whiteNoise(n, seed), "bandpass", 1500, 0.6), attDecay(0.0004, 0.02));
+  const climbF = (t: number): number =>
+    t < 0.9 ? 180 * Math.pow(16, t / 0.9) : 2900 * Math.pow(0.28, Math.min(1, (t - 0.9) / 2.0));
+  const climb = env(
+    filt(whiteNoise(n, seed + 1), "bandpass", climbF, 0.5, 0, 16),
+    (t) => Math.min(1, t / 0.08) * Math.exp(-Math.max(0, t - 0.8) * 0.9),
+  );
+  const roar = env(
+    filt(pinkNoise(n, seed + 2), "lowpass", (t) => 1700 - 900 * Math.min(1, t / 2.6), 0.9, 0, 16),
+    (t) => Math.min(1, t / 0.05) * Math.exp(-Math.max(0, t - 0.5) * 0.85),
+  );
+  const rumble = env(filt(brownNoise(n, seed + 3), "lowpass", 180), attDecay(0.02, 1.1));
+  const dry = sum(
+    n,
+    [pk(thump, 1), 0.9],
+    [pk(sub, 1), 1.0],
+    [pk(pop, 1), 0.5],
+    [pk(climb, 1), 1.0],
+    [pk(roar, 1), 0.95],
+    [pk(rumble, 1), 0.7],
+  );
+  return finish(drive(reverb(dry, 0.3, 0.8, 3000), 2.6), 0.97, 0.3);
+}
+
+/**
+ * The Skyhammer's falling whistle (v26): 1.25 s that ends just before the impact. A thin tone falling from ~3.4 kHz to ~0.9 kHz with a
+ * second harmonic and a streak of wind noise, getting louder as it comes down; cut hard at the end (the explosion follows).
+ */
+export function skyhammerWhistle(seed: number): Float32Array {
+  const n = seconds(1.25);
+  const f = (t: number): number => 3400 * Math.pow(0.9 / 3.4, Math.min(1, t / 1.2));
+  const tone = harmonics(n, f, [1, 0.28, 0.1]);
+  const wind = filt(whiteNoise(n, seed), "bandpass", (t) => 1.6 * f(t), 1.1, 0, 16);
+  const mix = sum(n, [pk(tone, 1), 0.8], [pk(wind, 1), 0.55]);
+  // louder as it comes down, then a quick fade over the last 0.2 s (RaceAudio starts it ~1.35 s before the impact)
+  env(
+    mix,
+    (t) =>
+      (Math.pow(Math.min(1, t / 1.05), 1.4) * 0.9 + 0.1 * Math.min(1, t / 0.2)) *
+      Math.pow(Math.min(1, Math.max(0, (1.25 - t) / 0.2)), 3),
+  );
+  return finish(mix, 0.85, 0.02);
+}
+
+/** A refused Skyhammer press ("NO TARGET" / "NO SKY"): two short falling blips. */
+export function skyhammerRefuse(): Float32Array {
+  const n = seconds(0.3);
+  const a = toneBurst(0.1, 560, [1, 0, 0.25], 0.004, 0.03);
+  const b = toneBurst(0.12, 400, [1, 0, 0.25], 0.004, 0.05);
+  const out = sum(n, [a, 0.8], [b, 0.8, 0.12]);
+  return finish(out, 0.7, 0.02);
+}
+
 // ---------------------------------------------------------------- lock tones
 
 export function lockBeep(): Float32Array {

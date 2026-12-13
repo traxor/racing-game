@@ -120,8 +120,10 @@ export interface HudState {
   checkpoint: { serial: number; index: number; time: number; delta: number | null } | null;
   /** 0..1: how close the player is to the invisible boundary (0 = more than 5 m away). Edge glow. */
   boundaryGlow: number;
-  /** A homing projectile is aimed at the player and close: the side it comes from and its distance (m), else null. */
-  incoming: { side: "front" | "left" | "right" | "rear"; distance: number } | null;
+  /** A homing projectile is aimed at the player and close: the side it comes from and its distance (m), else null.
+   *  side "above" (v26): a Skyhammer is locked on the player (from launch to impact, at any distance): "INCOMING" with an up
+   *  arrow; `safe` true while the own car is under cover (a roof, a tunnel): a green "SAFE" instead. */
+  incoming: { side: "front" | "left" | "right" | "rear" | "above"; distance: number; safe?: boolean } | null;
   /** Live road hazards (oil, spikes, barriers, mines) for the minimap marks. */
   hazards: readonly HazardMark[];
   /** Spectator mode is on (v19): the own car is done, the readouts are the watched car's; the item panel and the AIM
@@ -448,6 +450,9 @@ export class Hud {
   /** "+REPAIR" above the damage diagram (a repair kit was taken). */
   private readonly repairText: TextBlock;
   private repairUntil = 0;
+  /** "NO TARGET" / "NO SKY" over the item slot (a refused Skyhammer press). */
+  private readonly refuseText: TextBlock;
+  private refuseUntil = 0;
   private readonly wreckSub: TextBlock;
   private readonly stuckBox: Rectangle;
   private readonly waterBox: Rectangle;
@@ -672,6 +677,18 @@ export class Hud {
       height: "28px",
     });
     slot.addControl(this.slotLabel);
+
+    // refused press note (v26 Skyhammer): across the artwork, hidden unless flashed (itemRefused)
+    this.refuseText = text("NO TARGET", 30, {
+      h: Control.HORIZONTAL_ALIGNMENT_CENTER,
+      v: Control.VERTICAL_ALIGNMENT_CENTER,
+      weight: "800",
+      color: "#ff5a4a",
+      width: "168px",
+      height: "40px",
+    });
+    this.refuseText.isVisible = false;
+    slot.addControl(this.refuseText);
 
     // item artwork: one Image whose element is swapped when the item changes
     const img = (size: number): Image => {
@@ -1382,6 +1399,12 @@ export class Hud {
     this.setLayout(this.layoutMode, next);
   };
 
+  /** A press of the roof item did nothing (v26 Skyhammer: "NO TARGET" / "NO SKY"): a short red note over the item slot. */
+  itemRefused(label: string): void {
+    this.refuseText.text = label;
+    this.refuseUntil = performance.now() + 1100;
+  }
+
   /** A repair kit was taken by the view car: the damage diagram flashes green and "+REPAIR" floats up beside it. */
   repairFlash(): void {
     const now = performance.now();
@@ -1777,6 +1800,9 @@ export class Hud {
     if (flashing) this.hitFlash.alpha = 0.45 * Math.min(1, left / 450);
     this.healthText.color = flashing ? "#ff8a7a" : DIM;
     this.damageDiagram.update(s.damage, s.wrecked, now);
+    const refuseLeft = this.refuseUntil - now;
+    if (refuseLeft > 0 !== this.refuseText.isVisible) this.refuseText.isVisible = refuseLeft > 0;
+    if (refuseLeft > 0) this.refuseText.alpha = Math.min(1, refuseLeft / 300);
     const repairLeft = this.repairUntil - now;
     if (repairLeft > 0 !== this.repairText.isVisible) this.repairText.isVisible = repairLeft > 0;
     if (repairLeft > 0) {
@@ -1856,12 +1882,16 @@ export class Hud {
     const inc = racing && !s.wrecked ? s.incoming : null;
     if ((inc !== null) !== this.incomingBox.isVisible) this.incomingBox.isVisible = inc !== null;
     if (inc) {
-      const label = `MISSILE ${INCOMING_ARROW[inc.side]}`;
+      const safe = inc.side === "above" && inc.safe === true;
+      const label = inc.side === "above" ? (safe ? "SAFE" : "▲ INCOMING") : `MISSILE ${INCOMING_ARROW[inc.side]}`;
       if (label !== this.lastIncoming) {
         this.lastIncoming = label;
         this.incomingText.text = label;
+        this.incomingText.color = safe ? "#4ade80" : "#ff3b2e";
       }
-      this.incomingBox.alpha = 0.55 + 0.45 * Math.sin(performance.now() / 60 + 0.5 * Math.min(1, inc.distance / 60));
+      this.incomingBox.alpha = safe
+        ? 0.9
+        : 0.55 + 0.45 * Math.sin(performance.now() / 60 + 0.5 * Math.min(1, inc.distance / 60));
     }
     const wrong = racing && s.wrongWay;
     if (wrong !== this.wrongBox.isVisible) this.wrongBox.isVisible = wrong;

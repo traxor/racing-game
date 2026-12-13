@@ -306,6 +306,17 @@ const defs = {
     maxInstances: 5,
   }),
   hornetLaunch: cue(wp.hornetLaunch, { variants: 2, gain: 1.0, priority: 7, ref: 12, max: 300, cooldown: 0.1 }),
+  // Skyhammer (v26): the launch is flat (no panner, no distance fade to nothing): everyone should know one is up; RaceAudio sets
+  // its gain by distance (TUNING.weapons.skyhammer.launchHeardM / launchFarGain). The whistle falls on the car it ends on.
+  skyhammerLaunch: flat(wp.skyhammerLaunch, { gain: 1.0, priority: 9, maxInstances: 2, cooldown: 0.2 }),
+  skyhammerWhistle: flat(wp.skyhammerWhistle, {
+    gain: 0.8,
+    priority: 10,
+    maxInstances: 2,
+    pitchJitter: 0,
+    gainJitter: 0,
+  }),
+  skyhammerRefuse: flat(wp.skyhammerRefuse, { gain: 0.6, priority: 8, maxInstances: 1, cooldown: 0.15 }),
   lockBeep: flat(wp.lockBeep, { gain: 0.55, priority: 9, maxInstances: 2 }),
   lockAcquired: flat(wp.lockAcquired, { gain: 0.6, priority: 9, maxInstances: 2 }),
   missileWarning: flat(wp.missileWarning, {

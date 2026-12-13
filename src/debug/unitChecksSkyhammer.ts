@@ -3,6 +3,9 @@
 import { TUNING } from "../config/tuning";
 import { ITEMS } from "../pickups/ItemTypes";
 import { emptyLoadout } from "../weapons/loadout";
+import { reticleShape } from "../effects/SkyReticle";
+import { CUES } from "../audio/sfx/cues";
+import { projectileLook } from "../weapons/MissileVisual";
 import { OFFENSIVE_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
 import { pickSkyTarget } from "../weapons/Skyhammer";
 import { skyBlastSpec } from "../weapons/SkyMissile";
@@ -171,6 +174,23 @@ function spec(r: UnitRecorder): void {
   r.eq("blast: credited to the item", B.item, "skyhammer");
 }
 
+function presentation(r: UnitRecorder): void {
+  r.eq("reticle: hidden high above the aim point", reticleShape(T.reticleAboveM + 5, 10), null);
+  r.eq("reticle: hidden far from the aim point (the cruise)", reticleShape(60, T.reticleHorizM + 5), null);
+  const a = reticleShape(T.reticleAboveM, 10)!;
+  const b = reticleShape(0, 0)!;
+  r.near("reticle: shrinks to the blast radius at the impact", b.radius, TUNING.missile.explosionRadius);
+  r.ok("reticle: bigger and fainter at the start", a.radius > b.radius && a.alpha < b.alpha);
+  r.ok(
+    "look: a heavy smoke column (trail scale >= 2) and a big body",
+    projectileLook("skyhammer").trail >= 2 && projectileLook("skyhammer").scale > 1,
+  );
+  const L = CUES.skyhammerLaunch;
+  r.ok("cues: the launch is flat (heard by the whole field) and loud", !L.spatial && L.priority >= 9);
+  r.ok("cues: the whistle outranks the explosions", CUES.skyhammerWhistle.priority >= CUES.explosionBig.priority);
+  r.ok("tuning: the launch never fades below its far gain", T.launchFarGain > 0.3 && T.launchHeardM > 100);
+}
+
 export function skyhammerSuites(): UnitSuite[] {
   return [
     { name: "unit: skyhammer flight maths", run: flight },
@@ -178,5 +198,6 @@ export function skyhammerSuites(): UnitSuite[] {
     { name: "unit: skyhammer target pick", run: target },
     { name: "unit: skyhammer roll weight", run: roll },
     { name: "unit: skyhammer blast spec", run: spec },
+    { name: "unit: skyhammer presentation", run: presentation },
   ];
 }
