@@ -54,12 +54,12 @@ export class PresentOnce {
 // ------------------------------------------------------------------ predicted shots
 
 /** The projectile kinds a press launches (NetProjectile.k). */
-export type ShotKind = "missile" | "tailgunner" | "hornet" | "dart" | "chainshot" | "grapple";
+export type ShotKind = "missile" | "tailgunner" | "hornet" | "dart" | "chainshot" | "grapple" | "skyhammer";
 
-export const SHOT_KINDS: readonly ShotKind[] = ["missile", "tailgunner", "hornet", "dart", "chainshot", "grapple"];
+export const SHOT_KINDS: readonly ShotKind[] = ["missile", "tailgunner", "hornet", "dart", "chainshot", "grapple", "skyhammer"];
 
 export function isShotKind(k: string): k is ShotKind {
-  return k === "missile" || k === "tailgunner" || k === "hornet" || k === "dart" || k === "chainshot" || k === "grapple";
+  return k === "missile" || k === "tailgunner" || k === "hornet" || k === "dart" || k === "chainshot" || k === "grapple" || k === "skyhammer";
 }
 
 /** How a projectile of `kind` leaves the car: metres/second, metres ahead of (or, aimed back, behind) the car, metres up. */
@@ -76,6 +76,11 @@ export function launchSpec(kind: ShotKind, grappleMode: "harpoon" | "anchor" | "
       return { speed: TUNING.weapons.darts.speed, ahead: TUNING.weapons.darts.spawnAhead, up: TUNING.weapons.darts.spawnUp };
     case "chainshot":
       return { speed: TUNING.weapons.chainshot.speed, ahead: TUNING.weapons.chainshot.spawnAhead, up: TUNING.weapons.chainshot.spawnUp };
+    case "skyhammer": {
+      // straight up from the roof mount (v26: the climb takes apexM in climbS; its ease in / out is the server's, the handover absorbs it)
+      const S = TUNING.weapons.skyhammer;
+      return { speed: S.apexM / S.climbS, ahead: 0, up: S.launchUp };
+    }
     case "grapple": {
       const G = TUNING.weapons.grapple;
       const speed = grappleMode === "anchor" ? G.anchor.boltSpeed : grappleMode === "harpoon" ? G.harpoon.boltSpeed : G.miss.boltSpeed;
@@ -134,7 +139,9 @@ export interface Shot {
 
 /** The shot's position at tick `t` (a float) along its straight path. */
 export function shotPosition(s: Shot, t: number, out: { x: number; y: number; z: number }): void {
-  const age = Math.max(0, (t - s.t0) / TICK_RATE) * s.speed;
+  let sec = Math.max(0, (t - s.t0) / TICK_RATE);
+  if (s.kind === "skyhammer") sec = Math.min(sec, TUNING.weapons.skyhammer.climbS); // it stops at the apex: the cruise is the server's
+  const age = sec * s.speed;
   out.x = s.px + s.dx * age;
   out.y = s.py + s.dy * age;
   out.z = s.pz + s.dz * age;
