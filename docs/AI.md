@@ -307,10 +307,19 @@ is not a candidate zone any more, or whose turning changed), but a table that is
 `ai: bots powerslide` failures or lost time. Probes: `scripts/probes/tuneOne.ts` (one item), `tuneSeg.ts` (one segment run),
 `tuneReport.mjs` (summary of the saved outcomes), `driftCorners.ts` (every corner and why it is or is not a candidate).
 
-Measured (3-lap means, expert, drift on vs the drift-off lap, per map: canal / skyline / stockholm / pinewood / frostline /
-canyon): -1.4% (-0.7..-1.9) / -1.7% (-0.6..-2.6) / -0.6% (Bulwark -2.4%, the others 0) / -0.4% (Bulwark -1.0%, Lance -0.5%) / 0 / 0.
-Hard: canal -1.1%, skyline -1.4%, pinewood Bulwark -1.1%, the rest 0. Zones used / candidates: 56 of 108 tuned zones kept
-in phase 1, fewer after the lap validation. The headroom is small: the grip racing line is already close to the limit, a
+Measured (3-lap means over seeds 0-2, combat off, from the phase-2 lap runs; expert WITH the expert assist, drift on vs the
+drift-off lap of the same assisted car). Expert, per map (canal / skyline / stockholm / pinewood / frostline / canyon):
+canal -1.7% (Striker -0.6, Bulwark -1.7, Lance -1.7, Wasp -2.2) / skyline -2.2% (Striker -2.2, Bulwark -1.4, Lance -2.2,
+Wasp -2.6) / stockholm Bulwark -2.1%, the other classes 0 / pinewood Bulwark -1.0%, Lance -1.0%, Striker and Wasp 0 /
+frostline 0 / canyon 0. Hard: canal -1.0..-1.3%, skyline -1.2..-2.1%, pinewood Bulwark -1.1%, stockholm 0, the rest 0.
+Zones used after the lap validation: 57 of 108 tuned zones kept in phase 1; 1-2 per class on Canal, 4-5 on Skyline,
+6 (Bulwark only) on Stockholm. Dropped by the lap validation (waypoints): Canal Striker 201, Frostline Bulwark 301, Wasp 301
+and 346, Pinewood Wasp 124, Skyline Bulwark 139 / 196 (expert) and 523 (hard), Skyline Lance 168, Stockholm Bulwark 271,
+all of Stockholm Lance / Striker / Wasp (expert and hard). The tuner always drives the bot's own car (`bot.spec`, `bot.aLatBase`),
+so the expert tier is tuned on the assisted car; every saved outcome records the assist numbers (`assist`) and `--force`
+is needed after changing them; the baked table carries `DRIFT_TABLE_ASSIST`, which `unit: ai drift plan` compares with the
+live assist. The phase-2 validation also runs the sim's "ai: clean laps" conditions (seeds 0-2, combat off) beside the nine
+seeds (half with combat on). The headroom is small: the grip racing line is already close to the limit, a
 slide wins 0.1-0.65 s per 90 degree corner (the tight Canal corner is the best), and fast sweepers (Canyon, Frostline,
 most of Pinewood) gain nothing. Rejected corners: "no valid parameter set" (edge / slip / HP, e.g. the Frostline hairpins),
 "no gain over the grip line", "not robust" (a seed leaves the road). Stockholm drops to ~0 mostly because the validation

@@ -14,12 +14,12 @@ import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { mulberry32 } from "../core/rng";
-import { resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { driftPlan } from "../ai/DriftPlan";
 import type { DriftPlan, ZoneSet } from "../ai/DriftPlan";
 import { racingLine } from "../ai/RacingLine";
-import { DEFAULT_PARAMS, decodeParams, encodeParams } from "../ai/driftParams";
+import { DEFAULT_PARAMS, assistKey, decodeParams, encodeParams } from "../ai/driftParams";
+import { botAssist } from "../ai/skill";
 import type { DriftParams } from "../ai/driftParams";
 import { speedProfile } from "../ai/SpeedProfile";
 import type { BotDriver } from "../ai/BotDriver";
@@ -83,8 +83,9 @@ async function openRun(ctx: TunerCtx, map: string, cls: CarClassId, difficulty: 
   const track = session.track;
   const line = racingLine(track);
   const bot = session.botOf(0)!;
-  const spec = resolveCarSpec(cls);
-  const prof = speedProfile(line, spec, TUNING.ai.classGrip[cls] * bot.skill.gripUsage, bot.skill.highSpeedFear);
+  // the bot's own car, exactly as a race builds it: RaceSession gives an expert AI racer the assisted spec (hard: the plain class)
+  const spec = bot.spec;
+  const prof = speedProfile(line, spec, bot.aLatBase, bot.skill.highSpeedFear);
   return {
     session,
     bot,
@@ -312,6 +313,8 @@ export interface ZoneOutcome {
   hard: { params: number[]; gainS: number } | null;
   evals: number;
   seconds: number;
+  /** `expertAssistKey()` when it was tuned. */
+  assist?: string;
 }
 
 export interface TuneOptions {
@@ -351,6 +354,7 @@ export async function tuneZone(
       hard: null,
       evals: 0,
       seconds: 0,
+      assist: expertAssistKey(),
     };
     const zonesWith = (r: Run, p: DriftParams): ZoneSet => {
       const arr = r.plan.zones.map((_, i) => (i === zi ? p : null));
@@ -572,6 +576,11 @@ export async function tuneZone(
 }
 
 /** Candidate zones of a map: (start waypoint, turning, grip speed) for the work list. */
+/** The assist the expert tier is tuned with (saved in every outcome: a changed assist makes a saved outcome stale). */
+export function expertAssistKey(): string {
+  return assistKey(botAssist("expert"));
+}
+
 export async function listZones(ctx: TunerCtx, map: string): Promise<{ start: number; turnDeg: number; vGripKmh: number }[]> {
   const session = await RaceSession.create({
     engine: ctx.engine,
@@ -702,6 +711,8 @@ export interface LapOutcome {
   removed: number[];
   note: string;
   seconds: number;
+  /** `expertAssistKey()` when it was tuned. */
+  assist?: string;
 }
 
 /** Prunes and re-fits one tier's zone set of one (map, class) on full laps (3 seeds). */
@@ -716,9 +727,9 @@ export async function refineLaps(
   const t00 = Date.now();
   const r = await openRun(ctx, map, cls, tier);
   const seeds = Array.from({ length: opts.seeds ?? 3 }, (_, i) => i);
-  const spec = resolveCarSpec(cls);
+  const spec = r.bot.spec;
   try {
-    const out: LapOutcome = { map, cls, tier, offLap: 0, allLap: 0, finalLap: 0, params: {}, removed: [], note: "", seconds: 0 };
+    const out: LapOutcome = { map, cls, tier, offLap: 0, allLap: 0, finalLap: 0, params: {}, removed: [], note: "", seconds: 0, assist: expertAssistKey() };
     const offRuns = seeds.map((sd) => lapRun(r, null, sd));
     out.offLap = offRuns.reduce((a, x) => a + x.lap, 0) / seeds.length;
     const setOf = (active: Record<number, DriftParams>): ZoneSet =>
@@ -776,12 +787,18 @@ export async function refineLaps(
     }
     // 1c. many more bot seeds, validity only: a slide that crashes one lap in twenty passed the three seeds above. The
     // zone the crash happened in is dropped and the check starts again.
-    const extra = [0, 1, 2, ...Array.from({ length: opts.validateSeeds ?? 6 }, (_, i) => 10 + i)];
+    // plus the conditions of the sim's "ai: clean laps" check: seeds 0-2, combat off (the lap scenario's own run)
+    const extra: [number, boolean][] = [
+      [0, false],
+      [1, false],
+      [2, false],
+      ...[0, 1, 2, ...Array.from({ length: opts.validateSeeds ?? 6 }, (_, i) => 10 + i)].map((sd): [number, boolean] => [sd, sd % 2 === 0]),
+    ];
     for (let pass = 0; pass < 8 && Object.keys(active).length > 0; pass++) {
       const zs = setOf(active);
       let bad = -2;
-      for (const sd of extra) {
-        const x = lapRun(r, zs, sd, 6, sd % 2 === 0); // half of them with combat on (item detours, fire, dodge)
+      for (const [sd, combat] of extra) {
+        const x = lapRun(r, zs, sd, 6, combat); // half of them with combat on (item detours, fire, dodge)
         // six laps: a standing lap and five flying ones
         if (!x.valid || x.hpLost > 0.01 || x.wrecked || x.recoveries > offRuns[0]!.recoveries || x.peakSlipDeg > spec.driftSlipCap + 3) {
           // the zone whose window holds the incident, else the one that ended last before it

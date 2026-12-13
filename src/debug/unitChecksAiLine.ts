@@ -19,8 +19,9 @@ import {
 import { TUNING } from "../config/tuning";
 import { hazardGrid } from "../ai/Hazards";
 import { computeDriftPlan, driftPlan } from "../ai/DriftPlan";
-import { DRIFT_TABLE } from "../ai/driftTable";
-import { DEFAULT_PARAMS, PARAM_FIELDS, decodeParams } from "../ai/driftParams";
+import { DRIFT_TABLE, DRIFT_TABLE_ASSIST } from "../ai/driftTable";
+import { botAssist } from "../ai/skill";
+import { DEFAULT_PARAMS, PARAM_FIELDS, assistKey, decodeParams } from "../ai/driftParams";
 import { rampPlan, wpIndex } from "../ai/Ramps";
 import { rampZones } from "../ai/SpeedProfile";
 import type { RampPose } from "../track/TrackLayout";
@@ -466,6 +467,11 @@ export function aiLineSuites(): UnitSuite[] {
           r.eq(`${id}: no zone waypoint on a bridge, in a tunnel, on ice or on a ramp`, bad, 0);
           r.eq(`${id}: every zone turns at least minTurnDeg`, wrongTurn, 0);
           // the baked table: every entry names a current candidate zone (a stale table shows here: rerun scripts/tune-drift.mjs)
+          r.eq(
+            "the baked table was tuned with the current expert assist (rerun scripts/tune-drift.mjs --force after changing it)",
+            DRIFT_TABLE_ASSIST,
+            assistKey(botAssist("expert")),
+          );
           const entries = DRIFT_TABLE[id] ?? {};
           const spec0 = resolveCarSpec("striker");
           const aLat = TUNING.ai.classGrip.striker * 0.99;

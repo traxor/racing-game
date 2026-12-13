@@ -1,6 +1,11 @@
 // The per-zone powerslide parameters (plan v25 WP2b): what the offline tuner (scripts/tune-drift.mjs) finds for one
 // corner of one map for one car class and skill tier, and what ai/driftTable.ts bakes. Pure data, DOM-free.
 
+/** The assist numbers the table's expert tier was tuned with (written into the baked table; a different assist marks it stale). */
+export function assistKey(a: { topSpeed: number; engine: number; grip: number }): string {
+  return `${a.topSpeed}|${a.engine}|${a.grip}`;
+}
+
 export interface DriftParams {
   /** Cornering budget multiplier of the speed profile inside the zone (>= 1: the bot arrives faster than grip allows). */
   gain: number;
