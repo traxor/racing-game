@@ -3865,10 +3865,11 @@ export class RaceSession implements GameContext {
         vis = new MissileVisual(this.scene, this.particles, m.k);
         this.missileVisuals.set(m.id, vis);
       }
+      // the phase is read from the snapshot motion, so before the own-car lead moves `m.p` along it
+      if (m.k === "skyhammer") this.skyReplicaState(vis, m, br);
       if (incoming && m.t === src.myIndex) this.advanceIncoming(m, br, incoming);
       vis.setPose(m.p, m.q);
       vis.target = m.t ?? -1;
-      if (m.k === "skyhammer") this.skyReplicaState(vis, m, br);
     }
     for (const [id, vis] of this.missileVisuals) {
       if (id < 0 || seen.has(id)) continue; // negative ids: the own car's predicted shots (updateShots)
