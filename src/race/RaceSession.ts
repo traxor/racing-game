@@ -550,7 +550,7 @@ export class RaceSession implements GameContext {
   /** What the bots see of the other cars (null without bots): one frame per tick, shared. */
   private traffic: Traffic | null = null;
   /** Scratch race view handed to a bot each tick (the bot only reads it). */
-  private readonly botView: BotRaceView = { racing: false, nextCheckpoint: 0, missed: false, wrongWay: false };
+  private readonly botView: BotRaceView = { racing: false, countdown: false, nextCheckpoint: 0, missed: false, wrongWay: false };
   /** Total ms spent in bot brains and how many bot inputs that was (only with `botTimer`). */
   botMsTotal = 0;
   botInputs = 0;
@@ -2937,6 +2937,7 @@ export class RaceSession implements GameContext {
         const rm = this.raceManager;
         const view = this.botView;
         view.racing = this.clock.phase === "racing" && rm.finishTime(car) === null;
+        view.countdown = this.clock.phase === "countdown";
         view.nextCheckpoint = rm.nextCheckpoint(car);
         view.missed = rm.missed(car);
         view.wrongWay = rm.wrongWay(car);

@@ -270,6 +270,28 @@ export class HumanModel {
     this.out.steer = this.out.throttle = this.out.brake = 0;
   }
 
+  /**
+   * The countdown: the bot waits with its foot flat (throttle 1, nothing else), and the pedal filters are saturated so the
+   * first racing tick already outputs 1 (no lag, no rate limit to climb). Draws nothing from the rng. Returns scratch.
+   */
+  holdLaunch(): InputState {
+    const out = this.out;
+    this.throttleLag = this.throttleRL = 1;
+    this.brakeLag = this.brakeRL = 0;
+    this.steerLag = this.steerRL = this.prevIdealSteer = 0;
+    this.liftLeft = 0;
+    out.throttle = 1;
+    out.brake = 0;
+    out.steer = 0;
+    out.drift = false;
+    out.useItem = false;
+    out.useSecondary = false;
+    out.useFront = false;
+    out.lookBack = false;
+    out.reset = false;
+    return out;
+  }
+
   /** The plan of the corner the bot is on or approaching (null before the first). */
   get currentPlan(): Readonly<CornerPlan> | null {
     return this.plan;
@@ -377,7 +399,7 @@ export class HumanModel {
   }
 
   /** After the controller: noise, lag and rate limits turn the ideal command into the final input. Returns scratch. */
-  post(ideal: InputState, dt: number): InputState {
+  post(ideal: InputState, dt: number, launch = false): InputState {
     const sk = this.skill;
     const out = this.out;
     // steering: ideal (with a lead that anticipates the lag, as a person does) + noise, lagged, rate limited
@@ -401,10 +423,10 @@ export class HumanModel {
     let thr = ideal.throttle;
     const brk = ideal.brake;
     const tn = this.throttleNoise.step(this.rng, dt);
-    if (brk <= 0) thr = clamp(thr + tn, 0, 1);
+    if (brk <= 0 && !launch) thr = clamp(thr + tn, 0, 1);
     if (this.liftLeft > 0) {
       this.liftLeft -= dt;
-      thr = 0;
+      if (!launch) thr = 0;
     }
     const pa = lagAlpha(sk.pedalLagMs / 1000, dt);
     this.throttleLag += (thr - this.throttleLag) * pa;

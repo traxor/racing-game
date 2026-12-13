@@ -63,6 +63,9 @@ export class Tactics {
   private tooCloseSide = 0; // ... and the side (+1 right, -1 left) it is to be passed on
   private halfWidth = 8; // road half width at the bot (last decision)
   private pullCap = Infinity; // speed limit (m/s) for approaching a stood-still car that must be turned round
+  private settleW = -1; // after the launch window: 0..1 blend from the launch follow gap to the normal one (-1: not settling)
+  private inLaunch = false; // the launch window: the grid is still packed, so the follow gap is the launch gap
+  private blind = false; // the launch assumption: the delayed view still shows the grid cars parked (they launch too)
   private tooClose = false; // a stopped car so close ahead that the bot cannot steer round it: hold (and back off)
   private readonly bounds = { lo: 0, hi: 0 }; // scratch of offsetBounds
   private hwOf: ((j: number) => number) | null = null; // the track's half-width lookup, bound once (a tactics object serves one track)
@@ -225,6 +228,10 @@ export class Tactics {
     this.tick++;
     const vMe = Math.max(car.forwardSpeed, 0);
     this.vNow = vMe;
+    this.inLaunch = mods.launch && mods.goT <= TUNING.ai.launch.launchS;
+    const LC = TUNING.ai.launch;
+    this.settleW = !this.inLaunch && mods.goT <= LC.launchS + LC.settleS ? (mods.goT - LC.launchS) / LC.settleS : -1;
+    this.blind = mods.launch && mods.goT < this.delay * dt + TUNING.ai.launch.viewS;
     if (vMe > TUNING.ai.tactics.pullOutMs) this.launched = true;
     this.standT = vMe < 1 ? this.standT + dt : 0;
     if (this.standT > TUNING.ai.tactics.pullOutStillS) this.launched = false; // stopped again (beside the parked car): a standing start once more
@@ -235,7 +242,7 @@ export class Tactics {
     } else if (this.itemOnly && this.mode === "line") this.Tc = this.itemTarget(track, mem.lineIndex); // every tick: no 10 Hz staircase
     // speed limit for traffic, from the last decision's gap
     let cap = Infinity;
-    if (this.capActive) {
+    if (this.capActive && !(this.blind && this.capGap0 > TUNING.ai.launch.minGapM)) {
       const gap = this.capGap0 - (vMe - this.capV) * (this.tick - this.capTick) * dt;
       cap = this.limitFor(gap, this.capV, vMe);
     }
@@ -293,10 +300,17 @@ export class Tactics {
   private limitFor(gap: number, vj: number, vMe: number): number {
     const C = TUNING.ai.tactics;
     const g = Math.max(gap, 0);
-    const wanted =
+    const L = TUNING.ai.launch;
+    const normal =
       this.capGapWanted > 0 ? this.capGapWanted : Math.max(C.minGapM, lerp2(C.timeGapS, this.skill.aggression) * vMe);
-    const follow = vj + C.followGain * (g - wanted);
-    const stop = Math.sqrt(vj * vj + 2 * this.bComf * Math.max(g - C.stopGapM, 0));
+    const w = this.inLaunch ? 0 : this.settleW; // < 0: normal
+    const wanted = w < 0 ? normal : L.gapM + (normal - L.gapM) * w;
+    let follow = vj + C.followGain * (g - wanted);
+    // settling: hold station behind a leader that is moving (it is accelerating away, the gap opens by itself), never brake
+    // to open the gap; a leader that stands or brakes still gets the stop term
+    if (w >= 0 && g >= L.gapM) follow = Math.max(follow, vj);
+    const stopGap = w < 0 ? C.stopGapM : L.gapM + (C.stopGapM - L.gapM) * w;
+    const stop = Math.sqrt(vj * vj + 2 * this.bComf * Math.max(g - stopGap, 0));
     return Math.max(0, Math.min(follow, stop));
   }
 
@@ -338,6 +352,7 @@ export class Tactics {
     const myY = car.position.y;
     const smoke = traffic.world.smoke !== null && traffic.world.smoke.count > 0 ? traffic.world.smoke : null;
     const SM = TUNING.ai.smoke;
+    const launchA = TUNING.ai.launch.accelMs2;
     for (let j = 0; j < f.count; j++) {
       if (j === this.selfIndex) continue;
       // smoke on the line to the other car (any cloud, the bot's own included): a late, noisy view of it, or none at all
@@ -355,7 +370,14 @@ export class Tactics {
           noise = (hash01(j * 7919 + this.selfIndex, (this.tick / C.period) | 0) - 0.5) * 2 * SM.noiseM * occ;
         }
       }
-      let rel = fj.s[j]! + fj.vAlong[j]! * ageJ - sMe;
+      let vAj = fj.vAlong[j]!;
+      let rel = fj.s[j]! + vAj * ageJ - sMe;
+      // the launch window: a car that already moves in the delayed view is still accelerating (all the grid cars launch), so
+      // it is faster and further on than the view says
+      if ((this.inLaunch || this.settleW >= 0) && vAj > C.pullOutStoppedMs) {
+        rel += 0.5 * launchA * ageJ * ageJ;
+        vAj += launchA * ageJ;
+      }
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
       if (Math.abs(fj.y[j]! - myY) > C.sameLevelM) continue;
@@ -363,7 +385,7 @@ export class Tactics {
       this.rId[m] = j;
       this.rs[m] = rel;
       this.rd[m] = fj.d[j]! + vL * ageJ + noise;
-      this.rvA[m] = fj.vAlong[j]!;
+      this.rvA[m] = vAj;
       this.rvL[m] = vL;
       this.rEA[m] = fj.extA[j]!;
       this.rEL[m] = fj.extL[j]!;
@@ -428,7 +450,7 @@ export class Tactics {
         want = this.inBand(T0);
       }
     }
-    if (mode === "line" && leadI >= 0 && aggr >= C.minAggression && this.rampTake < 0) {
+    if (mode === "line" && leadI >= 0 && aggr >= C.minAggression && this.rampTake < 0 && !this.blind) {
       const gap = this.rs[leadI]! - this.rEA[leadI]! - this.halfA;
       const vj = this.rvA[leadI]!;
       const faster = mem.vStar > vj + C.fasterMarginMs || vMe - vj > C.closingMs;
@@ -516,7 +538,8 @@ export class Tactics {
     this.emergency = false;
     if (sep < 0) {
       this.evalSep(chosen, fast, vMe);
-      this.emergency = this.firstSep > 0 && this.hardSep < 0;
+      // (not in the launch window: the grid cars all accelerate, and the delayed view of a launching car is slower than it is)
+      this.emergency = this.firstSep > 0 && this.hardSep < 0 && !this.inLaunch;
     }
 
     // ---- the speed limit for what is in the lane the bot will be in
@@ -531,11 +554,15 @@ export class Tactics {
       const scale = this.nextCorner(track, idx, C.cornerGapRangeM) || this.inCorner(track, idx) ? C.cornerGapScale : 1;
       this.capGapWanted = Math.max(C.minGapM, lerp2(C.timeGapS, aggr) * vMe) * scale;
       const lim = this.limitFor(gap, this.capV, vMe);
-      if (mode === "line" && lim < vMe + 1) mode = "follow";
+      if (mode === "line" && lim < vMe + 1 && !this.blind) mode = "follow";
     } else {
       this.capActive = false;
     }
-    this.tooClose = this.stoppedCarTooClose(car, near.heading, near.lateral, vMe);
+    this.tooClose = !this.blind && this.stoppedCarTooClose(car, near.heading, near.lateral, vMe);
+    if (this.blind) {
+      this.pullCap = Infinity;
+      this.stillSide = 0;
+    }
     this.name = this.label(mode, sideNow);
   }
 

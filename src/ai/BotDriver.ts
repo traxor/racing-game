@@ -33,6 +33,8 @@ export class BotDriver {
   private readonly combatMind: Combat;
   /** Test option: the bot ignores pickup boxes and boost pads and never fires (clean pace measurements). Off by default. */
   combatOff = false;
+  /** Ticks since GO, counted from the countdown's last tick (huge: this driver never saw a countdown, no launch window). */
+  private goTicks = 1e9;
 
   constructor(
     readonly racerIndex: number,
@@ -67,6 +69,7 @@ export class BotDriver {
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(this.difficulty, this.rng);
     resetControlMemory(this.mem);
+    this.goTicks = 1e9;
     this.humanModel.reset(this.rng, this.skillValue);
     this.tactics.reset(this.skillValue, TUNING.sim.fixedDt);
     this.recovery.reset();
@@ -93,6 +96,12 @@ export class BotDriver {
       this.combatMind.forget();
     }
     const mods = this.humanModel.pre(this.mem, Math.max(car.forwardSpeed, 0), track, dt);
+    // the launch window: the countdown and a second after GO (see TUNING.ai.launch)
+    const countdown = race !== null && race.countdown;
+    if (countdown) this.goTicks = 0;
+    else if (this.goTicks < 1e9) this.goTicks++;
+    mods.goT = this.goTicks * dt;
+    mods.launch = countdown || mods.goT <= TUNING.ai.launch.launchS;
     const aLatBase = TUNING.ai.classGrip[this.carClass] * this.skillValue.gripUsage;
     if (
       rec.step(
@@ -134,7 +143,8 @@ export class BotDriver {
       this.tactics.itemSpeedCap = Infinity;
     }
     const ideal = drive(car, track, this.mem, aLatBase, dt, mods);
-    const out = this.humanModel.post(ideal, dt);
+    if (countdown) return this.humanModel.holdLaunch();
+    const out = this.humanModel.post(ideal, dt, mods.launch);
     out.useItem = this.combatMind.pressing;
     out.useSecondary = this.combatMind.pressingSecondary;
     out.useFront = this.combatMind.pressingFront;

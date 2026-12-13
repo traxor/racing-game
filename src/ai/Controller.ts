@@ -44,6 +44,10 @@ export interface DriveMods {
   centreLat: number;
   /** The car is on the ploughed ice lane (the line's waypoint under it is ice): set by HumanModel.pre, read by drive and post. */
   onIce: boolean;
+  /** The launch window (the countdown and `TUNING.ai.launch.launchS` after GO): no exit-throttle cap, no throttle noise, no lift. */
+  launch: boolean;
+  /** Seconds since GO (0 during the countdown); only meaningful while `launch`. */
+  goT: number;
 }
 
 export function newDriveMods(): DriveMods {
@@ -61,6 +65,8 @@ export function newDriveMods(): DriveMods {
     centreActive: false,
     centreLat: 0,
     onIce: false,
+    launch: false,
+    goT: 0,
   };
 }
 
@@ -405,7 +411,7 @@ export function drive(
     // on ice the power comes in later and gentler (a spin under power is the usual way to lose the lane)
     const exitK = C.exitThrottle * (onIce ? TUNING.ai.ice.exitThrottleScale : 1);
     const cap = Math.max(C.exitMinThrottle, 1 - exitK * Math.max(0, Math.abs(steer) - C.exitFree));
-    if (!aim) throttle = Math.min(throttle, Math.max(cap, thrHold)); // a recovery aim has its own speed limit
+    if (!aim && !mods.launch) throttle = Math.min(throttle, Math.max(cap, thrHold)); // a recovery aim has its own speed limit
   }
 
   if (car.wheelsGrounded === 0 && mem.hasAir) {

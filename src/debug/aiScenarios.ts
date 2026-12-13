@@ -28,6 +28,7 @@ import {
 } from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
+import { LAUNCH_KMH, LAUNCH_WATCH_S, runLaunch, runLaunchReference } from "./aiLaunchScenarios";
 import { JamTracker } from "./jamTracker";
 import type { JamConfig } from "./jamTracker";
 import { runRecovery } from "./aiRecoveryScenarios";
@@ -1039,6 +1040,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: reaction to a car dropped ahead",
   "ai: recovery scenarios",
   "ai: idle car on the grid (bots pull out and pass)",
+  "ai: launch at GO (every difficulty, 8 bots)",
   "ai: damaged cars (pinewood-ridge)",
   "ai: combat (fire with a lock, never without)",
   "ai: weapons v3 items (bots use every missile item in a pack race)",
@@ -1086,6 +1088,18 @@ const f = (x: number, n = 2): string => x.toFixed(n);
  *  (test-oval; the server picks a random seed per race, so about a third of races hit this). */
 const IDLE_SEEDS = [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 14, 18, 19, 20, 25, 26, 28, 29, 30, 31, 33, 34, 36, 37];
 const IDLE_SEEDS_PINE = [0, 1, 2, 3, 4, 5, 6, 7];
+
+/** Launch at GO: grid seeds, and the limits (measured, see docs/AI.md "Launch"). */
+const LAUNCH_SEEDS = [0, 1, 2, 3, 4, 5, 6, 7];
+/** Every bot's applied throttle is >= 0.95 within this many seconds of GO (the first racing tick is 0.017 s). */
+const LAUNCH_FULL_S = 0.05;
+/** A bot with a clear slot ahead reaches the speed this much later than a scripted full-throttle car of its class. */
+const LAUNCH_CLEAR_DEV_S = 0.05;
+/** Bots with a car ahead on the grid follow it: over all bots the mean time to the speed is at most this much later than
+ *  the scripted cars' (equal share of each class), the worst at most this much later than the slowest scripted class
+ *  (measured: mean +0.16 s, worst +0.6 s). */
+const LAUNCH_MEAN_OVER_REF_S = 0.3;
+const LAUNCH_WORST_OVER_REF_S = 0.8;
 
 /** Runs the ai: scenarios whose names match `filter` (nothing when none match). */
 /** `only`: run just these scenarios (exact names; a section of a parallel `npm run sim`), still within `filter`. */
@@ -1466,6 +1480,59 @@ export async function runAiScenarios(
       rec.range(`${map}: most health any racer lost (no car contact, no crash)`, lost, 0, 0, 1);
       rec.range(`${map}: wrecked cars`, wrecks, 0, 0, 0);
       rec.range(`${map}: parked car pushed (m)`, moved, 0, 0.5, 2);
+    }
+  });
+  await guard("ai: launch at GO (every difficulty, 8 bots)", async (rec) => {
+    const CLASSES = ["striker", "bulwark", "wasp", "lance"] as const;
+    for (const map of ["test-oval", "pinewood-ridge"] as const) {
+      const ref = {} as Record<(typeof CLASSES)[number], number>;
+      for (const c of CLASSES) ref[c] = await runLaunchReference(ctx, map, c);
+      for (const diff of ["easy", "medium", "hard", "expert"] as const) {
+        let fullWorst = 0;
+        let clearDevWorst = -Infinity;
+        let clearN = 0;
+        let kmhSum = 0;
+        let n = 0;
+        let kmhWorst = 0;
+        let lost = 0;
+        for (const seed of LAUNCH_SEEDS) {
+          const r = await runLaunch(ctx, map, diff, seed);
+          for (const b of r.bots) {
+            n++;
+            fullWorst = Math.max(fullWorst, b.fullS);
+            kmhSum += b.kmhS;
+            kmhWorst = Math.max(kmhWorst, b.kmhS);
+            lost = Math.max(lost, b.healthLost);
+            if (b.clear) {
+              clearN++;
+              clearDevWorst = Math.max(clearDevWorst, b.kmhS - ref[b.carClass]);
+            }
+          }
+        }
+        table.push(
+          `  launch ${map.padEnd(14)} ${diff.padEnd(6)} full throttle after ${f(fullWorst, 3)} s (worst)  ${LAUNCH_KMH} km/h: clear slots ${f(clearDevWorst, 3)} s behind the scripted car (worst, ${clearN} bots), all bots mean ${f(kmhSum / n, 2)} s worst ${f(kmhWorst, 2)} s  health lost ${f(lost, 1)}`,
+        );
+        const tag = `${map} ${diff}`;
+        rec.range(`${tag}: GO to full throttle (s, worst of ${n} bots)`, fullWorst, 0, LAUNCH_FULL_S, 3);
+        rec.range(`${tag}: clear slots, GO to ${LAUNCH_KMH} km/h minus the scripted car's (s, worst)`, clearDevWorst, -0.05, LAUNCH_CLEAR_DEV_S, 3);
+        const refMean = (ref.striker + ref.bulwark + ref.wasp + ref.lance) / 4;
+        const refMax = Math.max(ref.striker, ref.bulwark, ref.wasp, ref.lance);
+        rec.range(
+          `${tag}: every bot's GO to ${LAUNCH_KMH} km/h, mean minus the scripted mean (s)`,
+          kmhSum / n - refMean,
+          0,
+          LAUNCH_MEAN_OVER_REF_S,
+          2,
+        );
+        rec.range(
+          `${tag}: every bot's GO to ${LAUNCH_KMH} km/h, worst minus the slowest scripted class (s)`,
+          kmhWorst - refMax,
+          -1,
+          LAUNCH_WORST_OVER_REF_S,
+          2,
+        );
+        rec.range(`${tag}: health lost in the first ${LAUNCH_WATCH_S} s (no contact)`, lost, 0, 0, 1);
+      }
     }
   });
   await guard("ai: combat (fire with a lock, never without)", async (rec) => {

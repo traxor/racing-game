@@ -1113,6 +1113,16 @@ export const TUNING = {
       wallLeadM: 60, // m before a bridge from which that margin applies (about three offsetBlendS at 110 km/h)
       mistakeEdgeMargin: -0.4, // m: a wide mistake may go this far past the road edge (a wheel on the grass)
     },
+    // Launch at GO (ai/BotDriver, HumanModel, Tactics, Controller): every bot holds full throttle through the countdown and
+    // is at full throttle on the first racing tick.
+    launch: {
+      launchS: 1.0, // s after GO: no throttle noise, no lift mistake, no exit-throttle cap
+      viewS: 0.3, // s: the launch assumption in Tactics lasts the view delay plus this (then the delayed view shows the grid cars moving)
+      accelMs2: 8, // m/s^2: a car already moving in the delayed view is taken as still accelerating at this much (grid launch is ~10)
+      settleS: 4, // s after the launch window: the follow gap blends back to the normal one, and the bot never brakes to open it
+      gapM: 2.0, // m: the follow and stop gap kept to a car ahead during the launch window (the grid rows are 3.5 m apart bumper to bumper)
+      minGapM: 1.0, // m: during the launch assumption a car ahead only caps the bot closer than this (the grid cars launch too)
+    },
     // Traffic tactics (src/ai/Tactics.ts): follow, overtake, defend, avoid. Decisions run every `period` ticks on the
     // delayed view of the other cars; the speed limit for traffic is re-evaluated every tick from the last decision.
     tactics: {

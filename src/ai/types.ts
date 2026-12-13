@@ -60,6 +60,8 @@ export interface BotDebug {
 export interface BotRaceView {
   /** The race is on (after GO, before this car's finish). */
   racing: boolean;
+  /** The 3-2-1 countdown is running (before GO): the car is held, the bot waits with full throttle ready. */
+  countdown: boolean;
   /** Index of the gate this car must pass next. */
   nextCheckpoint: number;
   /** A later gate was crossed while `nextCheckpoint` is still missing. */

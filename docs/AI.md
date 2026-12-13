@@ -232,6 +232,31 @@ the ground and leaves the box). The `ramps:` suite (`debug/rampScenarios.ts`) co
 - **Limit autopilot** (`race/Autopilot.ts`, the `balance:` laps) reads the same `car.spec.ice` for its corner speeds and brake
   decel on the lane (only on maps with ice).
 
+## Launch at GO (v25 WP-L)
+
+Every bot of every difficulty is at full throttle on the first racing tick. `BotRaceView.countdown` is true before
+GO: the bot's output is throttle 1 and nothing else, and the human model's pedal filters are held saturated
+(`HumanModel.holdLaunch`: lag and rate limit at 1, no rng draw), so no lag or rate limit has to be climbed after GO.
+For `TUNING.ai.launch.launchS` (1 s) after GO (`DriveMods.launch` / `goT`): no throttle noise, no lift mistake, no
+exit-throttle cap in `Controller.drive`. `Tactics` handles the delayed view of the grid, which shows launching cars as
+parked: for the view delay plus `viewS` it applies no follow cap beyond `minGapM`, no stopped-car "too close" hold, no
+overtake start; for the whole window the follow / stop gap is `gapM` (rows are 3.5 m apart bumper to bumper), there
+is no emergency brake, and a car that already moves in the view is taken as still accelerating (`accelMs2`). A car that
+really stays parked is handled by the usual stopped-car logic once the assumption ends (`ai: idle car on the grid`
+is the guard, limits unchanged).
+
+After the window, for `settleS` (4 s) the wanted follow gap blends from `gapM` to the normal gap and the follow cap never
+drops below the leader's own speed unless the gap is under `gapM`: a follower holds station behind an accelerating
+leader and lets the gap open by itself instead of braking to open it. A leader that stands or brakes still gets the stop
+term. (Before this, the followers braked right after the window to open the 5 m gap: easy bots took up to 4 s to
+reach 30 km/h. What still slows the slowest bots: the follow cap behind the car ahead, and the overtake pull-out
+that starts once the view shows the grid moving.)
+
+Measured (`node scripts/run-ts.mjs scripts/probes/aiLaunch.ts`, 8 bots of one difficulty, classes cycling, 8 grid seeds,
+oval and Pinewood; `ai: launch`): every bot has throttle 1 on the first tick (0.017 s), a clear slot is at most 0.033 s
+behind a scripted full-throttle car, and over all bots the mean time to 30 km/h is 0.90-0.98 s (scripted mean 0.80 s)
+and the worst 1.22-1.50 s (slowest scripted class 0.92 s). Before WP-L the numbers were mean 1.5-2.0 s, worst up to 4.5 s.
+
 ## Checks
 
 | Suite (`npm run sim -- <filter>`) | Guards |
