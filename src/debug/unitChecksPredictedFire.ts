@@ -7,11 +7,14 @@ import {
   PresentOnce,
   advanceAlong,
   fadeOffset,
+  isShotKind,
+  launchSpec,
   grantedItem,
   launchDelays,
   resolvePickup,
   shotPosition,
 } from "../net/predictedFire";
+import { PROTOCOL_VERSION, TICK_RATE, decode, decodeLoadout, encodeLoadout, isNetLoadout } from "../net/protocol";
 import type { NetProjectile } from "../net/protocol";
 import { blendProjectiles } from "../net/Interpolator";
 import type { NetSnapshot } from "../net/protocol";
@@ -170,8 +173,53 @@ function pickupChecks(r: UnitRecorder): void {
   r.eq("box still there after the grace: refused", resolvePickup(100, 101 + grace, true, null).kind, "refused");
 }
 
+/** Protocol v11 (v26): the Skyhammer as an item id in a loadout, as a projectile with lock / owner / aim point, and as a predicted shot. */
+function skyhammerWireChecks(r: UnitRecorder): void {
+  r.eq("protocol version", PROTOCOL_VERSION, 11);
+  const l = emptyLoadout();
+  l.roof = mountItem("skyhammer");
+  const wire = encodeLoadout(l);
+  r.eq("loadout: the Skyhammer rides on the roof mount", wire, ["skyhammer", 1, null, 0, null, 0]);
+  r.ok("... and the wire form validates", isNetLoadout(wire));
+  const back = decodeLoadout(decode(JSON.stringify({ type: "x", ld: wire }))!.ld as typeof wire, emptyLoadout());
+  r.eq("... and decodes to the same item and charge", [back.roof?.id, back.roof?.charges], ["skyhammer", 1]);
+  r.ok("an unknown id does not validate", !isNetLoadout(["skyhammerz", 1, null, 0, null, 0]));
+
+  const p: NetProjectile = { id: 7, k: "skyhammer", t: 3, o: 1, a: [10.5, 0.25, -4], p: [1, 80, 2], q: [-0.7071, 0, 0, 0.7071] };
+  const round = JSON.parse(JSON.stringify(p)) as NetProjectile;
+  r.eq("a Skyhammer projectile survives the wire with t, o and the aim point a", round, p);
+  const lost: NetProjectile = { ...p, t: -1 };
+  r.eq("the lock lost is t = -1 (the warning stops)", (JSON.parse(JSON.stringify(lost)) as NetProjectile).t, -1);
+  const old: NetProjectile = { id: 8, k: "missile", t: 2, o: 0, p: [0, 0, 0], q: [0, 0, 0, 1] };
+  r.ok("other kinds carry no aim point", !("a" in JSON.parse(JSON.stringify(old))));
+
+  const snap = (tick: number, y: number, ax: number): NetSnapshot => ({ tick, projectiles: [{ ...p, p: [1, y, 2], a: [ax, 0, 0] }] }) as unknown as NetSnapshot;
+  const b = blendProjectiles({ a: snap(10, 10, 0), b: snap(12, 30, 8), t: 0.5, extrap: 0 } as unknown as Parameters<typeof blendProjectiles>[0]);
+  r.eq("blended: the climb and the aim point move halfway, lock and owner stay", [b[0]!.p[1], b[0]!.a![0], b[0]!.t, b[0]!.o], [20, 4, 3, 1]);
+
+  r.ok("skyhammer is a predicted shot kind", isShotKind("skyhammer"));
+  const S = TUNING.weapons.skyhammer;
+  const sp = launchSpec("skyhammer");
+  r.near("its launch climbs the apex height in the climb time", sp.speed * S.climbS, S.apexM, 1e-9);
+  r.eq("... from the roof mount straight above the car", [sp.ahead, sp.up], [0, S.launchUp]);
+  const shots = new PredictedShots();
+  const shot = shots.add("skyhammer", 100);
+  shots.launch(shot, { x: 5, y: 1, z: 6 }, { x: 0, y: 1, z: 0 }, 100);
+  const out = { x: 0, y: 0, z: 0 };
+  shotPosition(shot, 100 + (S.climbS * TICK_RATE) / 2, out);
+  r.near("a predicted climb is half way up after half the climb time", out.y, 1 + S.apexM / 2, 1e-6);
+  shotPosition(shot, 100 + 600, out);
+  r.eq("... and stops at the apex (the cruise is the server's)", [out.x, Math.round(out.y * 1000) / 1000, out.z], [5, 1 + S.apexM, 6]);
+  const m = shots.match(101, [{ id: 9, k: "skyhammer", t: 2, o: 4, p: [5, 3, 6], q: [0, 0, 0, 1] }], 4);
+  r.eq("the server's projectile of the same owner and kind takes it over", [m.length, m[0]?.serverId], [1, 9]);
+  const other = new PredictedShots();
+  other.add("skyhammer", 100);
+  r.eq("another owner's Skyhammer does not", other.match(101, [{ id: 10, k: "skyhammer", t: 2, o: 3, p: [0, 0, 0], q: [0, 0, 0, 1] }], 4).length, 0);
+}
+
 export function predictedFireSuites(): UnitSuite[] {
   return [
+    { name: "unit: skyhammer wire (protocol v11: loadout, projectile fields, blend, predicted climb)", run: skyhammerWireChecks },
     { name: "unit: predicted fire (present once, swallowed server events)", run: presentChecks },
     { name: "unit: predicted fire (matching with the server's projectiles, fizzle, ripple)", run: matchChecks },
     { name: "unit: predicted fire (handover maths, blended projectiles keep owner and lock)", run: handoverChecks },

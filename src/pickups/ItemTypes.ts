@@ -27,7 +27,7 @@ import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
 import { rollWeight } from "../weapons/rollWeights";
 import { TUNING } from "../config/tuning";
-import { pressSkyhammer } from "../weapons/Skyhammer";
+import { pressSkyhammer, skyhammerSolution } from "../weapons/Skyhammer";
 import { pressTailgunner } from "../weapons/Tailgunner";
 
 /** Which way a press aims: "back" while Look back is held. */
@@ -263,6 +263,9 @@ const CAR_LOCAL_PRESS: ReadonlySet<ItemId> = new Set<ItemId>(["boost", "gatling"
 function predictedPress(ctx: GameContext, car: Car, item: MountedItem, d: ItemDef, aim: Aim): boolean {
   if (CAR_LOCAL_PRESS.has(d.id)) return d.onPress(ctx, car, item, aim);
   if (d.id === "grapple") return predictedPressGrapple(ctx, car, item);
+  // the Skyhammer's refusals ("NO TARGET", "NO SKY") run on the client's view of the race (snapshot standings, its own cover ray)
+  // and a refused press predicts nothing and keeps the charge, as on the server
+  if (d.id === "skyhammer" && !skyhammerSolution(ctx, car).ok) return false;
   if (d.id === "darts") item.cooldown = TUNING.weapons.darts.cooldown;
   else if (d.id === "chainshot") item.cooldown = TUNING.weapons.chainshot.cooldown;
   else if (d.id === "flares") item.cooldown = TUNING.weapons.flares.cooldown;

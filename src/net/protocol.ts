@@ -13,7 +13,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 10; // 10: front fire button (input bit), tethers, chain wrap, smoke (v23); 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
+export const PROTOCOL_VERSION = 11; // 11: Skyhammer item id and projectile kind (v26; NetProjectile `a`, the aim point); 10: front fire button (input bit), tethers, chain wrap, smoke (v23); 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -359,7 +359,7 @@ export interface NetRacerLive {
   retired: boolean;
 }
 
-/** A projectile in flight (every snapshot): `k` = its kind ("missile", "tailgunner", "hornet", "dart"). */
+/** A projectile in flight (every snapshot): `k` = its kind ("missile", "tailgunner", "hornet", "dart", "chainshot", "grapple", "skyhammer"). */
 export interface NetProjectile {
   id: number;
   k: string;
@@ -368,6 +368,9 @@ export interface NetProjectile {
   /** The racer index that fired it (additive, protocol v9: absent from a server that predates predicted firing). A client matches
    *  its own predicted shots to the server's projectile by owner and kind (v20 WP4). */
   o?: number;
+  /** The aim point of a Skyhammer (kind "skyhammer" only; additive, protocol v11): where it falls now (the target's position while
+   *  locked, the last one after the lock is lost), rounded like `p`. The HUD draws the ground reticle there; `t` stays the lock. */
+  a?: [number, number, number];
   p: [number, number, number];
   q: [number, number, number, number];
 }

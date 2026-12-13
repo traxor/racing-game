@@ -439,7 +439,7 @@ function worldChecks(r: UnitRecorder): void {
 }
 
 function protocolChecks(r: UnitRecorder): void {
-  r.eq("protocol version is 10", PROTOCOL_VERSION, 10);
+  r.eq("protocol version is 11", PROTOCOL_VERSION, 11);
   const input: InputState = { steer: -0.5, throttle: 1, brake: 0.25, drift: true, useItem: false, useSecondary: true, useFront: true, lookBack: false, reset: true };
   const back = decodeApplied(encodeApplied(input));
   r.eq("an applied input survives the compact form (to 1/100)", JSON.stringify(back, Object.keys(back).sort()), JSON.stringify(input, Object.keys(input).sort()));

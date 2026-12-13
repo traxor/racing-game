@@ -193,11 +193,14 @@ export function blendProjectiles(br: Bracket): NetProjectile[] {
     if (!n) return m;
     const q = slerpQ(m.q, n.q, t, [0, 0, 0, 1]);
     // the lock (`t`) and the owner (`o`) ride along: the incoming-missile warning and the own-shot handover read them
-    return {
+    const out: NetProjectile = {
       ...m,
       p: [lerp(m.p[0], n.p[0], t), lerp(m.p[1], n.p[1], t), lerp(m.p[2], n.p[2], t)] as V3,
       q,
     };
+    // a Skyhammer's aim point (`a`) moves with the target: blended like the pose (a lock lost keeps the last point)
+    if (m.a && n.a) out.a = [lerp(m.a[0], n.a[0], t), lerp(m.a[1], n.a[1], t), lerp(m.a[2], n.a[2], t)] as V3;
+    return out;
   });
 }
 
