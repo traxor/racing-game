@@ -1321,6 +1321,15 @@ export const TUNING = {
       boostBrakeHoldS: 0.3, // s the Boost stays off after the profile speed started to fall (inside a brake zone)
       boostRushS: 3, // s after a respawn / recovery the Boost burns whatever the road ahead
       flareCooldownS: 1, // s between two flare presses
+      // Skyhammer (v26, ai/coverMap.ts, Combat.fireSkyhammer / skyDefend): hard and expert (skill push >= skyHoldMinPush) hold the shot while the
+      // target is under cover now or will be when the missile lands (up to holdCapS); easy and medium fire after the item patience.
+      skyHoldMinPush: 0.25,
+      skyCoverPadM: 6, // m added to each end of a covered arc range (the roof's edge is not a line)
+      skyCoverJoinM: 10, // m: two covered ranges closer than this are one
+      skyImpactSlackM: 10, // m: the landing arc is widened by this against the speed error of the target
+      skyDefendLateS: [0.6, 0], // s an easy (aggression 0) bot adds to its reaction before it answers a Skyhammer aimed at it; expert (1) none
+      skyBystanderMinPush: 1, // expert only steers clear of the reticle (a soft hazard while the dive lasts)
+      skyBystanderRadiusM: 7, // m: footprint (half extent) of the reticle's hazard: the blast radius is 10, its splash falls off
       // --- chain shot (roof item, Primary: weapons/chainshot.ts, docs/AI.md "Chain shot")
       chainMinM: 15, // m: a car closer than this is not worth the shot ...
       chainMaxM: 70, // ... and the chain flies 80 m: only cars up to this far are shot at

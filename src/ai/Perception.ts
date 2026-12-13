@@ -62,6 +62,8 @@ export class TrafficFrame {
 
 /** Missiles the bots can see in flight (capacity of the scratch arrays). */
 export const WORLD_MISSILES = 32;
+/** Skyhammers the bots can see in flight. */
+export const WORLD_SKY = 8;
 
 /**
  * What every bot may know of the world besides the delayed car frames: the live cars (the missile lock query needs the
@@ -95,8 +97,30 @@ export class WorldView {
   /** The tether pool (race/Tethers.ts): the Grapple's anchor search and "is a harpoon on me" for the bots. null = none. */
   tethers: TetherSystem | null = null;
 
+  /** Skyhammers in flight (v26): the car each one is aimed at (index in `cars`, -1 = the lock is gone) and its phase (0 climb, 1 cruise, 2 dive). */
+  skyCount = 0;
+  /** Per racer (index in `cars`): 1 = still racing (not finished, not retired): the Skyhammer's target pick. */
+  racerLive: Uint8Array = new Uint8Array(0);
+  readonly skyTarget = new Int32Array(WORLD_SKY);
+  readonly skyPhase = new Uint8Array(WORLD_SKY);
+
   beginMissiles(): void {
     this.missileCount = 0;
+    this.skyCount = 0;
+  }
+
+  addSky(target: number, phase: number): void {
+    const k = this.skyCount;
+    if (k >= WORLD_SKY) return;
+    this.skyTarget[k] = target;
+    this.skyPhase[k] = phase;
+    this.skyCount = k + 1;
+  }
+
+  /** Is a Skyhammer aimed at car `index`? (the bots' Flares / Smoke trigger; the missile's cruise leaves time to answer) */
+  skyOn(index: number): boolean {
+    for (let k = 0; k < this.skyCount; k++) if (this.skyTarget[k] === index) return true;
+    return false;
   }
 
   // ---- road hazards (oil, spikes, mines, barriers), refilled every tick; in track coordinates like the car frames
@@ -130,7 +154,7 @@ export class WorldView {
   addHazard(h: HazardInput, track: TrackLayout): void {
     const k = this.hazardCount;
     if (k >= WORLD_HAZARDS) return;
-    const moving = h.kind === HZ_BARRIER;
+    const moving = h.kind === HZ_BARRIER || h.kind === HZ_SKY;
     let c = moving ? undefined : this.hazardCache.get(h.id);
     let heading = 0;
     if (!c) {
@@ -209,6 +233,9 @@ export const HZ_BARRIER = 3;
 /** A live hole in the ice (race/IceHoles.ts): deadly, so a hard obstacle like a barrier. Ids are offset (HOLE_HAZARD_ID) so they never meet a hazard id. */
 export const HZ_HOLE = 4;
 export const HOLE_HAZARD_ID = 1_000_000;
+/** The reticle of a Skyhammer in its dive (v26): a short-lived soft hazard for the bystanders (expert only); `owner` is the car it falls on, never the shooter. Moving: re-mapped every tick. */
+export const HZ_SKY = 5;
+export const SKY_HAZARD_ID = 2_000_000;
 
 /** One hazard as the session hands it to `WorldView.addHazard` (world frame; the footprint is a rectangle in its own frame). */
 export interface HazardInput {

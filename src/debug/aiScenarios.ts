@@ -38,6 +38,7 @@ import type { RecoveryKind } from "./aiRecoveryScenarios";
 import type { Check, ScenarioResult } from "./scenarios";
 import { workMs } from "./hostLoad";
 import { runPass, spotsFor } from "./aiRacecraftScenarios";
+import { runSkyCover, runSkyDefend, runSkyPack, runSkySolo } from "./aiSkyScenarios";
 
 const DT = TUNING.sim.fixedDt;
 
@@ -1090,6 +1091,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: bots steer round a known slick (hard and expert)",
   "ai: a bot gets past barriers and finishes the lap",
   "ai: flares against an incoming Seeker",
+  "ai: skyhammer (pack fire, hold for cover, defend, no target)",
   "ai: lone bot takes boxes and pads (test-oval)",
   "ai: a hurt bot detours to a repair kit",
   "ai: bots that want an item take the air box ramp",
@@ -1787,6 +1789,83 @@ export async function runAiScenarios(
       rec.ok(`${diff}: a hurt bot takes the kit`, r.taken);
       rec.range(`${diff}: HP after the kit`, r.hpAfter, 90, 1e9, 0);
     }
+  await guard("ai: skyhammer (pack fire, hold for cover, defend, no target)", async (rec) => {
+    for (const diff of ["medium", "hard"] as const) {
+      const r = await runSkyPack(ctx, "test-oval", diff);
+      const l = r.launches[0];
+      table.push(
+        `  skyhammer pack ${diff.padEnd(6)} the last car (position ${r.holderPos}) holds one: launches ${r.launches.length}` +
+          (l ? `  at ${f(l.atS, 1)} s at position ${l.targetPos}  hit ${l.hitsAfter > l.hitsBefore}` : ""),
+      );
+      rec.range(`${diff} pack: the bot at the back fired it (launches)`, r.launches.length, 1, 1, 0);
+      rec.ok(`${diff} pack: the holder fired`, l?.owner === r.holder, String(l?.owner), String(r.holder));
+      rec.ok(`${diff} pack: at the leader`, l?.targetPos === 1, String(l?.targetPos), "1");
+      rec.ok(`${diff} pack: the leader was hit`, l !== undefined && l.hitsAfter > l.hitsBefore);
+    }
+    const cover: Partial<Record<BotDifficulty, Awaited<ReturnType<typeof runSkyCover>>>> = {};
+    for (const diff of ["easy", "hard", "expert"] as const) {
+      const r = (cover[diff] = await runSkyCover(ctx, diff));
+      table.push(
+        `  skyhammer cover ${diff.padEnd(6)} fired at ${f(r.fireS, 1)} s  leader ${f(r.leaderRelFromM, 0)} m past the tunnel start (${f(r.tunnelM, 0)} m long)  bot ${f(r.botRelFromM, 0)} m  held ${f(r.heldS, 1)} s  hit ${r.hit}`,
+      );
+      rec.ok(`${diff} cover: fired`, r.fireS >= 0);
+    }
+    rec.range("easy cover: fires at once (s), the leader about to enter the tunnel", cover.easy!.fireS, 0, 2, 1);
+    for (const diff of ["hard", "expert"] as const) {
+      const r = cover[diff]!;
+      rec.range(`${diff} cover: held for the leader's cover (s)`, r.heldS, 0.5, 1e9, 1);
+      rec.range(
+        `${diff} cover: fired once the leader was out the far end (m past the tunnel start / its length)`,
+        r.leaderRelFromM / r.tunnelM,
+        1,
+        4,
+        2,
+      );
+      rec.ok(`${diff} cover: the shot hit`, r.hit);
+      rec.ok(
+        `${diff} cover: later than easy`,
+        r.fireS > cover.easy!.fireS + 5,
+        f(r.fireS, 1),
+        `> ${f(cover.easy!.fireS + 5, 1)}`,
+      );
+    }
+    const react: Partial<Record<BotDifficulty, number>> = {};
+    for (const diff of ["easy", "medium", "hard", "expert"] as const) {
+      for (const item of ["flares", "smoke", "none"] as const) {
+        const r = await runSkyDefend(ctx, diff, item);
+        table.push(
+          `  skyhammer defend ${diff.padEnd(6)} ${item.padEnd(6)} launched ${r.launched}  flares ${r.flares} smoke ${r.smoke} first at ${f(r.reactionS, 2)} s  hit ${r.hit}`,
+        );
+        rec.ok(`${diff} ${item}: launched at the leader`, r.launched);
+        if (item === "flares") {
+          rec.range(`${diff} flares: pressed`, r.flares, 1, 2, 0);
+          rec.ok(`${diff} flares: the Skyhammer missed`, !r.hit);
+          react[diff] = r.reactionS;
+        } else if (item === "smoke") {
+          rec.range(`${diff} smoke: pressed`, r.smoke, 1, 2, 0);
+          rec.ok(`${diff} smoke: the Skyhammer missed`, !r.hit);
+        } else {
+          rec.ok(`${diff} no item: it hits (control)`, r.hit);
+          rec.range(`${diff} no item: nothing pressed`, r.flares + r.smoke, 0, 0, 0);
+        }
+      }
+    }
+    rec.ok(
+      "easy answers later than expert",
+      react.easy! > react.expert!,
+      f(react.easy!, 2),
+      `> ${f(react.expert!, 2)}`,
+    );
+    for (const diff of ["easy", "hard"] as const) {
+      const r = await runSkySolo(ctx, diff);
+      table.push(
+        `  skyhammer solo ${diff.padEnd(6)} ${f(r.seconds, 0)} s: launches ${r.launches} presses ${r.presses} kept ${r.kept}`,
+      );
+      rec.range(`${diff} solo: nothing launched`, r.launches, 0, 0, 0);
+      rec.range(`${diff} solo: the button was never pressed`, r.presses, 0, 0, 0);
+      rec.ok(`${diff} solo: the charge is kept`, r.kept);
+    }
+  });
     const mild = await runRepairBot(ctx, "test-oval", "hard", 0.7, 0);
     table.push(`  repair kit hard    mild: taken ${mild.taken}, passed ${f(mild.passM, 1)} m from it`);
     rec.ok(
