@@ -5,8 +5,11 @@
 import { TUNING } from "../config/tuning";
 import { inArcRange } from "../track/arcRanges";
 import type { TrackLayout } from "../track/TrackLayout";
+import { DRIFT_TABLE } from "./driftTable";
+import { decodeParams } from "./driftParams";
+import type { DriftParams } from "./driftParams";
 import { findCorners, racingLine } from "./RacingLine";
-import { driftLevel, levelGain } from "./SpeedProfile";
+import type { DriftBudget } from "./SpeedProfile";
 
 export interface DriftZone {
   /** First waypoint of the entry window (`leadM` before the corner start). */
@@ -25,8 +28,6 @@ export interface DriftZone {
   radius: number;
   /** The racing line's peak |kappa| inside the corner (1/m). */
   peakKappa: number;
-  /** 0..1: how much of the skill's gain this zone gets (the slide pays less the faster the corner: see `taperLoKmh`). */
-  share: number;
   /** km/h the grip line takes the corner at (at `TUNING.ai.drift.refGrip`). */
   vGripKmh: number;
 }
@@ -41,11 +42,19 @@ export interface DriftPlan {
   readonly turn: Float64Array;
   /** Signed turning (rad, + = right) of the line from waypoint a to b (forward along the lap). */
   turnBetween(a: number, b: number): number;
-  /**
-   * Per waypoint the cornering budget multiplier of a bot with drift gain `gain` that slides in zones with at least
-   * `minTurnDeg` of turning: 1 outside, `1 + (gain - 1) x zone.share` inside (cached per gain and 5 degree level).
-   */
-  gainsFor(gain: number, minTurnDeg: number, maxKmh: number): Float64Array;
+  /** The zone set of a class and skill tier from the baked table (cached): no entry = no params = grip driving. */
+  zoneSetFor(cls: string, tier: number): ZoneSet;
+  /** A zone set from explicit per-zone parameters (null = no slide there); equal contents share the profile caches. */
+  makeZoneSet(params: readonly (DriftParams | null)[]): ZoneSet;
+}
+
+/** The parameters a bot slides with, per zone of its plan, and the speed-profile budget they imply. */
+export interface ZoneSet {
+  readonly params: readonly (DriftParams | null)[];
+  /** undefined when no zone has a gain above 1: the bot's profiles are then the ones a bot without drift gets, bit for bit. */
+  readonly budget: DriftBudget | undefined;
+  /** Zones with parameters. */
+  readonly used: number;
 }
 
 const plans = new WeakMap<TrackLayout, DriftPlan>();
@@ -59,9 +68,6 @@ export function driftPlan(track: TrackLayout): DriftPlan {
   }
   return p;
 }
-
-/** Mask level of a turning threshold: whole 5 degree steps (what the profile cache keys on). */
-export const maskLevel = (minTurnDeg: number): number => Math.max(0, Math.min(31, Math.round(minTurnDeg / 5)));
 
 /** Uncached computation (the unit suite compares it with the cached one for determinism). */
 export function computeDriftPlan(track: TrackLayout): DriftPlan {
@@ -93,7 +99,6 @@ export function computeDriftPlan(track: TrackLayout): DriftPlan {
   const tail = Math.round(D.tailM / h);
   for (const c of corners) {
     if (Math.abs(c.netTurning) < D.netShare * c.turning) continue;
-    if (c.turning > (D.maxTurnDeg * Math.PI) / 180) continue; // hairpins: the grip line already beats a long slide
     const len = (c.end - c.start + n) % n;
     let peakK = 0;
     for (let k = 0; k <= len; k++) peakK = Math.max(peakK, Math.abs(line.kappa[(c.start + k) % n]!));
@@ -110,8 +115,7 @@ export function computeDriftPlan(track: TrackLayout): DriftPlan {
     // a zone must not overlap the previous one's window
     const to = (c.end + tail) % n;
     const vGrip = Math.sqrt(D.refGrip / Math.max(peakK, 1e-6)) * 3.6; // km/h the grip line takes the corner at
-    const share = Math.min(1, Math.max(0, (D.taperHiKmh - vGrip) / (D.taperHiKmh - D.taperLoKmh)));
-    if (share <= 0) continue;
+    if (vGrip > D.maxGripKmh) continue;
     const zi = zones.length;
     zones.push({
       from,
@@ -123,7 +127,6 @@ export function computeDriftPlan(track: TrackLayout): DriftPlan {
       turning: c.turning,
       radius,
       peakKappa: peakK,
-      share,
       vGripKmh: vGrip,
     });
     for (let k = 0; k <= span; k++) {
@@ -131,7 +134,6 @@ export function computeDriftPlan(track: TrackLayout): DriftPlan {
       if (at[w]! < 0) at[w] = zi;
     }
   }
-  const gainTables = new Map<number, Float64Array>();
   const heading = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
@@ -144,6 +146,27 @@ export function computeDriftPlan(track: TrackLayout): DriftPlan {
     while (dh < -Math.PI) dh += 2 * Math.PI;
     turn[i + 1] = turn[i]! + dh;
   }
+  const levels = new Map<string, number>();
+  const sets = new Map<string, ZoneSet>();
+  const makeZoneSet = (params: readonly (DriftParams | null)[]): ZoneSet => {
+    // the profile cache key: the zones' budget gains, quantised (the same gains = the same profiles)
+    const q = params.map((p) => (p ? Math.max(0, Math.round((p.gain - 1) / D.gainBand)) : 0));
+    const key = q.join(",");
+    let used = 0;
+    for (const p of params) if (p) used++;
+    if (q.every((x) => x === 0)) return { params, budget: undefined, used };
+    let level = levels.get(key);
+    if (level === undefined) {
+      level = levels.size + 1;
+      levels.set(key, level);
+    }
+    const gains = new Float64Array(n).fill(1);
+    for (let i = 0; i < n; i++) {
+      const z = at[i]!;
+      if (z >= 0 && q[z]! > 0) gains[i] = 1 + q[z]! * D.gainBand;
+    }
+    return { params, budget: { gains, level }, used };
+  };
   return {
     zones,
     at,
@@ -152,20 +175,24 @@ export function computeDriftPlan(track: TrackLayout): DriftPlan {
     turnBetween(a: number, b: number): number {
       return b >= a ? turn[b]! - turn[a]! : turn[n]! - turn[a]! + turn[b]!;
     },
-    gainsFor(gain: number, minTurnDeg: number, maxKmh: number): Float64Array {
-      const key = driftLevel(gain, maskLevel(minTurnDeg)) * 1000 + Math.min(999, Math.round(maxKmh));
-      let g = gainTables.get(key);
-      if (!g) {
-        g = new Float64Array(n).fill(1);
-        const gq = levelGain(Math.floor(key / 1000));
-        const minRad = (maskLevel(minTurnDeg) * 5 * Math.PI) / 180;
-        for (let i = 0; i < n; i++) {
-          const z = at[i]!;
-          if (z >= 0 && zones[z]!.turning >= minRad - 1e-9 && zones[z]!.vGripKmh <= maxKmh) g[i] = 1 + (gq - 1) * zones[z]!.share;
+    makeZoneSet,
+    zoneSetFor(cls: string, tier: number): ZoneSet {
+      const key = `${cls}|${tier}`;
+      let zs = sets.get(key);
+      if (!zs) {
+        const params: (DriftParams | null)[] = zones.map(() => null);
+        const entries = tier > 0 ? DRIFT_TABLE[track.mapId]?.[cls] : undefined;
+        if (entries) {
+          for (const e of entries) {
+            const zi = zones.findIndex((z) => z.start === e.s);
+            const arr = tier >= 2 ? e.e : e.h;
+            if (zi >= 0 && arr) params[zi] = decodeParams(arr);
+          }
         }
-        gainTables.set(key, g);
+        zs = makeZoneSet(params);
+        sets.set(key, zs);
       }
-      return g;
+      return zs;
     },
   };
 }

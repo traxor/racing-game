@@ -11,9 +11,8 @@
 import { TUNING } from "../config/tuning";
 import type { Car } from "../vehicle/Car";
 import { DRIFT_EXITING, DRIFT_IDLE } from "../vehicle/driftModel";
-import type { DriftPlan } from "./DriftPlan";
+import type { DriftPlan, ZoneSet } from "./DriftPlan";
 import type { RacingLine } from "./RacingLine";
-import type { DriftBudget } from "./SpeedProfile";
 
 export const SLIDE_NONE = 0;
 export const SLIDE_HOLD = 1; // the button is down on purpose
@@ -23,13 +22,13 @@ export const SLIDE_EXIT = 2; // released on purpose: the exit rotation is finish
 export interface DriftMemory {
   /** The bot may slide at all (skill) and the feature is not switched off. */
   enabled: boolean;
-  /** Cornering budget gain and the smallest turning (deg) of the zones it slides in. */
-  gain: number;
-  minTurnDeg: number;
-  /** Zones whose grip corner speed is above this (km/h) are not slid. */
-  maxKmh: number;
-  /** The profile request (undefined = none: gain 1), set with the plan. */
-  budget: DriftBudget | undefined;
+  /** The bot's class id and skill tier (1 hard, 2 expert): which table rows it reads. */
+  cls: string;
+  tier: number;
+  /** Per-zone parameters of this bot (from the baked table, set with the plan) and the speed-profile budget they imply. */
+  zones: ZoneSet | null;
+  /** A zone set that replaces the table's (the tuner and the tests). */
+  custom: ZoneSet | null;
   state: number;
   /** Zone index of the current slide, -1 none. */
   zone: number;
@@ -62,10 +61,10 @@ export interface DriftMemory {
 export function newDriftMemory(): DriftMemory {
   return {
     enabled: false,
-    gain: 1,
-    minTurnDeg: 0,
-    maxKmh: 999,
-    budget: undefined,
+    cls: "striker",
+    tier: 0,
+    zones: null,
+    custom: null,
     state: SLIDE_NONE,
     zone: -1,
     slideIn: 0,
@@ -139,16 +138,15 @@ export function driftControl(car: Car, line: RacingLine, plan: DriftPlan, dm: Dr
   const kmh = car.speedKmh;
   if (dm.state === SLIDE_NONE) dm.quiet++;
   else dm.quiet = 0;
+  const p = zone !== null && dm.zones ? dm.zones.params[z] : null;
   const allowed =
     dm.enabled &&
-    zone !== null &&
-    zone.turning >= (dm.minTurnDeg - 0.01) * DEG &&
-    zone.vGripKmh <= dm.maxKmh &&
+    p !== null && p !== undefined &&
     !inp.blocked &&
     grounded &&
     kmh > spec.driftMinSpeedKmh + D.minSpeedMargin * 0.5;
   if (z < 0 && dm.state === SLIDE_NONE) dm.slideIn = 0;
-  if (!allowed || !zone) {
+  if (!allowed || !zone || !p) {
     if (dm.state === SLIDE_HOLD && (phase !== DRIFT_IDLE)) {
       // leaving a slide in progress: let go, steer into the corner while the exit finishes
       dm.state = SLIDE_EXIT;
@@ -192,7 +190,7 @@ export function driftControl(car: Car, line: RacingLine, plan: DriftPlan, dm: Dr
     dm.holdTicks++;
     dm.peakBeta = Math.max(dm.peakBeta, betaIn);
     let release = false;
-    if (betaIn > D.releaseMinBetaDeg * DEG && e <= D.releaseK * betaIn + D.releaseBiasDeg * DEG) release = true;
+    if (betaIn > D.releaseMinBetaDeg * DEG && e <= p.releaseK * betaIn + p.releaseBiasDeg * DEG) release = true;
     if (toEnd < -tailWp(inp.spacing)) release = true;
     if (betaIn > D.spinGuardDeg * DEG) release = true;
     if (kmh < spec.driftMinSpeedKmh + D.minSpeedMargin * 0.5) release = true;
@@ -203,9 +201,12 @@ export function driftControl(car: Car, line: RacingLine, plan: DriftPlan, dm: Dr
     } else {
       dm.override = true;
       dm.drift = true;
-      dm.steer = side * D.holdSteer;
-      dm.throttle = D.slideThrottle;
-      if (dm.t < D.flickS) dm.brake = D.flickBrake;
+      dm.steer = side * (p.lateDeg > 0 && e < p.lateDeg * DEG ? p.steerLate : p.steer);
+      dm.throttle = p.throttle;
+      if (dm.t < p.flickS) {
+        if (p.flick === 1) dm.brake = D.flickBrake;
+        else if (p.flick === 2) dm.throttle = 0;
+      }
       if (guard > 0) dm.brake = Math.max(dm.brake, guard * D.guardBrake);
       return;
     }
@@ -218,17 +219,17 @@ export function driftControl(car: Car, line: RacingLine, plan: DriftPlan, dm: Dr
       // the exit finishes the corner: keep a little steer into it while the slip closes
       dm.override = true;
       dm.drift = false;
-      dm.steer = side * D.exitSteer;
-      dm.throttle = D.slideThrottle;
+      dm.steer = side * p.exitSteer;
+      dm.throttle = p.throttle;
       if (guard > 0) dm.brake = Math.max(dm.brake, guard * D.guardBrake);
       // a fresh press re-enters while the corner still wants more turn than the exit will give
-      if (toEnd > 0 && e > D.reenterDeg * DEG && kmh > spec.driftMinSpeedKmh + D.minSpeedMargin) {
+      if (toEnd > 0 && e > p.reenterDeg * DEG && kmh > spec.driftMinSpeedKmh + D.minSpeedMargin) {
         dm.state = SLIDE_HOLD;
         dm.slideIn++;
         dm.t = 0;
         dm.slides++;
         dm.drift = true;
-        dm.steer = side * D.holdSteer;
+        dm.steer = side * p.steer;
       }
       return;
     }
@@ -236,9 +237,9 @@ export function driftControl(car: Car, line: RacingLine, plan: DriftPlan, dm: Dr
   // not sliding: press at the turn-in when the corner asks for more than grip gives at this speed
   if (phase !== DRIFT_IDLE || (inp.braking && !D.pressWhileBraking)) return; // an exit not ours (or still settling), or still braking for it: wait
   if (kmh <= spec.driftMinSpeedKmh + D.minSpeedMargin) return;
-  const lead = (D.enterLeadM + D.enterLeadS * v) / inp.spacing;
+  const lead = (p.leadM + p.leadS * v) / inp.spacing;
   if (toStart > lead || toEnd < 0) return;
-  if (e < (dm.zone === z && dm.slideIn > 0 ? D.reenterDeg : D.enterMinDeg) * DEG) return; // nothing left to turn (a mid-corner overshoot, or the line's own heading error)
+  if (e < (dm.zone === z && dm.slideIn > 0 ? Math.min(p.reenterDeg, 999) : D.enterMinDeg) * DEG) return; // nothing left to turn (a mid-corner overshoot, or the line's own heading error)
   const demand = v * v * zone.peakKappa;
   if (demand < D.enterDemand * inp.aLat) return;
   dm.state = SLIDE_HOLD;
@@ -251,9 +252,12 @@ export function driftControl(car: Car, line: RacingLine, plan: DriftPlan, dm: Dr
   dm.peakBeta = 0;
   dm.override = true;
   dm.drift = true;
-  dm.steer = side * D.holdSteer;
-  dm.throttle = D.slideThrottle;
-  if (D.flickS > 0) dm.brake = D.flickBrake;
+  dm.steer = side * p.steer;
+  dm.throttle = p.throttle;
+  if (p.flickS > 0) {
+    if (p.flick === 1) dm.brake = D.flickBrake;
+    else if (p.flick === 2) dm.throttle = 0;
+  }
 }
 
 const tailWp = (spacing: number): number => TUNING.ai.drift.tailM / spacing;

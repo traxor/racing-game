@@ -13,6 +13,7 @@ import { Tactics } from "./Tactics";
 import { Combat } from "./Combat";
 import { resolveBotSkill } from "./skill";
 import { Recovery } from "./Recovery";
+import type { ZoneSet } from "./DriftPlan";
 import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
 
 /** Small integer hash (xorshift-multiply) so neighbouring racer indices give unrelated seeds. */
@@ -82,9 +83,16 @@ export class BotDriver {
     this.tactics.itemSpeedCap = Infinity;
   }
 
+  /** Test and tuning switch: slide with these per-zone parameters instead of the baked table's (null: the table's). */
+  setDriftZones(zones: ZoneSet | null): void {
+    this.mem.drift.custom = zones;
+    this.mem.drift.zones = zones;
+    if (!zones) this.mem.driftPlanFor = null; // read the table again at the next tick
+  }
+
   /** This bot may powerslide at all: its skill and its class allow it (`driftOff` is the test switch on top). */
   get driftUsable(): boolean {
-    return this.skillValue.driftUse > 0 && TUNING.ai.drift.classUse[this.carClass] > 0;
+    return this.skillValue.driftUse > 0;
   }
 
   /**
@@ -104,9 +112,8 @@ export class BotDriver {
     }
     const dm = this.mem.drift;
     dm.enabled = !this.driftOff && this.driftUsable;
-    dm.gain = this.skillValue.driftGain;
-    dm.minTurnDeg = this.skillValue.driftMinTurnDeg;
-    dm.maxKmh = this.skillValue.driftMaxKmh;
+    dm.cls = this.carClass;
+    dm.tier = this.skillValue.driftUse;
     const mods = this.humanModel.pre(this.mem, Math.max(car.forwardSpeed, 0), track, dt);
     // the launch window: the countdown and a second after GO (see TUNING.ai.launch)
     const countdown = race !== null && race.countdown;
@@ -157,7 +164,8 @@ export class BotDriver {
     // no slide in traffic: not while overtaking / defending / avoiding, nor with another car beside or just ahead / behind
     mods.driftBlock = false;
     if (dm.enabled) {
-      if (this.tactics.name !== "line") mods.driftBlock = true;
+      // no slide on a detour for an item (the line is moved), under a boost (the speed the zone was tuned for is gone) or at a ramp take
+      if (this.tactics.name !== "line" || this.tactics.itemOffset !== 0 || car.boosting) mods.driftBlock = true;
       else if (traffic !== null) {
         const f = traffic.frameAt(0);
         if (f) {

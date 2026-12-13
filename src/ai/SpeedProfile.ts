@@ -124,26 +124,14 @@ export const profileKey = (aLat: number, fear: number, drift = 0): number =>
 
 /**
  * A raised cornering budget inside the drift zones (ai/DriftPlan): `gain` x the budget at the waypoints where `mask` is 1.
- * `level` names the request for the caches: (gain level, mask level) packed by `driftLevel`; gain 1 is no request at all
- * (`undefined`), and then every profile is the one a bot without drift gets, bit for bit.
+ * `level` names the request for the caches (the plan numbers its distinct budgets, `DriftPlan.makeZoneSet`); no budget is
+ * `undefined`, and then every profile is the one a bot without drift gets, bit for bit.
  */
 export interface DriftBudget {
   /** Per waypoint cornering budget multiplier (>= 1). */
   readonly gains: Float64Array;
   readonly level: number;
 }
-
-const GAIN_LEVELS = 32;
-/** Packs a gain (quantised to `TUNING.ai.drift.gainBand` steps above 1) and a mask level into one positive integer, 0 = none. */
-export function driftLevel(gain: number, maskLvl: number): number {
-  const g = Math.round((gain - 1) / TUNING.ai.drift.gainBand);
-  if (g <= 0) return 0;
-  return 1 + Math.min(GAIN_LEVELS - 1, g) * 32 + Math.min(31, maskLvl);
-}
-
-/** The gain a level stands for. */
-export const levelGain = (level: number): number =>
-  level <= 0 ? 1 : 1 + Math.floor((level - 1) / 32) * TUNING.ai.drift.gainBand;
 
 interface ClassProfiles {
   curve: number;

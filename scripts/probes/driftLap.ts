@@ -25,7 +25,7 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
   const laps = Number(lapsS);
   d.reset({ laps });
   const bot = s.botOf(0)!;
-  bot.combatOff = true;
+  bot.combatOff = !process.env.COMBAT;
   bot.combat.forceRampTake = false;
   if (process.env.DRIFTOFF) bot.driftOff = true;
   if (Number(seedS) !== 0) bot.setSeed(TUNING.sim.rngSeed + Number(seedS) * 7919);

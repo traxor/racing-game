@@ -40,14 +40,8 @@ export interface BotSkill {
   brakeBiasM: number;
   /** Share of the cornering budget not used at top speed (0 = none; a person commits less in fast corners). */
   highSpeedFear: number;
-  /** 0 = never presses drift; > 0 = powersides in the drift zones (ai/DriftPlan) whose corner has `driftMinTurnDeg`. Not jittered. */
+  /** Powerslide tier: 0 = never presses drift; 1 (hard) / 2 (expert) = slides in the zones the baked table (ai/driftTable) lists for that tier. Not jittered. */
   driftUse: number;
-  /** Cornering budget multiplier inside the drift zones the bot slides in (> 1: it arrives faster than grip allows). */
-  driftGain: number;
-  /** Smallest corner turning (degrees) the bot slides in. */
-  driftMinTurnDeg: number;
-  /** Drift zones whose grip corner speed (km/h) is above this are not slid (a sloppier driver slides only the tight corners). */
-  driftMaxKmh: number;
 }
 
 /** What the sandbox shows about a bot's brain (placeholder until the controller lands). */

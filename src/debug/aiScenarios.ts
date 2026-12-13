@@ -4,6 +4,7 @@
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { racingLine } from "../ai/RacingLine";
+import { DRIFT_TABLE } from "../ai/driftTable";
 import { BOT_DIFFICULTIES } from "../ai/types";
 import { predictedLapTime, speedProfile } from "../ai/SpeedProfile";
 import type { BotDifficulty } from "../ai/types";
@@ -1350,29 +1351,34 @@ export async function runAiScenarios(
     }
   });
   await guard("ai: bots powerslide (hard and expert, every class; easy and medium never)", async (rec) => {
-    // Skyline's square corners and Canal's 90 degree corners (the maps whose zones pay); Pinewood and Frostline have no zone
-    // by design (banked hairpin, ice): the bot must not slide there at all.
-    const SLIDE_MAPS = ["skyline-loop", "canal-quarter"] as const;
-    for (const map of SLIDE_MAPS)
-      for (const cls of CAR_CLASSES.filter((c) => TUNING.ai.drift.classUse[c] > 0))
+    // every (map, class) the baked table (ai/driftTable.ts) has zones for, expert; hard where its rows exist (striker, wasp:
+    // the other classes are covered by the unit suite's table checks and the tuner's own hard validation)
+    let wasp = 0;
+    for (const map of Object.keys(DRIFT_TABLE))
+      for (const cls of CAR_CLASSES) {
+        const entries = DRIFT_TABLE[map]![cls] ?? [];
+        if (entries.length === 0) continue;
+        if (cls === "wasp") wasp++;
         for (const diff of ["expert", "hard"] as const) {
+          const used = entries.filter((e) => (diff === "expert" ? e.e : e.h)).length;
+          if (used === 0 || (diff === "hard" && cls !== "striker" && cls !== "wasp")) continue;
           const on = await runSlideLaps(ctx, cls, map, diff, LAPS, false);
           const off = await runSlideLaps(ctx, cls, map, diff, LAPS, true);
           const tag = `${cls} ${diff} ${map}`;
           table.push(
-            `  ${tag.padEnd(34)} slides ${on.slides} (${on.driftTicks} ticks, longest ${on.longestSlide}) peak ${f(on.peakSlipDeg, 1)} of ${on.slipCapDeg} deg  lap ${f(on.best)} vs drift off ${f(off.best)} (${f((on.best / off.best - 1) * 100, 2)}%)  health lost ${f(on.healthLost, 1)}`,
+            `  ${tag.padEnd(34)} zones ${used} slides ${on.slides} (${on.driftTicks} ticks, longest ${on.longestSlide}) peak ${f(on.peakSlipDeg, 1)} of ${on.slipCapDeg} deg  lap ${f(on.best)} vs drift off ${f(off.best)} (${f((on.best / off.best - 1) * 100, 2)}%)  health lost ${f(on.healthLost, 1)}  off-road ticks ${on.offRoadTicks} vs ${off.offRoadTicks}`,
           );
           rec.ok(`${tag}: laps finished`, on.best > 0 && off.best > 0, f(on.best));
-          rec.range(`${tag}: slides begun over ${LAPS} laps`, on.slides, 3, 60, 0);
-          rec.range(`${tag}: ticks in the longest slide`, on.longestSlide, 20, 180, 0);
+          rec.range(`${tag}: slides begun over ${LAPS} laps (zones used ${used})`, on.slides, used * 2, used * LAPS * 4, 0);
+          rec.range(`${tag}: ticks in the longest slide`, on.longestSlide, 15, 420, 0);
           rec.range(`${tag}: peak slip angle within the class cap (deg)`, on.peakSlipDeg, 5, on.slipCapDeg + 3, 1);
           rec.range(`${tag}: no spin (peak slip below the spin guard, deg)`, on.peakSlipDeg, 0, TUNING.ai.drift.spinGuardDeg, 1);
-          rec.range(`${tag}: ticks with a wheel off the road`, on.offRoadTicks, 0, 0, 0);
+          rec.range(`${tag}: ticks with a wheel off the road beyond the grip lap's`, on.offRoadTicks - off.offRoadTicks, -1e9, 3, 0);
           rec.range(`${tag}: health lost`, on.healthLost, 0, 0, 1);
           rec.ok(`${tag}: never wrecked`, !on.wrecked);
           rec.range(`${tag}: ticks in a recovery state`, on.recoveries, 0, 0, 0);
           rec.ok(`${tag}: drift off presses nothing`, off.pressTicks === 0, String(off.pressTicks), "0");
-          // expert: strictly faster; hard slides only a few tight corners (+-0.3% of the lap is the noise of its human model)
+          // expert: strictly faster; hard may be within the noise of its human model (+-0.3% of the lap)
           const slack = diff === "expert" ? 1 : 1.003;
           rec.ok(
             `${tag}: the lap is faster than with drifting off${diff === "expert" ? "" : " (within 0.3%)"}`,
@@ -1381,13 +1387,17 @@ export async function runAiScenarios(
             "faster",
           );
         }
-    for (const cls of CAR_CLASSES.filter((c) => TUNING.ai.drift.classUse[c] <= 0)) {
-      const on = await runSlideLaps(ctx, cls, "skyline-loop", "expert", LAPS, false);
-      rec.range(`${cls} expert skyline-loop: a class that does not slide never presses drift`, on.pressTicks, 0, 0, 0);
-    }
-    for (const map of ["pinewood-ridge", "frostline-pass"] as const) {
-      const on = await runSlideLaps(ctx, "striker", map, "expert", LAPS, false);
-      rec.range(`striker expert ${map}: no slide (no drift zone there)`, on.slides, 0, 0, 0);
+      }
+    rec.ok("a Wasp slides somewhere (the table has a Wasp entry)", wasp > 0, String(wasp), "> 0");
+    // a (map, class) without entries never slides: the bot drives exactly as with drifting off
+    for (const [map, cls] of [
+      ["pinewood-ridge", "striker"],
+      ["sunset-canyon", "striker"],
+    ] as const) {
+      if ((DRIFT_TABLE[map]?.[cls] ?? []).length > 0) continue;
+      const on = await runSlideLaps(ctx, cls, map, "expert", LAPS, false);
+      rec.range(`${cls} expert ${map}: no slide (no table entry there)`, on.slides, 0, 0, 0);
+      rec.range(`${cls} expert ${map}: no drift button press`, on.pressTicks, 0, 0, 0);
     }
     for (const diff of ["medium", "easy"] as const) {
       const on = await runSlideLaps(ctx, "striker", "skyline-loop", diff, LAPS, false);

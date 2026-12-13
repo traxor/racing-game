@@ -7,13 +7,13 @@ import type { TrackLayout } from "../track/TrackLayout";
 import type { InputState } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { CarSpec } from "../vehicle/CarClass";
-import { driftPlan, maskLevel } from "./DriftPlan";
+import { driftPlan } from "./DriftPlan";
 import type { DriftPlan } from "./DriftPlan";
 import { driftControl, newDriftMemory, resetDriftMemory } from "./DriftControl";
 import type { DriftMemory } from "./DriftControl";
 import { lineIndexAhead, racingLine } from "./RacingLine";
 import type { RacingLine } from "./RacingLine";
-import { ProfileSlot, driftLevel, lineSteps, longitudinalModel, speedProfile } from "./SpeedProfile";
+import { ProfileSlot, lineSteps, longitudinalModel, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
 
 const G = Math.abs(TUNING.sim.gravity);
@@ -118,6 +118,8 @@ export interface ControlMemory {
   hasAir: boolean;
   /** The bot's own blended speed profile (SpeedProfile.speedProfile): kept across resets, rebuilt when the request changes. */
   readonly profile: ProfileSlot;
+  /** The same without the slide budget (used while a slide is blocked). */
+  readonly profileGrip: ProfileSlot;
   /** The powerslide state (ai/DriftControl); `enabled` false = this bot never slides (every difficulty below hard). */
   readonly drift: DriftMemory;
   /** The drift plan the memory's budget was built for. */
@@ -154,6 +156,7 @@ export function newControlMemory(): ControlMemory {
     airThrottle: 0,
     hasAir: false,
     profile: new ProfileSlot(),
+    profileGrip: new ProfileSlot(),
     drift: newDriftMemory(),
     driftPlanFor: null,
   };
@@ -378,11 +381,15 @@ export function drive(
     const plan = driftPlan(track);
     if (mem.driftPlanFor !== plan) {
       mem.driftPlanFor = plan;
-      const level = driftLevel(dm.gain, maskLevel(dm.minTurnDeg));
-      dm.budget = level > 0 && plan.zones.length > 0 ? { gains: plan.gainsFor(dm.gain, dm.minTurnDeg, dm.maxKmh), level } : undefined;
+      dm.zones = dm.custom ?? plan.zoneSetFor(dm.cls, dm.tier);
     }
   }
-  const prof = speedProfile(line, spec, aLat, mods.fear, mem.profile, dm.enabled ? dm.budget : undefined);
+  // Where a slide is not possible now (traffic, a tactic, an item detour, a boost) the corner is taken on grip: the
+  // grip profile (its own slot), not the faster entry speed the slide was tuned for.
+  const gripOnly = dm.enabled && dm.state === 0 && mods.driftBlock;
+  const prof = gripOnly
+    ? speedProfile(line, spec, aLat, mods.fear, mem.profileGrip)
+    : speedProfile(line, spec, aLat, mods.fear, mem.profile, dm.enabled ? dm.zones?.budget : undefined);
   const topCap = (spec.maxSpeedKmh / 3.6) * car.mods.topSpeed;
   const onIce = mods.onIce;
   const model = modelOf(spec, onIce); // the brakes the car has now (ice: the class's traction factor)
@@ -479,7 +486,7 @@ export function drive(
       outDrift = dm.drift;
       outSteer = dm.steer;
       if (dm.brake > 0) brake = Math.max(brake, dm.brake);
-      throttle = brake > 0 ? 0 : thrFree;
+      throttle = brake > 0 ? 0 : dm.throttle >= 0 ? dm.throttle : thrFree;
     }
   }
   mem.airSteer = outSteer;

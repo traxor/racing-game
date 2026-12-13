@@ -232,31 +232,70 @@ the ground and leaves the box). The `ramps:` suite (`debug/rampScenarios.ts`) co
 - **Limit autopilot** (`race/Autopilot.ts`, the `balance:` laps) reads the same `car.spec.ice` for its corner speeds and brake
   decel on the lane (only on maps with ice).
 
-## Powerslides (v25 WP2, `ai/DriftPlan.ts`, `ai/DriftControl.ts`)
+## Powerslides (v25 WP2, `ai/DriftPlan.ts`, `ai/DriftControl.ts`, `ai/driftParams.ts`, `ai/driftTable.ts`)
 
-Hard and expert bots press the drift button in a few corners (`TUNING.ai.drift`, skill fields `driftUse` / `driftGain` /
-`driftMinTurnDeg` / `driftMaxKmh`: easy and medium 0, hard gain 1.2 from 60 degrees of turning, expert gain 1.4 from 40).
-A powerslide keeps the momentum while the nose rotates, and the exit rotation turns the velocity faster than grip can:
-the gain is a higher entry speed plus a shorter corner, about 0.5 s on a squared 90 degree corner.
+Hard and expert bots hold the drift button in some corners (skill `driftUse`: easy and medium 0, hard 1, expert 2). A
+powerslide keeps the momentum while the nose rotates, and the exit rotation turns the velocity faster than grip can:
+a higher entry speed plus a shorter corner. How much it pays differs a lot per corner (approach speed, entry point, flick
+or not, slide throttle, release point), so the numbers are not global: they are found offline per (map, class, zone) and
+baked as data.
 
-Pipeline: `driftPlan(track)` (pure, cached per track, primed in `prime.ts`) turns the corner list into zones: a corner
-with 40-150 degrees of net turning, a line radius below 90 m, a grip corner speed (at `refGrip`) below `taperHiKmh`
-(120 km/h, the gain tapers from `taperLoKmh` 105: faster corners are won by grip), a half width of at least 5.5 m, and
-none of it on a bridge (plus a 60 m lead-in), in a tunnel, on ice or near a ramp. `gainsFor` gives the speed profile a
-per-waypoint cornering budget multiplier (`SpeedProfile` `DriftBudget`, in the cache key: a bot without a budget gets
-bit-identical profiles; a map without a zone gets none). `driftControl` runs after the controller's grip command: press
-`enterLeadM + enterLeadS x v` before the corner start when the corner asks more than grip gives and the velocity still has
-`enterMinDeg` to turn; hold with the steer into the corner; release when the turn still needed is below `releaseK` x the
-slip angle (the exit rotation then finishes the corner); steer `exitSteer` through the exit. While a slide runs (and
-`driftQuietTicks` after) the slip counter-steer and the adaptive grip drop are off; Recovery does not start a rejoin. An
-edge guard brakes when the car would reach the outside road edge within `guardS`. No slide in traffic: `mods.driftBlock`
-(a tactic other than "line", another car within `trafficM`), with a recovery aim, a ramp take or ice. `classUse` switches a
-class off (Wasp: its light body slides wide and crashes after the exit). `BotDriver.driftOff` is the test switch.
+Pipeline: `driftPlan(track)` (pure, cached per track, primed in `prime.ts`) lists the **candidate zones** generously: any
+corner with at least 25 degrees of net turning (hairpins included), a line radius below 400 m, a grip corner speed below
+260 km/h, a half width of at least 4 m, none of it on a bridge (plus a 60 m lead-in), in a tunnel, on ice or near a ramp.
+A candidate is **used** only when `DRIFT_TABLE[mapId][class]` has an entry (keyed by the corner's start waypoint) with
+numbers for the bot's tier (`e` expert, `h` hard); no entry means grip driving exactly as without a zone, and the speed
+profile there is the drift-off one bit for bit (`unit: ai drift plan`). The per-zone numbers (`DriftParams`): `gain`
+(the zone's cornering-budget multiplier in the speed profile = the entry speed, `SpeedProfile` `DriftBudget`; zone sets with
+equal gains share the profile caches), the press point `leadM + leadS x speed` before the corner start, the flick (none /
+brake tap / throttle lift, and its length), the hold steer (and a late steer once less than `lateDeg` of turn is left), the
+slide throttle (or the pedal loop's), the release rule (`releaseK` x slip angle + `releaseBiasDeg`), the exit steer and the
+turn left that allows a second press. `driftControl` stays closed loop: it releases on the car's own state (the turn still
+needed vs the slip angle), the edge guard brakes when the car would reach the outside road edge within `guardS`, nothing
+slides in traffic (`mods.driftBlock`), with a recovery aim, a ramp take or ice, and the slip counter-steer and adaptive grip
+drop are off while a slide runs. `BotDriver.driftOff` is the test switch, `BotDriver.setDriftZones(zoneSet)` replaces the
+table (the tuner and tests).
 
-Where it pays (striker, expert): Skyline Loop's four squared corners (-1.6%), Canal Quarter's tight harbour corner
-(-0.9%). Pinewood (a banked hairpin the grip line already takes at 31 m/s^2, a fast sweeper), Frostline (hairpins, ice),
-Canyon (no tight corner) and Stockholm (zones at 109-146 km/h lose to the grip line) have no zone: those laps are unchanged.
-Checks: `ai: bots powerslide`, `unit: ai drift plan`.
+### The tuner (`scripts/tune-drift.mjs`, `src/debug/driftTuner.ts`)
+
+    node scripts/tune-drift.mjs                       # every menu map x class (about 17 min on 8 performance cores)
+    node scripts/tune-drift.mjs <map> [class]         # restartable per map / class
+    node scripts/tune-drift.mjs --bake                # rewrite src/ai/driftTable.ts from the saved outcomes
+    options: -j N, --force (ignore saved outcomes), --random N (24), --rounds N (3)
+
+Phase 1, one work item per (map, class, candidate zone) in worker processes (`scripts/workerPool.mjs`): a lone expert bot
+(combat off) is teleported on its line 330 m before the corner at its profile speed; the clock runs from 260 m before the
+corner start to 150 m after its end (identical for the grip baseline and every candidate, so a better exit speed is credited
+and a wide or slow exit is punished). A run is **valid** when the car centre stays inside the road edge (`tune.edgeMarginM`, or
+no closer than the grip baseline got + `edgeSlackM`), no wheel is off the road beyond the baseline, no HP is lost, the slip
+stays under the class cap, the recovery is never entered and the car is not wrecked. The search is seeded and deterministic:
+random + three default starts, then coordinate descent (3 rounds) from the best three (an invalid start is descended too,
+its severity leads it back to the road); the objective is 0.6 x the worst + 0.4 x the mean gain over four runs (bot seeds
+0..3, start speeds +-3%). The winner is checked on nine runs (those four plus seeds 4-6 and 4 at +-3%), all valid and
+sliding, mean gain >= `tune.minGainS` (0.08 s) and worst >= `tune.minWorstS` (0.04 s), else its hardened variants (a
+lower gain, a softer steer) are tried; then the same set (or milder gains) is validated on the hard skill. Phase 2, per
+(map, class, tier): the kept zones were tuned one at a time, but on a lap they follow each other (a zig-zag: the exit of one is
+the entry of the next), so the set is pruned on full laps (3 seeds, a zone is dropped when the lap is faster without it or
+invalid with it) and the gains re-fitted; the lap must stay clean (no HP lost, no recovery, wheels off the road no more than
+the grip lap's + 3 ticks). Outcomes are saved in `node_modules/.cache/tune-drift/`, the table is rewritten from all of
+them. **Rerun it after** changing a map's road or items on it, `TUNING.car` / `carClasses` drift or grip numbers, the speed
+profile or the drift law (`DriftControl`), or the bot skill rows; `unit: ai drift plan` fails on a stale table (an entry that
+is not a candidate zone any more, or whose turning changed), but a table that is only out of date numerically shows up as
+`ai: bots powerslide` failures or lost time. Probes: `scripts/probes/tuneOne.ts` (one item), `tuneSeg.ts` (one segment run),
+`tuneReport.mjs` (summary of the saved outcomes), `driftCorners.ts` (every corner and why it is or is not a candidate).
+
+Measured (3-lap means, expert, drift on vs the drift-off lap, per map: canal / skyline / stockholm / pinewood / frostline /
+canyon): -1.4% (-0.7..-1.9) / -1.7% (-0.6..-2.6) / -0.6% (Bulwark -2.4%, the others 0) / -0.4% (Bulwark -1.0%, Lance -0.5%) / 0 / 0.
+Hard: canal -1.1%, skyline -1.4%, pinewood Bulwark -1.1%, the rest 0. Zones used / candidates: 56 of 108 tuned zones kept
+in phase 1, fewer after the lap validation. The headroom is small: the grip racing line is already close to the limit, a
+slide wins 0.1-0.65 s per 90 degree corner (the tight Canal corner is the best), and fast sweepers (Canyon, Frostline,
+most of Pinewood) gain nothing. Rejected corners: "no valid parameter set" (edge / slip / HP, e.g. the Frostline hairpins),
+"no gain over the grip line", "not robust" (a seed leaves the road). Stockholm drops to ~0 mostly because the validation
+runs half the seeds with combat on, where entry speeds without a slide (blocked by traffic or an item detour) crash; while a
+slide is blocked the bot now uses the grip profile (`Controller` `profileGrip`). Rerun the tuner after improving that.
+The phase-2 lap validation uses 6-lap runs on 9 seeds. A full tune takes about 17-21 min on 8 cores.
+
+Checks: `ai: bots powerslide` (every (map, class) of the table), `unit: ai drift plan`.
 
 ## Launch at GO (v25 WP-L)
 
