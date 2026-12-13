@@ -154,6 +154,7 @@ export function buttonOfItem(id: ItemId): "primary" | "secondary" | "front" | nu
     case "hornet":
     case "gatling":
     case "chainshot":
+    case "skyhammer":
       return "primary";
     case "grapple":
       return "front";

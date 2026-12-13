@@ -1250,6 +1250,7 @@ export class Car {
     source?: number,
     item?: ItemId,
     roll = 0,
+    fromAbove = false,
   ): void {
     this.hitCount++;
     const rel = this.tmpV.copyFrom(point).subtractInPlace(this.position);
@@ -1284,6 +1285,7 @@ export class Car {
       item,
       roll: rollImp,
       pitch: pitchImp,
+      fromAbove,
     });
   }
 

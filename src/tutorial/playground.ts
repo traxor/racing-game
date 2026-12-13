@@ -1,9 +1,9 @@
 // Playground mode (docs/PLAN-v24-tutorial-foolproof.md, round 3): the item boxes give the player a fixed rotating sequence over
-// all 16 items. Pure and deterministic.
+// all 17 items. Pure and deterministic.
 import { ITEM_IDS } from "../types";
 import type { ItemId } from "../types";
 
-/** All 16 items, alternating the mounts (roof, rear, front, roof, rear, front, then roof / rear) so the three mounts fill up with
+/** All 17 items, alternating the mounts (roof, rear, front, roof, rear, front, then roof / rear) so the three mounts fill up with
  *  different things. */
 export const PLAYGROUND_ORDER: readonly ItemId[] = [
   "missile", // roof
@@ -22,6 +22,7 @@ export const PLAYGROUND_ORDER: readonly ItemId[] = [
   "rearguard",
   "mine",
   "boost",
+  "skyhammer", // v26: the Rookie is the target
 ];
 
 /**

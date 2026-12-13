@@ -92,6 +92,12 @@ export function buildRoofMounts(
     finish("seekerBase", [plate(1.0, 0.36), tube(0.22, 1.05, 0, 0.18, 0.02)], trim, n);
     finish("seekerMuzzle", [tube(0.16, 0.06, 0, 0.18, 0.55)], metal, n);
   });
+  // Skyhammer (v26 placeholder, WP2 restyles it): a fat tube standing straight up
+  pod("skyhammer", (n) => {
+    const t = tube(0.26, 0.5, 0, 0.3, 0);
+    t.mesh.rotation.x = 0;
+    finish("skyBase", [plate(0.5, 0.4), t], trim, n);
+  });
   // Tail-gunner: the tube points back
   pod("tailgunner", (n) => {
     finish("tailBase", [plate(1.0, 0.36), tube(0.2, 1.05, 0, 0.17, -0.02)], trim, n);

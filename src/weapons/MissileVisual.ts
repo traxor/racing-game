@@ -10,7 +10,7 @@ import type { Particles } from "../effects/Particles";
 import { TUNING } from "../config/tuning";
 
 /** Projectile kinds that have a look (NetProjectile.k): the Seeker, the Tail-gunner's missile, a Hornet micro-missile, a Dart, a Chain shot (two weights on a chain), a Grapple bolt. */
-export type ProjectileKind = "missile" | "tailgunner" | "hornet" | "dart" | "chainshot" | "grapple";
+export type ProjectileKind = "missile" | "tailgunner" | "hornet" | "dart" | "chainshot" | "grapple" | "skyhammer";
 
 /** Look per kind: size relative to the Seeker, nozzle glow, body tint, and the trail size passed to Particles.missileTrail. */
 export const PROJECTILE_LOOKS: Record<
@@ -23,6 +23,7 @@ export const PROJECTILE_LOOKS: Record<
   dart: { scale: 0.55, glow: [1.0, 0.9, 0.6], body: [0.16, 0.16, 0.18], trail: 0.35 },
   chainshot: { scale: 1, glow: [0.6, 0.6, 0.65], body: [0.07, 0.07, 0.08], trail: 0 },
   grapple: { scale: 0.5, glow: [0.45, 1.0, 0.65], body: [0.22, 0.24, 0.22], trail: 0.25 },
+  skyhammer: { scale: 2.2, glow: [1.0, 0.35, 0.1], body: [0.14, 0.14, 0.16], trail: 2.2 }, // v26 placeholder: the Seeker's meshes scaled up (WP2 restyles it)
 };
 
 /** The look for a wire kind string (unknown kinds look like the Seeker). */
@@ -53,7 +54,7 @@ interface KindPool {
 const POOLS = new WeakMap<Scene, Map<ProjectileKind, KindPool>>();
 
 /** How many visuals of each kind warm-up builds ahead. */
-const PREFILL: Record<ProjectileKind, number> = { missile: 4, tailgunner: 2, hornet: 8, dart: 6, chainshot: 6, grapple: 6 };
+const PREFILL: Record<ProjectileKind, number> = { missile: 4, tailgunner: 2, hornet: 8, dart: 6, chainshot: 6, grapple: 6, skyhammer: 2 };
 
 function normKind(kind: string): ProjectileKind {
   return kind in PROJECTILE_LOOKS ? (kind as ProjectileKind) : "missile";

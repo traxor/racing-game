@@ -512,8 +512,19 @@ function rollChecks(r: UnitRecorder): void {
   r.eq(
     "roll: every mount filled, none capped: the whole roster can roll (top-ups, replacements)",
     [...seen].sort(),
-    [...ITEM_IDS].sort(),
+    [...ITEM_IDS].filter((id) => id !== "skyhammer").sort(), // v26: this car leads a one-car race: the Skyhammer is never rolled in 1st
   );
+  // ... and the Skyhammer rolls for a car that is not the leader of a 2-car race
+  const seenBehind = new Set<string>();
+  const rival = fakeCar(emptyLoadout());
+  for (let i = 0; i < 60; i++)
+    seenBehind.add(
+      rollItem(
+        ctxAt([rival, roofFull], 2, () => (i + 0.5) / 60),
+        roofFull,
+      ) ?? "null",
+    );
+  r.ok("roll: the Skyhammer can roll in 2nd place", seenBehind.has("skyhammer"), [...seenBehind].sort().join(","));
   r.eq(
     "item defs carry the meta",
     ITEM_IDS.map((id) => [ITEMS[id].slot, ITEMS[id].button, ITEMS[id].charges, ITEMS[id].maxCharges]),
@@ -534,6 +545,7 @@ function rollChecks(r: UnitRecorder): void {
       ["rear", "secondary", 30, 45], // smoke (v23): fuel in 0.1 s, 2 bursts or 3 s of trail
       ["roof", "primary", 2, 2], // chain shot (v23)
       ["front", "front", 2, 2], // grapple (v23): the Front fire button, 2 throws
+      ["roof", "primary", 1, 1], // skyhammer (v26)
     ],
   );
   r.eq(

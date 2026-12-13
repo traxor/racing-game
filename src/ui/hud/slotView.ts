@@ -25,6 +25,7 @@ export const ITEM_NAMES: Record<ItemId, string> = {
   smoke: "SMOKE",
   chainshot: "CHAIN SHOT",
   grapple: "GRAPPLE",
+  skyhammer: "SKYHAMMER",
 };
 
 /** Border / accent colour of each item. */
@@ -45,6 +46,7 @@ export const ITEM_COLOR: Record<ItemId, string> = {
   smoke: "#b7bcc4",
   chainshot: "#9aa4b4",
   grapple: "#7fe0a8",
+  skyhammer: "#ff5a3a",
 };
 
 /** Border colour of the roof slot / the mini slots with nothing mounted. */

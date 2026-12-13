@@ -22,6 +22,7 @@ import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
 import { runWeaponScenarios } from "./weaponScenarios";
+import { runSkyhammerScenarios } from "./skyhammerScenarios";
 import { runSmokeScenarios } from "./smokeScenarios";
 import { runChainshotScenarios } from "./chainshotScenarios";
 import { runGrappleScenarios } from "./grappleScenarios";
@@ -107,6 +108,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["gearbox", runGearboxScenarios],
     // Weapons: the missile family against parked cars ("weapons:").
     ["weapons", runWeaponScenarios],
+    // Skyhammer: the leader-stopper, cover and the throw ("skyhammer:").
+    ["skyhammer", runSkyhammerScenarios],
     // Smoke: the concealment volumes and the Smoke item ("smoke:").
     ["smoke", runSmokeScenarios],
     // Chain shot: wraps, pairs, shields, the bots ("chainshot:").

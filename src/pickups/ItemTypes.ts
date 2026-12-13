@@ -27,6 +27,7 @@ import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
 import { rollWeight } from "../weapons/rollWeights";
 import { TUNING } from "../config/tuning";
+import { pressSkyhammer } from "../weapons/Skyhammer";
 import { pressTailgunner } from "../weapons/Tailgunner";
 
 /** Which way a press aims: "back" while Look back is held. */
@@ -177,6 +178,12 @@ export const ITEMS: Record<ItemId, ItemDef> = {
         resetGun(owner.gun);
       }
     },
+  }),
+  // Skyhammer (v26): roof, Primary. Climbs, flies over the field and dives on the best-placed other racer; never rolled
+  // in 1st place or below 2 racers; refuses (keeps the charge) with no target or under cover (weapons/Skyhammer.ts)
+  skyhammer: def("skyhammer", "Skyhammer", "#ff5a3a", {
+    weight: (pos, total) => (pos <= 1 || total < 2 ? 0 : rollWeight("skyhammer", pos, total)),
+    onPress: (ctx, owner) => pressSkyhammer(ctx, owner),
   }),
   // Bumper shields: passive (no button); the hit points, sector and life are TUNING.weapons.items.*.shield, the absorb
   // runs in Car.hp.absorb (loadoutAbsorb) and the ram in Car.postPhysics. Nothing to do per tick: the ttl is counted

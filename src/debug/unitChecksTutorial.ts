@@ -869,6 +869,7 @@ function v24Script(r: UnitRecorder): void {
       "secondary", // smoke
       "primary", // chainshot
       "front", // grapple
+      "primary", // skyhammer
     ],
   );
 }
@@ -1829,7 +1830,7 @@ function v24Playground(r: UnitRecorder): void {
     mounted.delete([...mounted].find((m) => itemMeta(m).slot === itemMeta(n.item).slot) as ItemId); // the slot's item is replaced
     mounted.add(n.item);
   }
-  r.eq("playground: 40 boxes give all 16 items", new Set(seen).size, 16);
+  r.eq("playground: 40 boxes give all 17 items", new Set(seen).size, 17);
   r.eq(
     "playground: a box skips an item that is mounted",
     nextPlaygroundItem(new Set<ItemId>(["missile"]), 0).item,

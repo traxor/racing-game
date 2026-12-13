@@ -61,6 +61,7 @@ export function checkScript(steps: readonly TutorialStep[]): string[] {
     if (s.give) taught.add(s.give);
     if (s.rookieFire) taught.add(s.rookieFire);
   }
-  for (const id of ITEM_IDS) if (!taught.has(id)) out.push(`item ${id} is not taught`);
+  // v26: the Skyhammer joins the tutorial in its own work package (docs/PLAN-v26-skyhammer.md WP5); until then it is exempt
+  for (const id of ITEM_IDS) if (id !== "skyhammer" && !taught.has(id)) out.push(`item ${id} is not taught`);
   return out;
 }

@@ -521,6 +521,9 @@ export class Combat {
       case "chainshot":
         this.fireChain(car, traffic);
         return;
+      case "skyhammer":
+        this.fireSkyhammer(car, traffic);
+        return;
       default:
         this.fireSeeker(car, mem, traffic, C);
     }
@@ -727,6 +730,25 @@ export class Combat {
     this.intent = "aim";
     if (this.lockTicks < this.delay) return;
     this.press1("tailgunner", t, traffic);
+  }
+
+  /**
+   * Skyhammer (v26, minimal): once another racer that is not a wreck exists (the game picks the best-placed one), fire after the
+   * usual item patience. A refusal (the bot is under cover) keeps the charge and the next attempt comes a patience later.
+   */
+  private fireSkyhammer(car: Car, traffic: Traffic): void {
+    let any = false;
+    for (const t of traffic.world.cars) {
+      if (t !== car && Combat.shootable(t)) {
+        any = true;
+        break;
+      }
+    }
+    if (!any) {
+      this.lockTicks = 0;
+      return;
+    }
+    if (++this.lockTicks >= this.patience + this.delay) this.press1("skyhammer", null, traffic);
   }
 
   /** Hornet: at least hornetMinTargets cars locked at once, or one after the patience. */

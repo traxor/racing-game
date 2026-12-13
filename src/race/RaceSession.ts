@@ -2427,6 +2427,13 @@ export class RaceSession implements GameContext {
     return this.raceManager.position(car);
   }
 
+  racerActive(car: Car): boolean {
+    if (car.role !== "racer") return false;
+    if (this.raceManager.finished(car)) return false;
+    const i = this.racers.indexOf(car);
+    return i < 0 || !this.racerRetired(i);
+  }
+
   // ------------------------------------------------------------------ sim
 
   /** Online client: the local player's Look back state (the offline sim reads it from the view car's input). */

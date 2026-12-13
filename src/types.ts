@@ -104,6 +104,7 @@ export const ITEM_IDS = [
   "smoke",
   "chainshot",
   "grapple",
+  "skyhammer",
 ] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
@@ -139,6 +140,8 @@ export interface GameContext {
   flareAt(car: Car): void;
   /** 1-based race position of a car (slice: by track progress). */
   racePosition(car: Car): number;
+  /** v26: the car is a racer still in the race: not finished, not retired / left (parked dummies: false). Wrecked cars count (they respawn). */
+  racerActive(car: Car): boolean;
   /**
    * A blast of `kind` went off at `at` (sim event, from weapons/blast.ts detonate): over ice and within TUNING.ice.holes.surfaceReach
    * of the surface it breaks the ice (race/IceHoles.ts). `owner` = car index of the shooter (-1 = nobody). A no-op on maps
