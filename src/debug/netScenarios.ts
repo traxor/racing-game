@@ -1345,7 +1345,7 @@ const botSeats: ScenarioFn = async (env, c) => {
       "bots persist in the lobby after the race (same seats, same difficulty)",
       aiBots(a)
         .map((p) => p.id)
-        .join() === ids && aiBots(a).every((p) => p.bot === "hard"),
+        .join() === ids && aiBots(a).every((p) => p.bot === "expert"),
       `${aiBots(a).length} bots`,
     );
     a.raceStart = null;
