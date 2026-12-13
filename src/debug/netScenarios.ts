@@ -1278,7 +1278,7 @@ const botSeats: ScenarioFn = async (env, c) => {
     const game = rig.server.game;
     const a = await rig.connect("Alice", LAN_LINK);
     await until(() => !!a.lobby, 3000, "lobby");
-    a.send({ type: "setBots", count: 2, difficulty: "hard" });
+    a.send({ type: "setBots", count: 2, difficulty: "expert" });
     await until(() => aiBots(a).length === 2, 3000, "two bots");
     const ids = aiBots(a)
       .map((p) => p.id)
@@ -1290,10 +1290,44 @@ const botSeats: ScenarioFn = async (env, c) => {
       "raceStart lists the bots after the humans, with their difficulty and a grid seed",
       rs.racers.length === 3 &&
         !rs.racers[0]!.bot &&
-        rs.racers.slice(1).every((r) => r.bot === "hard") &&
+        rs.racers.slice(1).every((r) => r.bot === "expert") &&
         Number.isInteger(rs.gridSeed),
       `${rs.racers.map((r) => r.name).join(", ")}, seed ${rs.gridSeed}`,
     );
+    // expert bots carry the performance assist: the client's replica of them is built with the same scaled spec as the
+    // server's cars (else the prediction of a near expert bot is corrected on every straight), the human's car is plain
+    {
+      const race = rig.server.game.currentRace!;
+      const replica = await RaceSession.create({
+        engine: new NullEngine(),
+        map: getMap("test-oval")!,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary: env.wasmBinary,
+        replica: {
+          racers: rs.racers as readonly NetRacer[],
+          myIndex: 0,
+          mapId: "test-oval",
+          laps: 1,
+          serverTick: () => 0,
+          snapshots: () => [],
+          interpDelayTicks: () => 6,
+        },
+      });
+      try {
+        c.check(
+          "expert bots: the replica cars use the server cars' (assisted) specs, the human's the plain class",
+          replica.racers.length === 3 &&
+            replica.racers.every((car, i) => car.spec === race.session.racers[i]!.spec) &&
+            replica.racers[1]!.spec.assist !== undefined &&
+            replica.racers[1]!.spec.maxSpeedKmh > resolveCarSpec(replica.racers[1]!.spec.classId).maxSpeedKmh &&
+            replica.racers[0]!.spec === resolveCarSpec(replica.racers[0]!.spec.classId),
+          replica.racers.map((car) => `${car.spec.classId} ${car.spec.maxSpeedKmh.toFixed(1)} km/h`).join(", "),
+        );
+      } finally {
+        replica.dispose();
+      }
+    }
     await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 0.3, 15000, "racing");
     const errs = a.errors.length;
     a.send({ type: "setBots", count: 0, difficulty: "easy" });

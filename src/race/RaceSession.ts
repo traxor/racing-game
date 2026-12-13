@@ -777,7 +777,7 @@ export class RaceSession implements GameContext {
           color: r.color,
           carClass: r.carClass,
           // a server-side bot's seat: its difficulty gives the car the same performance bonus as on the server
-          ...(r.bot ? { ai: { difficulty: r.bot } } : {}),
+          ...(r.bot ? { assist: botAssist(r.bot) } : {}),
         }));
     } else {
       this.specs = opts.racers && opts.racers.length > 0 ? opts.racers : DEFAULT_RACERS;
@@ -926,6 +926,7 @@ export class RaceSession implements GameContext {
         : i === 0
           ? PLAYER_COLOR
           : RACER_COLORS[(i - 1) % RACER_COLORS.length]!;
+      const assist = spec.assist ?? (spec.control === "ai" ? botAssist(spec.ai?.difficulty ?? "medium") : undefined);
       const car = new Car(scene, {
         name: spec.name,
         spot: track.gridSpot(this.gridSlots[i]!, this.specs.length),
@@ -934,7 +935,7 @@ export class RaceSession implements GameContext {
         env,
         carClass: spec.carClass,
         // expert AI bots (here, or on the server for a replica) drive the assisted spec; nobody else does
-        ...(spec.ai && (spec.control === "ai" || this.replica) ? { assist: botAssist(spec.ai.difficulty) } : {}),
+        ...(assist ? { assist } : {}),
       });
       if (spec.noPickups) car.noPickups = true;
       this.racers.push(car);

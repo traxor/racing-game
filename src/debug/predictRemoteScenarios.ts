@@ -5,6 +5,7 @@
 //  (2) a proxy (a car outside the near tier, dead-reckoned from its newest snapshot) through a snapshot gap, as after a link stall.
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { botAssist } from "../ai/skill";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
@@ -159,7 +160,14 @@ async function packLaunch(ctx: Ctx): Promise<Record<string, { dv: number[]; dp: 
       graphics: HEADLESS_GRAPHICS,
       headless: true,
       wasmBinary: ctx.wasmBinary,
-      racers: ai ? specs : specs.map((s): RacerSpec => ({ name: s.name, control: "external", carClass: s.carClass })),
+      racers: ai ? specs : specs.map(
+            (s): RacerSpec => ({
+              name: s.name,
+              control: "external",
+              carClass: s.carClass,
+              assist: botAssist(s.ai?.difficulty ?? "medium"),
+            }),
+          ),
       gridSeed: 4242,
       dummies: false,
     });
