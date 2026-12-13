@@ -1,6 +1,6 @@
 # PLAN v26: Skyhammer (the leader-stopper)
 
-Status: **proposal**. Goal: one new, rare, powerful roof item whose only job is to stop the car in 1st place. It launches
+Status: **done** (WP1 to WP6, see "As built" at the end). Goal: one new, rare, powerful roof item whose only job is to stop the car in 1st place. It launches
 straight up, flies over the whole field and comes down on the leader from the sky. It hits as hard as a Seeker (same HP,
 same impulse size), but the push points up: the car is thrown into the air. A car under a roof (a tunnel, a bridge deck,
 anything solid clearly above it) is safe.
@@ -193,3 +193,52 @@ WP2, WP3 and WP4 touch different files and can run in parallel after WP1. Each W
 | D5 | Fired by the leader | targets 2nd place |
 | D6 | Rarity | never rolled in 1st, about 4% in last place, no cooldown unless the measurements ask for one |
 | D7 | Ice | it breaks the ice like a Seeker (the leader can drown on Frostline) |
+
+## 11. As built
+
+All six work packages are merged on `feat/skyhammer`. The sections above are the plan; this is what shipped and where it differs.
+
+**WP1, sim core.** `weapons/Skyhammer.ts` (target pick, press rules), `SkyMissile.ts` and pure `skyFlight.ts` (climb 0.7 s to 70 m, cruise, dive from
+60 m at 70 m/s), `cover.ts`, `BlastSpec.los`, `HitSpec.fromAbove`, `TUNING.weapons.skyhammer` and `weapons.items.skyhammer`. The cover rule is as planned:
+rays on `WALL | GROUND_QUERY`, plus the `track.inTunnel` guarantee. Press refusals keep the charge. `unit:` skyhammer suites and `skyhammer:` scenarios
+(open road, tunnel, expressway, bridge, Flares, Smoke, refusals, shields, splash, ice, kicker).
+
+**WP2, look, HUD and audio.** A procedural top-attack missile with a heavy smoke trail, a vertical launch tube on the roof mount, an HUD icon, the
+`▲ INCOMING` warning for the target from launch to impact and a green `SAFE` while it is under cover, `effects/SkyReticle.ts` (a pool of 2, about the last
+0.5 s of the cruise through the dive), a dust ring, cues `skyhammerLaunch` (heard by the whole field), `skyhammerWhistle`, `skyhammerRefuse`, and a NO TARGET /
+NO SKY flash. Pools and shaders are warmed before `raceReady`.
+
+**WP3, AI.** `ai/coverMap.ts` (covered arc ranges), bots fire it, hard and expert hold it while the target is or will be covered, a targeted bot uses Flares,
+else Smoke, or heads for cover. Details in `docs/AI.md`; `ai:` sky scenarios.
+
+**WP4, online.** Protocol v11, `NetProjectile.a` (the aim point), predicted launch and predicted refusals. Netsim `skyhammerNet` and `skyhammerBots`.
+
+**WP5, tutorial.** Steps `skyhammer` and `skyDefence` in chapter 3: 40 steps in total, `TUTORIAL_VERSION` 3, the playground cycle is 17 items.
+
+**WP6, measure and docs.** `docs/WEAPONS.md` (roster, shares, a v26 section), `CLAUDE.md`, this file.
+
+### Deviations from the plan
+
+- **`upFraction` 0.75, not 0.85.** At 0.85 the landing nearly wrecked a Wasp at 120 km/h (the budget rule of section 4 says to lower `upFraction` first). At 0.75 every
+  class keeps at least 5 HP at 0 / 80 / 120 / 160 km/h. The impulse size and the 45 HP are still the Seeker's.
+- **The horizontal part of the push is opposite the target's travel direction.** With the blast right under the car the plan's "small push" had no direction, so it now opposes the
+  travel direction.
+- **Roll weight 0.2, not 0.5** (`skyhammer: [0, 0.2]`). 8-bot pack races on Pinewood and Frostline (6 seeds) launched 0.5 to 0.7
+  per race, which is under the plan's target of one, so no cooldown was added.
+- **Last-place weights of Seeker, Hornet and Gatling lowered** (1.425 / 1.275 / 1.2 to 1.3 / 1.2 / 1.1) so the offensive / defensive bands hold (leader 53.5% defensive,
+  last 61.9% offensive).
+
+### Measured
+
+- Throw height, car parked, Skyhammer vs Seeker: Striker 3.8 m (Seeker 1.6), Bulwark 2.5, Wasp 5.9, Lance 4.5.
+- Flight time 3.5 to 6 s. Launches per 8-bot race: 0.5 to 0.7.
+- Roll shares over 8 cars (defensive / offensive): leader 53.5 / 46.5, 4th 47.1 / 52.9, 5th 44.9 / 55.1, last 38.1 / 61.9. The Skyhammer's share of one roll: 0% in 1st, 0.2% in 2nd,
+  0.7% in 4th, 1.6% in last place.
+
+### Known gaps
+
+- Online `dmg` events carry only the hit kind, so a Skyhammer's damage numbers look like a Seeker's on clients.
+- The online refusal flash (NO TARGET / NO SKY) is drawn from the own car's authoritative press in `RaceSession.stageEdges` and skipped while predicting (`predictingNow`), so a
+  predicted press on a client does not flash; the charge is kept either way.
+- The tutorial "New items" run replays the v23 steps for a player who already saw them, next to the new Skyhammer steps.
+- No browser check of the `SAFE` state or of the night-map lighting (Skyline Loop) was done.

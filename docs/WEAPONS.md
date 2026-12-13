@@ -34,6 +34,7 @@ Working names; numbers are first drafts for `TUNING.weapons`, tuned by the `weap
 | **Hornet swarm** | 6 micro-missiles in a fan, weak homing (turn rate ~1.4 rad/s), spread over up to 3 locked targets. Fired as one ripple over 0.5 s; if every locked car is wrecked mid-ripple the rest re-lock the next car in the cone (0.26). | 1 (6 rockets) | 10 each, no knock-up, part damage (v22) | Flare breaks all, shields absorb |
 | **Tail-gunner** | Rear-firing homing missile: launches backward, locks the nearest car in a rear cone. The "defend the lead" item. | 1 | 38 + knock-up, roll (v22) | Front shield, dodge |
 | **Gatling cannon** | Roof turret, auto-aims within a 25° forward cone (Look back = rear cone). Hold Primary to shoot: 20 rounds/s, 4 s of ammo, spin-up 0.3 s, heat limit. Hitscan per round with spread. | 80 rounds | 1.4 per hit (v22), part damage by hit side, no knock | Shields, breaking line of sight (trees, rocks, crests) |
+| **Skyhammer** (v26) | The leader-stopper. Climbs straight up, crosses the field high and dives on the best-placed other racer, locked at launch. Never rolled in 1st place. A press with no target or from under a roof does nothing and keeps the charge. | 1 | 45 + a throw straight up (`upFraction` 0.75), splash, landing HP credited to the shooter | Cover (tunnel, bridge or expressway deck), Flares, Smoke. Not steering, not bumper shields |
 
 ### Bumper addons (passive, fill the **front** / **rear** mounts)
 
@@ -251,6 +252,11 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
 
      (v23 numbers: Smoke joined the defensive group, Chain shot and Grapple the offensive one, see "v23: Tether & Shadow"; the
      pre-v23 table was 54.6 / 48.0 / 41.0% defensive.)
+
+     (v26 numbers, the Skyhammer in the offensive group: leader 53.5 / 46.5, 4th 47.1 / 52.9, 5th 44.9 / 55.1, last 38.1 / 61.9%
+     defensive / offensive, so the table above still holds. The Skyhammer's own weight is `[0, 0.2]`: 0% of the leader's rolls, 0.2% in
+     2nd, 0.7% in 4th and 1.6% in last place. To keep the bands the last-place weights of the Seeker, Hornet and Gatling went from
+     1.425 / 1.275 / 1.2 to 1.3 / 1.2 / 1.1.)
 
    - **Oil matters now:** radius 3.5 m (7 m across), `gripMul` 0.1 (superseded: split by axle, `gripMulFront` 0.35 / `gripMulRear` 0.06, see below), plus a per-wheel residual (`OilyTyres` in
      `race/GroundHazards.ts`, pure state: a wheel that was in the slick keeps `1 - (1 - gripMul) * level` of its grip, the level
@@ -539,3 +545,44 @@ the span's sweep is tested against every car's footprint (an oriented rectangle,
 `unit:` tether (spring, breaks, reel, clutch, sag, swing, anchor search), grapple, chainshot, concealment (volumes, lock skip, smoke
 item, veil), v23 wire / replica pools; scenarios `tether:`, `smoke:`, `chainshot:`, `grapple:`; netsim `tetherNet`, `smokeNet`,
 `grappleNet`, `chainNet`.
+
+## v26: Skyhammer (`docs/PLAN-v26-skyhammer.md`)
+
+The 17th item and the first one aimed at a place in the race, not at a car in front of you: a rare roof missile that stops the
+leader. Roof mount, **Primary fire**, 1 charge (`TUNING.weapons.items.skyhammer`, flight numbers in `TUNING.weapons.skyhammer`).
+
+- **Target:** the best-placed other racer still racing (not finished, retired, wrecked or a parked dummy), picked at the press
+  (`weapons/Skyhammer.ts` `pickSkyTarget`). A lead change in flight does not retarget. Fired by the leader, it takes 2nd place.
+- **Flight (`weapons/SkyMissile.ts`, pure `weapons/skyFlight.ts`):** kinematic like the Seeker. Climb 0.7 s straight up 70 m,
+  cruise on a high arc (at least 140 m/s, raised to distance / 4 s; never under 2 s), dive from 60 m straight down at 70 m/s. The dive
+  tracks the target's x/z (up to 60 m/s), so steering does not dodge it. About 3.5 to 6 s from the press to the impact.
+- **Locks:** Flares and Smoke clear the lock like for any homing projectile: it keeps its last aim point and falls there. A target
+  that is wrecked, reset or moves over 15 m in one tick loses the lock too.
+- **Cover (`weapons/cover.ts`, `BlastSpec.los`):** downward rays on `CollisionGroup.WALL | GROUND_QUERY`. The missile's dive is tested
+  against the world, so it bursts on a tunnel mountain or a deck above the car. The blast skips every car without a clear ray from the
+  blast point. A target with `track.inTunnel` over 0.5 is never hit, whatever the colliders say. Covered: the Frostline tunnel, the
+  street under Skyline's expressway, Pinewood under the bridge crossover (a car on the deck is hit). Not covered: tree canopy, lamp
+  posts, a kicker in flight, a building beside the road.
+- **The hit:** the Seeker's 45 HP, impulse, radius, `splashFactor` and `splashHp`, read from the Seeker's numbers. The blast is placed
+  under the car with `upFraction` 0.75 (the plan said 0.85, which nearly wrecked a Wasp at 120 km/h; the Seeker's is 0.48), the mine's
+  roll 4400, no spin. The horizontal part of the push is opposite the target's travel direction. Measured throw heights, parked:
+  Striker 3.8 m (Seeker 1.6), Bulwark 2.5, Wasp 5.9, Lance 4.5. Every class keeps at least 5 HP at 0 / 80 / 120 / 160 km/h. The landing HP
+  (`crashFactor`, `roofHp`) is credited to the shooter under item `skyhammer`. On Frostline's ice it breaks the ice like a Seeker: a
+  leader over the hole is "drowned".
+- **Shields:** `HitSpec.fromAbove`: the direct hit skips the bumper shield sectors, so Rear guard and Ram plate do not stop it.
+  Splash on neighbours is a normal sector hit. The shooter is immune to its own blast.
+- **Refusals:** no target ("noTarget") or the shooter under cover ("covered"): nothing fires and the charge stays. The HUD flashes
+  NO TARGET / NO SKY.
+- **Supply:** roll weight `[0, 0.2]` (the item's `weight()` is also 0 below 2 racers). Measured 0.5 to 0.7 launches per 8-bot race over
+  6 seeds on Pinewood and Frostline, so no cooldown. Counts as offensive (`OFFENSIVE_ITEMS`).
+- **Look and sound (`effects/SkyReticle.ts`, `weapons/MissileVisual.ts`):** a procedural top-attack missile with a heavy smoke trail, a
+  vertical launch tube on the roof mount, an HUD icon, the red `▲ INCOMING` warning for the target from launch to impact (a green `SAFE`
+  while its car is under cover), a ground reticle under the aim point (a pool of 2, about the last 0.5 s of the cruise through the
+  dive), a dust ring on the blast, and the cues `skyhammerLaunch` (heard by the whole field), `skyhammerWhistle`, `skyhammerRefuse`.
+- **Bots (`docs/AI.md`):** they fire it. Hard and expert hold it while the target is or will be covered (`ai/coverMap.ts`, covered arc
+  ranges built at load), up to a cap. A targeted bot answers with Flares, else Smoke, a little late on easy.
+- **Online (protocol v11):** the item id in `ld`, projectile kind `skyhammer` with `NetProjectile.a` (the aim point), owner `o` and
+  target `t`. The press is predicted (flash, cue, a climbing visual until the server's projectile takes over, and the refusals). The
+  throw is a teleport-sized correction for the victim, like a v22 flip.
+- **Checks:** `npm run sim` `unit:` skyhammer suites (flight, cover, roll, presentation, wire, AI cover map), `skyhammer:` scenarios,
+  `ai:` sky scenarios, `tutorial:`; `npm run netsim` `skyhammerNet`, `skyhammerBots`.

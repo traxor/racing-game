@@ -1,6 +1,7 @@
 // Skyhammer scenarios ("skyhammer: ..." in npm run sim, docs/PLAN-v26-skyhammer.md section 8): the leader-stopper in real headless
 // sessions. A second racer is always the leader (parked dummies hold no race position); every shot is a real flight
 // (press -> climb -> cruise -> dive -> blast), so the tests also cover the cover geometry of the maps. Deterministic: fixed ticks.
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
@@ -12,7 +13,9 @@ import { CAR_CLASSES } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { DamageEvent } from "../vehicle/Damage";
 import { SkyMissile } from "../weapons/SkyMissile";
-import { coveredAt } from "../weapons/cover";
+import { carCovered, coveredAt } from "../weapons/cover";
+import { splashHpAt } from "../weapons/blast";
+import { rampExtent } from "../track/rampFlight";
 import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
@@ -102,6 +105,10 @@ export const SKYHAMMER_SCENARIO_NAMES = [
   "skyhammer: Skyline expressway: the street is safe, the deck is hit",
   "skyhammer: Frostline ice lane: the blast breaks the ice",
   "skyhammer: determinism",
+  "skyhammer: Pinewood kicker: a leader in the air is hit",
+  "skyhammer: Frostline: a leader that drives into the tunnel in the cruise is safe",
+  "skyhammer: Frostline: a leader that drives out of the tunnel in the cruise is hit",
+  "skyhammer: splash on a neighbour: a Rear guard takes it from its sector",
 ];
 
 const WEAPON_KIND = "skyhammer";
@@ -193,6 +200,18 @@ function shoot(
     if (ended && t >= tEnd + 0.5 && out.vAfter === 0) out.vAfter = s.forwardSpeed;
   }
   return out;
+}
+
+/** Throttle toward `kmh`/3.6 m/s and a steer that follows the road centre line (so a driven target does not crash into the scenery). */
+function followRoad(rg: Rig, car: number, speed: number, lateral = 0): void {
+  const p = rg.d.snapshot().racers[car]!;
+  const n = rg.track.nearest(new Vector3(p.pos[0], p.pos[1], p.pos[2]));
+  const hErr = Math.atan2(Math.sin(p.heading - n.heading), Math.cos(p.heading - n.heading));
+  const steer = Math.max(-1, Math.min(1, -(n.lateral - lateral) * 0.15 - hErr * 1.5));
+  rg.d.setRacerInput(
+    car,
+    p.forwardSpeed < speed ? { throttle: Math.min(1, (speed - p.forwardSpeed) * 0.8 + 0.2), steer } : { steer },
+  );
 }
 
 /** The Seeker's throw on a parked car straight ahead: the comparison for the height. */
@@ -568,6 +587,294 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
     const a = await once();
     const b = await once();
     r.ok("two identical runs end in the identical state", a === b);
+  });
+
+  await run(SKYHAMMER_SCENARIO_NAMES[15]!, async (r) => {
+    const map = getMap("pinewood-ridge")!;
+    const spec = map.ramps![0]!;
+    const V = TUNING.ramps.designSpeed;
+    const approach = V * 9;
+    const runUp = spec.distance + rampExtent(spec)[0];
+    for (const cls of ["striker", "wasp"] as const) {
+      await withRig(ctx, "pinewood-ridge", [racer("shooter"), racer("leader", cls)], (rg) => {
+        const { d, track, ev, session } = rg;
+        interface Trial {
+          launched: boolean;
+          flightS: number;
+          airAtImpact: boolean;
+          airTicks: number;
+          lost: number;
+          hit: boolean;
+          wrecked: boolean;
+          settled: boolean;
+          airWindow: [number, number];
+          tpUsed: number;
+          state?: string;
+          settleS: number;
+          minUpY: number;
+        }
+        const drive = (): void => {
+          const p = d.snapshot().racers[1]!;
+          const n = track.nearest(new Vector3(p.pos[0], p.pos[1], p.pos[2]));
+          const hErr = Math.atan2(Math.sin(p.heading - n.heading), Math.cos(p.heading - n.heading));
+          const steer = Math.max(-1, Math.min(1, -(n.lateral - spec.lateral) * 0.15 - hErr * 1.5));
+          d.setRacerInput(
+            1,
+            p.forwardSpeed < V ? { throttle: Math.min(1, (V - p.forwardSpeed) * 0.8 + 0.2), steer } : { steer },
+          );
+        };
+        const setup = (): void => {
+          d.reset({ laps: 3 });
+          ev.length = 0;
+          for (let i = 0; i < session.cars.length - session.racers.length; i++)
+            rg.place(session.racers.length + i, 0, 0, 0);
+          rg.place(0, runUp - approach - 60, spec.lateral);
+          rg.place(1, runUp - approach, spec.lateral, V);
+        };
+        // a trial: the leader drives the run-up; the press comes `tp` s after the start (tp < 0: no press, only the air window)
+        const trial = (tp: number): Trial => {
+          setup();
+          const out: Trial = {
+            launched: false,
+            flightS: 0,
+            airAtImpact: false,
+            airTicks: 0,
+            lost: 0,
+            hit: false,
+            wrecked: false,
+            settled: false,
+            airWindow: [NaN, NaN],
+            settleS: NaN,
+            minUpY: 1,
+            tpUsed: tp,
+          };
+          let t = 0;
+          const tick = (): void => {
+            drive();
+            d.advance(DT);
+            t += DT;
+            if (d.snapshot().racers[1]!.wheelsGrounded === 0) {
+              out.airTicks++;
+              if (Number.isNaN(out.airWindow[0])) out.airWindow[0] = t;
+              out.airWindow[1] = t;
+            }
+          };
+          if (tp < 0) {
+            while (t < approach / V + 3) tick();
+            return out;
+          }
+          while (t < tp) tick();
+          let lastAir = false;
+          let sinceEnd = -1;
+          let upsideMin = 1;
+          const shot = shoot(
+            rg,
+            0,
+            1,
+            10,
+            () => {
+              const c = d.snapshot().racers[1]!;
+              if (liveSky(session)) lastAir = c.wheelsGrounded === 0;
+              else {
+                sinceEnd = sinceEnd < 0 ? 0 : sinceEnd + DT;
+                upsideMin = Math.min(upsideMin, c.upY);
+                if (Number.isNaN(out.settleS) && c.upY > 0.7 && c.wheelsGrounded >= 3 && !c.wrecked)
+                  out.settleS = sinceEnd;
+              }
+              drive();
+            },
+            20,
+          );
+          out.minUpY = upsideMin;
+          out.launched = shot.launched;
+          out.flightS = shot.flightS;
+          out.airAtImpact = lastAir;
+          out.lost = ev.filter((e) => e.target === 1).reduce((a, e) => a + e.lost, 0);
+          out.hit = ev.some((e) => e.target === 1 && e.item === "skyhammer" && e.source === 0);
+          out.wrecked = shot.wrecked;
+          const s = d.snapshot().racers[1]!;
+          out.settled = out.settleS <= 6 && s.upY > 0.7 && !s.wrecked && s.forwardSpeed > 5;
+          out.state = JSON.stringify([s.upY, s.wheelsGrounded, s.wrecked, s.forwardSpeed, s.health, s.pos]);
+          return out;
+        };
+        const probe = trial(-1);
+        r.ok(
+          `${cls}: the leader leaves the kicker`,
+          probe.airTicks > 0,
+          probe.airWindow.map((x) => x.toFixed(2)).join(".."),
+        );
+        const mid = (probe.airWindow[0] + probe.airWindow[1]) / 2;
+        // fixed point: press (mid - flight time) s into the run until the impact lands in the air window
+        let best: Trial | null = null;
+        let flight = 4.5;
+        for (let i = 0; i < 6 && !best?.airAtImpact; i++) {
+          const tr = trial(Math.max(0, Math.round((mid - flight) / DT) * DT));
+          if (!best || tr.airAtImpact) best = tr;
+          if (tr.flightS > 0) flight = tr.flightS;
+        }
+        // not converged: scan the press time around the estimate (deterministic, 0.1 s steps)
+        for (let k = 1; k <= 12 && !best?.airAtImpact; k++) {
+          for (const sgn of [1, -1]) {
+            const tr = trial(Math.max(0, Math.round((mid - flight + sgn * k * 0.1) / DT) * DT));
+            if (tr.airAtImpact) best = tr;
+          }
+        }
+        const b = best!;
+        r.ok(`${cls}: launched`, b.launched);
+        r.ok(
+          `${cls}: the dive arrives while the leader is airborne (press at ${b.tpUsed.toFixed(2)} s, flight ${b.flightS.toFixed(2)} s, air ${probe.airWindow[0].toFixed(2)}..${probe.airWindow[1].toFixed(2)} s)`,
+          b.airAtImpact,
+        );
+        r.ok(`${cls}: the missile detonated (not timed out)`, b.flightS > 0 && b.flightS < 8, b.flightS.toFixed(2));
+        r.ok(`${cls}: the hit is credited to the shooter`, b.hit);
+        r.ok(
+          `${cls}: HP lost covers the direct hit (Seeker HP x armor)`,
+          b.lost >= TUNING.damage.missileDamage * 0.9,
+          b.lost.toFixed(1),
+          `>= ${(TUNING.damage.missileDamage * 0.9).toFixed(1)}`,
+        );
+        if (cls === "striker") r.ok("striker: not wrecked from full HP", !b.wrecked);
+        r.ok(
+          `${cls}: upright, on its wheels and racing 5 s after`,
+          b.settled,
+          `settle ${b.settleS.toFixed(2)} s, min upY ${b.minUpY.toFixed(2)} ${b.state}`,
+        );
+        // an impact 0.4 s earlier in the same air time. (A hit on the ramp itself, 0.75 s earlier, leaves the car on its roof sliding
+        // at ~18 m/s for 10+ s: flipRecoverTime needs it nearly still. Not asserted, see the report.)
+        for (const dt of [0.4]) {
+          const e = trial(Math.max(0, Math.round((b.tpUsed - dt) / DT) * DT));
+          r.ok(
+            `${cls}: impact ${dt} s earlier (air ${e.airAtImpact}): settles, HP ${e.lost.toFixed(1)}, min upY ${e.minUpY.toFixed(2)}`,
+            e.hit && e.airAtImpact && e.settleS <= 6,
+            `settle ${e.settleS.toFixed(2)} s ${e.state}`,
+          );
+        }
+        r.equal(`${cls}: no missile left`, session.liveWeapons.length, 0);
+      });
+    }
+  });
+
+  await run(SKYHAMMER_SCENARIO_NAMES[16]!, async (r) => {
+    await withRig(ctx, "frostline-pass", [racer("shooter"), racer("leader")], (rg) => {
+      const { d, track, ev, session } = rg;
+      const tun = track.tunnels[0]!;
+      rg.place(0, tun.from - 250);
+      rg.place(1, tun.from - 70, 0, 30);
+      d.advance(0.4);
+      const lead = session.cars[1]!;
+      r.ok("at launch the leader is in the open", !carCovered(session, lead));
+      const y0 = d.snapshot().racers[1]!.pos[1];
+      let coveredAtImpact = false;
+      let hOver = 0;
+      const shot = shoot(rg, 0, 1, 2, () => {
+        followRoad(rg, 1, 30);
+        if (liveSky(session)) {
+          coveredAtImpact = carCovered(session, lead);
+          hOver = Math.max(hOver, Math.abs(d.snapshot().racers[1]!.pos[1] - y0));
+        }
+      });
+      r.ok("launched", shot.launched);
+      r.ok("the cover state is true for the leader at impact", coveredAtImpact);
+      const lost = ev.filter((e) => e.target === 1).reduce((a, e) => a + e.lost, 0);
+      r.equal("the leader lost no HP", lost, 0, JSON.stringify(ev.filter((e) => e.target === 1)));
+      r.range("no meaningful speed change (m/s)", Math.abs(shot.vAfter - shot.vBefore), 0, 2.5);
+      r.ok("no height change (not thrown)", shot.peakUp < 0.6, shot.peakUp.toFixed(2));
+      r.range("the missile ended in a plausible time (s)", shot.flightS, 2, 9);
+      r.equal("no projectile left", session.liveWeapons.length, 0);
+    });
+  });
+
+  await run(SKYHAMMER_SCENARIO_NAMES[17]!, async (r) => {
+    await withRig(ctx, "frostline-pass", [racer("shooter"), racer("leader")], (rg) => {
+      const { d, track, ev, session } = rg;
+      const tun = track.tunnels[0]!;
+      rg.place(0, tun.from - 250);
+      rg.place(1, tun.to - 50, 0, 30);
+      d.advance(0.4);
+      const lead = session.cars[1]!;
+      r.ok("the shooter is in the open", !carCovered(session, session.cars[0]!));
+      r.ok("at launch the leader is in the tunnel", carCovered(session, lead));
+      let coveredAtImpact = true;
+      const shot = shoot(rg, 0, 1, 3, () => {
+        followRoad(rg, 1, 30);
+        if (liveSky(session)) coveredAtImpact = carCovered(session, lead);
+      });
+      r.ok("launched", shot.launched);
+      r.ok("the leader is in the open at impact", !coveredAtImpact);
+      const lost = ev.filter((e) => e.target === 1).reduce((a, e) => a + e.lost, 0);
+      r.ok("it was hit for the Seeker's HP", lost >= TUNING.damage.missileDamage * 0.9, lost.toFixed(1));
+      r.ok(
+        "credited to the shooter",
+        ev.some((e) => e.target === 1 && e.source === 0 && e.item === "skyhammer"),
+      );
+      r.ok("not wrecked", !shot.wrecked);
+      r.equal("no projectile left", session.liveWeapons.length, 0);
+    });
+  });
+
+  await run(SKYHAMMER_SCENARIO_NAMES[18]!, async (r) => {
+    // Real behaviour (weapons/blast.ts): the DIRECT hit is `fromAbove` (no sector shield intercepts it) but the SPLASH on a
+    // neighbour is an ordinary rocket hit through Car.applyHit: a Rear guard takes it when the blast comes from its sector.
+    const M = TUNING.missile;
+    const once = (guard: boolean, back: boolean) =>
+      withRig(ctx, "test-oval", [racer("shooter"), racer("leader"), racer("neighbour")], (rg) => {
+        const { d, ev, session } = rg;
+        rg.place(0, 30);
+        rg.place(1, 110);
+        // 5 m behind the leader and 3 m to the side; `back`: facing backwards, so the blast comes from behind it (the guard's sector)
+        rg.place(2, 105, 3, 0, back);
+        d.advance(0.3);
+        if (guard) d.giveItemTo(2, "rearguard");
+        const rearHp0 = d.snapshot().racers[2]!.loadout.rear?.hp ?? 0;
+        const nb = session.cars[2]!;
+        const lead = session.cars[1]!;
+        let dist = 0;
+        shoot(rg, 0, 1, 1, () => {
+          if (liveSky(session)) dist = Vector3.Distance(nb.position, lead.position);
+        });
+        const mine = ev.filter((e) => e.target === 2);
+        return {
+          lost: mine.reduce((a, e) => a + e.lost, 0),
+          absorbed: mine.reduce((a, e) => a + e.absorbed, 0),
+          rearHp0,
+          rearHp1: d.snapshot().racers[2]!.loadout.rear?.hp ?? 0,
+          dist,
+          armor: d.snapshot().racers[2]!.maxHealth / MAXHP,
+          credited: mine.length > 0 && mine.every((e) => e.source === 0 && e.item === "skyhammer"),
+        };
+      });
+    const open = await once(false, true);
+    const behind = await once(true, true);
+    const side = await once(true, false);
+    const expect = splashHpAt(TUNING.damage.missileDamage, M.splashHp, open.dist, M.explosionRadius) * open.armor;
+    r.range("the neighbour is inside the blast radius (m)", open.dist, 0.5, M.explosionRadius - 1);
+    r.range(
+      "no guard: splash = missileDamage x splashHp x (1 - d / radius) x armor (HP)",
+      open.lost,
+      expect * 0.9,
+      expect * 1.1,
+    );
+    r.ok("... credited to the shooter / Skyhammer", open.credited);
+    r.ok("... less than the direct hit", open.lost < TUNING.damage.missileDamage);
+    r.ok("a Rear guard is mounted", behind.rearHp0 > 0, String(behind.rearHp0));
+    r.range(
+      "blast from behind a guarded neighbour: the guard takes the whole splash (HP absorbed)",
+      behind.absorbed,
+      open.lost - 0.01,
+      open.lost + 0.01,
+    );
+    r.equal("... the neighbour loses no HP", behind.lost, 0);
+    r.range(
+      "... and the guard's HP falls by what it absorbed",
+      behind.rearHp0 - behind.rearHp1,
+      behind.absorbed - 0.01,
+      behind.absorbed + 0.01,
+    );
+    r.ok(
+      "blast from the side of a guarded neighbour: outside the rear sector, nothing absorbed",
+      side.absorbed === 0 && side.lost > 0,
+      `${side.absorbed.toFixed(2)} / ${side.lost.toFixed(2)}`,
+    );
   });
 
   return results;
