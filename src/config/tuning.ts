@@ -1174,10 +1174,9 @@ export const TUNING = {
       slowMs: 6, // m/s: below this speed ...
       slowHorizonS: 5, // s: ... the lane-change time to a car ahead may be this long (a standing bot has not got there yet)
       horizonSteps: 10, // samples over the horizon
-      rate: 1.5, // m/s: lateral rate of the offset target (overtaking, defending)
+      // (the lane-change rate, overtake thresholds, keepSep, corner gap scale and defendBehindM are in `push` below)
       avoidRate: 4, // m/s: lateral rate when avoiding a crash
       returnS: 1, // s: return to the racing line takes about this long
-      keepSep: 0.35, // m: the path may come this close (box to box) to another car before it counts as a conflict
       laneMargin: 0.5, // m: a car ahead within this much beyond the half widths of the bot's lane is "in my lane" (a dummy the line dodges is not)
       capLaneMargin: 0.15, // m: the same for the follow / stopping speed limit (parked dummies at the line stay outside)
       roadMargin: 1.2, // m: the offset keeps the car centre this far inside the road edge
@@ -1186,10 +1185,6 @@ export const TUNING = {
       maxSideSpeed: 2, // m/s: cap on the lateral speed used to predict other cars
       commitS: 1.5, // s: a started overtake holds its side at least this long
       passClearM: 3, // m: the overtake is over once the car is this far behind the passed car's tail
-      startBaseM: 25, // m: an overtake starts at this gap plus startSpeedS x speed
-      startSpeedS: 0.8,
-      fasterMarginMs: 1, // m/s: the bot is "faster" when its profile speed beats the car ahead by this much (or it closes)
-      closingMs: 1, // m/s: closing speed that also counts as faster
       minAggression: 0.15, // overtaking needs at least this aggression
       overtakeSep: [1.4, 0.5], // m: clearance an overtake needs, at aggression 0 and 1
       sideClearM: [1.6, 1], // m: lateral gap kept to the passed car's side, at aggression 0 and 1
@@ -1197,7 +1192,6 @@ export const TUNING = {
       finalGapMin: 0.5, // m: an overtake needs this much lateral room to the passed car once beside it
       insideCornerM: 150, // m: an overtake takes the inside of a corner starting within this distance
       timeGapS: [0.8, 0.4], // s: following time gap at aggression 0 and 1
-      cornerGapScale: 1.6, // the following gap is this much wider before and in corners
       cornerGapRangeM: 250, // m: "before a corner" for that
       minGapM: 5, // m: never follow closer than this (bumper to bumper)
       pullOutMs: 6, // m/s: below this speed a stopped car close ahead is checked for "too close to steer round"
@@ -1215,10 +1209,40 @@ export const TUNING = {
       avoidKeepBonus: 0.3, // m of separation: preference for the side the bot is already moving to
       emergencyDropMs: 8, // m/s: the speed limit when no path is clear
       defendMinAggression: 0.7, // only hard and expert defend
-      defendBehindM: 25, // m: a faster car this close behind starts a defence
       defendCornerM: [40, 220], // m: the corner must start within this range ahead
       defendOffsetM: 2.5, // m: how far toward the inside the defence moves (from the line)
       defendReleaseM: 40, // m before the corner at which the defence is dropped
+      // --- racecraft (v25 WP3, docs/AI.md "Racecraft"): the numbers below are [at skill.push 0, at skill.push 1] and are
+      // interpolated by the skill's `push` (easy and medium 0 = the numbers above, hard 0.5, expert 1)
+      push: {
+        fasterMarginMs: [1, 0.3], // m/s: pace advantage that starts an overtake (replaces fasterMarginMs)
+        closingMs: [1, 0.4], // m/s: closing speed that does (replaces closingMs)
+        startBaseM: [25, 36], // m: an overtake starts at this gap plus startSpeedS x speed (replaces startBaseM)
+        startSpeedS: [0.8, 1], // (replaces startSpeedS)
+        rate: [1.5, 1.8], // m/s: lateral rate of a lane change (replaces rate)
+        keepSep: [0.35, 0.1], // m: the path may come this close to another car before it is a conflict (door to door)
+        timeGapMul: [1, 0.72], // x the following time gap
+        cornerGapScale: [1.6, 1.3], // the wider gap before and in corners (replaces cornerGapScale)
+        touchTolM: [0, 0.3], // m: a predicted overlap this small is no emergency (no brake for a touch)
+        defendBehindM: [25, 38], // m: a faster car this close behind starts a defence (replaces defendBehindM)
+        swingComp: [0, 1], // share of the racing line's sideways swing that a lane change makes up for (1: the rate is over the road, not over the line)
+        lateBrakeM: [0, 3], // m: how much later than its profile a bot on the inside of a corner brakes while passing
+      },
+      followPatienceS: 3, // s behind the same car in "follow" before a bot with push >= minPush tries a pass without a pace advantage (this / push)
+      followMinPush: 0.4,
+      lateBrakeRangeM: 160, // m: the late-braking pass looks for a corner this close ahead
+      lateAheadM: 3.5, // m: ... with the passed car's tail no further than this ahead of the bot's nose (alongside or overlapping)
+      lateHoldS: 6, // s: the late shift is dropped at the latest after this long
+      // ram: a bot with a live Ram plate that closes on a clearly slower car in its lane on a straight does not lift for it
+      ram: {
+        minPush: 0.4,
+        gapM: 32, // m: bumper gap within which the follow limit is not applied
+        minLeadMs: 8, // m/s: the car ahead is moving (a parked or crawling car is passed, never rammed)
+        closeMs: 3, // m/s: and at least this much slower than the bot
+        aimM: 1.3, // m: lateral offset of the target from the bot's path at most
+        straightM: 150, // m: no corner this close ahead (and not in one)
+        minHpFrac: 0.4, // the bot has at least this share of its HP
+      },
     },
     // Combat and items (src/ai/Combat.ts): when to fire the missile, which boxes and pads are worth a detour, dodging.
     combat: {
@@ -1260,7 +1284,9 @@ export const TUNING = {
       rearSeekerRangeM: 45, // m: a Seeker is fired backward (Look back held) at a rear lock this close, with no lock ahead
       hornetMinTargets: 2, // cars locked at once that make the swarm worth firing (one car: after itemPatienceS)
       flareRangeM: [20, 60], // m: a homing projectile aimed at the bot this close is answered with flares, at aggression 0 and 1 (easy is late, expert early)
-      boostClearM: 120, // m: the Boost burns while the bot's speed profile shows no braking zone this far ahead
+      boostClearM: [120, 60], // m: the Boost burns while the bot's speed profile shows no braking zone this far ahead, at skill.push 0 and 1 (a corner exit onto a short straight burns too)
+      boostPassClearM: 35, // m: ... while it is passing a car (Tactics overtake) with push >= boostPassMinPush: only this much clear road is needed
+      boostPassMinPush: 0.4,
       boostCapFrac: 0.97, // the Boost is let go at this share of the class's boost speed cap
       boostBrakeHoldS: 0.3, // s the Boost stays off after the profile speed started to fall (inside a brake zone)
       boostRushS: 3, // s after a respawn / recovery the Boost burns whatever the road ahead
@@ -1393,6 +1419,9 @@ export const TUNING = {
       noProgressM: 2.5, // or: moved less than this over noProgressSeconds while throttling (pushing on an obstacle)
       noProgressSeconds: 2,
       noProgressMaxKmh: 15, // ... and never faster than this in that time
+      crawlM: 5, // or: held within this distance of one spot for crawlSeconds without once exceeding crawlMaxKmh, whatever the throttle (a wedge that micro-creeps)
+      crawlSeconds: 3,
+      crawlMaxKmh: 20,
       reverseSeconds: 1.3, // reverse this long with the opposite steer, then forward again
       reverseMaxKmh: 14, // the brake pedal is released above this reverse speed
       cooldownSeconds: 1, // no stuck detection this long after an attempt
@@ -1451,6 +1480,7 @@ export const TUNING = {
         brakeBiasM: -1.5,
         highSpeedFear: 1,
         driftUse: 0,
+        push: 0,
       },
       medium: {
         assist: { topSpeed: 1, engine: 1, grip: 1 },
@@ -1471,6 +1501,7 @@ export const TUNING = {
         brakeBiasM: -0.8,
         highSpeedFear: 0.8,
         driftUse: 0,
+        push: 0,
       },
       hard: {
         assist: { topSpeed: 1, engine: 1, grip: 1 },
@@ -1491,6 +1522,7 @@ export const TUNING = {
         brakeBiasM: -0.3,
         highSpeedFear: 0.65,
         driftUse: 1,
+        push: 0.5,
       },
       expert: {
         // Expert only: a deliberate performance bonus over the plain class (CarAssist; docs/AI.md "Expert assist"). Not jittered.
@@ -1512,6 +1544,7 @@ export const TUNING = {
         brakeBiasM: 0,
         highSpeedFear: 0,
         driftUse: 2,
+        push: 1,
       },
     },
   },

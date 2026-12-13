@@ -45,6 +45,8 @@ export interface BotSkill {
   highSpeedFear: number;
   /** Powerslide tier: 0 = never presses drift; 1 (hard) / 2 (expert) = slides in the zones the baked table (ai/driftTable) lists for that tier. Not jittered. */
   driftUse: number;
+  /** Racecraft 0..1 (v25 WP3): interpolates TUNING.ai.tactics.push (overtake threshold, lane-change rate, follow gap, late braking, ...). Easy and medium 0. Not jittered. */
+  push: number;
 }
 
 /** What the sandbox shows about a bot's brain (placeholder until the controller lands). */

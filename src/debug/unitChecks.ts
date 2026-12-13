@@ -42,6 +42,7 @@ import type { ScenarioDef } from "../sandbox/scenario";
 import type { ScenarioResult } from "./scenarios";
 import { aiSuite } from "./unitChecksAi";
 import { assistSuites } from "./unitChecksAssist";
+import { racecraftSuites } from "./unitChecksRacecraft";
 import { aiLineSuites } from "./unitChecksAiLine";
 import { aiRecoverySuites } from "./unitChecksAiRecovery";
 import { botFieldSuite, lockSuite } from "./unitChecksBots";
@@ -1035,6 +1036,7 @@ export function unitSuites(): UnitSuite[] {
     handlingSuite(),
     aiSuite(),
     ...assistSuites(),
+    ...racecraftSuites(),
     botFieldSuite(),
     lockSuite(),
     loadSuite(),

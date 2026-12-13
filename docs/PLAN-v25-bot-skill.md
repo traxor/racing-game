@@ -104,6 +104,11 @@ All scaled by `aggression`, so easy barely changes.
 - **Boost:** burned on corner exits as soon as the profile shows no braking within the burn time, not only on long
   straights.
 
+**Done (see docs/AI.md "Racecraft").** Measured with 8-bot packs, 6 menu maps x seeds 4242, 3, 4 (mean per race; before -> after):
+expert no items overtakes 6.9 -> 9.1, contacts per bot-lap 0.011 -> 0.045, winner 189.4 -> 189.0 s; expert items 11.0 -> 12.7 overtakes,
+winner 195.8 -> 191.6 s; hard items 12.7 -> 13.6, no items 8.4 -> 8.7; mixed items 13.2 -> 14.7, no items 10.2 -> 13.8. Contacts stay far under
+the limit (1 per bot-lap); touches rise. Not done: Bulwark nudge; the "defends once" logic already existed.
+
 Checks: pack-race suites keep the jam limit (8 s) and wreck limits; the contact limit is re-measured and raised only
 for expert fields, with the new number recorded; overtakes per race must go up for hard / expert; new
 `ai: late-braking pass` (expert passes a medium bot into a hairpin within 2 laps, no contact above 5 HP).

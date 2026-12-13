@@ -101,7 +101,7 @@ pickup rule: a box is still wanted with a full loadout (it swaps one item, `TUNI
 detour it is worth is scaled by `fullLoadoutBoxValue` (default 0: a bot with a full loadout takes no detour, though it swaps when its line crosses a box; 0.1 to 0.35 made some pack-race jam or contact check fail, a different map and seed each time) up to 1 as the empty share of the three mounts grows (`emptySlotShare`;
 a worn shield or a top-up counts as half empty). Ramps for an air box stay conditional on a mount that can be filled
 (`canFillAny`: an empty mount, a top-up or a worn shield). Bots ram by
-accident only (the plate absorbs and moves crash damage by itself); there is no ram tactic.
+accident only (the plate absorbs and moves crash damage by itself), except the plate push of hard and expert bots (see "Racecraft" below).
 
 Easy bots are late by construction (small range, 380 ms reaction): they usually press after the missile has passed the point
 where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg`, `tailRangeM`, `rearSeekerRangeM`,
@@ -172,8 +172,8 @@ back out one by one (`unstuck`) in 6-9 s, close to the pack race's 8 s jam limit
 sequence (weapons v7: the Skyline and Canal repair kit spots were nudged so the checked seeds stay under the limit).
 
 Boost (rear item, hold Secondary): `Combat.boostItem` burns while the bot's own speed profile shows no big drop (the pad rule,
-`padBrakeDropMs` over `padBrakeLookM`) within `TUNING.ai.combat.boostClearM` (120 m) ahead and the car is below `boostCapFrac`
-(0.97) of its boost cap; it lets go before a braking zone (the fuel is kept). For `boostRushS` (3 s) after a respawn or recovery
+`padBrakeDropMs` over `padBrakeLookM`) within `TUNING.ai.combat.boostClearM` ahead (120 m at skill push 0, 60 m at push 1: an expert burns on a corner exit onto a short straight; v25 WP3) and the car is below `boostCapFrac`
+(0.97) of its boost cap; it lets go before a braking zone (the fuel is kept). A bot with push >= 0.4 that is passing a car (Tactics overtake) burns on `boostPassClearM` (35 m) of clear road (`Combat.passing`, counts `boostPass`). For `boostRushS` (3 s) after a respawn or recovery
 (`forget()`) it burns whatever the road ahead. No RNG. Check: `ai: bots burn the Boost on the straights`.
 
 Checks: `ai: bots drop the rear deployables` (8 hard bots refilled with each: drops > 0), `bots steer round a known slick`
@@ -353,6 +353,37 @@ Measured (`node scripts/run-ts.mjs scripts/probes/aiLaunch.ts`, 8 bots of one di
 oval and Pinewood; `ai: launch`): every bot has throttle 1 on the first tick (0.017 s), a clear slot is at most 0.033 s
 behind a scripted full-throttle car, and over all bots the mean time to 30 km/h is 0.90-0.98 s (scripted mean 0.80 s)
 and the worst 1.22-1.50 s (slowest scripted class 0.92 s). Before WP-L the numbers were mean 1.5-2.0 s, worst up to 4.5 s.
+
+## Racecraft (v25 WP3: `push`, `Tactics`, `Combat`, `Recovery`)
+
+One skill number, `BotSkill.push` (`TUNING.ai.difficulty` rows: easy 0, medium 0, hard 0.5, expert 1; not jittered), scales every
+racecraft number: `TUNING.ai.tactics.push.<key> = [value at push 0, value at push 1]`, linearly interpolated (`Tactics.cacheSkill`).
+Push 0 is exactly the pre-WP3 number, so easy and medium are bit-identical (a pack of easy and medium bots gave identical finish
+times before and after). No new RNG draws.
+
+- **Overtaking:** a pass starts on a smaller pace advantage (`fasterMarginMs` 1 -> 0.3, `closingMs` 1 -> 0.4) and from further back
+  (`startBaseM` 25 -> 36 m); the lane change is faster (`rate` 1.5 -> 1.8 m/s); the follow gap is 0.72 x the time gap and the corner
+  widening 1.6 -> 1.3 (less lifting); the path check allows 0.1 m instead of 0.35 m between cars (`keepSep`) and a predicted overlap of
+  0.3 m is no emergency (`touchTolM`: no brake for a touch). A bot that has trailed the same car for `followPatienceS / push` s (push >=
+  0.4) tries the pass without a pace advantage. `swingComp`: the lane-change rate is applied over the road, not over the racing
+  line (a line that swings sideways at 3-4 m/s in a sweeper carried a bot along with it, so it never got clear).
+- **Late-braking pass:** a bot passing on the inside of a corner within `lateBrakeRangeM` (160 m), nose level with the passed car (or
+  within `lateAheadM` of its tail), adds `lateBrakeM` (0 -> 3 m) to `shiftM` until the corner is entered (`Tactics.lateBrakePass`,
+  latched, `counts.lateBrakes`). The profile's corner speed is never raised, only the braking point moves; the profile's backward pass
+  assumes full braking, so more than a few metres is a crash (measured), hence 3 m.
+- **Defending:** unchanged logic (one move per approach for aggression >= 0.7); the reach `defendBehindM` is 25 -> 38 m and the move
+  faster (`rate`). No weaving was added.
+- **Ram:** a bot with a live Ram plate, push >= `ram.minPush`, health >= 40%, closing by >= 3 m/s on a moving (>= 8 m/s) real car
+  straight ahead in its lane on a straight (no corner within 150 m) does not lift for it (follow limit and emergency brake off,
+  `Tactics.ramPush`, `counts.rams`). Never at a parked car, wreck or hazard. A Bulwark nudge / "close the door" was not built.
+- **Boost:** see Combat (Boost above).
+- **Wedge (Recovery):** a crawl watchdog treats a bot that wants to move and stays within `recovery.crawlM` (5 m) at <= `crawlMaxKmh`
+  (20) for `crawlSeconds` (3 s) as stuck, however the queue behind shoves it (micro-creeps reset the idle and stuck counters). It
+  cleared the no-items pack knot on Pinewood (a Wasp wedged beside a parked dummy cycling through unstuck); `PILE_MAX_CONTROL` is back
+  at 2. A side flip after backing out was tried and dropped (it broke "idle car on the grid").
+- **Checks:** `ai: racecraft ...` (an expert passes a 160 km/h autopilot lead on 5 of 6 maps and earlier than a medium; passes cost
+  the passer <= 5 HP), `unit: ai racecraft knobs (push)`, `unit: ai recovery state machine` (crawl). Probes: `scripts/probes/aiPass.ts`,
+  `aiPackStats.ts`, `aiKnot.ts`.
 
 ## Checks
 

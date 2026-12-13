@@ -313,12 +313,23 @@ function machineChecks(r: UnitRecorder): void {
   r.eq("idle: a bump that moves nothing does not restart the count", run(m, idle, 0.8), "unstuck");
   m = new RecoveryMachine();
   run(m, idle, C.idleSeconds - 0.6);
-  run(m, { ...idle, speedKmh: 16, x: idle.x + C.idleBumpM + 2 }, 0.2); // the car really moved
+  run(m, { ...idle, speedKmh: 16, x: idle.x + C.crawlM + 2 }, 0.2); // the car really moved (past the crawl watchdog's radius too)
   r.eq(
-    "idle: a car that moved past idleBumpM starts over",
-    run(m, { ...idle, x: idle.x + C.idleBumpM + 2 }, 0.8),
+    "idle: a car that moved past idleBumpM and crawlM starts over",
+    run(m, { ...idle, x: idle.x + C.crawlM + 2 }, 0.8),
     "racing",
   );
+
+  // crawl watchdog (v25 WP3): micro-creeping above stuckKmh (shoved by the queue behind) in one spot is a wedge all the same
+  const creep = { ...base(), speedKmh: C.stuckKmh + 2, throttleCmd: 1, intentMs: C.idleIntentMs + 10 };
+  const backs = (sense: typeof creep, secs: number): number => {
+    const mm = new RecoveryMachine();
+    run(mm, sense, secs);
+    return mm.entries.unstuck;
+  };
+  r.eq("crawl: creeping in place for crawlSeconds: backs out", backs(creep, C.crawlSeconds + 0.4), 1);
+  r.eq("crawl: not yet after one second", backs(creep, 1), 0);
+  r.eq("crawl: above crawlMaxKmh it is driving", backs({ ...creep, speedKmh: C.crawlMaxKmh + 10 }, C.crawlSeconds + 2), 0);
 
   // priorities: wrecked beats everything, flipped beats stuck
   m = new RecoveryMachine();

@@ -204,6 +204,7 @@ export class Combat {
     rampTakes: 0,
     rampSkips: 0,
     rampAborts: 0,
+    boostPass: 0, // ticks the Boost burned only because the bot was passing a car
     byItem: {} as Record<string, number>,
   };
   /** Base seed of the bot (BotDriver): the seeded ramp decisions hash it, so they never draw from the bot's RNG. */
@@ -290,6 +291,9 @@ export class Combat {
   smokeCap = Infinity;
   private boostRush = 0; // ticks left of the burn-regardless window after a respawn / recovery
   private boostClear: Uint8Array | null = null; // per waypoint: 1 = no braking zone within boostClearM ahead
+  private boostPassClear: Uint8Array | null = null; // ... within boostPassClearM (a bot that is passing a car burns on less road)
+  /** The traffic tactics have an overtake going (set by the BotDriver from the last tick): a pass is a reason to burn the Boost. */
+  passing = false;
   private boostClearFor: TrackLayout | null = null;
   private boostKey = -1;
   private delay: number;
@@ -328,7 +332,7 @@ export class Combat {
       this.counts.gunTicks =
       this.counts.deployed =
         0;
-    this.counts.rampTakes = this.counts.rampSkips = this.counts.rampAborts = 0;
+    this.counts.rampTakes = this.counts.rampSkips = this.counts.rampAborts = this.counts.boostPass = 0;
     this.rampApproaches = 0;
     this.counts.byItem = {};
     this.lastTarget = -1;
@@ -795,10 +799,14 @@ export class Combat {
     this.pickBest = frac * (sp.lat - lineHere);
   }
 
-  /** Per waypoint: 1 = the bot's own speed profile has no big drop (braking zone) within boostClearM ahead. Cached per track and skill. */
-  private boostClearMap(track: TrackLayout, aLatBase: number): Uint8Array {
+  /**
+   * Per waypoint: 1 = the bot's own speed profile has no big drop (braking zone) within `boostClearM` ahead (lerped by the skill's
+   * push: a corner exit onto a short straight is enough for an expert), or within `boostPassClearM` for `pass`. Cached per track and skill.
+   */
+  private boostClearMap(track: TrackLayout, aLatBase: number, pass = false): Uint8Array {
     const key = profileKey(aLatBase, this.skill.highSpeedFear);
-    if (this.boostClear && this.boostClearFor === track && this.boostKey === key) return this.boostClear;
+    if (this.boostClear && this.boostClearFor === track && this.boostKey === key)
+      return pass ? this.boostPassClear! : this.boostClear;
     const C = TUNING.ai.combat;
     const line = racingLine(track);
     const prof = speedProfile(line, this.spec, aLatBase, this.skill.highSpeedFear);
@@ -808,22 +816,26 @@ export class Combat {
     // brake[i] = 1 where a big drop of the profile begins; clear[i] = no such point within the search window ahead
     const brake = new Uint8Array(n);
     for (let i = 0; i < n; i++) brake[i] = prof[i]! - prof[(i + look) % n]! > C.padBrakeDropMs ? 1 : 0;
-    const clear = new Uint8Array(n);
-    const ahead = Math.min(n, Math.round(C.boostClearM / h));
-    for (let i = 0; i < n; i++) {
-      let ok = 1;
-      for (let k = 0; k < ahead; k++) {
-        if (brake[(i + k) % n]) {
-          ok = 0;
-          break;
+    const mapFor = (clearM: number): Uint8Array => {
+      const clear = new Uint8Array(n);
+      const ahead = Math.min(n, Math.round(clearM / h));
+      for (let i = 0; i < n; i++) {
+        let ok = 1;
+        for (let k = 0; k < ahead; k++) {
+          if (brake[(i + k) % n]) {
+            ok = 0;
+            break;
+          }
         }
+        clear[i] = ok;
       }
-      clear[i] = ok;
-    }
-    this.boostClear = clear;
+      return clear;
+    };
+    this.boostClear = mapFor(lerp2(C.boostClearM, this.skill.push));
+    this.boostPassClear = this.skill.push >= C.boostPassMinPush ? mapFor(C.boostPassClearM) : this.boostClear;
     this.boostClearFor = track;
     this.boostKey = key;
-    return clear;
+    return pass ? this.boostPassClear : this.boostClear;
   }
 
   /**
@@ -839,7 +851,12 @@ export class Combat {
     }
     if (this.boostRush > 0) this.boostRush--;
     const cap = (this.spec.boostMaxSpeedKmh / 3.6) * TUNING.ai.combat.boostCapFrac;
-    const clear = this.boostClearMap(track, aLatBase)[mem.lineIndex] === 1;
+    let clear = this.boostClearMap(track, aLatBase)[mem.lineIndex] === 1;
+    // passing a car: a short clear stretch is enough (the burn makes the pass, and it is let go before a braking zone as ever)
+    if (!clear && this.passing && this.boostClearMap(track, aLatBase, true)[mem.lineIndex] === 1) {
+      clear = true;
+      this.counts.boostPass++;
+    }
     // Half way down a brake zone the profile's remaining drop is under the threshold and the road reads "clear": the bot lit the
     // Boost in the middle of a brake zone and went off at the corner. While the profile speed is falling, no burn.
     if (mem.vStar < this.lastVStar - 0.02 && mem.vStar < car.forwardSpeed)

@@ -166,6 +166,7 @@ export class BotDriver {
       this.tactics.rampTake = this.combatMind.rampTake;
       this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
+      this.combatMind.passing = this.tactics.overtaking;
       // lining up for a ramp on a clear road: follow the road at the ramp's centre line (Combat moves that lateral)
       mods.centreActive = this.combatMind.rampTake >= 0 && this.tactics.lineMode;
       mods.centreLat = this.combatMind.rampLateral;
