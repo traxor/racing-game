@@ -660,7 +660,7 @@ export const TUNING = {
       // Grapple (offensive, v23): a catch-up tool, more often for the back of the pack (it tows a car forward toward a rival)
       grapple: [0.4, 0.65],
       // Skyhammer (offensive, v26): never rolled in 1st place, rare at the back (the item's weight() is also 0 below 2 racers)
-      skyhammer: [0, 0.5],
+      skyhammer: [0, 0.2],
     },
     // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
     // burns fuel; `holdTail` is the boost seconds left after the release (so a tap does not stutter).
