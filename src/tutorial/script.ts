@@ -7,8 +7,9 @@ import type { ItemId } from "../types";
 /**
  * The tutorial's content version: raised when steps are added. `UserSettings.tutorialSeenVersion` below it (for a player who
  * has done the tutorial) shows the one-time main-menu "New items" card. v2: Chain shot, the front chapter (Grapple), Smoke.
+ * v3 (plan v26): the Skyhammer and its defender card.
  */
-export const TUTORIAL_VERSION = 2;
+export const TUTORIAL_VERSION = 3;
 /** The short "New items" run (RaceSetup.tutorialRun, the main-menu card): only the steps flagged `newItems`. */
 export type TutorialRun = "newItems";
 
@@ -193,7 +194,7 @@ export interface TutorialStep {
   /** Stable id: tutorialText keys its words on it. */
   id: string;
   chapter: TutorialChapter;
-  /** Part of the short "New items" run: the v23 items (Chain shot, the front chapter, Smoke) and the Rookie they need. */
+  /** Part of the short "New items" run: the v23 items (Chain shot, the front chapter, Smoke), the v26 Skyhammer steps and the Rookie they need. */
   newItems?: true;
   /** freeze: stop the world, show the card until the gate; objective: a strip at the top; hint: a toast. */
   kind: "freeze" | "objective" | "hint";
@@ -397,6 +398,28 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       by: "pairOut",
       retry: { zone: "pairAim", back: 60, speedKmh: 60, max: 3 },
     },
+  },
+
+  {
+    // v26: no aim needed: the missile climbs straight up and picks the best-placed other racer, the Rookie (the only one),
+    // wherever it is: it is left where it stands (holding on the grid, far away), which is the lesson. A press may fire from the card
+    id: "skyhammer",
+    chapter: 3,
+    newItems: true,
+    kind: "freeze",
+    at: "pairOut",
+    gate: press("primary"),
+    give: "skyhammer",
+    objective: { spec: { type: "rookieHit", item: "skyhammer" }, timeoutS: 12, maxAttempts: DEFAULT_ROOKIE_ATTEMPTS },
+  },
+  // the defender's side, info only
+  {
+    id: "skyDefence",
+    chapter: 3,
+    newItems: true,
+    kind: "freeze",
+    at: "pairOut",
+    gate: CONFIRM,
   },
 
   // ------------------------------------------------------------------ chapter 4: front items
