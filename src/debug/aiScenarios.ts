@@ -33,6 +33,7 @@ import type { JamConfig } from "./jamTracker";
 import { runRecovery } from "./aiRecoveryScenarios";
 import type { RecoveryKind } from "./aiRecoveryScenarios";
 import type { Check, ScenarioResult } from "./scenarios";
+import { workMs } from "./hostLoad";
 
 const DT = TUNING.sim.fixedDt;
 
@@ -790,21 +791,22 @@ async function packHash(ctx: Ctx, map: MapId, seconds: number): Promise<string> 
   }
 }
 
-/** Bot cost (ms) per bot and tick over `seconds` of a pack race: mean and p99 of the per-tick figure (wall clock read here, never in src/ai). */
+/** Bot cost (ms) per bot and tick over `seconds` of a pack race: mean and p99 of the per-tick figure (CPU time read here, never in src/ai). */
 async function packPerf(
   ctx: Ctx,
   map: MapId,
   seconds: number,
   load: "none" | "gatling" | "all" = "none",
 ): Promise<{ meanMs: number; p99Ms: number; maxMs: number; bots: number; ticks: number; tickMs: number }> {
-  const session = await packSession(ctx, map, () => performance.now());
+  // CPU time of this thread, not wall time: a busy host delays the process but not what the bots cost (debug/hostLoad.ts)
+  const session = await packSession(ctx, map, workMs);
   try {
     const d = session.debug;
     d.reset({ laps: PACK_LAPS });
     const bots = session.racers.length;
     const n = Math.round(seconds / DT);
     const perTick: number[] = [];
-    const wall0 = performance.now();
+    const wall0 = workMs();
     for (let t = 0; t < n; t++) {
       const before = session.botMsTotal;
       // every bot always carries a gatling (refilled when spent): the bots' firing logic and its line-of-sight queries are in the cost
@@ -842,7 +844,7 @@ async function packPerf(
       maxMs: sorted[sorted.length - 1] ?? 0,
       bots,
       ticks: n,
-      tickMs: (performance.now() - wall0) / n,
+      tickMs: (workMs() - wall0) / n,
     };
   } finally {
     session.dispose();

@@ -22,8 +22,10 @@ import { stateDiff, stateDivergence } from "../vehicle/CarState";
 import type { InputState, ItemId, RacePhase, RacerSpec } from "../types";
 import { NEUTRAL_INPUT } from "../types";
 import type { Check, ScenarioResult } from "./scenarios";
+import { bestOfAsync, workMs } from "./hostLoad";
 import { timeBudget } from "./timeBudget";
 import { carStateFromNet, nearInput } from "../net/nearCars";
+import { nearLaunchScenario, proxyGapScenario, REMOTE_SCENARIO_NAMES } from "./predictRemoteScenarios";
 
 const DT = TUNING.sim.fixedDt;
 /** Ticks replayed after each restore (the plan's "10 ticks"), and how often a restore happens. */
@@ -524,6 +526,8 @@ export async function runPredictScenarios(ctx: Ctx, filter?: string): Promise<Sc
   }
   if (wants(PREDICT_SCENARIO_NAMES[1]!)) out.push(await perfScenario(ctx));
   if (wants(PREDICT_SCENARIO_NAMES[2]!)) out.push(await nearStateScenario(ctx));
+  if (wants(REMOTE_SCENARIO_NAMES[0]!)) out.push(await nearLaunchScenario(ctx));
+  if (wants(REMOTE_SCENARIO_NAMES[1]!)) out.push(await proxyGapScenario(ctx));
   return out;
 }
 
@@ -679,6 +683,9 @@ async function nearStateScenario(ctx: Ctx): Promise<ScenarioResult> {
   };
 }
 
+/** Runs of each perf measurement; the cost is the best one (CPU time, see debug/hostLoad.ts). */
+const PERF_RUNS = 3;
+
 /** perf: ms per replayed tick, 1 predicted racer (the other three kinematic) and 4 predicted racers stepped together. */
 async function perfScenario(ctx: Ctx): Promise<ScenarioResult> {
   const checks: Check[] = [];
@@ -710,19 +717,21 @@ async function perfScenario(ctx: Ctx): Promise<ScenarioResult> {
         let ms = 0;
         for (let t = 0; t < total; t++) {
           for (const i of idx) inputs[i] = autopilotInput(session.racers[i]!, session.track, 140);
-          const t0 = performance.now();
+          const t0 = workMs();
           session.stepPredicted(idx, inputs, { phase: "racing" });
-          if (t >= warm) ms += performance.now() - t0;
+          if (t >= warm) ms += workMs() - t0;
         }
         return ms / (total - warm);
       } finally {
         session.dispose();
       }
     };
-    const one = await measure(1);
-    const four = await measure(4);
+    // CPU time of the stepping (not wall time: a busy host only delays the process) and the best of PERF_RUNS runs (a
+    // regression moves the minimum, scheduler noise and a cold cache only the others)
+    const one = await bestOfAsync(PERF_RUNS, () => measure(1));
+    const four = await bestOfAsync(PERF_RUNS, () => measure(4));
     // rebuilding a near car from the wire (template state, state from the wire, restore, wheel probe, pad membership)
-    const resetMs = await (async (): Promise<number> => {
+    const measureReset = async (): Promise<number> => {
       const session = await RaceSession.create({
         engine: ctx.engine,
         map: getMap(PINEWOOD)!,
@@ -737,18 +746,19 @@ async function perfScenario(ctx: Ctx): Promise<ScenarioResult> {
         for (let t = 0; t < 120; t++) session.stepTick();
         const net = session.captureNet().cars[1]!;
         const car = session.racers[1]!;
-        const t0 = performance.now();
+        const t0 = workMs();
         const n = 300;
         for (let i = 0; i < n; i++) {
           car.setState(carStateFromNet(net, car.getState(), TUNING.net.prediction.near.boostAssumedS, net), true);
           car.settleSuspension();
           for (const pad of session.boostPadList) pad.setInside(car, pad.overlaps(car));
         }
-        return (performance.now() - t0) / n;
+        return (workMs() - t0) / n;
       } finally {
         session.dispose();
       }
-    })();
+    };
+    const resetMs = await bestOfAsync(PERF_RUNS, measureReset);
     console.log(
       `  perf: predicted replay cost: 1 car ${one.toFixed(3)} ms/tick, 4 cars together ${four.toFixed(3)} ms/tick (` +
         `10-tick replay: ${(one * 10).toFixed(2)} ms / ${(four * 10).toFixed(2)} ms); joint replay of the own car + 3 near cars, ` +

@@ -76,6 +76,7 @@ import {
   correctionBetween,
   decayCorrection,
   newCorrection,
+  replayShare,
 } from "../net/correctionSmoothing";
 import type { RenderCorrection } from "../net/correctionSmoothing";
 import { stepIceSink } from "../race/IceHoles";
@@ -298,6 +299,8 @@ export class Car {
    * in applyRenderPose; the physics body, `rCurrPos` / `rCurrRot` and every sim field never carry it.
    */
   readonly renderCorrection: RenderCorrection = newCorrection();
+  /** The last `rebaseRenderCorrection`'s own share: how far the replay moved the physics pose (m), without the offset that was still fading. */
+  rebaseDelta = 0;
   /** The pose the last applyRenderPose drew (interpolated + correction): position and rotation (x, y, z, w). */
   readonly drawnPos: number[] = [0, 0, 0];
   readonly drawnRot: number[] = [0, 0, 0, 1];
@@ -1175,6 +1178,7 @@ export class Car {
    */
   rebaseRenderCorrection(drawnPos: readonly number[], drawnRot: readonly number[], alpha: number): number {
     this.simPoseAt(Math.min(1, Math.max(0, alpha)));
+    this.rebaseDelta = replayShare(this.renderCorrection, drawnPos, this.simPos);
     const jump = Math.hypot(
       drawnPos[0]! - this.simPos[0]!,
       drawnPos[1]! - this.simPos[1]!,

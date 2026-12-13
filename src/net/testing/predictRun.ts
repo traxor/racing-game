@@ -16,6 +16,8 @@ import { NetClient } from "../NetClient";
 import type { LinkOpts } from "./LatentSocket";
 import { LatentTransport } from "./LatentTransport";
 import { sleep, until } from "./util";
+import { StallProbe } from "../../debug/hostLoad";
+import type { Disturbance } from "../../debug/hostLoad";
 
 export interface PredictRunOptions {
   url: string;
@@ -66,6 +68,23 @@ export interface PredictRunResult {
   corrections: number[];
   maxCorrection: number;
   p95Correction: number;
+  /** The whole drawn-vs-physics offset after each blended replay (m): what a player sees (`corrections` counts what each replay itself moved). */
+  offsets: number[];
+  maxOffset: number;
+  p95Offset: number;
+  /** Seconds after the car first moved at which each entry of `corrections` was hidden (the frame the replay ran in). */
+  correctionAtS: number[];
+  /** Seconds after the car first moved at which a replay for a mismatch ran (every replay but the near tier's own "near" and
+   *  "enter" re-runs), one entry per replay. */
+  mismatchAtS: number[];
+  /** Seconds at which the server counted another late input of ours (the replays that follow ran on a repeated input: not the
+   *  prediction's fault). */
+  lateAtS: number[];
+  /** Host stalls (the process was not run: debug/hostLoad.ts StallProbe), seconds after the car first moved. */
+  hostStalls: Disturbance[];
+  /** How much of the driven time the host stalled the process, ms of ms (the lobby and the build before the start are not counted). */
+  stalledMs: number;
+  watchedMs: number;
   /** Corrections over 5 cm. */
   bigCorrections: number;
   reasons: Record<string, number>;
@@ -163,6 +182,15 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
   let me = -1;
   const near = TUNING.net.prediction.near;
   const savedMode = near.mode;
+  // a stall of this process (the host did not run it: debug/hostLoad.ts) delays the client's frames and the server's ticks
+  // alike; the corrections and replays it causes are told apart from the prediction's own
+  const probe = new StallProbe().start();
+  const correctionAtS: number[] = [];
+  const mismatchAtS: number[] = [];
+  const lateAtS: number[] = [];
+  let seenCorr = 0;
+  let seenMism = 0;
+  let seenLate = 0;
   if (o.nearMode) near.mode = o.nearMode;
   const speed = o.speedKmh ?? TUNING.autopilot.targetSpeedKmh;
   const net = new NetClient({
@@ -271,6 +299,16 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
       net.update(dt);
       session.updateReplica(dt);
       frames++;
+      if (tMove > 0) {
+        // when each replay ran, and when the server counted a late input of ours (it ran that tick on the repeated last input)
+        const ps = session.predictionStats();
+        for (; seenCorr < ps.corrections.length; seenCorr++) correctionAtS.push((t - tMove) / 1000);
+        const mism = ps.replays - (ps.reasons.near ?? 0) - (ps.reasons.enter ?? 0);
+        for (; seenMism < mism; seenMism++) mismatchAtS.push((t - tMove) / 1000);
+        const late = net.stats().late;
+        if (late > seenLate) lateAtS.push((t - tMove) / 1000);
+        seenLate = late;
+      }
       const p = car.renderPosition;
       {
         const key = session.predictionStats().nextKey;
@@ -328,6 +366,7 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
     }
     const st = session.predictionStats();
     const lastSnap = net.snapshots()[net.snapshots().length - 1];
+    const rep = probe.stop();
     return {
       seconds: tMove > 0 ? (now() - tMove) / 1000 : 0,
       frames,
@@ -340,6 +379,15 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
       corrections: [...st.corrections],
       maxCorrection: st.corrections.length ? Math.max(...st.corrections) : 0,
       p95Correction: pct(st.corrections, 0.95),
+      offsets: [...st.offsets],
+      maxOffset: st.offsets.length ? Math.max(...st.offsets) : 0,
+      p95Offset: pct(st.offsets, 0.95),
+      correctionAtS,
+      mismatchAtS,
+      lateAtS,
+      hostStalls: rep.stalls.map((x) => ({ fromS: (x.from - tMove) / 1000, toS: (x.to - tMove) / 1000 })),
+      stalledMs: rep.stalls.reduce((a, x) => a + Math.max(0, x.to - Math.max(x.from, tMove)), 0),
+      watchedMs: tMove > 0 ? now() - tMove : 0,
       bigCorrections: st.corrections.filter((c) => c > 0.05).length,
       reasons: { ...st.reasons },
       samples: st.samples,
@@ -360,6 +408,7 @@ export async function runPredictedDrive(o: PredictRunOptions): Promise<PredictRu
       },
     };
   } finally {
+    probe.stop();
     near.mode = savedMode;
     session?.dispose();
     net.leave();

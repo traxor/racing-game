@@ -100,6 +100,10 @@ export interface GameServerOptions {
   log?: (msg: string) => void;
   /** Fixed start-grid seed for every race (scenarios); absent = a random one per race. */
   gridSeed?: number;
+  /** Tests (netsim): one seed for all the server's own randomness, so a scenario sets up the same race every run: the bot
+   *  seats' deal, and per race (the n-th race of this server: seed + n) the start grid (unless `gridSeed`) and the item
+   *  sequence. Absent = random (production). */
+  seed?: number;
   /** Record applied inputs of every race (netsim). */
   recordInputs?: boolean;
   /** Called when a race ended (finished or aborted), before the lobby is announced. */
@@ -157,7 +161,9 @@ export class GameServer {
   /** Server-side AI bot seats (setBots), in seat order; humans always win a seat (see onHello). */
   private botSeats: BotSeat[] = [];
   /** Seed of the bot seats' name/class/paint deal (server-only randomness). */
-  private botSeed = Math.floor(Math.random() * 0x100000000);
+  private readonly botSeed: number;
+  /** Races started (the `seed` option's per-race offset). */
+  private racesStarted = 0;
 
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   /** Ping timeout in ms (GameServerOptions.pingTimeoutMs; netsim lowers it on a running server). */
@@ -168,6 +174,7 @@ export class GameServer {
   pingTimeoutCount = 0;
 
   constructor(private readonly opts: GameServerOptions) {
+    this.botSeed = opts.seed !== undefined ? opts.seed >>> 0 : Math.floor(Math.random() * 0x100000000);
     this.pingTimeoutMs = opts.pingTimeoutMs ?? PING_TIMEOUT_MS;
     this.idleRetire = opts.idleRetire;
     this.pingTimer = setInterval(() => this.pingTick(), SPING_INTERVAL_MS);
@@ -787,7 +794,9 @@ export class GameServer {
     // bots race after the humans (racer order); the start grid is shuffled by gridSeed
     for (const b of this.botSeats)
       players.push({ id: b.id, name: b.name, carClass: b.carClass, color: b.color, bot: b.difficulty });
-    const gridSeed = this.opts.gridSeed ?? Math.floor(Math.random() * 0x100000000);
+    const seeded = this.opts.seed !== undefined ? mulberry32((this.opts.seed + 0x9e3779b9 * ++this.racesStarted) >>> 0) : null;
+    const draw = (): number => Math.floor((seeded ?? Math.random)() * 0x100000000);
+    const gridSeed = this.opts.gridSeed ?? draw();
     this.log(
       `race starting: ${this.mapId}, ${this.laps} laps, ${members.length} players, ${this.botSeats.length} bots`,
     );
@@ -798,7 +807,7 @@ export class GameServer {
       laps: this.laps,
       players,
       gridSeed,
-      rngSeed: Math.floor(Math.random() * 0x100000000), // a fresh item sequence per race
+      rngSeed: draw(), // a fresh item sequence per race
       recordInputs: this.opts.recordInputs,
       debug: this.opts.debug,
       onTick: this.opts.onTick,

@@ -14,6 +14,7 @@ import type { VoiceInfo } from "../audio/sfx/voicePolicy";
 import { ALL_MAPS } from "../maps";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
+import { workMs } from "./hostLoad";
 import { timeBudget } from "./timeBudget";
 
 const light = SFX_CUE_IDS.filter((id) => !CUES[id].heavy);
@@ -36,7 +37,9 @@ function recipeChecks(r: UnitRecorder): void {
   const seam: string[] = [];
   const long: string[] = [];
   let variants = 0;
-  const t0 = performance.now();
+  // CPU time of this thread, not wall time: a busy host (other workers) delays the process but not what the work costs
+  const t0 = workMs();
+  const w0 = performance.now();
   const rendered = new Map<string, Float32Array[]>();
   for (const id of light) {
     for (let v = 0; v < CUES[id].variants; v++) {
@@ -67,7 +70,8 @@ function recipeChecks(r: UnitRecorder): void {
       }
     }
   }
-  const ms = performance.now() - t0;
+  const ms = workMs() - t0;
+  const wallMs = performance.now() - w0;
   r.eq("every effect recipe renders finite audio", bad, []);
   r.eq("no effect clips (peak <= 0.98)", clip, []);
   r.eq("no effect is silent", silent, []);
@@ -82,7 +86,7 @@ function recipeChecks(r: UnitRecorder): void {
   r.ok(
     `all ${light.length} cues x ${variants} variants render in under ${budgetMs} ms`,
     ms < budgetMs,
-    `${ms.toFixed(0)} ms`,
+    `${ms.toFixed(0)} ms CPU (${wallMs.toFixed(0)} ms wall)`,
     `< ${budgetMs} ms`,
   );
 
@@ -309,9 +313,11 @@ function snowChecks(r: UnitRecorder): void {
 }
 
 function bedChecks(r: UnitRecorder): void {
-  const t0 = performance.now();
+  const t0 = workMs();
+  const w0 = performance.now();
   const chans = renderCue("bedCityNight", 0);
-  const ms = performance.now() - t0;
+  const ms = workMs() - t0;
+  const wallMs = performance.now() - w0;
   const [l, rr] = [chans[0]!, chans[1]!];
   r.eq("bed is stereo and 24 s", [chans.length, l.length / SAMPLE_RATE], [2, 24]);
   const lv = levels(l);
@@ -340,7 +346,7 @@ function bedChecks(r: UnitRecorder): void {
   r.ok(
     `one bed channel pair renders in under ${timeBudget(1500)} ms`,
     ms < timeBudget(1500),
-    `${ms.toFixed(0)} ms`,
+    `${ms.toFixed(0)} ms CPU (${wallMs.toFixed(0)} ms wall)`,
     `< ${timeBudget(1500)} ms`,
   );
 }

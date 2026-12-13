@@ -1809,7 +1809,7 @@ export const TUNING = {
       historyTicks: 150, // ticks of inputs and states kept (2.5 s)
       hardTeleportM: 4, // m: a car that moved this far in one tick was teleported (reset, respawn): no smoothing
       proxyReachM: 90, // m: remote cars inside this square around the own car are carried to their poses for the predicted steps
-      deadReckonS: 0.25, // s: horizon of the remote cars' dead-reckoned collision proxies
+      deadReckonS: 1, // s: horizon of the remote cars' dead-reckoned collision proxies (arc at the yaw rate, net/predictionWorld.ts; a longer stall freezes them there). Was 0.25: a car frozen at the cap while a link stalled 150 ms+ was 4 m off after 20 ticks, 12 m after 30
       aheadSnapM: 3, // m: an "ahead" jump (the client stalled and the server state is ahead of our newest tick) beyond this snaps instead of blending: it is lost time, not an error
       leadMarginBonus: 2, // ticks added to the input lead when predicting (the latency is hidden, late inputs cost corrections)
       // The input clock (v21 WP1, src/net/inputClock.ts): the predicted car's ticks run off a fixed-step accumulator fed by the frame
@@ -1839,6 +1839,9 @@ export const TUNING = {
         count: 3, // K nearest remote cars (RaceSessionOptions.nearCars lowers it on phones: app/mobilePerf.ts)
         enterM: 60, // m: a car closer than this enters the near tier
         swapM: 15, // m: in a full tier a newcomer this much nearer than the farthest member takes its place
+        contactReachM: 12, // m: ... and a newcomer within this of the own car takes the place of the member that threatens it least when it is contactSwapM more threatening (a car about to touch it: the one ahead on a start grid)
+        contactSwapM: 2, // m: ... threat = distance less the closing speed times contactHorizonS; this margin keeps two cars about equally far from swapping places back and forth
+        contactDwellTicks: 30, // ticks (0.5 s): a contact swap takes no place that changed hands, and lets no newcomer in that left, within this (threat alternates by metres per tick between two cars racing nose to tail)
         leaveM: 75, // m: a near car farther than this leaves it (hysteresis)
         halfLifeScale: 1.5, // the near cars' render corrections fade this much slower than the own car's
         tierBlendS: 0.25, // s: the drawn pose blends over this long when a car changes tier

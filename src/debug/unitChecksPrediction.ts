@@ -10,6 +10,7 @@ import {
   correctionBetween,
   correctionSize,
   decayCorrection,
+  replayShare,
   isClear,
   newCorrection,
 } from "../net/correctionSmoothing";
@@ -30,6 +31,7 @@ import {
   nearFlagsDiffer,
   nearInput,
   NearHistory,
+  NearTierClock,
   newNearDelta,
   NEAR_FLAG_BOOSTING,
   NEAR_FLAG_DRIFTING,
@@ -127,6 +129,16 @@ function smoothingChecks(r: UnitRecorder): void {
     t += 1 / 60;
   }
   r.range("a 10 cm offset is gone within a second or two", t, 0.1, 2);
+  // a replay's own share: a 0.5 m offset still fading is not counted again when a replay moves the car 6 cm. The near tier
+  // replays at every snapshot, so the whole drawn-vs-physics distance counted one correction dozens of times (flaky netsim `nearCars`)
+  const carry = newCorrection();
+  carry.x = 0.5;
+  const simOld = [10, 1, 20];
+  const drawnAt = [simOld[0]! + carry.x, simOld[1]!, simOld[2]!];
+  r.near("replay share: only what the replay moved", replayShare(carry, drawnAt, [10.06, 1, 20]), 0.06, 1e-9);
+  r.near("replay share: the whole drawn distance still holds the offset", Math.hypot(drawnAt[0]! - 10.06, 0, 0), 0.44, 1e-9);
+  r.near("replay share: no offset, the jump itself", replayShare(newCorrection(), [10, 1, 20], [10.3, 1, 20]), 0.3, 1e-9);
+  r.near("replay share: same physics pose = no new correction", replayShare(carry, drawnAt, simOld), 0, 1e-9);
 
   // rotation: a 0.4 rad yaw offset halves its angle per half-life and stays a unit quaternion
   const rot = newCorrection();
@@ -363,6 +375,19 @@ function worldChecks(r: UnitRecorder): void {
   deadReckon({ p: [1, 0, 0], q: [0, 0, 0, 1], v: [10, 0, 0], w: [0, 0, 0] }, -0.1, out);
   r.near("a negative age extrapolates backwards", out.p[0], 0, 1e-9);
 
+  // an arc: the velocity turns with the body at the yaw rate (a car in a bend), at constant speed
+  const arcCar = { p: [0, 1, 0], q: [0, 0, 0, 1], v: [0, 0.5, 10], w: [0, 1, 0] } as Pick<NetCar, "p" | "q" | "v" | "w">;
+  deadReckon(arcCar, 1, out);
+  r.near("an arc: the position follows the circle (x = v (1 - cos(wt)) / w)", out.p[0], 10 * (1 - Math.cos(1)), 1e-9);
+  r.near("... z = v sin(wt) / w", out.p[2], 10 * Math.sin(1), 1e-9);
+  r.near("... the speed is kept", Math.hypot(out.v[0], out.v[2]), 10, 1e-9);
+  r.near("... the velocity turns with the body (v.x = v sin(wt), qy = sin(wt / 2))", Math.abs(out.v[0] - 10 * Math.sin(1)) + Math.abs(out.q[1] - Math.sin(0.5)), 0, 1e-9);
+  r.near("the vertical velocity is followed for 0.25 s only", out.p[1], 1 + 0.5 * 0.25, 1e-9);
+  r.eq("... and not handed on past it", out.v[1], 0);
+  deadReckon({ ...arcCar, w: [0, 1e-9, 0] }, 1, out);
+  r.near("a vanishing yaw rate is a straight line (no division by ~0)", out.p[2], 10, 1e-6);
+  deadReckon({ ...arcCar, w: [0.3, -2.5, 0.2] }, 0.7, out);
+  r.near("a large turn keeps a unit quaternion", Math.hypot(out.q[0], out.q[1], out.q[2], out.q[3]), 1, 1e-12);
   const snaps = [
     snap(10, [{}, { p: [0, 0, 0], v: [60, 0, 0] }]),
     snap(12, [{}, { p: [2, 0, 0], v: [60, 0, 0] }]),
@@ -574,9 +599,59 @@ function nearChecks(r: UnitRecorder): void {
   r.eq("... and goes beyond it", selectNear([cand(1, 76)], [1], cfg), []);
   r.eq("a car in keeps its place over a slightly nearer newcomer when the tier is full", selectNear([cand(1, 55), cand(2, 56), cand(3, 57), cand(4, 50)], [1, 2, 3], cfg), [1, 2, 3]);
   r.eq("... but a newcomer much nearer takes the farthest one's place (a car about to touch)", selectNear([cand(1, 55), cand(2, 56), cand(3, 57), cand(4, 5)], [1, 2, 3], cfg), [1, 2, 4]);
+  // The two-wide start grid (flaky netsim `nearCars`): the neighbour beside (3.4 m) and two cars behind (7.9, 8.5 m) hold the three slots; the car
+  // ahead (7.3 m) is the one the own car rear-ends a second after GO. As a kinematic proxy it cannot be pushed, the contact came out differently
+  // from the server's and the own car took a 0.5-2 m correction in about a quarter of the runs.
+  const grid = [cand(1, 3.4), cand(2, 7.9), cand(3, 8.5)];
+  const carAhead = (dist: number, threat?: number): NearCandidate => ({ index: 4, dist, eligible: true, ...(threat === undefined ? {} : { threat }) });
+  r.eq("grid: a car ahead that is closing in takes the slot of the car behind", selectNear([...grid, carAhead(7.3, 6.1)], [1, 2, 3], cfg), [1, 2, 4]);
+  r.eq("grid: ... and so does a car ahead that is only a little nearer than the farthest member by threat", selectNear([...grid, carAhead(7.3, 5.9)], [1, 2, 3], cfg), [1, 2, 4]);
+  r.eq("grid: the car ahead is not yet more threatening by the margin: nobody swaps (no flapping between equals)", selectNear([...grid, carAhead(7.3)], [1, 2, 3], cfg), [1, 2, 3]);
+  r.eq("grid: a car beyond the contact reach does not displace members (the swapM rule alone)", selectNear([cand(1, 14), cand(2, 15), cand(3, 16), carAhead(13)], [1, 2, 3], { ...cfg, contactReachM: 12 }), [1, 2, 3]);
+  r.eq("grid: the swap never takes out a member that threatens more than the newcomer", selectNear([cand(1, 3.4, true), cand(2, 4.4), cand(3, 5.4), carAhead(7.3, 6.1)], [1, 2, 3], cfg), [1, 2, 3]);
   r.eq("a free slot goes to the nearest newcomer", selectNear([cand(1, 55), cand(2, 56), cand(3, 45), cand(4, 20)], [1, 2], cfg), [1, 2, 4]);
   r.eq("a wrecked / finished / retired car (not eligible) is never in", selectNear([cand(1, 5, false), cand(2, 10)], [1], cfg), [2]);
   r.eq("count 0: nobody", selectNear([cand(1, 5)], [], { ...cfg, count: 0 }), []);
+  // Flapping (contact swap): two cars racing nose to tail whose threat alternates by +-3 m per tick (cars 3 and 4), the other two
+  // members are a real threat. Counted: enters + leaves over 120 ticks. Without the dwell the slot changes hands every tick.
+  const churn = (dwell: number, jitter: (t: number, k: number) => number): number => {
+    const clock = new NearTierClock();
+    let cur = [1, 2, 3];
+    let changes = 0;
+    for (let t = 0; t < 120; t++) {
+      const list: NearCandidate[] = [
+        { index: 1, dist: 6, eligible: true, threat: 1, since: clock.since(1, t) },
+        { index: 2, dist: 7, eligible: true, threat: 1.5, since: clock.since(2, t) },
+        { index: 3, dist: 9, eligible: true, threat: 9 + jitter(t, 3), since: clock.since(3, t) },
+        { index: 4, dist: 9, eligible: true, threat: 9 + jitter(t, 4), since: clock.since(4, t) },
+      ];
+      const next = selectNear(list, cur, { ...cfg, contactDwellTicks: dwell });
+      for (const j of [1, 2, 3, 4]) if (cur.includes(j) !== next.includes(j)) {
+        changes++;
+        clock.change(j, t);
+      }
+      cur = next;
+    }
+    return changes;
+  };
+  const alt = (t: number, k: number): number => (((t + k) & 1) === 0 ? 3 : -3);
+  let lcg = 12345;
+  const noise = (t: number, k: number): number => {
+    lcg = (Math.imul(lcg, 1664525) + 1013904223 + t * 7 + k) >>> 0;
+    return (lcg / 4294967296) * 6 - 3;
+  };
+  const altNoDwell = churn(0, alt);
+  const altDwell = churn(cfg.contactDwellTicks, alt);
+  lcg = 12345;
+  const noiseNoDwell = churn(0, noise);
+  lcg = 12345;
+  const noiseDwell = churn(cfg.contactDwellTicks, noise);
+  r.ok(`flapping: without a dwell the alternating pair trades the slot every tick (${altNoDwell} changes in 120 ticks)`, altNoDwell >= 100);
+  r.ok(`flapping: with the dwell the changes are at most one swap per ${cfg.contactDwellTicks} ticks (${altDwell} changes; noisy threats ${noiseNoDwell} -> ${noiseDwell})`, altDwell <= 2 * (120 / cfg.contactDwellTicks + 1) && noiseDwell <= 2 * (120 / cfg.contactDwellTicks + 1));
+  r.eq("a car that has just left the tier cannot swap back in at once, one that waited the dwell can", [
+    selectNear([cand(1, 3), cand(2, 4), cand(3, 5), { index: 4, dist: 3, eligible: true, threat: 0, since: 5 }], [1, 2, 3], { ...cfg, contactDwellTicks: 30 }).includes(4),
+    selectNear([cand(1, 3), cand(2, 4), cand(3, 5), { index: 4, dist: 3, eligible: true, threat: 0, since: 40 }], [1, 2, 3], { ...cfg, contactDwellTicks: 30 }).includes(4),
+  ], [false, true]);
   r.eq("count 1 on a phone", selectNear([cand(1, 20), cand(2, 10)], [], { ...cfg, count: 1 }), [2]);
 
   const inp = nearInput([-50, 100, 25, 1 | 4 | 8 | 16 | 32], { ...NEUTRAL_INPUT });

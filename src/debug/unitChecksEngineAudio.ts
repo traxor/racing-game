@@ -10,6 +10,7 @@ import type { EngineProfile } from "../audio/engine/profiles";
 import { CAR_CLASSES } from "../vehicle/CarClass";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
+import { bestOf, workMs } from "./hostLoad";
 import { timeBudget } from "./timeBudget";
 
 const SR = SAMPLE_RATE;
@@ -132,9 +133,12 @@ function synthChecks(r: UnitRecorder): void {
     const L = new Float32Array(128);
     const R = new Float32Array(128);
     for (let i = 0; i < 4096; i += 128) cm.renderStereo(L, R, 0, 128); // warm the JIT
-    const t0 = performance.now();
-    for (let i = 0; i < SR; i += 128) cm.renderStereo(L, R, 0, 128);
-    const ms = performance.now() - t0;
+    // CPU time, best of 3 (a busy host only delays the process; see debug/hostLoad.ts)
+    const ms = bestOf(3, () => {
+      const t0 = workMs();
+      for (let i = 0; i < SR; i += 128) cm.renderStereo(L, R, 0, 128);
+      return workMs() - t0;
+    });
     r.ok(`${id} renders 1 s of stereo audio in < ${timeBudget(60)} ms`, ms < timeBudget(60), `${ms.toFixed(1)} ms`);
   }
   // a turbo class lifting off at high spool blows off on its own
