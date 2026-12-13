@@ -13,6 +13,7 @@ import { rampPlan } from "./Ramps";
 import { racingLine } from "./RacingLine";
 import { primeProfileGrid } from "./SpeedProfile";
 import { driftPlan } from "./DriftPlan";
+import { coverMap } from "./coverMap";
 import type { Sliced } from "../core/slicing";
 
 /** Primes the bot caches for `bots` on `track`; a generator that yields after each unit of work (core/slicing.ts). */
@@ -25,6 +26,7 @@ export function* primeBotCaches(track: TrackLayout, bots: readonly BotDriver[]):
   wallLimits(track);
   const plan = driftPlan(track);
   grappleCorners(track); // the listed anchor corners (Grapple bots)
+  coverMap(track); // the arc ranges under a roof (Skyhammer bots; from the track data, no physics needed)
   yield 0.1;
   let done = 0;
   for (const bot of bots) {

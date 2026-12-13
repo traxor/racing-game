@@ -20,7 +20,7 @@ import type { Corner } from "./RacingLine";
 import { racingLine } from "./RacingLine";
 import type { RacingLine } from "./RacingLine";
 import { longitudinalModel } from "./SpeedProfile";
-import { HZ_BARRIER, HZ_HOLE, WORLD_HAZARDS } from "./Perception";
+import { HZ_BARRIER, HZ_HOLE, HZ_SKY, WORLD_HAZARDS } from "./Perception";
 import type { Traffic } from "./Perception";
 import { HazardAwareness, hash01 } from "./HazardAwareness";
 import { rampPlan } from "./Ramps";
@@ -845,7 +845,10 @@ export class Tactics {
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
       if (Math.abs(w.hy[k]! - myY) > C.sameLevelM) continue;
-      if (
+      if (w.hKind[k] === HZ_SKY) {
+        // a Skyhammer's reticle: only expert bystanders steer round it, the car it falls on never (it would run from itself)
+        if (this.skill.push < TUNING.ai.combat.skyBystanderMinPush || w.hOwner[k] === this.selfIndex) continue;
+      } else if (
         !this.awareness.knows(
           w.hId[k]!,
           w.hOwner[k]!,

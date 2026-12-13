@@ -275,6 +275,10 @@ export class MissileVisual {
   /** Where it was last shown (the incoming-missile warning reads it) and whom it homes on (racer index, -1 = nobody). */
   readonly position = { x: 0, y: 0, z: 0 };
   target = -1;
+  /** A Skyhammer replica (v26, protocol v11): where it falls (NetProjectile.a; the sim's SkyMissile.aimPoint), null for other kinds / until known;
+   *  `phase` is derived from the snapshot motion (RaceSession.updateReplica). */
+  aimPoint: { x: number; y: number; z: number } | null = null;
+  phase: "climb" | "cruise" | "dive" = "climb";
   /** Projectile kind (NetProjectile.k), for the night glow. */
   readonly kind: string;
 

@@ -93,8 +93,19 @@ import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
 import { botAssist } from "../ai/skill";
 import { primeBotCaches } from "../ai/prime";
-import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
+import {
+  HOLE_HAZARD_ID,
+  HZ_BARRIER,
+  HZ_HOLE,
+  HZ_MINE,
+  HZ_OIL,
+  HZ_SKY,
+  HZ_SPIKES,
+  SKY_HAZARD_ID,
+  Traffic,
+} from "../ai/Perception";
 import type { HazardInput } from "../ai/Perception";
+import { SkyMissile } from "../weapons/SkyMissile";
 import { GroundHazards } from "./GroundHazards";
 import { TetherSystem } from "./Tethers";
 import type { TetherEvent } from "./Tethers";
@@ -408,6 +419,13 @@ const RACER_COLORS = [
   new Color3(0.5, 0.12, 0.02),
 ];
 const DUMMY_COLORS = [new Color3(0.6, 0.06, 0.04), new Color3(0.75, 0.45, 0.02), new Color3(0.05, 0.4, 0.12)];
+
+/** `{ a: [x, y, z] }` the aim point of a Skyhammer in flight (NetProjectile.a, protocol v11), or nothing for every other weapon. */
+function aimField(w: Weapon): { a?: [number, number, number] } {
+  if ((w as { kind?: string }).kind !== "skyhammer") return {};
+  const p = (w as { aimPoint?: { x: number; y: number; z: number } }).aimPoint;
+  return p ? { a: [round(p.x, 3), round(p.y, 3), round(p.z, 3)] } : {};
+}
 
 /** `{ o: racer index }` of the car that fired a projectile (NetProjectile.o), or nothing when the weapon has no owner car. */
 function ownerField(w: Weapon, racers: readonly Car[]): { o?: number } {
@@ -2842,6 +2860,14 @@ export class RaceSession implements GameContext {
       if (wp.done || !(wp instanceof ChainWeights)) continue;
       const d = wp.direction;
       const t = chainThreatened(this.cars, wp.ownerCar, wp.position, d.x, d.z);
+    // v26: the bots' view of Skyhammers in flight (aimed at whom, which phase) and of who is still racing (their target pick)
+    if (w.racerLive.length !== this.racers.length) w.racerLive = new Uint8Array(this.racers.length);
+    for (let i = 0; i < this.racers.length; i++) w.racerLive[i] = this.racerActive(this.racers[i]!) ? 1 : 0;
+    for (const wp of this.weapons) {
+      if (wp.done || !(wp instanceof SkyMissile)) continue;
+      const t = wp.targetCar;
+      w.addSky(t ? this.cars.indexOf(t) : -1, wp.phase === "climb" ? 0 : wp.phase === "cruise" ? 1 : 2);
+    }
       if (t === null) continue;
       w.addMissile(
         wp.position.x,
@@ -2895,6 +2921,25 @@ export class RaceSession implements GameContext {
       hz.kind = HZ_BARRIER;
       hz.owner = b.owner;
       hz.x = b.position.x;
+    // the reticle of a Skyhammer in its dive: a short-lived soft hazard for the cars beside the target (expert bots steer round it)
+    for (const wp of this.weapons) {
+      if (wp.done || !(wp instanceof SkyMissile) || wp.phase !== "dive") continue;
+      const t = wp.targetCar;
+      if (!t) continue;
+      const a = wp.aimPoint;
+      hz.id = SKY_HAZARD_ID + w.hazardCount;
+      hz.kind = HZ_SKY;
+      hz.owner = this.cars.indexOf(t);
+      hz.x = a.x;
+      hz.y = t.position.y;
+      hz.z = a.z;
+      hz.yaw = 0;
+      hz.halfAlong = hz.halfAcross = TUNING.ai.combat.skyBystanderRadiusM;
+      hz.vx = t.velocity.x;
+      hz.vz = t.velocity.z;
+      hz.age = 0;
+      w.addHazard(hz, this.track);
+    }
       hz.y = b.position.y;
       hz.z = b.position.z;
       hz.yaw = b.yaw;
@@ -3635,6 +3680,7 @@ export class RaceSession implements GameContext {
         k: w.kind ?? "missile",
         ...(isHoming(w) ? { t: target ? this.racers.indexOf(target as Car) : -1 } : {}),
         ...ownerField(w, this.racers),
+        ...aimField(w),
         p: [round(pose.p[0], 3), round(pose.p[1], 3), round(pose.p[2], 3)] as [number, number, number],
         q: [round(pose.q[0], 4), round(pose.q[1], 4), round(pose.q[2], 4), round(pose.q[3], 4)] as [
           number,
@@ -3823,6 +3869,7 @@ export class RaceSession implements GameContext {
       if (incoming && m.t === src.myIndex) this.advanceIncoming(m, br, incoming);
       vis.setPose(m.p, m.q);
       vis.target = m.t ?? -1;
+      if (m.k === "skyhammer") this.skyReplicaState(vis, m, br);
     }
     for (const [id, vis] of this.missileVisuals) {
       if (id < 0 || seen.has(id)) continue; // negative ids: the own car's predicted shots (updateShots)
@@ -3952,6 +3999,30 @@ export class RaceSession implements GameContext {
     if (!car || !this.pred || !br.b) return null;
     const lead = this.pred.nextKey - (br.a.tick + br.t * (br.b.tick - br.a.tick));
     return lead > 0 ? Math.min(lead, TUNING.net.prediction.near.missileLeadMaxTicks) / TICK_RATE : null;
+  }
+
+  /** The replica's Skyhammer visuals in flight (the HUD reads `aimPoint` / `phase` / `target`; netsim checks them). */
+  skyVisuals(): MissileVisual[] {
+    const out: MissileVisual[] = [];
+    for (const [id, v] of this.missileVisuals) if (id > 0 && v.kind === "skyhammer") out.push(v);
+    return out;
+  }
+
+  /** A Skyhammer replica's aim point (`a`) and phase (climb / cruise / dive from its motion to the next snapshot: protocol v11). */
+  private skyReplicaState(vis: MissileVisual, m: NetProjectile, br: { a: NetSnapshot; b: NetSnapshot | null }): void {
+    if (m.a) {
+      const ap = (vis.aimPoint ??= { x: 0, y: 0, z: 0 });
+      ap.x = m.a[0];
+      ap.y = m.a[1];
+      ap.z = m.a[2];
+    }
+    const n = br.b?.projectiles.find((x) => x.id === m.id);
+    const span = br.b ? (br.b.tick - br.a.tick) / TICK_RATE : 0;
+    if (!n || span <= 0) return;
+    const vy = (n.p[1] - m.p[1]) / span;
+    const vh = Math.hypot(n.p[0] - m.p[0], n.p[2] - m.p[2]) / span;
+    const S = TUNING.weapons.skyhammer;
+    vis.phase = vy < -S.diveSpeed * 0.5 ? "dive" : vy > 5 && vh < vy * 0.3 ? "climb" : "cruise";
   }
 
   private advanceIncoming(m: NetProjectile, br: { a: NetSnapshot; b: NetSnapshot | null }, leadS: number): void {
@@ -4120,6 +4191,12 @@ export class RaceSession implements GameContext {
         });
         break;
       }
+      case "skyhammer": {
+        // it climbs straight up at once (the refusals were mirrored by the press: ItemTypes.predictedPress); the server's projectile takes it over
+        const shot = this.shots.add("skyhammer", key);
+        this.launchShot(shot, car, key, this.pred ? this.pred.nextKey - 1 + this.predictAlpha() : key);
+        break;
+      }
       case "chainshot": {
         // one chain along the nose (backward with Look back); the server's projectile takes it over
         const shot = this.shots.add("chainshot", key, aim === "back" ? "back" : "front");
@@ -4179,6 +4256,7 @@ export class RaceSession implements GameContext {
       car.position.z + fz * sp.ahead,
     );
     const dir = this.tmpDir0.set(fx, 0, fz);
+    if (s.kind === "skyhammer") dir.set(0, 1, 0);
     if (s.toward) {
       dir.set(s.toward.x - pos.x, s.toward.y - pos.y, s.toward.z - pos.z);
       if (dir.lengthSquared() < 1e-4) dir.set(fx, 0, fz);

@@ -154,10 +154,10 @@ function roll(r: UnitRecorder): void {
   r.ok("roll: it counts as offensive", OFFENSIVE_ITEMS.includes("skyhammer"));
   const last = rollShares(8, 8);
   r.range(
-    "roll: the last car's rolls stay about 4% Skyhammer",
-    TUNING.weapons.roll.skyhammer[1] / (12 + 0.5),
+    "roll: the last car's rolls stay under 3% Skyhammer (rare: about one launch per 8-car race)",
+    TUNING.weapons.roll.skyhammer[1] / (12 + TUNING.weapons.roll.skyhammer[1]),
+    0.01,
     0.03,
-    0.05,
   );
   r.ok("roll: shares still sum to 1", Math.abs(last.defensive + last.offensive - 1) < 1e-9);
 }

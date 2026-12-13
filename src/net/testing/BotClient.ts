@@ -82,6 +82,8 @@ export class BotClient {
   readonly iceEvents: NetEvent[] = [];
   /** The `dmg` events received, one list per snapshot that carried any (netsim checks the filter and the coalescing). */
   readonly dmgSnaps: Extract<NetEvent, { type: "dmg" }>[][] = [];
+  /** Every Skyhammer projectile of every snapshot (v26, protocol v11): its lock `t`, owner `o`, aim point `a` and pose. */
+  readonly skyLog: { tick: number; id: number; t: number | undefined; o: number | undefined; a: [number, number, number] | undefined; p: [number, number, number]; q: [number, number, number, number] }[] = [];
   /** Every snapshot's live damage `stats` (only the ones that carried it), with the snapshot tick. */
   readonly statsLog: { tick: number; stats: [number, number][] }[] = [];
   /** Every snapshot's server-measured latency list `lat` (only the ones that carried it), with the arrival time (ms). */
@@ -398,6 +400,8 @@ export class BotClient {
         if (this.myIndex >= 0) this.idleEstimate?.ingest([m], this.myIndex);
         if (m.stats) this.statsLog.push({ tick: m.tick, stats: m.stats });
         if (m.lat) this.latLog.push({ tick: m.tick, at: performance.now(), lat: m.lat });
+        for (const pr of m.projectiles)
+          if (pr.k === "skyhammer") this.skyLog.push({ tick: m.tick, id: pr.id, t: pr.t, o: pr.o, a: pr.a, p: pr.p, q: pr.q });
         const dmg = m.events.filter((e): e is Extract<NetEvent, { type: "dmg" }> => e.type === "dmg");
         if (dmg.length > 0) this.dmgSnaps.push(dmg);
         for (const e of m.events) {
