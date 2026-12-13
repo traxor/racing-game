@@ -91,7 +91,7 @@ The result is capped at `driftSlipCap`.
 | `driftSlideFriction` / `driftEngineCut` | 0.7 / 0.3 | 0.55 / 0.25 | 0.6 / 0.25 | 0.8 / 0.35 |
 | character | baseline | slowest rotation, keeps momentum | quickest, biggest angle | scrubs the most |
 
-Bots never press drift (`src/ai/Controller.ts`), so the `ai:` and `balance:` numbers don't depend on the drift.
+Hard and expert bots press drift in the corners the drift plan picks (`src/ai/DriftPlan.ts`, `DriftControl.ts`, docs/AI.md "Powerslides"); easy and medium never do. The `balance:` numbers (the limit autopilot) don't depend on the drift; the `ai:` pace numbers do for hard and expert.
 
 ## Grip feel
 

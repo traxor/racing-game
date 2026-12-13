@@ -1076,6 +1076,7 @@ export const TUNING = {
       gripMin: 0.85,
       gripMinDamaged: 0.6, // the lower bound with damaged wheels (blended in by the wheel grip loss over gripDamageSpan)
       gripDamageSpan: 0.15, // wheel grip loss at which the lower bound is gripMinDamaged
+      driftQuietTicks: 20, // ticks after a slide that the slip counter-steer and the adaptive grip drop stay off
       gripMax: 1, // never above the table value, so the difficulty levels stay separated
       gripQuantum: 0.01, // s_grip is rounded to this (keeps the profile cache small)
       slipThreshold: 0.13, // rad: sliding beyond this lowers the grip scale
@@ -1122,6 +1123,48 @@ export const TUNING = {
       settleS: 4, // s after the launch window: the follow gap blends back to the normal one, and the bot never brakes to open it
       gapM: 2.0, // m: the follow and stop gap kept to a car ahead during the launch window (the grid rows are 3.5 m apart bumper to bumper)
       minGapM: 1.0, // m: during the launch assumption a car ahead only caps the bot closer than this (the grid cars launch too)
+    },
+    // Powerslides (src/ai/DriftPlan.ts, DriftControl.ts, plan v25 WP2): hard and expert bots hold the drift button through
+    // tight corners. Zones are corners of the centreline; the speed profile uses a raised cornering budget there
+    // (skill `driftGain`), the controller presses drift at the turn-in and releases it early enough that the exit rotation
+    // finishes the corner.
+    drift: {
+      minTurnDeg: 40, // corners with at least this much turning (and mostly one way) are zones
+      netShare: 0.8, // |net turning| / total turning a zone needs (an S counts as no zone)
+      maxTurnDeg: 150, // corners turning more than this (hairpins) are no zones: a long slide loses to the grip line there
+      minHalfWidthM: 5.5, // m: the road's narrowest half width in the corner (a slide swings wide: no room on a narrow road)
+      maxRadiusM: 90, // the racing line's tightest radius in the corner must be below this
+      leadM: 35, // m before the corner start that the zone's entry window opens
+      tailM: 12, // m past the corner end that the zone lasts
+      wallLeadM: 60, // m before a bridge or tunnel that no zone may reach into
+      rampMarginM: 40, // m around a ramp zone that no zone may reach into
+      refGrip: 22, // m/s^2: the grip budget the zones' corner speeds are judged by (class independent)
+      taperLoKmh: 105, // zones whose grip corner speed is below this get the skill's full drift gain ...
+      taperHiKmh: 120, // ... none at this speed or above (no zone), linear between
+      gainBand: 0.05, // the profile cache's budget-gain step
+      minSpeedMargin: 12, // km/h above the spec's driftMinSpeedKmh the bot needs to start (and keep) a slide
+      enterLeadM: 0, // m before the corner start that the button goes down (plus enterLeadS x speed: the nose needs time to swing)
+      enterLeadS: 0.2,
+      pressWhileBraking: false, // the button may go down while the pedal loop still brakes (the brake tap is the flick)
+      flickS: 0, // s of brake tap with the press: the flick makes the nose swing faster
+      flickBrake: 1,
+      // classes that slide at all (1) or never (0). Wasp: its light body slides wide of the road edge (+2..3 m) and crashes after the exit
+      classUse: { striker: 1, bulwark: 1, wasp: 0, lance: 1 },
+      trafficM: 14, // m: another car (racer or dummy) this close, centre to centre, forbids a slide (and ends one)
+      guardS: 0.73, // s: the edge guard brakes when the car would reach the outside road edge within this time at its speed toward it
+      guardRamp: 0.6, // the guard's brake grows over this share of guardS
+      guardBrake: 1,
+      enterMinDeg: 30, // no press unless the velocity still has to turn this much
+      enterDemand: 0.9, // press when speed^2 x the corner's peak curvature is at least this x the bot's grip budget
+      holdSteer: 1, // steer into the corner while holding (the target slip angle is the class's full-steer angle)
+      slideThrottle: 1,
+      latGain: 0.034, // rad of wanted turn per metre the car is inside the line (+) or outside (-)
+      releaseMinBetaDeg: 8.5, // no release before the nose has swung this far
+      releaseK: 1.8, // release when the turn still needed is below this x the slip angle (+ releaseBiasDeg): the exit closes the slip
+      releaseBiasDeg: 0,
+      spinGuardDeg: 70, // release at once beyond this slip angle
+      exitSteer: 0.57, // steer into the corner while the exit rotation finishes it
+      reenterDeg: 70, // a fresh press while the turn still needed is above this
     },
     // Traffic tactics (src/ai/Tactics.ts): follow, overtake, defend, avoid. Decisions run every `period` ticks on the
     // delayed view of the other cars; the speed limit for traffic is re-evaluated every tick from the last decision.
@@ -1406,6 +1449,10 @@ export const TUNING = {
         throttleNoise: 0.04,
         brakeBiasM: -1.5,
         highSpeedFear: 1,
+        driftUse: 0,
+        driftGain: 1,
+        driftMinTurnDeg: 0,
+        driftMaxKmh: 999,
       },
       medium: {
         gripUsage: 0.79,
@@ -1424,6 +1471,10 @@ export const TUNING = {
         throttleNoise: 0.03,
         brakeBiasM: -0.8,
         highSpeedFear: 0.8,
+        driftUse: 0,
+        driftGain: 1,
+        driftMinTurnDeg: 0,
+        driftMaxKmh: 999,
       },
       hard: {
         gripUsage: 0.95,
@@ -1442,6 +1493,10 @@ export const TUNING = {
         throttleNoise: 0.02,
         brakeBiasM: -0.3,
         highSpeedFear: 0.65,
+        driftUse: 1,
+        driftGain: 1.2,
+        driftMinTurnDeg: 60,
+        driftMaxKmh: 125,
       },
       expert: {
         gripUsage: 0.99,
@@ -1460,6 +1515,10 @@ export const TUNING = {
         throttleNoise: 0.01,
         brakeBiasM: 0,
         highSpeedFear: 0,
+        driftUse: 1,
+        driftGain: 1.4,
+        driftMinTurnDeg: 40,
+        driftMaxKmh: 999,
       },
     },
   },

@@ -33,6 +33,8 @@ export class BotDriver {
   private readonly combatMind: Combat;
   /** Test option: the bot ignores pickup boxes and boost pads and never fires (clean pace measurements). Off by default. */
   combatOff = false;
+  /** Test option: the bot never presses drift and plans every corner for grip (the powerslide scenario's reference lap). */
+  driftOff = false;
   /** Ticks since GO, counted from the countdown's last tick (huge: this driver never saw a countdown, no launch window). */
   private goTicks = 1e9;
 
@@ -80,6 +82,11 @@ export class BotDriver {
     this.tactics.itemSpeedCap = Infinity;
   }
 
+  /** This bot may powerslide at all: its skill and its class allow it (`driftOff` is the test switch on top). */
+  get driftUsable(): boolean {
+    return this.skillValue.driftUse > 0 && TUNING.ai.drift.classUse[this.carClass] > 0;
+  }
+
   /**
    * One tick of driving: recovery first (a respawn clears the driving memory; a scripted recovery input, or a rejoin aim),
    * then the traffic tactics and the controller's ideal command, shaped by the human model (lag, rate limits, noise,
@@ -95,6 +102,11 @@ export class BotDriver {
       this.tactics.forget();
       this.combatMind.forget();
     }
+    const dm = this.mem.drift;
+    dm.enabled = !this.driftOff && this.driftUsable;
+    dm.gain = this.skillValue.driftGain;
+    dm.minTurnDeg = this.skillValue.driftMinTurnDeg;
+    dm.maxKmh = this.skillValue.driftMaxKmh;
     const mods = this.humanModel.pre(this.mem, Math.max(car.forwardSpeed, 0), track, dt);
     // the launch window: the countdown and a second after GO (see TUNING.ai.launch)
     const countdown = race !== null && race.countdown;
@@ -113,7 +125,7 @@ export class BotDriver {
         this.mem.steer,
         this.mem.out.throttle,
         this.mem.vStar,
-        this.tactics.name !== "line",
+        this.tactics.name !== "line" || this.mem.drift.state !== 0,
         this.tactics.boxedSide,
         dt,
       )
@@ -141,6 +153,23 @@ export class BotDriver {
       this.combatMind.dropRamp();
       this.tactics.rampTake = -1;
       this.tactics.itemSpeedCap = Infinity;
+    }
+    // no slide in traffic: not while overtaking / defending / avoiding, nor with another car beside or just ahead / behind
+    mods.driftBlock = false;
+    if (dm.enabled) {
+      if (this.tactics.name !== "line") mods.driftBlock = true;
+      else if (traffic !== null) {
+        const f = traffic.frameAt(0);
+        if (f) {
+          const r2 = TUNING.ai.drift.trafficM * TUNING.ai.drift.trafficM;
+          for (let k = 0; k < f.count && !mods.driftBlock; k++) {
+            if (k === this.racerIndex) continue;
+            const dx = f.x[k]! - car.position.x;
+            const dz = f.z[k]! - car.position.z;
+            if (dx * dx + dz * dz < r2) mods.driftBlock = true;
+          }
+        }
+      }
     }
     const ideal = drive(car, track, this.mem, aLatBase, dt, mods);
     if (countdown) return this.humanModel.holdLaunch();

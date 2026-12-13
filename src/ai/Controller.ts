@@ -7,9 +7,13 @@ import type { TrackLayout } from "../track/TrackLayout";
 import type { InputState } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { CarSpec } from "../vehicle/CarClass";
+import { driftPlan, maskLevel } from "./DriftPlan";
+import type { DriftPlan } from "./DriftPlan";
+import { driftControl, newDriftMemory, resetDriftMemory } from "./DriftControl";
+import type { DriftMemory } from "./DriftControl";
 import { lineIndexAhead, racingLine } from "./RacingLine";
 import type { RacingLine } from "./RacingLine";
-import { ProfileSlot, lineSteps, longitudinalModel, speedProfile } from "./SpeedProfile";
+import { ProfileSlot, driftLevel, lineSteps, longitudinalModel, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
 
 const G = Math.abs(TUNING.sim.gravity);
@@ -48,6 +52,8 @@ export interface DriveMods {
   launch: boolean;
   /** Seconds since GO (0 during the countdown); only meaningful while `launch`. */
   goT: number;
+  /** Traffic or tactics forbid a powerslide now (a car alongside, an overtake or avoid move): set by BotDriver. */
+  driftBlock: boolean;
 }
 
 export function newDriveMods(): DriveMods {
@@ -67,6 +73,7 @@ export function newDriveMods(): DriveMods {
     onIce: false,
     launch: false,
     goT: 0,
+    driftBlock: false,
   };
 }
 
@@ -111,6 +118,10 @@ export interface ControlMemory {
   hasAir: boolean;
   /** The bot's own blended speed profile (SpeedProfile.speedProfile): kept across resets, rebuilt when the request changes. */
   readonly profile: ProfileSlot;
+  /** The powerslide state (ai/DriftControl); `enabled` false = this bot never slides (every difficulty below hard). */
+  readonly drift: DriftMemory;
+  /** The drift plan the memory's budget was built for. */
+  driftPlanFor: DriftPlan | null;
 }
 
 export function newControlMemory(): ControlMemory {
@@ -143,6 +154,8 @@ export function newControlMemory(): ControlMemory {
     airThrottle: 0,
     hasAir: false,
     profile: new ProfileSlot(),
+    drift: newDriftMemory(),
+    driftPlanFor: null,
   };
 }
 
@@ -158,6 +171,7 @@ export function resetControlMemory(m: ControlMemory): void {
   m.lineOffset = 0;
   m.latError = 0;
   m.hasAir = false;
+  resetDriftMemory(m.drift);
 }
 
 const models = new WeakMap<CarSpec, LongitudinalModel>();
@@ -251,11 +265,15 @@ export function drive(
 
   // ---- adaptive grip: slip and running wide in a corner lower it, calm driving restores it
   const kHere = line.kappa[idx]!;
+  const dm = mem.drift;
+  // a powerslide (ours) is not a slip to correct: no grip drop and no counter-steer while it runs and for a moment after
+  const sliding = dm.enabled && (dm.state !== 0 || dm.quiet < C.driftQuietTicks);
   const slip = vSpeed > 8 ? Math.atan2(Math.abs(car.lateralSpeed), Math.max(Math.abs(vFwd), 5)) : 0;
   const wide = Math.abs(kHere) > C.cornerCurvature && lat * (kHere > 0 ? 1 : -1) < -C.wideThreshold;
   let drop = 0;
   if (slip > C.slipThreshold) drop = (slip - C.slipThreshold) / C.slipThreshold;
   if (wide) drop = Math.max(drop, 0.5);
+  if (sliding) drop = 0;
   if (drop > 0) mem.gripRaw -= C.gripDropRate * drop * dt;
   else mem.gripRaw += C.gripRecoverRate * dt;
   // damaged wheels widen the range downward (a slow, bounded estimate may need to go lower than on a healthy car)
@@ -343,7 +361,7 @@ export function drive(
     );
   }
   // counter-steer toward the slide direction beyond the deadband
-  if (vSpeed > 8) {
+  if (vSpeed > 8 && !sliding) {
     const beta = Math.atan2(car.lateralSpeed, Math.max(Math.abs(vFwd), 5));
     const ex = Math.abs(beta) - C.slipDeadband;
     if (ex > 0) delta += C.counterSteerGain * ex * Math.sign(beta);
@@ -356,7 +374,15 @@ export function drive(
     (car.mods.wheelGrip[0] + car.mods.wheelGrip[1] + car.mods.wheelGrip[2] + car.mods.wheelGrip[3]) * 0.25;
   const aLat = aLatBase * mem.gripScale * (1 - C.damagedGripBlend * (1 - dmgGrip));
   mem.aLat = aLat;
-  const prof = speedProfile(line, spec, aLat, mods.fear, mem.profile);
+  if (dm.enabled) {
+    const plan = driftPlan(track);
+    if (mem.driftPlanFor !== plan) {
+      mem.driftPlanFor = plan;
+      const level = driftLevel(dm.gain, maskLevel(dm.minTurnDeg));
+      dm.budget = level > 0 && plan.zones.length > 0 ? { gains: plan.gainsFor(dm.gain, dm.minTurnDeg, dm.maxKmh), level } : undefined;
+    }
+  }
+  const prof = speedProfile(line, spec, aLat, mods.fear, mem.profile, dm.enabled ? dm.budget : undefined);
   const topCap = (spec.maxSpeedKmh / 3.6) * car.mods.topSpeed;
   const onIce = mods.onIce;
   const model = modelOf(spec, onIce); // the brakes the car has now (ice: the class's traction factor)
@@ -401,6 +427,7 @@ export function drive(
   u = thrHold + C.speedP * eV + mem.integral;
 
   let throttle = clamp(u, 0, 1);
+  const thrFree = throttle; // the pedal loop's throttle before the steer-based exit cap (a slide has no exit cap)
   let brake = 0;
   if (demand > C.brakeStart) brake = clamp((demand - C.brakeStart) / (1 - C.brakeStart), 0, 1);
   if (u < -C.brakeDeadband) brake = Math.max(brake, clamp((-u - C.brakeDeadband) * C.brakeGain, 0, 1));
@@ -427,12 +454,40 @@ export function drive(
     return out;
   }
   mem.hasAir = true;
-  mem.airSteer = steer;
+  let outSteer = steer;
+  let outDrift = false;
+  if (dm.enabled && mem.driftPlanFor) {
+    // the road edge on the outside of the corner: the car's lateral position and its speed toward it (the guard brakes)
+    const zi = mem.driftPlanFor.at[idx]!;
+    if (zi >= 0) {
+      const sideZ = mem.driftPlanFor.zones[zi]!.side;
+      const hw = track.halfWidthAt(near.index);
+      dm.outRoom = hw + sideZ * near.lateral;
+      dm.outSpeed = -sideZ * vSpeed * Math.sin(wrapAngle(Math.atan2(car.velocity.x, car.velocity.z) - near.heading));
+    }
+    driftControl(car, line, mem.driftPlanFor, dm, {
+      idx,
+      spacing,
+      aLat,
+      latLine,
+      outRoom: dm.outRoom,
+      outSpeed: dm.outSpeed,
+      braking: demand >= C.brakeStart || u < -C.brakeDeadband,
+      blocked: aim || centre || mods.driftBlock || onIce,
+    });
+    if (dm.override) {
+      outDrift = dm.drift;
+      outSteer = dm.steer;
+      if (dm.brake > 0) brake = Math.max(brake, dm.brake);
+      throttle = brake > 0 ? 0 : thrFree;
+    }
+  }
+  mem.airSteer = outSteer;
   mem.airThrottle = throttle;
   out.throttle = throttle;
   out.brake = brake;
-  out.steer = steer;
-  out.drift = false;
+  out.steer = outSteer;
+  out.drift = outDrift;
   out.useItem = false;
   out.reset = false;
   return out;

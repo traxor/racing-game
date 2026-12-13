@@ -119,8 +119,31 @@ const FEAR_LEVELS = Math.round(1 / FEAR_BAND) + 2;
 const round2 = (x: number): number => Math.round(x * 100) / 100;
 
 /** One number naming a profile request (aLat and fear rounded to 0.01): equal keys give the same profile. */
-export const profileKey = (aLat: number, fear: number): number =>
-  Math.round(aLat * 100) * 128 + Math.round(Math.min(1, Math.max(0, fear)) * 100);
+export const profileKey = (aLat: number, fear: number, drift = 0): number =>
+  Math.round(aLat * 100) * 128 + Math.round(Math.min(1, Math.max(0, fear)) * 100) + drift * 1e9;
+
+/**
+ * A raised cornering budget inside the drift zones (ai/DriftPlan): `gain` x the budget at the waypoints where `mask` is 1.
+ * `level` names the request for the caches: (gain level, mask level) packed by `driftLevel`; gain 1 is no request at all
+ * (`undefined`), and then every profile is the one a bot without drift gets, bit for bit.
+ */
+export interface DriftBudget {
+  /** Per waypoint cornering budget multiplier (>= 1). */
+  readonly gains: Float64Array;
+  readonly level: number;
+}
+
+const GAIN_LEVELS = 32;
+/** Packs a gain (quantised to `TUNING.ai.drift.gainBand` steps above 1) and a mask level into one positive integer, 0 = none. */
+export function driftLevel(gain: number, maskLvl: number): number {
+  const g = Math.round((gain - 1) / TUNING.ai.drift.gainBand);
+  if (g <= 0) return 0;
+  return 1 + Math.min(GAIN_LEVELS - 1, g) * 32 + Math.min(31, maskLvl);
+}
+
+/** The gain a level stands for. */
+export const levelGain = (level: number): number =>
+  level <= 0 ? 1 : 1 + Math.floor((level - 1) / 32) * TUNING.ai.drift.gainBand;
 
 interface ClassProfiles {
   curve: number;
@@ -147,11 +170,18 @@ function classProfiles(line: RacingLine, spec: CarSpec): ClassProfiles {
 }
 
 /** The profile at grid point (i, j): grip i * GRIP_BAND, fear j * FEAR_BAND, computed on first use (or primed at load). */
-function gridProfile(line: RacingLine, spec: CarSpec, cp: ClassProfiles, i: number, j: number): Float64Array {
-  const key = i * FEAR_LEVELS + j;
+function gridProfile(
+  line: RacingLine,
+  spec: CarSpec,
+  cp: ClassProfiles,
+  i: number,
+  j: number,
+  drift?: DriftBudget,
+): Float64Array {
+  const key = i * FEAR_LEVELS + j + (drift ? drift.level * 1e6 : 0);
   let prof = cp.grid.get(key);
   if (!prof) {
-    prof = computeSpeedProfile(line, spec, i * GRIP_BAND, j * FEAR_BAND);
+    prof = computeSpeedProfile(line, spec, i * GRIP_BAND, j * FEAR_BAND, drift);
     cp.grid.set(key, prof);
   }
   return prof;
@@ -167,6 +197,7 @@ export function* primeProfileGrid(
   aLo: number,
   aHi: number,
   fear: number,
+  drift?: DriftBudget,
 ): Generator<undefined> {
   const cp = classProfiles(line, spec);
   const i0 = Math.floor(round2(aLo) / GRIP_BAND);
@@ -176,7 +207,7 @@ export function* primeProfileGrid(
   const j1 = Math.ceil(f);
   for (let i = i1; i >= i0; i--) {
     for (let j = j0; j <= j1; j++) {
-      gridProfile(line, spec, cp, i, j);
+      gridProfile(line, spec, cp, i, j, drift);
       yield;
     }
   }
@@ -205,10 +236,11 @@ export function speedProfile(
   aLat: number,
   fear = 0,
   slot?: ProfileSlot,
+  drift?: DriftBudget,
 ): Float64Array {
   const a = round2(aLat);
   const f = round2(Math.min(1, Math.max(0, fear)));
-  const key = profileKey(a, f);
+  const key = profileKey(a, f, drift ? drift.level : 0);
   if (slot && slot.data && slot.key === key && slot.line === line && slot.spec === spec) return slot.data;
   const cp = classProfiles(line, spec);
   const x = a / GRIP_BAND;
@@ -217,7 +249,7 @@ export function speedProfile(
   const j = Math.floor(y);
   const t = x - i;
   const u = y - j;
-  const p00 = gridProfile(line, spec, cp, i, j);
+  const p00 = gridProfile(line, spec, cp, i, j, drift);
   let out: Float64Array;
   if (t === 0 && u === 0) {
     if (!slot) return p00;
@@ -226,9 +258,9 @@ export function speedProfile(
   } else {
     const n = p00.length;
     out = slot?.data && slot.data.length === n ? slot.data : new Float64Array(n);
-    const p10 = t > 0 ? gridProfile(line, spec, cp, i + 1, j) : p00;
-    const p01 = u > 0 ? gridProfile(line, spec, cp, i, j + 1) : p00;
-    const p11 = t > 0 && u > 0 ? gridProfile(line, spec, cp, i + 1, j + 1) : p00;
+    const p10 = t > 0 ? gridProfile(line, spec, cp, i + 1, j, drift) : p00;
+    const p01 = u > 0 ? gridProfile(line, spec, cp, i, j + 1, drift) : p00;
+    const p11 = t > 0 && u > 0 ? gridProfile(line, spec, cp, i + 1, j + 1, drift) : p00;
     for (let k = 0; k < n; k++) {
       const lo = p00[k]! + t * (p10[k]! - p00[k]!);
       const hi = p01[k]! + t * (p11[k]! - p01[k]!);
@@ -258,7 +290,13 @@ export function rampZones(line: RacingLine): { from: number; to: number }[] {
 const inZone = (i: number, z: { from: number; to: number }): boolean =>
   z.from <= z.to ? i >= z.from && i <= z.to : i >= z.from || i <= z.to;
 
-export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: number, fear = 0): Float64Array {
+export function computeSpeedProfile(
+  line: RacingLine,
+  spec: CarSpec,
+  aLat: number,
+  fear = 0,
+  drift?: DriftBudget,
+): Float64Array {
   const n = line.n;
   const model = longitudinalModel(spec);
   const zones = rampZones(line);
@@ -271,7 +309,7 @@ export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: numbe
   const ice: IceCtx | null = line.hasIce
     ? { mask: line.ice, model: longitudinalModel(spec, true), grip: iceGripScale(spec) }
     : null;
-  const v = profilePasses(line, model, kappa, aLat, fear, pinned, null, ice);
+  const v = profilePasses(line, model, kappa, aLat, fear, pinned, null, ice, drift);
   if (zones.length === 0) return v;
   // pin each zone to one speed: what the free profile reaches there, within [lineMinSpeed, lineMaxSpeed] x design
   const R = TUNING.ai.ramps;
@@ -287,7 +325,7 @@ export function computeSpeedProfile(line: RacingLine, spec: CarSpec, aLat: numbe
         target[i] = t;
       }
   }
-  return profilePasses(line, model, kappa, aLat, fear, pinned, target, ice);
+  return profilePasses(line, model, kappa, aLat, fear, pinned, target, ice, drift);
 }
 
 /** The ice lane as the passes see it: the waypoints on it, the class's ice longitudinal model and its grip scale. */
@@ -307,12 +345,13 @@ function profilePasses(
   pinned: Uint8Array,
   target: Float64Array | null,
   ice: IceCtx | null,
+  drift?: DriftBudget,
 ): Float64Array {
   const n = line.n;
   const { ds, slope } = lineSteps(line);
   const v = new Float64Array(n);
   // on the ice lane the cornering budget and the brakes/drive are the class's ice versions
-  const gripAt = (i: number): number => (ice && ice.mask[i] ? ice.grip : 1);
+  const gripAt = (i: number): number => (ice && ice.mask[i] ? ice.grip : 1) * (drift ? drift.gains[i]! : 1);
   const modelAt = (i: number): LongitudinalModel => (ice && ice.mask[i] ? ice.model : model);
   for (let i = 0; i < n; i++) {
     v[i] = target && pinned[i] ? target[i]! : cornerSpeed(Math.abs(kappa[i]!), aLat * gripAt(i), fear, model.topSpeed);

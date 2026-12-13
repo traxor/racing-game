@@ -18,6 +18,7 @@ import {
 } from "../ai/SpeedProfile";
 import { TUNING } from "../config/tuning";
 import { hazardGrid } from "../ai/Hazards";
+import { computeDriftPlan, driftPlan } from "../ai/DriftPlan";
 import { rampPlan, wpIndex } from "../ai/Ramps";
 import { rampZones } from "../ai/SpeedProfile";
 import type { RampPose } from "../track/TrackLayout";
@@ -432,6 +433,53 @@ export function aiLineSuites(): UnitSuite[] {
           apexChecks(r, id, track, lineWithoutDummies(track));
           rampChecks(r, id, track);
         });
+      },
+    },
+    {
+      name: "unit: ai drift plan",
+      run: async (r: UnitRecorder, ctx: UnitContext) => {
+        const counts: Record<string, number> = {};
+        await withTracks(ctx, (id, track) => {
+          const a = computeDriftPlan(track);
+          const b = computeDriftPlan(track);
+          counts[id] = a.zones.length;
+          r.eq(`${id}: drift plan is deterministic`, JSON.stringify(a.zones), JSON.stringify(b.zones));
+          r.ok(`${id}: the cached plan is one object`, driftPlan(track) === driftPlan(track));
+          const line = racingLine(track);
+          const h = track.length / line.n;
+          let bad = 0;
+          let wrongTurn = 0;
+          for (const z of a.zones) {
+            for (let i = 0; i < line.n; i++) {
+              if (a.at[i] !== a.zones.indexOf(z)) continue;
+              const d = i * h;
+              if (line.ice[i] === 1) bad++;
+              for (const br of track.bridges) if (inArcRange(d, br, track.length)) bad++;
+              for (const t of track.tunnels) if (inArcRange(d, t, track.length)) bad++;
+              for (const rp of line.ramps) if (i >= rp.zoneFrom && i <= rp.zoneTo) bad++;
+            }
+            const deg = (z.turning * 180) / Math.PI;
+            if (deg < TUNING.ai.drift.minTurnDeg - 0.01 || deg > TUNING.ai.drift.maxTurnDeg + 0.01) wrongTurn++;
+            r.ok(`${id}: zone ${z.start}..${z.end} has a share in 0..1`, z.share > 0 && z.share <= 1);
+          }
+          r.eq(`${id}: no zone waypoint on a bridge, in a tunnel, on ice or on a ramp`, bad, 0);
+          r.eq(`${id}: every zone turns between minTurnDeg and maxTurnDeg`, wrongTurn, 0);
+          const g1 = a.gainsFor(1, 0, 999);
+          r.ok(`${id}: gain 1 is the identity`, g1.every((x) => x === 1));
+          const g = a.gainsFor(1.4, 40, 999);
+          let outside = 0;
+          let inside = 0;
+          for (let i = 0; i < line.n; i++) {
+            if (a.at[i]! < 0 && g[i] !== 1) outside++;
+            if (g[i]! > 1.4 + 1e-9 || g[i]! < 1) inside++;
+          }
+          r.eq(`${id}: the budget is 1 outside the zones`, outside, 0);
+          r.eq(`${id}: the budget inside the zones is within 1..gain`, inside, 0);
+          r.ok(`${id}: a higher speed cap never adds zones`, a.gainsFor(1.4, 40, 100).filter((x) => x > 1).length <= g.filter((x) => x > 1).length);
+        });
+        r.ok("skyline-loop has its square corners as zones", (counts["skyline-loop"] ?? 0) >= 4);
+        r.eq("pinewood-ridge has no zone (banked hairpin, fast sweeper)", counts["pinewood-ridge"], 0);
+        r.eq("frostline-pass has no zone (hairpins, ice)", counts["frostline-pass"], 0);
       },
     },
     {

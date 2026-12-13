@@ -32,6 +32,7 @@ import { LAUNCH_KMH, LAUNCH_WATCH_S, runLaunch, runLaunchReference } from "./aiL
 import { JamTracker } from "./jamTracker";
 import type { JamConfig } from "./jamTracker";
 import { runRecovery } from "./aiRecoveryScenarios";
+import { runSlideLaps } from "./aiPowerslideScenarios";
 import type { RecoveryKind } from "./aiRecoveryScenarios";
 import type { Check, ScenarioResult } from "./scenarios";
 import { workMs } from "./hostLoad";
@@ -1036,6 +1037,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: human-likeness (striker)",
   "ai: city-test clean laps (every class, expert; striker hard)",
   "ai: determinism",
+  "ai: bots powerslide (hard and expert, every class; easy and medium never)",
   "ai: no speed cap",
   "ai: reaction to a car dropped ahead",
   "ai: recovery scenarios",
@@ -1345,6 +1347,52 @@ export async function runAiScenarios(
       );
       rec.range(`${tag}: resets pressed`, r.resets, 0, 0, 0);
       rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, MAX_OFFROAD_SHARE);
+    }
+  });
+  await guard("ai: bots powerslide (hard and expert, every class; easy and medium never)", async (rec) => {
+    // Skyline's square corners and Canal's 90 degree corners (the maps whose zones pay); Pinewood and Frostline have no zone
+    // by design (banked hairpin, ice): the bot must not slide there at all.
+    const SLIDE_MAPS = ["skyline-loop", "canal-quarter"] as const;
+    for (const map of SLIDE_MAPS)
+      for (const cls of CAR_CLASSES.filter((c) => TUNING.ai.drift.classUse[c] > 0))
+        for (const diff of ["expert", "hard"] as const) {
+          const on = await runSlideLaps(ctx, cls, map, diff, LAPS, false);
+          const off = await runSlideLaps(ctx, cls, map, diff, LAPS, true);
+          const tag = `${cls} ${diff} ${map}`;
+          table.push(
+            `  ${tag.padEnd(34)} slides ${on.slides} (${on.driftTicks} ticks, longest ${on.longestSlide}) peak ${f(on.peakSlipDeg, 1)} of ${on.slipCapDeg} deg  lap ${f(on.best)} vs drift off ${f(off.best)} (${f((on.best / off.best - 1) * 100, 2)}%)  health lost ${f(on.healthLost, 1)}`,
+          );
+          rec.ok(`${tag}: laps finished`, on.best > 0 && off.best > 0, f(on.best));
+          rec.range(`${tag}: slides begun over ${LAPS} laps`, on.slides, 3, 60, 0);
+          rec.range(`${tag}: ticks in the longest slide`, on.longestSlide, 20, 180, 0);
+          rec.range(`${tag}: peak slip angle within the class cap (deg)`, on.peakSlipDeg, 5, on.slipCapDeg + 3, 1);
+          rec.range(`${tag}: no spin (peak slip below the spin guard, deg)`, on.peakSlipDeg, 0, TUNING.ai.drift.spinGuardDeg, 1);
+          rec.range(`${tag}: ticks with a wheel off the road`, on.offRoadTicks, 0, 0, 0);
+          rec.range(`${tag}: health lost`, on.healthLost, 0, 0, 1);
+          rec.ok(`${tag}: never wrecked`, !on.wrecked);
+          rec.range(`${tag}: ticks in a recovery state`, on.recoveries, 0, 0, 0);
+          rec.ok(`${tag}: drift off presses nothing`, off.pressTicks === 0, String(off.pressTicks), "0");
+          // expert: strictly faster; hard slides only a few tight corners (+-0.3% of the lap is the noise of its human model)
+          const slack = diff === "expert" ? 1 : 1.003;
+          rec.ok(
+            `${tag}: the lap is faster than with drifting off${diff === "expert" ? "" : " (within 0.3%)"}`,
+            on.best > 0 && on.best < off.best * slack,
+            `${f(on.best)} vs ${f(off.best)}`,
+            "faster",
+          );
+        }
+    for (const cls of CAR_CLASSES.filter((c) => TUNING.ai.drift.classUse[c] <= 0)) {
+      const on = await runSlideLaps(ctx, cls, "skyline-loop", "expert", LAPS, false);
+      rec.range(`${cls} expert skyline-loop: a class that does not slide never presses drift`, on.pressTicks, 0, 0, 0);
+    }
+    for (const map of ["pinewood-ridge", "frostline-pass"] as const) {
+      const on = await runSlideLaps(ctx, "striker", map, "expert", LAPS, false);
+      rec.range(`striker expert ${map}: no slide (no drift zone there)`, on.slides, 0, 0, 0);
+    }
+    for (const diff of ["medium", "easy"] as const) {
+      const on = await runSlideLaps(ctx, "striker", "skyline-loop", diff, LAPS, false);
+      rec.range(`striker ${diff} skyline-loop: drift button presses`, on.pressTicks, 0, 0, 0);
+      rec.range(`striker ${diff} skyline-loop: slides`, on.slides, 0, 0, 0);
     }
   });
   await guard("ai: determinism", async (rec) => {

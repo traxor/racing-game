@@ -232,6 +232,32 @@ the ground and leaves the box). The `ramps:` suite (`debug/rampScenarios.ts`) co
 - **Limit autopilot** (`race/Autopilot.ts`, the `balance:` laps) reads the same `car.spec.ice` for its corner speeds and brake
   decel on the lane (only on maps with ice).
 
+## Powerslides (v25 WP2, `ai/DriftPlan.ts`, `ai/DriftControl.ts`)
+
+Hard and expert bots press the drift button in a few corners (`TUNING.ai.drift`, skill fields `driftUse` / `driftGain` /
+`driftMinTurnDeg` / `driftMaxKmh`: easy and medium 0, hard gain 1.2 from 60 degrees of turning, expert gain 1.4 from 40).
+A powerslide keeps the momentum while the nose rotates, and the exit rotation turns the velocity faster than grip can:
+the gain is a higher entry speed plus a shorter corner, about 0.5 s on a squared 90 degree corner.
+
+Pipeline: `driftPlan(track)` (pure, cached per track, primed in `prime.ts`) turns the corner list into zones: a corner
+with 40-150 degrees of net turning, a line radius below 90 m, a grip corner speed (at `refGrip`) below `taperHiKmh`
+(120 km/h, the gain tapers from `taperLoKmh` 105: faster corners are won by grip), a half width of at least 5.5 m, and
+none of it on a bridge (plus a 60 m lead-in), in a tunnel, on ice or near a ramp. `gainsFor` gives the speed profile a
+per-waypoint cornering budget multiplier (`SpeedProfile` `DriftBudget`, in the cache key: a bot without a budget gets
+bit-identical profiles; a map without a zone gets none). `driftControl` runs after the controller's grip command: press
+`enterLeadM + enterLeadS x v` before the corner start when the corner asks more than grip gives and the velocity still has
+`enterMinDeg` to turn; hold with the steer into the corner; release when the turn still needed is below `releaseK` x the
+slip angle (the exit rotation then finishes the corner); steer `exitSteer` through the exit. While a slide runs (and
+`driftQuietTicks` after) the slip counter-steer and the adaptive grip drop are off; Recovery does not start a rejoin. An
+edge guard brakes when the car would reach the outside road edge within `guardS`. No slide in traffic: `mods.driftBlock`
+(a tactic other than "line", another car within `trafficM`), with a recovery aim, a ramp take or ice. `classUse` switches a
+class off (Wasp: its light body slides wide and crashes after the exit). `BotDriver.driftOff` is the test switch.
+
+Where it pays (striker, expert): Skyline Loop's four squared corners (-1.6%), Canal Quarter's tight harbour corner
+(-0.9%). Pinewood (a banked hairpin the grip line already takes at 31 m/s^2, a fast sweeper), Frostline (hairpins, ice),
+Canyon (no tight corner) and Stockholm (zones at 109-146 km/h lose to the grip line) have no zone: those laps are unchanged.
+Checks: `ai: bots powerslide`, `unit: ai drift plan`.
+
 ## Launch at GO (v25 WP-L)
 
 Every bot of every difficulty is at full throttle on the first racing tick. `BotRaceView.countdown` is true before
