@@ -1505,7 +1505,7 @@ export const TUNING = {
       },
       hard: {
         assist: { topSpeed: 1, engine: 1, grip: 1 },
-        gripUsage: 0.95,
+        gripUsage: 0.97,
         reactionMs: 180,
         steerNoise: 0.015,
         mistakeRate: 0.015,
