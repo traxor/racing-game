@@ -1,4 +1,5 @@
 // AI bot contracts: difficulty ids, the resolved per-bot skill and the debug view. Pure data, DOM-free.
+import type { CarAssist } from "../vehicle/CarClass";
 
 export const BOT_DIFFICULTIES = ["easy", "medium", "hard", "expert"] as const;
 export type BotDifficulty = (typeof BOT_DIFFICULTIES)[number];
@@ -9,6 +10,8 @@ export function isBotDifficulty(x: unknown): x is BotDifficulty {
 
 /** One bot's resolved skill: the TUNING.ai.difficulty row with seeded per-bot jitter applied. */
 export interface BotSkill {
+  /** Performance bonus of the bot's car (expert only; identity otherwise). Not jittered. */
+  assist: CarAssist;
   /** Fraction of the class's skidpad lateral acceleration the bot cornering plan uses (<= 1). */
   gripUsage: number;
   /** Perception delay, ms. */

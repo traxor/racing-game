@@ -91,6 +91,7 @@ import type { Weapon } from "../weapons/Weapon";
 import { CheckpointGates } from "./CheckpointGates";
 import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
+import { botAssist } from "../ai/skill";
 import { primeBotCaches } from "../ai/prime";
 import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
 import type { HazardInput } from "../ai/Perception";
@@ -770,7 +771,14 @@ export class RaceSession implements GameContext {
     if (opts.replica) {
       this.specs = [...opts.replica.racers]
         .sort((a, b) => a.index - b.index)
-        .map((r) => ({ name: r.name, control: "external" as const, color: r.color, carClass: r.carClass }));
+        .map((r) => ({
+          name: r.name,
+          control: "external" as const,
+          color: r.color,
+          carClass: r.carClass,
+          // a server-side bot's seat: its difficulty gives the car the same performance bonus as on the server
+          ...(r.bot ? { ai: { difficulty: r.bot } } : {}),
+        }));
     } else {
       this.specs = opts.racers && opts.racers.length > 0 ? opts.racers : DEFAULT_RACERS;
     }
@@ -925,6 +933,8 @@ export class RaceSession implements GameContext {
         role: "racer",
         env,
         carClass: spec.carClass,
+        // expert AI bots (here, or on the server for a replica) drive the assisted spec; nobody else does
+        ...(spec.ai && (spec.control === "ai" || this.replica) ? { assist: botAssist(spec.ai.difficulty) } : {}),
       });
       if (spec.noPickups) car.noPickups = true;
       this.racers.push(car);

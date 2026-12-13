@@ -152,19 +152,21 @@ interface ClassProfiles {
   readonly grid: Map<number, Float64Array>;
 }
 
-const profiles = new WeakMap<RacingLine, Map<string, ClassProfiles>>();
+// keyed by the resolved spec object: one cached instance per (class, assist), so an assisted car never reads the plain
+// class's profiles
+const profiles = new WeakMap<RacingLine, Map<CarSpec, ClassProfiles>>();
 
 function classProfiles(line: RacingLine, spec: CarSpec): ClassProfiles {
   let perLine = profiles.get(line);
   if (!perLine) {
-    perLine = new Map<string, ClassProfiles>();
+    perLine = new Map<CarSpec, ClassProfiles>();
     profiles.set(line, perLine);
   }
-  let cp = perLine.get(spec.classId);
+  let cp = perLine.get(spec);
   const C = TUNING.ai.control;
   if (!cp || cp.curve !== C.fearCurve || cp.onset !== C.fearOnset) {
     cp = { curve: C.fearCurve, onset: C.fearOnset, grid: new Map() };
-    perLine.set(spec.classId, cp);
+    perLine.set(spec, cp);
   }
   return cp;
 }

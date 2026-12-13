@@ -47,9 +47,9 @@
 //     expert only); the throttle is never touched, because nothing else in the driving reacts to a missile.
 import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
-import { resolveCarSpec } from "../vehicle/CarClass";
+
 import type { Car } from "../vehicle/Car";
-import type { CarClassId } from "../vehicle/CarClass";
+import type { CarSpec } from "../vehicle/CarClass";
 import { canAcceptAny, canFillAny, emptySlotShare } from "../weapons/loadout";
 import { grappleProbe, newGrappleProbe } from "../weapons/grappleMath";
 import type { GrappleProbe, GrappleWorld } from "../weapons/grappleMath";
@@ -299,10 +299,10 @@ export class Combat {
   constructor(
     private skill: BotSkill,
     readonly selfIndex: number,
-    carClass: CarClassId,
+    spec: CarSpec,
     dt: number,
   ) {
-    this.spec = resolveCarSpec(carClass);
+    this.spec = spec;
     this.lon = longitudinalModel(this.spec);
     this.brakeDecel = this.lon.brakeDecel;
     this.delay = delayTicks(skill.reactionMs, dt);

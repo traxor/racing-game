@@ -21,7 +21,30 @@ export interface CarDamageSpec {
   readonly partResist: number;
 }
 
-export type CarSpec = Readonly<Tuning["car"]> & { readonly classId: CarClassId; readonly damage: CarDamageSpec };
+/**
+ * A per-racer performance bonus (multipliers on the class spec). Only expert AI bots carry one (`TUNING.ai.difficulty`
+ * `.assist`, a deliberate handicap for the human); humans and every other bot run the plain class.
+ */
+export interface CarAssist {
+  /** x maxSpeedKmh and boostMaxSpeedKmh. */
+  readonly topSpeed: number;
+  /** x engineForce. */
+  readonly engine: number;
+  /** x frontMu / rearMu / frontGrip / rearGrip (the tyres' lateral grip). */
+  readonly grip: number;
+}
+
+export const IDENTITY_ASSIST: CarAssist = Object.freeze({ topSpeed: 1, engine: 1, grip: 1 });
+
+export const isIdentityAssist = (a: CarAssist | null | undefined): boolean =>
+  !a || (a.topSpeed === 1 && a.engine === 1 && a.grip === 1);
+
+export type CarSpec = Readonly<Tuning["car"]> & {
+  readonly classId: CarClassId;
+  readonly damage: CarDamageSpec;
+  /** Set on an assisted spec only. */
+  readonly assist?: CarAssist;
+};
 
 export type DeepPartial<T> = T extends readonly unknown[]
   ? T
@@ -77,9 +100,24 @@ function deepFreeze<T>(o: T): T {
 }
 
 const cache = new Map<CarClassId, CarSpec>();
+const assistCache = new Map<string, CarSpec>();
 
-/** The resolved, frozen spec of a class (one cached instance per id). */
-export function resolveCarSpec(id: CarClassId = DEFAULT_CAR_CLASS): CarSpec {
+/**
+ * The resolved, frozen spec of a class (one cached instance per id). With a non-identity `assist` the scaled spec of
+ * that (class, assist): top speed and boost cap x topSpeed, engine force x engine, tyre mu and grip x grip, and the
+ * cosmetic final drive / topSpeed so the gearbox revs as it does on the plain car. One cached instance per pair, so
+ * spec-keyed caches (gearbox, bot profiles, longitudinal models) stay bounded. An identity assist is the plain spec.
+ */
+export function resolveCarSpec(id: CarClassId = DEFAULT_CAR_CLASS, assist?: CarAssist | null): CarSpec {
+  if (assist && !isIdentityAssist(assist)) {
+    const key = `${id}|${assist.topSpeed}|${assist.engine}|${assist.grip}`;
+    let scaled = assistCache.get(key);
+    if (!scaled) {
+      scaled = assistedSpec(resolveCarSpec(id), assist);
+      assistCache.set(key, scaled);
+    }
+    return scaled;
+  }
   const hit = cache.get(id);
   if (hit) return hit;
   const { damage: dmg, ...carOver } = TUNING.carClasses[id];
@@ -95,6 +133,22 @@ export function resolveCarSpec(id: CarClassId = DEFAULT_CAR_CLASS): CarSpec {
   });
   cache.set(id, spec);
   return spec;
+}
+
+function assistedSpec(base: CarSpec, a: CarAssist): CarSpec {
+  const copy = mergeDeep(base as object, {}) as Record<string, unknown>;
+  return deepFreeze({
+    ...copy,
+    maxSpeedKmh: base.maxSpeedKmh * a.topSpeed,
+    boostMaxSpeedKmh: base.boostMaxSpeedKmh * a.topSpeed,
+    engineForce: base.engineForce * a.engine,
+    frontMu: base.frontMu * a.grip,
+    rearMu: base.rearMu * a.grip,
+    frontGrip: base.frontGrip * a.grip,
+    rearGrip: base.rearGrip * a.grip,
+    gearbox: { ...base.gearbox, ratios: [...base.gearbox.ratios], finalDrive: base.gearbox.finalDrive / a.topSpeed },
+    assist: { ...a },
+  }) as unknown as CarSpec;
 }
 
 /** Full droop length of the suspension, anchor to wheel centre. */

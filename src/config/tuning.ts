@@ -1433,6 +1433,7 @@ export const TUNING = {
     skillJitter: 0.03,
     difficulty: {
       easy: {
+        assist: { topSpeed: 1, engine: 1, grip: 1 },
         gripUsage: 0.65,
         reactionMs: 380,
         steerNoise: 0.045,
@@ -1455,6 +1456,7 @@ export const TUNING = {
         driftMaxKmh: 999,
       },
       medium: {
+        assist: { topSpeed: 1, engine: 1, grip: 1 },
         gripUsage: 0.79,
         reactionMs: 260,
         steerNoise: 0.03,
@@ -1477,6 +1479,7 @@ export const TUNING = {
         driftMaxKmh: 999,
       },
       hard: {
+        assist: { topSpeed: 1, engine: 1, grip: 1 },
         gripUsage: 0.95,
         reactionMs: 180,
         steerNoise: 0.015,
@@ -1499,6 +1502,8 @@ export const TUNING = {
         driftMaxKmh: 125,
       },
       expert: {
+        // Expert only: a deliberate performance bonus over the plain class (CarAssist; docs/AI.md "Expert assist"). Not jittered.
+        assist: { topSpeed: 1.05, engine: 1.06, grip: 1.03 },
         gripUsage: 0.99,
         reactionMs: 120,
         steerNoise: 0.01,

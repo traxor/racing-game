@@ -12,8 +12,8 @@
 import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { Car } from "../vehicle/Car";
-import { resolveCarSpec } from "../vehicle/CarClass";
-import type { CarClassId } from "../vehicle/CarClass";
+
+import type { CarSpec } from "../vehicle/CarClass";
 import type { ControlMemory, DriveMods } from "./Controller";
 import { cornersOf, delayTicks, wallLimits } from "./HumanModel";
 import type { Corner } from "./RacingLine";
@@ -105,10 +105,9 @@ export class Tactics {
   constructor(
     private skill: BotSkill,
     readonly selfIndex: number,
-    carClass: CarClassId,
+    spec: CarSpec,
     dt: number,
   ) {
-    const spec = resolveCarSpec(carClass);
     this.bComf = longitudinalModel(spec).brakeDecel * TUNING.ai.tactics.brakeShare;
     this.halfA = spec.length / 2;
     this.halfL = spec.width / 2;
