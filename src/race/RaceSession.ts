@@ -184,7 +184,6 @@ import {
 } from "../net/Interpolator";
 import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
-import { SkyMissile } from "../weapons/SkyMissile";
 import { skyhammerSolution } from "../weapons/Skyhammer";
 import { carCovered } from "../weapons/cover";
 import { SkyReticle } from "../effects/SkyReticle";
@@ -2860,14 +2859,14 @@ export class RaceSession implements GameContext {
       if (wp.done || !(wp instanceof ChainWeights)) continue;
       const d = wp.direction;
       const t = chainThreatened(this.cars, wp.ownerCar, wp.position, d.x, d.z);
-    // v26: the bots' view of Skyhammers in flight (aimed at whom, which phase) and of who is still racing (their target pick)
-    if (w.racerLive.length !== this.racers.length) w.racerLive = new Uint8Array(this.racers.length);
-    for (let i = 0; i < this.racers.length; i++) w.racerLive[i] = this.racerActive(this.racers[i]!) ? 1 : 0;
-    for (const wp of this.weapons) {
-      if (wp.done || !(wp instanceof SkyMissile)) continue;
-      const t = wp.targetCar;
-      w.addSky(t ? this.cars.indexOf(t) : -1, wp.phase === "climb" ? 0 : wp.phase === "cruise" ? 1 : 2);
-    }
+      // v26: the bots' view of Skyhammers in flight (aimed at whom, which phase) and of who is still racing (their target pick)
+      if (w.racerLive.length !== this.racers.length) w.racerLive = new Uint8Array(this.racers.length);
+      for (let i = 0; i < this.racers.length; i++) w.racerLive[i] = this.racerActive(this.racers[i]!) ? 1 : 0;
+      for (const wp of this.weapons) {
+        if (wp.done || !(wp instanceof SkyMissile)) continue;
+        const t = wp.targetCar;
+        w.addSky(t ? this.cars.indexOf(t) : -1, wp.phase === "climb" ? 0 : wp.phase === "cruise" ? 1 : 2);
+      }
       if (t === null) continue;
       w.addMissile(
         wp.position.x,
@@ -2921,25 +2920,25 @@ export class RaceSession implements GameContext {
       hz.kind = HZ_BARRIER;
       hz.owner = b.owner;
       hz.x = b.position.x;
-    // the reticle of a Skyhammer in its dive: a short-lived soft hazard for the cars beside the target (expert bots steer round it)
-    for (const wp of this.weapons) {
-      if (wp.done || !(wp instanceof SkyMissile) || wp.phase !== "dive") continue;
-      const t = wp.targetCar;
-      if (!t) continue;
-      const a = wp.aimPoint;
-      hz.id = SKY_HAZARD_ID + w.hazardCount;
-      hz.kind = HZ_SKY;
-      hz.owner = this.cars.indexOf(t);
-      hz.x = a.x;
-      hz.y = t.position.y;
-      hz.z = a.z;
-      hz.yaw = 0;
-      hz.halfAlong = hz.halfAcross = TUNING.ai.combat.skyBystanderRadiusM;
-      hz.vx = t.velocity.x;
-      hz.vz = t.velocity.z;
-      hz.age = 0;
-      w.addHazard(hz, this.track);
-    }
+      // the reticle of a Skyhammer in its dive: a short-lived soft hazard for the cars beside the target (expert bots steer round it)
+      for (const wp of this.weapons) {
+        if (wp.done || !(wp instanceof SkyMissile) || wp.phase !== "dive") continue;
+        const t = wp.targetCar;
+        if (!t) continue;
+        const a = wp.aimPoint;
+        hz.id = SKY_HAZARD_ID + w.hazardCount;
+        hz.kind = HZ_SKY;
+        hz.owner = this.cars.indexOf(t);
+        hz.x = a.x;
+        hz.y = t.position.y;
+        hz.z = a.z;
+        hz.yaw = 0;
+        hz.halfAlong = hz.halfAcross = TUNING.ai.combat.skyBystanderRadiusM;
+        hz.vx = t.velocity.x;
+        hz.vz = t.velocity.z;
+        hz.age = 0;
+        w.addHazard(hz, this.track);
+      }
       hz.y = b.position.y;
       hz.z = b.position.z;
       hz.yaw = b.yaw;
@@ -5338,7 +5337,13 @@ export class RaceSession implements GameContext {
     if (this.replica) {
       for (const v of this.missileVisuals.values()) {
         if (v.kind !== "skyhammer" || v.target < 0) continue;
-        const t = this.racers[v.target];
+        if (v.phase === "climb") continue;
+        const a = v.aimPoint;
+        if (a) {
+          add(a.x, a.y, a.z, v.position.x, v.position.y, v.position.z);
+          continue;
+        }
+        const t = this.racers[v.target]; // no aim point on the wire yet: under the locked racer
         if (t) add(t.position.x, t.position.y, t.position.z, v.position.x, v.position.y, v.position.z);
       }
     } else {

@@ -679,7 +679,7 @@ export class Hud {
     slot.addControl(this.slotLabel);
 
     // refused press note (v26 Skyhammer): across the artwork, hidden unless flashed (itemRefused)
-    this.refuseText = text("NO TARGET", 30, {
+    this.refuseText = text("NO TARGET", 24, {
       h: Control.HORIZONTAL_ALIGNMENT_CENTER,
       v: Control.VERTICAL_ALIGNMENT_CENTER,
       weight: "800",
