@@ -155,7 +155,7 @@ interface Trail {
 /** Trail records built ahead (warm-up) per projectile kind's trail scale, so a launch finds one ready. Sized for a
  *  pack of 8 in combat (a record is held for the flight + 1.4 s): with half these, every race still built ~40 GPU
  *  systems mid-race (each one creates its own textures). */
-const TRAIL_PREFILL: Record<string, number> = { missile: 8, tailgunner: 6, hornet: 24, dart: 12 };
+const TRAIL_PREFILL: Record<string, number> = { missile: 8, tailgunner: 6, hornet: 24, dart: 12, skyhammer: 2 };
 
 const TMP_UP = new Vector3(0, 1, 0);
 const AWAY = new Vector3(0, -500, 0);
@@ -202,6 +202,7 @@ export class Particles {
   private kIceShards!: Kind;
   private kIceMist!: Kind;
   private kSmokeBurst!: Kind;
+  private kDustRing!: Kind;
   private readonly warmShots: OneShot[] = [];
   private readonly warmTrails: Trail[] = [];
   /** this.time at which a warm-up started by setGpu parks its systems (-1: none pending). */
@@ -481,6 +482,36 @@ export class Particles {
       },
       4,
     );
+    // Skyhammer impact (v26): a flat ring of dust thrown outward over the ground (horizontal directions, a fast start)
+    this.kDustRing = this.mkKind({
+      name: "dustRing",
+      texture: smoke,
+      capacity: 70,
+      emitRate: 0,
+      life: [0.9, 1.6],
+      size: [2.2, 3.6],
+      power: [14, 22],
+      additive: false,
+      gravity: new Vector3(0, 0.3, 0),
+      dir1: new Vector3(-1, 0.02, -1),
+      dir2: new Vector3(1, 0.14, 1),
+      box: [new Vector3(-0.5, 0, -0.5), new Vector3(0.5, 0.2, 0.5)],
+      colors: [
+        [0, [0.62, 0.55, 0.45, 0.0]],
+        [0.08, [0.62, 0.55, 0.45, 0.55]],
+        [1, [0.55, 0.5, 0.44, 0]],
+      ],
+      sizeGradient: [
+        [0, 0.5],
+        [1, 2.2],
+      ],
+      velocityGradient: [
+        [0, 1],
+        [1, 0.05],
+      ],
+      angularSpeed: [-0.8, 0.8],
+      initialRotation: [0, 6.28],
+    });
     // deploy puffs: one kind per tint (the colour gradient is baked into a system); RaceSession's tints
     for (const t of DEPLOY_TINTS) this.puffKind(t[0], t[1], t[2]);
     for (const look of Object.values(PROJECTILE_LOOKS)) this.trailKind(look.trail);
@@ -524,6 +555,8 @@ export class Particles {
   private trailKind(scale: number): TrailKind {
     for (const k of this.trailKinds) if (k.scale === scale) return k;
     const sz = 0.4 + 0.6 * scale;
+    // v26 Skyhammer (scale >= 2): a thick smoke column that lives ~3 s, so the launch and the cruise show from far away
+    const heavy = scale >= 2;
     const flame: Kind = {
       free: [],
       prefill: 0,
@@ -555,10 +588,10 @@ export class Particles {
       spec: {
         name: "missileSmoke",
         texture: this.smoke,
-        capacity: Math.max(24, Math.round(280 * scale)),
-        emitRate: 160 * scale,
-        life: [0.7, 1.2],
-        size: [0.35 * sz, 0.55 * sz],
+        capacity: heavy ? 1100 : Math.max(24, Math.round(280 * scale)),
+        emitRate: (heavy ? 130 : 160) * scale,
+        life: heavy ? [2.4, 3.6] : [0.7, 1.2],
+        size: heavy ? [0.8 * sz, 1.2 * sz] : [0.35 * sz, 0.55 * sz],
         power: [0.2, 0.9],
         additive: false,
         gravity: new Vector3(0, 0.5, 0),
@@ -1337,6 +1370,17 @@ export class Particles {
     this.fire(o, Math.max(16, Math.round(130 * Math.min(1, s * s + 0.3))));
   }
 
+  /** A ring of dust thrown outward along the ground at `position` (the Skyhammer's impact); `scale` 1 = the full ring. */
+  dustRing(position: Vector3, scale = 1): void {
+    const o = this.take(this.kDustRing);
+    o.at.copyFrom(position);
+    o.at.y += 0.3;
+    const sp = o.kind.spec;
+    o.ps.minEmitPower = sp.power[0] * scale;
+    o.ps.maxEmitPower = sp.power[1] * scale;
+    this.fire(o, 46);
+  }
+
   /** A short dust puff where a deployable (oil, spikes, barrier, mine) lands; `tint` = the puff colour (linear rgb). */
   deployPuff(position: Vector3, tint: [number, number, number] = DEFAULT_TINT): void {
     const o = this.take(this.puffKind(tint[0], tint[1], tint[2]));
@@ -1703,7 +1747,7 @@ export class Particles {
     if (t.stopped) return;
     t.stopped = true;
     for (const s of t.systems) s.stop();
-    t.disposeAt = this.time + 1.4; // longest particle life is ~1.2 s
+    t.disposeAt = this.time + (t.kind.scale >= 2 ? 3.8 : 1.4); // longest particle life is ~1.2 s (the Skyhammer column: 3.6 s)
   }
 
   /** Builds a system (GPU if enabled/supported, else CPU) from a spec. Not started. */
