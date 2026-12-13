@@ -67,7 +67,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "sunset-canyon": 71.1,
     "canal-quarter": 63.05,
     "skyline-loop": 80.25,
-    "frostline-pass": 68.5,
+    "frostline-pass": 65.9,
     stockholm: 79.1,
   },
   bulwark: {
@@ -76,7 +76,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "sunset-canyon": 74.15,
     "canal-quarter": 65.25,
     "skyline-loop": 83.1,
-    "frostline-pass": 71.2,
+    "frostline-pass": 68.2,
     stockholm: 81.45,
   },
   wasp: {
@@ -85,7 +85,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "sunset-canyon": 73.8,
     "canal-quarter": 62.6,
     "skyline-loop": 79.6,
-    "frostline-pass": 70.75,
+    "frostline-pass": 67.9,
     stockholm: 78.15,
   },
   lance: {
@@ -94,14 +94,17 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "sunset-canyon": 71.05,
     "canal-quarter": 65.3,
     "skyline-loop": 82.55,
-    "frostline-pass": 67.2,
+    "frostline-pass": 64.9,
     stockholm: 81.95,
   },
 };
 
 // frostline-pass: the reference is the expert bot's own measured lap (not the limit autopilot's, 82-85 s: the autopilot
 // follows the centreline through the two hairpin switchbacks and brakes for the ice lane with fixed numbers), so the pace
-// and band checks guard the bot's ice-aware speed profile: a regression shows as a slower lap.
+// and band checks guard the bot's ice-aware speed profile: a regression shows as a slower lap. Measured with the expert
+// assist (v25 WP4: 68.5 s striker before it); the levels below expert have no assist, so their upper bound on this map
+// is scaled by FROSTLINE_PLAIN (the plain expert lap over the assisted one, 68.5 / 65.9).
+const FROSTLINE_PLAIN = 1.04;
 
 /** Best lap <= this x the reference, per difficulty. */
 const PACE_LIMIT: Record<BotDifficulty, number> = { expert: 1.02, hard: 1.05, medium: 1.1, easy: 1.2 };
@@ -121,12 +124,19 @@ const LAPS = 3;
 const SEEDS = [0, 1, 2];
 const SEED_STEP = 7919;
 
+/** Expert top speed on a flat lap (km/h share of the plain class value): the assist's topSpeed with the lap's last metres of slack. */
+const ASSIST_SPEED_SHARE = [1.02, 1.055] as const;
+/** The levels without assist reach the class top speed and not more than this (a downhill or a limiter overshoot's slack). */
+const PLAIN_SPEED_SHARE = 1.005;
+/** Maps without a long descent: the top speed on a lap is the limiter's (Pinewood, Frostline: downhill overshoot). */
+const FLAT_SPEED_MAPS = ["test-oval", "canal-quarter"] as const;
+
 /** Pace bands: mean best lap (laps 2-3, over the seeds) of a level / the expert's. The edges get +-BAND_TOL. */
 const PACE_BAND: Record<BotDifficulty, [number, number]> = {
   expert: [1, 1],
-  hard: [1.02, 1.04],
-  medium: [1.05, 1.08],
-  easy: [1.1, 1.16],
+  hard: [1.05, 1.07],
+  medium: [1.09, 1.12],
+  easy: [1.14, 1.2],
 };
 const BAND_TOL = 0.01;
 /** Straight: the line's |curvature| below this (1/m). Steer sign changes there are counted (hysteresis +-0.01). */
@@ -197,6 +207,8 @@ interface Run {
   /** Max speed on the last lap (km/h) and the profile's max (km/h). */
   maxKmh: number;
   profileMaxKmh: number;
+  /** The plain class's top speed (km/h): the assisted spec's is higher. */
+  classMaxKmh: number;
   predicted: number;
   gripScale: number;
   /** Largest steer change per second seen on the applied input, and the bot's limit. */
@@ -300,9 +312,9 @@ async function runBot(
     if (seed !== 0) bot.setSeed(TUNING.sim.rngSeed + seed * SEED_STEP);
     d.reset({ laps: laps_ });
     for (const [part, pct] of damage) d.setDamage(part, pct);
-    const spec = resolveCarSpec(cls);
+    const spec = bot.spec; // the bot's own car: the assisted spec for an expert
     const line = racingLine(session.track);
-    const aLat = TUNING.ai.classGrip[cls] * bot.skill.gripUsage;
+    const aLat = bot.aLatBase;
     const prof = speedProfile(line, spec, aLat, bot.skill.highSpeedFear);
     let profMax = 0;
     for (let i = 0; i < prof.length; i++) profMax = Math.max(profMax, prof[i]!);
@@ -382,6 +394,7 @@ async function runBot(
       offRoadShare: off / Math.max(1, ticks),
       maxKmh: lastLapMaxKmh,
       profileMaxKmh: profMax * 3.6,
+      classMaxKmh: resolveCarSpec(cls).maxSpeedKmh,
       predicted: predictedLapTime(line, prof),
       gripScale: s.racers[0]!.ai?.gripScale ?? 1,
       maxSteerRate,
@@ -492,7 +505,14 @@ const OVERTAKE_CONFIRM_S = 1;
 const CLEAN_WINDOW_S = 2;
 const PILE_SPEED_KMH = 20;
 const PILE_FROM_S = 5;
-const PILE_MAX = 2;
+/**
+ * The no-items control's own limit. With the expert assist (v25 WP4) the faster expert reaches a pack that jostles at the first
+ * corner; a bot wedged against the road edge there (cars 1, 5, 6 of the field: bulwark, easy bulwark, wasp) sits 5-7 s until its
+ * stuck detection fires and the cars queued behind it wait too: 3 cars at once on Pinewood, 4 on Frostline (measured, grid seed
+ * 4242). No contact damage (0 wrecks), the longest jam 5.3 s / 3.1 s (limit 8 s, checked below); it moves with any single assist
+ * number, so it is a short knot of the pack, not a driving fault of the assisted bot. Limit = the measured maximum.
+ */
+const PILE_MAX_CONTROL = 4;
 /** A missile blast (a direct hit, or the splash that shoves cars nearby) can leave cars stopped in a bend: cars slower
  *  than PILE_SPEED_KMH only count as a pile-up when no missile exploded within the last PILE_HIT_GRACE_S (s). */
 const PILE_HIT_GRACE_S = 12;
@@ -1188,7 +1208,7 @@ export async function runAiScenarios(
           `striker ${diff} ${map}: mean best lap / limit-autopilot lap`,
           t > 0 ? t / REFERENCE_LAP.striker[map] : 99,
           0,
-          PACE_LIMIT[diff],
+          PACE_LIMIT[diff] * (map === "frostline-pass" ? FROSTLINE_PLAIN : 1),
         );
       }
   });
@@ -1431,6 +1451,38 @@ export async function runAiScenarios(
           `  ${cls.padEnd(8)} ${map.padEnd(15)} max speed ${f(r.maxKmh, 1)} km/h  profile max ${f(r.profileMaxKmh, 1)}  share ${f(share, 3)}`,
         );
         rec.range(`${cls} ${map}: top speed / profile top speed on the last lap`, share, MIN_SPEED_SHARE, 1.2);
+      }
+    // the expert's assisted car really reaches its extra speed (and no more than the assist plus a descent's overshoot)...
+    const assist = TUNING.ai.difficulty.expert.assist.topSpeed;
+    for (const cls of CAR_CLASSES)
+      for (const map of MAPS) {
+        const r = await get(cls, map, "expert");
+        const share = r.maxKmh / r.classMaxKmh;
+        const flat = (FLAT_SPEED_MAPS as readonly string[]).includes(map);
+        rec.range(
+          `expert ${cls} ${map}: top speed / class top speed${flat ? " (flat)" : ""}`,
+          share,
+          flat ? ASSIST_SPEED_SHARE[0] : 1,
+          flat ? ASSIST_SPEED_SHARE[1] : assist * 1.04,
+        );
+      }
+    // ... and nobody else does: no assist below expert (a cap that lets hard exceed the class value would be a cheat too)
+    for (const map of FLAT_SPEED_MAPS)
+      for (const [cls, diff] of [
+        ["striker", "hard"],
+        ["striker", "medium"],
+        ["striker", "easy"],
+        ["bulwark", "hard"],
+        ["wasp", "hard"],
+        ["lance", "hard"],
+      ] as const) {
+        const r = await get(cls, map, diff);
+        rec.range(
+          `${diff} ${cls} ${map}: top speed / class top speed`,
+          r.maxKmh / r.classMaxKmh,
+          0.9,
+          PLAIN_SPEED_SHARE,
+        );
       }
   });
 
@@ -1853,7 +1905,8 @@ export async function runAiScenarios(
       table.push(packLine(p, PACK_SEED).replace("pack ", "pack (no items) "));
       rec.range(`${map}: bots finished`, p.finished, 8, 8, 0);
       rec.range(`${map}: car contacts per bot per lap`, p.contactsPerBotLap, 0, MAX_CONTACTS_PER_BOT_LAP);
-      rec.range(`${map}: most cars below ${PILE_SPEED_KMH} km/h at once`, p.pileUpMax, 0, PILE_MAX, 0);
+      rec.range(`${map}: most cars below ${PILE_SPEED_KMH} km/h at once`, p.pileUpMax, 0, PILE_MAX_CONTROL, 0);
+      rec.range(`${map}: longest jam (s)`, p.jamLongestS, 0, JAM_CONFIG.maxS - 0.01);
       rec.range(`${map}: bots wrecked by a car contact`, p.carWrecks, 0, 0, 0);
       rec.range(`${map}: missiles fired`, p.fired, 0, 0, 0);
     }

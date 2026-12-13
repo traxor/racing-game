@@ -40,7 +40,7 @@ import { isRam, ramSplit } from "../weapons/ram";
 import type { NetCar } from "../net/protocol";
 import { RaycastVehicle } from "./RaycastVehicle";
 import { gearboxSpecOf, resolveCarSpec, suspensionFullLength } from "./CarClass";
-import type { CarClassId, CarSpec } from "./CarClass";
+import type { CarAssist, CarClassId, CarSpec } from "./CarClass";
 import type { CarState } from "./CarState";
 import { newGearbox, stepGearbox } from "./gearbox";
 import type { GearboxSpec, GearboxState } from "./gearbox";
@@ -98,6 +98,8 @@ export interface CarOptions {
   env?: CarEnvironment;
   /** Car class (default striker): selects the resolved CarSpec. */
   carClass?: CarClassId;
+  /** Performance bonus of an expert AI bot (CarClass.ts `CarAssist`); absent = the plain class. */
+  assist?: CarAssist;
 }
 
 type WheelVisual = WheelParts;
@@ -336,7 +338,7 @@ export class Car {
     this.role = opts.role;
     this.spot = opts.spot;
     this.env = opts.env ?? null;
-    this.spec = resolveCarSpec(opts.carClass);
+    this.spec = resolveCarSpec(opts.carClass, opts.assist);
     this.gearboxSpec = gearboxSpecOf(this.spec);
     this.mounts = mountPoints(this.spec);
     this.hp = new CarHealth(this.spec.damage, this.spec.air);

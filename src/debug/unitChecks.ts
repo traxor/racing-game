@@ -41,6 +41,7 @@ import type { Box } from "../ui/menu/menuLogic";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { ScenarioResult } from "./scenarios";
 import { aiSuite } from "./unitChecksAi";
+import { assistSuites } from "./unitChecksAssist";
 import { aiLineSuites } from "./unitChecksAiLine";
 import { aiRecoverySuites } from "./unitChecksAiRecovery";
 import { botFieldSuite, lockSuite } from "./unitChecksBots";
@@ -1033,6 +1034,7 @@ export function unitSuites(): UnitSuite[] {
     carClassSuite(),
     handlingSuite(),
     aiSuite(),
+    ...assistSuites(),
     botFieldSuite(),
     lockSuite(),
     loadSuite(),

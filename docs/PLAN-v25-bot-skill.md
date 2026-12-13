@@ -126,6 +126,27 @@ like cheating, extra straight-line speed reads as a strong car). Implementation:
 
 Rejected: rubber-banding (speed by race position). It feels unfair in both directions and breaks determinism checks.
 
+**Done (the product owner asked for it explicitly, so the decision gate was skipped).** Numbers used:
+`TUNING.ai.difficulty.expert.assist = { topSpeed: 1.05, engine: 1.06, grip: 1.03 }`, every other level 1 / 1 / 1 (not
+jittered). Unlike the draft above it also gives 3% tyre grip (`frontMu`, `rearMu`, `frontGrip`, `rearGrip`; the bot's cornering
+budget `aLatBase` carries the same factor) and the cosmetic gearbox `finalDrive` is divided by `topSpeed` so the tach reads as before.
+Where: `resolveCarSpec(classId, assist)` (one cached scaled spec per pair, identity = the plain object), `Car` option
+`assist`, `RacerSpec.assist` (default for an `"ai"` racer: `botAssist(difficulty)`; the online replica sets it from
+`NetRacer.bot`, which already carries the difficulty, so no protocol change), `BotDriver.spec` / `aLatBase`, profile
+cache keyed by the spec object, `Combat` / `Tactics` take the spec. docs/AI.md "Expert assist".
+
+Measured (striker seed 0, best of laps 2-3, `ai: pace`): expert lap before -> after, all four classes within these
+ranges: test-oval 21.4 -> 20.8 s (2.4-3.0%), Pinewood 62.7 -> 60.2 (3.9-4.3%), Canyon 66.7 -> 63.6 (4.7%), Canal 53.4 ->
+51.6 (2.8-3.7%), Skyline 65.4 -> 63.3 (2.5-3.3%), Frostline 68.6 -> 65.9 (3.3-4.1%), Stockholm 64.2 -> 62.6 (2.3-2.7%); about
+3.4% on average, a bit above the 1.5-2.5% estimate (corners gain from grip and engine too, not only straights). Top speed on
+a flat lap 1.046-1.050 x the class value (limit 1.05); other levels <= 1.005. Bands (mean best lap / expert, 3 seeds) moved by
++0.03 to +0.04: hard 1.011-1.035 -> 1.045-1.077, medium 1.044-1.081 -> 1.095-1.122, easy 1.097-1.147 -> 1.151-1.185; the
+`PACE_BAND` limits were shifted with the same widths (hard 1.05-1.07, medium 1.09-1.12, easy 1.14-1.20, +-0.01 tolerance).
+`ai: clean laps` unchanged and green. Known fallout: the 8-bot pack control without items (`ai: pack race without items`)
+reaches 3 (Pinewood) and 4 (Frostline) cars under 20 km/h at once with the expert in the pack (limit 2): a knot of slow bots
+in the 'avoid' state at the first corner / on the ice lane that the faster expert runs into; the 8 s jam check and every other
+pack variant pass. Chaos-sensitive (it moves with any one of the three assist numbers), traffic tuning is not part of WP4.
+
 ### WP-L: launch at GO (all difficulties; independent, can ship first)
 
 Every bot, easy included, is at full throttle the tick the countdown ends.

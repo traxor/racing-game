@@ -19,7 +19,7 @@ import type { IceBlastKind } from "./race/IceHoles";
 import type { TetherOpts, TetherSystem } from "./race/Tethers";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
-import type { CarClassId } from "./vehicle/CarClass";
+import type { CarAssist, CarClassId } from "./vehicle/CarClass";
 import type { CarState } from "./vehicle/CarState";
 import type { DamagePart } from "./vehicle/Damage";
 import type { Concealment } from "./weapons/concealment";
@@ -193,6 +193,11 @@ export interface RacerSpec {
   carClass?: CarClassId;
   /** ai only: the bot's difficulty. Default "medium". */
   ai?: { difficulty: BotDifficulty };
+  /**
+   * The car's performance bonus (expert bots; vehicle/CarClass.ts `CarAssist`). Default: an "ai" racer gets its difficulty's
+   * (`botAssist`), everyone else none. An online replica / a mirror of such a race sets it on the "external" copy of a bot.
+   */
+  assist?: CarAssist;
   /** Drives through item boxes and repair kits without taking them (the tutorial's Rookie; always set for it there). */
   noPickups?: boolean;
 }

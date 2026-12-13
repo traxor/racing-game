@@ -4,14 +4,15 @@ import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { InputState } from "../types";
 import type { Car } from "../vehicle/Car";
-import type { CarClassId } from "../vehicle/CarClass";
+import { resolveCarSpec } from "../vehicle/CarClass";
+import type { CarAssist, CarClassId, CarSpec } from "../vehicle/CarClass";
 import { mulberry32 } from "../core/rng";
 import { drive, newControlMemory, resetControlMemory } from "./Controller";
 import { HumanModel } from "./HumanModel";
 import type { Traffic } from "./Perception";
 import { Tactics } from "./Tactics";
 import { Combat } from "./Combat";
-import { resolveBotSkill } from "./skill";
+import { botAssist, resolveBotSkill } from "./skill";
 import { Recovery } from "./Recovery";
 import type { ZoneSet } from "./DriftPlan";
 import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
@@ -44,17 +45,31 @@ export class BotDriver {
     readonly difficulty: BotDifficulty,
     readonly carClass: CarClassId,
     private seed: number = TUNING.sim.rngSeed,
+    /**
+     * The performance bonus of the car this bot drives (default: its difficulty's, expert only). A bot that drives a
+     * plain car (a protocol test client on a human seat) passes IDENTITY_ASSIST so it plans with the car it has.
+     */
+    readonly assist: CarAssist = botAssist(difficulty),
   ) {
+    this.spec = resolveCarSpec(carClass, assist);
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(difficulty, this.rng);
     this.humanModel = new HumanModel(this.rng, this.skillValue);
-    this.tactics = new Tactics(this.skillValue, racerIndex, carClass, TUNING.sim.fixedDt);
-    this.combatMind = new Combat(this.skillValue, racerIndex, carClass, TUNING.sim.fixedDt);
+    this.tactics = new Tactics(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
+    this.combatMind = new Combat(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
     this.combatMind.seed = this.seedFor();
   }
 
   private seedFor(): number {
     return (this.seed ^ hashIndex(this.racerIndex)) >>> 0;
+  }
+
+  /** The resolved spec of this bot's car (the plain class, or the assisted one). */
+  readonly spec: CarSpec;
+
+  /** The cornering budget before adaptation: the class's skidpad number x the skill's grip usage x the assist's grip. */
+  get aLatBase(): number {
+    return TUNING.ai.classGrip[this.carClass] * this.skillValue.gripUsage * this.assist.grip;
   }
 
   get skill(): BotSkill {
@@ -121,7 +136,7 @@ export class BotDriver {
     else if (this.goTicks < 1e9) this.goTicks++;
     mods.goT = this.goTicks * dt;
     mods.launch = countdown || mods.goT <= TUNING.ai.launch.launchS;
-    const aLatBase = TUNING.ai.classGrip[this.carClass] * this.skillValue.gripUsage;
+    const aLatBase = this.aLatBase;
     if (
       rec.step(
         car,

@@ -52,10 +52,33 @@ All numbers: `TUNING.ai` (`config/tuning.ts`).
 
 - `difficulty.<easy|medium|hard|expert>`: `gripUsage` (share of the grip the speed profile uses: sets pace),
   `reactionMs`, `steerNoise`, `mistakeRate`, `brakeJitterM`, `brakeBiasM`, `aggression` (overtake and fire eagerness),
-  `itemPatienceS`, rate limits and lags, `lineErrorM`, `highSpeedFear`. `skillJitter` is the seeded per-bot spread.
+  `itemPatienceS`, rate limits and lags, `lineErrorM`, `highSpeedFear`, `assist` (expert only, see below). `skillJitter` is the seeded per-bot spread.
 - `classGrip`: per-class reference lateral acceleration; `control`, `human`, `tactics`, `combat`: the stages above.
 - Change `gripUsage` first for pace, then re-run `npm run sim -- ai:` and read the pace and band tables. Bands are
   checked per difficulty against the expert reference lap; the order easy > medium > hard > expert must hold.
+
+### Expert assist (v25 WP4)
+
+**A deliberate handicap for the human, on purpose:** expert bots drive a slightly better car than the class. The product
+owner asked for it (a real challenge); easy, medium and hard get none and humans never do. `TUNING.ai.difficulty.<level>.assist =
+{ topSpeed, engine, grip }` (not jittered): expert 1.05 / 1.06 / 1.03, every other level 1 / 1 / 1.
+
+- Mechanism: `resolveCarSpec(classId, assist)` (`vehicle/CarClass.ts`) returns a scaled, frozen spec, one cached instance
+  per (class, assist) (an identity assist returns the plain cached spec itself): `maxSpeedKmh` and `boostMaxSpeedKmh` x
+  `topSpeed`, `engineForce` x `engine`, `frontMu` / `rearMu` / `frontGrip` / `rearGrip` x `grip`, and the cosmetic gearbox
+  `finalDrive` / `topSpeed` (the HUD tach reads the same at the higher top speed). Nothing else changes (mass, brakes,
+  steering, damage, drift numbers are the class's).
+- Applied where: any `"ai"` racer of difficulty expert, offline (menu bots, `?racers=N&ai=expert`, sandbox `"ai"` driver) and
+  on the server's bot seats. `RaceSession` passes `botAssist(difficulty)` to the `Car`; the bot (`BotDriver.spec`,
+  `aLatBase` = `classGrip` x `gripUsage` x `assist.grip`) plans with that same spec: the speed profile
+  (`SpeedProfile.classProfiles` is keyed by the spec object, so assisted and plain profiles never mix), `longitudinalModel`,
+  `Combat` / `Tactics` braking numbers, `prime.ts`. Local, external and autopilot racers, protocol test clients
+  (`BotAutopilot` passes `IDENTITY_ASSIST`) and the `cars:` / `balance:` / `handling:` suites never get it.
+- Online: the `raceStart` racer list already names a bot's difficulty (`NetRacer.bot`, validated in `net/lobbyInfo.ts`), so
+  no protocol change: the replica session builds every bot's car (and so the near-car prediction bodies) with the same
+  assist. An older client ignores the difference and mispredicts expert bots a little.
+- Checks: `unit: ai expert assist` (identity, scaled fields exactly, caches), `ai: no speed cap` (expert reaches 1.02-1.055 x
+  the class top speed on the flat maps, the other levels <= 1.005 x), pace bands, clean laps.
 
 ## Items (`Combat`, weapons v3 phase 2)
 

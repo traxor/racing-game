@@ -1,8 +1,13 @@
 // Resolves a difficulty into one bot's skill: the TUNING.ai.difficulty row with seeded +-skillJitter per field.
 import { TUNING } from "../config/tuning";
+import { IDENTITY_ASSIST, isIdentityAssist } from "../vehicle/CarClass";
+import type { CarAssist } from "../vehicle/CarClass";
 import type { BotDifficulty, BotSkill } from "./types";
 
-const FIELDS: readonly (keyof BotSkill)[] = [
+type JitteredKey = Exclude<keyof BotSkill, "assist">;
+
+/** The jittered skill fields (every numeric field of the table row that is not left as it is). */
+const FIELDS: readonly JitteredKey[] = [
   "gripUsage",
   "reactionMs",
   "steerNoise",
@@ -20,6 +25,12 @@ const FIELDS: readonly (keyof BotSkill)[] = [
   "brakeBiasM",
   "highSpeedFear",
 ];
+
+/** The performance bonus of a difficulty's cars (expert only; the others get the identity, which is the plain class). */
+export function botAssist(difficulty: BotDifficulty): CarAssist {
+  const a = TUNING.ai.difficulty[difficulty].assist;
+  return isIdentityAssist(a) ? IDENTITY_ASSIST : a;
+}
 
 /** Every field is the table value times (1 + u * skillJitter), u uniform in [-1, 1]; gripUsage stays <= 1. */
 export function resolveBotSkill(difficulty: BotDifficulty, rng: () => number): BotSkill {
