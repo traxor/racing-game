@@ -93,8 +93,19 @@ import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
 import { botAssist } from "../ai/skill";
 import { primeBotCaches } from "../ai/prime";
-import { HOLE_HAZARD_ID, HZ_BARRIER, HZ_HOLE, HZ_MINE, HZ_OIL, HZ_SPIKES, Traffic } from "../ai/Perception";
+import {
+  HOLE_HAZARD_ID,
+  HZ_BARRIER,
+  HZ_HOLE,
+  HZ_MINE,
+  HZ_OIL,
+  HZ_SKY,
+  HZ_SPIKES,
+  SKY_HAZARD_ID,
+  Traffic,
+} from "../ai/Perception";
 import type { HazardInput } from "../ai/Perception";
+import { SkyMissile } from "../weapons/SkyMissile";
 import { GroundHazards } from "./GroundHazards";
 import { TetherSystem } from "./Tethers";
 import type { TetherEvent } from "./Tethers";
@@ -2808,6 +2819,14 @@ export class RaceSession implements GameContext {
       if (wp.done || !(wp instanceof ChainWeights)) continue;
       const d = wp.direction;
       const t = chainThreatened(this.cars, wp.ownerCar, wp.position, d.x, d.z);
+    // v26: the bots' view of Skyhammers in flight (aimed at whom, which phase) and of who is still racing (their target pick)
+    if (w.racerLive.length !== this.racers.length) w.racerLive = new Uint8Array(this.racers.length);
+    for (let i = 0; i < this.racers.length; i++) w.racerLive[i] = this.racerActive(this.racers[i]!) ? 1 : 0;
+    for (const wp of this.weapons) {
+      if (wp.done || !(wp instanceof SkyMissile)) continue;
+      const t = wp.targetCar;
+      w.addSky(t ? this.cars.indexOf(t) : -1, wp.phase === "climb" ? 0 : wp.phase === "cruise" ? 1 : 2);
+    }
       if (t === null) continue;
       w.addMissile(
         wp.position.x,
@@ -2861,6 +2880,25 @@ export class RaceSession implements GameContext {
       hz.kind = HZ_BARRIER;
       hz.owner = b.owner;
       hz.x = b.position.x;
+    // the reticle of a Skyhammer in its dive: a short-lived soft hazard for the cars beside the target (expert bots steer round it)
+    for (const wp of this.weapons) {
+      if (wp.done || !(wp instanceof SkyMissile) || wp.phase !== "dive") continue;
+      const t = wp.targetCar;
+      if (!t) continue;
+      const a = wp.aimPoint;
+      hz.id = SKY_HAZARD_ID + w.hazardCount;
+      hz.kind = HZ_SKY;
+      hz.owner = this.cars.indexOf(t);
+      hz.x = a.x;
+      hz.y = t.position.y;
+      hz.z = a.z;
+      hz.yaw = 0;
+      hz.halfAlong = hz.halfAcross = TUNING.ai.combat.skyBystanderRadiusM;
+      hz.vx = t.velocity.x;
+      hz.vz = t.velocity.z;
+      hz.age = 0;
+      w.addHazard(hz, this.track);
+    }
       hz.y = b.position.y;
       hz.z = b.position.z;
       hz.yaw = b.yaw;

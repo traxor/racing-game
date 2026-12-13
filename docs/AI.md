@@ -126,6 +126,35 @@ The bot reads the same probe as the item and the HUD (`weapons/grappleMath.ts`),
 - Holds fire at wrecks; a dummy is a legal target for the probe but the bot does not harpoon one (the other weapons' convention).
 - Checks: `grapple:` (a bot harpoons, an expert bot anchors at a listed Pinewood corner, a harpooned bot breaks free).
 
+## Skyhammer (`Combat.fireSkyhammer`, `ai/coverMap.ts`, v26, docs/PLAN-v26-skyhammer.md)
+
+The leader-stopper (roof item; it locks the best-placed racer still racing and falls on it 3.5-6 s after the press unless something solid is
+overhead). The bot picks the target from its view of the race positions (`WorldView.racerLive` = still racing, as `racerActive`).
+
+- **Fire.** No target (a solo race, everyone else finished or wrecked) or the bot itself under a roof: no press, no waiting (the game would
+  refuse it; `lockTicks` stays 0). Otherwise easy and medium press after the usual item patience plus reaction time.
+- **Hold for cover (hard and expert: skill `push >= skyHoldMinPush`).** Bots know the track. `coverMap(track)` (`ai/coverMap.ts`, primed at load by
+  `ai/prime.ts`, cached per track) lists the arc ranges of the centreline that lie under a roof, **derived from the track data, not from
+  physics rays**: inside a road tunnel (`track.inTunnel > 0.05`, the portal ramp too) or under another stretch of the same road
+  that passes over it 2.7-40 m higher within its half width (a bridge deck, Skyline's expressway over its feeder street; the waypoints are
+  bucketed in a 24 m grid). It needs no physics world, so it can be primed with the other caches (~1 ms per map). Ranges are padded by
+  `skyCoverPadM` and joined within `skyCoverJoinM`. `scripts/probes/skyCover.ts` compares it with the real `coveredAt` rays along every menu
+  map's centreline: no missed arc but one 2 m sample at a portal; Pinewood's bridge, Skyline's crossing and Frostline's tunnel are the only
+  ranges. The bot holds while the target's arc now, or its arc at impact (its arc + along-road speed x the flight time of the shot,
+  `skyFlightTime` = `planFlight`'s total, widened by `skyImpactSlackM`), is in a covered range. At most `holdCapS` of holding the item; then
+  it fires anyway. It does not hold for a target it cannot see to be covered (a roof outside the ranges costs the shot, as in the game).
+- **Defend (the bot is the target).** The session lists live Skyhammers in `WorldView.sky*` (the climb / cruise / dive phase and who it is aimed
+  at; the homing-missile list is untouched, so nothing weaves). After the reaction time plus `skyDefendLateS` (easy 0.6 s late, expert none) a
+  bot with Flares presses Secondary, else a bot with Smoke taps a burst (same triggers as against a Seeker, `Combat.skyAnswer`). The cruise
+  lasts at least 2 s, so every difficulty has time. Nobody brakes or detours for cover (it would cost more than the hit).
+- **Bystanders (expert only).** A Skyhammer in its dive adds its aim point as a soft, moving hazard (`HZ_SKY`, footprint `skyBystanderRadiusM`,
+  owned by the car it falls on) to the world's hazard list; expert bots steer round it like a slick (`Tactics.addHazards`), the car it falls on
+  and everyone below expert ignore it. It lasts about a second.
+- Checks: `unit: ai skyhammer ...` (range merge / lookup, hold decision, flight time = the missile's plan, cover map of a synthetic track, world
+  view) and `ai: skyhammer` (a pack: the bot at the back fires and the leader is hit; Frostline: easy fires at once, hard and expert hold while
+  the leader is in the tunnel and fire after it is out; every difficulty answers with Flares or Smoke and the shot misses, the no-item control
+  is hit; a solo bot never presses).
+
 ## Repair kits (`Combat.repairNeed`, weapons v7 step 6)
 
 A repair kit (`MapDefinition.repairKits`) fully repairs the car that takes it. `repairNeed(car)` is 0 while HP is at least
@@ -401,6 +430,7 @@ times before and after). No new RNG draws.
 | `ai: bots drop the rear deployables`, `steer round a known slick`, `gets past barriers` | see "Deployables" |
 | `ai: bots that want an item take the air box ramp` | see "Ramps" |
 | `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each roof item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet, Gatling: presses, hold ticks and hits all > 0); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
+| `ai: skyhammer` | see "Skyhammer" |
 | `perf: bot cost` (4 cases) | mean ms per bot per tick (fails above 1 ms): plain ~0.02, gatling on every bot ~0.03, every item kind active (gatlings, 10 hazards, 3 barriers) ~0.03 with the whole sim tick ~0.5 ms, on Pinewood and on Skyline Loop (city buildings, parapets: 0.033 ms, tick 0.50 ms) |
 
 The pace, band, damage and clean-lap runs set `BotDriver.combatOff` so a box detour or a boost does not blur the lap
