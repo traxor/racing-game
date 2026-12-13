@@ -5,7 +5,6 @@
 // filling: every value is what the first tick would have computed, so a primed run is bit-identical to an unprimed one.
 import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
-import { resolveCarSpec } from "../vehicle/CarClass";
 import type { BotDriver } from "./BotDriver";
 import { wallLimits, cornersOf } from "./HumanModel";
 import { hazardGrid } from "./Hazards";
@@ -13,6 +12,7 @@ import { grappleCorners } from "./GrappleCorners";
 import { rampPlan } from "./Ramps";
 import { racingLine } from "./RacingLine";
 import { primeProfileGrid } from "./SpeedProfile";
+import { driftPlan } from "./DriftPlan";
 import type { Sliced } from "../core/slicing";
 
 /** Primes the bot caches for `bots` on `track`; a generator that yields after each unit of work (core/slicing.ts). */
@@ -23,19 +23,23 @@ export function* primeBotCaches(track: TrackLayout, bots: readonly BotDriver[]):
   rampPlan(track);
   cornersOf(track);
   wallLimits(track);
+  const plan = driftPlan(track);
   grappleCorners(track); // the listed anchor corners (Grapple bots)
   yield 0.1;
   let done = 0;
   for (const bot of bots) {
-    const aLatBase = TUNING.ai.classGrip[bot.carClass] * bot.skill.gripUsage;
-    const spec = resolveCarSpec(bot.carClass);
+    const aLatBase = bot.aLatBase;
+    const spec = bot.spec;
     // the grid points under every budget the bot reaches while undamaged: its table grip down to the adaptive grip floor
+    const sk = bot.skill;
+    const budget = bot.driftUsable ? plan.zoneSetFor(bot.carClass, sk.driftUse).budget : undefined;
     yield* primeProfileGrid(
       line,
       spec,
       aLatBase * TUNING.ai.control.gripMin,
       aLatBase * TUNING.ai.control.gripMax,
-      bot.skill.highSpeedFear,
+      sk.highSpeedFear,
+      budget,
     );
     bot.combat.prime(track, aLatBase);
     done++;

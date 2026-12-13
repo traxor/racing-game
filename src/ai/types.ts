@@ -1,4 +1,5 @@
 // AI bot contracts: difficulty ids, the resolved per-bot skill and the debug view. Pure data, DOM-free.
+import type { CarAssist } from "../vehicle/CarClass";
 
 export const BOT_DIFFICULTIES = ["easy", "medium", "hard", "expert"] as const;
 export type BotDifficulty = (typeof BOT_DIFFICULTIES)[number];
@@ -9,6 +10,8 @@ export function isBotDifficulty(x: unknown): x is BotDifficulty {
 
 /** One bot's resolved skill: the TUNING.ai.difficulty row with seeded per-bot jitter applied. */
 export interface BotSkill {
+  /** Performance bonus of the bot's car (expert only; identity otherwise). Not jittered. */
+  assist: CarAssist;
   /** Fraction of the class's skidpad lateral acceleration the bot cornering plan uses (<= 1). */
   gripUsage: number;
   /** Perception delay, ms. */
@@ -40,6 +43,10 @@ export interface BotSkill {
   brakeBiasM: number;
   /** Share of the cornering budget not used at top speed (0 = none; a person commits less in fast corners). */
   highSpeedFear: number;
+  /** Powerslide tier: 0 = never presses drift; 1 (hard) / 2 (expert) = slides in the zones the baked table (ai/driftTable) lists for that tier. Not jittered. */
+  driftUse: number;
+  /** Racecraft 0..1 (v25 WP3): interpolates TUNING.ai.tactics.push (overtake threshold, lane-change rate, follow gap, late braking, ...). Easy and medium 0. Not jittered. */
+  push: number;
 }
 
 /** What the sandbox shows about a bot's brain (placeholder until the controller lands). */
@@ -60,6 +67,8 @@ export interface BotDebug {
 export interface BotRaceView {
   /** The race is on (after GO, before this car's finish). */
   racing: boolean;
+  /** The 3-2-1 countdown is running (before GO): the car is held, the bot waits with full throttle ready. */
+  countdown: boolean;
   /** Index of the gate this car must pass next. */
   nextCheckpoint: number;
   /** A later gate was crossed while `nextCheckpoint` is still missing. */

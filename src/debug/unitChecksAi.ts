@@ -25,7 +25,7 @@ function aiChecks(r: UnitRecorder): void {
   r.eq("class grip has every class", Object.keys(TUNING.ai.classGrip).sort(), [...CAR_CLASSES].sort());
 
   const j = TUNING.ai.skillJitter;
-  const keys = Object.keys(TUNING.ai.difficulty.medium) as (keyof BotSkill)[];
+  const keys = Object.keys(TUNING.ai.difficulty.medium).filter((k) => k !== "assist") as Exclude<keyof BotSkill, "assist">[];
   for (const d of BOT_DIFFICULTIES) {
     const a = resolveBotSkill(d, mulberry32(42));
     r.eq(`${d}: same seed, same skill`, resolveBotSkill(d, mulberry32(42)), a);

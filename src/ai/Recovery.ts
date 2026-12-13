@@ -193,6 +193,10 @@ export class RecoveryMachine {
   private anchorT = 0;
   private anchorThr = 0;
   private anchorMaxKmh = 0;
+  /** The crawl watchdog's anchor (x, z) and the time spent within `crawlM` of it below `crawlMaxKmh` (see update). */
+  private crawlX = NaN;
+  private crawlZ = 0;
+  private crawlT = 0;
   private readonly tries = new Float64Array(8);
   private nTries = 0;
   /** Seconds in a row out of the racing state (rejoin / wrong way / unstuck cycling); past giveUpSeconds: press reset. */
@@ -217,6 +221,7 @@ export class RecoveryMachine {
         0;
     this.missedT = this.farT = this.wrongT = this.phaseT = this.legStuckT = this.cooldown = this.wrongBlock = 0;
     this.anchorX = NaN;
+    this.crawlX = NaN;
     this.anchorT = this.anchorThr = 0;
     this.nTries = 0;
     this.lineArmed = false;
@@ -257,6 +262,7 @@ export class RecoveryMachine {
         0;
     this.missedT = this.farT = this.wrongT = 0;
     this.anchorX = NaN;
+    this.crawlX = NaN;
     this.anchorT = this.anchorThr = 0;
     this.lineArmed = false;
     this.lostT = 0;
@@ -351,6 +357,13 @@ export class RecoveryMachine {
         // ... or held right behind a car that has stayed stopped (a grid slot behind a parked car): back off at once
         this.boxedT = s.boxedIn !== 0 && this.idleT > 0 ? this.boxedT + dt : 0;
         if (this.idleT >= C.idleSeconds || this.boxedT >= C.boxedInSeconds) stuck = true;
+        // crawl watchdog: held in one spot for crawlSeconds without ever picking up speed is a wedge, whatever the throttle does and
+        // however the cars queued behind shove it about (micro-creeps below idleBumpM / above stuckKmh reset the other counters)
+        if (!(this.crawlX === this.crawlX) || Math.hypot(s.x - this.crawlX, s.z - this.crawlZ) > C.crawlM || s.speedKmh > C.crawlMaxKmh || s.intentMs <= C.idleIntentMs) {
+          this.crawlX = s.x;
+          this.crawlZ = s.z;
+          this.crawlT = 0;
+        } else if ((this.crawlT += dt) >= C.crawlSeconds) stuck = true;
         if (!(this.anchorX === this.anchorX) || Math.hypot(s.x - this.anchorX, s.z - this.anchorZ) > C.noProgressM) {
           this.anchorX = s.x;
           this.anchorZ = s.z;
@@ -374,6 +387,7 @@ export class RecoveryMachine {
       } else {
         this.stuckT = this.idleT = this.boxedT = 0;
         this.anchorX = NaN;
+        this.crawlX = NaN;
       }
     }
 
@@ -383,6 +397,7 @@ export class RecoveryMachine {
           this.cooldown = C.cooldownSeconds;
           this.stuckT = this.idleT = this.boxedT = 0;
           this.anchorX = NaN;
+          this.crawlX = NaN;
           // on the road and near the line: straight back to normal driving (with the traffic tactics)
           this.enter(s.wheelsOffRoad < C.offRoadWheels && s.lineErr < C.offLineM ? "racing" : "rejoin");
         }
@@ -453,6 +468,7 @@ export class RecoveryMachine {
     }
     this.stuckT = this.idleT = this.boxedT = 0;
     this.anchorX = NaN;
+    this.crawlX = NaN;
     if (this.nTries >= Math.min(C.attempts, this.tries.length)) {
       this.press();
       this.nTries = 0;

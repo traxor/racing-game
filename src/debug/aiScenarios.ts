@@ -4,6 +4,7 @@
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { racingLine } from "../ai/RacingLine";
+import { DRIFT_TABLE } from "../ai/driftTable";
 import { BOT_DIFFICULTIES } from "../ai/types";
 import { predictedLapTime, speedProfile } from "../ai/SpeedProfile";
 import type { BotDifficulty } from "../ai/types";
@@ -28,12 +29,15 @@ import {
 } from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
+import { LAUNCH_KMH, LAUNCH_WATCH_S, runLaunch, runLaunchReference } from "./aiLaunchScenarios";
 import { JamTracker } from "./jamTracker";
 import type { JamConfig } from "./jamTracker";
 import { runRecovery } from "./aiRecoveryScenarios";
+import { runSlideLaps } from "./aiPowerslideScenarios";
 import type { RecoveryKind } from "./aiRecoveryScenarios";
 import type { Check, ScenarioResult } from "./scenarios";
 import { workMs } from "./hostLoad";
+import { runPass, spotsFor } from "./aiRacecraftScenarios";
 
 const DT = TUNING.sim.fixedDt;
 
@@ -64,7 +68,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "sunset-canyon": 71.1,
     "canal-quarter": 63.05,
     "skyline-loop": 80.25,
-    "frostline-pass": 68.5,
+    "frostline-pass": 65.9,
     stockholm: 79.1,
   },
   bulwark: {
@@ -73,7 +77,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "sunset-canyon": 74.15,
     "canal-quarter": 65.25,
     "skyline-loop": 83.1,
-    "frostline-pass": 71.2,
+    "frostline-pass": 68.2,
     stockholm: 81.45,
   },
   wasp: {
@@ -82,7 +86,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "sunset-canyon": 73.8,
     "canal-quarter": 62.6,
     "skyline-loop": 79.6,
-    "frostline-pass": 70.75,
+    "frostline-pass": 67.9,
     stockholm: 78.15,
   },
   lance: {
@@ -91,14 +95,17 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "sunset-canyon": 71.05,
     "canal-quarter": 65.3,
     "skyline-loop": 82.55,
-    "frostline-pass": 67.2,
+    "frostline-pass": 64.9,
     stockholm: 81.95,
   },
 };
 
 // frostline-pass: the reference is the expert bot's own measured lap (not the limit autopilot's, 82-85 s: the autopilot
 // follows the centreline through the two hairpin switchbacks and brakes for the ice lane with fixed numbers), so the pace
-// and band checks guard the bot's ice-aware speed profile: a regression shows as a slower lap.
+// and band checks guard the bot's ice-aware speed profile: a regression shows as a slower lap. Measured with the expert
+// assist (v25 WP4: 68.5 s striker before it); the levels below expert have no assist, so their upper bound on this map
+// is scaled by FROSTLINE_PLAIN (the plain expert lap over the assisted one, 68.5 / 65.9).
+const FROSTLINE_PLAIN = 1.04;
 
 /** Best lap <= this x the reference, per difficulty. */
 const PACE_LIMIT: Record<BotDifficulty, number> = { expert: 1.02, hard: 1.05, medium: 1.1, easy: 1.2 };
@@ -118,12 +125,19 @@ const LAPS = 3;
 const SEEDS = [0, 1, 2];
 const SEED_STEP = 7919;
 
+/** Expert top speed on a flat lap (km/h share of the plain class value): the assist's topSpeed with the lap's last metres of slack. */
+const ASSIST_SPEED_SHARE = [1.02, 1.055] as const;
+/** The levels without assist reach the class top speed and not more than this (a downhill or a limiter overshoot's slack). */
+const PLAIN_SPEED_SHARE = 1.005;
+/** Maps without a long descent: the top speed on a lap is the limiter's (Pinewood, Frostline: downhill overshoot). */
+const FLAT_SPEED_MAPS = ["test-oval", "canal-quarter"] as const;
+
 /** Pace bands: mean best lap (laps 2-3, over the seeds) of a level / the expert's. The edges get +-BAND_TOL. */
 const PACE_BAND: Record<BotDifficulty, [number, number]> = {
   expert: [1, 1],
-  hard: [1.02, 1.04],
-  medium: [1.05, 1.08],
-  easy: [1.1, 1.16],
+  hard: [1.05, 1.07],
+  medium: [1.09, 1.12],
+  easy: [1.14, 1.2],
 };
 const BAND_TOL = 0.01;
 /** Straight: the line's |curvature| below this (1/m). Steer sign changes there are counted (hysteresis +-0.01). */
@@ -194,6 +208,8 @@ interface Run {
   /** Max speed on the last lap (km/h) and the profile's max (km/h). */
   maxKmh: number;
   profileMaxKmh: number;
+  /** The plain class's top speed (km/h): the assisted spec's is higher. */
+  classMaxKmh: number;
   predicted: number;
   gripScale: number;
   /** Largest steer change per second seen on the applied input, and the bot's limit. */
@@ -297,9 +313,9 @@ async function runBot(
     if (seed !== 0) bot.setSeed(TUNING.sim.rngSeed + seed * SEED_STEP);
     d.reset({ laps: laps_ });
     for (const [part, pct] of damage) d.setDamage(part, pct);
-    const spec = resolveCarSpec(cls);
+    const spec = bot.spec; // the bot's own car: the assisted spec for an expert
     const line = racingLine(session.track);
-    const aLat = TUNING.ai.classGrip[cls] * bot.skill.gripUsage;
+    const aLat = bot.aLatBase;
     const prof = speedProfile(line, spec, aLat, bot.skill.highSpeedFear);
     let profMax = 0;
     for (let i = 0; i < prof.length; i++) profMax = Math.max(profMax, prof[i]!);
@@ -379,6 +395,7 @@ async function runBot(
       offRoadShare: off / Math.max(1, ticks),
       maxKmh: lastLapMaxKmh,
       profileMaxKmh: profMax * 3.6,
+      classMaxKmh: resolveCarSpec(cls).maxSpeedKmh,
       predicted: predictedLapTime(line, prof),
       gripScale: s.racers[0]!.ai?.gripScale ?? 1,
       maxSteerRate,
@@ -415,8 +432,8 @@ const PACK_DIFFICULTIES: BotDifficulty[] = ["hard", "hard", "medium", "medium", 
 const PACK_SEED = 4242;
 const PACK_LAPS = 3;
 
-export function packSpecs(): RacerSpec[] {
-  return PACK_DIFFICULTIES.map((difficulty, i) => ({
+export function packSpecs(difficulties: readonly BotDifficulty[] = PACK_DIFFICULTIES): RacerSpec[] {
+  return difficulties.map((difficulty, i) => ({
     name: `${CAR_CLASSES[i % CAR_CLASSES.length]}-${difficulty}-${i}`,
     control: "ai" as const,
     carClass: CAR_CLASSES[i % CAR_CLASSES.length]!,
@@ -424,14 +441,20 @@ export function packSpecs(): RacerSpec[] {
   }));
 }
 
-async function packSession(ctx: Ctx, map: MapId, botTimer?: () => number, gridSeed = PACK_SEED): Promise<RaceSession> {
+async function packSession(
+  ctx: Ctx,
+  map: MapId,
+  botTimer?: () => number,
+  gridSeed = PACK_SEED,
+  difficulties: readonly BotDifficulty[] = PACK_DIFFICULTIES,
+): Promise<RaceSession> {
   return RaceSession.create({
     engine: ctx.engine,
     map: getMap(map)!,
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
-    racers: packSpecs(),
+    racers: packSpecs(difficulties),
     gridSeed,
     botTimer,
   });
@@ -471,6 +494,8 @@ interface PackStats {
   botFired: number;
   /** Item presses by the bots, every item (Seeker, Darts, Tail-gunner, Hornet, Gatling, Flares). */
   botUses: number;
+  /** Race time (s) at which each racer was first seen finished (null: not finished), in racer order. */
+  finishTimes: (number | null)[];
 }
 
 /** A health loss with another car this close (centres, m) is a car contact. */
@@ -489,7 +514,19 @@ const OVERTAKE_CONFIRM_S = 1;
 const CLEAN_WINDOW_S = 2;
 const PILE_SPEED_KMH = 20;
 const PILE_FROM_S = 5;
-const PILE_MAX = 2;
+/**
+ * The no-items control's own limit (v25 WP3: back to 2 after the Recovery crawl watchdog, was 4). With the expert assist (v25 WP4) the faster expert reaches a pack that jostles at the first
+ * corner; a bot wedged against the road edge there (cars 1, 5, 6 of the field: bulwark, easy bulwark, wasp) sits 5-7 s until its
+ * stuck detection fires and the cars queued behind it wait too: 3 cars at once on Pinewood, 4 on Frostline (measured, grid seed
+ * 4242). No contact damage (0 wrecks), the longest jam 5.3 s / 3.1 s (limit 8 s, checked below); it moves with any single assist
+ * number, so it is a short knot of the pack, not a driving fault of the assisted bot. Limit = the measured maximum.
+ */
+const PILE_MAX_CONTROL = 2;
+
+/** The racecraft scenario: the six menu maps, at least this many where an expert gets past, and the most health a pass may cost. */
+const MENU_PASS_MAPS = ["pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm"];
+const PASS_MIN_MAPS = 4;
+const PASS_MAX_HEALTH_LOST = 5;
 /** A missile blast (a direct hit, or the splash that shoves cars nearby) can leave cars stopped in a bend: cars slower
  *  than PILE_SPEED_KMH only count as a pile-up when no missile exploded within the last PILE_HIT_GRACE_S (s). */
 const PILE_HIT_GRACE_S = 12;
@@ -539,8 +576,9 @@ export async function runPack(
   gridSeed = PACK_SEED,
   items = true,
   wall = false,
+  difficulties: readonly BotDifficulty[] = PACK_DIFFICULTIES,
 ): Promise<PackStats> {
-  const session = await packSession(ctx, map, undefined, gridSeed);
+  const session = await packSession(ctx, map, undefined, gridSeed, difficulties);
   try {
     if (!items) for (let i = 0; i < session.racers.length; i++) session.botOf(i)!.combatOff = true;
     const d = session.debug;
@@ -567,6 +605,7 @@ export async function runPack(
     const lastBad = new Int32Array(N).fill(-1e9); // sample index when the racer was last wrecked / off the road
     const prevHealth = new Float64Array(N);
     const prevWrecked = new Uint8Array(N);
+    const finishTimes: (number | null)[] = Array.from({ length: N }, () => null);
     const contactAt = new Int32Array(N).fill(-1e9);
     const prevHits = new Int32Array(N);
     const hitAt = new Int32Array(N).fill(-1e9); // sample of the last direct missile hit
@@ -628,6 +667,7 @@ export async function runPack(
       let slowJam = 0;
       for (let i = 0; i < N; i++) {
         const r = s.racers[i]!;
+        if (r.finished && finishTimes[i] === null) finishTimes[i] = s.raceTime;
         if (r.wrecked || r.wheelsOffRoad > 0) lastBad[i] = sample;
         // nearest other car
         let nearest = Infinity;
@@ -725,6 +765,7 @@ export async function runPack(
     // rest: those rockets were never launched
     for (const sw of swarms) botFired -= sw.remaining;
     return {
+      finishTimes,
       picked,
       fired,
       firedNoTarget,
@@ -1035,10 +1076,12 @@ export const AI_SCENARIO_NAMES = [
   "ai: human-likeness (striker)",
   "ai: city-test clean laps (every class, expert; striker hard)",
   "ai: determinism",
+  "ai: bots powerslide (hard and expert, every class; easy and medium never)",
   "ai: no speed cap",
   "ai: reaction to a car dropped ahead",
   "ai: recovery scenarios",
   "ai: idle car on the grid (bots pull out and pass)",
+  "ai: launch at GO (every difficulty, 8 bots)",
   "ai: damaged cars (pinewood-ridge)",
   "ai: combat (fire with a lock, never without)",
   "ai: weapons v3 items (bots use every missile item in a pack race)",
@@ -1054,6 +1097,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: pack race robustness (other grid seeds)",
   "ai: pack race without items (control)",
   "ai: pack race jam check catches a stuck pack (barrier wall control)",
+  "ai: racecraft (an expert gets past a slower car sooner than a medium; late-braking pass)",
   "ai: pack determinism",
   "perf: bot cost (8 bots, pinewood-ridge, 20 s)",
   "perf: bot cost with a gatling on every bot (8 bots, pinewood-ridge, 20 s)",
@@ -1086,6 +1130,18 @@ const f = (x: number, n = 2): string => x.toFixed(n);
  *  (test-oval; the server picks a random seed per race, so about a third of races hit this). */
 const IDLE_SEEDS = [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 14, 18, 19, 20, 25, 26, 28, 29, 30, 31, 33, 34, 36, 37];
 const IDLE_SEEDS_PINE = [0, 1, 2, 3, 4, 5, 6, 7];
+
+/** Launch at GO: grid seeds, and the limits (measured, see docs/AI.md "Launch"). */
+const LAUNCH_SEEDS = [0, 1, 2, 3, 4, 5, 6, 7];
+/** Every bot's applied throttle is >= 0.95 within this many seconds of GO (the first racing tick is 0.017 s). */
+const LAUNCH_FULL_S = 0.05;
+/** A bot with a clear slot ahead reaches the speed this much later than a scripted full-throttle car of its class. */
+const LAUNCH_CLEAR_DEV_S = 0.05;
+/** Bots with a car ahead on the grid follow it: over all bots the mean time to the speed is at most this much later than
+ *  the scripted cars' (equal share of each class), the worst at most this much later than the slowest scripted class
+ *  (measured: mean +0.16 s, worst +0.6 s). */
+const LAUNCH_MEAN_OVER_REF_S = 0.3;
+const LAUNCH_WORST_OVER_REF_S = 0.8;
 
 /** Runs the ai: scenarios whose names match `filter` (nothing when none match). */
 /** `only`: run just these scenarios (exact names; a section of a parallel `npm run sim`), still within `filter`. */
@@ -1171,7 +1227,7 @@ export async function runAiScenarios(
           `striker ${diff} ${map}: mean best lap / limit-autopilot lap`,
           t > 0 ? t / REFERENCE_LAP.striker[map] : 99,
           0,
-          PACE_LIMIT[diff],
+          PACE_LIMIT[diff] * (map === "frostline-pass" ? FROSTLINE_PLAIN : 1),
         );
       }
   });
@@ -1333,6 +1389,61 @@ export async function runAiScenarios(
       rec.range(`${tag}: share of ticks with wheels off the road`, r.offRoadShare, 0, MAX_OFFROAD_SHARE);
     }
   });
+  await guard("ai: bots powerslide (hard and expert, every class; easy and medium never)", async (rec) => {
+    // every (map, class) the baked table (ai/driftTable.ts) has zones for, expert; hard where its rows exist (striker, wasp:
+    // the other classes are covered by the unit suite's table checks and the tuner's own hard validation)
+    let wasp = 0;
+    for (const map of Object.keys(DRIFT_TABLE))
+      for (const cls of CAR_CLASSES) {
+        const entries = DRIFT_TABLE[map]![cls] ?? [];
+        if (entries.length === 0) continue;
+        if (cls === "wasp") wasp++;
+        for (const diff of ["expert", "hard"] as const) {
+          const used = entries.filter((e) => (diff === "expert" ? e.e : e.h)).length;
+          if (used === 0 || (diff === "hard" && cls !== "striker" && cls !== "wasp")) continue;
+          const on = await runSlideLaps(ctx, cls, map, diff, LAPS, false);
+          const off = await runSlideLaps(ctx, cls, map, diff, LAPS, true);
+          const tag = `${cls} ${diff} ${map}`;
+          table.push(
+            `  ${tag.padEnd(34)} zones ${used} slides ${on.slides} (${on.driftTicks} ticks, longest ${on.longestSlide}) peak ${f(on.peakSlipDeg, 1)} of ${on.slipCapDeg} deg  lap ${f(on.best)} vs drift off ${f(off.best)} (${f((on.best / off.best - 1) * 100, 2)}%)  health lost ${f(on.healthLost, 1)}  off-road ticks ${on.offRoadTicks} vs ${off.offRoadTicks}`,
+          );
+          rec.ok(`${tag}: laps finished`, on.best > 0 && off.best > 0, f(on.best));
+          rec.range(`${tag}: slides begun over ${LAPS} laps (zones used ${used})`, on.slides, used * 2, used * LAPS * 4, 0);
+          rec.range(`${tag}: ticks in the longest slide`, on.longestSlide, 15, 420, 0);
+          rec.range(`${tag}: peak slip angle within the class cap (deg)`, on.peakSlipDeg, 5, on.slipCapDeg + 3, 1);
+          rec.range(`${tag}: no spin (peak slip below the spin guard, deg)`, on.peakSlipDeg, 0, TUNING.ai.drift.spinGuardDeg, 1);
+          rec.range(`${tag}: ticks with a wheel off the road beyond the grip lap's`, on.offRoadTicks - off.offRoadTicks, -1e9, 3, 0);
+          rec.range(`${tag}: health lost`, on.healthLost, 0, 0, 1);
+          rec.ok(`${tag}: never wrecked`, !on.wrecked);
+          rec.range(`${tag}: ticks in a recovery state`, on.recoveries, 0, 0, 0);
+          rec.ok(`${tag}: drift off presses nothing`, off.pressTicks === 0, String(off.pressTicks), "0");
+          // expert: strictly faster; hard may be within the noise of its human model (+-0.3% of the lap)
+          const slack = diff === "expert" ? 1 : 1.003;
+          rec.ok(
+            `${tag}: the lap is faster than with drifting off${diff === "expert" ? "" : " (within 0.3%)"}`,
+            on.best > 0 && on.best < off.best * slack,
+            `${f(on.best)} vs ${f(off.best)}`,
+            "faster",
+          );
+        }
+      }
+    rec.ok("a Wasp slides somewhere (the table has a Wasp entry)", wasp > 0, String(wasp), "> 0");
+    // a (map, class) without entries never slides: the bot drives exactly as with drifting off
+    for (const [map, cls] of [
+      ["pinewood-ridge", "striker"],
+      ["sunset-canyon", "striker"],
+    ] as const) {
+      if ((DRIFT_TABLE[map]?.[cls] ?? []).length > 0) continue;
+      const on = await runSlideLaps(ctx, cls, map, "expert", LAPS, false);
+      rec.range(`${cls} expert ${map}: no slide (no table entry there)`, on.slides, 0, 0, 0);
+      rec.range(`${cls} expert ${map}: no drift button press`, on.pressTicks, 0, 0, 0);
+    }
+    for (const diff of ["medium", "easy"] as const) {
+      const on = await runSlideLaps(ctx, "striker", "skyline-loop", diff, LAPS, false);
+      rec.range(`striker ${diff} skyline-loop: drift button presses`, on.pressTicks, 0, 0, 0);
+      rec.range(`striker ${diff} skyline-loop: slides`, on.slides, 0, 0, 0);
+    }
+  });
   await guard("ai: determinism", async (rec) => {
     for (const [map, diff] of [
       ["test-oval", "easy"],
@@ -1359,6 +1470,38 @@ export async function runAiScenarios(
           `  ${cls.padEnd(8)} ${map.padEnd(15)} max speed ${f(r.maxKmh, 1)} km/h  profile max ${f(r.profileMaxKmh, 1)}  share ${f(share, 3)}`,
         );
         rec.range(`${cls} ${map}: top speed / profile top speed on the last lap`, share, MIN_SPEED_SHARE, 1.2);
+      }
+    // the expert's assisted car really reaches its extra speed (and no more than the assist plus a descent's overshoot)...
+    const assist = TUNING.ai.difficulty.expert.assist.topSpeed;
+    for (const cls of CAR_CLASSES)
+      for (const map of MAPS) {
+        const r = await get(cls, map, "expert");
+        const share = r.maxKmh / r.classMaxKmh;
+        const flat = (FLAT_SPEED_MAPS as readonly string[]).includes(map);
+        rec.range(
+          `expert ${cls} ${map}: top speed / class top speed${flat ? " (flat)" : ""}`,
+          share,
+          flat ? ASSIST_SPEED_SHARE[0] : 1,
+          flat ? ASSIST_SPEED_SHARE[1] : assist * 1.04,
+        );
+      }
+    // ... and nobody else does: no assist below expert (a cap that lets hard exceed the class value would be a cheat too)
+    for (const map of FLAT_SPEED_MAPS)
+      for (const [cls, diff] of [
+        ["striker", "hard"],
+        ["striker", "medium"],
+        ["striker", "easy"],
+        ["bulwark", "hard"],
+        ["wasp", "hard"],
+        ["lance", "hard"],
+      ] as const) {
+        const r = await get(cls, map, diff);
+        rec.range(
+          `${diff} ${cls} ${map}: top speed / class top speed`,
+          r.maxKmh / r.classMaxKmh,
+          0.9,
+          PLAIN_SPEED_SHARE,
+        );
       }
   });
 
@@ -1466,6 +1609,59 @@ export async function runAiScenarios(
       rec.range(`${map}: most health any racer lost (no car contact, no crash)`, lost, 0, 0, 1);
       rec.range(`${map}: wrecked cars`, wrecks, 0, 0, 0);
       rec.range(`${map}: parked car pushed (m)`, moved, 0, 0.5, 2);
+    }
+  });
+  await guard("ai: launch at GO (every difficulty, 8 bots)", async (rec) => {
+    const CLASSES = ["striker", "bulwark", "wasp", "lance"] as const;
+    for (const map of ["test-oval", "pinewood-ridge"] as const) {
+      const ref = {} as Record<(typeof CLASSES)[number], number>;
+      for (const c of CLASSES) ref[c] = await runLaunchReference(ctx, map, c);
+      for (const diff of ["easy", "medium", "hard", "expert"] as const) {
+        let fullWorst = 0;
+        let clearDevWorst = -Infinity;
+        let clearN = 0;
+        let kmhSum = 0;
+        let n = 0;
+        let kmhWorst = 0;
+        let lost = 0;
+        for (const seed of LAUNCH_SEEDS) {
+          const r = await runLaunch(ctx, map, diff, seed);
+          for (const b of r.bots) {
+            n++;
+            fullWorst = Math.max(fullWorst, b.fullS);
+            kmhSum += b.kmhS;
+            kmhWorst = Math.max(kmhWorst, b.kmhS);
+            lost = Math.max(lost, b.healthLost);
+            if (b.clear) {
+              clearN++;
+              clearDevWorst = Math.max(clearDevWorst, b.kmhS - ref[b.carClass]);
+            }
+          }
+        }
+        table.push(
+          `  launch ${map.padEnd(14)} ${diff.padEnd(6)} full throttle after ${f(fullWorst, 3)} s (worst)  ${LAUNCH_KMH} km/h: clear slots ${f(clearDevWorst, 3)} s behind the scripted car (worst, ${clearN} bots), all bots mean ${f(kmhSum / n, 2)} s worst ${f(kmhWorst, 2)} s  health lost ${f(lost, 1)}`,
+        );
+        const tag = `${map} ${diff}`;
+        rec.range(`${tag}: GO to full throttle (s, worst of ${n} bots)`, fullWorst, 0, LAUNCH_FULL_S, 3);
+        rec.range(`${tag}: clear slots, GO to ${LAUNCH_KMH} km/h minus the scripted car's (s, worst)`, clearDevWorst, -0.05, LAUNCH_CLEAR_DEV_S, 3);
+        const refMean = (ref.striker + ref.bulwark + ref.wasp + ref.lance) / 4;
+        const refMax = Math.max(ref.striker, ref.bulwark, ref.wasp, ref.lance);
+        rec.range(
+          `${tag}: every bot's GO to ${LAUNCH_KMH} km/h, mean minus the scripted mean (s)`,
+          kmhSum / n - refMean,
+          0,
+          LAUNCH_MEAN_OVER_REF_S,
+          2,
+        );
+        rec.range(
+          `${tag}: every bot's GO to ${LAUNCH_KMH} km/h, worst minus the slowest scripted class (s)`,
+          kmhWorst - refMax,
+          -1,
+          LAUNCH_WORST_OVER_REF_S,
+          2,
+        );
+        rec.range(`${tag}: health lost in the first ${LAUNCH_WATCH_S} s (no contact)`, lost, 0, 0, 1);
+      }
     }
   });
   await guard("ai: combat (fire with a lock, never without)", async (rec) => {
@@ -1728,7 +1924,8 @@ export async function runAiScenarios(
       table.push(packLine(p, PACK_SEED).replace("pack ", "pack (no items) "));
       rec.range(`${map}: bots finished`, p.finished, 8, 8, 0);
       rec.range(`${map}: car contacts per bot per lap`, p.contactsPerBotLap, 0, MAX_CONTACTS_PER_BOT_LAP);
-      rec.range(`${map}: most cars below ${PILE_SPEED_KMH} km/h at once`, p.pileUpMax, 0, PILE_MAX, 0);
+      rec.range(`${map}: most cars below ${PILE_SPEED_KMH} km/h at once`, p.pileUpMax, 0, PILE_MAX_CONTROL, 0);
+      rec.range(`${map}: longest jam (s)`, p.jamLongestS, 0, JAM_CONFIG.maxS - 0.01);
       rec.range(`${map}: bots wrecked by a car contact`, p.carWrecks, 0, 0, 0);
       rec.range(`${map}: missiles fired`, p.fired, 0, 0, 0);
     }
@@ -1742,6 +1939,52 @@ export async function runAiScenarios(
     );
     rec.range("a pack stuck behind a wall: the longest jam (s)", p.jamLongestS, JAM_CONFIG.maxS, 1e9, 1);
     rec.range("a pack stuck behind a wall: jams counted", p.jams, 1, 1e9, 0);
+  });
+  await guard("ai: racecraft (an expert gets past a slower car sooner than a medium; late-braking pass)", async (rec) => {
+    // a bot 25 m behind an autopilot at 160 km/h (grip-limited in corners), the pair put on the line before a corner, on every
+    // menu map: the pass distance of an expert, a hard and a medium bot (v25 WP3: measured expert 5 of 6 maps)
+    let expertPasses = 0;
+    let mapsOk = 0;
+    for (const m of MENU_PASS_MAPS) {
+      const pick = await spotsFor(ctx, m, 2);
+      let ex = 0;
+      let md = 0;
+      let bestEx = Infinity;
+      let bestMd = Infinity;
+      for (let k = 0; k < pick.spots.length; k++) {
+        const e = await runPass(ctx, m, k, pick.runM, "expert", 160, 25);
+        const d = await runPass(ctx, m, k, pick.runM, "medium", 160, 25);
+        if (e?.passed) {
+          ex++;
+          bestEx = Math.min(bestEx, e.distanceM);
+        }
+        if (d?.passed) {
+          md++;
+          bestMd = Math.min(bestMd, d.distanceM);
+        }
+        rec.range(`${m} spot ${k}: expert health lost in the pass`, e?.healthLost ?? 0, 0, PASS_MAX_HEALTH_LOST, 1);
+      }
+      table.push(`  racecraft ${m}: expert passed ${ex}/${pick.spots.length} (best ${f(bestEx, 0)} m), medium ${md} (best ${f(bestMd, 0)} m)`);
+      if (ex > 0) mapsOk++;
+      rec.ok(`${m}: the expert is no slower than the medium`, ex >= md, `${ex} vs ${md}`, "expert >= medium");
+      if (ex > 0 && md > 0) rec.ok(`${m}: the expert passes sooner`, bestEx <= bestMd, `${f(bestEx, 0)} vs ${f(bestMd, 0)} m`, "<=");
+      expertPasses += ex;
+    }
+    rec.range("maps where an expert gets past the slower car", mapsOk, PASS_MIN_MAPS, MENU_PASS_MAPS.length, 0);
+    rec.range("expert passes in all", expertPasses, PASS_MIN_MAPS, 99, 0);
+    // the late-braking pass: on a short run into a corner, on the inside, the pass is made with no contact damage
+    let late = 0;
+    for (const m of ["pinewood-ridge", "sunset-canyon"]) {
+      const spots = await spotsFor(ctx, m, 3);
+      for (let k = 0; k < spots.spots.length; k++) {
+        const r = await runPass(ctx, m, k, spots.runM, "expert", 160, 25);
+        if (r) {
+          late += r.lateBrakes;
+          rec.range(`${m} spot ${k}: health lost`, r.healthLost, 0, PASS_MAX_HEALTH_LOST, 1);
+        }
+      }
+    }
+    rec.range("late-braking decisions of an expert (inside passes)", late, 1, 1e9, 0);
   });
   await guard("ai: pack determinism", async (rec) => {
     const a = await packHash(ctx, "test-oval", 30);

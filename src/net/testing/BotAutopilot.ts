@@ -11,7 +11,7 @@ import type { NetCar } from "../protocol";
 import { autopilotInput } from "../../race/Autopilot";
 import { RaceSession } from "../../race/RaceSession";
 import type { InputState } from "../../types";
-import { DEFAULT_CAR_CLASS } from "../../vehicle/CarClass";
+import { DEFAULT_CAR_CLASS, IDENTITY_ASSIST } from "../../vehicle/CarClass";
 import type { CarClassId } from "../../vehicle/CarClass";
 
 export class BotAutopilot {
@@ -34,7 +34,7 @@ export class BotAutopilot {
       racers: [{ name, control: "external", ...(ai?.carClass ? { carClass: ai.carClass } : {}) }],
       dummies: false,
     });
-    const brain = ai ? new BotDriver(0, ai.difficulty, ai.carClass ?? DEFAULT_CAR_CLASS) : null;
+    const brain = ai ? new BotDriver(0, ai.difficulty, ai.carClass ?? DEFAULT_CAR_CLASS, undefined, IDENTITY_ASSIST) : null;
     return new BotAutopilot(engine, session, brain);
   }
 

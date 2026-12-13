@@ -4,15 +4,17 @@ import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
 import type { InputState } from "../types";
 import type { Car } from "../vehicle/Car";
-import type { CarClassId } from "../vehicle/CarClass";
+import { resolveCarSpec } from "../vehicle/CarClass";
+import type { CarAssist, CarClassId, CarSpec } from "../vehicle/CarClass";
 import { mulberry32 } from "../core/rng";
 import { drive, newControlMemory, resetControlMemory } from "./Controller";
 import { HumanModel } from "./HumanModel";
 import type { Traffic } from "./Perception";
 import { Tactics } from "./Tactics";
 import { Combat } from "./Combat";
-import { resolveBotSkill } from "./skill";
+import { botAssist, resolveBotSkill } from "./skill";
 import { Recovery } from "./Recovery";
+import type { ZoneSet } from "./DriftPlan";
 import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
 
 /** Small integer hash (xorshift-multiply) so neighbouring racer indices give unrelated seeds. */
@@ -33,23 +35,41 @@ export class BotDriver {
   private readonly combatMind: Combat;
   /** Test option: the bot ignores pickup boxes and boost pads and never fires (clean pace measurements). Off by default. */
   combatOff = false;
+  /** Test option: the bot never presses drift and plans every corner for grip (the powerslide scenario's reference lap). */
+  driftOff = false;
+  /** Ticks since GO, counted from the countdown's last tick (huge: this driver never saw a countdown, no launch window). */
+  private goTicks = 1e9;
 
   constructor(
     readonly racerIndex: number,
     readonly difficulty: BotDifficulty,
     readonly carClass: CarClassId,
     private seed: number = TUNING.sim.rngSeed,
+    /**
+     * The performance bonus of the car this bot drives (default: its difficulty's, expert only). A bot that drives a
+     * plain car (a protocol test client on a human seat) passes IDENTITY_ASSIST so it plans with the car it has.
+     */
+    readonly assist: CarAssist = botAssist(difficulty),
   ) {
+    this.spec = resolveCarSpec(carClass, assist);
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(difficulty, this.rng);
     this.humanModel = new HumanModel(this.rng, this.skillValue);
-    this.tactics = new Tactics(this.skillValue, racerIndex, carClass, TUNING.sim.fixedDt);
-    this.combatMind = new Combat(this.skillValue, racerIndex, carClass, TUNING.sim.fixedDt);
+    this.tactics = new Tactics(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
+    this.combatMind = new Combat(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
     this.combatMind.seed = this.seedFor();
   }
 
   private seedFor(): number {
     return (this.seed ^ hashIndex(this.racerIndex)) >>> 0;
+  }
+
+  /** The resolved spec of this bot's car (the plain class, or the assisted one). */
+  readonly spec: CarSpec;
+
+  /** The cornering budget before adaptation: the class's skidpad number x the skill's grip usage x the assist's grip. */
+  get aLatBase(): number {
+    return TUNING.ai.classGrip[this.carClass] * this.skillValue.gripUsage * this.assist.grip;
   }
 
   get skill(): BotSkill {
@@ -67,6 +87,7 @@ export class BotDriver {
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(this.difficulty, this.rng);
     resetControlMemory(this.mem);
+    this.goTicks = 1e9;
     this.humanModel.reset(this.rng, this.skillValue);
     this.tactics.reset(this.skillValue, TUNING.sim.fixedDt);
     this.recovery.reset();
@@ -75,6 +96,18 @@ export class BotDriver {
     this.tactics.itemOffset = 0;
     this.tactics.rampTake = -1;
     this.tactics.itemSpeedCap = Infinity;
+  }
+
+  /** Test and tuning switch: slide with these per-zone parameters instead of the baked table's (null: the table's). */
+  setDriftZones(zones: ZoneSet | null): void {
+    this.mem.drift.custom = zones;
+    this.mem.drift.zones = zones;
+    if (!zones) this.mem.driftPlanFor = null; // read the table again at the next tick
+  }
+
+  /** This bot may powerslide at all: its skill and its class allow it (`driftOff` is the test switch on top). */
+  get driftUsable(): boolean {
+    return this.skillValue.driftUse > 0;
   }
 
   /**
@@ -92,8 +125,18 @@ export class BotDriver {
       this.tactics.forget();
       this.combatMind.forget();
     }
+    const dm = this.mem.drift;
+    dm.enabled = !this.driftOff && this.driftUsable;
+    dm.cls = this.carClass;
+    dm.tier = this.skillValue.driftUse;
     const mods = this.humanModel.pre(this.mem, Math.max(car.forwardSpeed, 0), track, dt);
-    const aLatBase = TUNING.ai.classGrip[this.carClass] * this.skillValue.gripUsage;
+    // the launch window: the countdown and a second after GO (see TUNING.ai.launch)
+    const countdown = race !== null && race.countdown;
+    if (countdown) this.goTicks = 0;
+    else if (this.goTicks < 1e9) this.goTicks++;
+    mods.goT = this.goTicks * dt;
+    mods.launch = countdown || mods.goT <= TUNING.ai.launch.launchS;
+    const aLatBase = this.aLatBase;
     if (
       rec.step(
         car,
@@ -104,7 +147,7 @@ export class BotDriver {
         this.mem.steer,
         this.mem.out.throttle,
         this.mem.vStar,
-        this.tactics.name !== "line",
+        this.tactics.name !== "line" || this.mem.drift.state !== 0,
         this.tactics.boxedSide,
         dt,
       )
@@ -123,6 +166,7 @@ export class BotDriver {
       this.tactics.rampTake = this.combatMind.rampTake;
       this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
+      this.combatMind.passing = this.tactics.overtaking;
       // lining up for a ramp on a clear road: follow the road at the ramp's centre line (Combat moves that lateral)
       mods.centreActive = this.combatMind.rampTake >= 0 && this.tactics.lineMode;
       mods.centreLat = this.combatMind.rampLateral;
@@ -133,8 +177,27 @@ export class BotDriver {
       this.tactics.rampTake = -1;
       this.tactics.itemSpeedCap = Infinity;
     }
+    // no slide in traffic: not while overtaking / defending / avoiding, nor with another car beside or just ahead / behind
+    mods.driftBlock = false;
+    if (dm.enabled) {
+      // no slide on a detour for an item (the line is moved), under a boost (the speed the zone was tuned for is gone) or at a ramp take
+      if (this.tactics.name !== "line" || this.tactics.itemOffset !== 0 || car.boosting) mods.driftBlock = true;
+      else if (traffic !== null) {
+        const f = traffic.frameAt(0);
+        if (f) {
+          const r2 = TUNING.ai.drift.trafficM * TUNING.ai.drift.trafficM;
+          for (let k = 0; k < f.count && !mods.driftBlock; k++) {
+            if (k === this.racerIndex) continue;
+            const dx = f.x[k]! - car.position.x;
+            const dz = f.z[k]! - car.position.z;
+            if (dx * dx + dz * dz < r2) mods.driftBlock = true;
+          }
+        }
+      }
+    }
     const ideal = drive(car, track, this.mem, aLatBase, dt, mods);
-    const out = this.humanModel.post(ideal, dt);
+    if (countdown) return this.humanModel.holdLaunch();
+    const out = this.humanModel.post(ideal, dt, mods.launch);
     out.useItem = this.combatMind.pressing;
     out.useSecondary = this.combatMind.pressingSecondary;
     out.useFront = this.combatMind.pressingFront;

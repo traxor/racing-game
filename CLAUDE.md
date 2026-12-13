@@ -4,7 +4,7 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v24, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v25, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
@@ -112,7 +112,14 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   profile, pure-pursuit controller, a human model (lag, rate limits, noise, braking-point errors, mistakes), delayed
   perception of other cars, tactics (follow / overtake / defend / avoid), recovery (rejoin, unstuck, wrong way, flipped,
   missed gate, water), item pickup detours and missile fire/dodge (holds fire at parked dummies and wrecks). Four
-  difficulties (easy/medium/hard/expert = `TUNING.ai.difficulty`, seeded jitter per bot). Offline: menu Bots counter
+  difficulties (easy/medium/hard/expert = `TUNING.ai.difficulty`, seeded jitter per bot). **Bot skill (v25,
+  `docs/PLAN-v25-bot-skill.md`):** every bot holds full throttle through the countdown and launches at GO
+  (`TUNING.ai.launch`); hard and expert powerslide tight corners from a generated per-corner, per-class table
+  (`ai/DriftPlan.ts`, `DriftControl.ts`, `driftTable.ts`; rebuild with `node scripts/tune-drift.mjs` after changing
+  handling, a map's road or the expert assist: a `unit:` check flags a stale table) and race harder (skill `push`,
+  `TUNING.ai.tactics.push`: earlier and firmer passes, late braking, a Ram plate push, Boost on exits); expert gets a
+  small car bonus (`difficulty.expert.assist`: 5% top speed, 6% engine, 3% grip, `resolveCarSpec(id, assist)`, also for
+  server bots). Offline: menu Bots counter
   (0..7, default 5) and difficulty; `?racers=N&ai=<difficulty>`; sandbox `"ai"` driver (+ racing-line overlay). Online:
   server-side bot seats (protocol `setBots`, host-only, lobby counter), run inside the authoritative race. `npm run
   sim` `ai:` suites check pace per class/map, difficulty bands, clean laps, human-likeness (steer rate, straight-line

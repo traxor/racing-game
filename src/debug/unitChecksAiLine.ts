@@ -18,6 +18,10 @@ import {
 } from "../ai/SpeedProfile";
 import { TUNING } from "../config/tuning";
 import { hazardGrid } from "../ai/Hazards";
+import { computeDriftPlan, driftPlan } from "../ai/DriftPlan";
+import { DRIFT_TABLE, DRIFT_TABLE_ASSIST } from "../ai/driftTable";
+import { botAssist } from "../ai/skill";
+import { DEFAULT_PARAMS, PARAM_FIELDS, assistKey, decodeParams } from "../ai/driftParams";
 import { rampPlan, wpIndex } from "../ai/Ramps";
 import { rampZones } from "../ai/SpeedProfile";
 import type { RampPose } from "../track/TrackLayout";
@@ -432,6 +436,100 @@ export function aiLineSuites(): UnitSuite[] {
           apexChecks(r, id, track, lineWithoutDummies(track));
           rampChecks(r, id, track);
         });
+      },
+    },
+    {
+      name: "unit: ai drift plan",
+      run: async (r: UnitRecorder, ctx: UnitContext) => {
+        const counts: Record<string, number> = {};
+        await withTracks(ctx, (id, track) => {
+          const a = computeDriftPlan(track);
+          const b = computeDriftPlan(track);
+          counts[id] = a.zones.length;
+          r.eq(`${id}: drift plan is deterministic`, JSON.stringify(a.zones), JSON.stringify(b.zones));
+          r.ok(`${id}: the cached plan is one object`, driftPlan(track) === driftPlan(track));
+          const line = racingLine(track);
+          const h = track.length / line.n;
+          let bad = 0;
+          let wrongTurn = 0;
+          for (const z of a.zones) {
+            for (let i = 0; i < line.n; i++) {
+              if (a.at[i] !== a.zones.indexOf(z)) continue;
+              const d = i * h;
+              if (line.ice[i] === 1) bad++;
+              for (const br of track.bridges) if (inArcRange(d, br, track.length)) bad++;
+              for (const t of track.tunnels) if (inArcRange(d, t, track.length)) bad++;
+              for (const rp of line.ramps) if (i >= rp.zoneFrom && i <= rp.zoneTo) bad++;
+            }
+            const deg = (z.turning * 180) / Math.PI;
+            if (deg < TUNING.ai.drift.minTurnDeg - 0.01) wrongTurn++;
+          }
+          r.eq(`${id}: no zone waypoint on a bridge, in a tunnel, on ice or on a ramp`, bad, 0);
+          r.eq(`${id}: every zone turns at least minTurnDeg`, wrongTurn, 0);
+          // the baked table: every entry names a current candidate zone (a stale table shows here: rerun scripts/tune-drift.mjs)
+          r.eq(
+            "the baked table was tuned with the current expert assist (rerun scripts/tune-drift.mjs --force after changing it)",
+            DRIFT_TABLE_ASSIST,
+            assistKey(botAssist("expert")),
+          );
+          const entries = DRIFT_TABLE[id] ?? {};
+          const spec0 = resolveCarSpec("striker");
+          const aLat = TUNING.ai.classGrip.striker * 0.99;
+          for (const cls of Object.keys(entries)) {
+            r.ok(`${id}: table class ${cls} is a class`, (CAR_CLASSES as readonly string[]).includes(cls));
+            const seen = new Set<number>();
+            for (const e of entries[cls]!) {
+              const zi = a.zones.findIndex((q) => q.start === e.s);
+              r.ok(`${id} ${cls}: table zone at waypoint ${e.s} is a candidate zone`, zi >= 0);
+              if (zi >= 0) {
+                const deg = (a.zones[zi]!.turning * 180) / Math.PI;
+                r.ok(`${id} ${cls} ${e.s}: the zone still turns ${e.t} deg (now ${deg.toFixed(1)})`, Math.abs(deg - e.t) <= 1);
+              }
+              r.ok(`${id} ${cls} ${e.s}: listed once`, !seen.has(e.s));
+              seen.add(e.s);
+              for (const arr of [e.e, e.h]) {
+                if (!arr) continue;
+                const p = decodeParams(arr);
+                r.ok(
+                  `${id} ${cls} ${e.s}: parameters are sane`,
+                  arr.length === PARAM_FIELDS.length && p.gain >= 1 && p.gain <= 3 && p.steer > 0 && p.steer <= 1 && p.releaseK > 0 && p.leadM >= 0 && p.leadM + p.leadS * 60 <= TUNING.ai.drift.leadM - 3,
+                );
+              }
+            }
+          }
+          // a class (or skill tier) without entries on this map drives exactly as a bot without drift
+          for (const cls of CAR_CLASSES) {
+            for (const tier of [1, 2]) {
+              const zs = a.zoneSetFor(cls, tier);
+              const has = (entries[cls] ?? []).some((e) => (tier >= 2 ? e.e : e.h));
+              r.eq(`${id} ${cls} tier ${tier}: zones with parameters match the table`, zs.used > 0, has);
+              if (!has) {
+                r.ok(`${id} ${cls} tier ${tier}: no table entry, no speed budget`, zs.budget === undefined);
+                if (cls === "striker") {
+                  const p0 = speedProfile(line, spec0, aLat, 0.3);
+                  const p1 = speedProfile(line, spec0, aLat, 0.3, undefined, zs.budget);
+                  r.ok(`${id}: a bot without entries gets the drift-off speed profile, bit for bit`, p0.every((x, i) => x === p1[i]));
+                }
+              }
+            }
+          }
+          // a zone set with one explicit zone: the budget is 1 outside it and the gain inside
+          if (a.zones.length > 0) {
+            const params = a.zones.map((_, i) => (i === 0 ? { ...DEFAULT_PARAMS, gain: 1.3 } : null));
+            const zs = a.makeZoneSet(params);
+            let outside = 0;
+            let inside = 0;
+            for (let i = 0; i < line.n; i++) {
+              if (a.at[i] !== 0 && zs.budget!.gains[i] !== 1) outside++;
+              if (a.at[i] === 0 && Math.abs(zs.budget!.gains[i]! - 1.3) > 1e-9) inside++;
+            }
+            r.eq(`${id}: the budget is 1 outside the zone`, outside, 0);
+            r.eq(`${id}: the budget inside the zone is its gain`, inside, 0);
+            r.ok(`${id}: equal parameters share one cache level`, a.makeZoneSet(params).budget!.level === zs.budget!.level);
+            r.ok(`${id}: gain 1 is no budget at all`, a.makeZoneSet(a.zones.map(() => ({ ...DEFAULT_PARAMS, gain: 1 }))).budget === undefined);
+          }
+        });
+        r.ok("skyline-loop has its square corners as zones", (counts["skyline-loop"] ?? 0) >= 4);
       },
     },
     {

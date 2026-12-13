@@ -52,10 +52,33 @@ All numbers: `TUNING.ai` (`config/tuning.ts`).
 
 - `difficulty.<easy|medium|hard|expert>`: `gripUsage` (share of the grip the speed profile uses: sets pace),
   `reactionMs`, `steerNoise`, `mistakeRate`, `brakeJitterM`, `brakeBiasM`, `aggression` (overtake and fire eagerness),
-  `itemPatienceS`, rate limits and lags, `lineErrorM`, `highSpeedFear`. `skillJitter` is the seeded per-bot spread.
+  `itemPatienceS`, rate limits and lags, `lineErrorM`, `highSpeedFear`, `assist` (expert only, see below). `skillJitter` is the seeded per-bot spread.
 - `classGrip`: per-class reference lateral acceleration; `control`, `human`, `tactics`, `combat`: the stages above.
 - Change `gripUsage` first for pace, then re-run `npm run sim -- ai:` and read the pace and band tables. Bands are
   checked per difficulty against the expert reference lap; the order easy > medium > hard > expert must hold.
+
+### Expert assist (v25 WP4)
+
+**A deliberate handicap for the human, on purpose:** expert bots drive a slightly better car than the class. The product
+owner asked for it (a real challenge); easy, medium and hard get none and humans never do. `TUNING.ai.difficulty.<level>.assist =
+{ topSpeed, engine, grip }` (not jittered): expert 1.05 / 1.06 / 1.03, every other level 1 / 1 / 1.
+
+- Mechanism: `resolveCarSpec(classId, assist)` (`vehicle/CarClass.ts`) returns a scaled, frozen spec, one cached instance
+  per (class, assist) (an identity assist returns the plain cached spec itself): `maxSpeedKmh` and `boostMaxSpeedKmh` x
+  `topSpeed`, `engineForce` x `engine`, `frontMu` / `rearMu` / `frontGrip` / `rearGrip` x `grip`, and the cosmetic gearbox
+  `finalDrive` / `topSpeed` (the HUD tach reads the same at the higher top speed). Nothing else changes (mass, brakes,
+  steering, damage, drift numbers are the class's).
+- Applied where: any `"ai"` racer of difficulty expert, offline (menu bots, `?racers=N&ai=expert`, sandbox `"ai"` driver) and
+  on the server's bot seats. `RaceSession` passes `botAssist(difficulty)` to the `Car`; the bot (`BotDriver.spec`,
+  `aLatBase` = `classGrip` x `gripUsage` x `assist.grip`) plans with that same spec: the speed profile
+  (`SpeedProfile.classProfiles` is keyed by the spec object, so assisted and plain profiles never mix), `longitudinalModel`,
+  `Combat` / `Tactics` braking numbers, `prime.ts`. Local, external and autopilot racers, protocol test clients
+  (`BotAutopilot` passes `IDENTITY_ASSIST`) and the `cars:` / `balance:` / `handling:` suites never get it.
+- Online: the `raceStart` racer list already names a bot's difficulty (`NetRacer.bot`, validated in `net/lobbyInfo.ts`), so
+  no protocol change: the replica session builds every bot's car (and so the near-car prediction bodies) with the same
+  assist. An older client ignores the difference and mispredicts expert bots a little.
+- Checks: `unit: ai expert assist` (identity, scaled fields exactly, caches), `ai: no speed cap` (expert reaches 1.02-1.055 x
+  the class top speed on the flat maps, the other levels <= 1.005 x), pace bands, clean laps.
 
 ## Items (`Combat`, weapons v3 phase 2)
 
@@ -78,7 +101,7 @@ pickup rule: a box is still wanted with a full loadout (it swaps one item, `TUNI
 detour it is worth is scaled by `fullLoadoutBoxValue` (default 0: a bot with a full loadout takes no detour, though it swaps when its line crosses a box; 0.1 to 0.35 made some pack-race jam or contact check fail, a different map and seed each time) up to 1 as the empty share of the three mounts grows (`emptySlotShare`;
 a worn shield or a top-up counts as half empty). Ramps for an air box stay conditional on a mount that can be filled
 (`canFillAny`: an empty mount, a top-up or a worn shield). Bots ram by
-accident only (the plate absorbs and moves crash damage by itself); there is no ram tactic.
+accident only (the plate absorbs and moves crash damage by itself), except the plate push of hard and expert bots (see "Racecraft" below).
 
 Easy bots are late by construction (small range, 380 ms reaction): they usually press after the missile has passed the point
 where a flare still helps. Knobs: `TUNING.ai.combat` (`dartRangeM`, `dartConeDeg`, `tailRangeM`, `rearSeekerRangeM`,
@@ -149,8 +172,8 @@ back out one by one (`unstuck`) in 6-9 s, close to the pack race's 8 s jam limit
 sequence (weapons v7: the Skyline and Canal repair kit spots were nudged so the checked seeds stay under the limit).
 
 Boost (rear item, hold Secondary): `Combat.boostItem` burns while the bot's own speed profile shows no big drop (the pad rule,
-`padBrakeDropMs` over `padBrakeLookM`) within `TUNING.ai.combat.boostClearM` (120 m) ahead and the car is below `boostCapFrac`
-(0.97) of its boost cap; it lets go before a braking zone (the fuel is kept). For `boostRushS` (3 s) after a respawn or recovery
+`padBrakeDropMs` over `padBrakeLookM`) within `TUNING.ai.combat.boostClearM` ahead (120 m at skill push 0, 60 m at push 1: an expert burns on a corner exit onto a short straight; v25 WP3) and the car is below `boostCapFrac`
+(0.97) of its boost cap; it lets go before a braking zone (the fuel is kept). A bot with push >= 0.4 that is passing a car (Tactics overtake) burns on `boostPassClearM` (35 m) of clear road (`Combat.passing`, counts `boostPass`). For `boostRushS` (3 s) after a respawn or recovery
 (`forget()`) it burns whatever the road ahead. No RNG. Check: `ai: bots burn the Boost on the straights`.
 
 Checks: `ai: bots drop the rear deployables` (8 hard bots refilled with each: drops > 0), `bots steer round a known slick`
@@ -231,6 +254,136 @@ the ground and leaves the box). The `ramps:` suite (`debug/rampScenarios.ts`) co
   `TUNNEL_EDGE_M` beyond the edge inside the tunnel, and the pack race counts jams there like anywhere else.
 - **Limit autopilot** (`race/Autopilot.ts`, the `balance:` laps) reads the same `car.spec.ice` for its corner speeds and brake
   decel on the lane (only on maps with ice).
+
+## Powerslides (v25 WP2, `ai/DriftPlan.ts`, `ai/DriftControl.ts`, `ai/driftParams.ts`, `ai/driftTable.ts`)
+
+Hard and expert bots hold the drift button in some corners (skill `driftUse`: easy and medium 0, hard 1, expert 2). A
+powerslide keeps the momentum while the nose rotates, and the exit rotation turns the velocity faster than grip can:
+a higher entry speed plus a shorter corner. How much it pays differs a lot per corner (approach speed, entry point, flick
+or not, slide throttle, release point), so the numbers are not global: they are found offline per (map, class, zone) and
+baked as data.
+
+Pipeline: `driftPlan(track)` (pure, cached per track, primed in `prime.ts`) lists the **candidate zones** generously: any
+corner with at least 25 degrees of net turning (hairpins included), a line radius below 400 m, a grip corner speed below
+260 km/h, a half width of at least 4 m, none of it on a bridge (plus a 60 m lead-in), in a tunnel, on ice or near a ramp.
+A candidate is **used** only when `DRIFT_TABLE[mapId][class]` has an entry (keyed by the corner's start waypoint) with
+numbers for the bot's tier (`e` expert, `h` hard); no entry means grip driving exactly as without a zone, and the speed
+profile there is the drift-off one bit for bit (`unit: ai drift plan`). The per-zone numbers (`DriftParams`): `gain`
+(the zone's cornering-budget multiplier in the speed profile = the entry speed, `SpeedProfile` `DriftBudget`; zone sets with
+equal gains share the profile caches), the press point `leadM + leadS x speed` before the corner start, the flick (none /
+brake tap / throttle lift, and its length), the hold steer (and a late steer once less than `lateDeg` of turn is left), the
+slide throttle (or the pedal loop's), the release rule (`releaseK` x slip angle + `releaseBiasDeg`), the exit steer and the
+turn left that allows a second press. `driftControl` stays closed loop: it releases on the car's own state (the turn still
+needed vs the slip angle), the edge guard brakes when the car would reach the outside road edge within `guardS`, nothing
+slides in traffic (`mods.driftBlock`), with a recovery aim, a ramp take or ice, and the slip counter-steer and adaptive grip
+drop are off while a slide runs. `BotDriver.driftOff` is the test switch, `BotDriver.setDriftZones(zoneSet)` replaces the
+table (the tuner and tests).
+
+### The tuner (`scripts/tune-drift.mjs`, `src/debug/driftTuner.ts`)
+
+    node scripts/tune-drift.mjs                       # every menu map x class (about 17 min on 8 performance cores)
+    node scripts/tune-drift.mjs <map> [class]         # restartable per map / class
+    node scripts/tune-drift.mjs --bake                # rewrite src/ai/driftTable.ts from the saved outcomes
+    options: -j N, --force (ignore saved outcomes), --random N (24), --rounds N (3)
+
+Phase 1, one work item per (map, class, candidate zone) in worker processes (`scripts/workerPool.mjs`): a lone expert bot
+(combat off) is teleported on its line 330 m before the corner at its profile speed; the clock runs from 260 m before the
+corner start to 150 m after its end (identical for the grip baseline and every candidate, so a better exit speed is credited
+and a wide or slow exit is punished). A run is **valid** when the car centre stays inside the road edge (`tune.edgeMarginM`, or
+no closer than the grip baseline got + `edgeSlackM`), no wheel is off the road beyond the baseline, no HP is lost, the slip
+stays under the class cap, the recovery is never entered and the car is not wrecked. The search is seeded and deterministic:
+random + three default starts, then coordinate descent (3 rounds) from the best three (an invalid start is descended too,
+its severity leads it back to the road); the objective is 0.6 x the worst + 0.4 x the mean gain over four runs (bot seeds
+0..3, start speeds +-3%). The winner is checked on nine runs (those four plus seeds 4-6 and 4 at +-3%), all valid and
+sliding, mean gain >= `tune.minGainS` (0.08 s) and worst >= `tune.minWorstS` (0.04 s), else its hardened variants (a
+lower gain, a softer steer) are tried; then the same set (or milder gains) is validated on the hard skill. Phase 2, per
+(map, class, tier): the kept zones were tuned one at a time, but on a lap they follow each other (a zig-zag: the exit of one is
+the entry of the next), so the set is pruned on full laps (3 seeds, a zone is dropped when the lap is faster without it or
+invalid with it) and the gains re-fitted; the lap must stay clean (no HP lost, no recovery, wheels off the road no more than
+the grip lap's + 3 ticks). Outcomes are saved in `node_modules/.cache/tune-drift/`, the table is rewritten from all of
+them. **Rerun it after** changing a map's road or items on it, `TUNING.car` / `carClasses` drift or grip numbers, the speed
+profile or the drift law (`DriftControl`), or the bot skill rows; `unit: ai drift plan` fails on a stale table (an entry that
+is not a candidate zone any more, or whose turning changed), but a table that is only out of date numerically shows up as
+`ai: bots powerslide` failures or lost time. Probes: `scripts/probes/tuneOne.ts` (one item), `tuneSeg.ts` (one segment run),
+`tuneReport.mjs` (summary of the saved outcomes), `driftCorners.ts` (every corner and why it is or is not a candidate).
+
+Measured (3-lap means over seeds 0-2, combat off, from the phase-2 lap runs; expert WITH the expert assist, drift on vs the
+drift-off lap of the same assisted car). Expert, per map (canal / skyline / stockholm / pinewood / frostline / canyon):
+canal -1.7% (Striker -0.6, Bulwark -1.7, Lance -1.7, Wasp -2.2) / skyline -2.2% (Striker -2.2, Bulwark -1.4, Lance -2.2,
+Wasp -2.6) / stockholm Bulwark -2.1%, the other classes 0 / pinewood Bulwark -1.0%, Lance -1.0%, Striker and Wasp 0 /
+frostline 0 / canyon 0. Hard: canal -1.0..-1.3%, skyline -1.2..-2.1%, pinewood Bulwark -1.1%, stockholm 0, the rest 0.
+Zones used after the lap validation: 57 of 108 tuned zones kept in phase 1; 1-2 per class on Canal, 4-5 on Skyline,
+6 (Bulwark only) on Stockholm. Dropped by the lap validation (waypoints): Canal Striker 201, Frostline Bulwark 301, Wasp 301
+and 346, Pinewood Wasp 124, Skyline Bulwark 139 / 196 (expert) and 523 (hard), Skyline Lance 168, Stockholm Bulwark 271,
+all of Stockholm Lance / Striker / Wasp (expert and hard). The tuner always drives the bot's own car (`bot.spec`, `bot.aLatBase`),
+so the expert tier is tuned on the assisted car; every saved outcome records the assist numbers (`assist`) and `--force`
+is needed after changing them; the baked table carries `DRIFT_TABLE_ASSIST`, which `unit: ai drift plan` compares with the
+live assist. The phase-2 validation also runs the sim's "ai: clean laps" conditions (seeds 0-2, combat off) beside the nine
+seeds (half with combat on). The headroom is small: the grip racing line is already close to the limit, a
+slide wins 0.1-0.65 s per 90 degree corner (the tight Canal corner is the best), and fast sweepers (Canyon, Frostline,
+most of Pinewood) gain nothing. Rejected corners: "no valid parameter set" (edge / slip / HP, e.g. the Frostline hairpins),
+"no gain over the grip line", "not robust" (a seed leaves the road). Stockholm drops to ~0 mostly because the validation
+runs half the seeds with combat on, where entry speeds without a slide (blocked by traffic or an item detour) crash; while a
+slide is blocked the bot now uses the grip profile (`Controller` `profileGrip`). Rerun the tuner after improving that.
+The phase-2 lap validation uses 6-lap runs on 9 seeds. A full tune takes about 17-21 min on 8 cores.
+
+Checks: `ai: bots powerslide` (every (map, class) of the table), `unit: ai drift plan`.
+
+## Launch at GO (v25 WP-L)
+
+Every bot of every difficulty is at full throttle on the first racing tick. `BotRaceView.countdown` is true before
+GO: the bot's output is throttle 1 and nothing else, and the human model's pedal filters are held saturated
+(`HumanModel.holdLaunch`: lag and rate limit at 1, no rng draw), so no lag or rate limit has to be climbed after GO.
+For `TUNING.ai.launch.launchS` (1 s) after GO (`DriveMods.launch` / `goT`): no throttle noise, no lift mistake, no
+exit-throttle cap in `Controller.drive`. `Tactics` handles the delayed view of the grid, which shows launching cars as
+parked: for the view delay plus `viewS` it applies no follow cap beyond `minGapM`, no stopped-car "too close" hold, no
+overtake start; for the whole window the follow / stop gap is `gapM` (rows are 3.5 m apart bumper to bumper), there
+is no emergency brake, and a car that already moves in the view is taken as still accelerating (`accelMs2`). A car that
+really stays parked is handled by the usual stopped-car logic once the assumption ends (`ai: idle car on the grid`
+is the guard, limits unchanged).
+
+After the window, for `settleS` (4 s) the wanted follow gap blends from `gapM` to the normal gap and the follow cap never
+drops below the leader's own speed unless the gap is under `gapM`: a follower holds station behind an accelerating
+leader and lets the gap open by itself instead of braking to open it. A leader that stands or brakes still gets the stop
+term. (Before this, the followers braked right after the window to open the 5 m gap: easy bots took up to 4 s to
+reach 30 km/h. What still slows the slowest bots: the follow cap behind the car ahead, and the overtake pull-out
+that starts once the view shows the grid moving.)
+
+Measured (`node scripts/run-ts.mjs scripts/probes/aiLaunch.ts`, 8 bots of one difficulty, classes cycling, 8 grid seeds,
+oval and Pinewood; `ai: launch`): every bot has throttle 1 on the first tick (0.017 s), a clear slot is at most 0.033 s
+behind a scripted full-throttle car, and over all bots the mean time to 30 km/h is 0.90-0.98 s (scripted mean 0.80 s)
+and the worst 1.22-1.50 s (slowest scripted class 0.92 s). Before WP-L the numbers were mean 1.5-2.0 s, worst up to 4.5 s.
+
+## Racecraft (v25 WP3: `push`, `Tactics`, `Combat`, `Recovery`)
+
+One skill number, `BotSkill.push` (`TUNING.ai.difficulty` rows: easy 0, medium 0, hard 0.5, expert 1; not jittered), scales every
+racecraft number: `TUNING.ai.tactics.push.<key> = [value at push 0, value at push 1]`, linearly interpolated (`Tactics.cacheSkill`).
+Push 0 is exactly the pre-WP3 number, so easy and medium are bit-identical (a pack of easy and medium bots gave identical finish
+times before and after). No new RNG draws.
+
+- **Overtaking:** a pass starts on a smaller pace advantage (`fasterMarginMs` 1 -> 0.3, `closingMs` 1 -> 0.4) and from further back
+  (`startBaseM` 25 -> 36 m); the lane change is faster (`rate` 1.5 -> 1.8 m/s); the follow gap is 0.72 x the time gap and the corner
+  widening 1.6 -> 1.3 (less lifting); the path check allows 0.1 m instead of 0.35 m between cars (`keepSep`) and a predicted overlap of
+  0.3 m is no emergency (`touchTolM`: no brake for a touch). A bot that has trailed the same car for `followPatienceS / push` s (push >=
+  0.4) tries the pass without a pace advantage. `swingComp`: the lane-change rate is applied over the road, not over the racing
+  line (a line that swings sideways at 3-4 m/s in a sweeper carried a bot along with it, so it never got clear).
+- **Late-braking pass:** a bot passing on the inside of a corner within `lateBrakeRangeM` (160 m), nose level with the passed car (or
+  within `lateAheadM` of its tail), adds `lateBrakeM` (0 -> 3 m) to `shiftM` until the corner is entered (`Tactics.lateBrakePass`,
+  latched, `counts.lateBrakes`). The profile's corner speed is never raised, only the braking point moves; the profile's backward pass
+  assumes full braking, so more than a few metres is a crash (measured), hence 3 m.
+- **Defending:** unchanged logic (one move per approach for aggression >= 0.7); the reach `defendBehindM` is 25 -> 38 m and the move
+  faster (`rate`). No weaving was added.
+- **Ram:** a bot with a live Ram plate, push >= `ram.minPush`, health >= 40%, closing by >= 3 m/s on a moving (>= 8 m/s) real car
+  straight ahead in its lane on a straight (no corner within 150 m) does not lift for it (follow limit and emergency brake off,
+  `Tactics.ramPush`, `counts.rams`). Never at a parked car, wreck or hazard. A Bulwark nudge / "close the door" was not built.
+- **Boost:** see Combat (Boost above).
+- **Wedge (Recovery):** a crawl watchdog treats a bot that wants to move and stays within `recovery.crawlM` (5 m) at <= `crawlMaxKmh`
+  (20) for `crawlSeconds` (3 s) as stuck, however the queue behind shoves it (micro-creeps reset the idle and stuck counters). It
+  cleared the no-items pack knot on Pinewood (a Wasp wedged beside a parked dummy cycling through unstuck); `PILE_MAX_CONTROL` is back
+  at 2. A side flip after backing out was tried and dropped (it broke "idle car on the grid").
+- **Checks:** `ai: racecraft ...` (an expert passes a 160 km/h autopilot lead on 5 of 6 maps and earlier than a medium; passes cost
+  the passer <= 5 HP), `unit: ai racecraft knobs (push)`, `unit: ai recovery state machine` (crawl). Probes: `scripts/probes/aiPass.ts`,
+  `aiPackStats.ts`, `aiKnot.ts`.
 
 ## Checks
 
