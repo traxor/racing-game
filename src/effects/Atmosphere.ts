@@ -47,6 +47,7 @@ uniform vec4 p1; // heightBase, inscatter, skyHaze, maxFog
 uniform vec4 clouds[${MAX_CLOUDS}]; // xyz centre, w half width (m)
 uniform vec4 cloudA[${MAX_CLOUDS / 4}]; // opacity per cloud
 uniform float cloudCount;
+uniform vec2 skyKeep; // luminance range over which a bright sky pixel (the sun) stops being hazed
 
 float fogAt(vec3 off) {
   float d = length(off);
@@ -71,7 +72,7 @@ void main(void) {
   float f;
   float pixD;
   if (z <= 0.0) {
-    f = exp(-abs(dir.y) * 3.0) * p1.z;
+    f = exp(-abs(dir.y) * 3.0) * p1.z * (1.0 - smoothstep(skyKeep.x, skyKeep.y, dot(base.rgb, vec3(0.2126, 0.7152, 0.0722))));
     pixD = 1e9;
   } else {
     vec3 off = ray * z;
@@ -111,6 +112,7 @@ uniform p1: vec4f;
 uniform clouds: array<vec4f, ${MAX_CLOUDS}>;
 uniform cloudA: array<vec4f, ${MAX_CLOUDS / 4}>;
 uniform cloudCount: f32;
+uniform skyKeep: vec2f;
 
 fn fogAt(off: vec3f) -> f32 {
   let d = length(off);
@@ -138,7 +140,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   var f = 0.0;
   var pixD = 1e9;
   if (z <= 0.0) {
-    f = exp(-abs(dir.y) * 3.0) * uniforms.p1.z;
+    f = exp(-abs(dir.y) * 3.0) * uniforms.p1.z * (1.0 - smoothstep(uniforms.skyKeep.x, uniforms.skyKeep.y, dot(base.rgb, vec3f(0.2126, 0.7152, 0.0722))));
   } else {
     let off = ray * z;
     pixD = length(off);
@@ -223,6 +225,11 @@ export class Atmosphere {
   /** 0..1: the camera is under a roof (tunnel): the haze thins out, there is no air to scatter the sky's light. */
   private indoor = 0;
 
+  /** The camera-space depth map (view z of the opaque scene, 0 = sky): the sun glare reads it for its visibility. */
+  get depthMap(): RenderTargetTexture {
+    return this.depth.getDepthMap();
+  }
+
   /** Tunnels: thins the distance and height fog and the in-scattering by the camera's tunnel depth. */
   setIndoor(k: number): void {
     this.indoor = k < 0 ? 0 : k > 1 ? 1 : k;
@@ -287,6 +294,7 @@ export class Atmosphere {
         "clouds",
         "cloudA",
         "cloudCount",
+        "skyKeep",
       ],
       samplers: ["depthSampler"],
       size: 1,
@@ -319,6 +327,7 @@ export class Atmosphere {
       effect.setArray4("clouds", this.cloudPos);
       effect.setArray4("cloudA", this.cloudAlpha);
       effect.setFloat("cloudCount", n);
+      effect.setFloat2("skyKeep", TUNING.graphics.sun.skyKeep.lo, TUNING.graphics.sun.skyKeep.hi);
     });
   }
 

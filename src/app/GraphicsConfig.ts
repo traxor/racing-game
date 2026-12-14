@@ -188,14 +188,18 @@ export interface ShadowSettings {
   maxZ: number;
   /** Scenery chunks within this horizontal distance of the camera cast shadows, metres. */
   casterRange: number;
+  /** Contact-hardening soft shadows (Babylon PCSS): sharp at the contact, softer with distance from the caster.
+   *  Light size as a fraction of the shadow map (UV); 0 = plain PCF. Off everywhere: measured on ultra (Pinewood, 3200x1800,
+   *  4096 map, 4 cascades) it cut WebGPU from 49.7 to 20.7 fps and WebGL from 35.7 to 10.3 fps (blocker search per pixel). */
+  contactHardening: number;
 }
 
 /** Shadow map size, cascades, filtering and range per quality. */
 export const SHADOW_SETTINGS: Record<Exclude<ShadowQuality, "off">, ShadowSettings> = {
-  low: { mapSize: 1024, cascades: 2, filtering: 0, maxZ: 90, casterRange: 70 },
-  medium: { mapSize: 2048, cascades: 3, filtering: 1, maxZ: 130, casterRange: 100 },
-  high: { mapSize: 2048, cascades: 4, filtering: 1, maxZ: 150, casterRange: 110 },
-  ultra: { mapSize: 4096, cascades: 4, filtering: 2, maxZ: 220, casterRange: 170 },
+  low: { mapSize: 1024, cascades: 2, filtering: 0, maxZ: 90, casterRange: 70, contactHardening: 0 },
+  medium: { mapSize: 2048, cascades: 3, filtering: 1, maxZ: 130, casterRange: 100, contactHardening: 0 },
+  high: { mapSize: 2048, cascades: 4, filtering: 1, maxZ: 150, casterRange: 110, contactHardening: 0 },
+  ultra: { mapSize: 4096, cascades: 4, filtering: 2, maxZ: 220, casterRange: 170, contactHardening: 0 },
 };
 
 /** Planar water reflection: render-target size as a fraction of the screen, by preset (waterQuality "high"). */

@@ -318,6 +318,15 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   button held through Continue). Item timeouts run from the item's use (a reminder pulse before it); the Rookie re-fires
   (`rookieRefire`) and Rear guard ends with a scripted shield hit (`strike`). Fool students in `tutorial:` (button masher, resetter,
   continue only, bad aim, swerve, wreck, never presses, continueNoDamage).
+- **Visual polish (v29):** ACES tonemapper (`TUNING.graphics.toneMapping`, every exposure x `acesExposure` 1.2) with dithering. A real
+  sun on day maps (`effects/SunGlare.ts`, pure `sunGlareMath.ts`, `TUNING.graphics.sun`, per-map `EnvironmentTheme.sun` disc / glare scale):
+  an HDR billboard sprite (analytic profile, no texture; rendering group 1 with group 0's depth kept, so scenery hides it) that is also the
+  light-shaft source, plus a glare post-process (HDR, before the bloom; needs the atmosphere depth map) with depth-tested visibility, halo,
+  starburst, anamorphic streak, lens ghosts, lens dirt and a veiling glare; detached from the chain while the sun is off screen. A small
+  exposure dip looking into the sun. The atmosphere leaves very bright sky pixels unhazed (`sun.skyKeep`). Light shafts skip meshes with
+  `metadata.noLightShaftOccluder`. Gatling FX are soft HDR billboards (`effects/billboardPool.ts` + `billboardShader.ts`, thin-instance data in
+  the matrix buffer, pure `gunFxMath.ts`): tracers, ground ricochet sparks reflected off the road, flash, dust puff, chips; car-hit sparks.
+  `unit:` sun / gunfx suites. PCSS shadows (`SHADOW_SETTINGS.contactHardening`) exist but are off: on ultra they cost ~60-70% of the fps.
 - **Race flow:** 3-2-1-GO countdown, race/lap timer, lap splits, finish then scoreboard with personal bests, minimap: static north-up on desktop, a rotating player-centred radar on touch (`UserSettings.minimap` auto / rotating / fixed, `ui/hud/minimapMode.ts`).
 
 Contracts: `docs/PLAN.md` (slice: tick order, conventions, debug API), `docs/PLAN-v2.md` (app, maps, track, settings),

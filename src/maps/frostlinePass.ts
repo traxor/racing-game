@@ -157,6 +157,7 @@ export const FROSTLINE_PASS: MapDefinition = {
     heightFogFalloff: 0.03,
     inscatter: 0.15,
     envFile: "/assets/env/snow_field_2k.hdr",
+    sun: { disc: 0.25, glare: 0.2 }, // overcast: the sun is a muted glow behind the cloud
     weather: { snow: { density: 1, wind: [1.6, -0.9], flakeSize: 0.032 } },
   },
   terrain: {

@@ -1768,7 +1768,7 @@ export class RaceSession implements GameContext {
     if (hit !== "none") this.audio?.bulletImpact(to, hit === "car");
     if (!this.gunFx) return;
     if (tracer) this.gunFx.tracer(from, to);
-    if (hit !== "none") this.gunFx.impact(to, hit === "car");
+    if (hit !== "none") this.gunFx.impact(to, hit === "car", from);
   }
   /** Every weapon in flight (the flares and the missile warning read it). */
   get liveWeapons(): readonly Weapon[] {
