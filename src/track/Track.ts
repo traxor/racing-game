@@ -23,6 +23,8 @@ import type { BoundaryContour, BoundarySource } from "./Boundary";
 import { generateCheckpoints } from "./Checkpoints";
 import { allPickupPlacements } from "./placements";
 import { inRampGap, rampFrameOf, rampGap, rampTopHeight } from "./rampFlight";
+import { jumpGaps, jumpTerrainRanges, jumpZones, planJumps } from "./jumps";
+import type { JumpPlan } from "./jumps";
 import type { RampFrame, RampGap } from "./rampFlight";
 import { Ramps } from "./Ramps";
 import { ObstacleColliders } from "./Obstacles";
@@ -168,7 +170,7 @@ export interface TrackPrep {
  */
 export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "dataCache"> = {}): Sliced<TrackPrep> {
   const spline = new TrackSpline(map.controlPoints, map.halfWidth);
-  const bridges = map.bridges ?? [];
+  const bridges = [...(map.bridges ?? []), ...jumpTerrainRanges(map)]; // a mandatory jump's chasm is cut like a bridge
   yield 0.02;
   const heightsKey = `terrainHeights:${map.id}`;
   let heights = opts.dataCache?.get(heightsKey) as Float32Array | undefined;
@@ -275,6 +277,8 @@ export class Track implements TrackLayout {
   readonly rampFrames: RampFrame[] = [];
   /** Drawbridge deck gaps (RampSpec.gap, src/track/rampFlight.ts rampGap): no road there (heightAt, road collider). */
   readonly rampGaps: RampGap[] = [];
+  /** Mandatory jumps resolved on this track (MapDefinition.jumps, src/track/jumps.ts); empty on most maps. */
+  readonly jumps: JumpPlan[];
   readonly shadowCasters: AbstractMesh[] = [];
   readonly visuals: TrackVisuals;
   readonly spline: TrackSpline;
@@ -316,7 +320,7 @@ export class Track implements TrackLayout {
     this.bridges = bridges.map((b) => ({ from: b.from, to: b.to, lineMargin: b.lineMargin }));
     this.surfaces = (map.surfaces ?? []).map((s) => ({ ...s }));
     this.tunnels = (map.tunnels ?? []).map((t) => ({ ...t }));
-    this.terrain = new Terrain(scene, map.terrain, sp, bridges, hashString(map.id), {
+    this.terrain = new Terrain(scene, map.terrain, sp, [...bridges, ...jumpTerrainRanges(map)], hashString(map.id), {
       lite: opts.lite,
       colliders: opts.colliders,
       heights: pre.heights,
@@ -330,6 +334,8 @@ export class Track implements TrackLayout {
       const g = rampGap(r);
       if (g) this.rampGaps.push(g);
     }
+    this.jumps = planJumps(map, sp);
+    this.rampGaps.push(...jumpGaps(this.jumps)); // mandatory jumps: no road at all over the chasm
     this.builder = new TrackBuilder(scene, sp, bridges, map.barriers ?? true, this.terrain, {
       gaps: this.rampGaps,
       lite: opts.lite,
@@ -367,7 +373,9 @@ export class Track implements TrackLayout {
       const f = sp.frame(d);
       return -f.ty / Math.max(1e-6, Math.hypot(f.tx, f.tz));
     };
+    const guarded = jumpZones(this.jumps); // no item box on a jump's run-up, gap or landing
     for (const p of allPickupPlacements(map, TUNING.pickup.rowSpacing, downGradeAt)) {
+      if (guarded.some(([a, b]) => p.distance >= a && p.distance <= b)) continue;
       const pos = this.placement(p).position;
       pos.y += p.height ?? 0;
       this.pickupSpots.push(pos);

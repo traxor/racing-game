@@ -205,6 +205,8 @@ export class TrackBuilder {
   /** Per frame: extra lateral offset of the bridge parapets (BridgeSpec.flare), metres. */
   private readonly flare: Float32Array;
   private readonly cutEdge: [Float32Array, Float32Array];
+  /** Per frame: 1 = no road at all (a mandatory jump's chasm, RampGap.full): the ribbon, its collider, lines and barriers stop. */
+  private readonly hole: Uint8Array;
 
   constructor(
     private readonly scene: Scene,
@@ -234,7 +236,14 @@ export class TrackBuilder {
     }
     this.cut = [new Uint8Array(sp.count + 1), new Uint8Array(sp.count + 1)];
     this.cutEdge = [new Float32Array(sp.count + 1), new Float32Array(sp.count + 1)];
+    this.hole = new Uint8Array(sp.count + 1);
     for (const g of opts.gaps ?? []) {
+      if (g.full) {
+        // the road ends one frame before the lip (under the kicker's end) and resumes at the first frame past the far edge
+        const early: RampGap = { ...g, from: g.from - sp.ds };
+        for (let i = 0; i <= sp.count; i++) if (inGapAlong(early, i * sp.ds, sp.length)) this.hole[i] = 1;
+        continue;
+      }
       // from one frame before the lip (under the ramp's end, which covers it): the ribbon's diagonal between a full
       // and a cut frame then lies under the ramp, and the deck ends where heightAt's gap starts
       const early: RampGap = { ...g, from: g.from - sp.ds };
@@ -337,7 +346,25 @@ export class TrackBuilder {
 
   /** 1 when frame i has a drawbridge gap on `side`. */
   private isCut(i: number, side: number): boolean {
-    return this.cut[side < 0 ? 0 : 1][this.sp.wrap(i)] === 1;
+    const k = this.sp.wrap(i);
+    return this.cut[side < 0 ? 0 : 1][k] === 1 || this.hole[k] === 1;
+  }
+
+  /** Runs [a, b] of frames 0..K that have road (not inside a mandatory jump's chasm). One run without chasms. */
+  private roadRuns(): [number, number][] {
+    const out: [number, number][] = [];
+    let a = 0;
+    while (a <= this.K) {
+      if (this.hole[a]) {
+        a++;
+        continue;
+      }
+      let b = a;
+      while (b < this.K && !this.hole[b + 1]) b++;
+      out.push([a, b]);
+      a = b + 1;
+    }
+    return out;
   }
 
   /** Runs [a, b] of frames 0..K that are not cut on `side`. */
@@ -397,7 +424,11 @@ export class TrackBuilder {
     const md = new MeshData();
     const left = this.row(0, K, (k) => this.deckEdge(k, -1), 0);
     const right = this.row(0, K, (k) => this.deckEdge(k, 1), 0);
-    md.strip(left, right, this.upOf(0), (k, side) => [side, (k * sp.ds) / ASPHALT_V_METRES]);
+    for (const [a, b] of this.roadRuns())
+      md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [
+        side,
+        ((a + k) * sp.ds) / ASPHALT_V_METRES,
+      ]);
     const road = this.track(md.build("road", this.scene));
     road.material = this.mat("asphalt", new Color3(0.3, 0.3, 0.32));
     if (this.opts.colliders === false) return road;
@@ -432,9 +463,13 @@ export class TrackBuilder {
     let a = 0;
     let n = 0;
     while (a < K) {
+      if (this.hole[a] || this.hole[a + 1]) {
+        a++; // no road between these frames (a mandatory jump's chasm)
+        continue;
+      }
       const kind = kindOf(a);
       let b = a + 1;
-      while (b < K && kindOf(b) === kind) b++;
+      while (b < K && kindOf(b) === kind && !this.hole[b + 1]) b++;
       const md = new MeshData();
       md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [
         side,
@@ -628,6 +663,12 @@ export class TrackBuilder {
       const s = i * sp.ds;
       want[i] = barriers === true ? 1 : barriers === false ? 0 : barriers.some((r) => s >= r.from && s <= r.to) ? 1 : 0;
     }
+    // a mandatory jump's guarded stretch always has barriers (no driving round the chasm), whatever the map says
+    for (const g of this.opts.gaps ?? []) {
+      if (!g.guard) continue;
+      for (let i = 0; i <= K; i++)
+        if (inGapAlong({ ...g, from: g.guard[0], to: g.guard[1] }, i * sp.ds, sp.length)) want[i] = 1;
+    }
     const wallH = TUNING.track.wallHeight;
     const t = TUNING.track.wallThickness;
     const concrete = this.mat("barrier", new Color3(0.55, 0.53, 0.5));
@@ -746,7 +787,14 @@ export class TrackBuilder {
       const bottom = lo - WALL_SKIRT;
       const top = hi + b.height;
       if (boxes++ % 12 === 0) yield undefined;
-      this.addWallBox([p.cx, (bottom + top) / 2, p.cz], [p.dx, 0, p.dz], [0, 1, 0], WALL_THICKNESS, top - bottom, p.length + 0.4);
+      this.addWallBox(
+        [p.cx, (bottom + top) / 2, p.cz],
+        [p.dx, 0, p.dz],
+        [0, 1, 0],
+        WALL_THICKNESS,
+        top - bottom,
+        p.length + 0.4,
+      );
     }
   }
 
@@ -909,7 +957,8 @@ export class TrackBuilder {
   /** A low divider wall along each drawbridge gap's inner edge, on the deck side, from DIVIDER_OVERRUN before the lip to
    *  DIVIDER_OVERRUN past the gap's far end: WALL boxes in the wall compound (like the barriers) plus a concrete body
    *  (TrackVisuals.barriers: the barrier material) with a steel cap rail. */
-  private buildDividers(gaps: readonly RampGap[]): void {
+  private buildDividers(allGaps: readonly RampGap[]): void {
+    const gaps = allGaps.filter((g) => !g.full);
     const sp = this.sp;
     const H = DIVIDER_HEIGHT;
     const T = DIVIDER_THICKNESS;

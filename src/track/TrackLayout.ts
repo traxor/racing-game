@@ -4,6 +4,7 @@
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { ArcRange, RampSpec, RoadSurfaceKind, SceneryKind, SurfaceRange, TunnelSpec } from "../maps/types";
 import type { Spot } from "../types";
+import type { JumpPlan } from "./jumps";
 
 export interface NearestResult {
   /** Index of the closest waypoint. */
@@ -78,6 +79,8 @@ export interface TrackLayout {
   readonly pickupSpots: readonly Vector3[];
   /** Jump ramps in map order. */
   readonly ramps: readonly RampPose[];
+  /** Mandatory jumps (MapDefinition.jumps): the chasm, run-up, design speed (src/track/jumps.ts). Empty on most maps. */
+  readonly jumps: readonly JumpPlan[];
   /** Bridge ranges (lap distance, `to` may wrap past the line): a parapet stands at both road edges there.
    *  `lineMargin`: BridgeSpec.lineMargin. */
   readonly bridges: readonly (ArcRange & { lineMargin?: number })[];

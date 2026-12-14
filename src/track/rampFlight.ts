@@ -355,6 +355,10 @@ export interface RampGap {
   /** Lap distances of the lip and of the far end of the gap (`to` = from + gap, may exceed the lap length). */
   from: number;
   to: number;
+  /** A mandatory jump's chasm (track/jumps.ts): the whole road width has no deck (side / inner are not used). */
+  full?: boolean;
+  /** With `full`: lap distances [from, to] along which the road edges always get barriers, so no car drives round the chasm. */
+  guard?: [number, number];
 }
 
 /** The deck gap of a ramp, or null (no `gap`, or not a kicker). */
@@ -374,5 +378,6 @@ export function inGapAlong(g: RampGap, d: number, length: number): boolean {
 /** True when the road point at lap distance `d`, lateral `lateral` lies inside the gap (beyond the inner edge on the
  *  gap's side; the road edge bounds it anyway). Allocation-free. */
 export function inRampGap(g: RampGap, d: number, lateral: number, length: number): boolean {
+  if (g.full) return inGapAlong(g, d, length);
   return lateral * g.side > g.inner * g.side && inGapAlong(g, d, length);
 }

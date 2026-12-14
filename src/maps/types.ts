@@ -68,6 +68,54 @@ export interface RampSpec {
   gap?: number;
 }
 
+/**
+ * A mandatory jump (docs/PLAN-v31-maps.md section 2): the road has NO deck for `gap` metres past a kicker's lip (the road
+ * ribbon, its collider, edge lines, kerbs and barriers are absent; the terrain is cut away under it). The gap must be
+ * cleared by flying over it; a car that enters the fall zone below it is wrecked ("fell") and respawns a full run-up
+ * before the lip with spawn protection. The road must be straight over the run-up, the gap and the landing.
+ * The kicker is a `kind: "kicker"` ramp that spans the road width, and has no `gap` of its own.
+ */
+export interface MandatoryJumpSpec {
+  /** Unique id (`__game.jumps()`, `Jumps.setEnabled`). */
+  id: string;
+  /** Index into `MapDefinition.ramps` of the kicker whose lip starts the gap. */
+  kicker: number;
+  /** Optional index of a ramp on the far side (a landing ramp / table): kept inside the landing zone, no items there. */
+  landing?: number;
+  /** Length of the gap along the road past the lip, metres. */
+  gap: number;
+  /** Run-up before the kicker, metres (>= TUNING.world.jump.minRunUpM). Default minRunUpM. */
+  runUp?: number;
+  /** Conditional jump (a world event, e.g. a bascule bridge, opens and closes it): starts disabled and is switched with
+   *  `Jumps.setEnabled`. A disabled jump has no launch assist, no fall zone and no bot floor speed; its deck (if any) is the
+   *  world event's business. Default false (always on). */
+  conditional?: boolean;
+}
+
+/** A box or capsule volume that pushes cars (and missiles, smoke, oil) along a direction (docs/PLAN-v31-maps.md section 6). */
+export interface ForceZoneSpec {
+  id: string;
+  /** Placement of the volume's centre on the road frame at `distance` (lateral + = right); `y` = metres above the road. */
+  distance: number;
+  lateral: number;
+  y: number;
+  /** "box": half extents `size` = [along, across, up] in the road frame. "capsule": the axis (`axis`, default "across") has
+   *  half length `size[0]` and the radius is `size[1]`. */
+  shape: "box" | "capsule";
+  size: [number, number, number];
+  axis?: "along" | "across" | "up";
+  /** Direction of the push in the road frame [along, right, up] (normalised on load). Upward vents: [0, 0, 1]. */
+  direction: [number, number, number];
+  /** Push pressure in N per m^2 of the car's frontal area at full strength (acceleration = strength x area / mass). */
+  strength: number;
+  /** Duty cycle in seconds from the race start: on for `onFraction` of every `period`, starting at `offset`. Omit: always on. */
+  duty?: { period: number; offset?: number; onFraction: number; gust?: boolean };
+  /** Strength is set from outside (`ForceZones.setLevel(id, 0..1)`: a world event, an aircraft spooling up); `duty` is ignored. */
+  external?: boolean;
+  /** Feedback look: "jet" (hot shimmer + blowing grit), "steam" (white plume), "wind" (streaks). Default "wind". */
+  look?: "jet" | "steam" | "wind";
+}
+
 /** Axis-aligned world rectangle [minX, minZ, maxX, maxZ], metres. */
 export type WorldRect = [number, number, number, number];
 
@@ -443,6 +491,10 @@ export interface MapDefinition {
   itemRows?: ItemRow[];
   /** Jump ramps (src/track/Ramps.ts). */
   ramps?: RampSpec[];
+  /** Mandatory jumps over gaps with no road (v31; each names a kicker in `ramps`). */
+  jumps?: MandatoryJumpSpec[];
+  /** Force zones: jet blast, steam vents, gusts (v31). */
+  forceZones?: ForceZoneSpec[];
   /** City maps: buildings, blockades, street props. */
   city?: CitySpec;
   boostPads: TrackPlacement[];
