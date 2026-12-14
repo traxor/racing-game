@@ -51,6 +51,8 @@ import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import { classifyFrame, downsampleRgba } from "../effects/frameSanity";
 import type { FrameSanity } from "../effects/frameSanity";
 import { effectiveRenderScale } from "../app/dynamicResolution";
+import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile } from "../app/mobilePerf";
+import { isGrand, mapScale, sectorCount } from "../maps/scale";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
 import { sharedResetConfirm } from "../input/resetConfirm";
@@ -85,6 +87,11 @@ import type {
 import { Hud } from "../ui/hud/Hud";
 import { loadHudFonts, onHudFontsLate } from "../ui/hud/hudFontReady";
 import { buildScoreboardRows } from "../ui/hud/scoreboardModel";
+import { SectorTimer, sectorText } from "../ui/hud/sectorModel";
+import { gaps, gapText } from "../ui/hud/gapModel";
+import { fitOverview, overviewPoint } from "../ui/hud/overviewModel";
+import type { OverviewDot, OverviewFit, OverviewFrame } from "../ui/hud/overviewModel";
+import type { GapRacer } from "../ui/hud/gapModel";
 import type { ScoreboardRow } from "../ui/hud/scoreboardModel";
 import { loadHudIcons } from "../ui/hud/iconCache";
 import { TouchSlotFeeder } from "../ui/hud/touchSlots";
@@ -952,7 +959,7 @@ export class RaceSession implements GameContext {
       this.track = await Track.createAsync(
         scene,
         this.map,
-        { dummies: this.withDummies, dataCache },
+        { dummies: this.withDummies, dataCache, terrainMinLod: this.grandPhone()?.terrainMinLod },
         this.pacing("track"),
       );
     }
@@ -1652,7 +1659,7 @@ export class RaceSession implements GameContext {
       }
       if (parts.scenery) {
         P?.begin("scenery");
-        const scenery = await buildScenery(scene, this.track, this.map, g, assets, undefined, pacing);
+        const scenery = await buildScenery(scene, this.track, this.map, grandPhoneGraphics(g, this.grandPhone()), assets, undefined, pacing);
         P?.end("scenery");
         if (this.disposed) {
           scenery.dispose();
@@ -1671,6 +1678,11 @@ export class RaceSession implements GameContext {
     }
   }
 
+  /** The reduced-detail profile of a grand map on a phone (app/mobilePerf.ts), else null. */
+  private grandPhone(): ReturnType<typeof grandPhoneProfile> {
+    return this.headless ? null : grandPhoneProfile(getDeviceFormFactor(), mapScale(this.map));
+  }
+
   /** Browser only: (re)creates the shared car reflection probe for graphics.reflections (none on "low"); the old
    *  one is disposed first, which gives the cars back the scene environment. */
   private syncCarProbe(): void {
@@ -1681,7 +1693,7 @@ export class RaceSession implements GameContext {
     const env = this.env;
     if (this.headless || this.disposed || q === "low" || !view || !env) return;
     const v = this.track.visuals;
-    const fixed = [v.road, ...v.lines, ...v.kerbs, ...v.barriers, ...v.bridges, ...v.pads];
+    const fixed = [v.road, ...v.roadChunks, ...v.lines, ...v.kerbs, ...v.barriers, ...v.bridges, ...v.pads];
     if (v.terrain) fixed.push(v.terrain);
     try {
       this.carProbe = new CarReflectionProbe(this.scene, CAR_PROBE_SETTINGS[q], {
@@ -2291,6 +2303,35 @@ export class RaceSession implements GameContext {
   /** The server-measured latency code of `racer` (ms >= 0, -1 bot, -2 left, -3 unknown); null offline (no ping column). */
   liveLatency(racer: number): number | null {
     return this.replica?.liveLatency ? this.replica.liveLatency(racer) : null;
+  }
+  private overviewFit: OverviewFit | null = null;
+  private readonly overviewDots: OverviewDot[] = [];
+  /** The Tab scoreboard's full-map overview on grand maps (null elsewhere): the lap line and a dot per racer. */
+  scoreboardOverview(): OverviewFrame | null {
+    if (!isGrand(this.map)) return null;
+    if (!this.overviewFit) {
+      const wp = this.track.waypoints;
+      const xs = new Float64Array(wp.length);
+      const zs = new Float64Array(wp.length);
+      for (let i = 0; i < wp.length; i++) {
+        xs[i] = wp[i]!.x;
+        zs[i] = wp[i]!.z;
+      }
+      this.overviewFit = fitOverview(xs, zs);
+    }
+    if (this.cssColors.length !== this.carColors.length)
+      this.cssColors = this.carColors.map((c) => c.toGammaSpace().toHexString());
+    const you = this.localRacer();
+    this.overviewDots.length = this.cars.length;
+    for (let i = 0; i < this.cars.length; i++) {
+      const p = overviewPoint(this.overviewFit, this.cars[i]!.position.x, this.cars[i]!.position.z);
+      const d = (this.overviewDots[i] ??= { x: 0, y: 0, color: "", you: false });
+      d.x = p.x;
+      d.y = p.y;
+      d.color = this.cssColors[i] ?? "#fff";
+      d.you = i === you;
+    }
+    return { fit: this.overviewFit, dots: this.overviewDots };
   }
   /** The Tab scoreboard's rows right now (browser overlay; ui/hud/scoreboardModel.ts). */
   scoreboardRows(): ScoreboardRow[] {
@@ -3434,6 +3475,7 @@ export class RaceSession implements GameContext {
       bridges: this.map.bridges ?? [],
       tunnels: this.map.tunnels ?? [],
       waypointStep: this.track.length / this.track.waypoints.length,
+      grand: isGrand(this.map),
       roadHalfWidth: this.track.halfWidth,
       boundary: this.track.boundary,
       checkpoints: this.track.checkpoints,
@@ -3452,6 +3494,37 @@ export class RaceSession implements GameContext {
 
   /** One reused HUD state (the Hud and the audio read it synchronously and keep no reference to it). */
   private readonly hudBuf = {} as Parameters<Hud["update"]>[0];
+  /** Grand maps (plan v31 WP7): sector timer and the reused gap buffers (no per-frame allocation beyond the text). */
+  private sectorTimer: SectorTimer | null = null;
+  private readonly gapMe: GapRacer = { distance: 0, speed: 0 };
+  private readonly gapOthers: GapRacer[] = [];
+
+  /** The sector time line and the gaps ahead / behind, "" on maps that are not grand. */
+  private grandHudText(view: Car): string {
+    if (!isGrand(this.map)) return "";
+    const rm = this.raceManager;
+    const clock = this.clock;
+    if (!this.sectorTimer) this.sectorTimer = new SectorTimer(sectorCount(this.map));
+    const p = rm.progress(view);
+    const lap = rm.lap(view);
+    this.sectorTimer.update(lap, p - Math.floor(p), clock.raceTime);
+    const L = this.track.length;
+    this.gapMe.distance = p * L;
+    this.gapMe.speed = view.speedKmh / 3.6;
+    let n = 0;
+    for (const c of this.racers) {
+      if (c === view || rm.finished(c)) continue;
+      const g = (this.gapOthers[n] ??= { distance: 0, speed: 0 });
+      g.distance = rm.progress(c) * L;
+      g.speed = c.speedKmh / 3.6;
+      n++;
+    }
+    this.gapOthers.length = n;
+    const gp = gaps(this.gapMe, this.gapOthers);
+    const sector = sectorText(this.sectorTimer.view(clock.raceTime));
+    const gap = `${gapText(gp.ahead, "-")}  ${gapText(gp.behind, "+")}`.trim();
+    return sector && gap ? `${sector}\n${gap}` : sector || gap;
+  }
   private grappleModeAt = -999;
   private grappleModeVal: GrappleMode | null = null;
   private grappleModeCar: Car | null = null;
@@ -3516,6 +3589,7 @@ export class RaceSession implements GameContext {
     h.inputDevice = dev.device;
     h.padStyle = dev.padStyle;
     h.speedKmh = view.speedKmh;
+    h.grandText = this.grandHudText(view);
     h.gear = view.gear;
     h.shiftSeq = view.shiftSeq;
     h.shifting = view.shifting;

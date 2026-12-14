@@ -34,6 +34,8 @@ import { buildIceSheet, iceMarkerSpots, iceSheetCovers, iceSheetHeight } from ".
 import type { IceLaneFrame, IceSheetGrid } from "./IceSheet";
 import { IceSheetObjects } from "./IceSheetBuilder";
 import { hashString, Terrain, terrainHeightsGen, terrainSampler, tunnelGround } from "./Terrain";
+import { tiledHeightsGen } from "./TerrainTiles";
+import type { TiledHeights } from "./TerrainTiles";
 import { TrackBuilder } from "./TrackBuilder";
 import { TunnelBuilder } from "./TunnelBuilder";
 import { capHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
@@ -54,6 +56,8 @@ export interface TrackOptions {
    *  map (the race after the menu backdrop, a restart) skips recomputing it. Entries are shared and read-only. The
    *  headless sim passes none. */
   dataCache?: Map<string, unknown>;
+  /** Tiled terrain (TerrainSpec.tiles): the finest render LOD built (a phone's grand-map profile passes 1). Default 0. */
+  terrainMinLod?: number;
 }
 
 /** BoundarySpec.wallWater: water within this many metres of a bridge deck's edge (and of its ends) is not walled (the parapets are). */
@@ -156,6 +160,8 @@ export interface TrackPrep {
   spline: TrackSpline;
   /** Terrain heights (read-only, may be shared through TrackOptions.dataCache). */
   heights: Float32Array;
+  /** Tiled terrain (TerrainSpec.tiles): the tiles' heights (`heights` is then empty); null for a single-grid map. */
+  tiled: TiledHeights | null;
   boundary: BoundaryContour[];
   /** The boundary's blocked field (> 0 blocked): tells the wall which side of a contour is outward. */
   blocked: (x: number, z: number) => number;
@@ -175,7 +181,16 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   yield 0.02;
   const heightsKey = `terrainHeights:${map.id}`;
   let heights = opts.dataCache?.get(heightsKey) as Float32Array | undefined;
-  if (!heights) {
+  let tiled: TiledHeights | null = null;
+  if (map.terrain.tiles) {
+    // tiled terrain: the tiles' heights stand in for the single grid
+    tiled = (opts.dataCache?.get(heightsKey) as TiledHeights | undefined) ?? null;
+    if (!tiled) {
+      tiled = yield* scaled(tiledHeightsGen(map.terrain, spline, bridges, hashString(map.id)), 0.02, 0.3);
+      opts.dataCache?.set(heightsKey, tiled);
+    }
+    heights = new Float32Array(0);
+  } else if (!heights) {
     heights = yield* scaled(
       terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id), map.tunnels),
       0.02,
@@ -183,7 +198,7 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     );
     opts.dataCache?.set(heightsKey, heights);
   }
-  const ground = terrainSampler(map.terrain, heights);
+  const ground = tiled ? (x: number, z: number): number => tiled!.sample(x, z) : terrainSampler(map.terrain, heights!);
   const hits: RoadHit[] = [];
   const hit = newHit();
   const distanceToRoad = (x: number, z: number): number => splineDistanceToRoad(spline, hits, hit, x, z);
@@ -221,7 +236,7 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     boundarySrc.isWater = (x, z) => ground(x, z) < waterLevel && !nearBridge(x, z);
   }
   const boundary = yield* scaled(cachedBoundary(map.id, boundarySrc, map.boundary.distance), 0.3, 0.45);
-  const cell = map.terrain.size / (Math.max(2, Math.round(map.terrain.resolution)) - 1);
+  const cell = tiled ? tiled.nearCell : map.terrain.size / (Math.max(2, Math.round(map.terrain.resolution)) - 1);
   const pt: PlacementTrack = {
     waypoints: waypointsOf(spline),
     halfWidth: map.halfWidth,
@@ -254,7 +269,7 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     }
   }
   const blocked = (x: number, z: number): number => blockedField(boundarySrc, map.boundary.distance, x, z);
-  return { spline, heights, boundary, blocked, solid, city };
+  return { spline, heights: heights!, tiled, boundary, blocked, solid, city };
 }
 
 export class Track implements TrackLayout {
@@ -328,6 +343,8 @@ export class Track implements TrackLayout {
       lite: opts.lite,
       colliders: opts.colliders,
       heights: pre.heights,
+      tiled: pre.tiled ?? undefined,
+      minLod: opts.terrainMinLod,
       tunnels: map.tunnels,
       parks: (map.city?.open ?? [])
         .filter((o) => o.kind === "park")
@@ -354,6 +371,7 @@ export class Track implements TrackLayout {
       kerbStyle: map.city ? "curb" : "rumble",
       deferWalls: deferColliders,
       surfaces: this.surfaces,
+      chunkM: map.terrain.tiles ? TUNING.longMap.roadChunkM : undefined,
     });
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);

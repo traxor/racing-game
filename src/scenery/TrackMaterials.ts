@@ -35,6 +35,9 @@ export interface TrackVisuals {
   /** Jump ramp tops (src/track/Ramps.ts): asphalt like the road. */
   ramps?: MeshOrMeshes;
   terrain?: MeshOrMeshes;
+  /** Long maps (TerrainSpec.tiles / TrackBuilder chunkM): the terrain tiles' meshes and the road ribbon's extra pieces. */
+  terrainTiles?: MeshOrMeshes;
+  roadChunks?: MeshOrMeshes;
   /** Tunnel caps and rock portal faces (src/track/TunnelBuilder.ts): the terrain's material, so the cap blends in. */
   tunnelRock?: MeshOrMeshes;
   water?: MeshOrMeshes;
@@ -87,11 +90,20 @@ const SURFACES: Record<
 
 export async function dressTrack(
   scene: Scene,
-  visuals: TrackVisuals,
+  trackVisuals: TrackVisuals,
   map: MapDefinition,
   graphics: GraphicsConfig,
   assets: AssetLibrary,
 ): Promise<TrackDressing> {
+  // long maps (v31 WP7): the road in pieces and the terrain tiles are dressed like the single road / terrain mesh
+  const visuals: TrackVisuals =
+    list(trackVisuals.roadChunks).length || list(trackVisuals.terrainTiles).length
+      ? {
+          ...trackVisuals,
+          road: [...list(trackVisuals.road), ...list(trackVisuals.roadChunks)],
+          terrain: [...list(trackVisuals.terrain), ...list(trackVisuals.terrainTiles)],
+        }
+      : trackVisuals;
   const materials: Material[] = [];
   let water: Water | null = null;
   const aniso = ANISOTROPY[graphics.textureQuality];

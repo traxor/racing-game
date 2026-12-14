@@ -304,7 +304,10 @@ export class App {
     this.scoreboard.setOpen(false);
   };
   /** The Tab scoreboard (DOM overlay, built on first use): hold Tab / pad View, or the touch list button. */
-  private readonly scoreboard = new Scoreboard(() => this._session?.scoreboardRows() ?? null);
+  private readonly scoreboard = new Scoreboard(
+    () => this._session?.scoreboardRows() ?? null,
+    () => this._session?.scoreboardOverview() ?? null,
+  );
   /** Online: the idle warning (or the retired note) over the pause / settings menu; the race view has the HUD banner. */
   private readonly idleOverlay = new IdleWarningOverlay();
   private prevPadScoreboard = false;

@@ -1,5 +1,7 @@
 // Mobile performance defaults (plan v10 WP4), all pure: first-run settings by form factor, the device pixel ratio cap
 // on touch devices, and the render frame limiter. DOM-free so the unit suites cover them.
+import { TUNING } from "../config/tuning";
+import type { MapScale } from "../maps/types";
 import type { UserSettings } from "./AppState";
 import type { FormFactor } from "../input/deviceProfile";
 
@@ -8,6 +10,48 @@ export function firstRunDefaults(formFactor: FormFactor): Partial<Pick<UserSetti
   if (formFactor === "phone") return { graphicsPreset: "low", frameCap: 30 };
   if (formFactor === "tablet") return { graphicsPreset: "medium" };
   return {};
+}
+
+/** The device's form factor, set once by main.ts (the race builds read it for the grand-map profile below). */
+let deviceFormFactor: FormFactor = "desktop";
+export function setDeviceFormFactor(f: FormFactor): void {
+  deviceFormFactor = f;
+}
+export function getDeviceFormFactor(): FormFactor {
+  return deviceFormFactor;
+}
+
+/** The reduced-detail profile of a grand map on a phone (plan v31 WP7). `rain` and `skylineShare` are for the systems
+ *  that own those effects (rain, city skyline silhouettes): they read them from here when they exist. */
+export interface GrandPhoneProfile {
+  /** Multiplies foliageDensity and grassDensity. */
+  foliageScale: number;
+  /** Finest terrain LOD built (TrackOptions.terrainMinLod). */
+  terrainMinLod: number;
+  /** Trees switch to the far impostor from this distance (m, at drawDistance 1). */
+  impostorFrom: number;
+  /** Share of the skyline silhouettes kept. */
+  skylineShare: number;
+  rain: "low";
+}
+
+/** The profile for a phone on a grand map; null on every other device and every other map scale. */
+export function grandPhoneProfile(formFactor: FormFactor, scale: MapScale): GrandPhoneProfile | null {
+  if (formFactor !== "phone" || scale !== "grand") return null;
+  return { ...TUNING.longMap.phone };
+}
+
+/** The graphics config a grand map is built with on a phone: the foliage and grass densities scaled down. */
+export function grandPhoneGraphics<G extends { foliageDensity: number; grassDensity: number }>(
+  graphics: G,
+  profile: GrandPhoneProfile | null,
+): G {
+  if (!profile) return graphics;
+  return {
+    ...graphics,
+    foliageDensity: graphics.foliageDensity * profile.foliageScale,
+    grassDensity: graphics.grassDensity * profile.foliageScale,
+  };
 }
 
 /**

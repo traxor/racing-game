@@ -466,6 +466,7 @@ function ambienceChecks(r: UnitRecorder): void {
       ["nyc-landmarks", "cityDay"],
       ["jump-test", "test"],
       ["rain-test", "cityDay"],
+      ["long-test", "forest"],
       ["training-grounds", "test"],
     ].filter(([id]) => ALL_MAPS.some((m) => m.id === id)),
   );

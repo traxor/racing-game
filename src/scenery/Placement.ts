@@ -3,6 +3,8 @@
 // then filtered by road distance, slope, water and terrain bounds.
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { MapDefinition, SceneryKind, SceneryRule } from "../maps/types";
+import { TUNING } from "../config/tuning";
+import { isGrand } from "../maps/scale";
 import { pointInPolygon } from "../track/Terrain";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
 import { runSliced, runSync, scaled, SliceCancelled } from "../core/slicing";
@@ -241,6 +243,8 @@ function* scatter(
   accept: (inst: SceneryInstance, roadDistance: number) => boolean,
 ): Sliced<SceneryInstance[]> {
   const list: SceneryInstance[] = [];
+  // a grand map keeps its scenery in a corridor round the road (plan v31 WP7: the per-km instance count stays flat)
+  if (isGrand(map)) maxRoadDistance = Math.min(maxRoadDistance, TUNING.longMap.scenery.maxRoadDistance);
   const half = map.terrain.size / 2 - 4;
   const water = map.terrain.waterLevel;
   const lake = map.terrain.frozen?.lake;
