@@ -88,6 +88,8 @@ export interface DebugHost {
   spectate(on: boolean | "auto"): boolean;
   spectateCycle(dir: 1 | -1): boolean;
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  coursePhases(): ReturnType<DebugApi["coursePhases"]>;
+  firePhase(id: string): string[];
   /** The session's tether pool (debug `tether` / `untether`). */
   readonly tethers: TetherSystem;
 }
@@ -251,6 +253,8 @@ export function createDebugApi(host: DebugHost): DebugApi {
     spectate: (on) => host.spectate(on),
     spectateCycle: (dir) => host.spectateCycle(dir),
     spectateState: () => host.spectateState(),
+    coursePhases: () => host.coursePhases(),
+    firePhase: (id) => host.firePhase(id),
     tether: (a, b, opts) => {
       car(a);
       if (typeof b === "number") {

@@ -445,6 +445,10 @@ export interface DebugApi {
   spectateCycle(dir: 1 | -1): boolean;
   /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** Course phases (v31 WP4a): the map's phase ids, the ones that started (in order), the closed branches and the closed lane spans. */
+  coursePhases(): { phases: string[]; active: string[]; closedBranches: string[]; closures: { ref: string; from: number; to: number; piece: number }[] };
+  /** Debug (v31 WP4a): starts the phases an event id triggers (or the phase of that id). Returns the phase ids started. */
+  firePhase(id: string): string[];
   /** Debug (v23): ties car `a` to car `b` (kind "harpoon": a's front bumper to b's rear bumper) or to a world point
    *  (kind "anchor"). `opts` overrides the tether numbers (rest length, stiffness, reel, break limits, TTL ...). Returns the
    *  tether id, or -1 when the pool is full. */

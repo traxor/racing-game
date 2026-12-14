@@ -25,7 +25,8 @@ export class CheckpointGates {
   private readonly glow: Mesh[] = [];
   private readonly glowMat: StandardMaterial;
   private readonly postMat: StandardMaterial;
-  private readonly sides: [Vector3, Vector3][] = [];
+  /** Per gate: the post pair of the gate and of each twin on a route branch (v31 WP4b). */
+  private readonly sides: [Vector3, Vector3][][] = [];
   private next = -1;
   private missed = false;
 
@@ -41,22 +42,33 @@ export class CheckpointGates {
 
     const gates = track.checkpoints;
     const margin = TUNING.race.checkpoints.margin;
-    const matrices = new Float32Array(gates.length * 2 * 16);
-    let n = 0;
+    let total = 0;
+    let maxPairs = 1;
     for (const g of gates) {
-      const rx = Math.cos(g.heading);
-      const rz = -Math.sin(g.heading);
-      const off = g.halfSpan - margin + EDGE_OFFSET;
-      const pair: [Vector3, Vector3] = [new Vector3(), new Vector3()];
-      [-1, 1].forEach((side, k) => {
-        const x = g.x + rx * off * side;
-        const z = g.z + rz * off * side;
-        const y = track.heightAt(x, z, g.y);
-        pair[k]!.set(x, y, z);
-        Matrix.Translation(x, y + POST_HEIGHT / 2, z).copyToArray(matrices, n * 16);
-        n++;
-      });
-      this.sides.push(pair);
+      const pairs = 1 + (g.alts?.length ?? 0);
+      total += pairs;
+      maxPairs = Math.max(maxPairs, pairs);
+    }
+    const matrices = new Float32Array(total * 2 * 16);
+    let n = 0;
+    for (const gate of gates) {
+      const list: [Vector3, Vector3][] = [];
+      for (const g of [gate, ...(gate.alts ?? [])]) {
+        const rx = Math.cos(g.heading);
+        const rz = -Math.sin(g.heading);
+        const off = g.halfSpan - margin + EDGE_OFFSET;
+        const pair: [Vector3, Vector3] = [new Vector3(), new Vector3()];
+        [-1, 1].forEach((side, k) => {
+          const x = g.x + rx * off * side;
+          const z = g.z + rz * off * side;
+          const y = track.heightAt(x, z, g.y);
+          pair[k]!.set(x, y, z);
+          Matrix.Translation(x, y + POST_HEIGHT / 2, z).copyToArray(matrices, n * 16);
+          n++;
+        });
+        list.push(pair);
+      }
+      this.sides.push(list);
     }
     if (gates.length > 0) {
       this.posts = MeshBuilder.CreateBox(
@@ -72,7 +84,7 @@ export class CheckpointGates {
     } else {
       this.posts = null;
     }
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 2 * maxPairs; i++) {
       const m = MeshBuilder.CreateBox(
         `gateGlow${i}`,
         { width: GLOW_WIDTH, height: GLOW_HEIGHT, depth: GLOW_WIDTH },
@@ -94,15 +106,16 @@ export class CheckpointGates {
     }
     if (index === this.next) return;
     this.next = index;
-    const pair = this.sides[index];
-    for (let k = 0; k < 2; k++) {
+    const pairs = this.sides[index];
+    for (let k = 0; k < this.glow.length; k++) {
       const m = this.glow[k]!;
+      const pair = pairs?.[k >> 1];
       if (!pair) {
         m.setEnabled(false);
         continue;
       }
       m.setEnabled(true);
-      m.position.set(pair[k]!.x, pair[k]!.y + GLOW_HEIGHT / 2, pair[k]!.z);
+      m.position.set(pair[k & 1]!.x, pair[k & 1]!.y + GLOW_HEIGHT / 2, pair[k & 1]!.z);
     }
   }
 

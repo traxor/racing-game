@@ -181,6 +181,8 @@ export interface HudOptions {
   tunnels?: readonly { from: number; to: number }[];
   /** Spacing of `waypoints` along the arc, metres (track.length / waypoints.length). */
   waypointStep: number;
+  /** Route branches (v31 WP4b): each branch's centreline polyline, drawn beside the main road. */
+  branches?: readonly (readonly Vector3[])[];
   roadHalfWidth: number;
   /** Closed boundary contours (x, z): drawn as a thin outline on the minimap. */
   boundary: readonly (readonly { x: number; z: number }[])[];

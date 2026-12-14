@@ -5,6 +5,15 @@ import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { ArcRange, RampSpec, RoadSurfaceKind, SceneryKind, SurfaceRange, TunnelSpec } from "../maps/types";
 import type { Spot } from "../types";
 
+/** A closed lateral span of an arc range (src/race/CoursePhases.ts); `piece` 0 = the main road. */
+export interface LaneClosure {
+  from: number;
+  to: number;
+  lateralFrom: number;
+  lateralTo: number;
+  piece: number;
+}
+
 export interface NearestResult {
   /** Index of the closest waypoint. */
   index: number;
@@ -142,6 +151,8 @@ export interface TrackLayout {
   onIceLane(x: number, z: number): boolean;
   /** Spot on the road surface at a placement (distance along the lap + lateral offset; `piece`: on that branch, `distance` the mapped lap distance). */
   spotAt(distance: number, lateral: number, headingOffset?: number, piece?: number): Spot;
+  /** v31 WP4a: lane spans a course phase has closed. Only a route view built for a phase carries them (the racing line stays out of them). */
+  readonly laneClosures?: readonly LaneClosure[];
   /** v31 WP4b: the route branches (empty or absent on an ordinary map). */
   readonly branches?: readonly BranchInfo[];
   /** v31 WP4b: `nearest` restricted to one route piece (0 = the main road, 1.. = a branch): the same mapped `index` /

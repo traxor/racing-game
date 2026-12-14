@@ -386,6 +386,7 @@ export class ServerRace {
         ...(w.tethers ? { tethers: w.tethers } : {}),
         ...(w.smoke ? { smoke: w.smoke } : {}),
         ...(w.chains ? { chains: w.chains } : {}),
+        ...(w.phases ? { phases: w.phases } : {}),
         events: [],
         stats: this.liveStats(),
         lat: this.latencies(),
@@ -571,6 +572,7 @@ export class ServerRace {
       if (world.tethers) snap.tethers = world.tethers;
       if (world.smoke) snap.smoke = world.smoke;
       if (world.chains) snap.chains = world.chains;
+      if (world.phases) snap.phases = world.phases;
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;
@@ -595,6 +597,7 @@ export class ServerRace {
       if (world.tethers) snap.tethers = world.tethers;
       if (world.smoke) snap.smoke = world.smoke;
       if (world.chains) snap.chains = world.chains;
+      if (world.phases) snap.phases = world.phases;
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;

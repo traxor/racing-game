@@ -97,6 +97,7 @@ import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
 import { botAssist } from "../ai/skill";
 import { primeBotCaches } from "../ai/prime";
+import { PhaseRuntime } from "./PhaseRuntime";
 import {
   HOLE_HAZARD_ID,
   HZ_BARRIER,
@@ -518,6 +519,8 @@ export class RaceSession implements GameContext {
   replicaChains: readonly ReplicaChain[] = [];
   /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
   readonly iceHoles: IceHoles | null;
+  /** v31 WP4a: the map's course phases and their blockades (null on a map without `phases`). */
+  phaseRt: PhaseRuntime | null = null;
   /** Holes whose `iceOpen` event is still to come (offline / server). */
   private iceOpening: IceHole[] = [];
   /** Last seen phase per hole id: the "refreeze" cue fires once when a hole starts to freeze (offline and replica). */
@@ -939,6 +942,7 @@ export class RaceSession implements GameContext {
       );
     }
     const track = this.track;
+    if (this.map.phases && this.map.phases.length > 0) this.phaseRt = new PhaseRuntime(scene, this.track, this.map);
     P?.end("track");
     if (this.particles) {
       // WP5: the debris + shock shell ride on every explosion (the local blasts and the replica's events alike)
@@ -1035,9 +1039,9 @@ export class RaceSession implements GameContext {
     const aiBots = this.controls.flatMap((c) => (c.bot ? [c.bot] : []));
     if (aiBots.length > 0) {
       // headless runs synchronously unless the server asked for a sliced build (yieldMs)
-      if (this.headless && this.yieldMs <= 0) runSync(primeBotCaches(this.track, aiBots));
+      if (this.headless && this.yieldMs <= 0) runSync(primeBotCaches(this.track, aiBots, this.phaseRt?.variants(this.map)));
       else
-        await runSliced(primeBotCaches(this.track, aiBots), this.pacing("cars")!.slicer, {
+        await runSliced(primeBotCaches(this.track, aiBots, this.phaseRt?.variants(this.map)), this.pacing("cars")!.slicer, {
           isCancelled: () => this.disposed,
         });
     }
@@ -2657,6 +2661,7 @@ export class RaceSession implements GameContext {
     for (const car of this.cars) if (car.wreckOver(dt)) this.respawnWrecked(car);
     this.clock.advance(dt);
     if (phase !== "countdown") this.raceManager.update(dt);
+    if (this.phaseRt && !this.replica && phase === "racing") this.stepPhases();
     this.time += dt;
     this.tickCount++;
     this.checkFinish();
@@ -3107,6 +3112,11 @@ export class RaceSession implements GameContext {
         view.nextCheckpoint = rm.nextCheckpoint(car);
         view.missed = rm.missed(car);
         view.wrongWay = rm.wrongWay(car);
+        if (this.phaseRt) {
+          view.closedPieces = this.phaseRt.closedPieces;
+          view.closures = this.phaseRt.closures;
+          view.closureKey = this.phaseRt.closureKey;
+        }
         const input = ctl.bot!.input(car, this.track, this.traffic, view);
         if (this.botTimer) {
           this.botMsTotal += this.botTimer() - t0;
@@ -3117,6 +3127,14 @@ export class RaceSession implements GameContext {
       case "external":
         return queued;
     }
+  }
+
+  /** v31 WP4a: starts the course phases whose trigger has come (the leader's lap, the race time); the server tells the replicas. */
+  private stepPhases(): void {
+    let lap = 0;
+    for (const c of this.racers) lap = Math.max(lap, this.raceManager.lap(c));
+    const started = this.phaseRt!.tick(lap + 1, this.clock.raceTime);
+    for (const id of started) this.netEvents.push({ type: "phase", tick: this.tickCount, id });
   }
 
   /** v31 WP4b: the route piece an autopilot racer drives (RacerSpec.autopilotRoute): a branch id, "main", or undefined (the track as is). */
@@ -3314,6 +3332,7 @@ export class RaceSession implements GameContext {
       bridges: this.map.bridges ?? [],
       tunnels: this.map.tunnels ?? [],
       waypointStep: this.track.length / this.track.waypoints.length,
+      branches: this.track.branches?.map((b) => b.waypoints),
       roadHalfWidth: this.track.halfWidth,
       boundary: this.track.boundary,
       checkpoints: this.track.checkpoints,
@@ -3715,6 +3734,7 @@ export class RaceSession implements GameContext {
           a.dist = this.anchorTmp.dist;
           a.lateral = this.anchorTmp.lateral;
           a.y = this.anchorTmp.y;
+          if (this.anchorTmp.piece !== undefined) a.piece = this.anchorTmp.piece;
         } else car.anchor = { ...this.anchorTmp };
       }
     }
@@ -3757,7 +3777,10 @@ export class RaceSession implements GameContext {
   private resetToTrack(car: Car): void {
     car.clearProtect();
     this.tethers.releaseCar(this.cars.indexOf(car), "reset");
-    const gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(car)];
+    let gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(car)];
+    // on a map with route branches the reset goes to the gate on the route the car was on (its twin on that branch)
+    const piece = car.anchor?.piece ?? 0;
+    if (gate && piece > 0) gate = gate.alts?.find((a) => a.piece === piece) ?? gate;
     const spot: Spot = gate
       ? { position: new Vector3(gate.x, gate.y, gate.z), heading: gate.heading }
       : this.track.gridSpot(this.gridSlots[this.racers.indexOf(car)]!, this.racers.length);
@@ -3954,7 +3977,9 @@ export class RaceSession implements GameContext {
     const lying: LyingChainNet[] = [];
     for (const w of this.weapons) if (w instanceof LyingChain && !w.done) lying.push(w.net(this.weaponIds.get(w) ?? 0));
     const chains = encodeChains(lying);
+    const phases = this.phaseRt && this.phaseRt.active.length > 0 ? [...this.phaseRt.active] : null;
     return {
+      ...(phases ? { phases } : {}),
       ...(tethers.length > 0 ? { tethers } : {}),
       ...(smoke.length > 0 ? { smoke } : {}),
       ...(chains.length > 0 ? { chains } : {}),
@@ -4129,6 +4154,7 @@ export class RaceSession implements GameContext {
       if (touched && this.predOn) this.tetherReplay = true;
       this.syncSmokeList(last);
       this.replicaChains = decodeChains(last.chains);
+      if (last.phases && this.phaseRt) this.phaseRt.activate(last.phases);
       this.lyingViews?.sync(this.replicaChains);
     }
     this.tethers.drainEvents(NOOP_TETHER_EVENT);
@@ -5667,6 +5693,10 @@ export class RaceSession implements GameContext {
     if (!events) return;
     for (const e of s.events) {
       if (this.swallowedByPress(e)) continue;
+      if (e.type === "phase") {
+        this.phaseRt?.activate([e.id]);
+        continue;
+      }
       if (e.type === "repair") {
         const car = this.racers[e.car];
         if (car) this.repairFx(car);
@@ -6426,6 +6456,8 @@ export class RaceSession implements GameContext {
     this.repairKits = [];
     for (const c of this.cars) c.dispose();
     this.bodyToCar.clear();
+    this.phaseRt?.dispose();
+    this.phaseRt = null;
     (this.track as Track | undefined)?.dispose();
     this.onFinished.clear();
     this.scene.dispose();
@@ -6445,6 +6477,7 @@ export class RaceSession implements GameContext {
     this.skyhammerLockS = 0;
     this.tethers.clear();
     this.iceHoles?.clear();
+    this.phaseRt?.reset();
     this.iceOpening = [];
     this.icePhases.clear();
     this.iceKills.fill(0);
@@ -6604,6 +6637,20 @@ export class RaceSession implements GameContext {
       }),
       spectate: (on) => s.setSpectate(on),
       spectateCycle: (dir) => s.spectateCycle(dir),
+      coursePhases: () => {
+        const rt = s.phaseRt;
+        return {
+          phases: rt ? rt.phases.specs.map((p) => p.id) : [],
+          active: rt ? [...rt.active] : [],
+          closedBranches: rt ? [...rt.phases.effects().closedBranches] : [],
+          closures: rt ? rt.closures.map((c) => ({ ref: c.ref, from: c.from, to: c.to, piece: c.piece })) : [],
+        };
+      },
+      firePhase: (id) => {
+        const started = s.phaseRt?.fire(id) ?? [];
+        for (const p of started) s.netEvents.push({ type: "phase", tick: s.tickCount, id: p });
+        return started;
+      },
       spectateState: () => ({
         active: s.spectating,
         target: s.spectateTarget,

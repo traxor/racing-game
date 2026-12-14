@@ -9,7 +9,7 @@
 // Waypoint spacing in a replaced stretch is (branch length / main length) x ~5 m: the maps keep the ratio inside
 // [TUNING.track.branch.minLenRatio, 1 / minLenRatio] (a unit check). Pure and DOM-free (no scene). Views are cached per track.
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import type { Checkpoint, NearestResult, TrackLayout } from "./TrackLayout";
+import type { Checkpoint, LaneClosure, NearestResult, TrackLayout } from "./TrackLayout";
 import type { RoadSurfaceKind } from "../maps/types";
 import type { Spot } from "../types";
 
@@ -20,16 +20,49 @@ export function hasBranches(track: TrackLayout): boolean {
   return (track.branches?.length ?? 0) > 0 && track.nearestOnPiece !== undefined;
 }
 
-/** The view of route `piece` (0 = the main road, 1.. = a branch) of `track`; `track` itself when it has no branches. */
-export function routeView(track: TrackLayout, piece: number): TrackLayout {
-  if (!hasBranches(track)) return track;
-  let views = cache.get(track);
-  if (!views) {
-    views = [];
-    for (let p = 0; p <= track.branches!.length; p++) views.push(buildView(track, p));
-    cache.set(track, views);
+const phaseCache = new WeakMap<TrackLayout, Map<string, TrackLayout>>();
+
+/**
+ * The view of route `piece` (0 = the main road, 1.. = a branch) of `track`; `track` itself when it has no branches.
+ * `closures` (a course phase's closed lane spans, v31 WP4a) give a variant of that view whose racing line stays out of
+ * them: cached per closure set (`key`, from `closureKey`).
+ */
+export function routeView(
+  track: TrackLayout,
+  piece: number,
+  closures?: readonly LaneClosure[],
+  key = "",
+): TrackLayout {
+  let base = track;
+  if (hasBranches(track)) {
+    let views = cache.get(track);
+    if (!views) {
+      views = [];
+      for (let p = 0; p <= track.branches!.length; p++) views.push(buildView(track, p));
+      cache.set(track, views);
+    }
+    base = views[Math.min(Math.max(piece, 0), views.length - 1)]!;
   }
-  return views[Math.min(Math.max(piece, 0), views.length - 1)]!;
+  if (!closures || closures.length === 0) return base;
+  let perBase = phaseCache.get(base);
+  if (!perBase) {
+    perBase = new Map();
+    phaseCache.set(base, perBase);
+  }
+  const k = `${hasBranches(track) ? piece : 0}|${key}`;
+  let v = perBase.get(k);
+  if (!v) {
+    const o = Object.create(base) as Record<string | symbol, unknown>;
+    // a closure counts for this route: on its own piece, or on the main road outside the stretch this view replaces
+    const vp = hasBranches(track) ? piece : 0;
+    const br = vp > 0 ? track.branches!.find((b) => b.piece === vp) : undefined;
+    o.laneClosures = closures.filter(
+      (c) => c.piece === vp || (c.piece === 0 && !(br && c.to > br.from && c.from < br.to)),
+    );
+    v = o as unknown as TrackLayout;
+    perBase.set(k, v);
+  }
+  return v;
 }
 
 /** The piece of the view's own route (0 for a view of the main road). Views remember it for the consumers that need it. */

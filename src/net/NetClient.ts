@@ -641,6 +641,11 @@ export class NetClient implements ReplicaSource {
       if (ok.length > 0) s.smoke = ok;
       else delete s.smoke;
     }
+    if (s.phases !== undefined) {
+      const ok = Array.isArray(s.phases) ? s.phases.filter((p): p is string => typeof p === "string" && p.length < 64) : [];
+      if (ok.length > 0) s.phases = ok.slice(0, 32);
+      else delete s.phases;
+    }
     if (s.chains !== undefined) {
       const ok = Array.isArray(s.chains) ? s.chains.filter(isNetChain) : [];
       if (ok.length > 0) s.chains = ok;
