@@ -1,6 +1,6 @@
 // Unit suites: damage attribution (CarHealth.applyHit result + damage events) and the DamageLedger rules. Pure logic.
 import { DamageLedger, roundedStats } from "../race/DamageLedger";
-import { DMG_KINDS, dmgKindCode, dmgKindFromCode } from "../net/protocol";
+import { DMG_KINDS, dmgItemFromCode, dmgKindCode, dmgKindFromCode } from "../net/protocol";
 import type { NetEvent } from "../net/protocol";
 import { filterDmgEvents } from "../server/dmgEvents";
 import { ITEMS } from "../pickups/ItemTypes";
@@ -298,6 +298,18 @@ function netDmgSuite(r: UnitRecorder): void {
     0,
   ).filter((e): e is Dmg => e.type === "dmg");
   r.eq("water ticks merge before rounding (0.4 hp survives)", [wet.length, wet[0]?.hp], [1, 0.4]);
+  // v26: the optional item index `i` (additive, no protocol bump)
+  const sky = ITEM_IDS.indexOf("skyhammer");
+  r.eq("item index round trips through JSON", dmgItemFromCode((JSON.parse(JSON.stringify(dmg({ i: sky }))) as Dmg).i), "skyhammer");
+  r.eq("every item id round trips", ITEM_IDS.every((id, n) => dmgItemFromCode(n) === id), true);
+  r.eq("an old event without i has no item", dmgItemFromCode(dmg().i), null);
+  r.eq("out of range, fractional or foreign codes are ignored", [dmgItemFromCode(ITEM_IDS.length), dmgItemFromCode(-1), dmgItemFromCode(1.5), dmgItemFromCode("1")], [null, null, null, null]);
+  r.eq("the item survives the per-slot filter", (filterDmgEvents([dmg({ i: sky })], 0)[0] as Dmg).i, sky);
+  r.eq("merged bullets keep their item and do not merge across items", (() => {
+    const b = dmgKindCode("bullet");
+    const m = filterDmgEvents([dmg({ k: b, hp: 1, i: 5 }), dmg({ k: b, hp: 1, i: 5 }), dmg({ k: b, hp: 1, i: 6 })], 0) as Dmg[];
+    return m.map((e) => [e.i, e.hp]);
+  })(), [[5, 2], [6, 1]]);
   r.eq("an entry that rounds to nothing is dropped", filterDmgEvents([dmg({ hp: 0.02 })], 0).length, 0);
   r.eq("... unless it wrecked", filterDmgEvents([dmg({ hp: 0.02, w: 1 })], 0).length, 1);
 }

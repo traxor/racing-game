@@ -92,6 +92,27 @@ export function buildRoofMounts(
     finish("seekerBase", [plate(1.0, 0.36), tube(0.22, 1.05, 0, 0.18, 0.02)], trim, n);
     finish("seekerMuzzle", [tube(0.16, 0.06, 0, 0.18, 0.55)], metal, n);
   });
+  // Skyhammer (v26): a vertical launch tube: a base plate with a collar and two clamps, a tall tube, a muzzle ring and a dark cap
+  const upTube = (diam: number, len: number, y: number, x = 0, z = 0): Part => {
+    const m = MeshBuilder.CreateCylinder(`${name}_mv`, { diameter: diam, height: len, tessellation: 14 }, scene);
+    m.position.set(x, y, z);
+    return { mesh: m };
+  };
+  pod("skyhammer", (n) => {
+    finish(
+      "skyBase",
+      [
+        plate(0.62, 0.5),
+        upTube(0.4, 0.1, 0.1), // the collar
+        upTube(0.3, 0.74, 0.42), // the launch tube
+        box(0.06, 0.34, 0.1, -0.2, 0.25, 0), // clamps to the plate
+        box(0.06, 0.34, 0.1, 0.2, 0.25, 0),
+      ],
+      trim,
+      n,
+    );
+    finish("skyMuzzle", [upTube(0.36, 0.05, 0.8), upTube(0.24, 0.04, 0.8)], metal, n);
+  });
   // Tail-gunner: the tube points back
   pod("tailgunner", (n) => {
     finish("tailBase", [plate(1.0, 0.36), tube(0.2, 1.05, 0, 0.17, -0.02)], trim, n);

@@ -43,6 +43,9 @@
 //   * Boost (rear item, hold Secondary: weapons/boostItem.ts): burns while the speed profile has no braking zone within
 //     boostClearM ahead and the car is below boostCapFrac of its boost cap; lets go before a braking zone (the fuel is kept);
 //     burns regardless of the road for boostRushS after a respawn or recovery.
+//   * Skyhammer (roof item; docs/AI.md "Skyhammer"): no press without a target or under a roof; easy and medium fire after the item
+//     patience, hard and expert hold while the best-placed racer is under cover now or will be when the missile lands (ai/coverMap.ts),
+//     up to holdCapS. As the target: Flares at once (after the reaction time; easy late), else a Smoke burst; no weave, no braking.
 //   * Dodge: a missile homing on the bot, close and approaching, is answered by a late small sideways move (hard and
 //     expert only); the throttle is never touched, because nothing else in the driving reacts to a missile.
 import { TUNING } from "../config/tuning";
@@ -60,6 +63,7 @@ import type { GrappleCorner } from "./GrappleCorners";
 import { gatlingTarget, hornetLockTargets, lockTarget, missileLockTarget, rearLockTarget } from "../weapons/locks";
 import type { ControlMemory } from "./Controller";
 import { cornersOf, delayTicks } from "./HumanModel";
+import { coverMap, coveredIn, skyFlightTime, skyShouldHold } from "./coverMap";
 import type { Traffic, TrafficFrame, WorldView } from "./Perception";
 import { racingLine } from "./RacingLine";
 import { longitudinalModel, profileKey, speedProfile } from "./SpeedProfile";
@@ -205,6 +209,7 @@ export class Combat {
     rampSkips: 0,
     rampAborts: 0,
     boostPass: 0, // ticks the Boost burned only because the bot was passing a car
+    skyHoldTicks: 0, // ticks a hard bot held its Skyhammer because the target was (about to be) under cover
     byItem: {} as Record<string, number>,
   };
   /** Base seed of the bot (BotDriver): the seeded ramp decisions hash it, so they never draw from the bot's RNG. */
@@ -298,6 +303,8 @@ export class Combat {
   private boostKey = -1;
   private delay: number;
   private patience: number;
+  /** Consecutive ticks a Skyhammer has been aimed at this bot (v26: the Flares / Smoke trigger, after the skill's late time). */
+  private skyAimedTicks = 0;
   private readonly spec;
 
   constructor(
@@ -332,7 +339,13 @@ export class Combat {
       this.counts.gunTicks =
       this.counts.deployed =
         0;
-    this.counts.rampTakes = this.counts.rampSkips = this.counts.rampAborts = this.counts.boostPass = 0;
+    this.counts.rampTakes =
+      this.counts.rampSkips =
+      this.counts.rampAborts =
+      this.counts.boostPass =
+      this.counts.skyHoldTicks =
+        0;
+    this.skyAimedTicks = 0;
     this.rampApproaches = 0;
     this.counts.byItem = {};
     this.lastTarget = -1;
@@ -461,6 +474,7 @@ export class Combat {
       this.idle();
       return;
     }
+    this.skyAimedTicks = traffic.world.skyOn(this.selfIndex) ? this.skyAimedTicks + 1 : 0;
     this.flares(car, traffic);
     this.deployItem(car, track, mem, traffic);
     this.boostItem(car, track, mem, aLatBase);
@@ -477,7 +491,7 @@ export class Combat {
     if (this.cooldownTicks > 0) this.cooldownTicks--;
     const held = car.loadout.roof !== null; // the Primary fire weapon
     this.intent = held ? "hold" : "none";
-    this.fire(car, mem, traffic, held);
+    this.fire(car, track, mem, traffic, held);
     // a box is still wanted with a full loadout (it swaps an item), but worth less of a detour; ramps for an air box only while a mount can be filled
     const share = emptySlotShare(car.loadout);
     const boxValue = canAcceptAny(car.loadout)
@@ -490,7 +504,7 @@ export class Combat {
 
   // ------------------------------------------------------------------ firing
 
-  private fire(car: Car, mem: ControlMemory, traffic: Traffic, held: boolean): void {
+  private fire(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic, held: boolean): void {
     const C = TUNING.ai.combat;
     if (!held || car.loadout.roof!.id !== "gatling") {
       this.gunHold = false;
@@ -520,6 +534,9 @@ export class Combat {
         return;
       case "chainshot":
         this.fireChain(car, traffic);
+        return;
+      case "skyhammer":
+        this.fireSkyhammer(car, track, traffic);
         return;
       default:
         this.fireSeeker(car, mem, traffic, C);
@@ -729,6 +746,51 @@ export class Combat {
     this.press1("tailgunner", t, traffic);
   }
 
+  /**
+   * Skyhammer (v26, docs/AI.md "Skyhammer"). The game picks the best-placed racer still racing; the bot picks it from its delayed view of
+   * the race positions. No target, or the bot itself under a roof (the press would be refused): no press and no waiting. Otherwise it
+   * fires after the usual item patience; hard and expert hold while that target is under cover now or will be when the missile lands
+   * (the covered arc ranges of the track, ai/coverMap.ts, the target's arc plus its speed times the flight time), up to `holdCapS`
+   * of holding the item.
+   */
+  private fireSkyhammer(car: Car, track: TrackLayout, traffic: Traffic): void {
+    const C = TUNING.ai.combat;
+    const world = traffic.world;
+    const f = traffic.frameAt(0);
+    let ti = -1;
+    if (f) {
+      let best = Infinity;
+      for (let j = 0; j < world.racers && j < f.count; j++) {
+        if (j === this.selfIndex || f.wrecked[j] === 1 || world.racerLive[j] === 0) continue;
+        if (f.racePos[j]! < best) {
+          best = f.racePos[j]!;
+          ti = j;
+        }
+      }
+    }
+    if (!f || ti < 0) {
+      this.lockTicks = 0;
+      return;
+    }
+    const map = coverMap(track);
+    if (coveredIn(map, f.s[this.selfIndex]!)) {
+      this.lockTicks = 0; // under a roof: the game refuses the press
+      return;
+    }
+    this.lockTicks++;
+    this.intent = "aim";
+    if (this.lockTicks < this.patience + this.delay) return;
+    const target = world.cars[ti]!;
+    if (this.skill.push >= C.skyHoldMinPush && this.heldTicks < Math.round(C.holdCapS / TUNING.sim.fixedDt)) {
+      const flightS = skyFlightTime(car.position, target.position);
+      if (skyShouldHold(map, f.s[ti]!, f.vAlong[ti]!, flightS, C.skyImpactSlackM)) {
+        this.counts.skyHoldTicks++;
+        return;
+      }
+    }
+    this.press1("skyhammer", target, traffic);
+  }
+
   /** Hornet: at least hornetMinTargets cars locked at once, or one after the patience. */
   private fireHornet(car: Car, traffic: Traffic): void {
     const C = TUNING.ai.combat;
@@ -743,6 +805,16 @@ export class Combat {
     if (this.lockTicks < this.delay) return;
     if (locked.length >= C.hornetMinTargets || this.lockTicks >= this.patience + this.delay)
       this.press1("hornet", locked[0]!, traffic);
+  }
+
+  /**
+   * A Skyhammer is aimed at the bot and has been for the skill's late time (easy answers late, expert at once; the reaction time
+   * comes on top in `flares` / `smokeItem`). The cruise takes at least 2 s, so even an easy bot has time. No weave, no braking:
+   * neither helps against it.
+   */
+  private skyAnswer(): boolean {
+    const late = Math.round(lerp2(TUNING.ai.combat.skyDefendLateS, this.skill.aggression) / TUNING.sim.fixedDt);
+    return this.skyAimedTicks > late;
   }
 
   /** Flares (Secondary fire): a homing projectile aimed at the bot inside the flare range for the reaction time. */
@@ -765,6 +837,7 @@ export class Combat {
       const dz = car.position.z - world.mz[k]!;
       if (Math.hypot(dx, dz) <= range && dx * world.mdx[k]! + dz * world.mdz[k]! > 0) threat = true;
     }
+    if (!threat && this.skyAnswer()) threat = true;
     this.flareSeen = threat ? this.flareSeen + 1 : 0;
     if (this.flareSeen >= this.delay && this.flarePress === 0 && this.flareCool === 0) {
       this.flarePress = C.pressTicks;
@@ -922,6 +995,7 @@ export class Combat {
       const dz = car.position.z - world.mz[k]!;
       if (Math.hypot(dx, dz) <= range && dx * world.mdx[k]! + dz * world.mdz[k]! > 0) threat = true;
     }
+    if (!threat && this.skyAnswer()) threat = true;
     let chaser = false;
     let close = false;
     const f = traffic.frameAt(0);

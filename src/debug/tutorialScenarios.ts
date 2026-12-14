@@ -38,6 +38,7 @@ export const TUTORIAL_SCENARIO_NAMES = [
   "tutorial:deterministic",
   "tutorial:lazyStudent",
   "tutorial:newItemsRun",
+  "tutorial:newItemsRunSeen2",
   // v24 (docs/PLAN-v24-tutorial-foolproof.md): "fool" students that must still finish every step
   "tutorial:buttonMasher",
   "tutorial:resetter",
@@ -94,6 +95,8 @@ interface Options {
   lazy?: readonly string[];
   /** Begin the tutorial at this chapter (the "New items" entry). */
   tutorialRun?: TutorialRun;
+  /** The tutorial version the New items run starts after (default 0: all new steps). */
+  tutorialSince?: number;
   /** The student drives straight for this many seconds of the breakFree objective before it starts to drift. */
   breakFreeDelayS?: number;
 }
@@ -203,6 +206,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     laps: 1,
     tutorial: true,
     tutorialRun: opt.tutorialRun,
+    tutorialSince: opt.tutorialSince,
     racers: [
       { name: "You", control: "local", carClass: "striker" },
       { name: "Rookie", control: "external", carClass: "striker", noPickups: true },
@@ -910,7 +914,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     r.ok("the tutorial reaches finished", log.finished, String(log.finished));
     r.ok("within a sane sim time", log.ticks * DT < LIMIT_S, `${(log.ticks * DT).toFixed(0)} s`, `< ${LIMIT_S} s`);
     const done = new Set(ids(log));
-    for (const id of ["throttle", "steer", "brake", "drift", "seeker", "hornet", "finish"])
+    for (const id of ["throttle", "steer", "brake", "drift", "seeker", "hornet", "skyhammer", "skyDefence", "finish"])
       r.ok(`step "${id}" completed`, done.has(id), String(done.has(id)));
     // the student is good enough to complete every step (objectives met, none passed anyway)
     const missing = TUTORIAL_STEPS.filter((s) => !done.has(s.id)).map((s) => s.id);
@@ -969,11 +973,11 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     noCrash(r, log);
   });
   await run("tutorial:newItemsRun", async (r) => {
-    // the "New items" card: the short run (Chain shot, the front chapter, the Rookie, Smoke), nothing else, then finished
+    // the "New items" card: the short run (Chain shot, the Skyhammer, the front chapter, the Rookie, Smoke), nothing else, then finished
     const log = await play(ctx, { tutorialRun: "newItems" });
     if (verbose) console.log(`tutorial new items run: ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
     r.ok("the tutorial reaches finished", log.finished, String(log.finished));
-    const want = tutorialStepsFor("newItems").map((s) => s.id);
+    const want = tutorialStepsFor("newItems", 0).map((s) => s.id);
     r.equal("completed exactly the new-items steps", ids(log).join(","), want.join(","));
     r.ok("it starts at the chain shot", ids(log)[0] === "chainShot", ids(log)[0] ?? "");
     r.ok(
@@ -982,6 +986,24 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       ids(log).join(","),
     );
     r.ok("no retries or pass-anyway notices", log.notices.length === 0, log.notices.join(" ") || "none", "none");
+    noCrash(r, log);
+  });
+  await run("tutorial:newItemsRunSeen2", async (r) => {
+    // a player who saw version 2 gets only the Skyhammer steps (plus the run's playground and finish)
+    const log = await play(ctx, { tutorialRun: "newItems", tutorialSince: 2 });
+    if (verbose) console.log(`tutorial new items run (seen 2): ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
+    r.ok("the tutorial reaches finished", log.finished, String(log.finished));
+    r.equal(
+      "completed exactly the Skyhammer steps and the framing",
+      ids(log).join(","),
+      "skyhammer,skyDefence,playground,finish",
+    );
+    r.ok(
+      "the Skyhammer step hit the Rookie (no pass-anyway)",
+      log.notices.length === 0,
+      log.notices.join(" ") || "none",
+      "none",
+    );
     noCrash(r, log);
   });
   // ---- v24 fool-proofing: each student must still finish every objective step, with no pass-anyway notice
@@ -1225,6 +1247,8 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
           ">= 5",
         );
         r.ok("at least one hit on a dummy", pg.hits >= 1, String(pg.hits), ">= 1");
+        // v26: a Skyhammer from a box launches (its charge is used: a press with no target keeps it); the Rookie is its target
+        r.ok("the Skyhammer was launched from a playground box", pg.fired.has("skyhammer"), [...pg.fired].join(","));
         r.equal("Reset puts the car at the playground zone on the road", pg.resetCheck, "ok");
         r.ok(
           "no card and no notice in playground mode",
@@ -1251,6 +1275,13 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
           .join(" ")}`,
       );
     r.ok("the tutorial reaches finished", log.finished, String(log.finished));
+    // v26: the Skyhammer step is never used here: it passes anyway (the v24 rule), the defender card is only confirmed
+    r.ok(
+      "the Skyhammer step passes anyway",
+      log.notices.some((n) => n.startsWith("passAnyway:skyhammer@")),
+      log.notices.filter((n) => n.includes("skyhammer")).join(" ") || "none",
+    );
+    r.ok("the defender card is completed", ids(log).includes("skyDefence"), ids(log).join(","));
     r.ok(
       "within the sim time limit",
       log.ticks * DT < NEVER_PRESSES_LIMIT_S,

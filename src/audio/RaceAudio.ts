@@ -39,6 +39,7 @@ import { ambienceThemeForMap } from "./ambience/themes";
 import { dopplerRatio, updateListener } from "./Listener";
 import type { Vec3Like } from "./Listener";
 import { DEFENSIVE_ITEMS } from "../weapons/rollWeights";
+import { TUNING } from "../config/tuning";
 import {
   GLASS_DV,
   SHATTER_DV,
@@ -109,7 +110,7 @@ export interface RaceFlowState {
   stuckHint: boolean;
   /** Online: the idle warning is up (v19; absent = no). */
   idleWarning?: { reason: string } | null;
-  incoming: { side: string; distance: number } | null;
+  incoming: { side: string; distance: number; safe?: boolean } | null;
   health: number;
 }
 
@@ -986,6 +987,7 @@ export class RaceAudio {
         }
         this.motors.set(p.key, m);
       }
+      if (p.kind === "skyhammer") this.skyWhistle(p);
       if (dt > 1e-4 && m.loop.active) {
         vel.x = (p.x - m.x) / dt;
         vel.y = (p.y - m.y) / dt;
@@ -1010,7 +1012,32 @@ export class RaceAudio {
         this.flareLoops.splice(i, 1);
       }
     }
-    this.warningLoop.set(flow.incoming && !this.view.wrecked ? 1 : 0, dt);
+    // (a Skyhammer the own car is covered from, "SAFE" on the HUD, sounds no alarm)
+    this.warningLoop.set(flow.incoming && !flow.incoming.safe && !this.view.wrecked ? 1 : 0, dt);
+  }
+
+  /** Skyhammers whose falling whistle has played (once each). */
+  private readonly whistled = new WeakSet<object>();
+
+  /**
+   * The falling whistle of a Skyhammer (v26) near its end: one pre-rendered 1.25 s whistle that ends at the impact. It starts when
+   * the missile is within `reticleHorizM` of the view car and under `reticleAboveM` above it (the last ~1.3 s of the flight), so
+   * it sounds for the car it falls on and for the ones close by.
+   */
+  private skyWhistle(p: ProjectileView): void {
+    if (this.whistled.has(p.key)) return;
+    const T = TUNING.weapons.skyhammer;
+    const v = this.view.renderPosition;
+    const above = p.y - v.y;
+    if (above > T.reticleAboveM || above < 0 || Math.hypot(p.x - v.x, p.z - v.z) > T.reticleHorizM) return;
+    this.whistled.add(p.key);
+    this.sfx.play("skyhammerWhistle", { gain: 0.9 });
+  }
+
+  /** The own press of a Skyhammer was refused (no target / no sky). */
+  itemRefused(): void {
+    if (this.disposed) return;
+    this.sfx.play("skyhammerRefuse");
   }
 
   private projectileLaunched(p: ProjectileView): void {
@@ -1030,6 +1057,14 @@ export class RaceAudio {
         break; // the whirl loop is its sound
       case "grapple":
         break; // the pneumatic thump (grappleFire, at the launch) is its sound
+      case "skyhammer": {
+        // heard by the whole field: flat (no panner), a little quieter the further away but never faded to nothing
+        const T = TUNING.weapons.skyhammer;
+        const d = Math.hypot(p.x - this.view.renderPosition.x, p.z - this.view.renderPosition.z);
+        const g = Math.max(T.launchFarGain, 1 - (1 - T.launchFarGain) * Math.min(1, d / T.launchHeardM));
+        this.sfx.play("skyhammerLaunch", { gain: mine ? 1 : g });
+        break;
+      }
       default:
         this.sfx.play("missileLaunch", o);
     }

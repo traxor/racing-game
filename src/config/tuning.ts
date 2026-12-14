@@ -201,6 +201,12 @@ export const TUNING = {
     driftExitMinTime: 0.15, // s: ... after at least this long
     driftExitMaxTime: 1, // s, longest the exit lasts
     flipRecoverTime: 1.2, // s upside down / on the side and nearly still before the car is flipped back
+    // A flipped car that touches the ground (roof / side on the road) scrubs like metal on asphalt, so a roof slide ends and the
+    // "nearly still" recovery above fires. Only while up.y < 0.35 and the body is within flipScrubReach of the ground: a car
+    // tumbling through the air keeps its tumble.
+    flipScrubDecel: 10, // m/s^2 friction along the ground plane against the sliding velocity (never more than the speed left in one tick)
+    flipScrubSpin: 3, // 1/s exponential damping of the angular velocity while scrubbing
+    flipScrubReach: 1.4, // m, ray from the centre of mass straight down: the body counts as touching the ground within this
     // On the ploughed ice lane (RoadSurfaceKind "ice", docs/PLAN-v8-snow.md WP1), per ice wheel. [spec] per class.
     ice: {
       gripFactor: 0.42, // x lateral grip / mu
@@ -626,6 +632,8 @@ export const TUNING = {
       // Grapple (v23; front mount, Front fire: F / pad LB / touch FRONT): a bolt that harpoons the car in the front cone, else
       // hooks a tree / rock / building (anchor), else misses. 2 charges (weapons/grappleItem.ts)
       grapple: { slot: "front", button: "front", charges: 2, maxCharges: 2 }, // HUD name GRAPPLE
+      // Skyhammer (v26; roof, Primary): the leader-stopper, a one-shot missile that climbs, flies over the field and dives on the best-placed other racer (weapons/Skyhammer.ts)
+      skyhammer: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 }, // HUD name SKYHAMMER
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
     rearLock: { range: 120, coneDeg: 40 },
@@ -636,12 +644,12 @@ export const TUNING = {
       // mine. By design (a unit check holds the bands, docs/WEAPONS.md has the table): the leader rolls ~55% defensive, the
       // last car ~59% offensive, mid-pack a mix (v7: every row pulled halfway toward its mean).
       // Weights are for an empty mount; see repeatPenalty and replaceWeight below.
-      missile: [1.075, 1.425],
+      missile: [1.075, 1.3], // v26: the back of the pack gives a little Seeker / Hornet / Gatling share to the Skyhammer (bands)
       darts: [1, 1],
       tailgunner: [0.75, 0.45],
-      hornet: [0.825, 1.275],
+      hornet: [0.825, 1.2],
       flares: [1.075, 0.825],
-      gatling: [1, 1.2],
+      gatling: [1, 1.1], // v26: was [1, 1.2]
       ramplate: [0.725, 0.975], // the back of the pack: it wants to push through
       rearguard: [1.2, 0.8], // the leader: it has the chasers behind it
       // Deployables favour the leaders (they have the chasers behind them)
@@ -657,6 +665,9 @@ export const TUNING = {
       smoke: [0.85, 0.3], // v23: with chainshot + grapple in the roster this keeps the bands (unit check)
       // Grapple (offensive, v23): a catch-up tool, more often for the back of the pack (it tows a car forward toward a rival)
       grapple: [0.4, 0.65],
+      // Skyhammer (offensive, v26): as common as an average item (the other 16 average ~0.78) and the same at every position,
+      // except that the leader never rolls it (rollWeight: LEADER_NEVER_ROLLS; also 0 below 2 racers)
+      skyhammer: [0.8, 0.8],
     },
     // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
     // burns fuel; `holdTail` is the boost seconds left after the release (so a tap does not stutter).
@@ -800,6 +811,39 @@ export const TUNING = {
       splashFactor: 0.5,
       splashHp: 0.4,
       fxScale: 0.85,
+    },
+    // Skyhammer (v26, docs/PLAN-v26-skyhammer.md; weapons/Skyhammer.ts, SkyMissile.ts, skyFlight.ts, cover.ts). Damage, the
+    // impulse size, the blast radius, splashFactor and splashHp are the Seeker's (read from TUNING.damage.missileDamage /
+    // parts.missileGain and TUNING.missile.*, never copied); only the push direction, the tumble and the flight live here.
+    skyhammer: {
+      climbS: 0.7, // s: straight up from the roof mount ...
+      apexM: 70, // ... to this height above the launch point
+      cruiseSpeed: 140, // m/s of the arc toward the target (raised to distance / maxCruiseS when the target is far)
+      minCruiseS: 2, // s: the cruise never takes less (the warned car always has time)
+      maxCruiseS: 4, // s: ... or more
+      diveHeightM: 60, // m above the target where the dive starts
+      diveSpeed: 70, // m/s straight down
+      diveTrackMps: 60, // m/s: the most the aim point's x/z may move in the dive (above any car's speed)
+      arcM: 30, // m: extra height of the cruise arc at mid-flight
+      leadS: 0.5, // s of the target's velocity added to the aim point during the cruise (the dive tracks it directly)
+      upFraction: 0.75, // v26: share of the direct-hit impulse that points up (the Seeker's is 0.48; 0.85 wrecked a Wasp driving 120 km/h, see PLAN-v26)
+      roll: 4400, // the mine's roll value (a blast under the car pitches it nose up, see blastRollShare)
+      spin: 0,
+      fxScale: 1.6,
+      coverRayM: 40, // m: the cover test ray starts this high above the point
+      coverMinM: 2.2, // m above the car's origin where the cover ray ends (just above the roof)
+      hitRadius: 2.5, // m: the dive reaches the car (centre) this close horizontally and above
+      teleportM: 15, // m: a target that moves further than this in one tick was reset / respawned: the lock is lost
+      maxLifeExtraS: 3, // s past the planned flight time the missile explodes where it is (a safety net)
+      launchUp: 1.0, // m above the car origin the missile starts (roof mount)
+      rollCooldownS: 20, // s after any launch during which no item box gives a Skyhammer to anyone (mounted ones stay usable)
+      losRayUp: 0.5, // m the blast point is raised for the line-of-sight test (BlastSpec.los)
+      // presentation (WP2; never read by the sim): the ground reticle shows while the missile is under reticleAboveM above its aim
+      // point (the dive's 60 m + ~0.5 s of the cruise) and within reticleHorizM of it; the launch whoosh reaches the whole field
+      reticleAboveM: 95,
+      reticleHorizM: 70,
+      launchHeardM: 700, // m: the launch cue fades from full level to `launchFarGain` over this distance, never lower
+      launchFarGain: 0.45,
     },
     // Hornet swarm: `count` micro-missiles released one every `intervalS` in a fan, weak homing over up to `maxTargets` cars.
     hornet: {
@@ -1291,6 +1335,15 @@ export const TUNING = {
       boostBrakeHoldS: 0.3, // s the Boost stays off after the profile speed started to fall (inside a brake zone)
       boostRushS: 3, // s after a respawn / recovery the Boost burns whatever the road ahead
       flareCooldownS: 1, // s between two flare presses
+      // Skyhammer (v26, ai/coverMap.ts, Combat.fireSkyhammer / skyDefend): hard and expert (skill push >= skyHoldMinPush) hold the shot while the
+      // target is under cover now or will be when the missile lands (up to holdCapS); easy and medium fire after the item patience.
+      skyHoldMinPush: 0.25,
+      skyCoverPadM: 6, // m added to each end of a covered arc range (the roof's edge is not a line)
+      skyCoverJoinM: 10, // m: two covered ranges closer than this are one
+      skyImpactSlackM: 10, // m: the landing arc is widened by this against the speed error of the target
+      skyDefendLateS: [0.6, 0], // s an easy (aggression 0) bot adds to its reaction before it answers a Skyhammer aimed at it; expert (1) none
+      skyBystanderMinPush: 1, // expert only steers clear of the reticle (a soft hazard while the dive lasts)
+      skyBystanderRadiusM: 7, // m: footprint (half extent) of the reticle's hazard: the blast radius is 10, its splash falls off
       // --- chain shot (roof item, Primary: weapons/chainshot.ts, docs/AI.md "Chain shot")
       chainMinM: 15, // m: a car closer than this is not worth the shot ...
       chainMaxM: 70, // ... and the chain flies 80 m: only cars up to this far are shot at

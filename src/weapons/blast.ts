@@ -2,7 +2,7 @@
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { PhysicsEngine } from "@babylonjs/core/Physics/v2/physicsEngine";
 import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
-import { CollisionGroup } from "../types";
+import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import { hitAngle } from "../vehicle/Damage";
@@ -42,6 +42,14 @@ export interface BlastSpec {
   source?: number;
   /** The weapon, for the per-weapon damage stats. */
   item?: ItemId;
+  /**
+   * Line of sight (v26, Skyhammer): a NON-struck car with no clear ray (walls and ground) from the blast point (raised
+   * `TUNING.weapons.skyhammer.losRayUp`) to its centre gets no shove and no HP, so a blast on a roof does not reach the car
+   * under it. Without a struck car this applies to every car. undefined = false (the other weapons).
+   */
+  los?: boolean;
+  /** The direct hit comes from above (v26): bumper shield sectors do not intercept it (HitSpec.fromAbove). */
+  fromAbove?: boolean;
   /** Car index credited with the hole; default the `owner` argument of detonate() (the mine passes its dropper). */
   iceOwner?: number;
 }
@@ -65,6 +73,7 @@ const IMPULSE = new Vector3();
 const UP_SCALED = new Vector3();
 const RAY = new PhysicsRaycastResult();
 const RAY_QUERY = { collideWith: 0 };
+const LOS_FROM = new Vector3();
 
 /** The closest non-owner car whose centre passed within `radius` of the segment a..b, or null. */
 export function carOnSegment(cars: readonly Car[], owner: Car, a: Vector3, b: Vector3, radius: number): Car | null {
@@ -133,10 +142,16 @@ export function detonate(
         B.source ?? ctx.cars.indexOf(owner),
         B.item,
         B.roll ?? 0,
+        B.fromAbove === true,
       ); // one per explosion; the hit may keep the vector
     } else {
       const d = Vector3.Distance(car.position, at);
       if (d < B.radius) {
+        if (B.los) {
+          LOS_FROM.copyFrom(at);
+          LOS_FROM.y += TUNING.weapons.skyhammer.losRayUp;
+          if (segmentHitsWorld(ctx, LOS_FROM, car.position, CollisionGroup.WALL | GROUND_QUERY)) continue;
+        }
         const f = (1 - d / B.radius) * B.splashFactor;
         car.body.applyImpulse(IMPULSE.copyFrom(dirI).scaleInPlace(B.impulse * f), car.position);
         car.ignoreImpact(2); // the shove is not a crash

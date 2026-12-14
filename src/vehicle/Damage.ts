@@ -299,6 +299,8 @@ export interface HitSpec {
   partGain: number;
   /** A hit from below (hard landing): no shield sector applies, the four wheels share it. */
   below?: boolean;
+  /** A hit from straight above (the Skyhammer's direct hit, v26): bumper shield sectors do not intercept it. */
+  fromAbove?: boolean;
   /** Index of the car credited with the hit (-1 / undefined = the world: crashes, debug). */
   source?: number;
   /** The weapon that caused it (the per-weapon stats; HitKind lumps several weapons together). */
@@ -554,7 +556,7 @@ export class CarHealth implements RampGraceState {
   applyHit(h: HitSpec): HitResult {
     let hp = h.hp;
     let absorbed = 0;
-    if (!h.below && this.absorb !== null) {
+    if (!h.below && !h.fromAbove && this.absorb !== null) {
       hp = this.absorb(h.fromAngleDeg, hp);
       absorbed = Math.max(0, h.hp - hp);
     }

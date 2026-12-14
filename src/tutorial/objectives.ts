@@ -26,8 +26,8 @@ export interface ObjSample {
 /** Seconds a harpoon has to tow the player toward a dummy for `harpoonTow` to count. */
 export const TOW_SECONDS = 1;
 
-export type RookieHitKind = "oil" | "spikes" | "mine" | "barrier";
-const ROOKIE_BIT: Record<RookieHitKind, number> = { oil: 1, spikes: 2, mine: 4, barrier: 8 };
+export type RookieHitKind = "oil" | "spikes" | "mine" | "barrier" | "skyhammer";
+const ROOKIE_BIT: Record<RookieHitKind, number> = { oil: 1, spikes: 2, mine: 4, barrier: 8, skyhammer: 16 };
 const FLAG_DECOY = 1;
 const FLAG_SHIELD = 2;
 const FLAG_REPAIR = 4;

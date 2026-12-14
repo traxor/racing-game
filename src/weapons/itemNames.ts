@@ -19,4 +19,5 @@ export const ITEM_NAMES: Readonly<Record<ItemId, string>> = {
   smoke: "Smoke",
   chainshot: "Chain shot",
   grapple: "Grapple",
+  skyhammer: "Skyhammer",
 };

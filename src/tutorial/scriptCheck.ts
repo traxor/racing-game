@@ -3,7 +3,8 @@ import { ITEM_IDS } from "../types";
 import { TUTORIAL_ZONE_IDS } from "./script";
 import type { TutorialStep } from "./script";
 
-export function checkScript(steps: readonly TutorialStep[]): string[] {
+/** `wholeScript` false: a "New items" subset, which need not teach every item. */
+export function checkScript(steps: readonly TutorialStep[], wholeScript = true): string[] {
   const out: string[] = [];
   const zi = (id: string): number => (TUTORIAL_ZONE_IDS as readonly string[]).indexOf(id);
   const seen = new Set<string>();
@@ -61,6 +62,6 @@ export function checkScript(steps: readonly TutorialStep[]): string[] {
     if (s.give) taught.add(s.give);
     if (s.rookieFire) taught.add(s.rookieFire);
   }
-  for (const id of ITEM_IDS) if (!taught.has(id)) out.push(`item ${id} is not taught`);
+  if (wholeScript) for (const id of ITEM_IDS) if (!taught.has(id)) out.push(`item ${id} is not taught`);
   return out;
 }

@@ -11,7 +11,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
-import { CAR_FLAG_DRIFTING, CAR_FLAG_FIRING, DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, decodeApplied } from "../net/protocol";
+import { CAR_FLAG_DRIFTING, CAR_FLAG_FIRING, DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, decodeApplied, dmgItemFromCode } from "../net/protocol";
 import type { NetTether } from "../net/protocol";
 import { autopilotInput } from "../race/Autopilot";
 import type { ReplayDiag } from "../race/RaceSession";
@@ -1580,6 +1580,11 @@ const damageNet: ScenarioFn = async (env, c) => {
       `${JSON.stringify(seeker(a))} / ${JSON.stringify(seeker(b))}`,
     );
     c.check("the third client does not", !seeker(d), `${JSON.stringify(seeker(d))}`);
+    c.check(
+      "the missile dmg event names its item (missile) for the attacker and the victim",
+      dmgItemFromCode(seeker(a)?.i) === "missile" && dmgItemFromCode(seeker(b)?.i) === "missile",
+      `${seeker(a)?.i} / ${seeker(b)?.i}`,
+    );
     const e0 = seeker(a);
     c.range("the event's hp is the health lost (rounded to 0.1)", e0?.hp ?? -1, 1, 20.5);
     c.check("hp is rounded to 0.1", !!e0 && Math.abs(e0.hp * 10 - Math.round(e0.hp * 10)) < 1e-6, `${e0?.hp}`);
@@ -1589,6 +1594,7 @@ const damageNet: ScenarioFn = async (env, c) => {
     await sleep(400);
     const crash = (cl: BotClient) =>
       cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("crash") && e.car === ic && e.src === -1);
+    c.check("a crash carries no item", crash(d).every((e) => e.i === undefined), JSON.stringify(crash(d)[0]));
     c.check(
       "a crash reaches only the racer it happened to",
       crash(d).length >= 1 && crash(a).length === 0 && crash(b).length === 0,
@@ -1636,6 +1642,11 @@ const damageNet: ScenarioFn = async (env, c) => {
       bullets(a)
         .map((e) => e.hp)
         .join(","),
+    );
+    c.check(
+      "every coalesced Gatling entry names the gatling",
+      bullets(a).length > 0 && bullets(a).every((e) => dmgItemFromCode(e.i) === "gatling"),
+      bullets(a).map((e) => e.i).join(","),
     );
     const gatlingServer = session.damage.stats(ia).byWeapon.gatling ?? 0;
     const sumA = bullets(a).reduce((t, e) => t + e.hp, 0);
@@ -4335,6 +4346,10 @@ class WireTap {
   wraps = new Map<number, { maxLeft: number; frames: number }>();
   /** performance.now() of the first snapshot that carried any smoke. */
   firstSmokeAtMs = -1;
+  /** v26: every Skyhammer projectile of every snapshot, every `dmg` event, the newest live `stats` board. */
+  sky: { tick: number; id: number; t: number | undefined; o: number | undefined; a: [number, number, number] | undefined; p: [number, number, number]; q: [number, number, number, number] }[] = [];
+  dmg: { tick: number; car: number; src: number; hp: number; k: number; w: boolean; i?: number }[] = [];
+  stats: [number, number][] | null = null;
   scan(net: NetClient): void {
     for (const s of net.snapshots()) {
       if (s.tick <= this.lastTick) continue;
@@ -4356,7 +4371,12 @@ class WireTap {
           }
         }
       }
-      for (const p of s.projectiles) this.projKinds.add(p.k);
+      for (const p of s.projectiles) {
+        this.projKinds.add(p.k);
+        if (p.k === "skyhammer") this.sky.push({ tick: s.tick, id: p.id, t: p.t, o: p.o, a: p.a, p: p.p, q: p.q });
+      }
+      for (const e of s.events) if (e.type === "dmg") this.dmg.push({ tick: s.tick, car: e.car, src: e.src, hp: e.hp, k: e.k, w: !!e.w, i: e.i });
+      if (s.stats) this.stats = s.stats;
       for (const ch of s.chains ?? []) this.chainIds.add(ch[0]);
       s.cars.forEach((cr, i) => {
         if (!cr.wr) return;
@@ -5223,7 +5243,338 @@ const chainNet: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ v26: the Skyhammer online (docs/PLAN-v26-skyhammer.md section 7, WP4)
+
+/** The nose direction of a wire pose quaternion (the projectile's local +z). */
+function quatForward(q: readonly [number, number, number, number]): [number, number, number] {
+  const [x, y, z, w] = q;
+  return [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+}
+
+/**
+ * `skyhammerNet`: racer A (a predicting human) behind the leader B (a predicting viewer, autopilot) on a latent link, A holding the
+ * Skyhammer. (a) The press shows its climbing visual at once and the server's projectile takes it over; the snapshot carries the
+ * projectile (kind skyhammer, owner `o` = A, lock `t` = B, aim point `a`) to both clients and its path is clean (bounded steps, the
+ * nose follows the motion); B's replica shows the phases and the aim point; the `dmg` event reaches A and B, B loses health, the
+ * server ledger credits A with item skyhammer and the live stats board shows it; (c) B's prediction takes the throw with few
+ * replays. (b) With the only other racer wrecked (the press is refused: NO TARGET), the press predicts nothing, keeps the charge and
+ * the server launches nothing.
+ */
+const skyhammerNet: ScenarioFn = async (env, c) => {
+  const rttMs = 80;
+  await withRig(env, { debug: true }, async (rig) => {
+    let vB: Viewer | null = null;
+    type Ph = "wait" | "settle" | "watch" | "after" | "refuseWait" | "refuseWatch" | "done";
+    let phase = "wait" as Ph;
+    let phaseAt = 0;
+    let pressOn = 0;
+    let pressCalls = 0;
+    let pressAt = 0;
+    const tapA = new WireTap();
+    const F = {
+      visualAt: -1,
+      matchAt: -1,
+      fizzled: 0,
+      hpB0: 0,
+      hpB1: 0,
+      y0: 0,
+      maxUp: 0,
+      posA: 0,
+      posB: 0,
+      replays0: 0,
+      hard0: 0,
+      corr0: 0,
+      reasons0: {} as Record<string, number>,
+      replays: 0,
+      hard: 0,
+      corr: [] as number[],
+      reasons: {} as Record<string, number>,
+      phases: new Set<string>(),
+      aimSeen: false,
+      targetSeenB: false,
+      serverDealt: 0,
+      ledgerSky: 0,
+      presses0: 0,
+      visuals0: 0,
+      pressesRef: 0,
+      visualsRef: 0,
+      roofClient: "",
+      roofServer: "",
+      skyAfterRefuse: 0,
+      refusedSeen: false,
+      notes0: 0,
+      notesRef: 0,
+      dealtSkyClient: 0,
+      statsDealt: 0,
+      me: -1,
+    };
+    const r = await runPredictedDrive({
+      url: rig.url,
+      wasmBinary: env.wasmBinary,
+      rttMs,
+      jitterMs: rttMs / 10,
+      seconds: 90,
+      mapId: "test-oval",
+      laps: 5,
+      beforeStart: async () => {
+        vB = await connectViewer(rig.url, env, "test-oval", rttMs, "ViewerB", true);
+      },
+      stopWhen: () => phase === "done",
+      inputOverride: (_car, _s, base) => {
+        if (pressOn <= 0) return base;
+        if (pressCalls++ === 0) pressAt = performance.now();
+        pressOn--;
+        return { ...base, useItem: true };
+      },
+      onFrame: (session, net, frame, dt) => {
+        const b = vB!;
+        b.pump(dt);
+        tapA.scan(net);
+        const me = net.myIndex;
+        F.me = me;
+        const car = session.racers[me]!;
+        const now = performance.now();
+        const srv = rig.server.game.currentRace?.session;
+        if (!srv || b.index < 0 || !b.session) return;
+        const bi = b.index;
+        const bSrv = srv.racers[bi]!;
+        const bView = b.session;
+        // what B's replica shows of the missile
+        for (const v of bView.skyVisuals()) {
+          F.phases.add(v.phase);
+          if (v.aimPoint) F.aimSeen = true;
+          if (v.target === bi) F.targetSeenB = true;
+        }
+        if (phase === "wait") {
+          if (car.speedKmh > 60 && frame > 240 && bSrv.speedKmh > 60 && Math.abs(bSrv.yawRate) < 0.04) {
+            srv.debug.giveItemTo(me, "skyhammer");
+            srv.debug.giveItemTo(bi, null);
+            phase = "settle";
+            phaseAt = now;
+          }
+          return;
+        }
+        if (phase === "settle") {
+          // A 40 m behind B on B's line, both at B's speed; the leader is B
+          if (now - phaseAt < 350) return;
+          srv.debug.giveItemTo(bi, null);
+          const l = Math.hypot(bSrv.forward.x, bSrv.forward.z) || 1;
+          const fx = bSrv.forward.x / l;
+          const fz = bSrv.forward.z / l;
+          srv.debug.teleportCar(me, bSrv.position.x - fx * 40, bSrv.position.z - fz * 40, Math.atan2(fx, fz), bSrv.speedKmh / 3.6, true);
+          phase = "after";
+          phaseAt = now;
+          return;
+        }
+        if (phase === "after" && now - phaseAt > 700) {
+          if (car.loadout.roof?.id !== "skyhammer") {
+            if (now - phaseAt > 4000) phase = "done";
+            return;
+          }
+          srv.debug.giveItemTo(bi, null);
+          F.posA = srv.racePosition(srv.racers[me]!);
+          F.posB = srv.racePosition(bSrv);
+          F.hpB0 = bSrv.hp.health;
+          F.y0 = bSrv.position.y;
+          const ps = bView.predictionStats();
+          F.replays0 = ps.replays;
+          F.hard0 = ps.hardReplays;
+          F.corr0 = ps.corrections.length;
+          F.reasons0 = { ...ps.reasons };
+          pressOn = 3;
+          pressCalls = 0;
+          phase = "watch";
+          phaseAt = now;
+          return;
+        }
+        if (phase === "watch") {
+          F.maxUp = Math.max(F.maxUp, bSrv.position.y - F.y0);
+          const fs = session.fireStats();
+          if (F.visualAt < 0 && pressCalls > 0) {
+            const hit = fs.visualLog.find((x) => x.kind === "skyhammer" && x.atMs >= pressAt - 5);
+            if (hit) F.visualAt = hit.atMs - pressAt;
+          }
+          if (F.matchAt < 0 && pressCalls > 0) {
+            const hit = fs.matchLog.find((x) => x.kind === "skyhammer" && x.atMs >= pressAt - 5);
+            if (hit) F.matchAt = hit.atMs - pressAt;
+          }
+          // done: the hit was seen by both clients, the throw is over and the stats board has come round
+          const hitA = tapA.dmg.some((e) => e.src === me && e.car === bi);
+          const hitB = b.tap.dmg.some((e) => e.src === me && e.car === bi);
+          if ((hitA && hitB && now - phaseAt > 5200) || now - phaseAt > 16000) {
+            F.fizzled = fs.fizzled;
+            F.hpB1 = bSrv.hp.health;
+            const ps = bView.predictionStats();
+            F.replays = ps.replays - F.replays0;
+            F.hard = ps.hardReplays - F.hard0;
+            F.corr = ps.corrections.slice(F.corr0).slice();
+            F.reasons = diffReasons(ps.reasons, F.reasons0);
+            F.dealtSkyClient = session.dealtByItem.skyhammer ?? 0;
+            F.ledgerSky = srv.damage.stats(me).byWeapon.skyhammer ?? 0;
+            F.serverDealt = Math.round(srv.damage.stats(me).dealt);
+            F.statsDealt = tapA.stats?.[me]?.[0] ?? -1;
+            phase = "refuseWait";
+            phaseAt = now;
+          }
+          return;
+        }
+        if (phase === "refuseWait") {
+          // the only other racer is wrecked: nobody to hit. A holds a fresh Skyhammer
+          if (now - phaseAt < 600) return;
+          if (!bSrv.wrecked && now - phaseAt < 1500) {
+            srv.debug.giveItemTo(me, "skyhammer");
+            void net.debug({ do: "health", car: bi, hp: 0 });
+            return;
+          }
+          if (car.loadout.roof?.id === "skyhammer" && session.racers[bi]!.wrecked) {
+            const fs = session.fireStats();
+            F.presses0 = fs.presses;
+            F.visuals0 = fs.visuals;
+            F.skyAfterRefuse = tapA.sky.length;
+            F.notes0 = session.refusalNoteCount;
+            pressOn = 3;
+            pressCalls = 0;
+            phase = "refuseWatch";
+            phaseAt = now;
+          } else if (now - phaseAt > 5000) phase = "done";
+          return;
+        }
+        if (phase === "refuseWatch") {
+          if (now - phaseAt > 900) {
+            const fs = session.fireStats();
+            F.pressesRef = fs.presses - F.presses0;
+            F.visualsRef = fs.visuals - F.visuals0;
+            F.roofClient = car.loadout.roof?.id ?? "none";
+            F.roofServer = srv.racers[me]!.loadout.roof?.id ?? "none";
+            F.refusedSeen = tapA.sky.length === F.skyAfterRefuse;
+            F.notesRef = session.refusalNoteCount - F.notes0;
+            phase = "done";
+          }
+        }
+      },
+      log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+    });
+    const B = vB as Viewer | null;
+    const sky = tapA.sky;
+    const ids = [...new Set(sky.map((x) => x.id))];
+    const first = sky.length ? sky.filter((x) => x.id === ids[0]) : [];
+    const bSky = B ? B.tap.sky.filter((x) => x.id === ids[0]) : [];
+    // the path: bounded steps, the nose follows the motion
+    let maxStepMs = 0;
+    let noseOk = 0;
+    let noseN = 0;
+    let climbY = true;
+    for (let i = 1; i < first.length; i++) {
+      const a = first[i - 1]!;
+      const d = first[i]!;
+      const dtS = (d.tick - a.tick) / TICK_RATE;
+      if (dtS <= 0) continue;
+      const dx = d.p[0] - a.p[0];
+      const dy = d.p[1] - a.p[1];
+      const dz = d.p[2] - a.p[2];
+      const len = Math.hypot(dx, dy, dz);
+      maxStepMs = Math.max(maxStepMs, len / dtS);
+      if (len > 3) {
+        const n = quatForward(d.q);
+        noseN++;
+        if ((n[0] * dx + n[1] * dy + n[2] * dz) / len > 0.3) noseOk++;
+      }
+    }
+    for (let i = 1; i < Math.min(first.length, 6); i++) if (first[i]!.p[1] < first[i - 1]!.p[1] - 0.01 || Math.hypot(first[i]!.p[0] - first[0]!.p[0], first[i]!.p[2] - first[0]!.p[2]) > 2) climbY = false;
+    const lockedShare = first.length ? first.filter((x) => x.t === (B?.index ?? -2)).length / first.length : 0;
+    const bi = B?.index ?? -2;
+    const mi = F.me;
+    const hitA = tapA.dmg.find((e) => e.src === mi && e.car === bi && e.k === DMG_KINDS.indexOf("missile"));
+    const hitB = B?.tap.dmg.find((e) => e.src === mi && e.car === bi && e.k === DMG_KINDS.indexOf("missile"));
+    const fcnt = (x: number): string => fmt(x);
+    console.log(
+      `    [skyhammerNet] rtt ${rttMs}: positions A ${F.posA} B ${F.posB}; first feedback ${fcnt(F.visualAt)} ms, matched ${fcnt(F.matchAt)} ms after the press, fizzled ${F.fizzled}; ` +
+        `${first.length} snapshots of the missile (B saw ${bSky.length}), max speed between snapshots ${fcnt(maxStepMs)} m/s, nose ok ${noseOk}/${noseN}, locked on B in ${fmt(lockedShare * 100)} %; ` +
+        `replica phases ${[...F.phases].join("/")}, aim ${F.aimSeen}; dmg A ${JSON.stringify(hitA)} B ${JSON.stringify(hitB)}; B hp ${fcnt(F.hpB0)} -> ${fcnt(F.hpB1)}, thrown up ${fcnt(F.maxUp)} m; ` +
+        `ledger skyhammer ${fcnt(F.ledgerSky)} (dealt ${F.serverDealt}, board ${F.statsDealt}); B prediction: replays ${F.replays} (hard ${F.hard}), corrections ${F.corr.map((x) => fmt(x)).join(",")} reasons ${JSON.stringify(F.reasons)}; ` +
+        `refusal: notes ${F.notesRef}, presses ${F.pressesRef}, visuals ${F.visualsRef}, roof client ${F.roofClient} server ${F.roofServer}, no new projectile ${F.refusedSeen}`,
+    );
+    const bound = rttMs + rttMs / 10 + 150 + 25 + 1000 / 30;
+    c.check("A (behind) and B (the leader) in positions 2 and 1", F.posA === 2 && F.posB === 1, `${F.posA} / ${F.posB}`);
+    c.range("A's press shows its climbing visual within a tick and a frame", F.visualAt, 0, 50, " ms");
+    c.range("the server's projectile takes the visual over within RTT + jitter + 150 ms + a snapshot", F.matchAt, 0, bound, " ms");
+    c.check("the predicted shot did not fizzle", F.fizzled === 0, String(F.fizzled));
+    c.check("the projectile is on the wire for A and for B (kind skyhammer)", first.length >= 10 && bSky.length >= 10, `${first.length} / ${bSky.length}`);
+    c.check("every entry names its owner (o = A) and carries the aim point (a)", first.length > 0 && first.every((x) => x.o === F.me && x.a !== undefined && x.a.every(Number.isFinite)), JSON.stringify(first[0]));
+    c.range("the lock (t = B) is in nearly every snapshot of the flight", lockedShare, 0.9, 1.0001);
+    c.check("B's own client sees the same lock (the incoming warning's source)", bSky.length > 0 && bSky.every((x) => x.t === undefined || x.t === bi || x.t === -1), `t ${bSky[0]?.t} bi ${bi}`);
+    c.check("the climb is vertical (the first snapshots rise straight up)", climbY, JSON.stringify(first.slice(0, 4).map((x) => x.p)));
+    c.range("path: the largest speed between two snapshots (m/s)", maxStepMs, 0, 260, " m/s");
+    c.range("path: the nose follows the motion in 90 % of the steps", noseN ? noseOk / noseN : 0, 0.9, 1.0001);
+    c.check("B's replica shows the flight in phases (climb, cruise, dive) with the aim point and the lock", ["climb", "cruise", "dive"].every((p) => F.phases.has(p)) && F.aimSeen && F.targetSeenB, `${[...F.phases].join("/")} aim ${F.aimSeen} target ${F.targetSeenB}`);
+    c.check("the dmg event reaches the attacker and the victim (kind missile, credited to A)", !!hitA && !!hitB && hitA.hp > 10 && hitB.hp > 10, `${JSON.stringify(hitA)} / ${JSON.stringify(hitB)}`);
+    c.check(
+      "both dmg events name the item (skyhammer)",
+      dmgItemFromCode(hitA?.i) === "skyhammer" && dmgItemFromCode(hitB?.i) === "skyhammer",
+      `${hitA?.i} / ${hitB?.i}`,
+    );
+    c.check("A's client sums its dealt hit points per weapon (skyhammer)", F.dealtSkyClient > 10 && Math.abs(F.dealtSkyClient - (hitA?.hp ?? -99)) < 1, fcnt(F.dealtSkyClient));
+    c.check("B lost health on the server by that much", F.hpB0 - F.hpB1 >= (hitA?.hp ?? 1e9) - 1, `${fcnt(F.hpB0)} -> ${fcnt(F.hpB1)}`);
+    c.check("the server ledger credits A with the Skyhammer", F.ledgerSky > 10 && Math.abs(F.ledgerSky - (hitA?.hp ?? -99)) < 1, `${fcnt(F.ledgerSky)}`);
+    c.check("the live stats board carries it (dealt)", F.serverDealt > 10 && F.statsDealt >= F.serverDealt - 1, `${F.statsDealt} / ${F.serverDealt}`);
+    c.range("B is thrown several metres up", F.maxUp, 3, 60, " m");
+    c.range("B's prediction: replays around the throw (a few reconciliations)", F.replays, 0, 8);
+    c.range("B's prediction: hard (snapping) replays", F.hard, 0, 2);
+    c.range("B's prediction: the largest correction", Math.max(0, ...F.corr), 0, 6, " m");
+    c.check("a refused press (nobody to hit) predicts nothing (no press, no visual)", F.pressesRef === 0 && F.visualsRef === 0, `presses ${F.pressesRef}, visuals ${F.visualsRef}`);
+    c.check("... keeps the charge on the client and on the server", F.roofClient === "skyhammer" && F.roofServer === "skyhammer", `${F.roofClient} / ${F.roofServer}`);
+    c.check("... and the server launched nothing", F.refusedSeen, String(F.refusedSeen));
+    c.check("the refusal is noted once on the predicting client (flash + cue, not repeated by replays)", F.notesRef === 1, String(F.notesRef));
+    c.check("no NaN in the drawn pose", !r.nan, String(r.nan));
+    B?.dispose();
+  });
+};
+
+/** `skyhammerBots`: a server-side bot seat that holds the Skyhammer fires it (the item, the press rules and the projectile run inside
+ *  the authoritative race): the projectile reaches a client with the bot as owner, and some racer is hit by it. */
+const skyhammerBots: ScenarioFn = async (env, c) => {
+  await withRig(env, { debug: true }, async (rig) => {
+    rig.server.game.idleRetire = null;
+    const a = await rig.connect("Alice", LAN_LINK);
+    await until(() => !!a.lobby, 3000, "lobby");
+    a.send({ type: "setBots", count: 3, difficulty: "hard" });
+    await until(() => aiBots(a).length === 3, 3000, "three bots");
+    await startRace(a, [a], "test-oval", 3);
+    a.startHeldDriving();
+    const rs = a.raceStart!;
+    const botIdx = rs.racers.filter((r) => r.bot).map((r) => r.index);
+    const race = rig.server.game.currentRace!;
+    const srv = race.session;
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 2, 20000, "racing");
+    // the bot in last place among the bots holds it (never the leader's item by the roll; a given one works anywhere)
+    const holder = botIdx[botIdx.length - 1]!;
+    srv.debug.giveItemTo(holder, "skyhammer");
+    if (env.verbose)
+      rig.tickHooks.push((tick) => {
+        for (const w of (srv as unknown as { weapons: { kind?: string; position?: { x: number; y: number; z: number }; done: boolean; age?: number }[] }).weapons)
+          if (w.kind === "skyhammer") console.log(`    [sky] tick ${tick} done ${w.done} age ${w.age?.toFixed(2)} pos ${w.position?.x.toFixed(1)} ${w.position?.y.toFixed(1)} ${w.position?.z.toFixed(1)}`);
+      });
+    let fired = false;
+    try {
+      await until(() => a.skyLog.some((x) => x.o === holder), 30000, "a bot fires the Skyhammer");
+      fired = true;
+    } catch {
+      /* not fired: the checks below fail */
+    }
+    await sleep(fired ? 6000 : 0);
+    const mine = a.skyLog.filter((x) => x.o === holder);
+    const dmg = a.dmgSnaps.flat();
+    c.check("a bot seat fires the Skyhammer (the projectile reaches a client, owner = the bot)", fired && mine.length >= 5, `${mine.length} snapshots`);
+    c.check("... with a lock on a racer and an aim point", mine.length > 0 && mine[0]!.t !== undefined && mine[0]!.t !== holder && mine[0]!.a !== undefined, JSON.stringify(mine[0]));
+    c.check("... and the bot's charge is spent on the server", srv.racers[holder]!.loadout.roof?.id !== "skyhammer", srv.racers[holder]!.loadout.roof?.id ?? "none");
+    c.check("the human receives no dmg event it is not part of", dmg.every((e) => e.src === a.myIndex || e.car === a.myIndex), `${dmg.length} events`);
+    rig.server.game.abortRace();
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  skyhammerNet,
+  skyhammerBots,
   tetherNet,
   smokeNet,
   grappleNet,

@@ -38,6 +38,7 @@ import type { RecoveryKind } from "./aiRecoveryScenarios";
 import type { Check, ScenarioResult } from "./scenarios";
 import { workMs } from "./hostLoad";
 import { runPass, spotsFor } from "./aiRacecraftScenarios";
+import { runSkyCover, runSkyDefend, runSkyPack, runSkySolo } from "./aiSkyScenarios";
 
 const DT = TUNING.sim.fixedDt;
 
@@ -524,7 +525,14 @@ const PILE_FROM_S = 5;
 const PILE_MAX_CONTROL = 2;
 
 /** The racecraft scenario: the six menu maps, at least this many where an expert gets past, and the most health a pass may cost. */
-const MENU_PASS_MAPS = ["pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm"];
+const MENU_PASS_MAPS = [
+  "pinewood-ridge",
+  "sunset-canyon",
+  "canal-quarter",
+  "skyline-loop",
+  "frostline-pass",
+  "stockholm",
+];
 const PASS_MIN_MAPS = 4;
 const PASS_MAX_HEALTH_LOST = 5;
 /** A missile blast (a direct hit, or the splash that shoves cars nearby) can leave cars stopped in a bend: cars slower
@@ -637,12 +645,17 @@ export async function runPack(
     const spawned: HomingMissile[] = [];
     const atWreckAtLaunch = new Set<HomingMissile>();
     const swarms: HornetSwarm[] = [];
+    const lostMidSalvo = new Set<HomingMissile>();
     const spawnWeapon = session.spawnWeapon.bind(session);
     session.spawnWeapon = (w) => {
       if (w instanceof HomingMissile) {
         spawned.push(w);
         // judged at the launch: a target wrecked by someone else between the launch and the next sample is not a bad shot
         if (w.launchedWithLock && w.targetCar?.wrecked) atWreckAtLaunch.add(w);
+        // a Hornet rocket of a salvo that left with a lock and lost every locked car mid-ripple flies straight by design:
+        // the bot's decision was the salvo, and that had a target
+        if (!w.launchedWithLock && swarms.some((sw) => !sw.done && sw.ownerCar === w.ownerCar && sw.leftWithLock))
+          lostMidSalvo.add(w);
       } else if (w instanceof HornetSwarm) swarms.push(w);
       spawnWeapon(w);
     };
@@ -662,7 +675,7 @@ export async function runPack(
         seenMissiles.add(m);
         fired++;
         // launched without a lock (a flare may already have cleared a real lock before this sample)
-        if (!m.launchedWithLock) firedNoTarget++;
+        if (!m.launchedWithLock) firedNoTarget += lostMidSalvo.has(m) ? 0 : 1;
         else if (atWreckAtLaunch.has(m)) firedAtWrecked++;
       }
       const others = [...s.racers, ...s.dummies];
@@ -1093,6 +1106,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: bots steer round a known slick (hard and expert)",
   "ai: a bot gets past barriers and finishes the lap",
   "ai: flares against an incoming Seeker",
+  "ai: skyhammer (pack fire, hold for cover, defend, no target)",
   "ai: lone bot takes boxes and pads (test-oval)",
   "ai: a hurt bot detours to a repair kit",
   "ai: bots that want an item take the air box ramp",
@@ -1411,11 +1425,29 @@ export async function runAiScenarios(
             `  ${tag.padEnd(34)} zones ${used} slides ${on.slides} (${on.driftTicks} ticks, longest ${on.longestSlide}) peak ${f(on.peakSlipDeg, 1)} of ${on.slipCapDeg} deg  lap ${f(on.best)} vs drift off ${f(off.best)} (${f((on.best / off.best - 1) * 100, 2)}%)  health lost ${f(on.healthLost, 1)}  off-road ticks ${on.offRoadTicks} vs ${off.offRoadTicks}`,
           );
           rec.ok(`${tag}: laps finished`, on.best > 0 && off.best > 0, f(on.best));
-          rec.range(`${tag}: slides begun over ${LAPS} laps (zones used ${used})`, on.slides, used * 2, used * LAPS * 4, 0);
+          rec.range(
+            `${tag}: slides begun over ${LAPS} laps (zones used ${used})`,
+            on.slides,
+            used * 2,
+            used * LAPS * 4,
+            0,
+          );
           rec.range(`${tag}: ticks in the longest slide`, on.longestSlide, 15, 420, 0);
           rec.range(`${tag}: peak slip angle within the class cap (deg)`, on.peakSlipDeg, 5, on.slipCapDeg + 3, 1);
-          rec.range(`${tag}: no spin (peak slip below the spin guard, deg)`, on.peakSlipDeg, 0, TUNING.ai.drift.spinGuardDeg, 1);
-          rec.range(`${tag}: ticks with a wheel off the road beyond the grip lap's`, on.offRoadTicks - off.offRoadTicks, -1e9, 3, 0);
+          rec.range(
+            `${tag}: no spin (peak slip below the spin guard, deg)`,
+            on.peakSlipDeg,
+            0,
+            TUNING.ai.drift.spinGuardDeg,
+            1,
+          );
+          rec.range(
+            `${tag}: ticks with a wheel off the road beyond the grip lap's`,
+            on.offRoadTicks - off.offRoadTicks,
+            -1e9,
+            3,
+            0,
+          );
           rec.range(`${tag}: health lost`, on.healthLost, 0, 0, 1);
           rec.ok(`${tag}: never wrecked`, !on.wrecked);
           rec.range(`${tag}: ticks in a recovery state`, on.recoveries, 0, 0, 0);
@@ -1646,7 +1678,13 @@ export async function runAiScenarios(
         );
         const tag = `${map} ${diff}`;
         rec.range(`${tag}: GO to full throttle (s, worst of ${n} bots)`, fullWorst, 0, LAUNCH_FULL_S, 3);
-        rec.range(`${tag}: clear slots, GO to ${LAUNCH_KMH} km/h minus the scripted car's (s, worst)`, clearDevWorst, -0.05, LAUNCH_CLEAR_DEV_S, 3);
+        rec.range(
+          `${tag}: clear slots, GO to ${LAUNCH_KMH} km/h minus the scripted car's (s, worst)`,
+          clearDevWorst,
+          -0.05,
+          LAUNCH_CLEAR_DEV_S,
+          3,
+        );
         const refMean = (ref.striker + ref.bulwark + ref.wasp + ref.lance) / 4;
         const refMax = Math.max(ref.striker, ref.bulwark, ref.wasp, ref.lance);
         rec.range(
@@ -1790,6 +1828,83 @@ export async function runAiScenarios(
       rec.ok(`${diff}: a hurt bot takes the kit`, r.taken);
       rec.range(`${diff}: HP after the kit`, r.hpAfter, 90, 1e9, 0);
     }
+    await guard("ai: skyhammer (pack fire, hold for cover, defend, no target)", async (rec) => {
+      for (const diff of ["medium", "hard"] as const) {
+        const r = await runSkyPack(ctx, "test-oval", diff);
+        const l = r.launches[0];
+        table.push(
+          `  skyhammer pack ${diff.padEnd(6)} the last car (position ${r.holderPos}) holds one: launches ${r.launches.length}` +
+            (l ? `  at ${f(l.atS, 1)} s at position ${l.targetPos}  hit ${l.hitsAfter > l.hitsBefore}` : ""),
+        );
+        rec.range(`${diff} pack: the bot at the back fired it (launches)`, r.launches.length, 1, 1, 0);
+        rec.ok(`${diff} pack: the holder fired`, l?.owner === r.holder, String(l?.owner), String(r.holder));
+        rec.ok(`${diff} pack: at the leader`, l?.targetPos === 1, String(l?.targetPos), "1");
+        rec.ok(`${diff} pack: the leader was hit`, l !== undefined && l.hitsAfter > l.hitsBefore);
+      }
+      const cover: Partial<Record<BotDifficulty, Awaited<ReturnType<typeof runSkyCover>>>> = {};
+      for (const diff of ["easy", "hard", "expert"] as const) {
+        const r = (cover[diff] = await runSkyCover(ctx, diff));
+        table.push(
+          `  skyhammer cover ${diff.padEnd(6)} fired at ${f(r.fireS, 1)} s  leader ${f(r.leaderRelFromM, 0)} m past the tunnel start (${f(r.tunnelM, 0)} m long)  bot ${f(r.botRelFromM, 0)} m  held ${f(r.heldS, 1)} s  hit ${r.hit}`,
+        );
+        rec.ok(`${diff} cover: fired`, r.fireS >= 0);
+      }
+      rec.range("easy cover: fires at once (s), the leader about to enter the tunnel", cover.easy!.fireS, 0, 2, 1);
+      for (const diff of ["hard", "expert"] as const) {
+        const r = cover[diff]!;
+        rec.range(`${diff} cover: held for the leader's cover (s)`, r.heldS, 0.5, 1e9, 1);
+        rec.range(
+          `${diff} cover: fired once the leader was out the far end (m past the tunnel start / its length)`,
+          r.leaderRelFromM / r.tunnelM,
+          1,
+          4,
+          2,
+        );
+        rec.ok(`${diff} cover: the shot hit`, r.hit);
+        rec.ok(
+          `${diff} cover: later than easy`,
+          r.fireS > cover.easy!.fireS + 5,
+          f(r.fireS, 1),
+          `> ${f(cover.easy!.fireS + 5, 1)}`,
+        );
+      }
+      const react: Partial<Record<BotDifficulty, number>> = {};
+      for (const diff of ["easy", "medium", "hard", "expert"] as const) {
+        for (const item of ["flares", "smoke", "none"] as const) {
+          const r = await runSkyDefend(ctx, diff, item);
+          table.push(
+            `  skyhammer defend ${diff.padEnd(6)} ${item.padEnd(6)} launched ${r.launched}  flares ${r.flares} smoke ${r.smoke} first at ${f(r.reactionS, 2)} s  hit ${r.hit}`,
+          );
+          rec.ok(`${diff} ${item}: launched at the leader`, r.launched);
+          if (item === "flares") {
+            rec.range(`${diff} flares: pressed`, r.flares, 1, 2, 0);
+            rec.ok(`${diff} flares: the Skyhammer missed`, !r.hit);
+            react[diff] = r.reactionS;
+          } else if (item === "smoke") {
+            rec.range(`${diff} smoke: pressed`, r.smoke, 1, 2, 0);
+            rec.ok(`${diff} smoke: the Skyhammer missed`, !r.hit);
+          } else {
+            rec.ok(`${diff} no item: it hits (control)`, r.hit);
+            rec.range(`${diff} no item: nothing pressed`, r.flares + r.smoke, 0, 0, 0);
+          }
+        }
+      }
+      rec.ok(
+        "easy answers later than expert",
+        react.easy! > react.expert!,
+        f(react.easy!, 2),
+        `> ${f(react.expert!, 2)}`,
+      );
+      for (const diff of ["easy", "hard"] as const) {
+        const r = await runSkySolo(ctx, diff);
+        table.push(
+          `  skyhammer solo ${diff.padEnd(6)} ${f(r.seconds, 0)} s: launches ${r.launches} presses ${r.presses} kept ${r.kept}`,
+        );
+        rec.range(`${diff} solo: nothing launched`, r.launches, 0, 0, 0);
+        rec.range(`${diff} solo: the button was never pressed`, r.presses, 0, 0, 0);
+        rec.ok(`${diff} solo: the charge is kept`, r.kept);
+      }
+    });
     const mild = await runRepairBot(ctx, "test-oval", "hard", 0.7, 0);
     table.push(`  repair kit hard    mild: taken ${mild.taken}, passed ${f(mild.passM, 1)} m from it`);
     rec.ok(
@@ -1943,52 +2058,58 @@ export async function runAiScenarios(
     rec.range("a pack stuck behind a wall: the longest jam (s)", p.jamLongestS, JAM_CONFIG.maxS, 1e9, 1);
     rec.range("a pack stuck behind a wall: jams counted", p.jams, 1, 1e9, 0);
   });
-  await guard("ai: racecraft (an expert gets past a slower car sooner than a medium; late-braking pass)", async (rec) => {
-    // a bot 25 m behind an autopilot at 160 km/h (grip-limited in corners), the pair put on the line before a corner, on every
-    // menu map: the pass distance of an expert, a hard and a medium bot (v25 WP3: measured expert 5 of 6 maps)
-    let expertPasses = 0;
-    let mapsOk = 0;
-    for (const m of MENU_PASS_MAPS) {
-      const pick = await spotsFor(ctx, m, 2);
-      let ex = 0;
-      let md = 0;
-      let bestEx = Infinity;
-      let bestMd = Infinity;
-      for (let k = 0; k < pick.spots.length; k++) {
-        const e = await runPass(ctx, m, k, pick.runM, "expert", 160, 25);
-        const d = await runPass(ctx, m, k, pick.runM, "medium", 160, 25);
-        if (e?.passed) {
-          ex++;
-          bestEx = Math.min(bestEx, e.distanceM);
+  await guard(
+    "ai: racecraft (an expert gets past a slower car sooner than a medium; late-braking pass)",
+    async (rec) => {
+      // a bot 25 m behind an autopilot at 160 km/h (grip-limited in corners), the pair put on the line before a corner, on every
+      // menu map: the pass distance of an expert, a hard and a medium bot (v25 WP3: measured expert 5 of 6 maps)
+      let expertPasses = 0;
+      let mapsOk = 0;
+      for (const m of MENU_PASS_MAPS) {
+        const pick = await spotsFor(ctx, m, 2);
+        let ex = 0;
+        let md = 0;
+        let bestEx = Infinity;
+        let bestMd = Infinity;
+        for (let k = 0; k < pick.spots.length; k++) {
+          const e = await runPass(ctx, m, k, pick.runM, "expert", 160, 25);
+          const d = await runPass(ctx, m, k, pick.runM, "medium", 160, 25);
+          if (e?.passed) {
+            ex++;
+            bestEx = Math.min(bestEx, e.distanceM);
+          }
+          if (d?.passed) {
+            md++;
+            bestMd = Math.min(bestMd, d.distanceM);
+          }
+          rec.range(`${m} spot ${k}: expert health lost in the pass`, e?.healthLost ?? 0, 0, PASS_MAX_HEALTH_LOST, 1);
         }
-        if (d?.passed) {
-          md++;
-          bestMd = Math.min(bestMd, d.distanceM);
-        }
-        rec.range(`${m} spot ${k}: expert health lost in the pass`, e?.healthLost ?? 0, 0, PASS_MAX_HEALTH_LOST, 1);
+        table.push(
+          `  racecraft ${m}: expert passed ${ex}/${pick.spots.length} (best ${f(bestEx, 0)} m), medium ${md} (best ${f(bestMd, 0)} m)`,
+        );
+        if (ex > 0) mapsOk++;
+        rec.ok(`${m}: the expert is no slower than the medium`, ex >= md, `${ex} vs ${md}`, "expert >= medium");
+        if (ex > 0 && md > 0)
+          rec.ok(`${m}: the expert passes sooner`, bestEx <= bestMd, `${f(bestEx, 0)} vs ${f(bestMd, 0)} m`, "<=");
+        expertPasses += ex;
       }
-      table.push(`  racecraft ${m}: expert passed ${ex}/${pick.spots.length} (best ${f(bestEx, 0)} m), medium ${md} (best ${f(bestMd, 0)} m)`);
-      if (ex > 0) mapsOk++;
-      rec.ok(`${m}: the expert is no slower than the medium`, ex >= md, `${ex} vs ${md}`, "expert >= medium");
-      if (ex > 0 && md > 0) rec.ok(`${m}: the expert passes sooner`, bestEx <= bestMd, `${f(bestEx, 0)} vs ${f(bestMd, 0)} m`, "<=");
-      expertPasses += ex;
-    }
-    rec.range("maps where an expert gets past the slower car", mapsOk, PASS_MIN_MAPS, MENU_PASS_MAPS.length, 0);
-    rec.range("expert passes in all", expertPasses, PASS_MIN_MAPS, 99, 0);
-    // the late-braking pass: on a short run into a corner, on the inside, the pass is made with no contact damage
-    let late = 0;
-    for (const m of ["pinewood-ridge", "sunset-canyon"]) {
-      const spots = await spotsFor(ctx, m, 3);
-      for (let k = 0; k < spots.spots.length; k++) {
-        const r = await runPass(ctx, m, k, spots.runM, "expert", 160, 25);
-        if (r) {
-          late += r.lateBrakes;
-          rec.range(`${m} spot ${k}: health lost`, r.healthLost, 0, PASS_MAX_HEALTH_LOST, 1);
+      rec.range("maps where an expert gets past the slower car", mapsOk, PASS_MIN_MAPS, MENU_PASS_MAPS.length, 0);
+      rec.range("expert passes in all", expertPasses, PASS_MIN_MAPS, 99, 0);
+      // the late-braking pass: on a short run into a corner, on the inside, the pass is made with no contact damage
+      let late = 0;
+      for (const m of ["pinewood-ridge", "sunset-canyon"]) {
+        const spots = await spotsFor(ctx, m, 3);
+        for (let k = 0; k < spots.spots.length; k++) {
+          const r = await runPass(ctx, m, k, spots.runM, "expert", 160, 25);
+          if (r) {
+            late += r.lateBrakes;
+            rec.range(`${m} spot ${k}: health lost`, r.healthLost, 0, PASS_MAX_HEALTH_LOST, 1);
+          }
         }
       }
-    }
-    rec.range("late-braking decisions of an expert (inside passes)", late, 1, 1e9, 0);
-  });
+      rec.range("late-braking decisions of an expert (inside passes)", late, 1, 1e9, 0);
+    },
+  );
   await guard("ai: pack determinism", async (rec) => {
     const a = await packHash(ctx, "test-oval", 30);
     const b = await packHash(ctx, "test-oval", 30);

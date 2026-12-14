@@ -56,7 +56,14 @@ import {
   roundRobin,
 } from "../weapons/locks";
 import { isRam, ramSplit } from "../weapons/ram";
-import { DEFENSIVE_ITEMS, OFFENSIVE_ITEMS, UTILITY_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
+import {
+  DEFENSIVE_ITEMS,
+  LEADER_NEVER_ROLLS,
+  OFFENSIVE_ITEMS,
+  UTILITY_ITEMS,
+  rollShares,
+  rollWeight,
+} from "../weapons/rollWeights";
 import {
   GroundHazards,
   OilyTyres,
@@ -512,8 +519,19 @@ function rollChecks(r: UnitRecorder): void {
   r.eq(
     "roll: every mount filled, none capped: the whole roster can roll (top-ups, replacements)",
     [...seen].sort(),
-    [...ITEM_IDS].sort(),
+    [...ITEM_IDS].filter((id) => id !== "skyhammer").sort(), // v26: this car leads a one-car race: the Skyhammer is never rolled in 1st
   );
+  // ... and the Skyhammer rolls for a car that is not the leader of a 2-car race
+  const seenBehind = new Set<string>();
+  const rival = fakeCar(emptyLoadout());
+  for (let i = 0; i < 60; i++)
+    seenBehind.add(
+      rollItem(
+        ctxAt([rival, roofFull], 2, () => (i + 0.5) / 60),
+        roofFull,
+      ) ?? "null",
+    );
+  r.ok("roll: the Skyhammer can roll in 2nd place", seenBehind.has("skyhammer"), [...seenBehind].sort().join(","));
   r.eq(
     "item defs carry the meta",
     ITEM_IDS.map((id) => [ITEMS[id].slot, ITEMS[id].button, ITEMS[id].charges, ITEMS[id].maxCharges]),
@@ -534,6 +552,7 @@ function rollChecks(r: UnitRecorder): void {
       ["rear", "secondary", 30, 45], // smoke (v23): fuel in 0.1 s, 2 bursts or 3 s of trail
       ["roof", "primary", 2, 2], // chain shot (v23)
       ["front", "front", 2, 2], // grapple (v23): the Front fire button, 2 throws
+      ["roof", "primary", 1, 1], // skyhammer (v26)
     ],
   );
   r.eq(
@@ -563,7 +582,7 @@ function rollChecks(r: UnitRecorder): void {
   r.eq("weights: positions outside 1..N clamp", [w("hornet", 0), w("hornet", 99)], [w("hornet", 1), w("hornet", N)]);
   const sum = (pos: number): number => ITEM_IDS.reduce((a, id) => a + w(id, pos), 0);
   const expectSum = (pos: number): number =>
-    ITEM_IDS.reduce(
+    ITEM_IDS.filter((id) => pos > 1 || !LEADER_NEVER_ROLLS.includes(id)).reduce(
       (a, id) =>
         a +
         TUNING.weapons.roll[id][0] +
@@ -591,10 +610,10 @@ function rollChecks(r: UnitRecorder): void {
     "0.52 .. 0.58",
   );
   r.ok(
-    "weights: the last car's rolls are about 60% offensive",
-    last.offensive >= 0.57 && last.offensive <= 0.63,
+    "weights: the last car's rolls are 57% to 65% offensive (v26: the Skyhammer rolls like an average item from 2nd place on)",
+    last.offensive >= 0.57 && last.offensive <= 0.65,
     last.offensive.toFixed(3),
-    "0.57 .. 0.63",
+    "0.57 .. 0.65",
   );
   r.ok("weights: mid-pack is a mix (40% .. 55% defensive)", mid >= 0.4 && mid <= 0.55, mid.toFixed(3), "0.40 .. 0.55");
   r.ok(
@@ -622,6 +641,24 @@ function rollChecks(r: UnitRecorder): void {
   };
   const exact = (pos: number, id: (typeof ITEM_IDS)[number]): number =>
     rollWeight(id, pos, N + 1) / ITEM_IDS.reduce((a, o) => a + rollWeight(o, pos, N + 1), 0);
+  // v26: the Skyhammer supply cooldown (GameContext.skyhammerLockS): no box gives one while it runs, the other shares fill in
+  const sweepSky = (lockS: number): number => {
+    const cars = roster(N);
+    const me = fakeCar(emptyLoadout());
+    let n = 0;
+    for (let i = 0; i < 1000; i++) {
+      const c = { ...ctxAt([...cars, me], N + 1, () => (i + 0.5) / 1000), skyhammerLockS: lockS } as GameContext;
+      if (rollItem(c, me) === "skyhammer") n++;
+    }
+    return n;
+  };
+  r.ok(
+    "roll: the last car rolls a Skyhammer about as often as an average item",
+    sweepSky(0) >= 45 && sweepSky(0) <= 75,
+    String(sweepSky(0)),
+    "45 .. 75 of 1000",
+  );
+  r.eq("roll: nobody rolls a Skyhammer during the supply cooldown", sweepSky(0.1), 0);
   r.ok(
     "roll: the leader's Tail-gunner share matches its weight",
     Math.abs(share(1, "tailgunner") - exact(1, "tailgunner")) < 0.01,
@@ -968,7 +1005,7 @@ function frontRoutingChecks(r: UnitRecorder, input: (o: Partial<InputState>) => 
 }
 
 function protocolV5Checks(r: UnitRecorder): void {
-  r.eq("protocol version", PROTOCOL_VERSION, 10);
+  r.eq("protocol version", PROTOCOL_VERSION, 11);
   const l = emptyLoadout();
   r.eq("encode: empty", encodeLoadout(l), [null, 0, null, 0, null, 0]);
   addItem(l, "missile");

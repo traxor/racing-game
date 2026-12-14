@@ -32,6 +32,8 @@ export interface RaceSetup {
   bots?: { count: number; difficulty: BotDifficulty };
   /** Tutorial only: "newItems" plays the short run of the v23 items (the "New items" card); default the whole tutorial. */
   tutorialRun?: TutorialRun;
+  /** "newItems" run: the tutorial version the player has seen; only steps added since are played (script.ts `newItemSteps`). */
+  tutorialSince?: number;
   /** Multiplayer: this client only watches the race (a late joiner's "Spectate race"; no own racer). */
   spectator?: boolean;
 }

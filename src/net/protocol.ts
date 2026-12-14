@@ -13,7 +13,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 10; // 10: front fire button (input bit), tethers, chain wrap, smoke (v23); 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
+export const PROTOCOL_VERSION = 11; // 11: Skyhammer item id and projectile kind (v26; NetProjectile `a`, the aim point); 10: front fire button (input bit), tethers, chain wrap, smoke (v23); 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -359,7 +359,7 @@ export interface NetRacerLive {
   retired: boolean;
 }
 
-/** A projectile in flight (every snapshot): `k` = its kind ("missile", "tailgunner", "hornet", "dart"). */
+/** A projectile in flight (every snapshot): `k` = its kind ("missile", "tailgunner", "hornet", "dart", "chainshot", "grapple", "skyhammer"). */
 export interface NetProjectile {
   id: number;
   k: string;
@@ -368,6 +368,9 @@ export interface NetProjectile {
   /** The racer index that fired it (additive, protocol v9: absent from a server that predates predicted firing). A client matches
    *  its own predicted shots to the server's projectile by owner and kind (v20 WP4). */
   o?: number;
+  /** The aim point of a Skyhammer (kind "skyhammer" only; additive, protocol v11): where it falls now (the target's position while
+   *  locked, the last one after the lock is lost), rounded like `p`. The HUD draws the ground reticle there; `t` stays the lock. */
+  a?: [number, number, number];
   p: [number, number, number];
   q: [number, number, number, number];
 }
@@ -563,6 +566,11 @@ export function dmgKindFromCode(k: unknown): NetDmgKind | null {
   return typeof k === "number" && Number.isInteger(k) ? (DMG_KINDS[k] ?? null) : null;
 }
 
+/** The item of a `dmg.i` wire code, or null when it is absent or not an index of ITEM_IDS (an old or forged event: no item). */
+export function dmgItemFromCode(i: unknown): ItemId | null {
+  return typeof i === "number" && Number.isInteger(i) ? (ITEM_IDS[i] ?? null) : null;
+}
+
 /** Gameplay events since the previous snapshot (snapshots arrive in order over the reliable channel). */
 export type NetEvent =
   | {
@@ -596,10 +604,12 @@ export type NetEvent =
   | { type: "bulletHit"; tick: number; h: [number, number, number, 0 | 1][] }
   /**
    * Protocol v8: car `car` lost `hp` hit points (shields took `ab` more), credited to racer `src` (-1 = the world: crash,
-   * water); `k` = DMG_KINDS code; `w: 1` = this hit wrecked it. Sent only to the two racers involved (server/dmgEvents.ts),
+   * water); `k` = DMG_KINDS code; `w: 1` = this hit wrecked it;
+   * `i` = the weapon's index in ITEM_IDS (additive, v26: absent = no item, e.g. a crash; read with `dmgItemFromCode`, which
+   * ignores an out-of-range value). Sent only to the two racers involved (server/dmgEvents.ts),
    * hp / ab rounded to 0.1, merged per (src, car, k) within a snapshot for bullets, crashes and water.
    */
-  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1 }
+  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1; i?: number }
   /** v23: tether `id` attached (the hook cue at `at`; `k` = NET_TETHER_KINDS code, `o` owner racer, `a` / `b` the cars at the ends, -1 = a world end). */
   | { type: "tetherHit"; tick: number; id: number; k: number; o: number; a: number; b: number; at: [number, number, number] }
   /** v23: tether `id` broke (the snap cue at `at`, the middle of the cable; `c` = NET_TETHER_CAUSES code). */

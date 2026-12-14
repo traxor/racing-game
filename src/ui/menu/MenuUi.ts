@@ -31,7 +31,7 @@ import {
   trackLength,
 } from "./menuLogic";
 import type { Dir, PadAction } from "./menuLogic";
-import { chapterMarks, newItemsDue } from "./menuLogic";
+import { chapterMarks, newItemNames, newItemsDue } from "./menuLogic";
 import { CHAPTER_TITLES, TUTORIAL_VERSION, tutorialStepsFor } from "../../tutorial/script";
 import type { TutorialRun } from "../../tutorial/script";
 import { TUTORIAL_MAP_ID } from "../../maps";
@@ -534,12 +534,17 @@ export class MenuUi {
         "div",
         { class: "tut-card-text" },
         h("strong", {}, "New items:"),
-        " Grapple, Chain shot, Smoke \u2014 try them",
+        ` ${newItemNames(st.tutorialSeenVersion)} \u2014 try them`,
       ),
       h(
         "div",
         { class: "tut-card-actions" },
-        this.button("Try them", () => this.startTutorial("newItems"), "btn--primary", "new-items-try"),
+        this.button(
+          "Try them",
+          () => this.startTutorial("newItems", st.tutorialSeenVersion),
+          "btn--primary",
+          "new-items-try",
+        ),
         this.button(
           "Not now",
           () => {
@@ -569,8 +574,8 @@ export class MenuUi {
     this.app.restart().catch((e) => console.error("[menu] restart failed", e));
   }
 
-  private startTutorial(run?: TutorialRun): void {
-    this.app.startTutorial(run).catch((e) => console.error("[menu] tutorial failed to start", e));
+  private startTutorial(run?: TutorialRun, since?: number): void {
+    this.app.startTutorial(run, since).catch((e) => console.error("[menu] tutorial failed to start", e));
   }
 
   private multiplayerScreen(): HTMLElement {
@@ -1457,7 +1462,8 @@ export class MenuUi {
   private tutorialDoneScreen(completed: readonly string[]): HTMLElement {
     // the short "New items" run plays only its own steps: the others are not listed as partly skipped
     const run = this.app.state.kind === "tutorialDone" ? this.app.state.setup.tutorialRun : undefined;
-    const marks = chapterMarks(tutorialStepsFor(run), completed);
+    const since = this.app.state.kind === "tutorialDone" ? this.app.state.setup.tutorialSince : undefined;
+    const marks = chapterMarks(tutorialStepsFor(run, since), completed);
     const rows = [...marks.entries()].map(([chapter, mark]) =>
       h(
         "li",

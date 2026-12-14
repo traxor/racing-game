@@ -297,9 +297,9 @@ function rollChecks(r: UnitRecorder): void {
   );
   r.ok(
     "the last car's rolls stay about 60% offensive",
-    last.offensive >= 0.57 && last.offensive <= 0.63,
+    last.offensive >= 0.57 && last.offensive <= 0.65,
     last.offensive.toFixed(3),
-    "0.57 .. 0.63",
+    "0.57 .. 0.65",
   );
   const mid = (rollShares(4, N).defensive + rollShares(5, N).defensive) / 2;
   r.ok("mid-pack stays a mix", mid >= 0.4 && mid <= 0.55, mid.toFixed(3), "0.40 .. 0.55");

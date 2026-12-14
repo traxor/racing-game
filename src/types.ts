@@ -104,6 +104,7 @@ export const ITEM_IDS = [
   "smoke",
   "chainshot",
   "grapple",
+  "skyhammer",
 ] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 
@@ -139,6 +140,8 @@ export interface GameContext {
   flareAt(car: Car): void;
   /** 1-based race position of a car (slice: by track progress). */
   racePosition(car: Car): number;
+  /** v26: the car is a racer still in the race: not finished, not retired / left (parked dummies: false). Wrecked cars count (they respawn). */
+  racerActive(car: Car): boolean;
   /**
    * A blast of `kind` went off at `at` (sim event, from weapons/blast.ts detonate): over ice and within TUNING.ice.holes.surfaceReach
    * of the surface it breaks the ice (race/IceHoles.ts). `owner` = car index of the shooter (-1 = nobody). A no-op on maps
@@ -159,6 +162,11 @@ export interface GameContext {
   /** Predicting client only: a predicted press of `item` on `car` used a charge (the press whose result is the server's). The session
    *  plays its feedback once per predicted tick (v20 WP4); a no-op for every car but the own one. */
   notePredictedPress?(car: Car, item: ItemId, aim: "front" | "back"): void;
+  /** Seconds left of the Skyhammer supply cooldown: after any launch no box rolls one for TUNING.weapons.skyhammer.rollCooldownS
+   *  (the whole field shares it; items already mounted are not affected). Absent = 0. */
+  readonly skyhammerLockS?: number;
+  /** A Skyhammer was launched (sim event, weapons/Skyhammer.ts): starts the supply cooldown. Optional: unit-check contexts omit it. */
+  skyhammerLaunched?(): void;
   /** Tutorial only: the item a box gives `car` instead of rolling (null / absent = a normal roll; item rows still give one item per pass). */
   itemRollOverride?: ((car: Car) => ItemId | null) | null;
   /** The tether pool (v23, race/Tethers.ts): `attachCars` / `attachAnchor` / `release` / `releaseCar` / `forCar`, and

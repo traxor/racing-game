@@ -5,13 +5,14 @@ import { KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../input/binding
 import type { InputDevice, PadStyle } from "../input/InputDevice";
 import { parseSettings } from "../app/Settings";
 import { DEFAULT_SETTINGS } from "../app/AppState";
-import { newItemsDue } from "../ui/menu/menuLogic";
+import { NEW_ITEM_NAMES, newItemNames, newItemsDue, newItemsSince } from "../ui/menu/menuLogic";
 import { actionPrompt } from "../ui/hud/itemPrompt";
 import { ACTION_BIT, heldMask } from "../tutorial/gates";
 import {
   TOW_SECONDS,
   newObjState,
   noteChainPair,
+  noteRookieHit,
   noteTetherBroken,
   objectiveProgress,
   tickObjective,
@@ -22,6 +23,7 @@ import {
   TUTORIAL_STEPS,
   TUTORIAL_TUNING,
   TUTORIAL_VERSION,
+  newItemSteps,
   tutorialStepsFor,
 } from "../tutorial/script";
 import type { ObjectiveRule, ObjectiveSpec, TutorialStep } from "../tutorial/script";
@@ -183,10 +185,12 @@ function script(r: UnitRecorder): void {
     "v23 script: a hold without a Rookie fire is reported",
     checkScript(bad).some((p) => p.includes("rookieHoldFront")),
   );
-  const run = tutorialStepsFor("newItems").map((s) => s.id);
+  const run = tutorialStepsFor("newItems", 1).map((s) => s.id);
   r.eq("v23 script: the New items run", run, [
     "chainShot",
     "chainPair",
+    "skyhammer",
+    "skyDefence",
     "frontFire",
     "harpoon",
     "breakFree",
@@ -411,7 +415,7 @@ function words(r: UnitRecorder): void {
 }
 
 function returning(r: UnitRecorder): void {
-  r.ok("version: the current tutorial version is 2", TUTORIAL_VERSION === 2);
+  r.ok("version: the current tutorial version is 3 (v26: the Skyhammer)", TUTORIAL_VERSION === 3);
   r.ok("new items card: a player who did the tutorial at v1 sees it", newItemsDue(true, 1));
   r.ok("new items card: ...not once the version is seen", !newItemsDue(true, TUTORIAL_VERSION));
   r.ok("new items card: a new player never sees it (they get the whole tutorial)", !newItemsDue(false, 0));
@@ -444,6 +448,166 @@ function returning(r: UnitRecorder): void {
   r.ok("tutorial tuning: the Rookie gap is unchanged", TUTORIAL_TUNING.rookieGapM === 30);
 }
 
+// ------------------------------------------------------------------ v26: the Skyhammer steps (docs/PLAN-v26-skyhammer.md WP5)
+
+function skyhammer(r: UnitRecorder): void {
+  const ids = TUTORIAL_STEPS.map((s) => s.id);
+  const sky = step("skyhammer");
+  const def = step("skyDefence");
+  r.eq(
+    "v26 script: the Skyhammer follows the chain pair, the defender card follows it",
+    [ids[ids.indexOf("chainPair") + 1], ids[ids.indexOf("chainPair") + 2]],
+    ["skyhammer", "skyDefence"],
+  );
+  r.ok(
+    "v26 script: both are roof-chapter steps of the New items run",
+    sky.chapter === 3 && def.chapter === 3 && sky.since === 3 && def.since === 3,
+  );
+  r.ok(
+    "v26 script: the Skyhammer is fired with Primary (a press gate), not an aim step",
+    sky.gate?.kind === "press" && !sky.aim,
+  );
+  r.ok(
+    "v26 script: it is handed the item and hits the Rookie",
+    sky.give === "skyhammer" && sky.objective?.spec.type === "rookieHit",
+  );
+  r.ok(
+    "v26 script: the Rookie is left where it stands (far away: it is hit whatever the distance)",
+    sky.setup === undefined,
+  );
+  r.ok(
+    "v26 script: the defender card is info only (confirm, no objective, no item)",
+    def.gate?.kind === "confirm" && !def.objective && !def.give,
+  );
+  r.eq("v26 script: every item is taught (the WP1 exemption is gone)", checkScript(TUTORIAL_STEPS), []);
+  const without = TUTORIAL_STEPS.filter((s) => s.give !== "skyhammer");
+  r.ok(
+    "v26 script: a script without the Skyhammer is reported",
+    checkScript(without).some((p) => p.includes("skyhammer")),
+  );
+
+  // the objective: the Rookie's hit latches it
+  const spec = sky.objective!.spec;
+  const s = newObjState();
+  r.eq("v26 objective: pends", tickObjective(sky.objective!, s, SAMPLE, DT, false), "pending");
+  r.eq("v26 objective: progress 0", objectiveProgress(spec, s, 0).progress, 0);
+  noteRookieHit(s, "skyhammer");
+  r.eq(
+    "v26 objective: a Skyhammer hit on the Rookie completes it",
+    tickObjective(sky.objective!, s, SAMPLE, DT, false),
+    "done",
+  );
+  const o = newObjState();
+  noteRookieHit(o, "oil");
+  r.eq("v26 objective: an oil hit does not", tickObjective(sky.objective!, o, SAMPLE, DT, false), "pending");
+
+  // the director: only the player's Skyhammer damage on the Rookie (car 1) counts
+  const w = world([sky, { id: "end", chapter: 3, kind: "hint", at: "pairOut" }]);
+  w.p.s = 150;
+  run(w, DT * 3);
+  run(w, 0.6);
+  run(w, DT * 3, inp({ useItem: true }));
+  w.dir.onDamage(1, 1, "skyhammer", 30, 0); // the Rookie's own
+  w.dir.onDamage(1, 0, "missile", 30, 0); // another item
+  w.dir.onDamage(1, 0, "skyhammer", 0, 0); // no damage
+  w.dir.onDamage(3, 0, "skyhammer", 30, 0); // a dummy
+  run(w, DT * 3);
+  r.ok("v26 director: other damage does not complete the step", !w.dir.view.completed.includes("skyhammer"));
+  w.dir.onDamage(1, 0, "skyhammer", 30, 0);
+  run(w, DT * 3);
+  r.ok("v26 director: the player's Skyhammer on the Rookie completes it", w.dir.view.completed.includes("skyhammer"));
+
+  // words: every device, within the card limit
+  const devices: [InputDevice, PadStyle][] = [
+    ["kbm", "xbox"],
+    ["pad", "xbox"],
+    ["pad", "playstation"],
+    ["touch", "xbox"],
+  ];
+  for (const [d, ps] of devices) {
+    const c = cardFor(sky, d, ps, JOY);
+    r.ok(
+      `v26 words: Skyhammer card / ${d} ${ps}`,
+      c.body.length > 0 && c.body.length <= 140 && c.title === "SKYHAMMER",
+      String(c.body.length),
+    );
+    const k = cardFor(def, d, ps, JOY);
+    r.ok(
+      `v26 words: defender card / ${d} ${ps}`,
+      k.body.length > 0 && k.body.length <= 140 && k.confirm && /INCOMING/.test(k.body),
+      String(k.body.length),
+    );
+  }
+  r.eq("v26 words: the Skyhammer spotlights ROOF on touch", cardFor(sky, "touch", "xbox", JOY).touchControls, ["roof"]);
+  r.ok(
+    "v26 words: the objective strip names it",
+    /Skyhammer/.test(objectiveText(sky, { progress: 0, target: 1, done: false })),
+  );
+  r.ok(
+    "v26 words: the tutorial version is 3 and the run keeps the Skyhammer",
+    TUTORIAL_VERSION === 3 && tutorialStepsFor("newItems", 1).some((x) => x.id === "skyhammer"),
+  );
+}
+
+function newItemsSubsets(r: UnitRecorder): void {
+  const ids = (seen: number): string[] => newItemSteps(seen).map((x) => x.id);
+  const all = TUTORIAL_STEPS.map((x) => x.id);
+  const v23 = TUTORIAL_STEPS.filter((x) => x.since === 2).map((x) => x.id);
+  const framing = TUTORIAL_STEPS.filter((x) => x.runFrame).map((x) => x.id);
+  r.ok(
+    "new items: the version is raised only with steps carrying it",
+    TUTORIAL_STEPS.some((x) => x.since === TUTORIAL_VERSION),
+  );
+  r.ok(
+    "new items: every `since` is a version from 2 to the current one",
+    TUTORIAL_STEPS.every(
+      (x) => x.since === undefined || (Number.isInteger(x.since) && x.since >= 2 && x.since <= TUTORIAL_VERSION),
+    ),
+  );
+  r.ok(
+    "new items: a step is either new (`since`) or framing, never both",
+    TUTORIAL_STEPS.every((x) => !(x.since !== undefined && x.runFrame)),
+  );
+  r.eq("new items: seen 3 = nothing", ids(3), []);
+  r.eq("new items: seen above the current = nothing", ids(9), []);
+  r.eq("new items: seen 2 = the two Skyhammer steps and the framing", ids(2), ["skyhammer", "skyDefence", ...framing]);
+  const s1 = ids(1);
+  r.ok(
+    "new items: seen 1 = the v23 steps, the Skyhammer steps and the framing, in script order",
+    v23.every((id) => s1.includes(id)) &&
+      s1.includes("skyhammer") &&
+      framing.every((id) => s1.includes(id)) &&
+      s1.join() === all.filter((id) => s1.includes(id)).join(),
+    s1.join(","),
+  );
+  r.eq("new items: seen 0 behaves like seen 1", ids(0), ids(1));
+  r.eq(
+    "new items: tutorialStepsFor passes the seen version on",
+    tutorialStepsFor("newItems", 2).map((x) => x.id),
+    ids(2),
+  );
+  r.eq("new items: the whole tutorial ignores it", tutorialStepsFor(undefined, 2).length, TUTORIAL_STEPS.length);
+  for (const seen of [0, 1, 2]) {
+    r.eq(`new items: seen ${seen}: scriptCheck passes on the subset`, checkScript(newItemSteps(seen), false), []);
+  }
+  r.ok(
+    "new items: the Skyhammer run needs no earlier step's state (no setup, a zone, a checkpoint)",
+    newItemSteps(2).every((x) => x.setup === undefined || x.id === framing[0]) && newItemSteps(2)[0]!.at !== null,
+  );
+  r.ok(
+    "new items: the card text names every version's items",
+    Object.keys(NEW_ITEM_NAMES).map(Number).sort().join() ===
+      Array.from({ length: TUTORIAL_VERSION - 1 }, (_, i) => i + 2).join(),
+  );
+  r.eq("new items: card names at seen 2", newItemNames(2), "Skyhammer");
+  r.eq("new items: card names at seen 1", newItemNames(1), "Grapple, Chain shot, Smoke and Skyhammer");
+  r.eq("new items: card names at seen 0 = seen 1", newItemNames(0), newItemNames(1));
+  r.eq("new items: card names when up to date", newItemNames(3), "");
+  r.eq("new items: Settings replays from the seen version", newItemsSince(2), 2);
+  r.eq("new items: Settings replays everything when up to date", newItemsSince(3), 1);
+  r.ok("new items: no card at the current version", !newItemsDue(true, TUTORIAL_VERSION));
+}
+
 export function tutorialV23Suites(): UnitSuite[] {
   return [
     { name: "unit: tutorial v23 objectives", run: objectives },
@@ -451,5 +615,7 @@ export function tutorialV23Suites(): UnitSuite[] {
     { name: "unit: tutorial v23 director", run: director },
     { name: "unit: tutorial v23 words and glyphs", run: words },
     { name: "unit: tutorial v23 returning players", run: returning },
+    { name: "unit: tutorial v26 skyhammer", run: skyhammer },
+    { name: "unit: tutorial new items subsets", run: newItemsSubsets },
   ];
 }

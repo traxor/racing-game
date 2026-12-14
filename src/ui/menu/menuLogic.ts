@@ -375,3 +375,21 @@ export function chapterMarks(
 export function newItemsDue(tutorialDone: boolean, seenVersion: number, currentVersion = TUTORIAL_VERSION): boolean {
   return tutorialDone && seenVersion < currentVersion;
 }
+
+/** What each tutorial version added, for the "New items" card (every version above 1 up to `TUTORIAL_VERSION`). */
+export const NEW_ITEM_NAMES: Readonly<Record<number, readonly string[]>> = {
+  2: ["Grapple", "Chain shot", "Smoke"],
+  3: ["Skyhammer"],
+};
+
+/** The items the card lists for a player who has seen `seenVersion`: those added since, as "A, B and C". */
+export function newItemNames(seenVersion: number, currentVersion = TUTORIAL_VERSION): string {
+  const names: string[] = [];
+  for (let v = Math.max(seenVersion, 1) + 1; v <= currentVersion; v++) names.push(...(NEW_ITEM_NAMES[v] ?? []));
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** The tutorial version the Settings "New items" button replays from: the seen one, or (up to date) all of them. */
+export function newItemsSince(seenVersion: number, currentVersion = TUTORIAL_VERSION): number {
+  return seenVersion < currentVersion ? seenVersion : 1;
+}

@@ -13,6 +13,7 @@ import { OIL_SVG } from "./oil";
 import { RAMPLATE_SVG } from "./ramplate";
 import { REARGUARD_SVG } from "./rearguard";
 import { CHAINSHOT_SVG } from "./chainshot";
+import { SKYHAMMER_SVG } from "./skyhammer";
 import { SMOKE_SVG } from "./smoke";
 import { SPIKES_SVG } from "./spikes";
 import { TAILGUNNER_SVG } from "./tailgunner";
@@ -36,6 +37,7 @@ export const ITEM_ICONS: Record<ItemId, string> = {
   smoke: SMOKE_SVG,
   chainshot: CHAINSHOT_SVG,
   grapple: GRAPPLE_SVG,
+  skyhammer: SKYHAMMER_SVG,
 };
 
 /** The front slot's artwork per Grapple mode (what a press would do right now). */
