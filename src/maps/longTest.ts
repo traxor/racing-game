@@ -9,21 +9,20 @@ import type { ItemRow, MapDefinition, TrackPlacement } from "./types";
 import { TrackSpline } from "../track/TrackSpline";
 
 export const LONG_TEST_LOOP: LoopSpec = {
-  radius: 2150,
+  radius: 2080,
   harmonics: [
     [0.16, 2, 0.6],
     [0.1, 3, 2.1],
     [0.06, 5, 4],
     [0.035, 9, 1],
-    [0.02, 17, 5],
+
   ],
-  bumps: [
-    [0.6, 0.05, 80],
-    [1.7, 0.05, -70],
-    [2.9, 0.055, 85],
-    [4.1, 0.05, -75],
-    [5.3, 0.055, 80],
-  ],
+  // 24 bends (an S-bend pair every ~1.1 km, radius ~60-80 m), alternating sides: a road trip, not a speed ring
+  bumps: Array.from({ length: 24 }, (_, i): [number, number, number] => [
+    0.13 + i * 0.26,
+    0.045 + 0.004 * (i % 3),
+    (i % 2 ? -1 : 1) * (46 + 4 * (i % 4)),
+  ]),
   // rolling hills, up to ~60 m between the lowest and highest point, grades well under 8%
   hills: [
     [16, 3, 1.0],
@@ -31,7 +30,7 @@ export const LONG_TEST_LOOP: LoopSpec = {
     [3, 13, 2.2],
   ],
   baseHeight: 30,
-  startAngle: 5.526,
+  startAngle: 4.387,
   spacing: 20,
 };
 
@@ -47,7 +46,7 @@ const ROWS = 36;
 const rowGap = LONG_TEST_LENGTH / ROWS;
 const itemRows: ItemRow[] = [];
 for (let i = 0; i < ROWS; i++) {
-  itemRows.push({ distance: 380 + i * rowGap, count: 3 + (i % 3), spacing: i % 3 === 1 ? 2.8 : undefined });
+  itemRows.push({ distance: 380 + i * rowGap, count: 3 + (i % 3), spacing: i % 3 === 2 ? 2.6 : i % 3 === 1 ? 2.8 : undefined });
 }
 const pickups: TrackPlacement[] = [];
 for (let i = 0; i < 24; i++) pickups.push(at(210 + rowGap * 0.5 + i * (LONG_TEST_LENGTH / 24) * 1.0, i % 2 ? -2 : 2.5));
