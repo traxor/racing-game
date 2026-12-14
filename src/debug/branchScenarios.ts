@@ -181,7 +181,7 @@ export async function branchPackScenario(
       const snap = session.debug.snapshot();
       if (verbose)
         console.log(
-          `  branch pack: ${t.toFixed(0)} s, finished ${snap.racers.filter((r) => r.finished).length}, pieces used ${[...used]}, wrong ${wrongTicks}, missed ${missedTicks}, entered closed B ${enteredBClosed}`,
+          `  branch pack: ${t.toFixed(0)} s, finished ${snap.racers.filter((r) => r.finished).length}, pieces used ${[...used].join(",")}, wrong ${wrongTicks}, missed ${missedTicks}, entered closed B ${enteredBClosed}`,
         );
       rec.ok("branch pack: every bot finishes the race", snap.racers.every((r) => r.finished), `${snap.racers.filter((r) => r.finished).length} of ${n}`, `${n}`);
       rec.range("branch pack: wrong-way samples in the branch zones", wrongTicks, 0, 0, 0);
