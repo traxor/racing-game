@@ -32,7 +32,7 @@ export function filterDmgEvents(events: readonly NetEvent[], racer: number): rea
     }
     if (e.src !== racer && e.car !== racer) continue;
     if (MERGEABLE.has(e.k)) {
-      const key = `${e.src}:${e.car}:${e.k}`;
+      const key = `${e.src}:${e.car}:${e.k}:${e.i ?? -1}`;
       const into = merged.get(key);
       if (into) {
         into.hp += e.hp;

@@ -212,6 +212,7 @@ import {
   NET_GRAPPLE_MODES,
   TICK_RATE,
   dmgKindCode,
+  dmgItemFromCode,
   dmgKindFromCode,
   encodeApplied,
   encodeLoadout,
@@ -407,6 +408,8 @@ const TUTORIAL_ROOKIE = 1;
 const BOUNDARY_GLOW_M = 5;
 /** Explosions of at least this fx scale (the Skyhammer's 1.6) also throw a ring of dust over the ground. */
 const SKY_DUST_FX_MIN = 1.5;
+/** `PresentOnce` code of the refused-Skyhammer note (item ids use 0..16, the pickup roll 62). */
+const REFUSE_PRESENT_CODE = 61;
 /** Most gatling hits one snapshot carries (the rest of a long burst is simply not drawn on replicas). */
 const MAX_BULLET_HITS = 24;
 
@@ -2110,6 +2113,7 @@ export class RaceSession implements GameContext {
             ab: e.absorbed,
             k: dmgKindCode(e.kind),
             ...(e.wrecked ? { w: 1 as const } : {}),
+            ...(e.item ? { i: ITEM_IDS.indexOf(e.item) } : {}),
           });
         } else {
           this.showDamageNumber(i, e.source, e.lost, e.absorbed, e.kind, e.wrecked);
@@ -2627,16 +2631,16 @@ export class RaceSession implements GameContext {
     if (phase === "racing" && !car.wrecked) {
       const edges = { primary: ctl.prevUse, secondary: ctl.prevSecondary, front: ctl.prevFront };
       // a Skyhammer press the sim refuses (no target / no sky): the own driver's note (presentation only, the charge stays)
-      const roof =
-        this.hud && !this.predictingNow && car === this.ownCar && raw.useItem && !edges.primary
-          ? car.loadout.roof
-          : null;
+      // (online: the predicted own car notes it once, the first time its tick is stepped; a replay of the tick says nothing)
+      const own = this.predictingNow ? car === this.predictedOwn() : car === this.ownCar;
+      const roof = own && raw.useItem && !edges.primary ? car.loadout.roof : null;
       const roofCharges = roof?.id === "skyhammer" ? roof.charges : -1;
       routeItemInput(this, car, edges, raw, dt);
       if (roofCharges >= 0 && car.loadout.roof === roof && roof!.charges === roofCharges && roof!.cooldown <= 0) {
         const sol = skyhammerSolution(this, car);
-        if (!sol.ok) {
-          this.hud!.itemRefused(sol.reason === "noTarget" ? "NO TARGET" : "NO SKY");
+        if (!sol.ok && (!this.predictingNow || (this.predStepTick >= 0 && this.presented.first(this.predStepTick, REFUSE_PRESENT_CODE)))) {
+          this.refusalNotes++;
+          this.hud?.itemRefused(sol.reason === "noTarget" ? "NO TARGET" : "NO SKY");
           this.audio?.itemRefused();
         }
       }
@@ -2648,6 +2652,17 @@ export class RaceSession implements GameContext {
     ctl.prevFront = raw.useFront;
     ctl.prevReset = raw.reset;
     return phase === "countdown" ? COUNTDOWN_HOLD_INPUT : raw;
+  }
+
+  /** How many refused Skyhammer presses of the own car were noted (flash + cue; offline and the predicted online car). Tests. */
+  get refusalNoteCount(): number {
+    return this.refusalNotes;
+  }
+  private refusalNotes = 0;
+  private readonly dealtByItemMap: Partial<Record<ItemId, number>> = {};
+  /** Online: the hit points this racer dealt per weapon, summed from its `dmg` events (the server's ledger is authoritative). Tests. */
+  get dealtByItem(): Readonly<Partial<Record<ItemId, number>>> {
+    return this.dealtByItemMap;
   }
 
   /** The item boxes (tests). */
@@ -5517,7 +5532,13 @@ export class RaceSession implements GameContext {
       }
       if (e.type === "dmg") {
         const kind = dmgKindFromCode(e.k);
-        if (kind && this.cars[e.car]) this.showDamageNumber(e.car, e.src, e.hp, e.ab, kind, e.w === 1);
+        if (kind && this.cars[e.car]) {
+          this.showDamageNumber(e.car, e.src, e.hp, e.ab, kind, e.w === 1);
+          // the weapon of a hit this racer dealt (the same credit as the server's ledger, from the racer's own events)
+          const item = dmgItemFromCode(e.i);
+          if (item && e.src === this.localRacer() && e.car !== e.src)
+            this.dealtByItemMap[item] = (this.dealtByItemMap[item] ?? 0) + e.hp;
+        }
         continue;
       }
       if (e.type === "bulletHit") {

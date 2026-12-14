@@ -11,7 +11,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
-import { CAR_FLAG_DRIFTING, CAR_FLAG_FIRING, DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, decodeApplied } from "../net/protocol";
+import { CAR_FLAG_DRIFTING, CAR_FLAG_FIRING, DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, decodeApplied, dmgItemFromCode } from "../net/protocol";
 import type { NetTether } from "../net/protocol";
 import { autopilotInput } from "../race/Autopilot";
 import type { ReplayDiag } from "../race/RaceSession";
@@ -1580,6 +1580,11 @@ const damageNet: ScenarioFn = async (env, c) => {
       `${JSON.stringify(seeker(a))} / ${JSON.stringify(seeker(b))}`,
     );
     c.check("the third client does not", !seeker(d), `${JSON.stringify(seeker(d))}`);
+    c.check(
+      "the missile dmg event names its item (missile) for the attacker and the victim",
+      dmgItemFromCode(seeker(a)?.i) === "missile" && dmgItemFromCode(seeker(b)?.i) === "missile",
+      `${seeker(a)?.i} / ${seeker(b)?.i}`,
+    );
     const e0 = seeker(a);
     c.range("the event's hp is the health lost (rounded to 0.1)", e0?.hp ?? -1, 1, 20.5);
     c.check("hp is rounded to 0.1", !!e0 && Math.abs(e0.hp * 10 - Math.round(e0.hp * 10)) < 1e-6, `${e0?.hp}`);
@@ -1589,6 +1594,7 @@ const damageNet: ScenarioFn = async (env, c) => {
     await sleep(400);
     const crash = (cl: BotClient) =>
       cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("crash") && e.car === ic && e.src === -1);
+    c.check("a crash carries no item", crash(d).every((e) => e.i === undefined), JSON.stringify(crash(d)[0]));
     c.check(
       "a crash reaches only the racer it happened to",
       crash(d).length >= 1 && crash(a).length === 0 && crash(b).length === 0,
@@ -1636,6 +1642,11 @@ const damageNet: ScenarioFn = async (env, c) => {
       bullets(a)
         .map((e) => e.hp)
         .join(","),
+    );
+    c.check(
+      "every coalesced Gatling entry names the gatling",
+      bullets(a).length > 0 && bullets(a).every((e) => dmgItemFromCode(e.i) === "gatling"),
+      bullets(a).map((e) => e.i).join(","),
     );
     const gatlingServer = session.damage.stats(ia).byWeapon.gatling ?? 0;
     const sumA = bullets(a).reduce((t, e) => t + e.hp, 0);
@@ -4337,7 +4348,7 @@ class WireTap {
   firstSmokeAtMs = -1;
   /** v26: every Skyhammer projectile of every snapshot, every `dmg` event, the newest live `stats` board. */
   sky: { tick: number; id: number; t: number | undefined; o: number | undefined; a: [number, number, number] | undefined; p: [number, number, number]; q: [number, number, number, number] }[] = [];
-  dmg: { tick: number; car: number; src: number; hp: number; k: number; w: boolean }[] = [];
+  dmg: { tick: number; car: number; src: number; hp: number; k: number; w: boolean; i?: number }[] = [];
   stats: [number, number][] | null = null;
   scan(net: NetClient): void {
     for (const s of net.snapshots()) {
@@ -4364,7 +4375,7 @@ class WireTap {
         this.projKinds.add(p.k);
         if (p.k === "skyhammer") this.sky.push({ tick: s.tick, id: p.id, t: p.t, o: p.o, a: p.a, p: p.p, q: p.q });
       }
-      for (const e of s.events) if (e.type === "dmg") this.dmg.push({ tick: s.tick, car: e.car, src: e.src, hp: e.hp, k: e.k, w: !!e.w });
+      for (const e of s.events) if (e.type === "dmg") this.dmg.push({ tick: s.tick, car: e.car, src: e.src, hp: e.hp, k: e.k, w: !!e.w, i: e.i });
       if (s.stats) this.stats = s.stats;
       for (const ch of s.chains ?? []) this.chainIds.add(ch[0]);
       s.cars.forEach((cr, i) => {
@@ -5291,6 +5302,9 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
       roofServer: "",
       skyAfterRefuse: 0,
       refusedSeen: false,
+      notes0: 0,
+      notesRef: 0,
+      dealtSkyClient: 0,
       statsDealt: 0,
       me: -1,
     };
@@ -5395,6 +5409,7 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
             F.hard = ps.hardReplays - F.hard0;
             F.corr = ps.corrections.slice(F.corr0).slice();
             F.reasons = diffReasons(ps.reasons, F.reasons0);
+            F.dealtSkyClient = session.dealtByItem.skyhammer ?? 0;
             F.ledgerSky = srv.damage.stats(me).byWeapon.skyhammer ?? 0;
             F.serverDealt = Math.round(srv.damage.stats(me).dealt);
             F.statsDealt = tapA.stats?.[me]?.[0] ?? -1;
@@ -5416,6 +5431,7 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
             F.presses0 = fs.presses;
             F.visuals0 = fs.visuals;
             F.skyAfterRefuse = tapA.sky.length;
+            F.notes0 = session.refusalNoteCount;
             pressOn = 3;
             pressCalls = 0;
             phase = "refuseWatch";
@@ -5431,6 +5447,7 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
             F.roofClient = car.loadout.roof?.id ?? "none";
             F.roofServer = srv.racers[me]!.loadout.roof?.id ?? "none";
             F.refusedSeen = tapA.sky.length === F.skyAfterRefuse;
+            F.notesRef = session.refusalNoteCount - F.notes0;
             phase = "done";
           }
         }
@@ -5475,7 +5492,7 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
         `${first.length} snapshots of the missile (B saw ${bSky.length}), max speed between snapshots ${fcnt(maxStepMs)} m/s, nose ok ${noseOk}/${noseN}, locked on B in ${fmt(lockedShare * 100)} %; ` +
         `replica phases ${[...F.phases].join("/")}, aim ${F.aimSeen}; dmg A ${JSON.stringify(hitA)} B ${JSON.stringify(hitB)}; B hp ${fcnt(F.hpB0)} -> ${fcnt(F.hpB1)}, thrown up ${fcnt(F.maxUp)} m; ` +
         `ledger skyhammer ${fcnt(F.ledgerSky)} (dealt ${F.serverDealt}, board ${F.statsDealt}); B prediction: replays ${F.replays} (hard ${F.hard}), corrections ${F.corr.map((x) => fmt(x)).join(",")} reasons ${JSON.stringify(F.reasons)}; ` +
-        `refusal: presses ${F.pressesRef}, visuals ${F.visualsRef}, roof client ${F.roofClient} server ${F.roofServer}, no new projectile ${F.refusedSeen}`,
+        `refusal: notes ${F.notesRef}, presses ${F.pressesRef}, visuals ${F.visualsRef}, roof client ${F.roofClient} server ${F.roofServer}, no new projectile ${F.refusedSeen}`,
     );
     const bound = rttMs + rttMs / 10 + 150 + 25 + 1000 / 30;
     c.check("A (behind) and B (the leader) in positions 2 and 1", F.posA === 2 && F.posB === 1, `${F.posA} / ${F.posB}`);
@@ -5491,6 +5508,12 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
     c.range("path: the nose follows the motion in 90 % of the steps", noseN ? noseOk / noseN : 0, 0.9, 1.0001);
     c.check("B's replica shows the flight in phases (climb, cruise, dive) with the aim point and the lock", ["climb", "cruise", "dive"].every((p) => F.phases.has(p)) && F.aimSeen && F.targetSeenB, `${[...F.phases].join("/")} aim ${F.aimSeen} target ${F.targetSeenB}`);
     c.check("the dmg event reaches the attacker and the victim (kind missile, credited to A)", !!hitA && !!hitB && hitA.hp > 10 && hitB.hp > 10, `${JSON.stringify(hitA)} / ${JSON.stringify(hitB)}`);
+    c.check(
+      "both dmg events name the item (skyhammer)",
+      dmgItemFromCode(hitA?.i) === "skyhammer" && dmgItemFromCode(hitB?.i) === "skyhammer",
+      `${hitA?.i} / ${hitB?.i}`,
+    );
+    c.check("A's client sums its dealt hit points per weapon (skyhammer)", F.dealtSkyClient > 10 && Math.abs(F.dealtSkyClient - (hitA?.hp ?? -99)) < 1, fcnt(F.dealtSkyClient));
     c.check("B lost health on the server by that much", F.hpB0 - F.hpB1 >= (hitA?.hp ?? 1e9) - 1, `${fcnt(F.hpB0)} -> ${fcnt(F.hpB1)}`);
     c.check("the server ledger credits A with the Skyhammer", F.ledgerSky > 10 && Math.abs(F.ledgerSky - (hitA?.hp ?? -99)) < 1, `${fcnt(F.ledgerSky)}`);
     c.check("the live stats board carries it (dealt)", F.serverDealt > 10 && F.statsDealt >= F.serverDealt - 1, `${F.statsDealt} / ${F.serverDealt}`);
@@ -5501,6 +5524,7 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
     c.check("a refused press (nobody to hit) predicts nothing (no press, no visual)", F.pressesRef === 0 && F.visualsRef === 0, `presses ${F.pressesRef}, visuals ${F.visualsRef}`);
     c.check("... keeps the charge on the client and on the server", F.roofClient === "skyhammer" && F.roofServer === "skyhammer", `${F.roofClient} / ${F.roofServer}`);
     c.check("... and the server launched nothing", F.refusedSeen, String(F.refusedSeen));
+    c.check("the refusal is noted once on the predicting client (flash + cue, not repeated by replays)", F.notesRef === 1, String(F.notesRef));
     c.check("no NaN in the drawn pose", !r.nan, String(r.nan));
     B?.dispose();
   });
