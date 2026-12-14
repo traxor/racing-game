@@ -267,7 +267,13 @@ type Style = CityBuilding["style"];
 const STYLE_INDEX: Record<Style, number> = { towers: 0, midrise: 1, warehouse: 2, oldtown: 3 };
 
 /** Brick facade (old town, warehouses) or plaster / concrete facade (towers, mid-rise). */
-export function facadeOf(style: Style, stockholm = false, seed = 0): "brick" | "plaster" {
+export function facadeOf(style: Style, stockholm = false, seed = 0, newyork = false): "brick" | "plaster" {
+  if (newyork) {
+    // New York palette: tenements and cast-iron warehouses are brick, three mid-rises in five too; Midtown towers stay glass and stone
+    if (style === "oldtown" || style === "warehouse") return "brick";
+    if (style === "midrise") return ((Math.imul(seed, 2654435761) >>> 0) / 4294967296) % 1 < 0.6 ? "brick" : "plaster";
+    return "plaster";
+  }
   if (stockholm) {
     // Stockholm palette: the old town is plaster (Gamla Stan), about one mid-rise in five is red brick
     if (style === "warehouse") return "brick";
@@ -277,12 +283,39 @@ export function facadeOf(style: Style, stockholm = false, seed = 0): "brick" | "
   return style === "oldtown" || style === "warehouse" ? "brick" : "plaster";
 }
 
+/** Wooden rooftop water tank on a steel frame (New York palette). Its own RNG: other palettes' output is untouched. */
+function buildWaterTower(
+  soup: Soup,
+  b: CityBuilding,
+  top: number,
+  rx: number,
+  rz: number,
+  at: (u: number, v: number) => [number, number],
+): void {
+  const r = makeRng(b.seed ^ 0x7a3b19);
+  if (r() > 0.55) return;
+  const u = (r() * 2 - 1) * rx * 0.6;
+  const v = (r() * 2 - 1) * rz * 0.6;
+  const wood: V3 = [0.42, 0.28, 0.18];
+  const steel: V3 = [0.2, 0.2, 0.22];
+  for (const [lu, lv] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ] as const)
+    soup.box(...at(u + lu * 1.1, v + lv * 1.1), top, top + 3.2, 0.12, 0.12, b.heading, steel);
+  soup.box(...at(u, v), top + 3.2, top + 3.4, 1.4, 1.4, b.heading, steel);
+  soup.box(...at(u, v), top + 3.4, top + 6.2, 1.25, 1.25, b.heading, wood);
+  soup.box(...at(u, v), top + 6.2, top + 7.0, 0.7, 0.7, b.heading, wood);
+}
+
 /**
  * One building into `soup`: walls + roof (+ podium / setbacks for towers, a cornice, a parapet lip and rooftop boxes).
  * No UVs and no colours: the facade shader derives everything from the world position, the face normal and the
  * building id raster. `lod` < 1 drops the small rooftop details (low graphics).
  */
-export function buildBuilding(soup: Soup, b: CityBuilding, detail = true): void {
+export function buildBuilding(soup: Soup, b: CityBuilding, detail = true, newyork = false): void {
   const rnd = makeRng(b.seed ^ 0x5bd1e995);
   const y0 = b.y - WALL_SKIRT;
   const top = b.y + b.height;
@@ -348,6 +381,7 @@ export function buildBuilding(soup: Soup, b: CityBuilding, detail = true): void 
     const h = big ? 2.4 + rnd() * 0.6 : 0.8 + rnd() * 0.7;
     soup.box(...at(u, v), top, top + h, w, d, b.heading, white);
   }
+  if (newyork && plain && b.height > 10) buildWaterTower(soup, b, top, rx, rz, at);
   if (!plain) {
     // tower crown: a mechanical box on the top tier
     const u = (rnd() * 2 - 1) * 2;
