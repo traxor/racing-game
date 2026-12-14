@@ -91,6 +91,7 @@ import { deploySuites } from "./unitChecksDeploy";
 import { damageSuites } from "./unitChecksDamage";
 import { tutorialSuites } from "./unitChecksTutorial";
 import { landSuites } from "./unitChecksLand";
+import { longMapSuites } from "./unitChecksLongMap";
 import { barrierRunSuites } from "./unitChecksBarrierRuns";
 import { landmarkSuites } from "./unitChecksLandmarks";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
@@ -1077,6 +1078,7 @@ export function unitSuites(): UnitSuite[] {
     ...buildingSnapSuites(),
     ...boundaryWallSuites(),
     ...landSuites(),
+    ...longMapSuites(),
     ...landmarkSuites(),
     ...barrierRunSuites(),
     ...snowSuites(),

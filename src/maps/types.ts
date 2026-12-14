@@ -364,6 +364,25 @@ export interface TerrainSpec {
   /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. "alpine": snow and
    *  rock; off-road is snow (TUNING.car.snow scales the off-road numbers). */
   surface: "forest" | "canyon" | "grassland" | "city" | "alpine";
+  /** Tiled terrain (plan v31 WP7, `src/track/TerrainTiles.ts`): the square is cut into `tileSize` tiles, each with its
+   *  own Havok heightfield and render LODs, and the heights are only made fine near the road. Opt-in: a map without
+   *  `tiles` keeps the single mesh and heightfield, bit for bit. `size` is rounded up to whole tiles. Supported with
+   *  tiles: hills, mounds, the road pull, bridges. Not yet (they need one global grid): `wallRise`, `land`, `frozen`,
+   *  `channels`, water, tunnels, `paved`; `resolution` is unused. */
+  tiles?: TerrainTilesSpec;
+}
+
+/** TerrainSpec.tiles. Each LOD spacing must divide `tileSize` and be a multiple of the one before. */
+export interface TerrainTilesSpec {
+  /** Tile side, metres (e.g. 480). */
+  tileSize: number;
+  /** Vertex spacing per render LOD, metres, finest first (e.g. [6, 12, 24]): LOD 0 is also the collider's resolution. */
+  lods: number[];
+  /** A tile within this distance of the road centre line is "near" (fine heights, a collider, every LOD); the rest are
+   *  coarse (one mesh at the coarsest LOD, no collider). Default 300. */
+  corridor?: number;
+  /** Camera distances (tile centre, metres, at drawDistance 1) where LOD 1 and LOD 2 take over. Default [800, 1800]. */
+  lodDistances?: number[];
 }
 
 export interface BoundarySpec {
@@ -391,6 +410,8 @@ export interface TutorialZone {
   distance: number;
 }
 
+export type MapScale = "sprint" | "circuit" | "grand";
+
 export interface MapDefinition {
   id: string;
   name: string;
@@ -401,6 +422,9 @@ export interface MapDefinition {
   difficulty: "easy" | "medium" | "hard";
   /** Default lap count offered in the menu. */
   defaultLaps: number;
+  /** Size class (plan v31 WP7, `maps/scale.ts`): drives the minimap mode, sector count and the reduced phone profile.
+   *  Default: derived from the lap length (see `mapScale`). */
+  scale?: MapScale;
   /** Default road half-width, metres. */
   halfWidth: number;
   /** Closed loop. The start line is at control point 0, driving toward control point 1.

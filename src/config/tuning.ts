@@ -2159,6 +2159,54 @@ export const TUNING = {
   },
 
   /** Headless render-cost budgets per preset (max over maps, the `budget:` suite in `npm run sim`, src/debug/budgetChecks.ts). */
+  /** Long maps (plan v31 WP7): size classes, tiled terrain, chunked road, scenery and phone profile, sectors and gaps,
+   *  the radar zoom, the grand-map pace checks. */
+  longMap: {
+    /** Lap length classes (m): below `sprintMaxM` sprint, below `circuitMaxM` circuit, else grand (maps/scale.ts). */
+    scale: { sprintMaxM: 4000, circuitMaxM: 10000 },
+    /** Per scale: default laps for a map without its own, the minimap mode "auto" resolves to on desktop, sectors per lap. */
+    scaleDefaults: {
+      sprint: { laps: 3, minimap: "fixed", sectors: 0 },
+      circuit: { laps: 2, minimap: "fixed", sectors: 3 },
+      grand: { laps: 1, minimap: "rotating", sectors: 6 },
+    } as Record<"sprint" | "circuit" | "grand", { laps: number; minimap: "fixed" | "rotating"; sectors: number }>,
+    terrain: {
+      /** Default TerrainTilesSpec.corridor (m) and lodDistances (m, tile centre at drawDistance 1). */
+      corridor: 300,
+      lodDistances: [800, 1800],
+      /** Skirt depth under a tile LOD's edge: this many metres plus this share of the LOD's vertex spacing. */
+      skirtBase: 1.5,
+      skirtPerCell: 0.35,
+      /** Largest trend grid side of a tiled terrain (the single grid caps at 96). */
+      trendMaxN: 256,
+    },
+    /** The road, lines and curbs are built in pieces of about this many metres (frustum culling) on tiled maps. */
+    roadChunkM: 250,
+    scenery: {
+      /** On a grand map no scenery rule reaches further than this from the road (m). */
+      maxRoadDistance: 170,
+      /** Trees switch to the far impostor beyond this distance on a grand map at drawDistance 1 (Scenery LOD_FAR is 250). */
+      impostorFrom: 400,
+    },
+    /** Reduced-detail profile of a grand map on a phone (app/mobilePerf.ts `grandPhoneProfile`). */
+    phone: {
+      foliageScale: 0.5,
+      terrainMinLod: 1,
+      impostorFrom: 200,
+      skylineShare: 0.5,
+      rain: "low" as const,
+    },
+    /** Sector times (ui/hud/sectorModel.ts): seconds the split delta stays on screen after a sector line, and the
+     *  gap readout (ui/hud/gapModel.ts): the speed floor (m/s) a gap is computed at, and the longest gap shown (s). */
+    hud: { sectorShowS: 4, gapMinSpeed: 8, gapMaxS: 99.9 },
+    /** The rotating radar's zoom by speed: radius shown (m) at standstill and at `fullSpeed` (m/s), smoothed by `rate` (1/s). */
+    radar: { radiusSlow: 140, radiusFast: 420, fullSpeed: 70, rate: 1.2 },
+    /** The Tab scoreboard's full-map overview (ui/hud/overviewModel.ts): the drawn lap polyline's point count. */
+    overview: { points: 200 },
+    /** Sim pace checks on a grand map (debug/aiScenarios): the band per sector against the predicted time. */
+    pace: { sectorM: 2500, bandLow: 0.9, bandHigh: 1.35 },
+  },
+
   perfBudget: {
     // WP4: the max over the six maps x 1.05 after the data tuning (the per-map table below is tighter)
     medium: {

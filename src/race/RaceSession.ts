@@ -1624,7 +1624,7 @@ export class RaceSession implements GameContext {
     const env = this.env;
     if (this.headless || this.disposed || q === "low" || !view || !env) return;
     const v = this.track.visuals;
-    const fixed = [v.road, ...v.lines, ...v.kerbs, ...v.barriers, ...v.bridges, ...v.pads];
+    const fixed = [v.road, ...v.roadChunks, ...v.lines, ...v.kerbs, ...v.barriers, ...v.bridges, ...v.pads];
     if (v.terrain) fixed.push(v.terrain);
     try {
       this.carProbe = new CarReflectionProbe(this.scene, CAR_PROBE_SETTINGS[q], {
