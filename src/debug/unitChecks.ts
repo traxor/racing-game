@@ -98,6 +98,7 @@ import { longHudSuites } from "./unitChecksLongHud";
 import { barrierRunSuites } from "./unitChecksBarrierRuns";
 import { landmarkSuites } from "./unitChecksLandmarks";
 import { newYorkSuites } from "./unitChecksNewYork";
+import { thamesSuites } from "./unitChecksThames";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
@@ -802,6 +803,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "nyc-landmarks": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "b80385a8" }, // v31: the New York landmark showcase (landmark boxes + city buildings)
     "long-test": { n: 3031, obstacles: "79a91a51", instances: "d31a338", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
+    "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "369e5638" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
   };
 
 function fnv(s: string): string {
@@ -1090,6 +1092,7 @@ export function unitSuites(): UnitSuite[] {
     ...longHudSuites(),
     ...landmarkSuites(),
     ...newYorkSuites(),
+    ...thamesSuites(),
     ...barrierRunSuites(),
     ...snowSuites(),
     ...dynResSuites(),

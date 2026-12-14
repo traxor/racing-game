@@ -53,6 +53,19 @@ export const LANDMARK_NOMINAL: Record<LandmarkKind, { hw: number; hd: number }> 
   centralstationen: { hw: 100, hd: 72 },
   klaraKyrka: { hw: 15, hd: 33 },
   ...NEW_YORK_NOMINAL,
+  // Thames Reach (London): the extents of the models in LandmarkModelsLondon.ts
+  palaceOfWestminster: { hw: 134, hd: 51 },
+  towerBridge: { hw: 19, hd: 122 },
+  londonEye: { hw: 66, hd: 14 },
+  nelsonsColumn: { hw: 6.5, hd: 6.5 },
+  westminsterAbbey: { hw: 36, hd: 83 },
+  stPauls: { hw: 44, hd: 91 },
+  monument: { hw: 3.6, hd: 3.6 },
+  countyHall: { hw: 113, hd: 52 },
+  nationalGallery: { hw: 96, hd: 69 },
+  tateModern: { hw: 83, hd: 61 },
+  shard: { hw: 40.5, hd: 30.5 },
+  gherkin: { hw: 28.5, hd: 28.5 },
 };
 
 /** Where Riksdagshuset's arch / passage gap is left clear in the nominal model when the spec has no `passage`. */
@@ -151,6 +164,67 @@ const SOLIDS: Record<LandmarkKind, NominalBox[]> = {
   centralstationen: [B(-100, 100, -65, -29, 18), B(-26, 26, -72, -65, 24), B(-75, 75, -29, 72, 12)],
   klaraKyrka: [B(-9, 9, -22, 22, 17), B(-15, 15, -4, 6, 17), B(-7, 7, -33, -21, 56)],
   ...NEW_YORK_SOLIDS,
+  palaceOfWestminster: [
+    B(-118, 112, -50, -24, 24), // the river front
+    B(-100, 100, -24, 36, 18), // the main body
+    B(112.5, 127.5, -43.5, -28.5, 96), // Elizabeth Tower
+    B(-131.5, -108.5, -37.5, -14.5, 98.5), // Victoria Tower
+  ],
+  towerBridge: [
+    B(-17.5, 17.5, 21.7, 39.3, 64), // the two towers (clipped at the road's passage)
+    B(-17.5, 17.5, -39.3, -21.7, 64),
+    B(10.7, 18.3, 112.5, 121.5, 24), // the four abutment towers
+    B(-18.3, -10.7, 112.5, 121.5, 24),
+    B(10.7, 18.3, -121.5, -112.5, 24),
+    B(-18.3, -10.7, -121.5, -112.5, 24),
+  ],
+  londonEye: [B(-9, 9, 1, 14, 15)], // the A-frame and the boarding pier
+  nelsonsColumn: [B(-2.9, 2.9, -2.9, 2.9, 46)],
+  westminsterAbbey: [
+    B(-17, 17, -80, -64, 30), // the west front
+    B(-10, 10, -64, 59, 30), // nave and choir
+    B(-17, 17, -70, 6, 14), // the aisles
+    B(-35, 35, -1, 21, 31), // the transepts
+    B(-8.5, 8.5, 59, 78, 20), // Henry VII's Lady Chapel
+    B(4.2, 17.8, -79.5, -64.5, 68), // the west towers
+    B(-17.8, -4.2, -79.5, -64.5, 68),
+  ],
+  stPauls: [
+    B(-22, 22, -67, 76, 18), // nave, aisles and choir
+    B(-43, 43, -17, 5, 28), // transepts
+    B(-18.5, 18.5, -24.5, 12.5, 55), // the dome drum
+    B(-15, 15, -79.5, -68, 24), // the portico
+    B(17.4, 30.6, -77.2, -60.8, 65), // the west towers
+    B(-30.6, -17.4, -77.2, -60.8, 65),
+    B(-14, 14, 76, 90, 28), // the apse
+  ],
+  monument: [B(-3.2, 3.2, -3.2, 3.2, 13), B(-1.7, 1.7, -1.7, 1.7, 48)],
+  countyHall: [
+    B(-110, 110, -50, -32, 30),
+    B(-24, 24, -42, -24, 36),
+    B(94, 112, -42, 2, 32),
+    B(-112, -94, -42, 2, 32),
+    B(-98, 98, 26, 50, 28),
+    B(94, 112, -8, 48, 30),
+    B(-112, -94, -8, 48, 30),
+    B(-94, 94, -8, 8, 26),
+  ],
+  nationalGallery: [
+    B(-95, 95, -60, -20, 19), // the main range
+    B(-13, 13, -67, -57, 18), // the portico
+    B(74.5, 93.5, -60, -36, 24), // the end pavilions
+    B(-93.5, -74.5, -60, -36, 24),
+    B(-8.4, 8.4, -28.4, -11.6, 38), // the dome
+    B(-80, 80, 0, 60, 14), // the rear galleries
+  ],
+  tateModern: [
+    B(-82, 82, -30, 14, 33), // the turbine hall block
+    B(-4.6, 4.6, -12.6, -3.4, 99), // the chimney
+    B(-52, 52, 16, 60, 24), // the Switch House
+    B(-40, 40, 22, 54, 64),
+  ],
+  shard: [B(-40, 40, -30, 30, 7), B(-26, 26, -26, 26, 120)],
+  gherkin: [B(-28, 28, -28, 28, 6), B(-16, 16, -16, 16, 60)],
 };
 
 /** The nominal solids of a kind in LOCAL coordinates of the spec (applies the swap, the passage clip). */

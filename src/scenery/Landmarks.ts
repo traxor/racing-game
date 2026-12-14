@@ -84,6 +84,7 @@ const SURFACES: Record<
   ledR: { color: [0.8, 0.08, 0.06], rough: 0.4, metal: 0, emissive: { color: [1, 0.12, 0.08], day: 0.35, night: 1.8 } },
   ledB: { color: [0.08, 0.2, 0.85], rough: 0.4, metal: 0, emissive: { color: [0.15, 0.35, 1], day: 0.35, night: 1.8 } },
   ledG: { color: [0.08, 0.7, 0.35], rough: 0.4, metal: 0, emissive: { color: [0.2, 1, 0.45], day: 0.35, night: 1.6 } },
+  white: { color: [0.86, 0.87, 0.88], rough: 0.55, metal: 0.05 },
 };
 
 export async function buildLandmarks(ctx: LandmarkBuildContext): Promise<LandmarkRender> {

@@ -208,7 +208,20 @@ export type LandmarkKind =
   | "steinwayTower"
   | "centralParkTower"
   | "one57"
-  | "williamsburgBridge";
+  | "williamsburgBridge"
+  // Thames Reach (London, src/scenery/LandmarkModelsLondon.ts)
+  | "palaceOfWestminster"
+  | "towerBridge"
+  | "londonEye"
+  | "nelsonsColumn"
+  | "westminsterAbbey"
+  | "stPauls"
+  | "monument"
+  | "countyHall"
+  | "nationalGallery"
+  | "tateModern"
+  | "shard"
+  | "gherkin";
 
 /** A landmark, fitted to its real footprint: centre, heading (0 = +Z, the building's local +Z axis, its "front" is
  *  local -Z unless the kind says otherwise), half extents across (local x) and along (local z), and a height scale

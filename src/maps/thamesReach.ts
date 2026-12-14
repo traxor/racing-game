@@ -1,0 +1,349 @@
+// Thames Reach: central London at 0.85 scale, traced from OpenStreetMap (© OpenStreetMap contributors, ODbL; the data is
+// generated into ./thamesReachData.ts by `node scripts/city-osm.mjs london build`, config scripts/cities/london.mjs).
+// Real streets, real building footprints, the real river; four strip cuts shorten the lap (docs/PLAN-v31-maps.md,
+// "Scale: cut the city, don't shrink it"); the famous buildings are hand-modelled landmarks.
+//
+// Route (clockwise): the Victoria Embankment east from Westminster Bridge past Cleopatra's Needle and under Waterloo
+// Bridge, the Blackfriars Underpass and the Upper Thames Street tunnel, Lower Thames Street past the Monument to the
+// Tower, over Tower Bridge, west along Tooley Street under the brick viaducts with the Shard overhead, Southwark Street
+// and Stamford Street past Tate Modern to Waterloo, Westminster Bridge Road past County Hall and the London Eye, over
+// Westminster Bridge, round Parliament Square, up Whitehall to Trafalgar Square and back down Northumberland Avenue.
+//
+// Dev map for now (maps/index.ts DEV_MAPS): the rain, the Tower Bridge bascule and the A / B branches are later work
+// packages (docs/PLAN-v31-maps.md WP4b / WP5); THAMES_BRANCHES is generated here and used by them.
+import { buildRoad, filletPolyline, nearestArc, roadLength } from "./roadDsl";
+import type { RoadSpec } from "./roadDsl";
+import {
+  THAMES_BRIDGES,
+  THAMES_FOOTPRINTS,
+  THAMES_FOOTPRINT_STYLES,
+  THAMES_HALF,
+  THAMES_HEIGHT_SCALE,
+  THAMES_LAND,
+  THAMES_LANDMARKS,
+  THAMES_ROUTE,
+} from "./thamesReachData";
+import type { ArcRange, BridgeSpec, CityFootprint, ItemRow, LandmarkSpec, MapDefinition, TrackPlacement } from "./types";
+
+const N = THAMES_ROUTE.length;
+function wp(name: string): number {
+  const i = THAMES_ROUTE.findIndex((p) => p[2] === name);
+  if (i < 0) throw new Error(`thamesReach: no waypoint ${name}`);
+  return i;
+}
+
+/** Kinks under this (degrees) are OSM digitising noise along a straight street: moved onto the chord of their neighbours. */
+const NOISE_KINK_DEG = 4;
+function straightenNoise(pts: [number, number][]): [number, number][] {
+  const out = pts.map((p) => [p[0], p[1]] as [number, number]);
+  const n = out.length;
+  for (let i = 0; i < n; i++) {
+    const a = out[(i - 1 + n) % n]!,
+      b = out[i]!,
+      c = out[(i + 1) % n]!;
+    const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
+    const deg = Math.abs((((t * 180) / Math.PI + 540) % 360) - 180);
+    if (deg >= NOISE_KINK_DEG) continue;
+    const dx = c[0] - a[0],
+      dz = c[1] - a[1];
+    const u = ((b[0] - a[0]) * dx + (b[1] - a[1]) * dz) / (dx * dx + dz * dz);
+    out[i] = [a[0] + u * dx, a[1] + u * dz];
+  }
+  return out;
+}
+
+/** Douglas-Peucker on an open polyline: drops points within `tol` metres of the chord (digitising jitter, 1-2 m jogs). */
+function simplify(pts: [number, number][], tol: number): [number, number][] {
+  if (pts.length < 3) return pts;
+  const a = pts[0]!;
+  const b = pts[pts.length - 1]!;
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  const len = Math.hypot(dx, dz) || 1;
+  let worst = 0;
+  let at = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = Math.abs((pts[i]![0] - a[0]) * dz - (pts[i]![1] - a[1]) * dx) / len;
+    if (d > worst) {
+      worst = d;
+      at = i;
+    }
+  }
+  if (worst <= tol) return [a, b];
+  const left = simplify(pts.slice(0, at + 1), tol);
+  return [...left.slice(0, -1), ...simplify(pts.slice(at), tol)];
+}
+
+/** Simplified between the named waypoints (they stay exactly where the generator put them: landmarks are fitted to them). */
+function simplifyRoute(tol: number): [number, number][] {
+  const out: [number, number][] = [];
+  let from = 0;
+  for (let i = 1; i <= THAMES_ROUTE.length; i++) {
+    const end = i === THAMES_ROUTE.length;
+    if (!end && !THAMES_ROUTE[i]![2]) continue;
+    const part = THAMES_ROUTE.slice(from, Math.min(i + 1, THAMES_ROUTE.length)).map(([x, z]) => [x, z] as [number, number]);
+    const s = simplify(part, tol);
+    out.push(...(from === 0 ? s : s.slice(1)));
+    from = i;
+  }
+  return out;
+}
+
+const PTS = straightenNoise(simplifyRoute(4));
+const M = PTS.length;
+
+/** Corner fillet radius from the turn angle at each point: gentle kinks of the street line sweep wide, junction corners are
+ *  tight (a radius bigger than its legs allow is shrunk to fit: THAMES_FILLET_WARNINGS). */
+function radiusAt(i: number): number {
+  const a = PTS[(i - 1 + M) % M]!,
+    b = PTS[i]!,
+    c = PTS[(i + 1) % M]!;
+  const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
+  const deg = Math.abs((((t * 180) / Math.PI + 540) % 360) - 180);
+  return deg < 12 ? 220 : deg < 30 ? 90 : deg < 60 ? 45 : 26;
+}
+
+const FILLET = filletPolyline(
+  PTS,
+  PTS.map((_, i) => radiusAt(i)),
+);
+const SEGMENTS = FILLET.segments;
+const LENGTH = roadLength(SEGMENTS);
+
+const BASE: RoadSpec = { x: FILLET.x, z: FILLET.z, heading: FILLET.heading, segments: SEGMENTS };
+const arcAt = (x: number, z: number): number => nearestArc(BASE, x, z);
+function arcOnLeg(i: number, t: number): number {
+  const a = THAMES_ROUTE[i]!;
+  const b = THAMES_ROUTE[(i + 1) % N]!;
+  return arcAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+}
+/** DSL arc length `m` metres of road past waypoint `name` (negative: before it). */
+function arcAfter(name: string, m: number): number {
+  const p = THAMES_ROUTE[wp(name)]!;
+  return (((arcAt(p[0], p[1]) + m) % LENGTH) + LENGTH) % LENGTH;
+}
+
+/** Start line: on the Embankment, 40 m past the first waypoint (Westminster Bridge and the Elizabeth Tower behind). */
+const START_S = arcAfter("start", 40);
+const lap = (s: number): number => (((s - START_S) % LENGTH) + LENGTH) % LENGTH;
+const at = (s: number, lateral = 0): TrackPlacement => ({ distance: lap(s), lateral });
+const row = (s: number, count: number, spacing?: number): ItemRow => ({ distance: lap(s), count, spacing });
+const span = (s0: number, s1: number): ArcRange => ({ from: lap(s0), to: lap(s1) });
+
+// ------------------------------------------------------------------ water crossings (bridges)
+
+function inLand(x: number, z: number): boolean {
+  for (const { ring } of THAMES_LAND) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, zi] = ring[i]!;
+      const [xj, zj] = ring[j]!;
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+    }
+    if (inside) return true;
+  }
+  return false;
+}
+
+/** Arc ranges where the route crosses water (sampled along the legs), padded onto the quays. */
+function waterCrossings(pad: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < N; i++) {
+    const a = THAMES_ROUTE[i]!;
+    const b = THAMES_ROUTE[(i + 1) % N]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let run: number | null = null;
+    const steps = Math.ceil(len);
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const wet = !inLand(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+      if (wet && run === null) run = t;
+      if ((!wet || k === steps) && run !== null) {
+        const s0 = arcOnLeg(i, run) - pad;
+        const s1 = arcOnLeg(i, t) + pad;
+        const prev = out[out.length - 1];
+        if (prev && s0 <= prev[1] + 2) prev[1] = Math.max(prev[1], s1);
+        else out.push([s0, s1]);
+        run = null;
+      }
+    }
+  }
+  return out;
+}
+const CROSSINGS = waterCrossings(7);
+
+// ------------------------------------------------------------------ road
+
+/** Half-widths (default 7.5 m): the wide Embankment and Whitehall, the bridges, narrower side streets. */
+const WIDTHS = [
+  { from: 20, to: arcAfter("temple", 60), ramp: 18, halfWidth: 9.5 }, // Victoria Embankment (after the DSL arc 0 seam)
+  { from: arcAfter("lts2", 0), to: arcAfter("tbApproach", -30), ramp: 9, halfWidth: 8.5 }, // Lower Thames Street
+  { from: arcAfter("wmBridgeE", -20), to: arcAfter("psq1", -20), ramp: 9, halfWidth: 9 }, // Westminster Bridge
+  { from: arcAfter("whitehall1", 0), to: arcAfter("whitehall3", 0), ramp: 9, halfWidth: 8.5 }, // Whitehall
+].sort((a, b) => a.from - b.from);
+
+/** Bridges hump a little over the water (0.6 m, long ones 1.2 m), as on Stockholm's. */
+function elevation(): [number, number][] {
+  const keys: [number, number][] = [];
+  for (const [s0, s1] of CROSSINGS) {
+    const mid = (s0 + s1) / 2;
+    const long = s1 - s0 > 45;
+    keys.push([s0 - 35, 0], [mid, long ? 1.2 : 0.6], [s1 + 35, 0]);
+  }
+  keys.sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  for (const k of keys) {
+    const p = out[out.length - 1];
+    if (p && k[0] - p[0] < 15) p[1] = Math.max(p[1], k[1]);
+    else out.push([k[0], k[1]]);
+  }
+  return out;
+}
+
+export const THAMES_ROAD_SPEC: RoadSpec = {
+  x: FILLET.x,
+  z: FILLET.z,
+  heading: FILLET.heading,
+  segments: SEGMENTS,
+  startAt: START_S,
+  elevation: elevation(),
+  halfWidth: 7.5,
+  widths: WIDTHS,
+};
+
+const BRIDGES: BridgeSpec[] = CROSSINGS.map(([s0, s1]) => ({ ...span(s0, s1), flare: 1.5, lineMargin: 1 }));
+/** The named bridge ranges of the data (Tower Bridge for the bascule event, Westminster Bridge), as lap arcs. */
+export const THAMES_BRIDGE_ARCS = THAMES_BRIDGES.map(([x0, z0, x1, z1, name]) => ({
+  name,
+  from: lap(arcAt(x0, z0)),
+  to: lap(arcAt(x1, z1)),
+}));
+
+// ------------------------------------------------------------------ pickups
+
+/** Item rows about every 420 m along the lap (not on a bridge), 3-5 boxes wide. */
+function itemRows(): ItemRow[] {
+  const out: ItemRow[] = [];
+  for (let s = 260, k = 0; s < LENGTH - 200; s += 420, k++) {
+    let a = START_S + s;
+    // nudge off the water crossings
+    for (const [s0, s1] of CROSSINGS) if (a > s0 - 40 && a < s1 + 40) a = s1 + 60;
+    out.push(row(a, 3 + (k % 3), 3));
+  }
+  return out;
+}
+const ROWS = itemRows();
+
+// ------------------------------------------------------------------ city
+
+const FOOTPRINTS: CityFootprint[] = [];
+for (let i = 0; i < THAMES_FOOTPRINTS.length; i += 7) {
+  const f = THAMES_FOOTPRINTS;
+  FOOTPRINTS.push({
+    x: f[i]!,
+    z: f[i + 1]!,
+    halfWidth: f[i + 2]!,
+    halfDepth: f[i + 3]!,
+    heading: f[i + 4]!,
+    height: f[i + 5]!,
+    style: THAMES_FOOTPRINT_STYLES[f[i + 6]!]!,
+  });
+}
+
+const LANDMARKS: LandmarkSpec[] = THAMES_LANDMARKS.filter((l) => !("skyline" in l)).map((l) => ({
+  kind: l.kind,
+  x: l.x,
+  z: l.z,
+  heading: l.heading,
+  halfWidth: l.halfWidth,
+  halfDepth: l.halfDepth,
+  heightScale: THAMES_HEIGHT_SCALE,
+  ...("passage" in l ? { passage: l.passage } : {}),
+}));
+/** The skyline silhouettes (placed at their real bearings from the route, beyond the playable area). */
+export const THAMES_SKYLINE: LandmarkSpec[] = THAMES_LANDMARKS.filter((l) => "skyline" in l).map((l) => ({
+  kind: l.kind,
+  x: l.x,
+  z: l.z,
+  heading: l.heading,
+  halfWidth: l.halfWidth,
+  halfDepth: l.halfDepth,
+  heightScale: THAMES_HEIGHT_SCALE,
+}));
+
+export const THAMES_REACH: MapDefinition = {
+  id: "thames-reach",
+  name: "Thames Reach",
+  blurb:
+    "Central London along the river: the Embankment from Westminster Bridge, the Blackfriars underpass, Tower Bridge, Tooley Street under the viaducts, then Whitehall and Trafalgar Square. Real streets at 0.85 scale.",
+  credit: "Map data © OpenStreetMap contributors",
+  difficulty: "hard",
+  defaultLaps: 2,
+  halfWidth: 7.5,
+  controlPoints: buildRoad(THAMES_ROAD_SPEC),
+  spawn: { distance: LENGTH - 5, lateral: 0 },
+  dummies: [at(arcAfter("temple", 200), 4.5), at(arcAfter("tooley2", 60), 4.5), at(arcAfter("whitehall2", 30), 4.5)],
+  pickups: [at(arcAfter("blackfriars", 150), 0), at(arcAfter("stamford2", 40), 0)],
+  itemRows: ROWS,
+  boostPads: [
+    at(arcAfter("start", 120)),
+    at(arcAfter("lts2", 40)),
+    at(arcAfter("tooley1", 40)),
+    at(arcAfter("southwark1", 30)),
+    at(arcAfter("wbr2", 30)),
+    at(arcAfter("whitehall1", 60)),
+  ],
+  repairKits: [
+    at(arcAfter("needle", 130), 3),
+    at(arcAfter("tooley3", 90), -3),
+    at(arcAfter("stamford4", 10), 3),
+    at(arcAfter("whitehall2", 120), -3),
+  ],
+  barriers: [],
+  bridges: BRIDGES,
+  boundary: { distance: 5, wallWater: true },
+  city: {
+    grid: { originX: 0, originZ: 0, angle: 0, cell: 130 },
+    sidewalk: 3,
+    districts: [],
+    footprints: FOOTPRINTS,
+    landmarks: LANDMARKS,
+    palette: "default",
+    reach: 110,
+    streetStubs: false,
+  },
+  theme: {
+    // a grey wet afternoon: the low sun a pale patch behind cloud, cool flat light, brown river
+    sunDirection: [-0.35, -0.45, -0.82],
+    sunColor: [0.86, 0.88, 0.94],
+    sunIntensity: 1.2,
+    skyZenith: [0.42, 0.47, 0.54],
+    skyHorizon: [0.66, 0.69, 0.73],
+    haze: [0.62, 0.65, 0.69],
+    fogDensity: 0.0021,
+    fillIntensity: 0.9,
+    saturation: 0.82,
+    contrast: 1.04,
+    envIntensityScale: 0.8,
+    envFile: "/assets/env/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
+    sun: { disc: 0.3, glare: 0.3 },
+  },
+  terrain: {
+    size: THAMES_HALF * 2,
+    resolution: 761,
+    hillAmplitude: 0,
+    hillWavelength: 100,
+    flatMargin: 0,
+    blendWidth: 1,
+    baseHeight: -0.06,
+    waterLevel: -1.6,
+    land: { polygons: THAMES_LAND.map((l) => l.ring), bedDepth: 4 },
+    surface: "city",
+  },
+  scenery: [],
+};
+
+/** Fillet warnings (radii shrunk to fit their legs). */
+export const THAMES_FILLET_WARNINGS: readonly string[] = FILLET.warnings;
+export const THAMES_LENGTH = LENGTH;
+export { N as THAMES_ROUTE_POINTS };

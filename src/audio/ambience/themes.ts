@@ -74,6 +74,7 @@ export const MAP_THEMES: Record<string, AmbienceTheme> = {
   "frostline-pass": "alpine",
   "long-test": "forest",
   stockholm: "cityDay",
+  "thames-reach": "cityDay",
 };
 
 export function ambienceThemeForMap(mapId: string): AmbienceTheme {

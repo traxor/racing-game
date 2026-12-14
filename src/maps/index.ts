@@ -11,6 +11,7 @@ import { SKYLINE_LOOP, SKYLINE_LOOP_ROAD_SPEC } from "./skylineLoop";
 import { STOCKHOLM, STOCKHOLM_ROAD_SPEC } from "./stockholm";
 import { PINEWOOD_RIDGE, PINEWOOD_ROAD_SPEC } from "./pinewoodRidge";
 import { SUNSET_CANYON, SUNSET_CANYON_ROAD_SPEC } from "./sunsetCanyon";
+import { THAMES_REACH, THAMES_ROAD_SPEC } from "./thamesReach";
 import { TEST_OVAL } from "./testOval";
 import { TRAINING_GROUNDS, TRAINING_GROUNDS_ROAD_SPEC } from "./trainingGrounds";
 import type { RoadSpec } from "./roadDsl";
@@ -34,10 +35,11 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [FROSTLINE_PASS.id]: FROSTLINE_ROAD_SPEC,
   [STOCKHOLM.id]: STOCKHOLM_ROAD_SPEC,
   [TRAINING_GROUNDS.id]: TRAINING_GROUNDS_ROAD_SPEC,
+  [THAMES_REACH.id]: THAMES_ROAD_SPEC,
 };
 
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
-export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT, NYC_LANDMARKS, JUMP_TEST, RAIN_TEST, LONG_TEST];
+export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT, NYC_LANDMARKS, JUMP_TEST, RAIN_TEST, LONG_TEST, THAMES_REACH];
 
 /** Hidden maps: the tutorial's Training Grounds. In ALL_MAPS (getMap and the caches find it), in neither menu list. */
 export const TUTORIAL_MAPS: readonly MapDefinition[] = [TRAINING_GROUNDS];
