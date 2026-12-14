@@ -375,6 +375,40 @@ export class RaycastVehicle {
   }
 
   /**
+   * A flipped car whose body rests on the ground (a short ray straight down from the centre of mass) loses its slide to
+   * friction (TUNING.car.flipScrubDecel along the ground plane) and its spin to damping, so a roof slide down a slope ends
+   * instead of lasting for ten seconds. A car in the air has nothing below it and tumbles on.
+   */
+  private scrubFlipped(dt: number): void {
+    const c = this.spec;
+    this.from.copyFrom(this.com);
+    this.to.copyFrom(this.com);
+    this.to.y -= c.flipScrubReach;
+    const ray = this.ray;
+    ray.reset(this.from, this.to);
+    this.physics.raycastToRef(this.from, this.to, ray, { collideWith: GROUND_QUERY });
+    if (!ray.hasHit) return;
+    const n = ray.hitNormalWorld;
+    const vel = this.vel;
+    // velocity in the ground plane
+    const vn = Vector3.Dot(vel, n);
+    const tx = vel.x - n.x * vn;
+    const ty = vel.y - n.y * vn;
+    const tz = vel.z - n.z * vn;
+    const ts = Math.sqrt(tx * tx + ty * ty + tz * tz);
+    if (ts > 1e-4) {
+      const k = Math.max(0, ts - c.flipScrubDecel * dt) / ts - 1; // <= 0: the change as a share of the tangential velocity
+      vel.x += tx * k;
+      vel.y += ty * k;
+      vel.z += tz * k;
+    }
+    const damp = Math.exp(-c.flipScrubSpin * dt);
+    this.angVel.scaleInPlace(damp);
+    this.body.setLinearVelocity(vel);
+    this.body.setAngularVelocity(this.angVel);
+  }
+
+  /**
    * One tick of forces. `mods` = handling multipliers from part damage (Damage.ts handlingMods); `gripMul` = an extra
    * per-wheel multiplier on lateral grip and mu for this tick only (the oil slicks the wheels are in).
    */
@@ -475,6 +509,7 @@ export class RaycastVehicle {
     this.iceFrac = grounded > 0 ? iceWheels / grounded : 0;
     if (this.up.y < 0.35 && speed < 4) this.flippedTime += dt;
     else this.flippedTime = 0;
+    if (this.up.y < 0.35) this.scrubFlipped(dt);
 
     // ------------------------------------------------ drag + downforce at the centre of mass
     if (speed > 0.01) {

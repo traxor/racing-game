@@ -27,6 +27,8 @@ const NAMES = [
   "stuck: beached on a log shows the hint, is never reset by the game, manual reset clears it",
   "stuck: flipped in the open is turned back and never shows the hint",
   "stuck: an idle upright car never shows the hint",
+  "stuck: a car sliding on its roof at 20 m/s downhill is scrubbed to a stop and turned back",
+  "stuck: a car tumbling in the air is not turned back early",
 ];
 
 class Rec {
@@ -150,6 +152,79 @@ function flipped(session: RaceSession, r: Rec): void {
   r.ok("never showed the hint", !anyHint);
 }
 
+/** A road spot on a downhill stretch (heading along the fall), steepest of a sample along the lap. */
+function downhillSpot(session: RaceSession): { x: number; z: number; heading: number; grade: number } {
+  const track = session.track;
+  let best = { x: 0, z: 0, heading: 0, grade: -1 };
+  for (let s = 20; s < track.length - 40; s += 10) {
+    const a = track.spotAt(s, 0);
+    const b = track.spotAt(s + 20, 0);
+    const grade = (a.position.y - b.position.y) / 20;
+    if (grade > best.grade) best = { x: a.position.x, z: a.position.z, heading: a.heading, grade };
+  }
+  return best;
+}
+
+function roofSlide(session: RaceSession, r: Rec): void {
+  const d = session.debug;
+  begin(d);
+  const sp = downhillSpot(session);
+  r.ok("a downhill stretch to test on (grade >= 3%)", sp.grade >= 0.03, sp.grade.toFixed(3), ">= 0.03");
+  d.teleportCar(0, sp.x, sp.z, sp.heading, 0);
+  const st = d.carState(0);
+  st.rot = qmul(st.rot, [0, 0, 1, 0]); // upside down
+  st.pos = [st.pos[0], st.pos[1] + 0.3, st.pos[2]];
+  const v = 20;
+  st.linVel = [Math.sin(sp.heading) * v, -v * sp.grade, Math.cos(sp.heading) * v];
+  st.angVel = [0, 0, 0];
+  d.setCarState(0, st);
+  const x0 = st.pos[0];
+  const z0 = st.pos[2];
+  let slideEnd = -1;
+  let slideDist = 0;
+  let upright = -1;
+  let anyHint = false;
+  for (let t = 0; t < 12; t += DT) {
+    const x = d.advance(DT).racers[0]!;
+    if (x.stuckHint) anyHint = true;
+    const lv = d.carState(0).linVel;
+    const sp2 = Math.hypot(lv[0], lv[2]);
+    if (slideEnd < 0 && sp2 < 4 && x.upY < 0.35) {
+      slideEnd = t + DT;
+      slideDist = Math.hypot(x.pos[0] - x0, x.pos[2] - z0);
+    }
+    if (upright < 0 && x.upY > 0.9 && x.wheelsGrounded >= 3) upright = t + DT;
+  }
+  r.range("the roof slide slows below 4 m/s within (s)", slideEnd < 0 ? 99 : slideEnd, 0.5, 3.5);
+  r.range("... after sliding at most (m)", slideDist, 0, 40);
+  r.range("back on its wheels within (s)", upright < 0 ? 99 : upright, 1.2, 5.5);
+  r.ok("never showed the hint", !anyHint);
+}
+
+function airTumble(session: RaceSession, r: Rec): void {
+  const d = session.debug;
+  begin(d);
+  const s = session.track.spotAt(60, 0);
+  d.teleportCar(0, s.position.x, s.position.z, s.heading, 0);
+  const st = d.carState(0);
+  st.rot = qmul(st.rot, [0, 0, 1, 0]); // upside down, high up, moving: it is still falling
+  st.pos = [st.pos[0], st.pos[1] + 40, st.pos[2]];
+  st.linVel = [0, 0, 0];
+  st.vehicle.flippedTime = 0;
+  d.setCarState(0, st);
+  const y0 = st.pos[1];
+  let minUp = 1;
+  let t = 0;
+  // free fall from 40 m takes well over 1.3 s: past flipRecoverTime. A recovery would teleport the car down to the road.
+  for (; t < 1.3; t += DT) {
+    const x = d.advance(DT).racers[0]!;
+    minUp = Math.min(minUp, x.upY);
+  }
+  const y = d.snapshot().racers[0]!.pos[1];
+  r.ok("still in the air after flipRecoverTime (not put back on the road)", y > y0 - 25 && y < y0, (y0 - y).toFixed(1), "< 25 m fallen");
+  r.ok("the tumble itself is untouched (was upside down)", minUp < 0.9, minUp.toFixed(2));
+}
+
 function idle(session: RaceSession, r: Rec): void {
   const d = session.debug;
   begin(d);
@@ -167,6 +242,8 @@ export async function runStuckScenarios(ctx: Ctx, filter?: string): Promise<Scen
     [NAMES[0]!, "sunset-canyon", beached],
     [NAMES[1]!, "test-oval", flipped],
     [NAMES[2]!, "test-oval", idle],
+    [NAMES[3]!, "pinewood-ridge", roofSlide],
+    [NAMES[4]!, "test-oval", airTumble],
   ];
   for (const [name, mapId, fn] of jobs) {
     if (!want(name)) continue;

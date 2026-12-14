@@ -201,6 +201,12 @@ export const TUNING = {
     driftExitMinTime: 0.15, // s: ... after at least this long
     driftExitMaxTime: 1, // s, longest the exit lasts
     flipRecoverTime: 1.2, // s upside down / on the side and nearly still before the car is flipped back
+    // A flipped car that touches the ground (roof / side on the road) scrubs like metal on asphalt, so a roof slide ends and the
+    // "nearly still" recovery above fires. Only while up.y < 0.35 and the body is within flipScrubReach of the ground: a car
+    // tumbling through the air keeps its tumble.
+    flipScrubDecel: 10, // m/s^2 friction along the ground plane against the sliding velocity (never more than the speed left in one tick)
+    flipScrubSpin: 3, // 1/s exponential damping of the angular velocity while scrubbing
+    flipScrubReach: 1.4, // m, ray from the centre of mass straight down: the body counts as touching the ground within this
     // On the ploughed ice lane (RoadSurfaceKind "ice", docs/PLAN-v8-snow.md WP1), per ice wheel. [spec] per class.
     ice: {
       gripFactor: 0.42, // x lateral grip / mu
