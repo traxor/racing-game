@@ -566,6 +566,11 @@ export function dmgKindFromCode(k: unknown): NetDmgKind | null {
   return typeof k === "number" && Number.isInteger(k) ? (DMG_KINDS[k] ?? null) : null;
 }
 
+/** The item of a `dmg.i` wire code, or null when it is absent or not an index of ITEM_IDS (an old or forged event: no item). */
+export function dmgItemFromCode(i: unknown): ItemId | null {
+  return typeof i === "number" && Number.isInteger(i) ? (ITEM_IDS[i] ?? null) : null;
+}
+
 /** Gameplay events since the previous snapshot (snapshots arrive in order over the reliable channel). */
 export type NetEvent =
   | {
@@ -599,10 +604,12 @@ export type NetEvent =
   | { type: "bulletHit"; tick: number; h: [number, number, number, 0 | 1][] }
   /**
    * Protocol v8: car `car` lost `hp` hit points (shields took `ab` more), credited to racer `src` (-1 = the world: crash,
-   * water); `k` = DMG_KINDS code; `w: 1` = this hit wrecked it. Sent only to the two racers involved (server/dmgEvents.ts),
+   * water); `k` = DMG_KINDS code; `w: 1` = this hit wrecked it;
+   * `i` = the weapon's index in ITEM_IDS (additive, v26: absent = no item, e.g. a crash; read with `dmgItemFromCode`, which
+   * ignores an out-of-range value). Sent only to the two racers involved (server/dmgEvents.ts),
    * hp / ab rounded to 0.1, merged per (src, car, k) within a snapshot for bullets, crashes and water.
    */
-  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1 }
+  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1; i?: number }
   /** v23: tether `id` attached (the hook cue at `at`; `k` = NET_TETHER_KINDS code, `o` owner racer, `a` / `b` the cars at the ends, -1 = a world end). */
   | { type: "tetherHit"; tick: number; id: number; k: number; o: number; a: number; b: number; at: [number, number, number] }
   /** v23: tether `id` broke (the snap cue at `at`, the middle of the cable; `c` = NET_TETHER_CAUSES code). */
