@@ -2,6 +2,7 @@
 import { CANAL_QUARTER, CANAL_QUARTER_ROAD_SPEC } from "./canalQuarter";
 import { CITY_TEST } from "./cityTest";
 import { CITY_TEST_NIGHT } from "./cityTestNight";
+import { EVENTS_TEST } from "./eventsTest";
 import { FROSTLINE_PASS, FROSTLINE_ROAD_SPEC } from "./frostlinePass";
 import { SKYLINE_LOOP, SKYLINE_LOOP_ROAD_SPEC } from "./skylineLoop";
 import { STOCKHOLM, STOCKHOLM_ROAD_SPEC } from "./stockholm";
@@ -33,7 +34,7 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
 };
 
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
-export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT];
+export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT, EVENTS_TEST];
 
 /** Hidden maps: the tutorial's Training Grounds. In ALL_MAPS (getMap and the caches find it), in neither menu list. */
 export const TUTORIAL_MAPS: readonly MapDefinition[] = [TRAINING_GROUNDS];
