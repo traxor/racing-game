@@ -5,6 +5,7 @@
 // drive - drag - roll, brakes are brakeForce, gravity acts along the slope.
 import { TUNING } from "../config/tuning";
 import type { CarSpec } from "../vehicle/CarClass";
+import { wetBlend } from "../vehicle/wetGrip";
 import type { RacingLine } from "./RacingLine";
 
 const G = Math.abs(TUNING.sim.gravity);
@@ -25,10 +26,10 @@ export interface LongitudinalModel {
  * drive and brake force are scaled by the class's `spec.ice.tractionFactor` and the rolling resistance by `rollingFactor`
  * (the same numbers RaycastVehicle applies per wheel, so tuning stays in `TUNING.car.ice` / `TUNING.carClasses`).
  */
-export function longitudinalModel(spec: CarSpec, ice = false): LongitudinalModel {
+export function longitudinalModel(spec: CarSpec, ice = false, wet = 0): LongitudinalModel {
   const m = spec.mass;
   const topSpeed = spec.maxSpeedKmh / 3.6;
-  const tr = ice ? spec.ice.tractionFactor : 1;
+  const tr = ice ? spec.ice.tractionFactor : wetBlend(spec.wet.tractionFactor, wet);
   const rr = spec.rollingResistance * (ice ? spec.ice.rollingFactor : 1);
   const resist = (v: number): number => spec.airDrag * v * v + rr * (m * G + spec.downforce * v * v);
   return {
@@ -271,9 +272,9 @@ export function speedProfile(
  * landing zone. Inside, the profile is one constant speed (no braking into the lip, none in the air) of at least
  * `lineMinSpeed` x the design speed, and the landing zone counts as straight. Empty on maps whose line passes every ramp.
  */
-export function rampZones(line: RacingLine): { from: number; to: number }[] {
-  const out: { from: number; to: number }[] = [];
-  for (const r of line.ramps ?? []) if (r.side === 0) out.push({ from: r.zoneFrom, to: r.zoneTo });
+export function rampZones(line: RacingLine): { from: number; to: number; floor: number }[] {
+  const out: { from: number; to: number; floor: number }[] = [];
+  for (const r of line.ramps ?? []) if (r.side === 0) out.push({ from: r.zoneFrom, to: r.zoneTo, floor: r.jumpFloor });
   return out;
 }
 
@@ -288,7 +289,7 @@ export function computeSpeedProfile(
   drift?: DriftBudget,
 ): Float64Array {
   const n = line.n;
-  const model = longitudinalModel(spec);
+  const model = longitudinalModel(spec, false, line.wet);
   const zones = rampZones(line);
   const pinned = new Uint8Array(n);
   let kappa: Float64Array = line.kappa;
@@ -299,7 +300,8 @@ export function computeSpeedProfile(
   const ice: IceCtx | null = line.hasIce
     ? { mask: line.ice, model: longitudinalModel(spec, true), grip: iceGripScale(spec) }
     : null;
-  const v = profilePasses(line, model, kappa, aLat, fear, pinned, null, ice, drift);
+  const wet = wetCtx(line, spec, fear);
+  const v = profilePasses(line, model, kappa, aLat, fear, pinned, null, ice, drift, wet);
   if (zones.length === 0) return v;
   // pin each zone to one speed: what the free profile reaches there, within [lineMinSpeed, lineMaxSpeed] x design
   const R = TUNING.ai.ramps;
@@ -308,14 +310,39 @@ export function computeSpeedProfile(
     let lo = Infinity;
     for (let i = 0; i < n; i++) if (inZone(i, z)) lo = Math.min(lo, v[i]!);
     const d = TUNING.ramps.designSpeed;
-    const t = Math.min(model.topSpeed, Math.max(R.lineMinSpeed * d, Math.min(R.lineMaxSpeed * d, lo)));
+    // a mandatory jump (v31): its design speed is a FLOOR at the lip (the zone is flown at least that fast, up to 1.3x it)
+    const t =
+      z.floor > 0
+        ? Math.min(model.topSpeed, Math.max(z.floor, Math.min(z.floor * 1.3, lo)))
+        : Math.min(model.topSpeed, Math.max(R.lineMinSpeed * d, Math.min(R.lineMaxSpeed * d, lo)));
     for (let i = 0; i < n; i++)
       if (inZone(i, z)) {
         pinned[i] = 1;
         target[i] = t;
       }
   }
-  return profilePasses(line, model, kappa, aLat, fear, pinned, target, ice, drift);
+  return profilePasses(line, model, kappa, aLat, fear, pinned, target, ice, drift, wet);
+}
+
+/** Rain (v31 WP5): the wet grip scale of the whole line, and the puddle waypoints with their speed cap and grip. */
+interface WetCtx {
+  readonly grip: number;
+  readonly puddleGrip: number;
+  readonly puddle: Uint8Array | null;
+  /** m/s: the top speed through a puddle (just under the class's aquaplane onset, less for a fearful bot). */
+  readonly cap: number;
+}
+
+function wetCtx(line: RacingLine, spec: CarSpec, fear: number): WetCtx | null {
+  if (line.wet <= 0 && !line.hasPuddle) return null;
+  const A = TUNING.ai.rain;
+  const kmh = Math.max(A.minKmh, spec.wet.aquaplaneKmh - A.marginKmh - A.fearMarginKmh * Math.min(1, Math.max(0, fear)));
+  return {
+    grip: wetBlend(spec.wet.gripFactor, line.wet),
+    puddleGrip: spec.wet.puddleGripFactor,
+    puddle: line.hasPuddle ? line.puddle : null,
+    cap: kmh / 3.6,
+  };
 }
 
 /** The ice lane as the passes see it: the waypoints on it, the class's ice longitudinal model and its grip scale. */
@@ -336,15 +363,19 @@ function profilePasses(
   target: Float64Array | null,
   ice: IceCtx | null,
   drift?: DriftBudget,
+  wet: WetCtx | null = null,
 ): Float64Array {
   const n = line.n;
   const { ds, slope } = lineSteps(line);
   const v = new Float64Array(n);
   // on the ice lane the cornering budget and the brakes/drive are the class's ice versions
-  const gripAt = (i: number): number => (ice && ice.mask[i] ? ice.grip : 1) * (drift ? drift.gains[i]! : 1);
+  const gripAt = (i: number): number =>
+    (ice && ice.mask[i] ? ice.grip : wet ? (wet.puddle && wet.puddle[i] ? wet.puddleGrip : wet.grip) : 1) *
+    (drift ? drift.gains[i]! : 1);
   const modelAt = (i: number): LongitudinalModel => (ice && ice.mask[i] ? ice.model : model);
   for (let i = 0; i < n; i++) {
     v[i] = target && pinned[i] ? target[i]! : cornerSpeed(Math.abs(kappa[i]!), aLat * gripAt(i), fear, model.topSpeed);
+    if (wet?.puddle && wet.puddle[i] && !pinned[i]) v[i] = Math.min(v[i]!, wet.cap); // the backward pass brakes for it
   }
   // alternate the passes (two laps each settle the wrap) until nothing moves: lowering a value in the backward pass
   // can break an acceleration pair on a steep climb, and the forward pass then restores it

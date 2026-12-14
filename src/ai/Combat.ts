@@ -69,6 +69,7 @@ import { racingLine } from "./RacingLine";
 import { longitudinalModel, profileKey, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
 import { GAP_ABORT_M, GAP_MIN_LIP, rampPlan } from "./Ramps";
+import { inJumpZone } from "../track/jumps";
 import type { BotRaceView, BotSkill } from "./types";
 
 const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1]! - pair[0]!) * t;
@@ -1182,6 +1183,11 @@ export class Combat {
     const C = TUNING.ai.combat;
     const me = this.selfIndex;
     const L = track.length;
+    // v31: never on a mandatory jump's run-up, chasm or landing (a slick or a mine there costs a car its jump)
+    if (track.jumps.length > 0 && inJumpZone(track.jumps, f.s[me]!, L, 15)) {
+      this.deploySeen = 0;
+      return;
+    }
     const range = lerp2(C.deployRangeM, this.skill.aggression);
     let chaser = false;
     let farBehind = false;

@@ -40,6 +40,8 @@ import type { Car } from "../vehicle/Car";
 import { PROJECTILE_LOOKS } from "../weapons/MissileVisual";
 import { smokeTrailing } from "../weapons/smokeItem";
 import { violentScale } from "./debrisMath";
+import { mistAlpha, sprayRate, sprayStrength } from "./rainMath";
+import type { RainQuality } from "../app/GraphicsConfig";
 import { MAX_CLOUDS, setAtmosphereClouds } from "./Atmosphere";
 
 /** Blasts at or above this scale add the Skyhammer's own big dust ring (RaceSession.explosionAt) instead of the small one. */
@@ -135,6 +137,9 @@ interface CarFx {
   fire: Tracked[];
   /** White steam from the flooded engine (deep water). */
   steam: Tracked;
+  /** Rain maps (v31 WP5): the tyre spray rooster tails from the rear wheels, and a mist cloud behind the car. */
+  spray?: Tracked[];
+  mist?: Tracked;
   /** Smoke item: the puffs of a held trail, from behind the rear bumper (world space). */
   smokeTrail: Tracked;
   boostOn: boolean;
@@ -241,10 +246,18 @@ export class Particles {
 
   /** Alpine maps: the off-road wheels throw white snow (lighter, slower, brighter) instead of brown dust. */
   private readonly snow: boolean;
+  /** Rain maps: every car gets spray and mist systems (built in attachCar). */
+  private readonly rain: boolean;
+  /** Rain state (RainWorld.update): the road's wetness 0..1, the graphics setting, and the camera position the mist fades by. */
+  private rainWet = 0;
+  private rainQuality: RainQuality = "off";
+  private readonly viewer = new Vector3();
+  private viewerCar: Car | null = null;
 
-  constructor(scene: Scene, graphics: GraphicsConfig, opts: { snow?: boolean } = {}) {
+  constructor(scene: Scene, graphics: GraphicsConfig, opts: { snow?: boolean; rain?: boolean } = {}) {
     this.scene = scene;
     this.snow = opts.snow === true;
+    this.rain = opts.rain === true;
     this.useGpu = graphics.gpuParticles && GPUParticleSystem.IsSupported;
     if (this.useGpu && scene.getEngine().isWebGPU) this.guardMultiRender();
     this.blob = this.makeBlobTexture("pBlob", false);
@@ -845,6 +858,8 @@ export class Particles {
         ...fx.drift,
         ...fx.dust,
         ...fx.fire,
+        ...(fx.spray ?? []),
+        ...(fx.mist ? [fx.mist] : []),
         fx.hoodSmoke,
         fx.steam,
         fx.smokeTrail,
@@ -1087,6 +1102,79 @@ export class Particles {
       dust.push({ ps, emitterMesh: m, rate: 60 });
     }
 
+    // Rain maps (v31 WP5): rooster tails of spray off the rear wheels and a mist cloud behind the car. Both emit nothing until
+    // setRain says the road is wet (update drives the rates); started now so their shaders compile in the warm-up.
+    let spray: Tracked[] | undefined;
+    let mist: Tracked | undefined;
+    if (this.rain) {
+      const W = TUNING.weather.spray;
+      spray = [];
+      for (const sx of [-c.trackHalf, c.trackHalf]) {
+        const m = mk("spray", sx, 0.12 - car.rideHeight, -c.wheelBaseHalf);
+        const ps = this.build(
+          {
+            name: `${car.name}_spray`,
+            texture: this.smoke,
+            capacity: 140,
+            emitRate: 0,
+            life: [W.lifeS * 0.6, W.lifeS],
+            size: [W.size * 0.7, W.size],
+            power: [2.2, 4.4],
+            additive: false,
+            gravity: new Vector3(0, -2.2, 0),
+            dir1: new Vector3(sx < 0 ? -0.35 : -0.05, W.up * 0.55, -1),
+            dir2: new Vector3(sx < 0 ? 0.05 : 0.35, W.up, -0.55),
+            box: [new Vector3(-0.1, 0, -0.15), new Vector3(0.1, 0.05, 0.15)],
+            colors: [
+              [0, [0.82, 0.86, 0.9, 0]],
+              [0.12, [0.84, 0.88, 0.92, 0.2]],
+              [1, [0.8, 0.84, 0.9, 0]],
+            ],
+            sizeGradient: [
+              [0, 1],
+              [1, W.growth],
+            ],
+            angularSpeed: [-1, 1],
+            initialRotation: [0, 6.28],
+          },
+          m,
+        );
+        ps.start();
+        spray.push({ ps, emitterMesh: m, rate: W.rate / 2 });
+      }
+      const mm = mk("mist", 0, 0.4 - car.rideHeight, -c.length * 0.5);
+      const mps = this.build(
+        {
+          name: `${car.name}_mist`,
+          texture: this.smoke,
+          capacity: 90,
+          emitRate: 0,
+          life: [1.3, 2.2],
+          size: [1.4, 2.2],
+          power: [0.4, 1.2],
+          additive: false,
+          gravity: new Vector3(0, 0.05, 0),
+          dir1: new Vector3(-0.5, 0.1, -1),
+          dir2: new Vector3(0.5, 0.4, -0.6),
+          box: [new Vector3(-0.6, 0, -0.1), new Vector3(0.6, 0.3, 0.1)],
+          colors: [
+            [0, [0.8, 0.84, 0.88, 0]],
+            [0.2, [0.8, 0.84, 0.88, W.mistAlpha * 0.5]],
+            [1, [0.78, 0.82, 0.87, 0]],
+          ],
+          sizeGradient: [
+            [0, 1],
+            [1, 2.6],
+          ],
+          angularSpeed: [-0.5, 0.5],
+          initialRotation: [0, 6.28],
+        },
+        mm,
+      );
+      mps.start();
+      mist = { ps: mps, emitterMesh: mm, rate: 26 };
+    }
+
     // Damage: smoke from the hood (engine at the front), fire when wrecked, steam when the engine floods
     const hoodMesh = mk("hood", 0, 0.45 - car.rideHeight, c.length * 0.28);
     const hoodSmoke = this.build(
@@ -1234,7 +1322,17 @@ export class Particles {
       driftOn: false,
       wasInWater: false,
       sprayAt: -1,
+      spray,
+      mist,
     });
+  }
+
+  /** Rain maps: the road's wetness (0..1), the rain setting and the camera the mist fades by. Once per frame (effects/RainWorld.ts). */
+  setRain(wetness: number, quality: RainQuality, viewer: Vector3 | null, viewerCar: Car | null): void {
+    this.rainWet = wetness;
+    this.rainQuality = quality;
+    if (viewer) this.viewer.copyFrom(viewer);
+    this.viewerCar = viewerCar;
   }
 
   /** Call once per render frame. */
@@ -1256,6 +1354,22 @@ export class Particles {
       const dustK = offRoad ? Math.min(Math.max(Math.abs(car.lateralSpeed) / 4, speed / 90), 1) : 0;
       const dustRate = speed > 20 || Math.abs(car.lateralSpeed) > 2 ? dustK : 0;
       for (const d of fx.dust) d.ps.emitRate = d.rate * dustRate;
+      if (fx.spray) {
+        // wet asphalt (not off-road, not in the air): rooster tails by speed and wetness, mist behind the cars ahead of the camera
+        const wetK = offRoad || car.wheelsGrounded < 2 ? 0 : this.rainWet;
+        const strength = sprayStrength(wetK, speed / 3.6);
+        const rate = sprayRate(strength, this.rainQuality) / fx.spray.length;
+        for (const s of fx.spray) s.ps.emitRate = rate;
+        if (fx.mist) {
+          const dist = Math.hypot(
+            car.renderPosition.x - this.viewer.x,
+            car.renderPosition.y - this.viewer.y,
+            car.renderPosition.z - this.viewer.z,
+          );
+          const k = car === this.viewerCar || this.rainQuality === "off" || this.rainQuality === "low" ? 0 : mistAlpha(strength, dist) / TUNING.weather.spray.mistAlpha;
+          fx.mist.ps.emitRate = fx.mist.rate * k;
+        }
+      }
       const smoking = car.drifting && !offRoad;
       if (smoking) {
         // denser smoke with more slip
@@ -1846,7 +1960,17 @@ export class Particles {
     for (const fx of this.cars) {
       fx.exhaust.ps.dispose(false);
       fx.exhaust.emitterMesh.dispose();
-      for (const t of [...fx.flames, ...fx.drift, ...fx.dust, ...fx.fire, fx.hoodSmoke, fx.steam, fx.smokeTrail]) {
+      for (const t of [
+        ...fx.flames,
+        ...fx.drift,
+        ...fx.dust,
+        ...fx.fire,
+        ...(fx.spray ?? []),
+        ...(fx.mist ? [fx.mist] : []),
+        fx.hoodSmoke,
+        fx.steam,
+        fx.smokeTrail,
+      ]) {
         t.ps.dispose(false);
         t.emitterMesh.dispose();
       }

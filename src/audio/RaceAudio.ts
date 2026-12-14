@@ -64,6 +64,9 @@ import {
   landingCue,
   revealCue,
   rollLevels,
+  rainBedLevel,
+  rainRoofLevel,
+  wetHissLevel,
   windLevel,
 } from "./mixLogic";
 import type { IceEventKind, RollCue, TerrainSurface } from "./mixLogic";
@@ -159,6 +162,7 @@ interface CarLoops {
   squeal: LoopSlot;
   scrub: LoopSlot;
   iceHiss: LoopSlot;
+  wetHiss: LoopSlot;
   roll: Record<RollCue, LoopSlot>;
   wind: LoopSlot | null;
   boost: LoopSlot;
@@ -171,6 +175,7 @@ interface CarLoops {
   squealL: number;
   scrubL: number;
   iceHissL: number;
+  wetHissL: number;
   /** 0..1: how much of the car is on the ice lane (smoothed). */
   iceMix: number;
   windL: number;
@@ -239,9 +244,18 @@ export class RaceAudio {
   private readonly night: boolean;
   /** The map has an ice lane / tunnels and the host gave us the track to ask about them. */
   private readonly iceLane: boolean;
+  /** Rain maps (v31 WP5): the rain intensity 0..1 and the road wetness 0..1 the host feeds each frame (`setRain`). */
+  private rainI = 0;
+  private wetness = 0;
+  private rainBedL = 0;
+  private rainRoofL = 0;
+  private rainBed: LoopSlot | null = null;
+  private rainRoof: LoopSlot | null = null;
   private readonly tunnels: boolean;
   private tunnelDepth = 0;
   private tunnelWind = 1;
+  /** v31: wind from a force zone at the view car, 0..1 (RaceSession.updateWorldFx): lifts the wind loop above its speed level. */
+  private worldWind = 0;
   private listenerHint = 0;
   private readonly scratchV = new Vector3();
 
@@ -370,6 +384,7 @@ export class RaceAudio {
       frozen: !!map.terrain.frozen,
       iceLane: this.iceLane,
       world: (map.events?.length ?? 0) > 0 || (map.rockfall?.length ?? 0) > 0,
+      rain: !!map.theme?.weather?.rain,
     });
     await loadEngineWorklet(this.system.context).catch(() => undefined);
     if (this.disposed) return;
@@ -402,6 +417,7 @@ export class RaceAudio {
       squeal: new LoopSlot(s, "tyreSqueal"),
       scrub: new LoopSlot(s, "tyreScrub"),
       iceHiss: new LoopSlot(s, "iceHiss"),
+      wetHiss: new LoopSlot(s, "wetHiss"),
       roll: Object.fromEntries(ROLL_CUES.map((c) => [c, new LoopSlot(s, c)])) as Record<RollCue, LoopSlot>,
       wind: isView ? new LoopSlot(s, "wind") : null,
       boost: new LoopSlot(s, "boostBurner"),
@@ -413,6 +429,7 @@ export class RaceAudio {
       squealL: 0,
       scrubL: 0,
       iceHissL: 0,
+      wetHissL: 0,
       iceMix: 0,
       windL: 0,
     };
@@ -618,6 +635,7 @@ export class RaceAudio {
     const cam = this.host.scene.activeCamera;
     this.updateListener(dt, cam);
     this.updateTunnel(dt);
+    this.updateRain(dt);
     if (this.time - this.pickT >= PICK_EVERY_S || this.pickT === 0) {
       this.pickT = this.time;
       this.pickEngines();
@@ -680,7 +698,35 @@ export class RaceAudio {
     updateListener(this.system.context, this.listenerPos, this.fwd, this.up, this.listenerVel);
   }
 
+  /** The force-zone wind at the view car (0..1). */
+  setWorldWind(level: number): void {
+    this.worldWind = level;
+  }
+
   /** Tunnel depth at the listener (nearest road point) -> reverb send, wind / ambience / music ducks. Only on maps with tunnels. */
+  /** The host's rain (v31 WP5): intensity 0..1 and the road wetness 0..1, each frame (only rain maps call it). */
+  setRain(intensity: number, wetness: number): void {
+    this.rainI = intensity;
+    this.wetness = wetness;
+  }
+
+  /** The rain bed and the cockpit drumming (the view car): muffled in a tunnel, the roof drumming fades with speed (the wind
+   *  sweeps the roof). */
+  private updateRain(dt: number): void {
+    if (this.rainI <= 0.005 && this.rainBedL < 0.005 && !this.rainBed) return;
+    this.rainBed ??= new LoopSlot(this.sfx, "rainBed");
+    this.rainRoof ??= new LoopSlot(this.sfx, "rainRoof");
+    const view = this.racers[this.viewIndex];
+    const speed = view ? view.speedKmh : 0;
+    const k = 1 - Math.exp(-4 * dt);
+    const bedT = rainBedLevel(this.rainI) * this.tunnelWind;
+    const roofT = rainRoofLevel(this.rainI, speed) * this.tunnelWind;
+    this.rainBedL += (bedT - this.rainBedL) * k;
+    this.rainRoofL += (roofT - this.rainRoofL) * k;
+    this.rainBed.set(this.rainBedL, dt, undefined, 0.95 + 0.1 * this.rainI);
+    this.rainRoof.set(this.rainRoofL, dt);
+  }
+
   private updateTunnel(dt: number): void {
     const track = this.host.track;
     if (!this.tunnels || !track) return;
@@ -873,13 +919,17 @@ export class RaceAudio {
     L.squeal.set(L.squealL * (isView ? 0.95 : 1), dt, p, 0.95 + 0.08 * L.squealL); // a slide's pitch hardly rises
     L.scrub.set(L.scrubL * mixView * 0.8, dt, p);
     L.iceHiss.set(L.iceHissL * (isView ? 0.9 : 1), dt, p, 0.95 + 0.1 * L.iceHissL);
+    // wet road (rain maps): a hiss that grows with speed, on the road only (not on ice, not off it)
+    const wetT = this.wetness > 0.02 ? wetHissLevel(this.wetness, speed, grounded, off) : 0;
+    L.wetHissL += (wetT - L.wetHissL) * k;
+    L.wetHiss.set(L.wetHissL * (isView ? 0.8 : 1), dt, p, 0.85 + 0.35 * clamp01(speed / 60));
     const rl = rollLevels(speed, grounded, off, this.terrain, road, this.rollOut);
     for (const c of ROLL_CUES) {
       L.rollL[c] += (rl[c] - L.rollL[c]) * k;
       L.roll[c].set(L.rollL[c] * (isView ? 0.6 : 1), dt, p, 0.8 + 0.5 * clamp01(speed / 70));
     }
     if (L.wind) {
-      const wl = windLevel(car.speedKmh, airborne);
+      const wl = Math.min(1, Math.max(windLevel(car.speedKmh, airborne), this.worldWind));
       L.windL += (wl - L.windL) * k;
       L.wind.set(L.windL * 0.8 * this.tunnelWind, dt, undefined, 0.8 + 0.5 * clamp01(L.windL));
     }
@@ -895,13 +945,14 @@ export class RaceAudio {
     L.squeal.stop(0.2);
     L.scrub.stop(0.2);
     L.iceHiss.stop(0.2);
+    L.wetHiss.stop(0.2);
     for (const c of ROLL_CUES) L.roll[c].stop(0.2);
     L.boost.stop(0.2);
     L.wreck.stop(0.3);
     L.flap.stop(0.2);
     L.scrape.stop(0.2);
     L.gatling.stop(0.1);
-    L.squealL = L.scrubL = L.iceHissL = L.iceMix = 0;
+    L.squealL = L.scrubL = L.iceHissL = L.wetHissL = L.iceMix = 0;
     for (const c of ROLL_CUES) L.rollL[c] = 0;
   }
 
@@ -1337,6 +1388,7 @@ export class RaceAudio {
         L.squeal,
         L.scrub,
         L.iceHiss,
+        L.wetHiss,
         L.boost,
         L.wreck,
         L.flap,
@@ -1376,6 +1428,8 @@ export class RaceAudio {
     for (const L of this.loops) {
       L.wind?.stop(0.05);
     }
+    this.rainBed?.stop(0.1);
+    this.rainRoof?.stop(0.1);
     this.warningLoop.stop(0.05);
     this.tetherLoop.stop(0.05);
     for (const m of this.motors.values()) m.loop.stop(0.05);

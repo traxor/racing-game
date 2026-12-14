@@ -236,7 +236,8 @@ function raceAudio(r: UnitRecorder): void {
   );
   // every sfx cue is a race cue on some map, a menu cue, or an ambience cue
   const worldCues = raceCueList({ terrain: "forest", frozen: false, iceLane: false, world: true });
-  const union = new Set<SfxCueId>([...forest, ...snow, ...city, ...canyon, ...worldCues]);
+  const rainy = raceCueList({ terrain: "city", frozen: false, iceLane: false, rain: true });
+  const union = new Set<SfxCueId>([...forest, ...snow, ...city, ...canyon, ...worldCues, ...rainy]);
   const rest = (Object.keys(CUES) as SfxCueId[]).filter((id) => !union.has(id));
   r.ok(
     "race cues: the cues no race renders are menu, ambience or beds",

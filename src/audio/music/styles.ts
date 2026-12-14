@@ -555,6 +555,7 @@ export function trackIdForMap(mapId: string): TrackId {
       return "sunset-canyon";
     case "canal-quarter":
     case "city-test":
+    case "rain-test":
       return "canal-quarter";
     case "skyline-loop":
     case "city-test-night":

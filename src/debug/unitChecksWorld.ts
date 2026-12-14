@@ -1,239 +1,302 @@
-// Unit suites for the v31 world hazards (docs/PLAN-v31-maps.md WP1 + WP3): the schedule maths (periodicity, jitter bounds, windows,
-// no overlap), the crossing phases, the crane's one-blocked-slot rule, the rockfall plans (arcs, landing range, determinism), the
-// HUD warning pick and the audio cue list. Pure: a synthetic straight road along +z. The drive tests are `events:` / `rockfall:`.
+// Unit suites for the v31 world features of WP2 + WP6 (docs/PLAN-v31-maps.md sections 2 and 6): the mandatory jumps' design
+// maths (track/jumps.ts: design speed, landing zone, fall zone, assist, drop slide, guarded zones) and the force zones
+// (race/ForceZones.ts: duty cycle, falloff, direction, per-class push). Pure maths on a synthetic straight road and on the
+// dev map `jump-test`'s spline; the drive tests are `jump:` and `forces:` (src/debug/jumpScenarios.ts).
 import { TUNING } from "../config/tuning";
-import type { EventSchedule, RockfallZoneSpec, WorldEventSpec } from "../maps/types";
-import { pickWarning, warningText } from "../race/hazardWarnings";
-import { RockfallSim, buildFall, newRockState, resolveRockZone, rockAt, rockScheduleProblem } from "../race/Rockfall";
+import { DMG_KINDS, dmgKindCode, dmgKindFromCode } from "../net/protocol";
+import { JUMP_TEST } from "../maps/jumpTest";
+import type { MapDefinition, RampSpec } from "../maps/types";
+import { ForceZones, accelAt, buildForceZones, dutyLevel, spatialProfile } from "../race/ForceZones";
+import { Jumps } from "../race/Jumps";
+import { generateCheckpoints } from "../track/Checkpoints";
 import {
-  containerAt,
-  crossingState,
-  cycleStartS,
-  deriveWorldSeed,
-  eventPhase,
-  hash32,
-  newCrossingState,
-  resolveEvents,
-  scheduleProblem,
-} from "../race/worldEventMath";
-import type { CycleInfo, ResolveContext } from "../race/worldEventMath";
-import { raceCueList } from "../audio/sfx/raceCues";
-import { isNetRock } from "../net/protocol";
+  assistAccelAt,
+  inFallZone,
+  inJumpZone,
+  jumpDesignSpeeds,
+  jumpFlightDistance,
+  jumpGaps,
+  jumpTerrainRanges,
+  jumpZones,
+  onRunUp,
+  planJumps,
+  slideDropOut,
+  slowestTopSpeed,
+  speedForFlight,
+} from "../track/jumps";
+import { TrackSpline } from "../track/TrackSpline";
+import { allPickupPlacements } from "../track/placements";
+import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
+import { CarHealth } from "../vehicle/Damage";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
-const DT = TUNING.sim.fixedDt;
-const L = 1000;
-const HW = 8;
-
-/** A road along +z at x = 0 (distance d at z = d), lateral to +x. */
-const ctx: ResolveContext = {
-  locate: (d, lat) => ({ x: lat, y: 0, z: d, heading: 0 }),
-  halfWidthAt: () => HW,
-  groundAt: () => 0,
+/** A straight road along +z (right = +x, up = +y), half width 8, flat. */
+const straight = {
+  frame: (s: number) => ({
+    x: 0,
+    y: 0,
+    z: s,
+    tx: 0,
+    ty: 0,
+    tz: 1,
+    rx: 1,
+    ry: 0,
+    rz: 0,
+    ux: 0,
+    uy: 1,
+    uz: 0,
+    hw: 8,
+  }),
 };
 
-const sched = (periodS: number, offsetS: number, jitterS: number): EventSchedule => ({ periodS, offsetS, jitterS });
+const KICKER: RampSpec = { distance: 500, lateral: 0, width: 16, length: 10, height: 1.6, kind: "kicker" };
+const MAP = { ramps: [KICKER], jumps: [{ id: "chasm", kicker: 0, gap: 26 }] } as Pick<MapDefinition, "ramps" | "jumps">;
 
-const TRAIN: WorldEventSpec = {
-  id: "t",
-  kind: "train",
-  path: [
-    { x: 100, z: 400 },
-    { x: -100, z: 400 },
-  ],
-  schedule: sched(30, 8, 1.5),
-  warnS: 6,
-  lethal: true,
-  crossings: [400],
-};
+function jumpMaths(r: UnitRecorder): void {
+  const J = TUNING.world.jump;
+  // ballistics: the speed that flies a distance, and back
+  const v = speedForFlight(KICKER, 30);
+  r.near("jumpFlightDistance(speedForFlight(30)) = 30", jumpFlightDistance(KICKER, v), 30, 0.01);
+  r.ok("a faster lip speed flies further", jumpFlightDistance(KICKER, v + 1) > jumpFlightDistance(KICKER, v));
 
-const CRANE: WorldEventSpec = {
-  id: "c",
-  kind: "crane",
-  slots: [
-    { distance: 600, lateral: -3 },
-    { distance: 600, lateral: 3 },
-  ],
-  schedule: sched(20, 6, 1),
-  warnS: 3,
-  lethal: true,
-  crossings: [600],
-};
+  const plans = planJumps(MAP, straight);
+  const p = plans[0]!;
+  r.eq("one plan", plans.length, 1);
+  const des = jumpDesignSpeeds(KICKER, 26);
+  r.near("vReq flies gap + landing buffer", jumpFlightDistance(KICKER, p.vReq), 26 + J.landingBufferM, 0.02);
+  r.near("vDesign = vReq x (1 + margin)", p.vDesign, des.vReq * (1 + J.speedMargin), 1e-9);
+  r.ok("0.9 x vDesign still clears the gap", jumpFlightDistance(KICKER, p.vDesign * J.landingMinFactor) >= 26);
+  r.ok(
+    "the landing zone reaches the flight of 1.4 x vDesign",
+    p.landingTo - p.lip >= jumpFlightDistance(KICKER, p.vDesign * J.landingMaxFactor),
+  );
+  r.ok(
+    "the slowest drivable car (Bulwark, engine 50%) can reach vDesign",
+    slowestTopSpeed() >= p.vDesign,
+    `${(slowestTopSpeed() * 3.6).toFixed(0)} km/h vs ${(p.vDesign * 3.6).toFixed(0)}`,
+    "top speed >= vDesign",
+  );
+  r.range("run-up at least the minimum", p.runUp, J.minRunUpM, 1e6);
+  r.near("run-up starts runUp before the lip", p.runUpFrom, p.lip - p.runUp, 1e-9);
+  r.ok("the guarded zone covers run-up to landing", p.zone[0] < p.runUpFrom && p.zone[1] === p.landingTo);
 
-const ZONE: RockfallZoneSpec = {
-  id: "rz",
-  cliff: [
-    { x: 24, z: 100, y: 12 },
-    { x: 24, z: 160, y: 12 },
-  ],
-  road: { from: 100, to: 160 },
-  schedule: sched(40, 12, 3),
-  triggerByBlast: true,
-};
+  // fall zone: below the deck over the gap only
+  const lip = p.lip;
+  r.ok("fall: 3 m under the gap's middle", inFallZone(p, 0, -3, lip + 13));
+  r.ok("fall: on the deck over the gap (a flying car)", !inFallZone(p, 0, 1, lip + 13));
+  r.ok("fall: 3 m under the road before the lip (a tunnel, a lower road)", !inFallZone(p, 0, -3, lip - 20));
+  r.ok("fall: past the far edge", !inFallZone(p, 0, -3, lip + 30));
+  r.ok("fall: far to the side of the road", !inFallZone(p, 8 + J.fallPadM + 5, -3, lip + 13));
+  r.ok("fall: just under the deck line is not yet a fall", !inFallZone(p, 0, -J.fallTopM + 0.1, lip + 13));
+  // run-up and assist
+  r.ok("run-up: 100 m before the lip on the road", onRunUp(p, 0, 0, lip - 100));
+  r.ok("run-up: before the assist starts", !onRunUp(p, 0, 0, lip - J.assistFromM - 20));
+  r.ok("run-up: past the lip", !onRunUp(p, 0, 0, lip + 2));
+  r.ok("run-up: off the road", !onRunUp(p, 30, 0, lip - 50));
+  r.ok("run-up: on the road level only (a deck 6 m above)", !onRunUp(p, 0, 6, lip - 50));
+  r.eq("assist: none at vDesign", assistAccelAt(p, p.vDesign), 0);
+  r.eq("assist: none above vDesign", assistAccelAt(p, p.vDesign + 5), 0);
+  r.eq("assist: none when reversing", assistAccelAt(p, -3), 0);
+  r.near("assist: capped at assistAccel", assistAccelAt(p, 0), J.assistAccel, 1e-9);
+  r.near("assist: proportional near vDesign", assistAccelAt(p, p.vDesign - 1), J.assistGain, 1e-9);
+  // drop slide
+  const out = { x: 0, z: 0 };
+  const shifted = slideDropOut(p, 1, 0, lip - 100, out);
+  r.ok(
+    "drop on the run-up slides past the landing",
+    shifted > 0 && out.z >= p.landingTo,
+    `z ${out.z.toFixed(1)}`,
+    `>= ${p.landingTo}`,
+  );
+  r.eq("drop beyond the zone is untouched", slideDropOut(p, 1, 0, p.landingTo + 40, out), 0);
+  r.eq("drop well before the zone is untouched", slideDropOut(p, 1, 0, lip - 600, out), 0);
+  // zones
+  r.ok("inJumpZone: the run-up", inJumpZone(plans, lip - 100, 5000));
+  r.ok("inJumpZone: far away", !inJumpZone(plans, lip - 800, 5000));
+  r.ok("inJumpZone: wraps a lap", inJumpZone(plans, lip - 100 + 5000, 5000));
+  r.eq("jumpZones", jumpZones(plans), [[p.zone[0], p.zone[1]]]);
+  const g = jumpGaps(plans)[0]!;
+  r.ok("jumpGaps: a full gap from the lip to the far edge", g.full && g.from === lip && g.to === p.far);
+  r.eq("jumpTerrainRanges: the chasm and shoulders", jumpTerrainRanges(MAP).length, 1);
+  // a conditional jump starts off and obeys setEnabled
+  const cond = new Jumps(
+    planJumps({ ramps: [KICKER], jumps: [{ id: "bridge", kicker: 0, gap: 26, conditional: true }] }, straight),
+  );
+  r.ok("conditional jump starts disabled", !cond.isEnabled("bridge"));
+  r.ok("setEnabled returns true for a known id", cond.setEnabled("bridge", true));
+  r.ok("conditional jump enabled", cond.isEnabled(0));
+  r.ok("setEnabled returns false for an unknown id", !cond.setEnabled("nope", true));
+  const plain = new Jumps(plans);
+  r.ok("a plain jump starts enabled", plain.isEnabled("chasm"));
+  r.eq(
+    "fallAnchor one back-off ahead of the run-up start",
+    plain.fallAnchor(0)!.dist,
+    p.runUpFrom + TUNING.respawn.backM,
+  );
+  r.eq("fallAnchor of an unknown jump", plain.fallAnchor(3), null);
+  r.eq(
+    "state() lists the jump",
+    plain.state().map((s) => s.id),
+    ["chasm"],
+  );
+}
 
-const zoneCtx = { locate: (d: number, l: number) => ctx.locate(d, l), halfWidthAt: (d: number) => ctx.halfWidthAt(d) };
+function jumpDamage(r: UnitRecorder): void {
+  r.eq("DMG_KINDS stays append-only: fall is last", DMG_KINDS[DMG_KINDS.length - 1], "fall");
+  r.eq("fall wire code", dmgKindCode("fall"), 6);
+  r.eq("fall decodes", dmgKindFromCode(6), "fall");
+  const hp = new CarHealth({ maxHealth: 100, armor: 1, partResist: 1 });
+  hp.startProtect(2);
+  hp.fall();
+  const ev = hp.damageEvents;
+  r.ok("fall wrecks even a protected car", hp.wrecked && hp.health === 0);
+  r.ok(
+    "fall is recorded once as a world 'fall' event with the whole health",
+    ev.length === 1 && ev[0]!.kind === "fall" && ev[0]!.source === -1 && ev[0]!.lost === 100 && ev[0]!.wrecked,
+    JSON.stringify(ev),
+    "one fall event",
+  );
+  hp.fall();
+  r.eq("a second fall does nothing", hp.damageEvents.length, 1);
+}
 
-function schedule(r: UnitRecorder): void {
-  const seed = deriveWorldSeed(12345);
-  r.ok("the world seed is a function of the rng seed", deriveWorldSeed(12345) === seed && deriveWorldSeed(12346) !== seed);
-  r.ok("hash32 is deterministic and spreads", hash32(1, 2, 3) === hash32(1, 2, 3) && hash32(1, 2, 3) !== hash32(1, 2, 4));
-  const exact = sched(30, 8, 0);
-  r.near("no jitter: cycle n starts at offset + n x period", cycleStartS(exact, seed, 7, 5), 8 + 150);
-  const j = sched(30, 8, 1.5);
-  let inBounds = true;
-  let ordered = true;
-  let prev = -Infinity;
-  for (let n = 0; n < 200; n++) {
-    const st = cycleStartS(j, seed, 99, n);
-    if (Math.abs(st - (8 + n * 30)) > 1.5 + 1e-9) inBounds = false;
-    if (st <= prev) ordered = false;
-    prev = st;
+function jumpMap(r: UnitRecorder): void {
+  const J = TUNING.world.jump;
+  const sp = new TrackSpline(JUMP_TEST.controlPoints, JUMP_TEST.halfWidth);
+  const plans = planJumps(JUMP_TEST, sp);
+  r.eq("jump-test has one jump", plans.length, 1);
+  const p = plans[0]!;
+  r.ok("jump-test: the lip is the kicker's distance", Math.abs(p.lip - JUMP_TEST.ramps![0]!.distance) < 1e-9);
+  r.ok(
+    "jump-test: the slowest car can reach vDesign",
+    slowestTopSpeed() >= p.vDesign,
+    `${(p.vDesign * 3.6).toFixed(0)} km/h`,
+    `<= ${(slowestTopSpeed() * 3.6).toFixed(0)}`,
+  );
+  // straight from the run-up start to the end of the landing zone
+  let maxK = 0;
+  for (let d = p.zone[0]; d <= p.zone[1]; d += 2)
+    maxK = Math.max(maxK, Math.abs(sp.curvature[sp.wrap(Math.round(d / sp.ds))]!));
+  r.ok("jump-test: the road is straight over the guarded zone", maxK < 1e-4, maxK.toExponential(2), "< 1e-4");
+  r.ok("jump-test: the zone does not wrap the lap", p.zone[0] > 0 && p.zone[1] < sp.length);
+  // no gate in the zone
+  const gates = generateCheckpoints(sp, JUMP_TEST);
+  r.ok(
+    "jump-test: no checkpoint gate in the run-up, chasm or landing",
+    gates.every((gt) => gt.distance < p.zone[0] || gt.distance > p.zone[1]),
+    gates.map((gt) => gt.distance.toFixed(0)).join(","),
+    `outside ${p.zone[0].toFixed(0)}..${p.zone[1].toFixed(0)}`,
+  );
+  // no item box in the zone (the placements the map lists)
+  const boxes = allPickupPlacements(JUMP_TEST, TUNING.pickup.rowSpacing);
+  r.ok(
+    "jump-test: no item box in the guarded zone",
+    boxes.every((b) => b.distance < p.zone[0] || b.distance > p.zone[1]),
+  );
+  // every other map: any jump has a long enough run-up and a plan
+  r.eq("run-up default", p.runUp, J.minRunUpM);
+}
+
+function forceMaths(r: UnitRecorder): void {
+  const F = TUNING.world.force;
+  const box = {
+    id: "box",
+    distance: 100,
+    lateral: 0,
+    y: 1,
+    shape: "box" as const,
+    size: [10, 10, 4] as [number, number, number],
+    direction: [0, 1, 0] as [number, number, number],
+    strength: 1000,
+  };
+  const zs = buildForceZones([box], straight);
+  const z = zs[0]!;
+  r.near("zone centre z", z.cz, 100);
+  r.near("zone centre y (1 m above the road)", z.cy, 1);
+  r.near("direction [0,1,0] = the road's right (+x)", z.dx, 1);
+  r.near("direction y", z.dy, 0);
+  const up = buildForceZones([{ ...box, direction: [0, 0, 5] }], straight)[0]!;
+  r.near("upward direction is normalised", up.dy, 1);
+  // spatial profile
+  r.eq("profile: 1 at the centre", spatialProfile(z, 0, 1, 100), 1);
+  r.eq("profile: 0 outside along the road", spatialProfile(z, 0, 1, 112), 0);
+  r.eq("profile: 0 outside across", spatialProfile(z, 11, 1, 100), 0);
+  r.eq("profile: 0 above", spatialProfile(z, 0, 6, 100), 0);
+  r.eq("profile: 1 in the core (inside 1 - fade)", spatialProfile(z, 0, 1, 100 + 10 * (1 - F.fadeFraction) - 0.01), 1);
+  const a = spatialProfile(z, 0, 1, 100 + 10 * (1 - F.fadeFraction / 2));
+  const b = spatialProfile(z, 0, 1, 100 + 10 * 0.99);
+  r.ok(
+    "profile: fades monotonically toward the edge",
+    a > b && a < 1 && b > 0,
+    `${a.toFixed(3)} > ${b.toFixed(3)}`,
+    "1 > a > b > 0",
+  );
+  // capsule across the road: radius 3, half length 6
+  const cap = buildForceZones([{ ...box, shape: "capsule", size: [6, 3, 0], axis: "across" }], straight)[0]!;
+  r.eq("capsule: 1 on the axis", spatialProfile(cap, 4, 1, 100), 1);
+  r.eq("capsule: 0 beyond the end cap", spatialProfile(cap, 9.5, 1, 100), 0);
+  r.ok("capsule: round end still inside", spatialProfile(cap, 7.5, 1, 100) > 0);
+  r.eq("capsule: 0 outside the radius", spatialProfile(cap, 0, 1, 104), 0);
+  // duty cycle
+  r.eq("duty: always on without a duty cycle", dutyLevel(z, 5), 1);
+  const duty = buildForceZones([{ ...box, duty: { period: 10, offset: 2, onFraction: 0.5 } }], straight)[0]!;
+  r.eq("duty: off before its on part", dutyLevel(duty, 1), 0);
+  r.eq("duty: full in the middle of the on part", dutyLevel(duty, 4.5), 1);
+  r.eq("duty: off in the off part", dutyLevel(duty, 9), 0);
+  r.eq("duty: periodic", dutyLevel(duty, 4.5 + 30), 1);
+  r.ok("duty: a smooth edge", dutyLevel(duty, 2 + F.rampS / 2) > 0 && dutyLevel(duty, 2 + F.rampS / 2) < 1);
+  const gust = buildForceZones([{ ...box, duty: { period: 10, onFraction: 0.5, gust: true } }], straight)[0]!;
+  r.near("gust: peak mid-gust", dutyLevel(gust, 2.5), 1, 1e-9);
+  r.eq("gust: zero at its start", dutyLevel(gust, 0), 0);
+  r.eq("gust: zero in the off part", dutyLevel(gust, 7), 0);
+  const ext = buildForceZones([{ ...box, external: true, duty: { period: 10, onFraction: 0 } }], straight);
+  const fz = new ForceZones(ext);
+  r.eq("external: starts at 1", fz.levelOf(0, 0), 1);
+  r.ok("external: setLevel by id", fz.setLevel("box", 0.25));
+  r.eq("external: level follows", fz.levelOf(0, 123), 0.25);
+  r.ok("external: unknown id", !fz.setLevel("x", 1));
+  fz.setLevel("box", 7);
+  r.eq("external: clamped to 1", fz.levelOf(0, 0), 1);
+  // pressure and accelerations
+  const both = new ForceZones(
+    buildForceZones([box, { ...box, id: "second", direction: [1, 0, 0], strength: 500 }], straight),
+  );
+  const out = { x: 0, y: 0, z: 0 };
+  r.ok("pressure: pushes inside", both.pressureAt(0, 1, 100, 0, out));
+  r.near("pressure: the zones add (across)", out.x, 1000, 1e-9);
+  r.near("pressure: the zones add (along)", out.z, 500, 1e-9);
+  r.ok("pressure: nothing outside", !both.pressureAt(50, 1, 100, 0, out) && out.x === 0 && out.z === 0);
+  r.eq("intensityAt: full in the core", both.intensityAt(0, 1, 100, 0), 1);
+  const acc: Record<string, number> = {};
+  for (const c of CAR_CLASSES) {
+    const s = resolveCarSpec(c);
+    accelAt(both, 0, 1, 100, 0, s.frontalArea, s.mass, out);
+    acc[c] = out.x;
   }
-  r.ok("jitter stays within +-jitterS", inBounds);
-  r.ok("cycle starts are strictly increasing (cycles never overlap)", ordered);
-  r.ok("the same seed gives the same starts", cycleStartS(j, seed, 99, 17) === cycleStartS(j, seed, 99, 17));
-  r.ok("another seed gives other starts", cycleStartS(j, seed + 1, 99, 17) !== cycleStartS(j, seed, 99, 17));
-}
-
-function crossings(r: UnitRecorder): void {
-  const seed = 777;
-  const [train] = resolveEvents([TRAIN], ctx);
-  r.ok("the train resolves", !!train && train.kind === "train");
-  if (!train) return;
-  r.eq("the train's schedule is sound", scheduleProblem(train), null);
-  r.ok("a period shorter than a cycle is refused", scheduleProblem({ ...train, schedule: sched(10, 0, 1) }) !== null);
-  const c = train.crossings[0]!;
-  r.ok("one hazardous crossing at the road", c.hazardous && Math.abs(c.distance - 400) < 1e-6);
-  r.ok("the occupied window has a positive length", c.winB > c.winA);
-  const cs = newCrossingState();
-  const st = cycleStartS(train.schedule, seed, train.salt, 3);
-  crossingState(train, 0, seed, st + c.winA - train.warnS - 0.5, null, cs);
-  r.eq("before the warning: idle", cs.phase, "idle");
-  crossingState(train, 0, seed, st + c.winA - train.warnS + 0.1, null, cs);
-  r.eq("in the warning lead: warn", cs.phase, "warn");
-  r.range("... the time to open is within the lead", cs.toOpenS, 0, train.warnS);
-  crossingState(train, 0, seed, st + (c.winA + c.winB) / 2, null, cs);
-  r.eq("while the train is on the crossing: active", cs.phase, "active");
-  crossingState(train, 0, seed, st + c.winB + 0.2, null, cs);
-  r.eq("just after: clear", cs.phase, "clear");
-  // a full period sweep: every cycle's warn -> active -> clear, never two cycles at once
-  let sawWarn = 0;
-  let sawActive = 0;
-  for (let t = 0; t < 300; t += DT * 6) {
-    crossingState(train, 0, seed, t, null, cs);
-    if (cs.phase === "warn") sawWarn++;
-    if (cs.phase === "active") sawActive++;
-  }
-  r.ok("over 300 s the crossing warns and is occupied", sawWarn > 0 && sawActive > 0);
-  // the forced debug cycle
-  crossingState(train, 0, seed, 100 + (c.winA + c.winB) / 2, 100, cs);
-  r.eq("a forced start overrides the schedule", cs.phase, "active");
-  const cy: CycleInfo = { n: -1, startS: 0, u: 0 };
-  r.eq("idle before the first cycle", eventPhase(train, seed, 0.5, null, cy), "idle");
-}
-
-function crane(r: UnitRecorder): void {
-  const seed = 31;
-  const [cr] = resolveEvents([CRANE], ctx);
-  r.ok("the crane resolves", !!cr && cr.kind === "crane");
-  if (!cr) return;
-  r.eq("the crane's schedule is sound", scheduleProblem(cr), null);
-  const out = { x: 0, y: 0, z: 0, yaw: 0, phase: "rest" as "rest" | "lift" | "travel" | "drop", slot: 0 as 0 | 1, clearM: 0, n: -1 };
-  // at any time at most one slot's lane holds the container on the ground (at rest or dropping), the other is free
-  let bothBlocked = false;
-  const slotsSeen = new Set<number>();
-  for (let t = 0; t < 200; t += 0.1) {
-    containerAt(cr, seed, t, null, out);
-    if (out.phase === "rest") slotsSeen.add(out.slot);
-    const lateral = out.x;
-    if ((out.phase === "rest" || out.phase === "drop") && Math.abs(lateral) < 0.5) bothBlocked = true; // a container resting mid-road would block both lanes
-  }
-  r.ok("the container rests in a slot, never between them", !bothBlocked);
-  r.ok("over 200 s it uses both slots", slotsSeen.size === 2);
-  r.ok("only the slot dropped on is a hazardous crossing in a cycle", cr.crossings.filter((x) => x.hazardous).length >= 1);
-}
-
-function rocks(r: UnitRecorder): void {
-  const seed = 4242;
-  const z = resolveRockZone(ZONE, 0, zoneCtx);
-  r.eq("the zone's schedule is sound", rockScheduleProblem(z), null);
-  r.ok("a period shorter than a whole fall is refused", rockScheduleProblem({ ...z, schedule: sched(10, 0, 0) }) !== null);
-  const start = Math.round(cycleStartS(z.schedule!, seed, z.salt, 2) / DT);
-  const a = buildFall(z, seed, start, -1, false);
-  const b = buildFall(z, seed, start, -1, false);
-  r.eq("a fall plan is deterministic", JSON.stringify(a.boulders), JSON.stringify(b.boulders));
-  r.ok("another start gives another plan", JSON.stringify(buildFall(z, seed, start + 600, -1, false).boulders) !== JSON.stringify(a.boulders));
-  r.eq("one boulder per count", a.boulders.length, z.count);
-  let inRange = true;
-  let timed = true;
-  const R = TUNING.world.rockfall;
-  for (const bo of a.boulders) {
-    if (bo.z1 < 100 - 1 || bo.z1 > 160 + 1) inRange = false;
-    if (Math.abs(bo.x1) > HW + 0.5) inRange = false;
-    const flight = bo.tLand - bo.tLeave;
-    if (flight < R.fallMinS - 1e-6 || flight > R.maxFlightS + 1e-6) timed = false;
-    if (!(bo.tLeave >= z.rumbleS - 1e-6 && bo.tRestEnd > bo.tLand)) timed = false;
-  }
-  r.ok("every boulder lands on the road range", inRange);
-  r.ok("flight times are clamped, leaving after the rumble", timed);
-  const st = newRockState();
-  const b0 = a.boulders[0]!;
-  r.eq("pending before it leaves", rockAt(b0, b0.tLeave - 0.1, false, st).phase, "pending");
-  r.eq("in flight between", rockAt(b0, (b0.tLeave + b0.tLand) / 2, false, st).phase, "flight");
-  r.eq("at rest after landing", rockAt(b0, b0.tLand + 0.5, false, st).phase, "rest");
-  r.eq("gone when shattered", rockAt(b0, b0.tLand + 0.5, true, st).phase, "gone");
-  const mid = rockAt(b0, (b0.tLeave + b0.tLand) / 2, false, st);
-  r.ok("mid-flight it is between the cliff and the ground", mid.y < b0.y0 && mid.y > b0.y1 - 0.01);
-  // the sim: scheduled falls appear by themselves; a blast near the cliff triggers one credited to the shooter
-  const sim = new RockfallSim([z], seed);
-  sim.update(start + 1);
-  r.eq("a scheduled fall is live at its start", sim.falls.length, 1);
-  const quiet = new RockfallSim([z], seed);
-  const f = quiet.blast(24, 5, 130, start - 600, 3);
-  r.ok("a blast at the cliff starts a fall", !!f && f.owner === 3);
-  const again = quiet.blast(24, 5, 130, start - 590, 2);
-  r.ok("... not again within the retrigger time", again === null);
-  r.ok("a blast far from the cliff does nothing", new RockfallSim([z], seed).blast(80, 5, 130, 100, 0) === null);
-  const net = quiet.net();
-  r.ok("the net list holds the triggered fall", net.length === 1 && isNetRock(net[0]));
-  const replica = new RockfallSim([z], seed);
-  replica.setAll(net);
-  r.eq("a replica rebuilds the same fall", JSON.stringify(replica.falls.map((x) => x.boulders)), JSON.stringify(quiet.falls.map((x) => x.boulders)));
-  r.ok("isNetRock refuses junk", !isNetRock([1, 2, 3]) && !isNetRock([0, -5, 0, 0]) && !isNetRock("x"));
-}
-
-function warnings(r: UnitRecorder): void {
-  const seed = 99;
-  const res = resolveEvents([TRAIN], ctx);
-  const train = res[0]!;
-  const c = train.crossings[0]!;
-  const st = cycleStartS(train.schedule, seed, train.salt, 1);
-  const tickAt = (t: number): number => Math.round(t / DT);
-  const w = pickWarning(res, null, [], seed, tickAt(st + c.winA - 3), () => null, 250, L);
-  r.ok("a train 150 m ahead and 3 s out is announced", w !== null && w.kind === "train" && w.seconds > 2 && w.seconds < 3.5);
-  r.eq("... the text", w ? warningText(w) : "", "TRAIN 3s");
-  r.ok("nothing in range is no warning", pickWarning(res, null, [], seed, tickAt(st + c.winA - 3), () => null, 700, L) === null);
-  r.ok("nothing when the crossing is idle", pickWarning(res, null, [], seed, tickAt(st + c.winA - 20), () => null, 250, L) === null);
-  const on = pickWarning(res, null, [], seed, tickAt(st + (c.winA + c.winB) / 2), () => null, 390, L);
-  r.ok("while it is occupied the text has no countdown", on !== null && warningText(on) === "TRAIN");
-}
-
-function cues(r: UnitRecorder): void {
-  const base = { terrain: "grassland" as const, frozen: false, iceLane: false };
-  const plain = raceCueList(base);
-  const world = raceCueList({ ...base, world: true });
-  r.ok("a map without world hazards does not render their cues", !plain.includes("trainHorn") && !plain.includes("rockThud"));
-  r.ok("a map with them does", world.includes("trainHorn") && world.includes("crossingBell") && world.includes("jetPass") && world.includes("rockRumble") && world.includes("rockThud") && world.includes("rockShatter"));
+  r.ok(
+    "frontal area on every class",
+    CAR_CLASSES.every((c) => resolveCarSpec(c).frontalArea > 0),
+  );
+  r.ok(
+    "the heaviest class (Bulwark) is pushed least, the lightest (Wasp) most",
+    CAR_CLASSES.every((c) => acc.bulwark! <= acc[c]!) && CAR_CLASSES.every((c) => acc.wasp! >= acc[c]!),
+    JSON.stringify(acc),
+    "bulwark min, wasp max",
+  );
+  r.near(
+    "striker: strength x area / mass",
+    acc.striker!,
+    (1000 * resolveCarSpec("striker").frontalArea) / resolveCarSpec("striker").mass,
+    1e-9,
+  );
 }
 
 export function worldSuites(): UnitSuite[] {
   return [
-    { name: "unit: world events schedule (periodicity, jitter bounds, seeds)", run: schedule },
-    { name: "unit: world events crossings (phases, windows, forced start)", run: crossings },
-    { name: "unit: world events crane (one container, two slots)", run: crane },
-    { name: "unit: rockfall plans (arcs, landing range, trigger, net list)", run: rocks },
-    { name: "unit: hazard warning pick", run: warnings },
-    { name: "unit: world hazard audio cues are per map", run: cues },
+    { name: "unit: mandatory jumps (design speed, landing, fall zone, assist, drops)", run: jumpMaths },
+    { name: "unit: mandatory jumps (fall damage kind)", run: jumpDamage },
+    { name: "unit: mandatory jumps (jump-test map: straight, no gates or boxes in the zone)", run: jumpMap },
+    { name: "unit: force zones (duty, falloff, direction, per-class push)", run: forceMaths },
   ];
 }

@@ -69,8 +69,12 @@ export const MAP_THEMES: Record<string, AmbienceTheme> = {
   "skyline-loop": "cityNight",
   "city-test": "cityDay",
   "city-test-night": "cityNight",
+  "nyc-landmarks": "cityDay",
+  "rain-test": "cityDay",
   "frostline-pass": "alpine",
+  "long-test": "forest",
   stockholm: "cityDay",
+  "thames-reach": "cityDay",
 };
 
 export function ambienceThemeForMap(mapId: string): AmbienceTheme {

@@ -4,6 +4,7 @@
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { ArcRange, RampSpec, RoadSurfaceKind, SceneryKind, SurfaceRange, TunnelSpec } from "../maps/types";
 import type { Spot } from "../types";
+import type { JumpPlan } from "./jumps";
 
 export interface NearestResult {
   /** Index of the closest waypoint. */
@@ -78,11 +79,15 @@ export interface TrackLayout {
   readonly pickupSpots: readonly Vector3[];
   /** Jump ramps in map order. */
   readonly ramps: readonly RampPose[];
+  /** Mandatory jumps (MapDefinition.jumps): the chasm, run-up, design speed (src/track/jumps.ts). Empty on most maps. */
+  readonly jumps: readonly JumpPlan[];
   /** Bridge ranges (lap distance, `to` may wrap past the line): a parapet stands at both road edges there.
    *  `lineMargin`: BridgeSpec.lineMargin. */
   readonly bridges: readonly (ArcRange & { lineMargin?: number })[];
-  /** Non-asphalt road ranges (MapDefinition.surfaces: the ice lane). */
+  /** Non-asphalt road ranges (MapDefinition.surfaces: the ice lane, wet and puddle ranges). */
   readonly surfaces: readonly SurfaceRange[];
+  /** Rain maps (v31 WP5): the road's wetness 0..1 the bots plan for (the map's peak; absent / 0 on a dry map). */
+  readonly rainWetness?: number;
   /** Road tunnels (MapDefinition.tunnels). */
   readonly tunnels: readonly TunnelSpec[];
   readonly boostPadSpots: readonly Spot[];

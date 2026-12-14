@@ -161,21 +161,22 @@ export const HANDLING_SCENARIO_NAMES = CAR_CLASSES.flatMap((c) => [
   `handling: ${c} grip feel`,
   `handling: ${c} air control`,
   `handling: ${c} ice`,
+  `handling: ${c} wet`,
 ]);
 
 /** A flat slab of ice (an ICE-group body marked as the ice surface) over the test oval's infield, 3 cm above the ground:
  *  the handling checks need open ice, and the road's ice lane is a 20 m ribbon. Returns the remover. */
-function addIceSlab(scene: Scene): () => void {
+function addIceSlab(scene: Scene, kind: "ice" | "wet" | "puddle" = "ice"): () => void {
   const top = 0.03;
   const node = new TransformNode("testIceSlab", scene);
   node.position.set(0, top - 0.5, 0);
   const body = new PhysicsBody(node, PhysicsMotionType.STATIC, false, scene);
   const shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), new Vector3(103, 1, 300), scene);
-  shape.material = { friction: T.track.build.iceFriction, restitution: 0 };
-  shape.filterMembershipMask = CollisionGroup.ICE;
+  shape.material = { friction: kind === "ice" ? T.track.build.iceFriction : 1, restitution: 0 };
+  shape.filterMembershipMask = kind === "ice" ? CollisionGroup.ICE : CollisionGroup.GROUND;
   shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
   body.shape = shape;
-  markSurfaceBody(body, "ice");
+  markSurfaceBody(body, kind);
   return () => {
     body.dispose();
     shape.dispose();
@@ -875,6 +876,45 @@ export async function runHandlingScenarios(ctx: Ctx, filter?: string, verbose = 
         r.range("I6: min upY on ice", minOf(turnRun.map((s) => s.upY)), 0.9, 1);
       } finally {
         removeSlab();
+      }
+    });
+
+    // W1-W5 wet and puddle surfaces (TUNING.car.wet): braking, cornering, aquaplaning above the class's onset and the recovery
+    guard(`handling: ${cls} wet`, (r) => {
+      const spec = resolveCarSpec(cls);
+      const BRAKE: Partial<InputState> = { throttle: 0, brake: 1, steer: 0 };
+      const GRIP_TURN: Partial<InputState> = { throttle: 1, steer: 1 };
+      const aBrake = brakeDistance(drive(d, rightStart(100), [{ t: 0, input: BRAKE }], 4));
+      const aTurn = lateralG(within(drive(d, rightStart(60), [{ t: 0, input: GRIP_TURN }], 2.5), 1.5, 2.5));
+      const removeWet = addIceSlab(session.scene, "wet");
+      let wBrake: number;
+      let wTurn: number;
+      try {
+        wBrake = brakeDistance(drive(d, rightStart(100), [{ t: 0, input: BRAKE }], 5));
+        wTurn = lateralG(within(drive(d, rightStart(60), [{ t: 0, input: GRIP_TURN }], 2.5), 1.5, 2.5));
+      } finally {
+        removeWet();
+      }
+      log(`  ${cls} wet: brake x${(wBrake / aBrake).toFixed(2)}, lateral g x${(wTurn / aTurn).toFixed(2)}`);
+      r.range("W1: braking distance 100 -> 0 km/h, wet / dry", wBrake / aBrake, 1.02, 1.4);
+      r.range("W2: steady cornering lateral g, wet / dry", wTurn / aTurn, 0.7, 0.98);
+      const removePud = addIceSlab(session.scene, "puddle");
+      try {
+        const slowTurn = lateralG(within(drive(d, rightStart(60), [{ t: 0, input: GRIP_TURN }], 2.5), 1.5, 2.5));
+        // W3 below the onset: a puddle costs grip but stays controllable
+        r.range("W3: puddle cornering at 60 km/h, puddle / dry", slowTurn / aTurn, 0.55, 0.95);
+        // W4 above the onset: a straight at full throttle keeps its line (no spin) while the grip is down
+        const fast = drive(d, rightStart(Math.round(spec.wet.aquaplaneKmh + spec.wet.aquaplaneSpanKmh + 10)), [{ t: 0, input: { throttle: 1, steer: 0 } }], 2);
+        r.range("W4: max |yaw| aquaplaning straight (rad/s)", maxOf(fast.map((s) => Math.abs(s.yaw))), 0, 0.15);
+        r.range("W4: min upY aquaplaning", minOf(fast.map((s) => s.upY)), 0.9, 1);
+        // W5 aquaplaning cuts cornering grip against the same turn below the onset, and slowing restores it
+        const hiKmh = Math.round(spec.wet.aquaplaneKmh + spec.wet.aquaplaneSpanKmh + 10);
+        const hiTurn = lateralG(within(drive(d, rightStart(hiKmh), [{ t: 0, input: { throttle: 0, steer: 0.5 } }], 1.2), 0.4, 1.2));
+        const loTurn = lateralG(within(drive(d, rightStart(Math.round(spec.wet.aquaplaneKmh - 40)), [{ t: 0, input: { throttle: 0, steer: 0.5 } }], 1.2), 0.4, 1.2));
+        log(`  ${cls} puddle: lateral g ${hiTurn.toFixed(2)} at ${hiKmh} vs ${loTurn.toFixed(2)} slow, 60 km/h turn x${(slowTurn / aTurn).toFixed(2)}`);
+        r.ok("W5: aquaplaning corners with less grip than below the onset (same steer)", hiTurn < loTurn * 0.85 && hiTurn > 0, hiTurn.toFixed(2), `< ${(loTurn * 0.85).toFixed(2)}`);
+      } finally {
+        removePud();
       }
     });
 

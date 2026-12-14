@@ -34,6 +34,7 @@ import {
 } from "./driftModel";
 import type { DriftPhaseState, DriftStepInput } from "./driftModel";
 import { iceWheelGrip, iceWheelTraction } from "./iceGrip";
+import { wetBlend, wetWheelGrip, wetWheelTraction, wheelWetness } from "./wetGrip";
 
 /** Read-only unit axes for rotateByQuaternionToRef (it never writes to its source): no Vector3.Up() allocation per call. */
 const AXIS_RIGHT: Readonly<Vector3> = new Vector3(1, 0, 0);
@@ -50,8 +51,10 @@ export interface WheelState {
   grounded: boolean;
   /** The wheel ray hit the terrain instead of the road (only meaningful while grounded). Ice-lane wheels are not off-road. */
   offRoad: boolean;
-  /** What the wheel stands on (only meaningful while grounded): asphalt, the ploughed ice lane, or off-road (snow / grass). */
+  /** What the wheel stands on (only meaningful while grounded): asphalt, the ploughed ice lane, wet / puddle road, or off-road (snow / grass). */
   surface: WheelSurface;
+  /** 0..1 how wet the surface under the wheel is (rain on asphalt, 1 on wet / puddle ranges; v31 WP5). */
+  wet: number;
   /** Off-road on the lake's ice sheet (snow over ice: skid marks and audio look at it; handling is plain snow). */
   iceSheet: boolean;
   /** 0 (fully extended) .. 1 (fully compressed over the travel range). */
@@ -83,6 +86,8 @@ export class RaycastVehicle {
   airAssist = true;
   /** Lateral grip multiplier of the knock slide after a blast (1 = none; Car sets it each tick). Not applied to drive / brake force. */
   knockGrip = 1;
+  /** The road's wetness 0..1 (rain, v31 WP5; Car sets it each tick from the session's weather). */
+  wetness = 0;
   /** Mean oily level of the four wheels, 0..1, and whether a wheel is in a slick now (Car sets them each tick; TUNING.weapons.oil). */
   oilLevel = 0;
   oilInSlick = false;
@@ -152,6 +157,8 @@ export class RaycastVehicle {
   private off: CarSpec["offRoad"];
   /** Fraction of the grounded wheels on ice in the last tick (steering return reads it before the rays are cast). */
   private iceFrac = 0;
+  /** Mean wetness of the grounded wheels in the last tick (0 on a dry map). */
+  private wetFrac = 0;
   /** The session's ice holes (frozen-lake maps only): wheel rays over an open hole fall through the ice. */
   iceHoles: IceHoleQuery | null = null;
 
@@ -174,6 +181,7 @@ export class RaycastVehicle {
         grounded: false,
         offRoad: false,
         surface: "asphalt",
+        wet: 0,
         iceSheet: false,
         compression: 0,
         steerAngle: 0,
@@ -237,6 +245,7 @@ export class RaycastVehicle {
     this.wheelsOffRoad = 0;
     this.wheelsOnIce = 0;
     this.iceFrac = 0;
+    this.wetFrac = 0;
     this.wheelsOnRamp = 0;
     this.airUp.set(0, 1, 0);
     for (let i = 0; i < 4; i++) {
@@ -370,6 +379,7 @@ export class RaycastVehicle {
   private classify(w: WheelState, body: PhysicsBody | undefined, x: number, z: number): void {
     const surface = surfaceOfHit(body, x, z);
     w.surface = surface;
+    w.wet = wheelWetness(surface, this.wetness);
     w.offRoad = surface === "offroad";
     w.iceSheet = w.offRoad && isIceSheetBody(body);
   }
@@ -507,6 +517,9 @@ export class RaycastVehicle {
     this.wheelsOnIce = iceWheels;
     this.wheelsOnRamp = rampWheels;
     this.iceFrac = grounded > 0 ? iceWheels / grounded : 0;
+    let wetSum = 0;
+    for (let i = 0; i < 4; i++) if (this.wheels[i]!.grounded) wetSum += this.wheels[i]!.wet;
+    this.wetFrac = grounded > 0 ? wetSum / grounded : 0;
     if (this.up.y < 0.35 && speed < 4) this.flippedTime += dt;
     else this.flippedTime = 0;
     if (this.up.y < 0.35) this.scrubFlipped(dt);
@@ -561,9 +574,11 @@ export class RaycastVehicle {
     // ice (ploughed lane): the powerslide's angle, scrub and path force are blended by the share of grounded wheels on ice
     const ICE = c.ice;
     const iceFrac = this.iceFrac;
-    const iceAngle = 1 + (ICE.driftAngleScale - 1) * iceFrac;
-    const iceScrub = 1 + (ICE.driftScrubScale - 1) * iceFrac;
-    const iceGrip = 1 + (ICE.gripFactor - 1) * iceFrac;
+    const iceAngle = (1 + (ICE.driftAngleScale - 1) * iceFrac) * wetBlend(c.wet.driftAngleScale, this.wetFrac);
+    const iceScrub = (1 + (ICE.driftScrubScale - 1) * iceFrac) * wetBlend(c.wet.driftScrubScale, this.wetFrac);
+    // wet (rain, wet and puddle ranges): the same blends by the mean wetness of the grounded wheels (exactly 1 on a dry road)
+    const wetFrac = this.wetFrac;
+    const iceGrip = (1 + (ICE.gripFactor - 1) * iceFrac) * wetBlend(c.wet.gripFactor, wetFrac);
     const dp = this.dp;
     Vector3.CrossToRef(this.n, gf, this.rg); // right axis on the ground plane
     const latSpeed = Vector3.Dot(vel, this.rg);
@@ -703,6 +718,11 @@ export class RaycastVehicle {
         const gm = iceWheelGrip(ICE, gripMul[i]!, this.knockGrip);
         grip *= mods.wheelGrip[i] * gm;
         mu *= mods.wheelGrip[i] * gm;
+      } else if (w.wet > 0) {
+        // wet asphalt / a puddle (v31 WP5): the wet multiplier (aquaplaning above the class's float speed) x oil x knock
+        const wm = wetWheelGrip(c.wet, w.wet, w.surface === "puddle", vGround * 3.6) * gripMul[i]! * this.knockGrip;
+        grip *= mods.wheelGrip[i] * wm;
+        mu *= mods.wheelGrip[i] * wm;
       } else {
         grip *= mods.wheelGrip[i] * gripMul[i]! * this.knockGrip;
         mu *= mods.wheelGrip[i] * gripMul[i]! * this.knockGrip;
@@ -733,7 +753,13 @@ export class RaycastVehicle {
         fLong = driveTotal * share;
       }
       // a wheel in oil also loses its drive / brake bite (this is what yaws a car that drives through a one-sided slick)
-      if (!neutral) fLong *= w.surface === "ice" ? iceWheelTraction(ICE, gripMul[i]!) : gripMul[i]!;
+      if (!neutral)
+        fLong *=
+          w.surface === "ice"
+            ? iceWheelTraction(ICE, gripMul[i]!)
+            : w.wet > 0
+              ? wetWheelTraction(c.wet, w.wet, w.surface === "puddle", vGround * 3.6) * gripMul[i]!
+              : gripMul[i]!;
       // rolling resistance
       if (!neutral) {
         const rr = c.rollingResistance * N * (w.surface === "ice" ? ICE.rollingFactor : 1);

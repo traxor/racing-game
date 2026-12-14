@@ -246,23 +246,30 @@ function launch(
   };
 }
 
+/** A mandatory jump's kicker (MapDefinition.jumps): the `jump:` suite owns it (flying it short is a wreck by design). */
+const isJumpKicker = (map: MapDefinition, i: number): boolean => (map.jumps ?? []).some((j) => j.kicker === i);
+
 const rampName = (map: MapDefinition, i: number): string => `${map.id} ramp ${i} (${map.ramps![i]!.kind})`;
 
 export const RAMP_SCENARIO_NAMES: string[] = ALL_MAPS.flatMap((m) => [
-  ...(m.ramps?.length ? [`ramps: ${m.id} determinism`] : []),
-  ...(m.ramps ?? []).flatMap((r, i) => [
-    ...CAR_CLASSES.flatMap((c) => [
-      `ramps: ${rampName(m, i)} ${c} design speed`,
-      `ramps: ${rampName(m, i)} ${c} slow, fast and off-centre`,
-    ]),
-    `ramps: ${rampName(m, i)} repeat after reset`,
-    ...(r.airBox ? [`ramps: ${rampName(m, i)} air box not collected from the road`] : []),
-    ...((r.gap ?? 0) > 0
-      ? CAR_CLASSES.flatMap((c) => [
-          `ramps: ${rampName(m, i)} ${c} drawbridge: too slow ends in the canal, the deck half crosses dry`,
-        ])
-      : []),
-  ]),
+  ...((m.ramps ?? []).some((_, i) => !isJumpKicker(m, i)) ? [`ramps: ${m.id} determinism`] : []),
+  ...(m.ramps ?? []).flatMap((r, i) =>
+    isJumpKicker(m, i)
+      ? []
+      : [
+          ...CAR_CLASSES.flatMap((c) => [
+            `ramps: ${rampName(m, i)} ${c} design speed`,
+            `ramps: ${rampName(m, i)} ${c} slow, fast and off-centre`,
+          ]),
+          `ramps: ${rampName(m, i)} repeat after reset`,
+          ...(r.airBox ? [`ramps: ${rampName(m, i)} air box not collected from the road`] : []),
+          ...((r.gap ?? 0) > 0
+            ? CAR_CLASSES.flatMap((c) => [
+                `ramps: ${rampName(m, i)} ${c} drawbridge: too slow ends in the canal, the deck half crosses dry`,
+              ])
+            : []),
+        ],
+  ),
 ]);
 
 function makeSession(ctx: Ctx, map: MapDefinition, classes: readonly CarClassId[]): Promise<RaceSession> {
@@ -283,7 +290,8 @@ async function freshRunHashes(ctx: Ctx, map: MapDefinition): Promise<string[]> {
   try {
     const d = session.debug;
     const out: string[] = [];
-    for (const fr of session.track.rampFrames) {
+    for (const [ri, fr] of session.track.rampFrames.entries()) {
+      if (isJumpKicker(map, ri)) continue;
       const inward = fr.spec.lateral > 0 ? -1 : 1;
       const base: Launch = { factor: 1, lateral: 0, yaw: 0, steer: true, approach: APPROACH };
       out.push(launch(session, d, 0, fr, -1, base).hash);
@@ -342,6 +350,7 @@ export async function runRampScenarios(ctx: Ctx, filter?: string, verbose = fals
         results.push({ name, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
       };
       session.track.rampFrames.forEach((fr, ri) => {
+        if (isJumpKicker(map, ri)) return;
         const spec = fr.spec;
         const box = airBoxIndex(map, pickupCount, ri);
         const tag = rampName(map, ri);

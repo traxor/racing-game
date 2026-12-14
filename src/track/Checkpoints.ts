@@ -3,6 +3,7 @@
 import { TUNING } from "../config/tuning";
 import type { MapDefinition, RampSpec } from "../maps/types";
 import { rampFlightZone } from "./rampFlight";
+import { jumpZones, planJumps } from "./jumps";
 import type { Checkpoint } from "./TrackLayout";
 import type { TrackSpline } from "./TrackSpline";
 
@@ -88,7 +89,7 @@ export function generateCheckpoints(spline: TrackSpline, map: MapDefinition): Ch
       }
       dists.push(best);
     }
-    const zones = rampFlightZones(spline, map.ramps ?? []);
+    const zones = [...rampFlightZones(spline, map.ramps ?? []), ...jumpZones(planJumps(map, spline))];
     if (zones.length) dists = dists.map((d) => shiftOutOfZones(d, zones, L)).sort((a, b) => a - b);
   }
   return [0, ...dists].map((s, i) => gateAt(spline, i, s));

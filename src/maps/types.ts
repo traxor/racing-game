@@ -68,6 +68,54 @@ export interface RampSpec {
   gap?: number;
 }
 
+/**
+ * A mandatory jump (docs/PLAN-v31-maps.md section 2): the road has NO deck for `gap` metres past a kicker's lip (the road
+ * ribbon, its collider, edge lines, kerbs and barriers are absent; the terrain is cut away under it). The gap must be
+ * cleared by flying over it; a car that enters the fall zone below it is wrecked ("fell") and respawns a full run-up
+ * before the lip with spawn protection. The road must be straight over the run-up, the gap and the landing.
+ * The kicker is a `kind: "kicker"` ramp that spans the road width, and has no `gap` of its own.
+ */
+export interface MandatoryJumpSpec {
+  /** Unique id (`__game.jumps()`, `Jumps.setEnabled`). */
+  id: string;
+  /** Index into `MapDefinition.ramps` of the kicker whose lip starts the gap. */
+  kicker: number;
+  /** Optional index of a ramp on the far side (a landing ramp / table): kept inside the landing zone, no items there. */
+  landing?: number;
+  /** Length of the gap along the road past the lip, metres. */
+  gap: number;
+  /** Run-up before the kicker, metres (>= TUNING.world.jump.minRunUpM). Default minRunUpM. */
+  runUp?: number;
+  /** Conditional jump (a world event, e.g. a bascule bridge, opens and closes it): starts disabled and is switched with
+   *  `Jumps.setEnabled`. A disabled jump has no launch assist, no fall zone and no bot floor speed; its deck (if any) is the
+   *  world event's business. Default false (always on). */
+  conditional?: boolean;
+}
+
+/** A box or capsule volume that pushes cars (and missiles, smoke, oil) along a direction (docs/PLAN-v31-maps.md section 6). */
+export interface ForceZoneSpec {
+  id: string;
+  /** Placement of the volume's centre on the road frame at `distance` (lateral + = right); `y` = metres above the road. */
+  distance: number;
+  lateral: number;
+  y: number;
+  /** "box": half extents `size` = [along, across, up] in the road frame. "capsule": the axis (`axis`, default "across") has
+   *  half length `size[0]` and the radius is `size[1]`. */
+  shape: "box" | "capsule";
+  size: [number, number, number];
+  axis?: "along" | "across" | "up";
+  /** Direction of the push in the road frame [along, right, up] (normalised on load). Upward vents: [0, 0, 1]. */
+  direction: [number, number, number];
+  /** Push pressure in N per m^2 of the car's frontal area at full strength (acceleration = strength x area / mass). */
+  strength: number;
+  /** Duty cycle in seconds from the race start: on for `onFraction` of every `period`, starting at `offset`. Omit: always on. */
+  duty?: { period: number; offset?: number; onFraction: number; gust?: boolean };
+  /** Strength is set from outside (`ForceZones.setLevel(id, 0..1)`: a world event, an aircraft spooling up); `duty` is ignored. */
+  external?: boolean;
+  /** Feedback look: "jet" (hot shimmer + blowing grit), "steam" (white plume), "wind" (streaks). Default "wind". */
+  look?: "jet" | "steam" | "wind";
+}
+
 /** Axis-aligned world rectangle [minX, minZ, maxX, maxZ], metres. */
 export type WorldRect = [number, number, number, number];
 
@@ -106,7 +154,7 @@ export interface CitySpec {
   /** Facade colour palette of the generic buildings. Default "default". "stockholm": warm plaster (ochre, saffron,
    *  rust red, salmon, cream) in the old town, cream / grey / buff plaster and some brick elsewhere, copper and black
    *  tin roofs. */
-  palette?: "default" | "stockholm";
+  palette?: "default" | "stockholm" | "newyork";
 }
 
 /** A generic building from map data: an oriented box (heading 0 = +Z; halfWidth across, halfDepth along). */
@@ -132,7 +180,48 @@ export type LandmarkKind =
   | "riddarholmskyrkan"
   | "tyskaKyrkan"
   | "centralstationen"
-  | "klaraKyrka";
+  | "klaraKyrka"
+  // New York (plan v31, src/scenery/landmarks/newYork.ts; the list and tiers: src/track/landmarksNewYork.ts)
+  | "empireState"
+  | "chrysler"
+  | "flatiron"
+  | "brooklynBridge"
+  | "brooklynDeck"
+  | "manhattanBridge"
+  | "manhattanDeck"
+  | "manhattanArch"
+  | "grandCentral"
+  | "timesSquare"
+  | "nypl"
+  | "stPatricks"
+  | "rockefeller30"
+  | "atlasStatue"
+  | "plazaHotel"
+  | "washingtonArch"
+  | "woolworth"
+  | "cityHall"
+  | "unHeadquarters"
+  | "janesCarousel"
+  | "oneWorldTrade"
+  | "statueOfLiberty"
+  | "park432"
+  | "steinwayTower"
+  | "centralParkTower"
+  | "one57"
+  | "williamsburgBridge"
+  // Thames Reach (London, src/scenery/LandmarkModelsLondon.ts)
+  | "palaceOfWestminster"
+  | "towerBridge"
+  | "londonEye"
+  | "nelsonsColumn"
+  | "westminsterAbbey"
+  | "stPauls"
+  | "monument"
+  | "countyHall"
+  | "nationalGallery"
+  | "tateModern"
+  | "shard"
+  | "gherkin";
 
 /** A landmark, fitted to its real footprint: centre, heading (0 = +Z, the building's local +Z axis, its "front" is
  *  local -Z unless the kind says otherwise), half extents across (local x) and along (local z), and a height scale
@@ -156,6 +245,12 @@ export interface ArcRange {
   to: number;
 }
 
+/** A visual road look over an arc range (MapDefinition.roadLooks). Visual only: grip, colliders and the AI are unchanged.
+ *  "cobble": a cobblestone surface; "cobbleRail": cobbles with a freight rail track embedded in the lane. */
+export interface RoadLookRange extends ArcRange {
+  look: "cobble" | "cobbleRail";
+}
+
 /** A bridge range. `flare`: at the range's start both parapets begin this many metres outside the road edge and
  *  close in to it over TUNING.track.build.bridgeFlareLength (a flared end, as on real highways), so a car running wide
  *  at a deck that starts at street level glances off instead of hitting a blunt parapet end. Default 0. */
@@ -167,8 +262,10 @@ export interface BridgeSpec extends ArcRange {
 }
 
 /** Road surface of an arc range (docs/PLAN-v8-snow.md). Default "asphalt". "ice": the ploughed ice lane over a frozen
- *  lake: low grip and traction, no speed cap (TUNING.car.ice). */
-export type RoadSurfaceKind = "asphalt" | "ice";
+ *  lake: low grip and traction, no speed cap (TUNING.car.ice). "wet" (v31 WP5): wet asphalt (TUNING.car.wet) even when it
+ *  does not rain; "puddle": standing water over the whole road width: wet, and above `aquaplaneKmh` the tyres float
+ *  (lateral grip and traction drop). A map with `weather.rain` treats all its asphalt as wet. */
+export type RoadSurfaceKind = "asphalt" | "ice" | "wet" | "puddle";
 
 export interface SurfaceRange extends ArcRange {
   kind: RoadSurfaceKind;
@@ -193,6 +290,16 @@ export interface WeatherSpec {
   /** Falling snow as a screen-space overlay (effects/Snowfall.ts). `density` 0..1 (share of the flake grid cells),
    *  `wind` in m/s (x, z), `flakeSize` the flake radius in metres. */
   snow?: { density: number; wind: [number, number]; flakeSize: number };
+  /** Rain (v31 WP5, effects/Rainfall.ts + wet roads). `intensity` 0..1; `wind` m/s (x, z); `puddles` paints puddles on the
+   *  road (`puddleDensity` 0..1, default 0.5: the share of the open road under water; `puddle` surface ranges are always
+   *  pools). `intensityAt`: (race time s, intensity) points, linear in between and held at both ends: a weather front. */
+  rain?: {
+    intensity: number;
+    wind: [number, number];
+    puddles: boolean;
+    puddleDensity?: number;
+    intensityAt?: [number, number][];
+  };
 }
 
 /** A smooth hill added to the terrain noise: an elliptic gaussian bump (mountains over tunnels). */
@@ -364,6 +471,27 @@ export interface TerrainSpec {
   /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. "alpine": snow and
    *  rock; off-road is snow (TUNING.car.snow scales the off-road numbers). */
   surface: "forest" | "canyon" | "grassland" | "city" | "alpine";
+  /** Tiled terrain (plan v31 WP7, `src/track/TerrainTiles.ts`): the square is cut into `tileSize` tiles, each with its
+   *  own Havok heightfield and render LODs, and the heights are only made fine near the road. Opt-in: a map without
+   *  `tiles` keeps the single mesh and heightfield, bit for bit. `size` is rounded up to whole tiles. Supported with
+   *  tiles: hills, mounds, the road pull, bridges. Not yet (they need one global grid): `wallRise`, `land`, `frozen`,
+   *  `channels`, water, tunnels, `paved`; `resolution` is unused. */
+  tiles?: TerrainTilesSpec;
+}
+
+/** TerrainSpec.tiles. Each LOD spacing must divide `tileSize` and be a multiple of the one before. */
+export interface TerrainTilesSpec {
+  /** Tile side, metres (e.g. 480). */
+  tileSize: number;
+  /** Vertex spacing per render LOD, metres, finest first (e.g. [6, 12, 24]): LOD 0 is also the collider's resolution. */
+  lods: number[];
+  /** A tile within this distance of the road centre line is "near" (fine heights, a collider, every LOD); the rest are
+   *  coarse (one mesh at the coarsest LOD, no collider). Default 300. */
+  corridor?: number;
+  /** Camera distances (tile centre, metres, at drawDistance 1) where LOD 1 and LOD 2 take over. Default [800, 1800]. */
+  lodDistances?: number[];
+  /** A tile is not drawn beyond this camera distance (tile centre, metres). Default 3000. */
+  cullDistance?: number;
 }
 
 export interface BoundarySpec {
@@ -535,6 +663,7 @@ export interface RockfallZoneSpec {
   /** Seconds of rumble before the first boulder leaves the cliff (default `TUNING.world.rockfall.rumbleS`). */
   rumbleS?: number;
 }
+export type MapScale = "sprint" | "circuit" | "grand";
 
 export interface MapDefinition {
   id: string;
@@ -546,6 +675,9 @@ export interface MapDefinition {
   difficulty: "easy" | "medium" | "hard";
   /** Default lap count offered in the menu. */
   defaultLaps: number;
+  /** Size class (plan v31 WP7, `maps/scale.ts`): drives the minimap mode, sector count and the reduced phone profile.
+   *  Default: derived from the lap length (see `mapScale`). */
+  scale?: MapScale;
   /** Default road half-width, metres. */
   halfWidth: number;
   /** Closed loop. The start line is at control point 0, driving toward control point 1.
@@ -560,6 +692,10 @@ export interface MapDefinition {
   itemRows?: ItemRow[];
   /** Jump ramps (src/track/Ramps.ts). */
   ramps?: RampSpec[];
+  /** Mandatory jumps over gaps with no road (v31; each names a kicker in `ramps`). */
+  jumps?: MandatoryJumpSpec[];
+  /** Force zones: jet blast, steam vents, gusts (v31). */
+  forceZones?: ForceZoneSpec[];
   /** City maps: buildings, blockades, street props. */
   city?: CitySpec;
   boostPads: TrackPlacement[];
@@ -586,6 +722,8 @@ export interface MapDefinition {
   bridges?: BridgeSpec[];
   /** Arc ranges of non-asphalt road (the ice lane over a frozen lake). */
   surfaces?: SurfaceRange[];
+  /** Visual road looks (cobble, cobble + embedded rail) over arc ranges; additive, visual only (src/track/TrackBuilder.ts). */
+  roadLooks?: RoadLookRange[];
   /** Road tunnels. */
   tunnels?: TunnelSpec[];
   /** Tutorial map only: the named zones the tutorial script (src/tutorial/script.ts) triggers on, ascending. */

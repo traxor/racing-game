@@ -20,6 +20,7 @@ import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
 import { runRespawnScenarios } from "./respawnScenarios";
 import { runEventsScenarios, runRockfallScenarios } from "./worldScenarios";
+import { runJumpScenarios } from "./jumpScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
@@ -127,6 +128,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     // World events (train, aircraft, crane) and rockfall on the dev map events-test ("events:", "rockfall:").
     ["events", runEventsScenarios],
     ["rockfall", runRockfallScenarios],
+    // Mandatory jumps and force zones on the dev map jump-test ("jump:", "forces:").
+    ["jump", runJumpScenarios],
     // Spectator mode: a finished player cycles the cars still racing ("spectate:").
     ["spectate", runSpectateScenarios],
   ];

@@ -13,6 +13,8 @@ export interface RaceCueMap {
   iceLane: boolean;
   /** The map has world events or rockfall zones (the horn, bell, jet and rock cues). */
   world?: boolean;
+  /** The map has rain (the rain bed, the roof drumming and the wet tyre hiss; v31 WP5). Absent = dry. */
+  rain?: boolean;
 }
 
 /** Menu / lobby / garage cues (AppAudio plays them). */
@@ -46,6 +48,7 @@ const WORLD_CUES: ReadonlySet<SfxCueId> = new Set<SfxCueId>([
   "rockShatter",
 ]);
 const ICE_LANE_CUES: ReadonlySet<SfxCueId> = new Set<SfxCueId>(["iceHiss", "rollIce"]);
+const RAIN_CUES: ReadonlySet<SfxCueId> = new Set<SfxCueId>(["rainBed", "rainRoof", "wetHiss"]);
 /** The rolling loop of the terrain beside the road (asphalt always plays). */
 const TERRAIN_ROLL: Record<RaceCueMap["terrain"], SfxCueId> = {
   forest: "rollGrass",
@@ -62,12 +65,14 @@ export function raceCueMapOf(map: {
   surfaces?: readonly { kind: string }[];
   events?: readonly unknown[];
   rockfall?: readonly unknown[];
+  theme?: { weather?: { rain?: unknown } };
 }): RaceCueMap {
   return {
     terrain: map.terrain.surface,
     frozen: !!map.terrain.frozen,
     iceLane: !!map.surfaces?.some((r) => r.kind === "ice"),
     world: (map.events?.length ?? 0) > 0 || (map.rockfall?.length ?? 0) > 0,
+    rain: !!map.theme?.weather?.rain,
   };
 }
 
@@ -97,6 +102,7 @@ export function raceCueList(m: RaceCueMap): SfxCueId[] {
     if (ICE_EVENT_CUES.has(id) && !m.frozen) continue;
     if (ICE_LANE_CUES.has(id) && !m.iceLane) continue;
     if (WORLD_CUES.has(id) && !m.world) continue;
+    if (RAIN_CUES.has(id) && !m.rain) continue;
     if (ALL_ROLLS.includes(id) && id !== TERRAIN_ROLL[m.terrain]) continue;
     if (id === "bulletHitConcrete" && m.terrain !== "city") continue;
     if (id === "bulletHitDirt" && m.terrain === "city") continue;
