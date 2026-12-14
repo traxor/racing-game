@@ -4,7 +4,7 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v26, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v27, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
@@ -109,6 +109,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   reticle, `▲ INCOMING` / green `SAFE` warning, dust ring, cues `skyhammerLaunch` / `Whistle` / `Refuse`. Bots: `ai/coverMap.ts`, fire / hold for cover / defend
   (`docs/AI.md`). Online: protocol v11, `NetProjectile.a` aim point, predicted launch and refusals (the NO TARGET / NO SKY note once per press, not with `?predict=0`); `dmg` events name their item (`i`, additive, `dmgItemFromCode`). Tutorial: steps `skyhammer` and `skyDefence`,
   `TUTORIAL_VERSION` 3. `npm run sim` (`unit:` skyhammer suites, `skyhammer:`, `ai:` sky, `tutorial:`), `npm run netsim` (`skyhammerNet`, `skyhammerBots`).
+- **Weapons balance (v27, `docs/PLAN-v27-weapons-balance.md`):** longer locks (Seeker 200 m, rear 220 m / 50 degrees, Hornet 140 m); an
+  unlocked homing missile flies straight and holds its height over the terrain (`weapons/dumbFire.ts`); Chain shot span 5 m with a launch
+  cue and a clearer look; the Grapple is a harpoon on a cable (no trail); explosions add opaque black smoke and visual debris
+  (`effects/Debris.ts`, pure `debrisMath.ts`, `violentScale` floor for small blasts; presentation only).
 - **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (the six menu maps 2 each, the dev and
   tutorial maps 1, hand placed, off the racing line, never in item rows / flight zones / on pads): single pickups, much sparser than item boxes,
   that FULLY repair the car (HP to the class max, all part damage 0; `CarHealth.repairKit()`, `pickups/RepairKit.ts`,

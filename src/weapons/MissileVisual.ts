@@ -4,10 +4,12 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
-import { Quaternion } from "@babylonjs/core/Maths/math.vector";
+import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Particles } from "../effects/Particles";
 import { TUNING } from "../config/tuning";
+import { addFlightCable, removeFlightCable } from "../effects/TetherFx";
+import type { FlightCable } from "../effects/TetherFx";
 import { merge } from "../vehicle/carBody/geom";
 
 /** Projectile kinds that have a look (NetProjectile.k): the Seeker, the Tail-gunner's missile, a Hornet micro-missile, a Dart, a Chain shot (two weights on a chain), a Grapple bolt. */
@@ -22,8 +24,10 @@ export const PROJECTILE_LOOKS: Record<
   tailgunner: { scale: 0.9, glow: [0.35, 0.8, 1.0], body: [0.1, 0.13, 0.16], trail: 0.8 },
   hornet: { scale: 0.4, glow: [1.0, 0.8, 0.2], body: [0.2, 0.17, 0.05], trail: 0.3 },
   dart: { scale: 0.55, glow: [1.0, 0.9, 0.6], body: [0.16, 0.16, 0.18], trail: 0.35 },
-  chainshot: { scale: 1, glow: [0.6, 0.6, 0.65], body: [0.07, 0.07, 0.08], trail: 0 },
-  grapple: { scale: 0.5, glow: [0.45, 1.0, 0.65], body: [0.22, 0.24, 0.22], trail: 0.25 },
+  // v27: the chain is light steel (it reads against asphalt and at night); the Grapple is a harpoon (built at full size, dull
+  // metal, no flame and no smoke: trail 0, the glow only tints the night-light flash of the launch)
+  chainshot: { scale: 1, glow: [0.6, 0.6, 0.65], body: [0.62, 0.64, 0.68], trail: 0 },
+  grapple: { scale: 1, glow: [0.05, 0.05, 0.06], body: [0.3, 0.31, 0.33], trail: 0 },
   // v26 Skyhammer: a big top-attack missile (ogive nose, tail fins, canards, warning bands: buildSkyhammerMeshes) and a thick,
   // long smoke column (a trail scale >= 2 is the heavy variant: Particles.trailKind)
   skyhammer: { scale: 1.5, glow: [1.0, 0.4, 0.12], body: [0.3, 0.32, 0.34], trail: 2.2 },
@@ -51,8 +55,16 @@ interface KindPool {
   glow: StandardMaterial;
   /** Skyhammer only: the red-orange warning bands. */
   accent: StandardMaterial | null;
+  /** Chain shot only: the unlit, mostly transparent spin blur disc. */
+  blur: StandardMaterial | null;
   free: MissileMeshes[];
 }
+
+/** Chain shot (v27): weight diameter, link thickness and the spin blur disc's opacity. */
+const CHAIN_WEIGHT_D = 0.45;
+const CHAIN_LINK_T = 0.1;
+const CHAIN_BLUR_ALPHA = 0.12;
+const CHAIN_PUFF_TINT: [number, number, number] = [0.55, 0.5, 0.45];
 
 /** Per scene and kind: the shared materials and the parked visuals. Nothing is built or disposed during a race once a visual
  *  of the kind exists (warm-up fills it, see prefillMissilePool); everything goes with the scene. */
@@ -96,7 +108,24 @@ function kindPool(scene: Scene, kind: ProjectileKind): KindPool {
       accent.emissiveColor = new Color3(0.18, 0.03, 0.01);
       accent.specularColor = new Color3(0.3, 0.3, 0.3);
     }
-    pool = { body, glow, accent, free: [] };
+    let blur: StandardMaterial | null = null;
+    if (kind === "chainshot") {
+      // faint warm rim so the steel reads in the dark, and the sweep disc: unlit, a few % alpha (no lights = no extra varyings)
+      body.emissiveColor = new Color3(0.13, 0.08, 0.04);
+      body.specularColor = new Color3(0.7, 0.7, 0.7);
+      blur = new StandardMaterial("chainBlur", scene);
+      blur.disableLighting = true;
+      blur.diffuseColor = Color3.Black();
+      blur.specularColor = Color3.Black();
+      blur.emissiveColor = new Color3(0.75, 0.72, 0.66);
+      blur.alpha = CHAIN_BLUR_ALPHA;
+      blur.backFaceCulling = false;
+      blur.disableDepthWrite = true;
+    }
+    if (kind === "grapple") {
+      body.specularColor = new Color3(0.25, 0.25, 0.26); // dull metal
+    }
+    pool = { body, glow, accent, blur, free: [] };
     pools.set(kind, pool);
   }
   return pool;
@@ -109,6 +138,7 @@ function buildMissileMeshes(scene: Scene, kind: ProjectileKind, pool: KindPool):
   node.scaling.setAll(look.scale);
   if (kind === "chainshot") return buildChainMeshes(scene, node, pool);
   if (kind === "skyhammer") return buildSkyhammerMeshes(scene, node, pool);
+  if (kind === "grapple") return buildGrappleMeshes(scene, node, pool);
   const tube = MeshBuilder.CreateCylinder("missileTube", { height: 1.5, diameter: 0.28, tessellation: 12 }, scene);
   tube.rotation.x = Math.PI / 2;
   tube.material = pool.body;
@@ -190,7 +220,51 @@ function buildSkyhammerMeshes(scene: Scene, node: TransformNode, pool: KindPool)
   return { node, meshes, exhaust, kind: "skyhammer", quat: new Quaternion() };
 }
 
-/** Chain shot: two dark iron weights `span` apart on the node's x axis joined by a chain of links, all under a spinner node (flat spin). */
+/**
+ * Grapple harpoon (v27) along the node's z axis (about 1.2 m): a thin steel shaft, a barbed arrow head (a cone and four barbs
+ * swept back) and a small ring at the tail where the cable attaches. Dull metal, nothing glows. `exhaust` is an invisible
+ * anchor (the contract: a replica starts its trail there, and trail 0 means none).
+ */
+function buildGrappleMeshes(scene: Scene, node: TransformNode, pool: KindPool): MissileMeshes {
+  const shaft = MeshBuilder.CreateCylinder("harpoonShaft", { height: 1.0, diameter: 0.05, tessellation: 8 }, scene);
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.z = -0.05;
+  const head = MeshBuilder.CreateCylinder(
+    "harpoonHead",
+    { height: 0.3, diameterTop: 0, diameterBottom: 0.13, tessellation: 8 },
+    scene,
+  );
+  head.rotation.x = Math.PI / 2;
+  head.position.z = 0.62;
+  const parts: Mesh[] = [shaft, head];
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + Math.PI / 4;
+    const barb = MeshBuilder.CreateBox("harpoonBarb", { width: 0.02, height: 0.02, depth: 0.2 }, scene);
+    // from the base of the head, swept back and out
+    barb.position.set(Math.cos(a) * 0.09, Math.sin(a) * 0.09, 0.5);
+    // swept back and out: the back end leans away from the shaft
+    barb.rotationQuaternion = Quaternion.RotationAxis(new Vector3(-Math.sin(a), Math.cos(a), 0), -0.45);
+    parts.push(barb);
+  }
+  const ring = MeshBuilder.CreateTorus("harpoonRing", { diameter: 0.16, thickness: 0.025, tessellation: 14 }, scene);
+  ring.rotation.z = Math.PI / 2; // the ring's plane faces sideways
+  ring.position.z = -0.6;
+  parts.push(ring);
+  const body = merge("harpoon", parts)!;
+  body.material = pool.body;
+  const anchor = MeshBuilder.CreateBox("harpoonAnchor", { size: 0.02 }, scene);
+  anchor.position.z = -0.62;
+  anchor.material = pool.glow;
+  anchor.isVisible = false;
+  const meshes = [body, anchor];
+  for (const m of meshes) {
+    m.parent = node;
+    m.isPickable = false;
+  }
+  return { node, meshes, exhaust: anchor, kind: "grapple", quat: new Quaternion() };
+}
+
+/** Chain shot: two iron weights `span` apart on the node's x axis joined by a chain of links, all under a spinner node (flat spin). */
 function buildChainMeshes(scene: Scene, node: TransformNode, pool: KindPool): MissileMeshes {
   const span = TUNING.weapons.chainshot.spanM;
   const spinner = new TransformNode("chainSpinner", scene);
@@ -205,16 +279,26 @@ function buildChainMeshes(scene: Scene, node: TransformNode, pool: KindPool): Mi
     return m;
   };
   for (const sx of [-1, 1])
-    add(MeshBuilder.CreateSphere("chainWeight", { diameter: 0.34, segments: 8 }, scene), sx * span * 0.5);
+    add(MeshBuilder.CreateSphere("chainWeight", { diameter: CHAIN_WEIGHT_D, segments: 10 }, scene), sx * span * 0.5);
   // links: short boxes along the chain, every other one turned a quarter so the chain reads as links
   const links = 7;
   const pitch = span / (links + 1);
   for (let i = 1; i <= links; i++) {
     const l = add(
-      MeshBuilder.CreateBox("chainLink", { width: pitch * 0.9, height: 0.07, depth: 0.07 }, scene),
+      MeshBuilder.CreateBox("chainLink", { width: pitch * 0.9, height: CHAIN_LINK_T, depth: CHAIN_LINK_T }, scene),
       -span / 2 + pitch * i,
     );
     l.rotation.x = i % 2 === 0 ? Math.PI / 2 : 0;
+  }
+  if (pool.blur) {
+    // the swept width: a flat disc the diameter of the span, spinning with the weights
+    const disc = MeshBuilder.CreateDisc("chainBlur", { radius: span / 2, tessellation: 32 }, scene);
+    disc.rotation.x = Math.PI / 2;
+    disc.parent = spinner;
+    disc.material = pool.blur;
+    disc.isPickable = false;
+    disc.alphaIndex = 1;
+    meshes.push(disc);
   }
   const hub = MeshBuilder.CreateBox("chainHub", { size: 0.05 }, scene); // the trail anchor of a replica (replicas start missileTrail on `exhaust`)
   hub.parent = spinner;
@@ -271,6 +355,16 @@ export class MissileVisual {
   /** Until the trail has started (first pose). */
   private particles: Particles | null;
   private disposed = false;
+  private readonly tmpAt = new Vector3();
+  /** A Grapple bolt replica: the launcher's racer index (NetProjectile.o), set by the session; the flight cable draws once it is known. */
+  private flight: FlightCable | null = null;
+  setOwner(owner: number): void {
+    if (this.kind !== "grapple" || owner < 0) return;
+    if (!this.flight) {
+      this.flight = { node: this.parts.node, owner };
+      addFlightCable(this.flight);
+    } else this.flight.owner = owner;
+  }
 
   /** Where it was last shown (the incoming-missile warning reads it) and whom it homes on (racer index, -1 = nobody). */
   readonly position = { x: 0, y: 0, z: 0 };
@@ -301,7 +395,10 @@ export class MissileVisual {
     if (this.parts.spinner)
       this.parts.spinner.rotation.y = (performance.now() / 1000) * TUNING.weapons.chainshot.spinRate;
     if (this.particles) {
-      this.trail = this.particles.missileTrail(this.parts.exhaust, projectileLook(this.kind).trail);
+      const look = projectileLook(this.kind);
+      if (look.trail > 0) this.trail = this.particles.missileTrail(this.parts.exhaust, look.trail);
+      // a Chain shot leaves the launcher in a short dust puff (once per visual: replicas and the predicted own launch)
+      if (this.kind === "chainshot") this.particles.deployPuff(this.tmpAt.set(p[0], p[1] - 0.3, p[2]), CHAIN_PUFF_TINT);
       this.particles = null;
     }
   }
@@ -309,6 +406,8 @@ export class MissileVisual {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.flight) removeFlightCable(this.flight);
+    this.flight = null;
     this.trail?.stop();
     this.trail = null;
     this.particles = null;

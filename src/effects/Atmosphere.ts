@@ -7,6 +7,9 @@
 // to 0 = sky) and rebuilds the world position from the camera basis, so no matrices are needed in the
 // shader. It sits at the start of the camera's post-process chain, before the tonemapper (HDR).
 // GLSL + WGSL; the depth is fetched with texelFetch/textureLoad, so no sampler is needed.
+// Explosion clouds (v27): particles write no depth, so a black cloud over the sky would get the sky's haze and read pale.
+// Each live cloud is fed in as a soft sphere (centre, half width, opacity: setAtmosphereClouds); where it covers a pixel,
+// the haze blends toward the haze at the cloud's own distance by its coverage, a smooth falloff with no hard edge.
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { PostProcess } from "@babylonjs/core/PostProcesses/postProcess";
@@ -23,6 +26,8 @@ import { TUNING } from "../config/tuning";
 import type { EnvironmentTheme } from "../maps/types";
 
 const NAME = "racingAtmosphere";
+/** Explosion clouds the haze knows about at once (the oldest beyond are left out: they are fading). Multiple of 4. */
+export const MAX_CLOUDS = 8;
 
 const GLSL = `
 precision highp float;
@@ -39,6 +44,19 @@ uniform vec3 sunColor;
 uniform vec3 sunToward;
 uniform vec4 p0; // fogStart, density, heightDensity, heightFalloff
 uniform vec4 p1; // heightBase, inscatter, skyHaze, maxFog
+uniform vec4 clouds[${MAX_CLOUDS}]; // xyz centre, w half width (m)
+uniform vec4 cloudA[${MAX_CLOUDS / 4}]; // opacity per cloud
+uniform float cloudCount;
+
+float fogAt(vec3 off) {
+  float d = length(off);
+  float fd = 1.0 - exp(-p0.y * max(d - p0.x, 0.0));
+  float k = p0.w * off.y;
+  float e = abs(k) < 1e-4 ? 1.0 : (1.0 - exp(-k)) / k;
+  float tau = p0.z * exp(-p0.w * (camPos.y - p1.x)) * d * e;
+  float fh = 1.0 - exp(-max(tau, 0.0));
+  return min(1.0 - (1.0 - fd) * (1.0 - fh), p1.w);
+}
 
 void main(void) {
   vec4 base = texture2D(textureSampler, vUV);
@@ -50,19 +68,27 @@ void main(void) {
   vec3 dir = normalize(ray);
   float sd = pow(max(dot(dir, sunToward), 0.0), 6.0);
   vec3 haze = fogColor * (1.0 + 0.25 * sd) + sunColor * (p1.y * 0.55 * sd);
+  float f;
+  float pixD;
   if (z <= 0.0) {
-    float h = exp(-abs(dir.y) * 3.0) * p1.z;
-    gl_FragColor = vec4(mix(base.rgb, haze, h), base.a);
-    return;
+    f = exp(-abs(dir.y) * 3.0) * p1.z;
+    pixD = 1e9;
+  } else {
+    vec3 off = ray * z;
+    pixD = length(off);
+    f = fogAt(off);
   }
-  vec3 off = ray * z;
-  float d = length(off);
-  float fd = 1.0 - exp(-p0.y * max(d - p0.x, 0.0));
-  float k = p0.w * off.y;
-  float e = abs(k) < 1e-4 ? 1.0 : (1.0 - exp(-k)) / k;
-  float tau = p0.z * exp(-p0.w * (camPos.y - p1.x)) * d * e;
-  float fh = 1.0 - exp(-max(tau, 0.0));
-  float f = min(1.0 - (1.0 - fd) * (1.0 - fh), p1.w);
+  int n = int(cloudCount);
+  for (int i = 0; i < ${MAX_CLOUDS}; i++) {
+    if (i >= n) break;
+    vec4 c = clouds[i];
+    vec3 v = c.xyz - camPos;
+    float t = dot(v, dir);
+    if (t <= 0.0 || t > pixD) continue;
+    float r = length(v - dir * t) / c.w;
+    float cover = cloudA[i / 4][i - (i / 4) * 4] * (1.0 - smoothstep(0.45, 1.0, r));
+    f = mix(f, fogAt(v), cover);
+  }
   gl_FragColor = vec4(mix(base.rgb, haze, f), base.a);
 }
 `;
@@ -82,6 +108,20 @@ uniform sunColor: vec3f;
 uniform sunToward: vec3f;
 uniform p0: vec4f;
 uniform p1: vec4f;
+uniform clouds: array<vec4f, ${MAX_CLOUDS}>;
+uniform cloudA: array<vec4f, ${MAX_CLOUDS / 4}>;
+uniform cloudCount: f32;
+
+fn fogAt(off: vec3f) -> f32 {
+  let d = length(off);
+  let fd = 1.0 - exp(-uniforms.p0.y * max(d - uniforms.p0.x, 0.0));
+  let k = uniforms.p0.w * off.y;
+  var e = 1.0;
+  if (abs(k) >= 1e-4) { e = (1.0 - exp(-k)) / k; }
+  let tau = uniforms.p0.z * exp(-uniforms.p0.w * (uniforms.camPos.y - uniforms.p1.x)) * d * e;
+  let fh = 1.0 - exp(-max(tau, 0.0));
+  return min(1.0 - (1.0 - fd) * (1.0 - fh), uniforms.p1.w);
+}
 
 #define CUSTOM_FRAGMENT_DEFINITIONS
 @fragment
@@ -95,20 +135,26 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let dir = normalize(ray);
   let sd = pow(max(dot(dir, uniforms.sunToward), 0.0), 6.0);
   let haze = uniforms.fogColor * (1.0 + 0.25 * sd) + uniforms.sunColor * (uniforms.p1.y * 0.55 * sd);
+  var f = 0.0;
+  var pixD = 1e9;
   if (z <= 0.0) {
-    let h = exp(-abs(dir.y) * 3.0) * uniforms.p1.z;
-    fragmentOutputs.color = vec4f(mix(base.rgb, haze, h), base.a);
-    return fragmentOutputs;
+    f = exp(-abs(dir.y) * 3.0) * uniforms.p1.z;
+  } else {
+    let off = ray * z;
+    pixD = length(off);
+    f = fogAt(off);
   }
-  let off = ray * z;
-  let d = length(off);
-  let fd = 1.0 - exp(-uniforms.p0.y * max(d - uniforms.p0.x, 0.0));
-  let k = uniforms.p0.w * off.y;
-  var e = 1.0;
-  if (abs(k) >= 1e-4) { e = (1.0 - exp(-k)) / k; }
-  let tau = uniforms.p0.z * exp(-uniforms.p0.w * (uniforms.camPos.y - uniforms.p1.x)) * d * e;
-  let fh = 1.0 - exp(-max(tau, 0.0));
-  let f = min(1.0 - (1.0 - fd) * (1.0 - fh), uniforms.p1.w);
+  let n = i32(uniforms.cloudCount);
+  for (var i = 0; i < ${MAX_CLOUDS}; i++) {
+    if (i >= n) { break; }
+    let c = uniforms.clouds[i];
+    let v = c.xyz - uniforms.camPos;
+    let t = dot(v, dir);
+    if (t <= 0.0 || t > pixD) { continue; }
+    let r = length(v - dir * t) / c.w;
+    let cover = uniforms.cloudA[i / 4][i % 4] * (1.0 - smoothstep(0.45, 1.0, r));
+    f = mix(f, fogAt(v), cover);
+  }
   fragmentOutputs.color = vec4f(mix(base.rgb, haze, f), base.a);
 }
 `;
@@ -155,6 +201,16 @@ export function skipLowPlantsInDepth(map: RenderTargetTexture): void {
   };
 }
 
+/** Fills `pos` (xyz centre, half width; MAX_CLOUDS vec4) and `alpha` (MAX_CLOUDS) with the live clouds; returns the count. */
+export type AtmosphereCloudFeed = (pos: number[], alpha: number[]) => number;
+const cloudFeeds = new WeakMap<Scene, AtmosphereCloudFeed>();
+
+/** The explosion clouds' source (Particles), per scene: a rebuilt post-process chain (graphics change) keeps it. */
+export function setAtmosphereClouds(scene: Scene, fn: AtmosphereCloudFeed | null): void {
+  if (fn) cloudFeeds.set(scene, fn);
+  else cloudFeeds.delete(scene);
+}
+
 export class Atmosphere {
   readonly postProcess: PostProcess;
   private readonly depth: DepthRenderer;
@@ -162,6 +218,8 @@ export class Atmosphere {
   private readonly fwd = new Vector3();
   private readonly right = new Vector3();
   private readonly up = new Vector3();
+  private readonly cloudPos = new Array<number>(MAX_CLOUDS * 4).fill(0);
+  private readonly cloudAlpha = new Array<number>(MAX_CLOUDS).fill(0);
   /** 0..1: the camera is under a roof (tunnel): the haze thins out, there is no air to scatter the sky's light. */
   private indoor = 0;
 
@@ -215,7 +273,21 @@ export class Atmosphere {
 
     const isWgsl = engine.isWebGPU;
     this.postProcess = new PostProcess(NAME, NAME, {
-      uniforms: ["camPos", "camFwd", "camRight", "camUp", "tanXY", "fogColor", "sunColor", "sunToward", "p0", "p1"],
+      uniforms: [
+        "camPos",
+        "camFwd",
+        "camRight",
+        "camUp",
+        "tanXY",
+        "fogColor",
+        "sunColor",
+        "sunToward",
+        "p0",
+        "p1",
+        "clouds",
+        "cloudA",
+        "cloudCount",
+      ],
       samplers: ["depthSampler"],
       size: 1,
       camera,
@@ -242,6 +314,11 @@ export class Atmosphere {
       effect.setFloat4("p0", p0[0], p0[1] * clear, p0[2] * clear, p0[3]);
       effect.setFloat4("p1", p1[0], p1[1] * clear, p1[2] * clear, p1[3]);
       effect.setTexture("depthSampler", this.depth.getDepthMap());
+      const feed = cloudFeeds.get(scene);
+      const n = feed ? feed(this.cloudPos, this.cloudAlpha) : 0;
+      effect.setArray4("clouds", this.cloudPos);
+      effect.setArray4("cloudA", this.cloudAlpha);
+      effect.setFloat("cloudCount", n);
     });
   }
 

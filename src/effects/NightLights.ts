@@ -390,6 +390,7 @@ export class NightLights {
   /** Registers a projectile in flight for this frame (call for every one before update()): its first sight gives a
    *  launch flash, the nearest few get a held exhaust glow. */
   addProjectile(key: object, x: number, y: number, z: number, kind: string): void {
+    if (kind === "grapple" || kind === "chainshot") return; // no rocket motor: no launch flash, no exhaust glow (v27)
     const i = this.projCount;
     if (i >= MAX_PROJ) return;
     this.projCount++;

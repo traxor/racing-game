@@ -17,6 +17,8 @@ import type { MissileMeshes } from "./MissileVisual";
 import { Projectile } from "./Projectile";
 import type { Weapon } from "./Weapon";
 
+const PUFF_AT = new Vector3();
+
 // scratch of update() (it never re-enters)
 const FROM = new Vector3();
 const HITS: Car[] = [];
@@ -51,6 +53,7 @@ export class ChainWeights extends Projectile {
     this.prevPos.copyFrom(this.pos);
     this.prevDir.copyFrom(this.dir);
     this.syncNode();
+    ctx.particles?.deployPuff(PUFF_AT.set(this.pos.x, this.pos.y - 0.3, this.pos.z), [0.55, 0.5, 0.45]); // the launch dust
   }
 
   get ownerCar(): Car {

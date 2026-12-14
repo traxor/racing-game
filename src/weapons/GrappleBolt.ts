@@ -16,6 +16,8 @@ import { hitAngle } from "../vehicle/Damage";
 import { carOnSegment, segmentHitsWorld } from "./blast";
 import { interceptDir, turnToward } from "./grappleMath";
 import type { GrappleMode } from "./grappleMath";
+import { addFlightCable, removeFlightCable } from "../effects/TetherFx";
+import type { FlightCable } from "../effects/TetherFx";
 import { acquireMissileMeshes, projectileLook } from "./MissileVisual";
 import { Projectile } from "./Projectile";
 
@@ -41,6 +43,7 @@ export class GrappleBolt extends Projectile {
   private readonly speed: number;
   private readonly life: number;
   private trail: { stop(): void } | null = null;
+  private flight: FlightCable | null = null;
   private readonly ax: number;
   private readonly ay: number;
   private readonly az: number;
@@ -82,7 +85,13 @@ export class GrappleBolt extends Projectile {
     this.prevPos.copyFrom(this.pos);
     this.prevDir.copyFrom(this.dir);
     this.syncNode();
-    this.trail = ctx.particles?.missileTrail(built.exhaust, projectileLook(this.kind).trail) ?? null;
+    const trail = projectileLook(this.kind).trail;
+    if (ctx.particles) {
+      // the cable shows from the launcher to the bolt while it flies (browser only: the headless sim has no TetherFx)
+      this.flight = { node: built.node, owner: ctx.cars.indexOf(owner) };
+      addFlightCable(this.flight);
+    }
+    this.trail = trail > 0 ? (ctx.particles?.missileTrail(built.exhaust, trail) ?? null) : null; // a harpoon has no flame or smoke
   }
 
   get ownerCar(): Car {
@@ -223,6 +232,8 @@ export class GrappleBolt extends Projectile {
   }
 
   protected override stopEffects(): void {
+    if (this.flight) removeFlightCable(this.flight);
+    this.flight = null;
     this.trail?.stop();
     this.trail = null;
   }

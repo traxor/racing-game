@@ -239,6 +239,7 @@ import {
   shotPosition,
 } from "../net/predictedFire";
 import type { Shot, ShotKind } from "../net/predictedFire";
+import { Debris } from "../effects/Debris";
 import { GunFx } from "../effects/GunFx";
 import { Spectator, shouldSpectate } from "./spectate";
 import type { SpectateRacer } from "./spectate";
@@ -408,6 +409,8 @@ const TUTORIAL_ROOKIE = 1;
 const BOUNDARY_GLOW_M = 5;
 /** Explosions of at least this fx scale (the Skyhammer's 1.6) also throw a ring of dust over the ground. */
 const SKY_DUST_FX_MIN = 1.5;
+/** Explosion camera shake: none beyond this distance from the view car (WP5). */
+const EXPLOSION_SHAKE_RANGE_M = 60;
 /** `PresentOnce` code of the refused-Skyhammer note (item ids use 0..16, the pickup roll 62). */
 const REFUSE_PRESENT_CODE = 61;
 /** Most gatling hits one snapshot carries (the rest of a long burst is simply not drawn on replicas). */
@@ -620,6 +623,8 @@ export class RaceSession implements GameContext {
   private bulletHits: [number, number, number, 0 | 1][] = [];
   /** Browser only: tracers, sparks and dust of the gatling. */
   private gunFx: GunFx | null = null;
+  /** WP5 (v27): explosion debris + shock shell, browser only. */
+  private debris: Debris | null = null;
   /** Night maps (theme.night), browser only: headlight spots, the effect light pool and the fake light pools. */
   private nightLights: NightLights | null = null;
   /** Day maps with tunnels, browser only: the headlights are the same pool in "tunnel mode" (enabled only near a tunnel). */
@@ -929,6 +934,12 @@ export class RaceSession implements GameContext {
     }
     const track = this.track;
     P?.end("track");
+    if (this.particles) {
+      // WP5: the debris + shock shell ride on every explosion (the local blasts and the replica's events alike)
+      this.debris = new Debris(scene, (x, z, y) => track.heightAt(x, z, y), this.particles.smokeTexture);
+      this.particles.setBlastHook((at, sc, carry) => this.debris?.blast(at, sc, carry));
+      this.syncBlastQuality(g);
+    }
     await this.paintYield();
     P?.begin("cars");
     if (!this.headless && this.iceHoles)
@@ -1245,6 +1256,7 @@ export class RaceSession implements GameContext {
       // instance (THIN_INSTANCES is a shader define that exists only while the instance count is above 0), and on a frozen
       // map one hole in each visual phase; endWarm() (in `finally`) puts all of it back
       if (this.particles) this.particles.warmAll(far);
+      this.debris?.warm(far);
       this.gunFx?.warm(far);
       this.tetherFx?.warm(far);
       this.chainWrapFx?.warm(far);
@@ -1424,6 +1436,7 @@ export class RaceSession implements GameContext {
       try {
         this.particles?.endWarm();
         this.gunFx?.endWarm();
+        this.debris?.endWarm();
         this.tetherFx?.endWarm();
         this.chainWrapFx?.endWarm();
         this.iceFx?.endWarm();
@@ -1664,6 +1677,7 @@ export class RaceSession implements GameContext {
     if (changed("reflections")) this.syncCarProbe();
 
     if (changed("gpuParticles")) this.particles?.setGpu(next.gpuParticles);
+    this.syncBlastQuality(next);
 
     if ((this.nightLights || this.tunnelLights) && changed("nightCarLights")) this.buildNightLights(next);
 
@@ -2250,6 +2264,12 @@ export class RaceSession implements GameContext {
     this.particles?.flareBurst(at, back);
     this.audio?.flare(car);
   }
+  /** WP5: the black smoke and debris counts follow the preset: halved on low and on touch devices (overdraw, fill rate). */
+  private syncBlastQuality(g: GraphicsConfig): void {
+    const q = g.preset === "low" || sharedTouchControls() ? 0.5 : 1;
+    this.particles?.setQuality(q);
+    this.debris?.setQuality(q);
+  }
   /** Camera shake by the distance of an explosion to the view car (`scale`: the weapon's blast size). */
   private shakeFor(at: Vector3, scale = 1, direct = false): void {
     const view = this.viewCar;
@@ -2259,7 +2279,9 @@ export class RaceSession implements GameContext {
       this.chase.shake(1); // a direct hit on the view car, or its own wreck (the blast sits on it): full shake
       return;
     }
-    this.chase.shake(Math.max(0, Math.min(1, 1 - dp / 60)) * 0.9 * Math.min(1, Math.max(0.25, scale)));
+    // v27 WP5: a steeper falloff to nothing at 60 m, and the big blasts (Skyhammer 1.6) shake harder than the Seeker (1.2)
+    const k = Math.max(0, 1 - dp / EXPLOSION_SHAKE_RANGE_M);
+    this.chase.shake(Math.min(1, Math.pow(k, 1.4) * 1.1 * Math.min(1.5, Math.max(0.25, scale))));
   }
   /**
    * Points the view (camera subject) at racer `racer`, or back at the own car with null (spectating; debug
@@ -3901,6 +3923,7 @@ export class RaceSession implements GameContext {
       if (incoming && m.t === src.myIndex) this.advanceIncoming(m, br, incoming);
       vis.setPose(m.p, m.q);
       vis.target = m.t ?? -1;
+      if (m.k === "grapple") vis.setOwner(m.o ?? -1); // the flight cable from the launcher
     }
     for (const [id, vis] of this.missileVisuals) {
       if (id < 0 || seen.has(id)) continue; // negative ids: the own car's predicted shots (updateShots)
@@ -4295,6 +4318,7 @@ export class RaceSession implements GameContext {
     this.shots.launch(s, pos, dir, t0);
     const vis = new MissileVisual(this.scene, this.particles, s.kind);
     this.missileVisuals.set(-s.id, vis);
+    if (s.kind === "grapple") vis.setOwner(this.cars.indexOf(car));
     this.setShotPose(vis, s.px, s.py, s.pz, s.dx, s.dy, s.dz);
     this.particles?.sparks(pos, this.tmpDir0);
     this.fireCtr.visuals++;
@@ -5562,7 +5586,7 @@ export class RaceSession implements GameContext {
         continue;
       }
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
-      this.particles?.explosion(at, e.s ?? 1);
+      this.particles?.explosion(at, e.s ?? 1, e.car !== null ? (this.cars[e.car]?.velocity ?? null) : null);
       this.audio?.explosion(at, e.s ?? 1);
       if ((e.s ?? 1) >= SKY_DUST_FX_MIN) this.particles?.dustRing(at);
       this.shakeFor(at, e.s ?? 1, e.car !== null && this.viewCar !== null && this.cars.indexOf(this.viewCar) === e.car);
@@ -5652,6 +5676,7 @@ export class RaceSession implements GameContext {
     this.carProbe?.update(dt);
     this.particles?.update(dt);
     this.gunFx?.update(dt);
+    this.debris?.update(dt);
     this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
     this.chainWrapFx?.sync(this.cars, this.time);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
@@ -6191,6 +6216,8 @@ export class RaceSession implements GameContext {
     this.particles?.dispose();
     this.gunFx?.dispose();
     this.gunFx = null;
+    this.debris?.dispose();
+    this.debris = null;
     this.tetherFx?.dispose();
     this.tetherFx = null;
     this.chainWrapFx?.dispose();
