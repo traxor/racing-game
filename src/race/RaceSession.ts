@@ -51,7 +51,7 @@ import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import { classifyFrame, downsampleRgba } from "../effects/frameSanity";
 import type { FrameSanity } from "../effects/frameSanity";
 import { effectiveRenderScale } from "../app/dynamicResolution";
-import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile } from "../app/mobilePerf";
+import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile, grandPhoneRain } from "../app/mobilePerf";
 import { isGrand, mapScale, sectorCount } from "../maps/scale";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
@@ -829,7 +829,7 @@ export class RaceSession implements GameContext {
     this.rngFn = mulberry32(this.rngSeed);
     this.headless = !!opts.headless;
     this.yieldMs = opts.headless && opts.yieldMs && opts.yieldMs > 0 ? opts.yieldMs : 0;
-    this.graphics = opts.graphics;
+    this.graphics = grandPhoneRain(opts.graphics, opts.headless ? null : grandPhoneProfile(getDeviceFormFactor(), mapScale(opts.map)));
     this.map = opts.map;
     this.assetsOpt = opts.assets;
     this.audioApp = opts.headless ? null : (opts.audio ?? null);
@@ -956,6 +956,7 @@ export class RaceSession implements GameContext {
       // backdrop's track of the same map (AssetLibrary memo)
       const assets = await this.libraryForLoad();
       const dataCache = await assets.memo("trackData", () => Promise.resolve(new Map<string, unknown>()));
+      this.trackDataCache = dataCache;
       this.track = await Track.createAsync(
         scene,
         this.map,
@@ -1067,9 +1068,9 @@ export class RaceSession implements GameContext {
     const aiBots = this.controls.flatMap((c) => (c.bot ? [c.bot] : []));
     if (aiBots.length > 0) {
       // headless runs synchronously unless the server asked for a sliced build (yieldMs)
-      if (this.headless && this.yieldMs <= 0) runSync(primeBotCaches(this.track, aiBots));
+      if (this.headless && this.yieldMs <= 0) runSync(primeBotCaches(this.track, aiBots, this.trackDataCache));
       else
-        await runSliced(primeBotCaches(this.track, aiBots), this.pacing("cars")!.slicer, {
+        await runSliced(primeBotCaches(this.track, aiBots, this.trackDataCache), this.pacing("cars")!.slicer, {
           isCancelled: () => this.disposed,
         });
     }
@@ -1738,7 +1739,8 @@ export class RaceSession implements GameContext {
     }
   }
 
-  private async applyGraphicsNow(next: GraphicsConfig): Promise<void> {
+  private async applyGraphicsNow(requested: GraphicsConfig): Promise<void> {
+    const next = grandPhoneRain(requested, this.grandPhone());
     const prev = this.graphics;
     const changed = (...keys: (keyof GraphicsConfig)[]): boolean => keys.some((k) => prev[k] !== next[k]);
     this.graphics = next;
@@ -3496,6 +3498,8 @@ export class RaceSession implements GameContext {
   private readonly hudBuf = {} as Parameters<Hud["update"]>[0];
   /** Grand maps (plan v31 WP7): sector timer and the reused gap buffers (no per-frame allocation beyond the text). */
   private sectorTimer: SectorTimer | null = null;
+  /** The AssetLibrary memo shared with the menu backdrop (browser): heights, the racing line. */
+  private trackDataCache: Map<string, unknown> | undefined;
   private readonly gapMe: GapRacer = { distance: 0, speed: 0 };
   private readonly gapOthers: GapRacer[] = [];
 

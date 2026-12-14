@@ -10,15 +10,15 @@ import { wallLimits, cornersOf } from "./HumanModel";
 import { hazardGrid } from "./Hazards";
 import { grappleCorners } from "./GrappleCorners";
 import { rampPlan } from "./Ramps";
-import { racingLine } from "./RacingLine";
+import { racingLineGen } from "./RacingLine";
 import { primeProfileGrid } from "./SpeedProfile";
 import { driftPlan } from "./DriftPlan";
 import { coverMap } from "./coverMap";
 import type { Sliced } from "../core/slicing";
 
 /** Primes the bot caches for `bots` on `track`; a generator that yields after each unit of work (core/slicing.ts). */
-export function* primeBotCaches(track: TrackLayout, bots: readonly BotDriver[]): Sliced<void> {
-  const line = racingLine(track);
+export function* primeBotCaches(track: TrackLayout, bots: readonly BotDriver[], shared?: Map<string, unknown>): Sliced<void> {
+  const line = yield* racingLineGen(track, shared);
   yield 0;
   hazardGrid(track);
   rampPlan(track);
