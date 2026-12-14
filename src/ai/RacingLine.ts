@@ -4,6 +4,8 @@
 // lateral + = right of the driving direction, so the road normal at a point with tangent heading h is (cos h, -sin h).
 import { inArcRange } from "../track/arcRanges";
 import { TUNING } from "../config/tuning";
+import { runSync } from "../core/slicing";
+import type { Sliced } from "../core/slicing";
 import type { TrackLayout } from "../track/TrackLayout";
 import { rampPlan, wpIndex } from "./Ramps";
 import type { LineRamp } from "./Ramps";
@@ -49,14 +51,29 @@ function menger(ax: number, az: number, bx: number, bz: number, cx: number, cz: 
   return denom > 1e-9 ? (2 * cross) / denom : 0;
 }
 
+/** Uncached computation (the unit suite compares it with the cached one for determinism). */
+export function computeRacingLine(track: TrackLayout): RacingLine {
+  return runSync(computeRacingLineGen(track));
+}
+
+/** The racing line of `track`, cached per layout; time-sliced when run by `runSliced` (a grand lap takes ~1 s). */
+export function* racingLineGen(track: TrackLayout, shared?: Map<string, unknown>): Sliced<RacingLine> {
+  let line = lines.get(track);
+  if (line) return line;
+  // another Track of the same map (menu backdrop -> race, a restart) already solved the same problem
+  const key = `racingLine:${track.mapId}:${track.dummySpots.length}:${track.rainWetness ?? 0}`;
+  line = shared?.get(key) as RacingLine | undefined;
+  if (!line) {
+    line = yield* computeRacingLineGen(track);
+    shared?.set(key, line);
+  }
+  lines.set(track, line);
+  return line;
+}
+
 /** The racing line of `track`, cached per layout. */
 export function racingLine(track: TrackLayout): RacingLine {
-  let line = lines.get(track);
-  if (!line) {
-    line = computeRacingLine(track);
-    lines.set(track, line);
-  }
-  return line;
+  return runSync(racingLineGen(track));
 }
 
 /**
@@ -70,13 +87,13 @@ export function racingLine(track: TrackLayout): RacingLine {
  * box-constrained least squares, solved by exact coordinate minimisation per point. A fixed sweep count, so the result
  * is deterministic. Returns a new array.
  */
-function relaxOffsets(
+function* relaxOffsets(
   kc: Float64Array,
   lim: Float64Array,
   h: number,
   start: Float64Array,
   sweeps: number,
-): Float64Array<ArrayBuffer> {
+): Sliced<Float64Array<ArrayBuffer>> {
   const m = kc.length;
   const h2 = h * h;
   const o = new Float64Array(start);
@@ -95,6 +112,7 @@ function relaxOffsets(
       const v = o[i]! - (TUNING.ai.line.relax * g) / hh;
       o[i] = v < -lim[i]! ? -lim[i]! : v > lim[i]! ? lim[i]! : v;
     }
+    yield undefined; // a safe point per sweep (ms on a grand lap)
   }
   return o;
 }
@@ -118,7 +136,7 @@ interface Band {
  * within +-maxStep, and applied; repeated until the largest change is under `tolerance` metres or `rounds`.
  * The cost is sum_j kappa_j^2 + beta * (path length / h). Deterministic: fixed counts and thresholds.
  */
-function refineExact(o: Float64Array<ArrayBuffer>, band: Band, beta: number, rounds: number, relax: number): void {
+function* refineExact(o: Float64Array<ArrayBuffer>, band: Band, beta: number, rounds: number, relax: number): Sliced<void> {
   const cfg = TUNING.ai.line;
   const { cx, cz, nx, nz, lo: blo, hi: bhi, h } = band;
   const n = o.length;
@@ -191,6 +209,7 @@ function refineExact(o: Float64Array<ArrayBuffer>, band: Band, beta: number, rou
       o[i] = o[i]! + d[i]!;
     }
     if (change < cfg.tolerance) break;
+    yield undefined;
   }
 }
 
@@ -270,8 +289,7 @@ export function findCorners(track: TrackLayout, minTurningDeg: number): Corner[]
   return out;
 }
 
-/** Uncached computation (the unit suite compares it with the cached one for determinism). */
-export function computeRacingLine(track: TrackLayout): RacingLine {
+export function* computeRacingLineGen(track: TrackLayout): Sliced<RacingLine> {
   const cfg = TUNING.ai.line;
   const wps = track.waypoints;
   const n = wps.length;
@@ -343,7 +361,7 @@ export function computeRacingLine(track: TrackLayout): RacingLine {
         start[k] = o[i0]! + (o[(i0 + 1) % mp]! - o[i0]!) * t;
       }
     }
-    o = relaxOffsets(kcL, limL, track.length / m, start, level === 0 ? cfg.iterations : cfg.levelIterations);
+    o = yield* relaxOffsets(kcL, limL, track.length / m, start, level === 0 ? cfg.iterations : cfg.levelIterations);
   }
 
   // Pins, the classic racing line: in every corner of at least `apexMinTurning` degrees the line touches the inside
@@ -430,7 +448,7 @@ export function computeRacingLine(track: TrackLayout): RacingLine {
     }
   }
   for (let i = 0; i < n; i++) o[i] = Math.max(lo[i]!, Math.min(hi[i]!, o[i]!));
-  refineExact(o, { cx, cz, nx, nz, lo, hi, h }, cfg.lengthWeight, cfg.outer, cfg.relax);
+  yield* refineExact(o, { cx, cz, nx, nz, lo, hi, h }, cfg.lengthWeight, cfg.outer, cfg.relax);
 
   const x = new Float64Array(n);
   const y = new Float64Array(n);

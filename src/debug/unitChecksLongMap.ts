@@ -6,6 +6,7 @@ import { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
 import { runSync } from "../core/slicing";
+import { racingLineGen } from "../ai/RacingLine";
 import { ALL_MAPS, MAPS, getMap } from "../maps";
 import { generateLoop } from "../maps/longLoop";
 import { LONG_TEST, LONG_TEST_LENGTH, LONG_TEST_LOOP } from "../maps/longTest";
@@ -301,6 +302,15 @@ async function builtChecks(r: UnitRecorder, ctx: UnitContext): Promise<void> {
   try {
     await initPhysics(scene, ctx.wasmBinary);
     const track = new Track(scene, LONG_TEST, { lite: true });
+    // the racing line: sliced steps give the line; a second Track of the map takes it from the shared cache
+    const shared = new Map<string, unknown>();
+    const gen = racingLineGen(track, shared);
+    let steps = 0;
+    while (!gen.next().done) steps++;
+    r.ok(`racing line: sliced into ${steps} safe points`, steps > 50);
+    const track2 = new Track(scene, LONG_TEST, { lite: true, colliders: false });
+    r.ok("racing line: a second Track of the map reuses the shared line", runSync(racingLineGen(track2, shared)) === runSync(racingLineGen(track, shared)) && shared.size === 1);
+    track2.dispose();
     const near = track.terrain.tiled!.all().filter((t) => t.near).length;
     r.eq("built: no single-mesh terrain on a tiled map", [track.terrain.mesh, track.terrain.heights.length], [null, 0]);
     r.ok(`built: ${near} near tiles of 225`, near > 40 && near < 160);

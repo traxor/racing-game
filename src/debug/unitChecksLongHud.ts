@@ -1,6 +1,6 @@
 // unit: long-map HUD models and the phone profile (plan v31 WP7): sector times with split deltas, gaps in seconds, the radar's
 // speed zoom and the grand default, the overview fit, and the reduced-detail profile of a grand map on a phone.
-import { grandPhoneGraphics, grandPhoneProfile } from "../app/mobilePerf";
+import { grandPhoneGraphics, grandPhoneProfile, grandPhoneRain } from "../app/mobilePerf";
 import { TUNING } from "../config/tuning";
 import { LONG_TEST } from "../maps/longTest";
 import { PINEWOOD_RIDGE } from "../maps/pinewoodRidge";
@@ -84,6 +84,10 @@ function phoneChecks(r: UnitRecorder): void {
   r.eq("phone: densities halved", [g.foliageDensity, g.grassDensity], [0.5, 0.4]);
   const same = { foliageDensity: 1, grassDensity: 1 };
   r.ok("phone: graphics untouched without a profile", grandPhoneGraphics(same, null) === same);
+  const wet = { rain: "high" as const, rainLens: true };
+  r.eq("phone: rain capped to low, lens off", Object.values(grandPhoneRain(wet, p)), ["low", false]);
+  r.eq("phone: rain off stays off", grandPhoneRain({ rain: "off" as const, rainLens: true }, p).rain, "off");
+  r.ok("phone: rain untouched without a profile", grandPhoneRain(wet, null) === wet);
   r.ok("phone: impostors earlier than on desktop", lodFarBase(LONG_TEST, "phone") < lodFarBase(LONG_TEST, "desktop"));
   r.eq("phone: other maps keep the far distance", lodFarBase(PINEWOOD_RIDGE, "phone"), lodFarBase(PINEWOOD_RIDGE, "desktop"));
 }

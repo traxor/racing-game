@@ -292,7 +292,7 @@ Probes: `scripts/probes/{longLoop,longProfile,loadTiming,longPerf}.ts` (`node sc
 | Terrain heights (tiled, 225 tiles) | in the above | 184 ms | 88 near tiles, 637k data vertices |
 | Scenery placement (high) | 657 ms, 59.8k inst | 3.0-3.8 s, 193.6k inst (13.3k/km) | 4.6-5.7x; budget per km 13.3k vs 19k |
 | Racing line | ~0.12 s | 0.6-1.3 s | linear in length |
-| Full headless race build (8 racers, `yieldMs` 25) | 1.09 s | 4.3 s | 4x; longest event-loop block 327 ms vs 927 ms |
+| Full headless race build (8 racers, `yieldMs` 25) | 0.5-1.1 s | 2.5-4.3 s | 3.7-5x (length is 4.7x; O(length) work: boundary 0.7 s, racing line 0.65 s cached per map, Havok wall and obstacle shapes 1 s). Longest event-loop block 86 ms vs 78-142 ms after WP7 follow-up slicing (was 327 vs 927) |
 | JS heap after build | +44 MB | 181 MB total at visuals (heap 63 MB before) | |
 | Terrain triangles, all near tiles per LOD | 180k (one mesh) | 1.24M / 338k / 99k (LOD0/1/2) | camera sees ~272k (tiles within 3 km, `cullDistance`) |
 | Meshes (visual Track) | | 588 meshes, 976k vertices | road + lines in 250 m chunks, 225 tile masters + 2 LOD levels per near tile |
@@ -300,7 +300,7 @@ Probes: `scripts/probes/{longLoop,longProfile,loadTiming,longPerf}.ts` (`node sc
 | Havok shapes | | 88 tile heightfields (near tiles only) + the road, bridge and obstacle shapes | the lifecycle check counts bodies and shapes |
 | Sim, 8 bots, ms per tick | 0.96 | 0.58 | linear per bot; no cost from lap length |
 | Grand lap (expert, per class) | | striker 267 s, bulwark 278 s, wasp 281 s, lance 249 s | each sector 1.00-1.09 x predicted; lap sim 4.3 s wall |
-| Drift tuner (1 class) | | 17 candidate zones, 5.3 min with 4 workers | linear in zones; no zone kept (not baked for the dev map) |
+| Drift tuner (4 classes) | | 17 zones per class, 12.2 min with 4 workers | whole-lap refinement removed every zone (no powerslide gain on long-test: 246.2 s vs 245.8 s), so the table has no long-test entry by design |
 | `npm run sim` | | see WP7 report | 4 lap sections + 5 unit suites + 1 budget section |
 
 Browser numbers the lead still has to measure (headless cannot): load time desktop and mid phone against 2x Pinewood
