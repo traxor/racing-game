@@ -127,6 +127,8 @@ import { debugRow, deriveWorldSeed } from "./worldEventMath";
 import type { WorldEventDebug } from "../types";
 import { pickWarning, warningText } from "./hazardWarnings";
 import { HazardWarning } from "../ui/hud/HazardWarning";
+import { WorldEventFx } from "../effects/WorldEventFx";
+import { RockfallFx } from "../effects/RockfallFx";
 import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
 import { IceHoleFx } from "../effects/IceHoleFx";
 import { oilSummary } from "./GroundHazards";
@@ -533,6 +535,8 @@ export class RaceSession implements GameContext {
   worldSeed: number;
   private readonly worldOut: WorldOutEvent[] = [];
   private hazardWarning: HazardWarning | null = null;
+  private worldFx: WorldEventFx | null = null;
+  private rockFx: RockfallFx | null = null;
   private lastBellTick = -1000;
   /** Holes whose `iceOpen` event is still to come (offline / server). */
   private iceOpening: IceHole[] = [];
@@ -960,6 +964,10 @@ export class RaceSession implements GameContext {
     P?.end("track");
     if (WorldHazards.wanted(this.map) && !(this.replica && this.replica.worldSeed === undefined))
       this.worldHazards = new WorldHazards({ scene, track, map: this.map, worldSeed: this.worldSeed });
+    if (this.worldHazards && !this.headless) {
+      this.worldFx = new WorldEventFx(scene, this.worldHazards, track);
+      if (this.worldHazards.rocks) this.rockFx = new RockfallFx(scene, this.worldHazards, track);
+    }
     if (this.particles) {
       // WP5: the debris + shock shell ride on every explosion (the local blasts and the replica's events alike)
       this.debris = new Debris(scene, (x, z, y) => track.heightAt(x, z, y), this.particles.smokeTexture);
@@ -1802,10 +1810,15 @@ export class RaceSession implements GameContext {
     return this.weapons;
   }
   /** Per frame: the replica's presentation scan at the displayed tick, the crossing bell, and the HUD hazard warning. */
-  private worldFrame(): void {
+  private worldFrame(dt: number): void {
     const wh = this.worldHazards;
     if (!wh) return;
     if (this.replica) this.stepWorld(Math.floor(this.iceDisplayTick), false);
+    if (this.worldFx || this.rockFx) {
+      const tt = (this.replica ? this.iceDisplayTick : this.tickCount + (this.paused ? 0 : this.sim.alpha)) * TUNING.sim.fixedDt;
+      this.worldFx?.sync(tt, dt);
+      this.rockFx?.sync(tt);
+    }
     const car = this.viewCar;
     if (!car || this.headless) return;
     const tick = this.replica ? this.iceDisplayTick : this.tickCount;
@@ -1849,8 +1862,14 @@ export class RaceSession implements GameContext {
           at: [round(ev.x, 2), round(ev.y, 2), round(ev.z, 2)],
         });
       } else if (ev.kind === "rumble") this.audio?.worldCue("rockRumble", at);
-      else if (ev.kind === "land") this.audio?.worldCue("rockThud", at);
-      else if (ev.kind === "break") this.audio?.worldCue("rockShatter", at);
+      else if (ev.kind === "land") {
+        this.audio?.worldCue("rockThud", at);
+        this.particles?.dustRing(at);
+        this.shakeFor(at, 0.5 + ev.r * 0.3, false);
+      } else if (ev.kind === "break") {
+        this.audio?.worldCue("rockShatter", at);
+        this.particles?.explosion(at, 0.6, null);
+      }
     }
     this.worldOut.length = 0;
   }
@@ -5937,7 +5956,7 @@ export class RaceSession implements GameContext {
       for (const b of this.barriers) b.applyRenderPose(alpha);
     }
     if (!this.replica) this.offlineHazards(dt);
-    this.worldFrame();
+    this.worldFrame(dt);
     if (this.iceFx && this.iceHoles) {
       const t = this.replica ? this.iceDisplayTick : this.tickCount + (this.paused ? 0 : this.sim.alpha);
       this.iceFx.sync(this.iceHoles.list, t, dt, this.chase?.camera.position ?? null);
@@ -6527,6 +6546,10 @@ export class RaceSession implements GameContext {
     this.iceFx = null;
     this.hazardWarning?.dispose();
     this.hazardWarning = null;
+    this.worldFx?.dispose();
+    this.worldFx = null;
+    this.rockFx?.dispose();
+    this.rockFx = null;
     this.worldHazards?.dispose();
     this.worldHazards = null;
     this.skidMarks?.dispose();
