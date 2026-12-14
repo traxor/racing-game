@@ -303,7 +303,11 @@ Probes: `scripts/probes/{longLoop,longProfile,loadTiming,longPerf}.ts` (`node sc
 | Drift tuner (4 classes) | | 17 zones per class, 12.2 min with 4 workers | whole-lap refinement removed every zone (no powerslide gain on long-test: 246.2 s vs 245.8 s), so the table has no long-test entry by design |
 | `npm run sim` | | see WP7 report | 4 lap sections + 5 unit suites + 1 budget section |
 
-Browser numbers the lead still has to measure (headless cannot): load time desktop and mid phone against 2x Pinewood
+**Browser, measured by the lead (2026-12-15, desktop, WebGPU, dev build):** full load `long-test` 9.5 s vs Pinewood
+5.1 s (**1.85x, within the 2x target**). Phases: track 1.7 s vs 0.17 s, scenery 3.0 s vs 0.8 s, audio 1.3 s on both,
+warm-up 2.5 s vs 1.9 s. Longest task during the load 112 ms. No compiles, new materials or meshes after `raceReady`.
+
+Browser numbers still to measure: load time desktop and mid phone against 2x Pinewood
 (shader compile and texture upload are the same fixed cost on both; the CPU build is 4x), JS heap and GPU memory, draw
 calls per pass and frame time with 8 bots on WebGPU and WebGL, the phone profile (`grandPhoneProfile`, scenery 0.5, LOD from
 1, impostors from 200 m), the real LOD pop distances (`TUNING.longMap.terrain.lodDistances`, `cullDistance` 3000), and server
@@ -385,12 +389,13 @@ with a famous tower on it is not enough.
     of the real data, and every block keeps at least 70% of its real depth. `EXPECTED_PLACEMENT`. A screenshot set per hero landmark from fixed camera spots (`npm run ui-shots`
   extended with map shots) for review against the reference photos.
 
-### 8. Thames Reach (London, rain). Medium-large circuit, ~5 km, ~2:20
+### 8. Thames Reach (London, rain). Large circuit, ~7.5 km, ~3:20
 
 - **Look.** A grey wet afternoon with rain all the way, the light low and silver off the river. Portland stone and
   red brick, granite river walls, slate roofs, brown tidal Thames water.
 - **Route.** Real streets, city scale 0.85 with a few hand-placed cuts (real lap ~9 km: ~7.6 km after scaling,
-  ~5 km after the cuts, mostly on the Embankment, Southwark Street and Stamford Street). Driven clockwise:
+  ~7.5 km after the cuts: the planned 5 km was not reachable, because the free gaps between landmarks allow only
+  about 800 m of cuts clear of bridges, corners and landmarks). Driven clockwise:
   1. **Start:** Victoria Embankment, heading east from Westminster Bridge, under the plane trees with Big Ben behind.
   2. East along the Embankment past Cleopatra's Needle and Somerset House, under Waterloo Bridge.
   3. **Branch A or B** at Blackfriars (WP4b):
