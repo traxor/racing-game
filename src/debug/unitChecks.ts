@@ -1,6 +1,7 @@
 // Pure-logic unit suites, part of `npm run sim` (names start with "unit: ", so `npm run sim -- unit` runs only these).
 // DOM-free, deterministic and fast; replaces the old scripts/probes/{app,menu-logic,solid-hash}.ts probes.
 // Protocol validation, scenario format and interpolation suites live in unitChecksProtocol.ts.
+import { branchSuites } from "./unitChecksBranches";
 import { Scene } from "@babylonjs/core/scene";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { DEFAULT_SETTINGS } from "../app/AppState";
@@ -1028,6 +1029,7 @@ export function unitSuites(): UnitSuite[] {
     ...setupSuites(),
     ...activitySuites(),
     ...resetConfirmSuites(),
+    ...branchSuites(),
     ...idleWarningSuites(),
     ...hostLoadSuites(),
     ...scoreboardSuites(),
