@@ -121,7 +121,7 @@ export const BRANCH_TEST: MapDefinition = {
   repairKits: [
     { distance: 450, lateral: 3, branch: "A" },
     { distance: 1750, lateral: -4, branch: "B" },
-    { distance: 700, lateral: 4 },
+    { distance: 800, lateral: 4 },
   ],
   barriers: false,
   boundary: { distance: 15 },
