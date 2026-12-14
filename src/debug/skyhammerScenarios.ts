@@ -302,7 +302,12 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
             d.setRacerInput(
               1,
               kmh > 0
-                ? { throttle: 0.45, steer: Math.max(-1, Math.min(1, -d.snapshot().racers[1]!.heading * 1.5)) }
+                ? {
+                    // (v29: the 120 / 160 km/h cars lift off, a Wasp that keeps its speed off-road would run into the boundary)
+                    throttle: kmh >= 120 ? 0 : 0.45,
+                    brake: kmh >= 120 ? 0.25 : 0,
+                    steer: Math.max(-1, Math.min(1, -d.snapshot().racers[1]!.heading * 1.5)),
+                  }
                 : null,
             );
           const shot = shoot(rg, 0, 1, 5, drive);

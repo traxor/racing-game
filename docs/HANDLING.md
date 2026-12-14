@@ -143,7 +143,7 @@ grip, `vehicle/iceGrip.ts`). Lateral grip and mu scale by `gripFactor`, drive an
 `rollingFactor`; drift angle, scrub and steering return blend by the fraction of grounded wheels on ice, so half on ice is
 half the effect. Asphalt and grass expressions multiply by exactly 1 (every `handling:` scenario is unchanged).
 
-Snow profile (alpine maps, off-road): `TUNING.car.snow` speed x0.85, grip x0.9, wobble x0.6 (Wasp 0.9 / 0.95, Lance grip 0.85).
+Snow profile (alpine maps, off-road): `TUNING.car.snow` speed x0.85, grip x0.9, wobble x0.6 (Wasp 0.9 / 0.95, and off-road overrides: Wasp wobble 0.03, driftScrub 0.22 (not snow-scaled: driftScrub is used as is), Lance grip 0.85).
 
 Measured (`npm run sim -- ice -v`, test slab = a 103 x 300 m ICE box 3 cm over the oval infield):
 

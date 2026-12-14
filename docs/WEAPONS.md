@@ -462,7 +462,7 @@ bullet / crash / water events are summed per snapshot (`server/dmgEvents.ts`).
 - **Wreck blast:** a wrecking car explodes (`damage.wreckBlast`: 7000 N*s, 7 m, 12 HP splash), credited to the KO; chain wrecks
   explode on the next tick. `damage.wreckSeconds` 2.0 (was 2.5). Full camera shake on a direct hit / own wreck.
 - **Measured:** 8-bot pack races, 3.6 -> 7.3 wrecks per race and 0.2 -> 2.6 flips per race (table in the plan). Class pools:
-  Bulwark 110 HP (118 since v28: a respawn in place makes a wreck cheaper), Lance 104 HP (balance: under fire).
+  Bulwark 110 HP (118 since v28: a respawn in place makes a wreck cheaper; 114 since v29), Lance 104 HP, 100 HP with part damage x1.15 since v29 (balance: under fire).
 
 ## v23: Tether & Shadow (`docs/PLAN-v23-tether-shadow.md`)
 

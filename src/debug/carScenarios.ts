@@ -75,7 +75,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     skidpad: [21.0, 22.9],
     braking: [18, 20.4],
     boosted: [229, 241],
-    offRoad: [110, 120],
+    offRoad: [113, 123], // v29: 118 (was 115)
     wall80: [23.5, 32], // 27.7
     knockUp: [0.67, 1.4], // 1.03 (was 0.49)
     rollDeg: [60, 125], // 92: it flips too on a dead side hit, but on far fewer angles than the others (knockRoll probe)
@@ -86,7 +86,7 @@ const EXPECT: Record<CarClassId, Expect> = {
     skidpad: [22.2, 24.1],
     braking: [17.3, 19.5],
     boosted: [231, 243],
-    offRoad: [120, 130],
+    offRoad: [130, 140], // v29: 135 (was 125)
     wall80: [24, 33], // 28.5
     knockUp: [1.6, 3.35], // 2.48 (was 1.20)
     rollDeg: [120, 180], // 180: a Wasp goes over on its roof

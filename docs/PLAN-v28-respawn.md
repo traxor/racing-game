@@ -208,3 +208,19 @@ console after a fresh load.
 3. **Homing locks** skip protected cars. Alternative: allow the lock and only zero the damage (simpler, but wastes the shooter's item).
 4. **Stuck bypass:** with the STUCK hint showing, one press resets. Alternative: always ask for confirmation.
 5. **"Confirm reset" setting** (default On) lets players switch it off. Alternative: no setting, always on.
+
+---
+
+## Follow-up in the same PR: class balance ("v29" in the tuning comments)
+
+Player request: the Lance is too strong in expert hands (slightly more fragile); the Wasp handles better and is faster off-road;
+Bulwark and Striker adjusted to match.
+
+| Class | Change | Why |
+|---|---|---|
+| Lance | maxHealth 104 -> 100, partResist 1.0 -> 1.15 (armor 1.05) | More fragile; still 3 Seekers to wreck (94.5 < 100). 97 put the oval under-fire spread over 6% |
+| Wasp | off-road grip 0.82 -> 0.90, top 125 -> 135 km/h, wobble 0.04 -> 0.03, driftScrub 0.3 -> 0.22 | The off-road specialist (0.025 wobble tipped an 8-bot pack race into a jam) |
+| Bulwark | off-road top 115 -> 118 km/h; maxHealth 118 -> 114 | Off-road ladder wasp > bulwark > striker > lance; with the weaker Lance the oval spread needed the Bulwark lower (still the most effective HP, 127, and second under fire) |
+| Striker | unchanged | No check or role needed it |
+
+Under-fire spreads: oval 6.0% (the tight one), the other maps 2.3-4.4%. Order striker < bulwark < wasp < lance. Clean laps unchanged.
