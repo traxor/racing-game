@@ -103,6 +103,9 @@ export class PhaseRuntime {
   get closedPieces(): ReadonlySet<number> {
     return this.closedSet;
   }
+  isClosed(piece: number): boolean {
+    return this.closedSet.has(piece);
+  }
   get closures(): readonly LaneClosure[] {
     return this.closureList;
   }
@@ -145,13 +148,19 @@ export class PhaseRuntime {
     this.blockades.push(b);
   }
 
-  /** A closed branch is plugged just inside its mouth, across the whole road. */
+  /** A closed branch is plugged across its own road where it has parted from the main road (the roads overlap near the fork). */
   private buildBranchPlug(key: string, branch: string, mat: StandardMaterial): void {
     const info = this.track.branches.find((x) => x.id === branch)!;
-    const d = info.from + TUNING.track.branch.junctionM + 8;
-    const hw = this.track.halfWidthAt(Math.round(d / (this.track.length / this.track.waypoints.length)), info.piece);
+    const step = this.track.length / this.track.waypoints.length;
+    const hwAt = (d: number, piece: number): number => this.track.halfWidthAt(Math.round(d / step), piece);
+    let d = info.from + TUNING.track.branch.junctionM + 8;
+    for (; d < info.to - 20; d += 5) {
+      const a = this.track.spotAt(d, 0, 0, 0).position;
+      const c = this.track.spotAt(d, 0, 0, info.piece).position;
+      if (Math.hypot(a.x - c.x, a.z - c.z) >= hwAt(d, 0) + hwAt(d, info.piece) + 4) break;
+    }
     const b: Blockade = { key, meshes: [], bodies: [], shapes: [], on: false };
-    this.addSegment(b, d, 0, hw * 2 + 1, TUNING.phases.blockadeDepth, info.piece, mat);
+    this.addSegment(b, d, 0, hwAt(d, info.piece) * 2 + 0.5, TUNING.phases.blockadeDepth, info.piece, mat);
     this.blockades.push(b);
   }
 

@@ -60,37 +60,31 @@ const branchA: RouteBranchSpec = {
   to: A_TO,
   halfWidth: 7,
   points: [
-    pt(138, 240),
-    pt(108, 252),
-    pt(70, 228),
-    pt(30, 262),
-    pt(-10, 232),
-    pt(-50, 264),
-    pt(-85, 236),
-    pt(-108, 252),
-    pt(-138, 240),
+    pt(138, 236),
+    pt(100, 252),
+    pt(60, 230),
+    pt(20, 254),
+    pt(-20, 230),
+    pt(-60, 254),
+    pt(-100, 230),
+    pt(-138, 236),
   ],
 };
 
+/** Branch B: a sweep of radius `RB` round the outside of the bottom turn (the main road there is the radius-150 turn). */
+const RB = 182;
+const sweep: ControlPoint[] = [];
+for (const deg of [180, 200, 225, 250, 270, 290, 315, 340, 360]) {
+  const a = (deg * Math.PI) / 180;
+  sweep.push(pt(Math.round(RB * Math.cos(a)), Math.round(-300 + RB * Math.sin(a))));
+}
 const branchB: RouteBranchSpec = {
   id: "B",
   from: B_FROM,
   to: B_TO,
   halfWidth: 12,
   junction: 14,
-  points: [
-    pt(-182, -262),
-    pt(-212, -320),
-    pt(-205, -400),
-    pt(-160, -470),
-    pt(-90, -508),
-    pt(0, -516),
-    pt(90, -508),
-    pt(160, -470),
-    pt(205, -400),
-    pt(212, -320),
-    pt(182, -262),
-  ],
+  points: [pt(-160, -255), ...sweep, pt(160, -255)],
 };
 
 const phases: CoursePhaseSpec[] = [

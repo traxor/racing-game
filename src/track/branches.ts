@@ -29,6 +29,8 @@ export interface BranchRoute {
   readonly span: number;
   /** Arc length of the branch, metres. */
   readonly length: number;
+  /** The junction run (m): the first / last `j` metres of the branch are the main road's own distance, 1:1. */
+  readonly j: number;
   /** Horizontal bounding box of the branch road (centreline), grown by its widest half-width. */
   readonly minX: number;
   readonly maxX: number;
@@ -104,6 +106,7 @@ export function buildBranch(
     to: spec.to,
     span: spec.to - spec.from,
     length: spline.length,
+    j,
     minX: minX - g,
     maxX: maxX + g,
     minZ: minZ - g,
@@ -112,15 +115,22 @@ export function buildBranch(
 }
 
 /** Mapped (main) lap distance of arc length `s` on branch `b`. */
-export function mapToLap(b: Pick<BranchRoute, "from" | "span" | "length">, s: number): number {
-  const f = s <= 0 ? 0 : s >= b.length ? 1 : s / b.length;
-  return b.from + f * b.span;
+export function mapToLap(b: Pick<BranchRoute, "from" | "span" | "length" | "j">, s: number): number {
+  // the junction runs (the road beside the main road at the fork and the merge) map 1:1, so a car there has the same
+  // lap distance on either road; the stretch between them maps linearly onto the rest of the range
+  const j = b.j;
+  if (s <= j) return b.from + Math.max(s, 0);
+  if (s >= b.length - j) return b.from + b.span - (b.length - Math.min(s, b.length));
+  return b.from + j + ((s - j) / (b.length - 2 * j)) * (b.span - 2 * j);
 }
 
 /** Arc length on branch `b` at main lap distance `d` (clamped to the branch). */
-export function arcOfLap(b: Pick<BranchRoute, "from" | "span" | "length">, d: number): number {
-  const f = (d - b.from) / b.span;
-  return (f <= 0 ? 0 : f >= 1 ? 1 : f) * b.length;
+export function arcOfLap(b: Pick<BranchRoute, "from" | "span" | "length" | "j">, d: number): number {
+  const j = b.j;
+  const x = d - b.from;
+  if (x <= j) return Math.max(x, 0);
+  if (x >= b.span - j) return b.length - (b.span - Math.min(x, b.span));
+  return j + ((x - j) / (b.span - 2 * j)) * (b.length - 2 * j);
 }
 
 /** The branch whose range holds main lap distance `d` (open at the ends: strictly inside), or null. */

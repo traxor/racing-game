@@ -1085,10 +1085,9 @@ export const TUNING = {
     // Route choice at a fork (src/ai/routes.ts, v31 WP4b): the bot weighs the estimated time of each route.
     route: {
       decideM: 220, // m before a fork at which a bot picks its route
-      prefJitterS: 1.5, // s: the seeded per-bot preference, added to a route's estimated time (+- this)
-      hurtS: 4, // s per unit of missing health share a bot adds to the twisty (slow) routes: a hurt bot takes the fast one
-      itemBonusS: 2, // s a route with an item row / repair kit the bot needs is worth
-      holdAfterM: 60, // m past the merge after which the choice is released (the geometry decides again)
+      prefJitterS: 4, // s: the seeded per-bot preference, added to a route's estimated time (+- this)
+      hurtS: 4, // s a route with a repair kit is worth to a bot below half health
+      mouthM: 40, // m past a fork / before a merge (x2): the roads overlap there (nearest road is a toss-up), so the route chosen stands
     },
     // Racing line (src/ai/RacingLine.ts): a minimum-curvature elastic band over the waypoints.
     line: {

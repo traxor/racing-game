@@ -19,6 +19,7 @@ import { runGearboxScenarios } from "./gearboxScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
 import { runRespawnScenarios } from "./respawnScenarios";
+import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
@@ -123,6 +124,9 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["repair", runRepairScenarios],
     // Wreck respawn on the road and spawn protection ("respawn:").
     ["respawn", runRespawnScenarios],
+    // Route branches and course phases on the dev map branch-test ("branches:", "phases:").
+    ["branches", runBranchScenarios],
+    ["phases", runPhaseScenarios],
     // Spectator mode: a finished player cycles the cars still racing ("spectate:").
     ["spectate", runSpectateScenarios],
   ];

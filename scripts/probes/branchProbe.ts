@@ -7,6 +7,11 @@ import { Scene } from "@babylonjs/core/scene";
 import { initPhysics } from "../../src/core/Physics";
 import { getMap } from "../../src/maps";
 import { Track } from "../../src/track/Track";
+import { racingLine } from "../../src/ai/RacingLine";
+import { predictedLapTime, speedProfile } from "../../src/ai/SpeedProfile";
+import { routeView } from "../../src/track/routeViews";
+import { CAR_CLASSES, resolveCarSpec } from "../../src/vehicle/CarClass";
+import { TUNING } from "../../src/config/tuning";
 
 export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; args: string[] }): Promise<void> {
   const engine = new NullEngine();
@@ -40,5 +45,24 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
     track.checkpoints.map((g) => `${g.index}@${g.distance.toFixed(0)}${g.alts ? `+${g.alts.map((a) => a.piece).join(",")}` : ""}`).join(" "),
   );
   console.log("pickups", track.pickupSpots.length, "kits", track.repairKitSpots.length);
+  for (const b of track.branchRoutes) {
+    const out: string[] = [];
+    for (let d = b.from; d <= b.to; d += 10) {
+      const a = track.spotAt(d, 0, 0, 0).position;
+      const c = track.spotAt(d, 0, 0, b.piece).position;
+      out.push(`${(d - b.from).toFixed(0)}:${Math.hypot(a.x - c.x, a.z - c.z).toFixed(0)}`);
+      if (d - b.from > 120 && d < b.to - 120) d += 30;
+    }
+    console.log(`gap ${b.id}: ${out.join(" ")}`);
+  }
+  for (const cls of CAR_CLASSES) {
+    const spec = resolveCarSpec(cls);
+    const out: string[] = [];
+    for (let p = 0; p <= track.branches.length; p++) {
+      const line = racingLine(routeView(track, p));
+      out.push(`piece ${p}: line ${line.length.toFixed(0)} m, ${predictedLapTime(line, speedProfile(line, spec, TUNING.ai.classGrip[cls])).toFixed(1)} s`);
+    }
+    console.log(`${cls}: ${out.join(" | ")}`);
+  }
   engine.dispose();
 }

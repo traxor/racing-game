@@ -76,11 +76,12 @@ export class RouteChooser {
         this.decided[k] = false;
       }
     }
-    // the car stands on a branch (or has passed the fork on the main road): the piece it is on stands
+    // between the fork and the merge: the road the car stands on decides (near the mouths both roads lie side by side, so
+    // there the choice made stands); on the other branch's range, or past a merge, it is the main road
     const onAny = branches.find((b) => lap >= b.from && lap < b.to);
     if (onAny) {
-      if (physical !== 0 && physical === onAny.piece) this.piece = onAny.piece;
-      else if (lap > onAny.from + R.holdAfterM) this.piece = 0;
+      const J = 2 * R.mouthM;
+      if (lap > onAny.from + J && lap < onAny.to - J) this.piece = physical === onAny.piece ? onAny.piece : 0;
       else if (this.piece !== onAny.piece && this.piece !== 0) this.piece = 0;
     } else if (!branches.some((b) => lap >= b.from - R.decideM && lap < b.from)) this.piece = 0;
   }

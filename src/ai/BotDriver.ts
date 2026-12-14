@@ -68,6 +68,11 @@ export class BotDriver {
     return (this.seed ^ hashIndex(this.racerIndex)) >>> 0;
   }
 
+  /** The route piece this bot is driving (0 = the main road; debug / scenarios). */
+  get routePiece(): number {
+    return this.routes.piece;
+  }
+
   /** The resolved spec of this bot's car (the plain class, or the assisted one). */
   readonly spec: CarSpec;
 
