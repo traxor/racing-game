@@ -104,13 +104,13 @@ export function garagePicker(o: GarageOpts): HTMLElement[] {
   ];
 }
 
-/** The class's name, tagline and stat bars (the garage's right panel content); the numbers come from carClassStats. */
-export function garageStats(classId: CarClassId): HTMLElement[] {
+/** The stat bars alone (label, bar, raw number as the title); the setup screen's car column and the garage use it. */
+export function garageStatRows(classId: CarClassId): HTMLElement {
   const stats = carClassStats(classId);
   const rows = STAT_KEYS.map((k) =>
     h(
       "li",
-      { class: "garage-stat" },
+      { class: "garage-stat", title: statDetail(k, stats) },
       h("span", { class: "garage-stat-label" }, STAT_LABELS[k]),
       h(
         "span",
@@ -127,11 +127,16 @@ export function garageStats(classId: CarClassId): HTMLElement[] {
       h("span", { class: "garage-stat-raw" }, statDetail(k, stats)),
     ),
   );
+  return h("ul", { class: "garage-stats" }, ...rows);
+}
+
+/** The class's name, tagline and stat bars (the garage's right panel content); the numbers come from carClassStats. */
+export function garageStats(classId: CarClassId): HTMLElement[] {
   const info = CAR_CLASS_INFO[classId];
   return [
     h("div", { class: "garage-title" }, info.name),
     h("div", { class: "garage-role" }, info.tagline),
-    h("ul", { class: "garage-stats" }, ...rows),
+    garageStatRows(classId),
   ];
 }
 

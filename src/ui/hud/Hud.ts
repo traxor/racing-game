@@ -20,9 +20,23 @@ import { TUNING } from "../../config/tuning";
 import { idleWarningText } from "../../race/idleWarning";
 import type { IdleWarning } from "../../race/idleWarning";
 import { formatTime } from "../menu/menuLogic";
-import { DamageDiagram } from "./DamageDiagram";
+import { TimeCells } from "./TimeCells";
+import { DIAGRAM_HEIGHT, DIAGRAM_WIDTH, DamageDiagram } from "./DamageDiagram";
+import {
+  HP_BAR_H,
+  HP_BAR_W,
+  HUD_GAP,
+  HUD_MARGIN,
+  PANEL_BG,
+  PANEL_BORDER,
+  PANEL_RADIUS,
+  PANEL_THICKNESS,
+  SPEED_BOX_H,
+  TRACK_BG,
+} from "./hudStyle";
 import { ButtonPrompt, measureText } from "./ButtonPrompt";
-import { HUD_FONT } from "./hudFont";
+import { HUD_DISPLAY_FONT, HUD_FONT } from "./hudFont";
+import { COLORS } from "../theme";
 import { grappleModeIcon, hudIcon, mountIcon } from "./iconCache";
 import type { GrappleMode } from "../../weapons/grappleMath";
 import { aimBackPrompt, promptFor, resetPrompt, uiActionPrompt } from "./itemPrompt";
@@ -53,11 +67,8 @@ export interface HudState {
   inputDevice: InputDevice;
   padStyle: PadStyle;
   speedKmh: number;
-  /** Gearbox of the view car: gear (-1 R, 0 N, 1..n), RPM and the redline / limiter it is drawn against. */
+  /** Gearbox of the view car: gear (-1 R, 0 N, 1..n). */
   gear: number;
-  rpm: number;
-  redlineRpm: number;
-  limiterRpm: number;
   /** Increments at every shift (the gear digit flashes) and a shift is in progress. */
   shiftSeq: number;
   shifting: boolean;
@@ -228,15 +239,23 @@ function applyPose(c: Control, p: Pose): void {
 }
 
 const FONT = HUD_FONT;
-const WHITE = "#f4f7fb";
-const DIM = "#8fa0b8";
-const ACCENT = "#ff9a1f"; // boost / highlights
-const TACH_SEGMENTS = 30;
-const TACH_DIM = "rgba(255,255,255,0.16)";
-const TACH_RED = "#ff3b30";
-const TACH_RED_DIM = "rgba(255,59,48,0.28)";
+const WHITE = COLORS.ink;
+const DIM = COLORS.inkDim;
+const ACCENT = COLORS.accent; // boost / highlights
 const SHIFT_FLASH_MS = 220;
-const PANEL_BG = "rgba(8, 12, 20, 0.55)";
+const SLOT_SIZE = 168;
+/** Top of the lap / best line under the race clock. */
+const LAP_ROW_TOP = HUD_MARGIN + 56;
+const SPEED_FONT = 124;
+const SPEED_BOX_W = 440;
+/** Width of the unit column (gear digit over KM/H) right of the digits. */
+const SPEED_UNIT_W = 112;
+/** The stencil digits sit this far (px, +down) below the UI-face unit's baseline: tuned so both share one baseline. */
+const SPEED_DIGIT_DROP = 34;
+const DAMAGE_PANEL_W = DIAGRAM_WIDTH + 28;
+const DAMAGE_PANEL_H = DIAGRAM_HEIGHT + 28;
+/** Right edge of the damage panel from the screen edge: margin + HP bar + HP text + gap. */
+const DAMAGE_PANEL_RIGHT = HUD_MARGIN + HP_BAR_W + 12 + 70 + HUD_GAP;
 /** Spectate banner: width and top (1080p units; the touch layout adds the top safe-area inset). */
 const SPEC_W = 900;
 /** Touch: narrower, and below the radar minimap (top left) so a 4:3 tablet keeps both clear. */
@@ -319,13 +338,12 @@ export class Hud {
   private readonly adt: AdvancedDynamicTexture;
 
   private readonly speedText: TextBlock;
-  private readonly boostLabel: TextBlock;
-  private readonly speedBarFill: Rectangle;
+  private readonly unitText: TextBlock;
+  private readonly damagePanel: Rectangle;
+  /** The repair note's resting top in the current layout (it floats up from here). */
+  private repairBaseTop = 0;
   private readonly gearText: TextBlock;
-  private readonly tachSegs: Rectangle[] = [];
   private lastGear = -99;
-  private lastLit = -1;
-  private lastTachRed = false;
   private lastShiftSeq = -1;
   private shiftFlashAt = -1e9;
   private readonly lapText: TextBlock;
@@ -421,8 +439,11 @@ export class Hud {
   private readonly lampRow: Rectangle;
   private readonly countText: TextBlock;
   private readonly goText: TextBlock;
-  private readonly timerText: TextBlock;
-  private readonly subTimerText: TextBlock;
+  private readonly timerCells: TimeCells;
+  private readonly lapCells: TimeCells;
+  private readonly lapLabel: TextBlock;
+  private lapCellBase: number[] = [];
+  private readonly bestText: TextBlock;
   private readonly toast: Rectangle;
   private readonly toastText: TextBlock;
   private readonly toastDelta: TextBlock;
@@ -430,7 +451,6 @@ export class Hud {
   private readonly finishSub: TextBlock;
   private lastCountN = -1;
   private lastLamps = "";
-  private lastTimer = "";
   private lastSubTimer = "";
   private lastToastKey = "";
   private lastFinishKey = "";
@@ -477,7 +497,6 @@ export class Hud {
 
   // change-detection caches: controls are only touched when the displayed value changes
   private lastSpeed = -1;
-  private lastBarPct = -1;
   private lastBoost: boolean | null = null;
   /** Per mount (roof, front, rear): what the slot shows ("" empty), null before the first update. */
   private lastLap = "";
@@ -509,16 +528,17 @@ export class Hud {
         left?: number;
         width?: string;
         height?: string;
-        italic?: boolean;
         weight?: string;
+        /** Display face (stencil): big short readouts only, never player-typed text. */
+        display?: boolean;
       } = {},
     ): TextBlock => {
       const t = new TextBlock();
       t.text = txt;
-      t.fontFamily = FONT;
+      t.fontFamily = opts.display ? HUD_DISPLAY_FONT : FONT;
       t.fontSize = size;
-      t.fontWeight = opts.weight ?? "700";
-      t.fontStyle = opts.italic ? "italic" : "normal";
+      t.fontWeight = opts.display ? "400" : (opts.weight ?? "700");
+      t.fontStyle = "normal"; // v30: upright everywhere (Saira Condensed has no italic loaded; a faux italic looks off)
       t.color = opts.color ?? WHITE;
       t.horizontalAlignment = opts.h ?? Control.HORIZONTAL_ALIGNMENT_LEFT;
       t.verticalAlignment = opts.v ?? Control.VERTICAL_ALIGNMENT_TOP;
@@ -545,171 +565,139 @@ export class Hud {
       return r;
     };
 
+    /** A glass panel: the one look of the item slots, the minimap and the damage diagram. */
+    const panel = (w: number, h: number): Rectangle => {
+      const r = box(w, h, PANEL_BG);
+      r.cornerRadius = PANEL_RADIUS;
+      r.thickness = PANEL_THICKNESS;
+      r.color = PANEL_BORDER;
+      return r;
+    };
+
     const R = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     const BOT = Control.VERTICAL_ALIGNMENT_BOTTOM;
     const L = Control.HORIZONTAL_ALIGNMENT_LEFT;
     const TOP = Control.VERTICAL_ALIGNMENT_TOP;
 
-    // ---------------- speed (bottom-right) ----------------
-    const speedBox = box(420, 220);
+    // ---------------- speed (bottom-right, above the HP bar) ----------------
+    // One outer margin (HUD_MARGIN) for all four corner groups. Bottom-right, from the bottom up: HP bar, gap, the speed
+    // block (digits + a unit column: gear digit over KM/H, all sharing the digits' baseline), then the spawn shield.
+    const M = HUD_MARGIN;
+    const speedBox = box(SPEED_BOX_W, SPEED_BOX_H);
     speedBox.horizontalAlignment = R;
     speedBox.verticalAlignment = BOT;
-    speedBox.left = "-44px";
-    speedBox.top = "-40px";
+    speedBox.left = `${-M}px`;
+    speedBox.top = `${-(M + HP_BAR_H + HUD_GAP)}px`;
     adt.addControl(speedBox);
     this.poseCtl.speed = speedBox;
 
-    this.speedText = text("0", 150, { h: R, top: 0, italic: true, weight: "800", width: "300px", height: "160px" });
-    this.speedText.left = "-110px"; // leave room for the unit label
+    this.speedText = text("0", SPEED_FONT, {
+      h: R,
+      v: BOT,
+      display: true,
+      width: "320px",
+      height: `${SPEED_BOX_H}px`,
+    });
+    this.speedText.left = `${-SPEED_UNIT_W}px`; // leave room for the unit column
+    this.speedText.top = `${SPEED_DIGIT_DROP}px`;
     speedBox.addControl(this.speedText);
 
-    const unit = text("KM/H", 34, { h: R, v: TOP, top: 96, color: DIM, italic: true, width: "110px", height: "44px" });
-    speedBox.addControl(unit);
+    this.unitText = text("KM/H", 34, { h: R, v: BOT, color: DIM, width: `${SPEED_UNIT_W}px`, height: "44px" });
+    speedBox.addControl(this.unitText);
 
-    this.boostLabel = text("BOOST", 30, {
-      h: R,
-      v: TOP,
-      top: 54,
-      color: ACCENT,
-      italic: true,
-      width: "110px",
-      height: "40px",
-    });
-    this.boostLabel.alpha = 0;
-    speedBox.addControl(this.boostLabel);
-
-    const barTrack = box(400, 10, "rgba(255,255,255,0.18)");
-    barTrack.horizontalAlignment = R;
-    barTrack.verticalAlignment = BOT;
-    barTrack.top = "-14px";
-    barTrack.cornerRadius = 5;
-    speedBox.addControl(barTrack);
-
-    this.speedBarFill = box(0, 10, WHITE);
-    this.speedBarFill.width = "0%";
-    this.speedBarFill.horizontalAlignment = L;
-    this.speedBarFill.cornerRadius = 5;
-    barTrack.addControl(this.speedBarFill);
-
-    // tachometer: a segmented strip over the speed bar (0 .. limiter, red from the redline) and the gear digit beside the speed
-    const tach = box(400, 14);
-    tach.horizontalAlignment = R;
-    tach.verticalAlignment = BOT;
-    tach.top = "-34px";
-    speedBox.addControl(tach);
-    for (let i = 0; i < TACH_SEGMENTS; i++) {
-      const seg = box(11, 14, TACH_DIM);
-      seg.horizontalAlignment = L;
-      seg.left = `${(i * 400) / TACH_SEGMENTS}px`;
-      tach.addControl(seg);
-      this.tachSegs.push(seg);
-    }
-    // the gear digit sits in the unit column above KM/H (left of the speed is the damage diagram)
-    this.gearText = text("N", 54, {
-      h: R,
-      v: TOP,
-      top: 4,
-      italic: true,
-      weight: "800",
-      width: "110px",
-      height: "60px",
-    });
+    // the gear digit sits in the unit column above KM/H (the stencil face, like the speed)
+    this.gearText = text("N", 54, { h: R, v: BOT, display: true, width: `${SPEED_UNIT_W}px`, height: "66px" });
+    this.gearText.top = "-52px";
     speedBox.addControl(this.gearText);
 
-    // ---------------- health (bottom-right, under the speed bar) ----------------
-    const healthTrack = box(340, 10, "rgba(255,255,255,0.18)");
+    // ---------------- health (bottom-right, under the speed) ----------------
+    const healthTrack = box(HP_BAR_W, HP_BAR_H, TRACK_BG);
     healthTrack.horizontalAlignment = R;
     healthTrack.verticalAlignment = BOT;
-    healthTrack.left = "-44px";
-    healthTrack.top = "-24px";
-    healthTrack.cornerRadius = 5;
+    healthTrack.left = `${-M}px`;
+    healthTrack.top = `${-M}px`;
+    healthTrack.cornerRadius = HP_BAR_H / 2;
     adt.addControl(healthTrack);
     this.poseCtl.health = healthTrack;
-    this.healthFill = box(0, 10, "#4ade80");
+    this.healthFill = box(0, HP_BAR_H, COLORS.ok);
     this.healthFill.width = "100%";
     this.healthFill.horizontalAlignment = L;
-    this.healthFill.cornerRadius = 5;
+    this.healthFill.cornerRadius = HP_BAR_H / 2;
     healthTrack.addControl(this.healthFill);
     this.healthText = text("HP 100", 24, {
       h: R,
       v: BOT,
       color: DIM,
-      italic: true,
       width: "70px",
       height: "30px",
       weight: "700",
     });
-    this.healthText.left = "-394px";
-    this.healthText.top = "-14px";
+    this.healthText.left = `${-(M + HP_BAR_W + 12)}px`;
+    this.healthText.top = `${-(M - 10)}px`; // the text's centre on the bar's centre
     this.healthText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     adt.addControl(this.healthText);
 
-    // spawn protection (v28): a shield glyph + label above the HP bar's right end, with a draining bar under it
+    // spawn protection (v28): a shield glyph + label above the speed block, with a draining bar under it
     this.shieldBox = box(190, 40);
     this.shieldBox.horizontalAlignment = R;
     this.shieldBox.verticalAlignment = BOT;
-    this.shieldBox.left = "-44px";
-    this.shieldBox.top = "-40px";
+    this.shieldBox.left = `${-M}px`;
+    this.shieldBox.top = `${-(M + HP_BAR_H + HUD_GAP + SPEED_BOX_H)}px`;
     this.shieldBox.isVisible = false;
     adt.addControl(this.shieldBox);
     this.shieldBox.addControl(
       text("\u26E8 SHIELD", 24, {
         h: R,
         v: TOP,
-        color: "#8fd0ff",
-        italic: true,
+        color: COLORS.cyan,
         width: "190px",
         height: "28px",
         weight: "800",
       }),
     );
-    const shieldTrack = box(190, 6, "rgba(255,255,255,0.18)");
+    const shieldTrack = box(190, 6, TRACK_BG);
     shieldTrack.verticalAlignment = BOT;
     shieldTrack.horizontalAlignment = R;
     shieldTrack.cornerRadius = 3;
     this.shieldBox.addControl(shieldTrack);
-    this.shieldFill = box(0, 6, "#8fd0ff");
+    this.shieldFill = box(0, 6, COLORS.cyan);
     this.shieldFill.width = "100%";
     this.shieldFill.horizontalAlignment = R;
     this.shieldFill.cornerRadius = 3;
     shieldTrack.addControl(this.shieldFill);
     this.poseCtl.shield = this.shieldBox;
 
-    // per-part damage diagram: left of the speed readout, bottom aligned with the HP bar
+    // per-part damage diagram on a glass panel: left of the HP text, its bottom on the HP bar's bottom
     this.damageDiagram = new DamageDiagram();
-    this.damageDiagram.root.horizontalAlignment = R;
-    this.damageDiagram.root.verticalAlignment = BOT;
-    this.damageDiagram.root.left = "-484px";
-    this.damageDiagram.root.top = "-24px";
-    adt.addControl(this.damageDiagram.root);
+    this.damageDiagram.root.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.damageDiagram.root.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.damagePanel = panel(DAMAGE_PANEL_W, DAMAGE_PANEL_H);
+    this.damagePanel.horizontalAlignment = R;
+    this.damagePanel.verticalAlignment = BOT;
+    this.damagePanel.left = `${-DAMAGE_PANEL_RIGHT}px`;
+    this.damagePanel.top = `${-M}px`;
+    this.damagePanel.addControl(this.damageDiagram.root);
+    adt.addControl(this.damagePanel);
     this.repairText = text("+REPAIR", 34, {
       h: R,
       v: BOT,
-      italic: true,
       weight: "800",
-      color: "#5dff8a",
+      color: COLORS.ok,
       width: "220px",
       height: "44px",
     });
-    this.repairText.textHorizontalAlignment = R;
-    this.repairText.left = "-464px";
-    this.repairText.top = "-208px";
+    this.repairText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.repairText.left = `${-(DAMAGE_PANEL_RIGHT + DAMAGE_PANEL_W / 2 - 110)}px`; // centred over the panel
+    this.repairText.top = `${-(M + DAMAGE_PANEL_H + 6)}px`;
     this.repairText.isVisible = false;
     adt.addControl(this.repairText);
 
     // ---------------- item slot (top-left) ----------------
-    const slot = new Rectangle();
-    slot.width = "168px";
-    slot.height = "168px";
-    slot.cornerRadius = 20;
-    slot.thickness = 3;
-    slot.color = "rgba(255,255,255,0.75)";
-    slot.background = PANEL_BG;
+    const slot = panel(SLOT_SIZE, SLOT_SIZE);
     slot.horizontalAlignment = L;
     slot.verticalAlignment = TOP;
-    slot.left = "40px";
-    slot.top = "36px";
-    slot.isHitTestVisible = false;
+    slot.left = `${M}px`;
+    slot.top = `${M}px`;
     adt.addControl(slot);
     this.slot = slot;
 
@@ -727,7 +715,7 @@ export class Hud {
       h: Control.HORIZONTAL_ALIGNMENT_CENTER,
       v: Control.VERTICAL_ALIGNMENT_CENTER,
       weight: "800",
-      color: "#ff5a4a",
+      color: COLORS.bad,
       width: "168px",
       height: "40px",
     });
@@ -792,7 +780,7 @@ export class Hud {
     heatTrack.cornerRadius = 6;
     heatTrack.isVisible = false;
     slot.addControl(heatTrack);
-    const heatFill = box(0, 12, "#ffb347");
+    const heatFill = box(0, 12, COLORS.accent2);
     heatFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
     heatFill.cornerRadius = 6;
     heatTrack.addControl(heatFill);
@@ -808,11 +796,11 @@ export class Hud {
 
     // aim-back strip under the roof slot
     this.aimBox = box(168, 30);
-    this.aimBox.cornerRadius = 8;
+    this.aimBox.cornerRadius = PANEL_RADIUS / 2;
     this.aimBox.horizontalAlignment = L;
     this.aimBox.verticalAlignment = TOP;
-    this.aimBox.left = "40px";
-    this.aimBox.top = "226px";
+    this.aimBox.left = `${M}px`;
+    this.aimBox.top = `${M + SLOT_SIZE + HUD_GAP}px`;
     adt.addControl(this.aimBox);
     this.aimPrompt = new ButtonPrompt("aimPrompt", 24);
     this.aimPrompt.left = "6px";
@@ -829,19 +817,13 @@ export class Hud {
 
     // FRONT / REAR mounts: two slots to the right of the roof slot
     [
-      ["FRONT", 36],
-      ["REAR", 128],
+      ["FRONT", M],
+      ["REAR", M + SLOT_SIZE - MINI_H],
     ].forEach(([title, top]) => {
-      const box = new Rectangle();
-      box.width = `${MINI_W}px`;
-      box.height = `${MINI_H}px`;
-      box.cornerRadius = 14;
-      box.thickness = 2;
-      box.color = "rgba(255,255,255,0.55)";
-      box.background = PANEL_BG;
+      const box = panel(MINI_W, MINI_H);
       box.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
       box.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-      box.left = "218px";
+      box.left = `${M + SLOT_SIZE + 10}px`;
       box.top = `${top as number}px`;
       box.isHitTestVisible = false;
       adt.addControl(box);
@@ -898,54 +880,80 @@ export class Hud {
     const topRight = box(360, 200);
     topRight.horizontalAlignment = R;
     topRight.verticalAlignment = TOP;
-    topRight.left = "-44px";
-    topRight.top = "30px";
+    topRight.left = `${-M}px`;
+    topRight.top = `${M - 16}px`;
     adt.addControl(topRight);
     this.poseCtl.topRight = topRight;
 
-    this.lapText = text("LAP 1/3", 46, { h: R, top: 0, italic: true, width: "320px", height: "56px" });
+    this.lapText = text("LAP 1/3", 46, { h: R, top: 0, width: "320px", height: "56px" });
     topRight.addControl(this.lapText);
 
-    this.posText = text("1", 128, { h: R, top: 40, italic: true, weight: "800", width: "170px", height: "150px" });
+    this.posText = text("1", 112, { h: R, top: 40, display: true, width: "170px", height: "150px" });
     this.posText.left = "-120px";
     topRight.addControl(this.posText);
 
-    this.posSuffix = text("st", 46, { h: R, top: 70, italic: true, color: WHITE, width: "70px", height: "56px" });
+    this.posSuffix = text("st", 46, { h: R, top: 70, color: WHITE, width: "70px", height: "56px" });
     this.posSuffix.left = "-52px";
     topRight.addControl(this.posSuffix);
 
-    this.posOf = text("/ 4", 36, { h: R, top: 118, color: DIM, italic: true, width: "110px", height: "46px" });
+    this.posOf = text("/ 4", 36, { h: R, top: 118, color: DIM, width: "110px", height: "46px" });
     topRight.addControl(this.posOf);
 
     // ---------------- minimap (bottom-left) ----------------
     this.minimap = new Minimap(TUNING.hud.minimapSizePx, opts);
     this.minimap.horizontalAlignment = L;
     this.minimap.verticalAlignment = BOT;
-    this.minimap.left = "40px";
-    this.minimap.top = "-40px";
+    this.minimap.left = `${M}px`;
+    this.minimap.top = `${-M}px`;
     adt.addControl(this.minimap);
 
     // ---------------- timer (top centre) ----------------
     const C = Control.HORIZONTAL_ALIGNMENT_CENTER;
     const MID = Control.VERTICAL_ALIGNMENT_CENTER;
-    this.timerText = text("0:00.000", 72, {
+    // the running clock: milliseconds counting, in fixed-width cells so no digit moves
+    const cell =
+      (size: number, color: string, weight: string) =>
+      (txt: string, w: number): TextBlock => {
+        const t = text(txt, size, {
+          h: C,
+          top: 0,
+          color,
+          weight,
+          width: `${w}px`,
+          height: `${Math.ceil(size * 1.25)}px`,
+        });
+        t.textHorizontalAlignment = C;
+        return t;
+      };
+    this.timerCells = new TimeCells(cell(72, WHITE, "800"), `800 72px ${FONT}`);
+    this.timerCells.attach(adt, 0);
+    for (const t of this.timerCells.cells) t.topInPixels = HUD_MARGIN - 28;
+    // lap line: "LAP" + running lap cells + "BEST x" (laid out from the best string when it changes)
+    this.lapCells = new TimeCells(cell(32, DIM, "700"), `700 32px ${FONT}`);
+    this.lapCells.attach(adt, 0);
+    this.lapCellBase = this.lapCells.cells.map((t) => t.leftInPixels);
+    for (const t of this.lapCells.cells) t.topInPixels = LAP_ROW_TOP;
+    this.lapLabel = text("LAP", 32, {
       h: C,
-      top: 28,
-      italic: true,
-      weight: "800",
-      width: "520px",
-      height: "86px",
-    });
-    adt.addControl(this.timerText);
-    this.subTimerText = text("LAP 0:00.000   BEST -:--.---", 32, {
-      h: C,
-      top: 110,
+      top: LAP_ROW_TOP,
       color: DIM,
-      italic: true,
-      width: "640px",
+      weight: "700",
+      width: "60px",
       height: "40px",
     });
-    adt.addControl(this.subTimerText);
+    this.lapLabel.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    adt.addControl(this.lapLabel);
+    this.bestText = text("BEST -:--.---", 32, {
+      h: C,
+      top: LAP_ROW_TOP,
+      color: DIM,
+      weight: "700",
+      width: "300px",
+      height: "40px",
+    });
+    this.bestText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    adt.addControl(this.bestText);
+    this.layoutLapLine("BEST -:--.---");
 
     // lap split toast
     this.toast = box(520, 64);
@@ -954,12 +962,12 @@ export class Hud {
     this.toast.top = "158px";
     this.toast.isVisible = false;
     adt.addControl(this.toast);
-    this.toastText = text("", 40, { h: C, top: 8, italic: true, width: "520px", height: "50px" });
+    this.toastText = text("", 40, { h: C, top: 8, width: "520px", height: "50px" });
     this.toastText.left = "-70px";
     this.toastText.width = "380px";
     this.toastText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     this.toast.addControl(this.toastText);
-    this.toastDelta = text("", 40, { h: C, top: 8, italic: true, width: "180px", height: "50px" });
+    this.toastDelta = text("", 40, { h: C, top: 8, width: "180px", height: "50px" });
     this.toastDelta.left = "230px";
     this.toastDelta.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
     this.toast.addControl(this.toastDelta);
@@ -985,8 +993,8 @@ export class Hud {
     this.countText = text("3", 260, {
       h: C,
       v: MID,
-      italic: true,
-      weight: "800",
+
+      display: true,
       width: "400px",
       height: "300px",
       top: -50,
@@ -996,8 +1004,8 @@ export class Hud {
     this.goText = text("GO!", 260, {
       h: C,
       v: MID,
-      italic: true,
-      weight: "800",
+
+      display: true,
       color: ACCENT,
       width: "700px",
       height: "300px",
@@ -1015,13 +1023,13 @@ export class Hud {
     const finishTitle = text("FINISH", 190, {
       h: C,
       top: 0,
-      italic: true,
-      weight: "800",
+
+      display: true,
       width: "900px",
       height: "230px",
     });
     this.finishBox.addControl(finishTitle);
-    this.finishSub = text("", 76, { h: C, top: 220, italic: true, color: ACCENT, width: "900px", height: "96px" });
+    this.finishSub = text("", 76, { h: C, top: 220, color: ACCENT, width: "900px", height: "96px" });
     this.finishBox.addControl(this.finishSub);
 
     // ---------------- checkpoint flash / warnings ----------------
@@ -1031,11 +1039,11 @@ export class Hud {
     this.cpBox.top = "232px";
     this.cpBox.isVisible = false;
     adt.addControl(this.cpBox);
-    this.cpText = text("", 34, { h: C, top: 6, italic: true, color: "#bfe3ff", width: "400px", height: "44px" });
+    this.cpText = text("", 34, { h: C, top: 6, color: COLORS.cyan, width: "400px", height: "44px" });
     this.cpText.left = "-80px";
     this.cpText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     this.cpBox.addControl(this.cpText);
-    this.cpDelta = text("", 34, { h: C, top: 6, italic: true, width: "160px", height: "44px" });
+    this.cpDelta = text("", 34, { h: C, top: 6, width: "160px", height: "44px" });
     this.cpDelta.left = "210px";
     this.cpDelta.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
     this.cpBox.addControl(this.cpDelta);
@@ -1050,9 +1058,8 @@ export class Hud {
       text("MISSED CHECKPOINT", 72, {
         h: C,
         top: 0,
-        italic: true,
         weight: "800",
-        color: "#ff5a4d",
+        color: COLORS.bad,
         width: "1000px",
         height: "86px",
       }),
@@ -1061,7 +1068,6 @@ export class Hud {
       text("Go back through the gate  -  R resets to the last checkpoint", 30, {
         h: C,
         top: 90,
-        italic: true,
         color: WHITE,
         width: "1000px",
         height: "38px",
@@ -1079,7 +1085,6 @@ export class Hud {
       text("WRONG WAY", 84, {
         h: C,
         top: 0,
-        italic: true,
         weight: "800",
         color: ACCENT,
         width: "800px",
@@ -1097,9 +1102,8 @@ export class Hud {
     this.incomingText = text("MISSILE", 72, {
       h: C,
       top: 0,
-      italic: true,
       weight: "800",
-      color: "#ff3b2e",
+      color: COLORS.bad,
       width: "700px",
       height: "90px",
     });
@@ -1112,8 +1116,8 @@ export class Hud {
     this.stuckBox.top = "-120px";
     this.stuckBox.isVisible = false;
     adt.addControl(this.stuckBox);
-    const stuckPre = text("STUCK?  Press", 40, { italic: true, weight: "800", width: "10px", height: "56px" });
-    const stuckPost = text("to reset", 40, { italic: true, weight: "800", width: "10px", height: "56px" });
+    const stuckPre = text("STUCK?  Press", 40, { weight: "800", width: "10px", height: "56px" });
+    const stuckPost = text("to reset", 40, { weight: "800", width: "10px", height: "56px" });
     const stuckPrompt = new ButtonPrompt("stuckPrompt", 36);
     stuckPrompt.top = "8px";
     this.stuckBox.addControl(stuckPre);
@@ -1122,15 +1126,14 @@ export class Hud {
     this.stuckParts = { pre: stuckPre, prompt: stuckPrompt, post: stuckPost, box: this.stuckBox };
 
     // reset confirmation (v28): "Press [glyph] again to reset" with a draining bar, centre-low, while the first press is armed
-    this.armBox = box(620, 84, PANEL_BG);
-    this.armBox.cornerRadius = 14;
+    this.armBox = panel(620, 84);
     this.armBox.horizontalAlignment = C;
     this.armBox.verticalAlignment = BOT;
     this.armBox.top = "-190px";
     this.armBox.isVisible = false;
     adt.addControl(this.armBox);
-    const armPre = text("Press", 40, { italic: true, weight: "800", width: "10px", height: "56px" });
-    const armPost = text("again to reset", 40, { italic: true, weight: "800", width: "10px", height: "56px" });
+    const armPre = text("Press", 40, { weight: "800", width: "10px", height: "56px" });
+    const armPost = text("again to reset", 40, { weight: "800", width: "10px", height: "56px" });
     armPre.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
     armPost.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
     const armPrompt = new ButtonPrompt("armPrompt", 36);
@@ -1140,7 +1143,7 @@ export class Hud {
     armTrack.top = "-8px";
     armTrack.verticalAlignment = BOT;
     armTrack.cornerRadius = 6;
-    this.armFill = box(320, 12, "#ffb224");
+    this.armFill = box(320, 12, COLORS.warn);
     this.armFill.horizontalAlignment = L;
     this.armFill.cornerRadius = 6;
     armTrack.addControl(this.armFill);
@@ -1152,8 +1155,7 @@ export class Hud {
 
     // idle warning (online, v19): "DRIVE OR YOU WILL BE RETIRED IN 7" on a dark plate (also readable on snow); placed by
     // setLayout, sized to the text by updateIdleWarning
-    this.idleBox = box(IDLE_MAX_W, IDLE_H, PANEL_BG);
-    this.idleBox.cornerRadius = 12;
+    this.idleBox = panel(IDLE_MAX_W, IDLE_H);
     this.idleBox.horizontalAlignment = C;
     this.idleBox.verticalAlignment = BOT;
     this.idleBox.top = `${-IDLE_BOTTOM}px`;
@@ -1162,9 +1164,8 @@ export class Hud {
     this.idleText = text("", IDLE_FONT, {
       h: C,
       v: Control.VERTICAL_ALIGNMENT_CENTER,
-      italic: true,
       weight: "800",
-      color: "#ff6a4a",
+      color: COLORS.bad,
       width: "100%",
       height: "100%",
     });
@@ -1172,14 +1173,13 @@ export class Hud {
 
     // spectator banner (top centre, where the checkpoint split and the missed-gate / wrong-way warnings would be: the
     // session clears those while spectating): "SPECTATING <name> · P3 · LAP 2/3", PREV / NEXT prompts, "N STILL RACING"
-    const specBox = box(SPEC_W, 104, PANEL_BG);
-    specBox.cornerRadius = 16;
+    const specBox = panel(SPEC_W, 104);
     specBox.horizontalAlignment = C;
     specBox.verticalAlignment = TOP;
     specBox.top = `${SPEC_TOP}px`;
     specBox.isVisible = false;
     adt.addControl(specBox);
-    const specTitle = text("", 40, { h: C, top: 6, italic: true, weight: "800", width: `${SPEC_W}px`, height: "52px" });
+    const specTitle = text("", 40, { h: C, top: 6, weight: "800", width: `${SPEC_W}px`, height: "52px" });
     specBox.addControl(specTitle);
     const specSub = text("", 26, { h: C, top: 62, color: DIM, weight: "700", width: "360px", height: "34px" });
     specBox.addControl(specSub);
@@ -1209,7 +1209,7 @@ export class Hud {
       r.width = "100%";
       r.height = "100%";
       r.thickness = thickness;
-      r.color = "#ff4a2a";
+      r.color = COLORS.accent;
       r.background = "transparent";
       r.alpha = 0;
       r.isVisible = false;
@@ -1225,7 +1225,7 @@ export class Hud {
     this.hitFlash.width = "100%";
     this.hitFlash.height = "100%";
     this.hitFlash.thickness = 28;
-    this.hitFlash.color = "#ff1f1f";
+    this.hitFlash.color = COLORS.bad;
     this.hitFlash.background = "transparent";
     this.hitFlash.alpha = 0;
     this.hitFlash.isVisible = false;
@@ -1237,7 +1237,7 @@ export class Hud {
     this.waterGlow.width = "100%";
     this.waterGlow.height = "100%";
     this.waterGlow.thickness = 40;
-    this.waterGlow.color = "#2aa8ff";
+    this.waterGlow.color = COLORS.cyan;
     this.waterGlow.background = "transparent";
     this.waterGlow.alpha = 0;
     this.waterGlow.isVisible = false;
@@ -1253,9 +1253,8 @@ export class Hud {
       text("WATER  -  ENGINE FLOODING", 56, {
         h: C,
         top: 0,
-        italic: true,
         weight: "800",
-        color: "#6cc8ff",
+        color: COLORS.cyan,
         width: "900px",
         height: "70px",
       }),
@@ -1271,21 +1270,20 @@ export class Hud {
       text("WRECKED", 170, {
         h: C,
         top: 0,
-        italic: true,
         weight: "800",
-        color: "#ff4a3a",
+        color: COLORS.bad,
         width: "1000px",
         height: "200px",
       }),
     );
-    this.wreckSub = text("", 64, { h: C, top: 190, italic: true, color: WHITE, width: "1000px", height: "76px" });
+    this.wreckSub = text("", 64, { h: C, top: 190, color: WHITE, width: "1000px", height: "76px" });
     this.wreckBox.addControl(this.wreckSub);
 
     // ---------------- fps (top-left, under the slot) ----------------
     this.fpsText = text("", 20, {
       h: L,
-      top: 266,
-      left: 44,
+      top: M + SLOT_SIZE + HUD_GAP + 30 + 12,
+      left: M,
       color: DIM,
       width: "160px",
       height: "26px",
@@ -1296,7 +1294,7 @@ export class Hud {
 
     // ---------------- layouts: capture the desktop pose, apply the requested one ----------------
     this.poseCtl.healthText = this.healthText;
-    this.poseCtl.damage = this.damageDiagram.root;
+    this.poseCtl.damage = this.damagePanel;
     this.poseCtl.repair = this.repairText;
     this.poseCtl.minimap = this.minimap;
     for (const k of Object.keys(this.poseCtl) as PoseKey[]) this.desktopPose[k] = capturePose(this.poseCtl[k]!);
@@ -1364,6 +1362,7 @@ export class Hud {
     } else {
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, this.desktopPose[k]!);
     }
+    this.repairBaseTop = this.repairText.topInPixels;
     this.applyItemPanel();
     this.specW = touch ? SPEC_W_TOUCH : SPEC_W;
     this.spec.box.width = `${this.specW}px`;
@@ -1385,6 +1384,25 @@ export class Hud {
     this.lastIdleText = ""; // re-measure for the layout's font size
   }
 
+  /** Places "LAP" + the lap cells + the best-lap text as one centred line; the lap cells keep their x while it runs
+   *  (the line only re-lays out when the best lap changes). */
+  private layoutLapLine(best: string): void {
+    const gap = 22;
+    const labelW = 56;
+    const bestW = Math.ceil(measureText(best, `700 32px ${FONT}`)) + 2;
+    const total = labelW + 6 + this.lapCells.width + gap + bestW;
+    let x = -total / 2;
+    this.lapLabel.leftInPixels = x + labelW / 2;
+    x += labelW + 6;
+    // the lap cells were attached centred on 0: move them as a block to start at x
+    const shift = x + this.lapCells.width / 2;
+    const base = this.lapCellBase;
+    for (let i = 0; i < this.lapCells.cells.length; i++) this.lapCells.cells[i]!.leftInPixels = base[i]! + shift;
+    x += this.lapCells.width + gap;
+    this.bestText.widthInPixels = bestW;
+    this.bestText.leftInPixels = x + bestW / 2;
+  }
+
   /** The idle warning banner: shown while `s.idleWarning` is set; the text (and the plate's width) change only when the
    *  count or the reason does, once a second. */
   private updateIdleWarning(s: HudState): void {
@@ -1397,7 +1415,7 @@ export class Hud {
     const touch = this.layoutMode === "touch";
     const size = touch ? IDLE_FONT_TOUCH : IDLE_FONT;
     const maxW = touch ? IDLE_MAX_W_TOUCH : IDLE_MAX_W;
-    const tw = measureText(line, `italic 800 ${size}px ${FONT}`);
+    const tw = measureText(line, `800 ${size}px ${FONT}`);
     const fit = Math.max(24, Math.min(size, Math.floor((size * (maxW - 48)) / Math.max(1, tw))));
     this.idleText.fontSize = fit;
     this.idleText.text = line;
@@ -1428,7 +1446,7 @@ export class Hud {
       this.lastSpecTitle = title;
       sp.title.text = title;
       // a long name shrinks the line to fit the banner (40 -> at least 24)
-      const w = measureText(title, `italic 800 40px ${FONT}`);
+      const w = measureText(title, `800 40px ${FONT}`);
       sp.title.fontSize = Math.max(24, Math.min(40, Math.floor((40 * (this.specW - 48)) / Math.max(1, w))));
     }
     const sub = b.note ? `${b.note}  ·  ${b.stillRacing} STILL RACING` : `${b.stillRacing} STILL RACING`;
@@ -1490,7 +1508,7 @@ export class Hud {
     this.repairUntil = now + TUNING.repair.textS * 1000;
   }
 
-  /** Tachometer segments, gear digit and its shift highlight. */
+  /** The gear digit and its shift highlight. */
   private updateGearbox(s: HudState): void {
     const g = s.gear;
     if (g !== this.lastGear) {
@@ -1507,40 +1525,20 @@ export class Hud {
       this.lastGearColor = gearColor;
       this.gearText.color = gearColor;
     }
-    const lim = Math.max(1, s.limiterRpm);
-    const lit = Math.max(0, Math.min(TACH_SEGMENTS, Math.round((s.rpm / lim) * TACH_SEGMENTS)));
-    const redFrom = Math.floor((s.redlineRpm / lim) * TACH_SEGMENTS);
-    const flash = lit >= TACH_SEGMENTS && Math.floor(performance.now() / 60) % 2 === 0;
-    if (lit !== this.lastLit || flash !== this.lastTachRed) {
-      this.lastLit = lit;
-      this.lastTachRed = flash;
-      for (let i = 0; i < TACH_SEGMENTS; i++) {
-        const red = i >= redFrom;
-        this.tachSegs[i]!.background =
-          i < lit ? (red ? TACH_RED : flash ? "#ffffff" : WHITE) : red ? TACH_RED_DIM : TACH_DIM;
-      }
-    }
   }
 
   update(s: HudState): void {
-    // speed number + bar
+    // speed number; boosting turns the digits and the unit to the accent colour
     const speed = Math.max(0, Math.round(s.speedKmh));
     if (speed !== this.lastSpeed) {
       this.lastSpeed = speed;
       this.speedText.text = String(speed);
-      const pct = Math.min(speed / TUNING.hud.speedBarMaxKmh, 1);
-      const pct2 = Math.round(pct * 200) / 2; // 0.5% steps
-      if (pct2 !== this.lastBarPct) {
-        this.lastBarPct = pct2;
-        this.speedBarFill.width = `${pct2}%`;
-      }
     }
 
     if (s.boosting !== this.lastBoost) {
       this.lastBoost = s.boosting;
-      this.boostLabel.alpha = s.boosting ? 1 : 0;
-      this.speedText.color = s.boosting ? "#ffd9a0" : WHITE;
-      this.speedBarFill.background = s.boosting ? ACCENT : WHITE;
+      this.speedText.color = s.boosting ? ACCENT : WHITE;
+      this.unitText.color = s.boosting ? ACCENT : DIM;
     }
 
     this.updateGearbox(s);
@@ -1743,7 +1741,7 @@ export class Hud {
       this.aimText.fontSize = 22;
       this.aimBox.width = `${textLeft + tw + 12}px`;
       const color = roof ? ITEM_COLOR[roof.id] : ACCENT;
-      this.aimText.color = lit ? WHITE : roof ? "#c7d0dc" : DIM;
+      this.aimText.color = lit ? WHITE : roof ? WHITE : DIM;
       this.aimBox.background = lit ? hexAlpha(color, 0.55) : "rgba(8, 12, 20, 0.4)";
       this.aimBox.thickness = lit ? 2 : 0;
       this.aimBox.color = color;
@@ -1844,7 +1842,7 @@ export class Hud {
     this.lastStuckKey = key;
     const { pre, prompt, post, box } = this.stuckParts;
     prompt.set(resetPrompt(s.inputDevice, s.padStyle), false);
-    const font = `italic 800 40px ${FONT}`;
+    const font = `800 40px ${FONT}`;
     const w1 = Math.ceil(measureText(pre.text, font)) + 4;
     const w2 = Math.ceil(measureText(post.text, font)) + 4;
     const gap = 14;
@@ -1865,7 +1863,7 @@ export class Hud {
     this.lastArmKey = key;
     const { pre, prompt, post, box } = this.armParts;
     prompt.set(resetPrompt(s.inputDevice, s.padStyle), false);
-    const font = `italic 800 40px ${FONT}`;
+    const font = `800 40px ${FONT}`;
     const w1 = Math.ceil(measureText(pre.text, font)) + 4;
     const w2 = Math.ceil(measureText(post.text, font)) + 4;
     const gap = 14;
@@ -1891,7 +1889,7 @@ export class Hud {
     if (pct !== this.lastHealthPct) {
       this.lastHealthPct = pct;
       this.healthFill.width = `${pct}%`;
-      this.healthFill.background = frac > 0.5 ? "#4ade80" : frac > 0.25 ? "#ffb02e" : "#ff4a3a";
+      this.healthFill.background = frac > 0.5 ? COLORS.ok : frac > 0.25 ? COLORS.warn : COLORS.bad;
     }
     const prot = s.wrecked ? 0 : (s.protectLeft ?? 0);
     if (prot > 0 !== this.shieldBox.isVisible) this.shieldBox.isVisible = prot > 0;
@@ -1907,7 +1905,7 @@ export class Hud {
     const flashing = left > 0;
     if (flashing !== this.hitFlash.isVisible) this.hitFlash.isVisible = flashing;
     if (flashing) this.hitFlash.alpha = 0.45 * Math.min(1, left / 450);
-    this.healthText.color = flashing ? "#ff8a7a" : DIM;
+    this.healthText.color = flashing ? COLORS.bad : DIM;
     this.damageDiagram.update(s.damage, s.wrecked, now);
     const refuseLeft = this.refuseUntil - now;
     if (refuseLeft > 0 !== this.refuseText.isVisible) this.refuseText.isVisible = refuseLeft > 0;
@@ -1916,7 +1914,7 @@ export class Hud {
     if (repairLeft > 0 !== this.repairText.isVisible) this.repairText.isVisible = repairLeft > 0;
     if (repairLeft > 0) {
       this.repairText.alpha = Math.min(1, repairLeft / 400);
-      this.repairText.top = `${-208 - Math.round((1 - Math.min(1, repairLeft / (TUNING.repair.textS * 1000))) * 14)}px`;
+      this.repairText.top = `${this.repairBaseTop - Math.round((1 - Math.min(1, repairLeft / (TUNING.repair.textS * 1000))) * 14)}px`;
     }
     this.damageDiagram.setShields(shieldFrac(s.loadout.front), shieldFrac(s.loadout.rear));
 
@@ -1983,7 +1981,7 @@ export class Hud {
           this.cpDelta.text = "";
         } else {
           this.cpDelta.text = `${d < 0 ? "-" : "+"}${Math.abs(d).toFixed(3)}`;
-          this.cpDelta.color = d < 0 ? "#4ade80" : "#ff5a4d";
+          this.cpDelta.color = d < 0 ? COLORS.ok : COLORS.bad;
         }
       }
       this.cpBox.isVisible = true;
@@ -2005,7 +2003,7 @@ export class Hud {
       if (label !== this.lastIncoming) {
         this.lastIncoming = label;
         this.incomingText.text = label;
-        this.incomingText.color = safe ? "#4ade80" : "#ff3b2e";
+        this.incomingText.color = safe ? COLORS.ok : COLORS.bad;
       }
       this.incomingBox.alpha = safe
         ? 0.9
@@ -2051,8 +2049,8 @@ export class Hud {
       this.lampRow.isVisible = lampKey !== "";
       for (let i = 0; i < 3; i++) {
         const lamp = this.lamps[i]!;
-        if (lampKey === "g") lamp.background = "#4ade80";
-        else lamp.background = i < 4 - n ? "#ff3b30" : "rgba(255,255,255,0.15)";
+        if (lampKey === "g") lamp.background = COLORS.ok;
+        else lamp.background = i < 4 - n ? COLORS.bad : "rgba(255,255,255,0.15)";
       }
     }
     if (go) {
@@ -2070,16 +2068,14 @@ export class Hud {
 
     // timers
     const total = s.phase === "finished" && s.finishTime !== null ? s.finishTime : countdown ? 0 : s.raceTime;
-    const timer = formatTime(total);
-    if (timer !== this.lastTimer) {
-      this.lastTimer = timer;
-      this.timerText.text = timer;
-    }
+    this.timerCells.set(formatTime(total));
     const lapT = countdown ? 0 : s.lapTime;
-    const sub = `LAP ${formatTime(lapT)}   BEST ${s.bestLap === null ? "-:--.---" : formatTime(s.bestLap)}`;
-    if (sub !== this.lastSubTimer) {
-      this.lastSubTimer = sub;
-      this.subTimerText.text = sub;
+    this.lapCells.set(formatTime(lapT));
+    const best = `BEST ${s.bestLap === null ? "-:--.---" : formatTime(s.bestLap)}`;
+    if (best !== this.lastSubTimer) {
+      this.lastSubTimer = best;
+      this.bestText.text = best;
+      this.layoutLapLine(best);
     }
 
     // lap split toast
@@ -2097,7 +2093,7 @@ export class Hud {
           this.toastDelta.text = "";
         } else {
           this.toastDelta.text = `${d < 0 ? "-" : "+"}${Math.abs(d).toFixed(3)}`;
-          this.toastDelta.color = d < 0 ? "#4ade80" : "#ff5a4d";
+          this.toastDelta.color = d < 0 ? COLORS.ok : COLORS.bad;
         }
       }
       this.toast.isVisible = true;
@@ -2131,8 +2127,10 @@ export class Hud {
     this.tutorial = on;
     const topRight = this.poseCtl.topRight;
     if (topRight) topRight.isVisible = !on;
-    this.timerText.isVisible = !on;
-    this.subTimerText.isVisible = !on;
+    this.timerCells.setVisible(!on);
+    this.lapCells.setVisible(!on);
+    this.lapLabel.isVisible = !on;
+    this.bestText.isVisible = !on;
     if (on) this.toast.isVisible = false;
     this.nametags?.setShowPosition(!on);
   }
@@ -2152,7 +2150,7 @@ export class Hud {
     } else if (part === "front") {
       if (this.layoutMode === "touch") return null; // the FRONT touch button is spotlit by the touch overlay
       controls = [this.miniSlots[0]!.box]; // mounts: roof (the big slot), front (mini 0), rear (mini 1)
-    } else if (part === "damage") controls = [this.damageDiagram.root];
+    } else if (part === "damage") controls = [this.damagePanel];
     else if (part === "minimap") controls = [this.minimap];
     else return null;
     const canvas = this.adt.getScene()?.getEngine().getRenderingCanvas();
@@ -2182,6 +2180,13 @@ export class Hud {
     }
     if (!Number.isFinite(l)) return null;
     return { x: cr.left + l * kx, y: cr.top + t * ky, w: (r - l) * kx, h: (b - t) * ky };
+  }
+
+  /** Fonts arrived after the first draw (wait timed out): re-measure and redraw every text control once. */
+  refreshFonts(): void {
+    this.lastIdleText = "";
+    this.adt.markAsDirty();
+    for (const c of this.adt.getDescendants(false)) c.markAsDirty();
   }
 
   dispose(): void {

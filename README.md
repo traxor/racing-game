@@ -1,4 +1,4 @@
-# Velocity Strike
+# Lane War: Hostile Overtake
 
 A browser 3D combat racing game: kart-racer gameplay (item boxes, weapons, boosts) with a realistic look:
 realistic cars and weapons, PBR graphics and solid physics. Think Burnout / Split/Second energy rather than a

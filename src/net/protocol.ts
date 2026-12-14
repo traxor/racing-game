@@ -91,6 +91,10 @@ export type ClientMessage =
   /** The race scene finished loading after raceStart (the server holds the countdown until every racer is ready
    *  or READY_TIMEOUT_MS passed). */
   | { type: "ready" }
+  /** v30 (additive): a lobby chat message (cleaned and rate limited by the server). */
+  | { type: "chat"; t: string }
+  /** v30 (additive): vote for a map for the next race (null: remove the vote). */
+  | { type: "vote"; mapId: string | null }
   /** Inputs ordered by tick, the newest last (up to INPUT_REDUNDANCY, repeats of earlier messages are fine). */
   | { type: "input"; inputs: NetInput[] }
   /** t: client clock, ms (echoed in pong). */
@@ -119,7 +123,26 @@ export interface LobbyPlayer {
   rttMs?: number;
   /** Watching the running race as a spectator (the `spectate` message; additive, absent = no). */
   spectating?: boolean;
+  /** The map this player voted for (the `vote` message; v30, additive, absent = no vote). Cleared when a race starts. */
+  vote?: string;
 }
+
+/** One lobby chat line (v30, additive). `name` comes from the server's lobby record, never from the sender. */
+export interface ChatLine {
+  /** Server-assigned, increasing per server. */
+  id: number;
+  from: PlayerId;
+  name: string;
+  /** Cleaned text: 1..CHAT_MAX_CHARS characters. */
+  t: string;
+  /** Server time (ms since epoch). */
+  at: number;
+}
+
+/** Chat limits (v30), shared by the client's input and the server's cleaning. */
+export const CHAT_MAX_CHARS = 200;
+/** Lines the server keeps and sends to a joining player (`chatHistory`). */
+export const CHAT_HISTORY_LINES = 50;
 
 export interface LobbyInfo {
   players: LobbyPlayer[];
@@ -458,7 +481,9 @@ export interface NetTether {
   r: number;
   ag: number;
   tt: number;
-  p?: [number, number, number, number, number, number, number] | [number, number, number, number, number, number, number, number];
+  p?:
+    | [number, number, number, number, number, number, number]
+    | [number, number, number, number, number, number, number, number];
 }
 
 /** Is `x` a well-formed NetTether (finite numbers, known kind / cause codes, sane ranges)? Malformed ones are dropped by the client. */
@@ -479,7 +504,8 @@ export function isNetTether(x: unknown): x is NetTether {
     e.slice(1).every((v) => Math.abs(v as number) < 1e5);
   if (!end(t.a) || !end(t.b)) return false;
   if (!isFiniteNum(t.r) || t.r < 0 || t.r > 1e4 || !isFiniteNum(t.ag) || !isFiniteNum(t.tt)) return false;
-  if (t.p !== undefined && !(Array.isArray(t.p) && (t.p.length === 7 || t.p.length === 8) && t.p.every(isFiniteNum))) return false;
+  if (t.p !== undefined && !(Array.isArray(t.p) && (t.p.length === 7 || t.p.length === 8) && t.p.every(isFiniteNum)))
+    return false;
   return t.s === 1 || t.p !== undefined; // a live tether needs its numbers
 }
 
@@ -611,9 +637,29 @@ export type NetEvent =
    * ignores an out-of-range value). Sent only to the two racers involved (server/dmgEvents.ts),
    * hp / ab rounded to 0.1, merged per (src, car, k) within a snapshot for bullets, crashes and water.
    */
-  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1; i?: number; im?: 1 }
+  | {
+      type: "dmg";
+      tick: number;
+      car: number;
+      src: number;
+      hp: number;
+      ab: number;
+      k: number;
+      w?: 1;
+      i?: number;
+      im?: 1;
+    }
   /** v23: tether `id` attached (the hook cue at `at`; `k` = NET_TETHER_KINDS code, `o` owner racer, `a` / `b` the cars at the ends, -1 = a world end). */
-  | { type: "tetherHit"; tick: number; id: number; k: number; o: number; a: number; b: number; at: [number, number, number] }
+  | {
+      type: "tetherHit";
+      tick: number;
+      id: number;
+      k: number;
+      o: number;
+      a: number;
+      b: number;
+      at: [number, number, number];
+    }
   /** v23: tether `id` broke (the snap cue at `at`, the middle of the cable; `c` = NET_TETHER_CAUSES code). */
   | {
       type: "tetherBreak";
@@ -645,7 +691,12 @@ export function isNetEventV23(e: unknown): boolean {
   if (typeof ev.type !== "string" || !NET_EVENT_V23.includes(ev.type)) return true;
   if (!isFiniteNum(ev.tick)) return false;
   if (ev.type === "grapple")
-    return Number.isInteger(ev.car) && Number.isInteger(ev.m) && (ev.m as number) >= 0 && (ev.m as number) < NET_GRAPPLE_MODES.length;
+    return (
+      Number.isInteger(ev.car) &&
+      Number.isInteger(ev.m) &&
+      (ev.m as number) >= 0 &&
+      (ev.m as number) < NET_GRAPPLE_MODES.length
+    );
   const at = ev.at;
   if (!Array.isArray(at) || at.length !== 3 || !at.every(isFiniteNum)) return false;
   if (ev.type === "chainWrap") return Number.isInteger(ev.car);
@@ -718,11 +769,26 @@ export type ServerMessage =
   /** Server clock `t` (ms), every second to each client in the lobby and in the race; the client answers `spong` at once. Protocol v8. */
   | { type: "sping"; t: number }
   | { type: "error"; code: ErrorCode; message: string }
+  /** v30 (additive): one new chat line, to everyone connected (spectators too). */
+  | { type: "chat"; line: ChatLine }
+  /** v30 (additive): the last CHAT_HISTORY_LINES lines, sent once to a player after `welcome`. */
+  | { type: "chatHistory"; lines: ChatLine[] }
   /** Reply to a debug message: ok, or an error text; probe for { do: "probe" }. */
   | { type: "debugResult"; id: number; ok: boolean; error?: string; probe?: ScenarioProbe };
 
 /** `noRace`: a `spectate` request while no race runs (additive: older clients show the message, it is not fatal). */
-export type ErrorCode = "version" | "full" | "notHost" | "badMessage" | "raceRunning" | "kicked" | "noRace";
+export type ErrorCode =
+  | "version"
+  | "full"
+  | "notHost"
+  | "badMessage"
+  | "raceRunning"
+  | "kicked"
+  | "noRace"
+  /** v30: chat message over the rate limit (dropped). */
+  | "chatRate"
+  /** v30: vote for an unknown / not allowed map (dropped). */
+  | "badVote";
 
 /** `spectate` messages accepted per second and player; more are a violation (each `on: true` costs a raceStart and a
  *  full snapshot). */

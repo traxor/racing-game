@@ -1,0 +1,376 @@
+// UI fixtures (debug mode only): `?uifixture=<name>` renders the race setup view with fake data and no server, so every
+// state can be looked at without networking. A fixture is a small mutable state (lobby or offline field, chat lines)
+// that feeds the same model + view as the real screens; it never touches the real settings.
+import type { BotDifficulty } from "../../ai/types";
+import type { ChatLine, LobbyInfo, LobbyPlayer } from "../../net/protocol";
+import type { MapDefinition } from "../../maps/types";
+import { PAINT_SWATCHES } from "../../vehicle/paintSwatches";
+import type { CarClassId } from "../../vehicle/CarClass";
+import { MAX_BOTS } from "../../race/botField";
+import { ChatFeed } from "./chatModel";
+import type { LobbyNames } from "./chatModel";
+import type { ChatSource } from "./chatPanel";
+import { CAR_CLASS_INFO } from "./menuLogic";
+import { setupMapOf, sameCar } from "./raceSetupModel";
+import type { SetupInput, SetupMap, SetupMode } from "./raceSetupModel";
+import type { ChatBinding, SetupActions } from "./raceSetupView";
+
+export const FIXTURE_NAMES = [
+  "setup-offline",
+  "setup-offline-tutorialcard",
+  "lobby-host",
+  "lobby-host-8",
+  "lobby-guest",
+  "lobby-racing",
+  "maps-20",
+  "chat-busy",
+  "chat-unsupported",
+] as const;
+export type FixtureName = (typeof FIXTURE_NAMES)[number];
+
+export function isFixtureName(v: unknown): v is FixtureName {
+  return typeof v === "string" && (FIXTURE_NAMES as readonly string[]).includes(v);
+}
+
+const ME = 1;
+const DEFAULT_CAR = { classId: "striker" as CarClassId, color: PAINT_SWATCHES[0]!.color };
+const colorOf = (i: number): [number, number, number] => [...PAINT_SWATCHES[i % PAINT_SWATCHES.length]!.color];
+
+function human(
+  id: number,
+  name: string,
+  ci: number,
+  carClass: CarClassId,
+  extra: Partial<LobbyPlayer> = {},
+): LobbyPlayer {
+  return { id, name, inRace: true, carClass, color: colorOf(ci), rttMs: 20 + ((id * 37) % 160), ...extra };
+}
+function bot(id: number, name: string, ci: number, carClass: CarClassId, d: BotDifficulty): LobbyPlayer {
+  return { id, name, inRace: true, carClass, color: colorOf(ci), bot: d };
+}
+
+export class UiFixture {
+  mode: SetupMode;
+  readonly myId = ME;
+  maps: SetupMap[];
+  selectedMapId: string;
+  laps = 3;
+  bots: { count: number; difficulty: BotDifficulty } = { count: 5, difficulty: "medium" };
+  lobby: LobbyInfo | null = null;
+  car: { classId: CarClassId; color: readonly [number, number, number] } = { ...DEFAULT_CAR };
+  banner = false;
+  notice: string | null = null;
+  chat: ChatBinding | null = null;
+  private net: ChatLine[] = [];
+  private listeners = new Set<() => void>();
+  private nextId = 1;
+  readonly realMaps = new Map<string, MapDefinition>();
+  private nextPlayerId = 100;
+
+  constructor(
+    readonly name: FixtureName,
+    menuMaps: readonly MapDefinition[],
+  ) {
+    this.maps = menuMaps.map(setupMapOf);
+    for (const m of menuMaps) this.realMaps.set(m.id, m);
+    this.selectedMapId = this.maps[1]?.id ?? this.maps[0]!.id;
+    this.mode = "offline";
+  }
+
+  /** The map whose outline a rail id draws (fake maps borrow a real one). */
+  mapFor(id: string): MapDefinition | undefined {
+    return this.realMaps.get(id);
+  }
+
+  names(): LobbyNames {
+    return {
+      mapName: (id) => this.maps.find((m) => m.id === id)?.name ?? id,
+      className: (c) => CAR_CLASS_INFO[c].name,
+    };
+  }
+
+  input(): SetupInput {
+    const best: Record<string, number> = {};
+    this.maps.forEach((m, i) => {
+      if (i % 3 !== 2) best[m.id] = 80 + i * 7.123;
+    });
+    return {
+      mode: this.mode,
+      maps: this.maps,
+      selectedMapId: this.selectedMapId,
+      laps: this.lobby?.laps ?? this.laps,
+      bots: this.lobby
+        ? {
+            count: this.lobby.players.filter((p) => p.bot).length,
+            difficulty: this.lobby.players.find((p) => p.bot)?.bot ?? this.bots.difficulty,
+          }
+        : this.bots,
+      players: this.lobby?.players ?? [],
+      myId: this.myId,
+      hostId: this.lobby?.hostId ?? this.myId,
+      car: { ...this.car, isDefault: sameCar(this.car, DEFAULT_CAR) },
+      bestTimes: best,
+      muted: this.chat?.feed.muted,
+    };
+  }
+
+  private notify(): void {
+    for (const cb of [...this.listeners]) cb();
+  }
+
+  private say(from: number, name: string, t: string): void {
+    this.net.push({ id: this.nextId++, from, name, t, at: Date.now() });
+  }
+
+  buildChat(supported: boolean, lines: readonly [number, string, string][]): void {
+    for (const [from, name, t] of lines) this.say(from, name, t);
+    const source: ChatSource = {
+      supported,
+      myId: this.myId,
+      lines: () => this.net,
+      send: (t) => {
+        this.say(this.myId, this.lobby?.players.find((p) => p.id === this.myId)?.name ?? "You", t);
+        this.notify();
+      },
+      rateLimitedAt: () => 0,
+      subscribe: (cb) => {
+        this.listeners.add(cb);
+        return () => this.listeners.delete(cb);
+      },
+    };
+    const feed = new ChatFeed();
+    this.chat = { feed, source };
+  }
+
+  /** A few system lines from a lobby diff, so the feed shows what the real one derives. */
+  seedSystemLines(before: LobbyInfo, after: LobbyInfo): void {
+    const feed = this.chat?.feed;
+    if (!feed) return;
+    const last = (): number => (this.net.length ? this.net[this.net.length - 1]!.id : 0);
+    feed.feedLobby(before, last(), Date.now(), this.names());
+    feed.feedLobby(after, last(), Date.now(), this.names());
+  }
+
+  /** Actions that change the fake state and ask for a redraw. */
+  actions(rerender: () => void, base: Pick<SetupActions, "drag" | "prefetch">): SetupActions {
+    const me = (): LobbyPlayer | undefined => this.lobby?.players.find((p) => p.id === this.myId);
+    return {
+      ...base,
+      back: () => {
+        this.notice = "Fixture: Back / Leave does nothing here";
+        rerender();
+      },
+      pickTrack: (id) => {
+        this.selectedMapId = id;
+        if (this.lobby) this.lobby = { ...this.lobby, mapId: id };
+        rerender();
+      },
+      vote: (id) => {
+        const m = me();
+        if (m) m.vote = m.vote === id ? undefined : id;
+        rerender();
+      },
+      pickMostVoted: () => {
+        const counts = new Map<string, number>();
+        for (const p of this.lobby?.players ?? []) if (p.vote) counts.set(p.vote, (counts.get(p.vote) ?? 0) + 1);
+        const top = this.maps.map((m) => m.id).sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0))[0];
+        if (top) this.selectedMapId = top;
+        if (this.lobby && top) this.lobby = { ...this.lobby, mapId: top };
+        rerender();
+      },
+      setLaps: (n) => {
+        this.laps = n;
+        if (this.lobby) this.lobby = { ...this.lobby, laps: n };
+        rerender();
+      },
+      setBots: (n) => {
+        if (!this.lobby) this.bots = { ...this.bots, count: Math.max(0, Math.min(MAX_BOTS, n)) };
+        else this.setLobbyBots(n);
+        rerender();
+      },
+      setDifficulty: (d) => {
+        this.bots = { ...this.bots, difficulty: d };
+        if (this.lobby) for (const p of this.lobby.players) if (p.bot) p.bot = d;
+        rerender();
+      },
+      addBot: () => {
+        if (this.lobby) this.setLobbyBots(this.lobby.players.filter((p) => p.bot).length + 1);
+        else this.bots = { ...this.bots, count: Math.min(MAX_BOTS, this.bots.count + 1) };
+        rerender();
+      },
+      carChange: (classId, color) => {
+        this.car = { classId, color };
+        const m = me();
+        if (m) {
+          m.carClass = classId;
+          m.color = [...color];
+        }
+        rerender();
+      },
+      setDefault: () => {
+        Object.assign(DEFAULT_CAR, { classId: this.car.classId, color: this.car.color });
+        rerender();
+      },
+      start: () => {
+        this.notice = "Fixture: Start does nothing here";
+        rerender();
+      },
+      spectate: () => {
+        this.notice = "Fixture: Spectate does nothing here";
+        rerender();
+      },
+      toggleMute: (id) => {
+        this.chat?.feed.toggleMute(id);
+        rerender();
+      },
+      tutorial: () => {
+        this.notice = "Fixture: the tutorial does not start here";
+        rerender();
+      },
+      dismissTutorial: () => {
+        this.banner = false;
+        rerender();
+      },
+    };
+  }
+
+  private setLobbyBots(n: number): void {
+    const lobby = this.lobby;
+    if (!lobby) return;
+    const humans = lobby.players.filter((p) => !p.bot);
+    const want = Math.max(0, Math.min(8 - humans.length, n));
+    const bots = lobby.players.filter((p) => p.bot);
+    const keep = bots.slice(0, want);
+    const classes: CarClassId[] = ["striker", "bulwark", "wasp", "lance"];
+    while (keep.length < want) {
+      const i = keep.length;
+      keep.push(bot(this.nextPlayerId++, `Bot ${this.nextPlayerId}`, i + 2, classes[i % 4]!, this.bots.difficulty));
+    }
+    this.lobby = { ...lobby, players: [...humans, ...keep] };
+  }
+}
+
+const LONG_WORD = "Supercalifragilisticexpialidocious".repeat(6).slice(0, 200);
+
+const CHAT_SHORT: [number, string, string][] = [
+  [2, "Marek", "pinewood again? \u{1F605}"],
+  [3, "Juno", "ice lane or nothing"],
+  [2, "Marek", "fine. but I'm bringing the skyhammer"],
+];
+
+export function createFixture(name: FixtureName, menuMaps: readonly MapDefinition[]): UiFixture {
+  const fx = new UiFixture(name, menuMaps);
+  const baseLobby = (players: LobbyPlayer[], hostId: number, phase: LobbyInfo["phase"] = "lobby"): LobbyInfo => ({
+    players,
+    hostId,
+    mapId: fx.selectedMapId,
+    laps: 3,
+    phase,
+  });
+  const trio = (): LobbyPlayer[] => [
+    human(1, "Hilda", 0, "striker"),
+    human(2, "Marek", 2, "lance"),
+    human(3, "Juno", 4, "wasp"),
+    bot(4, "Kestrel", 1, "bulwark", "medium"),
+  ];
+  switch (name) {
+    case "setup-offline":
+      break;
+    case "setup-offline-tutorialcard":
+      fx.banner = true;
+      break;
+    case "maps-20": {
+      const real = [...menuMaps];
+      const fake: SetupMap[] = Array.from({ length: 20 }, (_, i) => {
+        const src = real[i % real.length]!;
+        const m = setupMapOf(src);
+        return {
+          ...m,
+          id: `fake-${i + 1}`,
+          name: i === 4 ? "The Extraordinarily Long Winding Mountain Pass Of Doom" : `${src.name} ${i + 1}`,
+          dev: i === 18,
+        };
+      });
+      fx.maps = fake;
+      fake.forEach((m, i) => fx.realMaps.set(m.id, real[i % real.length]!));
+      fx.selectedMapId = "fake-13";
+      break;
+    }
+    case "lobby-host": {
+      fx.mode = "host";
+      const players = trio();
+      players[1]!.vote = menuMaps[0]!.id;
+      players[2]!.vote = menuMaps[3]?.id ?? menuMaps[0]!.id;
+      fx.lobby = baseLobby(players, 1);
+      fx.buildChat(true, CHAT_SHORT);
+      const before = baseLobby(players.slice(0, 2), 1);
+      fx.seedSystemLines(before, fx.lobby);
+      break;
+    }
+    case "lobby-host-8": {
+      fx.mode = "host";
+      const players: LobbyPlayer[] = [
+        human(1, "Hilda the Extraordinary Racing Driver", 0, "striker"),
+        human(2, "\u{1F3CE}️\u{1F4A8} DriftKing", 1, "lance", { vote: menuMaps[2]?.id }),
+        human(3, "山田太郎", 2, "wasp", { vote: menuMaps[2]?.id }),
+        human(4, "مرحبا بالعالم", 3, "bulwark", { vote: menuMaps[1]?.id }),
+        human(5, "Αλέξανδρος_Παπαδόπουλος", 4, "striker", { rttMs: 310 }),
+        bot(6, "Kestrel", 5, "bulwark", "easy"),
+        bot(7, "Nova", 1, "wasp", "hard"),
+        bot(8, "Rook", 0, "lance", "expert"),
+      ];
+      fx.lobby = baseLobby(players, 1);
+      fx.buildChat(true, [
+        [2, "\u{1F3CE}️\u{1F4A8} DriftKing", "let's go \u{1F680}\u{1F680}\u{1F680}"],
+        [3, "山田太郎", "よろしくお願いします"],
+        [4, "مرحبا بالعالم", "مرحبا بالجميع، هل نبدأ السباق الآن؟"],
+      ]);
+      fx.seedSystemLines(baseLobby(players.slice(0, 5), 1), fx.lobby);
+      break;
+    }
+    case "lobby-guest": {
+      fx.mode = "guest";
+      const players = trio();
+      players[0] = human(1, "Hilda", 0, "striker", { vote: menuMaps[2]?.id ?? menuMaps[0]!.id });
+      players[1] = human(2, "Marek", 2, "lance", { vote: menuMaps[0]!.id });
+      players[2] = human(3, "Juno", 4, "wasp", { vote: menuMaps[2]?.id ?? menuMaps[0]!.id });
+      // the host is Marek; the viewer is player 1
+      fx.lobby = baseLobby(players, 2);
+      fx.buildChat(true, CHAT_SHORT);
+      fx.seedSystemLines(baseLobby(players.slice(0, 2), 2), fx.lobby);
+      break;
+    }
+    case "lobby-racing": {
+      fx.mode = "racing";
+      const players = trio().map((p) => (p.id === 1 ? { ...p, inRace: false } : p));
+      fx.lobby = baseLobby(players, 2, "race");
+      fx.buildChat(true, CHAT_SHORT);
+      break;
+    }
+    case "chat-busy": {
+      fx.mode = "host";
+      fx.lobby = baseLobby(trio(), 1);
+      const lines: [number, string, string][] = [];
+      for (let i = 0; i < 60; i++) {
+        const who = [2, 3, 1][i % 3]!;
+        const nm = ["Marek", "Juno", "Hilda"][i % 3]!;
+        let t = `message number ${i + 1}, racing is fun`;
+        if (i === 40) t = LONG_WORD;
+        if (i === 45) t = "שלום לכולם, אפשר להתחיל? مرحبا";
+        if (i === 50) t = "x".repeat(60) + " " + "y".repeat(60);
+        lines.push([who, nm, t]);
+      }
+      fx.buildChat(true, lines);
+      fx.seedSystemLines(baseLobby(trio().slice(0, 2), 1), fx.lobby);
+      break;
+    }
+    case "chat-unsupported": {
+      fx.mode = "guest";
+      fx.lobby = baseLobby(trio(), 2);
+      fx.buildChat(false, []);
+      fx.seedSystemLines(baseLobby(trio().slice(0, 2), 2), fx.lobby);
+      break;
+    }
+  }
+  return fx;
+}

@@ -1,0 +1,1513 @@
+/* Race setup (single player and the online lobby, v30): tracks left, the car in the middle, race settings over the field
+   right. Sizes in em (the menu root scales with the window's short side); colours, faces and radii from src/ui/theme.css. */
+.menu-root.menu-root--backdrop.menu-root--showroom {
+  background: linear-gradient(
+    90deg,
+    rgba(7, 11, 18, 0.62),
+    rgba(7, 11, 18, 0) 34%,
+    rgba(7, 11, 18, 0) 66%,
+    rgba(7, 11, 18, 0.62)
+  );
+}
+.rs {
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: min(100%, 200vh, 112em);
+  padding: max(1.2em, env(safe-area-inset-top)) max(2.2em, env(safe-area-inset-right))
+    max(1.1em, env(safe-area-inset-bottom)) max(2.2em, env(safe-area-inset-left));
+}
+.rs-head {
+  margin-bottom: 0.5em;
+}
+.rs-head .screen-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rs-cols {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 1.4em;
+  grid-template-columns: minmax(17em, 27em) minmax(8em, 1fr) minmax(19em, 24em);
+}
+.rs-left,
+.rs-center,
+.rs-right {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rs-left {
+  gap: 0.6em;
+}
+.rs-right {
+  gap: 0.6em;
+}
+.rs-chat-pane {
+  display: none;
+}
+
+/* ---- tracks: the rail scrolls by itself */
+.rs-rail {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 1em 0.9em 0.4em 1.1em;
+}
+.rs-rail-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-height: 2.3em;
+  gap: 0.3em 0.8em;
+  margin-bottom: 0.5em;
+  flex: none;
+}
+.rs-rail-head .section-label {
+  margin: 0;
+}
+.rs-rail-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tf-ink-dim);
+  font-size: 0.8em;
+  letter-spacing: 0.04em;
+}
+.rs-pickmost {
+  margin-left: auto;
+  padding: 0.05em 0.7em;
+  font-size: 0.72em;
+}
+.rs-rail-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  padding: 0.15em 0.5em 0.6em 0.15em;
+  margin-right: -0.5em;
+  position: relative;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 0.9em), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 0.9em), transparent);
+}
+.rs-row {
+  appearance: none;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  width: 100%;
+  padding: 0.2em 0.7em 0.2em 0.5em;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: rgba(8, 13, 22, 0.5);
+  border: 1px solid var(--tf-line);
+  border-left: 0.25em solid transparent;
+  border-radius: var(--tf-radius);
+  transition:
+    background var(--tf-fast),
+    border-color var(--tf-fast);
+}
+@media (hover: hover) {
+  .rs-row:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--tf-line-strong);
+  }
+}
+.rs-row:disabled {
+  cursor: default;
+  opacity: 1;
+  color: inherit;
+}
+.rs-row--sel {
+  align-items: flex-start;
+  gap: 0.9em;
+  padding: 0.7em 0.8em 0.7em 0.7em;
+  border-color: var(--tf-accent);
+  border-left-color: var(--tf-accent);
+  background: var(--tf-accent-soft);
+}
+.rs-outline {
+  flex: none;
+  width: 1.7em;
+  height: 1.7em;
+  color: var(--tf-ink-dim);
+  overflow: visible;
+}
+.rs-outline--big {
+  width: 5.4em;
+  height: 5.4em;
+  color: var(--tf-accent-2);
+}
+.rs-outline-path {
+  stroke: currentColor;
+  vector-effect: non-scaling-stroke;
+  stroke-width: 2.4px;
+}
+.rs-outline--big .rs-outline-path {
+  stroke-width: 3.4px;
+}
+.rs-outline-start {
+  fill: var(--tf-ink);
+}
+.rs-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+}
+.rs-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+  font-size: 1.05em;
+  letter-spacing: 0.02em;
+}
+.rs-row-name--sel {
+  font-family: var(--tf-font-display);
+  font-weight: 400;
+  font-size: 1.25em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.1;
+}
+.rs-row .badge {
+  flex: none;
+  font-size: 0.68em;
+}
+.rs-row-len {
+  flex: none;
+  color: var(--tf-ink-dim);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rs-sel-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+}
+.rs-sel-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6em;
+  min-width: 0;
+}
+.rs-sel-top .badge,
+.rs-sel-top .rs-votes {
+  margin-top: 0.3em;
+}
+.rs-sel-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6em;
+  min-width: 0;
+  color: var(--tf-cyan);
+  font-size: 0.85em;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.rs-sel-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rs-sel-meta b {
+  color: var(--tf-ink);
+  font-weight: 700;
+}
+.rs-sel-blurb {
+  color: var(--tf-ink-dim);
+  font-size: 0.85em;
+  line-height: 1.25;
+}
+/* little height (short tier): two lines, the full text stays in the row's title / description */
+.menu-root[data-tier="short"] .rs-sel-blurb {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* narrow: at most 3 lines (the full text is the row title on hover), so the chat placement does not change with the track */
+.menu-root[data-tier="narrow"] .rs-sel-blurb {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rs-outline--big {
+  align-self: flex-start;
+}
+.rs-sel-credit {
+  color: var(--tf-ink-dim);
+  font-size: 0.7em;
+  opacity: 0.8;
+}
+.rs-votes {
+  display: inline-flex;
+  gap: 0.2em;
+  flex-wrap: nowrap;
+  align-items: center;
+  flex: none;
+}
+.rs-vdot {
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  display: inline-block;
+}
+.rs-mosttag {
+  color: var(--tf-accent-2);
+  font-size: 0.72em;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* ---- chat */
+.rs-chat-slot {
+  flex: none;
+  min-height: 0;
+}
+.rs-chat--tight .rs-chips {
+  display: none;
+}
+.rs-chat-slot[hidden] {
+  display: none;
+}
+.rs-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.6em 1em 0.7em;
+}
+.rs-chat-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6em;
+  flex: none;
+  margin-bottom: 0.3em;
+}
+.rs-chat-head .section-label {
+  margin: 0;
+}
+.rs-chat-count {
+  color: var(--tf-ink-dim);
+  font-size: 0.78em;
+}
+.rs-chat-close {
+  margin-left: auto;
+  padding: 0 0.6em;
+  font-size: 1.3em;
+  line-height: 1.2;
+}
+.rs-chat-body {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rs-chat-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  padding-right: 0.3em;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+.rs-msg {
+  padding: 0.12em 0;
+  font-size: 0.9em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.rs-msg-name {
+  font-weight: 800;
+}
+.rs-msg-text {
+  color: var(--tf-ink);
+  unicode-bidi: plaintext;
+}
+.rs-sys {
+  padding: 0.1em 0;
+  font-size: 0.78em;
+  line-height: 1.3;
+  color: var(--tf-ink-dim);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+.rs-sys--note {
+  color: var(--tf-ink-dim);
+  opacity: 0.75;
+}
+.rs-chat-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 0.3em;
+  transform: translateX(-50%);
+  padding: 0.2em 0.9em;
+  font: inherit;
+  font-size: 0.78em;
+  font-weight: 700;
+  color: var(--tf-ink);
+  background: var(--tf-accent);
+  border: 0;
+  border-radius: 99em;
+  cursor: pointer;
+  box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.5);
+}
+.rs-chat-pill[hidden] {
+  display: none;
+}
+.rs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  max-height: 4.1em;
+  gap: 0.3em;
+  margin-top: 0.4em;
+  flex: none;
+}
+.rs-chip {
+  appearance: none;
+  flex: none;
+  font: inherit;
+  font-size: 0.74em;
+  font-weight: 600;
+  padding: 0.15em 0.65em;
+  color: var(--tf-ink);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--tf-line-strong);
+  border-radius: 99em;
+}
+@media (hover: hover) {
+  .rs-chip:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+}
+.rs-chat-form {
+  display: flex;
+  gap: 0.4em;
+  margin-top: 0.45em;
+  flex: none;
+}
+.rs-chat-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.92em;
+  color: var(--tf-ink);
+  user-select: text;
+  padding: 0.35em 0.7em;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--tf-line-strong);
+  border-radius: var(--tf-radius);
+}
+.rs-chat-input::placeholder {
+  color: var(--tf-ink-dim);
+}
+.rs-chat-input:focus {
+  outline: none;
+  border-color: var(--tf-accent);
+}
+.rs-chat-send {
+  padding: 0.2em 0.8em;
+}
+.rs-chat-off {
+  margin: 0.4em 0 0;
+  color: var(--tf-ink-dim);
+  font-size: 0.85em;
+  flex: none;
+}
+
+/* ---- the car */
+.rs-stage {
+  flex: 1 1 auto;
+  min-height: 5em;
+}
+.rs-car {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6em;
+  align-self: center;
+  width: min(100%, 25em);
+  padding: 0.7em 1em 0.6em;
+  background: linear-gradient(180deg, rgba(7, 11, 18, 0.35), rgba(7, 11, 18, 0.78));
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-radius-lg, 0.8em);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.rs-car-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  width: 100%;
+}
+.rs-arrow {
+  appearance: none;
+  flex: none;
+  width: 2.2em;
+  height: 2.2em;
+  display: grid;
+  place-items: center;
+  padding: 0 0 0.15em;
+  font: inherit;
+  font-size: 1.5em;
+  line-height: 1;
+  color: var(--tf-ink);
+  cursor: pointer;
+  background: var(--tf-glass);
+  border: 1px solid var(--tf-line-strong);
+  border-radius: 50%;
+}
+.rs-arrow:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+@media (hover: hover) {
+  .rs-arrow:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+  }
+}
+.rs-car-title {
+  text-align: center;
+  min-width: 8em;
+}
+.rs-car-name {
+  font-family: var(--tf-font-display);
+  font-size: 1.6em;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+.rs-car-role {
+  color: var(--tf-cyan);
+  font-size: 0.78em;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.rs-swatches {
+  justify-content: center;
+  gap: 0.5em;
+}
+.rs-swatches .garage-swatch {
+  width: 1.8em;
+  height: 1.8em;
+}
+.rs-swatches .garage-swatch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.rs-car .garage-stats {
+  width: 100%;
+  gap: 0.3em;
+  margin: 0;
+  padding: 0;
+}
+.rs-car .garage-stat {
+  grid-template-columns: 8em minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0.6em;
+}
+.rs-car .garage-stat-label {
+  font-size: 0.7em;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.rs-car .garage-stat-raw {
+  display: none;
+}
+.rs-default {
+  height: 2.1em;
+  display: flex;
+  align-items: center;
+}
+/* tag, button and note share one box (same font, line height and height): the panel never changes height with the car */
+.rs-default > * {
+  box-sizing: border-box;
+  height: 1.9em;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0 0.9em;
+  font-size: 0.78em;
+  line-height: 1;
+  border: 1px solid transparent;
+}
+.rs-default-tag {
+  color: var(--tf-ok);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding-inline: 0;
+}
+.rs-default-note {
+  color: var(--tf-ink-dim);
+  font-weight: 500;
+  padding-inline: 0;
+}
+.rs-setdefault {
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border-color: var(--tf-line-strong);
+}
+
+/* ---- race settings + the field */
+.rs-race {
+  flex: none;
+  padding: 0.7em 1.1em 0.5em;
+}
+.rs-race .section-label,
+.rs-field .section-label {
+  margin-bottom: 0.4em;
+}
+.rs-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.3em 1em;
+  padding: 0.15em 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  min-height: 2.35em;
+}
+.rs-set-row:last-child {
+  border-bottom: 0;
+}
+.rs-set-row .opt-label {
+  flex: 0 0 auto;
+  font-size: 1em;
+}
+.rs-set-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  color: var(--tf-ink-dim);
+  font-weight: 600;
+}
+.rs-lock {
+  width: 1em;
+  height: 1em;
+  flex: none;
+}
+.rs-locked-note {
+  margin: 0.4em 0 0;
+  color: var(--tf-ink-dim);
+  font-size: 0.8em;
+}
+.rs .seg-btn {
+  padding: 0.3em 0.7em;
+}
+.rs-field {
+  position: relative;
+  container-type: inline-size;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0.7em 0.9em 0.6em 1.1em;
+}
+.rs-field-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 0.4em 0 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+.rs-prow {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0 0.3em 0 0.65em;
+  height: 1.85em;
+  background: rgba(8, 13, 22, 0.55);
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-radius);
+}
+.rs-prow--you {
+  border-color: rgba(255, 90, 43, 0.6);
+  background: var(--tf-accent-soft);
+}
+.rs-prow .player-dot {
+  flex: none;
+}
+.rs-pname {
+  flex: 1 1 auto;
+  min-width: 2.5em;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+.rs-prow .badge {
+  flex: none;
+  margin: 0;
+  padding: 0 0.5em;
+  font-size: 0.62em;
+  line-height: 1.5;
+}
+.rs-pcar {
+  display: none;
+  flex: 0 10 auto;
+  min-width: 0;
+  max-width: 6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tf-ink-dim);
+  font-size: 0.72em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+@container (min-width: 21em) {
+  .rs-pcar {
+    display: block;
+  }
+}
+.rs-prow .player-ping {
+  flex: none;
+  font-size: 0.85em;
+}
+.rs-more {
+  appearance: none;
+  flex: none;
+  width: 1.7em;
+  height: 1.45em;
+  display: grid;
+  place-items: center;
+  padding: 0 0 0.2em;
+  font: inherit;
+  font-size: 1.1em;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--tf-ink-dim);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--tf-radius);
+}
+.rs-more[aria-expanded="true"] {
+  color: var(--tf-ink);
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--tf-line-strong);
+}
+@media (hover: hover) {
+  .rs-more:hover {
+    color: var(--tf-ink);
+    border-color: var(--tf-line-strong);
+  }
+}
+.badge--muted {
+  color: var(--tf-warn);
+}
+.rs-menu {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3em;
+  min-width: 9em;
+  max-width: calc(100% - 1.2em);
+  padding: 0.4em;
+  background: var(--tf-glass-strong);
+  border: 1px solid var(--tf-line-strong);
+  border-radius: var(--tf-radius);
+  box-shadow: 0 0.8em 2em rgba(0, 0, 0, 0.55);
+}
+.rs-menu[hidden] {
+  display: none;
+}
+.rs-menu .player-host-ask {
+  padding: 0.1em 0.3em;
+  font-size: 0.85em;
+}
+.rs-menu .btn {
+  margin: 0;
+  padding: 0.25em 0.8em;
+  font-size: 0.85em;
+  justify-content: center;
+}
+.rs-slot-li {
+  flex: none;
+}
+.rs-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 1.45em;
+  padding: 0.05em 0.7em;
+  font: inherit;
+  font-size: 0.82em;
+  color: var(--tf-ink-dim);
+  background: transparent;
+  border: 1px dashed var(--tf-line-strong);
+  border-radius: var(--tf-radius);
+}
+button.rs-slot {
+  cursor: pointer;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+@media (hover: hover) {
+  button.rs-slot:hover:not(:disabled) {
+    color: var(--tf-ink);
+    border-color: var(--tf-ink-dim);
+  }
+}
+button.rs-slot:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.rs-slot--open {
+  opacity: 0.6;
+}
+.rs-addfull {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  margin-top: 0.3em;
+}
+.rs-addfull .rs-slot {
+  width: auto;
+  flex: none;
+}
+.rs-addfull-reason {
+  color: var(--tf-ink-dim);
+  font-size: 0.78em;
+}
+
+/* ---- banner, notice, footer */
+.rs-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  margin-bottom: 0.7em;
+  padding: 0.35em 0.9em;
+  background: var(--tf-accent-soft);
+  border: 1px solid rgba(255, 90, 43, 0.4);
+  border-radius: var(--tf-radius);
+}
+.rs-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rs-banner .btn {
+  padding: 0.15em 0.9em;
+  font-size: 0.85em;
+}
+.rs-notice {
+  flex: none;
+  margin: 0 0 0.6em;
+  max-width: none;
+  padding: 0.4em 0.9em;
+}
+.rs .rs-foot {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1em;
+  padding-top: 0.7em;
+}
+.rs-foot-left {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  margin-right: auto;
+}
+.rs-foot > :last-child {
+  margin-left: auto;
+}
+.rs-summary {
+  display: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--tf-ink-dim);
+  font-size: 0.9em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rs-foot .start-btn {
+  width: min(19em, 100%);
+}
+.rs-wait {
+  text-align: right;
+}
+.rs-chatbtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.rs-chatbtn[hidden] {
+  display: none;
+}
+.rs-unread {
+  display: inline-block;
+  min-width: 1.5em;
+  padding: 0 0.4em;
+  font-size: 0.8em;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.5;
+  color: #1a0d05;
+  background: var(--tf-accent);
+  border-radius: 99em;
+  letter-spacing: 0;
+}
+.rs-unread[hidden] {
+  display: none;
+}
+.rs-toast {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 0.6em);
+  width: max-content;
+  max-width: 22em;
+  padding: 0.45em 0.9em;
+  font-size: 0.9em;
+  line-height: 1.3;
+  background: var(--tf-glass-strong);
+  border: 1px solid var(--tf-line-strong);
+  border-radius: var(--tf-radius);
+  box-shadow: 0 0.6em 2em rgba(0, 0, 0, 0.5);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: rs-toast-in var(--tf-med) var(--tf-ease);
+}
+@keyframes rs-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.4em);
+  }
+}
+.rs-drawer {
+  position: absolute;
+  z-index: 5;
+  left: 1em;
+  bottom: 5.4em;
+  width: min(28em, calc(100% - 2em));
+  height: min(26em, calc(100% - 9em));
+  display: flex;
+}
+.rs-drawer[hidden] {
+  display: none;
+}
+.rs-drawer > .rs-chat {
+  flex: 1 1 auto;
+  width: 100%;
+  background: var(--tf-glass-strong);
+  box-shadow: 0 1em 3em rgba(0, 0, 0, 0.55);
+}
+.rs-tabs {
+  display: none;
+}
+
+/* ---- window tiers (data-tier on the menu root, src/ui/menu/layoutTier.ts) */
+/* not very tall windows: three stat bars so the car block stays below the turntable car */
+@media (max-height: 820px) {
+  .rs-car {
+    gap: 0.45em;
+  }
+  .rs-car .garage-stat:nth-child(n + 4) {
+    display: none;
+  }
+}
+/* narrow (900-1199 wide): tighter columns, three stat bars, footer buttons in short form */
+.menu-root[data-tier="narrow"] .rs {
+  padding-inline: max(1.4em, env(safe-area-inset-left)) max(1.4em, env(safe-area-inset-right));
+}
+.menu-root[data-tier="narrow"] .rs-cols {
+  grid-template-columns: minmax(15em, 21em) minmax(7em, 1fr) minmax(17em, 21em);
+  gap: 1em;
+}
+.menu-root[data-tier="narrow"] .rs-car .garage-stat:nth-child(n + 4) {
+  display: none;
+}
+.menu-root[data-tier="narrow"] .rs-set-row {
+  min-height: 2em;
+}
+.menu-root[data-tier="narrow"] .rs-race {
+  padding-block: 0.5em 0.3em;
+}
+.menu-root[data-tier="narrow"] .rs-foot .btn {
+  padding-inline: 0.9em;
+}
+.menu-root[data-tier="narrow"] .rs-foot .start-btn {
+  width: min(15em, 100%);
+}
+.menu-root[data-tier="narrow"] .rs-chatbtn span:first-child {
+  font-size: 0.9em;
+}
+/* ultrawide: the content is capped at 2:1 and centred (.rs width), the backdrop fills the rest */
+/* short (under 640 tall): tighter rows, a smaller turntable car block, the race settings in two columns */
+.menu-root[data-tier="short"] .rs {
+  padding-block: max(0.8em, env(safe-area-inset-top)) max(0.7em, env(safe-area-inset-bottom));
+}
+.menu-root[data-tier="short"] .rs-head {
+  margin-bottom: 0.4em;
+}
+.menu-root[data-tier="short"] .rs-head .screen-title {
+  font-size: 1.5em;
+}
+.menu-root[data-tier="short"] .rs-outline {
+  width: 1.5em;
+  height: 1.5em;
+}
+.menu-root[data-tier="short"] .rs-outline--big {
+  width: 4em;
+  height: 4em;
+}
+.menu-root[data-tier="short"] .rs-car {
+  gap: 0.35em;
+  padding: 0.45em 0.8em 0.4em;
+}
+.menu-root[data-tier="short"] .rs-car-name {
+  font-size: 1.3em;
+}
+.menu-root[data-tier="short"] .rs-car .garage-stat:nth-child(n + 4) {
+  display: none;
+}
+.menu-root[data-tier="short"] .rs-stage {
+  min-height: 3em;
+}
+.menu-root[data-tier="short"] .rs-race {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 1em;
+  padding-block: 0.5em 0.3em;
+}
+.menu-root[data-tier="short"] .rs-race .section-label {
+  grid-column: 1 / -1;
+}
+.menu-root[data-tier="short"] .rs-race .rs-set-row:nth-child(4),
+.menu-root[data-tier="short"] .rs-race .rs-locked-note {
+  grid-column: 1 / -1;
+}
+.menu-root[data-tier="short"] .rs-set-row {
+  min-height: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 0.1em;
+  padding-block: 0.1em;
+  border-bottom: 0;
+}
+.menu-root[data-tier="short"] .rs-set-row:nth-child(4) {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.menu-root[data-tier="short"] .rs-set-row .seg {
+  max-width: 100%;
+  flex-wrap: nowrap;
+}
+.menu-root[data-tier="short"] .rs .seg-btn {
+  padding: 0.25em 0.5em;
+}
+.menu-root[data-tier="short"] .rs-prow {
+  height: 1.6em;
+}
+.menu-root[data-tier="short"] .rs-slot {
+  min-height: 1.25em;
+}
+
+/* ---- compact (phones, very narrow windows): three tabs (four online) instead of three columns */
+.rs[data-compact="1"] {
+  width: 100%;
+  padding: max(0.6em, env(safe-area-inset-top)) max(0.9em, env(safe-area-inset-right))
+    max(0.5em, env(safe-area-inset-bottom)) max(0.9em, env(safe-area-inset-left));
+}
+.rs[data-compact="1"] .rs-cols[data-tab="car"] .rs-center {
+  flex-direction: row;
+  align-items: center;
+  gap: 1em;
+}
+.rs[data-compact="1"] .rs-stage {
+  flex: 1 1 0;
+  height: 100%;
+  min-width: 6em;
+}
+.rs[data-compact="1"] .rs-car {
+  flex: 0 0 min(24em, 58%);
+  width: auto;
+}
+.rs[data-compact="1"] .rs-prow {
+  height: auto;
+  min-height: 2.2em;
+}
+.rs[data-compact="1"] .rs-head {
+  margin-bottom: 0.4em;
+  gap: 0.8em;
+}
+.rs[data-compact="1"] .screen-title {
+  font-size: 1.3em;
+  flex: none;
+}
+.rs[data-compact="1"] .rs-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  gap: 0.3em;
+}
+.rs-tab {
+  appearance: none;
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.85em;
+  padding: 0.3em 0.9em;
+  color: var(--tf-ink-dim);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--tf-line);
+  border-radius: 99em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.rs-tab[aria-selected="true"] {
+  color: #1a0d05;
+  background: linear-gradient(95deg, var(--tf-accent), var(--tf-accent-2));
+  border-color: transparent;
+}
+.rs[data-compact="1"] .rs-cols {
+  display: block;
+  position: relative;
+}
+.rs[data-compact="1"] .rs-left,
+.rs[data-compact="1"] .rs-center,
+.rs[data-compact="1"] .rs-right,
+.rs[data-compact="1"] .rs-chat-pane {
+  display: none;
+  height: 100%;
+}
+.rs[data-compact="1"] .rs-cols[data-tab="track"] .rs-left {
+  display: flex;
+}
+.rs[data-compact="1"] .rs-cols[data-tab="car"] .rs-center {
+  display: flex;
+}
+.rs[data-compact="1"] .rs-cols[data-tab="field"] .rs-right {
+  display: flex;
+}
+.rs[data-compact="1"] .rs-cols[data-tab="chat"] .rs-chat-pane {
+  display: flex;
+  flex-direction: column;
+}
+.rs[data-compact="1"] .rs-chat-pane > .rs-chat {
+  flex: 1 1 auto;
+}
+.rs[data-compact="1"] .rs-summary {
+  display: block;
+}
+.rs[data-compact="1"] .rs-foot {
+  padding-top: 0.4em;
+}
+.rs[data-compact="1"] .start-btn {
+  width: min(14em, 45vw);
+  padding: 0.4em 0.8em;
+}
+.rs[data-compact="1"] .start-btn .big-btn-sub {
+  display: none;
+}
+.rs[data-compact="1"] .rs-car .garage-stat:nth-child(n + 4) {
+  display: grid;
+}
+.rs[data-compact="1"] .rs-outline--big {
+  width: 3.6em;
+  height: 3.6em;
+}
+.rs[data-compact="1"] .rs-banner {
+  padding: 0.2em 0.6em;
+  margin-bottom: 0.4em;
+}
+html[data-touch="1"] .rs-row {
+  min-height: 44px;
+}
+html[data-touch="1"] .rs-arrow {
+  width: 44px;
+  height: 44px;
+}
+html[data-touch="1"] .rs-chip,
+html[data-touch="1"] .rs-more,
+html[data-touch="1"] .rs-tab {
+  min-height: 36px;
+  padding-inline: 0.9em;
+}
+html[data-touch="1"] .rs-chat-input {
+  min-height: 44px;
+  font-size: max(16px, 1em);
+}
+html[data-touch="1"] .rs-swatches .garage-swatch {
+  width: 40px;
+  height: 40px;
+}
+html[data-touch="1"] .rs-slot {
+  min-height: 44px;
+}
+html[data-touch="1"] .rs-prow {
+  height: 2.1em;
+  min-height: 0;
+}
+html[data-touch="1"] .rs-addfull {
+  display: none;
+}
+html[data-touch="1"] .menu-root[data-tier="narrow"] .rs-set-row {
+  min-height: 0;
+  padding-block: 0.1em;
+}
+html[data-touch="1"] .menu-root[data-tier="narrow"] .rs-right {
+  gap: 0.4em;
+}
+html[data-touch="1"] .rs-more {
+  min-width: 40px;
+  min-height: 0;
+  height: 2em;
+}
+html[data-touch="1"] .rs-field-list {
+  gap: 0.15em;
+}
+@media (forced-colors: active) {
+  .rs-row,
+  .rs-prow,
+  .rs-slot,
+  .rs-chip,
+  .rs-tab {
+    border: 1px solid CanvasText;
+  }
+  .rs-row--sel,
+  .rs-prow--you {
+    outline: 2px solid Highlight;
+  }
+}
+
+.rs[data-compact="1"] .rs-prow {
+  height: auto;
+  min-height: 40px;
+}
+html[data-touch="1"] .menu-root[data-tier="narrow"] .rs-set-row .seg {
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+html[data-touch="1"] .menu-root[data-tier="narrow"] .rs .seg-btn {
+  padding-inline: 0.45em;
+  min-width: 0;
+}
+
+.rs-remove {
+  appearance: none;
+  flex: none;
+  width: 1.5em;
+  height: 1.45em;
+  display: grid;
+  place-items: center;
+  padding: 0 0 0.12em;
+  font: inherit;
+  font-size: 1.15em;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--tf-ink-dim);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--tf-radius);
+  opacity: 0.6;
+}
+.rs-prow:hover .rs-remove,
+.rs-remove:focus-visible,
+.rs-remove:hover {
+  opacity: 1;
+  color: var(--tf-ink);
+}
+html[data-touch="1"] .rs-remove {
+  opacity: 1;
+  width: 2.2em;
+  height: 2.2em;
+}
+html[data-touch="1"] .rs-prow:has(.rs-remove) {
+  height: 2.2em;
+}
+
+/* ---- compact tier (phones in landscape), round 4 */
+.rs-swatches {
+  flex-wrap: nowrap;
+}
+.rs-swatches .garage-swatch {
+  flex: 0 1 1.8em;
+  min-width: 0;
+  aspect-ratio: 1;
+  height: auto;
+}
+html[data-touch="1"] .rs-swatches .garage-swatch {
+  width: auto;
+  height: auto;
+  flex: 1 1 0;
+  max-width: 2.4em;
+  aspect-ratio: 1;
+}
+.rs[data-compact="1"] .rs-swatches {
+  width: 100%;
+  gap: 0.4em;
+}
+.rs[data-compact="1"] .rs-swatches .garage-swatch {
+  flex: 1 1 0;
+  max-width: 2.4em;
+  width: auto;
+  height: auto;
+}
+.rs[data-compact="1"] .rs-tabs {
+  padding: 0.2em;
+  gap: 0.15em;
+  background: var(--tf-glass);
+  border: 1px solid var(--tf-line);
+  border-radius: 99em;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.rs[data-compact="1"] .rs-tab {
+  min-height: 2.4em;
+  padding: 0 1em;
+  font-size: 0.85em;
+  color: var(--tf-ink);
+  opacity: 0.75;
+  border-color: transparent;
+}
+.rs[data-compact="1"] .rs-tab[aria-selected="true"] {
+  opacity: 1;
+  color: #1a0d05;
+}
+.rs[data-compact="1"] .rs-tab .rs-unread {
+  opacity: 1;
+}
+/* Race and Field side by side in the Field tab */
+.rs[data-compact="1"] .rs-cols[data-tab="field"] .rs-right {
+  display: grid;
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0.8em;
+}
+.rs[data-compact="1"] .rs-race {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0.5em 0.8em 0.4em;
+}
+.rs[data-compact="1"] .rs-set-row {
+  flex-direction: column;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  min-height: 0;
+  gap: 0.1em;
+  padding-block: 0.15em;
+}
+.rs[data-compact="1"] .rs-set-row .seg {
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+.rs[data-compact="1"] .rs-set-row .seg-btn {
+  padding-inline: 0.5em;
+  min-width: 0;
+}
+.rs[data-compact="1"] .rs-field {
+  min-height: 0;
+  padding: 0.5em 0.6em 0.4em 0.8em;
+}
+.rs[data-compact="1"] .rs-field .section-label,
+.rs[data-compact="1"] .rs-race .section-label {
+  margin-bottom: 0.25em;
+}
+html[data-touch="1"] .rs[data-compact="1"] .rs-prow {
+  height: 2.2em;
+  min-height: 0;
+}
+html[data-touch="1"] .rs[data-compact="1"] .rs-addfull {
+  display: none;
+}
+.rs[data-compact="1"] .rs-menu {
+  max-width: calc(100% - 0.6em);
+}
+.rs[data-compact="1"] .rs-tabs {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.rs-tab--locked {
+  opacity: 0.35 !important;
+  cursor: default;
+}
+.rs[data-compact="1"] .rs-next {
+  width: min(14em, 45vw);
+  padding: 0.4em 0.8em;
+}
+.rs-next[hidden],
+.rs-foot > [hidden] {
+  display: none;
+}
+
+/* round 6 */
+.rs-pickmost {
+  flex: none;
+  white-space: nowrap;
+}
+.rs-pickmost:disabled {
+  opacity: 0.4;
+}
+.rs-pm-short,
+.rs-mt-star {
+  display: none;
+}
+.rs-vmore {
+  font-size: 0.72em;
+  color: var(--tf-ink-dim);
+  font-weight: 700;
+}
+.menu-root[data-tier="narrow"] .rs-pm-long,
+.menu-root[data-tier="short"] .rs-pm-long,
+.menu-root[data-tier="compact"] .rs-pm-long {
+  display: none;
+}
+.menu-root[data-tier="narrow"] .rs-pm-short,
+.menu-root[data-tier="short"] .rs-pm-short,
+.menu-root[data-tier="compact"] .rs-pm-short {
+  display: inline;
+}
+.menu-root[data-tier="narrow"] .rs-mt-long,
+.menu-root[data-tier="short"] .rs-mt-long,
+.menu-root[data-tier="compact"] .rs-mt-long {
+  display: none;
+}
+.menu-root[data-tier="narrow"] .rs-mt-star,
+.menu-root[data-tier="short"] .rs-mt-star,
+.menu-root[data-tier="compact"] .rs-mt-star {
+  display: inline;
+}
+.menu-root[data-tier="narrow"] .rs-row-name--sel,
+.menu-root[data-tier="short"] .rs-row-name--sel {
+  font-size: 1.05em;
+}
+/* the chat's close button only means something in the drawer */
+.rs-chat-close {
+  display: none;
+}
+.rs-drawer .rs-chat-close {
+  display: inline-block;
+}
+
+/* ---- phones online (round 6b): step 1 = rail + Race settings, step 3 = players + chat side by side; chat is never a tab */
+.rs[data-compact="1"] .rs-cols > .rs-race {
+  display: none;
+}
+.rs[data-compact="1"][data-online="1"] .rs-cols[data-tab="track"] {
+  display: grid;
+  grid-template-columns: minmax(0, 60fr) minmax(0, 40fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0.8em;
+}
+.rs[data-compact="1"][data-online="1"] .rs-cols[data-tab="track"] > .rs-race {
+  display: block;
+  height: 100%;
+}
+.rs[data-compact="1"][data-online="1"] .rs-cols[data-tab="field"] {
+  display: grid;
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0.8em;
+}
+.rs[data-compact="1"][data-online="1"] .rs-cols[data-tab="field"] .rs-right {
+  display: flex;
+}
+.rs[data-compact="1"][data-online="1"] .rs-cols[data-tab="field"] .rs-chat-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.rs[data-compact="1"][data-online="1"] .rs-chat-pane > .rs-chat {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+.rs[data-compact="1"] .rs-chat-pane .rs-chips {
+  max-height: 2.2em;
+}
+.rs[data-compact="1"] .rs-chat-pane .rs-chat-close {
+  display: none;
+}
+/* narrow / short: the selected name gets the row's full width (the dots and difficulty badge wrap under it) and no
+   single word is cut ("PINEWOOD" must not read "PINEW..."): the name may shrink a step instead */
+.menu-root[data-tier="narrow"] .rs-sel-top,
+.menu-root[data-tier="short"] .rs-sel-top {
+  flex-wrap: wrap;
+  row-gap: 0.25em;
+}
+.menu-root[data-tier="narrow"] .rs-sel-top .rs-row-name--sel,
+.menu-root[data-tier="short"] .rs-sel-top .rs-row-name--sel {
+  flex: 1 0 100%;
+  min-width: 0;
+  font-size: 0.98em;
+}
+
+/* touch chips are 36 px tall (min-height above): clip the chip row at whole rows (+2 px so the 1 px borders are never cut) */
+html[data-touch="1"] .rs-chips {
+  max-height: calc(2 * 36px + 0.3em + 2px);
+  padding-bottom: 1px;
+}
+html[data-touch="1"] .rs[data-compact="1"] .rs-chat-pane .rs-chips {
+  max-height: calc(36px + 2px);
+}

@@ -9,6 +9,8 @@ import type { ICanvasRenderingContext } from "@babylonjs/core/Engines/ICanvas";
 import type { HudOptions } from "./Hud";
 import { pulseStepOf, redrawDue } from "./redrawThrottle";
 import { TUNING } from "../../config/tuning";
+import { HUD_FONT } from "./hudFont";
+import { PANEL_BG, PANEL_BORDER, PANEL_RADIUS, PANEL_THICKNESS } from "./hudStyle";
 import { clampToRim, northOnRim, radarScale, worldToRadar } from "./minimapMath";
 import type { RadarPt } from "./minimapMath";
 
@@ -126,10 +128,10 @@ export class Minimap extends Rectangle {
     this.opts = opts;
     this.width = `${size}px`;
     this.height = `${size}px`;
-    this.cornerRadius = 20;
-    this.thickness = 3;
-    this.color = "rgba(255,255,255,0.75)";
-    this.background = "rgba(8, 12, 20, 0.55)";
+    this.cornerRadius = PANEL_RADIUS;
+    this.thickness = PANEL_THICKNESS;
+    this.color = PANEL_BORDER;
+    this.background = PANEL_BG;
     this.isHitTestVisible = false;
 
     // fit the waypoint bounding box (x, z) into the panel
@@ -289,10 +291,10 @@ export class Minimap extends Rectangle {
     const rot = mode === "rotating" && this.worldLayer !== null;
     if (rot === this.rotating) return;
     this.rotating = rot;
-    this.cornerRadius = rot ? this.size / 2 : 20;
-    this.thickness = rot ? 5 : 3;
-    this.color = rot ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.75)";
-    this.background = rot ? "rgba(8, 12, 20, 0.72)" : "rgba(8, 12, 20, 0.55)";
+    this.cornerRadius = rot ? this.size / 2 : PANEL_RADIUS;
+    this.thickness = PANEL_THICKNESS;
+    this.color = PANEL_BORDER;
+    this.background = PANEL_BG;
     this.pending = true;
     this.lastRedraw = -1e9;
   }
@@ -668,7 +670,7 @@ export class Minimap extends Rectangle {
     c.lineWidth = 2;
     c.stroke();
     c.fillStyle = "#ff5a4a";
-    c.font = '800 19px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+    c.font = `800 19px ${HUD_FONT}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText("N", this.rp2.x, this.rp2.y + 1);

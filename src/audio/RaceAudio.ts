@@ -18,6 +18,8 @@
 // ice hiss and ice roll for a car on the lane (`TrackLayout.surfaceAt`); alpine off-road wheels roll on snow.
 //
 // Music: AppAudio owns the player; this view feeds it the race intensity (see `intensity()`).
+import { atTopSpeed, createRpmWander, stepRpmWander } from "./engine/rpmWander";
+import type { RpmWander } from "./engine/rpmWander";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -250,6 +252,8 @@ export class RaceAudio {
   private hasListener = false;
 
   private readonly engines = new Map<number, EngineEntry>();
+  /** Top-speed RPM wander per car index (own phase each, so cars do not wobble in sync). */
+  private readonly wanders = new Map<number, RpmWander>();
   private readonly dying: EngineEntry[] = [];
   /** Pre-built spatial voices (see `prepare`): re-profiled per car instead of created when a car enters the nearest three. */
   private readonly pool: EnginePool;
@@ -613,7 +617,7 @@ export class RaceAudio {
       this.pickT = this.time;
       this.pickEngines();
     }
-    this.updateEngines();
+    this.updateEngines(dt);
     for (let i = this.dying.length - 1; i >= 0; i--) {
       const d = this.dying[i]!;
       if (this.time >= d.until) {
@@ -685,7 +689,7 @@ export class RaceAudio {
     this.system.setTunnelMix({ wet: m.wet, ambience: m.ambience, music: m.music });
   }
 
-  private updateEngines(): void {
+  private updateEngines(dt: number): void {
     const lp = this.listenerPos;
     const lv = this.listenerVel;
     for (const [idx, e] of this.engines) {
@@ -693,7 +697,17 @@ export class RaceAudio {
       const isView = idx === this.viewIndex;
       const eng = car.damage[6] ?? 0; // DAMAGE_PARTS: fl fr rl rr front rear engine
       const u = this.engUpdate;
-      u.rpm = car.rpm;
+      let wander = this.wanders.get(idx);
+      if (!wander) this.wanders.set(idx, (wander = createRpmWander(idx * 7919 + 101)));
+      const topSpeed = atTopSpeed({
+        speedKmh: car.speedKmh,
+        maxSpeedKmh: car.spec.maxSpeedKmh,
+        throttle: car.throttle,
+        grounded: car.wheelsGrounded,
+        shifting: car.shifting,
+        running: !car.wrecked,
+      });
+      u.rpm = car.rpm * stepRpmWander(wander, dt, topSpeed);
       u.load = car.engineLoad;
       u.throttle = car.throttle;
       u.shifting = car.shifting;

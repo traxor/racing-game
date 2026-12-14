@@ -4,8 +4,8 @@ export const TOUCH_CONTROLS_CSS = `
 #touch-controls {
   position: fixed; inset: 0; z-index: 5; pointer-events: none; touch-action: none;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
-  font: 800 clamp(12px, 3vmin, 18px) / 1.1 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  color: #eef3fb; letter-spacing: 0.06em; text-transform: uppercase;
+  font: 800 clamp(13px, 3.3vmin, 20px) / 1.1 var(--tf-font-ui, "Saira Condensed", "Arial Narrow", system-ui, sans-serif);
+  color: var(--tf-ink, #eef3fb); letter-spacing: 0.06em; text-transform: uppercase;
   --tc-opacity: 0.8; --tc-scale: 1;
   --tc-safe-l: env(safe-area-inset-left, 0px); --tc-safe-r: env(safe-area-inset-right, 0px);
   --tc-safe-t: env(safe-area-inset-top, 0px); --tc-safe-b: env(safe-area-inset-bottom, 0px);
@@ -26,7 +26,7 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-knob { position: absolute; left: 50%; top: 50%; width: 46%; height: 46%; margin: -23% 0 0 -23%; border-radius: 50%;
   background: rgba(238, 243, 251, 0.55); border: 2px solid rgba(255, 255, 255, 0.8); will-change: transform; }
 .tc-stick.tc-reverse .tc-knob { background: rgba(255, 96, 84, 0.6); border-color: rgba(255, 170, 160, 0.9); }
-.tc-stick.tc-reverse .tc-knob::after { content: "R"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 16px/1 system-ui, sans-serif; color: #fff; }
+.tc-stick.tc-reverse .tc-knob::after { content: "R"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 16px/1 var(--tf-font-ui, system-ui, sans-serif); color: #fff; }
 .tc-btn { position: absolute; pointer-events: auto; display: flex; align-items: center; justify-content: center; flex-direction: column;
   width: var(--tc-size); height: var(--tc-size); border-radius: 50%; right: calc(var(--tc-x) + var(--tc-safe-r)); bottom: calc(var(--tc-y) + var(--tc-safe-b));
   background: rgba(16, 24, 38, 0.55); border: 2px solid rgba(238, 243, 251, 0.5); opacity: var(--tc-opacity);
@@ -104,7 +104,7 @@ export const TOUCH_CONTROLS_CSS = `
   border: 1px solid rgba(238, 243, 251, 0.6); font-size: 0.85em; pointer-events: none; white-space: nowrap; }
 .tc-chip:empty { display: none; }
 .tc-drift .tc-label { font-size: 1.35em; }
-.tc-badge { position: absolute; right: -8%; top: -8%; min-width: 1.9em; padding: 0.05em 0.35em; border-radius: 1em; font-size: 1.2em; background: #ffb224; border: 2px solid #070b12; color: #070b12; text-align: center; pointer-events: none; }
+.tc-badge { position: absolute; right: -8%; top: -8%; min-width: 1.9em; padding: 0.05em 0.35em; border-radius: 1em; font-size: 1.2em; background: var(--tf-accent-2, #ffb224); border: 2px solid var(--tf-bg0, #070b12); color: var(--tf-bg0, #070b12); text-align: center; pointer-events: none; }
 .tc-badge:empty { display: none; }
 .tc-ring { position: absolute; inset: -4px; border-radius: 50%; pointer-events: none; display: none;
   background: conic-gradient(var(--tc-ring-color, #ffb224) calc(var(--tc-ring, 0) * 360deg), rgba(255,255,255,0.12) 0);
@@ -116,7 +116,7 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-resetBtn::before { content: "\\21BA"; font-size: calc(var(--tc-s) * 0.62); line-height: 1; font-weight: 700; margin-top: -4%; }
 /* armed (input/resetConfirm.ts): the small RESET reads CONFIRM and pulses while its ring drains */
 .tc-resetBtn.tc-armed::before { content: ""; }
-.tc-resetBtn.tc-armed::after { content: "CONFIRM"; position: absolute; font-size: calc(var(--tc-s) * 0.19); font-weight: 800; letter-spacing: 0.02em; color: #ffb224; }
+.tc-resetBtn.tc-armed::after { content: "CONFIRM"; position: absolute; font-size: calc(var(--tc-s) * 0.19); font-weight: 800; letter-spacing: 0.02em; color: var(--tf-accent-2, #ffb224); }
 .tc-resetBtn.tc-armed { animation: tc-spot-pulse 700ms ease-in-out infinite; border-color: #ffb224 !important; }
 .tc-pause::before { content: ""; width: 34%; height: 40%; background: linear-gradient(90deg, #eef3fb 0 34%, transparent 34% 66%, #eef3fb 66%); border-radius: 1px; }
 /* tutorial spotlight (TouchControls.spotlightAll): a pulse ring on the spotlit controls; the stick shows the coach's thumb */
@@ -135,7 +135,7 @@ export const TOUCH_CONTROLS_CSS = `
   font-size: 1.3em; text-shadow: 0 1px 4px #000; opacity: 0.9; }
 .tc-coach-arrow { width: 9vmin; height: 9vmin; border-radius: 50%; background: rgba(238, 243, 251, 0.5); border: 2px solid #fff; animation: tc-thumb 1400ms ease-in-out infinite; }
 @keyframes tc-thumb { 0%, 100% { transform: translateX(-6vmin); } 50% { transform: translateX(6vmin); } }
-.tc-coach-legend { position: absolute; right: calc(var(--tc-gap) * 2 + var(--tc-safe-r)); top: 14%; padding: 1.2vmin 1.8vmin; border-radius: 1.4vmin; background: rgba(8, 12, 20, 0.62); line-height: 1.7; font-size: 0.95em; }
+.tc-coach-legend { position: absolute; right: calc(var(--tc-gap) * 2 + var(--tc-safe-r)); top: 14%; padding: 1.2vmin 1.8vmin; border-radius: 1.4vmin; background: var(--tf-glass, rgba(12, 18, 30, 0.72)); border: 1px solid var(--tf-line, rgba(255, 255, 255, 0.1)); line-height: 1.7; font-size: 0.95em; }
 .tc-coach-legend b { color: #ffb224; margin-right: 0.4em; }
 .tc-lh .tc-coach-legend { right: auto; left: calc(var(--tc-gap) * 2 + var(--tc-safe-l)); }
 `;

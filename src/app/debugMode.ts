@@ -66,6 +66,7 @@ export const DEBUG_URL_FLAGS = [
   "netstats",
   "audiolab",
   "predict",
+  "uifixture",
 ] as const;
 
 /** Returns a copy of `params` without the debug-only flags unless debug is on; each dropped flag is logged once. */

@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>UI redesign: round 4</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anybody:ital,wdth,wght@0,50..150,400..900;1,50..150,400..900&family=Archivo:wght@400;500;600;700&family=Barlow+Condensed:ital,wght@0,500;0,700;0,800;1,800;1,900&family=Barlow:wght@400;500;600;700&family=Big+Shoulders+Display:wght@700;900&family=Big+Shoulders+Text:wght@500;600;700;800&family=Saira+Stencil+One&family=Saira+Condensed:wght@500;600;700;800&family=Dela+Gothic+One&family=Archivo+Narrow:wght@500;600;700&display=swap" />
+<style>
+  :root { --bg: #0b0f16; --ink: #eef3fb; --dim: #93a2b8; --line: rgba(255,255,255,.12); --accent: #ff5a2b; --accent2: #ffb224; --cyan: #38d1ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #05070b; color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+  .top { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; align-items: center; padding: 10px 18px; background: #0b0f16ee; border-bottom: 1px solid var(--line); backdrop-filter: blur(6px); }
+  .top b { margin-right: 14px; letter-spacing: .08em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
+  .tab { appearance: none; border: 1px solid var(--line); background: transparent; color: var(--dim); padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
+  .tab[aria-selected="true"] { color: #fff; border-color: var(--accent); background: rgba(255,90,43,.12); }
+  .sel { margin-left: auto; display: flex; gap: 14px; color: var(--dim); font-size: 12px; }
+  .sel select { background: #121826; color: #fff; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; font: inherit; }
+  section { display: none; padding: 22px 18px 60px; max-width: 1500px; margin: 0 auto; }
+  section.on { display: block; }
+  h2 { margin: 0 0 4px; font-size: 20px; }
+  .lead { color: var(--dim); margin: 0 0 18px; max-width: 900px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+  .tile { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #0e1420; cursor: pointer; }
+  .tile.picked { outline: 2px solid var(--accent); }
+  .tile .num { position: absolute; top: 8px; left: 10px; font: 700 11px system-ui; color: var(--dim); letter-spacing: .1em; }
+  .tile .note { padding: 10px 14px 12px; border-top: 1px solid var(--line); color: var(--dim); font-size: 12.5px; }
+  .tile .note b { color: var(--ink); }
+  .hero { height: 200px; display: flex; flex-direction: column; justify-content: center; padding: 0 28px;
+    background: linear-gradient(90deg, rgba(7,11,18,.86), rgba(7,11,18,.25)), url(backdrop.jpg) center/cover; }
+  .warn { color: var(--accent2); }
+
+  /* font pairings: --d display, --u ui */
+  [data-font="broadcast"] { --d: "Barlow Condensed"; --dw: 800; --ds: italic; --dt: .01em; --u: "Barlow"; --uw: 600; --skew: -4deg; --dsize: 1; }
+  [data-font="industrial"] { --d: "Big Shoulders Display"; --dw: 900; --ds: normal; --dt: .02em; --u: "Big Shoulders Text"; --uw: 700; --skew: 0deg; --dsize: 1.05; }
+  [data-font="livery"] { --d: "Anybody"; --dw: 900; --ds: italic; --dt: -.01em; --dvar: "wdth" 150; --u: "Archivo"; --uw: 600; --skew: 0deg; --dsize: .78; }
+  [data-font="stencil"] { --d: "Saira Stencil One"; --dw: 400; --ds: normal; --dt: .02em; --u: "Saira Condensed"; --uw: 700; --skew: 0deg; --dsize: .9; }
+  [data-font="poster"] { --d: "Dela Gothic One"; --dw: 400; --ds: normal; --dt: 0; --u: "Archivo Narrow"; --uw: 600; --skew: -5deg; --dsize: .8; }
+  [data-font="current"] { --d: system-ui; --dw: 900; --ds: italic; --dt: .02em; --u: system-ui; --uw: 600; --skew: -6deg; --dsize: .9; }
+  .wm { font-family: var(--d); font-weight: var(--dw); font-style: var(--ds); letter-spacing: var(--dt); font-variation-settings: var(--dvar, normal);
+    text-transform: uppercase; line-height: .88; transform: skewX(var(--skew)); transform-origin: left; margin: 0; font-size: calc(54px * var(--dsize)); }
+  .wm .b { color: var(--accent); display: block; }
+  .tagl { margin-top: 12px; font-family: var(--u); font-weight: 500; color: #c9d3e2; letter-spacing: .16em; text-transform: uppercase; font-size: 11.5px; }
+  .ui { font-family: var(--u); }
+
+  /* type tab extras */
+  .type-ui { display: flex; gap: 10px; padding: 14px 28px 18px; background: #0b111c; align-items: center; flex-wrap: wrap; }
+  .tbtn { font-family: var(--u); font-weight: var(--uw); text-transform: uppercase; letter-spacing: .06em; font-size: 13px; padding: 7px 14px; border-radius: 4px;
+    background: rgba(255,255,255,.06); border: 1px solid var(--line); }
+  .tbtn.p { background: linear-gradient(90deg, var(--accent), #ff7d3a); border: 0; color: #fff; }
+  .tstat { font-family: var(--u); font-size: 12px; color: var(--dim); display: flex; gap: 8px; align-items: center; }
+  .tstat i { display: inline-block; width: 70px; height: 5px; background: rgba(255,255,255,.12); border-radius: 3px; position: relative; }
+  .tstat i::after { content: ""; position: absolute; inset: 0 30% 0 0; background: var(--cyan); border-radius: 3px; }
+  .tnum { font-family: var(--d); font-weight: var(--dw); font-style: var(--ds); font-variation-settings: var(--dvar, normal); font-size: 30px; line-height: 1; font-variant-numeric: tabular-nums; }
+
+  /* ===== 16:9 stage for layout mocks ===== */
+  .variant-bar { display: flex; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+  .vb { appearance: none; border: 1px solid var(--line); background: #0e1420; color: var(--dim); padding: 7px 12px; border-radius: 6px; cursor: pointer; font: inherit; text-align: left; }
+  .vb[aria-pressed="true"] { border-color: var(--accent); color: #fff; }
+  .vb small { display: block; font-size: 11px; opacity: .8; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; align-items: start; }
+  .why { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: #0e1420; font-size: 13px; color: #c2ccdb; }
+  .why h3 { margin: 0 0 6px; font-size: 14px; color: #fff; }
+  .why ul { margin: 6px 0 10px; padding-left: 18px; } .why li { margin: 3px 0; }
+  .pro { color: #5be28b; } .con { color: #ff8a6b; }
+  .stage { container-type: inline-size; position: relative; aspect-ratio: 16 / 9; width: 100%; border-radius: 10px; overflow: hidden; border: 1px solid var(--line);
+    background: url(backdrop.jpg) center/cover; font-family: var(--u); }
+  .stage .shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(5,8,14,.82), rgba(5,8,14,.35) 60%, rgba(5,8,14,.6)); }
+  .s { position: absolute; inset: 0; font-size: 1.05cqw; color: var(--ink); }
+  .s * { box-sizing: border-box; }
+  .s .hdr { position: absolute; left: 3em; top: 2.2em; display: flex; align-items: baseline; gap: 1.2em; }
+  .s .back { color: var(--dim); font-size: .9em; }
+  .s .ttl { font-family: var(--d); font-weight: var(--dw); font-style: var(--ds); font-variation-settings: var(--dvar, normal); text-transform: uppercase; font-size: calc(2.4em * var(--dsize)); letter-spacing: var(--dt); transform: skewX(var(--skew)); }
+  .s .panel { position: absolute; background: rgba(12,18,30,.72); border: 1px solid var(--line); border-radius: .6em; backdrop-filter: blur(.6em); }
+  .s .lbl { font-size: .7em; letter-spacing: .2em; text-transform: uppercase; color: var(--dim); margin-bottom: .6em; }
+  .s .row { display: flex; align-items: center; justify-content: space-between; padding: .45em 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .s .row:last-child { border: 0; }
+  .s .seg { display: flex; background: rgba(255,255,255,.06); border-radius: .3em; padding: .15em; }
+  .s .seg span { padding: .25em .7em; font-weight: 700; font-size: .85em; color: var(--dim); border-radius: .25em; }
+  .s .seg span.on { background: var(--accent); color: #fff; }
+  .s .step { display: flex; align-items: center; gap: .8em; font-weight: 700; }
+  .s .step i { font-style: normal; width: 1.6em; height: 1.6em; display: grid; place-items: center; border-radius: .25em; background: rgba(255,255,255,.08); color: var(--dim); }
+  .s .go { position: absolute; right: 3em; bottom: 2.2em; padding: .9em 2.4em; border-radius: .35em; background: linear-gradient(90deg, var(--accent), #ff7d3a); font-weight: 800; text-transform: uppercase; letter-spacing: .08em; font-size: 1.15em; box-shadow: 0 .4em 1.6em rgba(255,90,43,.4); }
+  .s .go small { display: block; font-size: .6em; font-weight: 600; opacity: .85; letter-spacing: .06em; }
+  .s .sec { position: absolute; bottom: 2.2em; padding: .8em 1.6em; border-radius: .35em; background: rgba(255,255,255,.07); border: 1px solid var(--line); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+  .s .badge { display: inline-block; font-size: .65em; font-weight: 800; letter-spacing: .1em; padding: .15em .6em; border: 1px solid currentColor; border-radius: 99em; text-transform: uppercase; }
+  .d-easy { color: #5be28b; } .d-medium { color: #ffb224; } .d-hard { color: #ff5a6b; }
+  .s .trk { stroke: url(#tg); fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .s .mname { font-family: var(--d); font-weight: var(--dw); font-style: var(--ds); font-variation-settings: var(--dvar, normal); text-transform: uppercase; letter-spacing: var(--dt); line-height: .95; }
+  .s .meta { color: var(--cyan); font-size: .8em; }
+  .s .blurb { color: #c2ccdb; font-size: .9em; }
+  .s .arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 2.8em; height: 2.8em; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.08); border: 1px solid var(--line); font-size: 1.2em; cursor: pointer; }
+  .s .arrow:hover { background: rgba(255,90,43,.3); }
+  .s .key { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 .3em; border-radius: .25em; border: 1px solid rgba(255,255,255,.3); font-size: .7em; color: var(--dim); font-weight: 700; }
+  .s .thumbs { display: flex; gap: .7em; }
+  .s .th { flex: 1; border-radius: .4em; border: 1px solid var(--line); background: rgba(12,18,30,.75); padding: .4em .5em .5em; cursor: pointer; min-width: 0; }
+  .s .th.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 .3em 1.2em rgba(255,90,43,.3); background: rgba(40,22,18,.85); }
+  .s .th .n { font-size: .72em; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s .th svg { width: 100%; height: 3.4em; display: block; }
+  .s .carchip { display: flex; align-items: center; gap: .8em; }
+  .s .sw { width: 1.1em; height: 1.1em; border-radius: 50%; border: 2px solid rgba(255,255,255,.6); }
+  .s .slot { display: flex; align-items: center; gap: .6em; padding: .42em .6em; border-radius: .3em; background: rgba(255,255,255,.04); margin-bottom: .3em; font-size: .9em; }
+  .s .slot .dot { width: .7em; height: .7em; border-radius: 50%; }
+  .s .slot .car { margin-left: auto; color: var(--dim); font-size: .85em; }
+  .s .slot.empty { border: 1px dashed rgba(255,255,255,.15); background: transparent; color: var(--dim); justify-content: center; }
+  .s .slot.you { background: rgba(255,90,43,.14); }
+  .s .ping { color: #5be28b; font-size: .75em; }
+  .s .stat { display: grid; grid-template-columns: 6em 1fr; align-items: center; gap: .6em; font-size: .8em; color: var(--dim); margin: .25em 0; }
+  .s .stat i { height: .35em; border-radius: 1em; background: rgba(255,255,255,.1); position: relative; overflow: hidden; }
+  .s .stat i b { position: absolute; inset: 0; background: var(--cyan); border-radius: 1em; }
+  .s .car3d { position: absolute; display: grid; place-items: center; }
+  .s .ghost { color: rgba(255,255,255,.35); font-size: .75em; text-align: center; letter-spacing: .1em; text-transform: uppercase; }
+  .tiny { font-size: 11px; color: var(--dim); margin-top: 8px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="tg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#38d1ff"/><stop offset=".5" stop-color="#7cff8a"/><stop offset="1" stop-color="#ffb224"/></linearGradient></defs></svg>
+
+<div class="top">
+  <b>UI redesign · round 4</b>
+  <button class="tab" data-tab="names" aria-selected="true">1 · Name ●</button>
+  <button class="tab" data-tab="type">2 · Type</button>
+  <button class="tab" data-tab="sp">3 · Single player</button>
+  <button class="tab" data-tab="lobby">4 · Lobby ●</button>
+  <div class="sel">
+    <label>Name <select id="selName"></select></label>
+    <label>Type <select id="selFont"></select></label>
+  </div>
+</div>
+
+<section id="names" class="on">
+  <h2>Names</h2>
+  <p class="lead">Round 2 is new: single words, puns and portmanteaus. Skipped because they are already old games: <i>Wreckless</i> (2002) and <i>Skidmarks</i> (1993).<br><br>Why "Velocity Strike" reads as AI: two abstract power words (a physics noun + an action verb), the exact pattern
+    name generators spit out (Apex Fury, Nitro Rush, Turbo Strike). There is no picture in it. The candidates below each
+    hang on something concrete: a road, a racing term, a material. Click one to use it in the other tabs.
+    The tagline is in the same trap ("Combat racing. Real speed. No mercy." is a stock three-beat), so each name gets its own.</p>
+  <div class="grid" id="nameGrid"></div>
+  <p class="tiny">None are checked for trademarks / Steam / domains yet; I'll do that for the 2-3 you shortlist.</p>
+</section>
+
+<section id="type">
+  <h2>Type</h2>
+  <p class="lead">Six pairings (display face for titles and numbers + a UI face for everything else), all free under the
+    SIL Open Font License, so we can self-host them as woff2 in <code>public/assets/fonts/</code>. "Current" is the system font for
+    comparison. Each tile shows the wordmark, buttons, a stat bar and a lap-time number, since the HUD should share the face.</p>
+  <div class="grid" id="typeGrid"></div>
+</section>
+
+<section id="sp">
+  <h2>Single player: race setup</h2>
+  <p class="lead">Today: a 2×3 grid of big track cards, and Laps / Bots / Difficulty below the fold, so at 1440×900 you must scroll to
+    find them. Goal: everything you need is on one screen at 1280×720 and up, no scrolling. The frames below are 16:9 and scale with
+    the page. Try the arrows (or ← / → keys) and click the thumbnails.</p>
+  <div class="variant-bar" id="spBar"></div>
+  <div class="two"><div class="stage" id="spStage"></div><div class="why" id="spWhy"></div></div>
+</section>
+
+<section id="lobby">
+  <h2>Online lobby</h2>
+  <p class="lead">Today: left panel stacks bot controls, the player list, the whole 2×3 track grid and laps, so it scrolls; the car sits in the
+    middle and the car picker on the right. Goal: the race, the car and the field each get one column, the track grid moves
+    into a picker the host opens on demand.</p>
+  <div class="variant-bar" id="lbBar"></div>
+  <div class="two"><div class="stage" id="lbStage"></div><div class="why" id="lbWhy"></div></div>
+</section>
+
+<script>
+const NAMES = [
+  { n: ["Full", "Lock"], t: "Steer hard. Fire harder.", w: "<b>Steering wheel turned all the way</b>, and a missile that's locked on. A real racing term with a weapon double meaning. Two short words, easy to say, easy to make a logo of." },
+  { n: ["Hard", "Shoulder"], t: "No lane is safe.", w: "<b>The motorway emergency lane</b>, and shouldering someone off the road. Dry, a bit British, sounds like an actual game rather than a pitch deck." },
+  { n: ["Scrap", "line"], t: "Race the line. Leave the scrap.", w: "<b>Scrap metal + racing line</b>. One invented word, gritty, very searchable, works as an icon (a bent line)." },
+  { n: ["Trading", "Paint"], t: "Contact is part of the plan.", w: "<b>Motorsport slang for rubbing cars together</b>. Instantly says 'contact racing' to anyone who knows racing. <span class='warn'>Common phrase: likely taken somewhere, check first.</span>" },
+  { n: ["Hot", "Metal"], t: "Guns on the roof. Foot to the floor.", w: "<b>Cars and shell casings</b>. Short, punchy, slightly retro arcade. Pairs well with the heavier fonts." },
+  { n: ["Shrapnel", "GP"], t: "Points for finishing. Bonus for wrecking.", w: "<b>A Grand Prix with shrapnel</b>. Says both halves of the game in two words; 'GP' gives it a motorsport-series feel." },
+  { n: ["Black", "top"], t: "Asphalt, armour, attitude.", w: "<b>Asphalt</b>. Plain and confident, but generic: harder to own and to search for." },
+  { n: ["Grid", "fire"], t: "Lights out. Guns out.", w: "<b>Starting grid + gunfire</b>. Closest to the current energy but with a concrete image (the grid)." },
+  { n: ["Velocity", "Strike"], t: "Combat racing. Real speed. No mercy.", w: "<b>Current name</b>, for reference." },
+  { r: 2, n: ["Lead", "foot"], t: "Heavy right foot. Heavier ammo.", w: "<b>A driver who floors it</b>, and lead as in bullets. One word, double meaning, sounds like a real game. My favourite of this batch." },
+  { r: 2, n: ["", "Shunt"], t: "It's not a crash. It's a shunt.", w: "<b>British racing slang for a crash</b>. Five letters, blunt, ownable. Works great as a logo and an app icon." },
+  { r: 2, n: ["Tyre", "fire"], t: "Everything is fine.", w: "<b>A tyre fire = a total mess</b>, and literally burning rubber. Self-aware humour; the tagline writes itself." },
+  { r: 2, n: ["Rubber", "neck"], t: "Don't look. Okay, look.", w: "<b>Slowing down to stare at a crash</b>, plus rubber tyres. A pun on the exact thing the game makes you do." },
+  { r: 2, n: ["Ker", "blam!"], t: "Mind the kerb.", w: "<b>Kerb + kablam</b>. Comic-book sound effect with a racing word inside. The most playful option." },
+  { r: 2, n: ["Fender", "Blender"], t: "Eight cars go in. Some come out.", w: "<b>A pun on fender bender</b>. Silly, catchy, rhymes; leans arcade more than realistic." },
+  { r: 2, n: ["Dent", "Club"], t: "First rule: leave a dent.", w: "<b>A wink at a famous film title</b>. Sounds like a crew you join, nice for online. Maybe too referential." },
+  { r: 2, n: ["Bumper", "Crop"], t: "This season's harvest: wrecks.", w: "<b>A bumper crop = a big harvest</b>, plus car bumpers. Gentle, witty, very British." },
+  { r: 2, n: ["Torque of", "the Town"], t: "Everyone's talking about it.", w: "<b>Talk of the town</b> with torque. A proper pun; long for a logo, could shorten to 'TORQUE'." },
+  { r: 2, n: ["Crash", "Course"], t: "Lesson one: brake later.", w: "<b>A quick lesson / a course full of crashes</b>. Clear and friendly; likely used by others, check." },
+];
+const FONTS = [
+  { id: "broadcast", name: "Broadcast", f: "Barlow Condensed + Barlow", w: "Motorsport TV graphics and road signs (DIN roots). Realistic, fast, very readable in the HUD. <b>Fits the 'realistic look' brief best.</b>" },
+  { id: "industrial", name: "Industrial", f: "Big Shoulders Display + Text", w: "Tall, tight, gritty city signage. Strong personality, great for numbers; condensed so long names fit." },
+  { id: "livery", name: "Livery", f: "Anybody (ultra-expanded, italic) + Archivo", w: "Looks like a sticker on a race car's door. Wide = speed. Needs room: only for titles, never for long text." },
+  { id: "stencil", name: "Stencil", f: "Saira Stencil One + Saira Condensed", w: "Spray-painted on an ammo crate. Leans into the combat side; can tip into 'military shooter'." },
+  { id: "poster", name: "Poster", f: "Dela Gothic One + Archivo Narrow", w: "Chunky Japanese street-race poster. Loud and memorable, the most 'arcade' of the set." },
+  { id: "current", name: "Current", f: "system-ui (900 italic)", w: "What ships today: Helvetica/Segoe/Roboto depending on the OS, so the game looks different on every machine." },
+];
+const MAPS = [
+  { n: "Pinewood Ridge", d: "medium", len: "3.1 km", b: "A forest hill circuit: blind crest, banked hairpin, a lakeside valley and a bridge you cross twice.", p: "M20,70 C10,40 40,15 70,25 C95,33 90,55 110,55 C135,55 150,20 175,30 C195,40 185,75 160,78 C130,82 120,60 100,65 C80,70 60,95 40,90 C28,87 24,80 20,70Z", best: "2:41.08" },
+  { n: "Sunset Canyon", d: "easy", len: "3.5 km", b: "Fast, flowing sweepers carved through a red-rock canyon at dusk. Keep it flat and keep it clean.", p: "M60,15 C100,8 150,12 165,35 C178,58 160,85 120,88 C80,92 40,88 30,65 C22,45 30,20 60,15Z", best: "2:58.40" },
+  { n: "Canal Quarter", d: "medium", len: "2.3 km", b: "Squared-off streets, cobbled alleys and a harbour sweeper at golden hour. Jump the raised drawbridge.", p: "M25,20 L120,20 C140,20 175,20 175,45 L175,60 C175,75 160,78 150,78 L110,78 L110,55 L70,55 L70,85 L30,85 C22,85 20,80 20,72 Z", best: "—" },
+  { n: "Skyline Loop", d: "hard", len: "3.4 km", b: "A city at night: a banked spiral climbs to an 11 m expressway that crosses its own feeder street.", p: "M40,25 L95,25 L95,40 L140,40 L140,25 L175,25 L175,85 L120,85 L120,65 L80,65 L80,85 L40,85 L40,60 L22,60 L22,40 L40,40Z", best: "—" },
+  { n: "Frostline Pass", d: "medium", len: "3.8 km", b: "An alpine valley in falling snow. Cross the frozen lake on the ice lane and punch through the tunnel.", p: "M70,12 C100,10 105,30 120,30 C140,30 150,15 168,25 C182,35 172,60 168,75 C162,92 120,92 95,85 C70,78 40,92 28,70 C18,50 40,15 70,12Z", best: "3:12.77" },
+  { n: "Stockholm", d: "medium", len: "4.0 km", b: "The real city centre: Stadshuset, Kungsbron, round Gamla Stan and back over Vasabron.", p: "M20,78 L45,55 L60,62 L85,35 L100,45 L120,22 L150,30 L170,15 L182,40 L160,55 L150,80 L120,72 L95,88 L70,75 L45,90Z", best: "—" },
+];
+const trk = (p, w = 4) => `<svg viewBox="0 0 200 100" preserveAspectRatio="xMidYMid meet"><path class="trk" d="${p}" stroke-width="${w}"/></svg>`;
+const S = { name: 0, font: "broadcast", sp: "rail", lb: "rail", map: 0, spMode: "offline", lbMode: "host", vote: -1 };
+const $ = (s) => document.querySelector(s);
+const wm = (i, cls = "") => { const n = NAMES[i].n; const join = n[1].length < 5 && !/GP/.test(n[1]) && /^[a-z]/.test(n[1]); return `<h1 class="wm ${cls}">${n[0]}<span class="b">${n[1]}</span></h1>`; };
+
+function namesTab() {
+  const tile = (x, i) => `
+    <div class="tile ${i === S.name ? "picked" : ""}" data-font="${S.font}" data-name="${i}">
+      <div class="num">${String(i + 1).padStart(2, "0")}</div>
+      <div class="hero">${wm(i)}<div class="tagl">${x.t}</div></div>
+      <div class="note">${x.w}</div>
+    </div>`;
+  const grp = (r) => NAMES.map((x, i) => [x, i]).filter(([x]) => (x.r || 1) === r).map(([x, i]) => tile(x, i)).join("");
+  $("#nameGrid").innerHTML = `<h3 style="grid-column:1/-1;margin:0">Round 2 · one-word, punny, playful</h3>${grp(2)}<h3 style="grid-column:1/-1;margin:16px 0 0">Round 1</h3>${grp(1)}`;
+}
+function typeTab() {
+  $("#typeGrid").innerHTML = FONTS.map((f, i) => `
+    <div class="tile ${f.id === S.font ? "picked" : ""}" data-font="${f.id}" data-fid="${f.id}">
+      <div class="num">${String.fromCharCode(65 + i)} · ${f.name.toUpperCase()}</div>
+      <div class="hero">${wm(S.name)}<div class="tagl">${NAMES[S.name].t}</div></div>
+      <div class="type-ui">
+        <span class="tbtn p">Single player</span><span class="tbtn">Garage</span>
+        <span class="tstat">Top speed <i></i></span>
+        <span class="tnum" style="margin-left:auto">1:24.<span style="color:var(--accent)">306</span></span>
+      </div>
+      <div class="note"><b>${f.f}</b><br>${f.w}</div>
+    </div>`).join("");
+}
+
+/* ---------- single player variants ---------- */
+const settingsRows = `
+  <div class="row"><span>Laps</span><div class="seg"><span>1</span><span>2</span><span class="on">3</span><span>4</span><span>5</span></div></div>
+  <div class="row"><span>Bots</span><div class="step"><i>−</i>5<i>+</i></div></div>
+  <div class="row"><span>Difficulty</span><div class="seg"><span>Easy</span><span class="on">Medium</span><span>Hard</span><span>Expert</span></div></div>`;
+const carChip = `<div class="carchip"><span class="sw" style="background:#d8402a"></span><div><div style="font-weight:800">Striker</div><div style="font-size:.75em;color:var(--dim)">All-rounder · Ember red</div></div></div>`;
+const hdr = (t) => `<div class="hdr"><span class="back">‹ Back</span><span class="ttl">${t}</span></div>`;
+const thumbs = () => MAPS.map((m, i) => `<div class="th ${i === S.map ? "on" : ""}" data-map="${i}">${trk(m.p, 7)}<div class="n">${m.n}</div></div>`).join("");
+const mapInfo = (m, big = 3.2) => `
+  <div style="display:flex;gap:.6em;align-items:center;margin-bottom:.4em"><span class="badge d-${m.d}">${m.d}</span><span class="meta">${m.len} per lap</span></div>
+  <div class="mname" style="font-size:calc(${big}em * var(--dsize))">${m.n}</div>
+  <p class="blurb" style="margin:.6em 0 0">${m.b}</p>
+  <div style="margin-top:.8em;font-size:.8em;color:var(--dim)">Your best <b style="color:#fff;font-variant-numeric:tabular-nums">${m.best}</b></div>`;
+
+const SP = {
+  film: {
+    label: "A · Filmstrip", sub: "hero + thumbnails",
+    why: `<h3>A · Filmstrip (recommended)</h3>
+      A carousel that doesn't hide anything: one big hero for the selected track, every track visible as a thumbnail below.
+      <ul><li class="pro">All settings and Start visible without scrolling</li><li class="pro">Arrows / ← → / pad LB RB cycle; mouse clicks a thumbnail directly</li>
+      <li class="pro">Hero has room for blurb, length, your best time</li><li class="pro">Later: backdrop flies over the selected track (stretch)</li>
+      <li class="con">Thumbnail strip gets tight past ~8 maps (then it scrolls sideways)</li></ul>
+      The car is a chip next to Start: change it in the Garage, or just go.`,
+    html: () => { const m = MAPS[S.map]; return `
+      ${hdr("Single player")}
+      <div class="panel" style="left:3em;top:6.5em;width:34em;padding:1.6em 1.8em">${mapInfo(m)}</div>
+      <div style="position:absolute;left:39em;right:24em;top:5.5em;height:20em">${trk(m.p, 3).replace("<svg", '<svg style="width:100%;height:100%;filter:drop-shadow(0 0 .6em rgba(56,209,255,.5))"')}</div>
+      <div class="arrow" data-dir="-1" style="left:37.5em;top:16em">‹</div><div class="arrow" data-dir="1" style="right:24.5em;top:16em">›</div>
+      <div class="panel" style="right:3em;top:6.5em;width:20em;padding:1em 1.3em"><div class="lbl">Race</div>${settingsRows}</div>
+      <div style="position:absolute;left:3em;right:3em;bottom:7.5em"><div style="display:flex;justify-content:space-between;margin-bottom:.4em"><span class="lbl" style="margin:0">Tracks · ${S.map + 1}/${MAPS.length}</span><span style="font-size:.75em;color:var(--dim)"><span class="key">LB</span> <span class="key">RB</span> or <span class="key">←</span> <span class="key">→</span></span></div><div class="thumbs">${thumbs()}</div></div>
+      <div class="panel" style="left:3em;bottom:2.2em;padding:.6em 1em">${carChip}</div>
+      <div class="sec" style="left:17em">Garage</div>
+      <div class="go">Start race<small>Pinewood · 3 laps · 5 bots</small></div>`; },
+  },
+  carousel: {
+    label: "B · Cover carousel", sub: "neighbours peek in",
+    why: `<h3>B · Cover carousel</h3>
+      The classic console carousel: the selected track centre stage, its neighbours peeking in at the sides, arrows to move.
+      <ul><li class="pro">Most 'game-y', great on a pad and on touch (swipe)</li><li class="pro">Settings and Start always visible</li>
+      <li class="con">Only 3 tracks visible: you can't see the whole list or jump straight to one with the mouse</li>
+      <li class="con">Arrow-only carousels are slower to browse; research on web carousels says people rarely go past item 3-4</li></ul>`,
+    html: () => { const n = MAPS.length, a = MAPS[(S.map + n - 1) % n], m = MAPS[S.map], c = MAPS[(S.map + 1) % n]; const side = (x, l) => `
+      <div class="panel" style="${l}:3em;top:9em;width:20em;height:21em;opacity:.45;padding:1em;transform:scale(.9)">${trk(x.p, 5).replace("<svg", '<svg style="width:100%;height:10em"')}<div class="mname" style="font-size:1.4em;margin-top:.6em">${x.n}</div></div>`; return `
+      ${hdr("Single player")}
+      ${side(a, "left")}${side(c, "right")}
+      <div class="panel" style="left:50%;transform:translateX(-50%);top:6.5em;width:38em;height:26em;padding:1.4em 1.8em;border-color:var(--accent)">
+        ${trk(m.p, 3.5).replace("<svg", '<svg style="width:100%;height:12em"')}${mapInfo(m, 2.4)}</div>
+      <div class="arrow" data-dir="-1" style="left:24em">‹</div><div class="arrow" data-dir="1" style="right:24em">›</div>
+      <div style="position:absolute;left:50%;transform:translateX(-50%);top:33.5em;display:flex;gap:.5em">${MAPS.map((_, i) => `<span data-map="${i}" style="cursor:pointer;width:${i === S.map ? 1.6 : .6}em;height:.6em;border-radius:1em;background:${i === S.map ? "var(--accent)" : "rgba(255,255,255,.3)"}"></span>`).join("")}</div>
+      <div class="panel" style="left:3em;right:23em;bottom:2.2em;padding:.5em 1.4em;display:flex;gap:2.6em;align-items:center">${settingsRows.replace(/class="row"/g, 'class="row" style="border:0;gap:1em"')}</div>
+      <div class="go">Start race<small>Striker · change in Garage</small></div>`; },
+  },
+  list: {
+    label: "C · List + preview", sub: "racing-sim style",
+    why: `<h3>C · List + preview</h3>
+      The sim-racer pattern: a compact list of names on the left, the selected one previewed large.
+      <ul><li class="pro">Scales to many maps; fastest to scan by name with a mouse</li><li class="pro">Up/down on a pad is natural</li>
+      <li class="con">Less visual: you choose by name, the shape only shows once selected</li><li class="con">Feels more 'settings menu' than 'game'</li></ul>`,
+    html: () => { const m = MAPS[S.map]; return `
+      ${hdr("Single player")}
+      <div class="panel" style="left:3em;top:6.5em;bottom:2.2em;width:20em;padding:.8em">
+        <div class="lbl" style="padding:.3em .4em">Tracks</div>
+        ${MAPS.map((x, i) => `<div data-map="${i}" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:.75em .8em;border-radius:.3em;margin-bottom:.2em;${i === S.map ? "background:rgba(255,90,43,.18);box-shadow:inset .25em 0 0 var(--accent)" : ""}"><span style="font-weight:700">${x.n}</span><span class="badge d-${x.d}">${x.d}</span></div>`).join("")}
+      </div>
+      <div class="panel" style="left:24.5em;right:25em;top:6.5em;bottom:2.2em;padding:1.6em 2em">
+        ${trk(m.p, 3).replace("<svg", '<svg style="width:100%;height:16em"')}${mapInfo(m, 2.6)}</div>
+      <div class="panel" style="right:3em;top:6.5em;width:20.5em;padding:1em 1.3em"><div class="lbl">Race</div>${settingsRows}<div class="lbl" style="margin-top:1.4em">Car</div>${carChip}</div>
+      <div class="go">Start race</div>`; },
+  },
+  offline: {
+    label: "D · Same as lobby", sub: "one setup screen for both",
+    why: `<h3>D · Single player = an offline lobby</h3>
+      Use the lobby layout (see tab 4) for single player too: race settings left, your car centre, the field right with the bots as
+      named rows. Track picking opens the filmstrip (A) as a picker.
+      <ul><li class="pro">One screen instead of two (no separate Garage step), one pattern to learn, one view to maintain</li>
+      <li class="pro">You see who you race against before the start</li>
+      <li class="con">Track choice is one click further away</li></ul>
+      Could also combine: A for choosing the track, then D as the 'ready' screen.`,
+    html: () => lobbyCols(true),
+  },
+};
+
+/* ---------- lobby variants ---------- */
+const players = [
+  ["Hilda", "#ff5a2b", "Striker", "you host", 24], ["Marek", "#38d1ff", "Lance", "", 41], ["Juno", "#b07cff", "Wasp", "", 88],
+  ["Bot · Kestrel", "#8a96a8", "Bulwark", "bot"], ["Bot · Ravel", "#8a96a8", "Wasp", "bot"],
+];
+const slotHtml = (online) => {
+  const list = online ? players : [["You", "#ff5a2b", "Striker", "you"], ...players.slice(3), ["Bot · Okoye", "#8a96a8", "Lance", "bot"], ["Bot · Tamsin", "#8a96a8", "Striker", "bot"], ["Bot · Ferro", "#8a96a8", "Bulwark", "bot"]];
+  let h = list.map(([n, c, car, tag, ping]) => `<div class="slot ${/you/.test(tag) ? "you" : ""}"><span class="dot" style="background:${c}"></span><b style="font-weight:700">${n}</b>${/host/.test(tag) ? '<span class="badge" style="color:var(--accent2)">host</span>' : ""}${tag === "bot" ? '<span class="badge" style="color:var(--dim)">medium</span>' : ""}<span class="car">${car}</span>${ping ? `<span class="ping">${ping} ms</span>` : ""}</div>`).join("");
+  for (let i = list.length; i < 8; i++) h += `<div class="slot empty">${online ? (i === list.length ? "+ Add bot" : "Open") : "+ Add bot"}</div>`;
+  return h;
+};
+const carCol = (top, bottom) => `
+  <div class="car3d" style="left:30em;right:30em;top:${top};bottom:${bottom}"><div class="ghost">3D car turntable<br>(drag to rotate)</div></div>
+  <div style="position:absolute;left:30em;right:30em;bottom:${bottom};text-align:center">
+    <div style="display:flex;align-items:center;justify-content:center;gap:1.4em"><span class="arrow" style="position:static;transform:none">‹</span><div><div class="mname" style="font-size:calc(2.2em * var(--dsize))">Striker</div><div style="font-size:.8em;color:var(--dim)">All-rounder · 1 of 4</div></div><span class="arrow" style="position:static;transform:none">›</span></div>
+    <div style="display:flex;gap:.5em;justify-content:center;margin:.9em 0">${["#d8402a", "#e8e8e8", "#1b1f27", "#2b6de0", "#f2b21a", "#2fa36b", "#7a2fd0"].map((c, i) => `<span class="sw" style="background:${c};${i ? "border-color:rgba(255,255,255,.25)" : ""}"></span>`).join("")}</div>
+    <div style="max-width:22em;margin:0 auto;text-align:left">${[["Top speed", 70], ["Acceleration", 65], ["Handling", 68], ["Armour", 55]].map(([k, v]) => `<div class="stat">${k}<i><b style="right:${100 - v}%"></b></i></div>`).join("")}</div>
+  </div>`;
+function lobbyCols(offline) {
+  const m = MAPS[S.map];
+  return `
+    ${hdr(offline ? "Single player" : "Online lobby")}
+    <div class="panel" style="left:3em;top:6.5em;width:25em;padding:1.1em 1.3em">
+      <div class="lbl">Track</div>
+      <div style="display:flex;gap:1em;align-items:center">
+        <div style="width:9em;flex:none">${trk(m.p, 6)}</div>
+        <div><div class="mname" style="font-size:calc(1.6em * var(--dsize))">${m.n}</div><div style="margin-top:.3em"><span class="badge d-${m.d}">${m.d}</span> <span class="meta">${m.len}</span></div></div>
+      </div>
+      <div style="margin-top:.8em;display:flex;justify-content:space-between;align-items:center"><span style="font-size:.75em;color:var(--dim)"><span class="key">Y</span> change track</span><span class="sec" style="position:static;padding:.4em 1em;font-size:.8em">Change ›</span></div>
+      <div class="lbl" style="margin-top:1.3em">Race</div>${settingsRows}
+    </div>
+    ${carCol("6em", "7em")}
+    <div class="panel" style="right:3em;top:6.5em;width:25em;padding:1.1em 1.3em">
+      <div class="lbl" style="display:flex;justify-content:space-between"><span>${offline ? "Field · 6 of 8" : "Players · 5 of 8"}</span>${offline ? "" : "<span>3 ready</span>"}</div>
+      ${slotHtml(!offline)}
+    </div>
+    <div class="sec" style="left:3em">${offline ? "Back" : "Leave"}</div>
+    <div class="go">${offline ? "Start race" : "Start race"}<small>${offline ? "3 laps · 5 bots" : "5 racers · 3 laps"}</small></div>`;
+}
+const LB = {
+  cols: {
+    label: "A · Three columns", sub: "race · car · field",
+    why: `<h3>A · Race | Car | Field (recommended)</h3>
+      Each column is one question: <i>where and how</i> (track card + settings), <i>what I drive</i> (turntable, class arrows,
+      paint, stats), <i>who's in</i> (8 slots).
+      <ul><li class="pro">Nothing scrolls at 1280×720; bots are slots in the field list ("+ Add bot"), not a separate control block</li>
+      <li class="pro">Track is a compact card; the host's "Change" opens the filmstrip picker as an overlay</li>
+      <li class="pro">Guests see the same layout with the race column read-only</li>
+      <li class="con">Car picker moves under the turntable (one column less for it)</li></ul>
+      Bot difficulty: per-bot badge, set from the slot's menu, or one setting in the Race column (as shown).`,
+    html: () => lobbyCols(false),
+  },
+  banner: {
+    label: "B · Player banner", sub: "fighting-game style",
+    why: `<h3>B · Player banner</h3>
+      The 8 racers as a row of cards along the top (each with their car colour and class), the car and the race settings below.
+      <ul><li class="pro">Very social / 'versus screen' energy; easy to see everyone's car</li>
+      <li class="con">8 cards across is tight on narrow screens; long names truncate</li><li class="con">Less room for the turntable</li></ul>`,
+    html: () => { const m = MAPS[S.map]; return `
+      ${hdr("Online lobby")}
+      <div style="position:absolute;left:3em;right:3em;top:6.5em;display:grid;grid-template-columns:repeat(8,1fr);gap:.6em">
+        ${[...players, null, null, null].slice(0, 8).map((p) => p ? `<div class="panel" style="position:relative;padding:.7em .8em;border-top:.25em solid ${p[1]}"><div style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p[0]}</div><div style="font-size:.75em;color:var(--dim)">${p[2]}${p[4] ? ` · <span class="ping">${p[4]} ms</span>` : ""}</div></div>` : `<div class="panel" style="position:relative;padding:.7em .8em;border-style:dashed;color:var(--dim);display:grid;place-items:center;font-size:.85em">+ Bot</div>`).join("")}
+      </div>
+      <div class="panel" style="left:3em;bottom:7em;width:25em;padding:1.1em 1.3em">
+        <div style="display:flex;gap:1em;align-items:center"><div style="width:8em">${trk(m.p, 6)}</div><div><div class="mname" style="font-size:calc(1.5em * var(--dsize))">${m.n}</div><span class="badge d-${m.d}">${m.d}</span></div><span class="sec" style="position:static;margin-left:auto;padding:.35em .8em;font-size:.75em">Change</span></div>
+        ${settingsRows}
+      </div>
+      ${carCol("11em", "7em").replace(/left:30em;right:30em/g, "left:30em;right:3em")}
+      <div class="sec" style="left:3em">Leave</div>
+      <div class="go">Start race</div>`; },
+  },
+};
+
+/* ================= round 2: track overview next to the car ================= */
+const VOTES = { 0: ["#38d1ff"], 3: ["#b07cff"] }; // fake guest votes (Marek, Juno)
+const votesOn = (i, mode) => { if (mode === "offline") return ""; const v = [...(VOTES[i] || []), ...(S.vote === i ? ["#ff5a2b"] : [])]; return v.length ? `<span style="display:inline-flex;gap:.2em;margin-left:.3em">${v.map((c) => `<span style="width:.55em;height:.55em;border-radius:50%;background:${c}"></span>`).join("")}</span>` : ""; };
+const pickAttr = (i, mode) => (mode === "guest" ? `data-vote="${i}"` : `data-map="${i}"`);
+const roRows = `
+  <div class="row"><span>Laps</span><b>3</b></div><div class="row"><span>Bots</span><b>2 · Medium</b></div>`;
+const raceRows = (mode) => (mode === "guest" ? roRows : settingsRows);
+const carCol2 = (l, r, t, b, compact) => `
+  <div class="car3d" style="left:${l};right:${r};top:${t};bottom:${b}"><div class="ghost">3D car turntable<br>(drag to rotate)</div></div>
+  <div style="position:absolute;left:${l};right:${r};bottom:${b};text-align:center">
+    <div style="display:flex;align-items:center;justify-content:center;gap:1.2em"><span class="arrow" style="position:static;transform:none">‹</span><div><div class="mname" style="font-size:calc(2.1em * var(--dsize))">Striker</div><div style="font-size:.8em;color:var(--dim)">All-rounder · 1 of 4</div></div><span class="arrow" style="position:static;transform:none">›</span></div>
+    <div style="display:flex;gap:.5em;justify-content:center;margin:.8em 0">${["#d8402a", "#e8e8e8", "#1b1f27", "#2b6de0", "#f2b21a", "#2fa36b", "#7a2fd0"].map((c, i) => `<span class="sw" style="background:${c};${i ? "border-color:rgba(255,255,255,.25)" : ""}"></span>`).join("")}</div>
+    <div style="max-width:20em;margin:0 auto;text-align:left">${(compact ? [["Speed", 70], ["Handling", 68], ["Armour", 55]] : [["Top speed", 70], ["Acceleration", 65], ["Handling", 68], ["Armour", 55]]).map(([k, v]) => `<div class="stat">${k}<i><b style="right:${100 - v}%"></b></i></div>`).join("")}</div>
+  </div>`;
+const fieldPanel = (mode, style, compact) => {
+  const online = mode !== "offline";
+  return `<div class="panel" style="${style};padding:1em 1.2em">
+    <div class="lbl" style="display:flex;justify-content:space-between"><span>${online ? "Players · 5 of 8" : "Field · 6 of 8"}</span>${online ? "<span>3 ready</span>" : ""}</div>
+    ${compact ? slotHtml(online).replace(/<div class="slot empty">(Open|\+ Add bot)<\/div>/g, "").replace(/class="slot/g, 'style="padding:.3em .5em;font-size:.82em" class="slot') + `<div class="slot empty" style="padding:.3em;font-size:.82em">+ Add bot · ${online ? 3 : 2} open</div>` : slotHtml(online)}
+  </div>`;
+};
+const foot = (mode) => `
+  <div class="sec" style="left:3em">${mode === "offline" ? "Back" : "Leave"}</div>
+  ${mode === "guest" ? `<div class="go" style="background:linear-gradient(90deg,#2fa36b,#45c27f);box-shadow:none">Ready<small>Host starts when all are ready</small></div>` : `<div class="go">Start race<small>${MAPS[S.map].n} · 3 laps · ${mode === "offline" ? "5 bots" : "5 racers"}</small></div>`}`;
+const title = (mode) => hdr(mode === "offline" ? "Single player" : "Online lobby");
+const hostNote = (mode) => (mode === "guest" ? `<span style="font-size:.7em;color:var(--dim);letter-spacing:.05em;text-transform:none">click to vote · host decides</span>` : mode === "host" ? `<span style="font-size:.7em;color:var(--dim);text-transform:none;letter-spacing:.05em">dots = players' votes</span>` : `<span style="font-size:.7em;color:var(--dim);text-transform:none;letter-spacing:.05em"><span class="key">LB</span> <span class="key">RB</span></span>`);
+const thumb = (i, mode, h = 3.4) => { const x = MAPS[i]; return `<div class="th ${i === S.map ? "on" : ""}" ${pickAttr(i, mode)} style="${mode === "guest" && i !== S.map ? "opacity:.75" : ""}">${trk(x.p, 7).replace("<svg", `<svg style="height:${h}em"`)}<div class="n" style="display:flex;align-items:center">${x.n}${votesOn(i, mode)}</div></div>`; };
+const detail = (m, big = 1.7) => `
+  <div style="display:flex;gap:.6em;align-items:center;margin-bottom:.3em"><span class="badge d-${m.d}">${m.d}</span><span class="meta">${m.len} per lap</span><span style="margin-left:auto;font-size:.75em;color:var(--dim)">Best <b style="color:#fff">${m.best}</b></span></div>
+  <div class="mname" style="font-size:calc(${big}em * var(--dsize))">${m.n}</div>
+  <p class="blurb" style="margin:.4em 0 0;font-size:.82em">${m.b}</p>`;
+
+const R2 = {
+  strip: {
+    label: "E · Track strip", sub: "tracks along the bottom",
+    why: (mode) => `<h3>E · Three columns + track strip</h3>
+      Round 1's three columns, with every track as a thumbnail in the footer, between Back and Start.
+      <ul><li class="pro">The track overview, the car and the field are all on screen at once</li><li class="pro">Footer = "where", the columns above = "how / what / who"; ← → or LB RB cycle tracks from anywhere</li>
+      <li class="pro">Left column shows the selected track's details</li><li class="con">The car area loses some height; the strip gets tight past ~8 tracks (then it scrolls sideways)</li></ul>
+      ${mode !== "offline" ? "Online: guests click a thumbnail to <b>vote</b>, the dots show who wants which track; the host still decides." : ""}`,
+    html: (mode) => { const m = MAPS[S.map]; return `${title(mode)}
+      <div class="panel" style="left:3em;top:6.5em;width:25em;padding:1.1em 1.3em">
+        <div style="height:7em">${trk(m.p, 4).replace("<svg", '<svg style="width:100%;height:100%"')}</div>${detail(m)}
+        <div class="lbl" style="margin-top:1em">Race</div>${raceRows(mode)}</div>
+      ${carCol2("30em", "29em", "6em", "11em")}
+      ${fieldPanel(mode, "right:3em;top:6.5em;width:24em")}
+      <div style="position:absolute;left:13em;right:23em;bottom:1.8em"><div class="lbl" style="display:flex;justify-content:space-between;margin-bottom:.35em"><span>Tracks · ${S.map + 1}/${MAPS.length}</span>${hostNote(mode)}</div><div class="thumbs">${MAPS.map((_, i) => thumb(i, mode, 2.6)).join("")}</div></div>
+      ${foot(mode)}`; },
+  },
+  rail: {
+    label: "F · Track rail", sub: "list with outlines, left", rec: true,
+    why: (mode) => `<h3>F · Track rail (recommended)</h3>
+      The left column becomes the track list: every track as a row with its outline, difficulty and length; the selected row opens up
+      with the description and your best time. Race settings sit under it.
+      <ul><li class="pro">Overview of all tracks + car + field at once, still three clean columns</li><li class="pro">Scales to ~10 tracks before the list scrolls; names are easy to scan</li>
+      <li class="pro">Pad: ↑ ↓ in the left column, the car column has its own ‹ ›</li><li class="con">Outlines are smaller than in a grid</li></ul>
+      ${mode !== "offline" ? "Online: the dots on a row are votes; guests click to vote, the host's pick is highlighted." : ""}`,
+    html: (mode) => `${title(mode)}
+      <div class="panel" style="left:3em;top:6.5em;bottom:8.5em;width:27em;padding:1em 1.1em">
+        <div class="lbl" style="display:flex;justify-content:space-between"><span>Tracks</span>${hostNote(mode)}</div>
+        ${MAPS.map((x, i) => i === S.map ? `
+          <div ${pickAttr(i, mode)} style="cursor:pointer;padding:.6em .7em;border-radius:.35em;margin-bottom:.25em;background:rgba(255,90,43,.15);box-shadow:inset .25em 0 0 var(--accent)">
+            <div style="display:flex;gap:.8em;align-items:center"><div style="width:6em;flex:none">${trk(x.p, 8).replace("<svg", '<svg style="height:3.4em;width:100%"')}</div><div style="flex:1">${detail(x, 1.3).replace('<p class="blurb"', '<p class="blurb" hidden')}${votesOn(i, mode)}</div></div>
+            <p class="blurb" style="margin:.4em 0 0;font-size:.8em">${x.b}</p></div>` : `
+          <div ${pickAttr(i, mode)} style="cursor:pointer;display:flex;gap:.8em;align-items:center;padding:.3em .7em;border-radius:.35em;margin-bottom:.15em">
+            <div style="width:3.6em;flex:none">${trk(x.p, 10).replace("<svg", '<svg style="height:1.9em;width:100%"')}</div>
+            <span style="font-weight:700;font-size:.92em">${x.n}</span>${votesOn(i, mode)}<span style="margin-left:auto;font-size:.72em;color:var(--dim)">${x.len}</span><span class="badge d-${x.d}">${x.d}</span></div>`).join("")}
+        <div class="lbl" style="margin-top:1em">Race</div>${raceRows(mode)}
+      </div>
+      ${carCol2("32em", "29em", "6em", "7.5em")}
+      ${fieldPanel(mode, "right:3em;top:6.5em;width:24em")}
+      ${foot(mode)}`,
+  },
+  grid: {
+    label: "G · Track grid", sub: "3×2 mini grid, left",
+    why: (mode) => `<h3>G · Track grid</h3>
+      The left column holds a compact 3×2 grid of all tracks (like today's cards, shrunk to outline + name), the selected
+      track's details and the race settings below.
+      <ul><li class="pro">Most visual overview: shapes are big enough to recognise</li><li class="pro">Close to today's cards, so it feels familiar</li>
+      <li class="con">Needs a scroll or a second page from track 10 on</li><li class="con">Names truncate in the narrow cells</li></ul>`,
+    html: (mode) => { const m = MAPS[S.map]; return `${title(mode)}
+      <div class="panel" style="left:3em;top:6.5em;width:28em;padding:1em 1.2em">
+        <div class="lbl" style="display:flex;justify-content:space-between"><span>Tracks</span>${hostNote(mode)}</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:.5em">${MAPS.map((_, i) => thumb(i, mode, 3.8)).join("")}</div>
+        <div style="margin-top:.9em">${detail(m, 1.5)}</div>
+        <div class="lbl" style="margin-top:1em">Race</div>${raceRows(mode)}</div>
+      ${carCol2("32em", "29em", "6em", "7.5em")}
+      ${fieldPanel(mode, "right:3em;top:6.5em;width:24em")}
+      ${foot(mode)}`; },
+  },
+  board: {
+    label: "H · Track board", sub: "big tracks, compact field",
+    why: (mode) => `<h3>H · Track board, compact field</h3>
+      Gives the tracks the most room: a 2×3 board of large cards on the left. The field shrinks to a compact list under the race settings on
+      the right (in single player it's only bots anyway).
+      <ul><li class="pro">Best track overview; cards show outline, difficulty, length and best time</li><li class="pro">Single player reads as "pick a track, pick a car, go"</li>
+      <li class="con">Online, the player list is less prominent (fine for 2-4 players, busier with 8)</li><li class="con">Card text gets small on 1280×720</li></ul>`,
+    html: (mode) => { const m = MAPS[S.map]; return `${title(mode)}
+      <div class="panel" style="left:3em;top:6.5em;bottom:8.5em;width:36em;padding:1em 1.2em;display:flex;flex-direction:column">
+        <div class="lbl" style="display:flex;justify-content:space-between"><span>Tracks</span>${hostNote(mode)}</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr);gap:.6em;flex:1">${MAPS.map((x, i) => `
+          <div class="th ${i === S.map ? "on" : ""}" ${pickAttr(i, mode)} style="display:flex;flex-direction:column;padding:.6em .7em">
+            ${trk(x.p, 6).replace("<svg", '<svg style="height:auto;flex:1;min-height:4em"')}
+            <div style="font-weight:800;font-size:.9em;margin-top:.3em;display:flex;align-items:center">${x.n}${votesOn(i, mode)}</div>
+            <div style="display:flex;gap:.4em;align-items:center;margin-top:.2em"><span class="badge d-${x.d}">${x.d}</span><span style="font-size:.7em;color:var(--dim)">${x.len}</span></div></div>`).join("")}</div>
+        <p class="blurb" style="margin:.8em 0 0;font-size:.82em"><b style="color:#fff">${m.n}:</b> ${m.b}</p>
+      </div>
+      ${carCol2("40em", "27em", "6em", "7.5em", true)}
+      <div class="panel" style="right:3em;top:6.5em;width:22em;padding:1em 1.2em"><div class="lbl">Race</div>${raceRows(mode)}</div>
+      ${fieldPanel(mode, "right:3em;top:20.5em;width:22em", true)}
+      ${foot(mode)}`; },
+  },
+};
+const MODES = { offline: "Single player", host: "Online · host", guest: "Online · guest" };
+const r2defs = (modeKey) => Object.fromEntries(Object.entries(R2).map(([k, v]) => [k, { label: v.label + (v.rec ? " ★" : ""), sub: v.sub, why: v.why(S[modeKey]), html: () => v.html(S[modeKey]) }]));
+
+/* ================= round 3: the rail scrolls on its own, race settings elsewhere ================= */
+const EXTRA = [7, 8, 9, 10, 11, 12].map((k, j) => ({ ...MAPS[(j * 5 + 1) % 6], n: `Future map ${k}`, best: "—", future: true }));
+const LIST = () => (S.many ? [...MAPS, ...EXTRA] : MAPS);
+const railPanel = (mode, style) => { const L = LIST(); return `
+  <div class="panel" style="${style};padding:1em .6em 1em 1.1em;display:flex;flex-direction:column">
+    <div class="lbl" style="display:flex;justify-content:space-between;padding-right:.5em"><span>Tracks · ${L.length}</span>${hostNote(mode)}</div>
+    <div style="flex:1;min-height:0;overflow:auto;padding-right:.5em;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent;-webkit-mask:linear-gradient(#000 85%,transparent);mask:linear-gradient(#000 88%,transparent)">
+    ${L.map((x, i) => i === S.map ? `
+      <div ${pickAttr(i, mode)} style="cursor:pointer;padding:.6em .7em;border-radius:.35em;margin-bottom:.25em;background:rgba(255,90,43,.15);box-shadow:inset .25em 0 0 var(--accent)">
+        <div style="display:flex;gap:.8em;align-items:center"><div style="width:6em;flex:none">${trk(x.p, 8).replace("<svg", '<svg style="height:3.4em;width:100%"')}</div><div style="flex:1">${detail(x, 1.3).replace('<p class="blurb"', '<p class="blurb" hidden')}${votesOn(i, mode)}</div></div>
+        <p class="blurb" style="margin:.4em 0 0;font-size:.8em">${x.future ? "Placeholder to show how the list scrolls with more maps." : x.b}</p></div>` : `
+      <div ${pickAttr(i, mode)} style="cursor:pointer;display:flex;gap:.8em;align-items:center;padding:.3em .7em;border-radius:.35em;margin-bottom:.15em;${x.future ? "opacity:.55" : ""}">
+        <div style="width:3.6em;flex:none">${trk(x.p, 10).replace("<svg", '<svg style="height:1.9em;width:100%"')}</div>
+        <span style="font-weight:700;font-size:.92em;white-space:nowrap">${x.n}</span>${votesOn(i, mode)}<span style="margin-left:auto;font-size:.72em;color:var(--dim)">${x.len}</span><span class="badge d-${x.d}">${x.d}</span></div>`).join("")}
+    <div style="height:2em"></div></div>
+  </div>`; };
+const foot3 = (mode) => { const m = LIST()[S.map]; return `
+  <div class="sec" style="left:3em">${mode === "offline" ? "Back" : "Leave"}</div>
+  ${mode === "guest" ? `<div class="go" style="background:linear-gradient(90deg,#2fa36b,#45c27f);box-shadow:none">Ready<small>Host starts when all are ready</small></div>` : `<div class="go">Start race<small>${m.n} · 3 laps · ${mode === "offline" ? "5 bots" : "5 racers"}</small></div>`}`; };
+const raceBar = (mode) => mode === "guest"
+  ? `<span>Laps <b>3</b></span><span>Bots <b>2 · Medium</b></span>`
+  : `<span style="display:flex;gap:.6em;align-items:center">Laps <div class="seg"><span>1</span><span>2</span><span class="on">3</span><span>4</span><span>5</span></div></span>
+     <span style="display:flex;gap:.6em;align-items:center">Bots <div class="step"><i>−</i>5<i>+</i></div></span>
+     <span style="display:flex;gap:.6em;align-items:center">Difficulty <div class="seg"><span>Easy</span><span class="on">Medium</span><span>Hard</span><span>Expert</span></div></span>`;
+const R3 = {
+  railField: {
+    label: "F1 · Race over the field", sub: "settings top right", rec: true,
+    why: (mode) => `<h3>F1 · Race settings above the field (recommended)</h3>
+      The rail gets the whole left column and scrolls on its own. Laps / Bots / Difficulty move to the top of the right column,
+      right above the bots they control.
+      <ul><li class="pro">Settings never scroll away, however many tracks there are</li><li class="pro">Reads as: <i>where</i> (left) · <i>what I drive</i> (centre) · <i>how and against whom</i> (right)</li>
+      <li class="pro">Changing the bot count adds or removes rows right underneath, so you see the effect</li>
+      <li class="con">The field list has less height: 8 rows still fit at 1280×720, but only just</li></ul>`,
+    html: (mode) => `${title(mode)}
+      ${railPanel(mode, "left:3em;top:6.5em;bottom:8.5em;width:27em")}
+      ${carCol2("32em", "29em", "6em", "7.5em")}
+      <div class="panel" style="right:3em;top:6.5em;width:24em;padding:1em 1.2em"><div class="lbl">Race</div>${raceRows(mode)}</div>
+      ${fieldPanel(mode, `right:3em;top:${mode === "guest" ? 15.5 : 18.6}em;width:24em`, true)}
+      ${foot3(mode)}`,
+  },
+  railBar: {
+    label: "F2 · Race bar", sub: "settings in the footer",
+    why: (mode) => `<h3>F2 · Race settings in the footer bar</h3>
+      Laps / Bots / Difficulty become one line in the footer, between Back and Start: the last things you check before pressing Start.
+      <ul><li class="pro">Settings sit next to the Start button and are always visible</li><li class="pro">The right column stays a full-height player list</li>
+      <li class="con">One long row: tight on 1280×720 and needs its own phone layout</li><li class="con">Easy to overlook as 'just the footer'</li></ul>`,
+    html: (mode) => `${title(mode)}
+      ${railPanel(mode, "left:3em;top:6.5em;bottom:8.5em;width:27em")}
+      ${carCol2("32em", "29em", "6em", "8.5em")}
+      ${fieldPanel(mode, "right:3em;top:6.5em;width:24em")}
+      <div class="panel" style="left:12.5em;right:24em;bottom:2.2em;height:3.9em;padding:0 1.4em;display:flex;align-items:center;justify-content:space-between;gap:1.5em;font-size:.95em"><span class="lbl" style="margin:0">Race</span>${raceBar(mode)}</div>
+      ${foot3(mode)}`,
+  },
+  railPinned: {
+    label: "F3 · Pinned below", sub: "same column, own panel",
+    why: (mode) => `<h3>F3 · Race panel pinned under the rail</h3>
+      Same column as before, but split in two: the track list scrolls in the upper panel, the Race panel is fixed at the bottom.
+      <ul><li class="pro">Closest to round 2's F; track + settings stay together as "the race"</li><li class="pro">Settings never scroll away</li>
+      <li class="con">Fewer tracks visible at once (about 7 rows instead of 11)</li></ul>`,
+    html: (mode) => `${title(mode)}
+      ${railPanel(mode, `left:3em;top:6.5em;bottom:${mode === "guest" ? 16.3 : 19.3}em;width:27em`)}
+      <div class="panel" style="left:3em;bottom:8.5em;width:27em;padding:1em 1.2em"><div class="lbl">Race</div>${raceRows(mode)}</div>
+      ${carCol2("32em", "29em", "6em", "7.5em")}
+      ${fieldPanel(mode, "right:3em;top:6.5em;width:24em")}
+      ${foot3(mode)}`,
+  },
+};
+/* ================= round 4: lobby chat (UX only) ================= */
+const CHAT = [
+  { sys: "Juno joined the lobby" },
+  { who: "Marek", c: "#38d1ff", t: "pinewood again? 😅" },
+  { sys: "Hilda picked Frostline Pass" },
+  { who: "Juno", c: "#b07cff", t: "ice lane or nothing" },
+  { sys: "Marek switched to Lance" },
+  { who: "Marek", c: "#38d1ff", t: "fine. but I'm bringing the skyhammer" },
+  { who: "You", c: "#ff5a2b", t: "one more then food", me: 1 },
+];
+const QUICK = ["GG", "Ready!", "One more?", "Nice shot", "Wait for me"];
+const msgs = (fade) => CHAT.map((m, i) => { const op = fade ? Math.max(0.25, (i + 1) / CHAT.length) : 1; return m.sys
+  ? `<div style="opacity:${op};font-size:.78em;color:var(--dim);font-style:italic;padding:.15em 0">› ${m.sys}</div>`
+  : `<div style="opacity:${op};font-size:.85em;padding:.15em 0;${fade ? "text-shadow:0 1px 3px #000" : ""}"><b style="color:${m.c}">${m.who}</b> <span style="color:#e6ecf5">${m.t}</span></div>`; }).join("");
+const chatInput = (hint) => `<div style="display:flex;align-items:center;gap:.5em;margin-top:.5em;padding:.45em .7em;border-radius:.3em;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.14)"><span style="color:var(--dim);font-size:.82em;flex:1">${hint}</span><span class="key">↵</span></div>`;
+const quick = `<div style="display:flex;gap:.35em;flex-wrap:wrap;margin-top:.5em">${QUICK.map((q) => `<span style="font-size:.72em;padding:.2em .6em;border-radius:1em;border:1px solid rgba(255,255,255,.18);color:#cfd8e6">${q}</span>`).join("")}</div>`;
+const CHATS = {
+  rail: { label: "Under tracks", why: `<b>Chat under the track list.</b> The left column splits: tracks scroll on top, chat below. Always visible, never covers anything. The track list shows ~6 rows before it scrolls.` },
+  stage: { label: "Over the stage", why: `<b>Game-style floating chat.</b> Messages float over the top of the car stage and fade as they age; press <span class="key">↵</span> / <span class="key">T</span> (pad: View) to open the input with the full history. Zero layout cost, the most 'in-game' feel, but easy to miss.` },
+  drawer: { label: "Drawer", why: `<b>Chat drawer.</b> A Chat button with an unread count next to Leave; it opens a panel over the lower left, and new messages pop as a short toast while it's closed. Click the Chat button to toggle. Tidiest screen, one click away.` },
+};
+const chatHtml = (kind) => {
+  if (kind === "rail") return `<div class="panel" style="left:3em;bottom:8.5em;width:27em;height:18.5em;padding:.9em 1.1em;display:flex;flex-direction:column">
+    <div class="lbl" style="display:flex;justify-content:space-between"><span>Chat</span><span style="text-transform:none;letter-spacing:.03em">5 in lobby</span></div>
+    <div style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end">${msgs(false)}</div>${quick}${chatInput("Say something…")}</div>`;
+  if (kind === "stage") return `<div style="position:absolute;left:32em;right:29em;top:6.5em;padding:0 .4em">${msgs(true)}
+    <div style="margin-top:.4em;font-size:.72em;color:var(--dim)"><span class="key">↵</span> chat · <span class="key">T</span> quick chat</div></div>`;
+  const open = S.chatOpen !== 0;
+  return `${open ? `<div class="panel" style="left:12.5em;bottom:7.3em;width:30em;height:22em;padding:.9em 1.1em;display:flex;flex-direction:column;background:rgba(12,18,30,.92);box-shadow:0 1em 3em rgba(0,0,0,.5)">
+      <div class="lbl" style="display:flex;justify-content:space-between"><span>Lobby chat</span><span style="text-transform:none">Esc to close</span></div>
+      <div style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end">${msgs(false)}</div>${quick}${chatInput("Say something…")}</div>`
+    : `<div class="panel" style="left:12.5em;bottom:7.3em;padding:.5em .9em;font-size:.88em;max-width:26em"><b style="color:#38d1ff">Marek</b> fine. but I'm bringing the skyhammer</div>`}
+    <div class="sec" data-chat-toggle style="left:12.5em;cursor:pointer;${open ? "border-color:var(--accent)" : ""}">💬 Chat ${open ? "" : `<span style="background:var(--accent);color:#fff;border-radius:1em;padding:0 .5em;margin-left:.3em;font-size:.8em">2</span>`}</div>`;
+};
+R3.railField.html = (mode) => {
+  const online = mode !== "offline", ck = online ? S.chat || "rail" : null;
+  return `${title(mode)}
+      ${railPanel(mode, `left:3em;top:6.5em;bottom:${ck === "rail" ? 28 : 8.5}em;width:27em`)}
+      ${carCol2("32em", "29em", ck === "stage" ? "13em" : "6em", "7.5em")}
+      <div class="panel" style="right:3em;top:6.5em;width:24em;padding:1em 1.2em"><div class="lbl">Race</div>${raceRows(mode)}</div>
+      ${fieldPanel(mode, `right:3em;top:${mode === "guest" ? 15.5 : 18.6}em;width:24em`, true)}
+      ${ck ? chatHtml(ck) : ""}
+      ${foot3(mode)}`;
+};
+const baseWhy = R3.railField.why;
+R3.railField.why = (mode) => baseWhy(mode) + (mode !== "offline" ? `<h3 style="margin-top:14px">Chat · ${CHATS[S.chat || "rail"].label}</h3>${CHATS[S.chat || "rail"].why}
+  <ul><li>System lines (joins, track and car changes) go in the same feed, so it doubles as the lobby's activity log</li>
+  <li>Quick-chat chips for pad and touch players, who can't type easily</li><li>Later: per-player mute, rate limit, a word filter; the same chat during the race (fade-out overlay) and on the results screen</li></ul>` : "");
+
+const r3defs = (modeKey) => Object.fromEntries(Object.entries(R3).map(([k, v]) => [k, { label: v.label + (v.rec ? " ★" : ""), sub: v.sub, why: v.why(S[modeKey]) + `<p class="tiny">Toggle <b>12 maps</b> above to see the list scroll.</p>`, html: () => v.html(S[modeKey]), r3: true }]));
+
+function variantBar(el, defs, key, modeKey) {
+  const b = ([k, v]) => `<button class="vb" data-v="${k}" aria-pressed="${S[key] === k}">${v.label}<small>${v.sub}</small></button>`;
+  const lab = (t, m = 0) => `<span style="align-self:center;color:var(--dim);font-size:11px;letter-spacing:.1em;margin-left:${m}px">${t}</span>`;
+  const modes = modeKey ? `<span style="display:flex;gap:4px;margin-left:auto;align-items:center">${modeKey === "lbMode" ? `<span style="color:var(--dim);font-size:11px;letter-spacing:.1em;margin-right:4px">CHAT</span>${Object.entries(CHATS).map(([c, v]) => `<button class="vb" data-chat="${c}" aria-pressed="${(S.chat || "rail") === c}">${v.label}</button>`).join("")}<span style="width:10px"></span>` : ""}<button class="vb" data-many="1" aria-pressed="${!!S.many}">12 maps</button><span style="width:10px"></span>${Object.entries(MODES).filter(([m]) => modeKey === "lbMode" ? m !== "offline" : true).map(([m, l]) => `<button class="vb" data-mode="${modeKey}:${m}" aria-pressed="${S[modeKey] === m}">${l}</button>`).join("")}</span>` : "";
+  const E = Object.entries(defs);
+  const r3 = E.filter(([, v]) => v.r3), r2 = E.filter(([k, v]) => !v.r3 && R2[k]), r1 = E.filter(([k, v]) => !v.r3 && !R2[k]);
+  el.innerHTML = lab("ROUND 3") + r3.map(b).join("") + modes +
+    `<details style="flex-basis:100%" ${defs[S[key]].r3 ? "" : "open"}><summary style="cursor:pointer;color:var(--dim);font-size:12px">Earlier rounds</summary><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${lab("ROUND 2")}${r2.map(b).join("")}${lab("ROUND 1", 14)}${r1.map(b).join("")}</div></details>`;
+}
+function renderStage(stageSel, whySel, defs, key) {
+  const v = defs[S[key]];
+  $(stageSel).dataset.font = S.font;
+  $(stageSel).innerHTML = `<div class="shade"></div><div class="s">${v.html()}</div>`;
+  $(whySel).innerHTML = v.why;
+}
+function render() {
+  document.querySelectorAll(".sel select").forEach(() => {});
+  $("#selName").value = S.name; $("#selFont").value = S.font;
+  namesTab(); typeTab();
+  const SPx = { ...r3defs("spMode"), ...r2defs("spMode"), ...SP }, LBx = { ...r3defs("lbMode"), ...r2defs("lbMode"), ...LB };
+  for (const [k, D] of [["sp", SPx], ["lb", LBx]]) if (!D[S[k]].r3 && S.map >= MAPS.length) S.map = 0;
+  variantBar($("#spBar"), SPx, "sp", "spMode"); variantBar($("#lbBar"), LBx, "lb", "lbMode");
+  renderStage("#spStage", "#spWhy", SPx, "sp"); renderStage("#lbStage", "#lbWhy", LBx, "lb");
+  localStorage.setItem("uiExplore", JSON.stringify(S));
+}
+Object.assign(S, JSON.parse(localStorage.getItem("uiExplore") || "{}"));
+if (S.r4 !== 1) { S.r4 = 1; S.font = "stencil"; S.name = 9; S.chat = "rail"; S.chatOpen = 1; }
+if (S.r3 !== 1) { S.r3 = 1; S.sp = "railField"; S.lb = "railField"; S.many = 0; S.map = 0; }
+if (!S.r2) { S.r2 = 1; S.sp = "railField"; S.lb = "railField"; S.spMode = "offline"; S.lbMode = "host"; S.vote = -1; }
+if (S.r5 !== 1) { S.r5 = 1; S.name = 11; S.font = "stencil"; S.chat = "rail"; S.chatOpen = 1; S.lb = "railField"; S.sp = "railField"; }
+const q = new URLSearchParams(location.search);
+for (const k of ["name", "map"]) if (q.has(k)) S[k] = +q.get(k);
+for (const k of ["font", "sp", "lb"]) if (q.has(k)) S[k] = q.get(k);
+$("#selName").innerHTML = NAMES.map((x, i) => `<option value="${i}">${x.n.join(" ")}</option>`).join("");
+$("#selFont").innerHTML = FONTS.map((f) => `<option value="${f.id}">${f.name}</option>`).join("");
+$("#selName").onchange = (e) => { S.name = +e.target.value; render(); };
+$("#selFont").onchange = (e) => { S.font = e.target.value; render(); };
+const showTab = (id) => { document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", t.dataset.tab === id)); document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === id)); };
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-tab]"); if (t) return showTab(t.dataset.tab);
+  const n = e.target.closest("[data-name]"); if (n) { S.name = +n.dataset.name; return render(); }
+  const f = e.target.closest("[data-fid]"); if (f) { S.font = f.dataset.fid; return render(); }
+  const ch = e.target.closest("[data-chat]"); if (ch) { S.chat = ch.dataset.chat; S.chatOpen = 1; return render(); }
+  const ct = e.target.closest("[data-chat-toggle]"); if (ct) { S.chatOpen = S.chatOpen === 0 ? 1 : 0; return render(); }
+  const mn = e.target.closest("[data-many]"); if (mn) { S.many = S.many ? 0 : 1; if (!S.many && S.map >= MAPS.length) S.map = 0; return render(); }
+  const md = e.target.closest("[data-mode]"); if (md) { const [k, m] = md.dataset.mode.split(":"); S[k] = m; return render(); }
+  const vo = e.target.closest("[data-vote]"); if (vo) { S.vote = S.vote === +vo.dataset.vote ? -1 : +vo.dataset.vote; return render(); }
+  const v = e.target.closest(".vb"); if (v) { S[v.closest("#spBar") ? "sp" : "lb"] = v.dataset.v; return render(); }
+  const m = e.target.closest("[data-map]"); if (m) { S.map = +m.dataset.map; return render(); }
+  const d = e.target.closest("[data-dir]"); if (d) { const n = LIST().length; S.map = (S.map + +d.dataset.dir + n) % n; return render(); }
+});
+document.addEventListener("keydown", (e) => { const k = e.key, f = k === "ArrowRight" || k === "ArrowDown" ? 1 : k === "ArrowLeft" || k === "ArrowUp" ? -1 : 0; if (f) { e.preventDefault(); const n = LIST().length; S.map = (S.map + f + n) % n; render(); } });
+if (q.has("tab")) showTab(q.get("tab"));
+render();
+</script>
+</body>
+</html>

@@ -24,6 +24,7 @@ import { IdleWarningOverlay } from "../ui/hud/IdleWarningOverlay";
 import { idleWarningText } from "../race/idleWarning";
 import { NetClient } from "../net/NetClient";
 import type { NetStats } from "../net/NetClient";
+import type { ChatLine } from "../net/protocol";
 import { LagTransport, WebSocketTransport } from "../net/Transport";
 import type { BrowserOnlineTarget } from "../sandbox/BrowserOnlineTarget";
 import type { LagOptions, Transport } from "../net/Transport";
@@ -49,7 +50,7 @@ import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
-import { memoryStore, submitResult } from "./Records";
+import { getRecord, memoryStore, submitResult } from "./Records";
 import type { KeyValueStore } from "./Records";
 import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
 import { sharedInputDevice } from "../input/InputDevice";
@@ -144,7 +145,7 @@ export interface MenuBackdrop {
    * Where on screen the turntable car must fit (the online lobby's stage between its panels), as fractions of the
    * canvas width: the stage's centre and width. null: the garage framing (centred, panels at the sides).
    */
-  frameCar?(frame: { centerX: number; width: number } | null): void;
+  frameCar?(frame: { centerX: number; width: number; centerY?: number } | null): void;
   /** Garage drag-to-rotate: turns the car by `deltaRad` and pauses the auto-spin for a moment. */
   dragYaw?(deltaRad: number): void;
   /** Back to the flyover. */
@@ -259,6 +260,7 @@ export class App {
   private raceToken = 0; // invalidates a race load that was superseded
   private prevGamepadStart = false;
   private _selectedMapId: string;
+  private _sessionCar: { carClass: CarClassId; color: [number, number, number] } | null = null;
   private backdrop: MenuBackdrop | null = null;
   private _net: NetClient | null = null;
   private _sandbox: SandboxController | null = null;
@@ -392,6 +394,31 @@ export class App {
   get selectedMapId(): string {
     return this._selectedMapId;
   }
+  /** v30: the car the setup screens and an online `hello` start with: the session pick (changed in a setup screen or the
+   *  lobby, kept until the page closes), else the saved default car (Garage). */
+  get sessionCar(): { carClass: CarClassId; color: [number, number, number] } {
+    const s = this._sessionCar;
+    return s
+      ? { carClass: s.carClass, color: [...s.color] }
+      : { carClass: this._settings.carClass, color: [...this._settings.carColor] };
+  }
+
+  /** A car pick that holds for this session only (not saved). */
+  setSessionCar(carClass: CarClassId, color: readonly [number, number, number]): void {
+    this._sessionCar = { carClass, color: [color[0], color[1], color[2]] };
+  }
+
+  /** Saves a car as the default (Garage, or "Set as default" in a setup screen); the session pick follows it. */
+  saveDefaultCar(carClass: CarClassId, color: readonly [number, number, number]): void {
+    this._sessionCar = null;
+    this.updateSettings({ carClass, carColor: [color[0], color[1], color[2]] });
+  }
+
+  /** Personal best total time on a map for a lap count (seconds), null when there is none. */
+  bestTotal(mapId: string, laps: number): number | null {
+    return getRecord(recordStore(), mapId, laps)?.bestTotal ?? null;
+  }
+
   /** Debug. */
   get menuBackdrop(): MenuBackdrop | null {
     return this.backdrop;
@@ -705,9 +732,34 @@ export class App {
     } else if (wasMenu) {
       this.prefetcher.pause();
     }
+    this.armResultsToLobby(next);
     this.audio?.onAppState(next);
     devLog("[App] state:", next.kind, "screen" in next ? next.screen : "");
     for (const cb of [...this.listeners]) cb(next);
+  }
+
+  /** Online results: the scoreboard shows for TUNING.race.resultsToLobbySeconds, then back to the lobby (the server
+   *  sends results only once every racer finished or retired, and is back in its lobby phase ~1.5 s later). */
+  private resultsTimer: ReturnType<typeof setTimeout> | null = null;
+  private _resultsToLobbyAt = 0;
+  /** performance.now() when the results screen returns to the lobby by itself; 0 when it will not. */
+  get resultsToLobbyAt(): number {
+    return this._resultsToLobbyAt;
+  }
+  private armResultsToLobby(next: AppState): void {
+    const online = next.kind === "results" && next.setup.mode === "multiplayer";
+    if (online && this.resultsTimer) return; // already counting for this results screen
+    if (this.resultsTimer) clearTimeout(this.resultsTimer);
+    this.resultsTimer = null;
+    this._resultsToLobbyAt = 0;
+    if (!online) return;
+    const ms = TUNING.race.resultsToLobbySeconds * 1000;
+    this._resultsToLobbyAt = performance.now() + ms;
+    this.resultsTimer = setTimeout(() => {
+      this.resultsTimer = null;
+      this._resultsToLobbyAt = 0;
+      this.backToLobby();
+    }, ms);
   }
 
   private togglePause(): void {
@@ -1164,8 +1216,16 @@ export class App {
         }
         this.dispatch({ type: "finish", result });
       }),
+      net.on("chat", () => {
+        if (this._net === net) for (const cb of [...this.chatListeners]) cb();
+      }),
       net.on("error", (e) => {
         if (this._net !== net || e.fatal) return; // fatal errors end in `close`/a rejected connect
+        // chat / vote refusals are the chat panel's business (grey line via chatRateLimitedAt), not a lobby error banner
+        if (e.code === "chatRate" || e.code === "badVote" || (e.code === "badMessage" && !net.chatSupported)) {
+          for (const cb of [...this.chatListeners]) cb();
+          return;
+        }
         this.dispatch({ type: "lobbyError", message: e.message });
       }),
       net.on("close", (e) => {
@@ -1175,7 +1235,7 @@ export class App {
     ];
     this.wireWindow();
     try {
-      await net.connect(url, name, { carClass: this._settings.carClass, color: this._settings.carColor });
+      await net.connect(url, name, this.sessionCar);
     } catch (e) {
       if (this._net === net) this.dropNet();
       throw e instanceof Error ? e : new Error(String(e));
@@ -1192,6 +1252,43 @@ export class App {
     this._net?.setBots(count, difficulty);
   }
 
+  // v30 lobby chat + track vote. Chat is NOT part of AppState (a line must not rebuild the whole menu and lose the input's
+  // focus / draft): the menu subscribes with `onChatChange` and redraws just the chat panel. Votes travel in the lobby
+  // state (`LobbyPlayer.vote`), so they re-render with the normal lobby update.
+  private readonly chatListeners = new Set<() => void>();
+
+  /** Calls `cb` when the chat lines change (a line, the history on joining) or a chat refusal arrives (`chatRate`,
+   *  chat unsupported). Returns the unsubscribe. */
+  onChatChange(cb: () => void): () => void {
+    this.chatListeners.add(cb);
+    return () => this.chatListeners.delete(cb);
+  }
+
+  /** Online: say something in the lobby chat (the server cleans it, rate limits it and echoes it back as a line). */
+  sendChat(text: string): void {
+    this._net?.sendChat(text);
+  }
+
+  /** Online: vote for a map for the next race (null removes the vote); the lobby update shows it. Never changes the map. */
+  voteMap(mapId: string | null): void {
+    this._net?.vote(mapId);
+  }
+
+  /** Chat lines of this online session (oldest first, at most 100; kept across a race, gone once online is left). */
+  get chatLines(): readonly ChatLine[] {
+    return this._net?.chatLines ?? [];
+  }
+
+  /** False when the server is too old to know chat (the UI hides the input). */
+  get chatSupported(): boolean {
+    return this._net?.chatSupported ?? true;
+  }
+
+  /** Date.now() of the last "chatting too fast" refusal, 0 = none. */
+  chatRateLimitedAt(): number {
+    return this._net?.chatRateLimitedAt ?? 0;
+  }
+
   /** Host: hand the host role to another human player (the server's lobby update moves the HOST badge). */
   giveOnlineHost(playerId: number): void {
     this._net?.giveHost(playerId);
@@ -1199,7 +1296,7 @@ export class App {
 
   /** Online lobby: picks this player's car (stored like the single player choice, sent to the server). */
   setOnlineCar(carClass: CarClassId, color: [number, number, number]): void {
-    this.updateSettings({ carClass, carColor: color });
+    this.setSessionCar(carClass, color); // for this session only: the saved default car (Garage) is untouched
     this._net?.setCar(carClass, color);
   }
 

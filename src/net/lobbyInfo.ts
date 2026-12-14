@@ -6,8 +6,10 @@ import { isBotDifficulty } from "../ai/types";
 import type { RaceResult, RecordInfo, Standing, StandingStats } from "../app/AppState";
 import type { RacerDamageStats } from "../race/DamageLedger";
 import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
-import { MAX_PLAYERS } from "./protocol";
-import type { LobbyInfo, LobbyPlayer, NetRacer } from "./protocol";
+import { getMap } from "../maps";
+import { cleanChatText } from "../server/chat";
+import { CHAT_HISTORY_LINES, MAX_PLAYERS } from "./protocol";
+import type { ChatLine, LobbyInfo, LobbyPlayer, NetRacer } from "./protocol";
 
 /** Display names are at most this many characters (the server's own limit, server/validate.ts). */
 export const LOBBY_NAME_MAX = 16;
@@ -50,7 +52,36 @@ function lobbyPlayer(x: unknown): LobbyPlayer | null {
   if (isBotDifficulty(x.bot)) p.bot = x.bot;
   if (isNum(x.rttMs) && x.rttMs >= 0) p.rttMs = x.rttMs;
   if (x.spectating === true) p.spectating = true;
+  // v30: a vote counts only for a map this client knows (the menu looks it up)
+  if (typeof x.vote === "string" && getMap(x.vote)) p.vote = x.vote;
   return p;
+}
+
+/** One chat line from the wire (`chat.line`, `chatHistory.lines[i]`), or null when it is not a usable line. The text is
+ *  cleaned again (never trust the server), the name is cut to LOBBY_NAME_MAX characters. */
+export function sanitizeChatLine(x: unknown): ChatLine | null {
+  if (!isObj(x) || !isNum(x.id) || !Number.isInteger(x.id) || !isNum(x.from)) return null;
+  const t = cleanChatText(x.t);
+  if (t === null) return null;
+  const name = cleanChatText(x.name);
+  return {
+    id: x.id,
+    from: x.from,
+    name: name === null ? "Player" : text(name, LOBBY_NAME_MAX, "Player"),
+    t,
+    at: isNum(x.at) ? x.at : 0,
+  };
+}
+
+/** A `chatHistory` message's lines: usable ones only, oldest first, at most CHAT_HISTORY_LINES (the newest). */
+export function sanitizeChatHistory(msg: unknown): ChatLine[] {
+  if (!isObj(msg) || !Array.isArray(msg.lines)) return [];
+  const out: ChatLine[] = [];
+  for (const l of msg.lines) {
+    const line = sanitizeChatLine(l);
+    if (line) out.push(line);
+  }
+  return out.length > CHAT_HISTORY_LINES ? out.slice(out.length - CHAT_HISTORY_LINES) : out;
 }
 
 /**

@@ -15,6 +15,7 @@ import { GROUND_QUERY } from "../../types";
 import type { Car } from "../../vehicle/Car";
 import { measureText } from "./ButtonPrompt";
 import { HUD_FONT } from "./hudFont";
+import { COLORS } from "../theme";
 import { projectAnchor, segmentHitsBox, selectTags, stepFade, tagAlpha, tagScale } from "./nametagMath";
 import type { BoxOccluder, Projected } from "./nametagMath";
 
@@ -112,7 +113,7 @@ export class Nametags {
       text.fontFamily = HUD_FONT;
       text.fontWeight = "700";
       text.fontSize = N.fontSize;
-      text.color = "#ffffff";
+      text.color = COLORS.ink;
       text.shadowColor = "rgba(0,0,0,0.85)";
       text.shadowBlur = 5;
       text.shadowOffsetX = 0;

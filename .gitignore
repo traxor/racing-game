@@ -6,3 +6,4 @@ dist
 dist-server
 .cache
 .env*
+ui-shots/

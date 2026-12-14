@@ -12,7 +12,16 @@ import { isNeutral } from "../../race/activity";
 import { TUNING } from "../../config/tuning";
 import { bracketSnapshots, blendCar } from "../Interpolator";
 import { CAR_FLAG_FIRING, INPUT_REDUNDANCY, PROTOCOL_VERSION, SNAPSHOT_EVERY, TICK_RATE, encode } from "../protocol";
-import type { ClientMessage, ErrorCode, NetCar, NetEvent, NetRacer, NetSnapshot, ServerMessage } from "../protocol";
+import type {
+  ChatLine,
+  ClientMessage,
+  ErrorCode,
+  NetCar,
+  NetEvent,
+  NetRacer,
+  NetSnapshot,
+  ServerMessage,
+} from "../protocol";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { InterpDelay } from "../InterpDelay";
 import { BotAutopilot } from "./BotAutopilot";
@@ -53,6 +62,9 @@ export class BotClient {
   lobby: (ServerMessage & { type: "lobby" }) | null = null;
   welcomed = false;
   errors: ErrorCode[] = [];
+  /** v30: chat lines received live (`chat`) and the history that came after the welcome (`chatHistory`). */
+  chatLines: ChatLine[] = [];
+  chatHistory: ChatLine[] | null = null;
   closeCode: number | null = null;
   raceStart: (ServerMessage & { type: "raceStart" }) | null = null;
   myIndex = -1;
@@ -83,7 +95,15 @@ export class BotClient {
   /** The `dmg` events received, one list per snapshot that carried any (netsim checks the filter and the coalescing). */
   readonly dmgSnaps: Extract<NetEvent, { type: "dmg" }>[][] = [];
   /** Every Skyhammer projectile of every snapshot (v26, protocol v11): its lock `t`, owner `o`, aim point `a` and pose. */
-  readonly skyLog: { tick: number; id: number; t: number | undefined; o: number | undefined; a: [number, number, number] | undefined; p: [number, number, number]; q: [number, number, number, number] }[] = [];
+  readonly skyLog: {
+    tick: number;
+    id: number;
+    t: number | undefined;
+    o: number | undefined;
+    a: [number, number, number] | undefined;
+    p: [number, number, number];
+    q: [number, number, number, number];
+  }[] = [];
   /** Every snapshot's live damage `stats` (only the ones that carried it), with the snapshot tick. */
   readonly statsLog: { tick: number; stats: [number, number][] }[] = [];
   /** Every snapshot's server-measured latency list `lat` (only the ones that carried it), with the arrival time (ms). */
@@ -355,6 +375,12 @@ export class BotClient {
       case "lobby":
         this.lobby = m;
         break;
+      case "chat":
+        this.chatLines.push(m.line);
+        break;
+      case "chatHistory":
+        this.chatHistory = m.lines;
+        break;
       case "error":
         this.errors.push(m.code);
         break;
@@ -401,7 +427,8 @@ export class BotClient {
         if (m.stats) this.statsLog.push({ tick: m.tick, stats: m.stats });
         if (m.lat) this.latLog.push({ tick: m.tick, at: performance.now(), lat: m.lat });
         for (const pr of m.projectiles)
-          if (pr.k === "skyhammer") this.skyLog.push({ tick: m.tick, id: pr.id, t: pr.t, o: pr.o, a: pr.a, p: pr.p, q: pr.q });
+          if (pr.k === "skyhammer")
+            this.skyLog.push({ tick: m.tick, id: pr.id, t: pr.t, o: pr.o, a: pr.a, p: pr.p, q: pr.q });
         const dmg = m.events.filter((e): e is Extract<NetEvent, { type: "dmg" }> => e.type === "dmg");
         if (dmg.length > 0) this.dmgSnaps.push(dmg);
         for (const e of m.events) {
