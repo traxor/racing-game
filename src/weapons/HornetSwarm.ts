@@ -58,9 +58,14 @@ export class HornetSwarm implements Weapon {
    */
   private targetFor(i: number): Car | null {
     const t = liveHornetTarget(this.targets, i);
-    if (t || !this.targets.some((x) => x !== null)) return t;
+    if (t || !this.leftWithLock) return t;
     const cone = this.aim === "front" ? "front" : "rear";
     return hornetLockTargets(this.owner, this.ctx.cars, cone, this.ctx.concealment).find((c) => !c.wrecked) ?? null;
+  }
+
+  /** True when the swarm left with at least one locked car (its later rockets may still lose every lock mid-ripple). */
+  get leftWithLock(): boolean {
+    return this.targets.some((x) => x !== null);
   }
 
   /** Rockets still to come (tests). */
