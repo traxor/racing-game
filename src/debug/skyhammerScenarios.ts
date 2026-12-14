@@ -338,6 +338,7 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
       d.advance(5 * DT);
       r.equal("no target: nothing launched", liveSky(rg.session), null);
       r.equal("no target: the charge is kept", d.snapshot().racers[0]!.loadout.roof?.id, "skyhammer");
+      r.equal("no target: a refused press starts no supply cooldown", rg.session.skyhammerLockS, 0);
     });
     // a shooter inside the Frostline tunnel
     await withRig(ctx, "frostline-pass", [racer("shooter"), racer("leader")], (rg) => {
@@ -359,6 +360,12 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
       d.pressUseItem(0, "primary");
       d.advance(5 * DT);
       r.ok("in the open the press launches", liveSky(rg.session) !== null);
+      const cd = TUNING.weapons.skyhammer.rollCooldownS;
+      r.range("the launch starts the supply cooldown (s left)", rg.session.skyhammerLockS, cd - 6 * DT, cd);
+      d.advance(cd - 1);
+      r.range("1 s before its end the cooldown still runs (s left)", rg.session.skyhammerLockS, 0.8, 1.01);
+      d.advance(1.1);
+      r.equal("after the cooldown boxes give it again", rg.session.skyhammerLockS, 0);
     });
   });
 

@@ -836,6 +836,7 @@ export const TUNING = {
       teleportM: 15, // m: a target that moves further than this in one tick was reset / respawned: the lock is lost
       maxLifeExtraS: 3, // s past the planned flight time the missile explodes where it is (a safety net)
       launchUp: 1.0, // m above the car origin the missile starts (roof mount)
+      rollCooldownS: 20, // s after any launch during which no item box gives a Skyhammer to anyone (mounted ones stay usable)
       losRayUp: 0.5, // m the blast point is raised for the line-of-sight test (BlastSpec.los)
       // presentation (WP2; never read by the sim): the ground reticle shows while the missile is under reticleAboveM above its aim
       // point (the dive's 60 m + ~0.5 s of the cruise) and within reticleHorizM of it; the launch whoosh reaches the whole field

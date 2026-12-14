@@ -2473,6 +2473,13 @@ export class RaceSession implements GameContext {
     return this.raceManager.position(car);
   }
 
+  /** Seconds left of the Skyhammer supply cooldown (GameContext.skyhammerLockS): after a launch no box gives one. */
+  skyhammerLockS = 0;
+
+  skyhammerLaunched(): void {
+    this.skyhammerLockS = TUNING.weapons.skyhammer.rollCooldownS;
+  }
+
   racerActive(car: Car): boolean {
     if (car.role !== "racer") return false;
     if (this.raceManager.finished(car)) return false;
@@ -2607,6 +2614,7 @@ export class RaceSession implements GameContext {
     for (const car of this.cars) car.postPhysics(dt);
     this.stepHazards(dt);
     this.concealment.step(dt);
+    if (this.skyhammerLockS > 0) this.skyhammerLockS = Math.max(0, this.skyhammerLockS - dt);
     this.stepIce();
     this.drainShields();
     this.drainDamage();
@@ -2638,7 +2646,11 @@ export class RaceSession implements GameContext {
       routeItemInput(this, car, edges, raw, dt);
       if (roofCharges >= 0 && car.loadout.roof === roof && roof!.charges === roofCharges && roof!.cooldown <= 0) {
         const sol = skyhammerSolution(this, car);
-        if (!sol.ok && (!this.predictingNow || (this.predStepTick >= 0 && this.presented.first(this.predStepTick, REFUSE_PRESENT_CODE)))) {
+        if (
+          !sol.ok &&
+          (!this.predictingNow ||
+            (this.predStepTick >= 0 && this.presented.first(this.predStepTick, REFUSE_PRESENT_CODE)))
+        ) {
           this.refusalNotes++;
           this.hud?.itemRefused(sol.reason === "noTarget" ? "NO TARGET" : "NO SKY");
           this.audio?.itemRefused();
@@ -6227,6 +6239,7 @@ export class RaceSession implements GameContext {
     this.barriers = [];
     this.hazards.clear();
     this.concealment.clear();
+    this.skyhammerLockS = 0;
     this.tethers.clear();
     this.iceHoles?.clear();
     this.iceOpening = [];

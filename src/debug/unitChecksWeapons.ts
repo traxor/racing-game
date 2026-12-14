@@ -641,6 +641,24 @@ function rollChecks(r: UnitRecorder): void {
   };
   const exact = (pos: number, id: (typeof ITEM_IDS)[number]): number =>
     rollWeight(id, pos, N + 1) / ITEM_IDS.reduce((a, o) => a + rollWeight(o, pos, N + 1), 0);
+  // v26: the Skyhammer supply cooldown (GameContext.skyhammerLockS): no box gives one while it runs, the other shares fill in
+  const sweepSky = (lockS: number): number => {
+    const cars = roster(N);
+    const me = fakeCar(emptyLoadout());
+    let n = 0;
+    for (let i = 0; i < 1000; i++) {
+      const c = { ...ctxAt([...cars, me], N + 1, () => (i + 0.5) / 1000), skyhammerLockS: lockS } as GameContext;
+      if (rollItem(c, me) === "skyhammer") n++;
+    }
+    return n;
+  };
+  r.ok(
+    "roll: the last car rolls a Skyhammer about as often as an average item",
+    sweepSky(0) >= 45 && sweepSky(0) <= 75,
+    String(sweepSky(0)),
+    "45 .. 75 of 1000",
+  );
+  r.eq("roll: nobody rolls a Skyhammer during the supply cooldown", sweepSky(0.1), 0);
   r.ok(
     "roll: the leader's Tail-gunner share matches its weight",
     Math.abs(share(1, "tailgunner") - exact(1, "tailgunner")) < 0.01,

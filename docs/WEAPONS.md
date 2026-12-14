@@ -578,7 +578,10 @@ leader. Roof mount, **Primary fire**, 1 charge (`TUNING.weapons.items.skyhammer`
   rolls it like any average item (~6% of rolls into an empty mount). The leader never rolls it and nobody does below 2 racers
   (`weapons/rollWeights.ts` `LEADER_NEVER_ROLLS`, applied inside `rollWeight`, so `rollShares` sees it too). Measured over 3 grid seeds of
   an 8-bot 3-lap race (`scripts/probes/aiSky.ts`): Pinewood 10.0 launches per race (6-15), Frostline 3.7 (2-6); about 80% are aimed at
-  the leader and about 80% hit. (Until 0.29.0's review the weight was `[0, 0.2]`: 0.5 to 0.7 launches per race.) The last car's
+  the leader and about 80% hit. **Supply cooldown:** after any launch no item box gives a
+  Skyhammer to anyone for `TUNING.weapons.skyhammer.rollCooldownS` (20 s; `RaceSession.skyhammerLockS`, `GameContext.skyhammerLaunched`,
+  read by `rollItem`; server-side online, a refused press does not start it, a Skyhammer already mounted stays usable). With it:
+  Pinewood 5.0 launches per race, Frostline 4.0 (the numbers before are without the cooldown). (Until 0.29.0's review the weight was `[0, 0.2]`: 0.5 to 0.7 launches per race.) The last car's
   offensive share is 63.8% with it, so that band in the `unit:` roll checks is 57-65%.
 - **Look and sound (`effects/SkyReticle.ts`, `weapons/MissileVisual.ts`):** a procedural top-attack missile with a heavy smoke trail, a
   vertical launch tube on the roof mount, an HUD icon, the red `▲ INCOMING` warning for the target from launch to impact (a green `SAFE`

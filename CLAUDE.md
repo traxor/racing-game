@@ -98,7 +98,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `grappleMath.ts`, `chainshot.ts` + `ChainWeights.ts`, `smokeItem.ts`; bots swing at `ai/GrappleCorners.ts`. Grapple ram / clothesline and chain
   wrap HP are credited to the shooter. `npm run sim` (`unit:` tether / grapple / chainshot / concealment, `tether:`, `grapple:`, `chainshot:`, `smoke:`).
   **Skyhammer (v26, `docs/PLAN-v26-skyhammer.md`):** the 17th item, roof / Primary, 1 charge, never rolled in 1st place, else as common as an average item at every position (`TUNING.weapons.roll.skyhammer`
-  `[0.8, 0.8]`, `rollWeights.ts` `LEADER_NEVER_ROLLS`; ~6% of a non-leader's rolls, measured 4-10 launches per 8-bot race; the last car's offensive band is 57-65%). It climbs 70 m,
+  `[0.8, 0.8]`, `rollWeights.ts` `LEADER_NEVER_ROLLS`; ~6% of a non-leader's rolls; after any launch no box gives one to anyone for 20 s: `skyhammer.rollCooldownS`, `GameContext.skyhammerLockS`,
+  mounted ones stay usable; measured 4-5 launches per 8-bot race; the last car's offensive band is 57-65%). It climbs 70 m,
   crosses the field and dives on the best-placed other racer, locked at launch (`weapons/Skyhammer.ts` press rules and target pick, `SkyMissile.ts`,
   pure `skyFlight.ts`; `TUNING.weapons.skyhammer`; 3.5-6 s; steering does not dodge it). Damage and impulse are the Seeker's (45 HP), the blast sits under the
   car with `upFraction` 0.75 and a mine-like roll, so the car is thrown up (Striker 3.8 m; every class keeps >= 5 HP at 0-160 km/h). **Cover:**

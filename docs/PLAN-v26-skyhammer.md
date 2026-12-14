@@ -225,6 +225,8 @@ else Smoke, or heads for cover. Details in `docs/AI.md`; `ai:` sky scenarios.
   travel direction.
 - **Roll weight 0.8 at every position but 1st (changed on request after the first PR review):** it rolls like an average item; the
   leader still never rolls it. 4-10 launches per 8-bot race instead of 0.5-0.7 (`docs/WEAPONS.md`). The entry below is the earlier value.
+- **Supply cooldown (on request):** 20 s after any launch during which no box gives a Skyhammer to anyone (`rollCooldownS`); 4-5 launches
+  per 8-bot race.
 - **Roll weight 0.2, not 0.5** (`skyhammer: [0, 0.2]`). 8-bot pack races on Pinewood and Frostline (6 seeds) launched 0.5 to 0.7
   per race, which is under the plan's target of one, so no cooldown was added.
 - **Last-place weights of Seeker, Hornet and Gatling lowered** (1.425 / 1.275 / 1.2 to 1.3 / 1.2 / 1.1) so the offensive / defensive bands hold (leader 53.5% defensive,

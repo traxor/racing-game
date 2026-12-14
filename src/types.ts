@@ -162,6 +162,11 @@ export interface GameContext {
   /** Predicting client only: a predicted press of `item` on `car` used a charge (the press whose result is the server's). The session
    *  plays its feedback once per predicted tick (v20 WP4); a no-op for every car but the own one. */
   notePredictedPress?(car: Car, item: ItemId, aim: "front" | "back"): void;
+  /** Seconds left of the Skyhammer supply cooldown: after any launch no box rolls one for TUNING.weapons.skyhammer.rollCooldownS
+   *  (the whole field shares it; items already mounted are not affected). Absent = 0. */
+  readonly skyhammerLockS?: number;
+  /** A Skyhammer was launched (sim event, weapons/Skyhammer.ts): starts the supply cooldown. Optional: unit-check contexts omit it. */
+  skyhammerLaunched?(): void;
   /** Tutorial only: the item a box gives `car` instead of rolling (null / absent = a normal roll; item rows still give one item per pass). */
   itemRollOverride?: ((car: Car) => ItemId | null) | null;
   /** The tether pool (v23, race/Tethers.ts): `attachCars` / `attachAnchor` / `release` / `releaseCar` / `forCar`, and

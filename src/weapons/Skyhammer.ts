@@ -51,5 +51,6 @@ export function pressSkyhammer(ctx: GameContext, owner: Car): boolean {
   const sol = skyhammerSolution(ctx, owner);
   if (!sol.ok) return false;
   ctx.spawnWeapon(new SkyMissile(ctx, owner, sol.target));
+  if (!ctx.predicting) ctx.skyhammerLaunched?.(); // the server's launch counts, not a client's predicted press
   return true;
 }

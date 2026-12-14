@@ -213,6 +213,7 @@ export function rollItem(ctx: GameContext, car: Car): ItemId | null {
   const weights = defs.map((d) => {
     const f = pickupFactor(car.loadout, d.id);
     if (f <= 0) return 0;
+    if (d.id === "skyhammer" && (ctx.skyhammerLockS ?? 0) > 0) return 0; // supply cooldown after a launch (anyone's)
     const recent = car.recentRolls.indexOf(d.id);
     const rep = recent >= 0 && recent < penalty.length ? penalty[recent]! : 1;
     return Math.max(0, d.weight(pos, total, car.loadout)) * f * rep;
