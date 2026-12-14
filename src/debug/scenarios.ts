@@ -791,6 +791,55 @@ const scenarios: Record<string, Scenario> = {
     },
   },
 
+  // A finished car keeps its finishing place (a later finisher driving past it in the cool-down does not take it), and
+  // cool-down laps do not count: laps stop at the lap count, and the lap times sum to the finish time. C stays parked
+  // on the grid so the race stays open.
+  finishOrderHolds: {
+    racers: [...EXT2, { name: "C", control: "external" }],
+    run(d, r) {
+      d.reset({ laps: 1 });
+      d.setRacerAutopilot(0, true, 130);
+      d.setRacerAutopilot(1, true, 100);
+      let s = d.snapshot();
+      let t = 0;
+      while (t < 120 && !s.racers[0]!.finished) {
+        s = d.advance(0.1);
+        t += 0.1;
+      }
+      r.equal("A finished", s.racers[0]!.finished, true);
+      r.equal("A P1", s.racers[0]!.position, 1);
+      // A stalls just past the line (as if spun by a hazard) until B finishes and drives past it
+      const [ax, , az] = s.racers[0]!.pos;
+      const ah = s.racers[0]!.heading;
+      let held = 0;
+      while (t < 200 && held < 4) {
+        d.teleportCar(0, ax, az, ah, 0, true);
+        s = d.advance(0.1);
+        t += 0.1;
+        if (s.racers[1]!.finished) held += 0.1;
+      }
+      r.equal("B finished", s.racers[1]!.finished, true);
+      // 4 s after its finish B is well down the road past A, which is held still just past the line
+      const [bx, , bz] = s.racers[1]!.pos;
+      r.range("B drove past A (m)", Math.hypot(bx - ax, bz - az), 25, 1000);
+      r.equal("A still P1", s.racers[0]!.position, 1);
+      r.equal("B P2", s.racers[1]!.position, 2);
+      r.equal("C P3", s.racers[2]!.position, 3);
+      // cool-down: B drives on for more than a lap
+      d.setRacerAutopilot(0, true, 130);
+      s = d.advance(60);
+      r.equal("A laps stop at the lap count", s.racers[0]!.lap, 1);
+      r.equal("B laps stop at the lap count", s.racers[1]!.lap, 1);
+      r.equal("A still P1 after the cool-down", s.racers[0]!.position, 1);
+      for (const i of [0, 1]) {
+        const laps = d.racerTimes(i);
+        r.equal(`racer ${i} one lap time`, laps.lapTimes.length, 1);
+        r.range(`racer ${i} lap times sum to the finish time`, laps.lapTimes[0]! - laps.finishTime!, -1e-9, 1e-9);
+      }
+      d.reset();
+    },
+  },
+
   // Car state round trip: restore every car to a saved state and replay. Measures how closely Havok replays
   // (multiplayer reconciliation re-simulates from server states).
   stateRoundTrip(d, r) {
@@ -1346,7 +1395,12 @@ function lakeWreck(mapId: string): ScenarioFn {
     // v28: back on the road where the car left it (the road anchor, TUNING.respawn.backM behind), not at the last gate
     const fromExit = Math.hypot(s.player.pos[0] - w.x, s.player.pos[2] - w.z);
     r.range("respawned near where it left the road (m)", fromExit, 0, T.respawn.backM + 12);
-    r.range("respawned on the road (m from the edge, < 0 = on it)", t.distanceToRoad(s.player.pos[0], s.player.pos[2]), -50, 0);
+    r.range(
+      "respawned on the road (m from the edge, < 0 = on it)",
+      t.distanceToRoad(s.player.pos[0], s.player.pos[2]),
+      -50,
+      0,
+    );
   };
 }
 

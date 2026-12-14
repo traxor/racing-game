@@ -3363,8 +3363,10 @@ export class RaceSession implements GameContext {
     const n = laps.length;
     const finishTime = clock.phase === "finished" ? rm.finishTime(view) : null;
     let lapTime = 0;
-    if (clock.phase === "racing") lapTime = clock.raceTime - rm.lapStart(view);
-    else if (clock.phase === "finished") lapTime = laps[n - 1] ?? 0;
+    // a car that finished while others still race shows its last lap, not a running cool-down lap
+    const viewDone = rm.finished(view);
+    if (clock.phase === "racing" && !viewDone) lapTime = clock.raceTime - rm.lapStart(view);
+    else if (clock.phase === "finished" || viewDone) lapTime = laps[n - 1] ?? 0;
     // best of all laps, and of all but the last (no slice / spread)
     let best = Infinity;
     let bestPrev = Infinity;
@@ -6585,6 +6587,7 @@ export class RaceSession implements GameContext {
       raceTime: () => s.clock.raceTime,
       totalLaps: () => s.totalLaps,
       result: () => s.result,
+      racerTimes: (i) => s.racerTimes(i),
       reset: (opts) => s.resetAll(opts),
       setViewCar: (racer) => s.setViewCar(racer),
       viewCars: () => ({

@@ -8,6 +8,10 @@
 //  - Backward crossings do nothing. A teleport never counts as a crossing (resync).
 //  - Progress = laps + the gate interval the car is in + its position inside that interval, clamped:
 //    monotonic for a forward-driving car and immune to nearest() jumps when cutting or off-road.
+//  - Positions: finished cars first, in finish order (finish time, then progress for the same tick), then the cars
+//    still racing by progress. A car that finished keeps its place even if a later finisher drives past it.
+//  - After the finish (cool-down laps) the race record is closed: no lap times, splits, best lap or gate events, and
+//    lap() stops at totalLaps. The raw lap counter keeps counting so progress stays monotonic (the bots' traffic view).
 import { TUNING } from "../config/tuning";
 import { gateCrossing } from "../track/Checkpoints";
 import type { Checkpoint, TrackLayout } from "../track/TrackLayout";
@@ -337,8 +341,16 @@ export class RaceManager {
 
   private passGate(s: RaceCarStateInternal, idx: number): void {
     const N = this.gates.length;
-    const lapTime = this.elapsed - s.lapStart;
     s.missed = false;
+    if (s.finishTime !== null) {
+      // cool-down: only the progress bookkeeping moves on
+      if (idx === 0 && s.armed) s.lap++;
+      s.armed = false;
+      s.next = (idx + 1) % N;
+      if (s.next === 0) s.armed = true;
+      return;
+    }
+    const lapTime = this.elapsed - s.lapStart;
     if (idx === 0) {
       const delta = s.bestLapTime < Infinity && s.armed ? lapTime - s.bestLapTime : null;
       if (s.armed) {
@@ -427,8 +439,11 @@ export class RaceManager {
     return this.states.get(car)?.finishPosition ?? 0;
   }
 
+  /** Laps completed; stops at totalLaps once the car finished (cool-down laps do not count). */
   lap(car: Car): number {
-    return this.states.get(car)?.lap ?? 0;
+    const s = this.states.get(car);
+    if (!s) return 0;
+    return s.finishTime !== null ? Math.min(s.lap, this.totalLaps) : s.lap;
   }
 
   /** Index of the gate the car must cross next. */
@@ -463,7 +478,7 @@ export class RaceManager {
     return this.states.get(car)?.p ?? 0;
   }
 
-  /** 1-based; ties keep the order of the cars array. */
+  /** 1-based: finished cars in finish order, then by progress; ties keep the order of the cars array. */
   position(car: Car): number {
     const ci = this.carIndex.get(car);
     if (ci === undefined) return this.computePosition(car);
@@ -476,6 +491,7 @@ export class RaceManager {
 
   private computePosition(car: Car): number {
     const mine = this.progress(car);
+    const myFinish = this.finishTime(car);
     const cars = this.cars;
     const me = cars.indexOf(car);
     let pos = 1;
@@ -483,6 +499,12 @@ export class RaceManager {
       const other = cars[k]!;
       // parked dummies are targets, not competitors: they never take a race position
       if (other === car || other.role === "dummy") continue;
+      const of = this.finishTime(other);
+      if (of !== myFinish) {
+        // a finished car is ahead of every car still racing, and of every car that finished later
+        if (of !== null && (myFinish === null || of < myFinish)) pos++;
+        continue;
+      }
       const o = this.progress(other);
       if (o > mine || (o === mine && k < me)) pos++;
     }
