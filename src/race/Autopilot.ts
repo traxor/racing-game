@@ -6,6 +6,8 @@ import type { TrackLayout } from "../track/TrackLayout";
 import { NEUTRAL_INPUT } from "../types";
 import type { InputState } from "../types";
 import type { Car } from "../vehicle/Car";
+import { wetBlend } from "../vehicle/wetGrip";
+import type { WetNumbers } from "../vehicle/wetGrip";
 
 function wrapAngle(a: number): number {
   while (a > Math.PI) a -= 2 * Math.PI;
@@ -37,6 +39,16 @@ function trackHasIce(track: TrackLayout): boolean {
   return h;
 }
 
+const hasPuddleCache = new WeakMap<TrackLayout, boolean>();
+function trackHasPuddle(track: TrackLayout): boolean {
+  let h = hasPuddleCache.get(track);
+  if (h === undefined) {
+    h = track.surfaces.some((s) => s.kind === "puddle");
+    hasPuddleCache.set(track, h);
+  }
+  return h;
+}
+
 /**
  * Max safe speed (m/s) at each waypoint from the local corner radius (`lateralAccel` m/s^2, default
  * TUNING.autopilot.lateralAccel), with braking distances folded in. Cached per (track, lateralAccel).
@@ -45,6 +57,7 @@ function speedProfile(
   track: TrackLayout,
   lateralAccel: number = TUNING.autopilot.lateralAccel,
   ice: IceFactors | null = null,
+  wet: WetNumbers | null = null,
 ): Float64Array {
   let perTrack = profiles.get(track);
   if (!perTrack) {
@@ -52,7 +65,10 @@ function speedProfile(
     profiles.set(track, perTrack);
   }
   const iceOn = ice !== null && trackHasIce(track);
-  const key = iceOn ? `${lateralAccel}|${ice!.gripFactor}|${ice!.tractionFactor}` : String(lateralAccel);
+  const wetness = wet ? (track.rainWetness ?? 0) : 0;
+  const wetOn = wet !== null && (wetness > 0 || trackHasPuddle(track));
+  let key = iceOn ? `${lateralAccel}|${ice!.gripFactor}|${ice!.tractionFactor}` : String(lateralAccel);
+  if (wetOn) key += `|w${wet!.gripFactor}|${wet!.tractionFactor}|${wet!.puddleGripFactor}|${wet!.aquaplaneKmh}|${wetness}`;
   let prof = perTrack.get(key);
   if (prof) return prof;
   const ap = TUNING.autopilot;
@@ -73,8 +89,17 @@ function speedProfile(
     const cross = Math.abs(abx * bcz - abz * bcx);
     const denom = Math.hypot(abx, abz) * Math.hypot(bcx, bcz) * Math.hypot(c.x - a.x, c.z - a.z);
     const curvature = denom > 1e-9 ? (2 * cross) / denom : 0;
-    const grip = iceOn && track.surfaceAt(i * spacing) === "ice" ? ice!.gripFactor : 1;
+    const kind = track.surfaceAt(i * spacing);
+    const grip =
+      iceOn && kind === "ice"
+        ? ice!.gripFactor
+        : wetOn
+          ? kind === "puddle"
+            ? wet!.puddleGripFactor
+            : wetBlend(wet!.gripFactor, wetness)
+          : 1;
     prof[i] = curvature > 1e-4 ? Math.sqrt((lateralAccel * grip) / curvature) : 1e3;
+    if (wetOn && kind === "puddle") prof[i] = Math.min(prof[i]!, TUNING.autopilot.puddleKmh / 3.6);
   }
   // braking: v_i <= sqrt(v_{i+1}^2 + 2 * decel * spacing); two laps round the loop settle the wrap
   for (let pass = 0; pass < 2; pass++) {
@@ -82,7 +107,8 @@ function speedProfile(
       const next = prof[(i + 1) % n]!;
       const decel =
         iceOn && track.surfaceAt(i * spacing) === "ice" ? ap.brakeDecel * ice!.tractionFactor : ap.brakeDecel;
-      prof[i] = Math.min(prof[i]!, Math.sqrt(next * next + 2 * decel * spacing));
+      const wd = wetOn ? decel * wetBlend(wet!.tractionFactor, wetness) : decel;
+      prof[i] = Math.min(prof[i]!, Math.sqrt(next * next + 2 * wd * spacing));
     }
   }
   perTrack.set(key, prof);
@@ -122,7 +148,7 @@ export function autopilotInput(
   // slow down for corners: the speed profile already includes the braking distance
   const targetSpeed = Math.min(
     targetSpeedKmh,
-    speedProfile(track, lateralAccel, "spec" in car ? car.spec.ice : null)[n.index]! * 3.6,
+    speedProfile(track, lateralAccel, "spec" in car ? car.spec.ice : null, "spec" in car ? car.spec.wet : null)[n.index]! * 3.6,
   );
   const speed = car.speedKmh;
   let throttle = 0;

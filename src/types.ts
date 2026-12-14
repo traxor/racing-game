@@ -440,6 +440,8 @@ export interface DebugApi {
   spectate(on: boolean | "auto"): boolean;
   /** Next (1) / previous (-1) spectated car, as the spectate keys do; false when not spectating or inside the cooldown. */
   spectateCycle(dir: 1 | -1): boolean;
+  /** Debug (v31 WP5): overrides the rain intensity (0..1) in the sim and the render, null = the map's own; returns the intensity now. */
+  setRain(intensity: number | null): number;
   /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
   /** Debug (v23): ties car `a` to car `b` (kind "harpoon": a's front bumper to b's rear bumper) or to a world point

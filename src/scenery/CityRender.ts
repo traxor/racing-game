@@ -331,8 +331,11 @@ export async function buildCity(
   const stubTex = layout.streets.length ? triple(ASPHALT) : null;
   const stubMat = pbr("cityStubMat", [1, 1, 1], 0.88);
   stubMat.environmentIntensity = 0.8;
+  // rain on a day map (v31 WP5): the side-street stubs share the track's wet look (the hub stays at level 0: no lamp light)
+  const rainHub = !hub && map.theme?.weather?.rain ? nightLightHub(scene) : null;
   const night = <P extends TrackShadingPlugin>(p: P, wet = false): P => {
     if (hub) p.attachNight(hub, wet && wetLook);
+    else if (rainHub && wet) p.attachNight(rainHub, true);
     return p;
   };
   if (stubTex) night(new TrackShadingPlugin(stubMat, "road"), true).setRoad(stubTex);

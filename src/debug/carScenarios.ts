@@ -422,7 +422,10 @@ export const BALANCE_MAPS = [
   "frostline-pass",
   "stockholm",
 ] as const;
-type BalanceMap = (typeof BALANCE_MAPS)[number];
+/** rain-test is not in the matrix (its city-test layout spreads the dry classes by 12%): it has its own wet-lap check. */
+type BalanceMap = (typeof BALANCE_MAPS)[number] | "rain-test";
+/** The mean dry lap (s) of the four classes on the rain-test layout with the limit autopilot (rain and puddles removed). */
+const RAIN_DRY_LAP = 46.5;
 /** Typical clean lap (s) of the limit autopilot per map (all four classes land within ~1 s of these): the under-fire
  *  hit times are fractions of it, the same race times for every class. */
 const REFERENCE_LAP: Record<BalanceMap, number> = {
@@ -433,6 +436,7 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   "skyline-loop": 81,
   "frostline-pass": 83,
   stockholm: 80,
+  "rain-test": 60,
 };
 /** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference
  *  lap, so the same race times for every class; a wreck and its respawn count in the lap time. */
@@ -699,6 +703,7 @@ export const CAR_SCENARIO_NAMES = [
   "cars: bulwark T-bone wasp",
   "cars: class roles",
   "balance: clean laps",
+  "balance: rain lap",
   "balance: under fire (expected cost)",
   "balance: no dominance",
 ];
@@ -919,6 +924,37 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
   };
   const cleanOrder = rankLowToHigh(meanRelative(cleanOf));
   const fireOrder = rankLowToHigh(meanRelative(fireOf));
+
+  // v31 WP5: a lap of rain-test (steady rain, two puddles) per class with the limit autopilot: finished, upright, no wreck,
+  // slower than dry by a clear but not crippling margin, and no class collapses relative to the others
+  await guard("balance: rain lap", async (r) => {
+    const wetLaps = {} as Record<CarClassId, LapRun>;
+    for (const c of CAR_CLASSES) {
+      const session = await makeSession(ctx, "rain-test", [
+        {
+          name: c,
+          control: "autopilot",
+          carClass: c,
+          autopilotSpeedKmh: resolveCarSpec(c).maxSpeedKmh,
+          autopilotLateralAccel: stats[c].skidpad * factor,
+        },
+      ]);
+      try {
+        wetLaps[c] = lapRun(session.debug, "rain-test", "clean");
+      } finally {
+        session.dispose();
+      }
+    }
+    const times = CAR_CLASSES.map((c) => wetLaps[c].time);
+    for (const c of CAR_CLASSES) {
+      const L = wetLaps[c];
+      r.range(`${c} rain-test: lap finished, never flipped (min upY)`, L.time > 0 ? L.minUp : -1, 0.5, 1);
+      r.range(`${c} rain-test: no wreck on a clean lap`, L.wrecks, 0, 0);
+      r.range(`${c} rain-test: wet lap / dry reference`, L.time / RAIN_DRY_LAP, 1.03, 1.3);
+    }
+    r.range("rain-test: wet lap spread (fraction, <= 12%)", relativeSpread(times), 0, 0.12);
+    if (verbose) console.log(`  rain-test wet laps: ${CAR_CLASSES.map((c, i) => `${c} ${times[i]!.toFixed(2)}`).join(", ")}`);
+  });
 
   await guard("balance: clean laps", (r) => {
     const ranks: Record<string, number[]> = Object.fromEntries(CAR_CLASSES.map((c) => [c, []]));

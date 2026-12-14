@@ -15,6 +15,8 @@ export interface CarEnvironment {
   surface?: string;
   /** Ground height at (x, z). `nearY` picks the surface nearest to that height on a crossover. */
   groundHeight(x: number, z: number, nearY?: number): number;
+  /** Rain maps (v31 WP5): the road's wetness 0..1 at the car's tick (a pure function of the map and the race time). Absent: dry. */
+  wetness?(): number;
   /** Frozen-lake maps: the session's ice holes (docs/PLAN-v8-snow.md WP2b). Absent: nothing here ever breaks. */
   ice?: {
     holes: IceHoles;

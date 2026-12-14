@@ -81,8 +81,10 @@ export interface TrackLayout {
   /** Bridge ranges (lap distance, `to` may wrap past the line): a parapet stands at both road edges there.
    *  `lineMargin`: BridgeSpec.lineMargin. */
   readonly bridges: readonly (ArcRange & { lineMargin?: number })[];
-  /** Non-asphalt road ranges (MapDefinition.surfaces: the ice lane). */
+  /** Non-asphalt road ranges (MapDefinition.surfaces: the ice lane, wet and puddle ranges). */
   readonly surfaces: readonly SurfaceRange[];
+  /** Rain maps (v31 WP5): the road's wetness 0..1 the bots plan for (the map's peak; absent / 0 on a dry map). */
+  readonly rainWetness?: number;
   /** Road tunnels (MapDefinition.tunnels). */
   readonly tunnels: readonly TunnelSpec[];
   readonly boostPadSpots: readonly Spot[];

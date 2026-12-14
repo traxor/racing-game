@@ -315,6 +315,7 @@ export class HumanModel {
     const corners = cornersOf(track);
     const mods = this.mods;
     mods.onIce = line.hasIce && line.ice[idx] === 1;
+    mods.onPuddle = line.hasPuddle && line.puddle[idx] === 1;
 
     // the corner ahead (or being driven): the smallest distance to its end
     let best = -1;
@@ -411,7 +412,9 @@ export class HumanModel {
     const steer = rateLimit(
       this.steerRL,
       this.steerLag,
-      sk.steerRateLimit * (this.mods.onIce ? TUNING.ai.ice.steerRateScale : 1),
+      sk.steerRateLimit *
+        (this.mods.onIce ? TUNING.ai.ice.steerRateScale : 1) *
+        (this.mods.onPuddle ? TUNING.ai.rain.steerRateScale : 1),
       dt,
     );
     this.maxSteerRate = Math.max(this.maxSteerRate, Math.abs(steer - this.steerRL) / dt);

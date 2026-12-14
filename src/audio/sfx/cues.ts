@@ -34,6 +34,7 @@ import {
 import * as car from "./recipes/car";
 import * as exp from "./recipes/explosions";
 import * as ice from "./recipes/ice";
+import * as rain from "./recipes/rain";
 import * as ui from "./recipes/ui";
 import * as wp from "./recipes/weapons";
 
@@ -120,6 +121,10 @@ const defs = {
   rollSnow: loop(ice.rollSnow, { gain: 0.5, ref: 5, max: 80, priority: 2 }),
   iceHiss: loop(ice.iceHiss, { gain: 0.8, ref: 6, max: 140, priority: 4, air: 1.2 }),
   wind: loop(car.wind, { gain: 0.5, ref: 5, max: 60, priority: 2 }),
+  // rain maps (v31 WP5): the rain on the world and on the roof (the view car only, flat) and the wet tyre hiss (per car)
+  rainBed: loop(rain.rainBed, { gain: 0.5, ref: 5, max: 60, priority: 2, maxInstances: 1 }),
+  rainRoof: loop(rain.rainRoof, { gain: 0.45, ref: 5, max: 60, priority: 2, maxInstances: 1 }),
+  wetHiss: loop(rain.wetHiss, { gain: 0.6, ref: 6, max: 110, priority: 3, air: 1.1 }),
   suspensionThump: cue(car.suspensionThump, {
     variants: 3,
     gain: 0.7,

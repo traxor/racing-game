@@ -62,6 +62,8 @@ import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
 import { waterMirrorWarm } from "../scenery/Water";
 import type { Snowfall } from "../effects/Snowfall";
+import type { RainWorld } from "../effects/RainWorld";
+import { rainIntensity, roadWetness } from "../effects/rainMath";
 import type { SmokeVeil } from "../effects/SmokeVeil";
 import { Track } from "../track/Track";
 import { anchorSample, flightZonesOf, gateWindow, respawnSpot } from "../track/roadAnchor";
@@ -642,6 +644,10 @@ export class RaceSession implements GameContext {
   private readonly eye = newEye();
   /** Snow maps (theme.weather.snow), browser only: the snow overlay post-process (null when the setting is off). */
   private snowfall: Snowfall | null = null;
+  /** Rain maps (v31 WP5): the render side (overlay, wet road, spray; null in the sim / on the server). */
+  private rainWorld: RainWorld | null = null;
+  /** Debug (`__game.setRain`): a rain intensity that replaces the map's curve in the sim and the render (null = the map's). */
+  private rainOverride: number | null = null;
   /** Browser: the grey veil when the camera is in / looks through smoke (effects/SmokeVeil.ts). */
   private smokeVeil: SmokeVeil | null = null;
   /** Replica: seconds until the next drawn tracer of each firing car (the gun fires 20 rounds a second). */
@@ -909,7 +915,10 @@ export class RaceSession implements GameContext {
     if (!this.headless) {
       applyRenderScale(this.engine, g.renderScale);
       this.env = createEnvironment(scene, g, this.map.theme);
-      this.particles = new Particles(scene, g, { snow: this.map.terrain.surface === "alpine" });
+      this.particles = new Particles(scene, g, {
+        snow: this.map.terrain.surface === "alpine",
+        rain: !!this.map.theme?.weather?.rain,
+      });
       this.gunFx = new GunFx(scene);
       this.tetherFx = new TetherFx(scene, !!this.map.theme?.night);
       this.chainWrapFx = new ChainWrapFx(scene, this.cars.length, !!this.map.theme?.night);
@@ -963,6 +972,9 @@ export class RaceSession implements GameContext {
       surface: this.map.terrain.surface,
       groundHeight: (x, z, nearY) => track.heightAt(x, z, nearY),
     };
+    // rain maps: the road's wetness is a pure function of the map and the sim time (every client and the server agree on it); 0 on
+    // a dry map unless the debug override (`setRain`) says otherwise
+    env.wetness = () => roadWetness(this.rainNow(this.iceTickNow()));
     const holes = this.iceHoles;
     if (holes) {
       // a predicted step reads the holes at its own tick, everything else the (lagging) displayed one
@@ -1117,6 +1129,7 @@ export class RaceSession implements GameContext {
       for (const c of this.cars) this.particles!.attachCar(c);
       if (g.skidMarks) this.skidMarks = new SkidMarks(scene, this.cars, this.map.terrain.surface);
       this.syncSnowfall(g);
+      this.syncRain(g);
       const casters = [...this.track.shadowCasters];
       for (const c of this.cars) casters.push(...c.meshes);
       this.env!.addShadowCasters(casters);
@@ -1130,6 +1143,7 @@ export class RaceSession implements GameContext {
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
       this.snowfall?.reattach(); // the snow pass goes last in the camera's chain
+      this.rainWorld?.reattach(this.chase.camera);
       {
         const { SmokeVeil: SV } = await import("../effects/SmokeVeil"); // browser only: never loaded by the sim or the server
         if (this.disposed) return;
@@ -1523,6 +1537,35 @@ export class RaceSession implements GameContext {
     }
   }
 
+  /** Rain intensity 0..1 at sim tick `tick` (the map's curve over the race time, or the debug override). */
+  private rainNow(tick: number): number {
+    if (this.rainOverride !== null) return this.rainOverride;
+    return rainIntensity(this.map.theme?.weather?.rain, tick * TUNING.sim.fixedDt - TUNING.race.countdownSeconds);
+  }
+
+  /** Rain maps: creates / retunes the render side for the graphics' `rain` and `rainLens` (render only). */
+  private syncRain(g: GraphicsConfig): void {
+    const rain = this.map.theme?.weather?.rain;
+    if (!rain || this.headless || !this.chase) return;
+    if (this.rainWorld) {
+      this.rainWorld.setGraphics(g);
+      return;
+    }
+    // dynamic: the headless sim and the server never load the effect
+    void import("../effects/RainWorld").then(({ RainWorld: R }) => {
+      if (this.disposed || this.rainWorld || !this.chase) return;
+      this.rainWorld = new R(
+        this.scene,
+        rain,
+        this.graphics,
+        this.track,
+        this.chase.camera,
+        this.particles,
+        !!this.map.theme?.night,
+      );
+    });
+  }
+
   /** Night maps: (re)creates the light pool for the graphics' `nightCarLights` (the old one is disposed first). */
   private buildNightLights(g: GraphicsConfig, initial = false): void {
     this.nightLights?.dispose();
@@ -1693,6 +1736,7 @@ export class RaceSession implements GameContext {
     if ((this.nightLights || this.tunnelLights) && changed("nightCarLights")) this.buildNightLights(next);
 
     if (changed("snowfall")) this.syncSnowfall(next);
+    if (changed("rain", "rainLens")) this.syncRain(next);
     if (changed("snowCover")) this.scenery?.setSnowCover(next.snowCover);
 
     if (changed("skidMarks")) {
@@ -1727,6 +1771,7 @@ export class RaceSession implements GameContext {
     if (chase && changed(...postKeys)) {
       applyRenderScale(this.engine, next.renderScale);
       this.snowfall?.dispose(); // its pass must follow the new chain: rebuilt below
+      this.rainWorld?.reattach(chase.camera);
       this.post?.dispose();
       this.post = null;
       if (next.post) this.post = new PostProcessing(scene, chase.camera, next, this.map.theme);
@@ -5847,6 +5892,8 @@ export class RaceSession implements GameContext {
     this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
     this.chainWrapFx?.sync(this.cars, this.time);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
+    if (this.rainWorld && this.chase)
+      this.rainWorld.update(dt, this.chase.camera, view ?? null, this.rainNow(this.iceTickNow()));
     if (this.smokeVeil)
       this.smokeVeil.update(dt, view ? this.cars.indexOf(view) : -2, this.lookBackHeld && !this.spectating);
     if (this.tunnelLights) this.updateTunnel(dt, view);
@@ -5863,6 +5910,10 @@ export class RaceSession implements GameContext {
       this.hud?.update(hs);
       this.syncTouchHud(hs);
       this.audio?.tetherTension(this.paused ? 0 : this.tethers.tensionOf(this.cars.indexOf(view)), dt);
+      if (this.audio && (this.map.theme?.weather?.rain || this.rainOverride !== null)) {
+        const ri = this.rainNow(this.iceTickNow());
+        this.audio.setRain(ri, roadWetness(ri));
+      }
       this.audio?.update(dt, hs);
     }
     this.scene.render();
@@ -6377,6 +6428,8 @@ export class RaceSession implements GameContext {
     this.nightLights = null;
     this.snowfall?.dispose();
     this.snowfall = null;
+    this.rainWorld?.dispose();
+    this.rainWorld = null;
     this.smokeVeil?.dispose();
     this.smokeVeil = null;
     this.audio?.dispose();
@@ -6596,6 +6649,10 @@ export class RaceSession implements GameContext {
       }),
       spectate: (on) => s.setSpectate(on),
       spectateCycle: (dir) => s.spectateCycle(dir),
+      setRain: (intensity) => {
+        s.rainOverride = intensity === null ? null : Math.min(1, Math.max(0, intensity));
+        return s.rainNow(s.iceTickNow());
+      },
       spectateState: () => ({
         active: s.spectating,
         target: s.spectateTarget,

@@ -87,6 +87,8 @@ export interface DebugHost {
   viewCars(): { own: number; view: number };
   spectate(on: boolean | "auto"): boolean;
   spectateCycle(dir: 1 | -1): boolean;
+  /** Debug (v31 WP5): overrides the rain intensity (0..1) in the sim and the render, null = the map's own; returns the intensity now. */
+  setRain(intensity: number | null): number;
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
   /** The session's tether pool (debug `tether` / `untether`). */
   readonly tethers: TetherSystem;
@@ -250,6 +252,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     viewCars: () => host.viewCars(),
     spectate: (on) => host.spectate(on),
     spectateCycle: (dir) => host.spectateCycle(dir),
+    setRain: (intensity) => host.setRain(intensity),
     spectateState: () => host.spectateState(),
     tether: (a, b, opts) => {
       car(a);
