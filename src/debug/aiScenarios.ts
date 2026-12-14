@@ -597,7 +597,10 @@ export async function runPack(
     }
     const N = session.racers.length;
     const specs = session.racers.map((c) => c.spec);
-    const cap = Math.max(...CAR_CLASSES.map((c) => REFERENCE_LAP[c][map])) * laps * 1.7 + 20;
+    // Frostline's reference is the assisted expert's own lap (v25): scale it back to the plain car's, or the cap
+    // shrinks by 4% for a field that is mostly not expert (CI: one bot still on its last lap at the shorter cap).
+    const refScale = map === "frostline-pass" ? FROSTLINE_PLAIN : 1;
+    const cap = Math.max(...CAR_CLASSES.map((c) => REFERENCE_LAP[c][map])) * refScale * laps * 1.7 + 20;
     const confirm = Math.round(OVERTAKE_CONFIRM_S / (SAMPLE_TICKS * DT));
     const clean = Math.round(CLEAN_WINDOW_S / (SAMPLE_TICKS * DT));
     // pair state: confirmed order (+1: i ahead of j), and how many samples the observed order has differed
