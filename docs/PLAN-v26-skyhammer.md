@@ -235,10 +235,19 @@ else Smoke, or heads for cover. Details in `docs/AI.md`; `ai:` sky scenarios.
 - Roll shares over 8 cars (defensive / offensive): leader 53.5 / 46.5, 4th 47.1 / 52.9, 5th 44.9 / 55.1, last 38.1 / 61.9. The Skyhammer's share of one roll: 0% in 1st, 0.2% in 2nd,
   0.7% in 4th, 1.6% in last place.
 
+### Fixed after the first PR review (same PR)
+
+- **`dmg` events name their item:** an additive optional `i` (index in `ITEM_IDS`, read with `dmgItemFromCode`), no protocol bump. The floating
+  damage numbers never showed the item (offline or online), so the screen is unchanged; netsim `skyhammerNet` and `damageNet` assert the item.
+- **Online refusal flash:** the NO TARGET / NO SKY note and cue play once per press for a predicted own car (`PresentOnce`, never in replays).
+- **Tutorial "New items" run:** it plays only the steps added since the version the player has seen (`TutorialStep.since`, `runFrame` for the
+  playground and finish, `newItemSteps(seenVersion)`, `RaceSetup.tutorialSince`); the card names the new items.
+- **Flip recovery:** a flipped car on the ground scrubs off its speed (`TUNING.car.flipScrubDecel` 10 m/s², `flipScrubSpin`, `flipScrubReach`), so a roof
+  slide from 20 m/s downhill ends in 1.8 s (was 4.2 s) and the car is upright after 3.0 s; in the kicker case both Striker and Wasp are upright
+  about 4.7 s after the impact (before: still on the roof after 10 s). No new car state, so prediction is untouched.
+
 ### Known gaps
 
-- Online `dmg` events carry only the hit kind, so a Skyhammer's damage numbers look like a Seeker's on clients.
-- The online refusal flash (NO TARGET / NO SKY) is drawn from the own car's authoritative press in `RaceSession.stageEdges` and skipped while predicting (`predictingNow`), so a
-  predicted press on a client does not flash; the charge is kept either way.
-- The tutorial "New items" run replays the v23 steps for a player who already saw them, next to the new Skyhammer steps.
+- Splash on a neighbour is a normal sector hit: its Rear guard / Ram plate absorbs it from that side (kept on purpose).
+- With prediction off (`?predict=0`, a debug flag) an online refused press still shows no flash.
 - No browser check of the `SAFE` state or of the night-map lighting (Skyline Loop) was done.

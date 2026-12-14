@@ -583,6 +583,7 @@ leader. Roof mount, **Primary fire**, 1 charge (`TUNING.weapons.items.skyhammer`
   ranges built at load), up to a cap. A targeted bot answers with Flares, else Smoke, a little late on easy.
 - **Online (protocol v11):** the item id in `ld`, projectile kind `skyhammer` with `NetProjectile.a` (the aim point), owner `o` and
   target `t`. The press is predicted (flash, cue, a climbing visual until the server's projectile takes over, and the refusals). The
-  throw is a teleport-sized correction for the victim, like a v22 flip.
+  throw is a teleport-sized correction for the victim, like a v22 flip. `dmg` events carry their item as an
+  additive `i` (index in `ITEM_IDS`), for every weapon.
 - **Checks:** `npm run sim` `unit:` skyhammer suites (flight, cover, roll, presentation, wire, AI cover map), `skyhammer:` scenarios,
   `ai:` sky scenarios, `tutorial:`; `npm run netsim` `skyhammerNet`, `skyhammerBots`.

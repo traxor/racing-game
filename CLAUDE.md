@@ -106,7 +106,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   bridge / expressway deck is not hit, the missile bursts on the roof. `HitSpec.fromAbove` skips bumper shield sectors; Flares and Smoke break the lock.
   A press with no target or from under cover is refused and keeps the charge (HUD NO TARGET / NO SKY). Presentation: `effects/SkyReticle.ts` ground
   reticle, `▲ INCOMING` / green `SAFE` warning, dust ring, cues `skyhammerLaunch` / `Whistle` / `Refuse`. Bots: `ai/coverMap.ts`, fire / hold for cover / defend
-  (`docs/AI.md`). Online: protocol v11, `NetProjectile.a` aim point, predicted launch and refusals. Tutorial: steps `skyhammer` and `skyDefence`,
+  (`docs/AI.md`). Online: protocol v11, `NetProjectile.a` aim point, predicted launch and refusals (the NO TARGET / NO SKY note once per press, not with `?predict=0`); `dmg` events name their item (`i`, additive, `dmgItemFromCode`). Tutorial: steps `skyhammer` and `skyDefence`,
   `TUTORIAL_VERSION` 3. `npm run sim` (`unit:` skyhammer suites, `skyhammer:`, `ai:` sky, `tutorial:`), `npm run netsim` (`skyhammerNet`, `skyhammerBots`).
 - **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (the six menu maps 2 each, the dev and
   tutorial maps 1, hand placed, off the racing line, never in item rows / flight zones / on pads): single pickups, much sparser than item boxes,
@@ -149,7 +149,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. Crashes are gentle (`TUNING.damage.crash`, `crashLimit`):
   bumps and scrapes cost little, one crash costs at most 55 HP (one budget per 0.4 s window), and only a hard crash (dv >= 20 m/s
   per tick, ~110 km/h head-on) can take a car below 15 HP or destroy the engine, so a crash wrecks only a car that was already low. 0 HP or a destroyed engine wrecks the car;
-  it respawns repaired at the last checkpoint after 2.5 s. A flipped car is turned back in place after 1.2 s; one that
+  it respawns repaired at the last checkpoint after 2.5 s. A flipped car is turned back in place after 1.2 s nearly still; a flipped car sliding on the ground scrubs off its speed first
+  (`RaycastVehicle.scrubFlipped`, `TUNING.car.flipScrubDecel` 10 m/s², spin damping; nothing while tumbling in the air), so a roof slide ends in ~2 s; one that
   stays undrivable and still for 5 s (wedged, beached, wheels in the air) gets a "STUCK? Press R / Y to reset" HUD hint
   (`vehicle/stuckDetector.ts`, `TUNING.car.stuck`; online: `CAR_FLAG_STUCK`, additive). The game never
   resets the player by itself; R / pad Y resets to the last checkpoint at any time. `npm run sim` checks it (`stuck:`).
@@ -281,7 +282,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   (chapter 4 = front items: Front fire, harpoon, break free, anchor on a marked post `MapDefinition.posts`, Ram plate)
   live in `src/tutorial/script.ts` as data. They teach driving, handling, all 17 items on parked dummies, and survival. A player who finished it
   earlier sees a one-time "New items" card on the main menu (`UserSettings.tutorialSeenVersion` < `TUTORIAL_VERSION`) that starts the short
-  `RaceSetup.tutorialRun "newItems"` (only the v23 steps). Rear items
+  `RaceSetup.tutorialRun "newItems"` (only the steps added since the version the player has seen: `TutorialStep.since`, `newItemSteps(seenVersion)`, `RaceSetup.tutorialSince`; v23 steps = 2, Skyhammer = 3). Rear items
   are used on the Rookie, an unarmed sparring car (racer 1, `RacerSpec.noPickups`, `tutorial/rookieDriver.ts`) that follows the
   player's own path.
   `tutorial/TutorialDirector.ts` runs in the sim tick. A freeze (`RaceSession.setFrozen`, separate from pause; eased time scale
