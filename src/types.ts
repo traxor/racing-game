@@ -197,6 +197,9 @@ export interface RacerSpec {
   autopilotSpeedKmh?: number;
   /** autopilot only: cornering limit (m/s^2) of its speed profile. Default TUNING.autopilot.lateralAccel. */
   autopilotLateralAccel?: number;
+  /** autopilot only, maps with route branches (v31 WP4b): the route it drives: a branch id, or "main" for the main road
+   *  through every branch's range. Default: the nearest road (the main road unless it starts on a branch). */
+  autopilotRoute?: string;
   /** Car class (vehicle/CarClass.ts). Default striker. */
   carClass?: CarClassId;
   /** ai only: the bot's difficulty. Default "medium". */

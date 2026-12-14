@@ -3,6 +3,7 @@
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
+import { hasBranches, routeView } from "../track/routeViews";
 import { NEUTRAL_INPUT } from "../types";
 import type { InputState } from "../types";
 import type { Car } from "../vehicle/Car";
@@ -106,7 +107,11 @@ export function autopilotInput(
   track: TrackLayout,
   targetSpeedKmh: number,
   lateralAccel?: number,
+  /** v31 WP4b: drive this route piece (0 = the main road, 1.. = a branch) on a map with route branches. Default: the track as is. */
+  route?: number,
 ): InputState {
+  if (route === undefined && hasBranches(track)) route = track.nearest(car.position).piece ?? 0;
+  if (route !== undefined) track = routeView(track, route);
   const ap = TUNING.autopilot;
   const wps = track.waypoints;
   const n = track.nearest(car.position);

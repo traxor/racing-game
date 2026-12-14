@@ -3096,6 +3096,7 @@ export class RaceSession implements GameContext {
           this.track,
           ctl.spec.autopilotSpeedKmh ?? TUNING.autopilot.targetSpeedKmh,
           ctl.spec.autopilotLateralAccel,
+          this.autopilotRoutePiece(ctl.spec.autopilotRoute),
         );
       case "ai": {
         const t0 = this.botTimer?.() ?? 0;
@@ -3116,6 +3117,13 @@ export class RaceSession implements GameContext {
       case "external":
         return queued;
     }
+  }
+
+  /** v31 WP4b: the route piece an autopilot racer drives (RacerSpec.autopilotRoute): a branch id, "main", or undefined (the track as is). */
+  private autopilotRoutePiece(route: string | undefined): number | undefined {
+    if (route === undefined) return undefined;
+    if (route === "main") return 0;
+    return this.track.branches?.find((b) => b.id === route)?.piece;
   }
 
   /** The race ends when every human racer (local/external) has finished; with no humans, when every racer has. */

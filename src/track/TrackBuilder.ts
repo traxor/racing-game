@@ -94,6 +94,9 @@ export interface BuilderOptions {
   /** Non-asphalt road ranges (MapDefinition.surfaces): the road ribbon's collider is one Havok body per surface run
    *  (an ice run is in the ICE group and marked as ice for the wheels); the render mesh stays one mesh. */
   surfaces?: readonly SurfaceRange[];
+  /** v31 WP4b: this builder makes a route branch (an open spline): no start line, taper chevrons, paved pads or boundary
+   *  wall, and the ribbon rides TUNING.track.branch.lift above a coincident road. */
+  branch?: boolean;
 }
 
 /** Drawbridge divider wall along a gap's inner edge: height above the road (a jumping car clears it, a car on the
@@ -214,7 +217,7 @@ export class TrackBuilder {
     private readonly terrain: Terrain,
     private readonly opts: BuilderOptions = {},
   ) {
-    this.K = sp.count;
+    this.K = sp.closed ? sp.count : sp.count - 1;
     this.isBridge = new Uint8Array(sp.count + 1);
     for (let i = 0; i <= sp.count; i++) {
       const s = i * sp.ds;
@@ -255,7 +258,7 @@ export class TrackBuilder {
       pads: [],
       terrain: terrain.mesh,
       water: terrain.water,
-      tapers: opts.lite ? [] : findTaperMarks(sp),
+      tapers: opts.lite || opts.branch ? [] : findTaperMarks(sp),
       ramps: [],
       iceSheet: null,
       iceLane: opts.lite || !opts.surfaces?.length ? [] : iceLaneSegments(sp, opts.surfaces),
@@ -269,7 +272,7 @@ export class TrackBuilder {
       this.buildLines();
       if (opts.kerbStyle === "curb") this.buildCurbs();
       else this.buildKerbs();
-      this.buildPads(terrain);
+      if (!opts.branch) this.buildPads(terrain);
     }
     if (!opts.deferWalls) this.finishWalls();
   }
@@ -395,8 +398,9 @@ export class TrackBuilder {
     const sp = this.sp;
     const K = this.K;
     const md = new MeshData();
-    const left = this.row(0, K, (k) => this.deckEdge(k, -1), 0);
-    const right = this.row(0, K, (k) => this.deckEdge(k, 1), 0);
+    const lift = this.opts.branch ? TUNING.track.branch.lift : 0;
+    const left = this.row(0, K, (k) => this.deckEdge(k, -1), lift);
+    const right = this.row(0, K, (k) => this.deckEdge(k, 1), lift);
     md.strip(left, right, this.upOf(0), (k, side) => [side, (k * sp.ds) / ASPHALT_V_METRES]);
     const road = this.track(md.build("road", this.scene));
     road.material = this.mat("asphalt", new Color3(0.3, 0.3, 0.32));
@@ -474,6 +478,7 @@ export class TrackBuilder {
       line.material = white;
       this.visuals.lines.push(line);
     }
+    if (this.opts.branch) return;
     // start / finish line: two rows of black and white squares across the road at s = 0
     const md = new MeshData();
     const f0 = sp.frame(-0.6);

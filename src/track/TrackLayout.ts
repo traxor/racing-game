@@ -18,6 +18,9 @@ export interface NearestResult {
   heading: number;
   /** Road surface height at that point of the centreline. */
   height: number;
+  /** v31 WP4b: the route piece the point lies on (0 = the main road, 1.. = a branch; absent = 0). On a branch `progress`
+   *  and `index` are the MAPPED lap distance (src/track/branches.ts), `lateral` / `heading` / `distance` are the branch's. */
+  piece?: number;
 }
 
 /** A checkpoint gate: a segment across the road at arc distance `distance`, perpendicular to the
@@ -34,6 +37,25 @@ export interface Checkpoint {
   heading: number;
   /** Half the gate length, metres (road half-width + TUNING.race.checkpoints.margin). */
   halfSpan: number;
+  /** v31 WP4b: the route piece this gate stands on (absent = the main road). */
+  piece?: number;
+  /** v31 WP4b: the same gate on each branch that covers its distance (same index and `distance`): passing the gate or
+   *  any twin counts (src/track/branches.ts pairGates). */
+  alts?: Checkpoint[];
+}
+
+/** A branch as the consumers outside the track see it (v31 WP4b): the AI, the minimap, the scoreboard. */
+export interface BranchInfo {
+  id: string;
+  /** Piece id (index + 1). */
+  piece: number;
+  /** Main lap distances of the fork and the merge. */
+  from: number;
+  to: number;
+  /** Arc length of the branch road, metres. */
+  length: number;
+  /** The branch centreline, about every 5 m (the branch's own, not the mapped waypoints). */
+  waypoints: readonly Vector3[];
 }
 
 /** A solid object the cars collide with (tree trunk, rock, fallen log, city building). Gameplay data:
@@ -99,16 +121,16 @@ export interface TrackLayout {
   /** Nearest centreline point. Uses 3D distance, so where the road crosses itself (bridge) the
    *  deck the car is actually on wins. `hint` = last known waypoint index, for speed/continuity. */
   nearest(position: Vector3, hint?: number): NearestResult;
-  /** Road half-width at waypoint index. */
-  halfWidthAt(index: number): number;
+  /** Road half-width at waypoint index (`piece`: that branch's, at the mapped index; default the main road). */
+  halfWidthAt(index: number, piece?: number): number;
   /** Ground height at (x, z): road surface where on the road, else terrain; inside a jump ramp's footprint its top
    *  (src/track/rampFlight.ts rampTopHeight, matching the ramp collider). Where surfaces overlap (a crossover, a ramp
    *  on the road) `nearY` picks the surface closest to that height (default: highest). */
   heightAt(x: number, z: number, nearY?: number): number;
   /** Horizontal distance from (x, z) to the nearest road edge; negative = on the road. */
   distanceToRoad(x: number, z: number): number;
-  /** Road surface kind at a lap distance (asphalt unless a MapDefinition.surfaces range covers it). */
-  surfaceAt(distance: number): RoadSurfaceKind;
+  /** Road surface kind at a lap distance (asphalt unless a MapDefinition.surfaces range covers it, or a course phase changed it). */
+  surfaceAt(distance: number, piece?: number): RoadSurfaceKind;
   /** 0 outside every tunnel, easing to 1 over TUNING.track.tunnel.portalRamp inside a portal (lighting, audio, camera,
    *  snow). */
   inTunnel(distance: number): number;
@@ -118,6 +140,11 @@ export interface TrackLayout {
   onIceSheet(x: number, z: number): boolean;
   /** (x, z) is on the ploughed ice lane (an ice run of the road ribbon). */
   onIceLane(x: number, z: number): boolean;
-  /** Spot on the road surface at a placement (distance along the lap + lateral offset). */
-  spotAt(distance: number, lateral: number, headingOffset?: number): Spot;
+  /** Spot on the road surface at a placement (distance along the lap + lateral offset; `piece`: on that branch, `distance` the mapped lap distance). */
+  spotAt(distance: number, lateral: number, headingOffset?: number, piece?: number): Spot;
+  /** v31 WP4b: the route branches (empty or absent on an ordinary map). */
+  readonly branches?: readonly BranchInfo[];
+  /** v31 WP4b: `nearest` restricted to one route piece (0 = the main road, 1.. = a branch): the same mapped `index` /
+   *  `progress` as `nearest`. Absent on a layout without branches. */
+  nearestOnPiece?(position: Vector3, piece: number, hint?: number): NearestResult;
 }
