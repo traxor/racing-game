@@ -669,6 +669,8 @@ async function buildVegetation(
     norm: number,
     colours: boolean,
     keep?: { mats?: Float32Array },
+    /** Updatable matrix buffer (far impostors are compacted in place): a static buffer ignores thinInstanceBufferUpdated. */
+    dynamic = false,
   ): Mesh => {
     const m = src.clone(name);
     // Thin-instance colours are registered as a vertex buffer on the (shared) Geometry, so every
@@ -688,7 +690,7 @@ async function buildVegetation(
         cols[i * 4 + 3] = 1;
       }
     }
-    m.thinInstanceSetBuffer("matrix", mats16, 16, true);
+    m.thinInstanceSetBuffer("matrix", mats16, 16, !dynamic);
     if (keep) keep.mats = mats16;
     if (cols) m.thinInstanceSetBuffer("color", cols, 4, true);
     m.thinInstanceRefreshBoundingInfo(true);
@@ -791,7 +793,7 @@ async function buildVegetation(
     };
     farT.meshes.forEach((src, mi) => {
       const keep: { mats?: Float32Array } = {};
-      const m = makeInstanced(src, `${fb.kind}_far_${fb.sx}_${fb.sz}_${mi}`, all, farT.norm, false, keep);
+      const m = makeInstanced(src, `${fb.kind}_far_${fb.sx}_${fb.sz}_${mi}`, all, farT.norm, false, keep, true);
       m.thinInstanceCount = 0;
       m.setEnabled(false);
       sup.meshes.push(m);
