@@ -5,7 +5,7 @@ import { KEY_BINDINGS, PAD_BINDINGS, keyLabel, padLabel } from "../input/binding
 import type { InputDevice, PadStyle } from "../input/InputDevice";
 import { parseSettings } from "../app/Settings";
 import { DEFAULT_SETTINGS } from "../app/AppState";
-import { newItemsDue } from "../ui/menu/menuLogic";
+import { NEW_ITEM_NAMES, newItemNames, newItemsDue, newItemsSince } from "../ui/menu/menuLogic";
 import { actionPrompt } from "../ui/hud/itemPrompt";
 import { ACTION_BIT, heldMask } from "../tutorial/gates";
 import {
@@ -23,6 +23,7 @@ import {
   TUTORIAL_STEPS,
   TUTORIAL_TUNING,
   TUTORIAL_VERSION,
+  newItemSteps,
   tutorialStepsFor,
 } from "../tutorial/script";
 import type { ObjectiveRule, ObjectiveSpec, TutorialStep } from "../tutorial/script";
@@ -184,7 +185,7 @@ function script(r: UnitRecorder): void {
     "v23 script: a hold without a Rookie fire is reported",
     checkScript(bad).some((p) => p.includes("rookieHoldFront")),
   );
-  const run = tutorialStepsFor("newItems").map((s) => s.id);
+  const run = tutorialStepsFor("newItems", 1).map((s) => s.id);
   r.eq("v23 script: the New items run", run, [
     "chainShot",
     "chainPair",
@@ -460,7 +461,7 @@ function skyhammer(r: UnitRecorder): void {
   );
   r.ok(
     "v26 script: both are roof-chapter steps of the New items run",
-    sky.chapter === 3 && def.chapter === 3 && !!sky.newItems && !!def.newItems,
+    sky.chapter === 3 && def.chapter === 3 && sky.since === 3 && def.since === 3,
   );
   r.ok(
     "v26 script: the Skyhammer is fired with Primary (a press gate), not an aim step",
@@ -544,8 +545,67 @@ function skyhammer(r: UnitRecorder): void {
   );
   r.ok(
     "v26 words: the tutorial version is 3 and the run keeps the Skyhammer",
-    TUTORIAL_VERSION === 3 && tutorialStepsFor("newItems").some((x) => x.id === "skyhammer"),
+    TUTORIAL_VERSION === 3 && tutorialStepsFor("newItems", 1).some((x) => x.id === "skyhammer"),
   );
+}
+
+function newItemsSubsets(r: UnitRecorder): void {
+  const ids = (seen: number): string[] => newItemSteps(seen).map((x) => x.id);
+  const all = TUTORIAL_STEPS.map((x) => x.id);
+  const v23 = TUTORIAL_STEPS.filter((x) => x.since === 2).map((x) => x.id);
+  const framing = TUTORIAL_STEPS.filter((x) => x.runFrame).map((x) => x.id);
+  r.ok(
+    "new items: the version is raised only with steps carrying it",
+    TUTORIAL_STEPS.some((x) => x.since === TUTORIAL_VERSION),
+  );
+  r.ok(
+    "new items: every `since` is a version from 2 to the current one",
+    TUTORIAL_STEPS.every(
+      (x) => x.since === undefined || (Number.isInteger(x.since) && x.since >= 2 && x.since <= TUTORIAL_VERSION),
+    ),
+  );
+  r.ok(
+    "new items: a step is either new (`since`) or framing, never both",
+    TUTORIAL_STEPS.every((x) => !(x.since !== undefined && x.runFrame)),
+  );
+  r.eq("new items: seen 3 = nothing", ids(3), []);
+  r.eq("new items: seen above the current = nothing", ids(9), []);
+  r.eq("new items: seen 2 = the two Skyhammer steps and the framing", ids(2), ["skyhammer", "skyDefence", ...framing]);
+  const s1 = ids(1);
+  r.ok(
+    "new items: seen 1 = the v23 steps, the Skyhammer steps and the framing, in script order",
+    v23.every((id) => s1.includes(id)) &&
+      s1.includes("skyhammer") &&
+      framing.every((id) => s1.includes(id)) &&
+      s1.join() === all.filter((id) => s1.includes(id)).join(),
+    s1.join(","),
+  );
+  r.eq("new items: seen 0 behaves like seen 1", ids(0), ids(1));
+  r.eq(
+    "new items: tutorialStepsFor passes the seen version on",
+    tutorialStepsFor("newItems", 2).map((x) => x.id),
+    ids(2),
+  );
+  r.eq("new items: the whole tutorial ignores it", tutorialStepsFor(undefined, 2).length, TUTORIAL_STEPS.length);
+  for (const seen of [0, 1, 2]) {
+    r.eq(`new items: seen ${seen}: scriptCheck passes on the subset`, checkScript(newItemSteps(seen), false), []);
+  }
+  r.ok(
+    "new items: the Skyhammer run needs no earlier step's state (no setup, a zone, a checkpoint)",
+    newItemSteps(2).every((x) => x.setup === undefined || x.id === framing[0]) && newItemSteps(2)[0]!.at !== null,
+  );
+  r.ok(
+    "new items: the card text names every version's items",
+    Object.keys(NEW_ITEM_NAMES).map(Number).sort().join() ===
+      Array.from({ length: TUTORIAL_VERSION - 1 }, (_, i) => i + 2).join(),
+  );
+  r.eq("new items: card names at seen 2", newItemNames(2), "Skyhammer");
+  r.eq("new items: card names at seen 1", newItemNames(1), "Grapple, Chain shot, Smoke and Skyhammer");
+  r.eq("new items: card names at seen 0 = seen 1", newItemNames(0), newItemNames(1));
+  r.eq("new items: card names when up to date", newItemNames(3), "");
+  r.eq("new items: Settings replays from the seen version", newItemsSince(2), 2);
+  r.eq("new items: Settings replays everything when up to date", newItemsSince(3), 1);
+  r.ok("new items: no card at the current version", !newItemsDue(true, TUTORIAL_VERSION));
 }
 
 export function tutorialV23Suites(): UnitSuite[] {
@@ -556,5 +616,6 @@ export function tutorialV23Suites(): UnitSuite[] {
     { name: "unit: tutorial v23 words and glyphs", run: words },
     { name: "unit: tutorial v23 returning players", run: returning },
     { name: "unit: tutorial v26 skyhammer", run: skyhammer },
+    { name: "unit: tutorial new items subsets", run: newItemsSubsets },
   ];
 }

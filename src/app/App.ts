@@ -788,6 +788,7 @@ export class App {
         dummies: sandboxOpts?.dummies ?? tutorial,
         tutorial,
         tutorialRun: tutorial ? setup.tutorialRun : undefined,
+        tutorialSince: tutorial ? setup.tutorialSince : undefined,
         // a fresh item sequence per race (app code: Math.random is fine here); sandbox scenarios stay deterministic
         ...(sandbox ? {} : { rngSeed: Math.floor(Math.random() * 0x100000000) }),
         assets,
@@ -841,14 +842,14 @@ export class App {
   }
 
   /** Starts the tutorial (docs/PLAN-v16-tutorial.md): the Training Grounds, one lap, the Striker in the player's paint. */
-  async startTutorial(run?: TutorialRun): Promise<void> {
+  async startTutorial(run?: TutorialRun, since?: number): Promise<void> {
     await this.startRace({
       mapId: TUTORIAL_MAP_ID,
       laps: 1,
       mode: "tutorial",
       carClass: "striker",
       color: [...this._settings.carColor],
-      ...(run ? { tutorialRun: run } : {}),
+      ...(run ? { tutorialRun: run, tutorialSince: since ?? 0 } : {}),
     });
   }
 

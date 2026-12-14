@@ -10,7 +10,7 @@ import type { ItemId } from "../types";
  * v3 (plan v26): the Skyhammer and its defender card.
  */
 export const TUTORIAL_VERSION = 3;
-/** The short "New items" run (RaceSetup.tutorialRun, the main-menu card): only the steps flagged `newItems`. */
+/** The short "New items" run (RaceSetup.tutorialRun, the main-menu card): only the steps newer than `RaceSetup.tutorialSince`. */
 export type TutorialRun = "newItems";
 
 /** Zone ids the script uses; the tutorial map's `tutorialZones` must define each of them, in this order (ascending). */
@@ -194,8 +194,11 @@ export interface TutorialStep {
   /** Stable id: tutorialText keys its words on it. */
   id: string;
   chapter: TutorialChapter;
-  /** Part of the short "New items" run: the v23 items (Chain shot, the front chapter, Smoke), the v26 Skyhammer steps and the Rookie they need. */
-  newItems?: true;
+  /** The tutorial version (`TUTORIAL_VERSION`) that added this step: the "New items" run plays the steps with `since` above the
+   *  version the player has seen. Absent = part of the original tutorial (v1). */
+  since?: number;
+  /** Framing of the "New items" run (the playground and the finish line): played whenever the run has any new step. */
+  runFrame?: true;
   /** freeze: stop the world, show the card until the gate; objective: a strip at the top; hint: a toast. */
   kind: "freeze" | "objective" | "hint";
   /** The zone that starts the step (the car's lap distance passes it); null = right away. */
@@ -372,7 +375,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "chainShot",
     chapter: 3,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "chainAim",
     gate: CONFIRM,
@@ -387,7 +390,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "chainPair",
     chapter: 3,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "pairAim",
     gate: CONFIRM,
@@ -405,7 +408,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     // wherever it is: it is left where it stands (holding on the grid, far away), which is the lesson. A press may fire from the card
     id: "skyhammer",
     chapter: 3,
-    newItems: true,
+    since: 3,
     kind: "freeze",
     at: "pairOut",
     gate: press("primary"),
@@ -416,7 +419,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "skyDefence",
     chapter: 3,
-    newItems: true,
+    since: 3,
     kind: "freeze",
     at: "pairOut",
     gate: CONFIRM,
@@ -426,7 +429,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "frontFire",
     chapter: 4,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "frontIntro",
     gate: CONFIRM,
@@ -436,7 +439,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "harpoon",
     chapter: 4,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "harpoonAim",
     gate: CONFIRM,
@@ -451,7 +454,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "breakFree",
     chapter: 4,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "breakIn",
     gate: CONFIRM,
@@ -469,7 +472,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "anchor",
     chapter: 4,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "anchorIn",
     gate: CONFIRM,
@@ -484,7 +487,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "ramPlate",
     chapter: 4,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "ramZone",
     gate: CONFIRM,
@@ -501,7 +504,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "rookie",
     chapter: 5,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "rookieIntro",
     gate: CONFIRM,
@@ -558,7 +561,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "smoke",
     chapter: 5,
-    newItems: true,
+    since: 2,
     kind: "freeze",
     at: "smokeZone",
     freezeOn: "missileWarning",
@@ -568,7 +571,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     rookieRefire: 2,
     objective: { spec: { type: "lockBroken" }, timeoutS: 7, maxAttempts: DEFAULT_ROOKIE_ATTEMPTS },
   },
-  { id: "smokeLookBack", chapter: 5, newItems: true, kind: "hint", at: "smokeBack" },
+  { id: "smokeLookBack", chapter: 5, since: 2, kind: "hint", at: "smokeBack" },
   {
     id: "rearGuard",
     chapter: 5,
@@ -625,13 +628,13 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: PLAYGROUND_STEP_ID,
     chapter: 6,
-    newItems: true,
+    runFrame: true,
     kind: "freeze",
     at: "playground",
     gate: CONFIRM,
     setup: { rookie: "follow" },
   },
-  { id: "finish", chapter: 6, newItems: true, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
+  { id: "finish", chapter: 6, runFrame: true, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
 ];
 
 /** Tutorial timing and tolerances (kept here, not in TUNING: nothing else reads them). */
@@ -676,6 +679,16 @@ export function stepCheckpoint(
 }
 
 /** The steps a tutorial run plays: the whole script, or the short "New items" run. */
-export function tutorialStepsFor(run?: TutorialRun): readonly TutorialStep[] {
-  return run === "newItems" ? TUTORIAL_STEPS.filter((st) => st.newItems) : TUTORIAL_STEPS;
+export function tutorialStepsFor(run?: TutorialRun, seenVersion = 0): readonly TutorialStep[] {
+  return run === "newItems" ? newItemSteps(seenVersion) : TUTORIAL_STEPS;
+}
+
+/**
+ * The "New items" run for a player who has seen tutorial version `seenVersion` (missing / 0 / 1 = the original tutorial; a step without `since` is never new):
+ * the steps added since (`since` > seen) in script order, plus the run's framing (`runFrame`: playground, finish). Nothing
+ * new = an empty list (no framing alone).
+ */
+export function newItemSteps(seenVersion: number): readonly TutorialStep[] {
+  const fresh = TUTORIAL_STEPS.filter((st) => (st.since ?? 0) > seenVersion);
+  return fresh.length === 0 ? [] : TUTORIAL_STEPS.filter((st) => st.runFrame || (st.since ?? 0) > seenVersion);
 }
