@@ -570,7 +570,7 @@ export const TUNING = {
     turnRate: 3.2, // rad/s
     lifetime: 4, // [spec] seconds before self-destruct
     armTime: 0.15, // cannot hit anything (incl. owner) before this
-    lockRange: 150, // [spec]
+    lockRange: 200, // v27 (was 150)
     lockConeDeg: 35, // [spec] half-angle in front of the owner
     hitRadius: 2.2, // proximity fuse
     explosionImpulse: 16500, // N*s on a direct hit: away (mostly sideways) + upward; v22 (was 13500 / 0.4; 9000 / 0.55 before weapons v7)
@@ -579,6 +579,13 @@ export const TUNING = {
     spawnAhead: 2.8,
     spawnUp: 0.5,
     flyHeight: 0.8, // cruise altitude above the ground
+    // v27 dumb fire (weapons/dumbFire.ts): with no target the missile keeps its heading and holds flyHeight above the TERRAIN
+    dumbFire: {
+      gain: 0.5, // vertical direction per metre of height error
+      maxDescent: 0.25, // most it dives (vertical per horizontal): a bridge edge is not a drop into the valley
+      maxClimb: 0.6,
+      maxPitchY: 0.35, // launch dir.y from the owner's pitch is clamped to this
+    },
     leadFactor: 1, // aim-ahead multiplier on the target's velocity * time-to-impact
     splashFactor: 0.65, // impulse of the falloff splash on non-struck cars, relative to explosionImpulse
     // v22: HP of the falloff splash on non-struck cars, relative to the direct hit's hp (x the same 1 - d / radius falloff)
@@ -636,7 +643,7 @@ export const TUNING = {
       skyhammer: { slot: "roof", button: "primary", charges: 1, maxCharges: 1 }, // HUD name SKYHAMMER
     },
     // The rear lock cone (a missile fired with Look back held, and the Tail-gunner): nearest car behind the owner.
-    rearLock: { range: 120, coneDeg: 40 },
+    rearLock: { range: 220, coneDeg: 50 }, // v27 (was 120 / 40)
     // Item roll weight by race position: [weight for the leader, weight for the last car], linear in between
     // (src/weapons/rollWeights.ts). Leaders get more defence (Tail-gunner, Flares), the back of the pack more Seeker/Hornet.
     roll: {
@@ -753,8 +760,8 @@ export const TUNING = {
     chainshot: {
       speed: 85, // m/s
       rangeM: 150, // m of flight before it drops
-      spanM: 3.5, // m between the two weights
-      heightWindowM: 1.15, // m: a car whose centre is this far above / below the chain's height is missed (bridges)
+      spanM: 5.0, // m between the two weights (v27, was 3.5)
+      heightWindowM: 1.3, // v27 (was 1.15) m: a car whose centre is this far above / below the chain's height is missed (bridges)
       gravity: 1.6, // m/s^2: a little drop over the flight
       clearanceM: 0.45, // m above the ground the chain keeps skimming at (a hill does not eat it)
       spawnAhead: 2.8,
@@ -786,7 +793,7 @@ export const TUNING = {
       // The chain lying on the road (scenery hit or the end of the range): wraps the first car over it, lightly, then it is gone.
       lying: {
         ttlS: 4,
-        radiusM: 1.9, // m: a car centre this close (flat) wraps
+        radiusM: 2.4, // v27 (was 1.9) m: a car centre this close (flat) wraps
         heightWindowM: 1.3,
         hp: 2,
         wrap: { durationS: 0.6, steerMax: 0.4, gripMul: 0.75, partHp: 6, partGain: 1, spin: 0 },
@@ -850,7 +857,7 @@ export const TUNING = {
       count: 6,
       intervalS: 0.1, // 6 rockets over 0.5 s
       fanDeg: 24, // total width of the launch fan
-      lockRange: 100,
+      lockRange: 140, // v27 (was 100)
       lockConeDeg: 30,
       maxTargets: 3,
       speed: 75,
@@ -1292,7 +1299,7 @@ export const TUNING = {
     combat: {
       pressTicks: 4, // the use-item button is held this many ticks, then released (a real rising edge)
       holdCapS: 20, // a held item is fired at the first lock after this long, whatever the shot
-      goodDistM: [50, 110], // m: a "good" shot is this close, at aggression 0 and 1 (the lock range is 150)
+      goodDistM: [70, 150], // m: a "good" shot is this close, at aggression 0 and 1 (the lock range is 200; v27 was [50, 110])
       straightSteer: 0.1, // |steer| below this counts as a straight (the missile tracks well from a straight)
       lockLostTicks: 12, // the lock must be gone this long before the bot forgets how long it has had it
       fullM: 60, // m before a box or pad at which its full offset is reached (blended in from boxRangeM)
@@ -1324,8 +1331,8 @@ export const TUNING = {
       // --- weapons v3 items (docs/AI.md "Items")
       dartRangeM: 60, // m: Darts are fired at a car this close on the nose line ...
       dartConeDeg: 2.5, // ... within this many degrees (the dart flies straight; the fuse is 1.4 m)
-      tailRangeM: 50, // m: the Tail-gunner is fired at a car this close behind (the rear lock)
-      rearSeekerRangeM: 45, // m: a Seeker is fired backward (Look back held) at a rear lock this close, with no lock ahead
+      tailRangeM: 80, // m (v27, was 50): the Tail-gunner is fired at a car this close behind (the rear lock)
+      rearSeekerRangeM: 70, // m (v27, was 45): a Seeker is fired backward (Look back held) at a rear lock this close, with no lock ahead
       hornetMinTargets: 2, // cars locked at once that make the swarm worth firing (one car: after itemPatienceS)
       flareRangeM: [20, 60], // m: a homing projectile aimed at the bot this close is answered with flares, at aggression 0 and 1 (easy is late, expert early)
       boostClearM: [120, 60], // m: the Boost burns while the bot's speed profile shows no braking zone this far ahead, at skill.push 0 and 1 (a corner exit onto a short straight burns too)
@@ -1347,11 +1354,11 @@ export const TUNING = {
       // --- chain shot (roof item, Primary: weapons/chainshot.ts, docs/AI.md "Chain shot")
       chainMinM: 15, // m: a car closer than this is not worth the shot ...
       chainMaxM: 70, // ... and the chain flies 80 m: only cars up to this far are shot at
-      chainSoloLatM: 1.2, // m: a lone car is shot at only when its centre is this close to the nose line (the chain is unguided)
-      chainPairLatM: 2.2, // m: each of two cars side by side is inside the span (half 1.75 m + a car's half width, with a margin)
+      chainSoloLatM: 1.8, // v27 (was 1.2, span 3.5) // m: a lone car is shot at only when its centre is this close to the nose line (the chain is unguided)
+      chainPairLatM: 3.0, // m: each of two cars side by side is inside the span (half 2.5 m + a car's half width, with a margin; v27 was 2.2)
       chainPairAlongM: 8, // m: two cars this close along the road count as side by side
       chainSoloWaitS: 0.5, // s a lone car must stay on the nose line, on top of the reaction time (a pair is shot at the reaction time)
-      chainDodgeMul: 2.2, // the dodge weave (dodgeWeaveM) is this much bigger against an incoming chain: the span is 3.5 m wide
+      chainDodgeMul: 2.8, // v27 (was 2.2); // the dodge weave (dodgeWeaveM) is this much bigger against an incoming chain: the span is 5 m wide
       gatlingStartDelayS: [0.5, 0.15], // s a target must stay in the cone before the bot holds Primary, at aggression 0 and 1 (easy starts late)
       gatlingKeepS: [0.2, 1], // s the bot keeps holding after the target left the cone, at aggression 0 and 1 (easy stops early)
       gatlingRangeM: [45, 85], // m: the bot opens fire at a car this close, at aggression 0 and 1 (the gun reaches 90)

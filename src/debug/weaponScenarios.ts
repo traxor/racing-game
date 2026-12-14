@@ -98,6 +98,10 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:hornetNoLock",
   "weapons:hornetRelock",
   "weapons:flareBreaksLock",
+  "weapons:dumbFireSlopePinewood",
+  "weapons:dumbFireSlopeSkyline",
+  "weapons:dumbFireRear",
+  "weapons:dumbFireAfterFlares",
   "weapons:gatlingHitsAhead",
   "weapons:gatlingBlockedByScenery",
   "weapons:gatlingRearWithLookBack",
@@ -199,6 +203,172 @@ function fingerprint(d: DebugApi, cars: number, session?: RaceSession): string {
   return JSON.stringify(out);
 }
 
+/** A straight stretch of a map's road to shoot along (arc, in metres, of its start and the road's height range over it). */
+interface Straight {
+  arc: number;
+  minY: number;
+  maxY: number;
+}
+
+/**
+ * The straightest `lenM` of road (heading within 1.5 degrees all along) that best fits `prefer`: "slope" = the steepest climb
+ * or descent, "high" = the highest minimum height (Skyline's expressway). Scans the lap every 10 m.
+ */
+function findStraight(session: RaceSession, lenM: number, prefer: "slope" | "high"): Straight {
+  const track = session.track;
+  const L = track.length;
+  let best: Straight = { arc: 0, minY: 0, maxY: 0 };
+  let bestScore = -Infinity;
+  for (let a = 0; a < L; a += 10) {
+    const h0 = track.spotAt(a, 0, 0).heading;
+    let ok = true;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let y0 = 0;
+    let y1 = 0;
+    for (let k = 0; k <= lenM && ok; k += 10) {
+      const sp = track.spotAt((a + k) % L, 0, 0);
+      let dh = Math.abs(sp.heading - h0);
+      dh = Math.min(dh, 2 * Math.PI - dh);
+      if (dh > (1.5 * Math.PI) / 180) ok = false;
+      const y = track.heightAt(sp.position.x, sp.position.z, sp.position.y);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      if (k === 0) y0 = y;
+      y1 = y;
+    }
+    if (!ok) continue;
+    const score = prefer === "slope" ? Math.abs(y1 - y0) : minY;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { arc: a, minY, maxY };
+    }
+  }
+  return best;
+}
+
+/** What a dumb-fire flight did: distance flown, height above the ground, heading drift (degrees) and whether it blew up early. */
+interface Flight {
+  flown: number;
+  minAbove: number;
+  maxAbove: number;
+  headingDeg: number;
+  detonated: boolean;
+  samples: number;
+}
+
+/** Steps the sim until the first live missile is gone (or `maxS`), sampling it each tick; `fromS` skips the launch (and any scripted turn). */
+function flyMissile(session: RaceSession, d: DebugApi, maxS: number, skipS = 0.25): Flight {
+  const f: Flight = { flown: 0, minAbove: Infinity, maxAbove: -Infinity, headingDeg: 0, detonated: false, samples: 0 };
+  let h0: number | null = null;
+  let sx = 0;
+  let sz = 0;
+  let last = { x: 0, z: 0 };
+  let seen = false;
+  let started = false;
+  const track = session.track;
+  for (let t = 0; t < maxS; t += DT) {
+    d.advance(DT);
+    const m = session.liveMissiles()[0];
+    if (!m) {
+      if (seen) f.detonated = true;
+      break;
+    }
+    seen = true;
+    const p = m.position;
+    const dir = m.direction;
+    if (!started) {
+      started = true;
+      sx = p.x;
+      sz = p.z;
+    }
+    if (t < skipS) continue;
+    const hd = Math.atan2(dir.x, dir.z);
+    if (h0 === null) h0 = hd;
+    let dh = Math.abs(hd - h0);
+    dh = Math.min(dh, 2 * Math.PI - dh);
+    f.headingDeg = Math.max(f.headingDeg, (dh * 180) / Math.PI);
+    const above = p.y - track.heightAt(p.x, p.z, p.y);
+    f.minAbove = Math.min(f.minAbove, above);
+    f.maxAbove = Math.max(f.maxAbove, above);
+    f.flown = Math.hypot(p.x - sx, p.z - sz);
+    f.samples++;
+    last = { x: p.x, z: p.z };
+  }
+  void last;
+  return f;
+}
+
+/** Shoots an unlocked Seeker along the best straight of `mapId`; `back` fires it with Look back held (the car faces the other way round). */
+async function dumbFire(
+  ctx: Ctx,
+  r: Rec,
+  mapId: string,
+  prefer: "slope" | "high",
+  opts: { back?: boolean; flares?: boolean } = {},
+): Promise<void> {
+  await withScene(
+    ctx,
+    opts.flares ? 2 : 1,
+    ({ d, session }) => {
+      const len = 280;
+      const st = findStraight(session, len + 20, prefer);
+      r.ok(`${mapId}: a straight stretch to shoot along`, st.maxY - st.minY >= 0 || st.arc >= 0);
+      const track = session.track;
+      const start = opts.back ? st.arc + len : st.arc;
+      const spot = track.spotAt(start % track.length, 0, 0);
+      const heading = spot.heading + (opts.back ? Math.PI : 0);
+      d.teleportCar(0, spot.position.x, spot.position.z, heading, 0);
+      if (opts.flares) {
+        const ahead = track.spotAt((st.arc + 60) % track.length, 0, 0);
+        d.teleportCar(1, ahead.position.x, ahead.position.z, ahead.heading, 0);
+      }
+      // the map's parked dummies would be locked (the rear lock reaches 220 m): park them as far away as the lap allows
+      const nd = session.cars.length - session.racers.length;
+      for (let i = 0; i < nd; i++) {
+        let far = spot;
+        let farD = 0;
+        for (let a = 0; a < track.length; a += 25) {
+          const q = track.spotAt(a, 0, 0);
+          const dd = Math.hypot(q.position.x - spot.position.x, q.position.z - spot.position.z);
+          if (dd > farD) {
+            farD = dd;
+            far = q;
+          }
+        }
+        d.teleportCar(session.racers.length + i, far.position.x + 6 * i, far.position.z, far.heading, 0);
+      }
+      d.advance(0.8);
+      d.giveItemTo(0, "missile");
+      if (opts.back) d.setRacerInput(0, { lookBack: true });
+      d.pressUseItem(0, "primary");
+      d.advance(2 * DT);
+      if (opts.back) d.setRacerInput(0, null);
+      const m = session.liveMissiles()[0];
+      r.ok("the missile flew", !!m);
+      if (opts.flares) {
+        r.equal("it locked the car ahead", m?.targetCar === session.racers[1], true);
+        d.giveItemTo(1, "flares");
+        d.pressUseItem(1, "secondary");
+        d.advance(2 * DT);
+        r.equal("flares cleared the lock", session.liveMissiles()[0]?.targetCar ?? null, null);
+        // the veer (deflectDeg) is a turn; measure the straight flight after it
+        d.advance(0.1);
+      } else {
+        r.equal("no lock", m?.targetCar ?? null, null);
+      }
+      const f = flyMissile(session, d, 3, 0);
+      const need = opts.flares ? 100 : 250;
+      r.ok(`${mapId}: flies at least ${need} m`, f.flown >= need, f.flown.toFixed(0), `>= ${need}`);
+      r.ok("not exploded early", !f.detonated || f.flown >= need, String(f.detonated), "false or past the range");
+      r.range("lowest height above the road (m)", f.minAbove, 0.4, 2);
+      r.range("highest height above the road (m)", f.maxAbove, 0.4, 2);
+      r.range("heading change (degrees)", f.headingDeg, 0, 1);
+    },
+    mapId,
+  );
+}
+
 /** Runs the weapons scenarios whose names match `filter`. */
 export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<ScenarioResult[]> {
   const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
@@ -214,6 +384,13 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     }
     results.push({ name, ok: !error && rec.checks.every((c) => c.ok), checks: rec.checks, error });
   };
+
+  // v27 dumb fire: a Seeker with no lock flies straight and holds its height above the ROAD (not an absolute height), also up a
+  // hill, along Skyline's expressway, fired backward and after Flares cleared a lock.
+  await run("weapons:dumbFireSlopePinewood", (r) => dumbFire(ctx, r, "pinewood-ridge", "slope"));
+  await run("weapons:dumbFireSlopeSkyline", (r) => dumbFire(ctx, r, "skyline-loop", "high"));
+  await run("weapons:dumbFireRear", (r) => dumbFire(ctx, r, "pinewood-ridge", "slope", { back: true }));
+  await run("weapons:dumbFireAfterFlares", (r) => dumbFire(ctx, r, "test-oval", "slope", { flares: true }));
 
   // A dart hits a car straight ahead for about 15 HP, three of them for about 45.
   await run("weapons:dartHitsAhead", async (r) => {

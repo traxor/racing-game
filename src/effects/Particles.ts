@@ -39,6 +39,19 @@ import { PART_ENGINE } from "../vehicle/Damage";
 import type { Car } from "../vehicle/Car";
 import { PROJECTILE_LOOKS } from "../weapons/MissileVisual";
 import { smokeTrailing } from "../weapons/smokeItem";
+import { violentScale } from "./debrisMath";
+import { MAX_CLOUDS, setAtmosphereClouds } from "./Atmosphere";
+
+/** Blasts at or above this scale add the Skyhammer's own big dust ring (RaceSession.explosionAt) instead of the small one. */
+const SKY_RING_MIN = 1.5;
+/** A struck car's velocity (Car.velocity): what an explosion's cloud and debris are carried along with. */
+export interface Carry {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+/** Share of the struck car's velocity the black cloud starts with. */
+const CLOUD_CARRY = 0.9;
 
 type GradientStop = [t: number, color: [number, number, number, number]];
 
@@ -66,6 +79,8 @@ interface Spec {
    * Smoke item uses it; the older effects were tuned with the absolute values.
    */
   sizeGradientScaled?: boolean;
+  /** Always a CPU ParticleSystem (exact burst counts: a GPU burst emits count / window, so 1 can come out 0 or 2). */
+  cpu?: boolean;
   velocityGradient?: [number, number][];
   angularSpeed?: [number, number];
   initialRotation?: [number, number];
@@ -204,6 +219,11 @@ export class Particles {
   private kSmokeBurst!: Kind;
   private kDustRing!: Kind;
   private readonly warmShots: OneShot[] = [];
+  /** WP5: 1 = full, less on low / phones: scales the black smoke count (the overdraw-heavy layer). */
+  private quality = 1;
+  /** WP5: debris + shock shell (effects/Debris.ts), fed on every explosion (also the replica's). */
+  private blastHook: ((position: Vector3, scale: number, carry: Carry | null) => void) | null = null;
+  private readonly smokeDense: Texture;
   private readonly warmTrails: Trail[] = [];
   /** this.time at which a warm-up started by setGpu parks its systems (-1: none pending). */
   private warmEndAt = -1;
@@ -229,6 +249,9 @@ export class Particles {
     if (this.useGpu && scene.getEngine().isWebGPU) this.guardMultiRender();
     this.blob = this.makeBlobTexture("pBlob", false);
     this.smoke = this.makeBlobTexture("pSmoke", true);
+    this.smokeDense = this.makeCloudTexture();
+    // the haze post-process cannot see particles: it is told where the black clouds are (soft spheres), see Atmosphere
+    setAtmosphereClouds(scene, (pos, alpha) => this.fillAtmosphereClouds(pos, alpha));
     this.spark = this.makeSparkTexture();
 
     // One pooled light, created up-front at intensity 0: adding/removing lights at runtime
@@ -254,6 +277,21 @@ export class Particles {
     return sink ? this.light : null;
   }
 
+  /** WP5: black smoke count factor (1 full; 0.5 on the low preset / phones). */
+  setQuality(q: number): void {
+    this.quality = Math.min(1, Math.max(0.2, q));
+  }
+
+  /** WP5: called on every explosion with the blast point and scale (the debris and shock shell live in effects/Debris.ts). */
+  setBlastHook(hook: ((position: Vector3, scale: number, carry: Carry | null) => void) | null): void {
+    this.blastHook = hook;
+  }
+
+  /** The soft smoke blob (shared with Debris' trail puffs; owned and disposed here). */
+  get smokeTexture(): Texture {
+    return this.smoke;
+  }
+
   /** See the header comment: flush WebGPU commands when a second scene render starts in one engine frame. */
   private guardMultiRender(): void {
     const engine = this.scene.getEngine();
@@ -274,11 +312,13 @@ export class Particles {
     const smoke = this.smoke;
     const spark = this.spark;
     const z = Vector3.Zero();
-    // 8 per layer: a pack of 8 in combat overlaps more blasts than 4 (each extra system built mid-race makes its own
-    // textures: ~40 per race with 4)
-    // (the smoke lives longest: 12)
+    // 12 per layer (v27, was 8): a Hornet salvo is 6 blasts at once, so a Seeker plus a salvo left 1 free; each extra
+    // system built mid-race makes its own textures. The smokes live longest: 16.
     for (const [spec, count] of this.explosionSpecs())
-      this.kExplosion.push({ kind: this.mkKind(spec, spec.name === "boomSmoke" ? 12 : 8), count });
+      this.kExplosion.push({
+        kind: this.mkKind(spec, spec.name === "boomSmoke" || spec.name === "boomBlack" ? 16 : 12),
+        count,
+      });
     this.kPickup = this.mkKind(this.pickupSpec());
     this.kRepair = this.mkKind(this.repairSpec());
     this.kImpact = this.mkKind(this.sparkSpec(TMP_UP), 3);
@@ -512,6 +552,7 @@ export class Particles {
       angularSpeed: [-0.8, 0.8],
       initialRotation: [0, 6.28],
     });
+    this.kDustRing.prefill = 8; // every blast throws a small ring now
     // deploy puffs: one kind per tint (the colour gradient is baked into a system); RaceSession's tints
     for (const t of DEPLOY_TINTS) this.puffKind(t[0], t[1], t[2]);
     for (const look of Object.values(PROJECTILE_LOOKS)) this.trailKind(look.trail);
@@ -660,6 +701,9 @@ export class Particles {
     ps.stop();
     ps.emitRate = 0;
     if (ps instanceof ParticleSystem) ps.manualEmitCount = -1;
+    // drop leftovers: a warm-up burst is parked while its particle still lives (endWarm), and a parked system never ages,
+    // so the next use would start with a stale particle 500 m down (the black cloud's depth stand-in followed it, v27)
+    ps.reset();
     this.scene.removeParticleSystem(ps);
     o.kind.free.push(o);
   }
@@ -1308,7 +1352,11 @@ export class Particles {
   }
 
   /** An explosion; `scale` 1 = the Seeker's, smaller for darts and hornets (fewer, smaller, slower particles; weaker light). */
-  explosion(position: Vector3, scale = 1): void {
+  /**
+   * `carry`: the velocity of the car the blast struck (null: a hit on the ground / scenery). The cloud and the debris keep part of
+   * it for a moment: a world-fixed blast on a car at speed was behind the camera within half a second and never seen (v27).
+   */
+  explosion(position: Vector3, scale = 1, carry: Carry | null = null): void {
     const p = this.scratchAt(position, 0.4);
 
     if (this.flashSink) {
@@ -1326,6 +1374,28 @@ export class Particles {
     for (const e of this.kExplosion) {
       const o = this.take(e.kind);
       o.at.copyFrom(p);
+      const black = e.kind.spec.name === "boomBlack";
+      if (black) {
+        // one cloud: its size follows the blast (violentScale keeps a floor for Hornet / Darts / mine, the Skyhammer is
+        // bigger) through the particle scale (the scaled size gradient ignores minSize); low / touch make it a bit smaller
+        const k = Math.min(violentScale(scale), 1.6) * (0.85 + 0.15 * this.quality);
+        o.ps.minScaleX = o.ps.maxScaleX = o.ps.minScaleY = o.ps.maxScaleY = k;
+        o.at.y += 0.24 * e.kind.spec.size[0] * k; // centred above the road: a sprite cut by the road would show a hard line
+        const box = o.box!;
+        if (carry) {
+          // carried along (horizontal), then the velocity gradient drags it to a hang
+          box.direction1.set(carry.x * CLOUD_CARRY, 0, carry.z * CLOUD_CARRY);
+          box.direction2.copyFrom(box.direction1);
+          o.ps.minEmitPower = o.ps.maxEmitPower = 1;
+        } else {
+          box.direction1.setAll(0);
+          box.direction2.setAll(0);
+          o.ps.minEmitPower = o.ps.maxEmitPower = 0;
+        }
+        this.fire(o, 1);
+        continue;
+      }
+      const n = full ? e.count : Math.max(3, Math.round(e.count * scale));
       if (!full) {
         const sp = e.kind.spec;
         o.ps.minSize = sp.size[0] * size;
@@ -1333,8 +1403,14 @@ export class Particles {
         o.ps.minEmitPower = sp.power[0] * power;
         o.ps.maxEmitPower = sp.power[1] * power;
       }
-      this.fire(o, full ? e.count : Math.max(3, Math.round(e.count * scale)));
+      this.fire(o, n);
     }
+    // a fast flat ring of dust over the ground (the Skyhammer adds its own bigger one in RaceSession.explosionAt)
+    if (scale < SKY_RING_MIN) {
+      const k = Math.min(1, Math.max(0.3, scale));
+      this.dustRing(position, 0.45 * k, Math.round(26 * k * this.quality));
+    }
+    this.blastHook?.(p, scale, carry);
   }
 
   /** The flare burst behind a car: bright sparks thrown backward (`back` = unit direction away from the car's nose) and a short glow. */
@@ -1371,14 +1447,14 @@ export class Particles {
   }
 
   /** A ring of dust thrown outward along the ground at `position` (the Skyhammer's impact); `scale` 1 = the full ring. */
-  dustRing(position: Vector3, scale = 1): void {
+  dustRing(position: Vector3, scale = 1, count = 46): void {
     const o = this.take(this.kDustRing);
     o.at.copyFrom(position);
     o.at.y += 0.3;
     const sp = o.kind.spec;
     o.ps.minEmitPower = sp.power[0] * scale;
     o.ps.maxEmitPower = sp.power[1] * scale;
-    this.fire(o, 46);
+    this.fire(o, Math.max(4, count));
   }
 
   /** A short dust puff where a deployable (oil, spikes, barrier, mine) lands; `tint` = the puff colour (linear rgb). */
@@ -1444,45 +1520,11 @@ export class Particles {
       ],
       [
         {
-          name: "boomFire",
-          texture: this.blob,
-          capacity: 160,
-          emitRate: 0,
-          life: [0.45, 0.95],
-          size: [2.6, 5],
-          power: [4, 11],
-          additive: true,
-          gravity: new Vector3(0, 3, 0),
-          dir1: new Vector3(-1, -0.2, -1),
-          dir2: new Vector3(1, 1, 1),
-          sphere: [0.7, 1],
-          colors: [
-            [0, [1, 0.95, 0.7, 1]],
-            [0.2, [1, 0.55, 0.12, 0.95]],
-            [0.55, [0.55, 0.12, 0.03, 0.6]],
-            [1, [0.12, 0.05, 0.03, 0]],
-          ],
-          sizeGradient: [
-            [0, 0.5],
-            [0.3, 1],
-            [1, 0.6],
-          ],
-          velocityGradient: [
-            [0, 1],
-            [1, 0.08],
-          ],
-          angularSpeed: [-2, 2],
-          initialRotation: [0, 6.28],
-        },
-        90,
-      ],
-      [
-        {
           name: "boomSmoke",
           texture: this.smoke,
           capacity: 120,
           emitRate: 0,
-          life: [1.6, 3],
+          life: [2.2, 3.8],
           size: [3, 6],
           power: [1.5, 5],
           additive: false,
@@ -1507,6 +1549,78 @@ export class Particles {
           initialRotation: [0, 6.28],
         },
         60,
+      ],
+      [
+        {
+          name: "boomBlack",
+          // after boomSmoke on purpose: systems draw in the order a blast takes them, and the grey puffs drawn over the cloud
+          // turned it grey (v27 browser check)
+          // v27: ONE big round cloud per blast (was 85 overlapping puffs: ~10 layers of sorted alpha over the screen). It swells
+          // out fast (the burst), then hangs and lifts a little; the billowy look is in the texture (makeCloudTexture).
+          texture: this.smokeDense,
+          capacity: 2,
+          cpu: true,
+          emitRate: 0,
+          life: [3.2, 3.8],
+          size: [10, 11], // m across at full size, Seeker scale 1 (per blast: the particle scale, see explosion())
+          power: [0, 0],
+          additive: false,
+          gravity: new Vector3(0, 0.35, 0),
+          dir1: Vector3.Zero(),
+          dir2: Vector3.Zero(),
+          colors: [
+            [0, [0.11, 0.1, 0.1, 1]],
+            [0.7, [0.12, 0.11, 0.11, 0.95]],
+            [1, [0.14, 0.14, 0.14, 0]],
+          ],
+          sizeGradient: [
+            [0, 0.3],
+            [0.08, 0.85],
+            [0.3, 1],
+            [1, 1.2],
+          ],
+          sizeGradientScaled: true,
+          velocityGradient: [
+            [0, 1],
+            [0.3, 0.55],
+            [1, 0.04],
+          ],
+        },
+        1,
+      ],
+      [
+        {
+          name: "boomFire",
+          texture: this.blob,
+          capacity: 220,
+          emitRate: 0,
+          life: [0.45, 1.0],
+          size: [3.4, 6.5],
+          power: [4, 11],
+          additive: true,
+          gravity: new Vector3(0, 5, 0), // a brief upward fireball lobe
+          dir1: new Vector3(-1, -0.2, -1),
+          dir2: new Vector3(1, 1, 1),
+          sphere: [0.7, 1],
+          colors: [
+            [0, [1, 0.95, 0.7, 1]],
+            [0.2, [1, 0.55, 0.12, 0.95]],
+            [0.55, [0.55, 0.12, 0.03, 0.6]],
+            [1, [0.12, 0.05, 0.03, 0]],
+          ],
+          sizeGradient: [
+            [0, 0.5],
+            [0.3, 1],
+            [1, 0.6],
+          ],
+          velocityGradient: [
+            [0, 1],
+            [1, 0.08],
+          ],
+          angularSpeed: [-2, 2],
+          initialRotation: [0, 6.28],
+        },
+        118,
       ],
       [
         {
@@ -1707,7 +1821,26 @@ export class Particles {
     };
   }
 
+  /** The live black clouds for the haze (Atmosphere): centre, the sprite's half width and its opacity; newest first. */
+  private fillAtmosphereClouds(pos: number[], alpha: number[]): number {
+    let n = 0;
+    for (let i = this.oneShots.length - 1; i >= 0 && n < MAX_CLOUDS; i--) {
+      const o = this.oneShots[i]!;
+      if (o.kind.spec.name !== "boomBlack" || !(o.ps instanceof ParticleSystem)) continue;
+      const pt = o.ps.particles[0];
+      if (!pt || pt.color.a < 0.02) continue;
+      pos[n * 4] = pt.position.x;
+      pos[n * 4 + 1] = pt.position.y;
+      pos[n * 4 + 2] = pt.position.z;
+      pos[n * 4 + 3] = 0.5 * pt.size * pt.scale.x;
+      alpha[n] = pt.color.a;
+      n++;
+    }
+    return n;
+  }
+
   dispose(): void {
+    setAtmosphereClouds(this.scene, null);
     this.scene.onBeforeRenderObservable.remove(this.multiRenderObserver);
     this.multiRenderObserver = null;
     for (const fx of this.cars) {
@@ -1738,6 +1871,7 @@ export class Particles {
     this.light.dispose();
     this.blob.dispose();
     this.smoke.dispose();
+    this.smokeDense.dispose();
     this.spark.dispose();
   }
 
@@ -1753,7 +1887,7 @@ export class Particles {
   /** Builds a system (GPU if enabled/supported, else CPU) from a spec. Not started. */
   private build(spec: Spec, emitter: AbstractMesh | Vector3): IParticleSystem {
     let ps: IParticleSystem;
-    if (this.useGpu) {
+    if (this.useGpu && !spec.cpu) {
       try {
         ps = new GPUParticleSystem(spec.name, { capacity: spec.capacity, emitRateControl: true }, this.scene);
       } catch (e) {
@@ -1832,6 +1966,75 @@ export class Particles {
     } else {
       blob(s / 2, s / 2, s / 2, 1);
     }
+    tex.update();
+    tex.hasAlpha = true;
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    return tex;
+  }
+
+  /**
+   * The black cloud (v27): a round billowy mass of overlapping lumps in one sprite, lit from above (lighter lumps on the
+   * upper side, the particle colour multiplies it), with an opaque body and a soft lumpy outline.
+   */
+  private makeCloudTexture(): Texture {
+    const s = 256;
+    const tex = new DynamicTexture("pSmokeCloud", { width: s, height: s }, this.scene, false);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, s, s);
+    const lump = (cx: number, cy: number, r: number, grey: number, a: number, hold: number): void => {
+      const g = ctx.createRadialGradient(cx, cy - r * 0.25, 0, cx, cy, r);
+      const hi = Math.round(255 * grey);
+      const lo = Math.round(255 * grey * 0.6);
+      g.addColorStop(0, `rgba(${hi},${hi},${hi},${a})`);
+      g.addColorStop(hold * 0.7, `rgba(${lo},${lo},${lo},${a * 0.8})`);
+      g.addColorStop(Math.min(0.95, hold * 0.7 + 0.25), `rgba(${lo},${lo},${lo},${a * 0.3})`);
+      g.addColorStop(1, `rgba(${lo},${lo},${lo},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    const c = s / 2;
+    const rnd = (lo: number, hi: number): number => lo + Math.random() * (hi - lo);
+    // everything stays inside the sprite (distance + radius <= 0.48 s): a lump cut by the quad's edge shows a straight line
+    const lumps: [number, number, number, number, number][] = []; // x, y, r, alpha, hold
+    // outer wisps first (under the rest): a thin, ragged fringe so the outline is not a ring of equal bumps
+    for (let i = 0; i < 12; i++) {
+      const ang = rnd(0, Math.PI * 2);
+      const r = s * rnd(0.05, 0.1);
+      const d = Math.min(s * rnd(0.26, 0.38), s * 0.48 - r);
+      lumps.push([c + Math.cos(ang) * d, c + Math.sin(ang) * d, r, rnd(0.25, 0.45), 0.3]);
+    }
+    // the rim: uneven lumps at uneven distances
+    for (let i = 0; i < 13; i++) {
+      const ang = (i / 13) * Math.PI * 2 + rnd(-0.35, 0.35);
+      const r = s * rnd(0.08, 0.16);
+      const d = Math.min(s * rnd(0.12, 0.27), s * 0.48 - r);
+      lumps.push([c + Math.cos(ang) * d, c + Math.sin(ang) * d, r, rnd(0.9, 1), 0.5]);
+    }
+    // the body's inner billows
+    for (let i = 0; i < 8; i++) {
+      const ang = rnd(0, Math.PI * 2);
+      const d = s * rnd(0, 0.13);
+      lumps.push([c + Math.cos(ang) * d, c + Math.sin(ang) * d, s * rnd(0.1, 0.16), 1, 0.55]);
+    }
+    const draw = ([x, y, r, al, hold]: [number, number, number, number, number]): void =>
+      lump(x, y, r, 0.4 + 0.6 * (1 - y / s), al, hold);
+    for (const l of lumps.slice(0, 12)) draw(l); // the fringe, under everything
+    lump(c, c + s * 0.02, s * 0.3, 0.4, 1, 0.75); // the dense core
+    for (const l of lumps.slice(12).sort((p, q) => q[1] - p[1])) draw(l); // bottom to top: the lit upper lumps overlap
+    // a round, soft silhouette: the lumps only shade the inside, the outline is one smooth falloff (no crisp bumps)
+    ctx.globalCompositeOperation = "destination-in";
+    const mask = ctx.createRadialGradient(c, c, 0, c, c, s * 0.5);
+    mask.addColorStop(0, "rgba(0,0,0,1)");
+    mask.addColorStop(0.5, "rgba(0,0,0,1)");
+    mask.addColorStop(0.72, "rgba(0,0,0,0.75)");
+    mask.addColorStop(0.88, "rgba(0,0,0,0.25)");
+    mask.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = mask;
+    ctx.fillRect(0, 0, s, s);
+    ctx.globalCompositeOperation = "source-over";
     tex.update();
     tex.hasAlpha = true;
     tex.wrapU = Texture.CLAMP_ADDRESSMODE;

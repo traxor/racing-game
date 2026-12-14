@@ -701,18 +701,43 @@ export function tetherWhine(seed: number): Float32Array {
 
 // ---------------------------------------------------------------- chain shot (v23)
 
-/** Chain shot in flight (loop, the projectile, spatial): two weights whirling round, a pulsing whoosh with a thin chain rattle. */
+/** Chain shot launch: a mortar-like thump (a sine drop 90 -> 45 Hz under a noise transient), links paying out in a metal rattle and a short whoosh. */
+export function chainLaunch(seed: number): Float32Array {
+  const n = seconds(0.9);
+  const r = rng(seed);
+  const thump = env(osc(n, expSweep(90, 45, 0.12)), attDecay(0.002, 0.16));
+  const knock = env(osc(n, expSweep(230, 70, 0.05)), attDecay(0.001, 0.04));
+  const crack = env(filt(whiteNoise(n, seed), "bandpass", 900, 0.7), attDecay(0.0005, 0.03));
+  const rattle = env(
+    filt(
+      impulses(n, seed + 2, (t) => 70 + 50 * Math.exp(-t * 3), 1.4),
+      "bandpass",
+      2400 + r() * 300,
+      1.2,
+    ),
+    (t) => Math.min(1, t / 0.02) * Math.exp(-t * 4.5),
+  );
+  const whoosh = env(filt(pinkNoise(n, seed + 3), "bandpass", 1100, 0.7), (t) => Math.min(1, t / 0.04) * Math.exp(-t * 7));
+  return finish(
+    drive(sum(n, [thump, 0.95], [knock, 0.5], [crack, 0.55], [pk(rattle, 1), 0.5], [whoosh, 0.35]), 1.25),
+    0.9,
+    0.06,
+  );
+}
+
+/** Chain shot in flight (loop, the projectile, spatial): two heavy weights whirling round, a deep "wom-wom" pulse (7 beats a second) over a whoosh with a thin chain rattle. */
 export function chainWhirl(seed: number): Float32Array {
   const len = seconds(1);
-  const air = noiseLoop((n) => filt(pinkNoise(n, seed), "bandpass", 1500, 0.8), 1, 0.7, 0.2);
-  const tone = loopTone(len, 240, [[7, 0.05]]);
+  const air = noiseLoop((n) => filt(pinkNoise(n, seed), "bandpass", 1100, 0.8), 1, 0.7, 0.2);
+  const tone = loopTone(len, 150, [[7, 0.05]]);
   const rattle = loopTone(len, 3100, [[7, 0.2]], 0.6); // the chain's thin ring, pulsing with the spin
   const out = new Float32Array(len);
   for (let i = 0; i < len; i++) {
     const pulse = 0.5 + 0.5 * Math.cos((TAU * 7 * i) / len); // two weights, 3.5 turns a second
-    out[i] = air[i]! * (0.35 + 0.65 * pulse) + tone[i]! * 0.12 * pulse + rattle[i]! * 0.2 * pulse * pulse;
+    const wom = Math.sin((TAU * 96 * i) / len) * pulse * pulse; // 96 Hz (whole cycles per loop), deepest at the pulse peak
+    out[i] = air[i]! * (0.3 + 0.7 * pulse) + tone[i]! * 0.2 * pulse + wom * 0.5 + rattle[i]! * 0.2 * pulse * pulse;
   }
-  return loopFinish(out, 0.75);
+  return loopFinish(out, 0.8);
 }
 
 /** Chain wrap: iron weights slamming into the wheels, a dull thunk and a rattle of links settling. */
@@ -730,5 +755,12 @@ export function chainClank(seed: number): Float32Array {
     ),
     (t) => Math.exp(-t * 7),
   );
-  return finish(drive(sum(n, [pk(strike, 1), 0.8], [thunk, 0.6], [pk(rattle, 1), 0.55]), 1.2), 0.88, 0.06);
+  // heavier impact layer: a deep body blow and a wide crunch under the strike
+  const slam = env(osc(n, expSweep(120, 42, 0.1)), attDecay(0.001, 0.14));
+  const crunch = env(filt(whiteNoise(n, seed + 3), "bandpass", 700, 0.6), attDecay(0.0008, 0.05));
+  return finish(
+    drive(sum(n, [pk(strike, 1), 0.8], [thunk, 0.6], [pk(rattle, 1), 0.55], [slam, 0.85], [crunch, 0.5]), 1.3),
+    0.9,
+    0.06,
+  );
 }

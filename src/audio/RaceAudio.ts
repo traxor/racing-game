@@ -1054,7 +1054,9 @@ export class RaceAudio {
         this.sfx.play("hornetLaunch", o);
         break;
       case "chainshot":
-        break; // the whirl loop is its sound
+        // the mortar-like launch thump (flat for your own); the whirl loop follows it
+        this.sfx.play("chainLaunch", mine ? { gain: 1 } : o);
+        break;
       case "grapple":
         break; // the pneumatic thump (grappleFire, at the launch) is its sound
       case "skyhammer": {

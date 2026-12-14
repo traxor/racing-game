@@ -82,6 +82,7 @@ import { HazardAwareness, hash01 } from "../ai/HazardAwareness";
 import type { BotSkill } from "../ai/types";
 import { NET_HAZARD_KINDS, isNetHazard } from "../net/protocol";
 import type { NetHazard, NetSnapshot } from "../net/protocol";
+import { holdHeightY, launchPitchY } from "../weapons/dumbFire";
 import type { Weapon } from "../weapons/Weapon";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -418,6 +419,28 @@ function bumperShieldChecks(r: UnitRecorder): void {
   );
 }
 
+function dumbFireChecks(r: UnitRecorder): void {
+  const D = TUNING.missile.dumbFire;
+  const fh = TUNING.missile.flyHeight;
+  r.eq("dumb fire: at the cruise height over the ground it holds level", holdHeightY(10 + fh, 10, fh), 0);
+  r.ok("dumb fire: below the cruise height it climbs", holdHeightY(10, 10, fh) > 0);
+  r.ok("dumb fire: above the cruise height it descends", holdHeightY(12, 10, fh) < 0);
+  r.eq("dumb fire: the descent is capped (a drop beside the road)", holdHeightY(60, 10, fh), -D.maxDescent);
+  r.eq("dumb fire: the climb is capped (a wall of terrain)", holdHeightY(0, 30, fh), D.maxClimb);
+  r.eq(
+    "dumb fire: the hold follows the terrain, not an absolute height",
+    [holdHeightY(110 + fh, 110, fh), holdHeightY(5 + fh, 5, fh)],
+    [0, 0],
+  );
+  r.eq("dumb fire: launch pitch follows the nose", launchPitchY(0.2, 1), 0.2);
+  r.eq("dumb fire: launched backward the pitch flips", launchPitchY(0.2, -1), -0.2);
+  r.eq(
+    "dumb fire: the launch pitch is clamped",
+    [launchPitchY(0.9, 1), launchPitchY(-0.9, 1)],
+    [D.maxPitchY, -D.maxPitchY],
+  );
+}
+
 function lockChecks(r: UnitRecorder): void {
   const car = (x: number, z: number, fx = 0, fz = 1) => ({ position: { x, z }, forward: { x: fx, z: fz } });
   const me = car(0, 0);
@@ -442,6 +465,15 @@ function lockChecks(r: UnitRecorder): void {
   r.ok(
     "rear lock follows the heading",
     rearLockTarget(turned, [turned, at(40, 0)]) !== null && rearLockTarget(turned, [turned, at(40, 180)]) === null,
+  );
+  // v27 ranges: a car 210 m behind (inside the 220 m / 50 degree rear lock) is locked, 230 m is not; 48 degrees off the tail yes, 52 no
+  r.ok("v27 rear lock: 210 m straight behind is locked", rearLockTarget(me, [me, at(210, 180)]) !== null);
+  r.ok("v27 rear lock: 230 m is not", rearLockTarget(me, [me, at(230, 180)]) === null);
+  r.ok("v27 rear lock: 48 degrees off the tail is locked", rearLockTarget(me, [me, at(60, 180 - 48)]) !== null);
+  r.ok("v27 rear lock: 52 degrees off the tail is not", rearLockTarget(me, [me, at(60, 180 - 52)]) === null);
+  r.ok(
+    "v27 front lock: 190 m ahead is locked, 210 m is not",
+    missileLockTarget(me, [me, at(190, 0)]) !== null && missileLockTarget(me, [me, at(210, 0)]) === null,
   );
   r.ok("the front query never sees the rear car", missileLockTarget(me, [me, at(40, 180)]) === null);
   r.ok(
@@ -1828,6 +1860,7 @@ export function weaponsSuites(): UnitSuite[] {
     { name: "unit: weapons bumper shields", run: bumperShieldChecks },
     { name: "unit: weapons rear lock", run: lockChecks },
     { name: "unit: weapons item roll", run: rollChecks },
+    { name: "unit: weapons dumb fire height hold", run: dumbFireChecks },
     { name: "unit: weapons replace and repeats", run: replaceChecks },
     { name: "unit: weapons button routing", run: routingChecks },
     { name: "unit: weapons protocol v6", run: protocolV5Checks },

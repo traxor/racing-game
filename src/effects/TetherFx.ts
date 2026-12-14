@@ -8,6 +8,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { Car } from "../vehicle/Car";
@@ -17,6 +18,24 @@ import { Pool } from "./GunFx";
 
 const HOOK_LEN = 0.38; // m along the cable
 const NIGHT_BOOST = 1.6;
+
+/** A Grapple bolt in flight (v27): the cable runs from the launcher's front to the bolt's drawn node while it flies ("shot on a line"). */
+export interface FlightCable {
+  node: TransformNode;
+  /** Racer index of the launcher (-1 = unknown: no cable). */
+  owner: number;
+}
+
+/** Bolts in flight (browser only: registered by GrappleBolt and the replicas' MissileVisual, removed when the bolt ends). */
+const FLIGHTS = new Set<FlightCable>();
+const FLIGHT_MAX = 6; // cable instances reserved for flights
+const FLIGHT_MUZZLE_Y = 0.55; // m above the car's origin
+export function addFlightCable(f: FlightCable): void {
+  FLIGHTS.add(f);
+}
+export function removeFlightCable(f: FlightCable): void {
+  FLIGHTS.delete(f);
+}
 
 export class TetherFx {
   private readonly cable: Pool;
@@ -44,7 +63,7 @@ export class TetherFx {
     this.cable = new Pool(
       scene,
       "tetherCable",
-      T.cap * T.segments,
+      T.cap * T.segments + FLIGHT_MAX,
       { w: r, h: r, d: 1 },
       mk("tetherCableMat", new Color3(0.2, 0.2, 0.22)),
     );
@@ -137,6 +156,29 @@ export class TetherFx {
         this.hook(this.a, this.p);
         this.hook(this.b, this.q);
       }
+    }
+    let drawn = 0;
+    for (const f of FLIGHTS) {
+      const car = cars[f.owner];
+      if (!car || !f.node.isEnabled() || drawn >= FLIGHT_MAX) continue;
+      const m: Matrix = car.root.getWorldMatrix();
+      Vector3.TransformCoordinatesFromFloatsToRef(0, FLIGHT_MUZZLE_Y, car.spec.length / 2, m, this.a);
+      const bp = f.node.position;
+      const dx = bp.x - this.a.x;
+      const dy = bp.y - this.a.y;
+      const dz = bp.z - this.a.z;
+      const l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (l < 0.3) continue;
+      this.cable.pushStreak(
+        (bp.x + this.a.x) / 2,
+        (bp.y + this.a.y) / 2,
+        (bp.z + this.a.z) / 2,
+        dx / l,
+        dy / l,
+        dz / l,
+        l,
+      );
+      drawn++;
     }
     this.cable.end();
     this.hooks.end();

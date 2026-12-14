@@ -517,9 +517,9 @@ fresh smoke). Synergy: oil / mines dropped inside it, night maps.
 ### Chain shot details (`docs/PLAN-v23-tether-shadow.md` 3.2)
 
 Roof item, Primary, 2 charges (`TUNING.weapons.chainshot`, `weapons/chainshot.ts` maths, `weapons/ChainWeights.ts` the projectile
-and the chain lying on the road). Two iron weights on a chain (`spanM` 3.5 m) spin flat across the flight and fly unguided along the
+and the chain lying on the road). Two iron weights on a chain (`spanM` 5.0 m, was 3.5 before v27) spin flat across the flight and fly unguided along the
 nose at 85 m/s (backward with Look back, like Darts), 150 m of range, a little gravity drop, skimming 0.45 m over the ground. Each tick
-the span's sweep is tested against every car's footprint (an oriented rectangle, +-1.15 m of height): flares and smoke do nothing.
+the span's sweep is tested against every car's footprint (an oriented rectangle, +-1.3 m of height; was 1.15): flares and smoke do nothing.
 
 - **One car in the span: WRAP.** `Car.applyWrap`: 10 HP through `applyHit` (kind `bullet`, item `chainshot`, credited to the shooter;
   Rear guard / Ram plate intercept by the sector the chain came from, and a fully blocked hit wraps nothing), then
@@ -530,7 +530,7 @@ the span's sweep is tested against every car's footprint (an oriented rectangle,
   tether (`race/Tethers.ts`: hooks on the facing flanks, rest length the distance clamped to 4-6 m, stiff 14 kN/m, 3 s, owner = the
   shooter, breaks at 35 degrees of slip: a drift is the counterplay).
 - **Scenery or the end of the range:** the chain lies on the road for 4 s (`LyingChain`, at most 8 in the world) and wraps the first
-  car whose centre comes within 1.9 m (0.6 s, steer +-0.4, grip x0.75, 2 HP, from below: no shield sector); the shooter's own car is
+  car whose centre comes within 2.4 m (was 1.9; 0.6 s, steer +-0.4, grip x0.75, 2 HP, from below: no shield sector); the shooter's own car is
   free to cross it for the first second.
 - **Presentation (browser):** a pooled chain visual (`MissileVisual` kind `chainshot`), chain links round the rear wheels of a wrapped
   car (`effects/ChainWrapFx.ts`, thin instances sized for every car, warmed before the race), sparks, a whirling whoosh loop on the
@@ -540,6 +540,30 @@ the span's sweep is tested against every car's footprint (an oriented rectangle,
   `chains` list, the pair rope in `tethers` (kind `chain`), the strike as a `chainWrap` event. The own press predicts the chain's flight.
 - **Checks:** `npm run sim -- chainshot` (`unit:` span / wrap / pair rope / roll bands, 16 scenarios), `-- weapons`, `-- ai`; netsim `chainNet`.
 
+
+### v27: lock ranges, dumb fire, wider chain (`docs/PLAN-v27-weapons-balance.md`)
+
+- **Lock ranges** (one query, `weapons/locks.ts`, shared by the weapons, the bots and the HUD): Seeker front 200 m (was 150, cone 35
+  unchanged); rear lock (Look back Seeker, Tail-gunner, rear Hornet) 220 m / 50 degrees (was 120 / 40); Hornet front 140 m (was 100).
+  The Seeker and Tail-gunner reach 340 m (85 m/s, 4 s), the Hornet 262 m (75 m/s, 3.5 s), so every lock is inside the flight.
+- **Dumb fire:** a homing missile with no target (a press with no lock, or a lock cleared by Flares / smoke) flies straight along its
+  launch heading (x/z never change) and holds `flyHeight` over the TERRAIN (`weapons/dumbFire.ts`, `TUNING.missile.dumbFire`: descent
+  capped at 0.25 so a bridge edge is not a dive into the valley, climb at 0.6). It leaves along the owner's nose pitch (clamped), so a
+  shot up a hill clears the road ahead. While locked the Seeker keeps its absolute cruise (flat-map numbers unchanged). Checks: `unit:
+  weapons dumb fire height hold`, `weapons:dumbFireSlopePinewood / Skyline / Rear / AfterFlares` (250 m, 0.4-2 m over the road, < 1 degree).
+- **Chain shot:** `spanM` 5.0, `heightWindowM` 1.3, lying `radiusM` 2.4. The balance model has no Chain shot source, so `hp` (10) and the
+  wrap time (1.5 s) are unchanged. Presentation: a `chainLaunch` cue (low thump, link rattle, whoosh), a louder `chainWhirl`, a heavier
+  `chainClank`, bigger lighter weights and a faint spin disc the width of the span, a dust puff at the launch.
+- **Grapple look:** a barbed harpoon (`buildGrappleMeshes`) on a cable from the launcher (`TetherFx` flight cable), no exhaust, no trail, no
+  night launch flash (NightLights skips `grapple` and `chainshot`).
+- **Explosions (presentation only, never in the sim or the server):** every blast (Seeker, Tail-gunner, Hornet, Darts, mine, wreck,
+  Skyhammer) adds one big opaque black smoke cloud (`boomBlack`: a single CPU particle with a billowy texture, drawn after the grey smoke, a round soft silhouette; the aerial-perspective post-process
+  gets each live cloud as a soft sphere, `setAtmosphereClouds`, and blends toward the haze at the cloud's distance by its coverage, so the
+  cloud is not hazed like the sky behind it and has no hard edge); a blast on a car starts its cloud (90%) and debris (50%) with the struck car's velocity, the cloud then drags to a hang, so a hit at
+  speed is not left behind the camera, visual debris (`effects/Debris.ts` + pure
+  `debrisMath.ts`: thin-instanced chunks with a ballistic step, ground bounce and a shared smoke trail), a shock shell and a ground dust
+  ring, and a distance-scaled camera shake. Small blasts keep a floor (`violentScale`: Hornet 0.3 -> 0.69). Low preset and touch halve the
+  counts. The black smoke is cosmetic: it does NOT block locks, bots or the view the way the Smoke item does.
 
 ### v23 checks
 

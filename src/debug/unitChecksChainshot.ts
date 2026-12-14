@@ -20,7 +20,11 @@ function spanChecks(r: UnitRecorder): void {
   r.ok("span: a car dead ahead is hit", hit(car(0, 12)));
   r.ok("span: a car whose flank is inside the span is hit", hit(car(2.0, 12)));
   r.ok("span: a car just outside the span plus its half width is missed", !hit(car(HALF + 0.9 + 0.15, 12)));
-  r.ok("span: a car clearly beside the path is missed", !hit(car(5, 12)));
+  // v27 width (spanM 5.0): a car's flank is caught up to spanM/2 + half its width from the path
+  r.ok("span: v27 a car just inside the widened span is hit", hit(car(HALF + 0.9 - 0.1, 12)));
+  r.ok("span: v27 a car just outside the widened span is missed", !hit(car(HALF + 0.9 + 0.1, 12)));
+  r.ok("span: v27 the chain is 5 m wide", C.spanM === 5);
+  r.ok("span: a car clearly beside the path is missed", !hit(car(7, 12)));
   r.ok("span: a car behind the chain is missed", !hit(car(0, 5)));
   r.ok("span: a car far ahead (not reached this tick) is missed", !hit(car(0, 20)));
   // two cars side by side 2.5 m apart: both inside the span
