@@ -5,10 +5,13 @@ import type { LandmarkKind, LandmarkSpec } from "../maps/types";
 import { LANDMARK_MATS, buildModel, modelBounds, modelOptions, placeLandmark } from "../scenery/LandmarkModels";
 import { Soup } from "../scenery/CityGeometry";
 import { LANDMARK_NOMINAL, landmarkBoxes, modelFrame } from "../track/landmarks";
+import { NEW_YORK_KINDS } from "../track/landmarksNewYork";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
-const KINDS = Object.keys(LANDMARK_NOMINAL) as LandmarkKind[];
+// the Stockholm kinds (the New York ones are checked in unitChecksNewYork.ts)
+const NY: readonly string[] = NEW_YORK_KINDS;
+const KINDS = (Object.keys(LANDMARK_NOMINAL) as LandmarkKind[]).filter((k) => !NY.includes(k));
 const SCALE = 0.55;
 
 function specOf(kind: LandmarkKind, heading: number, o: Partial<LandmarkSpec> = {}): LandmarkSpec {

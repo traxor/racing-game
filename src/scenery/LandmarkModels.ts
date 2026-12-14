@@ -8,9 +8,29 @@
 import type { LandmarkKind, LandmarkSpec } from "../maps/types";
 import { DEFAULT_PASSAGE, LANDMARK_NOMINAL, SLOTTET_ARC, modelFrame, slottetArcPoints } from "../track/landmarks";
 import { Soup } from "./CityGeometry";
+import { buildNewYorkModel, isNewYorkKind } from "./landmarks/newYork";
 import type { V3 } from "./CityGeometry";
 
-export const LANDMARK_MATS = ["brick", "red", "sand", "cream", "grey", "copper", "tin", "gold", "glass"] as const;
+// New York adds steel (stainless / bare metal), blue (painted bridge steel), curtain (modern glass walls, no lit windows),
+// lit (warm emissive: floodlit crowns, lit signs) and three LED screen colours (red, blue, green), see src/scenery/Landmarks.ts.
+export const LANDMARK_MATS = [
+  "brick",
+  "red",
+  "sand",
+  "cream",
+  "grey",
+  "copper",
+  "tin",
+  "gold",
+  "glass",
+  "steel",
+  "blue",
+  "curtain",
+  "lit",
+  "ledR",
+  "ledB",
+  "ledG",
+] as const;
 export type LandmarkMat = (typeof LANDMARK_MATS)[number];
 export type ModelSoups = Record<LandmarkMat, Soup>;
 
@@ -67,7 +87,7 @@ function bays(len: number, count: number, margin: number): { step: number } {
   return { step: (len - 2 * margin) / count };
 }
 
-class M {
+export class M {
   readonly s: ModelSoups;
   constructor(readonly opt: ModelOptions) {
     const s = {} as ModelSoups;
@@ -1296,6 +1316,8 @@ export function buildModel(kind: LandmarkKind, opt: ModelOptions): ModelSoups {
     case "klaraKyrka":
       klaraKyrka(m);
       break;
+    default:
+      if (isNewYorkKind(kind)) buildNewYorkModel(kind, m, opt.passage, opt.archY);
   }
   return m.s;
 }

@@ -106,7 +106,7 @@ export interface CitySpec {
   /** Facade colour palette of the generic buildings. Default "default". "stockholm": warm plaster (ochre, saffron,
    *  rust red, salmon, cream) in the old town, cream / grey / buff plaster and some brick elsewhere, copper and black
    *  tin roofs. */
-  palette?: "default" | "stockholm";
+  palette?: "default" | "stockholm" | "newyork";
 }
 
 /** A generic building from map data: an oriented box (heading 0 = +Z; halfWidth across, halfDepth along). */
@@ -132,7 +132,35 @@ export type LandmarkKind =
   | "riddarholmskyrkan"
   | "tyskaKyrkan"
   | "centralstationen"
-  | "klaraKyrka";
+  | "klaraKyrka"
+  // New York (plan v31, src/scenery/landmarks/newYork.ts; the list and tiers: src/track/landmarksNewYork.ts)
+  | "empireState"
+  | "chrysler"
+  | "flatiron"
+  | "brooklynBridge"
+  | "brooklynDeck"
+  | "manhattanBridge"
+  | "manhattanDeck"
+  | "manhattanArch"
+  | "grandCentral"
+  | "timesSquare"
+  | "nypl"
+  | "stPatricks"
+  | "rockefeller30"
+  | "atlasStatue"
+  | "plazaHotel"
+  | "washingtonArch"
+  | "woolworth"
+  | "cityHall"
+  | "unHeadquarters"
+  | "janesCarousel"
+  | "oneWorldTrade"
+  | "statueOfLiberty"
+  | "park432"
+  | "steinwayTower"
+  | "centralParkTower"
+  | "one57"
+  | "williamsburgBridge";
 
 /** A landmark, fitted to its real footprint: centre, heading (0 = +Z, the building's local +Z axis, its "front" is
  *  local -Z unless the kind says otherwise), half extents across (local x) and along (local z), and a height scale

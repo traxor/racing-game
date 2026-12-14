@@ -16,6 +16,7 @@
 //   behind it at +b). If the spec is longer along z than along x the frame is swapped (u = b with the front at -u,
 //   v = a, mirrored; the building is symmetric along a); see `modelFrame`.
 import type { LandmarkKind, LandmarkSpec } from "../maps/types";
+import { NEW_YORK_NOMINAL, NEW_YORK_SOLIDS } from "./landmarksNewYork";
 
 /** One solid box of a landmark: heading 0 = +Z, halfWidth across, halfDepth along, height above the ground. */
 export interface LandmarkBox {
@@ -51,6 +52,7 @@ export const LANDMARK_NOMINAL: Record<LandmarkKind, { hw: number; hd: number }> 
   /** In the author frame (a along the facade, b across). */
   centralstationen: { hw: 100, hd: 72 },
   klaraKyrka: { hw: 15, hd: 33 },
+  ...NEW_YORK_NOMINAL,
 };
 
 /** Where Riksdagshuset's arch / passage gap is left clear in the nominal model when the spec has no `passage`. */
@@ -148,6 +150,7 @@ const SOLIDS: Record<LandmarkKind, NominalBox[]> = {
   tyskaKyrkan: [B(-20, 14, -10, 10, 16), B(-6, 4, -15, 15, 16), B(12, 22, -5, 5, 56)],
   centralstationen: [B(-100, 100, -65, -29, 18), B(-26, 26, -72, -65, 24), B(-75, 75, -29, 72, 12)],
   klaraKyrka: [B(-9, 9, -22, 22, 17), B(-15, 15, -4, 6, 17), B(-7, 7, -33, -21, 56)],
+  ...NEW_YORK_SOLIDS,
 };
 
 /** The nominal solids of a kind in LOCAL coordinates of the spec (applies the swap, the passage clip). */
