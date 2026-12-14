@@ -22,7 +22,7 @@ import { installImmersive } from "./app/immersive";
 import { Backdrop3D } from "./ui/menu/Backdrop3D";
 import { MenuUi } from "./ui/menu/MenuUi";
 import { TUNING } from "./config/tuning";
-import { DEFAULT_MAP_ID, getMap, isDevMap } from "./maps";
+import { DEFAULT_MAP_ID, getMap, isDevMap, menuMaps } from "./maps";
 import { publicParams, readDebugMode } from "./app/debugMode";
 import { devLog, setDevLog } from "./app/devLog";
 import { setFpsForced } from "./ui/hud/fpsMode";
@@ -87,7 +87,11 @@ function showNetStats(app: App): void {
     } else prev = null;
     const ses = app.session;
     const world = ses
-      ? netStatsWorldText(ses.tethers.slots.filter((t) => t.state === "live").length, ses.concealment.count, ses.replicaChains.length)
+      ? netStatsWorldText(
+          ses.tethers.slots.filter((t) => t.state === "live").length,
+          ses.concealment.count,
+          ses.replicaChains.length,
+        )
       : "";
     div.textContent = `rtt ${s.rttMs.toFixed(0)} ms  lead ${s.lead} (+${s.leadBonus})  interp ${s.interpDelay.toFixed(1)}  snap ${s.snapshotsPerSec.toFixed(0)}/s  tick ${s.serverTick.toFixed(1)}\n${own}${world ? `\n${world}` : ""}`;
   }, 250);
@@ -386,7 +390,15 @@ async function main(): Promise<void> {
   );
   app.onSettingsChange(() => backdrop.settingsChanged());
   app.setMenuBackdrop(backdrop);
-  new MenuUi(app, document.body);
+  // ?uifixture=<name> (debug): the race setup screen over fake data, no server (ui/menu/uiFixtures.ts)
+  let fixture: import("./ui/menu/uiFixtures").UiFixture | undefined;
+  const fixtureName = params.get("uifixture");
+  if (fixtureName !== null) {
+    const fx = await import("./ui/menu/uiFixtures");
+    if (fx.isFixtureName(fixtureName)) fixture = fx.createFixture(fixtureName, menuMaps(true));
+    else console.warn(`[uifixture] unknown "${fixtureName}"; known: ${fx.FIXTURE_NAMES.join(", ")}`);
+  }
+  new MenuUi(app, document.body, { fixture });
   if (debug) {
     const { SandboxPanel } = await import("./ui/sandbox/SandboxPanel");
     new SandboxPanel(app, document.body);

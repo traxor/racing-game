@@ -26,6 +26,7 @@ import {
   toNetInput,
 } from "./protocol";
 import type {
+  ChatLine,
   ClientMessage,
   ErrorCode,
   LobbyInfo,
@@ -37,7 +38,13 @@ import type {
 } from "./protocol";
 import type { DebugCommand } from "../sandbox/scenario";
 import { InterpDelay } from "./InterpDelay";
-import { sanitizeLobby, sanitizeRaceResult, sanitizeRaceStart } from "./lobbyInfo";
+import {
+  sanitizeChatHistory,
+  sanitizeChatLine,
+  sanitizeLobby,
+  sanitizeRaceResult,
+  sanitizeRaceStart,
+} from "./lobbyInfo";
 import type { RaceStartInfo } from "./lobbyInfo";
 import type { ReplicaSource, SampledInput } from "./replica";
 import { estimatedInputDelayMs } from "./inputLatency";
@@ -51,6 +58,8 @@ export interface NetClientEvents {
   /** `spectate`: the answer to `spectate(true)`: this client watches the running race, no own racer (myIndex -1). */
   raceStart: { mapId: string; laps: number; spectate: boolean };
   result: RaceResult;
+  /** v30: the chat lines changed (a new line, or the history arrived); read `chatLines`. */
+  chat: null;
   /** Server-reported error. `fatal`: the connection is (being) closed. */
   error: { code: ErrorCode; message: string; fatal: boolean };
   close: { reason: string };
@@ -97,6 +106,8 @@ const TIMEOUT_MS = 6000;
 export const CONNECT_TIMEOUT_MS = 30000;
 /** A connect still pending after this long is probably waking a stopped server: the menu says so. */
 export const SLOW_CONNECT_HINT_MS = 3000;
+/** Chat lines a client keeps. */
+const CHAT_KEEP = 100;
 const SNAPSHOT_KEEP_TICKS = 120;
 /** Offset errors above this many ticks are jumped, below are slewed. */
 const JUMP_TICKS = 8;
@@ -112,12 +123,19 @@ export class NetClient implements ReplicaSource {
     lobby: new Set(),
     raceStart: new Set(),
     result: new Set(),
+    chat: new Set(),
     error: new Set(),
     close: new Set(),
   };
   private readonly now: () => number;
   private _playerId: PlayerId | null = null;
   private _lobby: LobbyInfo | null = null;
+  /** v30 chat: kept lines (cap CHAT_KEEP, newest last), whether the server knows `chat`, last `chatRate` error (Date.now()). */
+  private _chat: ChatLine[] = [];
+  private _chatSupported = true;
+  private chatSent = 0;
+  private chatSeen = false;
+  private _chatRateAt = 0;
   private _racers: readonly NetRacer[] = [];
   private _myIndex = -1;
   private _mapId = "";
@@ -255,6 +273,17 @@ export class NetClient implements ReplicaSource {
   get lobby(): LobbyInfo | null {
     return this._lobby;
   }
+  get chatLines(): readonly ChatLine[] {
+    return this._chat;
+  }
+  /** False once an older server answered our chat with badMessage (it does not know the message type). */
+  get chatSupported(): boolean {
+    return this._chatSupported;
+  }
+  /** Date.now() of the last `chatRate` error, 0 = never. */
+  get chatRateLimitedAt(): number {
+    return this._chatRateAt;
+  }
   get isHost(): boolean {
     return this._lobby !== null && this._playerId !== null && this._lobby.hostId === this._playerId;
   }
@@ -355,6 +384,16 @@ export class NetClient implements ReplicaSource {
   /** Host, lobby only: hand the host role to another human player (the server confirms with a lobby update). */
   giveHost(playerId: PlayerId): void {
     this.rawSend({ type: "giveHost", playerId });
+  }
+  /** v30: send a chat line (the server cleans, rate limits and broadcasts it; it comes back as a `chat` event). */
+  sendChat(text: string): void {
+    if (!this._chatSupported) return;
+    this.chatSent++;
+    this.rawSend({ type: "chat", t: text });
+  }
+  /** v30: vote for the next map (null: remove the vote). The lobby update shows it. */
+  vote(mapId: string | null): void {
+    this.rawSend({ type: "vote", mapId });
   }
   start(): void {
     this.rawSend({ type: "start" });
@@ -465,6 +504,14 @@ export class NetClient implements ReplicaSource {
         this.emit("lobby", this._lobby);
         break;
       }
+      case "chat": {
+        const line = sanitizeChatLine(msg["line"]);
+        if (line) this.addChat([line]);
+        break;
+      }
+      case "chatHistory":
+        this.addChat(sanitizeChatHistory(msg));
+        break;
       case "raceStart": {
         // the replica builds a car per racer and indexes them: never trust a class, colour or index from the wire
         const start = sanitizeRaceStart(msg);
@@ -506,12 +553,28 @@ export class NetClient implements ReplicaSource {
         const code = msg["code"] as ErrorCode;
         const message = typeof msg["message"] === "string" ? msg["message"] : String(code);
         const fatal = FATAL.has(code);
+        if (code === "chatRate") this._chatRateAt = Date.now();
+        else if (code === "badMessage" && this.chatSent > 0 && !this.chatSeen) this._chatSupported = false;
         if (fatal) this.fatalMessage = message;
         this.emit("error", { code, message, fatal });
         if (fatal) this.fail(message);
         break;
       }
     }
+  }
+
+  private addChat(lines: ChatLine[]): void {
+    let changed = false;
+    for (const l of lines) {
+      if (this._chat.some((x) => x.id === l.id)) continue;
+      this._chat.push(l);
+      changed = true;
+    }
+    if (!changed) return;
+    this.chatSeen = true;
+    this._chat.sort((a, b) => a.id - b.id);
+    if (this._chat.length > CHAT_KEEP) this._chat.splice(0, this._chat.length - CHAT_KEEP);
+    this.emit("chat", null);
   }
 
   private onRaceStart(msg: RaceStartInfo, now: number): void {

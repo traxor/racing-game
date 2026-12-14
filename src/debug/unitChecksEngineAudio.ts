@@ -5,6 +5,7 @@ import { estimateFiring, renderStats } from "../audio/engine/analysis";
 import { dopplerRatio } from "../audio/engine/doppler";
 import { EngineModel } from "../audio/engine/EngineModel";
 import type { EngineParams } from "../audio/engine/EngineModel";
+import { RPM_WANDER, atTopSpeed, createRpmWander, stepRpmWander } from "../audio/engine/rpmWander";
 import { ENGINE_PROFILES, firingHz } from "../audio/engine/profiles";
 import type { EngineProfile } from "../audio/engine/profiles";
 import { CAR_CLASSES } from "../vehicle/CarClass";
@@ -178,10 +179,63 @@ function dopplerChecks(r: UnitRecorder): void {
   r.ok("a listener driving toward a still car hears it higher", lisMoving > 1.05, lisMoving.toFixed(3));
 }
 
+function wanderChecks(r: UnitRecorder): void {
+  const dt = 1 / 60;
+  const run = (seed: number, secs: number, active: boolean): number[] => {
+    const s = createRpmWander(seed);
+    const out: number[] = [];
+    for (let i = 0; i < secs * 60; i++) out.push(stepRpmWander(s, dt, active));
+    return out;
+  };
+  const idle = run(3, 5, false);
+  r.ok(
+    "rpm wander: exactly 1 when not at top speed",
+    idle.every((v) => v === 1),
+  );
+  const on = run(3, 60, true);
+  r.ok(
+    "rpm wander: bounded in [1 - depth, 1]",
+    on.every((v) => v >= 1 - RPM_WANDER.depth - 1e-9 && v <= 1),
+  );
+  const span = Math.max(...on.slice(120)) - Math.min(...on.slice(120));
+  r.ok("rpm wander: audible but small (span 1.5-3.5%)", span > 0.015 && span < RPM_WANDER.depth + 1e-9, String(span));
+  let maxStep = 0;
+  for (let i = 61; i < on.length; i++) maxStep = Math.max(maxStep, Math.abs(on[i]! - on[i - 1]!));
+  r.ok("rpm wander: smooth (steady state: max step per tick < 0.15%)", maxStep < 0.0015, String(maxStep));
+  r.ok(
+    "rpm wander: deterministic",
+    run(3, 10, true).every((v, i) => v === on[i]),
+  );
+  const other = run(4, 10, true);
+  r.ok(
+    "rpm wander: different seeds differ",
+    other.some((v, i) => Math.abs(v - on[i]!) > 0.002),
+  );
+  const s = createRpmWander(9);
+  for (let i = 0; i < 180; i++) stepRpmWander(s, dt, true);
+  let k = 0;
+  while (s.amount > 0 && k < 600) {
+    stepRpmWander(s, dt, false);
+    k++;
+  }
+  r.ok("rpm wander: fades out within ~0.3 s", k <= 0.3 * 60 + 1, String(k));
+  const base = { speedKmh: 200, maxSpeedKmh: 200, throttle: 1, grounded: 4, shifting: false, running: true };
+  r.ok("rpm wander: active at top speed", atTopSpeed(base));
+  r.ok(
+    "rpm wander: off when slow / lifting / airborne / shifting / wrecked",
+    !atTopSpeed({ ...base, speedKmh: 150 }) &&
+      !atTopSpeed({ ...base, throttle: 0.2 }) &&
+      !atTopSpeed({ ...base, grounded: 0 }) &&
+      !atTopSpeed({ ...base, shifting: true }) &&
+      !atTopSpeed({ ...base, running: false }),
+  );
+}
+
 export function engineAudioSuites(): UnitSuite[] {
   return [
     { name: "unit: engine audio profiles", run: profileTables },
     { name: "unit: engine audio synth", run: synthChecks },
     { name: "unit: engine audio doppler", run: dopplerChecks },
+    { name: "unit: engine audio rpm wander", run: wanderChecks },
   ];
 }

@@ -81,6 +81,7 @@ import type {
   Spot,
 } from "../types";
 import { Hud } from "../ui/hud/Hud";
+import { loadHudFonts, onHudFontsLate } from "../ui/hud/hudFontReady";
 import { buildScoreboardRows } from "../ui/hud/scoreboardModel";
 import type { ScoreboardRow } from "../ui/hud/scoreboardModel";
 import { loadHudIcons } from "../ui/hud/iconCache";
@@ -1135,7 +1136,12 @@ export class RaceSession implements GameContext {
         this.smokeVeil = new SV(scene, this.concealment, this.chase.camera);
       }
       await loadHudIcons();
+      // v30: Babylon GUI does not redraw text when a web font arrives: wait (<= 1.5 s, browser only, no-op headless)
+      // for the HUD faces before the first draw; if that timed out, repaint the GUI once when the fonts settle.
+      const fontsReady = await loadHudFonts();
+      if (this.disposed) return;
       this.hud = new Hud(scene, this.hudOptions());
+      if (!fontsReady) onHudFontsLate(() => this.hud?.refreshFonts());
       if (this.tut) this.hud.setTutorial(true);
       this.gates = new CheckpointGates(scene, this.track);
       P?.end("hud");
@@ -3381,9 +3387,6 @@ export class RaceSession implements GameContext {
     h.padStyle = dev.padStyle;
     h.speedKmh = view.speedKmh;
     h.gear = view.gear;
-    h.rpm = view.rpm;
-    h.redlineRpm = view.gearboxSpec.redlineRpm;
-    h.limiterRpm = view.gearboxSpec.limiterRpm;
     h.shiftSeq = view.shiftSeq;
     h.shifting = view.shifting;
     h.health = view.health;

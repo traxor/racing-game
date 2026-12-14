@@ -1,0 +1,38 @@
+/* Shared design tokens (PLAN-v30 WP1): the one source of colours, type and spacing for the menu, the HUD's DOM parts, touch
+   controls, the tutorial overlay and the scoreboard. Babylon GUI cannot read CSS variables: src/ui/theme.ts mirrors the values. */
+:root {
+  /* colour */
+  --tf-bg0: #070b12;
+  --tf-bg1: #0e1624;
+  --tf-ink: #eef3fb;
+  --tf-ink-dim: #93a2b8;
+  --tf-line: rgba(255, 255, 255, 0.1);
+  --tf-line-strong: rgba(255, 255, 255, 0.2);
+  --tf-glass: rgba(12, 18, 30, 0.72);
+  --tf-glass-strong: rgba(12, 18, 30, 0.9);
+  --tf-accent: #ff5a2b;
+  --tf-accent-2: #ffb224;
+  --tf-accent-soft: rgba(255, 90, 43, 0.16);
+  --tf-cyan: #38d1ff;
+  --tf-ok: #5be28b;
+  --tf-warn: #ffb224;
+  --tf-bad: #ff5a6b;
+  /* type: display = stencil (titles, names, big numbers; never player text), ui = condensed (everything else) */
+  --tf-font-display: "Saira Stencil One", "Saira Condensed", "Arial Narrow", system-ui, sans-serif;
+  --tf-font-ui: "Saira Condensed", "Arial Narrow", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* shape + motion */
+  --tf-radius-s: 0.25em;
+  --tf-radius: 0.4em;
+  --tf-radius-l: 0.6em;
+  --tf-blur: blur(0.6em);
+  --tf-focus: 0 0 0 2px var(--tf-bg0), 0 0 0 4px var(--tf-accent);
+  --tf-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --tf-fast: 120ms;
+  --tf-med: 220ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --tf-fast: 0ms;
+    --tf-med: 0ms;
+  }
+}

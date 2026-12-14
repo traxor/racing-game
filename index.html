@@ -7,11 +7,15 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Velocity Strike" />
+    <meta name="apple-mobile-web-app-title" content="Lane War" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <title>Velocity Strike</title>
+    <title>Lane War: Hostile Overtake</title>
+    <link rel="preload" as="font" type="font/woff2" href="/assets/fonts/saira-stencil-one-400-latin.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="/assets/fonts/saira-condensed-600-latin.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="/assets/fonts/saira-condensed-700-latin.woff2" crossorigin />
+    <link rel="stylesheet" href="/assets/fonts/fonts.css" />
     <style>
       html, body {
         margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden; background: #070b12;
@@ -24,7 +28,7 @@
       #boot-splash {
         position: fixed; inset: 0; z-index: 5000; box-sizing: border-box;
         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.2em;
-        font: 400 clamp(13px, 1.45vmin + 4.5px, 36px) / 1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        font: 500 clamp(13px, 1.45vmin + 4.5px, 36px) / 1.35 "Saira Condensed", "Arial Narrow", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         color: #eef3fb; -webkit-font-smoothing: antialiased; user-select: none;
         background:
           radial-gradient(ellipse 80% 60% at 78% 110%, rgba(255, 90, 43, 0.28), transparent 60%),
@@ -35,8 +39,8 @@
       #boot-splash.boot-splash--out { opacity: 0; pointer-events: none; transition: opacity 400ms ease; }
       #boot-splash.boot-splash--gone { display: none; }
       #boot-splash h1 {
-        margin: 0; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.02em; line-height: 0.9;
-        font-size: clamp(2.6em, 6.5vw, 6.5em); transform: skewX(-6deg); text-align: center;
+        margin: 0; font-family: "Saira Stencil One", "Saira Condensed", "Arial Narrow", Impact, system-ui, sans-serif; font-weight: 400;
+        text-transform: uppercase; letter-spacing: 0.02em; line-height: 0.92; font-size: clamp(2.6em, 6.5vw, 6.5em); text-align: center;
       }
       #boot-splash h1 span { display: block; }
       #boot-splash .bs-a { color: #eef3fb; text-shadow: 0 0.04em 0 rgba(0, 0, 0, 0.5); }
@@ -45,6 +49,7 @@
         -webkit-background-clip: text; background-clip: text; color: transparent;
         filter: drop-shadow(0 0 0.35em rgba(255, 90, 43, 0.45));
       }
+      #boot-splash .bs-sub { margin: -0.6em 0 1.4em; color: #ffb224; font: 700 0.95em "Saira Condensed", "Arial Narrow", system-ui, sans-serif; letter-spacing: 0.32em; text-transform: uppercase; }
       #boot-splash .bs-bar { position: relative; width: min(22em, 60vw); height: 0.28em; overflow: hidden; border-radius: 1em; background: rgba(255, 255, 255, 0.1); }
       /* compositor-only: the fill slides with transform */
       #boot-splash .bs-fill {
@@ -54,12 +59,12 @@
       }
       /* determinate (bootSplash.setBootProgress): full width, scaled from the left */
       #boot-splash .bs-fill.bs-fill--det { animation: none; width: 100%; opacity: 1; transform-origin: left center; transition: transform 300ms ease; }
-      #boot-splash .bs-status { margin: -1.2em 0 0; min-height: 1.4em; color: #93a2b8; letter-spacing: 0.18em; text-transform: uppercase; font-size: 0.8em; }
+      #boot-splash .bs-status { margin: -1.2em 0 0; min-height: 1.4em; color: #93a2b8; letter-spacing: 0.22em; text-transform: uppercase; font-weight: 600; font-size: 0.95em; }
       /* Rotate overlay: touch devices in portrait (main.ts sets html[data-touch]) */
       #rotate-overlay {
         display: none; position: fixed; inset: 0; z-index: 6000; box-sizing: border-box;
         flex-direction: column; align-items: center; justify-content: center; gap: 1.6em; text-align: center; padding: 2em;
-        font: 800 clamp(16px, 5vw, 28px) / 1.2 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+        font: 800 clamp(16px, 5vw, 28px) / 1.2 "Saira Condensed", "Arial Narrow", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
         letter-spacing: 0.08em; text-transform: uppercase; color: #eef3fb;
         background:
           radial-gradient(ellipse 80% 60% at 78% 110%, rgba(255, 90, 43, 0.28), transparent 60%),
@@ -80,7 +85,8 @@
   </head>
   <body>
     <div id="boot-splash" role="status" aria-live="polite">
-      <h1 aria-label="VELOCITY STRIKE"><span class="bs-a">Velocity</span><span class="bs-b">Strike</span></h1>
+      <h1 aria-label="LANE WAR: HOSTILE OVERTAKE"><span class="bs-a">Lane</span><span class="bs-b">War</span></h1>
+      <div class="bs-sub" aria-hidden="true">Hostile Overtake</div>
       <div class="bs-bar"><div class="bs-fill"></div></div>
       <p class="bs-status" id="boot-status">Loading</p>
     </div>
@@ -89,7 +95,7 @@
       <svg viewBox="0 0 64 64" fill="none" stroke="#ffb224" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="19" y="6" width="26" height="52" rx="5" /><line x1="28" y1="51" x2="36" y2="51" />
       </svg>
-      <div>Rotate your device<small>Velocity Strike plays in landscape</small></div>
+      <div>Rotate your device<small>Lane War plays in landscape</small></div>
     </div>
     <script>
       // Last resort if the bundle never runs: do not leave the splash up forever.

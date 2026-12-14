@@ -105,6 +105,8 @@ const CAR_CAM = {
 export interface CarFrame {
   centerX: number;
   width: number;
+  /** Vertical centre of the free stage as a fraction of the canvas height from the top (optional: default the middle). */
+  centerY?: number;
 }
 
 /** Turntable state shared by every scene of the backdrop: the yaw carries over a map swap, the framing is the screen's. */
@@ -427,6 +429,12 @@ class BackdropScene {
       const shift = o * Math.tan(this.camera.fov / 2) * aspect;
       this.carLook.x -= dz * shift;
       this.carLook.z += dx * shift;
+      if (frame.centerY !== undefined) {
+        // NDC y offset (up positive): aim below the car so it shows higher, by oy * d * tan(vfov / 2)
+        const oy = Math.max(-0.8, Math.min(0.8, 1 - 2 * frame.centerY));
+        const d = Math.hypot(dx, dz, this.carLook.y - py);
+        this.carLook.y -= oy * d * Math.tan(this.camera.fov / 2);
+      }
     }
     const m = this.carMix * this.carMix * (3 - 2 * this.carMix);
     Vector3.LerpToRef(this.pos, this.carPos, m, this.pos);

@@ -1,6 +1,6 @@
 {
-  "name": "Velocity Strike",
-  "short_name": "Velocity Strike",
+  "name": "Lane War: Hostile Overtake",
+  "short_name": "Lane War",
   "description": "Combat racing in the browser.",
   "start_url": "/",
   "scope": "/",

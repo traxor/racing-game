@@ -81,3 +81,28 @@ export function drawTrackPreview(canvas: HTMLCanvasElement, map: MapDefinition):
   ctx.fill();
   ctx.restore();
 }
+
+/** A track outline for the rail: the loop as an SVG path in a 0..100 square (aspect kept, centred), plus the start point. */
+export function trackOutline(map: Pick<MapDefinition, "controlPoints">): { d: string; start: [number, number] } | null {
+  const pts = sampleLoop(map.controlPoints, 6);
+  if (pts.length < 2) return null;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity;
+  for (const p of pts) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minZ = Math.min(minZ, p.z);
+    maxZ = Math.max(maxZ, p.z);
+  }
+  const pad = 8;
+  const scale = (100 - pad * 2) / Math.max(1, maxX - minX, maxZ - minZ);
+  const ox = (100 - (maxX - minX) * scale) / 2;
+  const oy = (100 - (maxZ - minZ) * scale) / 2;
+  const sx = (x: number): number => ox + (x - minX) * scale;
+  const sy = (z: number): number => oy + (z - minZ) * scale;
+  const f = (v: number): string => v.toFixed(1);
+  const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${f(sx(p.x))} ${f(sy(p.z))}`).join("") + "Z";
+  return { d, start: [sx(pts[0]!.x), sy(pts[0]!.z)] };
+}

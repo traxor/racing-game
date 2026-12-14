@@ -1,7 +1,8 @@
 // Touch layout of the HUD (pure data, HUD units = 1080p pixels; a landscape phone is about 2340 x 1080 units).
 // Zones the layout keeps free of anything informational: the bottom-left 45% x bottom 55% (stick + drift + items) and the
-// bottom-right 35% x bottom 70% (item buttons). The lower centre is the one calm place, so speed / gear / tach live there.
+// bottom-right 35% x bottom 70% (item buttons). The lower centre is the one calm place, so speed / gear live there.
 import type { SafeArea } from "./safeArea";
+import { HUD_MARGIN, SPEED_BOX_H } from "./hudStyle";
 
 export type HAlign = "left" | "center" | "right";
 export type VAlign = "top" | "center" | "bottom";
@@ -38,7 +39,7 @@ export const TOUCH = {
   damageScale: 0.9,
   topRightScale: 1.2,
   /** the top-right lap / position block (desktop right margin, width) */
-  topRightMargin: 44,
+  topRightMargin: HUD_MARGIN,
   topRightWidth: 360,
   /** gap between the HP bar and the lap / position block */
   barGap: 30,
@@ -54,7 +55,7 @@ export function touchPoses(safe: SafeArea, d: DesktopRefs, radar = true): Record
   const T = TOUCH;
   // right edge of the HP bar, measured from the right screen edge
   const rb = T.topRightMargin + T.topRightWidth * T.topRightScale + T.barGap + safe.right;
-  const speedH = 220;
+  const speedH = SPEED_BOX_H;
   return {
     // lower centre, a little right of centre so the bar clears the stick zone (x < 45%)
     speed: {

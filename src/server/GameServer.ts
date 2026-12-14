@@ -29,6 +29,7 @@ import type { IdleRetireLimits } from "../race/activity";
 import { LAT_LEFT, PING_TIMEOUT_MS, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
 import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
 import type { ServerRacePlayer } from "./ServerRace";
+import { ChatHistory, ChatRateLimiter, cleanChatText } from "./chat";
 import { parseClientMessage } from "./validate";
 import type { WsConnection } from "./wsServer";
 
@@ -86,6 +87,9 @@ interface Client {
   spectating: boolean;
   /** performance.now() of recent spectate messages (spam guard). */
   spectateTimes: number[];
+  /** Chat token bucket (v30) and the map this player voted for (cleared when a race starts). */
+  chatLimit: ChatRateLimiter;
+  vote: string | null;
   closed: boolean;
   /** A server-spawned debug bot (never the host while a human is around). */
   isBot: boolean;
@@ -141,6 +145,8 @@ const OK: DebugReply = { ok: true };
 export class GameServer {
   private readonly clients: Client[] = [];
   private nextPlayerId = 1;
+  /** Lobby chat lines (v30). */
+  private readonly chat = new ChatHistory();
   private hostId: PlayerId = 0;
   private mapId: string = DEFAULT_MAP_ID;
   private laps: number = getMap(DEFAULT_MAP_ID)!.defaultLaps;
@@ -244,6 +250,8 @@ export class GameServer {
       inRace: false,
       spectating: false,
       spectateTimes: [],
+      chatLimit: new ChatRateLimiter(),
+      vote: null,
       closed: false,
       isBot: false,
       dropping: false,
@@ -372,6 +380,10 @@ export class GameServer {
         return this.onGiveHost(c, msg.playerId);
       case "spectate":
         return this.onSpectate(c, msg.on);
+      case "chat":
+        return this.onChat(c, msg.t);
+      case "vote":
+        return this.onVote(c, msg.mapId);
       case "lobby":
       case "start":
         if (c.id !== this.hostId) {
@@ -402,6 +414,27 @@ export class GameServer {
     c.carChangeTimes.push(now);
     c.carClass = carClass;
     c.color = color;
+    this.broadcastLobby();
+  }
+
+  /** v30 chat: any human, lobby or race phase. Cleaned, rate limited per player; the name is the lobby record's. */
+  private onChat(c: Client, raw: string): void {
+    if (c.isBot) return;
+    const text = cleanChatText(raw);
+    if (text === null) return;
+    if (!c.chatLimit.tryTake(performance.now())) return this.error(c, "chatRate", "you are chatting too fast");
+    const line = this.chat.add(c.id!, c.name, text, Date.now());
+    const msg: ServerMessage = { type: "chat", line };
+    for (const x of [...this.clients]) if (x.id !== null) this.send(x, msg);
+  }
+
+  /** v30 vote: a map the lobby accepts (as the host's `lobby` message), or null to clear. Never changes the map. */
+  private onVote(c: Client, mapId: string | null): void {
+    if (c.isBot) return;
+    if (mapId !== null && !lobbyMapAllowed(mapId, this.opts.devMaps ?? this.opts.debug ?? false))
+      return this.error(c, "badVote", "that map cannot be voted for");
+    if (c.vote === mapId) return;
+    c.vote = mapId;
     this.broadcastLobby();
   }
 
@@ -553,6 +586,8 @@ export class GameServer {
       tickRate: TICK_RATE,
       snapshotEvery: SNAPSHOT_EVERY,
     });
+    const history = this.chat.snapshot();
+    if (history.length > 0 && !c.isBot) this.send(c, { type: "chatHistory", lines: history });
     this.broadcastLobby();
   }
 
@@ -756,6 +791,7 @@ export class GameServer {
               color: x.color,
               ...(rtt !== null ? { rttMs: Math.round(rtt) } : {}),
               ...(x.spectating ? { spectating: true } : {}),
+              ...(x.vote !== null ? { vote: x.vote } : {}),
             };
           }),
         ...this.botSeats.map((b): LobbyPlayer => ({
@@ -784,6 +820,7 @@ export class GameServer {
     const members = this.clients.filter((c) => c.id !== null && c.inRace);
     if (members.length < MIN_PLAYERS_TO_START) return;
     this.starting = true;
+    for (const x of this.clients) x.vote = null; // votes are for the next race only
     const players: ServerRacePlayer[] = members.map((c) => ({
       id: c.id!,
       name: c.name,
@@ -794,7 +831,8 @@ export class GameServer {
     // bots race after the humans (racer order); the start grid is shuffled by gridSeed
     for (const b of this.botSeats)
       players.push({ id: b.id, name: b.name, carClass: b.carClass, color: b.color, bot: b.difficulty });
-    const seeded = this.opts.seed !== undefined ? mulberry32((this.opts.seed + 0x9e3779b9 * ++this.racesStarted) >>> 0) : null;
+    const seeded =
+      this.opts.seed !== undefined ? mulberry32((this.opts.seed + 0x9e3779b9 * ++this.racesStarted) >>> 0) : null;
     const draw = (): number => Math.floor((seeded ?? Math.random)() * 0x100000000);
     const gridSeed = this.opts.gridSeed ?? draw();
     this.log(

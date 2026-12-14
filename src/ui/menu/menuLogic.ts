@@ -204,14 +204,15 @@ export function moveFocus(boxes: readonly Box[], current: number, dir: Dir): num
 
 // ---------------------------------------------------------------- gamepad -> menu actions
 
-export type PadAction = Dir | "confirm" | "back";
+/** LB / RB (`prev` / `next`) page the track rail or the car class; View (`view`) focuses the lobby chat. */
+export type PadAction = Dir | "confirm" | "back" | "prev" | "next" | "view";
 export interface PadSnapshot {
   /** Pressed state per standard-mapping button index. */
   buttons: readonly boolean[];
   axes: readonly number[];
 }
 
-const PAD = { A: 0, B: 1, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 } as const;
+const PAD = { A: 0, B: 1, LB: 4, RB: 5, VIEW: 8, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 } as const;
 
 /** Edge/auto-repeat detector turning gamepad snapshots into menu actions. Stateful, DOM-free. */
 export class PadNav {
@@ -245,6 +246,9 @@ export class PadNav {
       if (b[PAD.RIGHT] || ax > this.stick) active.add("right");
       if (b[PAD.A]) active.add("confirm");
       if (b[PAD.B]) active.add("back");
+      if (b[PAD.LB]) active.add("prev");
+      if (b[PAD.RB]) active.add("next");
+      if (b[PAD.VIEW]) active.add("view");
     }
     if (this.blocked) {
       if (active.size === 0) this.blocked = false;
@@ -256,7 +260,7 @@ export class PadNav {
       if (next === undefined) {
         out.push(a);
         // confirm/back never auto-repeat
-        this.held.set(a, a === "confirm" || a === "back" ? Infinity : nowMs + this.initialDelayMs);
+        this.held.set(a, a === "confirm" || a === "back" || a === "view" ? Infinity : nowMs + this.initialDelayMs);
       } else if (nowMs >= next) {
         out.push(a);
         this.held.set(a, nowMs + this.repeatMs);

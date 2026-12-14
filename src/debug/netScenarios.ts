@@ -11,7 +11,16 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
-import { CAR_FLAG_DRIFTING, CAR_FLAG_FIRING, DMG_KINDS, MAX_PLAYERS, PROTOCOL_VERSION, TICK_RATE, decodeApplied, dmgItemFromCode } from "../net/protocol";
+import {
+  CAR_FLAG_DRIFTING,
+  CAR_FLAG_FIRING,
+  DMG_KINDS,
+  MAX_PLAYERS,
+  PROTOCOL_VERSION,
+  TICK_RATE,
+  decodeApplied,
+  dmgItemFromCode,
+} from "../net/protocol";
 import type { NetTether } from "../net/protocol";
 import { autopilotInput } from "../race/Autopilot";
 import type { ReplayDiag } from "../race/RaceSession";
@@ -49,14 +58,7 @@ import { CAR_CLASSES, isCarClassId, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { stateDivergence } from "../vehicle/CarState";
 import type { CarState } from "../vehicle/CarState";
-import {
-  StallProbe,
-  disturbedShare,
-  hostHealthOf,
-  maxValue,
-  splitByDisturbance,
-  workMs,
-} from "./hostLoad";
+import { StallProbe, disturbedShare, hostHealthOf, maxValue, splitByDisturbance, workMs } from "./hostLoad";
 import type { HostHealth, StallReport } from "./hostLoad";
 import { timeBudget } from "./timeBudget";
 
@@ -1594,7 +1596,11 @@ const damageNet: ScenarioFn = async (env, c) => {
     await sleep(400);
     const crash = (cl: BotClient) =>
       cl.dmgSnaps.flat().filter((e) => e.k === DMG_KINDS.indexOf("crash") && e.car === ic && e.src === -1);
-    c.check("a crash carries no item", crash(d).every((e) => e.i === undefined), JSON.stringify(crash(d)[0]));
+    c.check(
+      "a crash carries no item",
+      crash(d).every((e) => e.i === undefined),
+      JSON.stringify(crash(d)[0]),
+    );
     c.check(
       "a crash reaches only the racer it happened to",
       crash(d).length >= 1 && crash(a).length === 0 && crash(b).length === 0,
@@ -1646,7 +1652,9 @@ const damageNet: ScenarioFn = async (env, c) => {
     c.check(
       "every coalesced Gatling entry names the gatling",
       bullets(a).length > 0 && bullets(a).every((e) => dmgItemFromCode(e.i) === "gatling"),
-      bullets(a).map((e) => e.i).join(","),
+      bullets(a)
+        .map((e) => e.i)
+        .join(","),
     );
     const gatlingServer = session.damage.stats(ia).byWeapon.gatling ?? 0;
     const sumA = bullets(a).reduce((t, e) => t + e.hp, 0);
@@ -2259,6 +2267,155 @@ const pingTimeout: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ lobby chat + track voting (v30)
+
+/** chatNet: a broadcast reaches everybody (a spectator of a running race too), a late joiner gets the history, the
+ *  sender's name comes from the server, control characters are cleaned, and a burst of 8 gives 5 lines + chatRate. */
+const chatNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2 && b.lobby?.players.length === 2, 3000, "two players");
+    c.check(
+      "no history for the first players (nothing said yet)",
+      a.chatHistory === null && b.chatHistory === null,
+      "",
+    );
+
+    a.send({ type: "chat", t: "hello  \u202ethere\n\tfriend" });
+    await until(() => a.chatLines.length === 1 && b.chatLines.length === 1, 3000, "the line on both");
+    const l = b.chatLines[0]!;
+    c.check(
+      "broadcast to both with the server's name, cleaned text, increasing id",
+      l.t === "hello there friend" && l.name === "Alice" && l.from === a.playerId && l.id === 1 && l.at > 0,
+      JSON.stringify(l),
+    );
+    // junk fields next to the text: the sender's claimed name is ignored
+    a.sendRaw(JSON.stringify({ type: "chat", t: "I am Bob", name: "Bob", from: b.playerId, id: 99 }));
+    await until(() => b.chatLines.length === 2, 3000, "second line");
+    c.check(
+      "name and sender come from the server, not the message",
+      b.chatLines[1]!.name === "Alice" && b.chatLines[1]!.from === a.playerId && b.chatLines[1]!.id === 2,
+      JSON.stringify(b.chatLines[1]),
+    );
+    const v0 = rig.server.game.violationCount;
+    a.send({ type: "chat", t: "   \u200b  " });
+    await sleep(300);
+    c.check("a blank line is dropped silently", b.chatLines.length === 2 && rig.server.game.violationCount === v0, "");
+    a.sendRaw('{"type":"chat","t":5}');
+    await until(() => rig.server.game.violationCount === v0 + 1, 2000, "violation");
+    c.check("a non-string text is a violation", true, "");
+
+    // a late joiner gets the history, oldest first
+    const d = await rig.connect("Dora", LAN_LINK);
+    await until(() => d.chatHistory !== null, 3000, "chatHistory");
+    c.check(
+      "a late joiner receives the history",
+      d.chatHistory!.length === 2 && d.chatHistory![0]!.t === "hello there friend" && d.chatHistory![1]!.id === 2,
+      JSON.stringify(d.chatHistory?.map((x) => x.id)),
+    );
+    c.check("... and no live duplicates", d.chatLines.length === 0, `${d.chatLines.length}`);
+
+    // a spectator of a running race hears the chat too
+    await startRace(a, [a, b], "test-oval", 2);
+    void a.driveWithAutopilot(env);
+    void b.driveWithAutopilot(env, 80);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 1, 30000, "racing");
+    d.send({ type: "spectate", on: true });
+    await until(() => !!d.raceStart, 5000, "spectating");
+    b.send({ type: "chat", t: "gg from the grid" });
+    await until(
+      () => d.chatLines.some((x) => x.t === "gg from the grid") && a.chatLines.some((x) => x.t === "gg from the grid"),
+      3000,
+      "chat in a race",
+    );
+    c.check("chat during a race reaches racers and the spectator", true, "");
+
+    // the rate limit: 8 quick messages from a fresh sender: 5 pass (burst), the rest are refused with chatRate
+    const e = await rig.connect("Eve", LAN_LINK);
+    const n0 = e.errors.length;
+    const before = a.chatLines.length;
+    const vEve = rig.server.game.violationCount;
+    for (let i = 0; i < 8; i++) e.send({ type: "chat", t: `spam ${i}` });
+    await until(() => e.errors.filter((x) => x === "chatRate").length >= 3, 3000, "chatRate errors");
+    await sleep(300);
+    const got = a.chatLines.slice(before).filter((x) => x.t.startsWith("spam")).length;
+    c.check(
+      "8 rapid messages: 5 delivered, 3 refused with chatRate (no violation)",
+      got === 5 && e.errors.length - n0 === 3 && rig.server.game.violationCount === vEve,
+      `${got} delivered, ${e.errors.length - n0} errors`,
+    );
+  });
+};
+
+/** voteNet: a vote shows in the lobby, null clears it, an unknown map or a dev map on a non-dev server is badVote, a
+ *  vote never changes the map, leaving clears it, and a race start clears every vote. */
+const voteNet: ScenarioFn = async (env, c) => {
+  const voteOf = (x: BotClient, id: number): string | undefined => x.lobby?.players.find((p) => p.id === id)?.vote;
+  await withRig(env, { devMaps: false }, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2, 3000, "two players");
+    const map0 = a.lobby!.mapId;
+    b.send({ type: "vote", mapId: "frostline-pass" });
+    await until(() => voteOf(a, b.playerId) === "frostline-pass", 3000, "Bob's vote");
+    c.check(
+      "a guest's vote shows for everyone, the map stays",
+      voteOf(b, b.playerId) === "frostline-pass" && voteOf(a, a.playerId) === undefined && a.lobby!.mapId === map0,
+      `${voteOf(a, b.playerId)}, map ${a.lobby!.mapId}`,
+    );
+    a.send({ type: "vote", mapId: "sunset-canyon" });
+    await until(() => voteOf(b, a.playerId) === "sunset-canyon", 3000, "the host votes too");
+    c.check("the host can vote too", a.lobby!.mapId === map0, "");
+    b.send({ type: "vote", mapId: null });
+    await until(() => voteOf(a, b.playerId) === undefined, 3000, "vote cleared");
+    c.check("null clears the vote", true, "");
+
+    const n = b.errors.length;
+    b.send({ type: "vote", mapId: "no-such-map" });
+    b.send({ type: "vote", mapId: "test-oval" });
+    await until(() => b.errors.length >= n + 2, 3000, "badVote x2");
+    c.check(
+      "an unknown map and a dev map (no devMaps) are refused with badVote",
+      b.errors[n] === "badVote" && b.errors[n + 1] === "badVote" && voteOf(a, b.playerId) === undefined,
+      b.errors.slice(n).join(","),
+    );
+    const v = rig.server.game.violationCount;
+    b.sendRaw('{"type":"vote","mapId":7}');
+    await until(() => rig.server.game.violationCount === v + 1, 2000, "violation");
+    c.check("a malformed vote is a violation", true, "");
+
+    // leaving clears the vote
+    b.send({ type: "vote", mapId: "frostline-pass" });
+    await until(() => voteOf(a, b.playerId) === "frostline-pass", 3000, "vote again");
+    b.disconnect();
+    await until(() => a.lobby?.players.length === 1, 3000, "Bob gone");
+    const b2 = await rig.connect("Bob2", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2, 3000, "Bob2 in");
+    c.check(
+      "a leaver's vote is gone (a new player has none)",
+      a.lobby!.players.every((p) => (p.id === a.playerId ? p.vote === "sunset-canyon" : p.vote === undefined)),
+      JSON.stringify(a.lobby!.players.map((p) => p.vote)),
+    );
+
+    // race start clears all votes
+    b2.send({ type: "vote", mapId: "frostline-pass" });
+    await until(() => voteOf(a, b2.playerId) === "frostline-pass", 3000, "Bob2 votes");
+    await startRace(a, [a, b2], "pinewood-ridge", 1);
+    await until(() => a.lobby?.players.every((p) => p.vote === undefined) ?? false, 5000, "votes cleared");
+    c.check("a race start clears every vote", true, "");
+  });
+  await withRig(env, { devMaps: true }, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    a.send({ type: "vote", mapId: "test-oval" });
+    await until(() => voteOf(a, a.playerId) === "test-oval", 3000, "dev vote");
+    c.check("a debug server accepts a dev map vote", true, "");
+    a.send({ type: "vote", mapId: TUTORIAL_MAP_ID });
+    await until(() => a.errors.includes("badVote"), 3000, "tutorial refused");
+    c.check("... but never the tutorial map", true, "");
+  });
+};
+
 // ------------------------------------------------------------------ host hand-over (protocol giveHost)
 
 /** giveHost: the host hands the role to a guest; the lobby shows it for everyone, the old host's host messages are
@@ -2442,7 +2599,14 @@ const countdownSync: ScenarioFn = async (env, c) => {
         inputSource: () => ({ ...NEUTRAL_INPUT }),
         ...(sp.predict ? { predict: true } : {}),
       });
-      const seen: Seen = { at: [null, null, null], old: [null, null, null], waitDrift: 0, waitShown: 3, backSteps: 0, last: 3 };
+      const seen: Seen = {
+        at: [null, null, null],
+        old: [null, null, null],
+        waitDrift: 0,
+        waitShown: 3,
+        backSteps: 0,
+        last: 3,
+      };
       return { sp, net, seen, started: false, startTick: 0 };
     });
     const timers: ReturnType<typeof setInterval>[] = [];
@@ -2493,7 +2657,11 @@ const countdownSync: ScenarioFn = async (env, c) => {
           }, 5),
         );
       }
-      await until(() => clients.every((cl) => cl.seen.at[2] !== null && cl.seen.old[2] !== null), 30000, "GO on every client");
+      await until(
+        () => clients.every((cl) => cl.seen.at[2] !== null && cl.seen.old[2] !== null),
+        30000,
+        "GO on every client",
+      );
       await sleep(300);
     } finally {
       for (const t of timers) clearInterval(t);
@@ -2521,7 +2689,13 @@ const countdownSync: ScenarioFn = async (env, c) => {
       );
       c.range(`${labels[k]}: spread between clients`, spread, 0, 60, " ms");
       for (let i = 0; i < clients.length; i++)
-        c.range(`${labels[k]}: ${clients[i]!.sp.name} press arrives before the tick, not early`, arrive[i]!, -200, 5, " ms");
+        c.range(
+          `${labels[k]}: ${clients[i]!.sp.name} press arrives before the tick, not early`,
+          arrive[i]!,
+          -200,
+          5,
+          " ms",
+        );
     }
     for (const cl of clients) {
       const [a, b, g] = cl.seen.at as number[];
@@ -2531,7 +2705,6 @@ const countdownSync: ScenarioFn = async (env, c) => {
     }
   });
 };
-
 
 const spectateLate: ScenarioFn = async (env, c) => {
   await withRig(env, {}, async (rig) => {
@@ -2933,12 +3106,7 @@ const predictNet: ScenarioFn = async (env, c) => {
         SOLO_STALL_CORRECTION_M,
         " m",
       );
-      c.range(
-        `solo ${rttMs} ms: share of the drive late inputs disturbed`,
-        disturbed(r),
-        0,
-        MAX_DISTURBED_SHARE,
-      );
+      c.range(`solo ${rttMs} ms: share of the drive late inputs disturbed`, disturbed(r), 0, MAX_DISTURBED_SHARE);
       c.range(`solo ${rttMs} ms: replays per minute`, (r.replays / Math.max(1, r.seconds)) * 60, 0, 30);
       c.range(`solo ${rttMs} ms: no hard (snapping) replay`, r.hardReplays, 0, 0);
       c.range(`solo ${rttMs} ms: the drawn car stays near the server's`, r.maxDrawnVsServer, 0, 12, " m");
@@ -2991,7 +3159,6 @@ const predictNet: ScenarioFn = async (env, c) => {
     c.range("pack: frames off the 0/1/2-tick pattern", r.pacing.jumpFrames, 0, 1);
   });
 };
-
 
 /** v20 WP5: a client that stalls (a hidden or throttled tab, a very long frame): no frame runs for 300 / 600 / 1000 ms while
  *  the link keeps delivering, the server runs the missing ticks on repeated input. Measured per stall: the corrections the
@@ -3110,14 +3277,26 @@ const predictGatling: ScenarioFn = async (env, c) => {
       });
       const replays = n1.replays - n0.replays;
       const reasons: Record<string, number> = {};
-      for (const [k, v] of Object.entries(n1.reasons)) if (v - (n0.reasons[k] ?? 0) > 0) reasons[k] = v - (n0.reasons[k] ?? 0);
+      for (const [k, v] of Object.entries(n1.reasons))
+        if (v - (n0.reasons[k] ?? 0) > 0) reasons[k] = v - (n0.reasons[k] ?? 0);
       console.log(
         `    [predictGatling] rtt ${rttMs}: held 3 s (${rounds0} -> ${rounds1} rounds): ${replays} replays (${(replays / 3).toFixed(1)}/s), ` +
           `${n1.ticks - n0.ticks} replay ticks, reasons ${JSON.stringify(reasons)}; whole run corrections max ${fmt(r.maxCorrection * 100)} cm`,
       );
-      c.check(`gatling ${rttMs}: the hold happened`, phase === "done" && rounds0 - rounds1 > 20, `${phase}, ${rounds0} -> ${rounds1}`);
+      c.check(
+        `gatling ${rttMs}: the hold happened`,
+        phase === "done" && rounds0 - rounds1 > 20,
+        `${phase}, ${rounds0} -> ${rounds1}`,
+      );
       c.range(`gatling ${rttMs}: replays per second while firing`, replays / 3, 0, 2);
-      c.range(`gatling ${rttMs}: no loadout mismatch replays while firing`, Object.entries(reasons).filter(([k]) => k.startsWith("loadout")).reduce((a, [, v]) => a + v, 0), 0, 1);
+      c.range(
+        `gatling ${rttMs}: no loadout mismatch replays while firing`,
+        Object.entries(reasons)
+          .filter(([k]) => k.startsWith("loadout"))
+          .reduce((a, [, v]) => a + v, 0),
+        0,
+        1,
+      );
       c.range(`gatling ${rttMs}: largest correction`, r.maxCorrection, 0, 0.1, " m");
     });
   }
@@ -3162,9 +3341,12 @@ const predictTune: ScenarioFn = async (env, c) => {
           });
         });
         const mism = r.replays - (r.reasons.near ?? 0) - (r.reasons.enter ?? 0) - (r.reasons.ahead ?? 0);
-        const loadout = Object.entries(r.reasons).filter(([k]) => k.startsWith("loadout")).reduce((a, [, v]) => a + v, 0);
+        const loadout = Object.entries(r.reasons)
+          .filter(([k]) => k.startsWith("loadout"))
+          .reduce((a, [, v]) => a + v, 0);
         const sorted = [...r.corrections].sort((a, b) => a - b);
-        const q = (p: number): number => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]! : 0);
+        const q = (p: number): number =>
+          sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]! : 0;
         let lat = NaN;
         await withRig(env, {}, async (rig) => {
           const l = await measureInputLatency({
@@ -3180,7 +3362,7 @@ const predictTune: ScenarioFn = async (env, c) => {
         });
         console.log(
           `    [predictTune] rtt ${rttMs} jitter ${jitterMs} margin bonus ${bonus} (lead ${r.stats.lead}): late ${r.lateInputs}, max late bonus ${maxBonus}, ` +
-            `mismatch replays ${((mism - loadout) / Math.max(1, r.seconds)) * 60 | 0}/min (${r.replays} replays total, reasons ${JSON.stringify(r.reasons)}), ` +
+            `mismatch replays ${(((mism - loadout) / Math.max(1, r.seconds)) * 60) | 0}/min (${r.replays} replays total, reasons ${JSON.stringify(r.reasons)}), ` +
             `corrections n ${sorted.length} p50 ${fmt(q(0.5) * 100)} p95 ${fmt(q(0.95) * 100)} max ${fmt(r.maxCorrection * 100)} cm, input latency ${fmt(lat)} ms`,
         );
         c.check(`tune rtt ${rttMs} bonus ${bonus}: ran`, r.predicted && !r.nan, `${r.predicted}`);
@@ -3791,7 +3973,12 @@ const nearCars: ScenarioFn = async (env, c) => {
         16,
         " m",
       );
-      c.range(`${rttMs} ms ${mode}: near-car corrections over 5 m`, fs.nearCorrections.filter((x) => x > 5).length, 0, 10);
+      c.range(
+        `${rttMs} ms ${mode}: near-car corrections over 5 m`,
+        fs.nearCorrections.filter((x) => x > 5).length,
+        0,
+        10,
+      );
       c.range(
         `${rttMs} ms ${mode}: joint replay cost`,
         fs.result.near && fs.result.near.replays ? fs.result.near.replayMs / fs.result.near.replays : 0,
@@ -4014,7 +4201,10 @@ const predictedFire: ScenarioFn = async (env, c) => {
         await sleep(500);
         const give = async (item: ItemId): Promise<boolean> => {
           await net.debug({ do: "item", car: me, item });
-          return waitFor(() => car.loadout.roof?.id === item || car.loadout.rear?.id === item || car.loadout.front?.id === item, 3000);
+          return waitFor(
+            () => car.loadout.roof?.id === item || car.loadout.rear?.id === item || car.loadout.front?.id === item,
+            3000,
+          );
         };
         const projectileItems: [ItemId, number, "primary" | "secondary"][] = [
           ["missile", 1, "primary"],
@@ -4028,12 +4218,20 @@ const predictedFire: ScenarioFn = async (env, c) => {
             continue;
           }
           const st0 = session.fireStats();
-          const n0 = { vis: st0.visualLog.length, match: st0.matchLog.length, press: st0.pressLog.length, fizzle: st0.fizzleLog.length };
+          const n0 = {
+            vis: st0.visualLog.length,
+            match: st0.matchLog.length,
+            press: st0.pressLog.length,
+            fizzle: st0.fizzleLog.length,
+          };
           const t0 = performance.now();
           if (button === "primary") sh.primary = true;
           await sleep(100);
           sh.primary = false;
-          await waitFor(() => session.fireStats().matched + session.fireStats().fizzled >= st0.matched + st0.fizzled + expected, 3000);
+          await waitFor(
+            () => session.fireStats().matched + session.fireStats().fizzled >= st0.matched + st0.fizzled + expected,
+            3000,
+          );
           const st1 = session.fireStats();
           const vis = st1.visualLog.slice(n0.vis);
           const mt = st1.matchLog.slice(n0.match).map((m) => m.atMs - t0);
@@ -4091,8 +4289,20 @@ const predictedFire: ScenarioFn = async (env, c) => {
             `gatling: local spin-up ${fmt(sh.spinAt - t0)} ms after the press, server's firing flag seen ${sh.serverFiringAt > 0 ? fmt(sh.serverFiringAt - t0) : "never"} ms; ` +
               `rounds drawn ${sh.roundsNow - sh.rounds0} in the 1 s hold (spin-up ${TUNING.weapons.gatling.spinUpS} s, ${TUNING.weapons.gatling.roundsPerS}/s); stopped ${fmt(sh.firingOffAt - tRelease)} ms after the release`,
           );
-          results.push({ item: "gatling", firstFeedbackMs: sh.spinAt - t0, matched: 1, expected: 1, fizzled: 0, matchMaxMs: 0 });
-          c.range(`${rttMs} ms gatling: no double tracers (rounds drawn in the hold <= spun-up time x rate x 1.2 + 2)`, sh.roundsNow - sh.rounds0, 0, (1 - TUNING.weapons.gatling.spinUpS) * TUNING.weapons.gatling.roundsPerS * 1.2 + 2);
+          results.push({
+            item: "gatling",
+            firstFeedbackMs: sh.spinAt - t0,
+            matched: 1,
+            expected: 1,
+            fizzled: 0,
+            matchMaxMs: 0,
+          });
+          c.range(
+            `${rttMs} ms gatling: no double tracers (rounds drawn in the hold <= spun-up time x rate x 1.2 + 2)`,
+            sh.roundsNow - sh.rounds0,
+            0,
+            (1 - TUNING.weapons.gatling.spinUpS) * TUNING.weapons.gatling.roundsPerS * 1.2 + 2,
+          );
           c.range(`${rttMs} ms gatling: the local fire starts (rounds drawn)`, sh.roundsNow - sh.rounds0, 3, 1e9);
           c.range(`${rttMs} ms gatling: stops at the release (ms)`, sh.firingOffAt - tRelease, 0, 60, " ms");
           c.check(
@@ -4109,7 +4319,14 @@ const predictedFire: ScenarioFn = async (env, c) => {
           await sleep(500);
           sh.secondary = false;
           lines.push(`boost: the predicted car boosts ${fmt(sh.boostAt - t0)} ms after the press`);
-          results.push({ item: "boost", firstFeedbackMs: sh.boostAt - t0, matched: 1, expected: 1, fizzled: 0, matchMaxMs: 0 });
+          results.push({
+            item: "boost",
+            firstFeedbackMs: sh.boostAt - t0,
+            matched: 1,
+            expected: 1,
+            fizzled: 0,
+            matchMaxMs: 0,
+          });
         } else lines.push("boost: not granted");
         // a press the server cannot run: the car is wrecked on the server meanwhile -> the predicted shot fizzles
         if (await give("missile")) {
@@ -4122,7 +4339,10 @@ const predictedFire: ScenarioFn = async (env, c) => {
           await sleep(100);
           sh.primary = false;
           await dbg;
-          await waitFor(() => session.fireStats().fizzled > st0.fizzled || session.fireStats().matched > st0.matched, 3000);
+          await waitFor(
+            () => session.fireStats().fizzled > st0.fizzled || session.fireStats().matched > st0.matched,
+            3000,
+          );
           const st1 = session.fireStats();
           const fz = st1.fizzleLog.slice(n0.fizzle).map((f) => f.atMs - t0);
           const vis = st1.visualLog.slice(n0.vis);
@@ -4181,25 +4401,62 @@ const predictedFire: ScenarioFn = async (env, c) => {
             (x.matchMaxMs > 0 ? `, last match/fizzle ${fmt(x.matchMaxMs)} ms` : ""),
         );
       }
-      lines.push(`replays ${r.replays} in ${fmt(r.seconds)} s (hard ${r.hardReplays}), reasons ${JSON.stringify(r.reasons)}, corrections max ${fmt(r.maxCorrection)} m`);
+      lines.push(
+        `replays ${r.replays} in ${fmt(r.seconds)} s (hard ${r.hardReplays}), reasons ${JSON.stringify(r.reasons)}, corrections max ${fmt(r.maxCorrection)} m`,
+      );
       console.log(`    [predictedFire] rtt ${rttMs}:\n      ${lines.join("\n      ")}`);
       const wrecked = results.find((x) => x.item.startsWith("missile (refused"));
       for (const x of results) {
         if (x.item.startsWith("missile (refused")) continue;
-        c.range(`${rttMs} ms ${x.item}: first feedback after the press (a tick + a frame)`, x.firstFeedbackMs, 0, 50, " ms");
+        c.range(
+          `${rttMs} ms ${x.item}: first feedback after the press (a tick + a frame)`,
+          x.firstFeedbackMs,
+          0,
+          50,
+          " ms",
+        );
         if (x.item === "gatling" || x.item === "boost") continue;
-        c.check(`${rttMs} ms ${x.item}: matched with the server's (or swallowed event)`, x.matched === x.expected, `${x.matched}/${x.expected}`);
-        const ripple = x.item === "hornet" ? (TUNING.weapons.hornet.count - 1) * TUNING.weapons.hornet.intervalS * 1000 : 0;
-        c.range(`${rttMs} ms ${x.item}: matched within RTT + jitter + 150 ms + a snapshot${ripple ? " (+ the ripple)" : ""}`, x.matchMaxMs, 0, bound + ripple, " ms");
+        c.check(
+          `${rttMs} ms ${x.item}: matched with the server's (or swallowed event)`,
+          x.matched === x.expected,
+          `${x.matched}/${x.expected}`,
+        );
+        const ripple =
+          x.item === "hornet" ? (TUNING.weapons.hornet.count - 1) * TUNING.weapons.hornet.intervalS * 1000 : 0;
+        c.range(
+          `${rttMs} ms ${x.item}: matched within RTT + jitter + 150 ms + a snapshot${ripple ? " (+ the ripple)" : ""}`,
+          x.matchMaxMs,
+          0,
+          bound + ripple,
+          " ms",
+        );
         c.check(`${rttMs} ms ${x.item}: nothing fizzled`, x.fizzled === 0, String(x.fizzled));
       }
       if (wrecked) {
-        c.check(`${rttMs} ms: a press the server cannot run fizzles (no match)`, wrecked.fizzled === 1 && wrecked.matched === 0, `fizzled ${wrecked.fizzled}, matched ${wrecked.matched}`);
-        c.range(`${rttMs} ms: ... within RTT + jitter + 150 ms + a snapshot (+ 50 ms: the snapshot past the launch window)`, wrecked.matchMaxMs, 0, bound + 50, " ms");
+        c.check(
+          `${rttMs} ms: a press the server cannot run fizzles (no match)`,
+          wrecked.fizzled === 1 && wrecked.matched === 0,
+          `fizzled ${wrecked.fizzled}, matched ${wrecked.matched}`,
+        );
+        c.range(
+          `${rttMs} ms: ... within RTT + jitter + 150 ms + a snapshot (+ 50 ms: the snapshot past the launch window)`,
+          wrecked.matchMaxMs,
+          0,
+          bound + 50,
+          " ms",
+        );
       } else c.check(`${rttMs} ms: the fizzle case ran`, false, "missing");
       c.check(`${rttMs} ms: no duplicate visuals`, (fs?.dupFrames ?? 1) === 0, String(fs?.dupFrames));
-      c.check(`${rttMs} ms: no predicted visual left behind (live shots 0)`, (fs?.liveShots ?? 1) === 0, String(fs?.liveShots));
-      c.check(`${rttMs} ms: the script ran to the end`, sh.done && !lines.some((l) => l.startsWith("script error")), lines.filter((l) => l.startsWith("script error")).join("; ") || "ok");
+      c.check(
+        `${rttMs} ms: no predicted visual left behind (live shots 0)`,
+        (fs?.liveShots ?? 1) === 0,
+        String(fs?.liveShots),
+      );
+      c.check(
+        `${rttMs} ms: the script ran to the end`,
+        sh.done && !lines.some((l) => l.startsWith("script error")),
+        lines.filter((l) => l.startsWith("script error")).join("; ") || "ok",
+      );
       c.check(`${rttMs} ms: no NaN in the drawn pose`, !r.nan, String(r.nan));
     });
 
@@ -4233,7 +4490,8 @@ const predictedFire: ScenarioFn = async (env, c) => {
           const bot = s.racers.find((_x, i) => i !== sh.me)!;
           (box as unknown as { tryCollect(c: Car): void }).tryCollect(bot);
           stolen = true;
-          if (env.verbose) console.log(`    [boxes] tick ${tick}: another car takes the box ${ahead.toFixed(1)} m ahead of the human`);
+          if (env.verbose)
+            console.log(`    [boxes] tick ${tick}: another car takes the box ${ahead.toFixed(1)} m ahead of the human`);
         }
         if (lastAhead > 0 && ahead < 0 && lat < 3 && tick - lastPassTick > 120) {
           lastPassTick = tick;
@@ -4297,8 +4555,10 @@ const predictedFire: ScenarioFn = async (env, c) => {
               if (sn) hideSeen.set(k, sn.tick);
             }
           const last = fs.boxLog[fs.boxLog.length - 1];
-          if (last && last.verdict === "refused" && !sh.boxVisible[last.key]) sh.boxVisible[last.key] = box.active ? true : false;
-          if (last && last.verdict === "lost" && sh.boxVisible[last.key] === undefined) sh.boxVisible[last.key] = box.active;
+          if (last && last.verdict === "refused" && !sh.boxVisible[last.key])
+            sh.boxVisible[last.key] = box.active ? true : false;
+          if (last && last.verdict === "lost" && sh.boxVisible[last.key] === undefined)
+            sh.boxVisible[last.key] = box.active;
         },
       });
       const fs = sh.session!.fireStats();
@@ -4306,20 +4566,50 @@ const predictedFire: ScenarioFn = async (env, c) => {
       const refusedKeys = new Set(log.filter((b) => b.verdict === "refused").map((b) => b.key));
       const verdicts = log.map((b) => b.verdict);
       for (const b of log)
-        lines.push(`pass at key ${b.key}: ${b.verdict}${b.item ? ` (${b.item})` : ""}, roll lasted ${fmt(b.verdictMs - b.atMs)} ms`);
-      console.log(`    [predictedFire] rtt ${rttMs} item boxes: ${fs.boxHides} predicted hides; ${lines.join("; ")}; rolling frames ${sh.rollFrames}`);
+        lines.push(
+          `pass at key ${b.key}: ${b.verdict}${b.item ? ` (${b.item})` : ""}, roll lasted ${fmt(b.verdictMs - b.atMs)} ms`,
+        );
+      console.log(
+        `    [predictedFire] rtt ${rttMs} item boxes: ${fs.boxHides} predicted hides; ${lines.join("; ")}; rolling frames ${sh.rollFrames}`,
+      );
       c.check(`${rttMs} ms boxes: every pass was predicted`, fs.boxHides >= sh.passPlan.length, `${fs.boxHides}`);
-      c.check(`${rttMs} ms boxes: the verdicts are granted, lost (another car first), refused, granted`, JSON.stringify(verdicts) === JSON.stringify(["granted", "lost", "refused", "granted"]), verdicts.join(","));
+      c.check(
+        `${rttMs} ms boxes: the verdicts are granted, lost (another car first), refused, granted`,
+        JSON.stringify(verdicts) === JSON.stringify(["granted", "lost", "refused", "granted"]),
+        verdicts.join(","),
+      );
       for (const b of log)
         // + the jitter and a snapshot interval, as for the items above (measured quiet: 150 ms RTT 249-350 ms)
-        c.range(`${rttMs} ms boxes: the roll resolves within RTT + jitter + 200 ms + a snapshot (${b.verdict})`, b.verdictMs - b.atMs, 0, rttMs + jitterMs + 200 + 40 + 1000 / 30, " ms");
-      const lag = [...hideSeen].filter(([k, v]) => v >= 0 && v - k < 60 && !(refusedKeys.has(k))).map(([k, v]) => v - k);
-      console.log(`    [predictedFire] rtt ${rttMs}: server snapshot tick that shows the box taken minus the predicted pass key: ${lag.join(", ")}`);
-      c.range(`${rttMs} ms boxes: the predicted pass is the server's tick (+- 4; snapshot stride 2)`, Math.max(0, ...lag.map(Math.abs)), 0, 6, " ticks");
+        c.range(
+          `${rttMs} ms boxes: the roll resolves within RTT + jitter + 200 ms + a snapshot (${b.verdict})`,
+          b.verdictMs - b.atMs,
+          0,
+          rttMs + jitterMs + 200 + 40 + 1000 / 30,
+          " ms",
+        );
+      const lag = [...hideSeen].filter(([k, v]) => v >= 0 && v - k < 60 && !refusedKeys.has(k)).map(([k, v]) => v - k);
+      console.log(
+        `    [predictedFire] rtt ${rttMs}: server snapshot tick that shows the box taken minus the predicted pass key: ${lag.join(", ")}`,
+      );
+      c.range(
+        `${rttMs} ms boxes: the predicted pass is the server's tick (+- 4; snapshot stride 2)`,
+        Math.max(0, ...lag.map(Math.abs)),
+        0,
+        6,
+        " ticks",
+      );
       const refusedLog = log.find((b) => b.verdict === "refused");
       const lostLog = log.find((b) => b.verdict === "lost");
-      c.check(`${rttMs} ms boxes: the box is back when the server refused`, !!refusedLog && sh.boxVisible[refusedLog.key] === true, String(refusedLog && sh.boxVisible[refusedLog.key]));
-      c.check(`${rttMs} ms boxes: the box stays hidden when another car was first`, !!lostLog && sh.boxVisible[lostLog.key] === false, String(lostLog && sh.boxVisible[lostLog.key]));
+      c.check(
+        `${rttMs} ms boxes: the box is back when the server refused`,
+        !!refusedLog && sh.boxVisible[refusedLog.key] === true,
+        String(refusedLog && sh.boxVisible[refusedLog.key]),
+      );
+      c.check(
+        `${rttMs} ms boxes: the box stays hidden when another car was first`,
+        !!lostLog && sh.boxVisible[lostLog.key] === false,
+        String(lostLog && sh.boxVisible[lostLog.key]),
+      );
       c.check(`${rttMs} ms boxes: the HUD rolled while waiting`, sh.rollFrames > 0, String(sh.rollFrames));
       c.check(`${rttMs} ms boxes: nothing is rolling at the end`, fs.rolling === 0, String(fs.rolling));
       c.check(`${rttMs} ms boxes: no NaN in the drawn pose`, !r.nan, String(r.nan));
@@ -4347,7 +4637,15 @@ class WireTap {
   /** performance.now() of the first snapshot that carried any smoke. */
   firstSmokeAtMs = -1;
   /** v26: every Skyhammer projectile of every snapshot, every `dmg` event, the newest live `stats` board. */
-  sky: { tick: number; id: number; t: number | undefined; o: number | undefined; a: [number, number, number] | undefined; p: [number, number, number]; q: [number, number, number, number] }[] = [];
+  sky: {
+    tick: number;
+    id: number;
+    t: number | undefined;
+    o: number | undefined;
+    a: [number, number, number] | undefined;
+    p: [number, number, number];
+    q: [number, number, number, number];
+  }[] = [];
   dmg: { tick: number; car: number; src: number; hp: number; k: number; w: boolean; i?: number; im?: number }[] = [];
   stats: [number, number][] | null = null;
   scan(net: NetClient): void {
@@ -4361,7 +4659,14 @@ class WireTap {
       for (const t of s.tethers ?? []) {
         const seen = this.tethers.get(t.id);
         if (!seen)
-          this.tethers.set(t.id, { first: t, last: t, minR: t.r, broken: t.s === 1, cause: t.c ?? -1, firstAtMs: performance.now() });
+          this.tethers.set(t.id, {
+            first: t,
+            last: t,
+            minR: t.r,
+            broken: t.s === 1,
+            cause: t.c ?? -1,
+            firstAtMs: performance.now(),
+          });
         else {
           seen.last = t;
           seen.minR = Math.min(seen.minR, t.r);
@@ -4375,7 +4680,9 @@ class WireTap {
         this.projKinds.add(p.k);
         if (p.k === "skyhammer") this.sky.push({ tick: s.tick, id: p.id, t: p.t, o: p.o, a: p.a, p: p.p, q: p.q });
       }
-      for (const e of s.events) if (e.type === "dmg") this.dmg.push({ tick: s.tick, car: e.car, src: e.src, hp: e.hp, k: e.k, w: !!e.w, i: e.i, im: e.im });
+      for (const e of s.events)
+        if (e.type === "dmg")
+          this.dmg.push({ tick: s.tick, car: e.car, src: e.src, hp: e.hp, k: e.k, w: !!e.w, i: e.i, im: e.im });
       if (s.stats) this.stats = s.stats;
       for (const ch of s.chains ?? []) this.chainIds.add(ch[0]);
       s.cars.forEach((cr, i) => {
@@ -4474,8 +4781,24 @@ const tetherNet: ScenarioFn = async (env, c) => {
       // process does not use up the windows below; the server's ttl runs on its ticks, in the same process)
       let tetherS = 0;
       let sentOk = false;
-      const A = { sawLive: false, sawBroken: false, endsOk: false, restClose: false, maxTension: 0, liveFrames: 0, freeAfter: false };
-      const B = { sawLive: false, sawBroken: false, endsOk: false, restClose: false, maxTension: 0, liveFrames: 0, freeAfter: false };
+      const A = {
+        sawLive: false,
+        sawBroken: false,
+        endsOk: false,
+        restClose: false,
+        maxTension: 0,
+        liveFrames: 0,
+        freeAfter: false,
+      };
+      const B = {
+        sawLive: false,
+        sawBroken: false,
+        endsOk: false,
+        restClose: false,
+        maxTension: 0,
+        liveFrames: 0,
+        freeAfter: false,
+      };
       let before = { replays: 0, corrections: 0, reasons: {} as Record<string, number> };
       let after = before;
       let tetherId = -1;
@@ -4500,7 +4823,14 @@ const tetherNet: ScenarioFn = async (env, c) => {
           const car = session.racers[me]!;
           meIdx = me;
           tapA.scan(net);
-          if (phase === "wait" && car.speedKmh > 60 && frame > 240 && v.index >= 0 && v.session && v.session.racers[v.index]!.speedKmh > 60) {
+          if (
+            phase === "wait" &&
+            car.speedKmh > 60 &&
+            frame > 240 &&
+            v.index >= 0 &&
+            v.session &&
+            v.session.racers[v.index]!.speedKmh > 60
+          ) {
             phase = "tethered";
             tetherS = 0;
             const ps = session.predictionStats();
@@ -4524,7 +4854,8 @@ const tetherNet: ScenarioFn = async (env, c) => {
               who.liveFrames++;
               who.maxTension = Math.max(who.maxTension, slot.tension);
               if (wire) {
-                who.endsOk ||= slot.a.car === me && slot.b.car === v.index && wire.first.a[0] === me && wire.first.b[0] === v.index;
+                who.endsOk ||=
+                  slot.a.car === me && slot.b.car === v.index && wire.first.a[0] === me && wire.first.b[0] === v.index;
                 who.restClose ||= Math.abs(slot.rest - wire.last.r) < 0.5;
               }
             }
@@ -4548,18 +4879,35 @@ const tetherNet: ScenarioFn = async (env, c) => {
       const corr = r.corrections.slice(before.corrections, after.corrections);
       const maxCorr = corr.length ? Math.max(...corr) : 0;
       const reasons: Record<string, number> = {};
-      for (const [k, n] of Object.entries(after.reasons)) if (n - (before.reasons[k] ?? 0) > 0) reasons[k] = n - (before.reasons[k] ?? 0);
+      for (const [k, n] of Object.entries(after.reasons))
+        if (n - (before.reasons[k] ?? 0) > 0) reasons[k] = n - (before.reasons[k] ?? 0);
       const secs = Math.max(0.1, tetherS);
       console.log(
         `    [tetherNet] rtt ${rttMs}: window ${fmt(secs)} s, replays ${replays}, corrections ${corr.length} (max ${fmt(maxCorr * 100)} cm), ` +
           `reasons ${JSON.stringify(reasons)}, A tension max ${fmt(A.maxTension)} N / live frames ${A.liveFrames}, B ${fmt(B.maxTension)} N / ${B.liveFrames}`,
       );
-      c.check(`${tag}: the server made the tether`, phase === "done" && sentOk && tetherId >= 0, `${phase} ${sentOk} id ${tetherId}`);
-      c.check(`${tag}: A rebuilt it with the right ends and the server's rest length`, A.sawLive && A.endsOk && A.restClose, JSON.stringify(A));
-      c.check(`${tag}: B rebuilt it with the right ends and the server's rest length`, B.sawLive && B.endsOk && B.restClose, JSON.stringify(B));
+      c.check(
+        `${tag}: the server made the tether`,
+        phase === "done" && sentOk && tetherId >= 0,
+        `${phase} ${sentOk} id ${tetherId}`,
+      );
+      c.check(
+        `${tag}: A rebuilt it with the right ends and the server's rest length`,
+        A.sawLive && A.endsOk && A.restClose,
+        JSON.stringify(A),
+      );
+      c.check(
+        `${tag}: B rebuilt it with the right ends and the server's rest length`,
+        B.sawLive && B.endsOk && B.restClose,
+        JSON.stringify(B),
+      );
       c.check(`${tag}: A saw the snap (the whip plays)`, A.sawBroken, String(A.sawBroken));
       c.check(`${tag}: B saw the snap (the whip plays)`, B.sawBroken, String(B.sawBroken));
-      c.check(`${tag}: both pools are empty after the whip`, A.freeAfter && B.freeAfter, `${A.freeAfter} ${B.freeAfter}`);
+      c.check(
+        `${tag}: both pools are empty after the whip`,
+        A.freeAfter && B.freeAfter,
+        `${A.freeAfter} ${B.freeAfter}`,
+      );
       c.check(`${tag}: A is still predicted`, r.predicted, String(r.predicted));
       // the attach itself is the server's (nothing the client could have predicted): one correction of up to ~ a tick-lead of the pull; after it the cable is in the replay
       c.range(`${tag}: A's largest correction while tied`, maxCorr, 0, rttMs > 100 ? 1.2 : 0.5, " m");
@@ -4567,7 +4915,12 @@ const tetherNet: ScenarioFn = async (env, c) => {
       // measured over ~70 runs (fixed seed, quiet and loaded) at most 1.4 per second of the window (1-5 in 2-3.6 s); a server
       // pull 4x weaker than the predicted one (fault injection) gave 4.5/s. A cable the prediction lost corrects at every replay
       const over5 = corr.filter((x) => x > 0.05).length;
-      c.range(`${tag}: A's corrections over 5 cm while tied`, over5, 0, rttMs > 100 ? Math.max(4, Math.round(2.5 * secs)) : 4);
+      c.range(
+        `${tag}: A's corrections over 5 cm while tied`,
+        over5,
+        0,
+        rttMs > 100 ? Math.max(4, Math.round(2.5 * secs)) : 4,
+      );
       c.check(`${tag}: no NaN in the drawn pose`, !r.nan, String(r.nan));
       c.check(
         `${tag}: B got one tetherHit and one tetherBreak event`,
@@ -4606,7 +4959,21 @@ const smokeNet: ScenarioFn = async (env, c) => {
       let fuel1 = 0;
       let swallowed0 = 0;
       let reasons0: Record<string, number> = {};
-      let end = { ownVolumes: -1, negative: -1, ids: [] as number[], serverIds: [] as number[], bOk: false, bDist: 99, aDist: 99, hideA: [] as boolean[], hideB: [] as boolean[], hideS: [] as boolean[], swallowed: 0, reasons: {} as Record<string, number>, fuel: 0 };
+      let end = {
+        ownVolumes: -1,
+        negative: -1,
+        ids: [] as number[],
+        serverIds: [] as number[],
+        bOk: false,
+        bDist: 99,
+        aDist: 99,
+        hideA: [] as boolean[],
+        hideB: [] as boolean[],
+        hideS: [] as boolean[],
+        swallowed: 0,
+        reasons: {} as Record<string, number>,
+        fuel: 0,
+      };
       const r = await runPredictedDrive({
         url: rig.url,
         wasmBinary: env.wasmBinary,
@@ -4643,7 +5010,12 @@ const smokeNet: ScenarioFn = async (env, c) => {
           }
           if (phase === "pressing" && pressCalls > 3) phase = "watch";
           if (phase === "pressing" || phase === "watch") {
-            if (predictedAt < 0 && session.concealment.count > 0 && session.concealment.list.some((x) => x.active && x.owner === me)) predictedAt = nowT;
+            if (
+              predictedAt < 0 &&
+              session.concealment.count > 0 &&
+              session.concealment.list.some((x) => x.active && x.owner === me)
+            )
+              predictedAt = nowT;
           }
           if (phase === "watch" && nowT - pressAt > 2600) {
             const own = session.concealment.list.filter((x) => x.active && x.owner === me && !x.puff);
@@ -4655,8 +5027,17 @@ const smokeNet: ScenarioFn = async (env, c) => {
             const cx = sv[0]?.x ?? 0;
             const cz = sv[0]?.z ?? 0;
             const cy = sv[0]?.y ?? 1;
-            const probe = (cn: { hides(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean } | undefined): boolean[] =>
-              cn ? [cn.hides(cx + 20, cy, cz, cx, cy, cz), cn.hides(cx + 20, cy, cz, cx + 60, cy, cz), cn.hides(cx - 12, cy, cz, cx + 12, cy, cz)] : [];
+            const probe = (
+              cn:
+                { hides(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean } | undefined,
+            ): boolean[] =>
+              cn
+                ? [
+                    cn.hides(cx + 20, cy, cz, cx, cy, cz),
+                    cn.hides(cx + 20, cy, cz, cx + 60, cy, cz),
+                    cn.hides(cx - 12, cy, cz, cx + 12, cy, cz),
+                  ]
+                : [];
             end = {
               ownVolumes: own.length,
               negative: session.concealment.list.filter((x) => x.active && x.id < 0).length,
@@ -4687,19 +5068,61 @@ const smokeNet: ScenarioFn = async (env, c) => {
           `B dist ${fmt(end.bDist)} m, A dist ${fmt(end.aDist)} m; hides S ${JSON.stringify(end.hideS)} A ${JSON.stringify(end.hideA)} B ${JSON.stringify(end.hideB)}; ` +
           `swallowed ${end.swallowed}, replay reasons ${JSON.stringify(end.reasons)}, fuel ${fuel0} -> ${fuel1}`,
       );
-      c.check(`${tag}: the smoke was granted and pressed`, givenOk && phase === "done" && pressAt > 0, `${givenOk} ${phase}`);
-      c.check(`${tag}: the own cloud shows within 80 ms of the press`, predictedAt > 0 && predictedAt - pressAt < 80, fmt(predictedAt - pressAt));
-      c.check(`${tag}: ... before any snapshot carried it`, serverAtMs < 0 || predictedAt < serverAtMs, `${fmt(predictedAt - pressAt)} vs ${fmt(serverAtMs - pressAt)} ms`);
-      c.check(`${tag}: A shows exactly one burst of its own (no double cloud, no predicted leftover)`, end.ownVolumes === 1 && end.negative === 0, `${end.ownVolumes} / ${end.negative}`);
-      c.check(`${tag}: A's cloud carries the server's id`, end.ids.length === 1 && end.serverIds.includes(end.ids[0]!), `${JSON.stringify(end.ids)} in ${JSON.stringify(end.serverIds)}`);
+      c.check(
+        `${tag}: the smoke was granted and pressed`,
+        givenOk && phase === "done" && pressAt > 0,
+        `${givenOk} ${phase}`,
+      );
+      c.check(
+        `${tag}: the own cloud shows within 80 ms of the press`,
+        predictedAt > 0 && predictedAt - pressAt < 80,
+        fmt(predictedAt - pressAt),
+      );
+      c.check(
+        `${tag}: ... before any snapshot carried it`,
+        serverAtMs < 0 || predictedAt < serverAtMs,
+        `${fmt(predictedAt - pressAt)} vs ${fmt(serverAtMs - pressAt)} ms`,
+      );
+      c.check(
+        `${tag}: A shows exactly one burst of its own (no double cloud, no predicted leftover)`,
+        end.ownVolumes === 1 && end.negative === 0,
+        `${end.ownVolumes} / ${end.negative}`,
+      );
+      c.check(
+        `${tag}: A's cloud carries the server's id`,
+        end.ids.length === 1 && end.serverIds.includes(end.ids[0]!),
+        `${JSON.stringify(end.ids)} in ${JSON.stringify(end.serverIds)}`,
+      );
       c.range(`${tag}: A's cloud is where the server's is`, end.aDist, 0, 1.0, " m");
       c.check(`${tag}: B has the server's volume by id`, end.bOk, String(end.bOk));
       c.range(`${tag}: B's cloud is where the server's is`, end.bDist, 0, 1.0, " m");
-      c.check(`${tag}: the pools answer hides(): server == A == B (inside hidden, far not, through yes)`, JSON.stringify(end.hideS) === JSON.stringify(end.hideA) && JSON.stringify(end.hideS) === JSON.stringify(end.hideB) && end.hideS[0] === true && end.hideS[1] === false, JSON.stringify([end.hideS, end.hideA, end.hideB]));
+      c.check(
+        `${tag}: the pools answer hides(): server == A == B (inside hidden, far not, through yes)`,
+        JSON.stringify(end.hideS) === JSON.stringify(end.hideA) &&
+          JSON.stringify(end.hideS) === JSON.stringify(end.hideB) &&
+          end.hideS[0] === true &&
+          end.hideS[1] === false,
+        JSON.stringify([end.hideS, end.hideA, end.hideB]),
+      );
       c.check(`${tag}: B got the burst event once`, V?.tap.events.smoke === 1, String(V?.tap.events.smoke));
-      c.check(`${tag}: A's own burst event was swallowed (played at the press)`, end.swallowed >= 1, String(end.swallowed));
-      c.range(`${tag}: no loadout mismatch replays around the press`, Object.entries(end.reasons).filter(([k]) => k.startsWith("loadout")).reduce((a, [, n]) => a + n, 0), 0, 1);
-      c.check(`${tag}: the fuel was spent by the burst (15)`, fuel0 - fuel1 >= 14 && fuel0 - fuel1 <= 16, `${fuel0} -> ${fuel1}`);
+      c.check(
+        `${tag}: A's own burst event was swallowed (played at the press)`,
+        end.swallowed >= 1,
+        String(end.swallowed),
+      );
+      c.range(
+        `${tag}: no loadout mismatch replays around the press`,
+        Object.entries(end.reasons)
+          .filter(([k]) => k.startsWith("loadout"))
+          .reduce((a, [, n]) => a + n, 0),
+        0,
+        1,
+      );
+      c.check(
+        `${tag}: the fuel was spent by the burst (15)`,
+        fuel0 - fuel1 >= 14 && fuel0 - fuel1 <= 16,
+        `${fuel0} -> ${fuel1}`,
+      );
       c.check(`${tag}: no NaN in the drawn pose`, !r.nan, String(r.nan));
       V?.dispose();
     });
@@ -4770,7 +5193,14 @@ const grappleNet: ScenarioFn = async (env, c) => {
               const fz = bc.forward.z;
               const l = Math.hypot(fx, fz) || 1;
               srv.debug.giveItemTo(me, "grapple");
-              srv.debug.teleportCar(me, bc.position.x - (fx / l) * 22, bc.position.z - (fz / l) * 22, Math.atan2(fx, fz), bc.speedKmh / 3.6, true);
+              srv.debug.teleportCar(
+                me,
+                bc.position.x - (fx / l) * 22,
+                bc.position.z - (fz / l) * 22,
+                Math.atan2(fx, fz),
+                bc.speedKmh / 3.6,
+                true,
+              );
               phase = "placed";
               placedAt = now - 700; // the settle time is shorter than for the first look: B is heading for a corner
             }
@@ -4783,12 +5213,25 @@ const grappleNet: ScenarioFn = async (env, c) => {
               placedAt = now - 900;
               const bc = rig.server.game.currentRace!.session.racers[v.index]!;
               const l = Math.hypot(bc.forward.x, bc.forward.z) || 1;
-              rig.server.game.currentRace!.session.debug.teleportCar(me, bc.position.x - (bc.forward.x / l) * 22, bc.position.z - (bc.forward.z / l) * 22, Math.atan2(bc.forward.x, bc.forward.z), bc.speedKmh / 3.6, true);
+              rig.server.game.currentRace!.session.debug.teleportCar(
+                me,
+                bc.position.x - (bc.forward.x / l) * 22,
+                bc.position.z - (bc.forward.z / l) * 22,
+                Math.atan2(bc.forward.x, bc.forward.z),
+                bc.speedKmh / 3.6,
+                true,
+              );
               return;
             }
             const ps = session.predictionStats();
             const fs = session.fireStats();
-            before = { replays: ps.replays, corrections: ps.corrections.length, reasons: { ...ps.reasons }, swallowed: fs.swallowed, visuals: fs.visualLog.length };
+            before = {
+              replays: ps.replays,
+              corrections: ps.corrections.length,
+              reasons: { ...ps.reasons },
+              swallowed: fs.swallowed,
+              visuals: fs.visualLog.length,
+            };
             phase = "hold";
             pressOn = true;
             if (srv) {
@@ -4801,7 +5244,14 @@ const grappleNet: ScenarioFn = async (env, c) => {
           if (phase === "hold" || phase === "released") {
             if (srv && phase === "hold" && now - pressAt > 700) {
               const gs = grappleState(srv.racers[me]!);
-              srvInfo2 = JSON.stringify({ ph: gs.phase, mode: gs.mode, hooks: gs.hooks, blocked: gs.blocked, presses: gs.presses, res: gs.bolt?.result ?? null });
+              srvInfo2 = JSON.stringify({
+                ph: gs.phase,
+                mode: gs.mode,
+                hooks: gs.hooks,
+                blocked: gs.blocked,
+                presses: gs.presses,
+                res: gs.bolt?.result ?? null,
+              });
               if (gs.hooks === 0 && gs.phase === 0 && attempts < 4) {
                 // the bolt missed (B entered a corner and left its line): place A behind B again and throw again
                 attempts++;
@@ -4833,7 +5283,9 @@ const grappleNet: ScenarioFn = async (env, c) => {
               const slot = ses.tethers.slots.find((t) => t.id === tetherId && tetherId >= 0);
               if (slot?.state === "live") {
                 who.sawLive = true;
-                if (wire) who.endsOk ||= slot.kind === "harpoon" && slot.a.car === me && slot.b.car === v.index && slot.owner === me;
+                if (wire)
+                  who.endsOk ||=
+                    slot.kind === "harpoon" && slot.a.car === me && slot.b.car === v.index && slot.owner === me;
                 if (who === A) {
                   A.maxTension = Math.max(A.maxTension, slot.tension);
                   const sv = srv?.tethers.get(tetherId);
@@ -4848,9 +5300,19 @@ const grappleNet: ScenarioFn = async (env, c) => {
             if (phase === "released" && wire?.broken && !anyTether(session) && !anyTether(v.session)) {
               A.goneAfter = B.goneAfter = true;
             }
-            if ((A.goneAfter && now - relAt > 1200) || now - (relAt || now) > 6000 || (phase === "hold" && now - pressAt > 8000)) {
+            if (
+              (A.goneAfter && now - relAt > 1200) ||
+              now - (relAt || now) > 6000 ||
+              (phase === "hold" && now - pressAt > 8000)
+            ) {
               const ps = session.predictionStats();
-              after = { replays: ps.replays, corrections: ps.corrections.length, reasons: { ...ps.reasons }, swallowed: session.fireStats().swallowed, visuals: before.visuals };
+              after = {
+                replays: ps.replays,
+                corrections: ps.corrections.length,
+                reasons: { ...ps.reasons },
+                swallowed: session.fireStats().swallowed,
+                visuals: before.visuals,
+              };
               phase = "done";
             }
           }
@@ -4868,26 +5330,77 @@ const grappleNet: ScenarioFn = async (env, c) => {
           `corrections ${corr.length} (max ${fmt(maxCorr * 100)} cm), reasons ${JSON.stringify(reasons)}, rest diff max ${fmt(maxRestDiff)} m over ${samples} samples, ` +
           `A tension max ${fmt(A.maxTension)} N, rest ${wire ? `${fmt(wire.first.r)} -> ${fmt(wire.last.r)}` : "-"}, swallowed ${after.swallowed - before.swallowed}, launch modes ${JSON.stringify(tapA.grappleModes)}, ${srvInfo}${srvInfo2}`,
       );
-      c.check(`${tag}: the harpoon probe found B and the throw was made`, phase === "done" && probeMode === "harpoon" && pressAt > 0, `${phase} ${probeMode}`);
-      c.check(`${tag}: the server made a harpoon tether from A to B (wire)`, !!wire && wire.first.k === 0 && wire.first.a[0] === meIdx && wire.first.b[0] === V!.index && wire.first.o === meIdx, JSON.stringify(wire?.first));
-      c.check(`${tag}: the wire carries the slipping clutch (slipN)`, wire?.first.p?.[7] === TUNING.weapons.grapple.harpoon.slipN, String(wire?.first.p?.[7]));
+      c.check(
+        `${tag}: the harpoon probe found B and the throw was made`,
+        phase === "done" && probeMode === "harpoon" && pressAt > 0,
+        `${phase} ${probeMode}`,
+      );
+      c.check(
+        `${tag}: the server made a harpoon tether from A to B (wire)`,
+        !!wire &&
+          wire.first.k === 0 &&
+          wire.first.a[0] === meIdx &&
+          wire.first.b[0] === V!.index &&
+          wire.first.o === meIdx,
+        JSON.stringify(wire?.first),
+      );
+      c.check(
+        `${tag}: the wire carries the slipping clutch (slipN)`,
+        wire?.first.p?.[7] === TUNING.weapons.grapple.harpoon.slipN,
+        String(wire?.first.p?.[7]),
+      );
       c.range(`${tag}: A's own bolt shows within 80 ms of the press`, visualAt - pressAt, 0, 80, " ms");
-      c.check(`${tag}: A's own launch event was swallowed (the thump played at the press)`, after.swallowed - before.swallowed >= 1, String(after.swallowed - before.swallowed));
-      c.check(`${tag}: A and B rebuilt the cable with the right ends`, A.sawLive && A.endsOk && B.sawLive && B.endsOk, JSON.stringify({ A, B }));
-      c.check(`${tag}: the bolt was on B's wire (kind grapple) and B got one launch event per throw`, V!.tap.projKinds.has("grapple") && V!.tap.events.grapple === attempts, `${[...V!.tap.projKinds].join(",")} ${V!.tap.events.grapple}`);
-      c.check(`${tag}: B got one tetherHit and one tetherBreak`, V!.tap.events.tetherHit === 1 && V!.tap.events.tetherBreak === 1, JSON.stringify({ hit: V!.tap.events.tetherHit, brk: V!.tap.events.tetherBreak }));
+      c.check(
+        `${tag}: A's own launch event was swallowed (the thump played at the press)`,
+        after.swallowed - before.swallowed >= 1,
+        String(after.swallowed - before.swallowed),
+      );
+      c.check(
+        `${tag}: A and B rebuilt the cable with the right ends`,
+        A.sawLive && A.endsOk && B.sawLive && B.endsOk,
+        JSON.stringify({ A, B }),
+      );
+      c.check(
+        `${tag}: the bolt was on B's wire (kind grapple) and B got one launch event per throw`,
+        V!.tap.projKinds.has("grapple") && V!.tap.events.grapple === attempts,
+        `${[...V!.tap.projKinds].join(",")} ${V!.tap.events.grapple}`,
+      );
+      c.check(
+        `${tag}: B got one tetherHit and one tetherBreak`,
+        V!.tap.events.tetherHit === 1 && V!.tap.events.tetherBreak === 1,
+        JSON.stringify({ hit: V!.tap.events.tetherHit, brk: V!.tap.events.tetherBreak }),
+      );
       // the shortest rest the wire carried, not the last: after the release the clutch may pay the rope out again. Measured
       // (fixed seed, 36 runs quiet and loaded): 40 ms shrank 6.4-7.0 m, 140 ms 3.2-6.7 m (the throw lands later); a server
       // pull 4x weaker than the predicted one (fault injection) reeled 2.0 m at 40 ms
       const reelMin = rttMs > 100 ? 2 : 4;
-      c.check(`${tag}: the reel ran while Front was held (rest shrank by ${reelMin}+ m)`, !!wire && wire.first.r - wire.minR > reelMin, wire ? `${wire.first.r} -> shortest ${wire.minR} (last ${wire.last.r})` : "no wire");
+      c.check(
+        `${tag}: the reel ran while Front was held (rest shrank by ${reelMin}+ m)`,
+        !!wire && wire.first.r - wire.minR > reelMin,
+        wire ? `${wire.first.r} -> shortest ${wire.minR} (last ${wire.last.r})` : "no wire",
+      );
       c.check(`${tag}: A felt the pull`, A.maxTension > 500, fmt(A.maxTension));
-      c.range(`${tag}: A's predicted rest length vs the server's now`, maxRestDiff, 0, 14 * (rttMs / 1000 + 0.12) + 0.6, " m");
+      c.range(
+        `${tag}: A's predicted rest length vs the server's now`,
+        maxRestDiff,
+        0,
+        14 * (rttMs / 1000 + 0.12) + 0.6,
+        " m",
+      );
       // a hard tow can also end by the drift rule (cause 1, "slip") before the release: the line is gone either way
-      c.check(`${tag}: the line is gone on both clients after the release (cause manual or slip)`, A.goneAfter && B.goneAfter && (wire?.cause === 6 || wire?.cause === 1), `${A.goneAfter} ${B.goneAfter} cause ${wire?.cause}`);
+      c.check(
+        `${tag}: the line is gone on both clients after the release (cause manual or slip)`,
+        A.goneAfter && B.goneAfter && (wire?.cause === 6 || wire?.cause === 1),
+        `${A.goneAfter} ${B.goneAfter} cause ${wire?.cause}`,
+      );
       c.range(`${tag}: A's largest correction during the throw`, maxCorr, 0, rttMs > 100 ? 1.2 : 0.6, " m");
       // a tow ties the own car to a near car that is simulated on a repeated input: its real steering shows up as small corrections
-      c.range(`${tag}: A's corrections over 5 cm during the throw`, corr.filter((x) => x > 0.05).length, 0, rttMs > 100 ? 20 : 6);
+      c.range(
+        `${tag}: A's corrections over 5 cm during the throw`,
+        corr.filter((x) => x > 0.05).length,
+        0,
+        rttMs > 100 ? 20 : 6,
+      );
       c.check(`${tag}: A is still predicted, no NaN`, r.predicted && !r.nan, `${r.predicted} ${r.nan}`);
       V?.dispose();
     });
@@ -4956,8 +5469,18 @@ const grappleNet: ScenarioFn = async (env, c) => {
           const slot = ses?.tethers.slots.find((t) => t.id === tetherId && tetherId >= 0);
           if (slot?.state === "live") {
             who.sawLive = true;
-            who.endsOk ||= slot.kind === "anchor" && slot.a.car === me && slot.b.car === -1 && !!wire && Math.abs(slot.b.x - wire.first.b[1]) < 0.02 && Math.abs(slot.b.z - wire.first.b[3]) < 0.02;
-            if (who === A && wire) maxAnchorDiff = Math.max(maxAnchorDiff, Math.hypot(slot.b.x - wire.first.b[1], slot.b.z - wire.first.b[3]));
+            who.endsOk ||=
+              slot.kind === "anchor" &&
+              slot.a.car === me &&
+              slot.b.car === -1 &&
+              !!wire &&
+              Math.abs(slot.b.x - wire.first.b[1]) < 0.02 &&
+              Math.abs(slot.b.z - wire.first.b[3]) < 0.02;
+            if (who === A && wire)
+              maxAnchorDiff = Math.max(
+                maxAnchorDiff,
+                Math.hypot(slot.b.x - wire.first.b[1], slot.b.z - wire.first.b[3]),
+              );
           }
         }
         if (phase === "hold" && now - pressAt > 1500) {
@@ -4979,12 +5502,30 @@ const grappleNet: ScenarioFn = async (env, c) => {
     const wire = tetherId >= 0 ? tapA.tethers.get(tetherId) : undefined;
     const corr = r.corrections.slice(before.corrections, after.corrections);
     const maxCorr = corr.length ? Math.max(...corr) : 0;
-    console.log(`    [grappleNet] anchor: probe ${probeMode}, tether ${tetherId}, corrections ${corr.length} (max ${fmt(maxCorr * 100)} cm), anchor diff ${fmt(maxAnchorDiff)} m`);
-    c.check(`anchor: the probe found a post and the throw was made`, phase === "done" && probeMode === "anchor", `${phase} ${probeMode}`);
-    c.check(`anchor: the wire has an anchor tether from A to a world point`, !!wire && wire.first.k === 1 && wire.first.b[0] === -1, JSON.stringify(wire?.first));
-    c.check(`anchor: A and B rebuilt it with the same world end`, A.sawLive && A.endsOk && B.sawLive && B.endsOk, JSON.stringify({ A, B }));
+    console.log(
+      `    [grappleNet] anchor: probe ${probeMode}, tether ${tetherId}, corrections ${corr.length} (max ${fmt(maxCorr * 100)} cm), anchor diff ${fmt(maxAnchorDiff)} m`,
+    );
+    c.check(
+      `anchor: the probe found a post and the throw was made`,
+      phase === "done" && probeMode === "anchor",
+      `${phase} ${probeMode}`,
+    );
+    c.check(
+      `anchor: the wire has an anchor tether from A to a world point`,
+      !!wire && wire.first.k === 1 && wire.first.b[0] === -1,
+      JSON.stringify(wire?.first),
+    );
+    c.check(
+      `anchor: A and B rebuilt it with the same world end`,
+      A.sawLive && A.endsOk && B.sawLive && B.endsOk,
+      JSON.stringify({ A, B }),
+    );
     c.check(`anchor: released and gone on both clients`, A.goneAfter && B.goneAfter, `${A.goneAfter} ${B.goneAfter}`);
-    c.check(`anchor: B got the launch event, the hook and the break`, V!.tap.events.grapple === 1 && V!.tap.events.tetherHit === 1 && V!.tap.events.tetherBreak >= 1, JSON.stringify(V!.tap.events));
+    c.check(
+      `anchor: B got the launch event, the hook and the break`,
+      V!.tap.events.grapple === 1 && V!.tap.events.tetherHit === 1 && V!.tap.events.tetherBreak >= 1,
+      JSON.stringify(V!.tap.events),
+    );
     c.range(`anchor: A's largest correction during the swing`, maxCorr, 0, 1.0, " m");
     c.check(`anchor: A is still predicted, no NaN`, r.predicted && !r.nan, `${r.predicted} ${r.nan}`);
     V?.dispose();
@@ -5014,7 +5555,19 @@ const chainNet: ScenarioFn = async (env, c) => {
     let visualAt = -1;
     let visualDelta = 9999;
     let pairInfo = "";
-    const S = { wrapWire: false, wrapA: false, wrapB: false, maxWrapLeft: 0, steerClampSeen: 1, replaysB: 0, corrB: 0, maxCorrB: 0, reasonsB: {} as Record<string, number>, clankB: 0, clankA: 0 };
+    const S = {
+      wrapWire: false,
+      wrapA: false,
+      wrapB: false,
+      maxWrapLeft: 0,
+      steerClampSeen: 1,
+      replaysB: 0,
+      corrB: 0,
+      maxCorrB: 0,
+      reasonsB: {} as Record<string, number>,
+      clankB: 0,
+      clankA: 0,
+    };
     const P = { tetherA: false, tetherB: false, tetherC: false, wrapB: false, wrapC: false };
     const L = { serverId: -1, A: false, B: false, C: false, wire: false };
     const tapA = new WireTap();
@@ -5064,7 +5617,13 @@ const chainNet: ScenarioFn = async (env, c) => {
         const ci = cc.index;
         const bCarSrv = srv.racers[bi]!;
         const bPred = b.session.racers[bi]!;
-        if (phase === "wait" && car.speedKmh > 60 && frame > 240 && bCarSrv.speedKmh > 60 && Math.abs(bCarSrv.yawRate) < 0.04) {
+        if (
+          phase === "wait" &&
+          car.speedKmh > 60 &&
+          frame > 240 &&
+          bCarSrv.speedKmh > 60 &&
+          Math.abs(bCarSrv.yawRate) < 0.04
+        ) {
           srv.debug.giveItemTo(me, "chainshot");
           srv.debug.giveItemTo(bi, null);
           place(srv, me, bi, ci);
@@ -5073,7 +5632,8 @@ const chainNet: ScenarioFn = async (env, c) => {
           return;
         }
         // B carries nothing until the chain lands: a Rear guard picked up from a box on the way soaks the chain from behind
-        if ((phase === "single" || (phase === "single-watch" && !S.wrapWire)) && srv.racers[bi]!.loadout.rear) srv.debug.giveItemTo(bi, null);
+        if ((phase === "single" || (phase === "single-watch" && !S.wrapWire)) && srv.racers[bi]!.loadout.rear)
+          srv.debug.giveItemTo(bi, null);
         if (phase === "single" && now - phaseAt > 1500 && !replaced) {
           // B drove on its own for 1.5 s (autopilot lines of A and B differ): put A back 22 m behind B on its line, then let it settle
           srv.debug.giveItemTo(bi, null);
@@ -5139,8 +5699,22 @@ const chainNet: ScenarioFn = async (env, c) => {
           // so only C is wrapped and there is no pair); the pair is also kept empty-handed until the throw (pair-watch)
           srv.debug.giveItemTo(bi, null);
           srv.debug.giveItemTo(ci, null);
-          srv.debug.teleportCar(bi, ac.position.x + fx * 20 - rx * 1.2, ac.position.z + fz * 20 - rz * 1.2, h, sp, true);
-          srv.debug.teleportCar(ci, ac.position.x + fx * 20 + rx * 1.2, ac.position.z + fz * 20 + rz * 1.2, h, sp, true);
+          srv.debug.teleportCar(
+            bi,
+            ac.position.x + fx * 20 - rx * 1.2,
+            ac.position.z + fz * 20 - rz * 1.2,
+            h,
+            sp,
+            true,
+          );
+          srv.debug.teleportCar(
+            ci,
+            ac.position.x + fx * 20 + rx * 1.2,
+            ac.position.z + fz * 20 + rz * 1.2,
+            h,
+            sp,
+            true,
+          );
           // the pair drives straight on (the autopilots would pull both to the line and bump them apart)
           srv.debug.setRacerInput(bi, { steer: 0, throttle: 0.5, brake: 0 });
           srv.debug.setRacerInput(ci, { steer: 0, throttle: 0.5, brake: 0 });
@@ -5173,7 +5747,8 @@ const chainNet: ScenarioFn = async (env, c) => {
             ["C", cc.session],
           ] as const) {
             const slot = ses.tethers.slots.find((t) => t.kind === "chain" && t.state === "live");
-            if (slot && ((slot.a.car === bi && slot.b.car === ci) || (slot.a.car === ci && slot.b.car === bi))) P[`tether${who}`] = true;
+            if (slot && ((slot.a.car === bi && slot.b.car === ci) || (slot.a.car === ci && slot.b.car === bi)))
+              P[`tether${who}`] = true;
           }
           if (srv.racers[bi]!.hp.wrapLeft > 0) P.wrapB = true;
           if (srv.racers[ci]!.hp.wrapLeft > 0) P.wrapC = true;
@@ -5228,15 +5803,35 @@ const chainNet: ScenarioFn = async (env, c) => {
     );
     c.check(`${tag}: the run reached the end`, phase === "done", phase);
     c.range(`${tag}: A's own chain shows within 80 ms of the press`, visualDelta, 0, 80, " ms");
-    c.check(`${tag}: the chain projectile (kind chainshot) was on the wire`, tapA.projKinds.has("chainshot"), [...tapA.projKinds].join(","));
-    c.check(`${tag}: B's wrap reached the wire (wr) and A's replica of B (the chain round the wheels)`, S.wrapWire && S.wrapA, `${S.wrapWire} ${S.wrapA}`);
-    c.check(`${tag}: B's own predicted car holds the wrap with the steering clamp`, S.wrapB && S.steerClampSeen < 0.6, `${S.wrapB} clamp ${fmt(S.steerClampSeen)}`);
+    c.check(
+      `${tag}: the chain projectile (kind chainshot) was on the wire`,
+      tapA.projKinds.has("chainshot"),
+      [...tapA.projKinds].join(","),
+    );
+    c.check(
+      `${tag}: B's wrap reached the wire (wr) and A's replica of B (the chain round the wheels)`,
+      S.wrapWire && S.wrapA,
+      `${S.wrapWire} ${S.wrapA}`,
+    );
+    c.check(
+      `${tag}: B's own predicted car holds the wrap with the steering clamp`,
+      S.wrapB && S.steerClampSeen < 0.6,
+      `${S.wrapB} clamp ${fmt(S.steerClampSeen)}`,
+    );
     c.range(`${tag}: B's replays around the wrap (the start, the end, a few reconciliations)`, S.replaysB, 0, 14);
     c.range(`${tag}: B's largest correction while wrapped`, S.maxCorrB, 0, 0.6, " m");
     c.check(`${tag}: B and A got the clank event`, S.clankB >= 1 && S.clankA >= 1, `${S.clankB} ${S.clankA}`);
-    c.check(`${tag}: the pair is tethered on every client (kind chain, B-C)`, P.tetherA && P.tetherB && P.tetherC, JSON.stringify(P));
+    c.check(
+      `${tag}: the pair is tethered on every client (kind chain, B-C)`,
+      P.tetherA && P.tetherB && P.tetherC,
+      JSON.stringify(P),
+    );
     c.check(`${tag}: both cars of the pair are wrapped`, P.wrapB && P.wrapC, JSON.stringify(P));
-    c.check(`${tag}: a lying chain is on the server and on every client (the server's id)`, L.serverId >= 0 && L.A && L.B && L.C && L.wire, JSON.stringify(L));
+    c.check(
+      `${tag}: a lying chain is on the server and on every client (the server's id)`,
+      L.serverId >= 0 && L.A && L.B && L.C && L.wire,
+      JSON.stringify(L),
+    );
     c.check(`${tag}: no NaN in the drawn pose`, !r.nan, String(r.nan));
     B?.dispose();
     C?.dispose();
@@ -5361,7 +5956,14 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
           const l = Math.hypot(bSrv.forward.x, bSrv.forward.z) || 1;
           const fx = bSrv.forward.x / l;
           const fz = bSrv.forward.z / l;
-          srv.debug.teleportCar(me, bSrv.position.x - fx * 40, bSrv.position.z - fz * 40, Math.atan2(fx, fz), bSrv.speedKmh / 3.6, true);
+          srv.debug.teleportCar(
+            me,
+            bSrv.position.x - fx * 40,
+            bSrv.position.z - fz * 40,
+            Math.atan2(fx, fz),
+            bSrv.speedKmh / 3.6,
+            true,
+          );
           phase = "after";
           phaseAt = now;
           return;
@@ -5480,7 +6082,12 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
         if ((n[0] * dx + n[1] * dy + n[2] * dz) / len > 0.3) noseOk++;
       }
     }
-    for (let i = 1; i < Math.min(first.length, 6); i++) if (first[i]!.p[1] < first[i - 1]!.p[1] - 0.01 || Math.hypot(first[i]!.p[0] - first[0]!.p[0], first[i]!.p[2] - first[0]!.p[2]) > 2) climbY = false;
+    for (let i = 1; i < Math.min(first.length, 6); i++)
+      if (
+        first[i]!.p[1] < first[i - 1]!.p[1] - 0.01 ||
+        Math.hypot(first[i]!.p[0] - first[0]!.p[0], first[i]!.p[2] - first[0]!.p[2]) > 2
+      )
+        climbY = false;
     const lockedShare = first.length ? first.filter((x) => x.t === (B?.index ?? -2)).length / first.length : 0;
     const bi = B?.index ?? -2;
     const mi = F.me;
@@ -5495,36 +6102,98 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
         `refusal: notes ${F.notesRef}, presses ${F.pressesRef}, visuals ${F.visualsRef}, roof client ${F.roofClient} server ${F.roofServer}, no new projectile ${F.refusedSeen}`,
     );
     const bound = rttMs + rttMs / 10 + 150 + 25 + 1000 / 30;
-    c.check("A (behind) and B (the leader) in positions 2 and 1", F.posA === 2 && F.posB === 1, `${F.posA} / ${F.posB}`);
+    c.check(
+      "A (behind) and B (the leader) in positions 2 and 1",
+      F.posA === 2 && F.posB === 1,
+      `${F.posA} / ${F.posB}`,
+    );
     c.range("A's press shows its climbing visual within a tick and a frame", F.visualAt, 0, 50, " ms");
-    c.range("the server's projectile takes the visual over within RTT + jitter + 150 ms + a snapshot", F.matchAt, 0, bound, " ms");
+    c.range(
+      "the server's projectile takes the visual over within RTT + jitter + 150 ms + a snapshot",
+      F.matchAt,
+      0,
+      bound,
+      " ms",
+    );
     c.check("the predicted shot did not fizzle", F.fizzled === 0, String(F.fizzled));
-    c.check("the projectile is on the wire for A and for B (kind skyhammer)", first.length >= 10 && bSky.length >= 10, `${first.length} / ${bSky.length}`);
-    c.check("every entry names its owner (o = A) and carries the aim point (a)", first.length > 0 && first.every((x) => x.o === F.me && x.a !== undefined && x.a.every(Number.isFinite)), JSON.stringify(first[0]));
+    c.check(
+      "the projectile is on the wire for A and for B (kind skyhammer)",
+      first.length >= 10 && bSky.length >= 10,
+      `${first.length} / ${bSky.length}`,
+    );
+    c.check(
+      "every entry names its owner (o = A) and carries the aim point (a)",
+      first.length > 0 && first.every((x) => x.o === F.me && x.a !== undefined && x.a.every(Number.isFinite)),
+      JSON.stringify(first[0]),
+    );
     c.range("the lock (t = B) is in nearly every snapshot of the flight", lockedShare, 0.9, 1.0001);
-    c.check("B's own client sees the same lock (the incoming warning's source)", bSky.length > 0 && bSky.every((x) => x.t === undefined || x.t === bi || x.t === -1), `t ${bSky[0]?.t} bi ${bi}`);
-    c.check("the climb is vertical (the first snapshots rise straight up)", climbY, JSON.stringify(first.slice(0, 4).map((x) => x.p)));
+    c.check(
+      "B's own client sees the same lock (the incoming warning's source)",
+      bSky.length > 0 && bSky.every((x) => x.t === undefined || x.t === bi || x.t === -1),
+      `t ${bSky[0]?.t} bi ${bi}`,
+    );
+    c.check(
+      "the climb is vertical (the first snapshots rise straight up)",
+      climbY,
+      JSON.stringify(first.slice(0, 4).map((x) => x.p)),
+    );
     c.range("path: the largest speed between two snapshots (m/s)", maxStepMs, 0, 260, " m/s");
     c.range("path: the nose follows the motion in 90 % of the steps", noseN ? noseOk / noseN : 0, 0.9, 1.0001);
-    c.check("B's replica shows the flight in phases (climb, cruise, dive) with the aim point and the lock", ["climb", "cruise", "dive"].every((p) => F.phases.has(p)) && F.aimSeen && F.targetSeenB, `${[...F.phases].join("/")} aim ${F.aimSeen} target ${F.targetSeenB}`);
-    c.check("the dmg event reaches the attacker and the victim (kind missile, credited to A)", !!hitA && !!hitB && hitA.hp > 10 && hitB.hp > 10, `${JSON.stringify(hitA)} / ${JSON.stringify(hitB)}`);
+    c.check(
+      "B's replica shows the flight in phases (climb, cruise, dive) with the aim point and the lock",
+      ["climb", "cruise", "dive"].every((p) => F.phases.has(p)) && F.aimSeen && F.targetSeenB,
+      `${[...F.phases].join("/")} aim ${F.aimSeen} target ${F.targetSeenB}`,
+    );
+    c.check(
+      "the dmg event reaches the attacker and the victim (kind missile, credited to A)",
+      !!hitA && !!hitB && hitA.hp > 10 && hitB.hp > 10,
+      `${JSON.stringify(hitA)} / ${JSON.stringify(hitB)}`,
+    );
     c.check(
       "both dmg events name the item (skyhammer)",
       dmgItemFromCode(hitA?.i) === "skyhammer" && dmgItemFromCode(hitB?.i) === "skyhammer",
       `${hitA?.i} / ${hitB?.i}`,
     );
-    c.check("A's client sums its dealt hit points per weapon (skyhammer)", F.dealtSkyClient > 10 && Math.abs(F.dealtSkyClient - (hitA?.hp ?? -99)) < 1, fcnt(F.dealtSkyClient));
-    c.check("B lost health on the server by that much", F.hpB0 - F.hpB1 >= (hitA?.hp ?? 1e9) - 1, `${fcnt(F.hpB0)} -> ${fcnt(F.hpB1)}`);
-    c.check("the server ledger credits A with the Skyhammer", F.ledgerSky > 10 && Math.abs(F.ledgerSky - (hitA?.hp ?? -99)) < 1, `${fcnt(F.ledgerSky)}`);
-    c.check("the live stats board carries it (dealt)", F.serverDealt > 10 && F.statsDealt >= F.serverDealt - 1, `${F.statsDealt} / ${F.serverDealt}`);
+    c.check(
+      "A's client sums its dealt hit points per weapon (skyhammer)",
+      F.dealtSkyClient > 10 && Math.abs(F.dealtSkyClient - (hitA?.hp ?? -99)) < 1,
+      fcnt(F.dealtSkyClient),
+    );
+    c.check(
+      "B lost health on the server by that much",
+      F.hpB0 - F.hpB1 >= (hitA?.hp ?? 1e9) - 1,
+      `${fcnt(F.hpB0)} -> ${fcnt(F.hpB1)}`,
+    );
+    c.check(
+      "the server ledger credits A with the Skyhammer",
+      F.ledgerSky > 10 && Math.abs(F.ledgerSky - (hitA?.hp ?? -99)) < 1,
+      `${fcnt(F.ledgerSky)}`,
+    );
+    c.check(
+      "the live stats board carries it (dealt)",
+      F.serverDealt > 10 && F.statsDealt >= F.serverDealt - 1,
+      `${F.statsDealt} / ${F.serverDealt}`,
+    );
     c.range("B is thrown several metres up", F.maxUp, 3, 60, " m");
     c.range("B's prediction: replays around the throw (a few reconciliations)", F.replays, 0, 8);
     c.range("B's prediction: hard (snapping) replays", F.hard, 0, 2);
     c.range("B's prediction: the largest correction", Math.max(0, ...F.corr), 0, 6, " m");
-    c.check("a refused press (nobody to hit) predicts nothing (no press, no visual)", F.pressesRef === 0 && F.visualsRef === 0, `presses ${F.pressesRef}, visuals ${F.visualsRef}`);
-    c.check("... keeps the charge on the client and on the server", F.roofClient === "skyhammer" && F.roofServer === "skyhammer", `${F.roofClient} / ${F.roofServer}`);
+    c.check(
+      "a refused press (nobody to hit) predicts nothing (no press, no visual)",
+      F.pressesRef === 0 && F.visualsRef === 0,
+      `presses ${F.pressesRef}, visuals ${F.visualsRef}`,
+    );
+    c.check(
+      "... keeps the charge on the client and on the server",
+      F.roofClient === "skyhammer" && F.roofServer === "skyhammer",
+      `${F.roofClient} / ${F.roofServer}`,
+    );
     c.check("... and the server launched nothing", F.refusedSeen, String(F.refusedSeen));
-    c.check("the refusal is noted once on the predicting client (flash + cue, not repeated by replays)", F.notesRef === 1, String(F.notesRef));
+    c.check(
+      "the refusal is noted once on the predicting client (flash + cue, not repeated by replays)",
+      F.notesRef === 1,
+      String(F.notesRef),
+    );
     c.check("no NaN in the drawn pose", !r.nan, String(r.nan));
     B?.dispose();
   });
@@ -5551,8 +6220,15 @@ const skyhammerBots: ScenarioFn = async (env, c) => {
     srv.debug.giveItemTo(holder, "skyhammer");
     if (env.verbose)
       rig.tickHooks.push((tick) => {
-        for (const w of (srv as unknown as { weapons: { kind?: string; position?: { x: number; y: number; z: number }; done: boolean; age?: number }[] }).weapons)
-          if (w.kind === "skyhammer") console.log(`    [sky] tick ${tick} done ${w.done} age ${w.age?.toFixed(2)} pos ${w.position?.x.toFixed(1)} ${w.position?.y.toFixed(1)} ${w.position?.z.toFixed(1)}`);
+        for (const w of (
+          srv as unknown as {
+            weapons: { kind?: string; position?: { x: number; y: number; z: number }; done: boolean; age?: number }[];
+          }
+        ).weapons)
+          if (w.kind === "skyhammer")
+            console.log(
+              `    [sky] tick ${tick} done ${w.done} age ${w.age?.toFixed(2)} pos ${w.position?.x.toFixed(1)} ${w.position?.y.toFixed(1)} ${w.position?.z.toFixed(1)}`,
+            );
       });
     let fired = false;
     try {
@@ -5564,10 +6240,26 @@ const skyhammerBots: ScenarioFn = async (env, c) => {
     await sleep(fired ? 6000 : 0);
     const mine = a.skyLog.filter((x) => x.o === holder);
     const dmg = a.dmgSnaps.flat();
-    c.check("a bot seat fires the Skyhammer (the projectile reaches a client, owner = the bot)", fired && mine.length >= 5, `${mine.length} snapshots`);
-    c.check("... with a lock on a racer and an aim point", mine.length > 0 && mine[0]!.t !== undefined && mine[0]!.t !== holder && mine[0]!.a !== undefined, JSON.stringify(mine[0]));
-    c.check("... and the bot's charge is spent on the server", srv.racers[holder]!.loadout.roof?.id !== "skyhammer", srv.racers[holder]!.loadout.roof?.id ?? "none");
-    c.check("the human receives no dmg event it is not part of", dmg.every((e) => e.src === a.myIndex || e.car === a.myIndex), `${dmg.length} events`);
+    c.check(
+      "a bot seat fires the Skyhammer (the projectile reaches a client, owner = the bot)",
+      fired && mine.length >= 5,
+      `${mine.length} snapshots`,
+    );
+    c.check(
+      "... with a lock on a racer and an aim point",
+      mine.length > 0 && mine[0]!.t !== undefined && mine[0]!.t !== holder && mine[0]!.a !== undefined,
+      JSON.stringify(mine[0]),
+    );
+    c.check(
+      "... and the bot's charge is spent on the server",
+      srv.racers[holder]!.loadout.roof?.id !== "skyhammer",
+      srv.racers[holder]!.loadout.roof?.id ?? "none",
+    );
+    c.check(
+      "the human receives no dmg event it is not part of",
+      dmg.every((e) => e.src === a.myIndex || e.car === a.myIndex),
+      `${dmg.length} events`,
+    );
     rig.server.game.abortRace();
   });
 };
@@ -5631,7 +6323,15 @@ const respawnNet: ScenarioFn = async (env, c) => {
             srv.debug.setCarHealth(me, 0);
             phase = "wrecked";
           } else if (phase === "wrecked") {
-            if (!F.cliSpot && !car.wrecked && sc.wrecked === false && F.srvSpot === null && car.health > 0 && frame > 0 && wasWrecked.cli) {
+            if (
+              !F.cliSpot &&
+              !car.wrecked &&
+              sc.wrecked === false &&
+              F.srvSpot === null &&
+              car.health > 0 &&
+              frame > 0 &&
+              wasWrecked.cli
+            ) {
               F.cliSpot = [car.position.x, car.position.y, car.position.z];
               F.cliProtected = car.isProtected;
             }
@@ -5652,7 +6352,14 @@ const respawnNet: ScenarioFn = async (env, c) => {
             if (now - F.backAtMs > 600 + rttMs * 2 && sc.isProtected) {
               // hit the protected car (the viewer's racer is the credited attacker)
               F.hpBefore = sc.health;
-              sc.applyHit({ hp: 20, fromAngleDeg: 0, kind: "missile", partGain: 0.01, source: v.index, item: "missile" });
+              sc.applyHit({
+                hp: 20,
+                fromAngleDeg: 0,
+                kind: "missile",
+                partGain: 0.01,
+                source: v.index,
+                item: "missile",
+              });
               F.hpAfterImmune = sc.health;
               F.hitAt = now;
               phase = "hit1";
@@ -5669,7 +6376,14 @@ const respawnNet: ScenarioFn = async (env, c) => {
             F.cliEndProtected = car.isProtected;
             if (!sc.isProtected && !car.isProtected && !F.srvDone) {
               F.srvDone = true;
-              sc.applyHit({ hp: 20, fromAngleDeg: 0, kind: "missile", partGain: 0.01, source: v.index, item: "missile" });
+              sc.applyHit({
+                hp: 20,
+                fromAngleDeg: 0,
+                kind: "missile",
+                partGain: 0.01,
+                source: v.index,
+                item: "missile",
+              });
               F.hpAfterPlain = sc.health;
               F.hitAt = now;
             }
@@ -5693,13 +6407,33 @@ const respawnNet: ScenarioFn = async (env, c) => {
       c.range(`respawn ${rttMs}: the predicted respawn spot is the server's (m apart)`, d, 0, 1.5, " m");
       c.check(`respawn ${rttMs}: the server car is protected after the respawn`, F.srvProtected, "");
       c.check(`respawn ${rttMs}: the predicted own car is protected after its respawn`, F.cliProtected, "");
-      c.check(`respawn ${rttMs}: the viewer's replica of the car shows it protected (CAR_FLAG_PROTECTED)`, F.viewerSees, "");
-      c.check(`respawn ${rttMs}: an immune hit costs the server car nothing`, F.hpAfterImmune === F.hpBefore, `${F.hpBefore} -> ${F.hpAfterImmune}`);
+      c.check(
+        `respawn ${rttMs}: the viewer's replica of the car shows it protected (CAR_FLAG_PROTECTED)`,
+        F.viewerSees,
+        "",
+      );
+      c.check(
+        `respawn ${rttMs}: an immune hit costs the server car nothing`,
+        F.hpAfterImmune === F.hpBefore,
+        `${F.hpBefore} -> ${F.hpAfterImmune}`,
+      );
       c.check(`respawn ${rttMs}: ... and the victim receives a dmg event with im and 0 HP`, F.sawImmune, "");
       c.check(`respawn ${rttMs}: ... and so does the attacker`, F.viewerImmune, "");
-      c.check(`respawn ${rttMs}: the predicted own car lost nothing either`, F.cliHpImmune > 0 && F.cliHpImmune === F.hpBefore, String(F.cliHpImmune));
-      c.check(`respawn ${rttMs}: the protection ends on the server and on the predicted car`, !F.endProtected && !F.cliEndProtected, "");
-      c.check(`respawn ${rttMs}: after it the same hit costs HP`, F.hpAfterPlain >= 0 && F.hpAfterPlain < F.hpBefore - 5, String(F.hpAfterPlain));
+      c.check(
+        `respawn ${rttMs}: the predicted own car lost nothing either`,
+        F.cliHpImmune > 0 && F.cliHpImmune === F.hpBefore,
+        String(F.cliHpImmune),
+      );
+      c.check(
+        `respawn ${rttMs}: the protection ends on the server and on the predicted car`,
+        !F.endProtected && !F.cliEndProtected,
+        "",
+      );
+      c.check(
+        `respawn ${rttMs}: after it the same hit costs HP`,
+        F.hpAfterPlain >= 0 && F.hpAfterPlain < F.hpBefore - 5,
+        String(F.hpAfterPlain),
+      );
       c.check(`respawn ${rttMs}: ... as a plain dmg event (no im) with HP`, F.sawPlain, "");
     });
   }
@@ -5736,6 +6470,8 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   botSeats,
   botRace,
   giveHost,
+  chatNet,
+  voteNet,
   iceHoles,
   damageNet,
   latencyNet,

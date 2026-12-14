@@ -1,10 +1,21 @@
-# Racing Game
+# Lane War: Hostile Overtake (racing-game)
 
-A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons, boosts)
+Lane War: Hostile Overtake (the repo is still `racing-game`) is a browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons, boosts)
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v28, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v30, `docs/PLAN-v*.md`) are done:
+- **UI v30 (`docs/PLAN-v30-ui.md`):** name **Lane War: Hostile Overtake** (`ui/theme.ts` `GAME_NAME` / `GAME_TAGLINE`; earlier pick Tyre Fire); self-hosted OFL fonts (`public/assets/fonts/`: Saira Stencil One display,
+  Saira Condensed UI), tokens `--tf-*` in `src/ui/theme.css` mirrored for Babylon GUI in `src/ui/theme.ts` (the HUD loads the
+  faces before it is built: `ui/hud/hudFontReady.ts`). Single player and the online lobby are ONE race-setup screen
+  (`ui/menu/raceSetupModel.ts` pure model, `raceSetupView.ts`, `raceSetup.css`): track rail left (chat under it online,
+  a drawer only when there is no room: `chatModel.ts` `chatPlacement`), car turntable centre (framed into the free stage,
+  `Backdrop3D.frameCar` `centerY`), Race settings above the Field right, footer Back/Leave left, Start right. The car is a
+  per-session pick starting from the default car (`App.sessionCar`, "Set as default"); main menu Garage = the default car.
+  Window tiers (`ui/menu/layoutTier.ts`, `data-tier`: wide / ultrawide / narrow / short / compact with tabs). Lobby chat and
+  track voting (additive protocol: `chat` / `chatHistory`, `vote`, `LobbyPlayer.vote`; `server/chat.ts` cleaning, rate limit,
+  history; netsim `chatNet`, `voteNet`); a local chat mute per player (row menu, by id and name: kept over a rejoin, `ChatFeed.syncMuted`). Online results return to the lobby by themselves after `TUNING.race.resultsToLobbySeconds` (8 s). Debug fixtures `?debug&uifixture=<name>` (`ui/menu/uiFixtures.ts`) and the screenshot
+  harness `npm run ui-shots` (needs `npm run dev`; `scripts/ui-shots.mjs`, playwright-core, SwiftShader WebGL).
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional

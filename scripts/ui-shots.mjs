@@ -1,0 +1,285 @@
+/* global document, getComputedStyle, window */ // used inside page.evaluate (browser context)
+// UI screenshot + layout-assertion harness (docs/PLAN-v30-ui.md, "Checks").
+// npm run ui-shots [-- --only lobby-host-8,setup-offline --size 1280x720,844x390 --url http://localhost:5173 --headed]
+// Needs a dev server (npm run dev). Writes ui-shots/<fixture>/<size>.png and ui-shots/report.md; exit 1 on any failure.
+import { chromium } from "playwright-core";
+import fs from "node:fs";
+import path from "node:path";
+
+// ---- selectors: one table, tolerant (a missing one is reported, never a crash)
+const SEL = {
+  boot: "#boot-splash:not(.boot-splash--gone)",
+  screen: ".menu-root main.screen.rs",
+  start: '[data-fid="start"], [data-fid="spectate"]',
+  wait: ".rs-wait",
+  racePanel: ".rs-race",
+  selRow: ".rs-row--sel",
+  back: '[data-fid="back"], [data-fid="leave"]',
+  tabs: ".rs-tabs",
+  playerRows: ".rs-prow",
+  chatPanel: ".rs-chat-panel, .rs-chat", // the chat element itself; placement is read from its parent
+  chatParents: { panel: ".rs-chat-slot", drawer: ".rs-drawer", tab: ".rs-chat-pane" },
+  chatToggle: '[data-fid="chat-toggle"]',
+  root: ".menu-root",
+};
+const CHAT_FIXTURES = new Set(["lobby-host", "lobby-host-8", "lobby-guest", "lobby-racing", "chat-busy"]);
+
+const FIXTURES = [
+  "setup-offline",
+  "setup-offline-tutorialcard",
+  "lobby-host",
+  "lobby-host-8",
+  "lobby-guest",
+  "lobby-racing",
+  "maps-20",
+  "chat-busy",
+  "chat-unsupported",
+];
+// [w, h, dsf, touch, mobile]
+const SIZES = [
+  [1280, 720],
+  [1366, 768],
+  [1440, 900],
+  [1920, 1080],
+  [2560, 1440],
+  [1920, 1080, 2],
+  [3440, 1440],
+  [1024, 768],
+  [1366, 600],
+  [1180, 820, 1, true, false],
+  [844, 390, 1, true, true],
+  [740, 360, 1, true, true],
+].map(([w, h, dsf = 1, touch = false, mobile = false]) => ({
+  w,
+  h,
+  dsf,
+  touch,
+  mobile,
+  name: `${w}x${h}${dsf > 1 ? `@${dsf}x` : ""}${touch ? "-touch" : ""}`,
+}));
+
+const args = process.argv.slice(2);
+const opt = (n) => {
+  const i = args.indexOf(`--${n}`);
+  return i >= 0 ? args[i + 1] : null;
+};
+const base = (opt("url") ?? "http://localhost:5173").replace(/\/$/, "");
+const onlyF = opt("only")?.split(",");
+const onlyS = opt("size")?.split(",");
+const headed = args.includes("--headed");
+const outDir = path.resolve(opt("out") ?? "ui-shots");
+const fixtures = FIXTURES.filter((f) => !onlyF || onlyF.includes(f));
+const sizes = SIZES.filter((s) => !onlyS || onlyS.some((o) => o === s.name || o === `${s.w}x${s.h}`));
+if (!fixtures.length || !sizes.length) {
+  console.error("nothing to run (check --only / --size)");
+  process.exit(2);
+}
+
+try {
+  await fetch(base, { signal: AbortSignal.timeout(5000) });
+} catch {
+  console.error(`dev server not reachable at ${base}: start it with "npm run dev" or pass --url`);
+  process.exit(2);
+}
+
+// runs in the page: returns { failures: string[], info: string[] }
+function inspect({ SEL, fixture, tier, hasChat }) {
+  const failures = [],
+    info = [];
+  const vw = window.innerWidth,
+    vh = window.innerHeight;
+  const se = document.scrollingElement;
+  if (se.scrollHeight > vh + 1) failures.push(`document scrolls vertically (${se.scrollHeight} > ${vh})`);
+  if (se.scrollWidth > vw + 1) failures.push(`document scrolls horizontally (${se.scrollWidth} > ${vw})`);
+  const screen = document.querySelector(SEL.screen);
+  if (!screen) return { failures: [...failures, "selector missing: setup screen"], info };
+  const compact = screen.dataset.compact === "1";
+  info.push(compact ? "compact" : "full");
+  const inView = (el, label) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return failures.push(`${label}: not visible (empty box)`);
+    if (r.left < -0.5 || r.top < -0.5 || r.right > vw + 0.5 || r.bottom > vh + 0.5)
+      failures.push(
+        `${label}: outside viewport (${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.right)},${Math.round(r.bottom)} in ${vw}x${vh})`,
+      );
+    const t = document.elementFromPoint(
+      Math.min(vw - 1, Math.max(0, r.left + r.width / 2)),
+      Math.min(vh - 1, Math.max(0, r.top + r.height / 2)),
+    );
+    if (!t || !(el === t || el.contains(t) || t.contains(el)))
+      failures.push(`${label}: covered by <${t?.tagName?.toLowerCase()}.${String(t?.className).slice(0, 40)}>`);
+  };
+  const need = (sel, label, optional) => {
+    const el = document.querySelector(sel);
+    if (!el) {
+      if (!optional) failures.push(`selector missing: ${label} (${sel})`);
+      return null;
+    }
+    inView(el, label);
+    return el;
+  };
+  // start / ready / spectate button or the wait note
+  const startEl = document.querySelector(SEL.start) ?? document.querySelector(SEL.wait);
+  if (!startEl) failures.push(`selector missing: start button or wait note`);
+  else inView(startEl, "start/wait");
+  need(SEL.back, "back/leave");
+  if (compact) {
+    need(SEL.tabs, "tab bar");
+    const sel = document.querySelector(SEL.selRow);
+    if (sel) {
+      const r = sel.getBoundingClientRect();
+      if (r.width > 0) inView(sel, "selected track row");
+    }
+  } else {
+    need(SEL.racePanel, "race settings panel");
+    need(SEL.selRow, "selected track row");
+  }
+  // (c) horizontal overflow inside the menu
+  const bad = new Set();
+  for (const el of screen.querySelectorAll("*")) {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden") continue;
+    if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) {
+      const clips = cs.overflowX === "hidden" || cs.overflowX === "clip";
+      const scrolls = cs.overflowX === "auto" || cs.overflowX === "scroll";
+      if (scrolls || (clips && cs.textOverflow !== "ellipsis")) {
+        if (el.closest("[hidden]") || el.closest(".rs-cols[data-tab] > :not(:first-child)[hidden]")) continue;
+        bad.add(
+          `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).join(".") : ""} (${el.scrollWidth}>${el.clientWidth}, ${scrolls ? "scrolls" : "clipped"})`,
+        );
+      }
+    }
+  }
+  for (const b of [...bad].slice(0, 6)) failures.push(`horizontal overflow: ${b}`);
+  // (d) all 8 player rows visible, heights >= 720
+  if (fixture === "lobby-host-8" && !compact && vh >= 720) {
+    const rows = [...document.querySelectorAll(SEL.playerRows)].filter((r) => r.getBoundingClientRect().width > 0);
+    info.push(`${rows.length} player rows`);
+    if (rows.length < 8) failures.push(`expected 8 player rows, found ${rows.length}`);
+    rows.forEach((r, i) => {
+      const b = r.getBoundingClientRect();
+      if (b.top < 0 || b.bottom > vh + 0.5) failures.push(`player row ${i + 1} outside viewport`);
+      else {
+        // clipped by an ancestor scroll container?
+        for (let p = r.parentElement; p && p !== document.body; p = p.parentElement) {
+          const pr = p.getBoundingClientRect();
+          const o = getComputedStyle(p);
+          if (o.overflowY !== "visible" && (b.bottom > pr.bottom + 0.5 || b.top < pr.top - 0.5)) {
+            failures.push(`player row ${i + 1} clipped by ${p.className}`);
+            break;
+          }
+        }
+      }
+    });
+  }
+  // (e) chat placement
+  const chatEl = document.querySelector(SEL.chatPanel);
+  if (hasChat) {
+    if (!chatEl) failures.push(`selector missing: chat panel (${SEL.chatPanel})`);
+    else {
+      const where = Object.entries(SEL.chatParents).find(([, s]) => chatEl.closest(s))?.[0] ?? "unknown";
+      info.push(`chat=${where}`);
+      if (tier === "desktop" && where !== "panel") failures.push(`chat is "${where}", expected "panel" at this size`);
+    }
+  } else if (chatEl) info.push("chat present");
+  return { failures, info };
+}
+
+fs.mkdirSync(outDir, { recursive: true });
+const browser = await chromium.launch({
+  headless: !headed,
+  args: [
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist",
+    "--enable-webgl",
+    "--autoplay-policy=no-user-gesture-required",
+  ],
+});
+const results = []; // { fixture, size, failures[], info[], errors[], ms }
+for (const fixture of fixtures) {
+  let ctx = null,
+    page = null,
+    errors = [];
+  const open = async (s) => {
+    ctx = await browser.newContext({
+      viewport: { width: s.w, height: s.h },
+      deviceScaleFactor: s.dsf,
+      hasTouch: s.touch,
+      isMobile: s.mobile,
+    });
+    page = await ctx.newPage();
+    errors = [];
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text().slice(0, 200));
+    });
+    page.on("pageerror", (e) => errors.push(`pageerror: ${String(e).slice(0, 200)}`));
+    await page.goto(`${base}/?debug&mute&engine=webgl&uifixture=${fixture}${s.touch ? "&touch=1" : "&touch=0"}`, {
+      waitUntil: "domcontentloaded",
+    });
+    await page.waitForSelector(SEL.screen, { timeout: 90000 });
+    await page
+      .waitForFunction((b) => !document.querySelector(b), SEL.boot, { timeout: 150000 })
+      .catch(() => {
+        errors.push("boot splash still shown after 150 s");
+      });
+  };
+  for (const s of sizes) {
+    const t0 = Date.now();
+    const rec = { fixture, size: s.name, failures: [], info: [], errors: [], ms: 0 };
+    try {
+      // a fresh context per fixture; touch / mobile / dsf differ per size, so reopen when those change
+      if (!ctx || ctx.__key !== `${s.dsf}${s.touch}${s.mobile}`) {
+        await ctx?.close();
+        await open(s);
+        ctx.__key = `${s.dsf}${s.touch}${s.mobile}`;
+      } else await page.setViewportSize({ width: s.w, height: s.h });
+      if (await page.$(SEL.boot)) rec.failures.push("boot splash still shown (backdrop not loaded)");
+      await page.waitForTimeout(600); // re-tier + fonts settle
+      const r = await page.evaluate(inspect, {
+        SEL,
+        fixture,
+        hasChat: CHAT_FIXTURES.has(fixture),
+        tier: s.w >= 1280 && s.h >= 720 && !s.touch ? "desktop" : "other",
+      });
+      rec.failures = r.failures;
+      rec.info = r.info;
+      const dir = path.join(outDir, fixture);
+      fs.mkdirSync(dir, { recursive: true });
+      await page.screenshot({ path: path.join(dir, `${s.name}.png`) });
+    } catch (e) {
+      rec.failures.push(`harness error: ${String(e).split("\n")[0]}`);
+    }
+    rec.errors = errors.splice(0);
+    rec.ms = Date.now() - t0;
+    results.push(rec);
+    console.log(
+      `${rec.failures.length ? "FAIL" : "ok  "} ${fixture} ${s.name} (${rec.ms} ms)${rec.failures.length ? "\n      " + rec.failures.join("\n      ") : ""}`,
+    );
+  }
+  await ctx?.close();
+}
+await browser.close();
+
+const names = sizes.map((s) => s.name);
+let md = `# UI shots\n\n${new Date().toISOString()} · ${base}\n\n| fixture | ${names.join(" | ")} |\n|---|${names.map(() => "---").join("|")}|\n`;
+for (const f of fixtures)
+  md += `| ${f} | ${names
+    .map((n) => {
+      const r = results.find((x) => x.fixture === f && x.size === n);
+      return r ? (r.failures.length ? `FAIL (${r.failures.length})` : "ok") : "-";
+    })
+    .join(" | ")} |\n`;
+md += "\n## Failures\n\n";
+const failed = results.filter((r) => r.failures.length);
+if (!failed.length) md += "none\n";
+for (const r of failed)
+  md += `- **${r.fixture} @ ${r.size}** (${r.info.join(", ")})\n${r.failures.map((x) => `  - ${x}`).join("\n")}\n`;
+const withErr = results.filter((r) => r.errors.length);
+md += "\n## Console errors\n\n";
+if (!withErr.length) md += "none\n";
+for (const r of withErr) md += `- ${r.fixture} @ ${r.size}: ${[...new Set(r.errors)].join(" | ")}\n`;
+fs.writeFileSync(path.join(outDir, "report.md"), md);
+console.log(`\n${results.length - failed.length}/${results.length} ok; report: ${path.join(outDir, "report.md")}`);
+process.exit(failed.length ? 1 : 0);

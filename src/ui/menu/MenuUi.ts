@@ -1,16 +1,14 @@
 // MenuUi: DOM overlay (menu, settings, pause, results, loading) as a thin view over App. It renders
 // App.state and calls App methods; it owns no game state. Keyboard, mouse and gamepad navigation.
-import { pingTier } from "../hud/scoreboardModel";
 import type { App } from "../../app/App";
 import type { AppState, MenuScreen, RaceResult, RaceSetup } from "../../app/AppState";
-import { BOT_DIFFICULTIES } from "../../ai/types";
 import { MAX_BOTS } from "../../race/botField";
 import type { BotDifficulty } from "../../ai/types";
 import { browserDefaultServerUrl, pickServerUrl } from "../../net/defaultServerUrl";
-import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from "../../net/protocol";
+import { MIN_PLAYERS_TO_START } from "../../net/protocol";
 import { SLOW_CONNECT_HINT_MS } from "../../net/NetClient";
 import type { LobbyInfo } from "../../net/protocol";
-import { DEFAULT_MAP_ID, getMap, isDevMap, menuMaps } from "../../maps";
+import { DEFAULT_MAP_ID, getMap, menuMaps } from "../../maps";
 import { BUILD_INFO, formatBuildLabel } from "../../buildInfo";
 import type { MapDefinition } from "../../maps/types";
 import { isOnlineSetup } from "../../app/appStateMachine";
@@ -19,32 +17,32 @@ import { buildSettings } from "./settingsView";
 import { ITEM_NAMES } from "../../weapons/itemNames";
 import type { ItemId } from "../../types";
 import { h } from "./dom";
-import {
-  CAR_CLASS_INFO,
-  PadNav,
-  bestLapIndex,
-  formatDelta,
-  formatLength,
-  formatTime,
-  moveFocus,
-  ordinal,
-  trackLength,
-} from "./menuLogic";
+import { CAR_CLASS_INFO, PadNav, bestLapIndex, formatDelta, formatTime, moveFocus, ordinal } from "./menuLogic";
 import type { Dir, PadAction } from "./menuLogic";
 import { chapterMarks, newItemNames, newItemsDue } from "./menuLogic";
 import { CHAPTER_TITLES, TUTORIAL_VERSION, tutorialStepsFor } from "../../tutorial/script";
 import type { TutorialRun } from "../../tutorial/script";
 import { TUTORIAL_MAP_ID } from "../../maps";
-import { drawTrackPreview } from "./preview";
+import { trackOutline } from "./preview";
 import { hintAt, hintsFor } from "./loadHints";
-import { buildGarage, garagePicker, garageStage, garageStats, linearToCss } from "./garageView";
+import { buildGarage } from "./garageView";
+import { buildRaceSetup, SetupViewState } from "./raceSetupView";
+import type { SetupActions, SetupHandle, SetupParams } from "./raceSetupView";
+import { layoutTier } from "./layoutTier";
+import { buildSetupModel, setupMapOf } from "./raceSetupModel";
+import type { SetupMap } from "./raceSetupModel";
+import { ChatFeed } from "./chatModel";
+import type { ChatSource } from "./chatPanel";
+import type { UiFixture } from "./uiFixtures";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { sameColor } from "../../vehicle/paintSwatches";
-import { segmented, stepper } from "./widgets";
+import { segmented } from "./widgets";
+import { GAME_FULL_TITLE, GAME_NAME, GAME_TAGLINE } from "../theme";
+import "../theme.css";
 import "./menu.css";
 
-/** Working title: change it here only. */
-export const GAME_TITLE = "VELOCITY STRIKE";
+/** The game's name (ui/theme.ts GAME_NAME), upper case for the wordmark. */
+export const GAME_TITLE = GAME_NAME.toUpperCase();
 
 const FOCUSABLE = "button:not([disabled]), input[type=range]:not([disabled]), input[type=text]:not([disabled])";
 const ONLINE_STORAGE_KEY = "racing-game.online";
@@ -86,8 +84,6 @@ function saveOnlinePrefs(p: OnlinePrefs): void {
   }
 }
 const ARROWS: Record<string, Dir> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
-
-const PING_CLASS: Record<string, string> = { 4: "good", 3: "ok", 2: "poor", 1: "bad" };
 
 export class MenuUi {
   private readonly root: HTMLDivElement;
@@ -133,11 +129,24 @@ export class MenuUi {
   private creditsOpen = false;
   /** Lobby: the player the host pressed "Make host" on, waiting for Yes / Cancel in that row (null: none). */
   private hostConfirmId: number | null = null;
+  /** The race setup screen (single player and the lobby): the live view, and what must outlive a re-render. */
+  private setup: SetupHandle | null = null;
+  private setupState = new SetupViewState();
+  /** The online session's chat state (system lines, mutes, draft); null outside an online session. */
+  private chatFeed: ChatFeed | null = null;
+  /** A lobby update arrived while an IME composition ran in the chat input: the redraw waits for it to end. */
+  private renderHeld = false;
+  /** Garage: the car being picked (saved only by "Save as default"); null outside the garage. */
+  private garageDraft: { classId: CarClassId; color: [number, number, number] } | null = null;
+  /** Debug mode `?uifixture=<name>`: the setup screen over fake data replaces every menu screen. */
+  private fixture: UiFixture | null = null;
 
   constructor(
     private readonly app: App,
     parent: HTMLElement,
+    opts: { fixture?: UiFixture } = {},
   ) {
+    this.fixture = opts.fixture ?? null;
     this.root = h("div", { class: "menu-root", id: "menu-root" });
     this.root.hidden = true;
     parent.append(this.root);
@@ -148,15 +157,20 @@ export class MenuUi {
     const lastMap = getMap(app.selectedMapId);
     this.spLaps =
       lastMap && lastMap.id === app.settings.lastMapId ? app.settings.lastLaps : (lastMap?.defaultLaps ?? 3);
-    document.title = GAME_TITLE.replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => a + b.toLowerCase());
+    document.title = GAME_FULL_TITLE;
     window.addEventListener("keydown", this.onKeyDown, true);
     this.root.addEventListener("focusin", this.onFocusIn);
     window.addEventListener("resize", this.onResize);
+    window.visualViewport?.addEventListener("resize", this.onResize);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
     this.wireSounds();
     app.onStateChange((s) => {
       this.creditsOpen = false; // a state change (a disconnect notice, a race booting) replaces the credits panel
       if (s.kind !== "lobby") this.hostConfirmId = null;
+      if (s.kind === "lobby" && this.chatFeed?.composing) {
+        this.renderHeld = true; // an IME composition would break if its input were rebuilt under it
+        return;
+      }
       this.render(s, s.kind === "lobby" && this.screenKey === "lobby");
     });
     app.onLoadProgress((p) => this.showLoadProgress(p.label, p.fraction));
@@ -221,6 +235,7 @@ export class MenuUi {
     window.removeEventListener("keydown", this.onKeyDown, true);
     this.root.removeEventListener("focusin", this.onFocusIn);
     window.removeEventListener("resize", this.onResize);
+    window.visualViewport?.removeEventListener("resize", this.onResize);
     cancelAnimationFrame(this.rafId);
     this.root.remove();
   }
@@ -234,50 +249,65 @@ export class MenuUi {
   private render(state: AppState, keepFocus = false): void {
     const prevKey = this.screenKey;
     const focusId = keepFocus ? (document.activeElement as HTMLElement | null)?.dataset?.fid : undefined;
-    // a rerender on the same screen keeps the scroll positions (settings list, swipeable map row)
+    const chatCaret = keepFocus && document.activeElement?.classList.contains("rs-chat-input");
+    // a rerender on the same screen keeps the scroll positions (settings list, results tables)
     const scrolls = keepFocus ? this.readScrolls() : null;
     this.stopLoadingUi();
+    this.setup?.dispose();
+    this.setup = null;
     this.lobbyShowroom = null;
+    const key = this.fixture ? "fixture" : state.kind + ("screen" in state ? `:${state.screen}` : "");
+    // the setup view's own state (rail scroll, open drawer) starts fresh on each entry
+    if (key !== prevKey) this.setupState = new SetupViewState();
+    if (key !== "menu:garage") this.garageDraft = null;
+    // the online session's chat state: made with the lobby, told when our race runs, dropped once online is left
+    if (state.kind === "lobby") this.chatFeed ??= this.newChatFeed();
+    else if ("setup" in state && state.setup.mode === "multiplayer") {
+      const net = this.app.chatLines;
+      this.chatFeed?.noteRaceStarted(net.length ? net[net.length - 1]!.id : 0, Date.now());
+    } else this.chatFeed = null;
     let screen: HTMLElement | null;
-    switch (state.kind) {
-      case "menu":
-        screen = this.menuScreen(state.screen, state.notice);
-        break;
-      case "lobby":
-        screen = this.lobbyScreen(state.lobby, state.playerId, state.error);
-        break;
-      case "loading":
-        screen = this.loadingScreen(state.setup);
-        break;
-      case "paused":
-        screen =
-          state.screen === "pause"
-            ? this.pauseScreen()
-            : this.settingsScreen(() => this.app.closePauseSettings(), true);
-        break;
-      case "results":
-        screen = this.resultsScreen(state.result, state.setup.mode === "multiplayer");
-        break;
-      case "tutorialDone":
-        screen = this.tutorialDoneScreen(state.completed);
-        break;
-      default:
-        screen = null;
-    }
+    if (this.fixture) screen = this.fixtureScreen(this.fixture);
+    else
+      switch (state.kind) {
+        case "menu":
+          screen = this.menuScreen(state.screen, state.notice);
+          break;
+        case "lobby":
+          screen = this.lobbyScreen(state.lobby, state.playerId, state.error);
+          break;
+        case "loading":
+          screen = this.loadingScreen(state.setup);
+          break;
+        case "paused":
+          screen =
+            state.screen === "pause"
+              ? this.pauseScreen()
+              : this.settingsScreen(() => this.app.closePauseSettings(), true);
+          break;
+        case "results":
+          screen = this.resultsScreen(state.result, state.setup.mode === "multiplayer");
+          break;
+        case "tutorialDone":
+          screen = this.tutorialDoneScreen(state.completed);
+          break;
+        default:
+          screen = null;
+      }
     if (state.kind !== "lobby") {
       this.lobbyCount = -1;
       this.lobbyCarPending = null;
     }
-    const key = state.kind + ("screen" in state ? `:${state.screen}` : "");
     this.screenKey = key;
-    // garage and lobby: the backdrop shows the chosen car on its turntable (idempotent: a paint change only repaints,
-    // a class change rebuilds, the same car again does nothing, so the many lobby re-renders never restart it)
+    // setup screens and the garage: the backdrop shows the chosen car on its turntable (idempotent: a paint change only
+    // repaints, a class change rebuilds, the same car again does nothing, so the many lobby re-renders never restart it)
     const bd = this.app.menuBackdrop;
-    const showroom = this.lobbyShowroom as MenuUi["lobbyShowroom"]; // set by lobbyScreen above
-    if (state.kind === "menu" && state.screen === "garage") {
+    const showroom = this.lobbyShowroom as MenuUi["lobbyShowroom"]; // set by the setup screens above
+    if (!this.fixture && state.kind === "menu" && state.screen === "garage") {
+      const g = this.garageDraft ?? { classId: this.app.settings.carClass, color: this.app.settings.carColor };
       bd?.frameCar?.(null);
-      bd?.showCar?.(this.app.settings.carClass, this.app.settings.carColor);
-      this.app.audio?.garage(this.app.settings.carClass);
+      bd?.showCar?.(g.classId, g.color);
+      this.app.audio?.garage(g.classId);
     } else if (showroom) {
       bd?.showCar?.(showroom.classId, showroom.color);
       this.app.audio?.garage(null);
@@ -292,6 +322,8 @@ export class MenuUi {
       this.app.hasMenuBackdrop ? " menu-root--backdrop" : ""
     }${showroom ? " menu-root--showroom" : ""}${this.root.classList.contains("using-nav") ? " using-nav" : ""}`;
     this.root.replaceChildren(...(screen ? [screen] : []));
+    this.updateTier();
+    (this.setup as SetupHandle | null)?.mounted();
     if (showroom) this.frameShowroom();
     if (!this.visible) {
       this.padNav.reset();
@@ -306,26 +338,49 @@ export class MenuUi {
       (focusId && this.root.querySelector<HTMLElement>(`[data-fid="${CSS.escape(focusId)}"]`)) ||
       (key !== prevKey || !keepFocus ? this.root.querySelector<HTMLElement>("[data-autofocus]") : null) ||
       this.root.querySelector<HTMLElement>(FOCUSABLE);
-    target?.focus({ preventScroll: scrolls !== null });
+    target?.focus({ preventScroll: true });
+    if (chatCaret && target?.classList.contains("rs-chat-input"))
+      (this.setup as SetupHandle | null)?.restoreChatCaret();
     if (scrolls && key === prevKey) this.writeScrolls(scrolls);
-    else this.centerSelectedCard();
   }
 
-  /** Lobby showroom: tells the backdrop where the stage between the panels is, so the turntable car fits into it. */
+  /** The setup screens: tells the backdrop where the centre column is, so the turntable car sits in it. */
+  /** The stage framing last measured (frameShowroom) and the layout it belongs to. */
+  private stageFrameKey = "";
+  private stageCenterY: number | undefined = undefined;
+
   private frameShowroom(): void {
-    const stage = this.root.querySelector<HTMLElement>(".garage--lobby .garage-stage");
-    const r = stage?.getBoundingClientRect();
+    const r = this.setup?.centerRect() ?? null;
     const w = window.innerWidth;
+    const hgt = window.innerHeight;
+    // vertical: the free stage above the car panel (the car would otherwise sit behind it). Measured once per layout
+    // (window size, tier, column position) and kept: the car panel's height changes with its content (Set as default
+    // vs the Default tag) and the camera must not move when the player switches cars.
+    const layoutKey = r
+      ? `${w}x${hgt}:${this.root.dataset.tier ?? ""}:${Math.round(r.left)}:${Math.round(r.width)}`
+      : "";
+    if (layoutKey !== this.stageFrameKey) {
+      const st = r ? this.root.querySelector<HTMLElement>(".rs-stage")?.getBoundingClientRect() : null;
+      this.stageCenterY = st && st.height > 0 && hgt > 0 ? (st.top + st.height / 2) / hgt : undefined;
+      this.stageFrameKey = layoutKey;
+    }
+    const centerY = this.stageCenterY;
     this.app.menuBackdrop?.frameCar?.(
-      r && r.width > 0 && w > 0 ? { centerX: (r.left + r.width / 2) / w, width: r.width / w } : null,
+      r && r.width > 0 && w > 0 ? { centerX: (r.left + r.width / 2) / w, width: r.width / w, centerY } : null,
     );
   }
 
+  /** The window-size tier (compact / short / narrow / wide / ultrawide) as `data-tier` on the menu root; CSS does the rest. */
+  private updateTier(): void {
+    this.root.dataset.tier = layoutTier(window.innerWidth, window.innerHeight, this.app.touchMode);
+  }
+
   private readonly onResize = (): void => {
-    if (this.lobbyShowroom) this.frameShowroom();
+    this.updateTier();
+    if (this.lobbyShowroom && this.setup) this.frameShowroom();
   };
 
-  private static readonly SCROLL_SELECTORS = [".panel--scroll", ".cards", ".garage-side", ".results-tables"];
+  private static readonly SCROLL_SELECTORS = [".panel--scroll", ".garage-side", ".results-tables"];
 
   private readScrolls(): { sel: string; i: number; top: number; left: number }[] {
     const out: { sel: string; i: number; top: number; left: number }[] = [];
@@ -343,15 +398,6 @@ export class MenuUi {
         el.scrollTop = e.top;
         el.scrollLeft = e.left;
       }
-    }
-  }
-
-  /** The swipeable map row opens on the selected map. */
-  private centerSelectedCard(): void {
-    for (const row of this.root.querySelectorAll<HTMLElement>(".cards")) {
-      const sel = row.querySelector<HTMLElement>(".card--selected");
-      if (sel && row.scrollWidth > row.clientWidth)
-        row.scrollLeft = sel.offsetLeft - (row.clientWidth - sel.offsetWidth) / 2;
     }
   }
 
@@ -434,7 +480,7 @@ export class MenuUi {
         "div",
         { class: "main-left" },
         this.wordmark(),
-        h("p", { class: "tagline" }, "Combat racing. Real speed. No mercy."),
+        h("p", { class: "tagline" }, GAME_TAGLINE),
         notice ? h("p", { class: "notice", role: "alert" }, notice) : null,
         this.newItemsCard(),
       ),
@@ -446,6 +492,7 @@ export class MenuUi {
           primary: true,
           autofocus: true,
         }),
+        this.bigButton("Garage", () => this.app.showMenu("garage"), { sub: "Your default car" }),
         this.tutorialButton(),
         this.bigButton(
           "Multiplayer",
@@ -506,6 +553,7 @@ export class MenuUi {
         .filter((m) => m.credit)
         .map((m) => `${m.name}: ${m.credit}`),
       "Textures, skies and models: Poly Haven (CC0)",
+      "Fonts: Saira Stencil One and Saira Condensed, SIL Open Font License 1.1",
     ];
     const back = this.button("‹ Back", () => this.closeCredits(), "btn--primary", "back");
     back.dataset.autofocus = "";
@@ -840,6 +888,65 @@ export class MenuUi {
     ];
   }
 
+  /** The maps the rail lists (menu maps; dev maps too in debug mode) in the model's shape. */
+  private setupMaps(): SetupMap[] {
+    return menuMaps(this.app.debug).map(setupMapOf);
+  }
+
+  private outlineOf(id: string): { d: string; start: [number, number] } | null {
+    const m = this.fixture?.mapFor(id) ?? getMap(id);
+    return m ? trackOutline(m) : null;
+  }
+
+  private bestTimes(maps: readonly SetupMap[], laps: number): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const m of maps) {
+      const t = this.app.bestTotal(m.id, laps);
+      if (t !== null) out[m.id] = t;
+    }
+    return out;
+  }
+
+  /** The car of the setup screen is the session car: starts as the saved default (Garage), changes hold until the page closes. */
+  private isDefaultCar(c: { classId: CarClassId; color: readonly [number, number, number] }): boolean {
+    const { carClass, carColor } = this.app.settings;
+    return c.classId === carClass && sameColor(c.color, carColor);
+  }
+
+  private buildChatSource(myId: number): ChatSource {
+    const supported = this.app.chatSupported;
+    return {
+      supported,
+      myId,
+      lines: () => this.app.chatLines,
+      send: (t) => this.app.sendChat(t),
+      rateLimitedAt: () => this.app.chatRateLimitedAt(),
+      subscribe: (cb) =>
+        // an old server answers a chat message with an error: the input then has to go away (a full redraw)
+        this.app.onChatChange(() => (this.app.chatSupported !== supported ? this.rerender() : cb())),
+    };
+  }
+
+  /** Mounts a setup view: wires the handle for keys / pad / framing and returns its element. */
+  private mountSetup(p: Omit<SetupParams, "state" | "touch" | "onLayout" | "outline">): HTMLElement {
+    const handle = buildRaceSetup({
+      ...p,
+      state: this.setupState,
+      touch: this.app.touchMode,
+      outline: (id) => this.outlineOf(id),
+      onLayout: () => this.frameShowroom(),
+    });
+    this.setup = handle;
+    return handle.el;
+  }
+
+  private setupBaseActions(): Pick<SetupActions, "drag" | "prefetch"> {
+    return {
+      drag: (rad) => this.app.menuBackdrop?.dragYaw?.(rad),
+      prefetch: (id) => this.app.prefetchMap(id),
+    };
+  }
+
   private lobbyScreen(lobby: LobbyInfo, playerId: number, error?: string): HTMLElement {
     // a pending hand-over only stands while we are host, in the lobby, and the player is still there
     if (
@@ -849,212 +956,105 @@ export class MenuUi {
       this.hostConfirmId = null;
     const isHost = lobby.hostId === playerId;
     const racing = lobby.phase === "race";
-    const map = getMap(lobby.mapId) ?? getMap(DEFAULT_MAP_ID)!;
     const me = lobby.players.find((p) => p.id === playerId);
-    const rows = lobby.players.map((p) =>
-      h(
-        "li",
-        { class: `player${p.id === playerId ? " player--you" : ""}` },
-        h("span", { class: "player-dot", style: `background:${linearToCss(p.color)}`, "aria-hidden": "true" }),
-        h("span", { class: "player-name" }, p.name),
-        h("span", { class: "player-car" }, CAR_CLASS_INFO[p.carClass].name),
-        p.rttMs !== undefined && !p.bot
-          ? h(
-              "span",
-              {
-                class: `player-ping player-ping--${PING_CLASS[pingTier(p.rttMs)] ?? "bad"}`,
-                title: "Server-measured ping",
-              },
-              `${p.rttMs} ms`,
-            )
-          : null,
-        p.id === lobby.hostId ? h("span", { class: "badge badge--host" }, "Host") : null,
-        p.id === playerId ? h("span", { class: "badge badge--you" }, "You") : null,
-        racing && !p.inRace ? h("span", { class: "badge badge--soon" }, p.spectating ? "Watching" : "Next race") : null,
-        p.bot ? h("span", { class: `badge badge--bot badge--${p.bot}` }, `BOT \u00b7 ${p.bot}`) : null,
-        ...(isHost && !racing && !p.bot && p.id !== playerId ? this.hostGiveControls(p.id, p.name) : []),
-      ),
-    );
     const humans = lobby.players.filter((p) => !p.bot).length;
     const botCount = lobby.players.length - humans;
     if (this.lobbyBotTarget === botCount) this.lobbyBotTarget = null;
     const botDifficulty = lobby.players.find((p) => p.bot)?.bot ?? this.lobbyBotDifficulty;
-    const botRows: HTMLElement[] = [];
-    if (!racing) {
-      if (isHost)
-        botRows.push(
-          h(
-            "div",
-            { class: "options" },
-            h(
-              "div",
-              { class: "opt-row" },
-              h("span", { class: "opt-label" }, "Bots"),
-              stepper({
-                fid: "bots",
-                label: "bots",
-                min: 0,
-                max: MAX_PLAYERS - humans,
-                value: Math.min(this.lobbyBotTarget ?? botCount, MAX_PLAYERS - humans),
-                onChange: (n) => {
-                  this.lobbyBotTarget = n;
-                  this.app.setOnlineBots(n, botDifficulty);
-                },
-              }),
-            ),
-            h(
-              "div",
-              { class: "opt-row" },
-              h("span", { class: "opt-label" }, "Bot difficulty"),
-              segmented({
-                fid: "botdiff",
-                label: "Bot difficulty",
-                options: BOT_DIFFICULTIES.map((d) => ({ value: d, label: d.charAt(0).toUpperCase() + d.slice(1) })),
-                value: botDifficulty,
-                onPick: (d) => {
-                  this.lobbyBotDifficulty = d;
-                  this.app.setOnlineBots(this.lobbyBotTarget ?? botCount, d);
-                  this.rerender();
-                },
-              }),
-            ),
-          ),
-        );
-    }
-    const settings: (HTMLElement | null)[] = [];
-    if (isHost) {
-      settings.push(
-        h(
-          "div",
-          { class: "cards", role: "radiogroup", "aria-label": "Track" },
-          ...menuMaps(this.app.debug).map((m) =>
-            this.mapCard(m, m.id === map.id, () => this.app.setOnlineLobby(m.id, m.defaultLaps)),
-          ),
-        ),
-        h(
-          "div",
-          { class: "options" },
-          h(
-            "div",
-            { class: "opt-row" },
-            h("span", { class: "opt-label" }, "Laps"),
-            segmented({
-              fid: "laps",
-              label: "Laps",
-              options: [1, 2, 3, 4, 5].map((n) => ({ value: n, label: String(n) })),
-              value: lobby.laps,
-              onPick: (n) => this.app.setOnlineLobby(map.id, n),
-            }),
-          ),
-        ),
-      );
-    } else {
-      settings.push(
-        h("div", { class: "cards cards--single" }, this.mapCard(map, true)),
-        h(
-          "div",
-          { class: "options" },
-          h(
-            "div",
-            { class: "opt-row" },
-            h("span", { class: "opt-label" }, "Laps"),
-            h("span", { class: "opt-value" }, String(lobby.laps)),
-          ),
-        ),
-      );
-    }
     const enough = lobby.players.length >= MIN_PLAYERS_TO_START;
     if (this.lobbyCount >= 0 && lobby.players.length > this.lobbyCount) this.app.audio?.ui("lobbyJoin");
     if (this.lobbyCount >= 0 && enough && !this.lobbyEnough) this.app.audio?.ui("lobbyReady");
     this.lobbyCount = lobby.players.length;
     this.lobbyEnough = enough;
-    let foot: HTMLElement;
-    if (racing && me && !me.inRace) {
-      // a late joiner (host or not: the host role can pass to one) can watch the running race until the next one
-      foot = this.bigButton("Spectate race", () => this.app.spectateOnline(), {
-        primary: true,
-        autofocus: true,
-        fid: "spectate",
-        sub: "Watch until the next race",
-      });
-      foot.classList.add("start-btn");
-    } else if (isHost) {
-      foot = this.bigButton("Start Race", () => this.app.startOnline(), {
-        primary: true,
-        autofocus: true,
-        fid: "start",
-        sub: !enough ? "Waiting for more players" : racing ? "A race is still running" : undefined,
-      });
-      foot.classList.add("start-btn");
-      (foot as HTMLButtonElement).disabled = !enough || racing;
-    } else {
-      foot = h(
-        "span",
-        { class: "hint hint--foot" },
-        racing ? "A race is in progress. You join the next one." : "Waiting for the host to start the race…",
-      );
-    }
-    const footer = h(
-      "footer",
-      { class: "screen-foot screen-foot--split" },
-      this.button("Leave", () => this.app.leaveOnline(), "", "leave"),
-      foot,
-    );
-    const lobbyContent = [
-      // the host's bot controls sit above the list: rows added below never move the + button
-      ...botRows,
-      h("div", { class: "section-label" }, `Players (${lobby.players.length})`),
-      h("ul", { class: "players" }, ...rows),
-      h("div", { class: "section-label" }, isHost ? "Choose a track" : "Track (chosen by the host)"),
-      ...settings,
-      racing && me && !me.inRace
-        ? h("p", { class: "hint" }, "A race is in progress. You join the next one; until then you can watch it.")
-        : racing && isHost
-          ? h("p", { class: "hint" }, "A race is in progress. You can start the next one when it ends.")
-          : null,
-      error ? h("p", { class: "notice", role: "alert" }, error) : null,
-    ];
-    // while a race runs the car cannot change: the plain lobby panel, the backdrop flies over the track
-    if (racing)
-      return h(
-        "main",
-        { class: "screen screen--panel" },
-        this.header("Online Lobby", () => this.app.leaveOnline()),
-        h("div", { class: "panel panel--scroll" }, ...lobbyContent),
-        footer,
-      );
-    // the showroom: lobby panel left, the turntable car in the middle (drag turns it), car picker + stats right
+
+    const feed = (this.chatFeed ??= this.newChatFeed());
+    const net = this.app.chatLines;
+    feed.feedLobby(lobby, net.length ? net[net.length - 1]!.id : 0, Date.now(), {
+      mapName: (id) => getMap(id)?.name ?? id,
+      className: (c) => CAR_CLASS_INFO[c].name,
+    });
+
+    const maps = this.setupMaps();
     const car = this.lobbyCar(me);
-    this.lobbyShowroom = car;
-    const carOpts = {
-      classId: car.classId,
-      color: car.color,
-      onDrag: (rad: number) => this.app.menuBackdrop?.dragYaw?.(rad),
-      onChange: (classId: CarClassId, color: [number, number, number]) => {
+    this.lobbyShowroom = car; // while a race runs the turntable still shows the car (it just cannot change)
+    const model = buildSetupModel({
+      mode: racing ? "racing" : isHost ? "host" : "guest",
+      maps,
+      selectedMapId: lobby.mapId,
+      laps: lobby.laps,
+      bots: { count: botCount, difficulty: botDifficulty },
+      players: lobby.players,
+      myId: playerId,
+      hostId: lobby.hostId,
+      car: { ...car, isDefault: this.isDefaultCar(car) },
+      bestTimes: this.bestTimes(maps, lobby.laps),
+      muted: feed.syncMuted(lobby.players),
+    });
+    if (model.settings.botsEditable && this.lobbyBotTarget !== null)
+      model.settings.botCount = Math.min(this.lobbyBotTarget, model.settings.botMax);
+    const mapLaps = (id: string): number => getMap(id)?.defaultLaps ?? lobby.laps;
+    const pending = (): number => this.lobbyBotTarget ?? botCount;
+    const actions: SetupActions = {
+      ...this.setupBaseActions(),
+      back: () => this.app.leaveOnline(),
+      pickTrack: (id) => this.app.setOnlineLobby(id, mapLaps(id)),
+      vote: (id) => this.app.voteMap(me?.vote === id ? null : id),
+      pickMostVoted: () => {
+        if (model.mostVotedId) this.app.setOnlineLobby(model.mostVotedId, mapLaps(model.mostVotedId));
+      },
+      setLaps: (n) => this.app.setOnlineLobby(lobby.mapId, n),
+      setBots: (n) => {
+        this.lobbyBotTarget = n;
+        this.app.setOnlineBots(n, botDifficulty);
+      },
+      setDifficulty: (d) => {
+        this.lobbyBotDifficulty = d;
+        this.app.setOnlineBots(pending(), d);
+        this.rerender();
+      },
+      addBot: () => {
+        const n = Math.min(model.settings.botMax, pending() + 1);
+        this.lobbyBotTarget = n;
+        this.app.setOnlineBots(n, botDifficulty);
+        this.rerender();
+      },
+      carChange: (classId, color) => {
         this.garageSound(car.classId, classId);
         this.lobbyCarPending = { classId, color, at: performance.now() };
         this.app.setOnlineCar(classId, color);
         this.rerender(); // the pick shows at once; the lobby echo confirms it
       },
+      setDefault: () => {
+        this.app.saveDefaultCar(car.classId, car.color);
+        this.rerender();
+      },
+      start: () => this.app.startOnline(),
+      spectate: () => this.app.spectateOnline(),
+      toggleMute: (id) => {
+        feed.toggleMute(id, lobby.players.find((pl) => pl.id === id)?.name);
+        this.rerender();
+      },
+      tutorial: () => undefined,
+      dismissTutorial: () => undefined,
     };
-    return h(
-      "main",
-      { class: "screen screen--lobby" },
-      this.header("Online Lobby", () => this.app.leaveOnline()),
-      h(
-        "div",
-        { class: "garage garage--lobby" },
-        h("div", { class: "garage-side panel lobby-main" }, ...lobbyContent),
-        garageStage(carOpts.onDrag),
-        h(
-          "div",
-          { class: "garage-side garage-side--right panel lobby-car" },
-          ...garagePicker(carOpts),
-          h("div", { class: "lobby-car-stats" }, ...garageStats(car.classId)),
-        ),
-      ),
-      footer,
-    );
+    return this.mountSetup({
+      model,
+      car: { ...car, isDefault: this.isDefaultCar(car) },
+      chat: { feed, source: this.buildChatSource(playerId) },
+      notice: error ?? null,
+      actions,
+      giveHostControls: (id, name) => this.hostGiveControls(id, name),
+    });
+  }
+
+  private newChatFeed(): ChatFeed {
+    const feed = new ChatFeed();
+    feed.onComposeEnd = () => {
+      if (!this.renderHeld) return;
+      this.renderHeld = false;
+      this.render(this.app.state, true);
+    };
+    return feed;
   }
 
   /** Lobby: the car to show for this player: a pick not yet echoed by the server, else the lobby's (server) value. */
@@ -1062,9 +1062,10 @@ export class MenuUi {
     classId: CarClassId;
     color: [number, number, number];
   } {
+    const session = this.app.sessionCar;
     const server = {
-      classId: me?.carClass ?? this.app.settings.carClass,
-      color: [...(me?.color ?? this.app.settings.carColor)] as [number, number, number],
+      classId: me?.carClass ?? session.carClass,
+      color: [...(me?.color ?? session.color)] as [number, number, number],
     };
     const p = this.lobbyCarPending;
     if (!p) return server;
@@ -1076,180 +1077,145 @@ export class MenuUi {
     return { classId: p.classId, color: [...p.color] };
   }
 
+  /** Single player: the race setup view in offline mode (tracks, car, settings and the field on one screen). */
   private singlePlayerScreen(): HTMLElement {
+    const maps = this.setupMaps();
     const selected = getMap(this.app.selectedMapId) ?? getMap(DEFAULT_MAP_ID)!;
-    const cards = menuMaps(this.app.debug).map((m) => this.mapCard(m, m.id === selected.id));
-    const lapBox = segmented({
-      fid: "laps",
-      label: "Laps",
-      options: [1, 2, 3, 4, 5].map((n) => ({ value: n, label: String(n) })),
-      value: this.spLaps,
-      onPick: (n) => {
+    const sc = this.app.sessionCar;
+    const car = { classId: sc.carClass, color: sc.color };
+    this.lobbyShowroom = car;
+    const { botCount, botDifficulty } = this.app.settings;
+    const model = buildSetupModel({
+      mode: "offline",
+      maps,
+      selectedMapId: selected.id,
+      laps: this.spLaps,
+      bots: { count: botCount, difficulty: botDifficulty },
+      players: [],
+      myId: 0,
+      hostId: 0,
+      car: { ...car, isDefault: this.isDefaultCar(car) },
+      bestTimes: this.bestTimes(maps, this.spLaps),
+    });
+    const actions: SetupActions = {
+      ...this.setupBaseActions(),
+      back: () => this.app.showMenu("main"),
+      pickTrack: (id) => {
+        const m = getMap(id);
+        if (m && id !== this.app.selectedMapId) {
+          this.spLaps = m.defaultLaps;
+          this.app.selectMap(id);
+        }
+        this.rerender();
+      },
+      vote: () => undefined,
+      pickMostVoted: () => undefined,
+      setLaps: (n) => {
         this.spLaps = n;
         this.rerender();
       },
-    });
-    const start = this.bigButton("Choose Car", () => this.app.showMenu("garage"), {
-      primary: true,
-      autofocus: true,
-      fid: "garage",
-      sub: CAR_CLASS_INFO[this.app.settings.carClass].name,
-    });
-    start.classList.add("start-btn");
-    return h(
-      "main",
-      { class: "screen screen--panel" },
-      this.header("Single Player", () => this.app.showMenu("main")),
-      h(
-        "div",
-        { class: "panel panel--scroll" },
-        this.app.settings.tutorialDone
-          ? null
-          : h(
-              "div",
-              { class: "tut-card", role: "region", "aria-label": "Tutorial" },
-              h("div", { class: "tut-card-text" }, h("strong", {}, "New here?"), " Take the 10-minute tutorial"),
-              h(
-                "div",
-                { class: "tut-card-actions" },
-                this.button("Tutorial", () => this.startTutorial(), "btn--primary", "tutorial-card"),
-                this.button(
-                  "Not now",
-                  () => {
-                    this.app.updateSettings({ tutorialDone: true, tutorialSeenVersion: TUTORIAL_VERSION });
-                    this.rerender();
-                  },
-                  "btn--ghost",
-                  "tutorial-skip",
-                ),
-              ),
-            ),
-        h("div", { class: "section-label" }, "Choose a track"),
-        h("div", { class: "cards", role: "radiogroup", "aria-label": "Track" }, ...cards),
-        h(
-          "div",
-          { class: "options" },
-          h("div", { class: "opt-row" }, h("span", { class: "opt-label" }, "Laps"), lapBox),
-          h(
-            "div",
-            { class: "opt-row" },
-            h("span", { class: "opt-label" }, "Bots"),
-            stepper({
-              fid: "bots",
-              label: "bots",
-              min: 0,
-              max: MAX_BOTS,
-              value: this.app.settings.botCount,
-              onChange: (n) => {
-                this.app.updateSettings({ botCount: n });
-                this.rerender();
-              },
-            }),
-          ),
-          h(
-            "div",
-            { class: "opt-row" },
-            h("span", { class: "opt-label" }, "Difficulty"),
-            segmented({
-              fid: "botdiff",
-              label: "Bot difficulty",
-              options: BOT_DIFFICULTIES.map((d) => ({ value: d, label: d.charAt(0).toUpperCase() + d.slice(1) })),
-              value: this.app.settings.botDifficulty,
-              onPick: (d) => {
-                this.app.updateSettings({ botDifficulty: d });
-                this.rerender();
-              },
-            }),
-          ),
-        ),
-      ),
-      h("footer", { class: "screen-foot" }, start),
-    );
-  }
-
-  /** `onPick` overrides the single player behaviour; without it and without `readOnly` the card selects the map. */
-  private mapCard(map: MapDefinition, selected: boolean, onPick?: () => void): HTMLElement {
-    const readOnly = onPick === undefined && this.app.state.kind === "lobby";
-    const canvas = h("canvas", { class: "card-thumb", width: "480", height: "270", "aria-hidden": "true" });
-    drawTrackPreview(canvas, map);
-    const card = h(
-      "button",
-      {
-        class: `card${selected ? " card--selected" : ""}`,
-        type: "button",
-        role: "radio",
-        "aria-checked": String(selected),
-        "data-fid": `map:${map.id}`,
-        disabled: readOnly,
+      setBots: (n) => {
+        this.app.updateSettings({ botCount: n });
+        this.rerender();
       },
-      canvas,
-      h(
-        "span",
-        { class: "card-body" },
-        h(
-          "span",
-          { class: "card-top" },
-          h("span", { class: "card-name" }, map.name),
-          isDevMap(map.id)
-            ? h("span", { class: "badge badge--dev" }, "DEV")
-            : h("span", { class: `badge badge--${map.difficulty}` }, map.difficulty),
-        ),
-        h("span", { class: "card-blurb" }, map.blurb),
-        h("span", { class: "card-meta" }, `≈ ${formatLength(trackLength(map.controlPoints))} per lap`),
-        // the attribution the map's data needs (ODbL for OpenStreetMap): stays visible on every layout
-        map.credit ? h("span", { class: "card-credit" }, map.credit) : null,
-      ),
-    );
-    const warm = (): void => this.app.prefetchMap(map.id);
-    card.addEventListener("pointerenter", warm);
-    card.addEventListener("focus", warm);
-    card.addEventListener("click", () => {
-      if (onPick) return onPick();
-      if (map.id !== this.app.selectedMapId) {
-        this.spLaps = map.defaultLaps;
-        this.app.selectMap(map.id);
-      }
-      this.rerender();
+      setDifficulty: (d) => {
+        this.app.updateSettings({ botDifficulty: d });
+        this.rerender();
+      },
+      addBot: () => {
+        this.app.updateSettings({ botCount: Math.min(MAX_BOTS, botCount + 1) });
+        this.rerender();
+      },
+      carChange: (classId, color) => {
+        this.garageSound(car.classId, classId);
+        this.app.setSessionCar(classId, color);
+        this.rerender();
+      },
+      setDefault: () => {
+        this.app.saveDefaultCar(car.classId, car.color);
+        this.rerender();
+      },
+      start: () => this.startSelected(selected),
+      spectate: () => undefined,
+      toggleMute: () => undefined,
+      tutorial: () => this.startTutorial(),
+      dismissTutorial: () => {
+        this.app.updateSettings({ tutorialDone: true, tutorialSeenVersion: TUTORIAL_VERSION });
+        this.rerender();
+      },
+    };
+    return this.mountSetup({
+      model,
+      car: { ...car, isDefault: this.isDefaultCar(car) },
+      chat: null,
+      tutorialBanner: !this.app.settings.tutorialDone,
+      actions,
     });
-    return card;
   }
 
-  /** Single player step 2: pick the car (class + paint) with the 3D turntable behind, then start. */
-  private garageScreen(): HTMLElement {
-    const selected = getMap(this.app.selectedMapId) ?? getMap(DEFAULT_MAP_ID)!;
-    const { carClass, carColor } = this.app.settings;
-    const start = this.bigButton("Start Race", () => this.startSelected(selected), {
-      primary: true,
-      fid: "start",
-      sub: `${selected.name} · ${this.spLaps} ${this.spLaps === 1 ? "lap" : "laps"}`,
+  /** `?uifixture=<name>` (debug mode): the setup view over fake data, no server and no real settings. */
+  private fixtureScreen(fx: UiFixture): HTMLElement {
+    this.lobbyShowroom = { classId: fx.car.classId, color: fx.car.color };
+    const input = fx.input();
+    return this.mountSetup({
+      model: buildSetupModel(input),
+      car: { ...fx.car, isDefault: input.car.isDefault },
+      chat: fx.chat,
+      tutorialBanner: fx.banner,
+      notice: fx.notice,
+      actions: fx.actions(() => this.rerender(), this.setupBaseActions()),
+      giveHostControls: fx.mode === "host" ? (id, name) => this.hostGiveControls(id, name) : undefined,
     });
-    start.classList.add("start-btn");
+  }
+
+  /** Garage: pick the default car (class + paint) with the 3D turntable behind; Save as default stores it. */
+  private garageScreen(): HTMLElement {
+    const draft = (this.garageDraft ??= {
+      classId: this.app.settings.carClass,
+      color: [...this.app.settings.carColor] as [number, number, number],
+    });
+    const save = this.bigButton(
+      "Save as default",
+      () => {
+        this.app.saveDefaultCar(draft.classId, draft.color);
+        this.garageDraft = null;
+        this.app.showMenu("main");
+      },
+      {
+        primary: true,
+        fid: "start",
+        sub: `${CAR_CLASS_INFO[draft.classId].name} \u00b7 your car in every race`,
+      },
+    );
+    save.classList.add("start-btn");
+    const back = this.button("\u2039 Back", () => this.back(), "", "back");
     return h(
       "main",
       { class: "screen screen--garage" },
-      this.header("Choose your car", () => this.app.showMenu("singlePlayer")),
+      this.header("Garage"),
       buildGarage({
-        classId: carClass,
-        color: carColor,
+        classId: draft.classId,
+        color: draft.color,
         onDrag: (rad) => this.app.menuBackdrop?.dragYaw?.(rad),
         onChange: (classId, color) => {
-          this.garageSound(this.app.settings.carClass, classId);
-          this.app.updateSettings({ carClass: classId, carColor: color });
+          this.garageSound(draft.classId, classId);
+          this.garageDraft = { classId, color };
           this.rerender();
         },
       }),
-      h("footer", { class: "screen-foot" }, start),
+      h("footer", { class: "screen-foot screen-foot--split" }, back, save),
     );
   }
 
   private startSelected(map: MapDefinition): void {
-    const { carClass, carColor, botCount, botDifficulty } = this.app.settings;
+    const { botCount, botDifficulty } = this.app.settings;
+    const car = this.app.sessionCar;
     const setup: RaceSetup = {
       mapId: map.id,
       laps: this.spLaps,
       mode: "singlePlayer",
-      carClass,
-      color: [...carColor],
+      carClass: car.carClass,
+      color: [...car.color],
       bots: { count: botCount, difficulty: botDifficulty },
     };
     this.app.startRace(setup).catch((e) => console.error("[menu] race failed to start", e));
@@ -1452,10 +1418,25 @@ export class MenuUi {
           online
             ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby")
             : this.button("Restart", () => this.restart(), "btn--primary", "restart"),
+          online ? this.resultsCountdown() : null,
           this.button(online ? "Leave" : "Back to Menu", () => this.app.quitToMenu(), "", "menu"),
         ),
       ),
     );
+  }
+
+  /** Online results: "Back to the lobby in N s" (App returns by itself at app.resultsToLobbyAt). Ticks while connected. */
+  private resultsCountdown(): HTMLElement | null {
+    const at = this.app.resultsToLobbyAt;
+    if (!at) return null;
+    const el = h("span", { class: "results-countdown", role: "timer", "aria-live": "off" });
+    const tick = (): void => {
+      const left = Math.max(0, Math.ceil((at - performance.now()) / 1000));
+      el.textContent = `Back to the lobby in ${left} s`;
+      if (left > 0 && (el.isConnected || !el.parentNode)) setTimeout(tick, 250);
+    };
+    tick();
+    return el;
   }
 
   /** The tutorial's completion screen: the chapters with a tick (all steps done) or a dot (some passed or skipped). */
@@ -1574,15 +1555,19 @@ export class MenuUi {
   // ------------------------------------------------------------------ navigation
 
   private back(): void {
+    if (this.fixture) {
+      this.setup?.closeDrawer(); // Back / Leave do nothing on a fixture
+      return;
+    }
     const s = this.app.state;
     if (s.kind === "lobby" && this.hostConfirmId !== null) {
       this.hostConfirmId = null; // Escape / pad Back answers the hand-over question with Cancel, it does not leave
       this.render(s, true);
-    } else if (s.kind === "lobby") this.app.leaveOnline();
+    } else if (s.kind === "lobby" && this.setup?.closeDrawer()) return;
+    else if (s.kind === "lobby") this.app.leaveOnline();
     else if (s.kind === "loading") this.app.cancelLoading();
     else if (s.kind === "menu" && s.screen === "main" && this.creditsOpen) this.closeCredits();
     else if (s.kind === "menu" && s.screen === "multiplayer" && this.connecting) return;
-    else if (s.kind === "menu" && s.screen === "garage") this.app.showMenu("singlePlayer");
     else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
     else if (s.kind === "tutorialDone") this.app.quitToMenu();
     else if (s.kind === "paused") {
@@ -1614,6 +1599,18 @@ export class MenuUi {
     if (!this.visible) return; // in a race the game (and App's Esc handler) own the keyboard
     const t = e.target as HTMLElement | null;
     if (t?.closest?.(".sandbox-panel")) return; // the sandbox panel stays usable under the pause overlay
+    // the chat input owns its keys: typing, Enter sends, Esc leaves the field (never Back), no menu navigation
+    if (t?.classList?.contains("rs-chat-input")) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) this.setup?.blurChat();
+        return;
+      }
+      // let the key reach the input (a capture-phase stopPropagation here would swallow its Enter-sends handler); the
+      // input's own keydown stops it from bubbling on to the game / other window listeners (chatPanel.ts)
+      if (e.key !== "Tab") return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -1627,6 +1624,21 @@ export class MenuUi {
       return;
     }
     const dir = ARROWS[e.key];
+    // the track rail: up / down move the selection (host / offline) or the focus (guest) row by row
+    if ((dir === "up" || dir === "down") && t?.closest?.(".rs-rail-list") && this.setup) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.root.classList.add("using-nav");
+      this.setup.railStep(dir === "down" ? 1 : -1);
+      return;
+    }
+    // left / right from a rail row or the car arrows jump between the columns
+    if ((dir === "left" || dir === "right") && this.setup?.columnMove(dir)) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.root.classList.add("using-nav");
+      return;
+    }
     // text fields keep their own keys (typing, caret, Enter); only Up/Down/Tab navigate away
     if (t instanceof HTMLInputElement && t.type === "text" && e.key !== "Tab" && dir !== "up" && dir !== "down") return;
     if (dir) {
@@ -1677,8 +1689,26 @@ export class MenuUi {
       performance.now() - this.shownAt < 800
     )
       return;
-    if (a === "back") return this.back();
     const active = document.activeElement as HTMLElement | null;
+    // the chat input owns the keyboard: only B (back) leaves it, no pad navigation while typing
+    if (this.setup?.chatInputFocused()) {
+      if (a === "back") this.setup.blurChat();
+      return;
+    }
+    if (a === "back") return this.back();
+    if (a === "view") {
+      this.setup?.focusChat();
+      return;
+    }
+    if ((a === "left" || a === "right") && this.setup?.columnMove(a)) return;
+    if (a === "prev" || a === "next") {
+      this.setup?.bumper(a === "next" ? 1 : -1);
+      return;
+    }
+    if ((a === "up" || a === "down") && active?.closest?.(".rs-rail-list") && this.setup) {
+      this.setup.railStep(a === "down" ? 1 : -1);
+      return;
+    }
     const inside = !!active && this.root.contains(active) && active !== this.root;
     if (a === "confirm") {
       if (inside && active.tagName === "BUTTON") active.click();

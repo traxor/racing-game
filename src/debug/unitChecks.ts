@@ -97,6 +97,8 @@ import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
 import { tutorialV23Suites } from "./unitChecksTutorialV23";
+import { chatSuites } from "./unitChecksChat";
+import { setupSuites } from "./unitChecksSetup";
 import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
 import { resetConfirmSuites } from "./unitChecksResetConfirm";
@@ -109,6 +111,7 @@ import { spectateSuites } from "./unitChecksSpectate";
 import { inputLatencySuites } from "./unitChecksInputLatency";
 import { sunSuites } from "./unitChecksSun";
 import { gunFxSuites } from "./unitChecksGunFx";
+import { splitTimeCells } from "../ui/hud/timeFormat";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -611,6 +614,15 @@ function settingsSuite(r: UnitRecorder): void {
 function menuLogic(r: UnitRecorder): void {
   r.eq("formatTime 83.4567", formatTime(83.4567), "1:23.457");
   r.eq("formatTime 0", formatTime(0), "0:00.000");
+  r.eq(
+    "splitTimeCells",
+    [splitTimeCells("1:23.957"), splitTimeCells("12:05.000"), splitTimeCells("-:--.---")],
+    [
+      { m10: "", m1: "1", s10: "2", s1: "3", d: ["9", "5", "7"] },
+      { m10: "1", m1: "2", s10: "0", s1: "5", d: ["0", "0", "0"] },
+      null,
+    ],
+  );
   r.eq("formatTime 59.9996 rolls over", formatTime(59.9996), "1:00.000");
   r.eq("formatTime 600.5", formatTime(600.5), "10:00.500");
   r.eq(
@@ -1012,6 +1024,8 @@ export function unitSuites(): UnitSuite[] {
     { name: "unit: app state machine", run: appStateMachine },
     ...serverSuites(),
     ...lobbySuites(),
+    ...chatSuites(),
+    ...setupSuites(),
     ...activitySuites(),
     ...resetConfirmSuites(),
     ...idleWarningSuites(),

@@ -6,6 +6,7 @@ import type { CarClassId } from "../vehicle/CarClass";
 import { DAMAGE_PARTS } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
 import { decode } from "../net/protocol";
+import { CHAT_RAW_MAX } from "./chat";
 import { ITEM_IDS } from "../types";
 import type { ItemId } from "../types";
 import type { ClientMessage, NetInput } from "../net/protocol";
@@ -61,7 +62,15 @@ function parseInputEntry(v: unknown): NetInput | null {
   const useFront = flag(e.useFront);
   const lookBack = flag(e.lookBack);
   const reset = flag(e.reset);
-  if (drift === null || useItem === null || useSecondary === null || useFront === null || lookBack === null || reset === null) return null;
+  if (
+    drift === null ||
+    useItem === null ||
+    useSecondary === null ||
+    useFront === null ||
+    lookBack === null ||
+    reset === null
+  )
+    return null;
   return {
     tick: e.tick,
     steer: clamp(e.steer, -1, 1),
@@ -165,7 +174,9 @@ export function parseDebugCommand(c: unknown): DebugCommand | null {
     case "smokeAt":
       if (!numIn(c.x, -1e5, 1e5) || !numIn(c.z, -1e5, 1e5)) return null;
       if (c.r !== undefined && !numIn(c.r, 0.5, 40)) return null;
-      return c.r === undefined ? { do: "smokeAt", x: c.x, z: c.z } : { do: "smokeAt", x: c.x, z: c.z, r: c.r as number };
+      return c.r === undefined
+        ? { do: "smokeAt", x: c.x, z: c.z }
+        : { do: "smokeAt", x: c.x, z: c.z, r: c.r as number };
     case "input": {
       if (!intIn(c.car, 0, MAX_CAR) || !isObj(c.input) || !numIn(c.seconds, 0.01, MAX_STEP_SECONDS)) return null;
       const i = c.input;
@@ -280,6 +291,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "spectate":
       // on: a boolean only (extra fields dropped); whether the sender may watch is the server's call (GameServer.onSpectate)
       return typeof m.on === "boolean" ? { type: "spectate", on: m.on } : null;
+    case "chat":
+      // text only; cleaning and the rate limit are the server's call (chat.ts); a huge raw text is junk
+      return typeof m.t === "string" && m.t.length <= CHAT_RAW_MAX ? { type: "chat", t: m.t } : null;
+    case "vote":
+      // a map id or null; whether the lobby accepts the id is GameServer.onVote's call (error badVote)
+      if (m.mapId === null) return { type: "vote", mapId: null };
+      return typeof m.mapId === "string" && m.mapId.length >= 1 && m.mapId.length <= 64
+        ? { type: "vote", mapId: m.mapId }
+        : null;
     case "ready":
       return { type: "ready" };
     case "leave":
