@@ -391,6 +391,151 @@ export interface TutorialZone {
   distance: number;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// World events and rockfall (docs/PLAN-v31-maps.md sections 1 and 3). Pure data: the state of every event is a pure
+// function of (spec, worldSeed, race tick), see src/race/worldEventMath.ts and src/race/Rockfall.ts.
+
+/**
+ * When an event runs. Cycle `n` (n = 0, 1, 2 ...) starts at `offsetS + n * periodS + jitter(n)` seconds of race time
+ * (tick * fixedDt: the countdown counts, a headless sim without a countdown starts at 0), where `jitter(n)` is a seeded
+ * value in [-jitterS, +jitterS] (same on every machine: it comes from `worldSeed`). `periodS` must exceed one cycle's
+ * duration (warning included) plus `2 * jitterS`, so cycles never overlap (checked by a `unit:` suite).
+ */
+export interface EventSchedule {
+  /** Seconds between the starts of two cycles. */
+  periodS: number;
+  /** Seconds of race time at which cycle 0 starts (before jitter). */
+  offsetS: number;
+  /** Seeded +- jitter on every cycle start, seconds. 0 = exactly periodic. */
+  jitterS: number;
+}
+
+/** A point of an event path in world metres. `y`: trains: the rail height (default: the ground there); aircraft: the
+ *  height of the wheels above the ground (default 0 = on the ground); ignored by the other kinds. */
+export interface EventPathPoint {
+  x: number;
+  z: number;
+  y?: number;
+}
+
+/** What every event kind has. */
+export interface WorldEventBase {
+  /** Unique id inside the map (`__game.forceEvent(id)`, debug lists, warnings). */
+  id: string;
+  schedule: EventSchedule;
+  /** Warning lead time, seconds: the lights, bell and HUD warning run this long before the event reaches a crossing. */
+  warnS: number;
+  /** Contact above `TUNING.world.lethalSpeedMs` relative speed wrecks a car (shields do not block it, spawn protection does). */
+  lethal: boolean;
+  /**
+   * Lap distances (metres from the start line) where the event meets the road. The runtime projects each onto the
+   * event's path to get the arc length at which the occupied window is computed. Warnings, the bots, the respawn
+   * spot finder and the HUD use these. For `crane`: the two drop slots' distances (informational); for `bascule`: the
+   * deck's mid distance.
+   */
+  crossings: number[];
+}
+
+/** A train on a rail path (crosses the road at a level crossing). Moves at a constant `speedMs`, head first. */
+export interface TrainEventSpec extends WorldEventBase {
+  kind: "train";
+  /** The rail polyline, world metres, in the direction of travel. The train enters before the first point (out of view)
+   *  and leaves past the last one; the path is extended straight at both ends. */
+  path: EventPathPoint[];
+  /** Constant speed, m/s. Default `TUNING.world.train.speedMs`. */
+  speedMs?: number;
+  /** The consist: `locomotives` engines in front, then `wagons`. `style` picks the wagon model: freight boxcars or a
+   *  passenger set. Defaults: 1 locomotive, 8 freight wagons. */
+  consist?: { locomotives?: number; wagons?: number; style?: "freight" | "passenger" };
+}
+
+/** An aircraft. `taxi`: on the ground along `path` (wheels at `y` = 0); `takeoff`: accelerates along the path and its
+ *  `y` (height above ground, per point, linearly interpolated along the path) lifts off; `landing`: the reverse. */
+export interface AircraftEventSpec extends WorldEventBase {
+  kind: "aircraft";
+  mode: "taxi" | "takeoff" | "landing";
+  /** The path of the aircraft's wheels, world metres, in the direction of travel; `y` is the height above ground. */
+  path: EventPathPoint[];
+  /** Speed (m/s) at the first and at the last point; the speed changes at a constant rate in time in between.
+   *  Defaults: taxi 12 / 12, takeoff 6 / 70, landing 70 / 8. */
+  speedMs?: { start: number; end: number };
+  /** Fuselage length, metres. Default `TUNING.world.aircraft.lengthM`. */
+  lengthM?: number;
+  /** Wing span, metres. Default `TUNING.world.aircraft.spanM`. */
+  spanM?: number;
+}
+
+/**
+ * A bascule bridge: two deck leaves hinged at the ends of the arc range `arc` (metres from the start line) that
+ * swing up about a lateral axis, so their tips (the middle of the span) lift. A cycle: the leaves rise over `riseS`,
+ * stay for `holdS`, and lower over `riseS`. `half` (a few degrees: the leaf tips form a jump, state `half`), `up` (a
+ * steep angle: the road is closed by the raised leaves), or `alternate` (seeded per cycle). The leaves are animated
+ * ground colliders: cars drive on them when they are down. `crossings` should hold the span's middle distance.
+ */
+export interface BasculeEventSpec extends WorldEventBase {
+  kind: "bascule";
+  /** The span the leaves cover (a gap in the road, or a bridge range built under it by the map). */
+  arc: ArcRange;
+  /** Length of each leaf, metres (<= half the span; the rest is a gap that stays when the leaves are down). Default half the span. */
+  leafM?: number;
+  /** Width of the deck, metres. Default `TUNING.world.bascule.widthM`. */
+  widthM?: number;
+  /** Which opening a cycle makes. Default "alternate". */
+  opens?: "half" | "up" | "alternate";
+  /** Seconds of rising, and of lowering (each). Default `TUNING.world.bascule.riseS`. */
+  riseS?: number;
+  /** Seconds the leaves stay open. Default `TUNING.world.bascule.holdS`. */
+  holdS?: number;
+}
+
+/**
+ * A gantry crane that moves one container between two lane slots: one container exists; each cycle the crane lifts
+ * it from the slot it rests in, carries it over and drops it on the other slot, where it stays (a static obstacle on
+ * that lane) until the next cycle, so exactly one of the two slots is ever blocked.
+ */
+export interface CraneEventSpec extends WorldEventBase {
+  kind: "crane";
+  /** The two slots (lane positions on the road frame): `distance` along the lap, `lateral` metres from the centreline. */
+  slots: [TrackPlacement, TrackPlacement];
+  /** Container size, metres (default 12 x 2.5 x 2.6: a 40 ft box), `lengthM` along the road. */
+  container?: { lengthM?: number; widthM?: number; heightM?: number };
+  /** Which slot holds the container before cycle 0 (0 or 1). Default 0. */
+  start?: 0 | 1;
+  /** Seconds of lifting, of carrying across and of the final drop. Defaults `TUNING.world.crane`. */
+  liftS?: number;
+  travelS?: number;
+  dropS?: number;
+}
+
+/** A scheduled moving hazard (`MapDefinition.events`). */
+export type WorldEventSpec = TrainEventSpec | AircraftEventSpec | BasculeEventSpec | CraneEventSpec;
+
+/**
+ * A rockfall zone: boulders fall from a cliff onto the road. A fall has phases `rumble` (warning, a landing reticle on
+ * the road) -> `fall` (kinematic boulders on deterministic arcs: contact wrecks a car) -> `rest` (static obstacles for
+ * `restS`, shatterable by weapons: 150 HP) -> `clear`. Scheduled falls come from `schedule` + `worldSeed`; with
+ * `triggerByBlast` a blast near the cliff face starts a fall too (server-authoritative; credited to the shooter).
+ */
+export interface RockfallZoneSpec {
+  /** Unique id inside the map. */
+  id: string;
+  /** The cliff top the boulders start from: a polyline in world metres (x, z, y = height of the edge). */
+  cliff: { x: number; z: number; y: number }[];
+  /** The road the boulders land on, as an arc range (metres from the start line); landing points are spread over it, laterally across the road. */
+  road: ArcRange;
+  /** Scheduled falls. `none`: only blast-triggered. */
+  schedule: EventSchedule | "none";
+  /** A blast within `blastRadiusM` of the cliff polyline (default `TUNING.world.rockfall.blastRadiusM`) triggers a fall too. Default false. */
+  triggerByBlast?: boolean;
+  /** Boulders per fall (default `TUNING.world.rockfall.count`) and their radius range, metres. */
+  count?: number;
+  sizeM?: [number, number];
+  /** Seconds a landed boulder stays (default `TUNING.world.rockfall.restS`). */
+  restS?: number;
+  /** Seconds of rumble before the first boulder leaves the cliff (default `TUNING.world.rockfall.rumbleS`). */
+  rumbleS?: number;
+}
+
 export interface MapDefinition {
   id: string;
   name: string;
@@ -421,6 +566,10 @@ export interface MapDefinition {
   /** Repair kits (docs/WEAPONS.md "Repair kits"): single pickups that fully repair a car, much sparser than the item
    *  boxes; placed by hand a little off the racing line, never in a row, a flight zone or on a pad. */
   repairKits?: TrackPlacement[];
+  /** Scheduled moving hazards (trains, aircraft, a bascule bridge, a crane): race/WorldEvents.ts (v31). */
+  events?: WorldEventSpec[];
+  /** Rockfall zones: race/Rockfall.ts (v31). */
+  rockfall?: RockfallZoneSpec[];
   /** Marked posts: solid painted poles at a place on the road frame (lateral may lie off the road). They are obstacles
    *  (the Grapple's anchor search can hook them) with a bright look; the tutorial's anchor hairpin has one. */
   posts?: PostSpec[];

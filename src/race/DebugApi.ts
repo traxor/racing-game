@@ -23,6 +23,7 @@ import type {
   RacerSnapshot,
   ResetOptions,
   Spot,
+  WorldEventDebug,
 } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { TetherSystem } from "./Tethers";
@@ -88,6 +89,8 @@ export interface DebugHost {
   spectate(on: boolean | "auto"): boolean;
   spectateCycle(dir: 1 | -1): boolean;
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  forceEvent(id: string): boolean;
+  worldEvents(): WorldEventDebug[];
   /** The session's tether pool (debug `tether` / `untether`). */
   readonly tethers: TetherSystem;
 }
@@ -251,6 +254,8 @@ export function createDebugApi(host: DebugHost): DebugApi {
     spectate: (on) => host.spectate(on),
     spectateCycle: (dir) => host.spectateCycle(dir),
     spectateState: () => host.spectateState(),
+    forceEvent: (id) => host.forceEvent(id),
+    worldEvents: () => host.worldEvents(),
     tether: (a, b, opts) => {
       car(a);
       if (typeof b === "number") {

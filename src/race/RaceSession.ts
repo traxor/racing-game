@@ -120,6 +120,12 @@ import { ChainWrapFx } from "../effects/ChainWrapFx";
 import { ChainWeights } from "../weapons/ChainWeights";
 import { chainThreatened } from "../weapons/chainshot";
 import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
+import { WorldHazards } from "./WorldHazards";
+import type { WorldOutEvent } from "./WorldHazards";
+import { debugRow, deriveWorldSeed } from "./worldEventMath";
+import type { WorldEventDebug } from "../types";
+import { pickWarning, warningText } from "./hazardWarnings";
+import { HazardWarning } from "../ui/hud/HazardWarning";
 import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
 import { IceHoleFx } from "../effects/IceHoleFx";
 import { oilSummary } from "./GroundHazards";
@@ -301,6 +307,8 @@ export interface RaceSessionOptions {
   /** Seed of the item-roll rng (default TUNING.sim.rngSeed: the sim, scenarios and netsim stay deterministic). The
    *  browser App and the online server pass a fresh one per race. */
   rngSeed?: number;
+  /** v31: seed of the world events' schedules and rockfalls (default: derived from the rng seed; a replica reads `replica.worldSeed`). */
+  worldSeed?: number;
   /** Seed of the start-grid order (races with 2+ racers). Absent: racer i starts in slot i. */
   gridSeed?: number;
   /** Optional wall clock (ms, e.g. performance.now) used only to total the time spent in the bots' brains
@@ -518,6 +526,13 @@ export class RaceSession implements GameContext {
   replicaChains: readonly ReplicaChain[] = [];
   /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
   readonly iceHoles: IceHoles | null;
+  /** v31: scheduled world events and rockfalls (null on maps without them). */
+  worldHazards: WorldHazards | null = null;
+  /** The seed of the world events (every client computes the same schedule from it). */
+  worldSeed: number;
+  private readonly worldOut: WorldOutEvent[] = [];
+  private hazardWarning: HazardWarning | null = null;
+  private lastBellTick = -1000;
   /** Holes whose `iceOpen` event is still to come (offline / server). */
   private iceOpening: IceHole[] = [];
   /** Last seen phase per hole id: the "refreeze" cue fires once when a hole starts to freeze (offline and replica). */
@@ -822,6 +837,7 @@ export class RaceSession implements GameContext {
     if (this.tutorialOpt && !opts.map.tutorialZones)
       throw new Error(`tutorial race on map "${opts.map.id}" without tutorialZones`);
     this.iceHoles = opts.map.terrain.frozen ? new IceHoles(() => this.rngFn()) : null;
+    this.worldSeed = opts.worldSeed ?? opts.replica?.worldSeed ?? deriveWorldSeed(this.rngSeed);
     if (opts.replica) {
       this.specs = [...opts.replica.racers]
         .sort((a, b) => a.index - b.index)
@@ -940,6 +956,8 @@ export class RaceSession implements GameContext {
     }
     const track = this.track;
     P?.end("track");
+    if (WorldHazards.wanted(this.map) && !(this.replica && this.replica.worldSeed === undefined))
+      this.worldHazards = new WorldHazards({ scene, track, map: this.map, worldSeed: this.worldSeed });
     if (this.particles) {
       // WP5: the debris + shock shell ride on every explosion (the local blasts and the replica's events alike)
       this.debris = new Debris(scene, (x, z, y) => track.heightAt(x, z, y), this.particles.smokeTexture);
@@ -1771,6 +1789,7 @@ export class RaceSession implements GameContext {
     if (hit !== "none" && this.bulletHits.length < MAX_BULLET_HITS) {
       this.bulletHits.push([round(to.x, 2), round(to.y, 2), round(to.z, 2), hit === "car" ? 1 : 0]);
     }
+    if (hit === "ground" && this.worldHazards && !this.replica) this.worldHazards.bullet(to.x, to.y, to.z, TUNING.world.rockfall.bulletHp, this.tickCount);
     if (hit !== "none") this.audio?.bulletImpact(to, hit === "car");
     if (!this.gunFx) return;
     if (tracer) this.gunFx.tracer(from, to);
@@ -1780,6 +1799,68 @@ export class RaceSession implements GameContext {
   get liveWeapons(): readonly Weapon[] {
     return this.weapons;
   }
+  /** Per frame: the replica's presentation scan at the displayed tick, the crossing bell, and the HUD hazard warning. */
+  private worldFrame(): void {
+    const wh = this.worldHazards;
+    if (!wh) return;
+    if (this.replica) this.stepWorld(Math.floor(this.iceDisplayTick), false);
+    const car = this.viewCar;
+    if (!car || this.headless) return;
+    const tick = this.replica ? this.iceDisplayTick : this.tickCount;
+    const L = this.track.length;
+    const carS = lapDistance(this.raceManager.progress(car), L);
+    const w = pickWarning(wh.events, wh.rocks, wh.zones, wh.worldSeed, tick, wh.forcedOf(), carS, L);
+    if (!this.hazardWarning) this.hazardWarning = new HazardWarning();
+    this.hazardWarning.set(w ? warningText(w) : null, !!w && w.seconds <= 0.05);
+    if (w && w.kind !== "rockfall" && w.seconds <= TUNING.world.bellLeadS && tick - this.lastBellTick >= TUNING.world.bellEveryTicks) {
+      this.lastBellTick = tick;
+      this.audio?.worldCue("crossingBell", this.tmpHit.set(car.position.x + 0, car.position.y, car.position.z));
+    }
+  }
+
+  /** GameContext.worldBlast: a blast near a cliff may start a rockfall; it damages resting boulders. */
+  worldBlast(at: Vector3, radius: number, hp: number, owner: number): void {
+    if (this.replica) return; // online: the server decides, the snapshot's rocks list shows it
+    const f = this.worldHazards?.blast(at.x, at.y, at.z, radius, hp, owner, this.tickCount);
+    if (f) this.worldHazards?.scan(this.tickCount);
+  }
+  /**
+   * v31: after the physics step of `tick`: lethal contacts (authoritative sessions only), then the presentation / net events of
+   * what the world did. Replicas call it with `authoritative` false at the displayed tick.
+   */
+  private stepWorld(tick: number, authoritative: boolean): void {
+    const wh = this.worldHazards;
+    if (!wh) return;
+    wh.afterPhysics(tick, this.cars, authoritative, authoritative ? this.onWorldHit : null);
+    wh.scan(tick);
+    wh.drain(this.worldOut);
+    for (const ev of this.worldOut) {
+      const at = this.tmpHit.set(ev.x, ev.y, ev.z);
+      if (ev.kind === "hit") {
+        this.netEvents.push({ type: "worldHit", tick: this.tickCount, car: ev.car, s: ev.src, i: ev.index, ...(ev.owner >= 0 ? { o: ev.owner } : {}) });
+      } else if (ev.kind === "trigger") {
+        this.netEvents.push({
+          type: "rockfall",
+          tick: this.tickCount,
+          zone: ev.index,
+          o: ev.owner,
+          at: [round(ev.x, 2), round(ev.y, 2), round(ev.z, 2)],
+        });
+      } else if (ev.kind === "rumble") this.audio?.worldCue("rockRumble", at);
+      else if (ev.kind === "land") this.audio?.worldCue("rockThud", at);
+      else if (ev.kind === "break") this.audio?.worldCue("rockShatter", at);
+    }
+    this.worldOut.length = 0;
+  }
+  private readonly onWorldHit = (car: Car, ev: WorldOutEvent): void => {
+    car.applyHit({
+      hp: TUNING.world.killHp,
+      fromAngleDeg: 0,
+      kind: "world",
+      partGain: 0,
+      source: ev.owner >= 0 ? ev.owner : -1,
+    });
+  };
   flareAt(car: Car): void {
     if (this.tut && this.tutThreat && car === this.racers[0]) this.tut.onDecoy(); // the press just broke a lock aimed at the player
     this.netEvents.push({ type: "flare", tick: this.tickCount, car: this.racers.indexOf(car) });
@@ -2643,10 +2724,12 @@ export class RaceSession implements GameContext {
     }
 
     // 5. physics
+    this.worldHazards?.prePhysics(this.tickCount);
     stepPhysics(this.scene, dt);
 
     // 6. post
     for (const car of this.cars) car.postPhysics(dt);
+    this.stepWorld(this.tickCount, true);
     this.stepAnchors(this.racers);
     this.stepHazards(dt);
     this.concealment.step(dt);
@@ -2787,6 +2870,7 @@ export class RaceSession implements GameContext {
       before.length = pads.length * n;
       for (let k = 0; k < pads.length; k++)
         for (let c = 0; c < n; c++) before[k * n + c] = pads[k]!.overlaps(b.cars[c]!);
+      this.worldHazards?.prePhysics(this.predStepTick);
       stepPhysics(this.scene, dt);
       // the pad overlaps come from the poses, not from Havok's events (which follow its own memory, not the restored state)
       for (let k = 0; k < pads.length; k++)
@@ -3017,6 +3101,24 @@ export class RaceSession implements GameContext {
       hz.vz = b.velocity.z;
       hz.age = b.age;
       w.addHazard(hz, this.track);
+    }
+    if (this.worldHazards) {
+      // v31: resting containers (boxes) and landed / landing boulders (discs) are obstacles like a barrier
+      this.worldHazards.obstacles(this.tickCount, (kind, id, x, y, z, yaw, hxx, hzz) => {
+        hz.id = id;
+        hz.kind = HZ_BARRIER;
+        hz.owner = -1;
+        hz.x = x;
+        hz.y = y;
+        hz.z = z;
+        hz.yaw = kind === "box" ? yaw : 0;
+        hz.halfAlong = hzz;
+        hz.halfAcross = hxx;
+        hz.vx = 0;
+        hz.vz = 0;
+        hz.age = 0;
+        w.addHazard(hz, this.track);
+      });
     }
     w.endHazards();
   }
@@ -3646,17 +3748,20 @@ export class RaceSession implements GameContext {
         track: this.track,
         window: { from: 0, to: 0 },
         zones: flightZonesOf(this.track),
-        holeAt: holes
-          ? (x: number, z: number, pad: number): boolean => {
-              const t = this.iceTickNow();
-              for (const h of holes.list) {
-                if (!holeLive(h, t)) continue;
-                const r = h.r0 + pad;
-                if ((x - h.x) * (x - h.x) + (z - h.z) * (z - h.z) <= r * r) return true;
+        holeAt:
+          holes || this.worldHazards
+            ? (x: number, z: number, pad: number): boolean => {
+                const t = this.iceTickNow();
+                if (holes)
+                  for (const h of holes.list) {
+                    if (!holeLive(h, t)) continue;
+                    const r = h.r0 + pad;
+                    if ((x - h.x) * (x - h.x) + (z - h.z) * (z - h.z) <= r * r) return true;
+                  }
+                // v31: never respawn on a crossing that is warning, occupied or about to warn, nor beside a resting container / boulder
+                return this.worldHazards?.zoneAt(x, z, pad + TUNING.world.respawnPadM, t, TUNING.world.respawnLeadS) ?? false;
               }
-              return false;
-            }
-          : undefined,
+            : undefined,
       };
     }
     const rm = this.raceManager;
@@ -3966,6 +4071,9 @@ export class RaceSession implements GameContext {
       projectiles,
       hazards,
       holes: holeList,
+      ...(this.worldHazards && this.worldHazards.rocks && this.worldHazards.rocks.falls.length > 0
+        ? { rocks: this.worldHazards.netRocks() }
+        : {}),
       events,
     };
   }
@@ -5653,6 +5761,7 @@ export class RaceSession implements GameContext {
         list.map(([id, x, z, r0, born, freezeS, owner, ff]) => ({ id, x, z, r0, born, freezeS, owner, ff })),
       );
     }
+    this.worldHazards?.setRocks(s.rocks ?? []);
     s.pickups.forEach((active, i) => this.pickups[i]?.setActive(active));
     // `repairs` is absent from a server that predates repair kits
     (s.repairs as boolean[] | undefined)?.forEach((active, i) => this.repairKits[i]?.setActive(active));
@@ -5752,6 +5861,7 @@ export class RaceSession implements GameContext {
         }
         continue;
       }
+      if (e.type === "worldHit" || e.type === "rockfall") continue; // the wreck is in the car state; the fall's presentation comes from the scan
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
       this.particles?.explosion(at, e.s ?? 1, e.car !== null ? (this.cars[e.car]?.velocity ?? null) : null);
       this.audio?.explosion(at, e.s ?? 1);
@@ -5814,6 +5924,7 @@ export class RaceSession implements GameContext {
       for (const b of this.barriers) b.applyRenderPose(alpha);
     }
     if (!this.replica) this.offlineHazards(dt);
+    this.worldFrame();
     if (this.iceFx && this.iceHoles) {
       const t = this.replica ? this.iceDisplayTick : this.tickCount + (this.paused ? 0 : this.sim.alpha);
       this.iceFx.sync(this.iceHoles.list, t, dt, this.chase?.camera.position ?? null);
@@ -6401,6 +6512,10 @@ export class RaceSession implements GameContext {
     this.skyReticle = null;
     this.iceFx?.dispose();
     this.iceFx = null;
+    this.hazardWarning?.dispose();
+    this.hazardWarning = null;
+    this.worldHazards?.dispose();
+    this.worldHazards = null;
     this.skidMarks?.dispose();
     this.scenery?.dispose();
     this.trackDressing?.dispose();
@@ -6437,6 +6552,7 @@ export class RaceSession implements GameContext {
     this.skyhammerLockS = 0;
     this.tethers.clear();
     this.iceHoles?.clear();
+    this.worldHazards?.reset();
     this.iceOpening = [];
     this.icePhases.clear();
     this.iceKills.fill(0);
@@ -6498,6 +6614,21 @@ export class RaceSession implements GameContext {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- getters in the literal need the session
     const s = this;
     return {
+      forceEvent: (id: string): boolean => s.worldHazards?.force(id, s.tickCount) ?? false,
+      worldEvents: (): WorldEventDebug[] => {
+        const wh = s.worldHazards;
+        if (!wh) return [];
+        const t = s.tickCount * TUNING.sim.fixedDt;
+        const rows: WorldEventDebug[] = wh.events.map((re, i) => {
+          const r = debugRow(re, wh.worldSeed, t, wh.forcedStart[i] ?? null);
+          return { id: r.id, kind: r.kind, phase: r.phase, cycle: r.cycle, u: r.u, nextOpenS: r.nextOpenS, detail: r.detail };
+        });
+        for (const z of wh.zones) {
+          const live = wh.rocks?.falls.filter((f) => f.zone === z.index).length ?? 0;
+          rows.push({ id: z.id, kind: "rockfall", phase: live > 0 ? "active" : "idle", cycle: live, u: 0, nextOpenS: Infinity, detail: `${live} falls` });
+        }
+        return rows;
+      },
       mapId: this.map.id,
       engineName: this.headless ? "null" : this.engine.isWebGPU ? "webgpu" : "webgl2",
       headless: this.headless,

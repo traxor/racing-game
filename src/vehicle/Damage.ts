@@ -286,7 +286,8 @@ export interface HealthSpec {
 
 /** What kind of hit: drives the extras the car adds (a missile knocks the car about and starts the crash grace). */
 /** "missile": big blast (knock-up, crash-damage grace); "rocket": small blast (dart, hornet: an impulse only); "bullet": a gatling round (a nudge); "crash". */
-export type HitKind = "missile" | "rocket" | "crash" | "bullet";
+export type HitKind = "missile" | "rocket" | "crash" | "bullet" | "world";
+/** "world" (v31): a train, aircraft, falling boulder ... (race/WorldEvents.ts): wrecks the car, no shield sector applies, nobody is credited. Only the wreck rule below reads it. */
 
 /** One hit on a car, from any source (the single entry point: CarHealth.applyHit / Car.applyHit). */
 export interface HitSpec {
@@ -570,7 +571,7 @@ export class CarHealth implements RampGraceState {
     }
     let hp = h.hp;
     let absorbed = 0;
-    if (!h.below && !h.fromAbove && this.absorb !== null) {
+    if (!h.below && !h.fromAbove && h.kind !== "world" && this.absorb !== null) {
       hp = this.absorb(h.fromAngleDeg, hp);
       absorbed = Math.max(0, h.hp - hp);
     }

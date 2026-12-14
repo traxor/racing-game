@@ -365,7 +365,12 @@ export class RaceAudio {
     if (this.disposed || this.prepared) return;
     const t0 = performance.now();
     const map = this.host.map;
-    const cues = raceCueList({ terrain: this.terrain, frozen: !!map.terrain.frozen, iceLane: this.iceLane });
+    const cues = raceCueList({
+      terrain: this.terrain,
+      frozen: !!map.terrain.frozen,
+      iceLane: this.iceLane,
+      world: (map.events?.length ?? 0) > 0 || (map.rockfall?.length ?? 0) > 0,
+    });
     await loadEngineWorklet(this.system.context).catch(() => undefined);
     if (this.disposed) return;
     this.pool.warm(
@@ -1185,6 +1190,12 @@ export class RaceAudio {
   tetherHook(at: Vec3Like): void {
     if (this.disposed) return;
     this.sfx.play("tetherHook", { position: { x: at.x, y: at.y, z: at.z } });
+  }
+
+  /** A world-hazard cue (v31: train horn, crossing bell, jet, rockfall rumble / thud / shatter) at `at`. */
+  worldCue(id: "trainHorn" | "crossingBell" | "jetPass" | "rockRumble" | "rockThud" | "rockShatter", at: Vec3Like): void {
+    if (this.disposed) return;
+    this.sfx.play(id, { position: { x: at.x, y: at.y, z: at.z } });
   }
 
   /** A tether broke (spatial snap at the middle of the cable). */
