@@ -99,7 +99,11 @@ function colliders(r: UnitRecorder): void {
     if (hi > 3.3 && lo < 13.3) inOpening++;
   }
   // the central pier (lo -3.2..3.2 around 0) and the outer legs (13.4 up) only
-  r.ok("brooklynBridge: colliders leave the arch openings clear", inOpening === 2 || inOpening === 0 || inOpening <= 2, `${inOpening}`);
+  r.ok(
+    "brooklynBridge: colliders leave the arch openings clear",
+    inOpening === 2 || inOpening === 0 || inOpening <= 2,
+    `${inOpening}`,
+  );
 }
 
 function models(r: UnitRecorder): void {
@@ -138,7 +142,12 @@ function models(r: UnitRecorder): void {
         for (const i of s.idx) if (i < 0 || i >= s.pos.length / 3) bad++;
       }
       r.eq(`${kind} (detail ${detail}): positions, normals, indices valid`, bad, 0);
-      r.ok(`${kind} (detail ${detail}): ${tier} draw calls`, mats >= 1 && mats <= budget.draws, `${mats}`, `<= ${budget.draws}`);
+      r.ok(
+        `${kind} (detail ${detail}): ${tier} draw calls`,
+        mats >= 1 && mats <= budget.draws,
+        `${mats}`,
+        `<= ${budget.draws}`,
+      );
       r.ok(
         `${kind} (detail ${detail}): ${tier} triangles`,
         tris >= 40 && tris <= budget.triangles,
@@ -148,7 +157,8 @@ function models(r: UnitRecorder): void {
       if (detail) {
         hiTris = tris;
         const want = REAL_HEIGHT[kind];
-        if (want) r.ok(`${kind}: real height`, Math.abs(b.maxY - want) / want <= 0.03, b.maxY.toFixed(1), `${want} +-3%`);
+        if (want)
+          r.ok(`${kind}: real height`, Math.abs(b.maxY - want) / want <= 0.03, b.maxY.toFixed(1), `${want} +-3%`);
         r.ok(`${kind}: starts at the ground`, b.minY >= -0.01, b.minY.toFixed(2));
       } else r.ok(`${kind}: the low model is lighter`, tris <= hiTris, `${tris} <= ${hiTris}`);
       const placed = new Soup();

@@ -47,6 +47,13 @@ import {
   aviationMastTemplate,
   bollardTemplate,
   benchTemplate,
+  carriageTemplate,
+  hotdogCartTemplate,
+  hydrantTemplate,
+  steamStackTemplate,
+  streetSignTemplate,
+  subwayGlobeTemplate,
+  taxiTemplate,
   buildBuilding,
   buildingIdRaster,
   facadeOf,
@@ -721,6 +728,13 @@ export async function buildCity(
     bollard: { soup: bollardTemplate, visible: VISIBLE.small },
     bench: { soup: benchTemplate, visible: VISIBLE.small },
     treePit: { soup: treeGrateTemplate, visible: VISIBLE.small },
+    taxi: { soup: taxiTemplate, visible: VISIBLE.small },
+    steamStack: { soup: steamStackTemplate, visible: VISIBLE.small },
+    subwayGlobe: { soup: subwayGlobeTemplate, visible: VISIBLE.small },
+    streetSign: { soup: streetSignTemplate, visible: VISIBLE.small },
+    hydrant: { soup: hydrantTemplate, visible: VISIBLE.small },
+    hotdogCart: { soup: hotdogCartTemplate, visible: VISIBLE.small },
+    carriage: { soup: carriageTemplate, visible: VISIBLE.small },
   };
   progress(0.7);
   for (const [kind, per] of propBuckets) {

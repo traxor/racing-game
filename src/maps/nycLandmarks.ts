@@ -117,6 +117,11 @@ export const NYC_LANDMARKS: MapDefinition = {
   boostPads: [at(700), at(1900)],
   repairKits: [{ distance: lap(1250), lateral: 2 }],
   barriers: false,
+  // the south leg is cobbles with an embedded freight rail (DUMBO / Red Hook look); the first half of the west leg plain cobbles
+  roadLooks: [
+    { from: lap(2150), to: lap(2600), look: "cobbleRail" },
+    { from: lap(330), to: lap(520), look: "cobble" },
+  ],
   boundary: { distance: 5 },
   city: {
     grid: { originX: 0, originZ: 0, angle: 0, cell: 80 },
@@ -126,6 +131,7 @@ export const NYC_LANDMARKS: MapDefinition = {
       { rect: [-150, -1000, 150, 1000], style: "midrise", heightRange: [24, 60] },
       { rect: [150, -1000, 1000, 1000], style: "towers", heightRange: [50, 130] },
     ],
+    open: [{ rect: [-150, -280, 150, -170], kind: "park" }],
     palette: "newyork",
     landmarks: LANDMARKS,
   },

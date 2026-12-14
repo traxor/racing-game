@@ -69,7 +69,20 @@ export interface CityStreetStub {
   halfLength: number;
 }
 
-export type CityPropKind = "lamp" | "trafficLight" | "bollard" | "bench" | "treePit" | "parkTree";
+export type CityPropKind =
+  | "lamp"
+  | "trafficLight"
+  | "bollard"
+  | "bench"
+  | "treePit"
+  | "parkTree"
+  | "taxi"
+  | "steamStack"
+  | "subwayGlobe"
+  | "streetSign"
+  | "hydrant"
+  | "hotdogCart"
+  | "carriage";
 
 /** Decorative street furniture (no collider). */
 export interface CityProp {
@@ -1289,6 +1302,50 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
         if (q.distanceToRoad(jx, jz) > q.boundaryDistance + 2 && !wet(jx, jz))
           pushProp("parkTree", jx, jz, rngP() * Math.PI * 2, rngP);
       }
+  }
+  // New York palette: cabs, steam stacks, subway entrances, street signs, hydrants, hot-dog carts and park-edge carriages
+  // (their own stage, so other palettes' props are untouched)
+  if (city.palette === "newyork") {
+    const rngN = stage(11);
+    yield 0.96;
+    const kinds: (CityPropKind | null)[] = [
+      "taxi",
+      "taxi",
+      "steamStack",
+      "subwayGlobe",
+      "streetSign",
+      "streetSign",
+      "hydrant",
+      "hydrant",
+      "hotdogCart",
+      null,
+    ];
+    for (let s = 30; s < q.length; s += 22) {
+      if (s % 256 < 22) yield undefined;
+      const side = rngN() < 0.5 ? 1 : -1;
+      const kind = kinds[Math.floor(rngN() * kinds.length)]!;
+      const jitter = rngN() * 8;
+      if (!kind) continue;
+      const f = q.frameAt(s + jitter);
+      const off = kind === "taxi" ? 1.3 : kind === "steamStack" ? 0.4 : Math.max(1.4, sidewalk * 0.5);
+      const spot = roadSpot(s + jitter, side * (f.halfWidth + off), 1.5);
+      if (!spot) continue;
+      // a taxi parks along the kerb: its length runs along the road
+      pushProp(kind, spot.x, spot.z, kind === "taxi" ? spot.heading + Math.PI / 2 : spot.heading, rngN);
+    }
+    for (const p of layout.parks) {
+      for (const [x0, z0, x1, z1] of [
+        [p[0], p[1] - 4, p[2], p[1] - 4],
+        [p[0], p[3] + 4, p[2], p[3] + 4],
+      ] as const) {
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        for (let d = 14; d < len - 8; d += 38 + rngN() * 20) {
+          const x = x0 + ((x1 - x0) * d) / len;
+          const z = z0 + ((z1 - z0) * d) / len;
+          if (q.distanceToRoad(x, z) > 7 && !wet(x, z) && clear(x, z, 1)) pushProp("carriage", x, z, Math.PI / 2, rngN);
+        }
+      }
+    }
   }
   // no street furniture inside or right at a fountain's basin
   if (layout.fountains.length > 0)

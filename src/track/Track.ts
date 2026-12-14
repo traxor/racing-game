@@ -344,6 +344,7 @@ export class Track implements TrackLayout {
       kerbStyle: map.city ? "curb" : "rumble",
       deferWalls: deferColliders,
       surfaces: this.surfaces,
+      roadLooks: map.roadLooks,
     });
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);
