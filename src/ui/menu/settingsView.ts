@@ -10,7 +10,7 @@ import { setNametags } from "../hud/nametagMode";
 import { CONTROLS, MENU_CONTROLS } from "./controlsData";
 import { h } from "./dom";
 import { gpuQuirks } from "../../app/Settings";
-import { effectiveGraphics, isCustom, percent, withOverride } from "./menuLogic";
+import { effectiveGraphics, isCustom, newItemsSince, percent, withOverride } from "./menuLogic";
 import { segmented, slider, toggle } from "./widgets";
 
 export type SettingsTab = "graphics" | "audio" | "controls";
@@ -466,12 +466,15 @@ function tutorialRow(ctx: SettingsCtx): HTMLElement {
   const n = h("button", { class: "btn", type: "button", "data-fid": "tutorial-new-items" }, "New items");
   n.addEventListener(
     "click",
-    () => void ctx.app.startTutorial("newItems").catch((e) => console.error("[settings] tutorial failed to start", e)),
+    () =>
+      void ctx.app
+        .startTutorial("newItems", newItemsSince(ctx.app.settings.tutorialSeenVersion))
+        .catch((e) => console.error("[settings] tutorial failed to start", e)),
   );
   return row(
     "Tutorial",
     h("div", { class: "row-actions" }, b, n),
-    "Learn to drive and fight on the Training Grounds; New items: only Grapple, Chain shot and Smoke",
+    "Learn to drive and fight on the Training Grounds; New items: only what was added since you last played it",
   );
 }
 

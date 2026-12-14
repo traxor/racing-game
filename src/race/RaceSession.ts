@@ -311,6 +311,8 @@ export interface RaceSessionOptions {
   /** Tutorial race: begin at the first step of this chapter (the "New items" entry point): the player is put on the road
    *  just before that step's zone, the earlier chapters are not played. Default 1 (the whole tutorial). */
   tutorialRun?: TutorialRun;
+  /** "newItems" run: the tutorial version the player has seen (script.ts `newItemSteps`). */
+  tutorialSince?: number;
   /** Online server only (ServerRace passes TUNING.race.idle; src/race/activity.ts): a human racer who has not finished
    *  is retired (DNF, as a leaver) once idle (no fresh non-neutral input for `idleS`) or stalled (no new gate for
    *  `noProgressS`), never before `graceAfterGoS`. Bots are never retired. Sim time only (deterministic). Absent
@@ -567,6 +569,7 @@ export class RaceSession implements GameContext {
   private readonly strayDummyS: number[] = [];
   private readonly tutorialOpt: boolean;
   private readonly tutorialRun: TutorialRun | undefined;
+  private readonly tutorialSince: number;
   private frozen = false;
   /** Buttons of the gate press that ended the last freeze, ORed into the local racer's next tick once. */
   private gateLatch: { useItem: boolean; useSecondary: boolean; useFront: boolean; reset: boolean } | null = null;
@@ -801,6 +804,7 @@ export class RaceSession implements GameContext {
     this.spectateMode = opts.replica ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
     this.tutorialRun = opts.tutorialRun;
+    this.tutorialSince = opts.tutorialSince ?? 0;
     if (this.tutorialOpt && !opts.map.tutorialZones)
       throw new Error(`tutorial race on map "${opts.map.id}" without tutorialZones`);
     this.iceHoles = opts.map.terrain.frozen ? new IceHoles(() => this.rngFn()) : null;
@@ -5782,7 +5786,7 @@ export class RaceSession implements GameContext {
     rookie.noPickups = true;
     const host = this.makeTutorialHost();
     const zones = zoneTable(this.map.tutorialZones);
-    const steps = tutorialStepsFor(this.tutorialRun);
+    const steps = tutorialStepsFor(this.tutorialRun, this.tutorialSince);
     this.tut = new TutorialDirector(host, zones, steps);
     if (this.tutorialRun) {
       // the short "New items" run: on the road a little before the first step's zone, at a walking pace for a card
