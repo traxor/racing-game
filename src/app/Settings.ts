@@ -139,6 +139,7 @@ export function parseSettings(raw: string | null): UserSettings {
     minimap: sanitizeMinimap(data.minimap),
     showFps: data.showFps === true,
     nametags: data.nametags !== false,
+    resetConfirm: data.resetConfirm !== false,
     damageNumbers: sanitizeDamageNumbers(data.damageNumbers),
     tutorialDone: data.tutorialDone === true,
     tutorialSeenVersion:

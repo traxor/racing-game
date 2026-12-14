@@ -33,6 +33,8 @@ export class TrafficFrame {
   readonly extA: Float64Array;
   readonly extL: Float64Array;
   readonly wrecked: Uint8Array;
+  /** 1 = spawn-protected (v28): bots do not ram a protected car. */
+  readonly protect: Uint8Array;
   /** 1 = leader. Racers only (dummies 0). */
   readonly racePos: Int32Array;
   /** Track waypoint index (hint for the next `nearest`). */
@@ -55,6 +57,7 @@ export class TrafficFrame {
     this.extA = f();
     this.extL = f();
     this.wrecked = new Uint8Array(capacity);
+    this.protect = new Uint8Array(capacity);
     this.racePos = new Int32Array(capacity);
     this.index = new Int32Array(capacity);
   }
@@ -304,6 +307,7 @@ export class Traffic {
       f.halfL[i] = c.spec.length / 2;
       f.halfW[i] = c.spec.width / 2;
       f.wrecked[i] = c.wrecked ? 1 : 0;
+      f.protect[i] = c.isProtected ? 1 : 0;
       const hint = this.hints[i]!;
       let near = track.nearest(p, hint < 0 ? undefined : hint);
       if (hint >= 0 && near.distance > 25) near = track.nearest(p);

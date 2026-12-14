@@ -58,6 +58,7 @@ import { dynResSuites } from "./unitChecksDynRes";
 import { gpuSuites } from "./unitChecksGpu";
 import { iceSuites } from "./unitChecksIce";
 import { iceHoleSuites } from "./unitChecksIceHoles";
+import { respawnSuites } from "./unitChecksRespawn";
 import { tetherSuites } from "./unitChecksTether";
 import { skyhammerSuites } from "./unitChecksSkyhammer";
 import { aiSkySuites } from "./unitChecksAiSky";
@@ -98,6 +99,7 @@ import { tutorialMapSuites } from "./unitChecksTutorialMap";
 import { tutorialV23Suites } from "./unitChecksTutorialV23";
 import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
+import { resetConfirmSuites } from "./unitChecksResetConfirm";
 import { hostLoadSuites } from "./unitChecksHostLoad";
 import { idleWarningSuites } from "./unitChecksIdleWarning";
 import { predictSuites } from "./unitChecksPredict";
@@ -1009,6 +1011,7 @@ export function unitSuites(): UnitSuite[] {
     ...serverSuites(),
     ...lobbySuites(),
     ...activitySuites(),
+    ...resetConfirmSuites(),
     ...idleWarningSuites(),
     ...hostLoadSuites(),
     ...scoreboardSuites(),
@@ -1063,6 +1066,7 @@ export function unitSuites(): UnitSuite[] {
     ...gpuSuites(),
     ...iceSuites(),
     ...iceHoleSuites(),
+    ...respawnSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),
     ...aiSkySuites(),

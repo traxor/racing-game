@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "wreck-respawn",
-  "description": "Health 0: wrecked for wreckSeconds (2.0 s), then back at the last passed checkpoint with full health (port of the TS scenario wreckRespawn; the autopilot passes checkpoint 1 at about 10.5 s on the test oval).",
+  "description": "Health 0: wrecked for wreckSeconds (2.0 s), then back on the road about 8 m behind the wreck point (v28 road anchor; between the last passed checkpoint and the wreck point) with full health (port of the TS scenario wreckRespawn; the autopilot passes checkpoint 1 at about 10.5 s on the test oval).",
   "mode": "offline",
   "map": "test-oval",
   "laps": 3,
@@ -15,7 +15,7 @@
     { "name": "respawned", "at": 14.3, "path": "player.wrecked", "op": "==", "value": false },
     { "name": "full health", "at": 14.3, "path": "player.health", "op": "==", "value": 100 },
     { "name": "at the last passed checkpoint: x (gate at 59.6)", "at": 14.3, "path": "player.pos.0", "op": "between", "value": [51.6, 67.6] },
-    { "name": "at the last passed checkpoint: z (gate at 156.6)", "at": 14.3, "path": "player.pos.2", "op": "between", "value": [148.6, 164.6] },
+    { "name": "behind the wreck point, past the last passed gate: z (gate at 156.6)", "at": 14.3, "path": "player.pos.2", "op": "between", "value": [156.6, 215] },
     { "name": "lap state kept: next checkpoint", "at": 14.3, "path": "nextCheckpoint", "op": "==", "value": 2 }
   ]
 }

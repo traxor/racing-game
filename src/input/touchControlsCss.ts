@@ -114,6 +114,10 @@ export const TOUCH_CONTROLS_CSS = `
 /* the small always-on RESET button, directly under PAUSE */
 .tc-resetBtn { --tc-size: var(--tc-s); right: auto; left: calc(var(--tc-gap) + var(--tc-safe-l)); bottom: auto; top: calc(var(--tc-gap) * 1.7 + var(--tc-safe-t) + var(--tc-s)); }
 .tc-resetBtn::before { content: "\\21BA"; font-size: calc(var(--tc-s) * 0.62); line-height: 1; font-weight: 700; margin-top: -4%; }
+/* armed (input/resetConfirm.ts): the small RESET reads CONFIRM and pulses while its ring drains */
+.tc-resetBtn.tc-armed::before { content: ""; }
+.tc-resetBtn.tc-armed::after { content: "CONFIRM"; position: absolute; font-size: calc(var(--tc-s) * 0.19); font-weight: 800; letter-spacing: 0.02em; color: #ffb224; }
+.tc-resetBtn.tc-armed { animation: tc-spot-pulse 700ms ease-in-out infinite; border-color: #ffb224 !important; }
 .tc-pause::before { content: ""; width: 34%; height: 40%; background: linear-gradient(90deg, #eef3fb 0 34%, transparent 34% 66%, #eef3fb 66%); border-radius: 1px; }
 /* tutorial spotlight (TouchControls.spotlightAll): a pulse ring on the spotlit controls; the stick shows the coach's thumb */
 .tc-spot { z-index: 2; border-color: #fff !important; animation: tc-spot-pulse 1000ms ease-in-out infinite; }

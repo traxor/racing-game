@@ -34,6 +34,25 @@ fn cpHash(p0: vec3f) -> vec3f { var p = fract(p0*vec3f(0.1031,0.1030,0.0973)); p
 #endif
 `;
 
+// Spawn-protection shimmer (v28): a cool blue-white fresnel emissive added to the emissive term (before the final composition). One uniform (carShield.x
+// = strength 0..1, 0 = off), no varyings, always compiled (CAR_SHIELD) so a value change never recompiles.
+const GLSL_SHIELD = `
+#ifdef CAR_SHIELD
+if (carShield.x > 0.001) {
+  float csF = pow(1.0 - clamp(abs(dot(normalize(vEyePosition.xyz - vPositionW), normalW)), 0.0, 1.0), 2.0);
+  finalEmissive += vec3(0.35, 0.65, 1.0) * carShield.x * (0.25 + 0.75 * csF) * 0.7;
+}
+#endif
+`;
+const WGSL_SHIELD = `
+#ifdef CAR_SHIELD
+if (uniforms.carShield.x > 0.001) {
+  let csF = pow(1.0 - clamp(abs(dot(normalize(scene.vEyePosition.xyz - fragmentInputs.vPositionW), normalW)), 0.0, 1.0), 2.0);
+  finalEmissive = finalEmissive + vec3f(0.35, 0.65, 1.0) * uniforms.carShield.x * (0.25 + 0.75 * csF) * 0.7;
+}
+#endif
+`;
+
 const GLSL_BODY = `
 #ifdef CAR_FLAKE
 {
@@ -68,12 +87,14 @@ const WGSL_BODY = `
 
 export class CarPaintPlugin extends MaterialPluginBase {
   private readonly inv = new Matrix();
+  /** Spawn-protection shimmer strength 0..1 (uniform only: changing it never recompiles). */
+  shield = 0;
 
   constructor(
     material: Material,
     private readonly params: FlakeParams,
   ) {
-    super(material, "CarPaint", 220, { CAR_FLAKE: false });
+    super(material, "CarPaint", 220, { CAR_FLAKE: false, CAR_SHIELD: true });
     this.registerForExtraEvents = true; // hardBindForSubMesh
     this._enable(true);
   }
@@ -87,7 +108,9 @@ export class CarPaintPlugin extends MaterialPluginBase {
   }
 
   override prepareDefines(defines: MaterialDefines): void {
-    (defines as unknown as Record<string, unknown>).CAR_FLAKE = this.params.normal > 0 || this.params.sparkle > 0;
+    const d = defines as unknown as Record<string, unknown>;
+    d.CAR_FLAKE = this.params.normal > 0 || this.params.sparkle > 0;
+    d.CAR_SHIELD = true;
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
@@ -96,8 +119,10 @@ export class CarPaintPlugin extends MaterialPluginBase {
         { name: "carFlakeInv", size: 16, type: "mat4" },
         { name: "carFlake", size: 4, type: "vec4" },
         { name: "carFlake2", size: 4, type: "vec4" },
+        { name: "carShield", size: 4, type: "vec4" },
       ],
-      fragment: "#ifdef CAR_FLAKE\nuniform mat4 carFlakeInv;\nuniform vec4 carFlake;\nuniform vec4 carFlake2;\n#endif",
+      fragment:
+        "#ifdef CAR_FLAKE\nuniform mat4 carFlakeInv;\nuniform vec4 carFlake;\nuniform vec4 carFlake2;\n#endif\nuniform vec4 carShield;",
     };
   }
 
@@ -113,6 +138,7 @@ export class CarPaintPlugin extends MaterialPluginBase {
     uniformBuffer.updateMatrix("carFlakeInv", this.inv);
     uniformBuffer.updateFloat4("carFlake", p.size, p.normal, p.sparkle, 0);
     uniformBuffer.updateFloat4("carFlake2", p.fadeStart, p.fadeEnd, 0, 0);
+    uniformBuffer.updateFloat4("carShield", this.shield, 0, 0, 0);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [pointName: string]: string } | null {
@@ -121,6 +147,7 @@ export class CarPaintPlugin extends MaterialPluginBase {
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFS : GLSL_DEFS,
       CUSTOM_FRAGMENT_UPDATE_ALPHA: wgsl ? WGSL_BODY : GLSL_BODY,
+      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: wgsl ? WGSL_SHIELD : GLSL_SHIELD,
     };
   }
 }

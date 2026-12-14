@@ -509,6 +509,22 @@ export function respawn(seed: number): Float32Array {
   return finish(reverb(pad, 0.25, 0.8, 6000), 0.85);
 }
 
+/** Spawn protection starts (v28): a soft rising airy hum with a faint high shimmer, quieter than the respawn bell. */
+export function respawnShield(seed: number): Float32Array {
+  const n = seconds(0.9);
+  const hum = osc(n, (t) => 300 + 260 * Math.min(1, t / 0.5));
+  env(hum, (t) => (t < 0.35 ? t / 0.35 : Math.exp(-(t - 0.35) * 9)));
+  const air = env(
+    filt(whiteNoise(n, seed), "bandpass", (t) => 1200 + 2600 * Math.min(1, t / 0.6), 1.4, 0, 24),
+    (t) => (t < 0.3 ? t / 0.3 : Math.exp(-(t - 0.3) * 5)),
+  );
+  const hi = env(
+    osc(n, () => 1760),
+    attDecay(0.02, 0.5),
+  );
+  return finish(sum(n, [hum, 0.5], [air, 0.4], [hi, 0.12, 0.15]), 0.6);
+}
+
 /** Repair kit: a quick ratchet of wrench clicks climbing in pitch, then a bright two-note chime (a fifth apart). */
 export function repairKit(seed: number): Float32Array {
   const n = seconds(1.2);

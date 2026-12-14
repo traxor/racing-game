@@ -5,7 +5,7 @@ import { TUNING } from "../../config/tuning";
 
 export type DamageSide = "dealt" | "taken";
 export type DamageKind = "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water";
-export type DamageTier = "small" | "normal" | "big" | "wreck" | "blocked";
+export type DamageTier = "small" | "normal" | "big" | "wreck" | "blocked" | "immune";
 
 /** One damage event as the pool takes it: `target` identifies the car (the HUD uses its index in the race's car list). */
 export interface DamageSpawn {
@@ -15,6 +15,8 @@ export interface DamageSpawn {
   absorbed: number;
   kind: DamageKind;
   wrecked: boolean;
+  /** A hit a spawn-protected car ignored (v28): shows IMMUNE, no HP figures. */
+  immune?: boolean;
 }
 
 /** Glyph in front of the shield's share (U+26E8 BLACK CROSS ON SHIELD). */
@@ -93,13 +95,14 @@ export function tierOf(
 /** Main label of an entry: `-42`, `-42  WRECKED` or `BLOCKED`. */
 export function numberText(e: Pick<DamageEntry, "tier" | "lost">): string {
   if (e.tier === "blocked") return "BLOCKED";
+  if (e.tier === "immune") return "IMMUNE";
   const n = `-${Math.max(1, Math.round(e.lost))}`;
   return e.tier === "wreck" ? `${n}  WRECKED` : n;
 }
 
 /** The shield's share beside the number (`⛨25`), "" when a shield took none or took everything (BLOCKED says so). */
 export function shieldText(e: Pick<DamageEntry, "tier" | "absorbed">): string {
-  if (e.tier === "blocked" || Math.round(e.absorbed) <= 0) return "";
+  if (e.tier === "blocked" || e.tier === "immune" || Math.round(e.absorbed) <= 0) return "";
   return `${SHIELD_GLYPH}${Math.round(e.absorbed)}`;
 }
 
@@ -135,6 +138,8 @@ interface Pending {
 }
 
 const PENDING_SLOTS = 8;
+/** Seconds between hits that still count as one IMMUNE number. */
+export const IMMUNE_MERGE_S = 0.5;
 
 /** Fixed-capacity pool of floating numbers; a full pool recycles the oldest. */
 export class DamageNumberPool {
@@ -200,6 +205,7 @@ export class DamageNumberPool {
     const t = this.t;
     // the hit that wrecks you shows no number: the wreck screen says it
     if (ev.side === "taken" && ev.wrecked) return null;
+    if (ev.immune) return this.spawnImmune(ev);
     const win = mergeWindow(ev.kind, t, this.crashWindowS);
     let into: DamageEntry | null = null;
     if (win > 0) {
@@ -249,6 +255,41 @@ export class DamageNumberPool {
     into.rev++;
     this.animate(into);
     return into;
+  }
+
+  /**
+   * An IMMUNE number: one per target and side while hits keep coming within `IMMUNE_MERGE_S` (a gatling stream or a
+   * missile salvo does not spam; a merge only keeps the number alive, it does not pop again).
+   */
+  private spawnImmune(ev: DamageSpawn): DamageEntry {
+    for (const e of this.entries) {
+      if (
+        e.active &&
+        e.tier === "immune" &&
+        e.target === ev.target &&
+        e.side === ev.side &&
+        e.sinceHitS <= IMMUNE_MERGE_S
+      ) {
+        e.sinceHitS = 0;
+        return e;
+      }
+    }
+    const e = this.freeSlot();
+    e.active = true;
+    e.side = ev.side;
+    e.target = ev.target;
+    e.kind = ev.kind;
+    e.lost = 0;
+    e.absorbed = 0;
+    e.wrecked = false;
+    e.ageS = 0;
+    e.sinceHitS = 0;
+    e.popAgeS = 0;
+    e.jitter = jitterOf(this.counter++);
+    e.rev++;
+    e.tier = "immune";
+    this.animate(e);
+    return e;
   }
 
   /** Advances every live number by `dt` seconds; returns the live ones (a reused list, valid until the next call). */

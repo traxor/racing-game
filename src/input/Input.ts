@@ -4,6 +4,7 @@ import type { InputState } from "../types";
 import { KEY_BINDINGS, PAD_BINDINGS } from "./bindings";
 import type { Action, PadInput } from "./bindings";
 import { sharedInputDevice } from "./InputDevice";
+import { sharedResetConfirm } from "./resetConfirm";
 import { sharedTouchControls } from "./TouchControls";
 
 // Bindings live in ./bindings.ts (standard gamepad mapping). The steering stick is axis 0 with the deadzone below.
@@ -91,6 +92,8 @@ export class Input {
       lookBack = lookBack || !!touch.lookBack;
       reset = reset || !!touch.reset;
     }
+    // reset needs a confirming second press (local player's path only; real time)
+    reset = sharedResetConfirm().filter(reset, performance.now() / 1000);
     return {
       throttle,
       brake,

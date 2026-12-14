@@ -35,7 +35,16 @@ export class Tactics {
   /** Current tactic for the debug view: line, follow, overtake L/R, defend, avoid. */
   name = "line";
   /** Decisions made, overtakes started, defences made (tests and tuning read them). */
-  readonly counts = { decisions: 0, overtakes: 0, defends: 0, avoids: 0, hazardDecisions: 0, lateBrakes: 0, rams: 0, patientPasses: 0 };
+  readonly counts = {
+    decisions: 0,
+    overtakes: 0,
+    defends: 0,
+    avoids: 0,
+    hazardDecisions: 0,
+    lateBrakes: 0,
+    rams: 0,
+    patientPasses: 0,
+  };
 
   private mode: Mode = "line";
   private tick = 0;
@@ -83,6 +92,7 @@ export class Tactics {
   private rEA = new Float64Array(0);
   private rEL = new Float64Array(0);
   private rW = new Uint8Array(0);
+  private rP = new Uint8Array(0); // 1 = spawn-protected (v28)
   private rBehind = new Uint8Array(0);
   /** 1 = a hazard the bot steers round but never brakes for (oil, spikes, mine): no follow cap, no emergency, not a stopped car. */
   private rSoft = new Uint8Array(0);
@@ -466,6 +476,7 @@ export class Tactics {
       this.rEA[m] = fj.extA[j]!;
       this.rEL[m] = fj.extL[j]!;
       this.rW[m] = fj.wrecked[j]!;
+      this.rP[m] = fj.protect[j]!;
       this.rBehind[m] = rel < -(fj.extA[j]! + this.halfA) ? 1 : 0;
       this.rSoft[m] = 0;
       m++;
@@ -734,13 +745,22 @@ export class Tactics {
    * lift for it (the follow limit and the emergency brake are off): it passes round it if the path check finds room, else
    * the plate does its work. Never at a parked or crawling car, a hazard or a wreck, and only with the health to take it.
    */
-  private ramPush(car: Car, track: TrackLayout, idx: number, lead: number, gap: number, vMe: number, lane: number): boolean {
+  private ramPush(
+    car: Car,
+    track: TrackLayout,
+    idx: number,
+    lead: number,
+    gap: number,
+    vMe: number,
+    lane: number,
+  ): boolean {
     const R = TUNING.ai.tactics.ram;
     if (this.skill.push < R.minPush) return false;
     const plate = car.loadout.front;
     if (plate === null || plate.id !== "ramplate" || plate.hp <= 0) return false;
     if (car.health < R.minHpFrac * car.spec.damage.maxHealth) return false;
-    if (this.rId[lead]! >= this.hazBase || this.rW[lead] === 1 || this.rSoft[lead] === 1) return false;
+    if (this.rId[lead]! >= this.hazBase || this.rW[lead] === 1 || this.rP[lead] === 1 || this.rSoft[lead] === 1)
+      return false; // never at a protected car (v28)
     const vj = this.rvA[lead]!;
     if (vj < R.minLeadMs || vMe - vj < R.closeMs || gap > R.gapM || gap < 0) return false;
     const mine = this.lineOffAt(this.sMe + this.rs[lead]!) + lane;
@@ -892,6 +912,7 @@ export class Tactics {
     this.rEA = new Float64Array(n);
     this.rEL = new Float64Array(n);
     this.rW = new Uint8Array(n);
+    this.rP = new Uint8Array(n);
     this.rBehind = new Uint8Array(n);
     this.rSoft = new Uint8Array(n);
   }
@@ -1066,6 +1087,8 @@ export class Tactics {
     for (let i = 0; i < this.rm; i++) {
       let sepC = Infinity;
       let sepH = Infinity;
+      let sepLast = Infinity;
+      let sep1 = Infinity;
       const behind = this.rBehind[i] === 1;
       for (let k = 1; k <= steps; k++) {
         const t = k * dtS;
@@ -1077,6 +1100,8 @@ export class Tactics {
         const gapL = Math.abs(dj - dT) - (this.rEL[i]! + this.halfL);
         const sep = gapA > gapL ? gapA : gapL;
         if (sep < sepC) sepC = sep;
+        if (k === 1) sep1 = sep;
+        sepLast = sep;
         if (k === 1 && sep < first && (!behind || sep < this.keepSepM) && this.rSoft[i] !== 1) first = sep;
         if (behind) {
           const dH = this.lineOffAt(this.sMe + sT) + dev0;
@@ -1085,6 +1110,9 @@ export class Tactics {
           if (sh < sepH) sepH = sh;
         }
       }
+      // already overlapping a still hazard at the start (a car parked in a slick, nose to a barrier): the overlap is the same for
+      // every candidate, so judge the path by where it ends: a candidate that gets out must beat one that stays
+      if (this.rId[i]! >= this.hazBase && sep1 < 0 && Math.abs(this.rvA[i]!) < C.pullOutStoppedMs && Math.abs(this.rvL[i]!) < C.pullOutStoppedMs) sepC = sepLast;
       if (behind && sepH < this.keepSepM && sepC >= sepH - 0.05) continue; // no worse than holding the lane
       if (sepC < minSep) minSep = sepC;
       if (this.rSoft[i] !== 1 && sepC < minHard) minHard = sepC;

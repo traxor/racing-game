@@ -462,7 +462,7 @@ bullet / crash / water events are summed per snapshot (`server/dmgEvents.ts`).
 - **Wreck blast:** a wrecking car explodes (`damage.wreckBlast`: 7000 N*s, 7 m, 12 HP splash), credited to the KO; chain wrecks
   explode on the next tick. `damage.wreckSeconds` 2.0 (was 2.5). Full camera shake on a direct hit / own wreck.
 - **Measured:** 8-bot pack races, 3.6 -> 7.3 wrecks per race and 0.2 -> 2.6 flips per race (table in the plan). Class pools:
-  Bulwark 110 HP, Lance 104 HP (balance: under fire).
+  Bulwark 110 HP (118 since v28: a respawn in place makes a wreck cheaper), Lance 104 HP (balance: under fire).
 
 ## v23: Tether & Shadow (`docs/PLAN-v23-tether-shadow.md`)
 
@@ -619,3 +619,11 @@ leader. Roof mount, **Primary fire**, 1 charge (`TUNING.weapons.items.skyhammer`
   additive `i` (index in `ITEM_IDS`), for every weapon.
 - **Checks:** `npm run sim` `unit:` skyhammer suites (flight, cover, roll, presentation, wire, AI cover map), `skyhammer:` scenarios,
   `ai:` sky scenarios, `tutorial:`; `npm run netsim` `skyhammerNet`, `skyhammerBots`.
+
+## v28: spawn protection (`docs/PLAN-v28-respawn.md`)
+
+For `TUNING.respawn.protectS` (2 s) after a **wreck** respawn (not after a Reset) a car is protected: every hit entry point
+(`CarHealth.applyHit`, `puncture`, `impact`) removes nothing and records an `immune` damage event (no credit, no KO, shown as a grey
+IMMUNE number; online `dmg.im`). No knock, blast shove, spin or tumble, no chain wrap, no tether attach, no oil residual or spike
+puncture, no ice fall-through. Homing locks, the Skyhammer pick and the gatling auto-aim do not pick a protected car as a new target
+(a missile already locked keeps flying and bursts harmlessly). Car-to-car and car-to-world contacts still push.

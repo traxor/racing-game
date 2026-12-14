@@ -51,6 +51,8 @@ export interface HazardCar {
   index: number;
   /** A wrecked car triggers nothing. */
   wrecked: boolean;
+  /** Spawn-protected (v28): oil does not grip it, spikes do not puncture it, mines do not trigger on it (absent = false). */
+  protected?: boolean;
   x: number;
   y: number;
   z: number;
@@ -369,7 +371,7 @@ export class GroundHazards {
       slick[0] = slick[1] = slick[2] = slick[3] = false;
       for (const h of this.list) {
         if (h.kind === "mine") continue;
-        if (!hazardAffects(h, c.index)) continue;
+        if (!hazardAffects(h, c.index) || c.protected) continue;
         if (h.kind === "oil") {
           const r = oilRadiusAt(h);
           if (r <= 0) continue;
@@ -421,7 +423,7 @@ export class GroundHazards {
       const h = this.list[i]!;
       if (h.kind !== "mine" || h.age < W.mine.armS) continue;
       for (const c of cars) {
-        if (c.wrecked || !hazardAffects(h, c.index)) continue;
+        if (c.wrecked || c.protected || !hazardAffects(h, c.index)) continue;
         if (Math.abs(c.y - h.y) > W.mine.heightM) continue;
         if (!pointInDisc(c.x, c.z, h.x, h.z, h.radius)) continue;
         out.push({ type: "mine", car: c.index, hazard: h.id, x: h.x, y: h.y, z: h.z, owner: h.owner });

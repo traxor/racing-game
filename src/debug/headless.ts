@@ -18,6 +18,7 @@ import { runTunnelScenarios } from "./tunnelScenarios";
 import { runGearboxScenarios } from "./gearboxScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
+import { runRespawnScenarios } from "./respawnScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
@@ -120,6 +121,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["tether", runTetherScenarios],
     // Repair kits: a damaged car drives through the oval's kit ("repair:").
     ["repair", runRepairScenarios],
+    // Wreck respawn on the road and spawn protection ("respawn:").
+    ["respawn", runRespawnScenarios],
     // Spectator mode: a finished player cycles the cars still racing ("spectate:").
     ["spectate", runSpectateScenarios],
   ];

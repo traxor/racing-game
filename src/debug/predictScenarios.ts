@@ -21,6 +21,9 @@ import type { CarState } from "../vehicle/CarState";
 import { stateDiff, stateDivergence } from "../vehicle/CarState";
 import type { InputState, ItemId, RacePhase, RacerSpec } from "../types";
 import { NEUTRAL_INPUT } from "../types";
+/** v28: the road anchor reads the gate window, which a predicted session only has as lagging replica state (the server's
+ *  anchor arrives in `me` and wins on every reconcile), so the exact comparison leaves it out. */
+const noAnchor = (st: CarState): CarState => ({ ...st, anchor: undefined });
 import type { Check, ScenarioResult } from "./scenarios";
 import { bestOfAsync, workMs } from "./hostLoad";
 import { timeBudget } from "./timeBudget";
@@ -320,7 +323,7 @@ function replayCase(predictor: RaceSession, tape: Tape, spec: CaseSpec): CaseRes
     res.solo.posMax = Math.max(res.solo.posMax, dv.pos);
     res.solo.velMax = Math.max(res.solo.velMax, dv.vel);
     if (res.solo.firstDiff === null) {
-      const diff = stateDiff(got, want, "state");
+      const diff = stateDiff(noAnchor(got), noAnchor(want), "state");
       if (diff) {
         res.solo.firstDiff = diff;
         res.solo.firstDiffTick = t;
@@ -348,7 +351,7 @@ function replayCase(predictor: RaceSession, tape: Tape, spec: CaseSpec): CaseRes
     bucket.velMax = Math.max(bucket.velMax, dv.vel);
     bucket.replays++;
     if (!hit) res.replay.pos.push(dv.pos);
-    const diff = hit ? null : stateDiff(got, want, "state");
+    const diff = hit ? null : stateDiff(noAnchor(got), noAnchor(want), "state");
     if (diff) {
       res.replay.bad++;
       if (res.replay.firstDiff === null) {

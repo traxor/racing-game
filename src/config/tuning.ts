@@ -303,7 +303,7 @@ export const TUNING = {
     //   missile knock-up (m)          1.59     1.03    2.48    1.89   (v22: 16500 N*s / 0.48 up, a rear hit; was 0.76 0.49 1.20 0.90)
     //   missile roll, side hit (deg)    90       92     180      97   (v22 `missile.roll`; 90 = on its side, 180 = on its roof)
     //   wall 80 km/h HP lost           40       58      59      71
-    //   effective HP (hp / armor)     100      122      95      99   (v22: bulwark 110, lance 104)
+    //   effective HP (hp / armor)     100      131      95      99   (v28: bulwark 118; v22: bulwark 110, lance 104)
     //   missiles to wreck                3        3       3       3   (v22: the Seeker is 45 HP; was 4 for the Bulwark)
     //   clean lap oval (s)           28.15    29.15   27.90   29.15
     //   clean lap pinewood (s)       70.65    73.20   71.95   71.15
@@ -386,7 +386,7 @@ export const TUNING = {
         minGearTime: 0.5,
         launchRpm: 3000,
       },
-      damage: { maxHealth: 110, armor: 0.9, partResist: 0.75 }, // v22: 110 (was 112) keeps the under-fire spread <= 6% with the harder throws (chip share must stay <= 0.8 x striker)
+      damage: { maxHealth: 118, armor: 0.9, partResist: 0.75 }, // v28: 118 (was 110: a wreck now costs ~4 s, armour is worth less); v22: 110 (was 112) keeps the under-fire spread <= 6% with the harder throws (chip share must stay <= 0.8 x striker)
     },
     // Wasp: light and agile. Best grip, steering, launch and off-road pace; low top speed and weak boost, soft on
     // crashes (small pool, parts break a bit easier).
@@ -1807,7 +1807,7 @@ export const TUNING = {
       fixedBottomPx: 230, // HUD px above the bottom edge: where taken numbers pin while the car is behind the camera (Look back)
       fixedRisePx: 50, // HUD px that spot's numbers rise
       touchScale: 0.85, // touch layout font scale
-      fontSize: { small: 24, normal: 32, big: 44, wreck: 38, blocked: 30, shield: 22 }, // HUD units (1080p)
+      fontSize: { small: 24, normal: 32, big: 44, wreck: 38, blocked: 30, immune: 28, shield: 22 }, // HUD units (1080p)
     },
     /** The Tab scoreboard (ui/hud/Scoreboard.ts, scoreboardModel.ts) and the server-measured latency column. */
     scoreboard: {
@@ -1905,6 +1905,20 @@ export const TUNING = {
       damageDepth: 0.6, // [spec] m: deeper than this the engine floods
       damagePerSecond: 80, // [spec] HP/s while deeper than damageDepth
     },
+  },
+
+  // Wreck respawn on the road and spawn protection (docs/PLAN-v28-respawn.md). Sim data: track/roadAnchor.ts.
+  respawn: {
+    edgeMarginM: 1.5, // m kept from the road edge: an anchor needs this much road beside it, a respawn is clamped inside it
+    backM: 8, // m a respawn is moved back along the road from the anchor (out of the blast / fire that wrecked it)
+    maxBackM: 60, // m the back-off may grow to while the spot is blocked
+    clearM: 4, // m a respawn keeps from another car (centre to centre)
+    hazardClearM: 3, // m a respawn keeps from a mine / spike strip / oil slick / barrier, and from an ice hole's rim
+    gateSlackM: 30, // m an anchor may lie beyond the next gate (a gate is passed a moment after the car crosses it)
+    startBackM: 60, // m before the start line the first gate interval begins (the grid is behind the line)
+    maxWaterM: 0.3, // m of water under the car above which it is not "on the road" (no anchor)
+    deckTolM: 2.5, // m the car may sit above / below the road surface of its waypoint and still count as on that deck
+    protectS: 2.0, // s of spawn protection after a wreck respawn
   },
 
   // Breakable ice on frozen lakes (docs/PLAN-v8-snow.md WP2b). Sim data: race/IceHoles.ts.
@@ -2075,6 +2089,7 @@ export const TUNING = {
 
   input: {
     gamepadDeadzone: 0.15, // left-stick X below this is ignored, the rest rescaled to 0..1
+    resetConfirmS: 3, // reset (R / pad Y / touch RESET) needs a second press within this many seconds (input/resetConfirm.ts)
     /** Touch controls (input/touchMath.ts, input/TouchControls.ts). Sizes are css px unless noted. */
     touch: {
       stickRadius: 70, // thumb travel for full deflection

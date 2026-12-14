@@ -7,6 +7,8 @@ import type { Veil } from "./concealment";
 export interface LockCar {
   readonly position: { readonly x: number; readonly y?: number; readonly z: number };
   readonly forward: { readonly x: number; readonly z: number };
+  /** Spawn-protected (v28): a protected car is never picked as a new lock / aim target. */
+  readonly isProtected?: boolean;
 }
 
 /** Smoke (weapons/concealment.ts): is `car` hidden from `owner`, so it cannot be locked? The same query bots and missiles use. */
@@ -45,7 +47,7 @@ export function lockTarget<C extends LockCar>(
   let best: C | null = null;
   let bestD = Infinity;
   for (const car of cars) {
-    if (car === owner) continue;
+    if (car === owner || car.isProtected) continue;
     const dx = car.position.x - owner.position.x;
     const dz = car.position.z - owner.position.z;
     const d = Math.hypot(dx, dz);
@@ -109,7 +111,7 @@ export function multiLock<C extends LockCar>(
   const fl = Math.hypot(fx, fz) || 1;
   const found: { car: C; d: number }[] = [];
   for (const car of cars) {
-    if (car === owner) continue;
+    if (car === owner || car.isProtected) continue;
     const dx = car.position.x - owner.position.x;
     const dz = car.position.z - owner.position.z;
     const d = Math.hypot(dx, dz);
@@ -178,7 +180,7 @@ export function gatlingTarget<C extends LockCar>(
     let bestI = -1;
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i]!;
-      if (car === owner || (skip && skip(car))) continue;
+      if (car === owner || car.isProtected || (skip && skip(car))) continue;
       const dx = car.position.x - owner.position.x;
       const dz = car.position.z - owner.position.z;
       const d = Math.hypot(dx, dz);

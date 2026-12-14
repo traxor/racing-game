@@ -72,6 +72,11 @@ export interface HudState {
   wreckRespawnIn: number;
   /** Undrivable and still for a while (flipped, wedged, wheels in the air): "press R to reset" hint. */
   stuckHint: boolean;
+  /** Seconds left of the reset confirmation window (first press made, v28); 0 / absent = not armed. */
+  resetArmLeft?: number;
+  /** Spawn protection of the view car (v28): seconds left (0 / absent = none) and its full length, for the shield + ring. */
+  protectLeft?: number;
+  protectTotal?: number;
   /** Look back is held (rear camera; roof weapons aim backward): lights the aim-back strip. */
   lookBack: boolean;
   /** Water depth at the car, metres: past TUNING.damage.water.damageDepth the engine floods ("WATER" warning). */
@@ -378,6 +383,10 @@ export class Hud {
   private readonly lastHas: boolean[] = [false, false, false];
   private readonly stuckParts: { pre: TextBlock; prompt: ButtonPrompt; post: TextBlock; box: Rectangle };
   private lastStuckKey = "";
+  private readonly armBox: Rectangle;
+  private readonly armFill: Rectangle;
+  private readonly armParts: { pre: TextBlock; prompt: ButtonPrompt; post: TextBlock; box: Rectangle };
+  private lastArmKey = "";
   /** Spectator mode (v19): the banner (title line, PREV / NEXT prompts, "N STILL RACING") and whether the item panel
    *  is hidden for it. */
   private readonly spec: {
@@ -443,6 +452,10 @@ export class Hud {
 
   // health / wreck / water
   private readonly healthFill: Rectangle;
+  /** Spawn-protection indicator above the HP bar: shield glyph, label and a draining bar (v28). */
+  private readonly shieldBox: Rectangle;
+  private readonly shieldFill: Rectangle;
+  private lastShieldPct = -1;
   private readonly healthText: TextBlock;
   private readonly hitFlash: Rectangle;
   private readonly damageDiagram: DamageDiagram;
@@ -630,6 +643,37 @@ export class Hud {
     this.healthText.top = "-14px";
     this.healthText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     adt.addControl(this.healthText);
+
+    // spawn protection (v28): a shield glyph + label above the HP bar's right end, with a draining bar under it
+    this.shieldBox = box(190, 40);
+    this.shieldBox.horizontalAlignment = R;
+    this.shieldBox.verticalAlignment = BOT;
+    this.shieldBox.left = "-44px";
+    this.shieldBox.top = "-40px";
+    this.shieldBox.isVisible = false;
+    adt.addControl(this.shieldBox);
+    this.shieldBox.addControl(
+      text("\u26E8 SHIELD", 24, {
+        h: R,
+        v: TOP,
+        color: "#8fd0ff",
+        italic: true,
+        width: "190px",
+        height: "28px",
+        weight: "800",
+      }),
+    );
+    const shieldTrack = box(190, 6, "rgba(255,255,255,0.18)");
+    shieldTrack.verticalAlignment = BOT;
+    shieldTrack.horizontalAlignment = R;
+    shieldTrack.cornerRadius = 3;
+    this.shieldBox.addControl(shieldTrack);
+    this.shieldFill = box(0, 6, "#8fd0ff");
+    this.shieldFill.width = "100%";
+    this.shieldFill.horizontalAlignment = R;
+    this.shieldFill.cornerRadius = 3;
+    shieldTrack.addControl(this.shieldFill);
+    this.poseCtl.shield = this.shieldBox;
 
     // per-part damage diagram: left of the speed readout, bottom aligned with the HP bar
     this.damageDiagram = new DamageDiagram();
@@ -1077,6 +1121,35 @@ export class Hud {
     this.stuckBox.addControl(stuckPost);
     this.stuckParts = { pre: stuckPre, prompt: stuckPrompt, post: stuckPost, box: this.stuckBox };
 
+    // reset confirmation (v28): "Press [glyph] again to reset" with a draining bar, centre-low, while the first press is armed
+    this.armBox = box(620, 84, PANEL_BG);
+    this.armBox.cornerRadius = 14;
+    this.armBox.horizontalAlignment = C;
+    this.armBox.verticalAlignment = BOT;
+    this.armBox.top = "-190px";
+    this.armBox.isVisible = false;
+    adt.addControl(this.armBox);
+    const armPre = text("Press", 40, { italic: true, weight: "800", width: "10px", height: "56px" });
+    const armPost = text("again to reset", 40, { italic: true, weight: "800", width: "10px", height: "56px" });
+    armPre.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    armPost.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    const armPrompt = new ButtonPrompt("armPrompt", 36);
+    armPrompt.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    armPrompt.top = "8px";
+    const armTrack = box(320, 12, "rgba(255,255,255,0.22)");
+    armTrack.top = "-8px";
+    armTrack.verticalAlignment = BOT;
+    armTrack.cornerRadius = 6;
+    this.armFill = box(320, 12, "#ffb224");
+    this.armFill.horizontalAlignment = L;
+    this.armFill.cornerRadius = 6;
+    armTrack.addControl(this.armFill);
+    this.armBox.addControl(armPre);
+    this.armBox.addControl(armPrompt);
+    this.armBox.addControl(armPost);
+    this.armBox.addControl(armTrack);
+    this.armParts = { pre: armPre, prompt: armPrompt, post: armPost, box: this.armBox };
+
     // idle warning (online, v19): "DRIVE OR YOU WILL BE RETIRED IN 7" on a dark plate (also readable on snow); placed by
     // setLayout, sized to the text by updateIdleWarning
     this.idleBox = box(IDLE_MAX_W, IDLE_H, PANEL_BG);
@@ -1299,8 +1372,13 @@ export class Hud {
     this.lastSpecTitle = "";
     this.lastSpecSub = "";
     this.lastSpecCtx = "";
-    if (touch) this.stuckBox.isVisible = false;
-    else this.lastStuckKey = "";
+    if (touch) {
+      this.stuckBox.isVisible = false;
+      this.armBox.isVisible = false;
+    } else {
+      this.lastStuckKey = "";
+      this.lastArmKey = "";
+    }
     this.idleBox.verticalAlignment = touch ? Control.VERTICAL_ALIGNMENT_TOP : Control.VERTICAL_ALIGNMENT_BOTTOM;
     this.idleBox.top = `${touch ? SPEC_TOP_TOUCH + this.safe.top : -IDLE_BOTTOM}px`;
     this.idleBox.height = `${touch ? IDLE_H_TOUCH : IDLE_H}px`;
@@ -1780,6 +1858,27 @@ export class Hud {
     post.left = `${x0 + w1 + gap + pw + gap}px`;
   }
 
+  /** "Press [glyph] again to reset": laid out like the stuck hint, re-laid only when the device changes. */
+  private layoutArm(s: HudState): void {
+    const key = `${s.inputDevice}|${s.padStyle}`;
+    if (key === this.lastArmKey) return;
+    this.lastArmKey = key;
+    const { pre, prompt, post, box } = this.armParts;
+    prompt.set(resetPrompt(s.inputDevice, s.padStyle), false);
+    const font = `italic 800 40px ${FONT}`;
+    const w1 = Math.ceil(measureText(pre.text, font)) + 4;
+    const w2 = Math.ceil(measureText(post.text, font)) + 4;
+    const gap = 14;
+    const pw = prompt.contentWidth;
+    const total = w1 + gap + pw + gap + w2;
+    const x0 = (parseInt(box.width as string, 10) - total) / 2;
+    pre.width = `${w1}px`;
+    pre.left = `${x0}px`;
+    prompt.left = `${x0 + w1 + gap}px`;
+    post.width = `${w2}px`;
+    post.left = `${x0 + w1 + gap + pw + gap}px`;
+  }
+
   private updateHealth(s: HudState): void {
     const now = performance.now();
     const frac = Math.min(Math.max(s.health / s.maxHealth, 0), 1);
@@ -1793,6 +1892,16 @@ export class Hud {
       this.lastHealthPct = pct;
       this.healthFill.width = `${pct}%`;
       this.healthFill.background = frac > 0.5 ? "#4ade80" : frac > 0.25 ? "#ffb02e" : "#ff4a3a";
+    }
+    const prot = s.wrecked ? 0 : (s.protectLeft ?? 0);
+    if (prot > 0 !== this.shieldBox.isVisible) this.shieldBox.isVisible = prot > 0;
+    if (prot > 0) {
+      const sp = Math.round(Math.min(1, prot / (s.protectTotal || 2)) * 100);
+      if (sp !== this.lastShieldPct) {
+        this.lastShieldPct = sp;
+        this.shieldFill.width = `${sp}%`;
+      }
+      this.shieldBox.alpha = prot < 0.5 ? 0.5 + 0.5 * Math.sin(now * 0.04) : 1;
     }
     const left = this.flashUntil - now;
     const flashing = left > 0;
@@ -1826,6 +1935,15 @@ export class Hud {
       (s.stuckHint || s.idleWarning?.reason === "stalled") && !s.wrecked && this.layoutMode === "desktop";
     if (stuckShown !== this.stuckBox.isVisible) this.stuckBox.isVisible = stuckShown;
     if (stuckShown) this.layoutStuck(s);
+
+    // reset confirmation window (desktop; on touch the RESET button itself reads CONFIRM)
+    const armLeft = s.resetArmLeft ?? 0;
+    const armShown = armLeft > 0 && !s.wrecked && !stuckShown && this.layoutMode === "desktop";
+    if (armShown !== this.armBox.isVisible) this.armBox.isVisible = armShown;
+    if (armShown) {
+      this.layoutArm(s);
+      this.armFill.width = `${Math.round(Math.min(1, armLeft / TUNING.input.resetConfirmS) * 320)}px`;
+    }
 
     // water warning
     const flooding = !s.wrecked && s.waterDepth > TUNING.damage.water.damageDepth;

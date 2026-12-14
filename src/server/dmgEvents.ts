@@ -32,7 +32,7 @@ export function filterDmgEvents(events: readonly NetEvent[], racer: number): rea
     }
     if (e.src !== racer && e.car !== racer) continue;
     if (MERGEABLE.has(e.k)) {
-      const key = `${e.src}:${e.car}:${e.k}:${e.i ?? -1}`;
+      const key = `${e.src}:${e.car}:${e.k}:${e.i ?? -1}:${e.im ?? 0}`;
       const into = merged.get(key);
       if (into) {
         into.hp += e.hp;
@@ -52,7 +52,7 @@ export function filterDmgEvents(events: readonly NetEvent[], racer: number): rea
     if (e && e.type === "dmg") {
       e.hp = round1(e.hp);
       e.ab = round1(e.ab);
-      if (e.hp === 0 && e.ab === 0 && !e.w) continue;
+      if (e.hp === 0 && e.ab === 0 && !e.w && !e.im) continue; // an immune hit (v28) carries no hit points on purpose
     }
     if (e) result.push(e);
   }

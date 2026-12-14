@@ -108,6 +108,8 @@ export interface RaceFlowState {
   wrongWay: boolean;
   missedCheckpoint: boolean;
   stuckHint: boolean;
+  /** Seconds left of the reset confirmation window (v28; absent / 0 = not armed): the arm cue plays when it opens. */
+  resetArmLeft?: number;
   /** Online: the idle warning is up (v19; absent = no). */
   idleWarning?: { reason: string } | null;
   incoming: { side: string; distance: number; safe?: boolean } | null;
@@ -174,6 +176,7 @@ interface CarLoops {
 
 interface CarWatch {
   wrecked: boolean;
+  protected: boolean;
   boosting: boolean;
   gunFiring: boolean;
   gunLocked: boolean;
@@ -302,6 +305,7 @@ export class RaceAudio {
   private prevWrongWay = false;
   private prevMissed = false;
   private prevStuck = false;
+  private prevResetArmed = false;
   private prevIdleWarn = false;
   private lastPlaceT = -10;
   private finalLapSent = false;
@@ -408,6 +412,7 @@ export class RaceAudio {
   private newWatch(car: Car): CarWatch {
     return {
       wrecked: car.wrecked,
+      protected: car.isProtected,
       boosting: car.boosting,
       gunFiring: false,
       gunLocked: false,
@@ -746,10 +751,13 @@ export class RaceAudio {
     if (car.wrecked !== w.wrecked) {
       if (!car.wrecked) {
         this.playAt(car, "respawn");
+        if (car.isProtected) this.playAt(car, "respawnShield");
         this.engines.get(i)?.voice.trigger("starter");
       }
       w.wrecked = car.wrecked;
     }
+    if (w.protected && !car.isProtected && isView && !car.wrecked) this.sfx.play("shieldEnd");
+    w.protected = car.isProtected;
     if (car.boosting && !w.boosting) {
       const pad = this.nearestPad(rp.x, rp.z);
       if (pad) this.playAt(car, "boostPad", 0.9);
@@ -1251,6 +1259,9 @@ export class RaceAudio {
     if (f.wrongWay && !this.prevWrongWay) sfx.play("wrongWay");
     if (f.missedCheckpoint && !this.prevMissed) sfx.play("missedGate");
     if (f.stuckHint && !this.prevStuck) sfx.play("stuckPing");
+    const resetArmed = (f.resetArmLeft ?? 0) > 0;
+    if (resetArmed && !this.prevResetArmed) sfx.play("resetArm");
+    this.prevResetArmed = resetArmed;
     // the idle warning: one warning cue when it appears (the count ticks silently)
     const idleWarn = !!f.idleWarning;
     if (idleWarn && !this.prevIdleWarn) sfx.play("missedGate");

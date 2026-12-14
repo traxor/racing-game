@@ -52,6 +52,7 @@ export class DamageLedger {
   /** Records one health loss of racer `target` (a CarHealth damage event). Floats are kept; round for display only. */
   record(target: number, ev: Readonly<DamageEvent>): void {
     if (target < 0 || target >= this.racerCount) return;
+    if (ev.immune) return; // spawn protection (v28): nothing lost, no hit dealt, no KO
     if (!this.isFinished(target)) {
       const t = this.rows[target]!;
       t.taken += ev.lost;

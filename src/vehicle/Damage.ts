@@ -323,6 +323,8 @@ export interface DamageEvent {
   kind: HitKind | "spikes" | "water";
   /** This event took the car to a wreck (0 HP or a destroyed engine). */
   wrecked: boolean;
+  /** The target was spawn-protected (v28): nothing was lost (`lost` and `absorbed` are 0). No ledger credit, no KO; the damage numbers may show IMMUNE. */
+  immune?: boolean;
 }
 
 export class CarHealth implements RampGraceState {
@@ -336,6 +338,8 @@ export class CarHealth implements RampGraceState {
   private readonly armor: number;
   private readonly partResist: number;
   wrecked = false;
+  /** Spawn protection (v28): seconds left after a wreck respawn (TUNING.respawn.protectS), 0 = none. While > 0 nothing removes HP or parts. */
+  protectLeft = 0;
   /** Seconds of the wreck left (sim time). */
   wreckLeft = 0;
   /** Ticks for which the impact check is skipped (teleport, missile impulse). */
@@ -393,6 +397,7 @@ export class CarHealth implements RampGraceState {
     return {
       health: this.health,
       wrecked: this.wrecked,
+      protectLeft: this.protectLeft,
       wreckLeft: this.wreckLeft,
       skipImpact: this.skipImpact,
       knockLeft: this.knockLeft,
@@ -419,6 +424,7 @@ export class CarHealth implements RampGraceState {
   setState(s: HealthState): void {
     this.health = s.health;
     this.wrecked = s.wrecked;
+    this.protectLeft = s.protectLeft ?? 0;
     this.wreckLeft = s.wreckLeft;
     this.skipImpact = s.skipImpact;
     this.knockLeft = s.knockLeft ?? 0;
@@ -444,6 +450,7 @@ export class CarHealth implements RampGraceState {
   reset(): void {
     this.health = this.maxHealth;
     this.wrecked = false;
+    this.protectLeft = 0;
     this.wreckLeft = 0;
     this.skipImpact = 0;
     this.knockLeft = 0;
@@ -494,7 +501,7 @@ export class CarHealth implements RampGraceState {
 
   /** Spreads `hp` of hit damage over the parts: part += hp * weight * gain. A wrecked car takes no more damage. */
   damageParts(hp: number, weights: readonly number[], gain: number): void {
-    if (this.wrecked || hp <= 0) return;
+    if (this.wrecked || this.protectLeft > 0 || hp <= 0) return;
     for (let i = 0; i < PART_COUNT; i++) {
       const w = weights[i] ?? 0;
       if (w > 0) this.parts[i] = Math.min(PART_MAX, this.parts[i]! + hp * w * gain);
@@ -514,8 +521,9 @@ export class CarHealth implements RampGraceState {
     lost: number,
     absorbed: number,
     wrecked: boolean,
+    immune = false,
   ): void {
-    if (lost + absorbed <= 0) return;
+    if (lost + absorbed <= 0 && !immune) return;
     const n = this.damageEvents.length;
     let e = this.damagePool[n];
     if (e === undefined) {
@@ -528,6 +536,7 @@ export class CarHealth implements RampGraceState {
     e.absorbed = absorbed;
     e.kind = kind;
     e.wrecked = wrecked;
+    e.immune = immune ? true : undefined;
     this.damageEvents.push(e);
   }
 
@@ -554,6 +563,11 @@ export class CarHealth implements RampGraceState {
    * pool and the parts struck. Returns what the hit cost and what the shields took, and records a damage event.
    */
   applyHit(h: HitSpec): HitResult {
+    if (this.protectLeft > 0) {
+      // spawn protection: nothing is lost, the shields are not touched; the hit is still recorded (immune) so the shooter sees it landed
+      if (!this.wrecked) this.record(h.source ?? -1, h.item, h.kind, 0, 0, false, true);
+      return { lost: 0, absorbed: 0 };
+    }
     let hp = h.hp;
     let absorbed = 0;
     if (!h.below && !h.fromAbove && this.absorb !== null) {
@@ -568,7 +582,7 @@ export class CarHealth implements RampGraceState {
 
   /** Subtracts hit points times armor (clamped at 0); a wrecked car takes no more damage. Returns the health removed. */
   damage(hp: number): number {
-    if (this.wrecked || hp <= 0) return 0;
+    if (this.wrecked || this.protectLeft > 0 || hp <= 0) return 0;
     const before = this.health;
     this.health = Math.max(0, before - hp * this.armor);
     return before - this.health;
@@ -576,6 +590,7 @@ export class CarHealth implements RampGraceState {
 
   /** A spike puncture's health loss (the wheel's part damage is the caller's), recorded as a "spikes" event. */
   puncture(hp: number, source = -1): void {
+    if (this.protectLeft > 0) return;
     const was = this.wreckPending();
     const lost = this.damage(hp);
     this.record(source, "spikes", "spikes", lost, 0, !was && this.wreckPending());
@@ -598,6 +613,7 @@ export class CarHealth implements RampGraceState {
       this.skipImpact--;
       return;
     }
+    if (this.protectLeft > 0) return; // spawn protection: a crash costs nothing (and records nothing: a scrape would spam IMMUNE)
     if (dv > this.peakDv) this.peakDv = dv;
     let hp = impactDamage(dv);
     if (hp <= 0) return;
@@ -654,7 +670,7 @@ export class CarHealth implements RampGraceState {
    * crashFactor or the crash budget; it comes from below, so shields do not apply.
    */
   roofTick(upY: number, airborne: boolean, touching: boolean): void {
-    if (this.knockLeft <= 0) return;
+    if (this.knockLeft <= 0 || this.protectLeft > 0) return;
     const r = roofLanding(this.knockAir, this.roofDone, upY, airborne, touching, TUNING.damage.knock.roofUpY);
     this.knockAir = r.air;
     if (!r.hit) return;
@@ -739,6 +755,18 @@ export class CarHealth implements RampGraceState {
     this.wrapGrip = 1;
   }
 
+  /** Spawn protection starts for `s` seconds (the wreck respawn, after restore()). */
+  startProtect(s: number): void {
+    this.protectLeft = Math.max(this.protectLeft, s);
+  }
+
+  /** Per tick: the protection runs down. */
+  protectTick(dt: number): void {
+    if (this.protectLeft <= 0) return;
+    const left = this.protectLeft - dt;
+    this.protectLeft = left < 1e-6 ? 0 : left; // the sum of ticks is not exact: no tick of protection left over by rounding
+  }
+
   /** Per tick: the slide recovers while the car is on the ground (a car in the air keeps it for the landing). */
   slideTick(grounded: boolean, dt: number): void {
     if (this.slideLeft > 0 && grounded) this.slideLeft = Math.max(0, this.slideLeft - dt);
@@ -764,7 +792,7 @@ export class CarHealth implements RampGraceState {
   /** Engine flooding while deep in water. */
   water(depth: number, dt: number): void {
     const W = TUNING.damage.water;
-    if (depth > W.damageDepth && !this.wrecked) {
+    if (depth > W.damageDepth && !this.wrecked && this.protectLeft <= 0) {
       const was = this.wreckPending();
       const lost = this.damage(W.damagePerSecond * dt);
       this.setPart(

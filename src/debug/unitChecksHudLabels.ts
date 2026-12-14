@@ -192,6 +192,23 @@ function dmgLifeChecks(r: UnitRecorder): void {
     ["-12", "-1"],
   );
   r.eq("wreck text", numberText({ tier: "wreck", lost: 42 }), "-42  WRECKED");
+  r.eq("immune text", numberText({ tier: "immune", lost: 0 }), "IMMUNE");
+  r.eq("immune has no shield text", shieldText({ tier: "immune", absorbed: 5 }), "");
+  {
+    const ip = new DamageNumberPool(4);
+    const a = ip.spawn(hit({ lost: 0, immune: true }))!;
+    r.ok("an immune hit spawns an IMMUNE number", a.tier === "immune" && ip.liveCount === 1);
+    const rev = a.rev;
+    ip.step(0.2);
+    const b = ip.spawn(hit({ lost: 0, immune: true }))!;
+    r.ok("rapid immune hits merge into one quiet number", b === a && ip.liveCount === 1 && a.rev === rev);
+    ip.spawn(hit({ lost: 0, immune: true, target: 2 }));
+    r.eq("another target gets its own", ip.liveCount, 2);
+    ip.step(0.6);
+    const c = ip.spawn(hit({ lost: 0, immune: true }))!;
+    r.ok("after the merge window a new IMMUNE number", c !== a || c.ageS === 0);
+    r.eq("a taken immune hit still shows", ip.spawn(hit({ side: "taken", immune: true }))?.tier, "immune");
+  }
   r.eq("blocked text", numberText({ tier: "blocked", lost: 0 }), "BLOCKED");
   r.eq(
     "shield text",

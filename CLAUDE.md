@@ -4,7 +4,7 @@ A browser 3D combat racing game: kart-racer style gameplay (item boxes, weapons,
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v27, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v28, `docs/PLAN-v*.md`) are done:
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
@@ -154,7 +154,15 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. Crashes are gentle (`TUNING.damage.crash`, `crashLimit`):
   bumps and scrapes cost little, one crash costs at most 55 HP (one budget per 0.4 s window), and only a hard crash (dv >= 20 m/s
   per tick, ~110 km/h head-on) can take a car below 15 HP or destroy the engine, so a crash wrecks only a car that was already low. 0 HP or a destroyed engine wrecks the car;
-  it respawns repaired at the last checkpoint after 2.5 s. A flipped car is turned back in place after 1.2 s nearly still; a flipped car sliding on the ground scrubs off its speed first
+  it respawns repaired after 2 s **where it last was on the road** (v28, `docs/PLAN-v28-respawn.md`: a per-racer road anchor
+  `track/roadAnchor.ts`, `CarState.anchor`, updated while upright on the route inside the edge, in gate order, outside ramp flights / ice holes;
+  the spot is `TUNING.respawn.backM` behind it, clear of hazards and cars, never behind the last passed gate; no anchor = the last gate) with
+  2 s of **spawn protection** (`CarHealth.protectLeft`, `car.isProtected`: no damage, no knock / wrap / tether / oil / spikes / ice fall-through,
+  not a new lock or bot target; collisions still push; IMMUNE damage numbers, a body shimmer `CarPaintPlugin` `carShield`, HUD SHIELD bar;
+  online protocol v12 `CAR_FLAG_PROTECTED`, `dmg.im`). Reset (R) still goes to the last passed checkpoint with no protection, and needs a
+  **second press within 3 s** (`input/resetConfirm.ts` in `Input.poll`, local only: the sim / server see one press; bypassed while stuck, on a
+  tutorial card or with Settings > Controls > Confirm reset off; HUD "Press R again to reset", touch CONFIRM). `npm run sim` checks it
+  (`respawn:`, `unit:` respawn / reset confirm), `npm run netsim` (`respawnNet`). A flipped car is turned back in place after 1.2 s nearly still; a flipped car sliding on the ground scrubs off its speed first
   (`RaycastVehicle.scrubFlipped`, `TUNING.car.flipScrubDecel` 10 m/s², spin damping; nothing while tumbling in the air), so a roof slide ends in ~2 s; one that
   stays undrivable and still for 5 s (wedged, beached, wheels in the air) gets a "STUCK? Press R / Y to reset" HUD hint
   (`vehicle/stuckDetector.ts`, `TUNING.car.stuck`; online: `CAR_FLAG_STUCK`, additive). The game never

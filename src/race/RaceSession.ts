@@ -53,6 +53,7 @@ import type { FrameSanity } from "../effects/frameSanity";
 import { effectiveRenderScale } from "../app/dynamicResolution";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
+import { sharedResetConfirm } from "../input/resetConfirm";
 import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
 import { routeItemInput, tickItems } from "../pickups/ItemTypes";
@@ -63,6 +64,8 @@ import { waterMirrorWarm } from "../scenery/Water";
 import type { Snowfall } from "../effects/Snowfall";
 import type { SmokeVeil } from "../effects/SmokeVeil";
 import { Track } from "../track/Track";
+import { anchorSample, flightZonesOf, gateWindow, respawnSpot } from "../track/roadAnchor";
+import type { AnchorContext, Blockers, BlockerDisc, RoadAnchor } from "../track/roadAnchor";
 import { TunnelShape } from "../track/Tunnel";
 import { ITEM_IDS, NEUTRAL_INPUT } from "../types";
 import { DEFAULT_RACERS } from "../types";
@@ -120,6 +123,7 @@ import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
 import { IceHoleFx } from "../effects/IceHoleFx";
 import { oilSummary } from "./GroundHazards";
 import type { HazardCar, HazardEvent } from "./GroundHazards";
+import { oilRadiusAt } from "./GroundHazards";
 import { Barrier } from "../weapons/Barrier";
 import { ACTION_BIT } from "../tutorial/gates";
 import { dropPoint, mineBlast } from "../weapons/deploy";
@@ -207,6 +211,7 @@ import {
   CAR_FLAG_OVERHEAT,
   CAR_FLAG_SMOKING,
   CAR_FLAG_STUCK,
+  CAR_FLAG_PROTECTED,
   CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
   NET_GRAPPLE_MODES,
@@ -2128,9 +2133,10 @@ export class RaceSession implements GameContext {
             k: dmgKindCode(e.kind),
             ...(e.wrecked ? { w: 1 as const } : {}),
             ...(e.item ? { i: ITEM_IDS.indexOf(e.item) } : {}),
+            ...(e.immune ? { im: 1 as const } : {}),
           });
         } else {
-          this.showDamageNumber(i, e.source, e.lost, e.absorbed, e.kind, e.wrecked);
+          this.showDamageNumber(i, e.source, e.lost, e.absorbed, e.kind, e.wrecked, e.immune === true);
         }
       }
       const wrecked = car.wrecked;
@@ -2178,6 +2184,7 @@ export class RaceSession implements GameContext {
     absorbed: number,
     kind: NetDmgKind,
     wrecked: boolean,
+    immune = false,
   ): void {
     const hud = this.hud;
     if (!hud) return;
@@ -2185,8 +2192,8 @@ export class RaceSession implements GameContext {
     if (local < 0) return;
     const car = this.cars[target];
     if (!car) return;
-    if (target === local) hud.damageNumber({ side: "taken", target: car, lost, absorbed, kind, wrecked });
-    else if (src === local) hud.damageNumber({ side: "dealt", target: car, lost, absorbed, kind, wrecked });
+    if (target === local) hud.damageNumber({ side: "taken", target: car, lost, absorbed, kind, wrecked, immune });
+    else if (src === local) hud.damageNumber({ side: "dealt", target: car, lost, absorbed, kind, wrecked, immune });
   }
   /** Live damage board numbers of `racer` (rounded dealt, wrecks): the ledger offline, the server's `stats` online. */
   liveDamage(racer: number): { dealt: number; wrecks: number } {
@@ -2634,6 +2641,7 @@ export class RaceSession implements GameContext {
 
     // 6. post
     for (const car of this.cars) car.postPhysics(dt);
+    this.stepAnchors(this.racers);
     this.stepHazards(dt);
     this.concealment.step(dt);
     if (this.skyhammerLockS > 0) this.skyhammerLockS = Math.max(0, this.skyhammerLockS - dt);
@@ -2778,6 +2786,7 @@ export class RaceSession implements GameContext {
       for (let k = 0; k < pads.length; k++)
         for (let c = 0; c < n; c++) pads[k]!.predictOverlap(b.cars[c]!, before[k * n + c]!);
       for (let k = 0; k < n; k++) b.cars[k]!.postPhysics(dt);
+      this.stepAnchors(b.cars);
       if (opts.ageHazards) this.hazards.step(dt);
       for (let k = 0; k < n; k++) b.hz[k] = this.fillHazardCar(racers[k]!);
       this.hazardEvents.length = 0;
@@ -2807,6 +2816,7 @@ export class RaceSession implements GameContext {
     const car = this.cars[i]!;
     const s = this.hazardCars[i]!;
     s.wrecked = car.wrecked;
+    s.protected = car.isProtected;
     s.x = car.position.x;
     s.y = car.position.y;
     s.z = car.position.z;
@@ -3402,6 +3412,19 @@ export class RaceSession implements GameContext {
     sharedTouchControls()?.setResetVisible(h.stuckHint || (h.idleWarning?.reason === "stalled" && !own.wrecked));
     // touch: the small RESET button under PAUSE is there for the whole running race (not while wrecked / done)
     sharedTouchControls()?.setResetButtonVisible(ownRacing && !own.wrecked);
+    // reset confirmation (v28, input/resetConfirm.ts): the filter lives in Input; here its context (stuck / a frozen tutorial
+    // card: the first press fires; no race for the own car: disarm) and the armed window for the HUD and the touch button
+    const rc = sharedResetConfirm();
+    const resetCancel = !ownRacing || own.wrecked || this.paused;
+    rc.setContext({
+      bypass: h.stuckHint || h.idleWarning?.reason === "stalled" || this.frozen,
+      cancel: resetCancel,
+    });
+    const armLeft = resetCancel ? 0 : rc.armedLeft(performance.now() / 1000);
+    h.resetArmLeft = armLeft;
+    h.protectLeft = view.protectLeft;
+    h.protectTotal = TUNING.respawn.protectS;
+    sharedTouchControls()?.setResetArmed(armLeft > 0 ? armLeft / TUNING.input.resetConfirmS : null);
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
     h.gunLocked = view.gun.locked;
@@ -3570,18 +3593,156 @@ export class RaceSession implements GameContext {
     else this.audio.tetherSnap(e);
   };
 
-  /** A wreck is over: back on the road with full health (racers: their last passed checkpoint, dummies: their spot). */
+  /**
+   * A wreck is over: back on the road with full health and TUNING.respawn.protectS seconds of spawn protection. Racers come back
+   * where they last were on the road (their road anchor, `respawnOnRoad`; no anchor or no free spot: their last passed
+   * checkpoint), dummies at their spot.
+   */
   private respawnWrecked(car: Car): void {
     this.tethers.releaseCar(this.cars.indexOf(car), "reset");
-    if (car.role === "racer") this.resetToTrack(car);
+    if (car.role === "racer") this.respawnOnRoad(car);
     else car.teleport(car.spot, 0);
     car.restore();
+    if (car.role === "racer") car.startProtect(TUNING.respawn.protectS);
     this.hazards.clearOily(this.cars.indexOf(car));
     if (this.tut && car === this.racers[0]) this.tut.onPlayerRespawn();
   }
 
-  /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). */
+  // ------------------------------------------------------------------ road anchor (v28, track/roadAnchor.ts)
+
+  private anchorHints: number[] = [];
+  private readonly anchorTmp: RoadAnchor = { dist: 0, lateral: 0, y: 0 };
+  private readonly anchorSampleTmp = {
+    x: 0,
+    y: 0,
+    z: 0,
+    upY: 1,
+    wheelsGrounded: 0,
+    wrecked: false,
+    sunk: false,
+    waterDepth: 0,
+  };
+  private readonly blockerCars: { x: number; z: number }[] = [];
+  private readonly blockerDiscs: BlockerDisc[] = [];
+  private readonly blockers: Blockers = { cars: this.blockerCars, discs: this.blockerDiscs };
+
+  /** The tick the ice holes are read at (the same rule as the cars' ice environment). */
+  private iceTickNow(): number {
+    return this.replica ? (this.predStepTick >= 0 ? this.predStepTick : this.iceDisplayTick) : this.tickCount;
+  }
+
+  private anchorCtxObj: AnchorContext | null = null;
+  /** The anchor maths' view of the track and of `car`'s gate state (its window: last passed gate to the next one). One shared object, refilled per call. */
+  private anchorCtxFor(car: Car): AnchorContext {
+    let c = this.anchorCtxObj;
+    if (!c) {
+      const holes = this.iceHoles;
+      c = this.anchorCtxObj = {
+        track: this.track,
+        window: { from: 0, to: 0 },
+        zones: flightZonesOf(this.track),
+        holeAt: holes
+          ? (x: number, z: number, pad: number): boolean => {
+              const t = this.iceTickNow();
+              for (const h of holes.list) {
+                if (!holeLive(h, t)) continue;
+                const r = h.r0 + pad;
+                if ((x - h.x) * (x - h.x) + (z - h.z) * (z - h.z) <= r * r) return true;
+              }
+              return false;
+            }
+          : undefined,
+      };
+    }
+    const rm = this.raceManager;
+    gateWindow(
+      this.track.checkpoints,
+      rm.lastPassedCheckpoint(car),
+      rm.nextCheckpoint(car),
+      this.track.length,
+      undefined,
+      c.window,
+    );
+    return c;
+  }
+
+  /**
+   * Once per tick after the physics step (before the wreck check of `respawnWrecked`): every listed racer that is upright on
+   * the road, inside the edge margin on its own deck, in gate order and clear of ramp flights and ice holes refreshes its
+   * road anchor. Cheap: nearest() with the last waypoint as the hint, nothing for a car that is wrecked or tumbling.
+   */
+  private stepAnchors(cars: readonly Car[]): void {
+    const tmp = this.anchorSampleTmp;
+    for (const car of cars) {
+      if (car.role !== "racer" || car.wrecked) continue;
+      const veh = car.vehicle;
+      if (car.up.y <= 0.8 || veh.wheelsGrounded < 3) continue;
+      const ci = this.cars.indexOf(car);
+      const hint = this.anchorHints[ci] ?? -1;
+      let near = this.track.nearest(car.position, hint < 0 ? undefined : hint);
+      // a stale hint (a teleport, a respawn, a reset): too far, or the wrong deck of a crossover (right place, 11 m off in height)
+      if (
+        hint >= 0 &&
+        (near.distance > 25 || (near.distance < 12 && Math.abs(car.position.y - near.height) > TUNING.respawn.deckTolM))
+      )
+        near = this.track.nearest(car.position);
+      this.anchorHints[ci] = near.index;
+      const ctx = this.anchorCtxFor(car);
+      tmp.x = car.position.x;
+      tmp.y = car.position.y;
+      tmp.z = car.position.z;
+      tmp.upY = car.up.y;
+      tmp.wheelsGrounded = veh.wheelsGrounded;
+      tmp.wrecked = car.wrecked;
+      tmp.sunk = car.iceState !== "none";
+      tmp.waterDepth = car.waterDepth;
+      if (anchorSample(near, tmp, ctx, this.anchorTmp)) {
+        const a = car.anchor;
+        if (a) {
+          a.dist = this.anchorTmp.dist;
+          a.lateral = this.anchorTmp.lateral;
+          a.y = this.anchorTmp.y;
+        } else car.anchor = { ...this.anchorTmp };
+      }
+    }
+  }
+
+  /** What a respawn of `car` must keep clear of: the other cars, mines / spike strips / oil slicks and barriers. */
+  private respawnBlockers(car: Car): Blockers {
+    const cars = this.blockerCars;
+    const discs = this.blockerDiscs;
+    cars.length = 0;
+    discs.length = 0;
+    for (const o of this.cars) if (o !== car) cars.push({ x: o.position.x, z: o.position.z });
+    for (const h of this.hazards.list) {
+      const r =
+        h.kind === "spikes" ? Math.hypot(h.halfAlong, h.halfAcross) : h.kind === "oil" ? oilRadiusAt(h) : h.radius;
+      discs.push({ x: h.x, z: h.z, r });
+    }
+    for (const b of this.barriers)
+      discs.push({ x: b.position.x, z: b.position.z, r: TUNING.weapons.barrier.length / 2 });
+    return this.blockers;
+  }
+
+  /**
+   * A wrecked racer comes back where it last was on the road: `respawnSpot` from its anchor (backed off, inside the edge, facing
+   * the road, clear of ramp flights, ice holes, hazards and cars). No anchor, or nothing free: `resetToTrack` (the last passed
+   * gate or the grid slot), as before v28. Never behind the last passed gate or ahead of the gate state.
+   */
+  private respawnOnRoad(car: Car): void {
+    const a = car.anchor;
+    const pick = a ? respawnSpot(a, this.anchorCtxFor(car), this.respawnBlockers(car)) : null;
+    if (!pick) {
+      this.resetToTrack(car);
+      return;
+    }
+    car.teleport(pick.spot, 0);
+    this.raceManager.respawned(car);
+    if (car === this.viewCar && !this.predReplaying) this.chase?.snap();
+  }
+  /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). A reset ends any spawn protection. */
   private resetToTrack(car: Car): void {
+    car.clearProtect();
     this.tethers.releaseCar(this.cars.indexOf(car), "reset");
     const gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(car)];
     const spot: Spot = gate
@@ -3684,6 +3845,7 @@ export class RaceSession implements GameContext {
       if (car.isBraking) f |= CAR_FLAG_BRAKING;
       if (car.wrecked) f |= CAR_FLAG_WRECKED;
       if (car.stuckHint && !car.wrecked) f |= CAR_FLAG_STUCK;
+      if (car.isProtected) f |= CAR_FLAG_PROTECTED;
       if (car.throttle > 0.05) f |= CAR_FLAG_THROTTLE;
       if (smokeTrailing(car)) f |= CAR_FLAG_SMOKING;
       const gun = car.gun;
@@ -5569,7 +5731,7 @@ export class RaceSession implements GameContext {
       if (e.type === "dmg") {
         const kind = dmgKindFromCode(e.k);
         if (kind && this.cars[e.car]) {
-          this.showDamageNumber(e.car, e.src, e.hp, e.ab, kind, e.w === 1);
+          this.showDamageNumber(e.car, e.src, e.hp, e.ab, kind, e.w === 1, e.im === 1);
           // the weapon of a hit this racer dealt (the same credit as the server's ledger, from the racer's own events)
           const item = dmgItemFromCode(e.i);
           if (item && e.src === this.localRacer() && e.car !== e.src)
@@ -6170,6 +6332,7 @@ export class RaceSession implements GameContext {
 
   /** Paused: no sim ticks (time and physics freeze), the scene still renders. */
   setPaused(paused: boolean): void {
+    if (paused) sharedResetConfirm().cancel();
     if (this.replica) return; // an online race never pauses
     this.paused = paused;
     this.sim.reset();
@@ -6282,6 +6445,7 @@ export class RaceSession implements GameContext {
       c.recentRolls = [];
       resetGun(c.gun);
       c.hitCount = 0;
+      c.anchor = null;
       c.restore();
     }
     for (const p of this.pickups) p.reset();

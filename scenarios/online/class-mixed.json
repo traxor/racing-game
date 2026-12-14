@@ -20,7 +20,7 @@
     { "name": "racer 2 wasp", "at": 0.5, "path": "racers.2.carClass", "op": "==", "value": "wasp" },
     { "name": "racer 3 lance", "at": 0.5, "path": "racers.3.carClass", "op": "==", "value": "lance" },
     { "name": "wasp HP pool", "at": 0.5, "path": "racers.2.maxHealth", "op": "==", "value": 84 },
-    { "name": "bulwark HP pool", "at": 0.5, "path": "racers.1.maxHealth", "op": "==", "value": 110 },
+    { "name": "bulwark HP pool", "at": 0.5, "path": "racers.1.maxHealth", "op": "==", "value": 118 },
     { "name": "all four moving", "at": "end", "path": "racers.3.speedKmh", "op": ">", "value": 60 },
     { "name": "wasp moving", "at": "end", "path": "racers.2.speedKmh", "op": ">", "value": 60 }
   ]

@@ -285,6 +285,7 @@ const defs = {
   wreckFire: loop(car.wreckFire, { gain: 0.55, ref: 10, max: 160, priority: 5 }),
   // ------------------------------------------------------------ damage, respawn
   respawn: cue(car.respawn, { gain: 0.65, priority: 6, ref: 10, max: 160, cooldown: 0.3 }),
+  respawnShield: cue(car.respawnShield, { gain: 0.35, priority: 5, ref: 10, max: 120, cooldown: 0.3 }),
   repairKit: cue(car.repairKit, { gain: 0.85, priority: 7, ref: 9, max: 180, cooldown: 0.3 }),
   puncturePop: cue(car.puncturePop, { variants: 2, gain: 0.85, priority: 7, ref: 8, max: 160, cooldown: 0.1 }),
   tyreFlap: loop(car.tyreFlap, { gain: 0.6, ref: 6, max: 100, priority: 5 }),
@@ -395,6 +396,8 @@ const defs = {
   wrongWay: flat(ui.wrongWay, { gain: 0.55, priority: 9, maxInstances: 1 }),
   missedGate: flat(ui.missedGate, { gain: 0.6, priority: 9, maxInstances: 1 }),
   stuckPing: flat(ui.stuckPing, { gain: 0.5, priority: 8, maxInstances: 1 }),
+  resetArm: flat(ui.resetArm, { gain: 0.4, priority: 7, maxInstances: 1 }),
+  shieldEnd: flat(ui.shieldEnd, { gain: 0.3, priority: 5, maxInstances: 1 }),
   // ------------------------------------------------------------ menu
   uiHover: flat(ui.uiHover, { variants: 2, gain: 0.5, cooldown: 0.03 }),
   uiSelect: flat(ui.uiSelect, { gain: 0.6 }),
