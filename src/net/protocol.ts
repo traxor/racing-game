@@ -581,7 +581,7 @@ export function isNetWrap(x: unknown): x is [number, number, number] {
 }
 
 /** Kinds of a damage event, by wire code (`dmg.k` is the index; append only). */
-export const DMG_KINDS = ["missile", "rocket", "crash", "bullet", "spikes", "water"] as const;
+export const DMG_KINDS = ["missile", "rocket", "crash", "bullet", "spikes", "water", "fall"] as const;
 export type NetDmgKind = (typeof DMG_KINDS)[number];
 
 /** The wire code of a damage kind. */

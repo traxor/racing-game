@@ -320,7 +320,7 @@ export interface DamageEvent {
   item?: ItemId;
   lost: number;
   absorbed: number;
-  kind: HitKind | "spikes" | "water";
+  kind: HitKind | "spikes" | "water" | "fall";
   /** This event took the car to a wreck (0 HP or a destroyed engine). */
   wrecked: boolean;
   /** The target was spawn-protected (v28): nothing was lost (`lost` and `absorbed` are 0). No ledger credit, no KO; the damage numbers may show IMMUNE. */
@@ -787,6 +787,15 @@ export class CarHealth implements RampGraceState {
   /** Per tick after impact(): ramp flight / landing grace bookkeeping (stepRampGrace). */
   rampTick(grounded: number, onRamp: boolean, dt: number): void {
     stepRampGrace(this, grounded, onRamp, dt, this.grace.landingGraceSeconds);
+  }
+
+  /** Fell into a chasm (mandatory jump): all health gone at once, protection or not (it would never get out). */
+  fall(): void {
+    if (this.wrecked) return;
+    const lost = this.health;
+    this.health = 0;
+    this.record(-1, undefined, "fall", lost, 0, true);
+    this.checkWreck();
   }
 
   /** Engine flooding while deep in water. */

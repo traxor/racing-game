@@ -231,8 +231,12 @@ export class Car {
   /** Set for one tick when a skimming car lands hard on a hole's far rim (the session emits the iceRim event and clears it). */
   justRim = false;
   /** What wrecked the car, for the drowned wreck (null = the usual damage). Cleared on respawn. */
-  wreckCause: "drowned" | null = null;
+  wreckCause: "drowned" | "fell" | null = null;
+  /** Index of the mandatory jump (Track.jumps) the car fell into, for the wreck that follows (-1 = none). Cleared on respawn. */
+  fellJump = -1;
   private holeOwner = -1;
+  private readonly pushV = new Vector3();
+  private readonly pushAt = new Vector3();
   private chassisShape!: PhysicsShapeBox;
   forwardSpeed = 0;
   lateralSpeed = 0;
@@ -634,6 +638,7 @@ export class Car {
   restore(): void {
     this.resetIce();
     this.wreckCause = null;
+    this.fellJump = -1;
     this.oil.fill(1);
     this.hp.reset();
     handlingMods(this.hp.parts, this.mods);
@@ -642,6 +647,27 @@ export class Car {
     this.cache();
     this.resetRenderHistory();
     this.prevVel.copyFrom(this.velocity);
+  }
+
+  /**
+   * An external push for this tick (force zones, the jump launch assist): (ax, ay, az) is a world acceleration in m/s^2 applied for
+   * dt seconds as an impulse at the centre of mass (no torque). Havok wakes a sleeping body.
+   */
+  push(ax: number, ay: number, az: number, dt: number): void {
+    const m = this.spec.mass * dt;
+    const com = this.pushAt.copyFrom(this.position);
+    com.x += this.up.x * this.spec.centerOfMassY;
+    com.y += this.up.y * this.spec.centerOfMassY;
+    com.z += this.up.z * this.spec.centerOfMassY;
+    this.body.applyImpulse(this.pushV.set(ax * m, ay * m, az * m), com);
+  }
+
+  /** Fell into a mandatory jump's chasm (docs/PLAN-v31-maps.md): wrecked now, whatever its health or protection. */
+  fall(jump: number): void {
+    if (this.hp.wrecked) return;
+    this.wreckCause = "fell";
+    this.fellJump = jump;
+    this.hp.fall();
   }
 
   /** Counts the wreck down; true on the tick the car is due to respawn. Call once per tick. */

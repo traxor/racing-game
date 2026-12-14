@@ -33,6 +33,8 @@ export interface LineRamp {
   /** Waypoints from approachM before the run-up to the end of the landing zone (the speed profile's ramp zone). */
   zoneFrom: number;
   zoneTo: number;
+  /** A mandatory jump's kicker (track.jumps): the speed (m/s) the lip must be taken at least (vDesign x aiFloorFactor), else 0. */
+  jumpFloor: number;
 }
 
 export interface RampPlan {
@@ -113,7 +115,9 @@ function computeRampPlan(track: TrackLayout): RampPlan {
     const roomR = gap?.side === 1 ? -Infinity : lim - (right + R.clearanceM);
     const side: -1 | 0 | 1 = Math.max(roomL, roomR) < 0 ? 0 : roomR >= roomL ? 1 : -1;
     const airBox = spec.airBox ? track.pickupSpots.length - airCount + airK++ : -1;
-    const landTo = lip + (land - spec.distance);
+    const jp = track.jumps?.find((j) => j.rampIndex === index);
+    // a mandatory jump: the landing zone is the jump's (it covers the flight of landingMaxFactor x vDesign)
+    const landTo = Math.max(lip + (land - spec.distance), jp ? lip + (jp.landingTo - jp.lip) : -Infinity);
     const zoneFrom = wpIndex(track, lip + a0 - R.approachM);
     const zoneTo = wpIndex(track, Math.max(lip + a1, landTo));
     const r: LineRamp = {
@@ -130,6 +134,7 @@ function computeRampPlan(track: TrackLayout): RampPlan {
       gap: gap !== null,
       zoneFrom,
       zoneTo,
+      jumpFloor: jp ? jp.vDesign * TUNING.world.jump.aiFloorFactor : 0,
     };
     ramps.push(r);
     if (side === 0) return;

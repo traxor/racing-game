@@ -85,6 +85,7 @@ export const TUNING = {
     reverseForce: 7000,
     rollingResistance: 0.012,
     airDrag: 0.42,
+    frontalArea: 2.2, // m^2: what a force zone pushes on (acceleration = pressure x this / mass)
     // steering
     maxSteerAngle: 0.52, // rad at low speed
     steerAngleAtTopSpeed: 0.09, // rad at maxSpeed (speed-sensitive steering)
@@ -337,6 +338,7 @@ export const TUNING = {
       trackHalf: 0.88,
       wheelRadius: 0.37,
       mass: 1500,
+      frontalArea: 2.2, // v31: acceleration under a force zone = pressure x area / mass: the heaviest moves least (1.47e-3 per Pa)
       centerOfMassY: -0.38,
       springStiffness: 75000,
       springDamping: 6500,
@@ -398,6 +400,7 @@ export const TUNING = {
       trackHalf: 0.78,
       wheelRadius: 0.32,
       mass: 950,
+      frontalArea: 1.8, // v31 (1.89e-3 per Pa: the lightest is pushed most)
       centerOfMassY: -0.32,
       springStiffness: 50000,
       springDamping: 4300,
@@ -460,6 +463,7 @@ export const TUNING = {
       trackHalf: 0.86,
       wheelRadius: 0.35,
       mass: 1100,
+      frontalArea: 1.7, // v31 (1.55e-3 per Pa)
       centerOfMassY: -0.4,
       springStiffness: 62000,
       springDamping: 5600,
@@ -564,6 +568,39 @@ export const TUNING = {
     tableTop: 8, // m: default flat top of a "table" ramp
     airTriggerHeight: 4, // m: an air box's trigger height (centred on the cube), tall enough for every class's flight band
     airBoxMinHeight: 1.5, // m: lowest air box placement height (the trigger then clears a car driving on the road under it)
+  },
+
+  // v31 world features (docs/PLAN-v31-maps.md); other work packages add their own keys here (events, rockfall, rain ...)
+  world: {
+    // Mandatory jumps (track/jumps.ts, race/Jumps.ts)
+    jump: {
+      minRunUpM: 200, // m of straight run-up before the kicker (no item rows, no drops, a launch assist)
+      speedMargin: 0.15, // vDesign = (1 + this) x the speed that just clears the gap + landingBufferM
+      landingBufferM: 4, // m the flight must carry past the gap's far edge (the rear axle clears it)
+      landingMinFactor: 0.9, // x vDesign: the slowest lip speed the landing is sized for (still clears the gap)
+      landingMaxFactor: 1.4, // x vDesign: the fastest lip speed the landing zone covers (flight zone, gates, items)
+      slowestClass: "bulwark" as const, // the slowest drivable car the design guarantee is made for ...
+      slowestEnginePart: 0.5, // ... with the engine part at this damage (DAMAGE_PARTS "engine", 0..1)
+      assistAccel: 8, // m/s^2: the most the launch assist adds on the run-up (a forward force on the car)
+      assistGain: 1.2, // 1/s: assist acceleration per m/s a car is below vDesign
+      assistFromM: 150, // m before the lip at which the assist starts (the run-up beyond it is free acceleration)
+      fallTopM: 1.5, // m below the deck at which the fall zone starts (a car on a deck never touches it)
+      fallPadM: 60, // m the fall zone reaches beside the road (a car that left the road over the chasm)
+      padChevrons: 4, // visible chevron pads along the assist stretch
+      hazardPadM: 12, // m: ground hazards are refused this far before the run-up and past the landing zone
+      aiFloorFactor: 1.0, // x vDesign: the bot speed profile floor at the lip
+    },
+    // Force zones (race/ForceZones.ts)
+    force: {
+      fadeFraction: 0.3, // share of the half extent over which the push fades to 0 at the volume's edge
+      rampS: 0.25, // s: the on / off edges of a duty cycle are smoothed over this
+      projectileFactor: 1, // x acceleration on missiles and darts (strength x ref area / ref mass)
+      projectileArea: 0.05, // m^2 of a missile
+      projectileMass: 40, // kg of a missile (a heavy one: it bends, it is not swept away)
+      smokeDrift: 0.35, // x the zone's acceleration on a smoke sphere's centre (m/s^2 per unit)
+      shakeAmp: 0.02, // rad: the camera shake at full push (browser only)
+      shakeHz: 17,
+    },
   },
 
   missile: {

@@ -261,7 +261,7 @@ export interface CarSnapshot {
   waterDepth: number;
   /** Breakable ice (frozen-lake maps): the car's chassis ignores ice while "falling" through a hole, "sunk" once under it. */
   iceState?: "none" | "falling" | "sunk";
-  /** "drowned" while the car is wrecked by a sunk wreck, else null/absent. */
+  /** "drowned" / "fell" while the car is wrecked by a sunk wreck / a chasm fall, else null/absent. */
   wreckCause?: string | null;
   /** The car's class. */
   carClass: CarClassId;
@@ -289,7 +289,7 @@ export interface DamageNumberTestSpec {
   car?: number;
   lost?: number;
   absorbed?: number;
-  kind?: "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water";
+  kind?: "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water" | "fall";
   wrecked?: boolean;
 }
 
@@ -442,6 +442,27 @@ export interface DebugApi {
   spectateCycle(dir: 1 | -1): boolean;
   /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** Mandatory jumps (v31, race/Jumps.ts): id, enabled, lip / gap / run-up metres, design speeds, falls, assist ticks. */
+  jumps(): {
+    id: string;
+    enabled: boolean;
+    lip: number;
+    gap: number;
+    far: number;
+    runUp: number;
+    vReqKmh: number;
+    vDesignKmh: number;
+    landingTo: number;
+    falls: number;
+    assistTicks: number;
+    maxLipSpeed: number;
+  }[];
+  /** Switches a conditional jump on / off by id (the hook a world event uses); false for an unknown id. */
+  setJumpEnabled(id: string, on: boolean): boolean;
+  /** Force zones (v31, race/ForceZones.ts): id, current duty level 0..1, strength (N/m^2), look. */
+  forceZones(): { id: string; level: number; strength: number; look: string }[];
+  /** Sets the level of an `external` force zone (0..1); false for an unknown id. */
+  setForceLevel(id: string, level: number): boolean;
   /** Debug (v23): ties car `a` to car `b` (kind "harpoon": a's front bumper to b's rear bumper) or to a world point
    *  (kind "anchor"). `opts` overrides the tether numbers (rest length, stiffness, reel, break limits, TTL ...). Returns the
    *  tether id, or -1 when the pool is full. */

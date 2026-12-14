@@ -242,6 +242,8 @@ export class RaceAudio {
   private readonly tunnels: boolean;
   private tunnelDepth = 0;
   private tunnelWind = 1;
+  /** v31: wind from a force zone at the view car, 0..1 (RaceSession.updateWorldFx): lifts the wind loop above its speed level. */
+  private worldWind = 0;
   private listenerHint = 0;
   private readonly scratchV = new Vector3();
 
@@ -675,6 +677,11 @@ export class RaceAudio {
     updateListener(this.system.context, this.listenerPos, this.fwd, this.up, this.listenerVel);
   }
 
+  /** The force-zone wind at the view car (0..1). */
+  setWorldWind(level: number): void {
+    this.worldWind = level;
+  }
+
   /** Tunnel depth at the listener (nearest road point) -> reverb send, wind / ambience / music ducks. Only on maps with tunnels. */
   private updateTunnel(dt: number): void {
     const track = this.host.track;
@@ -874,7 +881,7 @@ export class RaceAudio {
       L.roll[c].set(L.rollL[c] * (isView ? 0.6 : 1), dt, p, 0.8 + 0.5 * clamp01(speed / 70));
     }
     if (L.wind) {
-      const wl = windLevel(car.speedKmh, airborne);
+      const wl = Math.min(1, Math.max(windLevel(car.speedKmh, airborne), this.worldWind));
       L.windL += (wl - L.windL) * k;
       L.wind.set(L.windL * 0.8 * this.tunnelWind, dt, undefined, 0.8 + 0.5 * clamp01(L.windL));
     }

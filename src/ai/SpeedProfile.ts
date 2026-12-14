@@ -271,9 +271,9 @@ export function speedProfile(
  * landing zone. Inside, the profile is one constant speed (no braking into the lip, none in the air) of at least
  * `lineMinSpeed` x the design speed, and the landing zone counts as straight. Empty on maps whose line passes every ramp.
  */
-export function rampZones(line: RacingLine): { from: number; to: number }[] {
-  const out: { from: number; to: number }[] = [];
-  for (const r of line.ramps ?? []) if (r.side === 0) out.push({ from: r.zoneFrom, to: r.zoneTo });
+export function rampZones(line: RacingLine): { from: number; to: number; floor: number }[] {
+  const out: { from: number; to: number; floor: number }[] = [];
+  for (const r of line.ramps ?? []) if (r.side === 0) out.push({ from: r.zoneFrom, to: r.zoneTo, floor: r.jumpFloor });
   return out;
 }
 
@@ -308,7 +308,11 @@ export function computeSpeedProfile(
     let lo = Infinity;
     for (let i = 0; i < n; i++) if (inZone(i, z)) lo = Math.min(lo, v[i]!);
     const d = TUNING.ramps.designSpeed;
-    const t = Math.min(model.topSpeed, Math.max(R.lineMinSpeed * d, Math.min(R.lineMaxSpeed * d, lo)));
+    // a mandatory jump (v31): its design speed is a FLOOR at the lip (the zone is flown at least that fast, up to 1.3x it)
+    const t =
+      z.floor > 0
+        ? Math.min(model.topSpeed, Math.max(z.floor, Math.min(z.floor * 1.3, lo)))
+        : Math.min(model.topSpeed, Math.max(R.lineMinSpeed * d, Math.min(R.lineMaxSpeed * d, lo)));
     for (let i = 0; i < n; i++)
       if (inZone(i, z)) {
         pinned[i] = 1;

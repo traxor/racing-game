@@ -774,7 +774,18 @@ export class Recovery {
     const px = car.position.x;
     const pz = car.position.z;
     const L = clamp(C.aimMin + C.aimPerMetre * distOff, C.aimMin, C.aimMax);
-    const ai = lineIndexAhead(line, idx, L);
+    let ai = lineIndexAhead(line, idx, L);
+    // v31: a rejoin never aims past a mandatory jump's lip (no road beyond it for the gap): it stops short, the run-up is taken normally
+    if (track.jumps.length > 0) {
+      const n = line.n;
+      const h = track.length / n;
+      const ahead = (((ai - idx) % n) + n) % n;
+      for (const j of track.jumps) {
+        const lipIdx = Math.floor((j.lip - 6) / h);
+        const toLip = (((lipIdx - idx) % n) + n) % n;
+        if (toLip < ahead) ai = ((lipIdx % n) + n) % n;
+      }
+    }
     let ax = line.x[ai]!;
     let az = line.z[ai]!;
     const dist = Math.max(Math.hypot(ax - px, az - pz), 1);

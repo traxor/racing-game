@@ -120,8 +120,11 @@ import { ChainWrapFx } from "../effects/ChainWrapFx";
 import { ChainWeights } from "../weapons/ChainWeights";
 import { chainThreatened } from "../weapons/chainshot";
 import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
+import { ForceZones, accelAt, buildForceZones } from "./ForceZones";
+import { Jumps } from "./Jumps";
 import type { IceBlastKind, IceHole, IceHolePhase } from "./IceHoles";
 import { IceHoleFx } from "../effects/IceHoleFx";
+import { WorldFx } from "../effects/WorldFx";
 import { oilSummary } from "./GroundHazards";
 import type { HazardCar, HazardEvent } from "./GroundHazards";
 import { oilRadiusAt } from "./GroundHazards";
@@ -518,6 +521,10 @@ export class RaceSession implements GameContext {
   replicaChains: readonly ReplicaChain[] = [];
   /** Breakable ice (frozen-lake maps only, else null): the holes as pure data (race/IceHoles.ts). Replicas mirror the snapshot's. */
   readonly iceHoles: IceHoles | null;
+  /** Mandatory jumps of the map (race/Jumps.ts: launch assist, fall zone, enable switch; empty on most maps). Set up with the track. */
+  jumps!: Jumps;
+  /** Force zones of the map (race/ForceZones.ts: jet blast, steam vents, gusts; empty on most maps). Set up with the track. */
+  forces!: ForceZones;
   /** Holes whose `iceOpen` event is still to come (offline / server). */
   private iceOpening: IceHole[] = [];
   /** Last seen phase per hole id: the "refreeze" cue fires once when a hole starts to freeze (offline and replica). */
@@ -528,6 +535,8 @@ export class RaceSession implements GameContext {
   readonly iceKills: number[] = [];
   /** Browser: the ice holes' look (rims, chunks, spray, the shader data). */
   private iceFx: IceHoleFx | null = null;
+  /** v31: run-up chevrons and force-zone wind / steam streaks (browser only). */
+  private worldFx: WorldFx | null = null;
   private hazardCars: HazardCar[] = [];
   private readonly hazardEvents: HazardEvent[] = [];
   private hazardFx: HazardFx | null = null;
@@ -957,6 +966,10 @@ export class RaceSession implements GameContext {
       );
     if (!this.headless)
       this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
+    this.jumps = new Jumps(track.jumps);
+    this.forces = new ForceZones(buildForceZones(this.map.forceZones, track.spline));
+    if (!this.headless && (this.jumps.plans.length > 0 || this.forces.count > 0))
+      this.worldFx = new WorldFx(scene, track, this.jumps.plans, this.forces);
     if (!this.headless) this.skyReticle = new SkyReticle(scene, (x, z, nearY) => track.heightAt(x, z, nearY)); // built here, compiled in warmUp
     const env: CarEnvironment = {
       waterLevel: this.map.terrain.waterLevel,
@@ -1272,6 +1285,7 @@ export class RaceSession implements GameContext {
       this.tetherFx?.warm(far);
       this.chainWrapFx?.warm(far);
       this.iceFx?.warm(this.tickCount);
+      this.worldFx?.warm(far);
       if (this.particles) {
         await yieldToMain();
         if (this.disposed) return;
@@ -2149,7 +2163,7 @@ export class RaceSession implements GameContext {
       if (wrecked && !this.wreckSeen[i]) {
         this.ledger.noteWreck(i);
         // v22 WP4: the wreck explodes, only where the sim is authoritative (offline, the server; not a replica, not a prediction)
-        if (!this.replica && !this.predictingNow && car.wreckCause !== "drowned") {
+        if (!this.replica && !this.predictingNow && car.wreckCause === null) {
           this.wreckBlasts.push({ car, source: koSource, item: koItem });
         }
       }
@@ -2612,6 +2626,8 @@ export class RaceSession implements GameContext {
     // 3b. tethers: the cable pulls (impulses at the hooks) on top of the wheel forces, before the physics step
     this.tethers.step(dt);
     this.tethers.drainEvents(this.onTetherEvent);
+    // 3c. world forces (v31): the jump launch assist, force zones
+    this.stepWorldForces(this.cars, dt, true);
 
     // 4. pickups, pads, weapons
     for (const p of this.pickups) p.update(dt);
@@ -2652,6 +2668,7 @@ export class RaceSession implements GameContext {
     this.concealment.step(dt);
     if (this.skyhammerLockS > 0) this.skyhammerLockS = Math.max(0, this.skyhammerLockS - dt);
     this.stepIce();
+    this.jumps.stepFall(this.cars); // the chasm of a mandatory jump wrecks whoever fell into it (v31)
     this.drainShields();
     this.drainDamage();
     for (const car of this.cars) if (car.wreckOver(dt)) this.respawnWrecked(car);
@@ -2661,6 +2678,71 @@ export class RaceSession implements GameContext {
     this.tickCount++;
     this.checkFinish();
     if (this.tut && this.headless) this.syncHeadlessFreeze();
+  }
+
+  /**
+   * World forces before the physics step (v31): the mandatory jumps' launch assist and the force zones push `cars`; the
+   * authoritative tick (`auth`) also nudges missiles and darts and drifts the smoke. Pure functions of the car state and the
+   * tick, so a predicting client pushes its own car the way the server does.
+   */
+  private stepWorldForces(cars: readonly Car[], dt: number, auth: boolean): void {
+    this.jumps.stepAssist(cars, dt);
+    const fz = this.forces;
+    if (fz.count === 0) return;
+    const timeS = this.iceTickNow() * dt;
+    const a = this.forceAccel;
+    for (const car of cars) {
+      if (car.wrecked) continue;
+      const p = car.position;
+      if (accelAt(fz, p.x, p.y, p.z, timeS, car.spec.frontalArea, car.spec.mass, a)) car.push(a.x, a.y, a.z, dt);
+    }
+    if (!auth || this.replica) return;
+    const F = TUNING.world.force;
+    for (const w of this.weapons) {
+      if (!(w instanceof Projectile) || w.done) continue;
+      const p = w.position;
+      if (accelAt(fz, p.x, p.y, p.z, timeS, F.projectileArea, F.projectileMass, a))
+        w.nudge(a.x * F.projectileFactor, a.y * F.projectileFactor, a.z * F.projectileFactor, dt);
+    }
+    for (const v of this.concealment.list) {
+      if (!v.active) continue;
+      if (accelAt(fz, v.x, v.y, v.z, timeS, 1, 1, a)) {
+        v.vx += a.x * F.smokeDrift * dt;
+        v.vz += a.z * F.smokeDrift * dt;
+      }
+    }
+  }
+  private readonly forceAccel = { x: 0, y: 0, z: 0 };
+
+  /** Browser: the run-up chevrons and force-zone streaks, the camera shake and the wind in a zone (v31). */
+  private updateWorldFx(dt: number): void {
+    void dt;
+    const timeS =
+      (this.replica ? this.iceDisplayTick : this.tickCount + (this.paused ? 0 : this.sim.alpha)) * TUNING.sim.fixedDt;
+    const view = this.viewCar && !this.viewCar.wrecked ? this.viewCar.position : (this.chase?.camera.position ?? null);
+    this.worldFx?.sync(
+      timeS,
+      view,
+      this.jumps.plans.map((_, i) => this.jumps.isEnabled(i)),
+    );
+    let inZone = 0;
+    if (this.viewCar && !this.viewCar.wrecked && this.forces.count > 0) {
+      const p = this.viewCar.position;
+      inZone = this.forces.intensityAt(p.x, p.y, p.z, timeS);
+      if (inZone > 0) this.chase?.shake(Math.min(1, TUNING.world.force.shakeAmp * inZone * 6));
+    }
+    this.audio?.setWorldWind(inZone);
+  }
+
+  /** Debug: every force zone's id, current duty level and strength (`__game.forceZones()`). */
+  forceZoneState(): { id: string; level: number; strength: number; look: string }[] {
+    const t = this.iceTickNow() * TUNING.sim.fixedDt;
+    return this.forces.zones.map((z, i) => ({
+      id: z.id,
+      level: this.forces.levelOf(i, t),
+      strength: z.spec.strength,
+      look: z.spec.look ?? "wind",
+    }));
   }
 
   /**
@@ -2781,6 +2863,7 @@ export class RaceSession implements GameContext {
       for (let k = 0; k < n; k++) b.cars[k]!.update(dt, b.fed[k]!, b.throttle[k]);
       // tethers on the predicted cars: forces only, from the tether state the caller restored (race/Tethers.ts "ONLINE")
       this.tethers.step(dt, b.cars);
+      this.stepWorldForces(b.cars, dt, false); // the assist and the zones push the predicted cars as the server does
       for (const p of this.boostPads) p.boostCars(b.cars);
       const pads = this.boostPads;
       const before = b.padBefore;
@@ -3736,7 +3819,19 @@ export class RaceSession implements GameContext {
    */
   private respawnOnRoad(car: Car): void {
     const a = car.anchor;
-    const pick = a ? respawnSpot(a, this.anchorCtxFor(car), this.respawnBlockers(car)) : null;
+    let pick: ReturnType<typeof respawnSpot> | null;
+    const fell = car.wreckCause === "fell" ? this.jumps.fallAnchor(car.fellJump) : null;
+    if (fell) {
+      // v31: a car that fell into a mandatory jump's chasm comes back a full run-up before the kicker (not at its anchor)
+      const plan = this.jumps.plans[car.fellJump]!;
+      const base = this.anchorCtxFor(car);
+      const ctx: AnchorContext = {
+        ...base,
+        window: { from: plan.runUpFrom - TUNING.respawn.maxBackM, to: plan.lip },
+        zones: [],
+      };
+      pick = respawnSpot(fell, ctx, this.respawnBlockers(car));
+    } else pick = a ? respawnSpot(a, this.anchorCtxFor(car), this.respawnBlockers(car)) : null;
     if (!pick) {
       this.resetToTrack(car);
       return;
@@ -5819,6 +5914,7 @@ export class RaceSession implements GameContext {
       this.iceFx.sync(this.iceHoles.list, t, dt, this.chase?.camera.position ?? null);
     }
 
+    if (this.worldFx || this.forces.count > 0) this.updateWorldFx(dt);
     for (const car of this.cars) car.updateVisuals(dt);
     if (!this.cameraSnapped && !this.replica) {
       // first frame of a session: sit behind the car right away instead of easing in from wherever the
@@ -6401,6 +6497,8 @@ export class RaceSession implements GameContext {
     this.skyReticle = null;
     this.iceFx?.dispose();
     this.iceFx = null;
+    this.worldFx?.dispose();
+    this.worldFx = null;
     this.skidMarks?.dispose();
     this.scenery?.dispose();
     this.trackDressing?.dispose();
@@ -6601,6 +6699,10 @@ export class RaceSession implements GameContext {
         target: s.spectateTarget,
         candidates: [...s.spectateCandidates()],
       }),
+      jumps: () => s.jumps.state(),
+      setJumpEnabled: (id, on) => s.jumps.setEnabled(id, on),
+      forceZones: () => s.forceZoneState(),
+      setForceLevel: (id, level) => s.forces.setLevel(id, level),
     };
   }
 }
