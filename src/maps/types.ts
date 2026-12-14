@@ -264,6 +264,8 @@ export interface EnvironmentTheme {
   night?: NightTheme;
   /** Weather (docs/PLAN-v8-snow.md WP5). */
   weather?: WeatherSpec;
+  /** Sun look (effects/SunGlare.ts), scales on the TUNING.graphics.sun defaults (1 = as tuned): the disc and the glare. */
+  sun?: { disc?: number; glare?: number };
 }
 
 export interface NightTheme {

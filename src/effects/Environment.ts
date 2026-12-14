@@ -403,7 +403,12 @@ export function createEnvironment(
       csm.depthClamp = true;
       csm.bias = tune.bias * (quality.mapSize >= 4096 ? 0.7 : 1);
       csm.normalBias = tune.normalBias;
-      csm.usePercentageCloserFiltering = true;
+      if (quality.contactHardening > 0) {
+        // PCSS: soft with distance from the caster (Babylon turns depth clamping off for it, which it needs)
+        csm.useContactHardeningShadow = true;
+        csm.contactHardeningLightSizeUVRatio = quality.contactHardening;
+        csm.penumbraDarkness = 1;
+      } else csm.usePercentageCloserFiltering = true;
       csm.filteringQuality = FILTERING[quality.filtering];
       csm.darkness = 0.15;
       // Babylon's CSM renders one layered map: no per-cascade refresh, and freezing the casters' bounding info would

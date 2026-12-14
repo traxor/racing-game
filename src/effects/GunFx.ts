@@ -1,21 +1,42 @@
-// GunFx: the gatling's presentation, browser only (the headless session never builds it): tracers, impact sparks on
-// cars and dust where a round meets the ground or scenery. Pooled thin instances (one mesh per kind, one
-// StandardMaterial each, unlit: the WebGPU varying budget), fixed capacities, no allocation per round in steady state.
-// The muzzle flash and the barrels live on the car's turret mesh (CarModel); this class has no per-car state.
-import { Color3 } from "@babylonjs/core/Maths/math.color";
+// GunFx: the gatling's presentation, browser only (the headless session never builds it): tracers, ricochet sparks, flashes,
+// dust and debris chips. Camera-facing soft billboards (effects/billboardShader.ts, HDR so they bloom) in two pools: one
+// additive (tracers, sparks, flashes), one alpha-blended (dust, chips): two draw calls. Fixed capacities, preallocated
+// particles, no allocation per round or per frame; the oldest entry is dropped when a ring is full. The maths is
+// effects/gunFxMath.ts. The muzzle flash and the barrels live on the car's turret mesh (CarModel); no per-car state here.
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import type { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import type { Scene } from "@babylonjs/core/scene";
+import type { ShaderMaterial } from "@babylonjs/core/Materials/shaderMaterial";
 import { TUNING } from "../config/tuning";
+import { BillboardPool, SHAPE_CHIP, SHAPE_GLOW, SHAPE_PUFF, SHAPE_STREAK } from "./billboardPool";
+import { createBillboardMaterial } from "./billboardShader";
+import {
+  CAR_SPREAD,
+  GROUND_SPREAD,
+  coneDir,
+  flashAlpha,
+  puffAlpha,
+  puffSize,
+  reflectDir,
+  sparkAlpha,
+  sparkColor,
+  sparkSpeed,
+  streakLength,
+} from "./gunFxMath";
+import type { Vec3 } from "./gunFxMath";
 
-const TRACERS = 48;
-const SPARKS = 96;
-const DUST = 32;
+const TRACERS = 64;
+const SPARKS = 320;
+const FLASHES = 48;
+const DUST = 64;
+const CHIPS = 128;
 const TRACER_LEN = 5; // m of the streak behind its head
-const SPARK_LIFE = 0.3;
+const TRACER_WIDTH = 0.07;
+const FLASH_LIFE = 0.05;
 const DUST_LIFE = 0.7;
+const GRAVITY = 14;
 
 /** A pool of thin instances of one mesh: `count` live entries are written to the matrix buffer each update. */
 export class Pool {
@@ -115,19 +136,8 @@ export class Pool {
   }
 }
 
-interface Streak {
-  x: number;
-  y: number;
-  z: number;
-  dx: number;
-  dy: number;
-  dz: number;
-  /** Distance of the head along the path, and the path length. */
-  head: number;
-  len: number;
-}
-
-interface Bit {
+/** A preallocated particle: position, velocity, age / life, a size parameter, the ground height it bounces on. */
+interface Prt {
   x: number;
   y: number;
   z: number;
@@ -135,62 +145,83 @@ interface Bit {
   vy: number;
   vz: number;
   age: number;
+  life: number;
+  size: number;
+  seed: number;
+  y0: number;
+  heat: number;
+  bounced: boolean;
+}
+
+/** A fixed ring of particles: a spawn takes the next slot (the oldest when full); a particle lives while age < life. */
+class Ring {
+  readonly items: Prt[] = [];
+  private next = 0;
+  constructor(readonly capacity: number) {
+    for (let i = 0; i < capacity; i++) {
+      this.items.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 1,
+        life: 0,
+        size: 0,
+        seed: 0,
+        y0: 0,
+        heat: 1,
+        bounced: false,
+      });
+    }
+  }
+  spawn(): Prt {
+    const p = this.items[this.next]!;
+    this.next = (this.next + 1) % this.capacity;
+    p.age = 0;
+    p.bounced = false;
+    return p;
+  }
+  clear(): void {
+    for (const p of this.items) {
+      p.age = 1;
+      p.life = 0;
+    }
+  }
 }
 
 export class GunFx {
-  private readonly tracerPool: Pool;
-  private readonly sparkPool: Pool;
-  private readonly dustPool: Pool;
-  private readonly mats: StandardMaterial[] = [];
-  private readonly tracers: Streak[] = [];
-  private readonly sparks: Bit[] = [];
-  private readonly dust: Bit[] = [];
+  private readonly addPool: BillboardPool;
+  private readonly alphaPool: BillboardPool;
+  private readonly mats: ShaderMaterial[] = [];
+  private readonly tracers = new Ring(TRACERS);
+  private readonly sparks = new Ring(SPARKS);
+  private readonly flashes = new Ring(FLASHES);
+  private readonly dust = new Ring(DUST);
+  private readonly chips = new Ring(CHIPS);
+  private readonly dir: Vec3 = [0, 1, 0];
+  private readonly ref: Vec3 = [0, 1, 0];
+  private readonly col: Vec3 = [1, 1, 1];
   private seed = 12345;
 
   constructor(scene: Scene) {
-    const mk = (name: string, color: Color3, alpha = 1): StandardMaterial => {
-      const m = new StandardMaterial(name, scene);
-      m.disableLighting = true;
-      m.emissiveColor = color;
-      m.diffuseColor = Color3.Black();
-      m.specularColor = Color3.Black();
-      m.alpha = alpha;
-      this.mats.push(m);
-      return m;
-    };
-    this.tracerPool = new Pool(
-      scene,
-      "gunTracers",
-      TRACERS,
-      { w: 0.1, h: 0.1, d: 1 },
-      mk("gunTracerMat", new Color3(2.2, 1.5, 0.5)),
-    );
-    this.sparkPool = new Pool(
-      scene,
-      "gunSparks",
-      SPARKS,
-      { w: 0.12, h: 0.12, d: 0.12 },
-      mk("gunSparkMat", new Color3(1.8, 1.2, 0.5)),
-    );
-    this.dustPool = new Pool(
-      scene,
-      "gunDust",
-      DUST,
-      { w: 0.5, h: 0.5, d: 0.5 },
-      mk("gunDustMat", new Color3(0.55, 0.5, 0.42), 0.4),
-    );
+    const add = createBillboardMaterial(scene, "gunFxAddMat", true);
+    const alpha = createBillboardMaterial(scene, "gunFxAlphaMat", false);
+    this.mats.push(add, alpha);
+    this.addPool = new BillboardPool(scene, "gunFxAdd", TRACERS + SPARKS + FLASHES, add);
+    this.alphaPool = new BillboardPool(scene, "gunFxAlpha", DUST + CHIPS, alpha);
   }
 
-  /** Warm-up: parks one instance of every pool far below the world (the thin-instance shader variants compile with a count above 0). */
+  /** Warm-up: parks one instance of each pool far below the world (the thin-instance shader variants compile with a count above 0). */
   warm(at: Vector3): void {
-    this.tracerPool.warm(at);
-    this.sparkPool.warm(at);
-    this.dustPool.warm(at);
+    this.addPool.warm(at);
+    this.alphaPool.warm(at);
   }
 
   /** Warm-up over: the pools are empty again (and hidden). */
   endWarm(): void {
-    for (const p of [this.tracerPool, this.sparkPool, this.dustPool]) {
+    for (const p of [this.addPool, this.alphaPool]) {
       p.begin();
       p.end();
     }
@@ -209,100 +240,235 @@ export class GunFx {
     const dz = to.z - from.z;
     const len = Math.hypot(dx, dy, dz);
     if (len < 0.5) return;
-    if (this.tracers.length >= TRACERS) this.tracers.shift();
-    this.tracers.push({ x: from.x, y: from.y, z: from.z, dx: dx / len, dy: dy / len, dz: dz / len, head: 0, len });
+    const t = this.tracers.spawn();
+    t.x = from.x;
+    t.y = from.y;
+    t.z = from.z;
+    t.vx = dx / len;
+    t.vy = dy / len;
+    t.vz = dz / len;
+    t.size = 0; // head distance along the path
+    t.life = len; // path length
   }
 
-  /** Sparks on a car (`car` true) or a puff of dust on the ground / scenery at `at`. */
-  impact(at: Vector3, car: boolean): void {
-    if (car) {
-      for (let i = 0; i < 4; i++) {
-        if (this.sparks.length >= SPARKS) this.sparks.shift();
-        this.sparks.push({
-          x: at.x,
-          y: at.y,
-          z: at.z,
-          vx: (this.rnd() - 0.5) * 8,
-          vy: this.rnd() * 5 + 1,
-          vz: (this.rnd() - 0.5) * 8,
-          age: 0,
-        });
-      }
+  /**
+   * A round ended at `at`: on a car (`car` true) hot metal sparks and a flash; else a ricochet off the ground / scenery:
+   * a flash, sparks thrown along the incoming ray `from` -> `at` mirrored about the ground, a dust puff and dark chips.
+   * `from` (the muzzle) is optional: without it the incoming ray is a random shallow one.
+   */
+  impact(at: Vector3, car: boolean, from?: Vector3): void {
+    let ix: number;
+    let iy: number;
+    let iz: number;
+    if (from) {
+      ix = at.x - from.x;
+      iy = at.y - from.y;
+      iz = at.z - from.z;
     } else {
-      if (this.dust.length >= DUST) this.dust.shift();
-      this.dust.push({
-        x: at.x,
-        y: at.y,
-        z: at.z,
-        vx: (this.rnd() - 0.5) * 1.5,
-        vy: 1 + this.rnd(),
-        vz: (this.rnd() - 0.5) * 1.5,
-        age: 0,
-      });
+      const a = this.rnd() * Math.PI * 2;
+      ix = Math.cos(a);
+      iz = Math.sin(a);
+      iy = -0.35;
     }
+    if (car) {
+      this.addFlash(at, 0.55, 3.6, 2.9, 1.8);
+      // back along the shot, lifted: a wide shower
+      const l = Math.hypot(ix, iy, iz) || 1;
+      this.ref[0] = -ix / l;
+      this.ref[1] = Math.max(-iy / l, 0) + 0.45;
+      this.ref[2] = -iz / l;
+      const rl = Math.hypot(this.ref[0], this.ref[1], this.ref[2]);
+      const n = 5 + (this.rnd() < 0.5 ? 1 : 0) + (this.rnd() < 0.3 ? 1 : 0);
+      for (let i = 0; i < n; i++) {
+        coneDir(this.ref[0] / rl, this.ref[1] / rl, this.ref[2] / rl, CAR_SPREAD, this.rnd(), this.rnd(), this.dir);
+        this.addSpark(at, 0.7 + this.rnd() * 0.6, 1.35, 0.75);
+      }
+      return;
+    }
+    this.addFlash(at, 0.3, 3.0, 2.3, 1.4);
+    reflectDir(ix, iy, iz, this.ref);
+    const n = 3 + (this.rnd() < 0.6 ? 1 : 0) + (this.rnd() < 0.3 ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      coneDir(this.ref[0], this.ref[1], this.ref[2], GROUND_SPREAD, this.rnd(), this.rnd(), this.dir);
+      this.addSpark(at, 1, 1, 1);
+    }
+    // one dust puff: rises slowly, drifts a little along the bounce
+    const d = this.dust.spawn();
+    d.x = at.x;
+    d.y = at.y + 0.08;
+    d.z = at.z;
+    d.vx = this.ref[0] * 0.9 + (this.rnd() - 0.5) * 0.5;
+    d.vy = 0.5 + this.rnd() * 0.4;
+    d.vz = this.ref[2] * 0.9 + (this.rnd() - 0.5) * 0.5;
+    d.life = DUST_LIFE;
+    d.seed = this.rnd() * 10;
+    // 2-3 dark chips that fall and bounce once off the hit height
+    const cn = 2 + (this.rnd() < 0.5 ? 1 : 0);
+    for (let i = 0; i < cn; i++) {
+      const c = this.chips.spawn();
+      c.x = at.x;
+      c.y = at.y + 0.04;
+      c.z = at.z;
+      c.vx = this.ref[0] * 3 + (this.rnd() - 0.5) * 4;
+      c.vy = 2.5 + this.rnd() * 3;
+      c.vz = this.ref[2] * 3 + (this.rnd() - 0.5) * 4;
+      c.y0 = at.y;
+      c.life = 0.5 + this.rnd() * 0.3;
+      c.size = 0.05 + this.rnd() * 0.05;
+      c.seed = this.rnd();
+    }
+  }
+
+  private addFlash(at: Vector3, size: number, r: number, g: number, b: number): void {
+    const f = this.flashes.spawn();
+    f.x = at.x;
+    f.y = at.y + 0.05;
+    f.z = at.z;
+    f.life = FLASH_LIFE;
+    f.size = size;
+    f.vx = r;
+    f.vy = g;
+    f.vz = b;
+  }
+
+  /** A spark along this.dir from `at`: speed, life and heat randomised; `speedK` / `lifeK` scale a car's livelier sparks. */
+  private addSpark(at: Vector3, speedK: number, heat: number, lifeK: number): void {
+    const s = this.sparks.spawn();
+    const v = sparkSpeed(this.rnd()) * speedK;
+    s.x = at.x;
+    s.y = at.y + 0.03;
+    s.z = at.z;
+    s.vx = this.dir[0] * v;
+    s.vy = this.dir[1] * v;
+    s.vz = this.dir[2] * v;
+    s.life = (0.12 + this.rnd() * 0.18) * (lifeK < 1 ? 1 : lifeK);
+    s.heat = heat;
+    s.size = 0.05 + this.rnd() * 0.03;
   }
 
   update(dt: number): void {
     const speed = TUNING.weapons.gatling.tracerSpeed;
-    const tp = this.tracerPool;
-    tp.begin();
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const t = this.tracers[i]!;
-      t.head += speed * dt;
-      const tail = Math.max(0, t.head - TRACER_LEN);
-      if (tail >= t.len) {
-        this.tracers.splice(i, 1);
+    const ap = this.addPool;
+    ap.begin();
+    // tracers: a streak with a hot core flying the path
+    for (const t of this.tracers.items) {
+      if (t.life <= 0) continue;
+      t.size += speed * dt;
+      const tail = Math.max(0, t.size - TRACER_LEN);
+      if (tail >= t.life) {
+        t.life = 0;
         continue;
       }
-      const a = tail;
-      const b = Math.min(t.len, t.head);
-      const mid = (a + b) / 2;
-      tp.pushStreak(t.x + t.dx * mid, t.y + t.dy * mid, t.z + t.dz * mid, t.dx, t.dy, t.dz, Math.max(0.2, b - a));
+      const b = Math.min(t.life, t.size);
+      const len = Math.max(0.3, b - tail);
+      const mid = (tail + b) / 2;
+      ap.push(
+        t.x + t.vx * mid,
+        t.y + t.vy * mid,
+        t.z + t.vz * mid,
+        TRACER_WIDTH,
+        t.vx * len,
+        t.vy * len,
+        t.vz * len,
+        SHAPE_STREAK,
+        3.2,
+        2.0,
+        0.7,
+        1,
+      );
     }
-    tp.end();
+    // sparks: streaks along their velocity, cooling and fading
+    const col = this.col;
+    for (const s of this.sparks.items) {
+      if (s.age >= s.life) continue;
+      s.age += dt;
+      if (s.age >= s.life) continue;
+      s.vy -= GRAVITY * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.z += s.vz * dt;
+      const k = s.age / s.life;
+      const sp = Math.hypot(s.vx, s.vy, s.vz);
+      const len = streakLength(sp);
+      const inv = sp > 1e-6 ? len / sp : 0;
+      sparkColor(k, s.heat, col);
+      ap.push(
+        s.x,
+        s.y,
+        s.z,
+        s.size,
+        s.vx * inv,
+        s.vy * inv,
+        s.vz * inv,
+        SHAPE_STREAK,
+        col[0],
+        col[1],
+        col[2],
+        sparkAlpha(k),
+      );
+    }
+    // flashes: a short, bright round glow that swells a little
+    for (const f of this.flashes.items) {
+      if (f.age >= f.life) continue;
+      f.age += dt;
+      if (f.age >= f.life) continue;
+      const k = f.age / f.life;
+      ap.push(f.x, f.y, f.z, f.size * (1 + 0.6 * k), 0, 0, 0, SHAPE_GLOW, f.vx, f.vy, f.vz, flashAlpha(k));
+    }
+    ap.end();
 
-    const sp = this.sparkPool;
-    sp.begin();
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const b = this.sparks[i]!;
-      b.age += dt;
-      if (b.age >= SPARK_LIFE) {
-        this.sparks.splice(i, 1);
-        continue;
-      }
-      b.vy -= 14 * dt;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.z += b.vz * dt;
-      sp.push(b.x, b.y, b.z, 1 - b.age / SPARK_LIFE);
+    const lp = this.alphaPool;
+    lp.begin();
+    for (const d of this.dust.items) {
+      if (d.age >= d.life) continue;
+      d.age += dt;
+      if (d.age >= d.life) continue;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      const damp = Math.max(0, 1 - 2.5 * dt);
+      d.vx *= damp;
+      d.vz *= damp;
+      d.vy *= Math.max(0, 1 - 1.2 * dt);
+      const k = d.age / d.life;
+      lp.push(d.x, d.y, d.z, puffSize(k), 0, 0, 0, SHAPE_PUFF, 0.62, 0.56, 0.47, puffAlpha(k), d.seed);
     }
-    sp.end();
-
-    const dp = this.dustPool;
-    dp.begin();
-    for (let i = this.dust.length - 1; i >= 0; i--) {
-      const b = this.dust[i]!;
-      b.age += dt;
-      if (b.age >= DUST_LIFE) {
-        this.dust.splice(i, 1);
-        continue;
+    for (const c of this.chips.items) {
+      if (c.age >= c.life) continue;
+      c.age += dt;
+      if (c.age >= c.life) continue;
+      c.vy -= GRAVITY * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.z += c.vz * dt;
+      if (c.y < c.y0 && c.vy < 0) {
+        c.y = c.y0;
+        if (c.bounced) {
+          c.vy = 0;
+          c.vx *= 0.5;
+          c.vz *= 0.5;
+        } else {
+          c.bounced = true;
+          c.vy *= -0.35;
+          c.vx *= 0.6;
+          c.vz *= 0.6;
+        }
       }
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.z += b.vz * dt;
-      const k = b.age / DUST_LIFE;
-      dp.push(b.x, b.y, b.z, 0.5 + k * 1.2);
+      const k = c.age / c.life;
+      lp.push(c.x, c.y, c.z, c.size, 0, 0, 0, SHAPE_CHIP, 0.13, 0.1, 0.08, k < 0.7 ? 0.9 : 0.9 * (1 - (k - 0.7) / 0.3));
     }
-    dp.end();
+    lp.end();
   }
 
   dispose(): void {
-    this.tracerPool.mesh.dispose();
-    this.sparkPool.mesh.dispose();
-    this.dustPool.mesh.dispose();
+    this.addPool.dispose();
+    this.alphaPool.dispose();
     for (const m of this.mats) m.dispose();
-    this.tracers.length = 0;
-    this.sparks.length = 0;
-    this.dust.length = 0;
+    this.mats.length = 0;
+    this.tracers.clear();
+    this.sparks.clear();
+    this.flashes.clear();
+    this.dust.clear();
+    this.chips.clear();
   }
 }

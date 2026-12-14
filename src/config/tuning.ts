@@ -1637,6 +1637,10 @@ export const TUNING = {
     bloomWeight: 0.35,
     depthOfField: false,
     exposure: 1.0,
+    // Tonemapper (v29): ACES (filmic: richer colour, deeper shadows, soft highlight roll-off) or the older KHR PBR
+    // Neutral. ACES renders mid-tones darker, so every exposure (base, night, map themes) is scaled by acesExposure.
+    toneMapping: "aces" as "aces" | "neutral",
+    acesExposure: 1.2,
     contrast: 1.1,
     saturation: 1.0,
     bloomKernel: 48,
@@ -1676,6 +1680,39 @@ export const TUNING = {
     },
     // Light shafts: sun disc mesh + radial scattering (effects/PostProcessing.ts)
     lightShafts: { exposure: 0.16, decay: 0.965, weight: 0.45, density: 0.85, discSize: 120, distance: 1100 },
+    // Sun (effects/SunGlare.ts): an HDR sprite (blooms), a glare post-process (halo, starburst, streak, ghosts, dirt, veil) and
+    // a small exposure dip when looking into it. All glare strengths are linear HDR adds before the tonemapper.
+    dithering: 1 / 255, // tonemapper dither amplitude: removes sky banding
+    sun: {
+      intensity: 1, // multiplier on the linear sun colour
+      sprite: {
+        distance: 4000, // metres (kept inside the camera's far plane): beyond the far hills, so they hide it
+        quadAngle: 0.34, // radians: the whole quad, corona included (the corona is exactly 0 at its border)
+        coreRadius: 0.1, // core disc radius as a fraction of the quad's half width
+        limb: 0.03, // half width of the soft limb (same unit)
+        coronaTight: 0.06, // radius of the hot inner corona
+        coronaWide: 5.5, // exponential falloff of the wide corona
+        coreGain: 60, // linear HDR value of the core (x sun colour)
+        coronaGain: 5, // linear HDR value of the corona's peak
+        coreWhite: 0.7, // 0 = sun coloured core, 1 = white
+      },
+      glare: {
+        halo: 0.5, // wide soft halo around the sun
+        haloSize: 0.08, // its e-folding radius, screen heights
+        star: 4, // six ray starburst
+        starLength: 0.28, // ray length (screen heights, each ray 0.55-1.2x)
+        streak: 0.6, // faint horizontal anamorphic streak
+        ghost: 0.5, // lens ghosts
+        dirt: 0.15, // lens dirt near the sun
+        veil: 0.03, // uniform veiling glare when looking into the sun (lifts the blacks)
+        veilPower: 6, // veil = veil * facing^power
+        visRadius: 0.03, // visibility taps radius, screen heights
+      },
+      exposureDip: 0.07, // max exposure reduction looking into the sun
+      dipPower: 4, // dip share = facing^power * on-screen fade
+      dipTau: 0.35, // seconds
+      skyKeep: { lo: 2.5, hi: 8 }, // atmosphere: sky brighter than this (linear luminance) keeps its brightness (no haze)
+    },
     // TAA: weight of the current frame (history weight = 1 - factor); no reprojection, so it rises with speed
     taa: { factorRest: 0.12, factorFast: 0.7, fastKmh: 150, cutJumpMeters: 12 },
     // SSR (ultra): half resolution, roughness limited

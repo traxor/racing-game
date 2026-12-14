@@ -107,6 +107,8 @@ import { predictionSuites } from "./unitChecksPrediction";
 import { predictedFireSuites } from "./unitChecksPredictedFire";
 import { spectateSuites } from "./unitChecksSpectate";
 import { inputLatencySuites } from "./unitChecksInputLatency";
+import { sunSuites } from "./unitChecksSun";
+import { gunFxSuites } from "./unitChecksGunFx";
 import { UnitRecorder } from "./unitRecorder";
 
 export interface UnitContext {
@@ -1027,6 +1029,8 @@ export function unitSuites(): UnitSuite[] {
     ...tutorialV23Suites(),
     ...deploySuites(),
     ...damageSuites(),
+    ...sunSuites(),
+    ...gunFxSuites(),
     { name: "unit: graphics presets and off flags", run: graphicsPresets },
     { name: "unit: settings parsing", run: settingsSuite },
     { name: "unit: menu logic", run: menuLogic },
