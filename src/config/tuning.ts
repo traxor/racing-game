@@ -2063,6 +2063,7 @@ export const TUNING = {
       horizonM: 500, // m ahead to look for a crossing
       warnLookS: 1.0, // s: the bot only reacts to a window that opens within warnS + this
       obstacleHalfPadM: 0.8,
+      zoneHalfM: 8, // m: half the stretch of road a crossing's event occupies (a bot keeps out of it while it is occupied)
     },
   },
 

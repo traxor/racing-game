@@ -121,6 +121,7 @@ import { ChainWeights } from "../weapons/ChainWeights";
 import { chainThreatened } from "../weapons/chainshot";
 import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
 import { WorldHazards } from "./WorldHazards";
+import type { WorldAwareness } from "../ai/worldHazards";
 import type { WorldOutEvent } from "./WorldHazards";
 import { debugRow, deriveWorldSeed } from "./worldEventMath";
 import type { WorldEventDebug } from "../types";
@@ -618,6 +619,7 @@ export class RaceSession implements GameContext {
     missed: false,
     wrongWay: false,
   };
+  private readonly botWorld: WorldAwareness = { events: [], seed: 0, t: 0, forced: () => null, lapLength: 1, carS: 0 };
   /** Total ms spent in bot brains and how many bot inputs that was (only with `botTimer`). */
   botMsTotal = 0;
   botInputs = 0;
@@ -3208,6 +3210,17 @@ export class RaceSession implements GameContext {
         view.nextCheckpoint = rm.nextCheckpoint(car);
         view.missed = rm.missed(car);
         view.wrongWay = rm.wrongWay(car);
+        const wh = this.worldHazards;
+        if (wh && wh.events.length > 0) {
+          const aw = this.botWorld;
+          aw.events = wh.events;
+          aw.seed = wh.worldSeed;
+          aw.t = this.tickCount * TUNING.sim.fixedDt;
+          aw.forced = wh.forcedOf();
+          aw.lapLength = this.track.length;
+          aw.carS = rm.progress(car) * this.track.length;
+          view.world = aw;
+        }
         const input = ctl.bot!.input(car, this.track, this.traffic, view);
         if (this.botTimer) {
           this.botMsTotal += this.botTimer() - t0;

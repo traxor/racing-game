@@ -14,6 +14,7 @@ import { Tactics } from "./Tactics";
 import { Combat } from "./Combat";
 import { botAssist, resolveBotSkill } from "./skill";
 import { Recovery } from "./Recovery";
+import { worldSpeedCap } from "./worldHazards";
 import type { ZoneSet } from "./DriftPlan";
 import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
 
@@ -165,6 +166,11 @@ export class BotDriver {
       this.tactics.itemOffset = this.combatMind.itemOffset;
       this.tactics.rampTake = this.combatMind.rampTake;
       this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
+      if (race?.world)
+        this.tactics.itemSpeedCap = Math.min(
+          this.tactics.itemSpeedCap,
+          worldSpeedCap(race.world, car.forwardSpeed, this.skillValue.reactionMs, this.skillValue.mistakeRate, this.seedFor()),
+        );
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
       this.combatMind.passing = this.tactics.overtaking;
       // lining up for a ramp on a clear road: follow the road at the ramp's centre line (Combat moves that lateral)

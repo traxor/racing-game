@@ -1,4 +1,5 @@
 // AI bot contracts: difficulty ids, the resolved per-bot skill and the debug view. Pure data, DOM-free.
+import type { WorldAwareness } from "./worldHazards";
 import type { CarAssist } from "../vehicle/CarClass";
 
 export const BOT_DIFFICULTIES = ["easy", "medium", "hard", "expert"] as const;
@@ -75,4 +76,6 @@ export interface BotRaceView {
   missed: boolean;
   /** The race's wrong-way warning. */
   wrongWay: boolean;
+  /** v31: the world events' schedule and this bot's lap distance (race/worldEventMath.ts); absent on maps without events. */
+  world?: WorldAwareness | null;
 }

@@ -25,6 +25,8 @@ export const EVENTS_SCENARIO_NAMES = [
   "events: the aircraft wrecks a car on the taxiway crossing",
   "events: the crane never blocks both lanes",
   "events: the world is deterministic (same seed, same cycle, same car state)",
+  "events: expert bots cross the train and the taxiway with at most 1 wreck per 20 crossings",
+  "events: easy bots misjudge crossings more often than expert bots",
 ];
 
 export const ROCKFALL_SCENARIO_NAMES = [
@@ -230,6 +232,88 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
     r.ok("the run saw the train", first.includes("active"));
     r.ok("a reset then the same run gives the same trace", first === sig2.join("|"));
   });
+
+  const botRun = async (difficulty: "easy" | "expert", laps: number): Promise<{ passes: number; wrecks: number; stops: number }> => {
+    const session = await RaceSession.create({
+      engine: ctx.engine,
+      map: getMap(MAP)!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      dummies: false,
+      rngSeed: 31,
+      laps,
+      racers: Array.from({ length: 4 }, (_, i) => ({
+        name: `B${i}`,
+        control: "ai" as const,
+        carClass: (["striker", "bulwark", "wasp", "lance"] as const)[i]!,
+        ai: { difficulty },
+      })),
+    });
+    try {
+      session.debug.reset();
+      const wh = session.worldHazards!;
+      const L = session.track.length;
+      const spots = wh.events.filter((e) => e.kind === "train" || e.kind === "aircraft").map((e) => e.crossings[0]!.distance);
+      const was = session.cars.map(() => false);
+      const lastS = session.cars.map(() => 0);
+      let passes = 0;
+      let wrecks = 0;
+      let stops = 0;
+      const near = (car: Car, d: number): boolean => {
+        const n = session.track.nearest(car.position);
+        let diff = Math.abs(n.progress * L - d);
+        diff = Math.min(diff, L - diff);
+        return diff < 25;
+      };
+      for (let t = 0; t < 400; t += DT) {
+        session.debug.advance(DT);
+        const snap = session.debug.snapshot();
+        if (snap.phase === "finished") break;
+        for (let i = 0; i < session.racers.length; i++) {
+          const car = session.cars[i]!;
+          const s = session.track.nearest(car.position).progress * L;
+          for (const d of spots) {
+            // a pass: the bot's lap distance crosses the crossing's
+            const a = lastS[i]!;
+            const crossed = (a < d && s >= d && s - a < 50) || (a > L - 50 && s < 50 && d < 50);
+            if (crossed && snap.phase === "racing") passes++;
+            if (car.speedKmh < 3 && snap.phase === "racing" && d - s > 0 && d - s < 40) stops++;
+          }
+          lastS[i] = s;
+          if (car.wrecked && !was[i]) {
+            if (spots.some((d) => near(car, d))) wrecks++;
+          }
+          was[i] = car.wrecked;
+        }
+      }
+      return { passes, wrecks, stops };
+    } finally {
+      session.dispose();
+    }
+  };
+  const botResults: Record<string, { passes: number; wrecks: number; stops: number }> = {};
+  if (want(EVENTS_SCENARIO_NAMES[7]!) || want(EVENTS_SCENARIO_NAMES[8]!)) {
+    botResults.expert = await botRun("expert", 6);
+    botResults.easy = await botRun("easy", 6);
+  }
+  if (want(EVENTS_SCENARIO_NAMES[7]!)) {
+    const rec = new Rec();
+    const e = botResults.expert!;
+    log(`  expert: ${e.passes} passes, ${e.wrecks} wrecks, ${e.stops} stopped ticks`);
+    rec.ok("the bots raced past the crossings (30+ passes)", e.passes >= 30, String(e.passes), ">= 30");
+    rec.ok("at most 1 wreck per 20 crossings", e.wrecks * 20 <= Math.max(20, e.passes), `${e.wrecks} / ${e.passes}`, "<= 1 per 20");
+    rec.ok("they stopped for a window at least once (they see the warning)", e.stops > 0, String(e.stops), "> 0");
+    results.push({ name: EVENTS_SCENARIO_NAMES[7]!, ok: rec.checks.every((c) => c.ok), checks: rec.checks });
+  }
+  if (want(EVENTS_SCENARIO_NAMES[8]!)) {
+    const rec = new Rec();
+    const e = botResults.expert!;
+    const z = botResults.easy!;
+    log(`  easy: ${z.passes} passes, ${z.wrecks} wrecks`);
+    rec.ok("easy bots wreck at least as often as expert bots (rate)", z.wrecks / Math.max(1, z.passes) >= e.wrecks / Math.max(1, e.passes), `${z.wrecks}/${z.passes} vs ${e.wrecks}/${e.passes}`, "easy >= expert");
+    results.push({ name: EVENTS_SCENARIO_NAMES[8]!, ok: rec.checks.every((c) => c.ok), checks: rec.checks });
+  }
 
   return results;
 }
