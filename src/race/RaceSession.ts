@@ -123,7 +123,7 @@ import { IceHoles, holeAge, holeLive, holePhase, isIce } from "./IceHoles";
 import { WorldHazards } from "./WorldHazards";
 import type { WorldAwareness } from "../ai/worldHazards";
 import type { WorldOutEvent } from "./WorldHazards";
-import { debugRow, deriveWorldSeed } from "./worldEventMath";
+import { crossingState, debugRow, deriveWorldSeed, newCrossingState } from "./worldEventMath";
 import type { WorldEventDebug } from "../types";
 import { pickWarning, warningText } from "./hazardWarnings";
 import { HazardWarning } from "../ui/hud/HazardWarning";
@@ -1822,6 +1822,7 @@ export class RaceSession implements GameContext {
     const car = this.viewCar;
     if (!car || this.headless) return;
     const tick = this.replica ? this.iceDisplayTick : this.tickCount;
+    this.worldCues(wh, car, tick * TUNING.sim.fixedDt);
     const L = this.track.length;
     const carS = lapDistance(this.raceManager.progress(car), L);
     const w = pickWarning(wh.events, wh.rocks, wh.zones, wh.worldSeed, tick, wh.forcedOf(), carS, L);
@@ -1830,6 +1831,28 @@ export class RaceSession implements GameContext {
     if (w && w.kind !== "rockfall" && w.seconds <= TUNING.world.bellLeadS && tick - this.lastBellTick >= TUNING.world.bellEveryTicks) {
       this.lastBellTick = tick;
       this.audio?.worldCue("crossingBell", this.tmpHit.set(car.position.x + 0, car.position.y, car.position.z));
+    }
+  }
+
+  private readonly worldCued = new Set<string>();
+  private readonly cueState = newCrossingState();
+  /** The train horn and the jet's roar: once per cycle, at the crossing, when its window is about to open within earshot of the view car. */
+  private worldCues(wh: WorldHazards, car: Car, t: number): void {
+    if (!this.audio) return;
+    if (this.worldCued.size > 64) this.worldCued.clear();
+    for (const re of wh.events) {
+      if (re.kind !== "train" && re.kind !== "aircraft") continue;
+      for (let ci = 0; ci < re.crossings.length; ci++) {
+        const c = re.crossings[ci]!;
+        if (!c.hazardous) continue;
+        const st = crossingState(re, ci, wh.worldSeed, t, wh.forcedStart[re.index] ?? null, this.cueState);
+        if (st.phase !== "warn" || st.toOpenS > 3.2) continue;
+        const key = `${re.id}:${ci}:${st.window.n}`;
+        if (this.worldCued.has(key)) continue;
+        this.worldCued.add(key);
+        if (Math.hypot(car.position.x - c.x, car.position.z - c.z) > 700) continue;
+        this.audio.worldCue(re.kind === "train" ? "trainHorn" : "jetPass", this.tmpHit.set(c.x, c.y + 3, c.z));
+      }
     }
   }
 
