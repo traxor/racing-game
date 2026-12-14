@@ -426,6 +426,8 @@ export interface DebugApi {
   reset(opts?: ResetOptions): void;
   /** The result RaceSession.onFinished delivered for the current race (since the last reset), or null. */
   raceResult(): RaceResult | null;
+  /** Completed lap times (cool-down laps after the finish do not count) and finish time (null while racing) of racer `racer`. */
+  racerTimes(racer: number): { lapTimes: number[]; finishTime: number | null };
   /** Points the camera subject (camera, listener, probe, headlights, HUD subject, nametags, minimap) at racer `racer`,
    *  or back at the own car with null (RaceSession.setViewCar; presentation only, nothing is built). False for an index
    *  that is not a racer. */

@@ -82,6 +82,7 @@ export interface DebugHost {
   raceTime(): number;
   totalLaps(): number;
   result(): RaceResult | null;
+  racerTimes(racer: number): { lapTimes: number[]; finishTime: number | null };
   setViewCar(racer: number | null): boolean;
   viewCars(): { own: number; view: number };
   spectate(on: boolean | "auto"): boolean;
@@ -244,6 +245,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     setRealtime: (on) => host.setRealtime(on),
     reset: (opts) => host.reset(opts),
     raceResult: () => host.result(),
+    racerTimes: (i) => host.racerTimes(i),
     setViewCar: (racer) => host.setViewCar(racer),
     viewCars: () => host.viewCars(),
     spectate: (on) => host.spectate(on),
