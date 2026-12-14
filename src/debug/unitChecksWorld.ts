@@ -72,7 +72,7 @@ const ZONE: RockfallZoneSpec = {
   triggerByBlast: true,
 };
 
-const zoneCtx = { locate: ctx.locate, halfWidthAt: ctx.halfWidthAt };
+const zoneCtx = { locate: (d: number, l: number) => ctx.locate(d, l), halfWidthAt: (d: number) => ctx.halfWidthAt(d) };
 
 function schedule(r: UnitRecorder): void {
   const seed = deriveWorldSeed(12345);
