@@ -819,6 +819,7 @@ export class Terrain {
   private buildTileMeshes(tiled: TiledHeights, minLod: number): void {
     const L = tiled.layout;
     const dists = this.spec.tiles!.lodDistances ?? TUNING.longMap.terrain.lodDistances;
+    const cull = this.spec.tiles!.cullDistance ?? TUNING.longMap.terrain.cullDistance;
     const mat = new StandardMaterial("terrainMat", this.scene);
     const palette = {
       forest: new Color3(0.18, 0.3, 0.14),
@@ -849,7 +850,7 @@ export class Terrain {
     };
     for (const t of tiled.all()) {
       if (!t.near) {
-        build(t, L.lods.length - 1); // far: the data is the coarsest spacing already
+        build(t, L.lods.length - 1).addLODLevel(cull, null); // far: the data is the coarsest spacing already
         continue;
       }
       let master: Mesh | null = null;
@@ -858,6 +859,7 @@ export class Terrain {
         if (!master) master = m;
         else master.addLODLevel(dists[lod - 1] ?? dists[dists.length - 1]!, m);
       }
+      master?.addLODLevel(cull, null);
     }
   }
 

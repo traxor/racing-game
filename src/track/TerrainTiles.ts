@@ -433,7 +433,7 @@ export function visibleTileTriangles(
     const mx = t.x0 + L.tileSize / 2;
     const mz = t.z0 + L.tileSize / 2;
     const d = Math.hypot(mx - cx, mz - cz);
-    if (d - L.tileSize * 0.71 > range) continue;
+    if (d >= range) continue; // Terrain culls a tile by its centre (addLODLevel(cull, null))
     const lodStrideOf = (lod: number): number => Math.round(L.lods[Math.min(lod, L.lods.length - 1)]! / t.cell);
     const want = lodForDistance(d, dists);
     // a far tile's data is already the coarsest: stride 1

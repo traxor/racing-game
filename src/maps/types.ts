@@ -383,6 +383,8 @@ export interface TerrainTilesSpec {
   corridor?: number;
   /** Camera distances (tile centre, metres, at drawDistance 1) where LOD 1 and LOD 2 take over. Default [800, 1800]. */
   lodDistances?: number[];
+  /** A tile is not drawn beyond this camera distance (tile centre, metres). Default 3000. */
+  cullDistance?: number;
 }
 
 export interface BoundarySpec {

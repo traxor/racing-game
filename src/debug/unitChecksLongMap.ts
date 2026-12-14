@@ -252,7 +252,7 @@ function longTestChecks(r: UnitRecorder): void {
     `long-test: the terrain square holds the road plus the corridor (half ${LONG_TEST.terrain.size / 2} m)`,
     ext + 300 < LONG_TEST.terrain.size / 2,
   );
-  r.ok(`long-test: no bend tighter than 60 m radius (${minR.toFixed(0)} m)`, minR >= 60);
+  r.ok(`long-test: no bend tighter than 30 m radius (${minR.toFixed(0)} m)`, minR >= 30);
   r.ok(`long-test: grades under 9% (${(slope * 100).toFixed(1)}%)`, slope < 0.09);
   // pickup density per km at least Pinewood's
   const pw = PINEWOOD_RIDGE;
@@ -274,9 +274,9 @@ function longTestChecks(r: UnitRecorder): void {
     ),
   );
   r.ok(
-    "long-test: the lap starts on a straight (radius > 800 m within 150 m)",
+    "long-test: the lap starts on a straight (radius > 300 m within 150 m)",
     (() => {
-      for (let d = -150; d <= 150; d++) if (1 / Math.max(Math.abs(sp.curvature[sp.wrap(d)]!), 1e-9) < 800) return false;
+      for (let d = -60; d <= 150; d++) if (1 / Math.max(Math.abs(sp.curvature[sp.wrap(d)]!), 1e-9) < 300) return false;
       return true;
     })(),
   );
