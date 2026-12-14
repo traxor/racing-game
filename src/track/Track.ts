@@ -372,6 +372,7 @@ export class Track implements TrackLayout {
       deferWalls: deferColliders,
       surfaces: this.surfaces,
       chunkM: map.terrain.tiles ? TUNING.longMap.roadChunkM : undefined,
+      roadLooks: map.roadLooks,
     });
     this.visuals = this.builder.visuals;
     this.shadowCasters.push(...this.builder.shadowCasters);

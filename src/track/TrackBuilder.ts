@@ -24,13 +24,13 @@ import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { CollisionGroup } from "../types";
 import type { BoundaryContour } from "./Boundary";
-import type { SurfaceRange } from "../maps/types";
+import type { RoadLookRange, SurfaceRange } from "../maps/types";
 import { barrierBoxes, barrierLateral, barrierPieceHull, barrierRuns } from "./barrierRuns";
 import type { BarrierRun } from "./barrierRuns";
 import { iceLaneSegments } from "./iceLane";
 import type { IceLaneSegment } from "./iceLane";
 import { markRoadBody, markSurfaceBody } from "./RoadSurface";
-import { surfaceAtDistance } from "./arcRanges";
+import { inArcRange, surfaceAtDistance } from "./arcRanges";
 import type { Terrain } from "./Terrain";
 import { inGapAlong } from "./rampFlight";
 import type { RampGap } from "./rampFlight";
@@ -103,6 +103,8 @@ export interface BuilderOptions {
   /** Build the road ribbon (visual and collider), the edge lines and the curbs in pieces of about this many metres, so
    *  frustum culling works on a long lap (tiled-terrain maps: TUNING.longMap.roadChunkM). Default: one piece. */
   chunkM?: number;
+  /** Visual road looks (MapDefinition.roadLooks): cobbles and an embedded freight rail, one extra merged mesh. */
+  roadLooks?: readonly RoadLookRange[];
 }
 
 /** Drawbridge divider wall along a gap's inner edge: height above the road (a jumping car clears it, a car on the
@@ -289,6 +291,7 @@ export class TrackBuilder {
     if (!opts.deferWalls) runSync(this.completeWalls(false));
     if (!opts.lite) {
       this.buildLines();
+      if (opts.roadLooks?.length) this.buildRoadLooks(opts.roadLooks);
       if (opts.kerbStyle === "curb") this.buildCurbs();
       else this.buildKerbs();
       this.buildPads(terrain);
@@ -604,6 +607,57 @@ export class TrackBuilder {
     const start = this.track(md.build("startLine", this.scene));
     start.material = this.mat("startMat", new Color3(1, 1, 1));
     this.visuals.lines.push(start);
+  }
+
+  // ------------------------------------------------------------------ road looks
+
+  /** Cobbles (a strip of per-cell tinted quads just over the road, inside the edge lines) and, for "cobbleRail", two
+   *  steel rails (standard gauge) with a flush groove either side, in one merged vertex-coloured mesh. Visual only. */
+  private buildRoadLooks(looks: readonly RoadLookRange[]): void {
+    const sp = this.sp;
+    const md = new MeshData();
+    const hash = (a: number, b: number): number => {
+      let h = Math.imul(a ^ 0x9e3779b1, 0x85ebca6b) ^ Math.imul(b + 0x27d4eb2f, 0xc2b2ae35);
+      h ^= h >>> 15;
+      return (h >>> 0) / 4294967296;
+    };
+    const RAIL_C = -1.6; // lateral centre of the track, m (left of the line)
+    const GAUGE = 1.435;
+    for (let i = 0; i < this.K; i++) {
+      const d = (i + 0.5) * sp.ds;
+      let look: RoadLookRange["look"] | null = null;
+      for (const r of looks) if (inArcRange(d, r, sp.length)) look = r.look;
+      if (!look || this.isBridge[i]) continue;
+      const up = this.upOf(i);
+      const hw = Math.min(sp.hw[sp.wrap(i)]!, sp.hw[sp.wrap(i + 1)]!) - 0.95;
+      const cells = Math.max(2, Math.round((2 * hw) / 0.9));
+      const quad = (l0: number, l1: number, lift: number, col: V3): void => {
+        md.quad(
+          this.pt(i, l0, lift),
+          this.pt(i, l1, lift),
+          this.pt(i + 1, l0, lift),
+          this.pt(i + 1, l1, lift),
+          up,
+          col,
+        );
+      };
+      for (let c = 0; c < cells; c++) {
+        const t = 0.2 + 0.09 * hash(i, c);
+        quad(-hw + (2 * hw * c) / cells, -hw + (2 * hw * (c + 1)) / cells, 0.03, [t, t * 1.02, t * 1.08]);
+      }
+      if (look === "cobbleRail") {
+        for (const side of [-1, 1]) {
+          const x = RAIL_C + (side * GAUGE) / 2;
+          quad(x - 0.2, x - 0.07, 0.036, [0.06, 0.06, 0.07]); // groove
+          quad(x - 0.07, x + 0.07, 0.05, [0.5, 0.48, 0.46]); // rail head
+          quad(x + 0.07, x + 0.2, 0.036, [0.06, 0.06, 0.07]);
+        }
+      }
+    }
+    if (!md.pos.length) return;
+    const mesh = this.track(md.build("roadLooks", this.scene));
+    mesh.material = this.mat("roadLooks", new Color3(1, 1, 1));
+    this.visuals.lines.push(mesh);
   }
 
   // ------------------------------------------------------------------ kerbs

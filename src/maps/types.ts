@@ -232,6 +232,12 @@ export interface ArcRange {
   to: number;
 }
 
+/** A visual road look over an arc range (MapDefinition.roadLooks). Visual only: grip, colliders and the AI are unchanged.
+ *  "cobble": a cobblestone surface; "cobbleRail": cobbles with a freight rail track embedded in the lane. */
+export interface RoadLookRange extends ArcRange {
+  look: "cobble" | "cobbleRail";
+}
+
 /** A bridge range. `flare`: at the range's start both parapets begin this many metres outside the road edge and
  *  close in to it over TUNING.track.build.bridgeFlareLength (a flared end, as on real highways), so a car running wide
  *  at a deck that starts at street level glances off instead of hitting a blunt parapet end. Default 0. */
@@ -555,6 +561,8 @@ export interface MapDefinition {
   bridges?: BridgeSpec[];
   /** Arc ranges of non-asphalt road (the ice lane over a frozen lake). */
   surfaces?: SurfaceRange[];
+  /** Visual road looks (cobble, cobble + embedded rail) over arc ranges; additive, visual only (src/track/TrackBuilder.ts). */
+  roadLooks?: RoadLookRange[];
   /** Road tunnels. */
   tunnels?: TunnelSpec[];
   /** Tutorial map only: the named zones the tutorial script (src/tutorial/script.ts) triggers on, ascending. */
