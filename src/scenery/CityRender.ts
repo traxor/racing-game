@@ -271,6 +271,7 @@ export async function buildCity(
 
   // ---------------------------------------------------------------- facade materials + building id raster
   const stockholm = map.city?.palette === "stockholm";
+  const newyork = map.city?.palette === "newyork";
   await pause();
   const raster = buildingIdRaster(layout.buildings, low ? 1024 : 2048);
   await pause();
@@ -491,7 +492,7 @@ export async function buildCity(
       g = { brick: new Soup(), plaster: new Soup() };
       buildingBuckets.set(id, g);
     }
-    buildBuilding(facadeOf(b.style, stockholm, b.seed) === "brick" ? g.brick : g.plaster, b, !low);
+    buildBuilding(facadeOf(b.style, stockholm, b.seed, newyork) === "brick" ? g.brick : g.plaster, b, !low, newyork);
   }
   const reflectChunks: ReflectChunk[] = [];
   progress(0.5);
