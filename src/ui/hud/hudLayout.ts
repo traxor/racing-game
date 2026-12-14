@@ -20,7 +20,7 @@ export interface Pose {
   width?: number;
 }
 
-export type PoseKey = "speed" | "health" | "healthText" | "damage" | "repair" | "minimap" | "topRight";
+export type PoseKey = "speed" | "health" | "healthText" | "shield" | "damage" | "repair" | "minimap" | "topRight";
 
 export const TOUCH = {
   /** The pause button sits at ~16 css px + safe area with a ~44 css px diameter (about 44..163 HUD units at 390 px tall). */
@@ -76,6 +76,16 @@ export function touchPoses(safe: SafeArea, d: DesktopRefs, radar = true): Record
       cx: 0.5,
       cy: 0.5,
       width: T.healthTextWidth,
+    },
+    // left of the HP text, same row
+    shield: {
+      h: "right",
+      v: "top",
+      left: -(rb + T.healthWidth + 8 + T.healthTextWidth + 16),
+      top: 26 + safe.top,
+      scale: 1,
+      cx: 0.5,
+      cy: 0.5,
     },
     damage: { h: "right", v: "top", left: -rb, top: 64 + safe.top, scale: T.damageScale, cx: 1, cy: 0 },
     repair: { h: "right", v: "top", left: -(rb + 62), top: 90 + safe.top, scale: 1, cx: 0.5, cy: 0.5 },

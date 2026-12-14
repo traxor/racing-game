@@ -409,6 +409,21 @@ export class TouchControls {
     this.applyOptions();
   }
 
+  /** The small RESET button waits for its second press: `frac` 1..0 = the window left (reads CONFIRM, pulses, ring drains); null = idle. */
+  setResetArmed(frac: number | null): void {
+    const b = this.buttons.resetBtn;
+    if (!b) return;
+    const on = frac !== null;
+    if (on !== b.classList.contains("tc-armed")) b.classList.toggle("tc-armed", on);
+    const ring = b.querySelector<HTMLElement>(".tc-ring");
+    if (!ring) return;
+    if (on) {
+      ring.classList.add("tc-ring-on");
+      ring.style.setProperty("--tc-ring", String(clamp(frac, 0, 1)));
+      ring.style.setProperty("--tc-ring-color", "#ffb224");
+    } else ring.classList.remove("tc-ring-on");
+  }
+
   setResetVisible(v: boolean): void {
     const b = this.buttons.reset!;
     if (b.hidden === !v) return;

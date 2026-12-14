@@ -177,9 +177,12 @@ export async function runIceHoleScenarios(ctx: Ctx, filter?: string, verbose = f
     );
     for (let i = 0; i < Math.round((TUNING.damage.wreckSeconds + 0.5) / DT) && car.wrecked; i++) d.advance(DT);
     r.ok("respawned", !car.wrecked);
+    // v28: a wreck comes back on the road where the car last was (here the lane, 8 m behind the hole), clear of the hole
+    const hole = holes.list[0]!;
     r.ok(
-      "respawns on the shore, not on the ice",
-      !isIce(track, car.position.x, car.position.z) && car.iceState === "none",
+      "respawns back on the lane, clear of the hole (v28 road anchor)",
+      car.iceState === "none" &&
+        Math.hypot(car.position.x - hole.x, car.position.z - hole.z) >= hole.r0 + TUNING.respawn.hazardClearM - 0.5,
     );
     r.range("respawned at full health", car.health, car.spec.damage.maxHealth, car.spec.damage.maxHealth);
   });

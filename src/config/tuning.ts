@@ -299,23 +299,23 @@ export const TUNING = {
     //   skidpad lateral (m/s^2)       22.9     21.9    23.1    20.1   (best of a 40..100 km/h sweep, steer held)
     //   100-0 km/h braking (m)        19.6     19.3    18.4    18.8
     //   boosted peak (km/h)            250      236     238     266
-    //   off-road top speed (km/h)      110      115     125      95
+    //   off-road top speed (km/h)      110      118     135      95   (v29: wasp 135 was 125, bulwark 118 was 115)
     //   missile knock-up (m)          1.59     1.03    2.48    1.89   (v22: 16500 N*s / 0.48 up, a rear hit; was 0.76 0.49 1.20 0.90)
     //   missile roll, side hit (deg)    90       92     180      97   (v22 `missile.roll`; 90 = on its side, 180 = on its roof)
-    //   wall 80 km/h HP lost           40       58      59      71
-    //   effective HP (hp / armor)     100      122      95      99   (v22: bulwark 110, lance 104)
+    //   wall 80 km/h HP lost           14       28      29      34   (measured v29; the older 40 / 58 / 59 / 71 predate crash tuning)
+    //   effective HP (hp / armor)     100      127      95      95   (v29: bulwark 114, lance 100 with part damage x1.15; v28: bulwark 118; v22: lance 104)
     //   missiles to wreck                3        3       3       3   (v22: the Seeker is 45 HP; was 4 for the Bulwark)
     //   clean lap oval (s)           28.15    29.15   27.90   29.15
     //   clean lap pinewood (s)       70.65    73.20   71.95   71.15
     //   clean lap canyon (s)         71.80    74.60   74.20   71.10
     //   clean lap canal quarter (s)  63.05    65.25   62.60   65.30   (city: spread 4.3%, the agile Wasp's map)
-    //   under fire, model (s): oval 35.3 / 35.0 / 36.0 / 36.8, Pinewood 78.4 / 79.6 / 80.8 / 79.5,
-    //   Canyon 80.5 / 81.7 / 84.1 / 80.4 (striker / bulwark / wasp / lance; spreads 5.1%, 3.1%, 4.6% vs the 6% limit)
+    //   under fire, model (s), v29: oval 34.8 / 34.2 / 35.1 / 36.3, Pinewood 76.2 / 77.4 / 78.0 / 77.2,
+    //   Canyon 79.2 / 80.3 / 82.2 / 79.1 (striker / bulwark / wasp / lance; spreads 6.0%, 2.3%, 4.0% vs the 6% limit: the oval is the tight one)
     // Grip retune (cornering scrub + load sensitivity + steer return) made laps ~1.5% slower than the old baseline; Bulwark
     // got mu 1.50/1.60 + 14100 N + corneringDrag 0.25, Wasp maxSpeed 180, Lance mu 1.27/1.37 to keep the spreads.
     // Under fire is an expected-cost model, not a simulated lap (simulated laps after hits are chaotic): clean lap +
     // hits per lap (3) x mean HP lost per hit / HP pool x the map's wreck cost (see expectedUnderFire in
-    // src/debug/balanceMath.ts). The HP pools above (bulwark 120, wasp 76, lance 97 with armor 0.9 / 0.88 / 1.05)
+    // src/debug/balanceMath.ts). The HP pools (v29: bulwark 114, wasp 84, lance 100 with armor 0.9 / 0.88 / 1.05)
     // were set so that model lands inside 6% with bulwark in the top two and lance in the bottom two.
     // 0-100 is physics: ~ 28 / (engineForce / mass), so Striker's 13000 N / 1200 kg is 2.6 s (the old "3 s" note on
     // car.engineForce was wrong). Clean laps stay within 5% per map. The wall-hit numbers: Striker's contact is
@@ -364,7 +364,7 @@ export const TUNING = {
       driftEnterBoost: 1.6,
       driftSlideFriction: 0.55,
       driftEngineCut: 0.25,
-      offRoad: { gripFactor: 0.75, maxSpeedKmh: 115 },
+      offRoad: { gripFactor: 0.75, maxSpeedKmh: 118 }, // v29: 118 (was 115) so the Wasp's 135 leaves a gap above it
       // ice: stable and heavy (a little more grip), but the long brake: the lowest traction; small drift angles open up the most
       ice: { gripFactor: 0.44, tractionFactor: 0.44, driftAngleScale: 1.25 },
       boostForce: 20000,
@@ -386,7 +386,7 @@ export const TUNING = {
         minGearTime: 0.5,
         launchRpm: 3000,
       },
-      damage: { maxHealth: 110, armor: 0.9, partResist: 0.75 }, // v22: 110 (was 112) keeps the under-fire spread <= 6% with the harder throws (chip share must stay <= 0.8 x striker)
+      damage: { maxHealth: 114, armor: 0.9, partResist: 0.75 }, // v29: 114 (was 118: with the Lance more fragile the oval under-fire spread would pass 6%); v28: 118 (was 110: a wreck now costs ~4 s, armour is worth less); v22: 110 (was 112) keeps the under-fire spread <= 6% with the harder throws (chip share must stay <= 0.8 x striker)
     },
     // Wasp: light and agile. Best grip, steering, launch and off-road pace; low top speed and weak boost, soft on
     // crashes (small pool, parts break a bit easier).
@@ -424,7 +424,8 @@ export const TUNING = {
       driftEnterBoost: 1.5,
       driftSlideFriction: 0.6,
       driftEngineCut: 0.25,
-      offRoad: { gripFactor: 0.82, maxSpeedKmh: 125 },
+      // the off-road specialist: most grip and speed on grass / snow, a calmer ride over the rough ground (v29)
+      offRoad: { gripFactor: 0.9, maxSpeedKmh: 135, wobble: 0.03, driftScrub: 0.22 },
       // ice (and snow): the light off-road car copes best: most grip and traction; its drift angles are already big
       ice: { gripFactor: 0.47, tractionFactor: 0.54, driftAngleScale: 1.08 },
       snow: { speedScale: 0.9, gripScale: 0.95 },
@@ -507,7 +508,7 @@ export const TUNING = {
         minGearTime: 0.35,
         launchRpm: 4800,
       },
-      damage: { maxHealth: 104, armor: 1.05, partResist: 1.0 }, // v22: 104 (was 103), with the Bulwark at 110: under-fire spread
+      damage: { maxHealth: 100, armor: 1.05, partResist: 1.15 }, // v29: 100 / 1.15 (was 104 / 1.0): too safe in expert hands; 3 Seekers still wreck it (2 x 45 x 1.05 = 94.5 < 100)
     },
   },
 
@@ -1807,7 +1808,7 @@ export const TUNING = {
       fixedBottomPx: 230, // HUD px above the bottom edge: where taken numbers pin while the car is behind the camera (Look back)
       fixedRisePx: 50, // HUD px that spot's numbers rise
       touchScale: 0.85, // touch layout font scale
-      fontSize: { small: 24, normal: 32, big: 44, wreck: 38, blocked: 30, shield: 22 }, // HUD units (1080p)
+      fontSize: { small: 24, normal: 32, big: 44, wreck: 38, blocked: 30, immune: 28, shield: 22 }, // HUD units (1080p)
     },
     /** The Tab scoreboard (ui/hud/Scoreboard.ts, scoreboardModel.ts) and the server-measured latency column. */
     scoreboard: {
@@ -1905,6 +1906,20 @@ export const TUNING = {
       damageDepth: 0.6, // [spec] m: deeper than this the engine floods
       damagePerSecond: 80, // [spec] HP/s while deeper than damageDepth
     },
+  },
+
+  // Wreck respawn on the road and spawn protection (docs/PLAN-v28-respawn.md). Sim data: track/roadAnchor.ts.
+  respawn: {
+    edgeMarginM: 1.5, // m kept from the road edge: an anchor needs this much road beside it, a respawn is clamped inside it
+    backM: 8, // m a respawn is moved back along the road from the anchor (out of the blast / fire that wrecked it)
+    maxBackM: 60, // m the back-off may grow to while the spot is blocked
+    clearM: 4, // m a respawn keeps from another car (centre to centre)
+    hazardClearM: 3, // m a respawn keeps from a mine / spike strip / oil slick / barrier, and from an ice hole's rim
+    gateSlackM: 30, // m an anchor may lie beyond the next gate (a gate is passed a moment after the car crosses it)
+    startBackM: 60, // m before the start line the first gate interval begins (the grid is behind the line)
+    maxWaterM: 0.3, // m of water under the car above which it is not "on the road" (no anchor)
+    deckTolM: 2.5, // m the car may sit above / below the road surface of its waypoint and still count as on that deck
+    protectS: 2.0, // s of spawn protection after a wreck respawn
   },
 
   // Breakable ice on frozen lakes (docs/PLAN-v8-snow.md WP2b). Sim data: race/IceHoles.ts.
@@ -2075,6 +2090,7 @@ export const TUNING = {
 
   input: {
     gamepadDeadzone: 0.15, // left-stick X below this is ignored, the rest rescaled to 0..1
+    resetConfirmS: 3, // reset (R / pad Y / touch RESET) needs a second press within this many seconds (input/resetConfirm.ts)
     /** Touch controls (input/touchMath.ts, input/TouchControls.ts). Sizes are css px unless noted. */
     touch: {
       stickRadius: 70, // thumb travel for full deflection

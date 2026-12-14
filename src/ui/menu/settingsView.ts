@@ -7,6 +7,7 @@ import { setDamageNumbers } from "../hud/damageNumberMode";
 import { setMinimapSetting } from "../hud/minimapMode";
 import { setShowFps } from "../hud/fpsMode";
 import { setNametags } from "../hud/nametagMode";
+import { sharedResetConfirm } from "../../input/resetConfirm";
 import { CONTROLS, MENU_CONTROLS } from "./controlsData";
 import { h } from "./dom";
 import { gpuQuirks } from "../../app/Settings";
@@ -429,8 +430,24 @@ function controlsTab(ctx: SettingsCtx): HTMLElement {
     );
   const tables = [table("Driving", CONTROLS), table("Menus", MENU_CONTROLS)];
   const playTutorial = ctx.inRace ? null : tutorialRow(ctx);
+  const confirmReset = row(
+    "Confirm reset",
+    toggle("resetConfirm", "Confirm reset", ctx.app.settings.resetConfirm, (v) => {
+      sharedResetConfirm().enabled = v;
+      ctx.app.updateSettings({ resetConfirm: v });
+    }),
+    "Press reset twice within 3 seconds, so a stray press does not send you back. Applies live",
+  );
   if (!ctx.app.touchMode)
-    return h("div", { class: "group" }, touchModeRow(ctx), playTutorial, h("div", { class: "sep" }), ...tables);
+    return h(
+      "div",
+      { class: "group" },
+      touchModeRow(ctx),
+      confirmReset,
+      playTutorial,
+      h("div", { class: "sep" }),
+      ...tables,
+    );
   const toggleKb = h(
     "button",
     {
@@ -449,6 +466,7 @@ function controlsTab(ctx: SettingsCtx): HTMLElement {
     "div",
     { class: "group" },
     touchSection(ctx),
+    confirmReset,
     playTutorial,
     h("div", { class: "sep" }),
     toggleKb,

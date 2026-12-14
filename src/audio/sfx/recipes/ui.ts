@@ -154,6 +154,21 @@ export function stuckPing(): Float32Array {
   return finish(sum(n, [ping, 0.8], [harm, 0.2], [ping, 0.3, 0.32], [harm, 0.08, 0.32]), 0.7, 0.2);
 }
 
+/** Reset armed (first press, v28): a soft two-note "are you sure" blip, rising. */
+export function resetArm(): Float32Array {
+  const n = seconds(0.3);
+  const a = toneBurst(0.1, 620, [1, 0.2], 0.004, 0.06);
+  const b = toneBurst(0.14, 830, [1, 0.2], 0.004, 0.09);
+  return finish(sum(n, [a, 0.6], [b, 0.55, 0.09]), 0.6, 0.08);
+}
+
+/** Spawn protection ends (v28): one subtle, falling tick. */
+export function shieldEnd(): Float32Array {
+  const n = seconds(0.2);
+  const a = toneBurst(0.12, 700, [1, 0.15], 0.003, 0.06);
+  return finish(sum(n, [a, 0.5]), 0.5, 0.05);
+}
+
 // ---------------------------------------------------------------- menu
 
 export function uiHover(seed: number): Float32Array {

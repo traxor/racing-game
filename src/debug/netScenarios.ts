@@ -4348,7 +4348,7 @@ class WireTap {
   firstSmokeAtMs = -1;
   /** v26: every Skyhammer projectile of every snapshot, every `dmg` event, the newest live `stats` board. */
   sky: { tick: number; id: number; t: number | undefined; o: number | undefined; a: [number, number, number] | undefined; p: [number, number, number]; q: [number, number, number, number] }[] = [];
-  dmg: { tick: number; car: number; src: number; hp: number; k: number; w: boolean; i?: number }[] = [];
+  dmg: { tick: number; car: number; src: number; hp: number; k: number; w: boolean; i?: number; im?: number }[] = [];
   stats: [number, number][] | null = null;
   scan(net: NetClient): void {
     for (const s of net.snapshots()) {
@@ -4375,7 +4375,7 @@ class WireTap {
         this.projKinds.add(p.k);
         if (p.k === "skyhammer") this.sky.push({ tick: s.tick, id: p.id, t: p.t, o: p.o, a: p.a, p: p.p, q: p.q });
       }
-      for (const e of s.events) if (e.type === "dmg") this.dmg.push({ tick: s.tick, car: e.car, src: e.src, hp: e.hp, k: e.k, w: !!e.w, i: e.i });
+      for (const e of s.events) if (e.type === "dmg") this.dmg.push({ tick: s.tick, car: e.car, src: e.src, hp: e.hp, k: e.k, w: !!e.w, i: e.i, im: e.im });
       if (s.stats) this.stats = s.stats;
       for (const ch of s.chains ?? []) this.chainIds.add(ch[0]);
       s.cars.forEach((cr, i) => {
@@ -5572,7 +5572,142 @@ const skyhammerBots: ScenarioFn = async (env, c) => {
   });
 };
 
+/**
+ * v28 `respawnNet`: a predicting client (racer P) and a viewer (the attacker) on a latent link. The server wrecks P at speed; both
+ * the server's and the predicted car come back at the same road spot (the anchor rides in `me`), the protection is replicated
+ * (the server's protectLeft, the predicted own car's, the viewer's replica from CAR_FLAG_PROTECTED), a hit on the protected car is a
+ * `dmg` event with `im` and 0 HP on the wire, and after the window the same hit costs HP (no `im`).
+ */
+const respawnNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      let viewer: Viewer | null = null;
+      let phase = "wait" as "wait" | "wrecked" | "back" | "hit1" | "after" | "done";
+      const tap = new WireTap();
+      const F = {
+        srvSpot: null as [number, number, number] | null,
+        cliSpot: null as [number, number, number] | null,
+        cliProtected: false,
+        srvProtected: false,
+        viewerSees: false,
+        hitAt: 0,
+        hpBefore: 0,
+        hpAfterImmune: -1,
+        hpAfterPlain: -1,
+        cliHpImmune: -1,
+        sawImmune: false,
+        viewerImmune: false,
+        sawPlain: false,
+        backAtMs: 0,
+        srvDone: false,
+        endProtected: true,
+        cliEndProtected: true,
+      };
+      let meIdx = -1;
+      await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 40,
+        mapId: "test-oval",
+        laps: 5,
+        beforeStart: async () => {
+          viewer = await connectViewer(rig.url, env, "test-oval", rttMs, "Viewer");
+        },
+        stopWhen: () => phase === "done",
+        onFrame: (session, net, frame, dt) => {
+          const v = viewer!;
+          v.pump(dt);
+          tap.scan(net);
+          const me = net.myIndex;
+          meIdx = me;
+          const car = session.racers[me]!;
+          const srv = rig.server.game.currentRace?.session;
+          if (!srv || v.index < 0 || !v.session) return;
+          const sc = srv.racers[me]!;
+          const now = performance.now();
+          if (phase === "wait" && car.speedKmh > 60 && frame > 300) {
+            srv.debug.setCarHealth(me, 0);
+            phase = "wrecked";
+          } else if (phase === "wrecked") {
+            if (!F.cliSpot && !car.wrecked && sc.wrecked === false && F.srvSpot === null && car.health > 0 && frame > 0 && wasWrecked.cli) {
+              F.cliSpot = [car.position.x, car.position.y, car.position.z];
+              F.cliProtected = car.isProtected;
+            }
+            if (sc.wrecked) wasWrecked.srv = true;
+            if (car.wrecked) wasWrecked.cli = true;
+            if (wasWrecked.srv && !sc.wrecked && F.srvSpot === null) {
+              F.srvSpot = [sc.position.x, sc.position.y, sc.position.z];
+              F.srvProtected = sc.isProtected;
+              F.backAtMs = now;
+              phase = "back";
+            }
+          } else if (phase === "back") {
+            if (!F.cliSpot && !car.wrecked && wasWrecked.cli) {
+              F.cliSpot = [car.position.x, car.position.y, car.position.z];
+              F.cliProtected = car.isProtected;
+            }
+            F.viewerSees ||= !!v.session!.racers[me]?.isProtected;
+            if (now - F.backAtMs > 600 + rttMs * 2 && sc.isProtected) {
+              // hit the protected car (the viewer's racer is the credited attacker)
+              F.hpBefore = sc.health;
+              sc.applyHit({ hp: 20, fromAngleDeg: 0, kind: "missile", partGain: 0.01, source: v.index, item: "missile" });
+              F.hpAfterImmune = sc.health;
+              F.hitAt = now;
+              phase = "hit1";
+            }
+          } else if (phase === "hit1") {
+            F.sawImmune ||= tap.dmg.some((e) => e.car === me && e.src === v.index && e.im === 1 && e.hp === 0);
+            F.viewerImmune ||= v.tap.dmg.some((e) => e.car === me && e.src === v.index && e.im === 1 && e.hp === 0);
+            if (now - F.hitAt > 500 + rttMs * 2) {
+              F.cliHpImmune = car.health;
+              phase = "after";
+            }
+          } else if (phase === "after") {
+            F.endProtected = sc.isProtected;
+            F.cliEndProtected = car.isProtected;
+            if (!sc.isProtected && !car.isProtected && !F.srvDone) {
+              F.srvDone = true;
+              sc.applyHit({ hp: 20, fromAngleDeg: 0, kind: "missile", partGain: 0.01, source: v.index, item: "missile" });
+              F.hpAfterPlain = sc.health;
+              F.hitAt = now;
+            }
+            if (F.srvDone && now - F.hitAt > 500 + rttMs * 2) {
+              F.sawPlain = tap.dmg.some((e) => e.car === me && e.src === v.index && e.im === undefined && e.hp > 0);
+              phase = "done";
+            }
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      (viewer as Viewer | null)?.dispose();
+      const dist = (a: [number, number, number] | null, b: [number, number, number] | null): number =>
+        a && b ? Math.hypot(a[0] - b[0], a[2] - b[2]) : -1;
+      const d = dist(F.srvSpot, F.cliSpot);
+      console.log(
+        `    [respawnNet] rtt ${rttMs}: server spot ${JSON.stringify(F.srvSpot?.map((x) => Math.round(x * 10) / 10))}, predicted spot ${JSON.stringify(F.cliSpot?.map((x) => Math.round(x * 10) / 10))} (${d.toFixed(2)} m apart)`,
+      );
+      c.check(`respawn ${rttMs}: the run reached the end (${phase})`, phase === "done" && meIdx >= 0, phase);
+      c.check(`respawn ${rttMs}: server and predicting client both came back`, !!F.srvSpot && !!F.cliSpot, "");
+      c.range(`respawn ${rttMs}: the predicted respawn spot is the server's (m apart)`, d, 0, 1.5, " m");
+      c.check(`respawn ${rttMs}: the server car is protected after the respawn`, F.srvProtected, "");
+      c.check(`respawn ${rttMs}: the predicted own car is protected after its respawn`, F.cliProtected, "");
+      c.check(`respawn ${rttMs}: the viewer's replica of the car shows it protected (CAR_FLAG_PROTECTED)`, F.viewerSees, "");
+      c.check(`respawn ${rttMs}: an immune hit costs the server car nothing`, F.hpAfterImmune === F.hpBefore, `${F.hpBefore} -> ${F.hpAfterImmune}`);
+      c.check(`respawn ${rttMs}: ... and the victim receives a dmg event with im and 0 HP`, F.sawImmune, "");
+      c.check(`respawn ${rttMs}: ... and so does the attacker`, F.viewerImmune, "");
+      c.check(`respawn ${rttMs}: the predicted own car lost nothing either`, F.cliHpImmune > 0 && F.cliHpImmune === F.hpBefore, String(F.cliHpImmune));
+      c.check(`respawn ${rttMs}: the protection ends on the server and on the predicted car`, !F.endProtected && !F.cliEndProtected, "");
+      c.check(`respawn ${rttMs}: after it the same hit costs HP`, F.hpAfterPlain >= 0 && F.hpAfterPlain < F.hpBefore - 5, String(F.hpAfterPlain));
+      c.check(`respawn ${rttMs}: ... as a plain dmg event (no im) with HP`, F.sawPlain, "");
+    });
+  }
+};
+const wasWrecked = { srv: false, cli: false };
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  respawnNet,
   skyhammerNet,
   skyhammerBots,
   tetherNet,

@@ -15,6 +15,7 @@ import { Prefetcher } from "../assets/Prefetcher";
 import type { PrefetchStats } from "../assets/Prefetcher";
 import type { BotDifficulty } from "../ai/types";
 import { Input } from "../input/Input";
+import { sharedResetConfirm } from "../input/resetConfirm";
 import { UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
 import type { PadInput } from "../input/bindings";
 import { Scoreboard } from "../ui/hud/Scoreboard";
@@ -1285,7 +1286,10 @@ export class App {
   }
 
   private netInputNow(): InputState {
-    if (this._state.kind !== "race") return NEUTRAL; // loading, pause overlay, results: neutral
+    if (this._state.kind !== "race") {
+      sharedResetConfirm().cancel(); // loading, pause overlay, results: neutral (and no armed reset)
+      return NEUTRAL;
+    }
     const keys = this.netInput?.poll() ?? NEUTRAL; // polled anyway: it tracks the last-used device for the prompts
     if (this._session?.spectating) {
       // spectating: the own car is done; nothing is sent (the spectate keys overlap the fire / steer keys) and Look back

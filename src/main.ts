@@ -27,6 +27,7 @@ import { publicParams, readDebugMode } from "./app/debugMode";
 import { devLog, setDevLog } from "./app/devLog";
 import { setFpsForced } from "./ui/hud/fpsMode";
 import { setDamageNumbersForcedOff } from "./ui/hud/damageNumberMode";
+import { sharedResetConfirm } from "./input/resetConfirm";
 import { setNametagsForcedOff } from "./ui/hud/nametagMode";
 import { browserDefaultServerUrl } from "./net/defaultServerUrl";
 import type { SandboxSetup } from "./app/AppState";
@@ -261,6 +262,7 @@ async function main(): Promise<void> {
   }
   // Debug: ?off=ssao,motionBlur,bloom,shadows,post switches graphics features off (bisecting).
   const offFlags = (params.get("off") ?? "").split(",").filter(Boolean);
+  sharedResetConfirm().enabled = settings.resetConfirm;
   setNametagsForcedOff(offFlags.includes("nametags"));
   setDamageNumbersForcedOff(offFlags.includes("damageNumbers"));
   // GPU profile (app/gpuQuirks.ts): the WebGPU adapter is read before the engine so a learned "WebGPU is broken on this

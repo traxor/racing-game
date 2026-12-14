@@ -30,6 +30,8 @@ export interface DamageNumberInput {
   kind: DamageKind;
   /** This hit wrecked the target. */
   wrecked: boolean;
+  /** A hit a spawn-protected car ignored: shows IMMUNE. */
+  immune?: boolean;
 }
 
 /** Glyph of the edge chevron (U+25B6 BLACK RIGHT-POINTING TRIANGLE, rotated to point at the car). */
@@ -41,6 +43,7 @@ const DEALT_COLOR: Record<DamageTier, string> = {
   big: "#ff9a2e", // orange
   wreck: "#ff3b30", // red
   blocked: "#52a8ff", // blue
+  immune: "#c4c8cf", // grey
 };
 const TAKEN_COLOR: Record<DamageTier, string> = {
   small: "#b85050", // dim red
@@ -48,6 +51,7 @@ const TAKEN_COLOR: Record<DamageTier, string> = {
   big: "#ff1f1f", // bright red
   wreck: "#ff1f1f", // unused: a taken wreck shows no number
   blocked: "#52a8ff",
+  immune: "#c4c8cf",
 };
 const SHIELD_COLOR = "#5ab0ff";
 const OUTLINE = "rgba(0,0,0,0.9)";
@@ -150,6 +154,7 @@ export class DamageNumbers {
       absorbed: input.absorbed,
       kind: input.kind,
       wrecked: input.wrecked,
+      immune: input.immune,
     });
   }
 

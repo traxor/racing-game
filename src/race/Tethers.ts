@@ -164,6 +164,7 @@ export class TetherSystem {
   attachCars(carA: number, carB: number, opts: TetherOpts = {}): number {
     const cars = this.host.cars;
     if (carA === carB || !cars[carA] || !cars[carB]) return -1;
+    if (cars[carB]!.isProtected) return -1; // spawn protection (v28): no rope attaches to the protected car
     const T = TUNING.weapons.tether;
     const la = opts.localA ?? { x: 0, y: T.attachHeightM, z: T.attachFrontM };
     const lb = opts.localB ?? { x: 0, y: T.attachHeightM, z: -T.attachFrontM };

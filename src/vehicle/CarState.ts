@@ -3,6 +3,7 @@
 // Lead-owned contract: Car.getState/setState must round-trip every field.
 import type { ItemId } from "../types";
 import type { HazardMemState } from "../race/GroundHazards";
+import type { RoadAnchor } from "../track/roadAnchor";
 import type { Loadout } from "../weapons/loadout";
 import type { GearboxState } from "./gearbox";
 
@@ -40,6 +41,8 @@ export interface VehicleState {
 export interface HealthState {
   health: number;
   wrecked: boolean;
+  /** Spawn protection seconds left (v28); absent = 0. */
+  protectLeft?: number;
   wreckLeft: number;
   skipImpact: number;
   /** Missile-hit crash grace: seconds left, and seconds settled so far (see TUNING.damage.knock). */
@@ -103,6 +106,8 @@ export interface CarState {
   /** Item boxes this car has taken so far and the last item one gave (pickUpItem); absent = none. A predicting client reads the
    *  server's count to tell that a box it drove through gave it something, a top-up included (v20 WP4). */
   pick?: { n: number; id: ItemId };
+  /** The road anchor (v28, track/roadAnchor.ts): where this racer was last on the route; absent = none yet. */
+  anchor?: RoadAnchor;
 }
 
 /** Largest position distance (m) and velocity difference (m/s) between two states: replay divergence. */

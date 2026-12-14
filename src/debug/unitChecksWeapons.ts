@@ -1037,7 +1037,7 @@ function frontRoutingChecks(r: UnitRecorder, input: (o: Partial<InputState>) => 
 }
 
 function protocolV5Checks(r: UnitRecorder): void {
-  r.eq("protocol version", PROTOCOL_VERSION, 11);
+  r.eq("protocol version", PROTOCOL_VERSION, 12);
   const l = emptyLoadout();
   r.eq("encode: empty", encodeLoadout(l), [null, 0, null, 0, null, 0]);
   addItem(l, "missile");

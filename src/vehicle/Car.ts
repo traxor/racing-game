@@ -27,6 +27,7 @@ import {
   CAR_FLAG_FIRING,
   CAR_FLAG_OVERHEAT,
   CAR_FLAG_SMOKING,
+  CAR_FLAG_PROTECTED,
   CAR_FLAG_STUCK,
   CAR_FLAG_THROTTLE,
   CAR_FLAG_WRECKED,
@@ -59,6 +60,7 @@ import {
 } from "./Damage";
 import type { CarEnvironment, DamageMods } from "./Damage";
 import type { WheelSurface } from "../track/RoadSurface";
+import type { RoadAnchor } from "../track/roadAnchor";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import { buildCarModel } from "./CarModel";
@@ -323,6 +325,7 @@ export class Car {
   private readonly scene: Scene;
   private readonly wheelVisuals: WheelVisual[] = [];
   private model!: CarModel;
+  private shimmerT = 0;
   private braking = false;
   private contactShadow: ContactShadow | null = null;
   /** The contact-shadow blob (browser only), for the motion blur mask. */
@@ -525,6 +528,25 @@ export class Car {
     return this.hp.wrecked;
   }
 
+  /** Spawn protection (v28, after a wreck respawn): seconds left, 0 = none. Nothing removes HP or parts and no weapon effect lands while > 0. */
+  get protectLeft(): number {
+    return this.hp.protectLeft;
+  }
+  /** The car is spawn-protected (protectLeft > 0). Replicas: the server's CAR_FLAG_PROTECTED. */
+  get isProtected(): boolean {
+    return this.hp.protectLeft > 0;
+  }
+  /** Starts spawn protection for `s` seconds (the wreck respawn; call after `restore()`, which clears it). */
+  startProtect(s: number): void {
+    this.hp.startProtect(s);
+  }
+  /** Ends spawn protection now (a reset press). */
+  clearProtect(): void {
+    this.hp.protectLeft = 0;
+  }
+  /** Where this racer was last on the route (v28, track/roadAnchor.ts); null = none yet (a wreck then comes back at the gate / grid slot). */
+  anchor: RoadAnchor | null = null;
+
   /** Damage per part (Damage.ts DAMAGE_PARTS order), 0..100. */
   get damage(): readonly number[] {
     return this.hp.parts;
@@ -552,7 +574,7 @@ export class Car {
    * and `hp` hit points are lost. A hit from below: shields do not cover it.
    */
   puncture(wheel: number, part: number, hp: number, source = -1): void {
-    if (this.hp.wrecked) return;
+    if (this.hp.wrecked || this.hp.protectLeft > 0) return;
     this.hp.setPart(wheel, (this.hp.parts[wheel] ?? 0) + part);
     this.hp.puncture(hp, source);
     handlingMods(this.hp.parts, this.mods);
@@ -741,6 +763,7 @@ export class Car {
     hp.knockTick(this.vehicle.wheelsGrounded === 4 && this.up.y > 0.9, dt);
     hp.slideTick(this.vehicle.wheelsGrounded >= 2, dt);
     hp.wrapTick(dt);
+    hp.protectTick(dt);
     if (this.env?.ice) this.stepIce(dt);
     hp.water(this.waterDepth, dt);
     this.prevVel.copyFrom(this.velocity);
@@ -781,7 +804,7 @@ export class Car {
     const ice = this.env!.ice!;
     const H = TUNING.ice.holes;
     const p = this.position;
-    if (this.iceState === "none" && !ice.query.active()) return;
+    if (this.iceState === "none" && (!ice.query.active() || this.hp.protectLeft > 0)) return; // protected: no fall through an open hole
     const hole = this.iceState === "sunk" ? null : ice.holes.holeAt(p.x, p.z, ice.tick(), -H.sinkMargin);
     const iceY = this.env!.groundHeight(p.x, p.z, p.y);
     const next = stepIceSink(this.iceState, hole !== null, p.y, iceY + this.restHeight());
@@ -953,6 +976,7 @@ export class Car {
     this.vehicle.boostTimeLeft = s.f & CAR_FLAG_BOOSTING ? 1 : 0;
     this.vehicle.drifting = (s.f & CAR_FLAG_DRIFTING) !== 0;
     this.hp.health = s.hp;
+    this.applyNetProtect(s.f, dt);
     for (let i = 0; i < PART_COUNT; i++) this.hp.parts[i] = s.dm?.[i] ?? 0;
     handlingMods(this.hp.parts, this.mods);
     // a Chain shot wrap (v23): the chain round the wheels is drawn from it
@@ -983,6 +1007,7 @@ export class Car {
     dt: number,
   ): void {
     this.applyNetItems(s, dt);
+    this.applyNetProtect(s.f, dt);
     // a Chain shot wrap (v23) starts here when the snapshot says so; the simulation then counts it down itself and the snapshot
     // only ends it early when the run is about to end anyway (the snapshot is the render tick, a little behind the simulation)
     if (s.wr) {
@@ -992,6 +1017,17 @@ export class Car {
         this.hp.wrapGrip = s.wr[2];
       }
     } else if (this.hp.wrapLeft > 0 && this.hp.wrapLeft < 0.35) this.hp.clearWrap();
+  }
+
+  /** v28 spawn protection on a replica: only the flag is known, so a nominal protectS counts down from the first snapshot that shows it. */
+  private applyNetProtect(f: number, dt: number): void {
+    const hp = this.hp;
+    hp.protectLeft =
+      (f & CAR_FLAG_PROTECTED) !== 0
+        ? hp.protectLeft > 0
+          ? Math.max(0.001, hp.protectLeft - dt)
+          : TUNING.respawn.protectS
+        : 0;
   }
 
   private applyNetItems(s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl">, dt: number): void {
@@ -1298,6 +1334,8 @@ export class Car {
     h: HitSpec & { impulse?: Vector3; point?: Vector3; spin?: number; roll?: number; pitch?: number },
   ): HitResult {
     const result = this.hp.applyHit(h);
+    // spawn protection: the hit is recorded (immune) but nothing lands: no knock, slide, shove, spin or tumble
+    if (this.hp.protectLeft > 0) return result;
     handlingMods(this.hp.parts, this.mods);
     const K = TUNING.damage.knock;
     if (h.kind === "missile") {
@@ -1337,7 +1375,7 @@ export class Car {
    * a car that was powersliding, a yaw impulse that spins it out. Returns false when a shield blocked it (no wrap).
    */
   applyWrap(w: WrapSpec, hp: number, dirX: number, dirZ: number, source: number, item: ItemId, below = false): boolean {
-    if (this.hp.wrecked) return false;
+    if (this.hp.wrecked || this.hp.protectLeft > 0) return false;
     this.hitCount++;
     const fromRight = -(dirX * this.right.x + dirZ * this.right.z);
     const fromFwd = -(dirX * this.forward.x + dirZ * this.forward.z);
@@ -1517,6 +1555,7 @@ export class Car {
       stuck: this.stuck.snapshot(),
       gearbox: { ...this.gb },
     };
+    if (this.anchor) s.anchor = { ...this.anchor };
     const o = this.oil;
     if (o[0] !== 1 || o[1] !== 1 || o[2] !== 1 || o[3] !== 1) s.oil = [o[0], o[1], o[2], o[3]];
     if (this.pickCount > 0 && this.lastPick !== null) s.pick = { n: this.pickCount, id: this.lastPick };
@@ -1556,15 +1595,30 @@ export class Car {
     this.oil[3] = o ? o[3] : 1;
     this.pickCount = s.pick?.n ?? 0;
     this.lastPick = s.pick?.id ?? null;
+    this.anchor = s.anchor ? { ...s.anchor } : null;
     this.stateExtras?.restore(s);
     this.cache();
     if (!keepRender) this.resetRenderHistory();
     this.prevVel.set(s.prevVel[0], s.prevVel[1], s.prevVel[2]);
   }
 
+  /** Spawn-protection shimmer: ~6 Hz pulse, fading out over the last 0.5 s (uniform only). */
+  private updateProtectShimmer(dt: number): void {
+    const left = this.hp.protectLeft;
+    if (left <= 0) {
+      if (this.shimmerT > 0) this.model.setShield(0);
+      this.shimmerT = 0;
+      return;
+    }
+    this.shimmerT += dt;
+    const pulse = 0.5 + 0.5 * Math.sin(this.shimmerT * Math.PI * 2 * 6);
+    this.model.setShield(Math.min(1, left / 0.5) * (0.35 + 0.65 * pulse));
+  }
+
   updateVisuals(dt: number): void {
     const c = this.spec;
     this.model.setBraking(this.braking, dt);
+    this.updateProtectShimmer(dt);
     const roof = this.loadout.roof;
     this.model.setRoof(roof ? roof.id : null);
     this.model.setShields(shieldView(this.loadout.front), shieldView(this.loadout.rear), dt);

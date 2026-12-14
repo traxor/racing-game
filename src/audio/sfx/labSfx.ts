@@ -28,6 +28,7 @@ const GROUPS: [string, SfxCueId[]][] = [
       "boostStart",
       "boostPad",
       "respawn",
+      "respawnShield",
       "puncturePop",
       "repairKit",
     ],
@@ -104,6 +105,8 @@ const GROUPS: [string, SfxCueId[]][] = [
       "wrongWay",
       "missedGate",
       "stuckPing",
+      "resetArm",
+      "shieldEnd",
     ],
   ],
   [

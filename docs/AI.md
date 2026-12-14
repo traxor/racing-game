@@ -489,3 +489,10 @@ Probe: `node scripts/run-ts.mjs scripts/probes/aiIdleStart.ts <map> <seedFrom> <
 - Overtakes are chaotic: results depend on the grid seed and small controller changes (the standing start can pile up
   cars on some seeds); the suite checks statistics over several seeds, not any single pass.
 - The race ends when the humans finish; bots still racing are cut off (offline with no human, when all finish).
+
+## v28: spawn-protected cars
+
+A car in its 2 s spawn protection (`TrafficFrame.protect`, `car.isProtected`) is never a fire target (`Combat.shootable`, the
+Skyhammer press) and never a Ram plate push target (`Tactics.ramPush`); bots still drive round it like any car. Bots respawn by the
+same road-anchor rule as players. `Tactics.evalSep`: a still ground hazard that already overlaps the bot is scored by its separation at
+the end of the horizon (else every escape scored the same and the bot stood still in "avoid").

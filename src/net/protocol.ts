@@ -13,7 +13,7 @@ import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
 
-export const PROTOCOL_VERSION = 11; // 11: Skyhammer item id and projectile kind (v26; NetProjectile `a`, the aim point); 10: front fire button (input bit), tethers, chain wrap, smoke (v23); 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
+export const PROTOCOL_VERSION = 12; // 12: spawn protection after a wreck respawn (v28: CAR_FLAG_PROTECTED, `dmg` event `im` for an immune hit, CarState `anchor` / `hp.protectLeft` in `me`); 11: Skyhammer item id and projectile kind (v26; NetProjectile `a`, the aim point); 10: front fire button (input bit), tethers, chain wrap, smoke (v23); 9: own-car prediction (snapshot `me` for the receiving racer: its full CarState, the input the server applied, its gate state; NetCar `in`: every car's applied input); 8: damage numbers + stats + latency (event `dmg`, snapshot `stats` and `lat`, messages `sping` / `spong`, LobbyPlayer.rttMs, RaceResult stats); 7: ice holes (snapshot `holes`, events iceCrack / iceOpen / sunk / iceRim)
 export const DEFAULT_PORT = 8787;
 /** Sim ticks per second (= 1 / TUNING.sim.fixedDt). */
 export const TICK_RATE = 60;
@@ -342,6 +342,8 @@ export const CAR_FLAG_STUCK = 128;
 export const CAR_FLAG_THROTTLE = 256;
 /** The rear Smoke item is laying a trail (the button held past the hold delay; additive, v23): replicas draw the puffs from it. */
 export const CAR_FLAG_SMOKING = 512;
+/** The car is spawn-protected after a wreck respawn (v28, protocol v12, additive): no damage or weapon effect lands; replicas shimmer it and skip it as a lock target. */
+export const CAR_FLAG_PROTECTED = 1024;
 
 /** Per racer race progress, every snapshot (what the HUD/minimap need continuously). */
 export interface NetRacerLive {
@@ -609,7 +611,7 @@ export type NetEvent =
    * ignores an out-of-range value). Sent only to the two racers involved (server/dmgEvents.ts),
    * hp / ab rounded to 0.1, merged per (src, car, k) within a snapshot for bullets, crashes and water.
    */
-  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1; i?: number }
+  | { type: "dmg"; tick: number; car: number; src: number; hp: number; ab: number; k: number; w?: 1; i?: number; im?: 1 }
   /** v23: tether `id` attached (the hook cue at `at`; `k` = NET_TETHER_KINDS code, `o` owner racer, `a` / `b` the cars at the ends, -1 = a world end). */
   | { type: "tetherHit"; tick: number; id: number; k: number; o: number; a: number; b: number; at: [number, number, number] }
   /** v23: tether `id` broke (the snap cue at `at`, the middle of the cable; `c` = NET_TETHER_CAUSES code). */

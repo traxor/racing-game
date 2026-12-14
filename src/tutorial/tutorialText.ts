@@ -450,10 +450,10 @@ const WORDS: Record<string, WordsFn> = {
   }),
   reset: (t) => ({
     title: "RESET",
-    tail: "to reset",
+    tail: "twice to reset",
     body: t.touch
-      ? "Stuck or off track? Tap RESET under the pause button to return to the last checkpoint."
-      : "Stuck or off track? Reset puts you back at the last checkpoint.",
+      ? "Stuck or off track? Tap RESET under the pause button, then tap CONFIRM within 3 seconds to return to the last checkpoint."
+      : "Stuck or off track? Press reset twice within 3 seconds to return to the last checkpoint.",
   }),
   scoreboard: () => ({
     title: "SCOREBOARD",

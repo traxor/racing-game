@@ -143,6 +143,8 @@ export interface UserSettings {
   minimap: MinimapSetting;
   /** Show the FPS readout in the race HUD (debug mode always shows it). Missing / invalid values fall back to false. */
   showFps: boolean;
+  /** Reset (R / pad Y / touch RESET) needs a second press within 3 s. Missing / invalid values fall back to true. */
+  resetConfirm: boolean;
   /** Nametags above other cars in the race HUD (position + name). Missing / invalid values fall back to true. */
   nametags: boolean;
   /** Floating damage numbers: all (dealt and taken), only the ones you deal, or off. Missing / invalid values fall back to "all". */
@@ -209,6 +211,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   minimap: "auto",
   showFps: false,
   nametags: true,
+  resetConfirm: true,
   damageNumbers: "all",
   tutorialDone: false,
   tutorialSeenVersion: 0,

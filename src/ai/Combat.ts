@@ -545,7 +545,7 @@ export class Combat {
 
   /** A target the bot may shoot at: not a wreck and not a parked dummy (the map's static targets). */
   private static shootable(t: Car): boolean {
-    return !t.wrecked && t.role !== "dummy";
+    return !t.wrecked && !t.isProtected && t.role !== "dummy";
   }
 
   /** `shootable` negated, as a stable function (the gatling's skip predicate: no closure per tick). */
@@ -761,7 +761,7 @@ export class Combat {
     if (f) {
       let best = Infinity;
       for (let j = 0; j < world.racers && j < f.count; j++) {
-        if (j === this.selfIndex || f.wrecked[j] === 1 || world.racerLive[j] === 0) continue;
+        if (j === this.selfIndex || f.wrecked[j] === 1 || world.racerLive[j] === 0 || f.protect[j] === 1) continue; // the press skips a protected car (v28)
         if (f.racePos[j]! < best) {
           best = f.racePos[j]!;
           ti = j;

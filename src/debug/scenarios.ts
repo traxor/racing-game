@@ -569,7 +569,8 @@ const scenarios: Record<string, Scenario> = {
     r.range("normal hard driving costs nothing (health)", lowest, T.damage.maxHealth, T.damage.maxHealth);
   },
 
-  // Health 0: wrecked (no control) for wreckSeconds, then back at the last passed checkpoint, full health.
+  // Health 0: wrecked (no control) for wreckSeconds, then back on the road just behind the wreck point (v28: the road anchor,
+  // backM metres back; the last passed checkpoint only as the fallback), full health.
   wreckRespawn(d, r) {
     d.reset({ laps: 3 });
     d.setAutopilot(true);
@@ -578,6 +579,7 @@ const scenarios: Record<string, Scenario> = {
     r.equal("passed checkpoint 1", s.nextCheckpoint, 2);
     const gate = d.track().checkpoints[1]!;
     d.advance(1);
+    const wreckAt = d.snapshot().player.pos;
     d.setHealth(0);
     s = d.advance(2 * DT);
     r.equal("wrecked", s.player.wrecked, true);
@@ -586,7 +588,18 @@ const scenarios: Record<string, Scenario> = {
     s = d.advance(0.5);
     r.equal("respawned", s.player.wrecked, false);
     r.range("full health", s.player.health, T.damage.maxHealth, T.damage.maxHealth);
-    r.range("at the last passed checkpoint (m)", Math.hypot(s.player.pos[0] - gate.x, s.player.pos[2] - gate.z), 0, 8);
+    r.range(
+      "just behind the wreck point (m)",
+      Math.hypot(s.player.pos[0] - wreckAt[0], s.player.pos[2] - wreckAt[2]),
+      T.respawn.backM - 3,
+      T.respawn.backM + 3,
+    );
+    r.equal(
+      "... and not behind the last passed gate",
+      Math.hypot(s.player.pos[0] - gate.x, s.player.pos[2] - gate.z) <
+        Math.hypot(wreckAt[0] - gate.x, wreckAt[2] - gate.z),
+      true,
+    );
     r.equal("lap state kept: next checkpoint", s.nextCheckpoint, 2);
     d.reset();
     s = d.snapshot();
@@ -674,7 +687,7 @@ const scenarios: Record<string, Scenario> = {
     },
   },
 
-  // Racer B wrecks and respawns at its own last gate; racer A is unaffected.
+  // Racer B wrecks and respawns just behind its own wreck point (v28); racer A is unaffected.
   perRacerRespawn: {
     racers: EXT2,
     run(d, r) {
@@ -686,6 +699,7 @@ const scenarios: Record<string, Scenario> = {
       r.equal("racer B passed checkpoint 1", s.racers[1]!.nextCheckpoint, 2);
       const gate = d.track().checkpoints[1]!;
       d.advance(1);
+      const wreckAt = d.snapshot().racers[1]!.pos;
       d.setCarHealth(1, 0);
       s = d.advance(2 * DT);
       r.equal("racer B wrecked", s.racers[1]!.wrecked, true);
@@ -694,10 +708,15 @@ const scenarios: Record<string, Scenario> = {
       r.equal("racer B respawned", s.racers[1]!.wrecked, false);
       r.range("racer B full health", s.racers[1]!.health, T.damage.maxHealth, T.damage.maxHealth);
       r.range(
-        "racer B at its last passed gate m",
-        Math.hypot(s.racers[1]!.pos[0] - gate.x, s.racers[1]!.pos[2] - gate.z),
-        0,
-        8,
+        "racer B just behind its wreck point (m)",
+        Math.hypot(s.racers[1]!.pos[0] - wreckAt[0], s.racers[1]!.pos[2] - wreckAt[2]),
+        T.respawn.backM - 3,
+        T.respawn.backM + 3,
+      );
+      r.equal(
+        "racer B is not behind its last passed gate",
+        Math.hypot(wreckAt[0] - gate.x, wreckAt[2] - gate.z) > 8,
+        true,
       );
       r.equal("racer B lap state kept (next checkpoint)", s.racers[1]!.nextCheckpoint, 2);
       r.range("racer A health", s.racers[0]!.health, T.damage.maxHealth - 10, T.damage.maxHealth);
@@ -1121,9 +1140,7 @@ const FACADE_SPOTS: Record<string, { face: [number, number]; heading: number }[]
     { face: [77.4, 111.41], heading: -2.052 },
     { face: [352.29, -338.2], heading: -1.079 },
   ],
-  "canal-quarter": [
-    { face: [304.56, 165.5], heading: -1.568 },
-  ],
+  "canal-quarter": [{ face: [304.56, 165.5], heading: -1.568 }],
   "skyline-loop": [
     { face: [-271.87, 113.45], heading: -0.001 },
     { face: [-263.42, -71.71], heading: -1.562 },
@@ -1326,9 +1343,10 @@ function lakeWreck(mapId: string): ScenarioFn {
     );
     r.range("full health after respawn", s.player.health, T.damage.maxHealth, T.damage.maxHealth);
     r.range("respawned on dry land (depth m)", s.player.waterDepth, 0, 0);
-    const spots = [...t.checkpoints.map((g) => [g.x, g.z] as const), [t.spawn.position.x, t.spawn.position.z] as const];
-    const near = Math.min(...spots.map(([x, z]) => Math.hypot(s.player.pos[0] - x, s.player.pos[2] - z)));
-    r.range("respawned at a checkpoint / the start (m)", near, 0, 8);
+    // v28: back on the road where the car left it (the road anchor, TUNING.respawn.backM behind), not at the last gate
+    const fromExit = Math.hypot(s.player.pos[0] - w.x, s.player.pos[2] - w.z);
+    r.range("respawned near where it left the road (m)", fromExit, 0, T.respawn.backM + 12);
+    r.range("respawned on the road (m from the edge, < 0 = on it)", t.distanceToRoad(s.player.pos[0], s.player.pos[2]), -50, 0);
   };
 }
 

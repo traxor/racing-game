@@ -58,6 +58,8 @@ export interface CarModel {
   setPaintEnvScale(scale: number): void;
   /** Tunnel maps: 0 = in daylight .. 1 = deep inside a tunnel (env reflections and direct light drop, see TUNNEL_CAR). */
   setTunnelDark(k: number): void;
+  /** Spawn-protection shimmer on the paint, 0 = off .. 1 = full (a uniform: never recompiles). */
+  setShield(k: number): void;
   /** Reflection source of the paint, glass and rims: a dynamic cube (CarReflectionProbe), or null for the
    *  environment texture below. */
   setReflectionTexture(tex: BaseTexture | null): void;
@@ -111,8 +113,9 @@ export function buildCarModel(
   paint.clearCoat.intensity = v.clearCoatIntensity;
   paint.clearCoat.roughness = v.clearCoatRoughness;
   paint.clearCoat.indexOfRefraction = v.clearCoatIor;
+  let paintPlugin: CarPaintPlugin | null = null;
   try {
-    new CarPaintPlugin(paint, {
+    paintPlugin = new CarPaintPlugin(paint, {
       size: v.flakeSize,
       normal: v.flakeNormal,
       sparkle: v.flakeSparkle,
@@ -359,6 +362,9 @@ export function buildCarModel(
     setNight,
     setPaintEnvScale,
     setTunnelDark,
+    setShield: (k) => {
+      if (paintPlugin) paintPlugin.shield = k;
+    },
     setReflectionTexture,
     setEnvironmentTexture,
     setProbeOverride,
