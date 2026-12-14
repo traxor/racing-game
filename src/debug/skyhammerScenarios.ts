@@ -612,6 +612,7 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
           state?: string;
           settleS: number;
           minUpY: number;
+          flipS: number;
         }
         const drive = (): void => {
           const p = d.snapshot().racers[1]!;
@@ -646,6 +647,7 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
             airWindow: [NaN, NaN],
             settleS: NaN,
             minUpY: 1,
+            flipS: 0,
             tpUsed: tp,
           };
           let t = 0;
@@ -666,6 +668,7 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
           while (t < tp) tick();
           let lastAir = false;
           let sinceEnd = -1;
+          let shotT = 0;
           let upsideMin = 1;
           const shot = shoot(
             rg,
@@ -674,6 +677,8 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
             10,
             () => {
               const c = d.snapshot().racers[1]!;
+              shotT += DT;
+              if (c.upY < 0.35) out.flipS = shotT; // the last tick on its roof / side, from the press
               if (liveSky(session)) lastAir = c.wheelsGrounded === 0;
               else {
                 sinceEnd = sinceEnd < 0 ? 0 : sinceEnd + DT;
@@ -739,14 +744,14 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
           b.settled,
           `settle ${b.settleS.toFixed(2)} s, min upY ${b.minUpY.toFixed(2)} ${b.state}`,
         );
-        // an impact 0.4 s earlier in the same air time. (A hit on the ramp itself, 0.75 s earlier, leaves the car on its roof sliding
-        // at ~18 m/s for 10+ s: flipRecoverTime needs it nearly still. Not asserted, see the report.)
-        for (const dt of [0.4]) {
+        // impacts 0.4 s and 0.75 s earlier. The 0.75 s one lands with the wheels still on the ramp and leaves the car on its roof
+        // sliding backward at ~18 m/s: the roof scrub (TUNING.car.flipScrubDecel) must stop it and the 1.2 s recovery turn it back.
+        for (const dt of [0.4, 0.75]) {
           const e = trial(Math.max(0, Math.round((b.tpUsed - dt) / DT) * DT));
           r.ok(
             `${cls}: impact ${dt} s earlier (air ${e.airAtImpact}): settles, HP ${e.lost.toFixed(1)}, min upY ${e.minUpY.toFixed(2)}`,
-            e.hit && e.airAtImpact && e.settleS <= 6,
-            `settle ${e.settleS.toFixed(2)} s ${e.state}`,
+            e.hit && (dt > 0.5 || e.airAtImpact) && e.settleS <= 6 && e.flipS < e.flightS + 6,
+            `settle ${e.settleS.toFixed(2)} s, last flipped ${e.flipS.toFixed(2)} s after the press (flight ${e.flightS.toFixed(2)}) ${e.state}`,
           );
         }
         r.equal(`${cls}: no missile left`, session.liveWeapons.length, 0);
