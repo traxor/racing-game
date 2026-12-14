@@ -9,8 +9,22 @@ import type { LandmarkKind, LandmarkSpec } from "../maps/types";
 import { DEFAULT_PASSAGE, LANDMARK_NOMINAL, SLOTTET_ARC, modelFrame, slottetArcPoints } from "../track/landmarks";
 import { Soup } from "./CityGeometry";
 import type { V3 } from "./CityGeometry";
+import {
+  countyHall,
+  gherkin,
+  londonEye,
+  monument,
+  nationalGallery,
+  nelsonsColumn,
+  palaceOfWestminster,
+  shard,
+  stPauls,
+  tateModern,
+  towerBridge,
+  westminsterAbbey,
+} from "./LandmarkModelsLondon";
 
-export const LANDMARK_MATS = ["brick", "red", "sand", "cream", "grey", "copper", "tin", "gold", "glass"] as const;
+export const LANDMARK_MATS = ["brick", "red", "sand", "cream", "grey", "copper", "tin", "gold", "glass", "white", "blue"] as const;
 export type LandmarkMat = (typeof LANDMARK_MATS)[number];
 export type ModelSoups = Record<LandmarkMat, Soup>;
 
@@ -53,7 +67,7 @@ interface Row {
 const wallLen = (w: Wall): number => Math.hypot(w.x1 - w.x0, w.z1 - w.z0);
 
 /** The four walls of an axis-aligned rectangle: front (-v), back (+v), right (+u), left (-u). */
-function rect(cx: number, cz: number, hu: number, hv: number): { front: Wall; back: Wall; right: Wall; left: Wall } {
+export function rect(cx: number, cz: number, hu: number, hv: number): { front: Wall; back: Wall; right: Wall; left: Wall } {
   return {
     front: { x0: cx - hu, z0: cz - hv, x1: cx + hu, z1: cz - hv, nx: 0, nz: -1 },
     back: { x0: cx + hu, z0: cz + hv, x1: cx - hu, z1: cz + hv, nx: 0, nz: 1 },
@@ -67,7 +81,7 @@ function bays(len: number, count: number, margin: number): { step: number } {
   return { step: (len - 2 * margin) / count };
 }
 
-class M {
+export class M {
   readonly s: ModelSoups;
   constructor(readonly opt: ModelOptions) {
     const s = {} as ModelSoups;
@@ -1295,6 +1309,42 @@ export function buildModel(kind: LandmarkKind, opt: ModelOptions): ModelSoups {
       break;
     case "klaraKyrka":
       klaraKyrka(m);
+      break;
+    case "palaceOfWestminster":
+      palaceOfWestminster(m);
+      break;
+    case "towerBridge":
+      towerBridge(m);
+      break;
+    case "londonEye":
+      londonEye(m);
+      break;
+    case "nelsonsColumn":
+      nelsonsColumn(m);
+      break;
+    case "westminsterAbbey":
+      westminsterAbbey(m);
+      break;
+    case "stPauls":
+      stPauls(m);
+      break;
+    case "monument":
+      monument(m);
+      break;
+    case "countyHall":
+      countyHall(m);
+      break;
+    case "nationalGallery":
+      nationalGallery(m);
+      break;
+    case "tateModern":
+      tateModern(m);
+      break;
+    case "shard":
+      shard(m);
+      break;
+    case "gherkin":
+      gherkin(m);
       break;
   }
   return m.s;

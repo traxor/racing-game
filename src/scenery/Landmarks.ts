@@ -69,6 +69,8 @@ const SURFACES: Record<
   tin: { color: [0.2, 0.2, 0.22], rough: 0.5, metal: 0.45 },
   gold: { color: [0.95, 0.75, 0.3], rough: 0.28, metal: 1 },
   glass: { color: [0.1, 0.12, 0.15], rough: 0.08, metal: 0.1 },
+  white: { color: [0.86, 0.87, 0.88], rough: 0.55, metal: 0.05 },
+  blue: { color: [0.16, 0.3, 0.52], rough: 0.45, metal: 0.4 },
 };
 
 export async function buildLandmarks(ctx: LandmarkBuildContext): Promise<LandmarkRender> {
