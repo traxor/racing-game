@@ -281,6 +281,36 @@ Pinewood biome. It is the measuring stick before The Long Haul.
 - server build time and memory
 - whether `npm run sim` still runs within today's wall clock plus 20%
 
+**Spike results (WP7, headless Node + Havok on the dev machine; `long-test` = 14.6 km, Pinewood = 3.1 km).**
+Probes: `scripts/probes/{longLoop,longProfile,loadTiming,longPerf}.ts` (`node scripts/run-ts.mjs <probe> [map]`).
+
+| Measure | Pinewood Ridge | long-test | Ratio / note |
+|---|---|---|---|
+| Lap length | 3.1 km | 14.6 km | 4.7x |
+| prepareTrack (spline, boundary, checkpoints) | 165 ms | 1150-1390 ms | 7-8x (max slice 68 ms) |
+| Track constructor + colliders | 197 ms | 1.9 s (lite 1.6 s) | |
+| Terrain heights (tiled, 225 tiles) | in the above | 184 ms | 88 near tiles, 637k data vertices |
+| Scenery placement (high) | 657 ms, 59.8k inst | 3.0-3.8 s, 193.6k inst (13.3k/km) | 4.6-5.7x; budget per km 13.3k vs 19k |
+| Racing line | ~0.12 s | 0.6-1.3 s | linear in length |
+| Full headless race build (8 racers, `yieldMs` 25) | 1.09 s | 4.3 s | 4x; longest event-loop block 327 ms vs 927 ms |
+| JS heap after build | +44 MB | 181 MB total at visuals (heap 63 MB before) | |
+| Terrain triangles, all near tiles per LOD | 180k (one mesh) | 1.24M / 338k / 99k (LOD0/1/2) | camera sees ~272k (tiles within 3 km, `cullDistance`) |
+| Meshes (visual Track) | | 588 meshes, 976k vertices | road + lines in 250 m chunks, 225 tile masters + 2 LOD levels per near tile |
+| Draw-call estimate (medium / high) | | scenery groups 98 / 129, terrain tiles in view ~100-140, road chunks in view ~10 | the lead measures the real count |
+| Havok shapes | | 88 tile heightfields (near tiles only) + the road, bridge and obstacle shapes | the lifecycle check counts bodies and shapes |
+| Sim, 8 bots, ms per tick | 0.96 | 0.58 | linear per bot; no cost from lap length |
+| Grand lap (expert, per class) | | striker 267 s, bulwark 278 s, wasp 281 s, lance 249 s | each sector 1.00-1.09 x predicted; lap sim 4.3 s wall |
+| Drift tuner (1 class) | | 17 candidate zones, 5.3 min with 4 workers | linear in zones; no zone kept (not baked for the dev map) |
+| `npm run sim` | | see WP7 report | 4 lap sections + 5 unit suites + 1 budget section |
+
+Browser numbers the lead still has to measure (headless cannot): load time desktop and mid phone against 2x Pinewood
+(shader compile and texture upload are the same fixed cost on both; the CPU build is 4x), JS heap and GPU memory, draw
+calls per pass and frame time with 8 bots on WebGPU and WebGL, the phone profile (`grandPhoneProfile`, scenery 0.5, LOD from
+1, impostors from 200 m), the real LOD pop distances (`TUNING.longMap.terrain.lodDistances`, `cullDistance` 3000), and server
+memory per race on the deployed host. Light maps: a long map without night or tunnels allocates none (`RaceSession` only
+builds them for `theme.night` / `tunnels`); tiling the lamp and tunnel maps per region is not done (no grand map needs it yet).
+The racing line, cover map and drift table scale linearly (measured), so no `AssetLibrary` cache was added.
+
 If memory fails, the fallback is **streaming of scenery and terrain LOD only**: the physics stays fully built and the
 streaming draws on prebuilt GPU buffers. That needs a written exception to the "nothing built after `raceReady`" rule,
 limited to buffer uploads with no shader compile, and that is a decision to confirm.
