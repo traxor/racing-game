@@ -253,7 +253,8 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
      (v23 numbers: Smoke joined the defensive group, Chain shot and Grapple the offensive one, see "v23: Tether & Shadow"; the
      pre-v23 table was 54.6 / 48.0 / 41.0% defensive.)
 
-     (v26 numbers, the Skyhammer in the offensive group: leader 53.5 / 46.5, 4th 47.1 / 52.9, 5th 44.9 / 55.1, last 38.1 / 61.9%
+     (Superseded: the Skyhammer now rolls at `[0.8, 0.8]` from 2nd place on, see "v26: Skyhammer" > Supply; shares with it: leader 53.5%
+     defensive, last 63.8% offensive.) (first v26 numbers, the Skyhammer in the offensive group: leader 53.5 / 46.5, 4th 47.1 / 52.9, 5th 44.9 / 55.1, last 38.1 / 61.9%
      defensive / offensive, so the table above still holds. The Skyhammer's own weight is `[0, 0.2]`: 0% of the leader's rolls, 0.2% in
      2nd, 0.7% in 4th and 1.6% in last place. To keep the bands the last-place weights of the Seeker, Hornet and Gatling went from
      1.425 / 1.275 / 1.2 to 1.3 / 1.2 / 1.1.)
@@ -573,8 +574,12 @@ leader. Roof mount, **Primary fire**, 1 charge (`TUNING.weapons.items.skyhammer`
   Splash on neighbours is a normal sector hit. The shooter is immune to its own blast.
 - **Refusals:** no target ("noTarget") or the shooter under cover ("covered"): nothing fires and the charge stays. The HUD flashes
   NO TARGET / NO SKY.
-- **Supply:** roll weight `[0, 0.2]` (the item's `weight()` is also 0 below 2 racers). Measured 0.5 to 0.7 launches per 8-bot race over
-  6 seeds on Pinewood and Frostline, so no cooldown. Counts as offensive (`OFFENSIVE_ITEMS`).
+- **Supply:** roll weight `[0.8, 0.8]`: the same at every position and about the mean of the other 16 items (~0.78), so a non-leader
+  rolls it like any average item (~6% of rolls into an empty mount). The leader never rolls it and nobody does below 2 racers
+  (`weapons/rollWeights.ts` `LEADER_NEVER_ROLLS`, applied inside `rollWeight`, so `rollShares` sees it too). Measured over 3 grid seeds of
+  an 8-bot 3-lap race (`scripts/probes/aiSky.ts`): Pinewood 10.0 launches per race (6-15), Frostline 3.7 (2-6); about 80% are aimed at
+  the leader and about 80% hit. (Until 0.29.0's review the weight was `[0, 0.2]`: 0.5 to 0.7 launches per race.) The last car's
+  offensive share is 63.8% with it, so that band in the `unit:` roll checks is 57-65%.
 - **Look and sound (`effects/SkyReticle.ts`, `weapons/MissileVisual.ts`):** a procedural top-attack missile with a heavy smoke trail, a
   vertical launch tube on the roof mount, an HUD icon, the red `▲ INCOMING` warning for the target from launch to impact (a green `SAFE`
   while its car is under cover), a ground reticle under the aim point (a pool of 2, about the last 0.5 s of the cruise through the

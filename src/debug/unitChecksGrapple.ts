@@ -7,7 +7,14 @@ import { ITEM_IDS } from "../types";
 import { slotNum, slotView } from "../ui/hud/slotView";
 import type { SlotViewCtx } from "../ui/hud/slotView";
 import { Concealment } from "../weapons/concealment";
-import { cableHitsCar, grappleProbe, interceptDir, newGrappleProbe, steeringSide, turnToward } from "../weapons/grappleMath";
+import {
+  cableHitsCar,
+  grappleProbe,
+  interceptDir,
+  newGrappleProbe,
+  steeringSide,
+  turnToward,
+} from "../weapons/grappleMath";
 import type { GrappleCar, GrappleWorld } from "../weapons/grappleMath";
 import { harpoonLockTarget } from "../weapons/locks";
 import { itemMeta, mountItem } from "../weapons/loadout";
@@ -49,9 +56,19 @@ function modeChecks(r: UnitRecorder): void {
   const me = car(0, 0);
   const p = newGrappleProbe<FakeCar>();
   const ahead = car(0, 40);
-  r.eq("meta: front mount, Front fire, 2 charges", [itemMeta("grapple").slot, itemMeta("grapple").button, itemMeta("grapple").charges, itemMeta("grapple").maxCharges], ["front", "front", 2, 2]);
-  r.ok("the item def is wired to its meta", ITEMS.grapple.slot === "front" && ITEMS.grapple.button === "front" && ITEMS.grapple.name === "Grapple");
-  r.ok("grapple is the last id (appended after the others)", ITEM_IDS[ITEM_IDS.length - 1] === "grapple" || ITEM_IDS.includes("grapple"));
+  r.eq(
+    "meta: front mount, Front fire, 2 charges",
+    [itemMeta("grapple").slot, itemMeta("grapple").button, itemMeta("grapple").charges, itemMeta("grapple").maxCharges],
+    ["front", "front", 2, 2],
+  );
+  r.ok(
+    "the item def is wired to its meta",
+    ITEMS.grapple.slot === "front" && ITEMS.grapple.button === "front" && ITEMS.grapple.name === "Grapple",
+  );
+  r.ok(
+    "grapple is the last id (appended after the others)",
+    ITEM_IDS[ITEM_IDS.length - 1] === "grapple" || ITEM_IDS.includes("grapple"),
+  );
 
   // a car in the cone: harpoon, even with an obstacle around
   grappleProbe(world([me, ahead], hit(8, 6)), me, 0, p);
@@ -68,7 +85,12 @@ function modeChecks(r: UnitRecorder): void {
   grappleProbe(world([me, car(ex, ez)], null), me, 0, p);
   r.eq("a car just inside the cone: harpoon", p.mode, "harpoon");
   const out = G.harpoon.coneDeg + 2;
-  grappleProbe(world([me, car(Math.sin((out * Math.PI) / 180) * 40, Math.cos((out * Math.PI) / 180) * 40)], null), me, 0, p);
+  grappleProbe(
+    world([me, car(Math.sin((out * Math.PI) / 180) * 40, Math.cos((out * Math.PI) / 180) * 40)], null),
+    me,
+    0,
+    p,
+  );
   r.eq("a car just outside the cone and no obstacle: miss", p.mode, "miss");
   // neither
   grappleProbe(world([me], null), me, 0, p);
@@ -84,7 +106,18 @@ function modeChecks(r: UnitRecorder): void {
   r.ok("the nearest car in the cone is the target", p.target === near);
   // smoke: a hidden car cannot be targeted
   const cloud = new Concealment();
-  cloud.spawn(0, 0, 1, 40, 0, 0, TUNING.weapons.smoke.burstRadiusM, TUNING.weapons.smoke.burstTtlS, false, TUNING.weapons.smoke.growS);
+  cloud.spawn(
+    0,
+    0,
+    1,
+    40,
+    0,
+    0,
+    TUNING.weapons.smoke.burstRadiusM,
+    TUNING.weapons.smoke.burstTtlS,
+    false,
+    TUNING.weapons.smoke.growS,
+  );
   grappleProbe(world([me, ahead], hit(8, 6), cloud), me, 0, p);
   r.eq("a car hidden in smoke is not a harpoon target: anchor", p.mode, "anchor");
   grappleProbe(world([me, ahead], null, cloud), me, 0, p);
@@ -133,7 +166,11 @@ function aimChecks(r: UnitRecorder): void {
   const o = { x: 0, z: 0 };
   // a target 40 m ahead moving across at 10 m/s: the intercept leads it
   const ok = interceptDir(0, 0, 0, 40, 10, 0, 90, 1, o);
-  r.ok("intercept: a solution exists and leads the target (x > 0)", ok && o.x > 0.05 && o.z > 0.9, `${o.x.toFixed(3)}, ${o.z.toFixed(3)}`);
+  r.ok(
+    "intercept: a solution exists and leads the target (x > 0)",
+    ok && o.x > 0.05 && o.z > 0.9,
+    `${o.x.toFixed(3)}, ${o.z.toFixed(3)}`,
+  );
   r.near("intercept: a unit vector", Math.hypot(o.x, o.z), 1, 1e-9);
   interceptDir(0, 0, 0, 40, 0, 0, 90, 1, o);
   r.near("a still target: straight at it", o.x, 0, 1e-9);
@@ -142,7 +179,10 @@ function aimChecks(r: UnitRecorder): void {
   // turn toward: limited by the rate, signed
   const t = { x: 0, z: 0 };
   turnToward(0, 1, 1, 0, 0.1, t);
-  r.ok("turns right toward a goal on the right, by at most the limit", t.x > 0 && Math.abs(Math.atan2(t.x, t.z) - 0.1) < 1e-9);
+  r.ok(
+    "turns right toward a goal on the right, by at most the limit",
+    t.x > 0 && Math.abs(Math.atan2(t.x, t.z) - 0.1) < 1e-9,
+  );
   turnToward(0, 1, -1, 0, 0.1, t);
   r.ok("turns left toward a goal on the left", t.x < 0 && Math.abs(Math.atan2(t.x, t.z) + 0.1) < 1e-9);
   turnToward(0, 1, 0.05, 1, 0.5, t);
@@ -160,13 +200,25 @@ function hudChecks(r: UnitRecorder): void {
     grappleMode: mode,
   });
   const it = mountItem("grapple");
-  r.eq("slot view: the glyph follows the mode", [slotView("front", it, ctx("harpoon")).grappleMode, slotView("front", it, ctx("anchor")).grappleMode, slotView("front", it, ctx("miss")).grappleMode], ["harpoon", "anchor", "miss"]);
+  r.eq(
+    "slot view: the glyph follows the mode",
+    [
+      slotView("front", it, ctx("harpoon")).grappleMode,
+      slotView("front", it, ctx("anchor")).grappleMode,
+      slotView("front", it, ctx("miss")).grappleMode,
+    ],
+    ["harpoon", "anchor", "miss"],
+  );
   r.eq("slot view: no probe yet, no glyph", slotView("front", it, ctx(null)).grappleMode, null);
   const spent = mountItem("grapple");
   spent.charges = 0;
   r.eq("slot view: no charge left, no glyph", slotView("front", spent, ctx("harpoon")).grappleMode, null);
   r.eq("slot view: other items never show one", slotView("rear", mountItem("smoke"), ctx("harpoon")).grappleMode, null);
-  r.eq("slot view: the name and colour", [slotView("front", it, ctx("miss")).name, slotView("front", it, ctx("miss")).color], ["GRAPPLE", "#7fe0a8"]);
+  r.eq(
+    "slot view: the name and colour",
+    [slotView("front", it, ctx("miss")).name, slotView("front", it, ctx("miss")).color],
+    ["GRAPPLE", "#7fe0a8"],
+  );
   r.eq("slot view: an empty mount has none", slotView("front", null, ctx("harpoon")).grappleMode, null);
   const keys = new Set(["harpoon", "anchor", "miss", null].map((m) => slotNum(it, m as never)));
   r.eq("the change key differs per mode", keys.size, 4);
@@ -178,11 +230,24 @@ function rollChecks(r: UnitRecorder): void {
   const N = 8;
   const lead = rollShares(1, N);
   const last = rollShares(N, N);
-  r.ok("the leader's rolls stay about 55% defensive", lead.defensive >= 0.52 && lead.defensive <= 0.58, lead.defensive.toFixed(3), "0.52 .. 0.58");
-  r.ok("the last car's rolls stay about 59% offensive", last.offensive >= 0.57 && last.offensive <= 0.63, last.offensive.toFixed(3), "0.57 .. 0.63");
+  r.ok(
+    "the leader's rolls stay about 55% defensive",
+    lead.defensive >= 0.52 && lead.defensive <= 0.58,
+    lead.defensive.toFixed(3),
+    "0.52 .. 0.58",
+  );
+  r.ok(
+    "the last car's rolls stay about 59% offensive",
+    last.offensive >= 0.57 && last.offensive <= 0.65,
+    last.offensive.toFixed(3),
+    "0.57 .. 0.65",
+  );
   const mid = (rollShares(4, N).defensive + rollShares(5, N).defensive) / 2;
   r.ok("mid-pack stays a mix", mid >= 0.4 && mid <= 0.55, mid.toFixed(3), "0.40 .. 0.55");
-  r.ok("the back of the pack rolls it more often than the leader", rollWeight("grapple", N, N) > rollWeight("grapple", 1, N));
+  r.ok(
+    "the back of the pack rolls it more often than the leader",
+    rollWeight("grapple", N, N) > rollWeight("grapple", 1, N),
+  );
   // a share of its own: roughly 3-9% of an empty loadout's rolls, never dominant
   const share = (pos: number): number => {
     let sum = 0;
@@ -232,4 +297,3 @@ export function grappleSuites(): UnitSuite[] {
     { name: "unit: grapple corner list helpers", run: cornerChecks },
   ];
 }
-

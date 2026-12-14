@@ -182,7 +182,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   // Skyhammer (v26): roof, Primary. Climbs, flies over the field and dives on the best-placed other racer; never rolled
   // in 1st place or below 2 racers; refuses (keeps the charge) with no target or under cover (weapons/Skyhammer.ts)
   skyhammer: def("skyhammer", "Skyhammer", "#ff5a3a", {
-    weight: (pos, total) => (pos <= 1 || total < 2 ? 0 : rollWeight("skyhammer", pos, total)),
+    weight: (pos, total) => rollWeight("skyhammer", pos, total), // 0 for the leader (LEADER_NEVER_ROLLS)
     onPress: (ctx, owner) => pressSkyhammer(ctx, owner),
   }),
   // Bumper shields: passive (no button); the hit points, sector and life are TUNING.weapons.items.*.shield, the absorb

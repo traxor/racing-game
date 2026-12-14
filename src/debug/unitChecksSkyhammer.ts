@@ -2,6 +2,7 @@
 // the roll weight. The drive tests live in `skyhammer:` (weaponScenarios.ts).
 import { TUNING } from "../config/tuning";
 import { ITEMS } from "../pickups/ItemTypes";
+import { ITEM_IDS } from "../types";
 import { emptyLoadout } from "../weapons/loadout";
 import { reticleShape } from "../effects/SkyReticle";
 import { CUES } from "../audio/sfx/cues";
@@ -143,22 +144,22 @@ function roll(r: UnitRecorder): void {
     ITEMS.skyhammer.weight(pos, total, loadout);
   r.eq("roll: the leader never rolls it", w(1, 8, l), 0);
   r.eq("roll: nobody rolls it with fewer than 2 racers", w(2, 1, l), 0);
-  r.range(
-    "roll: the last of 8 rolls it at skyhammer[1]",
-    w(8, 8, l),
-    TUNING.weapons.roll.skyhammer[1],
-    TUNING.weapons.roll.skyhammer[1],
-  );
-  r.ok("roll: more likely at the back than mid-pack", w(8, 8, l) > w(4, 8, l) && w(4, 8, l) > w(2, 8, l));
-  r.eq("roll: the table leader weight is 0", rollWeight("skyhammer", 1, 8), 0);
+  r.eq("roll: the last of 8 rolls it at the table weight", w(8, 8, l), TUNING.weapons.roll.skyhammer[1]);
+  r.ok("roll: the same weight at every position but 1st", w(2, 8, l) === w(8, 8, l) && w(4, 8, l) === w(8, 8, l));
+  r.eq("roll: the table weight is 0 for the leader too", rollWeight("skyhammer", 1, 8), 0);
   r.ok("roll: it counts as offensive", OFFENSIVE_ITEMS.includes("skyhammer"));
   const last = rollShares(8, 8);
-  r.range(
-    "roll: the last car's rolls stay under 3% Skyhammer (rare: about one launch per 8-car race)",
-    TUNING.weapons.roll.skyhammer[1] / (12 + TUNING.weapons.roll.skyhammer[1]),
-    0.01,
-    0.03,
-  );
+  // as common as an average item: its weight is within 10% of the mean of the other items at 2nd and at last place
+  for (const pos of [2, 8]) {
+    const others = ITEM_IDS.filter((id) => id !== "skyhammer").map((id) => rollWeight(id, pos, 8));
+    const mean = others.reduce((a, b) => a + b, 0) / others.length;
+    r.range(
+      `roll: position ${pos} rolls it like an average item (weight / mean of the others)`,
+      w(pos, 8, l) / mean,
+      0.9,
+      1.1,
+    );
+  }
   r.ok("roll: shares still sum to 1", Math.abs(last.defensive + last.offensive - 1) < 1e-9);
 }
 

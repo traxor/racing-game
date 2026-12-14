@@ -123,7 +123,7 @@ function rollChecks(r: UnitRecorder): void {
   );
   r.ok(
     "roll: the last car stays about 60% offensive",
-    last.offensive >= 0.57 && last.offensive <= 0.63,
+    last.offensive >= 0.57 && last.offensive <= 0.65,
     last.offensive.toFixed(3),
   );
   r.eq(

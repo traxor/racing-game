@@ -56,7 +56,14 @@ import {
   roundRobin,
 } from "../weapons/locks";
 import { isRam, ramSplit } from "../weapons/ram";
-import { DEFENSIVE_ITEMS, OFFENSIVE_ITEMS, UTILITY_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
+import {
+  DEFENSIVE_ITEMS,
+  LEADER_NEVER_ROLLS,
+  OFFENSIVE_ITEMS,
+  UTILITY_ITEMS,
+  rollShares,
+  rollWeight,
+} from "../weapons/rollWeights";
 import {
   GroundHazards,
   OilyTyres,
@@ -575,7 +582,7 @@ function rollChecks(r: UnitRecorder): void {
   r.eq("weights: positions outside 1..N clamp", [w("hornet", 0), w("hornet", 99)], [w("hornet", 1), w("hornet", N)]);
   const sum = (pos: number): number => ITEM_IDS.reduce((a, id) => a + w(id, pos), 0);
   const expectSum = (pos: number): number =>
-    ITEM_IDS.reduce(
+    ITEM_IDS.filter((id) => pos > 1 || !LEADER_NEVER_ROLLS.includes(id)).reduce(
       (a, id) =>
         a +
         TUNING.weapons.roll[id][0] +
@@ -603,10 +610,10 @@ function rollChecks(r: UnitRecorder): void {
     "0.52 .. 0.58",
   );
   r.ok(
-    "weights: the last car's rolls are about 60% offensive",
-    last.offensive >= 0.57 && last.offensive <= 0.63,
+    "weights: the last car's rolls are 57% to 65% offensive (v26: the Skyhammer rolls like an average item from 2nd place on)",
+    last.offensive >= 0.57 && last.offensive <= 0.65,
     last.offensive.toFixed(3),
-    "0.57 .. 0.63",
+    "0.57 .. 0.65",
   );
   r.ok("weights: mid-pack is a mix (40% .. 55% defensive)", mid >= 0.4 && mid <= 0.55, mid.toFixed(3), "0.40 .. 0.55");
   r.ok(

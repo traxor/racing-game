@@ -665,8 +665,9 @@ export const TUNING = {
       smoke: [0.85, 0.3], // v23: with chainshot + grapple in the roster this keeps the bands (unit check)
       // Grapple (offensive, v23): a catch-up tool, more often for the back of the pack (it tows a car forward toward a rival)
       grapple: [0.4, 0.65],
-      // Skyhammer (offensive, v26): never rolled in 1st place, rare at the back (the item's weight() is also 0 below 2 racers)
-      skyhammer: [0, 0.2],
+      // Skyhammer (offensive, v26): as common as an average item (the other 16 average ~0.78) and the same at every position,
+      // except that the leader never rolls it (rollWeight: LEADER_NEVER_ROLLS; also 0 below 2 racers)
+      skyhammer: [0.8, 0.8],
     },
     // Boost item (weapons/boostItem.ts): while Secondary is held it keeps the car boosting at the pad's force and cap and
     // burns fuel; `holdTail` is the boost seconds left after the release (so a tap does not stutter).
