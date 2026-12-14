@@ -9,6 +9,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
+import { peakRoadWetness } from "../effects/rainMath";
 import type { ArcRange, MapDefinition, RoadSurfaceKind, SurfaceRange, TrackPlacement, TunnelSpec } from "../maps/types";
 import { surfaceAtDistance, tunnelDepthAt } from "./arcRanges";
 import { makePause, runSliced, runSync, scaled } from "../core/slicing";
@@ -272,6 +273,8 @@ export class Track implements TrackLayout {
   readonly ramps: RampPose[] = [];
   readonly bridges: (ArcRange & { lineMargin?: number })[];
   readonly surfaces: SurfaceRange[];
+  /** The road's peak wetness 0..1 on a rain map (TrackLayout.rainWetness). */
+  readonly rainWetness: number;
   readonly tunnels: TunnelSpec[];
   /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
   readonly rampFrames: RampFrame[] = [];
@@ -319,6 +322,7 @@ export class Track implements TrackLayout {
     const bridges = map.bridges ?? [];
     this.bridges = bridges.map((b) => ({ from: b.from, to: b.to, lineMargin: b.lineMargin }));
     this.surfaces = (map.surfaces ?? []).map((s) => ({ ...s }));
+    this.rainWetness = peakRoadWetness(map.theme?.weather?.rain);
     this.tunnels = (map.tunnels ?? []).map((t) => ({ ...t }));
     this.terrain = new Terrain(scene, map.terrain, sp, [...bridges, ...jumpTerrainRanges(map)], hashString(map.id), {
       lite: opts.lite,

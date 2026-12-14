@@ -243,8 +243,10 @@ export interface BridgeSpec extends ArcRange {
 }
 
 /** Road surface of an arc range (docs/PLAN-v8-snow.md). Default "asphalt". "ice": the ploughed ice lane over a frozen
- *  lake: low grip and traction, no speed cap (TUNING.car.ice). */
-export type RoadSurfaceKind = "asphalt" | "ice";
+ *  lake: low grip and traction, no speed cap (TUNING.car.ice). "wet" (v31 WP5): wet asphalt (TUNING.car.wet) even when it
+ *  does not rain; "puddle": standing water over the whole road width: wet, and above `aquaplaneKmh` the tyres float
+ *  (lateral grip and traction drop). A map with `weather.rain` treats all its asphalt as wet. */
+export type RoadSurfaceKind = "asphalt" | "ice" | "wet" | "puddle";
 
 export interface SurfaceRange extends ArcRange {
   kind: RoadSurfaceKind;
@@ -269,6 +271,16 @@ export interface WeatherSpec {
   /** Falling snow as a screen-space overlay (effects/Snowfall.ts). `density` 0..1 (share of the flake grid cells),
    *  `wind` in m/s (x, z), `flakeSize` the flake radius in metres. */
   snow?: { density: number; wind: [number, number]; flakeSize: number };
+  /** Rain (v31 WP5, effects/Rainfall.ts + wet roads). `intensity` 0..1; `wind` m/s (x, z); `puddles` paints puddles on the
+   *  road (`puddleDensity` 0..1, default 0.5: the share of the open road under water; `puddle` surface ranges are always
+   *  pools). `intensityAt`: (race time s, intensity) points, linear in between and held at both ends: a weather front. */
+  rain?: {
+    intensity: number;
+    wind: [number, number];
+    puddles: boolean;
+    puddleDensity?: number;
+    intensityAt?: [number, number][];
+  };
 }
 
 /** A smooth hill added to the terrain noise: an elliptic gaussian bump (mountains over tunnels). */

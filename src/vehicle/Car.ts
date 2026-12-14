@@ -507,7 +507,13 @@ export class Car {
     );
   }
   /** Per-wheel state (index 0,1 = front, 2,3 = rear; even = left). */
-  get wheelStates(): readonly { grounded: boolean; offRoad: boolean; surface: WheelSurface; iceSheet: boolean }[] {
+  get wheelStates(): readonly {
+    grounded: boolean;
+    offRoad: boolean;
+    surface: WheelSurface;
+    wet: number;
+    iceSheet: boolean;
+  }[] {
     return this.vehicle.wheels;
   }
   /** World ground contact point of wheel i (read-only; valid while that wheel is grounded). */
@@ -706,6 +712,7 @@ export class Car {
     this.vehicle.knockGrip = Math.min(this.hp.knockGrip(), this.hp.wrapGripMul());
     oilSummary(this.oil, this.oilNow);
     this.vehicle.oilLevel = this.oilNow.level;
+    this.vehicle.wetness = this.env?.wetness ? this.env.wetness() : 0;
     this.vehicle.oilInSlick = this.oilNow.inSlick;
     this.vehicle.update(dt, input, this.mods, this.oil);
     this.braking = input.brake > 0.05;

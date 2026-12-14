@@ -218,6 +218,21 @@ export const TUNING = {
       steerReturnScale: 0.7, // x steering return speed
       floor: 0.22, // the lowest combined grip multiplier (ice x oil x knocks), so a car stays steerable
     },
+    // Wet roads (v31 WP5, docs/PLAN-v31-maps.md section 5; src/vehicle/wetGrip.ts). A map with `weather.rain` makes every asphalt
+    // wheel wet (scaled by the rain's wetness 0..1), `wet` surface ranges are wet always, `puddle` ranges are pools: above
+    // `aquaplaneKmh` the tyres float. Per wheel, blended like the ice. [spec] per class.
+    wet: {
+      gripFactor: 0.85, // x lateral grip / mu on fully wet asphalt
+      tractionFactor: 0.9, // x drive and brake force on fully wet asphalt
+      driftAngleScale: 1.08, // x the powerslide's target angle (the car breaks away a little easier)
+      driftScrubScale: 0.9, // x the sliding-friction speed loss
+      puddleGripFactor: 0.78, // x lateral grip in a puddle below the aquaplane speed (replaces gripFactor there)
+      aquaplaneKmh: 110, // km/h where the tyres start to float in a puddle
+      aquaplaneSpanKmh: 45, // km/h over which the float is complete (smooth)
+      aquaplaneGrip: 0.3, // x lateral grip when fully floating
+      aquaplaneTraction: 0.55, // x drive / brake force when fully floating
+      floor: 0.2, // the lowest combined grip multiplier
+    },
     // Off-road on alpine maps (terrain.surface "alpine"): deep snow. Multipliers on offRoad. [spec] per class.
     snow: {
       speedScale: 0.85, // x offRoad.maxSpeedKmh
@@ -369,6 +384,8 @@ export const TUNING = {
       offRoad: { gripFactor: 0.75, maxSpeedKmh: 118 }, // v29: 118 (was 115) so the Wasp's 135 leaves a gap above it
       // ice: stable and heavy (a little more grip), but the long brake: the lowest traction; small drift angles open up the most
       ice: { gripFactor: 0.44, tractionFactor: 0.44, driftAngleScale: 1.25 },
+      // wet: the heavy car presses the water out (a little above the Striker), the long brake still shows
+      wet: { gripFactor: 0.86, tractionFactor: 0.88, aquaplaneKmh: 118, aquaplaneGrip: 0.34 },
       boostForce: 20000,
       boostMaxSpeedKmh: 236,
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
@@ -431,6 +448,8 @@ export const TUNING = {
       offRoad: { gripFactor: 0.9, maxSpeedKmh: 135, wobble: 0.03, driftScrub: 0.22 },
       // ice (and snow): the light off-road car copes best: most grip and traction; its drift angles are already big
       ice: { gripFactor: 0.47, tractionFactor: 0.54, driftAngleScale: 1.08 },
+      // wet: light, narrow and off-road shod: the best in a puddle
+      wet: { gripFactor: 0.88, tractionFactor: 0.92, aquaplaneKmh: 128, aquaplaneSpanKmh: 50, aquaplaneGrip: 0.4 },
       snow: { speedScale: 0.9, gripScale: 0.95 },
       boostForce: 13500,
       boostMaxSpeedKmh: 238,
@@ -492,6 +511,8 @@ export const TUNING = {
       offRoad: { gripFactor: 0.6, maxSpeedKmh: 95 },
       // ice (and snow): the worst; its downforce still helps at speed (it is in the lateral g limit already)
       ice: { gripFactor: 0.38, tractionFactor: 0.47 },
+      // wet: wide low-profile tyres, and the downforce does not help at the float: the worst in a puddle
+      wet: { gripFactor: 0.82, tractionFactor: 0.88, aquaplaneKmh: 98, aquaplaneSpanKmh: 40, aquaplaneGrip: 0.24 },
       snow: { gripScale: 0.85 },
       boostForce: 15000,
       boostMaxSpeedKmh: 266,
@@ -1184,6 +1205,14 @@ export const TUNING = {
       brakeJitterScale: 1.6, // x the braking point error (jitter, mistake sizes) of corners that start on or just after ice
       mistakeRateScale: 1.5, // x the mistake chance of such corners
     },
+    // Rain (v31 WP5): puddle ranges. The speed profile caps the speed through a puddle at the class's aquaplane onset minus
+    // `marginKmh` (the grip drops from there), plus the difficulty's margin; the hands are gentler on wet asphalt.
+    rain: {
+      marginKmh: 6, // km/h under spec.wet.aquaplaneKmh a bot aims for in a puddle
+      fearMarginKmh: 18, // km/h more per unit of the bot's fear (the cautious bots slow more); the backward pass brakes before the puddle
+      minKmh: 45, // km/h: the cap never goes below this
+      steerRateScale: 0.85, // x the skill's steering rate limit in a puddle
+    },
     // Human model (src/ai/HumanModel.ts): shared parameters; the per-level numbers are in `difficulty`.
     human: {
       cornerMinTurningDeg: 45, // corners with at least this much turning get a per-corner plan (jitter, errors, mistakes)
@@ -1648,6 +1677,7 @@ export const TUNING = {
   },
 
   autopilot: {
+    puddleKmh: 88, // km/h: the autopilot's speed through a puddle range, the same for every class (under the lowest aquaplane onset)
     lookAhead: 14,
     targetSpeedKmh: 120,
     steerGain: 2.2, // steer per radian of heading error
@@ -2035,6 +2065,56 @@ export const TUNING = {
       shutterS: 0.05, // s of motion a full-speed streak covers
       maxStreakCells: 2, // the streak is clipped to this many cells (the shader samples 3 cells along it)
     },
+    // Rain (v31 WP5, effects/Rainfall.ts, rainMath.ts): the same layered overlay as the snow, with thin fast streaks, plus lens droplets.
+    rain: {
+      layers: { off: 0, low: 3, medium: 5, high: 7 }, // depth layers per graphics setting
+      zNear: 1.2, // m
+      zFar: 32, // m
+      fadeNear: 2, // m
+      fadeFar: 8, // m
+      cell: 0.9, // m, streak grid cell
+      presence: 0.5, // share of the cells holding a drop at intensity 1 and the high layer count
+      dropRadius: 0.0065, // m, streak half-width (a thin line)
+      fallSpeed: 9, // m/s
+      swayMps: 0.2, // m/s, gust drift per layer
+      shutterS: 0.035, // s of motion a full-speed streak covers
+      minShutterShare: 0.5, // share of shutterS at rest
+      maxStreakCells: 2.5,
+      alpha: 0.42, // peak streak opacity (before the layer and fog fades)
+      lens: {
+        buildPerSec: 0.12, // x intensity: lens wetness gained per second at rest
+        blowKmh: 90, // km/h at which the airflow blows the droplets off
+        blowPerSec: 0.45, // lens wetness lost per second at blowKmh (scales with speed)
+        refract: 0.022, // refraction offset of a droplet (fraction of the screen height)
+        sizeMin: 0.012, // droplet radius, fraction of the screen height
+        sizeMax: 0.034,
+        dryPerSec: 1.5, // wetness lost per second inside a tunnel (it dries off)
+      },
+    },
+    // wet-road look: the hub's `rain` (0..1) darkens and glosses the asphalt, puddles appear (scenery/TrackShadingPlugin.ts)
+    wet: {
+      puddleAmount: 0.5, // default share of the open road under water (weather.rain.puddleDensity)
+      rippleCell: 1.1, // m, ripple grid
+      rippleSpeed: 1.1, // ring growth per second (in cells)
+      rippleStrength: 0.55, // normal tilt of a ring
+      riseS: 6, // s, the hub's wetness follows the rain this fast (a front arrives gradually)
+    },
+    // Effects: tyre spray rooster tails, a mist veil behind cars, wet skid marks
+    spray: {
+      minKmh: 40, // km/h under which a wet car throws no spray
+      fullKmh: 170, // km/h of full spray
+      rate: 70, // particles/s at full speed and wetness on the high setting
+      lowShare: 0.45, // x the rate on the low setting
+      mediumShare: 0.75,
+      lifeS: 0.9,
+      size: 0.55, // m at birth
+      growth: 3.2, // x size at death
+      up: 1.7, // m/s upward kick
+      back: 0.18, // x speed thrown backward
+      mistDistM: 35, // m: a car this close ahead of the camera gets the mist veil
+      mistAlpha: 0.28, // peak mist opacity at full wetness and speed
+    },
+    skidWetFadeScale: 0.45, // x the fade-out time of skid marks laid on wet asphalt (they wash away sooner)
   },
 
   // Online own-car prediction (v20, docs/PLAN-v20-netcode-prediction.md; src/net/Prediction.ts, correctionSmoothing.ts).

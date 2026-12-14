@@ -29,6 +29,11 @@ export interface RacingLine {
   readonly ice: Uint8Array;
   /** True when any waypoint is ice (cheap check: dry maps skip every ice branch). */
   readonly hasIce: boolean;
+  /** 1 where the waypoint's road is a `puddle` range (v31 WP5), else 0, and whether any is. */
+  readonly puddle: Uint8Array;
+  readonly hasPuddle: boolean;
+  /** The road's wetness the bots plan for on a rain map (TrackLayout.rainWetness), else 0. */
+  readonly wet: number;
 }
 
 const lines = new WeakMap<TrackLayout, RacingLine>();
@@ -446,14 +451,35 @@ export function computeRacingLine(track: TrackLayout): RacingLine {
   for (let i = 1; i < n; i++) s[i] = s[i - 1]! + Math.hypot(x[i]! - x[i - 1]!, z[i]! - z[i - 1]!);
   const length = s[n - 1]! + Math.hypot(x[0]! - x[n - 1]!, z[0]! - z[n - 1]!);
   const ice = new Uint8Array(n);
+  const puddle = new Uint8Array(n);
   let hasIce = false;
+  let hasPuddle = false;
   for (let i = 0; i < n; i++) {
-    if (track.surfaceAt((i * track.length) / n) === "ice") {
+    const kind = track.surfaceAt((i * track.length) / n);
+    if (kind === "ice") {
       ice[i] = 1;
       hasIce = true;
+    } else if (kind === "puddle") {
+      puddle[i] = 1;
+      hasPuddle = true;
     }
   }
-  return { offset: o, x, y, z, kappa, s, length, n, ramps: plan.ramps, ice, hasIce };
+  return {
+    offset: o,
+    x,
+    y,
+    z,
+    kappa,
+    s,
+    length,
+    n,
+    ramps: plan.ramps,
+    ice,
+    hasIce,
+    puddle,
+    hasPuddle,
+    wet: track.rainWetness ?? 0,
+  };
 }
 
 /** Index `metres` (along the line, wrapping) ahead of `index`; at least one waypoint ahead. */

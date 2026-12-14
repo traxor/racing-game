@@ -77,23 +77,25 @@ interface MarkState {
 const KIND_RUBBER = 0;
 const KIND_SOIL = 1;
 const KIND_ICE = 2;
+/** Rubber laid on wet asphalt (v31 WP5): the rubber tint, a shorter life (TUNING.weather.skidWetFadeScale, skRubber.w). */
+const KIND_WET = 3;
 
 const GLSL_VERTEX = `
 {
   float skAge = skP.x - colorUpdated.r;
-  float skLs = colorUpdated.b > 1.5 ? skP.w : 1.0;
+  float skLs = colorUpdated.b > 2.5 ? skRubber.w : (colorUpdated.b > 1.5 ? skP.w : 1.0);
   float skA = colorUpdated.r < 0.0 ? 0.0 : clamp(1.0 - (skAge - skP.y * skLs) / (skP.z * skLs), 0.0, 1.0);
-  vec3 skTint = colorUpdated.b > 1.5 ? skIce.rgb : (colorUpdated.b > 0.5 ? skSoil.rgb : skRubber.rgb);
+  vec3 skTint = colorUpdated.b > 2.5 ? skRubber.rgb : (colorUpdated.b > 1.5 ? skIce.rgb : (colorUpdated.b > 0.5 ? skSoil.rgb : skRubber.rgb));
   vColor = vec4(skTint, skA * colorUpdated.g);
 }
 `;
 const WGSL_VERTEX = `
 {
   let skAge = uniforms.skP.x - colorUpdated.r;
-  let skLs = select(1.0, uniforms.skP.w, colorUpdated.b > 1.5);
+  let skLs = select(select(1.0, uniforms.skP.w, colorUpdated.b > 1.5), uniforms.skRubber.w, colorUpdated.b > 2.5);
   let skA = select(clamp(1.0 - (skAge - uniforms.skP.y * skLs) / (uniforms.skP.z * skLs), 0.0, 1.0), 0.0, colorUpdated.r < 0.0);
   var skTint = uniforms.skRubber.rgb;
-  if (colorUpdated.b > 1.5) { skTint = uniforms.skIce.rgb; } else if (colorUpdated.b > 0.5) { skTint = uniforms.skSoil.rgb; }
+  if (colorUpdated.b > 2.5) { skTint = uniforms.skRubber.rgb; } else if (colorUpdated.b > 1.5) { skTint = uniforms.skIce.rgb; } else if (colorUpdated.b > 0.5) { skTint = uniforms.skSoil.rgb; }
   vertexOutputs.vColor = vec4f(skTint, skA * colorUpdated.g);
 }
 `;
@@ -136,7 +138,7 @@ class MarkMultiplyPlugin extends MaterialPluginBase {
   override bindForSubMesh(uniformBuffer: UniformBuffer): void {
     const t = TUNING.skidMarks;
     uniformBuffer.updateFloat4("skP", this.state.time, t.lifeSeconds, t.fadeSeconds, t.ice.lifeScale);
-    uniformBuffer.updateFloat4("skRubber", t.color[0], t.color[1], t.color[2], 0);
+    uniformBuffer.updateFloat4("skRubber", t.color[0], t.color[1], t.color[2], TUNING.weather.skidWetFadeScale);
     uniformBuffer.updateFloat4("skSoil", this.soil[0]!, this.soil[1]!, this.soil[2]!, 0);
     uniformBuffer.updateFloat4("skIce", t.ice.color[0], t.ice.color[1], t.ice.color[2], 0);
   }
@@ -398,7 +400,8 @@ export class SkidMarks {
         const minA = onIce ? t.ice.minAlpha : off ? t.offRoad.minAlpha : t.minAlpha;
         const inten =
           (minA + (1 - minA) * slipFactor) * (onIce ? t.ice.maxAlpha : off ? t.offRoad.maxAlpha : t.maxAlpha);
-        this.writeSegment(s, inten, now, onIce ? KIND_ICE : off ? KIND_SOIL : KIND_RUBBER, len, width);
+        const kind = onIce ? KIND_ICE : off ? KIND_SOIL : w.wet > 0.3 ? KIND_WET : KIND_RUBBER;
+        this.writeSegment(s, inten, now, kind, len, width);
       }
     }
     this.upload();

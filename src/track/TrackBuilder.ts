@@ -61,6 +61,8 @@ export interface TrackVisuals {
   iceSheet: Mesh | null;
   /** The ice lane as world-xz segments for the road shader's ice look (empty without ice ranges and headless). */
   iceLane: IceLaneSegment[];
+  /** The `puddle` surface ranges as world-xz segments for the road shader's pools (rain maps; empty otherwise and headless). */
+  puddleLane: IceLaneSegment[];
   /** Tunnel caps and rock portal faces (src/track/TunnelBuilder.ts, filled by Track): drawn with the terrain material.
    *  The tube and concrete portals are in `barriers`. */
   tunnelRock: Mesh[];
@@ -268,6 +270,7 @@ export class TrackBuilder {
       ramps: [],
       iceSheet: null,
       iceLane: opts.lite || !opts.surfaces?.length ? [] : iceLaneSegments(sp, opts.surfaces),
+      puddleLane: opts.lite || !opts.surfaces?.length ? [] : iceLaneSegments(sp, opts.surfaces, 12, "puddle"),
       tunnelRock: [],
     };
     this.buildBarriers(barriers);

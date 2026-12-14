@@ -70,6 +70,7 @@ export const MAP_THEMES: Record<string, AmbienceTheme> = {
   "city-test": "cityDay",
   "city-test-night": "cityNight",
   "nyc-landmarks": "cityDay",
+  "rain-test": "cityDay",
   "frostline-pass": "alpine",
   stockholm: "cityDay",
 };

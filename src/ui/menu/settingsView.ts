@@ -330,6 +330,13 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       "Snow maps: a snow overlay that falls, streams past at speed and sweeps with the camera. One cheap full-screen pass",
     ),
     sw("snowCover", "Snow on trees and rocks", "Snow maps: whitens the upward faces of trees, rocks and logs"),
+    seg(
+      "rain",
+      "Rain",
+      { off: "Off", low: "Light", medium: "Medium", high: "Full" },
+      "Rain maps: falling rain, tyre spray and mist behind the cars. Light has fewer layers and less spray. One cheap full-screen pass",
+    ),
+    sw("rainLens", "Rain on the lens", "Rain maps: droplets that build up on the screen at low speed and blow off at speed"),
     heading("World"),
     sl("foliageDensity", "Foliage density", 0.05, "Trees, bushes and rocks you can't hit (obstacles are always there)"),
     sl("grassDensity", "Grass density", 0.05, "Grass, flowers and ferns near the road. 0% turns grass off"),
