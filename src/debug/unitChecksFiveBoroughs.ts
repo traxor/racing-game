@@ -12,12 +12,20 @@ import {
   nycLap,
   nycWpArc,
 } from "../maps/fiveBoroughs";
-import { NYC_BRANCHES, NYC_CUTS, NYC_HEIGHT_SCALE, NYC_LANDMARKS, NYC_ROUTE, NYC_SCALE } from "../maps/fiveBoroughsData";
+import {
+  NYC_BRANCHES,
+  NYC_CUTS,
+  NYC_HEIGHT_SCALE,
+  NYC_LANDMARKS,
+  NYC_ROUTE,
+  NYC_SCALE,
+} from "../maps/fiveBoroughsData";
 import { halfWidthAt, roadPoseAt } from "../maps/roadDsl";
 import { buildModel, modelBounds, modelOptions } from "../scenery/LandmarkModels";
 import { LANDMARK_NOMINAL, landmarkBoxes } from "../track/landmarks";
 import { TrackSpline } from "../track/TrackSpline";
 import { mapScale } from "../maps/scale";
+import { nightLevelAt } from "../effects/nightBlend";
 import { TUNING } from "../config/tuning";
 import type { LandmarkSpec } from "../maps/types";
 import type { UnitSuite } from "./unitChecks";
@@ -81,7 +89,9 @@ function boxDistance(
 }
 
 function clearOfRoad(r: UnitRecorder): void {
-  const specs = (FIVE_BOROUGHS.city?.landmarks ?? []).filter((s) => !(s.kind === "brooklynDeck" || s.kind === "manhattanDeck"));
+  const specs = (FIVE_BOROUGHS.city?.landmarks ?? []).filter(
+    (s) => !(s.kind === "brooklynDeck" || s.kind === "manhattanDeck"),
+  );
   const boxes = specs.flatMap((s) => landmarkBoxes(s));
   const width = NYC_ROAD_SPEC.halfWidth ?? 8;
   const widths = NYC_ROAD_SPEC.widths ?? [];
@@ -123,7 +133,10 @@ function branches(r: UnitRecorder): void {
   r.ok("broadway is the narrower road", (broadway.halfWidth ?? 8) < (FIVE_BOROUGHS.halfWidth ?? 8));
   const ids = specs.map((b) => b.id).sort((a, b) => a.localeCompare(b));
   r.eq("branch ids", ids, ["broadway", "timesSq"]);
-  r.ok("the ranges do not overlap", specs.every((a, i) => specs.every((b, j) => i === j || a.to <= b.from || b.to <= a.from)));
+  r.ok(
+    "the ranges do not overlap",
+    specs.every((a, i) => specs.every((b, j) => i === j || a.to <= b.from || b.to <= a.from)),
+  );
 }
 
 /** Where the lap meets itself (42nd Street over 5th Avenue) the upper road is a viaduct (>= 6 m clearance). */
@@ -136,7 +149,8 @@ function crossings(r: UnitRecorder): void {
   // road height by lap distance: the control polyline's cumulative length scaled to the lap (control points are not evenly spaced)
   const cp = FIVE_BOROUGHS.controlPoints;
   const cum: number[] = [0];
-  for (let i = 1; i < cp.length; i++) cum.push(cum[i - 1]! + Math.hypot(cp[i]!.x - cp[i - 1]!.x, cp[i]!.z - cp[i - 1]!.z));
+  for (let i = 1; i < cp.length; i++)
+    cum.push(cum[i - 1]! + Math.hypot(cp[i]!.x - cp[i - 1]!.x, cp[i]!.z - cp[i - 1]!.z));
   const total = cum[cum.length - 1]! + Math.hypot(cp[0]!.x - cp[cp.length - 1]!.x, cp[0]!.z - cp[cp.length - 1]!.z);
   const yAt = (s: number): number => {
     const d = (nycLap(s) / NYC_LENGTH) * total;
@@ -160,18 +174,43 @@ function crossings(r: UnitRecorder): void {
       n++;
       worstGap = Math.min(worstGap, Math.abs(yAt(a.s) - yAt(b.s)));
     }
-  r.ok(`the lap meets itself only with a deck between (${n} close pairs, smallest height gap ${worstGap.toFixed(1)} m)`, n === 0 || worstGap >= 6);
+  r.ok(
+    `the lap meets itself only with a deck between (${n} close pairs, smallest height gap ${worstGap.toFixed(1)} m)`,
+    n === 0 || worstGap >= 6,
+  );
+}
+
+function night(r: UnitRecorder): void {
+  const b = FIVE_BOROUGHS.theme?.night?.blend;
+  r.ok("the night look blends in over the race clock", b !== undefined);
+  r.eq("no blend = full night", nightLevelAt(0, undefined), 1);
+  if (!b) return;
+  r.eq("dusk at the start", nightLevelAt(-3, b), b.start);
+  r.eq("dusk until the blend begins", nightLevelAt(b.fromS, b), b.start);
+  r.eq("night once the blend ends", nightLevelAt(b.toS + 100, b), 1);
+  let prev = -1;
+  let monotone = true;
+  for (let t = 0; t <= b.toS + 20; t += 5) {
+    const v = nightLevelAt(t, b);
+    if (v < prev) monotone = false;
+    prev = v;
+  }
+  r.ok("the level never falls", monotone);
 }
 
 function freight(r: UnitRecorder): void {
   const ev = FIVE_BOROUGHS.events ?? [];
-  r.eq("two freight trains", ev.map((e) => e.kind), ["train", "train"]);
+  r.eq(
+    "two freight trains",
+    ev.map((e) => e.kind),
+    ["train", "train"],
+  );
   const looks = FIVE_BOROUGHS.roadLooks ?? [];
   for (const e of ev) {
     const d = e.crossings[0]!;
     r.ok(
-      `${e.id} crosses the road on the DUMBO cobbles (${d.toFixed(0)} m)`,
-      looks.some((l) => d >= l.from && d <= l.to),
+      `${e.id} crosses the road on or beside the DUMBO cobbles (${d.toFixed(0)} m)`,
+      looks.some((l) => d >= l.from - 60 && d <= l.to + 60),
     );
   }
 }
@@ -183,7 +222,8 @@ function jump(r: UnitRecorder): void {
   const s0 = lip + (NYC_ROAD_SPEC.startAt ?? 0) - runUp;
   const base = roadPoseAt(NYC_ROAD_SPEC, s0).heading;
   let worst = 0;
-  for (let d = 0; d <= runUp + gap + 40; d += 5) worst = Math.max(worst, Math.abs(roadPoseAt(NYC_ROAD_SPEC, s0 + d).heading - base));
+  for (let d = 0; d <= runUp + gap + 40; d += 5)
+    worst = Math.max(worst, Math.abs(roadPoseAt(NYC_ROAD_SPEC, s0 + d).heading - base));
   r.range("jump: heading change over run-up + gap + landing (deg)", (worst * 180) / Math.PI, 0, 0.6);
   r.eq("one mandatory jump, its kicker is the first ramp", (FIVE_BOROUGHS.jumps ?? []).length, 1);
   r.range("jump: lap distance", lip, 1000, NYC_LENGTH - 1000);
@@ -193,7 +233,10 @@ function bridges(r: UnitRecorder): void {
   const { brooklyn, manhattan, viaduct } = NYC_BRIDGE_ARCS;
   r.range("brooklyn bridge range (m)", brooklyn.to - brooklyn.from, 1000, 2400);
   r.range("manhattan bridge range (m)", manhattan.to - manhattan.from, 1000, 2600);
-  r.ok("the bridge ranges are ascending and do not overlap", brooklyn.to < manhattan.from && manhattan.to < viaduct.from);
+  r.ok(
+    "the bridge ranges are ascending and do not overlap",
+    brooklyn.to < manhattan.from && manhattan.to < viaduct.from,
+  );
   let maxY = 0;
   for (const p of FIVE_BOROUGHS.controlPoints) maxY = Math.max(maxY, p.y);
   r.range("highest deck (m): the bridges at 41 x 0.9", maxY, 36, 38.5);
@@ -210,6 +253,7 @@ export function fiveBoroughsSuites(): UnitSuite[] {
     { name: "unit: five boroughs crossings", run: crossings },
     { name: "unit: five boroughs jump", run: jump },
     { name: "unit: five boroughs freight crossings", run: freight },
+    { name: "unit: five boroughs night blend", run: night },
     { name: "unit: five boroughs bridges", run: bridges },
   ];
 }

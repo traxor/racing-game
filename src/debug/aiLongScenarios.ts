@@ -41,7 +41,12 @@ export interface GrandLap {
 }
 
 /** The time the profile predicts over line waypoints [i0, i1): sum of ds / mean speed. */
-export function predictedRange(line: { n: number; length: number }, prof: Float64Array, i0: number, i1: number): number {
+export function predictedRange(
+  line: { n: number; length: number },
+  prof: Float64Array,
+  i0: number,
+  i1: number,
+): number {
   const ds = line.length / line.n;
   let t = 0;
   for (let i = i0; i < i1; i++) t += ds / (0.5 * (prof[i % line.n]! + prof[(i + 1) % line.n]!));
@@ -71,7 +76,8 @@ export async function runGrandLap(ctx: Ctx, cls: CarClassId, mapId: string = GRA
     const sectorsN = sectorCount(map);
     const per = line.n / sectorsN;
     const predicted: number[] = [];
-    for (let k = 0; k < sectorsN; k++) predicted.push(predictedRange(line, prof, Math.round(k * per), Math.round((k + 1) * per)));
+    for (let k = 0; k < sectorsN; k++)
+      predicted.push(predictedRange(line, prof, Math.round(k * per), Math.round((k + 1) * per)));
     const predictedLap = predicted.reduce((a, b) => a + b, 0);
     const cap = predictedLap * 2.5;
     const sectors: number[] = [];
@@ -123,7 +129,12 @@ export function grandLapChecks(r: GrandLap): Check[] {
   };
   const P = TUNING.longMap.pace;
   ok(`${r.cls}: the lap finishes (${r.lapSeconds.toFixed(0)} s)`, r.finished, r.lapSeconds.toFixed(1));
-  ok(`${r.cls}: every sector timed`, r.sectors.length === r.predicted.length, String(r.sectors.length), String(r.predicted.length));
+  ok(
+    `${r.cls}: every sector timed`,
+    r.sectors.length === r.predicted.length,
+    String(r.sectors.length),
+    String(r.predicted.length),
+  );
   r.sectors.forEach((t, i) => {
     const ratio = t / r.predicted[i]!;
     // sector 1 starts from standing
@@ -150,5 +161,6 @@ export function grandLapChecks(r: GrandLap): Check[] {
 export const GRAND_LAP_NAMES: readonly string[] = GRAND_MAPS.flatMap((m) =>
   CAR_CLASSES.map((c) => `ai: grand lap per sector (${c}, ${m})`),
 );
-export const grandClassOf = (name: string): CarClassId | null => CAR_CLASSES.find((c) => name.includes(`(${c},`)) ?? null;
+export const grandClassOf = (name: string): CarClassId | null =>
+  CAR_CLASSES.find((c) => name.includes(`(${c},`)) ?? null;
 export const grandMapOf = (name: string): string => GRAND_MAPS.find((m) => name.endsWith(`, ${m})`)) ?? GRAND_MAP;

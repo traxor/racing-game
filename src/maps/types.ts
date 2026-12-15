@@ -402,6 +402,15 @@ export interface NightTheme {
   lampColor: [number, number, number];
   /** Share of building windows lit, 0..1. */
   windowLitShare: number;
+  /** Dusk turning to night: the lit look (windows, neon, signals, lamp lenses) fades in over the race clock. Absent = full night. */
+  blend?: NightBlend;
+}
+
+/** `NightTheme.blend`: the night level starts at `start` (0..1), and rises to 1 between race seconds `fromS` and `toS`. */
+export interface NightBlend {
+  start: number;
+  fromS: number;
+  toS: number;
 }
 
 /** Solid kinds (colliders inside the boundary): conifer, broadleaf, deadTree, rock >= SOLID_ROCK_MIN_SCALE.

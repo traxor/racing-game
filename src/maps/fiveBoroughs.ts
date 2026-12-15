@@ -50,8 +50,7 @@ const SCALE = NYC_HEIGHT_SCALE;
 /** Index of the `occ`-th waypoint with this name (the lap passes 42nd Street and 5th Avenue's "f42" twice). */
 function wp(name: string, occ = 0): number {
   let seen = 0;
-  for (let i = 0; i < N; i++)
-    if (NYC_ROUTE[i]![2] === name && seen++ === occ) return i;
+  for (let i = 0; i < N; i++) if (NYC_ROUTE[i]![2] === name && seen++ === occ) return i;
   throw new Error(`fiveBoroughs: no waypoint ${name}`);
 }
 
@@ -315,7 +314,10 @@ function smoothBranch(pts: [number, number][], rounds: number, step: number): [n
     for (let i = 0; i + 1 < p.length; i++) {
       const a = p[i]!;
       const b = p[i + 1]!;
-      q.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+      q.push(
+        [0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]],
+        [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]],
+      );
     }
     q.push(p[p.length - 1]!);
     p = q;
@@ -386,7 +388,11 @@ function easeBranch(pts: [number, number][], fromArc: number, toArc: number): [n
 
 const BRANCHES: RouteBranchSpec[] = NYC_BRANCHES.map((b) => {
   const style = BRANCH_STYLE[b.id]!;
-  let pts = smoothBranch(b.points.map(([x, z]) => [x, z] as [number, number]), 2, 10);
+  let pts = smoothBranch(
+    b.points.map(([x, z]) => [x, z] as [number, number]),
+    2,
+    10,
+  );
   if (EASED_BRANCHES.has(b.id)) {
     const a0 = arcAt(NYC_ROUTE[wp(b.from)]![0], NYC_ROUTE[wp(b.from)]![1], wpArc(b.from));
     const a1 = arcAt(NYC_ROUTE[wp(b.to)]![0], NYC_ROUTE[wp(b.to)]![1], wpArc(b.to));
@@ -613,6 +619,7 @@ export const FIVE_BOROUGHS: MapDefinition = {
       ambient: 0.12,
       lampColor: [1.0, 0.66, 0.36],
       windowLitShare: 0.55,
+      blend: { start: 0.12, fromS: 20, toS: 260 }, // dusk at the start, night by the Manhattan Bridge
     },
   },
   terrain: {

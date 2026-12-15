@@ -451,7 +451,9 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
 const RANK_EXCLUDE: readonly string[] = ["thames-reach", "five-boroughs"];
 /** Grand maps with 8 km of straight avenue and viaduct reward top speed: the Lance's 8% top-speed edge shows as 6.5% on the 21 km
  *  Five Boroughs lap (the menu maps' limit is 5% clean, 6% under fire). Its spread limits are widened to these. */
-const SPREAD_LIMIT_BY_MAP: Record<string, { clean: number; fire: number }> = { "five-boroughs": { clean: 0.07, fire: 0.075 } };
+const SPREAD_LIMIT_BY_MAP: Record<string, { clean: number; fire: number }> = {
+  "five-boroughs": { clean: 0.07, fire: 0.075 },
+};
 /** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference
  *  lap, so the same race times for every class; a wreck and its respawn count in the lap time. */
 export const FIRE_AT = [0.25, 0.5, 0.75];
@@ -968,7 +970,8 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       r.range(`${c} rain-test: wet lap / dry reference`, L.time / RAIN_DRY_LAP, 1.03, 1.3);
     }
     r.range("rain-test: wet lap spread (fraction, <= 12%)", relativeSpread(times), 0, 0.12);
-    if (verbose) console.log(`  rain-test wet laps: ${CAR_CLASSES.map((c, i) => `${c} ${times[i]!.toFixed(2)}`).join(", ")}`);
+    if (verbose)
+      console.log(`  rain-test wet laps: ${CAR_CLASSES.map((c, i) => `${c} ${times[i]!.toFixed(2)}`).join(", ")}`);
   });
 
   await guard("balance: clean laps", (r) => {
@@ -982,7 +985,12 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     }
     for (const m of BALANCE_MAPS) {
       const clean = cleanOf(m);
-      r.range(`clean-lap spread on ${m} (fraction, <= ${SPREAD_LIMIT_BY_MAP[m]?.clean ?? 0.05})`, relativeSpread(Object.values(clean)), 0, SPREAD_LIMIT_BY_MAP[m]?.clean ?? 0.05);
+      r.range(
+        `clean-lap spread on ${m} (fraction, <= ${SPREAD_LIMIT_BY_MAP[m]?.clean ?? 0.05})`,
+        relativeSpread(Object.values(clean)),
+        0,
+        SPREAD_LIMIT_BY_MAP[m]?.clean ?? 0.05,
+      );
       rankLowToHigh(clean).forEach((c, i) => ranks[c]!.push(i));
     }
     for (const c of CAR_CLASSES) {
@@ -1033,7 +1041,12 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       }
     }
     for (const m of BALANCE_MAPS)
-      r.range(`under-fire spread on ${m} (model, fraction, <= ${SPREAD_LIMIT_BY_MAP[m]?.fire ?? 0.06})`, relativeSpread(Object.values(fireOf(m))), 0, SPREAD_LIMIT_BY_MAP[m]?.fire ?? 0.06);
+      r.range(
+        `under-fire spread on ${m} (model, fraction, <= ${SPREAD_LIMIT_BY_MAP[m]?.fire ?? 0.06})`,
+        relativeSpread(Object.values(fireOf(m))),
+        0,
+        SPREAD_LIMIT_BY_MAP[m]?.fire ?? 0.06,
+      );
     r.ok(
       "bulwark in the top two (model, mean relative time)",
       fireOrder.indexOf("bulwark") <= 1,

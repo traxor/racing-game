@@ -17,7 +17,8 @@ const CITY_JUMP_MAP = "five-boroughs";
 const CONDITIONS = ["full health", "engine 50%", "worst tyre"] as const;
 type Condition = (typeof CONDITIONS)[number];
 
-const cityJumpName = (c: CarClassId): string => `jump: ${c} clears the construction gap on ${CITY_JUMP_MAP} from a standing start at the run-up`;
+const cityJumpName = (c: CarClassId): string =>
+  `jump: ${c} clears the construction gap on ${CITY_JUMP_MAP} from a standing start at the run-up`;
 
 export const JUMP_SCENARIO_NAMES: string[] = [
   ...CAR_CLASSES.flatMap((c) => CONDITIONS.map((k) => `jump: ${c} ${k} clears the chasm from a standing start`)),
@@ -65,7 +66,11 @@ export async function runJumpScenarios(ctx: Ctx, filter?: string, verbose = fals
     if (verbose) console.log(m);
   };
 
-  const create = (racers: { cls: CarClassId; control?: "external" | "ai" }[], laps = 3, mapId = MAP): Promise<RaceSession> =>
+  const create = (
+    racers: { cls: CarClassId; control?: "external" | "ai" }[],
+    laps = 3,
+    mapId = MAP,
+  ): Promise<RaceSession> =>
     RaceSession.create({
       engine: ctx.engine,
       map: getMap(mapId)!,
@@ -220,7 +225,11 @@ export async function runJumpScenarios(ctx: Ctx, filter?: string, verbose = fals
 
   // ---- the city map's construction gap: every class from a standing start at the run-up -------------------------
   if (CAR_CLASSES.some((c) => want(cityJumpName(c)))) {
-    const session = await create(CAR_CLASSES.map((cls) => ({ cls })), 1, CITY_JUMP_MAP);
+    const session = await create(
+      CAR_CLASSES.map((cls) => ({ cls })),
+      1,
+      CITY_JUMP_MAP,
+    );
     try {
       const plan = session.track.jumps[0]!;
       const d = session.debug;
@@ -251,7 +260,9 @@ export async function runJumpScenarios(ctx: Ctx, filter?: string, verbose = fals
             wasAir = inAir;
             if (wrecked || a > plan.landingTo - plan.lip + 15) break;
           }
-          log(`  ${cls}: lip ${(lip * 3.6).toFixed(1)} km/h (vDesign ${(plan.vDesign * 3.6).toFixed(1)}), landed ${landed.toFixed(1)} m`);
+          log(
+            `  ${cls}: lip ${(lip * 3.6).toFixed(1)} km/h (vDesign ${(plan.vDesign * 3.6).toFixed(1)}), landed ${landed.toFixed(1)} m`,
+          );
           r.ok("not wrecked (no fall)", !wrecked);
           r.range("lip speed / vReq", lip / plan.vReq, 1.0, 2.5);
           r.range("landed past the gap", landed, plan.gap, plan.landingTo - plan.lip);

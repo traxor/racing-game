@@ -52,6 +52,7 @@ import { classifyFrame, downsampleRgba } from "../effects/frameSanity";
 import type { FrameSanity } from "../effects/frameSanity";
 import { effectiveRenderScale } from "../app/dynamicResolution";
 import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile, grandPhoneRain } from "../app/mobilePerf";
+import { nightLevelAt } from "../effects/nightBlend";
 import { isGrand, mapScale, sectorCount } from "../maps/scale";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
@@ -837,6 +838,8 @@ export class RaceSession implements GameContext {
   private gates: CheckpointGates | null = null;
   private post: PostProcessing | null = null;
   private scenery: Scenery | null = null;
+  /** The night level last given to the scenery (a night map with `NightTheme.blend`; -1 = none yet). */
+  private nightLevelApplied = -1;
   private carProbe: CarReflectionProbe | null = null;
   private trackDressing: { dispose(): void } | null = null;
   private ownedAssets: AssetLibrary | null = null;
@@ -6257,6 +6260,14 @@ export class RaceSession implements GameContext {
 
     if (this.worldFx || this.forces.count > 0) this.updateWorldFx(dt);
     for (const car of this.cars) car.updateVisuals(dt);
+    const nightBlend = this.map.theme?.night?.blend;
+    if (nightBlend && this.scenery) {
+      const level = Math.round(nightLevelAt(this.clock.raceTime, nightBlend) * 64) / 64;
+      if (level !== this.nightLevelApplied) {
+        this.nightLevelApplied = level;
+        this.scenery.setNight(level);
+      }
+    }
     if (!this.cameraSnapped && !this.replica) {
       // first frame of a session: sit behind the car right away instead of easing in from wherever the
       // camera was constructed (it can be far off before the first physics step has run)

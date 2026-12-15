@@ -243,7 +243,9 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
               if (verbose) {
                 const nn = session.track.nearest(session.racers[i]!.position);
                 const rs = session.debug.snapshot().racers[i]!;
-                console.log(`  wrong way: racer ${i} t=${t.toFixed(1)} lap ${(nn.progress * session.track.length).toFixed(0)} piece ${nn.piece} lateral ${nn.lateral.toFixed(1)} v ${(rs.speedKmh).toFixed(0)} hp ${rs.health.toFixed(0)} wrecked ${rs.wrecked}`);
+                console.log(
+                  `  wrong way: racer ${i} t=${t.toFixed(1)} lap ${(nn.progress * session.track.length).toFixed(0)} piece ${nn.piece} lateral ${nn.lateral.toFixed(1)} v ${rs.speedKmh.toFixed(0)} hp ${rs.health.toFixed(0)} wrecked ${rs.wrecked}`,
+                );
               }
             }
             if (st[i]!.missed) missedTicks++;
@@ -274,7 +276,6 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
   );
   if (error) rec.ok("city pack: no error", false, error.split("\n")[0]!);
 }
-
 
 export async function runBranchScenarios(ctx: Ctx, filter?: string, verbose = false): Promise<ScenarioResult[]> {
   const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
