@@ -619,7 +619,7 @@ export const TUNING = {
       padChevrons: 4, // visible chevron pads along the assist stretch
       hazardPadM: 12, // m: ground hazards are refused this far before the run-up and past the landing zone
       aiFloorFactor: 1.0, // x vDesign: the bot speed profile floor at the lip
-      aiCapFactor: 1.26, // x the floor: the most the bot profile flies the jump zone at (a faster landing hurts)
+      aiCapFactor: 1.3, // x the floor: the most the bot profile flies the jump zone at (a faster landing hurts)
     },
     // Force zones (race/ForceZones.ts)
     force: {

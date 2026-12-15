@@ -807,7 +807,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
     "training-grounds": { n: 184, obstacles: "3318837a", instances: "168aa922", trackObstacles: "b7067ff1" }, // v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap); the playground: no scenery within 20 m of its paved area, two more posts
     "nyc-landmarks": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "b80385a8" }, // v31: the New York landmark showcase (landmark boxes + city buildings)
-    "iron-gorge": { n: 688, obstacles: "8c97952d", instances: "fd2aff99", trackObstacles: "c73b0820" }, // v31: Iron Gorge (set pieces, rail corridors, gorge biome)
+    "iron-gorge": { n: 688, obstacles: "9c166e17", instances: "260c30e9", trackObstacles: "c73b0820" }, // v31: Iron Gorge (set pieces, rail corridors, gorge biome)
     "long-test": { n: 3031, obstacles: "79a91a51", instances: "d31a338", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
     "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "6287b5b5" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
