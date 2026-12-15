@@ -636,9 +636,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     d.TRACK_TUNNEL = this.hub !== null && this.tunnel;
     d.TRACK_TUNNEL_TERRAIN = this.hub !== null && this.tunnel && this.mode === "terrain";
     d.TRACK_WET =
-      this.hub !== null &&
-      this.wetOn &&
-      (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
+      this.hub !== null && this.wetOn && (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
     d.TRACK_PUDDLES = d.TRACK_WET === true && this.mode === "road" && this.puddles !== null;
   }
 
@@ -769,7 +767,8 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     if (this.wantsHoles())
       uniformBuffer.updateFloatArray("trackHoles", boundIceHoleUniforms(this._material.getScene()));
     if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet" || !this.layers) return;
-    if (this.mode === "terrain" && this.alt) uniformBuffer.updateFloat4("trackAlt", this.alt[0], this.alt[1], this.alt[2], 0);
+    if (this.mode === "terrain" && this.alt)
+      uniformBuffer.updateFloat4("trackAlt", this.alt[0], this.alt[1], this.alt[2], 0);
     if (this.mode === "road" && this.chevrons) uniformBuffer.updateFloatArray("trackChev", this.chevrons);
     if (this.mode === "road" && this.ice) {
       uniformBuffer.updateFloatArray("trackIce", this.ice.data);

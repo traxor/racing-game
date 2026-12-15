@@ -203,8 +203,10 @@ export function* tiledHeightsGen(
 ): Sliced<TiledHeights> {
   const tunnels = opts.tunnels ?? [];
   const net = opts.net;
-  const roads: { roadHits(x: number, z: number, maxDist: number, out: RoadHit[]): number; readonly maxHalfWidth: number } =
-    net ?? spline;
+  const roads: {
+    roadHits(x: number, z: number, maxDist: number, out: RoadHit[]): number;
+    readonly maxHalfWidth: number;
+  } = net ?? spline;
   const roadSplines = net ? net.splines : [spline];
   const tunnelDimsList = tunnels.map(tunnelDims);
   const layout = tileLayout(spec);

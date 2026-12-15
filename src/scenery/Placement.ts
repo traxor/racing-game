@@ -226,7 +226,13 @@ export function inAnyRect(rects: readonly [number, number, number, number][], x:
 }
 
 /** The box [x0, z0, x1, z1] overlaps one of the world rectangles. */
-function rectsTouch(rects: readonly [number, number, number, number][], x0: number, z0: number, x1: number, z1: number): boolean {
+function rectsTouch(
+  rects: readonly [number, number, number, number][],
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+): boolean {
   for (const r of rects) if (x1 > r[0] && x0 < r[2] && z1 > r[1] && z0 < r[3]) return true;
   return false;
 }

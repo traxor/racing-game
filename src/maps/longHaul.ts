@@ -60,22 +60,27 @@ export const LONG_HAUL_ANCHORS = {
 };
 
 /** Sector starts: the lap fractions where Forest, Summit and Valley begin (the HUD's four region sectors). */
-export const LONG_HAUL_SECTOR_BOUNDS = [LONG_HAUL_ANCHORS.coastEnd, LONG_HAUL_ANCHORS.forestEnd, LONG_HAUL_ANCHORS.summitEnd];
+export const LONG_HAUL_SECTOR_BOUNDS = [
+  LONG_HAUL_ANCHORS.coastEnd,
+  LONG_HAUL_ANCHORS.forestEnd,
+  LONG_HAUL_ANCHORS.summitEnd,
+];
 
 // ------------------------------------------------------------------------------------------------ regions (scenery masks)
 
 /** World rectangles [minX, minZ, maxX, maxZ] of the four regions: scenery rules name them (`SceneryRule.region`). They are
  *  disjoint and cover the plane, so a rule never reaches into the next region's biome. The forest is two rectangles (the
  *  switchbacks swing west of x = 1950); the valley's inland part is far from the road. */
-export const LONG_HAUL_REGIONS: { coast: WorldRect[]; forest: WorldRect[]; summit: WorldRect[]; valley: WorldRect[] } = {
-  coast: [[-9000, -9000, 1950, -1300]],
-  forest: [
-    [1950, -9000, 9000, 1180],
-    [1000, -1300, 1950, 1180],
-  ],
-  summit: [[-9000, 1180, 9000, 9000]],
-  valley: [[-9000, -1300, 1000, 1180]],
-};
+export const LONG_HAUL_REGIONS: { coast: WorldRect[]; forest: WorldRect[]; summit: WorldRect[]; valley: WorldRect[] } =
+  {
+    coast: [[-9000, -9000, 1950, -1300]],
+    forest: [
+      [1950, -9000, 9000, 1180],
+      [1000, -1300, 1950, 1180],
+    ],
+    summit: [[-9000, 1180, 9000, 9000]],
+    valley: [[-9000, -1300, 1000, 1180]],
+  };
 
 // ------------------------------------------------------------------------------------------------ pickups
 
@@ -116,7 +121,8 @@ for (let i = 0; i < 24; i++) pickups.push(at(clearOf(210 + rowGap * 0.5 + i * (L
 const boostPads: TrackPlacement[] = [];
 for (let i = 0; i < 8; i++) boostPads.push(at(clearOf(900 + i * (LAP / 8))));
 const repairKits: TrackPlacement[] = [];
-for (let i = 0; i < 6; i++) repairKits.push(at(clearOf(1300 + i * (LAP / 6) + (i === 2 || i === 5 ? 45 : 0)), i % 2 ? 3 : -3));
+for (let i = 0; i < 6; i++)
+  repairKits.push(at(clearOf(1300 + i * (LAP / 6) + (i === 2 || i === 5 ? 45 : 0)), i % 2 ? 3 : -3));
 
 // ------------------------------------------------------------------------------------------------ coast: the cliff-top branch
 
@@ -164,7 +170,14 @@ const surfaces: SurfaceRange[] = [
 /** The gorge: a full-width kicker; the road has no deck for `JUMP_GAP` m past its lip (docs/PLAN-v31-maps.md section 2). */
 export const GORGE_GAP = 30;
 const ramps: RampSpec[] = [
-  { distance: LONG_HAUL_ANCHORS.jumpLip, lateral: 0, width: 2 * HALF_WIDTH - 2, length: 10, height: 1.6, kind: "kicker" },
+  {
+    distance: LONG_HAUL_ANCHORS.jumpLip,
+    lateral: 0,
+    width: 2 * HALF_WIDTH - 2,
+    length: 10,
+    height: 1.6,
+    kind: "kicker",
+  },
 ];
 
 /** The dam's spillway: a sheet of water spraying across the road, on and off (a sideways push + a white mist). */
@@ -246,6 +259,8 @@ function biome(rules: SceneryRule[], region: WorldRect[]): SceneryRule[] {
 }
 
 const { coast: COAST, forest: FOREST, summit: SUMMIT, valley: VALLEY } = LONG_HAUL_REGIONS;
+/** The vine slopes: the valley floor between the last sweepers and the dam. */
+const VINEYARDS: WorldRect[] = [[-2400, -1000, -1250, -100]];
 
 const scenery: SceneryRule[] = [
   // ---- forest climb: the Pinewood rules at ~65% density (the solid set first)
@@ -253,7 +268,14 @@ const scenery: SceneryRule[] = [
     [
       { kind: "conifer", density: 17, minRoadDistance: 6, maxRoadDistance: 170, scale: [0.9, 1.7] },
       { kind: "bush", density: 6, minRoadDistance: 4, maxRoadDistance: 90, scale: [0.7, 1.3] },
-      { kind: "rock", density: 1.2, minRoadDistance: 4, maxRoadDistance: 120, scale: [0.6, 1.8], maxSlope: Math.PI / 3 },
+      {
+        kind: "rock",
+        density: 1.2,
+        minRoadDistance: 4,
+        maxRoadDistance: 120,
+        scale: [0.6, 1.8],
+        maxSlope: Math.PI / 3,
+      },
       { kind: "grass", density: 30, minRoadDistance: 2.5, maxRoadDistance: 40, scale: [0.8, 1.3] },
       {
         kind: "grass",
@@ -293,10 +315,31 @@ const scenery: SceneryRule[] = [
   // ---- coast: salt-bleached grass, scrub and rocks above the sea, a few wind-bent trees near the harbour
   ...biome(
     [
-      { kind: "scrub", density: 70, minRoadDistance: 4, maxRoadDistance: 120, scale: [0.7, 1.4], maxSlope: Math.PI / 4 },
-      { kind: "rock", density: 3.4, minRoadDistance: 5, maxRoadDistance: 120, scale: [0.7, 2.2], maxSlope: Math.PI / 3 },
+      {
+        kind: "scrub",
+        density: 70,
+        minRoadDistance: 4,
+        maxRoadDistance: 120,
+        scale: [0.7, 1.4],
+        maxSlope: Math.PI / 4,
+      },
+      {
+        kind: "rock",
+        density: 3.4,
+        minRoadDistance: 5,
+        maxRoadDistance: 120,
+        scale: [0.7, 2.2],
+        maxSlope: Math.PI / 3,
+      },
       { kind: "bush", density: 7, minRoadDistance: 5, maxRoadDistance: 80, scale: [0.6, 1.2] },
-      { kind: "broadleaf", density: 5, minRoadDistance: 8, maxRoadDistance: 130, scale: [0.8, 1.3], heightRange: [4, 70] },
+      {
+        kind: "broadleaf",
+        density: 5,
+        minRoadDistance: 8,
+        maxRoadDistance: 130,
+        scale: [0.8, 1.3],
+        heightRange: [4, 70],
+      },
       {
         kind: "grass",
         density: 2600,
@@ -319,16 +362,44 @@ const scenery: SceneryRule[] = [
         slopeRange: [0, 0.2],
         cluster: { scale: 22, threshold: 0.55 },
       },
-      { kind: "boulder", density: 1.4, minRoadDistance: 40, maxRoadDistance: 170, scale: [1.8, 4.5], slopeRange: [0, 0.9] },
+      {
+        kind: "boulder",
+        density: 1.4,
+        minRoadDistance: 40,
+        maxRoadDistance: 170,
+        scale: [1.8, 4.5],
+        slopeRange: [0, 0.9],
+      },
     ],
     COAST,
   ),
   // ---- summit: wind-bitten conifers up to the tree line, scree, boulders and dead wood
   ...biome(
     [
-      { kind: "conifer", density: 4.5, minRoadDistance: 8, maxRoadDistance: 150, scale: [0.7, 1.4], heightRange: [0, 330] },
-      { kind: "rock", density: 3.2, minRoadDistance: 4, maxRoadDistance: 130, scale: [0.8, 2.6], maxSlope: Math.PI / 2.6 },
-      { kind: "boulder", density: 2.2, minRoadDistance: 12, maxRoadDistance: 170, scale: [2, 5.5], slopeRange: [0, 1.0] },
+      {
+        kind: "conifer",
+        density: 4.5,
+        minRoadDistance: 8,
+        maxRoadDistance: 150,
+        scale: [0.7, 1.4],
+        heightRange: [0, 330],
+      },
+      {
+        kind: "rock",
+        density: 3.2,
+        minRoadDistance: 4,
+        maxRoadDistance: 130,
+        scale: [0.8, 2.6],
+        maxSlope: Math.PI / 2.6,
+      },
+      {
+        kind: "boulder",
+        density: 2.2,
+        minRoadDistance: 12,
+        maxRoadDistance: 170,
+        scale: [2, 5.5],
+        slopeRange: [0, 1.0],
+      },
       { kind: "deadTree", density: 1.1, minRoadDistance: 8, maxRoadDistance: 130, scale: [0.8, 1.4] },
       {
         kind: "pebbles",
@@ -358,10 +429,31 @@ const scenery: SceneryRule[] = [
   ...biome(
     [
       { kind: "broadleaf", density: 7, minRoadDistance: 8, maxRoadDistance: 150, scale: [0.9, 1.5] },
-      { kind: "conifer", density: 5, minRoadDistance: 10, maxRoadDistance: 150, scale: [0.9, 1.6], heightRange: [60, 400] },
-      { kind: "birch", density: 4, minRoadDistance: 10, maxRoadDistance: 120, scale: [0.9, 1.4], cluster: { scale: 30, threshold: 0.45 } },
+      {
+        kind: "conifer",
+        density: 5,
+        minRoadDistance: 10,
+        maxRoadDistance: 150,
+        scale: [0.9, 1.6],
+        heightRange: [60, 400],
+      },
+      {
+        kind: "birch",
+        density: 4,
+        minRoadDistance: 10,
+        maxRoadDistance: 120,
+        scale: [0.9, 1.4],
+        cluster: { scale: 30, threshold: 0.45 },
+      },
       { kind: "bush", density: 5, minRoadDistance: 5, maxRoadDistance: 90, scale: [0.7, 1.2] },
-      { kind: "rock", density: 1.4, minRoadDistance: 5, maxRoadDistance: 110, scale: [0.6, 1.6], maxSlope: Math.PI / 3 },
+      {
+        kind: "rock",
+        density: 1.4,
+        minRoadDistance: 5,
+        maxRoadDistance: 110,
+        scale: [0.6, 1.6],
+        maxSlope: Math.PI / 3,
+      },
       {
         kind: "grass",
         density: 3400,
@@ -407,7 +499,7 @@ const scenery: SceneryRule[] = [
       },
     ],
     VALLEY,
-  ),
+  ).map((r) => (r.rows ? { ...r, region: VINEYARDS } : r)),
 ];
 
 // ------------------------------------------------------------------------------------------------ the map

@@ -91,7 +91,8 @@ function elevationKeys(): [number, number][] {
   const out: [number, number][] = [];
   for (const k of keys) {
     const p = out[out.length - 1];
-    if (p && k[0] - p[0] < 25) p[1] = (p[1] + k[1]) / 2; // keys closer than 25 m merge
+    if (p && k[0] - p[0] < 25)
+      p[1] = (p[1] + k[1]) / 2; // keys closer than 25 m merge
     else out.push([k[0], k[1]]);
   }
   return out;

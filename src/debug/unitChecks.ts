@@ -807,7 +807,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "training-grounds": { n: 184, obstacles: "3318837a", instances: "168aa922", trackObstacles: "b7067ff1" }, // v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap); the playground: no scenery within 20 m of its paved area, two more posts
     "nyc-landmarks": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "b80385a8" }, // v31: the New York landmark showcase (landmark boxes + city buildings)
     "long-test": { n: 3031, obstacles: "79a91a51", instances: "d31a338", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
-    "long-haul": { n: 964, obstacles: "68a6122a", instances: "608151cd", trackObstacles: "6e12e486" }, // v31 WP13: The Long Haul
+    "long-haul": { n: 964, obstacles: "24327fac", instances: "af41f723", trackObstacles: "6e12e486" }, // v31 WP13: The Long Haul
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
     "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "6287b5b5" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
   };
