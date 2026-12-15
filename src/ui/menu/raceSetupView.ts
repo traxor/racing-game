@@ -152,15 +152,17 @@ function outlineSvg(o: { d: string; start: [number, number] } | null, cls: strin
   return s;
 }
 
-/** The hazard icons of a map card (v31 WP14): one small svg per hazard, the label as its title. */
-function hazardStrip(hazards: readonly MapHazard[], cls: string): HTMLElement | null {
+/** The hazard icons of a map card (v31 WP14): one small svg per hazard, the label as its title. With `max`, a longer list
+ *  shows `max - 1` icons and a "+N" count (the folded rows of the rail: the map's name keeps the room). */
+function hazardStrip(hazards: readonly MapHazard[], cls: string, max = Infinity): HTMLElement | null {
   if (hazards.length === 0) return null;
   const strip = h("span", {
     class: cls,
     role: "img",
     "aria-label": hazards.map((k) => MAP_HAZARD_LABEL[k]).join(", "),
   });
-  for (const k of hazards) {
+  const shown = hazards.length > max ? hazards.slice(0, max - 1) : hazards;
+  for (const k of shown) {
     const s = svg("svg", {
       viewBox: "0 0 24 24",
       class: `rs-hz rs-hz--${k}`,
@@ -173,6 +175,8 @@ function hazardStrip(hazards: readonly MapHazard[], cls: string): HTMLElement | 
     s.prepend(t);
     strip.append(s);
   }
+  if (shown.length < hazards.length)
+    strip.append(h("span", { class: "rs-hz-more" }, `+${hazards.length - shown.length}`));
   return strip;
 }
 
@@ -274,7 +278,7 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
           "span",
           { class: "rs-row-main" },
           h("span", { class: "rs-row-name", title: r.name }, r.name),
-          hazardStrip(r.hazards, "rs-hazards"),
+          hazardStrip(r.hazards, "rs-hazards", 3),
           tag ??
             h(
               "span",

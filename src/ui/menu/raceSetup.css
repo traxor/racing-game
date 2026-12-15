@@ -218,6 +218,11 @@
   flex: none;
   overflow: visible;
 }
+.rs-hz-more {
+  font-size: 0.8em;
+  line-height: 1;
+  opacity: 0.8;
+}
 .rs-hz--rain {
   color: var(--tf-cyan);
 }
