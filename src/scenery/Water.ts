@@ -427,6 +427,9 @@ const SKIP_REFLECT = /^(grass|tuft|flower|fern|scrub|pebble)/i;
 const TREE_KIND = /^(conifer|broadleaf|birch|deadTree|cactus)/;
 /** The mirror is skipped when no wet cell is within this distance (x graphics.drawDistance) of the camera. */
 const MIRROR_MAX_DISTANCE = 450;
+/** Track visuals (road pieces, lines, kerbs) are drawn into the mirror out to MIRROR_MAX_DISTANCE plus this (m, x drawDistance)
+ *  from the camera: beyond it they are a few pixels in the reflection (and a long lap has hundreds of pieces). */
+const MIRROR_FIXED_EXTRA = 250;
 /** Mirror refresh: every Nth frame (cost halves; the texture is half-res and rippled anyway). */
 const MIRROR_REFRESH: Record<GraphicsPreset, number> = { low: 2, medium: 2, high: 2, ultra: 1 };
 const WET_CELL = 32;
@@ -653,7 +656,10 @@ export function createWater(
       mirror.noPrePassRenderer = true;
       mirror.refreshRate = MIRROR_REFRESH[graphics.preset];
       const warm: { list: AbstractMesh[] | null } = { list: null };
-      disposers.push(setupMirrorList(scene, mirror, waterMeshes, reflectable, terrainMeshes, waterLevel, wet, warm));
+      const fixedRange = (MIRROR_MAX_DISTANCE + MIRROR_FIXED_EXTRA) * graphics.drawDistance;
+      disposers.push(
+        setupMirrorList(scene, mirror, waterMeshes, reflectable, terrainMeshes, waterLevel, wet, warm, fixedRange),
+      );
       // visibility gate: evaluated once per frame (the material hook can run per submesh); a fresh frame
       // after the lake was out of view restarts the refresh counter so the texture is never stale
       const m = mirror;
@@ -743,15 +749,30 @@ function setupMirrorList(
   waterLevel: number,
   wet: WetMap,
   warm: { list: AbstractMesh[] | null },
+  fixedRange: number,
 ): () => void {
   // The mirror pass cannot use a clip plane: it adds a varying to every material, and PBR + CSM / the car paint
   // are at WebGPU's 16 inter-stage limit (the whole frame goes black). So the mirror pass runs without clipping,
   // and the ground below the water is removed geometrically: a copy of the terrain without the triangles that
   // lie fully under the water, and the rest raised to the water level. It shares the terrain material, is only
   // visible during the mirror pass, and replaces the real terrain in the mirror list.
-  const proxies = terrainMeshes
-    .map((t) => buildMirrorTerrain(scene, t, waterLevel, wet))
-    .filter((m): m is Mesh => m !== null);
+  const proxySource = new Map<AbstractMesh, AbstractMesh>();
+  const proxies: Mesh[] = [];
+  for (const t of terrainMeshes) {
+    const p = buildMirrorTerrain(scene, t, waterLevel, wet);
+    if (!p) continue;
+    proxies.push(p);
+    proxySource.set(p, t);
+  }
+  // A tiled terrain's LOD levels are separate meshes (linked with addLODLevel), each with its own proxy: the pass draws
+  // only the proxy of the level the main view picked for that tile (else every level of every tile overlapped)
+  const lodRoot = new Map<AbstractMesh, Mesh>();
+  for (const t of terrainMeshes) {
+    const levels = (t as Mesh).getLODLevels?.() ?? [];
+    if (levels.length === 0) continue;
+    lodRoot.set(t, t as Mesh);
+    for (const lv of levels) if (lv.mesh) lodRoot.set(lv.mesh, t as Mesh);
+  }
   const fixed = new Set<AbstractMesh>(reflectable);
   const proxySet = new Set<AbstractMesh>(proxies);
   const before = mirror.onBeforeRenderObservable.add(() => {
@@ -835,7 +856,46 @@ function setupMirrorList(
   // handed to the pass through getCustomRenderList (and there is no renderListPredicate, which empties and refills it per render).
   const sentinel = waterMeshes[0] ?? scene.meshes[0];
   if (sentinel) mirror.renderList = [sentinel];
-  mirror.getCustomRenderList = () => warm.list ?? list;
+  // per render: terrain proxies of the selected LOD only, and the track visuals (road pieces, lines, kerbs: one per
+  // ~250 m piece on a long lap) only near the camera; the sky, cars and the wet-range scenery as decided above
+  const view: AbstractMesh[] = [];
+  const selected = new Map<Mesh, AbstractMesh | null>();
+  let viewFrame = -1;
+  mirror.getCustomRenderList = (): AbstractMesh[] => {
+    if (warm.list) return warm.list;
+    const f = scene.getFrameId();
+    if (f === viewFrame) return view;
+    viewFrame = f;
+    view.length = 0;
+    selected.clear();
+    const cam = scene.activeCamera;
+    if (!cam) {
+      for (const m of list) view.push(m);
+      return view;
+    }
+    const cx = cam.globalPosition.x;
+    const cz = cam.globalPosition.z;
+    for (const m of list) {
+      const src = proxySource.get(m);
+      if (src) {
+        const root = lodRoot.get(src);
+        if (root) {
+          let pick = selected.get(root);
+          if (pick === undefined) {
+            pick = root.getLOD(cam);
+            selected.set(root, pick);
+          }
+          if (pick !== src) continue;
+        }
+      } else if (fixed.has(m)) {
+        const bs = m.getBoundingInfo().boundingSphere;
+        const c = bs.centerWorld;
+        if (Math.hypot(c.x - cx, c.z - cz) - bs.radiusWorld > fixedRange) continue;
+      }
+      view.push(m);
+    }
+    return view;
+  };
   // warm-up: one mesh per shader variant of the current list, the nearest to the camera (a far chunk has no LOD there)
   let warmAll: AbstractMesh[] = [];
   let warmAt = 0;
