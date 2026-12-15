@@ -54,6 +54,9 @@ export interface AnchorContext {
   window: GateWindow;
   zones: FlightZones;
   holeAt?: (x: number, z: number, pad: number) => boolean;
+  /** v31 Container Port: the route piece a respawn at lap distance `dist` on `piece` should use instead (the lane it would face is shut by a
+   *  crane's container and the other lane is open), or -1 to keep `piece`. A car put behind a resting container would wait up to a crane cycle. */
+  openRoute?: (piece: number, dist: number) => number;
 }
 
 /** A disc a respawn keeps clear of (mine, spike strip, oil slick, barrier). */
@@ -211,7 +214,10 @@ export function respawnSpot(
     const last = off <= 0;
     if (last) off = 0;
     const d = wrap(w.from + off, L);
-    const free = Math.max(0, ctx.track.halfWidthAt(wpIndexAt(ctx.track, d), anchor.piece) - R.edgeMarginM);
+    let piece = anchor.piece;
+    const alt = ctx.openRoute ? ctx.openRoute(piece ?? 0, d) : -1;
+    if (alt >= 0) piece = alt;
+    const free = Math.max(0, ctx.track.halfWidthAt(wpIndexAt(ctx.track, d), piece) - R.edgeMarginM);
     const base = Math.max(-free, Math.min(free, anchor.lateral));
     tmpCandidates[0] = base;
     tmpCandidates[1] = 0;
@@ -219,9 +225,9 @@ export function respawnSpot(
     tmpCandidates[3] = free * 0.5;
     for (let k = 0; k < 4; k++) {
       const lat = tmpCandidates[k]!;
-      const spot = ctx.track.spotAt(d, lat, 0, anchor.piece);
+      const spot = ctx.track.spotAt(d, lat, 0, piece);
       if (blocked(spot.position, d, ctx, blockers)) continue;
-      return { spot, dist: d, lateral: lat, steps: step, piece: anchor.piece };
+      return { spot, dist: d, lateral: lat, steps: step, piece };
     }
     if (last) break;
   }

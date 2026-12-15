@@ -4103,6 +4103,19 @@ export class RaceSession implements GameContext {
     return this.replica ? (this.predStepTick >= 0 ? this.predStepTick : this.iceDisplayTick) : this.tickCount;
   }
 
+  /** The other lane of the fork at lap distance `dist` when `piece`'s lane is shut by a crane's container ahead and the other is open; else -1. */
+  private openRouteAt(piece: number, dist: number): number {
+    const wh = this.worldHazards;
+    if (!wh) return -1;
+    const t = this.tickCount;
+    const pad = TUNING.ai.route.closePadS;
+    const shut = (p: number): boolean => wh.routeClosedAt(p, t, 0, pad, dist - 5, dist + 250);
+    if (!shut(piece)) return -1;
+    let other = -1;
+    for (const b of this.track.branches) if (dist >= b.from && dist <= b.to) other = piece === 0 ? b.piece : 0;
+    return other >= 0 && !shut(other) ? other : -1;
+  }
+
   private anchorCtxObj: AnchorContext | null = null;
   /** The anchor maths' view of the track and of `car`'s gate state (its window: last passed gate to the next one). One shared object, refilled per call. */
   private anchorCtxFor(car: Car): AnchorContext {
@@ -4113,6 +4126,7 @@ export class RaceSession implements GameContext {
         track: this.track,
         window: { from: 0, to: 0 },
         zones: flightZonesOf(this.track),
+        openRoute: this.worldHazards?.hasRouteClosures ? (piece: number, dist: number): number => this.openRouteAt(piece, dist) : undefined,
         holeAt:
           holes || this.worldHazards
             ? (x: number, z: number, pad: number): boolean => {
